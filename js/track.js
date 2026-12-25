@@ -47,12 +47,16 @@
   // Travel direction: along the bottom to the right, up the right side,
   // along the top to the left, down the left side (screen coords, y down).
   function buildCenterline(W, H) {
-    var margin = clamp(Math.min(W, H) * 0.16, 70, 130);
+    // Small screens (phones) get proportionally more room: lower margin
+    // floor and larger curve radius, so a phone player can complete a lap
+    // comfortably. Desktop geometry is unchanged.
+    var small = Math.min(W, H);
+    var margin = clamp(small * 0.16, small < 520 ? 48 : 70, 130);
     var left = margin;
     var right = W - margin;
     var top = margin;
     var bottom = H - margin;
-    var r = clamp(Math.min(right - left, bottom - top) * 0.3, 36, 110);
+    var r = clamp(Math.min(right - left, bottom - top) * (small < 520 ? 0.36 : 0.3), 36, 110);
     var pts = [];
 
     function line(x0, y0, x1, y1) {
@@ -322,7 +326,9 @@
 
     build: function (W, H, dpr) {
       this.pts = buildCenterline(W, H);
-      this.halfWidth = clamp(Math.min(W, H) * 0.075, 26, 55);
+      // wider road relative to the car on small screens (phones)
+      var small = Math.min(W, H);
+      this.halfWidth = clamp(small * (small < 520 ? 0.105 : 0.075), 26, 55);
       this.wallDist = this.halfWidth * 1.55; // road edge + grass runoff
 
       // Gates: checkpoints at 25/50/75% of the lap, finish at the start line.
