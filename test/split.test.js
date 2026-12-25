@@ -114,3 +114,20 @@ test('bad input throws', () => {
   assert.throws(() => settle([{ payer: 'A', amount: 100, people: 'B' }]), TypeError);
   assert.throws(() => settle([{ payer: 'A', amount: 100, people: [''] }]), TypeError);
 });
+
+test('the fewest payments, where greedy matching is not enough', () => {
+  // A owes 4, B owes 3, C owes 3; D is owed 6, E is owed 4.
+  const payments = settle([
+    { payer: 'D', amount: 4, people: ['A'] },
+    { payer: 'E', amount: 3, people: ['B'] },
+    { payer: 'E', amount: 1, people: ['C'] },
+    { payer: 'D', amount: 2, people: ['C'] },
+  ]);
+  // Greedy matching needs 4 payments; 3 settle everything.
+  assert.equal(payments.length, 3);
+  samePayments(payments, [
+    { from: 'A', to: 'E', amount: 4 },
+    { from: 'B', to: 'D', amount: 3 },
+    { from: 'C', to: 'D', amount: 3 },
+  ]);
+});
