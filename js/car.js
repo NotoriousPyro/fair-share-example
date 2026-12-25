@@ -86,11 +86,12 @@
         }
       }
 
-      // drag and rolling resistance; off the road is much slower
+      // drag and rolling resistance; off the road is much slower.
+      // Grip (gripFactor() > 1) softens the off-road penalty too.
       var onRoad = isOnRoad();
-      var drag = onRoad ? CAR.drag : CAR.drag + CAR.offRoadDrag;
+      var drag = onRoad ? CAR.drag : CAR.drag + CAR.offRoadDrag / gripFactor;
       this.speed *= Math.exp(-drag * dt);
-      var roll = (onRoad ? CAR.rollResistance : CAR.offRoadRoll) * dt;
+      var roll = (onRoad ? CAR.rollResistance : CAR.offRoadRoll / gripFactor) * dt;
       if (this.speed > 0) this.speed = Math.max(0, this.speed - roll);
       else if (this.speed < 0) this.speed = Math.min(0, this.speed + roll);
 
