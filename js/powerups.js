@@ -49,6 +49,7 @@
   var lastState = null;    // BR.game.state last frame, to detect a new race
 
   var pickups = [];
+  var placed = false; // pickups wait for track geometry before first placement
 
   function spawnSpots() {
     if (BR.track && BR.track.powerupSpots && BR.track.powerupSpots.length) {
@@ -59,17 +60,27 @@
     var h = window.innerHeight;
     if (road && road.w > 0) {
       var cx = road.x + road.w / 2;
+      // kept clear of the car's start position (road center, 0.8h)
       return [
-        { x: cx - road.w * 0.24, y: h * 0.28 },
-        { x: cx + road.w * 0.24, y: h * 0.52 },
-        { x: cx, y: h * 0.74 }
+        { x: cx - road.w * 0.24, y: h * 0.22 },
+        { x: cx + road.w * 0.24, y: h * 0.42 },
+        { x: cx - road.w * 0.18, y: h * 0.6 }
       ];
     }
     return [
-      { x: w * 0.35, y: h * 0.3 },
-      { x: w * 0.65, y: h * 0.55 },
-      { x: w * 0.5, y: h * 0.75 }
+      { x: w * 0.32, y: h * 0.28 },
+      { x: w * 0.68, y: h * 0.48 },
+      { x: w * 0.38, y: h * 0.62 }
     ];
+  }
+
+  // Places pickups only once track geometry exists (track.js builds on the
+  // first draw, after all scripts have loaded), so the real track spots are
+  // used from the start instead of the placeholder fallback spots.
+  function tryPlace() {
+    if (BR.track && !BR.track.built) return false;
+    placePickups();
+    return true;
   }
 
   function placePickups() {
@@ -87,7 +98,7 @@
     activeUntil.Grip = 0;
     shieldSpent = false;
     lastTaken = null;
-    placePickups();
+    if (tryPlace()) placed = true;
   }
 
   function isActive(name, t) {
@@ -129,31 +140,46 @@
       var t = now();
       var state = BR.game ? BR.game.state : 'racing';
 
+      // first placement waits for track geometry (see tryPlace)
+      if (!placed) placed = tryPlace();
+
       // a new countdown means a fresh race
       if (state === 'countdown' && lastState !== 'countdown') resetRace();
       lastState = state;
 
-      // respawn taken pickups
+      // respawn taken pickups, but never on top of the car
       for (var i = 0; i < pickups.length; i += 1) {
         var p = pickups[i];
         if (p.taken && t >= p.respawnAt) {
           var spots = spawnSpots();
-          var spot = spots[i % spots.length];
-          p.x = spot.x;
-          p.y = spot.y;
-          p.taken = false;
+          var reach = PICKUP_RADIUS + CAR_RADIUS + 12;
+          var spot = null;
+          for (var k = 0; k < spots.length; k += 1) {
+            var s = spots[(i + k) % spots.length];
+            if (!BR.car || Math.hypot(s.x - BR.car.x, s.y - BR.car.y) > reach) {
+              spot = s;
+              break;
+            }
+          }
+          if (spot) {
+            p.x = spot.x;
+            p.y = spot.y;
+            p.taken = false;
+          } else {
+            p.respawnAt = t + 1000; // every spot is near the car; retry shortly
+          }
         }
       }
 
       // pickup overlap with the car, only while racing
       if (state === 'racing' && BR.car) {
-        var reach = PICKUP_RADIUS + CAR_RADIUS;
+        var overlap = PICKUP_RADIUS + CAR_RADIUS;
         for (var j = 0; j < pickups.length; j += 1) {
           var q = pickups[j];
           if (q.taken) continue;
           var dx = BR.car.x - q.x;
           var dy = BR.car.y - q.y;
-          if (dx * dx + dy * dy <= reach * reach) take(q, t);
+          if (dx * dx + dy * dy <= overlap * overlap) take(q, t);
         }
       }
 
@@ -226,6 +252,4 @@
       return true;
     }
   };
-
-  placePickups();
 })();

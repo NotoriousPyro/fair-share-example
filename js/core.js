@@ -124,7 +124,7 @@
   }
 
   function showFinish() {
-    if (BR.game.state === 'finished') return;
+    if (!finishScreen.hidden) return; // already shown
     BR.game.state = 'finished';
     clearInput();
     var lines = [];
@@ -310,6 +310,11 @@
     if (BR.car && BR.car.update) BR.car.update(dt, BR.input);
     if (BR.track && BR.track.update) BR.track.update(dt);
     if (BR.powerups && BR.powerups.update) BR.powerups.update(dt);
+
+    // finish screen: shown when the race is finished, whether track.js set
+    // BR.track.raceState = 'finished' (checked above) or anything set
+    // BR.game.state = 'finished' directly
+    if (BR.game.state === 'finished') showFinish();
   }
 
   function draw() {
