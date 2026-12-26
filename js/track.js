@@ -277,8 +277,25 @@
           ty: (p1.y - p0.y) / tl
         };
       };
-      for (var s3 = brickLen / 2; s3 < ototal; s3 += brickLen) {
-        var w = opointAt(s3);
+      // Distribute the bricks evenly around the whole loop (step = side
+      // length / count), so the last-first pair at the seam keeps the same
+      // gap as every other pair. Brick length is capped by the chord to each
+      // neighbor, which clears the small chord-vs-arc overlaps on the
+      // tightest inside corners. Brick colors unchanged.
+      var count = Math.max(1, Math.round(ototal / brickLen));
+      var step = ototal / count;
+      var centers = [];
+      for (var ci = 0; ci < count; ci++) centers.push(opointAt((ci + 0.5) * step));
+      for (var bi = 0; bi < count; bi++) {
+        var w = centers[bi];
+        var next = centers[(bi + 1) % count];
+        var prev = centers[(bi - 1 + count) % count];
+        var len = brickLen - 3;
+        if (count > 2) {
+          len = Math.min(len, Math.hypot(next.x - w.x, next.y - w.y) - 3,
+                        Math.hypot(w.x - prev.x, w.y - prev.y) - 3);
+          len = Math.max(8, len);
+        }
         ctx.save();
         ctx.translate(w.x, w.y);
         ctx.rotate(Math.atan2(w.ty, w.tx));
@@ -286,11 +303,11 @@
         ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.rect(-brickLen / 2 + 1.5, -7, brickLen - 3, 14);
+        ctx.rect(-len / 2, -7, len, 14);
         ctx.fill();
         ctx.stroke();
-        drawStud(ctx, -brickLen / 4, 0, 4.5, 'rgba(255, 255, 255, 0.25)', 'rgba(0, 0, 0, 0.35)');
-        drawStud(ctx, brickLen / 4, 0, 4.5, 'rgba(255, 255, 255, 0.25)', 'rgba(0, 0, 0, 0.35)');
+        drawStud(ctx, -len / 4, 0, 4.5, 'rgba(255, 255, 255, 0.25)', 'rgba(0, 0, 0, 0.35)');
+        drawStud(ctx, len / 4, 0, 4.5, 'rgba(255, 255, 255, 0.25)', 'rgba(0, 0, 0, 0.35)');
         ctx.restore();
         brickIndex++;
       }
