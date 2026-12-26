@@ -1,3 +1,17 @@
+/* Real Car natural props.
+ * Axes: meters, +Y up, north = -Z. Every origin is at ground center.
+ * userData.size = {x, z, height}: extents along X, Z and Y in meters.
+ * Fence and treeline length runs along Z at rotation.y = 0; rotate for X.
+ * userData.doorSide is the local entrance side; rotate the group to meet
+ * the driveway. Barn and silo use '-z'; symmetric props omit it.
+ * Materials and geometries are per call, so tint/dispose stays per instance.
+ * userData.overhang records geometry beyond the nominal footprint. Barn roof
+ * adds 0.5 m on each X/Z side. Treeline size.x includes crowns and jitter;
+ * its length is between end posts, with up to 2.1 m more at each Z end.
+ * Variants normalize as abs(floor(Number(v))) % 3 and are echoed in userData.
+ * fence(0) and treeline(0) select defaults 8 and 20, not empty geometry.
+ * yardBall uses a canvas texture when document exists, else plain white.
+ */
 (function () {
   window.RC = window.RC || {};
   window.RC.models = window.RC.models || {};
@@ -61,7 +75,7 @@
 
   function finish(group, name, size) {
     group.name = name;
-    group.userData.size = size;
+    group.userData.size = { x: size.width, z: size.length, height: size.height };
     group.traverse(function (object) {
       if (object.isMesh) {
         object.castShadow = true;
@@ -113,6 +127,8 @@
     box(group, 0.08, 1.0, 0.08, white, 0, 6.35, -6.15, 'loft_frame_vertical');
     box(group, 1.4, 0.08, 0.08, white, 0, 6.35, -6.15, 'loft_frame_horizontal');
 
+    group.userData.doorSide = '-z';
+    group.userData.overhang = { x: 0.5, z: 0.5 };
     return finish(group, 'barn', { length: 12, width: 20, height: 8 });
   }
 
@@ -135,6 +151,7 @@
     });
     box(group, 1.4, 2.0, 0.12, dark, 0, 1.4, -5.03, 'silo_hatch');
 
+    group.userData.doorSide = '-z';
     return finish(group, 'silo', { length: 10, width: 10, height: 23 });
   }
 
@@ -167,6 +184,7 @@
         cone.position.y = part[2];
         group.add(cone);
       });
+      group.userData.variant = variantIndex;
       return finish(group, 'tree_conifer', { length: 3.4, width: 3.4, height: 5.8 });
     }
 
@@ -181,6 +199,7 @@
         blob(group, 0.10, fruit, Math.cos(angle) * 1.10, 2.35 + (i % 3) * 0.35,
           Math.sin(angle) * 1.10, 'fruit_' + i, 0);
       }
+      group.userData.variant = variantIndex;
       return finish(group, 'tree_fruit', { length: 3.6, width: 3.6, height: 3.9 });
     }
 
@@ -188,6 +207,7 @@
     blob(group, 1.45, leaves, 0, 3.25, 0, 'crown_main', 1);
     blob(group, 1.0, leaves, -0.85, 2.85, 0.20, 'crown_left', 1);
     blob(group, 1.0, leaves, 0.85, 2.85, -0.20, 'crown_right', 1);
+    group.userData.variant = variantIndex;
     return finish(group, 'tree_round', { length: 3.8, width: 3.8, height: 4.7 });
   }
 
@@ -202,7 +222,8 @@
       item.position.set(((i * 37) % 5 - 2) * 0.35, 0, -length / 2 + i * length / (count - 1));
       group.add(item);
     }
-    return finish(group, 'treeline', { length: length, width: 4.5, height: 6.5 });
+    group.userData.overhang = { x: 0, z: 2.1 };
+    return finish(group, 'treeline', { length: length, width: 5.6, height: 6.5 });
   }
 
   function pond() {
@@ -224,6 +245,14 @@
 
   function yardBall() {
     var group = new THREE.Group();
+    if (typeof document === 'undefined') {
+      var fallbackMaterial = standard({ color: 0xf4f1e8, roughness: 0.65 });
+      var fallbackBall = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), fallbackMaterial);
+      fallbackBall.name = 'yard_ball_surface';
+      fallbackBall.position.y = 0.22;
+      group.add(fallbackBall);
+      return finish(group, 'yard_ball', { length: 0.44, width: 0.44, height: 0.44 });
+    }
     var canvas = document.createElement('canvas');
     canvas.width = 256;
     canvas.height = 128;
