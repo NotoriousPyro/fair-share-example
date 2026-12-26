@@ -10,8 +10,9 @@
  * THREE.Group whose origin is at the ground center of the decal.
  * userData.size = {x, z, height} EXACTLY (no Vector3, no separate
  * userData.height): x = extent along X, z = extent along Z, height =
- * the decal plane's y offset (0.03, the roadPaint convention — place
- * the group on the ground, the plane floats 0.03 above it).
+ * the Y extent (0: these decals are flat planes). The planes are
+ * authored at y = 0.03 inside the group — placement above the ground,
+ * not a Y extent, the same convention as street.roadPaint.
  * userData.doorSide is N/A: these are flat, symmetric ground decals
  * with no entrance (header note per addendum 5).
  * Materials are created PER CALL — no module-level material or texture
@@ -31,14 +32,13 @@
  *                      pins no width), length along Z, default 20.
  *                      Rotate the group (rotation.y = +-PI/2) for
  *                      driveways that run along X. Dirt tiles every
- *                      4 m. userData.size = {x: 6, z: length,
- *                      height: 0.03}.
+ *                      4 m. userData.size = {x: 6, z: length, height: 0}.
  *   cropField(w, d)    crop field over a sec.8 field rect: w along X,
  *                      d along Z. RC.textures.field row stripes run
  *                      along Z, spaced ~3 m along X at the default
  *                      repeat (one 24 m tile = 8 rows); rotate the
  *                      group to align rows with the field's long axis.
- *                      userData.size = {x: w, z: d, height: 0.03}.
+ *                      userData.size = {x: w, z: d, height: 0}.
  *   runwayStrip()      airport runway per map sec.8: 240 m along X by
  *                      24 m along Z, centered on the origin (the world
  *                      places it at (0, 480)). Dark asphalt, dashed
@@ -48,19 +48,19 @@
  *                      long along X by 1.8 m wide, 1.8 m gaps, centered
  *                      across the width, starting 6 m from each end;
  *                      meshes named 'thresholdW' / 'thresholdE').
- *                      userData.size = {x: 240, z: 24, height: 0.03}.
+ *                      userData.size = {x: 240, z: 24, height: 0}.
  *   parkingLot(w, d)   asphalt lot, w along X, d along Z (clinic small
  *                      lot and the airport turnaround at N24, map
  *                      sec.8). The map pins no bay markings; they are
  *                      left to the world integration.
- *                      userData.size = {x: w, z: d, height: 0.03}.
+ *                      userData.size = {x: w, z: d, height: 0}.
  *   parkPath(length)   park block path segment (map sec.7 "grass,
  *                      trees, paths"): 3 m wide along X (matching the
  *                      sidewalk width), length along Z, default 20,
  *                      paved with the sidewalk texture tiling every
  *                      3 m. Compose the park's paths from segments and
  *                      rotate as needed.
- *                      userData.size = {x: 3, z: length, height: 0.03}.
+ *                      userData.size = {x: 3, z: length, height: 0}.
  */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -119,7 +119,7 @@ RC.models.decals = (function () {
 
   function finish(group, name, x, z) {
     group.name = name;
-    group.userData.size = { x: x, z: z, height: DECAL_Y };
+    group.userData.size = { x: x, z: z, height: 0 };
     return group;
   }
 
