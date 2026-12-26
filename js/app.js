@@ -123,13 +123,16 @@
     state.members.forEach(function (m) {
       var row = el('div', 'row');
       row.appendChild(el('span', 'row-name', m.name));
-      row.appendChild(el('span', 'badge role-' + m.role, m.role === 'kid' ? 'Kid' : 'Parent'));
       var armedM = confirmRemove && confirmRemove.action === 'remove-member' && confirmRemove.id === m.id;
-      var slotM = el('span', 'row-x-slot');
-      slotM.appendChild(armedM
-        ? button('Sure?', 'row-x row-confirm', 'rm-member-' + m.id, 'remove-member', 'data-id', m.id)
-        : button('\u00d7', 'row-x', 'rm-member-' + m.id, 'remove-member', 'data-id', m.id));
-      row.appendChild(slotM);
+      if (armedM) {
+        /* Armed row: the confirm pill takes the badge's and x's place, so
+         * the name column never shrinks (review finding: a fixed-width
+         * slot squeezed long chore names at 320-390px). */
+        row.appendChild(button('Sure?', 'row-confirm', 'rm-member-' + m.id, 'remove-member', 'data-id', m.id));
+      } else {
+        row.appendChild(el('span', 'badge role-' + m.role, m.role === 'kid' ? 'Kid' : 'Parent'));
+        row.appendChild(button('\u00d7', 'row-x', 'rm-member-' + m.id, 'remove-member', 'data-id', m.id));
+      }
       list.appendChild(row);
     });
     if (!state.members.length) {
@@ -157,14 +160,14 @@
     state.chores.forEach(function (c) {
       var row = el('div', 'row');
       row.appendChild(el('span', 'row-name', c.name));
-      row.appendChild(el('span', 'row-meta', c.perWeek + '\u00d7/week'));
-      row.appendChild(el('span', 'row-meta', money(c.worth, state.currency)));
       var armedC = confirmRemove && confirmRemove.action === 'remove-chore' && confirmRemove.id === c.id;
-      var slotC = el('span', 'row-x-slot');
-      slotC.appendChild(armedC
-        ? button('Sure?', 'row-x row-confirm', 'rm-chore-' + c.id, 'remove-chore', 'data-id', c.id)
-        : button('\u00d7', 'row-x', 'rm-chore-' + c.id, 'remove-chore', 'data-id', c.id));
-      row.appendChild(slotC);
+      if (armedC) {
+        row.appendChild(button('Sure?', 'row-confirm', 'rm-chore-' + c.id, 'remove-chore', 'data-id', c.id));
+      } else {
+        row.appendChild(el('span', 'row-meta', c.perWeek + '\u00d7/week'));
+        row.appendChild(el('span', 'row-meta', money(c.worth, state.currency)));
+        row.appendChild(button('\u00d7', 'row-x', 'rm-chore-' + c.id, 'remove-chore', 'data-id', c.id));
+      }
       chores.appendChild(row);
     });
     if (!state.chores.length) {
