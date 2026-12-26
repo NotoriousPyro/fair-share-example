@@ -23,11 +23,11 @@
  * - props: [ { model, x, z, rotationY, variant? } ] — variant is optional
  *   and only used by nature.friend (0..2, the friend(variant) argument;
  *   absent means variant 0). All other models take no variant here.
- * - durationMs: how long the card shows before advancing when the player
- *   gives no input; 0 = no auto-advance (cards 1-3 and 5 wait for input,
- *   card 4 stays in the HUD until the hospital is reached, per the
- *   mission-texts.md intro flow). The canonical docs pin no durations;
- *   the non-zero values are chosen defaults.
+ * - durationMs: 0 on every card — no card auto-advances on a timer.
+ *   Cards 1-3 advance on input (click, tap, Space, Enter), card 4 stays
+ *   in the HUD until the hospital is reached, card 5 waits for
+ *   dismissal — per the mission-texts.md intro flow and the advance
+ *   metadata of RC.data.missions.intro.cards, which pin no timers.
  *
  * Scene composition per card (mission-texts.md "Scene" lines):
  * - Card 1 "Yard, ball, friends.": the yard next to the player start
@@ -66,7 +66,7 @@ RC.data.introScenes = [
     card: 1,
     textRef: 'RC.data.missions.intro.cards[0]',
     camera: {
-      pos: { x: -466, y: 2.8, z: -143.5 },
+      pos: { x: -470, y: 3.8, z: -137.5 },
       target: { x: -470, y: 0.9, z: -150 }
     },
     props: [
@@ -75,13 +75,13 @@ RC.data.introScenes = [
       { model: 'nature.friend', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1 },
       { model: 'nature.friend', x: -470, z: -153, rotationY: 3.141592653589793, variant: 2 }
     ],
-    durationMs: 10000
+    durationMs: 0
   },
   {
     card: 2,
     textRef: 'RC.data.missions.intro.cards[1]',
     camera: {
-      pos: { x: -466, y: 2.8, z: -143.5 },
+      pos: { x: -470, y: 3.8, z: -137.5 },
       target: { x: -470, y: 0.9, z: -150 }
     },
     props: [
@@ -90,13 +90,13 @@ RC.data.introScenes = [
       { model: 'nature.friend', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1 },
       { model: 'nature.friend', x: -470, z: -153, rotationY: 3.141592653589793, variant: 2 }
     ],
-    durationMs: 8000
+    durationMs: 0
   },
   {
     card: 3,
     textRef: 'RC.data.missions.intro.cards[2]',
     camera: {
-      pos: { x: -495.0, y: 1.9, z: -152.4 },
+      pos: { x: -493.6, y: 2.4, z: -154.6 },
       target: { x: -496.8, y: 0.8, z: -150.0 }
     },
     props: [
@@ -106,7 +106,7 @@ RC.data.introScenes = [
       { model: 'cockpit.seat', x: -497, z: -150, rotationY: 0 },
       { model: 'cockpit.seat', x: -496.44, z: -150, rotationY: 0 }
     ],
-    durationMs: 10000
+    durationMs: 0
   },
   {
     card: 4,
@@ -125,8 +125,8 @@ RC.data.introScenes = [
     card: 5,
     textRef: 'RC.data.missions.intro.cards[4]',
     camera: {
-      pos: { x: -250, y: 3.2, z: -304 },
-      target: { x: -250, y: 4.2, z: -330 }
+      pos: { x: -250, y: 6.5, z: -296 },
+      target: { x: -250, y: 4.8, z: -331 }
     },
     props: [
       { model: 'buildings.hospital', x: -250, z: -355, rotationY: 0 }
