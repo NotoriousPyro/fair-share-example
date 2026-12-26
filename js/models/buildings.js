@@ -1,0 +1,509 @@
+/* Real Car — js/models/buildings.js: the building meshes.
+ * Classic script; defines window.RC.models.buildings. Needs
+ * js/vendor/three.min.js (window.THREE); works standalone — no other RC
+ * file is needed to build the meshes.
+ *
+ * Conventions (projects/real-car/plan.md addendum 2): units are meters,
+ * +Y up, north = -Z. Every factory returns a NEW THREE.Group whose origin
+ * is at the ground center of the footprint. userData.size = {x, z} is the
+ * footprint in meters, userData.height the wall height, userData.doorSide
+ * the side the entrance faces. The door side faces +Z at rotation.y = 0
+ * unless noted; the world rotates the group so the door faces the road.
+ * THREE is only touched inside function bodies, never at top level, so
+ * script order never matters. All textures are canvas-generated in this
+ * file — no external images (file:// rule). Factories also work with
+ * global.THREE set and no document (textures fall back to plain colors).
+ *
+ *   hospital()      60 x 50, walls 24 — city hospital, light walls with
+ *                   window bands, red roof "H" on a dark helipad circle.
+ *                   ER canopy, EMERGENCY sign, doors and driveway apron
+ *                   on the -Z face (noted: doorSide '-z'; the world
+ *                   places it north of Main St rotated so the -Z face
+ *                   looks at the street — map-layout.md sec.7). Canopy
+ *                   overhang in userData.canopy.
+ *   shop()          12 x 10, walls 5 — corner shop, warm walls, flat roof
+ *                   with parapet; shopfront on +Z (display window, door,
+ *                   striped awning, CORNER SHOP sign face) and a second
+ *                   SHOP sign on -X for the street corner.
+ *   blueHouse()     14 x 12, walls 6 + gable roof — clearly BLUE walls,
+ *                   white corner trim and window frames, front gable
+ *                   facing +Z, door and porch step on +Z, chimney.
+ *   station()       28 x 22, walls 9 — cream station with roof parapet
+ *                   and center block; raised platform deck + canopy on
+ *                   +X (faces the road) with STATION sign and clock
+ *                   above it; door and step on +Z. Canopy in
+ *                   userData.canopy.
+ *   airportHangar() 25 x 18, walls 7 — grey hangar with a curved
+ *                   half-cylinder roof and a big ribbed door on +Z,
+ *                   plus a small strip marker in front on +Z (asphalt
+ *                   strip, dashed centerline, threshold stripes,
+ *                   windsock); strip geometry in userData.strip, outside
+ *                   the hangar footprint.
+ *   clinic()        18 x 14, walls 7 — white clinic, red cross sign,
+ *                   door with small canopy and step on +Z.
+ *   house(variant)  10-14 x 8-12, walls 5-7 + gable roof — generic city
+ *                   house; variant (any value, default 0) deterministically
+ *                   picks wall color, roof color, size, ridge direction
+ *                   and chimney. Door, two framed windows and step on +Z.
+ */
+(function () {
+  'use strict';
+
+  var root = typeof window !== 'undefined' ? window : global;
+  var RC = root.RC = root.RC || {};
+  var models = RC.models = RC.models || {};
+
+  /* ---- shared helpers; THREE is only touched inside these bodies ---- */
+
+  var matCache = {};
+  function mat(css, roughness) {
+    var r = roughness === undefined ? 0.55 : roughness;
+    var key = css + '|' + r;
+    if (!matCache[key]) {
+      matCache[key] = new THREE.MeshStandardMaterial({
+        color: css, roughness: r, metalness: 0.02
+      });
+    }
+    return matCache[key];
+  }
+
+  function prep(m) {
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  }
+
+  /* Box whose BOTTOM sits at yBase. */
+  function box(w, h, d, material, x, yBase, z) {
+    var m = prep(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material));
+    m.position.set(x || 0, (yBase || 0) + h / 2, z || 0);
+    return m;
+  }
+
+  function cyl(r, h, material, x, yBase, z, seg) {
+    var m = prep(new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg || 10), material));
+    m.position.set(x || 0, (yBase || 0) + h / 2, z || 0);
+    return m;
+  }
+
+  /* Flat plane facing +Y (ground decals: aprons, runway strips). */
+  function groundPlane(w, d, material, x, y, z) {
+    var m = prep(new THREE.Mesh(new THREE.PlaneGeometry(w, d), material));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x || 0, y === undefined ? 0.02 : y, z || 0);
+    return m;
+  }
+
+  /* Vertical plane; faces +Z unless the caller rotates the mesh. */
+  function facePlane(w, h, material, x, y, z) {
+    var m = prep(new THREE.Mesh(new THREE.PlaneGeometry(w, h), material));
+    m.position.set(x || 0, y || 0, z || 0);
+    return m;
+  }
+
+  function makeCanvas(w, h, draw) {
+    if (typeof document === 'undefined') return null;
+    var c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    draw(c.getContext('2d'), w, h);
+    return c;
+  }
+
+  function texFrom(canvas) {
+    var t = new THREE.CanvasTexture(canvas);
+    if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  }
+
+  /* Wall material with a tiling window grid. One texture cell is one
+   * window bay of ~bay meters; the repeat count follows the face size.
+   * Falls back to a plain wall color when there is no document. */
+  var facadeCanvasCache = {};
+  function facadeMat(faceW, faceH, wallCss, opts) {
+    opts = opts || {};
+    var bay = opts.bay || 3.5;
+    var glass = opts.glassCss || '#3a4a5a';
+    var frame = opts.frameCss || 'rgba(255,255,255,0.35)';
+    var key = wallCss + '|' + glass + '|' + frame + '|' + bay;
+    var cv = facadeCanvasCache[key];
+    if (cv === undefined) {
+      cv = makeCanvas(64, 64, function (g, w, h) {
+        g.fillStyle = wallCss;
+        g.fillRect(0, 0, w, h);
+        g.fillStyle = 'rgba(0,0,0,0.08)';
+        g.fillRect(0, h - 4, w, 4);
+        g.fillStyle = frame;
+        g.fillRect(12, 8, 40, 44);
+        g.fillStyle = glass;
+        g.fillRect(16, 12, 32, 36);
+        g.fillStyle = 'rgba(255,255,255,0.22)';
+        g.fillRect(16, 12, 32, 6);
+      });
+      facadeCanvasCache[key] = cv;
+    }
+    if (!cv) return mat(wallCss, 0.8);
+    var t = texFrom(cv);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(Math.max(1, Math.round(faceW / bay)), Math.max(1, Math.round(faceH / bay)));
+    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, metalness: 0.02 });
+  }
+
+  /* Building box: the four walls get the window facade, top and bottom
+   * stay plain (the roof covers the top). Material order is
+   * +x, -x, +y, -y, +z, -z; the x faces are d wide, the z faces w wide. */
+  function buildingBox(w, h, d, wallCss, opts) {
+    var sideX = facadeMat(d, h, wallCss, opts);
+    var sideZ = facadeMat(w, h, wallCss, opts);
+    var plain = mat(wallCss, 0.8);
+    var m = prep(new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, d),
+      [sideX, sideX, plain, plain, sideZ, sideZ]
+    ));
+    m.position.y = h / 2;
+    return m;
+  }
+
+  /* Sign board material: canvas text on a colored board. */
+  function signMat(text, bgCss, fgCss) {
+    var cv = makeCanvas(256, 64, function (g, w, h) {
+      g.fillStyle = bgCss;
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = fgCss;
+      g.lineWidth = 4;
+      g.strokeRect(2, 2, w - 4, h - 4);
+      g.fillStyle = fgCss;
+      g.font = 'bold ' + Math.floor(h * 0.52) + 'px sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(text, w / 2, h / 2 + h * 0.04);
+    });
+    if (!cv) return mat(bgCss, 0.6);
+    return new THREE.MeshStandardMaterial({ map: texFrom(cv), roughness: 0.6, metalness: 0.02 });
+  }
+
+  /* Gable roof: triangular prism with a slight overhang. Ridge runs
+   * along Z, or along X when alongX is set. Caller sets position.y. */
+  function gableRoof(w, d, rise, material, alongX) {
+    var span = alongX ? d : w;
+    var len = alongX ? w : d;
+    var shape = new THREE.Shape();
+    shape.moveTo(-span / 2 - 0.3, 0);
+    shape.lineTo(span / 2 + 0.3, 0);
+    shape.lineTo(0, rise);
+    shape.lineTo(-span / 2 - 0.3, 0);
+    var geo = new THREE.ExtrudeGeometry(shape, { depth: len + 0.6, bevelEnabled: false });
+    geo.translate(0, 0, -(len + 0.6) / 2);
+    var m = prep(new THREE.Mesh(geo, material));
+    if (alongX) m.rotation.y = Math.PI / 2;
+    return m;
+  }
+
+  /* Door slab on a face. side is '+z', '-z', '+x' or '-x'; faceW/faceD
+   * are the building footprint, off shifts the door along the face. */
+  function door(w, h, css, side, faceW, faceD, off) {
+    var t = 0.12;
+    off = off || 0;
+    if (side === '+z' || side === '-z') {
+      return box(w, h, t, mat(css, 0.5), off, 0, (side === '+z' ? 1 : -1) * (faceD / 2 + t / 2));
+    }
+    return box(t, h, w, mat(css, 0.5), (side === '+x' ? 1 : -1) * (faceW / 2 + t / 2), 0, off);
+  }
+
+  /* Framed window on a face: light frame slab with a dark pane in front. */
+  function windowPane(w, h, side, faceW, faceD, off, yBase, frameCss) {
+    var g = new THREE.Group();
+    var t1 = 0.08;
+    var t2 = 0.14;
+    function slab(ww, hh, tt, css, out) {
+      if (side === '+z' || side === '-z') {
+        return box(ww, hh, tt, mat(css, 0.4), off || 0, yBase, (side === '+z' ? 1 : -1) * (faceD / 2 + out));
+      }
+      return box(tt, hh, ww, mat(css, 0.4), (side === '+x' ? 1 : -1) * (faceW / 2 + out), yBase, off || 0);
+    }
+    g.add(slab(w + 0.24, h + 0.24, t1, frameCss || '#f0ece0', t1 / 2));
+    g.add(slab(w, h, t2, '#3a4a5a', t1 + t2 / 2 - 0.02));
+    return g;
+  }
+
+  /* ---- the factories ---- */
+
+  function hospital() {
+    var g = new THREE.Group();
+    g.name = 'hospital';
+    var W = 60, D = 50, H = 24;
+    g.add(buildingBox(W, H, D, '#e8e4da', { bay: 4 }));
+    g.add(box(W + 0.6, 0.5, D + 0.6, mat('#b8b4a8', 0.8), 0, H, 0));
+    /* red roof H on a dark helipad circle */
+    var hCv = makeCanvas(256, 256, function (c, w, h) {
+      c.fillStyle = '#3a3a3a';
+      c.beginPath();
+      c.arc(w / 2, h / 2, w * 0.48, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#d94f3d';
+      c.fillRect(w * 0.28, h * 0.18, w * 0.14, h * 0.64);
+      c.fillRect(w * 0.58, h * 0.18, w * 0.14, h * 0.64);
+      c.fillRect(w * 0.28, h * 0.43, w * 0.44, h * 0.14);
+    });
+    if (hCv) {
+      var hm = new THREE.MeshStandardMaterial({
+        map: texFrom(hCv), roughness: 0.7, metalness: 0.02, transparent: true
+      });
+      var hp = facePlane(18, 18, hm, 0, H + 0.56, 0);
+      hp.rotation.x = -Math.PI / 2;
+      g.add(hp);
+    }
+    /* ER canopy, sign, doors and driveway apron on the -Z face */
+    var cd = 9;
+    g.add(box(26, 0.5, cd, mat('#c8c4b8', 0.7), 0, 5.5, -D / 2 - cd / 2));
+    [[-11, -D / 2 - cd + 1], [11, -D / 2 - cd + 1], [-11, -D / 2 - 1], [11, -D / 2 - 1]].forEach(function (p) {
+      g.add(cyl(0.35, 5.5, mat('#9a968c', 0.6), p[0], 0, p[1], 8));
+    });
+    var er = facePlane(12, 2.2, signMat('EMERGENCY', '#d94f3d', '#ffffff'), 0, 7.4, -D / 2 - 0.07);
+    er.rotation.y = Math.PI;
+    g.add(er);
+    g.add(door(6, 3.2, '#5a6a7a', '-z', W, D, 0));
+    g.add(groundPlane(26, cd + 8, mat('#4a4a4e', 0.95), 0, 0.02, -D / 2 - (cd + 8) / 2));
+    g.userData.size = { x: W, z: D };
+    g.userData.height = H;
+    g.userData.doorSide = '-z';
+    g.userData.canopy = { side: '-z', depth: cd };
+    return g;
+  }
+
+  function shop() {
+    var g = new THREE.Group();
+    g.name = 'shop';
+    var W = 12, D = 10, H = 5;
+    g.add(buildingBox(W, H, D, '#d9b48a', { bay: 3 }));
+    g.add(box(W + 0.4, 0.6, D + 0.4, mat('#b89a72', 0.8), 0, H, 0));
+    /* shopfront on +Z: display window, door, awning, sign face */
+    g.add(windowPane(5, 2.2, '+z', W, D, -2.4, 1.0, '#f0ece0'));
+    g.add(door(1.6, 2.6, '#4a3a2a', '+z', W, D, 2.8));
+    var aw = box(7.5, 0.12, 2, mat('#c94f4f', 0.6), -1.6, 3.1, D / 2 + 0.9);
+    aw.rotation.x = 0.3;
+    g.add(aw);
+    g.add(facePlane(9, 1.6, signMat('CORNER SHOP', '#2f5d3a', '#f5f0e0'), 0, 4.1, D / 2 + 0.07));
+    /* second sign on -X for the street corner */
+    var s2 = facePlane(6, 1.4, signMat('SHOP', '#2f5d3a', '#f5f0e0'), -W / 2 - 0.07, 3.6, 0);
+    s2.rotation.y = -Math.PI / 2;
+    g.add(s2);
+    g.userData.size = { x: W, z: D };
+    g.userData.height = H;
+    g.userData.doorSide = '+z';
+    return g;
+  }
+
+  function blueHouse() {
+    var g = new THREE.Group();
+    g.name = 'blueHouse';
+    var W = 14, D = 12, H = 6;
+    var BLUE = '#2f6fd0';
+    g.add(buildingBox(W, H, D, BLUE, { bay: 3.2, frameCss: '#ffffff' }));
+    [[-W / 2, -D / 2], [W / 2, -D / 2], [-W / 2, D / 2], [W / 2, D / 2]].forEach(function (p) {
+      g.add(box(0.3, H, 0.3, mat('#ffffff', 0.5), p[0], 0, p[1]));
+    });
+    var roof = gableRoof(W, D, 3, mat('#5a5a62', 0.7), false);
+    roof.position.y = H;
+    g.add(roof);
+    g.add(door(1.4, 2.4, '#e8e4da', '+z', W, D, 0));
+    g.add(windowPane(1.6, 1.4, '+z', W, D, -4, 1.6, '#ffffff'));
+    g.add(windowPane(1.6, 1.4, '+z', W, D, 4, 1.6, '#ffffff'));
+    g.add(box(1, 2.2, 1, mat('#8a5a4a', 0.8), 3.5, H + 1.4, -2));
+    g.add(box(2.4, 0.25, 1.2, mat('#b8b4a8', 0.8), 0, 0, D / 2 + 0.6));
+    g.userData.size = { x: W, z: D };
+    g.userData.height = H;
+    g.userData.doorSide = '+z';
+    return g;
+  }
+
+  function station() {
+    var g = new THREE.Group();
+    g.name = 'station';
+    var W = 28, D = 22, H = 9;
+    g.add(buildingBox(W, H, D, '#d8c8a8', { bay: 3.5 }));
+    g.add(box(W + 0.6, 0.5, D + 0.6, mat('#8a7a5a', 0.8), 0, H, 0));
+    g.add(box(10, 2.5, 8, mat('#d8c8a8', 0.8), 0, H + 0.5, 0));
+    g.add(box(10.2, 0.4, 8.2, mat('#8a7a5a', 0.8), 0, H + 3, 0));
+    /* platform deck + canopy on +X (faces the road) */
+    var cw = 5;
+    g.add(box(cw, 0.3, D - 4, mat('#c8c4b8', 0.8), W / 2 + cw / 2, 0, 0));
+    g.add(box(cw, 0.4, D - 4, mat('#7a6a4a', 0.7), W / 2 + cw / 2, 4.5, 0));
+    [-1, 0, 1].forEach(function (i) {
+      g.add(cyl(0.35, 4.2, mat('#5a4a3a', 0.6), W / 2 + cw - 0.5, 0.3, i * (D / 2 - 3), 8));
+    });
+    var sm = facePlane(8, 1.4, signMat('STATION', '#2f3a5a', '#f5f0e0'), W / 2 + 0.07, 5.7, 0);
+    sm.rotation.y = Math.PI / 2;
+    g.add(sm);
+    /* clock above the canopy */
+    var cCv = makeCanvas(128, 128, function (c, w, h) {
+      c.fillStyle = '#f5f0e0';
+      c.beginPath();
+      c.arc(w / 2, h / 2, w * 0.46, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = '#2a2a2a';
+      c.lineWidth = 6;
+      c.stroke();
+      c.lineWidth = 5;
+      c.beginPath();
+      c.moveTo(w / 2, h / 2);
+      c.lineTo(w / 2, h * 0.22);
+      c.stroke();
+      c.beginPath();
+      c.moveTo(w / 2, h / 2);
+      c.lineTo(w * 0.72, h * 0.6);
+      c.stroke();
+    });
+    if (cCv) {
+      var cm = new THREE.MeshStandardMaterial({
+        map: texFrom(cCv), roughness: 0.6, metalness: 0.02, transparent: true
+      });
+      var cp = facePlane(2.2, 2.2, cm, W / 2 + 0.07, 7.7, 0);
+      cp.rotation.y = Math.PI / 2;
+      g.add(cp);
+    }
+    g.add(door(2.2, 3, '#4a3a2a', '+z', W, D, 0));
+    g.add(box(3.4, 0.25, 1.4, mat('#b8b4a8', 0.8), 0, 0, D / 2 + 0.7));
+    g.userData.size = { x: W, z: D };
+    g.userData.height = H;
+    g.userData.doorSide = '+z';
+    g.userData.canopy = { side: '+x', width: cw };
+    return g;
+  }
+
+  function airportHangar() {
+    var g = new THREE.Group();
+    g.name = 'airportHangar';
+    var W = 25, D = 18, H = 7;
+    g.add(buildingBox(W, H, D, '#b8bcc0', { bay: 4, glassCss: '#4a5a6a' }));
+    /* curved roof: half cylinder, axis along Z, top half only */
+    var R = W / 2 + 0.4;
+    var roofGeo = new THREE.CylinderGeometry(R, R, D + 0.8, 20, 1, true, Math.PI / 2, Math.PI);
+    var roof = prep(new THREE.Mesh(roofGeo, mat('#8a9098', 0.6)));
+    roof.rotation.x = Math.PI / 2;
+    roof.position.y = H;
+    g.add(roof);
+    /* half-disc caps at both ends of the barrel */
+    var capMat = new THREE.MeshStandardMaterial({
+      color: '#8a9098', roughness: 0.6, metalness: 0.02, side: THREE.DoubleSide
+    });
+    [-1, 1].forEach(function (s) {
+      var cap = prep(new THREE.Mesh(new THREE.CircleGeometry(R, 20, 0, Math.PI), capMat));
+      cap.position.set(0, H, s * (D + 0.8) / 2);
+      if (s < 0) cap.rotation.y = Math.PI;
+      g.add(cap);
+    });
+    /* big ribbed door on +Z */
+    g.add(box(16, 5.5, 0.2, mat('#5a6068', 0.5), 0, 0, D / 2 + 0.1));
+    for (var i = -3; i <= 3; i++) {
+      g.add(box(0.25, 5.5, 0.1, mat('#3a4048', 0.5), i * 2.2, 0, D / 2 + 0.22));
+    }
+    g.add(facePlane(8, 1.4, signMat('HANGAR', '#2f3a5a', '#f5f0e0'), 0, 6.2, D / 2 + 0.07));
+    /* small strip marker in front on +Z (outside the footprint), close
+     * enough to read as the runway at the hangar opening */
+    var sz = D / 2 + 6.5;
+    g.add(groundPlane(44, 9, mat('#3a3a3e', 0.95), 0, 0.02, sz));
+    for (var k = -4; k <= 4; k++) {
+      g.add(groundPlane(2.2, 0.35, mat('#f0f0e8', 0.6), k * 4.6, 0.03, sz));
+    }
+    [-1, 1].forEach(function (s) {
+      for (var j = -2; j <= 2; j++) {
+        g.add(groundPlane(1.2, 0.5, mat('#f0f0e8', 0.6), s * 20, 0.03, sz + j * 1.4));
+      }
+    });
+    g.add(cyl(0.08, 4, mat('#888888', 0.5), -20, 0, sz - 6, 6));
+    var sock = prep(new THREE.Mesh(
+      new THREE.ConeGeometry(0.5, 1.6, 8, 1, true), mat('#e08a2e', 0.6)
+    ));
+    sock.rotation.z = -Math.PI / 2;
+    sock.position.set(-19.2, 3.8, sz - 6);
+    g.add(sock);
+    g.userData.size = { x: W, z: D };
+    g.userData.height = H;
+    g.userData.doorSide = '+z';
+    g.userData.strip = { x: 44, z: 9, offsetZ: sz };
+    return g;
+  }
+
+  function clinic() {
+    var g = new THREE.Group();
+    g.name = 'clinic';
+    var W = 18, D = 14, H = 7;
+    g.add(buildingBox(W, H, D, '#f0eee6', { bay: 3.2 }));
+    g.add(box(W + 0.4, 0.5, D + 0.4, mat('#c8c4b8', 0.8), 0, H, 0));
+    /* red cross sign on +Z above the door */
+    var xCv = makeCanvas(128, 128, function (c, w, h) {
+      c.fillStyle = '#ffffff';
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = '#d93a3a';
+      c.fillRect(w * 0.40, h * 0.15, w * 0.20, h * 0.70);
+      c.fillRect(w * 0.15, h * 0.40, w * 0.70, h * 0.20);
+    });
+    if (xCv) {
+      var xm = new THREE.MeshStandardMaterial({ map: texFrom(xCv), roughness: 0.6, metalness: 0.02 });
+      g.add(facePlane(3.4, 3.4, xm, 0, 5.2, D / 2 + 0.07));
+    }
+    g.add(door(2.4, 2.8, '#4a6a8a', '+z', W, D, 0));
+    g.add(box(5, 0.3, 2.2, mat('#d8d4c8', 0.7), 0, 3.4, D / 2 + 1.1));
+    [[-2, D / 2 + 2], [2, D / 2 + 2]].forEach(function (p) {
+      g.add(cyl(0.12, 3.4, mat('#9a968c', 0.6), p[0], 0, p[1], 6));
+    });
+    g.add(box(3, 0.2, 1.2, mat('#b8b4a8', 0.8), 0, 0, D / 2 + 0.6));
+    g.userData.size = { x: W, z: D };
+    g.userData.height = H;
+    g.userData.doorSide = '+z';
+    return g;
+  }
+
+  var HOUSE_WALLS = ['#e8d8b8', '#c8d8e8', '#d8e8c8', '#e8c8c8', '#d8d0c0', '#c8c8d8'];
+  var HOUSE_ROOFS = ['#8a4a3a', '#5a5a62', '#6a4a2a', '#3a5a3a', '#7a3a3a'];
+
+  function hashVariant(v) {
+    var s = String(v === undefined ? 0 : v);
+    var hsh = 0;
+    for (var i = 0; i < s.length; i++) {
+      hsh = (hsh * 31 + s.charCodeAt(i)) >>> 0;
+    }
+    return hsh;
+  }
+
+  function house(variant) {
+    var hsh = hashVariant(variant);
+    var W = 10 + (hsh % 3) * 2;
+    var D = 8 + ((hsh >> 3) % 3) * 2;
+    var H = 5 + ((hsh >> 6) % 3);
+    var wall = HOUSE_WALLS[(hsh >> 9) % HOUSE_WALLS.length];
+    var roofC = HOUSE_ROOFS[(hsh >> 12) % HOUSE_ROOFS.length];
+    var alongX = ((hsh >> 15) % 2) === 0;
+    var g = new THREE.Group();
+    g.name = 'house';
+    g.add(buildingBox(W, H, D, wall, { bay: 3 }));
+    var roof = gableRoof(W, D, 2.2 + ((hsh >> 17) % 2) * 0.8, mat(roofC, 0.7), alongX);
+    roof.position.y = H;
+    g.add(roof);
+    g.add(door(1.2, 2.2, '#5a4a3a', '+z', W, D, 0));
+    g.add(windowPane(1.3, 1.2, '+z', W, D, -W / 4, 1.4, '#f0ece0'));
+    g.add(windowPane(1.3, 1.2, '+z', W, D, W / 4, 1.4, '#f0ece0'));
+    if ((hsh >> 19) % 2 === 0) {
+      g.add(box(0.8, 1.8, 0.8, mat('#8a5a4a', 0.8), W / 4, H + 1, -D / 4));
+    }
+    g.add(box(2, 0.2, 1, mat('#b8b4a8', 0.8), 0, 0, D / 2 + 0.5));
+    g.userData.size = { x: W, z: D };
+    g.userData.height = H;
+    g.userData.doorSide = '+z';
+    g.userData.variant = variant;
+    return g;
+  }
+
+  models.buildings = {
+    hospital: hospital,
+    shop: shop,
+    blueHouse: blueHouse,
+    station: station,
+    airportHangar: airportHangar,
+    clinic: clinic,
+    house: house
+  };
+})();
