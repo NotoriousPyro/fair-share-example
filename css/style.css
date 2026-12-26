@@ -133,6 +133,14 @@ main#content {
   font-weight: bold;
   cursor: pointer;
 }
+/* Loss warning inside an armed remove row. Full row width, so it wraps to
+   its own line and never squeezes the name column. */
+.row-loss {
+  flex: 1 0 100%;
+  font-size: 15px;
+  color: #c62828;
+  font-weight: bold;
+}
 
 .badge {
   display: inline-block;

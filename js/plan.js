@@ -1,6 +1,5 @@
 /* Chore Chart — plan: the fair weekly plan and the chore lifecycle.
- * Classic script; defines CC.plan per the plan.md contract. Load after
- * js/store.js (the joining order is store.js, plan.js, app.js).
+ * Classic script; defines CC.plan. Load after js/store.js, before js/app.js.
  *
  *   CC.plan.generate()   -> builds the week's instances from the chores
  *                           (each chore perWeek times, spread over the
@@ -17,6 +16,17 @@
  *                           approved stay put); their worth seeds the
  *                           running totals so the week stays fair.
  *                           Returns a copy of the instances.
+ *   CC.plan.addChoreInstances(choreId)
+ *                        -> mid-week setup: adds one new chore's perWeek
+ *                           instances as 'open' (same day spread and ids
+ *                           as generate). Every existing instance seeds
+ *                           the running totals, so the new instances land
+ *                           fair given what the week already holds;
+ *                           existing instances are never touched. Ids that
+ *                           already exist are skipped. Returns a copy of
+ *                           the added instances (empty when there is
+ *                           nothing to add), or null when the chore id is
+ *                           invalid.
  *   CC.plan.swap(myInstanceId, toMemberId, theirInstanceId|null)
  *                        -> hands my instance to toMemberId; when
  *                           theirInstanceId is given (it must belong to
@@ -179,6 +189,38 @@
         built = copy(instances);
       });
       return built;
+    },
+
+    /* Mid-week setup: one new chore's instances; existing ones untouched. */
+    addChoreInstances: function (choreId) {
+      CC.store.get(); /* week rollover check before acting */
+      var added = null;
+      CC.store._mutate(function (state) {
+        var chore = findChore(state, choreId);
+        if (!chore) return false;
+        if (!eligible(state).length) { added = []; return false; }
+        var perWeek = Math.min(7, Math.max(1, Math.round(Number(chore.perWeek) || 1)));
+        var fresh = [];
+        for (var i = 0; i < perWeek; i++) {
+          var day = 1 + Math.floor(i * 7 / perWeek);
+          var id = chore.id + '-d' + day;
+          if (findInstance(state, id)) continue; /* already planned */
+          fresh.push({
+            id: id,
+            choreId: chore.id,
+            day: day,
+            memberId: null,
+            status: 'open'
+          });
+        }
+        if (!fresh.length) { added = []; return false; }
+        /* Every existing instance seeds the totals, so the new instances
+         * are assigned fair given what the week already holds. */
+        assignFair(state, fresh, state.instances);
+        state.instances = state.instances.concat(fresh);
+        added = copy(fresh);
+      });
+      return added;
     },
 
     rebalance: function () {

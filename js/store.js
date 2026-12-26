@@ -1,6 +1,6 @@
 /* Chore Chart — store: family setup and week state, saved in the browser.
- * Classic script; defines CC.store per the plan.md contract.
- * localStorage key: 'chore-chart-v1'. Every mutator saves.
+ * Classic script; defines CC.store. Every mutator saves.
+ * localStorage key: 'chore-chart-v1'.
  *
  *   State: {members: [{id, name, role: 'kid'|'parent'}],
  *           chores: [{id, name, perWeek: 1-7, worth: number}],
@@ -24,10 +24,17 @@
  *                             over approved instances of the current week
  *                             (members with nothing approved show 0)
  *
- * Setup changes (add/remove member or chore) regenerate the week's
- * instances via CC.plan.generate(), as the contract says; setCurrency
- * only saves (it does not change the plan). Removing a member also
- * clears their paid mark.
+ * Setup edits never reset existing instances: addMember
+ * keeps every instance and lets the new member receive open ones via
+ * CC.plan.rebalance (open instances only); addChore keeps every instance and
+ * adds the new chore's perWeek instances as open via
+ * CC.plan.addChoreInstances, fair-assigned given the current totals;
+ * setCurrency only saves; removeMember/removeChore remove only that member's
+ * or chore's OWN instances (ticked and approved included - the page's two-tap
+ * confirm says when ticks/approvals are lost). CC.plan.generate() builds the
+ * plan when it is first built (get() sees chores and members but no
+ * instances) and on week rollover; it is not called on setup edits.
+ * Removing a member also clears their paid mark.
  *
  * Normalization (clumsy input never crashes): names are trimmed and
  * empty names are ignored; perWeek is clamped to a whole number 1-7;
@@ -134,13 +141,12 @@
     return null;
   }
 
-  /* Setup changes rebuild the week's instances (contract: generate() is
-   * called on setup changes and week rollover). */
-  function setupChanged() {
-    if (window.CC && CC.plan && typeof CC.plan.generate === 'function') {
+  /* The plan is built on week rollover (in get()) and when it is first
+   * built: chores and members exist but no instances yet. */
+  function ensurePlan() {
+    if (window.CC && CC.plan && typeof CC.plan.generate === 'function' &&
+        state.chores.length && state.members.length && !state.instances.length) {
       CC.plan.generate();
-    } else {
-      save();
     }
   }
 
@@ -157,7 +163,9 @@
   }
 
   var store = {
-    /* Deep copy; also performs the week rollover when the Monday moved. */
+    /* Deep copy; also performs the week rollover when the Monday moved,
+     * and builds the plan when it is first built (chores + members but
+     * no instances yet). */
     get: function () {
       var monday = mondayString(new Date());
       if (state.weekStart !== monday) {
@@ -169,6 +177,8 @@
           state.instances = [];
           save();
         }
+      } else {
+        ensurePlan();
       }
       return copy(state);
     },
@@ -182,7 +192,17 @@
         role: role === 'parent' ? 'parent' : 'kid'
       };
       state.members.push(member);
-      setupChanged();
+      save();
+      /* Existing instances are untouched; the new member receives open
+       * instances via a rebalance of the open ones only (ticked and
+       * approved stay put). Only re-balance when the new member can
+       * actually receive chores: kids always, anyone when there are no
+       * kids. A parent added to a family that has kids changes no assignments. */
+      var kidsExist = state.members.some(function (m) { return m.role === 'kid'; });
+      var canReceive = member.role === 'kid' || !kidsExist;
+      if (canReceive && window.CC && CC.plan && typeof CC.plan.rebalance === 'function') {
+        CC.plan.rebalance();
+      }
       return copy(member);
     },
 
@@ -192,7 +212,11 @@
       if (at === -1) return null;
       var removed = state.members.splice(at, 1)[0];
       delete state.paid[id];
-      setupChanged();
+      /* Remove only this member's own instances, statuses included. */
+      state.instances = state.instances.filter(function (inst) {
+        return inst.memberId !== id;
+      });
+      save();
       return copy(removed);
     },
 
@@ -206,7 +230,12 @@
         worth: clampWorth(worth)
       };
       state.chores.push(chore);
-      setupChanged();
+      save();
+      /* Existing instances are untouched; the new chore's instances
+       * appear open, fair-assigned given the current totals. */
+      if (window.CC && CC.plan && typeof CC.plan.addChoreInstances === 'function') {
+        CC.plan.addChoreInstances(chore.id);
+      }
       return copy(chore);
     },
 
@@ -215,7 +244,11 @@
       state.chores.forEach(function (c, i) { if (c.id === id) at = i; });
       if (at === -1) return null;
       var removed = state.chores.splice(at, 1)[0];
-      setupChanged();
+      /* Remove only this chore's own instances, statuses included. */
+      state.instances = state.instances.filter(function (inst) {
+        return inst.choreId !== id;
+      });
+      save();
       return copy(removed);
     },
 
