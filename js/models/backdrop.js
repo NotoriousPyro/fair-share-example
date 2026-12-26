@@ -1,4 +1,4 @@
-/* Real Car — low hill backdrop (asset file, see plan.md addenda 2/3/5).
+/* Real Car — low hill backdrop.
  *
  * RC.models.backdrop = { hillRidge(length, height) }
  *
@@ -19,9 +19,10 @@
  * 2.5x the height (minimum 8 m) — low hills are wide and shallow.
  * userData.size = {x, z, height} is measured from the built geometry with
  * Box3, so size.x equals length and size.height equals height.
+ * There is no entrance, so userData.doorSide is not applicable.
  *
  * The crest profile is deterministic (fixed-phase sines plus an end taper,
- * no Math.random); both ends taper to ~12% so ring segments join in shallow
+ * no Math.random); both ends taper to ~12% so ring segments meet in shallow
  * valleys. hillRidge() with missing or 0 arguments selects the defaults
  * length 120, height 10 — never empty geometry (same rule as nature.fence).
  *
@@ -99,6 +100,7 @@ RC.models.backdrop = (function () {
     var depth = Math.max(MIN_DEPTH, height * DEPTH_PER_HEIGHT);
     var count = Math.max(6, Math.min(48, Math.round(length / 10)));
     var prof = profile(count);
+    prof[count] = prof[0];
     var halfL = length / 2;
     var halfD = depth / 2;
     var positions = [];
@@ -108,7 +110,7 @@ RC.models.backdrop = (function () {
     /* Foot lines meander in Z (fixed phases, front and back differ) so the
        hills roll down into the field instead of ending on a straight line. */
     function footZ(i, side) {
-      var t = i / count;
+      var t = i === count ? 0 : i / count;
       var m = 0.6 + 0.4 * Math.sin(t * 5.1 + (side > 0 ? 0.8 : 2.1));
       return side * halfD * m;
     }
@@ -130,6 +132,9 @@ RC.models.backdrop = (function () {
 
     var geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.computeBoundingBox();
+    var centerZ = (geometry.boundingBox.min.z + geometry.boundingBox.max.z) / 2;
+    geometry.translate(0, 0, -centerZ);
     geometry.computeVertexNormals();
 
     var mesh = new THREE.Mesh(geometry, standard(RIDGE_COLOR));
