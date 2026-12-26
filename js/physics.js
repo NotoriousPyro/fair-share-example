@@ -18,9 +18,15 @@
  *   uphill). A ball below the surface hits the ramp's side and bounces off.
  * - tag 'ground' (box/moving): walkable top at pos.y + size.h (bridge deck);
  *   its sides are solid for a ball whose bottom is below the top.
- * - tag 'mover' / shape 'moving': solid and pushes the ball. Give the
- *   collider a vel:{x,z} (set inside its update(t)); if vel is absent,
- *   physics finite-differences pos between step() calls.
+ * - tag 'mover' / shape 'moving': solid and pushes the ball with the
+ *   surface velocity AT THE CONTACT POINT. physics finite-differences
+ *   pos (linear velocity) and rotY (omega around Y) between step() calls
+ *   and uses v = linear + omega x r at the contact point, so a rotating
+ *   bar (windmill blade) whacks on BOTH halves, not only where a single
+ *   sampled vector points. A rotating collider must update its rotY in
+ *   update(t). collider.vel:{x,z} is read only on the first step (no
+ *   history yet) — never rely on a vel sampled at one point of a
+ *   rotating collider; update pos/rotY instead.
  * - zones: [{type:'water'|'out', pos:{x,z}, size:{w,d}, rotY?},
  *   {type:'bounds', minX, maxX, minZ, maxZ}, {type:'hole', pos:{x,z}, radius}].
  *   'water'/'out'/outside-'bounds' set ball.inWater (the game applies the
@@ -28,7 +34,9 @@
  * - ball.ghostWalls: how many walls (tag 'wall') the ball may still pass
  *   through (ghost powerup). Each wall passed decrements it; a wall being
  *   passed through keeps not colliding until the ball has fully left it.
- * - Bounce events for sound: ball.impactCount increments on every bounce,
+ * - Bounce events for sound: ball.impactCount increments on every bounce
+ *   and on every mover whack (throttled to about 8 per second so a ball
+ *   pinned against a blade cannot machine-gun the sound),
  *   ball.lastImpact = {strength, tag} describes the latest one.
  * - reset(ball, {x,z}) returns the ball to a brand-new state at (x,z):
  *   still, dry, not holed, no ghost walls left. Call it at every turn start.
@@ -70,7 +78,8 @@
       ghostWalls: 0,
       impactCount: 0,
       lastImpact: null,
-      _ghostCollider: null
+      _ghostCollider: null,
+      _whackCool: 0
     };
   }
 
@@ -86,6 +95,7 @@
     ball.impactCount = 0;
     ball.lastImpact = null;
     ball._ghostCollider = null;
+    ball._whackCool = 0;
   }
 
   function colliderBase(c) { return c.pos.y || 0; }
@@ -153,6 +163,7 @@
     ball.pos.x += nx * pen;
     ball.pos.z += nz * pen;
     // bounce with restitution
+    var counted = false;
     var rest = (c.restitution != null) ? c.restitution : DEFAULT_RESTITUTION;
     var vn = ball.vel.x * nx + ball.vel.z * nz;
     if (vn < 0) {
@@ -161,15 +172,35 @@
       ball.vel.x *= 0.98; ball.vel.z *= 0.98; // slight tangential loss
       ball.impactCount++;
       ball.lastImpact = { strength: -vn, tag: tag };
+      counted = true;
     }
-    // moving colliders push the ball along the contact normal
+    // moving colliders push the ball along the contact normal, using the
+    // surface velocity AT THE CONTACT POINT (linear + omega x r), so a
+    // rotating bar whacks on both halves, not only where a single sampled
+    // vel vector happens to point
     if (tag === 'mover' || c.shape === 'moving') {
       var mv = c._bgVel || c.vel || { x: 0, z: 0 };
+      var omega = c._bgOmega || 0;
+      if (omega) {
+        // contact point: the ball surface facing the collider
+        var rx = ball.pos.x - nx * ball.radius - c.pos.x;
+        var rz = ball.pos.z - nz * ball.radius - c.pos.z;
+        // Y-up rotation (three.js convention): v = omega x r = (omega*rz, -omega*rx)
+        mv = { x: mv.x + omega * rz, z: mv.z - omega * rx };
+      }
       var mn = mv.x * nx + mv.z * nz;
       var bn = ball.vel.x * nx + ball.vel.z * nz;
       if (mn > bn) {
-        ball.vel.x += (mn - bn) * nx;
-        ball.vel.z += (mn - bn) * nz;
+        var gain = mn - bn;
+        ball.vel.x += gain * nx;
+        ball.vel.z += gain * nz;
+        // a real whack counts as an impact (bounce sound), throttled so a
+        // ball pinned against a moving blade cannot machine-gun the sound
+        if (!counted && gain > 0.3 && !(ball._whackCool > 0)) {
+          ball.impactCount++;
+          ball.lastImpact = { strength: gain, tag: tag };
+          ball._whackCool = 0.12;
+        }
       }
     }
     ball.resting = false;
@@ -312,17 +343,33 @@
     for (var i = 0; i < colliders.length; i++) {
       var c = colliders[i];
       if (c.tag !== 'mover' && c.shape !== 'moving') continue;
-      if (c.vel && typeof c.vel.x === 'number') {
-        c._bgVel = { x: c.vel.x, z: c.vel.z };
-      } else if (c._bgPrev && dt > 0) {
+      // linear velocity of the center: finite difference of pos when
+      // history exists (exact for any rigid motion); collider.vel only on
+      // the first step, where no history exists yet
+      if (c._bgPrev && dt > 0) {
         c._bgVel = {
           x: (c.pos.x - c._bgPrev.x) / dt,
           z: (c.pos.z - c._bgPrev.z) / dt
         };
+      } else if (c.vel && typeof c.vel.x === 'number') {
+        c._bgVel = { x: c.vel.x, z: c.vel.z };
       } else {
         c._bgVel = { x: 0, z: 0 };
       }
       c._bgPrev = { x: c.pos.x, z: c.pos.z };
+      // angular velocity around Y from the rotY difference, normalized to
+      // (-PI, PI] so a wrapped angle still differences correctly; the
+      // surface velocity at a contact point is linear + omega x r
+      var omega = 0;
+      if (typeof c.rotY === 'number') {
+        if (c._bgPrevRotY != null && dt > 0) {
+          var d = c.rotY - c._bgPrevRotY;
+          d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
+          omega = d / dt;
+        }
+        c._bgPrevRotY = c.rotY;
+      }
+      c._bgOmega = omega;
     }
   }
 
@@ -330,6 +377,7 @@
 
   function substep(ball, colliders, zones, dt) {
     var r = ball.radius;
+    if (ball._whackCool > 0) ball._whackCool -= dt;
 
     // gravity, always (contact zeroes it again when grounded)
     ball.vel.y -= GRAVITY * dt;
@@ -408,8 +456,9 @@
       return;
     }
     if (!(dt > 0)) return;
+    var rawDt = dt;               // real frame time: pos/rotY changed over this
     dt = Math.min(dt, 0.1);
-    updateMovers(colliders, dt);
+    updateMovers(colliders, rawDt);
     if (ball._ghostCollider && !overlapsCollider(ball, ball._ghostCollider)) {
       ball._ghostCollider = null;
     }
