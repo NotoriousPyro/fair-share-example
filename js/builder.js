@@ -39,10 +39,17 @@
  *   (free play), so a level's depot/houses survive CLEAR.
  * - Fixed pieces (piece.fixed) cannot be built over, rotated, erased or
  *   cleared unless opts.allowFixedEdits is true.
- * - Rendering: the builder owns an engine inside the container
- *   (TT.engine.init, overview, startLoop(render), onResize, cellAt, worldOf).
- *   Piece meshes come from the TT.pieces factories, placed at
- *   TT.engine.worldOf(x,z) with mesh.rotation.y = -rot * PI/2 — rot counts
+ * - Rendering: the builder opens an engine inside the container
+ *   (TT.engine.init) and drives it through the TT.engine module functions
+ *   (overview, onResize, startLoop, stopLoop, cellAt, worldOf). The engine
+ *   loop eases the camera and draws, so the loop callback renders nothing
+ *   (one draw per frame). The builder lays visible grid lines over the
+ *   track area when THREE is present — the real carpet has no cells drawn
+ *   on it, and a person needs to see the cells they tap.
+ *   Piece meshes come from the TT.pieces factories, placed through
+ *   TT.pieces.place(mesh, piece) when the host provides it (manual
+ *   fallback: same convention), at TT.engine.worldOf(x,z) with
+ *   mesh.rotation.y = -rot * PI/2 — rot counts
  *   90-degree steps CLOCKWISE from above with x east / z south, matching
  *   TT.track.edges (N->E->S->W per step). game.js must use the same
  *   convention when it places meshes.
@@ -129,11 +136,47 @@
     // --- engine (pinned signatures only) ---
     var eng = TT.engine.init(container);
     var scene = eng.scene;
-    eng.overview(track.cols, track.rows);
+    TT.engine.overview(track.cols, track.rows);
     if (eng.renderer && eng.renderer.domElement) {
       eng.renderer.domElement.style.touchAction = 'none';
       eng.renderer.domElement.style.userSelect = 'none';
     }
+
+    // --- grid lines over the track area (cell edges derived from
+    // TT.engine.worldOf, so the grid follows the engine's convention) ---
+    var grid = null;
+    function buildGrid() {
+      var THREE = root.THREE;
+      if (!THREE || !scene || !scene.add) return null; // stub renderers draw their own grid
+      var c0 = TT.engine.worldOf(0, 0);
+      var c1 = TT.engine.worldOf(1, 1);
+      var stepX = c1.x - c0.x;
+      var stepZ = c1.z - c0.z;
+      var x0 = c0.x - stepX / 2;
+      var z0 = c0.z - stepZ / 2;
+      var x1 = x0 + track.cols * stepX;
+      var z1 = z0 + track.rows * stepZ;
+      var y = 0.005; // above the carpet, below sleepers and blob shadows
+      var pts = [];
+      for (var i = 0; i <= track.cols; i++) {
+        var x = x0 + i * stepX;
+        pts.push(x, y, z0, x, y, z1);
+      }
+      for (var j = 0; j <= track.rows; j++) {
+        var z = z0 + j * stepZ;
+        pts.push(x0, y, z, x1, y, z);
+      }
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      var mat = new THREE.LineBasicMaterial({
+        color: 0x6b4a2b, transparent: true, opacity: 0.28, depthWrite: false,
+      });
+      var g = new THREE.LineSegments(geo, mat);
+      g.name = 'ttb-grid';
+      scene.add(g);
+      return g;
+    }
+    grid = buildGrid();
 
     // --- state ---
     var currentTool = tools[0];
@@ -157,7 +200,7 @@
     function cellOf(e) {
       var c = null;
       try {
-        c = eng.cellAt(e.clientX, e.clientY);
+        c = TT.engine.cellAt(e.clientX, e.clientY);
       } catch (err) {
         c = null;
       }
@@ -484,7 +527,7 @@
     rootEl.appendChild(paletteEl);
     rootEl.appendChild(actionsEl);
     container.appendChild(rootEl);
-    eng.overview(track.cols, track.rows); // re-frame now that the palette exists
+    TT.engine.overview(track.cols, track.rows); // re-frame now that the palette exists
     refreshToolButtons();
     refreshUndoBtn();
 
@@ -497,9 +540,19 @@
     }
 
     function placeMesh(mesh, x, z, rot) {
-      var w = eng.worldOf(x, z);
+      var w = TT.engine.worldOf(x, z);
       mesh.position.set(w.x, 0, w.z);
       mesh.rotation.y = -(rot || 0) * PI2;
+    }
+
+    // Track pieces go through the pinned placement helper when the host
+    // provides it (it also stamps userData.__ttFixed on fixed pieces); the
+    // manual path is the same convention for hosts without it.
+    function placePiece(mesh, piece) {
+      if (TT.pieces.place) TT.pieces.place(mesh, piece);
+      else placeMesh(mesh, piece.x, piece.z, piece.rot);
+      if (mesh.userData) mesh.userData.__ttFixed = !!piece.fixed;
+      mesh.__ttFixed = !!piece.fixed; // renderers may tint fixed pieces
     }
 
     function resync() {
@@ -522,8 +575,7 @@
           scene.add(m);
           meshMap[k] = m;
         }
-        placeMesh(m, p.x, p.z, p.rot);
-        m.__ttFixed = !!p.fixed; // renderers may tint fixed pieces
+        placePiece(m, p);
       });
       Object.keys(meshMap).forEach(function (k) {
         if (!seen[k]) {
@@ -571,12 +623,10 @@
       });
     }
 
-    eng.onResize(function () {
-      if (!destroyed) eng.overview(track.cols, track.rows);
+    TT.engine.onResize(function () {
+      if (!destroyed) TT.engine.overview(track.cols, track.rows);
     });
-    eng.startLoop(function () {
-      if (!destroyed) eng.render();
-    });
+    TT.engine.startLoop(function () {}); // the engine loop eases the camera and draws
     resync();
 
     // --- handle ---
@@ -586,7 +636,7 @@
       gesture = null;
       disarmClear();
       try {
-        eng.stopLoop();
+        TT.engine.stopLoop();
       } catch (e) {}
       container.removeEventListener('pointerdown', onDown);
       root.removeEventListener('pointermove', onMove);
@@ -596,6 +646,12 @@
       if (rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
       var dom = eng.renderer && eng.renderer.domElement;
       if (dom && dom.parentNode) dom.parentNode.removeChild(dom);
+      if (grid) {
+        scene.remove(grid);
+        if (grid.geometry) grid.geometry.dispose();
+        if (grid.material) grid.material.dispose();
+        grid = null;
+      }
       meshMap = {};
       houseMeshes = {};
       depotMesh = null;
