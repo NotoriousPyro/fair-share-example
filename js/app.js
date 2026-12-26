@@ -1,5 +1,5 @@
-/* Chore Chart page. Talks only to window.CC (js/stub.js now; the joining
- * task swaps in js/store.js + js/plan.js). Classic script, no modules. */
+/* Chore Chart page. Talks only to window.CC (js/store.js + js/plan.js).
+ * Classic script, no modules. */
 (function () {
   'use strict';
 
@@ -91,6 +91,26 @@
     return findById(state.members, instance.memberId);
   }
 
+  /* What an armed remove would destroy besides the row itself: the target's
+   * ticked and approved instances. The confirm says so before the second
+   * tap deletes them. Returns null when nothing would be lost. */
+  function lossNote(state, action, id) {
+    var ticked = 0;
+    var approved = 0;
+    state.instances.forEach(function (inst) {
+      var own = action === 'remove-member' ? inst.memberId === id : inst.choreId === id;
+      if (!own) return;
+      if (inst.status === 'ticked') ticked++;
+      else if (inst.status === 'approved') approved++;
+    });
+    var parts = [];
+    if (ticked) parts.push(ticked + (ticked === 1 ? ' tick' : ' ticks'));
+    if (approved) parts.push(approved + (approved === 1 ? ' approval' : ' approvals'));
+    if (!parts.length) return null;
+    return 'Also lost: ' + parts.join(' and ') +
+      (approved ? ' \u2014 the approved money stops counting' : '');
+  }
+
   /* ---- tabs ---- */
 
   function renderTabs() {
@@ -126,9 +146,12 @@
       var armedM = confirmRemove && confirmRemove.action === 'remove-member' && confirmRemove.id === m.id;
       if (armedM) {
         /* Armed row: the confirm pill takes the badge's and x's place, so
-         * the name column never shrinks (review finding: a fixed-width
-         * slot squeezed long chore names at 320-390px). */
+         * the name column never shrinks on narrow screens. When the member
+         * has ticked or approved chores, a full-width note under the pill
+         * says what the second tap would lose. */
         row.appendChild(button('Sure?', 'row-confirm', 'rm-member-' + m.id, 'remove-member', 'data-id', m.id));
+        var lossM = lossNote(state, 'remove-member', m.id);
+        if (lossM) row.appendChild(el('span', 'row-loss', lossM));
       } else {
         row.appendChild(el('span', 'badge role-' + m.role, m.role === 'kid' ? 'Kid' : 'Parent'));
         row.appendChild(button('\u00d7', 'row-x', 'rm-member-' + m.id, 'remove-member', 'data-id', m.id));
@@ -163,6 +186,8 @@
       var armedC = confirmRemove && confirmRemove.action === 'remove-chore' && confirmRemove.id === c.id;
       if (armedC) {
         row.appendChild(button('Sure?', 'row-confirm', 'rm-chore-' + c.id, 'remove-chore', 'data-id', c.id));
+        var lossC = lossNote(state, 'remove-chore', c.id);
+        if (lossC) row.appendChild(el('span', 'row-loss', lossC));
       } else {
         row.appendChild(el('span', 'row-meta', c.perWeek + '\u00d7/week'));
         row.appendChild(el('span', 'row-meta', money(c.worth, state.currency)));
@@ -293,7 +318,7 @@
     head.appendChild(el('h2', null, 'This week'));
     head.appendChild(button('New plan', 'big big-orange', 'new-plan', 'rebalance'));
     wrap.appendChild(head);
-    wrap.appendChild(el('p', 'hint', 'New plan re-assigns the open chores. Ticked and approved chores stay put.'));
+    wrap.appendChild(el('p', 'hint', 'New plan re-assigns the open chores. Ticked and approved chores stay put. A ticked chore waits for a parent to approve it in the Parent tab.'));
 
     if (!state.members.length) {
       wrap.appendChild(el('p', 'hint', 'No members yet. Add the family in Setup first.'));
