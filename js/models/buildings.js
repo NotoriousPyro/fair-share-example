@@ -3,12 +3,20 @@
  * js/vendor/three.min.js (window.THREE); works standalone — no other RC
  * file is needed to build the meshes.
  *
- * Conventions (projects/real-car/plan.md addendum 2): units are meters,
+ * Conventions (projects/real-car/plan.md addenda 2-3): units are meters,
  * +Y up, north = -Z. Every factory returns a NEW THREE.Group whose origin
  * is at the ground center of the footprint. userData.size = {x, z} is the
  * footprint in meters, userData.height the wall height, userData.doorSide
- * the side the entrance faces. The door side faces +Z at rotation.y = 0
- * unless noted; the world rotates the group so the door faces the road.
+ * the side the entrance faces. Orientation rule (pyro ruling on T-83,
+ * plan addendum 3): each POI building authors its entrance/canopy facing
+ * its canonical road at rotation.y = 0, per map-layout.md sec.7-9, so the
+ * world places POI buildings at the map coordinates with no rotation;
+ * generic house(variant) keeps the +Z default and the world rotates it
+ * via userData.doorSide; vehicles face -Z. Overhangs beyond userData.size
+ * are listed in userData.overhang / userData.canopy / userData.strip.
+ * MATERIALS ARE CREATED PER CALL — no module-level material caches (pyro
+ * ruling on T-83: a per-instance tint or dispose must never leak into
+ * other instances; geometries may be shared but are per call here too).
  * THREE is only touched inside function bodies, never at top level, so
  * script order never matters. All textures are canvas-generated in this
  * file — no external images (file:// rule). Factories also work with
@@ -17,34 +25,44 @@
  *   hospital()      60 x 50, walls 24 — city hospital, light walls with
  *                   window bands, red roof "H" on a dark helipad circle.
  *                   ER canopy, EMERGENCY sign, doors and driveway apron
- *                   on the -Z face (noted: doorSide '-z'; the world
- *                   places it north of Main St rotated so the -Z face
- *                   looks at the street — map-layout.md sec.7). Canopy
- *                   overhang in userData.canopy.
+ *                   on the +Z face = the Main St side (map-layout.md
+ *                   sec.7/9; doorSide '+z'). Canopy overhang in
+ *                   userData.canopy.
  *   shop()          12 x 10, walls 5 — corner shop, warm walls, flat roof
- *                   with parapet; shopfront on +Z (display window, door,
- *                   striped awning, CORNER SHOP sign face) and a second
- *                   SHOP sign on -X for the street corner.
+ *                   with parapet; shopfront (display window, door,
+ *                   striped awning, CORNER SHOP sign face) on -X = the
+ *                   2nd Ave side where the Q1 marker sits (map-layout.md
+ *                   sec.7/9; doorSide '-x'), plus a second SHOP sign on
+ *                   +Z for the South St frontage. Awning overhang in
+ *                   userData.overhang.
  *   blueHouse()     14 x 12, walls 6 + gable roof — clearly BLUE walls,
- *                   white corner trim and window frames, front gable
- *                   facing +Z, door and porch step on +Z, chimney.
+ *                   white corner trim and window frames, front gable,
+ *                   door, windows and porch step on -Z = the North St
+ *                   side (map-layout.md sec.7/9; doorSide '-z'), chimney
+ *                   at the back. Porch overhang in userData.overhang.
  *   station()       28 x 22, walls 9 — cream station with roof parapet
  *                   and center block; raised platform deck + canopy on
- *                   +X (faces the road) with STATION sign and clock
- *                   above it; door and step on +Z. Canopy in
- *                   userData.canopy.
+ *                   +X (faces 1st Ave) with STATION sign and clock above
+ *                   it; door on +X under the canopy, opening onto the
+ *                   platform deck (map-layout.md sec.7/9; doorSide
+ *                   '+x'). Canopy in userData.canopy.
  *   airportHangar() 25 x 18, walls 7 — grey hangar with a curved
- *                   half-cylinder roof and a big ribbed door on +Z,
- *                   plus a small strip marker in front on +Z (asphalt
- *                   strip, dashed centerline, threshold stripes,
- *                   windsock); strip geometry in userData.strip, outside
- *                   the hangar footprint.
+ *                   half-cylinder roof and a big ribbed door on +Z = the
+ *                   apron/runway side (map-layout.md sec.8 puts the
+ *                   runway south of the hangar; doorSide '+z'), plus a
+ *                   small strip marker in front on +Z (asphalt strip,
+ *                   dashed centerline, threshold stripes, windsock);
+ *                   strip geometry in userData.strip, outside the
+ *                   hangar footprint.
  *   clinic()        18 x 14, walls 7 — white clinic, red cross sign,
- *                   door with small canopy and step on +Z.
+ *                   door with small canopy and step on +X = the x=100
+ *                   road side (map-layout.md sec.8/9; doorSide '+x').
+ *                   Canopy overhang in userData.overhang.
  *   house(variant)  10-14 x 8-12, walls 5-7 + gable roof — generic city
  *                   house; variant (any value, default 0) deterministically
  *                   picks wall color, roof color, size, ridge direction
- *                   and chimney. Door, two framed windows and step on +Z.
+ *                   and chimney. Door, two framed windows and step on +Z
+ *                   (default; the world rotates via userData.doorSide).
  */
 (function () {
   'use strict';
@@ -55,16 +73,15 @@
 
   /* ---- shared helpers; THREE is only touched inside these bodies ---- */
 
-  var matCache = {};
+  /* Materials are created PER CALL (pyro ruling on T-83: no module-level
+   * material caches — a per-instance tint or dispose must never leak
+   * into other instances). */
   function mat(css, roughness) {
-    var r = roughness === undefined ? 0.55 : roughness;
-    var key = css + '|' + r;
-    if (!matCache[key]) {
-      matCache[key] = new THREE.MeshStandardMaterial({
-        color: css, roughness: r, metalness: 0.02
-      });
-    }
-    return matCache[key];
+    return new THREE.MeshStandardMaterial({
+      color: css,
+      roughness: roughness === undefined ? 0.55 : roughness,
+      metalness: 0.02
+    });
   }
 
   function prep(m) {
@@ -120,29 +137,23 @@
   /* Wall material with a tiling window grid. One texture cell is one
    * window bay of ~bay meters; the repeat count follows the face size.
    * Falls back to a plain wall color when there is no document. */
-  var facadeCanvasCache = {};
   function facadeMat(faceW, faceH, wallCss, opts) {
     opts = opts || {};
     var bay = opts.bay || 3.5;
     var glass = opts.glassCss || '#3a4a5a';
     var frame = opts.frameCss || 'rgba(255,255,255,0.35)';
-    var key = wallCss + '|' + glass + '|' + frame + '|' + bay;
-    var cv = facadeCanvasCache[key];
-    if (cv === undefined) {
-      cv = makeCanvas(64, 64, function (g, w, h) {
-        g.fillStyle = wallCss;
-        g.fillRect(0, 0, w, h);
-        g.fillStyle = 'rgba(0,0,0,0.08)';
-        g.fillRect(0, h - 4, w, 4);
-        g.fillStyle = frame;
-        g.fillRect(12, 8, 40, 44);
-        g.fillStyle = glass;
-        g.fillRect(16, 12, 32, 36);
-        g.fillStyle = 'rgba(255,255,255,0.22)';
-        g.fillRect(16, 12, 32, 6);
-      });
-      facadeCanvasCache[key] = cv;
-    }
+    var cv = makeCanvas(64, 64, function (g, w, h) {
+      g.fillStyle = wallCss;
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = 'rgba(0,0,0,0.08)';
+      g.fillRect(0, h - 4, w, 4);
+      g.fillStyle = frame;
+      g.fillRect(12, 8, 40, 44);
+      g.fillStyle = glass;
+      g.fillRect(16, 12, 32, 36);
+      g.fillStyle = 'rgba(255,255,255,0.22)';
+      g.fillRect(16, 12, 32, 6);
+    });
     if (!cv) return mat(wallCss, 0.8);
     var t = texFrom(cv);
     t.wrapS = THREE.RepeatWrapping;
@@ -255,21 +266,19 @@
       hp.rotation.x = -Math.PI / 2;
       g.add(hp);
     }
-    /* ER canopy, sign, doors and driveway apron on the -Z face */
+    /* ER canopy, sign, doors and driveway apron on the +Z face (Main St side) */
     var cd = 9;
-    g.add(box(26, 0.5, cd, mat('#c8c4b8', 0.7), 0, 5.5, -D / 2 - cd / 2));
-    [[-11, -D / 2 - cd + 1], [11, -D / 2 - cd + 1], [-11, -D / 2 - 1], [11, -D / 2 - 1]].forEach(function (p) {
+    g.add(box(26, 0.5, cd, mat('#c8c4b8', 0.7), 0, 5.5, D / 2 + cd / 2));
+    [[-11, D / 2 + cd - 1], [11, D / 2 + cd - 1], [-11, D / 2 + 1], [11, D / 2 + 1]].forEach(function (p) {
       g.add(cyl(0.35, 5.5, mat('#9a968c', 0.6), p[0], 0, p[1], 8));
     });
-    var er = facePlane(12, 2.2, signMat('EMERGENCY', '#d94f3d', '#ffffff'), 0, 7.4, -D / 2 - 0.07);
-    er.rotation.y = Math.PI;
-    g.add(er);
-    g.add(door(6, 3.2, '#5a6a7a', '-z', W, D, 0));
-    g.add(groundPlane(26, cd + 8, mat('#4a4a4e', 0.95), 0, 0.02, -D / 2 - (cd + 8) / 2));
+    g.add(facePlane(12, 2.2, signMat('EMERGENCY', '#d94f3d', '#ffffff'), 0, 7.4, D / 2 + 0.07));
+    g.add(door(6, 3.2, '#5a6a7a', '+z', W, D, 0));
+    g.add(groundPlane(26, cd + 8, mat('#4a4a4e', 0.95), 0, 0.02, D / 2 + (cd + 8) / 2));
     g.userData.size = { x: W, z: D };
     g.userData.height = H;
-    g.userData.doorSide = '-z';
-    g.userData.canopy = { side: '-z', depth: cd };
+    g.userData.doorSide = '+z';
+    g.userData.canopy = { side: '+z', depth: cd };
     return g;
   }
 
@@ -279,20 +288,21 @@
     var W = 12, D = 10, H = 5;
     g.add(buildingBox(W, H, D, '#d9b48a', { bay: 3 }));
     g.add(box(W + 0.4, 0.6, D + 0.4, mat('#b89a72', 0.8), 0, H, 0));
-    /* shopfront on +Z: display window, door, awning, sign face */
-    g.add(windowPane(5, 2.2, '+z', W, D, -2.4, 1.0, '#f0ece0'));
-    g.add(door(1.6, 2.6, '#4a3a2a', '+z', W, D, 2.8));
-    var aw = box(7.5, 0.12, 2, mat('#c94f4f', 0.6), -1.6, 3.1, D / 2 + 0.9);
-    aw.rotation.x = 0.3;
+    /* shopfront on -X (2nd Ave side, where the Q1 marker sits) */
+    g.add(windowPane(5, 2.2, '-x', W, D, -2.4, 1.0, '#f0ece0'));
+    g.add(door(1.6, 2.6, '#4a3a2a', '-x', W, D, 2.8));
+    var aw = box(2, 0.12, 7.5, mat('#c94f4f', 0.6), -W / 2 - 0.9, 3.1, -1.6);
+    aw.rotation.z = 0.3;
     g.add(aw);
-    g.add(facePlane(9, 1.6, signMat('CORNER SHOP', '#2f5d3a', '#f5f0e0'), 0, 4.1, D / 2 + 0.07));
-    /* second sign on -X for the street corner */
-    var s2 = facePlane(6, 1.4, signMat('SHOP', '#2f5d3a', '#f5f0e0'), -W / 2 - 0.07, 3.6, 0);
-    s2.rotation.y = -Math.PI / 2;
-    g.add(s2);
+    var s1 = facePlane(9, 1.6, signMat('CORNER SHOP', '#2f5d3a', '#f5f0e0'), -W / 2 - 0.07, 4.1, 0);
+    s1.rotation.y = -Math.PI / 2;
+    g.add(s1);
+    /* second sign on +Z for the South St frontage */
+    g.add(facePlane(6, 1.4, signMat('SHOP', '#2f5d3a', '#f5f0e0'), 0, 3.6, D / 2 + 0.07));
     g.userData.size = { x: W, z: D };
     g.userData.height = H;
-    g.userData.doorSide = '+z';
+    g.userData.doorSide = '-x';
+    g.userData.overhang = { awning: 1.9 };
     return g;
   }
 
@@ -308,14 +318,15 @@
     var roof = gableRoof(W, D, 3, mat('#5a5a62', 0.7), false);
     roof.position.y = H;
     g.add(roof);
-    g.add(door(1.4, 2.4, '#e8e4da', '+z', W, D, 0));
-    g.add(windowPane(1.6, 1.4, '+z', W, D, -4, 1.6, '#ffffff'));
-    g.add(windowPane(1.6, 1.4, '+z', W, D, 4, 1.6, '#ffffff'));
-    g.add(box(1, 2.2, 1, mat('#8a5a4a', 0.8), 3.5, H + 1.4, -2));
-    g.add(box(2.4, 0.25, 1.2, mat('#b8b4a8', 0.8), 0, 0, D / 2 + 0.6));
+    g.add(door(1.4, 2.4, '#e8e4da', '-z', W, D, 0));
+    g.add(windowPane(1.6, 1.4, '-z', W, D, -4, 1.6, '#ffffff'));
+    g.add(windowPane(1.6, 1.4, '-z', W, D, 4, 1.6, '#ffffff'));
+    g.add(box(1, 2.2, 1, mat('#8a5a4a', 0.8), 3.5, H + 1.4, 2));
+    g.add(box(2.4, 0.25, 1.2, mat('#b8b4a8', 0.8), 0, 0, -D / 2 - 0.6));
     g.userData.size = { x: W, z: D };
     g.userData.height = H;
-    g.userData.doorSide = '+z';
+    g.userData.doorSide = '-z';
+    g.userData.overhang = { porch: 1.2, roof: 0.3 };
     return g;
   }
 
@@ -364,11 +375,11 @@
       cp.rotation.y = Math.PI / 2;
       g.add(cp);
     }
-    g.add(door(2.2, 3, '#4a3a2a', '+z', W, D, 0));
-    g.add(box(3.4, 0.25, 1.4, mat('#b8b4a8', 0.8), 0, 0, D / 2 + 0.7));
+    /* door on +X under the canopy, opening onto the platform deck */
+    g.add(door(2.2, 3, '#4a3a2a', '+x', W, D, 0));
     g.userData.size = { x: W, z: D };
     g.userData.height = H;
-    g.userData.doorSide = '+z';
+    g.userData.doorSide = '+x';
     g.userData.canopy = { side: '+x', width: cw };
     return g;
   }
@@ -433,7 +444,7 @@
     var W = 18, D = 14, H = 7;
     g.add(buildingBox(W, H, D, '#f0eee6', { bay: 3.2 }));
     g.add(box(W + 0.4, 0.5, D + 0.4, mat('#c8c4b8', 0.8), 0, H, 0));
-    /* red cross sign on +Z above the door */
+    /* red cross sign on +X (the x=100 road side) above the door */
     var xCv = makeCanvas(128, 128, function (c, w, h) {
       c.fillStyle = '#ffffff';
       c.fillRect(0, 0, w, h);
@@ -443,17 +454,20 @@
     });
     if (xCv) {
       var xm = new THREE.MeshStandardMaterial({ map: texFrom(xCv), roughness: 0.6, metalness: 0.02 });
-      g.add(facePlane(3.4, 3.4, xm, 0, 5.2, D / 2 + 0.07));
+      var cross = facePlane(3.4, 3.4, xm, W / 2 + 0.07, 5.2, 0);
+      cross.rotation.y = Math.PI / 2;
+      g.add(cross);
     }
-    g.add(door(2.4, 2.8, '#4a6a8a', '+z', W, D, 0));
-    g.add(box(5, 0.3, 2.2, mat('#d8d4c8', 0.7), 0, 3.4, D / 2 + 1.1));
-    [[-2, D / 2 + 2], [2, D / 2 + 2]].forEach(function (p) {
+    g.add(door(2.4, 2.8, '#4a6a8a', '+x', W, D, 0));
+    g.add(box(2.2, 0.3, 5, mat('#d8d4c8', 0.7), W / 2 + 1.1, 3.4, 0));
+    [[W / 2 + 2, -2], [W / 2 + 2, 2]].forEach(function (p) {
       g.add(cyl(0.12, 3.4, mat('#9a968c', 0.6), p[0], 0, p[1], 6));
     });
-    g.add(box(3, 0.2, 1.2, mat('#b8b4a8', 0.8), 0, 0, D / 2 + 0.6));
+    g.add(box(1.2, 0.2, 3, mat('#b8b4a8', 0.8), W / 2 + 0.6, 0, 0));
     g.userData.size = { x: W, z: D };
     g.userData.height = H;
-    g.userData.doorSide = '+z';
+    g.userData.doorSide = '+x';
+    g.userData.overhang = { doorCanopy: 2.2 };
     return g;
   }
 
