@@ -51,6 +51,9 @@
  * stay as history. undoLast() removes the newest completion
  * (latest `at`; equal timestamps go to the one recorded later).
  *
+ * load() (and the first open) drops null/undefined elements from the
+ * state arrays, so hand-edited localStorage cannot crash the plan.
+ *
  * If localStorage is unavailable (private mode, node) the store keeps
  * working in memory for the page's lifetime.
  */
@@ -89,7 +92,11 @@
     var out = defaultState();
     if (!s || typeof s !== 'object') return out;
     ARRAYS.forEach(function (k) {
-      if (Array.isArray(s[k])) out[k] = s[k];
+      /* drop null/undefined elements: hand-edited localStorage only,
+       * but cheap insurance so a stray null cannot crash the plan */
+      if (Array.isArray(s[k])) {
+        out[k] = s[k].filter(function (x) { return x !== null && x !== undefined; });
+      }
     });
     out.pets.forEach(function (p) {
       if (!Array.isArray(p.needs)) p.needs = [];
