@@ -55,6 +55,18 @@
  * Low-poly, no shadow maps. For moving things add
  * TT.engine.blobShadow(mesh) (mesh must be a direct child of the scene);
  * track pieces sit on the carpet and need none.
+ *
+ *   place(mesh, piece)    — puts a piece mesh on the track: world position
+ *                           via TT.engine.worldOf(piece.x, piece.z),
+ *                           rotation.y = -rot*PI/2 (rot turns 90° clockwise
+ *                           per step seen from above, matching
+ *                           js/track.js edges()), and
+ *                           mesh.userData.__ttFixed = true when
+ *                           piece.fixed — the game tints fixed meshes and
+ *                           the builder refuses to edit them off that
+ *                           flag. Game and builder place every piece mesh
+ *                           through this. Needs TT.engine loaded (the load
+ *                           order has engine.js before pieces.js).
  */
 (function () {
   'use strict';
@@ -406,6 +418,15 @@
     return g;
   }
 
+  /* Place a piece mesh on the track (see the header). Returns the mesh. */
+  function place(mesh, piece) {
+    var w = TT.engine.worldOf(piece.x, piece.z);
+    mesh.position.set(w.x, 0, w.z);
+    mesh.rotation.y = -(piece.rot || 0) * Math.PI / 2;
+    if (piece.fixed) mesh.userData.__ttFixed = true;
+    return mesh;
+  }
+
   TT.pieces = {
     straight: straight,
     curve: curve,
@@ -415,6 +436,7 @@
     house: house,
     parcel: parcel,
     bufferStop: bufferStop,
+    place: place,
     /* helpers for the game (not part of the pinned contract) */
     RAIL_TOP: RAIL_TOP,
     GAUGE: GAUGE

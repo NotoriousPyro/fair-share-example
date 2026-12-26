@@ -71,16 +71,14 @@
   var engine = TT.engine.init(view);
   var scene = engine.scene;
 
-  /* piece meshes */
+  /* piece meshes, placed through TT.pieces.place like the game does */
   var junctionMeshes = {};
   LAYOUT.forEach(function (p) {
     var piece = TT.track.get(track, p[0], p[1]);
     var mesh = piece.type === 'straight' ? TT.pieces.straight()
       : piece.type === 'curve' ? TT.pieces.curve()
       : TT.pieces.junction(piece.state);
-    var w = TT.engine.worldOf(p[0], p[1]);
-    mesh.position.set(w.x, 0, w.z);
-    mesh.rotation.y = -piece.rot * Math.PI / 2;
+    TT.pieces.place(mesh, piece);
     scene.add(mesh);
     if (piece.type === 'junction') junctionMeshes[p[0] + ',' + p[1]] = mesh;
   });
