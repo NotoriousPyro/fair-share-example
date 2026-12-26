@@ -120,6 +120,11 @@ TT.ui = (function () {
     hudTop.appendChild(refs.btnMute);
     hudTop.appendChild(refs.btnMenu);
     hud.appendChild(hudTop);
+    /* the standing rule of driving, always visible while driving */
+    refs.driveTip = el('div', 'tt-drive-tip tt-hidden',
+      'Stop at the depot to load parcels - stop at each house to deliver');
+    refs.driveTip.id = 'drive-tip';
+    hud.appendChild(refs.driveTip);
     var hudButtons = el('div', 'tt-hud-buttons');
     refs.btnGo = button('hud-go', 'Go', 'tt-drive-btn tt-green');
     refs.btnStop = button('hud-stop', 'Stop', 'tt-drive-btn tt-red');
@@ -275,6 +280,10 @@ TT.ui = (function () {
       b.disabled = buildMode;
       b.classList.toggle('tt-disabled', buildMode);
     });
+    // the driving rule line is for driving, not for building
+    if (refs.driveTip) refs.driveTip.classList.toggle('tt-hidden', buildMode);
+    // phone CSS hides the inert button grid entirely while building
+    if (refs.play) refs.play.classList.toggle('tt-building', buildMode);
   }
   function setBuildMode(on) {
     buildMode = !!on;
