@@ -1,0 +1,398 @@
+/* Real Car — js/models/street.js: street furniture and mission markers.
+ * Classic script; defines window.RC.models.street. Needs
+ * js/vendor/three.min.js (window.THREE); works standalone — no other RC
+ * file is needed to build the meshes.
+ *
+ * Conventions (projects/real-car/plan.md addendum 2): units are meters,
+ * +Y up, north = -Z. Every factory returns a NEW THREE.Group (or Mesh for
+ * single-plane road paint) whose origin is at the ground center.
+ * userData.size = {x, z} in meters, userData.height where it matters.
+ * Models face -Z at rotation.y = 0 unless noted; the world rotates them
+ * to match the road. THREE is only touched inside function bodies, never
+ * at top level, so script order never matters. Materials are created per
+ * call — no module-level material caches, so a per-instance tint or
+ * dispose never leaks into other instances. All textures are
+ * canvas-generated in this file — no external images (file:// rule).
+ * Factories also work with global.THREE set and no document (textures
+ * fall back to plain colors).
+ *
+ *   trafficLight()   pole at the origin, arm along +X, signal head at the
+ *                   arm end with three lamps stacked red/yellow/green on
+ *                   its -Z face (the face looking at oncoming traffic at
+ *                   rotation.y = 0). userData.lamps = {red, yellow, green}
+ *                   holds the three emissive lamp MATERIALS; the world
+ *                   switches them per approach, e.g.
+ *                     lamps.red.emissiveIntensity = on ? 1 : 0.05
+ *                   Default state: red on, yellow/green dim.
+ *   streetlight()    9 m pole at the origin, arm along +X, lamp head with
+ *                   an emissive warm-white lamp material in
+ *                   userData.lamps = {lamp} (world switches it the same
+ *                   way, or leaves it on at night).
+ *   guardrail(length) W-beam guardrail segment running along X, centered
+ *                   on the origin, rail face toward +Z (rotate so the
+ *                   face looks at the road). length in meters, default 8;
+ *                   posts every 2 m. userData.size.x = length.
+ *   gantry(signs)    highway overhead sign gantry spanning X (posts at
+ *                   x = +-10, truss beam at y ~6, two green sign boards
+ *                   hanging at x = -+4.5, faces toward -Z). signs is
+ *                   undefined (blank bordered boards), a string (both
+ *                   boards show it) or [left, right]. Board meshes are
+ *                   named 'signL'/'signR' and listed in userData.signs so
+ *                   the world can re-texture them.
+ *   roadPaint(type, length) flat road-marking piece authored 0.03 above
+ *                   the group origin (place the group on the road
+ *                   surface). Types:
+ *                     'dash'         white lane dash, 3 x 0.15 (Mesh)
+ *                     'solid'        white edge line, length x 0.15,
+ *                                    length default 4 (Mesh)
+ *                     'doubleYellow' two yellow lines, length x 0.44
+ *                                    overall, length default 4 (Group)
+ *                     'crosswalk'    zebra bars 12 x 3 overall, bars long
+ *                                    along Z (Group; rotate for avenues)
+ *                     'stopline'     white stop bar 6 x 0.4 (Mesh)
+ *                   Unknown types fall back to 'dash'.
+ *   markerRing()     mission target ring: emissive gold ground ring
+ *                   (meshes named 'ring') plus a translucent vertical
+ *                   light beam ('beam') so it reads from the chase
+ *                   camera. Unlit-bright materials, visible day or night.
+ *   markerArrow()    mission target arrow: emissive gold downward arrow
+ *                   (cone + shaft, mesh group named 'arrow') hovering at
+ *                   y ~5.3 above the origin; the world bobs it if it
+ *                   wants. Clearly visible from the chase camera.
+ */
+(function () {
+  'use strict';
+
+  var root = typeof window !== 'undefined' ? window : global;
+  var RC = root.RC = root.RC || {};
+  var models = RC.models = RC.models || {};
+
+  /* ---- shared helpers; THREE is only touched inside these bodies ---- */
+
+  /* Materials are created PER CALL — no module-level material caches, so
+   * a per-instance tint or dispose never leaks into other instances. */
+  function mat(css, roughness, metalness) {
+    return new THREE.MeshStandardMaterial({
+      color: css,
+      roughness: roughness === undefined ? 0.55 : roughness,
+      metalness: metalness === undefined ? 0.02 : metalness
+    });
+  }
+
+  /* Self-lit material for lamps and markers: dark base color, strong
+   * emissive so it reads as glowing day or night. */
+  function glowMat(emissiveCss, intensity) {
+    return new THREE.MeshStandardMaterial({
+      color: '#1a1a1a',
+      emissive: emissiveCss,
+      emissiveIntensity: intensity === undefined ? 1 : intensity,
+      roughness: 0.4,
+      metalness: 0
+    });
+  }
+
+  function prep(m) {
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  }
+
+  /* Box whose BOTTOM sits at yBase. */
+  function box(w, h, d, material, x, yBase, z) {
+    var m = prep(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material));
+    m.position.set(x || 0, (yBase || 0) + h / 2, z || 0);
+    return m;
+  }
+
+  function cyl(r, h, material, x, yBase, z, seg) {
+    var m = prep(new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg || 10), material));
+    m.position.set(x || 0, (yBase || 0) + h / 2, z || 0);
+    return m;
+  }
+
+  /* Flat plane facing +Y (ground decals: road paint, marker ring). */
+  function groundPlane(w, d, material, x, y, z) {
+    var m = prep(new THREE.Mesh(new THREE.PlaneGeometry(w, d), material));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x || 0, y === undefined ? 0.03 : y, z || 0);
+    return m;
+  }
+
+  /* Vertical plane; faces +Z unless the caller rotates the mesh. */
+  function facePlane(w, h, material, x, y, z) {
+    var m = prep(new THREE.Mesh(new THREE.PlaneGeometry(w, h), material));
+    m.position.set(x || 0, y || 0, z || 0);
+    return m;
+  }
+
+  function makeCanvas(w, h, draw) {
+    if (typeof document === 'undefined') return null;
+    var c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    draw(c.getContext('2d'), w, h);
+    return c;
+  }
+
+  function texFrom(canvas) {
+    var t = new THREE.CanvasTexture(canvas);
+    if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  }
+
+  /* Sign face material: green highway board, white border, optional text. */
+  function signFaceMat(text) {
+    var cv = makeCanvas(512, 160, function (g, w, h) {
+      g.fillStyle = '#1f6b3a';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#f0f0e8';
+      g.lineWidth = 6;
+      g.strokeRect(5, 5, w - 10, h - 10);
+      if (text) {
+        g.fillStyle = '#f0f0e8';
+        g.font = 'bold 54px sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(text, w / 2, h / 2 + 4, w - 40);
+      }
+    });
+    if (!cv) return mat('#1f6b3a', 0.6);
+    return new THREE.MeshStandardMaterial({ map: texFrom(cv), roughness: 0.6, metalness: 0.02 });
+  }
+
+  /* Paint material: matte, polygon-offset so it never z-fights the road. */
+  function paintMat(css) {
+    var m = new THREE.MeshStandardMaterial({
+      color: css, roughness: 0.9, metalness: 0,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+    });
+    return m;
+  }
+
+  /* ---- the factories ---- */
+
+  function trafficLight() {
+    var g = new THREE.Group();
+    g.name = 'trafficLight';
+    var poleMat = mat('#5a5f66', 0.5, 0.4);
+    g.add(cyl(0.16, 5.8, poleMat, 0, 0, 0, 10));
+    g.add(cyl(0.3, 0.25, mat('#4a4f56', 0.6, 0.3), 0, 0, 0, 10));
+    /* arm along +X, head hanging at its end */
+    g.add(box(3.6, 0.16, 0.16, poleMat, 1.8, 5.64, 0));
+    var headX = 3.4;
+    g.add(box(0.9, 2.4, 0.5, mat('#2e3238', 0.6, 0.3), headX, 3.4, 0));
+    g.add(box(1.0, 0.12, 0.6, mat('#2e3238', 0.6, 0.3), headX, 5.8, 0));
+    /* three lamps on the -Z face, red on top; each its own material so
+     * the world can switch them via userData.lamps */
+    var lamps = {
+      red: glowMat('#ff2a1a', 1),
+      yellow: glowMat('#ffc21a', 0.05),
+      green: glowMat('#2aff5a', 0.05)
+    };
+    [['red', 5.35], ['yellow', 4.6], ['green', 3.85]].forEach(function (row) {
+      var lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.1, 16), lamps[row[0]]);
+      lamp.rotation.x = Math.PI / 2;
+      lamp.position.set(headX, row[1], -0.3);
+      g.add(lamp);
+      /* visor hood above each lamp */
+      var hood = box(0.66, 0.08, 0.3, mat('#2e3238', 0.6, 0.3), headX, row[1] + 0.3, -0.42);
+      hood.rotation.x = -0.35;
+      g.add(hood);
+    });
+    g.userData.lamps = lamps;
+    g.userData.size = { x: 4.1, z: 0.7 };
+    g.userData.height = 5.9;
+    g.userData.face = '-z';
+    return g;
+  }
+
+  function streetlight() {
+    var g = new THREE.Group();
+    g.name = 'streetlight';
+    var poleMat = mat('#5a5f66', 0.5, 0.4);
+    g.add(cyl(0.25, 0.3, mat('#4a4f56', 0.6, 0.3), 0, 0, 0, 10));
+    g.add(cyl(0.12, 9, poleMat, 0, 0.3, 0, 10));
+    g.add(box(2.2, 0.12, 0.12, poleMat, 1.1, 8.9, 0));
+    g.add(box(0.7, 0.22, 0.4, mat('#3a3f46', 0.5, 0.4), 2.1, 8.7, 0));
+    var lampMat = glowMat('#ffe9b0', 1);
+    var lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.08, 12), lampMat);
+    lamp.position.set(2.1, 8.66, 0);
+    g.add(lamp);
+    g.userData.lamps = { lamp: lampMat };
+    g.userData.size = { x: 2.6, z: 0.5 };
+    g.userData.height = 9.2;
+    return g;
+  }
+
+  function guardrail(length) {
+    var L = length === undefined ? 8 : length;
+    var g = new THREE.Group();
+    g.name = 'guardrail';
+    var steel = mat('#b8bcc0', 0.35, 0.7);
+    var post = mat('#8a8f96', 0.5, 0.5);
+    var n = Math.max(2, Math.round(L / 2) + 1);
+    for (var i = 0; i < n; i++) {
+      var x = -L / 2 + (L * i) / (n - 1);
+      g.add(box(0.12, 0.75, 0.14, post, x, 0, 0));
+    }
+    /* W-beam: two horizontal rails on the +Z face of the posts */
+    g.add(box(L, 0.15, 0.05, steel, 0, 0.62, 0.1));
+    g.add(box(L, 0.15, 0.05, steel, 0, 0.4, 0.1));
+    g.add(box(L, 0.06, 0.09, steel, 0, 0.53, 0.08));
+    g.userData.size = { x: L, z: 0.25 };
+    g.userData.height = 0.85;
+    g.userData.face = '+z';
+    return g;
+  }
+
+  function gantry(signs) {
+    var g = new THREE.Group();
+    g.name = 'gantry';
+    var steel = mat('#9aa0a8', 0.45, 0.6);
+    /* posts at x = +-10, truss beam across the top */
+    [-10, 10].forEach(function (x) {
+      g.add(box(0.35, 6.5, 0.35, steel, x, 0, 0));
+      g.add(box(0.7, 0.3, 0.7, mat('#7a8088', 0.6, 0.4), x, 0, 0));
+    });
+    g.add(box(20.7, 0.3, 0.3, steel, 0, 6.2, 0));
+    g.add(box(20.7, 0.3, 0.3, steel, 0, 5.2, 0));
+    for (var i = 0; i < 8; i++) {
+      var d = box(2.9, 0.12, 0.12, steel, -8.75 + i * 2.5, 5.35, 0);
+      d.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.42;
+      g.add(d);
+    }
+    /* two green sign boards hanging under the truss, faces toward -Z */
+    var texts = signs === undefined ? [null, null]
+      : (typeof signs === 'string' ? [signs, signs] : [signs[0], signs[1]]);
+    var signMeshes = [];
+    [['signL', -4.5, texts[0]], ['signR', 4.5, texts[1]]].forEach(function (row) {
+      var bx = row[1];
+      g.add(box(8, 3, 0.12, mat('#1f6b3a', 0.6), bx, 3.3, 0));
+      [-3, 3].forEach(function (hx) {
+        g.add(box(0.1, 0.5, 0.1, steel, bx + hx, 6.3, 0));
+      });
+      var face = facePlane(7.7, 2.7, signFaceMat(row[2]), bx, 4.8, -0.15);
+      face.rotation.y = Math.PI;
+      face.name = row[0];
+      g.add(face);
+      signMeshes.push(face);
+    });
+    g.userData.signs = signMeshes;
+    g.userData.size = { x: 20.7, z: 0.7 };
+    g.userData.height = 6.5;
+    g.userData.face = '-z';
+    return g;
+  }
+
+  function roadPaint(type, length) {
+    var t = type || 'dash';
+    var white = paintMat('#f0f0e8');
+    var yellow = paintMat('#e8c21a');
+    if (t === 'solid') {
+      var L = length === undefined ? 4 : length;
+      var m = groundPlane(L, 0.15, white, 0, 0.03, 0);
+      m.name = 'roadPaint';
+      m.userData.size = { x: L, z: 0.15 };
+      return m;
+    }
+    if (t === 'doubleYellow') {
+      var L2 = length === undefined ? 4 : length;
+      var g2 = new THREE.Group();
+      g2.name = 'roadPaint';
+      g2.add(groundPlane(L2, 0.12, yellow, 0, 0.03, -0.16));
+      g2.add(groundPlane(L2, 0.12, yellow, 0, 0.03, 0.16));
+      g2.userData.size = { x: L2, z: 0.44 };
+      return g2;
+    }
+    if (t === 'crosswalk') {
+      var g3 = new THREE.Group();
+      g3.name = 'roadPaint';
+      for (var i = 0; i < 9; i++) {
+        g3.add(groundPlane(0.6, 3, white, -4.8 + i * 1.2, 0.03, 0));
+      }
+      g3.userData.size = { x: 12, z: 3 };
+      return g3;
+    }
+    if (t === 'stopline') {
+      var m4 = groundPlane(6, 0.4, white, 0, 0.03, 0);
+      m4.name = 'roadPaint';
+      m4.userData.size = { x: 6, z: 0.4 };
+      return m4;
+    }
+    /* 'dash' and unknown types */
+    var m5 = groundPlane(3, 0.15, white, 0, 0.03, 0);
+    m5.name = 'roadPaint';
+    m5.userData.size = { x: 3, z: 0.15 };
+    return m5;
+  }
+
+  function markerRing() {
+    var g = new THREE.Group();
+    g.name = 'markerRing';
+    var gold = '#ffc722';
+    var ring = new THREE.Mesh(
+      new THREE.RingGeometry(2.2, 3.2, 40),
+      new THREE.MeshBasicMaterial({ color: gold, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.06;
+    ring.name = 'ring';
+    g.add(ring);
+    var inner = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 1.3, 32),
+      new THREE.MeshBasicMaterial({ color: gold, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
+    );
+    inner.rotation.x = -Math.PI / 2;
+    inner.position.y = 0.06;
+    g.add(inner);
+    var beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.7, 2.7, 14, 24, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: gold, transparent: true, opacity: 0.14,
+        side: THREE.DoubleSide, depthWrite: false
+      })
+    );
+    beam.position.y = 7;
+    beam.name = 'beam';
+    g.add(beam);
+    g.userData.size = { x: 6.4, z: 6.4 };
+    g.userData.height = 14;
+    return g;
+  }
+
+  function markerArrow() {
+    var g = new THREE.Group();
+    g.name = 'markerArrow';
+    var gold = '#ffc722';
+    var arrow = new THREE.Group();
+    arrow.name = 'arrow';
+    var headMat = glowMat(gold, 1);
+    var cone = new THREE.Mesh(new THREE.ConeGeometry(1.35, 2.6, 4), headMat);
+    cone.rotation.x = Math.PI;
+    cone.rotation.y = Math.PI / 4;
+    cone.position.y = 5.3;
+    arrow.add(cone);
+    var shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 2.6, 10), headMat);
+    shaft.position.y = 7.9;
+    arrow.add(shaft);
+    var cap = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), headMat);
+    cap.position.y = 9.2;
+    arrow.add(cap);
+    g.add(arrow);
+    g.userData.size = { x: 2.7, z: 2.7 };
+    g.userData.height = 9.5;
+    g.userData.hoverY = 5.3;
+    return g;
+  }
+
+  models.street = {
+    trafficLight: trafficLight,
+    streetlight: streetlight,
+    guardrail: guardrail,
+    gantry: gantry,
+    roadPaint: roadPaint,
+    markerRing: markerRing,
+    markerArrow: markerArrow
+  };
+})();
