@@ -334,8 +334,11 @@
 
   function renderComing() {
     var state = PC.store.get();
-    var items = PC.plan.comingUp(state, todayStr(), 30);
-    content.appendChild(el('h2', 'section-title', 'Next 30 days'));
+    /* 90 days so jobs coming back after weeks or months (a vet visit
+       in March, monthly worm tablets) show up in time; the plan
+       function keeps its 30-day default for other callers */
+    var items = PC.plan.comingUp(state, todayStr(), 90);
+    content.appendChild(el('h2', 'section-title', 'Next 90 days'));
     if (!items.length) {
       content.appendChild(el('p', 'muted', 'Nothing coming up.'));
       return;
