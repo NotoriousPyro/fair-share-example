@@ -296,6 +296,14 @@ TT.ui = (function () {
       buildMode = state.building;
       applyBuildMode();
     }
+    /* at a standstill Slower would do nothing, and at the top notch Faster
+       would: grey them out so the offered controls match what works */
+    if (!buildMode) {
+      refs.btnSlower.disabled = state.speed <= 0;
+      refs.btnSlower.classList.toggle('tt-disabled', state.speed <= 0);
+      refs.btnFaster.disabled = state.speed >= 3;
+      refs.btnFaster.classList.toggle('tt-disabled', state.speed >= 3);
+    }
     var names = ['Stopped', 'Slow', 'Medium', 'Fast'];
     refs.hudSpeed.textContent = 'Speed: ' + (names[state.speed] || 'Stopped');
     refs.hudParcels.textContent = 'Parcels: ' + state.aboard;

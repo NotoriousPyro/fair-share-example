@@ -8,7 +8,6 @@ TT.app = (function () {
   var levels = [];
   var current = null; // { mode, level, track, name, game, builder, builderCb, pollTimer }
   var app = { boot: boot, current: null };
-  var engineReady = false;
   var FREE_TOOLS = ['straight', 'curve', 'junction', 'depot', 'house', 'erase'];
   var LEVEL_TOOLS = ['straight', 'curve', 'junction', 'erase'];
 
@@ -252,13 +251,18 @@ TT.app = (function () {
   }
 
   /* ----- boot ----- */
+  var booted = false;
   function boot() {
     TT.store.load();
     TT.sound.syncFromStore();
-    TT.ui.init(document.getElementById('app'));
-    if (!engineReady && TT.engine.init) {
-      TT.engine.init(TT.ui.stage()); // once, for the app's lifetime
-      engineReady = true;
+    if (!booted) {
+      /* the DOM and the engine are built exactly once: ui.init would wipe
+       * the stage (and the canvas in it), and the engine is a singleton.
+       * A re-boot only re-reads the store and returns to the menu; a real
+       * page reload rebuilds everything from scratch. */
+      TT.ui.init(document.getElementById('app'));
+      if (TT.engine.init) TT.engine.init(TT.ui.stage()); // once, for the app's lifetime
+      booted = true;
     }
     levels = TT.levels.list();
     app.current = null;

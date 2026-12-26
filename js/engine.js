@@ -34,6 +34,14 @@
  *   After init the module also exposes .renderer, .scene and .camera, so
  *     guest modules (game, builder) can add their meshes and listen on the
  *     canvas without owning the engine.
+ *   TT.engine.setViewInset(bottomPx) — reserves bottomPx of the container's
+ *     height below the canvas (for a palette bar that overlays the
+ *     container's bottom edge): the drawing buffer, the camera aspect and
+ *     the overview framing all use the reduced height, and cellAt() stays
+ *     consistent because it reads the canvas's own rect. setViewInset(0)
+ *     restores the full height.
+ *   TT.engine.onResize(cb) returns an unsubscribe function, so a screen
+ *     that registers a callback can remove it again on exit.
  *
  * Grids: cells are integer (x, z), x east, z south; a cols x rows grid
  * spans world x in [-1, 2*cols-1], z in [-1, 2*rows-1].
@@ -67,6 +75,7 @@
   var gridCols = 0;
   var gridRows = 0;
   var overviewArgs = null; /* re-fit the overview when the size changes */
+  var viewInset = 0;       /* px of container height reserved below the canvas */
 
   var resizeCbs = [];
   var blobShadows = []; /* [{target, shadow}] */
@@ -84,8 +93,12 @@
 
   function applySize() {
     var s = sizeOf();
-    renderer.setSize(s.width, s.height, false);
-    camera.aspect = s.width / s.height;
+    var h = Math.max(1, s.height - viewInset);
+    renderer.setSize(s.width, h, false);
+    /* the canvas keeps the width of the container but gives up the inset
+     * strip at the bottom, so an overlay bar there covers no track */
+    renderer.domElement.style.height = h + 'px';
+    camera.aspect = s.width / h;
     /* narrow portrait screens would otherwise see a tiny slice of the
      * track: widen the vertical fov so the horizontal view stays usable */
     var aspect = camera.aspect;
@@ -335,6 +348,15 @@
     onResize: function (cb) {
       resizeCbs.push(cb);
       if (renderer) cb(sizeOf()); /* late registrants get the current size */
+      return function () {
+        var i = resizeCbs.indexOf(cb);
+        if (i >= 0) resizeCbs.splice(i, 1);
+      };
+    },
+
+    setViewInset: function (bottomPx) {
+      viewInset = Math.max(0, Math.round(bottomPx || 0));
+      if (renderer && container) applySize();
     },
 
     cellAt: function (clientX, clientY) {
