@@ -67,6 +67,13 @@
  *                           flag. Game and builder place every piece mesh
  *                           through this. Needs TT.engine loaded (the load
  *                           order has engine.js before pieces.js).
+ *   tintFixed(mesh)       — greys a fixed piece's materials so it reads as
+ *                           unmovable. The greying keeps each material's
+ *                           relative luminance, so a junction's live branch
+ *                           still stands out from its dead one; it is
+ *                           idempotent, and safe to call again after
+ *                           setState() (which restores the shared
+ *                           materials) to re-grey a switched junction.
  */
 (function () {
   'use strict';
@@ -86,10 +93,27 @@
     });
   }
 
+  /* Darken/lighten a color by factor f. Accepts anything THREE.Color
+   * accepts (0xRRGGBB, '#rrggbb', 'red', ...): callers pass level house
+   * colors as CSS strings and palette colors as names, and a bit-shift
+   * on a string would come out NaN (black). Numeric input keeps the old
+   * raw-byte path; strings round-trip through THREE.Color in sRGB. */
   function shade(color, f) {
-    var r = Math.min(255, Math.round(((color >> 16) & 255) * f));
-    var g = Math.min(255, Math.round(((color >> 8) & 255) * f));
-    var b = Math.min(255, Math.round((color & 255) * f));
+    var r, g, b;
+    if (typeof color === 'number') {
+      r = (color >> 16) & 255;
+      g = (color >> 8) & 255;
+      b = color & 255;
+    } else {
+      var c = new THREE.Color(color);
+      c.convertLinearToSRGB();
+      r = c.r * 255;
+      g = c.g * 255;
+      b = c.b * 255;
+    }
+    r = Math.min(255, Math.round(r * f));
+    g = Math.min(255, Math.round(g * f));
+    b = Math.min(255, Math.round(b * f));
     return (r << 16) | (g << 8) | b;
   }
 
@@ -427,6 +451,33 @@
     return mesh;
   }
 
+  /* Grey a fixed piece's materials (see the header). Each source material
+   * maps to one cached grey clone, so every fixed piece shares the same
+   * greys and re-tinting never compounds. */
+  var tintCache = {};
+  var tintedIds = {};
+  function tintFixed(mesh) {
+    mesh.traverse(function (o) {
+      if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
+      var src = o.material;
+      if (tintedIds[src.uuid]) return; /* already greyed */
+      var t = tintCache[src.uuid];
+      if (!t) {
+        t = src.clone();
+        if (t.color) {
+          var c = t.color;
+          var lum = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+          var v = Math.min(0.95, 0.12 + lum * 0.8);
+          t.color.setRGB(v, v * 0.98, v * 0.93); /* a warm grey */
+        }
+        tintCache[src.uuid] = t;
+        tintedIds[t.uuid] = true;
+      }
+      o.material = t;
+    });
+    return mesh;
+  }
+
   TT.pieces = {
     straight: straight,
     curve: curve,
@@ -437,6 +488,7 @@
     parcel: parcel,
     bufferStop: bufferStop,
     place: place,
+    tintFixed: tintFixed,
     /* helpers for the game (not part of the pinned contract) */
     RAIL_TOP: RAIL_TOP,
     GAUGE: GAUGE

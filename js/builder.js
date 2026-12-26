@@ -27,8 +27,12 @@
  * - Drag with the straight tool: lays a run of straights in ONE gesture, each
  *   cell auto-rotated to the drag direction. The rotation is found through
  *   TT.track.edges (not hardcoded), so it stays right if track.js changes.
- *   Occupied cells are skipped mid-drag. Drag with the erase tool erases the
- *   cells it crosses. One gesture = one undo entry.
+ *   A run only starts once the pointer has walked at least two cells from
+ *   the press cell: a press that drifts one cell and releases is a TAP at
+ *   the press cell (one piece), not a two-piece run, and taps with the
+ *   other tools are never swallowed by a small drift. Occupied cells are
+ *   skipped mid-drag. Drag with the erase tool erases the cells it crosses.
+ *   One gesture = one undo entry.
  * - The erase tool removes track pieces only. Depot and houses are toggled
  *   with their own tools (tap the depot/house cell again to remove it), so a
  *   level's pre-placed depot/houses cannot be erased by accident.
@@ -39,13 +43,21 @@
  *   (free play), so a level's depot/houses survive CLEAR.
  * - Fixed pieces (piece.fixed) cannot be built over, rotated, erased or
  *   cleared unless opts.allowFixedEdits is true.
- * - Rendering: the builder opens an engine inside the container
- *   (TT.engine.init) and drives it through the TT.engine module functions
- *   (overview, onResize, startLoop, stopLoop, cellAt, worldOf). The engine
- *   loop eases the camera and draws, so the loop callback renders nothing
- *   (one draw per frame). The builder lays visible grid lines over the
- *   track area when THREE is present — the real carpet has no cells drawn
- *   on it, and a person needs to see the cells they tap.
+ * - Rendering: the engine is an app-lifetime singleton owned by the app;
+ *   the builder is a GUEST. It never calls TT.engine.init and never removes
+ *   the canvas: it clears the scene on entry (TT.engine.clearScene), adds
+ *   its meshes to TT.engine.scene, and drives the shared engine through the
+ *   module functions (overview, onResize, startLoop, stopLoop, cellAt,
+ *   worldOf). The engine loop eases the camera and draws, so the loop
+ *   callback renders nothing (one draw per frame). Because the palette bar
+ *   overlays the container's bottom edge, the builder reserves that strip
+ *   with TT.engine.setViewInset(palette height) so the whole grid — bottom
+ *   row included — stays visible and tappable above the palette, and
+ *   restores setViewInset(0) on destroy. The builder lays visible grid
+ *   lines over the track area when THREE is present — the real carpet has
+ *   no cells drawn on it, and a person needs to see the cells they tap.
+ *   Depot and house meshes get TT.engine.blobShadow soft shadows (removed
+ *   again when the mesh is removed or the builder closes).
  *   Piece meshes come from the TT.pieces factories, placed through
  *   TT.pieces.place(mesh, piece) when the host provides it (manual
  *   fallback: same convention), at TT.engine.worldOf(x,z) with
@@ -61,10 +73,11 @@
  *   tint them. Junction meshes are rebuilt when their state changes (the
  *   factory takes the state and highlights the live branch).
  * - destroy() stops the loop, removes listeners, the palette DOM and the
- *   engine's render surface (renderer.domElement) from the container, then
- *   calls cb.onExit() once (game.build() opens the builder
- *   over the paused game and resumes when the builder closes). The Done
- *   button simply calls destroy().
+ *   builder's own meshes (and their blob shadows) from the shared scene,
+ *   restores the view inset, then calls cb.onExit() once (game.build()
+ *   opens the builder over the paused game and resumes when the builder
+ *   closes). The Done button simply calls destroy(). The engine and its
+ *   canvas stay untouched — the app owns them.
  */
 (function (root, factory) {
   var TT = (root.TT = root.TT || {});
@@ -99,7 +112,7 @@
   var CSS =
     '.ttb-root{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;gap:6px;' +
     'padding:6px;pointer-events:none;box-sizing:border-box}' +
-    '.ttb-palette{display:flex;flex-wrap:wrap;gap:6px;overflow-x:auto;pointer-events:auto;touch-action:pan-x;padding-bottom:2px}' +
+    '.ttb-palette{display:flex;flex-wrap:wrap;gap:6px;overflow-x:auto;pointer-events:auto;touch-action:pan-x;padding-bottom:2px;justify-content:center}' +
     '.ttb-actions{display:flex;gap:6px;pointer-events:auto;justify-content:flex-end}' +
     '.ttb-tool,.ttb-btn{flex:0 0 auto;min-width:44px;min-height:44px;padding:8px 12px;font-size:16px;' +
     'border:2px solid #6b4a2b;border-radius:12px;background:#fff8ec;color:#3a2a18;' +
@@ -133,13 +146,14 @@
       container.style.position = 'relative';
     }
 
-    // --- engine (pinned signatures only) ---
-    var eng = TT.engine.init(container);
-    var scene = eng.scene;
+    // --- engine (guest: the app owns the singleton and its canvas) ---
+    if (TT.engine.clearScene) TT.engine.clearScene(); // screens clear on entry
+    var scene = TT.engine.scene;
     TT.engine.overview(track.cols, track.rows);
-    if (eng.renderer && eng.renderer.domElement) {
-      eng.renderer.domElement.style.touchAction = 'none';
-      eng.renderer.domElement.style.userSelect = 'none';
+    var canvas = TT.engine.renderer && TT.engine.renderer.domElement;
+    if (canvas) {
+      canvas.style.touchAction = 'none';
+      canvas.style.userSelect = 'none';
     }
 
     // --- grid lines over the track area (cell edges derived from
@@ -340,6 +354,8 @@
         tool: currentTool,
         startCell: cell,
         lastCell: cell,
+        walk: [],      /* cells stepped into since the press, with dirs */
+        laid: 0,       /* how many walk entries the run has laid so far */
         snap: null,
         dragged: false,
         pointerId: e.pointerId,
@@ -364,20 +380,34 @@
         gesture.lastCell = cell;
         return;
       }
-      var first = !gesture.dragged;
-      gesture.dragged = true;
-      if (gesture.tool === 'straight') {
-        if (first) layStraight(gesture.startCell, path[0].dir);
-        for (var i = 0; i < path.length; i++) layStraight(path[i], path[i].dir);
-      } else if (gesture.tool === 'erase') {
-        for (var j = 0; j < path.length; j++) eraseCell(path[j]);
-      }
+      for (var i = 0; i < path.length; i++) gesture.walk.push(path[i]);
       gesture.lastCell = cell;
+      if (gesture.tool === 'straight') {
+        /* a run starts only once the pointer has walked two cells from the
+         * press cell; a one-cell drift stays a tap (see onUp), so one
+         * gesture lays exactly the pieces the person intended */
+        if (!gesture.dragged && gesture.walk.length >= 2) {
+          gesture.dragged = true;
+          layStraight(gesture.startCell, gesture.walk[0].dir);
+          gesture.laid = 0;
+        }
+        if (gesture.dragged) {
+          for (var j = gesture.laid; j < gesture.walk.length; j++) {
+            layStraight(gesture.walk[j], gesture.walk[j].dir);
+          }
+          gesture.laid = gesture.walk.length;
+        }
+      } else if (gesture.tool === 'erase') {
+        for (var k = 0; k < path.length; k++) eraseCell(path[k]);
+      }
     }
 
     function onUp(e) {
       if (destroyed || !samePointer(e)) return;
       var g = gesture;
+      /* a press that never became a run is a tap at the press cell, even
+       * when the pointer drifted a cell on the way; taps with the curve,
+       * junction, depot and house tools are never swallowed by a drift */
       if (!g.dragged && g.tool !== 'erase') applyTap(g.tool, g.startCell);
       gesture = null;
       if (g.snap) pushUndo(g.snap);
@@ -527,6 +557,18 @@
     rootEl.appendChild(paletteEl);
     rootEl.appendChild(actionsEl);
     container.appendChild(rootEl);
+    /* the palette bar overlays the container's bottom edge: reserve that
+     * strip below the canvas so the whole grid — bottom row included —
+     * stays visible and tappable above the palette */
+    var lastInset = -1;
+    function applyInset() {
+      var h = rootEl.offsetHeight;
+      if (h !== lastInset) {
+        lastInset = h;
+        if (TT.engine.setViewInset) TT.engine.setViewInset(h);
+      }
+    }
+    applyInset();
     TT.engine.overview(track.cols, track.rows); // re-frame now that the palette exists
     refreshToolButtons();
     refreshUndoBtn();
@@ -553,6 +595,25 @@
       else placeMesh(mesh, piece.x, piece.z, piece.rot);
       if (mesh.userData) mesh.userData.__ttFixed = !!piece.fixed;
       mesh.__ttFixed = !!piece.fixed; // renderers may tint fixed pieces
+      if (piece.fixed && TT.pieces.tintFixed) TT.pieces.tintFixed(mesh);
+    }
+
+    /* detach a mesh and its blob shadow (if any) from the shared scene */
+    function removeMesh(m) {
+      if (!m) return;
+      if (m.userData && m.userData.__ttShadow && TT.engine.removeBlobShadow) {
+        TT.engine.removeBlobShadow(m.userData.__ttShadow);
+        m.userData.__ttShadow = null;
+      }
+      scene.remove(m);
+    }
+
+    /* soft shadow under a raised mesh (depot, houses); track pieces sit on
+     * the carpet and need none */
+    function addShadow(m) {
+      if (m && !m.userData.__ttShadow && TT.engine.blobShadow) {
+        m.userData.__ttShadow = TT.engine.blobShadow(m);
+      }
     }
 
     function resync() {
@@ -563,7 +624,7 @@
         var state = p.type === 'junction' ? p.state || 'a' : null;
         var m = meshMap[k];
         if (m && (m.__ttType !== p.type || (state && m.__ttState !== state))) {
-          scene.remove(m);
+          removeMesh(m);
           delete meshMap[k];
           m = null;
         }
@@ -579,7 +640,7 @@
       });
       Object.keys(meshMap).forEach(function (k) {
         if (!seen[k]) {
-          scene.remove(meshMap[k]);
+          removeMesh(meshMap[k]);
           delete meshMap[k];
         }
       });
@@ -591,8 +652,9 @@
           scene.add(depotMesh);
         }
         placeMesh(depotMesh, track.depot.x, track.depot.z, 0);
+        addShadow(depotMesh);
       } else if (depotMesh) {
-        scene.remove(depotMesh);
+        removeMesh(depotMesh);
         depotMesh = null;
       }
 
@@ -602,7 +664,7 @@
         hseen[k] = true;
         var m = houseMeshes[k];
         if (m && m.__ttColor !== h.color) {
-          scene.remove(m);
+          removeMesh(m);
           delete houseMeshes[k];
           m = null;
         }
@@ -614,17 +676,20 @@
           houseMeshes[k] = m;
         }
         placeMesh(m, h.x, h.z, 0);
+        addShadow(m);
       });
       Object.keys(houseMeshes).forEach(function (k) {
         if (!hseen[k]) {
-          scene.remove(houseMeshes[k]);
+          removeMesh(houseMeshes[k]);
           delete houseMeshes[k];
         }
       });
     }
 
-    TT.engine.onResize(function () {
-      if (!destroyed) TT.engine.overview(track.cols, track.rows);
+    var unsubResize = TT.engine.onResize(function () {
+      if (destroyed) return;
+      applyInset(); // the palette may re-wrap at a new width
+      TT.engine.overview(track.cols, track.rows);
     });
     TT.engine.startLoop(function () {}); // the engine loop eases the camera and draws
     resync();
@@ -643,18 +708,27 @@
       root.removeEventListener('pointerup', onUp);
       root.removeEventListener('pointercancel', onCancel);
       container.removeEventListener('contextmenu', onContextMenu);
+      if (unsubResize) {
+        unsubResize();
+        unsubResize = null;
+      }
       if (rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
-      var dom = eng.renderer && eng.renderer.domElement;
-      if (dom && dom.parentNode) dom.parentNode.removeChild(dom);
+      /* the canvas and the engine stay untouched: the app owns them */
+      if (TT.engine.setViewInset) TT.engine.setViewInset(0);
       if (grid) {
         scene.remove(grid);
         if (grid.geometry) grid.geometry.dispose();
         if (grid.material) grid.material.dispose();
         grid = null;
       }
+      Object.keys(meshMap).forEach(function (k) { removeMesh(meshMap[k]); });
       meshMap = {};
+      Object.keys(houseMeshes).forEach(function (k) { removeMesh(houseMeshes[k]); });
       houseMeshes = {};
-      depotMesh = null;
+      if (depotMesh) {
+        removeMesh(depotMesh);
+        depotMesh = null;
+      }
       if (cb.onExit) cb.onExit(); // pinned: the game resumes when the builder closes
     }
 

@@ -183,9 +183,12 @@ TT.game = (function () {
           break;
         }
       }
-      // then the depot loads, with the room the delivery just freed
+      // then the depot loads, with the room the delivery just freed;
+      // load() takes one parcel per call, so fill the wagons (capacity 2)
       if (depot && x === depot.x && z === depot.z) {
-        if (TT.train.load(train)) TT.sound.clunk();
+        var loaded = 0;
+        while (TT.train.load(train)) loaded++;
+        if (loaded) TT.sound.clunk();
       }
       if (levelId && houses.length && servedCount >= houses.length) doWin();
     }
@@ -203,6 +206,9 @@ TT.game = (function () {
     }
 
     /* ----- the frame loop ----- */
+    /* the engine's startLoop already eases the camera and draws each
+       frame, so this callback only advances the game: exactly one draw
+       per frame */
     function frame(dt) {
       if (destroyed) return;
       if (!building && !won && train) {
@@ -217,7 +223,6 @@ TT.game = (function () {
         positionConsist();
         TT.engine.follow(TT.train.worldPos(train));
       }
-      TT.engine.render();
     }
 
     /* ----- controls ----- */
@@ -254,6 +259,9 @@ TT.game = (function () {
       var m = pieceMeshes[k];
       if (m && m.setState) {
         m.setState(piece.state);
+        /* setState restores the shared rail materials: re-grey a fixed
+         * junction so it still reads as unmovable after the switch */
+        if (piece.fixed && TT.pieces.tintFixed) TT.pieces.tintFixed(m);
       } else if (m) {
         scene.remove(m);
         var nm = pieceMesh(piece);
@@ -292,6 +300,7 @@ TT.game = (function () {
           clearScene();
           syncPieces();
           syncScenery();
+          buildConsist(); // clearScene detached the consist: add it back
           if (train) {
             var under = TT.track.get(track, train.x, train.z);
             var liveNow = under ? TT.track.edges(under) : [];

@@ -194,6 +194,10 @@ button.tt-list-row:active { transform: translateY(2px); }
 
 @media (max-width: 699px) {
   .tt-hud-buttons.tt-free #hud-save { grid-column: span 2; }
+  /* the status chips sit in an even 2x2 grid on their own row, and
+     Sound/Menu share the row below at equal width */
+  .tt-hud-info { flex: 1 0 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; }
+  .tt-hud-top .tt-small-btn { flex: 1 1 0; max-width: 220px; }
 }
 @media (min-width: 700px) {
   .tt-hud-buttons { grid-template-columns: repeat(6, 1fr); }
