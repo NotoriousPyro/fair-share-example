@@ -7,15 +7,15 @@
  * +Y up, north = -Z. Every factory returns a NEW THREE.Group whose origin
  * is at the ground center of the footprint. userData.size = {x, z} is the
  * footprint in meters, userData.height the wall height, userData.doorSide
- * the side the entrance faces. Orientation rule (pyro ruling on T-83,
- * plan addendum 3): each POI building authors its entrance/canopy facing
+ * the side the entrance faces. Orientation rule (plan addendum 3): each
+ * POI building authors its entrance/canopy facing
  * its canonical road at rotation.y = 0, per map-layout.md sec.7-9, so the
  * world places POI buildings at the map coordinates with no rotation;
  * generic house(variant) keeps the +Z default and the world rotates it
  * via userData.doorSide; vehicles face -Z. Overhangs beyond userData.size
  * are listed in userData.overhang / userData.canopy / userData.strip.
- * MATERIALS ARE CREATED PER CALL — no module-level material caches (pyro
- * ruling on T-83: a per-instance tint or dispose must never leak into
+ * MATERIALS ARE CREATED PER CALL — no module-level material caches, so a
+ * per-instance tint or dispose must never leak into
  * other instances; geometries may be shared but are per call here too).
  * THREE is only touched inside function bodies, never at top level, so
  * script order never matters. All textures are canvas-generated in this
@@ -73,9 +73,9 @@
 
   /* ---- shared helpers; THREE is only touched inside these bodies ---- */
 
-  /* Materials are created PER CALL (pyro ruling on T-83: no module-level
-   * material caches — a per-instance tint or dispose must never leak
-   * into other instances). */
+  /* Materials are created PER CALL — no module-level
+   * material caches, so a per-instance tint or dispose must never leak
+   * into other instances. */
   function mat(css, roughness) {
     return new THREE.MeshStandardMaterial({
       color: css,
