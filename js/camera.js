@@ -52,11 +52,12 @@ RC.camera = (function () {
   var dragging = false;
   var lastX = 0;
   var lastY = 0;
-  var look = new THREE.Vector3();
+  var look = null;
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
   function init() {
+    look = new THREE.Vector3();
     if (RC.data && RC.data.tuning && RC.data.tuning.camera) {
       tuning = RC.data.tuning.camera;
     }
