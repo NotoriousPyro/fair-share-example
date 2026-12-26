@@ -7,8 +7,9 @@
  * +Y up, north = -Z. Every factory returns a NEW THREE.Group (or Mesh for
  * single-plane road paint) whose origin is at the ground center.
  * userData.size = {x, z, height} in meters (extents along X, Z and Y;
- * road paint is flat on the road surface, so its height is the 0.03 m
- * surface offset of the paint plane).
+ * road paint is flat, so height is 0; its 0.03 m surface offset is
+ * placement above the road, not a Y extent). userData.doorSide is N/A:
+ * these street props have no entrance or canopy.
  * Models face -Z at rotation.y = 0 unless noted; the world rotates them
  * to match the road. THREE is only touched inside function bodies, never
  * at top level, so script order never matters. Materials are created per
@@ -291,7 +292,7 @@
       var L = length === undefined ? 4 : length;
       var m = groundPlane(L, 0.15, white, 0, 0.03, 0);
       m.name = 'roadPaint';
-      m.userData.size = { x: L, z: 0.15, height: 0.03 };
+      m.userData.size = { x: L, z: 0.15, height: 0 };
       return m;
     }
     if (t === 'doubleYellow') {
@@ -300,7 +301,7 @@
       g2.name = 'roadPaint';
       g2.add(groundPlane(L2, 0.12, yellow, 0, 0.03, -0.16));
       g2.add(groundPlane(L2, 0.12, yellow, 0, 0.03, 0.16));
-      g2.userData.size = { x: L2, z: 0.44, height: 0.03 };
+      g2.userData.size = { x: L2, z: 0.44, height: 0 };
       return g2;
     }
     if (t === 'crosswalk') {
@@ -309,19 +310,19 @@
       for (var i = 0; i < 9; i++) {
         g3.add(groundPlane(0.6, 3, white, -4.8 + i * 1.2, 0.03, 0));
       }
-      g3.userData.size = { x: 12, z: 3, height: 0.03 };
+      g3.userData.size = { x: 12, z: 3, height: 0 };
       return g3;
     }
     if (t === 'stopline') {
       var m4 = groundPlane(6, 0.4, white, 0, 0.03, 0);
       m4.name = 'roadPaint';
-      m4.userData.size = { x: 6, z: 0.4, height: 0.03 };
+      m4.userData.size = { x: 6, z: 0.4, height: 0 };
       return m4;
     }
     /* 'dash' and unknown types */
     var m5 = groundPlane(3, 0.15, white, 0, 0.03, 0);
     m5.name = 'roadPaint';
-    m5.userData.size = { x: 3, z: 0.15, height: 0.03 };
+    m5.userData.size = { x: 3, z: 0.15, height: 0 };
     return m5;
   }
 

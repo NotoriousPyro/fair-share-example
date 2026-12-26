@@ -12,8 +12,10 @@
  * Conventions: classic script, self-registers on window.RC, touches THREE
  * only inside function bodies (script order never matters), no external
  * images or audio. userData.size = {x, z, height} in meters (extents
- * along X, Z and Y). Materials are created per call (the lambert/glow
- * helpers inside the factories), so tint/dispose stays per instance.
+ * along X, Z and Y). userData.doorSide and userData.overhang are N/A:
+ * these interior parts have no entrance or exterior overhang. Materials
+ * are created per call (the lambert/glow helpers inside the factories),
+ * so tint/dispose stays per instance.
  * wheel() exposes the spinning part as userData.wheel (rotate its
  * .rotation.z to steer).
  */
