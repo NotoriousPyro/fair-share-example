@@ -4,7 +4,9 @@
  *
  * All parts are built in interior coordinates, in meters, +Y up, and the
  * driver looks towards -Z (north). The driver-eye camera sits at about
- * (0, 1.2, 0) looking -Z; the floor is y = 0. Add the four returned groups
+ * (0, 1.2, 0) looking -Z; the interior origin is y = 0 and the floor pan
+ * top built into frame() (y = 0.04) is the visual floor the seat rails
+ * rest on. Add the four returned groups
  * to one root placed at the car's interior origin and the interior lands
  * around that camera. seat() is built for the driver at x = 0; clone it and
  * set position.x to place a passenger seat (about +0.56 in this cabin).
@@ -12,10 +14,14 @@
  * Conventions: classic script, self-registers on window.RC, touches THREE
  * only inside function bodies (script order never matters), no external
  * images or audio. userData.size = {x, z, height} in meters (extents
- * along X, Z and Y). userData.doorSide and userData.overhang are N/A:
- * these interior parts have no entrance or exterior overhang. Materials
- * are created per call (the lambert/glow helpers inside the factories),
- * so tint/dispose stays per instance.
+ * along X, Z and Y). userData.doorSide is N/A (no entrance). frame()
+ * also builds the cabin floor pan — a dark carpet slab at y 0..0.04,
+ * x +/-0.86, z -1.25..0.66, spanning the footwell under both seats so
+ * the seat rails rest on it; frame() keeps its nominal ring size in
+ * userData.size and records the measured excess per axis (Box3 span
+ * minus size) in userData.overhang. Materials are created per call
+ * (the lambert/glow helpers inside the factories), so tint/dispose
+ * stays per instance.
  * wheel() exposes the spinning part as userData.wheel (rotate its
  * .rotation.z to steer).
  */
@@ -207,8 +213,9 @@ RC.models.cockpit = (function () {
 
   /* Windshield and pillar frame: a raked ring (sill, header, two
      A-pillars) with a faint glass pane, a roof panel with header filler,
-     a rear-view mirror, and the door sill rails at the sides. Windshield
-     base at z = -1.38, about 1.4 m from the eye. */
+     a rear-view mirror, the door sill rails at the sides, and the cabin
+     floor pan under both seats. Windshield base at z = -1.38, about
+     1.4 m from the eye. */
   function frame() {
     var g = new THREE.Group();
     g.name = 'cockpit-frame';
@@ -254,7 +261,17 @@ RC.models.cockpit = (function () {
     g.add(box(0.06, 0.05, 1.1, trim, -0.85, 1.02, -0.05));
     g.add(box(0.06, 0.05, 1.1, trim, 0.85, 1.02, -0.05));
 
+    /* cabin floor pan: dark carpet from under the dash (z -1.25) to
+       behind the seat backs (z 0.66), full cabin width (x +/-0.86),
+       top at y 0.04 so the seat rails (bottom y 0.04) rest on it
+       instead of floating above bare ground */
+    g.add(box(1.72, 0.04, 1.91, lambert(0x241f1a), 0, 0.02, -0.295));
+
+    /* nominal ring size kept; overhang records the measured excess per
+       axis (Box3 span minus size): the pan hangs below the ring (y)
+       and reaches behind it (z) */
     g.userData.size = { x: 1.74, z: 1.91, height: 0.56 };
+    g.userData.overhang = { x: 0.02, y: 1.015, z: 0.17 };
     return g;
   }
 
