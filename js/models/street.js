@@ -9,7 +9,9 @@
  * userData.size = {x, z} in meters, userData.height where it matters.
  * Models face -Z at rotation.y = 0 unless noted; the world rotates them
  * to match the road. THREE is only touched inside function bodies, never
- * at top level, so script order never matters. All textures are
+ * at top level, so script order never matters. Materials are created per
+ * call — no module-level material caches, so a per-instance tint or
+ * dispose never leaks into other instances. All textures are
  * canvas-generated in this file — no external images (file:// rule).
  * Factories also work with global.THREE set and no document (textures
  * fall back to plain colors).
@@ -67,17 +69,14 @@
 
   /* ---- shared helpers; THREE is only touched inside these bodies ---- */
 
-  var matCache = {};
+  /* Materials are created PER CALL — no module-level material caches, so
+   * a per-instance tint or dispose never leaks into other instances. */
   function mat(css, roughness, metalness) {
-    var r = roughness === undefined ? 0.55 : roughness;
-    var m = metalness === undefined ? 0.02 : metalness;
-    var key = css + '|' + r + '|' + m;
-    if (!matCache[key]) {
-      matCache[key] = new THREE.MeshStandardMaterial({
-        color: css, roughness: r, metalness: m
-      });
-    }
-    return matCache[key];
+    return new THREE.MeshStandardMaterial({
+      color: css,
+      roughness: roughness === undefined ? 0.55 : roughness,
+      metalness: metalness === undefined ? 0.02 : metalness
+    });
   }
 
   /* Self-lit material for lamps and markers: dark base color, strong
