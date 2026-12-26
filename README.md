@@ -24,6 +24,6 @@ Four big tabs, made for phones but fine on a desktop:
 Everything is saved in the browser (localStorage), so your likes, schedule,
 chosen meals and ticked-off items are still there on the next visit.
 
-The meal ideas come from a collection of 30 real meals (10 breakfasts, 10
+The meal ideas come from a collection of 35 real meals (15 breakfasts, 10
 lunches, 10 dinners) in `js/data.js`; the family's state lives in `js/store.js`;
 the page itself is `js/app.js`.

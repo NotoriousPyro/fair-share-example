@@ -118,6 +118,54 @@
         { name: 'yogurt', amount: 100, unit: 'g' }
       ],
       tags: ['muesli', 'milk', 'apple', 'banana', 'yogurt', 'healthy', 'no-cook', 'quick'] },
+    /* T-26: breakfasts that contain the leader's example likes (chicken,
+     * potatoes, carrots, peas), so his example flow matches at breakfast
+     * too. Real meals, amounts looked up online, ~4 servings. */
+    { id: 'chicken-potato-hash', name: 'Chicken and potato hash', type: 'breakfast',
+      ingredients: [
+        { name: 'chicken breast', amount: 450, unit: 'g' },
+        { name: 'potato', amount: 500, unit: 'g' },
+        { name: 'onion', amount: 150, unit: 'g' },
+        { name: 'bell pepper', amount: 2, unit: 'piece' },
+        { name: 'olive oil', amount: 1, unit: 'tbsp' }
+      ],
+      tags: ['hash', 'chicken', 'potato', 'onion', 'pepper', 'breakfast', 'warm'] },
+    { id: 'egg-and-pea-scramble', name: 'Egg and pea scramble', type: 'breakfast',
+      ingredients: [
+        { name: 'egg', amount: 6, unit: 'piece' },
+        { name: 'peas', amount: 120, unit: 'g' },
+        { name: 'butter', amount: 15, unit: 'g' },
+        { name: 'bread', amount: 4, unit: 'slice' }
+      ],
+      tags: ['scramble', 'egg', 'peas', 'butter', 'bread', 'breakfast', 'quick'] },
+    { id: 'bubble-and-squeak-with-carrot', name: 'Bubble and squeak with carrot', type: 'breakfast',
+      ingredients: [
+        { name: 'potato', amount: 600, unit: 'g' },
+        { name: 'carrot', amount: 100, unit: 'g' },
+        { name: 'onion', amount: 80, unit: 'g' },
+        { name: 'butter', amount: 40, unit: 'g' }
+      ],
+      tags: ['bubble and squeak', 'potato', 'carrot', 'onion', 'butter', 'breakfast', 'warm'] },
+    { id: 'potato-and-pea-frittata', name: 'Potato and pea frittata', type: 'breakfast',
+      ingredients: [
+        { name: 'egg', amount: 6, unit: 'piece' },
+        { name: 'potato', amount: 300, unit: 'g' },
+        { name: 'peas', amount: 150, unit: 'g' },
+        { name: 'cheddar cheese', amount: 80, unit: 'g' },
+        { name: 'onion', amount: 100, unit: 'g' },
+        { name: 'olive oil', amount: 1, unit: 'tbsp' }
+      ],
+      tags: ['frittata', 'egg', 'potato', 'peas', 'cheese', 'onion', 'breakfast', 'warm'] },
+    { id: 'chicken-and-carrot-congee', name: 'Chicken and carrot congee', type: 'breakfast',
+      ingredients: [
+        { name: 'rice', amount: 150, unit: 'g' },
+        { name: 'chicken breast', amount: 300, unit: 'g' },
+        { name: 'carrot', amount: 150, unit: 'g' },
+        { name: 'chicken stock', amount: 2000, unit: 'ml' },
+        { name: 'ginger', amount: 15, unit: 'g' },
+        { name: 'soy sauce', amount: 1, unit: 'tbsp' }
+      ],
+      tags: ['congee', 'rice porridge', 'chicken', 'carrot', 'rice', 'ginger', 'stock', 'breakfast', 'warm', 'asian'] },
 
     /* ---------- lunch ---------- */
     { id: 'greek-salad', name: 'Greek salad', type: 'lunch',
