@@ -23,7 +23,8 @@
     maxReverse: 150,   // px/s backward
     accel: 480,        // px/s^2
     brake: 950,        // px/s^2
-    reverseAccel: 260, // px/s^2
+    reverseAccel: 420, // px/s^2; must clearly exceed offRoadRoll (300) so
+                       // reverse always works off-road and out of walls
     drag: 1.1,         // exponential drag per second, on road
     offRoadDrag: 2.6,  // extra drag per second, off road
     rollResistance: 70,   // px/s^2 constant slowdown, on road
