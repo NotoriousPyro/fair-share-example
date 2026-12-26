@@ -224,7 +224,16 @@
     },
 
     /* current drag state, for tests and the HUD */
-    dragging: function () { return !!drag; }
+    dragging: function () { return !!drag; },
+
+    /* current drag power 0..1 (0 when not dragging) — the app uses it for
+     * the camera zoom-out while aiming */
+    power: function () {
+      if (!drag) return 0;
+      var dx = drag.curX - drag.startX;
+      var dy = drag.curY - drag.startY;
+      return Math.min(1, Math.sqrt(dx * dx + dy * dy) / maxDragPx());
+    }
   };
 
   BG.input = input;

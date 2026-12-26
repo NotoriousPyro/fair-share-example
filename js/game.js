@@ -216,11 +216,25 @@
     }
   }
 
+  function penaltyToast() {
+    // bounds zones flag out-of-bounds; water/out zones flag water — say which
+    var st = BG.ball.state;
+    var zones = (runtime && runtime.zones) || [];
+    for (var i = 0; i < zones.length; i++) {
+      var z = zones[i];
+      if (z.type === 'bounds' && st &&
+          (st.pos.x < z.minX || st.pos.x > z.maxX || st.pos.z < z.minZ || st.pos.z > z.maxZ)) {
+        return 'Out of bounds! +1 stroke';
+      }
+    }
+    return 'Water! +1 stroke';
+  }
+
   function applyWaterPenalty() {
     if (BG.sound && BG.sound.water) BG.sound.water();
     BG.score.recordStroke(currentPlayer, holeId, 1);
     strokesThisTurn += 1;
-    toast('Water! +1 stroke');
+    toast(penaltyToast());
     if (strokesThisTurn >= STROKE_CAP) {
       applyPickUp();
       return;
