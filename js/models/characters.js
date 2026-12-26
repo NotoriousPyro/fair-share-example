@@ -1,0 +1,167 @@
+/* Real Car — character models (asset file, see plan.md addenda 2/3/5).
+ *
+ * RC.models.characters = { dad(), dadSeated() }
+ *
+ * Axes: meters, +Y up, north = -Z; a figure faces -Z at rotation.y = 0
+ * (toes, knees and face toward -Z). dad() stands with its origin at ground
+ * center between the feet, about 1.8 m tall, in the same simple box/sphere
+ * style as nature.friend (flat colors, no textures, no external files).
+ *
+ * dadSeated() is built for the cockpit interior (js/models/cockpit.js,
+ * assembled in js/car.js buildInterior): his geometry is pre-offset inside
+ * the group so that placing the group at the same x,z as the cockpit parts
+ * with rotation.y = 0 puts him IN the passenger seat. The passenger seat is
+ * the driver seat clone shifted +0.56 in x (driver seat at x = 0, driver
+ * looks -Z, driver eye local (0, 1.2, 0), floor y = 0). At that offset his
+ * feet rest on the floor, his back leans on the seat back and his head sits
+ * just under the roof. The group origin is therefore the interior origin,
+ * not the figure's own ground center — consumers place him exactly like a
+ * cockpit part.
+ *
+ * userData.size = {x, z, height}: the figure's extents along X, Z and Y in
+ * meters, measured from the built geometry with Box3, so the seat pre-offset
+ * of dadSeated does not distort them. No userData.doorSide: figures have no
+ * entrance. Materials and geometries are created per call (no module-level
+ * caches), so tint/dispose stays per instance. Content: no wound, blood or
+ * gore geometry (mission-texts.md intro card 3, "No wound detail").
+ *
+ * Classic script, self-registers on window.RC, touches THREE only inside
+ * function bodies (script order never matters).
+ */
+window.RC = window.RC || {};
+RC.models = RC.models || {};
+
+RC.models.characters = (function () {
+  'use strict';
+
+  var PASSENGER_SEAT_X = 0.56; /* matches car.js buildInterior */
+
+  function standard(color, roughness) {
+    return new THREE.MeshStandardMaterial({ color: color, roughness: roughness });
+  }
+
+  function box(parent, w, h, d, material, x, y, z, name) {
+    var mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+    mesh.name = name;
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function ball(parent, radius, material, x, y, z, name) {
+    var mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 12, 8), material);
+    mesh.name = name;
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function tube(parent, radius, height, material, x, y, z, name) {
+    var mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 8), material);
+    mesh.name = name;
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  }
+
+  /* Top half-sphere hair cap, same shape as nature.friend. */
+  function cap(parent, radius, material, x, y, z, name) {
+    var mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2),
+      material
+    );
+    mesh.name = name;
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  }
+
+  /* Names the group, measures its real extents and enables shadows. */
+  function finish(group, name) {
+    group.name = name;
+    group.updateMatrixWorld(true);
+    var bounds = new THREE.Box3().setFromObject(group);
+    group.userData.size = {
+      x: bounds.max.x - bounds.min.x,
+      z: bounds.max.z - bounds.min.z,
+      height: bounds.max.y - bounds.min.y
+    };
+    group.traverse(function (object) {
+      if (object.isMesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
+    return group;
+  }
+
+  function palette() {
+    /* Family palette: pants and shoes match nature.friend. */
+    return {
+      skin: standard(0xe8b98a, 0.9),
+      hair: standard(0x4a3a2a, 0.95),
+      shirt: standard(0x5b6b7a, 0.85),
+      pants: standard(0x38465a, 0.9),
+      shoes: standard(0x25282a, 0.9)
+    };
+  }
+
+  /* Standing adult, about 1.8 m, origin at ground center, faces -Z. */
+  function dad() {
+    var g = new THREE.Group();
+    var c = palette();
+
+    [-1, 1].forEach(function (side) {
+      box(g, 0.18, 0.12, 0.30, c.shoes, side * 0.12, 0.06, -0.06, 'shoe_' + side);
+      box(g, 0.17, 0.83, 0.20, c.pants, side * 0.12, 0.535, 0, 'leg_' + side);
+      var arm = box(g, 0.13, 0.62, 0.15, c.shirt, side * 0.30, 1.21, -0.02, 'arm_' + side);
+      arm.rotation.z = side * 0.10;
+    });
+    box(g, 0.46, 0.57, 0.26, c.shirt, 0, 1.235, 0, 'torso');
+    tube(g, 0.075, 0.10, c.skin, 0, 1.56, 0, 'neck');
+    ball(g, 0.13, c.skin, 0, 1.65, 0, 'head');
+    cap(g, 0.135, c.hair, 0, 1.67, 0, 'hair');
+
+    return finish(g, 'dad');
+  }
+
+  /* Dad seated in the passenger seat. Built at x = 0 and pre-offset by
+     PASSENGER_SEAT_X so the group drops onto the cockpit interior origin
+     (see header). Faces -Z like the driver; feet on the floor y = 0. */
+  function dadSeated() {
+    var g = new THREE.Group();
+    var figure = new THREE.Group();
+    figure.position.x = PASSENGER_SEAT_X;
+    g.add(figure);
+    var c = palette();
+
+    /* Hips on the seat cushion (top y = 0.52), torso leaning on the back. */
+    box(figure, 0.36, 0.18, 0.30, c.pants, 0, 0.61, 0.16, 'pelvis');
+    var torso = box(figure, 0.38, 0.52, 0.24, c.shirt, 0, 0.98, 0.30, 'torso');
+    torso.rotation.x = 0.16; /* same lean as the seat back */
+
+    /* Head resting slightly back; posture only, no wound detail. */
+    var head = new THREE.Group();
+    head.position.set(0, 1.32, 0.36);
+    head.rotation.x = -0.12;
+    figure.add(head);
+    tube(head, 0.07, 0.12, c.skin, 0, -0.10, -0.02, 'neck');
+    ball(head, 0.13, c.skin, 0, 0, 0, 'head');
+    cap(head, 0.135, c.hair, 0, 0.02, 0, 'hair');
+
+    [-1, 1].forEach(function (side) {
+      var upper = box(figure, 0.10, 0.32, 0.14, c.shirt, side * 0.20, 1.06, 0.28, 'upperarm_' + side);
+      upper.rotation.z = -side * 0.15; /* shoulders out, elbows tucked in */
+      upper.rotation.x = 0.16;
+      box(figure, 0.10, 0.12, 0.36, c.shirt, side * 0.19, 0.80, 0.08, 'forearm_' + side);
+      box(figure, 0.09, 0.10, 0.12, c.skin, side * 0.19, 0.79, -0.14, 'hand_' + side);
+      box(figure, 0.16, 0.16, 0.42, c.pants, side * 0.11, 0.62, -0.05, 'thigh_' + side);
+      box(figure, 0.14, 0.46, 0.16, c.pants, side * 0.11, 0.37, -0.28, 'shin_' + side);
+      box(figure, 0.15, 0.10, 0.26, c.shoes, side * 0.11, 0.05, -0.36, 'foot_' + side);
+    });
+
+    return finish(g, 'dad-seated');
+  }
+
+  return { dad: dad, dadSeated: dadSeated };
+})();
