@@ -22,7 +22,7 @@
  *               custom play runs through the normal aim/rolling/... states
  *               with BG.game.mode === 'custom'
  *
- * Rules implemented (plan + T-35 physics hand-in):
+ * Rules implemented (game rules + the physics conventions in js/physics.js):
  *   - Hot-seat: on each hole players play in order, each until holed (or
  *     the stroke cap); then the next hole; scorecard after every hole and
  *     the winner after the last (lowest total strokes, to-par shown).
@@ -139,7 +139,7 @@
   function turnStart() {
     var tee = runtime.tee || { x: 0, z: 0 };
     // spawn resets the physics state: still, dry, ground level, no ghost
-    // walls — required at every turn start (T-35 hand-in).
+    // walls — a fresh state is required at every turn start.
     BG.ball.spawn({ x: tee.x, z: tee.z, color: playerColor(currentPlayer) });
     lastDry.x = tee.x;
     lastDry.z = tee.z;
