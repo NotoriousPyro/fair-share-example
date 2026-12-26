@@ -14,8 +14,13 @@
  *               instead of the default 0.45), then walls are restored.
  *
  *   BG.powerups.spawn(holeRuntime, scene)  -> pickups at
- *     holeRuntime.powerupSpots, types assigned round-robin in the order
- *     above; adds a small bobbing mesh per pickup when THREE + scene exist.
+ *     holeRuntime.powerupSpots; adds a small bobbing mesh per pickup when
+ *     THREE + scene exist. The type order ROTATES PER HOLE so every type
+ *     appears across the shipped course: a hole's first spot takes the type
+ *     at offset (the hole's index in BG.holes) mod the number of types, and
+ *     the spots cycle round-robin from there. Holes that are not in
+ *     BG.holes (builder-made custom holes, test stubs) start at offset 0,
+ *     which is the plain round-robin from the first type.
  *   BG.powerups.respawn()  — every pickup back, all timed effects cleared
  *     (the game calls this at every turn start: fair hot-seat).
  *   BG.powerups.update(dt, ball, holeRuntime, game)  — ball is the physics
@@ -188,6 +193,17 @@
     if (BG.ui && BG.ui.toast) BG.ui.toast(t.name + '!');
   }
 
+  /* Starting type offset for a hole: its index in BG.holes, modulo the
+   * number of types, so the type order rotates per hole and all types
+   * appear across the course. Holes not in BG.holes (custom builder
+   * holes, stubs) get offset 0 — the plain round-robin from the start. */
+  function spawnOffset(holeRuntime) {
+    var def = holeRuntime && holeRuntime.def;
+    var holes = BG.holes || [];
+    var idx = def ? holes.indexOf(def) : -1;
+    return (idx >= 0 ? idx : 0) % types.length;
+  }
+
   var api = {
     types: types,
 
@@ -195,8 +211,9 @@
       api.clear();
       sceneRef = scene || null;
       var spots = (holeRuntime && holeRuntime.powerupSpots) || [];
+      var offset = spawnOffset(holeRuntime);
       pickups = spots.map(function (spot, i) {
-        var type = types[i % types.length];
+        var type = types[(offset + i) % types.length];
         var p = {
           x: spot.x, z: spot.z,
           type: type,
