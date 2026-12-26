@@ -4,7 +4,9 @@
  *
  * All parts are built in interior coordinates, in meters, +Y up, and the
  * driver looks towards -Z (north). The driver-eye camera sits at about
- * (0, 1.2, 0) looking -Z; the floor is y = 0. Add the four returned groups
+ * (0, 1.2, 0) looking -Z; the interior origin is y = 0 and the floor pan
+ * top built into frame() (y = 0.04) is the visual floor the seat rails
+ * rest on. Add the four returned groups
  * to one root placed at the car's interior origin and the interior lands
  * around that camera. seat() is built for the driver at x = 0; clone it and
  * set position.x to place a passenger seat (about +0.56 in this cabin).
