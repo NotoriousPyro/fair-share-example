@@ -153,6 +153,14 @@ TT.game = (function () {
     }
 
     /* ----- buffer stop and hint ----- */
+    /* one hint line at a time: the buffer hint wins, then the contextual
+       driving hints, and nothing when there is nothing to say */
+    var lastHint = null;
+    function setHint(text) {
+      if (text === lastHint) return;
+      lastHint = text;
+      if (cb.onHint) cb.onHint(text);
+    }
     function bufferHint() {
       /* only mention junctions when the track actually has one */
       var hasJunction = false;
@@ -170,11 +178,33 @@ TT.game = (function () {
       bufferMesh.position.set(p.x, 0, p.z);
       bufferMesh.rotation.y = p.angle + Math.PI;
       scene.add(bufferMesh);
-      if (cb.onHint) cb.onHint(bufferHint());
+      setHint(bufferHint());
     }
     function hideBuffer() {
       if (bufferMesh) { scene.remove(bufferMesh); bufferMesh = null; }
-      if (cb.onHint) cb.onHint(null);
+      setHint(null);
+    }
+    /* contextual guidance while driving: empty wagons near the depot,
+       parcels aboard near a house that still wants one */
+    function nearCell(cx, cz, tx, tz) {
+      return Math.abs(cx - tx) + Math.abs(cz - tz) <= 1;
+    }
+    function contextHint() {
+      if (!train || train.speed <= 0) return null;
+      var aboard = TT.train.aboard(train);
+      var x = train.x, z = train.z;
+      if (aboard > 0) {
+        for (var i = 0; i < houses.length; i++) {
+          var h = houses[i];
+          if (!served[i] && nearCell(x, z, h.x, h.z)) {
+            return 'Stop at the house to deliver the parcel';
+          }
+        }
+      } else if (depot && servedCount < houses.length &&
+                 nearCell(x, z, depot.x, depot.z)) {
+        return 'Stop at the depot to load parcels';
+      }
+      return null;
     }
 
     /* ----- loading and delivering, on STOP ----- */
@@ -232,6 +262,8 @@ TT.game = (function () {
         else TT.sound.chug(false);
         positionConsist();
         TT.engine.follow(TT.train.worldPos(train));
+        /* the buffer hint wins; otherwise show the contextual driving hint */
+        if (!bufferMesh) setHint(contextHint());
       }
     }
 
