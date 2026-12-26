@@ -19,9 +19,14 @@
  * form per ingredient (e.g. always "chopped tomatoes", always "egg") so
  * the shopping list merges them into one line.
  *
- * Like matching (per the contract): a like matches when the like word,
- * lowercased with a trailing 's' stripped, appears in the meal's tags or
- * in any ingredient name, normalized the same way.
+ * Like matching (review T-22, rakuuna: whole words win over the Contract's
+ * literal "appears in" substring wording, per the plan's acceptance line
+ * "suggestions contain those ingredients"): a like matches when every word
+ * of the like appears as a whole word in the meal's tags or in any
+ * ingredient name. Both sides are lowercased, split on non-alphanumerics
+ * and singularized per word (ies->y, oes->o, trailing s dropped except
+ * after ss/us), so 'peas' matches 'peas' but never 'peanut', and 'tomato'
+ * matches 'chopped tomatoes'.
  */
 (function () {
   'use strict';
@@ -312,17 +317,34 @@
       tags: ['fajitas', 'tortilla', 'pepper', 'onion', 'beans', 'cheese', 'mexican', 'vegetarian'] }
   ];
 
-  /* Lowercase and strip one trailing 's', on both sides of a match. */
-  function norm(word) {
-    return String(word).toLowerCase().replace(/s$/, '');
+  /* Singularize one lowercase word: ies->y (strawberries->strawberry),
+   * oes->o (tomatoes->tomato), trailing s dropped (peas->pea) except
+   * after ss/us (hummus stays hummus). */
+  function singular(word) {
+    if (word.length > 3 && /ies$/.test(word)) return word.slice(0, -3) + 'y';
+    if (word.length > 3 && /oes$/.test(word)) return word.slice(0, -2);
+    if (word.length > 1 && /s$/.test(word) && !/(ss|us)$/.test(word)) return word.slice(0, -1);
+    return word;
   }
 
+  /* Lowercase, split on non-alphanumerics, singularize each word. */
+  function words(text) {
+    return String(text).toLowerCase().split(/[^a-z0-9]+/)
+      .filter(function (w) { return w.length > 0; })
+      .map(singular);
+  }
+
+  /* A like matches when every one of its words appears as a whole word
+   * in the meal's tags or in any ingredient name (word sets, not
+   * substrings: 'pea' never matches 'peanut'). */
   function likeMatches(meal, like) {
-    var needle = norm(like);
-    if (!needle) return false;
-    var haystacks = meal.tags.map(norm);
-    meal.ingredients.forEach(function (ing) { haystacks.push(norm(ing.name)); });
-    return haystacks.some(function (hay) { return hay.indexOf(needle) !== -1; });
+    var needle = words(like);
+    if (!needle.length) return false;
+    var haystacks = meal.tags.map(words);
+    meal.ingredients.forEach(function (ing) { haystacks.push(words(ing.name)); });
+    return haystacks.some(function (hay) {
+      return needle.every(function (w) { return hay.indexOf(w) !== -1; });
+    });
   }
 
   function findMeal(id) {
@@ -367,7 +389,7 @@
       var meal = findMeal(id);
       if (!meal) return;
       meal.ingredients.forEach(function (ing) {
-        var key = norm(ing.name) + '|' + ing.unit;
+        var key = words(ing.name).join(' ') + '|' + ing.unit;
         if (!lines[key]) {
           lines[key] = { name: ing.name, amount: 0, unit: ing.unit };
           order.push(key);

@@ -23,13 +23,26 @@
  *   MP.store.skip(slotId) / MP.store.unskip(slotId)
  *   MP.store.chosenMeals()    -> the meal objects of all chosen slots
  *
- * Notes on judgment calls (also in the hand-in note):
- * - newIdea works on any slot that has a current meal, chosen or not: it
- *   rejects that meal and picks the next. When none is left it returns
- *   null and the slot keeps status 'suggested' with mealId null.
+ * Notes on judgment calls (review T-22 by rakuuna; also in the hand-in
+ * note and the T-22 board thread):
+ * - Like matching is whole-word (see js/data.js); the plan's acceptance
+ *   line "suggestions contain those ingredients" wins over the
+ *   Contract's literal "appears in" substring wording.
+ * - A CHOSEN slot is an approved meal: newIdea, skip and unskip leave it
+ *   untouched (newIdea returns the chosen meal). Approvals are only
+ *   changed by choose() itself.
+ * - newIdea at exhaustion (no unused meal left) returns null and changes
+ *   NOTHING: the slot keeps its current meal so the page can say
+ *   "no more ideas" while still showing it.
+ * - newIdea on a skipped or fresh slot picks a suggestion (status becomes
+ *   'suggested'); on a suggested slot it rejects the current meal and
+ *   picks the next.
  * - skip keeps the slot's current meal, so unskip restores the same
  *   suggestion; unskip picks a fresh suggestion when the slot has none.
  * - choose picks a suggestion first when the slot has none yet.
+ * - get() returns a deep copy: callers cannot mutate state behind the
+ *   store's back. Invalid slot ids (not 'd<1-7>-<breakfast|lunch|dinner>')
+ *   are ignored: no slot entry is created or saved for them.
  * - If localStorage is unavailable (private mode, disabled), the store
  *   keeps working in memory for the page's lifetime.
  */
@@ -88,6 +101,16 @@
     return { day: parseInt(match[1], 10), type: match[2] };
   }
 
+  var TYPES = ['breakfast', 'lunch', 'dinner'];
+
+  /* Only real slot ids: day 1..7 and a known meal type. Anything else is
+   * ignored by every store function (no slot entry is created). */
+  function validSlot(slotId) {
+    var parts = slotParts(slotId);
+    return parts && parts.day >= 1 && parts.day <= 7 && TYPES.indexOf(parts.type) !== -1
+      ? parts : null;
+  }
+
   function getSlot(slotId) {
     if (!state.slots[slotId] || typeof state.slots[slotId] !== 'object') {
       state.slots[slotId] = { status: 'suggested', mealId: null, rejected: [] };
@@ -107,8 +130,9 @@
   }
 
   var store = {
+    /* Deep copy: mutating the returned object changes nothing. */
     get: function () {
-      return state;
+      return JSON.parse(JSON.stringify(state));
     },
 
     setLikes: function (likes) {
@@ -130,13 +154,13 @@
     },
 
     suggestion: function (slotId) {
+      var parts = validSlot(slotId);
+      if (!parts) return null;
       var slot = getSlot(slotId);
       if (slot.mealId) {
         var current = findMeal(slot.mealId);
         if (current) return current;
       }
-      var parts = slotParts(slotId);
-      if (!parts) return null;
       var pick = MP.meals.suggest(state.likes, parts.type, 1, slot.rejected)[0] || null;
       if (pick) {
         slot.status = 'suggested';
@@ -147,34 +171,50 @@
     },
 
     choose: function (slotId) {
+      if (!validSlot(slotId)) return null;
       var slot = getSlot(slotId);
+      if (slot.status === 'chosen' && slot.mealId) return findMeal(slot.mealId);
       if (!slot.mealId && !store.suggestion(slotId)) return null;
       slot.status = 'chosen';
       save();
       return findMeal(slot.mealId);
     },
 
+    /* Rejects the current suggestion and picks the next. A chosen slot is
+     * an approved meal: it is left untouched and its meal returned. When
+     * no unused meal is left, returns null and changes nothing, so the
+     * slot keeps its current meal. */
     newIdea: function (slotId) {
+      var parts = validSlot(slotId);
+      if (!parts) return null;
       var slot = getSlot(slotId);
+      if (slot.status === 'chosen') return findMeal(slot.mealId);
+      var exclude = slot.rejected.slice();
+      if (slot.mealId && exclude.indexOf(slot.mealId) === -1) exclude.push(slot.mealId);
+      var pick = MP.meals.suggest(state.likes, parts.type, 1, exclude)[0] || null;
+      if (!pick) return null;
       if (slot.mealId && slot.rejected.indexOf(slot.mealId) === -1) {
         slot.rejected.push(slot.mealId);
       }
-      var parts = slotParts(slotId);
-      var pick = parts ? MP.meals.suggest(state.likes, parts.type, 1, slot.rejected)[0] || null : null;
       slot.status = 'suggested';
-      slot.mealId = pick ? pick.id : null;
+      slot.mealId = pick.id;
       save();
       return pick;
     },
 
+    /* A chosen slot keeps its approval; skipping it does nothing. */
     skip: function (slotId) {
+      if (!validSlot(slotId)) return;
       var slot = getSlot(slotId);
+      if (slot.status === 'chosen') return;
       slot.status = 'skipped';
       save();
     },
 
     unskip: function (slotId) {
+      if (!validSlot(slotId)) return;
       var slot = getSlot(slotId);
+      if (slot.status !== 'skipped') return;
       slot.status = 'suggested';
       if (!slot.mealId) store.suggestion(slotId);
       save();
