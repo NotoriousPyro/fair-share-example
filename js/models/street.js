@@ -6,7 +6,9 @@
  * Conventions (projects/real-car/plan.md addendum 2): units are meters,
  * +Y up, north = -Z. Every factory returns a NEW THREE.Group (or Mesh for
  * single-plane road paint) whose origin is at the ground center.
- * userData.size = {x, z} in meters, userData.height where it matters.
+ * userData.size = {x, z, height} in meters (extents along X, Z and Y;
+ * road paint is flat on the road surface, so its height is the 0.03 m
+ * surface offset of the paint plane).
  * Models face -Z at rotation.y = 0 unless noted; the world rotates them
  * to match the road. THREE is only touched inside function bodies, never
  * at top level, so script order never matters. Materials are created per
@@ -201,8 +203,7 @@
       g.add(hood);
     });
     g.userData.lamps = lamps;
-    g.userData.size = { x: 4.1, z: 0.7 };
-    g.userData.height = 5.9;
+    g.userData.size = { x: 4.1, z: 0.7, height: 5.9 };
     g.userData.face = '-z';
     return g;
   }
@@ -220,8 +221,7 @@
     lamp.position.set(2.1, 8.66, 0);
     g.add(lamp);
     g.userData.lamps = { lamp: lampMat };
-    g.userData.size = { x: 2.6, z: 0.5 };
-    g.userData.height = 9.2;
+    g.userData.size = { x: 2.6, z: 0.5, height: 9.2 };
     return g;
   }
 
@@ -240,8 +240,7 @@
     g.add(box(L, 0.15, 0.05, steel, 0, 0.62, 0.1));
     g.add(box(L, 0.15, 0.05, steel, 0, 0.4, 0.1));
     g.add(box(L, 0.06, 0.09, steel, 0, 0.53, 0.08));
-    g.userData.size = { x: L, z: 0.25 };
-    g.userData.height = 0.85;
+    g.userData.size = { x: L, z: 0.25, height: 0.85 };
     g.userData.face = '+z';
     return g;
   }
@@ -279,8 +278,7 @@
       signMeshes.push(face);
     });
     g.userData.signs = signMeshes;
-    g.userData.size = { x: 20.7, z: 0.7 };
-    g.userData.height = 6.5;
+    g.userData.size = { x: 20.7, z: 0.7, height: 6.5 };
     g.userData.face = '-z';
     return g;
   }
@@ -293,7 +291,7 @@
       var L = length === undefined ? 4 : length;
       var m = groundPlane(L, 0.15, white, 0, 0.03, 0);
       m.name = 'roadPaint';
-      m.userData.size = { x: L, z: 0.15 };
+      m.userData.size = { x: L, z: 0.15, height: 0.03 };
       return m;
     }
     if (t === 'doubleYellow') {
@@ -302,7 +300,7 @@
       g2.name = 'roadPaint';
       g2.add(groundPlane(L2, 0.12, yellow, 0, 0.03, -0.16));
       g2.add(groundPlane(L2, 0.12, yellow, 0, 0.03, 0.16));
-      g2.userData.size = { x: L2, z: 0.44 };
+      g2.userData.size = { x: L2, z: 0.44, height: 0.03 };
       return g2;
     }
     if (t === 'crosswalk') {
@@ -311,19 +309,19 @@
       for (var i = 0; i < 9; i++) {
         g3.add(groundPlane(0.6, 3, white, -4.8 + i * 1.2, 0.03, 0));
       }
-      g3.userData.size = { x: 12, z: 3 };
+      g3.userData.size = { x: 12, z: 3, height: 0.03 };
       return g3;
     }
     if (t === 'stopline') {
       var m4 = groundPlane(6, 0.4, white, 0, 0.03, 0);
       m4.name = 'roadPaint';
-      m4.userData.size = { x: 6, z: 0.4 };
+      m4.userData.size = { x: 6, z: 0.4, height: 0.03 };
       return m4;
     }
     /* 'dash' and unknown types */
     var m5 = groundPlane(3, 0.15, white, 0, 0.03, 0);
     m5.name = 'roadPaint';
-    m5.userData.size = { x: 3, z: 0.15 };
+    m5.userData.size = { x: 3, z: 0.15, height: 0.03 };
     return m5;
   }
 
@@ -356,8 +354,7 @@
     beam.position.y = 7;
     beam.name = 'beam';
     g.add(beam);
-    g.userData.size = { x: 6.4, z: 6.4 };
-    g.userData.height = 14;
+    g.userData.size = { x: 6.4, z: 6.4, height: 14 };
     return g;
   }
 
@@ -380,8 +377,7 @@
     cap.position.y = 9.2;
     arrow.add(cap);
     g.add(arrow);
-    g.userData.size = { x: 2.7, z: 2.7 };
-    g.userData.height = 9.5;
+    g.userData.size = { x: 2.7, z: 2.7, height: 9.5 };
     g.userData.hoverY = 5.3;
     return g;
   }

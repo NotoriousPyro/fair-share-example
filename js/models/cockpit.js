@@ -11,8 +11,11 @@
  *
  * Conventions: classic script, self-registers on window.RC, touches THREE
  * only inside function bodies (script order never matters), no external
- * images or audio. userData.size is in meters. wheel() exposes the spinning
- * part as userData.wheel (rotate its .rotation.z to steer).
+ * images or audio. userData.size = {x, z, height} in meters (extents
+ * along X, Z and Y). Materials are created per call (the lambert/glow
+ * helpers inside the factories), so tint/dispose stays per instance.
+ * wheel() exposes the spinning part as userData.wheel (rotate its
+ * .rotation.z to steer).
  */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -111,7 +114,7 @@ RC.models.cockpit = (function () {
     g.add(box(0.36, 0.18, 0.02, lambert(0x0b0d11), 0.44, 0.87, -0.69));
     g.add(box(0.32, 0.14, 0.006, lambert(0x0a1420, 0x1f4f7a, 0.7), 0.44, 0.87, -0.678));
 
-    g.userData.size = new THREE.Vector3(1.72, 0.79, 0.62);
+    g.userData.size = { x: 1.72, z: 0.62, height: 0.79 };
     return g;
   }
 
@@ -165,7 +168,7 @@ RC.models.cockpit = (function () {
     g.add(stalk);
 
     g.userData.wheel = spin;
-    g.userData.size = new THREE.Vector3(0.38, 0.38, 0.22);
+    g.userData.size = { x: 0.38, z: 0.22, height: 0.38 };
     return g;
   }
 
@@ -196,7 +199,7 @@ RC.models.cockpit = (function () {
     g.add(box(0.04, 0.04, 0.55, railMat, -0.18, 0.06, 0.18));
     g.add(box(0.04, 0.04, 0.55, railMat, 0.18, 0.06, 0.18));
 
-    g.userData.size = new THREE.Vector3(0.53, 1.3, 0.85);
+    g.userData.size = { x: 0.53, z: 0.85, height: 1.3 };
     return g;
   }
 
@@ -249,7 +252,7 @@ RC.models.cockpit = (function () {
     g.add(box(0.06, 0.05, 1.1, trim, -0.85, 1.02, -0.05));
     g.add(box(0.06, 0.05, 1.1, trim, 0.85, 1.02, -0.05));
 
-    g.userData.size = new THREE.Vector3(1.74, 0.56, 1.91);
+    g.userData.size = { x: 1.74, z: 1.91, height: 0.56 };
     return g;
   }
 

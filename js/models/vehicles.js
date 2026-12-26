@@ -1,3 +1,26 @@
+/* Real Car — js/models/vehicles.js: the traffic vehicle models.
+ * Classic script; defines window.RC.models.vehicles = {van, ambulance,
+ * firetruck, cruiser, sedan(color)}. Needs js/vendor/three.min.js
+ * (window.THREE); works standalone.
+ *
+ * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
+ * meters, +Y up, north = -Z; every vehicle faces -Z at rotation.y = 0
+ * with its origin at the ground center (finish() centers the built
+ * bounds and puts their bottom at Y=0).
+ * userData.size = {x, z, height} in meters, measured from the built
+ * bounds: x = width along X, z = length along Z, height along Y.
+ * userData.wheels lists the wheel pivots (userData.front marks the
+ * front axle); emergency vehicles carry their light bar materials in
+ * userData.lightbar (group in userData.lightbarGroup), the firetruck
+ * its ladder in userData.ladder and beacons in userData.beacons.
+ * doorSide is omitted: doors are on both sides (+X/-X) and vehicles
+ * face -Z, so there is no single entrance side to declare.
+ * Materials are created per call (the material()/palette() helpers
+ * inside the factories), so a per-instance tint or dispose never leaks
+ * into other instances; no module-level material caches.
+ * THREE is only touched inside function bodies, never at top level, so
+ * script order never matters. No external images (file:// rule).
+ */
 (function () {
   'use strict';
 
@@ -96,10 +119,10 @@
     });
     group.updateMatrixWorld(true);
 
-    /* Length follows Z, width follows X, and height follows Y. */
+    /* x = width along X, z = length along Z, height along Y. */
     bounds.setFromObject(group);
     var size = bounds.getSize(new THREE.Vector3());
-    group.userData.size = { length: size.z, width: size.x, height: size.y };
+    group.userData.size = { x: size.x, z: size.z, height: size.y };
     group.userData.wheels = wheels;
     return group;
   }

@@ -1,3 +1,24 @@
+/* Real Car — js/models/sedan.js: the player sedan model.
+ * Classic script; defines window.RC.models.sedan. Needs
+ * js/vendor/three.min.js (window.THREE); works standalone.
+ *
+ * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
+ * meters, +Y up, north = -Z; the vehicle faces -Z at rotation.y = 0 and
+ * its origin is at the ground center of the footprint.
+ * userData.size = {x, z, height} in meters: x = width along X, z = length
+ * along Z, height along Y.
+ * userData.wheels lists the four wheel pivots; each pivot carries
+ * userData.steerable, userData.spin (the spinning part), userData.radius,
+ * userData.axle ('front'/'rear') and userData.side ('left'/'right').
+ * doorSide is omitted: the sedan has doors on both sides (+X/-X) and
+ * faces -Z, so there is no single entrance side to declare.
+ * Materials are created per call (the standard() helper inside the
+ * factory), so a per-instance tint or dispose never leaks into other
+ * instances; no module-level material caches.
+ * THREE is only touched inside function bodies, never at top level, so
+ * script order never matters. Textures are canvas-generated in this
+ * file — no external images (file:// rule).
+ */
 (function () {
   window.RC = window.RC || {};
   window.RC.models = window.RC.models || {};
@@ -123,7 +144,7 @@
     options = options || {};
     var group = new THREE.Group();
     group.name = 'player_sedan';
-    group.userData.size = { length: 4.5, width: 1.8, height: 1.45 };
+    group.userData.size = { x: 1.8, z: 4.5, height: 1.45 };
 
     var materials = {
       paint: standard({
