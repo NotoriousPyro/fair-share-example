@@ -149,8 +149,9 @@
     var word = input.value.trim().replace(/\s+/g, ' ');
     if (!word) return;
     var state = MP.store.get();
+    // Same normalization the matching uses, so "chicken" and "CHICKENS" are one like.
     var exists = state.likes.some(function (l) {
-      return l.toLowerCase() === word.toLowerCase();
+      return likeKey(l) === likeKey(word);
     });
     if (!exists) {
       state.likes.push(word);
@@ -159,6 +160,10 @@
     render();
     var again = document.getElementById('like-input');
     if (again) again.focus();
+  }
+
+  function likeKey(word) {
+    return word.toLowerCase().replace(/s$/, '');
   }
 
   /* ---- Schedule ---- */
