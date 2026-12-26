@@ -272,7 +272,7 @@
       [-3, 3].forEach(function (hx) {
         g.add(box(0.1, 0.5, 0.1, steel, bx + hx, 6.3, 0));
       });
-      var face = facePlane(7.7, 2.7, signFaceMat(row[2]), bx, 4.8, -0.07);
+      var face = facePlane(7.7, 2.7, signFaceMat(row[2]), bx, 4.8, -0.15);
       face.rotation.y = Math.PI;
       face.name = row[0];
       g.add(face);
