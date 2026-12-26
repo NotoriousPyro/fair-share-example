@@ -81,10 +81,19 @@
    * Dots joined by a line, oldest left. x is spread evenly over the
    * entries (sorted by date), y is scaled to the kg range with a
    * margin, so a rising series rises. One entry draws a single dot;
-   * equal kg values draw a flat line through the middle. */
+   * equal kg values draw a flat line through the middle. The bitmap
+   * matches the canvas's displayed width in device pixels, and the
+   * chart redraws when the window resizes (phone rotation). */
   function drawChart(canvas, entries) {
     var dpr = window.devicePixelRatio || 1;
-    var w = canvas.parentNode ? canvas.parentNode.clientWidth : 0;
+    /* the canvas's own layout width (CSS width:100% of the content
+     * box) — the parent's clientWidth includes its padding and would
+     * make the bitmap wider than what is displayed */
+    var w = canvas.clientWidth;
+    if (!w && canvas.parentNode) {
+      var cs = window.getComputedStyle(canvas.parentNode);
+      w = canvas.parentNode.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    }
     if (!w) w = 600;
     var h = 180;
     canvas.width = Math.round(w * dpr);
@@ -163,6 +172,19 @@
       ctx.textAlign = 'right';
       ctx.fillText(entries[entries.length - 1].date, w - padR, h - 8);
     }
+  }
+
+  /* Redraw the charts when the window resizes (phone rotation): the
+   * canvas follows the layout via CSS, so the bitmap must follow. */
+  var liveJobs = [];
+  var resizeBound = false;
+  function bindResize() {
+    if (resizeBound) return;
+    resizeBound = true;
+    window.addEventListener('resize', function () {
+      liveJobs = liveJobs.filter(function (j) { return document.contains(j.canvas); });
+      liveJobs.forEach(function (j) { drawChart(j.canvas, j.entries); });
+    });
   }
 
   function weightSection(petId, rerender, jobs) {
@@ -317,6 +339,8 @@
        when the container itself is not in the document yet, wait a tick */
     function drawAll() {
       jobs.forEach(function (j) { drawChart(j.canvas, j.entries); });
+      liveJobs = jobs.slice();
+      bindResize();
     }
     if (document.contains(container)) drawAll();
     else setTimeout(drawAll, 0);
