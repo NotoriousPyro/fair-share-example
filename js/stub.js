@@ -99,13 +99,24 @@
     try {
       var raw = localStorage.getItem(KEY);
       if (raw) {
-        state = JSON.parse(raw);
+        state = normalize(JSON.parse(raw));
         return copy(state);
       }
     } catch (e) {}
     state = seed();
     save();
     return copy(state);
+  }
+
+  /* Cheap insurance against hand-edited localStorage: drop null/undefined
+   * elements from the state arrays on load. */
+  function normalize(s) {
+    ['members', 'pets', 'needs', 'completions', 'weights', 'notes', 'vet'].forEach(function (k) {
+      if (Array.isArray(s[k])) {
+        s[k] = s[k].filter(function (x) { return x !== null && x !== undefined; });
+      }
+    });
+    return s;
   }
 
   function get() {
@@ -288,9 +299,13 @@
 
   function weekCounts(stateObj, weekStart) {
     var counts = {};
-    (stateObj.members || []).forEach(function (m) { counts[m.id] = 0; });
+    var current = {};
+    (stateObj.members || []).forEach(function (m) { counts[m.id] = 0; current[m.id] = true; });
     var end = addDays(weekStart, 6);
     (stateObj.completions || []).forEach(function (c) {
+      /* Current members only: a removed member's history is kept but not
+       * counted; a current member's completions on removed needs/pets count. */
+      if (!current[c.memberId]) return;
       var d = dateStr(new Date(c.at));
       if (d >= weekStart && d <= end) {
         counts[c.memberId] = (counts[c.memberId] || 0) + 1;
