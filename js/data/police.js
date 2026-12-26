@@ -1,0 +1,65 @@
+/* Real Car — police tuning data.
+ *
+ * RC.data.police = { maxStars, triggers, spawnDistance, pursueSpeedFactor,
+ *   escapeDistance, escapeTime, bustedFine, respawnPolicy }
+ *
+ * Pure data, classic script, self-registers on window.RC. No THREE, no DOM.
+ * Units: distances in meters, times in seconds, speeds in km/h where a
+ * field name says Kmh, money in in-game dollars.
+ *
+ * Wanted level: 0..maxStars (3). Each trigger event below raises one star,
+ * capped at maxStars. Bad things are exactly speeding, collisions and
+ * car theft — there are NO pedestrian-harm mechanics.
+ *
+ * triggers[].threshold semantics:
+ * - speeding:   overLimitKmh — km/h above the road class speed limit
+ *               (speedLimitsKmh below, transcribed from the map road
+ *               class table) at which a star is raised.
+ * - collision:  impactKmh — collisions at or above this impact speed
+ *               raise a star; slower bumps are ignored.
+ * - carTheft:   parkedCar — taking a parked car raises a star (parked
+ *               cars sit in the street parking lanes per the map).
+ *
+ * spawnDistance: police cars spawn this far behind the player, on the
+ * road graph, when the wanted level rises.
+ * pursueSpeedFactor: police target speed = player current speed x this
+ * factor. Below 1, so clean fast driving opens the escape distance while
+ * police keep up through shorter city routes.
+ * escapeDistance / escapeTime: wanted stars clear when every pursuing
+ * police car is farther than escapeDistance away for escapeTime seconds
+ * continuously ("losing them clears the stars").
+ * bustedFine: in-game dollars charged when the player is Busted.
+ * Busted = fine + respawn, non-graphic.
+ * respawnPolicy: on Busted, place the car at the nearest respawn spot
+ * from RC.data.pois.respawns to where the chase ended, stationary, with
+ * the wanted level cleared (map POI table).
+ */
+window.RC = window.RC || {};
+RC.data = RC.data || {};
+
+RC.data.police = {
+  maxStars: 3,
+  speedLimitsKmh: {
+    street: 50,
+    arterial: 50,
+    country: 80,
+    highway: 100,
+    ramp: 40
+  },
+  triggers: [
+    { event: 'speeding', threshold: { overLimitKmh: 20 } },
+    { event: 'collision', threshold: { impactKmh: 25 } },
+    { event: 'carTheft', threshold: { parkedCar: true } }
+  ],
+  spawnDistance: 60,
+  pursueSpeedFactor: 0.95,
+  escapeDistance: 150,
+  escapeTime: 15,
+  bustedFine: 100,
+  respawnPolicy: {
+    strategy: 'nearest',
+    source: 'RC.data.pois.respawns',
+    stationary: true,
+    wantedLevelCleared: true
+  }
+};
