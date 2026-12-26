@@ -1,0 +1,314 @@
+/* Pet Care — store: family, pets, needs and the completion log, saved
+ * in the browser. Classic script; defines PC.store. Every mutator
+ * saves. localStorage key: 'pet-care-v1'.
+ *
+ *   State: {members: [{id, name, face}],            // face = emoji
+ *           pets: [{id, name, emoji, needs: [needId...]}],
+ *           needs: [{id, petId, kind, label, everyDays}],
+ *             // kind: 'food'|'walk'|'medicine'|'cleaning'|'other'
+ *           completions: [{id, needId, memberId, at}], // at = ISO time
+ *           weights: [{petId, date, kg}],            // date = 'YYYY-MM-DD'
+ *           notes: [{petId, at, text}],
+ *           vet: [{petId, at, text}]}
+ *
+ *   PC.store.load()        -> re-reads localStorage (when it holds
+ *                             valid data), returns a copy of the state
+ *   PC.store.get()         -> a copy of the whole state
+ *   PC.store.save()        -> writes the state to localStorage
+ *   PC.store.members() / pets() / completions()  -> copies
+ *   PC.store.needs(petId?) -> copies, filtered when petId is given
+ *   PC.store.weights(petId?) / notes(petId?) / vet(petId?)
+ *   PC.store.addMember(name, face) -> the new member (copy), or null
+ *   PC.store.addPet(name, emoji)   -> the new pet (copy), or null
+ *   PC.store.addNeed(petId, kind, label, everyDays)
+ *                                  -> the new need (copy), or null
+ *   PC.store.removeNeed(id)        -> true when removed, false if unknown
+ *   PC.store.complete(needId, memberId, at?)
+ *                                  -> the new completion (copy), or null
+ *   PC.store.undoLast()            -> the removed completion, or null
+ *   PC.store.addWeight(petId, date, kg) -> the new entry (copy), or null
+ *   PC.store.addNote(petId, text) / addVet(petId, text)
+ *                                  -> the new entry (copy), or null
+ *
+ * Normalization (clumsy input never crashes): names and labels are
+ * trimmed and empty ones are ignored (the mutator returns null and
+ * changes nothing); kind is one of the five kinds, anything else
+ * becomes 'other'; everyDays is a whole number >= 1, anything else
+ * becomes 1; kg is a number >= 0, anything else is ignored; an
+ * invalid or missing weight date becomes today; a missing or invalid
+ * completion time becomes now. Ids are url-friendly slugs of the
+ * name, made unique with -2, -3, ... ; completions get c1, c2, ... .
+ *
+ * complete() and the add* mutators refuse unknown pet, member or need
+ * ids (they return null and save nothing). removeNeed keeps the
+ * need's completions: they are history, and the week counts still
+ * show who did the job. undoLast() removes the newest completion
+ * (latest `at`; equal timestamps go to the one recorded later).
+ *
+ * If localStorage is unavailable (private mode, node) the store keeps
+ * working in memory for the page's lifetime.
+ */
+(function (root) {
+  'use strict';
+
+  root.PC = root.PC || {};
+
+  var KEY = 'pet-care-v1';
+  var KINDS = ['food', 'walk', 'medicine', 'cleaning', 'other'];
+  var ARRAYS = ['members', 'pets', 'needs', 'completions', 'weights', 'notes', 'vet'];
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  function todayString() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+
+  function nowIso() { return new Date().toISOString(); }
+
+  function copy(obj) { return JSON.parse(JSON.stringify(obj)); }
+
+  function defaultState() {
+    return { members: [], pets: [], needs: [], completions: [], weights: [], notes: [], vet: [] };
+  }
+
+  function storage() {
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage) return localStorage;
+    } catch (e) {}
+    return null;
+  }
+
+  function normalizeState(s) {
+    var out = defaultState();
+    if (!s || typeof s !== 'object') return out;
+    ARRAYS.forEach(function (k) {
+      if (Array.isArray(s[k])) out[k] = s[k];
+    });
+    out.pets.forEach(function (p) {
+      if (!Array.isArray(p.needs)) p.needs = [];
+    });
+    return out;
+  }
+
+  function readStorage() {
+    var store = storage();
+    if (!store) return null;
+    var raw = null;
+    try { raw = store.getItem(KEY); } catch (e) { return null; }
+    if (!raw) return null;
+    try { return normalizeState(JSON.parse(raw)); } catch (e) { return null; }
+  }
+
+  var state = readStorage() || defaultState();
+
+  function save() {
+    var store = storage();
+    if (!store) return;
+    try { store.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+  }
+
+  function get() { return copy(state); }
+
+  function load() {
+    var loaded = readStorage();
+    if (loaded) state = loaded;
+    return get();
+  }
+
+  function slug(text) {
+    var s = String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    return s || 'x';
+  }
+
+  function uniqueSlug(base, list) {
+    var taken = {};
+    list.forEach(function (x) { taken[x.id] = true; });
+    var id = base;
+    var n = 2;
+    while (taken[id]) { id = base + '-' + n; n++; }
+    return id;
+  }
+
+  function nextId(prefix, list) {
+    var taken = {};
+    list.forEach(function (x) { taken[x.id] = true; });
+    var n = 1;
+    while (taken[prefix + n]) n++;
+    return prefix + n;
+  }
+
+  function findById(list, id) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) return list[i];
+    }
+    return null;
+  }
+
+  function cleanText(value) {
+    return String(value === undefined || value === null ? '' : value).trim();
+  }
+
+  /* 'YYYY-MM-DD' when it is a real calendar date, else null. */
+  function validDay(value) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+    if (!m) return null;
+    var d = new Date(+m[1], +m[2] - 1, +m[3]);
+    if (isNaN(d.getTime())) return null;
+    if (d.getFullYear() !== +m[1] || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3]) return null;
+    return m[1] + '-' + m[2] + '-' + m[3];
+  }
+
+  function filterPet(list, petId) {
+    if (petId === undefined || petId === null) return list;
+    return list.filter(function (x) { return x.petId === petId; });
+  }
+
+  var store = {
+    load: load,
+    get: get,
+    save: save,
+
+    members: function () { return copy(state.members); },
+    pets: function () { return copy(state.pets); },
+    completions: function () { return copy(state.completions); },
+
+    needs: function (petId) { return copy(filterPet(state.needs, petId)); },
+    weights: function (petId) { return copy(filterPet(state.weights, petId)); },
+    notes: function (petId) { return copy(filterPet(state.notes, petId)); },
+    vet: function (petId) { return copy(filterPet(state.vet, petId)); },
+
+    addMember: function (name, face) {
+      name = cleanText(name);
+      if (!name) return null;
+      var member = {
+        id: uniqueSlug(slug(name), state.members),
+        name: name,
+        face: cleanText(face)
+      };
+      state.members.push(member);
+      save();
+      return copy(member);
+    },
+
+    addPet: function (name, emoji) {
+      name = cleanText(name);
+      if (!name) return null;
+      var pet = {
+        id: uniqueSlug(slug(name), state.pets),
+        name: name,
+        emoji: cleanText(emoji),
+        needs: []
+      };
+      state.pets.push(pet);
+      save();
+      return copy(pet);
+    },
+
+    addNeed: function (petId, kind, label, everyDays) {
+      var pet = findById(state.pets, petId);
+      if (!pet) return null;
+      label = cleanText(label);
+      if (!label) return null;
+      if (KINDS.indexOf(kind) < 0) kind = 'other';
+      var every = Math.floor(Number(everyDays));
+      if (!isFinite(every) || every < 1) every = 1;
+      var need = {
+        id: uniqueSlug(slug(label), state.needs),
+        petId: pet.id,
+        kind: kind,
+        label: label,
+        everyDays: every
+      };
+      state.needs.push(need);
+      pet.needs.push(need.id);
+      save();
+      return copy(need);
+    },
+
+    removeNeed: function (id) {
+      var need = findById(state.needs, id);
+      if (!need) return false;
+      state.needs = state.needs.filter(function (n) { return n.id !== id; });
+      var pet = findById(state.pets, need.petId);
+      if (pet) {
+        pet.needs = pet.needs.filter(function (needId) { return needId !== id; });
+      }
+      /* the need's completions stay: history for the week counts */
+      save();
+      return true;
+    },
+
+    complete: function (needId, memberId, at) {
+      var need = findById(state.needs, needId);
+      var member = findById(state.members, memberId);
+      if (!need || !member) return null;
+      var when;
+      if (at instanceof Date && !isNaN(at.getTime())) when = at.toISOString();
+      else if (typeof at === 'string' && !isNaN(Date.parse(at))) when = at;
+      else when = nowIso();
+      var completion = {
+        id: nextId('c', state.completions),
+        needId: need.id,
+        memberId: member.id,
+        at: when
+      };
+      state.completions.push(completion);
+      save();
+      return copy(completion);
+    },
+
+    undoLast: function () {
+      var best = -1;
+      var bestAt = -Infinity;
+      for (var i = 0; i < state.completions.length; i++) {
+        var t = Date.parse(state.completions[i].at);
+        if (isNaN(t)) t = -Infinity;
+        if (t >= bestAt) { bestAt = t; best = i; }
+      }
+      if (best < 0) return null;
+      var removed = state.completions.splice(best, 1)[0];
+      save();
+      return copy(removed);
+    },
+
+    addWeight: function (petId, date, kg) {
+      var pet = findById(state.pets, petId);
+      if (!pet) return null;
+      var n = Number(kg);
+      if (!isFinite(n) || n < 0) return null;
+      var entry = {
+        petId: pet.id,
+        date: validDay(date) || todayString(),
+        kg: n
+      };
+      state.weights.push(entry);
+      save();
+      return copy(entry);
+    },
+
+    addNote: function (petId, text) {
+      var pet = findById(state.pets, petId);
+      if (!pet) return null;
+      text = cleanText(text);
+      if (!text) return null;
+      var entry = { petId: pet.id, at: nowIso(), text: text };
+      state.notes.push(entry);
+      save();
+      return copy(entry);
+    },
+
+    addVet: function (petId, text) {
+      var pet = findById(state.pets, petId);
+      if (!pet) return null;
+      text = cleanText(text);
+      if (!text) return null;
+      var entry = { petId: pet.id, at: nowIso(), text: text };
+      state.vet.push(entry);
+      save();
+      return copy(entry);
+    }
+  };
+
+  root.PC.store = store;
+})(typeof window !== 'undefined' ? window : globalThis);
