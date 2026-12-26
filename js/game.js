@@ -302,7 +302,10 @@
     holedDelay: 1.6,
     holeEndDelay: 1.0,
 
-    setScene: function (s) { scene = s || null; },
+    setScene: function (s) {
+      scene = s || null;
+      if (BG.ball && typeof BG.ball.init === 'function') BG.ball.init(scene);
+    },
 
     setState: setState,
 
