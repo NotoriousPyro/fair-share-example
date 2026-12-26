@@ -27,6 +27,14 @@
  *   update(t). collider.vel:{x,z} is read only on the first step (no
  *   history yet) — never rely on a vel sampled at one point of a
  *   rotating collider; update pos/rotY instead.
+ *   Snap guard: a discontinuous rotY jump is not real rotation. A step
+ *   with |omega| > 25 rad/s, or a rotY jump > 0.25 rad on a collider
+ *   that also translated (blocks.js path movers snap rotY by the turn
+ *   angle at waypoint corners), falls back to translation-only
+ *   (omega = 0) for that step, so the impulse stays ~ the mover's own
+ *   speed. Whatever slips through, the surface velocity a mover imparts
+ *   is capped at 12 u/s — below a full-power shot (14 u/s), so no mover
+ *   can ever hit the ball harder than the player can.
  * - zones: [{type:'water'|'out', pos:{x,z}, size:{w,d}, rotY?},
  *   {type:'bounds', minX, maxX, minZ, maxZ}, {type:'hole', pos:{x,z}, radius}].
  *   'water'/'out'/outside-'bounds' set ball.inWater (the game applies the
@@ -188,6 +196,13 @@
         // Y-up rotation (three.js convention): v = omega x r = (omega*rz, -omega*rx)
         mv = { x: mv.x + omega * rz, z: mv.z - omega * rx };
       }
+      // backstop: whatever the snap guards let through, a mover never
+      // imparts more than MAX_MOVER_SPEED (below a full-power shot)
+      var msp = Math.sqrt(mv.x * mv.x + mv.z * mv.z);
+      if (msp > MAX_MOVER_SPEED) {
+        var mk = MAX_MOVER_SPEED / msp;
+        mv.x *= mk; mv.z *= mk;
+      }
       var mn = mv.x * nx + mv.z * nz;
       var bn = ball.vel.x * nx + ball.vel.z * nz;
       if (mn > bn) {
@@ -339,18 +354,28 @@
 
   // --- movers -------------------------------------------------------------------
 
+  var OMEGA_MAX = 25;        // rad/s — a rotY change faster than this in one
+                             // step is a discontinuity (snap), not a spin
+  var ROT_SNAP = 0.25;       // rad in one step — a rotation jump this large on
+                             // a collider that also TRANSLATED is a path-corner
+                             // snap (blocks.js movers snap rotY at waypoints)
+  var MAX_MOVER_SPEED = 12;  // u/s — backstop cap on the surface velocity a
+                             // mover can impart (below a full-power shot, 14)
+
   function updateMovers(colliders, dt) {
     for (var i = 0; i < colliders.length; i++) {
       var c = colliders[i];
       if (c.tag !== 'mover' && c.shape !== 'moving') continue;
+      var pdx = 0, pdz = 0;
+      if (c._bgPrev) {
+        pdx = c.pos.x - c._bgPrev.x;
+        pdz = c.pos.z - c._bgPrev.z;
+      }
       // linear velocity of the center: finite difference of pos when
       // history exists (exact for any rigid motion); collider.vel only on
       // the first step, where no history exists yet
       if (c._bgPrev && dt > 0) {
-        c._bgVel = {
-          x: (c.pos.x - c._bgPrev.x) / dt,
-          z: (c.pos.z - c._bgPrev.z) / dt
-        };
+        c._bgVel = { x: pdx / dt, z: pdz / dt };
       } else if (c.vel && typeof c.vel.x === 'number') {
         c._bgVel = { x: c.vel.x, z: c.vel.z };
       } else {
@@ -366,6 +391,17 @@
           var d = c.rotY - c._bgPrevRotY;
           d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
           omega = d / dt;
+          // Guard against discontinuous rotY jumps: blocks.js path movers
+          // snap rotY by the turn angle at waypoint corners (a 90-degree
+          // corner reads as ~94 rad/s for one frame and rockets a touching
+          // ball), and a t reset jumps too. Such a step is not real
+          // rotation — fall back to translation-only (omega = 0) for it.
+          // Real spins (windmills) are far below OMEGA_MAX and never
+          // translate, so they are never caught by these guards.
+          if (Math.abs(omega) > OMEGA_MAX ||
+              (Math.abs(d) > ROT_SNAP && (Math.abs(pdx) + Math.abs(pdz)) > 1e-4)) {
+            omega = 0;
+          }
         }
         c._bgPrevRotY = c.rotY;
       }
