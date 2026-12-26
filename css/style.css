@@ -239,3 +239,10 @@ main#content {
 @media (min-width: 600px) {
   .tab { font-size: 19px; }
 }
+
+/* T-25 repair: two check columns cannot fit "Wednesday" on a phone
+   (the grid overflowed the screen at 390px); one full-width column
+   keeps every row inside the screen and the touch targets big. */
+@media (max-width: 479px) {
+  .check-grid { grid-template-columns: 1fr; }
+}
