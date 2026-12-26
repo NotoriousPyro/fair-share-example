@@ -5,7 +5,7 @@
  *   TT.engine.init(container) -> {renderer, scene, camera}
  *     WebGL renderer sized to the container, pixel ratio capped at 2,
  *     no shadow maps (blob shadows instead). Warm room background,
- *     hemisphere + directional light, and a big speckled carpet plane
+ *     hemisphere + directional light, and a big woven rug plane
  *     at y=0 (the ground everything sits on). The camera sits at a
  *     fixed ~55-degree angle above the ground on the +z (south) side.
  *   TT.engine.follow(pos) — pos {x, z}; the camera eases toward it every
@@ -108,25 +108,46 @@
     resizeCbs.forEach(function (cb) { cb(s); });
   }
 
+  /* A living-room rug, not grass: deep warm wine with a subtle basket
+   * weave and fibre pile. The scene light nearly doubles a texture and
+   * the sRGB output lifts it again, so the canvas base is near-black
+   * maroon — it renders as a deep wine rug on screen. All pattern
+   * contrast is low so it reads as woven fabric rather than tiles, and
+   * the wooden toys (light rails, red engine, blue and green wagons,
+   * painted houses, grey fixed pieces) stay clearly readable on it.
+   * The canvas tiles seamlessly: every feature sits on the 256px grid. */
   function makeCarpetTexture() {
+    var S = 256;
     var c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
+    c.width = S;
+    c.height = S;
     var g = c.getContext('2d');
-    g.fillStyle = '#7fa65a';
-    g.fillRect(0, 0, 128, 128);
-    /* speckle: short darker and lighter fibres, like a carpet */
-    for (var i = 0; i < 900; i++) {
-      var x = Math.random() * 128;
-      var y = Math.random() * 128;
-      var dark = Math.random() < 0.5;
-      g.fillStyle = dark ? 'rgba(70,110,50,0.35)' : 'rgba(160,200,120,0.30)';
-      g.fillRect(x, y, 1.6, 1.6);
+    g.fillStyle = '#1c0a0d'; /* near-black maroon; renders deep wine */
+    g.fillRect(0, 0, S, S);
+    /* woven rows: fine weft lines with a slightly stronger row every
+     * 32px, plus very faint warp threads across them — low contrast
+     * throughout so it reads as fabric, never as a checkerboard */
+    for (var y = 0; y < S; y += 4) {
+      g.fillStyle = (y % 32 === 0) ? 'rgba(0,0,0,0.05)' : 'rgba(0,0,0,0.03)';
+      g.fillRect(0, y, S, 2);
+      g.fillStyle = 'rgba(255,235,220,0.02)';
+      g.fillRect(0, y + 2, S, 1);
+    }
+    for (var x = 0; x < S; x += 8) {
+      g.fillStyle = 'rgba(255,235,220,0.015)';
+      g.fillRect(x, 0, 1, S);
+    }
+    /* fibre pile: short faint hairs catching the light */
+    for (var i = 0; i < 2600; i++) {
+      var x = Math.random() * S;
+      var y = Math.random() * S;
+      g.fillStyle = Math.random() < 0.5 ? 'rgba(255,225,205,0.04)' : 'rgba(0,0,0,0.05)';
+      g.fillRect(x, y, 1.5, 1.5);
     }
     var tex = new THREE.CanvasTexture(c);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(60, 60);
+    tex.repeat.set(90, 90); /* one tile = ~4.4 world units, weave blocks ~0.55 */
     return tex;
   }
 
@@ -246,7 +267,7 @@
 
       camera = new THREE.PerspectiveCamera(50, s.width / s.height, 0.1, 400);
 
-      var hemi = new THREE.HemisphereLight(0xfff6e0, 0x6f8f4f, 0.95);
+      var hemi = new THREE.HemisphereLight(0xfff6e0, 0x4a2a2e, 0.95);
       scene.add(hemi);
       var sun = new THREE.DirectionalLight(0xffffff, 0.8);
       sun.position.set(8, 14, 6);
