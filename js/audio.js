@@ -1,148 +1,157 @@
-/* Real Car — audio: synthesized WebAudio engine hum, siren, crash, click. */
+/* Real Car — audio: the RC.audio interface (plan.md) backed by the
+ * synthesized WebAudio module RC.synth (js/sounds/synth.js). No external
+ * audio files; everything is oscillators and generated noise.
+ *
+ * Interface (kept from the skeleton): RC.audio = { init(), engine(rpm),
+ * siren(type), crash(), click(), setMuted(bool), isMuted() }.
+ *
+ * init() binds the phone autoplay unlock once (RC.synth.unlockOnGesture:
+ * the AudioContext is created on the first pointer/key gesture, resumed,
+ * and the callback starts the engine voice). Calling init() again after
+ * the unlock (later button taps) starts anything pending immediately.
+ * Before the first gesture every function is a silent no-op.
+ *
+ * engine(rpm): rpm > 0 keeps the engine voice running with pitch and
+ * loudness rising with rpm (synth setRpm maps 800..6000 rpm to its
+ * 0..1 range; the car idles at 700 and redlines near 6500, both
+ * clamped into range). rpm <= 0 fades the engine out (menu / round end).
+ * siren(type): 'police' | 'ambulance' | 'fire' starts one ambient siren
+ * voice (a repeated call with the same type is a no-op; a different type
+ * replaces it); siren() with no argument stops it. The voice is started
+ * at full level via setPosition(0, 0), which also triggers the synth's
+ * lazy graph build; traffic can re-position it through RC.synth directly.
+ * A siren requested before the first gesture is remembered and started
+ * on unlock. crash(intensity?) and click() forward to the synth.
+ * setMuted ramps the synth master; the flag is remembered so a context
+ * created later starts muted.
+ *
+ * Classic script, self-registers on window.RC, touches WebAudio only
+ * inside function bodies (through RC.synth).
+ */
 window.RC = window.RC || {};
 RC.audio = (function () {
   'use strict';
 
-  var ctx = null;
-  var master = null;
-  var engineOsc = null;
-  var engineFilter = null;
-  var engineGain = null;
-  var sirenOsc = null;
-  var sirenLfo = null;
-  var sirenGain = null;
+  var bound = false;
+  var engineHandle = null;
+  var lastRpm = 0;
+  var sirenHandle = null;
+  var sirenType = null;
+  var pendingSiren = null;
   var muted = false;
+  var warned = false;
+
+  function synth() {
+    var s = (window.RC && RC.synth) || null;
+    if (!s && !warned && window.console) {
+      console.error('RC.audio: RC.synth is not loaded');
+      warned = true;
+    }
+    return s;
+  }
+
+  function contextReady(s) {
+    return s && s.contextState && s.contextState() !== 'none';
+  }
+
+  function ensureEngine(s) {
+    if (!s || engineHandle || !contextReady(s)) return;
+    engineHandle = s.engine();
+    if (engineHandle) engineHandle.start();
+    s.setMuted(muted);
+  }
+
+  function applyRpm(s, rpm) {
+    if (!engineHandle) return;
+    /* synth setRpm: 0..1 maps to 800..6000 rpm */
+    var r = Math.min(1, Math.max(0, (rpm - 800) / 5200));
+    engineHandle.setRpm(r);
+  }
+
+  function startSiren(s, type) {
+    if (sirenHandle) { sirenHandle.stop(); sirenHandle = null; }
+    sirenHandle = s.siren(type);
+    sirenType = type;
+    /* full level at distance 0; also triggers the synth's lazy build */
+    if (sirenHandle && sirenHandle.setPosition) sirenHandle.setPosition(0, 0);
+  }
+
+  function flushPending(s) {
+    if (pendingSiren) {
+      var t = pendingSiren;
+      pendingSiren = null;
+      startSiren(s, t);
+    }
+  }
 
   function init() {
-    if (ctx) {
-      if (ctx.state === 'suspended') ctx.resume();
-      return;
+    var s = synth();
+    if (!s) return;
+    if (!bound) {
+      bound = true;
+      s.unlockOnGesture(function () {
+        ensureEngine(s);
+        if (lastRpm > 0) applyRpm(s, lastRpm);
+        flushPending(s);
+      });
     }
-    var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    ctx = new AC();
-    master = ctx.createGain();
-    master.gain.value = muted ? 0 : 1;
-    master.connect(ctx.destination);
-
-    engineOsc = ctx.createOscillator();
-    engineOsc.type = 'sawtooth';
-    engineOsc.frequency.value = 40;
-    engineFilter = ctx.createBiquadFilter();
-    engineFilter.type = 'lowpass';
-    engineFilter.frequency.value = 300;
-    engineGain = ctx.createGain();
-    engineGain.gain.value = 0;
-    engineOsc.connect(engineFilter);
-    engineFilter.connect(engineGain);
-    engineGain.connect(master);
-    engineOsc.start();
-
-    window.addEventListener('pointerdown', function () {
-      if (ctx && ctx.state === 'suspended') ctx.resume();
-    });
+    if (contextReady(s)) {
+      ensureEngine(s);
+      if (lastRpm > 0) applyRpm(s, lastRpm);
+      flushPending(s);
+    }
   }
 
   function engine(rpm) {
-    if (!ctx) return;
-    var t = ctx.currentTime;
-    if (rpm > 0) {
-      engineOsc.frequency.setTargetAtTime(32 + rpm * 0.035, t, 0.09);
-      engineFilter.frequency.setTargetAtTime(220 + rpm * 0.14, t, 0.12);
-      engineGain.gain.setTargetAtTime(0.045, t, 0.12);
-    } else {
-      engineGain.gain.setTargetAtTime(0, t, 0.2);
+    var s = synth();
+    if (!s) return;
+    lastRpm = rpm || 0;
+    if (lastRpm > 0) {
+      if (contextReady(s)) {
+        ensureEngine(s);
+        applyRpm(s, lastRpm);
+      }
+    } else if (engineHandle) {
+      engineHandle.stop();
+      engineHandle = null;
     }
-  }
-
-  function blip(freq, seconds, volume, type) {
-    if (!ctx) return;
-    var t = ctx.currentTime;
-    var osc = ctx.createOscillator();
-    var gain = ctx.createGain();
-    osc.type = type || 'square';
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(volume, t);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
-    osc.connect(gain);
-    gain.connect(master);
-    osc.start(t);
-    osc.stop(t + seconds + 0.02);
-  }
-
-  function click() {
-    blip(720, 0.07, 0.06);
-  }
-
-  function crash() {
-    if (!ctx) return;
-    var t = ctx.currentTime;
-    var length = Math.floor(ctx.sampleRate * 0.35);
-    var buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    var channel = buffer.getChannelData(0);
-    for (var i = 0; i < length; i++) {
-      channel[i] = (Math.random() * 2 - 1) * (1 - i / length);
-    }
-    var source = ctx.createBufferSource();
-    source.buffer = buffer;
-    var filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 900;
-    var gain = ctx.createGain();
-    gain.gain.value = 0.25;
-    source.connect(filter);
-    filter.connect(gain);
-    gain.connect(master);
-    source.start(t);
   }
 
   function siren(type) {
-    if (!ctx) return;
+    var s = synth();
+    if (!s) return;
     if (!type) {
-      if (sirenOsc) {
-        var osc = sirenOsc;
-        var lfo = sirenLfo;
-        sirenGain.gain.setTargetAtTime(0, ctx.currentTime, 0.1);
-        setTimeout(function () {
-          try {
-            osc.stop();
-            lfo.stop();
-          } catch (e) { /* already stopped */ }
-        }, 400);
-        sirenOsc = null;
-        sirenLfo = null;
-        sirenGain = null;
-      }
+      pendingSiren = null;
+      if (sirenHandle) { sirenHandle.stop(); sirenHandle = null; }
+      sirenType = null;
       return;
     }
-    if (sirenOsc) return;
-    sirenOsc = ctx.createOscillator();
-    sirenOsc.type = 'square';
-    sirenOsc.frequency.value = 800;
-    sirenLfo = ctx.createOscillator();
-    sirenLfo.type = 'square';
-    sirenLfo.frequency.value = 0.6;
-    var lfoGain = ctx.createGain();
-    lfoGain.gain.value = 180;
-    sirenLfo.connect(lfoGain);
-    lfoGain.connect(sirenOsc.frequency);
-    sirenGain = ctx.createGain();
-    sirenGain.gain.value = 0;
-    sirenOsc.connect(sirenGain);
-    sirenGain.connect(master);
-    sirenOsc.start();
-    sirenLfo.start();
-    sirenGain.gain.setTargetAtTime(0.03, ctx.currentTime, 0.1);
+    if (sirenHandle && sirenType === type) return;
+    if (!contextReady(s)) {
+      pendingSiren = type;       /* started on unlock */
+      if (sirenHandle) { sirenHandle.stop(); sirenHandle = null; sirenType = null; }
+      return;
+    }
+    startSiren(s, type);
+  }
+
+  function crash(intensity) {
+    var s = synth();
+    if (s) s.crash(intensity);
+  }
+
+  function click() {
+    var s = synth();
+    if (s) s.click();
   }
 
   function setMuted(m) {
     muted = !!m;
-    if (master) master.gain.value = muted ? 0 : 1;
+    var s = synth();
+    if (s) s.setMuted(muted);
   }
 
-  function isMuted() {
-    return muted;
-  }
+  function isMuted() { return muted; }
 
   return {
     init: init,
