@@ -444,10 +444,10 @@
         if (nameInput) nameInput.value = '';
       }
     } else if (action === 'remove-member' || action === 'remove-chore') {
-      /* T-31 repair: a mis-tapped × used to delete a member or chore and
-       * regenerate the week (wiping ticks and approvals) with no warning.
-       * Now the first tap arms a "Sure?" button; only the second tap on
-       * the same button removes. Any other tap disarms. */
+      /* A mis-tapped × used to delete a member or chore and regenerate the
+       * week (wiping ticks and approvals) with no warning. Now the first
+       * tap arms a "Sure?" button; only the second tap on the same button
+       * removes. Any other tap disarms. */
       if (armedRemove && armedRemove.action === action && armedRemove.id === id) {
         if (action === 'remove-member') CC.store.removeMember(id);
         else CC.store.removeChore(id);
