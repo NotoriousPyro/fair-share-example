@@ -142,7 +142,7 @@ window.BG = window.BG || {};
       card.appendChild(button('Builder', 'bg-btn bg-btn-blue bg-btn-big', function () { cb('builder'); }, 'bg-menu-builder'));
       card.appendChild(button(
         'Sound: ' + (this.muted ? 'off' : 'on'),
-        'bg-btn bg-btn-grey bg-btn-big', function () { cb('sound'); }, 'bg-menu-sound'));
+        'bg-btn bg-btn-purple bg-btn-big', function () { cb('sound'); }, 'bg-menu-sound'));
     },
 
     showSetup: function (cb) {
@@ -205,7 +205,15 @@ window.BG = window.BG || {};
         var cells = row.cells || [];
         var holes = d.holes.length ? d.holes : cells.map(function (c, i) { return { id: i }; });
         holes.forEach(function (h, i) {
-          var v = row.cells ? (row.cells[i] != null ? row.cells[i] : (row.strokes && row.strokes[h.id] != null ? row.strokes[h.id] : null)) : null;
+          var c = row.cells ? row.cells[i] : null;
+          var v;
+          if (c && typeof c === 'object') {
+            // real score.js cells: {holeId, played, strokes, toPar}
+            v = c.played ? c.strokes : null;
+          } else {
+            // stub shape: plain numbers, or a strokes map keyed by holeId
+            v = c != null ? c : (row.strokes && row.strokes[h.id] != null ? row.strokes[h.id] : null);
+          }
           tr.appendChild(el('td', null, v == null ? '\u2013' : String(v)));
         });
         tr.appendChild(el('td', 'bg-td-total', fmtAmount(row.total != null ? row.total : 0)));
@@ -227,8 +235,16 @@ window.BG = window.BG || {};
     showWinner: function (data, cb) {
       var self = this;
       data = data || {};
-      var rows = data.rows || [];
-      var name = data.name || (data.winner && data.winner.name) || null;
+      // Shape reconciliation: the real game.js passes
+      // {mode, winner: <playerIdx|null>, totals: [{name,color,total,toPar}],
+      //  players, scorecard}; the old stub shape was
+      // {name, winner: {name,total,toPar}, rows: [...]}. Accept both: rows
+      // come from data.rows or data.totals, and a numeric winner indexes
+      // into them. score.js returns a null winner on a tie, and the tie
+      // announcement below works off the rows.
+      var rows = data.rows || data.totals || [];
+      var w = (typeof data.winner === 'number') ? rows[data.winner] : data.winner;
+      var name = data.name || (w && w.name) || null;
       // Tie: an explicit flag, or no single winner while several rows share
       // the best (lowest) total - the real score.js returns a null winner on
       // ties and expects the UI to announce it.
@@ -246,8 +262,8 @@ window.BG = window.BG || {};
       }
       if (name == null) name = 'Nobody';
       var card = this._card(tie ? 'Tie!' : 'Winner!');
-      var total = data.total != null ? data.total : (data.winner && data.winner.total);
-      var toPar = data.toPar != null ? data.toPar : (data.winner && data.winner.toPar);
+      var total = data.total != null ? data.total : (w && w.total);
+      var toPar = data.toPar != null ? data.toPar : (w && w.toPar);
       var big = el('div', 'bg-winner-name', name);
       if (!tie && rows.length) {
         var w = rows.filter(function (r) { return r.name === name; })[0];

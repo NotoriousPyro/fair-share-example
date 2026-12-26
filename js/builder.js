@@ -41,6 +41,31 @@ window.BG = window.BG || {};
     return base || 'custom';
   }
 
+  /* Ground runs for the auto grass base: the 16x16 field tiled with grass,
+   * skipping cells that hold water (water sinks below y=0 and must stay
+   * visible) or a user-placed grass block (avoids coplanar z-fighting).
+   * Runs are merged horizontally to keep the mesh count low. Returns
+   * [{ x: worldCenterX, z: cellZ, w: runLength }]. */
+  function groundRuns(model) {
+    var skip = {};
+    (model.blocks || []).forEach(function (b) {
+      if (b.type === 'water' || b.type === 'grass') skip[b.x + ',' + b.z] = true;
+    });
+    var runs = [];
+    for (var gz = 0; gz < GRID; gz++) {
+      var runStart = -1;
+      for (var gx = 0; gx <= GRID; gx++) {
+        var skipped = gx < GRID && skip[gx + ',' + gz];
+        if (!skipped && runStart < 0) runStart = gx;
+        if ((skipped || gx === GRID) && runStart >= 0) {
+          runs.push({ x: runStart + (gx - runStart) / 2, z: gz, w: gx - runStart });
+          runStart = -1;
+        }
+      }
+    }
+    return runs;
+  }
+
   var builder = {
     model: null,
     tool: 'wall',
@@ -86,7 +111,7 @@ window.BG = window.BG || {};
       if (BG.ball && BG.ball.hide) BG.ball.hide(); // no leftover ball on the grid
       this._renderVisuals();
       this._refreshPanel();
-      if (BG.game) BG.game.state = 'builder';
+      if (BG.game && BG.game.setState) BG.game.setState('builder');
       if (BG.input && BG.input.enabled) BG.input.enabled(false);
     },
 
@@ -97,7 +122,7 @@ window.BG = window.BG || {};
       this._detachSurface();
       this._clearVisuals();
       if (BG.ui && BG.ui.builderPanel) BG.ui.builderPanel(null, {});
-      if (BG.game) BG.game.state = 'menu';
+      if (BG.game && BG.game.setState) BG.game.setState('menu');
       if (typeof this.onClose === 'function') this.onClose();
     },
 
@@ -108,17 +133,25 @@ window.BG = window.BG || {};
         return;
       }
       var def = this.toHoleDef();
+      var self = this;
       // tear the builder down WITHOUT the onClose -> menu detour: we go
-      // straight from the builder into the custom game
+      // straight from the builder into the player setup for the custom hole
       this.isOpen = false;
       document.body.classList.remove('bg-building');
       this._detachSurface();
       this._clearVisuals();
       if (BG.ui && BG.ui.builderPanel) BG.ui.builderPanel(null, {});
-      if (BG.game && BG.game.startCustom) {
+      if (BG.game && BG.game.startCustom && BG.ui && BG.ui.showSetup) {
+        // custom holes use the normal 1-4 player name setup, single hole,
+        // hot-seat, like a normal game (Back returns to the builder)
+        BG.ui.showSetup(function (names) {
+          if (!names) { self.open(self._env); return; }
+          BG.game.startCustom(def, names);
+        });
+      } else if (BG.game && BG.game.startCustom) {
         BG.game.startCustom(def, ['Player 1']);
       } else {
-        if (BG.game) BG.game.state = 'menu';
+        if (BG.game && BG.game.setState) BG.game.setState('menu');
         if (BG.ui && BG.ui.toast) BG.ui.toast('Game module not ready');
       }
     },
@@ -310,55 +343,39 @@ window.BG = window.BG || {};
           var colliders = [];
           var zones = [];
           var group = null;
-          var threeOk = (typeof THREE !== 'undefined') && BG.engine && BG.engine._env3d !== false;
-          if (threeOk) {
+          if (typeof THREE !== 'undefined') {
             try { group = new THREE.Group(); } catch (e) { group = null; }
           }
-          function placeMesh(factoryResult, cx, cz, rotY) {
-            // offset the factory's local colliders/zones to the block's world cell
-            (factoryResult.colliders || []).forEach(function (c) {
-              var cc = copy(c);
-              cc.pos = { x: (c.pos ? c.pos.x : 0) + cx + 0.5, y: c.pos ? c.pos.y : 0, z: (c.pos ? c.pos.z : 0) + cz + 0.5 };
-              if (c.rotY != null) cc.rotY = c.rotY;
-              colliders.push(cc);
-            });
-            (factoryResult.zones || []).forEach(function (z) {
-              var zz = copy(z);
-              zz.pos = { x: (z.pos ? z.pos.x : 0) + cx + 0.5, z: (z.pos ? z.pos.z : 0) + cz + 0.5 };
-              zones.push(zz);
-            });
-            var mesh = factoryResult.mesh;
-            if (mesh && group && mesh.isObject3D) {
-              mesh.position.set(cx + 0.5, 0, cz + 0.5);
-              if (rotY) mesh.rotation.y = rotY * Math.PI / 180;
-              group.add(mesh);
-            }
+          // Canonical placement (same as the shipped holes): factory results
+          // are LOCAL space; BG.blocks.place(result, x, z, rotY) positions the
+          // mesh and returns WORLD-space collider/zone copies. rotY is in
+          // RADIANS here — the model stores degrees, hence the conversion.
+          function addPlaced(res, cx, cz, rotDeg) {
+            if (!res) return;
+            var placed = BG.blocks.place(res, cx, cz, (rotDeg || 0) * Math.PI / 180);
+            (placed.colliders || []).forEach(function (c) { colliders.push(c); });
+            (placed.zones || []).forEach(function (z) { zones.push(z); });
+            if (placed.mesh && group && placed.mesh.isObject3D) group.add(placed.mesh);
           }
+          // auto grass base so a custom hole has visible ground like the
+          // shipped holes (tiled around water cells, which sink below it)
+          groundRuns(model).forEach(function (run) {
+            addPlaced(BG.blocks.grass(run.w, 1), run.x, run.z + 0.5, 0);
+          });
           model.blocks.forEach(function (b) {
-            var cx = b.x, cz = b.z, rotY = b.rotY || 0;
             var res = null;
             if (b.type === 'grass') res = BG.blocks.grass(1, 1);
             else if (b.type === 'wall') res = BG.blocks.wall(1, 1, 1);
             else if (b.type === 'water') res = BG.blocks.water(1, 1);
-            else if (b.type === 'ramp') res = BG.blocks.ramp(1, 1, 0.5, rotY);
-            if (res) placeMesh(res, cx, cz, rotY);
+            else if (b.type === 'ramp') res = BG.blocks.ramp(1, 1, 0.5);
+            addPlaced(res, b.x + 0.5, b.z + 0.5, b.rotY || 0);
           });
-          // tee marker + hole cup
-          var teeRes = BG.blocks.teeMarker ? BG.blocks.teeMarker() : null;
-          if (teeRes && teeRes.mesh && group && teeRes.mesh.isObject3D) {
-            teeRes.mesh.position.set(tee.x + 0.5, 0, tee.z + 0.5);
-            group.add(teeRes.mesh);
-          }
-          var cup = BG.blocks.holeCup ? BG.blocks.holeCup(0.6) : { colliders: [], zones: [{ type: 'hole', pos: { x: 0, z: 0 }, radius: 0.6 }] };
-          (cup.zones || []).forEach(function (z) {
-            var zz = copy(z);
-            zz.pos = { x: hole.x + 0.5, z: hole.z + 0.5 };
-            zones.push(zz);
-          });
-          if (cup.mesh && group && cup.mesh.isObject3D) {
-            cup.mesh.position.set(hole.x + 0.5, 0, hole.z + 0.5);
-            group.add(cup.mesh);
-          }
+          // tee marker + hole cup (same as the shipped holes' teeAndCup)
+          addPlaced(BG.blocks.teeMarker ? BG.blocks.teeMarker() : null, tee.x + 0.5, tee.z + 0.5, 0);
+          addPlaced(BG.blocks.holeCup ? BG.blocks.holeCup(0.6) : null, hole.x + 0.5, hole.z + 0.5, 0);
+          // out-of-bounds penalty at the grid edge (half-cell margin), the
+          // same bounds-zone mechanism the shipped holes use
+          zones.push({ type: 'bounds', minX: -0.5, maxX: GRID + 0.5, minZ: -0.5, maxZ: GRID + 0.5 });
           return {
             group: group,
             colliders: colliders,
@@ -371,7 +388,6 @@ window.BG = window.BG || {};
         }
       };
     },
-
     /* ---- visuals ---- */
 
     _refreshPanel: function () {
@@ -441,12 +457,21 @@ window.BG = window.BG || {};
       var env = this._env;
       if (!env || !env.scene || typeof THREE === 'undefined') return;
       var group = new THREE.Group();
+      // visible grid: the same auto grass base the played hole gets, so the
+      // editor shows where the cells are (water cells stay visible)
+      groundRuns(this._ensureModel()).forEach(function (run) {
+        var res = BG.blocks.grass(run.w, 1);
+        if (res && res.mesh && res.mesh.isObject3D) {
+          var placed = BG.blocks.place(res, run.x, run.z + 0.5, 0);
+          group.add(placed.mesh);
+        }
+      });
       model.blocks.forEach(function (b) {
         var res = null;
         if (b.type === 'grass') res = BG.blocks.grass(1, 1);
         else if (b.type === 'wall') res = BG.blocks.wall(1, 1, 1);
         else if (b.type === 'water') res = BG.blocks.water(1, 1);
-        else if (b.type === 'ramp') res = BG.blocks.ramp(1, 1, 0.5, b.rotY || 0);
+        else if (b.type === 'ramp') res = BG.blocks.ramp(1, 1, 0.5, (b.rotY || 0) * Math.PI / 180);
         if (res && res.mesh && res.mesh.isObject3D) {
           res.mesh.position.set(b.x + 0.5, 0, b.z + 0.5);
           if (b.rotY) res.mesh.rotation.y = b.rotY * Math.PI / 180;
