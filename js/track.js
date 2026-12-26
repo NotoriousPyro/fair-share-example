@@ -34,6 +34,7 @@
   var WALL_HIT_COOLDOWN = 0.25;
   var SHIELD_GRACE = 0.6;
   var WALL_MARGIN = 15; // car center stays this far inside the wall face
+  var WALL_KICK = 22;   // px the car hops away from the wall on a hit
 
   var WALL_COLORS = ['#d63b2f', '#2f6fd6', '#f2c230', '#3fa34d', '#e8862e', '#9b59b6'];
 
@@ -95,9 +96,12 @@
     return { x: point.x, y: point.y, tx: t.x, ty: t.y, nx: -t.y, ny: t.x };
   }
 
-  // Nearest distance from (x, y) to the centerline polyline.
+  // Nearest distance from (x, y) to the centerline polyline, plus the unit
+  // normal from the nearest centerline point toward (x, y) (outward).
   function distToCenterline(pts, x, y) {
     var best = Infinity;
+    var bpx = 0;
+    var bpy = 0;
     for (var i = 0; i < pts.length; i++) {
       var a = pts[i];
       var b = pts[(i + 1) % pts.length];
@@ -108,9 +112,19 @@
       var px = a.x + dx * t;
       var py = a.y + dy * t;
       var d = Math.hypot(x - px, y - py);
-      if (d < best) best = d;
+      if (d < best) {
+        best = d;
+        bpx = px;
+        bpy = py;
+      }
     }
-    return best;
+    var nx = 0;
+    var ny = 0;
+    if (best > 0) {
+      nx = (x - bpx) / best;
+      ny = (y - bpy) / best;
+    }
+    return { dist: best, nx: nx, ny: ny };
   }
 
   // ---------- static rendering (brick plates, studs, walls) ----------
@@ -193,7 +207,10 @@
     track.pointAt = pointAt;
     track.totalLen = totalLen;
 
-    // Plate seams and a subtle alternating plate tint.
+    // Plate seams and a subtle alternating plate tint. Local +X is the road
+    // tangent and local +Y the normal after the rotate below, so the seam
+    // runs ACROSS the road (along Y) at the plate boundary and the tint
+    // patch is plateLen along the road by the full road width across it.
     var plateLen = 34;
     var plateIndex = 0;
     for (var s = 0; s < totalLen; s += plateLen) {
@@ -203,13 +220,13 @@
       ctx.rotate(Math.atan2(p.ty, p.tx));
       if (plateIndex % 2 === 0) {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
-        ctx.fillRect(-halfWidth, -plateLen / 2, halfWidth * 2, plateLen);
+        ctx.fillRect(-plateLen / 2, -halfWidth, plateLen, halfWidth * 2);
       }
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(-halfWidth, -plateLen / 2);
-      ctx.lineTo(halfWidth, -plateLen / 2);
+      ctx.moveTo(-plateLen / 2, -halfWidth);
+      ctx.lineTo(-plateLen / 2, halfWidth);
       ctx.stroke();
       ctx.restore();
       plateIndex++;
@@ -377,7 +394,6 @@
     lapStartClock: 0,
     expectedGate: 0,
     prevCar: null,
-    lastSafe: null,
     wallCooldownUntil: 0,
     built: false,
     cssW: 0,
@@ -440,15 +456,12 @@
       this.expectedGate = 0;
       this.prevCar = null;
       this.wallCooldownUntil = 0;
-      if (this.startPosition) {
-        this.lastSafe = { x: this.startPosition.x, y: this.startPosition.y };
-      }
     },
 
     // car.js prefers this over the placeholder BR.road rect for off-road drag.
     onRoad: function (x, y) {
       if (!this.built) return true;
-      return distToCenterline(this.pts, x, y) <= this.halfWidth;
+      return distToCenterline(this.pts, x, y).dist <= this.halfWidth;
     },
 
     shieldActive: function () {
@@ -492,26 +505,36 @@
       this.raceClock += dt;
       if (!car) return;
 
-      var dist = distToCenterline(this.pts, car.x, car.y);
+      var near = distToCenterline(this.pts, car.x, car.y);
       var wallLine = this.wallDist - WALL_MARGIN;
 
-      // Remember the last position outside the wall zone, so a hit can
-      // always bounce the car back to safety (never stuck inside a wall).
-      if (dist <= wallLine) {
-        this.lastSafe = { x: car.x, y: car.y };
-      } else if (this.raceClock >= this.wallCooldownUntil) {
-        // Brick walls: bounce the car back, unless a Shield absorbs the hit.
-        if (this.shieldActive()) {
-          this.consumeShield();
-          car.speed *= -0.2; // small bounce, no penalty
-          this.wallCooldownUntil = this.raceClock + SHIELD_GRACE;
-        } else if (this.lastSafe) {
-          car.x = this.lastSafe.x;
-          car.y = this.lastSafe.y;
-          car.speed = Math.abs(car.speed) > 40 ? -car.speed * 0.25 : 0;
-          this.wallCooldownUntil = this.raceClock + WALL_HIT_COOLDOWN;
-          this.prevCar = { x: car.x, y: car.y };
-          return;
+      if (near.dist > wallLine) {
+        // Keep the car out of the wall zone: push it back to the wall line
+        // along the wall normal. Penetration per frame is small, so this is a
+        // smooth constraint, never a teleport, and the car can never end up
+        // stuck inside a wall.
+        var push = near.dist - wallLine;
+        car.x -= near.nx * push;
+        car.y -= near.ny * push;
+
+        // Bounce only when actually driving INTO the wall (velocity component
+        // along the wall normal). A car sliding parallel to the wall or
+        // reversing away keeps its speed and drives off freely.
+        var intoWall = car.speed * (Math.cos(car.angle) * near.nx + Math.sin(car.angle) * near.ny);
+        if (intoWall > 20 && this.raceClock >= this.wallCooldownUntil) {
+          if (this.shieldActive()) {
+            // Shield absorbs the hit: no penalty, wall still blocks.
+            this.consumeShield();
+            this.wallCooldownUntil = this.raceClock + SHIELD_GRACE;
+          } else {
+            // Bounce off: hop away from the wall along its normal and scrub
+            // speed, so the car visibly leaves the wall at any speed and
+            // angle, and the player can steer or reverse away between hops.
+            car.x -= near.nx * WALL_KICK;
+            car.y -= near.ny * WALL_KICK;
+            car.speed *= 0.5;
+            this.wallCooldownUntil = this.raceClock + WALL_HIT_COOLDOWN;
+          }
         }
       }
 
