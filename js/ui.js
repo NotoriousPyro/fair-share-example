@@ -227,18 +227,43 @@ window.BG = window.BG || {};
     showWinner: function (data, cb) {
       var self = this;
       data = data || {};
-      var card = this._card('Winner!');
-      var name = data.name || (data.winner && data.winner.name) || 'Nobody';
-      var total = data.total != null ? data.total : (data.winner && data.winner.total) || 0;
-      var toPar = data.toPar != null ? data.toPar : (data.winner && data.winner.toPar) || 0;
+      var rows = data.rows || [];
+      var name = data.name || (data.winner && data.winner.name) || null;
+      // Tie: an explicit flag, or no single winner while several rows share
+      // the best (lowest) total - the real score.js returns a null winner on
+      // ties and expects the UI to announce it.
+      var tie = data.tie === true;
+      var tied = [];
+      var best = null;
+      if (!tie && name == null && rows.length > 1) {
+        var totals = rows.map(function (r) { return r.total || 0; });
+        best = Math.min.apply(null, totals);
+        tied = rows.filter(function (r) { return (r.total || 0) === best; });
+        if (tied.length > 1) {
+          tie = true;
+          name = tied.map(function (r) { return r.name; }).join(' \u0026 ');
+        }
+      }
+      if (name == null) name = 'Nobody';
+      var card = this._card(tie ? 'Tie!' : 'Winner!');
+      var total = data.total != null ? data.total : (data.winner && data.winner.total);
+      var toPar = data.toPar != null ? data.toPar : (data.winner && data.winner.toPar);
       var big = el('div', 'bg-winner-name', name);
-      if (data.rows && data.rows.length) {
-        var w = data.rows.filter(function (r) { return r.name === name; })[0];
+      if (!tie && rows.length) {
+        var w = rows.filter(function (r) { return r.name === name; })[0];
         if (w && w.color) big.style.color = w.color;
       }
       big.id = 'bg-winner-name';
       card.appendChild(big);
-      card.appendChild(el('p', 'bg-card-sub', fmtAmount(total) + (total === 1 ? ' stroke \u00b7 ' : ' strokes \u00b7 ') + toParText(toPar)));
+      var sub;
+      if (tie) {
+        var t0 = tied[0] || {};
+        sub = (t0.total != null ? fmtAmount(t0.total) + (t0.total === 1 ? ' stroke' : ' strokes') + ' each' : 'Dead heat') +
+          (t0.toPar != null ? ' \u00b7 ' + toParText(t0.toPar) : '');
+      } else {
+        sub = fmtAmount(total || 0) + (total === 1 ? ' stroke \u00b7 ' : ' strokes \u00b7 ') + toParText(toPar || 0);
+      }
+      card.appendChild(el('p', 'bg-card-sub', sub));
       this.party();
       card.appendChild(button('Back to menu', 'bg-btn bg-btn-green bg-btn-big', function () { self._clear(); cb(); }, 'bg-winner-menu'));
     },

@@ -92,10 +92,19 @@ window.BG = window.BG || {};
         }
       }
 
-      // game -> menus
+      // game -> menus (+ a one-time how-to-shoot hint per game)
+      var hinted = false;
       if (BG.game && BG.game.onStateChange) {
         BG.game.onStateChange(function (state) {
-          if (state === 'menu') self.showMenu();
+          if (state === 'menu') {
+            hinted = false;
+            self.showMenu();
+          } else if ((state === 'aim' || state === 'custom') && !hinted) {
+            hinted = true;
+            if (BG.ui && BG.ui.toast) {
+              BG.ui.toast('Drag back from the ball, then release to shoot');
+            }
+          }
         });
       }
       if (BG.builder) {

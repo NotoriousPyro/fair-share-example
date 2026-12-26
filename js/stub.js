@@ -519,6 +519,12 @@ window.BG = window.BG || {};
       if (!t.length) return null;
       var best = 0;
       for (var i = 1; i < t.length; i++) if (t[i].total < t[best].total) best = i;
+      // several players sharing the best total is a tie: no single winner.
+      // Return null so the UI announces it (same convention as the real
+      // score.js, which returns null on ties).
+      for (var j = 0; j < t.length; j++) {
+        if (j !== best && t[j].total === t[best].total) return null;
+      }
       return best;
     },
 
@@ -729,9 +735,10 @@ window.BG = window.BG || {};
       if (BG.sound && BG.sound.party) BG.sound.party();
       var self = this;
       BG.ui.showWinner({
-        name: winner ? winner.name : 'Nobody',
-        total: winner ? winner.total : 0,
-        toPar: winner ? winner.toPar : 0,
+        name: winner ? winner.name : null,
+        winner: winner, // null on a tie: the UI announces it from the rows
+        total: winner ? winner.total : null,
+        toPar: winner ? winner.toPar : null,
         rows: totals
       }, function () {
         self._setState('menu');
