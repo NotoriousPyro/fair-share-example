@@ -6,14 +6,20 @@ window.TT = window.TT || {};
 TT.app = (function () {
   'use strict';
   var levels = [];
-  var current = null; // { mode, level, track, name, game, builder, pollTimer }
+  var current = null; // { mode, level, track, name, game, builder, builderCb, pollTimer }
   var app = { boot: boot, current: null };
+  var engineReady = false;
   var FREE_TOOLS = ['straight', 'curve', 'junction', 'depot', 'house', 'erase'];
   var LEVEL_TOOLS = ['straight', 'curve', 'junction', 'erase'];
 
   function setCurrent(c) {
     current = c;
     app.current = c;
+  }
+  function clearStage() {
+    // screens clear the scene on entry and stop their loop on exit
+    if (TT.engine.stopLoop) TT.engine.stopLoop();
+    if (TT.engine.clearScene) TT.engine.clearScene();
   }
   function stopPolling() {
     if (current && current.pollTimer) {
@@ -24,6 +30,7 @@ TT.app = (function () {
   function exitCurrent() {
     stopPolling();
     if (current) {
+      if (current.builderCb) current.builderCb.onExit = null; // tearing down, not closing
       if (current.game) current.game.destroy();
       if (current.builder) current.builder.destroy();
     }
@@ -35,6 +42,7 @@ TT.app = (function () {
   /* ----- menu ----- */
   function showMenu() {
     exitCurrent();
+    clearStage();
     TT.ui.show('menu');
     TT.ui.menu(TT.sound.muted(), menuHandlers());
   }
@@ -52,6 +60,7 @@ TT.app = (function () {
   /* ----- level select ----- */
   function showLevels() {
     exitCurrent();
+    clearStage();
     TT.ui.show('levels');
     TT.ui.levels(levels, function (lv) { return TT.store.getStars(lv.id); }, startLevel, showMenu);
   }
@@ -84,15 +93,21 @@ TT.app = (function () {
   }
   function openBuilder(tools, onDone, buildHint) {
     TT.ui.hint(buildHint || null);
-    var b = TT.builder.open(TT.ui.stage(), current.track, { tools: tools, allowFixedEdits: false }, {
+    var buildCb = {
       onChange: function () {},
       onExit: function () {
-        b.destroy();
-        if (current) current.builder = null;
+        // the builder closed itself (Done -> destroy -> onExit)
+        if (!current) return;
+        current.builder = null;
+        current.builderCb = null;
         onDone();
       }
-    });
-    if (current) current.builder = b;
+    };
+    var b = TT.builder.open(TT.ui.stage(), current.track, { tools: tools, allowFixedEdits: false }, buildCb);
+    if (current) {
+      current.builder = b;
+      current.builderCb = buildCb;
+    }
   }
 
   function startDrive() {
@@ -146,6 +161,7 @@ TT.app = (function () {
     var level = current.level;
     TT.store.setStars(level.id, res.stars);
     stopPolling();
+    clearStage();
     var idx = levels.indexOf(level);
     var next = idx >= 0 && idx + 1 < levels.length ? levels[idx + 1] : null;
     TT.ui.show('win');
@@ -162,6 +178,7 @@ TT.app = (function () {
   /* ----- free play ----- */
   function showFree() {
     exitCurrent();
+    clearStage();
     TT.ui.show('free');
     TT.ui.free(TT.store.tracks(), {
       onNew: newFreeTrack,
@@ -231,8 +248,12 @@ TT.app = (function () {
     TT.store.load();
     TT.sound.syncFromStore();
     TT.ui.init(document.getElementById('app'));
+    if (!engineReady && TT.engine.init) {
+      TT.engine.init(TT.ui.stage()); // once, for the app's lifetime
+      engineReady = true;
+    }
     levels = TT.levels.list();
-    TT.app.current = null;
+    app.current = null;
     showMenu();
   }
 

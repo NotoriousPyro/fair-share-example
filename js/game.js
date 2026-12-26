@@ -1,12 +1,19 @@
-/* Toy Trains — the drive. Builds the view for a track, runs the train and
-   handles loading at the depot and delivering to houses when the train
-   stops. Conventions shared with the other modules:
-   - a piece mesh sits at TT.engine.worldOf(x, z) with
-     mesh.rotation.y = -rot * PI / 2 (rot turns clockwise seen from above);
+/* Toy Trains — the drive. Runs the train on a track, loads parcels at the
+   depot and delivers them to houses when the train stops, and shows the win
+   when every house is served.
+   The 3D engine is a singleton owned by the app: this module never calls
+   TT.engine.init and never destroys it. It clears the scene on entry, builds
+   its meshes into TT.engine.scene, and stops its loop on exit; all state
+   lives here, not in the scene, so a rebuild after building is safe.
+   Conventions pinned with the other modules:
+   - every track-piece mesh is placed through TT.pieces.place(mesh, piece)
+     (position via TT.engine.worldOf, rotation.y = -rot * PI/2, fixed flag);
    - TT.pieces.train() returns a group whose children are the engine and the
-     two wagons; each child is placed with TT.train.worldPos / wagonPos;
+     two wagons; each child is added to the scene individually and placed
+     every frame via TT.train.worldPos / wagonPos at height RAIL_TOP;
    - a house group holds a child named 'flag'; serving the house raises it;
-   - the buffer stop mesh is turned to face the train (angle + PI). */
+   - junction meshes expose setState(state) to re-highlight in place;
+   - on STOP at a shared depot+house cell the game delivers first, then loads. */
 window.TT = window.TT || {};
 TT.game = (function () {
   'use strict';
@@ -19,9 +26,9 @@ TT.game = (function () {
     var par = spec.par || 0;
     var levelId = spec.levelId || null;
 
-    var eng = TT.engine.init(container);
-    var scene = eng.scene;
-    var dom = eng.renderer.domElement;
+    var scene = TT.engine.scene;
+    var dom = (TT.engine.renderer && TT.engine.renderer.domElement) || container;
+    var RAIL_TOP = (TT.pieces.RAIL_TOP != null) ? TT.pieces.RAIL_TOP : 0;
 
     var pieceMeshes = {};
     var depotMesh = null;
@@ -38,17 +45,33 @@ TT.game = (function () {
     var won = false;
     var destroyed = false;
     var builderHandle = null;
+    var builderCb = null;
+
+    function clearScene() {
+      if (TT.engine.clearScene) TT.engine.clearScene();
+      else if (scene && scene.children) {
+        scene.children.slice().forEach(function (m) { scene.remove(m); });
+      }
+    }
 
     /* ----- meshes ----- */
+    function placePiece(mesh, piece) {
+      if (TT.pieces.place) TT.pieces.place(mesh, piece);
+      else {
+        var w = TT.engine.worldOf(piece.x, piece.z);
+        mesh.position.set(w.x, 0, w.z);
+        mesh.rotation.y = -piece.rot * Math.PI / 2;
+        if (mesh.userData) mesh.userData.__ttFixed = !!piece.fixed;
+      }
+      if (piece.fixed && TT.pieces.tintFixed) TT.pieces.tintFixed(mesh);
+      return mesh;
+    }
     function pieceMesh(piece) {
       var m;
       if (piece.type === 'straight') m = TT.pieces.straight();
       else if (piece.type === 'curve') m = TT.pieces.curve();
       else m = TT.pieces.junction(piece.state);
-      var w = TT.engine.worldOf(piece.x, piece.z);
-      m.position.set(w.x, 0, w.z);
-      m.rotation.y = -piece.rot * Math.PI / 2;
-      return m;
+      return placePiece(m, piece);
     }
     function syncPieces() {
       Object.keys(pieceMeshes).forEach(function (k) { scene.remove(pieceMeshes[k]); });
@@ -94,11 +117,14 @@ TT.game = (function () {
       return null;
     }
     function facingDir(x, z) {
+      // the first edge (east first) the train can both stand on and leave by
+      var piece = TT.track.get(track, x, z);
+      var live = piece ? TT.track.edges(piece) : [];
       var order = ['E', 'S', 'W', 'N'];
       for (var i = 0; i < order.length; i++) {
-        if (TT.track.next(track, x, z, order[i])) return order[i];
+        if (live.indexOf(order[i]) >= 0 && TT.track.next(track, x, z, order[i])) return order[i];
       }
-      return 'E';
+      return live[0] || 'E';
     }
     function placeTrain() {
       var cell = null;
@@ -109,17 +135,17 @@ TT.game = (function () {
     }
     function buildConsist() {
       var consist = TT.pieces.train();
-      scene.add(consist);
       vehicles = consist.children.slice();
+      vehicles.forEach(function (v) { scene.add(v); });
     }
     function positionConsist() {
       if (!train || !vehicles.length) return;
       var p = TT.train.worldPos(train);
-      vehicles[0].position.set(p.x, 0, p.z);
+      vehicles[0].position.set(p.x, RAIL_TOP, p.z);
       vehicles[0].rotation.y = p.angle;
       for (var i = 1; i < vehicles.length; i++) {
         var wp = TT.train.wagonPos(train, i - 1);
-        vehicles[i].position.set(wp.x, 0, wp.z);
+        vehicles[i].position.set(wp.x, RAIL_TOP, wp.z);
         vehicles[i].rotation.y = wp.angle;
       }
     }
@@ -143,24 +169,23 @@ TT.game = (function () {
     function stopCheck() {
       if (!train || won) return;
       var x = train.x, z = train.z;
-      if (depot && x === depot.x && z === depot.z) {
-        if (TT.train.load(train)) TT.sound.clunk();
-        return;
-      }
+      // a house on this cell delivers first (it wants a parcel and one is aboard)
       for (var i = 0; i < houses.length; i++) {
         var h = houses[i];
-        if (h.x === x && h.z === z && !served[i]) {
-          if (TT.train.aboard(train) > 0) {
-            TT.train.unload(train);
-            served[i] = true;
-            servedCount++;
-            raiseFlag(houseMeshes[i]);
-            TT.sound.ding();
-            if (levelId && servedCount >= houses.length) doWin();
-          }
-          return;
+        if (h.x === x && h.z === z && !served[i] && TT.train.aboard(train) > 0) {
+          TT.train.unload(train);
+          served[i] = true;
+          servedCount++;
+          raiseFlag(houseMeshes[i]);
+          TT.sound.ding();
+          break;
         }
       }
+      // then the depot loads, with the room the delivery just freed
+      if (depot && x === depot.x && z === depot.z) {
+        if (TT.train.load(train)) TT.sound.clunk();
+      }
+      if (levelId && houses.length && servedCount >= houses.length) doWin();
     }
     function doWin() {
       won = true;
@@ -227,10 +252,15 @@ TT.game = (function () {
       if (!piece || piece.type !== 'junction') return false;
       TT.track.switchJunction(track, x, z);
       var k = TT.track.key(x, z);
-      if (pieceMeshes[k]) scene.remove(pieceMeshes[k]);
-      var m = pieceMesh(piece);
-      pieceMeshes[k] = m;
-      scene.add(m);
+      var m = pieceMeshes[k];
+      if (m && m.setState) {
+        m.setState(piece.state);
+      } else if (m) {
+        scene.remove(m);
+        var nm = pieceMesh(piece);
+        pieceMeshes[k] = nm;
+        scene.add(nm);
+      }
       TT.sound.click();
       return true;
     }
@@ -247,23 +277,35 @@ TT.game = (function () {
       TT.train.setSpeed(train, 0);
       TT.sound.chug(false);
       hideBuffer();
-      TT.engine.overview(track.cols, track.rows);
+      // pause: the builder clears the scene and opens on the same track
+      TT.engine.stopLoop();
+      if (cb.onHint) cb.onHint('Tap Done when the track is ready to drive again.');
       var tools = levelId
         ? ['straight', 'curve', 'junction', 'erase']
         : ['straight', 'curve', 'junction', 'depot', 'house', 'erase'];
-      if (cb.onHint) cb.onHint('Tap Done when the track is ready to drive again.');
-      builderHandle = TT.builder.open(container, track, { tools: tools, allowFixedEdits: false }, {
-        onChange: function () {
-          syncPieces();
-          syncScenery();
-        },
+      builderCb = {
+        onChange: function () {},
         onExit: function () {
-          if (builderHandle) { builderHandle.destroy(); builderHandle = null; }
+          builderHandle = null;
+          builderCb = null;
+          if (destroyed) return;
           building = false;
           if (cb.onHint) cb.onHint(null);
-          if (!destroyed && train) TT.engine.follow(TT.train.worldPos(train));
+          // the builder closed: clear, rebuild from this module's state, resume
+          clearScene();
+          syncPieces();
+          syncScenery();
+          if (train) {
+            var under = TT.track.get(track, train.x, train.z);
+            var liveNow = under ? TT.track.edges(under) : [];
+            if (liveNow.length && liveNow.indexOf(train.dir) < 0) train.dir = liveNow[0];
+          }
+          positionConsist();
+          TT.engine.startLoop(frame);
+          if (train) TT.engine.follow(TT.train.worldPos(train));
         }
-      });
+      };
+      builderHandle = TT.builder.open(container, track, { tools: tools, allowFixedEdits: false }, builderCb);
     }
     function state() {
       return {
@@ -282,11 +324,13 @@ TT.game = (function () {
       TT.engine.stopLoop();
       TT.sound.chug(false);
       dom.removeEventListener('click', onTap);
+      if (builderCb) builderCb.onExit = null; // tearing down, not resuming
       if (builderHandle) { builderHandle.destroy(); builderHandle = null; }
       if (cb.onExit) cb.onExit();
     }
 
-    /* ----- go ----- */
+    /* ----- entry: clear the scene, build content, run the loop ----- */
+    clearScene();
     syncPieces();
     syncScenery();
     placeTrain();

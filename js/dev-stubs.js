@@ -102,6 +102,10 @@
     var ROTY = { E: 0, S: -Math.PI / 2, W: Math.PI, N: Math.PI / 2 };
 
     function create(track, x, z, dir) {
+      // dir is the live edge the train faces; an invalid dir faces the first live edge
+      var piece = TT.track.get(track, x, z);
+      var live = piece ? TT.track.edges(piece) : [];
+      if (live.length && live.indexOf(dir) < 0) dir = live[0];
       var train = { x: x, z: z, dir: dir || 'E', progress: 0.5, speed: 0, wagons: [false, false], trail: [] };
       remember(train);
       return train;
@@ -124,28 +128,23 @@
       train.progress += SPEED[train.speed] * dt;
       var guard = 0;
       while (train.progress >= 1 && guard++ < 64) {
-        var piece = TT.track.get(track, train.x, train.z);
-        var exit = null;
-        if (piece) {
-          var entry = OPP[train.dir];
-          var exits = TT.track.edges(piece).filter(function (e) { return e !== entry; });
-          if (exits.length) {
-            var n = TT.track.next(track, train.x, train.z, exits[0]);
-            if (n) exit = { edge: exits[0], cell: n };
-          }
-        }
-        if (!exit) {
-          // the track ends here: stop at the end of the last piece
+        // dir is the live edge faced; the junction state was read on entry
+        var n = TT.track.next(track, train.x, train.z, train.dir);
+        if (!n) {
+          // the track ends here: halt at the end of the last piece
           train.speed = 0;
-          if (train.progress > 0.999) train.progress = 0.999;
+          train.progress = 1;
           events.push({ type: 'buffer' });
           break;
         }
         train.progress -= 1;
-        train.x = exit.cell.x;
-        train.z = exit.cell.z;
-        train.dir = exit.edge;
-        events.push({ type: 'enter', x: exit.cell.x, z: exit.cell.z });
+        train.x = n.x;
+        train.z = n.z;
+        // at the new cell, face its other live edge (not the one we entered by)
+        var entered = OPP[train.dir];
+        var nlive = TT.track.edges(TT.track.get(track, n.x, n.z));
+        train.dir = nlive.filter(function (e) { return e !== entered; })[0] || entered;
+        events.push({ type: 'enter', x: n.x, z: n.z });
       }
       remember(train);
       return events;
@@ -319,8 +318,14 @@
       this.name = '';
       this.draw = draw || null;
       this.parent = null;
+      this.userData = {};
     }
-    Mesh.prototype.add = function (m) { m.parent = this; this.children.push(m); return m; };
+    Mesh.prototype.add = function (m) {
+      if (m.parent) m.parent.remove(m);
+      m.parent = this;
+      this.children.push(m);
+      return m;
+    };
     Mesh.prototype.remove = function (m) {
       var i = this.children.indexOf(m);
       if (i >= 0) this.children.splice(i, 1);
@@ -351,19 +356,35 @@
         window.addEventListener('resize', resize);
         resizeBound = true;
       }
+      // the stage may be hidden at init: resize when it gains a size
+      if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(function () { resize(); }).observe(container);
+      }
       resize();
-      return { renderer: { domElement: canvas }, scene: scene, camera: {} };
+      // the module exposes renderer/scene/camera after init (app-lifetime singleton)
+      api.renderer = { domElement: canvas };
+      api.scene = scene;
+      api.camera = {};
+      return { renderer: api.renderer, scene: scene, camera: api.camera };
+    }
+    function clearScene() {
+      if (!scene) return;
+      scene.children.slice().forEach(function (m) { scene.remove(m); });
     }
     function resize() {
       if (!canvas || !container) return;
       var w = container.clientWidth || 360;
       var h = container.clientHeight || 480;
       dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.max(1, Math.round(w * dpr));
-      canvas.height = Math.max(1, Math.round(h * dpr));
-      canvas.style.width = w + 'px';
-      canvas.style.height = h + 'px';
-      resizeCbs.forEach(function (cb) { cb(); });
+      var cw = Math.max(1, Math.round(w * dpr));
+      var ch = Math.max(1, Math.round(h * dpr));
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+        canvas.style.width = w + 'px';
+        canvas.style.height = h + 'px';
+        resizeCbs.forEach(function (cb) { cb(); });
+      }
     }
     function onResize(cb) { resizeCbs.push(cb); }
 
@@ -477,10 +498,11 @@
       poly(it, [[x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]], cols.side);
     }
     function shadow(it, rx, rz) {
+      // keep the shadow on the carpet even when the mesh is lifted to rail height
       var pts = [];
       for (var i = 0; i < 14; i++) {
         var a = (i / 14) * Math.PI * 2;
-        pts.push([Math.cos(a) * rx, 0.02, Math.sin(a) * rz]);
+        pts.push([Math.cos(a) * rx, 0.02 - it.wy, Math.sin(a) * rz]);
       }
       poly(it, pts, 'rgba(60,40,20,0.16)');
     }
@@ -492,14 +514,16 @@
       return 'rgb(' + r + ',' + g + ',' + b + ')';
     }
     var RAIL = '#efd9a7', RAIL_DIM = '#9aa3ad', SLEEPER = '#a9825a', SLEEPER_DIM = '#8d8d8d';
+    var WOOD = { rail: RAIL, railDim: RAIL_DIM, sleeper: SLEEPER, sleeperDim: SLEEPER_DIM };
+    var GREY = { rail: '#d8d8d8', railDim: '#a8a8a8', sleeper: '#b0b0b0', sleeperDim: '#909090' };
 
-    function drawStraightArm(it, x0, z0, x1, z1, live) {
+    function drawStraightArm(it, x0, z0, x1, z1, live, pal) {
       // arm along the segment (x0,z0)-(x1,z1); rails offset perpendicular
       var dx = x1 - x0, dz = z1 - z0;
       var len = Math.sqrt(dx * dx + dz * dz) || 1;
       var px = -dz / len * 0.3, pz = dx / len * 0.3;
-      var rail = live ? RAIL : RAIL_DIM;
-      var sleeper = live ? SLEEPER : SLEEPER_DIM;
+      var rail = live ? pal.rail : pal.railDim;
+      var sleeper = live ? pal.sleeper : pal.sleeperDim;
       var w = Math.max(1.5, cam.scale * (live ? 0.1 : 0.07));
       line(it, [[x0 + px, 0.07, z0 + pz], [x1 + px, 0.07, z1 + pz]], rail, w);
       line(it, [[x0 - px, 0.07, z0 - pz], [x1 - px, 0.07, z1 - pz]], rail, w);
@@ -513,7 +537,7 @@
         ], sleeper, Math.max(2, cam.scale * 0.13));
       }
     }
-    function drawCurve(it) {
+    function drawCurve(it, pal) {
       // authored curve connects the north and east edges; centre (1,-1), r 1
       var cx = 1, cz = -1;
       var steps = 7;
@@ -525,37 +549,41 @@
         }
         return pts;
       }
-      line(it, arc(0.7, 0.07), RAIL, Math.max(1.5, cam.scale * 0.1));
-      line(it, arc(1.3, 0.07), RAIL, Math.max(1.5, cam.scale * 0.1));
+      line(it, arc(0.7, 0.07), pal.rail, Math.max(1.5, cam.scale * 0.1));
+      line(it, arc(1.3, 0.07), pal.rail, Math.max(1.5, cam.scale * 0.1));
       for (var i = 1; i < steps; i++) {
         var t = Math.PI - (i / steps) * (Math.PI / 2);
         var c = Math.cos(t), s = Math.sin(t);
         line(it, [
           [cx + c * 0.62, 0.04, cz + s * 0.62],
           [cx + c * 1.38, 0.04, cz + s * 1.38]
-        ], SLEEPER, Math.max(2, cam.scale * 0.11));
+        ], pal.sleeper, Math.max(2, cam.scale * 0.11));
       }
     }
     function drawMesh(it) {
       var d = it.mesh.draw;
       if (!d) return;
+      // fixed pieces wear a greyish tint (palette swap, no canvas filter: fast)
+      var pal = it.fixed ? GREY : WOOD;
       var w = Math.max(1.5, cam.scale * 0.1);
       if (d.kind === 'straight') {
-        drawStraightArm(it, -1, 0, 1, 0, true);
+        drawStraightArm(it, -1, 0, 1, 0, true, pal);
       } else if (d.kind === 'curve') {
-        drawCurve(it);
+        drawCurve(it, pal);
       } else if (d.kind === 'junction') {
         var liveN = d.state !== 'b';
-        drawStraightArm(it, -1, 0, 0, 0, true);
-        drawStraightArm(it, 0, 0, 0, -1, liveN);
-        drawStraightArm(it, 0, 0, 0, 1, !liveN);
+        drawStraightArm(it, -1, 0, 0, 0, true, pal);
+        drawStraightArm(it, 0, 0, 0, -1, liveN, pal);
+        drawStraightArm(it, 0, 0, 0, 1, !liveN, pal);
         // highlight the live branch
-        var hx = 0, hz = liveN ? -0.5 : 0.5;
-        var s = xf(it, hx, 0.09, hz);
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, Math.max(2, cam.scale * 0.09), 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255,220,120,0.85)';
-        ctx.fill();
+        if (!it.fixed) {
+          var hx = 0, hz = liveN ? -0.5 : 0.5;
+          var s = xf(it, hx, 0.09, hz);
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, Math.max(2, cam.scale * 0.09), 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255,220,120,0.85)';
+          ctx.fill();
+        }
       } else if (d.kind === 'depot') {
         shadow(it, 0.95, 0.75);
         box(it, -0.75, 0.75, -0.55, 0.55, 0, 0.6,
@@ -604,7 +632,12 @@
       var wz = pz - lx * sin + lz * cos;
       var wy = py + ly;
       var wry = pry + mesh.rotation.y;
-      if (mesh.draw) items.push({ mesh: mesh, wx: wx, wy: wy, wz: wz, wry: wry });
+      if (mesh.draw) {
+        items.push({
+          mesh: mesh, wx: wx, wy: wy, wz: wz, wry: wry,
+          fixed: !!(mesh.userData && mesh.userData.__ttFixed)
+        });
+      }
       for (var i = 0; i < mesh.children.length; i++) {
         collect(mesh.children[i], wx, wy, wz, wry, items);
       }
@@ -642,32 +675,53 @@
       for (var j = 0; j < items.length; j++) drawMesh(items[j]);
     }
 
-    return {
+    var api = {
       Mesh: Mesh,
       init: init, follow: follow, overview: overview,
       render: render, startLoop: startLoop, stopLoop: stopLoop,
       onResize: onResize, cellAt: cellAt, worldOf: worldOf,
-      blobShadow: blobShadow, screenOfCell: screenOfCell
+      blobShadow: blobShadow, screenOfCell: screenOfCell,
+      clearScene: clearScene,
+      renderer: null, scene: null, camera: null
     };
+    return api;
   })();
 
   /* --------------------------------------------------------- TT.pieces */
   TT.pieces = (function () {
+    var RAIL_TOP = 0.16; // rail height: vehicle meshes sit at this y
     function mesh(draw) { return new TT.engine.Mesh(draw); }
     function straight() { return mesh({ kind: 'straight' }); }
     function curve() { return mesh({ kind: 'curve' }); }
     function junction(state) {
-      return mesh({ kind: 'junction', state: state === 'b' ? 'b' : 'a' });
+      var m = mesh({ kind: 'junction', state: state === 'b' ? 'b' : 'a' });
+      m.setState = function (s) { m.draw.state = s === 'b' ? 'b' : 'a'; };
+      return m;
+    }
+    // every piece mesh goes through here: position, rotation, fixed flag
+    function place(m, piece) {
+      var w = TT.engine.worldOf(piece.x, piece.z);
+      m.position.set(w.x, 0, w.z);
+      m.rotation.y = -(piece.rot || 0) * Math.PI / 2;
+      if (piece.fixed) m.userData.__ttFixed = true;
+      return m;
+    }
+    function tintFixed(m) {
+      m.userData.__ttFixed = true;
+      return m;
     }
     function train() {
       var g = mesh(null);
       g.name = 'train';
       var engine = mesh({ kind: 'engine' });
       engine.name = 'engine';
+      engine.position.set(0, 0, 0);
       var w1 = mesh({ kind: 'wagon', color: '#4d7ea8' });
       w1.name = 'wagon-1';
+      w1.position.set(-0.95, 0, 0);
       var w2 = mesh({ kind: 'wagon', color: '#8e6bbf' });
       w2.name = 'wagon-2';
+      w2.position.set(-1.8, 0, 0);
       g.add(engine);
       g.add(w1);
       g.add(w2);
@@ -686,6 +740,8 @@
     function parcel() { return mesh({ kind: 'parcel' }); }
     function bufferStop() { return mesh({ kind: 'buffer' }); }
     return {
+      RAIL_TOP: RAIL_TOP,
+      place: place, tintFixed: tintFixed,
       straight: straight, curve: curve, junction: junction,
       train: train, depot: depot, house: house,
       parcel: parcel, bufferStop: bufferStop
@@ -841,9 +897,7 @@
       doneBtn.id = 'tt-done';
       doneBtn.textContent = 'Done';
       doneBtn.style.background = '#93c47d';
-      doneBtn.addEventListener('click', function () {
-        if (cb.onExit) cb.onExit();
-      });
+      doneBtn.addEventListener('click', function () { handle.destroy(); });
       actions.appendChild(undoBtn);
       actions.appendChild(clearBtn);
       actions.appendChild(doneBtn);
@@ -855,6 +909,7 @@
       root.appendChild(note);
 
       container.appendChild(root);
+      if (TT.engine.clearScene) TT.engine.clearScene(); // the builder opens on a clear scene
 
       function endDrag() { dragging = false; dragPrev = null; }
       document.addEventListener('pointerup', endDrag);
@@ -978,13 +1033,18 @@
       paint();
       paintPalette();
 
-      return {
+      var closed = false;
+      var handle = {
         getTrack: function () { return track; },
         destroy: function () {
+          if (closed) return;
+          closed = true;
           document.removeEventListener('pointerup', endDrag);
           if (root.parentNode) root.parentNode.removeChild(root);
+          if (cb.onExit) cb.onExit(); // closing notifies through the callback
         }
       };
+      return handle;
     }
     return { open: open };
   })();
