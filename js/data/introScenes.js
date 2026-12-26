@@ -20,6 +20,11 @@
  * - textRef: path from window.RC to the card's text object in
  *   RC.data.missions.intro.cards (texts verbatim from mission-texts.md).
  * - camera: { pos: {x,y,z}, target: {x,y,z} } world-space vignette camera.
+ *   Framing pass: the card 1/2, 3 and 5 positions are pulled back along
+ *   their original view rays so the pinned content stays inside the frame
+ *   at both 390x844 portrait and 1280x720 — all three friends and the ball
+ *   on the yard cards, the whole cockpit interior plus a seated passenger
+ *   on card 3, and the EMERGENCY sign with the entrance on card 5.
  * - props: [ { model, x, z, rotationY, variant? } ] — variant is optional
  *   and only used by nature.friend (0..2, the friend(variant) argument;
  *   absent means variant 0). All other models take no variant here.
@@ -55,8 +60,9 @@
  *   both at rotationY 0. During play this card stays in the HUD while
  *   the world itself provides the road (mission-texts.md intro flow).
  * - Card 5 "Hospital entrance.": the hospital building at (-250,-355)
- *   at rotationY 0, camera at the driveway mouth looking at the Main St
- *   (south) face entrance and canopy (sec.7).
+ *   at rotationY 0, camera south of the driveway mouth (pulled back so
+ *   the sign and entrance keep frame margin on phone and desktop),
+ *   looking at the Main St (south) face entrance and canopy (sec.7).
  */
 window.RC = window.RC || {};
 RC.data = RC.data || {};
@@ -66,7 +72,7 @@ RC.data.introScenes = [
     card: 1,
     textRef: 'RC.data.missions.intro.cards[0]',
     camera: {
-      pos: { x: -470, y: 3.8, z: -137.5 },
+      pos: { x: -470, y: 4.38, z: -135 },
       target: { x: -470, y: 0.9, z: -150 }
     },
     props: [
@@ -81,7 +87,7 @@ RC.data.introScenes = [
     card: 2,
     textRef: 'RC.data.missions.intro.cards[1]',
     camera: {
-      pos: { x: -470, y: 3.8, z: -137.5 },
+      pos: { x: -470, y: 4.38, z: -135 },
       target: { x: -470, y: 0.9, z: -150 }
     },
     props: [
@@ -96,7 +102,7 @@ RC.data.introScenes = [
     card: 3,
     textRef: 'RC.data.missions.intro.cards[2]',
     camera: {
-      pos: { x: -493.6, y: 2.4, z: -154.6 },
+      pos: { x: -491.36, y: 3.52, z: -157.82 },
       target: { x: -496.8, y: 0.8, z: -150.0 }
     },
     props: [
@@ -125,7 +131,7 @@ RC.data.introScenes = [
     card: 5,
     textRef: 'RC.data.missions.intro.cards[4]',
     camera: {
-      pos: { x: -250, y: 6.5, z: -296 },
+      pos: { x: -250, y: 7.01, z: -285.5 },
       target: { x: -250, y: 4.8, z: -331 }
     },
     props: [
