@@ -1,3 +1,31 @@
+/* Real Car procedural canvas textures.
+ *
+ * Axes/length: N/A — these are 2D canvases, not models, so world axes,
+ * ground-center origins, facing and model length do not apply. Canvas x/y
+ * pixels run right/down; UV u/v run right/up with the default flipY.
+ * userData.size = {x, z, height} is N/A because there is no geometry.
+ * userData.doorSide and userData.overhang are also N/A (model-only fields).
+ *
+ * Ownership: every generator call creates a new canvas and CanvasTexture;
+ * there are no module-level texture or material caches. This file creates no
+ * materials; consumers create them per instance. The caller owns and disposes
+ * each returned texture and its materials. Clone paint() for each atlas crop
+ * before changing offset/repeat; clones share the image but have independent
+ * transforms. THREE is touched only inside functions.
+ *
+ * paint() is a 256x256 atlas, not one marking to repeat as a whole texture.
+ * Its userData.regions pixel crops and normalized UV bounds are:
+ *   solid:     {x:0,   y:0, width:64, height:256}; u 0..0.25,    v 0..1
+ *   dashed:    {x:64,  y:0, width:96, height:256}; u 0.25..0.625, v 0..1
+ *   crosswalk: {x:160, y:0, width:96, height:256}; u 0.625..1,   v 0..1
+ * Whole-texture 2x2/4x4 repeats show all three regions together. To map one
+ * region once over a mesh, clone the texture and use its region r:
+ *   crop.offset.set(r.x / 256, 1 - (r.y + r.height) / 256);
+ *   crop.repeat.set(r.width / 256, r.height / 256);
+ * Do not multiply those repeats for tiling: that samples neighboring regions.
+ * For repeated markings, crop into a separate canvas/texture first or scale
+ * the geometry UVs within the region before applying the desired tiling.
+ */
 (function () {
   'use strict';
 
