@@ -7,8 +7,11 @@
  * meters, +Y up, north = -Z. Every factory returns a NEW THREE.Group
  * whose origin is at the ground center of the footprint.
  * userData.size = {x, z, height} in meters — keys exactly x, z, height,
- * numeric, no Vector3, no separate height field. x = extent along X,
- * z = extent along Z, height = extent along Y.
+ * numeric, no Vector3, no separate height field. Buildings keep the
+ * map-nominal footprint and height; parts that exceed them (roof slabs,
+ * parapets, the tower cab, canopies) are documented in userData.overhang
+ * / userData.canopy. The prop plane, which the map does not dimension,
+ * records its measured bounds.
  * userData.doorSide is the local side the entrance faces; the world
  * places POI buildings at rotation.y = 0 and never rotates them, so
  * each entrance is authored facing its canonical road (plan addendum 3,
@@ -38,9 +41,11 @@
  *                   observation cab with mullions, roof disc, antenna
  *                   with a red beacon. Entrance door on -X (toward the
  *                   terminal and apron; honest derivation — the docs do
- *                   not pin the tower door side; doorSide '-x'). The
- *                   cab and roof disc are wider than the shaft, so
- *                   userData.size reflects the widest part.
+ *                   not pin the tower door side; doorSide '-x'). size
+ *                   stays the map-nominal {x: 6, z: 6, height: 12};
+ *                   the cab floor ring and cab (r=3.2) and roof disc
+ *                   (r=3.5) exceed the nominal shaft, documented as
+ *                   userData.overhang = {cab: 0.2, roof: 0.5}.
  *   propPlane()     one small parked prop plane (map sec.8 parks it at
  *                   (-70,480) on the runway strip, which runs along X).
  *                   High-wing single-prop layout, tricycle gear, cabin
@@ -309,7 +314,14 @@
     /* entrance door at the base, on -X (toward the terminal/apron) */
     g.add(door(1.2, 2.4, '#44546a', '-x', 6, 6, 0));
     g.userData.doorSide = '-x';
-    return finish(g, 'control-tower');
+    var done = finish(g, 'control-tower');
+    /* nominal size + documented overhang, the same pattern as the
+       terminal and buildings.js: the map pins the shaft r=3 (a 6 m
+       footprint) and height 12; the cab floor ring and cab reach
+       r=3.2 and the roof disc r=3.5, documented here, not in size */
+    done.userData.size = { x: 6, z: 6, height: 12 };
+    done.userData.overhang = { cab: 0.2, roof: 0.5 };
+    return done;
   }
 
   function propPlane() {
