@@ -19,15 +19,17 @@
  * - country: the interchange country sides (N4 north, N17 south, map
  *   section 5), the airport turnaround N24 (map sections 3/8) and the
  *   north end of the x=100 road N5 (edge C15-N5).
- * - highway: the map-edge ends H1/H5, where the "road closed" barriers
- *   and the traffic despawn sit (map section 1) — vehicles enter and
- *   leave there.
+ * - highway: the interchange highway nodes H2 (z=-300) and H4 (z=300)
+ *   (map sections 3/5), inside the playable extent. The map-edge ends
+ *   H1/H5 are routing endpoints only: they sit beyond the "road closed"
+ *   barriers at z=-570/+570 and outside the +/-580 playable extent
+ *   (map section 1), so no spawns there.
  * - emergency: the ambulance is based at the hospital driveway edge
- *   C33-C34 (node C34; mission-texts.md puts Dispatch at the hospital);
- *   the firetruck at the depot block frontage on 4th Ave (node C44; map
- *   section 7 depot/warehouse, block center (-150,-250), doors on
- *   x=-200). No fire-station POI exists in the canonical docs — move
- *   this spawn if the world places one.
+ *   C33-C34 (node C34; mission-texts.md puts Dispatch at the hospital).
+ *   The firetruck spawn at node C44 (4th Ave & South St) is an honest
+ *   derivation choice, not doc-grounded: no fire-station, depot or
+ *   warehouse POI exists in any canonical doc — move this spawn if the
+ *   world places a service base.
  * vehicleType is one of the RC.models.vehicles types: sedan, van,
  * ambulance, firetruck. No cruiser spawns: police vehicles are spawned
  * by the police module, not by ambient traffic.
@@ -63,8 +65,8 @@ RC.data.routes = {
     { nodeId: 'N17', vehicleType: 'van', area: 'country' },
     { nodeId: 'N24', vehicleType: 'sedan', area: 'country' },
     { nodeId: 'N5', vehicleType: 'van', area: 'country' },
-    { nodeId: 'H1', vehicleType: 'sedan', area: 'highway' },
-    { nodeId: 'H5', vehicleType: 'van', area: 'highway' },
+    { nodeId: 'H2', vehicleType: 'sedan', area: 'highway' },
+    { nodeId: 'H4', vehicleType: 'van', area: 'highway' },
     { nodeId: 'C34', vehicleType: 'ambulance', area: 'city' },
     { nodeId: 'C44', vehicleType: 'firetruck', area: 'city' }
   ],
