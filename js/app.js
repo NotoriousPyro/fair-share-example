@@ -37,6 +37,7 @@
   var ui = loadUI();
   var newMemberRole = 'kid';
   var swap = null; // {instanceId, memberId?} while the swap flow is open
+  var confirmRemove = null; // {action, id} while a remove awaits its 2nd tap
 
   function saveUI() {
     try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch (e) {}
@@ -106,6 +107,7 @@
     if (!b) return;
     ui.tab = b.getAttribute('data-tab');
     swap = null;
+    confirmRemove = null;
     saveUI();
     render();
   });
@@ -122,7 +124,12 @@
       var row = el('div', 'row');
       row.appendChild(el('span', 'row-name', m.name));
       row.appendChild(el('span', 'badge role-' + m.role, m.role === 'kid' ? 'Kid' : 'Parent'));
-      row.appendChild(button('\u00d7', 'row-x', 'rm-member-' + m.id, 'remove-member', 'data-id', m.id));
+      var armedM = confirmRemove && confirmRemove.action === 'remove-member' && confirmRemove.id === m.id;
+      var slotM = el('span', 'row-x-slot');
+      slotM.appendChild(armedM
+        ? button('Sure?', 'row-x row-confirm', 'rm-member-' + m.id, 'remove-member', 'data-id', m.id)
+        : button('\u00d7', 'row-x', 'rm-member-' + m.id, 'remove-member', 'data-id', m.id));
+      row.appendChild(slotM);
       list.appendChild(row);
     });
     if (!state.members.length) {
@@ -150,9 +157,14 @@
     state.chores.forEach(function (c) {
       var row = el('div', 'row');
       row.appendChild(el('span', 'row-name', c.name));
-      row.appendChild(el('span', 'row-meta', c.perWeek + '\u00d7 week'));
+      row.appendChild(el('span', 'row-meta', c.perWeek + '\u00d7/week'));
       row.appendChild(el('span', 'row-meta', money(c.worth, state.currency)));
-      row.appendChild(button('\u00d7', 'row-x', 'rm-chore-' + c.id, 'remove-chore', 'data-id', c.id));
+      var armedC = confirmRemove && confirmRemove.action === 'remove-chore' && confirmRemove.id === c.id;
+      var slotC = el('span', 'row-x-slot');
+      slotC.appendChild(armedC
+        ? button('Sure?', 'row-x row-confirm', 'rm-chore-' + c.id, 'remove-chore', 'data-id', c.id)
+        : button('\u00d7', 'row-x', 'rm-chore-' + c.id, 'remove-chore', 'data-id', c.id));
+      row.appendChild(slotC);
       chores.appendChild(row);
     });
     if (!state.chores.length) {
@@ -410,6 +422,8 @@
   /* ---- events ---- */
 
   content.addEventListener('click', function (ev) {
+    var armedRemove = confirmRemove;
+    confirmRemove = null;
     var roleBtn = ev.target.closest('button[data-role]');
     if (roleBtn) {
       newMemberRole = roleBtn.getAttribute('data-role');
@@ -429,8 +443,17 @@
       if (CC.store.addMember(name, newMemberRole)) {
         if (nameInput) nameInput.value = '';
       }
-    } else if (action === 'remove-member') {
-      CC.store.removeMember(id);
+    } else if (action === 'remove-member' || action === 'remove-chore') {
+      /* T-31 repair: a mis-tapped × used to delete a member or chore and
+       * regenerate the week (wiping ticks and approvals) with no warning.
+       * Now the first tap arms a "Sure?" button; only the second tap on
+       * the same button removes. Any other tap disarms. */
+      if (armedRemove && armedRemove.action === action && armedRemove.id === id) {
+        if (action === 'remove-member') CC.store.removeMember(id);
+        else CC.store.removeChore(id);
+      } else {
+        confirmRemove = { action: action, id: id };
+      }
     } else if (action === 'add-chore') {
       var cname = document.getElementById('chore-name');
       var cper = document.getElementById('chore-perweek');
@@ -440,8 +463,6 @@
         if (cper) cper.value = '1';
         if (cworth) cworth.value = '1';
       }
-    } else if (action === 'remove-chore') {
-      CC.store.removeChore(id);
     } else if (action === 'rebalance') {
       CC.plan.rebalance();
       swap = null;
