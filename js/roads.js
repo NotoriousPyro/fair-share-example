@@ -7,23 +7,46 @@
  * pass it explicitly or omit it to use RC.data.graph — and returns a
  * THREE.Group containing, in meters with +Y up:
  *
- * - one flat surface ribbon per edge, at y = 0.02, width per road class
- *   (map road-class table; the classes are built from the 3.5 m lane
- *   width): street 12, arterial 16, country 8, highway 17, ramp 6;
+ * - one flat surface ribbon per non-ramp edge, at y = 0.02, width per
+ *   road class (map road-class table; the classes are built from the
+ *   3.5 m lane width): street 12, arterial 16, country 8, highway 17,
+ *   ramp 6;
+ * - ramp edges drawn as smooth curves, not straight segments (map
+ *   road-class spec: "draw a smooth curve, radius >= 40 m, from the
+ *   highway edge lane to the country road end through the ramp mid
+ *   node"): each maximal ramp chain — walking the one-way ramp edges
+ *   from a non-ramp node through the ramp mid nodes to the next
+ *   non-ramp node — is drawn as the arc of the circle through its
+ *   nodes, sampled into a triangle-strip ribbon 6 m wide. This map's
+ *   four chains are semicircles of radius 50 m (>= 40) centered
+ *   (350,-300) and (350,300), passing exactly through RN1/RN2/RS1/RS2.
+ *   Height hierarchy keeps every overlap coplanar-safe: road surfaces
+ *   y = 0.02 < shoulders 0.021 < ramp arcs 0.022 < patches 0.025, so
+ *   the merge overlaps (arc over highway/country surface, arc over
+ *   shoulder line, patch over arc end) never z-fight. A chain whose
+ *   nodes are not cocircular, or a stray ramp edge, falls back to a
+ *   straight ribbon at y = 0.02;
  * - one square intersection patch per junction node (nodes where roads
- *   actually cross or turn), slightly above the ribbons so joints join
- *   cleanly without z-fighting — turns and V-joints get 1.5x the widest
- *   incident road to cover the outer corner wedge, crossings 1.15x;
+ *   actually cross or turn), side = the widest incident road width —
+ *   the box between centerlines per the map road-class spec ("the
+ *   crossing roads' surfaces overlap in the box between centerlines")
+ *   — centered on the node, top at y = 0.025 just above the ribbons
+ *   so joints join cleanly without z-fighting. No overshoot multipliers:
+ *   the patch edge aligns with the widest road's edges, so no dark
+ *   pavement bulges onto grass. Ramp mid nodes get no patch — the arc
+ *   passes smoothly through them, there is no V-joint;
  * - curb/sidewalk strips raised 0.15 along street and arterial edges,
  *   stopped short of the intersection patches (corner radius);
- * - 1 m gravel shoulder ribbons along country edges.
+ * - 1 m gravel shoulder ribbons along country edges, stopped short of
+ *   the junction patches like the sidewalks, so no shoulder strip
+ *   pokes onto the crossing road's pavement at corners;
  *
  * Plain materials only — texturing is the world integration's job via
  * RC.textures. Materials are created fresh on every build call.
- * Meshes are tagged in userData (kind, edge/node, class, width) so
- * consumers can find them. Ramp edges are drawn as straight ribbons
- * between their nodes; smoothing ramp chains into curves is an
- * integration refinement.
+ * Meshes are tagged in userData (kind, edge/edges/node, class, width;
+ * arc meshes also carry arc {x, z, radius} and oneWay) so consumers
+ * can find them. The graph itself is never modified — this file only
+ * draws it.
  *
  * Classic script, self-registers on window.RC, touches THREE only inside
  * function bodies. No external assets.
@@ -35,8 +58,9 @@ RC.roads = (function () {
   'use strict';
 
   var SURFACE_Y = 0.02;   // road surface height (map conventions)
-  var PATCH_Y = 0.025;    // intersection patches sit just above ribbons
-  var SHOULDER_Y = 0.021;
+  var SHOULDER_Y = 0.021; // gravel shoulders, 1 mm above surfaces
+  var RAMP_Y = 0.022;     // ramp arcs above shoulders, below patches
+  var PATCH_Y = 0.025;    // intersection patches sit just above all
   var SIDEWALK_W = 3;     // sidewalk width (map road-class table)
   var SIDEWALK_H = 0.15;  // raised sidewalk / curb height
   var SHOULDER_W = 1;     // country gravel shoulder width
@@ -98,6 +122,67 @@ RC.roads = (function () {
     return mesh;
   }
 
+  /* Circle through three points; null when they are collinear. */
+  function circumcircle(A, M, B) {
+    var ax = A.x, az = A.z, mx = M.x, mz = M.z, bx = B.x, bz = B.z;
+    var d = 2 * (ax * (mz - bz) + mx * (bz - az) + bx * (az - mz));
+    if (Math.abs(d) < 1e-9) return null;
+    var a2 = ax * ax + az * az, m2 = mx * mx + mz * mz, b2 = bx * bx + bz * bz;
+    var ux = (a2 * (mz - bz) + m2 * (bz - az) + b2 * (az - mz)) / d;
+    var uz = (a2 * (bx - mx) + m2 * (ax - bx) + b2 * (mx - ax)) / d;
+    var r = Math.sqrt((ax - ux) * (ax - ux) + (az - uz) * (az - uz));
+    if (!isFinite(r) || r < 0.001) return null;
+    return { x: ux, z: uz, r: r };
+  }
+
+  /* Signed angle difference normalized to (-PI, PI]. */
+  function angDiff(a) {
+    while (a > Math.PI) a -= 2 * Math.PI;
+    while (a <= -Math.PI) a += 2 * Math.PI;
+    return a;
+  }
+
+  /* Distance from P to the infinite line through A and B. */
+  function distToLine(P, A, B) {
+    var dx = B.x - A.x, dz = B.z - A.z;
+    var len = Math.sqrt(dx * dx + dz * dz) || 1;
+    return Math.abs((P.x - A.x) * dz - (P.z - A.z) * dx) / len;
+  }
+
+  /* Sampled triangle-strip ribbon along a circular arc: center circle,
+     from angle thA sweeping `sweep` radians (signed), width w, at
+     height y. Endpoints land exactly on the arc's end points. */
+  function arcRibbon(circle, thA, sweep, w, y, material) {
+    var segs = Math.max(16, Math.ceil(Math.abs(sweep) * circle.r / 3));
+    var sgn = sweep >= 0 ? 1 : -1;
+    var hw = w / 2;
+    var verts = [];
+    var idx = [];
+    for (var i = 0; i <= segs; i++) {
+      var th = thA + sweep * i / segs;
+      var px = circle.x + circle.r * Math.cos(th);
+      var pz = circle.z + circle.r * Math.sin(th);
+      /* travel tangent, then its perpendicular */
+      var tx = -Math.sin(th) * sgn;
+      var tz = Math.cos(th) * sgn;
+      var nx = -tz;
+      var nz = tx;
+      verts.push(px + nx * hw, y, pz + nz * hw);
+      verts.push(px - nx * hw, y, pz - nz * hw);
+      if (i < segs) {
+        var a0 = 2 * i;
+        idx.push(a0, a0 + 2, a0 + 1, a0 + 1, a0 + 2, a0 + 3);
+      }
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    var mesh = new THREE.Mesh(geo, material);
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
   function build(graph) {
     graph = graph || (RC.data && RC.data.graph);
     if (!graph || !graph.nodes || !graph.edges) {
@@ -132,11 +217,26 @@ RC.roads = (function () {
       nodeWidth[e.b] = Math.max(nodeWidth[e.b] || 0, w);
     }
 
+    /* a ramp mid node: class 'ramp', or every incident edge is a ramp —
+       the arc passes smoothly through it, so it is no junction */
+    function isRampMid(id) {
+      var nd = nodes[id];
+      if (nd && nd.class === 'ramp') return true;
+      var list = incident[id] || [];
+      if (!list.length) return false;
+      for (var k = 0; k < list.length; k++) {
+        if (list[k].edge.class !== 'ramp') return false;
+      }
+      return true;
+    }
+
     /* does a node need an intersection patch? yes when roads cross or
-       turn there; no for dead ends and straight same-class pass-throughs */
+       turn there; no for dead ends, straight same-class pass-throughs
+       and ramp mid nodes (smooth arc, no V-joint) */
     function needsPatch(id) {
       var list = incident[id] || [];
       if (list.length < 2) return false;
+      if (isRampMid(id)) return false;
       if (list.length > 2) return true;
       var e1 = list[0].edge;
       var e2 = list[1].edge;
@@ -153,19 +253,19 @@ RC.roads = (function () {
     }
 
     function patchSide(id) {
-      /* turns and V-joints (2 incident edges) need the wider patch to
-         cover the outer corner wedge; crossings (3+ edges) only need a
-         slight margin over the crossing box */
-      var list = incident[id] || [];
-      var w = nodeWidth[id] || WIDTHS.street;
-      return list.length <= 2 ? w * 1.5 : w * 1.15;
+      /* the box between centerlines (map road-class spec): the widest
+         incident road width, centered on the node — the patch edge
+         aligns with the widest road's edges, zero bulge onto grass */
+      return nodeWidth[id] || WIDTHS.street;
     }
 
-    var counts = { surfaces: 0, patches: 0, sidewalks: 0, shoulders: 0 };
+    var counts = { surfaces: 0, patches: 0, sidewalks: 0, shoulders: 0, rampArcs: 0 };
 
-    /* surfaces, sidewalks, shoulders */
+    /* surfaces, sidewalks, shoulders — non-ramp edges (ramps are
+       drawn as arcs below) */
     for (i = 0; i < edges.length; i++) {
       e = edges[i];
+      if (e.class === 'ramp') continue;
       a = nodes[e.a];
       b = nodes[e.b];
       if (!a || !b) continue;
@@ -208,35 +308,168 @@ RC.roads = (function () {
           }
         }
       } else if (cls === 'country') {
-        /* 1 m gravel shoulders at road level */
-        for (var s2 = -1; s2 <= 1; s2 += 2) {
-          var off2 = (w / 2 + SHOULDER_W / 2) * s2;
-          var sh = ribbon(a.x, a.z, b.x, b.z, SHOULDER_W, SHOULDER_Y, shoulderMat, off2);
-          if (sh) {
-            sh.userData = { kind: 'shoulder', edge: [e.a, e.b], side: s2, class: cls };
-            group.add(sh);
-            counts.shoulders++;
+        /* 1 m gravel shoulders at road level, stopped short of the
+           junction patches like the sidewalks, so no shoulder strip
+           pokes onto the crossing road's pavement at corners */
+        var trimSA = needsPatch(e.a) ? patchSide(e.a) / 2 : 0;
+        var trimSB = needsPatch(e.b) ? patchSide(e.b) / 2 : 0;
+        var shLen = len - trimSA - trimSB;
+        if (shLen > 1) {
+          var saX = a.x + ux * trimSA, saZ = a.z + uz * trimSA;
+          var sbX = b.x - ux * trimSB, sbZ = b.z - uz * trimSB;
+          for (var s2 = -1; s2 <= 1; s2 += 2) {
+            var off2 = (w / 2 + SHOULDER_W / 2) * s2;
+            var sh = ribbon(saX, saZ, sbX, sbZ, SHOULDER_W, SHOULDER_Y, shoulderMat, off2);
+            if (sh) {
+              sh.userData = { kind: 'shoulder', edge: [e.a, e.b], side: s2, class: cls };
+              group.add(sh);
+              counts.shoulders++;
+            }
           }
         }
       }
     }
 
-    /* intersection patches */
+    /* ramp chains: maximal walks of ramp edges, following the one-way
+       directions, from a non-ramp node through the ramp mid nodes to
+       the next non-ramp node */
+    var consumed = {};
+    function rampOut(id) {
+      var out = [];
+      for (var k = 0; k < edges.length; k++) {
+        var ek = edges[k];
+        if (ek.class !== 'ramp' || consumed[k]) continue;
+        if (ek.a === id) out.push({ idx: k, to: ek.b });
+        else if (ek.b === id && !ek.oneWay) out.push({ idx: k, to: ek.a });
+      }
+      return out;
+    }
+
+    var chains = [];
     for (var id in nodes) {
-      if (!needsPatch(id)) continue;
-      var n = nodes[id];
-      var side = patchSide(id);
+      if (isRampMid(id)) continue;
+      var outs = rampOut(id);
+      for (var oi = 0; oi < outs.length; oi++) {
+        if (consumed[outs[oi].idx]) continue;
+        var chain = [id];
+        var step = outs[oi];
+        while (step) {
+          consumed[step.idx] = true;
+          chain.push(step.to);
+          if (!isRampMid(step.to)) break;
+          var nexts = rampOut(step.to);
+          step = nexts.length ? nexts[0] : null;
+        }
+        if (chain.length >= 2) chains.push(chain);
+      }
+    }
+    /* stray ramp edges no walk reached: straight fallback chains */
+    for (i = 0; i < edges.length; i++) {
+      if (edges[i].class === 'ramp' && !consumed[i]) {
+        consumed[i] = true;
+        chains.push([edges[i].a, edges[i].b]);
+      }
+    }
+
+    function straightChain(chain) {
+      for (var c = 0; c + 1 < chain.length; c++) {
+        var ea = nodes[chain[c]], eb = nodes[chain[c + 1]];
+        if (!ea || !eb) continue;
+        var seg = ribbon(ea.x, ea.z, eb.x, eb.z, widthOf('ramp'), SURFACE_Y, matFor('ramp'), 0);
+        if (seg) {
+          seg.userData = { kind: 'surface', edge: [chain[c], chain[c + 1]], class: 'ramp', width: widthOf('ramp') };
+          group.add(seg);
+          counts.surfaces++;
+        }
+      }
+    }
+
+    for (var ci = 0; ci < chains.length; ci++) {
+      var ch = chains[ci];
+      if (ch.length < 3) { straightChain(ch); continue; }
+      var A = nodes[ch[0]];
+      var B = nodes[ch[ch.length - 1]];
+      if (!A || !B) { straightChain(ch); continue; }
+      /* circle through the endpoints and the mid farthest from the
+         chord; every mid must lie on it and inside the sweep */
+      var mids = ch.slice(1, ch.length - 1);
+      var M = mids[0];
+      var bestD = -1;
+      for (var mi = 0; mi < mids.length; mi++) {
+        var dd = distToLine(nodes[mids[mi]], A, B);
+        if (dd > bestD) { bestD = dd; M = nodes[mids[mi]]; }
+      }
+      var circle = circumcircle(A, M, B);
+      var thA = circle ? Math.atan2(A.z - circle.z, A.x - circle.x) : 0;
+      var thM = circle ? Math.atan2(M.z - circle.z, M.x - circle.x) : 0;
+      var thB = circle ? Math.atan2(B.z - circle.z, B.x - circle.x) : 0;
+      var sweep = circle ? angDiff(thM - thA) + angDiff(thB - thM) : 0;
+      var ok = !!circle && Math.abs(sweep) > 0.01;
+      if (ok) {
+        var s1 = angDiff(thM - thA);
+        if (s1 * sweep <= 0 || Math.abs(s1) > Math.abs(sweep) + 1e-9) ok = false;
+      }
+      if (ok) {
+        for (var mj = 0; mj < mids.length; mj++) {
+          var P = nodes[mids[mj]];
+          var dp = Math.sqrt((P.x - circle.x) * (P.x - circle.x) + (P.z - circle.z) * (P.z - circle.z));
+          var thP = Math.atan2(P.z - circle.z, P.x - circle.x);
+          var sp = angDiff(thP - thA);
+          if (Math.abs(dp - circle.r) > 0.75 || sp * sweep <= 0 || Math.abs(sp) > Math.abs(sweep) + 1e-9) {
+            ok = false;
+            break;
+          }
+        }
+      }
+      if (!ok) { straightChain(ch); continue; }
+
+      var arc = arcRibbon(circle, thA, sweep, widthOf('ramp'), RAMP_Y, matFor('ramp'));
+      var chainEdges = [];
+      for (var ce = 0; ce + 1 < ch.length; ce++) chainEdges.push([ch[ce], ch[ce + 1]]);
+      /* oneWay: every edge of the chain is one-way in the walk direction */
+      var allOneWay = true;
+      for (var oi2 = 0; oi2 < chainEdges.length; oi2++) {
+        var ee = null;
+        for (var ej = 0; ej < edges.length; ej++) {
+          if (edges[ej].class === 'ramp' &&
+              ((edges[ej].a === chainEdges[oi2][0] && edges[ej].b === chainEdges[oi2][1]) ||
+               (edges[ej].a === chainEdges[oi2][1] && edges[ej].b === chainEdges[oi2][0]))) {
+            ee = edges[ej];
+            break;
+          }
+        }
+        if (!ee || !ee.oneWay) { allOneWay = false; break; }
+      }
+      arc.userData = {
+        kind: 'surface',
+        edges: chainEdges,
+        nodes: ch.slice(),
+        class: 'ramp',
+        width: widthOf('ramp'),
+        oneWay: allOneWay,
+        arc: { x: circle.x, z: circle.z, radius: circle.r }
+      };
+      group.add(arc);
+      counts.surfaces += chainEdges.length;
+      counts.rampArcs++;
+    }
+
+    /* intersection patches */
+    for (var pid in nodes) {
+      if (!needsPatch(pid)) continue;
+      var n = nodes[pid];
+      var side = patchSide(pid);
       /* color by the widest incident road class */
       var bestCls = 'street';
       var bestW = 0;
-      var list = incident[id] || [];
+      var list = incident[pid] || [];
       for (i = 0; i < list.length; i++) {
         var ew = widthOf(list[i].edge.class);
         if (ew > bestW) { bestW = ew; bestCls = list[i].edge.class; }
       }
       var patch = boxAt(side, 0.02, side, matFor(bestCls),
         n.x, PATCH_Y - 0.01, n.z, 0);
-      patch.userData = { kind: 'intersection', node: id, size: side, class: bestCls };
+      patch.userData = { kind: 'intersection', node: pid, size: side, class: bestCls };
       group.add(patch);
       counts.patches++;
     }
