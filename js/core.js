@@ -1,0 +1,130 @@
+/* Real Car — core: renderer, scene, sun + shadows + fog, loop, input, resize. */
+window.RC = window.RC || {};
+RC.core = (function () {
+  'use strict';
+
+  var renderer = null;
+  var scene = null;
+  var sun = null;
+  var resizeHandlers = [];
+  var updateFn = null;
+  var last = 0;
+
+  var input = {
+    keys: {},
+    touch: { left: false, right: false, gas: false, brake: false },
+    state: function () {
+      var k = input.keys;
+      var t = input.touch;
+      var steer = 0;
+      if (k.ArrowLeft || k.KeyA) steer -= 1;
+      if (k.ArrowRight || k.KeyD) steer += 1;
+      if (t.left) steer -= 1;
+      if (t.right) steer += 1;
+      if (steer < -1) steer = -1;
+      if (steer > 1) steer = 1;
+      var throttle = (k.ArrowUp || k.KeyW || t.gas) ? 1 : 0;
+      var brake = (k.ArrowDown || k.KeyS || t.brake) ? 1 : 0;
+      return { steer: steer, throttle: throttle, brake: brake };
+    }
+  };
+
+  function init(container) {
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (THREE.SRGBColorSpace && 'outputColorSpace' in renderer) {
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+    } else if ('outputEncoding' in renderer) {
+      renderer.outputEncoding = THREE.sRGBEncoding;
+    }
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    container.appendChild(renderer.domElement);
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x9ec4e4);
+    scene.fog = new THREE.Fog(0x9ec4e4, 90, 420);
+
+    sun = new THREE.DirectionalLight(0xfff1de, 2.2);
+    sun.position.set(70, 110, 45);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -130;
+    sun.shadow.camera.right = 130;
+    sun.shadow.camera.top = 130;
+    sun.shadow.camera.bottom = -130;
+    sun.shadow.camera.near = 20;
+    sun.shadow.camera.far = 320;
+    sun.shadow.bias = -0.0004;
+    scene.add(sun);
+    scene.add(sun.target);
+
+    var hemi = new THREE.HemisphereLight(0xcfe4ff, 0x4a7c3a, 0.9);
+    scene.add(hemi);
+
+    window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', function (e) {
+      input.keys[e.code] = true;
+      if (e.code.indexOf('Arrow') === 0 || e.code === 'Space') e.preventDefault();
+    });
+    window.addEventListener('keyup', function (e) {
+      input.keys[e.code] = false;
+    });
+    window.addEventListener('blur', function () {
+      input.keys = {};
+      input.touch.left = false;
+      input.touch.right = false;
+      input.touch.gas = false;
+      input.touch.brake = false;
+    });
+    document.addEventListener('contextmenu', function (e) {
+      e.preventDefault();
+    });
+
+    api.renderer = renderer;
+    api.scene = scene;
+    api.sun = sun;
+  }
+
+  function onResize() {
+    if (!renderer) return;
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    for (var i = 0; i < resizeHandlers.length; i++) resizeHandlers[i]();
+  }
+
+  function addResizeHandler(fn) {
+    resizeHandlers.push(fn);
+  }
+
+  function start(fn) {
+    updateFn = fn;
+    last = performance.now();
+    requestAnimationFrame(frame);
+  }
+
+  function frame(now) {
+    var dt = (now - last) / 1000;
+    last = now;
+    if (dt > 0.05) dt = 0.05;
+    if (dt < 0) dt = 0;
+    if (updateFn) updateFn(dt);
+    if (renderer && scene && RC.camera && RC.camera.camera) {
+      renderer.render(scene, RC.camera.camera);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  var api = {
+    init: init,
+    start: start,
+    onResize: addResizeHandler,
+    input: input,
+    renderer: null,
+    scene: null,
+    sun: null
+  };
+  return api;
+})();
