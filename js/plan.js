@@ -6,8 +6,9 @@
  *   PC.plan.dueList(state, today)
  *     -> [{need, pet, daysOverdue}] for every need due today or
  *        earlier, in the order the needs appear in state.
- *        Due = local date of the last completion + everyDays; a need
- *        never done is due immediately (today, daysOverdue 0).
+ *        Due = the need's nextDue date when set, else the local date
+ *        of the last completion + everyDays; a need never done and
+ *        without a set date is due immediately (today, daysOverdue 0).
  *        daysOverdue counts whole days past the due date (0 = due
  *        today, 3 = three days overdue).
  *   PC.plan.comingUp(state, today, days)
@@ -28,10 +29,11 @@
  *     -> the newest completion (latest `at`; equal timestamps go to
  *        the one recorded later), or null. Used for Undo.
  *   PC.plan.nextDue(need, completions, today)
- *     -> 'YYYY-MM-DD' due date of one need: the local date of its
- *        newest completion plus everyDays, or `today` when the need
- *        was never done. `completions` may be all completions or
- *        only this need's.
+ *     -> 'YYYY-MM-DD' due date of one need: need.nextDue when it holds
+ *        a valid date (the settable schedule), else the legacy
+ *        computation — the local date of its newest completion plus
+ *        everyDays, or `today` when the need was never done.
+ *        `completions` may be all completions or only this need's.
  *
  * Dates are local 'YYYY-MM-DD' strings; `today` and `weekStart` may
  * also be Date objects. `at` timestamps are ISO strings and are read
@@ -121,6 +123,9 @@
   function nextDue(need, completions, today) {
     var todayStr = dayString(today);
     if (!need || !todayStr) return todayStr;
+    /* a set next-due date wins; without a valid one, legacy computation */
+    var set = dayString(need.nextDue);
+    if (set) return set;
     var last = newestCompletion(completions || [], need.id);
     if (!last) return todayStr; /* never done: due immediately */
     var done = dayOfTimestamp(last.at);

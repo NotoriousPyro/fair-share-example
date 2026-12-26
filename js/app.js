@@ -67,7 +67,8 @@
   var form = {
     memberName: '', memberFace: FACES[0],
     petName: '', petEmoji: PET_EMOJIS[0],
-    needPet: '', needKind: 'food', needLabel: '', needFreq: '1', needCustom: ''
+    needPet: '', needKind: 'food', needLabel: '', needFreq: '1', needCustom: '',
+    needNextDue: ''
   };
 
   function saveUI() {
@@ -333,8 +334,11 @@
 
   function renderComing() {
     var state = PC.store.get();
-    var items = PC.plan.comingUp(state, todayStr(), 30);
-    content.appendChild(el('h2', 'section-title', 'Next 30 days'));
+    /* 90 days so jobs coming back after weeks or months (a vet visit
+       in March, monthly worm tablets) show up in time; the plan
+       function keeps its 30-day default for other callers */
+    var items = PC.plan.comingUp(state, todayStr(), 90);
+    content.appendChild(el('h2', 'section-title', 'Next 90 days'));
     if (!items.length) {
       content.appendChild(el('p', 'muted', 'Nothing coming up.'));
       return;
@@ -460,12 +464,24 @@
       needs.forEach(function (need) {
         var kind = kindOf(need.kind);
         var row = el('div', 'need-row');
-        row.appendChild(el('span', 'job-icon', kind.icon));
+        var icon = el('span', 'job-icon', kind.icon);
+        /* the row is taller now (next-due editor); keep the icon and the
+           delete button up at the job title line instead of centering */
+        icon.style.alignSelf = 'flex-start';
+        icon.style.marginTop = '2px';
+        row.appendChild(icon);
         var main = el('div', 'job-main');
         main.appendChild(el('div', 'job-label', need.label));
         main.appendChild(el('div', 'job-when', everyWord(need.everyDays)));
+        var ndInput = el('input', 'text-input');
+        ndInput.type = 'date';
+        ndInput.value = need.nextDue || todayStr();
+        ndInput.setAttribute('data-next-due', need.id);
+        main.appendChild(labeled('Next due', ndInput));
         row.appendChild(main);
-        row.appendChild(deleteButton('need', need.id));
+        var del = deleteButton('need', need.id);
+        del.style.alignSelf = 'flex-start';
+        row.appendChild(del);
         box.appendChild(row);
       });
       content.appendChild(box);
@@ -528,6 +544,13 @@
         cust.value = form.needCustom;
         f.appendChild(labeled('Every how many days', cust));
       }
+
+      var ndInput = el('input', 'text-input');
+      ndInput.type = 'date';
+      ndInput.id = 'need-next-due';
+      ndInput.setAttribute('data-field', 'needNextDue');
+      ndInput.value = form.needNextDue || todayStr();
+      f.appendChild(labeled('Next due', ndInput));
 
       if (formError) f.appendChild(el('p', 'form-error', formError));
       f.appendChild(button('Add job', 'btn add-btn', 'add-need', 'add-need'));
@@ -637,9 +660,10 @@
       } else if (!days || days < 1) {
         formError = 'Choose how often, in days.';
       } else {
-        PC.store.addNeed(form.needPet, form.needKind, label, days);
+        PC.store.addNeed(form.needPet, form.needKind, label, days, form.needNextDue || undefined);
         form.needLabel = '';
         form.needCustom = '';
+        form.needNextDue = '';
         formError = null;
       }
       render();
@@ -662,6 +686,14 @@
 
   document.addEventListener('change', function (ev) {
     var t = ev.target;
+    var nd = t.getAttribute && t.getAttribute('data-next-due');
+    if (nd) {
+      /* a Setup job row's next-due date was edited; an empty or invalid
+       * date is refused by the store and the row keeps the old value */
+      PC.store.setNextDue(nd, t.value);
+      render();
+      return;
+    }
     var f = t.getAttribute && t.getAttribute('data-field');
     if (f) form[f] = t.value;
     if (f && t.tagName === 'SELECT') render();
