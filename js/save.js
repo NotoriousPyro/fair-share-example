@@ -8,7 +8,8 @@ RC.save = (function () {
     roundsCompleted: 0,
     muted: false,
     cameraMode: 'chase',
-    introSeen: false
+    introSeen: false,
+    controlsSeen: false
   };
   var data = null;
 
@@ -39,5 +40,28 @@ RC.save = (function () {
     }
   }
 
-  return { key: KEY, defaults: defaults, load: load, save: save };
+  function hasProgress() {
+    var current = load();
+    return current.roundsCompleted > 0 || current.introSeen === true;
+  }
+
+  function markIntroSeen() {
+    load().introSeen = true;
+    save();
+  }
+
+  function markControlsSeen() {
+    load().controlsSeen = true;
+    save();
+  }
+
+  return {
+    key: KEY,
+    defaults: defaults,
+    load: load,
+    save: save,
+    hasProgress: hasProgress,
+    markIntroSeen: markIntroSeen,
+    markControlsSeen: markControlsSeen
+  };
 })();
