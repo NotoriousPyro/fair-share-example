@@ -113,7 +113,7 @@ TT.ui = (function () {
     hudInfo.appendChild(refs.hudParcels);
     hudInfo.appendChild(refs.hudServed);
     hudInfo.appendChild(refs.hudElapsed);
-    var hudTop = el('div', 'tt-row');
+    var hudTop = el('div', 'tt-row tt-hud-top');
     refs.btnMute = button('hud-mute', 'Sound', 'tt-small-btn');
     refs.btnMenu = button('hud-menu', 'Menu', 'tt-small-btn');
     hudTop.appendChild(hudInfo);
@@ -121,13 +121,13 @@ TT.ui = (function () {
     hudTop.appendChild(refs.btnMenu);
     hud.appendChild(hudTop);
     var hudButtons = el('div', 'tt-hud-buttons');
-    refs.btnGo = button('hud-go', 'GO', 'tt-drive-btn tt-green');
-    refs.btnStop = button('hud-stop', 'STOP', 'tt-drive-btn tt-red');
-    refs.btnSlower = button('hud-slower', 'SLOWER', 'tt-drive-btn');
-    refs.btnFaster = button('hud-faster', 'FASTER', 'tt-drive-btn');
-    refs.btnWhistle = button('hud-whistle', 'WHISTLE', 'tt-drive-btn tt-blue');
-    refs.btnBuild = button('hud-build', 'BUILD', 'tt-drive-btn tt-wood');
-    refs.btnSave = button('hud-save', 'SAVE', 'tt-drive-btn tt-green tt-hidden');
+    refs.btnGo = button('hud-go', 'Go', 'tt-drive-btn tt-green');
+    refs.btnStop = button('hud-stop', 'Stop', 'tt-drive-btn tt-red');
+    refs.btnSlower = button('hud-slower', 'Slower', 'tt-drive-btn');
+    refs.btnFaster = button('hud-faster', 'Faster', 'tt-drive-btn');
+    refs.btnWhistle = button('hud-whistle', 'Whistle', 'tt-drive-btn tt-blue');
+    refs.btnBuild = button('hud-build', 'Build', 'tt-drive-btn tt-wood');
+    refs.btnSave = button('hud-save', 'Save', 'tt-drive-btn tt-green tt-hidden');
     [refs.btnGo, refs.btnStop, refs.btnSlower, refs.btnFaster, refs.btnWhistle, refs.btnBuild, refs.btnSave]
       .forEach(function (b) { hudButtons.appendChild(b); });
     hud.appendChild(hudButtons);
@@ -236,7 +236,24 @@ TT.ui = (function () {
       var drive = button('drive-' + t.id, 'Drive', 'tt-small-btn tt-green');
       var del = button('delete-' + t.id, 'Delete', 'tt-small-btn tt-red');
       bind(drive, function () { handlers.onDrive(t.id); });
-      bind(del, function () { handlers.onDelete(t.id); });
+      var delArmed = 0;
+      bind(del, function () {
+        // two-tap confirm: Delete, then Sure?
+        var now = Date.now();
+        if (now - delArmed < 3000) {
+          delArmed = 0;
+          handlers.onDelete(t.id);
+        } else {
+          delArmed = now;
+          del.textContent = 'Sure?';
+          setTimeout(function () {
+            if (Date.now() - delArmed >= 3000) {
+              delArmed = 0;
+              del.textContent = 'Delete';
+            }
+          }, 3100);
+        }
+      });
       row.appendChild(drive);
       row.appendChild(del);
       refs.trackList.appendChild(row);
@@ -246,6 +263,22 @@ TT.ui = (function () {
   }
   function showHud(mode) {
     refs.btnSave.classList.toggle('tt-hidden', mode !== 'free');
+    var pad = refs.btnGo.parentNode;
+    if (pad) pad.classList.toggle('tt-free', mode === 'free');
+  }
+  var buildMode = false;
+  function applyBuildMode() {
+    // drive buttons are inert while building; Menu and sound stay active
+    [refs.btnGo, refs.btnStop, refs.btnFaster, refs.btnSlower,
+     refs.btnWhistle, refs.btnBuild, refs.btnSave].forEach(function (b) {
+      if (!b) return;
+      b.disabled = buildMode;
+      b.classList.toggle('tt-disabled', buildMode);
+    });
+  }
+  function setBuildMode(on) {
+    buildMode = !!on;
+    applyBuildMode();
   }
   function bindHud(h) {
     bind(refs.btnGo, h.onGo);
@@ -259,6 +292,10 @@ TT.ui = (function () {
     bind(refs.btnSave, h.onSave || function () {});
   }
   function updateHud(state, muted) {
+    if (state && typeof state.building === 'boolean' && state.building !== buildMode) {
+      buildMode = state.building;
+      applyBuildMode();
+    }
     var names = ['Stopped', 'Slow', 'Medium', 'Fast'];
     refs.hudSpeed.textContent = 'Speed: ' + (names[state.speed] || 'Stopped');
     refs.hudParcels.textContent = 'Parcels: ' + state.aboard;
@@ -295,6 +332,7 @@ TT.ui = (function () {
     init: init, show: show, on: on,
     menu: menu, levels: levels, free: free,
     showHud: showHud, bindHud: bindHud, updateHud: updateHud, hint: hint,
+    setBuildMode: setBuildMode,
     win: win, saveDialog: saveDialog, hideSaveDialog: hideSaveDialog,
     stage: stage, fmtTime: fmtTime
   };

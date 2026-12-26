@@ -13,7 +13,9 @@
      every frame via TT.train.worldPos / wagonPos at height RAIL_TOP;
    - a house group holds a child named 'flag'; serving the house raises it;
    - junction meshes expose setState(state) to re-highlight in place;
-   - on STOP at a shared depot+house cell the game delivers first, then loads. */
+   - on STOP at a shared depot+house cell the game delivers first, then loads;
+     loading and delivering happen only on a player STOP tap, never on a
+     buffer stop. */
 window.TT = window.TT || {};
 TT.game = (function () {
   'use strict';
@@ -207,7 +209,7 @@ TT.game = (function () {
         var events = TT.train.update(train, track, dt);
         for (var i = 0; i < events.length; i++) {
           if (events[i].type === 'enter') hideBuffer();
-          else if (events[i].type === 'buffer') { showBuffer(); stopCheck(); }
+          else if (events[i].type === 'buffer') showBuffer(); // never loads/delivers
         }
         if (started) elapsed += dt;
         if (train.speed > 0) TT.sound.chug(true, train.speed);
@@ -237,10 +239,7 @@ TT.game = (function () {
     function slower() {
       if (won || building || destroyed) return;
       TT.train.setSpeed(train, Math.max(0, train.speed - 1));
-      if (train.speed === 0) {
-        TT.sound.chug(false);
-        stopCheck();
-      }
+      if (train.speed === 0) TT.sound.chug(false);
     }
     function whistle() {
       if (won || destroyed) return;
@@ -279,7 +278,6 @@ TT.game = (function () {
       hideBuffer();
       // pause: the builder clears the scene and opens on the same track
       TT.engine.stopLoop();
-      if (cb.onHint) cb.onHint('Tap Done when the track is ready to drive again.');
       var tools = levelId
         ? ['straight', 'curve', 'junction', 'erase']
         : ['straight', 'curve', 'junction', 'depot', 'house', 'erase'];
@@ -290,7 +288,6 @@ TT.game = (function () {
           builderCb = null;
           if (destroyed) return;
           building = false;
-          if (cb.onHint) cb.onHint(null);
           // the builder closed: clear, rebuild from this module's state, resume
           clearScene();
           syncPieces();
@@ -315,7 +312,8 @@ TT.game = (function () {
         houses: houses.length,
         elapsed: Math.round(elapsed * 10) / 10,
         x: train ? train.x : -1,
-        z: train ? train.z : -1
+        z: train ? train.z : -1,
+        building: building
       };
     }
     function destroy() {
@@ -339,7 +337,7 @@ TT.game = (function () {
     TT.engine.overview(track.cols, track.rows);
     dom.addEventListener('click', onTap);
     TT.engine.startLoop(frame);
-    stopCheck(); // the train starts stopped at the depot, so parcels load
+    // loading and delivering happen only on a player STOP tap (addendum 6)
 
     return {
       go: go, stop: stop, faster: faster, slower: slower,

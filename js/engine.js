@@ -28,6 +28,12 @@
  *     follows the mesh on the carpet; mesh must be a direct child of the
  *     scene (its world position is read). removeBlobShadow(shadow)
  *     detaches it.
+ *   TT.engine.clearScene() — removes every screen's content from the scene
+ *     (keeps the lights and the carpet) and drops all blob shadows; screens
+ *     call it on entry and rebuild their own content.
+ *   After init the module also exposes .renderer, .scene and .camera, so
+ *     guest modules (game, builder) can add their meshes and listen on the
+ *     canvas without owning the engine.
  *
  * Grids: cells are integer (x, z), x east, z south; a cols x rows grid
  * spans world x in [-1, 2*cols-1], z in [-1, 2*rows-1].
@@ -47,6 +53,7 @@
   var renderer = null;
   var scene = null;
   var camera = null;
+  var carpetMesh = null;
   var raycaster = null;
   var groundPlane = null;
 
@@ -204,6 +211,11 @@
   }
 
   var engine = {
+    /* exposed after init so guests can reach the scene and the canvas */
+    renderer: null,
+    scene: null,
+    camera: null,
+
     init: function (el) {
       container = el;
       var s = sizeOf();
@@ -234,6 +246,7 @@
       carpet.rotation.x = -Math.PI / 2;
       carpet.position.y = -0.01;
       scene.add(carpet);
+      carpetMesh = carpet;
 
       raycaster = new THREE.Raycaster();
       groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -246,7 +259,20 @@
       }
       applySize();
 
+      engine.renderer = renderer;
+      engine.scene = scene;
+      engine.camera = camera;
       return { renderer: renderer, scene: scene, camera: camera };
+    },
+
+    clearScene: function () {
+      if (!scene) return;
+      scene.children.slice().forEach(function (child) {
+        if (child.isLight) return;        /* keep the room lights */
+        if (child === carpetMesh) return; /* keep the carpet */
+        scene.remove(child);
+      });
+      blobShadows.length = 0;
     },
 
     follow: function (pos) {

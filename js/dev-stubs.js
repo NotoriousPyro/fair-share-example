@@ -752,13 +752,15 @@
   TT.builder = (function () {
     var STYLE = '' +
       '.tt-builder{position:absolute;left:0;top:0;right:0;bottom:0;display:flex;flex-direction:column;' +
-      'background:#8fce6f;align-items:center;padding:8px;box-sizing:border-box;z-index:5;gap:8px;overflow:auto}' +
-      '.tt-palette{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}' +
+      'background:#8fce6f;align-items:center;padding:8px;box-sizing:border-box;z-index:5;gap:6px;overflow:hidden}' +
+      '.tt-palette{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;flex:0 0 auto}' +
+      '.tt-grid-wrap{flex:1 1 auto;min-height:0;width:100%;overflow:auto;display:flex;' +
+      'align-items:center;justify-content:center}' +
       '.tt-tool{min-width:44px;min-height:44px;border-radius:10px;border:2px solid #6b4f2a;background:#fdf3e0;' +
       'font-size:13px;font-weight:bold;color:#5b3a1e;padding:4px 7px}' +
       '.tt-tool.tt-on{background:#ffd94d;border-color:#b8860b}' +
-      '.tt-grid{display:grid;gap:2px;background:rgba(255,255,255,0.35);padding:4px;border-radius:8px}' +
-      '.tt-cell{position:relative;background:rgba(255,255,255,0.25);border-radius:4px;min-width:26px;min-height:26px}' +
+      '.tt-grid{display:grid;gap:1px;background:#6fae52;padding:3px;border-radius:8px}' +
+      '.tt-cell{position:relative;background:#cfe8c0;border-radius:2px;min-width:16px;min-height:16px}' +
       '.tt-piece{position:absolute;left:8%;top:8%;width:84%;height:84%}' +
       '.tt-piece.tt-fixed{filter:grayscale(1) brightness(0.75)}' +
       '.tt-straight:before{content:"";position:absolute;left:0;right:0;top:40%;height:20%;background:#c89b6a;border-radius:3px}' +
@@ -770,8 +772,9 @@
       '.tt-depot{position:absolute;left:30%;top:30%;width:40%;height:40%;background:#b5651d;border-radius:4px;' +
       'border:2px solid #7a3f0e}' +
       '.tt-house{position:absolute;left:32%;top:32%;width:36%;height:36%;border-radius:3px;border:2px solid rgba(0,0,0,0.3)}' +
-      '.tt-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center}' +
-      '.tt-note{font-size:13px;color:#3d5c2a;max-width:92vw;text-align:center}';
+      '.tt-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;flex:0 0 auto}' +
+      '.tt-note{font-size:13px;color:#3d5c2a;max-width:92vw;text-align:center;flex:0 0 auto}' +
+      '.tt-done{background:#8fd14f;border-color:#4e7a3a;color:#1e3a0c}';
 
     function open(container, track, opts, cb) {
       opts = opts || {};
@@ -822,42 +825,14 @@
       palette.appendChild(rotBtn);
       root.appendChild(palette);
 
+      var gridWrap = document.createElement('div');
+      gridWrap.className = 'tt-grid-wrap';
       var gridEl = document.createElement('div');
       gridEl.className = 'tt-grid';
-      gridEl.style.gridTemplateColumns = 'repeat(' + track.cols + ', 1fr)';
-      var size = Math.max(26, Math.min(44, Math.floor((Math.min(window.innerWidth, 560) - 40) / track.cols)));
-      gridEl.style.width = (size * track.cols + 8) + 'px';
+      gridWrap.appendChild(gridEl);
       var cells = {};
-      for (var z = 0; z < track.rows; z++) {
-        for (var x = 0; x < track.cols; x++) {
-          var cell = document.createElement('div');
-          cell.className = 'tt-cell';
-          cell.style.width = size + 'px';
-          cell.style.height = size + 'px';
-          cell.dataset.x = x;
-          cell.dataset.z = z;
-          (function (cx, cz, el) {
-            el.addEventListener('pointerdown', function (ev) {
-              ev.preventDefault();
-              dragging = true;
-              dragPrev = { x: cx, z: cz };
-              applyTool(cx, cz);
-            });
-            el.addEventListener('pointerenter', function () {
-              if (!dragging || tool !== 'straight') return;
-              var dx = cx - dragPrev.x, dz = cz - dragPrev.z;
-              if (dx === 0 && dz === 0) return;
-              rot = Math.abs(dx) >= Math.abs(dz) ? 0 : 1;
-              dragPrev = { x: cx, z: cz };
-              applyTool(cx, cz);
-              paintPalette();
-            });
-          })(x, z, cell);
-          cells[x + ',' + z] = cell;
-          gridEl.appendChild(cell);
-        }
-      }
-      root.appendChild(gridEl);
+      var size = 30; // measured and fitted below, once the root is in the document
+      root.appendChild(gridWrap);
 
       var actions = document.createElement('div');
       actions.className = 'tt-actions';
@@ -896,7 +871,7 @@
       doneBtn.className = 'tt-tool';
       doneBtn.id = 'tt-done';
       doneBtn.textContent = 'Done';
-      doneBtn.style.background = '#93c47d';
+      doneBtn.className = 'tt-tool tt-done';
       doneBtn.addEventListener('click', function () { handle.destroy(); });
       actions.appendChild(undoBtn);
       actions.appendChild(clearBtn);
@@ -905,11 +880,50 @@
 
       var note = document.createElement('div');
       note.className = 'tt-note';
-      note.textContent = 'Tap a cell to place. Tap the same tool again to rotate. Drag with Straight to lay a run.';
+      note.textContent = 'Tap a cell to place. Tap the same tool again to rotate. Drag with Straight to lay a run. Done when ready — the driving buttons wake up then.';
       root.appendChild(note);
 
       container.appendChild(root);
       if (TT.engine.clearScene) TT.engine.clearScene(); // the builder opens on a clear scene
+
+      // fit the grid to the space actually visible: palette, actions and the
+      // note stay on screen, the grid takes what is left (and scrolls if tiny)
+      var wrapW = gridWrap.clientWidth || 300;
+      var wrapH = gridWrap.clientHeight || 200;
+      var cellByW = Math.floor((wrapW - 10 - (track.cols - 1)) / track.cols);
+      var cellByH = Math.floor((wrapH - 10 - (track.rows - 1)) / track.rows);
+      size = Math.max(16, Math.min(44, cellByW, cellByH));
+      gridEl.style.gridTemplateColumns = 'repeat(' + track.cols + ', ' + size + 'px)';
+      gridEl.style.width = (size * track.cols + (track.cols - 1) + 8) + 'px';
+      for (var gz = 0; gz < track.rows; gz++) {
+        for (var gx = 0; gx < track.cols; gx++) {
+          var cell = document.createElement('div');
+          cell.className = 'tt-cell';
+          cell.style.width = size + 'px';
+          cell.style.height = size + 'px';
+          cell.dataset.x = gx;
+          cell.dataset.z = gz;
+          (function (cx, cz, el) {
+            el.addEventListener('pointerdown', function (ev) {
+              ev.preventDefault();
+              dragging = true;
+              dragPrev = { x: cx, z: cz };
+              applyTool(cx, cz);
+            });
+            el.addEventListener('pointerenter', function () {
+              if (!dragging || tool !== 'straight') return;
+              var dx = cx - dragPrev.x, dz = cz - dragPrev.z;
+              if (dx === 0 && dz === 0) return;
+              rot = Math.abs(dx) >= Math.abs(dz) ? 0 : 1;
+              dragPrev = { x: cx, z: cz };
+              applyTool(cx, cz);
+              paintPalette();
+            });
+          })(gx, gz, cell);
+          cells[gx + ',' + gz] = cell;
+          gridEl.appendChild(cell);
+        }
+      }
 
       function endDrag() { dragging = false; dragPrev = null; }
       document.addEventListener('pointerup', endDrag);
@@ -918,7 +932,7 @@
         tools.forEach(function (t) {
           toolButtons[t].className = 'tt-tool' + (tool === t ? ' tt-on' : '');
         });
-        rotBtn.textContent = 'Rot ' + rot;
+        rotBtn.textContent = 'Rotate';
       }
       function snapshot() {
         undoStack.push(TT.track.serialize(track));

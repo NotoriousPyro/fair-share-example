@@ -81,8 +81,10 @@ TT.app = (function () {
     setCurrent({ mode: 'level', level: level, track: track });
     TT.ui.show('play');
     TT.ui.showHud('level');
+    TT.ui.bindHud(hudHandlers());
+    TT.ui.setBuildMode(true);
     resetHud();
-    openBuilder(LEVEL_TOOLS, function () { startDrive(); }, 'Lay track to connect the depot and the houses, then tap Done.');
+    openBuilder(LEVEL_TOOLS, function () { startDrive(); });
   }
   function resetHud() {
     if (!current) return;
@@ -91,8 +93,7 @@ TT.app = (function () {
       TT.sound.muted()
     );
   }
-  function openBuilder(tools, onDone, buildHint) {
-    TT.ui.hint(buildHint || null);
+  function openBuilder(tools, onDone) {
     var buildCb = {
       onChange: function () {},
       onExit: function () {
@@ -128,7 +129,7 @@ TT.app = (function () {
       onHint: function (text) { TT.ui.hint(text); }
     });
     current.game = game;
-    TT.ui.bindHud(hudHandlers());
+    TT.ui.setBuildMode(false);
     TT.ui.updateHud(game.state(), TT.sound.muted());
     stopPolling();
     current.pollTimer = setInterval(function () {
@@ -148,6 +149,10 @@ TT.app = (function () {
         if (current && current.game) TT.ui.updateHud(current.game.state(), TT.sound.muted());
       },
       onMenu: function () {
+        // while building, Menu returns to the main menu (builds are not saved)
+        var building = !current || !current.game ||
+          (current.game.state && current.game.state().building);
+        if (building) { showMenu(); return; }
         if (current && current.mode === 'free') showFree();
         else showLevels();
       },
@@ -195,8 +200,10 @@ TT.app = (function () {
     setCurrent({ mode: 'free', track: TT.track.create(12, 12), name: '' });
     TT.ui.show('play');
     TT.ui.showHud('free');
+    TT.ui.bindHud(hudHandlers());
+    TT.ui.setBuildMode(true);
     resetHud();
-    openBuilder(FREE_TOOLS, function () { saveDialogThenDrive(''); }, 'Build any track you like, then tap Done.');
+    openBuilder(FREE_TOOLS, function () { saveDialogThenDrive(''); });
   }
   function driveSavedTrack(id) {
     var track = TT.store.loadTrack(id);
@@ -207,6 +214,7 @@ TT.app = (function () {
     setCurrent({ mode: 'free', track: track, name: meta ? meta.name : '' });
     TT.ui.show('play');
     TT.ui.showHud('free');
+    TT.ui.bindHud(hudHandlers());
     resetHud();
     startDrive();
   }
