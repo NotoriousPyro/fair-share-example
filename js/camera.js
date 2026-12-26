@@ -48,15 +48,16 @@ RC.camera = (function () {
   function placeCockpit(carState) {
     var fx = Math.sin(carState.heading);
     var fz = Math.cos(carState.heading);
+    /* at the windshield top: the hood stays a short strip at the bottom */
     camera.position.set(
-      carState.pos.x + fx * 0.25,
-      carState.pos.y + 1.15,
-      carState.pos.z + fz * 0.25
+      carState.pos.x + fx * 0.8,
+      carState.pos.y + 1.3,
+      carState.pos.z + fz * 0.8
     );
     look.set(
-      carState.pos.x + fx * 12,
+      carState.pos.x + fx * 15,
       carState.pos.y + 1.0,
-      carState.pos.z + fz * 12
+      carState.pos.z + fz * 15
     );
     camera.lookAt(look);
   }
