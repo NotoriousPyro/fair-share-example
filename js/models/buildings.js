@@ -5,8 +5,8 @@
  *
  * Conventions (projects/real-car/plan.md addenda 2-3): units are meters,
  * +Y up, north = -Z. Every factory returns a NEW THREE.Group whose origin
- * is at the ground center of the footprint. userData.size = {x, z} is the
- * footprint in meters, userData.height the wall height, userData.doorSide
+ * is at the ground center of the footprint. userData.size = {x, z, height}
+ * in meters (footprint along X/Z, wall height along Y), userData.doorSide
  * the side the entrance faces. Orientation rule (plan addendum 3): each
  * POI building authors its entrance/canopy facing
  * its canonical road at rotation.y = 0, per map-layout.md sec.7-9, so the
@@ -275,8 +275,7 @@
     g.add(facePlane(12, 2.2, signMat('EMERGENCY', '#d94f3d', '#ffffff'), 0, 7.4, D / 2 + 0.07));
     g.add(door(6, 3.2, '#5a6a7a', '+z', W, D, 0));
     g.add(groundPlane(26, cd + 8, mat('#4a4a4e', 0.95), 0, 0.02, D / 2 + (cd + 8) / 2));
-    g.userData.size = { x: W, z: D };
-    g.userData.height = H;
+    g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.canopy = { side: '+z', depth: cd };
     return g;
@@ -299,8 +298,7 @@
     g.add(s1);
     /* second sign on +Z for the South St frontage */
     g.add(facePlane(6, 1.4, signMat('SHOP', '#2f5d3a', '#f5f0e0'), 0, 3.6, D / 2 + 0.07));
-    g.userData.size = { x: W, z: D };
-    g.userData.height = H;
+    g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '-x';
     g.userData.overhang = { awning: 1.9 };
     return g;
@@ -323,8 +321,7 @@
     g.add(windowPane(1.6, 1.4, '-z', W, D, 4, 1.6, '#ffffff'));
     g.add(box(1, 2.2, 1, mat('#8a5a4a', 0.8), 3.5, H + 1.4, 2));
     g.add(box(2.4, 0.25, 1.2, mat('#b8b4a8', 0.8), 0, 0, -D / 2 - 0.6));
-    g.userData.size = { x: W, z: D };
-    g.userData.height = H;
+    g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '-z';
     g.userData.overhang = { porch: 1.2, roof: 0.3 };
     return g;
@@ -377,8 +374,7 @@
     }
     /* door on +X under the canopy, opening onto the platform deck */
     g.add(door(2.2, 3, '#4a3a2a', '+x', W, D, 0));
-    g.userData.size = { x: W, z: D };
-    g.userData.height = H;
+    g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+x';
     g.userData.canopy = { side: '+x', width: cw };
     return g;
@@ -431,8 +427,7 @@
     sock.rotation.z = -Math.PI / 2;
     sock.position.set(-19.2, 3.8, sz - 6);
     g.add(sock);
-    g.userData.size = { x: W, z: D };
-    g.userData.height = H;
+    g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.strip = { x: 44, z: 9, offsetZ: sz };
     return g;
@@ -464,8 +459,7 @@
       g.add(cyl(0.12, 3.4, mat('#9a968c', 0.6), p[0], 0, p[1], 6));
     });
     g.add(box(1.2, 0.2, 3, mat('#b8b4a8', 0.8), W / 2 + 0.6, 0, 0));
-    g.userData.size = { x: W, z: D };
-    g.userData.height = H;
+    g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+x';
     g.userData.overhang = { doorCanopy: 2.2 };
     return g;
@@ -504,8 +498,7 @@
       g.add(box(0.8, 1.8, 0.8, mat('#8a5a4a', 0.8), W / 4, H + 1, -D / 4));
     }
     g.add(box(2, 0.2, 1, mat('#b8b4a8', 0.8), 0, 0, D / 2 + 0.5));
-    g.userData.size = { x: W, z: D };
-    g.userData.height = H;
+    g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.variant = variant;
     return g;
