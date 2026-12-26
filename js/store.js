@@ -4,9 +4,12 @@
  *
  *   State: {members: [{id, name, face}],            // face = emoji
  *           pets: [{id, name, emoji, needs: [needId...]}],
- *           needs: [{id, petId, kind, label, everyDays}],
+ *           needs: [{id, petId, kind, label, everyDays, nextDue}],
  *             // kind: 'food'|'walk'|'medicine'|'cleaning'|'other'
- *           completions: [{id, needId, memberId, at}], // at = ISO time
+ *             // nextDue: 'YYYY-MM-DD', when this cycle is due
+ *           completions: [{id, needId, memberId, at, prevNextDue}],
+ *             // at = ISO time; prevNextDue = the need's nextDue before
+ *             // this completion, so Undo can put the schedule back
  *           weights: [{petId, date, kg}],            // date = 'YYYY-MM-DD'
  *           notes: [{petId, at, text}],
  *           vet: [{petId, at, text}]}
@@ -20,14 +23,23 @@
  *   PC.store.weights(petId?) / notes(petId?) / vet(petId?)
  *   PC.store.addMember(name, face) -> the new member (copy), or null
  *   PC.store.addPet(name, emoji)   -> the new pet (copy), or null
- *   PC.store.addNeed(petId, kind, label, everyDays)
- *                                  -> the new need (copy), or null
+ *   PC.store.addNeed(petId, kind, label, everyDays, nextDue?)
+ *                                  -> the new need (copy), or null;
+ *                                     nextDue defaults to today
+ *   PC.store.setNextDue(needId, date)
+ *                                  -> the need (copy) with its next due
+ *                                     date changed, or null
  *   PC.store.removeNeed(id)        -> true when removed, false if unknown
  *   PC.store.removeMember(id)      -> true when removed, false if unknown
  *   PC.store.removePet(id)         -> true when removed, false if unknown
  *   PC.store.complete(needId, memberId, at?)
- *                                  -> the new completion (copy), or null
- *   PC.store.undoLast()            -> the removed completion, or null
+ *                                  -> the new completion (copy), or null;
+ *                                     also advances the need's nextDue
+ *                                     to the completion day + everyDays
+ *   PC.store.undoLast()            -> the removed completion, or null;
+ *                                     also restores the need's previous
+ *                                     nextDue from the completion's
+ *                                     prevNextDue
  *   PC.store.addWeight(petId, date, kg) -> the new entry (copy), or null
  *   PC.store.addNote(petId, text) / addVet(petId, text)
  *                                  -> the new entry (copy), or null
@@ -53,6 +65,9 @@
  *
  * load() (and the first open) drops null/undefined elements from the
  * state arrays, so hand-edited localStorage cannot crash the plan.
+ * Needs without a valid nextDue (older saved data, hand-edited) get
+ * the legacy computed value on load: the local date of their newest
+ * completion + everyDays, or today when never done.
  *
  * If localStorage is unavailable (private mode, node) the store keeps
  * working in memory for the page's lifetime.
@@ -68,9 +83,47 @@
 
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
-  function todayString() {
-    var d = new Date();
+  function fmtDay(d) {
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+
+  function todayString() { return fmtDay(new Date()); }
+
+  /* Local calendar date of an ISO timestamp, as 'YYYY-MM-DD'. */
+  function dayOfTimestamp(at) {
+    var d = new Date(at);
+    return isNaN(d.getTime()) ? null : fmtDay(d);
+  }
+
+  /* 'YYYY-MM-DD' plus n days (input must be a valid day string). */
+  function addDaysStr(dayStr, n) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayStr);
+    if (!m) return null;
+    var d = new Date(+m[1], +m[2] - 1, +m[3]);
+    d.setDate(d.getDate() + n);
+    return fmtDay(d);
+  }
+
+  function everyDaysOf(need) {
+    var n = Math.floor(Number(need && need.everyDays));
+    return isFinite(n) && n >= 1 ? n : 1;
+  }
+
+  /* Legacy due date of a need without nextDue: the local date of its
+   * newest completion + everyDays, or today when never done. */
+  function legacyNextDue(need, completions) {
+    var best = null;
+    var bestAt = -Infinity;
+    for (var i = 0; i < completions.length; i++) {
+      var c = completions[i];
+      if (!c || c.needId !== need.id) continue;
+      var t = Date.parse(c.at);
+      if (isNaN(t)) t = -Infinity;
+      if (t >= bestAt) { bestAt = t; best = c; }
+    }
+    if (!best) return todayString();
+    var done = dayOfTimestamp(best.at);
+    return done ? addDaysStr(done, everyDaysOf(need)) : todayString();
   }
 
   function nowIso() { return new Date().toISOString(); }
@@ -100,6 +153,12 @@
     });
     out.pets.forEach(function (p) {
       if (!Array.isArray(p.needs)) p.needs = [];
+    });
+    /* needs without a valid nextDue (older saved data, hand-edited)
+     * get the legacy computed value */
+    out.needs.forEach(function (n) {
+      if (!n || typeof n !== 'object') return;
+      if (!validDay(n.nextDue)) n.nextDue = legacyNextDue(n, out.completions);
     });
     return out;
   }
@@ -220,7 +279,7 @@
       return copy(pet);
     },
 
-    addNeed: function (petId, kind, label, everyDays) {
+    addNeed: function (petId, kind, label, everyDays, nextDue) {
       var pet = findById(state.pets, petId);
       if (!pet) return null;
       label = cleanText(label);
@@ -233,10 +292,21 @@
         petId: pet.id,
         kind: kind,
         label: label,
-        everyDays: every
+        everyDays: every,
+        nextDue: validDay(nextDue) || todayString()
       };
       state.needs.push(need);
       pet.needs.push(need.id);
+      save();
+      return copy(need);
+    },
+
+    setNextDue: function (needId, date) {
+      var need = findById(state.needs, needId);
+      if (!need) return null;
+      var day = validDay(date);
+      if (!day) return null;
+      need.nextDue = day;
       save();
       return copy(need);
     },
@@ -282,13 +352,18 @@
       if (at instanceof Date && !isNaN(at.getTime())) when = at.toISOString();
       else if (typeof at === 'string' && !isNaN(Date.parse(at))) when = at;
       else when = nowIso();
+      var done = dayOfTimestamp(when) || todayString();
       var completion = {
         id: nextId('c', state.completions),
         needId: need.id,
         memberId: member.id,
-        at: when
+        at: when,
+        /* the schedule before this completion, so Undo can restore it */
+        prevNextDue: validDay(need.nextDue) ? need.nextDue : null
       };
       state.completions.push(completion);
+      /* the job's next due advances by its frequency from the day done */
+      need.nextDue = addDaysStr(done, everyDaysOf(need)) || need.nextDue;
       save();
       return copy(completion);
     },
@@ -303,6 +378,12 @@
       }
       if (best < 0) return null;
       var removed = state.completions.splice(best, 1)[0];
+      /* put the job's next due back to what it was before this completion */
+      var need = removed && findById(state.needs, removed.needId);
+      if (need) {
+        if (removed.prevNextDue) need.nextDue = removed.prevNextDue;
+        else delete need.nextDue; /* it was a legacy need without nextDue */
+      }
       save();
       return copy(removed);
     },
