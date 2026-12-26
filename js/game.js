@@ -153,6 +153,16 @@ TT.game = (function () {
     }
 
     /* ----- buffer stop and hint ----- */
+    function bufferHint() {
+      /* only mention junctions when the track actually has one */
+      var hasJunction = false;
+      Object.keys(track.pieces).forEach(function (k) {
+        if (track.pieces[k].type === 'junction') hasJunction = true;
+      });
+      return hasJunction
+        ? 'The track ends here — lay more track, or tap a junction to switch it.'
+        : 'The track ends here — lay more track.';
+    }
     function showBuffer() {
       hideBuffer();
       var p = TT.train.worldPos(train);
@@ -160,7 +170,7 @@ TT.game = (function () {
       bufferMesh.position.set(p.x, 0, p.z);
       bufferMesh.rotation.y = p.angle + Math.PI;
       scene.add(bufferMesh);
-      if (cb.onHint) cb.onHint('The track ends here — lay more track, or tap a junction to switch it.');
+      if (cb.onHint) cb.onHint(bufferHint());
     }
     function hideBuffer() {
       if (bufferMesh) { scene.remove(bufferMesh); bufferMesh = null; }
