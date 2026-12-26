@@ -39,15 +39,16 @@
  * on city streets and the highway, fewer in the country.
  *
  * ambulanceRoute — the Ambulance Escort route (mission-texts.md:
- * hospital -> clinic, one way), computed as the shortest connected route
- * from the hospital POI to the clinic POI by BFS on RC.data.graph,
- * respecting one-way edges (oneWay: 1 = only a->b allowed). Node ids in
- * drive order. The POI markers sit mid-edge, so the driven route is:
- * start at the hospital marker (-250,-308) on edge C33-C34, east on
- * Main St — first node C34; ... ; last node N2, then the final leg north
- * on edge N2-N5 to the clinic marker (96,-450), where the ambulance
- * stops (success = player AND ambulance inside the clinic marker).
- * All edges on this route are two-way; the one-way ramps are not used.
+ * hospital -> clinic, one way), transcribed verbatim from the pinned
+ * sequence in map-layout.md v2 section 10. The map pins the route; it
+ * is not a computed shortest path. Node ids in drive order. The POI
+ * markers sit mid-edge, so the driven route is: start at the hospital
+ * marker (-250,-308) on edge C33-C34, west on Main St — first node
+ * C33; ... ; last node N2, then the final leg north on edge N2-N5 to
+ * the clinic marker (96,-450), where the ambulance stops (success =
+ * player AND ambulance inside the clinic marker). About 2.2 km, city
+ * then country. All edges on this route are two-way; the one-way ramps
+ * are not used.
  */
 window.RC = window.RC || {};
 RC.data = RC.data || {};
@@ -68,5 +69,5 @@ RC.data.routes = {
     { nodeId: 'C44', vehicleType: 'firetruck', area: 'city' }
   ],
   densities: { city: 6, country: 2, highway: 4 },
-  ambulanceRoute: ['C34', 'C35', 'N1', 'N2']
+  ambulanceRoute: ['C33', 'C32', 'C31', 'C41', 'C51', 'C52', 'C53', 'N9', 'N10', 'N20', 'N21', 'N22', 'N7', 'N6', 'N2']
 };
