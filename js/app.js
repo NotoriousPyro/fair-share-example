@@ -1,6 +1,6 @@
-/* Pet Care page. Talks only to window.PC (js/store.js + js/plan.js, or
- * js/stub.js while those are absent). Classic script, no modules.
- * PC.pets.render / PC.week.render are called only when they exist. */
+/* Pet Care page. Talks only to window.PC (js/store.js + js/plan.js for
+ * state and date math, js/pets.js + js/week.js for the pet pages and
+ * week bars). Classic script, no modules. */
 (function () {
   'use strict';
 
@@ -354,7 +354,7 @@
     content.appendChild(list);
   }
 
-  /* ---- Pets and Week: rendered by PC.pets / PC.week when they exist ---- */
+  /* ---- Pets and Week: rendered by PC.pets / PC.week ---- */
 
   function renderPets() {
     var state = PC.store.get();
@@ -365,11 +365,7 @@
       var box = el('div', 'pet-page');
       box.id = 'pet-page';
       content.appendChild(box);
-      if (window.PC && PC.pets && typeof PC.pets.render === 'function') {
-        PC.pets.render(box, petPage);
-      } else {
-        box.appendChild(el('p', 'muted', 'Nothing here yet.'));
-      }
+      PC.pets.render(box, petPage);
       return;
     }
     if (!state.pets.length) {
@@ -391,11 +387,7 @@
     var box = el('div', 'week-page');
     box.id = 'week-page';
     content.appendChild(box);
-    if (window.PC && PC.week && typeof PC.week.render === 'function') {
-      PC.week.render(box);
-    } else {
-      box.appendChild(el('p', 'muted', 'Nothing here yet.'));
-    }
+    PC.week.render(box);
   }
 
   /* ---- Setup ---- */
