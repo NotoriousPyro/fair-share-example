@@ -101,14 +101,19 @@
       this.x += Math.cos(this.angle) * this.speed * dt;
       this.y += Math.sin(this.angle) * this.speed * dt;
 
-      // soft canvas edges until track.js adds brick walls
-      var margin = CAR.length / 2;
-      var w = window.innerWidth;
-      var h = window.innerHeight;
-      if (this.x < margin) { this.x = margin; this.speed *= 0.5; }
-      if (this.x > w - margin) { this.x = w - margin; this.speed *= 0.5; }
-      if (this.y < margin) { this.y = margin; this.speed *= 0.5; }
-      if (this.y > h - margin) { this.y = h - margin; this.speed *= 0.5; }
+      // Soft canvas edges only while no track walls exist: once track.js is
+      // built its brick walls contain the car (and a window-based clamp would
+      // sit inside the wall line on small screens, swallowing wall hits).
+      if (!BR.track || !BR.track.built) {
+        var margin = CAR.length / 2;
+        var cvs = document.getElementById('game');
+        var w = cvs ? cvs.clientWidth : window.innerWidth;
+        var h = cvs ? cvs.clientHeight : window.innerHeight;
+        if (this.x < margin) { this.x = margin; this.speed *= 0.5; }
+        if (this.x > w - margin) { this.x = w - margin; this.speed *= 0.5; }
+        if (this.y < margin) { this.y = margin; this.speed *= 0.5; }
+        if (this.y > h - margin) { this.y = h - margin; this.speed *= 0.5; }
+      }
     },
 
     draw: function (ctx) {

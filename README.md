@@ -13,7 +13,7 @@ no build, no server.
 ## Controls
 
 - **Arrow keys** or **WASD** — accelerate, brake/reverse, steer
-- **Phone** — on-screen touch buttons (steering on the left, pedals on the right)
+- **Phone** — on-screen touch buttons in a bar below the track (steering on the left, pedals on the right)
 - **R** or the **Restart** button — restart the race
 - **Enter/Space** or the **Start** button — start from the start screen
 
