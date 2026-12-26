@@ -41,7 +41,6 @@ RC.missions = (function () {
 
     group.position.copy(p.pos);
     group.rotation.y = Math.atan2(p.tangent.x, p.tangent.z);
-    group.visible = false;
     scene.add(group);
 
     info = { pos: p.pos.clone(), normal: p.tangent.clone(), right: p.right.clone() };
@@ -50,7 +49,6 @@ RC.missions = (function () {
   function startRound() {
     active = true;
     prevSigned = null;
-    if (group) group.visible = true;
     if (RC.hud && RC.hud.setObjective) {
       RC.hud.setObjective('Cross the finish marker');
     }
@@ -58,7 +56,6 @@ RC.missions = (function () {
 
   function stopRound() {
     active = false;
-    if (group) group.visible = false;
   }
 
   function update(dt, carState) {

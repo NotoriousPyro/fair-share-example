@@ -40,7 +40,7 @@ RC.world = (function () {
     group = new THREE.Group();
 
     var ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(600, 600),
+      new THREE.PlaneGeometry(2000, 2000),
       new THREE.MeshLambertMaterial({ color: 0x4a7c3a })
     );
     ground.rotation.x = -Math.PI / 2;

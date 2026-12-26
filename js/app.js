@@ -25,6 +25,8 @@ RC.app = (function () {
     RC.core.init(document.body);
     RC.world.init(RC.core.scene);
     RC.car.init(RC.core.scene);
+    var pose = RC.world.startPose();
+    RC.car.reset(pose.pos, pose.heading);
     RC.camera.init();
     RC.traffic.init(RC.core.scene);
     RC.police.init(RC.core.scene);
@@ -182,7 +184,7 @@ RC.app = (function () {
       menuAngle += dt * 0.06;
       var cam = RC.camera.camera;
       if (cam) {
-        cam.position.set(Math.cos(menuAngle) * 95, 42, Math.sin(menuAngle) * 75);
+        cam.position.set(Math.cos(menuAngle) * 100, 30, Math.sin(menuAngle) * 80);
         cam.lookAt(0, 0, 0);
       }
       RC.traffic.update(dt);
