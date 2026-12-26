@@ -1,0 +1,327 @@
+(function () {
+  'use strict';
+
+  window.RC = window.RC || {};
+  window.RC.models = window.RC.models || {};
+
+  function material(color, roughness, metalness, emissive, emissiveIntensity) {
+    var options = {
+      color: color,
+      roughness: roughness === undefined ? 0.55 : roughness,
+      metalness: metalness === undefined ? 0.05 : metalness
+    };
+    if (emissive !== undefined) {
+      options.emissive = emissive;
+      options.emissiveIntensity = emissiveIntensity === undefined ? 1 : emissiveIntensity;
+    }
+    return new THREE.MeshStandardMaterial(options);
+  }
+
+  function palette(bodyColor) {
+    return {
+      body: material(bodyColor, 0.42, 0.18),
+      dark: material(0x252b31, 0.72, 0.08),
+      rubber: material(0x111418, 0.96, 0),
+      hub: material(0x8d989f, 0.32, 0.70),
+      glass: material(0x416575, 0.20, 0.28),
+      white: material(0xf2f3ee, 0.48, 0.08),
+      red: material(0xc83932, 0.45, 0.12),
+      yellow: material(0xf2b82e, 0.50, 0.08),
+      chrome: material(0xb8c1c5, 0.28, 0.75),
+      headlight: material(0xfff1bd, 0.25, 0.10, 0xfff1bd, 1.1),
+      taillight: material(0x9e1720, 0.30, 0.10, 0xff1b24, 0.85),
+      redLight: material(0x8f1422, 0.25, 0.10, 0xff1838, 1.5),
+      blueLight: material(0x102c74, 0.25, 0.10, 0x175cff, 1.5),
+      amberLight: material(0xb56a12, 0.25, 0.10, 0xffa51f, 1.1)
+    };
+  }
+
+  /* Boxes use their bottom Y coordinate, keeping the ground at Y=0. */
+  function box(parent, width, height, depth, mat, x, bottom, z, name) {
+    var mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), mat);
+    mesh.position.set(x || 0, (bottom || 0) + height / 2, z || 0);
+    if (name) mesh.name = name;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function cylinder(parent, radius, length, mat, x, y, z, segments) {
+    var mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius, length, segments || 12),
+      mat
+    );
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function wheel(parent, m, x, z, radius, width, front, side) {
+    var pivot = new THREE.Group();
+    pivot.name = (front ? 'front-' : 'rear-') + side + '-wheel';
+    pivot.position.set(x, radius, z);
+    pivot.userData.front = !!front;
+
+    var tire = cylinder(pivot, radius, width, m.rubber, 0, 0, 0, 16);
+    tire.rotation.z = Math.PI / 2;
+    tire.name = 'tire';
+    var hub = cylinder(pivot, radius * 0.46, width + 0.018, m.hub, 0, 0, 0, 12);
+    hub.rotation.z = Math.PI / 2;
+    hub.name = 'hub';
+    parent.add(pivot);
+    return pivot;
+  }
+
+  function wheelSet(parent, m, halfTrack, frontZ, rearZ, radius, width) {
+    return [
+      wheel(parent, m, -halfTrack, frontZ, radius, width, true, 'left'),
+      wheel(parent, m, halfTrack, frontZ, radius, width, true, 'right'),
+      wheel(parent, m, -halfTrack, rearZ, radius, width, false, 'left'),
+      wheel(parent, m, halfTrack, rearZ, radius, width, false, 'right')
+    ];
+  }
+
+  function finish(group, name, wheels) {
+    group.name = name;
+    group.rotation.y = 0;
+    group.updateMatrixWorld(true);
+
+    /* Center the complete bounds on the origin and put their bottom at Y=0. */
+    var bounds = new THREE.Box3().setFromObject(group);
+    var center = bounds.getCenter(new THREE.Vector3());
+    var groundY = bounds.min.y;
+    group.children.forEach(function (child) {
+      child.position.x -= center.x;
+      child.position.y -= groundY;
+      child.position.z -= center.z;
+    });
+    group.updateMatrixWorld(true);
+
+    /* Length follows Z, width follows X, and height follows Y. */
+    bounds.setFromObject(group);
+    var size = bounds.getSize(new THREE.Vector3());
+    group.userData.size = { length: size.z, width: size.x, height: size.y };
+    group.userData.wheels = wheels;
+    return group;
+  }
+
+  function addLights(group, m, frontZ, rearZ, width, y) {
+    box(group, width * 0.90, 0.14, 0.12, m.dark, 0, 0.27, frontZ - 0.02, 'front-bumper');
+    box(group, width * 0.90, 0.14, 0.12, m.dark, 0, 0.27, rearZ + 0.02, 'rear-bumper');
+    box(group, 0.36, 0.16, 0.055, m.headlight, -width * 0.32, y, frontZ - 0.07, 'headlight-left');
+    box(group, 0.36, 0.16, 0.055, m.headlight, width * 0.32, y, frontZ - 0.07, 'headlight-right');
+    box(group, 0.36, 0.16, 0.055, m.taillight, -width * 0.32, y, rearZ + 0.07, 'taillight-left');
+    box(group, 0.36, 0.16, 0.055, m.taillight, width * 0.32, y, rearZ + 0.07, 'taillight-right');
+    box(group, 0.58, 0.17, 0.035, m.dark, 0, y - 0.02, frontZ - 0.075, 'grille');
+    box(group, 0.42, 0.12, 0.035, m.white, 0, 0.48, rearZ + 0.07, 'license-plate');
+  }
+
+  function addLightbar(group, m, y, z, width) {
+    var bar = new THREE.Group();
+    bar.name = 'lightbar';
+    bar.position.set(0, y, z);
+    box(bar, width, 0.08, 0.34, m.dark, 0, 0, 0, 'lightbar-base');
+    box(bar, width * 0.43, 0.14, 0.30, m.redLight, -width * 0.25, 0.08, 0, 'lightbar-red');
+    box(bar, width * 0.43, 0.14, 0.30, m.blueLight, width * 0.25, 0.08, 0, 'lightbar-blue');
+    group.add(bar);
+
+    /* The array is directly flashable; named entries help consumers. */
+    var lights = [m.redLight, m.blueLight];
+    lights.red = m.redLight;
+    lights.blue = m.blueLight;
+    group.userData.lightbar = lights;
+    group.userData.lightbarGroup = bar;
+    return bar;
+  }
+
+  function sideCross(group, m, x, y, z, side) {
+    box(group, 0.04, 0.58, 0.16, m.red, x, y - 0.29, z, side + '-cross-vertical');
+    box(group, 0.04, 0.16, 0.58, m.red, x, y - 0.08, z, side + '-cross-horizontal');
+  }
+
+  function makeSedan(color, police) {
+    var m = palette(police ? 0x20262d : color);
+    var group = new THREE.Group();
+    var length = police ? 4.75 : 4.5;
+    var width = police ? 1.86 : 1.8;
+    var wheels = wheelSet(
+      group, m, police ? 0.88 : 0.86, -1.35, 1.35, 0.34, police ? 0.20 : 0.18
+    );
+
+    box(group, width - 0.12, 0.20, length - 0.20, m.dark, 0, 0.25, 0, 'chassis');
+    box(group, width, 0.46, length - 0.32, m.body, 0, 0.38, 0, 'body');
+    box(group, width, 0.46, 0.30, m.body, 0, 0.38, -length / 2 + 0.10, 'front-fascia');
+    box(group, width, 0.46, 0.30, m.body, 0, 0.38, length / 2 - 0.10, 'rear-fascia');
+    box(group, width - 0.08, 0.14, 1.05, m.body, 0, 0.84, -1.50, 'hood');
+    box(group, width - 0.08, 0.12, 0.82, m.body, 0, 0.84, 1.57, 'trunk');
+    box(group, width - 0.26, 0.50, 1.90, m.body, 0, 0.80, 0.05, 'cabin');
+    box(group, width - 0.40, 0.10, 1.55, m.body, 0, 1.30, 0.05, 'roof');
+    box(group, width - 0.46, 0.38, 0.06, m.glass, 0, 0.87, -0.94, 'windshield');
+    box(group, width - 0.46, 0.34, 0.06, m.glass, 0, 0.88, 1.00, 'rear-window');
+    box(group, 0.045, 0.34, 1.35, m.glass, -width / 2 + 0.14, 0.88, 0.05, 'left-window');
+    box(group, 0.045, 0.34, 1.35, m.glass, width / 2 - 0.14, 0.88, 0.05, 'right-window');
+    box(group, 0.045, 0.34, 0.42, m.glass, -width / 2 + 0.14, 0.88, 0.78, 'left-rear-quarter-window');
+    box(group, 0.045, 0.34, 0.42, m.glass, width / 2 - 0.14, 0.88, 0.78, 'right-rear-quarter-window');
+    addLights(group, m, -length / 2 - 0.03, length / 2 + 0.03, width, 0.64);
+
+    if (police) {
+      box(group, 0.035, 0.55, 1.45, m.white, -width / 2 - 0.02, 0.43, 0.12, 'left-police-door');
+      box(group, 0.035, 0.55, 1.45, m.white, width / 2 + 0.02, 0.43, 0.12, 'right-police-door');
+      box(group, width - 0.20, 0.06, 1.65, m.white, 0, 1.40, 0.05, 'police-roof');
+      box(group, 0.16, 0.16, 0.12, m.headlight, -width * 0.36, 1.02, -0.88, 'spotlight-left');
+      box(group, 0.16, 0.16, 0.12, m.headlight, width * 0.36, 1.02, -0.88, 'spotlight-right');
+      addLightbar(group, m, 1.49, 0.05, 1.05);
+    } else {
+      box(group, 0.12, 0.10, 0.20, m.body, -width / 2 - 0.02, 1.00, -0.72, 'left-mirror');
+      box(group, 0.12, 0.10, 0.20, m.body, width / 2 + 0.02, 1.00, -0.72, 'right-mirror');
+    }
+
+    return finish(group, police ? 'police-cruiser' : 'traffic-sedan', wheels);
+  }
+
+  function makeVan(color, emergency) {
+    var m = palette(color);
+    var group = new THREE.Group();
+    var length = emergency ? 5.7 : 5.2;
+    var width = emergency ? 2.08 : 2.0;
+    var cabZ = emergency ? -1.95 : -1.75;
+    var cabDepth = emergency ? 1.8 : 1.7;
+    var cargoZ = emergency ? 0.90 : 0.85;
+    var cargoDepth = emergency ? 3.9 : 3.5;
+    var cabHeight = emergency ? 1.50 : 1.25;
+    var cargoHeight = emergency ? 1.85 : 1.72;
+    var wheels = wheelSet(
+      group, m, emergency ? 1.00 : 0.96, emergency ? -1.95 : -1.80,
+      emergency ? 1.85 : 1.70, 0.38, 0.24
+    );
+
+    box(group, width - 0.14, 0.24, length - 0.20, m.dark, 0, 0.25, 0, 'chassis');
+    box(group, width - 0.04, cabHeight, cabDepth, m.body, 0, 0.45, cabZ, 'cab');
+    box(group, width, cargoHeight, cargoDepth, m.body, 0, 0.45, cargoZ, 'cargo-body');
+    box(group, width - 0.12, 0.42, 0.60, m.body, 0, 0.45, -length / 2 + 0.30, 'hood');
+    box(group, width - 0.02, 0.12, cabDepth, m.body, 0, 0.45 + cabHeight, cabZ, 'cab-roof');
+    box(group, width + 0.02, 0.12, cargoDepth, m.body, 0, 0.45 + cargoHeight, cargoZ, 'cargo-roof');
+
+    box(group, width - 0.28, emergency ? 0.72 : 0.62, 0.055, m.glass, 0,
+      emergency ? 1.00 : 0.95, -length / 2 - 0.035, 'windshield');
+    box(group, 0.045, emergency ? 0.62 : 0.52, 0.95, m.glass,
+      -width / 2 - 0.005, emergency ? 1.05 : 1.00, cabZ, 'left-cab-window');
+    box(group, 0.045, emergency ? 0.62 : 0.52, 0.95, m.glass,
+      width / 2 + 0.005, emergency ? 1.05 : 1.00, cabZ, 'right-cab-window');
+
+    box(group, 0.035, cargoHeight - 0.35, 0.045, m.dark,
+      -width / 2 - 0.02, 0.55, cargoZ - cargoDepth / 2 + 0.18, 'left-cargo-seam');
+    box(group, 0.035, cargoHeight - 0.35, 0.045, m.dark,
+      width / 2 + 0.02, 0.55, cargoZ - cargoDepth / 2 + 0.18, 'right-cargo-seam');
+    box(group, 0.04, 0.10, cargoDepth - 0.25, m.dark,
+      -width / 2 - 0.025, 0.78, cargoZ, 'left-rub-rail');
+    box(group, 0.04, 0.10, cargoDepth - 0.25, m.dark,
+      width / 2 + 0.025, 0.78, cargoZ, 'right-rub-rail');
+    box(group, width - 0.12, cargoHeight - 0.25, 0.06, m.body,
+      0, 0.55, length / 2 + 0.035, 'rear-doors');
+    box(group, 0.035, cargoHeight - 0.35, 0.07, m.dark,
+      0, 0.60, length / 2 + 0.07, 'rear-door-seam');
+    box(group, 0.62, 0.38, 0.04, m.glass, -0.48, 1.40, length / 2 + 0.075, 'left-rear-window');
+    box(group, 0.62, 0.38, 0.04, m.glass, 0.48, 1.40, length / 2 + 0.075, 'right-rear-window');
+    addLights(group, m, -length / 2 - 0.06, length / 2 + 0.06, width, 0.78);
+
+    var roofY = 0.45 + Math.max(cabHeight, cargoHeight) + 0.12;
+    if (emergency) {
+      box(group, 0.04, 0.18, cargoDepth - 0.20, m.red,
+        -width / 2 - 0.03, 1.00, cargoZ, 'left-ambulance-stripe');
+      box(group, 0.04, 0.18, cargoDepth - 0.20, m.red,
+        width / 2 + 0.03, 1.00, cargoZ, 'right-ambulance-stripe');
+      box(group, 0.04, 0.18, cabDepth - 0.15, m.red,
+        -width / 2 - 0.03, 1.00, cabZ, 'left-cab-stripe');
+      box(group, 0.04, 0.18, cabDepth - 0.15, m.red,
+        width / 2 + 0.03, 1.00, cabZ, 'right-cab-stripe');
+      sideCross(group, m, -width / 2 - 0.055, 1.55, cargoZ + 0.35, 'left');
+      sideCross(group, m, width / 2 + 0.055, 1.55, cargoZ + 0.35, 'right');
+      box(group, 0.16, 0.58, 0.04, m.red, 0, 1.26, length / 2 + 0.11, 'rear-cross-vertical');
+      box(group, 0.58, 0.16, 0.04, m.red, 0, 1.47, length / 2 + 0.11, 'rear-cross-horizontal');
+      addLightbar(group, m, 0.45 + cabHeight + 0.15, cabZ, 1.25);
+    } else {
+      box(group, 0.55, 0.12, 0.65, m.dark, 0, roofY, cargoZ, 'roof-vent');
+      box(group, 0.08, 0.06, 0.22, m.chrome, -width / 2 - 0.04, 1.05, cabZ + 0.40, 'left-door-handle');
+      box(group, 0.08, 0.06, 0.22, m.chrome, width / 2 + 0.04, 1.05, cabZ + 0.40, 'right-door-handle');
+    }
+
+    return finish(group, emergency ? 'ambulance' : 'van', wheels);
+  }
+
+  function firetruck() {
+    var m = palette(0xc83932);
+    var group = new THREE.Group();
+    var wheels = wheelSet(group, m, 1.06, -2.65, 1.35, 0.43, 0.28);
+    var extraLeft = wheel(group, m, -1.06, 2.55, 0.43, 0.28, false, 'left');
+    var extraRight = wheel(group, m, 1.06, 2.55, 0.43, 0.28, false, 'right');
+    extraLeft.name = 'rear-2-left-wheel';
+    extraRight.name = 'rear-2-right-wheel';
+    wheels.push(extraLeft, extraRight);
+
+    box(group, 2.18, 0.28, 7.0, m.dark, 0, 0.25, 0, 'chassis');
+    box(group, 2.15, 1.65, 1.90, m.body, 0, 0.45, -2.75, 'cab');
+    box(group, 2.12, 0.55, 0.70, m.body, 0, 0.45, -3.35, 'hood');
+    box(group, 2.25, 1.85, 5.10, m.body, 0, 0.45, 0.75, 'rear-body');
+    box(group, 2.18, 0.14, 1.90, m.body, 0, 2.10, -2.75, 'cab-roof');
+    box(group, 2.28, 0.14, 5.10, m.body, 0, 2.30, 0.75, 'rear-roof');
+    box(group, 1.85, 0.65, 0.055, m.glass, 0, 1.15, -3.73, 'windshield');
+    box(group, 0.045, 0.55, 0.95, m.glass, -1.11, 1.22, -2.75, 'left-cab-window');
+    box(group, 0.045, 0.55, 0.95, m.glass, 1.11, 1.22, -2.75, 'right-cab-window');
+    box(group, 0.04, 0.20, 4.75, m.white, -1.16, 1.05, 0.75, 'left-fire-stripe');
+    box(group, 0.04, 0.20, 4.75, m.white, 1.16, 1.05, 0.75, 'right-fire-stripe');
+    box(group, 0.04, 0.20, 1.55, m.white, -1.11, 1.05, -2.75, 'left-cab-stripe');
+    box(group, 0.04, 0.20, 1.55, m.white, 1.11, 1.05, -2.75, 'right-cab-stripe');
+    addLights(group, m, -3.74, 3.48, 2.20, 0.88);
+
+    for (var i = 0; i < 6; i++) {
+      box(group, 0.30, 0.85, 0.04, i % 2 ? m.white : m.yellow,
+        -0.90 + i * 0.36, 0.65, 3.36, 'rear-chevron-' + i);
+    }
+    box(group, 0.04, 1.45, 0.06, m.dark, 0, 0.55, 3.39, 'rear-door-seam');
+
+    var ladder = new THREE.Group();
+    ladder.name = 'ladder';
+    ladder.position.set(0, 2.52, 0.75);
+    box(ladder, 0.08, 0.10, 4.40, m.chrome, -0.58, 0, 0, 'ladder-left-rail');
+    box(ladder, 0.08, 0.10, 4.40, m.chrome, 0.58, 0, 0, 'ladder-right-rail');
+    for (var j = 0; j < 9; j++) {
+      box(ladder, 1.24, 0.07, 0.08, m.chrome, 0, 0, -1.92 + j * 0.48, 'ladder-rung-' + j);
+    }
+    box(ladder, 0.10, 0.16, 0.12, m.dark, -0.58, -0.14, -1.95, 'ladder-left-support');
+    box(ladder, 0.10, 0.16, 0.12, m.dark, 0.58, -0.14, -1.95, 'ladder-right-support');
+    box(ladder, 0.10, 0.16, 0.12, m.dark, -0.58, -0.14, 1.95, 'ladder-left-rear-support');
+    box(ladder, 0.10, 0.16, 0.12, m.dark, 0.58, -0.14, 1.95, 'ladder-right-rear-support');
+    group.add(ladder);
+    group.userData.ladder = ladder;
+
+    box(group, 0.32, 0.18, 0.32, m.redLight, -0.65, 2.24, -2.80, 'red-beacon');
+    box(group, 0.32, 0.18, 0.32, m.amberLight, 0.65, 2.24, -2.80, 'amber-beacon');
+    group.userData.beacons = [m.redLight, m.amberLight];
+
+    return finish(group, 'fire-truck', wheels);
+  }
+
+  function van() {
+    return makeVan(0x6f8792, false);
+  }
+
+  function ambulance() {
+    return makeVan(0xf1f3ee, true);
+  }
+
+  function cruiser() {
+    return makeSedan(0x20262d, true);
+  }
+
+  function sedan(color) {
+    return makeSedan(color === undefined ? 0x4f86c6 : color, false);
+  }
+
+  window.RC.models.vehicles = {
+    van: van,
+    ambulance: ambulance,
+    firetruck: firetruck,
+    cruiser: cruiser,
+    sedan: sedan
+  };
+}());
