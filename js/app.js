@@ -1,0 +1,216 @@
+/* Real Car — app: the state machine (menu/intro/play/busted/passed) and the
+   glue between all parts. All of its DOM is created here, from JS. */
+window.RC = window.RC || {};
+RC.app = (function () {
+  'use strict';
+
+  var state = 'menu';
+  var save = null;
+  var menuEl = null;
+  var continueBtn = null;
+  var passedEl = null;
+  var passedSubEl = null;
+  var menuAngle = 0;
+
+  function el(tag, className, text) {
+    var e = document.createElement(tag);
+    if (className) e.className = className;
+    if (text) e.textContent = text;
+    return e;
+  }
+
+  function init() {
+    save = RC.save.load();
+
+    RC.core.init(document.body);
+    RC.world.init(RC.core.scene);
+    RC.car.init(RC.core.scene);
+    RC.camera.init();
+    RC.traffic.init(RC.core.scene);
+    RC.police.init(RC.core.scene);
+    RC.missions.init(RC.core.scene);
+    RC.hud.init();
+
+    RC.audio.setMuted(!!save.muted);
+    RC.hud.setMuted(!!save.muted);
+    RC.camera.setMode(save.cameraMode);
+
+    buildMenu();
+    buildPassed();
+    bindKeys();
+
+    RC.core.start(update);
+    setState('menu');
+  }
+
+  function buildMenu() {
+    menuEl = el('div', 'overlay menu');
+    menuEl.id = 'menu';
+    var box = el('div', 'menu-box');
+    box.appendChild(el('h1', 'title', 'Real Car'));
+    box.appendChild(
+      el('p', 'subtitle', 'Drive the oval road and cross the finish marker.')
+    );
+
+    var newBtn = el('button', 'big-btn', 'New game');
+    newBtn.id = 'btn-new';
+    newBtn.type = 'button';
+    newBtn.addEventListener('click', function () {
+      RC.audio.init();
+      RC.audio.click();
+      startRound();
+    });
+    box.appendChild(newBtn);
+
+    continueBtn = el('button', 'big-btn', 'Continue');
+    continueBtn.id = 'btn-continue';
+    continueBtn.type = 'button';
+    continueBtn.addEventListener('click', function () {
+      RC.audio.init();
+      RC.audio.click();
+      startRound();
+    });
+    box.appendChild(continueBtn);
+
+    box.appendChild(
+      el(
+        'p',
+        'help',
+        'Computer: arrow keys or WASD to drive, C changes the camera, M mutes. ' +
+          'Phone: use the on-screen steering and pedals.'
+      )
+    );
+    menuEl.appendChild(box);
+    document.body.appendChild(menuEl);
+  }
+
+  function buildPassed() {
+    passedEl = el('div', 'overlay passed');
+    passedEl.id = 'passed';
+    var box = el('div', 'menu-box');
+    box.appendChild(el('h1', 'title', 'Round complete'));
+    passedSubEl = el('p', 'subtitle', '');
+    box.appendChild(passedSubEl);
+    var backBtn = el('button', 'big-btn', 'Back to menu');
+    backBtn.id = 'btn-menu';
+    backBtn.type = 'button';
+    backBtn.addEventListener('click', function () {
+      RC.audio.click();
+      setState('menu');
+    });
+    box.appendChild(backBtn);
+    passedEl.appendChild(box);
+    document.body.appendChild(passedEl);
+  }
+
+  function refreshContinue() {
+    if (continueBtn) {
+      continueBtn.style.display = save.roundsCompleted > 0 ? 'block' : 'none';
+    }
+  }
+
+  function setState(s) {
+    state = s;
+    if (menuEl) menuEl.style.display = s === 'menu' ? 'flex' : 'none';
+    if (passedEl) passedEl.style.display = s === 'passed' ? 'flex' : 'none';
+    RC.hud.show(s === 'play' || s === 'passed' || s === 'busted' || s === 'intro');
+    if (s === 'menu') {
+      RC.missions.stopRound();
+      RC.audio.engine(0);
+      refreshContinue();
+    }
+  }
+
+  function startRound() {
+    var pose = RC.world.startPose();
+    RC.car.reset(pose.pos, pose.heading);
+    RC.traffic.reset();
+    RC.police.reset();
+    RC.missions.startRound();
+    RC.camera.setMode(save.cameraMode);
+    RC.camera.snap(RC.car.state);
+    RC.hud.update(RC.car.state);
+    setState('play');
+  }
+
+  function onRoundComplete() {
+    save.roundsCompleted += 1;
+    RC.save.save();
+    RC.audio.engine(0);
+    RC.audio.click();
+    passedSubEl.textContent = 'Rounds completed: ' + save.roundsCompleted;
+    setState('passed');
+  }
+
+  function toggleCamera() {
+    var next = RC.camera.getMode() === 'chase' ? 'cockpit' : 'chase';
+    RC.camera.setMode(next);
+    save.cameraMode = next;
+    RC.save.save();
+    if (state === 'play' || state === 'passed') RC.camera.snap(RC.car.state);
+  }
+
+  function toggleMute() {
+    var m = !RC.audio.isMuted();
+    RC.audio.setMuted(m);
+    save.muted = m;
+    RC.save.save();
+    RC.hud.setMuted(m);
+  }
+
+  function bindKeys() {
+    window.addEventListener('keydown', function (e) {
+      if (e.repeat) return;
+      if (e.code === 'KeyC' && (state === 'play' || state === 'passed')) {
+        toggleCamera();
+      }
+      if (e.code === 'KeyM') toggleMute();
+    });
+  }
+
+  function update(dt) {
+    if (state === 'play') {
+      var input = RC.core.input.state();
+      RC.car.update(dt, input);
+      RC.camera.update(dt, RC.car.state);
+      RC.traffic.update(dt);
+      RC.police.update(dt);
+      RC.missions.update(dt, RC.car.state);
+      RC.hud.update(RC.car.state);
+      RC.audio.engine(RC.car.state.rpm);
+    } else if (state === 'menu') {
+      menuAngle += dt * 0.06;
+      var cam = RC.camera.camera;
+      if (cam) {
+        cam.position.set(Math.cos(menuAngle) * 95, 42, Math.sin(menuAngle) * 75);
+        cam.lookAt(0, 0, 0);
+      }
+      RC.traffic.update(dt);
+    } else if (state === 'passed' || state === 'busted') {
+      RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
+      RC.camera.update(dt, RC.car.state);
+      RC.traffic.update(dt);
+      RC.hud.update(RC.car.state);
+    }
+  }
+
+  var api = {
+    init: init,
+    setState: setState,
+    startRound: startRound,
+    onRoundComplete: onRoundComplete,
+    toggleCamera: toggleCamera,
+    toggleMute: toggleMute,
+    getState: function () {
+      return state;
+    }
+  };
+
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+
+  return api;
+})();
