@@ -224,12 +224,15 @@ window.BG = window.BG || {};
       // A wall across the field: jump it on the ramps or roll around the right.
       // Ramps rise toward local +z; the ball travels toward -z, so the
       // up-ramp has rotY=PI (rises toward -z) and the down-ramp rotY=0.
+      // The up-ramp's cap must reach full height before the ball's leading
+      // edge (center - radius) touches the wall face, so the ramps sit at
+      // z=+/-2.4 (cap edge z=0.9 vs wall face 0.5 + radius 0.35 = 0.85).
       build: function (BG) {
         var b = new HoleBuilder(BG);
         base(b);
         b.add(BG.blocks.wall(11, 1.2, 1), -2.5, 0);        // x -8..3, z -0.5..0.5
-        b.add(BG.blocks.ramp(3, 3, 1.2, Math.PI), 0, 1.9);  // up-ramp, z 0.4..3.4
-        b.add(BG.blocks.ramp(3, 3, 1.2, 0), 0, -1.9);       // down-ramp, z -3.4..-0.4
+        b.add(BG.blocks.ramp(3, 3, 1.2, Math.PI), 0, 2.4);   // up-ramp, z 0.9..3.9
+        b.add(BG.blocks.ramp(3, 3, 1.2, 0), 0, -2.4);        // down-ramp, z -3.9..-0.9
         var tee = { x: 0, z: 6.5 };
         var hole = { x: 0, z: -6.5, radius: CUP };
         teeAndCup(b, tee, hole);
@@ -341,20 +344,25 @@ window.BG = window.BG || {};
         // slider across the near field (local path, placed at its centre)
         b.add(BG.blocks.mover(1, 1, 2, [{ x: -6, z: 0 }, { x: 6, z: 0 }], 1.1), 0, 5);
         b.add(BG.blocks.windmill(2, 1.5), 0, 2);
-        b.add(BG.blocks.bridge(3, 3.5, DECK), -4, -1.5);    // west bridge, deck z -3.25..0.25
-        b.add(BG.blocks.bridge(3, 3.5, DECK), 4, -1.5);     // east bridge
+        b.add(BG.blocks.bridge(3, 3.5, DECK), -4, -1.5);    // west bridge = jump lane, deck z -3.25..0.25
+        b.add(BG.blocks.bridge(3, 3.5, DECK), 4, -1.5);     // east bridge = around route
         b.add(BG.blocks.wall(12, 1.2, 1), -2, -5);          // last wall, x -8..4, z -5.5..-4.5
-        // ramps rise toward local +z; the ball travels toward -z, so the
-        // up-ramp has rotY=PI and the down-ramp rotY=0 (see hole 5)
-        b.add(BG.blocks.ramp(3, 2.4, 1.2, Math.PI), 0, -3.7); // up-ramp, z -4.9..-2.5
-        b.add(BG.blocks.ramp(3, 2.4, 1.2, 0), 0, -6.4);       // down-ramp, z -7.6..-5.2
+        // Jump lane aligned with the west bridge: the ball rolls off the deck
+        // straight onto the up-ramp (the ramp rises through deck level, so
+        // surfaceAt hands the ball over smoothly). The up-ramp is short
+        // (d=1.5) so its cap reaches full height exactly as the ball's
+        // leading edge reaches the wall face (cap edge z=-4.15 = face -4.5
+        // + radius 0.35). Ramps rise toward local +z; travelling -z means
+        // up-ramp rotY=PI, down-ramp rotY=0 (see hole 5).
+        b.add(BG.blocks.ramp(3, 1.5, 1.2, Math.PI), -4, -3.4); // up-ramp, z -4.15..-2.65
+        b.add(BG.blocks.ramp(3, 2.4, 1.2, 0), -4, -6.4);       // down-ramp, z -7.6..-5.2
         var tee = { x: 0, z: 7 };
         var hole = { x: 3.5, z: -7, radius: CUP };
         teeAndCup(b, tee, hole);
         return b.finish({
           tee: tee,
           hole: hole,
-          powerupSpots: [{ x: -6, z: 6.5 }, { x: 6, z: -3.5 }, { x: -3, z: -7 }]
+          powerupSpots: [{ x: -6, z: 6.5 }, { x: 6, z: -3.5 }, { x: 0, z: -7 }]
         });
       }
     }
