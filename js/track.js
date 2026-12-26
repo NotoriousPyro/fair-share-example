@@ -47,11 +47,12 @@
   // Travel direction: along the bottom to the right, up the right side,
   // along the top to the left, down the left side (screen coords, y down).
   function buildCenterline(W, H) {
-    // Small screens (phones) get proportionally more room: lower margin
-    // floor and larger curve radius, so a phone player can complete a lap
-    // comfortably. Desktop geometry is unchanged.
+    // Small screens (phones) get a larger curve radius so a phone player can
+    // complete a lap comfortably; the road is widened in build(). The margin
+    // floor stays 70 so the outer wall bricks remain inside the canvas.
+    // Desktop geometry is unchanged.
     var small = Math.min(W, H);
-    var margin = clamp(small * 0.16, small < 520 ? 48 : 70, 130);
+    var margin = clamp(small * 0.16, 70, 130);
     var left = margin;
     var right = W - margin;
     var top = margin;
@@ -227,19 +228,60 @@
     }
 
     // Brick walls on both sides of the road, at wallDist from the centerline.
+    // Each side is walked along its OWN offset curve, so bricks stay evenly
+    // spaced on inside corners (shorter arc) and outside corners (longer arc)
+    // instead of overlapping or gapping. Brick size and colors unchanged.
     var brickLen = 32;
     var brickIndex = 0;
-    for (var s3 = 0; s3 < totalLen; s3 += brickLen) {
-      var w = pointAt(s3 + brickLen / 2);
-      var wang = Math.atan2(w.ty, w.tx);
-      var wnx = -w.ty;
-      var wny = w.tx;
-      for (var side = -1; side <= 1; side += 2) {
-        var bx = w.x + wnx * side * wallDist;
-        var by = w.y + wny * side * wallDist;
+    for (var side = -1; side <= 1; side += 2) {
+      // offset polyline for this side (one point per centerline vertex)
+      var off = [];
+      for (var vi = 0; vi < pts.length; vi++) {
+        var va = pts[vi];
+        var vb = pts[(vi + 1) % pts.length];
+        var vtx = vb.x - va.x;
+        var vty = vb.y - va.y;
+        var vlen = Math.hypot(vtx, vty) || 1;
+        off.push({
+          x: va.x + (-vty / vlen) * side * wallDist,
+          y: va.y + (vtx / vlen) * side * wallDist
+        });
+      }
+      // cumulative arc length along this side's offset curve
+      var ocum = [0];
+      for (var oi = 1; oi <= off.length; oi++) {
+        var oa = off[oi - 1];
+        var ob = off[oi % off.length];
+        ocum.push(ocum[oi - 1] + Math.hypot(ob.x - oa.x, ob.y - oa.y));
+      }
+      var ototal = ocum[off.length];
+      var opointAt = function (s) {
+        s = ((s % ototal) + ototal) % ototal;
+        var lo = 0;
+        var hi = off.length;
+        while (lo < hi) {
+          var mid = (lo + hi) >> 1;
+          if (ocum[mid + 1] < s) lo = mid + 1;
+          else hi = mid;
+        }
+        var i0 = lo;
+        var p0 = off[i0];
+        var p1 = off[(i0 + 1) % off.length];
+        var segLen = ocum[i0 + 1] - ocum[i0] || 1;
+        var t = (s - ocum[i0]) / segLen;
+        var tl = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
+        return {
+          x: p0.x + (p1.x - p0.x) * t,
+          y: p0.y + (p1.y - p0.y) * t,
+          tx: (p1.x - p0.x) / tl,
+          ty: (p1.y - p0.y) / tl
+        };
+      };
+      for (var s3 = brickLen / 2; s3 < ototal; s3 += brickLen) {
+        var w = opointAt(s3);
         ctx.save();
-        ctx.translate(bx, by);
-        ctx.rotate(wang);
+        ctx.translate(w.x, w.y);
+        ctx.rotate(Math.atan2(w.ty, w.tx));
         ctx.fillStyle = WALL_COLORS[brickIndex % WALL_COLORS.length];
         ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
         ctx.lineWidth = 2;
@@ -250,26 +292,27 @@
         drawStud(ctx, -brickLen / 4, 0, 4.5, 'rgba(255, 255, 255, 0.25)', 'rgba(0, 0, 0, 0.35)');
         drawStud(ctx, brickLen / 4, 0, 4.5, 'rgba(255, 255, 255, 0.25)', 'rgba(0, 0, 0, 0.35)');
         ctx.restore();
+        brickIndex++;
       }
-      brickIndex++;
     }
 
-    // Start/finish line: checkered strip across the road at the finish gate.
+    // Start/finish line: checkered strip straight ACROSS the road at the
+    // finish gate — spans the gate normal (±halfWidth), thin along the tangent.
     var start = track.gates[track.gates.length - 1];
     ctx.save();
     ctx.translate(start.x, start.y);
     ctx.rotate(Math.atan2(start.ty, start.tx));
     var cell = 14;
-    var rows = 2;
-    var colsStart = Math.ceil((halfWidth * 2) / cell);
+    var rows = 2; // cells along the tangent: a thin strip
+    var colsStart = Math.ceil((halfWidth * 2) / cell); // cells across the road (normal)
     for (var row = 0; row < rows; row++) {
       for (var c2 = 0; c2 < colsStart; c2++) {
         ctx.fillStyle = (row + c2) % 2 === 0 ? '#f5f5f5' : '#222222';
         ctx.fillRect(
-          -halfWidth + c2 * ((halfWidth * 2) / colsStart),
           (row - rows / 2) * cell,
-          (halfWidth * 2) / colsStart,
-          cell
+          -halfWidth + c2 * ((halfWidth * 2) / colsStart),
+          cell,
+          (halfWidth * 2) / colsStart
         );
       }
     }

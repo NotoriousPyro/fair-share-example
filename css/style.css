@@ -12,10 +12,18 @@ html, body {
   user-select: none;
 }
 
+/* Column layout: the canvas takes the space above the touch-control bar,
+   so on phones the buttons sit below the track and cover none of it. */
+body {
+  display: flex;
+  flex-direction: column;
+}
+
 #game {
   display: block;
-  width: 100vw;
-  height: 100vh;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
   touch-action: none;
 }
 
@@ -86,23 +94,22 @@ html, body {
   transform: translateY(4px);
 }
 
-/* Touch controls: only on touch screens */
+/* Touch controls: their own layout bar at the bottom (not an overlay),
+   shown only on touch screens. */
 #touchControls {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 18px;
+  flex: 0 0 auto;
   z-index: 5;
   display: none;
   justify-content: space-between;
-  padding: 0 20px;
-  pointer-events: none;
+  align-items: center;
+  padding: 10px 20px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: #14141e;
+  border-top: 3px solid #2c2c3a;
 }
 
 #touchControls .pad {
   display: flex;
   gap: 14px;
-  pointer-events: auto;
 }
 
 #touchControls button {

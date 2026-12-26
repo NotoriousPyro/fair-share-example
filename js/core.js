@@ -154,14 +154,19 @@
   // into an offscreen canvas and blitted each frame.
   var background = document.createElement('canvas');
 
+  // The canvas is sized by CSS layout (a flex column: the canvas sits above
+  // the touch-control bar on phones), so measure its box instead of the
+  // window and let CSS own the element's style size.
+  var view = { w: 1, h: 1 };
   function resize() {
     var dpr = window.devicePixelRatio || 1;
-    var w = window.innerWidth;
-    var h = window.innerHeight;
+    var rect = canvas.getBoundingClientRect();
+    var w = Math.max(1, Math.round(rect.width));
+    var h = Math.max(1, Math.round(rect.height));
+    view.w = w;
+    view.h = h;
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
-    canvas.style.width = w + 'px';
-    canvas.style.height = h + 'px';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     var roadW = Math.max(230, Math.round(w * 0.42));
     BR.road.w = roadW;
@@ -318,8 +323,8 @@
   }
 
   function draw() {
-    var w = window.innerWidth;
-    var h = window.innerHeight;
+    var w = view.w;
+    var h = view.h;
     if (!BR.track) ctx.drawImage(background, 0, 0, w, h);
     if (BR.track && BR.track.draw) BR.track.draw(ctx);
     if (BR.car && BR.car.draw) BR.car.draw(ctx);
