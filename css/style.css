@@ -104,8 +104,9 @@ main#content {
 .field { display: block; margin: 10px 0; }
 .field-label { display: block; font-size: 15px; color: #666; margin-bottom: 4px; }
 
-.picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 12px; }
-.picker-label { font-size: 16px; color: #666; margin-right: 4px; }
+.picker { margin: 6px 0 12px; }
+.picker-label { display: block; font-size: 16px; color: #666; margin-bottom: 6px; }
+.picker-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .pick-btn {
   width: 52px;
   height: 52px;
@@ -118,20 +119,6 @@ main#content {
   padding: 0;
 }
 .pick-btn.picked { border-color: #5e35b1; background: #ede7f6; outline: 2px solid #5e35b1; }
-
-.chip-list { margin: 4px 0; }
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: #fff;
-  border: 2px solid #b0bec5;
-  border-radius: 999px;
-  padding: 6px 14px;
-  margin: 4px 4px 4px 0;
-  font-size: 18px;
-}
-.chip-emoji { font-size: 22px; }
 
 /* Today: pet cards and job buttons */
 .pet-card {

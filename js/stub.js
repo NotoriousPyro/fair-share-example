@@ -175,6 +175,21 @@
     save();
   }
 
+  /* Removals keep history: completions, weights, notes and vet entries
+   * stay in the state, only the active lists lose the entry. */
+  function removeMember(id) {
+    if (!state) load();
+    state.members = state.members.filter(function (m) { return m.id !== id; });
+    save();
+  }
+
+  function removePet(id) {
+    if (!state) load();
+    state.pets = state.pets.filter(function (p) { return p.id !== id; });
+    state.needs = state.needs.filter(function (n) { return n.petId !== id; });
+    save();
+  }
+
   function complete(needId, memberId, at) {
     if (!state) load();
     var c = {
@@ -298,6 +313,7 @@
     members: members, pets: pets, needs: needs, completions: completions,
     weights: weights, notes: notes, vet: vet,
     addMember: addMember, addPet: addPet, addNeed: addNeed, removeNeed: removeNeed,
+    removeMember: removeMember, removePet: removePet,
     complete: complete, undoLast: undoLast,
     addWeight: addWeight, addNote: addNote, addVet: addVet
   };

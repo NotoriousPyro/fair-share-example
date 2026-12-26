@@ -62,7 +62,7 @@
   var facesFor = null;   // needId while the faces overlay is open
   var petPage = null;    // petId while a pet page is open
   var undoMsg = null;    // says what the last Undo removed
-  var confirmRemove = null; // needId while a remove awaits its 2nd tap
+  var confirmDelete = null; // {type, id} while a delete awaits its 2nd tap
   var formError = null;
   var form = {
     memberName: '', memberFace: FACES[0],
@@ -128,7 +128,11 @@
   }
 
   function everyWord(n) {
-    return n === 1 ? 'Every day' : 'Every ' + n + ' days';
+    if (n === 1) return 'Every day';
+    if (n === 7) return 'Every week';
+    if (n === 14) return 'Every 2 weeks';
+    if (n === 30) return 'Every month';
+    return 'Every ' + n + ' days';
   }
 
   var DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -145,6 +149,26 @@
     lab.appendChild(el('span', 'field-label', text));
     lab.appendChild(input);
     return lab;
+  }
+
+  /* Two-tap delete: first tap says Delete, second says Sure? and removes. */
+  function deleteButton(type, id) {
+    var armed = confirmDelete && confirmDelete.type === type && confirmDelete.id === id;
+    var b = button(armed ? 'Sure?' : 'Delete',
+      'btn small remove-btn' + (armed ? ' armed' : ''), null, 'delete');
+    b.setAttribute('data-kind', type);
+    b.setAttribute('data-id', id);
+    return b;
+  }
+
+  function namedRow(emoji, name, type, id) {
+    var row = el('div', 'need-row');
+    row.appendChild(el('span', 'job-icon', emoji));
+    var main = el('div', 'job-main');
+    main.appendChild(el('div', 'job-label', name));
+    row.appendChild(main);
+    row.appendChild(deleteButton(type, id));
+    return row;
   }
 
   /* ---- tabs ---- */
@@ -379,11 +403,13 @@
   function picker(label, options, picked, action, dataKey) {
     var wrap = el('div', 'picker');
     wrap.appendChild(el('span', 'picker-label', label));
+    var grid = el('div', 'picker-grid');
     options.forEach(function (o) {
       var b = button(o, 'pick-btn' + (picked === o ? ' picked' : ''), null, action);
       b.setAttribute(dataKey, o);
-      wrap.appendChild(b);
+      grid.appendChild(b);
     });
+    wrap.appendChild(grid);
     return wrap;
   }
 
@@ -391,15 +417,12 @@
     var state = PC.store.get();
 
     content.appendChild(el('h2', 'section-title', 'Family'));
-    var mlist = el('div', 'chip-list');
+    var mbox = el('div', 'need-group');
+    if (!state.members.length) mbox.appendChild(el('p', 'muted', 'No family members yet.'));
     state.members.forEach(function (m) {
-      var chip = el('span', 'chip');
-      chip.appendChild(el('span', 'chip-emoji', m.face));
-      chip.appendChild(el('span', '', m.name));
-      mlist.appendChild(chip);
+      mbox.appendChild(namedRow(m.face, m.name, 'member', m.id));
     });
-    if (!state.members.length) mlist.appendChild(el('p', 'muted', 'No family members yet.'));
-    content.appendChild(mlist);
+    content.appendChild(mbox);
 
     var mrow = el('div', 'form-row');
     var mInput = el('input', 'text-input');
@@ -414,15 +437,12 @@
     content.appendChild(picker('Face:', FACES, form.memberFace, 'pick-face', 'data-face'));
 
     content.appendChild(el('h2', 'section-title', 'Pets'));
-    var plist = el('div', 'chip-list');
+    var pbox = el('div', 'need-group');
+    if (!state.pets.length) pbox.appendChild(el('p', 'muted', 'No pets yet.'));
     state.pets.forEach(function (p) {
-      var chip = el('span', 'chip');
-      chip.appendChild(el('span', 'chip-emoji', p.emoji));
-      chip.appendChild(el('span', '', p.name));
-      plist.appendChild(chip);
+      pbox.appendChild(namedRow(p.emoji, p.name, 'pet', p.id));
     });
-    if (!state.pets.length) plist.appendChild(el('p', 'muted', 'No pets yet.'));
-    content.appendChild(plist);
+    content.appendChild(pbox);
 
     var prow = el('div', 'form-row');
     var pInput = el('input', 'text-input');
@@ -453,11 +473,7 @@
         main.appendChild(el('div', 'job-label', need.label));
         main.appendChild(el('div', 'job-when', everyWord(need.everyDays)));
         row.appendChild(main);
-        var armed = confirmRemove === need.id;
-        var rb = button(armed ? 'Tap again' : 'Remove',
-          'btn small remove-btn' + (armed ? ' armed' : ''), null, 'remove-need');
-        rb.setAttribute('data-need', need.id);
-        row.appendChild(rb);
+        row.appendChild(deleteButton('need', need.id));
         box.appendChild(row);
       });
       content.appendChild(box);
@@ -553,7 +569,7 @@
     var t = ev.target.closest ? ev.target.closest('[data-action]') : null;
     if (!t) return;
     var action = t.getAttribute('data-action');
-    if (action !== 'remove-need') confirmRemove = null;
+    if (action !== 'delete') confirmDelete = null;
 
     if (action === 'tab') {
       ui.tab = t.getAttribute('data-tab');
@@ -603,13 +619,18 @@
         formError = null;
       }
       render();
-    } else if (action === 'remove-need') {
-      var nid = t.getAttribute('data-need');
-      if (confirmRemove === nid) {
-        PC.store.removeNeed(nid);
-        confirmRemove = null;
+    } else if (action === 'delete') {
+      var dtype = t.getAttribute('data-kind');
+      var did = t.getAttribute('data-id');
+      if (confirmDelete && confirmDelete.type === dtype && confirmDelete.id === did) {
+        if (dtype === 'member') PC.store.removeMember(did);
+        else if (dtype === 'pet') PC.store.removePet(did);
+        else PC.store.removeNeed(did);
+        confirmDelete = null;
+        if (petPage === did) petPage = null;
+        if (facesFor === did) facesFor = null;
       } else {
-        confirmRemove = nid;
+        confirmDelete = { type: dtype, id: did };
       }
       render();
     } else if (action === 'add-need') {
