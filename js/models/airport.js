@@ -28,7 +28,11 @@
  *                   facing the N15-N24 access road and the N24
  *                   turnaround (map sec.8/9; doorSide '-x'). Canopy in
  *                   userData.canopy, roof overhang in
- *                   userData.overhang.
+ *                   userData.overhang. size stays the map-nominal
+ *                   {x: 20, z: 15, height: 6}; the roof slab + parapet
+ *                   rise 0.8 m above the nominal walls, documented as
+ *                   userData.overhang.y = 0.8 (nominal size +
+ *                   documented overhang pattern).
  *   controlTower()  shaft r=3, total height 12 (map sec.8 puts it at
  *                   (48,418)) — tapered-looking shaft, glazed
  *                   observation cab with mullions, roof disc, antenna
@@ -45,7 +49,15 @@
  *                   every vehicle — the world rotates it to park along
  *                   the runway. The propeller group is exposed as
  *                   userData.prop so the world can spin it.
- *                   userData.size is measured from the built bounds.
+ *                   userData.size is measured from the built bounds,
+ *                   rounded to 1 mm.
+ *
+ * Shadow flags: thin cap slabs in zero-separation contact with the
+ * surface below (roof slab, parapet, canopy slab, cab rings, roof
+ * disc) do NOT cast shadows — with the pinned shadow settings their
+ * shadow maps acne the faces they touch. Walls, shaft, posts and gear
+ * keep casting, so the models still cast proper ground shadows.
+ * Glass neither casts nor receives shadows.
  */
 (function () {
   'use strict';
@@ -68,6 +80,14 @@
   function prep(m) {
     m.castShadow = true;
     m.receiveShadow = true;
+    return m;
+  }
+
+  /* Thin cap slab in zero-separation contact with the surface below:
+   * does not cast (its shadow map would acne the face it touches
+   * under the pinned shadow settings). */
+  function cap(m) {
+    m.castShadow = false;
     return m;
   }
 
@@ -201,7 +221,8 @@
   }
 
   /* Center the built bounds on X/Z, put their bottom at Y=0, and set
-   * userData.size from the measured extents (honest full size). */
+   * userData.size from the measured extents (honest full size,
+   * rounded to 1 mm so the metadata carries no float noise). */
   function finish(g, name) {
     g.name = name;
     g.updateMatrixWorld(true);
@@ -216,7 +237,8 @@
     g.updateMatrixWorld(true);
     bounds.setFromObject(g);
     var s = bounds.getSize(new THREE.Vector3());
-    g.userData.size = { x: s.x, z: s.z, height: s.y };
+    var mm = function (v) { return Math.round(v * 1000) / 1000; };
+    g.userData.size = { x: mm(s.x), z: mm(s.z), height: mm(s.y) };
     return g;
   }
 
@@ -226,12 +248,13 @@
     var g = new THREE.Group();
     var W = 20, D = 15, H = 6;           /* map sec.8: 20x15, height 6 */
     g.add(buildingBox(W, H, D, '#d9d5c8', { bay: 5 }));
-    /* flat roof slab with a small overhang, plus a parapet ring */
-    g.add(box(W + 0.6, 0.3, D + 0.6, mat('#9a968c', 0.8), 0, H, 0));
-    g.add(box(W + 0.6, 0.5, 0.25, mat('#8a867c', 0.8), 0, H + 0.3, D / 2 + 0.175));
-    g.add(box(W + 0.6, 0.5, 0.25, mat('#8a867c', 0.8), 0, H + 0.3, -D / 2 - 0.175));
-    g.add(box(0.25, 0.5, D + 0.6, mat('#8a867c', 0.8), W / 2 + 0.175, H + 0.3, 0));
-    g.add(box(0.25, 0.5, D + 0.6, mat('#8a867c', 0.8), -W / 2 - 0.175, H + 0.3, 0));
+    /* flat roof slab with a small overhang, plus a parapet ring —
+       cap slabs: they sit on the walls/slab and must not cast */
+    g.add(cap(box(W + 0.6, 0.3, D + 0.6, mat('#9a968c', 0.8), 0, H, 0)));
+    g.add(cap(box(W + 0.6, 0.5, 0.25, mat('#8a867c', 0.8), 0, H + 0.3, D / 2 + 0.175)));
+    g.add(cap(box(W + 0.6, 0.5, 0.25, mat('#8a867c', 0.8), 0, H + 0.3, -D / 2 - 0.175)));
+    g.add(cap(box(0.25, 0.5, D + 0.6, mat('#8a867c', 0.8), W / 2 + 0.175, H + 0.3, 0)));
+    g.add(cap(box(0.25, 0.5, D + 0.6, mat('#8a867c', 0.8), -W / 2 - 0.175, H + 0.3, 0)));
     /* entrance on -X = the west side, facing the N15-N24 access road
        and the N24 turnaround (map sec.8/9) */
     g.add(door(2.4, 2.8, '#44546a', '-x', W, D, 0));
@@ -239,7 +262,7 @@
     g.add(windowPane(2.4, 1.6, '-x', W, D, 5, 1.2, '#f0ece0'));
     /* canopied walkway over the entrance, projecting 2.2 m west */
     var cd = 2.2;
-    g.add(box(cd, 0.18, 5, mat('#b8b4a8', 0.7), -W / 2 - cd / 2, 3.4, 0));
+    g.add(cap(box(cd, 0.18, 5, mat('#b8b4a8', 0.7), -W / 2 - cd / 2, 3.4, 0)));
     g.add(cyl(0.09, 3.4, mat('#9a968c', 0.6), -W / 2 - cd + 0.15, 0, -2, 6));
     g.add(cyl(0.09, 3.4, mat('#9a968c', 0.6), -W / 2 - cd + 0.15, 0, 2, 6));
     /* TERMINAL sign above the door, facing -X (the road side) */
@@ -250,7 +273,9 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '-x';
     g.userData.canopy = { side: '-x', depth: cd };
-    g.userData.overhang = { roof: 0.3 };
+    /* nominal size + documented overhang: the roof slab (0.3) and
+       parapet (0.5) rise 0.8 m above the nominal 6 m walls */
+    g.userData.overhang = { roof: 0.3, y: 0.8 };
     return g;
   }
 
@@ -261,15 +286,17 @@
       transparent: true, opacity: 0.65
     });
     g.add(cyl(3, 9, mat('#d9d5c8', 0.8), 0, 0, 0, 20));          /* shaft, r=3 per map sec.8 */
-    g.add(cyl(3.2, 0.25, mat('#8a867c', 0.7), 0, 9, 0, 20));      /* cab floor ring */
+    g.add(cap(cyl(3.2, 0.25, mat('#8a867c', 0.7), 0, 9, 0, 20)));  /* cab floor ring */
     var cab = prep(new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 2, 20), glass));
     cab.position.y = 10.25;                                       /* glazed cab 9.25..11.25 */
+    cab.castShadow = false;                                       /* glass: no cast, no receive */
+    cab.receiveShadow = false;
     g.add(cab);
     for (var i = 0; i < 8; i++) {                                 /* cab mullions */
       var a = (i / 8) * Math.PI * 2;
       g.add(box(0.08, 2, 0.08, mat('#5a5f66', 0.5), Math.cos(a) * 3.2, 9.25, Math.sin(a) * 3.2));
     }
-    g.add(cyl(3.5, 0.3, mat('#8a867c', 0.7), 0, 11.25, 0, 20));   /* roof disc */
+    g.add(cap(cyl(3.5, 0.3, mat('#8a867c', 0.7), 0, 11.25, 0, 20))); /* roof disc */
     g.add(cyl(0.06, 0.36, mat('#5a5f66', 0.5), 0, 11.55, 0, 6));  /* antenna mast */
     var beacon = prep(new THREE.Mesh(
       new THREE.SphereGeometry(0.09, 8, 6),
