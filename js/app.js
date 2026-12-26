@@ -461,7 +461,12 @@
       needs.forEach(function (need) {
         var kind = kindOf(need.kind);
         var row = el('div', 'need-row');
-        row.appendChild(el('span', 'job-icon', kind.icon));
+        var icon = el('span', 'job-icon', kind.icon);
+        /* the row is taller now (next-due editor); keep the icon and the
+           delete button up at the job title line instead of centering */
+        icon.style.alignSelf = 'flex-start';
+        icon.style.marginTop = '2px';
+        row.appendChild(icon);
         var main = el('div', 'job-main');
         main.appendChild(el('div', 'job-label', need.label));
         main.appendChild(el('div', 'job-when', everyWord(need.everyDays)));
@@ -471,7 +476,9 @@
         ndInput.setAttribute('data-next-due', need.id);
         main.appendChild(labeled('Next due', ndInput));
         row.appendChild(main);
-        row.appendChild(deleteButton('need', need.id));
+        var del = deleteButton('need', need.id);
+        del.style.alignSelf = 'flex-start';
+        row.appendChild(del);
         box.appendChild(row);
       });
       content.appendChild(box);
