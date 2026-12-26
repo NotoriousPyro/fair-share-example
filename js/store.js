@@ -23,6 +23,8 @@
  *   PC.store.addNeed(petId, kind, label, everyDays)
  *                                  -> the new need (copy), or null
  *   PC.store.removeNeed(id)        -> true when removed, false if unknown
+ *   PC.store.removeMember(id)      -> true when removed, false if unknown
+ *   PC.store.removePet(id)         -> true when removed, false if unknown
  *   PC.store.complete(needId, memberId, at?)
  *                                  -> the new completion (copy), or null
  *   PC.store.undoLast()            -> the removed completion, or null
@@ -42,7 +44,11 @@
  * complete() and the add* mutators refuse unknown pet, member or need
  * ids (they return null and save nothing). removeNeed keeps the
  * need's completions: they are history, and the week counts still
- * show who did the job. undoLast() removes the newest completion
+ * show who did the job. removeMember removes the member; their
+ * completions stay as history but get no week bar (week counts cover
+ * current members only). removePet removes the pet and its needs
+ * from the active lists; completions, weights, notes and vet entries
+ * stay as history. undoLast() removes the newest completion
  * (latest `at`; equal timestamps go to the one recorded later).
  *
  * If localStorage is unavailable (private mode, node) the store keeps
@@ -126,7 +132,9 @@
     list.forEach(function (x) { taken[x.id] = true; });
     var id = base;
     var n = 2;
-    while (taken[id]) { id = base + '-' + n; n++; }
+    /* hasOwnProperty: an id like 'constructor' must not read through
+     * Object.prototype and look taken */
+    while (Object.prototype.hasOwnProperty.call(taken, id)) { id = base + '-' + n; n++; }
     return id;
   }
 
@@ -134,7 +142,7 @@
     var taken = {};
     list.forEach(function (x) { taken[x.id] = true; });
     var n = 1;
-    while (taken[prefix + n]) n++;
+    while (Object.prototype.hasOwnProperty.call(taken, prefix + n)) n++;
     return prefix + n;
   }
 
@@ -235,6 +243,26 @@
         pet.needs = pet.needs.filter(function (needId) { return needId !== id; });
       }
       /* the need's completions stay: history for the week counts */
+      save();
+      return true;
+    },
+
+    removeMember: function (id) {
+      var member = findById(state.members, id);
+      if (!member) return false;
+      state.members = state.members.filter(function (m) { return m.id !== id; });
+      /* the member's completions stay: history, but no week bar */
+      save();
+      return true;
+    },
+
+    removePet: function (id) {
+      var pet = findById(state.pets, id);
+      if (!pet) return false;
+      state.pets = state.pets.filter(function (p) { return p.id !== id; });
+      /* the pet's needs leave the active lists with it */
+      state.needs = state.needs.filter(function (n) { return n.petId !== id; });
+      /* completions, weights, notes and vet entries stay: history */
       save();
       return true;
     },

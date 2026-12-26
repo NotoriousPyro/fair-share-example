@@ -21,7 +21,9 @@
  *        within the Monday..Sunday week containing `weekStart` (any
  *        date of the week may be passed, e.g. today or its Monday).
  *        Every member of state.members appears, with 0 when they did
- *        nothing that week.
+ *        nothing that week. Completions of members no longer in
+ *        state.members are history only: not counted, no entry
+ *        (week bars show current members only).
  *   PC.plan.lastCompletion(state)
  *     -> the newest completion (latest `at`; equal timestamps go to
  *        the one recorded later), or null. Used for Undo.
@@ -192,9 +194,13 @@
     var completions = (state && state.completions) || [];
     for (i = 0; i < completions.length; i++) {
       var c = completions[i];
+      /* removed members are history only: no week bar. hasOwnProperty
+       * (not === undefined) so an id like 'constructor' cannot read
+       * through Object.prototype. */
+      if (!Object.prototype.hasOwnProperty.call(counts, c.memberId)) continue;
       var day = dayOfTimestamp(c.at);
       if (day && day >= monday && day <= sunday) {
-        counts[c.memberId] = (counts[c.memberId] || 0) + 1;
+        counts[c.memberId] += 1;
       }
     }
     return counts;
