@@ -16,8 +16,8 @@ Four big tabs, made for phones but fine on a desktop:
 - **Schedule** — tick the days and the meals (breakfast, lunch, dinner) you want
   to plan.
 - **Plan** — each slot shows a meal idea that matches your likes. Tap **Yes** to
-  approve it, **New idea** for a different one (when no unused meal is left, it
-  says so), or **Skip**; skipped slots can be put back.
+  approve it, **Undo** to take an approval back, **New idea** for a different one
+  (when no unused meal is left, it says so), or **Skip**; skipped slots can be put back.
 - **Shopping list** — one combined list for all approved meals, with amounts
   added up (2 onions + 1 onion = 3 onions). Tick things off as you shop.
 

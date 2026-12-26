@@ -43,6 +43,10 @@
  * - get() returns a deep copy: callers cannot mutate state behind the
  *   store's back. Invalid slot ids (not 'd<1-7>-<breakfast|lunch|dinner>')
  *   are ignored: no slot entry is created or saved for them.
+ * - unchoose(slotId) undoes an approval: a chosen slot goes back to
+ *   'suggested' with the same meal, so a mis-tapped Yes can be taken
+ *   back. Added in T-25 (the leader's flow needs it); extends the plan
+ *   contract. On a slot that is not chosen it does nothing, returns null.
  * - If localStorage is unavailable (private mode, disabled), the store
  *   keeps working in memory for the page's lifetime.
  */
@@ -176,6 +180,16 @@
       if (slot.status === 'chosen' && slot.mealId) return findMeal(slot.mealId);
       if (!slot.mealId && !store.suggestion(slotId)) return null;
       slot.status = 'chosen';
+      save();
+      return findMeal(slot.mealId);
+    },
+
+    /* Undo an approval (T-25): back to 'suggested' with the same meal. */
+    unchoose: function (slotId) {
+      if (!validSlot(slotId)) return null;
+      var slot = getSlot(slotId);
+      if (slot.status !== 'chosen') return null;
+      slot.status = 'suggested';
       save();
       return findMeal(slot.mealId);
     },

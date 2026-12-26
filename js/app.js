@@ -80,12 +80,34 @@
     return String(Math.round(amount * 100) / 100);
   }
 
-  function formatUnit(amount, unit) {
-    // "1 pc eggs", not "1 pcs eggs"
-    if (amount === 1 && unit.length > 1 && unit.charAt(unit.length - 1) === 's') {
-      return unit.slice(0, -1);
+  /* Plural of one lowercase word: berry->berries, box->boxes,
+   * potato->potatoes, egg->eggs. */
+  function plural(word) {
+    if (/[^aeiou]y$/.test(word)) return word.slice(0, -1) + 'ies';
+    if (/(s|x|z|ch|sh)$/.test(word)) return word + 'es';
+    if (/o$/.test(word)) return word + 'es';
+    return word + 's';
+  }
+
+  function pluralName(name) {
+    var parts = name.split(' ');
+    parts[parts.length - 1] = plural(parts[parts.length - 1]);
+    return parts.join(' ');
+  }
+
+  /* Shopping-line wording (T-25 repair: "6 piece egg" read wrong):
+   * "6 eggs", "1 egg", "4 slices of bread", "2 cans of tuna",
+   * "3 cloves of garlic", "500 g flour", "4 tbsp soy sauce". */
+  function formatLine(item) {
+    var amount = formatAmount(item.amount);
+    if (item.unit === 'piece') {
+      return amount + ' ' + (item.amount === 1 ? item.name : pluralName(item.name));
     }
-    return unit;
+    if (item.unit === 'slice' || item.unit === 'can' || item.unit === 'clove') {
+      var unit = item.amount === 1 ? item.unit : plural(item.unit);
+      return amount + ' ' + unit + ' of ' + item.name;
+    }
+    return amount + ' ' + item.unit + ' ' + item.name;
   }
 
   /* ---- tabs ---- */
@@ -237,6 +259,10 @@
       var chosen = slot.mealId ? mealById(slot.mealId) : null;
       card.appendChild(el('div', 'slot-meal', chosen ? chosen.name : 'Chosen meal'));
       card.appendChild(el('div', 'slot-badge', 'Chosen'));
+      // T-25 repair: a mis-tapped Yes can be taken back.
+      var undoRow = el('div', 'slot-buttons');
+      undoRow.appendChild(slotButton('Undo', 'unchoose', sid, 'big-grey', 'undo-' + sid));
+      card.appendChild(undoRow);
       return card;
     }
 
@@ -318,8 +344,7 @@
       cb.id = 'tick-' + key.replace(/[^a-z0-9]+/g, '-');
       cb.setAttribute('data-tick', key);
       row.appendChild(cb);
-      row.appendChild(el('span', 'check-label',
-        formatAmount(item.amount) + ' ' + formatUnit(item.amount, item.unit) + ' ' + item.name));
+      row.appendChild(el('span', 'check-label', formatLine(item)));
       li.appendChild(row);
       ul.appendChild(li);
     });
@@ -344,6 +369,8 @@
       MP.store.setLikes(state.likes);
     } else if (action === 'yes') {
       MP.store.choose(sid);
+    } else if (action === 'unchoose') {
+      MP.store.unchoose(sid);
     } else if (action === 'newidea') {
       var picked = MP.store.newIdea(sid);
       if (picked) {
