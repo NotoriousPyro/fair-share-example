@@ -31,11 +31,11 @@
       if (raw) {
         var saved = JSON.parse(raw);
         if (saved && typeof saved === 'object') {
-          return { tab: saved.tab || 'likes', ticked: saved.ticked || {} };
+          return { tab: saved.tab || 'likes', ticked: saved.ticked || {}, noIdea: saved.noIdea || {} };
         }
       }
     } catch (e) {}
-    return { tab: 'likes', ticked: {} };
+    return { tab: 'likes', ticked: {}, noIdea: {} };
   }
 
   var ui = loadUI();
@@ -162,8 +162,21 @@
     if (again) again.focus();
   }
 
+  /* Same word normalization the model's matching uses (js/data.js), so
+   * duplicate variants like "tomato"/"Tomatoes" or "berry"/"berries"
+   * are one like. */
+  function singular(word) {
+    if (word.length > 3 && /ies$/.test(word)) return word.slice(0, -3) + 'y';
+    if (word.length > 3 && /oes$/.test(word)) return word.slice(0, -2);
+    if (word.length > 1 && /s$/.test(word) && !/(ss|us)$/.test(word)) return word.slice(0, -1);
+    return word;
+  }
+
   function likeKey(word) {
-    return word.toLowerCase().replace(/s$/, '');
+    return String(word).toLowerCase().split(/[^a-z0-9]+/)
+      .filter(function (w) { return w.length > 0; })
+      .map(singular)
+      .join(' ');
   }
 
   /* ---- Schedule ---- */
@@ -239,6 +252,11 @@
       return card;
     }
     card.appendChild(el('div', 'slot-meal', suggestion.name));
+    // The store keeps the current meal when no unused meal is left; the
+    // note is shown once New idea has said so for this slot and meal.
+    if (ui.noIdea[sid] && (ui.noIdea[sid] === true || ui.noIdea[sid] === suggestion.id)) {
+      card.appendChild(el('div', 'slot-note', 'No more ideas for this slot.'));
+    }
     var buttons = el('div', 'slot-buttons');
     buttons.appendChild(slotButton('Yes', 'yes', sid, 'big-green', 'yes-' + sid));
     buttons.appendChild(slotButton('New idea', 'newidea', sid, 'big-blue', 'new-' + sid));
@@ -284,7 +302,9 @@
       wrap.appendChild(el('p', 'hint', 'No meals chosen yet. Go to Plan and tap Yes on the ideas you want.'));
       return wrap;
     }
-    wrap.appendChild(el('p', 'hint', 'One list for all ' + chosen.length + ' chosen meals. Tick things off as you shop.'));
+    wrap.appendChild(el('p', 'hint', chosen.length === 1
+      ? 'One list for the chosen meal. Tick things off as you shop.'
+      : 'One list for all ' + chosen.length + ' chosen meals. Tick things off as you shop.'));
     var ids = chosen.map(function (m) { return m.id; });
     var list = MP.meals.shoppingList(ids);
     var ul = el('ul', 'shop-list');
@@ -325,7 +345,15 @@
     } else if (action === 'yes') {
       MP.store.choose(sid);
     } else if (action === 'newidea') {
-      MP.store.newIdea(sid);
+      var picked = MP.store.newIdea(sid);
+      if (picked) {
+        delete ui.noIdea[sid];
+      } else {
+        // No unused meal left: the store keeps the current meal, the page says so.
+        var slotAfter = MP.store.get().slots[sid];
+        ui.noIdea[sid] = slotAfter && slotAfter.mealId ? slotAfter.mealId : true;
+      }
+      saveUI();
     } else if (action === 'skip') {
       MP.store.skip(sid);
     } else if (action === 'unskip') {
@@ -361,6 +389,9 @@
         if (!cb.checked && i !== -1) types.splice(i, 1);
       }
       MP.store.setSchedule({ days: days, types: types });
+      // Slots may have been dropped or recreated: forget exhaustion notes.
+      ui.noIdea = {};
+      saveUI();
     } else if (cb.matches('input[data-tick]')) {
       var key = cb.getAttribute('data-tick');
       if (cb.checked) ui.ticked[key] = true;

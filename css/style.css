@@ -202,6 +202,12 @@ main#content {
   font-weight: bold;
 }
 .slot-meal { font-size: 22px; font-weight: bold; margin: 6px 0 10px; }
+.slot-note {
+  font-size: 17px;
+  font-weight: bold;
+  color: #c62828;
+  margin: 0 0 10px;
+}
 .slot-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .slot-buttons .big {
   flex: 1;
@@ -228,7 +234,7 @@ main#content {
   border: 3px solid #ffe0b2;
 }
 .shop-item .check-row { border: none; background: transparent; }
-.shop-item.ticked .check-label { text-decoration: line-through; color: #999; }
+.shop-item.ticked .check-label { text-decoration: line-through; color: #666; }
 
 @media (min-width: 600px) {
   .tab { font-size: 19px; }
