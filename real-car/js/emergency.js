@@ -1,0 +1,536 @@
+/* Real Car — emergency dispatch: ambulances and fire engines respond.
+ *
+ * RC.emergency = { init(), update(dt), active() }
+ *
+ * Event source: a seeded random schedule (own mulberry32 stream, fixed
+ * seed, so every reload replays the same timeline) raises emergencies —
+ * a building fire (fire engine) and a person down at a road node
+ * (ambulance), alternating — and a shot-at-person report arriving
+ * through the police module dispatches an ambulance momentarily.
+ *
+ * Dispatch: picks the nearest free vehicle of the needed type from the
+ * traffic module's exposed vehicle list, sets mesh.userData.sirenActive
+ * = true (the only siren source — the traffic module then owns the
+ * light right-of-way, the same-lane yield, the lightbar and the siren
+ * sound; consumed, not duplicated here), drives it to the scene along
+ * the road graph, and clears when the service time ends: siren off,
+ * fire out, vehicle released back to roaming. Arrival is reaching the
+ * scene point itself (a shot or a person down can sit mid-edge) or its
+ * road node (a building set back from the road). If no vehicle of the
+ * needed type exists, the emergency waits (pending) and retries every
+ * frame; a fire keeps burning until an engine arrives.
+ *
+ * Driving: the traffic module owns all motion (speed, lights,
+ * avoidance, placement). This module only steers at node arrivals:
+ * when the traffic module chooses the next edge at a node, this module
+ * overrides the exposed vehicle fields (edge/dir) onto the computed
+ * path, so the vehicle follows the graph to the scene. Both edges
+ * start at the node, so the position error is sub-meter; the heading
+ * can snap for one frame. update(dt) must run after
+ * RC.traffic.update(dt) every frame.
+ *
+ * Shot at a person: the police module exposes no event hook, so init()
+ * wraps RC.police.report once and observes 'personHarm' events with a
+ * pedestrian victim (the shot report from the weapons module), then
+ * always calls through — the wanted-level response stays entirely with
+ * the police module. Without the police module this path is dormant.
+ *
+ * Fire: a building-fire emergency ignites through the fire module when
+ * it is present (RC.fire.ignite) and puts it out through the per-fire
+ * seam (RC.fire.extinguish) when the engine arrives — ending a fire is
+ * a dispatch decision, and only this emergency's own fire is put out.
+ * Without the fire module, a documented emissive flame column (this
+ * file) marks the scene instead: building origins sit at the footprint
+ * center, so the column rises past typical rooftops to stay visible.
+ * The fire module's own update(dt) must
+ * be called by the frame loop for its effect to animate.
+ *
+ * Wiring: load after the traffic and police modules; call init() once
+ * and update(dt) every frame after RC.traffic.update(dt). Nothing else
+ * calls this module yet.
+ *
+ * Known gap: no pedestrian module exists yet, so a person-down
+ * emergency dispatches to a road-node point with no person visual —
+ * the responding vehicle is the visible response.
+ *
+ * Deterministic: own mulberry32 stream with a fixed seed; the schedule,
+ * scene picks and service times replay identically every reload.
+ *
+ * Classic script, self-registers on window.RC. THREE inside function
+ * bodies only. file:// safe.
+ */
+window.RC = window.RC || {};
+RC.emergency = (function () {
+  'use strict';
+
+  /* Own random stream (mulberry32), distinct seed from the traffic
+   * module's, so the two schedules never share state. */
+  var rngState = 20261228;
+  function rand() {
+    rngState |= 0;
+    rngState = (rngState + 0x6D2B79F5) | 0;
+    var t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  var FIRST_MIN = 60, FIRST_MAX = 100;    /* first random emergency, s */
+  var GAP_MIN = 100, GAP_MAX = 160;        /* between random ones, s */
+  var SERVICE_MIN = 6, SERVICE_MAX = 12;   /* on-scene stay, s */
+  var SHOT_SERVICE_MIN = 4, SHOT_SERVICE_MAX = 8;  /* "momentarily", s */
+  var ARRIVE_DIST = 12;                    /* m, arrival radius at node */
+  var BARRIER_NODES = { H1: true, H5: true };  /* road-closed ends */
+
+  var time = 0;
+  var seeded = false;
+  var wrapped = false;
+  var nextRandomAt = 0;
+  var randomCount = 0;
+  var emergencies = [];
+  var markers = [];
+  var scene = null;
+
+  function graph() { return RC.data && RC.data.graph; }
+
+  function discover() {
+    if (!scene && RC.core && RC.core.scene) scene = RC.core.scene;
+    return !!scene;
+  }
+
+  /* ---------- graph helpers ---------- */
+
+  function nodes() { var g = graph(); return g ? g.nodes : null; }
+  function edges() { var g = graph(); return g ? g.edges : null; }
+
+  function nearestNode(x, z) {
+    var ns = nodes();
+    if (!ns) return null;
+    var best = null, bestD = Infinity;
+    for (var id in ns) {
+      if (!ns.hasOwnProperty(id) || BARRIER_NODES[id]) continue;
+      var dx = ns[id].x - x, dz = ns[id].z - z;
+      var d = dx * dx + dz * dz;
+      if (d < bestD) { bestD = d; best = id; }
+    }
+    return best;
+  }
+
+  function nodePos(id) {
+    var ns = nodes();
+    return ns && ns[id] ? ns[id] : null;
+  }
+
+  /* Edge connecting a->b in the direction of travel (one-way respected). */
+  function findEdge(a, b) {
+    var es = edges();
+    if (!es) return null;
+    for (var i = 0; i < es.length; i++) {
+      var e = es[i];
+      if (e.a === a && e.b === b) return e;
+      if (e.a === b && e.b === a && !e.oneWay) return e;
+    }
+    return null;
+  }
+
+  /* Breadth-first node path from -> to over the road graph.
+   * Returns [from, ..., to] or null when unreachable. */
+  function bfsPath(from, to) {
+    var es = edges();
+    if (!es || !from || !to) return null;
+    if (from === to) return [from];
+    var prev = {};
+    var seen = {};
+    seen[from] = true;
+    var queue = [from];
+    while (queue.length) {
+      var cur = queue.shift();
+      for (var i = 0; i < es.length; i++) {
+        var e = es[i], next = null;
+        if (e.a === cur) next = e.b;
+        else if (e.b === cur && !e.oneWay) next = e.a;
+        if (!next || seen[next] || BARRIER_NODES[next]) continue;
+        seen[next] = true;
+        prev[next] = cur;
+        if (next === to) {
+          var path = [to];
+          var p = cur;
+          while (p !== undefined && p !== from) { path.unshift(p); p = prev[p]; }
+          path.unshift(from);
+          return path;
+        }
+        queue.push(next);
+      }
+    }
+    return null;
+  }
+
+  /* ---------- scene markers (fallback when the fire module is absent) ---------- */
+
+  function addMarker(x, z) {
+    if (!discover()) return null;
+    var group = new THREE.Group();
+    group.position.set(x, 0, z);
+    var mat = new THREE.MeshStandardMaterial({
+      color: 0x000000, emissive: 0xff7a1a, emissiveIntensity: 1.6,
+      roughness: 1, flatShading: true
+    });
+    /* A flame column, not a ground marker: building models sit at the
+       ground center of their footprint, so a low marker would be hidden
+       inside the walls. Stacked cones rise past typical rooftops (house
+       walls 5-10 m plus gable) so the burning scene stays visible. */
+    var levels = [
+      [1.2, 0.55, 1.8], [3.4, 0.5, 2.0], [5.6, 0.44, 2.2],
+      [7.8, 0.36, 2.4], [10.0, 0.28, 2.6], [12.2, 0.2, 2.8]
+    ];
+    for (var i = 0; i < levels.length; i++) {
+      var cone = new THREE.Mesh(
+        new THREE.ConeGeometry(levels[i][1], levels[i][2], 6), mat);
+      cone.position.set((i % 2) * 0.3 - 0.15, levels[i][0], (i % 3) * 0.2 - 0.2);
+      group.add(cone);
+    }
+    scene.add(group);
+    var marker = { group: group, mat: mat, phase: rand() * 6.28 };
+    markers.push(marker);
+    return marker;
+  }
+
+  function removeMarker(marker) {
+    if (!marker) return;
+    var i = markers.indexOf(marker);
+    if (i >= 0) markers.splice(i, 1);
+    if (marker.group.parent) marker.group.parent.remove(marker.group);
+  }
+
+  function flickerMarkers() {
+    for (var i = 0; i < markers.length; i++) {
+      var m = markers[i];
+      var f = 1 + 0.18 * Math.sin(time * 13 + m.phase) + 0.08 * Math.sin(time * 29 + m.phase * 2);
+      m.group.scale.set(1, f, 1);
+      m.mat.emissiveIntensity = 1.3 + 0.5 * f;
+    }
+  }
+
+  /* ---------- fire consumption ---------- */
+
+  function fireModule() {
+    return (RC.fire && typeof RC.fire.ignite === 'function') ? RC.fire : null;
+  }
+
+  function igniteScene(e) {
+    var fire = fireModule();
+    if (fire) {
+      fire.ignite(e.x, e.z, e.size);
+    } else {
+      e.marker = addMarker(e.x, e.z);
+    }
+    e.burning = true;
+  }
+
+  function extinguishScene(e) {
+    if (!e.burning) return;          /* never touch another emergency's fire */
+    e.burning = false;
+    var fire = fireModule();
+    if (fire && typeof fire.extinguish === 'function') {
+      fire.extinguish(e.x, e.z);
+    } else if (e.marker) {
+      removeMarker(e.marker);
+      e.marker = null;
+    }
+  }
+
+  /* ---------- emergencies ---------- */
+
+  function isDispatched(v) {
+    for (var i = 0; i < emergencies.length; i++) {
+      var e = emergencies[i];
+      if (e.vehicle === v && (e.phase === 'driving' || e.phase === 'service')) return true;
+    }
+    return false;
+  }
+
+  function raiseFire() {
+    var list = (RC.data && RC.data.placements) || [];
+    var buildings = [];
+    for (var i = 0; i < list.length; i++) {
+      if (String(list[i].model || '').indexOf('buildings.') === 0) buildings.push(list[i]);
+    }
+    if (!buildings.length) return;
+    var b = buildings[Math.floor(rand() * buildings.length) % buildings.length];
+    var e = {
+      kind: 'fire', x: b.x, z: b.z,
+      node: nearestNode(b.x, b.z),
+      size: 1 + rand() * 0.6,
+      service: SERVICE_MIN + rand() * (SERVICE_MAX - SERVICE_MIN),
+      phase: 'pending', vehicle: null, marker: null
+    };
+    if (!e.node) return;
+    igniteScene(e);           /* the fire exists from the moment it starts */
+    emergencies.push(e);
+  }
+
+  function raisePerson() {
+    var ns = nodes();
+    if (!ns) return;
+    var ids = [];
+    for (var id in ns) {
+      if (ns.hasOwnProperty(id) && !BARRIER_NODES[id]) ids.push(id);
+    }
+    if (!ids.length) return;
+    var id = ids[Math.floor(rand() * ids.length) % ids.length];
+    var n = ns[id];
+    var e = {
+      kind: 'person',
+      x: n.x + (rand() - 0.5) * 10,
+      z: n.z + (rand() - 0.5) * 10,
+      node: id,
+      service: SERVICE_MIN + rand() * (SERVICE_MAX - SERVICE_MIN),
+      phase: 'pending', vehicle: null, marker: null
+    };
+    emergencies.push(e);
+  }
+
+  function raiseShot(x, z) {
+    var node = nearestNode(x, z);
+    if (!node) return;
+    emergencies.push({
+      kind: 'shot', x: x, z: z, node: node,
+      service: SHOT_SERVICE_MIN + rand() * (SHOT_SERVICE_MAX - SHOT_SERVICE_MIN),
+      phase: 'pending', vehicle: null, marker: null
+    });
+  }
+
+  function raiseRandom() {
+    /* Alternate the two random kinds so both see service early. */
+    if (randomCount % 2 === 0) raiseFire(); else raisePerson();
+    randomCount += 1;
+  }
+
+  /* ---------- dispatch ---------- */
+
+  function tryDispatch(e) {
+    var need = e.kind === 'fire' ? 'firetruck' : 'ambulance';
+    var vs = (RC.traffic && RC.traffic.vehicles) || [];
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < vs.length; i++) {
+      var v = vs[i];
+      if (v.dead || v.type !== need || isDispatched(v)) continue;
+      var dx = v.x - e.x, dz = v.z - e.z;
+      var d = dx * dx + dz * dz;
+      if (d < bestD) { bestD = d; best = v; }
+    }
+    if (!best || !best.mesh) return;   /* no free unit yet: wait */
+
+    var path = bfsPath(best.dir > 0 ? best.edge.b : best.edge.a, e.node);
+    if (!path) return;                  /* unreachable: keep waiting */
+
+    e.vehicle = best;
+    e.path = path;
+    e.pathIndex = 0;
+    e.node = path[0];                   /* node the vehicle heads to now */
+    e.lastEdge = best.edge;
+    e.lastDir = best.dir;
+    e.lastProgress = best.progress;
+    e.phase = 'driving';
+    if (best.mesh.userData) best.mesh.userData.sirenActive = true;
+  }
+
+  /* At the scene: within reach of the scene point itself (a shot or a
+   person down can sit mid-edge, far from any node) or of the node the
+   path ends at (a building set back from the road). */
+  function atScene(e, v) {
+    var dx = v.x - e.x, dz = v.z - e.z;
+    if (dx * dx + dz * dz < 14 * 14) return true;
+    var np = nodePos(e.node);
+    if (np) {
+      var nx = v.x - np.x, nz = v.z - np.z;
+      if (nx * nx + nz * nz < ARRIVE_DIST * ARRIVE_DIST) return true;
+    }
+    return false;
+  }
+
+  /* When the path ends at the scene node but the scene point still lies
+   * out on an edge (mid-edge shot, building beside the road), extend one
+   * leg into that edge: project the scene point onto each incident edge
+   * and take the one whose segment contains it within road distance. */
+  function extensionLeg(e) {
+    var es = edges(), np = nodePos(e.node);
+    if (!es || !np) return null;
+    var best = null, bestPerp = 14;
+    for (var i = 0; i < es.length; i++) {
+      var ed = es[i], other = null;
+      if (ed.a === e.node) other = ed.b;
+      else if (ed.b === e.node && !ed.oneWay) other = ed.a;
+      if (!other || BARRIER_NODES[other]) continue;
+      var op = nodePos(other);
+      if (!op) continue;
+      var vx = op.x - np.x, vz = op.z - np.z;
+      var len2 = vx * vx + vz * vz;
+      if (len2 < 1) continue;
+      var t = ((e.x - np.x) * vx + (e.z - np.z) * vz) / len2;
+      if (t <= 0.02 || t >= 0.98) continue;
+      var dx = e.x - (np.x + vx * t), dz = e.z - (np.z + vz * t);
+      var perp = Math.sqrt(dx * dx + dz * dz);
+      if (perp < bestPerp) {
+        bestPerp = perp;
+        best = { edge: ed, next: other, dir: ed.a === e.node ? 1 : -1 };
+      }
+    }
+    return best;
+  }
+
+  /* Steering: only at node arrivals. The traffic module chooses a random
+   * next edge when a vehicle reaches a node; we detect that choice (edge,
+   * direction or progress discontinuity) and override the exposed fields
+   * onto the path. Everything else — speed, lights, right-of-way,
+   * avoidance, placement — stays with the traffic module. */
+  function steer(e) {
+    var v = e.vehicle;
+    if (!v || v.dead || !v.mesh) {
+      /* The unit was recycled mid-run. A fire that already burned out
+       * stays out; otherwise re-queue — a fire keeps burning until an
+       * engine actually arrives. */
+      if (v && v.mesh && v.mesh.userData) v.mesh.userData.sirenActive = false;
+      e.vehicle = null;
+      if (e.kind === 'fire' && !e.burning) clearEmergency(e);
+      else e.phase = 'pending';
+      return;
+    }
+    var finalLeg = e.pathIndex >= e.path.length - 1;
+    /* Within reach of the scene point on any leg: stop there. */
+    var dx = v.x - e.x, dz = v.z - e.z;
+    if (dx * dx + dz * dz < 14 * 14) { arrive(e); return; }
+    var arrived = (v.edge !== e.lastEdge) || (v.dir !== e.lastDir) ||
+                  (v.progress < e.lastProgress - 1);
+    if (arrived) {
+      /* The vehicle reached e.node; walk the path one leg further. */
+      if (finalLeg) {
+        /* Path end at the scene node: extend into the edge the scene
+         * point lies on, or stop here when it is off the road. */
+        var ext = extensionLeg(e);
+        if (!ext) { arrive(e); return; }
+        v.edge = ext.edge;
+        v.dir = ext.dir;
+        if (v.progress > 2) v.progress = 2;
+        e.node = ext.next;
+        e.path.push(ext.next);
+        e.pathIndex += 1;
+      } else {
+        var next = e.path[e.pathIndex + 1];
+        var edge = findEdge(e.node, next);
+        if (!edge) {
+          /* Path broke (should not happen: same edge set as the search):
+           * release the unit and re-queue the emergency. */
+          if (v.mesh.userData) v.mesh.userData.sirenActive = false;
+          e.vehicle = null;
+          if (e.kind === 'fire' && !e.burning) clearEmergency(e);
+          else e.phase = 'pending';
+          return;
+        }
+        v.edge = edge;
+        v.dir = edge.a === e.node ? 1 : -1;
+        if (v.progress > 2) v.progress = 2;   /* keep only the node overshoot */
+        e.node = next;
+        e.pathIndex += 1;
+      }
+    }
+    e.lastEdge = v.edge;
+    e.lastDir = v.dir;
+    e.lastProgress = v.progress;
+  }
+
+  function arrive(e) {
+    e.phase = 'service';
+    e.serviceUntil = time + e.service;
+    if (e.kind === 'fire') extinguishScene(e);  /* engine on scene: fire out */
+  }
+
+  function serviceTick(e) {
+    var v = e.vehicle;
+    if (!v || v.dead || !v.mesh) {
+      if (v && v.mesh && v.mesh.userData) v.mesh.userData.sirenActive = false;
+      e.vehicle = null;
+      if (e.kind === 'fire' && !e.burning) clearEmergency(e);
+      else e.phase = 'pending';
+      return;
+    }
+    v.speed = 0;                       /* hold on scene; traffic re-accels */
+    if (!atScene(e, v)) {
+      /* drifted off (traffic keeps rolling): resume steering */
+      e.phase = 'driving';
+      e.path = bfsPath(v.dir > 0 ? v.edge.b : v.edge.a, e.node);
+      e.pathIndex = 0;
+      if (!e.path) { e.phase = 'service'; return; }
+      e.node = e.path[0];
+      e.lastEdge = v.edge;
+      e.lastDir = v.dir;
+      e.lastProgress = v.progress;
+      return;
+    }
+    if (time >= e.serviceUntil) clearEmergency(e);
+  }
+
+  function clearEmergency(e) {
+    var v = e.vehicle;
+    if (v && v.mesh && v.mesh.userData) v.mesh.userData.sirenActive = false;
+    if (e.kind === 'fire') extinguishScene(e);
+    e.vehicle = null;
+    e.phase = 'done';
+  }
+
+  /* ---------- the shot report seam ---------- */
+
+  function wrapReport() {
+    if (wrapped || !RC.police || typeof RC.police.report !== 'function') return;
+    wrapped = true;
+    var orig = RC.police.report;
+    RC.police.report = function (event, detail) {
+      try {
+        if (event === 'personHarm') {
+          var d = detail || {};
+          var victim = d.victim || 'pedestrian';
+          if (victim === 'pedestrian' &&
+              typeof d.x === 'number' && typeof d.z === 'number') {
+            raiseShot(d.x, d.z);
+          }
+        }
+      } catch (err) { /* a broken observer never blocks the report */ }
+      return orig.call(this, event, detail);
+    };
+  }
+
+  /* ---------- public interface ---------- */
+
+  function init() {
+    discover();
+    wrapReport();
+    if (!seeded) {
+      seeded = true;
+      nextRandomAt = FIRST_MIN + rand() * (FIRST_MAX - FIRST_MIN);
+    }
+  }
+
+  function update(dt) {
+    if (!(dt > 0)) return;
+    if (!seeded) init();
+    if (!wrapped) wrapReport();   /* police may load after the first init */
+    time += dt;
+    if (time >= nextRandomAt) {
+      raiseRandom();
+      nextRandomAt = time + GAP_MIN + rand() * (GAP_MAX - GAP_MIN);
+    }
+    for (var i = emergencies.length - 1; i >= 0; i--) {
+      var e = emergencies[i];
+      if (e.phase === 'pending') tryDispatch(e);
+      else if (e.phase === 'driving') steer(e);
+      else if (e.phase === 'service') serviceTick(e);
+      if (e.phase === 'done') emergencies.splice(i, 1);
+    }
+    flickerMarkers();
+  }
+
+  function active() {
+    return emergencies.length;
+  }
+
+  return { init: init, update: update, active: active };
+})();
