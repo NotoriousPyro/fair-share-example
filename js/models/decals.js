@@ -1,5 +1,6 @@
 /* Real Car — js/models/decals.js: flat ground decals (driveways, crop
- * fields, runway, parking lots, park paths).
+ * fields, runway, parking lots, park paths) and flat road paint
+ * markings (crosswalks, lane arrows).
  * Classic script; defines window.RC.models.decals. Needs
  * js/vendor/three.min.js (window.THREE); surfaces use RC.textures
  * (js/textures.js) when it is loaded — touched only inside function
@@ -61,6 +62,67 @@
  *                      3 m. Compose the park's paths from segments and
  *                      rotate as needed.
  *                      userData.size = {x: 3, z: length, height: 0}.
+ *   crosswalk(span)    zebra crossing paint across a road: white bars
+ *                      spanning X, band 3 m deep along Z, bars long
+ *                      along Z (parallel to traffic at rotY 0), 0.6 m
+ *                      wide with 0.6 m gaps, as many as fit the span
+ *                      (default 12 = a street). One merged paint mesh
+ *                      at y = 0.03 with the polygon-offset paint
+ *                      material (the street.roadPaint convention), so
+ *                      it clears the road surface (y 0.02) and the
+ *                      intersection patches (top 0.025) and never
+ *                      z-fights. No surface texture: it is paint, same
+ *                      as roadPaint.
+ *                      userData.size = {x: painted span, z: 3, height: 0}.
+ *   laneArrow(dir)     lane arrow paint before a junction, tip toward
+ *                      -Z at rotY 0 (the travel direction, same
+ *                      convention as the vehicles): 0.35 m shaft plus
+ *                      triangular head, one merged paint mesh at
+ *                      y = 0.03, same paint material as crosswalk.
+ *                      dir: 'straight' (default; unknown values fall
+ *                      back to it), 'left' (tip toward -X) or 'right'
+ *                      (tip toward +X) — left/right turn the arrow
+ *                      90 degrees inside the group.
+ *                      userData.size = {x: 1.1, z: 3.1, height: 0}
+ *                      straight, x/z swapped for left/right.
+ *   intersectionMarkings()  deterministic placement list for the two
+ *                      paint decals above, derived read-only from
+ *                      RC.data.graph. Returns [{ make, args, x, z,
+ *                      rotY }]; place each with
+ *                      RC.models.decals[make].apply(null, args), then
+ *                      position.set(x, 0, z) and rotation.y = rotY.
+ *                      Empty array when the graph is not loaded.
+ *
+ * Placement rule for intersectionMarkings() (exact, re-derivable;
+ * same derivation style as the parkedCars data file):
+ * - Nodes of RC.data.graph.nodes in sorted id order; keep class
+ *   'city' nodes with 3 or more incident edges (real intersections).
+ * - Per kept node, walk its incident edges in RC.data.graph.edges
+ *   order; skip one-way edges that START at the node (no approaching
+ *   traffic). u = unit vector from the node toward the edge's other
+ *   endpoint; w = edge class width (street 12, arterial 16, country 8,
+ *   highway 17, ramp 6 — the roads.js WIDTHS table).
+ * - rng = mulberry32(nodeSeed(id)) with nodeSeed(id) = 7300 +
+ *   (h >>> 0) % 997, where h = 0 and per character
+ *   h = (h * 31 + charCode) | 0.
+ * - Per approach draw r1, r2, r3 in order. r1 < 0.75: crosswalk(w)
+ *   centered at node + u * (w / 2 + 2.5), rotY = atan2(u.x, u.z)
+ *   (just outside the intersection patch, band across the road).
+ *   r2 < 0.5: laneArrow(dir) centered at
+ *   node + u * (w / 2 + 8) + (u.z, -u.x) * 1.75 — the right lane of
+ *   the approaching traffic (travel is -u; (u.z, -u.x) is its
+ *   right-hand normal; lane offset 1.75 per map sec.1) — rotY =
+ *   atan2(u.x, u.z) (tip toward the node); dir from r3: < 0.6
+ *   'straight', < 0.85 'left', else 'right'.
+ * - mulberry32 (the exact PRNG, standard public-domain algorithm):
+ *     function mulberry32(a) {
+ *       return function () {
+ *         a |= 0; a = (a + 0x6D2B79F5) | 0;
+ *         var t = Math.imul(a ^ (a >>> 15), 1 | a);
+ *         t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+ *         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+ *       };
+ *     }
  */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -191,11 +253,151 @@ RC.models.decals = (function () {
     return finish(g, 'parkPath', PATH_W, L);
   }
 
+  /* ---- road paint markings (crosswalks, lane arrows) ---- */
+
+  var PAINT_CSS = '#f0f0e8'; /* road paint white, the roadPaint tone */
+
+  /* Push a rectangle x0..x1 by z0..z1 as two triangles into tris
+     (flat [x,z, x,z, x,z] triples), wound so the face normal is +Y. */
+  function quadTris(tris, x0, z0, x1, z1) {
+    tris.push(x0, z0, x0, z1, x1, z1);
+    tris.push(x0, z0, x1, z1, x1, z0);
+  }
+
+  /* One flat paint mesh from top-down triangles: vertices at y = 0 in
+     the group, mesh raised to DECAL_Y, polygon-offset paint material.
+     One mesh per marking keeps the draw cost at one call each. */
+  function paintMesh(tris, name) {
+    var pos = new Float32Array(tris.length * 3);
+    var nrm = new Float32Array(tris.length * 3);
+    for (var i = 0, j = 0; i < tris.length; i += 2, j += 3) {
+      pos[j] = tris[i];
+      pos[j + 2] = tris[i + 1];
+      nrm[j + 1] = 1;
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    var m = new THREE.Mesh(geo, paintMat(PAINT_CSS));
+    m.position.y = DECAL_Y;
+    m.name = name;
+    m.receiveShadow = true;
+    return m;
+  }
+
+  /* Turn every point of tris 90 degrees inside the group: 'left' maps
+     (x, z) to (z, -x) (tip toward -X), 'right' to (-z, x) (tip toward
+     +X); anything else is returned unchanged. Rotations preserve the
+     winding, so the +Y normals stay correct. */
+  function turnTris(tris, dir) {
+    if (dir !== 'left' && dir !== 'right') return tris;
+    var out = [];
+    for (var i = 0; i < tris.length; i += 2) {
+      var x = tris[i], z = tris[i + 1];
+      if (dir === 'left') out.push(z, -x);
+      else out.push(-z, x);
+    }
+    return out;
+  }
+
+  /* Zebra crossing paint across a road: bars spanning X, band 3 m
+     deep along Z, bars long along Z (parallel to traffic at rotY 0). */
+  function crosswalk(spanWidth) {
+    var S = spanWidth === undefined ? 12 : spanWidth;
+    var n = Math.max(2, Math.floor(S / 1.2));
+    var tris = [];
+    for (var i = 0; i < n; i++) {
+      var c = (i - (n - 1) / 2) * 1.2;
+      quadTris(tris, c - 0.3, -1.5, c + 0.3, 1.5);
+    }
+    var g = new THREE.Group();
+    g.add(paintMesh(tris, 'crosswalk'));
+    return finish(g, 'crosswalk', (n - 1) * 1.2 + 0.6, 3);
+  }
+
+  /* Lane arrow paint before a junction: tip toward -Z at rotY 0
+     (straight), turned 90 degrees inside the group for left/right. */
+  function laneArrow(dir) {
+    var d = dir || 'straight';
+    var tris = [];
+    quadTris(tris, -0.175, -0.45, 0.175, 1.55);        /* shaft */
+    tris.push(-0.55, -0.45, 0.55, -0.45, 0, -1.55);     /* head */
+    var g = new THREE.Group();
+    g.add(paintMesh(turnTris(tris, d), 'laneArrow'));
+    var turned = d === 'left' || d === 'right';
+    return finish(g, 'laneArrow', turned ? 3.1 : 1.1, turned ? 1.1 : 3.1);
+  }
+
+  /* ---- deterministic placement from the road graph ---- */
+
+  var CLASS_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function nodeSeed(id) {
+    var h = 0;
+    for (var i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+    return 7300 + (h >>> 0) % 997;
+  }
+
+  /* Placement list for the paint decals, derived read-only from
+     RC.data.graph by the exact rule in the header. */
+  function intersectionMarkings() {
+    var out = [];
+    var graph = RC.data && RC.data.graph;
+    if (!graph || !graph.nodes || !graph.edges) return out;
+    var ids = Object.keys(graph.nodes).sort();
+    for (var k = 0; k < ids.length; k++) {
+      var id = ids[k];
+      var n = graph.nodes[id];
+      if (!n || n.class !== 'city') continue;
+      var inc = [];
+      for (var e = 0; e < graph.edges.length; e++) {
+        if (graph.edges[e].a === id || graph.edges[e].b === id) inc.push(graph.edges[e]);
+      }
+      if (inc.length < 3) continue;
+      var rng = mulberry32(nodeSeed(id));
+      for (var i = 0; i < inc.length; i++) {
+        var edge = inc[i];
+        if (edge.oneWay === 1 && edge.a === id) continue;
+        var other = graph.nodes[edge.a === id ? edge.b : edge.a];
+        if (!other) continue;
+        var dx = other.x - n.x, dz = other.z - n.z;
+        var len = Math.sqrt(dx * dx + dz * dz) || 1;
+        var ux = dx / len, uz = dz / len;
+        var w = CLASS_W[edge.class] || 12;
+        var r1 = rng(), r2 = rng(), r3 = rng();
+        var rotY = Math.atan2(ux, uz);
+        if (r1 < 0.75) {
+          out.push({ make: 'crosswalk', args: [w],
+            x: n.x + ux * (w / 2 + 2.5), z: n.z + uz * (w / 2 + 2.5), rotY: rotY });
+        }
+        if (r2 < 0.5) {
+          var dir = r3 < 0.6 ? 'straight' : (r3 < 0.85 ? 'left' : 'right');
+          out.push({ make: 'laneArrow', args: [dir],
+            x: n.x + ux * (w / 2 + 8) + uz * 1.75,
+            z: n.z + uz * (w / 2 + 8) - ux * 1.75, rotY: rotY });
+        }
+      }
+    }
+    return out;
+  }
+
   return {
     driveway: driveway,
     cropField: cropField,
     runwayStrip: runwayStrip,
     parkingLot: parkingLot,
-    parkPath: parkPath
+    parkPath: parkPath,
+    crosswalk: crosswalk,
+    laneArrow: laneArrow,
+    intersectionMarkings: intersectionMarkings
   };
 })();
