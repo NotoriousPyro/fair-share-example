@@ -3,13 +3,14 @@
  * RC.data.routes = {
  *   spawns: [ { nodeId, vehicleType, area } ],
  *   densities: { city, country, highway },
- *   ambulanceRoute: [ nodeIds ]
+ *   ambulanceRoute: [ nodeIds ],
+ *   policePursuit: { spawnAnchors: [ nodeIds ], loops: [ [ nodeIds ] ] }
  * }
  *
  * Pure data, classic script, self-registers on window.RC. No THREE, no DOM.
  * Units meters; north = -Z, east = +X (map-layout.md section 1). Graph:
  * RC.data.graph (js/data/map-graph.js); POIs: RC.data.pois (js/data/pois.js).
- * Read by the traffic and missions modules.
+ * Read by the traffic, missions and police modules.
  *
  * spawns — where ambient vehicles enter the road graph, derived from the
  * map areas (map-layout.md v2):
@@ -51,6 +52,29 @@
  * player AND ambulance inside the clinic marker). About 2.2 km, city
  * then country. All edges on this route are two-way; the one-way ramps
  * are not used.
+ *
+ * policePursuit — pursuit geometry for the police module, derived
+ * deterministically from RC.data.graph (same graph, same block):
+ * - spawnAnchors: where cruisers enter the graph. Every city-class
+ *   node on the grid perimeter — a city node whose x or z is the min
+ *   or max among city nodes, i.e. the outer ring of the 5x5 grid — in
+ *   graph declaration order, then the playable highway ends H2
+ *   (z=-300) and H4 (z=+300). H1/H5 are excluded: they sit beyond the
+ *   road-closed barriers (see spawns above).
+ * - loops: cycles a cruiser can drive repeatedly while pursuing, each
+ *   an ordered list of node ids in drive order; the last node connects
+ *   back to the first. Every consecutive pair (including the closing
+ *   pair) is an edge of RC.data.graph, one-way edges only in their
+ *   allowed direction:
+ *   [0] cityPerimeter — the outer ring of the city grid (North St,
+ *       5th Ave, South St, 1st Ave), street-class edges only, 1600 m;
+ *   [1] cityArterials — interior rectangle: Central Ave (arterial)
+ *       between North St and South St, back along 4th Ave, city-class
+ *       edges;
+ *   [2] highwayInterchange — H2-H3-H4 on the highway, off at the south
+ *       ramp RS1, back through the country connector N17-N19-N23-N4
+ *       and up the north ramp RN2 to H2; covers highway-class edges
+ *       plus the one-way ramps, all inside the playable extent.
  */
 window.RC = window.RC || {};
 RC.data = RC.data || {};
@@ -71,5 +95,15 @@ RC.data.routes = {
     { nodeId: 'C44', vehicleType: 'firetruck', area: 'city' }
   ],
   densities: { city: 6, country: 2, highway: 4 },
-  ambulanceRoute: ['C33', 'C32', 'C31', 'C41', 'C51', 'C52', 'C53', 'N9', 'N10', 'N20', 'N21', 'N22', 'N7', 'N6', 'N2']
+  ambulanceRoute: ['C33', 'C32', 'C31', 'C41', 'C51', 'C52', 'C53', 'N9', 'N10', 'N20', 'N21', 'N22', 'N7', 'N6', 'N2'],
+  policePursuit: {
+    spawnAnchors: ['C11', 'C12', 'C13', 'C14', 'C15', 'C21', 'C25', 'C31', 'C35',
+      'C41', 'C45', 'C51', 'C52', 'C53', 'C54', 'C55', 'H2', 'H4'],
+    loops: [
+      ['C11', 'C12', 'C13', 'C14', 'C15', 'C25', 'C35', 'C45', 'C55', 'C54',
+        'C53', 'C52', 'C51', 'C41', 'C31', 'C21'],
+      ['C13', 'C23', 'C33', 'C43', 'C53', 'C54', 'C44', 'C34', 'C24', 'C14'],
+      ['H2', 'H3', 'H4', 'RS1', 'N17', 'N19', 'N23', 'N4', 'RN2']
+    ]
+  }
 };
