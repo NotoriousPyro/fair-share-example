@@ -1,5 +1,13 @@
 /* Real Car — hud: dashboard, menus, minimap, save-aware Continue and touch controls.
-   All of its DOM is created here, from JS. */
+   All of its DOM is created here, from JS.
+   Minimap: world x/z project linearly onto the canvas (one uniform
+   scale, centered on the graph bounds). Road strokes are sized from
+   each road's real width (RC.roads.widths) times that scale, floored
+   and capped so every class stays visible — fixed pixel widths used
+   to draw every road ~30-40 m wide on screen, which merged the city
+   grid into a gray slab with the blocks lost inside it and blobbed
+   the ramp interchanges into diamonds on the highway instead of
+   reading as connections. */
 window.RC = window.RC || {};
 RC.hud = (function () {
   'use strict';
@@ -554,11 +562,15 @@ RC.hud = (function () {
     mapContext.fillRect(0, 0, width, height);
     mapContext.lineCap = 'round';
     mapContext.lineJoin = 'round';
+    /* Stroke width follows each road's real width at the map scale
+       (RC.roads.widths, the roads.js WIDTHS table), floored and
+       capped so every class stays visible at any zoom. */
+    var roadWidths = (RC.roads && RC.roads.widths) || { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
     data.segments.forEach(function (segment) {
       var a = project(segment.a);
       var b = project(segment.b);
       mapContext.strokeStyle = roadColor(segment.kind);
-      mapContext.lineWidth = segment.kind === 'arterial' || segment.kind === 'highway' ? 7 : 5;
+      mapContext.lineWidth = Math.max(1.5, Math.min(6, (roadWidths[segment.kind] || 12) * scale));
       mapContext.beginPath();
       mapContext.moveTo(a.x, a.y);
       mapContext.lineTo(b.x, b.y);
@@ -579,7 +591,10 @@ RC.hud = (function () {
     var player = project(carState.pos);
     mapContext.save();
     mapContext.translate(player.x, player.y);
-    mapContext.rotate(Math.PI - (carState.heading || 0));
+    /* Heading 0 drives north (-Z), which is up on this map (screen y
+       follows world z), so the dart rotates by -heading; the old
+       PI - heading pointed it exactly opposite the car's travel. */
+    mapContext.rotate(-(carState.heading || 0));
     mapContext.fillStyle = '#62d9ff';
     mapContext.strokeStyle = '#06121a';
     mapContext.lineWidth = 1.5;

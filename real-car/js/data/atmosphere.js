@@ -93,3 +93,24 @@ RC.data.atmosphere.headlights = {
   angle: 0.38,
   emissiveColor: '#fff6dd'
 };
+
+/* Weather states for the weather module (js/weather.js). Each state carries
+ * its own fog and light, and the module blends between them over the cycle
+ * below. clear repeats the daylight base keys above, so the merged base look
+ * is untouched. foggy is dense haze under a dimmer, flatter sun; its fog
+ * color is the horizon color again, so distant geometry dissolves into the
+ * sky band with no seam (horizon and fog share a color, as above). Times in
+ * seconds, colors CSS hex, distances meters. */
+RC.data.atmosphere.weather = {
+  cycle: { clear: 45, transition: 10, foggy: 45 },
+  states: {
+    clear: {
+      fog: { color: '#9ec4e4', near: 90, far: 420 },
+      sun: { intensity: 2.2, color: '#fff1de' }
+    },
+    foggy: {
+      fog: { color: '#9ec4e4', near: 20, far: 130 },
+      sun: { intensity: 1.1, color: '#e6e6e6' }
+    }
+  }
+};

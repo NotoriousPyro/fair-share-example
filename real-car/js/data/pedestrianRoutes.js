@@ -40,9 +40,12 @@
  * - class street or arterial: draw r1, r2. Route side +1 with
  *   inset = 8 + floor(r1 * 5); route side -1 with
  *   inset = 8 + floor(r2 * 5). Both sides always get a route.
- * - class country (sparse): draw r1; when r1 >= 0.25 the edge gets
- *   no route. Otherwise draw r2 (side = r2 < 0.5 ? +1 : -1) and r3
- *   (inset = 8 + floor(r3 * 5)); one route only.
+ * - class country: an exact seeded quarter of the country edges gets
+ *   one route each. Each country edge's first draw r1 is its score;
+ *   the round(countryTotal / 4) edges with the lowest scores (ties
+ *   by graph order) are selected. A selected edge draws r2 (side =
+ *   r2 < 0.5 ? +1 : -1) and r3 (inset = 8 + floor(r3 * 5)); one
+ *   route only, on the gravel shoulder.
  * - class highway or ramp: no routes (guardrail / grass).
  * Waypoints of a route: with u = unit(a->b), len = |b - a| and
  * r = (-u.z, u.x) the right-hand normal of a->b, the route covers
@@ -65,7 +68,6 @@ RC.data.pedestrianRoutes = (function () {
 
   var OFFSETS = { street: 7.5, arterial: 9.5, country: 4.5 };
   var STEP = 10;
-  var SPARSE_CHANCE = 0.25;
 
   function fnv1a(str) {
     var h = 2166136261;
@@ -133,12 +135,27 @@ RC.data.pedestrianRoutes = (function () {
   function derive(graph) {
     var routes = [];
     if (!graph || !graph.nodes || !graph.edges) return routes;
-    graph.edges.forEach(function (edge) {
+    /* Country selection: an exact seeded quarter. Each country edge's
+       first draw is its score; the lowest-scoring quarter (ties by
+       graph order) gets a route. */
+    var country = [];
+    graph.edges.forEach(function (edge, i) {
+      if (edge.class !== 'country') return;
+      country.push({ i: i, score: mulberry32(fnv1a(edge.a + '-' + edge.b))() });
+    });
+    var quarter = Math.round(country.length / 4);
+    var chosen = {};
+    country.slice().sort(function (p, q) {
+      return p.score - q.score || p.i - q.i;
+    }).slice(0, quarter).forEach(function (c) { chosen[c.i] = true; });
+
+    graph.edges.forEach(function (edge, i) {
       var cls = edge.class;
       if (cls !== 'street' && cls !== 'arterial' && cls !== 'country') return;
       var rng = mulberry32(fnv1a(edge.a + '-' + edge.b));
       if (cls === 'country') {
-        if (rng() >= SPARSE_CHANCE) return;
+        rng();                 /* r1: the selection score drawn above */
+        if (!chosen[i]) return;
         var side = rng() < 0.5 ? 1 : -1;
         var inset = 8 + Math.floor(rng() * 5);
         var route = buildRoute(graph, edge, side, inset);
