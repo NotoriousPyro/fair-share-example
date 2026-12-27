@@ -102,7 +102,11 @@ RC.data.introScenes = [
     card: 3,
     textRef: 'RC.data.missions.intro.cards[2]',
     camera: {
-      pos: { x: -491.36, y: 3.52, z: -157.82 },
+      /* Same view ray as the pinned framing, pulled to 65% of the distance
+         so the wheel-in-front-of-the-driver-seat arrangement reads clearly
+         at both viewports; the whole interior plus the seated passenger
+         still fits the portrait frame. */
+      pos: { x: -493.26, y: 2.57, z: -155.08 },
       target: { x: -496.8, y: 0.8, z: -150.0 }
     },
     props: [

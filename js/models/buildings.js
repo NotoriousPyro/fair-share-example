@@ -58,8 +58,8 @@
  *                   door with small canopy and step on +X = the x=100
  *                   road side (map-layout.md sec.8/9; doorSide '+x').
  *                   Canopy overhang in userData.overhang.
- *   house(variant)  10-14 x 8-12, walls 5-7 + gable roof — generic city
- *                   house; variant (any value, default 0) deterministically
+ *   house(variant, heightM?) 10-14 x 8-12, walls 5-7 (or the given
+ *                   heightM) + gable roof — generic city house; variant (any value, default 0) deterministically
  *                   picks wall color, roof color, size, ridge direction
  *                   and chimney. Door, two framed windows and step on +Z
  *                   (default; the world rotates via userData.doorSide).
@@ -164,14 +164,26 @@
 
   /* Building box: the four walls get the window facade, top and bottom
    * stay plain (the roof covers the top). Material order is
-   * +x, -x, +y, -y, +z, -z; the x faces are d wide, the z faces w wide. */
+   * +x, -x, +y, -y, +z, -z; the x faces are d wide, the z faces w wide.
+   * opts.plainFaces lists faces ('+x','-x','+z','-z') that carry explicit
+   * door/window features: those stay plain wall so the tiling facade
+   * windows do not double up behind the featured panes. */
   function buildingBox(w, h, d, wallCss, opts) {
+    opts = opts || {};
+    var plainFaces = opts.plainFaces || {};
     var sideX = facadeMat(d, h, wallCss, opts);
     var sideZ = facadeMat(w, h, wallCss, opts);
     var plain = mat(wallCss, 0.8);
     var m = prep(new THREE.Mesh(
       new THREE.BoxGeometry(w, h, d),
-      [sideX, sideX, plain, plain, sideZ, sideZ]
+      [
+        plainFaces['+x'] ? plain : sideX,
+        plainFaces['-x'] ? plain : sideX,
+        plain,
+        plain,
+        plainFaces['+z'] ? plain : sideZ,
+        plainFaces['-z'] ? plain : sideZ
+      ]
     ));
     m.position.y = h / 2;
     return m;
@@ -285,7 +297,7 @@
     var g = new THREE.Group();
     g.name = 'shop';
     var W = 12, D = 10, H = 5;
-    g.add(buildingBox(W, H, D, '#d9b48a', { bay: 3 }));
+    g.add(buildingBox(W, H, D, '#d9b48a', { bay: 3, plainFaces: { '-x': true } }));
     g.add(box(W + 0.4, 0.6, D + 0.4, mat('#b89a72', 0.8), 0, H, 0));
     /* shopfront on -X (2nd Ave side, where the Q1 marker sits) */
     g.add(windowPane(5, 2.2, '-x', W, D, -2.4, 1.0, '#f0ece0'));
@@ -309,7 +321,7 @@
     g.name = 'blueHouse';
     var W = 14, D = 12, H = 6;
     var BLUE = '#2f6fd0';
-    g.add(buildingBox(W, H, D, BLUE, { bay: 3.2, frameCss: '#ffffff' }));
+    g.add(buildingBox(W, H, D, BLUE, { bay: 3.2, frameCss: '#ffffff', plainFaces: { '-z': true } }));
     [[-W / 2, -D / 2], [W / 2, -D / 2], [-W / 2, D / 2], [W / 2, D / 2]].forEach(function (p) {
       g.add(box(0.3, H, 0.3, mat('#ffffff', 0.5), p[0], 0, p[1]));
     });
@@ -477,17 +489,20 @@
     return hsh;
   }
 
-  function house(variant) {
+  function house(variant, heightM) {
     var hsh = hashVariant(variant);
     var W = 10 + (hsh % 3) * 2;
     var D = 8 + ((hsh >> 3) % 3) * 2;
-    var H = 5 + ((hsh >> 6) % 3);
+    /* Optional explicit wall height (placement data uses it for the
+       sec.7 start-area override, low houses 6-10 m); default keeps the
+       deterministic 5-7 m range. */
+    var H = heightM || 5 + ((hsh >> 6) % 3);
     var wall = HOUSE_WALLS[(hsh >> 9) % HOUSE_WALLS.length];
     var roofC = HOUSE_ROOFS[(hsh >> 12) % HOUSE_ROOFS.length];
     var alongX = ((hsh >> 15) % 2) === 0;
     var g = new THREE.Group();
     g.name = 'house';
-    g.add(buildingBox(W, H, D, wall, { bay: 3 }));
+    g.add(buildingBox(W, H, D, wall, { bay: 3, plainFaces: { '+z': true } }));
     var roof = gableRoof(W, D, 2.2 + ((hsh >> 17) % 2) * 0.8, mat(roofC, 0.7), alongX);
     roof.position.y = H;
     g.add(roof);
