@@ -2,6 +2,7 @@
  *
  * Key values are KeyboardEvent.code strings. PointerDrag is the road-view
  * drag gesture for a mouse or touch pointer, not a keyboard code.
+ * PointerClick is a click or tap on the road view, not a keyboard code.
  * Touch rects are {x, y, w, h} normalized to the 390x844 portrait viewport
  * and measured from its top-left corner. The zones are disjoint and large
  * enough for fingers; the road view between them remains draggable.
@@ -19,6 +20,8 @@ RC.data.inputMap = {
     steerRight: ['KeyD', 'ArrowRight'],
     camera: ['KeyC'],
     lookAround: ['PointerDrag'],
+    enterExit: ['KeyE'],
+    fire: ['Space', 'PointerClick'],
     pause: ['Escape'],
     mute: ['KeyM']
   },
@@ -30,6 +33,8 @@ RC.data.inputMap = {
     brake: { x: 0.52, y: 0.78, w: 0.20, h: 0.18 },
     cameraButton: { x: 0.76, y: 0.02, w: 0.20, h: 0.12 },
     pauseButton: { x: 0.76, y: 0.30, w: 0.20, h: 0.12 },
+    enterExitButton: { x: 0.76, y: 0.44, w: 0.20, h: 0.12 },
+    fireButton: { x: 0.76, y: 0.58, w: 0.20, h: 0.12 },
     muteButton: { x: 0.76, y: 0.16, w: 0.20, h: 0.12 }
   },
 
