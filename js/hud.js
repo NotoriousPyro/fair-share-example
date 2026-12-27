@@ -432,12 +432,11 @@ RC.hud = (function () {
   function enhancePassed() {
     var passed = document.getElementById('passed');
     if (!passed) return;
+    /* The overlay's title and subtitle are owned by app.js (the mission
+       pass text and the round-complete flow set them); only the button
+       label is aligned here with the UI texts canon. */
     var back = passed.querySelector('button');
     if (back && back.textContent !== 'Main menu') back.textContent = 'Main menu';
-    var subtitle = passed.querySelector('.subtitle');
-    if (subtitle && RC.app.getState() === 'passed' && subtitle.textContent !== 'Nice driving.') {
-      subtitle.textContent = 'Nice driving.';
-    }
     observeState();
   }
 
