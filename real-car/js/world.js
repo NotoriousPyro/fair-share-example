@@ -82,7 +82,14 @@
  *   - The sun (RC.core.sun) follows the player car so the shadow camera
  *     (±130 m) covers the area being driven; shadow.normalBias = 0.08
  *     (model convention); fog/sky/ambient from
- *     RC.data.atmosphere.
+ *     RC.data.atmosphere. The sun ANGLE is a shared input: when the day
+ *     cycle module (RC.daycycle) is present, followSun reads its
+ *     direction — an exposed direction member wins, otherwise the angle
+ *     is derived from the module's phase and the same atmosphere
+ *     presets — and places the sun from it, so the cycle's low evening
+ *     sun is authoritative; without the module, or when it exposes
+ *     nothing readable, the fixed daylight direction applies and
+ *     behavior is unchanged.
  *
  * Conventions: classic script, self-registers on window.RC, touches
  * THREE only inside function bodies (script order never matters), meters,
@@ -1197,17 +1204,74 @@ RC.world = (function () {
     }
   }
 
+  /* Unit vector from sun angles; azimuth clockwise from north (-Z),
+     east (+X) at 90 deg — same convention as applyAtmosphere. */
+  function dirFromAngles(azimuthDeg, elevationDeg) {
+    var az = azimuthDeg * Math.PI / 180;
+    var el = elevationDeg * Math.PI / 180;
+    return new THREE.Vector3(
+      Math.sin(az) * Math.cos(el),
+      Math.sin(el),
+      -Math.cos(az) * Math.cos(el)
+    ).normalize();
+  }
+
+  /* The atmosphere preset a cycle phase name refers to: 'day' is the
+     flat keys, 'evening' the .dusk preset, 'night' the .night preset. */
+  function sunPreset(atmo, name) {
+    var preset = name === 'evening' ? atmo.dusk : name === 'night' ? atmo.night : atmo;
+    return preset && preset.sun ? preset.sun : null;
+  }
+
+  /* Shared sun-direction input. When the day cycle module is present,
+     read its direction: an exposed member (sunDirection/direction, as
+     angles, a vector, or a function returning either) wins; otherwise
+     the angle is derived from the module's phase (or stateAt(time))
+     blended over the shared atmosphere presets. Returns null when the
+     module is absent or exposes nothing readable — the caller then uses
+     the fixed daylight direction, so behavior without the module is
+     unchanged. Read lazily every frame: script order never matters. */
+  function cycleSunDir() {
+    var dc = RC.daycycle;
+    if (!dc) return null;
+    var d = dc.sunDirection;
+    if (typeof d === 'function') d = d();
+    if (!d) d = dc.direction;
+    if (typeof d === 'function') d = d();
+    if (d && typeof d.azimuthDeg === 'number' && typeof d.elevationDeg === 'number') {
+      return dirFromAngles(d.azimuthDeg, d.elevationDeg);
+    }
+    if (d && typeof d.x === 'number' && typeof d.y === 'number' && typeof d.z === 'number') {
+      return new THREE.Vector3(d.x, d.y, d.z).normalize();
+    }
+    var ph = dc.phase;
+    if (!ph && typeof dc.stateAt === 'function' && typeof dc.time === 'function') {
+      ph = dc.stateAt(dc.time());
+    }
+    var atmo = RC.data && RC.data.atmosphere;
+    if (ph && atmo && atmo.sun) {
+      var a = sunPreset(atmo, ph.from), b = sunPreset(atmo, ph.to);
+      if (a && b) {
+        var k = ph.blend || 0;
+        return dirFromAngles(
+          a.azimuthDeg + (b.azimuthDeg - a.azimuthDeg) * k,
+          a.elevationDeg + (b.elevationDeg - a.elevationDeg) * k
+        );
+      }
+    }
+    return null;
+  }
+
   function followSun() {
     if (!sun || !sunDir || !startPos) return;
-    /* When the day cycle module is present it owns the sun position — it
-       writes the blended position every frame — so this yields to it.
-       Until then the fixed daylight direction below applies. */
-    if (RC.daycycle && typeof RC.daycycle.isNight === 'function') return;
+    /* The cycle's direction when the module presents one, else the
+       fixed daylight direction — the sun always follows the player. */
+    var dir = cycleSunDir() || sunDir;
     var p = (RC.car && RC.car.state && RC.car.state.pos) || startPos;
     sun.position.set(
-      p.x + sunDir.x * SUN_DIST,
-      p.y + sunDir.y * SUN_DIST,
-      p.z + sunDir.z * SUN_DIST
+      p.x + dir.x * SUN_DIST,
+      p.y + dir.y * SUN_DIST,
+      p.z + dir.z * SUN_DIST
     );
     sun.target.position.set(p.x, 0, p.z);
     sun.target.updateMatrixWorld();
