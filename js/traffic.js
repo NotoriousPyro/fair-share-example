@@ -46,11 +46,17 @@
  *   dusk preset's headlamp params (RC.data.atmosphere.headlights) with
  *   the lamps on. Lamp emissive only — light cones belong to the
  *   vehicle models.
- * - Emergency vehicles (ambulance, firetruck) flash their light bar /
- *   beacons (userData.lightbar / userData.beacons materials) and run
- *   the siren through RC.audio.siren(type) when near the player —
- *   one ambient siren channel, so the nearest emergency vehicle within
- *   70 m owns it; silence when none is near.
+ * - Emergency vehicles (ambulance, firetruck) drive SILENT like normal
+ *   traffic (leader directive): no siren, no light bar flash, and they
+ *   obey lights like any other vehicle. Siren and light bar run only
+ *   when dispatched — the siren state comes solely from the dispatch
+ *   module setting mesh.userData.sirenActive = true on the dispatched
+ *   vehicle (no other source; until dispatch exists, no vehicle has an
+ *   active siren). A siren-active vehicle has right of way at lights
+ *   (slows, proceeds when the box is clear) and same-lane traffic ahead
+ *   of it yields (stops and pulls toward the edge) — both dormant until
+ *   dispatch sets the flag. On narrow country roads the pull-over
+ *   clearance is tight (maker choice, kept simple per the ruling).
  * - Speeds per road class (map sec.4, calmed): city ~12 m/s, country
  *   ~18, highway ~24, ramps ~11, slower through intersections.
  *
@@ -306,6 +312,20 @@ RC.traffic = (function () {
     } catch (e) { return 'green'; }
   }
 
+  /* is the intersection box around nodeId free of other vehicles? */
+  function boxClear(nodeId, self) {
+    var nd = nodes[nodeId];
+    if (!nd) return true;
+    var r = (nodeWidth[nodeId] || 12) / 2 + 2;
+    for (var i = 0; i < vehicles.length; i++) {
+      var o = vehicles[i];
+      if (o === self || o.dead) continue;
+      var dx = o.x - nd.x, dz = o.z - nd.z;
+      if (dx * dx + dz * dz < r * r) return false;
+    }
+    return true;
+  }
+
   function chooseNextEdge(v, endNode) {
     var list = incident[endNode] || [];
     var cands = [];
@@ -368,7 +388,21 @@ RC.traffic = (function () {
     var stopDist = (nodeWidth[endNode] || 12) / 2 + 3;
     if (distToNode < 45) {
       var light = lightFor(v, endNode, f);
-      if (light !== 'green') {
+      var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
+      if (light !== 'green' && sirenOn) {
+        /* right of way (leader ruling): a siren-active vehicle does not
+           hold at red — it slows and proceeds when the box is clear,
+           waiting before the line only while another vehicle occupies
+           it. Dormant until dispatch sets userData.sirenActive. */
+        if (distToNode <= stopDist + 0.3 && !boxClear(endNode, v)) {
+          v.progress = poly.len - stopDist;
+          if (v.progress < 0) v.progress = 0;
+          v.speed = 0;
+          placeVehicle(v);
+          return;
+        }
+        target = Math.min(target, 5);
+      } else if (light !== 'green') {
         if (distToNode <= stopDist + 0.3) {
           v.progress = poly.len - stopDist;
           if (v.progress < 0) v.progress = 0;
@@ -383,31 +417,15 @@ RC.traffic = (function () {
       }
     }
 
-    /* player avoidance: slow for the player ahead in the lane, hard
-       stop close in — traffic never drives through the player */
-    var pp = playerPos();
-    if (pp) {
-      var rx = pp.x - v.x, rz = pp.z - v.z;
-      var dist = Math.sqrt(rx * rx + rz * rz);
-      var ahead = rx * f.x + rz * f.z;
-      var lateral = Math.abs(rx * -f.z + rz * f.x);
-      /* hard stop only for the player directly ahead in this lane —
-         oncoming traffic in the other lane passes without stopping */
-      if (dist < 4.2 && ahead > -0.5 && lateral < 2.6) {
-        v.speed = 0;
-        placeVehicle(v);
-        return;
-      }
-      if (ahead > 0 && dist < 14 && lateral < 3.2) {
-        target = Math.min(target, Math.max(0, (dist - 5.5) * 1.2));
-      }
-    }
-
     /* collision course with the player, including oncoming (leader
        ruling): project both paths forward; if they meet within 3 s,
        swerve toward the right edge of the road or stop when the course
-       is imminent or there is no room. Normal oncoming passing in the
-       other lane projects a wide separation and is left alone. */
+       is imminent or there is no room. Evaluated before the close-in
+       hard stop below, so a stopped vehicle keeps its swerve instead of
+       drifting back into the player's path while the player passes.
+       Normal oncoming passing in the other lane projects a wide
+       separation and is left alone. */
+    var pp = playerPos();
     if (pp && RC.car && RC.car.state && typeof RC.car.state.heading === 'number') {
       var cst = RC.car.state;
       var pvx = -Math.sin(cst.heading) * cst.speed;
@@ -439,6 +457,61 @@ RC.traffic = (function () {
             }
           }
         }
+      }
+      /* hold the swerve while the player is still near and not clearly
+         past: a crawling player can fall outside the 3 s projection
+         mid-approach, and the swerve must not decay back into the
+         player's path while they pass. Released once the player is
+         clearly behind or far away, so the vehicle returns to its lane. */
+      if (!v.swerveTarget && (v.swerve || 0) > 0.05) {
+        var hdx = pp.x - v.x, hdz = pp.z - v.z;
+        var hdist = Math.sqrt(hdx * hdx + hdz * hdz);
+        var hahead = hdx * f.x + hdz * f.z;
+        if (hdist < 12 && hahead > -8) {
+          v.swerveTarget = v.swerve;
+        }
+      }
+    }
+
+    /* player avoidance: slow for the player ahead in the lane, hard
+       stop close in — traffic never drives through the player */
+    if (pp) {
+      var rx = pp.x - v.x, rz = pp.z - v.z;
+      var dist = Math.sqrt(rx * rx + rz * rz);
+      var ahead = rx * f.x + rz * f.z;
+      var lateral = Math.abs(rx * -f.z + rz * f.x);
+      /* hard stop only for the player directly ahead in this lane —
+         oncoming traffic in the other lane passes without stopping */
+      if (dist < 4.2 && ahead > -0.5 && lateral < 2.6) {
+        v.speed = 0;
+        placeVehicle(v);
+        return;
+      }
+      if (ahead > 0 && dist < 14 && lateral < 3.2) {
+        target = Math.min(target, Math.max(0, (dist - 5.5) * 1.2));
+      }
+    }
+
+    /* yield to an approaching siren-active emergency vehicle behind in
+       the same lane (leader ruling; maker choice kept simple): stop and
+       pull toward the edge while it passes. Dormant until dispatch sets
+       userData.sirenActive on the emergency vehicle. */
+    for (var yi = 0; yi < vehicles.length; yi++) {
+      var ev = vehicles[yi];
+      if (ev === v || ev.dead || !ev.emergency) continue;
+      if (!ev.mesh || !ev.mesh.userData || !ev.mesh.userData.sirenActive) continue;
+      if (ev.edge !== v.edge || ev.dir !== v.dir) continue;
+      var ydx = v.x - ev.x, ydz = v.z - ev.z;
+      var yAhead = ydx * f.x + ydz * f.z;      /* I am ahead of it */
+      var yLat = Math.abs(ydx * -f.z + ydz * f.x);
+      if (yAhead > 0 && yAhead < 25 && yLat < 2.6) {
+        var yRoom = widthOf(cls) / 2 - LANE - 1.0;
+        if (yRoom > 0.4) {
+          v.swerveTarget = Math.max(v.swerveTarget || 0, yRoom);
+        }
+        v.speed = 0;
+        placeVehicle(v);
+        return;
       }
     }
 
@@ -501,7 +574,10 @@ RC.traffic = (function () {
   }
 
   function flashLights(v) {
-    if (!v.emergency || !v.mesh.userData) return;
+    /* light bar / beacons only when dispatched (leader directive): the
+       dispatch module sets mesh.userData.sirenActive; ambient emergency
+       vehicles drive silent like normal traffic */
+    if (!v.emergency || !v.mesh.userData || !v.mesh.userData.sirenActive) return;
     var phase = (time * 3 + v.phase) % 1;
     var on = phase < 0.5;
     var bar = v.mesh.userData.lightbar;
@@ -524,6 +600,10 @@ RC.traffic = (function () {
     for (var i = 0; i < vehicles.length; i++) {
       var v = vehicles[i];
       if (!v.emergency || v.dead) continue;
+      /* siren only for dispatched vehicles (leader directive): the
+         dispatch module sets mesh.userData.sirenActive; ambient
+         emergency vehicles are silent */
+      if (!v.mesh || !v.mesh.userData || !v.mesh.userData.sirenActive) continue;
       var dx = v.x - pp.x, dz = v.z - pp.z;
       var d2 = dx * dx + dz * dz;
       if (d2 < bestD) { bestD = d2; best = v; }
