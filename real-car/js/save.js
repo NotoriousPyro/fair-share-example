@@ -1,4 +1,6 @@
-/* Real Car — save: progress and settings in localStorage. */
+/* Real Car — save: progress, settings and the wallet in localStorage.
+ * The wallet (starting cash) pays corner-shop restocks and the busted
+ * fine; it persists across reloads like the other fields. */
 window.RC = window.RC || {};
 RC.save = (function () {
   'use strict';
@@ -10,6 +12,7 @@ RC.save = (function () {
     cameraMode: 'chase',
     introSeen: false,
     controlsSeen: false,
+    wallet: 200,          /* starting cash; restocks and fines draw from it */
     quests: {}
   };
   var data = null;
@@ -85,6 +88,25 @@ RC.save = (function () {
     return !!(q && Object.prototype.hasOwnProperty.call(q, questId) && q[questId]);
   }
 
+  function wallet() {
+    return load().wallet;
+  }
+
+  function addWallet(n) {
+    if (!(n > 0)) return wallet();
+    load().wallet += n;
+    save();
+    return load().wallet;
+  }
+
+  function spendWallet(n) {
+    var w = load();
+    if (!(n > 0) || w.wallet < n) return false;
+    w.wallet -= n;
+    save();
+    return true;
+  }
+
   return {
     key: KEY,
     defaults: defaults,
@@ -94,6 +116,9 @@ RC.save = (function () {
     markIntroSeen: markIntroSeen,
     markControlsSeen: markControlsSeen,
     markQuestCompleted: markQuestCompleted,
-    isQuestCompleted: isQuestCompleted
+    isQuestCompleted: isQuestCompleted,
+    wallet: wallet,
+    addWallet: addWallet,
+    spendWallet: spendWallet
   };
 })();
