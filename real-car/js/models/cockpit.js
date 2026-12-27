@@ -3,13 +3,17 @@
  * RC.models.cockpit = { dashboard(), wheel(), seat(), frame() }
  *
  * All parts are built in interior coordinates, in meters, +Y up, and the
- * driver looks towards -Z (north). The driver-eye camera sits at about
- * (0, 1.2, 0) looking -Z; the interior origin is y = 0 and the floor pan
+ * driver looks towards -Z (north). The driver sits on the LEFT side of the
+ * cabin: every driver-side part pre-offsets its geometry by DRIVER_X
+ * inside its group, so the group origin stays the shared interior origin
+ * (consumers place all parts at one point, and car.js shifts a seat clone
+ * +0.56 to make the passenger seat, which lands at +0.28). The driver-eye
+ * camera sits at about (DRIVER_X, 1.2, 0) looking -Z (tuning
+ * camera.cockpitEye); the interior origin is y = 0 and the floor pan
  * top built into frame() (y = 0.04) is the visual floor the seat rails
  * rest on. Add the four returned groups
  * to one root placed at the car's interior origin and the interior lands
- * around that camera. seat() is built for the driver at x = 0; clone it and
- * set position.x to place a passenger seat (about +0.56 in this cabin).
+ * around that camera.
  *
  * Conventions: classic script, self-registers on window.RC, touches THREE
  * only inside function bodies (script order never matters), no external
@@ -30,6 +34,13 @@ RC.models = RC.models || {};
 
 RC.models.cockpit = (function () {
   'use strict';
+
+  /* Driver-side x offset: the left seat of the cabin (cab half width is
+     0.85, seat width 0.53, so -0.28 leaves room for the passenger seat
+     at +0.28 and both door sills). Driver-side parts pre-offset their
+     geometry by this inside their group so the group origin stays the
+     shared interior origin. */
+  var DRIVER_X = -0.28;
 
   function lambert(color, emissive, emissiveIntensity) {
     var m = new THREE.MeshLambertMaterial({ color: color });
@@ -74,10 +85,12 @@ RC.models.cockpit = (function () {
   }
 
   /* Dashboard: full-width dash with a top pad, an instrument binnacle with
-     two emissive gauges and warning lights, a center stack with an
-     emissive screen, and a passenger panel line. The driver faces -Z, so
-     the dash body sits at negative z and its faces look back towards +Z.
-     Driver-facing surface at z = -0.68, about 0.68 m from the eye. */
+     two emissive gauges and warning lights (pre-offset to the driver side,
+     DRIVER_X, so the cluster sits in front of the driver seat), a center
+     stack with an emissive screen, and a passenger panel line. The driver
+     faces -Z, so the dash body sits at negative z and its faces look back
+     towards +Z. Driver-facing surface at z = -0.68, about 0.68 m from the
+     eye. */
   function dashboard() {
     var g = new THREE.Group();
     g.name = 'cockpit-dashboard';
@@ -95,27 +108,30 @@ RC.models.cockpit = (function () {
     /* lower panel, set back to leave footwell room: y 0.30..0.76 */
     g.add(box(1.72, 0.46, 0.27, lower, 0, 0.53, -1.095));
 
-    /* instrument binnacle hood over the cluster */
-    g.add(box(0.42, 0.08, 0.14, pad, 0, 1.03, -0.715));
+    /* instrument binnacle hood over the cluster, in front of the driver */
+    var cluster = new THREE.Group();
+    cluster.position.x = DRIVER_X;
+    g.add(cluster);
+    cluster.add(box(0.42, 0.08, 0.14, pad, 0, 1.03, -0.715));
     /* cluster face panel, slightly proud of the dash face */
-    g.add(box(0.38, 0.15, 0.045, lambert(0x0b0d11), 0, 0.935, -0.6975));
+    cluster.add(box(0.38, 0.15, 0.045, lambert(0x0b0d11), 0, 0.935, -0.6975));
 
     var speedo = gauge(0.072, 2.3, 0x3fa9ff);
     speedo.position.set(-0.088, 0.935, -0.674);
-    g.add(speedo);
+    cluster.add(speedo);
     var tach = gauge(0.072, 0.9, 0x3fa9ff);
     tach.position.set(0.088, 0.935, -0.674);
-    g.add(tach);
+    cluster.add(tach);
 
     /* warning light dots on a small strip left of the binnacle */
-    g.add(box(0.035, 0.15, 0.015, lambert(0x0b0d11), -0.245, 0.87, -0.6875));
+    cluster.add(box(0.035, 0.15, 0.015, lambert(0x0b0d11), -0.245, 0.87, -0.6875));
     var lights = [
       [0xff3b30, 0.82],
       [0xffb340, 0.87],
       [0x34c759, 0.92]
     ];
     for (var i = 0; i < lights.length; i++) {
-      g.add(disc(0.006, lambert(0x0a0a0a, lights[i][0], 0.8), -0.245, lights[i][1], -0.679));
+      cluster.add(disc(0.006, lambert(0x0a0a0a, lights[i][0], 0.8), -0.245, lights[i][1], -0.679));
     }
 
     /* infotainment screen on the dash face, right of the wheel */
@@ -128,17 +144,22 @@ RC.models.cockpit = (function () {
 
   /* Steering wheel: rim, hub and three spokes on a spin group exposed as
      userData.wheel (rotate .rotation.z to steer), on a tilted column with
-     a stalk towards the dash. Center at (0, 0.96, -0.60), about 0.6 m from
-     the eye, tilted back; spokes at 10 and 2 o'clock plus 6 o'clock leave
-     the gauge band clear. */
+     a stalk towards the dash. Pre-offset to the driver side (DRIVER_X) so
+     it sits in front of the driver seat, not the cabin center. Center at
+     (DRIVER_X, 0.96, -0.60), about 0.6 m from the eye, tilted back;
+     spokes at 10 and 2 o'clock plus 6 o'clock leave the gauge band clear. */
   function wheel() {
     var g = new THREE.Group();
     g.name = 'cockpit-wheel';
 
+    var side = new THREE.Group();
+    side.position.x = DRIVER_X;
+    g.add(side);
+
     var column = new THREE.Group();
     column.position.set(0, 0.96, -0.6);
     column.rotation.x = -0.35;
-    g.add(column);
+    side.add(column);
 
     var spin = new THREE.Group();
     column.add(spin);
@@ -173,39 +194,45 @@ RC.models.cockpit = (function () {
     var stalk = new THREE.Mesh(stalkGeo, lambert(0x1d1f24));
     stalk.position.set(0, 0.915, -0.645);
     stalk.rotation.x = 1.05;
-    g.add(stalk);
+    side.add(stalk);
 
     g.userData.wheel = spin;
     g.userData.size = { x: 0.38, z: 0.22, height: 0.38 };
     return g;
   }
 
-  /* One seat, built for the driver at x = 0 with its origin on the floor:
-     cushion, bolsters, reclined backrest with bolsters, headrest, rails.
-     Clone and set position.x for a passenger seat. */
+  /* One seat, pre-offset to the driver side (DRIVER_X) with its origin on
+     the floor: cushion, bolsters, reclined backrest with bolsters,
+     headrest, rails. The group origin stays the shared interior origin, so
+     car.js shifts a clone +0.56 in x to place the passenger seat (landing
+     at +0.28). */
   function seat() {
     var g = new THREE.Group();
     g.name = 'cockpit-seat';
 
+    var side = new THREE.Group();
+    side.position.x = DRIVER_X;
+    g.add(side);
+
     var fabric = lambert(0x26282e);
     var bolster = lambert(0x1e2025);
 
-    g.add(box(0.5, 0.11, 0.5, fabric, 0, 0.465, 0.18));
-    g.add(box(0.06, 0.13, 0.48, bolster, -0.235, 0.48, 0.18));
-    g.add(box(0.06, 0.13, 0.48, bolster, 0.235, 0.48, 0.18));
+    side.add(box(0.5, 0.11, 0.5, fabric, 0, 0.465, 0.18));
+    side.add(box(0.06, 0.13, 0.48, bolster, -0.235, 0.48, 0.18));
+    side.add(box(0.06, 0.13, 0.48, bolster, 0.235, 0.48, 0.18));
 
     var back = new THREE.Group();
     back.position.set(0, 0.5, 0.43);
     back.rotation.x = 0.16;
-    g.add(back);
+    side.add(back);
     back.add(box(0.5, 0.6, 0.1, fabric, 0, 0.3, 0.02));
     back.add(box(0.06, 0.58, 0.11, bolster, -0.235, 0.3, 0.02));
     back.add(box(0.06, 0.58, 0.11, bolster, 0.235, 0.3, 0.02));
     back.add(box(0.26, 0.16, 0.09, fabric, 0, 0.7, 0.03));
 
     var railMat = lambert(0x3a3d44);
-    g.add(box(0.04, 0.04, 0.55, railMat, -0.18, 0.06, 0.18));
-    g.add(box(0.04, 0.04, 0.55, railMat, 0.18, 0.06, 0.18));
+    side.add(box(0.04, 0.04, 0.55, railMat, -0.18, 0.06, 0.18));
+    side.add(box(0.04, 0.04, 0.55, railMat, 0.18, 0.06, 0.18));
 
     g.userData.size = { x: 0.53, z: 0.85, height: 1.3 };
     return g;

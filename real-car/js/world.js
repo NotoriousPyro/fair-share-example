@@ -531,7 +531,18 @@ RC.world = (function () {
     function roadMat(key, texName, tile, css) {
       if (mats[key]) return mats[key];
       var m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 });
-      if (RC.textures && typeof RC.textures[texName] === 'function') m.map = RC.textures[texName]();
+      if (RC.textures && typeof RC.textures[texName] === 'function') {
+        m.map = RC.textures[texName]();
+        /* Gravel must keep its true size at driving (grazing) angles:
+           without anisotropy the mip chain smears the stones into big
+           soft blobs down the road. Clamp to what the renderer supports. */
+        var maxAniso = 1;
+        if (RC.core && RC.core.renderer && RC.core.renderer.capabilities &&
+            typeof RC.core.renderer.capabilities.getMaxAnisotropy === 'function') {
+          maxAniso = RC.core.renderer.capabilities.getMaxAnisotropy();
+        }
+        if (maxAniso > 1) m.map.anisotropy = maxAniso;
+      }
       m.color = new THREE.Color(css);
       mats[key] = m;
       return m;
@@ -934,7 +945,7 @@ RC.world = (function () {
       var obj;
       if (p.model === 'nature.fence') obj = fn(p.variant);       /* variant = length */
       else if (p.model === 'nature.tree') obj = fn(p.variant);
-      else if (p.model === 'buildings.house') obj = fn(p.variant);
+      else if (p.model === 'buildings.house') obj = fn(p.variant, p.height);
       else obj = fn();
       if (!obj) continue;
       obj.position.set(p.x, 0, p.z);

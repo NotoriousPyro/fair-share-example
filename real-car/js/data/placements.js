@@ -1,6 +1,6 @@
 /* Real Car — placement list data.
  *
- * RC.data.placements = [{ model, poi?, x, z, rotationY, variant?, seed?, radius? } ...]
+ * RC.data.placements = [{ model, poi?, x, z, rotationY, variant?, seed?, radius?, height? } ...]
  *
  * Every building and prop instance the world places, transcribed
  * from map-layout.md v2 sec.7/8/9. Units: meters; rotationY in
@@ -25,6 +25,12 @@
  * is "+z": west-column cells face the west avenue (rotationY
  * -PI/2), east-column cells the east avenue (+PI/2), so every
  * door faces its adjacent road.
+ * Start-area override (sec.7 park note: "make the blocks around
+ * the start low houses, heights 6-10"): the houses of blocks 8, 9
+ * and 13 around START (-497,-150) carry an explicit height in
+ * 6..10 m (6 + seed % 5); block 9 also fills its two empty canon
+ * cells (SW, SE) so the blocks around the start read as a
+ * neighborhood. Other blocks keep the default house() height.
  *
  * Farms (sec.8 table): barn doorSide "-z" turned toward the
  * driveway (A west PI/2, B/C south PI, D north 0); silo takes
@@ -93,12 +99,14 @@ RC.data.placements = [
   { model: "buildings.house", x: -174.5, z: -375.5, rotationY: -1.570796, variant: 4, seed: 700 },
   { model: "buildings.house", x: -125.5, z: -374.5, rotationY: 1.570796, variant: 5, seed: 701 },
   { model: "buildings.house", x: -175.5, z: -326.5, rotationY: -1.570796, variant: 6, seed: 702 },
-  { model: "buildings.house", x: -471.5, z: -275.5, rotationY: -1.570796, variant: 8, seed: 800 },
-  { model: "buildings.house", x: -427.5, z: -274.5, rotationY: 1.570796, variant: 9, seed: 801 },
-  { model: "buildings.house", x: -472.5, z: -226.5, rotationY: -1.570796, variant: 10, seed: 802 },
-  { model: "buildings.house", x: -428.5, z: -225.5, rotationY: 1.570796, variant: 11, seed: 803 },
-  { model: "buildings.house", x: -373.5, z: -275.5, rotationY: -1.570796, variant: 0, seed: 900 },
-  { model: "buildings.house", x: -324.5, z: -274.5, rotationY: 1.570796, variant: 1, seed: 901 },
+  { model: "buildings.house", x: -471.5, z: -275.5, rotationY: -1.570796, variant: 8, seed: 800, height: 6 },
+  { model: "buildings.house", x: -427.5, z: -274.5, rotationY: 1.570796, variant: 9, seed: 801, height: 7 },
+  { model: "buildings.house", x: -472.5, z: -226.5, rotationY: -1.570796, variant: 10, seed: 802, height: 8 },
+  { model: "buildings.house", x: -428.5, z: -225.5, rotationY: 1.570796, variant: 11, seed: 803, height: 9 },
+  { model: "buildings.house", x: -373.5, z: -275.5, rotationY: -1.570796, variant: 0, seed: 900, height: 6 },
+  { model: "buildings.house", x: -324.5, z: -274.5, rotationY: 1.570796, variant: 1, seed: 901, height: 7 },
+  { model: "buildings.house", x: -374.5, z: -226.5, rotationY: -1.570796, variant: 2, seed: 902, height: 8 },
+  { model: "buildings.house", x: -325.5, z: -225.5, rotationY: 1.570796, variant: 3, seed: 903, height: 9 },
   { model: "buildings.house", x: -275.5, z: -275.5, rotationY: -1.570796, variant: 4, seed: 1000 },
   { model: "buildings.house", x: -226.5, z: -274.5, rotationY: 1.570796, variant: 5, seed: 1001 },
   { model: "buildings.house", x: -271.5, z: -226.5, rotationY: -1.570796, variant: 6, seed: 1002 },
@@ -106,9 +114,9 @@ RC.data.placements = [
   { model: "buildings.house", x: -128.5, z: -274.5, rotationY: 1.570796, variant: 9, seed: 1101 },
   { model: "buildings.house", x: -173.5, z: -226.5, rotationY: -1.570796, variant: 10, seed: 1102 },
   { model: "buildings.house", x: -124.5, z: -225.5, rotationY: 1.570796, variant: 11, seed: 1103 },
-  { model: "buildings.house", x: -371.5, z: -175.5, rotationY: -1.570796, variant: 4, seed: 1300 },
-  { model: "buildings.house", x: -327.5, z: -174.5, rotationY: 1.570796, variant: 5, seed: 1301 },
-  { model: "buildings.house", x: -325.5, z: -126.5, rotationY: 1.570796, variant: 6, seed: 1302 },
+  { model: "buildings.house", x: -371.5, z: -175.5, rotationY: -1.570796, variant: 4, seed: 1300, height: 6 },
+  { model: "buildings.house", x: -327.5, z: -174.5, rotationY: 1.570796, variant: 5, seed: 1301, height: 7 },
+  { model: "buildings.house", x: -325.5, z: -126.5, rotationY: 1.570796, variant: 6, seed: 1302, height: 8 },
   { model: "buildings.house", x: -273.5, z: -175.5, rotationY: -1.570796, variant: 8, seed: 1400 },
   { model: "buildings.house", x: -224.5, z: -174.5, rotationY: 1.570796, variant: 9, seed: 1401 },
   { model: "buildings.house", x: -274.5, z: -126.5, rotationY: -1.570796, variant: 10, seed: 1402 },
