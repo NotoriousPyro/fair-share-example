@@ -49,6 +49,17 @@
  *                         (a bare call is a 0.25 s blast), horn(false)
  *                         releases; minimum 0.12 s and maximum 1.5 s per
  *                         press so a stuck input cannot drone.
+ *   trafficHorn(d, relX?, dur?) — other vehicles' horn per sound-design.md
+ *                         sec.3: the same two-tone recipe as the player
+ *                         horn (392+494 Hz triangles, 2200 Hz low-pass) at
+ *                         HALF its gain (0.06 pre-master), one single blast
+ *                         of dur seconds (default 0.4, clamped 0.25..0.50),
+ *                         attack 0.010 s / release 0.080 s, with the sirens'
+ *                         distance attenuation (full at 5 m, silent at
+ *                         150 m), distance low-pass 8000->1200 Hz and pan
+ *                         clamp(relX/30,-1,1)*0.8. One call = one blast,
+ *                         never scheduled in a loop; 0.2 s retrigger
+ *                         cooldown. Silent no-op before the first gesture.
  *   click()             — quiet UI click: triangle 1400->900 Hz over
  *                         0.040 s, peak 0.035, plus a short high-passed
  *                         noise tick. One call = one click.
@@ -97,6 +108,7 @@
   var lastCrash = -1;
   var crashVoices = 0;
   var hornState = null;
+  var lastTrafficHorn = -1;
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
@@ -483,6 +495,50 @@
     if (down === undefined) setTimeout(releaseHorn, 250);       /* bare call = blast */
   }
 
+  /* ---- traffic horn (other vehicles) ---- */
+
+  function trafficHorn(d, relX, dur) {
+    if (!ctx) return;
+    var t = ctx.currentTime;
+    /* 0.2 s retrigger cooldown on one clock; a fresh (offline) context
+       whose clock restarted at or below the last blast still sounds. */
+    if (t > lastTrafficHorn && t - lastTrafficHorn < 0.2) return;
+    lastTrafficHorn = t;
+    var dist = Math.max(0, d || 0);
+    var att = Math.pow(clamp(1 - (dist - 5) / 145, 0, 1), 2);
+    if (att <= 0) return;                       /* silent at 150 m and beyond */
+    var len = clamp(dur === undefined ? 0.4 : dur, 0.25, 0.50);
+
+    var o1 = ctx.createOscillator(); o1.type = 'triangle'; o1.frequency.value = 392;
+    var o2 = ctx.createOscillator(); o2.type = 'triangle'; o2.frequency.value = 494;
+    var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
+    var distLp = ctx.createBiquadFilter(); distLp.type = 'lowpass';
+    distLp.frequency.value = 8000 + (1200 - 8000) * clamp((dist - 5) / 145, 0, 1);
+    var g = ctx.createGain();
+    var pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    var m1 = ctx.createGain(); m1.gain.value = 0.5;
+    var m2 = ctx.createGain(); m2.gain.value = 0.5;
+    o1.connect(m1); o2.connect(m2); m1.connect(lp); m2.connect(lp);
+    lp.connect(distLp); distLp.connect(g);
+    if (pan) { g.connect(pan); pan.connect(master); } else { g.connect(master); }
+
+    var peak = Math.max(0.06 * att, 0.0001);     /* half the player horn's 0.12 */
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + 0.010);
+    g.gain.setValueAtTime(peak, t + len - 0.080);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    if (pan) pan.pan.setValueAtTime(clamp((relX || 0) / 30, -1, 1) * 0.8, t);
+    o1.start(t); o2.start(t);
+    o1.stop(t + len + 0.05); o2.stop(t + len + 0.05);
+    o1.onended = function () {
+      try {
+        o1.disconnect(); o2.disconnect(); m1.disconnect(); m2.disconnect();
+        lp.disconnect(); distLp.disconnect(); g.disconnect();
+        if (pan) pan.disconnect();
+      } catch (e) {}
+    };
+  }
+
   /* ---- UI click ---- */
 
   function click() {
@@ -559,6 +615,7 @@
     crash: crash,
     skid: skid,
     horn: horn,
+    trafficHorn: trafficHorn,
     click: click,
     unlockOnGesture: unlockOnGesture,
     setMuted: setMuted,
