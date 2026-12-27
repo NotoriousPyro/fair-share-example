@@ -8,8 +8,10 @@
  * field name says Kmh, money in in-game dollars.
  *
  * Wanted level: 0..maxStars (3). Each trigger event below raises one star,
- * capped at maxStars. Bad things are exactly speeding, collisions and
- * car theft — there are NO pedestrian-harm mechanics.
+ * capped at maxStars. Bad things: speeding, collisions, car theft, harm to
+ * a person, moving-car jacking, and shooting witnessed by people nearby.
+ * Harm to a person registers non-graphically (the person falls; no wound
+ * detail, no gore).
  *
  * triggers[].threshold semantics:
  * - speeding:   overLimitKmh — km/h above the road class speed limit
@@ -19,6 +21,17 @@
  *               raise a star; slower bumps are ignored.
  * - carTheft:   parkedCar — taking a parked car raises a star (parked
  *               cars sit in the street parking lanes per the map).
+ * - personHarm: confirmedHit — a confirmed gunfire hit on a person
+ *               raises a star; reported by the weapons module.
+ * - carJacking: movingCar — taking a moving car from its driver raises
+ *               a star; reported by the on-foot module. The parked-car
+ *               carTheft entry above is a separate crime and unchanged.
+ * - shooting:   witnessesNear + witnessRadiusM — a gun fired in public
+ *               view raises a star only when people who can see it are
+ *               within witnessRadiusM meters (about a street width plus
+ *               the near sidewalks on a 100 m city block); reported by
+ *               the weapons module. A shot with no witnesses near
+ *               raises nothing.
  *
  * spawnDistance: police cars spawn this far behind the player, on the
  * road graph, when the wanted level rises.
@@ -49,7 +62,10 @@ RC.data.police = {
   triggers: [
     { event: 'speeding', threshold: { overLimitKmh: 20 } },
     { event: 'collision', threshold: { impactKmh: 25 } },
-    { event: 'carTheft', threshold: { parkedCar: true } }
+    { event: 'carTheft', threshold: { parkedCar: true } },
+    { event: 'personHarm', threshold: { confirmedHit: true } },
+    { event: 'carJacking', threshold: { movingCar: true } },
+    { event: 'shooting', threshold: { witnessesNear: true, witnessRadiusM: 25 } }
   ],
   spawnDistance: 60,
   pursueSpeedFactor: 0.95,
