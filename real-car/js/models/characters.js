@@ -3,7 +3,7 @@
  * RC.models.characters = { dad(), dadSeated(), pedestrian(variant) }
  *
  * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
- * factories build the packed Kenney Mini Characters models (CC0, see
+ * factories build the packed Kenney Blocky Characters models (CC0, see
  * ASSETS.md; packed by tools/pack-assets.py with a baked static pose —
  * 'idle' for standing figures, 'sit' for dadSeated — already scaled to
  * meters and facing -Z). Without models.js they fall back to the primitive
@@ -50,7 +50,7 @@ RC.models.characters = (function () {
   'use strict';
 
   var PASSENGER_SEAT_X = 0.28; /* passenger seat local x: driver seat pre-offset -0.28 + car.js clone shift +0.56 */
-  var SEATED_X = 0.46;         /* figure center: on the cushion, inside the roof edge */
+  var SEATED_X = PASSENGER_SEAT_X; /* figure center: centered on the passenger cushion */
   var SEATED_FLOOR_Y = 0.04;   /* cockpit floor pan top (cockpit.js frame) */
   var SEATED_Z = 0.16;         /* hips over the seat cushion, feet in the footwell */
 

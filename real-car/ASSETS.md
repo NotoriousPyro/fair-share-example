@@ -33,8 +33,9 @@ The source folder holds `textures/` (jpg/png), `sounds/` (ogg/mp3/wav/m4a)
 and `models/` (GLB + colormaps + `bake.json`, see the Models section).
 Images are downscaled to 512 px and re-encoded as JPEG (quality 82) when
 Pillow is installed; sounds are packed unchanged; model colormaps are
-resized to 256 px raw RGBA. Packed total: **4.32 MB** (base64 included),
-within the few-MB budget so `file://` load stays fast.
+resized to 256 px raw RGBA, with repeat wrapping for atlases whose UVs leave
+the 0..1 range. Packed total: **4.76 MB** (base64 included), within the
+few-MB budget so `file://` load stays fast.
 
 ## Textures (ambientCG — all CC0 1.0)
 
@@ -72,14 +73,15 @@ Packed as base64 geometry plus raw RGBA colormaps in `js/assets/models.js`
 Regenerate with `python3 tools/pack-assets.py <source-folder>`; the source
 folder holds `models/` with the GLB files, their `Textures/colormap.png`
 and a `bake.json` that lists, per GLB, the output names with an optional
-baked animation pose and a uniform scale to meters. Rigged characters are
-baked to a static pose (CPU skinning); joints and animations are not
-shipped. All models face -Z with their origin at the ground center.
+baked animation pose and a uniform scale to meters. Characters are baked to
+a static pose (CPU skinning for rigged models, scene-root transforms for
+rigid node-animated models); joints and animations are not shipped. All
+models face -Z with their origin at the ground center.
 
 | Packed as | Source page | Author | Licence | Credit required |
 |---|---|---|---|---|
 | `sedan`, `van`, `ambulance`, `firetruck`, `police` (Kenney Car Kit 3.1: `sedan.glb`, `van.glb`, `ambulance.glb`, `firetruck.glb`, `police.glb` + shared `colormap.png`) | https://kenney.nl/assets/car-kit | Kenney (www.kenney.nl) | CC0 1.0 (checked on the source page and in `License.txt` inside the archive) | None required |
-| `character-dad`, `character-dad-seated`, `character-ped-f`, `character-ped-m` (Kenney Mini Characters 2.0: `character-male-a.glb` baked in the `idle` pose and in the `sit` pose, `character-female-a.glb` and `character-male-b.glb` baked in `idle`, + shared `colormap.png`) | https://kenney.nl/assets/mini-characters | Kenney (www.kenney.nl) | CC0 1.0 (checked on the source page and in `License.txt` inside the archive) | None required |
+| `character-dad`, `character-dad-seated`, `character-ped-m`, `character-ped-f` (Kenney Blocky Characters 2.0: `character-a.glb` baked in `idle` and `sit`, `character-b.glb` and `character-e.glb` baked in `idle`, with their matching `texture-a.png`, `texture-b.png` and `texture-e.png`) | https://kenney.nl/assets/blocky-characters | Kenney (www.kenney.nl) | CC0 1.0 (checked on the source page and in `License.txt` inside the archive) | None required |
 
 Kenney download mechanics: the asset page carries `data-download-id` (hex of
 `assets/<slug>`); `GET https://kenney.nl/download-link/<hex-id>` with a

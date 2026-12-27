@@ -301,6 +301,31 @@ def bake_skinned_mesh(gltf, bin_chunk, mesh_index, skin_index, posed, globals_):
     return prims
 
 
+def bake_rigid_mesh(gltf, bin_chunk, mesh_index, matrix):
+    """Bake one unskinned mesh through its animated scene-root matrix."""
+    mesh = gltf['meshes'][mesh_index]
+    prims = []
+    for prim in mesh['primitives']:
+        attrs = prim['attributes']
+        pos, _, _, vcount = read_accessor(gltf, bin_chunk, attrs['POSITION'])
+        nrm, _, _, _ = read_accessor(gltf, bin_chunk, attrs['NORMAL'])
+        uv, _, _, _ = read_accessor(gltf, bin_chunk, attrs['TEXCOORD_0']) if 'TEXCOORD_0' in attrs else ([], 0, '', 0)
+        idx, icomp, _, _ = read_accessor(gltf, bin_chunk, prim['indices'])
+        out_pos, out_nrm = [], []
+        for v in range(vcount):
+            p = pos[v * 3:v * 3 + 3]
+            n = nrm[v * 3:v * 3 + 3]
+            wp = mat_vec(matrix, [p[0], p[1], p[2], 1.0])
+            wn = mat_vec(matrix, [n[0], n[1], n[2], 0.0])
+            ln = math.sqrt(sum(c * c for c in wn[:3])) or 1.0
+            out_pos.extend(wp[:3])
+            out_nrm.extend([c / ln for c in wn[:3]])
+        prims.append({'positions': out_pos, 'normals': out_nrm,
+                      'uvs': uv, 'indices': [int(i) for i in idx],
+                      'index_comp': icomp})
+    return prims
+
+
 def flip_y(positions, normals):
     """Rotate 180 degrees about Y so +Z-facing models face -Z."""
     for i in range(0, len(positions), 3):
@@ -393,8 +418,9 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                 node_mesh_skin[ni] = (node['mesh'], node.get('skin'))
         for ni, (mesh_index, skin_index) in sorted(node_mesh_skin.items()):
             if skin_index is None:
-                raise ValueError('%s: unskinned mesh node in a baked model' % name)
-            prims = bake_skinned_mesh(gltf, bin_chunk, mesh_index, skin_index, posed, globals_)
+                prims = bake_rigid_mesh(gltf, bin_chunk, mesh_index, globals_[ni])
+            else:
+                prims = bake_skinned_mesh(gltf, bin_chunk, mesh_index, skin_index, posed, globals_)
             prims_out = []
             for p in prims:
                 flip_y(p['positions'], p['normals'])
@@ -511,6 +537,7 @@ BUILDER_JS = r'''
     }
     var tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
     tex.flipY = false;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
     tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter;

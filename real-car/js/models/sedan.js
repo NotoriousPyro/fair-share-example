@@ -8,9 +8,12 @@
  * with per-instance body paint recolored through the colormap, working
  * headlights (emissive lamps + spotlights tuned by
  * RC.data.atmosphere.headlights), visible wheels on steering/spinning
- * pivots and a soft contact shadow under the body. Without models.js it
- * falls back to the primitive builder below, so the game runs identically
- * until index.html loads the packed scripts.
+ * pivots and a soft contact shadow under the body. Headlights follow
+ * RC.daycycle.isNight() when present; until then the live core sun at or
+ * below RC.data.atmosphere.dusk.sun.intensity is the on-trigger, so bright
+ * day keeps them off. Without models.js it falls back to the primitive
+ * builder below, so the game runs identically until index.html loads the
+ * packed scripts.
  *
  * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
  * meters, +Y up, north = -Z; the vehicle faces -Z at rotation.y = 0 and
@@ -22,7 +25,9 @@
  * userData.axle ('front'/'rear') and userData.side ('left'/'right').
  * userData.headlights / userData.taillights list the emissive lamp meshes,
  * userData.headlightSpots the two headlight spotlights, and
- * userData.licensePlate the plate group. A 'contact-shadow' plane under
+ * userData.updateLights re-applies the day/night trigger. car.js calls it
+ * at init, reset and every update. userData.licensePlate is the plate group.
+ * A 'contact-shadow' plane under
  * the body keeps the car visibly grounded from the chase view.
  * doorSide is omitted: the sedan has doors on both sides (+X/-X) and
  * faces -Z, so there is no single entrance side to declare.
@@ -44,6 +49,20 @@
 
   function packedAvailable() {
     return !!(RC.assets && typeof RC.assets.buildModel === 'function');
+  }
+
+  function headlightsAreOn() {
+    if (RC.daycycle && typeof RC.daycycle.isNight === 'function') {
+      try { return !!RC.daycycle.isNight(); } catch (e) { /* use fallback */ }
+    }
+    var atmosphere = RC.data && RC.data.atmosphere;
+    var dusk = atmosphere && atmosphere.dusk && atmosphere.dusk.sun;
+    var sun = RC.core && RC.core.sun;
+    if (dusk && typeof dusk.intensity === 'number' && sun &&
+        typeof sun.intensity === 'number') {
+      return sun.intensity <= dusk.intensity;
+    }
+    return false;  /* no sun information: assume bright day */
   }
 
   function standard(parameters) {
@@ -109,21 +128,24 @@
     return flat;
   }
 
-  function plateMaterial(text) {
+  function plateMaterial(text, aspect) {
+    aspect = aspect || 4;
     var canvas = document.createElement('canvas');
     canvas.width = 256;
-    canvas.height = 64;
+    canvas.height = Math.round(256 / aspect);
     var context = canvas.getContext('2d');
+    var cw = canvas.width;
+    var ch = canvas.height;
     context.fillStyle = '#f4f1e8';
-    context.fillRect(0, 0, 256, 64);
+    context.fillRect(0, 0, cw, ch);
     context.strokeStyle = '#222222';
     context.lineWidth = 6;
-    context.strokeRect(3, 3, 250, 58);
+    context.strokeRect(3, 3, cw - 6, ch - 6);
     context.fillStyle = '#111111';
-    context.font = 'bold 32px sans-serif';
+    context.font = 'bold ' + Math.round(ch * 0.45) + 'px sans-serif';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText(text, 128, 34);
+    context.fillText(text, cw / 2, ch / 2 + ch * 0.03);
     var texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     return standard({ map: texture, roughness: 0.55, metalness: 0.05 });
@@ -252,7 +274,7 @@
     var plates = new THREE.Group();
     plates.name = 'license_plates';
     body.add(plates);
-    var plateMaterialForCar = plateMaterial(options.plate || 'RC 01');
+    var plateMaterialForCar = plateMaterial(options.plate || 'RC 01', 0.52 / 0.14);
     var frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.14), plateMaterialForCar);
     frontPlate.name = 'license_plate_front';
     frontPlate.position.set(0, 0.43, -2.256);
@@ -278,6 +300,11 @@
     group.userData.headlights = headlights;
     group.userData.taillights = taillights;
     group.userData.licensePlate = plates;
+    var headlightBase = materials.headlight.emissiveIntensity;
+    group.userData.updateLights = function () {
+      materials.headlight.emissiveIntensity = headlightsAreOn() ? headlightBase : 0.05;
+    };
+    group.userData.updateLights();
 
     group.traverse(function (object) {
       if (object.isMesh) {
@@ -352,6 +379,11 @@
       var pivot = new THREE.Group();
       pivot.name = d[0];
       pivot.position.copy(holder.position);
+      /* The packed body skirt reaches x +/-0.95 m while the original
+       * sidewalls stop at +/-0.76 m. Move each pivot 0.18 m outward so
+       * the outer sidewall clears the skirt in chase view without
+       * jutting past the body silhouette. */
+      pivot.position.x += pivot.position.x < 0 ? -0.18 : 0.18;
       var spin = new THREE.Group();
       spin.name = d[0] + '-spin';
       while (holder.children.length) spin.add(holder.children[0]);
@@ -372,7 +404,12 @@
     packedFinish(group);
     var size = group.userData.size;
     var lampY = size.height * 0.42;
-    var lampX = size.x * 0.30;
+    var lampX = size.x * 0.22;
+    /* The kit body slopes inward above the bumper: at lamp height the rear
+     * surface sits at ~0.48*size.z and the front at ~0.46*size.z, not at
+     * the bounding-box extremes. Place lamps on the actual surface. */
+    var lampZFront = -size.z * 0.47;
+    var lampZRear = size.z * 0.49;
     var frontZ = -size.z / 2;
     var rearZ = size.z / 2;
 
@@ -387,7 +424,7 @@
     });
     var headlights = [-1, 1].map(function (side) {
       return box(group, 0.30, 0.13, 0.05, lampMaterial,
-        side * lampX, lampY, frontZ - 0.02, side < 0 ? 'headlight_L' : 'headlight_R');
+        side * lampX, lampY, lampZFront, side < 0 ? 'headlight_L' : 'headlight_R');
     });
     var spots = [-1, 1].map(function (side) {
       var spot = new THREE.SpotLight(
@@ -398,19 +435,31 @@
         0.4, 1
       );
       spot.name = side < 0 ? 'headlight-spot_L' : 'headlight-spot_R';
-      spot.position.set(side * lampX, lampY, frontZ);
+      spot.position.set(side * lampX, lampY, lampZFront);
       spot.target.position.set(side * lampX * 0.5, 0, frontZ - 25);
       group.add(spot);
       group.add(spot.target);
       return spot;
     });
 
+    var lampBase = lampMaterial.emissiveIntensity;
+    var spotIntensities = spots.map(function (spot) { return spot.intensity; });
+    group.userData.updateLights = function () {
+      var on = headlightsAreOn();
+      lampMaterial.emissiveIntensity = on ? lampBase : 0.05;
+      spots.forEach(function (spot, i) {
+        spot.visible = on;
+        spot.intensity = on ? spotIntensities[i] : 0;
+      });
+    };
+    group.userData.updateLights();
+
     var tailMaterial = standard({
       color: 0x8f0f18, emissive: 0xff1828, emissiveIntensity: 1.0, roughness: 0.25
     });
     var taillights = [-1, 1].map(function (side) {
       return box(group, 0.26, 0.12, 0.05, tailMaterial,
-        side * size.x * 0.32, lampY, rearZ + 0.02, side < 0 ? 'taillight_L' : 'taillight_R');
+        side * lampX, lampY, lampZRear, side < 0 ? 'taillight_L' : 'taillight_R');
     });
 
     var shadow = new THREE.Mesh(
@@ -426,15 +475,15 @@
 
     var plates = new THREE.Group();
     plates.name = 'license_plates';
-    var plateMaterialForCar = plateMaterial(options.plate || 'RC 01');
-    var frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.14), plateMaterialForCar);
+    var plateMaterialForCar = plateMaterial(options.plate || 'RC 01', 0.44 / 0.28);
+    var frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.28), plateMaterialForCar);
     frontPlate.name = 'license_plate_front';
-    frontPlate.position.set(0, size.height * 0.28, frontZ - 0.03);
+    frontPlate.position.set(0, size.height * 0.20, frontZ - 0.005);
     frontPlate.rotation.y = Math.PI;
     plates.add(frontPlate);
-    var rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.14), plateMaterialForCar);
+    var rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.28), plateMaterialForCar);
     rearPlate.name = 'license_plate_rear';
-    rearPlate.position.set(0, size.height * 0.34, rearZ + 0.03);
+    rearPlate.position.set(0, size.height * 0.20, rearZ + 0.005);
     plates.add(rearPlate);
     group.add(plates);
 
