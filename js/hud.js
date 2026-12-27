@@ -28,6 +28,7 @@ RC.hud = (function () {
   var stateObserver = null;
   var initRequested = false;
   var inputMapLoading = false;
+  var controlsOffered = false;
 
   function el(tag, className, text) {
     var e = document.createElement(tag);
@@ -413,22 +414,11 @@ RC.hud = (function () {
     menu.setAttribute('data-hud-enhanced', 'true');
     var box = menu.querySelector('.menu-box');
     if (!box) return;
-    var state = RC.app && RC.app.getState ? RC.app.getState() : 'menu';
-    if (state !== 'menu' && !RC.save.load().introSeen) RC.save.markIntroSeen();
     var controlsBtn = button('btn-controls', 'Controls', 'big-btn secondary', openControls);
     var help = box.querySelector('.help');
     box.insertBefore(controlsBtn, help || null);
-    var newBtn = document.getElementById('btn-new');
-    if (newBtn) {
-      newBtn.addEventListener('click', function () {
-        /* The skeleton round is the playable state after its intro. */
-        RC.save.markIntroSeen();
-        syncContinue();
-      });
-    }
     syncContinue();
     observeState();
-    if (!RC.save.load().controlsSeen) openControls();
   }
 
   function enhancePassed() {
@@ -620,7 +610,7 @@ RC.hud = (function () {
     root = el('div', 'hud');
     root.id = 'hud';
 
-    var dash = el('div', 'panel dash');
+    var dash = el('div', 'dash');
     buildGauge(dash);
     root.appendChild(dash);
 
@@ -717,6 +707,12 @@ RC.hud = (function () {
 
   function update(carState) {
     if (!root) return;
+    /* First play shows the controls once, never over the menu. */
+    if (!controlsOffered && !RC.save.load().controlsSeen &&
+        RC.app && RC.app.getState() === 'play') {
+      controlsOffered = true;
+      openControls();
+    }
     var kmh = Math.round(Math.abs(carState.speed) * 3.6);
     var fraction = Math.max(0, Math.min(1, kmh / 120));
     speedEl.textContent = String(kmh);
