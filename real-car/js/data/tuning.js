@@ -84,7 +84,7 @@ RC.data.tuning = {
          intersection box (map-layout sec.9 marker conventions). */
       pickups: [
         { x: -492, z: -180, notes: '1st Ave east edge next to the park, mid-block between South St and Main St' },
-        { x: -408, z: -200, notes: '2nd Ave west edge, mid-block between South St and Main St' },
+        { x: -408, z: -250, notes: '2nd Ave west sidewalk verge, mid-block between Main St and the z=-200 cross street' },
         { x: -150, z: -308, notes: 'Main St north edge, mid-block east of the hospital marker' },
         { x: -250, z: -492, notes: 'North St south edge, mid-block west of the blue-house marker' }
       ],
