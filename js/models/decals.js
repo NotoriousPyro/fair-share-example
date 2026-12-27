@@ -105,15 +105,35 @@
  * - rng = mulberry32(nodeSeed(id)) with nodeSeed(id) = 7300 +
  *   (h >>> 0) % 997, where h = 0 and per character
  *   h = (h * 31 + charCode) | 0.
- * - Per approach draw r1, r2, r3 in order. r1 < 0.75: crosswalk(w)
- *   centered at node + u * (w / 2 + 2.5), rotY = atan2(u.x, u.z)
- *   (just outside the intersection patch, band across the road).
- *   r2 < 0.5: laneArrow(dir) centered at
- *   node + u * (w / 2 + 8) + (u.z, -u.x) * 1.75 — the right lane of
- *   the approaching traffic (travel is -u; (u.z, -u.x) is its
- *   right-hand normal; lane offset 1.75 per map sec.1) — rotY =
- *   atan2(u.x, u.z) (tip toward the node); dir from r3: < 0.6
- *   'straight', < 0.85 'left', else 'right'.
+ * - Per approach draw r1, r2, r3 in order (always all three, so the
+ *   sequence stays stable when a fit guard skips a marking).
+ *   Distances are measured from the node along u. The junction box is
+ *   the patch square of the WIDEST incident road (roads.js patchSide;
+ *   half-side hs = widest / 2), not the approach width — an approach
+ *   narrower than the crossing road would otherwise put paint inside
+ *   the box (map sec.4: no markings inside the box). boundary =
+ *   hs / max(|u.x|, |u.z|) is the box edge along u (hs on the
+ *   axis-aligned city grid). world.js also draws the map sec.6 stop
+ *   line at hs + 2 (0.4 m deep, same paint height) on every city
+ *   approach, so paint keeps clear of [hs + 1.8, hs + 2.2] too.
+ *   GAP = 0.3 m separates paint from paint; a marking that would
+ *   reach the far node's patch edge (len - farBoundary - GAP) is
+ *   skipped.
+ * - r1 < 0.75: crosswalk(w), 3 m band, inner edge at
+ *   max(boundary, hs + 2.2) + GAP, centered at node + u * (inner + 1.5),
+ *   rotY = atan2(u.x, u.z) (band across the road, clear of box and
+ *   stop line).
+ * - r2 < 0.5: laneArrow(dir) centered at node + u * d + (u.z, -u.x) *
+ *   lat — the right side of the approaching traffic (travel is -u;
+ *   (u.z, -u.x) is its right-hand normal) — rotY = atan2(u.x, u.z)
+ *   (tip toward the node); dir from r3: < 0.6 'straight', < 0.85
+ *   'left', else 'right'. d = max(w / 2 + 8, inner + 1.55, crosswalk
+ *   outer edge + GAP + 1.55 when a crosswalk was placed on this
+ *   approach): the w / 2 + 8 rule, pushed out past the stop line and
+ *   past this approach's crosswalk (arrow half-length 1.55 along u).
+ *   lat = 1.75 (lane 1 center, map sec.1) except right-turn arrows on
+ *   arterial/highway, which take the curb-lane center 5.25 (map sec.1
+ *   lane centers (2k-1)*1.75; sec.4 edge lines at +/-7).
  * - mulberry32 (the exact PRNG, standard public-domain algorithm):
  *     function mulberry32(a) {
  *       return function () {
@@ -331,6 +351,11 @@ RC.models.decals = (function () {
   /* ---- deterministic placement from the road graph ---- */
 
   var CLASS_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+  /* Curb-lane center for right-turn arrows on the multi-lane classes
+     (map sec.1: lane centers (2k-1)*1.75; sec.4: arterial and highway
+     edge lines at +/-7, so lane 2 spans 3.5..7 and centers at 5.25). */
+  var OUTER_LANE = { arterial: 5.25, highway: 5.25 };
+  var GAP = 0.3;   /* paint-to-paint clearance along an approach, m */
 
   function mulberry32(a) {
     return function () {
@@ -353,6 +378,16 @@ RC.models.decals = (function () {
     var out = [];
     var graph = RC.data && RC.data.graph;
     if (!graph || !graph.nodes || !graph.edges) return out;
+    /* Widest incident road width per node (mirrors roads.js nodeWidth:
+       the junction patch is a square of that side centered on the
+       node, so its half-side is widest / 2). */
+    var widest = {};
+    for (var e0 = 0; e0 < graph.edges.length; e0++) {
+      var ed = graph.edges[e0];
+      var w0 = CLASS_W[ed.class] || 12;
+      widest[ed.a] = Math.max(widest[ed.a] || 0, w0);
+      widest[ed.b] = Math.max(widest[ed.b] || 0, w0);
+    }
     var ids = Object.keys(graph.nodes).sort();
     for (var k = 0; k < ids.length; k++) {
       var id = ids[k];
@@ -363,11 +398,13 @@ RC.models.decals = (function () {
         if (graph.edges[e].a === id || graph.edges[e].b === id) inc.push(graph.edges[e]);
       }
       if (inc.length < 3) continue;
+      var hs = (widest[id] || 12) / 2;   /* patch half-side here */
       var rng = mulberry32(nodeSeed(id));
       for (var i = 0; i < inc.length; i++) {
         var edge = inc[i];
         if (edge.oneWay === 1 && edge.a === id) continue;
-        var other = graph.nodes[edge.a === id ? edge.b : edge.a];
+        var otherId = edge.a === id ? edge.b : edge.a;
+        var other = graph.nodes[otherId];
         if (!other) continue;
         var dx = other.x - n.x, dz = other.z - n.z;
         var len = Math.sqrt(dx * dx + dz * dz) || 1;
@@ -375,15 +412,38 @@ RC.models.decals = (function () {
         var w = CLASS_W[edge.class] || 12;
         var r1 = rng(), r2 = rng(), r3 = rng();
         var rotY = Math.atan2(ux, uz);
+        /* Box edge along u (hs on the axis-aligned city grid) and the
+           far node's box edge; paint stays between them. The inner
+           limit also clears the sec.6 stop line at hs + 2 (0.4 deep). */
+        var axis = Math.max(Math.abs(ux), Math.abs(uz)) || 1;
+        var boundary = hs / axis;
+        var farBoundary = ((widest[otherId] || 12) / 2) / axis;
+        var innerLimit = Math.max(boundary, hs + 2.2) + GAP;
+        var fitLimit = len - farBoundary - GAP;
+        var crossOuter = 0, crossPlaced = false;
         if (r1 < 0.75) {
-          out.push({ make: 'crosswalk', args: [w],
-            x: n.x + ux * (w / 2 + 2.5), z: n.z + uz * (w / 2 + 2.5), rotY: rotY });
+          var crossCenter = innerLimit + 1.5;   /* 3 m band */
+          crossOuter = crossCenter + 1.5;
+          if (crossOuter <= fitLimit) {
+            crossPlaced = true;
+            out.push({ make: 'crosswalk', args: [w],
+              x: n.x + ux * crossCenter, z: n.z + uz * crossCenter, rotY: rotY });
+          }
         }
         if (r2 < 0.5) {
           var dir = r3 < 0.6 ? 'straight' : (r3 < 0.85 ? 'left' : 'right');
-          out.push({ make: 'laneArrow', args: [dir],
-            x: n.x + ux * (w / 2 + 8) + uz * 1.75,
-            z: n.z + uz * (w / 2 + 8) - ux * 1.75, rotY: rotY });
+          /* w/2 + 8, pushed out past the stop line and past this
+             approach's crosswalk (arrow half-length 1.55 along u). */
+          var arrowDist = Math.max(w / 2 + 8, innerLimit + 1.55);
+          if (crossPlaced) arrowDist = Math.max(arrowDist, crossOuter + GAP + 1.55);
+          if (arrowDist + 1.55 <= fitLimit) {
+            /* Right-turn arrows take the curb lane on multi-lane
+               classes; everything else stays in lane 1. */
+            var lateral = (dir === 'right' && OUTER_LANE[edge.class]) || 1.75;
+            out.push({ make: 'laneArrow', args: [dir],
+              x: n.x + ux * arrowDist + uz * lateral,
+              z: n.z + uz * arrowDist - ux * lateral, rotY: rotY });
+          }
         }
       }
     }
