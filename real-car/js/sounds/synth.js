@@ -63,24 +63,51 @@
  *   click()             — quiet UI click: triangle 1400->900 Hz over
  *                         0.040 s, peak 0.035, plus a short high-passed
  *                         noise tick. One call = one click.
+ *   oscVoice(opts)      — voice helper for other audio tasks: one
+ *                         oscillator with gain/filter envelopes
+ *                         (opts: type, freq, freqEnd?, dur, peak,
+ *                         attack?/release? >= 0.005 s, when?, filter?
+ *                         { type, freq, freqEnd?, q? }, dest?). Builds
+ *                         osc -> (filter) -> gain -> master, stops and
+ *                         disconnects every node when finished. Silent
+ *                         no-op handle before a context exists.
+ *                         Returns { stop(fadeSec?) }.
+ *   noiseVoice(opts)    — the same helper from the shared 2 s noise
+ *                         buffer (opts: dur, peak, attack?, release?,
+ *                         when?, filter?, dest?, rate?).
  *   unlockOnGesture(cb?) — phone autoplay rule: creates the AudioContext
  *                         lazily on the first pointerdown/touchstart/
  *                         click/keydown, guarded so only one context is
  *                         ever created, calls resume() in the handler,
  *                         starts a one-sample silent probe, plays the UI
- *                         click when the gesture hit a button, re-resumes
- *                         on later gestures after a tab switch, and calls
- *                         cb() once unlocked. Before the first gesture
- *                         every sound function is a silent no-op — no
- *                         throw, no autoplay error.
+ *                         click once when that first gesture hit a
+ *                         button, re-resumes on later gestures after a
+ *                         tab switch (never clicks again, so auto-repeat
+ *                         keys stay silent), and calls cb() once
+ *                         unlocked. Before the first gesture every sound
+ *                         function is a silent no-op — no throw, no
+ *                         autoplay error.
  *   setMuted(bool)      — ramps the master gain to 0.0001 over 0.04 s /
- *                         back to 0.70 over 0.08 s. Persisting the mute
- *                         flag in the save is the caller's job.
- *   attach(ac)          — test hook: bind the synth to an externally
- *                         created (Offline)AudioContext and reset state.
- *                         Normal play uses unlockOnGesture() instead.
- *                         Handles built before attach() keep their old
- *                         graph — create fresh handles after attaching.
+ *                         back to 0.70 over 0.08 s, which silences loops
+ *                         and one-shots alike. Persisting the mute flag
+ *                         in the save is the caller's job; a context
+ *                         created while muted starts at 0.0001.
+ *   attach(ac)          — bind the synth to an externally created
+ *                         (Offline)AudioContext and reset state. For a
+ *                         live context handed over inside a user gesture
+ *                         this also runs the lifecycle foundation:
+ *                         resume() in the handler, the one-sample silent
+ *                         probe, tab-switch re-resume listeners and the
+ *                         pause watch. Offline test contexts are left
+ *                         untouched. Handles built before attach() keep
+ *                         their old graph — create fresh handles after
+ *                         attaching.
+ *   Pause watch         — while RC.app reports the 'pause' state the
+ *                         continuous voices (engine, sirens, skid) fade
+ *                         to 0.0001; one-shots such as button clicks
+ *                         stay audible, and the game's per-frame update
+ *                         calls restore the loop levels when play
+ *                         resumes.
  *   outputNode()        — diagnostic: the master gain node (for tapping
  *                         an analyser in tests).
  *   contextState()      — diagnostic: 'none' | the AudioContext state.
@@ -109,6 +136,12 @@
   var crashVoices = 0;
   var hornState = null;
   var lastTrafficHorn = -1;
+  var activated = null;     /* context the lifecycle foundation ran for */
+  var resumeBound = null;   /* context with tab-switch re-resume listeners */
+  var pauseTimer = null;
+  var pausedNow = false;
+  var engineVoices = [];    /* built engine node-sets (out gain tracked) */
+  var skidVoices = [];      /* built skid node-sets (g gain tracked) */
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
@@ -136,7 +169,106 @@
     if (!AC) return null;
     ctx = new AC();
     buildChain(ctx);
+    activateLifecycle(ctx);
     return ctx;
+  }
+
+  /* ---- lifecycle foundation (canon: unlock, lifecycle and output) ---- */
+
+  function isLive(ac) {
+    /* OfflineAudioContext (tests) has startRendering; leave it untouched. */
+    return ac && typeof ac.startRendering !== 'function';
+  }
+
+  /* One-sample silent buffer started inside the unlock gesture: the
+     classic mobile unlock probe. Silent by construction and
+     disconnected when finished. */
+  function startProbe(ac) {
+    try {
+      var b = ac.createBuffer(1, 1, ac.sampleRate);
+      var s = ac.createBufferSource();
+      s.buffer = b;
+      s.connect(ac.destination);
+      s.start(0);
+      s.onended = function () { try { s.disconnect(); } catch (e) {} };
+    } catch (e) {}
+  }
+
+  /* Tab-switch rule: small gesture listeners stay bound for the life of
+     the context and only act while it is suspended — they never create
+     a context and never make sound on their own — so the next direct
+     gesture after a tab switch resumes audio. */
+  function bindResume(ac) {
+    if (resumeBound === ac || typeof ac.resume !== 'function' || !root.addEventListener) return;
+    resumeBound = ac;
+    function onGesture() {
+      if (ctx !== ac || ac.state === 'running' || ac.state === 'closed') return;
+      try { ac.resume(); } catch (e) {}
+    }
+    ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(function (name) {
+      root.addEventListener(name, onGesture, { passive: true });
+    });
+  }
+
+  /* Lifecycle foundation for a live context, idempotent per context:
+     resume inside the gesture that produced it (unconditionally the
+     first time, so the call happens in the handler even when the
+     context already starts running), the one-sample silent probe, the
+     tab-switch re-resume listeners and the pause watch. Called from
+     ensureCtx, attach and the unlock gesture handler. */
+  function activateLifecycle(ac) {
+    if (!isLive(ac)) return;
+    if (activated !== ac) {
+      activated = ac;
+      if (typeof ac.resume === 'function') { try { ac.resume(); } catch (e) {} }
+      startProbe(ac);
+      bindResume(ac);
+      watchPause(ac);
+    } else if (ac.state !== 'running' && ac.state !== 'closed' &&
+               typeof ac.resume === 'function') {
+      try { ac.resume(); } catch (e) {}   /* tab switch: re-resume only */
+    }
+  }
+
+  /* Continuous-voice output gains, for the pause fade. */
+  function loopGains() {
+    var list = [], i;
+    for (i = 0; i < engineVoices.length; i++) list.push(engineVoices[i].out.gain);
+    for (i = 0; i < activeSirens.length; i++) {
+      var n = activeSirens[i].n;
+      if (n) list.push(n.gain.gain);
+    }
+    for (i = 0; i < skidVoices.length; i++) list.push(skidVoices[i].g.gain);
+    return list;
+  }
+
+  /* Pause rule: while the game is paused the continuous voices (engine,
+     sirens, skid) fade to silence; one-shots such as button clicks stay
+     audible. The game's per-frame update calls (setRpm, setPosition,
+     skid set) restore the levels on the first frames after the pause
+     ends, so only the fade-down happens here. The state is polled
+     because this module must not depend on script load order. */
+  function watchPause(ac) {
+    if (pauseTimer || typeof ac.resume !== 'function' || !root.setInterval) return;
+    pauseTimer = root.setInterval(function () {
+      if (ctx !== ac || !RC.app || typeof RC.app.getState !== 'function') return;
+      var st = null;
+      try { st = RC.app.getState(); } catch (e) { return; }
+      var want = st === 'pause';
+      if (want === pausedNow) return;
+      pausedNow = want;
+      if (!want) return;
+      var t = ac.currentTime;
+      var list = loopGains();
+      for (var i = 0; i < list.length; i++) {
+        try {
+          var g = list[i];
+          g.cancelScheduledValues(t);
+          g.setValueAtTime(Math.max(g.value, 0.0001), t);
+          g.setTargetAtTime(0.0001, t, 0.02);
+        } catch (e) {}
+      }
+    }, 200);
   }
 
   /* ---- engine ---- */
@@ -170,8 +302,10 @@
       var whp = ctx.createBiquadFilter(); whp.type = 'highpass'; whp.frequency.value = 700;
       var wg = ctx.createGain(); wg.gain.value = 0.0001;
       wind.connect(whp); whp.connect(wg); wg.connect(out);
-      return { out: out, eg: eg, lp: lp, o1: o1, o2: o2, o3: o3, bp: bp, ng: ng,
+      var nodes = { out: out, eg: eg, lp: lp, o1: o1, o2: o2, o3: o3, bp: bp, ng: ng,
                noise: noise, tire: tire, tg: tg, wind: wind, wg: wg };
+      engineVoices.push(nodes);
+      return nodes;
     }
 
     function apply() {
@@ -225,6 +359,8 @@
           try { s.stop(t + 0.25); } catch (err) {}
         });
         e.started = false;
+        var ix = engineVoices.indexOf(e.n);
+        if (ix >= 0) engineVoices.splice(ix, 1);
         e.n = null;
       },
       setRpm: function (r) { e.r = clamp(r, 0, 1); apply(); },
@@ -304,6 +440,7 @@
       if (!ctx || handle.stopped) return null;
       if (!h.n) {
         h.n = build();
+        handle.n = h.n;
         activeSirens.push(handle);
         /* at most four simultaneous sirens: fade the oldest non-police first */
         while (activeSirens.length > 4) {
@@ -376,7 +513,10 @@
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(bp); bp.connect(g); g.connect(master);
     src.start(t); src.stop(t + dur + 0.05);
-    src.onended = function () { crashVoices = Math.max(0, crashVoices - 1); };
+    src.onended = function () {
+      crashVoices = Math.max(0, crashVoices - 1);
+      try { src.disconnect(); bp.disconnect(); g.disconnect(); } catch (e) {}
+    };
 
     var o = ctx.createOscillator(); o.type = 'sine';
     o.frequency.setValueAtTime(110, t);
@@ -388,6 +528,7 @@
     og.gain.exponentialRampToValueAtTime(0.0001, t + tdur);
     o.connect(og); og.connect(master);
     o.start(t); o.stop(t + tdur + 0.05);
+    o.onended = function () { try { o.disconnect(); og.disconnect(); } catch (e) {} };
 
     [[310, 0.12], [467, 0.18], [719, 0.25]].forEach(function (row) {
       var mo = ctx.createOscillator(); mo.type = 'triangle'; mo.frequency.value = row[0];
@@ -397,6 +538,7 @@
       mg.gain.exponentialRampToValueAtTime(0.0001, t + row[1]);
       mo.connect(mg); mg.connect(master);
       mo.start(t); mo.stop(t + row[1] + 0.05);
+      mo.onended = function () { try { mo.disconnect(); mg.disconnect(); } catch (e) {} };
     });
 
     if (i > 0.55) {                          /* heavy impact: second burst */
@@ -410,6 +552,7 @@
       g2.gain.exponentialRampToValueAtTime(0.0001, t2 + dur);
       src2.connect(bp2); bp2.connect(g2); g2.connect(master);
       src2.start(t2); src2.stop(t2 + dur + 0.05);
+      src2.onended = function () { try { src2.disconnect(); bp2.disconnect(); g2.disconnect(); } catch (e) {} };
     }
   }
 
@@ -430,7 +573,7 @@
     return {
       set: function (active, speedKmh, slip) {
         if (!ctx) return;
-        if (!h.n) h.n = build();      /* lazy: handle may predate the unlock */
+        if (!h.n) { h.n = build(); skidVoices.push(h.n); }   /* lazy: handle may predate the unlock */
         var n = h.n, t = ctx.currentTime;
         var sp = Math.max(0, speedKmh || 0), sl = Math.max(0, slip || 0);
         n.bp.frequency.setTargetAtTime(900 + 900 * clamp(sp / 120, 0, 1), t, 0.05);
@@ -447,9 +590,12 @@
       stop: function () {
         if (!ctx || !h.n) return;
         var n = h.n, t = ctx.currentTime;
+        var ix = skidVoices.indexOf(n);
+        if (ix >= 0) skidVoices.splice(ix, 1);
         n.g.gain.cancelScheduledValues(t);
         n.g.gain.setTargetAtTime(0.0001, t, 0.06);
         try { n.src.stop(t + 0.3); } catch (e) {}
+        h.n = null;
       }
     };
   }
@@ -466,6 +612,10 @@
     st.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.080);
     setTimeout(function () {
       try { st.o1.stop(); st.o2.stop(); } catch (e) {}
+      try {
+        st.o1.disconnect(); st.o2.disconnect(); st.m1.disconnect();
+        st.m2.disconnect(); st.lp.disconnect(); st.g.disconnect();
+      } catch (e) {}
       if (hornState === st) hornState = null;
     }, 120);
   }
@@ -490,7 +640,7 @@
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(0.12, t + 0.010);
     o1.start(t); o2.start(t);
-    hornState = { start: t, o1: o1, o2: o2, g: g, released: false };
+    hornState = { start: t, o1: o1, o2: o2, m1: m1, m2: m2, lp: lp, g: g, released: false };
     setTimeout(releaseHorn, 1500);                             /* maximum 1.5 s */
     if (down === undefined) setTimeout(releaseHorn, 250);       /* bare call = blast */
   }
@@ -553,6 +703,7 @@
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
     o.connect(g); g.connect(master);
     o.start(t); o.stop(t + 0.09);
+    o.onended = function () { try { o.disconnect(); g.disconnect(); } catch (e) {} };
     var n = ctx.createBufferSource(); n.buffer = noiseBuf;
     var hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 3000;
     var ng = ctx.createGain();
@@ -561,6 +712,118 @@
     ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.010);
     n.connect(hp); hp.connect(ng); ng.connect(master);
     n.start(t); n.stop(t + 0.02);
+    n.onended = function () { try { n.disconnect(); hp.disconnect(); ng.disconnect(); } catch (e) {} };
+  }
+
+  /* ---- voice helpers (consumed by other audio tasks) ---- */
+
+  /* Shared envelope: attack of at least 0.005 s, exponential release to
+     0.0001 (never exactly zero), total length dur seconds. */
+  function voiceEnvelope(g, t, peak, attack, dur, release) {
+    var a = Math.min(Math.max(attack, 0.005), dur * 0.5);
+    var r = Math.min(Math.max(release, 0.005), dur - a);
+    var p = Math.max(peak, 0.0001);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(p, t + a);
+    g.gain.setValueAtTime(p, t + Math.max(dur - r, a));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  }
+
+  function voiceFilter(src, f, t, dur) {
+    var bq = ctx.createBiquadFilter();
+    bq.type = f.type || 'lowpass';
+    bq.frequency.setValueAtTime(Math.max(f.freq || 1000, 20), t);
+    if (f.freqEnd) {
+      bq.frequency.exponentialRampToValueAtTime(Math.max(f.freqEnd, 20), t + dur);
+    }
+    if (f.q !== undefined) bq.Q.value = f.q;
+    src.connect(bq);
+    return bq;
+  }
+
+  /* oscVoice(opts) — one oscillator voice with gain/filter envelopes:
+   *   opts.type ('sine' default), freq, freqEnd?, dur (0.2 s default),
+   *   peak (0.05 default), attack?/release? (>= 0.005 s), when? (audio
+   *   clock time, default now), filter? { type, freq, freqEnd?, q? },
+   *   dest? (default the master gain).
+   * Builds osc -> (filter) -> gain -> dest, schedules the envelope,
+   * stops and disconnects every node when finished. Silent no-op handle
+   * before a context exists. Returns { stop(fadeSec?) }.
+   * noiseVoice(opts) — the same envelope from the shared 2 s noise
+   * buffer: { dur, peak, attack?, release?, when?, filter?, dest?,
+   * rate? (playbackRate) }. */
+  function makeVoice(source, nodes, g, t, dur, opts) {
+    var handle = { stopped: false };
+    var peak = opts.peak === undefined ? 0.05 : opts.peak;
+    var attack = opts.attack === undefined ? 0.005 : opts.attack;
+    var release = opts.release === undefined ? Math.min(0.05, dur / 2) : opts.release;
+    voiceEnvelope(g, t, peak, attack, dur, release);
+    source.start(t);
+    source.stop(t + dur + 0.02);
+    source.onended = function () {
+      handle.stopped = true;
+      for (var i = 0; i < nodes.length; i++) {
+        try { nodes[i].disconnect(); } catch (e) {}
+      }
+    };
+    handle.stop = function (fadeSec) {
+      if (handle.stopped || !ctx) return;
+      handle.stopped = true;
+      var t2 = ctx.currentTime;
+      var f = Math.max(fadeSec === undefined ? 0.02 : fadeSec, 0.005);
+      try {
+        g.gain.cancelScheduledValues(t2);
+        g.gain.setValueAtTime(Math.max(g.gain.value, 0.0001), t2);
+        g.gain.exponentialRampToValueAtTime(0.0001, t2 + f);
+        source.stop(t2 + f + 0.02);
+      } catch (e) {}
+    };
+    return handle;
+  }
+
+  function oscVoice(opts) {
+    opts = opts || {};
+    if (!ctx) return { stopped: true, stop: function () {} };
+    var t = opts.when === undefined ? ctx.currentTime : opts.when;
+    var dur = Math.max(opts.dur === undefined ? 0.2 : opts.dur, 0.02);
+    var o = ctx.createOscillator();
+    o.type = opts.type || 'sine';
+    o.frequency.setValueAtTime(Math.max(opts.freq || 440, 1), t);
+    if (opts.freqEnd) {
+      o.frequency.exponentialRampToValueAtTime(Math.max(opts.freqEnd, 1), t + dur);
+    }
+    var g = ctx.createGain();
+    var nodes = [o, g];
+    var tail = o;
+    if (opts.filter) {
+      var bq = voiceFilter(o, opts.filter, t, dur);
+      nodes.push(bq);
+      tail = bq;
+    }
+    tail.connect(g);
+    g.connect(opts.dest || master);
+    return makeVoice(o, nodes, g, t, dur, opts);
+  }
+
+  function noiseVoice(opts) {
+    opts = opts || {};
+    if (!ctx) return { stopped: true, stop: function () {} };
+    var t = opts.when === undefined ? ctx.currentTime : opts.when;
+    var dur = Math.max(opts.dur === undefined ? 0.2 : opts.dur, 0.02);
+    var src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    if (opts.rate) src.playbackRate.value = opts.rate;
+    var g = ctx.createGain();
+    var nodes = [src, g];
+    var tail = src;
+    if (opts.filter) {
+      var bq = voiceFilter(src, opts.filter, t, dur);
+      nodes.push(bq);
+      tail = bq;
+    }
+    tail.connect(g);
+    g.connect(opts.dest || master);
+    return makeVoice(src, nodes, g, t, dur, opts);
   }
 
   /* ---- unlock, mute, diagnostics ---- */
@@ -568,14 +831,19 @@
   function unlockOnGesture(onUnlock) {
     if (gestureBound) return;
     gestureBound = true;
+    if (!root.addEventListener) return;
     function onGesture(ev) {
-      var ac = ensureCtx();
+      /* Guarded lazy creation: the first direct gesture creates the one
+         context (or reuses an attached one); later gestures only
+         re-resume a suspended context after a tab switch and never
+         click again, so auto-repeat keys cannot machine-gun clicks. */
+      var first = !ctx || activated !== ctx;
+      var ac = ctx || ensureCtx();
       if (!ac) return;
-      var p = ac.state === 'running' ? Promise.resolve() : ac.resume();
-      /* one-sample silent unlock probe */
-      var b = ac.createBuffer(1, 1, ac.sampleRate);
-      var s = ac.createBufferSource();
-      s.buffer = b; s.connect(ac.destination); s.start(0);
+      activateLifecycle(ac);
+      if (!first) return;
+      var p = (ac.state === 'running' || typeof ac.resume !== 'function')
+        ? Promise.resolve() : ac.resume();
       p.then(function () {
         var t = ev && ev.target;
         if (t && t.closest && t.closest('button, input, [role="button"]')) click();
@@ -602,7 +870,15 @@
     lastCrash = -1;
     crashVoices = 0;
     hornState = null;
+    pausedNow = false;
+    if (pauseTimer) { try { root.clearInterval(pauseTimer); } catch (e) {} pauseTimer = null; }
     buildChain(ac);
+    /* The context arrived inside a user gesture (audio.js hands it over
+       there), so the lifecycle foundation runs now: resume in the
+       handler, the one-sample silent probe, tab-switch re-resume
+       listeners and the pause watch. Offline test contexts are left
+       untouched by activateLifecycle. */
+    activateLifecycle(ac);
     return api;
   }
 
@@ -617,6 +893,8 @@
     horn: horn,
     trafficHorn: trafficHorn,
     click: click,
+    oscVoice: oscVoice,
+    noiseVoice: noiseVoice,
     unlockOnGesture: unlockOnGesture,
     setMuted: setMuted,
     attach: attach,

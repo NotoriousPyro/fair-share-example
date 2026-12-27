@@ -91,6 +91,7 @@ RC.car = (function () {
   var interior = null;
   var wheelSpin = null;
   var wheels = [];
+  var updateLights = null;
   var cockpit = false;
 
   var state = {
@@ -156,6 +157,8 @@ RC.car = (function () {
       var sedan = RC.models.sedan({});
       exterior.add(sedan);
       wheels = sedan.userData.wheels || [];
+      updateLights = sedan.userData.updateLights || null;
+      if (updateLights) updateLights();
     } else if (window.console) {
       console.error('RC.car: RC.models.sedan is not loaded');
     }
@@ -189,6 +192,7 @@ RC.car = (function () {
       if (wheels[i].userData.spin) wheels[i].userData.spin.rotation.x = 0;
     }
     if (wheelSpin) wheelSpin.rotation.z = 0;
+    if (updateLights) updateLights();
     sync();
   }
 
@@ -274,6 +278,7 @@ RC.car = (function () {
       }
     }
     if (wheelSpin) wheelSpin.rotation.z = steer * WHEEL_VIS_MAX;
+    if (updateLights) updateLights();
   }
 
   var api = {
