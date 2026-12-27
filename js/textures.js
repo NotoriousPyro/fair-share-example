@@ -170,7 +170,7 @@
     var canvas = makeCanvas(size);
     var context = canvas.getContext('2d');
     var random = randomSource(100);
-    noiseImage(context, size, [82, 86, 88], 38, 11);
+    noiseImage(context, size, [82, 86, 88], 26, 11);
     for (var i = 0; i < 24; i++) {
       wrappedEllipse(context, size, random() * size, random() * size,
         8 + random() * 22, 3 + random() * 10, 'rgba(25,30,32,0.08)', random() * Math.PI);
@@ -178,7 +178,7 @@
     for (var j = 0; j < 700; j++) {
       var light = random() > 0.48;
       wrappedCircle(context, size, random() * size, random() * size, 0.50 + random() * 1.80,
-        light ? 'rgba(210,215,207,0.34)' : 'rgba(18,23,25,0.32)');
+        light ? 'rgba(140,145,140,0.20)' : 'rgba(18,23,25,0.32)');
     }
     return finish(canvas, 'asphalt');
   }
