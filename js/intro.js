@@ -351,9 +351,6 @@
     listen(skipEl, 'click', onSkipClick);
 
     if (RC.hud && typeof RC.hud.show === 'function') RC.hud.show(false);
-    if (RC.synth && typeof RC.synth.unlockOnGesture === 'function') {
-      try { RC.synth.unlockOnGesture(); } catch (e) {}
-    }
 
     showCard(0);
   }
