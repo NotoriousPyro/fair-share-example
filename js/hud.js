@@ -414,19 +414,9 @@ RC.hud = (function () {
     menu.setAttribute('data-hud-enhanced', 'true');
     var box = menu.querySelector('.menu-box');
     if (!box) return;
-    var state = RC.app && RC.app.getState ? RC.app.getState() : 'menu';
-    if (state !== 'menu' && !RC.save.load().introSeen) RC.save.markIntroSeen();
     var controlsBtn = button('btn-controls', 'Controls', 'big-btn secondary', openControls);
     var help = box.querySelector('.help');
     box.insertBefore(controlsBtn, help || null);
-    var newBtn = document.getElementById('btn-new');
-    if (newBtn) {
-      newBtn.addEventListener('click', function () {
-        /* The skeleton round is the playable state after its intro. */
-        RC.save.markIntroSeen();
-        syncContinue();
-      });
-    }
     syncContinue();
     observeState();
   }

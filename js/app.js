@@ -71,14 +71,6 @@ RC.app = (function () {
     });
     box.appendChild(continueBtn);
 
-    box.appendChild(
-      el(
-        'p',
-        'help',
-        'Computer: arrow keys or WASD to drive, C changes the camera, M mutes. ' +
-          'Phone: use the on-screen steering and pedals.'
-      )
-    );
     menuEl.appendChild(box);
     document.body.appendChild(menuEl);
   }
@@ -185,8 +177,18 @@ RC.app = (function () {
       menuAngle += dt * 0.06;
       var cam = RC.camera.camera;
       if (cam) {
-        cam.position.set(Math.cos(menuAngle) * 100, 30, Math.sin(menuAngle) * 80);
-        cam.lookAt(0, 0, 0);
+        /* Orbit the START area pulled one block into the city grid,
+           looking into the streets so buildings and traffic stay
+           behind the menu; phased to face the city at open. */
+        var start = RC.world.startPose().pos;
+        var cx = start.x + 100;
+        var cz = start.z - 50;
+        cam.position.set(
+          cx + Math.cos(menuAngle + Math.PI) * 80,
+          25,
+          cz + Math.sin(menuAngle + Math.PI) * 60
+        );
+        cam.lookAt(cx, 2, cz);
       }
       RC.traffic.update(dt);
     } else if (state === 'passed' || state === 'busted') {
