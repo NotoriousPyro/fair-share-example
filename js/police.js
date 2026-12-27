@@ -9,13 +9,46 @@
  * with witnesses). Each event respects its data threshold and a per-event
  * cooldown, capped at the data maximum. Cruisers are traffic vehicles
  * spawned behind the player on the road graph: they steer toward the
- * player at every node, hold the player's speed times the data pursuit
- * factor, flash their light bar and run the police siren while within
- * siren range. Stars clear one at a time when every cruiser stays beyond
- * the data escape distance for the data escape time. A cruiser within
- * catch range of a slow player ends the chase: the app shows Busted, and
- * respawn() clears the stars and places the car stationary at the nearest
- * respawn spot.
+ * player at every node, flash their light bar and run the police siren
+ * while within siren range. Stars clear one at a time when every cruiser
+ * stays beyond the data escape distance for the data escape time. A
+ * cruiser within catch range of a slow player ends the chase: the app
+ * shows Busted, and respawn() clears the stars and places the car
+ * stationary at the nearest respawn spot.
+ *
+ * Proportionate stopping, by wanted stars (judgment call within the
+ * ruling that higher stars mean stronger attempts to stop the player):
+ * one cruiser per star; the pursuit target is the road class limit plus
+ * a per-star margin from the data (1 star: margin 0, containment — the
+ * cruiser holds the limit, so a legal-limit driver is followed but not
+ * closed on and a speeder opens the escape gap; 2-3 stars: margin above
+ * 0, closing on a legal-limit driver; driving faster than limit plus
+ * margin still escapes); at 3 stars a cruiser that gets ahead of the
+ * player within block range slows to a fraction of the player's speed
+ * and holds the lane — a rolling roadblock the player must brake or
+ * swerve around. Behind a moving player cruisers hold a star-scaled
+ * following distance (20 m at 1 star down to contact range at 3 stars)
+ * and close in for the arrest once the player slows; all of it
+ * non-graphic, no damage and no physics pushed into the player car.
+ *
+ * Speed integration: the traffic module moves every vehicle at its road
+ * class speed and brakes anything higher back toward it each frame, so
+ * writing v.speed here loses that fight. matchSpeeds instead adds the
+ * pursuit excess to v.progress after traffic has integrated the frame,
+ * keeps a gap to same-lane traffic ahead, and leaves hard stops
+ * (red lights, the player directly ahead) untouched.
+ *
+ * report() star semantics for shootings: the victim never counts as
+ * their own witness — the weapons payload currently includes the victim
+ * in witnessCount, so one is subtracted when a victim is present (drop
+ * that subtraction once the weapons module excludes the victim itself).
+ * A shot officer or a pedestrian shot with police near raises stars at
+ * once per the data; a witnessed hit raises one star (more with many
+ * witnesses) on top of the star the shot itself raised; an unwitnessed
+ * pedestrian shot or harm raises nothing at once — the spot and time are
+ * tracked and a star rises only if the player lingers near the spot for
+ * the data linger time or keeps shooting near it (data continued-shots
+ * thresholds).
  *
  * Classic script, self-registers on window.RC. No THREE, no DOM.
  */
@@ -31,8 +64,14 @@ RC.police = (function () {
   var CRUISE_MIN = 6;         /* m/s: cruisers still close in on a slow player */
   var SIREN_RANGE = 70;       /* m: same range ambient sirens use */
   var LANE = 1.75;            /* lane center offset, mirrors traffic */
-  var ACCEL = 6, BRAKE = 10;  /* m/s^2, mirrors the traffic feel */
   var OFF_ROAD = 10;          /* m from the centerline: beyond this, no limit */
+  var GAP_MIN = 6;            /* m: never close on same-lane traffic below this */
+  var GAP_FULL = 14;          /* m: beyond this the pursuit excess applies fully */
+  var BLOCK_STARS = 3;        /* stars at which cruisers block ahead of the player */
+  var BLOCK_RANGE = 45;       /* m ahead of the player a blocking cruiser holds */
+  var BLOCK_SLOW = 0.85;      /* blocking cruiser speed = player speed x this */
+  var FOLLOW_GAP = [20, 8, 4.5];  /* m behind the player held back by star level */
+  var FOLLOW_TAPER = 8;       /* m over which the follow gap tapers in */
 
   var scene = null;
   var graph = null, nodes = null, edges = null, incident = {};
@@ -160,27 +199,120 @@ RC.police = (function () {
         return (detail.impactKmh || 0) >= (th.impactKmh || 0);
       case 'carTheft':
         return !th.parkedCar || detail.parkedCar !== false;
-      case 'personHarm':
-        return !th.confirmedHit || detail.confirmedHit !== false;
       case 'carJacking':
         return !th.movingCar || detail.movingCar !== false;
-      case 'shooting':
-        if (th.witnessesNear && detail.witnessesNear === false) return false;
-        if (th.witnessesNear && detail.witnesses === 0) return false;
-        return true;
       default:
         return true;
+    }
+  }
+
+  /* Unwitnessed shots and harms, tracked for the linger and
+     continued-shooting escalation: { x, z, time, linger, starred }. */
+  var incidents = [];
+
+  function thresholdOf(event) {
+    var trig = findTrigger(event);
+    return (trig && trig.threshold) || {};
+  }
+
+  /* Witnesses in a report payload. The victim never counts as their own
+     witness; the current weapons payload includes the victim in the
+     count, so one is subtracted when a victim is present (drop that
+     subtraction once the weapons module excludes the victim itself). */
+  function witnessCountOf(detail) {
+    var n = typeof detail.witnessCount === 'number' ? detail.witnessCount
+      : (typeof detail.witnesses === 'number' ? detail.witnesses : 0);
+    if (detail.victim && n > 0) n -= 1;
+    return Math.max(0, n);
+  }
+
+  /* Record an unwitnessed incident and check the continued-shooting
+     escalation: enough unwitnessed events within the data window near
+     the same spot raise a star. */
+  function noteIncident(x, z) {
+    incidents.push({ x: x, z: z, time: time, linger: 0, starred: false });
+    var th = thresholdOf('shooting');
+    var need = typeof th.continuedShots === 'number' ? th.continuedShots : 3;
+    var win = typeof th.continuedSeconds === 'number' ? th.continuedSeconds : 12;
+    var radius = typeof th.lingerRadiusM === 'number' ? th.lingerRadiusM : 30;
+    var recent = [];
+    for (var i = 0; i < incidents.length; i++) {
+      var e = incidents[i];
+      if (e.starred || time - e.time > win) continue;
+      var dx = e.x - x, dz = e.z - z;
+      if (dx * dx + dz * dz <= radius * radius) recent.push(e);
+    }
+    if (recent.length >= need && raiseStar('shooting')) {
+      for (var k = 0; k < recent.length; k++) recent[k].starred = true;
+    }
+  }
+
+  /* Linger escalation: an unwitnessed incident raises a star when the
+     player stays within the data radius for the data seconds. */
+  function checkLingering(dt, pp) {
+    if (!incidents.length) return;
+    var th = thresholdOf('shooting');
+    var radius = typeof th.lingerRadiusM === 'number' ? th.lingerRadiusM : 30;
+    var need = typeof th.lingerSeconds === 'number' ? th.lingerSeconds : 20;
+    var win = typeof th.continuedSeconds === 'number' ? th.continuedSeconds : 12;
+    var life = Math.max(need, win) + 30;
+    for (var i = incidents.length - 1; i >= 0; i--) {
+      var e = incidents[i];
+      if (time - e.time > life) { incidents.splice(i, 1); continue; }
+      if (e.starred) continue;
+      var dx = e.x - pp.x, dz = e.z - pp.z;
+      if (dx * dx + dz * dz <= radius * radius) {
+        e.linger += dt;
+        if (e.linger >= need && raiseStar('shooting')) e.starred = true;
+      } else {
+        e.linger = 0;
+      }
     }
   }
 
   /* Other modules report crimes here, e.g.
      report('collision', { impactKmh: 30 }),
      report('carTheft', { parkedCar: true }),
-     report('shooting', { witnesses: 2 }). */
+     report('shooting', { witnessCount: 2, x: 1, z: 2 }),
+     report('personHarm', { victim: 'pedestrian', witnessCount: 3,
+       policeNear: false, x: 1, z: 2 }).
+     Shooting semantics: a witnessed shot raises a star; a shot officer
+     or a pedestrian shot with police near raises stars at once per the
+     data; a witnessed hit raises its stars on top of the shot's; an
+     unwitnessed pedestrian shot or harm raises nothing at once and is
+     tracked for the linger and continued-shooting escalation. */
   function report(event, detail) {
+    var d = detail || {};
     var trig = findTrigger(event);
     if (!trig) return false;
-    if (!passes(trig, detail || {})) return false;
+    var th = trig.threshold || {};
+    if (event === 'shooting') {
+      var w = witnessCountOf(d);
+      if (!th.witnessesNear || w > 0) return raiseStar('shooting');
+      if (typeof d.x === 'number' && typeof d.z === 'number') noteIncident(d.x, d.z);
+      return false;
+    }
+    if (event === 'personHarm') {
+      var victim = d.victim || 'pedestrian';
+      if (victim === 'officer' && th.officerVictimInstant) {
+        addStars(typeof th.officerVictimStars === 'number' ? th.officerVictimStars : 2);
+        return true;
+      }
+      if (d.policeNear && th.policeNearInstant) {
+        addStars(1);
+        return true;
+      }
+      var hw = witnessCountOf(d);
+      if (hw > 0) {
+        var stars = (typeof th.manyWitnesses === 'number' && hw >= th.manyWitnesses &&
+          typeof th.manyWitnessesStars === 'number') ? th.manyWitnessesStars : 1;
+        addStars(stars);
+        return true;
+      }
+      if (typeof d.x === 'number' && typeof d.z === 'number') noteIncident(d.x, d.z);
+      return false;
+    }
+    if (!passes(trig, d)) return false;
     return raiseStar(event);
   }
 
@@ -438,15 +570,103 @@ RC.police = (function () {
     }
   }
 
-  function matchSpeeds(dt) {
-    var f = data().pursueSpeedFactor;
-    if (typeof f !== 'number') f = 0.95;
-    var target = Math.max(playerSpeed() * f, CRUISE_MIN);
+  /* Pursuit target speed: the road class limit of the player's road
+     plus the data margin for the current star level (array indexed by
+     stars minus one; a scalar applies to every level). At 1 star the
+     margin is 0 — containment; higher stars close on a legal-limit
+     driver, and driving faster than limit plus margin still escapes. */
+  function pursuitTarget() {
+    var d = data();
+    var limits = d.speedLimitsKmh || {};
+    var over = d.pursuitOverLimitKmh;
+    var margin = 0;
+    if (typeof over === 'number') margin = over;
+    else if (over && typeof over.length === 'number' && over.length) {
+      var i = Math.max(0, Math.min(over.length - 1, state.wanted - 1));
+      if (typeof over[i] === 'number') margin = over[i];
+    }
+    var cls = 'street';
+    var pp = playerPos();
+    if (pp && RC.world && typeof RC.world.nearestRoad === 'function') {
+      var nr = RC.world.nearestRoad(pp);
+      if (nr && nr['class'] && typeof limits[nr['class']] === 'number') {
+        cls = nr['class'];
+      }
+    }
+    var limit = typeof limits[cls] === 'number' ? limits[cls] : 50;
+    return Math.max((limit + margin) / 3.6, CRUISE_MIN);
+  }
+
+  /* Nearest same-lane vehicle ahead of cruiser v within GAP_FULL, or
+     null when the lane is clear (the player car is not in this list —
+     the traffic hard stop handles the player). */
+  function gapAhead(v, list) {
+    var best = null;
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (o === v || o.dead) continue;
+      var ox = o.x - v.x, oz = o.z - v.z;
+      var od = Math.sqrt(ox * ox + oz * oz);
+      if (od > GAP_FULL || od < 0.01) continue;
+      var ahead = ox * v.fx + oz * v.fz;
+      var lateral = Math.abs(ox * -v.fz + oz * v.fx);
+      if (ahead > 0 && lateral < 2.5 && (best === null || od < best)) best = od;
+    }
+    return best;
+  }
+
+  /* Proportionate pursuit speed. The traffic module integrates every
+     vehicle at its road class speed and brakes higher speeds back toward
+     it each frame, so writing v.speed here loses; instead the pursuit
+     excess over what traffic integrated this frame is added to v.progress
+     directly. Hard stops (v.speed 0: red lights, the player directly
+     ahead) are left alone, and the excess is tapered off near same-lane
+     traffic ahead so cruisers never drive through other cars. At high
+     stars a cruiser ahead of the player within block range slows to
+     BLOCK_SLOW of the player speed — a rolling roadblock. */
+  function matchSpeeds(dt, pp) {
+    var target = pursuitTarget();
+    var list = (RC.traffic && RC.traffic.vehicles) || [];
+    var pf = playerForward();
+    var fi = Math.max(0, Math.min(FOLLOW_GAP.length - 1, state.wanted - 1));
+    var follow = FOLLOW_GAP[fi];
+    /* a slow player is being arrested: close in regardless of the gap */
+    var slowPlayer = playerSpeed() * 3.6 < CATCH_KMH;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;
-      if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
-      else v.speed = Math.max(target, v.speed - BRAKE * dt);
+      var t = target;
+      var rx = v.x - pp.x, rz = v.z - pp.z;
+      if (state.wanted >= BLOCK_STARS) {
+        var ahead = rx * pf.x + rz * pf.z;
+        var lateral = Math.abs(rx * -pf.z + rz * pf.x);
+        if (ahead > 2 && ahead < BLOCK_RANGE && lateral < 6 &&
+            v.fx * pf.x + v.fz * pf.z > 0.3) {
+          t = Math.min(t, playerSpeed() * BLOCK_SLOW);
+        }
+      }
+      if (!(v.speed > 0)) continue;
+      var excess = t - v.speed;
+      if (excess === 0) continue;
+      var adv = excess * dt;
+      if (adv > 0) {
+        var gap = gapAhead(v, list);
+        if (gap !== null) {
+          if (gap <= GAP_MIN) continue;
+          if (gap < GAP_FULL) adv *= (gap - GAP_MIN) / (GAP_FULL - GAP_MIN);
+        }
+        /* hold the star-level following distance behind a moving player */
+        if (!slowPlayer) {
+          var behind = -(rx * pf.x + rz * pf.z);
+          var pgap = Math.sqrt(rx * rx + rz * rz);
+          if (behind > 0 && pgap <= follow) continue;
+          if (behind > 0 && pgap < follow + FOLLOW_TAPER) {
+            adv *= (pgap - follow) / FOLLOW_TAPER;
+          }
+        }
+      }
+      var len = Math.max(edgeLen(v.edge), v.progress);
+      v.progress = Math.max(0, Math.min(len, v.progress + adv));
     }
   }
 
@@ -554,6 +774,7 @@ RC.police = (function () {
     escapeTimer = 0;
     speedTimer = 0;
     cooldowns = {};
+    incidents = [];
     stopSiren();
     if (spot && RC.car && typeof RC.car.reset === 'function') {
       RC.car.reset({ x: spot.x, y: 0, z: spot.z }, heading);
@@ -579,6 +800,7 @@ RC.police = (function () {
     escapeTimer = 0;
     speedTimer = 0;
     cooldowns = {};
+    incidents = [];
     stopSiren();
   }
 
@@ -590,7 +812,8 @@ RC.police = (function () {
     if (!pp) return;
     checkSpeeding(dt);
     steerCruisers(pp);
-    matchSpeeds(dt);
+    matchSpeeds(dt, pp);
+    checkLingering(dt, pp);
     flashLights();
     updateSiren(pp);
     updateEscape(dt, pp);
