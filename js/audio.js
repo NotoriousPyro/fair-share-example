@@ -5,11 +5,16 @@
  * Interface (kept from the skeleton): RC.audio = { init(), engine(rpm),
  * siren(type), crash(), click(), setMuted(bool), isMuted() }.
  *
- * init() binds the phone autoplay unlock once (RC.synth.unlockOnGesture:
- * the AudioContext is created on the first pointer/key gesture, resumed,
- * and the callback starts the engine voice). Calling init() again after
- * the unlock (later button taps) starts anything pending immediately.
- * Before the first gesture every function is a silent no-op.
+ * init() binds a one-time autoplay unlock: on the first pointer/key
+ * gesture the AudioContext is created here and handed to RC.synth via
+ * attach(), resumed, and the engine voice starts. synth's own
+ * unlockOnGesture helper is retired (see the note at the bottom of this
+ * file): its permanent window listener played a UI click on every
+ * auto-repeat keydown whose target was a button, so holding a steering
+ * key after using a HUD button clicked constantly. Calling init() again
+ * after the unlock (later button taps) starts anything pending
+ * immediately. Before the first gesture every function is a silent
+ * no-op.
  *
  * engine(rpm): rpm > 0 keeps the engine voice running with pitch and
  * loudness rising with rpm (synth setRpm maps 800..6000 rpm to its
@@ -89,11 +94,35 @@ RC.audio = (function () {
     if (!s) return;
     if (!bound) {
       bound = true;
-      s.unlockOnGesture(function () {
-        ensureEngine(s);
-        if (lastRpm > 0) applyRpm(s, lastRpm);
-        flushPending(s);
-      });
+      /* One-time gesture unlock, owned here instead of synth's
+         unlockOnGesture (retired below): that helper binds a permanent
+         window listener which plays a UI click on every auto-repeat
+         keydown whose target is a button — holding a steering key after
+         using a HUD button clicked constantly. We create and attach the
+         context ourselves on the first gesture. The 'click' listener is
+         bound during a click handler still receives that same click as
+         it bubbles to window, so the very first button press unlocks. */
+      var unlock = function () {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC || typeof s.attach !== 'function') return;
+        var ac;
+        try { ac = new AC(); } catch (e) { return; }  /* retry on the next gesture */
+        s.attach(ac);
+        window.removeEventListener('pointerdown', unlock);
+        window.removeEventListener('touchstart', unlock);
+        window.removeEventListener('keydown', unlock);
+        window.removeEventListener('click', unlock);
+        var p = ac.state === 'running' ? Promise.resolve() : ac.resume();
+        p.then(function () {
+          ensureEngine(s);
+          if (lastRpm > 0) applyRpm(s, lastRpm);
+          flushPending(s);
+        });
+      };
+      window.addEventListener('pointerdown', unlock);
+      window.addEventListener('touchstart', unlock);
+      window.addEventListener('keydown', unlock);
+      window.addEventListener('click', unlock);
     }
     if (contextReady(s)) {
       ensureEngine(s);
@@ -152,6 +181,16 @@ RC.audio = (function () {
   }
 
   function isMuted() { return muted; }
+
+  /* Retire synth's unlockOnGesture for good: its permanent window
+     listener is the steering-noise source described in the header, and
+     no later module may bind it (intro.js calls it when the intro
+     starts). Button clicks keep their sound through the explicit
+     RC.audio.click() calls in their own handlers. */
+  var synthApi = (window.RC && RC.synth) || null;
+  if (synthApi && typeof synthApi.unlockOnGesture === 'function') {
+    synthApi.unlockOnGesture = function () {};
+  }
 
   return {
     init: init,
