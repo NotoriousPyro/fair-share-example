@@ -519,7 +519,10 @@ RC.world = (function () {
     } else {
       mat.color = new THREE.Color(0x4a7c3a);
     }
-    var ground = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), mat);
+    var ground = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400, 64, 64), mat);
+    /* Tessellated: a single 2-triangle quad interpolates depth across its
+       whole span, which beats the road ribbons (y=0.02) at grazing
+       angles and flickers grass through the asphalt in the distance. */
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     ground.name = 'ground';
@@ -673,14 +676,21 @@ RC.world = (function () {
         var rx = -uz, rz = ux;                  /* right of travel */
         var crossHalf = (nodeWidth[id] || 12) / 2;
         var appHalf = widthOf(e.class) / 2;
+        /* Lateral offset of the pole center. City sidewalks are 3 m, so
+           appHalf + 1.5 already stands on them; country approaches have
+           only a 1 m gravel shoulder beside the surface, so the offset
+           is clamped to keep the pole center on that shoulder — the
+           heads stay on every approach. */
+        var lateral = appHalf + 1.5;
+        if (e.class === 'country') lateral = Math.min(lateral, appHalf + 0.5);
         var head = RC.models.street.trafficLight();
         /* pole on the right sidewalk ~2 m before the crossing edge;
            the arm (local +X) reaches left over the approach lanes and
            the lamp face (local -Z) looks at the oncoming traffic */
         head.position.set(
-          nd.x - ux * (crossHalf + 2) + rx * (appHalf + 1.5),
+          nd.x - ux * (crossHalf + 2) + rx * lateral,
           0,
-          nd.z - uz * (crossHalf + 2) + rz * (appHalf + 1.5)
+          nd.z - uz * (crossHalf + 2) + rz * lateral
         );
         head.rotation.y = Math.atan2(ux, uz);
         root.add(head);
@@ -1186,6 +1196,10 @@ RC.world = (function () {
 
   function followSun() {
     if (!sun || !sunDir || !startPos) return;
+    /* When the day cycle module is present it owns the sun position — it
+       writes the blended position every frame — so this yields to it.
+       Until then the fixed daylight direction below applies. */
+    if (RC.daycycle && typeof RC.daycycle.isNight === 'function') return;
     var p = (RC.car && RC.car.state && RC.car.state.pos) || startPos;
     sun.position.set(
       p.x + sunDir.x * SUN_DIST,
