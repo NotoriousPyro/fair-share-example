@@ -28,11 +28,37 @@
  * - Never drives through the player: vehicles slow for the player car
  *   ahead in their lane and hard-stop inside 5.5 m; they also keep
  *   distance from each other.
- * - Emergency vehicles (ambulance, firetruck) flash their light bar /
- *   beacons (userData.lightbar / userData.beacons materials) and run
- *   the siren through RC.audio.siren(type) when near the player —
- *   one ambient siren channel, so the nearest emergency vehicle within
- *   70 m owns it; silence when none is near.
+ * - Collision course (leader ruling): any vehicle whose projected path
+ *   meets the player's within 3 s — including oncoming — swerves toward
+ *   the right edge of its road (never off it) or stops when the course
+ *   is imminent or there is no room to swerve. Normal oncoming passing
+ *   in the other lane is untouched.
+ * - Presence varies per road (leader ruling): spawn points and turn
+ *   choices weigh arterials higher and carry a seeded per-road factor,
+ *   so main roads are busier and some side streets sit empty at times.
+ *   The 18-20 total and the city/highway/country split are unchanged.
+ * - Ambulance and firetruck spawn at round start from their pinned
+ *   nodes and rejoin the ambient pool only occasionally (seeded gaps,
+ *   counting within the total); emergency dispatch is a separate
+ *   module's job.
+ * - Headlights follow the day cycle: RC.daycycle.isNight() when that
+ *   module is present; until it lands, the fallback is the dusk trigger:
+ *   lamps on only at or below the dusk preset's sun intensity (0.85),
+ *   read live from RC.core.sun.intensity — off in bright day (sun 2.2).
+ *   Lamp emissive only — light cones belong to the vehicle models.
+ * - Emergency vehicles (ambulance, firetruck) drive SILENT like normal
+ *   traffic (leader directive): no siren, no light bar flash, and they
+ *   obey lights like any other vehicle. Siren and light bar run only
+ *   when dispatched — the siren state comes solely from the dispatch
+ *   module setting mesh.userData.sirenActive = true on the dispatched
+ *   vehicle (no other source; until dispatch exists, no vehicle has an
+ *   active siren). A siren-active vehicle has right of way at lights
+ *   (slows, proceeds when the box is clear) and same-lane traffic ahead
+ *   of it yields (stops and pulls toward the edge) — both dormant until
+ *   dispatch sets the flag. The yield is kept simple per the ruling: on a
+ *   narrow country road (8 m) the car ahead stops and pulls over about a
+ *   meter toward the edge and the siren vehicle squeezes past close —
+ *   the road leaves no more room (maker choice, stands in the goal).
  * - Speeds per road class (map sec.4, calmed): city ~12 m/s, country
  *   ~18, highway ~24, ramps ~11, slower through intersections.
  *
@@ -60,9 +86,9 @@ RC.traffic = (function () {
   var nodeWidth = {};
   var rngState = 20261227;
   var time = 0;
-  var spawnTimer = 0;
   var sirenType = null;
   var emergencyCooldown = { ambulance: 0, firetruck: 0 };
+  var emergencyAmbientAt = { ambulance: 0, firetruck: 0 };
 
   function rand() {
     /* mulberry32 */
@@ -71,6 +97,28 @@ RC.traffic = (function () {
     var t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  function hash01(str) {
+    /* fnv1a -> [0,1): stable per id, independent of the rand() stream,
+       so per-road factors survive any change in call order */
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0) / 4294967296;
+  }
+
+  function roamWeight(e) {
+    /* main roads busier + per-road variation (leader ruling): arterials
+       weigh more — enough to outweigh the same-class retention below —
+       and a seeded per-edge factor makes some side streets rarely
+       chosen, so presence varies per road instead of uniform */
+    var w = 1;
+    if (e.class === 'arterial') w *= 3.5;
+    w *= 0.25 + 1.5 * hash01('edge|' + e.a + '|' + e.b);
+    return w;
   }
 
   function widthOf(cls) {
@@ -247,10 +295,12 @@ RC.traffic = (function () {
     var d = v.dir > 0 ? v.progress : poly.len - v.progress;
     var s = samplePoly(poly, d);
     var f = travelDir(v, s);
-    /* right of travel = (-fz, fx); lane center on the right */
+    /* right of travel = (-fz, fx); lane center on the right, plus the
+       avoidance swerve (0 when no collision course) */
     var rx = -f.z, rz = f.x;
-    v.x = s.x + rx * LANE;
-    v.z = s.z + rz * LANE;
+    var off = LANE + (v.swerve || 0);
+    v.x = s.x + rx * off;
+    v.z = s.z + rz * off;
     v.fx = f.x; v.fz = f.z;
     v.mesh.position.set(v.x, 0, v.z);
     v.mesh.rotation.y = Math.atan2(-f.x, -f.z);
@@ -262,6 +312,20 @@ RC.traffic = (function () {
     try {
       return RC.world.lightState(endNode, dirLetter(f.x, f.z));
     } catch (e) { return 'green'; }
+  }
+
+  /* is the intersection box around nodeId free of other vehicles? */
+  function boxClear(nodeId, self) {
+    var nd = nodes[nodeId];
+    if (!nd) return true;
+    var r = (nodeWidth[nodeId] || 12) / 2 + 2;
+    for (var i = 0; i < vehicles.length; i++) {
+      var o = vehicles[i];
+      if (o === self || o.dead) continue;
+      var dx = o.x - nd.x, dz = o.z - nd.z;
+      if (dx * dx + dz * dz < r * r) return false;
+    }
+    return true;
   }
 
   function chooseNextEdge(v, endNode) {
@@ -276,6 +340,7 @@ RC.traffic = (function () {
       var w = 1;
       if (e.class === v.edge.class) w = 3;
       if (e.class === 'ramp') w = (v.edge.class === 'highway' || v.edge.class === 'country') ? 0.4 : 0.05;
+      w *= roamWeight(e);
       cands.push({ e: e, w: w });
     }
     if (!cands.length) {
@@ -307,6 +372,13 @@ RC.traffic = (function () {
     var poly = polylines[key];
     if (!poly) { v.dead = true; return; }
     var endNode = v.dir > 0 ? v.edge.b : v.edge.a;
+    /* ease the avoidance swerve toward this frame's target (re-decided
+       below every frame, so it returns to the lane when clear) */
+    var swTarget = v.swerveTarget || 0;
+    var swRate = 2.5 * dt;
+    if (v.swerve < swTarget) v.swerve = Math.min(swTarget, v.swerve + swRate);
+    else if (v.swerve > swTarget) v.swerve = Math.max(swTarget, v.swerve - swRate);
+    v.swerveTarget = 0;
     var s = placeVehicle(v);
     if (!s) { v.dead = true; return; }
     var f = { x: v.fx, z: v.fz };
@@ -318,7 +390,21 @@ RC.traffic = (function () {
     var stopDist = (nodeWidth[endNode] || 12) / 2 + 3;
     if (distToNode < 45) {
       var light = lightFor(v, endNode, f);
-      if (light !== 'green') {
+      var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
+      if (light !== 'green' && sirenOn) {
+        /* right of way (leader ruling): a siren-active vehicle does not
+           hold at red — it slows and proceeds when the box is clear,
+           waiting before the line only while another vehicle occupies
+           it. Dormant until dispatch sets userData.sirenActive. */
+        if (distToNode <= stopDist + 0.3 && !boxClear(endNode, v)) {
+          v.progress = poly.len - stopDist;
+          if (v.progress < 0) v.progress = 0;
+          v.speed = 0;
+          placeVehicle(v);
+          return;
+        }
+        target = Math.min(target, 5);
+      } else if (light !== 'green') {
         if (distToNode <= stopDist + 0.3) {
           v.progress = poly.len - stopDist;
           if (v.progress < 0) v.progress = 0;
@@ -333,9 +419,64 @@ RC.traffic = (function () {
       }
     }
 
+    /* collision course with the player, including oncoming (leader
+       ruling): project both paths forward; if they meet within 3 s,
+       swerve toward the right edge of the road or stop when the course
+       is imminent or there is no room. Evaluated before the close-in
+       hard stop below, so a stopped vehicle keeps its swerve instead of
+       drifting back into the player's path while the player passes.
+       Normal oncoming passing in the other lane projects a wide
+       separation and is left alone. */
+    var pp = playerPos();
+    if (pp && RC.car && RC.car.state && typeof RC.car.state.heading === 'number') {
+      var cst = RC.car.state;
+      var pvx = -Math.sin(cst.heading) * cst.speed;
+      var pvz = -Math.cos(cst.heading) * cst.speed;
+      var rvx = pvx - v.speed * f.x, rvz = pvz - v.speed * f.z;
+      var rr = rvx * rvx + rvz * rvz;
+      if (rr > 0.04) {
+        var rx2 = pp.x - v.x, rz2 = pp.z - v.z;
+        var tStar = -(rx2 * rvx + rz2 * rvz) / rr;
+        if (tStar > 0 && tStar < 3) {
+          var cx = rx2 + rvx * tStar, cz = rz2 + rvz * tStar;
+          if (cx * cx + cz * cz < 2.6 * 2.6) {
+            var room = widthOf(cls) / 2 - LANE - 1.0;
+            if (room > 0.4) {
+              /* swerve within the road, earlier and further the closer
+                 the course; the target is set before any stop so a
+                 stopped vehicle holds its swerve instead of drifting
+                 back into the player's path */
+              v.swerveTarget = Math.min(room, 1.2 + (3 - tStar) * 0.8);
+              if (tStar < 0.6) {
+                v.speed = 0;         /* imminent: stop, holding the swerve */
+                placeVehicle(v);
+                return;
+              }
+            } else if (tStar < 1.5) {
+              v.speed = 0;           /* no room to swerve: stop early */
+              placeVehicle(v);
+              return;
+            }
+          }
+        }
+      }
+      /* hold the swerve while the player is still near and not clearly
+         past: a crawling player can fall outside the 3 s projection
+         mid-approach, and the swerve must not decay back into the
+         player's path while they pass. Released once the player is
+         clearly behind or far away, so the vehicle returns to its lane. */
+      if (!v.swerveTarget && (v.swerve || 0) > 0.05) {
+        var hdx = pp.x - v.x, hdz = pp.z - v.z;
+        var hdist = Math.sqrt(hdx * hdx + hdz * hdz);
+        var hahead = hdx * f.x + hdz * f.z;
+        if (hdist < 12 && hahead > -8) {
+          v.swerveTarget = v.swerve;
+        }
+      }
+    }
+
     /* player avoidance: slow for the player ahead in the lane, hard
        stop close in — traffic never drives through the player */
-    var pp = playerPos();
     if (pp) {
       var rx = pp.x - v.x, rz = pp.z - v.z;
       var dist = Math.sqrt(rx * rx + rz * rz);
@@ -350,6 +491,29 @@ RC.traffic = (function () {
       }
       if (ahead > 0 && dist < 14 && lateral < 3.2) {
         target = Math.min(target, Math.max(0, (dist - 5.5) * 1.2));
+      }
+    }
+
+    /* yield to an approaching siren-active emergency vehicle behind in
+       the same lane (leader ruling; maker choice kept simple): stop and
+       pull toward the edge while it passes. Dormant until dispatch sets
+       userData.sirenActive on the emergency vehicle. */
+    for (var yi = 0; yi < vehicles.length; yi++) {
+      var ev = vehicles[yi];
+      if (ev === v || ev.dead || !ev.emergency) continue;
+      if (!ev.mesh || !ev.mesh.userData || !ev.mesh.userData.sirenActive) continue;
+      if (ev.edge !== v.edge || ev.dir !== v.dir) continue;
+      var ydx = v.x - ev.x, ydz = v.z - ev.z;
+      var yAhead = ydx * f.x + ydz * f.z;      /* I am ahead of it */
+      var yLat = Math.abs(ydx * -f.z + ydz * f.x);
+      if (yAhead > 0 && yAhead < 25 && yLat < 2.6) {
+        var yRoom = widthOf(cls) / 2 - LANE - 1.0;
+        if (yRoom > 0.4) {
+          v.swerveTarget = Math.max(v.swerveTarget || 0, yRoom);
+        }
+        v.speed = 0;
+        placeVehicle(v);
+        return;
       }
     }
 
@@ -399,10 +563,23 @@ RC.traffic = (function () {
         v.dead = true;
       }
     }
+    /* ambient emergency vehicles leave after their seeded lifetime so
+       their presence stays occasional (leader ruling) — out of view
+       when possible, overdue always */
+    if (v.ambientUntil && time > v.ambientUntil) {
+      var adx = pp ? v.x - pp.x : 0, adz = pp ? v.z - pp.z : 0;
+      if (!pp || adx * adx + adz * adz > 150 * 150 || time > v.ambientUntil + 30) {
+        v.dead = true;
+        return;
+      }
+    }
   }
 
   function flashLights(v) {
-    if (!v.emergency || !v.mesh.userData) return;
+    /* light bar / beacons only when dispatched (leader directive): the
+       dispatch module sets mesh.userData.sirenActive; ambient emergency
+       vehicles drive silent like normal traffic */
+    if (!v.emergency || !v.mesh.userData || !v.mesh.userData.sirenActive) return;
     var phase = (time * 3 + v.phase) % 1;
     var on = phase < 0.5;
     var bar = v.mesh.userData.lightbar;
@@ -425,6 +602,10 @@ RC.traffic = (function () {
     for (var i = 0; i < vehicles.length; i++) {
       var v = vehicles[i];
       if (!v.emergency || v.dead) continue;
+      /* siren only for dispatched vehicles (leader directive): the
+         dispatch module sets mesh.userData.sirenActive; ambient
+         emergency vehicles are silent */
+      if (!v.mesh || !v.mesh.userData || !v.mesh.userData.sirenActive) continue;
       var dx = v.x - pp.x, dz = v.z - pp.z;
       var d2 = dx * dx + dz * dz;
       if (d2 < bestD) { bestD = d2; best = v; }
@@ -433,6 +614,68 @@ RC.traffic = (function () {
     if (want !== sirenType) {
       try { RC.audio.siren(want || undefined); } catch (e) {}
       sirenType = want;
+    }
+  }
+
+  /* Headlights follow the day cycle (leader ruling): RC.daycycle.isNight()
+     when that module is present; until it lands, the fallback is the dusk
+     trigger — lamps on only at or below the dusk preset's sun intensity
+     (RC.data.atmosphere.dusk.sun.intensity), read live from
+     RC.core.sun.intensity, so bright day keeps the lamps off. Lamp
+     emissive only — the light cones belong to the vehicle models. */
+  function lightsAreOn() {
+    if (RC.daycycle && typeof RC.daycycle.isNight === 'function') {
+      try { return !!RC.daycycle.isNight(); } catch (e) { /* fall through */ }
+    }
+    var atmo = RC.data && RC.data.atmosphere;
+    var dusk = atmo && atmo.dusk && atmo.dusk.sun;
+    var sun = RC.core && RC.core.sun;
+    if (dusk && typeof dusk.intensity === 'number' && sun &&
+        typeof sun.intensity === 'number') {
+      return sun.intensity <= dusk.intensity;
+    }
+    return false;  /* no sun information: assume bright day, lamps off */
+  }
+
+  function lampMeshes(v) {
+    /* the sedan exposes userData.headlights; the packed vehicles name
+       their lamp meshes 'headlight-...' — collect both. Materials are
+       created per model call, so dimming one vehicle dims no other. */
+    var out = [];
+    var ud = v.mesh.userData || {};
+    var i;
+    if (ud.headlights) {
+      for (i = 0; i < ud.headlights.length; i++) out.push(ud.headlights[i]);
+    }
+    v.mesh.traverse(function (o) {
+      if (o.isMesh && o.name && o.name.toLowerCase().indexOf('headlight') === 0 &&
+          out.indexOf(o) === -1) out.push(o);
+    });
+    return out;
+  }
+
+  function updateLights(v) {
+    var on = lightsAreOn();
+    if (v.lightsOn === on) return;
+    v.lightsOn = on;
+    if (!v.lamps) v.lamps = lampMeshes(v);
+    var data = RC.data && RC.data.atmosphere && RC.data.atmosphere.headlights;
+    for (var i = 0; i < v.lamps.length; i++) {
+      var mesh = v.lamps[i];
+      var m = mesh.material;
+      if (!m || !m.emissive) continue;
+      /* one material serves both lamp meshes of a vehicle — capture the
+         base on the material, so an off phase cannot poison the second
+         mesh's capture with the already-dimmed intensity */
+      if (m.userData.lampBase === undefined) {
+        m.userData.lampBase = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
+      }
+      if (on) {
+        if (data && data.emissiveColor && m.emissive.set) m.emissive.set(data.emissiveColor);
+        m.emissiveIntensity = m.userData.lampBase;
+      } else {
+        m.emissiveIntensity = 0.05;  /* bright day: lamps off */
+      }
     }
   }
 
@@ -468,6 +711,10 @@ RC.traffic = (function () {
       if ((sp.vehicleType === 'ambulance' || sp.vehicleType === 'firetruck')) {
         if (hasType(sp.vehicleType)) continue;
         if (time < emergencyCooldown[sp.vehicleType]) continue;
+        /* ambient returns are occasional (leader ruling): only when the
+           seeded schedule allows. Pinned round-start and dispatch spawns
+           (onlyType) bypass this gate. */
+        if (!onlyType && time < emergencyAmbientAt[sp.vehicleType]) continue;
       }
       if (!nodes || !nodes[sp.nodeId]) continue;
       /* prefer spawn points near the player so traffic feels alive
@@ -478,6 +725,14 @@ RC.traffic = (function () {
         var dx = nd.x - pp.x, dz = nd.z - pp.z;
         if (dx * dx + dz * dz < 300 * 300) w = 3;
       }
+      /* main roads busier + per-road variation (leader ruling): nodes
+         on an arterial weigh more, and a seeded per-node factor varies
+         how often each entry is used */
+      var ilist = incident[sp.nodeId] || [];
+      for (var q = 0; q < ilist.length; q++) {
+        if (edges[ilist[q]].class === 'arterial') { w *= 2.5; break; }
+      }
+      w *= 0.35 + 1.3 * hash01('spawn|' + sp.nodeId);
       cands.push({ sp: sp, w: w });
     }
     if (!cands.length) return false;
@@ -502,6 +757,15 @@ RC.traffic = (function () {
     var type = sp2.vehicleType;
     var mesh = buildMesh(type);
     if (scene) scene.add(mesh);
+    /* pick the spawn edge weighted like roaming, so cars enter on the
+       busier roads (leader ruling) */
+    var pickEdge = opts[0], pickTotal = 0;
+    for (var ow = 0; ow < opts.length; ow++) pickTotal += roamWeight(opts[ow]);
+    var pr = rand() * pickTotal;
+    for (var ow2 = 0; ow2 < opts.length; ow2++) {
+      pr -= roamWeight(opts[ow2]);
+      if (pr <= 0) { pickEdge = opts[ow2]; break; }
+    }
     /* find a spawn spot clear of other vehicles: with raised densities
        several vehicles can share one spawn node, and overlapping
        bodies at birth look broken. Try every edge at the node, nearest
@@ -509,7 +773,8 @@ RC.traffic = (function () {
     var spots = [rand() * 6, 14, 24, 34, 44, 54];
     var v = null, placed = false;
     for (var o2 = 0; o2 < opts.length && !placed; o2++) {
-      var edge = opts[(o2 + Math.floor(rand() * opts.length)) % opts.length];
+      var edge = o2 === 0 ? pickEdge
+        : opts[(o2 + Math.floor(rand() * opts.length)) % opts.length];
       v = {
         mesh: mesh, type: type, edge: edge,
         dir: edge.a === nodeId ? 1 : -1,
@@ -522,6 +787,7 @@ RC.traffic = (function () {
         area: sp2.area,
         emergency: type === 'ambulance' || type === 'firetruck',
         phase: rand(),
+        swerve: 0, swerveTarget: 0,
         x: 0, z: 0, fx: 0, fz: -1, dead: false
       };
       for (var s = 0; s < spots.length && !placed; s++) {
@@ -532,6 +798,14 @@ RC.traffic = (function () {
     }
     if (!placed || !v) { removeVehicle(v || { mesh: mesh }); return false; }
     vehicles.push(v);
+    if (type === 'ambulance' || type === 'firetruck') {
+      if (!onlyType) {
+        /* ambient pool member: leaves after a seeded lifetime and
+           returns only per the occasional schedule (leader ruling) */
+        v.ambientUntil = time + 35 + rand() * 45;
+        emergencyAmbientAt[type] = v.ambientUntil + 60 + rand() * 90;
+      }
+    }
     return true;
   }
 
@@ -560,11 +834,23 @@ RC.traffic = (function () {
 
   function spawnInitial() {
     var d = densities();
+    /* seed the occasional ambient-return schedule for the emergency
+       pair (leader ruling: round-start spawn stays, returns are rare) */
+    emergencyAmbientAt.ambulance = time + 25 + rand() * 35;
+    emergencyAmbientAt.firetruck = time + 25 + rand() * 35;
     /* both emergency services start on the road from their pinned
        spawns, so they are seen and heard from the first minute */
     ['ambulance', 'firetruck'].forEach(function (type) {
       if (!hasType(type)) spawnInArea('city', type);
     });
+    /* the round-start pair also leaves after a seeded while, then
+       returns only per the occasional schedule (leader ruling) */
+    for (var ei = 0; ei < vehicles.length; ei++) {
+      var ev = vehicles[ei];
+      if (ev.emergency && ev.ambientUntil === undefined) {
+        ev.ambientUntil = time + 45 + rand() * 45;
+      }
+    }
     var guard = 0;
     while (guard++ < 40) {
       var spawned = false;
@@ -573,12 +859,22 @@ RC.traffic = (function () {
       });
       if (!spawned) break;
     }
+    /* stagger the initial cohort's ages so far-despawn recycling
+       spreads over time instead of arriving in one synchronized wave */
+    for (var vi = 0; vi < vehicles.length; vi++) {
+      vehicles[vi].age = rand() * 18;
+    }
   }
 
   function maintain() {
     var d = densities();
     ['city', 'country', 'highway'].forEach(function (area) {
-      if (countArea(area) < (d[area] || 0)) spawnInArea(area);
+      /* close the gap to the target within one tick so the total stays
+         in its band even while far vehicles are recycled */
+      var guard = 0;
+      while (countArea(area) < (d[area] || 0) && guard++ < 4) {
+        if (!spawnInArea(area)) break;
+      }
     });
   }
 
@@ -621,12 +917,13 @@ RC.traffic = (function () {
         vehicles.splice(i, 1);
       }
     }
-    for (i = 0; i < vehicles.length; i++) flashLights(vehicles[i]);
-    spawnTimer -= dt;
-    if (spawnTimer <= 0) {
-      spawnTimer = 1.5;
-      maintain();
+    for (i = 0; i < vehicles.length; i++) {
+      flashLights(vehicles[i]);
+      updateLights(vehicles[i]);
     }
+    /* every frame, so the total stays in its band while far vehicles
+       are recycled (cheap when at target: three count passes) */
+    maintain();
     updateSiren();
   }
 

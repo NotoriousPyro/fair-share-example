@@ -45,6 +45,30 @@
  *
  * Classic script, self-registers on window.RC, touches THREE only inside
  * function bodies (script order never matters).
+ *
+ * Distance LOD (leader ruling, bands pinned across the LOD tasks):
+ * hillRidge() returns a THREE.LOD — full detail under 60 m, mid 60-150 m,
+ * far beyond 150 m — which the renderer switches automatically by camera
+ * distance, so world placement (position/rotation on the returned object)
+ * works exactly as with a plain group. Every band keeps the same layers,
+ * colours, crest profile, segment counts and footprint envelope; the bands
+ * differ only in batching and, in the far band, material. Full keeps the
+ * three layer meshes; mid batches them into one mesh (same shared material
+ * and vertex colours, so the batch is pixel-identical); far batches and
+ * takes the cheaper Lambert material (leader ruling: simplified materials
+ * in the far band). Measured with fixed-camera auto-vs-forced-level
+ * readPixels diffs at 1280x720, game fog/fov/tonemapping: the batching
+ * switch is 0 changed pixels; the far material switch is a uniform
+ * brightness step of max ~8 of 255 (mean ~2.3) on the ridge, inside
+ * distance plus ~18% fog, outline unchanged. Crest coarsening was measured
+ * and rejected (leader ruling on the hill-outline choice): any coarser
+ * sampling
+ * re-shades the flat-shaded, position-coloured facets — max channel diff
+ * ~118 of 255 at 60 m in clear air and ~106 at 150 m — so no band coarsens
+ * the crest. Mid keeps the Standard material because the 60 m boundary sits
+ * in clear air (fog starts at 90 m), where the material step measured
+ * largest (max ~12 of 255 on a frame-filling ridge). The measured
+ * userData.size spans all bands, so it stays honest.
  */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -54,6 +78,10 @@ RC.models.backdrop = (function () {
 
   var DEFAULT_LENGTH = 120;
   var DEFAULT_HEIGHT = 10;
+  /* Distance LOD bands, pinned across the LOD tasks: full detail under
+     60 m, mid 60-150 m, far beyond 150 m. */
+  var LOD_MID = 60;
+  var LOD_FAR = 150;
   var DEPTH_PER_HEIGHT = 2.5;
   var MIN_DEPTH = 8;
   var END_TAPER = 0.12;
@@ -75,7 +103,8 @@ RC.models.backdrop = (function () {
   /* Rolling crest profile in 0..1: two fixed-phase sines, tapered at both
      ends, normalized so the highest crest is exactly 1. phase shifts the
      sines so each layer's crest line differs; phase 0 is the original
-     single-ridge profile. */
+     single-ridge profile. Every LOD band samples this at the same count
+     (see hillRidge), so every band shares one absolute crest scale. */
   function profile(count, phase) {
     phase = phase || 0;
     var values = [];
@@ -166,9 +195,56 @@ RC.models.backdrop = (function () {
     return mesh;
   }
 
+  /* One LOD band of the ridge: the same layers, colours, footprint and
+     crest sampling at every band (see hillRidge); merge concatenates the
+     layer geometries into one mesh (same shared material and vertex
+     colours, so the merge is visually identical). */
+  function buildRidgeLevel(length, height, depth, count, material, merge) {
+    var group = new THREE.Group();
+    var meshes = [];
+    for (var i = 0; i < LAYERS.length; i++) {
+      var mesh = buildLayer(length, height, depth, count, LAYERS[i], material);
+      mesh.name = 'ridge-layer-' + i;
+      meshes.push(mesh);
+    }
+    if (!merge) {
+      meshes.forEach(function (m) { group.add(m); });
+      return group;
+    }
+    var positions = [], colors = [];
+    meshes.forEach(function (m) {
+      var pos = m.geometry.getAttribute('position');
+      var col = m.geometry.getAttribute('color');
+      for (var k = 0; k < pos.count * 3; k++) {
+        positions.push(pos.array[k]);
+        colors.push(col.array[k]);
+      }
+    });
+    var geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.computeVertexNormals();
+    var merged = new THREE.Mesh(geometry, material);
+    merged.name = 'ridge-merged';
+    group.add(merged);
+    return group;
+  }
+
   /* Layered ridge: 2-3 nested tent-prism layers inside the same footprint
-     envelope as the old single ridge, then the combined footprint is
-     re-centered on Z so the origin stays at ground center. */
+     envelope as the old single ridge, returned as a THREE.LOD with the
+     pinned bands (full < 60 m, mid 60-150 m, far > 150 m). Every band
+     keeps the full crest sampling: the crest carries position-based
+     vertex colours under flat shading, so any coarser sampling re-shades
+     whole facets and moves the silhouette — measured as a visible pop at
+     60 m in clear air and at 150 m in light fog (see the file header).
+     The bands therefore differ only in batching and far material: full
+     keeps the three layer meshes, mid batches them into one mesh (flat
+     shading with shared vertex colours makes the batch pixel-identical),
+     far batches and takes the cheaper Lambert material. Draw calls drop
+     to a third from 60 m out with no geometry switch at either band.
+     The combined footprint is re-centered on Z in every band (geometry,
+     not the object position, which the world overwrites when placing the
+     segment). */
   function hillRidge(length, height) {
     length = Math.max(20, Number(length) || DEFAULT_LENGTH);
     height = Math.max(2, Number(height) || DEFAULT_HEIGHT);
@@ -181,19 +257,28 @@ RC.models.backdrop = (function () {
       flatShading: true,
       side: THREE.DoubleSide
     });
-    var group = new THREE.Group();
-    for (var i = 0; i < LAYERS.length; i++) {
-      var mesh = buildLayer(length, height, depth, count, LAYERS[i], material);
-      mesh.name = 'ridge-layer-' + i;
-      group.add(mesh);
-    }
-    /* re-center the combined footprint on Z (geometry, not group.position,
-       which the world overwrites when placing the segment) */
-    group.updateMatrixWorld(true);
-    var bounds = new THREE.Box3().setFromObject(group);
+    /* far band material (leader ruling: simplified materials beyond
+       150 m): Lambert keeps vertex colours and flat shading, drops the
+       PBR specular term. Measured step vs Standard: max ~8 of 255
+       (mean ~2.3) at 150 m inside ~18% fog — see the file header. */
+    var materialFar = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      flatShading: true,
+      side: THREE.DoubleSide
+    });
+    var lod = new THREE.LOD();
+    lod.name = 'hill-ridge';
+    lod.addLevel(buildRidgeLevel(length, height, depth, count, material, false), 0);
+    lod.addLevel(buildRidgeLevel(length, height, depth, count, material, true), LOD_MID);
+    lod.addLevel(buildRidgeLevel(length, height, depth, count, materialFar, true), LOD_FAR);
+    /* re-center the combined footprint on Z in every band */
+    lod.updateMatrixWorld(true);
+    var bounds = new THREE.Box3().setFromObject(lod);
     var centerZ = (bounds.min.z + bounds.max.z) / 2;
-    group.children.forEach(function (m) { m.geometry.translate(0, 0, -centerZ); });
-    return finish(group, 'hill-ridge');
+    lod.traverse(function (o) {
+      if (o.isMesh) o.geometry.translate(0, 0, -centerZ);
+    });
+    return finish(lod, 'hill-ridge');
   }
 
   return { hillRidge: hillRidge };

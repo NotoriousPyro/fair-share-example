@@ -1,6 +1,7 @@
 /* Real Car — building fire effect, visual only.
  *
- * RC.fire = { init(options), ignite(x, z, size), update(dt), active(), clear() }
+ * RC.fire = { init(options), ignite(x, z, size), update(dt), active(),
+ *             clear(), extinguish(x, z) }
  *
  * ignite(x, z, size) sets a building spot burning: emissive flame
  * quads and grey smoke rise from (x, z), scaled by size in meters
@@ -8,6 +9,11 @@
  * burning fire — the app shell calls it once per frame like the other
  * modules; nothing here self-starts. active() returns how many fires
  * are burning and clear() puts them all out, for the shell's reset.
+ * extinguish(x, z) puts out the ONE burning fire nearest that spot and
+ * returns true, or false when nothing burns; when no fire is burning
+ * yet it dequeues the nearest queued ignition instead. Chosen over a
+ * handle return from ignite so ignite keeps its documented boolean
+ * return and every existing caller keeps working unchanged.
  * init(options) may pass { scene, camera } explicitly; by default the
  * module discovers RC.core.scene and RC.camera.camera lazily, and
  * ignitions that arrive before a scene exists are queued and applied
@@ -18,7 +24,9 @@
  * seeded with fnv1a of the rounded ignition position, so the same spot
  * always burns the same way across reloads; all motion is a pure
  * function of the fire's accumulated time, so fixed-dt steps reproduce
- * identical frames exactly.
+ * identical frames exactly. Extinguishing one fire never perturbs the
+ * others: each fire's particles depend only on its own seed and its own
+ * accumulated time, which keeps advancing by the same dt either way.
  *
  * Flames are additive quads with a canvas radial-gradient texture,
  * smoke is plain transparent grey quads; both turn to face the camera
@@ -231,14 +239,46 @@ RC.fire = (function () {
     return fires.length;
   }
 
+  function disposeFire(fire) {
+    if (scene) scene.remove(fire.group);
+    for (var p = 0; p < fire.parts.length; p++) {
+      fire.parts[p].mesh.material.dispose();
+    }
+  }
+
+  function nearestIndex(list, x, z) {
+    var best = -1, bestD = Infinity;
+    for (var i = 0; i < list.length; i++) {
+      var dx = list[i].x - x, dz = list[i].z - z;
+      var d = dx * dx + dz * dz;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  }
+
+  /* Put out the single fire nearest (x, z); other fires keep burning
+     with their particle state untouched. Falls back to the nearest
+     queued ignition when nothing is burning yet. Returns true when a
+     fire was put out, false when there was nothing to put out. */
+  function extinguish(x, z) {
+    var i = nearestIndex(fires, x, z);
+    if (i >= 0) {
+      disposeFire(fires[i]);
+      fires.splice(i, 1);
+      return true;
+    }
+    var j = nearestIndex(pending, x, z);
+    if (j >= 0) {
+      pending.splice(j, 1);
+      return true;
+    }
+    return false;
+  }
+
   function clear() {
     pending = [];
     for (var f = 0; f < fires.length; f++) {
-      var fire = fires[f];
-      if (scene) scene.remove(fire.group);
-      for (var p = 0; p < fire.parts.length; p++) {
-        fire.parts[p].mesh.material.dispose();
-      }
+      disposeFire(fires[f]);
     }
     fires = [];
   }
@@ -257,6 +297,7 @@ RC.fire = (function () {
     ignite: ignite,
     update: update,
     active: active,
-    clear: clear
+    clear: clear,
+    extinguish: extinguish
   };
 })();
