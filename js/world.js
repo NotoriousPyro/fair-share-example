@@ -20,8 +20,11 @@
  *
  * What this file adds on top of the data (all derived from map-layout.md
  * v2; section numbers below refer to it):
- *   - ground plane + gradient sky dome + tree-line/hill backdrop beyond
- *     +/-550 (sec.1), with a gap where the highway passes;
+ *   - ground plane + gradient sky dome + tree-line backdrop beyond
+ *     +/-550 (sec.1), with a gap where the highway passes; the low hill
+ *     ring uses RC.models.backdrop.hillRidge when that model is loaded
+ *     (fallback: simple stretched-sphere ridges), placed at +/-585 so
+ *     the station and its tracks sit in front of the west line;
  *   - per-class road texturing of the RC.roads output (planar UVs baked
  *     per mesh; one material per road class per build — same-class meshes
  *     share it, so tinting one ribbon tints the whole class);
@@ -35,9 +38,12 @@
  *     zones (sec.5), overhead sign gantries at z=-150/+150 with the
  *     pinned texts (sec.5), median light poles every 60 m (sec.5),
  *     "road closed" barriers across the carriageway at z=+/-570 (sec.1);
- *   - parked cars in the street-class parking lanes (sec.4: 2 per block
- *     face — implemented as 2 per street-edge side, each edge side being
- *     one block face; deterministic from the edge index);
+ *   - parked cars in the street-class parking lanes: placed from
+ *     RC.data.parkedCars when that data file is loaded (the police
+ *     module reads the same list for the car-theft trigger, so positions
+ *     must match), falling back to a derived 2 per street-edge side
+ *     (sec.4) when it is not; cars within 12 m of the start pose are
+ *     skipped either way;
  *   - placements from RC.data.placements, plus guarded placements for
  *     model files that are not merged yet (airport terminal/tower/plane,
  *     station rail tracks, ground decals): the code is in place and
@@ -756,6 +762,19 @@ RC.world = (function () {
     }
   }
 
+  /* true when (x,z) falls inside or beside an intersection box:
+     street furniture must not stand on a crossing road's pavement */
+  function nearIntersection(x, z) {
+    for (var id in graph.nodes) {
+      if (!needsPatch(id)) continue;
+      var n = graph.nodes[id];
+      var dx = x - n.x, dz = z - n.z;
+      var r = patchHalf(id) + 4.5;
+      if (dx * dx + dz * dz < r * r) return true;
+    }
+    return false;
+  }
+
   function buildStreetlights() {
     if (!RC.models || !RC.models.street || !RC.models.street.streetlight) return;
     var L = RC.models.street.streetlight;
@@ -783,17 +802,21 @@ RC.world = (function () {
       var art = arterials[a];
       var side = 1;
       for (var v = art.from; v <= art.to; v += 60) {
-        var p2 = L();
+        var px, pz, prot;
         if (art.axis === 'x') {
           /* road runs along X at z=art.fixed; pole on the +/-Z sidewalk */
-          p2.position.set(v, 0, art.fixed + side * 9.5);
+          px = v; pz = art.fixed + side * 9.5;
           /* arm (local +X) must point toward the road: -side * Z */
-          p2.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+          prot = side > 0 ? Math.PI / 2 : -Math.PI / 2;
         } else {
           /* road runs along Z at x=art.fixed; pole on the +/-X sidewalk */
-          p2.position.set(art.fixed + side * 9.5, 0, v);
-          p2.rotation.y = side > 0 ? Math.PI : 0;
+          px = art.fixed + side * 9.5; pz = v;
+          prot = side > 0 ? Math.PI : 0;
         }
+        if (nearIntersection(px, pz)) { side = -side; continue; }
+        var p2 = L();
+        p2.position.set(px, 0, pz);
+        p2.rotation.y = prot;
         root.add(p2);
         side = -side;
       }
@@ -838,11 +861,21 @@ RC.world = (function () {
         root.add(backdropTree(x, z, seed++));
       }
     }
-    row(-562, 'x', true);   /* north */
+    row(-562, 'x', true);   /* north (crosses the tracks' north end) */
     row(562, 'x', true);    /* south */
     row(-562, 'z', false);  /* west (behind the station tracks) */
     row(562, 'z', false);   /* east */
-    /* low hill ridges behind the tree line */
+    /* a few trees across the tracks' south end (z=-340): the map fades
+       both track ends into the tree line */
+    for (var t = 0; t < 6; t++) {
+      root.add(backdropTree(-560 + t * 4.5, -336 - (t % 2) * 3, 7000 + t));
+    }
+    if (RC.models && RC.models.backdrop &&
+        typeof RC.models.backdrop.hillRidge === 'function') {
+      buildHillRing();
+      return;
+    }
+    /* fallback when the backdrop model is not loaded: stretched spheres */
     var hillMat = new THREE.MeshLambertMaterial({ color: 0x6b8a5a });
     var hills = [
       { x: 0, z: -640, sx: 700, sz: 50 },
@@ -856,6 +889,36 @@ RC.world = (function () {
       m.scale.set(h.sx, 40, h.sz);
       m.position.set(h.x, -6, h.z);
       root.add(m);
+    }
+  }
+
+  /* Ring of low hill ridges beyond the tree line (map sec.1). The model
+     runs along X at rotation.y = 0; the ring sits at +/-585 so its
+     meandering foot stays clear of the tree rows (+/-562), the station
+     and tracks (west edge exception: the station sits in front of the
+     line), and the highway passes through the gap at x 380..420. */
+  function buildHillRing() {
+    var H = RC.models.backdrop.hillRidge;
+    var R = 585, L = 140, HT = 12;
+    var centers = [-490, -350, -210, -70, 70, 210, 350, 490];
+    function seg(x, z, len, rotY) {
+      var m = H(len, HT);
+      m.position.set(x, 0, z);
+      m.rotation.y = rotY || 0;
+      root.add(m);
+    }
+    for (var i = 0; i < centers.length; i++) {
+      var c = centers[i];
+      seg(R, c, L, Math.PI / 2);   /* east side, runs along Z */
+      seg(-R, c, L, Math.PI / 2);  /* west side */
+      if (c === 350) {
+        /* north/south: short segment ending before the highway gap */
+        seg(330, -R, 100, 0);
+        seg(330, R, 100, 0);
+      } else {
+        seg(c, -R, L, 0);          /* north side, runs along X */
+        seg(c, R, L, 0);           /* south side */
+      }
     }
   }
 
@@ -879,14 +942,42 @@ RC.world = (function () {
       if (p.radius !== undefined) obj.userData.radius = p.radius;
       if (p.poi) {
         obj.userData.poi = p.poi;
-        placedByPoi[p.poi] = obj;
+        /* record POI buildings for the driveway derivation below;
+           marker rings share the poi key and come later in the list */
+        if (parts[0] === 'buildings' && !placedByPoi[p.poi]) {
+          placedByPoi[p.poi] = obj;
+        }
       }
       root.add(obj);
     }
   }
 
   function buildParkedCars() {
-    if (!RC.models || !RC.models.vehicles || !RC.models.vehicles.sedan) return;
+    if (!RC.models || !RC.models.vehicles) return;
+    /* Pinned spawn list (pure data, also read by the police module for
+       the car-theft trigger): place exactly these when present. */
+    var list = RC.data && RC.data.parkedCars;
+    if (list && list.length) {
+      for (var i = 0; i < list.length; i++) {
+        var p = list[i];
+        if (startPos) {
+          var sdx = p.x - startPos.x, sdz = p.z - startPos.z;
+          if (sdx * sdx + sdz * sdz < 144) continue; /* keep the start clear */
+        }
+        var parts = String(p.model || 'vehicles.sedan').split('.');
+        var coll = RC.models[parts[0]];
+        var fn = coll && coll[parts[1]];
+        if (typeof fn !== 'function') continue;
+        var obj = p.variant !== undefined ? fn(p.variant) : fn();
+        if (!obj) continue;
+        obj.position.set(p.x, 0, p.z);
+        obj.rotation.y = p.rotationY || 0;
+        root.add(obj);
+      }
+      return;
+    }
+    /* Fallback when the data file is not loaded: derive 2 cars per
+       street-edge side in the parking lane (offset +/-4.75). */
     var palette = [0x4f86c6, 0xb8443a, 0x3f7a4f, 0xd8d8d8, 0x2e2e34, 0xc9a227, 0x7a4f9e];
     var edges = graph.edges;
     for (var i = 0; i < edges.length; i++) {
