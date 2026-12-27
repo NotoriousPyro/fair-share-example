@@ -112,10 +112,14 @@ RC.app = (function () {
   }
 
   function setState(s) {
+    if (state === 'busted' && s !== 'busted' && RC.hud.hideBusted) {
+      RC.hud.hideBusted();
+    }
     state = s;
     if (menuEl) menuEl.style.display = s === 'menu' ? 'flex' : 'none';
     if (passedEl) passedEl.style.display = s === 'passed' ? 'flex' : 'none';
     RC.hud.show(s === 'play' || s === 'passed' || s === 'busted' || s === 'intro');
+    if (s === 'busted' && RC.hud.showBusted) RC.hud.showBusted();
     if (s === 'menu') {
       RC.missions.stopRound();
       RC.audio.engine(0);
