@@ -9,6 +9,7 @@ RC.app = (function () {
   var menuEl = null;
   var continueBtn = null;
   var passedEl = null;
+  var passedTitleEl = null;
   var passedSubEl = null;
   var menuAngle = 0;
   var introActive = false;   /* intro.js is running; survives the pause detour */
@@ -93,7 +94,8 @@ RC.app = (function () {
     passedEl = el('div', 'overlay passed');
     passedEl.id = 'passed';
     var box = el('div', 'menu-box');
-    box.appendChild(el('h1', 'title', 'Round complete'));
+    passedTitleEl = el('h1', 'title', 'Round complete');
+    box.appendChild(passedTitleEl);
     passedSubEl = el('p', 'subtitle', '');
     box.appendChild(passedSubEl);
     var backBtn = el('button', 'big-btn', 'Back to menu');
@@ -152,7 +154,19 @@ RC.app = (function () {
     RC.save.save();
     RC.audio.engine(0);
     RC.audio.click();
+    passedTitleEl.textContent = 'Round complete';
     passedSubEl.textContent = 'Rounds completed: ' + save.roundsCompleted;
+    setState('passed');
+  }
+
+  /* Mission pass overlay: renders the given mission text in place of the
+     racing round language. The old racing caller above keeps working
+     unchanged; missions switch to this when they pass a quest. The quest
+     module saves its own completion, so nothing is saved here. */
+  function showPassed(text) {
+    passedTitleEl.textContent = 'Mission passed';
+    passedSubEl.textContent = text;
+    RC.audio.engine(0);
     setState('passed');
   }
 
@@ -225,6 +239,7 @@ RC.app = (function () {
     setState: setState,
     startRound: startRound,
     onRoundComplete: onRoundComplete,
+    showPassed: showPassed,
     toggleCamera: toggleCamera,
     toggleMute: toggleMute,
     getState: function () {
