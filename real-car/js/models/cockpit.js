@@ -1,0 +1,311 @@
+/* Real Car — cockpit interior model (asset file, see plan.md addendum 2).
+ *
+ * RC.models.cockpit = { dashboard(), wheel(), seat(), frame() }
+ *
+ * All parts are built in interior coordinates, in meters, +Y up, and the
+ * driver looks towards -Z (north). The driver sits on the LEFT side of the
+ * cabin: every driver-side part pre-offsets its geometry by DRIVER_X
+ * inside its group, so the group origin stays the shared interior origin
+ * (consumers place all parts at one point, and car.js shifts a seat clone
+ * +0.56 to make the passenger seat, which lands at +0.28). The driver-eye
+ * camera sits at about (DRIVER_X, 1.2, 0) looking -Z (tuning
+ * camera.cockpitEye); the interior origin is y = 0 and the floor pan
+ * top built into frame() (y = 0.04) is the visual floor the seat rails
+ * rest on. Add the four returned groups
+ * to one root placed at the car's interior origin and the interior lands
+ * around that camera.
+ *
+ * Conventions: classic script, self-registers on window.RC, touches THREE
+ * only inside function bodies (script order never matters), no external
+ * images or audio. userData.size = {x, z, height} in meters (extents
+ * along X, Z and Y). userData.doorSide is N/A (no entrance). frame()
+ * also builds the cabin floor pan — a dark carpet slab at y 0..0.04,
+ * x +/-0.86, z -1.25..0.66, spanning the footwell under both seats so
+ * the seat rails rest on it; frame() keeps its nominal ring size in
+ * userData.size and records the measured excess per axis (Box3 span
+ * minus size) in userData.overhang. Materials are created per call
+ * (the lambert/glow helpers inside the factories), so tint/dispose
+ * stays per instance.
+ * wheel() exposes the spinning part as userData.wheel (rotate its
+ * .rotation.z to steer).
+ */
+window.RC = window.RC || {};
+RC.models = RC.models || {};
+
+RC.models.cockpit = (function () {
+  'use strict';
+
+  /* Driver-side x offset: the left seat of the cabin (cab half width is
+     0.85, seat width 0.53, so -0.28 leaves room for the passenger seat
+     at +0.28 and both door sills). Driver-side parts pre-offset their
+     geometry by this inside their group so the group origin stays the
+     shared interior origin. */
+  var DRIVER_X = -0.28;
+
+  function lambert(color, emissive, emissiveIntensity) {
+    var m = new THREE.MeshLambertMaterial({ color: color });
+    if (emissive) {
+      m.emissive = new THREE.Color(emissive);
+      m.emissiveIntensity = emissiveIntensity || 1;
+    }
+    return m;
+  }
+
+  function box(w, h, d, material, x, y, z) {
+    var mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+    mesh.position.set(x || 0, y || 0, z || 0);
+    return mesh;
+  }
+
+  function disc(radius, material, x, y, z) {
+    var mesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 24), material);
+    mesh.position.set(x || 0, y || 0, z || 0);
+    return mesh;
+  }
+
+  /* One round gauge facing +Z (towards the driver): dark face, emissive
+     ring, emissive needle on a pivot, center dot. */
+  function gauge(radius, needleAngle, ringColor) {
+    var g = new THREE.Group();
+    g.add(disc(radius, lambert(0x05070a), 0, 0, 0));
+    var ring = new THREE.Mesh(
+      new THREE.TorusGeometry(radius, radius * 0.07, 8, 28),
+      lambert(0x0a0d12, ringColor, 0.9)
+    );
+    ring.position.z = 0.002;
+    g.add(ring);
+    var pivot = new THREE.Group();
+    pivot.add(
+      box(radius * 0.07, radius * 0.8, 0.004, lambert(0x1a0d05, 0xff7a3c, 1.0), 0, radius * 0.36, 0.004)
+    );
+    pivot.rotation.z = needleAngle;
+    g.add(pivot);
+    g.add(disc(radius * 0.1, lambert(0x111111, 0xcccccc, 0.7), 0, 0, 0.005));
+    return g;
+  }
+
+  /* Dashboard: full-width dash with a top pad, an instrument binnacle with
+     two emissive gauges and warning lights (pre-offset to the driver side,
+     DRIVER_X, so the cluster sits in front of the driver seat), a center
+     stack with an emissive screen, and a passenger panel line. The driver
+     faces -Z, so the dash body sits at negative z and its faces look back
+     towards +Z. Driver-facing surface at z = -0.68, about 0.68 m from the
+     eye. */
+  function dashboard() {
+    var g = new THREE.Group();
+    g.name = 'cockpit-dashboard';
+
+    var body = lambert(0x2a2d33);
+    var lower = lambert(0x232629);
+    var pad = lambert(0x212429);
+
+    /* upper dash: y 0.76..0.98, driver-facing surface at z = -0.68 */
+    g.add(box(1.72, 0.22, 0.58, body, 0, 0.87, -0.97));
+    /* top pad */
+    g.add(box(1.72, 0.035, 0.52, pad, 0, 0.997, -0.98));
+    /* trim line across the face */
+    g.add(box(1.72, 0.012, 0.012, lambert(0x3a3d44), 0, 0.8, -0.676));
+    /* lower panel, set back to leave footwell room: y 0.30..0.76 */
+    g.add(box(1.72, 0.46, 0.27, lower, 0, 0.53, -1.095));
+
+    /* instrument binnacle hood over the cluster, in front of the driver */
+    var cluster = new THREE.Group();
+    cluster.position.x = DRIVER_X;
+    g.add(cluster);
+    cluster.add(box(0.42, 0.08, 0.14, pad, 0, 1.03, -0.715));
+    /* cluster face panel, slightly proud of the dash face */
+    cluster.add(box(0.38, 0.15, 0.045, lambert(0x0b0d11), 0, 0.935, -0.6975));
+
+    var speedo = gauge(0.072, 2.3, 0x3fa9ff);
+    speedo.position.set(-0.088, 0.935, -0.674);
+    cluster.add(speedo);
+    var tach = gauge(0.072, 0.9, 0x3fa9ff);
+    tach.position.set(0.088, 0.935, -0.674);
+    cluster.add(tach);
+
+    /* warning light dots on a small strip left of the binnacle */
+    cluster.add(box(0.035, 0.15, 0.015, lambert(0x0b0d11), -0.245, 0.87, -0.6875));
+    var lights = [
+      [0xff3b30, 0.82],
+      [0xffb340, 0.87],
+      [0x34c759, 0.92]
+    ];
+    for (var i = 0; i < lights.length; i++) {
+      cluster.add(disc(0.006, lambert(0x0a0a0a, lights[i][0], 0.8), -0.245, lights[i][1], -0.679));
+    }
+
+    /* infotainment screen on the dash face, right of the wheel */
+    g.add(box(0.36, 0.18, 0.02, lambert(0x0b0d11), 0.44, 0.87, -0.69));
+    g.add(box(0.32, 0.14, 0.006, lambert(0x0a1420, 0x1f4f7a, 0.7), 0.44, 0.87, -0.678));
+
+    g.userData.size = { x: 1.72, z: 0.62, height: 0.79 };
+    return g;
+  }
+
+  /* Steering wheel: rim, hub and three spokes on a spin group exposed as
+     userData.wheel (rotate .rotation.z to steer), on a tilted column with
+     a stalk towards the dash. Pre-offset to the driver side (DRIVER_X) so
+     it sits in front of the driver seat, not the cabin center. Center at
+     (DRIVER_X, 0.96, -0.60), about 0.6 m from the eye, tilted back;
+     spokes at 10 and 2 o'clock plus 6 o'clock leave the gauge band clear. */
+  function wheel() {
+    var g = new THREE.Group();
+    g.name = 'cockpit-wheel';
+
+    var side = new THREE.Group();
+    side.position.x = DRIVER_X;
+    g.add(side);
+
+    var column = new THREE.Group();
+    column.position.set(0, 0.96, -0.6);
+    column.rotation.x = -0.35;
+    side.add(column);
+
+    var spin = new THREE.Group();
+    column.add(spin);
+
+    var rim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.17, 0.021, 12, 36),
+      lambert(0x17181c)
+    );
+    spin.add(rim);
+
+    var hubGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.03, 16);
+    hubGeo.rotateX(Math.PI / 2);
+    var hub = new THREE.Mesh(hubGeo, lambert(0x24262b));
+    spin.add(hub);
+
+    var spokeMat = lambert(0x9aa0a8);
+    var spokeGeo = new THREE.BoxGeometry(0.13, 0.028, 0.018);
+    var spokeL = new THREE.Mesh(spokeGeo, spokeMat);
+    spokeL.position.set(-0.074, 0.0425, 0.004);
+    spokeL.rotation.z = 2.62;
+    spin.add(spokeL);
+    var spokeR = new THREE.Mesh(spokeGeo, spokeMat);
+    spokeR.position.set(0.074, 0.0425, 0.004);
+    spokeR.rotation.z = 0.52;
+    spin.add(spokeR);
+    spin.add(box(0.028, 0.13, 0.018, spokeMat, 0, -0.085, 0.004));
+
+    spin.add(disc(0.03, lambert(0x1c1e22), 0, 0, 0.017));
+
+    /* column stalk from the dash to the wheel */
+    var stalkGeo = new THREE.CylinderGeometry(0.024, 0.03, 0.17, 12);
+    var stalk = new THREE.Mesh(stalkGeo, lambert(0x1d1f24));
+    stalk.position.set(0, 0.915, -0.645);
+    stalk.rotation.x = 1.05;
+    side.add(stalk);
+
+    g.userData.wheel = spin;
+    g.userData.size = { x: 0.38, z: 0.22, height: 0.38 };
+    return g;
+  }
+
+  /* One seat, pre-offset to the driver side (DRIVER_X) with its origin on
+     the floor: cushion, bolsters, reclined backrest with bolsters,
+     headrest, rails. The group origin stays the shared interior origin, so
+     car.js shifts a clone +0.56 in x to place the passenger seat (landing
+     at +0.28). */
+  function seat() {
+    var g = new THREE.Group();
+    g.name = 'cockpit-seat';
+
+    var side = new THREE.Group();
+    side.position.x = DRIVER_X;
+    g.add(side);
+
+    var fabric = lambert(0x26282e);
+    var bolster = lambert(0x1e2025);
+
+    side.add(box(0.5, 0.11, 0.5, fabric, 0, 0.465, 0.18));
+    side.add(box(0.06, 0.13, 0.48, bolster, -0.235, 0.48, 0.18));
+    side.add(box(0.06, 0.13, 0.48, bolster, 0.235, 0.48, 0.18));
+
+    var back = new THREE.Group();
+    back.position.set(0, 0.5, 0.43);
+    back.rotation.x = 0.16;
+    side.add(back);
+    back.add(box(0.5, 0.6, 0.1, fabric, 0, 0.3, 0.02));
+    back.add(box(0.06, 0.58, 0.11, bolster, -0.235, 0.3, 0.02));
+    back.add(box(0.06, 0.58, 0.11, bolster, 0.235, 0.3, 0.02));
+    back.add(box(0.26, 0.16, 0.09, fabric, 0, 0.7, 0.03));
+
+    var railMat = lambert(0x3a3d44);
+    side.add(box(0.04, 0.04, 0.55, railMat, -0.18, 0.06, 0.18));
+    side.add(box(0.04, 0.04, 0.55, railMat, 0.18, 0.06, 0.18));
+
+    g.userData.size = { x: 0.53, z: 0.85, height: 1.3 };
+    return g;
+  }
+
+  /* Windshield and pillar frame: a raked ring (sill, header, two
+     A-pillars) with a faint glass pane, a roof panel with header filler,
+     a rear-view mirror, the door sill rails at the sides, and the cabin
+     floor pan under both seats. Windshield base at z = -1.38, about
+     1.4 m from the eye. */
+  function frame() {
+    var g = new THREE.Group();
+    g.name = 'cockpit-frame';
+
+    var trim = lambert(0x1a1c20);
+
+    /* windshield ring, raked back 40 degrees from vertical */
+    var ws = new THREE.Group();
+    ws.position.set(0, 1.02, -1.38);
+    ws.rotation.x = 0.7;
+    g.add(ws);
+    ws.add(box(1.74, 0.06, 0.07, trim, 0, 0.01, 0));
+    ws.add(box(1.74, 0.07, 0.07, trim, 0, 0.615, 0));
+    ws.add(box(0.07, 0.62, 0.07, trim, -0.835, 0.31, 0));
+    ws.add(box(0.07, 0.62, 0.07, trim, 0.835, 0.31, 0));
+
+    var glass = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.58, 0.56),
+      new THREE.MeshLambertMaterial({
+        color: 0x9fc4e8,
+        transparent: true,
+        opacity: 0.1,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      })
+    );
+    glass.position.set(0, 0.31, 0);
+    ws.add(glass);
+
+    /* roof panel and the filler between header and roof */
+    g.add(box(1.72, 0.05, 1.25, lambert(0x17181c), 0, 1.55, -0.1));
+    g.add(box(1.72, 0.06, 0.3, trim, 0, 1.52, -0.86));
+
+    /* rear-view mirror hanging from the header */
+    var stalkGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.07, 8);
+    var stalk = new THREE.Mesh(stalkGeo, trim);
+    stalk.position.set(0, 1.475, -0.8);
+    g.add(stalk);
+    g.add(box(0.2, 0.055, 0.03, lambert(0x101216), 0, 1.43, -0.785));
+    g.add(box(0.18, 0.04, 0.004, lambert(0x35404c), 0, 1.43, -0.768));
+
+    /* door sill rails at the sides */
+    g.add(box(0.06, 0.05, 1.1, trim, -0.85, 1.02, -0.05));
+    g.add(box(0.06, 0.05, 1.1, trim, 0.85, 1.02, -0.05));
+
+    /* cabin floor pan: dark carpet from under the dash (z -1.25) to
+       behind the seat backs (z 0.66), full cabin width (x +/-0.86),
+       top at y 0.04 so the seat rails (bottom y 0.04) rest on it
+       instead of floating above bare ground */
+    g.add(box(1.72, 0.04, 1.91, lambert(0x241f1a), 0, 0.02, -0.295));
+
+    /* nominal ring size kept; overhang records the measured excess per
+       axis (Box3 span minus size): the pan hangs below the ring (y)
+       and reaches behind it (z) */
+    g.userData.size = { x: 1.74, z: 1.91, height: 0.56 };
+    g.userData.overhang = { x: 0.02, y: 1.015, z: 0.17 };
+    return g;
+  }
+
+  return {
+    dashboard: dashboard,
+    wheel: wheel,
+    seat: seat,
+    frame: frame
+  };
+})();
