@@ -10,12 +10,14 @@
  * dadSeated() is built for the cockpit interior (js/models/cockpit.js,
  * assembled in js/car.js buildInterior): his geometry is pre-offset inside
  * the group so that placing the group at the same x,z as the cockpit parts
- * with rotation.y = 0 puts him IN the passenger seat. The passenger seat is
- * the driver seat clone shifted +0.56 in x (driver seat at x = 0, driver
- * looks -Z, driver eye local (0, 1.2, 0), floor y = 0). At that offset his
- * feet rest on the floor, his back leans on the seat back and his head sits
- * just under the roof. The group origin is therefore the interior origin,
- * not the figure's own ground center — consumers place him exactly like a
+ * with rotation.y = 0 puts him IN the passenger seat. The driver seat
+ * group pre-offsets its geometry to the left side of the cabin (-0.28) and
+ * car.js shifts a seat clone +0.56 in x, so the passenger seat lands at
+ * +0.28; PASSENGER_SEAT_X matches that. The driver looks -Z, driver eye
+ * local (-0.28, 1.2, 0), floor y = 0. At that offset his feet rest on the
+ * floor, his back leans on the seat back and his head sits just under the
+ * roof. The group origin is therefore the interior origin, not the
+ * figure's own ground center — consumers place him exactly like a
  * cockpit part.
  *
  * userData.size = {x, z, height}: the figure's extents along X, Z and Y in
@@ -34,7 +36,7 @@ RC.models = RC.models || {};
 RC.models.characters = (function () {
   'use strict';
 
-  var PASSENGER_SEAT_X = 0.56; /* matches car.js buildInterior */
+  var PASSENGER_SEAT_X = 0.28; /* passenger seat local x: driver seat pre-offset -0.28 + car.js clone shift +0.56 */
 
   function standard(color, roughness) {
     return new THREE.MeshStandardMaterial({ color: color, roughness: roughness });
