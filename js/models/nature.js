@@ -29,12 +29,23 @@
  * returns a THREE.LOD — full detail under 60 m, mid 60-150 m, far beyond
  * 150 m — which the renderer switches automatically by camera distance, so
  * no per-frame wiring is needed. Mid keeps the crown geometry identical
- * (only boughs, fruit dots and trunk segments are dropped — sub-pixel at
- * 60 m, so no visible pop); far is one stub trunk plus a single low-poly
- * crown matched to the full crown's envelope and middle green, hidden by
- * distance and fog at 150 m+. The jitter is applied identically inside
- * every band so the levels stay aligned when the LOD switches. treeline()
- * inherits the LOD per tree.
+ * (only boughs, fruit dots and trunk segments are dropped). Far is
+ * geometrically identical to mid and takes the cheaper Lambert material
+ * (leader ruling: simplified materials in the far band). Measured with
+ * fixed-camera auto-vs-forced-level readPixels diffs at 1280x720, game fog
+ * and fov: the 60 m switch changes only the dropped-detail pixels (max
+ * channel diff ~51 of 255 on bough pixels; the few fruit-dot pixels reach
+ * ~166 as red dots give way to crown green — both pre-existing mid-band
+ * behavior); the 150 m switch is the material
+ * step alone — a uniform brightness shift of max ~12-17 of 255 (mean ~6-8)
+ * on a tree, inside distance plus ~18% fog, with the outline unchanged.
+ * Coarser far segments were measured and rejected: under flat shading any
+ * segment reduction re-shades whole facets (max diff ~147) and pops.
+ * Mid keeps the Standard material because the 60 m boundary sits in clear
+ * air (fog starts at 90 m), where the same material step measured largest
+ * (max ~12-17 on frame-filling surfaces). The jitter is applied identically
+ * inside every band so the levels stay aligned when the LOD switches.
+ * treeline() inherits the LOD per tree.
  */
 (function () {
   window.RC = window.RC || {};
@@ -88,17 +99,28 @@
     return [hash01(treeCallCount, 1.7), hash01(treeCallCount, 9.2), hash01(treeCallCount, 23.9)];
   }
 
-  /* Muted green per foliage layer, jittered per instance. */
-  function leafMaterial(base, seed, layerIndex) {
+  /* Muted green per foliage layer, jittered per instance. The far band
+   * takes the cheaper Lambert material (leader ruling: simplified
+   * materials beyond 150 m); full and mid keep Standard. Measured: the
+   * Standard->Lambert step is a uniform brightness shift of max ~12-17
+   * of 255 (mean ~6-8) on a tree — invisible at 100% by eye, and at
+   * 150 m it sits inside distance plus ~18% fog. */
+  function leafMaterial(base, seed, layerIndex, band) {
     var color = new THREE.Color(base);
     color.offsetHSL((seed[0] - 0.5) * 0.03, (seed[1] - 0.5) * 0.08,
       (seed[2] - 0.5) * 0.10 + layerIndex * 0.02);
+    if (band === 'far') {
+      return new THREE.MeshLambertMaterial({ color: color, flatShading: true });
+    }
     return standard({ color: color, roughness: 0.95, flatShading: true });
   }
 
-  function trunkMaterial(seed) {
+  function trunkMaterial(seed, band) {
     var color = new THREE.Color(0x6b4f37);
     color.offsetHSL(0, (seed[1] - 0.5) * 0.06, (seed[2] - 0.5) * 0.08);
+    if (band === 'far') {
+      return new THREE.MeshLambertMaterial({ color: color });
+    }
     return standard({ color: color, roughness: 1 });
   }
 
@@ -240,26 +262,18 @@
   /* Tree, variant 1: conifer — tapered trunk visible below three cone
    * layers with varied radii and heights, each its own muted green.
    * band: 'full' (current detail), 'mid' (no change to the crowns;
-   * coarser trunk), 'far' (stub trunk + one low-poly cone matched to
-   * the full crown envelope). */
+   * coarser trunk), 'far' (identical geometry to mid — any coarser
+   * segments re-shade the flat-shaded facets and pop, measured — and
+   * the cheaper Lambert material). */
   function buildConifer(group, crown, seed, band) {
-    var far = band === 'far';
-    cylinder(group, 0.16, 0.30, far ? 2.2 : 3.0, trunkMaterial(seed),
-      0, far ? 1.1 : 1.5, 0, far ? 4 : (band === 'mid' ? 5 : 7), 'trunk');
+    cylinder(group, 0.16, 0.30, 3.0, trunkMaterial(seed, band),
+      0, 1.5, 0, band === 'full' ? 7 : 5, 'trunk');
     var greens = [0x3f5d44, 0x486b4a, 0x54784f];
-    if (far) {
-      var lone = new THREE.Mesh(new THREE.ConeGeometry(1.65, 4.2, 6),
-        leafMaterial(greens[1], seed, 1));
-      lone.name = 'conifer_crown_far';
-      lone.position.y = 3.7;
-      crown.add(lone);
-      return;
-    }
     [{ r: 1.60, h: 2.0, y: 2.60 }, { r: 1.18, h: 1.8, y: 3.70 }, { r: 0.74, h: 1.6, y: 4.70 }]
       .forEach(function (layer, index) {
         var cone = new THREE.Mesh(
           new THREE.ConeGeometry(layer.r, layer.h, 8),
-          leafMaterial(greens[index % 3], seed, index)
+          leafMaterial(greens[index % 3], seed, index, band)
         );
         cone.name = 'conifer_crown_' + index;
         cone.position.y = layer.y;
@@ -271,33 +285,24 @@
   /* Tree, variant 0: round broadleaf — tapered trunk with two boughs,
    * three squashed icosahedron layers stacked at varied heights.
    * band: 'full' keeps boughs; 'mid' drops them (sub-pixel at 60 m)
-   * with identical crowns; 'far' is a stub trunk + one low-poly crown
-   * matched to the full crown envelope. */
+   * with identical crowns; 'far' is geometrically identical to mid
+   * (coarser segments re-shade the flat facets and pop, measured) and
+   * takes the cheaper Lambert material. */
   function buildRoundTree(group, crown, seed, band) {
-    var far = band === 'far';
-    var trunk = trunkMaterial(seed);
-    cylinder(group, 0.20, 0.32, far ? 2.2 : 2.6, trunk,
-      0, far ? 1.1 : 1.3, 0, far ? 4 : (band === 'mid' ? 5 : 7), 'trunk');
+    var trunk = trunkMaterial(seed, band);
+    cylinder(group, 0.20, 0.32, 2.6, trunk,
+      0, 1.3, 0, band === 'full' ? 7 : 5, 'trunk');
     if (band === 'full') {
       beam(group, [0, 2.45, 0], [0.45, 3.15, 0.15], 0.08, trunk, 'bough_a');
       beam(group, [0, 2.5, 0], [-0.42, 3.2, -0.12], 0.07, trunk, 'bough_b');
     }
     var greens = [0x5f7a4d, 0x54704a, 0x6b8455];
-    if (far) {
-      var lone = new THREE.Mesh(new THREE.IcosahedronGeometry(1.7, 0),
-        leafMaterial(greens[1], seed, 1));
-      lone.name = 'crown_far';
-      lone.position.set(0, 3.5, 0);
-      lone.scale.y = 0.95;
-      crown.add(lone);
-      return;
-    }
     [{ r: 1.50, y: 2.95, squash: 0.72, dx: 0 },
       { r: 1.12, y: 3.75, squash: 0.80, dx: 0.16 },
       { r: 0.78, y: 4.45, squash: 0.85, dx: -0.10 }].forEach(function (layer, index) {
       var mesh = new THREE.Mesh(
         new THREE.IcosahedronGeometry(layer.r, 1),
-        leafMaterial(greens[index % 3], seed, index)
+        leafMaterial(greens[index % 3], seed, index, band)
       );
       mesh.name = 'crown_layer_' + index;
       mesh.position.set(layer.dx, layer.y, (index - 1) * 0.12);
@@ -309,33 +314,24 @@
   /* Tree, variant 2: fruit tree — low branching trunk, three foliage
    * layers, seed-jittered fruit dots on the lower crowns. band: 'full'
    * keeps boughs and fruit; 'mid' drops them with identical crowns;
-   * 'far' is a stub trunk + one low-poly crown. */
+   * 'far' is geometrically identical to mid and takes the cheaper
+   * Lambert material. */
   function buildFruitTree(group, crown, seed, band) {
-    var far = band === 'far';
-    var trunk = trunkMaterial(seed);
-    cylinder(group, 0.18, 0.28, far ? 1.8 : 2.0, trunk,
-      0, far ? 0.9 : 1.0, 0, far ? 4 : (band === 'mid' ? 5 : 7), 'trunk');
+    var trunk = trunkMaterial(seed, band);
+    cylinder(group, 0.18, 0.28, 2.0, trunk,
+      0, 1.0, 0, band === 'full' ? 7 : 5, 'trunk');
     if (band === 'full') {
       beam(group, [0, 1.7, 0], [0.7, 2.5, 0.25], 0.09, trunk, 'bough_a');
       beam(group, [0, 1.8, 0], [-0.65, 2.6, -0.2], 0.09, trunk, 'bough_b');
       beam(group, [0, 1.9, 0], [0.1, 2.7, -0.6], 0.08, trunk, 'bough_c');
     }
     var greens = [0x5c7a48, 0x67854f, 0x4f6b40];
-    if (far) {
-      var lone = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5, 0),
-        leafMaterial(greens[1], seed, 1));
-      lone.name = 'crown_far';
-      lone.position.set(0, 3.2, 0);
-      lone.scale.y = 0.85;
-      crown.add(lone);
-      return;
-    }
     [{ r: 1.35, y: 2.75, squash: 0.70, dx: 0 },
       { r: 0.95, y: 3.45, squash: 0.80, dx: 0.30 },
       { r: 0.62, y: 4.00, squash: 0.85, dx: -0.15 }].forEach(function (layer, index) {
       var mesh = new THREE.Mesh(
         new THREE.IcosahedronGeometry(layer.r, 1),
-        leafMaterial(greens[index % 3], seed, index)
+        leafMaterial(greens[index % 3], seed, index, band)
       );
       mesh.name = 'crown_layer_' + index;
       mesh.position.set(layer.dx, layer.y, (index - 1) * 0.10);

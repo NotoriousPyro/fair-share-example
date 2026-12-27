@@ -51,11 +51,24 @@
  * far beyond 150 m — which the renderer switches automatically by camera
  * distance, so world placement (position/rotation on the returned object)
  * works exactly as with a plain group. Every band keeps the same layers,
- * colours, crest profile and footprint envelope; only the crest sampling
- * coarsens with distance (mid x0.6, far x0.35 segments), and the far band
- * merges the three layers into one mesh (same shared material and vertex
- * colours, so the merge is visually identical) to cut draw calls. The
- * measured userData.size spans all bands, so it stays honest.
+ * colours, crest profile, segment counts and footprint envelope; the bands
+ * differ only in batching and, in the far band, material. Full keeps the
+ * three layer meshes; mid batches them into one mesh (same shared material
+ * and vertex colours, so the batch is pixel-identical); far batches and
+ * takes the cheaper Lambert material (leader ruling: simplified materials
+ * in the far band). Measured with fixed-camera auto-vs-forced-level
+ * readPixels diffs at 1280x720, game fog/fov/tonemapping: the batching
+ * switch is 0 changed pixels; the far material switch is a uniform
+ * brightness step of max ~8 of 255 (mean ~2.3) on the ridge, inside
+ * distance plus ~18% fog, outline unchanged. Crest coarsening was measured
+ * and rejected (leader ruling on the hill-outline choice): any coarser
+ * sampling
+ * re-shades the flat-shaded, position-coloured facets — max channel diff
+ * ~118 of 255 at 60 m in clear air and ~106 at 150 m — so no band coarsens
+ * the crest. Mid keeps the Standard material because the 60 m boundary sits
+ * in clear air (fog starts at 90 m), where the material step measured
+ * largest (max ~12 of 255 on a frame-filling ridge). The measured
+ * userData.size spans all bands, so it stays honest.
  */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -223,11 +236,12 @@ RC.models.backdrop = (function () {
      keeps the full crest sampling: the crest carries position-based
      vertex colours under flat shading, so any coarser sampling re-shades
      whole facets and moves the silhouette — measured as a visible pop at
-     60 m in clear air and at 150 m in light fog. The bands therefore
-     differ only in batching: full keeps the three layer meshes, mid and
-     far batch them into one mesh (flat shading with shared vertex
-     colours makes the batch pixel-identical), cutting draw calls to a
-     third from 60 m out with no visible switch at either band distance.
+     60 m in clear air and at 150 m in light fog (see the file header).
+     The bands therefore differ only in batching and far material: full
+     keeps the three layer meshes, mid batches them into one mesh (flat
+     shading with shared vertex colours makes the batch pixel-identical),
+     far batches and takes the cheaper Lambert material. Draw calls drop
+     to a third from 60 m out with no geometry switch at either band.
      The combined footprint is re-centered on Z in every band (geometry,
      not the object position, which the world overwrites when placing the
      segment). */
@@ -243,11 +257,20 @@ RC.models.backdrop = (function () {
       flatShading: true,
       side: THREE.DoubleSide
     });
+    /* far band material (leader ruling: simplified materials beyond
+       150 m): Lambert keeps vertex colours and flat shading, drops the
+       PBR specular term. Measured step vs Standard: max ~8 of 255
+       (mean ~2.3) at 150 m inside ~18% fog — see the file header. */
+    var materialFar = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      flatShading: true,
+      side: THREE.DoubleSide
+    });
     var lod = new THREE.LOD();
     lod.name = 'hill-ridge';
     lod.addLevel(buildRidgeLevel(length, height, depth, count, material, false), 0);
     lod.addLevel(buildRidgeLevel(length, height, depth, count, material, true), LOD_MID);
-    lod.addLevel(buildRidgeLevel(length, height, depth, count, material, true), LOD_FAR);
+    lod.addLevel(buildRidgeLevel(length, height, depth, count, materialFar, true), LOD_FAR);
     /* re-center the combined footprint on Z in every band */
     lod.updateMatrixWorld(true);
     var bounds = new THREE.Box3().setFromObject(lod);
