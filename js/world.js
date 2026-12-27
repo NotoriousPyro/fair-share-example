@@ -987,7 +987,7 @@ RC.world = (function () {
       var dx = b.x - a.x, dz = b.z - a.z;
       var len = Math.sqrt(dx * dx + dz * dz) || 1;
       var ux = dx / len, uz = dz / len;
-      var nx = -uz, nz = ux; /* left of a->b */
+      var nx = -uz, nz = ux; /* right of a->b (drive on the right) */
       for (var s = -1; s <= 1; s += 2) {
         for (var k = 0; k < 2; k++) {
           var h = hash01(i * 97 + (s + 1) * 13 + k * 7);
@@ -999,9 +999,10 @@ RC.world = (function () {
             var sdx = px - startPos.x, sdz = pz - startPos.z;
             if (sdx * sdx + sdz * sdz < 144) continue;
           }
-          /* that side's travel direction (drive on the right) */
-          var fx = s > 0 ? -ux : ux;
-          var fz = s > 0 ? -uz : uz;
+          /* that side's travel direction (drive on the right): the s>0 side
+             is the right of a->b, where a->b traffic drives */
+          var fx = s > 0 ? ux : -ux;
+          var fz = s > 0 ? uz : -uz;
           var ci = Math.floor(hash01(i * 31 + k * 17 + (s + 1) * 5) * palette.length) % palette.length;
           var car = RC.models.vehicles.sedan(palette[ci]);
           car.position.set(px, 0, pz);
