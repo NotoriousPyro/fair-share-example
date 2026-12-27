@@ -1,0 +1,1251 @@
+/* Real Car — js/world.js: the large connected map (city grid, country
+ * farms, highway) and the RC.world interface its consumers use.
+ *
+ * Interface (plan.md): RC.world = {
+ *   init(scene), startPose(), nearestRoad(pos), pointAt(t),
+ *   lightState(id, dir?, atMs?), graph, points, halfWidth, laneOffset,
+ *   sampleCount, length }
+ *
+ * Built from the canonical data modules (all merged, classic scripts):
+ *   RC.data.graph       road graph (58 nodes / 82 edges, map-layout.md
+ *                       v2 sec.3) — also exported as RC.world.graph so the
+ *                       HUD minimap draws the real map;
+ *   RC.data.placements  every building/prop instance (sec.7/8/9);
+ *   RC.data.pois        start pose, quest markers, respawns (sec.9);
+ *   RC.data.atmosphere  sun/fog/ambient/sky values;
+ *   RC.roads.build      road surface geometry (ribbons, intersection
+ *                       patches, sidewalks, shoulders, ramp arcs);
+ *   RC.textures         procedural canvas textures;
+ *   RC.models.*         buildings, nature, street, vehicles factories.
+ *
+ * What this file adds on top of the data (all derived from map-layout.md
+ * v2; section numbers below refer to it):
+ *   - ground plane + gradient sky dome + tree-line backdrop beyond
+ *     +/-550 (sec.1), with a gap where the highway passes; the low hill
+ *     ring uses RC.models.backdrop.hillRidge when that model is loaded
+ *     (fallback: simple stretched-sphere ridges), placed at +/-585 so
+ *     the station and its tracks sit in front of the west line;
+ *   - per-class road texturing of the RC.roads output (planar UVs baked
+ *     per mesh; one material per road class per build — same-class meshes
+ *     share it, so tinting one ribbon tints the whole class);
+ *   - lane markings per road class (sec.4) and stop lines at city
+ *     approaches (sec.6), merged into two draw calls (white + yellow);
+ *   - traffic lights at every city intersection, one head per approach
+ *     (sec.6: "4 heads per intersection" — corner intersections have
+ *     fewer approaches, so they get fewer heads), with a deterministic
+ *     36 s cycle; lightState(id, dir) answers per approach;
+ *   - highway guardrails at x=400+/-8.5 except the west-side ramp merge
+ *     zones (sec.5), overhead sign gantries at z=-150/+150 with the
+ *     pinned texts (sec.5), median light poles every 60 m (sec.5),
+ *     "road closed" barriers across the carriageway at z=+/-570 (sec.1);
+ *   - parked cars in the street-class parking lanes: placed from
+ *     RC.data.parkedCars when that data file is loaded (the police
+ *     module reads the same list for the car-theft trigger, so positions
+ *     must match), falling back to a derived 2 per street-edge side
+ *     (sec.4) when it is not; cars within 12 m of the start pose are
+ *     skipped either way;
+ *   - placements from RC.data.placements, plus guarded placements for
+ *     model files that are not merged yet (airport terminal/tower/plane,
+ *     station rail tracks, ground decals): the code is in place and
+ *     activates as soon as those RC.models.* exist — adding their
+ *     <script> tags is all that is needed.
+ *
+ * Consumer notes:
+ *   - startPose() returns the sec.9 START pose: right lane of 1st Ave at
+ *     (-497,-150), heading 0 = north (-Z), matching the car heading
+ *     convention forward = (-sin h, -cos h);
+ *   - nearestRoad(pos) returns {dist, point, index, t, tangent, edge,
+ *     class} over every edge centerline (ramp arcs sampled from the
+ *     built arc geometry); car.js uses dist vs halfWidth for off-road
+ *     drag — halfWidth is the WIDEST road half width (highway 8.5) so
+ *     the check never false-positives on any pavement;
+ *   - pointAt(t)/length/points are a compatibility shim for the
+ *     skeleton consumers (traffic.js, missions.js, hud.js): t samples a
+ *     depth-first walk of the whole graph by arc length. The walk jumps
+ *     between disjoint branches — real traffic routing is the traffic
+ *     belongs to the traffic module; this only keeps older consumers
+ *     alive without errors;
+ *   - lightState(id, dir, atMs?): id = intersection node id ("C33") or
+ *     combined "C33:n"; dir = approach TRAVEL direction 'n'|'s'|'e'|'w'
+ *     (n = -Z). Returns 'green'|'yellow'|'red'; 'green' for
+ *     non-signalized nodes. atMs overrides the clock (tests). Cycle per
+ *     sec.6: 36 s, arterial-priority intersections green 0-18/yellow
+ *     18-21/red 21-36 on the primary axis with the cross axis red
+ *     0-21/green 21-33/yellow 33-36; non-arterial intersections
+ *     alternate 15 s green + 3 s yellow per axis; phases offset by
+ *     (node.x + node.z) mod 36. Cross traffic never gets green at the
+ *     same time. The lamp materials (userData.lamps of each
+ *     street.trafficLight) are switched by this file's own frame tick.
+ *   - The sun (RC.core.sun) follows the player car so the shadow camera
+ *     (±130 m) covers the area being driven; shadow.normalBias = 0.08
+ *     (model convention); fog/sky/ambient from
+ *     RC.data.atmosphere.
+ *
+ * Conventions: classic script, self-registers on window.RC, touches
+ * THREE only inside function bodies (script order never matters), meters,
+ * +Y up, north = -Z, materials and textures created per call (no
+ * module-level caches), all textures canvas-generated (file:// rule).
+ */
+window.RC = window.RC || {};
+RC.world = (function () {
+  'use strict';
+
+  var HALF_WIDTH = 8.5;   /* widest road half width (highway, sec.4) */
+  var LANE_OFFSET = 1.75; /* lane center offset (sec.1) */
+  var MARKING_Y = 0.03;   /* paint height (roadPaint convention) */
+  var CYCLE = 36;         /* traffic light period, seconds (sec.6) */
+  var SUN_DIST = 140;     /* sun distance from its target */
+  var SKY_R = 600;        /* sky dome radius (< camera far 700) */
+
+  var scene = null;
+  var root = null;
+  var built = false;
+  var graph = null;
+  var segs = [];          /* nearestRoad segments */
+  var walkPts = [];       /* pointAt shim polyline ({x,z}) */
+  var walkCum = [0];      /* cumulative length per walk point */
+  var walkTotal = 0;
+  var lights = [];        /* {node, axis, lamps, last} */
+  var infoCache = {};
+  var patchCache = {};
+  var incident = {};
+  var nodeWidth = {};
+  var placedByPoi = {};
+  var sun = null;
+  var sunDir = null;
+  var skyDome = null;
+  var startPos = null;
+  var startHeading = 0;
+  var t0 = nowMs();
+
+  function nowMs() {
+    return (typeof performance !== 'undefined' && performance.now)
+      ? performance.now() : Date.now();
+  }
+
+  /* Deterministic hash -> [0,1). */
+  function hash01(n) {
+    n = n | 0;
+    n = (n ^ 61) ^ (n >>> 16);
+    n = n + (n << 3);
+    n = n ^ (n >>> 4);
+    n = Math.imul(n, 0x27d4eb2d);
+    n = n ^ (n >>> 15);
+    return (n >>> 0) / 4294967296;
+  }
+
+  function widthOf(cls) {
+    var w = RC.roads && RC.roads.widths;
+    return (w && w[cls]) || 12;
+  }
+
+  /* ---------------- graph prep (mirrors the roads builder's rules) ---- */
+
+  function prepGraph() {
+    var edges = graph.edges;
+    for (var i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      var w = widthOf(e.class);
+      (incident[e.a] = incident[e.a] || []).push(e);
+      (incident[e.b] = incident[e.b] || []).push(e);
+      nodeWidth[e.a] = Math.max(nodeWidth[e.a] || 0, w);
+      nodeWidth[e.b] = Math.max(nodeWidth[e.b] || 0, w);
+    }
+  }
+
+  function isRampMid(id) {
+    var nd = graph.nodes[id];
+    if (nd && nd.class === 'ramp') return true;
+    var list = incident[id] || [];
+    if (!list.length) return false;
+    for (var k = 0; k < list.length; k++) {
+      if (list[k].class !== 'ramp') return false;
+    }
+    return true;
+  }
+
+  function needsPatch(id) {
+    if (patchCache[id] !== undefined) return patchCache[id];
+    var list = incident[id] || [];
+    var res = false;
+    if (list.length >= 2 && !isRampMid(id)) {
+      if (list.length > 2) {
+        res = true;
+      } else {
+        var e1 = list[0], e2 = list[1];
+        if (e1.class !== e2.class) {
+          res = true;
+        } else {
+          var n1 = graph.nodes[e1.a === id ? e1.b : e1.a];
+          var n2 = graph.nodes[e2.a === id ? e2.b : e2.a];
+          var n0 = graph.nodes[id];
+          var d1x = n1.x - n0.x, d1z = n1.z - n0.z;
+          var d2x = n2.x - n0.x, d2z = n2.z - n0.z;
+          var l1 = Math.sqrt(d1x * d1x + d1z * d1z) || 1;
+          var l2 = Math.sqrt(d2x * d2x + d2z * d2z) || 1;
+          res = (d1x * d2x + d1z * d2z) / (l1 * l2) > -0.999;
+        }
+      }
+    }
+    patchCache[id] = res;
+    return res;
+  }
+
+  function patchHalf(id) {
+    return needsPatch(id) ? (nodeWidth[id] || 12) / 2 : 0;
+  }
+
+  /* ---------------- start pose (sec.9) ---------------- */
+
+  function computeStart() {
+    var p = RC.data && RC.data.pois && RC.data.pois.start;
+    if (p) {
+      startPos = new THREE.Vector3(p.x, 0, p.z);
+      var hv = p.headingVector || { x: 0, z: -1 };
+      /* car convention: forward = (-sin h, -cos h) */
+      startHeading = Math.atan2(-hv.x, -hv.z);
+    } else {
+      startPos = new THREE.Vector3(-497, 0, -150);
+      startHeading = 0;
+    }
+  }
+
+  function startPose() {
+    if (!startPos) computeStart();
+    return { pos: startPos.clone(), heading: startHeading };
+  }
+
+  /* ---------------- nearestRoad ---------------- */
+
+  function buildSegments(roadsGroup) {
+    var edges = graph.edges;
+    for (var i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      if (e.class === 'ramp') continue; /* arcs sampled from geometry */
+      var a = graph.nodes[e.a], b = graph.nodes[e.b];
+      if (!a || !b) continue;
+      segs.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, cls: e.class, edge: [e.a, e.b] });
+    }
+    if (roadsGroup) {
+      roadsGroup.traverse(function (o) {
+        if (!o.isMesh || !o.userData || !o.userData.arc) return;
+        var pos = o.geometry && o.geometry.attributes && o.geometry.attributes.position;
+        if (!pos) return;
+        var prev = null;
+        for (var k = 0; k + 1 < pos.count; k += 2) {
+          /* arc ribbon vertices come in left/right pairs; the midpoint
+             of each pair is a centerline sample */
+          var x = (pos.getX(k) + pos.getX(k + 1)) / 2;
+          var z = (pos.getZ(k) + pos.getZ(k + 1)) / 2;
+          if (prev) {
+            segs.push({
+              ax: prev.x, az: prev.z, bx: x, bz: z, cls: 'ramp',
+              edge: (o.userData.edges && o.userData.edges[0]) || null
+            });
+          }
+          prev = { x: x, z: z };
+        }
+      });
+    }
+  }
+
+  function nearestRoad(pos) {
+    var best = {
+      dist: Infinity, point: null, index: 0, t: 0,
+      tangent: null, edge: null, 'class': null
+    };
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i];
+      var abx = s.bx - s.ax, abz = s.bz - s.az;
+      var apx = pos.x - s.ax, apz = pos.z - s.az;
+      var len2 = abx * abx + abz * abz;
+      var t = len2 > 0 ? (apx * abx + apz * abz) / len2 : 0;
+      if (t < 0) t = 0; else if (t > 1) t = 1;
+      var px = s.ax + abx * t, pz = s.az + abz * t;
+      var dx = pos.x - px, dz = pos.z - pz;
+      var dist = Math.sqrt(dx * dx + dz * dz);
+      if (dist < best.dist) {
+        var l = Math.sqrt(len2) || 1;
+        best.dist = dist;
+        best.point = new THREE.Vector3(px, 0, pz);
+        best.index = i;
+        best.t = t;
+        best.tangent = new THREE.Vector3(abx / l, 0, abz / l);
+        best.edge = s.edge;
+        best['class'] = s.cls;
+      }
+    }
+    return best;
+  }
+
+  /* ---------------- pointAt compatibility shim ---------------- */
+
+  function buildWalk() {
+    var nodes = graph.nodes;
+    var adj = {};
+    var edges = graph.edges;
+    for (var i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      (adj[e.a] = adj[e.a] || []).push({ to: e.b, i: i });
+      (adj[e.b] = adj[e.b] || []).push({ to: e.a, i: i });
+    }
+    /* start from the node nearest the start pose */
+    var startId = null, bestD = Infinity;
+    for (var id in nodes) {
+      var d = (nodes[id].x - startPos.x) * (nodes[id].x - startPos.x) +
+              (nodes[id].z - startPos.z) * (nodes[id].z - startPos.z);
+      if (d < bestD) { bestD = d; startId = id; }
+    }
+    var visited = {};
+    walkPts = [{ x: nodes[startId].x, z: nodes[startId].z }];
+    (function dfs(cur) {
+      var list = adj[cur] || [];
+      for (var k = 0; k < list.length; k++) {
+        if (visited[list[k].i]) continue;
+        visited[list[k].i] = true;
+        var n = nodes[list[k].to];
+        walkPts.push({ x: n.x, z: n.z });
+        dfs(list[k].to);
+        walkPts.push({ x: nodes[cur].x, z: nodes[cur].z }); /* backtrack */
+      }
+    })(startId);
+    walkCum = [0];
+    walkTotal = 0;
+    for (var j = 1; j < walkPts.length; j++) {
+      var dx = walkPts[j].x - walkPts[j - 1].x;
+      var dz = walkPts[j].z - walkPts[j - 1].z;
+      walkTotal += Math.sqrt(dx * dx + dz * dz);
+      walkCum.push(walkTotal);
+    }
+  }
+
+  function pointAt(t) {
+    if (walkPts.length < 2) {
+      return {
+        pos: startPos ? startPos.clone() : new THREE.Vector3(),
+        tangent: new THREE.Vector3(0, 0, -1),
+        right: new THREE.Vector3(1, 0, 0)
+      };
+    }
+    var f = (((t % 1) + 1) % 1) * walkTotal;
+    var i = 0;
+    while (i < walkCum.length - 2 && walkCum[i + 1] < f) i++;
+    var segLen = walkCum[i + 1] - walkCum[i];
+    var frac = segLen > 0 ? (f - walkCum[i]) / segLen : 0;
+    var a = walkPts[i], b = walkPts[i + 1];
+    var dx = b.x - a.x, dz = b.z - a.z;
+    var l = Math.sqrt(dx * dx + dz * dz) || 1;
+    var tan = new THREE.Vector3(dx / l, 0, dz / l);
+    return {
+      pos: new THREE.Vector3(a.x + dx * frac, 0, a.z + dz * frac),
+      tangent: tan,
+      right: new THREE.Vector3(-tan.z, 0, tan.x)
+    };
+  }
+
+  /* ---------------- traffic lights (sec.6) ---------------- */
+
+  function intersectionInfo(nodeId) {
+    if (infoCache[nodeId]) return infoCache[nodeId];
+    var list = incident[nodeId] || [];
+    var nd = graph.nodes[nodeId];
+    var ewArt = false, nsArt = false, firstAxis = null;
+    for (var k = 0; k < list.length; k++) {
+      var e = list[k];
+      var a = graph.nodes[e.a], b = graph.nodes[e.b];
+      var axis = Math.abs(b.x - a.x) >= Math.abs(b.z - a.z) ? 'ew' : 'ns';
+      if (firstAxis === null) firstAxis = axis;
+      if (e.class === 'arterial') {
+        if (axis === 'ew') ewArt = true; else nsArt = true;
+      }
+    }
+    var info = {
+      primary: ewArt ? 'ew' : (nsArt ? 'ns' : (firstAxis || 'ew')),
+      arterial: ewArt || nsArt,
+      signalized: !!nd && nd.class === 'city' && list.length >= 2
+    };
+    infoCache[nodeId] = info;
+    return info;
+  }
+
+  function dirAxis(d) {
+    if (d === 'e' || d === 'w') return 'ew';
+    if (d === 'n' || d === 's') return 'ns';
+    return null;
+  }
+
+  function stateFor(nodeId, axis, atMs) {
+    var info = intersectionInfo(nodeId);
+    if (!info.signalized) return 'green';
+    var nd = graph.nodes[nodeId];
+    var phase = ((nd.x + nd.z) % CYCLE + CYCLE) % CYCLE;
+    var seconds = (atMs === undefined ? nowMs() - t0 : atMs) / 1000;
+    var t = (((seconds - phase) % CYCLE) + CYCLE) % CYCLE;
+    var primary = axis === info.primary;
+    if (info.arterial) {
+      if (primary) return t < 18 ? 'green' : (t < 21 ? 'yellow' : 'red');
+      return t < 21 ? 'red' : (t < 33 ? 'green' : 'yellow');
+    }
+    if (primary) return t < 15 ? 'green' : (t < 18 ? 'yellow' : 'red');
+    return t < 18 ? 'red' : (t < 33 ? 'green' : 'yellow');
+  }
+
+  function lightState(id, dir, atMs) {
+    if (!graph) return 'green';
+    var nodeId = id, d = dir;
+    if (typeof id === 'string' && id.indexOf(':') >= 0) {
+      var parts = id.split(':');
+      nodeId = parts[0];
+      if (!d) d = parts[1];
+    }
+    if (!graph.nodes[nodeId]) return 'red';
+    var axis = dirAxis(d);
+    if (!axis) return 'red';
+    return stateFor(nodeId, axis, atMs);
+  }
+
+  function dirLetter(dx, dz) {
+    if (Math.abs(dx) >= Math.abs(dz)) return dx > 0 ? 'e' : 'w';
+    return dz > 0 ? 's' : 'n';
+  }
+
+  /* ---------------- small geometry helpers ---------------- */
+
+  function planarUV(mesh, tile) {
+    mesh.updateMatrixWorld(true);
+    var geo = mesh.geometry;
+    var pos = geo.attributes.position;
+    if (!pos) return;
+    var uv = new Float32Array(pos.count * 2);
+    var v = new THREE.Vector3();
+    for (var i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      uv[i * 2] = v.x / tile;
+      uv[i * 2 + 1] = v.z / tile;
+    }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  }
+
+  /* Push one flat quad (two triangles) into arr: centerline p1->p2,
+     lateral offset, width, at MARKING_Y. */
+  function quadPush(arr, x1, z1, x2, z2, offset, width) {
+    var dx = x2 - x1, dz = z2 - z1;
+    var l = Math.sqrt(dx * dx + dz * dz);
+    if (l < 0.001) return;
+    var ux = dx / l, uz = dz / l;
+    var nx = -uz, nz = ux;
+    var ox = nx * offset, oz = nz * offset;
+    var hw = width / 2;
+    var ax = x1 + ox + nx * hw, az = z1 + oz + nz * hw;
+    var bx = x1 + ox - nx * hw, bz = z1 + oz - nz * hw;
+    var cx = x2 + ox + nx * hw, cz = z2 + oz + nz * hw;
+    var ex = x2 + ox - nx * hw, ez = z2 + oz - nz * hw;
+    arr.push(ax, MARKING_Y, az, bx, MARKING_Y, bz, cx, MARKING_Y, cz);
+    arr.push(bx, MARKING_Y, bz, ex, MARKING_Y, ez, cx, MARKING_Y, cz);
+  }
+
+  function emitSolid(arr, sx, sz, ux, uz, usable, offset, width) {
+    quadPush(arr, sx, sz, sx + ux * usable, sz + uz * usable, offset, width);
+  }
+
+  function emitDashed(arr, sx, sz, ux, uz, usable, offset, width, dash, gap) {
+    var period = dash + gap;
+    for (var s = 0; s + dash <= usable + 0.001; s += period) {
+      quadPush(arr, sx + ux * s, sz + uz * s,
+        sx + ux * (s + dash), sz + uz * (s + dash), offset, width);
+    }
+  }
+
+  function markingsMesh(arr, color) {
+    if (!arr.length) return null;
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+    geo.computeVertexNormals();
+    var mat = new THREE.MeshStandardMaterial({
+      color: color, roughness: 0.85, metalness: 0,
+      side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+    });
+    var m = new THREE.Mesh(geo, mat);
+    m.receiveShadow = true;
+    return m;
+  }
+
+  function canvasTexture(w, h, draw) {
+    if (typeof document === 'undefined') return null;
+    var c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    draw(c.getContext('2d'), w, h);
+    var t = new THREE.CanvasTexture(c);
+    if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  }
+
+  /* ---------------- builders ---------------- */
+
+  function buildSky() {
+    var atmo = RC.data && RC.data.atmosphere;
+    var top = (atmo && atmo.sky && atmo.sky.topColor) || '#72a7d8';
+    var horizon = (atmo && atmo.sky && atmo.sky.horizonColor) || '#9ec4e4';
+    var tex = canvasTexture(4, 256, function (g, w, h) {
+      var grad = g.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, top);
+      /* pure horizon color from just above the equator down, so
+         fog-saturated distant geometry blends into the sky band */
+      grad.addColorStop(0.45, horizon);
+      grad.addColorStop(1, horizon);
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+    });
+    var mat = new THREE.MeshBasicMaterial({
+      side: THREE.BackSide, fog: false, depthWrite: false
+    });
+    if (tex) mat.map = tex; else mat.color = new THREE.Color(horizon);
+    skyDome = new THREE.Mesh(new THREE.SphereGeometry(SKY_R, 24, 16), mat);
+    skyDome.name = 'sky';
+    skyDome.renderOrder = -1000;
+    skyDome.frustumCulled = false;
+    root.add(skyDome);
+  }
+
+  function buildGround() {
+    var mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
+    if (RC.textures && RC.textures.grass) {
+      var tex = RC.textures.grass();
+      tex.repeat.set(300, 300); /* 8 m tiles over 2400 m */
+      mat.map = tex;
+    } else {
+      mat.color = new THREE.Color(0x4a7c3a);
+    }
+    var ground = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), mat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    ground.name = 'ground';
+    root.add(ground);
+  }
+
+  function textureRoads(roadsGroup) {
+    var mats = {};
+    function roadMat(key, texName, tile, css) {
+      if (mats[key]) return mats[key];
+      var m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 });
+      if (RC.textures && typeof RC.textures[texName] === 'function') m.map = RC.textures[texName]();
+      m.color = new THREE.Color(css);
+      mats[key] = m;
+      return m;
+    }
+    var tints = {
+      street: '#ffffff', arterial: '#f2f2f2', country: '#e6ddcc',
+      highway: '#ececec', ramp: '#f0f0f0'
+    };
+    roadsGroup.traverse(function (o) {
+      if (!o.isMesh) return;
+      var ud = o.userData || {};
+      if (ud.kind === 'surface' || ud.kind === 'intersection') {
+        var cls = ud['class'] || 'street';
+        o.material = roadMat('road-' + cls, 'asphalt', 8, tints[cls] || '#ffffff');
+        planarUV(o, 8);
+      } else if (ud.kind === 'sidewalk') {
+        o.material = roadMat('sidewalk', 'sidewalk', 3, '#ffffff');
+        planarUV(o, 3);
+      } else if (ud.kind === 'shoulder') {
+        o.material = roadMat('shoulder', 'dirt', 4, '#ffffff');
+        planarUV(o, 4);
+      }
+      o.castShadow = false;
+      o.receiveShadow = true;
+    });
+  }
+
+  function buildMarkings(roadsGroup) {
+    var white = [], yellow = [];
+    var edges = graph.edges;
+    for (var i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      if (e.class === 'ramp') continue; /* arcs handled below */
+      var a = graph.nodes[e.a], b = graph.nodes[e.b];
+      if (!a || !b) continue;
+      var dx = b.x - a.x, dz = b.z - a.z;
+      var len = Math.sqrt(dx * dx + dz * dz);
+      if (len < 0.001) continue;
+      var ux = dx / len, uz = dz / len;
+      var trimA = patchHalf(e.a), trimB = patchHalf(e.b);
+      var usable = len - trimA - trimB;
+      if (usable < 2) continue;
+      var sx = a.x + ux * trimA, sz = a.z + uz * trimA;
+      if (e.class === 'street') {
+        emitDashed(white, sx, sz, ux, uz, usable, 0, 0.15, 3, 6);
+        emitSolid(white, sx, sz, ux, uz, usable, 5.9, 0.15);
+        emitSolid(white, sx, sz, ux, uz, usable, -5.9, 0.15);
+      } else if (e.class === 'arterial') {
+        emitSolid(yellow, sx, sz, ux, uz, usable, 0.16, 0.12);
+        emitSolid(yellow, sx, sz, ux, uz, usable, -0.16, 0.12);
+        emitDashed(white, sx, sz, ux, uz, usable, 3.5, 0.15, 3, 6);
+        emitDashed(white, sx, sz, ux, uz, usable, -3.5, 0.15, 3, 6);
+        emitSolid(white, sx, sz, ux, uz, usable, 7, 0.15);
+        emitSolid(white, sx, sz, ux, uz, usable, -7, 0.15);
+      } else if (e.class === 'country') {
+        emitDashed(white, sx, sz, ux, uz, usable, 0, 0.15, 3, 6);
+      } else if (e.class === 'highway') {
+        emitSolid(yellow, sx, sz, ux, uz, usable, 0.16, 0.12);
+        emitSolid(yellow, sx, sz, ux, uz, usable, -0.16, 0.12);
+        emitDashed(white, sx, sz, ux, uz, usable, 3.5, 0.15, 3, 6);
+        emitDashed(white, sx, sz, ux, uz, usable, -3.5, 0.15, 3, 6);
+        emitSolid(white, sx, sz, ux, uz, usable, 7, 0.15);
+        emitSolid(white, sx, sz, ux, uz, usable, -7, 0.15);
+      }
+    }
+    /* ramp arcs: solid white edge lines sampled along the arc */
+    if (roadsGroup) {
+      roadsGroup.traverse(function (o) {
+        if (!o.isMesh || !o.userData || !o.userData.arc) return;
+        var pos = o.geometry && o.geometry.attributes && o.geometry.attributes.position;
+        if (!pos) return;
+        var pts = [];
+        for (var k = 0; k + 1 < pos.count; k += 2) {
+          pts.push({
+            x: (pos.getX(k) + pos.getX(k + 1)) / 2,
+            z: (pos.getZ(k) + pos.getZ(k + 1)) / 2
+          });
+        }
+        for (var j = 0; j + 1 < pts.length; j++) {
+          quadPush(white, pts[j].x, pts[j].z, pts[j + 1].x, pts[j + 1].z, 2.9, 0.15);
+          quadPush(white, pts[j].x, pts[j].z, pts[j + 1].x, pts[j + 1].z, -2.9, 0.15);
+        }
+      });
+    }
+    /* stop lines at city approaches (sec.6): across the approach lanes,
+       ~2 m before the crossing road's edge */
+    var nodes = graph.nodes;
+    for (var id in nodes) {
+      if (nodes[id].class !== 'city') continue;
+      var list = incident[id] || [];
+      for (var k2 = 0; k2 < list.length; k2++) {
+        var e2 = list[k2];
+        var other = graph.nodes[e2.a === id ? e2.b : e2.a];
+        var nd = nodes[id];
+        var ddx = nd.x - other.x, ddz = nd.z - other.z;
+        var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
+        var ux2 = ddx / dl, uz2 = ddz / dl;       /* travel direction */
+        var rx = -uz2, rz = ux2;                  /* right of travel */
+        var crossHalf = (nodeWidth[id] || 12) / 2;
+        var appHalf = widthOf(e2.class) / 2;
+        var cx = nd.x - ux2 * (crossHalf + 2) + rx * (appHalf / 2);
+        var cz = nd.z - uz2 * (crossHalf + 2) + rz * (appHalf / 2);
+        var barLen = Math.max(2, appHalf - 0.5);
+        quadPush(white,
+          cx - rx * barLen / 2, cz - rz * barLen / 2,
+          cx + rx * barLen / 2, cz + rz * barLen / 2, 0, 0.4);
+      }
+    }
+    var wm = markingsMesh(white, 0xf0f0e8);
+    if (wm) { wm.name = 'markings-white'; root.add(wm); }
+    var ym = markingsMesh(yellow, 0xe8c21a);
+    if (ym) { ym.name = 'markings-yellow'; root.add(ym); }
+  }
+
+  function buildTrafficLights() {
+    if (!RC.models || !RC.models.street || !RC.models.street.trafficLight) return;
+    var nodes = graph.nodes;
+    for (var id in nodes) {
+      if (nodes[id].class !== 'city') continue;
+      var list = incident[id] || [];
+      for (var k = 0; k < list.length; k++) {
+        var e = list[k];
+        var other = graph.nodes[e.a === id ? e.b : e.a];
+        var nd = nodes[id];
+        var ddx = nd.x - other.x, ddz = nd.z - other.z;
+        var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
+        var ux = ddx / dl, uz = ddz / dl;       /* travel direction */
+        var rx = -uz, rz = ux;                  /* right of travel */
+        var crossHalf = (nodeWidth[id] || 12) / 2;
+        var appHalf = widthOf(e.class) / 2;
+        var head = RC.models.street.trafficLight();
+        /* pole on the right sidewalk ~2 m before the crossing edge;
+           the arm (local +X) reaches left over the approach lanes and
+           the lamp face (local -Z) looks at the oncoming traffic */
+        head.position.set(
+          nd.x - ux * (crossHalf + 2) + rx * (appHalf + 1.5),
+          0,
+          nd.z - uz * (crossHalf + 2) + rz * (appHalf + 1.5)
+        );
+        head.rotation.y = Math.atan2(ux, uz);
+        root.add(head);
+        if (head.userData && head.userData.lamps) {
+          lights.push({
+            node: id,
+            axis: dirAxis(dirLetter(ux, uz)),
+            lamps: head.userData.lamps,
+            last: null
+          });
+        }
+      }
+    }
+  }
+
+  function buildGuardrails() {
+    if (!RC.models || !RC.models.street || !RC.models.street.guardrail) return;
+    var G = RC.models.street.guardrail;
+    /* east side x=408.5: continuous z=-570..570, face toward -X */
+    var east = G(1140);
+    east.position.set(408.5, 0, 0);
+    east.rotation.y = -Math.PI / 2;
+    root.add(east);
+    /* west side x=391.5: face toward +X, gaps at the ramp merge zones
+       (sec.5: west side z in [-360,-240] and [240,360]) */
+    var westSegs = [[-570, -360], [-240, 240], [360, 570]];
+    for (var i = 0; i < westSegs.length; i++) {
+      var z1 = westSegs[i][0], z2 = westSegs[i][1];
+      var seg = G(z2 - z1);
+      seg.position.set(391.5, 0, (z1 + z2) / 2);
+      seg.rotation.y = Math.PI / 2;
+      root.add(seg);
+    }
+  }
+
+  function buildGantries() {
+    if (!RC.models || !RC.models.street || !RC.models.street.gantry) return;
+    /* z=-150 faces northbound (-Z) traffic: rotated PI so the boards
+       face +Z; local signL lands on the driver's right (east) */
+    var north = RC.models.street.gantry(['Fairview Farms 1 km', 'City Center 2 km']);
+    north.position.set(400, 0, -150);
+    north.rotation.y = Math.PI;
+    root.add(north);
+    /* z=+150 faces southbound (+Z) traffic at rotation 0; local signL
+       (west) is the southbound driver's right */
+    var south = RC.models.street.gantry(['Airport 1 km', 'Harbor 5 km']);
+    south.position.set(400, 0, 150);
+    root.add(south);
+  }
+
+  function buildBarriers() {
+    /* "road closed" barriers across the highway carriageway at
+       z=-570 and z=+570 (sec.1) */
+    var signTex = canvasTexture(256, 64, function (g, w, h) {
+      g.fillStyle = '#b03028';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#f0f0e8';
+      g.lineWidth = 4;
+      g.strokeRect(6, 6, w - 12, h - 12);
+      g.fillStyle = '#f0f0e8';
+      g.font = 'bold 34px sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('ROAD CLOSED', w / 2, h / 2 + 2);
+    });
+    var postMat = new THREE.MeshStandardMaterial({ color: 0x8a8f96, roughness: 0.5, metalness: 0.5 });
+    var beamMat = new THREE.MeshStandardMaterial({ color: 0xd8d8d8, roughness: 0.6 });
+    var signMat = new THREE.MeshStandardMaterial({ roughness: 0.7 });
+    if (signTex) signMat.map = signTex; else signMat.color = new THREE.Color(0xb03028);
+    var zs = [-570, 570];
+    for (var i = 0; i < zs.length; i++) {
+      var g = new THREE.Group();
+      g.name = 'road-closed-barrier';
+      for (var s = -1; s <= 1; s += 2) {
+        var post = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.3, 0.2), postMat);
+        post.position.set(s * 7.5, 0.65, 0);
+        post.castShadow = true;
+        g.add(post);
+      }
+      var beam = new THREE.Mesh(new THREE.BoxGeometry(15.4, 0.3, 0.15), beamMat);
+      beam.position.set(0, 1.15, 0);
+      beam.castShadow = true;
+      g.add(beam);
+      var sign = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.5), signMat);
+      sign.position.set(0, 2.1, 0.05);
+      g.add(sign);
+      g.position.set(400, 0, zs[i]);
+      if (zs[i] > 0) g.rotation.y = Math.PI; /* face north (-Z) */
+      root.add(g);
+    }
+  }
+
+  /* true when (x,z) falls inside or beside an intersection box:
+     street furniture must not stand on a crossing road's pavement */
+  function nearIntersection(x, z) {
+    for (var id in graph.nodes) {
+      if (!needsPatch(id)) continue;
+      var n = graph.nodes[id];
+      var dx = x - n.x, dz = z - n.z;
+      var r = patchHalf(id) + 4.5;
+      if (dx * dx + dz * dz < r * r) return true;
+    }
+    return false;
+  }
+
+  function buildStreetlights() {
+    if (!RC.models || !RC.models.street || !RC.models.street.streetlight) return;
+    var L = RC.models.street.streetlight;
+    /* highway median poles every 60 m (sec.5), double armed; skip the
+       interchange nodes (z=-300/+300, where the ramp arcs merge) and
+       the barriers (z=+/-570) */
+    for (var z = -540; z <= 540; z += 60) {
+      if (z === -300 || z === 300) continue;
+      /* keep clear of the sign gantries at z=-150/+150 so no pole
+         visually pierces the signs */
+      if (Math.abs(z + 150) < 35 || Math.abs(z - 150) < 35) continue;
+      for (var s = 0; s < 2; s++) {
+        var pole = L();
+        pole.position.set(400, 0, z);
+        pole.rotation.y = s === 0 ? 0 : Math.PI; /* arms east / west */
+        root.add(pole);
+      }
+    }
+    /* city arterials: every 60 m, alternating sides, arm over the road */
+    var arterials = [
+      { fixed: -300, axis: 'x', from: -480, to: -120 },  /* Main St (z=-300) */
+      { fixed: -300, axis: 'z', from: -480, to: -120 }   /* Central Ave (x=-300) */
+    ];
+    for (var a = 0; a < arterials.length; a++) {
+      var art = arterials[a];
+      var side = 1;
+      for (var v = art.from; v <= art.to; v += 60) {
+        var px, pz, prot;
+        if (art.axis === 'x') {
+          /* road runs along X at z=art.fixed; pole on the +/-Z sidewalk */
+          px = v; pz = art.fixed + side * 9.5;
+          /* arm (local +X) must point toward the road: -side * Z */
+          prot = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+        } else {
+          /* road runs along Z at x=art.fixed; pole on the +/-X sidewalk */
+          px = art.fixed + side * 9.5; pz = v;
+          prot = side > 0 ? Math.PI : 0;
+        }
+        if (nearIntersection(px, pz)) { side = -side; continue; }
+        var p2 = L();
+        p2.position.set(px, 0, pz);
+        p2.rotation.y = prot;
+        root.add(p2);
+        side = -side;
+      }
+    }
+  }
+
+  function backdropTree(x, z, seed) {
+    var g = new THREE.Group();
+    var h = 5 + hash01(seed) * 4;
+    var trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 1 });
+    var leafMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color().setHSL(0.28 + hash01(seed + 7) * 0.06, 0.55, 0.13 + hash01(seed + 3) * 0.07),
+      roughness: 1
+    });
+    var trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.2, 6), trunkMat);
+    trunk.position.y = 1.1;
+    trunk.castShadow = true;
+    g.add(trunk);
+    var c1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, h * 0.6, 7), leafMat);
+    c1.position.y = 2.2 + h * 0.3;
+    c1.castShadow = true;
+    g.add(c1);
+    var c2 = new THREE.Mesh(new THREE.ConeGeometry(1.4, h * 0.45, 7), leafMat);
+    c2.position.y = 2.2 + h * 0.62;
+    c2.castShadow = true;
+    g.add(c2);
+    g.position.set(x, 0, z);
+    g.rotation.y = hash01(seed + 11) * Math.PI * 2;
+    return g;
+  }
+
+  function buildBackdrop() {
+    /* tree line beyond +/-550 (sec.1) with a gap where the highway
+       passes; the station and its tracks sit in front of the west line */
+    var step = 22;
+    var seed = 1;
+    function row(fixed, axis, skipHi) {
+      for (var v = -554; v <= 554; v += step) {
+        if (skipHi && v > 378 && v < 422) continue; /* highway gap */
+        var x = axis === 'x' ? v : fixed;
+        var z = axis === 'x' ? fixed : v;
+        root.add(backdropTree(x, z, seed++));
+      }
+    }
+    row(-562, 'x', true);   /* north (crosses the tracks' north end) */
+    row(562, 'x', true);    /* south */
+    row(-562, 'z', false);  /* west (behind the station tracks) */
+    row(562, 'z', false);   /* east */
+    /* a few trees across the tracks' south end (z=-340): the map fades
+       both track ends into the tree line */
+    for (var t = 0; t < 6; t++) {
+      root.add(backdropTree(-560 + t * 4.5, -336 - (t % 2) * 3, 7000 + t));
+    }
+    if (RC.models && RC.models.backdrop &&
+        typeof RC.models.backdrop.hillRidge === 'function') {
+      buildHillRing();
+      return;
+    }
+    /* fallback when the backdrop model is not loaded: stretched spheres */
+    var hillMat = new THREE.MeshLambertMaterial({ color: 0x6b8a5a });
+    var hills = [
+      { x: 0, z: -640, sx: 700, sz: 50 },
+      { x: 0, z: 640, sx: 700, sz: 50 },
+      { x: -640, z: 0, sx: 50, sz: 700 },
+      { x: 640, z: 0, sx: 50, sz: 700 }
+    ];
+    for (var i = 0; i < hills.length; i++) {
+      var h = hills[i];
+      var m = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 10), hillMat);
+      m.scale.set(h.sx, 40, h.sz);
+      m.position.set(h.x, -6, h.z);
+      root.add(m);
+    }
+  }
+
+  /* Ring of low hill ridges beyond the tree line (map sec.1). The model
+     runs along X at rotation.y = 0; the ring sits at +/-585 so its
+     meandering foot stays clear of the tree rows (+/-562), the station
+     and tracks (west edge exception: the station sits in front of the
+     line), and the highway passes through the gap at x 380..420. */
+  function buildHillRing() {
+    var H = RC.models.backdrop.hillRidge;
+    var R = 585, L = 140, HT = 12;
+    var centers = [-490, -350, -210, -70, 70, 210, 350, 490];
+    function seg(x, z, len, rotY) {
+      var m = H(len, HT);
+      m.position.set(x, 0, z);
+      m.rotation.y = rotY || 0;
+      root.add(m);
+    }
+    for (var i = 0; i < centers.length; i++) {
+      var c = centers[i];
+      seg(R, c, L, Math.PI / 2);   /* east side, runs along Z */
+      seg(-R, c, L, Math.PI / 2);  /* west side */
+      if (c === 350) {
+        /* north/south: short segment ending before the highway gap */
+        seg(330, -R, 100, 0);
+        seg(330, R, 100, 0);
+      } else {
+        seg(c, -R, L, 0);          /* north side, runs along X */
+        seg(c, R, L, 0);           /* south side */
+      }
+    }
+  }
+
+  function buildPlacements() {
+    var list = (RC.data && RC.data.placements) || [];
+    if (!RC.models) return;
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      var parts = String(p.model).split('.');
+      var coll = RC.models[parts[0]];
+      var fn = coll && coll[parts[1]];
+      if (typeof fn !== 'function') continue; /* model file not merged */
+      var obj;
+      if (p.model === 'nature.fence') obj = fn(p.variant);       /* variant = length */
+      else if (p.model === 'nature.tree') obj = fn(p.variant);
+      else if (p.model === 'buildings.house') obj = fn(p.variant);
+      else obj = fn();
+      if (!obj) continue;
+      obj.position.set(p.x, 0, p.z);
+      obj.rotation.y = p.rotationY || 0;
+      if (p.radius !== undefined) obj.userData.radius = p.radius;
+      if (p.poi) {
+        obj.userData.poi = p.poi;
+        /* record POI buildings for the driveway derivation below;
+           marker rings share the poi key and come later in the list */
+        if (parts[0] === 'buildings' && !placedByPoi[p.poi]) {
+          placedByPoi[p.poi] = obj;
+        }
+      }
+      root.add(obj);
+    }
+  }
+
+  function buildParkedCars() {
+    if (!RC.models || !RC.models.vehicles) return;
+    /* Pinned spawn list (pure data, also read by the police module for
+       the car-theft trigger): place exactly these when present. */
+    var list = RC.data && RC.data.parkedCars;
+    if (list && list.length) {
+      for (var i = 0; i < list.length; i++) {
+        var p = list[i];
+        if (startPos) {
+          var sdx = p.x - startPos.x, sdz = p.z - startPos.z;
+          if (sdx * sdx + sdz * sdz < 144) continue; /* keep the start clear */
+        }
+        var parts = String(p.model || 'vehicles.sedan').split('.');
+        var coll = RC.models[parts[0]];
+        var fn = coll && coll[parts[1]];
+        if (typeof fn !== 'function') continue;
+        var obj = p.variant !== undefined ? fn(p.variant) : fn();
+        if (!obj) continue;
+        obj.position.set(p.x, 0, p.z);
+        obj.rotation.y = p.rotationY || 0;
+        root.add(obj);
+      }
+      return;
+    }
+    /* Fallback when the data file is not loaded: derive 2 cars per
+       street-edge side in the parking lane (offset +/-4.75). */
+    var palette = [0x4f86c6, 0xb8443a, 0x3f7a4f, 0xd8d8d8, 0x2e2e34, 0xc9a227, 0x7a4f9e];
+    var edges = graph.edges;
+    for (var i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      if (e.class !== 'street') continue; /* parking lanes: street only */
+      var a = graph.nodes[e.a], b = graph.nodes[e.b];
+      var dx = b.x - a.x, dz = b.z - a.z;
+      var len = Math.sqrt(dx * dx + dz * dz) || 1;
+      var ux = dx / len, uz = dz / len;
+      var nx = -uz, nz = ux; /* right of a->b (drive on the right) */
+      for (var s = -1; s <= 1; s += 2) {
+        for (var k = 0; k < 2; k++) {
+          var h = hash01(i * 97 + (s + 1) * 13 + k * 7);
+          var t = 0.2 + h * 0.6;
+          var px = a.x + dx * t + nx * s * 4.75;
+          var pz = a.z + dz * t + nz * s * 4.75;
+          /* keep the pinned start pose clear of parked cars */
+          if (startPos) {
+            var sdx = px - startPos.x, sdz = pz - startPos.z;
+            if (sdx * sdx + sdz * sdz < 144) continue;
+          }
+          /* that side's travel direction (drive on the right): the s>0 side
+             is the right of a->b, where a->b traffic drives */
+          var fx = s > 0 ? ux : -ux;
+          var fz = s > 0 ? uz : -uz;
+          var ci = Math.floor(hash01(i * 31 + k * 17 + (s + 1) * 5) * palette.length) % palette.length;
+          var car = RC.models.vehicles.sedan(palette[ci]);
+          car.position.set(px, 0, pz);
+          car.rotation.y = Math.atan2(-fx, -fz);
+          root.add(car);
+        }
+      }
+    }
+  }
+
+  /* Guarded placements for model files not merged yet: the code below
+   * activates as soon as RC.models.airport / .railway / .decals exist
+   * (adding their script tags activates them). Coordinates per
+   * map-layout.md v2 sec.7/8. */
+  function buildGuardedExtras() {
+    if (!RC.models) return;
+    var M = RC.models;
+
+    if (M.airport) {
+      if (M.airport.terminal) {
+        var terminal = M.airport.terminal();
+        terminal.position.set(30, 0, 400);
+        root.add(terminal);
+      }
+      if (M.airport.controlTower) {
+        var tower = M.airport.controlTower();
+        tower.position.set(48, 0, 418);
+        root.add(tower);
+      }
+      if (M.airport.propPlane) {
+        var plane = M.airport.propPlane();
+        plane.position.set(-70, 0, 480);
+        plane.rotation.y = Math.PI / 2; /* aligned with the runway */
+        root.add(plane);
+      }
+    }
+
+    if (M.railway && M.railway.railTrack) {
+      /* two visual-only tracks at x=-552/-546, z=-560..-340 (sec.7);
+         the world fades the ends into the tree line/fog */
+      var t1 = M.railway.railTrack(220);
+      t1.position.set(-552, 0, -450);
+      root.add(t1);
+      var t2 = M.railway.railTrack(220);
+      t2.position.set(-546, 0, -450);
+      root.add(t2);
+    }
+
+    if (M.decals) {
+      var D = M.decals;
+      function decal(fn, args, x, z, rotY) {
+        if (typeof fn !== 'function') return null;
+        var obj = fn.apply(null, args);
+        if (!obj) return null;
+        obj.position.set(x, 0, z);
+        obj.rotation.y = rotY || 0;
+        root.add(obj);
+        return obj;
+      }
+      function drivewayZ(x, zFrom, zTo) {
+        var len = Math.abs(zTo - zFrom);
+        if (len >= 2) decal(D.driveway, [len], x, (zFrom + zTo) / 2, 0);
+      }
+      function drivewayX(z, xFrom, xTo) {
+        var len = Math.abs(xTo - xFrom);
+        if (len >= 2) decal(D.driveway, [len], (xFrom + xTo) / 2, z, Math.PI / 2);
+      }
+      /* hospital driveway: Main St north edge (z=-308) to the building's
+         south face (sec.7) */
+      var hosp = placedByPoi.hospital;
+      if (hosp && hosp.userData.size) {
+        drivewayZ(-250, hosp.position.z + hosp.userData.size.z / 2, -308);
+      }
+      /* clinic driveway: x=100 road west edge (x=96) to the east face */
+      var clinic = placedByPoi.clinic;
+      if (clinic && clinic.userData.size) {
+        drivewayX(-450, clinic.position.x + clinic.userData.size.x / 2, 96);
+      }
+      /* blue house driveway: North St south edge (z=-494) to the north face */
+      var bh = placedByPoi.blueHouse;
+      if (bh && bh.userData.size) {
+        drivewayZ(-150, -494, bh.position.z - bh.userData.size.z / 2);
+      }
+      /* farm driveways (sec.8 table; barns are 20x12 per the map) */
+      drivewayX(-430, 104, 144);   /* A: x=100 road -> barn west face */
+      drivewayZ(250, 66, 96);      /* B: z=100 road -> barn south face */
+      drivewayZ(-150, 266, 296);   /* C: z=300 road -> barn south face */
+      drivewayZ(250, 304, 444);    /* D: z=300 road -> barn north face */
+      /* crop fields over the sec.8 field rects, rows along the long axis */
+      decal(D.cropField, [100, 120], 170, -430, Math.PI / 2);  /* A 120x100 */
+      decal(D.cropField, [100, 150], 215, -10, Math.PI / 2);    /* B 150x100 */
+      decal(D.cropField, [160, 200], -150, 200, Math.PI / 2);   /* C 200x160 */
+      decal(D.cropField, [140, 190], 245, 450, Math.PI / 2);    /* D 190x140 */
+      /* runway (sec.8): 240x24 centered (0,480) */
+      decal(D.runwayStrip, [], 0, 480, 0);
+      /* parking: clinic lot + airport turnaround at N24 */
+      decal(D.parkingLot, [20, 14], 80, -468, 0);
+      decal(D.parkingLot, [30, 20], 0, 432, 0);
+      /* park block paths (sec.7): a crossing at the park center */
+      decal(D.parkPath, [80], -450, -150, 0);
+      decal(D.parkPath, [80], -450, -150, Math.PI / 2);
+    }
+  }
+
+  /* ---------------- atmosphere + per-frame tick ---------------- */
+
+  function applyAtmosphere() {
+    var atmo = RC.data && RC.data.atmosphere;
+    if (!atmo) return;
+    sun = RC.core && RC.core.sun;
+    if (sun) {
+      if (atmo.sun) {
+        if (atmo.sun.color) sun.color = new THREE.Color(atmo.sun.color);
+        if (atmo.sun.intensity !== undefined) sun.intensity = atmo.sun.intensity;
+        var az = (atmo.sun.azimuthDeg || 0) * Math.PI / 180;
+        var el = (atmo.sun.elevationDeg || 0) * Math.PI / 180;
+        /* azimuth clockwise from north (-Z), east (+X) at 90 deg */
+        sunDir = new THREE.Vector3(
+          Math.sin(az) * Math.cos(el),
+          Math.sin(el),
+          -Math.cos(az) * Math.cos(el)
+        ).normalize();
+        if (atmo.sun.shadowNormalBias !== undefined) {
+          sun.shadow.normalBias = atmo.sun.shadowNormalBias;
+        }
+        var sc = atmo.sun.shadowCamera;
+        if (sc) {
+          sun.shadow.camera.left = sc.left;
+          sun.shadow.camera.right = sc.right;
+          sun.shadow.camera.top = sc.top;
+          sun.shadow.camera.bottom = sc.bottom;
+          sun.shadow.camera.near = sc.near;
+          sun.shadow.camera.far = sc.far;
+          sun.shadow.camera.updateProjectionMatrix();
+        }
+      }
+    }
+    if (scene) {
+      if (scene.fog && atmo.fog) {
+        if (atmo.fog.color) scene.fog.color = new THREE.Color(atmo.fog.color);
+        if (atmo.fog.near !== undefined) scene.fog.near = atmo.fog.near;
+        if (atmo.fog.far !== undefined) scene.fog.far = atmo.fog.far;
+      }
+      if (atmo.sky && atmo.sky.horizonColor) {
+        scene.background = new THREE.Color(atmo.sky.horizonColor);
+      }
+      if (atmo.ambient) {
+        scene.traverse(function (o) {
+          if (o.isHemisphereLight) {
+            if (atmo.ambient.color) o.color = new THREE.Color(atmo.ambient.color);
+            if (atmo.ambient.intensity !== undefined) o.intensity = atmo.ambient.intensity;
+          }
+        });
+      }
+    }
+  }
+
+  function updateLamps() {
+    for (var i = 0; i < lights.length; i++) {
+      var L = lights[i];
+      var st = stateFor(L.node, L.axis);
+      if (st === L.last) continue;
+      L.last = st;
+      var lamps = L.lamps;
+      if (lamps.red) lamps.red.emissiveIntensity = st === 'red' ? 1 : 0.05;
+      if (lamps.yellow) lamps.yellow.emissiveIntensity = st === 'yellow' ? 1 : 0.05;
+      if (lamps.green) lamps.green.emissiveIntensity = st === 'green' ? 1 : 0.05;
+    }
+  }
+
+  function followSun() {
+    if (!sun || !sunDir || !startPos) return;
+    var p = (RC.car && RC.car.state && RC.car.state.pos) || startPos;
+    sun.position.set(
+      p.x + sunDir.x * SUN_DIST,
+      p.y + sunDir.y * SUN_DIST,
+      p.z + sunDir.z * SUN_DIST
+    );
+    sun.target.position.set(p.x, 0, p.z);
+    sun.target.updateMatrixWorld();
+  }
+
+  function followSky() {
+    if (!skyDome) return;
+    var cam = RC.camera && RC.camera.camera;
+    if (cam) skyDome.position.set(cam.position.x, 0, cam.position.z);
+  }
+
+  function tick() {
+    if (!built) return;
+    updateLamps();
+    followSun();
+    followSky();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+  }
+
+  /* ---------------- init ---------------- */
+
+  function init(s) {
+    if (built) return;
+    built = true;
+    scene = s;
+    root = new THREE.Group();
+    root.name = 'world';
+    graph = (RC.data && RC.data.graph) || null;
+    computeStart();
+    applyAtmosphere();
+    buildSky();
+    buildGround();
+    var roadsGroup = null;
+    if (graph && RC.roads && typeof RC.roads.build === 'function') {
+      prepGraph();
+      roadsGroup = RC.roads.build(graph);
+      textureRoads(roadsGroup);
+      root.add(roadsGroup);
+      buildSegments(roadsGroup);
+      buildWalk();
+      buildMarkings(roadsGroup);
+      buildTrafficLights();
+      buildGuardrails();
+      buildGantries();
+      buildBarriers();
+      buildStreetlights();
+      buildParkedCars();
+    }
+    buildBackdrop();
+    buildPlacements();
+    buildGuardedExtras();
+    if (scene) scene.add(root);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+  }
+
+  return {
+    init: init,
+    startPose: startPose,
+    nearestRoad: nearestRoad,
+    pointAt: pointAt,
+    lightState: lightState,
+    get graph() { return graph; },
+    get points() { return walkPts; },
+    get sampleCount() { return walkPts.length; },
+    get length() { return walkTotal; },
+    halfWidth: HALF_WIDTH,
+    laneOffset: LANE_OFFSET
+  };
+})();
