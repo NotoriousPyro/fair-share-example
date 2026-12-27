@@ -1,6 +1,6 @@
 /* Real Car — driving and camera tuning data.
  *
- * RC.data.tuning = { car: {...}, camera: {...} }
+ * RC.data.tuning = { car: {...}, camera: {...}, weapons: {...} }
  *
  * Pure data, classic script, self-registers on window.RC. No THREE, no DOM.
  * Units: speeds in m/s unless a field name says Kmh; angles in radians
@@ -66,5 +66,32 @@ RC.data.tuning = {
     lookAroundLimit: 2.6,
     recenterSpeed: 4,
     cockpitEye: { x: -0.28, y: 1.2, z: 0 }
+  },
+  weapons: {
+    /* Limited ammo per weapon (leader directive: GTA-style magazine +
+       reserve, R reload, world pickups, corner-shop restock with a
+       wallet, no buying with an active wanted level — this overrules the
+       old unlimited-ammo choice). Maker choices are documented per field. */
+    pistol: {
+      magSize: 12,           /* rounds per magazine */
+      reserveCap: 60,        /* max spare rounds carried */
+      startReserve: 24,      /* spare rounds when a session starts */
+      reloadTime: 1.5,       /* s the reload on R takes */
+      pickupAmount: 12,      /* rounds one world pickup adds to reserve */
+      pickupRadius: 4,       /* m — collect by driving/walking within this */
+      pickupRespawnSec: 60,  /* s before a collected spot offers ammo again */
+      /* Fixed pickup spots: road edge, mid-block, never inside an
+         intersection box (map-layout sec.9 marker conventions). */
+      pickups: [
+        { x: -492, z: -180, notes: '1st Ave east edge next to the park, mid-block between South St and Main St' },
+        { x: -408, z: -200, notes: '2nd Ave west edge, mid-block between South St and Main St' },
+        { x: -150, z: -308, notes: 'Main St north edge, mid-block east of the hospital marker' },
+        { x: -250, z: -492, notes: 'North St south edge, mid-block west of the blue-house marker' }
+      ],
+      shop: {
+        poi: 'shop',   /* restock at the corner-shop marker (RC.data.pois.shop) */
+        price: 50     /* wallet dollars per restock; fills reserve to reserveCap */
+      }
+    }
   }
 };

@@ -1,6 +1,7 @@
 /* Real Car — weapons: the pistol.
  *
- * RC.weapons = { equip(options?), update(dt), fire(x?, y?), state }
+ * RC.weapons = { equip(options?), update(dt), fire(x?, y?), state,
+ *               ammoState(), addReserve(n) }
  *
  * A semi-auto pistol for the on-foot player. equip() arms it (idempotent)
  * and discovers what it needs from the merged modules: the camera from
@@ -79,8 +80,38 @@
  *
  * Classic script, self-registers on window.RC. No THREE, WebAudio or
  * DOM object is created at top level — everything inside function
- * bodies, so script order never matters. Unlimited ammo: only the
- * 0.25 s fire interval limits the shot rate.
+ * bodies, so script order never matters.
+ *
+ * Ammo (leader directive: LIMITED, GTA-style — this overrules the old
+ * unlimited-ammo note; data in RC.data.tuning.weapons.pistol): the
+ * pistol carries a magazine plus a reserve. fire() spends one round
+ * from the magazine; an empty magazine clicks (RC.audio.click) and
+ * fires nothing. R (RC.data.inputMap.keys.reload) starts a reload that
+ * moves rounds from reserve to magazine over reloadTime seconds;
+ * firing during a reload is refused. World pickup spots (tuning
+ * pickups) add pickupAmount to the reserve when the player drives or
+ * walks within pickupRadius, and offer again after pickupRespawnSec;
+ * the spots are small boxes built here because the world file is
+ * outside this module. The corner-shop marker (RC.data.pois.shop)
+ * restocks the reserve to its cap for the tuning price when the player
+ * stops inside it (below the quest-marker stop speed) and presses the
+ * interact key (RC.data.inputMap.keys.interact) — never with an active
+ * wanted level, never when the reserve is full, never when the wallet
+ * cannot pay. The wallet lives in RC.save; a Busted deducts
+ * RC.data.police.bustedFine from it (takes what the wallet holds),
+ * watched here in update(dt) because the police and HUD files are
+ * outside this module. Join requirement for that watch: call update(dt)
+ * once per frame in every app state (simplest), or in the play state
+ * after RC.police.update(dt) — the fine is deducted when the transition
+ * into 'busted' is observed, and a join that never calls update between
+ * the catch and the respawn would miss it. RC.weapons.ammoState() exposes { mag, magSize,
+ * reserve, reserveCap, reloading, reloadRemaining } for the HUD, and
+ * RC.weapons.addReserve(n) is the documented hook for dropped ammo
+ * from armed people when the pedestrian module lands (fixed world
+ * spots until then). On-foot collection reuses the same distance check
+ * against the walking player's position when that module lands; today
+ * the car position is the player position. Ammo persists across
+ * respawns; a page reload restarts from startReserve.
  */
 window.RC = window.RC || {};
 RC.weapons = (function () {
@@ -118,6 +149,14 @@ RC.weapons = (function () {
   var gunBuffer = null;
   var gunContext = null;
   var gunDecoding = false;
+
+  /* ---- ammo (limited, GTA-style; data in RC.data.tuning.weapons.pistol) ---- */
+  var ammo = null;            /* { mag, reserve, reloading, reloadT } once equipped */
+  var pickups = [];           /* runtime spot state, built at equip */
+  var pickupsBuilt = false;
+  var prevReloadDown = false;
+  var prevInteractDown = false;
+  var prevAppState = null;
 
   function nowMs() {
     return (typeof performance !== 'undefined' && performance.now)
@@ -442,6 +481,162 @@ RC.weapons = (function () {
     });
   }
 
+  /* ---- ammo ---- */
+
+  function ammoData() {
+    var t = RC.data && RC.data.tuning && RC.data.tuning.weapons;
+    return (t && t.pistol) || null;
+  }
+
+  function initAmmo() {
+    if (ammo) return;
+    var d = ammoData() || {};
+    ammo = {
+      mag: typeof d.magSize === 'number' ? d.magSize : 12,
+      reserve: typeof d.startReserve === 'number' ? d.startReserve : 0,
+      reloading: false,
+      reloadT: 0
+    };
+  }
+
+  function ammoState() {
+    var d = ammoData() || {};
+    return {
+      mag: ammo ? ammo.mag : 0,
+      magSize: typeof d.magSize === 'number' ? d.magSize : 0,
+      reserve: ammo ? ammo.reserve : 0,
+      reserveCap: typeof d.reserveCap === 'number' ? d.reserveCap : 0,
+      reloading: ammo ? ammo.reloading : false,
+      reloadRemaining: ammo && ammo.reloading ? Math.max(0, ammo.reloadT) : 0
+    };
+  }
+
+  /* Documented hook for dropped ammo from armed people when the
+     pedestrian module lands; world pickups use it too. */
+  function addReserve(n) {
+    if (!ammo || !(n > 0)) return ammo ? ammo.reserve : 0;
+    var d = ammoData() || {};
+    var cap = typeof d.reserveCap === 'number' ? d.reserveCap : 60;
+    ammo.reserve = Math.min(cap, ammo.reserve + n);
+    return ammo.reserve;
+  }
+
+  /* Edge-polled action key from RC.data.inputMap.keys[name], same
+     pattern as the fire key (pointer entries excluded). */
+  function actionDown(name) {
+    var input = RC.core && RC.core.input;
+    var map = RC.data && RC.data.inputMap;
+    var keys = (map && map.keys && map.keys[name]) || [];
+    if (!input || !input.keys) return false;
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i] === 'PointerClick' || keys[i] === 'PointerDrag') continue;
+      if (input.keys[keys[i]]) return true;
+    }
+    return false;
+  }
+
+  function playerPos() {
+    /* Driving position today; when the on-foot module lands, its walking
+       position is checked here too (documented seam, no stand-in). */
+    var st = RC.car && RC.car.state;
+    return st && st.pos ? st.pos : null;
+  }
+
+  function playerKmh() {
+    var st = RC.car && RC.car.state;
+    return st ? Math.abs(st.speed) * 3.6 : 0;
+  }
+
+  function wantedNow() {
+    return RC.police && RC.police.state ? RC.police.state.wanted : 0;
+  }
+
+  function clickSound() {
+    if (RC.audio && typeof RC.audio.click === 'function') {
+      try { RC.audio.click(); } catch (e) { /* a broken sound never blocks play */ }
+    }
+  }
+
+  function buildPickups() {
+    if (pickupsBuilt || !scene) return;
+    var d = ammoData() || {};
+    var spots = d.pickups || [];
+    for (var i = 0; i < spots.length; i++) {
+      var mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5, 0.3, 0.36),
+        new THREE.MeshStandardMaterial({ color: 0x5f6b3a, roughness: 0.9 })
+      );
+      mesh.position.set(spots[i].x, 0.15, spots[i].z);
+      var lid = new THREE.Mesh(
+        new THREE.BoxGeometry(0.54, 0.06, 0.4),
+        new THREE.MeshStandardMaterial({ color: 0xb08d3e, roughness: 0.7 })
+      );
+      lid.position.y = 0.18;
+      mesh.add(lid);
+      scene.add(mesh);
+      pickups.push({ x: spots[i].x, z: spots[i].z, mesh: mesh, active: true, timer: 0 });
+    }
+    pickupsBuilt = true;
+  }
+
+  function updatePickups(dt, pp) {
+    var d = ammoData() || {};
+    var radius = typeof d.pickupRadius === 'number' ? d.pickupRadius : 4;
+    var cap = typeof d.reserveCap === 'number' ? d.reserveCap : 60;
+    for (var i = 0; i < pickups.length; i++) {
+      var p = pickups[i];
+      if (p.active) {
+        p.mesh.rotation.y += dt * 1.5;
+        if (!pp || !ammo || ammo.reserve >= cap) continue;
+        var dx = p.x - pp.x, dz = p.z - pp.z;
+        if (dx * dx + dz * dz <= radius * radius) {
+          addReserve(typeof d.pickupAmount === 'number' ? d.pickupAmount : 12);
+          p.active = false;
+          p.mesh.visible = false;
+          p.timer = typeof d.pickupRespawnSec === 'number' ? d.pickupRespawnSec : 60;
+        }
+      } else {
+        p.timer -= dt;
+        if (p.timer <= 0) {
+          p.active = true;
+          p.mesh.visible = true;
+        }
+      }
+    }
+  }
+
+  function startReload() {
+    var d = ammoData() || {};
+    if (!ammo || ammo.reloading) return false;
+    var size = typeof d.magSize === 'number' ? d.magSize : 12;
+    if (ammo.mag >= size || ammo.reserve <= 0) return false;
+    ammo.reloading = true;
+    ammo.reloadT = typeof d.reloadTime === 'number' ? d.reloadTime : 1.5;
+    return true;
+  }
+
+  function tryShopRestock() {
+    var d = ammoData() || {};
+    var shop = d.shop || {};
+    var pois = RC.data && RC.data.pois;
+    var poi = pois && pois[shop.poi || 'shop'];
+    var pp = playerPos();
+    if (!ammo || !poi || !pp) return false;
+    var dx = poi.x - pp.x, dz = poi.z - pp.z;
+    if (dx * dx + dz * dz > poi.radius * poi.radius) return false;
+    var qm = pois.questMarkers || {};
+    var stopKmh = typeof qm.belowKmh === 'number' ? qm.belowKmh : 5;
+    if (playerKmh() >= stopKmh) return false;         /* stop inside the marker */
+    if (wantedNow() > 0) return false;                 /* no buying with stars */
+    var cap = typeof d.reserveCap === 'number' ? d.reserveCap : 60;
+    if (ammo.reserve >= cap) return false;             /* already full */
+    if (!RC.save || typeof RC.save.spendWallet !== 'function') return false;
+    if (!RC.save.spendWallet(typeof shop.price === 'number' ? shop.price : 50)) return false;
+    ammo.reserve = cap;                                /* restock fills the reserve */
+    clickSound();
+    return true;
+  }
+
   /* ---- the pistol ---- */
 
   function fire(x, y) {
@@ -450,10 +645,18 @@ RC.weapons = (function () {
     if (t - lastFireAt < FIRE_INTERVAL_MS) {
       return { fired: false, reason: 'cooldown' };
     }
+    if (ammo && ammo.reloading) {
+      return { fired: false, reason: 'reloading' };
+    }
+    if (ammo && ammo.mag <= 0) {
+      clickSound();  /* empty magazine: click, no shot */
+      return { fired: false, reason: 'empty' };
+    }
     if (!camera || !scene) discover();
     if (!camera || !scene) return { fired: false, reason: 'no-camera-or-scene' };
     lastFireAt = t;
     state.shotsFired++;
+    if (ammo) ammo.mag--;
 
     camera.updateMatrixWorld();
     if (!ray) ray = new THREE.Raycaster();
@@ -518,6 +721,43 @@ RC.weapons = (function () {
     if (down && !prevFireDown) fire();
     prevFireDown = down;
 
+    /* reload on R (edge) */
+    var reloadDown = actionDown('reload');
+    if (reloadDown && !prevReloadDown) startReload();
+    prevReloadDown = reloadDown;
+
+    if (ammo && ammo.reloading) {
+      ammo.reloadT -= dt;
+      if (ammo.reloadT <= 0) {
+        var d = ammoData() || {};
+        var size = typeof d.magSize === 'number' ? d.magSize : 12;
+        var move = Math.min(size - ammo.mag, ammo.reserve);
+        ammo.mag += move;
+        ammo.reserve -= move;
+        ammo.reloading = false;
+        ammo.reloadT = 0;
+      }
+    }
+
+    /* interact on E (edge): corner-shop restock */
+    var interactDown = actionDown('interact');
+    if (interactDown && !prevInteractDown) tryShopRestock();
+    prevInteractDown = interactDown;
+
+    updatePickups(dt, playerPos());
+
+    /* the wallet pays the busted fine (amount from RC.data.police) */
+    var appState = RC.app && typeof RC.app.getState === 'function' ? RC.app.getState() : null;
+    if (appState === 'busted' && prevAppState !== 'busted') {
+      var fine = RC.data && RC.data.police && typeof RC.data.police.bustedFine === 'number'
+        ? RC.data.police.bustedFine : 0;
+      if (fine > 0 && RC.save && typeof RC.save.wallet === 'function' &&
+          typeof RC.save.spendWallet === 'function') {
+        RC.save.spendWallet(Math.min(RC.save.wallet(), fine));
+      }
+    }
+    prevAppState = appState;
+
     if (flash && flash.t > 0) {
       flash.t -= dt;
       var k = Math.max(0, flash.t / FLASH_TIME);
@@ -554,6 +794,8 @@ RC.weapons = (function () {
 
   function equip(options) {
     discover(options);
+    initAmmo();
+    buildPickups();
     state.equipped = true;
     bindPointer();
     decodeGunshot();
@@ -564,6 +806,8 @@ RC.weapons = (function () {
     equip: equip,
     update: update,
     fire: fire,
-    state: state
+    state: state,
+    ammoState: ammoState,
+    addReserve: addReserve
   };
 })();
