@@ -1,16 +1,29 @@
 /* Real Car natural props.
  * Axes: meters, +Y up, north = -Z. Every origin is at ground center.
  * userData.size = {x, z, height}: extents along X, Z and Y in meters.
+ * Tree sizes are measured from the built geometry (Box3), so they stay
+ * honest through the per-instance jitter; treeline keeps its documented
+ * semantics: size.z is the length between end posts, size.x the measured
+ * crown extent, and userData.overhang.z the measured extra at each end.
  * Fence and treeline length runs along Z at rotation.y = 0; rotate for X.
  * userData.doorSide is the local entrance side; rotate the group to meet
  * the driveway. Barn and silo use '-z'; symmetric props omit it.
  * Materials and geometries are per call, so tint/dispose stays per instance.
  * userData.overhang records geometry beyond the nominal footprint. Barn roof
- * adds 0.5 m on each X/Z side. Treeline size.x includes crowns and jitter;
- * its length is between end posts, with up to 2.1 m more at each Z end.
+ * adds 0.5 m on each X/Z side.
  * Variants normalize as abs(floor(Number(v))) % 3 and are echoed in userData.
  * fence(0) and treeline(0) select defaults 8 and 20, not empty geometry.
  * yardBall uses a canvas texture when document exists, else plain white.
+ *
+ * tree(variant, x, z) — optional position seeds a deterministic per-instance
+ * jitter (scale 0.92..1.08, crown spin/lean/drift, muted green shade); with
+ * no position a per-call counter seeds it instead, so the fixed placement
+ * order still gives every tree its own look and reloads match exactly.
+ * The jitter lives on an inner crown group: world placement sets rotation.y
+ * on the outer group, which would otherwise erase it. Foliage is 2-3 layers
+ * with varied radii and heights, each layer its own muted green material;
+ * trunks are tapered and visible below the lowest layer. Segment counts stay
+ * low (cylinders 7, cones 8, icosahedron detail 0-1) for browser performance.
  */
 (function () {
   window.RC = window.RC || {};
@@ -40,12 +53,37 @@
     return mesh;
   }
 
-  function blob(parent, radius, material, x, y, z, name, detail) {
-    var mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(radius, detail || 1), material);
-    mesh.name = name;
-    mesh.position.set(x, y, z);
-    parent.add(mesh);
-    return mesh;
+  /* Deterministic pseudo-random in [0,1) from two numbers. */
+  function hash01(a, b) {
+    var h = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
+    return h - Math.floor(h);
+  }
+
+  var treeCallCount = 0;
+
+  /* Three seed values for one tree instance: from the position when
+   * given, else from a per-call counter (fixed build order, so
+   * reloads reproduce the same trees). */
+  function treeSeed(x, z) {
+    if (typeof x === 'number' && typeof z === 'number' && isFinite(x) && isFinite(z)) {
+      return [hash01(x, z), hash01(z + 7.1, x - 3.7), hash01(x - 11.3, z + 5.9)];
+    }
+    treeCallCount += 1;
+    return [hash01(treeCallCount, 1.7), hash01(treeCallCount, 9.2), hash01(treeCallCount, 23.9)];
+  }
+
+  /* Muted green per foliage layer, jittered per instance. */
+  function leafMaterial(base, seed, layerIndex) {
+    var color = new THREE.Color(base);
+    color.offsetHSL((seed[0] - 0.5) * 0.03, (seed[1] - 0.5) * 0.08,
+      (seed[2] - 0.5) * 0.10 + layerIndex * 0.02);
+    return standard({ color: color, roughness: 0.95, flatShading: true });
+  }
+
+  function trunkMaterial(seed) {
+    var color = new THREE.Color(0x6b4f37);
+    color.offsetHSL(0, (seed[1] - 0.5) * 0.06, (seed[2] - 0.5) * 0.08);
+    return standard({ color: color, roughness: 1 });
   }
 
   function beam(parent, a, b, thickness, material, name) {
@@ -75,7 +113,18 @@
 
   function finish(group, name, size) {
     group.name = name;
-    group.userData.size = { x: size.width, z: size.length, height: size.height };
+    if (size) {
+      group.userData.size = { x: size.width, z: size.length, height: size.height };
+    } else {
+      /* measured extents: honest through jitter and scale */
+      group.updateMatrixWorld(true);
+      var bounds = new THREE.Box3().setFromObject(group);
+      group.userData.size = {
+        x: +(bounds.max.x - bounds.min.x).toFixed(2),
+        z: +(bounds.max.z - bounds.min.z).toFixed(2),
+        height: +(bounds.max.y - bounds.min.y).toFixed(2)
+      };
+    }
     group.traverse(function (object) {
       if (object.isMesh) {
         object.castShadow = true;
@@ -89,6 +138,7 @@
     return Math.abs(Math.floor(Number(variant) || 0)) % 3;
   }
 
+  /* barn(): 20x12 m red barn, gable roof, loft door on -z (doorSide). */
   function barn() {
     var group = new THREE.Group();
     var red = standard({ color: 0x8f3f2c, roughness: 0.85 });
@@ -132,6 +182,7 @@
     return finish(group, 'barn', { length: 12, width: 20, height: 8 });
   }
 
+  /* silo(): 10 m diameter, 18 m concrete body with dome and bands, hatch on -z. */
   function silo() {
     var group = new THREE.Group();
     var concrete = standard({ color: 0x7f878c, roughness: 0.9, metalness: 0.08, flatShading: true });
@@ -155,6 +206,7 @@
     return finish(group, 'silo', { length: 10, width: 10, height: 23 });
   }
 
+  /* fence(length): post-and-rail run along Z, variant doubles as length. */
   function fence(length) {
     length = Math.max(1, Number(length) || 8);
     var group = new THREE.Group();
@@ -169,63 +221,133 @@
     return finish(group, 'fence', { length: length, width: 0.18, height: 1.2 });
   }
 
-  function tree(variant) {
-    var variantIndex = variantOf(variant);
-    var group = new THREE.Group();
-    var trunk = standard({ color: 0x72513a, roughness: 1 });
-    var leafColors = [0x4f7f45, 0x356b4b, 0x6f9145];
-    var leaves = standard({ color: leafColors[variantIndex], roughness: 0.95, flatShading: true });
-
-    if (variantIndex === 1) {
-      cylinder(group, 0.22, 0.28, 2.2, trunk, 0, 1.1, 0, 8, 'trunk');
-      [[1.5, 2.4, 2.6], [1.15, 2.2, 3.8], [0.75, 1.8, 4.9]].forEach(function (part, index) {
-        var cone = new THREE.Mesh(new THREE.ConeGeometry(part[0], part[1], 10), leaves);
+  /* Tree, variant 1: conifer — tapered trunk visible below three cone
+   * layers with varied radii and heights, each its own muted green. */
+  function buildConifer(group, crown, seed) {
+    cylinder(group, 0.16, 0.30, 3.0, trunkMaterial(seed), 0, 1.5, 0, 7, 'trunk');
+    var greens = [0x3f5d44, 0x486b4a, 0x54784f];
+    [{ r: 1.60, h: 2.0, y: 2.60 }, { r: 1.18, h: 1.8, y: 3.70 }, { r: 0.74, h: 1.6, y: 4.70 }]
+      .forEach(function (layer, index) {
+        var cone = new THREE.Mesh(
+          new THREE.ConeGeometry(layer.r, layer.h, 8),
+          leafMaterial(greens[index % 3], seed, index)
+        );
         cone.name = 'conifer_crown_' + index;
-        cone.position.y = part[2];
-        group.add(cone);
+        cone.position.y = layer.y;
+        cone.rotation.y = index * 0.4;
+        crown.add(cone);
       });
-      group.userData.variant = variantIndex;
-      return finish(group, 'tree_conifer', { length: 3.4, width: 3.4, height: 5.8 });
-    }
-
-    if (variantIndex === 2) {
-      cylinder(group, 0.20, 0.26, 1.8, trunk, 0, 0.9, 0, 8, 'trunk');
-      blob(group, 1.35, leaves, 0, 2.55, 0, 'crown_main', 1);
-      blob(group, 0.85, leaves, -0.75, 2.35, 0.20, 'crown_left', 1);
-      blob(group, 0.85, leaves, 0.75, 2.35, -0.20, 'crown_right', 1);
-      var fruit = standard({ color: 0xc94b3c, roughness: 0.7 });
-      for (var i = 0; i < 7; i += 1) {
-        var angle = i * 2.4;
-        blob(group, 0.10, fruit, Math.cos(angle) * 1.10, 2.35 + (i % 3) * 0.35,
-          Math.sin(angle) * 1.10, 'fruit_' + i, 0);
-      }
-      group.userData.variant = variantIndex;
-      return finish(group, 'tree_fruit', { length: 3.6, width: 3.6, height: 3.9 });
-    }
-
-    cylinder(group, 0.24, 0.30, 2.4, trunk, 0, 1.2, 0, 8, 'trunk');
-    blob(group, 1.45, leaves, 0, 3.25, 0, 'crown_main', 1);
-    blob(group, 1.0, leaves, -0.85, 2.85, 0.20, 'crown_left', 1);
-    blob(group, 1.0, leaves, 0.85, 2.85, -0.20, 'crown_right', 1);
-    group.userData.variant = variantIndex;
-    return finish(group, 'tree_round', { length: 3.8, width: 3.8, height: 4.7 });
   }
 
+  /* Tree, variant 0: round broadleaf — tapered trunk with two boughs,
+   * three squashed icosahedron layers stacked at varied heights. */
+  function buildRoundTree(group, crown, seed) {
+    var trunk = trunkMaterial(seed);
+    cylinder(group, 0.20, 0.32, 2.6, trunk, 0, 1.3, 0, 7, 'trunk');
+    beam(group, [0, 2.45, 0], [0.45, 3.15, 0.15], 0.08, trunk, 'bough_a');
+    beam(group, [0, 2.5, 0], [-0.42, 3.2, -0.12], 0.07, trunk, 'bough_b');
+    var greens = [0x5f7a4d, 0x54704a, 0x6b8455];
+    [{ r: 1.50, y: 2.95, squash: 0.72, dx: 0 },
+      { r: 1.12, y: 3.75, squash: 0.80, dx: 0.16 },
+      { r: 0.78, y: 4.45, squash: 0.85, dx: -0.10 }].forEach(function (layer, index) {
+      var mesh = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(layer.r, 1),
+        leafMaterial(greens[index % 3], seed, index)
+      );
+      mesh.name = 'crown_layer_' + index;
+      mesh.position.set(layer.dx, layer.y, (index - 1) * 0.12);
+      mesh.scale.y = layer.squash;
+      crown.add(mesh);
+    });
+  }
+
+  /* Tree, variant 2: fruit tree — low branching trunk, three foliage
+   * layers, seed-jittered fruit dots on the lower crowns. */
+  function buildFruitTree(group, crown, seed) {
+    var trunk = trunkMaterial(seed);
+    cylinder(group, 0.18, 0.28, 2.0, trunk, 0, 1.0, 0, 7, 'trunk');
+    beam(group, [0, 1.7, 0], [0.7, 2.5, 0.25], 0.09, trunk, 'bough_a');
+    beam(group, [0, 1.8, 0], [-0.65, 2.6, -0.2], 0.09, trunk, 'bough_b');
+    beam(group, [0, 1.9, 0], [0.1, 2.7, -0.6], 0.08, trunk, 'bough_c');
+    var greens = [0x5c7a48, 0x67854f, 0x4f6b40];
+    [{ r: 1.35, y: 2.75, squash: 0.70, dx: 0 },
+      { r: 0.95, y: 3.45, squash: 0.80, dx: 0.30 },
+      { r: 0.62, y: 4.00, squash: 0.85, dx: -0.15 }].forEach(function (layer, index) {
+      var mesh = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(layer.r, 1),
+        leafMaterial(greens[index % 3], seed, index)
+      );
+      mesh.name = 'crown_layer_' + index;
+      mesh.position.set(layer.dx, layer.y, (index - 1) * 0.10);
+      mesh.scale.y = layer.squash;
+      crown.add(mesh);
+    });
+    var fruit = standard({ color: 0xb0503f, roughness: 0.7 });
+    for (var i = 0; i < 6; i += 1) {
+      var angle = hash01(seed[0] * 31.1 + i, 7.7) * Math.PI * 2;
+      var radius = 0.9 + hash01(seed[1] * 17.3, i * 3.1) * 0.45;
+      var dot = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 0), fruit);
+      dot.name = 'fruit_' + i;
+      dot.position.set(Math.cos(angle) * radius,
+        2.5 + hash01(seed[2] * 23.9, i * 5.3) * 1.1, Math.sin(angle) * radius);
+      crown.add(dot);
+    }
+  }
+
+  /* tree(variant, x, z): variant 0 round, 1 conifer, 2 fruit. The optional
+   * position seeds the per-instance jitter; without it a per-call counter
+   * does. Jitter lives on the inner crown group so the world's rotation.y
+   * on the outer group cannot erase it; scale stays on the outer group. */
+  function tree(variant, x, z) {
+    var variantIndex = variantOf(variant);
+    var seed = treeSeed(x, z);
+    var group = new THREE.Group();
+    var crown = new THREE.Group();
+    crown.name = 'crown';
+    group.add(crown);
+
+    if (variantIndex === 1) buildConifer(group, crown, seed);
+    else if (variantIndex === 2) buildFruitTree(group, crown, seed);
+    else buildRoundTree(group, crown, seed);
+
+    group.scale.setScalar(0.92 + seed[0] * 0.16);
+    crown.rotation.y = seed[1] * Math.PI * 2;
+    crown.rotation.z = (seed[2] - 0.5) * 0.04;
+    crown.position.x = (hash01(seed[0] * 91.7, 3.1) - 0.5) * 0.16;
+    crown.position.z = (hash01(seed[1] * 57.3, 8.9) - 0.5) * 0.16;
+
+    group.userData.variant = variantIndex;
+    var names = ['tree_round', 'tree_conifer', 'tree_fruit'];
+    return finish(group, names[variantIndex], null);
+  }
+
+  /* treeline(length): a row of position-seeded trees along Z. size.z is
+   * the length between end posts; overhang.z is the measured crown extra
+   * at each end. */
   function treeline(length) {
     length = Math.max(1, Number(length) || 20);
     var group = new THREE.Group();
     var count = Math.max(2, Math.round(length / 4) + 1);
     for (var i = 0; i < count; i += 1) {
-      var item = tree(i % 3);
-      var scale = 0.85 + (i % 4) * 0.08;
-      item.scale.setScalar(scale);
-      item.position.set(((i * 37) % 5 - 2) * 0.35, 0, -length / 2 + i * length / (count - 1));
+      var z = -length / 2 + i * length / (count - 1);
+      var x = ((i * 37) % 5 - 2) * 0.35;
+      var item = tree(i % 3, x, z);
+      item.scale.setScalar(0.85 + (i % 4) * 0.08);
+      item.position.set(x, 0, z);
       group.add(item);
     }
-    group.userData.overhang = { x: 0, z: 2.1 };
-    return finish(group, 'treeline', { length: length, width: 5.6, height: 6.5 });
+    group.updateMatrixWorld(true);
+    var bounds = new THREE.Box3().setFromObject(group);
+    var overZ = Math.max(0, (bounds.max.z - bounds.min.z - length) / 2);
+    group.userData.overhang = { x: 0, z: +overZ.toFixed(2) };
+    return finish(group, 'treeline', {
+      length: length,
+      width: +(bounds.max.x - bounds.min.x).toFixed(2),
+      height: +(bounds.max.y - bounds.min.y).toFixed(2)
+    });
   }
 
+  /* pond(): 50 m bank disc with a slightly transparent water surface. */
   function pond() {
     var group = new THREE.Group();
     var waterMaterial = standard({
@@ -243,6 +365,7 @@
     return group;
   }
 
+  /* yardBall(): 0.44 m canvas-textured ball for the intro yard scene. */
   function yardBall() {
     var group = new THREE.Group();
     if (typeof document === 'undefined') {
@@ -281,6 +404,7 @@
     return finish(group, 'yard_ball', { length: 0.44, width: 0.44, height: 0.44 });
   }
 
+  /* friend(variant): 1.4 m intro-scene kid, three outfit variants. */
   function friend(variant) {
     var variantIndex = variantOf(variant);
     var scales = [0.92, 1.0, 1.06];
