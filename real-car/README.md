@@ -1,0 +1,9 @@
+# Real Car
+
+A browser car game that looks as realistic as you can get it, like a real car on a real road.
+
+## Open it
+
+Double-click **index.html** — it opens in any browser, on a phone or a computer. No login, no server, nothing to install. Your progress is saved in the browser on this device.
+
+(The game is being built on this branch; this README is its home.)
