@@ -50,7 +50,7 @@ Model mapping (GLB sizes as downloaded; base64 inflates ~33%):
 | Author | Kenney (www.kenney.nl) |
 | Licence | CC0 1.0 — source page and `License.txt` inside the archive |
 | Downloaded | `kenney-mini-characters.zip`, 4,024,187 bytes, 233 entries |
-| Formats | GLB and FBX under `Models/`; 46 GLB files |
+| Formats | GLB and FBX under `Models/`; 43 GLB files |
 | Download endpoint | `https://kenney.nl/download-link/6173736574732f6d696e692d63686172616374657273` |
 
 Mapping: `character-male-a.glb` (245,232 B) and the other
