@@ -60,6 +60,18 @@
  * Exactly 2 cars per street-class edge, one in each parking lane
  * (32 street edges -> 64 entries). Positions rounded to 0.01 m.
  *
+ * Added on top of the list (the list and the derivation rule above are
+ * unchanged; both additions only read the list):
+ * - nearestTo(x, z): returns the entry nearest to (x, z) by squared
+ *   distance — the entry object from the list, not a copy. Ties keep
+ *   the earlier list entry, so the result is deterministic. Pure read,
+ *   no side effects.
+ * - nearStart: the 5 entries nearest START (-497, -150), nearest first,
+ *   pinned as literal data { id, x, z } and derived by the nearestTo
+ *   rule from the list above. id = edgeId + "#" + side (each street
+ *   edge has exactly one car per side) and identifies the full entry
+ *   in the list. Meant for testing car theft close to the start.
+ *
  * Pure data, classic script, self-registers on window.RC.
  * No THREE, no DOM.
  */
@@ -131,4 +143,30 @@ RC.data.parkedCars = [
   { edgeId: "C35-C45", t: 0.5001, side: -1, offset: 4.75, x: -95.25, z: -249.99, rotationY: 0, model: "vehicles.sedan", variant: 0x2e3438 },
   { edgeId: "C45-C55", t: 0.7198, side: 1, offset: 4.75, x: -104.75, z: -128.02, rotationY: -3.141593, model: "vehicles.van" },
   { edgeId: "C45-C55", t: 0.3893, side: -1, offset: 4.75, x: -95.25, z: -161.07, rotationY: 0, model: "vehicles.van" }
+];
+
+/* Nearest-entry helper and the pinned near-START shortlist, added on top
+ * of the list above (see the header). The list itself is unchanged. */
+RC.data.parkedCars.nearestTo = function (x, z) {
+  var list = RC.data.parkedCars;
+  var best = null;
+  var bestD = Infinity;
+  for (var i = 0; i < list.length; i++) {
+    var p = list[i];
+    var dx = p.x - x;
+    var dz = p.z - z;
+    var d = dx * dx + dz * dz;
+    if (d < bestD) { bestD = d; best = p; }
+  }
+  return best;
+};
+
+/* The 5 entries nearest START (-497, -150), nearest first, by the
+ * nearestTo rule (ties keep list order). id = edgeId + "#" + side. */
+RC.data.parkedCars.nearStart = [
+  { id: "C41-C51#-1", x: -495.25, z: -148.07 },
+  { id: "C41-C51#1", x: -504.75, z: -158.87 },
+  { id: "C51-C52#-1", x: -460.7, z: -104.75 },
+  { id: "C41-C42#1", x: -437.85, z: -195.25 },
+  { id: "C51-C52#1", x: -444.02, z: -95.25 }
 ];
