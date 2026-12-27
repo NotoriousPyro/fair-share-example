@@ -8,8 +8,13 @@
  * transition length; every neighbor pair blends over the transition so
  * nothing pops). The day state is the flat keys of RC.data.atmosphere,
  * evening is its .dusk preset, night is its .night preset. The clock
- * starts with the first applied frame, so every reload plays the same
- * timeline; stateAt(seconds) is the pure timeline function.
+ * starts at round start: it advances only while the app state is 'play'
+ * (the player has control), from t=0 — the start of the day hold — so
+ * menu, intro, pause, overlay and first-play controls-screen dwell never
+ * advance it and every round begins in the same documented phase;
+ * reloads stay deterministic.
+ * stateAt(seconds) is the pure timeline function. With no app module
+ * present to read the state from, every frame advances as before.
  *
  * Each frame the module applies the blended state to the exported scene
  * interfaces: sun color and intensity (and position, best effort — see
@@ -37,9 +42,9 @@
  * blend — the seam street lamps and headlights consume, with the dusk
  * preset as their fallback until this module is present.
  *
- * update(dt) is exported for the shell; the self-started loop (nothing
- * calls the module yet) stops advancing the clock once update is called
- * externally, so the two never double-step. init() is idempotent.
+ * update(dt) is exported for the shell; the self-started loop stops
+ * advancing the clock once update is called externally, so the two
+ * never double-step. init() is idempotent.
  *
  * Classic script, self-registers on window.RC. Needs THREE.
  */
@@ -259,10 +264,21 @@ RC.daycycle = (function () {
     return true;
   }
 
+  /* The clock advances only while the player has control; menu, intro,
+     pause and overlay dwell leave it where it is. The first-play
+     controls screen shows over the play state, so it is excluded by
+     name — it is intro dwell, not control. */
+  function driving() {
+    if (!RC.app || typeof RC.app.getState !== 'function') return true;
+    if (RC.app.getState() !== 'play') return false;
+    var c = typeof document !== 'undefined' && document.getElementById('controls-overlay');
+    return !(c && c.style.display === 'flex');
+  }
+
   function step(dt) {
     var atmo = data();
     if (!atmo || !atmo.sun || !atmo.fog || !atmo.sky || !atmo.ambient) return;
-    clock += dt;
+    if (driving()) clock += dt;
     var st = stateAt(clock);
     phase.name = st.name;
     phase.from = st.from;
