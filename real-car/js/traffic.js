@@ -42,10 +42,10 @@
  *   counting within the total); emergency dispatch is a separate
  *   module's job.
  * - Headlights follow the day cycle: RC.daycycle.isNight() when that
- *   module is present; until it lands, the documented fallback is the
- *   dusk preset's headlamp params (RC.data.atmosphere.headlights) with
- *   the lamps on. Lamp emissive only — light cones belong to the
- *   vehicle models.
+ *   module is present; until it lands, the fallback is the dusk trigger:
+ *   lamps on only at or below the dusk preset's sun intensity (0.85),
+ *   read live from RC.core.sun.intensity — off in bright day (sun 2.2).
+ *   Lamp emissive only — light cones belong to the vehicle models.
  * - Emergency vehicles (ambulance, firetruck) drive SILENT like normal
  *   traffic (leader directive): no siren, no light bar flash, and they
  *   obey lights like any other vehicle. Siren and light bar run only
@@ -55,8 +55,10 @@
  *   active siren). A siren-active vehicle has right of way at lights
  *   (slows, proceeds when the box is clear) and same-lane traffic ahead
  *   of it yields (stops and pulls toward the edge) — both dormant until
- *   dispatch sets the flag. On narrow country roads the pull-over
- *   clearance is tight (maker choice, kept simple per the ruling).
+ *   dispatch sets the flag. The yield is kept simple per the ruling: on a
+ *   narrow country road (8 m) the car ahead stops and pulls over about a
+ *   meter toward the edge and the siren vehicle squeezes past close —
+ *   the road leaves no more room (maker choice, stands in the goal).
  * - Speeds per road class (map sec.4, calmed): city ~12 m/s, country
  *   ~18, highway ~24, ramps ~11, slower through intersections.
  *
@@ -616,14 +618,23 @@ RC.traffic = (function () {
   }
 
   /* Headlights follow the day cycle (leader ruling): RC.daycycle.isNight()
-     when that module is present; until it lands, the documented fallback
-     is the dusk preset's headlamp params with the lamps on. Lamp emissive
-     only — the light cones belong to the vehicle models. */
+     when that module is present; until it lands, the fallback is the dusk
+     trigger — lamps on only at or below the dusk preset's sun intensity
+     (RC.data.atmosphere.dusk.sun.intensity), read live from
+     RC.core.sun.intensity, so bright day keeps the lamps off. Lamp
+     emissive only — the light cones belong to the vehicle models. */
   function lightsAreOn() {
     if (RC.daycycle && typeof RC.daycycle.isNight === 'function') {
       try { return !!RC.daycycle.isNight(); } catch (e) { /* fall through */ }
     }
-    return true;  /* dusk fallback: the evening look has the lamps on */
+    var atmo = RC.data && RC.data.atmosphere;
+    var dusk = atmo && atmo.dusk && atmo.dusk.sun;
+    var sun = RC.core && RC.core.sun;
+    if (dusk && typeof dusk.intensity === 'number' && sun &&
+        typeof sun.intensity === 'number') {
+      return sun.intensity <= dusk.intensity;
+    }
+    return false;  /* no sun information: assume bright day, lamps off */
   }
 
   function lampMeshes(v) {
@@ -653,12 +664,15 @@ RC.traffic = (function () {
       var mesh = v.lamps[i];
       var m = mesh.material;
       if (!m || !m.emissive) continue;
-      if (mesh.userData.lampBase === undefined) {
-        mesh.userData.lampBase = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
+      /* one material serves both lamp meshes of a vehicle — capture the
+         base on the material, so an off phase cannot poison the second
+         mesh's capture with the already-dimmed intensity */
+      if (m.userData.lampBase === undefined) {
+        m.userData.lampBase = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
       }
       if (on) {
         if (data && data.emissiveColor && m.emissive.set) m.emissive.set(data.emissiveColor);
-        m.emissiveIntensity = mesh.userData.lampBase;
+        m.emissiveIntensity = m.userData.lampBase;
       } else {
         m.emissiveIntensity = 0.05;  /* bright day: lamps off */
       }
