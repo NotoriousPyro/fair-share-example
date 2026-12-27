@@ -11,6 +11,7 @@ RC.app = (function () {
   var passedEl = null;
   var passedSubEl = null;
   var menuAngle = 0;
+  var introActive = false;   /* intro.js is running; survives the pause detour */
 
   function el(tag, className, text) {
     var e = document.createElement(tag);
@@ -57,7 +58,20 @@ RC.app = (function () {
     newBtn.addEventListener('click', function () {
       RC.audio.init();
       RC.audio.click();
-      startRound();
+      if (!RC.save.load().introSeen && RC.intro && typeof RC.intro.start === 'function') {
+        /* Defer past this click: intro.js binds its advance listener on
+           window during start(), and this same click is still bubbling
+           up, so it would advance past card 1 before the player sees
+           it. audio.init() above still unlocks sound on this gesture. */
+        setTimeout(function () {
+          startRound();
+          setState('intro');
+          introActive = true;
+          RC.intro.start();
+        }, 0);
+      } else {
+        startRound();
+      }
     });
     box.appendChild(newBtn);
 
@@ -101,6 +115,11 @@ RC.app = (function () {
   }
 
   function setState(s) {
+    if (introActive && s !== 'intro' && s !== 'pause' &&
+        RC.intro && typeof RC.intro.stop === 'function') {
+      introActive = false;
+      RC.intro.stop();
+    }
     if (state === 'busted' && s !== 'busted' && RC.hud.hideBusted) {
       RC.hud.hideBusted();
     }
@@ -173,6 +192,8 @@ RC.app = (function () {
       RC.missions.update(dt, RC.car.state);
       RC.hud.update(RC.car.state);
       RC.audio.engine(RC.car.state.rpm);
+    } else if (state === 'intro') {
+      if (RC.intro && typeof RC.intro.update === 'function') RC.intro.update(dt);
     } else if (state === 'menu') {
       menuAngle += dt * 0.06;
       var cam = RC.camera.camera;
