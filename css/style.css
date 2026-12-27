@@ -25,20 +25,32 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 }
 .dash {
   position: absolute;
-  top: 12px;
+  bottom: 12px;
   left: 12px;
-  padding: 7px 12px;
   display: flex;
   align-items: center;
   gap: 10px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
 }
-.speedo { width: 138px; height: 108px; overflow: visible; }
+.speedo {
+  width: 138px;
+  height: 108px;
+  overflow: visible;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.8));
+}
 .speedo-arc-back,
 .speedo-arc { fill: none; stroke-width: 8; stroke-linecap: round; }
 .speedo-arc-back { stroke: #263642; }
 .speedo-arc { stroke: #55c9f3; transition: stroke-dashoffset 80ms linear; }
 .speedo-tick { stroke: #91a2af; stroke-width: 1.5; }
-.speedo-text { fill: #a9b6c0; font-size: 9px; text-anchor: middle; }
+.speedo-text {
+  fill: #d5e0e8;
+  font-size: 9px;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: rgba(4, 10, 16, 0.85);
+  stroke-width: 2.5px;
+}
 .speedo-needle { stroke: #ffd54a; stroke-width: 3; stroke-linecap: round; }
 .speedo-hub { fill: #ffd54a; }
 .readout { display: flex; flex-direction: column; gap: 5px; min-width: 76px; }
@@ -241,7 +253,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   .touch { display: none; }
 }
 @media (max-width: 760px), (pointer: coarse) {
-  .dash { top: 8px; left: 8px; padding: 6px 8px; gap: 6px; max-width: calc(100vw - 126px); }
+  .dash { left: 8px; bottom: calc(22% + 12px); gap: 6px; max-width: calc(100vw - 126px); }
   .speedo { width: 92px; height: 76px; }
   .readout { min-width: 58px; gap: 4px; }
   .speed { font-size: 24px; min-width: 44px; }

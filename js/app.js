@@ -50,9 +50,6 @@ RC.app = (function () {
     menuEl.id = 'menu';
     var box = el('div', 'menu-box');
     box.appendChild(el('h1', 'title', 'Real Car'));
-    box.appendChild(
-      el('p', 'subtitle', 'Drive the oval road and cross the finish marker.')
-    );
 
     var newBtn = el('button', 'big-btn', 'New game');
     newBtn.id = 'btn-new';
