@@ -36,7 +36,14 @@
  *                   when that module is present and otherwise falling
  *                   back to the dusk preset in RC.data.atmosphere.dusk
  *                   as the on-trigger (lamps light once the live sun
- *                   drops to the dusk intensity). Placement — every
+ *                   drops to the dusk intensity). At night the head also
+ *                   casts a visible warm pool on the road beneath it
+ *                   (mesh named 'lampPool': additive radial-gradient
+ *                   ground disc, 12 m across, centered under the head) —
+ *                   same trigger, same per-frame poll, opacity 0 in
+ *                   bright day. userData.size covers the pole, arm and
+ *                   head; the pool is a light effect on the ground, not
+ *                   part of the physical size. Placement — every
  *                   60 m along the arterials and the highway median,
  *                   alternating sides — is the world's; the pole, arm
  *                   and head style here is the maker's choice.
@@ -225,6 +232,32 @@
     return m;
   }
 
+  /* Warm light-pool material for the streetlamp heads: additive ground
+   * disc with a radial canvas gradient (bright under the head, fading to
+   * nothing at the rim), polygon-offset like the road paint so it never
+   * z-fights. Plain warm disc when no document is available. Opacity
+   * starts at 0 (bright day); the lamp polls the night trigger per
+   * rendered frame and raises it at night. */
+  function poolMat() {
+    var cv = makeCanvas(128, 128, function (g, w, h) {
+      var grad = g.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
+      grad.addColorStop(0, 'rgba(255, 236, 190, 0.95)');
+      grad.addColorStop(0.4, 'rgba(255, 224, 160, 0.45)');
+      grad.addColorStop(1, 'rgba(255, 214, 140, 0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+    });
+    return new THREE.MeshBasicMaterial({
+      color: cv ? '#ffffff' : '#ffe9b0',
+      map: cv ? texFrom(cv) : null,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+    });
+  }
+
   /* ---- the factories ---- */
 
   function trafficLight() {
@@ -300,6 +333,25 @@
       lampMat.emissiveIntensity = lampsNight() ? 1 : 0.05;
     };
     g.add(lamp);
+    /* Warm pool of light on the road under the head: additive ground
+     * disc, 12 m across, centered under the head. A real light per lamp
+     * is too costly, so the pool is this cheap mesh; what matters is
+     * what is seen. Same night trigger as the lens, polled per rendered
+     * frame — opacity 0 (invisible) in bright day. Built without prep()
+     * so it casts and receives no shadows, and kept visible so the poll
+     * keeps firing; only the opacity switches. y 0.05 sits above the
+     * road paint (0.03) and below the sidewalk top (0.15), so the curb
+     * occludes the disc there. */
+    var poolMaterial = poolMat();
+    var pool = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), poolMaterial);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(2.1, 0.05, 0);
+    pool.name = 'lampPool';
+    poolMaterial.opacity = lampsNight() ? 0.5 : 0;
+    pool.onBeforeRender = function () {
+      poolMaterial.opacity = lampsNight() ? 0.5 : 0;
+    };
+    g.add(pool);
     g.userData.lamps = { lamp: lampMat };
     g.userData.size = { x: 2.6, z: 0.5, height: 9.2 };
     return g;
