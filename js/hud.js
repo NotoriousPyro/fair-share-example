@@ -22,6 +22,7 @@ RC.hud = (function () {
   var phoneSection = null;
   var computerSection = null;
   var pauseEl = null;
+  var bustedEl = null;
   var resumeState = null;
   var bodyObserver = null;
   var stateObserver = null;
@@ -280,6 +281,39 @@ RC.hud = (function () {
     box.appendChild(pauseMuteBtn);
     pauseEl.appendChild(box);
     document.body.appendChild(pauseEl);
+  }
+
+  function buildBusted() {
+    bustedEl = el('div', 'overlay busted-overlay');
+    bustedEl.id = 'busted-screen';
+    bustedEl.style.display = 'none';
+    var box = el('div', 'menu-box');
+    box.appendChild(el('h1', 'title', 'Busted'));
+    var fine = RC.data && RC.data.police &&
+      typeof RC.data.police.bustedFine === 'number' ? RC.data.police.bustedFine : 100;
+    box.appendChild(el('p', 'subtitle', 'Fine: $' + fine + '. You respawn nearby.'));
+    var respawn = el('button', 'big-btn', 'Respawn');
+    respawn.id = 'btn-respawn';
+    respawn.type = 'button';
+    respawn.addEventListener('click', function () {
+      if (RC.audio) {
+        RC.audio.init();
+        RC.audio.click();
+      }
+      if (RC.police && typeof RC.police.respawn === 'function') RC.police.respawn();
+    });
+    box.appendChild(respawn);
+    bustedEl.appendChild(box);
+    document.body.appendChild(bustedEl);
+  }
+
+  function showBusted() {
+    if (!bustedEl) buildBusted();
+    bustedEl.style.display = 'flex';
+  }
+
+  function hideBusted() {
+    if (bustedEl) bustedEl.style.display = 'none';
   }
 
   function syncDeviceSections() {
@@ -736,6 +770,8 @@ RC.hud = (function () {
     togglePause: togglePause,
     openControls: openControls,
     closeControls: closeControls,
+    showBusted: showBusted,
+    hideBusted: hideBusted,
     drawMinimap: function (carState) {
       drawMinimap(carState || RC.car.state, true);
     }
