@@ -1,0 +1,790 @@
+/* Real Car — hud: dashboard, menus, minimap, save-aware Continue and touch controls.
+   All of its DOM is created here, from JS.
+   Minimap: world x/z project linearly onto the canvas (one uniform
+   scale, centered on the graph bounds). Road strokes are sized from
+   each road's real width (RC.roads.widths) times that scale, floored
+   and capped so every class stays visible — fixed pixel widths used
+   to draw every road ~30-40 m wide on screen, which merged the city
+   grid into a gray slab with the blocks lost inside it and blobbed
+   the ramp interchanges into diamonds on the highway instead of
+   reading as connections. */
+window.RC = window.RC || {};
+RC.hud = (function () {
+  'use strict';
+
+  var root = null;
+  var speedEl = null;
+  var gearEl = null;
+  var starEls = [];
+  var objectiveEl = null;
+  var muteBtn = null;
+  var pauseMuteBtn = null;
+  var speedNeedle = null;
+  var speedArc = null;
+  var speedGauge = null;
+  var mapCanvas = null;
+  var mapContext = null;
+  var lastMapDraw = 0;
+  var lastObjective = '';
+  var controlsEl = null;
+  var phoneSection = null;
+  var computerSection = null;
+  var pauseEl = null;
+  var bustedEl = null;
+  var resumeState = null;
+  var bodyObserver = null;
+  var stateObserver = null;
+  var initRequested = false;
+  var inputMapLoading = false;
+  var controlsOffered = false;
+
+  function el(tag, className, text) {
+    var e = document.createElement(tag);
+    if (className) e.className = className;
+    if (text) e.textContent = text;
+    return e;
+  }
+
+  function svgEl(tag, attrs) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var e = document.createElementNS(ns, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+
+  function starSvg() {
+    var svg = svgEl('svg', { viewBox: '0 0 24 24', 'class': 'star' });
+    svg.appendChild(
+      svgEl('polygon', {
+        points: '12,2.5 14.9,8.6 21.5,9.3 16.6,13.8 18,20.5 12,17.2 6,20.5 7.4,13.8 2.5,9.3 9.1,8.6'
+      })
+    );
+    return svg;
+  }
+
+  function triangleSvg(dir) {
+    var svg = svgEl('svg', { viewBox: '0 0 24 24', 'class': 'tri' });
+    svg.appendChild(
+      svgEl('polygon', { points: dir < 0 ? '15,4 15,20 5,12' : '9,4 9,20 19,12' })
+    );
+    return svg;
+  }
+
+  function holdButton(id, content, onDown, onUp, className, rectName) {
+    var b = el('button', 'ctrl ' + (className || ''));
+    b.id = id;
+    b.type = 'button';
+    if (typeof content === 'string') b.textContent = content;
+    else if (content) b.appendChild(content);
+    var held = false;
+    function down(e) {
+      e.preventDefault();
+      held = true;
+      b.classList.add('held');
+      if (b.setPointerCapture && typeof e.pointerId !== 'undefined') {
+        try {
+          b.setPointerCapture(e.pointerId);
+        } catch (err) { /* ignore */ }
+      }
+      onDown();
+    }
+    function up() {
+      if (!held) return;
+      held = false;
+      b.classList.remove('held');
+      onUp();
+    }
+    b.addEventListener('pointerdown', down);
+    b.addEventListener('pointerup', up);
+    b.addEventListener('pointercancel', up);
+    b.addEventListener('lostpointercapture', up);
+    if (rectName) placeFromInputMap(b, rectName);
+    return b;
+  }
+
+  function button(id, text, className, handler, rectName) {
+    var b = el('button', className, text);
+    b.id = id;
+    b.type = 'button';
+    b.addEventListener('click', function () {
+      RC.audio.init();
+      RC.audio.click();
+      handler();
+    });
+    if (rectName) placeFromInputMap(b, rectName);
+    return b;
+  }
+
+  function loadInputMap() {
+    if (RC.data && RC.data.inputMap) return true;
+    if (!inputMapLoading) {
+      /* The shell can add data scripts later; until then, load the real map. */
+      inputMapLoading = true;
+      var script = el('script');
+      script.src = 'js/data/inputMap.js';
+      script.onload = function () {
+        inputMapLoading = false;
+        if (initRequested && RC.data && RC.data.inputMap) init();
+      };
+      document.body.appendChild(script);
+    }
+    return false;
+  }
+
+  function placeFromInputMap(b, name) {
+    var rect = RC.data.inputMap.touch[name];
+    b.classList.add('input-rect');
+    b.setAttribute('data-input-rect', name);
+    b.style.setProperty('--rect-x', (rect.x * 100) + '%');
+    b.style.setProperty('--rect-y', (rect.y * 100) + '%');
+    b.style.setProperty('--rect-w', (rect.w * 100) + '%');
+    b.style.setProperty('--rect-h', (rect.h * 100) + '%');
+    return b;
+  }
+
+  function buildGauge(dash) {
+    speedGauge = svgEl('svg', {
+      viewBox: '0 0 160 140',
+      'class': 'speedo',
+      role: 'img',
+      'aria-label': 'Speedometer, 0 kilometers per hour'
+    });
+    var arcPath = 'M 28 120 A 60 60 0 1 1 132 120';
+    speedGauge.appendChild(svgEl('path', {
+      d: arcPath,
+      'class': 'speedo-arc-back',
+      pathLength: '100'
+    }));
+    speedArc = svgEl('path', {
+      d: arcPath,
+      'class': 'speedo-arc',
+      pathLength: '100',
+      'stroke-dasharray': '100',
+      'stroke-dashoffset': '100'
+    });
+    speedGauge.appendChild(speedArc);
+
+    for (var i = 0; i <= 8; i++) {
+      var degrees = -120 + i * 30;
+      var angle = degrees * Math.PI / 180;
+      var inner = i % 2 === 0 ? 48 : 52;
+      speedGauge.appendChild(svgEl('line', {
+        x1: 80 + Math.sin(angle) * inner,
+        y1: 90 - Math.cos(angle) * inner,
+        x2: 80 + Math.sin(angle) * 58,
+        y2: 90 - Math.cos(angle) * 58,
+        'class': 'speedo-tick'
+      }));
+    }
+    [['0', -120], ['60', 0], ['120', 120]].forEach(function (item) {
+      var angle = item[1] * Math.PI / 180;
+      var label = svgEl('text', {
+        x: 80 + Math.sin(angle) * 39,
+        y: 93 - Math.cos(angle) * 39,
+        'class': 'speedo-text'
+      });
+      label.textContent = item[0];
+      speedGauge.appendChild(label);
+    });
+    speedNeedle = svgEl('line', {
+      x1: 80,
+      y1: 90,
+      x2: 80,
+      y2: 36,
+      'class': 'speedo-needle',
+      transform: 'rotate(-120 80 90)'
+    });
+    speedGauge.appendChild(speedNeedle);
+    speedGauge.appendChild(svgEl('circle', {
+      cx: 80,
+      cy: 90,
+      r: 5,
+      'class': 'speedo-hub'
+    }));
+    dash.appendChild(speedGauge);
+
+    var readout = el('div', 'readout');
+    var speedBox = el('div', 'speed-box');
+    speedEl = el('span', 'speed', '0');
+    speedBox.appendChild(speedEl);
+    speedBox.appendChild(el('span', 'unit', 'km/h'));
+    readout.appendChild(speedBox);
+    var gearBox = el('div', 'gear-box');
+    gearBox.appendChild(el('span', 'gear-label', 'Gear'));
+    gearEl = el('span', 'gear', 'N');
+    gearBox.appendChild(gearEl);
+    readout.appendChild(gearBox);
+    dash.appendChild(readout);
+  }
+
+  function buildMinimap() {
+    var panel = el('div', 'panel minimap');
+    panel.appendChild(el('div', 'minimap-title', 'Map'));
+    mapCanvas = el('canvas', 'minimap-canvas');
+    mapCanvas.width = 240;
+    mapCanvas.height = 240;
+    mapCanvas.setAttribute('role', 'img');
+    mapCanvas.setAttribute('aria-label', 'Road minimap');
+    panel.appendChild(mapCanvas);
+    root.appendChild(panel);
+    mapContext = mapCanvas.getContext('2d');
+  }
+
+  function controlRow(label, text) {
+    var row = el('div', 'control-row');
+    row.appendChild(el('span', 'control-name', label));
+    row.appendChild(el('span', 'control-desc', text));
+    return row;
+  }
+
+  function buildControls() {
+    controlsEl = el('div', 'overlay controls-overlay');
+    controlsEl.id = 'controls-overlay';
+    controlsEl.style.display = 'none';
+    var box = el('div', 'menu-box controls-box');
+    box.appendChild(el('h1', 'title', 'Controls'));
+
+    phoneSection = el('section', 'controls-section');
+    phoneSection.appendChild(el('h2', '', 'Phone'));
+    phoneSection.appendChild(controlRow('Steer', 'Left and Right buttons'));
+    phoneSection.appendChild(controlRow('Drive', 'Gas pedal'));
+    phoneSection.appendChild(controlRow('Brake / reverse', 'Brake pedal'));
+    phoneSection.appendChild(controlRow('Camera', 'Camera button'));
+    phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
+    phoneSection.appendChild(controlRow('Pause', 'Pause button'));
+    box.appendChild(phoneSection);
+
+    computerSection = el('section', 'controls-section');
+    computerSection.appendChild(el('h2', '', 'Computer'));
+    computerSection.appendChild(controlRow('Drive', 'W or Up arrow'));
+    computerSection.appendChild(controlRow('Steer', 'A D or Left arrow Right arrow'));
+    computerSection.appendChild(controlRow('Brake / reverse', 'S or Down arrow'));
+    computerSection.appendChild(controlRow('Camera', 'C'));
+    computerSection.appendChild(controlRow('Look around', 'Drag with the mouse'));
+    computerSection.appendChild(controlRow('Pause', 'Esc'));
+    computerSection.appendChild(el('p', 'help', 'Look around works in chase view and recenters after release.'));
+    box.appendChild(computerSection);
+
+    var backBtn = button('btn-controls-back', 'Back', 'big-btn', closeControls);
+    backBtn.style.order = '2';
+    box.appendChild(backBtn);
+    controlsEl.appendChild(box);
+    document.body.appendChild(controlsEl);
+    syncDeviceSections();
+  }
+
+  function buildPause() {
+    pauseEl = el('div', 'overlay pause-overlay');
+    pauseEl.id = 'pause-menu';
+    pauseEl.style.display = 'none';
+    var box = el('div', 'menu-box');
+    box.appendChild(el('h1', 'title', 'Paused'));
+    box.appendChild(button('btn-resume', 'Resume', 'big-btn', closePause));
+    box.appendChild(button('btn-restart', 'Restart', 'big-btn secondary', function () {
+      hidePause();
+      RC.app.startRound();
+    }));
+    pauseMuteBtn = button('btn-pause-mute', 'Mute', 'big-btn secondary', function () {
+      RC.app.toggleMute();
+    });
+    box.appendChild(pauseMuteBtn);
+    pauseEl.appendChild(box);
+    document.body.appendChild(pauseEl);
+  }
+
+  function buildBusted() {
+    bustedEl = el('div', 'overlay busted-overlay');
+    bustedEl.id = 'busted-screen';
+    bustedEl.style.display = 'none';
+    var box = el('div', 'menu-box');
+    box.appendChild(el('h1', 'title', 'Busted'));
+    var fine = RC.data && RC.data.police &&
+      typeof RC.data.police.bustedFine === 'number' ? RC.data.police.bustedFine : 100;
+    box.appendChild(el('p', 'subtitle', 'Fine: $' + fine + '. You respawn nearby.'));
+    var respawn = el('button', 'big-btn', 'Respawn');
+    respawn.id = 'btn-respawn';
+    respawn.type = 'button';
+    respawn.addEventListener('click', function () {
+      if (RC.audio) {
+        RC.audio.init();
+        RC.audio.click();
+      }
+      if (RC.police && typeof RC.police.respawn === 'function') RC.police.respawn();
+    });
+    box.appendChild(respawn);
+    bustedEl.appendChild(box);
+    document.body.appendChild(bustedEl);
+  }
+
+  function showBusted() {
+    if (!bustedEl) buildBusted();
+    bustedEl.style.display = 'flex';
+  }
+
+  function hideBusted() {
+    if (bustedEl) bustedEl.style.display = 'none';
+  }
+
+  function syncDeviceSections() {
+    if (!phoneSection || !computerSection) return;
+    var phone = window.innerWidth < 761 ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+      (navigator.maxTouchPoints || 0) > 0;
+    phoneSection.style.order = phone ? '0' : '1';
+    computerSection.style.order = phone ? '1' : '0';
+  }
+
+  function openControls() {
+    if (!controlsEl) return;
+    syncDeviceSections();
+    controlsEl.style.display = 'flex';
+  }
+
+  function closeControls() {
+    if (controlsEl) controlsEl.style.display = 'none';
+    RC.save.markControlsSeen();
+  }
+
+  function clearInput() {
+    if (!RC.core || !RC.core.input) return;
+    RC.core.input.keys = {};
+    RC.core.input.touch.left = false;
+    RC.core.input.touch.right = false;
+    RC.core.input.touch.gas = false;
+    RC.core.input.touch.brake = false;
+    var held = document.querySelectorAll('.ctrl.held');
+    for (var i = 0; i < held.length; i++) held[i].classList.remove('held');
+  }
+
+  function hidePause() {
+    if (pauseEl) pauseEl.style.display = 'none';
+    resumeState = null;
+  }
+
+  function openPause() {
+    var state = RC.app.getState();
+    if (state === 'pause') {
+      closePause();
+      return;
+    }
+    if (state !== 'play' && state !== 'intro') return;
+    resumeState = state;
+    clearInput();
+    RC.app.setState('pause');
+    RC.audio.engine(0);
+    setMuted(RC.audio.isMuted());
+    pauseEl.style.display = 'flex';
+  }
+
+  function closePause() {
+    var next = resumeState || 'play';
+    hidePause();
+    if (RC.app.getState() === 'pause') RC.app.setState(next);
+  }
+
+  function togglePause() {
+    if (RC.app.getState() === 'pause') closePause();
+    else openPause();
+  }
+
+  function syncPauseState() {
+    if (RC.app.getState() !== 'pause' && pauseEl && pauseEl.style.display !== 'none') {
+      hidePause();
+    }
+  }
+
+  function syncContinue() {
+    var continueBtn = document.getElementById('btn-continue');
+    if (!continueBtn) return;
+    var available = RC.save.hasProgress ? RC.save.hasProgress() :
+      (RC.save.load().roundsCompleted > 0 || RC.save.load().introSeen);
+    var display = available ? 'block' : 'none';
+    if (continueBtn.style.display !== display) continueBtn.style.display = display;
+  }
+
+  function observeState() {
+    if (typeof MutationObserver === 'undefined') return;
+    if (stateObserver) stateObserver.disconnect();
+    stateObserver = new MutationObserver(function () {
+      syncContinue();
+      syncPauseState();
+      if (RC.app.getState() === 'passed') enhancePassed();
+    });
+    ['menu', 'passed', 'btn-continue'].forEach(function (id) {
+      var element = document.getElementById(id);
+      if (element) stateObserver.observe(element, { attributes: true, attributeFilter: ['style'] });
+    });
+  }
+
+  function enhanceMenu() {
+    var menu = document.getElementById('menu');
+    if (!menu || menu.getAttribute('data-hud-enhanced')) return;
+    menu.setAttribute('data-hud-enhanced', 'true');
+    var box = menu.querySelector('.menu-box');
+    if (!box) return;
+    var controlsBtn = button('btn-controls', 'Controls', 'big-btn secondary', openControls);
+    var help = box.querySelector('.help');
+    box.insertBefore(controlsBtn, help || null);
+    syncContinue();
+    observeState();
+  }
+
+  function enhancePassed() {
+    var passed = document.getElementById('passed');
+    if (!passed) return;
+    var back = passed.querySelector('button');
+    if (back && back.textContent !== 'Main menu') back.textContent = 'Main menu';
+    var subtitle = passed.querySelector('.subtitle');
+    if (subtitle && RC.app.getState() === 'passed' && subtitle.textContent !== 'Nice driving.') {
+      subtitle.textContent = 'Nice driving.';
+    }
+    observeState();
+  }
+
+  function nodePosition(node) {
+    if (!node) return null;
+    var point = node.pos || node.position || node;
+    return point && typeof point.x === 'number' && typeof point.z === 'number' ? point : null;
+  }
+
+  function roadData() {
+    var graph = RC.world && RC.world.graph;
+    var segments = [];
+    var points = [];
+    if (graph && graph.nodes && graph.edges) {
+      var nodes = graph.nodes;
+      var byId = {};
+      function addNode(node, key) {
+        var point = nodePosition(node);
+        if (!point) return;
+        byId[key] = node;
+        points.push(point);
+      }
+      function fromRef(ref) {
+        if (Array.isArray(nodes) && typeof ref === 'number') return nodes[ref];
+        return byId[ref];
+      }
+      if (Array.isArray(nodes)) {
+        nodes.forEach(function (node, index) {
+          addNode(node, node.id === undefined ? index : node.id);
+        });
+      } else {
+        Object.keys(nodes).forEach(function (id) { addNode(nodes[id], id); });
+      }
+      graph.edges.forEach(function (edge) {
+        var a = nodePosition(fromRef(edge.a));
+        var b = nodePosition(fromRef(edge.b));
+        if (a && b) segments.push({ a: a, b: b, kind: edge.class || edge.kind || 'street' });
+      });
+    }
+    if (!segments.length && RC.world && typeof RC.world.pointAt === 'function') {
+      var previous = null;
+      for (var i = 0; i <= 64; i++) {
+        var point = RC.world.pointAt(i / 64).pos;
+        points.push(point);
+        if (previous) segments.push({ a: previous, b: point, kind: 'street' });
+        previous = point;
+      }
+    }
+    return segments.length ? { segments: segments, points: points } : null;
+  }
+
+  function missionMarker() {
+    if (RC.missions) {
+      if (typeof RC.missions.getMarker === 'function') {
+        return nodePosition(RC.missions.getMarker());
+      }
+      if ('currentMarker' in RC.missions) return nodePosition(RC.missions.currentMarker);
+      if (RC.missions.marker) return nodePosition(RC.missions.marker);
+    }
+    if (RC.world && typeof RC.world.pointAt === 'function') {
+      return RC.world.pointAt(0.5).pos;
+    }
+    return null;
+  }
+
+  function markerIsActive(marker) {
+    if (!marker) return false;
+    if (RC.missions && typeof RC.missions.isActive === 'function') {
+      return RC.missions.isActive();
+    }
+    return true;
+  }
+
+  function roadColor(kind) {
+    if (kind === 'arterial') return '#b0bac4';
+    if (kind === 'country') return '#a58355';
+    if (kind === 'highway') return '#e39a4e';
+    if (kind === 'ramp') return '#7c8288';
+    return '#77838e';
+  }
+
+  function drawMinimap(carState, force) {
+    if (!mapContext || !carState || !carState.pos) return;
+    var now = performance.now();
+    if (!force && now - lastMapDraw < 100) return;
+    lastMapDraw = now;
+    var data = roadData();
+    if (!data) return;
+    var marker = missionMarker();
+    var showMarker = markerIsActive(marker);
+    var points = data.points.slice();
+    points.push(carState.pos);
+    if (showMarker) points.push(marker);
+    var minX = Infinity;
+    var maxX = -Infinity;
+    var minZ = Infinity;
+    var maxZ = -Infinity;
+    points.forEach(function (point) {
+      minX = Math.min(minX, point.x);
+      maxX = Math.max(maxX, point.x);
+      minZ = Math.min(minZ, point.z);
+      maxZ = Math.max(maxZ, point.z);
+    });
+    var spanX = Math.max(1, maxX - minX);
+    var spanZ = Math.max(1, maxZ - minZ);
+    var width = mapCanvas.width;
+    var height = mapCanvas.height;
+    var pad = 18;
+    var scale = Math.min((width - pad * 2) / spanX, (height - pad * 2) / spanZ);
+    var offsetX = (width - spanX * scale) / 2;
+    var offsetY = (height - spanZ * scale) / 2;
+    function project(point) {
+      return {
+        x: offsetX + (point.x - minX) * scale,
+        y: offsetY + (point.z - minZ) * scale
+      };
+    }
+
+    mapContext.setTransform(1, 0, 0, 1, 0, 0);
+    mapContext.clearRect(0, 0, width, height);
+    mapContext.fillStyle = '#08131c';
+    mapContext.fillRect(0, 0, width, height);
+    mapContext.lineCap = 'round';
+    mapContext.lineJoin = 'round';
+    /* Stroke width follows each road's real width at the map scale
+       (RC.roads.widths, the roads.js WIDTHS table), floored and
+       capped so every class stays visible at any zoom. */
+    var roadWidths = (RC.roads && RC.roads.widths) || { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+    data.segments.forEach(function (segment) {
+      var a = project(segment.a);
+      var b = project(segment.b);
+      mapContext.strokeStyle = roadColor(segment.kind);
+      mapContext.lineWidth = Math.max(1.5, Math.min(6, (roadWidths[segment.kind] || 12) * scale));
+      mapContext.beginPath();
+      mapContext.moveTo(a.x, a.y);
+      mapContext.lineTo(b.x, b.y);
+      mapContext.stroke();
+    });
+
+    if (showMarker) {
+      var target = project(marker);
+      mapContext.fillStyle = '#ffd54a';
+      mapContext.strokeStyle = '#17202a';
+      mapContext.lineWidth = 2;
+      mapContext.beginPath();
+      mapContext.arc(target.x, target.y, 7, 0, Math.PI * 2);
+      mapContext.fill();
+      mapContext.stroke();
+    }
+
+    var player = project(carState.pos);
+    mapContext.save();
+    mapContext.translate(player.x, player.y);
+    /* Heading 0 drives north (-Z), which is up on this map (screen y
+       follows world z), so the dart rotates by -heading; the old
+       PI - heading pointed it exactly opposite the car's travel. */
+    mapContext.rotate(-(carState.heading || 0));
+    mapContext.fillStyle = '#62d9ff';
+    mapContext.strokeStyle = '#06121a';
+    mapContext.lineWidth = 1.5;
+    mapContext.beginPath();
+    mapContext.moveTo(0, -10);
+    mapContext.lineTo(7, 8);
+    mapContext.lineTo(0, 4);
+    mapContext.lineTo(-7, 8);
+    mapContext.closePath();
+    mapContext.fill();
+    mapContext.stroke();
+    mapContext.restore();
+  }
+
+  function updateObjective() {
+    if (!RC.missions) return;
+    var text = null;
+    if (typeof RC.missions.getObjective === 'function') text = RC.missions.getObjective();
+    else if (typeof RC.missions.currentObjective === 'string') text = RC.missions.currentObjective;
+    else if (typeof RC.missions.objective === 'string') text = RC.missions.objective;
+    if (typeof text === 'string') setObjective(text);
+  }
+
+  function init() {
+    initRequested = true;
+    if (root) return;
+    if (!loadInputMap()) return;
+    root = el('div', 'hud');
+    root.id = 'hud';
+
+    var dash = el('div', 'dash');
+    buildGauge(dash);
+    root.appendChild(dash);
+
+    objectiveEl = el('div', 'panel objective', lastObjective);
+    objectiveEl.id = 'objective';
+    root.appendChild(objectiveEl);
+
+    var topRight = el('div', 'top-right');
+    var stars = el('div', 'panel stars');
+    stars.appendChild(el('span', 'stars-label', 'Wanted'));
+    for (var i = 0; i < 3; i++) {
+      var star = starSvg();
+      starEls.push(star);
+      stars.appendChild(star);
+    }
+    topRight.appendChild(stars);
+
+    var buttons = el('div', 'hud-buttons');
+    buttons.appendChild(button('btn-camera', 'Camera', 'hud-btn', function () {
+      if (RC.app && RC.app.toggleCamera) RC.app.toggleCamera();
+    }, 'cameraButton'));
+    muteBtn = button('btn-mute', 'Mute', 'hud-btn', function () {
+      if (RC.app && RC.app.toggleMute) RC.app.toggleMute();
+    }, 'muteButton');
+    buttons.appendChild(muteBtn);
+    buttons.appendChild(button('btn-pause', 'Pause', 'hud-btn', togglePause, 'pauseButton'));
+    topRight.appendChild(buttons);
+    root.appendChild(topRight);
+
+    buildMinimap();
+
+    var touch = el('div', 'touch');
+    touch.id = 'touch-controls';
+    var steer = el('div', 'ctrl-group');
+    steer.appendChild(holdButton('btn-left', triangleSvg(-1), function () {
+      RC.core.input.touch.left = true;
+    }, function () {
+      RC.core.input.touch.left = false;
+    }, 'steer', 'steeringLeft'));
+    steer.appendChild(holdButton('btn-right', triangleSvg(1), function () {
+      RC.core.input.touch.right = true;
+    }, function () {
+      RC.core.input.touch.right = false;
+    }, 'steer', 'steeringRight'));
+    var pedals = el('div', 'ctrl-group');
+    pedals.appendChild(holdButton('btn-brake', el('span', 'pedal-label', 'Brake'), function () {
+      RC.core.input.touch.brake = true;
+    }, function () {
+      RC.core.input.touch.brake = false;
+    }, 'pedal brake', 'brake'));
+    pedals.appendChild(holdButton('btn-gas', el('span', 'pedal-label', 'Gas'), function () {
+      RC.core.input.touch.gas = true;
+    }, function () {
+      RC.core.input.touch.gas = false;
+    }, 'pedal gas', 'gas'));
+    touch.appendChild(steer);
+    touch.appendChild(pedals);
+    root.appendChild(touch);
+    document.body.appendChild(root);
+
+    buildControls();
+    buildPause();
+
+    window.addEventListener('keydown', function (event) {
+      var pauseKeys = RC.data.inputMap.keys.pause;
+      if (pauseKeys.indexOf(event.code) === -1 || event.repeat) return;
+      var state = RC.app.getState();
+      if (state === 'play' || state === 'intro' || state === 'pause') {
+        event.preventDefault();
+        togglePause();
+      }
+    });
+    window.addEventListener('resize', syncDeviceSections);
+
+    if (typeof MutationObserver !== 'undefined') {
+      bodyObserver = new MutationObserver(function () {
+        enhanceMenu();
+        enhancePassed();
+        syncPauseState();
+      });
+      bodyObserver.observe(document.body, { childList: true });
+    }
+    window.addEventListener('load', function () {
+      enhanceMenu();
+      enhancePassed();
+      syncContinue();
+    });
+    enhanceMenu();
+    enhancePassed();
+    var state = RC.app && RC.app.getState ? RC.app.getState() : 'menu';
+    show(state === 'play' || state === 'passed' || state === 'busted' || state === 'intro');
+    setMuted(RC.audio && RC.audio.isMuted ? RC.audio.isMuted() : !!RC.save.load().muted);
+  }
+
+  function update(carState) {
+    if (!root) return;
+    /* First play shows the controls once, never over the menu. */
+    if (!controlsOffered && !RC.save.load().controlsSeen &&
+        RC.app && RC.app.getState() === 'play') {
+      controlsOffered = true;
+      openControls();
+    }
+    var kmh = Math.round(Math.abs(carState.speed) * 3.6);
+    var fraction = Math.max(0, Math.min(1, kmh / 120));
+    speedEl.textContent = String(kmh);
+    speedNeedle.setAttribute('transform', 'rotate(' + (-120 + fraction * 240) + ' 80 90)');
+    speedArc.setAttribute('stroke-dashoffset', String(100 - fraction * 100));
+    speedGauge.setAttribute('aria-label', 'Speedometer, ' + kmh + ' kilometers per hour');
+    var gear = 'N';
+    if (carState.speed < -0.2) gear = 'R';
+    else if (kmh > 1) gear = String(carState.gear);
+    gearEl.textContent = gear;
+    setStars(RC.police ? RC.police.state.wanted : 0);
+    updateObjective();
+    drawMinimap(carState, false);
+  }
+
+  function setStars(n) {
+    for (var i = 0; i < starEls.length; i++) {
+      starEls[i].setAttribute('class', i < n ? 'star on' : 'star');
+    }
+  }
+
+  function setObjective(text) {
+    if (text === lastObjective) return;
+    lastObjective = text;
+    if (objectiveEl) objectiveEl.textContent = text;
+  }
+
+  function show(v) {
+    if (root) root.style.display = v ? 'block' : 'none';
+  }
+
+  function setMuted(m) {
+    var text = m ? 'Unmute' : 'Mute';
+    if (muteBtn) {
+      muteBtn.textContent = text;
+      muteBtn.setAttribute('aria-pressed', m ? 'true' : 'false');
+    }
+    if (pauseMuteBtn) {
+      pauseMuteBtn.textContent = text;
+      pauseMuteBtn.setAttribute('aria-pressed', m ? 'true' : 'false');
+    }
+  }
+
+  return {
+    init: init,
+    update: update,
+    setStars: setStars,
+    setObjective: setObjective,
+    show: show,
+    setMuted: setMuted,
+    togglePause: togglePause,
+    openControls: openControls,
+    closeControls: closeControls,
+    showBusted: showBusted,
+    hideBusted: hideBusted,
+    drawMinimap: function (carState) {
+      drawMinimap(carState || RC.car.state, true);
+    }
+  };
+})();
