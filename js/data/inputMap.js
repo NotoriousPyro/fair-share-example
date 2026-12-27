@@ -20,7 +20,7 @@ RC.data.inputMap = {
     steerRight: ['KeyD', 'ArrowRight'],
     camera: ['KeyC'],
     lookAround: ['PointerDrag'],
-    enterExit: ['KeyE'],
+    enterExit: ['KeyF'],
     fire: ['Space', 'PointerClick'],
     pause: ['Escape'],
     mute: ['KeyM']
