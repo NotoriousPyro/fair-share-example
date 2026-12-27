@@ -62,6 +62,27 @@
  *                   (cone + shaft, mesh group named 'arrow') hovering at
  *                   y ~5.3 above the origin; the world bobs it if it
  *                   wants. Clearly visible from the chase camera.
+ *   signPost(text)   sidewalk sign post: 2.6 m post at the origin with a
+ *                   0.9 x 0.6 m board mounted on its -Z side, readable
+ *                   face toward -Z (mesh named 'signFace', canvas text
+ *                   like the gantry boards; text optional, blank
+ *                   bordered board when omitted), post behind the
+ *                   board. userData.size = {x: 0.9, z: 0.19,
+ *                   height: 2.6}, userData.face = '-z'.
+ *   hydrant()        fire hydrant, 0.75 m: foot, body, collar, dome and
+ *                   two side nozzles along X, muted red with dark
+ *                   fittings. userData.size = {x: 0.46, z: 0.32,
+ *                   height: 0.75}.
+ *   litterBin()      cylindrical street litter bin, 0.97 m: base ring,
+ *                   body, rim and lid, dark green. userData.size =
+ *                   {x: 0.58, z: 0.58, height: 0.97}.
+ *   bollard()        short steel bollard, 0.94 m: post, reflective band
+ *                   near the top, domed cap. userData.size = {x: 0.19,
+ *                   z: 0.19, height: 0.94}.
+ *                   All four are low-segment-count props with
+ *                   per-instance materials, origin at the ground center,
+ *                   facing -Z at rotation.y = 0 (turn them to face the
+ *                   road). Place them on the sidewalk top (y = 0.15).
  */
 (function () {
   'use strict';
@@ -161,6 +182,28 @@
       }
     });
     if (!cv) return mat('#1f6b3a', 0.6);
+    return new THREE.MeshStandardMaterial({ map: texFrom(cv), roughness: 0.6, metalness: 0.02 });
+  }
+
+  /* Street-sign board face: white board, dark border, optional text.
+   * Canvas-generated like signFaceMat; falls back to plain white when
+   * no document is available. */
+  function postSignMat(text) {
+    var cv = makeCanvas(256, 160, function (g, w, h) {
+      g.fillStyle = '#f0f0e8';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#2e3238';
+      g.lineWidth = 8;
+      g.strokeRect(6, 6, w - 12, h - 12);
+      if (text) {
+        g.fillStyle = '#2e3238';
+        g.font = 'bold 44px sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(text, w / 2, h / 2 + 4, w - 32);
+      }
+    });
+    if (!cv) return mat('#f0f0e8', 0.6);
     return new THREE.MeshStandardMaterial({ map: texFrom(cv), roughness: 0.6, metalness: 0.02 });
   }
 
@@ -383,6 +426,73 @@
     return g;
   }
 
+  /* ---- sidewalk props (placements: RC.data.streetFurniture) ---- */
+
+  function signPost(text) {
+    var g = new THREE.Group();
+    g.name = 'signPost';
+    var steel = mat('#5a5f66', 0.5, 0.4);
+    g.add(cyl(0.06, 2.6, steel, 0, 0, 0, 8));
+    /* board mounted on the -Z side of the post so the face is fully
+     * visible from the facing direction, post behind it */
+    g.add(box(0.9, 0.6, 0.06, mat('#f0f0e8', 0.6), 0, 1.9, -0.09));
+    var face = facePlane(0.84, 0.54, postSignMat(text), 0, 2.2, -0.125);
+    face.rotation.y = Math.PI; /* readable from -Z, the road side */
+    face.name = 'signFace';
+    g.add(face);
+    g.userData.size = { x: 0.9, z: 0.19, height: 2.6 };
+    g.userData.face = '-z';
+    return g;
+  }
+
+  function hydrant() {
+    var g = new THREE.Group();
+    g.name = 'hydrant';
+    var red = mat('#8c3a3a', 0.6, 0.2);
+    var dark = mat('#5a2a2a', 0.6, 0.2);
+    g.add(cyl(0.16, 0.12, dark, 0, 0, 0, 8));
+    g.add(cyl(0.13, 0.42, red, 0, 0.12, 0, 8));
+    g.add(cyl(0.15, 0.08, dark, 0, 0.54, 0, 8));
+    var dome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.13, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), red);
+    dome.position.y = 0.62;
+    g.add(prep(dome));
+    [-1, 1].forEach(function (s) {
+      var nozzle = cyl(0.05, 0.14, dark, s * 0.16, 0.34, 0, 6);
+      nozzle.rotation.z = Math.PI / 2;
+      g.add(nozzle);
+    });
+    g.userData.size = { x: 0.46, z: 0.32, height: 0.75 };
+    return g;
+  }
+
+  function litterBin() {
+    var g = new THREE.Group();
+    g.name = 'litterBin';
+    var body = mat('#3f4a3f', 0.7, 0.1);
+    var rim = mat('#2e3630', 0.6, 0.2);
+    g.add(cyl(0.27, 0.05, rim, 0, 0, 0, 10));
+    g.add(cyl(0.26, 0.8, body, 0, 0.05, 0, 10));
+    g.add(cyl(0.29, 0.08, rim, 0, 0.85, 0, 10));
+    g.add(cyl(0.24, 0.04, rim, 0, 0.93, 0, 10));
+    g.userData.size = { x: 0.58, z: 0.58, height: 0.97 };
+    return g;
+  }
+
+  function bollard() {
+    var g = new THREE.Group();
+    g.name = 'bollard';
+    var steel = mat('#4a4f56', 0.5, 0.4);
+    g.add(cyl(0.09, 0.85, steel, 0, 0, 0, 8));
+    g.add(cyl(0.095, 0.08, mat('#d8d4c8', 0.4, 0.1), 0, 0.62, 0, 8));
+    var cap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.09, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), steel);
+    cap.position.y = 0.85;
+    g.add(prep(cap));
+    g.userData.size = { x: 0.19, z: 0.19, height: 0.94 };
+    return g;
+  }
+
   models.street = {
     trafficLight: trafficLight,
     streetlight: streetlight,
@@ -390,6 +500,10 @@
     gantry: gantry,
     roadPaint: roadPaint,
     markerRing: markerRing,
-    markerArrow: markerArrow
+    markerArrow: markerArrow,
+    signPost: signPost,
+    hydrant: hydrant,
+    litterBin: litterBin,
+    bollard: bollard
   };
 })();
