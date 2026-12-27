@@ -191,6 +191,23 @@
         placement: 'stationary, wanted level cleared',
         notes: 'right lane of the x=100 country road, empty farmland'
       }
-    ]
+    ],
+
+    onFootQuest: {
+      title: 'Corner Store Run',
+      onFootOnly: true,
+      store: {
+        poi: 'shop',
+        role: 'pickup',
+        radius: 6,
+        notes: 'pickup marker references the existing shop POI (-394,-120, 2nd Ave east edge, corner of 2nd Ave & South St); radius 6 m chosen on foot: the driving quest markers are 10-14 m car-sized stop targets, while on foot the player walks up to the shop, so the trigger sits inside the POI radius (10 m) but stays forgiving'
+      },
+      dropOff: {
+        poi: 'station',
+        role: 'dropOff',
+        radius: 6,
+        notes: 'drop-off marker references the existing station POI (-506,-450, 1st Ave west edge); same 6 m on-foot derivation as the store pickup, inside the POI radius (10 m)'
+      }
+    }
   };
 }());
