@@ -8,9 +8,13 @@
  * C key and the HUD camera button and calls snap() after switching.
  * core.js renders the scene through RC.camera.camera.
  *
- * Chase: the camera sits chaseDistance behind and chaseHeight above the
- * car (car-local +Z is behind, the models face -Z), eases toward that
- * pose every frame, and looks at the car with a small forward lead.
+ * Chase: the camera sits exactly chaseDistance behind and chaseHeight
+ * above the car (car-local +Z is behind, the models face -Z). The
+ * distance is fixed from tuning and never eased, so it cannot pump
+ * while turning; only the orbit angle around the car is smoothed. A ray
+ * from the car toward the camera pulls the distance in only when a real
+ * obstacle blocks the view, and eases back out when the way is clear.
+ * The camera looks at the car with a small forward lead.
  * Look-around: dragging on the canvas (mouse or touch) orbits the
  * camera around the car — drag right looks right — up to
  * lookAroundLimit radians per side and +/-0.55 rad pitch; when the drag
@@ -41,8 +45,14 @@ RC.camera = (function () {
   var YAW_SENS = 0.006;     /* rad per pixel dragged */
   var PITCH_SENS = 0.004;
   var LEAD = 2.5;           /* m forward lead of the chase look target */
-  var POS_EASE = 4.5;       /* chase position easing rate */
+  var POS_EASE = 4.5;       /* chase orbit-angle easing rate (was position) */
   var LOOK_EASE = 6;        /* chase look-target easing rate */
+  var MIN_DIST = 2.6;       /* m, never pull the camera inside the car body */
+  var PULL_MARGIN = 0.35;   /* m kept in front of a hit obstacle */
+  var PULL_IN_EASE = 14;    /* pull in quickly on a real obstacle hit */
+  var PULL_OUT_EASE = 2.5;  /* ease back out slowly when the way is clear */
+  var CANDIDATE_RADIUS = 20;   /* m, obstacle-ray pre-filter around the car */
+  var CANDIDATE_INTERVAL = 0.5; /* s between candidate-list rebuilds */
 
   var tuning = DEFAULTS;
   var camera = null;
@@ -53,11 +63,17 @@ RC.camera = (function () {
   var lastX = 0;
   var lastY = 0;
   var look = null;
+  var camAngle = null;      /* smoothed chase orbit angle, world radians */
+  var curDist = 0;          /* smoothed horizontal chase distance (pull-in) */
+  var raycaster = null;
+  var rayCandidates = null;
+  var candidateTimer = 0;
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
   function init() {
     look = new THREE.Vector3();
+    raycaster = new THREE.Raycaster();
     if (RC.data && RC.data.tuning && RC.data.tuning.camera) {
       tuning = RC.data.tuning.camera;
     }
@@ -123,19 +139,86 @@ RC.camera = (function () {
 
   var tmp = { x: 0, y: 0, z: 0 };
 
-  function chaseTarget(carState, outPos, outLook) {
-    var h = carState.heading;
+  function angleDiff(a, b) {
+    var d = a - b;
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d < -Math.PI) d += 2 * Math.PI;
+    return d;
+  }
+
+  /* Meshes near the car that the obstacle ray may hit, rebuilt now and
+     then: the world has thousands of meshes, so the per-frame ray only
+     tests this pre-filtered list. The player car itself is excluded. */
+  function refreshCandidates(carPos, dt) {
+    candidateTimer -= dt;
+    if (rayCandidates && candidateTimer > 0) return;
+    candidateTimer = CANDIDATE_INTERVAL;
+    rayCandidates = [];
+    var scene = RC.core && RC.core.scene;
+    if (!scene) return;
+    var carMesh = RC.car && RC.car.mesh;
+    var r2 = CANDIDATE_RADIUS * CANDIDATE_RADIUS;
+    scene.traverse(function (o) {
+      if (!o.isMesh) return;
+      var e = o.matrixWorld.elements;
+      var dx = e[12] - carPos.x, dz = e[14] - carPos.z;
+      if (dx * dx + dz * dz > r2) return;
+      for (var p = o; p; p = p.parent) {
+        if (p === carMesh) return;
+      }
+      rayCandidates.push(o);
+    });
+  }
+
+  /* Horizontal distance the camera may keep this frame: the full tuning
+     distance, shortened only when the view ray from the car hits a real
+     obstacle first. Returns the target distance (easing happens in the
+     caller). */
+  function obstacleLimitedDistance(carState, camAngleNow) {
     var d = tuning.chaseDistance;
-    /* orbit: lookYaw > 0 (look right) swings the camera to the car's
-       left-rear so the view direction turns right */
-    localToWorld(-Math.sin(lookYaw) * d, tuning.chaseHeight, Math.cos(lookYaw) * d, h, tmp);
-    outPos.set(carState.pos.x + tmp.x, carState.pos.y + tmp.y, carState.pos.z + tmp.z);
+    if (!raycaster || !rayCandidates || !rayCandidates.length) return d;
+    var eyeY = carState.pos.y + 1.0;
+    var dy = tuning.chaseHeight - 1.0;
+    var fullLen = Math.sqrt(d * d + dy * dy);
+    raycaster.set(
+      new THREE.Vector3(carState.pos.x, eyeY, carState.pos.z),
+      new THREE.Vector3(Math.sin(camAngleNow) * d, dy, Math.cos(camAngleNow) * d).normalize()
+    );
+    raycaster.near = 0;
+    raycaster.far = fullLen + 0.3;
+    var hits = raycaster.intersectObjects(rayCandidates, false);
+    if (!hits.length || hits[0].distance >= fullLen) return d;
+    /* hit at ray distance r sits at horizontal distance r * d / fullLen */
+    return Math.max(MIN_DIST, hits[0].distance * d / fullLen - PULL_MARGIN);
+  }
+
+  function chaseLookTarget(carState, outLook) {
+    var h = carState.heading;
     var lead = LEAD * Math.max(0, Math.cos(lookYaw));
     outLook.set(
       carState.pos.x - Math.sin(h) * lead,
       carState.pos.y + 1.0 + lookPitch * 6,
       carState.pos.z - Math.cos(h) * lead
     );
+  }
+
+  /* Chase position: exact tuning distance from the car (minus an
+     obstacle pull-in), at the smoothed orbit angle. lookYaw > 0 (look
+     right) swings the camera to the car's left-rear so the view
+     direction turns right; only the angle is eased, never the distance,
+     so turning cannot pump the camera forward and backward. */
+  function chasePosition(carState, dt, outPos) {
+    var target = carState.heading - lookYaw;
+    if (camAngle === null) {
+      camAngle = target;
+      curDist = tuning.chaseDistance;
+    }
+    camAngle += angleDiff(target, camAngle) * (1 - Math.exp(-dt * POS_EASE));
+    refreshCandidates(carState.pos, dt);
+    var want = obstacleLimitedDistance(carState, camAngle);
+    var ease = want < curDist ? PULL_IN_EASE : PULL_OUT_EASE;
+    curDist += (want - curDist) * (1 - Math.exp(-dt * ease));
+    placeChase(carState, outPos);
   }
 
   function cockpitTarget(carState, outPos, outLook) {
@@ -152,14 +235,29 @@ RC.camera = (function () {
     );
   }
 
+  function placeChase(carState, outPos) {
+    outPos.set(
+      carState.pos.x + Math.sin(camAngle) * curDist,
+      carState.pos.y + tuning.chaseHeight,
+      carState.pos.z + Math.cos(camAngle) * curDist
+    );
+  }
+
   function snap(carState) {
     if (!camera || !carState || !carState.pos) return;
     lookYaw = 0;
     lookPitch = 0;
     var p = new THREE.Vector3();
     var l = new THREE.Vector3();
-    if (mode === 'cockpit') cockpitTarget(carState, p, l);
-    else chaseTarget(carState, p, l);
+    if (mode === 'cockpit') {
+      cockpitTarget(carState, p, l);
+    } else {
+      camAngle = carState.heading;
+      refreshCandidates(carState.pos, CANDIDATE_INTERVAL);
+      curDist = obstacleLimitedDistance(carState, camAngle);
+      placeChase(carState, p);
+      chaseLookTarget(carState, l);
+    }
     camera.position.copy(p);
     look.copy(l);
     camera.lookAt(look);
@@ -175,11 +273,9 @@ RC.camera = (function () {
       camera.position.copy(p);            /* rigid to the car */
       look.copy(l);
     } else {
-      chaseTarget(carState, p, l);
-      var k = 1 - Math.exp(-dt * POS_EASE);
-      camera.position.x += (p.x - camera.position.x) * k;
-      camera.position.y += (p.y - camera.position.y) * k;
-      camera.position.z += (p.z - camera.position.z) * k;
+      chasePosition(carState, dt, p);
+      camera.position.copy(p);   /* absolute pose: fixed distance, smoothed angle */
+      chaseLookTarget(carState, l);
       var k2 = 1 - Math.exp(-dt * LOOK_EASE);
       look.x += (l.x - look.x) * k2;
       look.y += (l.y - look.y) * k2;
