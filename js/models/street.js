@@ -29,8 +29,17 @@
  *                   Default state: red on, yellow/green dim.
  *   streetlight()    9 m pole at the origin, arm along +X, lamp head with
  *                   an emissive warm-white lamp material in
- *                   userData.lamps = {lamp} (world switches it the same
- *                   way, or leaves it on at night).
+ *                   userData.lamps = {lamp}. The head glows at night and
+ *                   stays a dim lens (0.05) in bright day: each lamp
+ *                   polls the night trigger per rendered frame (its
+ *                   onBeforeRender), consuming RC.daycycle.isNight()
+ *                   when that module is present and otherwise falling
+ *                   back to the dusk preset in RC.data.atmosphere.dusk
+ *                   as the on-trigger (lamps light once the live sun
+ *                   drops to the dusk intensity). Placement — every
+ *                   60 m along the arterials and the highway median,
+ *                   alternating sides — is the world's; the pole, arm
+ *                   and head style here is the maker's choice.
  *   guardrail(length) W-beam guardrail segment running along X, centered
  *                   on the origin, rail face toward +Z (rotate so the
  *                   face looks at the road). length in meters, default 8;
@@ -252,6 +261,25 @@
     return g;
   }
 
+  /* Night trigger for the street lamp heads. RC.daycycle.isNight()
+   * wins when the day-cycle module is present; until then the dusk
+   * preset in RC.data.atmosphere.dusk is the on-trigger — the lamps
+   * light once the live sun has dropped to the dusk preset's
+   * intensity (the merged daylight sun sits well above it, so the
+   * lamps stay off in bright day). No stand-in cycle module is
+   * created here. */
+  function lampsNight() {
+    if (RC.daycycle && typeof RC.daycycle.isNight === 'function') {
+      return !!RC.daycycle.isNight();
+    }
+    var atmo = RC.data && RC.data.atmosphere;
+    var dusk = atmo && atmo.dusk;
+    var sun = RC.core && RC.core.sun;
+    if (!dusk || !dusk.sun || !sun) return false;
+    var duskIntensity = dusk.sun.intensity === undefined ? 0.85 : dusk.sun.intensity;
+    return sun.intensity <= duskIntensity;
+  }
+
   function streetlight() {
     var g = new THREE.Group();
     g.name = 'streetlight';
@@ -263,6 +291,14 @@
     var lampMat = glowMat('#ffe9b0', 1);
     var lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.08, 12), lampMat);
     lamp.position.set(2.1, 8.66, 0);
+    /* Day: dim lens (0.05, the traffic-light off convention). Night:
+     * full glow. The trigger is polled per rendered frame on this
+     * mesh, so a cycle switching mid-drive relights the lamps with no
+     * change outside this file. */
+    lampMat.emissiveIntensity = lampsNight() ? 1 : 0.05;
+    lamp.onBeforeRender = function () {
+      lampMat.emissiveIntensity = lampsNight() ? 1 : 0.05;
+    };
     g.add(lamp);
     g.userData.lamps = { lamp: lampMat };
     g.userData.size = { x: 2.6, z: 0.5, height: 9.2 };
