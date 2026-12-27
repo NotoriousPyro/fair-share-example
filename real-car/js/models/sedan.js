@@ -2,6 +2,19 @@
  * Classic script; defines window.RC.models.sedan. Needs
  * js/vendor/three.min.js (window.THREE); works standalone.
  *
+ * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
+ * factory builds the packed Kenney Car Kit sedan (CC0, see ASSETS.md;
+ * packed by tools/pack-assets.py, already scaled to meters and facing -Z)
+ * with per-instance body paint recolored through the colormap, working
+ * headlights (emissive lamps + spotlights tuned by
+ * RC.data.atmosphere.headlights), visible wheels on steering/spinning
+ * pivots and a soft contact shadow under the body. Headlights follow
+ * RC.daycycle.isNight() when present; until then the live core sun at or
+ * below RC.data.atmosphere.dusk.sun.intensity is the on-trigger, so bright
+ * day keeps them off. Without models.js it falls back to the primitive
+ * builder below, so the game runs identically until index.html loads the
+ * packed scripts.
+ *
  * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
  * meters, +Y up, north = -Z; the vehicle faces -Z at rotation.y = 0 and
  * its origin is at the ground center of the footprint.
@@ -10,11 +23,18 @@
  * userData.wheels lists the four wheel pivots; each pivot carries
  * userData.steerable, userData.spin (the spinning part), userData.radius,
  * userData.axle ('front'/'rear') and userData.side ('left'/'right').
+ * userData.headlights / userData.taillights list the emissive lamp meshes,
+ * userData.headlightSpots the two headlight spotlights, and
+ * userData.updateLights re-applies the day/night trigger. car.js calls it
+ * at init, reset and every update. userData.licensePlate is the plate group.
+ * A 'contact-shadow' plane under
+ * the body keeps the car visibly grounded from the chase view.
  * doorSide is omitted: the sedan has doors on both sides (+X/-X) and
  * faces -Z, so there is no single entrance side to declare.
  * Materials are created per call (the standard() helper inside the
  * factory), so a per-instance tint or dispose never leaks into other
- * instances; no module-level material caches.
+ * instances; no module-level material caches. Packed-model textures are
+ * cached per recolor key inside js/assets/models.js.
  * THREE is only touched inside function bodies, never at top level, so
  * script order never matters. Textures are canvas-generated in this
  * file — no external images (file:// rule).
@@ -22,6 +42,28 @@
 (function () {
   window.RC = window.RC || {};
   window.RC.models = window.RC.models || {};
+
+  /* Kenney sedan body-paint cell in the packed colormap; the per-instance
+   * recolor maps this paint family to options.color. */
+  var PAINT_FROM = 0xE96247;
+
+  function packedAvailable() {
+    return !!(RC.assets && typeof RC.assets.buildModel === 'function');
+  }
+
+  function headlightsAreOn() {
+    if (RC.daycycle && typeof RC.daycycle.isNight === 'function') {
+      try { return !!RC.daycycle.isNight(); } catch (e) { /* use fallback */ }
+    }
+    var atmosphere = RC.data && RC.data.atmosphere;
+    var dusk = atmosphere && atmosphere.dusk && atmosphere.dusk.sun;
+    var sun = RC.core && RC.core.sun;
+    if (dusk && typeof dusk.intensity === 'number' && sun &&
+        typeof sun.intensity === 'number') {
+      return sun.intensity <= dusk.intensity;
+    }
+    return false;  /* no sun information: assume bright day */
+  }
 
   function standard(parameters) {
     return new THREE.MeshStandardMaterial(parameters);
@@ -86,21 +128,24 @@
     return flat;
   }
 
-  function plateMaterial(text) {
+  function plateMaterial(text, aspect) {
+    aspect = aspect || 4;
     var canvas = document.createElement('canvas');
     canvas.width = 256;
-    canvas.height = 64;
+    canvas.height = Math.round(256 / aspect);
     var context = canvas.getContext('2d');
+    var cw = canvas.width;
+    var ch = canvas.height;
     context.fillStyle = '#f4f1e8';
-    context.fillRect(0, 0, 256, 64);
+    context.fillRect(0, 0, cw, ch);
     context.strokeStyle = '#222222';
     context.lineWidth = 6;
-    context.strokeRect(3, 3, 250, 58);
+    context.strokeRect(3, 3, cw - 6, ch - 6);
     context.fillStyle = '#111111';
-    context.font = 'bold 32px sans-serif';
+    context.font = 'bold ' + Math.round(ch * 0.45) + 'px sans-serif';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText(text, 128, 34);
+    context.fillText(text, cw / 2, ch / 2 + ch * 0.03);
     var texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     return standard({ map: texture, roughness: 0.55, metalness: 0.05 });
@@ -140,7 +185,7 @@
     return pivot;
   }
 
-  function sedan(options) {
+  function primitiveSedan(options) {
     options = options || {};
     var group = new THREE.Group();
     group.name = 'player_sedan';
@@ -229,7 +274,7 @@
     var plates = new THREE.Group();
     plates.name = 'license_plates';
     body.add(plates);
-    var plateMaterialForCar = plateMaterial(options.plate || 'RC 01');
+    var plateMaterialForCar = plateMaterial(options.plate || 'RC 01', 0.52 / 0.14);
     var frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.14), plateMaterialForCar);
     frontPlate.name = 'license_plate_front';
     frontPlate.position.set(0, 0.43, -2.256);
@@ -255,6 +300,11 @@
     group.userData.headlights = headlights;
     group.userData.taillights = taillights;
     group.userData.licensePlate = plates;
+    var headlightBase = materials.headlight.emissiveIntensity;
+    group.userData.updateLights = function () {
+      materials.headlight.emissiveIntensity = headlightsAreOn() ? headlightBase : 0.05;
+    };
+    group.userData.updateLights();
 
     group.traverse(function (object) {
       if (object.isMesh) {
@@ -263,6 +313,190 @@
       }
     });
     return group;
+  }
+
+  /* ---- packed model (js/assets/models.js) ---- */
+
+  /* Soft radial blob under the body: keeps the car visibly grounded from
+   * the chase view, where the sun shadow mostly hides under the body. */
+  function contactShadowTexture() {
+    var canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    var context = canvas.getContext('2d');
+    var gradient = context.createRadialGradient(64, 64, 8, 64, 64, 64);
+    gradient.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+    gradient.addColorStop(0.6, 'rgba(0, 0, 0, 0.32)');
+    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 128, 128);
+    var texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  }
+
+  /* Centers the model on the origin, grounds it, measures userData.size
+   * and enables shadows (except the contact-shadow plane). */
+  function packedFinish(group) {
+    group.updateMatrixWorld(true);
+    var bounds = new THREE.Box3().setFromObject(group);
+    var center = bounds.getCenter(new THREE.Vector3());
+    var groundY = bounds.min.y;
+    group.children.forEach(function (child) {
+      child.position.x -= center.x;
+      child.position.y -= groundY;
+      child.position.z -= center.z;
+    });
+    group.updateMatrixWorld(true);
+    bounds.setFromObject(group);
+    var size = bounds.getSize(new THREE.Vector3());
+    group.userData.size = { x: size.x, z: size.z, height: size.y };
+    group.traverse(function (object) {
+      if (object.isMesh && object.name !== 'contact-shadow') {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
+  }
+
+  function packedSedan(options) {
+    options = options || {};
+    var color = options.color === undefined ? 0x9e2a2b : options.color;
+    var model = RC.assets.buildModel('sedan', { recolor: [[PAINT_FROM, color]] });
+    var group = new THREE.Group();
+    group.name = 'player_sedan';
+    group.add(model);
+    model.updateMatrixWorld(true);
+
+    /* Wheel pivots behind the car.js contract: steering rotates the pivot,
+     * rolling spins the inner group around X. */
+    var wheels = [];
+    [['wheel-front-left', true, 'front', 'left'],
+     ['wheel-front-right', true, 'front', 'right'],
+     ['wheel-back-left', false, 'rear', 'left'],
+     ['wheel-back-right', false, 'rear', 'right']].forEach(function (d) {
+      var holder = model.getObjectByName(d[0]);
+      if (!holder) return;
+      var pivot = new THREE.Group();
+      pivot.name = d[0];
+      pivot.position.copy(holder.position);
+      /* The packed body skirt reaches x +/-0.95 m while the original
+       * sidewalls stop at +/-0.76 m. Move each pivot 0.18 m outward so
+       * the outer sidewall clears the skirt in chase view without
+       * jutting past the body silhouette. */
+      pivot.position.x += pivot.position.x < 0 ? -0.18 : 0.18;
+      var spin = new THREE.Group();
+      spin.name = d[0] + '-spin';
+      while (holder.children.length) spin.add(holder.children[0]);
+      pivot.add(spin);
+      model.add(pivot);
+      model.remove(holder);
+      model.updateMatrixWorld(true);
+      var bounds = new THREE.Box3().setFromObject(spin);
+      var size = bounds.getSize(new THREE.Vector3());
+      pivot.userData.steerable = d[1];
+      pivot.userData.spin = spin;
+      pivot.userData.radius = size.y / 2;
+      pivot.userData.axle = d[2];
+      pivot.userData.side = d[3];
+      wheels.push(pivot);
+    });
+
+    packedFinish(group);
+    var size = group.userData.size;
+    var lampY = size.height * 0.42;
+    var lampX = size.x * 0.22;
+    /* The kit body slopes inward above the bumper: at lamp height the rear
+     * surface sits at ~0.48*size.z and the front at ~0.46*size.z, not at
+     * the bounding-box extremes. Place lamps on the actual surface. */
+    var lampZFront = -size.z * 0.47;
+    var lampZRear = size.z * 0.49;
+    var frontZ = -size.z / 2;
+    var rearZ = size.z / 2;
+
+    /* Headlights: emissive lamps plus two spotlights, parameters pinned by
+     * RC.data.atmosphere.headlights; targets reach 25 m ahead. */
+    var hp = (RC.data && RC.data.atmosphere && RC.data.atmosphere.headlights) || {};
+    var lampMaterial = standard({
+      color: 0xfff4d6,
+      emissive: hp.emissiveColor === undefined ? 0xfff6dd : hp.emissiveColor,
+      emissiveIntensity: 1.2,
+      roughness: 0.2
+    });
+    var headlights = [-1, 1].map(function (side) {
+      return box(group, 0.30, 0.13, 0.05, lampMaterial,
+        side * lampX, lampY, lampZFront, side < 0 ? 'headlight_L' : 'headlight_R');
+    });
+    var spots = [-1, 1].map(function (side) {
+      var spot = new THREE.SpotLight(
+        hp.color === undefined ? 0xfff2d0 : hp.color,
+        hp.intensity === undefined ? 2.4 : hp.intensity,
+        hp.distance === undefined ? 55 : hp.distance,
+        hp.angle === undefined ? 0.38 : hp.angle,
+        0.4, 1
+      );
+      spot.name = side < 0 ? 'headlight-spot_L' : 'headlight-spot_R';
+      spot.position.set(side * lampX, lampY, lampZFront);
+      spot.target.position.set(side * lampX * 0.5, 0, frontZ - 25);
+      group.add(spot);
+      group.add(spot.target);
+      return spot;
+    });
+
+    var lampBase = lampMaterial.emissiveIntensity;
+    var spotIntensities = spots.map(function (spot) { return spot.intensity; });
+    group.userData.updateLights = function () {
+      var on = headlightsAreOn();
+      lampMaterial.emissiveIntensity = on ? lampBase : 0.05;
+      spots.forEach(function (spot, i) {
+        spot.visible = on;
+        spot.intensity = on ? spotIntensities[i] : 0;
+      });
+    };
+    group.userData.updateLights();
+
+    var tailMaterial = standard({
+      color: 0x8f0f18, emissive: 0xff1828, emissiveIntensity: 1.0, roughness: 0.25
+    });
+    var taillights = [-1, 1].map(function (side) {
+      return box(group, 0.26, 0.12, 0.05, tailMaterial,
+        side * lampX, lampY, lampZRear, side < 0 ? 'taillight_L' : 'taillight_R');
+    });
+
+    var shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(size.x * 1.25, size.z * 1.10),
+      new THREE.MeshBasicMaterial({
+        map: contactShadowTexture(), transparent: true, depthWrite: false
+      })
+    );
+    shadow.name = 'contact-shadow';
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.02;
+    group.add(shadow);
+
+    var plates = new THREE.Group();
+    plates.name = 'license_plates';
+    var plateMaterialForCar = plateMaterial(options.plate || 'RC 01', 0.44 / 0.28);
+    var frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.28), plateMaterialForCar);
+    frontPlate.name = 'license_plate_front';
+    frontPlate.position.set(0, size.height * 0.20, frontZ - 0.005);
+    frontPlate.rotation.y = Math.PI;
+    plates.add(frontPlate);
+    var rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.28), plateMaterialForCar);
+    rearPlate.name = 'license_plate_rear';
+    rearPlate.position.set(0, size.height * 0.20, rearZ + 0.005);
+    plates.add(rearPlate);
+    group.add(plates);
+
+    group.userData.wheels = wheels;
+    group.userData.headlights = headlights;
+    group.userData.headlightSpots = spots;
+    group.userData.taillights = taillights;
+    group.userData.licensePlate = plates;
+    return group;
+  }
+
+  function sedan(options) {
+    return packedAvailable() ? packedSedan(options) : primitiveSedan(options);
   }
 
   window.RC.models.sedan = sedan;

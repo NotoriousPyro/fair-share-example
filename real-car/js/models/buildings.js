@@ -4,7 +4,7 @@
  * file is needed to build the meshes.
  *
  * Conventions (projects/real-car/plan.md addenda 2-3): units are meters,
- * +Y up, north = -Z. Every factory returns a NEW THREE.Group whose origin
+ * +Y up, north = -Z. Every factory returns a NEW object whose origin
  * is at the ground center of the footprint. userData.size = {x, z, height}
  * in meters (footprint along X/Z, wall height along Y), userData.doorSide
  * the side the entrance faces. Orientation rule (plan addendum 3): each
@@ -21,6 +21,66 @@
  * script order never matters. All textures are canvas-generated in this
  * file — no external images (file:// rule). Factories also work with
  * global.THREE set and no document (textures fall back to plain colors).
+ *
+ * Distance LOD (leader ruling M-1819, plan addendum 17 — binding; bands
+ * pinned across the LOD tasks, same 60/150 m as T-154 nature/backdrop
+ * and T-152 world): every factory returns a THREE.LOD with three levels
+ * — full detail under 60 m, mid 60-150 m, far beyond 150 m, measured
+ * from the placed origin (the same reference T-154 uses) — which the
+ * renderer switches automatically by camera distance, so world and
+ * intro placement (position/rotation/userData on the returned object)
+ * works exactly as with a plain group. userData is copied from the full
+ * level onto the LOD. What each band changes:
+ *   full (<60 m):  today's geometry and materials, unchanged.
+ *   mid (60-150 m): the wall box draws in 3 calls instead of 6 (opposite
+ *                  faces share a material and are merged into one group —
+ *                  same triangles, same materials, same pixels); the
+ *                  hospital helipad disc is dropped (it faces up from the
+ *                  24.5 m roof and no ground or intro camera ever sees
+ *                  it). Everything else is identical, Standard materials.
+ *   far (>150 m):  mid's merging plus the cheaper Lambert material for
+ *                  every surface (same colors and canvas maps; leader
+ *                  ruling: simplified materials faraway), the hospital
+ *                  helipad disc (up-facing, never seen from the ground),
+ *                  and the hangar's painted strip dashes and threshold
+ *                  stripes (grazing-angle ground paint, sub-pixel height
+ *                  at 150 m). Everything else stays: doors, window
+ *                  panes, chimneys, canopies, columns, signs, door ribs
+ *                  and the windsock all measured as VISIBLE pops when
+ *                  dropped at the 150 m switch (fixed-camera
+ *                  auto-vs-forced readPixels diffs at 1280x720: dropped
+ *                  door/panes reached max 149-204 of 255 over hundreds
+ *                  of pixels; a dropped chimney changes the roofline,
+ *                  which ruling M-2032 forbids). Silhouettes (walls,
+ *                  roofs, canopies, signs, corner trims, chimneys) stay
+ *                  identical in every band.
+ * Doors sit on the ground line in every band (plan addendum 41): the
+ * doorstep is a low threshold plate in front of the door slab, not a
+ * deep plinth — the old 1 m deep step hid the door's bottom 0.2 m and
+ * read as a floating door.
+ * Measured (frozen-loop fixed-camera forced-level readPixels diffs at
+ * 1280x720 with the game fog/fov, synchronous grabs so nothing moves
+ * between them; renderer.info state probes at 390x844): the 60 m switch
+ * is pixel-identical (0 differing pixels on house and hospital — the
+ * merged groups render the same triangles with the same materials and
+ * the helipad is never visible from the ground). The 150 m switch is
+ * the Lambert material step inside distance fog: max 14-21 of 255 on
+ * house, shop, clinic, blueHouse, station and hospital facades, and
+ * max 53 on the hangar's dropped strip paint (faint grazing-angle
+ * lines; everything else there stays under 21). Dropping doors, window
+ * panes or chimneys instead measured max 149-204 over hundreds of
+ * pixels — visible — so they stay in every band. Performance, dense
+ * city center at 390x844 (renderer.info render.calls, buildings only):
+ * 62 -> 47 calls at C33 north, 76 -> 58 at C33 south, 129 -> 98 at
+ * C43 north, 21 -> 15 at C23 north (24-29% fewer, LOD active versus
+ * every building forced to full detail); total scene calls 397 -> 382
+ * at C33 north. The frame counter reads 59-60 fps both ways on the
+ * real-GPU machine — vsync-capped, so the cap, not the LOD, sets the
+ * frame rate there; at street level frustum culling already hides most
+ * buildings, and the remaining scene cost belongs to world.js (T-152:
+ * draw distance, occlusion culling). Re-measured with the day cycle
+ * active (T-153): clear day is the worst case (max 19 on the hospital);
+ * evening measures max 12 and night 0 (dimmer sun, denser fog).
  *
  *   hospital()      60 x 50, walls 24 — city hospital, light walls with
  *                   window bands, red roof "H" on a dark helipad circle.
@@ -71,12 +131,49 @@
   var RC = root.RC = root.RC || {};
   var models = RC.models = RC.models || {};
 
+  /* Distance LOD bands, pinned across the LOD tasks (leader ruling
+   * M-1819 / plan addendum 17): full detail under 60 m, mid 60-150 m,
+   * far beyond 150 m, measured from the placed origin. */
+  var LOD_MID = 60;
+  var LOD_FAR = 150;
+
+  /* Band of the level currently being built. buildingLOD sets it around
+   * each level build so the material helpers below pick the right
+   * material class without threading a parameter through every call;
+   * building is synchronous, so the variable never leaks across calls. */
+  var buildingBand = 'full';
+
+  /* Every factory returns a THREE.LOD: three levels at the pinned
+   * distances, switched automatically by the renderer from the camera
+   * distance to the placed origin. userData is copied from the full
+   * level, so placement code sees the same metadata as before. */
+  function buildingLOD(name, buildLevel) {
+    var lod = new THREE.LOD();
+    lod.name = name;
+    var full = null;
+    [['full', 0], ['mid', LOD_MID], ['far', LOD_FAR]].forEach(function (level) {
+      buildingBand = level[0];
+      var g = buildLevel(level[0]);
+      if (level[0] === 'full') full = g;
+      lod.addLevel(g, level[1]);
+    });
+    buildingBand = 'full';
+    for (var key in full.userData) {
+      lod.userData[key] = full.userData[key];
+    }
+    return lod;
+  }
+
   /* ---- shared helpers; THREE is only touched inside these bodies ---- */
 
   /* Materials are created PER CALL — no module-level
    * material caches, so a per-instance tint or dispose must never leak
-   * into other instances. */
+   * into other instances. The far band takes the cheaper Lambert
+   * material (leader ruling: simplified materials faraway), same color. */
   function mat(css, roughness) {
+    if (buildingBand === 'far') {
+      return new THREE.MeshLambertMaterial({ color: css });
+    }
     return new THREE.MeshStandardMaterial({
       color: css,
       roughness: roughness === undefined ? 0.55 : roughness,
@@ -136,7 +233,8 @@
 
   /* Wall material with a tiling window grid. One texture cell is one
    * window bay of ~bay meters; the repeat count follows the face size.
-   * Falls back to a plain wall color when there is no document. */
+   * Falls back to a plain wall color when there is no document. The far
+   * band keeps the same map on the cheaper Lambert material. */
   function facadeMat(faceW, faceH, wallCss, opts) {
     opts = opts || {};
     var bay = opts.bay || 3.5;
@@ -159,7 +257,27 @@
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(Math.max(1, Math.round(faceW / bay)), Math.max(1, Math.round(faceH / bay)));
+    if (buildingBand === 'far') {
+      return new THREE.MeshLambertMaterial({ map: t });
+    }
     return new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, metalness: 0.02 });
+  }
+
+  /* A BoxGeometry draws one call per face group (6). Runs of adjacent
+   * faces that share one material object are merged into a single group
+   * for the mid and far bands: same triangles, same materials, same
+   * pixels (a convex box only depth-tests against itself), fewer draw
+   * calls. materialIndex points at the run's first face, whose array
+   * entry is the shared material. */
+  function mergeBoxGroups(geo, materials) {
+    geo.clearGroups();
+    var start = 0;
+    for (var face = 1; face <= 6; face += 1) {
+      if (face === 6 || materials[face] !== materials[start]) {
+        geo.addGroup(start * 6, (face - start) * 6, start);
+        start = face;
+      }
+    }
   }
 
   /* Building box: the four walls get the window facade, top and bottom
@@ -174,22 +292,23 @@
     var sideX = facadeMat(d, h, wallCss, opts);
     var sideZ = facadeMat(w, h, wallCss, opts);
     var plain = mat(wallCss, 0.8);
-    var m = prep(new THREE.Mesh(
-      new THREE.BoxGeometry(w, h, d),
-      [
-        plainFaces['+x'] ? plain : sideX,
-        plainFaces['-x'] ? plain : sideX,
-        plain,
-        plain,
-        plainFaces['+z'] ? plain : sideZ,
-        plainFaces['-z'] ? plain : sideZ
-      ]
-    ));
+    var materials = [
+      plainFaces['+x'] ? plain : sideX,
+      plainFaces['-x'] ? plain : sideX,
+      plain,
+      plain,
+      plainFaces['+z'] ? plain : sideZ,
+      plainFaces['-z'] ? plain : sideZ
+    ];
+    var geo = new THREE.BoxGeometry(w, h, d);
+    if (buildingBand !== 'full') mergeBoxGroups(geo, materials);
+    var m = prep(new THREE.Mesh(geo, materials));
     m.position.y = h / 2;
     return m;
   }
 
-  /* Sign board material: canvas text on a colored board. */
+  /* Sign board material: canvas text on a colored board. The far band
+   * keeps the same map on the cheaper Lambert material. */
   function signMat(text, bgCss, fgCss) {
     var cv = makeCanvas(256, 64, function (g, w, h) {
       g.fillStyle = bgCss;
@@ -204,6 +323,9 @@
       g.fillText(text, w / 2, h / 2 + h * 0.04);
     });
     if (!cv) return mat(bgCss, 0.6);
+    if (buildingBand === 'far') {
+      return new THREE.MeshLambertMaterial({ map: texFrom(cv) });
+    }
     return new THREE.MeshStandardMaterial({ map: texFrom(cv), roughness: 0.6, metalness: 0.02 });
   }
 
@@ -254,29 +376,38 @@
   /* ---- the factories ---- */
 
   function hospital() {
+    return buildingLOD('hospital', hospitalLevel);
+  }
+
+  function hospitalLevel(band) {
     var g = new THREE.Group();
     g.name = 'hospital';
     var W = 60, D = 50, H = 24;
     g.add(buildingBox(W, H, D, '#e8e4da', { bay: 4 }));
     g.add(box(W + 0.6, 0.5, D + 0.6, mat('#b8b4a8', 0.8), 0, H, 0));
-    /* red roof H on a dark helipad circle */
-    var hCv = makeCanvas(256, 256, function (c, w, h) {
-      c.fillStyle = '#3a3a3a';
-      c.beginPath();
-      c.arc(w / 2, h / 2, w * 0.48, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = '#d94f3d';
-      c.fillRect(w * 0.28, h * 0.18, w * 0.14, h * 0.64);
-      c.fillRect(w * 0.58, h * 0.18, w * 0.14, h * 0.64);
-      c.fillRect(w * 0.28, h * 0.43, w * 0.44, h * 0.14);
-    });
-    if (hCv) {
-      var hm = new THREE.MeshStandardMaterial({
-        map: texFrom(hCv), roughness: 0.7, metalness: 0.02, transparent: true
+    /* red roof H on a dark helipad circle — full band only: the disc
+     * faces up from the 24.5 m roof and no ground or intro camera (all
+     * below roof height) ever sees it, so dropping it past 60 m cannot
+     * pop. */
+    if (band === 'full') {
+      var hCv = makeCanvas(256, 256, function (c, w, h) {
+        c.fillStyle = '#3a3a3a';
+        c.beginPath();
+        c.arc(w / 2, h / 2, w * 0.48, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = '#d94f3d';
+        c.fillRect(w * 0.28, h * 0.18, w * 0.14, h * 0.64);
+        c.fillRect(w * 0.58, h * 0.18, w * 0.14, h * 0.64);
+        c.fillRect(w * 0.28, h * 0.43, w * 0.44, h * 0.14);
       });
-      var hp = facePlane(18, 18, hm, 0, H + 0.56, 0);
-      hp.rotation.x = -Math.PI / 2;
-      g.add(hp);
+      if (hCv) {
+        var hm = new THREE.MeshStandardMaterial({
+          map: texFrom(hCv), roughness: 0.7, metalness: 0.02, transparent: true
+        });
+        var hp = facePlane(18, 18, hm, 0, H + 0.56, 0);
+        hp.rotation.x = -Math.PI / 2;
+        g.add(hp);
+      }
     }
     /* ER canopy, sign, doors and driveway apron on the +Z face (Main St side) */
     var cd = 9;
@@ -294,6 +425,10 @@
   }
 
   function shop() {
+    return buildingLOD('shop', shopLevel);
+  }
+
+  function shopLevel(band) {
     var g = new THREE.Group();
     g.name = 'shop';
     var W = 12, D = 10, H = 5;
@@ -317,6 +452,10 @@
   }
 
   function blueHouse() {
+    return buildingLOD('blueHouse', blueHouseLevel);
+  }
+
+  function blueHouseLevel(band) {
     var g = new THREE.Group();
     g.name = 'blueHouse';
     var W = 14, D = 12, H = 6;
@@ -332,14 +471,22 @@
     g.add(windowPane(1.6, 1.4, '-z', W, D, -4, 1.6, '#ffffff'));
     g.add(windowPane(1.6, 1.4, '-z', W, D, 4, 1.6, '#ffffff'));
     g.add(box(1, 2.2, 1, mat('#8a5a4a', 0.8), 3.5, H + 1.4, 2));
-    g.add(box(2.4, 0.25, 1.2, mat('#b8b4a8', 0.8), 0, 0, -D / 2 - 0.6));
+    /* threshold plate in front of the door slab (which ends at
+       D/2+0.12): low and shallow so the door reads on the ground
+       line — the old 1.2 m deep porch slab hid the door's bottom
+       0.25 m and read as a floating door (plan addendum 41). */
+    g.add(box(1.8, 0.06, 0.5, mat('#b8b4a8', 0.8), 0, 0, -(D / 2 + 0.37)));
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '-z';
-    g.userData.overhang = { porch: 1.2, roof: 0.3 };
+    g.userData.overhang = { porch: 0.62, roof: 0.3 };
     return g;
   }
 
   function station() {
+    return buildingLOD('station', stationLevel);
+  }
+
+  function stationLevel(band) {
     var g = new THREE.Group();
     g.name = 'station';
     var W = 28, D = 22, H = 9;
@@ -377,9 +524,14 @@
       c.stroke();
     });
     if (cCv) {
-      var cm = new THREE.MeshStandardMaterial({
-        map: texFrom(cCv), roughness: 0.6, metalness: 0.02, transparent: true
-      });
+      var cm;
+      if (buildingBand === 'far') {
+        cm = new THREE.MeshLambertMaterial({ map: texFrom(cCv), transparent: true });
+      } else {
+        cm = new THREE.MeshStandardMaterial({
+          map: texFrom(cCv), roughness: 0.6, metalness: 0.02, transparent: true
+        });
+      }
       var cp = facePlane(2.2, 2.2, cm, W / 2 + 0.07, 7.7, 0);
       cp.rotation.y = Math.PI / 2;
       g.add(cp);
@@ -393,6 +545,10 @@
   }
 
   function airportHangar() {
+    return buildingLOD('airportHangar', airportHangarLevel);
+  }
+
+  function airportHangarLevel(band) {
     var g = new THREE.Group();
     g.name = 'airportHangar';
     var W = 25, D = 18, H = 7;
@@ -408,30 +564,39 @@
     var capMat = new THREE.MeshStandardMaterial({
       color: '#8a9098', roughness: 0.6, metalness: 0.02, side: THREE.DoubleSide
     });
+    if (buildingBand === 'far') {
+      capMat = new THREE.MeshLambertMaterial({ color: '#8a9098', side: THREE.DoubleSide });
+    }
     [-1, 1].forEach(function (s) {
       var cap = prep(new THREE.Mesh(new THREE.CircleGeometry(R, 20, 0, Math.PI), capMat));
       cap.position.set(0, H, s * (D + 0.8) / 2);
       if (s < 0) cap.rotation.y = Math.PI;
       g.add(cap);
     });
-    /* big ribbed door on +Z */
+    /* big ribbed door on +Z; the ribs stay in every band (dropping them
+     * measured as a visible pop at 150 m) */
     g.add(box(16, 5.5, 0.2, mat('#5a6068', 0.5), 0, 0, D / 2 + 0.1));
     for (var i = -3; i <= 3; i++) {
       g.add(box(0.25, 5.5, 0.1, mat('#3a4048', 0.5), i * 2.2, 0, D / 2 + 0.22));
     }
     g.add(facePlane(8, 1.4, signMat('HANGAR', '#2f3a5a', '#f5f0e0'), 0, 6.2, D / 2 + 0.07));
     /* small strip marker in front on +Z (outside the footprint), close
-     * enough to read as the runway at the hangar opening */
+     * enough to read as the runway at the hangar opening; only the
+     * painted dashes and threshold stripes are dropped in the far band
+     * (grazing-angle ground paint, sub-pixel height at 150 m) — the
+     * windsock and pole stay (dropping them measured as a visible pop) */
     var sz = D / 2 + 6.5;
     g.add(groundPlane(44, 9, mat('#3a3a3e', 0.95), 0, 0.02, sz));
-    for (var k = -4; k <= 4; k++) {
-      g.add(groundPlane(2.2, 0.35, mat('#f0f0e8', 0.6), k * 4.6, 0.03, sz));
-    }
-    [-1, 1].forEach(function (s) {
-      for (var j = -2; j <= 2; j++) {
-        g.add(groundPlane(1.2, 0.5, mat('#f0f0e8', 0.6), s * 20, 0.03, sz + j * 1.4));
+    if (band !== 'far') {
+      for (var k = -4; k <= 4; k++) {
+        g.add(groundPlane(2.2, 0.35, mat('#f0f0e8', 0.6), k * 4.6, 0.03, sz));
       }
-    });
+      [-1, 1].forEach(function (s) {
+        for (var j = -2; j <= 2; j++) {
+          g.add(groundPlane(1.2, 0.5, mat('#f0f0e8', 0.6), s * 20, 0.03, sz + j * 1.4));
+        }
+      });
+    }
     g.add(cyl(0.08, 4, mat('#888888', 0.5), -20, 0, sz - 6, 6));
     var sock = prep(new THREE.Mesh(
       new THREE.ConeGeometry(0.5, 1.6, 8, 1, true), mat('#e08a2e', 0.6)
@@ -446,6 +611,10 @@
   }
 
   function clinic() {
+    return buildingLOD('clinic', clinicLevel);
+  }
+
+  function clinicLevel(band) {
     var g = new THREE.Group();
     g.name = 'clinic';
     var W = 18, D = 14, H = 7;
@@ -460,7 +629,12 @@
       c.fillRect(w * 0.15, h * 0.40, w * 0.70, h * 0.20);
     });
     if (xCv) {
-      var xm = new THREE.MeshStandardMaterial({ map: texFrom(xCv), roughness: 0.6, metalness: 0.02 });
+      var xm;
+      if (buildingBand === 'far') {
+        xm = new THREE.MeshLambertMaterial({ map: texFrom(xCv) });
+      } else {
+        xm = new THREE.MeshStandardMaterial({ map: texFrom(xCv), roughness: 0.6, metalness: 0.02 });
+      }
       var cross = facePlane(3.4, 3.4, xm, W / 2 + 0.07, 5.2, 0);
       cross.rotation.y = Math.PI / 2;
       g.add(cross);
@@ -470,7 +644,10 @@
     [[W / 2 + 2, -2], [W / 2 + 2, 2]].forEach(function (p) {
       g.add(cyl(0.12, 3.4, mat('#9a968c', 0.6), p[0], 0, p[1], 6));
     });
-    g.add(box(1.2, 0.2, 3, mat('#b8b4a8', 0.8), W / 2 + 0.6, 0, 0));
+    /* threshold plate in front of the door slab (which ends at
+       W/2+0.12): low and shallow so the door reads on the ground line
+       (plan addendum 41) */
+    g.add(box(0.5, 0.06, 3, mat('#b8b4a8', 0.8), W / 2 + 0.37, 0, 0));
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+x';
     g.userData.overhang = { doorCanopy: 2.2 };
@@ -490,6 +667,12 @@
   }
 
   function house(variant, heightM) {
+    return buildingLOD('house', function (band) {
+      return houseLevel(variant, heightM, band);
+    });
+  }
+
+  function houseLevel(variant, heightM, band) {
     var hsh = hashVariant(variant);
     var W = 10 + (hsh % 3) * 2;
     var D = 8 + ((hsh >> 3) % 3) * 2;
@@ -512,7 +695,11 @@
     if ((hsh >> 19) % 2 === 0) {
       g.add(box(0.8, 1.8, 0.8, mat('#8a5a4a', 0.8), W / 4, H + 1, -D / 4));
     }
-    g.add(box(2, 0.2, 1, mat('#b8b4a8', 0.8), 0, 0, D / 2 + 0.5));
+    /* threshold plate in front of the door slab (which ends at
+       D/2+0.12): low and shallow so the door reads on the ground
+       line — the old 1 m deep step hid the door's bottom 0.2 m and
+       read as a floating door (plan addendum 41) */
+    g.add(box(1.6, 0.06, 0.5, mat('#b8b4a8', 0.8), 0, 0, D / 2 + 0.37));
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.variant = variant;

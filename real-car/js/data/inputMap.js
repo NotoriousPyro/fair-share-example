@@ -3,6 +3,9 @@
  * Key values are KeyboardEvent.code strings. PointerDrag is the road-view
  * drag gesture for a mouse or touch pointer, not a keyboard code.
  * PointerClick is a click or tap on the road view, not a keyboard code.
+ * reload (R) and interact (E) are keyboard actions of the ammo and shop
+ * mechanics; they have no touch rects here — the HUD creates one button
+ * per action it renders, so their phone buttons belong to that HUD.
  * Touch rects are {x, y, w, h} normalized to the 390x844 portrait viewport
  * and measured from its top-left corner. The zones are disjoint and large
  * enough for fingers; the road view between them remains draggable.
@@ -22,6 +25,8 @@ RC.data.inputMap = {
     lookAround: ['PointerDrag'],
     enterExit: ['KeyF'],
     fire: ['Space', 'PointerClick'],
+    reload: ['KeyR'],
+    interact: ['KeyE'],
     pause: ['Escape'],
     mute: ['KeyM']
   },

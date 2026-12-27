@@ -46,6 +46,15 @@
  *   lamps on only at or below the dusk preset's sun intensity (0.85),
  *   read live from RC.core.sun.intensity — off in bright day (sun 2.2).
  *   Lamp emissive only — light cones belong to the vehicle models.
+ * - Brake lights: taillights brighten (3x the model's base emissive) when
+ *   a vehicle is slowing or held — red lights, queues, the player ahead —
+ *   and dim when driving on or pulling away. Held includes creeping under
+ *   0.5 m/s (a queued car inches at cm/s and is still on the brakes); a
+ *   clear acceleration (pulling away) dims them again. The brake state is
+ *   read from the vehicle's own physics (speed delta per frame), so it
+ *   needs no new input; updateBrakeLights runs in the update loop after
+ *   updateVehicle, which also covers the early returns that hold a
+ *   stopped vehicle.
  * - Emergency vehicles (ambulance, firetruck) drive SILENT like normal
  *   traffic (leader directive): no siren, no light bar flash, and they
  *   obey lights like any other vehicle. Siren and light bar run only
@@ -679,6 +688,50 @@ RC.traffic = (function () {
     }
   }
 
+  /* Taillight meshes of one vehicle ('taillight-left/right' from the
+   * models' addLights). Materials are created per model call, so one
+   * vehicle's brake glow never leaks into another. */
+  function brakeLampMeshes(v) {
+    if (v.brakeLamps) return v.brakeLamps;
+    var out = [];
+    v.mesh.traverse(function (o) {
+      if (o.isMesh && o.name && o.name.toLowerCase().indexOf('taillight') === 0) {
+        out.push(o);
+      }
+    });
+    v.brakeLamps = out;
+    return out;
+  }
+
+  /* Brake lights: a traffic vehicle brightens its taillights when it is
+   * slowing or held (red lights, queues, the player ahead) and dims them
+   * when driving on — reading the traffic ahead by its brake lights is
+   * core driving realism. The brake state comes from the vehicle's own
+   * physics in updateVehicle: decelerating since the last frame, or held
+   * at a crawl (under 0.5 m/s — a queued car inches at a few cm/s and is
+   * still on the brakes) without clearly accelerating away. Runs in the
+   * update() loop after updateVehicle, so the early returns that hold a
+   * stopped vehicle still get their lights. The base intensity is
+   * captured per material on first use (one material serves both
+   * taillight meshes of a vehicle). */
+  function updateBrakeLights(v) {
+    var prev = v.prevSpeed === undefined ? v.speed : v.prevSpeed;
+    var accelerating = v.speed > prev + 0.01;
+    var braking = v.speed < prev - 0.01 || (v.speed < 0.5 && !accelerating);
+    v.prevSpeed = v.speed;
+    if (v.braking === braking) return;
+    v.braking = braking;
+    var lamps = brakeLampMeshes(v);
+    for (var i = 0; i < lamps.length; i++) {
+      var m = lamps[i].material;
+      if (!m || !m.emissive) continue;
+      if (m.userData.brakeBase === undefined) {
+        m.userData.brakeBase = m.emissiveIntensity === undefined ? 1 : m.emissiveIntensity;
+      }
+      m.emissiveIntensity = braking ? m.userData.brakeBase * 3 : m.userData.brakeBase;
+    }
+  }
+
   function removeVehicle(v) {
     if (v.mesh && v.mesh.parent) v.mesh.parent.remove(v.mesh);
     v.dead = true;
@@ -920,6 +973,7 @@ RC.traffic = (function () {
     for (i = 0; i < vehicles.length; i++) {
       flashLights(vehicles[i]);
       updateLights(vehicles[i]);
+      updateBrakeLights(vehicles[i]);
     }
     /* every frame, so the total stays in its band while far vehicles
        are recycled (cheap when at target: three count passes) */
