@@ -27,8 +27,9 @@
  * camera.lookAroundLimit: radians the chase look offset may reach per
  * side. camera.recenterSpeed: rad/s the offset returns to zero at when
  * the look input is released. camera.cockpitEye: driver-eye position in
- * the cockpit interior (the interior model puts the eye at (0, 1.2, 0)
- * looking -Z).
+ * the cockpit interior (the interior model puts the eye at the driver
+ * seat, (-0.28, 1.2, 0), looking -Z; the driver sits on the left side of
+ * the cabin).
  */
 window.RC = window.RC || {};
 RC.data = RC.data || {};
@@ -64,6 +65,6 @@ RC.data.tuning = {
     chaseHeight: 3.2,
     lookAroundLimit: 2.6,
     recenterSpeed: 4,
-    cockpitEye: { x: 0, y: 1.2, z: 0 }
+    cockpitEye: { x: -0.28, y: 1.2, z: 0 }
   }
 };
