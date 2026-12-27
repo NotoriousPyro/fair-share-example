@@ -432,12 +432,8 @@ RC.hud = (function () {
   function enhancePassed() {
     var passed = document.getElementById('passed');
     if (!passed) return;
-    var back = passed.querySelector('button');
-    if (back && back.textContent !== 'Main menu') back.textContent = 'Main menu';
-    var subtitle = passed.querySelector('.subtitle');
-    if (subtitle && RC.app.getState() === 'passed' && subtitle.textContent !== 'Nice driving.') {
-      subtitle.textContent = 'Nice driving.';
-    }
+    /* Title, subtitle and button label stay exactly as app.js set
+       them; this only keeps the state observer wired. */
     observeState();
   }
 
