@@ -39,9 +39,9 @@
  * (red lights, the player directly ahead) untouched.
  *
  * report() star semantics for shootings: the victim never counts as
- * their own witness — the weapons payload currently includes the victim
- * in witnessCount, so one is subtracted when a victim is present (drop
- * that subtraction once the weapons module excludes the victim itself).
+ * their own witness — the weapons module excludes the victim root from
+ * its witness and officer counts, so the payload numbers are used as
+ * they arrive.
  * A shot officer or a pedestrian shot with police near raises stars at
  * once per the data; a witnessed hit raises one star (more with many
  * witnesses) on top of the star the shot itself raised; an unwitnessed
@@ -215,14 +215,12 @@ RC.police = (function () {
     return (trig && trig.threshold) || {};
   }
 
-  /* Witnesses in a report payload. The victim never counts as their own
-     witness; the current weapons payload includes the victim in the
-     count, so one is subtracted when a victim is present (drop that
-     subtraction once the weapons module excludes the victim itself). */
+  /* Witnesses in a report payload. The weapons module excludes the
+     victim root from its counts, so the number is already honest: the
+     victim never counts as their own witness. */
   function witnessCountOf(detail) {
     var n = typeof detail.witnessCount === 'number' ? detail.witnessCount
       : (typeof detail.witnesses === 'number' ? detail.witnesses : 0);
-    if (detail.victim && n > 0) n -= 1;
     return Math.max(0, n);
   }
 
