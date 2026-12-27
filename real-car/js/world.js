@@ -33,7 +33,10 @@
  *   - traffic lights at every city intersection, one head per approach
  *     (sec.6: "4 heads per intersection" — corner intersections have
  *     fewer approaches, so they get fewer heads), with a deterministic
- *     36 s cycle; lightState(id, dir) answers per approach;
+ *     36 s cycle; lightState(id, dir) answers per approach. Country
+ *     approaches have only a 1 m gravel shoulder beside the surface,
+ *     so their pole center is clamped 0.5 m into that shoulder (4.5 m
+ *     from the centerline) and the base stays on the paved verge;
  *   - highway guardrails at x=400+/-8.5 except the west-side ramp merge
  *     zones (sec.5), overhead sign gantries at z=-150/+150 with the
  *     pinned texts (sec.5), median light poles every 60 m (sec.5),
