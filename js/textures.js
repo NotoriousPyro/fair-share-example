@@ -229,7 +229,17 @@
       wrappedCircle(context, size, random() * size, random() * size, 0.65 + random() * 0.75,
         'rgba(224,215,137,0.38)');
     }
-    return finish(canvas, 'grass');
+    var texture = finish(canvas, 'grass');
+    /* Grass blades must stay fine at grazing (driving) angles: without
+       anisotropy the mip chain smears them into streaks across the lawn.
+       Clamp to what the renderer supports. */
+    var maxAniso = 1;
+    if (RC.core && RC.core.renderer && RC.core.renderer.capabilities &&
+        typeof RC.core.renderer.capabilities.getMaxAnisotropy === 'function') {
+      maxAniso = RC.core.renderer.capabilities.getMaxAnisotropy();
+    }
+    if (maxAniso > 1) texture.anisotropy = maxAniso;
+    return texture;
   }
 
   function field() {
