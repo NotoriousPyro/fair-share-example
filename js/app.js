@@ -107,7 +107,7 @@ RC.app = (function () {
 
   function refreshContinue() {
     if (continueBtn) {
-      continueBtn.style.display = save.roundsCompleted > 0 ? 'block' : 'none';
+      continueBtn.style.display = RC.save.hasProgress() ? 'block' : 'none';
     }
   }
 
