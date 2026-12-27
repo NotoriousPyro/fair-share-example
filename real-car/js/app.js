@@ -11,6 +11,8 @@ RC.app = (function () {
   var passedEl = null;
   var passedTitleEl = null;
   var passedSubEl = null;
+  var passedBtnEl = null;
+  var passedGoesToMenu = true;   /* racing round screen; mission passes dismiss to free roam */
   var menuAngle = 0;
   var introActive = false;   /* intro.js is running; survives the pause detour */
 
@@ -103,8 +105,9 @@ RC.app = (function () {
     backBtn.type = 'button';
     backBtn.addEventListener('click', function () {
       RC.audio.click();
-      setState('menu');
+      setState(passedGoesToMenu ? 'menu' : 'play');
     });
+    passedBtnEl = backBtn;
     box.appendChild(backBtn);
     passedEl.appendChild(box);
     document.body.appendChild(passedEl);
@@ -156,16 +159,22 @@ RC.app = (function () {
     RC.audio.click();
     passedTitleEl.textContent = 'Round complete';
     passedSubEl.textContent = 'Rounds completed: ' + save.roundsCompleted;
+    passedGoesToMenu = true;
+    passedBtnEl.textContent = 'Back to menu';
     setState('passed');
   }
 
   /* Mission pass overlay: renders the given mission text in place of the
      racing round language. The old racing caller above keeps working
      unchanged; missions switch to this when they pass a quest. The quest
-     module saves its own completion, so nothing is saved here. */
+     module saves its own completion, so nothing is saved here. The
+     dismissal button reads 'Continue' and returns to free roam (play),
+     not the menu. */
   function showPassed(text) {
     passedTitleEl.textContent = 'Mission passed';
     passedSubEl.textContent = text;
+    passedGoesToMenu = false;
+    passedBtnEl.textContent = 'Continue';
     RC.audio.engine(0);
     setState('passed');
   }
