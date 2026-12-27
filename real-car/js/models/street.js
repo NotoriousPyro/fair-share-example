@@ -29,8 +29,26 @@
  *                   Default state: red on, yellow/green dim.
  *   streetlight()    9 m pole at the origin, arm along +X, lamp head with
  *                   an emissive warm-white lamp material in
- *                   userData.lamps = {lamp} (world switches it the same
- *                   way, or leaves it on at night).
+ *                   userData.lamps = {lamp}. The head glows at night and
+ *                   stays a dim lens (0.05) in bright day: each lamp
+ *                   polls the night trigger per rendered frame (its
+ *                   onBeforeRender), consuming RC.daycycle.isNight()
+ *                   when that module is present and otherwise falling
+ *                   back to the dusk preset in RC.data.atmosphere.dusk
+ *                   as the on-trigger (lamps light once the live sun
+ *                   drops to the dusk intensity). At night the head also
+ *                   casts a visible warm pool on the road beneath it
+ *                   (mesh named 'lampPool': additive radial-gradient
+ *                   ground disc, 12 m across the road and 18 m along it,
+ *                   centered a little roadward of the head so the pool
+ *                   reads on the road) — same trigger, same per-frame
+ *                   poll, opacity 0 in bright day. userData.size covers
+ *                   the pole, arm and head; the pool is a light effect
+ *                   on the ground, not part of the physical size.
+ *                   Placement — every 60 m along the arterials and the
+ *                   highway median, alternating sides — is the world's;
+ *                   the pole, arm and head style here is the maker's
+ *                   choice.
  *   guardrail(length) W-beam guardrail segment running along X, centered
  *                   on the origin, rail face toward +Z (rotate so the
  *                   face looks at the road). length in meters, default 8;
@@ -216,6 +234,32 @@
     return m;
   }
 
+  /* Warm light-pool material for the streetlamp heads: additive ground
+   * disc with a radial canvas gradient (bright core, fading to nothing at
+   * the rim), polygon-offset like the road paint so it never z-fights.
+   * Plain warm disc when no document is available. Opacity starts at 0
+   * (bright day); the lamp polls the night trigger per rendered frame
+   * and raises it at night. */
+  function poolMat() {
+    var cv = makeCanvas(128, 128, function (g, w, h) {
+      var grad = g.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
+      grad.addColorStop(0, 'rgba(255, 236, 190, 0.95)');
+      grad.addColorStop(0.5, 'rgba(255, 224, 160, 0.5)');
+      grad.addColorStop(1, 'rgba(255, 214, 140, 0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+    });
+    return new THREE.MeshBasicMaterial({
+      color: cv ? '#ffffff' : '#ffe9b0',
+      map: cv ? texFrom(cv) : null,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+    });
+  }
+
   /* ---- the factories ---- */
 
   function trafficLight() {
@@ -252,6 +296,25 @@
     return g;
   }
 
+  /* Night trigger for the street lamp heads. RC.daycycle.isNight()
+   * wins when the day-cycle module is present; until then the dusk
+   * preset in RC.data.atmosphere.dusk is the on-trigger — the lamps
+   * light once the live sun has dropped to the dusk preset's
+   * intensity (the merged daylight sun sits well above it, so the
+   * lamps stay off in bright day). No stand-in cycle module is
+   * created here. */
+  function lampsNight() {
+    if (RC.daycycle && typeof RC.daycycle.isNight === 'function') {
+      return !!RC.daycycle.isNight();
+    }
+    var atmo = RC.data && RC.data.atmosphere;
+    var dusk = atmo && atmo.dusk;
+    var sun = RC.core && RC.core.sun;
+    if (!dusk || !dusk.sun || !sun) return false;
+    var duskIntensity = dusk.sun.intensity === undefined ? 0.85 : dusk.sun.intensity;
+    return sun.intensity <= duskIntensity;
+  }
+
   function streetlight() {
     var g = new THREE.Group();
     g.name = 'streetlight';
@@ -263,7 +326,37 @@
     var lampMat = glowMat('#ffe9b0', 1);
     var lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.08, 12), lampMat);
     lamp.position.set(2.1, 8.66, 0);
+    /* Day: dim lens (0.05, the traffic-light off convention). Night:
+     * full glow. The trigger is polled per rendered frame on this
+     * mesh, so a cycle switching mid-drive relights the lamps with no
+     * change outside this file. */
+    lampMat.emissiveIntensity = lampsNight() ? 1 : 0.05;
+    lamp.onBeforeRender = function () {
+      lampMat.emissiveIntensity = lampsNight() ? 1 : 0.05;
+    };
     g.add(lamp);
+    /* Warm pool of light on the road under the head: additive ground
+     * disc, 12 m across the road and 18 m along it, centered a little
+     * roadward of the head (local x 4) so the visible pool reads on the
+     * road — the head itself hangs at the road edge, and a disc centered
+     * exactly under it would half-hide behind the curb. A real light per
+     * lamp is too costly, so the pool is this cheap mesh; what matters
+     * is what is seen. Same night trigger as the lens, polled per
+     * rendered frame — opacity 0 (invisible) in bright day. Built
+     * without prep() so it casts and receives no shadows, and kept
+     * visible so the poll keeps firing; only the opacity switches.
+     * y 0.05 sits above the road paint (0.03) and below the sidewalk
+     * top (0.15), so the curb occludes the disc there. */
+    var poolMaterial = poolMat();
+    var pool = new THREE.Mesh(new THREE.PlaneGeometry(12, 18), poolMaterial);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(4, 0.05, 0);
+    pool.name = 'lampPool';
+    poolMaterial.opacity = lampsNight() ? 0.55 : 0;
+    pool.onBeforeRender = function () {
+      poolMaterial.opacity = lampsNight() ? 0.55 : 0;
+    };
+    g.add(pool);
     g.userData.lamps = { lamp: lampMat };
     g.userData.size = { x: 2.6, z: 0.5, height: 9.2 };
     return g;

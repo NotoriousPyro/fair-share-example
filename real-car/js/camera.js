@@ -14,7 +14,11 @@
  * while turning; only the orbit angle around the car is smoothed. A ray
  * from the car toward the camera pulls the distance in only when a real
  * obstacle blocks the view, and eases back out when the way is clear.
- * The camera looks at the car with a small forward lead.
+ * The camera looks at the car with a small forward lead. The lead follows
+ * the orbit angle (not the car heading), so dragging orbits the view
+ * around the vehicle's middle and the car stays centred. The look point
+ * is eased as an offset from the car rather than in world space, so the
+ * aim cannot trail behind at speed — the pitch holds at any speed.
  * Look-around: dragging on the canvas (mouse or touch) orbits the
  * camera around the car — drag right looks right — up to
  * lookAroundLimit radians per side and +/-0.55 rad pitch; when the drag
@@ -46,7 +50,7 @@ RC.camera = (function () {
   var PITCH_SENS = 0.004;
   var LEAD = 2.5;           /* m forward lead of the chase look target */
   var POS_EASE = 4.5;       /* chase orbit-angle easing rate (was position) */
-  var LOOK_EASE = 6;        /* chase look-target easing rate */
+  var LOOK_EASE = 6;        /* chase look-offset easing rate (car-relative) */
   var MIN_DIST = 2.6;       /* m, never pull the camera inside the car body */
   var PULL_MARGIN = 0.35;   /* m kept in front of a hit obstacle */
   var PULL_IN_EASE = 14;    /* pull in quickly on a real obstacle hit */
@@ -63,6 +67,9 @@ RC.camera = (function () {
   var lastX = 0;
   var lastY = 0;
   var look = null;
+  var lookOff = null;       /* chase look point as an offset from the car:
+                               easing the offset (not the world point) keeps
+                               the aim from trailing behind at speed */
   var camAngle = null;      /* smoothed chase orbit angle, world radians */
   var curDist = 0;          /* smoothed horizontal chase distance (pull-in) */
   var raycaster = null;
@@ -73,6 +80,7 @@ RC.camera = (function () {
 
   function init() {
     look = new THREE.Vector3();
+    lookOff = new THREE.Vector3();
     raycaster = new THREE.Raycaster();
     if (RC.data && RC.data.tuning && RC.data.tuning.camera) {
       tuning = RC.data.tuning.camera;
@@ -193,12 +201,15 @@ RC.camera = (function () {
   }
 
   function chaseLookTarget(carState, outLook) {
-    var h = carState.heading;
+    /* Lead along the ORBIT angle, not the car heading: the look point then
+       stays on the camera-to-car ray, so dragging orbits the view around
+       the vehicle's middle instead of swinging the car off centre. */
+    var a = camAngle === null ? carState.heading : camAngle;
     var lead = LEAD * Math.max(0, Math.cos(lookYaw));
     outLook.set(
-      carState.pos.x - Math.sin(h) * lead,
+      carState.pos.x - Math.sin(a) * lead,
       carState.pos.y + 1.0 + lookPitch * 6,
-      carState.pos.z - Math.cos(h) * lead
+      carState.pos.z - Math.cos(a) * lead
     );
   }
 
@@ -260,6 +271,7 @@ RC.camera = (function () {
     }
     camera.position.copy(p);
     look.copy(l);
+    lookOff.set(l.x - carState.pos.x, l.y - carState.pos.y, l.z - carState.pos.z);
     camera.lookAt(look);
   }
 
@@ -276,10 +288,18 @@ RC.camera = (function () {
       chasePosition(carState, dt, p);
       camera.position.copy(p);   /* absolute pose: fixed distance, smoothed angle */
       chaseLookTarget(carState, l);
+      /* Ease the look OFFSET from the car, not the world-space point: a
+         world-space ease trails a moving target by speed/LOOK_EASE metres,
+         which aimed the camera lower the faster you drove. The offset has
+         no speed term, so the aim holds at any speed and still smooths
+         turns. */
       var k2 = 1 - Math.exp(-dt * LOOK_EASE);
-      look.x += (l.x - look.x) * k2;
-      look.y += (l.y - look.y) * k2;
-      look.z += (l.z - look.z) * k2;
+      lookOff.x += ((l.x - carState.pos.x) - lookOff.x) * k2;
+      lookOff.y += ((l.y - carState.pos.y) - lookOff.y) * k2;
+      lookOff.z += ((l.z - carState.pos.z) - lookOff.z) * k2;
+      look.set(carState.pos.x + lookOff.x,
+               carState.pos.y + lookOff.y,
+               carState.pos.z + lookOff.z);
     }
     camera.lookAt(look);
   }
