@@ -114,3 +114,49 @@ RC.data.atmosphere.weather = {
     }
   }
 };
+
+/* Night preset, same shape as the daylight and dusk keys above: the sun
+ * is below the horizon and almost out, the ambient turns deep blue and
+ * dim so street lamps and headlights read, and fog and horizon share
+ * their color again. Read by the day cycle module (js/daycycle.js). */
+RC.data.atmosphere.night = {
+  sun: {
+    azimuthDeg: 256,
+    elevationDeg: -8,
+    intensity: 0.10,
+    color: '#8fa8d8',
+    shadowNormalBias: 0.08,
+    shadowCamera: {
+      left: -130,
+      right: 130,
+      top: 130,
+      bottom: -130,
+      near: 20,
+      far: 320
+    }
+  },
+  fog: {
+    color: '#0e1626',
+    near: 40,
+    far: 170
+  },
+  ambient: {
+    color: '#22304f',
+    intensity: 0.25
+  },
+  sky: {
+    topColor: '#050a18',
+    horizonColor: '#0e1626'
+  }
+};
+
+/* Day cycle timing for the day cycle module (js/daycycle.js). The cycle
+ * runs day -> evening -> night -> day; each leg holds its state for the
+ * given seconds and every transition between neighbors takes
+ * transition seconds, blending all channels so nothing pops. The day
+ * state is the flat keys above, evening is the .dusk preset, night is
+ * the .night preset. Times in seconds; the clock starts with the first
+ * applied frame, so every reload plays the same timeline. */
+RC.data.atmosphere.daycycle = {
+  cycle: { day: 90, evening: 45, night: 60, transition: 15 }
+};
