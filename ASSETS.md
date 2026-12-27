@@ -17,15 +17,24 @@ nothing is fetched at runtime:
 - `js/assets/sounds.js` — `RC.assets.sounds.<name>` is base64 audio and
   `RC.assets.soundTypes.<name>` its MIME type; decode with
   `atob` → `Uint8Array` → `AudioContext.decodeAudioData`.
+- `js/assets/models.js` — `RC.assets.models.<name>` holds packed model
+  geometry (base64 typed arrays) and `RC.assets.modelTextures.<name>` the
+  raw RGBA colormaps; `RC.assets.buildModel(name, options)` builds a
+  `THREE.Group` (options.tint / options.recolor recolor the colormap per
+  instance). The model files under `js/models/` build these when the script
+  is loaded and fall back to their primitive builders until index.html
+  includes it.
 
 Regenerate the packed scripts from a local source folder (not committed):
 
     python3 tools/pack-assets.py path/to/source-folder
 
-The source folder holds `textures/` (jpg/png) and `sounds/` (ogg/mp3/wav/m4a).
+The source folder holds `textures/` (jpg/png), `sounds/` (ogg/mp3/wav/m4a)
+and `models/` (GLB + colormaps + `bake.json`, see the Models section).
 Images are downscaled to 512 px and re-encoded as JPEG (quality 82) when
-Pillow is installed; sounds are packed unchanged. Packed total: **2.58 MB**
-(base64 included), within the few-MB budget so `file://` load stays fast.
+Pillow is installed; sounds are packed unchanged; model colormaps are
+resized to 256 px raw RGBA. Packed total: **4.32 MB** (base64 included),
+within the few-MB budget so `file://` load stays fast.
 
 ## Textures (ambientCG — all CC0 1.0)
 
@@ -55,3 +64,25 @@ Direct download pattern: `https://ambientcg.com/get?file=<AssetId>_1K-JPG.zip`.
 Direct file URLs follow the pattern
 `https://opengameart.org/sites/default/files/<file>` (URL-encoded spaces).
 CC0 1.0 deed: https://creativecommons.org/publicdomain/zero/1.0/.
+
+## Models (Kenney — all CC0 1.0)
+
+Packed as base64 geometry plus raw RGBA colormaps in `js/assets/models.js`
+(`RC.assets.models.<name>`, built at runtime with `RC.assets.buildModel`).
+Regenerate with `python3 tools/pack-assets.py <source-folder>`; the source
+folder holds `models/` with the GLB files, their `Textures/colormap.png`
+and a `bake.json` that lists, per GLB, the output names with an optional
+baked animation pose and a uniform scale to meters. Rigged characters are
+baked to a static pose (CPU skinning); joints and animations are not
+shipped. All models face -Z with their origin at the ground center.
+
+| Packed as | Source page | Author | Licence | Credit required |
+|---|---|---|---|---|
+| `sedan`, `van`, `ambulance`, `firetruck`, `police` (Kenney Car Kit 3.1: `sedan.glb`, `van.glb`, `ambulance.glb`, `firetruck.glb`, `police.glb` + shared `colormap.png`) | https://kenney.nl/assets/car-kit | Kenney (www.kenney.nl) | CC0 1.0 (checked on the source page and in `License.txt` inside the archive) | None required |
+| `character-dad`, `character-dad-seated`, `character-ped-f`, `character-ped-m` (Kenney Mini Characters 2.0: `character-male-a.glb` baked in the `idle` pose and in the `sit` pose, `character-female-a.glb` and `character-male-b.glb` baked in `idle`, + shared `colormap.png`) | https://kenney.nl/assets/mini-characters | Kenney (www.kenney.nl) | CC0 1.0 (checked on the source page and in `License.txt` inside the archive) | None required |
+
+Kenney download mechanics: the asset page carries `data-download-id` (hex of
+`assets/<slug>`); `GET https://kenney.nl/download-link/<hex-id>` with a
+`Referer` header for the asset page returns JSON `{"url": ...}` with a
+short-lived signed download link. CC0 1.0 deed:
+https://creativecommons.org/publicdomain/zero/1.0/.

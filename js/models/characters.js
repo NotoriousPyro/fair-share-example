@@ -1,29 +1,41 @@
 /* Real Car — character models (asset file, see plan.md addenda 2/3/5).
  *
- * RC.models.characters = { dad(), dadSeated() }
+ * RC.models.characters = { dad(), dadSeated(), pedestrian(variant) }
+ *
+ * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
+ * factories build the packed Kenney Mini Characters models (CC0, see
+ * ASSETS.md; packed by tools/pack-assets.py with a baked static pose —
+ * 'idle' for standing figures, 'sit' for dadSeated — already scaled to
+ * meters and facing -Z). Without models.js they fall back to the primitive
+ * box figures below, so the game runs identically until the index.html
+ * index.html loads the packed scripts. pedestrian(variant) cycles the packed
+ * pedestrian variants; the clothing palettes of
+ * js/data/pedestrianPalettes.js are NOT applied yet (they were pinned for
+ * the primitive flat-color materials — applying them to the packed
+ * colormap models needs a recolor map, a decision for the module
+ * that puts pedestrians on the sidewalks).
  *
  * Axes: meters, +Y up, north = -Z; a figure faces -Z at rotation.y = 0
  * (toes, knees and face toward -Z). dad() stands with its origin at ground
- * center between the feet, about 1.8 m tall, in the same simple box/sphere
- * style as nature.friend (flat colors, no textures, no external files).
+ * center between the feet, about 1.8 m tall.
  *
  * dadSeated() is built for the cockpit interior (js/models/cockpit.js,
- * assembled in js/car.js buildInterior): his geometry is pre-offset inside
- * the group so that placing the group at the same x,z as the cockpit parts
- * with rotation.y = 0 puts him IN the passenger seat. The passenger seat is
- * the driver seat clone shifted +0.56 in x (driver seat at x = 0, driver
- * looks -Z, driver eye local (0, 1.2, 0), floor y = 0). At that offset his
- * feet rest on the floor, his back leans on the seat back and his head sits
- * just under the roof. The group origin is therefore the interior origin,
- * not the figure's own ground center — consumers place him exactly like a
- * cockpit part.
+ * assembled in js/car.js buildInterior and the intro card 3 vignette): his
+ * geometry is pre-offset inside the group so that placing the group at the
+ * same x,z as the cockpit parts with rotation.y = 0 puts him IN the
+ * passenger seat. The passenger seat is the driver seat clone shifted
+ * +0.56 in x (driver seat at x = 0, driver looks -Z, driver eye local
+ * (0, 1.2, 0), floor pan top y = 0.04). The group origin is therefore the
+ * interior origin, not the figure's own ground center — consumers place
+ * him exactly like a cockpit part.
  *
  * userData.size = {x, z, height}: the figure's extents along X, Z and Y in
  * meters, measured from the built geometry with Box3, so the seat pre-offset
  * of dadSeated does not distort them. No userData.doorSide: figures have no
  * entrance. Materials and geometries are created per call (no module-level
- * caches), so tint/dispose stays per instance. Content: no wound, blood or
- * gore geometry (mission-texts.md intro card 3, "No wound detail").
+ * caches), so tint/dispose stays per instance; packed-model textures are
+ * cached per recolor key inside js/assets/models.js. Content: no wound,
+ * blood or gore geometry (mission-texts.md intro card 3, "No wound detail").
  *
  * Classic script, self-registers on window.RC, touches THREE only inside
  * function bodies (script order never matters).
@@ -35,6 +47,13 @@ RC.models.characters = (function () {
   'use strict';
 
   var PASSENGER_SEAT_X = 0.56; /* matches car.js buildInterior */
+  var SEATED_X = 0.46;         /* figure center: on the cushion, inside the roof edge */
+  var SEATED_FLOOR_Y = 0.04;   /* cockpit floor pan top (cockpit.js frame) */
+  var SEATED_Z = 0.16;         /* hips over the seat cushion, feet in the footwell */
+
+  function packedAvailable() {
+    return !!(RC.assets && typeof RC.assets.buildModel === 'function');
+  }
 
   function standard(color, roughness) {
     return new THREE.MeshStandardMaterial({ color: color, roughness: roughness });
@@ -107,7 +126,7 @@ RC.models.characters = (function () {
   }
 
   /* Standing adult, about 1.8 m, origin at ground center, faces -Z. */
-  function dad() {
+  function primitiveDad() {
     var g = new THREE.Group();
     var c = palette();
 
@@ -128,7 +147,7 @@ RC.models.characters = (function () {
   /* Dad seated in the passenger seat. Built at x = 0 and pre-offset by
      PASSENGER_SEAT_X so the group drops onto the cockpit interior origin
      (see header). Faces -Z like the driver; feet on the floor y = 0. */
-  function dadSeated() {
+  function primitiveDadSeated() {
     var g = new THREE.Group();
     var figure = new THREE.Group();
     figure.position.x = PASSENGER_SEAT_X;
@@ -163,5 +182,75 @@ RC.models.characters = (function () {
     return finish(g, 'dad-seated');
   }
 
-  return { dad: dad, dadSeated: dadSeated };
+  /* ---- packed models (js/assets/models.js) ---- */
+
+  /* Ground-centers the figure, measures userData.size and enables
+   * shadows. The packed models already face -Z with their feet at y = 0. */
+  function packedFigure(modelName, outName) {
+    var model = RC.assets.buildModel(modelName);
+    var group = new THREE.Group();
+    group.name = outName;
+    group.add(model);
+    group.updateMatrixWorld(true);
+    var bounds = new THREE.Box3().setFromObject(group);
+    var center = bounds.getCenter(new THREE.Vector3());
+    model.position.x -= center.x;
+    model.position.z -= center.z;
+    model.position.y -= bounds.min.y;
+    group.updateMatrixWorld(true);
+    bounds.setFromObject(group);
+    var size = bounds.getSize(new THREE.Vector3());
+    group.userData.size = { x: size.x, z: size.z, height: size.y };
+    group.traverse(function (object) {
+      if (object.isMesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
+    return group;
+  }
+
+  var PED_MODELS = ['character-ped-m', 'character-ped-f', 'character-dad'];
+
+  function dad() {
+    return packedAvailable() ? packedFigure('character-dad', 'dad') : primitiveDad();
+  }
+
+  function dadSeated() {
+    if (!packedAvailable()) return primitiveDadSeated();
+    var model = RC.assets.buildModel('character-dad-seated');
+    var group = new THREE.Group();
+    group.name = 'dad-seated';
+    /* Measure the figure on its own, then pre-offset it into the passenger
+     * seat: feet on the floor pan, hips over the cushion (cockpit shared
+     * origin convention, see header). */
+    model.updateMatrixWorld(true);
+    var bounds = new THREE.Box3().setFromObject(model);
+    var center = bounds.getCenter(new THREE.Vector3());
+    var size = bounds.getSize(new THREE.Vector3());
+    model.position.set(
+      SEATED_X - center.x,
+      SEATED_FLOOR_Y - bounds.min.y,
+      SEATED_Z - center.z
+    );
+    group.add(model);
+    group.userData.size = { x: size.x, z: size.z, height: size.y };
+    group.traverse(function (object) {
+      if (object.isMesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
+    return group;
+  }
+
+  function pedestrian(variant) {
+    if (packedAvailable()) {
+      var i = Math.abs(Math.floor(variant || 0)) % PED_MODELS.length;
+      return packedFigure(PED_MODELS[i], 'pedestrian-' + i);
+    }
+    return primitiveDad();
+  }
+
+  return { dad: dad, dadSeated: dadSeated, pedestrian: pedestrian };
 })();

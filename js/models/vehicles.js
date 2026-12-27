@@ -3,6 +3,16 @@
  * firetruck, cruiser, sedan(color)}. Needs js/vendor/three.min.js
  * (window.THREE); works standalone.
  *
+ * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
+ * factories build the packed Kenney Car Kit models (CC0, see ASSETS.md;
+ * packed by tools/pack-assets.py, already scaled to meters and facing -Z).
+ * Without it they fall back to the primitive box builders below, so the
+ * game runs identically until index.html loads the packed scripts.
+ * The packed sedan body paint is recolored per instance through the
+ * colormap (PAINT_FROM -> the requested color); emergency vehicles get
+ * emissive lightbar/beacon meshes whose materials userData exposes for
+ * traffic.js flashLights.
+ *
  * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
  * meters, +Y up, north = -Z; every vehicle faces -Z at rotation.y = 0
  * with its origin at the ground center (finish() centers the built
@@ -12,12 +22,13 @@
  * userData.wheels lists the wheel pivots (userData.front marks the
  * front axle); emergency vehicles carry their light bar materials in
  * userData.lightbar (group in userData.lightbarGroup), the firetruck
- * its ladder in userData.ladder and beacons in userData.beacons.
+ * its beacons in userData.beacons.
  * doorSide is omitted: doors are on both sides (+X/-X) and vehicles
  * face -Z, so there is no single entrance side to declare.
  * Materials are created per call (the material()/palette() helpers
  * inside the factories), so a per-instance tint or dispose never leaks
- * into other instances; no module-level material caches.
+ * into other instances; no module-level material caches. Packed-model
+ * textures are cached per recolor key inside js/assets/models.js.
  * THREE is only touched inside function bodies, never at top level, so
  * script order never matters. No external images (file:// rule).
  */
@@ -26,6 +37,15 @@
 
   window.RC = window.RC || {};
   window.RC.models = window.RC.models || {};
+
+  /* Kenney sedan body-paint cell in the packed colormap (tools/pack-assets.py
+   * analysis); the per-instance recolor maps this family to the requested
+   * color. Only the sedan takes a color; liveries keep their packed paint. */
+  var PAINT_FROM = 0xE96247;
+
+  function packedAvailable() {
+    return !!(RC.assets && typeof RC.assets.buildModel === 'function');
+  }
 
   function material(color, roughness, metalness, emissive, emissiveIntensity) {
     var options = {
@@ -271,7 +291,7 @@
     return finish(group, emergency ? 'ambulance' : 'van', wheels);
   }
 
-  function firetruck() {
+  function primitiveFiretruck() {
     var m = palette(0xc83932);
     var group = new THREE.Group();
     var wheels = wheelSet(group, m, 1.06, -2.65, 1.35, 0.43, 0.28);
@@ -324,20 +344,137 @@
     return finish(group, 'fire-truck', wheels);
   }
 
+  /* ---- packed models (js/assets/models.js) ---- */
+
+  /* Centers the built bounds on the origin, puts their bottom at Y=0,
+   * measures userData.size and enables shadows on every mesh. */
+  function packedFinish(group, name) {
+    group.name = name;
+    group.updateMatrixWorld(true);
+    var bounds = new THREE.Box3().setFromObject(group);
+    var center = bounds.getCenter(new THREE.Vector3());
+    var groundY = bounds.min.y;
+    group.children.forEach(function (child) {
+      child.position.x -= center.x;
+      child.position.y -= groundY;
+      child.position.z -= center.z;
+    });
+    group.updateMatrixWorld(true);
+    bounds.setFromObject(group);
+    var size = bounds.getSize(new THREE.Vector3());
+    group.userData.size = { x: size.x, z: size.z, height: size.y };
+    group.traverse(function (object) {
+      if (object.isMesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
+    return group;
+  }
+
+  function emissive(color, emissiveColor) {
+    return new THREE.MeshStandardMaterial({
+      color: color, emissive: emissiveColor, emissiveIntensity: 1, roughness: 0.4
+    });
+  }
+
+  /* Height of the model's top surface under a point (roof contact for
+   * lightbars and beacons), found by raycasting straight down. */
+  function roofYAt(model, x, z) {
+    model.updateMatrixWorld(true);
+    var ray = new THREE.Raycaster(
+      new THREE.Vector3(x, 100, z), new THREE.Vector3(0, -1, 0), 0, 200
+    );
+    var hits = ray.intersectObject(model, true);
+    return hits.length ? hits[0].point.y : null;
+  }
+
+  /* Roof light bar whose materials traffic.js flashLights alternates.
+   * Sits directly on the roof under its center line. */
+  function addPackedLightbar(group, model) {
+    group.updateMatrixWorld(true);
+    var bounds = new THREE.Box3().setFromObject(group);
+    var size = bounds.getSize(new THREE.Vector3());
+    var barZ = -size.z * 0.05;
+    var roofY = roofYAt(model, 0, barZ);
+    if (roofY === null) roofY = size.y;
+    var bar = new THREE.Group();
+    bar.name = 'lightbar';
+    bar.position.set(0, roofY, barZ);
+    var red = emissive(0x3a0d0d, 0xff2a1a);
+    var blue = emissive(0x0d1a3a, 0x2a5aff);
+    box(bar, size.x * 0.42, 0.10, 0.24, red, -size.x * 0.24, 0, 0, 'lightbar-red');
+    box(bar, size.x * 0.42, 0.10, 0.24, blue, size.x * 0.24, 0, 0, 'lightbar-blue');
+    group.add(bar);
+    group.userData.lightbar = { red: red, blue: blue };
+    group.userData.lightbarGroup = bar;
+  }
+
+  /* Two roof beacons whose materials traffic.js flashLights alternates,
+   * each sitting on the roof surface under its own position. */
+  function addPackedBeacons(group, model) {
+    group.updateMatrixWorld(true);
+    var bounds = new THREE.Box3().setFromObject(group);
+    var size = bounds.getSize(new THREE.Vector3());
+    var red = emissive(0x3a0d0d, 0xff2a1a);
+    var amber = emissive(0x3a2a08, 0xffa61a);
+    [[-1, red, 'red-beacon'], [1, amber, 'amber-beacon']].forEach(function (d) {
+      var x = d[0] * size.x * 0.28;
+      var z = -size.z * 0.30;
+      var roofY = roofYAt(model, x, z);
+      if (roofY === null) roofY = size.y;
+      box(group, 0.22, 0.14, 0.22, d[1], x, roofY, z, d[2]);
+    });
+    group.userData.beacons = [red, amber];
+  }
+
+  /* Builds a packed vehicle; returns null when models.js is not loaded so
+   * the caller falls back to the primitive builder. */
+  function packedVehicle(modelName, outName, opts) {
+    if (!packedAvailable()) return null;
+    opts = opts || {};
+    var options = {};
+    if (opts.tint !== undefined) options.recolor = [[PAINT_FROM, opts.tint]];
+    var model = RC.assets.buildModel(modelName, options);
+    var group = new THREE.Group();
+    group.add(model);
+    var wheels = [];
+    ['wheel-front-left', 'wheel-front-right', 'wheel-back-left', 'wheel-back-right']
+      .forEach(function (nodeName) {
+        var holder = model.getObjectByName(nodeName);
+        if (!holder) return;
+        holder.userData.front = nodeName.indexOf('front') >= 0;
+        wheels.push(holder);
+      });
+    group.userData.wheels = wheels;
+    if (opts.lightbar) addPackedLightbar(group, model);
+    if (opts.beacons) addPackedBeacons(group, model);
+    return packedFinish(group, outName);
+  }
+
   function van() {
-    return makeVan(0x6f8792, false);
+    return packedVehicle('van', 'van') || makeVan(0x6f8792, false);
   }
 
   function ambulance() {
-    return makeVan(0xf1f3ee, true);
+    return packedVehicle('ambulance', 'ambulance', { lightbar: true }) ||
+      makeVan(0xf1f3ee, true);
   }
 
   function cruiser() {
-    return makeSedan(0x20262d, true);
+    return packedVehicle('police', 'police-cruiser', { lightbar: true }) ||
+      makeSedan(0x20262d, true);
+  }
+
+  function firetruck() {
+    return packedVehicle('firetruck', 'fire-truck', { beacons: true }) ||
+      primitiveFiretruck();
   }
 
   function sedan(color) {
-    return makeSedan(color === undefined ? 0x4f86c6 : color, false);
+    var paint = color === undefined ? 0x4f86c6 : color;
+    return packedVehicle('sedan', 'traffic-sedan', { tint: paint }) ||
+      makeSedan(paint, false);
   }
 
   window.RC.models.vehicles = {
