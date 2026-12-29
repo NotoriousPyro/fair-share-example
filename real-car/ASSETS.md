@@ -34,8 +34,9 @@ and `models/` (GLB + colormaps + `bake.json`, see the Models section).
 Images are downscaled to 512 px and re-encoded as JPEG (quality 82) when
 Pillow is installed; sounds are packed unchanged; model colormaps are
 resized to 256 px raw RGBA, with repeat wrapping for atlases whose UVs leave
-the 0..1 range. Packed total: **4.86 MB** (base64 included), within the
-few-MB budget so `file://` load stays fast.
+the 0..1 range. Packed total: **5.70 MB** (base64 included; the packer's
+soft warning triggers above 5 MB — the three child models added ~0.8 MB),
+still a few MB so `file://` load stays fast.
 
 ## Textures (ambientCG — all CC0 1.0)
 
@@ -70,7 +71,11 @@ CC0 1.0 deed: https://creativecommons.org/publicdomain/zero/1.0/.
 
 Packed as base64 geometry plus colormaps in `js/assets/models.js`
 (`RC.assets.models.<name>`, built at runtime with `RC.assets.buildModel`).
-Regenerate with `python3 tools/pack-assets.py <source-folder>`; the source
+Regenerate with `python3 tools/pack-assets.py <source-folder>`; new models
+can instead be merged into the existing `js/assets/models.js` without
+rewriting it (`python3 tools/pack-assets.py <source-folder> --append`:
+existing entries keep their exact lines, names that already exist are
+skipped, textures/ and sounds/ are refused in that mode); the source
 folder holds `models/` with the GLB files, their `Textures/colormap.png`
 and a `bake.json` that lists, per GLB, the output names with an optional
 baked animation pose, a uniform scale to meters, an optional triangle
@@ -96,6 +101,9 @@ GLB.
 | `character-dad-seated` (Mint `man-sitting-on-chair`: seated adult male, green crew-neck sweater, faded blue jeans, brown shoes; no chair mesh; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap) | https://mint.gg/free-3d-models/man-sitting-on-chair | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 | `character-ped-m` (Mint `man-in-casual-clothes`: standing adult male in casual clothes; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap) | https://mint.gg/free-3d-models/man-in-casual-clothes | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 | `character-ped-f` (Mint `businesswoman-character`: standing adult female in business attire; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap) | https://mint.gg/free-3d-models/businesswoman-character | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `character-kid-a` (Mint `kid-soccer-player`: standing child in play clothes holding a soccer ball at his side; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap, baked to 1.30 m) | https://mint.gg/free-3d-models/kid-soccer-player | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `character-kid-b` (Mint `realistic-kid`: standing child in a t-shirt, trousers and sneakers; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap, baked to 1.41 m) | https://mint.gg/free-3d-models/realistic-kid | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `character-kid-c` (Mint `kid-basketball-player`: standing child in play clothes holding a basketball in front; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap, baked to 1.50 m) | https://mint.gg/free-3d-models/kid-basketball-player | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 
 Note: Mint generates these models with AI (per reviewer note, T-219). The
 CC0 dedication applies to the generated output.
@@ -105,5 +113,7 @@ Kenney download mechanics: the asset page carries `data-download-id` (hex of
 `Referer` header for the asset page returns JSON `{"url": ...}` with a
 short-lived signed download link. Mint download mechanics: `GET
 https://mint.gg/free-3d-models/download/<slug>.glb` returns the GLB
-directly, no account needed. CC0 1.0 deed:
+directly (a 307 redirect to cdn.mint.gg — follow redirects; a browser
+User-Agent and a `Referer` header for the model page may be required),
+no account needed. CC0 1.0 deed:
 https://creativecommons.org/publicdomain/zero/1.0/.
