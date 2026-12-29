@@ -18,7 +18,10 @@
  * duplicated here), clears any ambient lifetime on the unit (a
  * dispatched unit is never recycled mid-response), drives it to the
  * scene along the road graph, and clears when the service time ends:
- * siren off, fire out, vehicle released back to roaming. Arrival is
+ * siren off, fire out, vehicle released back to roaming with a leaving
+ * time (ambientUntil, the traffic module's ambient convention) so a
+ * requested unit leaves within a bounded time instead of circling near
+ * the player until the far recycle happens to catch it. Arrival is
  * reaching the scene point itself (a shot or a person down can sit
  * mid-edge) or its road node (a building set back from the road). The
  * scene node is kept in its own field (sceneNode) — the walking head
@@ -450,7 +453,7 @@ RC.emergency = (function () {
         if (!edge) {
           /* Path broke (should not happen: same edge set as the search):
            * release the unit and re-queue the emergency. */
-          if (v.mesh.userData) v.mesh.userData.sirenActive = false;
+          releaseUnit(v);
           e.vehicle = null;
           if (e.kind === 'fire' && !e.burning) clearEmergency(e);
           else e.phase = 'pending';
@@ -499,9 +502,22 @@ RC.emergency = (function () {
     if (time >= e.serviceUntil) clearEmergency(e);
   }
 
+  /* Releasing a live unit back to roaming: siren off and a leaving
+   * time, so a requested unit does not circle near the player until
+   * the far recycle happens to catch it (review finding). The leaving
+   * time mirrors the traffic module's ambient lifetime (35-80 s); its
+   * despawn rule then removes the unit out of view after it, or always
+   * 30 s past it — bounded either way. A re-dispatch clears it again
+   * in tryDispatch. */
+  function releaseUnit(v) {
+    if (!v || !v.mesh || !v.mesh.userData) return;
+    v.mesh.userData.sirenActive = false;
+    v.ambientUntil = time + 35 + rand() * 45;
+  }
+
   function clearEmergency(e) {
     var v = e.vehicle;
-    if (v && v.mesh && v.mesh.userData) v.mesh.userData.sirenActive = false;
+    releaseUnit(v);
     if (e.kind === 'fire') extinguishScene(e);
     e.vehicle = null;
     e.phase = 'done';
