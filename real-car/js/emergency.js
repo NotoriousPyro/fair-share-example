@@ -19,9 +19,10 @@
  * dispatched unit is never recycled mid-response), drives it to the
  * scene along the road graph, and clears when the service time ends:
  * siren off, fire out, vehicle released back to roaming with a leaving
- * time (ambientUntil, the traffic module's ambient convention) so a
- * requested unit leaves within a bounded time instead of circling near
- * the player until the far recycle happens to catch it. Arrival is
+ * time counted on this module's own clock (traffic.js keeps a private,
+ * diverging clock, so an absolute ambientUntil cannot be set from here
+ * — review M-4026), handing the unit to traffic's own sweep when the
+ * time expires, out of view when possible. Arrival is
  * reaching the scene point itself (a shot or a person down can sit
  * mid-edge) or its road node (a building set back from the road). The
  * scene node is kept in its own field (sceneNode) — the walking head
@@ -103,6 +104,7 @@ RC.emergency = (function () {
   var randomCount = 0;
   var emergencies = [];
   var markers = [];
+  var leaving = [];       /* released units waiting out their leaving time */
   var scene = null;
 
   function graph() { return RC.data && RC.data.graph; }
@@ -502,17 +504,51 @@ RC.emergency = (function () {
     if (time >= e.serviceUntil) clearEmergency(e);
   }
 
-  /* Releasing a live unit back to roaming: siren off and a leaving
-   * time, so a requested unit does not circle near the player until
-   * the far recycle happens to catch it (review finding). The leaving
-   * time mirrors the traffic module's ambient lifetime (35-80 s); its
-   * despawn rule then removes the unit out of view after it, or always
-   * 30 s past it — bounded either way. A re-dispatch clears it again
-   * in tryDispatch. */
+  /* Releasing a live unit back to roaming: siren off and a leaving time
+   * counted HERE, on this module's own clock. traffic.js keeps its own
+   * clock and does not expose it; the two clocks diverge after a restart
+   * (this module resets its time, traffic does not) and over menu time
+   * (traffic updates in the menu, this module does not). An absolute
+   * ambientUntil set from this module's clock can therefore land in
+   * traffic's past and despawn the unit the moment it is released
+   * (review M-4026). So the leaving time runs on this module's dt and
+   * hands the unit to traffic's own sweep (v.dead) when it expires —
+   * out of view when possible, always within 30 s past it, mirroring
+   * traffic's ambient rule. No traffic.js edit; a re-dispatch drops the
+   * entry (isDispatched below). */
   function releaseUnit(v) {
     if (!v || !v.mesh || !v.mesh.userData) return;
     v.mesh.userData.sirenActive = false;
-    v.ambientUntil = time + 35 + rand() * 45;
+    var until = time + 35 + rand() * 45;
+    for (var i = 0; i < leaving.length; i++) {
+      if (leaving[i].v === v) { leaving[i].until = until; return; }
+    }
+    leaving.push({ v: v, until: until });
+  }
+
+  function leavingTick() {
+    if (!leaving.length) return;
+    var st = (RC.car && RC.car.state) || null;
+    var px = st && st.pos ? st.pos.x : null;
+    var pz = st && st.pos ? st.pos.z : null;
+    var vs = (RC.traffic && RC.traffic.vehicles) || [];
+    for (var i = leaving.length - 1; i >= 0; i--) {
+      var e = leaving[i], v = e.v;
+      var present = false;
+      for (var j = 0; j < vs.length; j++) {
+        if (vs[j] === v) { present = true; break; }
+      }
+      /* recycled or re-dispatched meanwhile: nothing left to time */
+      if (!present || v.dead || isDispatched(v)) { leaving.splice(i, 1); continue; }
+      if (time < e.until) continue;
+      var dx = px === null ? 0 : v.x - px;
+      var dz = pz === null ? 0 : v.z - pz;
+      var outOfView = px === null || dx * dx + dz * dz > 150 * 150;
+      if (outOfView || time > e.until + 30) {
+        v.dead = true;              /* traffic's own sweep removes it */
+        leaving.splice(i, 1);
+      }
+    }
   }
 
   function clearEmergency(e) {
@@ -571,6 +607,7 @@ RC.emergency = (function () {
       else if (e.phase === 'service') serviceTick(e);
       if (e.phase === 'done') emergencies.splice(i, 1);
     }
+    leavingTick();
     flickerMarkers();
   }
 
@@ -592,6 +629,7 @@ RC.emergency = (function () {
       if (e.marker) { removeMarker(e.marker); e.marker = null; }
     }
     emergencies.length = 0;
+    leaving.length = 0;
     time = 0;
     seeded = false;         /* re-arm the schedule on the next update */
     randomCount = 0;
