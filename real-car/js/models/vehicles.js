@@ -346,8 +346,31 @@
 
   /* ---- packed models (js/assets/models.js) ---- */
 
+  /* Shared soft radial blob texture for the contact shadow under each
+   * vehicle. Created lazily on first use; one texture serves every
+   * instance. Same recipe as the player sedan's contact shadow: the
+   * sun shadow mostly hides under the body from the chase view, so
+   * without this blob the vehicle reads as floating. */
+  var contactShadowTex = null;
+  function contactShadowTexture() {
+    if (contactShadowTex) return contactShadowTex;
+    var canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    var context = canvas.getContext('2d');
+    var gradient = context.createRadialGradient(64, 64, 8, 64, 64, 64);
+    gradient.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+    gradient.addColorStop(0.6, 'rgba(0, 0, 0, 0.32)');
+    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 128, 128);
+    contactShadowTex = new THREE.CanvasTexture(canvas);
+    contactShadowTex.colorSpace = THREE.SRGBColorSpace;
+    return contactShadowTex;
+  }
+
   /* Centers the built bounds on the origin, puts their bottom at Y=0,
-   * measures userData.size and enables shadows on every mesh. */
+   * measures userData.size, adds a soft contact shadow blob under the
+   * body and enables shadows on every mesh except that blob. */
   function packedFinish(group, name) {
     group.name = name;
     group.updateMatrixWorld(true);
@@ -363,8 +386,25 @@
     bounds.setFromObject(group);
     var size = bounds.getSize(new THREE.Vector3());
     group.userData.size = { x: size.x, z: size.z, height: size.y };
+    /* Soft contact shadow blob under the body, sized from the measured
+     * footprint. Sits above the road surface (which carries a
+     * polygonOffset depth bias) and pushes itself closer in depth so
+     * it wins the depth test against the road. Excluded from the
+     * shadow-map pass below. */
+    var shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(size.x * 1.25, size.z * 1.10),
+      new THREE.MeshBasicMaterial({
+        map: contactShadowTexture(), transparent: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8
+      })
+    );
+    shadow.name = 'contact-shadow';
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.04;
+    shadow.renderOrder = 1;
+    group.add(shadow);
     group.traverse(function (object) {
-      if (object.isMesh) {
+      if (object.isMesh && object.name !== 'contact-shadow') {
         object.castShadow = true;
         object.receiveShadow = true;
       }
