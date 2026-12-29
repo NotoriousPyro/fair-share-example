@@ -42,10 +42,14 @@
  *   constant part stays below reverse accel so the car is never stranded.
  * - Lateral slip + handbrake (the canon skid trigger):
  *   the velocity vector lags the heading — grip damps the lateral part
- *   quickly in normal driving, the handbrake (Shift) lets the rear
- *   slide and adds decel, GTA-style. state.slip = |lateral m/s| /
- *   max(|speed|, 2) capped at 1.5; state.handbrake mirrors the key.
- *   audio.js skidStateFromGame() reads both every engine() call, so the
+ *   quickly in normal driving; the handbrake (Shift) lets the rear
+ *   slide on constant tyre friction (no lateral cap while sliding — a
+ *   cap would swallow the speed as the car turns and stop it on the
+ *   spot) and adds decel, GTA-style. state.slip = |lateral m/s| /
+ *   max(|speed|, 2) capped at 1.5; state.handbrake mirrors the key;
+ *   state.groundSpeed = speed over the ground, slide included (forward
+ *   speed alone collapses once the car is sideways). audio.js
+ *   skidStateFromGame() reads all three every engine() call, so the
  *   canon skid loop sounds on its own once physics supplies them.
  * - Horn (H): edge-polled from the raw key map (core.js input.state()
  *   only produces steer/throttle/brake) and forwarded to
@@ -107,7 +111,9 @@ RC.car = (function () {
   var HANDBRAKE_DECEL = 7;          /* m/s^2 with the handbrake pulled */
   var HANDBRAKE_YAW = 1.35;         /* yaw multiplier with the handbrake pulled */
   var GRIP_LATERAL = 9;             /* 1/s lateral damping, normal grip */
-  var GRIP_LATERAL_HANDBRAKE = 1.2; /* 1/s lateral damping, handbrake pulled */
+  var SLIDE_DECEL = 8;              /* m/s^2 tyre friction on the slide, handbrake pulled */
+  var RECOVER_DECEL = 14;           /* m/s^2 on the slide once it is let go, until the grip is back */
+  var SLIDE_END = 1;                /* m/s of slide below which normal grip takes over */
   var SLIP_V_FLOOR = 2;             /* m/s denominator floor for the slip ratio */
   var SLIP_MAX = 1.5;               /* cap on the reported slip ratio */
   var CAR_RADIUS = 1.05;            /* collision circle radius, m */
@@ -125,6 +131,7 @@ RC.car = (function () {
   var updateLights = null;
   var cockpit = false;
   var latVel = 0;               /* lateral slide velocity, m/s, + = right */
+  var sliding = false;          /* handbrake slide not caught yet */
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
   var lastCrashReport = -1;
@@ -133,6 +140,7 @@ RC.car = (function () {
     pos: null,
     heading: 0,
     speed: 0,
+    groundSpeed: 0,
     rpm: IDLE_RPM,
     gear: 1,
     steer: 0,
@@ -348,8 +356,10 @@ RC.car = (function () {
     state.steer = 0;
     state.throttle = 0;
     state.slip = 0;
+    state.groundSpeed = 0;
     state.handbrake = false;
     latVel = 0;
+    sliding = false;
     lastCrashReport = -1;
     if (hornDown) {
       hornDown = false;
@@ -438,8 +448,8 @@ RC.car = (function () {
 
     /* The velocity vector lags the heading — that lag is the slip.
        Build the world velocity on the old axes, decompose it on the new
-       ones, and damp the lateral part: quickly with normal grip, slowly
-       with the handbrake pulled (the rear slides, GTA-style). */
+       ones, and damp the lateral part: quickly with normal grip, by
+       plain friction with the handbrake pulled (the rear slides, GTA-style). */
     var oldSin = Math.sin(state.heading), oldCos = Math.cos(state.heading);
     state.heading += yaw;
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
@@ -447,9 +457,17 @@ RC.car = (function () {
     var wvz = -oldCos * v - oldSin * latVel;
     var vLong = wvx * -sinH + wvz * -cosH;
     var vLat = wvx * cosH + wvz * -sinH;
-    vLat *= Math.exp(-(handbrake ? GRIP_LATERAL_HANDBRAKE : GRIP_LATERAL) * dt);
-    var latCap = Math.abs(vLong) * 0.8 + 1.5;
-    latVel = clamp(vLat, -latCap, latCap);
+    sliding = handbrake || (sliding && Math.abs(vLat) > SLIDE_END);
+    if (sliding) {
+      /* constant friction and no cap: a cap would swallow the speed as
+         the car turns sideways and stop it almost on the spot */
+      var slow = (handbrake ? SLIDE_DECEL : RECOVER_DECEL) * dt;
+      latVel = vLat > 0 ? Math.max(0, vLat - slow) : Math.min(0, vLat + slow);
+    } else {
+      vLat *= Math.exp(-GRIP_LATERAL * dt);
+      var latCap = Math.abs(vLong) * 0.8 + 1.5;
+      latVel = clamp(vLat, -latCap, latCap);
+    }
     v = clamp(vLong, -MAX_REVERSE, tuning.maxSpeed);
     state.speed = v;
 
@@ -462,6 +480,9 @@ RC.car = (function () {
     if (!obstacles) buildObstacles();
     if (obstacles) resolveImpacts();
 
+    /* speed over the ground, slide included — the skid audio reads this;
+       forward speed alone collapses once the car is sideways */
+    state.groundSpeed = Math.sqrt(state.speed * state.speed + latVel * latVel);
     state.slip = Math.min(SLIP_MAX,
       Math.abs(latVel) / Math.max(Math.abs(state.speed), SLIP_V_FLOOR));
     absV = Math.abs(state.speed);
