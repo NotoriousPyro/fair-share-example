@@ -13,7 +13,14 @@
    Ammo readout: live magazine/reserve from the weapons module's
    documented RC.weapons.ammoState(), shown in the dash readout only
    while a weapon is equipped; hidden when the module is not loaded
-   or nothing is equipped — no stand-in numbers. */
+   or nothing is equipped — no stand-in numbers.
+   Phone action buttons + cash readout: RELOAD and BUY AMMO sit on the
+   left edge in the phone layout only and drive RC.core.input.keys for
+   the reload/interact codes — the same state the keyboard keys drive,
+   so the weapons module's edge-polled actions fire identically; visible
+   when armed / in shop range. The cash readout shows the save module's
+   wallet in the dash readout, phone layout only, so desktop stays
+   unchanged. */
 window.RC = window.RC || {};
 RC.hud = (function () {
   'use strict';
@@ -47,6 +54,13 @@ RC.hud = (function () {
   var ammoLabelEl = null;
   var ammoValueEl = null;
   var lastAmmo = '';
+  var moneyValueEl = null;
+  var lastMoney = '';
+  var reloadBtn = null;
+  var buyBtn = null;
+  var actionKeys = {};
+  var actionFrame = 0;
+  var coarseQuery = null;
   var arcCache = null;
 
   function el(tag, className, text) {
@@ -239,6 +253,13 @@ RC.hud = (function () {
     ammoBox.appendChild(ammoValueEl);
     readout.appendChild(ammoBox);
     ammoEl = ammoBox;
+    var moneyBox = el('div', 'gear-box');
+    moneyBox.style.display = 'none';
+    moneyBox.appendChild(el('span', 'gear-label', 'Cash'));
+    moneyValueEl = el('span', 'gear', '');
+    moneyValueEl.id = 'cash-value';
+    moneyBox.appendChild(moneyValueEl);
+    readout.appendChild(moneyBox);
     dash.appendChild(readout);
   }
 
@@ -277,6 +298,8 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
+    phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
+    phoneSection.appendChild(controlRow('Buy ammo', 'Buy button in shop range'));
     box.appendChild(phoneSection);
 
     computerSection = el('section', 'controls-section');
@@ -750,6 +773,7 @@ RC.hud = (function () {
     touch.appendChild(steer);
     touch.appendChild(pedals);
     root.appendChild(touch);
+    buildActionButtons();
     document.body.appendChild(root);
 
     buildControls();
@@ -788,6 +812,7 @@ RC.hud = (function () {
 
   function update(carState) {
     if (!root) return;
+    updateActionButtons(carState);
     /* First play shows the controls once, never over the menu. */
     if (!controlsOffered && !RC.save.load().controlsSeen &&
         RC.app && RC.app.getState() === 'play') {
@@ -807,6 +832,7 @@ RC.hud = (function () {
     setStars(RC.police ? RC.police.state.wanted : 0);
     updateObjective();
     updateAmmo();
+    updateMoney();
     drawMinimap(carState, false);
   }
 
@@ -827,6 +853,109 @@ RC.hud = (function () {
       ammoLabelEl.textContent = label;
       ammoValueEl.textContent = value;
     }
+  }
+
+  /* Phone layout test, same formula as syncDeviceSections: narrow viewport
+     or a coarse pointer or touch points. Gates the action buttons and the
+     cash readout so the desktop HUD stays pixel-unchanged. */
+  function isPhone() {
+    if (window.innerWidth < 761) return true;
+    if ((navigator.maxTouchPoints || 0) > 0) return true;
+    if (!coarseQuery && window.matchMedia) {
+      try { coarseQuery = window.matchMedia('(pointer: coarse)'); } catch (e) { coarseQuery = null; }
+    }
+    return !!(coarseQuery && coarseQuery.matches);
+  }
+
+  /* Cash readout: the save module's wallet in the dash readout, phone
+     layout only. */
+  function updateMoney() {
+    if (!moneyValueEl || !moneyValueEl.parentNode) return;
+    var phone = isPhone();
+    moneyValueEl.parentNode.style.display = phone ? '' : 'none';
+    if (!phone) return;
+    var w = RC.save && typeof RC.save.wallet === 'function' ? RC.save.wallet() : 0;
+    var text = '$' + w;
+    if (text !== lastMoney) {
+      lastMoney = text;
+      moneyValueEl.textContent = text;
+    }
+  }
+
+  /* Action buttons (phone layout only): RELOAD and BUY AMMO drive the same
+     input state the keyboard keys drive — RC.core.input.keys for the
+     reload/interact codes — so the weapons module's edge-polled actions
+     fire exactly as with R and E (startReload/tryShopRestock are not
+     exported; the input state is the seam). A released key stays set
+     through one extra update frame so a fast tap cannot fall between
+     two frames. */
+  function pressActionKey(code) {
+    if (!RC.core || !RC.core.input || !RC.core.input.keys) return;
+    RC.core.input.keys[code] = true;
+    actionKeys[code] = { released: false, frame: actionFrame };
+  }
+
+  function releaseActionKey(code) {
+    var k = actionKeys[code];
+    if (k) k.released = true;
+  }
+
+  function clearActionKeys() {
+    actionFrame++;
+    for (var code in actionKeys) {
+      var k = actionKeys[code];
+      if (k.released && actionFrame > k.frame + 1) {
+        if (RC.core && RC.core.input && RC.core.input.keys) {
+          RC.core.input.keys[code] = false;
+        }
+        delete actionKeys[code];
+      }
+    }
+  }
+
+  function actionButton(id, label, ariaLabel, code, top) {
+    var b = holdButton(id, el('span', 'pedal-label', label), function () {
+      pressActionKey(code);
+    }, function () {
+      releaseActionKey(code);
+    }, '');
+    b.style.position = 'absolute';
+    b.style.left = '14px';
+    b.style.top = top;
+    b.style.width = '64px';
+    b.style.height = '64px';
+    b.style.fontSize = '13px';
+    b.setAttribute('aria-label', ariaLabel);
+    b.style.display = 'none';
+    root.appendChild(b);
+    return b;
+  }
+
+  function buildActionButtons() {
+    var keys = (RC.data && RC.data.inputMap && RC.data.inputMap.keys) || {};
+    var reloadCode = (keys.reload && keys.reload[0]) || 'KeyR';
+    var interactCode = (keys.interact && keys.interact[0]) || 'KeyE';
+    var price = 50;
+    var tuning = RC.data && RC.data.tuning;
+    var pistol = tuning && tuning.weapons && tuning.weapons.pistol;
+    if (pistol && pistol.shop && typeof pistol.shop.price === 'number') price = pistol.shop.price;
+    reloadBtn = actionButton('btn-reload', 'Reload', 'Reload (R)', reloadCode, '34%');
+    buyBtn = actionButton('btn-buy', 'Buy $' + price, 'Buy ammo (E)', interactCode, 'calc(34% + 76px)');
+  }
+
+  function updateActionButtons(carState) {
+    clearActionKeys();
+    var phone = isPhone();
+    var armed = !!(RC.weapons && RC.weapons.state && RC.weapons.state.equipped);
+    if (reloadBtn) reloadBtn.style.display = phone && armed ? '' : 'none';
+    var inRange = false;
+    var shop = RC.data && RC.data.pois && RC.data.pois.shop;
+    if (shop && carState && carState.pos) {
+      var dx = shop.x - carState.pos.x, dz = shop.z - carState.pos.z;
+      var r = shop.radius || 10;
+      inRange = dx * dx + dz * dz <= r * r;
+    }
+    if (buyBtn) buyBtn.style.display = phone && inRange ? '' : 'none';
   }
 
   function setStars(n) {
