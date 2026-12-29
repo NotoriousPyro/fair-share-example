@@ -26,11 +26,13 @@
  *   barriers at z=-570/+570 and outside the +/-580 playable extent
  *   (map section 1), so no spawns there.
  * - emergency: the ambulance is based at the hospital driveway edge
- *   C33-C34 (node C34; mission-texts.md puts Dispatch at the hospital).
- *   The firetruck spawn at node C44 (4th Ave & South St) is an honest
- *   derivation choice, not doc-grounded: no fire-station, depot or
- *   warehouse POI exists in any canonical doc — move this spawn if the
- *   world places a service base.
+ *   C33-C34 (node C34; mission-texts.md puts Dispatch at the hospital),
+ *   with a second starting point at node C51 (1st Ave & South St, the
+ *   southwest corner) so a dispatch request still has an out-of-sight
+ *   spawn when the player can see the hospital. The firetruck spawn at
+ *   node C44 (4th Ave & South St) is an honest derivation choice, not
+ *   doc-grounded: no fire-station, depot or warehouse POI exists in any
+ *   canonical doc — move this spawn if the world places a service base.
  * vehicleType is one of the RC.models.vehicles types: sedan, van,
  * ambulance, firetruck. No cruiser spawns: police vehicles are spawned
  * by the police module, not by ambient traffic.
@@ -92,6 +94,7 @@ RC.data.routes = {
     { nodeId: 'H2', vehicleType: 'sedan', area: 'highway' },
     { nodeId: 'H4', vehicleType: 'van', area: 'highway' },
     { nodeId: 'C34', vehicleType: 'ambulance', area: 'city' },
+    { nodeId: 'C51', vehicleType: 'ambulance', area: 'city' },
     { nodeId: 'C44', vehicleType: 'firetruck', area: 'city' }
   ],
   densities: { city: 6, country: 2, highway: 4 },
