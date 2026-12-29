@@ -53,6 +53,36 @@
  *     activates as soon as those RC.models.* exist — adding their
  *     <script> tags is all that is needed.
  *
+ * Performance (leader ruling M-1819, plan addendum 17 — binding;
+ * bands pinned across the LOD tasks: full <60 m, mid 60-150 m, far
+ * >150 m, measured from the placed origin):
+ *   - Distance LOD: building and nature factories (models/buildings.js,
+ *     models/nature.js) return THREE.LOD with the pinned bands, so
+ *     placements get LOD automatically. This file's backdrop treeline
+ *     (backdropTree) is also a THREE.LOD with the same bands — all
+ *     three levels keep the trunk + two-cone silhouette; only segment
+ *     counts drop (full 6/7, mid 4/5, far 3/4). The 60 m switch is
+ *     below fog near, so mid keeps the full shape pixel-close; far
+ *     drops castShadow (always outside the ±130 m shadow camera).
+ *     Materials are shared across levels within a tree.
+ *   - Occlusion culling: three.js frustum-culls objects outside the
+ *     view; this file adds distance culling for the rest. Small props
+ *     (traffic-light heads, streetlight poles, backdrop trees, rail
+ *     tracks) register in `cullables` at build time; the frame tick
+ *     hides them beyond scene.fog.far + 20 m — fully fogged means
+ *     invisible, so drawing them is pure waste. Throttled to ~5 Hz;
+ *     the cull distance reads fog.far live so day-cycle and weather
+ *     changes apply without re-registration. The 20 m margin keeps
+ *     the switch hidden inside the fog ramp, never at a visible edge.
+ *   - Tree placement check (matador M-3734/M-3825): nature.tree
+ *     placements are tested against roads (nearestRoad centerline
+ *     distance vs class half-width + sidewalk + crown margin) and the
+ *     two park-path decals before placement; trees on pavement are
+ *     dropped. Guardrails (1,036 post meshes) are the largest
+ *     remaining per-mesh cost — their length (1,140 m) makes
+ *     center-based distance culling incorrect, so they are left to
+ *     frustum culling; merging their post geometry is the follow-up.
+ *
  * Consumer notes:
  *   - startPose() returns the sec.9 START pose: right lane of 1st Ave at
  *     (-497,-150), heading 0 = north (-Z), matching the car heading
@@ -127,6 +157,12 @@ RC.world = (function () {
   var startPos = null;
   var startHeading = 0;
   var t0 = nowMs();
+  /* Distance-culling registry (occlusion culling, leader ruling
+     M-1819): small props register {obj, x, z} at build time; the tick
+     hides them beyond the current fog far — fully fogged means
+     invisible, so drawing them is pure waste. */
+  var cullables = [];
+  var lastCullMs = 0;
 
   function nowMs() {
     return (typeof performance !== 'undefined' && performance.now)
@@ -704,6 +740,7 @@ RC.world = (function () {
         );
         head.rotation.y = Math.atan2(ux, uz);
         root.add(head);
+        cullables.push({ obj: head, x: head.position.x, z: head.position.z });
         if (head.userData && head.userData.lamps) {
           lights.push({
             node: id,
@@ -822,6 +859,7 @@ RC.world = (function () {
         pole.position.set(400, 0, z);
         pole.rotation.y = s === 0 ? 0 : Math.PI; /* arms east / west */
         root.add(pole);
+        cullables.push({ obj: pole, x: 400, z: z });
       }
     }
     /* city arterials: every 60 m, alternating sides, arm over the road */
@@ -849,34 +887,86 @@ RC.world = (function () {
         p2.position.set(px, 0, pz);
         p2.rotation.y = prot;
         root.add(p2);
+        cullables.push({ obj: p2, x: px, z: pz });
         side = -side;
       }
     }
   }
 
+  /* Backdrop tree as a THREE.LOD with the pinned bands (leader ruling
+     M-1819, plan addendum 17: full <60 m, mid 60-150 m, far >150 m,
+     same as models/buildings.js and models/nature.js). The tree line
+     sits at the map edge (+/-562), so from anywhere in the driveable
+     area these trees span all three bands — the renderer switches
+     levels automatically by camera distance. All three levels keep
+     the trunk + two-cone silhouette; only segment counts drop.
+     Materials are shared across levels within a tree (the file
+     convention is per-call creation, not per-level). castShadow is on
+     for full+mid (the shadow camera reaches +/-130 m) and off for far
+     (always outside it). */
   function backdropTree(x, z, seed) {
-    var g = new THREE.Group();
     var h = 5 + hash01(seed) * 4;
     var trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 1 });
     var leafMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color().setHSL(0.28 + hash01(seed + 7) * 0.06, 0.55, 0.13 + hash01(seed + 3) * 0.07),
       roughness: 1
     });
+    var lod = new THREE.LOD();
+    lod.name = 'backdrop-tree';
+    /* Full (<60 m): today's geometry — 6-segment trunk, two 7-segment
+       crown cones. */
+    var full = new THREE.Group();
     var trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.2, 6), trunkMat);
     trunk.position.y = 1.1;
     trunk.castShadow = true;
-    g.add(trunk);
+    full.add(trunk);
     var c1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, h * 0.6, 7), leafMat);
     c1.position.y = 2.2 + h * 0.3;
     c1.castShadow = true;
-    g.add(c1);
+    full.add(c1);
     var c2 = new THREE.Mesh(new THREE.ConeGeometry(1.4, h * 0.45, 7), leafMat);
     c2.position.y = 2.2 + h * 0.62;
     c2.castShadow = true;
-    g.add(c2);
-    g.position.set(x, 0, z);
-    g.rotation.y = hash01(seed + 11) * Math.PI * 2;
-    return g;
+    full.add(c2);
+    lod.addLevel(full, 0);
+    /* Mid (60-150 m): same two-cone silhouette as full, fewer
+       segments (4-segment trunk, 5-segment cones). Fog starts at
+       90 m, so the 60 m switch is NOT fog-hidden — the mid level
+       keeps the full level's shape to stay pixel-close at the
+       boundary; only the segment count drops. */
+    var mid = new THREE.Group();
+    var midTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.2, 4), trunkMat);
+    midTrunk.position.y = 1.1;
+    midTrunk.castShadow = true;
+    mid.add(midTrunk);
+    var midC1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, h * 0.6, 5), leafMat);
+    midC1.position.y = 2.2 + h * 0.3;
+    midC1.castShadow = true;
+    mid.add(midC1);
+    var midC2 = new THREE.Mesh(new THREE.ConeGeometry(1.4, h * 0.45, 5), leafMat);
+    midC2.position.y = 2.2 + h * 0.62;
+    midC2.castShadow = true;
+    mid.add(midC2);
+    lod.addLevel(mid, 60);
+    /* Far (>150 m): same trunk + two-cone silhouette as full/mid,
+       fewest segments (3-segment trunk, 4-segment cones). The trunk
+       stays — without it the crown cones read as floating in the air
+       (matador M-3825). No castShadow: the shadow camera (±130 m)
+       never reaches this band. */
+    var far = new THREE.Group();
+    var farTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.2, 3), trunkMat);
+    farTrunk.position.y = 1.1;
+    far.add(farTrunk);
+    var farC1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, h * 0.6, 4), leafMat);
+    farC1.position.y = 2.2 + h * 0.3;
+    far.add(farC1);
+    var farC2 = new THREE.Mesh(new THREE.ConeGeometry(1.4, h * 0.45, 4), leafMat);
+    farC2.position.y = 2.2 + h * 0.62;
+    far.add(farC2);
+    lod.addLevel(far, 150);
+    lod.position.set(x, 0, z);
+    lod.rotation.y = hash01(seed + 11) * Math.PI * 2;
+    return lod;
   }
 
   function buildBackdrop() {
@@ -902,6 +992,7 @@ RC.world = (function () {
         var tree = backdropTree(x, z, seed);
         tree.scale.setScalar(0.92 + hash01(seed + 19) * 0.16);
         root.add(tree);
+        cullables.push({ obj: tree, x: x, z: z });
         seed++;
       }
     }
@@ -912,7 +1003,10 @@ RC.world = (function () {
     /* a few trees across the tracks' south end (z=-340): the map fades
        both track ends into the tree line */
     for (var t = 0; t < 6; t++) {
-      root.add(backdropTree(-560 + t * 4.5, -336 - (t % 2) * 3, 7000 + t));
+      var tx = -560 + t * 4.5, tz = -336 - (t % 2) * 3;
+      var extraTree = backdropTree(tx, tz, 7000 + t);
+      root.add(extraTree);
+      cullables.push({ obj: extraTree, x: tx, z: tz });
     }
     if (RC.models && RC.models.backdrop &&
         typeof RC.models.backdrop.hillRidge === 'function') {
@@ -966,6 +1060,29 @@ RC.world = (function () {
     }
   }
 
+  /* Placement check (matador M-3734/M-3825): no tree may stand on
+     paved paths, sidewalks or roads — trunk OR crown. Returns true
+     when the position is on or too close to a paved surface. Checks
+     the road graph via nearestRoad (centerline distance vs class
+     half-width + 3 m sidewalk + 2.5 m crown margin) and the two
+     park-path decals (hardcoded in buildGuardedExtras: 84 m x 3 m
+     crossing at (-450,-150); margin is path half-width 1.5 + crown
+     radius 2.1 rounded up to 2.5). */
+  function treeOnPaved(x, z) {
+    var near = nearestRoad({ x: x, z: z });
+    if (near && near.dist < Infinity) {
+      var widths = (RC.roads && RC.roads.widths) || {};
+      var half = (widths[near['class']] || 12) / 2;
+      if (near.dist < half + 3 + 2.5) return true;
+    }
+    var PATH_HALF = 1.5 + 2.5; /* path half-width + crown margin */
+    /* Path along X at z=-150, x in [-492, -408] */
+    if (x >= -492 && x <= -408 && Math.abs(z + 150) < PATH_HALF) return true;
+    /* Path along Z at x=-450, z in [-192, -108] */
+    if (z >= -192 && z <= -108 && Math.abs(x + 450) < PATH_HALF) return true;
+    return false;
+  }
+
   function buildPlacements() {
     var list = (RC.data && RC.data.placements) || [];
     if (!RC.models) return;
@@ -975,6 +1092,8 @@ RC.world = (function () {
       var coll = RC.models[parts[0]];
       var fn = coll && coll[parts[1]];
       if (typeof fn !== 'function') continue; /* model file not merged */
+      /* Tree placement check: drop trees on paved paths/roads. */
+      if (p.model === 'nature.tree' && treeOnPaved(p.x, p.z)) continue;
       var obj;
       if (p.model === 'nature.fence') obj = fn(p.variant);       /* variant = length */
       else if (p.model === 'nature.tree') obj = fn(p.variant);
@@ -1090,9 +1209,11 @@ RC.world = (function () {
       var t1 = M.railway.railTrack(220);
       t1.position.set(-552, 0, -450);
       root.add(t1);
+      cullables.push({ obj: t1, x: -552, z: -450, reach: 110 });
       var t2 = M.railway.railTrack(220);
       t2.position.set(-546, 0, -450);
       root.add(t2);
+      cullables.push({ obj: t2, x: -546, z: -450, reach: 110 });
     }
 
     if (M.decals) {
@@ -1299,11 +1420,39 @@ RC.world = (function () {
     if (cam) skyDome.position.set(cam.position.x, 0, cam.position.z);
   }
 
+  /* Distance culling (occlusion culling, leader ruling M-1819): props
+     beyond the current fog far are fully fogged — invisible — so skip
+     drawing them. three.js already frustum-culls objects outside the
+     view; this catches the rest (in-frustum but beyond fog). Runs
+     throttled (~5 Hz): distances change slowly at driving speed. The
+     cull distance reads scene.fog.far live, so day-cycle and weather
+     fog changes apply without re-registration. A 20 m margin keeps
+     the switch hidden inside the fog ramp, never at a visible edge. */
+  function cullDistantProps() {
+    var cam = RC.camera && RC.camera.camera;
+    if (!cam || !scene || !scene.fog) return;
+    var far = scene.fog.far;
+    if (typeof far !== 'number' || far <= 0) return;
+    var cx = cam.position.x, cz = cam.position.z;
+    for (var i = 0; i < cullables.length; i++) {
+      var c = cullables[i];
+      var dx = c.x - cx, dz = c.z - cz;
+      /* reach: half length of a long prop, so its near end counts */
+      var limit = far + 20 + (c.reach || 0);
+      c.obj.visible = (dx * dx + dz * dz) < limit * limit;
+    }
+  }
+
   function tick() {
     if (!built) return;
     updateLamps();
     followSun();
     followSky();
+    var now = nowMs();
+    if (now - lastCullMs > 200) {
+      lastCullMs = now;
+      cullDistantProps();
+    }
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
   }
 
