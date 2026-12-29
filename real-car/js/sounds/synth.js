@@ -22,8 +22,10 @@
  *                         'fire' (fast yelp 1050-1750 Hz with a 0.2 s
  *                         silence, 0.7 s cycle). Patterns are scheduled on
  *                         the absolute audio clock ~10 minutes ahead with
- *                         a fixed phase offset from id; fade-in 0.08 s,
- *                         fade-out 0.25 s. setPosition applies the doc's
+ *                         a fixed phase offset from id, so each voice starts
+ *                         mid-cycle inside the pattern; fade-in 0.08 s to the
+ *                         level for its distance, fade-out 0.25 s.
+ *                         setPosition applies the doc's
  *                         distance attenuation (full at 5 m, silent at
  *                         150 m), distance low-pass 8000->1200 Hz and pan
  *                         clamp(relX/30,-1,1)*0.8. At most 4 sirens sound
@@ -422,13 +424,20 @@
       osc.connect(gate); gate.connect(srcLp); srcLp.connect(distLp); distLp.connect(gain);
       if (pan) { gain.connect(pan); pan.connect(master); } else { gain.connect(master); }
 
-      var t0 = ctx.currentTime + 0.08 + h.phase * pat.cycle;
-      var cycles = Math.ceil(SIREN_HORIZON / pat.cycle);
+      /* Start at once and begin the pattern mid-cycle: the phase offset
+         shifts the schedule into the past instead of delaying the start,
+         so a new siren sounds within the 0.08 s fade-in whatever its id
+         (events scheduled in the past apply immediately, in order, and
+         ramps spanning now interpolate through it). */
+      var t0 = ctx.currentTime + 0.08;
+      var cycles = Math.ceil(SIREN_HORIZON / pat.cycle) + 1;
       for (var k = 0; k < cycles; k++) {
-        pat.schedule(osc.frequency, t0 + k * pat.cycle, gate.gain);
+        pat.schedule(osc.frequency, t0 + (k - h.phase) * pat.cycle, gate.gain);
       }
       gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.exponentialRampToValueAtTime(pat.near, t0 + 0.08);
+      /* fade in to the level for the handle's current distance, not the
+         full near gain - a far siren must not pop at full loudness */
+      gain.gain.exponentialRampToValueAtTime(Math.max(handle.level, 0.0001), t0 + 0.08);
       osc.start(t0);
       return { osc: osc, gate: gate, srcLp: srcLp, distLp: distLp, gain: gain, pan: pan };
     }
@@ -461,11 +470,13 @@
       level: pat.near,
       stopped: false,
       setPosition: function (d, relX) {
+        /* level first: build() fades in to handle.level, so a handle built
+           on this call starts at the level for its distance, not at full */
+        var att = Math.pow(clamp(1 - (d - 5) / 145, 0, 1), 2);
+        handle.level = pat.near * att;
         var n = ensure();
         if (!n) return;
         var t = ctx.currentTime;
-        var att = Math.pow(clamp(1 - (d - 5) / 145, 0, 1), 2);
-        handle.level = pat.near * att;
         n.gain.gain.setTargetAtTime(Math.max(handle.level, 0.0001), t, 0.05);
         n.distLp.frequency.setTargetAtTime(8000 + (1200 - 8000) * clamp((d - 5) / 145, 0, 1), t, 0.05);
         if (n.pan) n.pan.pan.setTargetAtTime(clamp((relX || 0) / 30, -1, 1) * 0.8, t, 0.05);
