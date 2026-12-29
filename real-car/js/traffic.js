@@ -401,6 +401,77 @@ RC.traffic = (function () {
     return (RC.car && RC.car.state && RC.car.state.pos) || null;
   }
 
+  /* Emergency overtake (maker choice kept simple): a siren-active
+     emergency vehicle eases into the adjacent lane to pass a slow or
+     stopped vehicle — or a stopped player — ahead in its lane, and
+     returns once the blocker is clearly behind. When the adjacent lane
+     is not free it waits; the keep-distance block below holds it
+     there. Dormant until dispatch sets userData.sirenActive. Returns
+     the swerve target to hold this frame, 0 when not overtaking. */
+  function overtakeSwerve(v, f, pp) {
+    var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
+    if (!v.emergency || !sirenOn) { v.overtake = null; return 0; }
+    var blocker = v.overtake;
+    if (blocker === 'player' && !pp) blocker = v.overtake = null;
+    if (blocker && blocker !== 'player' && blocker.dead) blocker = v.overtake = null;
+    if (!blocker && (v.swerve || 0) > -1.0) {
+      /* Look far enough ahead to commit before the player avoidance
+         would steer this unit right (siren units do not pull right for
+         a parked player — see updateVehicle). Never acquire while
+         already swerved left (mid-pass or returning), so a car parked
+         in the oncoming lane is never taken as a blocker. */
+      var best = null, bestD = 30;
+      for (var i = 0; i < vehicles.length; i++) {
+        var o = vehicles[i];
+        if (o === v || o.dead || o.speed >= 2) continue;
+        var ox = o.x - v.x, oz = o.z - v.z;
+        var od = Math.sqrt(ox * ox + oz * oz);
+        if (od >= bestD) continue;
+        var oa = ox * f.x + oz * f.z;
+        var ol = ox * -f.z + oz * f.x;
+        /* in my lane or pulled right to yield, not in the oncoming lane */
+        if (oa > 0 && ol > -1.5 && ol < 3.0) { best = o; bestD = od; }
+      }
+      if (pp) {
+        var px = pp.x - v.x, pz = pp.z - v.z;
+        var pd = Math.sqrt(px * px + pz * pz);
+        var pa = px * f.x + pz * f.z;
+        var pl = px * -f.z + pz * f.x;
+        var ps = RC.car && RC.car.state ? Math.abs(RC.car.state.speed || 0) : 99;
+        if (pd < bestD && pa > 0 && pl > -1.5 && pl < 3.0 && ps < 2) { best = 'player'; bestD = pd; }
+      }
+      if (best) v.overtake = blocker = best;
+    }
+    if (!blocker) return 0;
+    var bx = (blocker === 'player' ? pp.x : blocker.x) - v.x;
+    var bz = (blocker === 'player' ? pp.z : blocker.z) - v.z;
+    var ba = bx * f.x + bz * f.z;
+    if (ba < -3 || ba > 25) { v.overtake = null; return 0; }   /* behind, or pulled away: back to lane */
+    /* the blocker moves off again: drop the pass while still behind it
+       (alongside, the pass is completed instead) */
+    var bSpeed = blocker === 'player'
+      ? (RC.car && RC.car.state ? Math.abs(RC.car.state.speed || 0) : 0)
+      : blocker.speed;
+    if (ba > 4 && bSpeed >= 2) { v.overtake = null; return 0; }
+    /* Keep testing the adjacent lane until the pass is committed AND
+       the blocker is alongside: an oncoming car appearing during the
+       swing still aborts it (swerving back while the blocker is ahead
+       is safe), but once alongside there is no abort — cutting back
+       would hit the blocker. Cars in my own lane do not occupy the
+       lane I would swerve into. */
+    if ((v.swerve || 0) > -1.0 || ba > 4) {
+      for (var j = 0; j < vehicles.length; j++) {
+        var w = vehicles[j];
+        if (w === v || w.dead || w === blocker) continue;
+        var wx = w.x - v.x, wz = w.z - v.z;
+        var wa = wx * f.x + wz * f.z;
+        if (wa < -8 || wa > 35) continue;
+        if (wx * -f.z + wz * f.x < -1.0) return 0;   /* adjacent lane occupied: wait */
+      }
+    }
+    return -2 * LANE;   /* adjacent lane center is one lane-width left */
+  }
+
   function updateVehicle(v, dt) {
     var key = edgeKey(v.edge.a, v.edge.b);
     var poly = polylines[key];
@@ -462,7 +533,28 @@ RC.traffic = (function () {
        Normal oncoming passing in the other lane projects a wide
        separation and is left alone. */
     var pp = playerPos();
-    if (pp && RC.car && RC.car.state && typeof RC.car.state.heading === 'number') {
+    /* an emergency vehicle committed to a pass (helper below) holds its
+       lane until the blocker is behind; the player avoidance must not
+       steer it back into what it is passing. When the blocker is the
+       parked player, the pass owns the interaction entirely — a moving
+       player still gets the projection below. */
+    var midOvertake = !!(v.overtake && (v.swerve || 0) < -1.0);
+    var passingPlayer = midOvertake && v.overtake === 'player' &&
+      !(RC.car && RC.car.state && Math.abs(RC.car.state.speed || 0) >= 2);
+    /* A siren-active emergency does not pull right for a parked player
+       ahead in its lane: the overtake below owns passing them (left
+       when the adjacent lane is free, a wait behind them when it is
+       not). The projection's hard stop still guards the player. */
+    var sirenUnit = !!(v.emergency && v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
+    var parkedPlayerAhead = false;
+    if (sirenUnit && pp && RC.car && RC.car.state) {
+      var ppx = pp.x - v.x, ppz = pp.z - v.z;
+      parkedPlayerAhead = Math.abs(RC.car.state.speed || 0) < 2 &&
+        ppx * f.x + ppz * f.z > 0 &&
+        ppx * ppx + ppz * ppz < 45 * 45 &&
+        Math.abs(ppx * -f.z + ppz * f.x) < 2.6;
+    }
+    if (pp && !passingPlayer && RC.car && RC.car.state && typeof RC.car.state.heading === 'number') {
       var cst = RC.car.state;
       var pvx = -Math.sin(cst.heading) * cst.speed;
       var pvz = -Math.cos(cst.heading) * cst.speed;
@@ -475,12 +567,25 @@ RC.traffic = (function () {
           var cx = rx2 + rvx * tStar, cz = rz2 + rvz * tStar;
           if (cx * cx + cz * cz < 2.6 * 2.6) {
             var room = widthOf(cls) / 2 - LANE - 1.0;
-            if (room > 0.4) {
+            if (midOvertake) {
+              /* mid-pass: hold the lane and stop rather than steer
+                 back into the vehicle being passed */
+              v.swerveTarget = v.swerve;
+              if (tStar < 0.6) {
+                v.speed = 0;
+                placeVehicle(v);
+                return;
+              }
+            } else if (room > 0.4) {
               /* swerve within the road, earlier and further the closer
                  the course; the target is set before any stop so a
                  stopped vehicle holds its swerve instead of drifting
-                 back into the player's path */
-              v.swerveTarget = Math.min(room, 1.2 + (3 - tStar) * 0.8);
+                 back into the player's path. A siren unit with a
+                 parked player ahead keeps its lane instead — the
+                 overtake passes them, and the stop below still guards. */
+              if (!parkedPlayerAhead) {
+                v.swerveTarget = Math.min(room, 1.2 + (3 - tStar) * 0.8);
+              }
               if (tStar < 0.6) {
                 v.speed = 0;         /* imminent: stop, holding the swerve */
                 placeVehicle(v);
@@ -499,7 +604,7 @@ RC.traffic = (function () {
          mid-approach, and the swerve must not decay back into the
          player's path while they pass. Released once the player is
          clearly behind or far away, so the vehicle returns to its lane. */
-      if (!v.swerveTarget && (v.swerve || 0) > 0.05) {
+      if (!v.swerveTarget && !parkedPlayerAhead && (v.swerve || 0) > 0.05) {
         var hdx = pp.x - v.x, hdz = pp.z - v.z;
         var hdist = Math.sqrt(hdx * hdx + hdz * hdz);
         var hahead = hdx * f.x + hdz * f.z;
@@ -511,7 +616,7 @@ RC.traffic = (function () {
 
     /* player avoidance: slow for the player ahead in the lane, hard
        stop close in — traffic never drives through the player */
-    if (pp) {
+    if (pp && !passingPlayer) {
       var rx = pp.x - v.x, rz = pp.z - v.z;
       var dist = Math.sqrt(rx * rx + rz * rz);
       var ahead = rx * f.x + rz * f.z;
@@ -519,6 +624,7 @@ RC.traffic = (function () {
       /* hard stop only for the player directly ahead in this lane —
          oncoming traffic in the other lane passes without stopping */
       if (dist < 4.2 && ahead > -0.5 && lateral < 2.6) {
+        if (midOvertake) v.swerveTarget = v.swerve;   /* hold the pass lane */
         v.speed = 0;
         placeVehicle(v);
         return;
@@ -531,25 +637,35 @@ RC.traffic = (function () {
     /* yield to an approaching siren-active emergency vehicle behind in
        the same lane (leader ruling; maker choice kept simple): stop and
        pull toward the edge while it passes. Dormant until dispatch sets
-       userData.sirenActive on the emergency vehicle. */
-    for (var yi = 0; yi < vehicles.length; yi++) {
-      var ev = vehicles[yi];
-      if (ev === v || ev.dead || !ev.emergency) continue;
-      if (!ev.mesh || !ev.mesh.userData || !ev.mesh.userData.sirenActive) continue;
-      if (ev.edge !== v.edge || ev.dir !== v.dir) continue;
-      var ydx = v.x - ev.x, ydz = v.z - ev.z;
-      var yAhead = ydx * f.x + ydz * f.z;      /* I am ahead of it */
-      var yLat = Math.abs(ydx * -f.z + ydz * f.x);
-      if (yAhead > 0 && yAhead < 25 && yLat < 2.6) {
-        var yRoom = widthOf(cls) / 2 - LANE - 1.0;
-        if (yRoom > 0.4) {
-          v.swerveTarget = Math.max(v.swerveTarget || 0, yRoom);
+       userData.sirenActive on the emergency vehicle. Siren units do not
+       yield to each other — two of them would wait for each other
+       forever at a crossing; the one behind passes via the overtake. */
+    if (!sirenUnit) {
+      for (var yi = 0; yi < vehicles.length; yi++) {
+        var ev = vehicles[yi];
+        if (ev === v || ev.dead || !ev.emergency) continue;
+        if (!ev.mesh || !ev.mesh.userData || !ev.mesh.userData.sirenActive) continue;
+        if (ev.edge !== v.edge || ev.dir !== v.dir) continue;
+        var ydx = v.x - ev.x, ydz = v.z - ev.z;
+        var yAhead = ydx * f.x + ydz * f.z;      /* I am ahead of it */
+        var yLat = Math.abs(ydx * -f.z + ydz * f.x);
+        if (yAhead > 0 && yAhead < 25 && yLat < 2.6) {
+          var yRoom = widthOf(cls) / 2 - LANE - 1.0;
+          if (yRoom > 0.4) {
+            v.swerveTarget = Math.max(v.swerveTarget || 0, yRoom);
+          }
+          v.speed = 0;
+          placeVehicle(v);
+          return;
         }
-        v.speed = 0;
-        placeVehicle(v);
-        return;
       }
     }
+
+    /* emergency overtake: pass a slow vehicle or a stopped player ahead
+       in the lane when the adjacent lane is free (helper above); the
+       swerve eases back once the blocker is behind */
+    var ovTarget = overtakeSwerve(v, f, pp);
+    if (ovTarget) v.swerveTarget = Math.min(v.swerveTarget || 0, ovTarget);
 
     /* keep distance from other vehicles ahead */
     for (var i = 0; i < vehicles.length; i++) {
