@@ -29,6 +29,14 @@
  * original camera. The vignette camera aspect follows window resizes
  * through RC.core.onResize.
  *
+ * Sky and ground (T-184): each vignette gets a gradient sky dome (canvas
+ * gradient from RC.data.atmosphere sky topColor to horizonColor on the
+ * inside of a large sphere, same approach as world.js buildSky) and a
+ * textured ground plane (grass for the yard cards, asphalt for the
+ * cockpit card) large enough that the scene fog hides its edge. Props
+ * get soft blob contact shadows (dark discs at ground level) since the
+ * sun shadow map does not reach the isolated vignette.
+ *
  * Sounds (js/sounds/ambience.js, registered on RC.synth): card 1 plays
  * RC.synth.birds() plus RC.synth.bounce() on entry and a softening
  * bounce every ~2.2 s while the card shows; card 2 plays
@@ -147,6 +155,94 @@
     if (g.parent) g.parent.remove(g);
   }
 
+  function canvasTexture(w, h, draw) {
+    if (typeof document === 'undefined') return null;
+    var c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    draw(c.getContext('2d'), w, h);
+    var t = new THREE.CanvasTexture(c);
+    if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  }
+
+  /* Gradient sky dome, same approach as world.js buildSky: a canvas
+   * gradient from the atmosphere top color down to the horizon color,
+   * mapped onto the inside of a large sphere. fog:false so the dome
+   * keeps its gradient; the scene fog blends the ground edge into the
+   * horizon band instead of a hard line. */
+  function buildSkyDome(cx, cy, cz) {
+    var atmo = RC.data && RC.data.atmosphere;
+    var top = (atmo && atmo.sky && atmo.sky.topColor) || '#72a7d8';
+    var horizon = (atmo && atmo.sky && atmo.sky.horizonColor) || '#9ec4e4';
+    var tex = canvasTexture(4, 256, function (g, w, h) {
+      var grad = g.createLinearGradient(0, 0, 0, h);
+      /* CanvasTexture flipY=true maps canvas top to sphere top pole.
+       * The world.js stops (0, 0.45, 1) put the horizon color above the
+       * equator, so a slightly-downward camera only ever sees flat
+       * horizon color. Extend the top color past the equator (stop at
+       * 0.72) so the gradient reads from the vignette camera angle
+       * while keeping the same atmosphere palette. */
+      grad.addColorStop(0, top);
+      grad.addColorStop(0.72, horizon);
+      grad.addColorStop(1, horizon);
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+    });
+    var mat = new THREE.MeshBasicMaterial({
+      side: THREE.BackSide, fog: false, depthWrite: false
+    });
+    if (tex) mat.map = tex; else mat.color = new THREE.Color(horizon);
+    var dome = new THREE.Mesh(new THREE.SphereGeometry(600, 24, 16), mat);
+    dome.name = 'intro-sky';
+    dome.renderOrder = -1000;
+    dome.frustumCulled = false;
+    dome.position.set(cx, cy, cz);
+    return dome;
+  }
+
+  /* Ground plane per scene. Cards 1-2 are the yard (grass); card 3 is
+   * the car on the road at the player start (asphalt). The plane is
+   * large enough that the scene fog (far 420) fully hides its edge, so
+   * no hard horizon line shows against the sky dome. */
+  function buildGround(tx, tz, cardIndex) {
+    var mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
+    var texFn = cardIndex === 2
+      ? (RC.textures && RC.textures.asphalt)
+      : (RC.textures && RC.textures.grass);
+    if (typeof texFn === 'function') {
+      var tex = texFn();
+      tex.repeat.set(150, 150);
+      mat.map = tex;
+    } else {
+      mat.color = new THREE.Color(cardIndex === 2 ? 0x3a3a3e : 0x4a7c3a);
+    }
+    var ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), mat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(tx, 0, tz);
+    ground.receiveShadow = true;
+    ground.name = 'intro-ground';
+    return ground;
+  }
+
+  /* Soft blob contact shadow under a prop. The scene sun shadow map does
+   * not reach the isolated vignette (the live world is hidden), so each
+   * prop gets a small dark disc at ground level to anchor it visually —
+   * same trick the packed car model uses for its shadow. */
+  function buildBlobShadow(x, z, radius) {
+    var mat = new THREE.MeshBasicMaterial({
+      color: 0x000000, transparent: true, opacity: 0.28,
+      depthWrite: false, fog: true
+    });
+    var mesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 20), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, 0.02, z);
+    mesh.renderOrder = 1;
+    mesh.name = 'intro-blob-shadow';
+    return mesh;
+  }
+
   function buildProp(p) {
     var parts = String(p.model).split('.');
     var coll = RC.models && RC.models[parts[0]];
@@ -166,18 +262,13 @@
     vigGroup = new THREE.Group();
     vigGroup.name = 'intro-vignette';
 
-    /* own ground plane under the vignette (the live world is hidden,
-       so this is never coplanar with it) */
+    /* sky dome + textured ground under the vignette (the live world is
+       hidden, so these are never coplanar with it); the dome follows the
+       camera so the gradient always surrounds the view */
     var t = d.camera.target;
-    var groundCss = i === 2 ? 0x3a3a3e : 0x6a8a5a;
-    var ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(400, 400),
-      new THREE.MeshStandardMaterial({ color: groundCss, roughness: 1 })
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set(t.x, 0, t.z);
-    ground.receiveShadow = true;
-    vigGroup.add(ground);
+    var cp = d.camera.pos;
+    vigGroup.add(buildSkyDome(cp.x, cp.y, cp.z));
+    vigGroup.add(buildGround(t.x, t.z, i));
 
     var props = (d.props || []).slice();
     /* card 3: dadSeated in the passenger seat at the cockpit origin
@@ -194,7 +285,17 @@
     }
     for (var k = 0; k < props.length; k++) {
       var obj = buildProp(props[k]);
-      if (obj) vigGroup.add(obj);
+      if (obj) {
+        vigGroup.add(obj);
+        /* blob contact shadow sized from the prop's footprint */
+        var bb = new THREE.Box3().setFromObject(obj);
+        var fsize = bb.getSize(new THREE.Vector3());
+        var radius = Math.max(fsize.x, fsize.z) * 0.75;
+        if (radius > 0.1 && radius < 8) {
+          var blob = buildBlobShadow(props[k].x, props[k].z, radius);
+          if (blob) vigGroup.add(blob);
+        }
+      }
     }
     scene.add(vigGroup);
 

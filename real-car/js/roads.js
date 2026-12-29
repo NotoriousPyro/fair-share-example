@@ -48,6 +48,17 @@
  * can find them. The graph itself is never modified — this file only
  * draws it.
  *
+ * Z-fighting fix (T-131, godly M-1473): the road surface at y = 0.02
+ * z-fought the ground plane at y = 0 under software rendering — the
+ * depth buffer could not resolve the 2 cm gap, so the road randomly
+ * lost the depth tie and grass rendered through the pavement. Fixed
+ * with polygonOffset (factor -2, units -4) applied via an onBeforeRender
+ * hook on every road mesh: world.js textureRoads() replaces the build-
+ * time materials, so the offset must be applied at draw time to
+ * whichever material is current. This is the standard polygonOffset
+ * fix; raising SURFACE_Y was rejected because RC.roads.surfaceY is a
+ * map convention other consumers read.
+ *
  * Classic script, self-registers on window.RC, touches THREE only inside
  * function bodies. No external assets.
  */
@@ -84,6 +95,34 @@ RC.roads = (function () {
     var params = { color: color, side: THREE.DoubleSide };
     if (extra) for (var k in extra) params[k] = extra[k];
     return new THREE.MeshLambertMaterial(params);
+  }
+
+  /* Z-fighting fix (T-131, godly M-1473): the road surface at y = 0.02
+   * z-fights the ground plane at y = 0 under software rendering — the
+   * depth buffer cannot reliably resolve the 2 cm gap at the chase
+   * camera's near/far (0.1 / 700), so the road randomly loses the depth
+   * tie and grass renders through the pavement.
+   *
+   * world.js textureRoads() replaces every road material with its own
+   * MeshStandardMaterial after build() returns, so a polygonOffset set
+   * on the build-time material is discarded. Instead each road mesh
+   * carries an onBeforeRender hook that applies polygonOffset to
+   * whatever material is current at draw time — this survives the
+   * material swap. Factor -2 / units -4 biases road depth toward the
+   * camera so the road always wins against the ground; the same values
+   * on every road layer preserve the y-separation hierarchy between
+   * road elements (surface 0.02 < shoulder 0.021 < ramp 0.022 < patch
+   * 0.025). */
+  function applyZFix(mesh) {
+    mesh.onBeforeRender = function (renderer, scene, camera, geometry, material) {
+      if (material && !material.polygonOffset) {
+        material.polygonOffset = true;
+        material.polygonOffsetFactor = -2;
+        material.polygonOffsetUnits = -4;
+        material.needsUpdate = true;
+      }
+    };
+    return mesh;
   }
 
   /* Flat quad ribbon from (ax,az) to (bx,bz), width w, at height y,
@@ -473,6 +512,12 @@ RC.roads = (function () {
       group.add(patch);
       counts.patches++;
     }
+
+    /* Apply the z-fighting fix to every road mesh. The onBeforeRender
+     * hook survives world.js replacing the materials. */
+    group.traverse(function (o) {
+      if (o.isMesh) applyZFix(o);
+    });
 
     group.userData = { counts: counts, edgeCount: edges.length, nodeCount: Object.keys(nodes).length };
     return group;
