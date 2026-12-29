@@ -438,10 +438,12 @@ RC.traffic = (function () {
         var pa = px * f.x + pz * f.z;
         var pl = px * -f.z + pz * f.x;
         var ps = RC.car && RC.car.state ? Math.abs(RC.car.state.speed || 0) : 99;
-        /* the player may stop on the centre line (pl = -LANE), which is
-           outside a traffic vehicle's lane discipline — give the player
-           a wider berth than vehicles so the centre line is covered */
-        if (pd < bestD && pa > 0 && pl > -2.0 && pl < 3.0 && ps < 2) { best = 'player'; bestD = pd; }
+        /* the player may stop on the centre line or up to 0.8 m into
+           the oncoming lane (pl = -LANE - 0.8 = -2.55), which is outside
+           a traffic vehicle's lane discipline — give the player a wider
+           berth than vehicles; at 1.2 m left (pl = -2.95) the player is
+           clear of this lane and is not acquired */
+        if (pd < bestD && pa > 0 && pl > -2.7 && pl < 3.0 && ps < 2) { best = 'player'; bestD = pd; }
       }
       if (best) v.overtake = blocker = best;
     }
@@ -472,7 +474,20 @@ RC.traffic = (function () {
         if (wx * -f.z + wz * f.x < -1.0) return 0;   /* adjacent lane occupied: wait */
       }
     }
-    return -2 * LANE;   /* adjacent lane center is one lane-width left */
+    /* Measure the pass from where the blocker stands, not from my
+       lane: a fixed one-lane swerve leaves only 1.75 m between centres
+       when the blocker is on the centre line — two ~1.9 m-wide cars
+       would overlap. Keep at least one lane-width of swerve and 2.6 m
+       between centres, clamped to stay 1 m inside the road edge.
+       The blocker lateral is measured from my lane center (swerve
+       removed): v.x already includes the swerve offset, and measuring
+       from the current swerved position feeds back and stops the
+       swerve short of the intended gap. */
+    var bl = bx * -f.z + bz * f.x + (v.swerve || 0);
+    var maxLeft = widthOf(v.edge.class) / 2 + LANE - 1.0;
+    var passTarget = Math.min(bl - 2.6, -2 * LANE);
+    if (passTarget < -maxLeft) passTarget = -maxLeft;
+    return passTarget;
   }
 
   function updateVehicle(v, dt) {
@@ -555,7 +570,7 @@ RC.traffic = (function () {
       parkedPlayerAhead = Math.abs(RC.car.state.speed || 0) < 2 &&
         ppx * f.x + ppz * f.z > 0 &&
         ppx * ppx + ppz * ppz < 45 * 45 &&
-        Math.abs(ppx * -f.z + ppz * f.x) < 2.6;
+        Math.abs(ppx * -f.z + ppz * f.x) < 2.8;
     }
     if (pp && !passingPlayer && RC.car && RC.car.state && typeof RC.car.state.heading === 'number') {
       var cst = RC.car.state;
@@ -624,18 +639,24 @@ RC.traffic = (function () {
       var dist = Math.sqrt(rx * rx + rz * rz);
       var ahead = rx * f.x + rz * f.z;
       var plSigned = rx * -f.z + rz * f.x;
-      var lateral = Math.abs(plSigned);
       /* hard stop only for the player directly ahead in this lane —
-         oncoming traffic in the other lane passes without stopping */
-      if (dist < 4.2 && ahead > -0.5 && lateral < 2.6) {
+         oncoming traffic in the other lane passes without stopping;
+         the left bound matches the overtake acquisition window so a
+         player 0.4-0.8 m left of the centre line is passed, not stopped
+         for */
+      if (dist < 4.2 && ahead > -0.5 && plSigned > -2.7 && plSigned < 2.6) {
         if (midOvertake) v.swerveTarget = v.swerve;   /* hold the pass lane */
         v.speed = 0;
         placeVehicle(v);
-        return;
+        /* a siren unit with a pending pass must still reach the
+           overtake logic below — an early return here locks it behind
+           the player forever once it has closed to hard-stop range
+           (e.g. after waiting for an oncoming car to clear) */
+        if (!(sirenUnit && v.overtake && !midOvertake)) return;
       }
       /* slow only for a player on this side of the centre line — one
          parked in the oncoming lane leaves this lane free */
-      if (ahead > 0 && dist < 14 && plSigned > -2.0 && plSigned < 3.2) {
+      if (ahead > 0 && dist < 14 && plSigned > -2.7 && plSigned < 3.2) {
         target = Math.min(target, Math.max(0, (dist - 5.5) * 1.2));
       }
     }
