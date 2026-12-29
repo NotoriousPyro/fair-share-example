@@ -534,6 +534,12 @@ RC.missions = (function () {
       if (!card5) return;
       /* never dismiss behind the pause menu */
       if (appState() === 'pause') return;
+      /* a click inside any overlay is UI interaction, not a continue
+         gesture: the Resume click bubbles to window after closePause
+         has already restored the state, so the state check above
+         cannot catch it — keys are guarded by the state check alone */
+      if (e && e.type === 'click' && e.target &&
+          e.target.closest && e.target.closest('.overlay')) return;
       if (e && e.type === 'keydown') {
         if (e.code !== 'Space' && e.code !== 'Enter' &&
             e.key !== ' ' && e.key !== 'Enter') return;
