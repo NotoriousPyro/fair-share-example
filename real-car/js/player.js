@@ -39,11 +39,16 @@
  * Exit is refused while the car is still moving fast. reset() puts
  * the player, the mode, taken cars and fleeing drivers back.
  *
- * Casting: the player is a young kid — a child-scaled pedestrian from
- * RC.models.characters (never the dad model, who exists only seated).
- * If the character models are absent the figure is a clearly named
- * capsule placeholder. The figure carries a soft contact shadow blob
- * that follows it: the sun shadow map is too coarse for a child's
+ * Casting: the player is a young kid — a child-scaled figure built
+ * from the packed pedestrian (never the dad model, who exists only
+ * seated, and never the unvetted kid models). The packed mesh is one
+ * merged geometry, so its own triangles are split into head, torso,
+ * arms and legs by region and re-parented under hip and shoulder
+ * pivots that swing with the gait — every part keeps its exact packed
+ * geometry, material and vetted face. Background pedestrians stay
+ * packed. If the character models are absent the figure is a clearly
+ * named capsule placeholder. The figure carries a soft contact shadow
+ * blob that follows it: the sun shadow map is too coarse for a child's
  * limbs, so without it he looks pasted onto the road.
  *
  * Input: movement reads RC.core.input.state() (WASD/arrows and the HUD
@@ -156,35 +161,190 @@ RC.player = (function () {
     if (contactShadow) contactShadow.visible = on;
   }
 
-  /* ---------- figure ---------- */
+  /* ---------- figure ----------
+   The packed pedestrian is one merged mesh, so it cannot swing its
+   limbs as-is. The player figure splits that mesh's own triangles into
+   head, torso, arms and legs by region and re-parents them under hip
+   and shoulder pivots — every part keeps its exact packed geometry,
+   material and face, and the limbs swing with the gait. Background
+   pedestrians stay packed. */
+
+  var rig = null;   /* limb pivots of the rigged player figure */
+
+  function meshOf(group) {
+    var found = null;
+    group.traverse(function (o) { if (o.isMesh && !found) found = o; });
+    return found;
+  }
+
+  function findNeckY(mesh) {
+    /* narrowest slice between chest and head — the neck */
+    var pos = mesh.geometry.getAttribute('position');
+    var bestY = 0.55, bestW = 1e9;
+    for (var y = 0.25; y <= 0.70; y += 0.01) {
+      var w = 0;
+      for (var i = 0; i < pos.count; i++) {
+        if (Math.abs(pos.getY(i) - y) < 0.015) {
+          var ax = Math.abs(pos.getX(i));
+          if (ax > w) w = ax;
+        }
+      }
+      if (w > 0.02 && w < bestW) { bestW = w; bestY = y; }
+    }
+    return bestW < 0.16 ? bestY : 0.55;
+  }
+
+  /* One pass over the mesh triangles; classify(centroidX, centroidY)
+   * names the part each triangle belongs to. Returns name -> mesh,
+   * each keeping the original material, UVs and normals. */
+  function extractParts(mesh, classify) {
+    var g = mesh.geometry, pos = g.getAttribute('position'),
+        uv = g.getAttribute('uv'), nrm = g.getAttribute('normal'),
+        idx = g.getIndex();
+    var triCount = idx ? idx.count / 3 : pos.count / 3;
+    var get = function (i) { return idx ? idx.getX(i) : i; };
+    var parts = {};
+    function bucket(name) {
+      if (!parts[name]) {
+        parts[name] = { map: {}, verts: [], uvs: [], nrms: [],
+          indices: [], count: 0 };
+      }
+      return parts[name];
+    }
+    for (var t = 0; t < triCount; t++) {
+      var a = get(t * 3), b = get(t * 3 + 1), c = get(t * 3 + 2);
+      var cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3;
+      var cy = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3;
+      var name = classify(cx, cy);
+      if (!name) continue;
+      var bk = bucket(name);
+      [a, b, c].forEach(function (i) {
+        if (bk.map[i] === undefined) {
+          bk.map[i] = bk.verts.length / 3;
+          bk.verts.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+          if (uv) bk.uvs.push(uv.getX(i), uv.getY(i));
+          if (nrm) bk.nrms.push(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+        }
+        bk.indices.push(bk.map[i]);
+      });
+      bk.count++;
+    }
+    var mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    var out = {};
+    Object.keys(parts).forEach(function (name) {
+      var bk = parts[name];
+      if (bk.count < 40) return;
+      var ng = new THREE.BufferGeometry();
+      ng.setAttribute('position',
+        new THREE.Float32BufferAttribute(bk.verts, 3));
+      if (bk.uvs.length) {
+        ng.setAttribute('uv', new THREE.Float32BufferAttribute(bk.uvs, 2));
+      }
+      if (bk.nrms.length) {
+        ng.setAttribute('normal',
+          new THREE.Float32BufferAttribute(bk.nrms, 3));
+      }
+      ng.setIndex(bk.indices);
+      var m = new THREE.Mesh(ng, mat);
+      m.name = 'player-' + name;
+      out[name] = m;
+    });
+    return out;
+  }
+
+  function pivotAt(name, x, y, z, mesh) {
+    /* pivot at (x,y,z); the mesh keeps its original coordinates */
+    var pivot = new THREE.Group();
+    pivot.position.set(x, y, z);
+    pivot.name = name;
+    mesh.position.set(-x, -y, -z);
+    pivot.add(mesh);
+    return pivot;
+  }
 
   function buildFigure() {
-    var g = null;
+    var packed = null;
     if (RC.models && RC.models.characters &&
         typeof RC.models.characters.pedestrian === 'function') {
-      g = RC.models.characters.pedestrian(0);
+      try { packed = RC.models.characters.pedestrian(0); } catch (e) { packed = null; }
     }
-    if (!g) {
-      /* clearly flagged placeholder when no character model exists */
-      g = new THREE.Group();
-      g.name = 'player-capsule-placeholder';
-      var mat = new THREE.MeshStandardMaterial({ color: 0x5b6b7a, roughness: 0.9 });
-      var body = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.62, 4, 8), mat);
-      body.position.y = 0.53;
-      var head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8), mat);
-      head.position.y = 1.08;
-      g.add(body);
-      g.add(head);
-      g.userData.size = { x: 0.44, z: 0.44, height: 1.22 };
+    if (packed) {
+      var src = meshOf(packed);
+      var rigged = src ? buildRigged(src) : null;
+      if (rigged) return rigged;
+      /* fall back to the whole packed figure (statue gait) */
+      finishFigure(packed);
+      return packed;
     }
+    /* clearly flagged placeholder when no character model exists */
+    var g = new THREE.Group();
+    g.name = 'player-capsule-placeholder';
+    var mat = new THREE.MeshStandardMaterial({ color: 0x5b6b7a, roughness: 0.9 });
+    var body = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.62, 4, 8), mat);
+    body.position.y = 0.53;
+    var head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8), mat);
+    head.position.y = 1.08;
+    g.add(body);
+    g.add(head);
+    g.userData.size = { x: 0.44, z: 0.44, height: 1.22 };
+    finishFigure(g);
+    return g;
+  }
+
+  function buildRigged(src) {
+    var geo = src.geometry;
+    geo.computeBoundingBox();
+    var bb = geo.boundingBox;
+    var minY = bb.min.y, maxY = bb.max.y;
+    var H = maxY - minY;
+    var neckY = findNeckY(src);
+    var hipY = minY + 0.47 * H;
+    var shoulderY = neckY - 0.06 * H;
+    var armX = 0.17;
+    /* every triangle goes to exactly one part; the leg and arm bands
+       overlap the torso slightly so a swinging limb shows no gap */
+    var parts = extractParts(src, function (cx, cy) {
+      if (cy > neckY) return 'head';
+      if (cy <= hipY + 0.07 * H) return cx < 0 ? 'legL' : 'legR';
+      if (cx < -armX) return 'armL';
+      if (cx > armX) return 'armR';
+      return 'torso';
+    });
+    if (!parts.head || !parts.torso || !parts.legL || !parts.legR ||
+        !parts.armL || !parts.armR) {
+      return null;
+    }
+    var inner = new THREE.Group();
+    inner.position.y = -minY;   /* packed mesh space is centred */
+    inner.add(parts.head);
+    inner.add(parts.torso);
+    rig = {
+      legL: pivotAt('hip-l', -0.085, hipY + 0.03 * H, 0, parts.legL),
+      legR: pivotAt('hip-r', 0.085, hipY + 0.03 * H, 0, parts.legR),
+      armL: pivotAt('shoulder-l', -0.19, shoulderY, 0, parts.armL),
+      armR: pivotAt('shoulder-r', 0.19, shoulderY, 0, parts.armR)
+    };
+    inner.add(rig.legL);
+    inner.add(rig.legR);
+    inner.add(rig.armL);
+    inner.add(rig.armR);
+    var g = new THREE.Group();
+    g.name = 'player-kid';
+    g.add(inner);
+    g.userData.size = { x: bb.max.x - bb.min.x, z: bb.max.z - bb.min.z,
+      height: H };
+    finishFigure(g);
+    return g;
+  }
+
+  function finishFigure(g) {
     var height = (g.userData.size && g.userData.size.height) || 1.8;
-    var scale = KID_HEIGHT / height;
-    g.scale.setScalar(scale);
+    g.scale.setScalar(KID_HEIGHT / height);
     if (g.name !== 'player-capsule-placeholder') g.name = 'player-kid';
     g.traverse(function (o) {
       if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
     });
-    return g;
+    rig = rig && g.name === 'player-kid' ? rig : null;
   }
 
   function ensureInit() {
@@ -735,12 +895,18 @@ RC.player = (function () {
     if (figure) {
       figure.position.copy(state.pos);
       figure.rotation.y = state.heading;
-      /* gait suggestion on the static packed figure: a small bob and
-         lean that scale with speed */
+      /* gait: bob, lean and limb swing that scale with speed */
       var gait = Math.min(1, Math.abs(state.speed) / RUN_SPEED);
       bobPhase += Math.abs(state.speed) * dt * 2.4;
       figure.position.y = Math.abs(Math.sin(bobPhase)) * 0.035 * gait;
       figure.rotation.x = -gait * 0.07;
+      if (rig) {
+        var swing = Math.sin(bobPhase) * 0.55 * gait;
+        rig.legL.rotation.x = swing;
+        rig.legR.rotation.x = -swing;
+        rig.armL.rotation.x = -swing * 0.7;
+        rig.armR.rotation.x = swing * 0.7;
+      }
     }
     if (contactShadow) {
       contactShadow.visible = true;
