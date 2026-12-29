@@ -945,7 +945,10 @@ RC.hud = (function () {
 
   function updateActionButtons(carState) {
     clearActionKeys();
-    var phone = isPhone();
+    /* The quest card lets taps through and opens at the shop, right over
+       these buttons: hide them, or a tap on its text buys ammo unseen. */
+    var card = document.getElementById('quest-card');
+    var phone = isPhone() && !(card && card.style.display !== 'none');
     var armed = !!(RC.weapons && RC.weapons.state && RC.weapons.state.equipped);
     if (reloadBtn) reloadBtn.style.display = phone && armed ? '' : 'none';
     var inRange = false;
