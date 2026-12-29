@@ -7,7 +7,11 @@
    to draw every road ~30-40 m wide on screen, which merged the city
    grid into a gray slab with the blocks lost inside it and blobbed
    the ramp interchanges into diamonds on the highway instead of
-   reading as connections. */
+   reading as connections.
+   Ammo readout: live magazine/reserve from the weapons module's
+   documented RC.weapons.ammoState(), shown in the dash readout only
+   while a weapon is equipped; hidden when the module is not loaded
+   or nothing is equipped — no stand-in numbers. */
 window.RC = window.RC || {};
 RC.hud = (function () {
   'use strict';
@@ -37,6 +41,10 @@ RC.hud = (function () {
   var initRequested = false;
   var inputMapLoading = false;
   var controlsOffered = false;
+  var ammoEl = null;
+  var ammoLabelEl = null;
+  var ammoValueEl = null;
+  var lastAmmo = '';
 
   function el(tag, className, text) {
     var e = document.createElement(tag);
@@ -214,6 +222,14 @@ RC.hud = (function () {
     gearEl = el('span', 'gear', 'N');
     gearBox.appendChild(gearEl);
     readout.appendChild(gearBox);
+    var ammoBox = el('div', 'gear-box');
+    ammoBox.style.display = 'none';
+    ammoLabelEl = el('span', 'gear-label', 'Ammo');
+    ammoBox.appendChild(ammoLabelEl);
+    ammoValueEl = el('span', 'gear', '');
+    ammoBox.appendChild(ammoValueEl);
+    readout.appendChild(ammoBox);
+    ammoEl = ammoBox;
     dash.appendChild(readout);
   }
 
@@ -736,7 +752,27 @@ RC.hud = (function () {
     gearEl.textContent = gear;
     setStars(RC.police ? RC.police.state.wanted : 0);
     updateObjective();
+    updateAmmo();
     drawMinimap(carState, false);
+  }
+
+  /* Ammo readout: live mag/reserve from the weapons module's documented
+     interface, only while a weapon is equipped. Hidden when the module
+     is not loaded (the join wires it) — no stand-in numbers. */
+  function updateAmmo() {
+    if (!ammoEl) return;
+    var w = RC.weapons;
+    var on = !!(w && w.state && w.state.equipped && typeof w.ammoState === 'function');
+    ammoEl.style.display = on ? '' : 'none';
+    if (!on) return;
+    var a = w.ammoState();
+    var label = a.reloading ? 'Reloading' : 'Ammo';
+    var value = a.mag + '/' + a.reserve;
+    if (label + value !== lastAmmo) {
+      lastAmmo = label + value;
+      ammoLabelEl.textContent = label;
+      ammoValueEl.textContent = value;
+    }
   }
 
   function setStars(n) {
