@@ -50,8 +50,10 @@ RC.data.atmosphere = {
 };
 
 /* Dusk preset, same shape as the daylight keys above: the sun stands just
- * above the western horizon, the ambient turns cool and dim so the
- * headlights read, and fog and horizon share their color again. */
+ * above the western horizon, and the ambient carries the still-bright dusk
+ * sky (a warm purple-grey at moderate strength) so the ground stays
+ * readable under the purple sky instead of crashing to black — real dusk
+ * keeps the ground lit by the sky. Fog and horizon share their color. */
 RC.data.atmosphere.dusk = {
   sun: {
     azimuthDeg: 256,
@@ -74,8 +76,8 @@ RC.data.atmosphere.dusk = {
     far: 300
   },
   ambient: {
-    color: '#6b7aa8',
-    intensity: 0.35
+    color: '#a894b8',
+    intensity: 1.7
   },
   sky: {
     topColor: '#2c3e63',
@@ -116,9 +118,11 @@ RC.data.atmosphere.weather = {
 };
 
 /* Night preset, same shape as the daylight and dusk keys above: the sun
- * is below the horizon and almost out, the ambient turns deep blue and
- * dim so street lamps and headlights read, and fog and horizon share
- * their color again. Read by the day cycle module (js/daycycle.js). */
+ * is below the horizon and almost out, and the ambient is a moon floor —
+ * deep blue but strong enough that the road edge, the grass and your own
+ * car stay visible away from street lamps (real night is dark, not
+ * blind); street lamps and headlights read on top of it. Fog and horizon
+ * share their color again. Read by the day cycle module (js/daycycle.js). */
 RC.data.atmosphere.night = {
   sun: {
     azimuthDeg: 256,
@@ -141,8 +145,8 @@ RC.data.atmosphere.night = {
     far: 170
   },
   ambient: {
-    color: '#22304f',
-    intensity: 0.25
+    color: '#5d6f96',
+    intensity: 2.2
   },
   sky: {
     topColor: '#050a18',

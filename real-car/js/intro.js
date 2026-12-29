@@ -47,10 +47,10 @@
  * — the packed figures once js/assets/models.js is loaded, the primitive
  * and kid-figure fallbacks until the index.html wiring tags that script
  * (buildProp resolves the yard fallback, see packedAssetsAvailable). The
- * yard friends use packed variants 0 and 1 only — variant 2 is character-dad,
- * a grown man — and carry a data scale of 0.75 so the packed adults read
- * child-sized; the nature.friend fallback is already kid-sized and ignores
- * the scale (buildProp).
+ * yard friends are characters.kid variants 0, 1, 2: real packed child
+ * models (1.30/1.41/1.50 m) when the packed script is tagged, the
+ * primitive nature.friend kid on the same variant slots when it is not —
+ * no data scale on any intro prop (buildProp).
  *
  * Sounds (js/sounds/ambience.js, registered on RC.synth): card 1 plays
  * RC.synth.birds() plus RC.synth.bounce() on entry and a softening
@@ -186,11 +186,13 @@
    * gradient from the atmosphere top color down to the horizon color,
    * mapped onto the inside of a large sphere. fog:false so the dome
    * keeps its gradient; the scene fog blends the ground edge into the
-   * horizon band instead of a hard line. */
-  function buildSkyDome(cx, cy, cz) {
+   * horizon band instead of a hard line. sky ({ topColor, horizonColor })
+   * is optional: the daylight sky without it. */
+  function buildSkyDome(cx, cy, cz, sky) {
     var atmo = RC.data && RC.data.atmosphere;
-    var top = (atmo && atmo.sky && atmo.sky.topColor) || '#72a7d8';
-    var horizon = (atmo && atmo.sky && atmo.sky.horizonColor) || '#9ec4e4';
+    sky = sky || (atmo && atmo.sky) || {};
+    var top = sky.topColor || '#72a7d8';
+    var horizon = sky.horizonColor || '#9ec4e4';
     var tex = canvasTexture(4, 256, function (g, w, h) {
       var grad = g.createLinearGradient(0, 0, 0, h);
       /* CanvasTexture flipY=true maps canvas top to sphere top pole.
@@ -333,10 +335,11 @@
     if (typeof fn !== 'function') return null;
     var obj = p.variant !== undefined ? fn(p.variant) : fn();
     if (!obj) return null;
-    /* p.scale sizes the prop — the yard kids are packed adults scaled to
-       child size (review: variant 2 is Dad, a grown man). The nature.friend
-       fallback is already kid-sized and ignores it; multiplyScalar keeps
-       a model's own scale (the LOD trees carry one). */
+    /* p.scale sizes the prop — no intro prop carries one today: the yard
+       kids are kid-sized by construction (packed child models or the
+       primitive friend fallback) and the seated dad's fit lives inside
+       the model; multiplyScalar keeps a model's own scale (the LOD trees
+       carry one). */
     if (p.scale && !redirected) obj.scale.multiplyScalar(p.scale);
     obj.position.set(p.x, 0, p.z);
     obj.rotation.y = p.rotationY || 0;
@@ -599,6 +602,13 @@
   RC.intro = {
     start: start,
     stop: stop,
-    update: update
+    update: update,
+    /* Exported for missions.js showCard5 (T-221): the same sky dome
+       and ground builders the vignettes use, so card 5 matches
+       cards 1-4 instead of keeping its own flat-color copies.
+       buildGround's cardIndex selects the surface: 4 = asphalt
+       (hospital driveway), anything else = grass. */
+    buildSkyDome: buildSkyDome,
+    buildGround: buildGround
   };
 })();

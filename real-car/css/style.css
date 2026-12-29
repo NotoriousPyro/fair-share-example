@@ -81,7 +81,10 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   padding: 9px 16px;
   font-size: 14px;
   line-height: 1.35;
-  max-width: 40vw;
+  /* never reach under the top-right cluster (stars + Camera/Mute/Pause
+     row, ~256px with its margin): a long mission text must clear the
+     Camera button on narrow desktop and tablet widths */
+  max-width: min(40vw, calc(100vw - 560px));
   text-align: center;
 }
 .top-right {
@@ -297,4 +300,31 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   .menu-box { width: 360px; padding: 20px 18px; gap: 10px; }
   .title { font-size: 28px; }
   .control-row { gap: 10px; font-size: 12px; }
+}
+
+/* Short landscape viewports (phones held sideways): the portrait stack
+   - stars, banner, action buttons, dash - does not fit one column, so
+   the banner moves to the top center, the stars to the top left corner,
+   the map shrinks clear of the Pause button, and the dash sits closer
+   to the pedals. The Reload/Buy places for this case are set in hud.js
+   (placeActionButtons) with the same height condition. */
+@media (max-height: 500px) and (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .objective {
+    top: 8px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: 44vw;
+  }
+  .top-right { top: 8px; }
+  .dash { bottom: calc(22% + 4px); }
+  /* compact readout: the four rows (speed, gear, ammo, cash) must stay
+     clear of the Buy button above them on a 320px-high screen */
+  .readout { gap: 2px; }
+  .speed { font-size: 20px; min-width: 38px; }
+  .gear { font-size: 16px; }
+  .gear-label { font-size: 8px; }
+  .minimap { width: 84px; padding: 4px; bottom: calc(22% + 8px); }
+  .minimap-title { font-size: 7px; margin-bottom: 2px; }
+  .minimap-canvas { width: 74px; height: 74px; }
 }

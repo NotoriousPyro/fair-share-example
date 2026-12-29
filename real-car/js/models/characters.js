@@ -1,6 +1,6 @@
 /* Real Car — character models (asset file, see plan.md addenda 2/3/5).
  *
- * RC.models.characters = { dad(), dadSeated(), pedestrian(variant) }
+ * RC.models.characters = { dad(), dadSeated(), pedestrian(variant), kid(variant) }
  *
  * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
  * factories build the packed Mint CC0 realistic-human models (see
@@ -13,6 +13,11 @@
  * pinned for the primitive flat-color materials — applying them to the
  * packed colormap models needs a recolor map, a decision for the module
  * that puts pedestrians on the sidewalks).
+ *
+ * kid(variant) cycles the packed child models (character-kid-a/b/c — real
+ * CC0 children, 1.30/1.41/1.50 m by variant slot, see ASSETS.md) for the
+ * intro yard kids; without models.js it falls back to nature.friend(variant),
+ * the primitive kid, so the yard cards show children in both asset wirings.
  *
  * Axes: meters, +Y up, north = -Z; a figure faces -Z at rotation.y = 0
  * (toes, knees and face toward -Z). dad() stands with its origin at ground
@@ -217,6 +222,10 @@ RC.models.characters = (function () {
    * seat, so the standing model never walks around as a random pedestrian. */
   var PED_MODELS = ['character-ped-m', 'character-ped-f'];
 
+  /* Packed child models, one per yard-kid variant slot (1.30, 1.41 and
+   * 1.50 m — the same slots the primitive friend variants fill). */
+  var KID_MODELS = ['character-kid-a', 'character-kid-b', 'character-kid-c'];
+
   function dad() {
     return packedAvailable() ? packedFigure('character-dad', 'dad') : primitiveDad();
   }
@@ -259,5 +268,16 @@ RC.models.characters = (function () {
     return primitiveDad();
   }
 
-  return { dad: dad, dadSeated: dadSeated, pedestrian: pedestrian };
+  function kid(variant) {
+    if (packedAvailable()) {
+      var i = Math.abs(Math.floor(variant || 0)) % KID_MODELS.length;
+      return packedFigure(KID_MODELS[i], 'kid-' + i);
+    }
+    if (RC.models.nature && typeof RC.models.nature.friend === 'function') {
+      return RC.models.nature.friend(variant);
+    }
+    return null;
+  }
+
+  return { dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid };
 })();

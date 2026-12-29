@@ -71,6 +71,47 @@
     return m;
   }
 
+  /* Merge transformed copies of ONE box into a single BufferGeometry.
+     The vendored three r152 ships no BufferGeometryUtils, so the merge
+     is manual: same vertices, same positions, one draw call instead of
+     one per copy. Each matrix places one copy (translations here). */
+  function mergeBoxes(w, h, d, matrices) {
+    var geo = new THREE.BoxGeometry(w, h, d);
+    var pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
+    var index = geo.index;
+    var vCount = pos.count;
+    var iCount = index ? index.count : vCount;
+    var n = matrices.length;
+    var positions = new Float32Array(vCount * 3 * n);
+    var normals = new Float32Array(vCount * 3 * n);
+    var uvs = new Float32Array(vCount * 2 * n);
+    var indices = new (vCount * n > 65535 ? Uint32Array : Uint16Array)(iCount * n);
+    var v = new THREE.Vector3();
+    var nm = new THREE.Matrix3();
+    for (var m = 0; m < n; m++) {
+      var mat4 = matrices[m];
+      nm.getNormalMatrix(mat4);
+      for (var i = 0; i < vCount; i++) {
+        var o3 = (m * vCount + i) * 3, o2 = (m * vCount + i) * 2;
+        v.fromBufferAttribute(pos, i).applyMatrix4(mat4);
+        positions[o3] = v.x; positions[o3 + 1] = v.y; positions[o3 + 2] = v.z;
+        v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
+        normals[o3] = v.x; normals[o3 + 1] = v.y; normals[o3 + 2] = v.z;
+        uvs[o2] = uv.getX(i); uvs[o2 + 1] = uv.getY(i);
+      }
+      for (var k = 0; k < iCount; k++) {
+        indices[m * iCount + k] = (index ? index.getX(k) : k) + m * vCount;
+      }
+    }
+    var out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    out.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.dispose();
+    return out;
+  }
+
   /* Box whose BOTTOM sits at yBase. */
   function box(w, h, d, material, x, yBase, z) {
     var m = prep(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material));
@@ -158,17 +199,24 @@
     g.add(box(BALLAST_W, BALLAST_H, L, ballastSide, 0, 0, 0));
     g.add(groundPlane(BALLAST_W, L, gravelMat(L), 0, BALLAST_H + 0.002, 0));
 
-    /* sleepers every 0.6 m, inset half a gap from the ends */
+    /* sleepers every 0.6 m, inset half a gap from the ends — merged into
+       ONE geometry: they were n separate meshes and, with the guardrail
+       posts, the largest draw-call block in the scene (review M-3906) */
     var n = Math.max(2, Math.floor((L - SLEEPER_GAP) / SLEEPER_GAP) + 1);
+    var sleeperMatrices = [];
     for (var i = 0; i < n; i++) {
       var z = -L / 2 + SLEEPER_GAP / 2 + i * ((L - SLEEPER_GAP) / (n - 1));
-      g.add(box(SLEEPER_W, SLEEPER_H, SLEEPER_D, wood, 0, BALLAST_H, z));
+      sleeperMatrices.push(new THREE.Matrix4().makeTranslation(0, BALLAST_H + SLEEPER_H / 2, z));
     }
+    g.add(prep(new THREE.Mesh(mergeBoxes(SLEEPER_W, SLEEPER_H, SLEEPER_D, sleeperMatrices), wood)));
 
-    /* two steel rails at standard gauge, on top of the sleepers */
+    /* two steel rails at standard gauge, on top of the sleepers — the
+       pair merges into one geometry as well */
     var railY = BALLAST_H + SLEEPER_H;
-    g.add(box(RAIL_W, RAIL_H, L, steel, GAUGE / 2, railY, 0));
-    g.add(box(RAIL_W, RAIL_H, L, steel, -GAUGE / 2, railY, 0));
+    g.add(prep(new THREE.Mesh(mergeBoxes(RAIL_W, RAIL_H, L, [
+      new THREE.Matrix4().makeTranslation(GAUGE / 2, railY + RAIL_H / 2, 0),
+      new THREE.Matrix4().makeTranslation(-GAUGE / 2, railY + RAIL_H / 2, 0)
+    ]), steel)));
 
     return finish(g, 'rail-track');
   }

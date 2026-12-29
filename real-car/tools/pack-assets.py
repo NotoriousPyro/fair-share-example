@@ -2,7 +2,7 @@
 """Pack external asset files into base64 js/assets/ scripts.
 
 Usage:
-    python3 tools/pack-assets.py [SOURCE_DIR] [OUT_DIR] [--max-size PX]
+    python3 tools/pack-assets.py [SOURCE_DIR] [OUT_DIR] [--max-size PX] [--append]
 
   SOURCE_DIR   folder holding textures/ (jpg/png), sounds/ (ogg/mp3/wav/m4a)
                and models/ (GLB, see below). Default: assets-src next to the
@@ -12,6 +12,13 @@ Usage:
                Default: the parent of this tools/ folder.
   --max-size   images are downscaled to this many pixels (default 512) when
                Pillow is installed; without Pillow they are packed as-is.
+  --append     merge the packed models into the existing js/assets/models.js
+               instead of rewriting it: existing entries keep their exact
+               lines (a previous last entry only gains its separating comma
+               when a new name sorts after it), sections stay sorted by name,
+               and names that already exist are skipped with a warning.
+               Models only — a source folder that also holds textures/ or
+               sounds/ is refused.
 
 The generated scripts are classic scripts that self-register on window.RC
 (RC.assets.textures.<name> as a data URL, RC.assets.sounds.<name> as base64
@@ -1056,15 +1063,73 @@ def write_models_module(path, textures, models):
         f.write(BUILDER_JS)
 
 
+def append_models_module(path, textures, models):
+    """Merge newly packed models into an existing models.js instead of
+    rewriting it. Existing entries keep their exact lines (a previous last
+    entry only gains its separating comma when a new name sorts after it),
+    sections stay sorted by name like write_models_module emits them, and
+    names that already exist are skipped with a warning."""
+    with open(path) as f:
+        lines = f.read().split('\n')
+
+    def merge(tag, new_items, serialize):
+        open_i = lines.index(tag)
+        close_i = open_i + 1
+        while lines[close_i] != '};':
+            close_i += 1
+        entries = []
+        for i in range(open_i + 1, close_i):
+            m = re.match(r'  "([^"]+)":', lines[i])
+            if not m:
+                sys.exit('unexpected line in the %s section of %s: %r'
+                         % (tag, path, lines[i][:80]))
+            line = lines[i]
+            entries.append((m.group(1), line[:-1] if line.endswith(',') else line))
+        existing = set(n for n, _ in entries)
+        added = 0
+        for name, item in sorted(new_items):
+            if name in existing:
+                print('warning: %s already in %s — skipped'
+                      % (name, os.path.basename(path)))
+                continue
+            entries.append((name, serialize(name, item)))
+            added += 1
+        if not added:
+            return
+        entries.sort(key=lambda e: e[0])
+        lines[open_i + 1:close_i] = [
+            text + (',' if i < len(entries) - 1 else '')
+            for i, (n, text) in enumerate(entries)
+        ]
+        print('appended %d entries to %s' % (added, tag))
+
+    def ser_tex(name, entry):
+        fmt = entry.get('format', 'rgba')
+        return "  %s: {data: '%s', width: %d, height: %d, format: '%s'}" % (
+            json.dumps(name), entry['data'], entry['width'], entry['height'], fmt)
+
+    def ser_model(name, model):
+        return '  %s: %s' % (json.dumps(name), json.dumps(model))
+
+    merge('RC.assets.models = {', models.items(), ser_model)
+    merge('RC.assets.modelTextures = {', textures.items(), ser_tex)
+
+    with open(path, 'w') as f:
+        f.write('\n'.join(lines))
+
+
 # ---------------------------------------------------------------------------
 
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     max_size = 512
+    append = False
     for a in sys.argv[1:]:
         if a.startswith('--max-size='):
             max_size = int(a.split('=', 1)[1])
+        elif a == '--append':
+            append = True
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     source_dir = args[0] if len(args) > 0 else os.path.join(repo_root, 'assets-src')
     out_dir = args[1] if len(args) > 1 else repo_root
@@ -1138,7 +1203,15 @@ def main():
                      header_sounds,
                      [('RC.assets.sounds', sounds), ('RC.assets.soundTypes', sound_types)])
     if models:
-        write_models_module(os.path.join(assets_dir, 'models.js'), model_textures, models)
+        models_path = os.path.join(assets_dir, 'models.js')
+        if append:
+            if textures or sounds:
+                sys.exit('--append merges models only; pack textures/ and sounds/ in a full run')
+            if not os.path.isfile(models_path):
+                sys.exit('--append needs an existing %s to merge into' % models_path)
+            append_models_module(models_path, model_textures, models)
+        else:
+            write_models_module(models_path, model_textures, models)
 
     total = sum(os.path.getsize(os.path.join(assets_dir, f))
                 for f in os.listdir(assets_dir) if f.endswith('.js'))
