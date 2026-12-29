@@ -414,6 +414,18 @@ RC.missions = (function () {
     return obj;
   }
 
+  /* The sky of the current time of day: the sun and ambient light on card
+     5 are the live ones, so a daylight sky would not fit after dark. */
+  function currentSky() {
+    var atmo = RC.data && RC.data.atmosphere;
+    var dc = RC.daycycle;
+    if (!atmo || !dc || typeof dc.stateAt !== 'function' ||
+        typeof dc.time !== 'function') return null;
+    var name = dc.stateAt(dc.time()).name;
+    var preset = name === 'night' ? atmo.night : name === 'evening' ? atmo.dusk : atmo;
+    return (preset && preset.sky) || null;
+  }
+
   /* Card 5 shows as its own isolated scene: every non-light child of
      the core scene is hidden, a vignette camera built from the data
      looks at the hospital prop on the vignette's own ground, and the
@@ -447,14 +459,27 @@ RC.missions = (function () {
     var g = new THREE.Group();
     g.name = 'mission-vignette';
     var t = d.camera.target;
-    var ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(400, 400),
-      new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 1 })
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set(t.x, 0, t.z);
-    ground.receiveShadow = true;
-    g.add(ground);
+    /* Sky + ground from intro.js builders (T-221): one source of
+       truth for the vignette look, so card 5 matches cards 1-4.
+       cardIndex 4 selects the asphalt hospital driveway. missions.js
+       loads before intro.js, so guard and fall back to the old flat
+       ground when the builders are not there (order-independent seam,
+       same pattern as the RC.daycycle checks in world.js). */
+    if (RC.intro && typeof RC.intro.buildSkyDome === 'function' &&
+        typeof RC.intro.buildGround === 'function') {
+      var cp = d.camera.pos;
+      g.add(RC.intro.buildSkyDome(cp.x, cp.y, cp.z, currentSky()));
+      g.add(RC.intro.buildGround(t.x, t.z, 4));
+    } else {
+      var ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(400, 400),
+        new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 1 })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.set(t.x, 0, t.z);
+      ground.receiveShadow = true;
+      g.add(ground);
+    }
     var props = d.props || [];
     for (var k = 0; k < props.length; k++) {
       var obj = buildVignetteProp(props[k]);

@@ -186,11 +186,13 @@
    * gradient from the atmosphere top color down to the horizon color,
    * mapped onto the inside of a large sphere. fog:false so the dome
    * keeps its gradient; the scene fog blends the ground edge into the
-   * horizon band instead of a hard line. */
-  function buildSkyDome(cx, cy, cz) {
+   * horizon band instead of a hard line. sky ({ topColor, horizonColor })
+   * is optional: the daylight sky without it. */
+  function buildSkyDome(cx, cy, cz, sky) {
     var atmo = RC.data && RC.data.atmosphere;
-    var top = (atmo && atmo.sky && atmo.sky.topColor) || '#72a7d8';
-    var horizon = (atmo && atmo.sky && atmo.sky.horizonColor) || '#9ec4e4';
+    sky = sky || (atmo && atmo.sky) || {};
+    var top = sky.topColor || '#72a7d8';
+    var horizon = sky.horizonColor || '#9ec4e4';
     var tex = canvasTexture(4, 256, function (g, w, h) {
       var grad = g.createLinearGradient(0, 0, 0, h);
       /* CanvasTexture flipY=true maps canvas top to sphere top pole.
@@ -599,6 +601,13 @@
   RC.intro = {
     start: start,
     stop: stop,
-    update: update
+    update: update,
+    /* Exported for missions.js showCard5 (T-221): the same sky dome
+       and ground builders the vignettes use, so card 5 matches
+       cards 1-4 instead of keeping its own flat-color copies.
+       buildGround's cardIndex selects the surface: 4 = asphalt
+       (hospital driveway), anything else = grass. */
+    buildSkyDome: buildSkyDome,
+    buildGround: buildGround
   };
 })();
