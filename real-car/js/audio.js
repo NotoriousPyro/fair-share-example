@@ -3,8 +3,8 @@
  * audio files; everything is oscillators and generated noise.
  *
  * Interface (kept from the skeleton): RC.audio = { init(), engine(rpm),
- * siren(type), crash(), click(), setMuted(bool), isMuted(), engineInfo(),
- * sirenInfo() }.
+ * siren(type), crash(), click(), updateSkid(state), horn(down),
+ * setMuted(bool), isMuted(), engineInfo(), sirenInfo(), skidInfo() }.
  *
  * init() binds a one-time autoplay unlock: on the first pointer/key
  * gesture the AudioContext is created here and handed to RC.synth via
@@ -75,7 +75,41 @@
  * unchanged; setMuted ramps the synth master and the flag is remembered
  * so a context created later starts muted.
  *
- * Diagnostic: engineInfo() returns a snapshot of the voice (f0, cutoff,
+ * Section 3 (crash, skid, horn, click): the synth voices carry the
+ * canon numbers (crash intensity mapping, skid gain vs slip, horn
+ * envelope, click sweep) — verified by node-level probes on a scratch
+ * page, since a headless VM cannot audition by ear. updateSkid(state)
+ * drives ONE synth skid handle per the canon formula: band-pass
+ * 900 + 900*clamp(speedKmh/120, 0, 1) Hz Q 0.9, gain 0.11 *
+ * clamp((speedKmh-12)/70, 0, 1) * clamp((slip-0.20)/0.80, 0, 1) capped
+ * at 0.11, triggered above 12 km/h with slip above 0.25 or the
+ * handbrake. engine() runs the skid pass on every call (app.js calls
+ * it each frame while driving) and reads RC.car.state; the merged car
+ * module exposes no lateral slip or handbrake yet, so the loop stays
+ * silent in game until the physics supplies them — a documented seam,
+ * no stand-in. updateSkid({ speedKmh, slip, handbrake }) takes the
+ * values explicitly for callers and probes. horn(down) forwards to the
+ * synth's canon horn (392/494 Hz triangles, low-pass 2200 Hz, gain
+ * 0.12, attack 0.010 s, release 0.080 s, minimum 0.12 s, maximum 1.5 s
+ * per press); the merged input map has no horn control yet, so nothing
+ * calls it in game — a documented seam for the input task.
+ *
+ * Button clicks follow the leader ruling M-1811: one click per button
+ * activation, every button except Fire, sounded on PRESS (pointerdown)
+ * — hold buttons activate on press and their click event only comes at
+ * release, which made the sound late and dropped second-finger presses
+ * on phones. The release click a press produces is consumed, so nothing
+ * sounds on release; explicit RC.audio.click() calls in handlers are
+ * deduplicated against the press, and a deferred post-dispatch check
+ * supplies the clicks no handler made (including the intro's Skip
+ * button, which stops propagation). Disabled controls, auto-repeat keys
+ * and the Fire button (its feedback is the gun sound) never click. An
+ * activation while the context is suspended — the first unlock or a
+ * tab switch — plays its click once the resume resolves, per the canon
+ * unlock rule; before the unlock everything stays silent.
+ *
+ * Diagnostic: skidInfo() returns the last skid pass values for probes.
+ * engineInfo() returns a snapshot of the voice (f0, cutoff,
  * gains, trim, gear, app state) for probes, or null when silent.
  *
  * Classic script, self-registers on window.RC, touches WebAudio only
@@ -107,6 +141,14 @@ RC.audio = (function () {
   var lastGear = 1;
   var pollTimer = null;
   var lastAppState = null;
+
+  /* section-3 state: one skid handle, and the click-mapping delegate */
+  var skidHandle = null;
+  var skidLast = { active: false, speedKmh: 0, slip: 0, handbrake: false };
+  var currentEvent = null;    /* the click event being dispatched */
+  var playedFor = null;       /* event whose click already sounded */
+  var pendingClick = null;    /* activation waiting for a resume */
+  var repeatFlag = false;     /* the last keydown was an auto-repeat */
 
   function synth() {
     var s = (window.RC && RC.synth) || null;
@@ -424,12 +466,23 @@ RC.audio = (function () {
         p.then(function () {
           ensureEngine(s);
           sirenPass();
+          /* An activation that was pended before the context existed
+             (canon: the first tap's click sounds after resume). */
+          if (pendingClick) {
+            var pe = pendingClick;
+            pendingClick = null;
+            playClickFor(pe);
+          }
         });
       };
       window.addEventListener('pointerdown', unlock);
       window.addEventListener('touchstart', unlock);
       window.addEventListener('keydown', unlock);
       window.addEventListener('click', unlock);
+      /* Bound after the unlock listeners so that on the first tap the
+         unlock runs first at the window and the delegate already sees
+         a context when it decides how to play the click. */
+      bindClickMapping();
     }
     if (contextReady(s)) {
       ensureEngine(s);
@@ -441,6 +494,7 @@ RC.audio = (function () {
     var s = synth();
     if (!s) return;
     watchAppState();
+    skidPass();          /* the skid loop rides this per-frame call */
     lastRpm = rpm || 0;
     if (appState() === 'pause') {
       /* paused: loops stay silent even for synthetic engine calls */
@@ -473,7 +527,26 @@ RC.audio = (function () {
 
   function click() {
     var s = synth();
-    if (s) s.click();
+    if (!s) return;
+    /* Before the unlock there is no context: stay silent and unmarked,
+       so the delegate can still play this activation's click once the
+       resume resolves (canon: the first tap's click sounds after
+       resume, and nothing sounds before the unlock). */
+    if (s.contextState && s.contextState() === 'none') return;
+    /* A keyboard activation caused by an auto-repeat keydown is a held
+       button, not a new activation: it never clicks (canon section 3).
+       Outside an event dispatch currentEvent is null, so programmatic
+       calls (round complete, empty magazine) always sound. */
+    if (currentEvent && currentEvent.detail === 0 && repeatFlag) return;
+    /* The press already sounded for this activation (pointerdown plays
+       it); a handler's own call on release must not double it. The flag
+       is consumed by the deferred click check, not here. */
+    if (currentEvent) {
+      var b = buttonOf(currentEvent);
+      if (b && b.__t175Press) return;
+    }
+    s.click();
+    playedFor = currentEvent;
   }
 
   function setMuted(m) {
@@ -547,6 +620,181 @@ RC.audio = (function () {
     };
   }
 
+  /* ---- section 3: skid, horn and the button-click mapping ---- */
+
+  /* Car state for the skid pass, from the merged modules as they
+     exist. RC.car.state carries no lateral slip or handbrake today,
+     so both read as 0/false and the loop stays silent in game until
+     the physics supplies them — a documented seam, not a stand-in. */
+  function skidStateFromGame() {
+    var st = (RC.car && RC.car.state) || {};
+    var slip = 0;
+    if (typeof st.slip === 'number') slip = st.slip;
+    else if (typeof st.lateralSlip === 'number') slip = st.lateralSlip;
+    var handbrake = st.handbrake === true;
+    if (!handbrake) {
+      try {
+        var inp = RC.core && RC.core.input && RC.core.input.state
+          ? RC.core.input.state() : null;
+        handbrake = !!(inp && inp.handbrake);
+      } catch (e) {}
+    }
+    return {
+      speedKmh: Math.abs(st.speed || 0) * 3.6,
+      slip: slip,
+      handbrake: handbrake
+    };
+  }
+
+  /* One pass of the skid loop onto the single synth handle. An
+     explicit state (updateSkid) is fed as given; the internal pass
+     from engine() reads the car and stays silent outside play. The
+     synth applies the canon trigger (above 12 km/h, slip above 0.25)
+     and the gain formula itself. */
+  function skidPass(state) {
+    var s = synth();
+    if (!s || typeof s.skid !== 'function') return;
+    if (!skidHandle) skidHandle = s.skid();
+    var st = state || skidStateFromGame();
+    var live = !!state || appState() === 'play';
+    var speedKmh = live ? Math.max(0, st.speedKmh || 0) : 0;
+    var slip = live ? Math.max(0, st.slip || 0) : 0;
+    var active = live && (st.active !== undefined ? !!st.active
+      : (slip > 0.25 || !!st.handbrake));
+    try { skidHandle.set(active, speedKmh, slip); } catch (e) {}
+    skidLast = { active: active, speedKmh: speedKmh, slip: slip,
+      handbrake: !!st.handbrake };
+  }
+
+  function updateSkid(state) { skidPass(state); }
+
+  /* Diagnostic snapshot of the skid loop for probes: the last values
+     fed to the synth handle, whether the handle exists, and the app
+     state. The synth keeps its own nodes private, so the canon numbers
+     themselves are verified on a scratch page with a node-log harness. */
+  function skidInfo() {
+    var s = synth();
+    return {
+      built: !!skidHandle,
+      active: skidLast.active,
+      speedKmh: Math.round(skidLast.speedKmh * 10) / 10,
+      slip: Math.round(skidLast.slip * 100) / 100,
+      handbrake: skidLast.handbrake,
+      appState: appState(),
+      context: s && s.contextState ? s.contextState() : 'none'
+    };
+  }
+
+  function horn(down) {
+    var s = synth();
+    if (s && typeof s.horn === 'function') s.horn(down);
+  }
+
+  /* ---- button-click mapping (leader ruling M-1811) ---- */
+
+  function buttonOf(ev) {
+    var t = ev && ev.target;
+    while (t && t !== document) {
+      if (t.tagName === 'BUTTON') return t;
+      t = t.parentNode;
+    }
+    return null;
+  }
+
+  function clickDisabled(b) {
+    return !!(b.disabled || b.getAttribute('aria-disabled') === 'true' ||
+      (b.classList && b.classList.contains('disabled')));
+  }
+
+  function fireButton(b) { return /fire/i.test(b.id || ''); }
+
+  function playClickFor(ev) {
+    var s = synth();
+    if (!s) return false;
+    s.click();
+    playedFor = ev;
+    return true;
+  }
+
+  /* Play the click for one activation now, or once the context resumes
+     (first unlock, tab switch). Before the unlock there is no context:
+     remember the activation so the unlock plays it when the resume
+     resolves (canon unlock rule). Returns true when the click was
+     played or pended. */
+  function playOrPend(ev) {
+    var s = synth();
+    if (!s) return false;
+    var st = s.contextState ? s.contextState() : 'none';
+    if (st === 'none') { pendingClick = ev; return true; }
+    if (st === 'running') return playClickFor(ev);
+    var ac = audioCtx();
+    if (!ac || typeof ac.resume !== 'function') return false;
+    pendingClick = ev;
+    var p = ac.resume();
+    if (p && typeof p.then === 'function') {
+      p.then(function () {
+        if (pendingClick === ev) { pendingClick = null; playClickFor(ev); }
+      });
+    } else {
+      pendingClick = null;
+      playClickFor(ev);
+    }
+    return true;
+  }
+
+  /* Press feedback: a button clicks when it is PRESSED, not when it is
+     released. Hold buttons (gas, brake, steering) activate on
+     pointerdown and their click event only arrives at release — waiting
+     for click made the sound late and dropped second-finger presses on
+     phones, which produce no click event at all. The press marks the
+     button; the release click it produces is consumed below, so nothing
+     sounds on release. Bound in the capture phase so a handler that
+     stops propagation cannot hide the press. */
+  function onButtonPress(ev) {
+    var b = buttonOf(ev);
+    if (!b || clickDisabled(b) || fireButton(b)) return;
+    if (playOrPend(ev)) b.__t175Press = true;
+  }
+
+  /* One click per activation, decided AFTER the dispatch: button
+     handlers may call RC.audio.click() themselves (marked through
+     playedFor), and the intro's Skip button stops propagation, which a
+     bubble-only listener would never see. Bound in both phases so the
+     very first tap — whose listeners are bound during its own
+     dispatch — is still caught at the window bubble. */
+  function onButtonClick(ev) {
+    if (ev.__t175Scheduled) return;
+    ev.__t175Scheduled = true;
+    var b = buttonOf(ev);
+    var heldKey = ev.detail === 0 && repeatFlag;
+    window.setTimeout(function () {
+      if (!b || clickDisabled(b) || fireButton(b)) return;
+      if (heldKey) return;                          /* held key: no repeat */
+      if (playedFor === ev) return;                 /* handler already clicked */
+      if (ev.detail > 0 && b.__t175Press) {         /* this click is a press's release */
+        b.__t175Press = false;
+        return;
+      }
+      playOrPend(ev);
+    }, 0);
+  }
+
+  function bindClickMapping() {
+    if (!window.addEventListener) return;
+    /* Capture listeners run before the button's own handlers, so
+       currentEvent is set when an explicit click() marks its event,
+       and repeatFlag is fresh when a keyboard activation clicks. */
+    window.addEventListener('click', function (ev) { currentEvent = ev; }, true);
+    window.addEventListener('keydown', function (ev) { repeatFlag = !!ev.repeat; }, true);
+    window.addEventListener('keyup', function () { repeatFlag = false; }, true);
+    window.addEventListener('pointerdown', onButtonPress, true);
+    window.addEventListener('click', onButtonClick, true);
+    window.addEventListener('click', onButtonClick);
+    /* Registered after the delegate: once the dispatch has bubbled
+       through, no click() call belongs to that event any more. */
+    window.addEventListener('click', function () { currentEvent = null; });
+  }
+
   /* Retire synth's unlockOnGesture for good: its permanent window
      listener is the steering-noise source described in the header, and
      no later module may bind it (intro.js calls it when the intro
@@ -563,6 +811,9 @@ RC.audio = (function () {
     siren: siren,
     crash: crash,
     click: click,
+    updateSkid: updateSkid,
+    skidInfo: skidInfo,
+    horn: horn,
     setMuted: setMuted,
     isMuted: isMuted,
     engineInfo: engineInfo,
