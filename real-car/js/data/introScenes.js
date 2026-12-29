@@ -21,35 +21,43 @@
  *   RC.data.missions.intro.cards (texts verbatim from mission-texts.md).
  * - camera: { pos: {x,y,z}, target: {x,y,z} } world-space vignette camera.
  *   Framing pass: cards 1-2 use a low eye-level camera (y 1.7) so the
- *   figures read against the horizon instead of from above; card 3 sits
- *   closer along its pinned view ray (same angle, shorter distance).
+ *   figures read against the horizon instead of from above; card 3 uses a
+ *   centered windshield view (pos -497,1.35,-152.6, target -497,0.9,-150.3)
+ *   — the review's inside-view option: dad and the wheel read through the
+ *   windshield opening with the street behind, no cut edge at portrait.
  *   Landscape dolly (js/intro.js showCard): on screens wider than tall the
  *   yard cards slide the camera along the view ray toward the target
  *   (factor max(0.5, min(1, 0.9/aspect))) so the figures read larger —
  *   portrait keeps the data camera exactly. Verified by projecting every
  *   prop's bounding box through the live vignette camera (PerspectiveCamera,
  *   62 deg): at 390x844 portrait the pinned content's worst NDC is maxX
- *   0.78 on the yard cards (all three kids and the ball inside with
- *   margin, packed figures) and maxX 0.81, maxY 0.29 on card 3 (whole
- *   cockpit, wheel and seated dad inside — the maxX <= 1 pin holds); at
- *   1280x720 with the dolly everything sits inside (yard worst maxX 0.50,
- *   card 3 keeps its camera, worst maxX 0.21). Background context props
+ *   0.73 on the yard cards (all three kids and the ball inside with
+ *   margin) and on card 3 wheel maxX 0.91, dad maxX 0.84 packed / 0.70
+ *   fallback (the content pin — wheel and dad framed — holds,
+ *   measured); at 1280x720 with the dolly everything sits inside (yard
+ *   worst maxX 0.47, card 3 wheel maxX 0.24, dad maxX 0.22 packed /
+ *   0.18 fallback). Background context props
  *   (fence runs, one tree edge) may pass NDC 1 at portrait — they are
  *   scenery, not pinned content. Card 5 keeps its pulled-back camera
  *   (EMERGENCY sign and entrance in frame at both sizes); its ground is
  *   paved, card 3's base is grass with the road strip on top.
  * - props: [ { model, x, z, rotationY, variant?, scale? } ] — variant is
  *   optional and model-specific: characters.pedestrian takes 0..2 (the
- *   pedestrian(variant) argument — 0/1 are the packed ped-m/ped-f adults,
- *   2 is character-dad, so the yard uses only 0 and 1; until the index.html
- *   wiring loads js/assets/models.js, js/intro.js resolves the fallback to
+ *   pedestrian(variant) argument — the yard uses variant 0 only: variant 1
+ *   is a businesswoman in the current pack and variant 2 is character-dad,
+ *   a grown man; real child models are a separate later task, the shrunk
+ *   variant-0 men are the accepted stopgap; until the index.html wiring
+ *   loads js/assets/models.js, js/intro.js resolves the fallback to
  *   the nature.friend kid figures, same variant slots); nature.fence takes
  *   its length in meters; nature.tree takes 0 round / 1 conifer / 2 fruit;
  *   buildings.house takes a variant that picks colors and size; absent
  *   means the model's default. scale is an optional multiplier applied by
  *   js/intro.js buildProp — the yard kids carry 0.75 to read child-sized
  *   against the packed adult figures (1.35 m measured; the nature.friend
- *   fallback is already kid-sized and ignores it).
+ *   fallback is already kid-sized and ignores it), and characters.dadSeated
+ *   carries 0.78, a stopgap until the seat-fit task lands (the new packed
+ *   dad measures 1.80 m seated against the cockpit roof bottom at 1.52 m;
+ *   remove this scale when that task merges).
  * - road: optional { x, z, width, length } — the street strip js/intro.js
  *   buildRoad lays over the grass base (asphalt, solid white edge lines at
  *   +/-width/2, dashed centerline, 3 m raised sidewalks); card 3 uses it
@@ -66,12 +74,12 @@
  *   x -500..-400, z -200..-100). Yard center (-470,-150) on the park
  *   grass, 30 m clear of the 1st Ave centerline (sec.1 clearance).
  *   One yardBall at the center, three friends around it, each rotated
- *   to face the ball — characters.pedestrian variants 0,1,0 (never
- *   variant 2: that packed model is Dad, a grown man) with scale 0.75
- *   so the packed adults read child-sized. Behind them a post-and-rail
- *   fence, three trees (round, conifer, fruit — the fruit tree stands
- *   off-axis so no canopy sits on a kid's head and the house door stays
- *   visible) and the house with its door facing the yard.
+ *   to face the ball — characters.pedestrian variant 0 only (variant 1
+ *   is a businesswoman in the current pack, variant 2 is character-dad)
+ *   with scale 0.75 so the packed adults read child-sized. Behind them a
+ *   post-and-rail fence, three trees (round, conifer, fruit — the fruit
+ *   tree stands off-axis so no canopy sits on a kid's head and the house
+ *   door stays visible) and the house with its door facing the yard.
  * - Card 2 "Same yard; source hidden.": identical yard, camera and
  *   props as card 1. No shooter, weapon, wound or gore model exists or
  *   is referenced (mission-texts.md content rule).
@@ -85,11 +93,12 @@
  *   interior origin (their geometry is pre-offset inside each group,
  *   driver looks towards -Z, driver eye at local (0,1.2,0)); the
  *   passenger seat is the driver seat group shifted +0.56 in x, as the
- *   cockpit.js header prescribes. The camera sits outside the
- *   windshield on the passenger side, looking in at the passenger
- *   seat (a driver-eye view inside the frame renders as a dark
- *   close-up). Dad is listed in props as characters.dadSeated at the
- *   cockpit origin, placed exactly like a cockpit part (his geometry is
+ *   cockpit.js header prescribes. The camera sits centered in front of
+ *   the windshield looking in (the review's inside-view option): dad and
+ *   the wheel read through the windshield opening with the street behind.
+ *   Dad is listed in props as characters.dadSeated at the
+ *   cockpit origin with scale 0.78 (stopgap until the seat-fit task
+ *   lands), placed exactly like a cockpit part (his geometry is
  *   pre-offset into the passenger seat). No wound detail is modeled.
  * - Card 4 "Road and hospital marker.": the Main St view of the
  *   hospital driveway: the markerRing at the HOSPITAL marker (-250,-308,
@@ -115,7 +124,7 @@ RC.data.introScenes = [
     props: [
       { model: 'nature.yardBall', x: -470, z: -150, rotationY: 0 },
       { model: 'characters.pedestrian', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0, scale: 0.75 },
-      { model: 'characters.pedestrian', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1, scale: 0.75 },
+      { model: 'characters.pedestrian', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 0, scale: 0.75 },
       { model: 'characters.pedestrian', x: -470, z: -153, rotationY: 3.141592653589793, variant: 0, scale: 0.75 },
       { model: 'nature.fence', x: -470, z: -157, rotationY: 1.5707963267948966, variant: 16 },
       { model: 'nature.tree', x: -474.5, z: -160, rotationY: 0, variant: 0 },
@@ -135,7 +144,7 @@ RC.data.introScenes = [
     props: [
       { model: 'nature.yardBall', x: -470, z: -150, rotationY: 0 },
       { model: 'characters.pedestrian', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0, scale: 0.75 },
-      { model: 'characters.pedestrian', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1, scale: 0.75 },
+      { model: 'characters.pedestrian', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 0, scale: 0.75 },
       { model: 'characters.pedestrian', x: -470, z: -153, rotationY: 3.141592653589793, variant: 0, scale: 0.75 },
       { model: 'nature.fence', x: -470, z: -157, rotationY: 1.5707963267948966, variant: 16 },
       { model: 'nature.tree', x: -474.5, z: -160, rotationY: 0, variant: 0 },
@@ -149,8 +158,8 @@ RC.data.introScenes = [
     card: 3,
     textRef: 'RC.data.missions.intro.cards[2]',
     camera: {
-      pos: { x: -492.27, y: 3.07, z: -156.52 },
-      target: { x: -496.8, y: 0.8, z: -150.0 }
+      pos: { x: -497.0, y: 1.35, z: -152.6 },
+      target: { x: -497.0, y: 0.9, z: -150.3 }
     },
     /* the street itself: 1st Ave centerline x = -500 (map-layout sec.9),
        class "street" — 12 m wide, edge lines at +/-6, 3 m raised
@@ -162,7 +171,7 @@ RC.data.introScenes = [
       { model: 'cockpit.wheel', x: -497, z: -150, rotationY: 0 },
       { model: 'cockpit.seat', x: -497, z: -150, rotationY: 0 },
       { model: 'cockpit.seat', x: -496.44, z: -150, rotationY: 0 },
-      { model: 'characters.dadSeated', x: -497, z: -150, rotationY: 0 },
+      { model: 'characters.dadSeated', x: -497, z: -150, rotationY: 0, scale: 0.78 },
       { model: 'vehicles.sedan', x: -504.75, z: -138, rotationY: 3.141592653589793 },
       { model: 'nature.fence', x: -508, z: -138, rotationY: 0, variant: 16 },
       { model: 'nature.tree', x: -510, z: -134, rotationY: 0, variant: 1 },
