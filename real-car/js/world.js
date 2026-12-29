@@ -1209,11 +1209,11 @@ RC.world = (function () {
       var t1 = M.railway.railTrack(220);
       t1.position.set(-552, 0, -450);
       root.add(t1);
-      cullables.push({ obj: t1, x: -552, z: -450 });
+      cullables.push({ obj: t1, x: -552, z: -450, reach: 110 });
       var t2 = M.railway.railTrack(220);
       t2.position.set(-546, 0, -450);
       root.add(t2);
-      cullables.push({ obj: t2, x: -546, z: -450 });
+      cullables.push({ obj: t2, x: -546, z: -450, reach: 110 });
     }
 
     if (M.decals) {
@@ -1433,12 +1433,13 @@ RC.world = (function () {
     if (!cam || !scene || !scene.fog) return;
     var far = scene.fog.far;
     if (typeof far !== 'number' || far <= 0) return;
-    var limitSq = (far + 20) * (far + 20);
     var cx = cam.position.x, cz = cam.position.z;
     for (var i = 0; i < cullables.length; i++) {
       var c = cullables[i];
       var dx = c.x - cx, dz = c.z - cz;
-      c.obj.visible = (dx * dx + dz * dz) < limitSq;
+      /* reach: half length of a long prop, so its near end counts */
+      var limit = far + 20 + (c.reach || 0);
+      c.obj.visible = (dx * dx + dz * dz) < limit * limit;
     }
   }
 
