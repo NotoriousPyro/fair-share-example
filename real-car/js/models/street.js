@@ -22,7 +22,10 @@
  *   trafficLight()   pole at the origin, arm along +X, signal head at the
  *                   arm end with three lamps stacked red/yellow/green on
  *                   its -Z face (the face looking at oncoming traffic at
- *                   rotation.y = 0). userData.lamps = {red, yellow, green}
+ *                   rotation.y = 0). The static parts (pole, arm, head
+ *                   housing, cap, visor hoods) are merged per material
+ *                   into three meshes; only the three lamps stay
+ *                   separate meshes. userData.lamps = {red, yellow, green}
  *                   holds the three emissive lamp MATERIALS; the world
  *                   switches them per approach, e.g.
  *                     lamps.red.emissiveIntensity = on ? 1 : 0.05
@@ -139,28 +142,36 @@
     return m;
   }
 
-  /* Merge transformed copies of ONE box into a single BufferGeometry.
-     The vendored three r152 ships no BufferGeometryUtils, so the merge
-     is manual: same vertices, same positions, one draw call instead of
-     one per copy. Each matrix places one copy (translations here). */
-  function mergeBoxes(w, h, d, matrices) {
-    var geo = new THREE.BoxGeometry(w, h, d);
-    var pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
-    var index = geo.index;
-    var vCount = pos.count;
-    var iCount = index ? index.count : vCount;
-    var n = matrices.length;
-    var positions = new Float32Array(vCount * 3 * n);
-    var normals = new Float32Array(vCount * 3 * n);
-    var uvs = new Float32Array(vCount * 2 * n);
-    var indices = new (vCount * n > 65535 ? Uint32Array : Uint16Array)(iCount * n);
+  /* Merge transformed geometries into ONE BufferGeometry. items is
+     [{ geo, matrix }]: each geo is placed by its matrix (translation and
+     rotation baked in) and the inputs are disposed. The vendored three
+     r152 ships no BufferGeometryUtils, so the merge is manual: same
+     vertices, same positions, one draw call instead of one per part.
+     All inputs need position/normal/uv attributes (the primitives here
+     have them). */
+  function mergeGeos(items) {
+    var vTotal = 0, iTotal = 0;
+    for (var a = 0; a < items.length; a++) {
+      var g = items[a].geo;
+      vTotal += g.attributes.position.count;
+      iTotal += g.index ? g.index.count : g.attributes.position.count;
+    }
+    var positions = new Float32Array(vTotal * 3);
+    var normals = new Float32Array(vTotal * 3);
+    var uvs = new Float32Array(vTotal * 2);
+    var indices = new (vTotal > 65535 ? Uint32Array : Uint16Array)(iTotal);
     var v = new THREE.Vector3();
     var nm = new THREE.Matrix3();
-    for (var m = 0; m < n; m++) {
-      var mat4 = matrices[m];
+    var vOff = 0, iOff = 0;
+    for (var m = 0; m < items.length; m++) {
+      var geo = items[m].geo, mat4 = items[m].matrix;
+      var pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
+      var index = geo.index;
+      var vCount = pos.count;
+      var iCount = index ? index.count : vCount;
       nm.getNormalMatrix(mat4);
       for (var i = 0; i < vCount; i++) {
-        var o3 = (m * vCount + i) * 3, o2 = (m * vCount + i) * 2;
+        var o3 = (vOff + i) * 3, o2 = (vOff + i) * 2;
         v.fromBufferAttribute(pos, i).applyMatrix4(mat4);
         positions[o3] = v.x; positions[o3 + 1] = v.y; positions[o3 + 2] = v.z;
         v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
@@ -168,16 +179,26 @@
         uvs[o2] = uv.getX(i); uvs[o2 + 1] = uv.getY(i);
       }
       for (var k = 0; k < iCount; k++) {
-        indices[m * iCount + k] = (index ? index.getX(k) : k) + m * vCount;
+        indices[iOff + k] = (index ? index.getX(k) : k) + vOff;
       }
+      vOff += vCount; iOff += iCount;
+      geo.dispose();
     }
     var out = new THREE.BufferGeometry();
     out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     out.setIndex(new THREE.BufferAttribute(indices, 1));
-    geo.dispose();
     return out;
+  }
+
+  /* Merge transformed copies of ONE box into a single BufferGeometry;
+     each matrix places one copy. */
+  function mergeBoxes(w, h, d, matrices) {
+    var geo = new THREE.BoxGeometry(w, h, d);
+    var items = [];
+    for (var i = 0; i < matrices.length; i++) items.push({ geo: geo, matrix: matrices[i] });
+    return mergeGeos(items);
   }
 
   /* Box whose BOTTOM sits at yBase. */
@@ -307,13 +328,24 @@
     var g = new THREE.Group();
     g.name = 'trafficLight';
     var poleMat = mat('#5a5f66', 0.5, 0.4);
-    g.add(cyl(0.16, 5.8, poleMat, 0, 0, 0, 10));
-    g.add(cyl(0.3, 0.25, mat('#4a4f56', 0.6, 0.3), 0, 0, 0, 10));
-    /* arm along +X, head hanging at its end */
-    g.add(box(3.6, 0.16, 0.16, poleMat, 1.8, 5.64, 0));
+    var darkMat = mat('#2e3238', 0.6, 0.3);
     var headX = 3.4;
-    g.add(box(0.9, 2.4, 0.5, mat('#2e3238', 0.6, 0.3), headX, 3.4, 0));
-    g.add(box(1.0, 0.12, 0.6, mat('#2e3238', 0.6, 0.3), headX, 5.8, 0));
+    function T(x, y, z) { return new THREE.Matrix4().makeTranslation(x, y, z); }
+    /* Static parts merged per material (same pattern as the guardrail
+       posts): pole + arm share poleMat; the
+       head housing, its cap and the three visor hoods share darkMat.
+       Same parts at the same positions — only draw calls change. The
+       three lamps stay separate meshes: the world switches their
+       materials via userData.lamps. */
+    g.add(prep(new THREE.Mesh(mergeGeos([
+      { geo: new THREE.CylinderGeometry(0.16, 0.16, 5.8, 10), matrix: T(0, 2.9, 0) },
+      { geo: new THREE.BoxGeometry(3.6, 0.16, 0.16), matrix: T(1.8, 5.72, 0) }
+    ]), poleMat)));
+    g.add(cyl(0.3, 0.25, mat('#4a4f56', 0.6, 0.3), 0, 0, 0, 10));
+    var dark = [
+      { geo: new THREE.BoxGeometry(0.9, 2.4, 0.5), matrix: T(headX, 4.6, 0) },
+      { geo: new THREE.BoxGeometry(1.0, 0.12, 0.6), matrix: T(headX, 5.86, 0) }
+    ];
     /* three lamps on the -Z face, red on top; each its own material so
      * the world can switch them via userData.lamps */
     var lamps = {
@@ -326,11 +358,12 @@
       lamp.rotation.x = Math.PI / 2;
       lamp.position.set(headX, row[1], -0.3);
       g.add(lamp);
-      /* visor hood above each lamp */
-      var hood = box(0.66, 0.08, 0.3, mat('#2e3238', 0.6, 0.3), headX, row[1] + 0.3, -0.42);
-      hood.rotation.x = -0.35;
-      g.add(hood);
+      /* visor hood above each lamp, tilted like the original mesh */
+      var hood = new THREE.Matrix4().makeRotationX(-0.35);
+      hood.setPosition(headX, row[1] + 0.34, -0.42);
+      dark.push({ geo: new THREE.BoxGeometry(0.66, 0.08, 0.3), matrix: hood });
     });
+    g.add(prep(new THREE.Mesh(mergeGeos(dark), darkMat)));
     g.userData.lamps = lamps;
     g.userData.size = { x: 4.1, z: 0.7, height: 5.9 };
     g.userData.face = '-z';
