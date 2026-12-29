@@ -90,9 +90,9 @@ RC.data.atmosphere.dusk = {
  * half-angle in radians) and the emissive color of the lamp meshes. */
 RC.data.atmosphere.headlights = {
   color: '#fff2d0',
-  intensity: 2.4,
-  distance: 55,
-  angle: 0.38,
+  intensity: 20,
+  distance: 45,
+  angle: 0.15,
   emissiveColor: '#fff6dd'
 };
 
