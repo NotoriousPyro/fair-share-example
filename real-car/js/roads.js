@@ -35,8 +35,21 @@
  *   the patch edge aligns with the widest road's edges, so no dark
  *   pavement bulges onto grass. Ramp mid nodes get no patch — the arc
  *   passes smoothly through them, there is no V-joint;
- * - curb/sidewalk strips raised 0.15 along street and arterial edges,
- *   stopped short of the intersection patches (corner radius);
+ * - curb/sidewalk strips raised 0.15 along street and arterial edges.
+ *   Trim is side-aware: a strip end stops short of the patch
+ *   only when a crossing arm leaves the node toward that strip's side;
+ *   otherwise it runs to the node center to meet the continuing strip.
+ *   The old unconditional trim left 26 outer-ring ends dead-ending on
+ *   grass because the patch never reaches the strip offset;
+ * - corner curbs (map-layout sec.4 "corner radius ~8 m curbs,
+ *   visual only"): where two untrimmed perpendicular strip ends meet
+ *   at a node, a raised quarter-annulus of sidewalk centered on the
+ *   node (inner radius = wider road half-width, outer = inner + 3 m,
+ *   with top face, side walls and end caps like the box sidewalks)
+ *   fills the corner gap; where a collinear country road continues
+ *   past a node with no connecting sidewalk, the strip runs straight
+ *   past the node (negative trim = patch half) to where the country
+ *   road's surface begins;
  * - 1 m gravel shoulder ribbons along country edges, stopped short of
  *   the junction patches like the sidewalks, so no shoulder strip
  *   pokes onto the crossing road's pavement at corners;
@@ -222,6 +235,35 @@ RC.roads = (function () {
     return mesh;
   }
 
+  /* Raised annulus segment (curb corner): top face at y=h, outer and
+     inner vertical walls down to y=0, and end caps — so the corner
+     has the same side faces as the box sidewalks and no grass shows
+     underneath when driving past. Built with ExtrudeGeometry so the
+     winding is correct for FrontSide materials (world.js textureRoads
+     swaps the build-time DoubleSide lambert for FrontSide standard).
+     center {x,z}, inner/outer radii, from world angle thA sweeping
+     `sweep` radians (signed; world angle 0 = +X, PI/2 = +Z). */
+  function arcCurb(center, innerR, outerR, thA, sweep, h, material) {
+    var segs = Math.max(8, Math.ceil(Math.abs(sweep) * outerR / 2));
+    /* Shape XY plane maps to world XZ via rotateX(-PI/2): shape +Y
+       becomes world -Z, so shape angle = -world angle. */
+    var sa0 = -thA;
+    var sa1 = -(thA + sweep);
+    var shape = new THREE.Shape();
+    shape.absarc(0, 0, outerR, sa0, sa1, sweep > 0);
+    shape.absarc(0, 0, innerR, sa1, sa0, sweep <= 0);
+    var geo = new THREE.ExtrudeGeometry(shape, {
+      depth: h,
+      bevelEnabled: false,
+      curveSegments: segs
+    });
+    geo.rotateX(-Math.PI / 2);
+    var mesh = new THREE.Mesh(geo, material);
+    mesh.position.set(center.x, 0, center.z);
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
   function build(graph) {
     graph = graph || (RC.data && RC.data.graph);
     if (!graph || !graph.nodes || !graph.edges) {
@@ -298,7 +340,52 @@ RC.roads = (function () {
       return nodeWidth[id] || WIDTHS.street;
     }
 
-    var counts = { surfaces: 0, patches: 0, sidewalks: 0, shoulders: 0, rampArcs: 0 };
+    /* does an incident edge (other than skip) leave node id toward
+       direction (dx, dz)? used for the side-aware sidewalk trim:
+       a strip end trims only when a crossing arm leaves the node
+       toward that strip's side, else it runs to the node center to
+       meet the continuing strip (outer-ring dead-end fix) */
+    function armTowardSide(id, skip, dx, dz) {
+      var list = incident[id] || [];
+      var n0 = nodes[id];
+      if (!n0) return false;
+      for (var k = 0; k < list.length; k++) {
+        var e2 = list[k].edge;
+        if (e2 === skip) continue;
+        var other = nodes[e2.a === id ? e2.b : e2.a];
+        if (!other) continue;
+        var ddx = other.x - n0.x, ddz = other.z - n0.z;
+        var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
+        if ((ddx / dl) * dx + (ddz / dl) * dz > 0.5) return true;
+      }
+      return false;
+    }
+
+    /* does a country edge continue past node id in direction (dx,dz),
+       with no street/arterial edge continuing the same way? used to
+       run a sidewalk straight past the node to where the country
+       road's surface begins, instead of stopping at the node center */
+    function countryContinues(id, skip, dx, dz) {
+      var list = incident[id] || [];
+      var n0 = nodes[id];
+      if (!n0) return false;
+      var hasCountry = false;
+      for (var k = 0; k < list.length; k++) {
+        var e2 = list[k].edge;
+        if (e2 === skip) continue;
+        var other = nodes[e2.a === id ? e2.b : e2.a];
+        if (!other) continue;
+        var ddx = other.x - n0.x, ddz = other.z - n0.z;
+        var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
+        var dot = (ddx / dl) * dx + (ddz / dl) * dz;
+        if (dot < 0.999) continue;
+        if (e2.class === 'street' || e2.class === 'arterial') return false;
+        if (e2.class === 'country') hasCountry = true;
+      }
+      return hasCountry;
+    }
+
+    var counts = { surfaces: 0, patches: 0, sidewalks: 0, shoulders: 0, rampArcs: 0, corners: 0 };
 
     /* surfaces, sidewalks, shoulders — non-ramp edges (ramps are
        drawn as arcs below) */
@@ -329,16 +416,33 @@ RC.roads = (function () {
       var rotY = Math.atan2(ux, uz);
 
       if (cls === 'street' || cls === 'arterial') {
-        /* sidewalks raised 0.15, stopped short of the patches */
-        var trimA = patchSide(e.a) / 2;
-        var trimB = patchSide(e.b) / 2;
-        var stripLen = len - trimA - trimB;
-        if (stripLen > 1) {
-          var midT = trimA + stripLen / 2;
-          var mx = a.x + ux * midT;
-          var mz = a.z + uz * midT;
-          for (var s = -1; s <= 1; s += 2) {
-            var off = (w / 2 + SIDEWALK_W / 2) * s;
+        /* sidewalks raised 0.15, stopped short of the patches. Trim is
+           side-aware: a strip end trims only when an arm leaves
+           the node toward that strip's side; otherwise it runs to the
+           node center to meet the continuing strip — the old
+           unconditional trim left 26 outer-ring ends dead-ending on
+           grass because the patch never reaches the strip offset. */
+        for (var s = -1; s <= 1; s += 2) {
+          var off = (w / 2 + SIDEWALK_W / 2) * s;
+          var sdx = nx * s, sdz = nz * s;
+          var trimA = armTowardSide(e.a, e, sdx, sdz) ? patchSide(e.a) / 2 : 0;
+          var trimB = armTowardSide(e.b, e, sdx, sdz) ? patchSide(e.b) / 2 : 0;
+          /* run straight past the node when a country road continues
+             and no street/arterial edge does: negative trim extends
+             the strip to where the country road's surface begins
+             (past the patch), instead of stopping at the node center
+             or bridging with a block that juts into the road */
+          if (trimA === 0 && countryContinues(e.a, e, -ux, -uz)) {
+            trimA = -patchSide(e.a) / 2;
+          }
+          if (trimB === 0 && countryContinues(e.b, e, ux, uz)) {
+            trimB = -patchSide(e.b) / 2;
+          }
+          var stripLen = len - trimA - trimB;
+          if (stripLen > 1) {
+            var midT = trimA + stripLen / 2;
+            var mx = a.x + ux * midT;
+            var mz = a.z + uz * midT;
             var sw = boxAt(SIDEWALK_W, SIDEWALK_H, stripLen, sidewalkMat,
               mx + nx * off, SIDEWALK_H / 2, mz + nz * off, rotY);
             sw.userData = { kind: 'sidewalk', edge: [e.a, e.b], side: s, class: cls };
@@ -364,6 +468,77 @@ RC.roads = (function () {
               group.add(sh);
               counts.shoulders++;
             }
+          }
+        }
+      }
+    }
+
+    /* corner curbs (map-layout sec.4: "corner radius ~8 m curbs,
+       visual only"): where two street/arterial edges meet at a node
+       and both outward-facing sidewalk sides run untrimmed to the node
+       center, the two strip ends are perpendicular and leave a corner
+       gap on grass. Fill it with a quarter-arc annulus of sidewalk
+       centered on the node — inner radius = the wider road's half
+       width, outer = inner + SIDEWALK_W, so the arc ends land exactly
+       on the two strip ends (center-line radius ~7.5 m street, the
+       canon's ~8 m). Interior corners (both facing sides trimmed for
+       the crossing road) are left to the patch, as before. */
+    for (var nid in nodes) {
+      var n0 = nodes[nid];
+      var nList = [];
+      var inc = incident[nid] || [];
+      for (var k = 0; k < inc.length; k++) {
+        var ek = inc[k].edge;
+        if (ek.class === 'street' || ek.class === 'arterial') nList.push(ek);
+      }
+      if (nList.length < 2) continue;
+      for (var p = 0; p < nList.length; p++) {
+        for (var q = p + 1; q < nList.length; q++) {
+          var e1 = nList[p], e2 = nList[q];
+          var o1 = nodes[e1.a === nid ? e1.b : e1.a];
+          var o2 = nodes[e2.a === nid ? e2.b : e2.a];
+          if (!o1 || !o2) continue;
+          var d1x = o1.x - n0.x, d1z = o1.z - n0.z;
+          var d2x = o2.x - n0.x, d2z = o2.z - n0.z;
+          var l1 = Math.sqrt(d1x * d1x + d1z * d1z) || 1;
+          var l2 = Math.sqrt(d2x * d2x + d2z * d2z) || 1;
+          d1x /= l1; d1z /= l1; d2x /= l2; d2z /= l2;
+          /* collinear = straight pass-through, no corner */
+          if (Math.abs(d1x * d2x + d1z * d2z) > 0.999) continue;
+          /* edge normals in the a->b convention (same as sidewalk loop) */
+          var e1a = nodes[e1.a], e1b = nodes[e1.b];
+          var e1dx = e1b.x - e1a.x, e1dz = e1b.z - e1a.z;
+          var e1l = Math.sqrt(e1dx * e1dx + e1dz * e1dz) || 1;
+          var n1x = -e1dz / e1l, n1z = e1dx / e1l;
+          var e2a = nodes[e2.a], e2b = nodes[e2.b];
+          var e2dx = e2b.x - e2a.x, e2dz = e2b.z - e2a.z;
+          var e2l = Math.sqrt(e2dx * e2dx + e2dz * e2dz) || 1;
+          var n2x = -e2dz / e2l, n2z = e2dx / e2l;
+          /* which side of e1 faces e2, and vice versa */
+          var s1t = (n1x * d2x + n1z * d2z) >= 0 ? 1 : -1;
+          var s2t = (n2x * d1x + n2z * d1z) >= 0 ? 1 : -1;
+          /* the outward corner lies between the two away sides */
+          var f1x = n1x * -s1t, f1z = n1z * -s1t;
+          var f2x = n2x * -s2t, f2z = n2z * -s2t;
+          /* both away sides must run untrimmed (no arm toward them) */
+          if (armTowardSide(nid, e1, f1x, f1z)) continue;
+          if (armTowardSide(nid, e2, f2x, f2z)) continue;
+          var w1 = widthOf(e1.class), w2 = widthOf(e2.class);
+          var innerR = Math.max(w1, w2) / 2;
+          var outerR = innerR + SIDEWALK_W;
+          var th1 = Math.atan2(f1z, f1x);
+          var th2 = Math.atan2(f2z, f2x);
+          var sweep = angDiff(th2 - th1);
+          if (Math.abs(sweep) > Math.PI * 0.95 || Math.abs(sweep) < 0.01) continue;
+          var arc = arcCurb({ x: n0.x, z: n0.z }, innerR, outerR,
+            th1, sweep, SIDEWALK_H, sidewalkMat);
+          if (arc) {
+            arc.userData = {
+              kind: 'sidewalk', subkind: 'corner', node: nid,
+              edges: [[e1.a, e1.b], [e2.a, e2.b]]
+            };
+            group.add(arc);
+            counts.corners++;
           }
         }
       }
