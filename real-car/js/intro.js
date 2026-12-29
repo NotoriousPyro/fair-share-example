@@ -47,10 +47,10 @@
  * — the packed figures once js/assets/models.js is loaded, the primitive
  * and kid-figure fallbacks until the index.html wiring tags that script
  * (buildProp resolves the yard fallback, see packedAssetsAvailable). The
- * yard friends use packed variants 0 and 1 only — variant 2 is character-dad,
- * a grown man — and carry a data scale of 0.75 so the packed adults read
- * child-sized; the nature.friend fallback is already kid-sized and ignores
- * the scale (buildProp).
+ * yard friends are characters.kid variants 0, 1, 2: real packed child
+ * models (1.30/1.41/1.50 m) when the packed script is tagged, the
+ * primitive nature.friend kid on the same variant slots when it is not —
+ * no data scale on any intro prop (buildProp).
  *
  * Sounds (js/sounds/ambience.js, registered on RC.synth): card 1 plays
  * RC.synth.birds() plus RC.synth.bounce() on entry and a softening
@@ -335,10 +335,11 @@
     if (typeof fn !== 'function') return null;
     var obj = p.variant !== undefined ? fn(p.variant) : fn();
     if (!obj) return null;
-    /* p.scale sizes the prop — the yard kids are packed adults scaled to
-       child size (review: variant 2 is Dad, a grown man). The nature.friend
-       fallback is already kid-sized and ignores it; multiplyScalar keeps
-       a model's own scale (the LOD trees carry one). */
+    /* p.scale sizes the prop — no intro prop carries one today: the yard
+       kids are kid-sized by construction (packed child models or the
+       primitive friend fallback) and the seated dad's fit lives inside
+       the model; multiplyScalar keeps a model's own scale (the LOD trees
+       carry one). */
     if (p.scale && !redirected) obj.scale.multiplyScalar(p.scale);
     obj.position.set(p.x, 0, p.z);
     obj.rotation.y = p.rotationY || 0;

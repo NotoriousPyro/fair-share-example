@@ -31,10 +31,11 @@
  *   portrait keeps the data camera exactly. Verified by projecting every
  *   prop's bounding box through the live vignette camera (PerspectiveCamera,
  *   62 deg): at 390x844 portrait the pinned content's worst NDC is maxX
- *   0.73 on the yard cards (all three kids and the ball inside with
- *   margin) and on card 3 wheel maxX 0.91, dad maxX 0.98 in both wirings
+ *   0.75 on the yard cards packed (0.73 with the primitive kid fallback;
+ *   all three kids and the ball inside with margin) and on card 3 wheel
+ *   maxX 0.91, dad maxX 0.98 in both wirings
  *   (the content pin — wheel and dad framed — holds, measured); at
- *   1280x720 everything sits inside (yard worst maxX 0.47; card 3 uses
+ *   1280x720 everything sits inside (yard worst maxX 0.48 packed; card 3 uses
  *   the wideCamera there: wheel maxX 0.75, dad maxX 0.63 packed /
  *   0.68 fallback, head tops inside the frame, only the floor pan below
  *   it). Background context props
@@ -45,10 +46,10 @@
  * - wideCamera: optional, same shape as camera; js/intro.js uses it
  *   instead of camera on screens clearly wider than tall (aspect > 1.3).
  * - props: [ { model, x, z, rotationY, variant?, scale? } ] — variant is
- *   optional and model-specific: the yard kids are nature.friend 0..2 (the
- *   three primitive kid outfits — distinct shirt, skin and hair colors,
- *   already kid-sized at 1.3-1.5 m; the stopgap until real child models
- *   land, and identical whether or not the packed asset script is tagged);
+ *   optional and model-specific: the yard kids are characters.kid 0..2 (real
+ *   packed child models, 1.30/1.41/1.50 m by slot; without the packed asset
+ *   script characters.kid falls back to the primitive nature.friend kid on
+ *   the same variant slots, so both wirings show children);
  *   characters.pedestrian takes 0..2 (the pedestrian(variant) argument);
  *   nature.fence takes its length in meters; nature.tree takes 0 round /
  *   1 conifer / 2 fruit; buildings.house takes a variant that picks colors
@@ -72,9 +73,9 @@
  *   x -500..-400, z -200..-100). Yard center (-470,-150) on the park
  *   grass, 30 m clear of the 1st Ave centerline (sec.1 clearance).
  *   One yardBall at the center, three friends around it, each rotated
- *   to face the ball — nature.friend variants 0, 1, 2 (three distinct
- *   primitive kid outfits, already kid-sized; the stopgap until real
- *   child models land). Behind them a
+ *   to face the ball — characters.kid variants 0, 1, 2 (real packed
+ *   child models, 1.30/1.41/1.50 m; the primitive nature.friend kid
+ *   when the packed script is not tagged). Behind them a
  *   post-and-rail fence, three trees (round, conifer, fruit — the fruit
  *   tree stands off-axis so no canopy sits on a kid's head and the house
  *   door stays visible) and the house with its door facing the yard.
@@ -121,9 +122,9 @@ RC.data.introScenes = [
     },
     props: [
       { model: 'nature.yardBall', x: -470, z: -150, rotationY: 0 },
-      { model: 'nature.friend', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0 },
-      { model: 'nature.friend', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1 },
-      { model: 'nature.friend', x: -470, z: -153, rotationY: 3.141592653589793, variant: 2 },
+      { model: 'characters.kid', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0 },
+      { model: 'characters.kid', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1 },
+      { model: 'characters.kid', x: -470, z: -153, rotationY: 3.141592653589793, variant: 2 },
       { model: 'nature.fence', x: -470, z: -157, rotationY: 1.5707963267948966, variant: 16 },
       { model: 'nature.tree', x: -474.5, z: -160, rotationY: 0, variant: 0 },
       { model: 'nature.tree', x: -465.5, z: -161, rotationY: 0, variant: 1 },
@@ -141,9 +142,9 @@ RC.data.introScenes = [
     },
     props: [
       { model: 'nature.yardBall', x: -470, z: -150, rotationY: 0 },
-      { model: 'nature.friend', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0 },
-      { model: 'nature.friend', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1 },
-      { model: 'nature.friend', x: -470, z: -153, rotationY: 3.141592653589793, variant: 2 },
+      { model: 'characters.kid', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0 },
+      { model: 'characters.kid', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1 },
+      { model: 'characters.kid', x: -470, z: -153, rotationY: 3.141592653589793, variant: 2 },
       { model: 'nature.fence', x: -470, z: -157, rotationY: 1.5707963267948966, variant: 16 },
       { model: 'nature.tree', x: -474.5, z: -160, rotationY: 0, variant: 0 },
       { model: 'nature.tree', x: -465.5, z: -161, rotationY: 0, variant: 1 },
