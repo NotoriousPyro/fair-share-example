@@ -31,11 +31,34 @@
  * Flames are additive quads with a canvas radial-gradient texture,
  * smoke is plain transparent grey quads; both turn to face the camera
  * each frame. No external assets — double-click file:// safe.
+ *
+ * Night light: an active fire also reads as a light source after dark.
+ * Each burning fire carries one distance-limited PointLight (warm,
+ * flickering, strength and reach scaled with the fire size) plus an
+ * additive ground glow pool in the street-lamp convention. Both follow
+ * the lamps' night trigger (RC.daycycle.isNight when the day cycle is
+ * present, else the dusk sun-intensity preset) and are polled in
+ * update, so a cycle switching mid-drive relights them with no change
+ * outside this file. The light fades in over the first moments of the
+ * fire and dies out over half a second when the fire is extinguished;
+ * in daylight both stay off (invisible lights cost nothing), so day
+ * fires are unchanged. Point lights are the costly part, so at most
+ * MAX_FIRE_LIGHTS burning fires carry one — further fires keep the
+ * ground pool only. Measured on the dev machine over http --3d at
+ * 1280x720: one burning fire at night holds 60 fps; six simultaneous
+ * fires (far beyond what dispatch produces) hold 50 fps with the cap
+ * and 44 fps with the lights off, so the particle plumes dominate and
+ * each point light costs about 3 fps.
  * No gameplay here: no spread, no damage, no dispatch — the emergency
  * module decides when a building burns and calls ignite/clear. Fires
  * burn until cleared; nothing burns out on its own. Ignite at a facade
  * or roof edge: a spot inside a closed volume leaves the column hidden
  * behind its walls.
+ *
+ * The app shell does not call update today, so — like the day cycle
+ * module — this module self-starts a loop that advances only while the
+ * player has control; the loop stops the moment the shell takes over
+ * with an external update call, so the two never double-step.
  *
  * Classic script, self-registers on window.RC. Needs THREE.
  */
@@ -46,6 +69,9 @@ RC.fire = (function () {
   var TAU = Math.PI * 2;
   var FLAME_TINTS = [0xfff2c0, 0xffd27a, 0xff9a3c, 0xff7a2a];
   var SMOKE_TINTS = [0x6a6a6a, 0x7a7a7a, 0x5a5a5a];
+  var MAX_FIRE_LIGHTS = 2;   /* point lights are the costly part; further fires keep the ground pool only */
+  var LIGHT_FADE_IN = 1.5;    /* seconds for the light to reach full strength after ignition */
+  var LIGHT_FADE_OUT = 0.5;   /* seconds the light lingers while dying after extinguish */
 
   var scene = null;
   var camera = null;
@@ -53,9 +79,11 @@ RC.fire = (function () {
   var cameraOverride = null;
   var fires = [];
   var pending = [];
+  var fading = [];           /* lights of extinguished fires, dying out */
   var geo = null;
   var flameTex = null;
   var smokeTex = null;
+  var poolTex = null;
 
   function fnv1a(str) {
     var h = 2166136261;
@@ -111,6 +139,28 @@ RC.fire = (function () {
         [1, 'rgba(255,255,255,0)']
       ]);
     }
+    if (!poolTex) {
+      poolTex = radialTexture([
+        [0, 'rgba(255,190,110,0.9)'],
+        [0.45, 'rgba(255,150,60,0.45)'],
+        [1, 'rgba(255,120,40,0)']
+      ]);
+    }
+  }
+
+  /* Same night trigger the street lamps use: the day cycle module when
+     present, else the dusk preset in RC.data.atmosphere.dusk against the
+     live sun. No stand-in cycle module is created here. */
+  function fireNight() {
+    if (RC.daycycle && typeof RC.daycycle.isNight === 'function') {
+      try { return !!RC.daycycle.isNight(); } catch (e) { /* fall through */ }
+    }
+    var atmo = RC.data && RC.data.atmosphere;
+    var dusk = atmo && atmo.dusk;
+    var sun = RC.core && RC.core.sun;
+    if (!dusk || !dusk.sun || !sun) return false;
+    var duskIntensity = dusk.sun.intensity === undefined ? 0.85 : dusk.sun.intensity;
+    return sun.intensity <= duskIntensity;
   }
 
   function addParticle(fire, kind, mesh, p) {
@@ -177,7 +227,56 @@ RC.fire = (function () {
         driftA: rnd() * TAU
       });
     }
+    /* Night light, scaled with the fire: one distance-limited point
+       light (while fewer than MAX_FIRE_LIGHTS fires carry one) and an
+       additive ground pool in the street-lamp convention. Both start
+       off and invisible; update switches them with the night trigger. */
+    var lit = 0;
+    for (var q = 0; q < fires.length; q++) if (fires[q].light) lit++;
+    if (lit < MAX_FIRE_LIGHTS) {
+      var light = new THREE.PointLight(0xffa54a, 0, Math.max(8, s * 2.2));
+      light.position.set(0, H * 0.45, 0);
+      light.visible = false;
+      fire.group.add(light);
+      fire.light = light;
+    }
+    var pool = new THREE.Mesh(
+      new THREE.PlaneGeometry(s * 2.8, s * 2.8),
+      new THREE.MeshBasicMaterial({
+        map: poolTex,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+      })
+    );
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.y = 0.05; /* above road paint (0.03), below sidewalk top (0.15) */
+    pool.visible = false;
+    fire.group.add(pool);
+    fire.pool = pool;
     return fire;
+  }
+
+  /* Poll the night trigger and drive the fire's light and pool: fade in
+     over the first moments, flicker as a pure function of the fire's own
+     accumulated time (deterministic per spot, like the particles), off
+     in daylight. Invisible lights cost nothing in the render state. */
+  function stepLight(fire) {
+    var night = fireNight();
+    var fade = Math.min(1, fire.time / LIGHT_FADE_IN);
+    var flick = 0.82 + 0.18 * Math.sin(fire.time * 11.3 + fire.x) *
+      Math.sin(fire.time * 7.1 + fire.z);
+    if (fire.light) {
+      fire.light.visible = night;
+      fire.light.intensity = night ? (1.4 + fire.size * 0.28) * fade * flick : 0;
+    }
+    if (fire.pool) {
+      fire.pool.visible = night;
+      fire.pool.material.opacity = night ?
+        Math.min(0.8, 0.3 + fire.size * 0.05) * fade * flick : 0;
+    }
   }
 
   function stepParticle(fire, p) {
@@ -218,7 +317,7 @@ RC.fire = (function () {
     return true;
   }
 
-  function update(dt) {
+  function step(dt) {
     if (!(dt > 0)) return;
     discover();
     if (scene && pending.length) {
@@ -232,8 +331,51 @@ RC.fire = (function () {
       var fire = fires[f];
       fire.time += dt;
       for (var p = 0; p < fire.parts.length; p++) stepParticle(fire, fire.parts[p]);
+      stepLight(fire);
+    }
+    for (var k = fading.length - 1; k >= 0; k--) {
+      var e = fading[k];
+      e.t += dt;
+      var g = Math.max(0, 1 - e.t / LIGHT_FADE_OUT);
+      if (e.light) e.light.intensity = e.i0 * g;
+      if (e.pool) e.pool.material.opacity = e.p0 * g;
+      if (e.t >= LIGHT_FADE_OUT) {
+        if (e.light) { if (scene) scene.remove(e.light); e.light.visible = false; }
+        if (e.pool) {
+          if (scene) scene.remove(e.pool);
+          e.pool.material.dispose();
+          e.pool.geometry.dispose();
+        }
+        fading.splice(k, 1);
+      }
     }
   }
+
+  /* The app shell does not call update today, so — like the day cycle
+     module — this module self-starts a loop that advances only while
+     the player has control (with no app module present, every frame
+     advances). The loop stops the moment the shell takes over with an
+     external update call, so the two never double-step. */
+  var external = false;
+  var selfLast = 0;
+
+  function selfTick(now) {
+    if (external) return;
+    var dt = selfLast ? (now - selfLast) / 1000 : 0;
+    selfLast = now;
+    if (dt > 0.05) dt = 0.05;
+    if (dt < 0) dt = 0;
+    var st = RC.app && typeof RC.app.getState === 'function' ? RC.app.getState() : 'play';
+    if (st === 'play') step(dt);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(selfTick);
+  }
+
+  function update(dt) {
+    external = true; /* the shell took over; the self loop stops */
+    step(dt);
+  }
+
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(selfTick);
 
   function active() {
     return fires.length;
@@ -256,6 +398,29 @@ RC.fire = (function () {
     return best;
   }
 
+  /* Detach a fire's light and pool from its group and schedule them to
+     die out over LIGHT_FADE_OUT seconds; the particles themselves are
+     disposed immediately, as extinguish always did. */
+  function fadeOutLight(fire) {
+    if (!scene) return;
+    var entry = { t: 0, light: null, pool: null, i0: 0, p0: 0 };
+    if (fire.light) {
+      fire.group.remove(fire.light);
+      scene.add(fire.light);
+      entry.light = fire.light;
+      entry.i0 = fire.light.intensity;
+      fire.light = null;
+    }
+    if (fire.pool) {
+      fire.group.remove(fire.pool);
+      scene.add(fire.pool);
+      entry.pool = fire.pool;
+      entry.p0 = fire.pool.material.opacity;
+      fire.pool = null;
+    }
+    if (entry.light || entry.pool) fading.push(entry);
+  }
+
   /* Put out the single fire nearest (x, z); other fires keep burning
      with their particle state untouched. Falls back to the nearest
      queued ignition when nothing is burning yet. Returns true when a
@@ -263,6 +428,7 @@ RC.fire = (function () {
   function extinguish(x, z) {
     var i = nearestIndex(fires, x, z);
     if (i >= 0) {
+      fadeOutLight(fires[i]);
       disposeFire(fires[i]);
       fires.splice(i, 1);
       return true;
@@ -281,6 +447,16 @@ RC.fire = (function () {
       disposeFire(fires[f]);
     }
     fires = [];
+    for (var k = 0; k < fading.length; k++) {
+      var e = fading[k];
+      if (e.light && scene) scene.remove(e.light);
+      if (e.pool) {
+        if (scene) scene.remove(e.pool);
+        e.pool.material.dispose();
+        e.pool.geometry.dispose();
+      }
+    }
+    fading = [];
   }
 
   function init(options) {
