@@ -31,6 +31,26 @@
  * and close in for the arrest once the player slows; all of it
  * non-graphic, no damage and no physics pushed into the player car.
  *
+ * Roadblock attempts (same ruling, judgment calls within it): from
+ * 2 stars police also try stationary roadblocks — cruiser cars parked
+ * across the player's road ahead on the graph, on top of the chase,
+ * which stays untouched; 1 star keeps chase-only. Attempts come due on
+ * a per-star cooldown and place cars with a per-star chance (the
+ * module rand, deterministic seed): higher stars mean sooner, likelier
+ * attempts with more cars — one car across the player's half at 2
+ * stars, two across both halves at 3 (a narrow country road takes one). A block is placed far up the road
+ * (at least ROADBLOCK_AHEAD, further with speed: reaction time plus the
+ * braking distance plus a margin), so it comes into view as a speck in
+ * the haze and leaves room to stop. Its cars only ever leave unseen: far
+ * away, or behind the player. That also holds when the stars drop below
+ * 2; until then they stand with their lights off and catch nobody.
+ * The cars are static meshes like the world's parked cars (traffic.js
+ * is outside this task, so ambient traffic does not yield to them),
+ * tagged userData.roadblock, light bars flashing and siren in range
+ * like cruisers. A player slow within catch range of a block car is
+ * caught there (Busted), so a block that makes the player stop works
+ * as the attempt; swerving around at speed beats it.
+ *
  * Speed integration: the traffic module moves every vehicle at its road
  * class speed and brakes anything higher back toward it each frame, so
  * writing v.speed here loses that fight. matchSpeeds instead adds the
@@ -72,11 +92,30 @@ RC.police = (function () {
   var BLOCK_SLOW = 0.85;      /* blocking cruiser speed = player speed x this */
   var FOLLOW_GAP = [20, 8, 4.5];  /* m behind the player held back by star level */
   var FOLLOW_TAPER = 8;       /* m over which the follow gap tapers in */
+  var ROADBLOCK_STARS = 2;    /* stars at which roadblock attempts start */
+  var ROADBLOCK_AHEAD = 260;  /* m ahead of the player a block is placed, at least */
+  var ROADBLOCK_MIN = 200;    /* m: nearest a block may appear where the road ends */
+  var ROADBLOCK_REACT = 2.5;  /* s of driving added before the braking distance */
+  var ROADBLOCK_BRAKE = 8;    /* m/s2 assumed for the player's braking */
+  var ROADBLOCK_MARGIN = 60;  /* m left over after stopping */
+  var ROADBLOCK_NODE = 16;    /* m a block keeps clear of an intersection */
+  var ROADBLOCK_BARRIER = 60; /* m a block keeps clear of the highway's closed ends */
+  var ROADBLOCK_RETRY = 2;    /* s until the next look when no road fits */
+  var ROADBLOCK_COOLDOWN = [20, 12]; /* s between attempts, by stars minus ROADBLOCK_STARS */
+  var ROADBLOCK_CHANCE = [0.7, 0.98]; /* chance a due attempt places cars */
+  var ROADBLOCK_CARS = [1, 2];  /* cars per attempt: player's half, then both halves */
+  var ROADBLOCK_LIFE = 40;    /* s a block stands before its cars leave */
+  var ROADBLOCK_PASS = 60;    /* m behind the player before its cars leave */
+  var ROADBLOCK_UNSEEN = 260; /* m from the player before its cars may leave ahead */
+  var ROADBLOCK_GONE = 450;   /* m from the player at which a block is dropped */
+  var ROADBLOCK_OFFSET = 3;   /* m from the centerline a block car's center sits */
 
   var scene = null;
   var graph = null, nodes = null, edges = null, incident = {};
   var state = { wanted: 0 };
   var cruisers = [];
+  var roadblocks = [];       /* stationary block cars: { mesh, x, z, fx, fz, born, phase } */
+  var roadblockTimer = 0;
   var time = 0, escapeTimer = 0, speedTimer = 0;
   var cooldowns = {};
   var sirenOn = false;
@@ -168,6 +207,7 @@ RC.police = (function () {
     state.wanted = v;
     if (v > old) spawnCruisers(v - old);
     else if (v < old) despawnExtras();
+    if (v >= ROADBLOCK_STARS && old < ROADBLOCK_STARS) roadblockTimer = 3;
   }
 
   function addStars(n) { setWanted(state.wanted + n); }
@@ -492,6 +532,165 @@ RC.police = (function () {
     }
   }
 
+  /* ---------------- roadblock attempts ---------------- */
+
+  /* Distance ahead for a new block: far enough to be a speck, and far
+     enough to react and stop at the player's speed. */
+  function roadblockDistance() {
+    var v = playerSpeed();
+    return Math.max(ROADBLOCK_AHEAD, v * ROADBLOCK_REACT +
+      v * v / (2 * ROADBLOCK_BRAKE) + ROADBLOCK_MARGIN);
+  }
+
+  /* Block center that far along the player's travel on the graph, over as
+     many edges as it takes, on the straightest continuing road. Where the
+     road ends sooner, the furthest spot on it, if that still leaves room.
+     Null when the player is off the graph or no spot fits. */
+  function roadblockSpot(pp) {
+    if (!RC.world || typeof RC.world.nearestRoad !== 'function') return null;
+    var nr = RC.world.nearestRoad(pp);
+    if (!nr || !nr.edge || nr.dist > OFF_ROAD + 4) return null;
+    var e = findEdge(nr.edge[0], nr.edge[1]);
+    if (!e || e.class === 'ramp' || !nodes[e.a] || !nodes[e.b]) return null;
+    var want = roadblockDistance();
+    var least = Math.max(ROADBLOCK_MIN,
+      want - (ROADBLOCK_AHEAD - ROADBLOCK_MIN));
+    var len = edgeLen(e);
+    var f = playerForward();
+    var A = nodes[e.a], B = nodes[e.b];
+    var ux = (B.x - A.x) / len, uz = (B.z - A.z) / len;
+    var dir = (f.x * ux + f.z * uz) >= 0 ? 1 : -1;
+    var start = -(dir > 0 ? nr.t * len : len - nr.t * len);
+    var best = null;
+    for (var hop = 0; hop < 12; hop++) {
+      /* start = road distance from the player to where this edge begins */
+      var end = dir > 0 ? e.b : e.a;
+      var lo = ROADBLOCK_NODE, hi = len - ROADBLOCK_NODE;
+      /* the highway ends at a barrier before its last node */
+      if (end === 'H1' || end === 'H5') hi = len - ROADBLOCK_BARRIER;
+      var at = Math.max(lo, Math.min(hi, want - start));
+      var fx = ux * dir, fz = uz * dir;
+      if (hi > lo && start + at >= least) {
+        var from = dir > 0 ? A : B;
+        best = { x: from.x + fx * at, z: from.z + fz * at, fx: fx, fz: fz,
+                 cls: e.class, ang: Math.atan2(-fx, -fz) };
+      }
+      if (start + len >= want) break;
+      var next = continueEdge(end, fx, fz);
+      if (!next) break;
+      start += len;
+      e = next.e; dir = next.dir;
+      len = edgeLen(e);
+      A = nodes[e.a]; B = nodes[e.b];
+      ux = (B.x - A.x) / len; uz = (B.z - A.z) / len;
+    }
+    return best;
+  }
+
+  /* The incident edge at a node that continues most straight along the
+     travel direction (no ramps, one-way respected) — the road a driver would continue on. */
+  function continueEdge(nodeId, fx, fz) {
+    var list = incident[nodeId] || [];
+    var best = null, bestDot = 0.3;
+    for (var i = 0; i < list.length; i++) {
+      var e = edges[list[i]];
+      if (e.class === 'ramp') continue;
+      var dir = e.a === nodeId ? 1 : -1;
+      if (e.oneWay && dir < 0) continue;
+      var A = nodes[e.a], B = nodes[e.b];
+      if (!A || !B) continue;
+      var len = edgeLen(e);
+      var ux = (B.x - A.x) / len, uz = (B.z - A.z) / len;
+      var dot = ux * dir * fx + uz * dir * fz;
+      if (dot > bestDot) { bestDot = dot; best = { e: e, dir: dir }; }
+    }
+    return best;
+  }
+
+  /* Park cruiser cars across the road at the spot: one across the
+     player's half, two (3 stars) across both halves, each perpendicular
+     to the road. Static meshes like the world's parked cars. */
+  function spawnRoadblock(pp) {
+    var V = RC.models && RC.models.vehicles;
+    if (!V || typeof V.cruiser !== 'function' || !scene) return false;
+    var spot = roadblockSpot(pp);
+    if (!spot) return false;
+    var idx = Math.max(0, Math.min(ROADBLOCK_CARS.length - 1,
+      state.wanted - ROADBLOCK_STARS));
+    var cars = ROADBLOCK_CARS[idx];
+    var widths = (RC.roads && RC.roads.widths) || {};
+    var half = (widths[spot.cls] || 12) / 2;
+    var off = Math.min(ROADBLOCK_OFFSET, half - 2.6);
+    /* a narrow country road: one car across fills it, two would overlap */
+    if (off < 2.6) { cars = 1; off = Math.max(0, Math.min(off, 1)); }
+    var rx = -spot.fz, rz = spot.fx;      /* right of the travel direction */
+    var placed = 0;
+    for (var k = 0; k < cars; k++) {
+      var s = cars === 1 ? 1 : (k === 0 ? 1 : -1);
+      var px = spot.x + rx * off * s, pz = spot.z + rz * off * s;
+      if (!clearOfTraffic(px, pz, 7)) continue;
+      var mesh = V.cruiser();
+      mesh.position.set(px, 0, pz);
+      mesh.rotation.y = spot.ang + Math.PI / 2;
+      mesh.userData.roadblock = true;
+      scene.add(mesh);
+      roadblocks.push({
+        mesh: mesh, x: px, z: pz,
+        fx: spot.fx, fz: spot.fz,
+        born: time, phase: rand()
+      });
+      placed++;
+    }
+    return placed > 0;
+  }
+
+  function removeRoadblock(rb) {
+    if (rb.mesh && rb.mesh.parent) rb.mesh.parent.remove(rb.mesh);
+    var i = roadblocks.indexOf(rb);
+    if (i >= 0) roadblocks.splice(i, 1);
+  }
+
+  function clearRoadblocks() {
+    while (roadblocks.length) removeRoadblock(roadblocks[0]);
+  }
+
+  /* True when the player cannot see the block car go: far off, or
+     behind the car. */
+  function roadblockUnseen(rb, pp) {
+    var dx = rb.x - pp.x, dz = rb.z - pp.z;
+    var d2 = dx * dx + dz * dz;
+    if (d2 > ROADBLOCK_UNSEEN * ROADBLOCK_UNSEEN) return true;
+    var f = playerForward();
+    return d2 > ROADBLOCK_PASS * ROADBLOCK_PASS && dx * f.x + dz * f.z < 0;
+  }
+
+  /* Attempts while the stars are high enough: let old, passed or called
+     off blocks go once unseen, then place a new one when the per-star
+     cooldown is due and the seeded chance says so. One block at a time. */
+  function updateRoadblocks(dt, pp) {
+    var on = state.wanted >= ROADBLOCK_STARS;
+    for (var i = roadblocks.length - 1; i >= 0; i--) {
+      var rb = roadblocks[i];
+      var dx = pp.x - rb.x, dz = pp.z - rb.z;
+      var past = dx * rb.fx + dz * rb.fz > 0;
+      var done = !on || past || time - rb.born > ROADBLOCK_LIFE;
+      if (dx * dx + dz * dz > ROADBLOCK_GONE * ROADBLOCK_GONE ||
+          (done && roadblockUnseen(rb, pp))) {
+        removeRoadblock(rb);
+      }
+    }
+    if (!on) { roadblockTimer = 0; return; }
+    if (roadblocks.length) return;
+    roadblockTimer -= dt;
+    if (roadblockTimer > 0) return;
+    var idx = Math.max(0, Math.min(ROADBLOCK_COOLDOWN.length - 1,
+      state.wanted - ROADBLOCK_STARS));
+    roadblockTimer = ROADBLOCK_COOLDOWN[idx];
+    if (rand() < ROADBLOCK_CHANCE[idx] && !spawnRoadblock(pp)) {
+      roadblockTimer = ROADBLOCK_RETRY;
+    }
+  }
+
   /* ---------------- pursuit ---------------- */
 
   function edgeTowardPoint(from, pp) {
@@ -678,6 +877,19 @@ RC.police = (function () {
       bar.red.emissiveIntensity = on ? 1.5 : 0.05;
       bar.blue.emissiveIntensity = on ? 0.05 : 1.5;
     }
+    for (var k = 0; k < roadblocks.length; k++) {
+      var rb = roadblocks[k];
+      if (!rb.mesh || !rb.mesh.userData) continue;
+      var rbar = rb.mesh.userData.lightbar;
+      if (!rbar || !rbar.red || !rbar.blue) continue;
+      if (state.wanted < ROADBLOCK_STARS) {
+        rbar.red.emissiveIntensity = rbar.blue.emissiveIntensity = 0.05;
+        continue;
+      }
+      var ron = ((time * 3 + rb.phase) % 1) < 0.5;
+      rbar.red.emissiveIntensity = ron ? 1.5 : 0.05;
+      rbar.blue.emissiveIntensity = ron ? 0.05 : 1.5;
+    }
   }
 
   function updateSiren(pp) {
@@ -688,6 +900,11 @@ RC.police = (function () {
       if (v.dead) continue;
       var dx = v.x - pp.x, dz = v.z - pp.z;
       if (dx * dx + dz * dz < SIREN_RANGE * SIREN_RANGE) { near = true; break; }
+    }
+    for (var k = 0; k < roadblocks.length && !near && state.wanted >= ROADBLOCK_STARS; k++) {
+      var rb = roadblocks[k];
+      var rdx = rb.x - pp.x, rdz = rb.z - pp.z;
+      if (rdx * rdx + rdz * rdz < SIREN_RANGE * SIREN_RANGE) near = true;
     }
     var want = near && state.wanted > 0;
     if (want) {
@@ -735,6 +952,18 @@ RC.police = (function () {
         return;
       }
     }
+    /* a player slow at a roadblock car is caught there too */
+    for (var k = 0; k < roadblocks.length && state.wanted >= ROADBLOCK_STARS; k++) {
+      var rb = roadblocks[k];
+      var rdx = rb.x - pp.x, rdz = rb.z - pp.z;
+      if (rdx * rdx + rdz * rdz <= CATCH_RADIUS * CATCH_RADIUS) {
+        stopSiren();
+        if (RC.app && typeof RC.app.setState === 'function') {
+          RC.app.setState('busted');
+        }
+        return;
+      }
+    }
   }
 
   function nearestRespawn(pp) {
@@ -768,6 +997,7 @@ RC.police = (function () {
     var spot = nearestRespawn(pp);
     var heading = spot ? respawnHeading(spot) : 0;
     clearCruisers();
+    clearRoadblocks();
     state.wanted = 0;
     escapeTimer = 0;
     speedTimer = 0;
@@ -794,6 +1024,7 @@ RC.police = (function () {
 
   function reset() {
     clearCruisers();
+    clearRoadblocks();
     state.wanted = 0;
     escapeTimer = 0;
     speedTimer = 0;
@@ -812,6 +1043,7 @@ RC.police = (function () {
     steerCruisers(pp);
     matchSpeeds(dt, pp);
     checkLingering(dt, pp);
+    updateRoadblocks(dt, pp);
     flashLights();
     updateSiren(pp);
     updateEscape(dt, pp);

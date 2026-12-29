@@ -3,7 +3,8 @@
  * audio files; everything is oscillators and generated noise.
  *
  * Interface (kept from the skeleton): RC.audio = { init(), engine(rpm),
- * siren(type), crash(), click(), setMuted(bool), isMuted() }.
+ * siren(type), crash(), click(), setMuted(bool), isMuted(), engineInfo(),
+ * sirenInfo() }.
  *
  * init() binds a one-time autoplay unlock: on the first pointer/key
  * gesture the AudioContext is created here and handed to RC.synth via
@@ -45,7 +46,32 @@
  * the game is paused — including synthetic setState pauses that bypass
  * the hud button — so the per-frame engine calls after unpause always
  * rebuild it and the level recovers.
- * siren(type), crash(intensity?) and click() forward to the synth
+ * siren(type): the canon section-2 siren manager beneath the kept
+ * wrapper name. The wrapper keeps its call shapes for current callers
+ * (a type string, or no argument); every call runs an immediate manager
+ * pass, and a 10 Hz watch keeps positions fresh. The manager discovers
+ * active siren vehicles from the merged modules as they exist: police
+ * cruisers in RC.traffic.vehicles while RC.police.state.wanted > 0 (an
+ * active pursuit), and ambulance/firetruck vehicles whose
+ * mesh.userData.sirenActive is set (the dispatch module's active
+ * emergency run; RC.emergency.active() reports how many). Each active
+ * vehicle gets one RC.synth.siren(type, id) handle — the synth owns the
+ * canon patterns (police wail 700-1400 Hz over a 4.8 s cycle,
+ * ambulance two-tone 950/650 Hz over 1.0 s, fire yelp 1050-1750 Hz with
+ * a 0.2 s silence over 0.7 s), the absolute audio-clock scheduling, the
+ * fixed phase offset derived from the vehicle id, the 0.08 s fade-in
+ * and 0.25 s fade-out, the distance attenuation (full level at 5 m,
+ * silent at 150 m), the 8000->1200 Hz distance low-pass and the pan
+ * clamp(relX/30,-1,1)*0.8 — and the manager feeds each handle the
+ * vehicle's distance and its relative X to the right of the player
+ * (from RC.car.state pos/heading) about 10 times per second. The canon
+ * cap of four simultaneous sirens is applied here, preferring an
+ * active police pursuit and then the nearest vehicles; excess voices
+ * and voices beyond 150 m fade out through handle.stop(). All voices
+ * stop when the game leaves the play state (pause, busted, menu),
+ * matching the engine. sirenInfo() returns a per-voice snapshot
+ * (type, id, distance, relX, frequency, waveform, gains, pan, filters)
+ * for probes. crash(intensity?) and click() forward to the synth
  * unchanged; setMuted ramps the synth master and the flag is remembered
  * so a context created later starts muted.
  *
@@ -61,11 +87,17 @@ RC.audio = (function () {
 
   var bound = false;
   var lastRpm = 0;
-  var sirenHandle = null;
-  var sirenType = null;
-  var pendingSiren = null;
   var muted = false;
   var warned = false;
+
+  /* siren manager state (canon section 2) */
+  var SIREN_CAP = 4;          /* simultaneous sirens, the canon cap */
+  var SIREN_FAR = 150;        /* m — the canon attenuation is silent here */
+  var sirenVoices = [];       /* { id, type, handle, d, relX } */
+  var sirenSeq = 0;
+  var sirenIds = (typeof WeakMap === 'function') ? new WeakMap() : null;
+  var sirenTimer = null;
+  var lastSirenCall = null;
 
   /* engine voice state (canon section 1) */
   var voice = null;         /* node set of the running engine voice */
@@ -257,26 +289,117 @@ RC.audio = (function () {
     }, 200);
   }
 
-  function startSiren(s, type) {
-    if (sirenHandle) { sirenHandle.stop(); sirenHandle = null; }
-    sirenHandle = s.siren(type);
-    sirenType = type;
-    /* full level at distance 0; also triggers the synth's lazy build */
-    if (sirenHandle && sirenHandle.setPosition) sirenHandle.setPosition(0, 0);
+  /* ---- siren manager (canon section 2) ---- */
+
+  /* Stable numeric id per vehicle object, for the canon phase offset. */
+  function vehicleId(v) {
+    if (!sirenIds) return 0;
+    var id = sirenIds.get(v);
+    if (id === undefined) { id = ++sirenSeq; sirenIds.set(v, id); }
+    return id;
   }
 
-  function flushPending(s) {
-    if (pendingSiren) {
-      var t = pendingSiren;
-      pendingSiren = null;
-      startSiren(s, t);
+  function playerFrame() {
+    var st = (RC.car && RC.car.state) || null;
+    if (!st || !st.pos) return null;
+    return { x: st.pos.x, z: st.pos.z, h: st.heading || 0 };
+  }
+
+  /* Active siren vehicles from the merged modules as they exist:
+     police cruisers while a pursuit is on (RC.police.state.wanted > 0)
+     and ambulance/fire vehicles on an active emergency run (the dispatch
+     module sets mesh.userData.sirenActive). Positions come from
+     RC.traffic.vehicles; the player frame from RC.car.state. */
+  function activeSirenList() {
+    var out = [];
+    var pf = playerFrame();
+    if (!pf) return out;
+    var vs = (RC.traffic && RC.traffic.vehicles) || [];
+    var wanted = 0;
+    try {
+      wanted = (RC.police && RC.police.state && RC.police.state.wanted) || 0;
+    } catch (e) {}
+    for (var i = 0; i < vs.length; i++) {
+      var v = vs[i];
+      if (!v || v.dead || !v.mesh) continue;
+      var type = null;
+      if (v.type === 'cruiser') {
+        if (wanted > 0) type = 'police';
+      } else if (v.type === 'ambulance' || v.type === 'firetruck') {
+        if (v.mesh.userData && v.mesh.userData.sirenActive) {
+          type = v.type === 'firetruck' ? 'fire' : 'ambulance';
+        }
+      }
+      if (!type) continue;
+      var dx = v.x - pf.x, dz = v.z - pf.z;
+      var d = Math.sqrt(dx * dx + dz * dz);
+      if (d > SIREN_FAR) continue;         /* silent beyond the canon range */
+      /* relative X to the right of the player; heading convention:
+         forward (-sin h, -cos h), so right is (cos h, -sin h) */
+      var relX = dx * Math.cos(pf.h) - dz * Math.sin(pf.h);
+      out.push({ v: v, type: type, d: d, relX: relX, police: type === 'police' });
     }
+    return out;
+  }
+
+  function stopAllSirens() {
+    for (var i = 0; i < sirenVoices.length; i++) {
+      try { sirenVoices[i].handle.stop(); } catch (e) {}
+    }
+    sirenVoices = [];
+  }
+
+  /* One manager pass: discover, apply the canon cap (four simultaneous
+     sirens, preferring an active police pursuit and then the nearest
+     vehicles; excess fade out), and feed each kept handle its distance
+     and pan. Runs about 10 times per second and on every wrapper call. */
+  function sirenPass() {
+    if (appState() !== 'play') { stopAllSirens(); return; }
+    var list = activeSirenList();
+    list.sort(function (a, b) {
+      if (a.police !== b.police) return a.police ? -1 : 1;
+      return a.d - b.d;
+    });
+    var keep = {};
+    var i, it, id;
+    for (i = 0; i < list.length && i < SIREN_CAP; i++) {
+      keep[vehicleId(list[i].v)] = true;
+    }
+    for (i = sirenVoices.length - 1; i >= 0; i--) {
+      if (!keep[sirenVoices[i].id]) {
+        try { sirenVoices[i].handle.stop(); } catch (e) {}
+        sirenVoices.splice(i, 1);
+      }
+    }
+    for (i = 0; i < list.length && i < SIREN_CAP; i++) {
+      it = list[i];
+      id = vehicleId(it.v);
+      var sv = null;
+      for (var j = 0; j < sirenVoices.length; j++) {
+        if (sirenVoices[j].id === id) { sv = sirenVoices[j]; break; }
+      }
+      if (!sv) {
+        var s = synth();
+        if (!s || typeof s.siren !== 'function') continue;
+        sv = { id: id, type: it.type, handle: s.siren(it.type, id), d: it.d, relX: it.relX };
+        sirenVoices.push(sv);
+      }
+      sv.d = it.d;
+      sv.relX = it.relX;
+      try { sv.handle.setPosition(it.d, it.relX); } catch (e) {}
+    }
+  }
+
+  function startSirenWatch() {
+    if (sirenTimer || !window.setInterval) return;
+    sirenTimer = window.setInterval(sirenPass, 100);   /* ~10x per second */
   }
 
   function init() {
     var s = synth();
     if (!s) return;
     watchAppState();
+    startSirenWatch();
     if (!bound) {
       bound = true;
       /* One-time gesture unlock, owned here instead of synth's
@@ -300,7 +423,7 @@ RC.audio = (function () {
         var p = ac.state === 'running' ? Promise.resolve() : ac.resume();
         p.then(function () {
           ensureEngine(s);
-          flushPending(s);
+          sirenPass();
         });
       };
       window.addEventListener('pointerdown', unlock);
@@ -310,7 +433,7 @@ RC.audio = (function () {
     }
     if (contextReady(s)) {
       ensureEngine(s);
-      flushPending(s);
+      sirenPass();
     }
   }
 
@@ -331,22 +454,16 @@ RC.audio = (function () {
     }
   }
 
+  /* The kept wrapper: same name and call shapes as the skeleton (a type
+     string, or no argument). Every call runs an immediate manager pass —
+     the canon state of the merged modules decides what sounds, so a
+     caller's request takes effect at once and a stop call fades the
+     voices whose vehicles went inactive. */
   function siren(type) {
-    var s = synth();
-    if (!s) return;
-    if (!type) {
-      pendingSiren = null;
-      if (sirenHandle) { sirenHandle.stop(); sirenHandle = null; }
-      sirenType = null;
-      return;
-    }
-    if (sirenHandle && sirenType === type) return;
-    if (!contextReady(s)) {
-      pendingSiren = type;       /* started on unlock */
-      if (sirenHandle) { sirenHandle.stop(); sirenHandle = null; sirenType = null; }
-      return;
-    }
-    startSiren(s, type);
+    if (!synth()) return;
+    lastSirenCall = type || null;
+    startSirenWatch();
+    sirenPass();
   }
 
   function crash(intensity) {
@@ -388,6 +505,48 @@ RC.audio = (function () {
     };
   }
 
+  /* Diagnostic snapshot of the siren manager for probes: per-voice type,
+     id, distance, relative X, current oscillator frequency and waveform,
+     gains, pan and filters, plus the cap and the last wrapper call. */
+  function sirenInfo() {
+    var voices = [];
+    for (var i = 0; i < sirenVoices.length; i++) {
+      var sv = sirenVoices[i];
+      var n = (sv.handle && sv.handle.n) || null;
+      voices.push({
+        type: sv.type,
+        id: sv.id,
+        d: Math.round(sv.d * 10) / 10,
+        relX: Math.round(sv.relX * 10) / 10,
+        level: Math.round((sv.handle.level || 0) * 10000) / 10000,
+        freq: n && n.osc ? Math.round(n.osc.frequency.value * 10) / 10 : null,
+        wave: n && n.osc ? n.osc.type : null,
+        gain: n ? Math.round(n.gain.gain.value * 10000) / 10000 : null,
+        gate: n ? Math.round(n.gate.gain.value * 10000) / 10000 : null,
+        pan: n && n.pan ? Math.round(n.pan.pan.value * 1000) / 1000 : null,
+        distLp: n ? Math.round(n.distLp.frequency.value) : null,
+        srcLp: n ? Math.round(n.srcLp.frequency.value) : null
+      });
+    }
+    var s = synth();
+    var emergencies = null;
+    try {
+      emergencies = (RC.emergency && typeof RC.emergency.active === 'function')
+        ? RC.emergency.active() : null;
+    } catch (e) {}
+    return {
+      appState: appState(),
+      context: s && s.contextState ? s.contextState() : 'none',
+      cap: SIREN_CAP,
+      far: SIREN_FAR,
+      lastCall: lastSirenCall,
+      emergencies: emergencies,
+      candidates: activeSirenList().length,
+      count: voices.length,
+      voices: voices
+    };
+  }
+
   /* Retire synth's unlockOnGesture for good: its permanent window
      listener is the steering-noise source described in the header, and
      no later module may bind it (intro.js calls it when the intro
@@ -406,6 +565,7 @@ RC.audio = (function () {
     click: click,
     setMuted: setMuted,
     isMuted: isMuted,
-    engineInfo: engineInfo
+    engineInfo: engineInfo,
+    sirenInfo: sirenInfo
   };
 })();

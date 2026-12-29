@@ -24,11 +24,17 @@ file are listed in ASSETS.md.
 Models: every .glb under models/ (searched recursively) is packed. Rigid
 models ship their node tree as-is. Skinned (rigged) models must be baked to
 a static pose through models/bake.json, which maps a GLB path (relative to
-models/) to a list of [outputName, animationName, timeSeconds] triples; each
-triple emits one static model with the named animation sampled at the given
-time (CPU skinning, joints and animations are not shipped). All models are
-emitted facing -Z (glTF models that face +Z are rotated 180 degrees about Y
-during packing). Each model's colormap texture is packed as raw RGBA pixels
+models/) to a list of entries; each entry is
+[outputName, animationName, timeSeconds, scale, targetTris, colormapSize]
+where only outputName is required and the rest are optional (null = default):
+animationName+timeSeconds bake a skinned model to a static pose (CPU
+skinning, joints and animations are not shipped); scale multiplies all
+lengths (uniform); targetTris > 0 decimates each primitive to roughly that
+triangle count by vertex clustering; colormapSize sets the packed colormap
+square in pixels (default 256). All models are emitted facing -Z (glTF
+models that face +Z are rotated 180 degrees about Y during packing). Each
+model's colormap texture — the first image, whether URI-based or embedded
+in the GLB binary chunk — is packed as raw RGBA pixels
 (RC.assets.modelTextures.<name> = {data, width, height}) so the runtime
 builder can recolor it synchronously per instance (options.tint /
 options.recolor of RC.assets.buildModel) without any async image load.
@@ -365,14 +371,35 @@ def b64_idx(values, comp):
     return base64.b64encode(a.tobytes()).decode('ascii'), (5123 if fmt == 'H' else 5125)
 
 
-def pack_colormap(path):
-    """Return (b64 rgba, width, height) resized to COLORMAP_SIZE square."""
+def pack_colormap(path, size=COLORMAP_SIZE):
+    """Return (b64 rgba, width, height) resized to `size` square.
+
+    LANCZOS (not NEAREST) so detailed UV atlases keep their region
+    colors when downscaled — NEAREST picks single source pixels and
+    bleeds neighboring atlas regions into each other."""
     from PIL import Image
     im = Image.open(path).convert('RGBA')
-    if max(im.size) > COLORMAP_SIZE:
-        im = im.resize((COLORMAP_SIZE, COLORMAP_SIZE), Image.NEAREST)
+    if max(im.size) > size:
+        im = im.resize((size, size), Image.LANCZOS)
     raw = im.tobytes()
     return base64.b64encode(raw).decode('ascii'), im.size[0], im.size[1]
+
+
+def pack_colormap_jpeg(path, size=512, quality=82):
+    """Return (data_url, width, height) as a JPEG data URL.
+
+    JPEG at 512px is both sharper AND smaller than raw RGBA at 256px
+    (JPEG compresses; raw RGBA does not). Used for model colormaps that
+    do not need per-instance recolor (characters); cars keep raw RGBA
+    because options.recolor mutates pixels before upload."""
+    from PIL import Image
+    im = Image.open(path).convert('RGB')
+    if max(im.size) > size:
+        im = im.resize((size, size), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, 'JPEG', quality=quality, optimize=True)
+    raw = buf.getvalue()
+    return 'data:image/jpeg;base64,%s' % base64.b64encode(raw).decode('ascii'), im.size[0], im.size[1]
 
 
 def apply_uv_recolor(b64, w, h, rect):
@@ -492,6 +519,177 @@ def split_taillights(raw_nodes):
                           'prims': [dst]})
 
 
+
+
+def extract_embedded_image(gltf, bin_chunk, image_index, glb_dir):
+    """Extract an embedded (bufferView) glTF image to a temp file.
+
+    Returns a filesystem path usable with PIL, or None when the image is
+    URI-based (caller resolves those relative to glb_dir itself)."""
+    import tempfile
+    images = gltf.get('images', [])
+    if image_index >= len(images):
+        return None
+    img = images[image_index]
+    if 'uri' in img:
+        return None  # URI-based; caller handles
+    bv_index = img.get('bufferView')
+    if bv_index is None:
+        return None
+    bv = gltf['bufferViews'][bv_index]
+    base = bv.get('byteOffset', 0)
+    raw = bin_chunk[base:base + bv['byteLength']]
+    ext = '.png' if img.get('mimeType') == 'image/png' else '.jpg'
+    fd, path = tempfile.mkstemp(suffix=ext)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(raw)
+    return path
+
+
+def decimate_mesh(positions, normals, uvs, indices, target_tris):
+    """Vertex-clustering decimation to roughly `target_tris` triangles.
+
+    Two passes so the mesh stays watertight AND the texture atlas does not
+    scramble:
+
+    1. Cluster vertices by 3D cell only. Each occupied cell emits ONE
+       averaged position and normal. All original vertices in the cell map
+       to this single position, so the surface stays closed — no holes at
+       texture seams.
+    2. Split by UV: original vertices that share a 3D cell but map to
+       different colormap atlas regions (e.g. shirt vs trousers at the
+       waist) become separate output vertices that share the same 3D
+       position but carry their own UV. This keeps atlas regions intact
+       without pulling the geometry apart.
+
+    Triangles whose three corners collapse to the same output vertex are
+    dropped. Grid resolution is found by binary search so the result lands
+    near target_tris. Returns (positions, normals, uvs, indices) as flat
+    lists."""
+    n_verts = len(positions) // 3
+    if n_verts == 0 or len(indices) // 3 <= target_tris:
+        return positions, normals, uvs, indices
+    # pad missing UVs with zeros so clustering can average them
+    if len(uvs) < n_verts * 2:
+        uvs = list(uvs) + [0.0] * (n_verts * 2 - len(uvs))
+
+    xs = positions[0::3]
+    ys = positions[1::3]
+    zs = positions[2::3]
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    min_z, max_z = min(zs), max(zs)
+    extent = max(max_x - min_x, max_y - min_y, max_z - min_z) or 1.0
+
+    tris = [tuple(indices[i:i + 3]) for i in range(0, len(indices), 3)]
+
+    def cluster(res):
+        cell = extent / res
+        uv_cell = 1.0 / res
+
+        # Pass 1: 3D position clustering — one position+normal per cell.
+        pos_cell_map = {}   # (cx, cy, cz) -> cluster index
+        cluster_pos = []    # cluster index -> [x, y, z] sum
+        cluster_nrm = []    # cluster index -> [nx, ny, nz] sum
+        cluster_cnt = []    # cluster index -> member count
+        vert_cluster = [0] * n_verts
+        for v in range(n_verts):
+            key = (int((positions[v * 3] - min_x) / cell),
+                   int((positions[v * 3 + 1] - min_y) / cell),
+                   int((positions[v * 3 + 2] - min_z) / cell))
+            if key not in pos_cell_map:
+                pos_cell_map[key] = len(cluster_pos)
+                cluster_pos.append([0.0, 0.0, 0.0])
+                cluster_nrm.append([0.0, 0.0, 0.0])
+                cluster_cnt.append(0)
+            ci = pos_cell_map[key]
+            vert_cluster[v] = ci
+            cluster_cnt[ci] += 1
+            cluster_pos[ci][0] += positions[v * 3]
+            cluster_pos[ci][1] += positions[v * 3 + 1]
+            cluster_pos[ci][2] += positions[v * 3 + 2]
+            cluster_nrm[ci][0] += normals[v * 3]
+            cluster_nrm[ci][1] += normals[v * 3 + 1]
+            cluster_nrm[ci][2] += normals[v * 3 + 2]
+        # average positions and normals per cluster
+        for ci in range(len(cluster_pos)):
+            cnt = cluster_cnt[ci]
+            if cnt > 1:
+                for c in range(3):
+                    cluster_pos[ci][c] /= cnt
+                    cluster_nrm[ci][c] /= cnt
+            ln = math.sqrt(sum(c * c for c in cluster_nrm[ci])) or 1.0
+            for c in range(3):
+                cluster_nrm[ci][c] /= ln
+
+        # Pass 2: UV splitting — (cluster, uv_cell) -> output vertex.
+        # Vertices in the same 3D cluster but different UV cells become
+        # separate output vertices sharing the cluster's position/normal.
+        out_map = {}        # (cluster_idx, cu, cv) -> output vertex index
+        out_uv_sum = []     # output vertex -> [u, v] sum
+        out_uv_cnt = []     # output vertex -> member count
+        vert_out = [0] * n_verts
+        for v in range(n_verts):
+            ci = vert_cluster[v]
+            cu = int(uvs[v * 2] / uv_cell)
+            cv = int(uvs[v * 2 + 1] / uv_cell)
+            key = (ci, cu, cv)
+            if key not in out_map:
+                out_map[key] = len(out_uv_sum)
+                out_uv_sum.append([0.0, 0.0])
+                out_uv_cnt.append(0)
+            oi = out_map[key]
+            vert_out[v] = oi
+            out_uv_cnt[oi] += 1
+            out_uv_sum[oi][0] += uvs[v * 2]
+            out_uv_sum[oi][1] += uvs[v * 2 + 1]
+
+        # Emit output arrays: position/normal from the cluster, UV averaged
+        # per output vertex.
+        n_out = len(out_uv_sum)
+        new_pos = [0.0] * (n_out * 3)
+        new_nrm = [0.0] * (n_out * 3)
+        new_uv = [0.0] * (n_out * 2)
+        for (ci, cu, cv), oi in out_map.items():
+            new_pos[oi * 3] = cluster_pos[ci][0]
+            new_pos[oi * 3 + 1] = cluster_pos[ci][1]
+            new_pos[oi * 3 + 2] = cluster_pos[ci][2]
+            new_nrm[oi * 3] = cluster_nrm[ci][0]
+            new_nrm[oi * 3 + 1] = cluster_nrm[ci][1]
+            new_nrm[oi * 3 + 2] = cluster_nrm[ci][2]
+            cnt = out_uv_cnt[oi]
+            new_uv[oi * 2] = out_uv_sum[oi][0] / cnt
+            new_uv[oi * 2 + 1] = out_uv_sum[oi][1] / cnt
+
+        # Rebuild triangles, dropping degenerate ones (all 3 corners same
+        # output vertex). Corners in the same 3D cluster but different UV
+        # cells are NOT degenerate — they form the seam triangles.
+        new_idx = []
+        for a, b, c in tris:
+            na, nb, nc = vert_out[a], vert_out[b], vert_out[c]
+            if na != nb and nb != nc and na != nc:
+                new_idx.extend([na, nb, nc])
+        return new_pos, new_nrm, new_uv, new_idx
+
+    # binary search grid resolution to hit target_tris
+    # lower resolution = coarser grid = fewer triangles
+    lo, hi = 2, 512
+    best = None
+    for _ in range(16):
+        mid = (lo + hi) // 2
+        result = cluster(mid)
+        n_tris = len(result[3]) // 3
+        if best is None or abs(n_tris - target_tris) < abs(len(best[3]) // 3 - target_tris):
+            best = result
+        if n_tris > target_tris:
+            hi = mid - 1   # too many tris: go coarser (lower res)
+        else:
+            lo = mid + 1   # too few tris: go finer (higher res)
+        if lo > hi:
+            break
+    return best
+
+
 def dominant_colors(gltf, bin_chunk, tex_path, limit=8):
     """Top UV-cell texel colors by vertex count: [[r,g,b,count], ...]."""
     try:
@@ -518,11 +716,15 @@ def dominant_colors(gltf, bin_chunk, tex_path, limit=8):
     return [[c[0], c[1], c[2], n] for c, n in top]
 
 
-def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0):
+def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0,
+               target_tris=0, colormap_size=COLORMAP_SIZE, texture_format='rgba'):
     """Emit one packed model entry. bake = (animIndex, time) or None.
-    scale multiplies all lengths (uniform, so normals are unchanged)."""
+    scale multiplies all lengths (uniform, so normals are unchanged).
+    target_tris > 0 decimates each primitive to roughly that triangle count
+    (vertex clustering). colormap_size sets the packed colormap square.
+    texture_format: 'rgba' (raw pixels, recolorable) or 'jpeg' (data URL,
+    smaller at higher resolution, no recolor)."""
     nodes_out = []
-    raw_nodes = []
     if bake is not None:
         anim_index, time_s = bake
         posed = sample_animation(gltf, bin_chunk, anim_index, time_s)
@@ -553,13 +755,22 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                 prims = bake_rigid_mesh(gltf, bin_chunk, mesh_index, globals_[ni])
             else:
                 prims = bake_skinned_mesh(gltf, bin_chunk, mesh_index, skin_index, posed, globals_)
+            prims_out = []
             for p in prims:
                 flip_y(p['positions'], p['normals'])
                 if scale != 1.0:
                     p['positions'] = [v * scale for v in p['positions']]
-            raw_nodes.append({'n': gltf['nodes'][ni].get('name', 'mesh%d' % ni),
-                              't': None, 'prims': prims})
+                if target_tris > 0:
+                    p['positions'], p['normals'], p['uvs'], p['indices'] = decimate_mesh(
+                        p['positions'], p['normals'], p['uvs'], p['indices'], target_tris)
+                    p['index_comp'] = 5123 if len(p['positions']) // 3 < 65536 else 5125
+                ib64, it = b64_idx(p['indices'], p['index_comp'])
+                prims_out.append({'p': b64_f32(p['positions']), 'n': b64_f32(p['normals']),
+                                  'u': b64_f32(p['uvs']), 'i': ib64, 'it': it})
+            nodes_out.append({'n': gltf['nodes'][ni].get('name', 'mesh%d' % ni),
+                              'm': prims_out})
     else:
+        raw_nodes = []
         for ni in gltf['scenes'][gltf.get('scene', 0)]['nodes']:
             node = gltf['nodes'][ni]
             if 'mesh' not in node:
@@ -576,53 +787,72 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                 attrs = prim['attributes']
                 pos, _, _, _ = read_accessor(gltf, bin_chunk, attrs['POSITION'])
                 nrm, _, _, _ = read_accessor(gltf, bin_chunk, attrs['NORMAL'])
-                uv, _, _, _ = read_accessor(gltf, bin_chunk, attrs['TEXCOORD_0'])
+                uv, _, _, _ = read_accessor(gltf, bin_chunk, attrs['TEXCOORD_0']) if 'TEXCOORD_0' in attrs else ([], 0, '', 0)
                 idx, icomp, _, _ = read_accessor(gltf, bin_chunk, prim['indices'])
                 pos = list(pos)
                 nrm = list(nrm)
+                uv = list(uv)
+                idx = [int(i) for i in idx]
                 flip_y(pos, nrm)
                 if scale != 1.0:
                     pos = [v * scale for v in pos]
-                prims.append({'positions': pos, 'normals': nrm,
-                              'uvs': list(uv), 'indices': [int(i) for i in idx],
-                              'index_comp': icomp})
+                if target_tris > 0 and idx:
+                    pos, nrm, uv, idx = decimate_mesh(pos, nrm, uv, idx, target_tris)
+                    # recompute index component type for the reduced vertex count
+                    icomp = 5123 if len(pos) // 3 < 65536 else 5125
+                prims.append({'positions': pos, 'normals': nrm, 'uvs': uv,
+                              'indices': idx, 'index_comp': icomp})
             raw_nodes.append({'n': node.get('name', 'node%d' % ni),
                               't': [-t[0], t[1], -t[2]], 'prims': prims})
-    if name in CAR_MODELS:
-        split_taillights(raw_nodes)
-    for rn in raw_nodes:
-        prims_out = []
-        for p in rn['prims']:
-            ib64, it = b64_idx(p['indices'], p['index_comp'])
-            d = {'p': b64_f32(p['positions']), 'n': b64_f32(p['normals']),
-                 'u': b64_f32(p['uvs']), 'i': ib64, 'it': it}
-            if 'e' in p:
-                d['e'] = p['e']
-                d['ei'] = p['ei']
-            prims_out.append(d)
-        entry = {'n': rn['n']}
-        if rn['t'] is not None:
-            entry['t'] = rn['t']
-        entry['m'] = prims_out
-        nodes_out.append(entry)
+        if name in CAR_MODELS:
+            split_taillights(raw_nodes)
+        for rn in raw_nodes:
+            prims_out = []
+            for p in rn['prims']:
+                ib64, it = b64_idx(p['indices'], p['index_comp'])
+                d = {'p': b64_f32(p['positions']), 'n': b64_f32(p['normals']),
+                     'u': b64_f32(p['uvs']), 'i': ib64, 'it': it}
+                if 'e' in p:
+                    d['e'] = p['e']
+                    d['ei'] = p['ei']
+                prims_out.append(d)
+            entry = {'n': rn['n']}
+            if rn['t'] is not None:
+                entry['t'] = rn['t']
+            entry['m'] = prims_out
+            nodes_out.append(entry)
     # texture + colors
     tex_name = None
     colors = []
     images = gltf.get('images', [])
     if images:
+        tex_path = None
+        tmp_path = None
         uri = images[0].get('uri')
         if uri:
             tex_path = os.path.normpath(os.path.join(glb_dir, uri))
+        else:
+            tmp_path = extract_embedded_image(gltf, bin_chunk, 0, glb_dir)
+            tex_path = tmp_path
+        if tex_path:
             with open(tex_path, 'rb') as f:
                 raw = f.read()
             digest = hashlib.sha1(raw).hexdigest()[:12]
             tex_name = 'tex_' + digest
             if tex_name not in textures:
-                b64, w, h = pack_colormap(tex_path)
-                if name in CAR_MODELS:
-                    b64 = apply_uv_recolor(b64, w, h, GLASS_RECOLOR)
-                textures[tex_name] = {'data': b64, 'width': w, 'height': h}
+                if texture_format == 'jpeg':
+                    data_url, w, h = pack_colormap_jpeg(tex_path, colormap_size)
+                    textures[tex_name] = {'data': data_url, 'width': w, 'height': h,
+                                          'format': 'jpeg'}
+                else:
+                    b64, w, h = pack_colormap(tex_path, colormap_size)
+                    if name in CAR_MODELS:
+                        b64 = apply_uv_recolor(b64, w, h, GLASS_RECOLOR)
+                    textures[tex_name] = {'data': b64, 'width': w, 'height': h,
+                                          'format': 'rgba'}
             colors = dominant_colors(gltf, bin_chunk, tex_path)
+            if tmp_path:
+                os.unlink(tmp_path)
     models[name] = {'tex': tex_name, 'colors': colors, 'nodes': nodes_out}
 
 
@@ -645,6 +875,9 @@ BUILDER_JS = r'''
 (function () {
   'use strict';
   var textureCache = {};
+  var jpegCache = {};
+  var jpegPending = {};
+  var jpegWaiters = {};  /* tex name -> [material, ...] awaiting load */
 
   function decode(b64, Type) {
     var bin = atob(b64);
@@ -657,10 +890,55 @@ BUILDER_JS = r'''
     return (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
   }
 
+  /* Pre-load JPEG colormaps at script parse time so they are ready by
+   * the time any model is built. Raw RGBA colormaps need no loading. */
+  function preloadJpegTextures() {
+    var textures = RC.assets.modelTextures || {};
+    Object.keys(textures).forEach(function (name) {
+      var entry = textures[name];
+      if (entry.format !== 'jpeg') return;
+      jpegPending[name] = true;
+      var img = new Image();
+      img.onload = function () {
+        var canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        var ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        var tex = new THREE.CanvasTexture(canvas);
+        tex.flipY = false;
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+        tex.magFilter = THREE.LinearFilter;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.generateMipmaps = true;
+        tex.needsUpdate = true;
+        jpegCache[name] = tex;
+        delete jpegPending[name];
+        /* assign to any materials built before the image finished */
+        (jpegWaiters[name] || []).forEach(function (mat) {
+          mat.map = tex;
+          mat.color.set(0xffffff);
+          mat.needsUpdate = true;
+        });
+        delete jpegWaiters[name];
+      };
+      img.src = entry.data;
+    });
+  }
+
   function makeTexture(modelName, model, recolor) {
     var key = modelName + '|' + (recolor ? JSON.stringify(recolor) : '');
     if (textureCache[key]) return textureCache[key];
     var entry = RC.assets.modelTextures[model.tex];
+    if (entry.format === 'jpeg') {
+      /* JPEG colormaps are pre-loaded; recolor is not supported on them
+       * (characters do not use it — cars keep raw RGBA for recolor). */
+      var jpegTex = jpegCache[model.tex] || null;
+      if (jpegTex) { textureCache[key] = jpegTex; return jpegTex; }
+      /* not loaded yet: callers register their material as a waiter */
+      return null;
+    }
     var data = decode(entry.data, Uint8Array);
     var w = entry.width, h = entry.height;
     if (recolor && recolor.length) {
@@ -730,7 +1008,14 @@ BUILDER_JS = r'''
           mat.emissive.set(pm.e);
           mat.emissiveIntensity = pm.ei === undefined ? 1 : pm.ei;
         }
-        if (!tex) mat.color.set(0xcccccc);
+        if (!tex) {
+          mat.color.set(0xcccccc);
+          /* JPEG still loading: register for assignment when it arrives */
+          var entry = model.tex ? RC.assets.modelTextures[model.tex] : null;
+          if (entry && entry.format === 'jpeg' && jpegPending[model.tex]) {
+            (jpegWaiters[model.tex] = jpegWaiters[model.tex] || []).push(mat);
+          }
+        }
         var mesh = new THREE.Mesh(geo, mat);
         mesh.name = nd.n;
         holder.add(mesh);
@@ -739,6 +1024,8 @@ BUILDER_JS = r'''
     });
     return root;
   };
+
+  preloadJpegTextures();
 }());
 '''
 
@@ -756,8 +1043,9 @@ def write_models_module(path, textures, models):
         items = sorted(textures.items())
         for i, (name, entry) in enumerate(items):
             comma = ',' if i < len(items) - 1 else ''
-            f.write("  %s: {data: '%s', width: %d, height: %d}%s\n"
-                    % (json.dumps(name), entry['data'], entry['width'], entry['height'], comma))
+            fmt = entry.get('format', 'rgba')
+            f.write("  %s: {data: '%s', width: %d, height: %d, format: '%s'}%s\n"
+                    % (json.dumps(name), entry['data'], entry['width'], entry['height'], fmt, comma))
         f.write('};\n')
         f.write('RC.assets.models = {\n')
         names = sorted(models.keys())
@@ -810,7 +1098,9 @@ def main():
             if gltf.get('skins'):
                 sys.exit('%s is skinned but has no bake.json entry' % rel)
             entries = [[asset_name(path), None, None]]
-        for out_name, anim_name, time_s, model_scale in [e + [1.0] * (4 - len(e)) for e in entries]:
+        for e in entries:
+            e = e + [None] * (7 - len(e))
+            out_name, anim_name, time_s, model_scale, target_tris, colormap_size, texture_format = e[:7]
             bake = None
             if anim_name is not None:
                 anims = gltf.get('animations', [])
@@ -819,7 +1109,9 @@ def main():
                     sys.exit('%s has no animation named %s' % (rel, anim_name))
                 bake = (match[0], float(time_s or 0))
             emit_model(out_name, gltf, bin_chunk, os.path.dirname(path),
-                       bake, model_textures, models, float(model_scale or 1.0))
+                       bake, model_textures, models, float(model_scale or 1.0),
+                       int(target_tris or 0), int(colormap_size or COLORMAP_SIZE),
+                       texture_format or 'rgba')
             print('model   %-20s %8d bytes raw -> %d nodes' %
                   (out_name, os.path.getsize(path), len(models[out_name]['nodes'])))
 

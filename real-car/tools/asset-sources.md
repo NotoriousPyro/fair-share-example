@@ -40,9 +40,9 @@ Model mapping (GLB sizes as downloaded; base64 inflates ~33%):
 | Extra traffic variants | `truck.glb` 176,360 B, `suv.glb` 207,572 B, `taxi.glb` 175,608 B | — |
 | Wheels (separate) | `wheel-default.glb` etc. | 26,820–36,644 B |
 
-## Character packs (chosen)
+## Character packs (evaluated; Mint chosen 2026-12-29, see below)
 
-### Kenney Mini Characters 2.0 — on-foot player and pedestrian variants
+### Kenney Mini Characters 2.0 — evaluated, not packed
 
 | Field | Value |
 |---|---|
@@ -85,10 +85,37 @@ alternatives to the Mini Characters models.
   "License CC0" on their pack pages, but the site licence page
   (https://quaternius.com/license.html) now serves the "Quaternius Asset
   License (QAL) v1.0" (updated 2026-08-28), which permits game use but
-  forbids redistributing the assets standalone or as an asset pack. Packing
-  models as base64 into a public repository sits against that clause, so the
-  licence is unclear for this pipeline and the packs were not chosen; the
-  CC0 Kenney packs above cover the same needs.
+  forbids redistributing the assets standalone or as an asset pack
+  (Section 3a). Packing models as base64 into a public repository sits
+  against that clause, so the packs were not chosen. Re-verified 2026-12-29
+  (T-219): the QAL v1.0 page and its Section 3a restriction are still live.
+  Section 7 grandfathers assets obtained under an earlier licence, but
+  downloading today means QAL v1.0 applies.
+
+## Character pack — Mint (chosen for T-219, 2026-12-29)
+
+Realistic-proportioned CC0 human models in GLB format, replacing the Kenney
+Blocky Characters. Every model page states "CC0" and links the license URL
+https://creativecommons.org/publicdomain/zero/1.0/ in its JSON-LD structured
+data. Direct download: `GET https://mint.gg/free-3d-models/download/<slug>.glb`
+— no account, no sign-up. All models are static single-mesh GLBs with three
+embedded JPEG textures (diffuse / ORM / normal); the pack pipeline extracts
+the diffuse (first image) as the colormap and decimates the geometry.
+
+| Packed as | Mint slug | Source page | Verts / tris (source) | GLB size |
+|---|---|---|---|---|
+| `character-dad` | `realistic-human` | https://mint.gg/free-3d-models/realistic-human | 13,488 / 19,602 | 1,327,104 B |
+| `character-dad-seated` | `man-sitting-on-chair` | https://mint.gg/free-3d-models/man-sitting-on-chair | 13,769 / 19,926 | 1,644,208 B |
+| `character-ped-m` | `man-in-casual-clothes` | https://mint.gg/free-3d-models/man-in-casual-clothes | 12,787 / 19,330 | 1,556,244 B |
+| `character-ped-f` | `businesswoman-character` | https://mint.gg/free-3d-models/businesswoman-character | 14,112 / 19,368 | 1,361,328 B |
+
+All four face +Z in glTF convention (toes and face toward +Z), so the pack
+pipeline's standard 180° Y flip emits them facing -Z. The sitting model
+contains no chair mesh — the page description confirms "No chair is
+visible"; it is a seated-pose figure only. Source models are ~1.9 units
+tall centered at Y=0; packed at scale 0.95 (~1.8 m) with vertex-clustering
+decimation to ~2500 triangles and 128px colormaps to stay within the size
+budget.
 
 ## Backup texture candidates (all CC0, licences checked on source pages)
 
