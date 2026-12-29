@@ -17,6 +17,10 @@
  * recycled so the population stays near the action — except a
  * dispatched unit with its siren on, which is never far-recycled
  * mid-response and stays until the dispatch module releases it.
+ * Spawns stay out of sight: a candidate point within the minimum
+ * distance of the viewer or inside the active camera's frustum is
+ * skipped (dispatch spawns use a smaller minimum so a called unit is
+ * not delayed), so a vehicle never appears in plain view.
  *
  * Behavior:
  * - Follows the RC.world road graph edge by edge. Straight edges are
@@ -107,6 +111,18 @@ RC.traffic = (function () {
   var sirenType = null;
   var emergencyCooldown = { ambulance: 0, firetruck: 0 };
   var emergencyAmbientAt = { ambulance: 0, firetruck: 0 };
+  /* Out-of-sight spawn rule: a vehicle may only appear where the viewer
+     cannot see it — beyond a minimum distance and outside the active
+     camera's frustum (tested as a sphere around the spot, so a body at
+     the frustum edge still counts as visible). Dispatch spawns use a
+     smaller minimum so a called unit is not delayed by a distant base.
+     The viewer is the active camera (it defines what is visible), with
+     the car position as fallback when no camera exists. Built lazily
+     because THREE is only touched inside function bodies. */
+  var MIN_SPAWN_DIST = 60;
+  var MIN_SPAWN_DIST_DISPATCH = 20;
+  var VIEW_SPHERE_R = 4;
+  var viewPos = null, viewFrustum = null, viewMatrix = null, viewSphere = null;
 
   function rand() {
     /* mulberry32 */
@@ -764,6 +780,41 @@ RC.traffic = (function () {
     return false;
   }
 
+  /* Snapshot the viewer for the out-of-sight rule: the active camera
+     (position + frustum), or the car position when no camera exists. */
+  function prepareView() {
+    viewPos = null;
+    var cam = RC.camera && RC.camera.camera;
+    if (cam && cam.isPerspectiveCamera && typeof THREE !== 'undefined') {
+      if (!viewMatrix) {
+        viewMatrix = new THREE.Matrix4();
+        viewFrustum = new THREE.Frustum();
+        viewSphere = new THREE.Sphere(new THREE.Vector3(), VIEW_SPHERE_R);
+      }
+      cam.updateMatrixWorld();
+      viewPos = cam.position;
+      viewMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      viewFrustum.setFromProjectionMatrix(viewMatrix);
+    } else {
+      /* no perspective camera: distance rule only, no frustum */
+      viewFrustum = null;
+      viewPos = playerPos();
+    }
+  }
+
+  /* True when a spot at (x,z) is out of the viewer's plain sight. */
+  function outOfSight(x, z, dispatch) {
+    if (!viewPos) return true;
+    var dx = x - viewPos.x, dz = z - viewPos.z;
+    var minD = dispatch ? MIN_SPAWN_DIST_DISPATCH : MIN_SPAWN_DIST;
+    if (dx * dx + dz * dz < minD * minD) return false;
+    if (viewFrustum) {
+      viewSphere.center.set(x, 1, z);
+      if (viewFrustum.intersectsSphere(viewSphere)) return false;
+    }
+    return true;
+  }
+
   /* Spawn one vehicle from the area's spawn points (weighted pick).
    * onlyType restricts the candidates to one vehicle type; dispatch
    * (the dispatch module's request spawn) additionally bypasses the
@@ -775,6 +826,7 @@ RC.traffic = (function () {
     var routes = RC.data && RC.data.routes;
     var spawns = (routes && routes.spawns) || [];
     var pp = playerPos();
+    prepareView();
     var cands = [];
     for (var i = 0; i < spawns.length; i++) {
       var sp = spawns[i];
@@ -789,11 +841,14 @@ RC.traffic = (function () {
         if (!onlyType && time < emergencyAmbientAt[sp.vehicleType]) continue;
       }
       if (!nodes || !nodes[sp.nodeId]) continue;
+      var nd = nodes[sp.nodeId];
+      /* out-of-sight rule: skip points the viewer can see or that are
+         too close; the spot check below re-tests the exact placement */
+      if (!outOfSight(nd.x, nd.z, dispatch)) continue;
       /* prefer spawn points near the player so traffic feels alive
          around them; far points remain as fallback */
       var w = 1;
       if (pp) {
-        var nd = nodes[sp.nodeId];
         var dx = nd.x - pp.x, dz = nd.z - pp.z;
         if (dx * dx + dz * dz < 300 * 300) w = 3;
       }
@@ -865,7 +920,7 @@ RC.traffic = (function () {
       for (var s = 0; s < spots.length && !placed; s++) {
         v.progress = spots[s];
         if (!placeVehicle(v)) break;
-        placed = clearOfTraffic(v.x, v.z, 12);
+        placed = clearOfTraffic(v.x, v.z, 12) && outOfSight(v.x, v.z, dispatch);
       }
     }
     if (!placed || !v) { removeVehicle(v || { mesh: mesh }); return null; }
