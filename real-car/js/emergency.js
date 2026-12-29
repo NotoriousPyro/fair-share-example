@@ -513,9 +513,9 @@ RC.emergency = (function () {
    * traffic's past and despawn the unit the moment it is released
    * (review M-4026). So the leaving time runs on this module's dt and
    * hands the unit to traffic's own sweep (v.dead) when it expires —
-   * out of view when possible, always within 30 s past it, mirroring
-   * traffic's ambient rule. No traffic.js edit; a re-dispatch drops the
-   * entry (isDispatched below). */
+   * once it is far away, or 30 s past it as soon as it is behind the
+   * camera: a unit never vanishes while the player looks at it. No
+   * traffic.js edit; a re-dispatch drops the entry (isDispatched below). */
   function releaseUnit(v) {
     if (!v || !v.mesh || !v.mesh.userData) return;
     v.mesh.userData.sirenActive = false;
@@ -524,6 +524,14 @@ RC.emergency = (function () {
       if (leaving[i].v === v) { leaving[i].until = until; return; }
     }
     leaving.push({ v: v, until: until });
+  }
+
+  /* behind the camera: the player cannot see the unit go */
+  function behindCamera(v) {
+    var cam = RC.camera && RC.camera.camera;
+    if (!cam) return true;
+    var d = cam.getWorldDirection(new THREE.Vector3());
+    return (v.x - cam.position.x) * d.x + (v.z - cam.position.z) * d.z < -5;
   }
 
   function leavingTick() {
@@ -544,7 +552,7 @@ RC.emergency = (function () {
       var dx = px === null ? 0 : v.x - px;
       var dz = pz === null ? 0 : v.z - pz;
       var outOfView = px === null || dx * dx + dz * dz > 150 * 150;
-      if (outOfView || time > e.until + 30) {
+      if (outOfView || (time > e.until + 30 && behindCamera(v))) {
         v.dead = true;              /* traffic's own sweep removes it */
         leaving.splice(i, 1);
       }
