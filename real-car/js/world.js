@@ -1145,9 +1145,12 @@ RC.world = (function () {
       /* parking: clinic lot + airport turnaround at N24 */
       decal(D.parkingLot, [20, 14], 80, -468, 0);
       decal(D.parkingLot, [30, 20], 0, 432, 0);
-      /* park block paths (sec.7): a crossing at the park center */
-      decal(D.parkPath, [80], -450, -150, 0);
-      decal(D.parkPath, [80], -450, -150, Math.PI / 2);
+      /* park block paths (sec.7): a crossing at the park center. 84 m so
+         each end tucks 1 m under the raised block-side sidewalks (inner
+         edges 82 m apart) - at 80 m every end stopped 1 m short on grass
+         with a squared cut. */
+      decal(D.parkPath, [84], -450, -150, 0);
+      decal(D.parkPath, [84], -450, -150, Math.PI / 2);
     }
   }
 
