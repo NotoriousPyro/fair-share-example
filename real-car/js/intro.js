@@ -27,15 +27,30 @@
  * the same scene, so nothing is ever coplanar with the live world.
  * stop() and the card-4 handoff restore every hidden child and the
  * original camera. The vignette camera aspect follows window resizes
- * through RC.core.onResize.
+ * through RC.core.onResize. On screens wider than tall the yard cards
+ * (1-2) dolly the camera along the view ray toward the target so the
+ * figures read larger (showCard); portrait keeps the data camera, which
+ * is where the NDC framing pin is measured.
  *
  * Sky and ground (T-184): each vignette gets a gradient sky dome (canvas
  * gradient from RC.data.atmosphere sky topColor to horizonColor on the
  * inside of a large sphere, same approach as world.js buildSky) and a
- * textured ground plane (grass for the yard cards, asphalt for the
- * cockpit card) large enough that the scene fog hides its edge. Props
- * get soft blob contact shadows (dark discs at ground level) since the
- * sun shadow map does not reach the isolated vignette.
+ * textured ground plane large enough that the scene fog hides its edge —
+ * grass for the yard cards and the cockpit card (which lays the street
+ * itself on top from its road data, see buildRoad), asphalt for the
+ * hospital driveway card. Props get soft blob contact shadows (dark discs
+ * at ground level) since the sun shadow map does not reach the isolated
+ * vignette; props too big for a disc (house, fence run) skip it.
+ *
+ * Characters: the yard friends (cards 1-2) and the card-3 dad are the
+ * character models named in RC.data.introScenes (js/models/characters.js)
+ * — the packed figures once js/assets/models.js is loaded, the primitive
+ * and kid-figure fallbacks until the index.html wiring tags that script
+ * (buildProp resolves the yard fallback, see packedAssetsAvailable). The
+ * yard friends use packed variants 0 and 1 only — variant 2 is character-dad,
+ * a grown man — and carry a data scale of 0.75 so the packed adults read
+ * child-sized; the nature.friend fallback is already kid-sized and ignores
+ * the scale (buildProp).
  *
  * Sounds (js/sounds/ambience.js, registered on RC.synth): card 1 plays
  * RC.synth.birds() plus RC.synth.bounce() on entry and a softening
@@ -203,12 +218,15 @@
   }
 
   /* Ground plane per scene. Cards 1-2 are the yard (grass); card 3 is
-   * the car on the road at the player start (asphalt). The plane is
-   * large enough that the scene fog (far 420) fully hides its edge, so
-   * no hard horizon line shows against the sky dome. */
+   * the car on 1st Ave — a grass base with the street itself laid on top
+   * from the card's road data (buildRoad); card 5 the hospital driveway
+   * (asphalt). The plane is large enough that the scene fog
+   * (far 420) fully hides its edge, so no hard horizon line shows
+   * against the sky dome. */
   function buildGround(tx, tz, cardIndex) {
     var mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
-    var texFn = cardIndex === 2
+    var paved = cardIndex === 4;
+    var texFn = paved
       ? (RC.textures && RC.textures.asphalt)
       : (RC.textures && RC.textures.grass);
     if (typeof texFn === 'function') {
@@ -216,7 +234,7 @@
       tex.repeat.set(150, 150);
       mat.map = tex;
     } else {
-      mat.color = new THREE.Color(cardIndex === 2 ? 0x3a3a3e : 0x4a7c3a);
+      mat.color = new THREE.Color(paved ? 0x3a3a3e : 0x4a7c3a);
     }
     var ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), mat);
     ground.rotation.x = -Math.PI / 2;
@@ -224,6 +242,54 @@
     ground.receiveShadow = true;
     ground.name = 'intro-ground';
     return ground;
+  }
+
+  /* The street itself, from the card's `road` data (cockpit card): the
+   * car is parked on 1st Ave (centerline x = -500, map-layout sec.9,
+   * class "street" — 12 m wide, solid white edge lines at +/-6, dashed
+   * centerline, 3 m sidewalks raised 0.15). Asphalt with the markings
+   * baked into one canvas texture on one plane, plus the two sidewalk
+   * strips, laid over the grass base — the review found the bare paved
+   * plane read as an endless grey plain. polygonOffset keeps the strip
+   * from z-fighting the ground at distance; the far end stays inside
+   * the scene fog. */
+  function buildRoad(r) {
+    var group = new THREE.Group();
+    group.name = 'intro-road';
+    var width = r.width || 12, length = r.length || 800;
+    var tex = canvasTexture(256, 64, function (g, w, h) {
+      g.fillStyle = '#3a3a3e';
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = '#d8d8d2';
+      g.fillRect(1, 0, 3, h);           /* edge line, just inside -6 m */
+      g.fillRect(w - 4, 0, 3, h);       /* edge line, just inside +6 m */
+      g.fillRect(w / 2 - 1.5, 0, 3, h / 2); /* dashed centerline: 3 m on, 3 m off */
+    });
+    var mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
+    if (tex) {
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(1, length / 6);
+      mat.map = tex;
+    } else {
+      mat.color = new THREE.Color(0x3a3a3e);
+    }
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = -2;
+    mat.polygonOffsetUnits = -2;
+    var road = new THREE.Mesh(new THREE.PlaneGeometry(width, length), mat);
+    road.rotation.x = -Math.PI / 2;
+    road.position.set(r.x, 0.012, r.z);
+    road.receiveShadow = true;
+    road.name = 'intro-road-surface';
+    group.add(road);
+    var walkMat = new THREE.MeshStandardMaterial({ color: 0x8f8f88, roughness: 1 });
+    [-1, 1].forEach(function (side) {
+      var walk = new THREE.Mesh(new THREE.BoxGeometry(3, 0.15, length), walkMat);
+      walk.position.set(r.x + side * (width / 2 + 1.5), 0.065, r.z);
+      walk.name = 'intro-sidewalk';
+      group.add(walk);
+    });
+    return group;
   }
 
   /* Soft blob contact shadow under a prop. The scene sun shadow map does
@@ -243,13 +309,35 @@
     return mesh;
   }
 
+  /* Whether the packed asset script (js/assets/models.js) is loaded.
+   * Until the index.html wiring tags it, the character factories fall
+   * back to primitive box figures; the yard cards then keep their kid
+   * figures (nature.friend, same variant slots) rather than showing
+   * three identical adult box figures. */
+  function packedAssetsAvailable() {
+    return !!(RC.assets && typeof RC.assets.buildModel === 'function');
+  }
+
   function buildProp(p) {
-    var parts = String(p.model).split('.');
+    var name = String(p.model);
+    var redirected = false;
+    if (name === 'characters.pedestrian' && !packedAssetsAvailable() &&
+        RC.models && RC.models.nature &&
+        typeof RC.models.nature.friend === 'function') {
+      name = 'nature.friend';
+      redirected = true;
+    }
+    var parts = name.split('.');
     var coll = RC.models && RC.models[parts[0]];
     var fn = coll && coll[parts[1]];
     if (typeof fn !== 'function') return null;
     var obj = p.variant !== undefined ? fn(p.variant) : fn();
     if (!obj) return null;
+    /* p.scale sizes the prop — the yard kids are packed adults scaled to
+       child size (review: variant 2 is Dad, a grown man). The nature.friend
+       fallback is already kid-sized and ignores it; multiplyScalar keeps
+       a model's own scale (the LOD trees carry one). */
+    if (p.scale && !redirected) obj.scale.multiplyScalar(p.scale);
     obj.position.set(p.x, 0, p.z);
     obj.rotation.y = p.rotationY || 0;
     return obj;
@@ -269,6 +357,7 @@
     var cp = d.camera.pos;
     vigGroup.add(buildSkyDome(cp.x, cp.y, cp.z));
     vigGroup.add(buildGround(t.x, t.z, i));
+    if (d.road) vigGroup.add(buildRoad(d.road));
 
     var props = (d.props || []).slice();
     /* card 3: dadSeated in the passenger seat at the cockpit origin
@@ -283,25 +372,58 @@
         props.push({ model: 'characters.dadSeated', x: -497, z: -150, rotationY: 0 });
       }
     }
+    var shadows = [];
     for (var k = 0; k < props.length; k++) {
       var obj = buildProp(props[k]);
-      if (obj) {
-        vigGroup.add(obj);
-        /* blob contact shadow sized from the prop's footprint */
-        var bb = new THREE.Box3().setFromObject(obj);
-        var fsize = bb.getSize(new THREE.Vector3());
-        var radius = Math.max(fsize.x, fsize.z) * 0.75;
-        if (radius > 0.1 && radius < 8) {
-          var blob = buildBlobShadow(props[k].x, props[k].z, radius);
-          if (blob) vigGroup.add(blob);
-        }
+      if (!obj) continue;
+      vigGroup.add(obj);
+      /* blob contact shadow sized from the prop's footprint; big props
+         (house, fence run) sit on the ground itself — a disc under them
+         would read as a dark stain, so they skip it */
+      var bb = new THREE.Box3().setFromObject(obj);
+      var fsize = bb.getSize(new THREE.Vector3());
+      var radius = Math.max(fsize.x, fsize.z) * 0.75;
+      if (radius > 0.1 && radius < 6) {
+        shadows.push({ x: props[k].x, z: props[k].z, r: radius });
+      }
+    }
+    /* Props that stand inside a bigger prop's shadow (the cockpit parts
+       share one origin) keep that one shadow instead of stacking discs
+       into a dark stain; biggest first so the largest footprint wins. */
+    shadows.sort(function (a, b) { return b.r - a.r; });
+    var placed = [];
+    for (var s = 0; s < shadows.length; s++) {
+      var sh = shadows[s];
+      var covered = placed.some(function (b) {
+        var dx = sh.x - b.x, dz = sh.z - b.z;
+        return dx * dx + dz * dz < b.r * b.r;
+      });
+      if (covered) continue;
+      var blob = buildBlobShadow(sh.x, sh.z, sh.r);
+      if (blob) {
+        vigGroup.add(blob);
+        placed.push(sh);
       }
     }
     scene.add(vigGroup);
 
     /* vignette camera from the data */
-    vigCamera.position.set(d.camera.pos.x, d.camera.pos.y, d.camera.pos.z);
-    vigCamera.lookAt(d.camera.target.x, d.camera.target.y, d.camera.target.z);
+    var view = d.wideCamera && vigCamera.aspect > 1.3 ? d.wideCamera : d.camera;
+    vigCamera.position.set(view.pos.x, view.pos.y, view.pos.z);
+    vigCamera.lookAt(view.target.x, view.target.y, view.target.z);
+    /* Landscape dolly, yard cards only: portrait keeps the data camera
+       (the NDC pin is measured there); wider screens slide along the view
+       ray toward the target so the figures read larger — the review
+       measured them at ~95 of 720 px on a computer. Moving exactly along
+       the ray keeps the aim, so no second lookAt is needed. */
+    if ((i === 0 || i === 1) && vigCamera.aspect > 1) {
+      var f = Math.max(0.5, Math.min(1, 0.9 / vigCamera.aspect));
+      vigCamera.position.set(
+        d.camera.target.x + (d.camera.pos.x - d.camera.target.x) * f,
+        d.camera.target.y + (d.camera.pos.y - d.camera.target.y) * f,
+        d.camera.target.z + (d.camera.pos.z - d.camera.target.z) * f
+      );
+    }
 
     /* text overlay */
     var txt = cardText(i);
