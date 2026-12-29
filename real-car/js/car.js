@@ -40,6 +40,22 @@
  *   speed (0.8 m/s^2 at rest plus 0.12 per m/s, module choice): grass
  *   caps full gas near 40 km/h and slows reversing to a crawl, but the
  *   constant part stays below reverse accel so the car is never stranded.
+ * - Lateral slip + handbrake (the canon skid trigger):
+ *   the velocity vector lags the heading — grip damps the lateral part
+ *   quickly in normal driving, the handbrake (Shift) lets the rear
+ *   slide and adds decel, GTA-style. state.slip = |lateral m/s| /
+ *   max(|speed|, 2) capped at 1.5; state.handbrake mirrors the key.
+ *   audio.js skidStateFromGame() reads both every engine() call, so the
+ *   canon skid loop sounds on its own once physics supplies them.
+ * - Horn (H): edge-polled from the raw key map (core.js input.state()
+ *   only produces steer/throttle/brake) and forwarded to
+ *   RC.audio.horn(down); the synth enforces the canon min/max press.
+ * - Impacts: static obstacles (building and parked-car footprints via
+ *   userData.size under the world root, plus the road-closed barriers)
+ *   are collected once; two collision circles along the heading test
+ *   them each frame, push the car out, remove the into-wall velocity
+ *   component (slide along the wall) and report RC.audio.crash with an
+ *   intensity from the impact speed. Moving traffic is not included.
  *
  * Visuals: the exterior is RC.models.sedan() (wheels spin with speed
  * and the front wheels steer, via their userData). The cockpit
@@ -88,6 +104,17 @@ RC.car = (function () {
   var REDLINE_RPM = 6500;
   var STEER_VIS_MAX = 0.5;          /* rad, front wheel visual angle */
   var WHEEL_VIS_MAX = 1.5;          /* rad, cockpit steering wheel */
+  var HANDBRAKE_DECEL = 7;          /* m/s^2 with the handbrake pulled */
+  var HANDBRAKE_YAW = 1.35;         /* yaw multiplier with the handbrake pulled */
+  var GRIP_LATERAL = 9;             /* 1/s lateral damping, normal grip */
+  var GRIP_LATERAL_HANDBRAKE = 1.2; /* 1/s lateral damping, handbrake pulled */
+  var SLIP_V_FLOOR = 2;             /* m/s denominator floor for the slip ratio */
+  var SLIP_MAX = 1.5;               /* cap on the reported slip ratio */
+  var CAR_RADIUS = 1.05;            /* collision circle radius, m */
+  var CAR_AXLE = 1.25;              /* circle offset from center along heading, m */
+  var CRASH_MIN_IMPACT = 1.2;       /* m/s into the wall before a sound */
+  var CRASH_REPORT_GAP = 0.3;       /* s between crash reports in one contact */
+  var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
 
   var tuning = DEFAULTS;
   var root = null;
@@ -97,6 +124,10 @@ RC.car = (function () {
   var wheels = [];
   var updateLights = null;
   var cockpit = false;
+  var latVel = 0;               /* lateral slide velocity, m/s, + = right */
+  var hornDown = false;
+  var obstacles = null;         /* static footprints, built lazily */
+  var lastCrashReport = -1;
 
   var state = {
     pos: null,
@@ -105,10 +136,136 @@ RC.car = (function () {
     rpm: IDLE_RPM,
     gear: 1,
     steer: 0,
-    throttle: 0
+    throttle: 0,
+    slip: 0,
+    handbrake: false
   };
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+  /* Raw key poll for controls core.js input.state() does not produce
+     (handbrake, horn) — same seam the HUD action buttons use. */
+  function keyDown(name) {
+    var map = RC.data && RC.data.inputMap && RC.data.inputMap.keys;
+    var codes = map && map[name];
+    var keys = RC.core && RC.core.input && RC.core.input.keys;
+    if (!codes || !keys) return false;
+    for (var i = 0; i < codes.length; i++) if (keys[codes[i]]) return true;
+    return false;
+  }
+
+  /* Static obstacle footprints, collected once from the world subtree
+     (moving traffic is added to the scene directly and stays out).
+     Included: buildings (named factories in models/buildings.js),
+     parked cars (any vehicle carries userData.wheels) and the
+     road-closed barriers. Excluded on purpose: nature, backdrop hills,
+     street furniture — those stay drive-through as before. */
+  var BUILDING_NAMES = {
+    hospital: 1, shop: 1, blueHouse: 1, station: 1,
+    airportHangar: 1, clinic: 1, house: 1
+  };
+
+  function buildObstacles() {
+    var scene = root && root.parent;
+    var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
+    if (!world) return;                       /* world not built yet: retry */
+    obstacles = [];
+    scene.updateMatrixWorld(true);
+    var wp = new THREE.Vector3();
+    var wq = new THREE.Quaternion();
+    var we = new THREE.Euler();
+    world.traverse(function (o) {
+      var hx = 0, hz = 0;
+      if (o.name === 'road-closed-barrier') {
+        hx = 7.7; hz = 0.35;
+      } else if (BUILDING_NAMES[o.name] && o.userData && o.userData.size) {
+        hx = o.userData.size.x / 2;
+        hz = o.userData.size.z / 2;
+      } else if (o.userData && o.userData.wheels !== undefined && o.userData.size) {
+        hx = o.userData.size.x / 2;
+        hz = o.userData.size.z / 2;
+      } else {
+        return;
+      }
+      if (!(hx > 0) || !(hz > 0)) return;
+      o.getWorldPosition(wp);
+      o.getWorldQuaternion(wq);
+      we.setFromQuaternion(wq, 'YXZ');
+      var rot = we.y;
+      obstacles.push({
+        x: wp.x, z: wp.z,
+        cos: Math.cos(rot), sin: Math.sin(rot),
+        hx: hx, hz: hz,
+        bound: Math.sqrt(hx * hx + hz * hz) + CAR_AXLE + CAR_RADIUS + 1
+      });
+    });
+  }
+
+  /* Two collision circles along the heading against the static
+     footprints. Only the single deepest contact is resolved per frame:
+     accumulating both circles' pushes makes them cancel when the car is
+     deep inside a footprint (front pushes back, rear pushes forward).
+     The car is pushed out along the contact normal, the into-wall
+     velocity component is removed (it slides along the wall), and the
+     impact is reported to the audio module with an intensity from the
+     impact speed. Mutates pos/speed/latVel. */
+  function resolveImpacts() {
+    var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+    var bestPen = 0, bnx = 0, bnz = 0;
+    for (var c = -1; c <= 1; c += 2) {
+      var cxp = state.pos.x - sinH * CAR_AXLE * c;
+      var czp = state.pos.z - cosH * CAR_AXLE * c;
+      for (var i = 0; i < obstacles.length; i++) {
+        var o = obstacles[i];
+        var dx = cxp - o.x, dz = czp - o.z;
+        if (dx * dx + dz * dz > o.bound * o.bound) continue;
+        /* into the obstacle's local frame */
+        var lx = dx * o.cos - dz * o.sin;
+        var lz = dx * o.sin + dz * o.cos;
+        var qx = clamp(lx, -o.hx, o.hx);
+        var qz = clamp(lz, -o.hz, o.hz);
+        var ddx = lx - qx, ddz = lz - qz;
+        var d2 = ddx * ddx + ddz * ddz;
+        if (d2 >= CAR_RADIUS * CAR_RADIUS) continue;
+        var nlx, nlz, pen;
+        if (d2 > 1e-6) {
+          var d = Math.sqrt(d2);
+          nlx = ddx / d; nlz = ddz / d; pen = CAR_RADIUS - d;
+        } else {
+          /* center inside the footprint: least-penetration axis */
+          var ox = o.hx - Math.abs(lx), oz = o.hz - Math.abs(lz);
+          if (ox < oz) { nlx = lx >= 0 ? 1 : -1; nlz = 0; pen = ox + CAR_RADIUS; }
+          else { nlx = 0; nlz = lz >= 0 ? 1 : -1; pen = oz + CAR_RADIUS; }
+        }
+        if (pen > bestPen) {
+          bestPen = pen;
+          /* normal back to world (out of the wall, toward the car) */
+          bnx = nlx * o.cos + nlz * o.sin;
+          bnz = -nlx * o.sin + nlz * o.cos;
+        }
+      }
+    }
+    if (bestPen <= 0) return;
+    state.pos.x += bnx * bestPen;
+    state.pos.z += bnz * bestPen;
+    /* world velocity, then remove the into-wall component */
+    var wvx = -sinH * state.speed + cosH * latVel;
+    var wvz = -cosH * state.speed - sinH * latVel;
+    var vn = wvx * bnx + wvz * bnz;
+    if (vn >= 0) return;                 /* already moving out: no impact */
+    var impact = -vn;
+    wvx -= bnx * vn;
+    wvz -= bnz * vn;
+    state.speed = wvx * -sinH + wvz * -cosH;
+    latVel = wvx * cosH + wvz * -sinH;
+    var now = (window.performance && performance.now ? performance.now() : Date.now()) / 1000;
+    if (impact > CRASH_MIN_IMPACT && now - lastCrashReport > CRASH_REPORT_GAP) {
+      lastCrashReport = now;
+      if (RC.audio && typeof RC.audio.crash === 'function') {
+        RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
+      }
+    }
+  }
 
   function curveAccel(v) {
     var c = tuning.accelCurve;
@@ -190,6 +347,14 @@ RC.car = (function () {
     state.gear = 1;
     state.steer = 0;
     state.throttle = 0;
+    state.slip = 0;
+    state.handbrake = false;
+    latVel = 0;
+    lastCrashReport = -1;
+    if (hornDown) {
+      hornDown = false;
+      if (RC.audio && typeof RC.audio.horn === 'function') RC.audio.horn(false);
+    }
     if (exterior) exterior.rotation.z = 0;
     for (var i = 0; i < wheels.length; i++) {
       wheels[i].rotation.y = 0;
@@ -214,6 +379,19 @@ RC.car = (function () {
     state.steer = steer;
     state.throttle = throttle;
 
+    /* Controls core.js input.state() does not produce are polled from
+       the raw key map, and only while actually driving: in end-of-round
+       states the car must not honk or take a handbrake. */
+    var appState = (RC.app && typeof RC.app.getState === 'function') ? RC.app.getState() : 'play';
+    var driving = appState === 'play';
+    var handbrake = driving && keyDown('handbrake');
+    state.handbrake = handbrake;
+    var hornNow = driving && keyDown('horn');
+    if (hornNow !== hornDown) {
+      hornDown = hornNow;
+      if (RC.audio && typeof RC.audio.horn === 'function') RC.audio.horn(hornDown);
+    }
+
     var v = state.speed;
 
     /* longitudinal */
@@ -228,6 +406,12 @@ RC.car = (function () {
       else if (v < 0) v = Math.min(0, v + drag * dt);
     }
     if (brake && throttle) v -= tuning.brakeDecel * dt;   /* both pedals: brake wins */
+
+    /* handbrake: strong decel toward a stop, never reverses */
+    if (handbrake) {
+      if (v > 0) v = Math.max(0, v - HANDBRAKE_DECEL * dt);
+      else if (v < 0) v = Math.min(0, v + HANDBRAKE_DECEL * dt);
+    }
 
     /* off-road drag when the world exposes the road query: soft ground
        resists more the faster the car goes, and the constant part stays
@@ -245,17 +429,42 @@ RC.car = (function () {
     v = clamp(v, -MAX_REVERSE, tuning.maxSpeed);
 
     /* steering: yaw rate from the tuning curve, grip ramp at low speed,
-       inverted in reverse; +1 steer = right = heading decreases */
+       inverted in reverse; +1 steer = right = heading decreases. The
+       handbrake lets the rear step out, so it yaws faster. */
     var absV = Math.abs(v);
     var grip = Math.min(1, absV / GRIP_RAMP);
     var direction = v < -0.1 ? -1 : 1;
-    var yaw = -steer * turnRate(v) * grip * direction * dt;
-    state.heading += yaw;
+    var yaw = -steer * turnRate(v) * grip * direction * (handbrake ? HANDBRAKE_YAW : 1) * dt;
 
-    /* integrate along the model's forward vector (-sin h, -cos h) */
-    state.pos.x += -Math.sin(state.heading) * v * dt;
-    state.pos.z += -Math.cos(state.heading) * v * dt;
+    /* The velocity vector lags the heading — that lag is the slip.
+       Build the world velocity on the old axes, decompose it on the new
+       ones, and damp the lateral part: quickly with normal grip, slowly
+       with the handbrake pulled (the rear slides, GTA-style). */
+    var oldSin = Math.sin(state.heading), oldCos = Math.cos(state.heading);
+    state.heading += yaw;
+    var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+    var wvx = -oldSin * v + oldCos * latVel;
+    var wvz = -oldCos * v - oldSin * latVel;
+    var vLong = wvx * -sinH + wvz * -cosH;
+    var vLat = wvx * cosH + wvz * -sinH;
+    vLat *= Math.exp(-(handbrake ? GRIP_LATERAL_HANDBRAKE : GRIP_LATERAL) * dt);
+    var latCap = Math.abs(vLong) * 0.8 + 1.5;
+    latVel = clamp(vLat, -latCap, latCap);
+    v = clamp(vLong, -MAX_REVERSE, tuning.maxSpeed);
     state.speed = v;
+
+    /* integrate along the model's forward vector (-sin h, -cos h) plus
+       the lateral slide (right vector is (cos h, -sin h)) */
+    state.pos.x += (-sinH * v + cosH * latVel) * dt;
+    state.pos.z += (-cosH * v - sinH * latVel) * dt;
+
+    /* static obstacles: push out, slide along, report the impact */
+    if (!obstacles) buildObstacles();
+    if (obstacles) resolveImpacts();
+
+    state.slip = Math.min(SLIP_MAX,
+      Math.abs(latVel) / Math.max(Math.abs(state.speed), SLIP_V_FLOOR));
+    absV = Math.abs(state.speed);
 
     /* automatic gearbox with hysteresis */
     var gears = tuning.gears;
