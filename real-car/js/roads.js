@@ -43,11 +43,13 @@
  *   grass because the patch never reaches the strip offset;
  * - corner curbs (map-layout sec.4 "corner radius ~8 m curbs,
  *   visual only"): where two untrimmed perpendicular strip ends meet
- *   at a node, a quarter-arc annulus of sidewalk centered on the node
- *   (inner radius = wider road half-width, outer = inner + 3 m) fills
- *   the corner gap; where a collinear country road continues past a
- *   node with no connecting sidewalk, a short filler box bridges the
- *   strip end to the country road's shoulder;
+ *   at a node, a raised quarter-annulus of sidewalk centered on the
+ *   node (inner radius = wider road half-width, outer = inner + 3 m,
+ *   with top face, side walls and end caps like the box sidewalks)
+ *   fills the corner gap; where a collinear country road continues
+ *   past a node with no connecting sidewalk, the strip runs straight
+ *   past the node (negative trim = patch half) to where the country
+ *   road's surface begins;
  * - 1 m gravel shoulder ribbons along country edges, stopped short of
  *   the junction patches like the sidewalks, so no shoulder strip
  *   pokes onto the crossing road's pavement at corners;
@@ -233,6 +235,35 @@ RC.roads = (function () {
     return mesh;
   }
 
+  /* Raised annulus segment (curb corner): top face at y=h, outer and
+     inner vertical walls down to y=0, and end caps — so the corner
+     has the same side faces as the box sidewalks and no grass shows
+     underneath when driving past. Built with ExtrudeGeometry so the
+     winding is correct for FrontSide materials (world.js textureRoads
+     swaps the build-time DoubleSide lambert for FrontSide standard).
+     center {x,z}, inner/outer radii, from world angle thA sweeping
+     `sweep` radians (signed; world angle 0 = +X, PI/2 = +Z). */
+  function arcCurb(center, innerR, outerR, thA, sweep, h, material) {
+    var segs = Math.max(8, Math.ceil(Math.abs(sweep) * outerR / 2));
+    /* Shape XY plane maps to world XZ via rotateX(-PI/2): shape +Y
+       becomes world -Z, so shape angle = -world angle. */
+    var sa0 = -thA;
+    var sa1 = -(thA + sweep);
+    var shape = new THREE.Shape();
+    shape.absarc(0, 0, outerR, sa0, sa1, sweep > 0);
+    shape.absarc(0, 0, innerR, sa1, sa0, sweep <= 0);
+    var geo = new THREE.ExtrudeGeometry(shape, {
+      depth: h,
+      bevelEnabled: false,
+      curveSegments: segs
+    });
+    geo.rotateX(-Math.PI / 2);
+    var mesh = new THREE.Mesh(geo, material);
+    mesh.position.set(center.x, 0, center.z);
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
   function build(graph) {
     graph = graph || (RC.data && RC.data.graph);
     if (!graph || !graph.nodes || !graph.edges) {
@@ -330,7 +361,31 @@ RC.roads = (function () {
       return false;
     }
 
-    var counts = { surfaces: 0, patches: 0, sidewalks: 0, shoulders: 0, rampArcs: 0, corners: 0, fillers: 0 };
+    /* does a country edge continue past node id in direction (dx,dz),
+       with no street/arterial edge continuing the same way? used to
+       run a sidewalk straight past the node to where the country
+       road's surface begins, instead of stopping at the node center */
+    function countryContinues(id, skip, dx, dz) {
+      var list = incident[id] || [];
+      var n0 = nodes[id];
+      if (!n0) return false;
+      var hasCountry = false;
+      for (var k = 0; k < list.length; k++) {
+        var e2 = list[k].edge;
+        if (e2 === skip) continue;
+        var other = nodes[e2.a === id ? e2.b : e2.a];
+        if (!other) continue;
+        var ddx = other.x - n0.x, ddz = other.z - n0.z;
+        var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
+        var dot = (ddx / dl) * dx + (ddz / dl) * dz;
+        if (dot < 0.999) continue;
+        if (e2.class === 'street' || e2.class === 'arterial') return false;
+        if (e2.class === 'country') hasCountry = true;
+      }
+      return hasCountry;
+    }
+
+    var counts = { surfaces: 0, patches: 0, sidewalks: 0, shoulders: 0, rampArcs: 0, corners: 0 };
 
     /* surfaces, sidewalks, shoulders — non-ramp edges (ramps are
        drawn as arcs below) */
@@ -372,6 +427,17 @@ RC.roads = (function () {
           var sdx = nx * s, sdz = nz * s;
           var trimA = armTowardSide(e.a, e, sdx, sdz) ? patchSide(e.a) / 2 : 0;
           var trimB = armTowardSide(e.b, e, sdx, sdz) ? patchSide(e.b) / 2 : 0;
+          /* run straight past the node when a country road continues
+             and no street/arterial edge does: negative trim extends
+             the strip to where the country road's surface begins
+             (past the patch), instead of stopping at the node center
+             or bridging with a block that juts into the road */
+          if (trimA === 0 && countryContinues(e.a, e, -ux, -uz)) {
+            trimA = -patchSide(e.a) / 2;
+          }
+          if (trimB === 0 && countryContinues(e.b, e, ux, uz)) {
+            trimB = -patchSide(e.b) / 2;
+          }
           var stripLen = len - trimA - trimB;
           if (stripLen > 1) {
             var midT = trimA + stripLen / 2;
@@ -458,13 +524,14 @@ RC.roads = (function () {
           if (armTowardSide(nid, e1, f1x, f1z)) continue;
           if (armTowardSide(nid, e2, f2x, f2z)) continue;
           var w1 = widthOf(e1.class), w2 = widthOf(e2.class);
-          var midR = Math.max(w1, w2) / 2 + SIDEWALK_W / 2;
+          var innerR = Math.max(w1, w2) / 2;
+          var outerR = innerR + SIDEWALK_W;
           var th1 = Math.atan2(f1z, f1x);
           var th2 = Math.atan2(f2z, f2x);
           var sweep = angDiff(th2 - th1);
           if (Math.abs(sweep) > Math.PI * 0.95 || Math.abs(sweep) < 0.01) continue;
-          var arc = arcRibbon({ x: n0.x, z: n0.z, r: midR },
-            th1, sweep, SIDEWALK_W, SIDEWALK_H, sidewalkMat);
+          var arc = arcCurb({ x: n0.x, z: n0.z }, innerR, outerR,
+            th1, sweep, SIDEWALK_H, sidewalkMat);
           if (arc) {
             arc.userData = {
               kind: 'sidewalk', subkind: 'corner', node: nid,
@@ -473,84 +540,6 @@ RC.roads = (function () {
             group.add(arc);
             counts.corners++;
           }
-        }
-      }
-    }
-
-    /* country-road end fillers: where a street/arterial edge
-       meets a collinear country edge at a node, the country road has
-       no sidewalk — only a 1 m gravel shoulder at road level. When the
-       street's sidewalk side runs untrimmed to the node center (no arm
-       toward that side) and no collinear street/arterial edge continues
-       the strip, the strip end face is left exposed on grass beside the
-       country road. Bridge it with a short filler box at sidewalk
-       height, spanning from the strip's outer edge to the country
-       road's shoulder on the same side. */
-    for (var nid2 in nodes) {
-      var n0c = nodes[nid2];
-      var inc2 = incident[nid2] || [];
-      for (var k2 = 0; k2 < inc2.length; k2++) {
-        var e1c = inc2[k2].edge;
-        if (e1c.class !== 'street' && e1c.class !== 'arterial') continue;
-        var w1c = widthOf(e1c.class);
-        /* edge direction a->b and normal, same convention as sidewalk loop */
-        var e1ca = nodes[e1c.a], e1cb = nodes[e1c.b];
-        var e1cdx = e1cb.x - e1ca.x, e1cdz = e1cb.z - e1ca.z;
-        var e1cl = Math.sqrt(e1cdx * e1cdx + e1cdz * e1cdz) || 1;
-        var e1cux = e1cdx / e1cl, e1cuz = e1cdz / e1cl;
-        var e1cnx = -e1cuz, e1cnz = e1cux;
-        /* which end of e1c is this node? */
-        var atA = e1c.a === nid2;
-        /* direction from the node along the edge (outward, past the node):
-           at the a end the road continues in -u, at the b end in +u */
-        var outx = atA ? -e1cux : e1cux;
-        var outz = atA ? -e1cuz : e1cuz;
-        for (var s2 = -1; s2 <= 1; s2 += 2) {
-          var sdx2 = e1cnx * s2, sdz2 = e1cnz * s2;
-          /* side must run untrimmed to the node center */
-          if (armTowardSide(nid2, e1c, sdx2, sdz2)) continue;
-          /* no collinear street/arterial edge continuing = no connecting strip */
-          var hasContinuer = false;
-          var countryCont = null;
-          for (var k3 = 0; k3 < inc2.length; k3++) {
-            var e2c = inc2[k3].edge;
-            if (e2c === e1c) continue;
-            var o2c = nodes[e2c.a === nid2 ? e2c.b : e2c.a];
-            if (!o2c) continue;
-            var d2cx = o2c.x - n0c.x, d2cz = o2c.z - n0c.z;
-            var d2cl = Math.sqrt(d2cx * d2cx + d2cz * d2cz) || 1;
-            d2cx /= d2cl; d2cz /= d2cl;
-            /* continuing = same direction as outward */
-            var dotCont = d2cx * outx + d2cz * outz;
-            if (dotCont < 0.999) continue;
-            if (e2c.class === 'street' || e2c.class === 'arterial') {
-              hasContinuer = true;
-              break;
-            }
-            if (e2c.class === 'country') countryCont = e2c;
-          }
-          if (hasContinuer || !countryCont) continue;
-          /* patch must not already cover the strip end */
-          if (patchSide(nid2) / 2 >= w1c / 2 + SIDEWALK_W) continue;
-          /* filler box: from strip outer edge to country shoulder */
-          var cw = widthOf('country');
-          var stripOuter = w1c / 2 + SIDEWALK_W;   /* strip outer offset */
-          var shoulderInner = cw / 2;               /* country road edge */
-          var fillW = stripOuter - shoulderInner;   /* width to bridge */
-          if (fillW <= 0.01) continue;
-          var fillLen = SIDEWALK_W;                 /* 3 m along the road */
-          var midOff = (stripOuter + shoulderInner) / 2;
-          var fx = n0c.x + outx * fillLen / 2 + sdx2 * midOff;
-          var fz = n0c.z + outz * fillLen / 2 + sdz2 * midOff;
-          var rotYc = Math.atan2(outx, outz);
-          var fill = boxAt(fillW, SIDEWALK_H, fillLen, sidewalkMat,
-            fx, SIDEWALK_H / 2, fz, rotYc);
-          fill.userData = {
-            kind: 'sidewalk', subkind: 'filler', node: nid2,
-            edge: [e1c.a, e1c.b], side: s2
-          };
-          group.add(fill);
-          counts.fillers++;
         }
       }
     }
