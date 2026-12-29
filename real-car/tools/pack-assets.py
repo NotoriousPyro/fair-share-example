@@ -57,6 +57,20 @@ SOUND_EXT = {'.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
 WARN_BYTES = 5 * 1024 * 1024  # packed total should stay within a few MB
 COLORMAP_SIZE = 256  # packed colormap textures are resized to this square
 
+# Models that get the car-kit fixes below (glass recolor + taillight faces).
+CAR_MODELS = ('sedan', 'van', 'ambulance', 'firetruck', 'police')
+
+# Recolor-map entry for the car kit's window cell, applied at pack time:
+# (u0, v0, u1, v1, to_hex) — texels inside the UV rect move to to_hex,
+# keeping their relative luminance so the cell's gradient shading survives.
+# The kit maps every window (side, front, rear) to one white-to-pale-blue
+# gradient cell (u 0..0.125, v 0.75..1.0); real glass is dark, so car models
+# get that cell recolored to dark glass. The entry is UV-scoped because a
+# color-match entry cannot separate this gradient from the kit's white paint
+# cells — their colors overlap within the runtime recolor tolerance (checked
+# exhaustively over all texels), which would darken white-painted cars too.
+GLASS_RECOLOR = (0.0, 0.75, 0.125, 1.0, 0x39424d)
+
 COMP_SIZE = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
 COMP_FORMAT = {5120: 'b', 5121: 'B', 5122: 'h', 5123: 'H', 5125: 'I', 5126: 'f'}
 TYPE_COUNT = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}
@@ -388,6 +402,125 @@ def pack_colormap_jpeg(path, size=512, quality=82):
     return 'data:image/jpeg;base64,%s' % base64.b64encode(raw).decode('ascii'), im.size[0], im.size[1]
 
 
+def apply_uv_recolor(b64, w, h, rect):
+    """Apply one recolor-map entry (u0, v0, u1, v1, to_hex) to a packed
+    colormap: texels inside the UV rect move to to_hex, scaled by their
+    relative luminance so the cell's gradient shading survives (the runtime
+    recolor preserves gradients the same way). Returns the re-encoded b64."""
+    u0, v0, u1, v1, to = rect
+    raw = bytearray(base64.b64decode(b64))
+    tr, tg, tb = (to >> 16) & 255, (to >> 8) & 255, to & 255
+    x0, x1 = int(u0 * w), min(w, int(u1 * w + 0.999999))
+    y0, y1 = int(v0 * h), min(h, int(v1 * h + 0.999999))
+    lmax = 1.0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            i = (y * w + x) * 4
+            lum = 0.299 * raw[i] + 0.587 * raw[i + 1] + 0.114 * raw[i + 2]
+            if lum > lmax:
+                lmax = lum
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            i = (y * w + x) * 4
+            f = (0.299 * raw[i] + 0.587 * raw[i + 1] + 0.114 * raw[i + 2]) / lmax
+            raw[i] = min(255, int(tr * f + 0.5))
+            raw[i + 1] = min(255, int(tg * f + 0.5))
+            raw[i + 2] = min(255, int(tb * f + 0.5))
+    return base64.b64encode(bytes(raw)).decode('ascii')
+
+
+# UV cells of the kit colormap (an 8x8 grid of gradient cells; the cell of
+# a uv is (int(u*8), int(v*8)), v=0 at the top row of the image).
+LIGHT_CELLS = ((2, 6), (2, 7))   # red lens cells
+PAINT_CELLS = ((6, 2), (6, 3))   # orange band cells (ambulance corners)
+
+
+def split_taillights(raw_nodes):
+    """Move a car's real taillight faces into emissive 'taillight-left/
+    right' nodes, named for the brake-light lookup (traffic.js brightens
+    meshes whose name starts with 'taillight'). The kit keeps its red lens
+    faces inside the unnamed body primitive, so packed cars would otherwise
+    stay dark under the brake lights. The faces keep their own geometry and
+    UVs - flush with the body, exactly where the kit put them - and gain the
+    emissive params (e/ei) the runtime builder applies. A kit model with no
+    red lens faces at all (the ambulance) lends its lower rear corner panels
+    instead, where real ambulances carry their light clusters. raw_nodes is
+    [{'n': name, 't': emitted translation or None, 'prims': [{'positions',
+    'normals', 'uvs', 'indices', 'index_comp'}]}] with flat lists; it is
+    modified in place (source primitives lose the moved triangles)."""
+    # world position of a vertex = local position + the node's emitted t
+    world = []
+    for rn in raw_nodes:
+        t = rn['t'] or (0.0, 0.0, 0.0)
+        world.append([[(p['positions'][i] + t[0], p['positions'][i + 1] + t[1],
+                        p['positions'][i + 2] + t[2])
+                       for i in range(0, len(p['positions']), 3)]
+                      for p in rn['prims']])
+
+    # rear-facing triangles: (node, prim, tri offset, cell, max z, mean x)
+    tris = []
+    for ri, rn in enumerate(raw_nodes):
+        for pi, p in enumerate(rn['prims']):
+            nrm, uv, idx, wp = p['normals'], p['uvs'], p['indices'], world[ri][pi]
+            for ti in range(0, len(idx), 3):
+                i0, i1, i2 = idx[ti], idx[ti + 1], idx[ti + 2]
+                if (nrm[3 * i0 + 2] + nrm[3 * i1 + 2] + nrm[3 * i2 + 2]) / 3.0 <= 0.5:
+                    continue
+                u = (uv[2 * i0] + uv[2 * i1] + uv[2 * i2]) / 3.0
+                v = (uv[2 * i0 + 1] + uv[2 * i1 + 1] + uv[2 * i2 + 1]) / 3.0
+                zs = (wp[i0][2], wp[i1][2], wp[i2][2])
+                xs = (wp[i0][0], wp[i1][0], wp[i2][0])
+                tris.append((ri, pi, ti, (int(u * 8), int(v * 8)),
+                             max(zs), sum(xs) / 3.0))
+
+    light = [t for t in tris if t[3] in LIGHT_CELLS]
+    if light:
+        # the rearmost red cluster is the taillights; a lightbar or front
+        # marker sampling the same cells sits further forward
+        zmax = max(t[4] for t in light)
+        keep = set((t[0], t[1], t[2]) for t in light if t[4] >= zmax - 0.06)
+    else:
+        # no red lens faces in this kit model: lend the lower rear corner
+        # panels of the paint band, where real light clusters sit
+        xs = [abs(x) for wp in world for w in wp for x, _, _ in w]
+        zs = [z for wp in world for w in wp for _, _, z in w]
+        keep = set((t[0], t[1], t[2]) for t in tris
+                   if t[3] in PAINT_CELLS and t[4] >= 0.6 * max(zs)
+                   and abs(t[5]) >= 0.5 * max(xs))
+    if not keep:
+        return
+
+    by_prim = {}
+    for ri, pi, ti in keep:
+        by_prim.setdefault((ri, pi), set()).add(ti)
+    moved = {}
+    for (ri, pi), offs in by_prim.items():
+        p = raw_nodes[ri]['prims'][pi]
+        old = p['indices']
+        p['indices'] = [old[k] for ti in range(0, len(old), 3) if ti not in offs
+                        for k in (ti, ti + 1, ti + 2)]
+        for ti in sorted(offs):
+            i0, i1, i2 = old[ti], old[ti + 1], old[ti + 2]
+            cx = (world[ri][pi][i0][0] + world[ri][pi][i1][0]
+                  + world[ri][pi][i2][0])
+            side = 'left' if cx < 0 else 'right'
+            dst = moved.setdefault((side, ri),
+                                   {'positions': [], 'normals': [], 'uvs': [],
+                                    'indices': [], 'index_comp': p['index_comp'],
+                                    'e': 0xff1b24, 'ei': 0.85})
+            base = len(dst['positions']) // 3
+            for i in (i0, i1, i2):
+                dst['positions'] += p['positions'][3 * i:3 * i + 3]
+                dst['normals'] += p['normals'][3 * i:3 * i + 3]
+                dst['uvs'] += p['uvs'][2 * i:2 * i + 2]
+            dst['indices'] += [base, base + 1, base + 2]
+    for (side, ri), dst in sorted(moved.items()):
+        raw_nodes.append({'n': 'taillight-' + side, 't': raw_nodes[ri]['t'],
+                          'prims': [dst]})
+
+
+
+
 def extract_embedded_image(gltf, bin_chunk, image_index, glb_dir):
     """Extract an embedded (bufferView) glTF image to a temp file.
 
@@ -637,6 +770,7 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
             nodes_out.append({'n': gltf['nodes'][ni].get('name', 'mesh%d' % ni),
                               'm': prims_out})
     else:
+        raw_nodes = []
         for ni in gltf['scenes'][gltf.get('scene', 0)]['nodes']:
             node = gltf['nodes'][ni]
             if 'mesh' not in node:
@@ -648,7 +782,7 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
             t = node.get('translation', [0, 0, 0])
             if scale != 1.0:
                 t = [c * scale for c in t]
-            prims_out = []
+            prims = []
             for prim in gltf['meshes'][node['mesh']]['primitives']:
                 attrs = prim['attributes']
                 pos, _, _, _ = read_accessor(gltf, bin_chunk, attrs['POSITION'])
@@ -666,11 +800,27 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                     pos, nrm, uv, idx = decimate_mesh(pos, nrm, uv, idx, target_tris)
                     # recompute index component type for the reduced vertex count
                     icomp = 5123 if len(pos) // 3 < 65536 else 5125
-                ib64, it = b64_idx(idx, icomp)
-                prims_out.append({'p': b64_f32(pos), 'n': b64_f32(nrm),
-                                  'u': b64_f32(uv), 'i': ib64, 'it': it})
-            nodes_out.append({'n': node.get('name', 'node%d' % ni),
-                              't': [-t[0], t[1], -t[2]], 'm': prims_out})
+                prims.append({'positions': pos, 'normals': nrm, 'uvs': uv,
+                              'indices': idx, 'index_comp': icomp})
+            raw_nodes.append({'n': node.get('name', 'node%d' % ni),
+                              't': [-t[0], t[1], -t[2]], 'prims': prims})
+        if name in CAR_MODELS:
+            split_taillights(raw_nodes)
+        for rn in raw_nodes:
+            prims_out = []
+            for p in rn['prims']:
+                ib64, it = b64_idx(p['indices'], p['index_comp'])
+                d = {'p': b64_f32(p['positions']), 'n': b64_f32(p['normals']),
+                     'u': b64_f32(p['uvs']), 'i': ib64, 'it': it}
+                if 'e' in p:
+                    d['e'] = p['e']
+                    d['ei'] = p['ei']
+                prims_out.append(d)
+            entry = {'n': rn['n']}
+            if rn['t'] is not None:
+                entry['t'] = rn['t']
+            entry['m'] = prims_out
+            nodes_out.append(entry)
     # texture + colors
     tex_name = None
     colors = []
@@ -696,6 +846,8 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                                           'format': 'jpeg'}
                 else:
                     b64, w, h = pack_colormap(tex_path, colormap_size)
+                    if name in CAR_MODELS:
+                        b64 = apply_uv_recolor(b64, w, h, GLASS_RECOLOR)
                     textures[tex_name] = {'data': b64, 'width': w, 'height': h,
                                           'format': 'rgba'}
             colors = dominant_colors(gltf, bin_chunk, tex_path)
@@ -852,6 +1004,10 @@ BUILDER_JS = r'''
         var mat = new THREE.MeshStandardMaterial({
           map: tex, roughness: 0.62, metalness: 0.08, side: THREE.DoubleSide
         });
+        if (pm.e !== undefined) {
+          mat.emissive.set(pm.e);
+          mat.emissiveIntensity = pm.ei === undefined ? 1 : pm.ei;
+        }
         if (!tex) {
           mat.color.set(0xcccccc);
           /* JPEG still loading: register for assignment when it arrives */

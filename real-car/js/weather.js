@@ -16,7 +16,9 @@
  * later, and the shell also owns the index.html script tag. world.js applies the base atmosphere
  * once at init and never per frame, so nothing here fights it.
  *
- * Classic script, self-registers on window.RC. No THREE, no DOM.
+ * Classic script, self-registers on window.RC. No THREE; reads the app
+ * state (and the controls overlay element) for its clock gate, like the
+ * day cycle does.
  */
 window.RC = window.RC || {};
 RC.weather = (function () {
@@ -114,10 +116,23 @@ RC.weather = (function () {
     if (dt < 0) dt = 0;
     var scene = RC.core && RC.core.scene;
     if (scene && scene.fog) {
-      clock += dt;
+      /* Only advance while the player has control, mirroring the day
+         cycle's driving() gate, so both clocks start together at round
+         start and pause together; the state still applies every frame
+         so a paused frame keeps its composition. */
+      if (driving()) clock += dt;
       apply(stateAt(clock));
     }
     requestAnimationFrame(tick);
+  }
+
+  /* Same gate as the day cycle: play state, and not the first-play
+     controls screen (which shows over play). */
+  function driving() {
+    if (!RC.app || typeof RC.app.getState !== 'function') return true;
+    if (RC.app.getState() !== 'play') return false;
+    var c = typeof document !== 'undefined' && document.getElementById('controls-overlay');
+    return !(c && c.style.display === 'flex');
   }
 
   function init() {
