@@ -57,7 +57,7 @@ RC.data.missions = {
         ref: { doc: "mission-texts.md", section: "Intro cards", card: "3. Dad is hurt" },
         number: 3,
         title: "Dad is hurt",
-        text: "Dad was hurt in the distant crossfire. He is in the passenger seat. Get in the car.",
+        text: "Dad was shot in the distant crossfire. He is in the passenger seat. Get in the car.",
         scene: "Car interior; Dad seated. No wound detail.",
         advance: {"by":"input","inputs":["click","tap","Space","Enter"]},
       },
