@@ -51,7 +51,7 @@ SOUND_EXT = {'.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
 WARN_BYTES = 5 * 1024 * 1024  # packed total should stay within a few MB
 COLORMAP_SIZE = 256  # packed colormap textures are resized to this square
 
-# Models that get the car-kit fixes below (glass recolor + taillight quads).
+# Models that get the car-kit fixes below (glass recolor + taillight faces).
 CAR_MODELS = ('sedan', 'van', 'ambulance', 'firetruck', 'police')
 
 # Recolor-map entry for the car kit's window cell, applied at pack time:
@@ -402,47 +402,94 @@ def apply_uv_recolor(b64, w, h, rect):
     return base64.b64encode(bytes(raw)).decode('ascii')
 
 
-def update_bounds(bounds, pos):
-    """Grow [minx, miny, minz, maxx, maxy, maxz] over a flat position list."""
-    for i in range(0, len(pos), 3):
-        for k in range(3):
-            v = pos[i + k]
-            if v < bounds[k]:
-                bounds[k] = v
-            if v > bounds[3 + k]:
-                bounds[3 + k] = v
+# UV cells of the kit colormap (an 8x8 grid of gradient cells; the cell of
+# a uv is (int(u*8), int(v*8)), v=0 at the top row of the image).
+LIGHT_CELLS = ((2, 6), (2, 7))   # red lens cells
+PAINT_CELLS = ((6, 2), (6, 3))   # orange band cells (ambulance corners)
 
 
-def taillight_nodes(bounds):
-    """Two emissive taillight quads at the rear of a car model, named for
-    the brake-light lookup ('taillight-left/right' — traffic.js brightens
-    meshes whose name starts with 'taillight'). The kit body mesh carries
-    its red rear faces inside the unnamed body primitive, so packed cars
-    would otherwise stay silent under the brake lights. Sized and placed
-    from the model's own bounds; each quad samples the kit's red light
-    cell and carries the emissive params (e/ei) the runtime builder applies.
-    Proportions mirror the primitive fallback's taillights."""
-    minx, miny, minz, maxx, maxy, maxz = bounds
-    w = maxx - minx
-    h = maxy - miny
-    qw = 0.20 * w
-    qh = 0.11 * h
-    yc = miny + 0.45 * h
-    z = maxz + 0.015
-    uvc = (0.3125, 0.9375)  # centre of the kit's red light cell
-    nodes = []
-    for side, xc in (('left', minx + 0.30 * w), ('right', maxx - 0.30 * w)):
-        x0, x1 = xc - qw / 2, xc + qw / 2
-        y0, y1 = yc - qh / 2, yc + qh / 2
-        pos = [x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z]
-        nrm = [0.0, 0.0, 1.0] * 4
-        uv = [uvc[0], uvc[1]] * 4
-        ib64, it = b64_idx([0, 1, 2, 0, 2, 3], 5123)
-        nodes.append({'n': 'taillight-' + side,
-                      'm': [{'p': b64_f32(pos), 'n': b64_f32(nrm),
-                             'u': b64_f32(uv), 'i': ib64, 'it': it,
-                             'e': 0xff1b24, 'ei': 0.85}]})
-    return nodes
+def split_taillights(raw_nodes):
+    """Move a car's real taillight faces into emissive 'taillight-left/
+    right' nodes, named for the brake-light lookup (traffic.js brightens
+    meshes whose name starts with 'taillight'). The kit keeps its red lens
+    faces inside the unnamed body primitive, so packed cars would otherwise
+    stay dark under the brake lights. The faces keep their own geometry and
+    UVs - flush with the body, exactly where the kit put them - and gain the
+    emissive params (e/ei) the runtime builder applies. A kit model with no
+    red lens faces at all (the ambulance) lends its lower rear corner panels
+    instead, where real ambulances carry their light clusters. raw_nodes is
+    [{'n': name, 't': emitted translation or None, 'prims': [{'positions',
+    'normals', 'uvs', 'indices', 'index_comp'}]}] with flat lists; it is
+    modified in place (source primitives lose the moved triangles)."""
+    # world position of a vertex = local position + the node's emitted t
+    world = []
+    for rn in raw_nodes:
+        t = rn['t'] or (0.0, 0.0, 0.0)
+        world.append([[(p['positions'][i] + t[0], p['positions'][i + 1] + t[1],
+                        p['positions'][i + 2] + t[2])
+                       for i in range(0, len(p['positions']), 3)]
+                      for p in rn['prims']])
+
+    # rear-facing triangles: (node, prim, tri offset, cell, max z, mean x)
+    tris = []
+    for ri, rn in enumerate(raw_nodes):
+        for pi, p in enumerate(rn['prims']):
+            nrm, uv, idx, wp = p['normals'], p['uvs'], p['indices'], world[ri][pi]
+            for ti in range(0, len(idx), 3):
+                i0, i1, i2 = idx[ti], idx[ti + 1], idx[ti + 2]
+                if (nrm[3 * i0 + 2] + nrm[3 * i1 + 2] + nrm[3 * i2 + 2]) / 3.0 <= 0.5:
+                    continue
+                u = (uv[2 * i0] + uv[2 * i1] + uv[2 * i2]) / 3.0
+                v = (uv[2 * i0 + 1] + uv[2 * i1 + 1] + uv[2 * i2 + 1]) / 3.0
+                zs = (wp[i0][2], wp[i1][2], wp[i2][2])
+                xs = (wp[i0][0], wp[i1][0], wp[i2][0])
+                tris.append((ri, pi, ti, (int(u * 8), int(v * 8)),
+                             max(zs), sum(xs) / 3.0))
+
+    light = [t for t in tris if t[3] in LIGHT_CELLS]
+    if light:
+        # the rearmost red cluster is the taillights; a lightbar or front
+        # marker sampling the same cells sits further forward
+        zmax = max(t[4] for t in light)
+        keep = set((t[0], t[1], t[2]) for t in light if t[4] >= zmax - 0.06)
+    else:
+        # no red lens faces in this kit model: lend the lower rear corner
+        # panels of the paint band, where real light clusters sit
+        xs = [abs(x) for wp in world for w in wp for x, _, _ in w]
+        zs = [z for wp in world for w in wp for _, _, z in w]
+        keep = set((t[0], t[1], t[2]) for t in tris
+                   if t[3] in PAINT_CELLS and t[4] >= 0.6 * max(zs)
+                   and abs(t[5]) >= 0.5 * max(xs))
+    if not keep:
+        return
+
+    by_prim = {}
+    for ri, pi, ti in keep:
+        by_prim.setdefault((ri, pi), set()).add(ti)
+    moved = {}
+    for (ri, pi), offs in by_prim.items():
+        p = raw_nodes[ri]['prims'][pi]
+        old = p['indices']
+        p['indices'] = [old[k] for ti in range(0, len(old), 3) if ti not in offs
+                        for k in (ti, ti + 1, ti + 2)]
+        for ti in sorted(offs):
+            i0, i1, i2 = old[ti], old[ti + 1], old[ti + 2]
+            cx = (world[ri][pi][i0][0] + world[ri][pi][i1][0]
+                  + world[ri][pi][i2][0])
+            side = 'left' if cx < 0 else 'right'
+            dst = moved.setdefault((side, ri),
+                                   {'positions': [], 'normals': [], 'uvs': [],
+                                    'indices': [], 'index_comp': p['index_comp'],
+                                    'e': 0xff1b24, 'ei': 0.85})
+            base = len(dst['positions']) // 3
+            for i in (i0, i1, i2):
+                dst['positions'] += p['positions'][3 * i:3 * i + 3]
+                dst['normals'] += p['normals'][3 * i:3 * i + 3]
+                dst['uvs'] += p['uvs'][2 * i:2 * i + 2]
+            dst['indices'] += [base, base + 1, base + 2]
+    for (side, ri), dst in sorted(moved.items()):
+        raw_nodes.append({'n': 'taillight-' + side, 't': raw_nodes[ri]['t'],
+                          'prims': [dst]})
 
 
 def dominant_colors(gltf, bin_chunk, tex_path, limit=8):
@@ -475,7 +522,7 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
     """Emit one packed model entry. bake = (animIndex, time) or None.
     scale multiplies all lengths (uniform, so normals are unchanged)."""
     nodes_out = []
-    bounds = [float('inf')] * 3 + [float('-inf')] * 3
+    raw_nodes = []
     if bake is not None:
         anim_index, time_s = bake
         posed = sample_animation(gltf, bin_chunk, anim_index, time_s)
@@ -506,17 +553,12 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                 prims = bake_rigid_mesh(gltf, bin_chunk, mesh_index, globals_[ni])
             else:
                 prims = bake_skinned_mesh(gltf, bin_chunk, mesh_index, skin_index, posed, globals_)
-            prims_out = []
             for p in prims:
                 flip_y(p['positions'], p['normals'])
                 if scale != 1.0:
                     p['positions'] = [v * scale for v in p['positions']]
-                update_bounds(bounds, p['positions'])
-                ib64, it = b64_idx(p['indices'], p['index_comp'])
-                prims_out.append({'p': b64_f32(p['positions']), 'n': b64_f32(p['normals']),
-                                  'u': b64_f32(p['uvs']), 'i': ib64, 'it': it})
-            nodes_out.append({'n': gltf['nodes'][ni].get('name', 'mesh%d' % ni),
-                              'm': prims_out})
+            raw_nodes.append({'n': gltf['nodes'][ni].get('name', 'mesh%d' % ni),
+                              't': None, 'prims': prims})
     else:
         for ni in gltf['scenes'][gltf.get('scene', 0)]['nodes']:
             node = gltf['nodes'][ni]
@@ -529,7 +571,7 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
             t = node.get('translation', [0, 0, 0])
             if scale != 1.0:
                 t = [c * scale for c in t]
-            prims_out = []
+            prims = []
             for prim in gltf['meshes'][node['mesh']]['primitives']:
                 attrs = prim['attributes']
                 pos, _, _, _ = read_accessor(gltf, bin_chunk, attrs['POSITION'])
@@ -541,14 +583,28 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                 flip_y(pos, nrm)
                 if scale != 1.0:
                     pos = [v * scale for v in pos]
-                update_bounds(bounds, pos)
-                ib64, it = b64_idx([int(i) for i in idx], icomp)
-                prims_out.append({'p': b64_f32(pos), 'n': b64_f32(nrm),
-                                  'u': b64_f32(list(uv)), 'i': ib64, 'it': it})
-            nodes_out.append({'n': node.get('name', 'node%d' % ni),
-                              't': [-t[0], t[1], -t[2]], 'm': prims_out})
+                prims.append({'positions': pos, 'normals': nrm,
+                              'uvs': list(uv), 'indices': [int(i) for i in idx],
+                              'index_comp': icomp})
+            raw_nodes.append({'n': node.get('name', 'node%d' % ni),
+                              't': [-t[0], t[1], -t[2]], 'prims': prims})
     if name in CAR_MODELS:
-        nodes_out.extend(taillight_nodes(bounds))
+        split_taillights(raw_nodes)
+    for rn in raw_nodes:
+        prims_out = []
+        for p in rn['prims']:
+            ib64, it = b64_idx(p['indices'], p['index_comp'])
+            d = {'p': b64_f32(p['positions']), 'n': b64_f32(p['normals']),
+                 'u': b64_f32(p['uvs']), 'i': ib64, 'it': it}
+            if 'e' in p:
+                d['e'] = p['e']
+                d['ei'] = p['ei']
+            prims_out.append(d)
+        entry = {'n': rn['n']}
+        if rn['t'] is not None:
+            entry['t'] = rn['t']
+        entry['m'] = prims_out
+        nodes_out.append(entry)
     # texture + colors
     tex_name = None
     colors = []

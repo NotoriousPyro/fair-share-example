@@ -362,6 +362,16 @@
     options = options || {};
     var color = options.color === undefined ? 0x9e2a2b : options.color;
     var model = RC.assets.buildModel('sedan', { recolor: [[PAINT_FROM, color]] });
+    /* The packed body carries emissive taillight faces of its own (split
+     * out at pack time so traffic brake lights work). This build is the
+     * player car only - traffic sedans come from vehicles.js and keep the
+     * model's pair - and it adds its own taillight_L/R boxes below, so drop
+     * the model's pair here to avoid double lights. */
+    var modelLamps = [];
+    model.traverse(function (o) {
+      if (o.name.indexOf('taillight-') === 0) modelLamps.push(o);
+    });
+    modelLamps.forEach(function (o) { if (o.parent) o.parent.remove(o); });
     var group = new THREE.Group();
     group.name = 'player_sedan';
     group.add(model);
