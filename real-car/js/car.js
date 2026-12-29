@@ -36,7 +36,10 @@
  *   turn, scaling with lateral acceleration (v * yawRate), applied to
  *   the exterior model only.
  * - Off-road: when RC.world provides nearestRoad(pos) and halfWidth,
- *   driving beyond the road edge adds 2.5 m/s^2 of drag (module choice).
+ *   driving beyond the road edge adds soft-ground drag that grows with
+ *   speed (0.8 m/s^2 at rest plus 0.12 per m/s, module choice): grass
+ *   caps full gas near 40 km/h and slows reversing to a crawl, but the
+ *   constant part stays below reverse accel so the car is never stranded.
  *
  * Visuals: the exterior is RC.models.sedan() (wheels spin with speed
  * and the front wheels steer, via their userData). The cockpit
@@ -78,7 +81,8 @@ RC.car = (function () {
   var MAX_REVERSE = 6;              /* m/s */
   var ROLL_RESIST = 0.4;            /* m/s^2 coasting */
   var DRAG_QUAD = 0.0009;           /* coasting quadratic drag */
-  var OFFROAD_DECEL = 2.5;          /* m/s^2 beyond the road edge */
+  var OFFROAD_DRAG_BASE = 0.8;     /* m/s^2 soft-ground drag at rest */
+  var OFFROAD_DRAG_SLOPE = 0.12;   /* extra m/s^2 per m/s on soft ground */
   var GRIP_RAMP = 2.5;              /* m/s to full low-speed grip */
   var IDLE_RPM = 700;
   var REDLINE_RPM = 6500;
@@ -225,12 +229,16 @@ RC.car = (function () {
     }
     if (brake && throttle) v -= tuning.brakeDecel * dt;   /* both pedals: brake wins */
 
-    /* off-road drag when the world exposes the road query */
+    /* off-road drag when the world exposes the road query: soft ground
+       resists more the faster the car goes, and the constant part stays
+       below reverse accel, so grass slows the car noticeably without
+       ever trapping it - full gas still drives and reverse always moves */
     if (RC.world && RC.world.nearestRoad && typeof RC.world.halfWidth === 'number') {
       var near = RC.world.nearestRoad(state.pos);
       if (near && near.dist > RC.world.halfWidth + 0.6) {
-        if (v > 0) v = Math.max(0, v - OFFROAD_DECEL * dt);
-        else if (v < 0) v = Math.min(0, v + OFFROAD_DECEL * dt);
+        var offDrag = OFFROAD_DRAG_BASE + OFFROAD_DRAG_SLOPE * Math.abs(v);
+        if (v > 0) v = Math.max(0, v - offDrag * dt);
+        else if (v < 0) v = Math.min(0, v + offDrag * dt);
       }
     }
 
