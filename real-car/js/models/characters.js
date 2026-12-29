@@ -3,16 +3,15 @@
  * RC.models.characters = { dad(), dadSeated(), pedestrian(variant) }
  *
  * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
- * factories build the packed Kenney Blocky Characters models (CC0, see
- * ASSETS.md; packed by tools/pack-assets.py with a baked static pose —
- * 'idle' for standing figures, 'sit' for dadSeated — already scaled to
- * meters and facing -Z). Without models.js they fall back to the primitive
- * box figures below, so the game runs identically until the index.html
- * index.html loads the packed scripts. pedestrian(variant) cycles the packed
- * pedestrian variants; the clothing palettes of
- * js/data/pedestrianPalettes.js are NOT applied yet (they were pinned for
- * the primitive flat-color materials — applying them to the packed
- * colormap models needs a recolor map, a decision for the module
+ * factories build the packed Mint CC0 realistic-human models (see
+ * ASSETS.md; packed by tools/pack-assets.py, decimated to ~2500 triangles
+ * each, already scaled to meters and facing -Z). Without models.js they
+ * fall back to the primitive box figures below, so the game runs
+ * identically until the index.html loads the packed scripts.
+ * pedestrian(variant) cycles the packed pedestrian variants; the clothing
+ * palettes of js/data/pedestrianPalettes.js are NOT applied yet (they were
+ * pinned for the primitive flat-color materials — applying them to the
+ * packed colormap models needs a recolor map, a decision for the module
  * that puts pedestrians on the sidewalks).
  *
  * Axes: meters, +Y up, north = -Z; a figure faces -Z at rotation.y = 0

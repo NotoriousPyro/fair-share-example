@@ -34,7 +34,7 @@ and `models/` (GLB + colormaps + `bake.json`, see the Models section).
 Images are downscaled to 512 px and re-encoded as JPEG (quality 82) when
 Pillow is installed; sounds are packed unchanged; model colormaps are
 resized to 256 px raw RGBA, with repeat wrapping for atlases whose UVs leave
-the 0..1 range. Packed total: **4.76 MB** (base64 included), within the
+the 0..1 range. Packed total: **4.98 MB** (base64 included), within the
 few-MB budget so `file://` load stays fast.
 
 ## Textures (ambientCG — all CC0 1.0)
@@ -73,18 +73,26 @@ Packed as base64 geometry plus raw RGBA colormaps in `js/assets/models.js`
 Regenerate with `python3 tools/pack-assets.py <source-folder>`; the source
 folder holds `models/` with the GLB files, their `Textures/colormap.png`
 and a `bake.json` that lists, per GLB, the output names with an optional
-baked animation pose and a uniform scale to meters. Characters are baked to
-a static pose (CPU skinning for rigged models, scene-root transforms for
-rigid node-animated models); joints and animations are not shipped. All
-models face -Z with their origin at the ground center.
+baked animation pose, a uniform scale to meters, an optional triangle
+decimation target and an optional colormap size. Characters are static
+poses (CPU skinning for rigged models, scene-root transforms for rigid
+node-animated models, vertex-clustering decimation for high-poly sources);
+joints and animations are not shipped. All models face -Z with their origin
+at the ground center. Embedded (bufferView) glTF images are extracted for
+the colormap; URI-based images are resolved relative to the GLB.
 
 | Packed as | Source page | Author | Licence | Credit required |
 |---|---|---|---|---|
 | `sedan`, `van`, `ambulance`, `firetruck`, `police` (Kenney Car Kit 3.1: `sedan.glb`, `van.glb`, `ambulance.glb`, `firetruck.glb`, `police.glb` + shared `colormap.png`) | https://kenney.nl/assets/car-kit | Kenney (www.kenney.nl) | CC0 1.0 (checked on the source page and in `License.txt` inside the archive) | None required |
-| `character-dad`, `character-dad-seated`, `character-ped-m`, `character-ped-f` (Kenney Blocky Characters 2.0: `character-a.glb` baked in `idle` and `sit`, `character-b.glb` and `character-e.glb` baked in `idle`, with their matching `texture-a.png`, `texture-b.png` and `texture-e.png`) | https://kenney.nl/assets/blocky-characters | Kenney (www.kenney.nl) | CC0 1.0 (checked on the source page and in `License.txt` inside the archive) | None required |
+| `character-dad` (Mint `realistic-human`: standing adult male, white long-sleeve shirt, dark navy trousers, black shoes; decimated to ~2500 tris, 256px colormap) | https://mint.gg/free-3d-models/realistic-human | Mint (mint.gg) | CC0 1.0 (license URL on the source page: https://creativecommons.org/publicdomain/zero/1.0/) | None required |
+| `character-dad-seated` (Mint `man-sitting-on-chair`: seated adult male, green crew-neck sweater, faded blue jeans, brown shoes; no chair mesh; decimated to ~2500 tris, 256px colormap) | https://mint.gg/free-3d-models/man-sitting-on-chair | Mint (mint.gg) | CC0 1.0 (license URL on the source page) | None required |
+| `character-ped-m` (Mint `man-in-casual-clothes`: standing adult male in casual clothes; decimated to ~1500 tris, 128px colormap) | https://mint.gg/free-3d-models/man-in-casual-clothes | Mint (mint.gg) | CC0 1.0 (license URL on the source page) | None required |
+| `character-ped-f` (Mint `businesswoman-character`: standing adult female in business attire; decimated to ~1500 tris, 128px colormap) | https://mint.gg/free-3d-models/businesswoman-character | Mint (mint.gg) | CC0 1.0 (license URL on the source page) | None required |
 
 Kenney download mechanics: the asset page carries `data-download-id` (hex of
 `assets/<slug>`); `GET https://kenney.nl/download-link/<hex-id>` with a
 `Referer` header for the asset page returns JSON `{"url": ...}` with a
-short-lived signed download link. CC0 1.0 deed:
+short-lived signed download link. Mint download mechanics: `GET
+https://mint.gg/free-3d-models/download/<slug>.glb` returns the GLB
+directly, no account needed. CC0 1.0 deed:
 https://creativecommons.org/publicdomain/zero/1.0/.

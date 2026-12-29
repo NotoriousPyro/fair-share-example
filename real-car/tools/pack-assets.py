@@ -24,11 +24,17 @@ file are listed in ASSETS.md.
 Models: every .glb under models/ (searched recursively) is packed. Rigid
 models ship their node tree as-is. Skinned (rigged) models must be baked to
 a static pose through models/bake.json, which maps a GLB path (relative to
-models/) to a list of [outputName, animationName, timeSeconds] triples; each
-triple emits one static model with the named animation sampled at the given
-time (CPU skinning, joints and animations are not shipped). All models are
-emitted facing -Z (glTF models that face +Z are rotated 180 degrees about Y
-during packing). Each model's colormap texture is packed as raw RGBA pixels
+models/) to a list of entries; each entry is
+[outputName, animationName, timeSeconds, scale, targetTris, colormapSize]
+where only outputName is required and the rest are optional (null = default):
+animationName+timeSeconds bake a skinned model to a static pose (CPU
+skinning, joints and animations are not shipped); scale multiplies all
+lengths (uniform); targetTris > 0 decimates each primitive to roughly that
+triangle count by vertex clustering; colormapSize sets the packed colormap
+square in pixels (default 256). All models are emitted facing -Z (glTF
+models that face +Z are rotated 180 degrees about Y during packing). Each
+model's colormap texture — the first image, whether URI-based or embedded
+in the GLB binary chunk — is packed as raw RGBA pixels
 (RC.assets.modelTextures.<name> = {data, width, height}) so the runtime
 builder can recolor it synchronously per instance (options.tint /
 options.recolor of RC.assets.buildModel) without any async image load.
@@ -351,14 +357,144 @@ def b64_idx(values, comp):
     return base64.b64encode(a.tobytes()).decode('ascii'), (5123 if fmt == 'H' else 5125)
 
 
-def pack_colormap(path):
-    """Return (b64 rgba, width, height) resized to COLORMAP_SIZE square."""
+def pack_colormap(path, size=COLORMAP_SIZE):
+    """Return (b64 rgba, width, height) resized to `size` square.
+
+    LANCZOS (not NEAREST) so detailed UV atlases keep their region
+    colors when downscaled — NEAREST picks single source pixels and
+    bleeds neighboring atlas regions into each other."""
     from PIL import Image
     im = Image.open(path).convert('RGBA')
-    if max(im.size) > COLORMAP_SIZE:
-        im = im.resize((COLORMAP_SIZE, COLORMAP_SIZE), Image.NEAREST)
+    if max(im.size) > size:
+        im = im.resize((size, size), Image.LANCZOS)
     raw = im.tobytes()
     return base64.b64encode(raw).decode('ascii'), im.size[0], im.size[1]
+
+
+def extract_embedded_image(gltf, bin_chunk, image_index, glb_dir):
+    """Extract an embedded (bufferView) glTF image to a temp file.
+
+    Returns a filesystem path usable with PIL, or None when the image is
+    URI-based (caller resolves those relative to glb_dir itself)."""
+    import tempfile
+    images = gltf.get('images', [])
+    if image_index >= len(images):
+        return None
+    img = images[image_index]
+    if 'uri' in img:
+        return None  # URI-based; caller handles
+    bv_index = img.get('bufferView')
+    if bv_index is None:
+        return None
+    bv = gltf['bufferViews'][bv_index]
+    base = bv.get('byteOffset', 0)
+    raw = bin_chunk[base:base + bv['byteLength']]
+    ext = '.png' if img.get('mimeType') == 'image/png' else '.jpg'
+    fd, path = tempfile.mkstemp(suffix=ext)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(raw)
+    return path
+
+
+def decimate_mesh(positions, normals, uvs, indices, target_tris):
+    """Vertex-clustering decimation to roughly `target_tris` triangles.
+
+    Snaps vertices to a 3D grid; each occupied cell emits one vertex with
+    the average position/normal/uv of its members. Triangles that collapse
+    (two corners in the same cell) are dropped. Grid resolution is found by
+    binary search so the result lands near target_tris.
+
+    UV coordinates are part of the clustering key (on their own grid):
+    vertices that are close in 3D but map to different colormap atlas
+    regions (e.g. shirt vs trousers at the waist) must NOT merge, or the
+    averaged UV lands between atlas regions and the texture scrambles.
+
+    Returns (positions, normals, uvs, indices) as flat lists."""
+    n_verts = len(positions) // 3
+    if n_verts == 0 or len(indices) // 3 <= target_tris:
+        return positions, normals, uvs, indices
+    # pad missing UVs with zeros so clustering can average them
+    if len(uvs) < n_verts * 2:
+        uvs = list(uvs) + [0.0] * (n_verts * 2 - len(uvs))
+
+    xs = positions[0::3]
+    ys = positions[1::3]
+    zs = positions[2::3]
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    min_z, max_z = min(zs), max(zs)
+    extent = max(max_x - min_x, max_y - min_y, max_z - min_z) or 1.0
+
+    tris = [tuple(indices[i:i + 3]) for i in range(0, len(indices), 3)]
+
+    def cluster(res):
+        cell = extent / res
+        uv_cell = 1.0 / res  # UV grid matches 3D grid resolution
+        cell_map = {}   # (cx, cy, cz, cu, cv) -> new vertex index
+        counts = {}     # new vertex index -> member count
+        new_pos, new_nrm, new_uv = [], [], []
+        vert_map = [0] * n_verts
+        for v in range(n_verts):
+            key = (int((positions[v * 3] - min_x) / cell),
+                   int((positions[v * 3 + 1] - min_y) / cell),
+                   int((positions[v * 3 + 2] - min_z) / cell),
+                   int(uvs[v * 2] / uv_cell),
+                   int(uvs[v * 2 + 1] / uv_cell))
+            if key not in cell_map:
+                cell_map[key] = len(new_pos) // 3
+                counts[cell_map[key]] = 0
+                new_pos.extend([0.0, 0.0, 0.0])
+                new_nrm.extend([0.0, 0.0, 0.0])
+                new_uv.extend([0.0, 0.0])
+            idx = cell_map[key]
+            vert_map[v] = idx
+            counts[idx] += 1
+            new_pos[idx * 3] += positions[v * 3]
+            new_pos[idx * 3 + 1] += positions[v * 3 + 1]
+            new_pos[idx * 3 + 2] += positions[v * 3 + 2]
+            new_nrm[idx * 3] += normals[v * 3]
+            new_nrm[idx * 3 + 1] += normals[v * 3 + 1]
+            new_nrm[idx * 3 + 2] += normals[v * 3 + 2]
+            new_uv[idx * 2] += uvs[v * 2]
+            new_uv[idx * 2 + 1] += uvs[v * 2 + 1]
+        # average and normalize
+        for idx, cnt in counts.items():
+            if cnt > 1:
+                for c in range(3):
+                    new_pos[idx * 3 + c] /= cnt
+                    new_nrm[idx * 3 + c] /= cnt
+                for c in range(2):
+                    new_uv[idx * 2 + c] /= cnt
+        for i in range(0, len(new_nrm), 3):
+            ln = math.sqrt(new_nrm[i] ** 2 + new_nrm[i + 1] ** 2 + new_nrm[i + 2] ** 2) or 1.0
+            new_nrm[i] /= ln
+            new_nrm[i + 1] /= ln
+            new_nrm[i + 2] /= ln
+        # rebuild triangles, dropping degenerate ones
+        new_idx = []
+        for a, b, c in tris:
+            na, nb, nc = vert_map[a], vert_map[b], vert_map[c]
+            if na != nb and nb != nc and na != nc:
+                new_idx.extend([na, nb, nc])
+        return new_pos, new_nrm, new_uv, new_idx
+
+    # binary search grid resolution to hit target_tris
+    # lower resolution = coarser grid = fewer triangles
+    lo, hi = 2, 512
+    best = None
+    for _ in range(16):
+        mid = (lo + hi) // 2
+        result = cluster(mid)
+        n_tris = len(result[3]) // 3
+        if best is None or abs(n_tris - target_tris) < abs(len(best[3]) // 3 - target_tris):
+            best = result
+        if n_tris > target_tris:
+            hi = mid - 1   # too many tris: go coarser (lower res)
+        else:
+            lo = mid + 1   # too few tris: go finer (higher res)
+        if lo > hi:
+            break
+    return best
 
 
 def dominant_colors(gltf, bin_chunk, tex_path, limit=8):
@@ -387,9 +523,12 @@ def dominant_colors(gltf, bin_chunk, tex_path, limit=8):
     return [[c[0], c[1], c[2], n] for c, n in top]
 
 
-def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0):
+def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0,
+               target_tris=0, colormap_size=COLORMAP_SIZE):
     """Emit one packed model entry. bake = (animIndex, time) or None.
-    scale multiplies all lengths (uniform, so normals are unchanged)."""
+    scale multiplies all lengths (uniform, so normals are unchanged).
+    target_tris > 0 decimates each primitive to roughly that triangle count
+    (vertex clustering). colormap_size sets the packed colormap square."""
     nodes_out = []
     if bake is not None:
         anim_index, time_s = bake
@@ -426,6 +565,10 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                 flip_y(p['positions'], p['normals'])
                 if scale != 1.0:
                     p['positions'] = [v * scale for v in p['positions']]
+                if target_tris > 0:
+                    p['positions'], p['normals'], p['uvs'], p['indices'] = decimate_mesh(
+                        p['positions'], p['normals'], p['uvs'], p['indices'], target_tris)
+                    p['index_comp'] = 5123 if len(p['positions']) // 3 < 65536 else 5125
                 ib64, it = b64_idx(p['indices'], p['index_comp'])
                 prims_out.append({'p': b64_f32(p['positions']), 'n': b64_f32(p['normals']),
                                   'u': b64_f32(p['uvs']), 'i': ib64, 'it': it})
@@ -448,16 +591,22 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                 attrs = prim['attributes']
                 pos, _, _, _ = read_accessor(gltf, bin_chunk, attrs['POSITION'])
                 nrm, _, _, _ = read_accessor(gltf, bin_chunk, attrs['NORMAL'])
-                uv, _, _, _ = read_accessor(gltf, bin_chunk, attrs['TEXCOORD_0'])
+                uv, _, _, _ = read_accessor(gltf, bin_chunk, attrs['TEXCOORD_0']) if 'TEXCOORD_0' in attrs else ([], 0, '', 0)
                 idx, icomp, _, _ = read_accessor(gltf, bin_chunk, prim['indices'])
                 pos = list(pos)
                 nrm = list(nrm)
+                uv = list(uv)
+                idx = [int(i) for i in idx]
                 flip_y(pos, nrm)
                 if scale != 1.0:
                     pos = [v * scale for v in pos]
-                ib64, it = b64_idx([int(i) for i in idx], icomp)
+                if target_tris > 0 and idx:
+                    pos, nrm, uv, idx = decimate_mesh(pos, nrm, uv, idx, target_tris)
+                    # recompute index component type for the reduced vertex count
+                    icomp = 5123 if len(pos) // 3 < 65536 else 5125
+                ib64, it = b64_idx(idx, icomp)
                 prims_out.append({'p': b64_f32(pos), 'n': b64_f32(nrm),
-                                  'u': b64_f32(list(uv)), 'i': ib64, 'it': it})
+                                  'u': b64_f32(uv), 'i': ib64, 'it': it})
             nodes_out.append({'n': node.get('name', 'node%d' % ni),
                               't': [-t[0], t[1], -t[2]], 'm': prims_out})
     # texture + colors
@@ -465,17 +614,25 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
     colors = []
     images = gltf.get('images', [])
     if images:
+        tex_path = None
+        tmp_path = None
         uri = images[0].get('uri')
         if uri:
             tex_path = os.path.normpath(os.path.join(glb_dir, uri))
+        else:
+            tmp_path = extract_embedded_image(gltf, bin_chunk, 0, glb_dir)
+            tex_path = tmp_path
+        if tex_path:
             with open(tex_path, 'rb') as f:
                 raw = f.read()
             digest = hashlib.sha1(raw).hexdigest()[:12]
             tex_name = 'tex_' + digest
             if tex_name not in textures:
-                b64, w, h = pack_colormap(tex_path)
+                b64, w, h = pack_colormap(tex_path, colormap_size)
                 textures[tex_name] = {'data': b64, 'width': w, 'height': h}
             colors = dominant_colors(gltf, bin_chunk, tex_path)
+            if tmp_path:
+                os.unlink(tmp_path)
     models[name] = {'tex': tex_name, 'colors': colors, 'nodes': nodes_out}
 
 
@@ -659,7 +816,9 @@ def main():
             if gltf.get('skins'):
                 sys.exit('%s is skinned but has no bake.json entry' % rel)
             entries = [[asset_name(path), None, None]]
-        for out_name, anim_name, time_s, model_scale in [e + [1.0] * (4 - len(e)) for e in entries]:
+        for e in entries:
+            e = e + [None] * (6 - len(e))
+            out_name, anim_name, time_s, model_scale, target_tris, colormap_size = e[:6]
             bake = None
             if anim_name is not None:
                 anims = gltf.get('animations', [])
@@ -668,7 +827,8 @@ def main():
                     sys.exit('%s has no animation named %s' % (rel, anim_name))
                 bake = (match[0], float(time_s or 0))
             emit_model(out_name, gltf, bin_chunk, os.path.dirname(path),
-                       bake, model_textures, models, float(model_scale or 1.0))
+                       bake, model_textures, models, float(model_scale or 1.0),
+                       int(target_tris or 0), int(colormap_size or COLORMAP_SIZE))
             print('model   %-20s %8d bytes raw -> %d nodes' %
                   (out_name, os.path.getsize(path), len(models[out_name]['nodes'])))
 
