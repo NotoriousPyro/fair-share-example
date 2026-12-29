@@ -406,6 +406,8 @@ RC.fire = (function () {
     var entry = { t: 0, light: null, pool: null, i0: 0, p0: 0 };
     if (fire.light) {
       fire.group.remove(fire.light);
+      fire.light.position.x += fire.x;   /* group space -> world, so it dies in place */
+      fire.light.position.z += fire.z;
       scene.add(fire.light);
       entry.light = fire.light;
       entry.i0 = fire.light.intensity;
@@ -413,6 +415,8 @@ RC.fire = (function () {
     }
     if (fire.pool) {
       fire.group.remove(fire.pool);
+      fire.pool.position.x += fire.x;   /* group space -> world, so it dies in place */
+      fire.pool.position.z += fire.z;
       scene.add(fire.pool);
       entry.pool = fire.pool;
       entry.p0 = fire.pool.material.opacity;
