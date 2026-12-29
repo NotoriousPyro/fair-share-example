@@ -362,16 +362,14 @@
     options = options || {};
     var color = options.color === undefined ? 0x9e2a2b : options.color;
     var model = RC.assets.buildModel('sedan', { recolor: [[PAINT_FROM, color]] });
-    /* The packed body carries emissive taillight faces of its own (split
-     * out at pack time so traffic brake lights work). This build is the
-     * player car only - traffic sedans come from vehicles.js and keep the
-     * model's pair - and it adds its own taillight_L/R boxes below, so drop
-     * the model's pair here to avoid double lights. */
+    /* The packed body carries taillight faces of its own (split out at
+     * pack time so traffic brake lights work). They are part of the body
+     * shell, so they stay in place as the player car's taillights: taking
+     * them out leaves a hole. Named and lit below. */
     var modelLamps = [];
     model.traverse(function (o) {
-      if (o.name.indexOf('taillight-') === 0) modelLamps.push(o);
+      if (o.isMesh && o.name.indexOf('taillight-') === 0) modelLamps.push(o);
     });
-    modelLamps.forEach(function (o) { if (o.parent) o.parent.remove(o); });
     var group = new THREE.Group();
     group.name = 'player_sedan';
     group.add(model);
@@ -415,11 +413,10 @@
     var size = group.userData.size;
     var lampY = size.height * 0.42;
     var lampX = size.x * 0.22;
-    /* The kit body slopes inward above the bumper: at lamp height the rear
-     * surface sits at ~0.48*size.z and the front at ~0.46*size.z, not at
+    /* The kit body slopes inward above the bumper: at lamp height the front
+     * surface sits at ~0.46*size.z, not at
      * the bounding-box extremes. Place lamps on the actual surface. */
     var lampZFront = -size.z * 0.47;
-    var lampZRear = size.z * 0.49;
     var frontZ = -size.z / 2;
     var rearZ = size.z / 2;
 
@@ -467,9 +464,11 @@
     var tailMaterial = standard({
       color: 0x8f0f18, emissive: 0xff1828, emissiveIntensity: 1.0, roughness: 0.25
     });
-    var taillights = [-1, 1].map(function (side) {
-      return box(group, 0.26, 0.12, 0.05, tailMaterial,
-        side * lampX, lampY, lampZRear, side < 0 ? 'taillight_L' : 'taillight_R');
+    tailMaterial.side = THREE.DoubleSide;
+    var taillights = modelLamps.map(function (lamp) {
+      lamp.name = lamp.name === 'taillight-left' ? 'taillight_L' : 'taillight_R';
+      lamp.material = tailMaterial;
+      return lamp;
     });
 
     var shadow = new THREE.Mesh(
