@@ -414,6 +414,18 @@ RC.missions = (function () {
     return obj;
   }
 
+  /* The sky of the current time of day: the sun and ambient light on card
+     5 are the live ones, so a daylight sky would not fit after dark. */
+  function currentSky() {
+    var atmo = RC.data && RC.data.atmosphere;
+    var dc = RC.daycycle;
+    if (!atmo || !dc || typeof dc.stateAt !== 'function' ||
+        typeof dc.time !== 'function') return null;
+    var name = dc.stateAt(dc.time()).name;
+    var preset = name === 'night' ? atmo.night : name === 'evening' ? atmo.dusk : atmo;
+    return (preset && preset.sky) || null;
+  }
+
   /* Card 5 shows as its own isolated scene: every non-light child of
      the core scene is hidden, a vignette camera built from the data
      looks at the hospital prop on the vignette's own ground, and the
@@ -456,7 +468,7 @@ RC.missions = (function () {
     if (RC.intro && typeof RC.intro.buildSkyDome === 'function' &&
         typeof RC.intro.buildGround === 'function') {
       var cp = d.camera.pos;
-      g.add(RC.intro.buildSkyDome(cp.x, cp.y, cp.z));
+      g.add(RC.intro.buildSkyDome(cp.x, cp.y, cp.z, currentSky()));
       g.add(RC.intro.buildGround(t.x, t.z, 4));
     } else {
       var ground = new THREE.Mesh(
