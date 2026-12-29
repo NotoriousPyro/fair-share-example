@@ -51,7 +51,8 @@ RC.models.characters = (function () {
   var PASSENGER_SEAT_X = 0.28; /* passenger seat local x: driver seat pre-offset -0.28 + car.js clone shift +0.56 */
   var SEATED_X = PASSENGER_SEAT_X; /* figure center: centered on the passenger cushion */
   var SEATED_FLOOR_Y = 0.04;   /* cockpit floor pan top (cockpit.js frame) */
-  var SEATED_Z = 0.16;         /* hips over the seat cushion, feet in the footwell */
+  var SEATED_BACK_Z = 0.40;    /* backrest front face at seat height; the figure's back rests here */
+  var SEATED_SCALE = 0.77;     /* the packed seated model is baked at standing proportions (1.8 m feet-to-head, seat contact 0.63 m above the feet); scaled to a seated adult so the feet reach the floor pan, the seat contact meets the cushion top (y 0.52) and the head clears the roof (underside y 1.525) */
 
   function packedAvailable() {
     return !!(RC.assets && typeof RC.assets.buildModel === 'function');
@@ -212,7 +213,9 @@ RC.models.characters = (function () {
     return group;
   }
 
-  var PED_MODELS = ['character-ped-m', 'character-ped-f', 'character-dad'];
+  /* No 'character-dad' here: the story has Dad seated in the passenger
+   * seat, so the standing model never walks around as a random pedestrian. */
+  var PED_MODELS = ['character-ped-m', 'character-ped-f'];
 
   function dad() {
     return packedAvailable() ? packedFigure('character-dad', 'dad') : primitiveDad();
@@ -223,9 +226,11 @@ RC.models.characters = (function () {
     var model = RC.assets.buildModel('character-dad-seated');
     var group = new THREE.Group();
     group.name = 'dad-seated';
-    /* Measure the figure on its own, then pre-offset it into the passenger
-     * seat: feet on the floor pan, hips over the cushion (cockpit shared
-     * origin convention, see header). */
+    /* Scale first (the packed figure is baked at standing proportions),
+     * then measure and pre-offset it into the passenger seat: feet on the
+     * floor pan, back against the backrest, centered on the cushion
+     * (cockpit shared origin convention, see header). */
+    model.scale.setScalar(SEATED_SCALE);
     model.updateMatrixWorld(true);
     var bounds = new THREE.Box3().setFromObject(model);
     var center = bounds.getCenter(new THREE.Vector3());
@@ -233,7 +238,7 @@ RC.models.characters = (function () {
     model.position.set(
       SEATED_X - center.x,
       SEATED_FLOOR_Y - bounds.min.y,
-      SEATED_Z - center.z
+      SEATED_BACK_Z - bounds.max.z
     );
     group.add(model);
     group.userData.size = { x: size.x, z: size.z, height: size.y };
