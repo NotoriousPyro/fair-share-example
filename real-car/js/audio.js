@@ -623,9 +623,13 @@ RC.audio = (function () {
   /* ---- section 3: skid, horn and the button-click mapping ---- */
 
   /* Car state for the skid pass, from the merged modules as they
-     exist. RC.car.state carries no lateral slip or handbrake today,
-     so both read as 0/false and the loop stays silent in game until
-     the physics supplies them — a documented seam, not a stand-in. */
+     exist. car.js supplies slip, handbrake and groundSpeed (speed over
+     the ground, slide included — forward speed alone collapses once
+     the car is sideways, which would cut the loop mid-slide). The
+     canon starts the loop above 12 km/h on slip above 0.25 OR the
+     handbrake; the synth re-gates on slip, so the handbrake alternative
+     is fed as a slip floor just over the gate — the gain stays
+     slip-driven, so a handbrake-only pull stays quiet. */
   function skidStateFromGame() {
     var st = (RC.car && RC.car.state) || {};
     var slip = 0;
@@ -640,8 +644,9 @@ RC.audio = (function () {
       } catch (e) {}
     }
     return {
-      speedKmh: Math.abs(st.speed || 0) * 3.6,
-      slip: slip,
+      speedKmh: Math.abs(typeof st.groundSpeed === 'number'
+        ? st.groundSpeed : (st.speed || 0)) * 3.6,
+      slip: handbrake ? Math.max(slip, 0.26) : slip,
       handbrake: handbrake
     };
   }

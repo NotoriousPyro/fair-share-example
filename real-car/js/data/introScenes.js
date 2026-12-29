@@ -21,10 +21,12 @@
  *   RC.data.missions.intro.cards (texts verbatim from mission-texts.md).
  * - camera: { pos: {x,y,z}, target: {x,y,z} } world-space vignette camera.
  *   Framing pass: cards 1-2 use a low eye-level camera (y 1.7) so the
- *   figures read against the horizon instead of from above; card 3 uses a
- *   centered windshield view (pos -497,1.35,-152.6, target -497,0.9,-150.3)
- *   — the review's inside-view option: dad and the wheel read through the
- *   windshield opening with the street behind, no cut edge at portrait.
+ *   figures read against the horizon instead of from above; card 3 uses
+ *   a low view centered on dad's seat just in front of the windshield
+ *   opening (pos -496.72,1.1,-151.7, target -496.72,0.7,-149.8) — the
+ *   shell overfills the frame from there, so true portrait reads as a
+ *   car interior (dad framed, roof underside above, dash below)
+ *   instead of a cut-open box with sky and ground around it.
  *   Landscape dolly (js/intro.js showCard): on screens wider than tall the
  *   yard cards slide the camera along the view ray toward the target
  *   (factor max(0.5, min(1, 0.9/aspect))) so the figures read larger —
@@ -32,9 +34,14 @@
  *   prop's bounding box through the live vignette camera (PerspectiveCamera,
  *   62 deg): at 390x844 portrait the pinned content's worst NDC is maxX
  *   0.75 on the yard cards packed (0.73 with the primitive kid fallback;
- *   all three kids and the ball inside with margin) and on card 3 wheel
- *   maxX 0.91, dad maxX 0.98 in both wirings
- *   (the content pin — wheel and dad framed — holds, measured); at
+ *   all three kids and the ball inside with margin) and on card 3 dad
+ *   maxX 0.91 at 390x844, inside at 768x1024, 1024x800 and 1280x720 too
+ *   (the content pin — dad framed — holds, measured; the wheel stays
+ *   inside from near-square up and crops at phone portrait, whose
+ *   horizontal FOV cannot hold both at inside range). Border raycasts
+ *   at the portrait aspects hit shell and dash on every edge; the
+ *   cutaway's open sides still let corner sky past the roof edge at
+ *   the wide end of the portrait band (model limit, documented); at
  *   1280x720 everything sits inside (yard worst maxX 0.48 packed; card 3 uses
  *   the wideCamera there: wheel maxX 0.75, dad maxX 0.63 packed /
  *   0.68 fallback, head tops inside the frame, only the floor pan below
@@ -44,7 +51,9 @@
  *   (EMERGENCY sign and entrance in frame at both sizes); its ground is
  *   paved, card 3's base is grass with the road strip on top.
  * - wideCamera: optional, same shape as camera; js/intro.js uses it
- *   instead of camera on screens clearly wider than tall (aspect > 1.3).
+ *   instead of camera on screens wider than tall (aspect > 1.1 — from
+ *   there its inside view frames the pinned content measured, while
+ *   the data camera serves true portrait).
  * - props: [ { model, x, z, rotationY, variant?, scale? } ] — variant is
  *   optional and model-specific: the yard kids are characters.kid 0..2 (real
  *   packed child models, 1.30/1.41/1.50 m by slot; without the packed asset
@@ -92,9 +101,10 @@
  *   interior origin (their geometry is pre-offset inside each group,
  *   driver looks towards -Z, driver eye at local (0,1.2,0)); the
  *   passenger seat is the driver seat group shifted +0.56 in x, as the
- *   cockpit.js header prescribes. The camera sits centered in front of
- *   the windshield looking in (the review's inside-view option): dad and
- *   the wheel read through the windshield opening with the street behind.
+ *   cockpit.js header prescribes. The camera sits low in front of the
+ *   windshield opening, centered on dad's seat: the shell overfills the
+ *   frame, so dad reads inside the car with the roof underside above
+ *   and the dash below instead of a cut-open shell around him.
  *   Dad is listed in props as characters.dadSeated at the
  *   cockpit origin, placed exactly like a cockpit part (his geometry is
  *   pre-offset into the passenger seat; the seat fit lives in the model
@@ -156,9 +166,16 @@ RC.data.introScenes = [
   {
     card: 3,
     textRef: 'RC.data.missions.intro.cards[2]',
+    /* true portrait (aspect <= 1.1): low in front of the windshield
+       opening, centered on dad's seat. The shell overfills the frame
+       from here — roof underside above, dash below — and dad stays
+       inside the narrow horizontal FOV; the wheel crops at phone
+       portrait (dad is the pin there), and the cutaway's open sides
+       let corner sky past the roof edge at the wide end of the band
+       (model limit, same wall the first framing pass hit) */
     camera: {
-      pos: { x: -497.0, y: 1.35, z: -152.6 },
-      target: { x: -497.0, y: 0.9, z: -150.3 }
+      pos: { x: -496.72, y: 1.1, z: -151.7 },
+      target: { x: -496.72, y: 0.7, z: -149.8 }
     },
     /* wide screens: from the dashboard, inside the windshield frame, so
        the edges of the cutaway cockpit stay out of the picture */
