@@ -696,6 +696,7 @@ RC.hud = (function () {
 
     objectiveEl = el('div', 'panel objective', lastObjective);
     objectiveEl.id = 'objective';
+    if (!lastObjective) objectiveEl.style.display = 'none';
     root.appendChild(objectiveEl);
 
     var topRight = el('div', 'top-right');
@@ -837,7 +838,13 @@ RC.hud = (function () {
   function setObjective(text) {
     if (text === lastObjective) return;
     lastObjective = text;
-    if (objectiveEl) objectiveEl.textContent = text;
+    if (objectiveEl) {
+      objectiveEl.textContent = text;
+      /* Hide the pill when there is no objective: the .panel
+         background + .objective padding would otherwise leave an
+         empty dark bar on screen (rakuuna T-75 review). */
+      objectiveEl.style.display = text ? '' : 'none';
+    }
   }
 
   function show(v) {
