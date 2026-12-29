@@ -95,12 +95,15 @@
  * calls it in game — a documented seam for the input task.
  *
  * Button clicks follow the leader ruling M-1811: one click per button
- * activation, every button except Fire. A window delegate supplies the
- * click for activations whose own handler made none (the touch hold
- * buttons — steering and pedals — have no explicit call) and is
- * deduplicated against the explicit RC.audio.click() calls, so every
- * button sounds exactly once. Disabled controls, auto-repeat keys and
- * the Fire button (its feedback is the gun sound) never click. An
+ * activation, every button except Fire, sounded on PRESS (pointerdown)
+ * — hold buttons activate on press and their click event only comes at
+ * release, which made the sound late and dropped second-finger presses
+ * on phones. The release click a press produces is consumed, so nothing
+ * sounds on release; explicit RC.audio.click() calls in handlers are
+ * deduplicated against the press, and a deferred post-dispatch check
+ * supplies the clicks no handler made (including the intro's Skip
+ * button, which stops propagation). Disabled controls, auto-repeat keys
+ * and the Fire button (its feedback is the gun sound) never click. An
  * activation while the context is suspended — the first unlock or a
  * tab switch — plays its click once the resume resolves, per the canon
  * unlock rule; before the unlock everything stays silent.
@@ -463,6 +466,13 @@ RC.audio = (function () {
         p.then(function () {
           ensureEngine(s);
           sirenPass();
+          /* An activation that was pended before the context existed
+             (canon: the first tap's click sounds after resume). */
+          if (pendingClick) {
+            var pe = pendingClick;
+            pendingClick = null;
+            playClickFor(pe);
+          }
         });
       };
       window.addEventListener('pointerdown', unlock);
@@ -528,6 +538,13 @@ RC.audio = (function () {
        Outside an event dispatch currentEvent is null, so programmatic
        calls (round complete, empty magazine) always sound. */
     if (currentEvent && currentEvent.detail === 0 && repeatFlag) return;
+    /* The press already sounded for this activation (pointerdown plays
+       it); a handler's own call on release must not double it. The flag
+       is consumed by the deferred click check, not here. */
+    if (currentEvent) {
+      var b = buttonOf(currentEvent);
+      if (b && b.__t175Press) return;
+    }
     s.click();
     playedFor = currentEvent;
   }
@@ -689,34 +706,29 @@ RC.audio = (function () {
       (b.classList && b.classList.contains('disabled')));
   }
 
+  function fireButton(b) { return /fire/i.test(b.id || ''); }
+
   function playClickFor(ev) {
     var s = synth();
-    if (!s) return;
+    if (!s) return false;
     s.click();
     playedFor = ev;
+    return true;
   }
 
-  /* One click per button activation. The explicit RC.audio.click()
-     calls in the button handlers mark their event through click(), so
-     this delegate only supplies the missing ones (the touch hold
-     buttons) and never doubles an existing call. Disabled controls and
-     auto-repeat keys stay silent, and the Fire button is excluded:
-     its feedback is the gun sound (M-1811). An activation while the
-     context is suspended — the first unlock or a tab switch — plays
-     its click once the resume resolves, per the canon unlock rule. */
-  function onButtonActivation(ev) {
-    var b = buttonOf(ev);
-    if (!b || clickDisabled(b)) return;
-    if (/fire/i.test(b.id || '')) return;
-    if (ev.detail === 0 && repeatFlag) return;   /* held key: no repeat */
-    if (playedFor === ev) return;                /* handler already clicked */
+  /* Play the click for one activation now, or once the context resumes
+     (first unlock, tab switch). Before the unlock there is no context:
+     remember the activation so the unlock plays it when the resume
+     resolves (canon unlock rule). Returns true when the click was
+     played or pended. */
+  function playOrPend(ev) {
     var s = synth();
-    if (!s) return;
+    if (!s) return false;
     var st = s.contextState ? s.contextState() : 'none';
-    if (st === 'none') return;                   /* before unlock: silent */
-    if (st === 'running') { playClickFor(ev); return; }
+    if (st === 'none') { pendingClick = ev; return true; }
+    if (st === 'running') return playClickFor(ev);
     var ac = audioCtx();
-    if (!ac || typeof ac.resume !== 'function') return;
+    if (!ac || typeof ac.resume !== 'function') return false;
     pendingClick = ev;
     var p = ac.resume();
     if (p && typeof p.then === 'function') {
@@ -724,11 +736,47 @@ RC.audio = (function () {
         if (pendingClick === ev) { pendingClick = null; playClickFor(ev); }
       });
     } else {
-      /* No promise (old engine): the resume was still requested, and
-         nodes scheduled now play when the context runs. */
       pendingClick = null;
       playClickFor(ev);
     }
+    return true;
+  }
+
+  /* Press feedback: a button clicks when it is PRESSED, not when it is
+     released. Hold buttons (gas, brake, steering) activate on
+     pointerdown and their click event only arrives at release — waiting
+     for click made the sound late and dropped second-finger presses on
+     phones, which produce no click event at all. The press marks the
+     button; the release click it produces is consumed below, so nothing
+     sounds on release. Bound in the capture phase so a handler that
+     stops propagation cannot hide the press. */
+  function onButtonPress(ev) {
+    var b = buttonOf(ev);
+    if (!b || clickDisabled(b) || fireButton(b)) return;
+    if (playOrPend(ev)) b.__t175Press = true;
+  }
+
+  /* One click per activation, decided AFTER the dispatch: button
+     handlers may call RC.audio.click() themselves (marked through
+     playedFor), and the intro's Skip button stops propagation, which a
+     bubble-only listener would never see. Bound in both phases so the
+     very first tap — whose listeners are bound during its own
+     dispatch — is still caught at the window bubble. */
+  function onButtonClick(ev) {
+    if (ev.__t175Scheduled) return;
+    ev.__t175Scheduled = true;
+    var b = buttonOf(ev);
+    var heldKey = ev.detail === 0 && repeatFlag;
+    window.setTimeout(function () {
+      if (!b || clickDisabled(b) || fireButton(b)) return;
+      if (heldKey) return;                          /* held key: no repeat */
+      if (playedFor === ev) return;                 /* handler already clicked */
+      if (ev.detail > 0 && b.__t175Press) {         /* this click is a press's release */
+        b.__t175Press = false;
+        return;
+      }
+      playOrPend(ev);
+    }, 0);
   }
 
   function bindClickMapping() {
@@ -739,7 +787,9 @@ RC.audio = (function () {
     window.addEventListener('click', function (ev) { currentEvent = ev; }, true);
     window.addEventListener('keydown', function (ev) { repeatFlag = !!ev.repeat; }, true);
     window.addEventListener('keyup', function () { repeatFlag = false; }, true);
-    window.addEventListener('click', onButtonActivation);
+    window.addEventListener('pointerdown', onButtonPress, true);
+    window.addEventListener('click', onButtonClick, true);
+    window.addEventListener('click', onButtonClick);
     /* Registered after the delegate: once the dispatch has bubbled
        through, no click() call belongs to that event any more. */
     window.addEventListener('click', function () { currentEvent = null; });
