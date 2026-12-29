@@ -31,12 +31,13 @@
  * intro placement (position/rotation/userData on the returned object)
  * works exactly as with a plain group. userData is copied from the full
  * level onto the LOD. What each band changes:
- *   full (<60 m):  today's geometry and materials, unchanged.
- *   mid (60-150 m): the wall box draws in 3 calls instead of 6 (opposite
- *                  faces share a material and are merged into one group —
- *                  same triangles, same materials, same pixels); the
- *                  hospital helipad disc is dropped (it faces up from the
- *                  24.5 m roof and no ground or intro camera ever sees
+ *   full (<60 m):  today's geometry and materials; the wall box face
+ *                  groups are merged per material in every band (same
+ *                  triangles, same materials, same pixels — fewer draw
+ *                  calls only), and each house level's static part meshes
+ *                  are merged per material the same way.
+ *   mid (60-150 m): the hospital helipad disc is dropped (it faces up from
+ *                  the 24.5 m roof and no ground or intro camera ever sees
  *                  it). Everything else is identical, Standard materials.
  *   far (>150 m):  mid's merging plus the cheaper Lambert material for
  *                  every surface (same colors and canvas maps; leader
@@ -265,9 +266,9 @@
 
   /* A BoxGeometry draws one call per face group (6). Runs of adjacent
    * faces that share one material object are merged into a single group
-   * for the mid and far bands: same triangles, same materials, same
-   * pixels (a convex box only depth-tests against itself), fewer draw
-   * calls. materialIndex points at the run's first face, whose array
+   * in every band: same triangles, same materials, same pixels (a convex
+   * box only depth-tests against itself), fewer draw calls.
+   * materialIndex points at the run's first face, whose array
    * entry is the shared material. */
   function mergeBoxGroups(geo, materials) {
     geo.clearGroups();
@@ -278,6 +279,88 @@
         start = face;
       }
     }
+  }
+
+  /* Merge geometries into one, each transformed by its matrix (positions
+   * and normals; uvs when every geometry has them). Returns null when a
+   * geometry has no position attribute. */
+  function mergeGeometries(items) {
+    var positions = [], normals = [], uvs = [], indices = [];
+    var vTotal = 0;
+    var vec = new THREE.Vector3();
+    for (var t = 0; t < items.length; t++) {
+      var geo = items[t].geo, matrix = items[t].matrix;
+      var pos = geo.attributes.position;
+      if (!pos) return null;
+      var nor = geo.attributes.normal, uv = geo.attributes.uv;
+      var nm = new THREE.Matrix3().getNormalMatrix(matrix);
+      for (var i = 0; i < pos.count; i++) {
+        vec.fromBufferAttribute(pos, i).applyMatrix4(matrix);
+        positions.push(vec.x, vec.y, vec.z);
+        if (nor) {
+          vec.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
+          normals.push(vec.x, vec.y, vec.z);
+        }
+        if (uv) uvs.push(uv.getX(i), uv.getY(i));
+      }
+      var idx = geo.index;
+      var count = idx ? idx.count : pos.count;
+      for (var k = 0; k < count; k++) {
+        indices.push((idx ? idx.getX(k) : k) + vTotal);
+      }
+      vTotal += pos.count;
+    }
+    if (!positions.length) return null;
+    var out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    if (normals.length === positions.length) {
+      out.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    }
+    if (uvs.length === positions.length / 3 * 2) {
+      out.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    }
+    out.setIndex(indices);
+    return out;
+  }
+
+  /* Merge the static single-material part meshes of one level group per
+   * material key: same triangles, same materials, same pixels, fewer
+   * draw calls (the traffic-light pattern, factory side). Multi-material
+   * meshes (the wall box) stay untouched. Materials are unified to the
+   * first instance of each key inside this one building instance — the
+   * per-call rule still holds, nothing is cached across instances. */
+  function mergeStaticParts(g) {
+    g.updateMatrixWorld(true);
+    var inv = new THREE.Matrix4().copy(g.matrixWorld).invert();
+    var groups = {};
+    g.traverse(function (o) {
+      if (!o.isMesh || Array.isArray(o.material)) return;
+      var m = o.material;
+      var key = m.type + '|' + (m.color ? m.color.getHexString() : '-') + '|' +
+        (m.roughness === undefined ? '-' : m.roughness) + '|' +
+        (m.metalness === undefined ? '-' : m.metalness) + '|' +
+        (m.map ? m.map.uuid : 'nomap') + '|' +
+        (m.transparent ? 'T' + m.opacity : 'O') + '|' + m.side;
+      if (!groups[key]) groups[key] = { mat: m, meshes: [] };
+      groups[key].meshes.push(o);
+    });
+    Object.keys(groups).forEach(function (key) {
+      var grp = groups[key];
+      if (grp.meshes.length < 2) return;
+      var items = grp.meshes.map(function (o) {
+        return {
+          geo: o.geometry,
+          matrix: new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)
+        };
+      });
+      var geo = mergeGeometries(items);
+      if (!geo) return;
+      g.add(prep(new THREE.Mesh(geo, grp.mat)));
+      grp.meshes.forEach(function (o) {
+        if (o.parent) o.parent.remove(o);
+        if (o.geometry && o.geometry.dispose) o.geometry.dispose();
+      });
+    });
   }
 
   /* Building box: the four walls get the window facade, top and bottom
@@ -301,7 +384,7 @@
       plainFaces['-z'] ? plain : sideZ
     ];
     var geo = new THREE.BoxGeometry(w, h, d);
-    if (buildingBand !== 'full') mergeBoxGroups(geo, materials);
+    mergeBoxGroups(geo, materials);
     var m = prep(new THREE.Mesh(geo, materials));
     m.position.y = h / 2;
     return m;
@@ -703,6 +786,7 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.variant = variant;
+    mergeStaticParts(g);
     return g;
   }
 

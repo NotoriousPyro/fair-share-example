@@ -410,8 +410,11 @@
     }
     scene.add(vigGroup);
 
-    /* vignette camera from the data */
-    var view = d.wideCamera && vigCamera.aspect > 1.3 ? d.wideCamera : d.camera;
+    /* vignette camera from the data; the wideCamera takes over above
+       aspect 1.1 — from there its inside view frames the pinned content
+       (measured: dad inside at 1024x800 and 1280x720), while the data
+       camera serves true portrait, where the inside view crops dad */
+    var view = d.wideCamera && vigCamera.aspect > 1.1 ? d.wideCamera : d.camera;
     vigCamera.position.set(view.pos.x, view.pos.y, view.pos.z);
     vigCamera.lookAt(view.target.x, view.target.y, view.target.z);
     /* Landscape dolly, yard cards only: portrait keeps the data camera

@@ -421,7 +421,9 @@
     var rearZ = size.z / 2;
 
     /* Headlights: emissive lamps plus two spotlights, parameters pinned by
-     * RC.data.atmosphere.headlights; targets reach 25 m ahead. */
+     * RC.data.atmosphere.headlights; targets reach 18 m ahead. The cone
+     * is narrow and aimed down the road so the beam pools on the asphalt
+     * instead of washing the signal heads hanging over it. */
     var hp = (RC.data && RC.data.atmosphere && RC.data.atmosphere.headlights) || {};
     var lampMaterial = standard({
       color: 0xfff4d6,
@@ -436,14 +438,14 @@
     var spots = [-1, 1].map(function (side) {
       var spot = new THREE.SpotLight(
         hp.color === undefined ? 0xfff2d0 : hp.color,
-        hp.intensity === undefined ? 2.4 : hp.intensity,
-        hp.distance === undefined ? 55 : hp.distance,
-        hp.angle === undefined ? 0.38 : hp.angle,
-        0.4, 1
+        hp.intensity === undefined ? 20 : hp.intensity,
+        hp.distance === undefined ? 45 : hp.distance,
+        hp.angle === undefined ? 0.15 : hp.angle,
+        0.5, 0.8
       );
       spot.name = side < 0 ? 'headlight-spot_L' : 'headlight-spot_R';
       spot.position.set(side * lampX, lampY, lampZFront);
-      spot.target.position.set(side * lampX * 0.5, 0, frontZ - 25);
+      spot.target.position.set(side * lampX * 0.5, 0, frontZ - 18);
       group.add(spot);
       group.add(spot.target);
       return spot;
