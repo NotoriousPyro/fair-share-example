@@ -447,14 +447,27 @@ RC.missions = (function () {
     var g = new THREE.Group();
     g.name = 'mission-vignette';
     var t = d.camera.target;
-    var ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(400, 400),
-      new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 1 })
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set(t.x, 0, t.z);
-    ground.receiveShadow = true;
-    g.add(ground);
+    /* Sky + ground from intro.js builders (T-221): one source of
+       truth for the vignette look, so card 5 matches cards 1-4.
+       cardIndex 4 selects the asphalt hospital driveway. missions.js
+       loads before intro.js, so guard and fall back to the old flat
+       ground when the builders are not there (order-independent seam,
+       same pattern as the RC.daycycle checks in world.js). */
+    if (RC.intro && typeof RC.intro.buildSkyDome === 'function' &&
+        typeof RC.intro.buildGround === 'function') {
+      var cp = d.camera.pos;
+      g.add(RC.intro.buildSkyDome(cp.x, cp.y, cp.z));
+      g.add(RC.intro.buildGround(t.x, t.z, 4));
+    } else {
+      var ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(400, 400),
+        new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 1 })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.set(t.x, 0, t.z);
+      ground.receiveShadow = true;
+      g.add(ground);
+    }
     var props = d.props || [];
     for (var k = 0; k < props.length; k++) {
       var obj = buildVignetteProp(props[k]);

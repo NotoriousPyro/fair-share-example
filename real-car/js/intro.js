@@ -599,6 +599,13 @@
   RC.intro = {
     start: start,
     stop: stop,
-    update: update
+    update: update,
+    /* Exported for missions.js showCard5 (T-221): the same sky dome
+       and ground builders the vignettes use, so card 5 matches
+       cards 1-4 instead of keeping its own flat-color copies.
+       buildGround's cardIndex selects the surface: 4 = asphalt
+       (hospital driveway), anything else = grass. */
+    buildSkyDome: buildSkyDome,
+    buildGround: buildGround
   };
 })();
