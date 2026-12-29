@@ -7,7 +7,13 @@
    to draw every road ~30-40 m wide on screen, which merged the city
    grid into a gray slab with the blocks lost inside it and blobbed
    the ramp interchanges into diamonds on the highway instead of
-   reading as connections. */
+   reading as connections. Ramp edges draw as the same circular arcs
+   the road meshes use (userData.arc), not straight chords, so the
+   player arrow stays on the drawn road through the interchange.
+   Ammo readout: live magazine/reserve from the weapons module's
+   documented RC.weapons.ammoState(), shown in the dash readout only
+   while a weapon is equipped; hidden when the module is not loaded
+   or nothing is equipped — no stand-in numbers. */
 window.RC = window.RC || {};
 RC.hud = (function () {
   'use strict';
@@ -37,6 +43,11 @@ RC.hud = (function () {
   var initRequested = false;
   var inputMapLoading = false;
   var controlsOffered = false;
+  var ammoEl = null;
+  var ammoLabelEl = null;
+  var ammoValueEl = null;
+  var lastAmmo = '';
+  var arcCache = null;
 
   function el(tag, className, text) {
     var e = document.createElement(tag);
@@ -214,6 +225,14 @@ RC.hud = (function () {
     gearEl = el('span', 'gear', 'N');
     gearBox.appendChild(gearEl);
     readout.appendChild(gearBox);
+    var ammoBox = el('div', 'gear-box');
+    ammoBox.style.display = 'none';
+    ammoLabelEl = el('span', 'gear-label', 'Ammo');
+    ammoBox.appendChild(ammoLabelEl);
+    ammoValueEl = el('span', 'gear', '');
+    ammoBox.appendChild(ammoValueEl);
+    readout.appendChild(ammoBox);
+    ammoEl = ammoBox;
     dash.appendChild(readout);
   }
 
@@ -443,6 +462,29 @@ RC.hud = (function () {
     return point && typeof point.x === 'number' && typeof point.z === 'number' ? point : null;
   }
 
+  /* Ramp edges are circular arcs in the world (roads.js arcRibbon),
+     not straight chords. Cache each edge's arc centre + radius from
+     the road meshes' userData so the minimap can draw the same curve.
+     Returns {} until the scene exists; caches the first real result. */
+  function rampArcs() {
+    if (arcCache) return arcCache;
+    var scene = RC.core && RC.core.scene;
+    if (!scene || typeof scene.traverse !== 'function') return {};
+    var found = {};
+    scene.traverse(function (obj) {
+      var ud = obj.userData;
+      if (ud && ud.arc && Array.isArray(ud.edges)) {
+        ud.edges.forEach(function (pair) {
+          if (!Array.isArray(pair) || pair.length < 2) return;
+          found[pair[0] + '|' + pair[1]] = ud.arc;
+          found[pair[1] + '|' + pair[0]] = ud.arc;
+        });
+      }
+    });
+    arcCache = found;
+    return found;
+  }
+
   function roadData() {
     var graph = RC.world && RC.world.graph;
     var segments = [];
@@ -470,7 +512,14 @@ RC.hud = (function () {
       graph.edges.forEach(function (edge) {
         var a = nodePosition(fromRef(edge.a));
         var b = nodePosition(fromRef(edge.b));
-        if (a && b) segments.push({ a: a, b: b, kind: edge.class || edge.kind || 'street' });
+        if (a && b) {
+          var segment = { a: a, b: b, kind: edge.class || edge.kind || 'street' };
+          if (typeof edge.a === 'string' && typeof edge.b === 'string') {
+            var arc = rampArcs()[edge.a + '|' + edge.b];
+            if (arc) segment.arc = arc;
+          }
+          segments.push(segment);
+        }
       });
     }
     if (!segments.length && RC.world && typeof RC.world.pointAt === 'function') {
@@ -568,8 +617,22 @@ RC.hud = (function () {
       mapContext.strokeStyle = roadColor(segment.kind);
       mapContext.lineWidth = Math.max(1.5, Math.min(6, (roadWidths[segment.kind] || 12) * scale));
       mapContext.beginPath();
-      mapContext.moveTo(a.x, a.y);
-      mapContext.lineTo(b.x, b.y);
+      if (segment.arc) {
+        /* Ramp curve: draw the circular arc the road mesh uses, not
+           the straight chord, so the player arrow stays on the drawn
+           road while driving a ramp. Take the short way round. */
+        var c = project(segment.arc);
+        var radius = Math.hypot(a.x - c.x, a.y - c.y);
+        var startAngle = Math.atan2(a.y - c.y, a.x - c.x);
+        var endAngle = Math.atan2(b.y - c.y, b.x - c.x);
+        var diff = endAngle - startAngle;
+        while (diff > Math.PI) diff -= 2 * Math.PI;
+        while (diff < -Math.PI) diff += 2 * Math.PI;
+        mapContext.arc(c.x, c.y, radius, startAngle, startAngle + diff, diff < 0);
+      } else {
+        mapContext.moveTo(a.x, a.y);
+        mapContext.lineTo(b.x, b.y);
+      }
       mapContext.stroke();
     });
 
@@ -736,7 +799,27 @@ RC.hud = (function () {
     gearEl.textContent = gear;
     setStars(RC.police ? RC.police.state.wanted : 0);
     updateObjective();
+    updateAmmo();
     drawMinimap(carState, false);
+  }
+
+  /* Ammo readout: live mag/reserve from the weapons module's documented
+     interface, only while a weapon is equipped. Hidden when the module
+     is not loaded (the join wires it) — no stand-in numbers. */
+  function updateAmmo() {
+    if (!ammoEl) return;
+    var w = RC.weapons;
+    var on = !!(w && w.state && w.state.equipped && typeof w.ammoState === 'function');
+    ammoEl.style.display = on ? '' : 'none';
+    if (!on) return;
+    var a = w.ammoState();
+    var label = a.reloading ? 'Reloading' : 'Ammo';
+    var value = a.mag + '/' + a.reserve;
+    if (label + value !== lastAmmo) {
+      lastAmmo = label + value;
+      ammoLabelEl.textContent = label;
+      ammoValueEl.textContent = value;
+    }
   }
 
   function setStars(n) {

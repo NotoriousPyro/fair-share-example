@@ -38,6 +38,7 @@ RC.app = (function () {
     RC.camera.init();
     RC.traffic.init(RC.core.scene);
     RC.police.init(RC.core.scene);
+    if (RC.emergency && typeof RC.emergency.init === 'function') RC.emergency.init();
     RC.missions.init(RC.core.scene);
     RC.hud.init();
 
@@ -154,6 +155,7 @@ RC.app = (function () {
     RC.car.reset(pose.pos, pose.heading);
     RC.traffic.reset();
     RC.police.reset();
+    if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
     RC.camera.setMode(save.cameraMode);
     RC.camera.snap(RC.car.state);
@@ -220,6 +222,7 @@ RC.app = (function () {
       RC.car.update(dt, input);
       RC.camera.update(dt, RC.car.state);
       RC.traffic.update(dt);
+      if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       RC.police.update(dt);
       RC.missions.update(dt, RC.car.state);
       RC.hud.update(RC.car.state);

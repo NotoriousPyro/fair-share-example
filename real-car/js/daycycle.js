@@ -194,6 +194,14 @@ RC.daycycle = (function () {
 
   function applySky(top, horizon) {
     if (!skyDome || !skyDome.material) return;
+    /* r152 applies fog AFTER tone mapping, in output color space, so a
+       fogged surface renders its fog color raw while this sky dome was
+       tone-mapped - same hex, different pixel, and a hard horizon edge
+       in full fog. Rendering the dome un-tone-mapped makes the sky show
+       its palette colors raw too, so sky horizon and fog color (which
+       share a hex in every atmosphere preset) render identically and
+       distant geometry dissolves into the sky with no seam. */
+    skyDome.material.toneMapped = false;
     if (skyTop === top && skyHorizon === horizon) return;
     skyTop = top;
     skyHorizon = horizon;
