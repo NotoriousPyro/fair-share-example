@@ -41,6 +41,8 @@
  *   scenery, not pinned content. Card 5 keeps its pulled-back camera
  *   (EMERGENCY sign and entrance in frame at both sizes); its ground is
  *   paved, card 3's base is grass with the road strip on top.
+ * - wideCamera: optional, same shape as camera; js/intro.js uses it
+ *   instead of camera on screens clearly wider than tall (aspect > 1.3).
  * - props: [ { model, x, z, rotationY, variant?, scale? } ] — variant is
  *   optional and model-specific: characters.pedestrian takes 0..2 (the
  *   pedestrian(variant) argument — the yard uses variant 0 only: variant 1
@@ -160,6 +162,12 @@ RC.data.introScenes = [
     camera: {
       pos: { x: -497.0, y: 1.35, z: -152.6 },
       target: { x: -497.0, y: 0.9, z: -150.3 }
+    },
+    /* wide screens: from the dashboard, inside the windshield frame, so
+       the edges of the cutaway cockpit stay out of the picture */
+    wideCamera: {
+      pos: { x: -497.0, y: 1.3, z: -151.3 },
+      target: { x: -497.0, y: 1.05, z: -150.0 }
     },
     /* the street itself: 1st Ave centerline x = -500 (map-layout sec.9),
        class "street" — 12 m wide, edge lines at +/-6, 3 m raised

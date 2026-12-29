@@ -408,8 +408,9 @@
     scene.add(vigGroup);
 
     /* vignette camera from the data */
-    vigCamera.position.set(d.camera.pos.x, d.camera.pos.y, d.camera.pos.z);
-    vigCamera.lookAt(d.camera.target.x, d.camera.target.y, d.camera.target.z);
+    var view = d.wideCamera && vigCamera.aspect > 1.3 ? d.wideCamera : d.camera;
+    vigCamera.position.set(view.pos.x, view.pos.y, view.pos.z);
+    vigCamera.lookAt(view.target.x, view.target.y, view.target.z);
     /* Landscape dolly, yard cards only: portrait keeps the data camera
        (the NDC pin is measured there); wider screens slide along the view
        ray toward the target so the figures read larger — the review
