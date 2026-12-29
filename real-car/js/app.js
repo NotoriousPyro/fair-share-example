@@ -155,6 +155,7 @@ RC.app = (function () {
     RC.car.reset(pose.pos, pose.heading);
     RC.traffic.reset();
     RC.police.reset();
+    if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') RC.pedestrians.reset();
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
     RC.camera.setMode(save.cameraMode);
@@ -222,6 +223,7 @@ RC.app = (function () {
       RC.car.update(dt, input);
       RC.camera.update(dt, RC.car.state);
       RC.traffic.update(dt);
+      if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       RC.police.update(dt);
       RC.missions.update(dt, RC.car.state);
@@ -262,10 +264,12 @@ RC.app = (function () {
         cam.lookAt(cx, lookY, cz);
       }
       RC.traffic.update(dt);
+      if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
     } else if (state === 'passed' || state === 'busted') {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
       RC.camera.update(dt, RC.car.state);
       RC.traffic.update(dt);
+      if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       RC.hud.update(RC.car.state);
     }
   }
