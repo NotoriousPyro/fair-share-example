@@ -32,11 +32,12 @@
  *   prop's bounding box through the live vignette camera (PerspectiveCamera,
  *   62 deg): at 390x844 portrait the pinned content's worst NDC is maxX
  *   0.73 on the yard cards (all three kids and the ball inside with
- *   margin) and on card 3 wheel maxX 0.91, dad maxX 0.84 packed / 0.70
- *   fallback (the content pin — wheel and dad framed — holds,
- *   measured); at 1280x720 with the dolly everything sits inside (yard
- *   worst maxX 0.47, card 3 wheel maxX 0.24, dad maxX 0.22 packed /
- *   0.18 fallback). Background context props
+ *   margin) and on card 3 wheel maxX 0.91, dad maxX 0.98 in both wirings
+ *   (the content pin — wheel and dad framed — holds, measured); at
+ *   1280x720 everything sits inside (yard worst maxX 0.47; card 3 uses
+ *   the wideCamera there: wheel maxX 0.75, dad maxX 0.63 packed /
+ *   0.68 fallback, head tops inside the frame, only the floor pan below
+ *   it). Background context props
  *   (fence runs, one tree edge) may pass NDC 1 at portrait — they are
  *   scenery, not pinned content. Card 5 keeps its pulled-back camera
  *   (EMERGENCY sign and entrance in frame at both sizes); its ground is
@@ -44,22 +45,17 @@
  * - wideCamera: optional, same shape as camera; js/intro.js uses it
  *   instead of camera on screens clearly wider than tall (aspect > 1.3).
  * - props: [ { model, x, z, rotationY, variant?, scale? } ] — variant is
- *   optional and model-specific: characters.pedestrian takes 0..2 (the
- *   pedestrian(variant) argument — the yard uses variant 0 only: variant 1
- *   is a businesswoman in the current pack and variant 2 is character-dad,
- *   a grown man; real child models are a separate later task, the shrunk
- *   variant-0 men are the accepted stopgap; until the index.html wiring
- *   loads js/assets/models.js, js/intro.js resolves the fallback to
- *   the nature.friend kid figures, same variant slots); nature.fence takes
- *   its length in meters; nature.tree takes 0 round / 1 conifer / 2 fruit;
- *   buildings.house takes a variant that picks colors and size; absent
- *   means the model's default. scale is an optional multiplier applied by
- *   js/intro.js buildProp — the yard kids carry 0.75 to read child-sized
- *   against the packed adult figures (1.35 m measured; the nature.friend
- *   fallback is already kid-sized and ignores it), and characters.dadSeated
- *   carries 0.78, a stopgap until the seat-fit task lands (the new packed
- *   dad measures 1.80 m seated against the cockpit roof bottom at 1.52 m;
- *   remove this scale when that task merges).
+ *   optional and model-specific: the yard kids are nature.friend 0..2 (the
+ *   three primitive kid outfits — distinct shirt, skin and hair colors,
+ *   already kid-sized at 1.3-1.5 m; the stopgap until real child models
+ *   land, and identical whether or not the packed asset script is tagged);
+ *   characters.pedestrian takes 0..2 (the pedestrian(variant) argument);
+ *   nature.fence takes its length in meters; nature.tree takes 0 round /
+ *   1 conifer / 2 fruit; buildings.house takes a variant that picks colors
+ *   and size; absent means the model's default. scale is an optional
+ *   multiplier applied by js/intro.js buildProp — no intro prop carries
+ *   one: the yard kids are kid-sized by construction, and the seated
+ *   dad's fit lives inside the model (characters.js SEATED_SCALE).
  * - road: optional { x, z, width, length } — the street strip js/intro.js
  *   buildRoad lays over the grass base (asphalt, solid white edge lines at
  *   +/-width/2, dashed centerline, 3 m raised sidewalks); card 3 uses it
@@ -76,9 +72,9 @@
  *   x -500..-400, z -200..-100). Yard center (-470,-150) on the park
  *   grass, 30 m clear of the 1st Ave centerline (sec.1 clearance).
  *   One yardBall at the center, three friends around it, each rotated
- *   to face the ball — characters.pedestrian variant 0 only (variant 1
- *   is a businesswoman in the current pack, variant 2 is character-dad)
- *   with scale 0.75 so the packed adults read child-sized. Behind them a
+ *   to face the ball — nature.friend variants 0, 1, 2 (three distinct
+ *   primitive kid outfits, already kid-sized; the stopgap until real
+ *   child models land). Behind them a
  *   post-and-rail fence, three trees (round, conifer, fruit — the fruit
  *   tree stands off-axis so no canopy sits on a kid's head and the house
  *   door stays visible) and the house with its door facing the yard.
@@ -99,9 +95,9 @@
  *   the windshield looking in (the review's inside-view option): dad and
  *   the wheel read through the windshield opening with the street behind.
  *   Dad is listed in props as characters.dadSeated at the
- *   cockpit origin with scale 0.78 (stopgap until the seat-fit task
- *   lands), placed exactly like a cockpit part (his geometry is
- *   pre-offset into the passenger seat). No wound detail is modeled.
+ *   cockpit origin, placed exactly like a cockpit part (his geometry is
+ *   pre-offset into the passenger seat; the seat fit lives in the model
+ *   itself, characters.js SEATED_SCALE). No wound detail is modeled.
  * - Card 4 "Road and hospital marker.": the Main St view of the
  *   hospital driveway: the markerRing at the HOSPITAL marker (-250,-308,
  *   map sec.9) with the hospital building (-250,-355, sec.7) behind it,
@@ -125,9 +121,9 @@ RC.data.introScenes = [
     },
     props: [
       { model: 'nature.yardBall', x: -470, z: -150, rotationY: 0 },
-      { model: 'characters.pedestrian', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0, scale: 0.75 },
-      { model: 'characters.pedestrian', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 0, scale: 0.75 },
-      { model: 'characters.pedestrian', x: -470, z: -153, rotationY: 3.141592653589793, variant: 0, scale: 0.75 },
+      { model: 'nature.friend', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0 },
+      { model: 'nature.friend', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1 },
+      { model: 'nature.friend', x: -470, z: -153, rotationY: 3.141592653589793, variant: 2 },
       { model: 'nature.fence', x: -470, z: -157, rotationY: 1.5707963267948966, variant: 16 },
       { model: 'nature.tree', x: -474.5, z: -160, rotationY: 0, variant: 0 },
       { model: 'nature.tree', x: -465.5, z: -161, rotationY: 0, variant: 1 },
@@ -145,9 +141,9 @@ RC.data.introScenes = [
     },
     props: [
       { model: 'nature.yardBall', x: -470, z: -150, rotationY: 0 },
-      { model: 'characters.pedestrian', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0, scale: 0.75 },
-      { model: 'characters.pedestrian', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 0, scale: 0.75 },
-      { model: 'characters.pedestrian', x: -470, z: -153, rotationY: 3.141592653589793, variant: 0, scale: 0.75 },
+      { model: 'nature.friend', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0 },
+      { model: 'nature.friend', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1 },
+      { model: 'nature.friend', x: -470, z: -153, rotationY: 3.141592653589793, variant: 2 },
       { model: 'nature.fence', x: -470, z: -157, rotationY: 1.5707963267948966, variant: 16 },
       { model: 'nature.tree', x: -474.5, z: -160, rotationY: 0, variant: 0 },
       { model: 'nature.tree', x: -465.5, z: -161, rotationY: 0, variant: 1 },
@@ -179,7 +175,7 @@ RC.data.introScenes = [
       { model: 'cockpit.wheel', x: -497, z: -150, rotationY: 0 },
       { model: 'cockpit.seat', x: -497, z: -150, rotationY: 0 },
       { model: 'cockpit.seat', x: -496.44, z: -150, rotationY: 0 },
-      { model: 'characters.dadSeated', x: -497, z: -150, rotationY: 0, scale: 0.78 },
+      { model: 'characters.dadSeated', x: -497, z: -150, rotationY: 0 },
       { model: 'vehicles.sedan', x: -504.75, z: -138, rotationY: 3.141592653589793 },
       { model: 'nature.fence', x: -508, z: -138, rotationY: 0, variant: 16 },
       { model: 'nature.tree', x: -510, z: -134, rotationY: 0, variant: 1 },
