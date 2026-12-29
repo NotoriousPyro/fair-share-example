@@ -1,6 +1,6 @@
 /* Real Car — js/player.js: the on-foot player character.
  *
- * RC.player = { enter(), exit(), update(dt), state }
+ * RC.player = { enter(), exit(), update(dt), state, reset() }
  *
  * An on-foot controller for the young kid of the intro story: walk and
  * run anywhere on the map, enter the nearest car within about 3 m,
@@ -22,14 +22,22 @@
  * that always holds the player position (the character on foot, the car
  * when driving), with state.heading and state.speed (m/s) mirrored from
  * whichever is active, so consumers read one place. state.car describes
- * the taken car: { kind: 'own' | 'parked' | 'traffic', ... } or null.
+ * the driven car while driving: { kind: 'own' | 'parked' | 'traffic',
+ * mesh, entry? } — mesh is the visual mesh being driven (his own car,
+ * or the taken world mesh) — or null on foot.
  *
  * Enter rules: the nearest car within ENTER_RADIUS wins — the player's
  * own car (no crime), a world parked car (carTheft reported through
- * RC.police.report per RC.data.police), or a moving traffic car
- * (carJacking reported; the driver flees on foot). Taking any car places
- * RC.car at that car's pose, so the existing driving physics, camera
- * and HUD keep working unchanged; the taken world mesh is hidden.
+ * RC.police.report per RC.data.police), a car he took earlier and left
+ * standing, or a moving traffic car (carJacking reported; the driver
+ * flees on foot). Taking a foreign car keeps THAT car's own mesh and
+ * colour: the taken mesh is synced to the driving state each frame
+ * while RC.car (the physics body) sits at its pose with its own mesh
+ * hidden, and the car he left behind keeps standing where he left it
+ * (a standing twin built from the same model factory). A taken parked
+ * spot is consumed — walking back to the empty place offers no car.
+ * Exit is refused while the car is still moving fast. reset() puts
+ * the player, the mode, taken cars and fleeing drivers back.
  *
  * Casting: the player is a young kid — a child-scaled pedestrian from
  * RC.models.characters (never the dad model, who exists only seated).
@@ -65,6 +73,7 @@ RC.player = (function () {
   var BOUNDS = 1150;           /* m, stay within the ground extents */
   var FLEE_SPEED = 3.6;        /* m/s, a jacked driver running away */
   var FLEE_TIME = 6;           /* s a fleeing driver stays visible */
+  var EXIT_MAX_SPEED = 1.2;    /* m/s — step out only when nearly still */
 
   var scene = null;
   var figure = null;
@@ -72,6 +81,9 @@ RC.player = (function () {
   var touchBtn = null;
   var bobPhase = 0;
   var fleers = [];
+  var props = [];               /* static enterable cars he left standing */
+  var consumed = {};            /* parked entry key -> { mesh, entry } */
+  var ownStanding = true;       /* his own car stands as RC.car.mesh */
 
   var state = {
     mode: 'foot',              /* 'foot' | 'driving' */
@@ -273,27 +285,36 @@ RC.player = (function () {
     return dx * dx + dz * dz;
   }
 
-  /* Nearest enterable car within ENTER_RADIUS, or null. Own car wins
-   * ties; then parked data entries; then moving traffic. */
+  /* Nearest enterable car within ENTER_RADIUS, or null. Candidates: his
+   * own car when it stands as RC.car.mesh, the static cars he left
+   * (props), unconsumed parked entries that have a world mesh, and
+   * moving traffic. The physics body's position is deliberately NOT a
+   * candidate: while he drives a taken car it sits at that car. */
   function nearestCar() {
     var p = footPos();
     if (!p) return null;
     var r2 = ENTER_RADIUS * ENTER_RADIUS;
     var best = null;
     var bestD = r2;
-    if (RC.car && RC.car.state && RC.car.state.pos) {
-      var cp = RC.car.state.pos;
-      var d = dist2(p.x, p.z, cp.x, cp.z);
-      if (d <= bestD) { bestD = d; best = { kind: 'own' }; }
+    function consider(mesh, cand) {
+      if (!mesh) return;
+      var d = dist2(p.x, p.z, mesh.position.x, mesh.position.z);
+      if (d <= bestD && d < r2) { bestD = d; best = cand; }
+    }
+    if (ownStanding && RC.car && RC.car.mesh) {
+      consider(RC.car.mesh, { kind: 'own' });
+    }
+    for (var i = 0; i < props.length; i++) {
+      consider(props[i].mesh, { kind: props[i].kind, prop: props[i] });
     }
     var parked = RC.data && RC.data.parkedCars;
     if (parked && typeof parked.length === 'number') {
-      /* every placed entry within range, nearest wins; entries the
-         world never placed (no mesh, e.g. inside the start clear
-         radius) are not cars and cannot be entered */
+      /* every placed, unconsumed entry within range, nearest wins;
+         entries the world never placed (no mesh, e.g. inside the start
+         clear radius) are not cars and cannot be entered */
       for (var pi = 0; pi < parked.length; pi++) {
         var e = parked[pi];
-        if (!e || typeof e.x !== 'number') continue;
+        if (!e || typeof e.x !== 'number' || consumed[entryKey(e)]) continue;
         var dp = dist2(p.x, p.z, e.x, e.z);
         if (dp <= bestD && dp < r2 && parkedMesh(e)) {
           bestD = dp;
@@ -302,8 +323,8 @@ RC.player = (function () {
       }
     }
     var vehicles = (RC.traffic && RC.traffic.vehicles) || [];
-    for (var i = 0; i < vehicles.length; i++) {
-      var v = vehicles[i];
+    for (var vi = 0; vi < vehicles.length; vi++) {
+      var v = vehicles[vi];
       if (!v || typeof v.x !== 'number') continue;
       var dv = dist2(p.x, p.z, v.x, v.z);
       if (dv <= bestD && dv < r2) { bestD = dv; best = { kind: 'traffic', vehicle: v }; }
@@ -311,26 +332,60 @@ RC.player = (function () {
     return best;
   }
 
+  function entryKey(e) {
+    return (e.edgeId || 'x') + '#' +
+      (e.t !== undefined ? e.t : e.x + ',' + e.z);
+  }
+
   /* The world mesh of a parked data entry: a direct child of the world
-   * group sitting at the entry position (the player car is excluded). */
+   * group sitting at the entry position. Taken cars are attached out of
+   * the world group, so they never match here. */
   function parkedMesh(entry) {
     if (!scene || !entry) return null;
-    var roots = [];
     var world = scene.getObjectByName('world');
-    if (world) roots.push(world);
-    roots.push(scene);
-    for (var r = 0; r < roots.length; r++) {
-      var kids = roots[r].children;
-      for (var i = 0; i < kids.length; i++) {
-        var o = kids[i];
-        if (RC.car && o === RC.car.mesh) continue;
-        if (Math.abs(o.position.x - entry.x) < 0.75 &&
-            Math.abs(o.position.z - entry.z) < 0.75 && o.children.length) {
-          return o;
-        }
+    if (!world) return null;
+    var kids = world.children;
+    for (var i = 0; i < kids.length; i++) {
+      var o = kids[i];
+      if (Math.abs(o.position.x - entry.x) < 0.75 &&
+          Math.abs(o.position.z - entry.z) < 0.75 && o.children.length) {
+        return o;
       }
     }
     return null;
+  }
+
+  /* Before driving a foreign car, keep his own car standing where he
+   * left it: a standing twin from the same model factory takes its
+   * place while the real mesh hides (car.js keeps syncing the hidden
+   * mesh to the driving state). The twin's lights stay off — it is a
+   * parked car. */
+  function preserveOwnCar() {
+    if (!ownStanding || !scene || !RC.car || !RC.car.mesh) return;
+    if (!RC.models || typeof RC.models.sedan !== 'function') return;
+    var twin = null;
+    try { twin = RC.models.sedan({}); } catch (e) { twin = null; }
+    if (!twin) return;
+    twin.name = 'standing-car';
+    twin.position.copy(RC.car.mesh.position);
+    twin.rotation.y = RC.car.mesh.rotation.y;
+    twin.traverse(function (o) {
+      if (o.isLight) { o.visible = false; o.intensity = 0; }
+      if (o.isMesh && o.material && o.material.emissive &&
+          typeof o.material.emissiveIntensity === 'number') {
+        o.material.emissiveIntensity = 0.05;
+      }
+    });
+    scene.add(twin);
+    props.push({ mesh: twin, kind: 'own' });
+    ownStanding = false;
+    RC.car.mesh.visible = false;
+  }
+
+  function removeProp(prop) {
+    var i = props.indexOf(prop);
+    if (i >= 0) props.splice(i, 1);
+    if (prop.mesh && prop.mesh.parent) prop.mesh.parent.remove(prop.mesh);
   }
 
   function report(event, detail) {
@@ -390,9 +445,11 @@ RC.player = (function () {
     if (state.mode !== 'foot') return false;
     var c = nearestCar();
     if (!c) return false;
-    if (c.kind === 'own') {
+    if (c.kind === 'own' && !c.prop) {
+      /* his own car, standing as RC.car.mesh */
       state.mode = 'driving';
-      state.car = { kind: 'own' };
+      state.car = { kind: 'own', mesh: RC.car.mesh };
+      ownStanding = false;
       showFigure(false);
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
         RC.camera.snap(RC.car.state);
@@ -400,16 +457,41 @@ RC.player = (function () {
       syncTouchButton(true);
       return true;
     }
-    if (c.kind === 'parked') {
+    if (c.kind === 'own' && c.prop) {
+      /* re-entering his own car where he left it: the standing twin
+         steps aside and the real mesh takes over at the same pose */
+      var twin = c.prop.mesh;
+      var tx = twin.position.x, tz = twin.position.z, th = twin.rotation.y;
+      removeProp(c.prop);
+      if (RC.car && typeof RC.car.reset === 'function') {
+        RC.car.reset({ x: tx, y: 0, z: tz }, th);
+      }
+      if (RC.car && RC.car.mesh) RC.car.mesh.visible = true;
+      state.mode = 'driving';
+      state.car = { kind: 'own', mesh: RC.car.mesh };
+      ownStanding = false;
+      showFigure(false);
+      if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
+        RC.camera.snap(RC.car.state);
+      }
+      syncTouchButton(true);
+      return true;
+    }
+    if (c.kind === 'parked' && !c.prop) {
+      /* theft: take the parked car with its own mesh and colour */
       var e = c.entry;
       var mesh = parkedMesh(e);
-      if (mesh) mesh.visible = false;
+      preserveOwnCar();
+      if (mesh && scene && typeof scene.attach === 'function') {
+        scene.attach(mesh);   /* out of the world group, world pose kept */
+      }
+      consumed[entryKey(e)] = { mesh: mesh, entry: e };
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: e.x, y: 0, z: e.z }, e.rotationY || 0);
       }
       report('carTheft', { parkedCar: true, x: e.x, z: e.z });
       state.mode = 'driving';
-      state.car = { kind: 'parked', entry: e };
+      state.car = { kind: 'parked', mesh: mesh, entry: e };
       showFigure(false);
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
         RC.camera.snap(RC.car.state);
@@ -417,12 +499,53 @@ RC.player = (function () {
       syncTouchButton(true);
       return true;
     }
-    /* traffic: carjack — the driver flees on foot, the theft is reported */
+    if (c.kind === 'parked' && c.prop) {
+      /* re-entering a taken car he left standing — no new crime */
+      var pmesh = c.prop.mesh;
+      var pentry = c.prop.entry;
+      removeProp(c.prop);
+      preserveOwnCar();
+      if (RC.car && typeof RC.car.reset === 'function') {
+        RC.car.reset({ x: pmesh.position.x, y: 0, z: pmesh.position.z },
+          pmesh.rotation.y);
+      }
+      state.mode = 'driving';
+      state.car = { kind: 'parked', mesh: pmesh, entry: pentry };
+      showFigure(false);
+      if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
+        RC.camera.snap(RC.car.state);
+      }
+      syncTouchButton(true);
+      return true;
+    }
+    if (c.kind === 'traffic' && c.prop) {
+      /* re-entering a jacked car he left standing — no new crime */
+      var tmesh = c.prop.mesh;
+      removeProp(c.prop);
+      preserveOwnCar();
+      if (RC.car && typeof RC.car.reset === 'function') {
+        RC.car.reset({ x: tmesh.position.x, y: 0, z: tmesh.position.z },
+          tmesh.rotation.y);
+      }
+      state.mode = 'driving';
+      state.car = { kind: 'traffic', mesh: tmesh };
+      showFigure(false);
+      if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
+        RC.camera.snap(RC.car.state);
+      }
+      syncTouchButton(true);
+      return true;
+    }
+    /* traffic: carjack — the driver flees on foot, the theft is reported,
+       and the taken car keeps its own mesh and colour */
     var v = c.vehicle;
     var vh = Math.atan2(-(v.fx || 0), -(v.fz || -1));
+    preserveOwnCar();
     report('carJacking', { movingCar: true, x: v.x, z: v.z });
     spawnFleer(v.x - Math.cos(vh) * EXIT_SIDE, v.z + Math.sin(vh) * EXIT_SIDE, vh);
-    if (v.mesh) v.mesh.visible = false;
+    if (v.mesh && scene && typeof scene.attach === 'function') {
+      scene.attach(v.mesh);
+    }
     var vehicles = (RC.traffic && RC.traffic.vehicles) || [];
     var idx = vehicles.indexOf(v);
     if (idx >= 0) vehicles.splice(idx, 1);
@@ -433,7 +556,7 @@ RC.player = (function () {
       }
     }
     state.mode = 'driving';
-    state.car = { kind: 'traffic' };
+    state.car = { kind: 'traffic', mesh: v.mesh || null };
     showFigure(false);
     if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
       RC.camera.snap(RC.car.state);
@@ -446,6 +569,12 @@ RC.player = (function () {
     ensureInit();
     if (state.mode !== 'driving') return false;
     var car = RC.car && RC.car.state;
+    /* step out only when the car is nearly still — no jumping out at
+       speed; the car keeps driving until it slows */
+    if (car && typeof car.speed === 'number' &&
+        Math.abs(car.speed) > EXIT_MAX_SPEED) {
+      return false;
+    }
     var cx = car && car.pos ? car.pos.x : state.pos.x;
     var cz = car && car.pos ? car.pos.z : state.pos.z;
     var h = car ? car.heading : state.heading;
@@ -453,6 +582,16 @@ RC.player = (function () {
       /* leave the car parked cleanly where it stands: stopped, at
          idle, wheels straight, so the HUD reads zero beside it */
       RC.car.reset({ x: cx, y: car.pos.y || 0, z: cz }, h);
+    }
+    if (state.car && state.car.kind !== 'own' && state.car.mesh) {
+      /* the taken car stays standing where he left it, enterable again */
+      props.push({
+        mesh: state.car.mesh,
+        kind: state.car.kind,
+        entry: state.car.entry
+      });
+    } else {
+      ownStanding = true;
     }
     state.mode = 'foot';
     state.car = null;
@@ -472,6 +611,78 @@ RC.player = (function () {
     return true;
   }
 
+  /* Put the player, the mode, taken cars and fleeing drivers back.
+   * The shell calls this on a new game, after it resets RC.car. */
+  function reset() {
+    ensureInit();
+    /* taken cars go back: parked meshes return to the world group,
+       jacked traffic meshes leave (the fleet respawns with the round) */
+    if (state.car && state.car.kind !== 'own' && state.car.mesh) {
+      restoreTaken(state.car.kind, state.car.mesh, state.car.entry);
+    }
+    for (var i = 0; i < props.length; i++) {
+      var p = props[i];
+      if (p.kind === 'own') {
+        if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
+      } else {
+        restoreTaken(p.kind, p.mesh, p.entry);
+      }
+    }
+    props = [];
+    consumed = {};
+    for (var f = 0; f < fleers.length; f++) {
+      if (fleers[f].mesh && fleers[f].mesh.parent) {
+        fleers[f].mesh.parent.remove(fleers[f].mesh);
+      }
+      if (fleers[f].blob && fleers[f].blob.parent) {
+        fleers[f].blob.parent.remove(fleers[f].blob);
+      }
+    }
+    fleers = [];
+    if (RC.car && RC.car.mesh) RC.car.mesh.visible = true;
+    ownStanding = true;
+    state.mode = 'foot';
+    state.car = null;
+    state.speed = 0;
+    state.running = false;
+    bobPhase = 0;
+    var car = RC.car && RC.car.state;
+    var cx = car && car.pos ? car.pos.x : 0;
+    var cz = car && car.pos ? car.pos.z : 0;
+    var h = car ? car.heading : 0;
+    state.heading = h;
+    if (!state.pos) state.pos = new THREE.Vector3();
+    state.pos.set(cx - Math.cos(h) * EXIT_SIDE, 0, cz + Math.sin(h) * EXIT_SIDE);
+    showFigure(true);
+    if (figure) {
+      figure.position.copy(state.pos);
+      figure.rotation.y = h;
+      figure.rotation.x = 0;
+    }
+    if (contactShadow) {
+      contactShadow.visible = true;
+      contactShadow.position.set(state.pos.x, 0.03, state.pos.z);
+    }
+    syncTouchButton(false);
+  }
+
+  function restoreTaken(kind, mesh, entry) {
+    if (!mesh) return;
+    if (kind === 'parked' && entry) {
+      var world = scene && scene.getObjectByName('world');
+      if (world && typeof world.attach === 'function') {
+        world.attach(mesh);
+      }
+      /* back to its own parking spot, not where it was last left */
+      mesh.position.set(entry.x, 0, entry.z);
+      mesh.rotation.y = entry.rotationY || 0;
+      mesh.visible = true;
+      delete consumed[entryKey(entry)];
+    } else if (mesh.parent) {
+      mesh.parent.remove(mesh);
+    }
+  }
+
   /* ---------- per-frame ---------- */
 
   function update(dt) {
@@ -487,6 +698,12 @@ RC.player = (function () {
         state.pos.copy(car.pos);
         state.heading = car.heading;
         state.speed = car.speed || 0;
+        /* a taken car keeps its own mesh and colour: sync that mesh to
+           the driving state (his own mesh is synced by car.js) */
+        if (state.car && state.car.kind !== 'own' && state.car.mesh) {
+          state.car.mesh.position.set(car.pos.x, car.pos.y || 0, car.pos.z);
+          state.car.mesh.rotation.y = car.heading;
+        }
       }
       updateFleers(dt);
       if (contactShadow) contactShadow.visible = false;
@@ -545,6 +762,7 @@ RC.player = (function () {
     enter: enter,
     exit: exit,
     update: update,
+    reset: reset,
     state: state
   };
 })()
