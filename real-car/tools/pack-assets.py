@@ -51,6 +51,20 @@ SOUND_EXT = {'.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
 WARN_BYTES = 5 * 1024 * 1024  # packed total should stay within a few MB
 COLORMAP_SIZE = 256  # packed colormap textures are resized to this square
 
+# Models that get the car-kit fixes below (glass recolor + taillight quads).
+CAR_MODELS = ('sedan', 'van', 'ambulance', 'firetruck', 'police')
+
+# Recolor-map entry for the car kit's window cell, applied at pack time:
+# (u0, v0, u1, v1, to_hex) — texels inside the UV rect move to to_hex,
+# keeping their relative luminance so the cell's gradient shading survives.
+# The kit maps every window (side, front, rear) to one white-to-pale-blue
+# gradient cell (u 0..0.125, v 0.75..1.0); real glass is dark, so car models
+# get that cell recolored to dark glass. The entry is UV-scoped because a
+# color-match entry cannot separate this gradient from the kit's white paint
+# cells — their colors overlap within the runtime recolor tolerance (checked
+# exhaustively over all texels), which would darken white-painted cars too.
+GLASS_RECOLOR = (0.0, 0.75, 0.125, 1.0, 0x39424d)
+
 COMP_SIZE = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
 COMP_FORMAT = {5120: 'b', 5121: 'B', 5122: 'h', 5123: 'H', 5125: 'I', 5126: 'f'}
 TYPE_COUNT = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}
@@ -361,6 +375,76 @@ def pack_colormap(path):
     return base64.b64encode(raw).decode('ascii'), im.size[0], im.size[1]
 
 
+def apply_uv_recolor(b64, w, h, rect):
+    """Apply one recolor-map entry (u0, v0, u1, v1, to_hex) to a packed
+    colormap: texels inside the UV rect move to to_hex, scaled by their
+    relative luminance so the cell's gradient shading survives (the runtime
+    recolor preserves gradients the same way). Returns the re-encoded b64."""
+    u0, v0, u1, v1, to = rect
+    raw = bytearray(base64.b64decode(b64))
+    tr, tg, tb = (to >> 16) & 255, (to >> 8) & 255, to & 255
+    x0, x1 = int(u0 * w), min(w, int(u1 * w + 0.999999))
+    y0, y1 = int(v0 * h), min(h, int(v1 * h + 0.999999))
+    lmax = 1.0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            i = (y * w + x) * 4
+            lum = 0.299 * raw[i] + 0.587 * raw[i + 1] + 0.114 * raw[i + 2]
+            if lum > lmax:
+                lmax = lum
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            i = (y * w + x) * 4
+            f = (0.299 * raw[i] + 0.587 * raw[i + 1] + 0.114 * raw[i + 2]) / lmax
+            raw[i] = min(255, int(tr * f + 0.5))
+            raw[i + 1] = min(255, int(tg * f + 0.5))
+            raw[i + 2] = min(255, int(tb * f + 0.5))
+    return base64.b64encode(bytes(raw)).decode('ascii')
+
+
+def update_bounds(bounds, pos):
+    """Grow [minx, miny, minz, maxx, maxy, maxz] over a flat position list."""
+    for i in range(0, len(pos), 3):
+        for k in range(3):
+            v = pos[i + k]
+            if v < bounds[k]:
+                bounds[k] = v
+            if v > bounds[3 + k]:
+                bounds[3 + k] = v
+
+
+def taillight_nodes(bounds):
+    """Two emissive taillight quads at the rear of a car model, named for
+    the brake-light lookup ('taillight-left/right' — traffic.js brightens
+    meshes whose name starts with 'taillight'). The kit body mesh carries
+    its red rear faces inside the unnamed body primitive, so packed cars
+    would otherwise stay silent under the brake lights. Sized and placed
+    from the model's own bounds; each quad samples the kit's red light
+    cell and carries the emissive params (e/ei) the runtime builder applies.
+    Proportions mirror the primitive fallback's taillights."""
+    minx, miny, minz, maxx, maxy, maxz = bounds
+    w = maxx - minx
+    h = maxy - miny
+    qw = 0.20 * w
+    qh = 0.11 * h
+    yc = miny + 0.45 * h
+    z = maxz + 0.015
+    uvc = (0.3125, 0.9375)  # centre of the kit's red light cell
+    nodes = []
+    for side, xc in (('left', minx + 0.30 * w), ('right', maxx - 0.30 * w)):
+        x0, x1 = xc - qw / 2, xc + qw / 2
+        y0, y1 = yc - qh / 2, yc + qh / 2
+        pos = [x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z]
+        nrm = [0.0, 0.0, 1.0] * 4
+        uv = [uvc[0], uvc[1]] * 4
+        ib64, it = b64_idx([0, 1, 2, 0, 2, 3], 5123)
+        nodes.append({'n': 'taillight-' + side,
+                      'm': [{'p': b64_f32(pos), 'n': b64_f32(nrm),
+                             'u': b64_f32(uv), 'i': ib64, 'it': it,
+                             'e': 0xff1b24, 'ei': 0.85}]})
+    return nodes
+
+
 def dominant_colors(gltf, bin_chunk, tex_path, limit=8):
     """Top UV-cell texel colors by vertex count: [[r,g,b,count], ...]."""
     try:
@@ -391,6 +475,7 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
     """Emit one packed model entry. bake = (animIndex, time) or None.
     scale multiplies all lengths (uniform, so normals are unchanged)."""
     nodes_out = []
+    bounds = [float('inf')] * 3 + [float('-inf')] * 3
     if bake is not None:
         anim_index, time_s = bake
         posed = sample_animation(gltf, bin_chunk, anim_index, time_s)
@@ -426,6 +511,7 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                 flip_y(p['positions'], p['normals'])
                 if scale != 1.0:
                     p['positions'] = [v * scale for v in p['positions']]
+                update_bounds(bounds, p['positions'])
                 ib64, it = b64_idx(p['indices'], p['index_comp'])
                 prims_out.append({'p': b64_f32(p['positions']), 'n': b64_f32(p['normals']),
                                   'u': b64_f32(p['uvs']), 'i': ib64, 'it': it})
@@ -455,11 +541,14 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                 flip_y(pos, nrm)
                 if scale != 1.0:
                     pos = [v * scale for v in pos]
+                update_bounds(bounds, pos)
                 ib64, it = b64_idx([int(i) for i in idx], icomp)
                 prims_out.append({'p': b64_f32(pos), 'n': b64_f32(nrm),
                                   'u': b64_f32(list(uv)), 'i': ib64, 'it': it})
             nodes_out.append({'n': node.get('name', 'node%d' % ni),
                               't': [-t[0], t[1], -t[2]], 'm': prims_out})
+    if name in CAR_MODELS:
+        nodes_out.extend(taillight_nodes(bounds))
     # texture + colors
     tex_name = None
     colors = []
@@ -474,6 +563,8 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
             tex_name = 'tex_' + digest
             if tex_name not in textures:
                 b64, w, h = pack_colormap(tex_path)
+                if name in CAR_MODELS:
+                    b64 = apply_uv_recolor(b64, w, h, GLASS_RECOLOR)
                 textures[tex_name] = {'data': b64, 'width': w, 'height': h}
             colors = dominant_colors(gltf, bin_chunk, tex_path)
     models[name] = {'tex': tex_name, 'colors': colors, 'nodes': nodes_out}
@@ -579,6 +670,10 @@ BUILDER_JS = r'''
         var mat = new THREE.MeshStandardMaterial({
           map: tex, roughness: 0.62, metalness: 0.08, side: THREE.DoubleSide
         });
+        if (pm.e !== undefined) {
+          mat.emissive.set(pm.e);
+          mat.emissiveIntensity = pm.ei === undefined ? 1 : pm.ei;
+        }
         if (!tex) mat.color.set(0xcccccc);
         var mesh = new THREE.Mesh(geo, mat);
         mesh.name = nd.n;
