@@ -50,7 +50,9 @@
  *                         release 0.080 s. horn(true) or horn() starts
  *                         (a bare call is a 0.25 s blast), horn(false)
  *                         releases; minimum 0.12 s and maximum 1.5 s per
- *                         press so a stuck input cannot drone.
+ *                         press, each press owning its own timers, so a
+ *                         stuck input cannot drone and an earlier press
+ *                         cannot cut a later one short.
  *   trafficHorn(d, relX?, dur?) — other vehicles' horn per sound-design.md
  *                         sec.3: the same two-tone recipe as the player
  *                         horn (392+494 Hz triangles, 2200 Hz low-pass) at
@@ -613,10 +615,13 @@
 
   /* ---- horn ---- */
 
-  function releaseHorn() {
-    if (!ctx || !hornState || hornState.released) return;
-    hornState.released = true;
-    var st = hornState;
+  /* Release ONE press's voices. The state is passed in, never read from
+     the shared hornState: a timer left over from an earlier press must
+     never release a later one (measured: a previous press's 1.5 s max
+     timer cut a later press at 1.15 s, under the 0.12 s minimum). */
+  function releaseHorn(st) {
+    if (!ctx || !st || st.released) return;
+    st.released = true;
     var t = ctx.currentTime;
     st.g.gain.cancelScheduledValues(t);
     st.g.gain.setValueAtTime(Math.max(st.g.gain.value, 0.0001), t);
@@ -635,12 +640,17 @@
     if (!ctx) return;
     var t = ctx.currentTime;
     if (down === false) {
-      if (!hornState) return;
-      var wait = Math.max(0, 0.12 - (t - hornState.start));   /* minimum 0.12 s */
-      setTimeout(releaseHorn, wait * 1000);
+      var cur = hornState;
+      if (!cur || cur.released || cur.releasePending) return;
+      cur.releasePending = true;
+      var wait = Math.max(0, 0.12 - (t - cur.start));   /* minimum 0.12 s, per press */
+      setTimeout(function () { releaseHorn(cur); }, wait * 1000);
       return;
     }
-    if (hornState) return;                                     /* no retrigger */
+    /* No retrigger while a press is held; once its release input has
+       arrived (pending or done) a new press may start, so a fast double
+       tap sounds both presses instead of losing the second. */
+    if (hornState && !hornState.released && !hornState.releasePending) return;
     var o1 = ctx.createOscillator(); o1.type = 'triangle'; o1.frequency.value = 392;
     var o2 = ctx.createOscillator(); o2.type = 'triangle'; o2.frequency.value = 494;
     var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
@@ -651,9 +661,11 @@
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(0.12, t + 0.010);
     o1.start(t); o2.start(t);
-    hornState = { start: t, o1: o1, o2: o2, m1: m1, m2: m2, lp: lp, g: g, released: false };
-    setTimeout(releaseHorn, 1500);                             /* maximum 1.5 s */
-    if (down === undefined) setTimeout(releaseHorn, 250);       /* bare call = blast */
+    var st = { start: t, o1: o1, o2: o2, m1: m1, m2: m2, lp: lp, g: g,
+               released: false, releasePending: false };
+    hornState = st;
+    setTimeout(function () { releaseHorn(st); }, 1500);   /* maximum 1.5 s, per press */
+    if (down === undefined) setTimeout(function () { releaseHorn(st); }, 250); /* bare call = blast */
   }
 
   /* ---- traffic horn (other vehicles) ---- */

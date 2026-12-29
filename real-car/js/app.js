@@ -223,6 +223,7 @@ RC.app = (function () {
       RC.camera.update(dt, RC.car.state);
       RC.traffic.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
+      if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
       RC.police.update(dt);
       RC.missions.update(dt, RC.car.state);
       RC.hud.update(RC.car.state);
