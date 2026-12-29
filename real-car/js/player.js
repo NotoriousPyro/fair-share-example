@@ -42,12 +42,14 @@
  * Casting: the player is a young kid — a child-scaled figure built
  * from the packed pedestrian (never the dad model, who exists only
  * seated, and never the unvetted kid models). The packed mesh is one
- * merged geometry, so its own triangles are split into head, torso,
- * arms and legs by region and re-parented under hip and shoulder
- * pivots that swing with the gait — every part keeps its exact packed
- * geometry, material and vetted face. Background pedestrians stay
- * packed. If the character models are absent the figure is a clearly
- * named capsule placeholder. The figure carries a soft contact shadow
+ * merged geometry welded at every hinge, so cutting it into parts
+ * tears the welds open when a limb swings. The figure keeps the mesh
+ * whole and bends it instead: a skinned mesh with bones at the hips
+ * and shoulders, weights blending smoothly over a band around each
+ * hinge — the packed geometry, material and vetted face stay
+ * untouched, and a welded vertex moves once, so no seam can open.
+ * Background pedestrians stay packed. If the character models are
+ * absent the figure is a clearly named capsule placeholder. The figure carries a soft contact shadow
  * blob that follows it: the sun shadow map is too coarse for a child's
  * limbs, so without it he looks pasted onto the road.
  *
@@ -162,14 +164,15 @@ RC.player = (function () {
   }
 
   /* ---------- figure ----------
-   The packed pedestrian is one merged mesh, so it cannot swing its
-   limbs as-is. The player figure splits that mesh's own triangles into
-   head, torso, arms and legs by region and re-parents them under hip
-   and shoulder pivots — every part keeps its exact packed geometry,
-   material and face, and the limbs swing with the gait. Background
-   pedestrians stay packed. */
+   The packed pedestrian is one merged mesh welded at every hinge, so
+   cutting it into parts tears the welds open when a limb swings. The
+   player figure keeps the mesh whole and bends it instead: a skinned
+   mesh with bones at the hips and shoulders and weights that blend
+   smoothly over a band around each hinge. A welded vertex is a single
+   vertex, so it moves once and no seam can open; the packed geometry,
+   material and face are untouched. Background pedestrians stay packed. */
 
-  var rig = null;   /* limb pivots of the rigged player figure */
+  var rig = null;   /* limb bones of the skinned player figure */
 
   function meshOf(group) {
     var found = null;
@@ -194,72 +197,9 @@ RC.player = (function () {
     return bestW < 0.16 ? bestY : 0.55;
   }
 
-  /* One pass over the mesh triangles; classify(centroidX, centroidY)
-   * names the part each triangle belongs to. Returns name -> mesh,
-   * each keeping the original material, UVs and normals. */
-  function extractParts(mesh, classify) {
-    var g = mesh.geometry, pos = g.getAttribute('position'),
-        uv = g.getAttribute('uv'), nrm = g.getAttribute('normal'),
-        idx = g.getIndex();
-    var triCount = idx ? idx.count / 3 : pos.count / 3;
-    var get = function (i) { return idx ? idx.getX(i) : i; };
-    var parts = {};
-    function bucket(name) {
-      if (!parts[name]) {
-        parts[name] = { map: {}, verts: [], uvs: [], nrms: [],
-          indices: [], count: 0 };
-      }
-      return parts[name];
-    }
-    for (var t = 0; t < triCount; t++) {
-      var a = get(t * 3), b = get(t * 3 + 1), c = get(t * 3 + 2);
-      var cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3;
-      var cy = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3;
-      var name = classify(cx, cy);
-      if (!name) continue;
-      var bk = bucket(name);
-      [a, b, c].forEach(function (i) {
-        if (bk.map[i] === undefined) {
-          bk.map[i] = bk.verts.length / 3;
-          bk.verts.push(pos.getX(i), pos.getY(i), pos.getZ(i));
-          if (uv) bk.uvs.push(uv.getX(i), uv.getY(i));
-          if (nrm) bk.nrms.push(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
-        }
-        bk.indices.push(bk.map[i]);
-      });
-      bk.count++;
-    }
-    var mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-    var out = {};
-    Object.keys(parts).forEach(function (name) {
-      var bk = parts[name];
-      if (bk.count < 40) return;
-      var ng = new THREE.BufferGeometry();
-      ng.setAttribute('position',
-        new THREE.Float32BufferAttribute(bk.verts, 3));
-      if (bk.uvs.length) {
-        ng.setAttribute('uv', new THREE.Float32BufferAttribute(bk.uvs, 2));
-      }
-      if (bk.nrms.length) {
-        ng.setAttribute('normal',
-          new THREE.Float32BufferAttribute(bk.nrms, 3));
-      }
-      ng.setIndex(bk.indices);
-      var m = new THREE.Mesh(ng, mat);
-      m.name = 'player-' + name;
-      out[name] = m;
-    });
-    return out;
-  }
-
-  function pivotAt(name, x, y, z, mesh) {
-    /* pivot at (x,y,z); the mesh keeps its original coordinates */
-    var pivot = new THREE.Group();
-    pivot.position.set(x, y, z);
-    pivot.name = name;
-    mesh.position.set(-x, -y, -z);
-    pivot.add(mesh);
-    return pivot;
+  function smoothstep(a, b, x) {
+    var t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
   }
 
   function buildFigure() {
@@ -270,7 +210,10 @@ RC.player = (function () {
     }
     if (packed) {
       var src = meshOf(packed);
-      var rigged = src ? buildRigged(src) : null;
+      var rigged = null;
+      if (src) {
+        try { rigged = buildRigged(src); } catch (e) { rigged = null; }
+      }
       if (rigged) return rigged;
       /* fall back to the whole packed figure (statue gait) */
       finishFigure(packed);
@@ -292,7 +235,8 @@ RC.player = (function () {
   }
 
   function buildRigged(src) {
-    var geo = src.geometry;
+    /* the mesh stays whole; the skin attributes go on a copy */
+    var geo = src.geometry.clone();
     geo.computeBoundingBox();
     var bb = geo.boundingBox;
     var minY = bb.min.y, maxY = bb.max.y;
@@ -300,39 +244,78 @@ RC.player = (function () {
     var neckY = findNeckY(src);
     var hipY = minY + 0.47 * H;
     var shoulderY = neckY - 0.06 * H;
-    var armX = 0.17;
-    /* every triangle goes to exactly one part; the leg and arm bands
-       overlap the torso slightly so a swinging limb shows no gap */
-    var parts = extractParts(src, function (cx, cy) {
-      if (cy > neckY) return 'head';
-      if (cy <= hipY + 0.07 * H) return cx < 0 ? 'legL' : 'legR';
-      if (cx < -armX) return 'armL';
-      if (cx > armX) return 'armR';
-      return 'torso';
-    });
-    if (!parts.head || !parts.torso || !parts.legL || !parts.legR ||
-        !parts.armL || !parts.armR) {
-      return null;
+    var hipX = 0.09, shoulderX = 0.20;
+    var mat = Array.isArray(src.material) ? src.material[0] : src.material;
+    /* bones: the spine at the pelvis, one per leg at the hip, one per
+       arm at the shoulder; the head rides the spine and stays rigid */
+    var spine = new THREE.Bone();
+    spine.name = 'spine';
+    spine.position.set(0, hipY, 0);
+    var legL = new THREE.Bone();
+    legL.name = 'leg-l';
+    legL.position.set(-hipX, hipY, 0);
+    var legR = new THREE.Bone();
+    legR.name = 'leg-r';
+    legR.position.set(hipX, hipY, 0);
+    var armL = new THREE.Bone();
+    armL.name = 'arm-l';
+    armL.position.set(-shoulderX, shoulderY - hipY, 0);
+    spine.add(armL);
+    var armR = new THREE.Bone();
+    armR.name = 'arm-r';
+    armR.position.set(shoulderX, shoulderY - hipY, 0);
+    spine.add(armR);
+    var bones = [spine, legL, legR, armL, armR];
+    /* Weights are a pure function of the vertex position, so welded
+       vertices always get the same weights and move together. Legs
+       blend in over a 0.1 H band around the hip and split left/right
+       smoothly across the middle; arms blend in by distance from the
+       middle, gated above the shoes so the feet stay with the legs
+       (the hands hang at |x| 0.22-0.34, clear of the thighs at 0.20);
+       everything else rides the spine. */
+    var pos = geo.getAttribute('position');
+    var band = 0.05 * H;
+    var skinIndex = [], skinWeight = [];
+    for (var i = 0; i < pos.count; i++) {
+      var x = pos.getX(i), y = pos.getY(i);
+      var wArm = smoothstep(-0.30, -0.22, y) *
+        smoothstep(0.20, 0.24, Math.abs(x));
+      var wLeg = smoothstep(hipY + band, hipY - band, y) * (1 - wArm);
+      var side = smoothstep(-0.04, 0.04, x);
+      var w = [1 - wArm - wLeg, wLeg * (1 - side), wLeg * side,
+        x < 0 ? wArm : 0, x > 0 ? wArm : 0];
+      /* keep the four strongest influences, normalised */
+      var order = [0, 1, 2, 3, 4];
+      order.sort(function (a, b) { return w[b] - w[a]; });
+      var sum = w[order[0]] + w[order[1]] + w[order[2]] + w[order[3]];
+      if (!(sum > 0)) { order = [0, 1, 2, 3]; w[0] = 1; sum = 1; }
+      for (var k = 0; k < 4; k++) {
+        skinIndex.push(order[k]);
+        skinWeight.push(w[order[k]] / sum);
+      }
     }
+    geo.setAttribute('skinIndex',
+      new THREE.Uint16BufferAttribute(skinIndex, 4));
+    geo.setAttribute('skinWeight',
+      new THREE.Float32BufferAttribute(skinWeight, 4));
+    var skinned = new THREE.SkinnedMesh(geo, mat);
+    skinned.name = 'player-body';
+    skinned.frustumCulled = false;
     var inner = new THREE.Group();
     inner.position.y = -minY;   /* packed mesh space is centred */
-    inner.add(parts.head);
-    inner.add(parts.torso);
-    rig = {
-      legL: pivotAt('hip-l', -0.085, hipY + 0.03 * H, 0, parts.legL),
-      legR: pivotAt('hip-r', 0.085, hipY + 0.03 * H, 0, parts.legR),
-      armL: pivotAt('shoulder-l', -0.19, shoulderY, 0, parts.armL),
-      armR: pivotAt('shoulder-r', 0.19, shoulderY, 0, parts.armR)
-    };
-    inner.add(rig.legL);
-    inner.add(rig.legR);
-    inner.add(rig.armL);
-    inner.add(rig.armR);
+    inner.add(spine);
+    inner.add(legL);
+    inner.add(legR);
+    inner.add(skinned);
     var g = new THREE.Group();
     g.name = 'player-kid';
     g.add(inner);
     g.userData.size = { x: bb.max.x - bb.min.x, z: bb.max.z - bb.min.z,
       height: H };
+    g.scale.setScalar(KID_HEIGHT / H);
+    g.updateMatrixWorld(true);
+    skinned.bind(new THREE.Skeleton(bones));
+    rig = { legL: legL, legR: legR, armL: armL, armR: armR };
     finishFigure(g);
     return g;
   }
