@@ -371,6 +371,23 @@ def pack_colormap(path, size=COLORMAP_SIZE):
     return base64.b64encode(raw).decode('ascii'), im.size[0], im.size[1]
 
 
+def pack_colormap_jpeg(path, size=512, quality=82):
+    """Return (data_url, width, height) as a JPEG data URL.
+
+    JPEG at 512px is both sharper AND smaller than raw RGBA at 256px
+    (JPEG compresses; raw RGBA does not). Used for model colormaps that
+    do not need per-instance recolor (characters); cars keep raw RGBA
+    because options.recolor mutates pixels before upload."""
+    from PIL import Image
+    im = Image.open(path).convert('RGB')
+    if max(im.size) > size:
+        im = im.resize((size, size), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, 'JPEG', quality=quality, optimize=True)
+    raw = buf.getvalue()
+    return 'data:image/jpeg;base64,%s' % base64.b64encode(raw).decode('ascii'), im.size[0], im.size[1]
+
+
 def extract_embedded_image(gltf, bin_chunk, image_index, glb_dir):
     """Extract an embedded (bufferView) glTF image to a temp file.
 
@@ -567,11 +584,13 @@ def dominant_colors(gltf, bin_chunk, tex_path, limit=8):
 
 
 def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0,
-               target_tris=0, colormap_size=COLORMAP_SIZE):
+               target_tris=0, colormap_size=COLORMAP_SIZE, texture_format='rgba'):
     """Emit one packed model entry. bake = (animIndex, time) or None.
     scale multiplies all lengths (uniform, so normals are unchanged).
     target_tris > 0 decimates each primitive to roughly that triangle count
-    (vertex clustering). colormap_size sets the packed colormap square."""
+    (vertex clustering). colormap_size sets the packed colormap square.
+    texture_format: 'rgba' (raw pixels, recolorable) or 'jpeg' (data URL,
+    smaller at higher resolution, no recolor)."""
     nodes_out = []
     if bake is not None:
         anim_index, time_s = bake
@@ -671,8 +690,14 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
             digest = hashlib.sha1(raw).hexdigest()[:12]
             tex_name = 'tex_' + digest
             if tex_name not in textures:
-                b64, w, h = pack_colormap(tex_path, colormap_size)
-                textures[tex_name] = {'data': b64, 'width': w, 'height': h}
+                if texture_format == 'jpeg':
+                    data_url, w, h = pack_colormap_jpeg(tex_path, colormap_size)
+                    textures[tex_name] = {'data': data_url, 'width': w, 'height': h,
+                                          'format': 'jpeg'}
+                else:
+                    b64, w, h = pack_colormap(tex_path, colormap_size)
+                    textures[tex_name] = {'data': b64, 'width': w, 'height': h,
+                                          'format': 'rgba'}
             colors = dominant_colors(gltf, bin_chunk, tex_path)
             if tmp_path:
                 os.unlink(tmp_path)
@@ -698,6 +723,9 @@ BUILDER_JS = r'''
 (function () {
   'use strict';
   var textureCache = {};
+  var jpegCache = {};
+  var jpegPending = {};
+  var jpegWaiters = {};  /* tex name -> [material, ...] awaiting load */
 
   function decode(b64, Type) {
     var bin = atob(b64);
@@ -710,10 +738,55 @@ BUILDER_JS = r'''
     return (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
   }
 
+  /* Pre-load JPEG colormaps at script parse time so they are ready by
+   * the time any model is built. Raw RGBA colormaps need no loading. */
+  function preloadJpegTextures() {
+    var textures = RC.assets.modelTextures || {};
+    Object.keys(textures).forEach(function (name) {
+      var entry = textures[name];
+      if (entry.format !== 'jpeg') return;
+      jpegPending[name] = true;
+      var img = new Image();
+      img.onload = function () {
+        var canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        var ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        var tex = new THREE.CanvasTexture(canvas);
+        tex.flipY = false;
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+        tex.magFilter = THREE.LinearFilter;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.generateMipmaps = true;
+        tex.needsUpdate = true;
+        jpegCache[name] = tex;
+        delete jpegPending[name];
+        /* assign to any materials built before the image finished */
+        (jpegWaiters[name] || []).forEach(function (mat) {
+          mat.map = tex;
+          mat.color.set(0xffffff);
+          mat.needsUpdate = true;
+        });
+        delete jpegWaiters[name];
+      };
+      img.src = entry.data;
+    });
+  }
+
   function makeTexture(modelName, model, recolor) {
     var key = modelName + '|' + (recolor ? JSON.stringify(recolor) : '');
     if (textureCache[key]) return textureCache[key];
     var entry = RC.assets.modelTextures[model.tex];
+    if (entry.format === 'jpeg') {
+      /* JPEG colormaps are pre-loaded; recolor is not supported on them
+       * (characters do not use it — cars keep raw RGBA for recolor). */
+      var jpegTex = jpegCache[model.tex] || null;
+      if (jpegTex) { textureCache[key] = jpegTex; return jpegTex; }
+      /* not loaded yet: callers register their material as a waiter */
+      return null;
+    }
     var data = decode(entry.data, Uint8Array);
     var w = entry.width, h = entry.height;
     if (recolor && recolor.length) {
@@ -779,7 +852,14 @@ BUILDER_JS = r'''
         var mat = new THREE.MeshStandardMaterial({
           map: tex, roughness: 0.62, metalness: 0.08, side: THREE.DoubleSide
         });
-        if (!tex) mat.color.set(0xcccccc);
+        if (!tex) {
+          mat.color.set(0xcccccc);
+          /* JPEG still loading: register for assignment when it arrives */
+          var entry = model.tex ? RC.assets.modelTextures[model.tex] : null;
+          if (entry && entry.format === 'jpeg' && jpegPending[model.tex]) {
+            (jpegWaiters[model.tex] = jpegWaiters[model.tex] || []).push(mat);
+          }
+        }
         var mesh = new THREE.Mesh(geo, mat);
         mesh.name = nd.n;
         holder.add(mesh);
@@ -788,6 +868,8 @@ BUILDER_JS = r'''
     });
     return root;
   };
+
+  preloadJpegTextures();
 }());
 '''
 
@@ -805,8 +887,9 @@ def write_models_module(path, textures, models):
         items = sorted(textures.items())
         for i, (name, entry) in enumerate(items):
             comma = ',' if i < len(items) - 1 else ''
-            f.write("  %s: {data: '%s', width: %d, height: %d}%s\n"
-                    % (json.dumps(name), entry['data'], entry['width'], entry['height'], comma))
+            fmt = entry.get('format', 'rgba')
+            f.write("  %s: {data: '%s', width: %d, height: %d, format: '%s'}%s\n"
+                    % (json.dumps(name), entry['data'], entry['width'], entry['height'], fmt, comma))
         f.write('};\n')
         f.write('RC.assets.models = {\n')
         names = sorted(models.keys())
@@ -860,8 +943,8 @@ def main():
                 sys.exit('%s is skinned but has no bake.json entry' % rel)
             entries = [[asset_name(path), None, None]]
         for e in entries:
-            e = e + [None] * (6 - len(e))
-            out_name, anim_name, time_s, model_scale, target_tris, colormap_size = e[:6]
+            e = e + [None] * (7 - len(e))
+            out_name, anim_name, time_s, model_scale, target_tris, colormap_size, texture_format = e[:7]
             bake = None
             if anim_name is not None:
                 anims = gltf.get('animations', [])
@@ -871,7 +954,8 @@ def main():
                 bake = (match[0], float(time_s or 0))
             emit_model(out_name, gltf, bin_chunk, os.path.dirname(path),
                        bake, model_textures, models, float(model_scale or 1.0),
-                       int(target_tris or 0), int(colormap_size or COLORMAP_SIZE))
+                       int(target_tris or 0), int(colormap_size or COLORMAP_SIZE),
+                       texture_format or 'rgba')
             print('model   %-20s %8d bytes raw -> %d nodes' %
                   (out_name, os.path.getsize(path), len(models[out_name]['nodes'])))
 
