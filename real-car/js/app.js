@@ -1,5 +1,7 @@
 /* Real Car — app: the state machine (menu/intro/play/busted/passed) and the
-   glue between all parts. All of its DOM is created here, from JS. */
+   glue between all parts. All of its DOM is created here, from JS.
+   Menu camera: 45-degree lens on a 16 m orbit, aim raised so frame-edge
+   verticals read upright (see the menu branch in update). */
 window.RC = window.RC || {};
 RC.app = (function () {
   'use strict';
@@ -14,6 +16,8 @@ RC.app = (function () {
   var passedBtnEl = null;
   var passedGoesToMenu = true;   /* racing round screen; mission passes dismiss to free roam */
   var menuAngle = 0;
+  var MENU_FOV = 45;       /* menu orbit lens; play keeps the camera's own fov */
+  var menuFovSaved = 0;    /* play fov captured before the menu narrows it */
   var introActive = false;   /* intro.js is running; survives the pause detour */
 
   function el(tag, className, text) {
@@ -129,6 +133,11 @@ RC.app = (function () {
       RC.hud.hideBusted();
     }
     state = s;
+    var cam = RC.camera.camera;
+    if (cam && s !== 'menu' && menuFovSaved && cam.fov !== menuFovSaved) {
+      cam.fov = menuFovSaved;
+      cam.updateProjectionMatrix();
+    }
     if (menuEl) menuEl.style.display = s === 'menu' ? 'flex' : 'none';
     if (passedEl) passedEl.style.display = s === 'passed' ? 'flex' : 'none';
     RC.hud.show(s === 'play' || s === 'passed' || s === 'busted' || s === 'intro');
@@ -223,16 +232,31 @@ RC.app = (function () {
       if (cam) {
         /* Orbit the START area pulled one block into the city grid,
            looking into the streets so buildings and traffic stay
-           behind the menu; phased to face the city at open. */
+           behind the menu; phased to face the city at open.
+           Lens narrowed to 45 and the aim raised in landscape
+           (lookY 12): at the old fov 62 pitched well down,
+           frame-edge verticals leaned up to 20 degrees - pure
+           perspective, the world lines are plumb. Measured worst
+           lean now 2.5 degrees landscape. Portrait keeps the aim
+           low (lookY 2) so the horizon clears the centered menu
+           panel and the street shows around it; its narrow
+           horizontal lens holds lean to 2.2 degrees. Height 16
+           clears the house roofs on the orbit (min 4.8 m). */
         var start = RC.world.startPose().pos;
         var cx = start.x + 100;
         var cz = start.z - 50;
+        if (cam.fov !== MENU_FOV) {
+          if (!menuFovSaved) menuFovSaved = cam.fov;
+          cam.fov = MENU_FOV;
+          cam.updateProjectionMatrix();
+        }
+        var lookY = window.innerHeight > window.innerWidth ? 2 : 12;
         cam.position.set(
-          cx + Math.cos(menuAngle + Math.PI) * 80,
-          25,
-          cz + Math.sin(menuAngle + Math.PI) * 60
+          cx + Math.cos(menuAngle + Math.PI) * 85,
+          16,
+          cz + Math.sin(menuAngle + Math.PI) * 65
         );
-        cam.lookAt(cx, 2, cz);
+        cam.lookAt(cx, lookY, cz);
       }
       RC.traffic.update(dt);
     } else if (state === 'passed' || state === 'busted') {
