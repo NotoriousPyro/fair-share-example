@@ -887,9 +887,22 @@ RC.world = (function () {
     function row(fixed, axis, skipHi) {
       for (var v = -554; v <= 554; v += step) {
         if (skipHi && v > 378 && v < 422) continue; /* highway gap */
-        var x = axis === 'x' ? v : fixed;
-        var z = axis === 'x' ? fixed : v;
-        root.add(backdropTree(x, z, seed++));
+        /* Seeded jitter so the row reads as a treeline, not a picket
+           fence: along-row +/-5 m (gaps 12-32 m around the 22 m step),
+           lateral 0-2.5 m OUTWARD only, so no trunk ever moves toward
+           the roads, the station tracks or the highway, and scale
+           0.92-1.08 about the grounded origin. Height, leaf color and
+           rotation already vary per seed inside backdropTree. Near the
+           highway gap the along-row jitter clamps back to the slot. */
+        var jv = v + (hash01(seed + 13) - 0.5) * 10;
+        if (skipHi && jv > 376 && jv < 424) jv = v;
+        var jf = fixed + (fixed < 0 ? -1 : 1) * hash01(seed + 17) * 2.5;
+        var x = axis === 'x' ? jv : jf;
+        var z = axis === 'x' ? jf : jv;
+        var tree = backdropTree(x, z, seed);
+        tree.scale.setScalar(0.92 + hash01(seed + 19) * 0.16);
+        root.add(tree);
+        seed++;
       }
     }
     row(-562, 'x', true);   /* north (crosses the tracks' north end) */
