@@ -399,17 +399,23 @@ def extract_embedded_image(gltf, bin_chunk, image_index, glb_dir):
 def decimate_mesh(positions, normals, uvs, indices, target_tris):
     """Vertex-clustering decimation to roughly `target_tris` triangles.
 
-    Snaps vertices to a 3D grid; each occupied cell emits one vertex with
-    the average position/normal/uv of its members. Triangles that collapse
-    (two corners in the same cell) are dropped. Grid resolution is found by
-    binary search so the result lands near target_tris.
+    Two passes so the mesh stays watertight AND the texture atlas does not
+    scramble:
 
-    UV coordinates are part of the clustering key (on their own grid):
-    vertices that are close in 3D but map to different colormap atlas
-    regions (e.g. shirt vs trousers at the waist) must NOT merge, or the
-    averaged UV lands between atlas regions and the texture scrambles.
+    1. Cluster vertices by 3D cell only. Each occupied cell emits ONE
+       averaged position and normal. All original vertices in the cell map
+       to this single position, so the surface stays closed — no holes at
+       texture seams.
+    2. Split by UV: original vertices that share a 3D cell but map to
+       different colormap atlas regions (e.g. shirt vs trousers at the
+       waist) become separate output vertices that share the same 3D
+       position but carry their own UV. This keeps atlas regions intact
+       without pulling the geometry apart.
 
-    Returns (positions, normals, uvs, indices) as flat lists."""
+    Triangles whose three corners collapse to the same output vertex are
+    dropped. Grid resolution is found by binary search so the result lands
+    near target_tris. Returns (positions, normals, uvs, indices) as flat
+    lists."""
     n_verts = len(positions) // 3
     if n_verts == 0 or len(indices) // 3 <= target_tris:
         return positions, normals, uvs, indices
@@ -429,51 +435,88 @@ def decimate_mesh(positions, normals, uvs, indices, target_tris):
 
     def cluster(res):
         cell = extent / res
-        uv_cell = 1.0 / res  # UV grid matches 3D grid resolution
-        cell_map = {}   # (cx, cy, cz, cu, cv) -> new vertex index
-        counts = {}     # new vertex index -> member count
-        new_pos, new_nrm, new_uv = [], [], []
-        vert_map = [0] * n_verts
+        uv_cell = 1.0 / res
+
+        # Pass 1: 3D position clustering — one position+normal per cell.
+        pos_cell_map = {}   # (cx, cy, cz) -> cluster index
+        cluster_pos = []    # cluster index -> [x, y, z] sum
+        cluster_nrm = []    # cluster index -> [nx, ny, nz] sum
+        cluster_cnt = []    # cluster index -> member count
+        vert_cluster = [0] * n_verts
         for v in range(n_verts):
             key = (int((positions[v * 3] - min_x) / cell),
                    int((positions[v * 3 + 1] - min_y) / cell),
-                   int((positions[v * 3 + 2] - min_z) / cell),
-                   int(uvs[v * 2] / uv_cell),
-                   int(uvs[v * 2 + 1] / uv_cell))
-            if key not in cell_map:
-                cell_map[key] = len(new_pos) // 3
-                counts[cell_map[key]] = 0
-                new_pos.extend([0.0, 0.0, 0.0])
-                new_nrm.extend([0.0, 0.0, 0.0])
-                new_uv.extend([0.0, 0.0])
-            idx = cell_map[key]
-            vert_map[v] = idx
-            counts[idx] += 1
-            new_pos[idx * 3] += positions[v * 3]
-            new_pos[idx * 3 + 1] += positions[v * 3 + 1]
-            new_pos[idx * 3 + 2] += positions[v * 3 + 2]
-            new_nrm[idx * 3] += normals[v * 3]
-            new_nrm[idx * 3 + 1] += normals[v * 3 + 1]
-            new_nrm[idx * 3 + 2] += normals[v * 3 + 2]
-            new_uv[idx * 2] += uvs[v * 2]
-            new_uv[idx * 2 + 1] += uvs[v * 2 + 1]
-        # average and normalize
-        for idx, cnt in counts.items():
+                   int((positions[v * 3 + 2] - min_z) / cell))
+            if key not in pos_cell_map:
+                pos_cell_map[key] = len(cluster_pos)
+                cluster_pos.append([0.0, 0.0, 0.0])
+                cluster_nrm.append([0.0, 0.0, 0.0])
+                cluster_cnt.append(0)
+            ci = pos_cell_map[key]
+            vert_cluster[v] = ci
+            cluster_cnt[ci] += 1
+            cluster_pos[ci][0] += positions[v * 3]
+            cluster_pos[ci][1] += positions[v * 3 + 1]
+            cluster_pos[ci][2] += positions[v * 3 + 2]
+            cluster_nrm[ci][0] += normals[v * 3]
+            cluster_nrm[ci][1] += normals[v * 3 + 1]
+            cluster_nrm[ci][2] += normals[v * 3 + 2]
+        # average positions and normals per cluster
+        for ci in range(len(cluster_pos)):
+            cnt = cluster_cnt[ci]
             if cnt > 1:
                 for c in range(3):
-                    new_pos[idx * 3 + c] /= cnt
-                    new_nrm[idx * 3 + c] /= cnt
-                for c in range(2):
-                    new_uv[idx * 2 + c] /= cnt
-        for i in range(0, len(new_nrm), 3):
-            ln = math.sqrt(new_nrm[i] ** 2 + new_nrm[i + 1] ** 2 + new_nrm[i + 2] ** 2) or 1.0
-            new_nrm[i] /= ln
-            new_nrm[i + 1] /= ln
-            new_nrm[i + 2] /= ln
-        # rebuild triangles, dropping degenerate ones
+                    cluster_pos[ci][c] /= cnt
+                    cluster_nrm[ci][c] /= cnt
+            ln = math.sqrt(sum(c * c for c in cluster_nrm[ci])) or 1.0
+            for c in range(3):
+                cluster_nrm[ci][c] /= ln
+
+        # Pass 2: UV splitting — (cluster, uv_cell) -> output vertex.
+        # Vertices in the same 3D cluster but different UV cells become
+        # separate output vertices sharing the cluster's position/normal.
+        out_map = {}        # (cluster_idx, cu, cv) -> output vertex index
+        out_uv_sum = []     # output vertex -> [u, v] sum
+        out_uv_cnt = []     # output vertex -> member count
+        vert_out = [0] * n_verts
+        for v in range(n_verts):
+            ci = vert_cluster[v]
+            cu = int(uvs[v * 2] / uv_cell)
+            cv = int(uvs[v * 2 + 1] / uv_cell)
+            key = (ci, cu, cv)
+            if key not in out_map:
+                out_map[key] = len(out_uv_sum)
+                out_uv_sum.append([0.0, 0.0])
+                out_uv_cnt.append(0)
+            oi = out_map[key]
+            vert_out[v] = oi
+            out_uv_cnt[oi] += 1
+            out_uv_sum[oi][0] += uvs[v * 2]
+            out_uv_sum[oi][1] += uvs[v * 2 + 1]
+
+        # Emit output arrays: position/normal from the cluster, UV averaged
+        # per output vertex.
+        n_out = len(out_uv_sum)
+        new_pos = [0.0] * (n_out * 3)
+        new_nrm = [0.0] * (n_out * 3)
+        new_uv = [0.0] * (n_out * 2)
+        for (ci, cu, cv), oi in out_map.items():
+            new_pos[oi * 3] = cluster_pos[ci][0]
+            new_pos[oi * 3 + 1] = cluster_pos[ci][1]
+            new_pos[oi * 3 + 2] = cluster_pos[ci][2]
+            new_nrm[oi * 3] = cluster_nrm[ci][0]
+            new_nrm[oi * 3 + 1] = cluster_nrm[ci][1]
+            new_nrm[oi * 3 + 2] = cluster_nrm[ci][2]
+            cnt = out_uv_cnt[oi]
+            new_uv[oi * 2] = out_uv_sum[oi][0] / cnt
+            new_uv[oi * 2 + 1] = out_uv_sum[oi][1] / cnt
+
+        # Rebuild triangles, dropping degenerate ones (all 3 corners same
+        # output vertex). Corners in the same 3D cluster but different UV
+        # cells are NOT degenerate — they form the seam triangles.
         new_idx = []
         for a, b, c in tris:
-            na, nb, nc = vert_map[a], vert_map[b], vert_map[c]
+            na, nb, nc = vert_out[a], vert_out[b], vert_out[c]
             if na != nb and nb != nc and na != nc:
                 new_idx.extend([na, nb, nc])
         return new_pos, new_nrm, new_uv, new_idx

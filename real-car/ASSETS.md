@@ -34,7 +34,7 @@ and `models/` (GLB + colormaps + `bake.json`, see the Models section).
 Images are downscaled to 512 px and re-encoded as JPEG (quality 82) when
 Pillow is installed; sounds are packed unchanged; model colormaps are
 resized to 256 px raw RGBA, with repeat wrapping for atlases whose UVs leave
-the 0..1 range. Packed total: **4.98 MB** (base64 included), within the
+the 0..1 range. Packed total: **4.79 MB** (base64 included), within the
 few-MB budget so `file://` load stays fast.
 
 ## Textures (ambientCG — all CC0 1.0)
@@ -84,10 +84,13 @@ the colormap; URI-based images are resolved relative to the GLB.
 | Packed as | Source page | Author | Licence | Credit required |
 |---|---|---|---|---|
 | `sedan`, `van`, `ambulance`, `firetruck`, `police` (Kenney Car Kit 3.1: `sedan.glb`, `van.glb`, `ambulance.glb`, `firetruck.glb`, `police.glb` + shared `colormap.png`) | https://kenney.nl/assets/car-kit | Kenney (www.kenney.nl) | CC0 1.0 (checked on the source page and in `License.txt` inside the archive) | None required |
-| `character-dad` (Mint `realistic-human`: standing adult male, white long-sleeve shirt, dark navy trousers, black shoes; decimated to ~2500 tris, 256px colormap) | https://mint.gg/free-3d-models/realistic-human | Mint (mint.gg) | CC0 1.0 (license URL on the source page: https://creativecommons.org/publicdomain/zero/1.0/) | None required |
-| `character-dad-seated` (Mint `man-sitting-on-chair`: seated adult male, green crew-neck sweater, faded blue jeans, brown shoes; no chair mesh; decimated to ~2500 tris, 256px colormap) | https://mint.gg/free-3d-models/man-sitting-on-chair | Mint (mint.gg) | CC0 1.0 (license URL on the source page) | None required |
-| `character-ped-m` (Mint `man-in-casual-clothes`: standing adult male in casual clothes; decimated to ~1500 tris, 128px colormap) | https://mint.gg/free-3d-models/man-in-casual-clothes | Mint (mint.gg) | CC0 1.0 (license URL on the source page) | None required |
-| `character-ped-f` (Mint `businesswoman-character`: standing adult female in business attire; decimated to ~1500 tris, 128px colormap) | https://mint.gg/free-3d-models/businesswoman-character | Mint (mint.gg) | CC0 1.0 (license URL on the source page) | None required |
+| `character-dad` (Mint `realistic-human`: standing adult male, white long-sleeve shirt, dark navy trousers, black shoes; decimated to ~3500 tris, 192px colormap) | https://mint.gg/free-3d-models/realistic-human | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page: https://creativecommons.org/publicdomain/zero/1.0/) | None required |
+| `character-dad-seated` (Mint `man-sitting-on-chair`: seated adult male, green crew-neck sweater, faded blue jeans, brown shoes; no chair mesh; decimated to ~3500 tris, 192px colormap) | https://mint.gg/free-3d-models/man-sitting-on-chair | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `character-ped-m` (Mint `man-in-casual-clothes`: standing adult male in casual clothes; decimated to ~1800 tris, 128px colormap) | https://mint.gg/free-3d-models/man-in-casual-clothes | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `character-ped-f` (Mint `businesswoman-character`: standing adult female in business attire; decimated to ~1800 tris, 128px colormap) | https://mint.gg/free-3d-models/businesswoman-character | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+
+Note: Mint generates these models with AI (per reviewer note, T-219). The
+CC0 dedication applies to the generated output.
 
 Kenney download mechanics: the asset page carries `data-download-id` (hex of
 `assets/<slug>`); `GET https://kenney.nl/download-link/<hex-id>` with a
