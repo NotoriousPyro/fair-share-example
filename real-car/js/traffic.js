@@ -438,7 +438,10 @@ RC.traffic = (function () {
         var pa = px * f.x + pz * f.z;
         var pl = px * -f.z + pz * f.x;
         var ps = RC.car && RC.car.state ? Math.abs(RC.car.state.speed || 0) : 99;
-        if (pd < bestD && pa > 0 && pl > -1.5 && pl < 3.0 && ps < 2) { best = 'player'; bestD = pd; }
+        /* the player may stop on the centre line (pl = -LANE), which is
+           outside a traffic vehicle's lane discipline — give the player
+           a wider berth than vehicles so the centre line is covered */
+        if (pd < bestD && pa > 0 && pl > -2.0 && pl < 3.0 && ps < 2) { best = 'player'; bestD = pd; }
       }
       if (best) v.overtake = blocker = best;
     }
@@ -620,7 +623,8 @@ RC.traffic = (function () {
       var rx = pp.x - v.x, rz = pp.z - v.z;
       var dist = Math.sqrt(rx * rx + rz * rz);
       var ahead = rx * f.x + rz * f.z;
-      var lateral = Math.abs(rx * -f.z + rz * f.x);
+      var plSigned = rx * -f.z + rz * f.x;
+      var lateral = Math.abs(plSigned);
       /* hard stop only for the player directly ahead in this lane —
          oncoming traffic in the other lane passes without stopping */
       if (dist < 4.2 && ahead > -0.5 && lateral < 2.6) {
@@ -629,7 +633,9 @@ RC.traffic = (function () {
         placeVehicle(v);
         return;
       }
-      if (ahead > 0 && dist < 14 && lateral < 3.2) {
+      /* slow only for a player on this side of the centre line — one
+         parked in the oncoming lane leaves this lane free */
+      if (ahead > 0 && dist < 14 && plSigned > -2.0 && plSigned < 3.2) {
         target = Math.min(target, Math.max(0, (dist - 5.5) * 1.2));
       }
     }
