@@ -59,22 +59,29 @@
  *   - Distance LOD: building and nature factories (models/buildings.js,
  *     models/nature.js) return THREE.LOD with the pinned bands, so
  *     placements get LOD automatically. This file's backdrop treeline
- *     (backdropTree) is also a THREE.LOD with the same bands — full:
- *     6-segment trunk + two 7-segment crown cones; mid: same two-cone
- *     silhouette at 4/5 segments (the 60 m switch is below fog near,
- *     so the shape stays pixel-close); far: single merged 4-segment
- *     cone, no trunk, no shadow (inside the fog ramp, always outside
- *     the ±130 m shadow camera). Materials are shared across levels
- *     within a tree.
+ *     (backdropTree) is also a THREE.LOD with the same bands — all
+ *     three levels keep the trunk + two-cone silhouette; only segment
+ *     counts drop (full 6/7, mid 4/5, far 3/4). The 60 m switch is
+ *     below fog near, so mid keeps the full shape pixel-close; far
+ *     drops castShadow (always outside the ±130 m shadow camera).
+ *     Materials are shared across levels within a tree.
  *   - Occlusion culling: three.js frustum-culls objects outside the
  *     view; this file adds distance culling for the rest. Small props
- *     (traffic-light heads, streetlight poles, backdrop trees)
- *     register in `cullables` at build time; the frame tick hides them
- *     beyond scene.fog.far + 20 m — fully fogged means invisible, so
- *     drawing them is pure waste. Throttled to ~5 Hz; the cull distance
- *     reads fog.far live so day-cycle and weather changes apply without
- *     re-registration. The 20 m margin keeps the switch hidden inside
- *     the fog ramp, never at a visible edge.
+ *     (traffic-light heads, streetlight poles, backdrop trees, rail
+ *     tracks) register in `cullables` at build time; the frame tick
+ *     hides them beyond scene.fog.far + 20 m — fully fogged means
+ *     invisible, so drawing them is pure waste. Throttled to ~5 Hz;
+ *     the cull distance reads fog.far live so day-cycle and weather
+ *     changes apply without re-registration. The 20 m margin keeps
+ *     the switch hidden inside the fog ramp, never at a visible edge.
+ *   - Tree placement check (matador M-3734/M-3825): nature.tree
+ *     placements are tested against roads (nearestRoad centerline
+ *     distance vs class half-width + sidewalk + crown margin) and the
+ *     two park-path decals before placement; trees on pavement are
+ *     dropped. Guardrails (1,036 post meshes) are the largest
+ *     remaining per-mesh cost — their length (1,140 m) makes
+ *     center-based distance culling incorrect, so they are left to
+ *     frustum culling; merging their post geometry is the follow-up.
  *
  * Consumer notes:
  *   - startPose() returns the sec.9 START pose: right lane of 1st Ave at
@@ -891,11 +898,12 @@ RC.world = (function () {
      same as models/buildings.js and models/nature.js). The tree line
      sits at the map edge (+/-562), so from anywhere in the driveable
      area these trees span all three bands — the renderer switches
-     levels automatically by camera distance. Materials are shared
-     across levels within a tree (the file convention is per-call
-     creation, not per-level). castShadow is on for full+mid (the
-     shadow camera reaches +/-130 m) and off for far (always outside
-     it). */
+     levels automatically by camera distance. All three levels keep
+     the trunk + two-cone silhouette; only segment counts drop.
+     Materials are shared across levels within a tree (the file
+     convention is per-call creation, not per-level). castShadow is on
+     for full+mid (the shadow camera reaches +/-130 m) and off for far
+     (always outside it). */
   function backdropTree(x, z, seed) {
     var h = 5 + hash01(seed) * 4;
     var trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 1 });
@@ -940,14 +948,21 @@ RC.world = (function () {
     midC2.castShadow = true;
     mid.add(midC2);
     lod.addLevel(mid, 60);
-    /* Far (>150 m): single merged 4-segment cone, no trunk, no
-       shadow. At 150 m the fog ramp is ~18% and the two-cone
-       silhouette has merged into one mass at this size; the shadow
-       camera (±130 m) never reaches this band. */
+    /* Far (>150 m): same trunk + two-cone silhouette as full/mid,
+       fewest segments (3-segment trunk, 4-segment cones). The trunk
+       stays — without it the crown cones read as floating in the air
+       (matador M-3825). No castShadow: the shadow camera (±130 m)
+       never reaches this band. */
     var far = new THREE.Group();
-    var farCone = new THREE.Mesh(new THREE.ConeGeometry(1.7, h * 0.9, 4), leafMat);
-    farCone.position.y = 2.2 + h * 0.45;
-    far.add(farCone);
+    var farTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.2, 3), trunkMat);
+    farTrunk.position.y = 1.1;
+    far.add(farTrunk);
+    var farC1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, h * 0.6, 4), leafMat);
+    farC1.position.y = 2.2 + h * 0.3;
+    far.add(farC1);
+    var farC2 = new THREE.Mesh(new THREE.ConeGeometry(1.4, h * 0.45, 4), leafMat);
+    farC2.position.y = 2.2 + h * 0.62;
+    far.add(farC2);
     lod.addLevel(far, 150);
     lod.position.set(x, 0, z);
     lod.rotation.y = hash01(seed + 11) * Math.PI * 2;
@@ -1045,6 +1060,29 @@ RC.world = (function () {
     }
   }
 
+  /* Placement check (matador M-3734/M-3825): no tree may stand on
+     paved paths, sidewalks or roads — trunk OR crown. Returns true
+     when the position is on or too close to a paved surface. Checks
+     the road graph via nearestRoad (centerline distance vs class
+     half-width + 3 m sidewalk + 2.5 m crown margin) and the two
+     park-path decals (hardcoded in buildGuardedExtras: 84 m x 3 m
+     crossing at (-450,-150); margin is path half-width 1.5 + crown
+     radius 2.1 rounded up to 2.5). */
+  function treeOnPaved(x, z) {
+    var near = nearestRoad({ x: x, z: z });
+    if (near && near.dist < Infinity) {
+      var widths = (RC.roads && RC.roads.widths) || {};
+      var half = (widths[near['class']] || 12) / 2;
+      if (near.dist < half + 3 + 2.5) return true;
+    }
+    var PATH_HALF = 1.5 + 2.5; /* path half-width + crown margin */
+    /* Path along X at z=-150, x in [-492, -408] */
+    if (x >= -492 && x <= -408 && Math.abs(z + 150) < PATH_HALF) return true;
+    /* Path along Z at x=-450, z in [-192, -108] */
+    if (z >= -192 && z <= -108 && Math.abs(x + 450) < PATH_HALF) return true;
+    return false;
+  }
+
   function buildPlacements() {
     var list = (RC.data && RC.data.placements) || [];
     if (!RC.models) return;
@@ -1054,6 +1092,8 @@ RC.world = (function () {
       var coll = RC.models[parts[0]];
       var fn = coll && coll[parts[1]];
       if (typeof fn !== 'function') continue; /* model file not merged */
+      /* Tree placement check: drop trees on paved paths/roads. */
+      if (p.model === 'nature.tree' && treeOnPaved(p.x, p.z)) continue;
       var obj;
       if (p.model === 'nature.fence') obj = fn(p.variant);       /* variant = length */
       else if (p.model === 'nature.tree') obj = fn(p.variant);
@@ -1169,9 +1209,11 @@ RC.world = (function () {
       var t1 = M.railway.railTrack(220);
       t1.position.set(-552, 0, -450);
       root.add(t1);
+      cullables.push({ obj: t1, x: -552, z: -450 });
       var t2 = M.railway.railTrack(220);
       t2.position.set(-546, 0, -450);
       root.add(t2);
+      cullables.push({ obj: t2, x: -546, z: -450 });
     }
 
     if (M.decals) {
