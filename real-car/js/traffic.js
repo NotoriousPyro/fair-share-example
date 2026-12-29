@@ -1,8 +1,10 @@
 /* Real Car — js/traffic.js: ambient AI vehicles on the road graph.
  *
- * RC.traffic = { init(scene), update(dt), reset(), vehicles } — the
- * interface app.js already calls (init at boot, reset() on round start,
- * update(dt) in the play/menu/passed/busted states).
+ * RC.traffic = { init(scene), update(dt), reset(), vehicles,
+ * spawnEmergency(type) } — the interface app.js already calls (init at
+ * boot, reset() on round start, update(dt) in the play/menu/passed/
+ * busted states); spawnEmergency is the dispatch module's request
+ * spawn (see the emergency-vehicle notes below).
  *
  * Vehicles are built from RC.models.vehicles geometry (sedan(color),
  * van, ambulance, firetruck; a plain box fallback if the models are not
@@ -12,7 +14,9 @@
  * module's job. Highway spawns are H2/H4 inside the playable extent;
  * vehicles despawn at the road-closed barriers (z = -570/+570) before
  * the routing-only endpoints H1/H5, and far-from-player vehicles are
- * recycled so the population stays near the action.
+ * recycled so the population stays near the action — except a
+ * dispatched unit with its siren on, which is never far-recycled
+ * mid-response and stays until the dispatch module releases it.
  *
  * Behavior:
  * - Follows the RC.world road graph edge by edge. Straight edges are
@@ -40,7 +44,12 @@
  * - Ambulance and firetruck spawn at round start from their pinned
  *   nodes and rejoin the ambient pool only occasionally (seeded gaps,
  *   counting within the total); emergency dispatch is a separate
- *   module's job.
+ *   module's job. That module can request a unit on demand through
+ *   spawnEmergency(type): the request spawn starts from the type's
+ *   pinned base node like the round-start pair, bypasses the one-alive
+ *   and cooldown gates (an emergency brings its own unit when none is
+ *   free) and carries no ambient lifetime — the dispatch module owns
+ *   the unit from there (siren, route, release).
  * - Headlights follow the day cycle: RC.daycycle.isNight() when that
  *   module is present; until it lands, the fallback is the dusk trigger:
  *   lamps on only at or below the dusk preset's sun intensity (0.85),
@@ -564,9 +573,12 @@ RC.traffic = (function () {
       return;
     }
     /* recycle vehicles far from the player, but only old ones — newly
-       spawned vehicles get a grace period to drive into range */
+       spawned vehicles get a grace period to drive into range. A
+       dispatched unit (siren on) is never far-recycled mid-response:
+       it stays until the dispatch module releases it (review ruling). */
     v.age += dt;
-    if (pp) {
+    var farSiren = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
+    if (pp && !farSiren) {
       var fdx = v.x - pp.x, fdz = v.z - pp.z;
       if (fdx * fdx + fdz * fdz > FAR_DESPAWN * FAR_DESPAWN && v.age > 20) {
         v.dead = true;
@@ -752,7 +764,14 @@ RC.traffic = (function () {
     return false;
   }
 
-  function spawnInArea(area, onlyType) {
+  /* Spawn one vehicle from the area's spawn points (weighted pick).
+   * onlyType restricts the candidates to one vehicle type; dispatch
+   * (the dispatch module's request spawn) additionally bypasses the
+   * one-alive and cooldown gates for emergency types, so an emergency
+   * brings its own unit when none is free. Returns the vehicle object,
+   * or null when nothing could be placed — existing callers use the
+   * return in boolean context only. */
+  function spawnInArea(area, onlyType, dispatch) {
     var routes = RC.data && RC.data.routes;
     var spawns = (routes && routes.spawns) || [];
     var pp = playerPos();
@@ -762,11 +781,11 @@ RC.traffic = (function () {
       if (sp.area !== area) continue;
       if (onlyType && sp.vehicleType !== onlyType) continue;
       if ((sp.vehicleType === 'ambulance' || sp.vehicleType === 'firetruck')) {
-        if (hasType(sp.vehicleType)) continue;
-        if (time < emergencyCooldown[sp.vehicleType]) continue;
+        if (!dispatch && hasType(sp.vehicleType)) continue;
+        if (!dispatch && time < emergencyCooldown[sp.vehicleType]) continue;
         /* ambient returns are occasional (leader ruling): only when the
-           seeded schedule allows. Pinned round-start and dispatch spawns
-           (onlyType) bypass this gate. */
+           seeded schedule allows. Round-start (onlyType) and request
+           (dispatch) spawns bypass this gate. */
         if (!onlyType && time < emergencyAmbientAt[sp.vehicleType]) continue;
       }
       if (!nodes || !nodes[sp.nodeId]) continue;
@@ -788,7 +807,7 @@ RC.traffic = (function () {
       w *= 0.35 + 1.3 * hash01('spawn|' + sp.nodeId);
       cands.push({ sp: sp, w: w });
     }
-    if (!cands.length) return false;
+    if (!cands.length) return null;
     var total = 0;
     for (var c = 0; c < cands.length; c++) total += cands[c].w;
     var r = rand() * total, sp2 = cands[0].sp;
@@ -806,7 +825,7 @@ RC.traffic = (function () {
       if (e.oneWay && e.a !== nodeId) continue;
       opts.push(e);
     }
-    if (!opts.length) return false;
+    if (!opts.length) return null;
     var type = sp2.vehicleType;
     var mesh = buildMesh(type);
     if (scene) scene.add(mesh);
@@ -849,7 +868,7 @@ RC.traffic = (function () {
         placed = clearOfTraffic(v.x, v.z, 12);
       }
     }
-    if (!placed || !v) { removeVehicle(v || { mesh: mesh }); return false; }
+    if (!placed || !v) { removeVehicle(v || { mesh: mesh }); return null; }
     vehicles.push(v);
     if (type === 'ambulance' || type === 'firetruck') {
       if (!onlyType) {
@@ -859,7 +878,27 @@ RC.traffic = (function () {
         emergencyAmbientAt[type] = v.ambientUntil + 60 + rand() * 90;
       }
     }
-    return true;
+    return v;
+  }
+
+  /* Request spawn for the dispatch module: bring a unit of the wanted
+   * type on demand — even while one is already out on another call and
+   * inside the ambient cooldown — because an emergency must bring its
+   * own unit when none is free (review ruling). The unit starts from
+   * the type's pinned base node like the round-start pair and carries
+   * no ambient lifetime; the dispatch module owns it from there
+   * (siren, route, release). Returns the vehicle object, or null when
+   * no spawn point could be placed. */
+  function spawnEmergency(type) {
+    if (type !== 'ambulance' && type !== 'firetruck') return null;
+    if (!graph) buildGraphData();
+    if (!graph) return null;
+    var areas = ['city', 'country', 'highway'];
+    for (var i = 0; i < areas.length; i++) {
+      var v = spawnInArea(areas[i], type, true);
+      if (v) return v;
+    }
+    return null;
   }
 
   function clearOfTraffic(x, z, minDist) {
@@ -985,6 +1024,7 @@ RC.traffic = (function () {
     init: init,
     update: update,
     reset: reset,
-    vehicles: vehicles
+    vehicles: vehicles,
+    spawnEmergency: spawnEmergency
   };
 })();
