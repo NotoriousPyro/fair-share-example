@@ -20,14 +20,23 @@
  * - textRef: path from window.RC to the card's text object in
  *   RC.data.missions.intro.cards (texts verbatim from mission-texts.md).
  * - camera: { pos: {x,y,z}, target: {x,y,z} } world-space vignette camera.
- *   Framing pass: the card 1/2, 3 and 5 positions are pulled back along
- *   their original view rays so the pinned content stays inside the frame
- *   at both 390x844 portrait and 1280x720 — all three friends and the ball
- *   on the yard cards, the whole cockpit interior plus a seated passenger
- *   on card 3, and the EMERGENCY sign with the entrance on card 5.
+ *   Framing pass: cards 1-2 use a low eye-level camera (y 1.7) so the
+ *   figures read against the horizon instead of from above; card 3 sits
+ *   closer along its pinned view ray (same angle, shorter distance).
+ *   Verified by projecting every prop's bounding box through the
+ *   vignette camera (PerspectiveCamera, 62 deg): at 390x844 portrait the
+ *   worst NDC is maxX 0.83 on the yard cards (all three friends and the
+ *   ball inside with margin) and maxX 0.81, maxY 0.29 on card 3 (whole
+ *   cockpit, wheel and seated dad inside — the maxX <= 1 pin holds); at
+ *   1280x720 everything sits far inside (worst maxX 0.22). Card 5 keeps
+ *   its pulled-back camera from the previous pass (EMERGENCY sign and
+ *   entrance in frame at both sizes); its ground is paved like card 3.
  * - props: [ { model, x, z, rotationY, variant? } ] — variant is optional
- *   and only used by nature.friend (0..2, the friend(variant) argument;
- *   absent means variant 0). All other models take no variant here.
+ *   and only used by characters.pedestrian (0..2, the pedestrian(variant)
+ *   argument: the packed pedestrian models once js/assets/models.js is
+ *   loaded, the nature.friend kid figures until the index.html wiring
+ *   loads it — js/intro.js resolves the fallback; absent means variant 0).
+ *   All other models take no variant here.
  * - durationMs: 0 on every card — no card auto-advances on a timer.
  *   Cards 1-3 advance on input (click, tap, Space, Enter), card 4 stays
  *   in the HUD until the hospital is reached, card 5 waits for
@@ -39,8 +48,9 @@
  *   (map sec.9 START (-497,-150) "next to the park"; park block sec.7
  *   x -500..-400, z -200..-100). Yard center (-470,-150) on the park
  *   grass, 30 m clear of the 1st Ave centerline (sec.1 clearance).
- *   One yardBall at the center, three friends (variants 0,1,2) around
- *   it, each rotated to face the ball.
+ *   One yardBall at the center, three friends (characters.pedestrian
+ *   variants 0,1,2 — the packed character models) around it, each
+ *   rotated to face the ball.
  * - Card 2 "Same yard; source hidden.": identical yard, camera and
  *   props as card 1. No shooter, weapon, wound or gore model exists or
  *   is referenced (mission-texts.md content rule).
@@ -53,7 +63,9 @@
  *   cockpit.js header prescribes. The camera sits outside the
  *   windshield on the passenger side, looking in at the passenger
  *   seat (a driver-eye view inside the frame renders as a dark
- *   close-up). No wound detail is modeled.
+ *   close-up). Dad is listed in props as characters.dadSeated at the
+ *   cockpit origin, placed exactly like a cockpit part (his geometry is
+ *   pre-offset into the passenger seat). No wound detail is modeled.
  * - Card 4 "Road and hospital marker.": the Main St view of the
  *   hospital driveway: the markerRing at the HOSPITAL marker (-250,-308,
  *   map sec.9) with the hospital building (-250,-355, sec.7) behind it,
@@ -72,14 +84,14 @@ RC.data.introScenes = [
     card: 1,
     textRef: 'RC.data.missions.intro.cards[0]',
     camera: {
-      pos: { x: -470, y: 4.38, z: -135 },
-      target: { x: -470, y: 0.9, z: -150 }
+      pos: { x: -470, y: 1.7, z: -136.5 },
+      target: { x: -470, y: 1.05, z: -150 }
     },
     props: [
       { model: 'nature.yardBall', x: -470, z: -150, rotationY: 0 },
-      { model: 'nature.friend', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0 },
-      { model: 'nature.friend', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1 },
-      { model: 'nature.friend', x: -470, z: -153, rotationY: 3.141592653589793, variant: 2 }
+      { model: 'characters.pedestrian', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0 },
+      { model: 'characters.pedestrian', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1 },
+      { model: 'characters.pedestrian', x: -470, z: -153, rotationY: 3.141592653589793, variant: 2 }
     ],
     durationMs: 0
   },
@@ -87,14 +99,14 @@ RC.data.introScenes = [
     card: 2,
     textRef: 'RC.data.missions.intro.cards[1]',
     camera: {
-      pos: { x: -470, y: 4.38, z: -135 },
-      target: { x: -470, y: 0.9, z: -150 }
+      pos: { x: -470, y: 1.7, z: -136.5 },
+      target: { x: -470, y: 1.05, z: -150 }
     },
     props: [
       { model: 'nature.yardBall', x: -470, z: -150, rotationY: 0 },
-      { model: 'nature.friend', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0 },
-      { model: 'nature.friend', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1 },
-      { model: 'nature.friend', x: -470, z: -153, rotationY: 3.141592653589793, variant: 2 }
+      { model: 'characters.pedestrian', x: -468, z: -148, rotationY: 0.7853981633974483, variant: 0 },
+      { model: 'characters.pedestrian', x: -472, z: -148, rotationY: -0.7853981633974483, variant: 1 },
+      { model: 'characters.pedestrian', x: -470, z: -153, rotationY: 3.141592653589793, variant: 2 }
     ],
     durationMs: 0
   },
@@ -102,7 +114,7 @@ RC.data.introScenes = [
     card: 3,
     textRef: 'RC.data.missions.intro.cards[2]',
     camera: {
-      pos: { x: -491.36, y: 3.52, z: -157.82 },
+      pos: { x: -492.27, y: 3.07, z: -156.52 },
       target: { x: -496.8, y: 0.8, z: -150.0 }
     },
     props: [
@@ -110,7 +122,8 @@ RC.data.introScenes = [
       { model: 'cockpit.dashboard', x: -497, z: -150, rotationY: 0 },
       { model: 'cockpit.wheel', x: -497, z: -150, rotationY: 0 },
       { model: 'cockpit.seat', x: -497, z: -150, rotationY: 0 },
-      { model: 'cockpit.seat', x: -496.44, z: -150, rotationY: 0 }
+      { model: 'cockpit.seat', x: -496.44, z: -150, rotationY: 0 },
+      { model: 'characters.dadSeated', x: -497, z: -150, rotationY: 0 }
     ],
     durationMs: 0
   },

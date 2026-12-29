@@ -37,6 +37,12 @@
  * get soft blob contact shadows (dark discs at ground level) since the
  * sun shadow map does not reach the isolated vignette.
  *
+ * Characters: the yard friends (cards 1-2) and the card-3 dad are the
+ * character models named in RC.data.introScenes (js/models/characters.js)
+ * — the packed figures once js/assets/models.js is loaded, the primitive
+ * and kid-figure fallbacks until the index.html wiring tags that script
+ * (buildProp resolves the yard fallback, see packedAssetsAvailable).
+ *
  * Sounds (js/sounds/ambience.js, registered on RC.synth): card 1 plays
  * RC.synth.birds() plus RC.synth.bounce() on entry and a softening
  * bounce every ~2.2 s while the card shows; card 2 plays
@@ -203,12 +209,14 @@
   }
 
   /* Ground plane per scene. Cards 1-2 are the yard (grass); card 3 is
-   * the car on the road at the player start (asphalt). The plane is
-   * large enough that the scene fog (far 420) fully hides its edge, so
-   * no hard horizon line shows against the sky dome. */
+   * the car on the road at the player start and card 5 the hospital
+   * driveway (asphalt). The plane is large enough that the scene fog
+   * (far 420) fully hides its edge, so no hard horizon line shows
+   * against the sky dome. */
   function buildGround(tx, tz, cardIndex) {
     var mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
-    var texFn = cardIndex === 2
+    var paved = cardIndex === 2 || cardIndex === 4;
+    var texFn = paved
       ? (RC.textures && RC.textures.asphalt)
       : (RC.textures && RC.textures.grass);
     if (typeof texFn === 'function') {
@@ -216,7 +224,7 @@
       tex.repeat.set(150, 150);
       mat.map = tex;
     } else {
-      mat.color = new THREE.Color(cardIndex === 2 ? 0x3a3a3e : 0x4a7c3a);
+      mat.color = new THREE.Color(paved ? 0x3a3a3e : 0x4a7c3a);
     }
     var ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), mat);
     ground.rotation.x = -Math.PI / 2;
@@ -243,8 +251,23 @@
     return mesh;
   }
 
+  /* Whether the packed asset script (js/assets/models.js) is loaded.
+   * Until the index.html wiring tags it, the character factories fall
+   * back to primitive box figures; the yard cards then keep their kid
+   * figures (nature.friend, same variant slots) rather than showing
+   * three identical adult box figures. */
+  function packedAssetsAvailable() {
+    return !!(RC.assets && typeof RC.assets.buildModel === 'function');
+  }
+
   function buildProp(p) {
-    var parts = String(p.model).split('.');
+    var name = String(p.model);
+    if (name === 'characters.pedestrian' && !packedAssetsAvailable() &&
+        RC.models && RC.models.nature &&
+        typeof RC.models.nature.friend === 'function') {
+      name = 'nature.friend';
+    }
+    var parts = name.split('.');
     var coll = RC.models && RC.models[parts[0]];
     var fn = coll && coll[parts[1]];
     if (typeof fn !== 'function') return null;
@@ -283,18 +306,35 @@
         props.push({ model: 'characters.dadSeated', x: -497, z: -150, rotationY: 0 });
       }
     }
+    var shadows = [];
     for (var k = 0; k < props.length; k++) {
       var obj = buildProp(props[k]);
-      if (obj) {
-        vigGroup.add(obj);
-        /* blob contact shadow sized from the prop's footprint */
-        var bb = new THREE.Box3().setFromObject(obj);
-        var fsize = bb.getSize(new THREE.Vector3());
-        var radius = Math.max(fsize.x, fsize.z) * 0.75;
-        if (radius > 0.1 && radius < 8) {
-          var blob = buildBlobShadow(props[k].x, props[k].z, radius);
-          if (blob) vigGroup.add(blob);
-        }
+      if (!obj) continue;
+      vigGroup.add(obj);
+      /* blob contact shadow sized from the prop's footprint */
+      var bb = new THREE.Box3().setFromObject(obj);
+      var fsize = bb.getSize(new THREE.Vector3());
+      var radius = Math.max(fsize.x, fsize.z) * 0.75;
+      if (radius > 0.1 && radius < 8) {
+        shadows.push({ x: props[k].x, z: props[k].z, r: radius });
+      }
+    }
+    /* Props that stand inside a bigger prop's shadow (the cockpit parts
+       share one origin) keep that one shadow instead of stacking discs
+       into a dark stain; biggest first so the largest footprint wins. */
+    shadows.sort(function (a, b) { return b.r - a.r; });
+    var placed = [];
+    for (var s = 0; s < shadows.length; s++) {
+      var sh = shadows[s];
+      var covered = placed.some(function (b) {
+        var dx = sh.x - b.x, dz = sh.z - b.z;
+        return dx * dx + dz * dz < b.r * b.r;
+      });
+      if (covered) continue;
+      var blob = buildBlobShadow(sh.x, sh.z, sh.r);
+      if (blob) {
+        vigGroup.add(blob);
+        placed.push(sh);
       }
     }
     scene.add(vigGroup);
