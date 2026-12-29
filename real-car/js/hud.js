@@ -789,6 +789,7 @@ RC.hud = (function () {
       }
     });
     window.addEventListener('resize', syncDeviceSections);
+    window.addEventListener('resize', placeActionButtons);
 
     if (typeof MutationObserver !== 'undefined') {
       bodyObserver = new MutationObserver(function () {
@@ -913,7 +914,7 @@ RC.hud = (function () {
     }
   }
 
-  function actionButton(id, label, ariaLabel, code, top) {
+  function actionButton(id, label, ariaLabel, code) {
     var b = holdButton(id, el('span', 'pedal-label', label), function () {
       pressActionKey(code);
     }, function () {
@@ -921,14 +922,36 @@ RC.hud = (function () {
     }, '');
     b.style.position = 'absolute';
     b.style.left = '14px';
-    b.style.top = top;
-    b.style.width = '64px';
-    b.style.height = '64px';
-    b.style.fontSize = '13px';
     b.setAttribute('aria-label', ariaLabel);
     b.style.display = 'none';
     root.appendChild(b);
     return b;
+  }
+
+  /* Same height condition as the short-viewport block in css/style.css:
+     a landscape phone cannot stack stars, these buttons, the banner and
+     the dash in one left column, so the buttons sit smaller in the top
+     left corner under the stars (the banner moves to the top center and
+     the map shrinks there, both in css). */
+  function shortLayout() {
+    if (window.innerHeight > 500) return false;
+    if (window.innerWidth < 761) return true;
+    if (!window.matchMedia) return false;
+    try { return window.matchMedia('(pointer: coarse)').matches; } catch (e) { return false; }
+  }
+
+  function placeActionButtons() {
+    if (!reloadBtn || !buyBtn) return;
+    var short = shortLayout();
+    var size = short ? '44px' : '64px';
+    reloadBtn.style.top = short ? '42px' : '34%';
+    buyBtn.style.top = short ? '90px' : 'calc(34% + 76px)';
+    var btns = [reloadBtn, buyBtn];
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].style.width = size;
+      btns[i].style.height = size;
+      btns[i].style.fontSize = short ? '11px' : '13px';
+    }
   }
 
   function buildActionButtons() {
@@ -939,8 +962,9 @@ RC.hud = (function () {
     var tuning = RC.data && RC.data.tuning;
     var pistol = tuning && tuning.weapons && tuning.weapons.pistol;
     if (pistol && pistol.shop && typeof pistol.shop.price === 'number') price = pistol.shop.price;
-    reloadBtn = actionButton('btn-reload', 'Reload', 'Reload (R)', reloadCode, '34%');
-    buyBtn = actionButton('btn-buy', 'Buy $' + price, 'Buy ammo (E)', interactCode, 'calc(34% + 76px)');
+    reloadBtn = actionButton('btn-reload', 'Reload', 'Reload (R)', reloadCode);
+    buyBtn = actionButton('btn-buy', 'Buy $' + price, 'Buy ammo (E)', interactCode);
+    placeActionButtons();
   }
 
   function updateActionButtons(carState) {
