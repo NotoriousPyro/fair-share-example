@@ -187,16 +187,12 @@ RC.hud = (function () {
         'class': 'speedo-tick'
       }));
     }
-    [['0', -120], ['60', 0], ['120', 120]].forEach(function (item) {
-      var angle = item[1] * Math.PI / 180;
-      var label = svgEl('text', {
-        x: 80 + Math.sin(angle) * 39,
-        y: 93 - Math.cos(angle) * 39,
-        'class': 'speedo-text'
-      });
-      label.textContent = item[0];
-      speedGauge.appendChild(label);
-    });
+    /* Needle before labels: at 0/60/120 km/h the needle points straight
+       at a label, and drawing it on top obscured the label text. Labels
+       carry a dark stroke outline (paint-order: stroke) so they stay
+       readable over the needle. Label y-center is 90, matching the
+       needle pivot and tick origin — the old 93 sat the labels ~4
+       degrees off the needle direction. */
     speedNeedle = svgEl('line', {
       x1: 80,
       y1: 90,
@@ -206,6 +202,16 @@ RC.hud = (function () {
       transform: 'rotate(-120 80 90)'
     });
     speedGauge.appendChild(speedNeedle);
+    [['0', -120], ['60', 0], ['120', 120]].forEach(function (item) {
+      var angle = item[1] * Math.PI / 180;
+      var label = svgEl('text', {
+        x: 80 + Math.sin(angle) * 39,
+        y: 90 - Math.cos(angle) * 39,
+        'class': 'speedo-text'
+      });
+      label.textContent = item[0];
+      speedGauge.appendChild(label);
+    });
     speedGauge.appendChild(svgEl('circle', {
       cx: 80,
       cy: 90,
