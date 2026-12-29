@@ -1,6 +1,6 @@
 /* Real Car — emergency dispatch: ambulances and fire engines respond.
  *
- * RC.emergency = { init(), update(dt), active() }
+ * RC.emergency = { init(), update(dt), active(), reset() }
  *
  * Event source: a seeded random schedule (own mulberry32 stream, fixed
  * seed, so every reload replays the same timeline) raises emergencies —
@@ -9,16 +9,22 @@
  * through the police module dispatches an ambulance momentarily.
  *
  * Dispatch: picks the nearest free vehicle of the needed type from the
- * traffic module's exposed vehicle list, sets mesh.userData.sirenActive
- * = true (the only siren source — the traffic module then owns the
- * light right-of-way, the same-lane yield, the lightbar and the siren
- * sound; consumed, not duplicated here), drives it to the scene along
- * the road graph, and clears when the service time ends: siren off,
- * fire out, vehicle released back to roaming. Arrival is reaching the
- * scene point itself (a shot or a person down can sit mid-edge) or its
- * road node (a building set back from the road). If no vehicle of the
- * needed type exists, the emergency waits (pending) and retries every
- * frame; a fire keeps burning until an engine arrives.
+ * traffic module's exposed vehicle list; when none is free it requests
+ * one through the traffic module's request spawn (spawnEmergency), so
+ * an emergency brings its own unit instead of waiting for the occasional
+ * ambient schedule. It sets mesh.userData.sirenActive = true (the only
+ * siren source — the traffic module then owns the light right-of-way,
+ * the same-lane yield, the lightbar and the siren sound; consumed, not
+ * duplicated here), clears any ambient lifetime on the unit (a
+ * dispatched unit is never recycled mid-response), drives it to the
+ * scene along the road graph, and clears when the service time ends:
+ * siren off, fire out, vehicle released back to roaming. Arrival is
+ * reaching the scene point itself (a shot or a person down can sit
+ * mid-edge) or its road node (a building set back from the road). The
+ * scene node is kept in its own field (sceneNode) — the walking head
+ * node moves along the path and is never reused as the scene, so a
+ * re-queued emergency paths to the scene, not to a waypoint. A fire
+ * keeps burning until an engine arrives.
  *
  * Driving: the traffic module owns all motion (speed, lights,
  * avoidance, placement). This module only steers at node arrivals:
@@ -34,6 +40,8 @@
  * pedestrian victim (the shot report from the weapons module), then
  * always calls through — the wanted-level response stays entirely with
  * the police module. Without the police module this path is dormant.
+ * Repeated hits close to an open shot emergency join it instead of
+ * stacking new ones — one ambulance per scene.
  *
  * Fire: a building-fire emergency ignites through the fire module when
  * it is present (RC.fire.ignite) and puts it out through the per-fire
@@ -46,8 +54,11 @@
  * be called by the frame loop for its effect to animate.
  *
  * Wiring: load after the traffic and police modules; call init() once
- * and update(dt) every frame after RC.traffic.update(dt). Nothing else
- * calls this module yet.
+ * and update(dt) every frame after RC.traffic.update(dt). On a new
+ * round the shell calls reset() (puts out every burning fire, releases
+ * every dispatched unit and empties the list) — that round-start call
+ * belongs to the shell/join, not this file. Nothing else calls this
+ * module yet.
  *
  * Known gap: no pedestrian module exists yet, so a person-down
  * emergency dispatches to a road-node point with no person visual —
@@ -79,6 +90,7 @@ RC.emergency = (function () {
   var SERVICE_MIN = 6, SERVICE_MAX = 12;   /* on-scene stay, s */
   var SHOT_SERVICE_MIN = 4, SHOT_SERVICE_MAX = 8;  /* "momentarily", s */
   var ARRIVE_DIST = 12;                    /* m, arrival radius at node */
+  var SHOT_JOIN_DIST = 20;                 /* m, repeated hits join an open shot */
   var BARRIER_NODES = { H1: true, H5: true };  /* road-closed ends */
 
   var time = 0;
@@ -264,6 +276,7 @@ RC.emergency = (function () {
       phase: 'pending', vehicle: null, marker: null
     };
     if (!e.node) return;
+    e.sceneNode = e.node;   /* the scene node never moves; e.node walks the path */
     igniteScene(e);           /* the fire exists from the moment it starts */
     emergencies.push(e);
   }
@@ -283,6 +296,7 @@ RC.emergency = (function () {
       x: n.x + (rand() - 0.5) * 10,
       z: n.z + (rand() - 0.5) * 10,
       node: id,
+      sceneNode: id,
       service: SERVICE_MIN + rand() * (SERVICE_MAX - SERVICE_MIN),
       phase: 'pending', vehicle: null, marker: null
     };
@@ -290,10 +304,18 @@ RC.emergency = (function () {
   }
 
   function raiseShot(x, z) {
+    /* Repeated hits close to an open shot join it instead of stacking
+       new emergencies — one ambulance per scene (review ruling). */
+    for (var i = 0; i < emergencies.length; i++) {
+      var o = emergencies[i];
+      if (o.kind !== 'shot' || o.phase === 'done') continue;
+      var ox = o.x - x, oz = o.z - z;
+      if (ox * ox + oz * oz < SHOT_JOIN_DIST * SHOT_JOIN_DIST) return;
+    }
     var node = nearestNode(x, z);
     if (!node) return;
     emergencies.push({
-      kind: 'shot', x: x, z: z, node: node,
+      kind: 'shot', x: x, z: z, node: node, sceneNode: node,
       service: SHOT_SERVICE_MIN + rand() * (SHOT_SERVICE_MAX - SHOT_SERVICE_MIN),
       phase: 'pending', vehicle: null, marker: null
     });
@@ -318,11 +340,19 @@ RC.emergency = (function () {
       var d = dx * dx + dz * dz;
       if (d < bestD) { bestD = d; best = v; }
     }
-    if (!best || !best.mesh) return;   /* no free unit yet: wait */
+    if (!best && RC.traffic && typeof RC.traffic.spawnEmergency === 'function') {
+      /* No free unit: the emergency brings its own (request spawn). */
+      best = RC.traffic.spawnEmergency(need);
+    }
+    if (!best || !best.mesh) return;   /* still none: wait and retry */
 
-    var path = bfsPath(best.dir > 0 ? best.edge.b : best.edge.a, e.node);
+    var path = bfsPath(best.dir > 0 ? best.edge.b : best.edge.a, e.sceneNode);
     if (!path) return;                  /* unreachable: keep waiting */
 
+    /* A dispatched unit stays on the map until released: clear any
+       ambient lifetime (the traffic module already exempts siren-active
+       units from the far recycle). */
+    delete best.ambientUntil;
     e.vehicle = best;
     e.path = path;
     e.pathIndex = 0;
@@ -340,7 +370,7 @@ RC.emergency = (function () {
   function atScene(e, v) {
     var dx = v.x - e.x, dz = v.z - e.z;
     if (dx * dx + dz * dz < 14 * 14) return true;
-    var np = nodePos(e.node);
+    var np = nodePos(e.sceneNode);
     if (np) {
       var nx = v.x - np.x, nz = v.z - np.z;
       if (nx * nx + nz * nz < ARRIVE_DIST * ARRIVE_DIST) return true;
@@ -353,13 +383,13 @@ RC.emergency = (function () {
    * leg into that edge: project the scene point onto each incident edge
    * and take the one whose segment contains it within road distance. */
   function extensionLeg(e) {
-    var es = edges(), np = nodePos(e.node);
+    var es = edges(), np = nodePos(e.sceneNode);
     if (!es || !np) return null;
     var best = null, bestPerp = 14;
     for (var i = 0; i < es.length; i++) {
       var ed = es[i], other = null;
-      if (ed.a === e.node) other = ed.b;
-      else if (ed.b === e.node && !ed.oneWay) other = ed.a;
+      if (ed.a === e.sceneNode) other = ed.b;
+      else if (ed.b === e.sceneNode && !ed.oneWay) other = ed.a;
       if (!other || BARRIER_NODES[other]) continue;
       var op = nodePos(other);
       if (!op) continue;
@@ -372,7 +402,7 @@ RC.emergency = (function () {
       var perp = Math.sqrt(dx * dx + dz * dz);
       if (perp < bestPerp) {
         bestPerp = perp;
-        best = { edge: ed, next: other, dir: ed.a === e.node ? 1 : -1 };
+        best = { edge: ed, next: other, dir: ed.a === e.sceneNode ? 1 : -1 };
       }
     }
     return best;
@@ -457,7 +487,7 @@ RC.emergency = (function () {
     if (!atScene(e, v)) {
       /* drifted off (traffic keeps rolling): resume steering */
       e.phase = 'driving';
-      e.path = bfsPath(v.dir > 0 ? v.edge.b : v.edge.a, e.node);
+      e.path = bfsPath(v.dir > 0 ? v.edge.b : v.edge.a, e.sceneNode);
       e.pathIndex = 0;
       if (!e.path) { e.phase = 'service'; return; }
       e.node = e.path[0];
@@ -532,5 +562,25 @@ RC.emergency = (function () {
     return emergencies.length;
   }
 
-  return { init: init, update: update, active: active };
+  /* New round: put out every burning fire, release every dispatched
+   * unit (siren off), drop every marker and empty the list; the random
+   * schedule re-arms on the next update. The shell calls this on a new
+   * round — that call is the shell's wiring, not this file's. */
+  function reset() {
+    for (var i = 0; i < emergencies.length; i++) {
+      var e = emergencies[i];
+      if (e.vehicle && e.vehicle.mesh && e.vehicle.mesh.userData) {
+        e.vehicle.mesh.userData.sirenActive = false;
+      }
+      if (e.kind === 'fire') extinguishScene(e);
+      if (e.marker) { removeMarker(e.marker); e.marker = null; }
+    }
+    emergencies.length = 0;
+    time = 0;
+    seeded = false;         /* re-arm the schedule on the next update */
+    randomCount = 0;
+    rngState = 20261228;    /* the same timeline replays every round */
+  }
+
+  return { init: init, update: update, active: active, reset: reset };
 })();
