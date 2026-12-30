@@ -133,6 +133,10 @@ RC.weapons = (function () {
   var SPARK_MAX = 16;          /* live sparks cap */
   var FALL_TIME = 0.5;         /* s a hit person tips over */
   var FALL_ANGLE = 1.45;       /* rad (~83 deg) the fall rotates */
+  var BLOOD_SPRAY_TIME = 0.5;  /* s the hit burst grows and fades */
+  var BLOOD_SPLAT_TIME = 1.2;  /* s the hit mark lingers at the wound */
+  var BLOOD_POOL_TIME = 30;    /* s a ground pool stays before fading */
+  var BLOOD_MAX = 12;          /* live blood effects cap */
   var CLICK_MOVE_PX = 6;       /* pointer travel still counted as a click */
   var CLICK_TIME_MS = 350;     /* max press duration counted as a click */
   var MUZZLE = { x: 0.18, y: -0.12, z: -0.7 };  /* camera-local muzzle offset */
@@ -575,6 +579,102 @@ RC.weapons = (function () {
       } catch (e) { /* a broken hook never blocks the shot */ }
     }
     return true;
+  }
+
+  /* Graphical harm for a person hit, GTA-like: a small
+   * burst at the impact point, a hit mark that lingers a moment, and a
+   * pool on the walking surface under the victim. All three reuse the
+   * shared blood assets; visuals only - the fall, the flee wave and the
+   * crime reports are unchanged. Every effect is scene-level and disposed
+   * on expiry, so nothing leaks into the pedestrian module. */
+  function spawnBlood(point, root, dir) {
+    if (!scene) return;
+    if (RC.bloodSpray && typeof RC.bloodSpray.texture === 'function') {
+      var spray = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: RC.bloodSpray.texture(), transparent: true, depthWrite: false,
+        toneMapped: false
+      }));
+      spray.name = 'blood-spray';
+      spray.position.copy(point);
+      spray.scale.setScalar(0.3);
+      spray.userData.weaponEffect = true;
+      spray.raycast = function () {};
+      /* a sprite takes no light: darken it with the day, as blood-splat does */
+      spray.onBeforeRender = function () {
+        var day = RC.daycycle && RC.daycycle.phase;
+        if (!day) return;
+        var night = (day.from === 'night' ? 1 - day.blend : 0) +
+          (day.to === 'night' ? day.blend : 0);
+        this.material.color.setScalar(1 - 0.8 * Math.min(1, night));
+      };
+      scene.add(spray);
+      effects.push({
+        kind: 'bloodSpray', mesh: spray,
+        t: BLOOD_SPRAY_TIME, dur: BLOOD_SPRAY_TIME
+      });
+    }
+    if (root && RC.bloodSplat && typeof RC.bloodSplat.create === 'function') {
+      var splat = RC.bloodSplat.create();
+      /* ride the wound: kept in the victim's local space so the mark tips
+         over with the body instead of hanging in the air */
+      var world = point.clone().addScaledVector(dir, -0.05);
+      root.updateMatrixWorld();
+      var local = root.worldToLocal(world);
+      splat.position.copy(world);
+      splat.scale.setScalar(0.34);
+      scene.add(splat);
+      effects.push({
+        kind: 'bloodSplat', mesh: splat, root: root, local: local,
+        t: BLOOD_SPLAT_TIME, dur: BLOOD_SPLAT_TIME
+      });
+    }
+    if (root && RC.bloodPool && typeof RC.bloodPool.texture === 'function') {
+      var dl = Math.sqrt(dir.x * dir.x + dir.z * dir.z) || 1;
+      var pool = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.1, 1.1),
+        new THREE.MeshLambertMaterial({
+          map: RC.bloodPool.texture(), color: 0xaaaaaa, transparent: true,
+          opacity: 0, depthWrite: false,
+          polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2
+        })
+      );
+      pool.name = 'blood-pool';
+      pool.rotation.x = -Math.PI / 2;
+      /* under the fallen body, which tips away from the shot */
+      pool.position.set(
+        root.position.x + dir.x / dl * 1.05,
+        root.position.y + 0.04,
+        root.position.z + dir.z / dl * 1.05
+      );
+      pool.userData.weaponEffect = true;
+      pool.raycast = function () {};
+      scene.add(pool);
+      effects.push({
+        kind: 'bloodPool', mesh: pool,
+        t: BLOOD_POOL_TIME, dur: BLOOD_POOL_TIME
+      });
+    }
+    /* cap live blood effects, oldest first */
+    var live = 0, i, e;
+    for (i = 0; i < effects.length; i++) {
+      e = effects[i];
+      if (e.kind === 'bloodSpray' || e.kind === 'bloodSplat' ||
+          e.kind === 'bloodPool') live++;
+    }
+    while (live > BLOOD_MAX) {
+      for (i = 0; i < effects.length; i++) {
+        e = effects[i];
+        if (e.kind !== 'bloodSpray' && e.kind !== 'bloodSplat' &&
+            e.kind !== 'bloodPool') continue;
+        scene.remove(e.mesh);
+        if (e.kind === 'bloodPool') e.mesh.geometry.dispose();
+        /* sprite geometry is shared by every sprite - never dispose it */
+        e.mesh.material.dispose();
+        effects.splice(i, 1);
+        live--;
+        break;
+      }
+    }
   }
 
   /* ---- input ---- */
@@ -1075,6 +1175,7 @@ RC.weapons = (function () {
           state.lastHit = 'person';
           result.hit = 'person';
           result.effect = 'fall';
+          spawnBlood(hit.point, hit.tag.root, dir);
           if (reportPersonHarm(hit.tag.root, origin)) result.star = true;
         } else {
           result.hit = 'person';
@@ -1197,6 +1298,20 @@ RC.weapons = (function () {
       e.t -= dt;
       if (e.kind === 'spark') {
         e.mesh.material.opacity = 0.95 * Math.max(0, e.t / e.dur);
+      } else if (e.kind === 'bloodSpray') {
+        var bk = Math.max(0, e.t / e.dur);
+        e.mesh.material.opacity = 0.95 * bk;
+        e.mesh.scale.setScalar(0.3 + 0.5 * (1 - bk));
+      } else if (e.kind === 'bloodSplat') {
+        if (e.root) {
+          e.root.updateMatrixWorld();
+          e.mesh.position.copy(e.local).applyMatrix4(e.root.matrixWorld);
+        }
+        e.mesh.material.opacity = Math.min(1, e.t / 0.6);
+      } else if (e.kind === 'bloodPool') {
+        var age = e.dur - e.t;
+        e.mesh.material.opacity =
+          0.9 * Math.min(1, age / 0.5) * Math.min(1, e.t / 4);
       } else if (e.kind === 'fall') {
         e.angle = Math.min(FALL_ANGLE, e.angle + FALL_ANGLE * (dt / e.dur));
         var delta = e.angle - e.applied;
@@ -1207,6 +1322,14 @@ RC.weapons = (function () {
       }
       if (e.t <= 0) {
         if (e.kind === 'spark' && scene) {
+          scene.remove(e.mesh);
+          e.mesh.geometry.dispose();
+          e.mesh.material.dispose();
+        } else if ((e.kind === 'bloodSpray' || e.kind === 'bloodSplat') && scene) {
+          /* sprite geometry is shared by every sprite - never dispose it */
+          scene.remove(e.mesh);
+          e.mesh.material.dispose();
+        } else if (e.kind === 'bloodPool' && scene) {
           scene.remove(e.mesh);
           e.mesh.geometry.dispose();
           e.mesh.material.dispose();
@@ -1231,6 +1354,10 @@ RC.weapons = (function () {
     worldTagT = 0;  /* the first update frame scans the world group */
     initAmmo();
     buildPickups();
+    /* a new round starts clean: no blood from the last one */
+    for (var i = 0; i < effects.length; i++) {
+      if (/^blood/.test(effects[i].kind)) effects[i].t = 0;
+    }
     state.equipped = true;
     bindPointer();
     bindKeyLatch();
