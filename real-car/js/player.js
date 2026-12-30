@@ -103,6 +103,8 @@ RC.player = (function () {
   var ownStanding = true;       /* his own car stands as RC.car.mesh */
   var modeBeforeExit = 'chase'; /* camera mode kept across exit() -> enter() */
 
+  var fall = null;              /* while an explosion has him off his feet */
+
   var state = {
     mode: 'foot',              /* 'foot' | 'driving' */
     pos: null,                 /* THREE.Vector3, always the player position */
@@ -362,7 +364,8 @@ RC.player = (function () {
     rig = {
       legL: legL, legR: legR, armL: armL, armR: armR,
       kneeL: hinges.kneeL, kneeR: hinges.kneeR,
-      elbowL: hinges.elbowL, elbowR: hinges.elbowR
+      elbowL: hinges.elbowL, elbowR: hinges.elbowR,
+      body: skinned
     };
     finishFigure(g);
     return g;
@@ -682,6 +685,7 @@ RC.player = (function () {
   function enter() {
     ensureInit();
     if (state.mode !== 'foot') return false;
+    if (fall) return false;
     var c = nearestCar();
     if (!c) return false;
     if (c.kind === 'own' && !c.prop) {
@@ -954,6 +958,7 @@ RC.player = (function () {
   }
 
   function restoreRound() {
+    endFall();
     /* taken cars go back: parked meshes return to the world group,
        jacked traffic meshes leave (the fleet respawns with the round) */
     if (state.car && state.car.kind !== 'own' && state.car.mesh) {
@@ -1018,6 +1023,7 @@ RC.player = (function () {
   /* During custody the arrest scene moves the same skinned player,
      without advancing walking input or taking over its camera. */
   function poseArrest(pos, heading, crouch, reach, seated) {
+    endFall();
     showFigure(true);
     state.pos.copy(pos);
     state.heading = heading;
@@ -1034,6 +1040,171 @@ RC.player = (function () {
     if (contactShadow) {
       contactShadow.visible = seated < 0.4;
       contactShadow.position.set(pos.x, ground + 0.03, pos.z);
+    }
+  }
+
+  /* ---------- thrown down by an explosion ---------- */
+
+  /* Seconds from the blast and the pose reached then. tilt is the whole
+     body, plus is onto the back; plus swings a leg or an arm forward, a
+     knee bends with minus. spread lifts the arms off the sides. */
+  var KNEEL = { at: 2.6, tilt: 0, spine: -0.45, legL: 0, kneeL: -1.5, legR: 1.5, kneeR: -1.5,
+    armL: 0.4, armR: 0.9, elbowL: 0.3, elbowR: 0.5, spread: 0.1 };
+  var UP = { at: 3.3, tilt: 0, spine: 0, legL: 0, kneeL: 0, legR: 0, kneeR: 0,
+    armL: 0, armR: 0, elbowL: 0, elbowR: 0, spread: 0 };
+  var FALL_BACK = [
+    { at: 0.22, tilt: 0.6, spine: -0.35, legL: 0.7, kneeL: -0.5, legR: 0.4, kneeR: -0.3,
+      armL: 1.2, armR: 1.0, elbowL: 0.4, elbowR: 0.4, spread: 0.6 },
+    { at: 0.55, tilt: 1.57, spine: 0, legL: 0.35, kneeL: -0.7, legR: 0.05, kneeR: -0.1,
+      armL: 0, armR: 0, elbowL: 0.25, elbowR: 0.1, spread: 0.7 },
+    { at: 1.5 },
+    { at: 2.05, tilt: 0.35, spine: -0.4, legL: 1.5, kneeL: -1.1, legR: 1.4, kneeR: -0.8,
+      armL: -0.6, armR: -0.6, elbowL: 0, elbowR: 0, spread: 0.25 },
+    { at: 2.32, tilt: 0.05, spine: -0.75, legL: 1.95, kneeL: -2.1, legR: 2, kneeR: -2,
+      armL: 0.7, armR: 0.8, elbowL: 0.3, elbowR: 0.4, spread: 0.15 },
+    KNEEL, UP
+  ];
+  var FALL_FRONT = [
+    { at: 0.22, tilt: -0.6, spine: 0.15, legL: -0.4, kneeL: -0.6, legR: 0, kneeR: -0.4,
+      armL: 1.5, armR: 1.3, elbowL: 0.3, elbowR: 0.3, spread: 0.3 },
+    { at: 0.55, tilt: -1.57, spine: 0, legL: 0, kneeL: -0.1, legR: 0.1, kneeR: -0.35,
+      armL: 2.7, armR: 2.5, elbowL: 0.3, elbowR: 0.5, spread: 0.35 },
+    { at: 1.5 },
+    { at: 2.05, tilt: -1.2, spine: 0, legL: 1.2, kneeL: -1.57, legR: 1.2, kneeR: -1.57,
+      armL: 1.3, armR: 1.3, elbowL: 0, elbowR: 0, spread: 0.1 },
+    KNEEL, UP
+  ];
+  var BONES = ['legL', 'kneeL', 'legR', 'kneeR', 'armL', 'armR', 'elbowL', 'elbowR'];
+  var THROW_TIME = 0.75;        /* s until he has slid to a stop */
+  var BODY_HALF = 1;            /* m, half his length lying down, with room */
+
+  function turnTo(from, to) {
+    return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+  }
+
+  /* Metres free on his way, less half his length: below zero there is a
+     wall or a car so near that he drops back from it. */
+  function throwRoom(dx, dz) {
+    var solid = props.map(function (p) { return p.mesh; });
+    var world = scene.getObjectByName('world');
+    if (world) solid.push(world);
+    if (RC.car && RC.car.mesh) solid.push(RC.car.mesh);
+    ((RC.traffic && RC.traffic.vehicles) || []).forEach(function (v) {
+      if (v && v.mesh) solid.push(v.mesh);
+    });
+    var ray = new THREE.Raycaster(new THREE.Vector3(state.pos.x,
+      groundAt(state.pos.x, state.pos.z) + 0.6, state.pos.z),
+      new THREE.Vector3(dx, 0, dz), 0, 6);
+    var hit = ray.intersectObjects(solid, true)[0];
+    return hit ? hit.distance - BODY_HALF : 6;
+  }
+
+  /* Throw him off his feet along (dx, dz); force is 0 to 1. He lands on
+     his back or his face, whichever the blast makes of it, lies a moment
+     and gets up. Returns where he comes to rest and his figure. */
+  function knockDown(dx, dz, force) {
+    if (state.mode !== 'foot' || !figure || !state.pos) return null;
+    var len = Math.sqrt(dx * dx + dz * dz);
+    if (len > 0.01) { dx /= len; dz /= len; }
+    else { dx = Math.sin(state.heading); dz = Math.cos(state.heading); }
+    var yaw = figure.rotation.y;
+    var front = dx * -Math.sin(yaw) + dz * -Math.cos(yaw) >= 0;
+    var along = Math.atan2(front ? -dx : dx, front ? -dz : dz);
+    var from = { at: 0, tilt: fall ? fall.pose.tilt : 0, spine: 0, spread: 0 };
+    if (rig) {
+      from.spine = rig.armR.parent.rotation.x;
+      from.spread = rig.armR.rotation.z;
+      BONES.forEach(function (b) { from[b] = rig[b].rotation.x; });
+    }
+    var go = Math.min(0.7 + 2.3 * force, throwRoom(dx, dz));
+    fall = {
+      t: 0, keys: [from].concat(front ? FALL_FRONT : FALL_BACK), pose: from,
+      yaw: yaw, turn: turnTo(yaw, along), back: turnTo(along, state.heading),
+      x: state.pos.x, z: state.pos.z, dx: dx * go, dz: dz * go,
+      hop: from.tilt ? 0 : 0.15 + 0.3 * force
+    };
+    state.speed = 0;
+    state.running = false;
+    return { x: fall.x + fall.dx, z: fall.z + fall.dz, figure: figure };
+  }
+
+  /* Upright again at once: a new round, an arrest, or he has got up. */
+  function endFall() {
+    if (!fall) return;
+    fall = null;
+    figure.rotation.set(0, state.heading, 0, 'XYZ');
+    if (rig) {
+      rig.armR.parent.rotation.x = 0;
+      rig.armL.rotation.z = rig.armR.rotation.z = 0;
+    }
+    if (contactShadow) {
+      contactShadow.rotation.y = 0;
+      contactShadow.scale.set(1, 1, 1);
+    }
+  }
+
+  function updateFall(dt) {
+    fall.t += dt;
+    var keys = fall.keys, i = 1;
+    while (i < keys.length && keys[i].at <= fall.t) i++;
+    if (i === keys.length) {
+      footY = groundAt(state.pos.x, state.pos.z);
+      endFall();
+      return;
+    }
+    /* a key without a pose holds the one before it */
+    var a = keys[i - 1], b = keys[i];
+    var k = (fall.t - a.at) / (b.at - a.at);
+    if (i > 2) k = smoothstep(0, 1, k);
+    if (a.tilt === undefined) a = keys[i - 2];
+    if (b.tilt === undefined) b = a;
+    var pose = fall.pose = {};
+    ['tilt', 'spine', 'spread'].concat(BONES).forEach(function (n) {
+      pose[n] = (a[n] || 0) + ((b[n] || 0) - (a[n] || 0)) * k;
+    });
+
+    var slid = 1 - Math.min(1, fall.t / THROW_TIME);
+    slid = 1 - slid * slid;
+    state.pos.x = clamp(fall.x + fall.dx * slid, -BOUNDS, BOUNDS);
+    state.pos.z = clamp(fall.z + fall.dz * slid, -BOUNDS, BOUNDS);
+    /* in the air he turns in line with the throw, getting up he turns back */
+    var yaw = fall.yaw + fall.turn * smoothstep(0, 0.45, fall.t) +
+      fall.back * smoothstep(2.05, 3.2, fall.t);
+    figure.rotation.set(pose.tilt, yaw, 0, 'YXZ');
+    if (rig) {
+      BONES.forEach(function (n) { rig[n].rotation.x = pose[n]; });
+      rig.armR.parent.rotation.x = pose.spine;
+      rig.armL.rotation.z = -pose.spread;
+      rig.armR.rotation.z = pose.spread;
+    }
+
+    /* His hips stay over state.pos and his lowest point on the ground,
+       whatever the limbs do. */
+    footY = groundAt(state.pos.x, state.pos.z);
+    figure.position.set(0, 0, 0);
+    figure.updateMatrixWorld(true);
+    var hips = new THREE.Vector3(0, 0.85, 0), low = -0.12 * Math.abs(Math.sin(pose.tilt));
+    if (rig) {
+      hips.setFromMatrixPosition(rig.legL.matrixWorld)
+        .add(new THREE.Vector3().setFromMatrixPosition(rig.legR.matrixWorld)).multiplyScalar(0.5);
+      var count = rig.body.geometry.attributes.position.count, p = new THREE.Vector3();
+      low = Infinity;
+      for (var v = 0; v < count; v += Math.max(1, Math.floor(count / 400))) {
+        rig.body.getVertexPosition(v, p).applyMatrix4(rig.body.matrixWorld);
+        low = Math.min(low, p.y);
+      }
+    } else {
+      hips.applyQuaternion(figure.quaternion);
+    }
+    var air = Math.min(1, fall.t / 0.55);
+    figure.position.set(state.pos.x - hips.x,
+      footY - low + fall.hop * 4 * air * (1 - air), state.pos.z - hips.z);
+
+    if (contactShadow) {
+      contactShadow.visible = true;
+      contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
+      contactShadow.rotation.y = figure.rotation.y;
+      contactShadow.scale.set(1, 1, 1 + Math.abs(Math.sin(pose.tilt)));
     }
   }
 
@@ -1191,6 +1362,19 @@ RC.player = (function () {
       return;
     }
 
+    if (fall) {
+      updateFall(dt);
+      if (RC.camera && typeof RC.camera.update === 'function') {
+        RC.camera.update(dt, {
+          pos: state.pos, heading: followYaw === null ? state.heading : followYaw,
+          speed: 0, aim: false
+        });
+      }
+      updateFleers(dt);
+      syncTouchButton(false);
+      return;
+    }
+
     /* on foot */
     var inp = (RC.core && RC.core.input && RC.core.input.state) ?
       RC.core.input.state() : { steer: 0, throttle: 0, brake: 0 };
@@ -1322,6 +1506,9 @@ RC.player = (function () {
     reset: reset,
     syncTouchButton: syncTouchButton,
     poseArrest: poseArrest,
+    knockDown: knockDown,
+    /* true from the blast until he stands again */
+    get down() { return !!fall; },
     state: state,
     /* Read-only diagnostic for the HUD's out-of-range enter hint: true
        when any enterable car is within ENTER_RADIUS right now. The phone
