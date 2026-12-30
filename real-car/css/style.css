@@ -373,6 +373,21 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   .unit { font-size: 10px; }
   .gear-label { font-size: 9px; }
   .gear { font-size: 18px; }
+  /* Phone cockpit view only: the DOM dash lives in the sky strip between
+     the compact top-left map and the right-hand button column (hud.js
+     applyDashPlacement centers it there). The full-size dash is wider
+     than that strip on a 390px phone, so the map covered the speed dial;
+     the dial and readout tighten up in this view only. Chase view,
+     landscape and desktop keep their sizes. */
+  body.cockpit-view .dash { gap: 4px; padding: 4px 6px; }
+  body.cockpit-view .speedo { width: 60px; height: 50px; }
+  body.cockpit-view .readout { min-width: 0; gap: 2px; }
+  body.cockpit-view .speed-box { gap: 3px; }
+  body.cockpit-view .speed { font-size: 19px; min-width: 34px; }
+  body.cockpit-view .unit { font-size: 9px; }
+  body.cockpit-view .gear-box { gap: 4px; }
+  body.cockpit-view .gear-label { font-size: 8px; }
+  body.cockpit-view .gear { font-size: 15px; min-width: 16px; }
   .top-right { top: 104px; left: 8px; right: auto; gap: 6px; align-items: flex-start; }
   .stars { padding: 5px 7px; gap: 3px; }
   .stars-label { display: none; }
@@ -468,9 +483,20 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
     left: 50%;
     right: auto;
     transform: translateX(-50%);
-    /* never reach left of x 160: the map sits at 66-150 below the stars,
-       and a wrapped (multi-line) quest text must stay clear of it */
     max-width: min(44vw, calc(100vw - 320px));
+  }
+  /* Chase view and on foot: center a wrapped mission between the map's right
+     edge (66 + 146px) and the Camera column (76vw), with 8px gutters. */
+  @media (min-width: 460px) {
+    body:not(.cockpit-view) .objective {
+      left: 220px;
+      right: calc(24vw + 8px);
+      width: fit-content;
+      max-width: 44vw;
+      margin-inline: auto;
+      background: #172331;
+      transform: none;
+    }
   }
   .dealership-msg {
     top: 56vh;

@@ -253,11 +253,16 @@ RC.carLod = (function () {
     });
     mesh.visible = false;
     /* All full-detail content moves under one sub-group at the group
-     * origin, so a single visibility flag swaps the whole car; local
-     * transforms are preserved exactly. */
+     * origin, so a single visibility flag swaps the whole car. Effects
+     * marked lodPersistent stay outside so they show in both versions;
+     * local transforms are preserved exactly. */
     var full = new THREE.Group();
     full.name = 'lod-full';
-    while (entry.group.children.length) full.add(entry.group.children[0]);
+    for (var i = entry.group.children.length - 1; i >= 0; i--) {
+      var child = entry.group.children[i];
+      if (child.userData.lodPersistent) continue;
+      full.add(child);
+    }
     entry.group.add(full);
     entry.group.add(mesh);
     /* Match the packed car's size exactly: the primitive shapes differ
