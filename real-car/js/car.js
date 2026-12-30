@@ -442,6 +442,7 @@ RC.car = (function () {
       var plane = state.pos.y + terrainRoll * ww.x - terrainPitch * ww.z;
       ww.node.position.y = ww.restY + (wheelH[j] - plane);
     }
+    RC.bodyAttitude.update(dt, snap, state, latVel, bodyTilt, wheelRest, terrainPitch, terrainRoll, tuning.bodyRoll);
     if (contactShadow && exterior) {
       contactShadow.position.y = targetY - state.pos.y + 0.04;
       updateShadow();
@@ -955,10 +956,6 @@ RC.car = (function () {
     terrainRoll = 0;
     terrainPitch = 0;
     applyTerrain(0, true);
-    if (bodyTilt) {
-      bodyTilt.rotation.x = terrainPitch;
-      bodyTilt.rotation.z = terrainRoll;
-    }
     for (var i = 0; i < wheels.length; i++) {
       wheels[i].rotation.y = 0;
       if (wheels[i].userData.spin) wheels[i].userData.spin.rotation.x = 0;
@@ -1134,13 +1131,6 @@ RC.car = (function () {
     sync();
 
     /* visuals */
-    var latAccel = absV * turnRate(v) * Math.abs(steer) * grip;
-    var rollMax = tuning.maxSpeed * tuning.steerHighSpeed;
-    var rollDeg = tuning.bodyRoll * clamp(latAccel / rollMax, 0, 1);
-    if (bodyTilt) {
-      bodyTilt.rotation.x = terrainPitch;
-      bodyTilt.rotation.z = steer * rollDeg * Math.PI / 180 + terrainRoll;
-    }
 
     var steerVis = steer * STEER_VIS_MAX * (1 - 0.6 * clamp(absV / tuning.maxSpeed, 0, 1));
     var spin = (v * dt);
