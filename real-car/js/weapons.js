@@ -640,6 +640,34 @@ RC.weapons = (function () {
      the player is on foot and his figure is visible; inside the car
      the edge and the voice carry it. */
   var PLAYER_BLAST_RADIUS = 8;   /* m — matches car.js BLAST_RADIUS */
+  var STAGGER_TIME = 2;          /* s the flinch holds before he recovers */
+  var staggerT = 0, staggerDeep = 0, staggerReach = 0, staggerPose = false;
+  function updateStagger(dt) {
+    var ps = RC.player && RC.player.state;
+    var live = ps && ps.mode === 'foot' && ps.pos &&
+      (!RC.app || !RC.app.getState || RC.app.getState() === 'play');
+    if (staggerT > 0 && live) {
+      staggerT = Math.max(0, staggerT - dt);
+      var gone = STAGGER_TIME - staggerT;
+      var k = Math.min(1, gone / 0.25, staggerT / 0.7);
+      k = k * k * (3 - 2 * k);
+      /* The flinch of a player hit by the police: knees buckle, arms fly
+         up, and he cannot walk meanwhile. The crouch stays shallow on
+         purpose — a deep sink lifts his back out of the chase camera's
+         obstacle ray, which his own body grazes while standing, and the
+         camera would drift out and snap back. */
+      RC.player.poseArrest(ps.pos, ps.heading,
+        k * staggerDeep, k * staggerReach, 0);
+      staggerPose = k > 0;
+      return;
+    }
+    if (staggerPose && live) {
+      /* one clean standing call, so no leaned bone outlives the flinch */
+      RC.player.poseArrest(ps.pos, ps.heading, 0, 0, 0);
+      staggerPose = false;
+    }
+    staggerT = 0;
+  }
   function playerBlastHarm(distance) {
     if (!(distance >= 0) || distance >= PLAYER_BLAST_RADIUS) return;
     var intensity = 1 - distance / PLAYER_BLAST_RADIUS;
@@ -655,6 +683,9 @@ RC.weapons = (function () {
        ground pool, the same effect kinds person hits use. */
     var gy = RC.car && typeof RC.car.groundHeight === 'function' ?
       RC.car.groundHeight(ps.pos.x, ps.pos.z) : ps.pos.y;
+    staggerT = STAGGER_TIME;
+    staggerDeep = 0.45 + 0.25 * intensity;
+    staggerReach = 0.9 + 0.4 * intensity;
     var at = new THREE.Vector3(ps.pos.x, gy + 1.27, ps.pos.z);
     spawnBlood(at, null, new THREE.Vector3(0, 0, 1));
     if (RC.bloodSplat && typeof RC.bloodSplat.create === 'function') {
@@ -1307,6 +1338,7 @@ RC.weapons = (function () {
   }
 
   function update(dt) {
+    updateStagger(dt);
     if (!(dt > 0)) return;
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
 
