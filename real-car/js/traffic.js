@@ -28,7 +28,7 @@
  *   arcs the road builder draws (circumcircle through the chain nodes,
  *   sampled), so ramp traffic curves instead of cutting the chord.
  * - Keeps right: lane center offset +1.75 m from the centerline on the
- *   right-hand side of the travel direction (map sec.1).
+ *   right-hand side of travel, centred on single-lane ramps.
  * - Obeys lights: approaching a signalized node, RC.world.lightState(
  *   nodeId, dir) is queried with the travel direction; red (and yellow
  *   when far enough to stop) holds the vehicle at the stop line, green
@@ -268,15 +268,13 @@ RC.traffic = (function () {
       var thM = Math.atan2(M.z - circle.z, M.x - circle.x);
       var thB = Math.atan2(B.z - circle.z, B.x - circle.x);
       var sweep = angDiff(thM - thA) + angDiff(thB - thM);
-      var S = 24, pts = [];
-      for (var s = 0; s <= S; s++) {
-        var th = thA + sweep * s / S;
-        pts.push({ x: circle.x + circle.r * Math.cos(th), z: circle.z + circle.r * Math.sin(th) });
-      }
-      var per = S / (chain.length - 1);
+      /* Sample the circle itself so yaw follows the tangent continuously. */
+      var step = sweep / (chain.length - 1);
       for (var c = 0; c + 1 < chain.length; c++) {
-        var seg = pts.slice(Math.round(c * per), Math.round((c + 1) * per) + 1);
-        polylines[edgeKey(chain[c], chain[c + 1])] = makePoly(seg);
+        polylines[edgeKey(chain[c], chain[c + 1])] = {
+          circle: circle, start: thA + step * c, sign: step < 0 ? -1 : 1,
+          len: Math.abs(step) * circle.r
+        };
       }
     }
   }
@@ -284,6 +282,15 @@ RC.traffic = (function () {
   function samplePoly(poly, d) {
     if (d < 0) d = 0;
     if (d > poly.len) d = poly.len;
+    if (poly.circle) {
+      var arc = poly.circle;
+      var angle = poly.start + poly.sign * d / arc.r;
+      var cos = Math.cos(angle), sin = Math.sin(angle);
+      return {
+        x: arc.x + arc.r * cos, z: arc.z + arc.r * sin,
+        fx: -poly.sign * sin, fz: poly.sign * cos
+      };
+    }
     var i = 0;
     while (i < poly.cum.length - 2 && poly.cum[i + 1] < d) i++;
     var segLen = poly.cum[i + 1] - poly.cum[i];
@@ -341,7 +348,8 @@ RC.traffic = (function () {
     /* right of travel = (-fz, fx); lane center on the right, plus the
        avoidance swerve (0 when no collision course) */
     var rx = -f.z, rz = f.x;
-    var off = LANE + (v.swerve || 0);
+    /* One-way ramps have a single lane centred on the arc. */
+    var off = (poly.circle ? 0 : LANE) + (v.swerve || 0);
     v.x = s.x + rx * off;
     v.z = s.z + rz * off;
     v.fx = f.x; v.fz = f.z;
@@ -1142,6 +1150,9 @@ RC.traffic = (function () {
     var early = (v.type === 'cruiser' ||
       (v.mesh && v.mesh.userData && v.mesh.userData.sirenActive))
       ? 0 : Math.min(TURN_LEAD, poly.len / 2);
+    /* The midpoint of a continuous ramp is not a junction. */
+    var midRamp = poly.circle && nodes[endNode].class === 'ramp';
+    if (midRamp) early = 0;
     if (!v.turn && v.progress >= poly.len - early) {
       var overflow = Math.max(0, v.progress - poly.len);
       var fromX = v.x, fromZ = v.z;
@@ -1150,7 +1161,7 @@ RC.traffic = (function () {
       var np = polylines[edgeKey(v.edge.a, v.edge.b)];
       if (!np) { v.dead = true; return; }
       v.progress = Math.min(overflow, np.len);
-      startTurn(v, fromX, fromZ, fromH);
+      if (!midRamp) startTurn(v, fromX, fromZ, fromH);
     }
 
     placeVehicle(v);
@@ -1340,7 +1351,19 @@ RC.traffic = (function () {
   }
 
   function removeVehicle(v) {
-    if (v.mesh && v.mesh.parent) v.mesh.parent.remove(v.mesh);
+    if (v.mesh) {
+      if (v.mesh.parent) v.mesh.parent.remove(v.mesh);
+      /* Each vehicle owns its geometry and materials. Packed textures
+         are shared across the fleet and stay in the asset cache. */
+      v.mesh.traverse(function (o) {
+        if (o.geometry) o.geometry.dispose();
+        if (Array.isArray(o.material)) {
+          o.material.forEach(function (m) { m.dispose(); });
+        } else if (o.material) {
+          o.material.dispose();
+        }
+      });
+    }
     v.dead = true;
   }
 

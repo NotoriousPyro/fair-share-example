@@ -228,6 +228,54 @@ RC.data.missions = {
         success: { type: "stop", poi: "airport", belowKmh: 5 }
       },
       rules: { replayable: true, failState: null, restartFromPauseMenu: true }
+    },
+    {
+      id: "lostAndFound",
+      title: "Lost and Found",
+      giver: "station",
+      giverName: "Alex at the station",
+      destination: "blueHouse",
+      objectiveTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Lost and Found", field: "Objective" },
+      objectiveText: "A girl left her violin on the train. Follow the marker to the blue house and return it.",
+      successTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Lost and Found", field: "Success" },
+      successText: "Violin returned. She plays you a tune.",
+      triggers: {
+        start: { type: "stop", poi: "station", belowKmh: 5 },
+        success: { type: "stop", poi: "blueHouse", belowKmh: 5 }
+      },
+      rules: { replayable: true, failState: null, restartFromPauseMenu: true }
+    },
+    {
+      id: "spareKey",
+      title: "Spare Key",
+      giver: "shop",
+      giverName: "Mara at the corner shop",
+      destination: "hospital",
+      objectiveTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Spare Key", field: "Objective" },
+      objectiveText: "Mara’s brother locked his keys in the car. Follow the marker to the hospital and give him the spare key.",
+      successTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Spare Key", field: "Success" },
+      successText: "Key delivered. He gets the door open.",
+      triggers: {
+        start: { type: "stop", poi: "shop", belowKmh: 5 },
+        success: { type: "stop", poi: "hospital", belowKmh: 5 }
+      },
+      rules: { replayable: true, failState: null, restartFromPauseMenu: true }
+    },
+    {
+      id: "endOfShift",
+      title: "End of Shift",
+      giver: "hospital",
+      giverName: "Nurse Ada at the hospital",
+      destination: "station",
+      objectiveTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "End of Shift", field: "Objective" },
+      objectiveText: "Ada’s shift is over. Follow the marker and drop her off at the station for the train home.",
+      successTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "End of Shift", field: "Success" },
+      successText: "Ada waves from the platform. Ride complete.",
+      triggers: {
+        start: { type: "stop", poi: "hospital", belowKmh: 5, picksUpPassenger: "Ada" },
+        success: { type: "stop", poi: "station", belowKmh: 5 }
+      },
+      rules: { replayable: true, failState: null, restartFromPauseMenu: true }
     }
   ]
 };
