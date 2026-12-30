@@ -276,6 +276,49 @@
       pair.attach(g.getObjectByName('rail-gravel'));
       pair.remove(g);
     });
+    /* Buffer stops at all four track ends — real end-of-track furniture:
+       red buffer heads butted to the rail ends at rail height, a red top
+       beam on two dark posts, back struts and a ground tie, all connected
+       and grounded. Axis-aligned boxes merged per material into one mesh
+       each, so the four stops cost two draws. Built in pair space so they
+       follow the pair placement. */
+    var unitBox = new THREE.BoxGeometry(1, 1, 1);
+    var stopRed = [], stopDark = [];
+    function stopBox(list, x, y, z, sx, sy, sz) {
+      list.push(new THREE.Matrix4().compose(
+        new THREE.Vector3(x, y, z), new THREE.Quaternion(),
+        new THREE.Vector3(sx, sy, sz)));
+    }
+    [-1, 1].forEach(function (side) {
+      var cx = side * half;
+      [-1, 1].forEach(function (end) {
+        var ez = end * (L / 2), out = end;
+        /* red: buffer heads butted to the rail ends, top beam */
+        stopBox(stopRed, cx - GAUGE / 2, 0.4, ez + out * 0.17, 0.36, 0.4, 0.34);
+        stopBox(stopRed, cx + GAUGE / 2, 0.4, ez + out * 0.17, 0.36, 0.4, 0.34);
+        stopBox(stopRed, cx, 0.95, ez + out * 0.46, 2.7, 0.3, 0.24);
+        /* dark: cross member, posts, back struts, ground tie */
+        stopBox(stopDark, cx, 0.34, ez + out * 0.46, 2.7, 0.22, 0.24);
+        stopBox(stopDark, cx - 1.15, 0.525, ez + out * 0.46, 0.24, 1.05, 0.24);
+        stopBox(stopDark, cx + 1.15, 0.525, ez + out * 0.46, 0.24, 1.05, 0.24);
+        stopBox(stopDark, cx - 1.15, 0.3, ez + out * 1.01, 0.2, 0.2, 1.0);
+        stopBox(stopDark, cx + 1.15, 0.3, ez + out * 1.01, 0.2, 0.2, 1.0);
+        stopBox(stopDark, cx, 0.14, ez + out * 1.46, 2.5, 0.28, 0.2);
+        /* footprint for car.js: the stop is solid */
+        var solid = new THREE.Object3D();
+        solid.name = 'rail_stop';
+        solid.position.set(cx, 0, ez + out * 0.78);
+        solid.userData.size = { x: 2.7, z: 1.56, height: 1.1 };
+        pair.add(solid);
+      });
+    });
+    var stopRedMesh = prep(new THREE.Mesh(mergeCopies(unitBox, stopRed), mat('#a03028', 0.6, 0.3)));
+    stopRedMesh.name = 'rail-stop-red';
+    pair.add(stopRedMesh);
+    var stopDarkMesh = prep(new THREE.Mesh(mergeCopies(unitBox, stopDark), mat('#3f3f42', 0.7, 0.4)));
+    stopDarkMesh.name = 'rail-stop-dark';
+    pair.add(stopDarkMesh);
+    unitBox.dispose();
     pair.updateMatrixWorld(true);
     var s = new THREE.Box3().setFromObject(pair).getSize(new THREE.Vector3());
     pair.userData.size = { x: s.x, z: s.z, height: s.y };
