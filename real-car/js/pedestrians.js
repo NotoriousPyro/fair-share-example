@@ -1422,5 +1422,5 @@ RC.pedestrians = (function () {
     time = 0;
   }
 
-  return { update: update, reset: reset };
+  return { update: update, reset: reset, rigWalker: rigWalker };
 })();
