@@ -349,6 +349,7 @@ RC.app = (function () {
       if (!onFoot) RC.camera.update(dt, RC.car.state);
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
+      if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
