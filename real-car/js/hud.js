@@ -1689,17 +1689,20 @@ RC.hud = (function () {
        the button only drives the same interact key, labeled Garage */
     var garage = RC.garage && typeof RC.garage.hint === 'function' ?
       RC.garage.hint() : null;
+    /* ...and sells the stolen goods at the cash and carry (fence-shop.js) */
+    var fence = RC.fenceShop && typeof RC.fenceShop.hint === 'function' ?
+      RC.fenceShop.hint() : null;
     if (buyBtn) {
-      var showBuy = phone && (inRange || !!dealer || !!garage);
+      var showBuy = phone && (inRange || !!dealer || !!garage || !!fence);
       buyBtn.style.display = showBuy ? '' : 'none';
       if (showBuy) {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
           label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
-            (dealer ? 'Buy $' + dealer.price : 'Garage');
+            (dealer ? 'Buy $' + dealer.price : (garage ? 'Garage' : 'Sell all'));
         }
         if (!inRange) {
-          var extra = dealer || garage;
+          var extra = dealer || garage || fence;
           buyBtn.style.opacity = extra && extra.reason ? '0.55' : '';
         }
       }
