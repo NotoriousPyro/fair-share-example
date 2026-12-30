@@ -177,10 +177,15 @@ RC.models.cockpit = (function () {
     /* cluster face panel, slightly proud of the dash face */
     cluster.add(box(0.38, 0.15, 0.045, lambert(0x0b0d11), 0, 0.935, -0.6975));
 
-    var maxKmh = 180;   /* tuning car.maxSpeed 50 m/s */
+    /* At least 220 km/h: with both engine tiers the car tops out near
+       209 (tuning maxSpeed x1.16), and the cluster is built before any
+       purchase, so the derived value alone would pin the needle at top
+       speed. */
+    var maxKmh = 220;
     if (RC.data && RC.data.tuning && RC.data.tuning.car &&
         RC.data.tuning.car.maxSpeed) {
-      maxKmh = Math.ceil(RC.data.tuning.car.maxSpeed * 3.6 / 20) * 20;
+      maxKmh = Math.max(220,
+        Math.ceil(RC.data.tuning.car.maxSpeed * 3.6 / 20) * 20);
     }
     var speedo = gauge(0.072, 2.3, 0x3fa9ff,
       dialFace(0.072, maxKmh, maxKmh > 160 ? 40 : 20, 2, 'km/h'));
@@ -286,7 +291,8 @@ RC.models.cockpit = (function () {
      a stalk towards the dash. Pre-offset to the driver side (DRIVER_X) so
      it sits in front of the driver seat, not the cabin center. Center at
      (DRIVER_X, 0.96, -0.60), about 0.6 m from the eye, tilted back;
-     spokes at 10 and 2 o'clock plus 6 o'clock leave the gauge band clear. */
+     spokes at 7:30 and 4:30 plus 6 o'clock, lowered from 10 and 2 so
+     they clear the instrument cluster dial faces. */
   function wheel() {
     var g = new THREE.Group();
     g.name = 'cockpit-wheel';
@@ -316,13 +322,17 @@ RC.models.cockpit = (function () {
 
     var spokeMat = lambert(0x9aa0a8);
     var spokeGeo = new THREE.BoxGeometry(0.13, 0.028, 0.018);
+    /* Upper pair lowered to 7:30 and 4:30: at 10 and 2 they crossed
+       both dial faces from the driver's eye, right where the needles
+       point at mid speed; 9 and 8 o'clock still clipped the dial
+       centers and lower faces, this angle clears the cluster. */
     var spokeL = new THREE.Mesh(spokeGeo, spokeMat);
-    spokeL.position.set(-0.074, 0.0425, 0.004);
-    spokeL.rotation.z = 2.62;
+    spokeL.position.set(-0.0603, -0.0603, 0.004);
+    spokeL.rotation.z = 3.927;
     spin.add(spokeL);
     var spokeR = new THREE.Mesh(spokeGeo, spokeMat);
-    spokeR.position.set(0.074, 0.0425, 0.004);
-    spokeR.rotation.z = 0.52;
+    spokeR.position.set(0.0603, -0.0603, 0.004);
+    spokeR.rotation.z = -0.785;
     spin.add(spokeR);
     spin.add(box(0.028, 0.13, 0.018, spokeMat, 0, -0.085, 0.004));
 
