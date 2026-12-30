@@ -155,6 +155,7 @@ RC.car = (function () {
   var DEG = Math.PI / 180;
   var HANDBRAKE_YAW = 1.1;          /* rear slides outward under lock */
   var HANDBRAKE_STOP = 0.40;        /* share of rear friction used to slow */
+  var LAUNCH_SLIP_MAX = 0.75;      /* dry launch feel alone leaves no rubber */
   var LAUNCH_SLIP_SPEED = 7;        /* m/s over which launch slip fades */
   var LOOSE_SLIP_SPEED = 20;        /* m/s over which loose-surface slip fades */
   var SLIP_REF_SPEED = 6;           /* road-speed equivalent of full drive slip */
@@ -1254,7 +1255,7 @@ RC.car = (function () {
        car whose wheels these are not. Front wheels mark under drive
        slip, rear wheels under a handbrake or power slide. */
     var active = driving && root && root.visible && !groundGrass;
-    var frontOn = active && driveSlip > 0.2;
+    var frontOn = active && driveSlip > LAUNCH_SLIP_MAX;
     var rearOn = active && ((state.handbrake && Math.abs(state.speed) > 1.5) ||
       (sliding && Math.abs(latVel) > 1.2));
     var wp = { x: 0, z: 0 };
@@ -1281,7 +1282,7 @@ RC.car = (function () {
         }
         pts.push([wp.x, wp.z]);
         if (pts.length > 240) pts.shift();
-        if (puffNow && (!front || driveSlip > 0.35)) {
+        if (puffNow) {
           /* behind and just outside the tyre, or the body hides it */
           var out = wheelRest[i].x < 0 ? -0.45 : 0.45;
           emitPuff(wp.x + backX * 0.35 + backZ * out,
@@ -2351,7 +2352,7 @@ RC.car = (function () {
       var launch = 1 - clamp(v / LAUNCH_SLIP_SPEED, 0, 1);
       var loose = clamp((grip.asphaltDry - mu) / 0.35, 0, 1) *
         (1 - clamp(v / LOOSE_SLIP_SPEED, 0, 1));
-      spinTarget = Math.min(1.1, 0.75 * launch + 0.55 * loose);
+      spinTarget = Math.min(1.1, LAUNCH_SLIP_MAX * launch + 0.55 * loose);
     }
     driveSlip += (spinTarget - driveSlip) *
       (1 - Math.exp(-(spinTarget > driveSlip ? 8 : 6) * dt));
