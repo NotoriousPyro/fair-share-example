@@ -433,10 +433,27 @@ RC.car = (function () {
 
   /* Raised ground meshes collected once from the world subtree: kerb
      strips and corner arcs (RC.roads.build tags them userData.kind
-     'sidewalk') and the backdrop hill ridges (LOD groups named
-     'hill-ridge'). Every other driveable surface (road ribbons,
+     'sidewalk'), porches, steps and platforms of the buildings and the
+     backdrop hill ridges (LOD groups named 'hill-ridge'). Every other driveable surface (road ribbons,
      junction patches, gravel shoulders, grass) sits within 2.5 cm of
      y=0, so only these change the height the car rides at. */
+  var STEP_MAX = 0.35;          /* m: flat building parts up to here are ground */
+
+  /* The building this mesh belongs to, or null. Of a building with bands
+     only the near one counts, whichever the camera shows. */
+  function buildingOf(o, world) {
+    for (var part = o, p = o.parent; p && p !== world; part = p, p = p.parent) {
+      if (BUILDING_NAMES[p.name] || p.userData.floorY !== undefined) {
+        if (!p.isLOD) {
+          if (p.parent && p.parent.isLOD) continue;
+          return p;
+        }
+        return part === p.levels[0].object ? p : null;
+      }
+    }
+    return null;
+  }
+
   function buildKerbGrid() {
     var scene = root && root.parent;
     var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
@@ -451,7 +468,8 @@ RC.car = (function () {
     world.traverse(function (o) {
       if (!o.isMesh) return;
       var grid = kerbGrid;
-      if (o.userData.kind !== 'sidewalk') {
+      var building = o.userData.kind !== 'sidewalk' && buildingOf(o, world);
+      if (o.userData.kind !== 'sidewalk' && !building) {
         /* Hill ridges: skip the LOD bands the camera is not showing
            (every band carries the same geometry). They index into their
            own grid so the shadow can tell hill ground from road/kerb. */
@@ -482,6 +500,8 @@ RC.car = (function () {
         var b = vertices[index ? index.getX(j + 1) : j + 1];
         var c = vertices[index ? index.getX(j + 2) : j + 2];
         if ((b.z - a.z) * (c.x - a.x) <= (b.x - a.x) * (c.z - a.z)) continue;
+        if (building && (Math.max(a.y, b.y, c.y) > STEP_MAX ||
+            Math.max(a.y, b.y, c.y) - Math.min(a.y, b.y, c.y) > 0.01)) continue;
         var minX = Math.floor(Math.min(a.x, b.x, c.x) / KERB_CELL);
         var maxX = Math.floor(Math.max(a.x, b.x, c.x) / KERB_CELL);
         var minZ = Math.floor(Math.min(a.z, b.z, c.z) / KERB_CELL);
