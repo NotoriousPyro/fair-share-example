@@ -77,7 +77,7 @@ window.addEventListener('DOMContentLoaded', function () {
      with or without the FPS part (leader report: both were only
      findable by digging through Settings) */
   function versionTag() {
-    return 'v' + ((window.RC && RC.version) || 'unknown');
+    return (RC.version || 'unknown') + ' · build ' + (RC.build || 'dev');
   }
 
   function measure(now) {

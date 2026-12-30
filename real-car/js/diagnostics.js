@@ -21,7 +21,7 @@ window.addEventListener('DOMContentLoaded', function () {
 
   var version = document.createElement('div');
   version.style.cssText = 'font:14px sans-serif;opacity:0.85;margin:2px 0 8px';
-  version.textContent = 'Version ' + (RC.version || 'unknown');
+  version.textContent = (RC.version || 'unknown') + ' · build ' + (RC.build || 'dev');
   block.appendChild(version);
 
   var gpu = RC.core && RC.core.renderer ? gpuName(RC.core.renderer) : 'n/a';
@@ -68,7 +68,7 @@ window.addEventListener('DOMContentLoaded', function () {
     var menuLine = document.createElement('div');
     menuLine.id = 'menu-version';
     menuLine.style.cssText = 'font:12px monospace;opacity:0.75;margin-top:10px;text-align:center';
-    menuLine.textContent = 'Version ' + (RC.version || 'unknown');
+    menuLine.textContent = (RC.version || 'unknown') + ' · build ' + (RC.build || 'dev');
     menuBox.appendChild(menuLine);
     if (RC.core && RC.core.softwareRenderer(gpu)) {
       var slow = document.createElement('div');
@@ -92,7 +92,7 @@ window.addEventListener('DOMContentLoaded', function () {
         if (now - mStart >= 500) {
           var showFps = !!(RC.save && typeof RC.save.load === 'function' &&
             RC.save.load().showFPS);
-          menuLine.textContent = 'Version ' + (RC.version || 'unknown') +
+          menuLine.textContent = (RC.version || 'unknown') + ' · build ' + (RC.build || 'dev') +
             (showFps ? ' · ' + Math.round(mFrames * 1000 / (now - mStart)) + ' FPS' : '');
           mStart = now;
           mFrames = 0;
@@ -172,6 +172,7 @@ window.addEventListener('DOMContentLoaded', function () {
     var lines = [
       'Real Car diagnostics',
       'version: ' + (RC.version || 'unknown'),
+      'build: ' + (RC.build || 'dev'),
       'fps driving: ' + (drive ? drive.fps.toFixed(1) + ' avg, ' + drive.ms.toFixed(1) +
         ' ms/frame, last 2 s before the pause' : 'not measured, drive for 2 s first'),
       'fps paused: ' + fps.toFixed(1) + ' avg, ' + frameMs.toFixed(1) + ' ms/frame over ' +
