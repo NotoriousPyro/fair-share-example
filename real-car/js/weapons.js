@@ -25,9 +25,10 @@
  *
  * Hit classification seam: a shootable object carries
  * userData.weaponTarget = 'car' | 'prop' | 'person' on itself or on one
- * of its ancestors (the world join tags vehicles, props and pedestrian
- * roots; never tag the player's own model). Untagged geometry (walls,
- * ground) stops the bullet without damage. A hit car or prop gets a
+ * of its ancestors (the pedestrian module tags its roots, this module
+ * marks the cars below; never tag the player's own model). Untagged
+ * geometry (walls, ground) stops the bullet without damage. A hit car
+ * or prop gets a
  * spark decal at the impact point plus an impact sound. A hit person
  * tips over away from the shooter over 0.5 s — non-graphic, no wound
  * detail — once (userData.shotDown guards repeats), and an optional
@@ -148,6 +149,7 @@ RC.weapons = (function () {
   var fireHoldUntilRelease = false; /* a press that closed a card is not a shot */
   var downInfo = null;
   var effects = [];
+  var worldTagT = 0;       /* s until the next parked-car scan */
   var flash = null;
   var gunBuffer = null;
   var gunContext = null;
@@ -229,6 +231,61 @@ RC.weapons = (function () {
       if (Math.sqrt(dx * dx + dz * dz) <= radius) n++;
     });
     return n;
+  }
+
+  /* ---- car target marking ----
+   * Only the pedestrian module tags its roots, so a shot at a car
+   * stopped dead on untagged bodywork: no spark, no sound. Mark the
+   * car roots here from the lists the other modules already expose —
+   * moving traffic, the player's own car, the standing twins player.js
+   * leaves when he takes a foreign car, the world group's parked cars
+   * (the same position rule player.js uses to find them) and the
+   * dealership's display cars. A taken car keeps its tag when it
+   * leaves the world group. The walking player stands in no list, so
+   * his own model is never tagged. */
+
+  function markCar(root) {
+    if (root && root.userData && !root.userData.weaponTarget) {
+      root.userData.weaponTarget = 'car';
+    }
+  }
+
+  function tagMovingCars() {
+    var vehicles = (RC.traffic && RC.traffic.vehicles) || [];
+    for (var i = 0; i < vehicles.length; i++) {
+      if (vehicles[i]) markCar(vehicles[i].mesh);
+    }
+    if (RC.car) markCar(RC.car.mesh);
+    if (!scene) return;
+    var kids = scene.children;
+    for (var k = 0; k < kids.length; k++) {
+      if (kids[k].name === 'standing-car') markCar(kids[k]);
+    }
+  }
+
+  function tagWorldCars() {
+    if (!scene || typeof scene.getObjectByName !== 'function') return;
+    var world = scene.getObjectByName('world');
+    if (!world) return;
+    var entries = (RC.data && RC.data.parkedCars) || [];
+    var kids = world.children;
+    for (var i = 0; i < kids.length; i++) {
+      var o = kids[i];
+      if (o.name && o.name.indexOf('dealership-stock-') === 0) {
+        markCar(o);
+        continue;
+      }
+      if (!o.children.length) continue;
+      for (var e = 0; e < entries.length; e++) {
+        var en = entries[e];
+        if (en && typeof en.x === 'number' &&
+            Math.abs(o.position.x - en.x) < 0.75 &&
+            Math.abs(o.position.z - en.z) < 0.75) {
+          markCar(o);
+          break;
+        }
+      }
+    }
   }
 
   /* ---- crime reporting ---- */
@@ -457,6 +514,15 @@ RC.weapons = (function () {
         e.mesh.geometry.dispose();
         e.mesh.material.dispose();
       }
+    }
+  }
+
+  /* The standalone impact-spark module lays its ballistic burst on top
+     of the decal and sound; until that file loads, the decal above
+     still marks the hit on its own. */
+  function spawnImpactBurst(point, normal) {
+    if (RC.impactSpark && typeof RC.impactSpark.spawn === 'function') {
+      RC.impactSpark.spawn(point, normal);
     }
   }
 
@@ -885,6 +951,7 @@ RC.weapons = (function () {
       } else if (hit.tag.kind === 'car' || hit.tag.kind === 'prop') {
         spawnSpark(hit.point, hit.normal);
         playImpact();
+        spawnImpactBurst(hit.point, hit.normal);
         state.lastHit = hit.tag.kind;
         result.hit = hit.tag.kind;
         result.effect = 'spark';
@@ -896,6 +963,12 @@ RC.weapons = (function () {
   function update(dt) {
     if (!(dt > 0)) return;
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
+
+    /* fresh car tags before the fire poll below; the world group is
+       static within a round, so its scan runs twice a second */
+    tagMovingCars();
+    worldTagT -= dt;
+    if (worldTagT <= 0) { worldTagT = 0.5; tagWorldCars(); }
 
     var down = fireKeyDown();
     /* a press that closed a card is not a shot: the keyup listener
@@ -978,11 +1051,16 @@ RC.weapons = (function () {
         effects.splice(i, 1);
       }
     }
+    if (RC.impactSpark && typeof RC.impactSpark.update === 'function') {
+      RC.impactSpark.update(dt);
+    }
     syncButton();  /* story cards come and go within play */
   }
 
   function equip(options) {
     discover(options);
+    tagMovingCars();
+    worldTagT = 0;  /* the first update frame scans the world group */
     initAmmo();
     buildPickups();
     state.equipped = true;
