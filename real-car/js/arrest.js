@@ -5,6 +5,7 @@ RC.arrest = (function () {
   'use strict';
   var scene, officer, rig, pistol, shadow, panel, caption, choices;
   var cruiserDoor, driverDoor, hit, burst, pool, edge, run;
+  var ARM_REACH = 1.8;        /* m: arm's distance for the arrest attempt */
 
   function ease(t) {
     t = Math.max(0, Math.min(1, t));
@@ -407,6 +408,10 @@ RC.arrest = (function () {
 
   function start(cruiser) {
     if (run) return;
+    /* Fighting back always blocks the attempt: while the player is an
+       active threat (police.js risk analysis) no arrest scene starts. */
+    if (RC.police && typeof RC.police.threatActive === 'function' &&
+        RC.police.threatActive()) return;
     prepare();
     var ps = RC.player.state, car = RC.car.state;
     var foot = ps.mode === 'foot';
@@ -476,6 +481,16 @@ RC.arrest = (function () {
         break;
       case 'order':
         choices.hidden = true;
+        /* Arm's distance: the attempt only happens with the officer within
+           reach and the player not an active threat. Stopped short by
+           cover (or facing a threat), he returns fire from cover instead
+           and the arrest is blocked - no cuffs, back to play. */
+        if (r.covered || officer.position.distanceTo(subject) > ARM_REACH ||
+            (RC.police && typeof RC.police.threatActive === 'function' &&
+             RC.police.threatActive())) {
+          beat('coverfire', 2.4, 'resist.3');
+          break;
+        }
         if (!r.foot) {
           RC.player.exit();
           if (r.bike) RC.player.update(0);
@@ -507,7 +522,21 @@ RC.arrest = (function () {
       case 'cuffs':
         RC.app.setState('busted');
         break;
+      case 'coverfire':
+        /* The attempt was blocked (cover or threat): the officer returned
+           fire from cover and the arrest is off - back to play, wanted
+           stars kept. setState clears the scene. */
+        RC.app.setState('play');
+        break;
     }
+  }
+
+  /* Return fire from cover: the officer shoots from where he stands
+     instead of walking in to arrest. */
+  function coverShot(r, subject) {
+    if (!RC.weapons || typeof RC.weapons.policeShot !== 'function') return;
+    var muzzle = pistol.userData.flash.getWorldPosition(new THREE.Vector3());
+    RC.weapons.policeShot(muzzle, subject, officer);
   }
 
   function update(dt) {
@@ -516,19 +545,21 @@ RC.arrest = (function () {
     var t = Math.min(1, r.elapsed / r.duration);
     var exiting = r.phase === 'exit', walking = r.phase === 'walk';
     var pulling = r.phase === 'pull', order = r.phase === 'order';
-    var aiming = r.phase === 'warn' || r.phase === 'shot';
+    var coverfire = r.phase === 'coverfire';
+    var aiming = r.phase === 'warn' || r.phase === 'shot' || coverfire;
     var shot = r.phase === 'shot', cuff = r.phase === 'cuffs';
     var fought = r.choice === 'resist' || r.choice === 'flee';
     var stepOut = exiting ? ease((t - 0.2) / 0.55) : 1;
-    var pull = pulling ? ease(t) : (order || walking || exiting ? 0 : 1);
+    var pull = pulling ? ease(t) : (order || coverfire || walking || exiting ? 0 : 1);
     var retreat = r.phase === 'resist' ? ease(t) : aiming ? 1 :
       (cuff && fought ? 1 - ease(t) : 0);
-    var aim = r.phase === 'warn' ? ease(t * 3) : shot ? 1 : 0;
+    var aim = r.phase === 'warn' ? ease(t * 3) : shot || coverfire ? 1 : 0;
     var grab = pulling && r.choice !== 'comply' ? Math.sin(t * Math.PI) : 0;
     cruiserDoor.open(exiting ? ease(t * 3) * ease((1 - t) * 4) : 0);
     /* Only the starter sedan's window fits the glass before the door
        opens; a taken fire engine or van would show a hole. */
-    var seated = !r.foot && !r.bike && (order || (r.own && (walking || exiting)));
+    var seated = !r.foot && !r.bike &&
+      (order || coverfire || (r.own && (walking || exiting)));
     driverDoor.open(r.foot || r.bike || walking || exiting ? 0 : order ? ease(t * 1.6) : 1, seated);
 
     var subject = r.target.clone();
@@ -563,7 +594,8 @@ RC.arrest = (function () {
       (shot ? 0.19 * (1 - ease(t * 4)) : 0);
     pistol.rotation.x = -Math.PI / 2 + (r.covered ? 0.45 : 0);
     pistol.visible = aiming;
-    pistol.userData.flash.visible = shot && r.elapsed < 0.12;
+    pistol.userData.flash.visible = shot ? r.elapsed < 0.12 :
+      coverfire && r.elapsed < (r.coverFlashUntil || 0);
     if (r.foot || seated || pulling || pull > 0) {
       var bend = !r.playerHit ? 0 : shot ? ease(t * 4) : cuff && fought ? 1 - ease(t) : 0;
       /* Duck behind cover before the shot and rise to surrender. */
@@ -612,6 +644,19 @@ RC.arrest = (function () {
       pool.scale.setScalar(0.12 + 0.5 * ease((since - 0.25) / 1.9));
       pool.material.opacity = 0.9 * ease((since - 0.25) / 0.4);
       edge.style.opacity = 1 - 0.65 * ease(since / 0.9) - 0.35 * ease((since - 1.1) / 1.2);
+    }
+    /* Return fire from cover: two shots from where the officer stands. */
+    if (coverfire) {
+      if (!r.coverShot1 && t > 0.3) {
+        r.coverShot1 = true;
+        r.coverFlashUntil = r.elapsed + 0.12;
+        coverShot(r, subject);
+      }
+      if (!r.coverShot2 && t > 0.75) {
+        r.coverShot2 = true;
+        r.coverFlashUntil = r.elapsed + 0.12;
+        coverShot(r, subject);
+      }
     }
     if (t >= 1) advance(r, subject);
   }

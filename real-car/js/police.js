@@ -103,6 +103,10 @@ RC.police = (function () {
   var REPORT_COOLDOWN = 4;    /* s dedupe window for reported crimes */
   var CATCH_RADIUS = 6.5;     /* m: a cruiser this close means caught */
   var CATCH_KMH = 10;         /* ...while the player is slower than this */
+  var THREAT_SECONDS = 4;     /* s without shooting before police approach */
+  var ARREST_HOLD = 14;       /* s before another arrest attempt may start */
+  var RETURN_FIRE_EVERY = 2.2; /* s between the officers' return shots */
+  var RETURN_FIRE_RANGE = 45;  /* m: cruisers this close return fire */
   var CRUISE_MIN = 6;         /* m/s: cruisers still close in on a slow player */
   var SIREN_RANGE = 70;       /* m: same range ambient sirens use */
   var LANE = 1.75;            /* lane center offset, mirrors traffic */
@@ -189,6 +193,10 @@ RC.police = (function () {
   var roadblockTimer = 0;
   var takedownTimer = 0;
   var time = 0, escapeTimer = 0, speedTimer = 0;
+  /* Risk analysis: the player is an active threat while he is shooting at
+     the police or has shot at them within the last few seconds. No arrest
+     attempt may start while the threat holds - resist means fight back. */
+  var threatUntil = -Infinity, arrestHoldUntil = 0, returnFireAt = 0;
   var cooldowns = {};
   var sirenOn = false;
   var rngState = 20261227;
@@ -412,20 +420,31 @@ RC.police = (function () {
     var th = trig.threshold || {};
     if (event === 'shooting') {
       /* The separate officer hit already awards its full penalty. */
-      if (d.victim === 'officer') return false;
-      if (d.policeNear) return raiseStar('shooting');
-      if (typeof d.x !== 'number' || typeof d.z !== 'number') return false;
-      var radius = th.witnessRadiusM || 25;
-      for (var i = 0; i < cruisers.length; i++) {
-        var car = cruisers[i];
-        if (car.dead) continue;
-        var dx = car.x - d.x, dz = car.z - d.z;
-        if (dx * dx + dz * dz <= radius * radius) return raiseStar('shooting');
+      if (d.victim === 'officer') {
+        threatUntil = time + THREAT_SECONDS;
+        return false;
+      }
+      var near = !!d.policeNear;
+      if (!near && typeof d.x === 'number' && typeof d.z === 'number') {
+        var radius = th.witnessRadiusM || 25;
+        for (var i = 0; i < cruisers.length; i++) {
+          var car = cruisers[i];
+          if (car.dead) continue;
+          var dx = car.x - d.x, dz = car.z - d.z;
+          if (dx * dx + dz * dz <= radius * radius) { near = true; break; }
+        }
+      }
+      /* Risk analysis: shooting at the police, or from among them, makes
+         the player an active threat for a few seconds. */
+      if (near) {
+        threatUntil = time + THREAT_SECONDS;
+        return raiseStar('shooting');
       }
       return false;
     }
     if (event === 'personHarm') {
       var victim = d.victim || 'pedestrian';
+      if (victim === 'officer') threatUntil = time + THREAT_SECONDS;
       if (victim === 'officer' && th.officerVictimInstant) {
         addStars(typeof th.officerVictimStars === 'number' ? th.officerVictimStars : 2);
         return true;
@@ -1964,15 +1983,23 @@ RC.police = (function () {
     }
   }
 
+  /* Risk analysis read-out: true while the player counts as an active
+     threat. No arrest attempt may start while this holds. */
+  function threatActive() { return time < threatUntil; }
+
   function checkBusted(pp) {
     if (state.wanted <= 0) return;
     if (!catchable()) return;
+    /* Fighting back blocks the attempt: no arrest while the player is an
+       active threat, and a hold before any new attempt after one. */
+    if (time < threatUntil || time < arrestHoldUntil) return;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;
       var dx = v.x - pp.x, dz = v.z - pp.z;
       if (dx * dx + dz * dz <= CATCH_RADIUS * CATCH_RADIUS) {
         stopSiren();
+        arrestHoldUntil = time + ARREST_HOLD;
         RC.arrest.start(v.mesh);
         return;
       }
@@ -1983,10 +2010,36 @@ RC.police = (function () {
       var rdx = rb.x - pp.x, rdz = rb.z - pp.z;
       if (rdx * rdx + rdz * rdz <= CATCH_RADIUS * CATCH_RADIUS) {
         stopSiren();
+        arrestHoldUntil = time + ARREST_HOLD;
         RC.arrest.start(rb.mesh);
         return;
       }
     }
+  }
+
+  /* Return fire from cover: while the player is an active threat the
+     nearest cruiser's officer shoots back. policeShot probes cover, so a
+     player behind solid cover sees the rounds spark off it. */
+  function updateReturnFire(pp) {
+    if (state.wanted <= 0 || time >= threatUntil || time < returnFireAt) return;
+    var best = null, bestD = RETURN_FIRE_RANGE * RETURN_FIRE_RANGE;
+    for (var i = 0; i < cruisers.length; i++) {
+      var v = cruisers[i];
+      if (v.dead || !v.mesh) continue;
+      var dx = v.x - pp.x, dz = v.z - pp.z, d2 = dx * dx + dz * dz;
+      if (d2 < bestD) { bestD = d2; best = v; }
+    }
+    if (!best || !RC.weapons || typeof RC.weapons.policeShot !== 'function') return;
+    returnFireAt = time + RETURN_FIRE_EVERY;
+    var gh = RC.car && typeof RC.car.groundHeight === 'function';
+    var dx = pp.x - best.x, dz = pp.z - best.z;
+    var dl = Math.sqrt(dx * dx + dz * dz) || 1;
+    /* the officer leans out on the player's side of the cruiser */
+    var origin = new THREE.Vector3(best.x + dx / dl * 1.1,
+      (gh ? RC.car.groundHeight(best.x, best.z) : 0) + 1.3,
+      best.z + dz / dl * 1.1);
+    var subject = new THREE.Vector3(pp.x, gh ? RC.car.groundHeight(pp.x, pp.z) : 0, pp.z);
+    RC.weapons.policeShot(origin, subject, best.mesh);
   }
 
   function nearestRespawn(pp) {
@@ -2061,6 +2114,9 @@ RC.police = (function () {
     escapeTimer = 0;
     speedTimer = 0;
     takedownTimer = 0;
+    threatUntil = -Infinity;
+    arrestHoldUntil = 0;
+    returnFireAt = 0;
     cooldowns = {};
     incidents = [];
     stopSiren();
@@ -2086,6 +2142,7 @@ RC.police = (function () {
     updateSiren(pp);
     updateEscape(dt, pp);
     checkBusted(pp);
+    updateReturnFire(pp);
     sweepDead();
   }
 
@@ -2097,6 +2154,7 @@ RC.police = (function () {
     addStars: addStars,
     report: report,
     respawn: respawn,
+    threatActive: threatActive,
     state: state
   };
 })();
