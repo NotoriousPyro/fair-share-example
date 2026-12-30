@@ -1035,7 +1035,7 @@ RC.player = (function () {
       rig.armR.parent.rotation.x = -crouch * 0.44;
       rig.armL.rotation.x = rig.armR.rotation.x = reach + (1.28 - reach) * seated;
       rig.kneeL.rotation.x = rig.kneeR.rotation.x = -angle;
-      rig.elbowL.rotation.x = rig.elbowR.rotation.x = -reach * 0.65;
+      rig.elbowL.rotation.x = rig.elbowR.rotation.x = Math.abs(reach) * 0.4;
     }
     if (contactShadow) {
       contactShadow.visible = seated < 0.4;
