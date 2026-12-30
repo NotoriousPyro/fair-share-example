@@ -867,7 +867,7 @@ RC.police = (function () {
     airportHangar: 1, clinic: 1, house: 1
   };
   var DIRECT_NATURE_NAMES = {
-    barn: 1, silo: 1, fence: 1,
+    barn: 1, silo: 1, fence: 1, rail_stop: 1,
     tree_round: 1, tree_conifer: 1, tree_fruit: 1
   };
 
