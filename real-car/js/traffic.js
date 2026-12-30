@@ -2664,11 +2664,18 @@ RC.traffic = (function () {
     return true;
   }
 
+  /* The colormap image can arrive after the first cars are registered:
+     the key carries it, so a part moves to a textured batch then. */
+  function partKey(p) {
+    var m = p.mesh.material;
+    return p.mesh.name + '|' + (m && m.map ? m.map.uuid.slice(0, 8) : '');
+  }
+
   /* body-paint keys by paint colour, current lamp intensity and
-     colormap; every other part is fleet-identical and keys by name */
+     colormap; every other part is fleet-identical */
   function sedanPartKey(p) {
     var m = p.mesh.material;
-    if (p.mesh.name !== 'body-paint' || !m) return p.mesh.name;
+    if (p.mesh.name !== 'body-paint' || !m) return partKey(p);
     var intensity = m.emissiveIntensity;
     if (intensity === undefined) intensity = 1;
     return 'body-paint|' + (m.color ? m.color.getHexString() : '') + '|' +
@@ -2680,7 +2687,7 @@ RC.traffic = (function () {
   var BATCH_KINDS = {
     van: {
       regex: VAN_PART_NAME, count: 6, prefix: 'traffic-van-',
-      key: function (p) { return p.mesh.name; }
+      key: partKey
     },
     sedan: {
       regex: SEDAN_PART_NAME, count: 7, prefix: 'traffic-sedan-',
