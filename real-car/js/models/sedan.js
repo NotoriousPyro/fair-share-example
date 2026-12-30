@@ -27,8 +27,10 @@
  * userData.axle ('front'/'rear') and userData.side ('left'/'right').
  * userData.headlights / userData.taillights list the emissive lamp meshes,
  * userData.headlightSpots the two headlight spotlights, and
- * userData.updateLights re-applies the day/night trigger. car.js calls it
- * at init, reset and every update. userData.licensePlate is the plate group.
+ * userData.updateLights re-applies the day/night trigger. The opt-in
+ * userData.headlightPool carries the weak road beam and its night flag.
+ * car.js calls updateLights at init, reset and every update.
+ * userData.licensePlate is the plate group.
  * A 'contact-shadow' plane under
  * the body keeps the car visibly grounded from the chase view.
  * doorSide is omitted: the sedan has doors on both sides (+X/-X) and
@@ -942,6 +944,55 @@
     });
   }
 
+  /* Cheap weak-mode headlights: one additive road mesh instead of two
+   * per-fragment spotlights. The gradient starts at the bumper and fades
+   * ahead, with soft sides. Built only when the own-car factory asks. */
+  function headlightPoolMesh(frontZ) {
+    var canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    var g = canvas.getContext('2d');
+    var grad = g.createLinearGradient(0, 128, 0, 0);
+    grad.addColorStop(0, 'rgba(255, 236, 190, 0)');
+    grad.addColorStop(0.06, 'rgba(255, 236, 190, 0.75)');
+    grad.addColorStop(0.35, 'rgba(255, 224, 160, 0.65)');
+    grad.addColorStop(0.75, 'rgba(255, 224, 160, 0.5)');
+    grad.addColorStop(0.92, 'rgba(255, 224, 160, 0.2)');
+    grad.addColorStop(1, 'rgba(255, 214, 140, 0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+    g.globalCompositeOperation = 'destination-in';
+    var sides = g.createLinearGradient(0, 0, 128, 0);
+    sides.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    sides.addColorStop(0.08, 'rgba(0, 0, 0, 0)');
+    sides.addColorStop(0.2, 'rgba(0, 0, 0, 0.35)');
+    sides.addColorStop(0.3, 'rgba(0, 0, 0, 1)');
+    sides.addColorStop(0.4, 'rgba(0, 0, 0, 0.35)');
+    sides.addColorStop(0.5, 'rgba(0, 0, 0, 0.12)');
+    sides.addColorStop(0.6, 'rgba(0, 0, 0, 0.35)');
+    sides.addColorStop(0.7, 'rgba(0, 0, 0, 1)');
+    sides.addColorStop(0.8, 'rgba(0, 0, 0, 0.35)');
+    sides.addColorStop(0.92, 'rgba(0, 0, 0, 0)');
+    sides.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    g.fillStyle = sides;
+    g.fillRect(0, 0, 128, 128);
+    var texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    var material = new THREE.MeshBasicMaterial({
+      map: texture, transparent: true, opacity: 1,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+    });
+    var pool = new THREE.Mesh(new THREE.PlaneGeometry(7, 30), material);
+    pool.name = 'headlight-pool';
+    pool.userData.headlightPool = true;
+    pool.userData.night = false;
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(0, 0.05, frontZ - 13);
+    pool.visible = false;
+    return pool;
+  }
+
   function packedSedan(options) {
     options = options || {};
     var color = options.color === undefined ? 0x9e2a2b : options.color;
@@ -1054,18 +1105,30 @@
       return spot;
     });
 
+    var pool = options.headlightPool && RC.core && RC.core.weak ?
+      headlightPoolMesh(frontZ) : null;
+    if (pool) {
+      group.add(pool);
+      group.userData.headlightPool = pool;
+    }
+
     var lampBase = lampMaterial.emissiveIntensity;
     var spotIntensities = spots.map(function (spot) { return spot.intensity; });
     group.userData.updateLights = function () {
       var on = headlightsAreOn();
+      var weak = !!(RC.core && RC.core.weak);
       lampMaterial.emissiveIntensity = on ? lampBase : 0.05;
       spots.forEach(function (spot, i) {
-        /* A changed number of lights rebuilds every shader in one frame
-           (over a second at the first nightfall): stay in, dark. Weak
-           machines pay for each light, so there they do switch off. */
-        spot.visible = on || !(RC.core && RC.core.weak);
-        spot.intensity = on ? spotIntensities[i] : 0;
+        /* Non-weak machines keep both spots in the shader, dark by day.
+           Weak machines use the pool instead: live spots rebuild every
+           shader at nightfall and cost more per fragment than one mesh. */
+        spot.visible = !weak;
+        spot.intensity = on && !weak ? spotIntensities[i] : 0;
       });
+      if (pool) {
+        pool.userData.night = on;
+        pool.visible = on;
+      }
     };
     group.userData.updateLights();
 
