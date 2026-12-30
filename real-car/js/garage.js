@@ -33,13 +33,18 @@
  * car he is driving, found via userData.licensePlate - only his own
  * car gets the custom text; stolen cars keep their factory plates.
  *
- * Typing (review point 3): the game listens for keys on window
- * (core.js, player.js, app.js - all bubble phase), so the panel stops
- * keydown propagation at itself; every keystroke stays in the field,
- * space included (core.js never preventDefaults it), and W/F/Esc do
- * not drive, exit or pause while the panel is up. keyup still bubbles
- * so a key held from before focus still releases, and focusing the
- * plate field clears held keys once.
+ * Typing (review point 3, refined after re-review): the game listens
+ * for keys on window (core.js, player.js, app.js - all bubble phase),
+ * so the panel stops only keydowns whose target is the plate field;
+ * every keystroke stays in the field, space included (core.js never
+ * preventDefaults it), and W/F/Esc do not drive, exit or pause while
+ * typing. Keys aimed at the panel's buttons bubble on to the game,
+ * and each button blurs after its click, so driving, exiting and
+ * pausing work again right after a purchase and Space cannot re-click
+ * a focused button. Enter in the field applies the plate, Escape
+ * closes the panel. keyup still bubbles so a key held from before
+ * focus still releases, and focusing the plate field clears held keys
+ * once.
  *
  * Persistence: one line in js/save.js defaults (garage: null) lets
  * RC.save.load() carry the state through; this module writes
@@ -623,15 +628,29 @@ RC.garage = (function () {
     panel.style.display = 'none';
     panel.style.boxSizing = 'border-box';
 
-    /* Typing must not play the game (review point 3): core.js,
-       player.js and app.js all listen for keys on window in the bubble
-       phase, so stopping keydown here keeps every keystroke inside the
-       panel - W no longer drives, F no longer exits, Esc no longer
-       pauses, and Space reaches the field instead of being
-       preventDefaulted away. keyup is left to bubble so a key held
-       from before the panel opened still releases. */
+    /* Typing must not play the game (review point 3), but the panel
+       must not swallow the game either (re-review): core.js, player.js
+       and app.js all listen for keys on window in the bubble phase, so
+       only keydowns whose target is the plate field are stopped here -
+       every keystroke stays in the field, space included, while keys
+       aimed at the panel's buttons bubble on to the game. Each button
+       blurs itself after its click (listener below), so Up/F/Esc work
+       again right after a purchase and Space reaches the game instead
+       of re-clicking the focused button. Enter in the field applies
+       the plate, Escape closes the panel. keyup is left to bubble so
+       a key held from before the panel opened still releases. */
     panel.addEventListener('keydown', function (e) {
+      if (e.target !== el.plateInput) return;
       e.stopPropagation();
+      if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+        doPlate();
+      } else if (e.code === 'Escape') {
+        closePanel();
+      }
+    });
+    panel.addEventListener('click', function (e) {
+      var t = e.target;
+      if (t && t.tagName === 'BUTTON' && t.blur) t.blur();
     });
 
     var title = document.createElement('div');
