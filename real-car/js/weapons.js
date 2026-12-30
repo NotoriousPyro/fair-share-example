@@ -451,7 +451,15 @@ RC.weapons = (function () {
       if (o.isMesh && !o.userData.weaponEffect && !underOwnPlayer(o) &&
           !underRoot(o, shooter) && !/^parked-car-/.test(o.name)) solids.push(o);
     });
-    return raycast.intersectObjects(solids, false)[0];
+    /* A passer-by or a mission light must not stop the officer's
+       approach or produce an impact spark. Check only ray hits. */
+    return raycast.intersectObjects(solids, false).find(function (hit) {
+      var obj = hit.object, tag = tagOf(obj);
+      if (tag && tag.kind === 'person') return false;
+      if (/^marker-/.test(obj.name)) return false;
+      var mat = Array.isArray(obj.material) ? obj.material[hit.face.materialIndex] : obj.material;
+      return !(mat && mat.transparent && !mat.depthWrite);
+    });
   }
 
   function policeShot(origin, subject, shooter) {
