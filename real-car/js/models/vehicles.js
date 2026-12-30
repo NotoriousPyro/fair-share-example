@@ -1,6 +1,6 @@
 /* Real Car — js/models/vehicles.js: the traffic vehicle models.
  * Classic script; defines window.RC.models.vehicles = {van, ambulance,
- * firetruck, cruiser, sedan(color)}. Needs js/vendor/three.min.js
+ * firetruck, cruiser, sedan(color), crashPart(kind, color)}. Needs js/vendor/three.min.js
  * (window.THREE); works standalone.
  *
  * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
@@ -747,7 +747,105 @@
     return full;
   }
 
+  /* Loose panels in vehicle coordinates. The group origin stays on the
+     surviving fastener so the caller can swing it or release it. */
+  function crashPart(kind, color) {
+    var g = new THREE.Group();
+    g.name = 'loose-' + kind;
+    var paint = material(color === undefined ? 0x4f86c6 : color, 0.42, 0.18);
+    var trim = material(0x23272d, 0.74);
+    var steel = material(0xa9b2ba, 0.36, 0.42);
+    function oval(mat, x, y, z, rx, ry, rz) {
+      var mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), mat);
+      mesh.scale.set(rx, ry, rz);
+      mesh.position.set(x, y, z);
+      g.add(mesh);
+    }
+    if (kind === 'mirror') {
+      /* Right stalk. Reflect the group on X for the driver's side. */
+      box(g, 0.12, 0.04, 0.055, trim, 0.055, -0.02, 0).rotation.z = 0.28;
+      oval(paint, 0.167, 0.048, -0.013, 0.125, 0.072, 0.065);
+      oval(trim, 0.167, 0.048, 0.016, 0.12, 0.068, 0.036);
+      oval(material(0xa8cde1, 0.14, 0.22), 0.167, 0.048, 0.031, 0.109, 0.057, 0.028);
+    } else if (kind === 'wheel') {
+      /* The axle is local X. Both faces remain visible when it tumbles. */
+      var tire = cylinder(g, 0.322, 0.196, material(0x16171a, 0.94), 0, 0, 0, 32);
+      tire.rotation.z = Math.PI / 2;
+      [-0.064, 0, 0.064].forEach(function (x) {
+        var tread = new THREE.Mesh(new THREE.TorusGeometry(0.296, 0.032, 8, 32), tire.material);
+        tread.rotation.y = Math.PI / 2;
+        tread.position.x = x;
+        g.add(tread);
+      });
+      [-1, 1].forEach(function (side) {
+        var lip = new THREE.Mesh(new THREE.TorusGeometry(0.208, 0.014, 6, 28), steel);
+        lip.rotation.y = Math.PI / 2;
+        lip.position.x = side * 0.1;
+        g.add(lip);
+        cylinder(g, 0.195, 0.01, trim, side * 0.099, 0, 0, 24).rotation.z = Math.PI / 2;
+        cylinder(g, 0.15, 0.025, steel, side * 0.11, 0, 0, 12).rotation.z = Math.PI / 2;
+      });
+      for (var i = 0; i < 5; i++) {
+        var a = i * Math.PI * 2 / 5;
+        cylinder(g, 0.014, 0.249, trim, 0, Math.sin(a) * 0.072, Math.cos(a) * 0.072, 8).rotation.z = Math.PI / 2;
+        box(g, 0.225, 0.406, 0.045, steel, 0, -0.203, 0).rotation.x = i * Math.PI / 5;
+      }
+    } else if (kind === 'bumper') {
+      /* Left mounting tab at the origin, returns wrapping towards +Z. */
+      var outline = new THREE.Shape();
+      outline.moveTo(-0.16, 0.25);
+      outline.quadraticCurveTo(-0.16, -0.15, 0.09, -0.15);
+      outline.lineTo(1.39, -0.15);
+      outline.quadraticCurveTo(1.64, -0.15, 1.64, 0.25);
+      outline.lineTo(1.53, 0.25);
+      outline.quadraticCurveTo(1.53, -0.01, 1.37, -0.01);
+      outline.lineTo(0.11, -0.01);
+      outline.quadraticCurveTo(-0.05, -0.01, -0.05, 0.25);
+      outline.closePath();
+      function fascia(mat, top, depth, bevel) {
+        var strip = new THREE.Mesh(new THREE.ExtrudeGeometry(outline, {
+          depth: depth, curveSegments: 6, bevelSegments: 2, bevelSize: bevel, bevelThickness: 0.01
+        }), mat);
+        strip.rotation.x = Math.PI / 2;
+        strip.position.y = top;
+        g.add(strip);
+      }
+      fascia(paint, 0.015, 0.245, 0.009);
+      fascia(trim, -0.24, 0.045, 0.016);
+      box(g, 0.89, 0.115, 0.02, trim, 0.74, -0.205, -0.15);
+      for (var j = 0; j < 3; j++) {
+        box(g, 0.84, 0.009, 0.017, steel, 0.74, -0.185 + j * 0.032, -0.16);
+      }
+      [-1, 1].forEach(function (side) {
+        box(g, 0.09, 0.06, 0.13, trim, 0.74 + side * 0.7, -0.04, 0.044);
+      });
+    } else if (kind === 'hood') {
+      /* Rear hinge at z=0. Crown, taper and buckle the leading corner. */
+      var skin = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.036, 1.12, 12, 1, 8), paint);
+      g.add(skin);
+      skin.position.set(0, 0, -0.56);
+      var v = skin.geometry.attributes.position;
+      for (var k = 0; k < v.count; k++) {
+        var u = v.getX(k) / 0.78, t = 0.5 - v.getZ(k) / 1.12;
+        var crease = Math.max(0, u + t - 1.38);
+        v.setXYZ(k, v.getX(k) * (1 - 0.09 * t), v.getY(k) - 0.068 * u * u -
+          0.12 * t * t + crease * 0.49 - 0.065 * Math.max(0, 1 - Math.abs(u + t - 1.31) * 6), v.getZ(k) + 0.065 * u * u * t + crease * 0.16);
+      }
+      skin.geometry.computeVertexNormals();
+      [-1, 1].forEach(function (side) {
+        box(g, 0.055, 0.042, 0.72, trim, side * 0.32, -0.094, -0.41).rotation.x = -0.11;
+        box(g, 0.085, 0.04, 0.14, steel, side * 0.54, -0.081, -0.045);
+      });
+    } else {
+      throw new Error('Unknown crash part: ' + kind);
+    }
+    var size = new THREE.Box3().setFromObject(g).getSize(new THREE.Vector3());
+    g.userData.size = { x: size.x, z: size.z, height: size.y };
+    return g;
+  }
+
   window.RC.models.vehicles = {
+    crashPart: crashPart,
     van: van,
     ambulance: ambulance,
     firetruck: firetruck,

@@ -690,7 +690,90 @@ RC.models.decals = (function () {
     return out;
   }
 
+  /* Surface maps, unlike the road groups above. Use a transparent material
+     on the struck panel. Keep the bright lip below the shaded fold. */
+  function damageTexture(seed, wall) {
+    var canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    var ctx = canvas.getContext('2d');
+    var state = seed | 0;
+    function rand() {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state / 4294967296;
+    }
+    function line(x, y, x2, y2, width, color) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x2, y2);
+      ctx.lineWidth = width;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+    ctx.translate(128, 128);
+    ctx.rotate((rand() - 0.5) * 0.42);
+    ctx.lineCap = 'round';
+    ctx.save();
+    ctx.scale(1, wall ? 0.84 : 0.65);
+    var shade = ctx.createRadialGradient(0, 0, 5, 0, 0, 114);
+    shade.addColorStop(0, '#161518df');
+    shade.addColorStop(0.58, wall ? '#29252a32' : '#29252a65');
+    shade.addColorStop(1, '#25202400');
+    ctx.fillStyle = shade;
+    ctx.fillRect(-115, -115, 230, 230);
+    ctx.restore();
+
+    if (wall) {
+      /* Branches start on the main fissure, beneath the chipped plaster. */
+      function crack(x, y, angle, steps) {
+        for (var j = steps; j > 0; j--) {
+          var a = angle + rand() * 1.45 - 0.725;
+          var dx = Math.cos(a) * 10, dy = Math.sin(a) * 10;
+          line(x, y + 1, x + dx, y + dy + 1, 1, '#fff3cf88');
+          line(x, y, x + dx, y + dy, j * 0.33, '#241c18dc');
+          x += dx;
+          y += dy;
+          if (j === 6) crack(x, y, angle + 0.85, 4);
+        }
+      }
+      for (var i = 0; i < 9; i++) crack(0, 0, (i + rand()) * 0.698, 9 + Math.floor(rand() * 4));
+    }
+
+    /* Irregular perimeter, shaded individually along each torn edge. */
+    var rim = [];
+    for (var n = 0; n < 36; n++) {
+      var angle = n * Math.PI / 18;
+      var radius = wall ? 30 + rand() * 33 : 71 + 10 * Math.sin(angle * 3) + rand() * 16;
+      rim.push([Math.cos(angle) * radius, Math.sin(angle) * radius * 0.62]);
+    }
+    for (var k = 0; k < rim.length; k++) {
+      var p = rim[k], q = rim[(k + 1) % rim.length];
+      ctx.beginPath();
+      ctx.moveTo(p[0], p[1]);
+      ctx.lineTo(q[0], q[1]);
+      ctx.lineTo(9, -4);
+      ctx.closePath();
+      ctx.fillStyle = wall ? '#665649bc' : p[1] < 0 ? '#080a1250' : '#deeaff25';
+      ctx.fill();
+      line(p[0], p[1], q[0], q[1], 0.4 + rand() * 1.7,
+        p[1] > 0 ? '#fff6dc80' : '#14121790');
+    }
+    for (var s = 0; s < (wall ? 430 : 43); s++) {
+      var x = (rand() - rand()) * 95, y = (rand() - rand()) * 52;
+      var length = wall ? rand() * 3 : (115 - Math.abs(x)) * rand();
+      var rise = length * (rand() - 0.5) * 0.24;
+      var w = 0.45 + rand() * rand() * 3;
+      ctx.globalAlpha = 0.32 + rand() * 0.68;
+      line(x - length, y, x + length * 0.2, y + rise, w, '#151619a8');
+      line(x - length, y + w, x, y + rise + w, w * 0.65, wall ? '#efd4ac99' : '#ecf5ffbc');
+    }
+    var map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    return map;
+  }
+
   return {
+    dentTexture: function (seed) { return damageTexture(seed, false); },
+    impactTexture: function (seed) { return damageTexture(seed, true); },
     driveway: driveway,
     cropField: cropField,
     runwayStrip: runwayStrip,
