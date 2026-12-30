@@ -2977,6 +2977,12 @@ RC.traffic = (function () {
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
         updateVehicle(vehicles[i], dt);
+        var v = vehicles[i];
+        if (!v.dead && v.burning && !v.driverOut && Math.abs(v.speed) < 0.05 &&
+            RC.pedestrians && typeof RC.pedestrians.bailOut === 'function') {
+          v.driverOut = true;
+          RC.pedestrians.bailOut(v.x, v.z, Math.atan2(-v.fx, -v.fz));
+        }
       }
     }
     /* sweep dead vehicles */
