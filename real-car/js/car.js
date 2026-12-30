@@ -178,7 +178,7 @@ RC.car = (function () {
   var wheelSpin = null;
   var wheels = [];
   var updateLights = null;
-  var tailMaterial = null, tailBase = 1;
+  var tailLamp = null, tailBase = 1;
   var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
   var cockpit = false;
   var wheelAngle = 0;           /* road wheel, degrees right */
@@ -889,11 +889,11 @@ RC.car = (function () {
         lightsRig.attach(spot.target);
       });
       wheels = sedan.userData.wheels || [];
-      /* Both rear lenses share one material on the packed sedan and
-         the fallback. Capture its running brightness before braking. */
+      /* Both lenses share a material. Keep the mesh because the packed
+         sedan replaces its material when the paint texture arrives. */
       var tails = sedan.userData.taillights;
-      tailMaterial = tails && tails.length ? tails[0].material : null;
-      if (tailMaterial) tailBase = tailMaterial.emissiveIntensity;
+      tailLamp = tails && tails.length ? tails[0] : null;
+      if (tailLamp) tailBase = tailLamp.material.emissiveIntensity;
       updateLights = sedan.userData.updateLights || null;
       if (updateLights) updateLights();
     } else if (window.console) {
@@ -965,7 +965,7 @@ RC.car = (function () {
       if (wheels[i].userData.spin) wheels[i].userData.spin.rotation.x = 0;
     }
     if (wheelSpin) wheelSpin.rotation.z = 0;
-    if (tailMaterial) tailMaterial.emissiveIntensity = tailBase;
+    if (tailLamp) tailLamp.material.emissiveIntensity = tailBase;
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     sync();
@@ -1204,7 +1204,7 @@ RC.car = (function () {
     }
     if (wheelSpin) wheelSpin.rotation.z = steerVis * rack.ratio;
     /* The brake control doubles as reverse once stopped. */
-    if (tailMaterial) tailMaterial.emissiveIntensity = braking ? tailBase * 3 : tailBase;
+    if (tailLamp) tailLamp.material.emissiveIntensity = braking ? tailBase * 3 : tailBase;
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     syncLights();
