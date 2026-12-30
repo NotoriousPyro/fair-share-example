@@ -1081,9 +1081,7 @@ RC.traffic = (function () {
         /* past the wreck: ease back only when the lane is clear, else
            hold the pass lane until it is — returning into a queued car
            would clip it while the car moves over */
-        if (wreckReturnClear(v, f, out) &&
-            ((v.wreckPassSide || 0) > 0 || out > -LANE ||
-             wreckLeftClear(v, f, blocker, ba, out))) {
+        if (wreckReturnClear(v, f, out)) {
           v.wreckPass = null;
           v.wreckReturn = true;
           return 0;
@@ -1095,10 +1093,15 @@ RC.traffic = (function () {
        the lane alongside or ahead is occupied, else keep easing */
     if (v.wreckReturn) {
       if (Math.abs(out) < 0.05) { v.wreckReturn = false; return 0; }
-      if (!wreckReturnClear(v, f, out) ||
-          (out < -LANE && !wreckLeftClear(v, f, null, 0, out))) {
-        return out;
+      var blocked = !wreckReturnClear(v, f, out);
+      if (blocked && Math.abs(out) < 2.2) {
+        /* do not freeze inside the overlap zone of the lane being
+           returned into: step back out to a body width (left returns
+           only when already across and the oncoming scan allows) */
+        if (out > 0) return 2.2;
+        if (out < -LANE && wreckLeftClear(v, f, null, 0, out)) return -2.2;
       }
+      if (blocked) return out;
       return 0;
     }
     if (!blocker) {
@@ -1180,7 +1183,7 @@ RC.traffic = (function () {
      ahead or alongside would be clipped while the swerve moves over.
      The look-ahead spans what the remaining ease covers at this speed. */
   function wreckReturnClear(v, f, out) {
-    var look = 5 + v.speed * Math.abs(out) / 2.5;
+    var look = 5 + Math.max(v.speed, 10) * Math.abs(out) / 2.5;
     var lo = Math.min(0, out) - 1.3, hi = Math.max(0, out) + 1.3;
     for (var i = 0; i < roadCount(); i++) {
       var o = roadAt(i);
@@ -1205,8 +1208,11 @@ RC.traffic = (function () {
       var wa = wx * f.x + wz * f.z;
       var wl = wx * -f.z + wz * f.x + out;
       var closing = w.fx * f.x + w.fz * f.z < 0 ? w.speed : 0;
-      if (wl > -9 && wl < -1 && wa > -8 &&
-          wa < Math.max(35, ba + 12 + closing * passTime)) return false;
+      /* a road may bend: the farther an oncoming car is, the farther to
+         the side it can stand; and this car covers ground itself */
+      var bend = closing && wa > 20 ? (wa - 20) * 0.5 : 0;
+      if (wl > -9 - bend && wl < -1 + bend && wa > -8 &&
+          wa < Math.max(35, ba + 45 + closing * (passTime + 2))) return false;
     }
     return true;
   }
@@ -1486,18 +1492,11 @@ RC.traffic = (function () {
                 if (Math.sqrt(hdx * hdx + hdz * hdz) < 12 &&
                     hdx * f.x + hdz * f.z > -8) holdSwerve = true;
               }
-              /* the same for a burnt wreck it swerved around: decaying
-                 back into it while held would slide the car through it */
-              if (!holdSwerve && (v.swerve || 0) > 0.05) {
-                for (var wi = 0; wi < wrecks.length; wi++) {
-                  var wrk = wrecks[wi];
-                  var wdx = wrk.x - v.x, wdz = wrk.z - v.z;
-                  if (Math.abs(wdx * f.x + wdz * f.z) < 6 &&
-                      Math.abs(wdx * -f.z + wdz * f.x) < 4) {
-                    holdSwerve = true; break;
-                  }
-                }
-              }
+              /* the same for anything alongside that the decaying
+                 swerve would slide back into while held (a wreck, a
+                 queued car): reuse the return-clear check */
+              if (!holdSwerve && (v.swerve || 0) > 0.05 &&
+                  !wreckReturnClear(v, f, v.swerve)) holdSwerve = true;
               if (holdSwerve) v.swerveTarget = v.swerve;
               /* this return skips the wreck-pass helper below: drop a
                  stranded commitment so it cannot freeze mid-pass */
