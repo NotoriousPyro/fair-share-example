@@ -369,8 +369,8 @@ RC.traffic = (function () {
     var tz = 2 * iu * (t.p1z - t.p0z) + 2 * u * (t.p2z - t.p1z);
     var tl = Math.sqrt(tx * tx + tz * tz) || 1;
     v.fx = tx / tl; v.fz = tz / tl;
-    /* a swerve that changed since the curve began is blended in */
-    var sw = ((v.swerve || 0) - t.swerve) * u;
+    /* Blend lane changes, but keep the full displacement of a side hit. */
+    var sw = ((v.swerve || 0) - t.swerve) * (t.sideHit ? 1 : u);
     x += -v.fz * sw; z += v.fx * sw;
     v.x = x; v.z = z;
     v.mesh.position.set(x, 0, z);

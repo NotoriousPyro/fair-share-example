@@ -162,6 +162,9 @@ RC.car = (function () {
   var RAM_PUSH_MAX = 14;            /* m/s, cap on one push */
   var RAM_PLAYER_CARRY = 0.5;       /* share of closing speed the player keeps in a car-to-car hit */
   var SIDE_TURN_MAX = 0.22;         /* rad, player deflection at a crossing */
+  var SIDE_HOLD_SPEED = 4;          /* m/s, below it a shoved car keeps its new place */
+  var SIDE_TURN_RATE = 0.9;         /* rad/s, the deflection eases in, not one frame */
+  var sideTurn = 0;                 /* rad of deflection still to turn */
   var RAM_FOLLOW_DIST = 5;          /* m, centre distance traffic.js keeps to the car ahead */
   var RAM_BRAKE = 10;               /* m/s^2, the decel traffic.js brakes by (its BRAKE) */
   var KNOCK_TIME = 0.2;             /* s the sideways knock eases over, not one frame */
@@ -595,9 +598,14 @@ RC.car = (function () {
         var p = Math.min(1, k.t / duration);
         /* Linear loss of sideways speed under tyre friction. */
         if (k.sideSpeed) p *= 2 - p;
+        if (k.sideSpeed && v.turn) v.turn.sideHit = true;
         v.swerve = k.from + (k.to - k.from) * p;
         v.swerveTarget = v.swerve;
         v.knockYaw = k.yawFrom + (k.yawTo - k.yawFrom) * p;
+      } else if (k.sideSpeed && (v.speed || 0) < SIDE_HOLD_SPEED) {
+        /* a standing car cannot slide back sideways: it stays where it
+           was shoved until it drives on */
+        v.swerveTarget = v.swerve;
       } else {
         var y = v.knockYaw || 0;
         if (y !== 0) {
@@ -728,7 +736,7 @@ RC.car = (function () {
        the frame was split into substeps. */
     state.speed = wvx * -sinH + wvz * -cosH;
     latVel = wvx * cosH + wvz * -sinH;
-    state.heading += turn;
+    if (turn) sideTurn = turn;
     if (report && RC.audio && typeof RC.audio.crash === 'function') {
       RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
     }
@@ -826,6 +834,7 @@ RC.car = (function () {
     state.slip = 0;
     state.groundSpeed = 0;
     state.handbrake = false;
+    sideTurn = 0;
     latVel = 0;
     sliding = false;
     lastCrashReport = -1;
@@ -965,16 +974,16 @@ RC.car = (function () {
       state.pos.x += (-sinH * v + cosH * latVel) * sdt;
       state.pos.z += (-cosH * v - sinH * latVel) * sdt;
       if (obstacles) {
-        var stepHeading = state.heading;
         resolveImpacts();
         v = state.speed;
-        if (state.heading !== stepHeading) {
-          sinH = Math.sin(state.heading);
-          cosH = Math.cos(state.heading);
-        }
       }
     }
     easeKnocks(dt);
+    if (sideTurn) {
+      var bend = clamp(sideTurn, -SIDE_TURN_RATE * dt, SIDE_TURN_RATE * dt);
+      state.heading += bend;
+      sideTurn -= bend;
+    }
 
     /* ride at the ground below: body plane through the wheel samples,
        per-wheel residuals, flat contact shadow */
