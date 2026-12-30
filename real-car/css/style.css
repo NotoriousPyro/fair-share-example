@@ -498,6 +498,27 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   }
   .minimap-title { font-size: 7px; margin-bottom: 2px; }
   .minimap-canvas { width: 74px; height: 74px; }
+  /* inputMap puts the Handbrake/Horn row at y 51-58%, but the dash is
+     anchored to the bottom here, so on screens under ~470px tall its
+     top reaches into the row: at 568x320 the Handbrake button covered
+     the speedo dial top. While driving - not in the lot, whose choice
+     panel owns the center band, and not in cockpit view (hud.js toggles
+     body.cockpit-view), where the 3D dash owns the bottom - move the
+     row into the clear band under the mission pill: right of the map
+     (ends x 150), left of the right-hand column, above the dash top.
+     Same button size, new place. */
+  body:not(.dealership-open):not(.cockpit-view) #btn-handbrake {
+    left: 156px;
+    top: 37%;
+    width: 22%;
+    height: 7%;
+  }
+  body:not(.dealership-open):not(.cockpit-view) #btn-horn {
+    left: calc(156px + 22% + 6px);
+    top: 37%;
+    width: 18%;
+    height: 7%;
+  }
 }
 
 /* On foot (hud.js toggles body.on-foot from RC.player.state.mode): the

@@ -1203,6 +1203,9 @@ RC.hud = (function () {
       lastOnFoot = onFoot;
       lastCockpit = cockpit;
       document.body.classList.toggle('on-foot', onFoot);
+      /* style.css moves the phone Handbrake/Horn row on short screens
+         only outside cockpit view, where the 3D dash owns the bottom */
+      document.body.classList.toggle('cockpit-view', cockpit);
       if (handbrakeLabelEl) {
         handbrakeLabelEl.textContent = onFoot ? 'Walk' : 'Handbrake';
       }
