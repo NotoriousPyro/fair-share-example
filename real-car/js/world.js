@@ -1890,7 +1890,8 @@ RC.world = (function () {
     if (near && near.dist < Infinity) {
       var widths = (RC.roads && RC.roads.widths) || {};
       var half = (widths[near['class']] || 12) / 2;
-      if (near.dist < half + 3 + 2.5) return true;
+      var sidewalk = near['class'] === 'ramp' ? 0 : 3; /* ramps have none */
+      if (near.dist < half + sidewalk + 2.5) return true;
     }
     var PATH_HALF = 1.5 + 2.5; /* path half-width + crown margin */
     /* Path along X at z=-150, x in [-492, -408] */
