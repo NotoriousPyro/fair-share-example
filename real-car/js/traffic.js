@@ -129,6 +129,12 @@ RC.traffic = (function () {
      because THREE is only touched inside function bodies. */
   var MIN_SPAWN_DIST = 60;
   var MIN_SPAWN_DIST_DISPATCH = 20;
+  /* A spawn never lands on the player's car either: on foot the camera
+   * follows the player away from the car, so the out-of-sight rule
+   * alone would let a new vehicle appear on top of the car that was
+   * left behind, and the overlap would push it. Same 12 m the spot
+   * check keeps from other traffic. */
+  var MIN_SPAWN_DIST_CAR = 12;
   var VIEW_SPHERE_R = 4;
   var viewPos = null, viewFrustum = null, viewMatrix = null, viewSphere = null;
 
@@ -1750,7 +1756,10 @@ RC.traffic = (function () {
       for (var s = 0; s < spots.length && !placed; s++) {
         v.progress = spots[s];
         if (!placeVehicle(v)) break;
-        placed = clearOfTraffic(v.x, v.z, 12) &&
+        var carDx = pp ? v.x - pp.x : 0, carDz = pp ? v.z - pp.z : 0;
+        var carClear = !pp || carDx * carDx + carDz * carDz >=
+          MIN_SPAWN_DIST_CAR * MIN_SPAWN_DIST_CAR;
+        placed = clearOfTraffic(v.x, v.z, 12) && carClear &&
           (forceSpot || outOfSight(v.x, v.z, dispatch));
       }
     }
