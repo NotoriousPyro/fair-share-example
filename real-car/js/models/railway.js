@@ -304,6 +304,12 @@
         stopBox(stopDark, cx - 1.15, 0.3, ez + out * 1.01, 0.2, 0.2, 1.0);
         stopBox(stopDark, cx + 1.15, 0.3, ez + out * 1.01, 0.2, 0.2, 1.0);
         stopBox(stopDark, cx, 0.14, ez + out * 1.46, 2.5, 0.28, 0.2);
+        /* footprint for car.js: the stop is solid */
+        var solid = new THREE.Object3D();
+        solid.name = 'rail_stop';
+        solid.position.set(cx, 0, ez + out * 0.78);
+        solid.userData.size = { x: 2.7, z: 1.56, height: 1.1 };
+        pair.add(solid);
       });
     });
     var stopRedMesh = prep(new THREE.Mesh(mergeCopies(unitBox, stopRed), mat('#a03028', 0.6, 0.3)));
