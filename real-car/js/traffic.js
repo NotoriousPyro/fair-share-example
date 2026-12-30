@@ -366,9 +366,10 @@ RC.traffic = (function () {
      frame. Instead the car drives a quadratic curve from where it stands
      to a rejoin point down the new lane; v.turn carries the curve,
      placeVehicle delegates here while it is active, and updateVehicle
-     advances u with the distance driven. Units steered from outside
-     (dispatched sirens, police cruisers) keep the instant switch — their
-     module overrides edge/dir on this same frame. */
+     advances u with the distance driven. Dispatched siren units keep the
+     instant switch — their module overrides edge/dir on this same frame.
+     Police cruisers curve like everyone else; police.js re-aims them
+     through redirectTurn, which rebuilds the curve for the new edge. */
   function placeTurn(v) {
     var t = v.turn;
     var u = t.u > 1 ? 1 : t.u;
@@ -389,7 +390,7 @@ RC.traffic = (function () {
   }
 
   function startTurn(v, fromX, fromZ, fromH) {
-    if (v.type === 'cruiser' ||
+    if (v.type !== 'cruiser' &&
         (v.mesh && v.mesh.userData && v.mesh.userData.sirenActive)) {
       placeVehicle(v);
       return;
@@ -438,6 +439,26 @@ RC.traffic = (function () {
       p1x: p1x, p1z: p1z, p2x: toX, p2z: toZ };
     v.turnLead = lead;
     placeTurn(v);
+  }
+
+  /* Re-point a vehicle onto a different edge mid-drive — police.js uses
+     this to re-aim a cruiser at a node. The switch is driven, not
+     snapped: the corner curve is rebuilt from the current pose onto the
+     new edge, the same curve normal traffic drives at a node arrival. */
+  function redirectTurn(v, edge, dir) {
+    var fromX = v.x, fromZ = v.z;
+    var fromH = (typeof v.arriveH === 'number') ? v.arriveH
+      : Math.atan2(-v.fx, -v.fz);
+    var np = polylines[edgeKey(edge.a, edge.b)];
+    if (!np) { v.dead = true; return; }
+    v.edge = edge;
+    v.dir = dir;
+    v.progress = 0;
+    /* drop any active curve first: startTurn measures the rejoin point
+       through placeVehicle, which would otherwise delegate to the old
+       curve and rebuild a degenerate one */
+    v.turn = null;
+    startTurn(v, fromX, fromZ, fromH);
   }
 
   /* Cache the wheel centres in vehicle space on the first kerb approach.
@@ -1240,7 +1261,7 @@ RC.traffic = (function () {
     /* arrival at the end node */
     /* the curve starts TURN_LEAD before the node, so that the new lane is
        still ahead of the car on a right turn too */
-    var early = (v.type === 'cruiser' ||
+    var early = (v.type !== 'cruiser' &&
       (v.mesh && v.mesh.userData && v.mesh.userData.sirenActive))
       ? 0 : Math.min(TURN_LEAD, poly.len / 2);
     /* The midpoint of a continuous ramp is not a junction. */
@@ -1250,6 +1271,10 @@ RC.traffic = (function () {
       var overflow = Math.max(0, v.progress - poly.len);
       var fromX = v.x, fromZ = v.z;
       var fromH = Math.atan2(-v.fx, -v.fz);
+      /* true pre-turn heading, stashed so a same-frame re-aim
+         (redirectTurn) rebuilds the curve from the heading the car
+         actually arrived with, not from the new curve's first tangent */
+      v.arriveH = fromH;
       chooseNextEdge(v, endNode);
       var np = polylines[edgeKey(v.edge.a, v.edge.b)];
       if (!np) { v.dead = true; return; }
@@ -1853,6 +1878,7 @@ RC.traffic = (function () {
     reset: reset,
     vehicles: vehicles,
     spawnEmergency: spawnEmergency,
-    finishDirectVehicle: finishDirectVehicle
+    finishDirectVehicle: finishDirectVehicle,
+    redirectTurn: redirectTurn
   };
 })();
