@@ -1038,7 +1038,7 @@ RC.police = (function () {
     var maxTurn = DIRECT_TURN * dt;
     var look = Math.min(10, 3 + v.speed * 0.45);
     var best = null, bestScore = Infinity;
-    var offsets = [-1.2, -0.6, -0.3, 0, 0.3, 0.6, 1.2];
+    var offsets = [clampDirect(angleDirect(desired - current), -1.2, 1.2), -1.2, -0.6, -0.3, 0, 0.3, 0.6, 1.2];
     for (var k = 0; k < offsets.length; k++) {
       /* Look wide for a way around, then ease toward it at DIRECT_TURN.
          Only scanning the next frame's small arc deadlocks at a wall. */
