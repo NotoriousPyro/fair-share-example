@@ -33,10 +33,9 @@
  * Driving: the traffic module owns all motion (speed, lights,
  * avoidance, placement). This module only steers at node arrivals:
  * when the traffic module chooses the next edge at a node, this module
- * overrides the exposed vehicle fields (edge/dir) onto the computed
- * path, so the vehicle follows the graph to the scene. Both edges
- * start at the node, so the position error is sub-meter; the heading
- * can snap for one frame. update(dt) must run after
+ * re-aims the unit onto the computed path through the traffic module's
+ * redirectTurn (the police.js pattern), which rebuilds the corner
+ * curve instead of snapping the heading. update(dt) must run after
  * RC.traffic.update(dt) every frame.
  *
  * Shot at a person: the police module exposes no event hook, so init()
@@ -465,10 +464,26 @@ RC.emergency = (function () {
     return best;
   }
 
+  /* Re-aim onto a path edge the police.js way: when the traffic module's
+   * own choice this frame already is that edge and direction, keep it —
+   * its curve is already the right one; otherwise rebuild the corner
+   * curve onto the path edge through redirectTurn instead of snapping
+   * the exposed fields. */
+  function aimAt(v, edge, dir) {
+    if (edge.a === v.edge.a && edge.b === v.edge.b && dir === v.dir) return;
+    if (RC.traffic && typeof RC.traffic.redirectTurn === 'function') {
+      RC.traffic.redirectTurn(v, edge, dir);
+    } else {
+      v.edge = edge;
+      v.dir = dir;
+      v.progress = 0;
+    }
+  }
+
   /* Steering: only at node arrivals. The traffic module chooses a random
    * next edge when a vehicle reaches a node; we detect that choice (edge,
-   * direction or progress discontinuity) and override the exposed fields
-   * onto the path. Everything else — speed, lights, right-of-way,
+   * direction or progress discontinuity) and re-aim the unit onto the
+   * path. Everything else — speed, lights, right-of-way,
    * avoidance, placement — stays with the traffic module. */
   function steer(e) {
     var v = e.vehicle;
@@ -495,9 +510,7 @@ RC.emergency = (function () {
          * point lies on, or stop here when it is off the road. */
         var ext = extensionLeg(e);
         if (!ext) { arrive(e); return; }
-        v.edge = ext.edge;
-        v.dir = ext.dir;
-        if (v.progress > 2) v.progress = 2;
+        aimAt(v, ext.edge, ext.dir);
         e.node = ext.next;
         e.path.push(ext.next);
         e.pathIndex += 1;
@@ -513,9 +526,7 @@ RC.emergency = (function () {
           else e.phase = 'pending';
           return;
         }
-        v.edge = edge;
-        v.dir = edge.a === e.node ? 1 : -1;
-        if (v.progress > 2) v.progress = 2;   /* keep only the node overshoot */
+        aimAt(v, edge, edge.a === e.node ? 1 : -1);
         e.node = next;
         e.pathIndex += 1;
       }

@@ -21,47 +21,86 @@ RC.save = (function () {
   };
   var data = null;
 
-  function load() {
-    if (data) return data;
-    data = {};
+  /* a fresh save: the defaults, with fresh maps so marking a quest or
+     buying a car never mutates the exported defaults object */
+  function freshData() {
+    var d = {};
     for (var k in defaults) {
-      if (k === 'quests' || k === 'ownedCars') continue;
-      data[k] = defaults[k];
+      if (k === 'quests' || k === 'ownedCars' || k === 'garage') continue;
+      d[k] = defaults[k];
     }
-    /* fresh map per load: marking a quest must not mutate the
-       exported defaults object */
-    data.quests = {};
-    data.ownedCars = [];
-    try {
-      var raw = window.localStorage.getItem(KEY);
-      if (raw) {
-        var parsed = JSON.parse(raw);
-        for (var k2 in defaults) {
-          if (k2 === 'quests' || k2 === 'ownedCars') continue;
-          if (parsed && typeof parsed[k2] !== 'undefined') data[k2] = parsed[k2];
-        }
-        /* carry a stored quests map through, but only when it is a
-           plain object — a string, number, null or array in that slot
-           is ignored and the map stays empty */
-        var pq = parsed && parsed.quests;
-        if (pq && typeof pq === 'object' && !Array.isArray(pq)) {
-          for (var q in pq) {
-            if (Object.prototype.hasOwnProperty.call(pq, q)) {
-              data.quests[q] = pq[q];
-            }
-          }
-        }
-        /* Owned cars are records, not shared defaults. Ignore malformed
-           slots here; dealership.init validates each record's fields. */
-        var po = parsed && parsed.ownedCars;
-        if (Array.isArray(po)) {
-          for (var oi = 0; oi < po.length; oi++) {
-            if (po[oi] && typeof po[oi] === 'object' && !Array.isArray(po[oi])) {
-              data.ownedCars.push(po[oi]);
-            }
-          }
+    d.quests = {};
+    d.ownedCars = [];
+    d.garage = null;
+    return d;
+  }
+
+  /* merge a parsed save into the live data IN PLACE: app.js,
+     settings.js and garage.js hold the load() result (and
+     data.garage) across the session, so replacing the object would
+     strand their writes. A wallet that is not a number falls back to
+     the starting cash. */
+  function absorb(parsed) {
+    if (!data || !parsed || typeof parsed !== 'object') return;
+    for (var k in defaults) {
+      if (k === 'quests' || k === 'ownedCars' || k === 'garage') continue;
+      if (typeof parsed[k] === 'undefined') continue;
+      if (k === 'wallet' &&
+          (typeof parsed[k] !== 'number' || !isFinite(parsed[k]))) continue;
+      data[k] = parsed[k];
+    }
+    /* carry a stored quests map through, but only when it is a plain
+       object - a string, number, null or array in that slot is ignored */
+    var pq = parsed.quests;
+    if (pq && typeof pq === 'object' && !Array.isArray(pq)) {
+      for (var q in data.quests) {
+        if (Object.prototype.hasOwnProperty.call(data.quests, q)) {
+          delete data.quests[q];
         }
       }
+      for (var q2 in pq) {
+        if (Object.prototype.hasOwnProperty.call(pq, q2)) {
+          data.quests[q2] = pq[q2];
+        }
+      }
+    }
+    /* Owned cars are records, not shared defaults. Ignore malformed
+       slots here; dealership.init validates each record's fields. */
+    var po = parsed.ownedCars;
+    if (Array.isArray(po)) {
+      data.ownedCars.length = 0;
+      for (var oi = 0; oi < po.length; oi++) {
+        if (po[oi] && typeof po[oi] === 'object' && !Array.isArray(po[oi])) {
+          data.ownedCars.push(po[oi]);
+        }
+      }
+    }
+    var pg = parsed.garage;
+    if (pg && typeof pg === 'object' && !Array.isArray(pg)) {
+      if (data.garage && typeof data.garage === 'object') {
+        /* garage.js holds this object: mutate it, never replace it */
+        if (typeof pg.damage === 'number') data.garage.damage = pg.damage;
+        if (typeof pg.engine === 'number') data.garage.engine = pg.engine;
+        if (typeof pg.handling === 'number') data.garage.handling = pg.handling;
+        if (typeof pg.plate === 'string') data.garage.plate = pg.plate;
+      } else {
+        data.garage = pg;
+      }
+    } else if (data.garage && typeof data.garage === 'object') {
+      /* the other tab has no garage yet: zero this one in place */
+      data.garage.damage = 0;
+      data.garage.engine = 0;
+      data.garage.handling = 0;
+      data.garage.plate = '';
+    }
+  }
+
+  function load() {
+    if (data) return data;
+    data = freshData();
+    try {
+      var raw = window.localStorage.getItem(KEY);
+      if (raw) absorb(JSON.parse(raw));
     } catch (e) {
       /* storage unavailable: play without saving */
     }
@@ -75,6 +114,41 @@ RC.save = (function () {
     } catch (e) {
       /* ignore */
     }
+  }
+
+  /* New game starts from clean defaults (canon: cards 1-5, fresh
+     progress). The button belongs to app.js; the reset happens here on
+     its click, in the capture phase, so the app's own handler already
+     reads the fresh state and the intro cards play. Continue does not
+     reset - it resumes the stored session. */
+  function reset() {
+    load();
+    /* Sound, FPS and view are the player's settings, not progress. */
+    var keep = { muted: data.muted, showFPS: data.showFPS, cameraMode: data.cameraMode };
+    absorb(defaults);
+    for (var k in keep) data[k] = keep[k];
+    save();
+  }
+
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('click', function (e) {
+      if (e && e.target && e.target.id === 'btn-new') reset();
+    }, true);
+  }
+
+  /* another tab wrote the save: converge in place so every holder of
+     the load() result sees the same state. The event never fires in
+     the tab that wrote, so this cannot loop. */
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('storage', function (e) {
+      if (!e || e.key !== KEY || !data) return;
+      try {
+        if (e.newValue) absorb(JSON.parse(e.newValue));
+        else reset();
+      } catch (err) {
+        /* ignore malformed input from the other tab */
+      }
+    });
   }
 
   function hasProgress() {

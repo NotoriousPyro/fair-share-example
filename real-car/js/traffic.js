@@ -363,10 +363,10 @@ RC.traffic = (function () {
      frame. Instead the car drives a quadratic curve from where it stands
      to a rejoin point down the new lane; v.turn carries the curve,
      placeVehicle delegates here while it is active, and updateVehicle
-     advances u with the distance driven. Dispatched siren units keep the
-     instant switch — their module overrides edge/dir on this same frame.
-     Police cruisers curve like everyone else; police.js re-aims them
-     through redirectTurn, which rebuilds the curve for the new edge. */
+     advances u with the distance driven. Police cruisers and dispatched
+     siren units curve like everyone else; police.js and emergency.js
+     re-aim them through redirectTurn, which rebuilds the curve for the
+     new edge. */
   function placeTurn(v) {
     var t = v.turn;
     var u = t.u > 1 ? 1 : t.u;
@@ -387,11 +387,6 @@ RC.traffic = (function () {
   }
 
   function startTurn(v, fromX, fromZ, fromH) {
-    if (v.type !== 'cruiser' &&
-        (v.mesh && v.mesh.userData && v.mesh.userData.sirenActive)) {
-      placeVehicle(v);
-      return;
-    }
     var np = polylines[edgeKey(v.edge.a, v.edge.b)];
     if (np.len < 2) { placeVehicle(v); return; }
     /* rejoin point down the new lane */
@@ -887,6 +882,29 @@ RC.traffic = (function () {
     var stopDist = lineDist + 0.2 + 0.5 + halfLen;
     var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
     v.sirenStopSpeed = null;
+    /* Leaving H4, the ramp shares the northbound lane before it bends
+       across southbound traffic 37 m into the loop. Keep the nose in
+       our lane until there is time to clear the crossing from rest. */
+    if (startNode === 'H4' && endNode === 'RS1' && !v.turn) {
+      var roomToYield = 26 - halfLen - v.progress;
+      if (roomToYield >= 0) {
+        for (var ri = 0; ri < vehicles.length; ri++) {
+          var roadCar = vehicles[ri];
+          if (roadCar.dead || !roadCar.edge || roadCar.edge.class !== 'highway') continue;
+          var roadEnd = roadCar.dir > 0 ? roadCar.edge.b : roadCar.edge.a;
+          if (roadEnd !== startNode || roadCar.fz <= 0) continue;
+          var toNode = nodes[startNode].z - roadCar.z;
+          /* Allow four seconds for the departing car to accelerate,
+             cross the opposing lane and clear it with its tail. */
+          if (toNode < 20 || toNode > 46 + roadCar.speed * 4) continue;
+          var brakeStep = BRAKE * dt;
+          var yieldSpeed = Math.sqrt(brakeStep * brakeStep + 2 * BRAKE * roomToYield) - brakeStep;
+          target = Math.min(target, yieldSpeed);
+          if (sirenOn) v.sirenStopSpeed = yieldSpeed;
+          break;
+        }
+      }
+    }
     if (distToNode < (merge ? 75 : 45)) {
       /* Only the ramp yields. Check the whole crossing and allow an
          approaching road vehicle time to reach it as we pull away. */
@@ -1340,9 +1358,7 @@ RC.traffic = (function () {
     /* arrival at the end node */
     /* the curve starts TURN_LEAD before the node, so that the new lane is
        still ahead of the car on a right turn too */
-    var early = (v.type !== 'cruiser' &&
-      (v.mesh && v.mesh.userData && v.mesh.userData.sirenActive))
-      ? 0 : Math.min(TURN_LEAD, poly.len / 2);
+    var early = Math.min(TURN_LEAD, poly.len / 2);
     /* The midpoint of a continuous ramp is not a junction. */
     var midRamp = poly.circle && nodes[endNode].class === 'ramp';
     if (midRamp) early = 0;
