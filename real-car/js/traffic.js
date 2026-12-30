@@ -879,36 +879,46 @@ RC.traffic = (function () {
     if (lineDist == null) lineDist = (nodeWidth[endNode] || 12) / 2 + 3;
     var halfLen = (v.mesh && v.mesh.userData && v.mesh.userData.size
       ? v.mesh.userData.size.z : 4.4) / 2;
-    /* Ramp merge: the ramp arc's last ~20 m run beside the opposing
-       lane of the road it joins, and the painted line stands inside
-       that conflict, so a ramp car holds well short of the node — the
-       merge yield below keeps the zone clear — instead of at the
-       painted line. */
-    if (v.edge.class === 'ramp') {
-      var inc = incident[endNode] || [];
-      for (var ii = 0; ii < inc.length; ii++) {
-        if (edges[inc[ii]].class !== 'ramp') {
-          lineDist = Math.max(lineDist, 24 - 0.7 - halfLen);
-          break;
-        }
-      }
-    }
+    /* The loop crosses the opposing lane 37 m before the end
+       (20 m straight plus 17 m around the bend). Wait clear of both
+       lanes, including room for a long vehicle's nose. */
+    var merge = cls === 'ramp' && nodes[endNode].class !== 'ramp';
+    if (merge) lineDist = Math.max(lineDist, 50 - 0.7 - halfLen);
     var stopDist = lineDist + 0.2 + 0.5 + halfLen;
     var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
     v.sirenStopSpeed = null;
-    if (distToNode < 45) {
+    if (distToNode < (merge ? 75 : 45)) {
+      /* Only the ramp yields. Check the whole crossing and allow an
+         approaching road vehicle time to reach it as we pull away. */
+      var yieldRamp = false;
+      if (merge && !v.turn && distToNode - halfLen > lineDist) {
+        var mnd = nodes[endNode];
+        for (var mi = 0; mi < vehicles.length; mi++) {
+          var mo = vehicles[mi];
+          if (mo === v || mo.dead || !mo.edge || mo.edge.class === 'ramp') continue;
+          var mEnd = mo.dir > 0 ? mo.edge.b : mo.edge.a;
+          var mStart = mo.dir > 0 ? mo.edge.a : mo.edge.b;
+          if (mEnd !== endNode && mStart !== endNode) continue;
+          var mdx = mo.x - mnd.x, mdz = mo.z - mnd.z;
+          var range = 45 + (mEnd === endNode ? mo.speed * 3 : 0);
+          if (mdx * mdx + mdz * mdz < range * range) {
+            yieldRamp = true;
+            break;
+          }
+        }
+      }
       var light = lightFor(v, endNode, f);
       /* A green light only lets a car cross when the box is free of
          crossing or oncoming traffic (its own queue excepted); otherwise
          it holds at the stop line like a red. Entering an occupied box is
          what locks junctions into circular waits. */
-      var hold = light !== 'green' || !boxFreeForEntry(endNode, v);
+      var hold = yieldRamp || light !== 'green' || !boxFreeForEntry(endNode, v);
       if (hold && sirenOn) {
         /* Brake for vehicles in or entering the junction. Share
            this frame's braking limit with the police pursuit boost. */
         var approachSpeed = Math.max(v.speed, v.pursuitReal || 0);
         if (distToNode - halfLen > lineDist &&
-            !boxClear(endNode, v, true, approachSpeed / BRAKE)) {
+            (yieldRamp || !boxClear(endNode, v, true, approachSpeed / BRAKE))) {
           var lineRoom = distToNode - stopDist;
           /* A new obstruction can appear after the nose has already
              entered the bumper gap. Use what remains up to the stripe. */
@@ -1008,29 +1018,6 @@ RC.traffic = (function () {
         }
       } else if (distToNode < 22) {
         target = Math.min(target, 8);
-      }
-    }
-
-    /* Loop-ramp merge: the ramp semicircle ends tangent to the
-       centreline of the road it joins, so its last ~20 m run beside
-       that road's opposing lane. Ramp traffic yields to the joined
-       road: while a vehicle on a road incident to the node is near it,
-       a ramp car still well before the node brakes for a hold short of
-       the merge. One-way priority — the joined road never yields to
-       the ramp — so the wait cannot deadlock. */
-    if (v.edge.class === 'ramp' && !v.turn && distToNode < 45 && distToNode > 24) {
-      var mnd = nodes[endNode];
-      for (var mi = 0; mi < vehicles.length; mi++) {
-        var mo = vehicles[mi];
-        if (mo === v || mo.dead || !mo.edge || mo.edge.class === 'ramp') continue;
-        var mEnd = mo.dir > 0 ? mo.edge.b : mo.edge.a;
-        var mStart = mo.dir > 0 ? mo.edge.a : mo.edge.b;
-        if (mEnd !== endNode && mStart !== endNode) continue;
-        var mdx = mo.x - mnd.x, mdz = mo.z - mnd.z;
-        if (mdx * mdx + mdz * mdz < 1225) {
-          target = Math.min(target, Math.sqrt(2 * BRAKE * (distToNode - 24)));
-          break;
-        }
       }
     }
 
