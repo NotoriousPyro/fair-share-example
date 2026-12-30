@@ -618,6 +618,25 @@ RC.traffic = (function () {
           o.edge.b === self.edge.b && o.dir === self.dir) continue;
       var dx = o.x - nd.x, dz = o.z - nd.z;
       if (dx * dx + dz * dz < r * r) return false;
+      /* A car whose nose is over its own stop line for this node has
+         claimed the box: it is committed and drives on to clear it, so
+         a crossing approach waits instead of entering at the same
+         moment — two turn curves converging in the box was the corner
+         overlap. A car resting before its line claims nothing. */
+      var oEnd = o.edge ? (o.dir > 0 ? o.edge.b : o.edge.a) : null;
+      if (oEnd === nodeId) {
+        var op = polylines[edgeKey(o.edge.a, o.edge.b)];
+        if (op) {
+          var oHalf = (o.mesh && o.mesh.userData && o.mesh.userData.size
+            ? o.mesh.userData.size.z : 4.4) / 2;
+          var oLine = null;
+          if (RC.world && typeof RC.world.stopLineDist === 'function') {
+            oLine = RC.world.stopLineDist(nodeId, o.dir > 0 ? o.edge.a : o.edge.b);
+          }
+          if (oLine == null) oLine = (nodeWidth[nodeId] || 12) / 2 + 3;
+          if (op.len - o.progress - oHalf < oLine) return false;
+        }
+      }
     }
     return true;
   }
@@ -832,6 +851,20 @@ RC.traffic = (function () {
     if (lineDist == null) lineDist = (nodeWidth[endNode] || 12) / 2 + 3;
     var halfLen = (v.mesh && v.mesh.userData && v.mesh.userData.size
       ? v.mesh.userData.size.z : 4.4) / 2;
+    /* Ramp merge: the ramp arc's last ~20 m run beside the opposing
+       lane of the road it joins, and the painted line stands inside
+       that conflict, so a ramp car holds well short of the node — the
+       merge yield below keeps the zone clear — instead of at the
+       painted line. */
+    if (v.edge.class === 'ramp') {
+      var inc = incident[endNode] || [];
+      for (var ii = 0; ii < inc.length; ii++) {
+        if (edges[inc[ii]].class !== 'ramp') {
+          lineDist = Math.max(lineDist, 24 - 0.7 - halfLen);
+          break;
+        }
+      }
+    }
     var stopDist = lineDist + 0.2 + 0.5 + halfLen;
     if (distToNode < 45) {
       var light = lightFor(v, endNode, f);
@@ -934,6 +967,29 @@ RC.traffic = (function () {
         }
       } else if (distToNode < 22) {
         target = Math.min(target, 8);
+      }
+    }
+
+    /* Loop-ramp merge: the ramp semicircle ends tangent to the
+       centreline of the road it joins, so its last ~20 m run beside
+       that road's opposing lane. Ramp traffic yields to the joined
+       road: while a vehicle on a road incident to the node is near it,
+       a ramp car still well before the node brakes for a hold short of
+       the merge. One-way priority — the joined road never yields to
+       the ramp — so the wait cannot deadlock. */
+    if (v.edge.class === 'ramp' && !v.turn && distToNode < 45 && distToNode > 24) {
+      var mnd = nodes[endNode];
+      for (var mi = 0; mi < vehicles.length; mi++) {
+        var mo = vehicles[mi];
+        if (mo === v || mo.dead || !mo.edge || mo.edge.class === 'ramp') continue;
+        var mEnd = mo.dir > 0 ? mo.edge.b : mo.edge.a;
+        var mStart = mo.dir > 0 ? mo.edge.a : mo.edge.b;
+        if (mEnd !== endNode && mStart !== endNode) continue;
+        var mdx = mo.x - mnd.x, mdz = mo.z - mnd.z;
+        if (mdx * mdx + mdz * mdz < 1225) {
+          target = Math.min(target, Math.sqrt(2 * BRAKE * (distToNode - 24)));
+          break;
+        }
       }
     }
 
@@ -1189,19 +1245,27 @@ RC.traffic = (function () {
     for (var i = 0; i < vehicles.length; i++) {
       var o = vehicles[i];
       if (o === v || o.dead) continue;
-      /* Queue only behind traffic on the same edge and direction. At a
-         junction the paths of crossing or oncoming cars converge inside
-         the box, and this cone used to stop two such cars nose-to-nose,
-         each waiting for the other forever; crossing traffic is yielded
-         through the box rule at the stop line instead. */
-      if (!o.edge || !v.edge || o.edge.a !== v.edge.a ||
-          o.edge.b !== v.edge.b || o.dir !== v.dir) continue;
       var ox = o.x - v.x, oz = o.z - v.z;
       var od = Math.sqrt(ox * ox + oz * oz);
       if (od > 0.01 && od < 10 + v.speed * v.speed / (2 * BRAKE)) {
         var oahead = ox * f.x + oz * f.z;
         var olateral = Math.abs(ox * -f.z + oz * f.x);
         if (oahead > 0 && olateral < 2.5) {
+          /* A car on another edge — one that just changed road, is
+             mid-turn, or crosses at a junction — still gates when the
+             wait is one-way, and a one-way wait cannot deadlock. Only
+             a pair that would stop for each other (each ahead in the
+             other's cone, within its own gate reach) is skipped: that
+             mutual wait was the old junction deadlock, and crossing
+             traffic is yielded through the stop-line box rule instead.
+             Same-edge queueing is unchanged. */
+          if (!o.edge || !v.edge || o.edge.a !== v.edge.a ||
+              o.edge.b !== v.edge.b || o.dir !== v.dir) {
+            var bx = -ox, bz = -oz;
+            if (od < 10 + o.speed * o.speed / (2 * BRAKE) &&
+                bx * o.fx + bz * o.fz > 0 &&
+                Math.abs(bx * -o.fz + bz * o.fx) < 2.5) continue;
+          }
           target = Math.min(target, Math.max(0, (od - 5) * 1.1),
                             Math.sqrt(2 * BRAKE * Math.max(0, od - 5)));
         }
