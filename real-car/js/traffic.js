@@ -106,11 +106,13 @@ RC.traffic = (function () {
   var TURN_SPEED = 6;        /* m/s cap while a car corners through a node */
   var BARRIER_Z = 566;         /* stop short of the z=+/-570 barriers */
   var FAR_DESPAWN = 320;       /* recycle vehicles far from the player */
+  var WRECK_FAR = 150;         /* m — dispose a retained wreck beyond this */
   var SIREN_RANGE = 70;
   var PALETTE = [0x4f86c6, 0xb8bcc0, 0x2e3438, 0x8c3a3a, 0x3f6b4f, 0xd9d4c7, 0x6a4f8c];
 
   var scene = null;
   var vehicles = [];
+  var wrecks = [];             /* burnt meshes kept as solid road obstacles */
   var graph = null, nodes = null, edges = null;
   var polylines = {};          /* "a|b" -> { pts, cum, len } oriented a->b */
   var incident = {};           /* nodeId -> [edge indexes] */
@@ -138,6 +140,14 @@ RC.traffic = (function () {
   var MIN_SPAWN_DIST_CAR = 12;
   var VIEW_SPHERE_R = 4;
   var viewPos = null, viewFrustum = null, viewMatrix = null, viewSphere = null;
+
+  /* Physical road checks see active vehicles and retained wrecks. Dead
+     AI entries are ignored; a wreck stays solid after its AI is retired. */
+  function roadCount() { return vehicles.length + wrecks.length; }
+  function roadAt(i) {
+    return i < vehicles.length ? vehicles[i] : wrecks[i - vehicles.length];
+  }
+  function roadDead(v) { return !v || (v.dead && !v.wreck); }
 
   function rand() {
     /* mulberry32 */
@@ -749,9 +759,9 @@ RC.traffic = (function () {
     var nd = nodes[nodeId];
     if (!nd) return true;
     var r = (nodeWidth[nodeId] || 12) / 2 + 2;
-    for (var i = 0; i < vehicles.length; i++) {
-      var o = vehicles[i];
-      if (o === self || o.dead) continue;
+    for (var i = 0; i < roadCount(); i++) {
+      var o = roadAt(i);
+      if (o === self || roadDead(o)) continue;
       /* a siren-active vehicle driving the same way does not count as
          occupying the junction for the siren car behind it, so a
          convoy does not stop for each other at every light; cross
@@ -784,10 +794,10 @@ RC.traffic = (function () {
     var nd = nodes[nodeId];
     if (!nd) return true;
     var r = (nodeWidth[nodeId] || 12) / 2 + 2;
-    for (var i = 0; i < vehicles.length; i++) {
-      var o = vehicles[i];
-      if (o === self || o.dead) continue;
-      if (o.edge && self.edge && o.edge.a === self.edge.a &&
+    for (var i = 0; i < roadCount(); i++) {
+      var o = roadAt(i);
+      if (o === self || roadDead(o)) continue;
+      if (!o.wreck && o.edge && self.edge && o.edge.a === self.edge.a &&
           o.edge.b === self.edge.b && o.dir === self.dir) continue;
       var dx = o.x - nd.x, dz = o.z - nd.z;
       if (dx * dx + dz * dz < r * r) return false;
@@ -881,7 +891,7 @@ RC.traffic = (function () {
     if (!v.emergency || !sirenOn) { v.overtake = null; return 0; }
     var blocker = v.overtake;
     if (blocker === 'player' && !pp) blocker = v.overtake = null;
-    if (blocker && blocker !== 'player' && blocker.dead) blocker = v.overtake = null;
+    if (blocker && blocker !== 'player' && roadDead(blocker)) blocker = v.overtake = null;
     if (!blocker && (v.swerve || 0) > -1.0) {
       /* Look far enough ahead to commit before the player avoidance
          would steer this unit right (siren units do not pull right for
@@ -889,9 +899,9 @@ RC.traffic = (function () {
          already swerved left (mid-pass or returning), so a car parked
          in the oncoming lane is never taken as a blocker. */
       var best = null, bestD = 30;
-      for (var i = 0; i < vehicles.length; i++) {
-        var o = vehicles[i];
-        if (o === v || o.dead || o.speed >= 2) continue;
+      for (var i = 0; i < roadCount(); i++) {
+        var o = roadAt(i);
+        if (o === v || roadDead(o) || o.speed >= 2) continue;
         var ox = o.x - v.x, oz = o.z - v.z;
         var od = Math.sqrt(ox * ox + oz * oz);
         if (od >= bestD) continue;
@@ -937,9 +947,9 @@ RC.traffic = (function () {
        out. Cars in my own lane do not occupy the lane I swerve into. */
     if ((v.swerve || 0) > -LANE) {
       var passTime = (v.swerve || 0) > -0.2 ? 6 : 4.5;   /* s; less once under way */
-      for (var j = 0; j < vehicles.length; j++) {
-        var w = vehicles[j];
-        if (w === v || w.dead || w === blocker) continue;
+      for (var j = 0; j < roadCount(); j++) {
+        var w = roadAt(j);
+        if (w === v || roadDead(w) || w === blocker) continue;
         var wx = w.x - v.x, wz = w.z - v.z;
         var wa = wx * f.x + wz * f.z;
         var wl = wx * -f.z + wz * f.x + (v.swerve || 0);
@@ -968,9 +978,9 @@ RC.traffic = (function () {
      the lane would be clipped while the car moves sideways through the
      gap — the keep-distance loop below only looks along the lane. */
   function dodgeClear(v, f) {
-    for (var i = 0; i < vehicles.length; i++) {
-      var w = vehicles[i];
-      if (w === v || w.dead) continue;
+    for (var i = 0; i < roadCount(); i++) {
+      var w = roadAt(i);
+      if (w === v || roadDead(w)) continue;
       var wx = w.x - v.x, wz = w.z - v.z;
       var wa = wx * f.x + wz * f.z;
       if (wa < -4 || wa > 35) continue;
@@ -1007,6 +1017,7 @@ RC.traffic = (function () {
     var f = { x: v.fx, z: v.fz };
     var cls = v.edge.class;
     var target = SPEEDS[cls] || 12;
+    if (v.burning) target = 0;       /* brake to a stop before the boom */
 
     /* intersection approach: lights + reduced speed through the box */
     var distToNode = poly.len - v.progress;
@@ -1038,9 +1049,9 @@ RC.traffic = (function () {
     if (startNode === 'H4' && endNode === 'RS1' && !v.turn) {
       var roomToYield = 26 - halfLen - v.progress;
       if (roomToYield >= 0) {
-        for (var ri = 0; ri < vehicles.length; ri++) {
-          var roadCar = vehicles[ri];
-          if (roadCar.dead || !roadCar.edge || roadCar.edge.class !== 'highway') continue;
+        for (var ri = 0; ri < roadCount(); ri++) {
+          var roadCar = roadAt(ri);
+          if (roadDead(roadCar) || !roadCar.edge || roadCar.edge.class !== 'highway') continue;
           var roadEnd = roadCar.dir > 0 ? roadCar.edge.b : roadCar.edge.a;
           if (roadEnd !== startNode || roadCar.fz <= 0) continue;
           var toNode = nodes[startNode].z - roadCar.z;
@@ -1061,9 +1072,9 @@ RC.traffic = (function () {
       var yieldRamp = false;
       if (merge && !v.turn && distToNode - halfLen > lineDist) {
         var mnd = nodes[endNode];
-        for (var mi = 0; mi < vehicles.length; mi++) {
-          var mo = vehicles[mi];
-          if (mo === v || mo.dead || !mo.edge || mo.edge.class === 'ramp') continue;
+        for (var mi = 0; mi < roadCount(); mi++) {
+          var mo = roadAt(mi);
+          if (mo === v || roadDead(mo) || !mo.edge || mo.edge.class === 'ramp') continue;
           var mEnd = mo.dir > 0 ? mo.edge.b : mo.edge.a;
           var mStart = mo.dir > 0 ? mo.edge.a : mo.edge.b;
           if (mEnd !== endNode && mStart !== endNode) continue;
@@ -1122,9 +1133,9 @@ RC.traffic = (function () {
             if (v.speed > holdCurve + HOLD_YIELD_MARGIN) {
               var noseRoom = (distToNode - halfLen) - lineDist;
               var minAhead = Infinity;
-              for (var pi = 0; pi < vehicles.length; pi++) {
-                var pv = vehicles[pi];
-                if (pv === v || pv.dead) continue;
+              for (var pi = 0; pi < roadCount(); pi++) {
+                var pv = roadAt(pi);
+                if (pv === v || roadDead(pv)) continue;
                 var pdx = pv.x - v.x, pdz = pv.z - v.z;
                 var pAlong = pdx * f.x + pdz * f.z;
                 var pLat = Math.abs(pdx * -f.z + pdz * f.x);
@@ -1448,9 +1459,9 @@ RC.traffic = (function () {
        the braking distance, and the target never exceeds the speed the
        car can still shed before the gap closes, so even a full-speed
        approach to a stopped vehicle stops short of it */
-    for (var i = 0; i < vehicles.length; i++) {
-      var o = vehicles[i];
-      if (o === v || o.dead) continue;
+    for (var i = 0; i < roadCount(); i++) {
+      var o = roadAt(i);
+      if (o === v || roadDead(o)) continue;
       var ox = o.x - v.x, oz = o.z - v.z;
       var od = Math.sqrt(ox * ox + oz * oz);
       if (od > 0.01 && od < 10 + v.speed * v.speed / (2 * BRAKE)) {
@@ -1465,8 +1476,8 @@ RC.traffic = (function () {
              mutual wait was the old junction deadlock, and crossing
              traffic is yielded through the stop-line box rule instead.
              Same-edge queueing is unchanged. */
-          if (!o.edge || !v.edge || o.edge.a !== v.edge.a ||
-              o.edge.b !== v.edge.b || o.dir !== v.dir) {
+          if (!o.wreck && (!o.edge || !v.edge || o.edge.a !== v.edge.a ||
+              o.edge.b !== v.edge.b || o.dir !== v.dir)) {
             var bx = -ox, bz = -oz;
             if (od < 10 + o.speed * o.speed / (2 * BRAKE) &&
                 bx * o.fx + bz * o.fz > 0 &&
@@ -1761,7 +1772,34 @@ RC.traffic = (function () {
     }
   }
 
-  function removeVehicle(v) {
+  function removeVehicle(v, keepMesh) {
+    if (!v) return false;
+    if (keepMesh) {
+      /* Retire the AI but keep its mesh as a static burnt obstacle. A
+         car already taken by the player is not in the traffic list. */
+      if (v.wreck) return false;
+      var i = vehicles.indexOf(v);
+      if (i < 0) return false;
+      vehicles.splice(i, 1);
+      v.dead = true;
+      v.wreck = true;
+      v.speed = 0;
+      v.burning = false;
+      v.swerveTarget = 0;
+      v.overtake = null;
+      v.directPursuit = false;
+      if (v.mesh && v.mesh.userData) v.mesh.userData.sirenActive = false;
+      if (v.emergency) emergencyCooldown[v.type] = time + 25;
+      wrecks.push(v);
+      return true;
+    }
+    var wi = wrecks.indexOf(v);
+    if (wi >= 0) wrecks.splice(wi, 1);
+    /* Put out any health effect before its target mesh is disposed. */
+    if (v.mesh && RC.car && RC.car.health &&
+        typeof RC.car.health.reset === 'function') {
+      RC.car.health.reset(v.mesh);
+    }
     if (v.mesh) {
       if (v.mesh.parent) v.mesh.parent.remove(v.mesh);
       /* Each vehicle owns its geometry and materials. Packed textures
@@ -1776,6 +1814,20 @@ RC.traffic = (function () {
       });
     }
     v.dead = true;
+    v.wreck = false;
+    return true;
+  }
+
+  function updateWrecks() {
+    var ps = RC.player && RC.player.state;
+    var pp = ps && ps.mode === 'foot' && ps.pos ? ps.pos : playerPos();
+    for (var i = wrecks.length - 1; i >= 0; i--) {
+      var v = wrecks[i];
+      if (!v.mesh || !v.mesh.parent) { removeVehicle(v); continue; }
+      if (!pp) continue;
+      var dx = v.x - pp.x, dz = v.z - pp.z;
+      if (dx * dx + dz * dz > WRECK_FAR * WRECK_FAR) removeVehicle(v);
+    }
   }
 
   function countArea(area) {
@@ -1998,9 +2050,9 @@ RC.traffic = (function () {
   }
 
   function clearOfTraffic(x, z, minDist) {
-    for (var i = 0; i < vehicles.length; i++) {
-      var o = vehicles[i];
-      if (o.dead) continue;
+    for (var i = 0; i < roadCount(); i++) {
+      var o = roadAt(i);
+      if (roadDead(o)) continue;
       var dx = o.x - x, dz = o.z - z;
       if (dx * dx + dz * dz < minDist * minDist) return false;
     }
@@ -2074,9 +2126,11 @@ RC.traffic = (function () {
 
   function reset() {
     for (var i = 0; i < vehicles.length; i++) removeVehicle(vehicles[i]);
-    /* keep the same array object: the exported vehicles reference
-       must stay live across resets */
+    /* keep the same array objects: the exported references must stay
+       live across resets */
     vehicles.length = 0;
+    for (var w = wrecks.length - 1; w >= 0; w--) removeVehicle(wrecks[w]);
+    wrecks.length = 0;
     sirenType = null;
     if (RC.audio && typeof RC.audio.siren === 'function') {
       try { RC.audio.siren(); } catch (e) {}
@@ -2135,6 +2189,7 @@ RC.traffic = (function () {
         vehicles.splice(i, 1);
       }
     }
+    updateWrecks();
     for (i = 0; i < vehicles.length; i++) {
       if (directOwned(vehicles[i])) continue;
       rideKerb(vehicles[i]);
@@ -2153,8 +2208,10 @@ RC.traffic = (function () {
     update: update,
     reset: reset,
     vehicles: vehicles,
+    wrecks: wrecks,
     spawnEmergency: spawnEmergency,
     finishDirectVehicle: finishDirectVehicle,
-    redirectTurn: redirectTurn
+    redirectTurn: redirectTurn,
+    removeVehicle: removeVehicle
   };
 })();
