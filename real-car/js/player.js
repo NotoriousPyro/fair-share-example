@@ -755,12 +755,16 @@ RC.player = (function () {
     /* traffic: carjack — the driver flees on foot, the theft is reported,
        and the taken car keeps its own mesh and colour */
     var v = c.vehicle;
-    var vh = Math.atan2(-(v.fx || 0), -(v.fz || -1));
+    var fx = v.fx || 0, fz = v.fz || 0;
+    var vh = (fx || fz) ? Math.atan2(-fx, -fz) : 0;
     preserveOwnCar();
     report('carJacking', { movingCar: true, x: v.x, z: v.z });
     spawnFleer(v.x - Math.cos(vh) * EXIT_SIDE, v.z + Math.sin(vh) * EXIT_SIDE, vh);
     if (v.mesh && scene && typeof scene.attach === 'function') {
       scene.attach(v.mesh);
+      /* attach can express southward yaw with half-turns on X and Z.
+         Restore pure yaw before the driving loop updates Y alone. */
+      v.mesh.rotation.set(0, vh, 0);
     }
     var vehicles = (RC.traffic && RC.traffic.vehicles) || [];
     var idx = vehicles.indexOf(v);
