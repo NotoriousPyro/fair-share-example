@@ -251,6 +251,10 @@ RC.app = (function () {
          foot so traffic collisions and the ground query keep resolving
          around the parked car — it just never takes the walk input. */
       var onFoot = !!(pstate && pstate.mode === 'foot');
+      /* dealership before the car: its display cars join the world group
+         now, so car.js collects them as solid obstacles on this first
+         update (the static list is built lazily, once) */
+      if (RC.dealership && typeof RC.dealership.update === 'function') RC.dealership.update(dt);
       RC.car.update(dt, onFoot ? { steer: 0, throttle: 0, brake: 0 } : input);
       if (!onFoot) RC.camera.update(dt, RC.car.state);
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
