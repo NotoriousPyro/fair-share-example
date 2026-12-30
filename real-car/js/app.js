@@ -67,6 +67,7 @@ RC.app = (function () {
       RC.world.cullDistantProps();
     }
     RC.core.renderer.render(RC.core.scene, cam);
+    RC.arrest.warmUp(cam);
     cam.position.copy(savedPos);
     cam.quaternion.copy(savedQuat);
     if (cam.fov !== savedFov) {
@@ -308,6 +309,7 @@ RC.app = (function () {
     RC.missions.startRound();
     RC.camera.setMode(save.cameraMode);
     RC.camera.snap(RC.car.state);
+    if (!playViewWarmed) RC.arrest.warmUp(RC.camera.camera);
     RC.hud.update(RC.car.state);
     setState('play');
   }
