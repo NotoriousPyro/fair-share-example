@@ -536,6 +536,9 @@ RC.carLod = (function () {
       if (!e.nearParts) continue;
       for (var j = 0; j < e.nearParts.length; j++) {
         var p = e.nearParts[j];
+        /* a charred part leaves its batch below: no batch from its black
+           material, or its shader compiles in the middle of the explosion */
+        if (!p.batched || p.mesh.material !== p.mat) continue;
         if (p.mesh.name === 'body-paint') {
           /* one batch per paint at the intensity the car sits at now;
              braking and lamp phases route to their own batch on demand —
