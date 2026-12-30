@@ -317,6 +317,13 @@
     g.add(beacon);
     /* entrance door at the base, on -X (toward the terminal/apron) */
     g.add(door(1.2, 2.4, '#44546a', '-x', 6, 6, 0));
+    /* Pale shaft reads dark at night like the terminal and the houses:
+       the same buildings.js hook T-365 used for the terminal. The beacon
+       keeps its emissive red either way (the tint multiplies diffuse
+       only), so it still marks the tower after dark. */
+    if (models.buildings && models.buildings.tintPaleBuilding) {
+      models.buildings.tintPaleBuilding(g);
+    }
     g.userData.doorSide = '-x';
     var done = finish(g, 'control-tower');
     /* nominal size + documented overhang, the same pattern as the
