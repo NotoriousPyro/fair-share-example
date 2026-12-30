@@ -1001,12 +1001,16 @@ RC.traffic = (function () {
       }
     }
     /* ambient emergency vehicles leave after their seeded lifetime so
-       their presence stays occasional (leader ruling) — out of view
-       when possible, overdue only once behind the camera: a unit never
+       their presence stays occasional (leader ruling). Haze starts at
+       90 m, so a unit past 150 m can still be seen: distance alone
+       never kills it in view — past 150 m it leaves only behind the
+       camera, or deep in the haze at 300 m. Within 150 m an overdue
+       unit leaves once behind the camera (30 s grace), so a unit never
        vanishes while the player looks at it */
     if (v.ambientUntil && time > v.ambientUntil) {
       var adx = pp ? v.x - pp.x : 0, adz = pp ? v.z - pp.z : 0;
-      if (!pp || adx * adx + adz * adz > 150 * 150 ||
+      var ad2 = adx * adx + adz * adz;
+      if (!pp || (ad2 > 150 * 150 && (ad2 >= 300 * 300 || behindCamera(v))) ||
           (time > v.ambientUntil + 30 && behindCamera(v))) {
         v.dead = true;
         return;
