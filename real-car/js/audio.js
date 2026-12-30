@@ -775,6 +775,22 @@ RC.audio = (function () {
     if (s) s.crash(intensity);
   }
 
+  /* Explosion: a deeper, longer crash for a burning car's boom — low
+   * thump, body noise sweeping down, and a short debris crackle, all
+   * composed from the synth's one-shot voices so the synth module
+   * itself stays untouched. Same master and mute as every other sound. */
+  function explosion() {
+    var s = synth();
+    if (!s || !contextReady(s)) return;
+    var t = audioCtx().currentTime;
+    s.oscVoice({ when: t, type: 'triangle', freq: 90, freqEnd: 28,
+      dur: 0.9, peak: 0.5, release: 0.7 });
+    s.noiseVoice({ when: t, dur: 1.4, peak: 0.45, release: 1.0,
+      filter: { type: 'lowpass', freq: 1400, freqEnd: 60, q: 0.7 } });
+    s.noiseVoice({ when: t + 0.12, dur: 0.5, peak: 0.12, release: 0.4,
+      filter: { type: 'bandpass', freq: 2600, q: 0.8 } });
+  }
+
   function click() {
     var s = synth();
     if (!s) return;
@@ -1066,6 +1082,7 @@ RC.audio = (function () {
     engine: engine,
     siren: siren,
     crash: crash,
+    explosion: explosion,
     click: click,
     updateSkid: updateSkid,
     skidInfo: skidInfo,

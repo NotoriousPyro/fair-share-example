@@ -2014,6 +2014,7 @@ RC.traffic = (function () {
     vehicles: vehicles,
     spawnEmergency: spawnEmergency,
     finishDirectVehicle: finishDirectVehicle,
-    redirectTurn: redirectTurn
+    redirectTurn: redirectTurn,
+    removeVehicle: removeVehicle
   };
 })();

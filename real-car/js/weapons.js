@@ -127,6 +127,7 @@ RC.weapons = (function () {
   'use strict';
 
   var FIRE_INTERVAL_MS = 250;  /* min ms between shots */
+  var SHOT_DAMAGE = 12;         /* health points one pistol hit takes off a car */
   var FLASH_TIME = 0.09;       /* s the muzzle flash lives */
   var SPARK_TIME = 0.45;       /* s an impact spark fades */
   var SPARK_MAX = 16;          /* live sparks cap */
@@ -1090,6 +1091,10 @@ RC.weapons = (function () {
           spawnSpark(hit.point, hit.normal);
         }
         playImpact();
+        if (hit.tag.kind === 'car' && RC.car && RC.car.health &&
+            typeof RC.car.health.damage === 'function') {
+          RC.car.health.damage(hit.tag.root, SHOT_DAMAGE);
+        }
         state.lastHit = hit.tag.kind;
         result.hit = hit.tag.kind;
         result.effect = 'spark';

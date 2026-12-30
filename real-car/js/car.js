@@ -137,6 +137,10 @@ RC.car = (function () {
   var CRASH_MIN_IMPACT = 1.2;       /* m/s into the wall before a sound */
   var CRASH_REPORT_GAP = 0.3;       /* s between crash reports in one contact */
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
+  var HEALTH_MAX = 100;             /* health points every car starts with */
+  var BURN_TIME = 6;                /* s a zero-health car burns before it explodes */
+  var COLLISION_DAMAGE_PER_MS = 5;  /* health points per m/s of impact above CRASH_MIN_IMPACT */
+  var COLLISION_DAMAGE_MAX = 60;    /* cap on one reported impact's health damage */
   var TREE_TRUNK_HALF = 0.4;        /* m, solid half width of a tree: the trunk, not the crown */
   var TRAFFIC_REACH = 8;            /* m, broad-phase before a traffic footprint is built */
   var RAM_SPEED_LOSS = 0.4;         /* m/s of speed a rammed car loses per m/s of impact */
@@ -808,6 +812,14 @@ RC.car = (function () {
     state.speed = wvx * -sinH + wvz * -cosH;
     latVel = wvx * cosH + wvz * -sinH;
     if (turn) sideTurn = turn;
+    if (report) {
+      var dmg = Math.min(COLLISION_DAMAGE_MAX,
+        Math.max(0, impact - CRASH_MIN_IMPACT) * COLLISION_DAMAGE_PER_MS);
+      if (dmg > 0) {
+        damageHealth(drivenRoot(), dmg);
+        if (bestVeh && bestVeh.mesh) damageHealth(bestVeh.mesh, dmg);
+      }
+    }
     if (report && RC.audio && typeof RC.audio.crash === 'function') {
       RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
     }
@@ -936,6 +948,20 @@ RC.car = (function () {
   }
 
   function reset(pos, heading) {
+    /* Respawn (busted) and round starts (menu, intro, pause restart)
+       reset health; a respawn also cleans the garage damage and its
+       smoke so the car respawns clean. Enter, exit and park happen in
+       the play state and never reset health. */
+    var appSt = null;
+    try {
+      appSt = (RC.app && typeof RC.app.getState === 'function') ? RC.app.getState() : null;
+    } catch (e) {}
+    if (appSt === 'busted' || appSt === 'menu' || appSt === 'intro' || appSt === 'pause') {
+      resetHealth(null);
+      if (appSt === 'busted' && RC.garage && typeof RC.garage.resetDamage === 'function') {
+        RC.garage.resetDamage();
+      }
+    }
     state.pos.copy(pos);
     lastOdoPos = state.pos.clone();   /* teleport: re-sync, no fake distance */
     state.heading = heading || 0;
@@ -977,6 +1003,134 @@ RC.car = (function () {
     cockpit = !!on;
     if (exterior) exterior.visible = !cockpit;
     if (interior) interior.visible = cockpit;
+  }
+
+  /* ---- car health: damage accumulates, fire at zero, then explosion ----
+   * One registry keyed by the car's root Object3D, so own, parked,
+   * standing, roadblock and traffic cars all share one rule. Damage
+   * comes from gunshot hits (weapons.js calls damage) and from hard
+   * collisions (the crash report below). At zero health the car catches
+   * fire through RC.carFirefx, burns BURN_TIME seconds, then explodes:
+   * a burst plus a sound, and a burnt-out wreck that stays where it
+   * stood. Traffic wrecks leave with their vehicle instead. The driver
+   * rule: no driver visuals exist, and if his own car would explode
+   * while he is inside, he is forced out beside it first (the exit is
+   * refused only while the car still moves, and it is stopped here). */
+  var healthEntries = [];   /* { root, health, state, burnT, fire, burnt, vehicle } */
+
+  function drivenRoot() {
+    var ps = RC.player && RC.player.state;
+    if (ps && ps.car && ps.car.mesh) return ps.car.mesh;
+    return root;
+  }
+
+  function healthEntry(root, create) {
+    for (var i = 0; i < healthEntries.length; i++) {
+      if (healthEntries[i].root === root) return healthEntries[i];
+    }
+    if (!create || !root) return null;
+    var e = { root: root, health: HEALTH_MAX, state: 'ok', burnT: 0,
+              fire: null, burnt: null, vehicle: null };
+    var vs = (RC.traffic && RC.traffic.vehicles) || [];
+    for (var j = 0; j < vs.length; j++) {
+      if (vs[j] && vs[j].mesh === root) { e.vehicle = vs[j]; break; }
+    }
+    healthEntries.push(e);
+    return e;
+  }
+
+  function healthOf(root) {
+    var e = healthEntry(root, false);
+    return e ? e.health : HEALTH_MAX;
+  }
+
+  function healthScene() {
+    return (RC.core && RC.core.scene) || null;
+  }
+
+  function startBurn(e) {
+    e.state = 'burning';
+    e.burnT = BURN_TIME;
+    var fx = window.RC && RC.carFirefx;
+    var scene = healthScene();
+    if (fx && typeof fx.ignite === 'function' && scene) {
+      e.fire = fx.ignite(e.root, { size: 2 });
+      if (e.fire && e.fire.group) scene.add(e.fire.group);
+      else e.fire = null;
+    }
+  }
+
+  function damageHealth(root, amount) {
+    if (!(amount > 0) || !root) return;
+    var e = healthEntry(root, true);
+    if (!e || e.state !== 'ok') return;   /* burning and burnt cars take no more */
+    e.health = Math.max(0, e.health - amount);
+    if (e.health <= 0) startBurn(e);
+  }
+
+  function explodeEntry(e) {
+    var fx = window.RC && RC.carFirefx;
+    var scene = healthScene();
+    if (e.fire && fx && typeof fx.remove === 'function') { fx.remove(e.fire); e.fire = null; }
+    if (fx && typeof fx.explode === 'function' && scene) {
+      var burst = fx.explode(e.root);
+      if (burst && burst.group) scene.add(burst.group);
+    }
+    if (RC.audio && typeof RC.audio.explosion === 'function') RC.audio.explosion();
+    e.state = 'burnt';
+    if (e.vehicle) {
+      /* a traffic wreck leaves with its vehicle instead of staying on the road */
+      if (RC.traffic && typeof RC.traffic.removeVehicle === 'function') {
+        RC.traffic.removeVehicle(e.vehicle);
+      }
+      e.vehicle = null;
+    } else if (fx && typeof fx.burnt === 'function' && scene) {
+      e.burnt = fx.burnt(e.root);
+      if (e.burnt && e.burnt.group) scene.add(e.burnt.group);
+      else e.burnt = null;
+    }
+  }
+
+  function updateHealth(dt) {
+    var ps = RC.player && RC.player.state;
+    var driven = drivenRoot();
+    for (var i = healthEntries.length - 1; i >= 0; i--) {
+      var e = healthEntries[i];
+      if (e.state === 'burning') {
+        e.burnT -= dt;
+        if (e.burnT > 0) continue;
+        if (e.root === driven && ps && ps.mode === 'driving') {
+          /* occupied: stop the car and force him out before the boom */
+          state.speed = 0;
+          var out = true;
+          if (RC.player && typeof RC.player.exit === 'function') {
+            try { out = RC.player.exit(); } catch (err) { out = false; }
+          }
+          if (out === false) { e.burnT = 0.5; continue; }
+        }
+        explodeEntry(e);
+      } else if (e.state === 'ok' && e.root !== root && !e.root.parent) {
+        healthEntries.splice(i, 1);   /* a recycled traffic car: drop the entry */
+      }
+    }
+  }
+
+  function resetHealth(onlyRoot) {
+    var fx = window.RC && RC.carFirefx;
+    if (!onlyRoot && fx && typeof fx.clear === 'function') fx.clear();
+    for (var i = healthEntries.length - 1; i >= 0; i--) {
+      var e = healthEntries[i];
+      if (onlyRoot && e.root !== onlyRoot) continue;
+      if (e.fire && fx && typeof fx.remove === 'function') fx.remove(e.fire);
+      if (e.burnt && fx && typeof fx.remove === 'function') fx.remove(e.burnt);
+      e.fire = null;
+      e.burnt = null;
+      e.health = HEALTH_MAX;
+      e.state = 'ok';
+      e.burnT = 0;
+      if (!onlyRoot && e.root !== root && !e.root.parent) healthEntries.splice(i, 1);
+      if (onlyRoot) return;
+    }
   }
 
   function update(dt, input) {
@@ -1212,12 +1366,26 @@ RC.car = (function () {
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     syncLights();
+    updateHealth(dt);
+    if (window.RC && RC.carFirefx && typeof RC.carFirefx.update === 'function') {
+      RC.carFirefx.update(dt);
+    }
   }
 
   var api = {
     init: init,
     reset: reset,
     update: update,
+    health: {
+      max: HEALTH_MAX,
+      of: healthOf,
+      damage: damageHealth,
+      reset: resetHealth,
+      state: function (root) {
+        var e = healthEntry(root, false);
+        return e ? e.state : 'ok';
+      }
+    },
     setCockpitView: setCockpitView,
     /* parked cars can stand somewhere else after a round reset:
        collect the solid things again on the next update */
