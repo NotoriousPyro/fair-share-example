@@ -966,11 +966,13 @@ RC.audio = (function () {
     var speedKmh = live ? Math.max(0, st.speedKmh || 0) : 0;
     var slip = live ? Math.max(0, st.slip || 0) : 0;
     var tyreKmh = speedKmh;
-    if (live && speedKmh <= 12 && st.wheelSlip > 0.35) {
-      /* Match the smoke threshold and the driven wheels' extra 6 m/s
-         per unit of slip. The synth subtracts 12 km/h before gain. */
-      tyreKmh = 12 + st.wheelSlip * 6 * 3.6;
-      slip = Math.max(slip, st.wheelSlip);
+    /* Spinning wheels at launch: loud enough to stand out from the engine
+       at full throttle, fading out from 12 to 22 km/h, not cut off. */
+    var launch = live && st.wheelSlip > 0.2
+      ? Math.min(1, Math.max(0, (22 - speedKmh) / 10)) : 0;
+    if (launch > 0) {
+      tyreKmh = Math.max(speedKmh, 12 + 70 * launch);
+      slip = Math.max(slip, st.wheelSlip * 1.7);
     }
     var active = live && (st.active !== undefined ? !!st.active
       : (slip > 0.25 || !!st.handbrake));
