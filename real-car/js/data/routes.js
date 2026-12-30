@@ -37,6 +37,11 @@
  *   A second firetruck starting point at node C41 (1st Ave & Main St,
  *   the west side opposite C44) mirrors the ambulance pattern so a
  *   fire far from C44 still gets an engine when C44 is in view.
+ *   A third firetruck starting point at node C13 (Central Ave & North
+ *   St, the middle of the north edge, on the arterial) covers the
+ *   north: from the north edge looking south into the city both
+ *   southern points can be in view at once, and the engine then
+ *   starts behind the player.
  * vehicleType is one of the RC.models.vehicles types: sedan, van,
  * ambulance, firetruck. No cruiser spawns: police vehicles are spawned
  * by the police module, not by ambient traffic.
@@ -102,7 +107,8 @@ RC.data.routes = {
     { nodeId: 'C11', vehicleType: 'ambulance', area: 'city' },
     { nodeId: 'C15', vehicleType: 'ambulance', area: 'city' },
     { nodeId: 'C44', vehicleType: 'firetruck', area: 'city' },
-    { nodeId: 'C41', vehicleType: 'firetruck', area: 'city' }
+    { nodeId: 'C41', vehicleType: 'firetruck', area: 'city' },
+    { nodeId: 'C13', vehicleType: 'firetruck', area: 'city' }
   ],
   densities: { city: 6, country: 2, highway: 4 },
   ambulanceRoute: ['C33', 'C32', 'C31', 'C41', 'C51', 'C52', 'C53', 'N9', 'N10', 'N20', 'N21', 'N22', 'N7', 'N6', 'N2'],

@@ -310,20 +310,43 @@
         object.receiveShadow = true;
       }
     });
+
+    /* Soft contact shadow blob under the body, same recipe as the packed
+     * sedan below: the road sits at y = 0.02 and carries a draw-time
+     * polygonOffset, so the plane sits above the road and pushes closer
+     * in depth to win the tie. Added after the shadow traverse so the
+     * blob itself casts and receives nothing. */
+    var size = group.userData.size;
+    var shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(size.x * 1.5, size.z * 1.45),
+      new THREE.MeshBasicMaterial({
+        map: contactShadowTexture(), transparent: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8
+      })
+    );
+    shadow.name = 'contact-shadow';
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.04;
+    shadow.renderOrder = 1;
+    group.add(shadow);
+
     return group;
   }
 
   /* ---- packed model (js/assets/models.js) ---- */
 
   /* Soft radial blob under the body: keeps the car visibly grounded from
-   * the chase view, where the sun shadow mostly hides under the body. */
+   * the chase view, where the sun shadow mostly hides under the body.
+   * The body hides the dark center from that angle, so the gradient stays
+   * strong out to the silhouette edge (~0.7 of the radius) and only fades
+   * in the rim that peeks out around the car. */
   function contactShadowTexture() {
     var canvas = document.createElement('canvas');
     canvas.width = canvas.height = 128;
     var context = canvas.getContext('2d');
     var gradient = context.createRadialGradient(64, 64, 8, 64, 64, 64);
     gradient.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
-    gradient.addColorStop(0.6, 'rgba(0, 0, 0, 0.32)');
+    gradient.addColorStop(0.7, 'rgba(0, 0, 0, 0.45)');
     gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
     context.fillStyle = gradient;
     context.fillRect(0, 0, 128, 128);
@@ -546,15 +569,24 @@
       return lamp;
     });
 
+    /* Soft contact shadow blob under the body, same recipe as the packed
+     * traffic vehicles (vehicles.js packedFinish). The road surface sits
+     * at y = 0.02 and carries a draw-time polygonOffset (-2/-4, roads.js),
+     * so a plane at the same height with no offset of its own loses the
+     * depth tie and never shows - which is why the car read as floating
+     * in weak mode, where no sun shadow grounds it. Sit above the road
+     * and push closer in depth so the patch wins. */
     var shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(size.x * 1.25, size.z * 1.10),
+      new THREE.PlaneGeometry(size.x * 1.5, size.z * 1.45),
       new THREE.MeshBasicMaterial({
-        map: contactShadowTexture(), transparent: true, depthWrite: false
+        map: contactShadowTexture(), transparent: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8
       })
     );
     shadow.name = 'contact-shadow';
     shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.02;
+    shadow.position.y = 0.04;
+    shadow.renderOrder = 1;
     group.add(shadow);
 
     var plates = new THREE.Group();
