@@ -4,7 +4,7 @@ window.RC = window.RC || {};
 RC.arrest = (function () {
   'use strict';
   var scene, officer, rig, pistol, shadow, panel, caption, choices;
-  var cruiserDoor, driverDoor, hit, run;
+  var cruiserDoor, driverDoor, hit, burst, pool, edge, run;
 
   function ease(t) {
     t = Math.max(0, Math.min(1, t));
@@ -78,7 +78,18 @@ RC.arrest = (function () {
     hit = RC.bloodSplat.create();
     hit.material.depthWrite = false;
     hit.renderOrder = 20;
-    scene.add(officer, shadow, hit);
+    /* The burst the bullet throws up, and the blood that runs down onto
+       the ground. The splat sprite brings its own darkening at night. */
+    burst = RC.bloodSplat.create();
+    burst.material.map = RC.bloodSpray.texture();
+    burst.material.depthWrite = false;
+    burst.renderOrder = 21;
+    pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({
+      map: RC.bloodPool.texture(), color: 0xaaaaaa, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
+    pool.rotation.x = -Math.PI / 2;
+    pool.renderOrder = 1;
+    scene.add(officer, shadow, hit, burst, pool);
   }
 
   /* Packed cars have a single shell. Clip only the driver opening,
@@ -291,8 +302,12 @@ RC.arrest = (function () {
     panel = document.createElement('div');
     panel.id = 'arrest';
     panel.style.cssText = 'position:fixed;z-index:35;inset:0;pointer-events:none;text-align:center;color:white';
+    /* The red edge of a hit lies under the caption, so that stays readable. */
+    edge = RC.damageVignette.texture().image;
+    edge.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;opacity:0';
+    panel.appendChild(edge);
     caption = document.createElement('div');
-    caption.style.cssText = 'margin:2vh auto;padding:8px 14px;width:fit-content;max-width:94%;' +
+    caption.style.cssText = 'position:relative;margin:2vh auto;padding:8px 14px;width:fit-content;max-width:94%;' +
       'background:#08121ded;border-radius:9px;font:600 clamp(14px,2.2vh,20px)/1.3 sans-serif';
     panel.appendChild(caption);
     choices = document.createElement('div');
@@ -328,7 +343,7 @@ RC.arrest = (function () {
       driverDoor = door(false);
       buildPanel();
       panel.hidden = true;
-      officer.visible = shadow.visible = hit.visible = false;
+      officer.visible = shadow.visible = hit.visible = burst.visible = pool.visible = false;
       cruiserDoor.open(0);
       driverDoor.open(0);
     }
@@ -357,7 +372,10 @@ RC.arrest = (function () {
        faces here to warm their transparent front and back passes. */
     shadow.material.side = THREE.DoubleSide;
     shadow.position.copy(car.pos);
-    officer.visible = shadow.visible = true;
+    hit.position.copy(officer.position);
+    burst.position.copy(officer.position);
+    pool.position.copy(officer.position);
+    officer.visible = shadow.visible = hit.visible = burst.visible = pool.visible = true;
     if (player) {
       player.position.copy(car.pos);
       player.visible = true;
@@ -379,7 +397,7 @@ RC.arrest = (function () {
         if (o.geometry) o.geometry.dispose();
         [].concat(o.material || []).forEach(function (m) { m.dispose(); });
       });
-      officer.visible = shadow.visible = false;
+      officer.visible = shadow.visible = hit.visible = burst.visible = pool.visible = false;
       if (player) {
         player.position.copy(saved);
         player.visible = visible;
@@ -427,7 +445,8 @@ RC.arrest = (function () {
     cruiserDoor.place(cruiser, cruiser.position, h, 0.94);
     driverDoor.open(0);
     cruiserDoor.open(0);
-    officer.visible = shadow.visible = hit.visible = pistol.visible = false;
+    officer.visible = shadow.visible = hit.visible = burst.visible = pool.visible = pistol.visible = false;
+    edge.style.opacity = 0;
     pistol.userData.flash.visible = false;
     panel.hidden = choices.hidden = false;
     window.addEventListener('keydown', key);
@@ -564,6 +583,22 @@ RC.arrest = (function () {
       hit.position.y = RC.car.groundHeight(subject.x, subject.z) + 0.98 - 0.13 * hurt;
       hit.material.opacity = shot ? 1 : 0.9;
       hit.scale.setScalar(shot ? 0.2 + 0.14 * ease(t * 3) : 0.34);
+      var since = r.elapsed + (shot ? 0 : 0.95);      /* s since the bullet hit */
+      if (!pool.visible) {
+        burst.material.rotation = Math.random() * 6.28;
+        pool.rotation.z = Math.random() * 6.28;
+        /* beside the feet, on the side the camera sees */
+        pool.position.copy(subject).addScaledVector(toCam, 0.2);
+        pool.position.y = RC.car.groundHeight(pool.position.x, pool.position.z) + 0.035;
+      }
+      burst.visible = since < 0.45;
+      burst.position.copy(hit.position).addScaledVector(toCam, 0.03);
+      burst.scale.setScalar(0.3 + 0.5 * ease(since / 0.3));
+      burst.material.opacity = 0.95 * (1 - ease(since / 0.45));
+      pool.visible = true;
+      pool.scale.setScalar(0.12 + 0.5 * ease((since - 0.25) / 1.9));
+      pool.material.opacity = 0.9 * ease((since - 0.25) / 0.4);
+      edge.style.opacity = 1 - 0.65 * ease(since / 0.9) - 0.35 * ease((since - 1.1) / 1.2);
     }
     if (t >= 1) advance(r);
   }
@@ -572,7 +607,7 @@ RC.arrest = (function () {
     if (!run) return;
     window.removeEventListener('keydown', key);
     panel.hidden = true;
-    officer.visible = shadow.visible = hit.visible = false;
+    officer.visible = shadow.visible = hit.visible = burst.visible = pool.visible = false;
     driverDoor.open(0);
     cruiserDoor.open(0);
     run.cruiser.remove(bumper);
