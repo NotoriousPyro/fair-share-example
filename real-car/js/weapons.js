@@ -517,15 +517,6 @@ RC.weapons = (function () {
     }
   }
 
-  /* The standalone impact-spark module lays its ballistic burst on top
-     of the decal and sound; until that file loads, the decal above
-     still marks the hit on its own. */
-  function spawnImpactBurst(point, normal) {
-    if (RC.impactSpark && typeof RC.impactSpark.spawn === 'function') {
-      RC.impactSpark.spawn(point, normal);
-    }
-  }
-
   function startFall(root, dir) {
     if (!root || root.userData.shotDown) return false;
     root.userData.shotDown = true;
@@ -951,7 +942,6 @@ RC.weapons = (function () {
       } else if (hit.tag.kind === 'car' || hit.tag.kind === 'prop') {
         spawnSpark(hit.point, hit.normal);
         playImpact();
-        spawnImpactBurst(hit.point, hit.normal);
         state.lastHit = hit.tag.kind;
         result.hit = hit.tag.kind;
         result.effect = 'spark';
@@ -1050,9 +1040,6 @@ RC.weapons = (function () {
         }
         effects.splice(i, 1);
       }
-    }
-    if (RC.impactSpark && typeof RC.impactSpark.update === 'function') {
-      RC.impactSpark.update(dt);
     }
     syncButton();  /* story cards come and go within play */
   }
