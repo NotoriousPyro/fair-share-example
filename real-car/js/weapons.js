@@ -652,10 +652,7 @@ RC.weapons = (function () {
       var k = Math.min(1, gone / 0.25, staggerT / 0.7);
       k = k * k * (3 - 2 * k);
       /* The flinch of a player hit by the police: knees buckle, arms fly
-         up, and he cannot walk meanwhile. The crouch stays shallow on
-         purpose — a deep sink lifts his back out of the chase camera's
-         obstacle ray, which his own body grazes while standing, and the
-         camera would drift out and snap back. */
+         up, and he cannot walk meanwhile. */
       RC.player.poseArrest(ps.pos, ps.heading,
         k * staggerDeep, k * staggerReach, 0);
       staggerPose = k > 0;
@@ -668,7 +665,8 @@ RC.weapons = (function () {
     }
     staggerT = 0;
   }
-  function applyPlayerHarm(intensity) {
+  /* thrown: where knockDown lays him, when a blast took him off his feet */
+  function applyPlayerHarm(intensity, thrown) {
     if (RC.carFirefx && typeof RC.carFirefx.playerBlastFlash === 'function') {
       RC.carFirefx.playerBlastFlash(intensity);
     }
@@ -679,11 +677,19 @@ RC.weapons = (function () {
     if (!ps || ps.mode !== 'foot' || !ps.pos || !scene) return;
     /* On foot the figure is visible: blood at the wound, spray and a
        ground pool, the same effect kinds person hits use. */
-    var gy = RC.car && typeof RC.car.groundHeight === 'function' ?
-      RC.car.groundHeight(ps.pos.x, ps.pos.z) : ps.pos.y;
-    staggerT = STAGGER_TIME;
-    staggerDeep = 0.45 + 0.25 * intensity;
-    staggerReach = 0.9 + 0.4 * intensity;
+    function groundY(x, z) {
+      return RC.car && typeof RC.car.groundHeight === 'function' ?
+        RC.car.groundHeight(x, z) : ps.pos.y;
+    }
+    var gy = groundY(ps.pos.x, ps.pos.z);
+    if (RC.player.down) {   /* no flinch: it would stand him up */
+      staggerT = 0;
+      staggerPose = false;
+    } else {
+      staggerT = STAGGER_TIME;
+      staggerDeep = 0.45 + 0.25 * intensity;
+      staggerReach = 0.9 + 0.4 * intensity;
+    }
     var at = new THREE.Vector3(ps.pos.x, gy + 1.27, ps.pos.z);
     spawnBlood(at, null, new THREE.Vector3(0, 0, 1));
     if (RC.bloodSplat && typeof RC.bloodSplat.create === 'function') {
@@ -693,10 +699,13 @@ RC.weapons = (function () {
       scene.add(splat);
       effects.push({
         kind: 'bloodSplat', mesh: splat,
+        root: thrown && thrown.figure,
+        local: thrown && thrown.figure.worldToLocal(at.clone()),
         t: BLOOD_SPLAT_TIME, dur: BLOOD_SPLAT_TIME
       });
     }
     if (RC.bloodPool && typeof RC.bloodPool.texture === 'function') {
+      var poolAt = thrown || ps.pos;
       var pool = new THREE.Mesh(
         new THREE.CircleGeometry(0.55, 20),
         new THREE.MeshLambertMaterial({
@@ -707,26 +716,42 @@ RC.weapons = (function () {
       );
       pool.name = 'blood-pool';
       pool.rotation.x = -Math.PI / 2;
-      pool.position.set(ps.pos.x, gy + 0.035, ps.pos.z);
+      pool.position.set(poolAt.x, groundY(poolAt.x, poolAt.z) + 0.035, poolAt.z);
       pool.userData.weaponEffect = true;
       pool.raycast = function () {};
       scene.add(pool);
       effects.push({
         kind: 'bloodPool', mesh: pool,
-        t: BLOOD_POOL_TIME, dur: BLOOD_POOL_TIME
+        /* under a thrown body only once it has landed */
+        t: BLOOD_POOL_TIME + (thrown ? 0.6 : 0), dur: BLOOD_POOL_TIME
       });
     }
   }
 
   function playerBlastHarm(distance) {
     if (!(distance >= 0) || distance >= PLAYER_BLAST_RADIUS) return;
-    applyPlayerHarm(1 - distance / PLAYER_BLAST_RADIUS);
+    var force = 1 - distance / PLAYER_BLAST_RADIUS;
+    var from = onFootState() && blastCentre(distance);
+    applyPlayerHarm(force, from && RC.player.knockDown(
+      RC.player.state.pos.x - from.x, RC.player.state.pos.z - from.z, force));
+  }
+
+  /* Only the distance of a blast is handed on: it came from the burnt-out
+     car that stands just that far from him. */
+  function blastCentre(distance) {
+    var pos = RC.player.state.pos, best = null, least = Infinity;
+    scene.traverse(function (o) {
+      if (o.userData.weaponTarget !== 'car' || RC.car.health.state(o) !== 'burnt') return;
+      var at = o.getWorldPosition(new THREE.Vector3());
+      var off = Math.abs(Math.hypot(at.x - pos.x, at.z - pos.z) - distance);
+      if (off < least) { least = off; best = at; }
+    });
+    return best;
   }
 
   /* A police round that reaches the player hurts in the same language
      as a blast at close range: the vignette edge and the voice always,
-     and on foot blood at the wound with the flinch. The crouch stays
-     shallow, as updateStagger requires for the chase camera. */
+     and on foot blood at the wound with the flinch. */
   function playerShotHarm() {
     applyPlayerHarm(0.75);
   }
@@ -1251,6 +1276,7 @@ RC.weapons = (function () {
   function fire(x, y) {
     if (!state.equipped) return { fired: false, reason: 'not-equipped' };
     if (cardUp()) return { fired: false, reason: 'card-up' };
+    if (RC.player && RC.player.down) return { fired: false, reason: 'down' };
     var t = nowMs();
     if (t - lastFireAt < FIRE_INTERVAL_MS) {
       return { fired: false, reason: 'cooldown' };
@@ -1361,6 +1387,7 @@ RC.weapons = (function () {
     var onFootAim = !!(psAim && psAim.mode === 'foot');
     var appSt = (RC.app && typeof RC.app.getState === 'function') ?
       RC.app.getState() : 'play';
+    if (psAim && RC.player.down) onFootAim = false;
     if (!onFootAim || !state.equipped || appSt !== 'play') aimToggle = false;
     state.aiming = !!(state.equipped && onFootAim && appSt === 'play' &&
       !cardUp() && (aimHeld || aimToggle));
@@ -1456,7 +1483,7 @@ RC.weapons = (function () {
       } else if (e.kind === 'bloodPool') {
         var age = e.dur - e.t;
         e.mesh.material.opacity =
-          0.9 * Math.min(1, age / 0.5) * Math.min(1, e.t / 4);
+          0.9 * Math.max(0, Math.min(1, age / 0.5)) * Math.min(1, e.t / 4);
       } else if (e.kind === 'fall') {
         e.angle = Math.min(FALL_ANGLE, e.angle + FALL_ANGLE * (dt / e.dur));
         var delta = e.angle - e.applied;
