@@ -66,8 +66,9 @@
  * and 0.25 s fade-out, the distance attenuation (full level at 5 m,
  * silent at 150 m), the 8000->1200 Hz distance low-pass and the pan
  * clamp(relX/30,-1,1)*0.8 — and the manager feeds each handle the
- * vehicle's distance and its relative X to the right of the player
- * (from RC.car.state pos/heading) about 10 times per second. The canon
+ * vehicle's distance and its relative X to the right of the listener
+ * (the player's own pos/heading on foot, the car's while driving)
+ * about 10 times per second. The canon
  * cap of four simultaneous sirens is applied here, preferring an
  * active police pursuit and then the nearest vehicles; excess voices
  * and voices beyond 150 m fade out through handle.stop(). All voices
@@ -150,13 +151,12 @@ RC.audio = (function () {
   var pollTimer = null;
   var lastAppState = null;
 
-  /* ambient city bed state (distant traffic hum + day birds) */
+  /* ambient city bed state (distant traffic hum) */
   var amb = null;             /* node set of the running ambient bed */
   var ambCtx = null;
   var ambTimer = null;        /* 250 ms ambient pass timer */
   var ambOn = false;          /* bed currently faded in */
-  var birdTimer = null;       /* pending chirp-group timeout */
-  var ambStats = { chirps: 0, lastChirpAt: null, day: true, state: null };
+  var ambStats = { state: null };
 
   /* section-3 state: one skid handle, and the click-mapping delegate */
   var skidHandle = null;
@@ -363,16 +363,14 @@ RC.audio = (function () {
     }, 200);
   }
 
-  /* ---- ambient city bed (distant traffic hum + day birds) ----
+  /* ---- ambient city bed (distant traffic hum) ----
    * Mixed under the engine audio. The bed plays in the play state
    * whatever the engine voice is doing, so standing still with the
    * engine off still carries a faint city hum. The hum reuses the
    * shared 2 s noise buffer through a low-pass (white noise loops
    * without a perceptible seam) plus two detuned low sines for body;
    * the filter target random-walks each pass so the bed never repeats
-   * audibly. Birds follow the canon section-4 recipe (2200-3200 Hz,
-   * 0.08-0.16 s, gain 0.012-0.020, irregular 2-5 s gaps) and chirp
-   * only by day. Everything runs through the synth master gain, so
+   * audibly. Everything runs through the synth master gain, so
    * mute silences the bed with everything else; pause, menu and the
    * other non-play states fade it out (canon: pause silences loops).
    */
@@ -380,16 +378,6 @@ RC.audio = (function () {
    * idling engine, so it is heard beside it (at 0.010 through 240 Hz it
    * was lost under it). Driving covers it. */
   var HUM_LEVEL = 0.025;
-
-  function dayNow() {
-    try {
-      if (RC.daycycle && typeof RC.daycycle.stateAt === 'function' &&
-          typeof RC.daycycle.time === 'function') {
-        return RC.daycycle.stateAt(RC.daycycle.time()).name === 'day';
-      }
-    } catch (e) {}
-    return true;              /* no daycycle module: treat as day */
-  }
 
   function buildAmbient(ac) {
     var master = RC.synth.outputNode();
@@ -420,56 +408,6 @@ RC.audio = (function () {
     return amb;
   }
 
-  /* One chirp: sine sweep inside the canon 2200-3200 Hz band, 0.08-0.16 s,
-   * attack >= 0.005 s, exponential release to 0.0001, slight random pan.
-   * Finished nodes stop and disconnect (canon one-shot rule). */
-  function chirp(ac, t0, f0, f1, dur, peak, pan) {
-    var master = RC.synth.outputNode();
-    var o = ac.createOscillator(); o.type = 'sine';
-    var g = ac.createGain(); g.gain.value = 0.0001;
-    var p = typeof ac.createStereoPanner === 'function' ? ac.createStereoPanner() : null;
-    o.frequency.setValueAtTime(f0, t0);
-    o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(peak, t0 + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    o.connect(g);
-    if (p) { p.pan.value = pan; g.connect(p); p.connect(master); }
-    else { g.connect(master); }
-    o.start(t0); o.stop(t0 + dur + 0.02);
-    o.onended = function () {
-      try { o.disconnect(); g.disconnect(); if (p) p.disconnect(); } catch (e) {}
-    };
-    ambStats.chirps++;
-    ambStats.lastChirpAt = Math.round(t0 * 100) / 100;
-  }
-
-  function scheduleBirds() {
-    var gap = 2 + Math.random() * 3;              /* canon: irregular 2-5 s */
-    birdTimer = setTimeout(function () {
-      birdTimer = null;
-      var a = ensureAmbient();
-      if (!a) return;
-      var ac = ambCtx;
-      /* re-check at fire time: state may have changed during the gap */
-      if (appState() !== 'play' || !dayNow() || muted) return;
-      if (ac.state !== 'running') { scheduleBirds(); return; }  /* no burst on resume */
-      var t = ac.currentTime + 0.02;
-      var n = 1 + Math.floor(Math.random() * 3);   /* 1-3 chirps per group */
-      for (var i = 0; i < n; i++) {
-        var dur = 0.08 + Math.random() * 0.08;     /* 0.08-0.16 s */
-        var f0 = 2200 + Math.random() * 1000;      /* 2200-3200 Hz */
-        var up = Math.random() < 0.5;
-        var f1 = up ? Math.min(3200, f0 + 200 + Math.random() * 400)
-                    : Math.max(2200, f0 - 200 - Math.random() * 400);
-        var peak = 0.012 + Math.random() * 0.008;  /* 0.012-0.020 */
-        chirp(ac, t, f0, f1, dur, peak, (Math.random() * 2 - 1) * 0.5);
-        t += dur + 0.06 + Math.random() * 0.06;
-      }
-      scheduleBirds();
-    }, gap * 1000);
-  }
-
   function ambientPass() {
     var a = ensureAmbient();
     if (!a) return;
@@ -477,7 +415,6 @@ RC.audio = (function () {
     var st = appState();
     var on = st === 'play';
     ambStats.state = st;
-    ambStats.day = dayNow();
     if (on !== ambOn) {
       ambOn = on;
       /* fade in 0.25 s / out 0.20 s, same shape as the engine voice */
@@ -491,9 +428,6 @@ RC.audio = (function () {
     }
     /* random-walk filter drift: the bed never repeats audibly */
     a.lp.frequency.setTargetAtTime(340 + Math.random() * 120, t, 0.6);
-    var wantBirds = on && ambStats.day && !muted;
-    if (wantBirds && !birdTimer) scheduleBirds();
-    if (!wantBirds && birdTimer) { clearTimeout(birdTimer); birdTimer = null; }
   }
 
   function startAmbientWatch() {
@@ -507,11 +441,7 @@ RC.audio = (function () {
       built: !!amb,
       humGain: amb ? Math.round(amb.hum.gain.value * 10000) / 10000 : 0,
       droneGain: amb ? Math.round(amb.drone.gain.value * 10000) / 10000 : 0,
-      chirps: ambStats.chirps,
-      lastChirpAt: ambStats.lastChirpAt,
-      day: ambStats.day,
-      appState: ambStats.state,
-      birdTimerPending: !!birdTimer
+      appState: ambStats.state
     };
   }
 
@@ -526,6 +456,13 @@ RC.audio = (function () {
   }
 
   function playerFrame() {
+    /* On foot the sirens are heard from where the player stands, not
+       from where the car is parked; driving, from the car. */
+    var ps = null;
+    try { ps = RC.player && RC.player.state; } catch (e) {}
+    if (ps && ps.mode === 'foot' && ps.pos) {
+      return { x: ps.pos.x, z: ps.pos.z, h: ps.heading || 0 };
+    }
     var st = (RC.car && RC.car.state) || null;
     if (!st || !st.pos) return null;
     return { x: st.pos.x, z: st.pos.z, h: st.heading || 0 };
@@ -535,7 +472,8 @@ RC.audio = (function () {
      police cruisers while a pursuit is on (RC.police.state.wanted > 0)
      and ambulance/fire vehicles on an active emergency run (the dispatch
      module sets mesh.userData.sirenActive). Positions come from
-     RC.traffic.vehicles; the player frame from RC.car.state. */
+     RC.traffic.vehicles; the listener frame from the player on foot,
+     the car while driving. */
   function activeSirenList() {
     var out = [];
     var pf = playerFrame();
