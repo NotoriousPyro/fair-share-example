@@ -519,18 +519,20 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
      body.cockpit-view), where the 3D dash owns the bottom - move the
      row into the strip between the map (ends y 140) and the dial, one
      button on each side of the speed number. Not higher: there it
-     covers the road ahead. */
+     covers the road ahead. At 568x320 the 4 px lift and 2 px shorter
+     boxes leave 3 px below the map and 2 px above the dash; the element
+     boxes themselves must clear, not only their visible ink. */
   body:not(.dealership-open):not(.cockpit-view) #btn-handbrake {
     left: 14px;
-    top: 45%;
+    top: calc(45% - 4px);
     width: 112px;
-    height: 8%;
+    height: calc(8% - 2px);
   }
   body:not(.dealership-open):not(.cockpit-view) #btn-horn {
     left: 182px;
-    top: 45%;
+    top: calc(45% - 4px);
     width: 74px;
-    height: 8%;
+    height: calc(8% - 2px);
   }
 }
 
