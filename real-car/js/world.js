@@ -669,6 +669,16 @@ RC.world = (function () {
     } else {
       mat.color = new THREE.Color(0x4a7c3a);
     }
+    /* SwiftShader can draw grass over the road and dashboard when a
+       grid vertex lies exactly in the eye plane (clip w = 0). Nudge
+       only those vertices, still well behind the 0.1 m near plane. */
+    if (RC.core && RC.core.renderer && !RC.core.renderer.shadowMap.enabled) {
+      mat.onBeforeCompile = function (shader) {
+        shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>',
+          '#include <project_vertex>\n' +
+          'if (abs(gl_Position.w) < 0.0001) gl_Position = projectionMatrix * vec4(mvPosition.xy, -0.001, 1.0);');
+      };
+    }
     var ground = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400, 64, 64), mat);
     /* Tessellated: a single 2-triangle quad interpolates depth across its
        whole span, which beats the road ribbons (y=0.02) at grazing
