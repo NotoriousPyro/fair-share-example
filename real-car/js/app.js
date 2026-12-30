@@ -67,6 +67,7 @@ RC.app = (function () {
       RC.world.cullDistantProps();
     }
     RC.core.renderer.render(RC.core.scene, cam);
+    RC.arrest.warmUp(cam);
     cam.position.copy(savedPos);
     cam.quaternion.copy(savedQuat);
     if (cam.fov !== savedFov) {
@@ -267,6 +268,7 @@ RC.app = (function () {
          there instead of leaving him on foot where he was arrested */
       RC.player.init();
     }
+    if (state === 'arrest' && s !== 'arrest') RC.arrest.clear();
     state = s;
     /* the on-foot touch button follows the app state (it must not
        stick out behind the main menu) */
@@ -307,6 +309,7 @@ RC.app = (function () {
     RC.missions.startRound();
     RC.camera.setMode(save.cameraMode);
     RC.camera.snap(RC.car.state);
+    if (!playViewWarmed) RC.arrest.warmUp(RC.camera.camera);
     RC.hud.update(RC.car.state);
     setState('play');
   }
@@ -398,6 +401,7 @@ RC.app = (function () {
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
       RC.police.update(dt);
+      if (state === 'arrest') return;
       if (RC.garage && typeof RC.garage.update === 'function') RC.garage.update(dt);
       /* weapons after police: its busted-fine watch must observe the
          transition into 'busted' on the catch frame itself */
@@ -405,6 +409,10 @@ RC.app = (function () {
       RC.missions.update(dt, RC.car.state);
       RC.hud.update(RC.car.state);
       RC.audio.engine(RC.car.state.rpm);
+    } else if (state === 'arrest') {
+      RC.arrest.update(dt);
+      /* The wallet observes the transition to busted on this frame. */
+      RC.weapons.update(dt);
     } else if (state === 'intro') {
       if (!playViewWarmedIntro) {
         playViewWarmedIntro = true;
@@ -439,7 +447,13 @@ RC.app = (function () {
           20,
           cz + Math.sin(menuAngle + Math.PI) * 65
         );
-        cam.lookAt(cx, lookY, cz);
+        /* Keep verticals parallel at the edges of the orbit. Shift the
+           lens down to frame the same junction as the old downward tilt.
+           The play FOV restore rebuilds the projection on menu exit. */
+        cam.lookAt(cx, cam.position.y, cz);
+        var projection = cam.projectionMatrix;
+        projection.elements[9] = (lookY - cam.position.y) / 65 * projection.elements[5];
+        cam.projectionMatrixInverse.copy(projection).invert();
       }
       RC.traffic.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);

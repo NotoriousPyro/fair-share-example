@@ -422,6 +422,11 @@
     else if (variantIndex === 2) buildFruitTree(group, crown, seed, band);
     else buildRoundTree(group, crown, seed, band);
 
+    /* Keep a distant trunk from vanishing between pixels below the crown. */
+    if (band === 'far') {
+      var trunk = group.getObjectByName('trunk');
+      if (trunk) trunk.scale.x = trunk.scale.z = 1.4;
+    }
     crown.rotation.y = seed[1] * Math.PI * 2;
     crown.rotation.z = (seed[2] - 0.5) * 0.04;
     crown.position.x = (hash01(seed[0] * 91.7, 3.1) - 0.5) * 0.16;

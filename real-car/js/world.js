@@ -75,13 +75,16 @@
  *     zero. Play, intro and the strong-GPU path are untouched.
  *   - Occlusion culling: three.js frustum-culls objects outside the
  *     view; this file adds distance culling for the rest. Small props
- *     (traffic-light heads, streetlight poles, rail
- *     tracks) register in `cullables` at build time; the frame tick
+ *     register in `cullables` at build time; the frame tick
  *     hides them beyond scene.fog.far + 20 m — fully fogged means
  *     invisible, so drawing them is pure waste. Throttled to ~5 Hz;
  *     the cull distance reads fog.far live so day-cycle and weather
  *     changes apply without re-registration. The 20 m margin keeps
  *     the switch hidden inside the fog ramp, never at a visible edge.
+ *     Traffic-light heads and streetlight poles left `cullables` for
+ *     per-frame InstancedMesh batches (makeTrafficLightBatch,
+ *     makeStreetlightBatch) that apply the same fog + 20 m rule plus
+ *     a per-part frustum test once per rendered frame.
  *   - Tree placement check (matador M-3734/M-3825): nature.tree
  *     placements are tested against roads (nearestRoad centerline
  *     distance vs class half-width + sidewalk + crown margin) and the
@@ -1198,9 +1201,42 @@ RC.world = (function () {
     return false;
   }
 
+  /* Streetlights, batched the way the traffic-light heads are: one
+     factory template stays detached and donates its three parts —
+     merged statics, lamp lens, ground pool — to three InstancedMeshes;
+     every pole is a matrix record packed per rendered frame with the
+     same fog + 20 m distance rule and a per-part frustum test, so the
+     whole set costs three draws instead of three per visible pole.
+     The lens and pool keep their per-frame night poll, now once per
+     batch instead of once per pole (one shared night state either
+     way). Pole positions stay in group.userData.poles for measurement
+     harnesses, since the poles are no longer scene objects. */
+  var streetlightBatch = null;
+
   function buildStreetlights() {
     if (!RC.models || !RC.models.street || !RC.models.street.streetlight) return;
-    var L = RC.models.street.streetlight;
+    var template = RC.models.street.streetlight();
+    template.updateMatrixWorld(true);
+    var parts = {};
+    template.children.forEach(function (mesh) {
+      parts[mesh.name] = {
+        geometry: mesh.geometry, material: mesh.material,
+        matrix: mesh.matrixWorld.clone(),
+        castShadow: mesh.castShadow, receiveShadow: mesh.receiveShadow,
+        poll: mesh.onBeforeRender
+      };
+    });
+    var records = [];
+    function addPole(px, pz, prot) {
+      var base = new THREE.Matrix4().makeRotationY(prot);
+      base.setPosition(px, 0, pz);
+      records.push({
+        x: px, z: pz,
+        static: base.clone().multiply(parts['streetlight-static'].matrix),
+        lamp: base.clone().multiply(parts['streetlight-lamp'].matrix),
+        pool: base.clone().multiply(parts['lampPool'].matrix)
+      });
+    }
     /* highway median poles every 60 m (sec.5), double armed; skip the
        interchange nodes (z=-300/+300, where the ramp arcs merge) and
        the barriers (z=+/-570) */
@@ -1210,11 +1246,7 @@ RC.world = (function () {
          visually pierces the signs */
       if (Math.abs(z + 150) < 35 || Math.abs(z - 150) < 35) continue;
       for (var s = 0; s < 2; s++) {
-        var pole = L();
-        pole.position.set(400, 0, z);
-        pole.rotation.y = s === 0 ? 0 : Math.PI; /* arms east / west */
-        root.add(pole);
-        cullables.push({ obj: pole, x: 400, z: z });
+        addPole(400, z, s === 0 ? 0 : Math.PI); /* arms east / west */
       }
     }
     /* city arterials: every 60 m, alternating sides, arm over the road */
@@ -1238,13 +1270,100 @@ RC.world = (function () {
           prot = side > 0 ? Math.PI : 0;
         }
         if (nearIntersection(px, pz)) { side = -side; continue; }
-        var p2 = L();
-        p2.position.set(px, 0, pz);
-        p2.rotation.y = prot;
-        root.add(p2);
-        cullables.push({ obj: p2, x: px, z: pz });
+        addPole(px, pz, prot);
         side = -side;
       }
+    }
+    streetlightBatch = makeStreetlightBatch(parts, records);
+    if (streetlightBatch) root.add(streetlightBatch.group);
+  }
+
+  function makeStreetlightBatch(parts, records) {
+    if (!records.length) return null;
+    var group = new THREE.Group();
+    group.name = 'streetlight-batches';
+    group.userData.poles = records.map(function (r) { return { x: r.x, z: r.z }; });
+    var all = [];
+    function add(name, part) {
+      var mesh = new THREE.InstancedMesh(part.geometry, part.material, records.length);
+      mesh.name = name;
+      mesh.castShadow = part.castShadow;
+      mesh.receiveShadow = part.receiveShadow;
+      mesh.frustumCulled = false;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.count = 0;
+      mesh.visible = false;
+      /* the instances change with the view: a sphere kept from the first
+         shot would let later shots fly through the poles */
+      mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
+      mesh.userData.next = 0;
+      /* the template's night poll, now fired once per batch render */
+      if (part.poll) mesh.onBeforeRender = part.poll;
+      group.add(mesh);
+      all.push(mesh);
+      return mesh;
+    }
+    return {
+      group: group, records: records, all: all,
+      static: add('streetlight-static', parts['streetlight-static']),
+      lamp: add('streetlight-lamp', parts['streetlight-lamp']),
+      pool: add('streetlight-pool', parts['lampPool']),
+      frustum: new THREE.Frustum(), projection: new THREE.Matrix4(),
+      worldMatrix: new THREE.Matrix4(), sphere: new THREE.Sphere()
+    };
+  }
+
+  function streetPartVisible(batch, mesh, matrix) {
+    var geometry = mesh.geometry;
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    batch.worldMatrix.multiplyMatrices(batch.group.matrixWorld, matrix);
+    batch.sphere.copy(geometry.boundingSphere).applyMatrix4(batch.worldMatrix);
+    return batch.frustum.intersectsSphere(batch.sphere);
+  }
+
+  function pushStreetInstance(mesh, matrix) {
+    var index = mesh.userData.next;
+    mesh.setMatrixAt(index, matrix);
+    mesh.userData.next = index + 1;
+  }
+
+  function updateStreetlightBatch(camera) {
+    var batch = streetlightBatch;
+    if (!batch || !camera) return;
+    batch.group.updateWorldMatrix(true, false);
+    camera.updateMatrixWorld();
+    batch.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    batch.frustum.setFromProjectionMatrix(batch.projection);
+    for (var i = 0; i < batch.all.length; i++) batch.all[i].userData.next = 0;
+    var far = scene && scene.fog ? scene.fog.far : 0;
+    /* the near rule exists for the shadow pass: a pole just out of view
+       still throws its shadow into it. With no shadow pass (weak mode)
+       it would only draw poles main frustum-culls, so it stays off. */
+    var shadowsOn = !!(RC.core && RC.core.renderer && RC.core.renderer.shadowMap &&
+      RC.core.renderer.shadowMap.enabled);
+    for (var r = 0; r < batch.records.length; r++) {
+      var record = batch.records[r];
+      var dx = record.x - camera.position.x, dz = record.z - camera.position.z;
+      var near = shadowsOn && dx * dx + dz * dz < 60 * 60;
+      if (typeof far === 'number' && far > 0) {
+        var limit = far + 20;
+        if (dx * dx + dz * dz >= limit * limit) continue;
+      }
+      if (near || streetPartVisible(batch, batch.static, record.static)) {
+        pushStreetInstance(batch.static, record.static);
+      }
+      if (streetPartVisible(batch, batch.lamp, record.lamp)) {
+        pushStreetInstance(batch.lamp, record.lamp);
+      }
+      if (streetPartVisible(batch, batch.pool, record.pool)) {
+        pushStreetInstance(batch.pool, record.pool);
+      }
+    }
+    for (var b = 0; b < batch.all.length; b++) {
+      var mesh = batch.all[b];
+      mesh.count = mesh.userData.next;
+      mesh.visible = mesh.count > 0;
+      mesh.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -1559,6 +1678,9 @@ RC.world = (function () {
            highway gap the along-row jitter clamps back to the slot. */
         var jv = v + (hash01(seed + 13) - 0.5) * 10;
         if (skipHi && jv > 376 && jv < 424) jv = v;
+        /* Leave the view down both tracks clear of the first pine.
+           The eastern rail stop ends at x=-551.15, crowns reach 2.3 m. */
+        if (axis === 'x' && fixed < 0) jv = Math.max(jv, -548);
         var jf = fixed + (fixed < 0 ? -1 : 1) * hash01(seed + 17) * 2.5;
         var x = axis === 'x' ? jv : jf;
         var z = axis === 'x' ? jf : jv;
@@ -1573,9 +1695,10 @@ RC.world = (function () {
     row(-562, 'z', false);  /* west (behind the station tracks) */
     row(562, 'z', false);   /* east */
     /* a few trees across the tracks' south end (z=-340): the map fades
-       both track ends into the tree line */
+       both track ends into the tree line. Keep even the nearer crowns
+       beyond the buffer stops, which extend to z=-338.44. */
     for (var t = 0; t < 6; t++) {
-      var tx = -560 + t * 4.5, tz = -336 - (t % 2) * 3;
+      var tx = -560 + t * 4.5, tz = -335 + (t % 2) * 3;
       backdropTrees.push(backdropTree(tx, tz, 7000 + t));
     }
     buildBackdropBatch();
@@ -1978,17 +2101,20 @@ RC.world = (function () {
       }
     }
 
-    if (M.railway && M.railway.railTrack) {
-      /* two visual-only tracks at x=-552/-546, z=-560..-340 (sec.7);
-         the world fades the ends into the tree line/fog */
-      var t1 = M.railway.railTrack(220);
-      t1.position.set(-552, 0, -450);
-      root.add(t1);
-      cullables.push({ obj: t1, x: -552, z: -450, reach: 110 });
-      var t2 = M.railway.railTrack(220);
-      t2.position.set(-546, 0, -450);
-      root.add(t2);
-      cullables.push({ obj: t2, x: -546, z: -450, reach: 110 });
+    if (M.railway && M.railway.railTrackPair) {
+      /* two visual-only tracks, z=-560..-340 (sec.7), placed as one
+         paired batch (plain parts merged across the pair, each track
+         keeps its own gravel top). The pair sits at x=-555.5, so the
+         tracks run at -558.5/-552.5: the station's west wall is at
+         -549.3 and the backdrop tree line starts near -562.5, so both
+         tracks pass behind the building with clear grass on either
+         side (the old -552/-546 placement put the eastern track
+         through the station's back wall). The world fades the ends
+         into the tree line/fog */
+      var pair = M.railway.railTrackPair(220, 6);
+      pair.position.set(-555.5, 0, -450);
+      root.add(pair);
+      cullables.push({ obj: pair, x: -555.5, z: -450, reach: 112 });
     }
 
     if (M.decals) {
@@ -2406,6 +2532,7 @@ RC.world = (function () {
         updateBackdropBatch(camera);
         updateMenuNature(camera);
         updateTrafficLightBatches(camera);
+        updateStreetlightBatch(camera);
       };
     }
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);

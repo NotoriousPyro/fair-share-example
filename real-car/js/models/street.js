@@ -383,7 +383,7 @@
         color: '#5a5f66', roughness: 0.5, metalness: 0.4 },
       { geo: new THREE.BoxGeometry(3.6, 0.16, 0.16), matrix: T(1.8, 5.72, 0),
         color: '#5a5f66', roughness: 0.5, metalness: 0.4 },
-      { geo: new THREE.CylinderGeometry(0.3, 0.3, 0.25, 10), matrix: T(0, 0.125, 0),
+      { geo: new THREE.CylinderGeometry(0.245, 0.35, 0.55, 10), matrix: T(0, 0.275, 0),
         color: '#4a4f56', roughness: 0.6, metalness: 0.3 },
       { geo: new THREE.BoxGeometry(0.9, 2.4, 0.5), matrix: T(headX, 4.6, 0),
         color: '#2e3238', roughness: 0.6, metalness: 0.3 },
@@ -457,9 +457,13 @@
     ];
     var staticMat = new THREE.MeshStandardMaterial({ vertexColors: true });
     staticMat.onBeforeCompile = lightGloss;
-    g.add(prep(new THREE.Mesh(mergeGeos(statics), staticMat)));
+    /* part names let world.js lift the pieces into its instanced batch */
+    var staticMesh = prep(new THREE.Mesh(mergeGeos(statics), staticMat));
+    staticMesh.name = 'streetlight-static';
+    g.add(staticMesh);
     var lampMat = glowMat('#ffe9b0', 1);
     var lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.08, 12), lampMat);
+    lamp.name = 'streetlight-lamp';
     lamp.position.set(2.1, 8.66, 0);
     /* Day: dim lens (0.05, the traffic-light off convention). Night:
      * full glow. The trigger is polled per rendered frame on this

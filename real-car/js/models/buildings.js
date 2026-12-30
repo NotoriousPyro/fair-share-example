@@ -595,6 +595,7 @@
     g.name = 'hospital';
     var W = 60, D = 50, H = 24;
     g.add(buildingBox(W, H, D, '#e8e4da', { bay: 4 }));
+    g.add(box(W + 0.16, 0.48, D + 0.16, mat('#ada99f', 0.85), 0, 0, 0));
     g.add(box(W + 0.6, 0.5, D + 0.6, mat('#b8b4a8', 0.8), 0, H, 0));
     /* red roof H on a dark helipad circle — full band only: the disc
      * faces up from the 24.5 m roof and no ground or intro camera (all
@@ -752,6 +753,11 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+x';
     g.userData.canopy = { side: '+x', width: cw };
+    /* Plain parts (roof boxes, deck, canopy, columns, door) merge into
+       one vertex-colored draw with each part's roughness baked in, the
+       same pattern as the houses; the facade box (array material),
+       sign and clock keep their own materials. 14 draws become 6. */
+    mergeStaticParts(g);
     return g;
   }
 
@@ -923,10 +929,10 @@
    * share one window tile. Bake their horizontal bay counts into UVs
    * and leave the common vertical repeat on the texture. The plain top
    * and bottom can then join the other plain parts in mergeStaticParts. */
-  function addHouseWalls(g, w, h, d, wall) {
+  function addHouseWalls(g, w, h, d, wall, base) {
     var bay = 3;
     var facade = facadeMat(bay, h, wall, { bay: bay });
-    var geo = new THREE.BoxGeometry(w, h, d);
+    var geo = new THREE.BoxGeometry(w, h - base, d);
     geo.clearGroups();
     var plain = geo.clone();
     var indices = geo.index.array;
@@ -937,8 +943,8 @@
       var width = i < 8 ? d : w;
       uv.setX(i, uv.getX(i) * Math.max(1, Math.round(width / bay)));
     }
-    geo.translate(0, h / 2, 0);
-    plain.translate(0, h / 2, 0);
+    geo.translate(0, (h + base) / 2, 0);
+    plain.translate(0, (h + base) / 2, 0);
     g.add(prep(new THREE.Mesh(geo, facade)));
     g.add(prep(new THREE.Mesh(plain, mat(wall, 0.8))));
   }
@@ -956,19 +962,38 @@
     var alongX = ((hsh >> 15) % 2) === 0;
     var g = new THREE.Group();
     g.name = 'house';
-    addHouseWalls(g, W, H, D, wall);
-    var roof = gableRoof(W, D, 2.2 + ((hsh >> 17) % 2) * 0.8, mat(roofC, 0.7), alongX);
+    /* A low masonry plinth brings the ground-floor sills clear of the
+       lawn without raising the threshold or changing the roof height. */
+    var base = 0.28;
+    g.add(box(W + 0.1, base, D + 0.1, mat('#ada99f', 0.85), 0, 0, 0));
+    addHouseWalls(g, W, H, D, wall, base);
+    var rise = 2.2 + ((hsh >> 17) % 2) * 0.8;
+    var roof = gableRoof(W, D, rise, mat(roofC, 0.7), alongX);
+    /* Wall-coloured gable ends leave a narrow fascia under the tiles. */
+    var half = (alongX ? D : W) / 2;
+    var end = (alongX ? W : D) / 2 + 0.315;
+    var ends = new THREE.BufferGeometry();
+    ends.setAttribute('position', new THREE.Float32BufferAttribute([
+      -half, 0, end, half, 0, end, 0, rise - 0.18, end,
+      half, 0, -end, -half, 0, -end, 0, rise - 0.18, -end
+    ], 3));
+    ends.computeVertexNormals();
+    var siding = prep(new THREE.Mesh(ends, mat(wall, 0.8)));
+    siding.rotation.y = roof.rotation.y;
+    siding.position.y = H;
+    g.add(siding);
     roof.position.y = H;
     g.add(roof);
     /* odd bay count: the door stands in the middle window's bay */
     var bays = Math.max(1, Math.round(W / 3));
     if (bays % 2) {
-      var floorH = H / Math.max(1, Math.round(H / 3));
-      g.add(box(W / bays * 0.66, floorH * 0.88, 0.04, mat(wall, 0.8), 0, floorH * 0.07, D / 2 + 0.01));
+      var floorH = (H - base) / Math.max(1, Math.round(H / 3));
+      g.add(box(W / bays * 0.66, floorH * 0.88, 0.04, mat(wall, 0.8), 0, base + floorH * 0.07, D / 2 + 0.01));
     }
     g.add(door(1.2, 2.2, '#5a4a3a', '+z', W, D, 0));
     if ((hsh >> 19) % 2 === 0) {
       g.add(box(0.8, 1.8, 0.8, mat('#8a5a4a', 0.8), W / 4, H + 1, -D / 4));
+      g.add(box(1, 0.14, 1, mat('#69635f', 0.8), W / 4, H + 2.8, -D / 4));
     }
     /* threshold plate in front of the door slab (which ends at
        D/2+0.12): low and shallow so the door reads on the ground

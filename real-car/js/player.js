@@ -1001,8 +1001,33 @@ RC.player = (function () {
       state.heading = car.heading || 0;
     }
     showFigure(false);
+    if (rig) rig.armR.parent.rotation.x = 0;
     if (contactShadow) contactShadow.visible = false;
     syncTouchButton(true);
+  }
+
+  /* During custody the arrest scene moves the same skinned player,
+     without advancing walking input or taking over its camera. */
+  function poseArrest(pos, heading, crouch, reach, seated) {
+    showFigure(true);
+    state.pos.copy(pos);
+    state.heading = heading;
+    state.speed = 0;
+    figure.position.copy(pos);
+    var ground = groundAt(pos.x, pos.z);
+    figure.position.y = ground - 0.04 * seated - 0.55 * (1 - Math.cos(crouch * 0.5));
+    figure.rotation.set(0, heading, 0);
+    if (rig) {
+      if (rig.pistol) rig.pistol.visible = false;
+      rig.legL.rotation.x = crouch * 0.5 + seated * 1.18;
+      rig.legR.rotation.x = -crouch * 0.5 + seated * 1.18;
+      rig.armR.parent.rotation.x = -crouch * 0.44;
+      rig.armL.rotation.x = rig.armR.rotation.x = reach + (1.28 - reach) * seated;
+    }
+    if (contactShadow) {
+      contactShadow.visible = seated < 0.4;
+      contactShadow.position.set(pos.x, ground + 0.03, pos.z);
+    }
   }
 
   function reset() {
@@ -1266,6 +1291,7 @@ RC.player = (function () {
     update: update,
     reset: reset,
     syncTouchButton: syncTouchButton,
+    poseArrest: poseArrest,
     state: state,
     /* Read-only diagnostic for the HUD's out-of-range enter hint: true
        when any enterable car is within ENTER_RADIUS right now. The phone
