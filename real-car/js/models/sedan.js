@@ -444,116 +444,41 @@
    * the chase camera; a position-welded blur of the normal field irons them
    * out. */
 
-  var lampFixCache = {};   /* colormap uuid -> { tex, outlines } */
+  var lampFixCache = {};   /* colormap uuid -> { tex } */
 
   function vkey(x, y, z) { return x.toFixed(4) + ',' + y.toFixed(4) + ',' + z.toFixed(4); }
   function vsub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
   function vdot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-  function vcross(a, b) {
-    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  }
   function vnorm(a) {
     var l = Math.sqrt(vdot(a, a)) || 1;
     return [a[0] / l, a[1] / l, a[2] / l];
   }
 
-  /* Connected components of a mesh's triangles over position-welded vertices. */
-  function meshComponents(mesh) {
-    var g = mesh.geometry, pos = g.attributes.position, idx = g.index;
-    var n = idx ? idx.count / 3 : pos.count / 3;
-    var parent = {};
-    function root(k) {
-      if (!(k in parent)) parent[k] = k;
-      while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; }
-      return k;
-    }
-    function union(a, b) {
-      var ra = root(a), rb = root(b);
-      if (ra !== rb) parent[ra] = rb;
-    }
-    function vkey3(i) { return vkey(pos.getX(i), pos.getY(i), pos.getZ(i)); }
-    var tris = [];
-    for (var t = 0; t < n; t++) {
-      var ia = idx ? idx.getX(t * 3) : t * 3;
-      var ib = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
-      var ic = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
-      tris.push([ia, ib, ic]);
-      union(vkey3(ia), vkey3(ib));
-      union(vkey3(ib), vkey3(ic));
-    }
-    var byRoot = {};
-    tris.forEach(function (tr) {
-      var r = root(vkey3(tr[0]));
-      (byRoot[r] = byRoot[r] || []).push(tr);
-    });
-    return Object.keys(byRoot).map(function (r) { return byRoot[r]; });
-  }
-
-  /* Clean lamp outline per cluster: a rounded rectangle in the cluster's
-   * tangent frame, centred on its centroid, the same size on both sides. */
-  function clusterOutline(mesh, tris) {
-    var pos = mesh.geometry.attributes.position;
-    var pts = [];
-    tris.forEach(function (tr) {
-      tr.forEach(function (i) { pts.push([pos.getX(i), pos.getY(i), pos.getZ(i)]); });
-    });
-    var c = [0, 0, 0];
-    pts.forEach(function (p) { c[0] += p[0]; c[1] += p[1]; c[2] += p[2]; });
-    c = [c[0] / pts.length, c[1] / pts.length, c[2] / pts.length];
-    var n = [0, 0, 0];
-    tris.forEach(function (tr) {
-      var A = [pos.getX(tr[0]), pos.getY(tr[0]), pos.getZ(tr[0])];
-      var B = [pos.getX(tr[1]), pos.getY(tr[1]), pos.getZ(tr[1])];
-      var C = [pos.getX(tr[2]), pos.getY(tr[2]), pos.getZ(tr[2])];
-      var f = vcross(vsub(B, A), vsub(C, A));
-      n[0] += f[0]; n[1] += f[1]; n[2] += f[2];
-    });
-    n = vnorm(n);
-    var up = [0, 1, 0], d = vdot(up, n);
-    var v = vnorm(vsub(up, [n[0] * d, n[1] * d, n[2] * d]));
-    var u = vnorm(vcross(n, v));
-    return { c: c, u: u, v: v, hu: 0.12, hv: 0.06, r: 0.025 };
-  }
-
-  /* Signed distance to the outline's rounded rectangle (negative inside). */
-  function outlineSDF(o, p) {
-    var d = vsub(p, o.c);
-    var du = Math.abs(vdot(d, o.u)) - (o.hu - o.r);
-    var dv = Math.abs(vdot(d, o.v)) - (o.hv - o.r);
-    var qu = Math.max(du, 0), qv = Math.max(dv, 0);
-    return Math.sqrt(qu * qu + qv * qv) + Math.min(Math.max(du, dv), 0) - o.r;
-  }
-
-  /* Per-vertex lamp mask: 1 inside the clean outline, 0 outside, with a 2 cm
-   * ramp so the interpolated edge stays soft instead of staircase. */
-  function applyLampMask(mesh, outlines) {
-    var g = mesh.geometry, pos = g.attributes.position;
-    var arr = new Float32Array(pos.count);
-    for (var i = 0; i < pos.count; i++) {
-      var p = [pos.getX(i), pos.getY(i), pos.getZ(i)];
-      var best = 1e9;
-      outlines.forEach(function (o) {
-        var d = outlineSDF(o, p);
-        if (d < best) best = d;
-      });
-      arr[i] = Math.max(0, Math.min(1, 0.5 - best / 0.02));
-    }
-    g.setAttribute('aLamp', new THREE.BufferAttribute(arr, 1));
-  }
-
-  /* The lamp material: body paint outside the mask, a dark lens inside, and
-   * the emissive glow confined to the mask. One shared compile hook so three
-   * caches a single program for every instance. */
+  /* The lamp shape is drawn per pixel, not per triangle or vertex: the scan's
+   * triangles there are 10 cm wide, so any mask they carry stays jagged. One
+   * rounded rectangle in model space (seen from behind, mirrored left/right)
+   * is painted on the lamp mesh AND on the body around it, so it does not
+   * matter where the lamp triangles end. */
   function lampShader(shader) {
-    shader.vertexShader = 'attribute float aLamp;\nvarying float vLamp;\n' +
+    shader.vertexShader = 'varying vec3 vLampPos;\n' +
       shader.vertexShader.replace('#include <begin_vertex>',
-        '#include <begin_vertex>\n\tvLamp = aLamp;');
-    shader.fragmentShader = 'varying float vLamp;\n' +
+        '#include <begin_vertex>\n\tvLampPos = position;');
+    shader.fragmentShader = 'varying vec3 vLampPos;\n' +
+      /* signed distance to the lamp outline, metres, negative inside */
+      'float lampDist() {\n' +
+      '\tvec2 q = abs(vec2(abs(vLampPos.x) - 0.655, vLampPos.y - 0.05)) - vec2(0.135, 0.06);\n' +
+      '\treturn length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.03;\n}\n' +
       shader.fragmentShader
         .replace('#include <map_fragment>',
-          '#include <map_fragment>\n\tdiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.02, 0.03), vLamp);')
+          '#include <map_fragment>\n\tfloat lampD = lampDist();\n' +
+          '\tfloat lampAA = max(fwidth(lampD), 0.002);\n' +
+          '\tfloat lampBezel = 1.0 - smoothstep(-lampAA, lampAA, lampD - 0.012);\n' +
+          '\tlampBezel *= step(1.6, vLampPos.z);   // the rear end only\n' +
+          '\tfloat lampLens = (1.0 - smoothstep(-lampAA, lampAA, lampD)) * step(1.6, vLampPos.z);\n' +
+          '\tdiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012), lampBezel);\n' +
+          '\tdiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.02, 0.03), lampLens);')
         .replace('#include <emissivemap_fragment>',
-          '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vLamp;');
+          '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance = vec3(1.0, 0.021, 0.021) * lampLens;');
   }
 
   function rasterUVTriangle(mask, TS, flipY, a, b, c) {
@@ -680,7 +605,7 @@
    * clean shape and swaps the whole car onto the inpainted colormap so the
    * footprint blend matches the surrounding paint. Keeps the stock lamps
    * when the colormap never arrives. */
-  function refineRearLamps(group, paintColor) {
+  function refineRearLamps(group) {
     var lampMeshes = [], paintMesh = null;
     group.traverse(function (o) {
       if (!o.isMesh) return;
@@ -701,32 +626,18 @@
       if (origTex.userData.lampFixCopy) return;   /* already refined */
       var entry = lampFixCache[origTex.uuid];
       if (!entry) {
-        var outlines = [];
-        lampMeshes.forEach(function (m) {
-          meshComponents(m).forEach(function (comp) {
-            outlines.push(clusterOutline(m, comp));
-          });
-        });
         entry = lampFixCache[origTex.uuid] = {
-          outlines: outlines,
           tex: inpaintedColormap(origTex, lampMeshes)
         };
         entry.tex.userData.lampFixCopy = true;
       }
       lampMeshes.forEach(function (m) {
-        applyLampMask(m, entry.outlines);
-        var old = m.material;
-        var mat = new THREE.MeshStandardMaterial({
-          map: entry.tex,
-          color: paintColor,
-          roughness: old.roughness,
-          metalness: old.metalness,
-          emissive: 0xff1828,
-          emissiveIntensity: 1.0
-        });
-        mat.onBeforeCompile = lampShader;
-        m.material = mat;
+        /* the body's own material: lamp triangles and body are one skin,
+           the shader paints the lens over both */
+        m.material.dispose();
+        m.material = paintMesh.material;
       });
+      paintMesh.material.onBeforeCompile = lampShader;   /* the same shape on the body around it */
       group.traverse(function (o) {
         if (o.isMesh && o.material && o.material.map === origTex) {
           o.material.map = entry.tex;
@@ -739,33 +650,37 @@
   /* Position-welded blur of the body-paint normal field: the scan normals
    * carry low-frequency waves that read as a crumpled trunk lid. */
   function smoothPaintNormals(model) {
-    var mesh = null;
-    model.traverse(function (o) { if (o.isMesh && o.name === 'body-paint') mesh = o; });
-    if (!mesh) return;
-    var g = mesh.geometry;
-    if (g.userData.normalsSmoothed) return;
-    g.userData.normalsSmoothed = true;
-    var pos = g.attributes.position, nrm = g.attributes.normal;
-    var R = 0.06;
+    var meshes = [];
+    /* body and lamps together: they are one skin, a seam would show */
+    model.traverse(function (o) {
+      if (o.isMesh && (o.name === 'body-paint' || o.name.indexOf('taillight') === 0)) meshes.push(o);
+    });
+    if (!meshes.length || meshes[0].geometry.userData.normalsSmoothed) return;
+    meshes[0].geometry.userData.normalsSmoothed = true;
+    var R = 0.06, REAR_R = 0.22;   /* the trunk's waves are wider than the panel gaps elsewhere */
     var weld = {}, uniq = [];
-    for (var i = 0; i < pos.count; i++) {
-      var k = vkey(pos.getX(i), pos.getY(i), pos.getZ(i));
-      var e = weld[k];
-      if (!e) {
-        e = weld[k] = { p: [pos.getX(i), pos.getY(i), pos.getZ(i)], n: [0, 0, 0], idx: [] };
-        uniq.push(e);
+    meshes.forEach(function (mesh) {
+      var pos = mesh.geometry.attributes.position, nrm = mesh.geometry.attributes.normal;
+      for (var i = 0; i < pos.count; i++) {
+        var k = vkey(pos.getX(i), pos.getY(i), pos.getZ(i));
+        var e = weld[k];
+        if (!e) {
+          e = weld[k] = { p: [pos.getX(i), pos.getY(i), pos.getZ(i)], n: [0, 0, 0], idx: [] };
+          uniq.push(e);
+        }
+        e.n[0] += nrm.getX(i); e.n[1] += nrm.getY(i); e.n[2] += nrm.getZ(i);
+        e.idx.push([nrm, i]);
       }
-      e.n[0] += nrm.getX(i); e.n[1] += nrm.getY(i); e.n[2] += nrm.getZ(i);
-      e.idx.push(i);
-    }
+      nrm.needsUpdate = true;
+    });
     uniq.forEach(function (e) { e.n = vnorm(e.n); });
-    var cell = R, grid = {};
+    var cell = REAR_R, grid = {};
     uniq.forEach(function (e, ui) {
       var k = Math.floor(e.p[0] / cell) + ',' + Math.floor(e.p[1] / cell) + ',' + Math.floor(e.p[2] / cell);
       (grid[k] = grid[k] || []).push(ui);
     });
     var out = uniq.map(function (e) {
-      var acc = [0, 0, 0], wsum = 0;
+      var acc = [0, 0, 0], wsum = 0, r = e.p[2] > 1.3 ? REAR_R : R;
       var cx = Math.floor(e.p[0] / cell), cy = Math.floor(e.p[1] / cell), cz = Math.floor(e.p[2] / cell);
       for (var dx = -1; dx <= 1; dx++) {
         for (var dy = -1; dy <= 1; dy++) {
@@ -776,8 +691,8 @@
               var o = uniq[vi];
               var dd = vsub(o.p, e.p);
               var dist = Math.sqrt(vdot(dd, dd));
-              if (dist > R) return;
-              var w = 1 - dist / R;
+              if (dist > r) return;
+              var w = 1 - dist / r;
               acc[0] += o.n[0] * w; acc[1] += o.n[1] * w; acc[2] += o.n[2] * w;
               wsum += w;
             });
@@ -787,9 +702,8 @@
       return wsum > 0 ? vnorm(acc) : e.n;
     });
     uniq.forEach(function (e, ui) {
-      e.idx.forEach(function (vi) { nrm.setXYZ(vi, out[ui][0], out[ui][1], out[ui][2]); });
+      e.idx.forEach(function (at) { at[0].setXYZ(at[1], out[ui][0], out[ui][1], out[ui][2]); });
     });
-    nrm.needsUpdate = true;
   }
 
   function packedSedan(options) {
@@ -969,7 +883,7 @@
     group.userData.taillights = taillights;
     group.userData.licensePlate = plates;
     smoothPaintNormals(model);
-    refineRearLamps(group, color);
+    refineRearLamps(group);
     return group;
   }
 
