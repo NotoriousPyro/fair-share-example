@@ -18,6 +18,21 @@
  * the packed body's own sampled color, so the swap does not recolor
  * the car. Siren lamps stay separate meshes on the twin's roof and wear
  * the packed lamps' own materials, so they flash with them.
+ *
+ * Near cars inside NEAR metres draw their packed models, but the
+ * packed parts are identical across the fleet, so they batch across
+ * roots with the same render-proxy pattern as the far twins: instances
+ * are written at render time inside the wrapper and each part hides
+ * only inside the draw — between frames every car keeps its own
+ * meshes, so shots and scene walks are unchanged. Only moving traffic
+ * sedans and vans enrol (traffic-list membership plus the packed part
+ * layout); taillights stay per car for the brake glow, and sedan
+ * body-paint batches are keyed by paint and current lamp intensity
+ * because that material is shared with the taillights and written per
+ * car. Batches warm up with a zero-size instance on their first
+ * render, so the instanced shader programs compile behind the menu,
+ * not on the first near car in view. On hardware GPUs none of this is
+ * built at all.
  */
 RC.carLod = (function () {
   'use strict';
@@ -32,6 +47,10 @@ RC.carLod = (function () {
   var batchFrustum = new THREE.Frustum();
   var batchProjection = new THREE.Matrix4();
   var batchSphere = new THREE.Sphere();
+  /* Near-band batching state (see the block above build). */
+  var nearBatches = {};
+  var nearZero = new THREE.Matrix4().makeScale(0, 0, 0);
+  var NEAR_PART_NAME = /^(body|body-paint|contact-shadow|wheel-(front|back)-(left|right))$/;
 
   var LAMP_HEIGHT = 1.8;          /* the flat lamps vanish far away; make them taller */
 
@@ -370,6 +389,237 @@ RC.carLod = (function () {
     }
   }
 
+  /* ---- near-band batching (weak mode only) ---- */
+
+  function nearHash(str) {
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16).slice(0, 6);
+  }
+
+  /* Batch key for one packed part: part name, material signature and a
+   * geometry hash, so only truly identical parts ever share a draw. The
+   * emissive intensity is deliberately absent — body-paint routes by its
+   * current value separately (below). */
+  function nearPartKey(o) {
+    var m = o.material || {}, g = o.geometry;
+    var parts = [o.name || '', m.type,
+      m.color ? m.color.getHexString() : '', m.emissive ? m.emissive.getHexString() : '',
+      m.roughness, m.metalness, m.transparent ? 1 : 0, m.opacity, m.side,
+      m.map ? m.map.uuid : '', m.alphaTest];
+    if (g) {
+      parts.push(g.type);
+      Object.keys(g.attributes).sort().forEach(function (name) {
+        var a = g.attributes[name];
+        parts.push(name, a.itemSize, hashAttribute(a));
+      });
+      if (g.index) parts.push('index', hashAttribute(g.index));
+    }
+    return parts.join('|');
+  }
+
+  /* Day lamps, night lamps and braking all write the shared paint
+   * material's intensity per car, and each car captured its own base at
+   * its first brake event, so two cars of one paint can sit at different
+   * intensities at the same time. Cars only share a batch while their
+   * current intensity agrees (two decimals — invisible), and the batch
+   * mirrors the value every frame. */
+  function intensityKey(mat) {
+    var v = mat.emissiveIntensity;
+    if (v === undefined) v = 1;
+    return String(Math.round(v * 100) / 100);
+  }
+
+  function unbatchNearPart(p) {
+    if (!p.batched) return;
+    p.mesh.visible = p.visible;
+    p.batched = false;
+  }
+
+  function unbatchNearEntry(e) {
+    if (!e.nearParts) return;
+    for (var j = 0; j < e.nearParts.length; j++) unbatchNearPart(e.nearParts[j]);
+    e.nearParts = null;
+  }
+
+  /* Between frames every car shows its own meshes again. */
+  function restoreNear() {
+    var i, j, key;
+    for (i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      if (!e.nearParts) continue;
+      for (j = 0; j < e.nearParts.length; j++) {
+        var p = e.nearParts[j];
+        if (p.batched) p.mesh.visible = p.visible;
+      }
+    }
+    for (key in nearBatches) nearBatches[key].mesh.visible = false;
+  }
+
+  function makeNearBatch(key, part, scene) {
+    var src = part.mesh.material;
+    var mat = src.clone();
+    /* the lamp shader and its cache key must survive the clone */
+    if (src.onBeforeCompile) mat.onBeforeCompile = src.onBeforeCompile;
+    if (src.customProgramCacheKey) mat.customProgramCacheKey = src.customProgramCacheKey;
+    if (!part.geo) part.geo = part.mesh.geometry.clone();
+    var mesh = new THREE.InstancedMesh(part.geo, mat, 16);
+    mesh.name = 'near-' + (part.mesh.name || 'part') + '-' + nearHash(key) + '-batch';
+    /* Render-only proxy: scene rays find each car's own meshes. */
+    mesh.raycast = function () {};
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.castShadow = part.mesh.castShadow;
+    mesh.receiveShadow = part.mesh.receiveShadow;
+    mesh.renderOrder = part.mesh.renderOrder;
+    mesh.count = 0;
+    mesh.visible = false;
+    scene.add(mesh);
+    var b = { mesh: mesh, capacity: 16, warmed: false, shown: false };
+    nearBatches[key] = b;
+    return b;
+  }
+
+  function growNearBatch(b, scene) {
+    var old = b.mesh;
+    var grown = new THREE.InstancedMesh(old.geometry, old.material, b.capacity * 2);
+    grown.name = old.name;
+    grown.raycast = old.raycast;
+    grown.castShadow = old.castShadow;
+    grown.receiveShadow = old.receiveShadow;
+    grown.renderOrder = old.renderOrder;
+    grown.frustumCulled = false;
+    grown.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    grown.count = old.count;
+    grown.instanceMatrix.array.set(old.instanceMatrix.array.subarray(0, old.count * 16));
+    if (old.parent) old.parent.remove(old);
+    old.dispose();
+    b.mesh = grown;
+    b.capacity *= 2;
+    scene.add(grown);
+  }
+
+  /* Enrol a built car's packed parts. Only moving traffic sedans and
+   * vans enrol: the group must be in the traffic lists (parked cars and
+   * other props never are) and carry the packed part names. Everything
+   * else keeps its own draws. */
+  function classifyNear(entry) {
+    var g = entry.group;
+    if (g.name !== 'traffic-sedan' && g.name !== 'van') return;
+    var lists = RC.traffic || {};
+    var all = (lists.vehicles || []).concat(lists.wrecks || []), veh = null;
+    for (var i = 0; i < all.length; i++) {
+      if (all[i] && all[i].mesh === g) { veh = all[i]; break; }
+    }
+    if (!veh) return;
+    var parts = [];
+    entry.full.traverse(function (o) {
+      if (!o.isMesh || !NEAR_PART_NAME.test(o.name || '')) return;
+      parts.push({ mesh: o, key: nearPartKey(o), mat: o.material,
+        mapAtReg: o.material ? o.material.map : null, geo: null,
+        visible: o.visible, batched: true });
+    });
+    if (!parts.length) return;
+    entry.vehicle = veh;
+    entry.nearParts = parts;
+  }
+
+  /* Batches are created eagerly so their shader programs can warm up
+   * behind the menu, whether or not a near car is in view yet. */
+  function ensureNearBatches(scene) {
+    if (!scene) return;
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      if (!e.nearParts) continue;
+      for (var j = 0; j < e.nearParts.length; j++) {
+        var p = e.nearParts[j];
+        if (p.mesh.name === 'body-paint') {
+          /* one batch per paint at the intensity the car sits at now;
+             braking and lamp phases route to their own batch on demand —
+             the instanced program is compiled by the warm-up already,
+             so no draw ever compiles in play */
+          var bk = p.key + '|' + intensityKey(p.mesh.material);
+          if (!nearBatches[bk]) makeNearBatch(bk, p, scene);
+        } else if (!nearBatches[p.key]) {
+          makeNearBatch(p.key, p, scene);
+        }
+      }
+    }
+  }
+
+  function syncNearBatches(scene, camera, driven) {
+    var key, b, i, j, e, p, mat, k;
+    for (key in nearBatches) {
+      nearBatches[key].mesh.count = 0;
+      nearBatches[key].shown = false;
+    }
+    if (scene && camera && active()) {
+      ensureNearBatches(scene);
+      camera.updateMatrixWorld();
+      batchProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      batchFrustum.setFromProjectionMatrix(batchProjection);
+      var lists = RC.traffic || {}, vehs = lists.vehicles || [], wrecks = lists.wrecks || [];
+      for (i = 0; i < entries.length; i++) {
+        e = entries[i];
+        if (!e.nearParts) continue;
+        /* a car the player took (spliced out of the lists) or one that
+           despawned draws its own meshes again from this frame on */
+        if (!e.vehicle || (vehs.indexOf(e.vehicle) < 0 && wrecks.indexOf(e.vehicle) < 0)) {
+          unbatchNearEntry(e);
+          continue;
+        }
+        if (e.far || e.group === driven || !e.group.visible) continue;
+        for (j = 0; j < e.nearParts.length; j++) {
+          p = e.nearParts[j];
+          if (!p.batched) continue;
+          mat = p.mesh.material;
+          if (mat !== p.mat) { unbatchNearPart(p); continue; }  /* burnt-out car */
+          if (mat && mat.map !== p.mapAtReg) {
+            /* the inpainted colormap arrived after enrolment: re-key */
+            p.mapAtReg = mat.map;
+            p.key = nearPartKey(p.mesh);
+            ensureNearBatches(scene);
+          }
+          /* same tests the renderer applies per object; a part outside
+             the frustum stays visible and the renderer culls it */
+          if (!hierarchyVisible(p.mesh, scene) || !p.mesh.layers.test(camera.layers)) continue;
+          p.mesh.updateWorldMatrix(true, false);
+          if (!p.mesh.geometry.boundingSphere) p.mesh.geometry.computeBoundingSphere();
+          batchSphere.copy(p.mesh.geometry.boundingSphere).applyMatrix4(p.mesh.matrixWorld);
+          if (!batchFrustum.intersectsSphere(batchSphere)) continue;
+          k = p.key;
+          if (p.mesh.name === 'body-paint') k += '|' + intensityKey(mat);
+          b = nearBatches[k] || makeNearBatch(k, p, scene);
+          if (b.mesh.count >= b.capacity) growNearBatch(b, scene);
+          b.mesh.setMatrixAt(b.mesh.count++, p.mesh.matrixWorld);
+          p.mesh.visible = false;
+          b.shown = true;
+          /* mirror the car's own brake response onto the shared batch */
+          if (p.mesh.name === 'body-paint') b.mesh.material.emissiveIntensity = mat.emissiveIntensity;
+        }
+      }
+    }
+    for (key in nearBatches) {
+      b = nearBatches[key];
+      /* warm-up: build the instanced program with a zero-size instance
+         on the first render that has a scene, not on the first near car
+         in view — a first-draw shader compile would freeze that frame */
+      if (!b.warmed && scene && active()) {
+        b.warmed = true;
+        if (!b.mesh.count) {
+          b.mesh.setMatrixAt(b.mesh.count++, nearZero);
+          b.shown = true;
+        }
+      }
+      b.mesh.instanceMatrix.needsUpdate = true;
+      b.mesh.visible = !!(scene && b.shown && b.mesh.count > 0);
+      if (scene && b.mesh.parent !== scene) scene.add(b.mesh);
+    }
+  }
+
   function build(entry) {
     /* The colormap jpeg arrives async; building before it lands would
      * bake the primitive's fallback color instead of the real livery.
@@ -440,12 +690,19 @@ RC.carLod = (function () {
     entry.full = full;
     entry.twin = mesh;
     entry.far = false;
+    classifyNear(entry);
     entries.push(entry);
   }
 
   function evaluate(camera, scene) {
     restoreBatched();
-    if (!active()) { pending.length = 0; syncBatches(scene, null, null); return; }
+    restoreNear();
+    if (!active()) {
+      pending.length = 0;
+      syncBatches(scene, null, null);
+      syncNearBatches(scene, null, null);
+      return;
+    }
     /* Outside play (menu, intro cards) frames are not interaction-
      * critical, so twins build fast there and round start stays clean;
      * during play only a couple per frame, for late traffic spawns. */
@@ -455,7 +712,7 @@ RC.carLod = (function () {
       var next = pending.shift();
       if (build(next) === 'defer') { pending.push(next); break; }
     }
-    if (!camera) { syncBatches(scene, null, null); return; }
+    if (!camera) { syncBatches(scene, null, null); syncNearBatches(scene, null, null); return; }
     var ps = RC.player && RC.player.state;
     var driven = ps && ps.mode === 'driving' && ps.car ? ps.car.mesh : null;
     var cx = camera.position.x, cz = camera.position.z;
@@ -473,6 +730,7 @@ RC.carLod = (function () {
       e.twin.visible = far;
     }
     syncBatches(scene, camera, driven);
+    syncNearBatches(scene, camera, driven);
   }
 
   function installWrap() {
@@ -483,8 +741,9 @@ RC.carLod = (function () {
       evaluate(camera, scene);
       orig(scene, camera);
       /* the shared draw is for the picture only: shots and everything
-       * else that looks at the scene find each car's own twin */
+       * else that looks at the scene find each car's own meshes */
       restoreBatched();
+      restoreNear();
       for (var key in batches) batches[key].mesh.visible = false;
     };
     wrapped = true;
