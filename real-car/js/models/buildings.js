@@ -1204,6 +1204,30 @@
     return homeGeometry(pos, uv);
   }
 
+  /* The scene lights undersides with a strong grass green. White eaves
+     would shine like green paint, so their colour takes the green out: as
+     much as that slope gets from the ground light, or steep ones turn lilac. */
+  function neutralUndersides(root) {
+    var done = [];
+    root.traverse(function (o) {
+      if (!o.isMesh || !o.geometry.attributes.normal || Array.isArray(o.material)) return;
+      if (done.indexOf(o.geometry) < 0) {
+        done.push(o.geometry);
+        var n = o.geometry.attributes.normal, c = new Float32Array(n.count * 3), old = o.geometry.attributes.color;
+        for (var i = 0; i < n.count; i++) {
+          var down = Math.max(0, -n.getY(i)), w = 0.5 - 0.5 * down;     /* share of sky */
+          var red = 0.069 + 0.554 * w, green = 0.202 + 0.574 * w, blue = 0.042 + 0.958 * w;
+          var less = down < 0.01 ? 1 : Math.max(0.42, Math.min(1, 0.575 * (red + blue) / green));
+          c[i * 3] = (old ? old.getX(i) : 1) * (1 + 0.1 * down);
+          c[i * 3 + 1] = (old ? old.getY(i) : 1) * less;
+          c[i * 3 + 2] = (old ? old.getZ(i) : 1) * (1 + 0.15 * down);
+        }
+        o.geometry.setAttribute('color', new THREE.BufferAttribute(c, 3));
+      }
+      o.material.vertexColors = true;
+    });
+  }
+
   function home(kind, paintIndex) {
     var plan = HOMES[kind] || HOMES.cottage;
     var paint = plan.paints[(paintIndex || 0) % plan.paints.length];
@@ -1212,6 +1236,7 @@
       return homeLevel(HOMES[kind] ? kind : 'cottage', plan, paint, maps, band);
     });
     /* the panes light up with the evening, as in the other houses */
+    neutralUndersides(lod);
     lod.traverse(function (o) {
       if (!o.isMesh || !o.material.map || o.material.map !== maps.glass) return;
       var m = o.material;
