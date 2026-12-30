@@ -1,0 +1,787 @@
+/* Real Car — car fire, explosion and burnt-out effects, visual only.
+ *
+ * RC.carFirefx = { init(options), ignite(target, options?),
+ *                  explode(at), burnt(target), remove(handle),
+ *                  update(dt), active(), clear() }
+ *
+ * Self-contained asset module in the blood-splat.js pattern: ignite,
+ * explode and burnt each return a handle whose group the CALLER adds
+ * to the scene root; this module never adds anything to the scene
+ * graph itself and never self-starts a loop. The wiring calls
+ * update(dt) once per frame and clear() on a round reset. Add the
+ * group to the scene root, not to the car mesh — update positions it
+ * in world space every frame.
+ *
+ * ignite(target, options?) sets a car burning. target is the car's
+ * Object3D or a plain { x, y, z } pose; update re-reads a moving
+ * target's world position every frame, so a burning car can still
+ * drive. options may pass { size } in meters (default 2, clamped to the
+ * building-fire minimums). Flames are billboard quads with a canvas
+ * radial-gradient texture, normal-blended with saturated tints so
+ * they read as fire by day instead of washing out to a pale additive
+ * glow; smoke is dark billboard quads — the building-fire look of
+ * models/fire.js scaled to a car. A burning car carries the night
+ * glow as an additive ground pool in the street-lamp convention,
+ * following the lamps' night trigger. No PointLight is added:
+ * introducing one mid-game recompiles every material's shader and
+ * freezes the frame, so the pool carries the light.
+ * Billboards turn to face RC.camera.camera when it is present.
+ *
+ * explode(at) returns a one-shot burst handle: a flash quad, an
+ * expanding fireball core, ballistic ember quads, rising dark smoke
+ * and a ground glow flash, about 2.8 s, then it disposes itself
+ * inside update. at is a world pose or an Object3D (its current
+ * world position is used once); the burst sits just above the road
+ * and its parts are scaled up so the fireball swallows the car,
+ * while the ground pool keeps its own size. When at is a car
+ * Object3D, its fire is put out and the car is left burnt at the
+ * same moment — the fireball hides both changes; the returned handle
+ * carries that burnt handle as .burnt, and the caller adds both
+ * groups to the scene. No scene light is added for the burst, so the
+ * renderer's light count never changes mid-explosion; the ground
+ * pool fakes the flash. At most four bursts live at once, the oldest
+ * removed first.
+ *
+ * remove(handle) puts out one fire or takes back one burnt state
+ * early (explode() ends the fire itself when the explosion starts);
+ * clear() takes everything, as on a round reset.
+ *
+ * burnt(target) returns the burnt-out handle: it replaces the
+ * target's own materials with one near-black char material per mesh
+ * (originals kept, so shared car paints are never touched and
+ * clear() restores everything; ground shadow blobs are left alone)
+ * and adds a thin smouldering smoke wisp with ember flicker that
+ * follows the target like the fire does. A plain pose target gets
+ * the smoulder only. Calling burnt() again on the same target
+ * returns the existing handle.
+ *
+ * Motion is a pure function of each handle's accumulated time; a
+ * mulberry32 seed from fnv1a of the rounded start position plus a
+ * serial makes fixed-dt sequences repeatable. Effect meshes never
+ * block weapon rays (userData.weaponEffect, empty raycast). The unit
+ * quad geometry and the canvas textures are shared for the module's
+ * lifetime; each handle disposes only its own materials. No external
+ * assets — double-click file:// safe.
+ *
+ * Classic script, self-registers on window.RC. Needs THREE. THREE and
+ * DOM objects are created only inside functions.
+ */
+window.RC = window.RC || {};
+RC.carFirefx = (function () {
+  'use strict';
+
+  var TAU = Math.PI * 2;
+  var FLAME_TINTS = [0xffc04a, 0xff8a1e, 0xff5a10, 0xe03c08];
+  var SMOKE_TINTS = [0x1c1a19, 0x2a2726, 0x141212];
+  var MAX_LIGHTS = 0;        /* no point lights: adding one mid-game recompiles every material's shader and freezes the frame; the ground pool carries the night glow */
+  var LIGHT_FADE_IN = 1.5;   /* seconds for the light to reach full strength after ignition */
+  var MAX_BURSTS = 4;
+  var BURST_TIME = 2.8;
+  var BURST_SCALE = 2.4;     /* burst parts grow by this; the ground pool keeps its own size */
+  var BURST_LIFT = 0.25;     /* burst origin just above the road, so the fireball swallows the car */
+  var FLASH_TIME = 0.3;
+  var POOL_TIME = 0.5;
+  var GRAVITY_HALF = 2.6;
+
+  var camera = null;
+  var cameraOverride = null;
+  var handles = [];
+  var serial = 0;
+  var quadGeo = null;
+  var flameTex = null;
+  var smokeTex = null;
+  var poolTex = null;
+  var tmpVec = null;
+
+  /* ---------- small helpers ---------- */
+
+  function fnv1a(str) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return h >>> 0;
+  }
+
+  function mulberry32(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function vector(p, fallback) {
+    if (!p) return fallback;
+    if (typeof p.x === 'number' && typeof p.y === 'number' &&
+        typeof p.z === 'number') {
+      return new THREE.Vector3(p.x, p.y, p.z);
+    }
+    return fallback;
+  }
+
+  function posKey(p) {
+    return (Math.round(p.x * 100) / 100) + ',' +
+      (Math.round(p.y * 100) / 100) + ',' + (Math.round(p.z * 100) / 100);
+  }
+
+  function discover() {
+    camera = cameraOverride || (RC.camera && RC.camera.camera) || camera;
+    if (!tmpVec) tmpVec = new THREE.Vector3();
+  }
+
+  /* The lamps' night trigger, same convention as the street lights. */
+  function nightFactor() {
+    if (RC.daycycle && typeof RC.daycycle.isNight === 'function') {
+      try { return !!RC.daycycle.isNight(); } catch (e) { /* fall through */ }
+    }
+    var atmo = RC.data && RC.data.atmosphere;
+    var dusk = atmo && atmo.dusk && atmo.dusk.sun;
+    var sun = RC.core && RC.core.sun;
+    if (dusk && typeof dusk.intensity === 'number' && sun &&
+        typeof sun.intensity === 'number') {
+      return sun.intensity <= dusk.intensity;
+    }
+    return false;  /* no sun information: assume bright day, light off */
+  }
+
+  /* ---------- shared geometry and textures ---------- */
+
+  function radialTex(stops) {
+    var c = document.createElement('canvas');
+    c.width = c.height = 128;
+    var g = c.getContext('2d');
+    var grad = g.createRadialGradient(64, 64, 2, 64, 64, 64);
+    for (var i = 0; i < stops.length; i++) {
+      grad.addColorStop(stops[i][0], stops[i][1]);
+    }
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+  }
+
+  function ensureShared() {
+    if (quadGeo) return;
+    quadGeo = new THREE.PlaneGeometry(1, 1);
+    flameTex = radialTex([
+      [0, 'rgba(255,255,255,1)'],
+      [0.25, 'rgba(255,255,255,0.85)'],
+      [0.6, 'rgba(255,255,255,0.35)'],
+      [1, 'rgba(255,255,255,0)']
+    ]);
+    smokeTex = radialTex([
+      [0, 'rgba(255,255,255,0.9)'],
+      [0.5, 'rgba(255,255,255,0.5)'],
+      [1, 'rgba(255,255,255,0)']
+    ]);
+    poolTex = radialTex([
+      [0, 'rgba(255,236,190,0.95)'],
+      [0.5, 'rgba(255,190,120,0.35)'],
+      [1, 'rgba(255,160,80,0)']
+    ]);
+  }
+
+  function quadMat(color, map, additive) {
+    return new THREE.MeshBasicMaterial({
+      map: map,
+      color: color,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending
+    });
+  }
+
+  function smokeMat(rnd) {
+    return new THREE.MeshBasicMaterial({
+      map: smokeTex,
+      color: SMOKE_TINTS[Math.floor(rnd() * SMOKE_TINTS.length)],
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+  }
+
+  /* Additive ground disc in the street-lamp convention: radial canvas
+     gradient, polygon-offset like the road paint so it never z-fights. */
+  function poolMat() {
+    return new THREE.MeshBasicMaterial({
+      map: poolTex,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4
+    });
+  }
+
+  function effectMesh(name, mat) {
+    var mesh = new THREE.Mesh(quadGeo, mat);
+    mesh.name = name;
+    mesh.frustumCulled = false;
+    mesh.userData.weaponEffect = true;
+    mesh.raycast = function () {};
+    return mesh;
+  }
+
+  function addPart(h, kind, mesh, p) {
+    p.kind = kind;
+    p.mesh = mesh;
+    h.parts.push(p);
+    h.group.add(mesh);
+  }
+
+  /* ---------- fire ---------- */
+
+  function makeFire(target, pose, size, seed) {
+    ensureShared();
+    var rnd = mulberry32(seed);
+    /* Same recipe as the building fires in models/fire.js, at car size. */
+    var s = Math.max(2, size || 2);
+    var R = Math.max(0.9, s * 0.14);
+    var H = Math.max(2.5, s * 0.7);
+    var h = {
+      kind: 'fire', group: new THREE.Group(), target: target, pose: pose,
+      time: 0, size: s, height: H, parts: [], mats: [], saved: [],
+      light: null, pool: null, x: pose.x, z: pose.z
+    };
+    h.group.name = 'car-fire';
+    h.group.userData.weaponEffect = true;
+
+    var flameCount = 44 + Math.min(16, Math.round(s * 2));
+    var i, a, rad, mat, mesh;
+    for (i = 0; i < flameCount; i++) {
+      a = rnd() * TAU;
+      rad = R * Math.sqrt(rnd());
+      mat = quadMat(FLAME_TINTS[Math.floor(rnd() * FLAME_TINTS.length)], flameTex, false);
+      mesh = effectMesh('car-fire-flame', mat);
+      h.mats.push(mat);
+      addPart(h, 'flame', mesh, {
+        ox: Math.cos(a) * rad,
+        oz: Math.sin(a) * rad,
+        phase: Math.pow(rnd(), 1.4),
+        speed: 0.7 + rnd() * 0.5,
+        s0: Math.max(0.9, s * 0.18) * (0.75 + rnd() * 0.5),
+        freq: 9 + rnd() * 6
+      });
+    }
+    for (i = 0; i < 12; i++) {
+      a = rnd() * TAU;
+      rad = R * 0.6 * Math.sqrt(rnd());
+      mat = smokeMat(rnd);
+      mesh = effectMesh('car-fire-smoke', mat);
+      h.mats.push(mat);
+      addPart(h, 'smoke', mesh, {
+        ox: Math.cos(a) * rad,
+        oz: Math.sin(a) * rad,
+        phase: rnd(),
+        speed: 0.08 + rnd() * 0.06,
+        s0: Math.max(1.6, s * 0.45) * (0.8 + rnd() * 0.5),
+        driftA: rnd() * TAU
+      });
+    }
+
+    /* Night glow, scaled with the fire: an additive ground pool in
+       the street-lamp convention (MAX_LIGHTS is 0, so no point light
+       is ever added - adding one mid-game freezes the frame). Starts
+       off and invisible; update switches it with the night trigger. */
+    var lit = 0;
+    for (var q = 0; q < handles.length; q++) if (handles[q].light) lit++;
+    if (lit < MAX_LIGHTS) {
+      var light = new THREE.PointLight(0xffa54a, 0, Math.max(8, s * 2.2));
+      light.position.set(0, h.height * 0.45, 0);
+      light.visible = false;
+      h.group.add(light);
+      h.light = light;
+    }
+    var pool = effectMesh('car-fire-pool', poolMat());
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.y = 0.05; /* above road paint (0.03), below sidewalk top (0.15) */
+    pool.scale.set(s * 2.8, s * 2.8, 1);
+    pool.visible = false;
+    h.mats.push(pool.material);
+    h.group.add(pool);
+    h.pool = pool;
+
+    stepFire(h);
+    return h;
+  }
+
+  function stepPart(h, p) {
+    var t = h.time;
+    var mesh = p.mesh;
+    var u = (t * p.speed + p.phase) % 1;
+    if (p.kind === 'flame') {
+      var k = 1 - 0.45 * u;
+      mesh.position.set(p.ox * k, 0.35 + u * h.height, p.oz * k);
+      var sc = p.s0 * (0.25 + 0.95 * Math.sin(Math.PI * u));
+      mesh.scale.set(sc, sc, 1);
+      var flick = 0.7 + 0.3 * Math.sin(t * p.freq + p.phase * TAU);
+      mesh.material.opacity = 0.55 * Math.min(1, u * 10) * (1 - 0.55 * u) * flick;
+    } else {
+      var drift = u * h.height * 0.35;
+      mesh.position.set(
+        p.ox + Math.cos(p.driftA) * drift,
+        h.height * 0.6 + u * h.height * 1.8,
+        p.oz + Math.sin(p.driftA) * drift
+      );
+      var ss = p.s0 * (0.5 + 1.6 * u);
+      mesh.scale.set(ss, ss, 1);
+      mesh.material.opacity = 0.40 * Math.sin(Math.PI * u) *
+        (0.85 + 0.15 * Math.sin(t * 1.7 + p.phase * TAU));
+    }
+    if (camera) mesh.quaternion.copy(camera.quaternion);
+  }
+
+  function stepLight(h) {
+    var night = nightFactor();
+    var fade = Math.min(1, h.time / LIGHT_FADE_IN);
+    var flick = 0.82 + 0.18 * Math.sin(h.time * 11.3 + h.x) *
+      Math.sin(h.time * 7.1 + h.z);
+    if (h.light) {
+      h.light.visible = night;
+      h.light.intensity = night ? (1.4 + h.size * 0.28) * fade * flick : 0;
+    }
+    if (h.pool) {
+      h.pool.visible = night;
+      h.pool.material.opacity = night ?
+        Math.min(0.8, 0.3 + h.size * 0.05) * fade * flick : 0;
+    }
+  }
+
+  function stepFire(h) {
+    if (h.target) {
+      h.target.getWorldPosition(tmpVec);
+      h.group.position.copy(tmpVec);
+      /* from the bonnet (cars face -Z), not from under the roof */
+      if (h.target.isObject3D) {
+        h.group.position.add(tmpVec.set(0, 0.45, -1.5).applyQuaternion(h.target.quaternion));
+      }
+    } else if (h.pose) {
+      h.group.position.copy(h.pose);
+    }
+    for (var i = 0; i < h.parts.length; i++) stepPart(h, h.parts[i]);
+    stepLight(h);
+  }
+
+  /* ---------- explosion burst ---------- */
+
+  function makeBurst(pos, seed) {
+    ensureShared();
+    var rnd = mulberry32(seed);
+    var h = {
+      kind: 'burst', group: new THREE.Group(), time: 0, dur: BURST_TIME,
+      parts: [], mats: [], saved: [], flash: null, pool: null
+    };
+    h.group.name = 'car-explosion';
+    h.group.userData.weaponEffect = true;
+    h.group.position.copy(pos);
+
+    var fmat = quadMat(0xffd27a, flameTex, true);
+    var flash = effectMesh('car-explosion-flash', fmat);
+    h.mats.push(fmat);
+    h.group.add(flash);
+    h.flash = flash;
+
+    var i, a, up, rad, speed, mat, mesh;
+    for (i = 0; i < 18; i++) {
+      a = rnd() * TAU;
+      up = 0.25 + rnd() * 0.75;
+      rad = Math.sqrt(Math.max(0, 1 - up * up));
+      speed = 2 + rnd() * 3;
+      mat = quadMat(FLAME_TINTS[Math.floor(rnd() * FLAME_TINTS.length)], flameTex, false);
+      mesh = effectMesh('car-explosion-ember', mat);
+      h.mats.push(mat);
+      h.parts.push({
+        kind: 'ember', mesh: mesh,
+        ox: (rnd() - 0.5) * 0.3, oy: 0.4 + rnd() * 0.5, oz: (rnd() - 0.5) * 0.3,
+        vx: Math.cos(a) * rad * speed, vy: up * speed, vz: Math.sin(a) * rad * speed,
+        s0: 0.3 + rnd() * 0.4, life: 0.4 + rnd() * 0.5, spin: rnd() * TAU
+      });
+      h.group.add(mesh);
+    }
+    /* fireball core: slow deep-orange quads that swell and fade, so the
+       burst reads as one explosion instead of scattered sparks */
+    var CORE_TINTS = [0xff7a2a, 0xff6a1a, 0xff9a3c];
+    for (i = 0; i < 8; i++) {
+      a = rnd() * TAU;
+      rad = 0.5 * Math.sqrt(rnd());
+      mat = quadMat(CORE_TINTS[i % CORE_TINTS.length], flameTex, false);
+      mesh = effectMesh('car-explosion-core', mat);
+      h.mats.push(mat);
+      h.parts.push({
+        kind: 'core', mesh: mesh,
+        ox: Math.cos(a) * rad, oy: 0.3 + rnd() * 0.5, oz: Math.sin(a) * rad,
+        vx: Math.cos(a) * (0.3 + rnd() * 0.5), vy: 0.4 + rnd() * 0.5,
+        vz: Math.sin(a) * (0.3 + rnd() * 0.5),
+        s0: 0.8 + rnd() * 0.5, spin: rnd() * TAU
+      });
+      h.group.add(mesh);
+    }
+    for (i = 0; i < 16; i++) {
+      a = rnd() * TAU;
+      rad = 0.55 * Math.sqrt(rnd());
+      mat = smokeMat(rnd);
+      mesh = effectMesh('car-explosion-smoke', mat);
+      h.mats.push(mat);
+      h.parts.push({
+        kind: 'smoke', mesh: mesh,
+        ox: Math.cos(a) * rad, oy: 0.5 + rnd() * 0.4, oz: Math.sin(a) * rad,
+        vx: Math.cos(a) * (0.3 + rnd() * 0.8), vy: 0.5 + rnd() * 0.6,
+        vz: Math.sin(a) * (0.3 + rnd() * 0.8),
+        s0: 0.7 + rnd() * 0.5, delay: 0.3 + rnd() * 0.3
+      });
+      h.group.add(mesh);
+    }
+
+    /* Scale the parts, not the group: the ground pool keeps its own
+       size, so its glow cannot lift through the car body. Vertical
+       offsets stay at car scale so the fireball sits on the car. */
+    for (i = 0; i < h.parts.length; i++) {
+      var p = h.parts[i];
+      p.ox *= BURST_SCALE; p.oz *= BURST_SCALE;
+      p.s0 *= BURST_SCALE;
+      /* only the sparks fly further; fireball and smoke keep car-scale
+         velocities so the blast stays one explosion at the wreck */
+      if (p.kind === 'ember') {
+        p.vx *= BURST_SCALE; p.vy *= BURST_SCALE; p.vz *= BURST_SCALE;
+      }
+    }
+
+    var pool = effectMesh('car-explosion-pool', poolMat());
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.y = 0.04;
+    h.mats.push(pool.material);
+    h.group.add(pool);
+    h.pool = pool;
+
+    stepBurst(h);
+    return h;
+  }
+
+  function stepBurst(h) {
+    var t = h.time;
+    var fl = Math.max(0, 1 - t / FLASH_TIME);
+    h.flash.visible = fl > 0;
+    var fs = (1.0 + (1 - fl) * 3.5) * BURST_SCALE;
+    h.flash.scale.set(fs, fs, 1);
+    h.flash.material.opacity = 0.85 * fl;
+    if (camera) h.flash.quaternion.copy(camera.quaternion);
+
+    for (var i = 0; i < h.parts.length; i++) {
+      var p = h.parts[i];
+      var mesh = p.mesh;
+      if (p.kind === 'ember') {
+        var u = Math.min(1, t / p.life);
+        mesh.visible = t < p.life;
+        mesh.position.set(
+          p.ox + p.vx * t,
+          p.oy + p.vy * t - GRAVITY_HALF * BURST_SCALE * t * t,
+          p.oz + p.vz * t
+        );
+        var sc = p.s0 * (1 + 1.6 * u);
+        mesh.scale.set(sc, sc, 1);
+        mesh.material.opacity = 0.9 * (1 - u) *
+          (0.75 + 0.25 * Math.sin(t * 20 + p.spin));
+        if (camera) mesh.quaternion.copy(camera.quaternion);
+      } else if (p.kind === 'core') {
+        var uc = Math.min(1, t / 1.3);
+        mesh.visible = t < 1.6;
+        mesh.position.set(p.ox + p.vx * t, p.oy + p.vy * t, p.oz + p.vz * t);
+        var cs = p.s0 * (1 + 2.2 * uc);
+        mesh.scale.set(cs, cs, 1);
+        mesh.material.opacity = 0.85 * (1 - uc) *
+          (0.8 + 0.2 * Math.sin(t * 14 + p.spin));
+        if (camera) mesh.quaternion.copy(camera.quaternion);
+      } else {
+        var t2 = t - p.delay;
+        mesh.visible = t2 > 0;
+        if (t2 <= 0) continue;
+        var u2 = Math.min(1, t2 / (h.dur - p.delay));
+        mesh.position.set(p.ox + p.vx * t2, p.oy + p.vy * t2, p.oz + p.vz * t2);
+        var ss = p.s0 * (0.6 + 2.2 * u2);
+        mesh.scale.set(ss, ss, 1);
+        mesh.material.opacity = 0.95 * Math.min(1, u2 * 6) * (1 - u2);
+        if (camera) mesh.quaternion.copy(camera.quaternion);
+      }
+    }
+
+    /* Draw the blast in front of the wreck: move flash, fireball and smoke
+       towards the viewer, or the near half of the car cuts through them. */
+    if (camera) {
+      tmpVec.copy(camera.position).sub(h.group.position);
+      var pull = Math.min(3, tmpVec.length() * 0.4);
+      tmpVec.setLength(pull);
+      h.flash.position.set(tmpVec.x, 0.8 + tmpVec.y, tmpVec.z);
+      for (var j = 0; j < h.parts.length; j++) {
+        if (h.parts[j].kind !== 'ember') h.parts[j].mesh.position.add(tmpVec);
+      }
+    }
+
+    var pl = Math.max(0, 1 - t / POOL_TIME);
+    h.pool.visible = pl > 0;
+    var ps = 1 + (1 - pl) * 4;
+    h.pool.scale.set(ps, ps, 1);
+    h.pool.material.opacity = 0.5 * pl;
+  }
+
+  /* ---------- burnt-out state ---------- */
+
+  function makeBurnt(target, pose, seed) {
+    ensureShared();
+    var rnd = mulberry32(seed);
+    var h = {
+      kind: 'burnt', group: new THREE.Group(), target: target, pose: pose,
+      time: 0, parts: [], mats: [], saved: [], x: pose.x, z: pose.z
+    };
+    h.group.name = 'car-burnt';
+    h.group.userData.weaponEffect = true;
+
+    /* Char the target's own materials: one near-black material per
+       mesh, originals kept, so shared car paints are never touched
+       and clear() restores everything. Ground shadow blobs are left
+       alone - a charred shadow square on the road reads as a bug. */
+    if (target && typeof target.traverse === 'function') {
+      target.traverse(function (o) {
+        if (!o.isMesh || !o.material) return;
+        if (o.name.indexOf('contact-shadow') >= 0) return;
+        var mats = Array.isArray(o.material) ? o.material : [o.material];
+        var clones = [];
+        var touched = false;
+        for (var i = 0; i < mats.length; i++) {
+          var m = mats[i];
+          if (!m || !m.color) { clones.push(m); continue; }
+          var c = new THREE.MeshStandardMaterial({ color: 0x15120f, roughness: 1, side: m.side });
+          clones.push(c);
+          h.mats.push(c);
+          touched = true;
+        }
+        if (touched) {
+          h.saved.push({ mesh: o, original: o.material });
+          o.material = Array.isArray(o.material) ? clones : clones[0];
+        }
+      });
+    }
+
+    var i, a, rad, mat, mesh;
+    for (i = 0; i < 4; i++) {
+      a = rnd() * TAU;
+      rad = 0.5 * Math.sqrt(rnd());
+      mat = smokeMat(rnd);
+      mesh = effectMesh('car-burnt-smoke', mat);
+      h.mats.push(mat);
+      addPart(h, 'smoke', mesh, {
+        ox: Math.cos(a) * rad,
+        oz: Math.sin(a) * rad,
+        phase: rnd(),
+        speed: 0.10 + rnd() * 0.05,
+        s0: 0.5 + rnd() * 0.3,
+        driftA: rnd() * TAU
+      });
+    }
+    for (i = 0; i < 2; i++) {
+      a = rnd() * TAU;
+      rad = 0.3 * Math.sqrt(rnd());
+      mat = quadMat(0xff7a2a, flameTex, true);
+      mesh = effectMesh('car-burnt-ember', mat);
+      h.mats.push(mat);
+      addPart(h, 'ember', mesh, {
+        ox: Math.cos(a) * rad,
+        oz: Math.sin(a) * rad,
+        phase: rnd(),
+        freq: 5 + rnd() * 4,
+        s0: 0.15 + rnd() * 0.1
+      });
+    }
+
+    stepBurnt(h);
+    return h;
+  }
+
+  function stepBurnt(h) {
+    var t = h.time;
+    if (h.target) {
+      h.target.getWorldPosition(tmpVec);
+      h.group.position.copy(tmpVec);
+    } else if (h.pose) {
+      h.group.position.copy(h.pose);
+    }
+    for (var i = 0; i < h.parts.length; i++) {
+      var p = h.parts[i];
+      var mesh = p.mesh;
+      var u = (t * p.speed + p.phase) % 1;
+      if (p.kind === 'smoke') {
+        var drift = u * 1.4;
+        mesh.position.set(
+          p.ox + Math.cos(p.driftA) * drift,
+          0.25 + u * 1.1,
+          p.oz + Math.sin(p.driftA) * drift
+        );
+        var ss = p.s0 * (0.5 + 1.4 * u);
+        mesh.scale.set(ss, ss, 1);
+        mesh.material.opacity = 0.28 * Math.sin(Math.PI * u);
+      } else {
+        var flick = 0.55 + 0.45 * Math.sin(t * p.freq + p.phase * TAU);
+        mesh.position.set(p.ox, 0.12 + 0.05 * Math.sin(t * 3 + p.phase * TAU), p.oz);
+        var es = p.s0 * (0.7 + 0.5 * flick);
+        mesh.scale.set(es, es, 1);
+        mesh.material.opacity = 0.7 * flick;
+      }
+      if (camera) mesh.quaternion.copy(camera.quaternion);
+    }
+  }
+
+  /* ---------- handle lifecycle ---------- */
+
+  function disposeHandle(h) {
+    if (h.group.parent) h.group.parent.remove(h.group);
+    if (h.light && typeof h.light.dispose === 'function') h.light.dispose();
+    for (var i = 0; i < h.saved.length; i++) {
+      h.saved[i].mesh.material = h.saved[i].original;
+    }
+    h.saved.length = 0;
+    for (i = 0; i < h.mats.length; i++) h.mats[i].dispose();
+    h.mats.length = 0;
+    h.parts.length = 0;
+  }
+
+  function targetInfo(target) {
+    if (!target) return null;
+    if (typeof target.getWorldPosition === 'function') {
+      var p = target.getWorldPosition(new THREE.Vector3());
+      return { object: target, pose: p, key: posKey(p) };
+    }
+    var v = vector(target, null);
+    if (!v) return null;
+    return { object: null, pose: v, key: posKey(v) };
+  }
+
+  function nextSeed(key) {
+    serial += 1;
+    return (fnv1a(key) + Math.imul(serial, 0x9e3779b1)) >>> 0;
+  }
+
+  /* ---------- public API ---------- */
+
+  function init(options) {
+    options = options || {};
+    cameraOverride = options.camera || null;
+    camera = cameraOverride;
+    clear();
+  }
+
+  function ignite(target, options) {
+    options = options || {};
+    discover();
+    var t = targetInfo(target);
+    if (!t) return null;
+    var h = makeFire(t.object, t.pose, options.size, nextSeed(t.key));
+    handles.push(h);
+    return h;
+  }
+
+  function explode(at) {
+    discover();
+    var p = null;
+    var obj = null;
+    if (at && typeof at.getWorldPosition === 'function') {
+      obj = at;
+      p = at.getWorldPosition(new THREE.Vector3());
+    } else {
+      p = vector(at, null);
+    }
+    if (!p) return null;
+    /* A car that explodes stops burning and stays as a burnt shell.
+       Both changes happen now, while the fireball hides them, so the
+       wiring only has to call explode(car). */
+    var burntHandle = null;
+    if (obj) {
+      for (var f = handles.length - 1; f >= 0; f--) {
+        if (handles[f].kind === 'fire' && handles[f].target === obj) remove(handles[f]);
+      }
+      burntHandle = burnt(obj);
+    }
+    p.y += BURST_LIFT;
+    var h = makeBurst(p, nextSeed(posKey(p)));
+    handles.push(h);
+    /* the caller adds both groups to the scene: this burst and the
+       burnt shell it left behind (h.burnt) */
+    h.burnt = burntHandle;
+    var live = [];
+    for (var i = 0; i < handles.length; i++) {
+      if (handles[i].kind === 'burst') live.push(handles[i]);
+    }
+    while (live.length > MAX_BURSTS) {
+      var old = live.shift();
+      disposeHandle(old);
+      handles.splice(handles.indexOf(old), 1);
+    }
+    return h;
+  }
+
+  function burnt(target) {
+    for (var b = 0; b < handles.length; b++) {
+      if (handles[b].kind === 'burnt' && handles[b].target && handles[b].target === target) return handles[b];
+    }
+    discover();
+    var t = targetInfo(target);
+    if (!t) return null;
+    var h = makeBurnt(t.object, t.pose, nextSeed(t.key));
+    handles.push(h);
+    return h;
+  }
+
+  function remove(handle) {
+    var i = handles.indexOf(handle);
+    if (i < 0) return false;
+    disposeHandle(handle);
+    handles.splice(i, 1);
+    return true;
+  }
+
+  function update(dt) {
+    discover();
+    if (!(dt > 0)) return;
+    for (var i = handles.length - 1; i >= 0; i--) {
+      var h = handles[i];
+      h.time += dt;
+      if (h.kind === 'fire') {
+        stepFire(h);
+      } else if (h.kind === 'burnt') {
+        stepBurnt(h);
+      } else {
+        stepBurst(h);
+        if (h.time >= h.dur) {
+          disposeHandle(h);
+          handles.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  function active() {
+    return handles.length;
+  }
+
+  function clear() {
+    for (var i = 0; i < handles.length; i++) disposeHandle(handles[i]);
+    handles.length = 0;
+  }
+
+  return {
+    init: init,
+    ignite: ignite,
+    explode: explode,
+    burnt: burnt,
+    remove: remove,
+    update: update,
+    active: active,
+    clear: clear
+  };
+})();
