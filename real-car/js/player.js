@@ -488,8 +488,13 @@ RC.player = (function () {
     var r2 = ENTER_RADIUS * ENTER_RADIUS;
     var best = null;
     var bestD = r2;
+    function burntCar(mesh) {
+      return !!(mesh && RC.car && RC.car.health &&
+        typeof RC.car.health.state === 'function' &&
+        RC.car.health.state(mesh) === 'burnt');
+    }
     function consider(mesh, cand) {
-      if (!mesh) return;
+      if (!mesh || burntCar(mesh)) return;
       var d = dist2(p.x, p.z, mesh.position.x, mesh.position.z);
       if (d <= bestD && d < r2) { bestD = d; best = cand; }
     }
@@ -508,7 +513,8 @@ RC.player = (function () {
         var e = parked[pi];
         if (!e || e.forsale || typeof e.x !== 'number' || consumed[entryKey(e)]) continue;
         var dp = dist2(p.x, p.z, e.x, e.z);
-        if (dp <= bestD && dp < r2 && parkedMesh(e)) {
+        var pm = dp <= bestD && dp < r2 ? parkedMesh(e) : null;
+        if (pm && !burntCar(pm)) {
           bestD = dp;
           best = { kind: 'parked', entry: e };
         }
@@ -517,7 +523,7 @@ RC.player = (function () {
     var vehicles = (RC.traffic && RC.traffic.vehicles) || [];
     for (var vi = 0; vi < vehicles.length; vi++) {
       var v = vehicles[vi];
-      if (!v || typeof v.x !== 'number') continue;
+      if (!v || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
       var dv = dist2(p.x, p.z, v.x, v.z);
       if (dv <= bestD && dv < r2) { bestD = dv; best = { kind: 'traffic', vehicle: v }; }
     }
