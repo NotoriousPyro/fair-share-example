@@ -73,6 +73,7 @@ RC.hud = (function () {
   var lastPlaceKey = '';
   var lastPillKey = '';
   var pillBottomCache = 0;
+  var cardSuppressed = false;   /* a story card vetoed a HUD raise */
 
   function el(tag, className, text) {
     var e = document.createElement(tag);
@@ -876,6 +877,14 @@ RC.hud = (function () {
 
   function update(carState) {
     if (!root) return;
+    /* a story card vetoed a HUD raise (pause + Resume on a card): raise
+       the HUD again on the first frame with no card up, so closing the
+       card never leaves the driving HUD hidden */
+    if (cardSuppressed && !storyCardUp() && RC.app &&
+        typeof RC.app.getState === 'function' && RC.app.getState() === 'play') {
+      cardSuppressed = false;
+      show(true);
+    }
     updateActionButtons(carState);
     /* On foot the driving instruments step aside (style.css body.on-foot):
        no speedo, speed or gear to read, and the phone Handbrake button
@@ -1189,24 +1198,33 @@ RC.hud = (function () {
     }
   }
 
-  /* Story cards own the screen: the intro cards (#intro-card) and the
-     card-5 hospital vignette (#mission-card5) keep the HUD hidden while
-     they are up. app.js setState raises the HUD for the 'intro' state,
-     so a pause + Resume cycle on a card would otherwise lay the
-     speedometer, map, pedals and buttons over the card text. Both
-     dismiss paths remove their card element before re-showing the HUD
-     (intro handoff, card-5 dismiss), so this only suppresses the raise
-     while a card is genuinely up. */
+  /* Story cards own the screen: the intro cards (#intro-card), the
+     card-5 hospital vignette (#mission-card5) and the quest offer card
+     (#quest-card) keep the HUD hidden while they are up. app.js
+     setState raises the HUD for the 'intro' and 'play' states, so a
+     pause + Resume cycle on a card would otherwise lay the speedometer,
+     map, pedals and buttons over the card text. The intro and card-5
+     dismiss paths remove their card element before re-showing the HUD;
+     the quest card's close paths (Start, Not now, walking away) call no
+     show at all, so a raise suppressed by a card is remembered and
+     update() raises the HUD again on the first frame with no card up. */
   function storyCardUp() {
     var card = document.getElementById('intro-card');
     if (card && card.style.display !== 'none') return true;
     var c5 = document.getElementById('mission-card5');
-    return !!(c5 && c5.style.display !== 'none');
+    if (c5 && c5.style.display !== 'none') return true;
+    var quest = document.getElementById('quest-card');
+    return !!(quest && quest.style.display !== 'none');
   }
 
   function show(v) {
     if (!root) return;
-    if (v && storyCardUp()) v = false;
+    if (v && storyCardUp()) {
+      cardSuppressed = true;
+      v = false;
+    } else if (v) {
+      cardSuppressed = false;
+    }
     root.style.display = v ? 'block' : 'none';
   }
 

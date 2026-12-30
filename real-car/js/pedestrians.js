@@ -363,6 +363,85 @@ RC.pedestrians = (function () {
     return true;
   }
 
+  /* One shared repainted colormap per (source image, palette index).
+   * Cloth pixels — green or blue dominant, the same test the officer
+   * uniform uses — take the palette coat (green-dominant) or trousers
+   * (blue-dominant) with their luminance kept, so folds and shading
+   * survive; skin, hair, shoes and accessories are red-dominant or
+   * neutral and stay untouched. Weak mode (no shadow map, the flag
+   * diagnostics.js reads) keeps the baked clothing: it must not pay
+   * for the extra textures. */
+  var paletteTexCache = [];   /* [{ img, texs: [texture per palette index] }] */
+  function paletteTexture(srcTex, idx, palette) {
+    var im = srcTex.image;
+    if (!im || !im.width) return null;
+    var entry = null;
+    for (var i = 0; i < paletteTexCache.length; i++) {
+      if (paletteTexCache[i].img === im) { entry = paletteTexCache[i]; break; }
+    }
+    if (!entry) { entry = { img: im, texs: [] }; paletteTexCache.push(entry); }
+    if (entry.texs[idx]) return entry.texs[idx];
+    var c = document.createElement('canvas');
+    c.width = im.width;
+    c.height = im.height;
+    var q = c.getContext('2d');
+    q.drawImage(im, 0, 0);
+    var d = q.getImageData(0, 0, c.width, c.height), a = d.data;
+    var coat = [(palette.coat >> 16) & 255, (palette.coat >> 8) & 255, palette.coat & 255];
+    var trs = [(palette.trousers >> 16) & 255, (palette.trousers >> 8) & 255, palette.trousers & 255];
+    for (var p = 0; p < a.length; p += 4) {
+      var r = a[p], g = a[p + 1], b = a[p + 2];
+      if (g > r * 1.12 || b > r * 1.12) {
+        var col = g >= b ? coat : trs;
+        var l = (r + g + b) / 3 / 255;
+        var k = (0.55 + l * 0.9) * 1.2;
+        a[p] = Math.min(255, col[0] * k);
+        a[p + 1] = Math.min(255, col[1] * k);
+        a[p + 2] = Math.min(255, col[2] * k);
+      }
+    }
+    q.putImageData(d, 0, 0);
+    var t = new THREE.CanvasTexture(c);
+    t.flipY = srcTex.flipY;
+    if (THREE.SRGBColorSpace) t.colorSpace = srcTex.colorSpace;
+    t.wrapS = srcTex.wrapS;
+    t.wrapT = srcTex.wrapT;
+    t.magFilter = srcTex.magFilter;
+    t.minFilter = srcTex.minFilter;
+    t.generateMipmaps = srcTex.generateMipmaps;
+    t.needsUpdate = true;
+    entry.texs[idx] = t;
+    return t;
+  }
+
+  /* Packed figure in a palette outfit: swap in the shared repainted
+   * colormap once it has loaded (retried from update until it takes),
+   * the same pattern as paintOfficer. Primitive figures keep the
+   * applyPalette path and never reach here. Returns true when the
+   * outfit is on (or nothing is to do, in weak mode). */
+  function paintPackedPalette(root, idx, palette) {
+    var r = RC.core && RC.core.renderer;
+    if (r && !r.shadowMap.enabled) return true; /* weak mode: baked clothing */
+    if (!(root.name && root.name.indexOf('pedestrian-') === 0)) return true;
+    var done = true;
+    root.traverse(function (o) {
+      if (!o.isMesh || !o.material) return;
+      if (o.material.map && o.material.map.image) {
+        var t = paletteTexture(o.material.map, idx, palette);
+        if (t) {
+          o.material.map = t;
+          o.material.color.set(0xffffff);
+          o.material.needsUpdate = true;
+        } else {
+          done = false;
+        }
+      } else if (!o.material.map) {
+        done = false; /* colormap still loading: retry next update */
+      }
+    });
+    return done;
+  }
+
   /* ---- walk rig ------------------------------------------------------
      The packed figure is one merged mesh welded at every hinge, so
      cutting it into parts would tear the welds open when a limb
@@ -515,17 +594,23 @@ RC.pedestrians = (function () {
     }
 
     var uniformOk = true;
+    var paletteOk = true;
+    var paletteIdx = -1;
+    var palette = UNIFORM;
     if (officer) {
       uniformOk = paintOfficer(root);
       addOfficerCap(root);
     } else {
       var palettes = RC.data && RC.data.pedestrianPalettes;
-      var palette = UNIFORM;
       if (palettes && typeof palettes.assignPalette === 'function' &&
           palettes.length) {
-        palette = palettes[palettes.assignPalette(slotId)] || UNIFORM;
+        paletteIdx = palettes.assignPalette(slotId);
+        palette = palettes[paletteIdx] || UNIFORM;
       }
       applyPalette(root, palette); /* primitive figures only; no-op packed */
+      if (paletteIdx >= 0 && palette !== UNIFORM) {
+        paletteOk = paintPackedPalette(root, paletteIdx, palette);
+      }
     }
 
     root.userData.weaponTarget = 'person';
@@ -543,6 +628,9 @@ RC.pedestrians = (function () {
       dir: 1,                 /* waypoint order = with the lane */
       officer: officer,
       uniformOk: uniformOk,   /* officer uniform texture applied (retry if not) */
+      paletteOk: paletteOk,   /* packed outfit texture applied (retry if not) */
+      paletteIdx: paletteIdx,
+      palette: palette,
       rig: rig,               /* limb bones of the walk rig, null when unrigged */
       down: false,
       downAt: 0,
@@ -1288,6 +1376,7 @@ RC.pedestrians = (function () {
       stepWalker(w, dt);
       if (w.dead) { removeWalker(i); continue; }
       if (w.officer && !w.uniformOk) w.uniformOk = paintOfficer(w.root);
+      if (!w.officer && !w.paletteOk) w.paletteOk = paintPackedPalette(w.root, w.paletteIdx, w.palette);
       var d2 = dist2(w.x, w.z, px, pz);
       var ahead = (w.x - px) * fx + (w.z - pz) * fz > 0;
       var seen = inView(w.x, 1, w.z);
