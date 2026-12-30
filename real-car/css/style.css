@@ -278,6 +278,9 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 @media (max-width: 760px) and (orientation: portrait) {
   .overlay.menu { align-items: flex-end; padding-bottom: 5vh; }
 }
+@media (max-width: 760px) and (orientation: landscape) {
+  .overlay.menu { justify-content: flex-start; padding-left: 3vw; }
+}
 @media (min-width: 761px) and (pointer: fine) {
   .touch { display: none; }
 }

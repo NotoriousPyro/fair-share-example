@@ -262,29 +262,23 @@ RC.app = (function () {
       menuAngle += dt * 0.06;
       var cam = RC.camera.camera;
       if (cam) {
-        /* Orbit a block into the city grid from the start, high and
-           pitched down so the frame fills with streets and houses
-           instead of sky: the old low orbit looked out over the empty
-           grass west of 1st Ave for half the revolution and left
-           rooftop slivers at the frame edges. Center pulled deeper
-           into the grid, radius tightened, height raised; portrait
-           aims lower so the houses sit in the top band above the
-           bottom menu panel. Lens stays 45 - at the old fov 62 the
-           frame-edge verticals leaned up to 20 degrees. */
-        var start = RC.world.startPose().pos;
-        var cx = start.x + 140;
-        var cz = start.z - 90;
+        /* Orbit the C22 junction with equal x/z radii, height 20 and
+           lookY 3. The road stays central and the raised view leaves
+           room for sky above the roofs. Lens stays 45 for upright
+           frame-edge verticals. */
+        var mid = RC.data.graph.nodes.C22;
+        var cx = mid.x;
+        var cz = mid.z;
         if (cam.fov !== MENU_FOV) {
           if (!menuFovSaved) menuFovSaved = cam.fov;
           cam.fov = MENU_FOV;
           cam.updateProjectionMatrix();
         }
-        var portrait = window.innerHeight > window.innerWidth;
-        var lookY = portrait ? 4 : 8;
+        var lookY = 3;
         cam.position.set(
-          cx + Math.cos(menuAngle + Math.PI) * 70,
-          portrait ? 30 : 26,
-          cz + Math.sin(menuAngle + Math.PI) * 55
+          cx + Math.cos(menuAngle + Math.PI) * 65,
+          20,
+          cz + Math.sin(menuAngle + Math.PI) * 65
         );
         cam.lookAt(cx, lookY, cz);
       }
