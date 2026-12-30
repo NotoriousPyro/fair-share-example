@@ -470,14 +470,14 @@ RC.emergency = (function () {
    * curve onto the path edge through redirectTurn instead of snapping
    * the exposed fields. */
   function aimAt(v, edge, dir) {
-    if (edge.a === v.edge.a && edge.b === v.edge.b && dir === v.dir) return;
+    if (edge.a === v.edge.a && edge.b === v.edge.b && dir === v.dir) return true;
     if (RC.traffic && typeof RC.traffic.redirectTurn === 'function') {
-      RC.traffic.redirectTurn(v, edge, dir);
-    } else {
-      v.edge = edge;
-      v.dir = dir;
-      v.progress = 0;
+      return RC.traffic.redirectTurn(v, edge, dir) !== false;
     }
+    v.edge = edge;
+    v.dir = dir;
+    v.progress = 0;
+    return true;
   }
 
   /* Steering: only at node arrivals. The traffic module chooses a random
@@ -505,15 +505,18 @@ RC.emergency = (function () {
                   (v.progress < e.lastProgress - 1);
     if (arrived) {
       /* The vehicle reached e.node; walk the path one leg further. */
+      var aimed = true;
       if (finalLeg) {
         /* Path end at the scene node: extend into the edge the scene
          * point lies on, or stop here when it is off the road. */
         var ext = extensionLeg(e);
         if (!ext) { arrive(e); return; }
-        aimAt(v, ext.edge, ext.dir);
-        e.node = ext.next;
-        e.path.push(ext.next);
-        e.pathIndex += 1;
+        aimed = aimAt(v, ext.edge, ext.dir);
+        if (aimed) {
+          e.node = ext.next;
+          e.path.push(ext.next);
+          e.pathIndex += 1;
+        }
       } else {
         var next = e.path[e.pathIndex + 1];
         var edge = findEdge(e.node, next);
@@ -526,9 +529,19 @@ RC.emergency = (function () {
           else e.phase = 'pending';
           return;
         }
-        aimAt(v, edge, edge.a === e.node ? 1 : -1);
-        e.node = next;
-        e.pathIndex += 1;
+        aimed = aimAt(v, edge, edge.a === e.node ? 1 : -1);
+        if (aimed) {
+          e.node = next;
+          e.pathIndex += 1;
+        }
+      }
+      if (!aimed) {
+        /* The re-aim was refused: the unit is no longer at the path
+         * node (a stale leg). Re-plan from the node it drives to, the
+         * same reset the on-scene drift resume uses. */
+        var from = v.dir > 0 ? v.edge.b : v.edge.a;
+        var replan = bfsPath(from, e.sceneNode);
+        if (replan) { e.path = replan; e.pathIndex = 0; e.node = replan[0]; }
       }
     }
     e.lastEdge = v.edge;
