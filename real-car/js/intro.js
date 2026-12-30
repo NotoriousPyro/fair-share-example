@@ -47,10 +47,10 @@
  * — the packed figures once js/assets/models.js is loaded, the primitive
  * and kid-figure fallbacks until the index.html wiring tags that script
  * (buildProp resolves the yard fallback, see packedAssetsAvailable). The
- * yard friends are characters.kid variants 0, 1, 2: real packed child
- * models (1.30/1.41/1.50 m) when the packed script is tagged, the
- * primitive nature.friend kid on the same variant slots when it is not —
- * no data scale on any intro prop (buildProp).
+ * yard friends use characters.kid variants 0, 1, 2 as source models;
+ * buildProp asks for 1.68/1.74/1.80 m in both asset wirings so they read
+ * as the teen driver's peers. The rear friend and yard ball move closer
+ * to keep all three at a readable size and the ball on open grass.
  *
  * Sounds (js/sounds/ambience.js, registered on RC.synth): card 1 plays
  * RC.synth.birds() plus RC.synth.bounce() on entry and a softening
@@ -67,8 +67,7 @@
  *
  * Conventions: classic script, self-registers on window.RC, THREE and
  * DOM touched only inside function bodies, file:// safe, no external
- * assets. push ONLY this file; the join adds its <script> tag and the
- * app.js hook.
+ * assets. The join adds its <script> tag and the app.js hook.
  */
 (function () {
   'use strict';
@@ -91,6 +90,7 @@
   var resizeHooked = false;
   var listeners = [];
   var clickWhilePaused = false; /* capture-phase record: click began while paused */
+  var YARD_HEIGHTS = [1.68, 1.74, 1.80]; /* m, the teen driver's peers */
 
   function listen(target, type, fn, opts) {
     target.addEventListener(type, fn, opts);
@@ -315,8 +315,8 @@
 
   /* Whether the packed asset script (js/assets/models.js) is loaded.
    * Until the index.html wiring tags it, the character factories fall
-   * back to primitive box figures; the yard cards then keep their kid
-   * figures (nature.friend, same variant slots) rather than showing
+   * back to primitive box figures; the yard cards keep their distinct
+   * friend figures (nature.friend, same variant slots) rather than showing
    * three identical adult box figures. */
   function packedAssetsAvailable() {
     return !!(RC.assets && typeof RC.assets.buildModel === 'function');
@@ -335,15 +335,22 @@
     var coll = RC.models && RC.models[parts[0]];
     var fn = coll && coll[parts[1]];
     if (typeof fn !== 'function') return null;
-    var obj = p.variant !== undefined ? fn(p.variant) : fn();
+    var yardVariant = name === 'characters.kid' ?
+      Math.abs(Math.floor(p.variant || 0)) % YARD_HEIGHTS.length : -1;
+    var obj = yardVariant >= 0 ? fn(p.variant, YARD_HEIGHTS[yardVariant]) :
+      (p.variant !== undefined ? fn(p.variant) : fn());
     if (!obj) return null;
-    /* p.scale sizes the prop — no intro prop carries one today: the yard
-       kids are kid-sized by construction (packed child models or the
-       primitive friend fallback) and the seated dad's fit lives inside
-       the model; multiplyScalar keeps a model's own scale (the LOD trees
-       carry one). */
+    /* p.scale sizes the prop — no intro prop carries one today. Yard
+       friends instead pass an optional height to characters.kid; the
+       seated dad's fit lives inside the model. multiplyScalar keeps a
+       model's own scale (the LOD trees carry one). */
     if (p.scale && !redirected) obj.scale.multiplyScalar(p.scale);
-    obj.position.set(p.x, 0, p.z);
+    var x = p.x, z = p.z;
+    /* Bring the rear friend and the ball closer so all three peers read
+       at a similar size, with the ball on open grass between them. */
+    if (yardVariant === 2) z = -149;
+    if (name === 'nature.yardBall') { x = -471; z = -149; }
+    obj.position.set(x, 0, z);
     obj.rotation.y = p.rotationY || 0;
     return obj;
   }
@@ -389,7 +396,7 @@
       var fsize = bb.getSize(new THREE.Vector3());
       var radius = Math.max(fsize.x, fsize.z) * 0.75;
       if (radius > 0.1 && radius < 6) {
-        shadows.push({ x: props[k].x, z: props[k].z, r: radius });
+        shadows.push({ x: obj.position.x, z: obj.position.z, r: radius });
       }
     }
     /* Props that stand inside a bigger prop's shadow (the cockpit parts

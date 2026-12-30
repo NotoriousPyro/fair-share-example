@@ -14,10 +14,12 @@
  * packed colormap models needs a recolor map, a decision for the module
  * that puts pedestrians on the sidewalks).
  *
- * kid(variant) cycles the packed child models (character-kid-a/b/c — real
- * CC0 children, 1.30/1.41/1.50 m by variant slot, see ASSETS.md) for the
- * intro yard kids; without models.js it falls back to nature.friend(variant),
- * the primitive kid, so the yard cards show children in both asset wirings.
+ * kid(variant, height?) cycles the packed child models (character-kid-a/b/c —
+ * real CC0 children, 1.30/1.41/1.50 m by variant slot, see ASSETS.md) as
+ * source figures. The intro requests teen heights so the yard friends read
+ * as the driver's peers; without models.js it falls back to
+ * nature.friend(variant) and applies the same requested height. With no
+ * height argument, the original child-sized figure is returned.
  *
  * Axes: meters, +Y up, north = -Z; a figure faces -Z at rotation.y = 0
  * (toes, knees and face toward -Z). dad() stands with its origin at ground
@@ -218,6 +220,22 @@ RC.models.characters = (function () {
     return group;
   }
 
+  /* Optional presentation height, measured after scaling so callers and
+   * contact shadows get the real extents. The default leaves the source
+   * figure untouched. */
+  function scaleToHeight(group, height) {
+    if (!group || !(height > 0)) return group;
+    var bounds = new THREE.Box3().setFromObject(group);
+    var current = bounds.getSize(new THREE.Vector3()).y;
+    if (!(current > 0)) return group;
+    group.scale.multiplyScalar(height / current);
+    group.updateMatrixWorld(true);
+    bounds.setFromObject(group);
+    var size = bounds.getSize(new THREE.Vector3());
+    group.userData.size = { x: size.x, z: size.z, height: size.y };
+    return group;
+  }
+
   /* No 'character-dad' here: the story has Dad seated in the passenger
    * seat, so the standing model never walks around as a random pedestrian. */
   var PED_MODELS = ['character-ped-m', 'character-ped-f'];
@@ -268,15 +286,15 @@ RC.models.characters = (function () {
     return primitiveDad();
   }
 
-  function kid(variant) {
+  function kid(variant, height) {
+    var i = Math.abs(Math.floor(variant || 0)) % KID_MODELS.length;
+    var group = null;
     if (packedAvailable()) {
-      var i = Math.abs(Math.floor(variant || 0)) % KID_MODELS.length;
-      return packedFigure(KID_MODELS[i], 'kid-' + i);
+      group = packedFigure(KID_MODELS[i], 'kid-' + i);
+    } else if (RC.models.nature && typeof RC.models.nature.friend === 'function') {
+      group = RC.models.nature.friend(variant);
     }
-    if (RC.models.nature && typeof RC.models.nature.friend === 'function') {
-      return RC.models.nature.friend(variant);
-    }
-    return null;
+    return scaleToHeight(group, height);
   }
 
   return { dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid };
