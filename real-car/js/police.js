@@ -947,7 +947,12 @@ RC.police = (function () {
       } else {
         /* road preferred: an off-road player draws only cruisers that are
            close; farther ones stay on the graph and route toward his node */
-        var nearOffroad = nr.dist > limit && d2 < DRIVE_DIRECT * DRIVE_DIRECT;
+        /* also from the piece of road beside him: a player who waits deep
+           in a field is out of range of every road, but not out of reach */
+        var ex = v.x - nr.point.x, ez = v.z - nr.point.z;
+        var nearOffroad = nr.dist > limit &&
+          (d2 < DRIVE_DIRECT * DRIVE_DIRECT ||
+           ex * ex + ez * ez < DRIVE_DIRECT * DRIVE_DIRECT);
         /* alongside on the verge: close cruisers commit to intercept
            instead of driving past (wider keep range once direct, so a
            faster player does not make them flap on and off the road) */
@@ -955,8 +960,8 @@ RC.police = (function () {
         var nearVerge = nr.dist > VERGE_RD && nr.dist <= limit &&
           d2 < vergeRange * vergeRange;
         off = nearOffroad || nearVerge;
-        farOffroad = nr.dist > limit &&
-          d2 > (DRIVE_DIRECT * 1.4) * (DRIVE_DIRECT * 1.4);
+        var keep = nr.dist + DRIVE_DIRECT * 1.4;
+        farOffroad = nr.dist > limit && d2 > keep * keep;
       }
       if (!v.directPursuit) {
         if (off) attachDirect(v);
@@ -1215,6 +1220,15 @@ RC.police = (function () {
      instead of snapping to the new edge. */
   function steerCruisers(pp) {
     var target = nearestNode(pp);
+    /* a car waiting off the road: drive the piece of road beside it, where
+       a cruiser can leave the road, not only to the nearest crossing */
+    var beside = null;
+    var nr = !onFoot() && RC.world && typeof RC.world.nearestRoad === 'function' ?
+      RC.world.nearestRoad(pp) : null;
+    if (nr && nr.edge && nr.dist > OFF_ROAD) {
+      beside = findEdge(nr.edge[0], nr.edge[1]);
+      if (beside) target = beside.oneWay || nr.t < 0.5 ? beside.a : beside.b;
+    }
     if (!target) return;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
@@ -1222,7 +1236,10 @@ RC.police = (function () {
       if (v.edge === v.myEdge) continue;
       v.myEdge = v.edge;
       var atNode = v.dir > 0 ? v.edge.a : v.edge.b;
-      var next = nextEdgeToward(atNode, target, pp);
+      var next = null;
+      if (beside && atNode === beside.a) next = { edge: beside, dir: 1 };
+      else if (beside && atNode === beside.b && !beside.oneWay) next = { edge: beside, dir: -1 };
+      else next = nextEdgeToward(atNode, target, pp);
       if (next) {
         if (next.edge.a === v.edge.a && next.edge.b === v.edge.b &&
             next.dir === v.dir) {
