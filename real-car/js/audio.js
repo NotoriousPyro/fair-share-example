@@ -45,7 +45,10 @@
  * 0.25 s. A 200 ms watch on RC.app.getState() stops the voice whenever
  * the game is paused — including synthetic setState pauses that bypass
  * the hud button — so the per-frame engine calls after unpause always
- * rebuild it and the level recovers.
+ * rebuild it and the level recovers. On foot the voice fades with the
+ * player's distance from the car — full level beside it, silent beyond
+ * 45 m, the canon attenuation shape — so a car left idling stays
+ * audible nearby and fades as he walks away; driving is unchanged.
  * siren(type): the canon section-2 siren manager beneath the kept
  * wrapper name. The wrapper keeps its call shapes for current callers
  * (a type string, or no argument); every call runs an immediate manager
@@ -127,6 +130,11 @@ RC.audio = (function () {
   /* siren manager state (canon section 2) */
   var SIREN_CAP = 4;          /* simultaneous sirens, the canon cap */
   var SIREN_FAR = 150;        /* m — the canon attenuation is silent here */
+  /* On foot the engine is heard from where the player stands: full
+     level beside the car, silent beyond ENGINE_FAR — the canon
+     attenuation shape with the engine's own far line. */
+  var ENGINE_NEAR = 5;        /* m — full level beside the car */
+  var ENGINE_FAR = 45;        /* m — silent beyond here on foot */
   var sirenVoices = [];       /* { id, type, handle, d, relX } */
   var sirenSeq = 0;
   var sirenIds = (typeof WeakMap === 'function') ? new WeakMap() : null;
@@ -274,6 +282,21 @@ RC.audio = (function () {
     g.linearRampToValueAtTime(1, t + 0.02 + hold + restore);
   }
 
+  /* Distance fade for the engine voice while the player is on foot:
+     the canon attenuation shape (full at 5 m, squared falloff) with the
+     engine's own far line. Driving, or no readable player state, keeps
+     the full level — nothing changes there. */
+  function engineFade() {
+    var ps = null;
+    try { ps = RC.player && RC.player.state; } catch (e) {}
+    if (!ps || ps.mode !== 'foot' || !ps.pos) return 1;
+    var cp = (RC.car && RC.car.state && RC.car.state.pos) || null;
+    if (!cp) return 1;
+    var dx = ps.pos.x - cp.x, dz = ps.pos.z - cp.z;
+    var d = Math.sqrt(dx * dx + dz * dz);
+    return Math.pow(clamp(1 - (d - ENGINE_NEAR) / (ENGINE_FAR - ENGINE_NEAR), 0, 1), 2);
+  }
+
   /* Per-frame canon mapping from the car state onto the voice. */
   function updateVoice(rpmArg) {
     var v = ensureVoice();
@@ -300,7 +323,7 @@ RC.audio = (function () {
     v.bp.frequency.setTargetAtTime(4 * f0, t, 0.06);
     v.lp.frequency.setTargetAtTime(cutoff, t, 0.06);
     v.ng.gain.setTargetAtTime(Math.max(0.008 + 0.020 * r, 0.0001), t, 0.06);
-    v.eg.gain.setTargetAtTime(Math.max(gain, 0.0001), t, 0.05);
+    v.eg.gain.setTargetAtTime(Math.max(gain * engineFade(), 0.0001), t, 0.05);
     var vv = clamp(speedKmh / 140, 0, 1);
     v.tg.gain.setTargetAtTime(Math.max(0.018 * vv, 0.0001), t, 0.10);
     v.wg.gain.setTargetAtTime(Math.max(0.035 * vv * vv, 0.0001), t, 0.15);
