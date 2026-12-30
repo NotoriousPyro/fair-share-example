@@ -458,27 +458,26 @@ RC.traffic = (function () {
       ? (RC.car && RC.car.state ? Math.abs(RC.car.state.speed || 0) : 0)
       : blocker.speed;
     if (ba > 4 && bSpeed >= 2) { v.overtake = null; return 0; }
-    /* Keep testing the adjacent lane throughout the pass. Before the
-       swerve starts, look far ahead (60 m) so an approaching oncoming
-       car is caught in time to wait rather than swerve into it. During
-       the swerve, abort only while it is still safe to return — once
-       across the centre line (swerve <= -LANE) cutting back would be
-       more dangerous than continuing, so the unit holds its lane and
-       the speed cap in updateVehicle keeps the approach slow. Cars in
-       my own lane do not occupy the lane I would swerve into. */
-    var lookAhead = (v.swerve || 0) > -1.0 ? 60 : 40;
-    if ((v.swerve || 0) > -1.0 || ba > 4) {
+    /* Keep testing the adjacent lane until this unit has crossed the
+       centre line (swerve <= -LANE): up to there it returns and waits,
+       after that it finishes the pass, since cutting back would hit the
+       blocker. How far ahead must be free depends on how fast the
+       oncoming car drives: the pass takes about 5 s, and at highway
+       speed that car covers over 100 m meanwhile. Its lateral is
+       measured from my lane center (swerve removed), so it stays in
+       view while I move left; the outer bound leaves parallel roads
+       out. Cars in my own lane do not occupy the lane I swerve into. */
+    if ((v.swerve || 0) > -LANE) {
+      var passTime = (v.swerve || 0) > -0.2 ? 6 : 4.5;   /* s; less once under way */
       for (var j = 0; j < vehicles.length; j++) {
         var w = vehicles[j];
         if (w === v || w.dead || w === blocker) continue;
         var wx = w.x - v.x, wz = w.z - v.z;
         var wa = wx * f.x + wz * f.z;
-        if (wa < -8 || wa > lookAhead) continue;
-        if (wx * -f.z + wz * f.x < -1.0) {
-          /* adjacent lane occupied */
-          if ((v.swerve || 0) > -LANE) return 0;   /* safe to abort: wait */
-          v.oncomingBlocked = true;                 /* committed: hold lane */
-        }
+        var wl = wx * -f.z + wz * f.x + (v.swerve || 0);
+        if (wl > -1.0 || wl < -9) continue;
+        var closing = w.fx * f.x + w.fz * f.z < 0 ? (w.speed || 0) : 0;
+        if (wa > -8 && wa < Math.max(35, ba + 12 + closing * passTime)) return 0;
       }
     }
     /* Measure the pass from where the blocker stands, not from my
@@ -707,7 +706,6 @@ RC.traffic = (function () {
     /* emergency overtake: pass a slow vehicle or a stopped player ahead
        in the lane when the adjacent lane is free (helper above); the
        swerve eases back once the blocker is behind */
-    v.oncomingBlocked = false;
     var ovTarget = overtakeSwerve(v, f, pp);
     if (ovTarget) {
       v.swerveTarget = Math.min(v.swerveTarget || 0, ovTarget);
@@ -730,12 +728,6 @@ RC.traffic = (function () {
             target = Math.min(target, Math.max(0, (bAhead - 6) / Math.max(timeNeeded, 0.1)));
           }
         }
-      }
-      /* Committed to the oncoming lane but an oncoming car is in it:
-         hold a moderate speed so the oncoming car has time to react
-         while this unit clears the lane — never stop dead in its path. */
-      if (v.oncomingBlocked) {
-        target = Math.min(target, 5);
       }
     }
 
