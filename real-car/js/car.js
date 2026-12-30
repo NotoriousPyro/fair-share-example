@@ -272,7 +272,7 @@ RC.car = (function () {
   var PUFF_COUNT = 64, PUFF_LIFE = 0.9, PUFF_OPACITY = 0.5;
   var MARK_COUNT = 48, MARK_WIDTH = 0.24;
   /* Crash damage visuals, wired from the models' artwork (decals
-     dentTexture/impactTexture, vehicles crashPart). Everything is
+     dentTexture, wall-impact.js, vehicles crashPart). Everything is
      built once at init and shared: decal meshes reuse one plane
      geometry and a few materials, part clones share merged geometry
      and the model's own materials, so a loose wheel costs one draw
@@ -281,6 +281,10 @@ RC.car = (function () {
   var dents = [], wallMarks = [], parts = [], lostPivots = [];
   var DENT_IMPACT = 3, MARK_IMPACT = 4, DETACH_IMPACT = 7;   /* m/s into the obstacle */
   var DENT_MAX = 6, MARK_MAX = 10, PART_MAX = 8;
+  /* Wall marks, m: wide and half as high, the bigger one where it fits;
+     lower edge above the plinth, about where the bumper hits; how far
+     from the contact a mark may be. */
+  var MARK_SIZES = [1, 0.7], MARK_LOWS = [0.4, 0.3, 0.5], MARK_REACH = 1.2;
   var PART_GRAVITY = 9.8, WHEELS_LOST_MAX = 2;
 
   var state = {
@@ -1353,7 +1357,10 @@ RC.car = (function () {
       decalGeo = new THREE.PlaneGeometry(1, 1);
       for (var i = 0; i < 3; i++) {
         dentMats.push(decalMaterial(dec.dentTexture(i * 7 + 1)));
-        impactMats.push(decalMaterial(dec.impactTexture(i * 13 + 3)));
+      }
+      if (RC.wallImpact) {
+        impactMats.push(decalMaterial(RC.wallImpact.plaster.texture()));
+        impactMats[0].color.setHex(0xaaaaaa);
       }
     }
     if (veh && typeof veh.crashPart === 'function') {
@@ -1368,7 +1375,7 @@ RC.car = (function () {
   /* One decal quad on a parent, oriented along a world normal. The
      list is capped: the oldest decal is removed (geometry and
      materials are shared, so removal disposes nothing). */
-  function addDecal(list, max, mats, parent, wx, wy, wz, nx, ny, nz, size, seed, name) {
+  function addDecal(list, max, mats, parent, wx, wy, wz, nx, ny, nz, size, seed, name, height) {
     if (!decalGeo || !mats.length || !parent) return;
     if (!DECAL_FWD) DECAL_FWD = new THREE.Vector3(0, 0, 1);
     freshChain(parent);
@@ -1380,7 +1387,7 @@ RC.car = (function () {
     mesh.name = name;
     mesh.position.copy(local);
     mesh.quaternion.setFromUnitVectors(DECAL_FWD, n);
-    mesh.scale.set(size, size, 1);
+    mesh.scale.set(size, height || size, 1);
     mesh.renderOrder = 1;
     parent.add(mesh);
     list.push(mesh);
@@ -1540,6 +1547,79 @@ RC.car = (function () {
     return null;
   }
 
+  /* Where a mark fits on the wall the car ran into: the nearest place
+     to the contact with nothing but solid wall under all of the mark,
+     or null. The walls stand on the footprint; doors, plinths, signs
+     and framed windows stand in front of it. The other windows are
+     only painted in the repeating facade picture (buildings.js
+     facadeMat): two by two in each, frame included at 11 to 53 of 64
+     across and 11 to 57 up. */
+  function wallSpot(obj, cx, cz, nx, nz) {
+    if (!crashRay) crashRay = new THREE.Raycaster();
+    freshChain(obj);
+    obj.updateMatrixWorld(true);
+    var body = obj.levels ? obj.levels[0].object : obj;
+    var at = obj.worldToLocal(new THREE.Vector3(cx, 0, cz));
+    var out = new THREE.Vector3(nx, 0, nz)
+      .transformDirection(obj.matrixWorld.clone().invert());
+    var facesZ = Math.abs(out.z) > Math.abs(out.x);
+    out.set(facesZ ? 0 : Math.sign(out.x), 0, facesZ ? Math.sign(out.z) : 0);
+    var size = obj.userData.size;
+    var wall = (facesZ ? size.z : size.x) / 2, end = (facesZ ? size.x : size.z) / 2;
+    var mid = clamp(facesZ ? at.x : at.z, -end, end);
+    var seen = {};
+
+    function place(along, y, off) {
+      return new THREE.Vector3(facesZ ? along : out.x * (wall + off), y,
+        facesZ ? out.z * (wall + off) : along).applyMatrix4(obj.matrixWorld);
+    }
+    function solid(along, y) {
+      var key = Math.round(along * 100) + ',' + Math.round(y * 100);
+      if (key in seen) return seen[key];
+      crashRay.set(place(along, y, 3),
+        out.clone().negate().transformDirection(obj.matrixWorld));
+      crashRay.near = 0;
+      crashRay.far = 3.04;
+      var h = crashRay.intersectObject(body, true)[0];
+      var ok = !!h && h.distance > 2.96;
+      if (ok) {
+        var m = h.object.material;
+        var map = (Array.isArray(m) ? m[h.face.materialIndex] : m).map;
+        if (map && map.wrapS === THREE.RepeatWrapping) {
+          var u = h.uv.x * map.repeat.x * 2, v = h.uv.y * map.repeat.y * 2;
+          u = (u - Math.floor(u)) * 64;
+          v = (v - Math.floor(v)) * 64;
+          ok = u < 10.5 || u > 53.5 || v < 10.5 || v > 57.5;
+        }
+      }
+      return (seen[key] = ok);
+    }
+    function clear(along, low, w, h) {
+      var cols = Math.ceil(w / 0.1 - 0.01), rows = Math.ceil(h / 0.1 - 0.01);
+      for (var a = 0; a <= cols; a++) {
+        for (var b = 0; b <= rows; b++) {
+          if (!solid(along + w * (a / cols - 0.5), low + h * b / rows)) return false;
+        }
+      }
+      return true;
+    }
+    for (var s = 0; s < MARK_SIZES.length; s++) {
+      var w = MARK_SIZES[s];
+      for (var d = 0; d <= MARK_REACH; d += 0.05) {
+        for (var side = 1; side >= (d ? -1 : 1); side -= 2) {
+          for (var l = 0; l < MARK_LOWS.length; l++) {
+            var low = MARK_LOWS[l];
+            if (!clear(mid + side * d, low, w, w / 2)) continue;
+            var p = place(mid + side * d, low + w / 4, 0.03);
+            var n = out.transformDirection(obj.matrixWorld);
+            return { x: p.x, y: p.y, z: p.z, nx: n.x, ny: n.y, nz: n.z, w: w };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   /* Visual damage for one reported impact: dents on both cars, a
      masonry mark on a building, a wheel off in a hard hit. Light bumps
      below the thresholds leave nothing. */
@@ -1569,10 +1649,10 @@ RC.car = (function () {
     if (impact >= MARK_IMPACT && impactMats.length && obj && obj.name &&
         (BUILDING_NAMES[obj.name] || obj.name === 'barn' || obj.name === 'silo') &&
         root && root.parent) {
-      var h3 = surfacePoint(cx + nx * 3, 1.1, cz + nz * 3, -nx, -nz, obj);
+      var h3 = wallSpot(obj, cx, cz, nx, nz);
       if (h3) {
         addDecal(wallMarks, MARK_MAX, impactMats, root.parent,
-          h3.x + h3.nx * 0.03, h3.y, h3.z + h3.nz * 0.03, h3.nx, h3.ny, h3.nz, 1.6, seed, 'wallMark');
+          h3.x, h3.y, h3.z, h3.nx, h3.ny, h3.nz, h3.w, seed, 'wallMark', h3.w / 2);
       }
     }
     if (impact >= DETACH_IMPACT) {
