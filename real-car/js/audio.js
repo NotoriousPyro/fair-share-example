@@ -88,10 +88,10 @@
  * clamp((speedKmh-12)/70, 0, 1) * clamp((slip-0.20)/0.80, 0, 1) capped
  * at 0.11, triggered above 12 km/h with slip above 0.25 or the
  * handbrake. engine() runs the skid pass on every call (app.js calls
- * it each frame while driving) and reads RC.car.state; the merged car
- * module exposes no lateral slip or handbrake yet, so the loop stays
- * silent in game until the physics supplies them — a documented seam,
- * no stand-in. updateSkid({ speedKmh, slip, handbrake }) takes the
+ * it each frame while driving) and reads RC.car.state. At launch the
+ * driven wheels can spin even at rest, so their excess speed drives
+ * the gain above the synth threshold. updateSkid({ speedKmh, slip,
+ * wheelSlip, handbrake }) takes the
  * values explicitly for callers and probes. horn(down) forwards to the
  * synth's canon horn (392/494 Hz triangles, low-pass 2200 Hz, gain
  * 0.12, attack 0.010 s, release 0.080 s, minimum 0.12 s, maximum 1.5 s
@@ -946,6 +946,7 @@ RC.audio = (function () {
     return {
       speedKmh: Math.abs(typeof st.groundSpeed === 'number'
         ? st.groundSpeed : (st.speed || 0)) * 3.6,
+      wheelSlip: st.wheelSlip,
       slip: handbrake ? Math.max(slip, 0.26) : slip,
       handbrake: handbrake
     };
@@ -964,9 +965,16 @@ RC.audio = (function () {
     var live = !!state || appState() === 'play';
     var speedKmh = live ? Math.max(0, st.speedKmh || 0) : 0;
     var slip = live ? Math.max(0, st.slip || 0) : 0;
+    var tyreKmh = speedKmh;
+    if (live && speedKmh <= 12 && st.wheelSlip > 0.35) {
+      /* Match the smoke threshold and the driven wheels' extra 6 m/s
+         per unit of slip. The synth subtracts 12 km/h before gain. */
+      tyreKmh = 12 + st.wheelSlip * 6 * 3.6;
+      slip = Math.max(slip, st.wheelSlip);
+    }
     var active = live && (st.active !== undefined ? !!st.active
       : (slip > 0.25 || !!st.handbrake));
-    try { skidHandle.set(active, speedKmh, slip); } catch (e) {}
+    try { skidHandle.set(active, tyreKmh, slip); } catch (e) {}
     skidLast = { active: active, speedKmh: speedKmh, slip: slip,
       handbrake: !!st.handbrake };
   }
