@@ -59,17 +59,19 @@ RC.core = (function () {
     }
   }
 
-  /* Weak-GPU quality mode: on software renderers, integrated Intel GPUs
-     or Windows' basic render driver (no graphics driver installed) the
-     per-draw submission cost dominates the frame, so shadows off, a
-     capped pixel ratio and no antialias keep the frame time sane.
-     ?quality=low forces the mode on any machine, ?quality=high forces
-     the normal path; with neither, the unmasked renderer string decides. */
+  function softwareRenderer(name) {
+    return /software|llvmpipe|swiftshader|basic render/i.test(name);
+  }
+
+  /* Keep the low preset for software drivers and older or unidentified
+     Intel parts. Iris Xe and Arc can use the normal automatic path.
+     Explicit URL presets take precedence even on software drivers. */
   function weakQuality(name, q) {
     if (q === undefined) q = qualityOverride();
     if (q) return q[1] === 'low';
-    return /intel|software|llvmpipe|swiftshader|basic render/i.test(
-      name === undefined ? gpuName() : name);
+    if (name === undefined) name = gpuName();
+    return softwareRenderer(name) || (/intel/i.test(name) &&
+      !/\biris(?:\(r\)|®)?\s+xe\b|\barc\b/i.test(name));
   }
 
   /* Only high-confidence desktop cards keep the full sun shadow pass.
@@ -163,6 +165,8 @@ RC.core = (function () {
 
     api.renderer = renderer;
     api.weak = weak;
+    api.quality = q ? q[1] + ' (URL override)' :
+      (weak ? 'low' : fullShadows ? 'high' : 'normal') + ' (automatic)';
     api.scene = scene;
     api.sun = sun;
   }
@@ -201,6 +205,7 @@ RC.core = (function () {
 
   var api = {
     init: init,
+    softwareRenderer: softwareRenderer,
     start: start,
     onResize: addResizeHandler,
     input: input,
