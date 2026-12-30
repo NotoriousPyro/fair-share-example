@@ -349,6 +349,7 @@ RC.fire = (function () {
         fading.splice(k, 1);
       }
     }
+    balanceLights();
   }
 
   /* The app shell does not call update today, so — like the day cycle
@@ -463,6 +464,26 @@ RC.fire = (function () {
     fading = [];
   }
 
+  /* Dark stand-ins keep the number of lights the same with and without
+     a fire: a changed number rebuilds every shader in one frame. */
+  var standIns = [];
+  function balanceLights() {
+    if (!scene || (RC.core && RC.core.weak)) return;
+    while (standIns.length < MAX_FIRE_LIGHTS) {
+      var s = new THREE.PointLight(0xffa54a, 0, 8);
+      scene.add(s);
+      standIns.push(s);
+    }
+    var n = 0, i;
+    for (i = 0; i < fires.length; i++) {
+      if (fires[i].light && fires[i].light.visible) n++;
+    }
+    for (i = 0; i < fading.length; i++) {
+      if (fading[i].light && fading[i].light.visible) n++;
+    }
+    for (i = 0; i < standIns.length; i++) standIns[i].visible = i >= n;
+  }
+
   function init(options) {
     options = options || {};
     sceneOverride = options.scene || null;
@@ -470,6 +491,7 @@ RC.fire = (function () {
     scene = null;
     camera = null;
     discover();
+    balanceLights();
   }
 
   return {
