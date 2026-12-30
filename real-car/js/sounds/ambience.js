@@ -1,7 +1,7 @@
 /* Real Car — ambience, extending RC.synth from js/sounds/synth.js.
  *
  * Classic script. Registration runs now and again at DOMContentLoaded so
- * either file order preserves birds/bounce/pops/crickets. No AudioContext,
+ * either file order preserves birds/bounce/pops. No AudioContext,
  * node, buffer, or other WebAudio object is created at top level.
  *
  * Every function uses the master returned by RC.synth.outputNode(). Before
@@ -16,13 +16,6 @@
  * stay within 2200–3200 Hz with pitch bends, durations are 0.08–0.16 s,
  * peaks are 0.012–0.020, and attacks are 0.005 s. Phrase gaps are 2–5 s;
  * the optional seed changes the deterministic timing and pitches.
- *
- * crickets(seed?) — three phrases of three short triangle pulses at
- * 3800–4500 Hz, 0.025–0.045 s, with peaks of 0.0035–0.006. A guarded
- * 250 ms watch schedules them only in a running play context at night and
- * stops the active phrase on day, pause, mute, or a hidden tab. Without a
- * readable day cycle they stay silent. cricketInfo() reports the watch state
- * for probes; it does not create audio or change the mix.
  *
  * bounce(energy?) — a soft sine thump sweeping 180 -> 90 Hz over 0.12 s
  * through a 900 Hz low-pass, plus a 0.025 s low-passed noise tap at 1600 Hz.
@@ -310,131 +303,12 @@
     return voice;
   }
 
-  function crickets(seed) {
-    var out = output();
-    if (!out) return silent();
-    var ctx = out.ctx;
-    var voice = makeVoice(ctx);
-    var random = randomSource(seed === undefined ? 3307 : seed);
-    var time = ctx.currentTime + 0.03;
-    var end = time;
-
-    for (var phrase = 0; phrase < 3; phrase++) {
-      if (phrase > 0) time += 0.7 + random() * 0.9;
-      for (var pulse = 0; pulse < 3; pulse++) {
-        if (pulse > 0) time += 0.055 + random() * 0.035;
-        var duration = 0.025 + random() * 0.02;
-        var from = 3800 + random() * 700;
-        var bend = clamp(from + (random() - 0.5) * 240, 3800, 4500);
-        var peak = 0.0035 + random() * 0.0025;
-        var osc = voice.track(ctx.createOscillator());
-        var gain = voice.gain(ctx.createGain());
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(from, time);
-        osc.frequency.exponentialRampToValueAtTime(bend, time + duration * 0.55);
-        osc.frequency.exponentialRampToValueAtTime(Math.max(3800, from * 0.98), time + duration);
-        envelope(gain.gain, time, peak, 0.005, time + duration);
-        osc.connect(gain);
-        gain.connect(out.master);
-        voice.start(osc, time);
-        voice.stopSource(osc, time + duration + 0.02);
-        end = Math.max(end, time + duration + 0.02);
-        time += duration;
-      }
-    }
-    voice.duration = end - ctx.currentTime;
-    return voice;
-  }
-
-  var nightTimer = null;
-  var nightVoice = null;
-  var nightEnd = 0;
-  var nextCricketAt = 0;
-  var nightRandom = randomSource(5309);
-  var cricketStats = { groups: 0, lastStartAt: null };
-
-  function nightNow() {
-    try {
-      var RC = root.RC;
-      if (RC && RC.daycycle && typeof RC.daycycle.isNight === 'function') {
-        return !!RC.daycycle.isNight();
-      }
-    } catch (e) {}
-    return false;
-  }
-
-  function playingNow() {
-    if (typeof document !== 'undefined' && document.hidden) return false;
-    try {
-      var RC = root.RC;
-      var state = RC && RC.app && typeof RC.app.getState === 'function' ?
-        RC.app.getState() : null;
-      var muted = RC && RC.audio && typeof RC.audio.isMuted === 'function' ?
-        RC.audio.isMuted() : false;
-      return state === 'play' && !muted;
-    } catch (e) {}
-    return false;
-  }
-
-  function stopNightVoice() {
-    if (nightVoice) nightVoice.stop();
-    nightVoice = null;
-    nightEnd = 0;
-    nextCricketAt = 0;
-  }
-
-  function nightPass() {
-    var out = output();
-    if (!out || out.ctx.state !== 'running' || !nightNow() || !playingNow()) {
-      stopNightVoice();
-      return;
-    }
-    var now = out.ctx.currentTime;
-    if (nightVoice && now >= nightEnd) {
-      nightVoice = null;
-      nightEnd = 0;
-      nextCricketAt = now + 0.8 + nightRandom() * 1.2;
-    }
-    if (nightVoice || now < nextCricketAt) return;
-    var voice = crickets(1 + Math.floor(nightRandom() * 1e9));
-    if (!voice.duration) {
-      nextCricketAt = now + 0.5;
-      return;
-    }
-    nightVoice = voice;
-    nightEnd = now + voice.duration;
-    cricketStats.groups++;
-    cricketStats.lastStartAt = Math.round(now * 100) / 100;
-  }
-
-  /* Diagnostic snapshot for day/night and lifecycle probes. */
-  function cricketInfo() {
-    var out = output();
-    var now = out ? out.ctx.currentTime : 0;
-    return {
-      active: !!nightVoice,
-      groups: cricketStats.groups,
-      lastStartAt: cricketStats.lastStartAt,
-      night: nightNow(),
-      playing: playingNow(),
-      nextIn: Math.max(0, (nightVoice ? nightEnd : nextCricketAt) - now)
-    };
-  }
-
-  function startNightWatch() {
-    if (nightTimer !== null || !root.setInterval) return;
-    nightTimer = root.setInterval(nightPass, 250);
-  }
-
   function register() {
     var RC = root.RC = root.RC || {};
     var synth = RC.synth = RC.synth || {};
     synth.birds = birds;
     synth.bounce = bounce;
     synth.pops = pops;
-    synth.crickets = crickets;
-    synth.cricketInfo = cricketInfo;
-    startNightWatch();
   }
 
   register();

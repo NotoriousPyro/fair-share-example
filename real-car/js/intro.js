@@ -85,6 +85,7 @@
   var hidden = [];            /* [{ obj, visible }] restored on cleanup */
   var cardEl = null;
   var skipEl = null;
+  var birds = null;
   var bounceTimer = 0;
   var bounceEnergy = 1;
   var resizeHooked = false;
@@ -451,7 +452,7 @@
     bounceTimer = 0;
     bounceEnergy = 1;
     if (i === 0) {
-      synthCall('birds');
+      birds = synthCall('birds');
       synthCall('bounce', [1]);
       bounceTimer = 2.2;
     } else if (i === 1) {
@@ -485,8 +486,14 @@
     advance();
   }
 
+  function stopBirds() {
+    if (birds) birds.stop();
+    birds = null;
+  }
+
   function advance() {
     if (!active) return;
+    stopBirds();
     cardIndex++;
     if (cardIndex <= 2) {
       showCard(cardIndex);
@@ -517,6 +524,7 @@
   }
 
   function cleanup() {
+    stopBirds();
     active = false;
     unlistenAll();
     if (cardEl && cardEl.parentNode) cardEl.parentNode.removeChild(cardEl);
