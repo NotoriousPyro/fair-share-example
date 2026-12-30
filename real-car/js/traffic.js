@@ -1298,6 +1298,7 @@ RC.traffic = (function () {
      turn it at most once around a 5 m circle, up to 24 degrees, and less
      at speed (2.5 m/s sideways). steerYaw is to the right. */
   function steerSwerve(v, want, dt) {
+    v.swerve = v.swerve || 0;   /* a fresh cruiser has none yet: NaN from here on */
     var err = want - v.swerve, yaw = v.steerYaw || 0;
     var most = Math.min(0.42, Math.atan(2.5 / Math.max(v.speed, 0.1)));
     var aim = Math.atan(err / Math.max(3, v.speed * 0.8));
