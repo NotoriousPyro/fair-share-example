@@ -230,6 +230,10 @@ RC.minimap3d = (function () {
     groundMesh.rotation.x = -Math.PI / 2;
     groundMesh.position.y = 0;
     groundMesh.name = 'minimap3d-ground';
+    /* Draw the large backdrop first. On software renderers its depth
+       can otherwise obscure the roads just above it. */
+    groundMesh.renderOrder = -1;
+    groundMesh.material.depthWrite = false;
     scene.add(groundMesh);
 
     /* Player dart: flat chevron in the XZ plane pointing -Z (heading 0),
