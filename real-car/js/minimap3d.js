@@ -48,7 +48,10 @@ RC.minimap3d = (function () {
   var SKY_COLOR = 0x0a141d;
   var GROUND_COLOR = 0x16232e;
   var ROAD_Y = { street: 0.06, arterial: 0.08, country: 0.10, highway: 0.12, ramp: 0.14 };
-  var ROAD_W = { street: 5, arterial: 7, country: 4, highway: 8, ramp: 3 };
+  /* Same widths as the real road surfaces (roads.js builds street 12,
+     arterial 16, country 8, highway 17, ramp 6 meters), so the dart
+     always sits on its road, even at the lane edge. */
+  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
   var ROAD_COLORS = {
     arterial: 0xb0bac4, country: 0xa58355, highway: 0xe39a4e,
     ramp: 0x7c8288, street: 0x77838e
