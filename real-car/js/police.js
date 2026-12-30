@@ -1109,6 +1109,7 @@ RC.police = (function () {
     attachDirect(best);
     best.directMode = bestMode;
     best.takedownT = 0;
+    best.policeHitDone = false;   /* the car module latches the first-touch hit */
     best.takedownEnd = null;
     takedownTimer = TAKEDOWN_GAP;
   }
