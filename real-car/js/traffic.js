@@ -96,6 +96,7 @@ RC.traffic = (function () {
   var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11 };
   var ACCEL = 6, BRAKE = 10;
   var HOLD_YIELD_MARGIN = 0.5; /* m/s above the braking curve that marks a ram push */
+  var YIELD_PAST = 10;         /* m a siren unit is past before a yielded car drives on */
   var HOLD_YIELD_GAP = 0.15;   /* m before the stop line where a yielded roll stops */
   var WHEEL_STEER_MAX = 0.6;    /* rad, front wheel steer cap (~34 deg) */
   var WHEEL_STEER_LERP = 8;     /* 1/s, steer easing toward the turn */
@@ -1405,7 +1406,12 @@ RC.traffic = (function () {
        pull toward the edge while it passes. Dormant until dispatch sets
        userData.sirenActive on the emergency vehicle. Siren units do not
        yield to each other — two of them would wait for each other
-       forever at a crossing; the one behind passes via the overtake. */
+       forever at a crossing; the one behind passes via the overtake.
+       Once stopped for a unit, stay so until it is past: pulled over with
+       the unit swinging out, the two are no longer in line, and a car that
+       drives on then makes the unit drop back behind it, over and over. */
+    var yieldingTo = v.yieldTo;
+    v.yieldTo = null;
     if (!sirenUnit) {
       for (var yi = 0; yi < vehicles.length; yi++) {
         var ev = vehicles[yi];
@@ -1415,7 +1421,9 @@ RC.traffic = (function () {
         var ydx = v.x - ev.x, ydz = v.z - ev.z;
         var yAhead = ydx * f.x + ydz * f.z;      /* I am ahead of it */
         var yLat = Math.abs(ydx * -f.z + ydz * f.x);
-        if (yAhead > 0 && yAhead < 25 && yLat < 2.6) {
+        var held = ev === yieldingTo;
+        if (yAhead > (held ? -YIELD_PAST : 0) && yAhead < 25 && (held || yLat < 2.6)) {
+          v.yieldTo = ev;
           var yRoom = widthOf(cls) / 2 - LANE - 1.0;
           if (yRoom > 0.4) {
             v.swerveTarget = Math.max(v.swerveTarget || 0, yRoom);
