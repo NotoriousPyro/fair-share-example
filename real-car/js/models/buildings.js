@@ -282,14 +282,21 @@
   }
 
   /* Merge geometries into one, each transformed by its matrix (positions
-   * and normals; uvs when every geometry has them). Returns null when a
-   * geometry has no position attribute. */
+   * and normals; uvs when every geometry has them). An item may carry a
+   * color, baked into a vertex-color attribute so differently colored
+   * parts can share one draw. Returns null when a geometry has no
+   * position attribute. */
   function mergeGeometries(items) {
-    var positions = [], normals = [], uvs = [], indices = [];
+    var positions = [], normals = [], uvs = [], colors = [], indices = [];
     var vTotal = 0;
     var vec = new THREE.Vector3();
+    var hasColor = false;
+    for (var t = 0; t < items.length; t++) {
+      if (items[t].color) hasColor = true;
+    }
     for (var t = 0; t < items.length; t++) {
       var geo = items[t].geo, matrix = items[t].matrix;
+      var col = items[t].color;
       var pos = geo.attributes.position;
       if (!pos) return null;
       var nor = geo.attributes.normal, uv = geo.attributes.uv;
@@ -302,6 +309,9 @@
           normals.push(vec.x, vec.y, vec.z);
         }
         if (uv) uvs.push(uv.getX(i), uv.getY(i));
+        if (hasColor) {
+          colors.push(col ? col.r : 1, col ? col.g : 1, col ? col.b : 1);
+        }
       }
       var idx = geo.index;
       var count = idx ? idx.count : pos.count;
@@ -319,16 +329,22 @@
     if (uvs.length === positions.length / 3 * 2) {
       out.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     }
+    if (hasColor && colors.length === positions.length) {
+      out.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    }
     out.setIndex(indices);
     return out;
   }
 
-  /* Merge the static single-material part meshes of one level group per
-   * material key: same triangles, same materials, same pixels, fewer
-   * draw calls (the traffic-light pattern, factory side). Multi-material
-   * meshes (the wall box) stay untouched. Materials are unified to the
-   * first instance of each key inside this one building instance — the
-   * per-call rule still holds, nothing is cached across instances. */
+  /* Merge the static single-material part meshes of one level group:
+   * same triangles, same pixels, fewer draw calls (the traffic-light
+   * pattern, factory side). Multi-material meshes (the wall box) stay
+   * untouched. Plain opaque parts group by gloss alone — type,
+   * roughness, metalness, side — with each part's color baked into a
+   * vertex-color attribute, so differently colored parts of alike gloss
+   * share one draw; textured or transparent parts keep the per-material
+   * key they had. Materials are created per call inside this one
+   * building instance — nothing is cached across instances. */
   function mergeStaticParts(g) {
     g.updateMatrixWorld(true);
     var inv = new THREE.Matrix4().copy(g.matrixWorld).invert();
@@ -336,26 +352,55 @@
     g.traverse(function (o) {
       if (!o.isMesh || Array.isArray(o.material)) return;
       var m = o.material;
-      var key = m.type + '|' + (m.color ? m.color.getHexString() : '-') + '|' +
-        (m.roughness === undefined ? '-' : m.roughness) + '|' +
-        (m.metalness === undefined ? '-' : m.metalness) + '|' +
-        (m.map ? m.map.uuid : 'nomap') + '|' +
-        (m.transparent ? 'T' + m.opacity : 'O') + '|' + m.side;
-      if (!groups[key]) groups[key] = { mat: m, meshes: [] };
+      var rough = m.roughness === undefined ? '-' : m.roughness;
+      var metal = m.metalness === undefined ? '-' : m.metalness;
+      var key, vc = false;
+      if (m.map || m.transparent) {
+        key = m.type + '|' + (m.color ? m.color.getHexString() : '-') + '|' + rough + '|' +
+          metal + '|' + (m.map ? m.map.uuid : 'nomap') + '|' +
+          (m.transparent ? 'T' + m.opacity : 'O') + '|' + m.side;
+      } else {
+        vc = true;
+        key = 'vc|' + m.type + '|' + rough + '|' + metal + '|' + m.side;
+      }
+      if (!groups[key]) groups[key] = { mat: m, meshes: [], vc: vc };
       groups[key].meshes.push(o);
     });
     Object.keys(groups).forEach(function (key) {
       var grp = groups[key];
       if (grp.meshes.length < 2) return;
       var items = grp.meshes.map(function (o) {
-        return {
+        var item = {
           geo: o.geometry,
           matrix: new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)
         };
+        if (grp.vc) item.color = o.material.color;
+        return item;
       });
       var geo = mergeGeometries(items);
       if (!geo) return;
-      g.add(prep(new THREE.Mesh(geo, grp.mat)));
+      var mat = grp.mat;
+      if (grp.vc) {
+        /* one material per gloss group, the color riding in the
+           vertices; created per call like every material here. The
+           group key sorts by side, so the side must ride into the new
+           material too — a two-sided part would otherwise come out
+           one-sided (latent today: no plain part is two-sided). */
+        if (buildingBand === 'far') {
+          mat = new THREE.MeshLambertMaterial({
+            vertexColors: true,
+            side: grp.mat.side
+          });
+        } else {
+          mat = new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: grp.mat.roughness === undefined ? 0.55 : grp.mat.roughness,
+            metalness: grp.mat.metalness === undefined ? 0.02 : grp.mat.metalness,
+            side: grp.mat.side
+          });
+        }
+      }
+      g.add(prep(new THREE.Mesh(geo, mat)));
       grp.meshes.forEach(function (o) {
         if (o.parent) o.parent.remove(o);
         if (o.geometry && o.geometry.dispose) o.geometry.dispose();
