@@ -39,7 +39,7 @@ RC.data.missions = {
         ref: { doc: "mission-texts.md", section: "Intro cards", card: "1. The yard" },
         number: 1,
         title: "The yard",
-        text: "You are a young kid playing ball with friends in the yard after school. The afternoon is warm and quiet.",
+        text: "You are a teenager playing ball with friends in the yard after school. The afternoon is warm and quiet.",
         scene: "Yard, ball, friends.",
         sound: "Birds and ball bounces.",
         advance: {"by":"input","inputs":["click","tap","Space","Enter"]},

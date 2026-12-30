@@ -580,7 +580,7 @@ RC.arrest = (function () {
       var toCam = cam.position.clone().sub(subject).setY(0).normalize();
       var toGun = pos.clone().sub(subject).setY(0).normalize();
       hit.position.copy(subject).addScaledVector(toCam, 0.27).addScaledVector(toGun, 0.07 + 0.13 * hurt);
-      hit.position.y = RC.car.groundHeight(subject.x, subject.z) + 0.98 - 0.13 * hurt;
+      hit.position.y = RC.car.groundHeight(subject.x, subject.z) + 1.27 - 0.15 * hurt;
       hit.material.opacity = shot ? 1 : 0.9;
       hit.scale.setScalar(shot ? 0.2 + 0.14 * ease(t * 3) : 0.34);
       var since = r.elapsed + (shot ? 0 : 0.95);      /* s since the bullet hit */
