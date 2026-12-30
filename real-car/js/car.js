@@ -1272,7 +1272,10 @@ RC.car = (function () {
 
   function playerBlastHook(distance) {
     /* Player response stays separate from area damage so its rule can
-       change here alone; it deliberately does nothing for now. */
+       change here alone; the harm itself lives in weapons.js. */
+    if (RC.weapons && typeof RC.weapons.playerBlastHarm === 'function') {
+      RC.weapons.playerBlastHarm(distance);
+    }
   }
 
   function applyBlast(source) {
