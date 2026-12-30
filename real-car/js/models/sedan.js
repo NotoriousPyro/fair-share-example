@@ -779,6 +779,70 @@
     });
   }
 
+  /* Reflect a soft road/horizon/sky gradient in the clear coat and glass.
+     The fog colour follows the day cycle. No scene capture. */
+  var reflection = [
+    'vec3 eye = normalize(vViewPosition);',
+    'vec3 ray = inverseTransformDirection(reflect(-eye, normal), viewMatrix);',
+    'float grazing = 1.0 - clamp(dot(eye, normal), 0.0, 1.0);',
+    'float coat = 0.032 + 0.26 * grazing * grazing * grazing;',
+    'vec3 horizon = vec3(0.68, 0.8, 0.93);',
+    '#ifdef USE_FOG',
+    '  horizon = fogColor;',
+    '#endif',
+    'vec3 road = horizon * vec3(0.11, 0.1, 0.09);',
+    'vec3 sky = horizon * mix(vec3(1.55), vec3(0.19, 0.44, 0.86), smoothstep(0.0, 0.85, ray.y));',
+    'vec3 env = mix(road, sky, smoothstep(-0.06, 0.12, ray.y));'
+  ].join('\n') + '\n';
+
+  function playerPaint(shader) {
+    lampShader(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <output_fragment>', reflection +
+        'float rim = 1.0 - smoothstep(0.0, 0.32, abs(ray.y - 0.16));\n' +
+        'outgoingLight = mix(outgoingLight * (0.60 + 0.34 * ray.y), env, coat + 0.052 * rim * smoothstep(-0.18, 0.12, vLampPos.y));\n' +
+        '#include <output_fragment>')
+      /* Filmic tone mapping washes bright reds toward white. Set the lens
+         colour after it, retaining the existing idle/brake emissive signal. */
+      .replace('#include <tonemapping_fragment>', [
+        '#include <tonemapping_fragment>',
+        'float brake = smoothstep(1.0, 3.0, emissive.r);',
+        'float inset = 1.0 - smoothstep(-0.045, 0.0, lampD);',
+        'float bar = 1.0 - smoothstep(0.012, 0.04, abs(vLampPos.y - 0.065));',
+        'vec3 lens = mix(vec3(0.22, 0.002, 0.005), vec3(1.0, 0.005, 0.002), brake);',
+        'lens *= 0.45 + 0.55 * inset;',
+        'lens += vec3(0.24, 0.044, 0.018) * bar * inset * (0.18 + brake);',
+        'gl_FragColor.rgb = mix(gl_FragColor.rgb, lens, lampLens);'
+      ].join('\n'));
+  }
+
+  function playerGlass(shader) {
+    shader.vertexShader = 'varying vec3 vBodyPos;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nvBodyPos = position;');
+    shader.fragmentShader = 'varying vec3 vBodyPos;\n' +
+      shader.fragmentShader.replace('#include <output_fragment>', reflection + [
+        'float glass = smoothstep(0.15, 0.24, vBodyPos.y);',
+        'vec3 tint = outgoingLight * vec3(0.12, 0.2, 0.26);',
+        'float rear = smoothstep(0.45, 0.75, vBodyPos.z);',
+        'float curve = vBodyPos.y + 0.18 * vBodyPos.x * vBodyPos.x;',
+        'float band = smoothstep(0.26, 0.59, curve);',
+        'float seal = 1.0 - smoothstep(0.54, 0.69, abs(vBodyPos.x));',
+        'vec3 pane = mix(tint, env, 0.06 + 1.45 * coat);',
+        'pane *= mix(vec3(1.0), vec3(1.25, 1.06, 0.87) * (0.22 + band) * (0.4 + 0.6 * seal), rear);',
+        'float wire = abs(fract(curve * 22.0) - 0.5);',
+        /* Fade heater wires before they alias in chase view. */
+        'float detail = 1.0 - smoothstep(0.01, 0.034, fwidth(curve));',
+        'pane *= 1.0 - 0.32 * rear * seal * detail * (1.0 - smoothstep(0.03, 0.13, wire));',
+        'float pillar = 1.0 - smoothstep(0.042, 0.055, abs(vBodyPos.z - 0.13));',
+        'float rearPost = abs(vBodyPos.z + 0.97 * vBodyPos.y - 1.23);',
+        'pillar = max(pillar, (1.0 - smoothstep(0.06, 0.085, rearPost)) * (1.0 - seal));',
+        'pane *= 1.0 - 0.88 * pillar;',
+        'outgoingLight = mix(outgoingLight, pane, glass);',
+        '#include <output_fragment>'
+      ].join('\n'));
+  }
+
   /* Waits for the async jpeg colormap, then gives the lamp meshes their
    * clean shape and swaps the whole car onto the inpainted colormap so the
    * footprint blend matches the surrounding paint. Keeps the stock lamps
@@ -788,7 +852,7 @@
     if (!parts) return;
     pollColormap(parts, function (origTex) {
       if (origTex.userData.lampFixCopy) return;   /* already refined */
-      shareLampPaint(parts, lampShader);
+      shareLampPaint(parts, playerPaint);
       swapToInpainted(group, parts, origTex);
       /* Player car only: the paint material takes the seam-cleaned copy.
          The lamps share that material (one skin), and the copy differs
@@ -1101,6 +1165,7 @@
      * (the runtime builder only resets its own 0xcccccc sentinel). */
     model.traverse(function (o) {
       if (o.isMesh && o.name === 'body-paint') o.material.color.set(color);
+      if (o.isMesh && o.name === 'body') o.material.onBeforeCompile = playerGlass;
     });
     /* The packed body carries taillight faces of its own (split out at
      * prep time so traffic brake lights work). They are part of the body
