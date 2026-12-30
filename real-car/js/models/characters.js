@@ -1,6 +1,7 @@
 /* Real Car — character models (asset file, see plan.md addenda 2/3/5).
  *
- * RC.models.characters = { dad(), dadSeated(), pedestrian(variant), kid(variant) }
+ * RC.models.characters = { dad(), dadSeated(), pedestrian(variant), kid(variant),
+ *   primitivePedestrian() }
  *
  * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
  * factories build the packed Mint CC0 realistic-human models (see
@@ -279,5 +280,6 @@ RC.models.characters = (function () {
     return null;
   }
 
-  return { dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid };
+  return { dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid,
+    primitivePedestrian: primitiveDad };
 })();
