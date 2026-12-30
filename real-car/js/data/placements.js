@@ -10,7 +10,9 @@
  *
  * POI buildings and markers carry rotationY 0 (final orientation
  * ruling: POI models author their entrance facing their canonical
- * road at rotation 0 — never rotate them). poi names the
+ * road at rotation 0 — never rotate them). The garage, dealership
+ * and cash and carry are not made for one road: their door is on
+ * +z, so they are turned until it faces theirs. poi names the
  * RC.data.pois id; radius (markers) is the sec.9 trigger radius.
  *
  * Generic houses (sec.7 block rule, deterministic): block index
@@ -76,6 +78,7 @@ RC.data.placements = [
   { model: "buildings.house", poi: "garage", x: 114, z: -156, rotationY: -1.570796, variant: 3, height: 4.5 },
   { model: "buildings.airportHangar", poi: "airport", x: -55, z: 435, rotationY: 0 },
   { model: "buildings.house", poi: "dealership", x: 140, z: -200, rotationY: -1.570796, variant: 2, height: 6 },
+  { model: "shops.cashAndCarry", poi: "cashAndCarry", x: -317, z: -150, rotationY: 1.570796 },
   { model: "buildings.house", x: -475.5, z: -475.5, rotationY: -1.570796, variant: 0, seed: 0 },
   { model: "buildings.house", x: -426.5, z: -474.5, rotationY: 1.570796, variant: 1, seed: 1 },
   { model: "buildings.house", x: -372.5, z: -475.5, rotationY: -1.570796, variant: 4, seed: 100 },
