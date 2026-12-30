@@ -55,10 +55,11 @@
  *   wheel rotation, a rev flare and a little lost drive — fading out
  *   with speed so normal driving is unaffected.
  * - Tyre marks and smoke: while the player's own sedan is visibly
- *   driven, sliding wheels leave recycled ribbon marks and a fixed
- *   pool of smoke puffs through RC.models.skid (front wheels under
- *   wheelspin, rear wheels under a handbrake or power slide). The
- *   module's shared maps are painted at init and never disposed.
+ *   driven on paved ground, sliding wheels leave recycled ribbon
+ *   marks and a fixed pool of smoke puffs through RC.models.skid
+ *   (front wheels under wheelspin, rear wheels under a handbrake or
+ *   power slide); grass takes neither. The module's shared maps are
+ *   painted at init and never disposed.
  * - Horn (H): edge-polled from the raw key map (core.js input.state()
  *   only produces steer/throttle/brake) and forwarded to
  *   RC.audio.horn(down); the synth enforces the canon min/max press.
@@ -239,6 +240,7 @@ RC.car = (function () {
   var kerbGrid = null, ridgeGrid = null;
   var kerbRamps = [], rampHits = [];
   var groundRidge = false;      /* last groundHeight winner came from a hill ridge */
+  var groundGrass = false;      /* last frame's wheels stood on soft grass */
   var groundRay = null, groundHit = null;
   var terrainRoll = 0, terrainPitch = 0;   /* smoothed body lean, rad */
   var contactShadow = null;     /* the model's blob, kept flat on the ground */
@@ -1167,11 +1169,12 @@ RC.car = (function () {
       puff.scale.set(s, s, 1);
       puff.position.y += dt * 0.45;
     }
-    /* Only the player's own sedan leaves marks: a hidden root means he
-       drives a foreign car whose wheels these are not. Front wheels
-       mark under drive slip, rear wheels under a handbrake or power
-       slide. */
-    var active = driving && root && root.visible;
+    /* Only the player's own sedan leaves marks, and only on paved
+       ground: grass deforms under a tyre, so it takes neither rubber
+       nor white tyre smoke. A hidden root means he drives a foreign
+       car whose wheels these are not. Front wheels mark under drive
+       slip, rear wheels under a handbrake or power slide. */
+    var active = driving && root && root.visible && !groundGrass;
     var frontOn = active && driveSlip > 0.2;
     var rearOn = active && ((state.handbrake && Math.abs(state.speed) > 1.5) ||
       (sliding && Math.abs(latVel) > 1.2));
@@ -1365,6 +1368,7 @@ RC.car = (function () {
     latVel = 0;
     driveSlip = 0;
     powerDrift = 0;
+    groundGrass = false;
     sliding = false;
     skidClear();
     lastCrashReport = -1;
@@ -1655,6 +1659,7 @@ RC.car = (function () {
         else { mu = grip.grass; grass = true; }
       }
     }
+    groundGrass = grass;
 
     var car = physics.vehicle, loads = physics.weightTransfer, brakes = physics.brakes;
     /* Garage tiers and the motorbike change the shared tuning in place.
