@@ -140,6 +140,8 @@ RC.car = (function () {
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
   var HEALTH_MAX = 100;             /* health points every car starts with */
   var BURN_TIME = 6;                /* s a zero-health car burns before it explodes */
+  var BLAST_RADIUS = 8;             /* m, explosion area damage reaches this far */
+  var BLAST_DAMAGE = HEALTH_MAX;    /* damage at the centre, falling linearly to zero */
   var COLLISION_DAMAGE_PER_MS = 1.5; /* health points per m/s of impact above CRASH_MIN_IMPACT */
   var COLLISION_DAMAGE_MAX = 20;    /* cap on one reported impact's health damage */
   var TREE_TRUNK_HALF = 0.4;        /* m, solid half width of a tree: the trunk, not the crown */
@@ -1195,6 +1197,49 @@ RC.car = (function () {
     if (e.health <= 0) startBurn(e);
   }
 
+  function playerBlastHook(distance) {
+    /* Player response stays separate from area damage so its rule can
+       change here alone; it deliberately does nothing for now. */
+  }
+
+  function applyBlast(source) {
+    var at = source && typeof source.getWorldPosition === 'function' ?
+      source.getWorldPosition(new THREE.Vector3()) : source && source.position;
+    if (!at) return;
+    var x = at.x, z = at.z;
+    var targets = [];
+    function add(target) {
+      if (target && target !== source && targets.indexOf(target) < 0) {
+        targets.push(target);
+      }
+    }
+    /* The registry covers cars already damaged; weapon tagging adds the
+       untouched parked, standing, roadblock and traffic roots. */
+    for (var i = 0; i < healthEntries.length; i++) add(healthEntries[i].root);
+    var scene = healthScene();
+    if (scene) {
+      scene.traverse(function (o) {
+        if (o.userData && o.userData.weaponTarget === 'car') add(o);
+      });
+    }
+    for (var j = 0; j < targets.length; j++) {
+      var target = targets[j];
+      if (!target.parent) continue;
+      var p = typeof target.getWorldPosition === 'function' ?
+        target.getWorldPosition(new THREE.Vector3()) : target.position;
+      if (!p) continue;
+      var dx = p.x - x, dz = p.z - z;
+      var distance = Math.sqrt(dx * dx + dz * dz);
+      if (distance < BLAST_RADIUS) {
+        damageHealth(target, BLAST_DAMAGE * (1 - distance / BLAST_RADIUS));
+      }
+    }
+    if (RC.pedestrians && typeof RC.pedestrians.blast === 'function') {
+      RC.pedestrians.blast(x, z, BLAST_RADIUS);
+    }
+    playerBlastHook(healthDistance(source));
+  }
+
   function explodeEntry(e) {
     var fx = window.RC && RC.carFirefx;
     var scene = healthScene();
@@ -1228,6 +1273,7 @@ RC.car = (function () {
     if (e.root === root && lightsRig) {
       healthLightsOff(lightsRig);
     }
+    applyBlast(e.root);
   }
 
   function updateHealth(dt) {
