@@ -48,6 +48,7 @@ RC.arrest = (function () {
     officer.add(cap);
     part(cap, 0x101928, 0.21, 0.015, 0.13, 0, -0.044, -0.11);
     part(cap, 0xe7bb57, 0.05, 0.06, 0.012, 0, 0, -0.13);
+    rig.spine.attach(cap);            /* it leans with the head */
 
     var label = document.createElement('canvas');
     label.width = 256;
@@ -343,7 +344,7 @@ RC.arrest = (function () {
         break;
       case 'pull':
         if (r.choice === 'resist' || r.choice === 'flee') {
-          beat('resist', 1, r.choice === 'flee' ? 'flee.1' : 'resist.1');
+          beat('resist', 1, 'resist.1');
         } else {
           sound('cuffs');
           beat('cuffs', 1.55, 'busted.1');
@@ -406,10 +407,10 @@ RC.arrest = (function () {
     rig.legL.rotation.x = stride * 0.43;
     rig.legR.rotation.x = -stride * 0.43;
     rig.spine.rotation.x = -0.23 * grab - 0.11 * reach;
-    rig.armL.rotation.x = -stride * 0.31 + reach * 0.85 + aim * 1.12;
+    rig.armL.rotation.x = -stride * 0.31 + reach * 0.85 + aim * 0.86;
     rig.armL.rotation.z = aim * 0.48;
     rig.armR.rotation.z = -aim * 0.21 + reach * 0.22;
-    rig.armR.rotation.x = stride * 0.31 + reach * 0.99 + aim * 1.22 +
+    rig.armR.rotation.x = stride * 0.31 + reach * 0.99 + aim * 0.94 +   /* at the chest, not over the head */
       (shot ? 0.19 * (1 - ease(t * 4)) : 0);
     pistol.visible = aiming;
     pistol.userData.flash.visible = shot && r.elapsed < 0.12;
@@ -420,14 +421,6 @@ RC.arrest = (function () {
       RC.player.poseArrest(subject, facing + turn * Math.PI, bend,
         cuff ? -0.48 : fought ? 1.1 : 0.45, r.foot ? 0 : 1 - pull);
     }
-    hit.visible = shot && t < 0.7;
-    if (hit.visible) {
-      hit.position.copy(subject).add(offset(r.heading, r.cameraSide * 0.24, 0));
-      hit.position.y += RC.car.groundHeight(subject.x, subject.z) + 0.91 - 0.10 * ease(t * 4);
-      hit.material.opacity = 1 - ease(t * 1.45);
-      hit.scale.setScalar(0.31 + t * 0.27);
-    }
-
     /* Keep the officer and driver above the touch choices even in portrait. */
     var cam = RC.camera.camera;
     var focus = subject.clone().lerp(pos, exiting ? 1 : walking ? 1 - ease(t) * 0.55 : 0.45);
@@ -438,6 +431,18 @@ RC.arrest = (function () {
     cam.position.copy(focus).add(offset(angle, side * distance, distance * 0.36));
     cam.position.y += walking ? 1.35 : 0.95;
     cam.lookAt(focus);
+    /* The wound sits on the side of the chest the camera sees, clear of the
+       body, and stays until the scene ends. */
+    hit.visible = shot || (cuff && fought);
+    if (hit.visible) {
+      var hurt = shot ? ease(t * 4) : 1 - ease(t);
+      var toCam = cam.position.clone().sub(subject).setY(0).normalize();
+      var toGun = pos.clone().sub(subject).setY(0).normalize();
+      hit.position.copy(subject).addScaledVector(toCam, 0.27).addScaledVector(toGun, 0.07 + 0.13 * hurt);
+      hit.position.y = RC.car.groundHeight(subject.x, subject.z) + 0.98 - 0.13 * hurt;
+      hit.material.opacity = shot ? 1 : 0.9;
+      hit.scale.setScalar(shot ? 0.2 + 0.14 * ease(t * 3) : 0.34);
+    }
     if (t >= 1) advance(r);
   }
 
