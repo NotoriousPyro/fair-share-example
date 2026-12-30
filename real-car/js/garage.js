@@ -5,7 +5,10 @@
  * placed through RC.data.placements, plus a forecourt pad and a GARAGE
  * sign built here so no world-file edit is needed. The player stops inside
  * the POI radius (below 5 km/h, the quest-marker stop speed) and presses
- * the interact key (RC.data.inputMap.keys.interact) to open the panel.
+ * the interact key (RC.data.inputMap.keys.interact) to open the panel, on
+ * foot or driving; a persistent hint line names the key, and the HUD's one
+ * phone action button shows here too (labeled Garage), driving the same
+ * key - the shared hint() pattern the dealership introduced.
  * Service is refused while the police want him (RC.police.state.wanted
  * above 0), the same rule the corner-shop restock uses.
  *
@@ -93,6 +96,7 @@ RC.garage = (function () {
   var plateRoots = [];
   var plateMats = [];
   var forecourtDone = false;
+  var hintEl = null;         /* the persistent hint line, .shop-msg style */
 
   /* Local spots on the car body (front is -z), ordered so the first
    * scratches sit where the chase camera sees them: trunk, then the
@@ -139,6 +143,25 @@ RC.garage = (function () {
   function isDriving() {
     var ps = RC.player && RC.player.state;
     return !ps || ps.mode !== 'foot';
+  }
+
+  /* Where the player actually is: the kid on foot, the driven car
+     otherwise - the same read the dealership's hint and buy use, so
+     the garage answers E and the HUD button in both modes. */
+  function playerPos() {
+    var p = RC.player && RC.player.state;
+    if (p && p.mode === 'foot' && p.pos) return { pos: p.pos, onFoot: true };
+    var c = RC.car && RC.car.state;
+    if (c && c.pos) {
+      return { pos: c.pos, onFoot: false, speed: Math.abs(c.speed || 0) };
+    }
+    return null;
+  }
+
+  function isPhoneLike() {
+    if (typeof window === 'undefined') return false;
+    if (window.innerWidth < 761) return true;
+    return (navigator.maxTouchPoints || 0) > 0;
   }
 
   function carDamage() {
@@ -788,13 +811,64 @@ RC.garage = (function () {
     return (keys && keys.interact && keys.interact[0]) || 'KeyE';
   }
 
-  function trigger(st) {
+  /* Public hint for the HUD's phone button and the hint line, the same
+     shape the dealership exposes: null when the garage is not in reach
+     or the panel is already open, else the name and why opening would
+     fail right now (reason null = can open). The HUD reads this to
+     show, label and dim its one action button; the button drives the
+     same interact key this trigger reads. */
+  function hint() {
+    if (!inited || !poi || open) return null;
+    var pp = playerPos();
+    if (!pp) return null;
+    var dx = poi.x - pp.pos.x;
+    var dz = poi.z - pp.pos.z;
+    var r = poi.radius || 10;
+    if (dx * dx + dz * dz > r * r) return null;
+    var reason = null;
+    var wanted = RC.police && RC.police.state ? RC.police.state.wanted : 0;
+    if (wanted > 0) reason = 'lose the police first';
+    else if (!pp.onFoot && pp.speed * 3.6 >= STOP_KMH) reason = 'stop the car to open';
+    return { name: 'Garage', price: 0, reason: reason, phone: isPhoneLike() };
+  }
+
+  function hintText(h) {
+    if (h.reason) return h.name + ' - ' + h.reason;
+    return h.name + ' - ' + (h.phone ? 'tap Garage' : 'press E to open');
+  }
+
+  function ensureHintEl() {
+    if (typeof document === 'undefined' || !document.body) return;
+    if (hintEl && hintEl.parentNode) return;
+    hintEl = document.createElement('div');
+    hintEl.className = 'shop-msg';   /* existing HUD style, no css edit */
+    document.body.appendChild(hintEl);
+  }
+
+  /* the hint line, re-rendered every frame like the dealership's */
+  function renderHint() {
+    var h = hint();
+    var show = h ? hintText(h) : null;
+    if (show === null) {
+      if (hintEl) hintEl.style.display = 'none';
+    } else {
+      ensureHintEl();
+      if (hintEl) {
+        if (hintEl.textContent !== show) hintEl.textContent = show;
+        hintEl.style.display = '';
+      }
+    }
+  }
+
+  function trigger() {
     if (!poi) return;
-    var dx = poi.x - st.pos.x;
-    var dz = poi.z - st.pos.z;
+    var pp = playerPos();
+    if (!pp) return;
+    var dx = poi.x - pp.pos.x;
+    var dz = poi.z - pp.pos.z;
     var r = poi.radius || 10;
     var inside = dx * dx + dz * dz <= r * r;
-    var kmh = Math.abs(st.speed) * 3.6;
+    var kmh = pp.onFoot ? 0 : pp.speed * 3.6;
     var input = RC.core && RC.core.input;
     var down = !!(input && input.keys && input.keys[interactCode()]);
     var edge = interactPressed || (down && !prevInteract);
@@ -841,7 +915,8 @@ RC.garage = (function () {
     watchCar();
     updateDecals();
     updateSmoke(dt, st);
-    trigger(st);
+    trigger();
+    renderHint();
     if (open) refreshPanel();
   }
 
@@ -849,6 +924,7 @@ RC.garage = (function () {
     update: update,
     addDamage: addDamage,
     state: function () { return g; },
-    damage: carDamage
+    damage: carDamage,
+    hint: hint
   };
 })();
