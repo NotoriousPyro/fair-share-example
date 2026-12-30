@@ -16,7 +16,8 @@
  * Twins are built lazily, a few per frame, so world.js has already
  * merged the parked cars by the time a twin is built. Each twin wears
  * the packed body's own sampled color, so the swap does not recolor
- * the car.
+ * the car. Siren lamps stay separate meshes on the twin's roof and wear
+ * the packed lamps' own materials, so they flash with them.
  */
 RC.carLod = (function () {
   'use strict';
@@ -27,6 +28,13 @@ RC.carLod = (function () {
   var wrapped = false;
   var tmp = new THREE.Vector3();
   var colorCache = {};             /* colormap uuid -> linear [r, g, b] */
+
+  var LAMP_HEIGHT = 1.8;          /* the flat lamps vanish far away; make them taller */
+
+  /* The lamps vehicles.js puts on emergency vehicles, packed or primitive. */
+  function isSirenLamp(o) {
+    return /^lightbar-|^(red|amber)-beacon$/.test(o.name);
+  }
 
   function active() {
     return !!(RC.core && RC.core.weak === true);
@@ -147,13 +155,17 @@ RC.carLod = (function () {
 
   /* Merge a primitive twin into ONE mesh: every box and cylinder baked
    * into a single geometry with the material color (plus emissive) in
-   * vertex colors — one draw call instead of the primitive's ~30. */
+   * vertex colors — one draw call instead of the primitive's ~30. Siren
+   * lamps are left out, since baked in they could not flash; userData.box
+   * still counts them, for the size match. */
   function mergeTwin(root) {
     root.updateMatrixWorld(true);
     var positions = [], normals = [], colors = [], indices = [];
     var vOff = 0, v = new THREE.Vector3(), nm = new THREE.Matrix3();
+    var box = new THREE.Box3().setFromObject(root);
     root.traverse(function (o) {
       if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+      if (isSirenLamp(o)) return;
       var geo = o.geometry, pos = geo.attributes.position;
       var nor = geo.attributes.normal, index = geo.index;
       var mat = o.material || {};
@@ -187,7 +199,36 @@ RC.carLod = (function () {
       vertexColors: true, roughness: 0.55, metalness: 0.1
     }));
     mesh.name = 'lod-twin';
+    mesh.userData.box = box;
     return mesh;
+  }
+
+  /* Copies of the packed car's lamps, standing on the twin's roof. */
+  function addSirenLamps(group, full, twin) {
+    var lamps = [];
+    full.traverse(function (o) {
+      if (o.isMesh && /^lightbar-(red|blue)$|-beacon$/.test(o.name)) lamps.push(o);
+    });
+    if (!lamps.length) return;
+    group.updateWorldMatrix(true, true);
+    var toGroup = new THREE.Matrix4().copy(group.matrixWorld).invert();
+    var down = new THREE.Vector3(0, -1, 0).transformDirection(group.matrixWorld);
+    lamps.forEach(function (o) {
+      var lamp = new THREE.Mesh(o.geometry, o.material);
+      lamp.name = 'lod-' + o.name;
+      lamp.applyMatrix4(new THREE.Matrix4().multiplyMatrices(toGroup, o.matrixWorld));
+      lamp.scale.y *= LAMP_HEIGHT;
+      lamp.position.y = 0;
+      group.add(lamp);
+      lamp.updateMatrix();
+      o.geometry.computeBoundingBox();
+      var box = o.geometry.boundingBox.clone().applyMatrix4(lamp.matrix);
+      var top = new THREE.Vector3((box.min.x + box.max.x) / 2, 20, (box.min.z + box.max.z) / 2);
+      var hit = new THREE.Raycaster(group.localToWorld(top), down).intersectObject(twin, false)[0];
+      if (hit) lamp.position.y = group.worldToLocal(hit.point).y - box.min.y;
+      lamp.updateMatrixWorld(true);
+      twin.attach(lamp);     /* shown and hidden with the twin */
+    });
   }
 
   function build(entry) {
@@ -234,8 +275,7 @@ RC.carLod = (function () {
       m4.multiplyMatrices(inv, o.matrixWorld);
       fullBox.union(o.geometry.boundingBox.clone().applyMatrix4(m4));
     });
-    mesh.geometry.computeBoundingBox();
-    var twinBox = mesh.geometry.boundingBox;
+    var twinBox = mesh.userData.box;
     if (!fullBox.isEmpty() && twinBox) {
       var fs = fullBox.getSize(new THREE.Vector3());
       var ts = twinBox.getSize(new THREE.Vector3());
@@ -250,6 +290,7 @@ RC.carLod = (function () {
         );
       }
     }
+    addSirenLamps(entry.group, full, mesh);
     entry.full = full;
     entry.twin = mesh;
     entry.far = false;
