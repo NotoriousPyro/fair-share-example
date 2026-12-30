@@ -458,8 +458,20 @@
     }
   }
 
+  /* While the pause menu is open no card input counts. The pause key
+     sets the paused state before its keydown reaches these window
+     handlers, and the Resume click restores the state before its
+     click bubbles up to them - so this check blocks everything
+     pressed behind the menu while still letting Resume advance
+     exactly one card. */
+  function paused() {
+    if (!RC.app || typeof RC.app.getState !== 'function') return false;
+    try { return RC.app.getState() === 'pause'; } catch (e) { return false; }
+  }
+
   function onAdvanceInput(e) {
     if (!active) return;
+    if (paused()) return;
     if (e && e.type === 'keydown') {
       if (e.code !== 'Space' && e.code !== 'Enter' && e.key !== ' ' && e.key !== 'Enter') return;
       if (e.preventDefault) e.preventDefault();
@@ -494,6 +506,7 @@
   function onSkipClick(e) {
     if (e && e.stopPropagation) e.stopPropagation();
     if (!active) return;
+    if (paused()) return;
     unlockAudio();
     handoff();
   }
