@@ -975,7 +975,15 @@ RC.weapons = (function () {
           result.effect = 'already-down';
         }
       } else if (hit.tag.kind === 'car' || hit.tag.kind === 'prop') {
-        spawnSpark(hit.point, hit.normal);
+        /* The ballistic burst replaces the round glow on car hits, never
+           stacks on it; the decal stays the fallback when the spark module
+           is absent and the only effect for props. */
+        if (hit.tag.kind === 'car' && RC.impactSpark &&
+            typeof RC.impactSpark.spawn === 'function') {
+          RC.impactSpark.spawn(hit.point, hit.normal);
+        } else {
+          spawnSpark(hit.point, hit.normal);
+        }
         playImpact();
         state.lastHit = hit.tag.kind;
         result.hit = hit.tag.kind;
@@ -1083,6 +1091,9 @@ RC.weapons = (function () {
         }
         effects.splice(i, 1);
       }
+    }
+    if (RC.impactSpark && typeof RC.impactSpark.update === 'function') {
+      RC.impactSpark.update(dt);
     }
     syncButton();  /* story cards come and go within play */
   }
