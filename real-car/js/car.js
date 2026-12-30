@@ -30,11 +30,8 @@
  * - Body roll: up to bodyRoll degrees (4) towards the outside of a
  *   turn, scaling with lateral acceleration (v * yawRate), applied to
  *   the exterior model only.
- * - Off-road: when RC.world provides nearestRoad(pos) and halfWidth,
- *   driving beyond the road edge adds soft-ground drag that grows with
- *   speed (0.8 m/s^2 at rest plus 0.12 per m/s, module choice): grass
- *   caps full gas near 40 km/h and slows reversing to a crawl, but the
- *   constant part stays below reverse accel so the car is never stranded.
+ * - Soft ground limits full gas to about 40 km/h. Resistance builds
+ *   gradually in reverse so the car can back out of a field.
  * - Lateral slip + handbrake (the canon skid trigger):
  *   the velocity vector lags the heading — grip damps the lateral part
  *   quickly in normal driving; the handbrake (Shift) lets the rear
@@ -832,6 +829,13 @@ RC.car = (function () {
     return Math.sqrt(Math.max(0, limit * limit - used * used));
   }
 
+  /* Match the concrete pads built by garage.js and dealership.js. */
+  function onForecourt(pos) {
+    var garage = RC.data.pois && RC.data.pois.garage;
+    return (garage && Math.abs(pos.x - garage.x - 3) <= 3 && Math.abs(pos.z - garage.z) <= 8) ||
+      (Math.abs(pos.x - 125) <= 19 && Math.abs(pos.z + 200) <= 22);
+  }
+
   function buildInterior() {
     var g = new THREE.Group();
     g.name = 'car-interior';
@@ -1000,7 +1004,8 @@ RC.car = (function () {
       var half = near && widths && widths[near.class] ? widths[near.class] / 2 : RC.world.halfWidth;
       if (near && near.dist > half) {
         var pavement = near.class === 'street' || near.class === 'arterial';
-        if (near.dist <= half + (pavement ? 3 : 0.6)) mu = pavement ? grip.concrete : grip.gravel;
+        if (onForecourt(state.pos)) mu = grip.concrete;
+        else if (near.dist <= half + (pavement ? 3 : 0.6)) mu = pavement ? grip.concrete : grip.gravel;
         else { mu = grip.grass; grass = true; }
       }
     }
@@ -1036,7 +1041,11 @@ RC.car = (function () {
     if (handbrake && !braking) {
       drive = 0;
       bias = 0;
-      stop = mu * rear / (1 + mu * transfer);
+      /* Locked tyres rub opposite the slide. Resolve the longitudinal
+         part first, leaving the rest of the rear friction circle for
+         lateral drag. Braking in reverse loads the rear axle. */
+      var along = v / (Math.sqrt(v * v + latVel * latVel) || 1);
+      stop = mu * rear * Math.abs(along) / (1 + mu * along * transfer);
     }
     var direction = Math.sign(v);
     var accel = drive - direction * stop;
@@ -1048,7 +1057,10 @@ RC.car = (function () {
 
     v += drive * dt;
     var drag = throttle || brake || handbrake ? 0 : ROLL_RESIST + DRAG_QUAD * v * v;
-    if (grass) drag += OFFROAD_DRAG_BASE + OFFROAD_DRAG_SLOPE * Math.abs(v);
+    if (grass) {
+      var resistance = v < 0 ? -v / MAX_REVERSE : 1;
+      drag += OFFROAD_DRAG_BASE * resistance + OFFROAD_DRAG_SLOPE * Math.abs(v);
+    }
     v = Math.sign(v) * Math.max(0, Math.abs(v) - (stop + drag) * dt);
     v = clamp(v, -MAX_REVERSE, tuning.maxSpeed);
 
@@ -1071,7 +1083,7 @@ RC.car = (function () {
     state.heading += yaw;
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
     sliding = handbrake || (sliding && Math.abs(vLat) > SLIDE_END);
-    var available = frontGrip + (handbrake ? 0 : rearGrip);
+    var available = frontGrip + rearGrip;
     var damping = sliding ? 1 : 1 - Math.exp(-GRIP_LATERAL * dt);
     latVel = vLat - clamp(vLat * damping, -available * dt, available * dt);
     v = clamp(vLong, -MAX_REVERSE, tuning.maxSpeed);
