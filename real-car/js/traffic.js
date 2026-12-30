@@ -2776,6 +2776,16 @@ RC.traffic = (function () {
     }
     for (key in vanBatches) {
       b = vanBatches[key];
+      /* The instanced shaders are built on the first draw. Do that at once,
+         behind the menu, with a van of size zero, not when the first van
+         comes into view in play (a 0.1 s freeze). */
+      if (!b.warmed) {
+        b.warmed = true;
+        if (!b.mesh.count) {
+          b.mesh.setMatrixAt(b.mesh.count++, new THREE.Matrix4().makeScale(0, 0, 0));
+          b.shown = true;
+        }
+      }
       b.mesh.instanceMatrix.needsUpdate = true;
       b.mesh.visible = b.shown && b.mesh.count > 0;
     }
