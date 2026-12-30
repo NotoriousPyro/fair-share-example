@@ -16,15 +16,24 @@ RC.core = (function () {
     state: function () {
       var k = input.keys;
       var t = input.touch;
+      /* Bindings come from the input map (js/data/inputMap.js) so one
+         remap reaches every consumer; the literal codes are the
+         fallback while the data file is not loaded. */
+      var im = (RC.data && RC.data.inputMap && RC.data.inputMap.keys) || {};
+      function down(list, a, b) {
+        if (!list) return !!(k[a] || k[b]);
+        for (var i = 0; i < list.length; i++) if (k[list[i]]) return true;
+        return false;
+      }
       var steer = 0;
-      if (k.ArrowLeft || k.KeyA) steer -= 1;
-      if (k.ArrowRight || k.KeyD) steer += 1;
+      if (down(im.steerLeft, 'ArrowLeft', 'KeyA')) steer -= 1;
+      if (down(im.steerRight, 'ArrowRight', 'KeyD')) steer += 1;
       if (t.left) steer -= 1;
       if (t.right) steer += 1;
       if (steer < -1) steer = -1;
       if (steer > 1) steer = 1;
-      var throttle = (k.ArrowUp || k.KeyW || t.gas) ? 1 : 0;
-      var brake = (k.ArrowDown || k.KeyS || t.brake) ? 1 : 0;
+      var throttle = (down(im.accelerate, 'ArrowUp', 'KeyW') || t.gas) ? 1 : 0;
+      var brake = (down(im.brake, 'ArrowDown', 'KeyS') || t.brake) ? 1 : 0;
       return { steer: steer, throttle: throttle, brake: brake };
     }
   };
