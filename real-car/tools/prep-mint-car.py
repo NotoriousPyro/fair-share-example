@@ -21,22 +21,28 @@ neutralizes the paint texels so the runtime can tint them:
   into the packed frame (front = -Z, left = -X) exactly like the Kenney
   kit sources did. Models whose wheels are welded into the body
   (wheels: 'none') ship no wheel nodes - a documented stopgap.
-- Body triangles are classified by sampling the diffuse texture at the
-  three vertex UVs plus the centroid: paint (hue/saturation family of the
-  body color, per-model config), taillight (red-dominant samples behind a
-  rear z threshold, per-model config), trim (everything else). Taillight
-  triangles move to one merged 'taillight' node (both sides; brake lights
-  always fire together, and one mesh per vehicle keeps the body-paint
-  split draw-neutral) whose material carries emissiveFactor +
-  KHR_materials_emissive_strength (pack-assets.py reads them into the
-  packed e/ei fields). Paint triangles (only for models with a paint
-  config - the sedan, the one tinted model) move to a body-paint node.
-- Paint texels in the diffuse are neutralized to gray luminance, but only
-  texels whose every sampling triangle is paint (UV rasterization marks),
-  so glass, tires, chrome and lights keep their photo colors. The runtime
-  tints the body-paint material with material.color, which multiplies the
-  neutralized texels into the requested color with the photo shading
-  preserved as luminance.
+- Body triangles are classified per model config: taillight (a mirrored
+  geometric box around the lamp clusters, or a red-sample color rule),
+  glass (a geometric greenhouse box - straight edges, no color-vote rag),
+  paint (hue/saturation family of the body color plus a bright-desat
+  rule for specular highlights, per-model config), trim (everything
+  else). Taillight triangles move to one merged 'taillight' node (both
+  sides; brake lights always fire together, and one mesh per vehicle
+  keeps the body-paint split draw-neutral) whose material carries
+  emissiveFactor + KHR_materials_emissive_strength (pack-assets.py reads
+  them into the packed e/ei fields). Paint triangles (only for models
+  with a paint config - the sedan, the one tinted model) move to a
+  body-paint node. Glass triangles stay in the body primitive; their
+  texels are remapped to a dark blue-grey ramp so windows read as one
+  clean dark glass. Config 'drop' boxes delete molded protrusions
+  (outrigger jacks) at full resolution before decimation.
+- Paint texels in the diffuse are neutralized to gray wherever a paint
+  triangle samples them (unless a wheel/taillight/glass triangle shares
+  the texel), scaled by 230/mean-paint-luminance so the average paint
+  texel maps to near-full tint instead of the photo's absolute
+  luminance. The runtime tints the body-paint material with
+  material.color, which multiplies the neutralized texels into the
+  requested color with the photo shading preserved as luminance.
 - The diffuse is downscaled to 512x512 (the size pack-assets.py packs at)
   and re-embedded as JPEG; the ORM and normal maps are dropped (the packer
   reads only the first image).
@@ -49,7 +55,7 @@ Usage:
 
 MODEL selects the per-model config below. --classview writes a standalone
 six-view HTML render with triangles colored by class (paint green, trim
-gray, taillight red, wheel blue) for visual verification.
+gray, taillight red, wheel blue, glass cyan) for visual verification.
 """
 
 import colorsys
@@ -79,8 +85,18 @@ CONFIGS = {
     'sedan': dict(
         source='1990s-family-sedan',
         paint=dict(hue=160.0, tol=40.0, min_sat=0.12, min_val=0.08),
-        cabin=dict(z_front=0.38, z_back=-0.58, y_max=0.24),
-        taillight=dict(z_max=-0.80, min_r=90, ratio=1.5),
+        # Greenhouse box (prep frame, +Z front): belt line to roof rail,
+        # rear-window base to cowl. Glass is geometric so the paint/glass
+        # boundary is a straight line instead of a color-vote rag edge.
+        # y_min reaches below the belt line and z_front past the windshield
+        # base so the dark photo areas there (window seals, cowl vents)
+        # join the glass instead of showing as untinted bright patches.
+        glass=dict(z_front=0.44, z_back=-0.65, y_min=0.10, y_max=0.26),
+        # Symmetric tail-lamp box (mirrored in |x|): the photo's red cores
+        # are asymmetric (left cluster 3x wider than right), so the lamps
+        # are placed geometrically and both sides come out equal.
+        taillight=dict(box=dict(z_max=-0.82, x_min=0.23, x_max=0.32,
+                                y_min=-0.04, y_max=0.08)),
         wheels='auto', body_tris=7000, wheel_tris=700),
     'van': dict(
         source='blue-minivan',
@@ -90,17 +106,34 @@ CONFIGS = {
     'ambulance': dict(
         source='white-ambulance',
         paint=None,
-        taillight=dict(z_max=-0.86, min_r=90, ratio=1.5, min_abs_x=0.20),
+        # Top rear marker lights only. The color rule used to catch the
+        # red side stripe's rear section as well, making part of the
+        # stripe emissive; the box keeps the stripe out.
+        taillight=dict(box=dict(z_max=-0.75, x_min=0.35, x_max=0.45,
+                                y_min=0.31, y_max=0.47)),
         wheels='auto', body_tris=7000, wheel_tris=700),
     'police': dict(
         source='black-and-white-police-car',
         paint=None,
-        taillight=dict(z_max=-0.80, min_r=90, ratio=1.5),
+        taillight=dict(box=dict(z_max=-0.82, x_min=0.23, x_max=0.33,
+                                y_min=-0.06, y_max=0.07)),
         wheels='auto', body_tris=7000, wheel_tris=700),
     'firetruck': dict(
         source='aerial-ladder-fire-truck',
         paint=None,
-        taillight=dict(z_max=-0.88, min_r=140, ratio=2.0, min_abs_x=0.10),
+        # No taillight class: the color rule caught the red rear chevron
+        # stripes, making parts of the livery emissive.
+        taillight=None,
+        # Molded outrigger jacks splay below the chassis at three z
+        # stations (measured: |x| up to 0.31 vs body max 0.235, wheels
+        # stay under |x| 0.215). Drop boxes remove them; the wheels sit
+        # outside every box.
+        drop=[dict(z_min=-0.72, z_max=-0.60, x_min=0.225, x_max=0.34,
+                   y_min=-0.35, y_max=-0.17),
+              dict(z_min=-0.27, z_max=-0.17, x_min=0.225, x_max=0.34,
+                   y_min=-0.35, y_max=-0.17),
+              dict(z_min=0.13, z_max=0.24, x_min=0.225, x_max=0.34,
+                   y_min=-0.35, y_max=-0.17)],
         wheels='none', body_tris=9000, wheel_tris=0),
 }
 
@@ -109,6 +142,7 @@ CLASS_COLORS = {
     'trim': (0.55, 0.55, 0.55),
     'taillight': (1.00, 0.10, 0.10),
     'wheel': (0.20, 0.40, 1.00),
+    'glass': (0.20, 0.85, 0.90),
 }
 
 
@@ -203,18 +237,17 @@ def hue_dist(a, b):
     return min(d, 360.0 - d)
 
 
-def is_paint(rgb, cfg, in_cabin=False):
+def is_paint(rgb, cfg):
     r, g, b = rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0
     h, s, v = colorsys.rgb_to_hsv(r, g, b)
     if s >= cfg['min_sat'] and v >= cfg['min_val'] \
             and hue_dist(h * 360.0, cfg['hue']) <= cfg['tol']:
         return True
     # Specular sky highlights on body panels (roof, hood, trunk lid) are
-    # bright and desaturated, so the hue rule misses them. Inside the
-    # cabin box the same brightness is glass (sky reflection in the
-    # windshield and windows), which must never tint - so the bright rule
-    # only applies outside the cabin box.
-    if not in_cabin and v >= 0.40 and s <= 0.35:
+    # bright and desaturated, so the hue rule misses them. Glass is
+    # already excluded geometrically (glass class first), so the bright
+    # rule cannot leak into the windows any more.
+    if v >= 0.40 and s <= 0.35:
         return True
     return False
 
@@ -224,34 +257,56 @@ def is_red(rgb, cfg):
     return r >= cfg['min_r'] and r > cfg['ratio'] * g and r > cfg['ratio'] * b
 
 
-def in_cabin_box(centroid, cabin):
-    if not cabin:
+def in_glass_box(centroid, glass):
+    if not glass:
         return False
     x, y, z = centroid
-    return (cabin['z_back'] <= z <= cabin['z_front']
-            and y <= cabin['y_max'])
+    return (glass['z_back'] <= z <= glass['z_front']
+            and glass['y_min'] <= y <= glass['y_max'])
+
+
+def in_tail_box(centroid, box):
+    x, y, z = centroid
+    return (z <= box['z_max']
+            and box['x_min'] <= abs(x) <= box['x_max']
+            and box['y_min'] <= y <= box['y_max'])
+
+
+def in_drop_box(centroid, boxes):
+    x, y, z = centroid
+    for b in boxes:
+        if (b['z_min'] <= z <= b['z_max']
+                and b['x_min'] <= abs(x) <= b['x_max']
+                and b['y_min'] <= y <= b['y_max']):
+            return True
+    return False
 
 
 def classify_triangle(samples, centroid, cfg):
     tl = cfg.get('taillight')
-    if tl and centroid[2] < tl['z_max'] and abs(centroid[0]) >= tl.get('min_abs_x', 0.0):
-        if sum(1 for s in samples if is_red(s, tl)) >= 3:
-            return 'taillight'
+    if tl:
+        if 'box' in tl:
+            if in_tail_box(centroid, tl['box']):
+                return 'taillight'
+        elif centroid[2] < tl['z_max'] and abs(centroid[0]) >= tl.get('min_abs_x', 0.0):
+            if sum(1 for s in samples if is_red(s, tl)) >= 3:
+                return 'taillight'
+    if in_glass_box(centroid, cfg.get('glass')):
+        return 'glass'
     paint = cfg.get('paint')
     if paint:
-        cabin = in_cabin_box(centroid, cfg.get('cabin'))
-        if sum(1 for s in samples if is_paint(s, paint, cabin)) >= 3:
+        if sum(1 for s in samples if is_paint(s, paint)) >= 3:
             return 'paint'
     return 'trim'
 
 
-def smooth_classes(tri_class, positions, indices, iterations=2):
+def smooth_classes(tri_class, positions, indices, iterations=3):
     """Majority smoothing over triangle adjacency (shared welded vertices).
 
     Photogrammetry paint has specular highlights and photo noise that break
     per-triangle color votes into speckle; panel regions are large connected
-    areas, so a couple of majority-vote rings over paint/trim neighbors
-    fills the holes. Wheel and taillight classes stay fixed."""
+    areas, so a few majority-vote rings over paint/trim neighbors fills the
+    holes. Wheel, taillight and glass classes stay fixed."""
     key = {}
     wid = []
     for p in positions:
@@ -270,7 +325,7 @@ def smooth_classes(tri_class, positions, indices, iterations=2):
             nb.update(vert_tris[wid[indices[t * 3 + k]]])
         nb.discard(t)
         neighbors.append(nb)
-    fixed = {'wheel', 'taillight'}
+    fixed = {'wheel', 'taillight', 'glass'}
     for _ in range(iterations):
         new = list(tri_class)
         for t in range(len(tri_class)):
@@ -285,12 +340,107 @@ def smooth_classes(tri_class, positions, indices, iterations=2):
             if total == 0:
                 continue
             frac = paints / float(total)
-            if frac >= 0.65:
+            if frac >= 0.60:
                 new[t] = 'paint'
-            elif frac <= 0.35:
+            elif frac <= 0.40:
                 new[t] = 'trim'
         tri_class = new
     return tri_class
+
+
+def _split_poly(poly, axis, value, keep_ge):
+    """Split a convex polygon by an axis-aligned plane.
+
+    poly is a list of {'p': (x,y,z), 'n': (x,y,z), 'uv': (u,v)} vertices.
+    Returns (inside, outside) polygon lists; edge crossings contribute an
+    interpolated vertex to both."""
+    def side(vtx):
+        d = vtx['p'][axis] - value
+        return d if keep_ge else -d
+    inside, outside = [], []
+    n = len(poly)
+    for i in range(n):
+        a = poly[i]
+        b = poly[(i + 1) % n]
+        da, db = side(a), side(b)
+        if da >= 0:
+            inside.append(a)
+        else:
+            outside.append(a)
+        if (da >= 0) != (db >= 0):
+            t = da / (da - db)
+            mid = {
+                'p': tuple(a['p'][k] + (b['p'][k] - a['p'][k]) * t for k in range(3)),
+                'n': tuple(a['n'][k] + (b['n'][k] - a['n'][k]) * t for k in range(3)),
+                'uv': tuple(a['uv'][k] + (b['uv'][k] - a['uv'][k]) * t for k in range(2)),
+            }
+            inside.append(mid)
+            outside.append(mid)
+    return inside, outside
+
+
+def clip_glass_box(sub, labels, glass, outside_label):
+    """Clip body triangles against the glass box so the glass boundary
+    follows the box planes exactly.
+
+    A per-triangle class leaves a one-triangle rag edge where the box
+    cuts through the mesh (bright teeth inside the window). Splitting the
+    straddling triangles along the box planes makes the boundary a
+    straight line; each piece keeps interpolated positions, normals and
+    UVs. Runs after decimation so nothing re-ragged the edge afterwards.
+    """
+    pos, nrm, uv, idx = sub
+    planes = [(1, glass['y_min'], True), (1, glass['y_max'], False),
+              (2, glass['z_back'], True), (2, glass['z_front'], False)]
+    new_pos, new_nrm, new_uv, new_idx, new_labels = [], [], [], [], []
+    vmap = {}
+
+    def vid(vtx):
+        key = (tuple(round(c, 5) for c in vtx['p']),
+               tuple(round(c, 3) for c in vtx['n']),
+               tuple(round(c, 4) for c in vtx['uv']))
+        if key not in vmap:
+            vmap[key] = len(new_pos)
+            new_pos.append(vtx['p'])
+            new_nrm.append(vtx['n'])
+            new_uv.append(vtx['uv'])
+        return vmap[key]
+
+    def emit_poly(poly, label):
+        base = [vid(vtx) for vtx in poly]
+        for i in range(1, len(base) - 1):
+            new_idx.extend((base[0], base[i], base[i + 1]))
+            new_labels.append(label)
+
+    for t in range(len(idx) // 3):
+        vs = [{'p': pos[idx[t * 3 + k]], 'n': nrm[idx[t * 3 + k]],
+               'uv': uv[idx[t * 3 + k]]} for k in range(3)]
+        label = labels[t]
+        polys_in = [vs]
+        polys_out = []
+        for axis, value, keep_ge in planes:
+            next_in = []
+            for poly in polys_in:
+                ins, outs = _split_poly(poly, axis, value, keep_ge)
+                if len(ins) >= 3:
+                    next_in.append(ins)
+                if len(outs) >= 3:
+                    polys_out.append(outs)
+            polys_in = next_in
+            if not polys_in:
+                break
+        if not polys_in:
+            emit_poly(vs, label)
+            continue
+        if not polys_out:
+            emit_poly(vs, 'glass')
+            continue
+        out_label = label if label != 'glass' else outside_label
+        for poly in polys_in:
+            emit_poly(poly, 'glass')
+        for poly in polys_out:
+            emit_poly(poly, out_label)
+    return (new_pos, new_nrm, new_uv, new_idx), new_labels
 
 
 def rasterize_marks(uv_tris, cls, marks):
@@ -590,6 +740,24 @@ def main():
     body_full = submesh(body_cis)
     wheel_full = [submesh([ci]) for ci in wheel_cis]
 
+    # drop boxed triangles (molded outrigger jacks etc.) at full resolution
+    drop_boxes = cfg.get('drop') or []
+    if drop_boxes:
+        pos, nrm, uv, idx = body_full
+        keep = []
+        dropped = 0
+        for t in range(len(idx) // 3):
+            i0, i1, i2 = idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]
+            c = ((pos[i0][0] + pos[i1][0] + pos[i2][0]) / 3.0,
+                 (pos[i0][1] + pos[i1][1] + pos[i2][1]) / 3.0,
+                 (pos[i0][2] + pos[i1][2] + pos[i2][2]) / 3.0)
+            if in_drop_box(c, drop_boxes):
+                dropped += 1
+                continue
+            keep.extend((i0, i1, i2))
+        body_full = (pos, nrm, uv, keep)
+        print('  dropped %d triangles in drop boxes' % dropped)
+
     # classify at FULL resolution (clean panel/glass boundaries), then
     # carry the labels through decimation via the triangle map
     def classify_sub(pos, nrm, uv, idx):
@@ -633,6 +801,10 @@ def main():
 
     body_sub, body_labels = decimate_labeled(body_full, body_labels,
                                              cfg['body_tris'])
+    if cfg.get('glass'):
+        body_sub, body_labels = clip_glass_box(
+            body_sub, body_labels, cfg['glass'],
+            'paint' if cfg.get('paint') else 'trim')
     wheel_subs = [decimate_sub(sub, cfg['wheel_tris']) for sub in wheel_full]
 
     # reassemble: body triangles first, then each wheel's triangles
@@ -655,30 +827,104 @@ def main():
         append_sub(sub, ['wheel'] * (len(sub[3]) // 3), wi)
     n_tris = len(indices) // 3
 
-    # UV coverage marks with the final classes, then neutralize paint-only
-    # texels (only texels every sampling triangle agrees are paint).
+    # UV coverage marks with the final classes, then the texture edits.
+    # Glass texels are remapped to one dark blue-grey ramp: the photo's
+    # baked sky reflections otherwise read as torn white patches on the
+    # windows. Paint texels are neutralized to gray so the runtime tint
+    # multiplies cleanly, normalized by the paint's mean luminance (the
+    # photo's absolute luminance made every tint come out at ~30%
+    # brightness). A texel is edited only when no protected class (wheel,
+    # taillight) samples it; glass wins over paint where they share.
     marks = {}
-    counts = {'paint': 0, 'trim': 0, 'taillight': 0, 'wheel': 0}
+    counts = {'paint': 0, 'trim': 0, 'taillight': 0, 'wheel': 0, 'glass': 0}
     for t in range(n_tris):
         cls = tri_class[t]
         counts[cls] += 1
-        if not cfg.get('paint'):
+        if not (cfg.get('paint') or cfg.get('glass')):
             continue
         uv_tri = [(uvs[indices[t * 3 + k]][0] % 1.0,
                    uvs[indices[t * 3 + k]][1] % 1.0) for k in range(3)]
         rasterize_marks([uv_tri], cls, marks)
 
-    # neutralize paint-only texels
+    PROTECTED = {'wheel', 'taillight'}
+    remapped = 0
     neutralized = 0
+    glass_dist = {}
+    if cfg.get('glass'):
+        # Chebyshev distance (in texels) from the nearest glass-marked
+        # texel, out to 8 rings
+        glass_marks = set(k for k, v in marks.items()
+                          if 'glass' in v and not (v & PROTECTED))
+        frontier = set(glass_marks)
+        for d in range(0, 9):
+            for k in frontier:
+                glass_dist.setdefault(k, d)
+            nxt = set()
+            for (x, y) in frontier:
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        k2 = ((x + dx) % TEX, (y + dy) % TEX)
+                        if k2 not in glass_dist:
+                            nxt.add(k2)
+            frontier = nxt
+        for k, d in glass_dist.items():
+            if d > 3:
+                continue
+            if k in marks and (marks[k] & PROTECTED):
+                continue
+            x, y = k
+            r, g, b = px[x, y]
+            l = 0.299 * r + 0.587 * g + 0.114 * b
+            f = 0.75 + 0.5 * (l / 255.0)
+            px[x, y] = (min(255, int(57 * f + 0.5)),
+                        min(255, int(66 * f + 0.5)),
+                        min(255, int(77 * f + 0.5)))
+            remapped += 1
     if cfg.get('paint'):
-        for (x, y), classes in marks.items():
-            if classes == {'paint'}:
-                r, g, b = px[x, y]
-                gray = int(0.299 * r + 0.587 * g + 0.114 * b + 0.5)
-                px[x, y] = (gray, gray, gray)
-                neutralized += 1
+        # paint texels plus a margin (the GPU mipmaps and the JPEG
+        # re-encode average neighbors, so an edit stopping at the marked
+        # region lets the photo's colors bleed back in), with a soft dark
+        # ramp toward the glass: the window edge then reads as a seal
+        # shadow instead of a hard ragged line under mip filtering
+        paint_marks = set(k for k, v in marks.items()
+                          if 'paint' in v and not (v & (PROTECTED | {'glass'})))
+        paint_set = set(paint_marks)
+        frontier = set(paint_marks)
+        for _ in range(6):
+            nxt = set()
+            for (x, y) in frontier:
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        k2 = ((x + dx) % TEX, (y + dy) % TEX)
+                        if k2 in paint_set:
+                            continue
+                        if k2 in marks and (marks[k2] & (PROTECTED | {'glass'})):
+                            continue
+                        nxt.add(k2)
+            paint_set |= nxt
+            frontier = nxt
+        paint_set -= set(k for k, d in glass_dist.items() if d <= 3)
+        lums = []
+        for k in paint_set:
+            x, y = k
+            r, g, b = px[x, y]
+            lums.append(0.299 * r + 0.587 * g + 0.114 * b)
+        mean = sum(lums) / len(lums) if lums else 0.0
+        scale = max(1.0, min(3.0, 230.0 / mean)) if mean > 1.0 else 1.0
+        for k in paint_set:
+            x, y = k
+            r, g, b = px[x, y]
+            gray = (0.299 * r + 0.587 * g + 0.114 * b) * scale
+            d = glass_dist.get(k)
+            if d is not None and d <= 8:
+                gray *= 0.55 + 0.45 * max(0, d - 3) / 5.0
+            gray = min(255, int(gray + 0.5))
+            px[x, y] = (gray, gray, gray)
+            neutralized += 1
+        print('  paint gray scale %.2f (mean lum %.0f over %d texels)'
+              % (scale, mean, len(paint_set)))
     buf = io.BytesIO()
-    im.save(buf, 'JPEG', quality=90)
+    im.save(buf, 'JPEG', quality=95)
     diffuse_jpeg = buf.getvalue()
 
     # build output nodes
@@ -705,7 +951,9 @@ def main():
                 'indices': idx_out, 'material': material}
 
     nodes = []
-    nodes.append(emit('body', lambda t: tri_class[t] == 'trim', 'body'))
+    # glass stays in the body (trim) primitive: its texels are remapped
+    # dark at prep time, so no extra mesh and no extra draw call
+    nodes.append(emit('body', lambda t: tri_class[t] in ('trim', 'glass'), 'body'))
     if cfg.get('paint') and counts['paint']:
         nodes.append(emit('body-paint', lambda t: tri_class[t] == 'paint', 'body'))
     for wi, sub in enumerate(wheel_subs):
@@ -731,8 +979,9 @@ def main():
         nodes.append(emit('taillight', tail_filter, 'taillight'))
 
     build_output_glb(nodes, diffuse_jpeg, out_path)
-    print('%s: tris %d -> %s; neutralized texels %d; nodes %s' % (
-        model, n_tris, counts, neutralized, [n['name'] for n in nodes]))
+    print('%s: tris %d -> %s; neutralized %d remapped %d; nodes %s' % (
+        model, n_tris, counts, neutralized, remapped,
+        [n['name'] for n in nodes]))
     print('  wrote %s (%.1f KB)' % (out_path, os.path.getsize(out_path) / 1024.0))
 
     if classview:

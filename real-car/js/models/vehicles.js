@@ -426,21 +426,63 @@
   }
 
   /* Roof light bar whose materials traffic.js flashLights alternates.
-   * Sits directly on the roof under its center line. */
+   * The scanned models carry their own molded light bar, so the roof is
+   * scanned for a raised platform first and the boxes are set ON it; a
+   * single mid ray used to land on the windshield rake or the bar top,
+   * leaving the boxes floating over the curved roof. Without a molded
+   * bar the boxes sit on the roof under the bar line. */
   function addPackedLightbar(group, model) {
     group.updateMatrixWorld(true);
     var bounds = new THREE.Box3().setFromObject(group);
     var size = bounds.getSize(new THREE.Vector3());
-    var barZ = -size.z * 0.05;
-    var roofY = roofYAt(model, 0, barZ);
-    if (roofY === null) roofY = size.y;
+    var N = 28, z0 = -size.z * 0.35, z1 = size.z * 0.35;
+    var prof = [];
+    for (var i = 0; i <= N; i++) {
+      var z = z0 + (z1 - z0) * i / N;
+      prof.push({ z: z, y: roofYAt(model, 0, z) });
+    }
+    var ys = [];
+    for (i = 0; i < prof.length; i++) if (prof[i].y !== null) ys.push(prof[i].y);
+    var barZ = -size.z * 0.05, barTop = null, barDepth = 0.24;
+    var halfW = size.x * 0.42;
+    if (ys.length) {
+      var sorted = ys.slice().sort(function (a, b) { return a - b; });
+      var med = sorted[Math.floor(sorted.length / 2)];
+      var yMax = sorted[sorted.length - 1];
+      if (yMax - med >= 0.05) {
+        var peak = 0;
+        for (i = 1; i < prof.length; i++) {
+          if (prof[i].y !== null && (prof[peak].y === null || prof[i].y > prof[peak].y)) peak = i;
+        }
+        var lo = peak, hi = peak;
+        while (lo > 0 && prof[lo - 1].y !== null && prof[lo - 1].y >= yMax - 0.03) lo--;
+        while (hi < prof.length - 1 && prof[hi + 1].y !== null && prof[hi + 1].y >= yMax - 0.03) hi++;
+        barTop = yMax;
+        barZ = (prof[lo].z + prof[hi].z) / 2;
+        barDepth = Math.min(0.40, Math.max(0.15, prof[hi].z - prof[lo].z + (z1 - z0) / N));
+        /* width: rays across x at the bar's z, keeping hits near the top */
+        var hw = 0;
+        for (var xf = 0.05; xf <= 0.46; xf += 0.05) {
+          for (var s = -1; s <= 1; s += 2) {
+            var y = roofYAt(model, s * xf * size.x, barZ);
+            if (y !== null && y >= barTop - 0.04) hw = Math.max(hw, xf * size.x);
+          }
+        }
+        if (hw > 0) halfW = Math.min(size.x * 0.48, Math.max(size.x * 0.25, hw));
+      }
+    }
+    if (barTop === null) {
+      barTop = roofYAt(model, 0, barZ);
+      if (barTop === null) barTop = size.y;
+    }
     var bar = new THREE.Group();
     bar.name = 'lightbar';
-    bar.position.set(0, roofY, barZ);
+    bar.position.set(0, barTop, barZ);
     var red = emissive(0x3a0d0d, 0xff2a1a);
     var blue = emissive(0x0d1a3a, 0x2a5aff);
-    box(bar, size.x * 0.42, 0.10, 0.24, red, -size.x * 0.24, 0, 0, 'lightbar-red');
-    box(bar, size.x * 0.42, 0.10, 0.24, blue, size.x * 0.24, 0, 0, 'lightbar-blue');
+    var boxW = Math.max(0.2, halfW - 0.03);
+    box(bar, boxW, 0.10, barDepth, red, -(halfW / 2 + 0.015), 0.05, 0, 'lightbar-red');
+    box(bar, boxW, 0.10, barDepth, blue, halfW / 2 + 0.015, 0.05, 0, 'lightbar-blue');
     group.add(bar);
     group.userData.lightbar = { red: red, blue: blue };
     group.userData.lightbarGroup = bar;
