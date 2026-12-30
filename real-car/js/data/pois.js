@@ -109,6 +109,17 @@
       notes: 'x=100 road east edge; garage at (114,-156), next to the dealership lot at z=-200'
     },
 
+    cashAndCarry: {
+      id: 'cashAndCarry',
+      x: -306,
+      z: -153,
+      radius: 10,
+      road: 'Central Ave',
+      side: 'west',
+      building: { x: -317, z: -150 },
+      notes: 'Central Ave west edge, between two houses; the corrupt shop that buys stolen goods, its door at (-312.9,-153.3) inside the radius'
+    },
+
     questMarkers: {
       trigger: 'stop',
       belowKmh: 5,
