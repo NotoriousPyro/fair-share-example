@@ -124,11 +124,16 @@ RC.hud = RC.hud || {};
     var width = window.innerWidth;
     var height = window.innerHeight;
     var phone = width <= 760;
+    /* Phone cockpit view: the 3D wheel and dials own the bottom ~43% of
+       the screen, so the arrow's box stops above them - 0.52 of height
+       keeps the 48px arrow clear of the dash top at ~57%. */
+    var cockpit = phone && RC.camera && typeof RC.camera.getMode === 'function' &&
+      RC.camera.getMode() === 'cockpit';
     var box = phone ? {
       left: 30,
       right: width - 30,
       top: 132,
-      bottom: height * 0.74,
+      bottom: cockpit ? height * 0.52 : height * 0.74,
       size: 48
     } : {
       left: 36,
@@ -159,11 +164,13 @@ RC.hud = RC.hud || {};
 
   function readObstacles() {
     var rects = [];
-    /* #player-enter-exit is player.js's phone Exit button and
-       #dealership-choice is the dealership model panel: both use ids
-       rather than the class selectors below, which would miss them */
+    /* #player-enter-exit is player.js's phone Exit button, #dealership-choice
+       is the dealership model panel and #btn-fire is weapons.js's Fire
+       button: all three use ids (Fire carries no class at all) rather than
+       the class selectors below, which would miss them - the arrow used to
+       land underneath Fire */
     var nodes = document.querySelectorAll(
-      '.dash, .objective, .top-right, .minimap, .touch, .hud-btn, .ctrl, #player-enter-exit, #dealership-choice'
+      '.dash, .objective, .top-right, .minimap, .touch, .hud-btn, .ctrl, #player-enter-exit, #dealership-choice, #btn-fire'
     );
     for (var i = 0; i < nodes.length; i++) {
       var rect = nodes[i].getBoundingClientRect();
