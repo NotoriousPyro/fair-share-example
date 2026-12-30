@@ -26,10 +26,13 @@
  * - Automatic 5-speed gearbox: upshift at each gear's upAt (m/s),
  *   downshift 2 m/s below the lower gear's upAt (hysteresis).
  *   rpm = 700 + |v| * ratio * 140, clamped to 700..6500 (redline),
- *   exposed in state for the HUD and the engine audio.
- * - Body roll: up to bodyRoll degrees (4) towards the outside of a
- *   turn, scaling with lateral acceleration (v * yawRate), applied to
- *   the exterior model only.
+ *   exposed in state for the HUD and the engine audio; wheelspin
+ *   adds its slip speed so flooring it from rest revs the engine.
+ * - Body attitude (js/body-attitude.js): roll up to bodyRoll degrees
+ *   (4) towards the outside of a turn, and a damped pitch spring
+ *   driven by longitudinal load — the nose dives under braking and
+ *   lifts under hard acceleration with a small overshoot that reads
+ *   as suspension bounce. Applied to the exterior model only.
  * - Soft ground limits full gas to about 40 km/h. Resistance builds
  *   gradually in reverse so the car can back out of a field.
  * - Lateral slip + handbrake (the canon skid trigger):
@@ -37,12 +40,26 @@
  *   quickly in normal driving; the handbrake (Shift) lets the rear
  *   slide on constant tyre friction (no lateral cap while sliding — a
  *   cap would swallow the speed as the car turns and stop it on the
- *   spot) and adds decel, GTA-style. state.slip = |lateral m/s| /
- *   max(|speed|, 2) capped at 1.5; state.handbrake mirrors the key;
- *   state.groundSpeed = speed over the ground, slide included (forward
- *   speed alone collapses once the car is sideways). audio.js
- *   skidStateFromGame() reads all three every engine() call, so the
- *   canon skid loop sounds on its own once physics supplies them.
+ *   spot) and adds decel, GTA-style. Full throttle with big steering
+ *   in the mid speed band eases the rear grip for a power slide, and
+ *   throttle alone keeps a started slide alive while the driver
+ *   countersteers. state.slip = max(|lateral m/s| / max(|speed|, 2),
+ *   drive slip) capped at 1.5; state.wheelSlip is the drive slip
+ *   alone; state.handbrake mirrors the key; state.groundSpeed = speed
+ *   over the ground, slide included (forward speed alone collapses
+ *   once the car is sideways). audio.js skidStateFromGame() reads
+ *   slip, groundSpeed and handbrake every engine() call, so the canon
+ *   skid loop sounds on its own once physics supplies them.
+ * - Wheelspin: full throttle from rest or on loose ground spins the
+ *   driven (front) wheels above road speed — state.wheelSlip, faster
+ *   wheel rotation, a rev flare and a little lost drive — fading out
+ *   with speed so normal driving is unaffected.
+ * - Tyre marks and smoke: while the player's own sedan is visibly
+ *   driven on paved ground, sliding wheels leave recycled ribbon
+ *   marks and a fixed pool of smoke puffs through RC.models.skid
+ *   (front wheels under wheelspin, rear wheels under a handbrake or
+ *   power slide); grass takes neither. The module's shared maps are
+ *   painted at init and never disposed.
  * - Horn (H): edge-polled from the raw key map (core.js input.state()
  *   only produces steer/throttle/brake) and forwarded to
  *   RC.audio.horn(down); the synth enforces the canon min/max press.
@@ -124,7 +141,12 @@ RC.car = (function () {
   var REDLINE_RPM = 6500;
   var physics = RC.data.physicsTuning;
   var DEG = Math.PI / 180;
-  var HANDBRAKE_YAW = 1.35;         /* rear slides outward under lock */
+  var HANDBRAKE_YAW = 1.1;          /* rear slides outward under lock */
+  var HANDBRAKE_STOP = 0.40;        /* share of rear friction used to slow */
+  var LAUNCH_SLIP_SPEED = 7;        /* m/s over which launch slip fades */
+  var LOOSE_SLIP_SPEED = 20;        /* m/s over which loose-surface slip fades */
+  var SLIP_REF_SPEED = 6;           /* road-speed equivalent of full drive slip */
+  var POWER_YAW_GAIN = 1.1;         /* extra yaw for a deliberate power slide */
   var GRIP_LATERAL = 9;             /* 1/s lateral damping, normal grip */
   var SLIDE_END = 1;                /* m/s of slide below which normal grip takes over */
   var SLIP_V_FLOOR = 2;             /* m/s denominator floor for the slip ratio */
@@ -194,6 +216,7 @@ RC.car = (function () {
   var wheelAngle = 0;           /* road wheel, degrees right */
   var pressure = 0;             /* service brake, 0..1 */
   var latVel = 0;               /* lateral slide velocity, m/s, + = right */
+  var driveSlip = 0;            /* driven-wheel speed above road speed, ratio */
   var sliding = false;          /* handbrake slide not caught yet */
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
@@ -217,6 +240,7 @@ RC.car = (function () {
   var kerbGrid = null, ridgeGrid = null;
   var kerbRamps = [], rampHits = [];
   var groundRidge = false;      /* last groundHeight winner came from a hill ridge */
+  var groundGrass = false;      /* last frame's wheels stood on soft grass */
   var groundRay = null, groundHit = null;
   var terrainRoll = 0, terrainPitch = 0;   /* smoothed body lean, rad */
   var contactShadow = null;     /* the model's blob, kept flat on the ground */
@@ -227,6 +251,16 @@ RC.car = (function () {
   var shadowQ = null, shadowQParent = null, shadowQWant = null, shadowE = null;
   var lastCrashReport = -1;
   var lastOdoPos = null;        /* previous frame pos, for the odometer */
+  var powerDrift = 0;           /* throttle-held rear slide, 0..1 */
+  /* Tyre marks and wheelspin smoke (RC.models.skid when loaded). Marks
+     are recycled ribbon pieces in a fixed ring; smoke is a fixed puff
+     pool. Both share the module's painted maps — never dispose a map. */
+  var skidScene = null, skidApi = null, skidNight = null;
+  var puffPool = [], puffNext = 0, puffWait = 0, warmMark = null;
+  var markPool = [], markNext = 0;
+  var markPts = [[], [], [], []], markLen = [0, 0, 0, 0];
+  var PUFF_COUNT = 64, PUFF_LIFE = 0.9, PUFF_OPACITY = 0.5;
+  var MARK_COUNT = 48, MARK_WIDTH = 0.24;
 
   var state = {
     pos: null,
@@ -239,6 +273,7 @@ RC.car = (function () {
     steer: 0,
     throttle: 0,
     slip: 0,
+    wheelSlip: 0,
     handbrake: false,
     contact: false
   };
@@ -1017,6 +1052,186 @@ RC.car = (function () {
     return g;
   }
 
+  /* Tyre marks and wheelspin smoke (RC.models.skid, when loaded). The
+     skid module paints four rubber and four smoke maps lazily and
+     shares them; effects own only their geometry and material, so
+     recycling disposes those and never a map. Marks are world-space
+     ribbon pieces recycled through a fixed ring and smoke is a fixed
+     sprite pool, so a long drift adds no new textures. */
+  function disposeMark(group) {
+    if (!group) return;
+    group.traverse(function (o) {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+    if (group.parent) group.parent.remove(group);
+  }
+
+  function skidInit(scene) {
+    skidScene = scene;
+    skidApi = (RC.models && RC.models.skid) || null;
+    if (!skidApi) return;
+    /* Paint the shared maps while the game loads: the pool seeds cover
+       the four smoke kinds, spread preload segments the rubber kinds. */
+    for (var i = 0; i < PUFF_COUNT; i++) {
+      var puff = skidApi.smokePuff(0.7, PUFF_OPACITY, i);
+      puff.visible = false;
+      puff.userData.life = 0;
+      scene.add(puff);
+      puffPool.push(puff);
+    }
+    for (var k = 0; k < 16; k++) {
+      disposeMark(skidApi.segment(k * 3.1, k * 1.7,
+        k * 3.1 + 1.3, k * 1.7 + 0.9, MARK_WIDTH, 0.5));
+    }
+    /* One mark and one puff stay in the scene for good, too faint to
+       see, so their shaders are built while loading and never dropped. */
+    warmMark = skidApi.strip([[0, 0], [0, 1]], 0.01, 0);
+    warmMark.traverse(function (o) { o.frustumCulled = false; });
+    warmMark.position.y = -3;
+    scene.add(warmMark);
+    var warmPuff = skidApi.smokePuff(0.01, 0, 0);
+    warmPuff.frustumCulled = false;
+    warmPuff.position.y = -3;
+    scene.add(warmPuff);
+  }
+
+  function skidClear() {
+    for (var i = 0; i < markPool.length; i++) disposeMark(markPool[i]);
+    markPool = [];
+    markNext = 0;
+    for (var j = 0; j < markPts.length; j++) {
+      markPts[j] = [];
+      markLen[j] = 0;
+    }
+    for (var k = 0; k < puffPool.length; k++) {
+      puffPool[k].visible = false;
+      puffPool[k].userData.life = 0;
+    }
+  }
+
+  function addMark(group) {
+    if (!group || !group.children.length) return;
+    skidScene.add(group);
+    if (markPool.length < MARK_COUNT) {
+      markPool.push(group);
+      return;
+    }
+    disposeMark(markPool[markNext]);
+    markPool[markNext] = group;
+    markNext = (markNext + 1) % MARK_COUNT;
+  }
+
+  function emitPuff(x, z) {
+    var puff = puffPool[puffNext];
+    puffNext = (puffNext + 1) % puffPool.length;
+    puff.position.set(x, 0.12, z);
+    puff.scale.set(0.7, 0.7, 1);
+    puff.material.opacity = PUFF_OPACITY;
+    puff.userData.life = PUFF_LIFE;
+    puff.visible = true;
+  }
+
+  /* World position of a wheel's contact patch, the same transform as
+     the ground sampling under it. */
+  function wheelWorld(i, out) {
+    var w = wheelRest[i];
+    var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+    out.x = state.pos.x + w.x * cosH + w.z * sinH;
+    out.z = state.pos.z - w.x * sinH + w.z * cosH;
+    return out;
+  }
+
+  function skidUpdate(dt, driving) {
+    if (!skidApi || !skidScene) return;
+    /* Smoke colour is chosen when a puff is created; repaint the pool
+       when day turns to night so a pool built by day does not stay
+       light after dark. */
+    var night = !!(RC.daycycle && RC.daycycle.isNight && RC.daycycle.isNight());
+    if (night !== skidNight) {
+      skidNight = night;
+      var col = night ? 0x4a5468 : 0xf0f2f3;
+      for (var p = 0; p < puffPool.length; p++) {
+        puffPool[p].material.color.setHex(col);
+      }
+    }
+    for (var q = 0; q < puffPool.length; q++) {
+      var puff = puffPool[q];
+      if (puff.userData.life <= 0) continue;
+      puff.userData.life -= dt;
+      if (puff.userData.life <= 0) {
+        puff.visible = false;
+        continue;
+      }
+      var age = 1 - puff.userData.life / PUFF_LIFE;
+      puff.material.opacity = PUFF_OPACITY * (1 - age);
+      var s = 0.7 * (1 + 2 * age);
+      puff.scale.set(s, s, 1);
+      puff.position.y += dt * 0.45;
+    }
+    /* Only the player's own sedan leaves marks, and only on paved
+       ground: grass deforms under a tyre, so it takes neither rubber
+       nor white tyre smoke. A hidden root means he drives a foreign
+       car whose wheels these are not. Front wheels mark under drive
+       slip, rear wheels under a handbrake or power slide. */
+    var active = driving && root && root.visible && !groundGrass;
+    var frontOn = active && driveSlip > 0.2;
+    var rearOn = active && ((state.handbrake && Math.abs(state.speed) > 1.5) ||
+      (sliding && Math.abs(latVel) > 1.2));
+    var wp = { x: 0, z: 0 };
+    /* Timed, not per frame: the pool lasts a full puff life for two wheels. */
+    puffWait -= dt;
+    var puffNow = puffWait <= 0;
+    if (puffNow) puffWait = PUFF_LIFE * 2 / PUFF_COUNT;
+    var backX = Math.sin(state.heading), backZ = Math.cos(state.heading);
+    /* Piece length follows speed: a fifth of a second of travel, never
+       shorter than 1.5 m, so the end fades of neighbouring pieces stay
+       rare and a slow slide leaves a continuous mark, not a dashed one. */
+    var target = clamp(state.groundSpeed * 0.2, 1.5, 3.0);
+    for (var i = 0; i < wheelRest.length && i < 4; i++) {
+      var w = wheels[i];
+      var axle = w && w.userData ? w.userData.axle : null;
+      var front = axle ? axle === 'front' : wheelRest[i].z < 0;
+      var on = front ? frontOn : rearOn;
+      wheelWorld(i, wp);
+      if (on) {
+        var pts = markPts[i];
+        if (pts.length) {
+          var lp = pts[pts.length - 1];
+          markLen[i] += Math.hypot(wp.x - lp[0], wp.z - lp[1]);
+        }
+        pts.push([wp.x, wp.z]);
+        if (pts.length > 240) pts.shift();
+        if (puffNow && (!front || driveSlip > 0.35)) {
+          /* behind and just outside the tyre, or the body hides it */
+          var out = wheelRest[i].x < 0 ? -0.45 : 0.45;
+          emitPuff(wp.x + backX * 0.35 + backZ * out,
+            wp.z + backZ * 0.35 - backX * out);
+        }
+        if (markLen[i] >= target && pts.length >= 2) {
+          addMark(skidApi.strip(pts, MARK_WIDTH, 0.6));
+          /* Keep the last 0.45 m: the next piece's end fade then lands
+             exactly on this one's, and two complementary smoothstep
+             fades sum to full density instead of leaving a pale joint
+             that reads as a dashed trail on grass. */
+          var keep = [pts[pts.length - 1]], back = 0;
+          for (var k = pts.length - 2; k >= 0 && back < 0.45; k--) {
+            back += Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]);
+            keep.unshift(pts[k]);
+          }
+          markPts[i] = keep;
+          markLen[i] = 0;
+        }
+      } else if (markPts[i].length) {
+        if (markPts[i].length >= 2) {
+          addMark(skidApi.strip(markPts[i], MARK_WIDTH, 0.6));
+        }
+        markPts[i] = [];
+        markLen[i] = 0;
+      }
+    }
+  }
+
   function init(scene) {
     if (RC.data && RC.data.tuning && RC.data.tuning.car) {
       tuning = RC.data.tuning.car;
@@ -1080,6 +1295,7 @@ RC.car = (function () {
     sync();
     syncLights();
     captureWheelRest();
+    skidInit(scene);
   }
 
   function sync() {
@@ -1143,13 +1359,18 @@ RC.car = (function () {
     state.steer = 0;
     state.throttle = 0;
     state.slip = 0;
+    state.wheelSlip = 0;
     state.groundSpeed = 0;
     state.handbrake = false;
     state.contact = false;
     sideTurn = 0;
     wheelAngle = pressure = 0;
     latVel = 0;
+    driveSlip = 0;
+    powerDrift = 0;
+    groundGrass = false;
     sliding = false;
+    skidClear();
     lastCrashReport = -1;
     if (hornDown) {
       hornDown = false;
@@ -1438,6 +1659,7 @@ RC.car = (function () {
         else { mu = grip.grass; grass = true; }
       }
     }
+    groundGrass = grass;
 
     var car = physics.vehicle, loads = physics.weightTransfer, brakes = physics.brakes;
     /* Garage tiers and the motorbike change the shared tuning in place.
@@ -1453,6 +1675,15 @@ RC.car = (function () {
     var drive = 0, stop = 0;
     var braking = brake && (v > 0 || throttle);
     pressure = braking ? Math.min(1, pressure + dt / brakes.applyLagS) : 0;
+    var spinTarget = 0;
+    if (throttle && !braking && !handbrake && v >= 0) {
+      var launch = 1 - clamp(v / LAUNCH_SLIP_SPEED, 0, 1);
+      var loose = clamp((grip.asphaltDry - mu) / 0.35, 0, 1) *
+        (1 - clamp(v / LOOSE_SLIP_SPEED, 0, 1));
+      spinTarget = Math.min(1.1, 0.75 * launch + 0.55 * loose);
+    }
+    driveSlip += (spinTarget - driveSlip) *
+      (1 - Math.exp(-(spinTarget > driveSlip ? 8 : 6) * dt));
     if (braking) {
       /* Solve bias * decel <= mu * (front + transfer * decel)
          and the corresponding rear constraint before applying force. */
@@ -1474,13 +1705,24 @@ RC.car = (function () {
          part first, leaving the rest of the rear friction circle for
          lateral drag. Braking in reverse loads the rear axle. */
       var along = v / (Math.sqrt(v * v + latVel * latVel) || 1);
-      stop = mu * rear * Math.abs(along) / (1 + mu * along * transfer);
+      stop = HANDBRAKE_STOP * mu * rear * Math.abs(along) / (1 + mu * along * transfer);
     }
+    if (drive > 0) drive *= 1 - 0.12 * driveSlip;
     var direction = Math.sign(v);
     var accel = drive - direction * stop;
     var shift = accel * transfer;
     var frontGrip = lateralGrip(mu * (front - shift), drive - direction * stop * bias);
     var rearGrip = lateralGrip(mu * (rear + shift), stop * (1 - bias));
+    var powerSpeed = clamp((Math.abs(v) - 11) / 4, 0, 1) *
+      (1 - clamp((Math.abs(v) - 20) / 6, 0, 1));
+    var powerSteer = clamp((Math.abs(steer) - 0.65) / 0.35, 0, 1);
+    /* Once the rear is already sliding, throttle alone keeps it loose,
+       so countersteering below the steer gate does not snap grip back. */
+    var powerSlide = clamp((Math.abs(latVel) - 1.5) / 2, 0, 1);
+    powerDrift = throttle && !braking && !handbrake ?
+      powerSpeed * Math.max(powerSteer, powerSlide) : 0;
+    if (handbrake) rearGrip *= 0.32;
+    else rearGrip *= 1 - 0.35 * powerDrift;
     var share = car.staticFrontShare;
     var corner = Math.min(frontGrip / share, rearGrip / (1 - share));
 
@@ -1502,7 +1744,9 @@ RC.car = (function () {
     /* A locked rear cannot balance the front axle's turning moment.
        Allow yaw ahead of the velocity vector until rear grip returns. */
     var maxRate = corner / Math.max(absV, 0.1);
-    var yaw = (handbrake ? rate * HANDBRAKE_YAW : clamp(rate, -maxRate, maxRate)) * dt;
+    var yawRate = handbrake ? rate * HANDBRAKE_YAW :
+      clamp(rate, -maxRate, maxRate) * (1 + POWER_YAW_GAIN * powerDrift);
+    var yaw = yawRate * dt;
 
     /* Rotate velocity into the new body axes. At zero yaw this keeps
        a stopped car exactly at rest even with residual lateral slip. */
@@ -1511,7 +1755,7 @@ RC.car = (function () {
     var vLat = latVel * c + v * sn;
     state.heading += yaw;
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
-    sliding = handbrake || (sliding && Math.abs(vLat) > SLIDE_END);
+    sliding = handbrake || powerDrift > 0.12 || (sliding && Math.abs(vLat) > SLIDE_END);
     var available = frontGrip + rearGrip;
     var damping = sliding ? 1 : 1 - Math.exp(-GRIP_LATERAL * dt);
     latVel = vLat - clamp(vLat * damping, -available * dt, available * dt);
@@ -1555,8 +1799,9 @@ RC.car = (function () {
     /* speed over the ground, slide included — the skid audio reads this;
        forward speed alone collapses once the car is sideways */
     state.groundSpeed = Math.sqrt(state.speed * state.speed + latVel * latVel);
-    state.slip = Math.min(SLIP_MAX,
-      Math.abs(latVel) / Math.max(Math.abs(state.speed), SLIP_V_FLOOR));
+    state.wheelSlip = driveSlip;
+    var lateralSlip = Math.abs(latVel) / Math.max(Math.abs(state.speed), SLIP_V_FLOOR);
+    state.slip = Math.min(SLIP_MAX, Math.max(lateralSlip, driveSlip));
     absV = Math.abs(state.speed);
 
     /* automatic gearbox with hysteresis */
@@ -1567,7 +1812,8 @@ RC.car = (function () {
     state.gear = gear;
 
     var ratio = gears[gear - 1].ratio;
-    state.rpm = clamp(IDLE_RPM + absV * ratio * 140, IDLE_RPM, REDLINE_RPM);
+    var rpmSpeed = absV + driveSlip * SLIP_REF_SPEED;
+    state.rpm = clamp(IDLE_RPM + rpmSpeed * ratio * 140, IDLE_RPM, REDLINE_RPM);
 
     /* session odometer: distance actually moved this frame (pos delta,
        so impact pushes count); reset re-syncs the reference so
@@ -1584,14 +1830,15 @@ RC.car = (function () {
     sync();
 
     /* visuals */
-    var spin = v * dt;
-
     for (var i = 0; i < wheels.length; i++) {
       var w = wheels[i];
       if (w.userData.steerable) w.rotation.y = -steerVis;
       if (w.userData.spin) {
         var r = w.userData.radius || 0.33;
-        w.userData.spin.rotation.x -= spin / r;
+        var axle = w.userData.axle;
+        var wheelV = handbrake && axle === 'rear' ? 0 :
+          axle === 'front' ? v + driveSlip * SLIP_REF_SPEED : v;
+        w.userData.spin.rotation.x -= wheelV * dt / r;
       }
     }
     /* A taken car (stolen parked or jacked traffic) keeps its own mesh,
@@ -1621,7 +1868,10 @@ RC.car = (function () {
         }
         var tNode = (tw.userData && tw.userData.spin) || tw;
         var tR = (tw.userData && tw.userData.radius) || 0.33;
-        tNode.rotation.x -= spin / tR;
+        var tAxle = tw.userData && tw.userData.axle;
+        var tV = handbrake && (tAxle === 'rear' || (!tAxle && !tFront)) ? 0 :
+          tFront ? v + driveSlip * SLIP_REF_SPEED : v;
+        tNode.rotation.x -= tV * dt / tR;
       }
     }
     /* The spin group's +Z axis points at the driver, so a positive
@@ -1634,6 +1884,7 @@ RC.car = (function () {
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     syncLights();
+    skidUpdate(dt, driving);
     updateHealth(dt);
     if (window.RC && RC.carFirefx && typeof RC.carFirefx.update === 'function') {
       RC.carFirefx.update(dt);

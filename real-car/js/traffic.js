@@ -36,6 +36,9 @@
  * - Never drives through the player: vehicles slow for the player car
  *   ahead in their lane and hard-stop inside 5.5 m; they also keep
  *   distance from each other.
+ * - Brakes for a person on the road ahead in or beside its lane, and
+ *   drives on once they are clear; only one who steps out too late for
+ *   it to stop is hit (RC.pedestrians knocks them down).
  * - Steers round burnt wrecks: ordinary traffic takes the right side
  *   when the road has room and the corridor is clear, else the oncoming
  *   lane when its scan is clear, else waits behind the wreck for a gap.
@@ -1818,6 +1821,15 @@ RC.traffic = (function () {
       }
     }
 
+    /* brake for a person crossing the road ahead, as a real driver does;
+       the knock-down is left for one who steps out too late to stop */
+    if (RC.pedestrians && RC.pedestrians.roomAhead) {
+      var walkRoom = RC.pedestrians.roomAhead(v.x, v.z, f.x, f.z, 30);
+      if (walkRoom < 30) {
+        target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, walkRoom - halfLen - 1.5)));
+      }
+    }
+
     /* yield to an approaching siren-active emergency vehicle behind in
        the same lane (leader ruling; maker choice kept simple): stop and
        pull toward the edge while it passes. Dormant until dispatch sets
@@ -1968,6 +1980,12 @@ RC.traffic = (function () {
         var oahead = ox * f.x + oz * f.z;
         var olateral = Math.abs(ox * -f.z + oz * f.x);
         if (oahead > 0 && olateral < 2.5) {
+          /* Turning into a road, an oncoming car that stands in its own
+             lane there is only in front until the turn is done. It waits
+             for the junction to clear, so waiting for it locks both. */
+          if (v.turn && !o.wreck && !o.turn && !(o.speed > 0.3) &&
+              Math.abs(o.swerve || 0) < 0.5 && o.edge && v.edge &&
+              o.edge.a === v.edge.a && o.edge.b === v.edge.b && o.dir !== v.dir) continue;
           /* A car on another edge — one that just changed road, is
              mid-turn, or crosses at a junction — still gates when the
              wait is one-way, and a one-way wait cannot deadlock. Only
