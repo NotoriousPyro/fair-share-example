@@ -268,7 +268,8 @@ RC.car = (function () {
         x: wp.x, z: wp.z,
         cos: Math.cos(rot), sin: Math.sin(rot),
         hx: hx, hz: hz,
-        bound: Math.sqrt(hx * hx + hz * hz) + CAR_AXLE + CAR_RADIUS + 1
+        bound: Math.sqrt(hx * hx + hz * hz) + CAR_AXLE + CAR_RADIUS + 1,
+        obj: o
       });
     });
   }
@@ -415,6 +416,20 @@ RC.car = (function () {
     contactShadow.quaternion.copy(shadowQParent.invert()).multiply(shadowQWant);
   }
 
+  /* Is this object still inside the world group? Taken parked cars are
+     attached out of it (player.js enter) and round restore attaches them
+     back at their own parking spot (player.js restoreTaken), so group
+     membership - not the once-collected list - says whether a static
+     obstacle exists right now. */
+  function inWorld(o) {
+    var p = o;
+    while (p) {
+      if (p.name === 'world') return true;
+      p = p.parent;
+    }
+    return false;
+  }
+
   /* Circle vs one oriented footprint: the deepest penetration of the
      collision circle at (cxp, czp) into o {x, z, cos, sin, hx, hz,
      bound}, or null when clear. The normal comes back in world space,
@@ -423,6 +438,9 @@ RC.car = (function () {
   function circleHit(cxp, czp, o) {
     var dx = cxp - o.x, dz = czp - o.z;
     if (dx * dx + dz * dz > o.bound * o.bound) return null;
+    /* only near hits pay the parent walk; dead entries (mesh taken out
+       of the world group) never push */
+    if (o.obj && !inWorld(o.obj)) return null;
     /* into the obstacle's local frame */
     var lx = dx * o.cos - dz * o.sin;
     var lz = dx * o.sin + dz * o.cos;
