@@ -70,6 +70,16 @@ window.addEventListener('DOMContentLoaded', function () {
     menuLine.style.cssText = 'font:12px monospace;opacity:0.75;margin-top:10px;text-align:center';
     menuLine.textContent = 'Version ' + (RC.version || 'unknown');
     menuBox.appendChild(menuLine);
+    if (RC.core && RC.core.softwareRenderer(gpu)) {
+      var slow = document.createElement('div');
+      slow.id = 'menu-software';
+      slow.style.cssText = 'position:fixed;right:8px;top:8px;max-width:216px;box-sizing:border-box;' +
+        'padding:8px 10px;border-radius:8px;background:#ffd36b;' +
+        'color:#0a0e14;font:13px/1.3 sans-serif';
+      slow.textContent = 'Software rendering is slow. Search browser settings for ' +
+        '“acceleration”, turn it on and restart the browser.';
+      menuBox.parentNode.appendChild(slow);   /* beside the box: it is full on a small phone */
+    }
     var mStart = null, mFrames = 0;
     (function menuTick(now) {
       if (!RC.app || RC.app.getState() !== 'menu' || document.hidden) {
