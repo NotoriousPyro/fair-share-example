@@ -74,6 +74,7 @@ RC.data.placements = [
   { model: "buildings.station", poi: "station", x: -535, z: -450, rotationY: 0 },
   { model: "buildings.clinic", poi: "clinic", x: 60, z: -450, rotationY: 0 },
   { model: "buildings.airportHangar", poi: "airport", x: -55, z: 435, rotationY: 0 },
+  { model: "buildings.house", poi: "dealership", x: 140, z: -200, rotationY: -1.570796, variant: 2, height: 6 },
   { model: "buildings.house", x: -475.5, z: -475.5, rotationY: -1.570796, variant: 0, seed: 0 },
   { model: "buildings.house", x: -426.5, z: -474.5, rotationY: 1.570796, variant: 1, seed: 1 },
   { model: "buildings.house", x: -372.5, z: -475.5, rotationY: -1.570796, variant: 4, seed: 100 },

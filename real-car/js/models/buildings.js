@@ -241,24 +241,43 @@
     opts = opts || {};
     var bay = opts.bay || 3.5;
     var glass = opts.glassCss || '#3a4a5a';
-    var frame = opts.frameCss || 'rgba(255,255,255,0.35)';
-    var cv = makeCanvas(64, 64, function (g, w, h) {
-      g.fillStyle = wallCss;
-      g.fillRect(0, 0, w, h);
-      g.fillStyle = 'rgba(0,0,0,0.08)';
-      g.fillRect(0, h - 4, w, 4);
-      g.fillStyle = frame;
-      g.fillRect(12, 8, 40, 44);
-      g.fillStyle = glass;
-      g.fillRect(16, 12, 32, 36);
-      g.fillStyle = 'rgba(255,255,255,0.22)';
-      g.fillRect(16, 12, 32, 6);
+    var frame = opts.frameCss || 'rgba(255,255,255,0.5)';
+    /* 2x2 window cells per texture so panes vary slightly instead of
+       repeating identically; each cell still covers one bay. Every pane
+       carries a sky band across its top and a wider bright frame, so
+       windows still read as glass when the texture minifies at distance
+       instead of collapsing into one dark grid tone. */
+    var cv = makeCanvas(128, 128, function (g, w, h) {
+      var cell = 64;
+      for (var cy = 0; cy < 2; cy++) {
+        for (var cx = 0; cx < 2; cx++) {
+          var ox = cx * cell, oy = cy * cell;
+          var shade = ((cx + cy * 2) % 3) * 0.03;
+          g.fillStyle = wallCss;
+          g.fillRect(ox, oy, cell, cell);
+          g.fillStyle = 'rgba(0,0,0,' + (0.08 + shade).toFixed(2) + ')';
+          g.fillRect(ox, oy + cell - 4, cell, 4);
+          g.fillStyle = frame;
+          g.fillRect(ox + 11, oy + 7, 42, 46);
+          g.fillStyle = glass;
+          g.fillRect(ox + 16, oy + 12, 32, 36);
+          g.fillStyle = 'rgba(255,255,255,0.16)';
+          g.fillRect(ox + 16, oy + 12, 32, 18);
+          g.fillStyle = 'rgba(255,255,255,0.30)';
+          g.fillRect(ox + 16, oy + 12, 32, 6);
+          if (shade > 0) {
+            g.fillStyle = 'rgba(255,255,255,' + (shade * 1.5).toFixed(2) + ')';
+            g.fillRect(ox + 16, oy + 12, 32, 36);
+          }
+        }
+      }
     });
     if (!cv) return mat(wallCss, 0.8);
     var t = texFrom(cv);
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(Math.max(1, Math.round(faceW / bay)), Math.max(1, Math.round(faceH / bay)));
+    /* half a pattern is one whole window, so the count per wall stays */
+    t.repeat.set(Math.max(1, Math.round(faceW / bay)) / 2, Math.max(1, Math.round(faceH / bay)) / 2);
     if (buildingBand === 'far') {
       return new THREE.MeshLambertMaterial({ map: t });
     }
@@ -803,8 +822,44 @@
   }
 
   function house(variant, heightM) {
-    return buildingLOD('house', function (band) {
+    var lod = buildingLOD('house', function (band) {
       return houseLevel(variant, heightM, band);
+    });
+    var renderer = RC.core && RC.core.renderer;
+    if (renderer && renderer.shadowMap.enabled) lightWindows(lod, variant);
+    return lod;
+  }
+
+  /* One emission mask per house, shared by all detail levels. Match the
+     glass inside each 64 px facade bay at half resolution. */
+  function lightWindows(lod, variant) {
+    var seed = hashVariant(variant);
+    var canvas = makeCanvas(128, 128, function (ctx) {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, 128, 128);
+      for (var i = 0; i < 16; i++) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        if (seed % 5 >= 2) continue;
+        ctx.fillStyle = seed % 2 ? '#ffd69a' : '#e8aa66';
+        ctx.fillRect((i % 4) * 32 + 8, Math.floor(i / 4) * 32 + 6, 16, 18);
+      }
+    });
+    if (!canvas) return;
+    var mask = texFrom(canvas);
+    mask.wrapS = mask.wrapT = THREE.RepeatWrapping;
+    lod.traverse(function (mesh) {
+      if (!mesh.isMesh || !mesh.material.map) return;
+      var m = mesh.material;
+      mask.repeat.copy(m.map.repeat).multiplyScalar(m.map.image.width / 256);
+      m.emissiveMap = mask;
+      m.emissive.setHex(0xffffff);
+      m.emissiveIntensity = 0;
+      mesh.onBeforeRender = function () {
+        var phase = RC.daycycle && RC.daycycle.phase;
+        if (!phase) return;
+        m.emissiveIntensity = phase.from === 'night' ? 1 - phase.blend :
+          phase.to === 'night' ? phase.blend : 0;
+      };
     });
   }
 
