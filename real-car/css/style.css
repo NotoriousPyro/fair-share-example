@@ -429,6 +429,13 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   body.dealership-open .dealership-msg { top: calc(41vh + 156px); }
   /* on foot Fire stands in the same place as Walk and the message */
   body.dealership-open #btn-fire { display: none !important; }
+  /* Keep the purchase result below the stock list and between the
+     controls even after leaving the lot brings Fire back. */
+  body.on-foot .dealership-msg {
+    top: 51vh;
+    left: 28vw;
+    right: 26vw;
+  }
 }
 
 /* Short landscape viewports (phones held sideways): the portrait stack
