@@ -1410,7 +1410,13 @@ RC.police = (function () {
     /* Keep the current offset and let traffic ease it into the lane. */
     v.swerve = offset - LANE;
     v.swerveTarget = 0;
-    v.steerYaw = angleDirect(roadH + (v.knockYaw || 0) - currentH);
+    /* Steer with at most the angle a siren car may use; a car standing
+       across the road eases the rest of its turn as a knock does, or
+       the steep nose would drive it far off the road. */
+    var nose = angleDirect(roadH - currentH);
+    v.steerYaw = clampDirect(nose, -0.42, 0.42);
+    v.knockYaw = v.steerYaw - nose;
+    v.handbackYaw = v.knockYaw !== 0;
     v.directPursuit = false;
     v.directRejoinDir = 0;
     v.directRejoinEdge = '';
@@ -1424,6 +1430,18 @@ RC.police = (function () {
       v.mesh.rotation.z = 0;
     }
     return true;
+  }
+
+  /* Turn the rest of a steep handback out as the cruiser rolls. */
+  function easeHandbacks(dt) {
+    for (var i = 0; i < cruisers.length; i++) {
+      var v = cruisers[i];
+      if (!v.handbackYaw) continue;
+      var step = 1.6 * Math.min(1, (v.speed || 0) / 4) * dt;
+      var y = v.knockYaw || 0;
+      v.knockYaw = Math.abs(y) <= step ? 0 : y - Math.sign(y) * step;
+      v.handbackYaw = v.knockYaw !== 0;
+    }
   }
 
   function driveDirect(v, dt, pp, target) {
@@ -2056,6 +2074,7 @@ RC.police = (function () {
     if (!pp) return;
     checkSpeeding(dt);
     var target = cruisers.length ? pursuitTarget() : 0;
+    easeHandbacks(dt);
     updateDirectModes(pp);
     updateTakedowns(dt, pp);
     steerCruisers(pp);
