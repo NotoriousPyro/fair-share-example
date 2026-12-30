@@ -287,7 +287,7 @@ RC.carLod = (function () {
     var capacity = Math.max(16, entries.length);
     var mesh = new THREE.InstancedMesh(
       twin.geometry.clone(), twin.material.clone(), capacity);
-    mesh.name = 'traffic-sedan-lod-batch';
+    mesh.name = (twin.userData.lodGroupName === 'van' ? 'traffic-van' : 'traffic-sedan') + '-lod-batch';
     /* Render-only proxy: scene rays must use the original car meshes. */
     mesh.raycast = function () {};
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -312,9 +312,11 @@ RC.carLod = (function () {
       batchFrustum.setFromProjectionMatrix(batchProjection);
       for (var i = 0; i < entries.length; i++) {
         var e = entries[i], twin = e.twin;
-        /* a burnt-out car has another material: it keeps its own draw */
+        /* a burnt-out car has another material: it keeps its own draw.
+           Sedans and vans share one twin shape across the fleet, so
+           their far twins batch across roots; other types keep theirs. */
         if (!twin || twin.material !== twin.userData.lodMaterial ||
-            e.group.name !== 'traffic-sedan' || !e.far ||
+            (e.group.name !== 'traffic-sedan' && e.group.name !== 'van') || !e.far ||
             e.group === driven || !twin.visible ||
             !twin.layers.test(camera.layers) || !hierarchyVisible(twin, scene)) continue;
         twin.updateWorldMatrix(true, false);
@@ -390,6 +392,7 @@ RC.carLod = (function () {
     });
     mesh.visible = false;
     mesh.userData.lodMaterial = mesh.material;
+    mesh.userData.lodGroupName = entry.group.name;
     /* All full-detail content moves under one sub-group at the group
      * origin, so a single visibility flag swaps the whole car. Effects
      * marked lodPersistent stay outside so they show in both versions;
