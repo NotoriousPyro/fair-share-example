@@ -18,7 +18,7 @@
  * RC.car and this module only mirrors state and watches the exit key.
  *
  * Consumes (all read-only, guarded): RC.core.scene / RC.core.input,
- * RC.car (reset, state, mesh), RC.camera (update, snap, setMode),
+ * RC.car (reset, state, mesh), RC.camera (update, snap, setMode, getMode),
  * RC.models.characters.pedestrian, RC.data.inputMap, RC.data.parkedCars
  * (list), RC.traffic.vehicles, RC.police.report / state.
  *
@@ -97,6 +97,7 @@ RC.player = (function () {
   var props = [];               /* static enterable cars he left standing */
   var consumed = {};            /* parked entry key -> { mesh, entry } */
   var ownStanding = true;       /* his own car stands as RC.car.mesh */
+  var modeBeforeExit = 'chase'; /* camera mode kept across exit() -> enter() */
 
   var state = {
     mode: 'foot',              /* 'foot' | 'driving' */
@@ -645,6 +646,16 @@ RC.player = (function () {
 
   /* ---------- enter / exit ---------- */
 
+  /* Getting back in returns to the camera mode he had before stepping
+     out: exit() forces chase on foot (no cockpit there, and the car
+     exterior must show), and enter() gives the mode back before the
+     snap, so the view returns to what he left. */
+  function restoreDriveCamera() {
+    if (RC.camera && typeof RC.camera.setMode === 'function') {
+      RC.camera.setMode(modeBeforeExit);
+    }
+  }
+
   function enter() {
     ensureInit();
     if (state.mode !== 'foot') return false;
@@ -656,6 +667,7 @@ RC.player = (function () {
       state.car = { kind: 'own', mesh: RC.car.mesh };
       ownStanding = false;
       showFigure(false);
+      restoreDriveCamera();
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
         RC.camera.snap(RC.car.state);
       }
@@ -676,6 +688,7 @@ RC.player = (function () {
       state.car = { kind: 'own', mesh: RC.car.mesh };
       ownStanding = false;
       showFigure(false);
+      restoreDriveCamera();
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
         RC.camera.snap(RC.car.state);
       }
@@ -737,6 +750,7 @@ RC.player = (function () {
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: dyn || mesh, entry: e };
       showFigure(false);
+      restoreDriveCamera();
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
         RC.camera.snap(RC.car.state);
       }
@@ -757,6 +771,7 @@ RC.player = (function () {
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: pmesh, entry: pentry };
       showFigure(false);
+      restoreDriveCamera();
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
         RC.camera.snap(RC.car.state);
       }
@@ -776,6 +791,7 @@ RC.player = (function () {
       state.mode = 'driving';
       state.car = { kind: 'traffic', mesh: tmesh };
       showFigure(false);
+      restoreDriveCamera();
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
         RC.camera.snap(RC.car.state);
       }
@@ -808,6 +824,7 @@ RC.player = (function () {
     state.mode = 'driving';
     state.car = { kind: 'traffic', mesh: v.mesh || null };
     showFigure(false);
+    restoreDriveCamera();
     if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
       RC.camera.snap(RC.car.state);
     }
@@ -849,8 +866,12 @@ RC.player = (function () {
     }
     state.mode = 'foot';
     /* stepping out of a cockpit view would leave the car exterior
-       hidden — back to the chase camera on foot */
+       hidden — back to the chase camera on foot. The mode he had is
+       kept in modeBeforeExit and restored by the next enter(). */
     if (RC.camera && typeof RC.camera.setMode === 'function') {
+      if (typeof RC.camera.getMode === 'function') {
+        modeBeforeExit = RC.camera.getMode();
+      }
       RC.camera.setMode('chase');
     }
     state.car = null;
