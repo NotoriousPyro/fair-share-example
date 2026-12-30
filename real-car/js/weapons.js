@@ -585,6 +585,9 @@ RC.weapons = (function () {
       var d = downInfo;
       downInfo = null;
       if (!d || d.id !== e.pointerId) return;
+      /* the tap that turns a story card is not a shot */
+      var st = (RC.app && RC.app.getState) ? RC.app.getState() : 'play';
+      if (st !== 'play' || cardUp()) return;
       var dx = e.clientX - d.x, dy = e.clientY - d.y;
       if (dx * dx + dy * dy > CLICK_MOVE_PX * CLICK_MOVE_PX) return;
       if (nowMs() - d.t > CLICK_TIME_MS) return;
