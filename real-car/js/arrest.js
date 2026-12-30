@@ -83,7 +83,7 @@ RC.arrest = (function () {
 
   /* Packed cars have a single shell. Clip only the driver opening,
      in door-local coordinates, on temporary copies of the body materials. */
-  function openCabin(root, base) {
+  function openCabin(root, base, materials) {
     var replaced = [];
     var planes = [[1, 0, 0, -0.63], [0, -1, 0, 0.29], [0, 1, 0, -1.35],
       [0, 0, -1, 0], [0, 0, 1, -1.1]].map(function (p) {
@@ -93,7 +93,18 @@ RC.arrest = (function () {
       if (!o.isMesh || !o.material.isMeshStandardMaterial || !/^body|glass|window/.test(o.name)) return;
       replaced.push({ mesh: o, original: o.material });
       var original = o.material;
-      o.material = original.clone();
+      /* Keep the clipped shader programs alive between uses. Each door
+         owns its copies, refreshed from the current vehicle every time. */
+      var index = replaced.length - 1;
+      var copy = materials[index];
+      if (!copy || copy.type !== original.type) {
+        if (copy) copy.dispose();
+        materials[index] = original.clone();
+      } else {
+        copy.copy(original);
+        copy.needsUpdate = true;
+      }
+      o.material = materials[index];
       /* Keep the sedan's tail-lamp mask off the surrounding paint. */
       o.material.onBeforeCompile = original.onBeforeCompile;
       o.material.clippingPlanes = planes;
@@ -101,7 +112,6 @@ RC.arrest = (function () {
     });
     return function () {
       replaced.forEach(function (item) {
-        item.mesh.material.dispose();
         item.mesh.material = item.original;
       });
     };
@@ -112,6 +122,7 @@ RC.arrest = (function () {
     var pivot = new THREE.Group();
     base.add(pivot);
     var trim = 0x141b24;
+    var materials = [];
     var restore;
     var vehicle;
     part(base, trim, 0.88, 0.08, 1.1, 0.42, 0.31, 0.55);
@@ -147,7 +158,7 @@ RC.arrest = (function () {
       },
       open: function (t) {
         base.visible = t > 0;
-        if (t > 0 && !restore) restore = openCabin(vehicle, base);
+        if (t > 0 && !restore) restore = openCabin(vehicle, base, materials);
         if (!t && restore) {
           restore();
           restore = null;
@@ -266,15 +277,76 @@ RC.arrest = (function () {
     caption.textContent = entry.speaker + '  ·  ' + entry.text;
   }
 
-  function start(cruiser) {
-    if (run) return;
+  function prepare() {
     if (!officer) {
       scene = RC.core.scene;
       buildOfficer();
       cruiserDoor = door(true);
       driverDoor = door(false);
       buildPanel();
+      panel.hidden = true;
+      officer.visible = shadow.visible = hit.visible = false;
+      cruiserDoor.open(0);
+      driverDoor.open(0);
     }
+  }
+
+  /* Draw the skinned actors and both clipped paint variants in the hidden
+     startup frame. Building the geometry alone leaves shaders cold. */
+  function warmUp(cam) {
+    if (officer) return;
+    prepare();
+    var renderer = RC.core.renderer, clipping = renderer.localClippingEnabled;
+    var car = RC.car.state, cruiser = RC.models.vehicles.cruiser();
+    var player = scene.getObjectByName('player-kid');
+    var saved = player && player.position.clone();
+    var visible = player && player.visible;
+    var sideView = cam.clone();
+    sideView.position.copy(car.pos).add(offset(car.heading, -4, 1.4));
+    sideView.position.y += 1.84;
+    sideView.lookAt(car.pos.x, car.pos.y + 0.89, car.pos.z);
+    cruiser.position.copy(car.pos);
+    cruiser.rotation.y = car.heading;
+    scene.add(cruiser);
+    renderer.localClippingEnabled = true;
+    officer.position.copy(car.pos);
+    /* The side view also reveals double-sided mission rings. Draw both
+       faces here to warm their transparent front and back passes. */
+    shadow.material.side = THREE.DoubleSide;
+    shadow.position.copy(car.pos);
+    officer.visible = shadow.visible = true;
+    if (player) {
+      player.position.copy(car.pos);
+      player.visible = true;
+    }
+    cruiserDoor.place(cruiser, car.pos, car.heading, 0.94);
+    driverDoor.place(RC.car.mesh, car.pos, car.heading, 0.92);
+    try {
+      cruiserDoor.open(1);
+      driverDoor.open(1);
+      renderer.render(scene, sideView);
+    } finally {
+      driverDoor.open(0);
+      cruiserDoor.open(0);
+      renderer.localClippingEnabled = clipping;
+      shadow.material.side = THREE.FrontSide;
+      shadow.material.needsUpdate = true;
+      scene.remove(cruiser);
+      cruiser.traverse(function (o) {
+        if (o.geometry) o.geometry.dispose();
+        [].concat(o.material || []).forEach(function (m) { m.dispose(); });
+      });
+      officer.visible = shadow.visible = false;
+      if (player) {
+        player.position.copy(saved);
+        player.visible = visible;
+      }
+    }
+  }
+
+  function start(cruiser) {
+    if (run) return;
+    prepare();
     var ps = RC.player.state, car = RC.car.state;
     var foot = ps.mode === 'foot';
     var mesh = ps.car && ps.car.mesh;
@@ -458,5 +530,5 @@ RC.arrest = (function () {
     run = null;
   }
 
-  return { start: start, update: update, clear: clear };
+  return { warmUp: warmUp, start: start, update: update, clear: clear };
 })();
