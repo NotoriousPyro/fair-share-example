@@ -172,15 +172,43 @@
    * material caches, so a per-instance tint or dispose must never leak
    * into other instances. The far band takes the cheaper Lambert
    * material (leader ruling: simplified materials faraway), same color. */
+  /* Night wall tint: one shared uniform patched into every building
+   * material's fragment shader, so walls follow the day cycle's night
+   * weight without per-material bookkeeping. Materials stay per-call —
+   * the tint is global environment state like the sun and hemisphere
+   * light, not a per-instance color, and daycycle.js drives setNight
+   * with the continuous night weight. At weight 0 the multiply is
+   * exactly 1.0, so daylight pixels are unchanged; emissive (the lit
+   * windows) is added after diffuse and is not touched. The insert
+   * sits after <color_fragment>, which follows <map_fragment>, so the
+   * tint covers the facade texture and merged vertex colors alike. */
+  var NIGHT_WALL = 0.55;
+  var nightUniform = { value: 0 };
+  function nightShader(shader) {
+    shader.uniforms.nightMix = nightUniform;
+    shader.fragmentShader = 'uniform float nightMix;\n' +
+      shader.fragmentShader.replace('#include <color_fragment>',
+        '#include <color_fragment>\n\tdiffuseColor.rgb *= mix(1.0, ' +
+        NIGHT_WALL.toFixed(2) + ', nightMix);');
+  }
+  function setNight(k) {
+    if (k === nightUniform.value) return;
+    nightUniform.value = k;
+  }
+
   function mat(css, roughness) {
+    var m;
     if (buildingBand === 'far') {
-      return new THREE.MeshLambertMaterial({ color: css });
+      m = new THREE.MeshLambertMaterial({ color: css });
+    } else {
+      m = new THREE.MeshStandardMaterial({
+        color: css,
+        roughness: roughness === undefined ? 0.55 : roughness,
+        metalness: 0.02
+      });
     }
-    return new THREE.MeshStandardMaterial({
-      color: css,
-      roughness: roughness === undefined ? 0.55 : roughness,
-      metalness: 0.02
-    });
+    m.onBeforeCompile = nightShader;
+    return m;
   }
 
   function prep(m) {
@@ -279,9 +307,13 @@
     /* half a pattern is one whole window, so the count per wall stays */
     t.repeat.set(Math.max(1, Math.round(faceW / bay)) / 2, Math.max(1, Math.round(faceH / bay)) / 2);
     if (buildingBand === 'far') {
-      return new THREE.MeshLambertMaterial({ map: t });
+      var mf = new THREE.MeshLambertMaterial({ map: t });
+      mf.onBeforeCompile = nightShader;
+      return mf;
     }
-    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, metalness: 0.02 });
+    var ms = new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, metalness: 0.02 });
+    ms.onBeforeCompile = nightShader;
+    return ms;
   }
 
   /* A BoxGeometry draws one call per face group (6). Runs of adjacent
@@ -418,13 +450,17 @@
             vertexColors: true,
             side: grp.mat.side
           });
+          mat.onBeforeCompile = nightShader;
         } else {
           mat = new THREE.MeshStandardMaterial({
             vertexColors: true,
             metalness: grp.mat.metalness === undefined ? 0.02 : grp.mat.metalness,
             side: grp.mat.side
           });
-          mat.onBeforeCompile = houseGloss;
+          mat.onBeforeCompile = function (shader) {
+            houseGloss(shader);
+            nightShader(shader);
+          };
         }
       }
       g.add(prep(new THREE.Mesh(geo, mat)));
@@ -933,6 +969,7 @@
     station: station,
     airportHangar: airportHangar,
     clinic: clinic,
-    house: house
+    house: house,
+    setNight: setNight
   };
 })();
