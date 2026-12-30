@@ -153,20 +153,59 @@ RC.models.cockpit = (function () {
      seam. The driver faces -Z, so the dash body sits at negative z and
      its faces look back towards +Z. Driver-facing surface at z = -0.68,
      about 0.68 m from the eye. */
+  /* Fine leather grain and a double seam. Keep a little reflected cabin
+     light even with the overhead sun blocked by the roof. */
+  function upholstery(color, repeat, stitched) {
+    var canvas = makeCanvas(256, 128, function (ctx) {
+      ctx.fillStyle = '#e2e2e2';
+      ctx.fillRect(0, 0, 256, 128);
+      var seed = 82;
+      for (var i = 0; i < 6500; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        ctx.fillStyle = i % 2 ? '#ffffff55' : '#28282822';
+        ctx.fillRect(seed & 255, seed >>> 25, 2, 1);
+      }
+      if (stitched) {
+        ctx.fillStyle = '#6e6e6e';
+        ctx.fillRect(0, 10, 256, 2);
+        for (var x = 0; x < 256; x += 16) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(x, 6, 11, 2);
+          ctx.fillRect(x, 14, 11, 2);
+        }
+      }
+    });
+    var map = canvas && texFrom(canvas);
+    if (map) {
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      map.repeat.x = repeat;
+    }
+    return new THREE.MeshStandardMaterial({
+      color: color, roughness: 0.78, map: map,
+      emissive: color, emissiveMap: map, emissiveIntensity: 0.42
+    });
+  }
+
+  function alloy() {
+    return new THREE.MeshStandardMaterial({
+      color: 0xb2bac2, metalness: 0.42, roughness: 0.41, emissive: 0x343b44
+    });
+  }
+
   function dashboard() {
     var g = new THREE.Group();
     g.name = 'cockpit-dashboard';
 
-    var body = lambert(0x2a2d33);
+    var body = upholstery(0x474e59, 6, true);
     var lower = lambert(0x232629);
-    var pad = lambert(0x212429);
+    var pad = upholstery(0x303741, 5, false);
 
     /* upper dash: y 0.76..0.98, driver-facing surface at z = -0.68 */
     g.add(box(1.72, 0.22, 0.58, body, 0, 0.87, -0.97));
     /* top pad */
     g.add(box(1.72, 0.035, 0.52, pad, 0, 0.997, -0.98));
     /* trim line across the face */
-    g.add(box(1.72, 0.012, 0.012, lambert(0x3a3d44), 0, 0.8, -0.676));
+    g.add(box(1.72, 0.012, 0.012, alloy(), 0, 0.8, -0.676));
     /* lower panel, set back to leave footwell room: y 0.30..0.76 */
     g.add(box(1.72, 0.46, 0.27, lower, 0, 0.53, -1.095));
 
@@ -174,7 +213,17 @@ RC.models.cockpit = (function () {
     var cluster = new THREE.Group();
     cluster.position.x = DRIVER_X;
     g.add(cluster);
-    cluster.add(box(0.42, 0.05, 0.13, pad, 0, 1.051, -0.745));
+    var hood = new THREE.Shape();
+    hood.moveTo(-0.21, 0.975);
+    hood.quadraticCurveTo(-0.207, 1.055, -0.14, 1.057);
+    hood.quadraticCurveTo(0, 1.07, 0.14, 1.057);
+    hood.quadraticCurveTo(0.207, 1.055, 0.21, 0.975);
+    hood.lineTo(-0.21, 0.975);
+    var surround = new THREE.Mesh(new THREE.ExtrudeGeometry(hood, {
+      depth: 0.12, bevelSize: 0.005, bevelThickness: 0.005, bevelSegments: 3
+    }), lambert(0x333a45, 0x171b24));
+    surround.position.z = -0.81;
+    cluster.add(surround);
     /* cluster face panel, slightly proud of the dash face */
     cluster.add(box(0.38, 0.15, 0.045, lambert(0x0b0d11), 0, 0.951, -0.6975));
 
@@ -290,7 +339,7 @@ RC.models.cockpit = (function () {
        on the passenger side with its airbag seam, plus demister strips
        on the top pad below the windshield */
     var ventDark = lambert(0x0b0d11);
-    var slatMat = lambert(0x3a3d44);
+    var slatMat = alloy();
     function vent(x) {
       g.add(box(0.11, 0.065, 0.012, ventDark, x, 0.90, -0.675));
       g.add(box(0.095, 0.010, 0.014, slatMat, x, 0.885, -0.6735));
@@ -305,6 +354,85 @@ RC.models.cockpit = (function () {
 
     g.userData.size = { x: 1.72, z: 0.62, height: 0.79 };
     return g;
+  }
+
+  /* The driver feeds the rim through the grip at large steering angles.
+     Hands follow small corrections directly, without winding up the arms. */
+  function driverHands(spin) {
+    var hands = new THREE.Group();
+    hands.name = 'driver-hands';
+    hands.updateMatrix = function () {
+      this.rotation.z = 0.27 * Math.tanh(spin.rotation.z / 0.27);
+      THREE.Group.prototype.updateMatrix.call(this);
+    };
+    var skin = lambert(0xa76c50, 0x503529, 0.64);
+    var nail = lambert(0xc98b73, 0x58382f, 0.65);
+    /* Shade the folds between the curled fingers, even in diffuse light. */
+    var knuckle = skin.clone();
+    knuckle.vertexColors = true;
+    var oval = new THREE.SphereGeometry(1, 16, 12);
+    var folded = oval.clone(), shades = [];
+    for (var j = 0; j < folded.attributes.position.count; j++) {
+      var d = folded.attributes.position.getY(j);
+      var shade = 1 - 0.54 * Math.pow(d, 4);
+      shades.push(shade, shade, shade);
+    }
+    folded.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3));
+    [-1, 1].forEach(function (side) {
+      var pivot = new THREE.Group();
+      var grip = new THREE.Group();
+      pivot.rotation.z = side * 0.38;
+      pivot.add(grip);
+      grip.position.x = side * 0.014;
+      grip.scale.x = side;
+      hands.add(pivot);
+
+      /* Local +X points out from the wheel. Blend the forearm into the
+         back of the hand with oval cross sections from elbow to knuckles. */
+      var rings = [
+        [0.078, -0.35, 0.183, 0.047, 0.045],
+        [0.201, -0.085, 0.059, 0.029, 0.027],
+        [0.207, -0.054, 0.044, 0.027, 0.022],
+        [0.196, -0.034, 0.034, 0.031, 0.023],
+        [0.192, 0.004, 0.026, 0.032, 0.025],
+        [0.194, 0.029, 0.021, 0.029, 0.021],
+        [0.196, 0.043, 0.017, 0.021, 0.017],
+        [0.196, 0.048, 0.011, 0.001, 0.001]
+      ];
+      var points = [], triangles = [];
+      rings.forEach(function (r, j) {
+        for (var i = 0; i < 16; i++) {
+          var a = i * Math.PI / 8;
+          points.push(r[0] + Math.cos(a) * r[3], r[1], r[2] + Math.sin(a) * r[4]);
+          var k = j * 16 + i, next = j * 16 + (i + 1) % 16;
+          if (j) triangles.push(k - 16, k, next, k - 16, next, next - 16);
+        }
+      });
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+      geo.setIndex(triangles);
+      geo.computeVertexNormals();
+      grip.add(new THREE.Mesh(geo, skin));
+
+      function pad(mat, x, y, z, w, h, d, tilt) {
+        var part = new THREE.Mesh(mat === knuckle ? folded : oval, mat);
+        part.position.set(x, y, z);
+        part.scale.set(w, h, d);
+        part.rotation.z = tilt || 0;
+        grip.add(part);
+      }
+      for (var f = 0; f < 4; f++) {
+        var y = 0.038 - f * 0.021;
+        var reach = 0.221 - 0.002 * Math.abs(f - 1);
+        pad(knuckle, reach, y, 0.004, 0.012, 0.010, 0.032);
+        pad(knuckle, reach - 0.007, y, 0.026, 0.019, 0.010, 0.016);
+        pad(skin, 0.198, y, -0.024, 0.029, 0.01, 0.011);
+      }
+      pad(skin, 0.18, 0.002, 0.026, 0.018, 0.040, 0.018, 0.55);
+      pad(skin, 0.165, 0.032, 0.019, 0.013, 0.024, 0.015, 0.08);
+      pad(nail, 0.164, 0.043, 0.032, 0.007, 0.009, 0.002, 0.08);
+    });
+    return hands;
   }
 
   /* Steering wheel: rim, hub and three spokes on a spin group exposed as
@@ -331,8 +459,8 @@ RC.models.cockpit = (function () {
     column.add(spin);
 
     var rim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.19, 0.018, 12, 48),
-      lambert(0x17181c)
+      new THREE.TorusGeometry(0.204, 0.018, 12, 48),
+      upholstery(0x353b44, 8, true)
     );
     spin.add(rim);
 
@@ -341,11 +469,11 @@ RC.models.cockpit = (function () {
     var hub = new THREE.Mesh(hubGeo, lambert(0x24262b));
     spin.add(hub);
 
-    var spokeMat = lambert(0x9aa0a8);
+    var spokeMat = alloy();
     [-1, 1].forEach(function (s) {
-      spin.add(box(0.15, 0.028, 0.018, spokeMat, s * 0.11, -0.008, 0.004));
+      spin.add(box(0.169, 0.028, 0.018, spokeMat, s * 0.119, -0.008, 0.004));
     });
-    spin.add(box(0.028, 0.15, 0.018, spokeMat, 0, -0.11, 0.004));
+    spin.add(box(0.028, 0.169, 0.018, spokeMat, 0, -0.119, 0.004));
 
     spin.add(disc(0.03, lambert(0x1c1e22), 0, 0, 0.017));
 
@@ -356,8 +484,13 @@ RC.models.cockpit = (function () {
     stalk.rotation.x = 1.05;
     side.add(stalk);
 
+    /* The exposed steering column of a wreck uses this factory too. */
+    g.addEventListener('added', function addDriver() {
+      if (g.parent.name === 'car-interior') column.add(driverHands(spin));
+      g.removeEventListener('added', addDriver);
+    });
     g.userData.wheel = spin;
-    g.userData.size = { x: 0.42, z: 0.24, height: 0.4 };
+    g.userData.size = { x: 0.45, z: 0.24, height: 0.42 };
     return g;
   }
 
@@ -511,7 +644,7 @@ RC.models.cockpit = (function () {
     var g = new THREE.Group();
     g.name = 'cockpit-frame';
 
-    var trim = lambert(0x1a1c20);
+    var trim = upholstery(0x494d56, 4, false);
 
     /* windshield ring, raked back 40 degrees from vertical */
     var ws = new THREE.Group();
@@ -538,8 +671,8 @@ RC.models.cockpit = (function () {
 
     /* roof panel and the filler between header and roof; the panel runs
        back to the rear header so no sky shows through a roof gap */
-    g.add(box(1.72, 0.05, 1.71, lambert(0x17181c), 0, 1.55, 0.13));
-    g.add(box(1.72, 0.06, 0.3, trim, 0, 1.52, -0.86));
+    g.add(box(1.72, 0.05, 1.71, upholstery(0x505057, 9, false), 0, 1.55, 0.13));
+    g.add(box(1.66, 0.06, 0.3, trim, 0, 1.52, -0.86));
 
     /* rear-view mirror hanging from the header */
     var stalkGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.09, 8);
@@ -562,7 +695,7 @@ RC.models.cockpit = (function () {
        filler closes the triangle between the sill front and the
        A-pillar. Above the sill the side window stays open, as in a real
        car. */
-    var cardMat = lambert(0x22252b);
+    var cardMat = upholstery(0x353b43, 5, true);
     var armMat = lambert(0x2a2d33);
     var handleMat = lambert(0x9aa0a8);
     [-1, 1].forEach(function (s) {
