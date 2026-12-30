@@ -103,9 +103,9 @@
  *   drives on past the body instead of over it. Walkers still do not
  *   collide with each other. Traffic cars knock a standing walker down
  *   through the same onShot hook (no crime report, no player-car
- *   impact — those belong to the car the player drives); a moving car
- *   sheds a little speed and then keeps yielding per the existing
- *   logic, and bodies already down are skipped, so no casualty chain.
+ *   impact — those belong to the car the player drives). That is left
+ *   for somebody who steps out too late: traffic asks roomAhead() and
+ *   brakes for a walker on the road ahead of it.
  *
  * Determinism: no Math.random anywhere. Every draw is an fnv1a hash of
  * a stable slot id (the same PRNG convention as the data files), so
@@ -2409,13 +2409,27 @@ RC.pedestrians = (function () {
     }
   }
 
+  /* Free metres from a point on the road along (fx, fz) to the nearest
+     walker on foot on the roadway in, or just beside, that lane. */
+  function roomAhead(x, z, fx, fz, reach) {
+    var room = Infinity;
+    for (var i = 0; i < walkers.length; i++) {
+      var w = walkers[i];
+      if (w.dead || w.down || !(w.groundY < 0.08)) continue;
+      var dx = w.x - x, dz = w.z - z;
+      var along = dx * fx + dz * fz;
+      if (along <= 0 || along > reach || along >= room) continue;
+      if (Math.abs(dx * -fz + dz * fx) < 2.8) room = along;
+    }
+    return room;
+  }
+
   /* Once per frame: does a moving traffic car overlap a standing walker?
      The same shared onShot hook and fall as the player's car, but no
      crime report and no player-car impact — those belong to the car the
-     player drives. The traffic car sheds a little speed like
-     personImpact does and then keeps yielding per the existing logic,
-     so a queue or a stopped car never mows a crowd down; bodies already
-     down are skipped, which also breaks any casualty chain. */
+     player drives. Traffic brakes for people ahead (roomAhead), so
+     this is for one who steps out too late for it to stop. Bodies
+     already down are skipped. */
   function trafficCarHits() {
     var list = RC.traffic && RC.traffic.vehicles;
     if (!list) return;
@@ -2671,5 +2685,5 @@ RC.pedestrians = (function () {
   }
 
   return { update: update, reset: reset, rigWalker: rigWalker, blast: blast,
-    bailOut: bailOut };
+    bailOut: bailOut, roomAhead: roomAhead };
 })();
