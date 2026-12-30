@@ -197,16 +197,16 @@ RC.hud = (function () {
     brake: { x: 0.66, y: 0.85, w: 0.15, h: 0.11 },
     gas: { x: 0.83, y: 0.85, w: 0.15, h: 0.11 }
   };
-  /* Phone cockpit view: the 3D wheel and dials own the bottom of the
-     screen from ~57% height down, so the four pedals move to one row in
-     the clear sky band under the mission pill (y 24-31%), above the
-     Reload stack and clear of the right-hand button column. Chase view
-     and foot mode keep their own rects. */
+  /* Phone cockpit view: the 3D wheel and dials own the middle of the
+     bottom half, so the four pedals sit in one row at the bottom edge,
+     under the dials (y 91.5-98.5%), where thumbs reach them; only the
+     lower spoke ends and the distance counter sit behind them. Chase
+     view and foot mode keep their own rects. */
   var COCKPIT_RECTS = {
-    steeringLeft: { x: 0.033, y: 0.243, w: 0.154, h: 0.071 },
-    steeringRight: { x: 0.208, y: 0.243, w: 0.154, h: 0.071 },
-    brake: { x: 0.382, y: 0.243, w: 0.154, h: 0.071 },
-    gas: { x: 0.556, y: 0.243, w: 0.154, h: 0.071 }
+    steeringLeft: { x: 0.02, y: 0.915, w: 0.21, h: 0.07 },
+    steeringRight: { x: 0.25, y: 0.915, w: 0.21, h: 0.07 },
+    brake: { x: 0.54, y: 0.915, w: 0.21, h: 0.07 },
+    gas: { x: 0.77, y: 0.915, w: 0.21, h: 0.07 }
   };
   var PEDAL_IDS = {
     steeringLeft: 'btn-left',
@@ -1087,7 +1087,8 @@ RC.hud = (function () {
     var ps = RC.player && RC.player.state;
     var onFoot = !!(ps && ps.mode === 'foot');
     /* Phone cockpit view: the 3D wheel and dials own the bottom of the
-       screen, so the pedals and the DOM dash move to the clear sky band
+       screen, so the pedals move to one row at the bottom edge under the
+       dials and the DOM dash moves to the top-center sky strip
        (applyDriveRects). Chase view, foot mode and desktop keep their
        layout. */
     var cockpit = !onFoot && isPhone() && RC.camera &&
