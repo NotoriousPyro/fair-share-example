@@ -22,6 +22,7 @@ RC.app = (function () {
   var playViewWarmed = false; /* one warm-up render done while the menu is up */
   var playViewWarmedIntro = false; /* and one on the first intro frame */
   var warmCam = null;
+  var shaderQueue = null;    /* meshes whose shaders the menu still has to build */
 
   function el(tag, className, text) {
     var e = document.createElement(tag);
@@ -75,6 +76,39 @@ RC.app = (function () {
     cam.updateMatrixWorld(true);
   }
 
+  /* The warm-up renders only cover what the start view shows. A shop or
+     the airport coming into view on the first turn would build its shaders
+     right then, about 0.08 s each. So the menu builds the rest too: one
+     program a frame, which keeps the buttons responsive. */
+  function buildNextShader() {
+    var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
+    if (!shaderQueue) {
+      /* one mesh for each material and way of drawing it */
+      var seen = {};
+      shaderQueue = [];
+      scene.traverse(function (o) {
+        [].concat(o.material || []).forEach(function (m) {
+          var key = [m.uuid, o.receiveShadow, !!o.isInstancedMesh, !!o.instanceColor,
+            !!o.isSkinnedMesh].join();
+          if (seen[key]) return;
+          seen[key] = true;
+          shaderQueue.push(o);
+        });
+      });
+    }
+    if (!shaderQueue.length) return;
+    /* compile() takes lights and fog from the scene it is given, but builds
+       every mesh in it at once: hand it the scene with a shorter list. */
+    var built = renderer.info.programs.length;
+    var until = performance.now() + 4;
+    var part = Object.create(scene);
+    part.traverse = function (visit) {
+      while (shaderQueue.length && renderer.info.programs.length === built &&
+             performance.now() < until) visit(shaderQueue.pop());
+    };
+    renderer.compile(part, cam);
+  }
+
   /* Second warm-up pass, on the first intro frame: startRound has just
      respawned traffic and built the round's props, so this render covers
      what the skip frame will see that the menu pass could not. The intro
@@ -105,6 +139,8 @@ RC.app = (function () {
     if (RC.world && typeof RC.world.cullDistantProps === 'function') {
       RC.world.cullDistantProps();
     }
+    /* what the menu had no time for, or what has been added since */
+    renderer.compile(scene, warmCam);
     renderer.render(scene, warmCam);
     if (RC.camera) RC.camera.camera = prevCam;
     vis.forEach(function (p) { p[0].visible = p[1]; });
@@ -380,6 +416,8 @@ RC.app = (function () {
       if (!playViewWarmed && carPaintDecoded()) {
         playViewWarmed = true;
         warmUpPlayView();
+      } else if (playViewWarmed) {
+        buildNextShader();
       }
       var cam = RC.camera.camera;
       if (cam) {
