@@ -582,7 +582,7 @@ RC.traffic = (function () {
   }
 
   /* is the intersection box around nodeId free of other vehicles? */
-  function boxClear(nodeId, self, ignoreSameWaySirens) {
+  function boxClear(nodeId, self, ignoreSameWaySirens, lookAhead) {
     var nd = nodes[nodeId];
     if (!nd) return true;
     var r = (nodeWidth[nodeId] || 12) / 2 + 2;
@@ -599,6 +599,16 @@ RC.traffic = (function () {
           self.fx * o.fx + self.fz * o.fz > 0.5) continue;
       var dx = o.x - nd.x, dz = o.z - nd.z;
       if (dx * dx + dz * dz < r * r) return false;
+      /* Check the nearest point on the other car's path during braking.
+         Only approaching traffic can enter a currently clear box. */
+      if (lookAhead && o.speed > 0) {
+        var travel = Math.min(o.speed * lookAhead, -(dx * o.fx + dz * o.fz));
+        if (travel > 0) {
+          dx += travel * o.fx;
+          dz += travel * o.fz;
+          if (dx * dx + dz * dz < r * r) return false;
+        }
+      }
     }
     return true;
   }
@@ -814,22 +824,34 @@ RC.traffic = (function () {
     var halfLen = (v.mesh && v.mesh.userData && v.mesh.userData.size
       ? v.mesh.userData.size.z : 4.4) / 2;
     var stopDist = lineDist + 0.2 + 0.5 + halfLen;
+    var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
     v.sirenStopSpeed = null;
     if (distToNode < 45) {
       var light = lightFor(v, endNode, f);
-      var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
       if (light !== 'green' && sirenOn) {
-        /* Only brake for vehicles in the junction. Share
+        /* Brake for vehicles in or entering the junction. Share
            this frame's braking limit with the police pursuit boost. */
-        if (distToNode - halfLen > lineDist && !boxClear(endNode, v, true)) {
+        var approachSpeed = Math.max(v.speed, v.pursuitReal || 0);
+        if (distToNode - halfLen > lineDist &&
+            !boxClear(endNode, v, true, approachSpeed / BRAKE)) {
           var lineRoom = distToNode - stopDist;
-          if (lineRoom <= Math.max(0.3, v.speed * dt)) {
+          /* A new obstruction can appear after the nose has already
+             entered the bumper gap. Use what remains up to the stripe. */
+          if (lineRoom <= 0 && v.speed > 0) lineRoom += 0.7;
+          if (lineRoom <= 0.03) {
             v.progress = Math.max(v.progress, poly.len - stopDist);
             v.speed = 0;
             placeVehicle(v);
             return;
           }
-          v.sirenStopSpeed = Math.sqrt(2 * BRAKE * lineRoom);
+          /* Allow for this step's travel. If a car enters late, spread
+             the extra braking over the remaining distance. */
+          var step = BRAKE * dt;
+          v.sirenStopSpeed = Math.sqrt(step * step + 2 * BRAKE * lineRoom) - step;
+          if (approachSpeed > v.sirenStopSpeed + step) {
+            v.sirenStopSpeed = Math.min(v.sirenStopSpeed,
+              approachSpeed * lineRoom / (lineRoom + approachSpeed * dt));
+          }
           target = Math.min(target, v.sirenStopSpeed);
         }
       } else if (light !== 'green') {
@@ -982,6 +1004,12 @@ RC.traffic = (function () {
             if (turnedClear) {
               /* turned body clear of this lane on both sides: no dodge,
                  no stop — the car passes with room to spare */
+            } else if (sirenOn && tStar < 1.5) {
+              /* Brake along the projected collision course, keeping the
+                 current pass lane. The close contact guard still applies. */
+              v.swerveTarget = v.swerve;
+              target = Math.min(target, Math.sqrt(2 * BRAKE *
+                Math.max(0, Math.sqrt(rx2 * rx2 + rz2 * rz2) - 5)));
             } else if (midOvertake) {
               /* mid-pass: hold the lane and stop rather than steer
                  back into the vehicle being passed */
@@ -1099,6 +1127,10 @@ RC.traffic = (function () {
       var slowLeft = sirenUnit ? -2.7 : -1.0;
       var inSlow = (nearL > slowLeft + 1.05 && nearR < 2.15) ||
                    (turned && nearL > -1.25 && nearR < 1.25);
+      if (sirenOn && ahead > 0 && (inSlow || (distToNode < 10 && dist < 9 && !v.overtake))) {
+        var playerRoom = Math.max(0, dist - 5.5);
+        target = Math.min(target, Math.sqrt(2 * BRAKE * playerRoom));
+      }
       if (ahead > 0 && dist < 14 && inSlow) {
         target = Math.min(target, Math.max(0, (dist - 5.5) * 1.2));
       }
@@ -1190,6 +1222,8 @@ RC.traffic = (function () {
     if (v.turn && v.turn.slow && target > TURN_SPEED) target = TURN_SPEED;
     if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
     else v.speed = Math.max(target, v.speed - BRAKE * dt);
+    if (v.sirenStopSpeed != null) v.speed = Math.min(v.speed, v.sirenStopSpeed);
+    if (sirenOn && target < (SPEEDS[cls] || 12)) v.sirenStopSpeed = v.speed;
 
     if (v.turn) {
       /* cornering: the curve owns the position; progress picks up at the
