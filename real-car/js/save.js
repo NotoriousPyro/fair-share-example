@@ -1,4 +1,4 @@
-/* Real Car — save: progress, settings, wallet, garage and owned cars in localStorage.
+/* Real Car — save: progress, settings, wallet, garage, owned cars and loot in localStorage.
  * The wallet (starting cash) pays corner-shop restocks, dealership stock,
  * garage work and the busted fine; owned-car records keep model and last
  * parked pose; it all persists across reloads like the other fields. */
@@ -17,6 +17,7 @@ RC.save = (function () {
     controlsSeen: false,
     wallet: 200,          /* starting cash; restocks and fines draw from it */
     ownedCars: [],        /* dealership records: id, model, variant and pose */
+    loot: [],             /* kinds of the stolen things carried - used by js/loot.js */
     garage: null,         /* garage state (damage, upgrades, plate) - owned by js/garage.js */
     quests: {}
   };
@@ -27,11 +28,12 @@ RC.save = (function () {
   function freshData() {
     var d = {};
     for (var k in defaults) {
-      if (k === 'quests' || k === 'ownedCars' || k === 'garage') continue;
+      if (k === 'quests' || k === 'ownedCars' || k === 'loot' || k === 'garage') continue;
       d[k] = defaults[k];
     }
     d.quests = {};
     d.ownedCars = [];
+    d.loot = [];
     d.garage = null;
     return d;
   }
@@ -44,7 +46,7 @@ RC.save = (function () {
   function absorb(parsed) {
     if (!data || !parsed || typeof parsed !== 'object') return;
     for (var k in defaults) {
-      if (k === 'quests' || k === 'ownedCars' || k === 'garage') continue;
+      if (k === 'quests' || k === 'ownedCars' || k === 'loot' || k === 'garage') continue;
       if (typeof parsed[k] === 'undefined') continue;
       if (k === 'wallet' &&
           (typeof parsed[k] !== 'number' || !isFinite(parsed[k]))) continue;
@@ -75,6 +77,13 @@ RC.save = (function () {
           data.ownedCars.push(po[oi]);
         }
       }
+    }
+    var pl = parsed.loot;
+    if (Array.isArray(pl)) {
+      data.loot.length = 0;
+      pl.forEach(function (kind) {
+        if (typeof kind === 'string') data.loot.push(kind);
+      });
     }
     var pg = parsed.garage;
     if (pg && typeof pg === 'object' && !Array.isArray(pg)) {
@@ -167,7 +176,8 @@ RC.save = (function () {
        showFPS stays out too: it defaults on, so counting it would mark
        every fresh session as progress and force the Continue button. */
     return current.roundsCompleted > 0 || current.introSeen === true ||
-      current.ownedCars.length > 0 || Object.keys(current.quests).length > 0 ||
+      current.ownedCars.length > 0 || current.loot.length > 0 ||
+      Object.keys(current.quests).length > 0 ||
       current.wallet !== defaults.wallet ||
       current.muted === true ||
       current.cameraMode !== defaults.cameraMode ||

@@ -60,6 +60,15 @@
  *   (front wheels under wheelspin, rear wheels under a handbrake or
  *   power slide); grass takes neither. The module's shared maps are
  *   painted at init and never disposed.
+ * - Crash damage visuals: a reported impact at 3 m/s or more leaves a
+ *   dent decal on the player's car and on a rammed traffic car, at
+ *   4 m/s a masonry mark on a building wall, and at 7 m/s the wheel
+ *   nearest the contact hides and a shared-geometry clone tumbles to
+ *   rest. Artwork (decals dentTexture/impactTexture, vehicles
+ *   crashPart) is built once at init — part models merged to one mesh
+ *   per material, clones sharing geometry and materials — and capped
+ *   (6 dents, 10 wall marks, 8 falling parts); round resets clear
+ *   everything and restore hidden wheels. Light bumps leave no mark.
  * - Horn (H): edge-polled from the raw key map (core.js input.state()
  *   only produces steer/throttle/brake) and forwarded to
  *   RC.audio.horn(down); the synth enforces the canon min/max press.
@@ -261,6 +270,17 @@ RC.car = (function () {
   var markPts = [[], [], [], []], markLen = [0, 0, 0, 0];
   var PUFF_COUNT = 64, PUFF_LIFE = 0.9, PUFF_OPACITY = 0.5;
   var MARK_COUNT = 48, MARK_WIDTH = 0.24;
+  /* Crash damage visuals, wired from the models' artwork (decals
+     dentTexture/impactTexture, vehicles crashPart). Everything is
+     built once at init and shared: decal meshes reuse one plane
+     geometry and a few materials, part clones share merged geometry
+     and the model's own materials, so a loose wheel costs one draw
+     call per material instead of twenty. */
+  var dentMats = [], impactMats = [], decalGeo = null, partModels = null;
+  var dents = [], wallMarks = [], parts = [], lostPivots = [];
+  var DENT_IMPACT = 3, MARK_IMPACT = 4, DETACH_IMPACT = 7;   /* m/s into the obstacle */
+  var DENT_MAX = 6, MARK_MAX = 10, PART_MAX = 8;
+  var PART_GRAVITY = 9.8, WHEELS_LOST_MAX = 2;
 
   var state = {
     pos: null,
@@ -823,7 +843,8 @@ RC.car = (function () {
      pos/speed/latVel and the hit vehicle's speed/swerve. */
   function resolveImpacts() {
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
-    var bestPen = 0, bnx = 0, bnz = 0, bestVeh = null;
+    var bestPen = 0, bnx = 0, bnz = 0, bestVeh = null, bestObj = null;
+    var bestCx = 0, bestCz = 0;
     var vs = (RC.traffic && RC.traffic.vehicles) || [];
     var wrecks = (RC.traffic && RC.traffic.wrecks) || [];
     /* On foot RC.car.state rests inside the car he just left: traffic
@@ -837,6 +858,7 @@ RC.car = (function () {
         var hit = circleHit(cxp, czp, obstacles[i]);
         if (hit && hit.pen > bestPen) {
           bestPen = hit.pen; bnx = hit.nx; bnz = hit.nz; bestVeh = null;
+          bestObj = obstacles[i].obj; bestCx = cxp; bestCz = czp;
         }
       }
       for (var j = 0; j < vs.length + wrecks.length; j++) {
@@ -848,6 +870,7 @@ RC.car = (function () {
         if (vhit && vhit.pen > bestPen) {
           bestPen = vhit.pen; bnx = vhit.nx; bnz = vhit.nz;
           bestVeh = v.wreck ? null : v;   /* a wreck answers as a static obstacle */
+          bestObj = null; bestCx = cxp; bestCz = czp;
         }
       }
       /* Cars the player left standing: solid where they stand now,
@@ -861,6 +884,7 @@ RC.car = (function () {
         var phit = circleHit(cxp, czp, propFootprint(p));
         if (phit && phit.pen > bestPen) {
           bestPen = phit.pen; bnx = phit.nx; bnz = phit.nz; bestVeh = null;
+          bestObj = null; bestCx = cxp; bestCz = czp;
         }
       }
       /* Registered movables (the mission ambulance): solid where their
@@ -873,6 +897,7 @@ RC.car = (function () {
         var shit = circleHit(cxp, czp, propFootprint(ds));
         if (shit && shit.pen > bestPen) {
           bestPen = shit.pen; bnx = shit.nx; bnz = shit.nz; bestVeh = null;
+          bestObj = null; bestCx = cxp; bestCz = czp;
         }
       }
     }
@@ -989,6 +1014,7 @@ RC.car = (function () {
         damageHealth(drivenRoot(), dmg);
         if (bestVeh && bestVeh.mesh) damageHealth(bestVeh.mesh, dmg);
       }
+      crashVisuals(impact, bnx, bnz, bestPen, bestCx, bestCz, bestVeh, bestObj);
     }
     if (report && RC.audio && typeof RC.audio.crash === 'function') {
       RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
@@ -1232,6 +1258,335 @@ RC.car = (function () {
     }
   }
 
+  /* Crash damage: concatenates indexed and non-indexed geometries that
+     share a material into one buffer, so a merged part draws once per
+     material. Source clones are disposed after their data is copied. */
+  function mergeGeoms(list) {
+    var pos = [], norm = [], uv = [], idx = [], offset = 0;
+    for (var i = 0; i < list.length; i++) {
+      var g = list[i], p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv;
+      for (var v = 0; v < p.count; v++) {
+        pos.push(p.getX(v), p.getY(v), p.getZ(v));
+        norm.push(n.getX(v), n.getY(v), n.getZ(v));
+        if (u) uv.push(u.getX(v), u.getY(v)); else uv.push(0, 0);
+      }
+      if (g.index) {
+        for (var k = 0; k < g.index.count; k++) idx.push(g.index.getX(k) + offset);
+      } else {
+        for (var k2 = 0; k2 < p.count; k2++) idx.push(k2 + offset);
+      }
+      offset += p.count;
+      g.dispose();
+    }
+    var out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    out.setIndex(idx);
+    return out;
+  }
+
+  /* Bakes a crashPart group into one mesh per material, in the part's
+     own frame (the group origin is the surviving fastener). */
+  function mergePart(group) {
+    group.updateMatrixWorld(true);
+    var byMat = [];
+    group.traverse(function (o) {
+      if (!o.isMesh) return;
+      var g = o.geometry.clone();
+      g.applyMatrix4(o.matrixWorld);
+      var entry = null;
+      for (var i = 0; i < byMat.length; i++) {
+        if (byMat[i].material === o.material) entry = byMat[i];
+      }
+      if (!entry) {
+        entry = { material: o.material, geoms: [] };
+        byMat.push(entry);
+      }
+      entry.geoms.push(g);
+    });
+    return byMat.map(function (e) {
+      return { geometry: mergeGeoms(e.geoms), material: e.material };
+    });
+  }
+
+  function decalMaterial(map) {
+    return new THREE.MeshStandardMaterial({
+      map: map, transparent: true, roughness: 1, metalness: 0,
+      depthWrite: false, polygonOffset: true,
+      polygonOffsetFactor: -4, polygonOffsetUnits: -4
+    });
+  }
+
+  function buildDamageAssets() {
+    var dec = RC.models && RC.models.decals;
+    var veh = RC.models && RC.models.vehicles;
+    if (dec && typeof dec.dentTexture === 'function') {
+      decalGeo = new THREE.PlaneGeometry(1, 1);
+      for (var i = 0; i < 3; i++) {
+        dentMats.push(decalMaterial(dec.dentTexture(i * 7 + 1)));
+        impactMats.push(decalMaterial(dec.impactTexture(i * 13 + 3)));
+      }
+    }
+    if (veh && typeof veh.crashPart === 'function') {
+      /* Only the wheel is wired: the sedan merges mirror, bumper and
+         hood into one body mesh, so a falling clone would duplicate
+         the original. The wheel pivot can be hidden cleanly. */
+      partModels = { wheel: mergePart(veh.crashPart('wheel')) };
+    }
+  }
+
+  var DECAL_FWD = null;
+  /* One decal quad on a parent, oriented along a world normal. The
+     list is capped: the oldest decal is removed (geometry and
+     materials are shared, so removal disposes nothing). */
+  function addDecal(list, max, mats, parent, wx, wy, wz, nx, ny, nz, size, seed, name) {
+    if (!decalGeo || !mats.length || !parent) return;
+    if (!DECAL_FWD) DECAL_FWD = new THREE.Vector3(0, 0, 1);
+    freshChain(parent);
+    var q = new THREE.Quaternion();
+    parent.getWorldQuaternion(q).invert();
+    var local = parent.worldToLocal(new THREE.Vector3(wx, wy, wz));
+    var n = new THREE.Vector3(nx, ny, nz).applyQuaternion(q).normalize();
+    var mesh = new THREE.Mesh(decalGeo, mats[Math.abs(seed) % mats.length]);
+    mesh.name = name;
+    mesh.position.copy(local);
+    mesh.quaternion.setFromUnitVectors(DECAL_FWD, n);
+    mesh.scale.set(size, size, 1);
+    mesh.renderOrder = 1;
+    parent.add(mesh);
+    list.push(mesh);
+    if (list.length > max) {
+      var old = list.shift();
+      if (old.parent) old.parent.remove(old);
+    }
+  }
+
+  /* Spawns a shared-geometry clone of the merged wheel that falls,
+     tumbles and comes to rest on the ground. */
+  function spawnPart(x, y, z, nx, nz, impact) {
+    if (!partModels || !partModels.wheel) return;
+    var scene = root && root.parent;
+    if (!scene) return;
+    var g = new THREE.Group();
+    g.name = 'looseWheel';
+    var model = partModels.wheel;
+    for (var i = 0; i < model.length; i++) {
+      g.add(new THREE.Mesh(model[i].geometry, model[i].material));
+    }
+    g.position.set(x, y, z);
+    scene.add(g);
+    var h = Math.sin(x * 12.9898 + z * 78.233 + impact * 37.719) * 43758.5453;
+    var rnd = h - Math.floor(h);
+    var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+    parts.push({
+      mesh: g,
+      vx: -sinH * state.speed * 0.35 + nx * impact * 0.22 + (rnd - 0.5) * 1.5,
+      vy: 1.4 + impact * 0.12 + rnd,
+      vz: -cosH * state.speed * 0.35 + nz * impact * 0.22 + (rnd - 0.5) * 1.5,
+      ax: (rnd - 0.5) * 9, ay: (rnd - 0.5) * 6, az: (rnd - 0.5) * 9,
+      bounces: 0, rest: false, settle: 0, flat: null
+    });
+    if (parts.length > PART_MAX) {
+      var old = parts.shift();
+      if (old.mesh.parent) old.mesh.parent.remove(old.mesh);
+    }
+  }
+
+  function updateParts(dt) {
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i], m = p.mesh;
+      if (p.rest) {
+        /* Settle onto a flat lie: a wheel standing on edge reads as a
+           bug, so ease the axle upright (local X to world Y). */
+        if (p.settle < 1) {
+          if (!p.flat) {
+            var yaw = Math.atan2(m.position.x - state.pos.x, m.position.z - state.pos.z);
+            p.flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
+              .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2));
+          }
+          p.settle = Math.min(1, p.settle + dt * 2.5);
+          m.quaternion.slerp(p.flat, Math.min(1, dt * 5));
+          var restY = groundHeight(m.position.x, m.position.z) + 0.10;
+          m.position.y += (restY - m.position.y) * Math.min(1, dt * 5);
+        }
+        continue;
+      }
+      p.vy -= PART_GRAVITY * dt;
+      var m = p.mesh;
+      m.position.x += p.vx * dt;
+      m.position.y += p.vy * dt;
+      m.position.z += p.vz * dt;
+      m.rotation.x += p.ax * dt;
+      m.rotation.y += p.ay * dt;
+      m.rotation.z += p.az * dt;
+      var floor = groundHeight(m.position.x, m.position.z) + 0.18;
+      if (m.position.y <= floor) {
+        m.position.y = floor;
+        if (p.bounces < 2 && Math.abs(p.vy) > 1.2) {
+          p.vy = -p.vy * 0.32;
+          p.vx *= 0.55; p.vz *= 0.55;
+          p.ax *= 0.5; p.ay *= 0.5; p.az *= 0.5;
+          p.bounces++;
+        } else {
+          p.vx = p.vy = p.vz = p.ax = p.ay = p.az = 0;
+          p.rest = true;
+        }
+      }
+    }
+  }
+
+  /* Hides the wheel nearest the contact and sends a clone tumbling.
+     Works on the player's sedan and on a rammed traffic car (their
+     models expose the same wheel pivots). */
+  function detachWheel(carX, carZ, nx, nz, impact, veh) {
+    if (!partModels || !partModels.wheel) return;
+    var list = null, lostMax = 0;
+    if (veh && veh.mesh && veh.mesh.userData && veh.mesh.userData.wheels) {
+      list = veh.mesh.userData.wheels;
+      lostMax = 1;
+    } else if (root && root.visible) {
+      /* Only the visibly driven own sedan loses its wheels; while he
+         drives a foreign car root is hidden and these are not his. */
+      list = wheels;
+      lostMax = WHEELS_LOST_MAX;
+    }
+    if (!list || !list.length) return;
+    var already = 0;
+    for (var j = 0; j < lostPivots.length; j++) {
+      if (list.indexOf(lostPivots[j]) >= 0) already++;
+    }
+    if (already >= lostMax) return;
+    var best = -1, bestD = Infinity, bx = 0, bz = 0;
+    var wp = new THREE.Vector3();
+    for (var i = 0; i < list.length; i++) {
+      var w = list[i];
+      if (!w.visible) continue;
+      w.getWorldPosition(wp);
+      var d = (wp.x - carX) * (wp.x - carX) + (wp.z - carZ) * (wp.z - carZ);
+      if (d < bestD) { bestD = d; best = i; bx = wp.x; bz = wp.z; }
+    }
+    if (best < 0) return;
+    list[best].visible = false;
+    lostPivots.push(list[best]);
+    spawnPart(bx, 0.34, bz, nx, nz, impact);
+  }
+
+  var crashRay = null;
+  /* matrixWorld only refreshes at render, but impacts resolve inside
+     the physics substeps — refresh the ancestor chain so rays and
+     world-to-local conversions use this frame's transform. Raycast
+     targets also need their subtree refreshed (updateMatrixWorld). */
+  function freshChain(o) {
+    var chain = [], p = o;
+    while (p) { chain.unshift(p); p = p.parent; }
+    for (var i = 0; i < chain.length; i++) {
+      var n = chain[i];
+      n.updateMatrix();
+      if (n.parent) n.matrixWorld.multiplyMatrices(n.parent.matrixWorld, n.matrix);
+      else n.matrixWorld.copy(n.matrix);
+    }
+  }
+
+  /* First surface hit along a horizontal ray, in world space, skipping
+     our own decals and loose parts. Used once per reported crash to
+     land decals exactly on the visual surface — the collision circle
+     edge floats off the bodywork and inside walls. */
+  function surfacePoint(ox, oy, oz, dx, dz, target) {
+    if (!crashRay) crashRay = new THREE.Raycaster();
+    freshChain(target);
+    target.updateMatrixWorld(true);
+    crashRay.set(new THREE.Vector3(ox, oy, oz), new THREE.Vector3(dx, 0, dz).normalize());
+    crashRay.near = 0;
+    crashRay.far = 6;
+    var hits = crashRay.intersectObject(target, true);
+    for (var i = 0; i < hits.length; i++) {
+      var h = hits[i];
+      if (!h.face) continue;
+      if (h.object.name === 'crashDent' || h.object.name === 'wallMark' ||
+          h.object.name === 'looseWheel') continue;
+      var q = h.object.getWorldQuaternion(new THREE.Quaternion());
+      var n = h.face.normal.clone().applyQuaternion(q);
+      return { x: h.point.x, y: h.point.y, z: h.point.z, nx: n.x, ny: n.y, nz: n.z };
+    }
+    return null;
+  }
+
+  /* Visual damage for one reported impact: dents on both cars, a
+     masonry mark on a building, a wheel off in a hard hit. Light bumps
+     below the thresholds leave nothing. */
+  function crashVisuals(impact, nx, nz, pen, cx, cz, veh, obj) {
+    if (!decalGeo && !partModels) return;
+    var seed = Math.round(Math.abs(cx * 31 + cz * 17 + impact * 13) * 100);
+    if (impact >= DENT_IMPACT && dentMats.length) {
+      var self = drivenRoot();
+      var target = self === root ? exterior : self;
+      if (target) {
+        /* Offset the ray half a metre off the centreline: a dent
+           centred on the grille would sit on the number plate. */
+        var h = surfacePoint(cx - nx * 3 - nz * 0.5, 0.55, cz - nz * 3 + nx * 0.5, nx, nz, target);
+        if (h) {
+          addDecal(dents, DENT_MAX, dentMats, self === root && bodyTilt ? bodyTilt : self,
+            h.x + h.nx * 0.02, h.y, h.z + h.nz * 0.02, h.nx, h.ny, h.nz, 0.9, seed, 'crashDent');
+        }
+      }
+      if (veh && veh.mesh) {
+        var h2 = surfacePoint(cx + nx * 3 - nz * 0.5, 0.55, cz + nz * 3 + nx * 0.5, -nx, -nz, veh.mesh);
+        if (h2) {
+          addDecal(dents, DENT_MAX, dentMats, veh.mesh,
+            h2.x + h2.nx * 0.02, h2.y, h2.z + h2.nz * 0.02, h2.nx, h2.ny, h2.nz, 0.9, seed + 1, 'crashDent');
+        }
+      }
+    }
+    if (impact >= MARK_IMPACT && impactMats.length && obj && obj.name &&
+        (BUILDING_NAMES[obj.name] || obj.name === 'barn' || obj.name === 'silo') &&
+        root && root.parent) {
+      var h3 = surfacePoint(cx + nx * 3, 1.1, cz + nz * 3, -nx, -nz, obj);
+      if (h3) {
+        addDecal(wallMarks, MARK_MAX, impactMats, root.parent,
+          h3.x + h3.nx * 0.03, h3.y, h3.z + h3.nz * 0.03, h3.nx, h3.ny, h3.nz, 1.6, seed, 'wallMark');
+      }
+    }
+    if (impact >= DETACH_IMPACT) {
+      detachWheel(cx - nx * CAR_RADIUS, cz - nz * CAR_RADIUS, nx, nz, impact, veh);
+    }
+  }
+
+  /* A repair in the garage: this car loses its dents and gets its
+     wheels back. Wheels on the ground and marks on walls stay. */
+  function repairVisuals(car) {
+    function ofCar(o) {
+      while (o && o !== car) o = o.parent;
+      return !!o;
+    }
+    dents = dents.filter(function (d) {
+      if (!ofCar(d)) return true;
+      d.parent.remove(d);
+      return false;
+    });
+    lostPivots = lostPivots.filter(function (w) {
+      if (!ofCar(w)) return true;
+      w.visible = true;
+      return false;
+    });
+  }
+
+  function clearDamageVisuals() {
+    var i;
+    for (i = 0; i < dents.length; i++) if (dents[i].parent) dents[i].parent.remove(dents[i]);
+    dents.length = 0;
+    for (i = 0; i < wallMarks.length; i++) {
+      if (wallMarks[i].parent) wallMarks[i].parent.remove(wallMarks[i]);
+    }
+    wallMarks.length = 0;
+    for (i = 0; i < parts.length; i++) {
+      if (parts[i].mesh.parent) parts[i].mesh.parent.remove(parts[i].mesh);
+    }
+    parts.length = 0;
+    for (i = 0; i < lostPivots.length; i++) lostPivots[i].visible = true;
+    lostPivots.length = 0;
+  }
+
   function init(scene) {
     if (RC.data && RC.data.tuning && RC.data.tuning.car) {
       tuning = RC.data.tuning.car;
@@ -1296,6 +1651,7 @@ RC.car = (function () {
     syncLights();
     captureWheelRest();
     skidInit(scene);
+    buildDamageAssets();
   }
 
   function sync() {
@@ -1346,6 +1702,7 @@ RC.car = (function () {
     } catch (e) {}
     if (appSt === 'busted' || appSt === 'menu' || appSt === 'intro' || appSt === 'pause') {
       resetHealth(null);
+      clearDamageVisuals();
       if (appSt === 'busted' && RC.garage && typeof RC.garage.resetDamage === 'function') {
         RC.garage.resetDamage();
       }
@@ -1606,6 +1963,7 @@ RC.car = (function () {
   function resetHealth(onlyRoot) {
     var fx = window.RC && RC.carFirefx;
     if (!onlyRoot && fx && typeof fx.clear === 'function') fx.clear();
+    if (onlyRoot) repairVisuals(onlyRoot);
     for (var i = healthEntries.length - 1; i >= 0; i--) {
       var e = healthEntries[i];
       if (onlyRoot && e.root !== onlyRoot) continue;
@@ -1885,6 +2243,7 @@ RC.car = (function () {
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     syncLights();
     skidUpdate(dt, driving);
+    updateParts(dt);
     updateHealth(dt);
     if (window.RC && RC.carFirefx && typeof RC.carFirefx.update === 'function') {
       RC.carFirefx.update(dt);
