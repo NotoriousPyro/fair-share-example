@@ -821,6 +821,22 @@ RC.traffic = (function () {
     return true;
   }
 
+  /* Still out to the side from a pass, with a car of its own road next to
+     it: both would enter the junction side by side and clip each other. */
+  function besideQueue(v, f) {
+    if (Math.abs(v.swerve || 0) < 1 || sirenResponse(v)) return false;
+    for (var i = 0; i < vehicles.length; i++) {
+      var o = vehicles[i];
+      if (o === v || o.dead || o.turn || !o.edge || o.edge.a !== v.edge.a ||
+          o.edge.b !== v.edge.b || o.dir !== v.dir ||
+          Math.abs(o.swerve || 0) > Math.abs(v.swerve) ||
+          Math.abs((o.swerve || 0) - v.swerve) < 1) continue;   /* in line, not beside */
+      var along = (o.x - v.x) * f.x + (o.z - v.z) * f.z;
+      if (Math.abs(along) < halfLength(v) + halfLength(o) + 2) return true;
+    }
+    return false;
+  }
+
   /* Metres from a car's nose to its stop line for the node ahead. */
   function roomToLine(v, poly, nodeId) {
     var line = null;
@@ -1533,7 +1549,8 @@ RC.traffic = (function () {
          crossing or oncoming traffic (its own queue excepted); otherwise
          it holds at the stop line like a red. Entering an occupied box is
          what locks junctions into circular waits. */
-      var hold = yieldRamp || light !== 'green' || bodyPastLine || !boxFreeForEntry(endNode, v);
+      var hold = yieldRamp || light !== 'green' || bodyPastLine ||
+        besideQueue(v, f) || !boxFreeForEntry(endNode, v);
       if (hold && sirenOn) {
         /* Brake for vehicles in or entering the junction. Share
            this frame's braking limit with the police pursuit boost. */
@@ -1989,7 +2006,9 @@ RC.traffic = (function () {
       var wRemain = Math.abs((v.wreckPassTarget || 0) - (v.swerve || 0));
       if (wAhead > 0 && wRemain > 0.3) {
         var wGap = wAhead - halfLen - 2.3;
-        target = Math.min(target, Math.max(wGap > 0 ? 1.5 : 0,
+        /* a person is shoved aside at a crawl in the worst case: standing
+           for good is worse, when the parked player holds the swerve */
+        target = Math.min(target, Math.max(wGap > 0 || v.wreckPass.person ? 1.5 : 0,
           wGap / (wRemain / 2.5 + 0.6)));
       }
       /* keep distance from same-direction traffic ahead in the pass lane
@@ -2027,6 +2046,7 @@ RC.traffic = (function () {
        the braking distance, and the target never exceeds the speed the
        car can still shed before the gap closes, so even a full-speed
        approach to a stopped vehicle stops short of it */
+    var crossing = false;
     for (var i = 0; i < roadCount(); i++) {
       var o = roadAt(i);
       if (o === v || roadDead(o)) continue;
@@ -2038,6 +2058,15 @@ RC.traffic = (function () {
       if (od > 0.01 && od < 10 + v.speed * v.speed / (2 * BRAKE)) {
         var oahead = ox * f.x + oz * f.z;
         var olateral = Math.abs(ox * -f.z + oz * f.x);
+        /* One that stands crosswise in the junction, such as an ambulance
+           in its turn, blocks this lane with its nose or tail while its
+           middle is still to the side: stop short, but not for good. */
+        if (o.turn && !v.turn && !(o.speed > 0.3) && oahead > halfLen && olateral >= 2.5 &&
+            olateral < 1.3 + halfLength(o) * Math.abs(f.x * o.fz - f.z * o.fx) &&
+            !(v.crossWait > 8)) {
+          if (v.speed < 0.3) crossing = true;
+          target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, oahead - halfLen - 2)));
+        }
         if (oahead > 0 && olateral < 2.5) {
           /* Turning into a road, an oncoming car that stands in its own
              lane there is only in front until the turn is done. It waits
@@ -2083,6 +2112,9 @@ RC.traffic = (function () {
         }
       }
     }
+
+    if (crossing) v.crossWait = (v.crossWait || 0) + dt;
+    else if (v.speed > 3) v.crossWait = 0;
 
     /* H5 is beyond the closure. Brake for the barrier like a stopped
        vehicle, leaving extra room for long emergency vehicles. */
