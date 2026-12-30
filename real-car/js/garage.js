@@ -9,24 +9,39 @@
  * Service is refused while the police want him (RC.police.state.wanted
  * above 0), the same rule the corner-shop restock uses.
  *
- * Damage: no damage system exists elsewhere, so this module keeps one
- * (0-100, persisted). Crashes feed it through a deceleration spike
- * watched in update(dt): a slowdown above 30 m/s^2 that is neither a
- * teleport (respawn) nor braking. Scratch decals appear on the driven
- * car from 10 points, hood smoke from 40; a repair clears both, so the
- * fix is visible at any damage level.
+ * Damage: no damage system exists elsewhere, so this module keeps one,
+ * per car (review point 5: an unhurt stolen car must not show his own
+ * car's damage). His own car keeps the persisted garage.damage; any
+ * other driven car gets a session-only entry keyed by its mesh. Crashes
+ * feed it through a crash event watched in update(dt): a slowdown above
+ * 30 m/s^2 that is neither a teleport (respawn) nor braking starts an
+ * event, and the damage comes from the total speed lost during the
+ * event, not from per-frame deceleration - so the same crash costs the
+ * same at 60 fps and at 20 fps (review point 4). Scratch decals appear
+ * on the driven car from 10 points, hood smoke from 40 while driving;
+ * a repair clears both, so the fix is visible at any damage level.
  *
  * Upgrades mutate RC.data.tuning.car in place (the reference car.js
  * reads every frame) from a base copy captured at init, so purchased
  * tiers survive a reload; RC.car.maxSpeed is kept in sync.
  *
  * The plate is redrawn with this module's own canvas code (same look as
- * the sedan factory's plate) and swapped onto the plate meshes found via
- * userData.licensePlate under RC.car.mesh — no model-file edit.
+ * the sedan factory's plate) and swapped onto the plate meshes of the
+ * car he is driving, found via userData.licensePlate - only his own
+ * car gets the custom text; stolen cars keep their factory plates.
+ *
+ * Typing (review point 3): the game listens for keys on window
+ * (core.js, player.js, app.js - all bubble phase), so the panel stops
+ * keydown propagation at itself; every keystroke stays in the field,
+ * space included (core.js never preventDefaults it), and W/F/Esc do
+ * not drive, exit or pause while the panel is up. keyup still bubbles
+ * so a key held from before focus still releases, and focusing the
+ * plate field clears held keys once.
  *
  * Persistence: one line in js/save.js defaults (garage: null) lets
  * RC.save.load() carry the state through; this module writes
- * data.garage and calls RC.save.save().
+ * data.garage and calls RC.save.save(). Only his own car's damage
+ * persists; other cars reset with the round like the parked cars do.
  *
  * Join requirement: app.js calls RC.garage.update(dt) once per frame in
  * the play state (one guarded line after RC.police.update(dt)). Without
@@ -41,8 +56,9 @@ RC.garage = (function () {
   var POI_ID = 'garage';
   var STOP_KMH = 5;          /* same stop speed as the quest markers */
   var DECEL_CRASH = 30;      /* m/s^2 above which a slowdown is a crash */
-  var DAMAGE_SCALE = 0.05;   /* damage points per m/s^2 above the threshold */
-  var DAMAGE_MAX_HIT = 35;   /* cap per single crash */
+  var DAMAGE_PER_MS = 2;     /* damage points per m/s of speed lost */
+  var DAMAGE_MAX_HIT = 35;   /* cap per single crash event */
+  var CRASH_WINDOW = 0.3;    /* s a crash event stays open after the last hard frame */
   var SMOKE_AT = 40;         /* hood smoke from this damage up */
   var DECAL_STEPS = [10, 30, 50, 70, 90];
   var REPAIR_PER_POINT = 2;
@@ -56,7 +72,7 @@ RC.garage = (function () {
 
   var inited = false;
   var data = null;           /* RC.save.load() result */
-  var g = null;              /* data.garage: { damage, engine, handling, plate } */
+  var g = null;              /* data.garage: { damage, engine, handling, plate } - damage is HIS OWN car's */
   var base = null;           /* tuning copy captured before any upgrade */
   var poi = null;
   var panel = null;
@@ -67,6 +83,8 @@ RC.garage = (function () {
   var interactPressed = false;   /* keydown edge, so a fast press is never missed */
   var prevSpeed = 0;
   var prevPos = null;
+  var crash = { active: false, dv: 0, timer: 0 };
+  var sessionCars = [];      /* { mesh, damage } for non-own driven cars */
   var smokeTex = null;
   var smoke = [];
   var smokeTimer = 0;
@@ -101,6 +119,69 @@ RC.garage = (function () {
     toastTimer = setTimeout(function () {
       if (el.toast) el.toast.style.opacity = '0';
     }, 1800);
+  }
+
+  /* ---- which car is being driven, and its damage ---- */
+
+  /* RC.player.state.car describes the driven car ({ kind, mesh }); his
+     own car always stands as RC.car.mesh. On foot there is no driven
+     car - the own-car fallback keeps the panel honest when he walks up
+     to a parked car inside the radius. */
+  function drivenCar() {
+    var ps = RC.player && RC.player.state;
+    if (ps && ps.mode === 'driving' && ps.car && ps.car.mesh) {
+      return { own: ps.car.kind === 'own', mesh: ps.car.mesh };
+    }
+    if (RC.car && RC.car.mesh) return { own: true, mesh: RC.car.mesh };
+    return null;
+  }
+
+  function isDriving() {
+    var ps = RC.player && RC.player.state;
+    return !ps || ps.mode !== 'foot';
+  }
+
+  function carDamage() {
+    var d = drivenCar();
+    if (!d) return 0;
+    if (d.own) return g.damage;
+    for (var i = 0; i < sessionCars.length; i++) {
+      if (sessionCars[i].mesh === d.mesh) return sessionCars[i].damage;
+    }
+    return 0;
+  }
+
+  function addDamage(n) {
+    if (!(n > 0)) return;
+    var d = drivenCar();
+    if (!d) return;
+    if (d.own) {
+      g.damage = clamp(g.damage + n, 0, 100);
+      persist();
+      return;
+    }
+    var e = null;
+    for (var i = 0; i < sessionCars.length; i++) {
+      if (sessionCars[i].mesh === d.mesh) { e = sessionCars[i]; break; }
+    }
+    if (!e) {
+      e = { mesh: d.mesh, damage: 0 };
+      sessionCars.push(e);
+    }
+    e.damage = clamp(e.damage + n, 0, 100);
+  }
+
+  function repairCurrentCar() {
+    var d = drivenCar();
+    if (!d) return;
+    if (d.own) {
+      g.damage = 0;
+      persist();
+      return;
+    }
+    for (var i = 0; i < sessionCars.length; i++) {
+      if (sessionCars[i].mesh === d.mesh) { sessionCars[i].damage = 0; return; }
+    }
   }
 
   /* ---- persistence ---- */
@@ -153,14 +234,13 @@ RC.garage = (function () {
     if (RC.car) RC.car.maxSpeed = t.maxSpeed;
   }
 
-  /* ---- damage ---- */
+  /* ---- damage: one crash event, damage from total speed lost ---- */
 
-  function addDamage(n) {
-    if (!(n > 0)) return;
-    g.damage = clamp(g.damage + n, 0, 100);
-    persist();
-  }
-
+  /* The impact response stops the car within one physics frame at any
+     frame rate, so the speed lost in the event is frame-rate
+     independent; per-frame deceleration is not (it scales with 1/dt).
+     Braking never opens an event: its deceleration stays near 10 m/s^2,
+     far under DECEL_CRASH, at every frame rate. */
   function trackDamage(dt, st) {
     if (!prevPos) {
       prevPos = st.pos.clone();
@@ -175,22 +255,40 @@ RC.garage = (function () {
     if (!jump && dt > 0) {
       var a0 = Math.abs(prevSpeed);
       var a1 = Math.abs(st.speed);
-      var decel = (a0 - a1) / dt;
-      if (prevSpeed * st.speed < 0) decel = (a0 + a1) / dt;
+      var lost = a0 - a1;
+      if (prevSpeed * st.speed < 0) lost = a0 + a1;   /* bounced back */
+      var decel = lost / dt;
       if (decel > DECEL_CRASH && a0 > 2) {
-        addDamage(Math.min(DAMAGE_MAX_HIT, (decel - DECEL_CRASH) * DAMAGE_SCALE));
+        if (!crash.active) {
+          crash.active = true;
+          crash.dv = 0;
+        }
+        crash.dv += Math.max(0, lost);
+        crash.timer = CRASH_WINDOW;
+      } else if (crash.active) {
+        crash.timer -= dt;
+        if (crash.timer <= 0) applyCrash();
       }
     }
     prevSpeed = st.speed;
     prevPos.copy(st.pos);
   }
 
+  function applyCrash() {
+    crash.active = false;
+    if (crash.dv > 0) {
+      addDamage(Math.min(DAMAGE_MAX_HIT, crash.dv * DAMAGE_PER_MS));
+    }
+    crash.dv = 0;
+  }
+
   /* ---- visible damage: scratch decals ---- */
 
   function decalCount() {
+    var dmg = carDamage();
     var n = 0;
     for (var i = 0; i < DECAL_STEPS.length; i++) {
-      if (g.damage >= DECAL_STEPS[i]) n++;
+      if (dmg >= DECAL_STEPS[i]) n++;
     }
     return n;
   }
@@ -228,7 +326,7 @@ RC.garage = (function () {
     }
   }
 
-  /* ---- visible damage: hood smoke ---- */
+  /* ---- visible damage: hood smoke (only while driving) ---- */
 
   function initSmoke() {
     var canvas = document.createElement('canvas');
@@ -276,7 +374,7 @@ RC.garage = (function () {
 
   function updateSmoke(dt, st) {
     if (!smoke.length) return;
-    if (g.damage >= SMOKE_AT) {
+    if (isDriving() && carDamage() >= SMOKE_AT) {
       smokeTimer -= dt;
       if (smokeTimer <= 0) {
         spawnSmoke(st);
@@ -364,27 +462,40 @@ RC.garage = (function () {
     }
   }
 
-  /* Finds the plate groups under the driven car (the mesh can be
-   * rebuilt on reset or swapped when entering another car) and keeps
-   * the custom text and the decals on whichever body is current. */
+  /* Finds the plate groups under the DRIVEN car (RC.player.state.car.mesh
+     - RC.car.mesh is always his own car, so reading it would swap plates
+     and decals onto the wrong car while he drives a stolen one). Only
+     his own car gets the custom plate text; other cars keep their
+     factory plates. Decals ride on whichever body is driven. */
   function watchCar() {
-    var mesh = RC.car && RC.car.mesh;
-    if (!mesh) return;
-    var roots = [];
-    mesh.traverse(function (o) {
-      if (o.userData && o.userData.licensePlate) roots.push(o.userData.licensePlate);
-    });
-    var changed = roots.length !== plateRoots.length;
-    if (!changed) {
-      for (var i = 0; i < roots.length; i++) {
-        if (roots[i] !== plateRoots[i]) { changed = true; break; }
+    var d = drivenCar();
+    var mesh = d ? d.mesh : null;
+    if (d && d.own && mesh && mesh.traverse) {
+      var roots = [];
+      mesh.traverse(function (o) {
+        if (o.userData && o.userData.licensePlate) roots.push(o.userData.licensePlate);
+      });
+      var changed = roots.length !== plateRoots.length;
+      if (!changed) {
+        for (var i = 0; i < roots.length; i++) {
+          if (roots[i] !== plateRoots[i]) { changed = true; break; }
+        }
+      }
+      if (changed) {
+        plateRoots = roots;
+        applyPlate();
       }
     }
-    if (!changed) return;
-    plateRoots = roots;
-    applyPlate();
-    /* decals ride on the body that carries the plates */
-    var parent = roots.length ? roots[0].parent : null;
+    /* decals ride on the driven car's body, whatever it is; a car
+       without a plate group (vans) gets no decal anchor, as before */
+    var parent = null;
+    if (mesh && mesh.traverse) {
+      mesh.traverse(function (o) {
+        if (!parent && o.userData && o.userData.licensePlate) {
+          parent = o.userData.licensePlate.parent;
+        }
+      });
+    }
     if (parent !== decalParent) {
       clearDecals();
       decalParent = parent;
@@ -489,6 +600,17 @@ RC.garage = (function () {
     panel.style.display = 'none';
     panel.style.boxSizing = 'border-box';
 
+    /* Typing must not play the game (review point 3): core.js,
+       player.js and app.js all listen for keys on window in the bubble
+       phase, so stopping keydown here keeps every keystroke inside the
+       panel - W no longer drives, F no longer exits, Esc no longer
+       pauses, and Space reaches the field instead of being
+       preventDefaulted away. keyup is left to bubble so a key held
+       from before the panel opened still releases. */
+    panel.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+    });
+
     var title = document.createElement('div');
     title.textContent = 'Garage';
     title.style.fontSize = '18px';
@@ -527,6 +649,10 @@ RC.garage = (function () {
     el.plateInput.style.border = 'none';
     el.plateInput.style.borderRadius = '6px';
     el.plateInput.style.boxSizing = 'border-box';
+    /* a key held from before focus would otherwise keep driving */
+    el.plateInput.addEventListener('focus', function () {
+      if (RC.core && RC.core.input && RC.core.input.keys) RC.core.input.keys = {};
+    });
     plateRow.appendChild(el.plateInput);
     el.plateApply = makeButton('garage-plate-apply', 'Set plate', true);
     el.plateApply.style.display = 'inline-block';
@@ -571,10 +697,11 @@ RC.garage = (function () {
 
   function refreshPanel() {
     if (!panel) return;
-    var condition = 100 - Math.round(g.damage);
+    var dmg = carDamage();
+    var condition = 100 - Math.round(dmg);
     el.condition.textContent = 'Condition: ' + condition + '%';
-    var cost = Math.max(REPAIR_MIN, Math.round(g.damage * REPAIR_PER_POINT));
-    if (g.damage <= 0) {
+    var cost = Math.max(REPAIR_MIN, Math.round(dmg * REPAIR_PER_POINT));
+    if (dmg <= 0) {
       el.repair.textContent = 'No damage to repair';
       el.repair.style.opacity = '0.55';
     } else {
@@ -609,17 +736,17 @@ RC.garage = (function () {
   /* ---- actions ---- */
 
   function doRepair() {
-    if (g.damage <= 0) {
+    var dmg = carDamage();
+    if (dmg <= 0) {
       toast('No damage to repair');
       return;
     }
-    var cost = Math.max(REPAIR_MIN, Math.round(g.damage * REPAIR_PER_POINT));
+    var cost = Math.max(REPAIR_MIN, Math.round(dmg * REPAIR_PER_POINT));
     if (!RC.save.spendWallet(cost)) {
       toast('Need $' + cost);
       return;
     }
-    g.damage = 0;
-    persist();
+    repairCurrentCar();
     clearDecals();
     clearSmoke();
     toast('Repaired');
@@ -721,6 +848,7 @@ RC.garage = (function () {
   return {
     update: update,
     addDamage: addDamage,
-    state: function () { return g; }
+    state: function () { return g; },
+    damage: carDamage
   };
 })();
