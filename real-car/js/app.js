@@ -236,31 +236,29 @@ RC.app = (function () {
       menuAngle += dt * 0.06;
       var cam = RC.camera.camera;
       if (cam) {
-        /* Orbit the START area pulled one block into the city grid,
-           looking into the streets so buildings and traffic stay
-           behind the menu; phased to face the city at open.
-           Lens narrowed to 45 and the aim raised in landscape
-           (lookY 12): at the old fov 62 pitched well down,
-           frame-edge verticals leaned up to 20 degrees - pure
-           perspective, the world lines are plumb. Measured worst
-           lean now 2.5 degrees landscape. Portrait keeps the aim
-           low (lookY 2) so the horizon clears the centered menu
-           panel and the street shows around it; its narrow
-           horizontal lens holds lean to 2.2 degrees. Height 16
-           clears the house roofs on the orbit (min 4.8 m). */
+        /* Orbit a block into the city grid from the start, high and
+           pitched down so the frame fills with streets and houses
+           instead of sky: the old low orbit looked out over the empty
+           grass west of 1st Ave for half the revolution and left
+           rooftop slivers at the frame edges. Center pulled deeper
+           into the grid, radius tightened, height raised; portrait
+           aims lower so the houses sit in the top band above the
+           bottom menu panel. Lens stays 45 - at the old fov 62 the
+           frame-edge verticals leaned up to 20 degrees. */
         var start = RC.world.startPose().pos;
-        var cx = start.x + 100;
-        var cz = start.z - 50;
+        var cx = start.x + 140;
+        var cz = start.z - 90;
         if (cam.fov !== MENU_FOV) {
           if (!menuFovSaved) menuFovSaved = cam.fov;
           cam.fov = MENU_FOV;
           cam.updateProjectionMatrix();
         }
-        var lookY = window.innerHeight > window.innerWidth ? 2 : 12;
+        var portrait = window.innerHeight > window.innerWidth;
+        var lookY = portrait ? 4 : 8;
         cam.position.set(
-          cx + Math.cos(menuAngle + Math.PI) * 85,
-          16,
-          cz + Math.sin(menuAngle + Math.PI) * 65
+          cx + Math.cos(menuAngle + Math.PI) * 70,
+          portrait ? 30 : 26,
+          cz + Math.sin(menuAngle + Math.PI) * 55
         );
         cam.lookAt(cx, lookY, cz);
       }
