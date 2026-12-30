@@ -263,30 +263,22 @@ RC.app = (function () {
       menuAngle += dt * 0.06;
       var cam = RC.camera.camera;
       if (cam) {
-        /* Orbit the START area pulled one block into the city grid,
-           looking into the streets so buildings and traffic stay
-           behind the menu; phased to face the city at open.
-           Lens narrowed to 45 and the aim raised in landscape
-           (lookY 12): at the old fov 62 pitched well down,
-           frame-edge verticals leaned up to 20 degrees - pure
-           perspective, the world lines are plumb. Measured worst
-           lean now 2.5 degrees landscape. Portrait keeps the aim
-           low (lookY 2) so the horizon clears the centered menu
-           panel and the street shows around it; its narrow
-           horizontal lens holds lean to 2.2 degrees. Height 16
-           clears the house roofs on the orbit (min 4.8 m). */
-        var start = RC.world.startPose().pos;
-        var cx = start.x + 100;
-        var cz = start.z - 50;
+        /* Orbit the C22 junction with equal x/z radii, height 20 and
+           lookY 3. The road stays central and the raised view leaves
+           room for sky above the roofs. Lens stays 45 for upright
+           frame-edge verticals. */
+        var mid = RC.data.graph.nodes.C22;
+        var cx = mid.x;
+        var cz = mid.z;
         if (cam.fov !== MENU_FOV) {
           if (!menuFovSaved) menuFovSaved = cam.fov;
           cam.fov = MENU_FOV;
           cam.updateProjectionMatrix();
         }
-        var lookY = window.innerHeight > window.innerWidth ? 2 : 12;
+        var lookY = 3;
         cam.position.set(
-          cx + Math.cos(menuAngle + Math.PI) * 85,
-          16,
+          cx + Math.cos(menuAngle + Math.PI) * 65,
+          20,
           cz + Math.sin(menuAngle + Math.PI) * 65
         );
         cam.lookAt(cx, lookY, cz);

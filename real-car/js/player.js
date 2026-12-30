@@ -662,6 +662,42 @@ RC.player = (function () {
         scene.attach(mesh);   /* out of the world group, world pose kept */
       }
       consumed[entryKey(e)] = { mesh: mesh, entry: e };
+      /* The parked mesh is merged static geometry (its wheel holders are
+         empty), so its wheels cannot turn. Build a fresh car from the same
+         factory and variant — identical look, real wheel pivots — and drive
+         that instead. The merged original stays hidden as the batch and
+         restore bookkeeping object (restoreTaken puts it back on round
+         reset). One car at a time, so the draw cost is negligible and the
+         unstolen fleet keeps its merged meshes. */
+      var dyn = null;
+      try {
+        var mParts = String((e && e.model) || 'vehicles.sedan').split('.');
+        var mColl = RC.models && RC.models[mParts[0]];
+        var mFn = mColl && mColl[mParts[1]];
+        if (typeof mFn === 'function') {
+          dyn = e && e.variant !== undefined ? mFn(e.variant) : mFn();
+        }
+      } catch (err) { dyn = null; }
+      if (dyn && mesh && scene) {
+        dyn.position.copy(mesh.position);
+        dyn.rotation.copy(mesh.rotation);
+        scene.add(dyn);
+        dyn.updateMatrixWorld(true);
+        /* Spin radius per wheel (packed holders carry none): half the
+           wheel's bounding-box height, measured once at the swap. */
+        var dWheels = dyn.userData && dyn.userData.wheels;
+        if (dWheels) {
+          for (var wi = 0; wi < dWheels.length; wi++) {
+            var ww = dWheels[wi];
+            if (ww.userData && !ww.userData.radius) {
+              var wb = new THREE.Box3().setFromObject(ww);
+              ww.userData.radius = Math.max(0.05, wb.getSize(new THREE.Vector3()).y / 2);
+            }
+          }
+        }
+        mesh.visible = false;
+        consumed[entryKey(e)].dyn = dyn;
+      }
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: e.x, y: 0, z: e.z }, e.rotationY || 0);
       }
@@ -669,7 +705,7 @@ RC.player = (function () {
          reports the theft (dealership.js flags its entries owned) */
       if (!e.owned) report('carTheft', { parkedCar: true, x: e.x, z: e.z });
       state.mode = 'driving';
-      state.car = { kind: 'parked', mesh: mesh, entry: e };
+      state.car = { kind: 'parked', mesh: dyn || mesh, entry: e };
       showFigure(false);
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
         RC.camera.snap(RC.car.state);
@@ -895,6 +931,13 @@ RC.player = (function () {
   function restoreTaken(kind, mesh, entry) {
     if (!mesh) return;
     if (kind === 'parked' && entry) {
+      /* A theft may have swapped in a dynamic wheel-pivot build (see
+         enter): discard that variant and put the merged original back. */
+      var rec = consumed[entryKey(entry)] || null;
+      if (rec && rec.dyn) {
+        if (rec.dyn.parent) rec.dyn.parent.remove(rec.dyn);
+        if (rec.mesh) mesh = rec.mesh;
+      }
       var world = scene && scene.getObjectByName('world');
       if (world && typeof world.attach === 'function') {
         world.attach(mesh);
@@ -929,6 +972,25 @@ RC.player = (function () {
         if (state.car && state.car.kind !== 'own' && state.car.mesh) {
           state.car.mesh.position.set(car.pos.x, car.pos.y || 0, car.pos.z);
           state.car.mesh.rotation.y = car.heading;
+          /* Wheel spin for a stolen parked car: the build swapped in at
+             theft carries wheel pivots (userData.wheels). rotation.x
+             decreases as the car rolls forward — checked against the rim
+             vertices, plus X turns the top of the wheel toward the tail.
+             Spin the spin node when the pivot has one, else the pivot
+             itself; radius measured at the swap. Spin only: front-wheel
+             steer is left out here. */
+          if (state.car.kind === 'parked') {
+            var tWheels = state.car.mesh.userData && state.car.mesh.userData.wheels;
+            if (tWheels) {
+              var tSpin = (car.speed || 0) * dt;
+              for (var ti = 0; ti < tWheels.length; ti++) {
+                var tw = tWheels[ti];
+                var tNode = (tw.userData && tw.userData.spin) || tw;
+                var tR = (tw.userData && tw.userData.radius) || 0.33;
+                tNode.rotation.x -= tSpin / tR;
+              }
+            }
+          }
           /* cockpit in a taken car shows the own car's interior (its
              exterior is hidden by setCockpitView) and hides the taken
              body that would block the view; chase shows the taken car
