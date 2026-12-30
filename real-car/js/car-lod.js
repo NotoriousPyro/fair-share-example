@@ -1,0 +1,312 @@
+/* Real Car — js/car-lod.js: weak-mode far LOD for packed cars.
+ *
+ * RC.carLod = { attach(group, twinFactory), update() }. The vehicles.js
+ * builders register every packed car together with a lazy factory for
+ * its primitive twin. On software renderers (weak mode, RC.core.weak) a
+ * car beyond FAR metres from the rendering camera shows the twin — one
+ * merged vertex-colored mesh, a fraction of the packed triangles and a
+ * single draw call — and shows the packed model again inside NEAR
+ * metres. Near cars stay pixel-identical, and on hardware GPUs nothing
+ * is built at all. The car the player currently drives is never
+ * swapped.
+ *
+ * The distance check runs inside a wrapper around renderer.render, so
+ * the swap always follows the camera that actually draws the frame —
+ * every camera mode and every game state, including paused stills.
+ * Twins are built lazily, a few per frame, so world.js has already
+ * merged the parked cars by the time a twin is built. Each twin wears
+ * the packed body's own sampled color, so the swap does not recolor
+ * the car.
+ */
+RC.carLod = (function () {
+  'use strict';
+
+  var FAR = 40, NEAR = 36;        /* metres from the camera; hysteresis */
+  var BUILD_PER_FRAME = 2, MENU_BUILD_PER_FRAME = 16;
+  var entries = [], pending = [];
+  var wrapped = false;
+  var tmp = new THREE.Vector3();
+  var colorCache = {};             /* colormap uuid -> linear [r, g, b] */
+
+  function active() {
+    return !!(RC.core && RC.core.weak === true);
+  }
+
+  function s2l(c) {
+    c /= 255;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+
+  /* One UV triangle into a TS x TS mask (uv space, v straight down —
+   * the packed colormaps are flipY = false). */
+  function rasterTri(mask, TS, ax, ay, bx, by, cx, cy) {
+    var minX = Math.max(0, Math.floor(Math.min(ax, bx, cx) * TS));
+    var maxX = Math.min(TS - 1, Math.ceil(Math.max(ax, bx, cx) * TS));
+    var minY = Math.max(0, Math.floor(Math.min(ay, by, cy) * TS));
+    var maxY = Math.min(TS - 1, Math.ceil(Math.max(ay, by, cy) * TS));
+    var d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+    if (!d) return;
+    for (var y = minY; y <= maxY; y++) {
+      for (var x = minX; x <= maxX; x++) {
+        var px = (x + 0.5) / TS, py = (y + 0.5) / TS;
+        var w0 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / d;
+        var w1 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / d;
+        var w2 = 1 - w0 - w1;
+        if (w0 >= 0 && w1 >= 0 && w2 >= 0) mask[y * TS + x] = 1;
+      }
+    }
+  }
+
+  /* Largest textured mesh of a car group (the body that carries the
+   * livery); null when the group has no textured mesh. */
+  function largestTextured(group) {
+    var best = null, bestTris = 0;
+    group.traverse(function (o) {
+      if (!o.isMesh || !o.geometry || !o.material || !o.material.map) return;
+      var g = o.geometry;
+      if (!g.attributes.uv) return;
+      var tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
+      if (tris > bestTris) { bestTris = tris; best = o; }
+    });
+    return best;
+  }
+
+  /* True while the body colormap jpeg has not arrived yet — the color
+   * sample would fall back to the primitive's default, so the build
+   * waits (bounded by the caller's retry count). */
+  function colormapPending(group) {
+    var best = largestTextured(group);
+    if (!best) return false;
+    var img = best.material.map.image;
+    return !img || !img.width || img.complete === false;
+  }
+
+  /* The texel color the packed body actually shows: the sunlit half of
+ * the texels under its largest textured mesh's UV footprint (the mean
+ * of the brighter half — the global mean drags in baked shadows that
+ * no visible face samples). Cached per colormap; the fleet shares the
+ * packed textures. Returns linear [r, g, b] or null. */
+  function footAverage(mesh) {
+    var tex = mesh.material.map, img = tex && tex.image;
+    if (!img || !img.width) return null;
+    if (colorCache[tex.uuid]) return colorCache[tex.uuid];
+    var g = mesh.geometry, uv = g.attributes.uv, idx = g.index;
+    if (!uv) return null;
+    var TS = 64, mask = new Uint8Array(TS * TS);
+    var n = idx ? idx.count / 3 : uv.count / 3;
+    for (var t = 0; t < n; t++) {
+      var ia = idx ? idx.getX(t * 3) : t * 3;
+      var ib = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+      var ic = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      rasterTri(mask, TS, uv.getX(ia), uv.getY(ia),
+        uv.getX(ib), uv.getY(ib), uv.getX(ic), uv.getY(ic));
+    }
+    var cv = document.createElement('canvas');
+    cv.width = img.width; cv.height = img.height;
+    var ctx = cv.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    var data = ctx.getImageData(0, 0, img.width, img.height).data;
+    var W = img.width, H = img.height, flip = !!tex.flipY;
+    var lums = [], cols = [];
+    for (var my = 0; my < TS; my++) {
+      for (var mx = 0; mx < TS; mx++) {
+        if (!mask[my * TS + mx]) continue;
+        var fx = (mx + 0.5) / TS, fy = (my + 0.5) / TS;
+        var tx = Math.min(W - 1, Math.floor(fx * W));
+        var ty = Math.min(H - 1, Math.floor((flip ? 1 - fy : fy) * H));
+        var i = (ty * W + tx) * 4;
+        if (data[i + 3] < 128) continue;
+        var r = s2l(data[i]), g = s2l(data[i + 1]), b = s2l(data[i + 2]);
+        lums.push(0.299 * r + 0.587 * g + 0.114 * b);
+        cols.push([r, g, b]);
+      }
+    }
+    if (!cols.length) return null;
+    var order = lums.map(function (l, i) { return i; })
+      .sort(function (a, b) { return lums[a] - lums[b]; });
+    var half = Math.floor(order.length / 2), r = 0, g = 0, b = 0;
+    for (var k = half; k < order.length; k++) {
+      r += cols[order[k]][0]; g += cols[order[k]][1]; b += cols[order[k]][2];
+    }
+    var cnt = order.length - half;
+    var out = [r / cnt, g / cnt, b / cnt];
+    colorCache[tex.uuid] = out;
+    return out;
+  }
+
+  /* The color the packed body renders with: its footprint texel
+   * average times the material color (the tint, for painted cars). */
+  function bodyColor(group) {
+    var best = largestTextured(group);
+    if (!best) return null;
+    var avg = footAverage(best);
+    if (!avg) return null;
+    var col = best.material.color || { r: 1, g: 1, b: 1 };
+    return [col.r * avg[0], col.g * avg[1], col.b * avg[2]];
+  }
+
+  /* Merge a primitive twin into ONE mesh: every box and cylinder baked
+   * into a single geometry with the material color (plus emissive) in
+   * vertex colors — one draw call instead of the primitive's ~30. */
+  function mergeTwin(root) {
+    root.updateMatrixWorld(true);
+    var positions = [], normals = [], colors = [], indices = [];
+    var vOff = 0, v = new THREE.Vector3(), nm = new THREE.Matrix3();
+    root.traverse(function (o) {
+      if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+      var geo = o.geometry, pos = geo.attributes.position;
+      var nor = geo.attributes.normal, index = geo.index;
+      var mat = o.material || {};
+      var col = mat.color || { r: 0.5, g: 0.5, b: 0.5 };
+      var k = mat.emissiveIntensity === undefined ? 1 : mat.emissiveIntensity;
+      var er = mat.emissive ? mat.emissive.r * k : 0;
+      var eg = mat.emissive ? mat.emissive.g * k : 0;
+      var eb = mat.emissive ? mat.emissive.b * k : 0;
+      var r = Math.min(1, col.r + er), g = Math.min(1, col.g + eg),
+        b = Math.min(1, col.b + eb);
+      nm.getNormalMatrix(o.matrixWorld);
+      for (var i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+        positions.push(v.x, v.y, v.z);
+        v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
+        normals.push(v.x, v.y, v.z);
+        colors.push(r, g, b);
+      }
+      var count = index ? index.count : pos.count;
+      for (var j = 0; j < count; j++) {
+        indices.push(vOff + (index ? index.getX(j) : j));
+      }
+      vOff += pos.count;
+    });
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    var mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.55, metalness: 0.1
+    }));
+    mesh.name = 'lod-twin';
+    return mesh;
+  }
+
+  function build(entry) {
+    /* The colormap jpeg arrives async; building before it lands would
+     * bake the primitive's fallback color instead of the real livery.
+     * Defer (bounded) until it is ready. Returns 'defer' when waiting. */
+    if (colormapPending(entry.group)) {
+      entry.retries = (entry.retries || 0) + 1;
+      if (entry.retries < 40) return 'defer';
+    }
+    var col = null;
+    try { col = bodyColor(entry.group); } catch (e) { col = null; }
+    var tint = col ? new THREE.Color(col[0], col[1], col[2]) : null;
+    var twin = null;
+    try { twin = entry.factory(tint); } catch (e) { twin = null; }
+    if (!twin) return;
+    var mesh = mergeTwin(twin);
+    twin.traverse(function (o) {
+      if (!o.isMesh) return;
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+    mesh.visible = false;
+    /* All full-detail content moves under one sub-group at the group
+     * origin, so a single visibility flag swaps the whole car; local
+     * transforms are preserved exactly. */
+    var full = new THREE.Group();
+    full.name = 'lod-full';
+    while (entry.group.children.length) full.add(entry.group.children[0]);
+    entry.group.add(full);
+    entry.group.add(mesh);
+    /* Match the packed car's size exactly: the primitive shapes differ
+     * (a van twin stands taller, trucks run longer), which reads as the
+     * car changing size at the swap. Scale the twin per axis to the
+     * full-detail bounds and align centers (x/z) and bottom (y). */
+    entry.group.updateWorldMatrix(true, false);
+    full.updateMatrixWorld(true);
+    var inv = new THREE.Matrix4().copy(entry.group.matrixWorld).invert();
+    var m4 = new THREE.Matrix4();
+    var fullBox = new THREE.Box3();
+    full.traverse(function (o) {
+      if (!o.isMesh || !o.geometry || o.name === 'contact-shadow') return;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      m4.multiplyMatrices(inv, o.matrixWorld);
+      fullBox.union(o.geometry.boundingBox.clone().applyMatrix4(m4));
+    });
+    mesh.geometry.computeBoundingBox();
+    var twinBox = mesh.geometry.boundingBox;
+    if (!fullBox.isEmpty() && twinBox) {
+      var fs = fullBox.getSize(new THREE.Vector3());
+      var ts = twinBox.getSize(new THREE.Vector3());
+      if (ts.x > 0 && ts.y > 0 && ts.z > 0 && fs.x > 0 && fs.y > 0 && fs.z > 0) {
+        mesh.scale.set(fs.x / ts.x, fs.y / ts.y, fs.z / ts.z);
+        var fc = fullBox.getCenter(new THREE.Vector3());
+        var tc = twinBox.getCenter(new THREE.Vector3());
+        mesh.position.set(
+          fc.x - tc.x * mesh.scale.x,
+          fullBox.min.y - twinBox.min.y * mesh.scale.y,
+          fc.z - tc.z * mesh.scale.z
+        );
+      }
+    }
+    entry.full = full;
+    entry.twin = mesh;
+    entry.far = false;
+    entries.push(entry);
+  }
+
+  function evaluate(camera) {
+    if (!active()) { pending.length = 0; return; }
+    /* Outside play (menu, intro cards) frames are not interaction-
+     * critical, so twins build fast there and round start stays clean;
+     * during play only a couple per frame, for late traffic spawns. */
+    var st = RC.app && typeof RC.app.getState === 'function' ? RC.app.getState() : 'play';
+    var budget = st === 'play' ? BUILD_PER_FRAME : MENU_BUILD_PER_FRAME;
+    while (pending.length && budget-- > 0) {
+      var next = pending.shift();
+      if (build(next) === 'defer') { pending.push(next); break; }
+    }
+    if (!camera) return;
+    var ps = RC.player && RC.player.state;
+    var driven = ps && ps.mode === 'driving' && ps.car ? ps.car.mesh : null;
+    var cx = camera.position.x, cz = camera.position.z;
+    for (var i = entries.length - 1; i >= 0; i--) {
+      var e = entries[i];
+      if (!e.group.parent) { entries.splice(i, 1); continue; }
+      if (!e.group.visible || e.group === driven) continue;
+      e.group.getWorldPosition(tmp);
+      var dx = tmp.x - cx, dz = tmp.z - cz;
+      var d2 = dx * dx + dz * dz;
+      var far = e.far ? d2 > NEAR * NEAR : d2 > FAR * FAR;
+      if (far === e.far) continue;
+      e.far = far;
+      e.full.visible = !far;
+      e.twin.visible = far;
+    }
+  }
+
+  function installWrap() {
+    if (wrapped || !RC.core || !RC.core.renderer) return;
+    var r = RC.core.renderer;
+    var orig = r.render.bind(r);
+    r.render = function (scene, camera) {
+      evaluate(camera);
+      orig(scene, camera);
+    };
+    wrapped = true;
+  }
+
+  function attach(group, factory) {
+    if (!group || typeof factory !== 'function') return;
+    if (RC.core && RC.core.weak === false) return;   /* hardware: never */
+    pending.push({ group: group, factory: factory });
+    installWrap();
+  }
+  function update() {
+    installWrap();
+    evaluate(RC.camera && RC.camera.camera);
+  }
+
+  return { attach: attach, update: update };
+})()
