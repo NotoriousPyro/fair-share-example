@@ -1664,6 +1664,10 @@ RC.hud = (function () {
       cardSuppressed = false;
     }
     root.style.display = v ? 'block' : 'none';
+    /* Re-measure when the HUD comes back: a turn while paused ran the
+       resize placement while the HUD was hidden (every rect zero), which
+       left the dash at the viewport middle, under the map. */
+    if (v && lastCockpit) applyDashPlacement(true);
   }
 
   function setMuted(m) {
