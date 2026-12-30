@@ -25,9 +25,10 @@
  *
  * Hit classification seam: a shootable object carries
  * userData.weaponTarget = 'car' | 'prop' | 'person' on itself or on one
- * of its ancestors (the world join tags vehicles, props and pedestrian
- * roots; never tag the player's own model). Untagged geometry (walls,
- * ground) stops the bullet without damage. A hit car or prop gets a
+ * of its ancestors (the pedestrian module tags its roots, this module
+ * marks the cars below; never tag the player's own model). Untagged
+ * geometry (walls, ground) stops the bullet without damage. A hit car
+ * or prop gets a
  * spark decal at the impact point plus an impact sound. A hit person
  * tips over away from the shooter over 0.5 s — non-graphic, no wound
  * detail — once (userData.shotDown guards repeats), and an optional
@@ -148,6 +149,8 @@ RC.weapons = (function () {
   var fireHoldUntilRelease = false; /* a press that closed a card is not a shot */
   var downInfo = null;
   var effects = [];
+  var worldTagT = 0;       /* s until the next parked-car scan */
+  var sparkMap = null;     /* one radial texture shared by all sparks */
   var flash = null;
   var gunBuffer = null;
   var gunContext = null;
@@ -229,6 +232,64 @@ RC.weapons = (function () {
       if (Math.sqrt(dx * dx + dz * dz) <= radius) n++;
     });
     return n;
+  }
+
+  /* ---- car target marking ----
+   * Only the pedestrian module tags its roots, so a shot at a car
+   * stopped dead on untagged bodywork: no spark, no sound. Mark the
+   * car roots here from the lists the other modules already expose —
+   * moving traffic, the player's own car, the standing twins player.js
+   * leaves when he takes a foreign car, the world group's parked cars
+   * (the same position rule player.js uses to find them) and the
+   * dealership's display cars. A taken car keeps its tag when it
+   * leaves the world group. The walking player stands in no list, so
+   * his own model is never tagged. */
+
+  function markCar(root) {
+    if (root && root.userData && !root.userData.weaponTarget) {
+      root.userData.weaponTarget = 'car';
+    }
+  }
+
+  function tagMovingCars() {
+    var vehicles = (RC.traffic && RC.traffic.vehicles) || [];
+    for (var i = 0; i < vehicles.length; i++) {
+      if (vehicles[i]) markCar(vehicles[i].mesh);
+    }
+    if (RC.car) markCar(RC.car.mesh);
+    if (!scene) return;
+    var kids = scene.children;
+    for (var k = 0; k < kids.length; k++) {
+      if (kids[k].name === 'standing-car') markCar(kids[k]);
+      else if (kids[k].userData && kids[k].userData.roadblock) {
+        markCar(kids[k]);   /* police roadblock cruisers */
+      }
+    }
+  }
+
+  function tagWorldCars() {
+    if (!scene || typeof scene.getObjectByName !== 'function') return;
+    var world = scene.getObjectByName('world');
+    if (!world) return;
+    var entries = (RC.data && RC.data.parkedCars) || [];
+    var kids = world.children;
+    for (var i = 0; i < kids.length; i++) {
+      var o = kids[i];
+      if (o.name && o.name.indexOf('dealership-stock-') === 0) {
+        markCar(o);
+        continue;
+      }
+      if (!o.children.length) continue;
+      for (var e = 0; e < entries.length; e++) {
+        var en = entries[e];
+        if (en && typeof en.x === 'number' &&
+            Math.abs(o.position.x - en.x) < 0.75 &&
+            Math.abs(o.position.z - en.z) < 0.75) {
+          markCar(o);
+          break;
+        }
+      }
+    }
   }
 
   /* ---- crime reporting ---- */
@@ -401,6 +462,13 @@ RC.weapons = (function () {
     return new THREE.CanvasTexture(c);
   }
 
+  /* Made once and kept: every impact spark shares this one radial
+     texture, so a burst of sparks never allocates or leaks canvases. */
+  function sparkTexture() {
+    if (!sparkMap) sparkMap = flashTexture();
+    return sparkMap;
+  }
+
   function ensureFlash() {
     if (flash || !scene || !camera) return flash;
     var mesh = new THREE.Mesh(
@@ -446,8 +514,8 @@ RC.weapons = (function () {
     var mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(0.3, 0.3),
       new THREE.MeshBasicMaterial({
-        color: 0xffb347, transparent: true, opacity: 0.95,
-        blending: THREE.AdditiveBlending, depthWrite: false
+        color: 0xffb347, map: sparkTexture(), transparent: true,
+        opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false
       })
     );
     mesh.userData.weaponEffect = true;
@@ -863,6 +931,9 @@ RC.weapons = (function () {
     for (var i = 0; i < hits.length; i++) {
       var obj = hits[i].object;
       if (obj.userData && obj.userData.weaponEffect) continue;
+      /* the shared parked-car lamp and shadow batches sit in front of
+         the bodywork; the bullet passes through them to the car */
+      if (/^parked-car-/.test(obj.name || '')) continue;
       var tag = tagOf(obj);
       if (!tag) break;  /* untagged geometry stops the bullet */
       var normal = new THREE.Vector3(0, 1, 0);
@@ -905,6 +976,12 @@ RC.weapons = (function () {
   function update(dt) {
     if (!(dt > 0)) return;
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
+
+    /* fresh car tags before the fire poll below; the world group is
+       static within a round, so its scan runs twice a second */
+    tagMovingCars();
+    worldTagT -= dt;
+    if (worldTagT <= 0) { worldTagT = 0.5; tagWorldCars(); }
 
     var down = fireKeyDown();
     /* a press that closed a card is not a shot: the keyup listener
@@ -1000,6 +1077,13 @@ RC.weapons = (function () {
 
   function equip(options) {
     discover(options);
+    /* Fixed pool at init: the muzzle flash lamp joins the scene here,
+       at intensity 0, never on the first shot. Adding a light at runtime
+       rebuilds every lit shader (~30 programs, a visible freeze), so the
+       light count must never change mid-game. ensureFlash is idempotent. */
+    ensureFlash();
+    tagMovingCars();
+    worldTagT = 0;  /* the first update frame scans the world group */
     initAmmo();
     buildPickups();
     state.equipped = true;
