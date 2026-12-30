@@ -761,6 +761,18 @@
       mesh.position.set(x, y, z);
       g.add(mesh);
     }
+    /* Base-centre origin for the shell kinds: centre the built bounds on
+       X/Z and put their bottom at Y=0, so the part rests on the ground
+       when it breaks off and tumbles. */
+    function recenter() {
+      var bb = new THREE.Box3().setFromObject(g);
+      var c = bb.getCenter(new THREE.Vector3());
+      g.children.forEach(function (m) {
+        m.position.x -= c.x;
+        m.position.z -= c.z;
+        m.position.y -= bb.min.y;
+      });
+    }
     if (kind === 'mirror') {
       /* Right stalk. Reflect the group on X for the driver's side. */
       box(g, 0.12, 0.04, 0.055, trim, 0.055, -0.02, 0).rotation.z = 0.28;
@@ -836,6 +848,48 @@
         box(g, 0.055, 0.042, 0.72, trim, side * 0.32, -0.094, -0.41).rotation.x = -0.11;
         box(g, 0.085, 0.04, 0.14, steel, side * 0.54, -0.081, -0.045);
       });
+    } else if (kind === 'door') {
+      /* Front door shell, sedan scale: outer skin, inner card, beltline,
+         window frame with glass, handle and hinge pads. */
+      box(g, 0.05, 0.58, 0.95, paint, 0.045, 0.04, 0);           /* outer skin */
+      box(g, 0.04, 0.50, 0.86, trim, -0.04, 0.08, 0);            /* inner card */
+      box(g, 0.16, 0.03, 0.97, trim, 0, 0.60, 0);                 /* beltline cap */
+      box(g, 0.14, 0.04, 0.95, trim, 0, 0, 0);                    /* bottom sill */
+      [-0.45, 0.45].forEach(function (z) {
+        box(g, 0.05, 0.34, 0.05, trim, 0.045, 0.63, z);          /* window pillars */
+      });
+      box(g, 0.05, 0.04, 0.95, trim, 0.045, 0.93, 0);             /* window top rail */
+      box(g, 0.02, 0.28, 0.84, material(0x416575, 0.20, 0.28), 0.045, 0.65, 0); /* glass */
+      box(g, 0.03, 0.035, 0.16, steel, 0.075, 0.50, 0.28);       /* handle */
+      [0.15, 0.45].forEach(function (y) {
+        box(g, 0.06, 0.05, 0.06, steel, 0, y, -0.47);             /* hinge pads */
+      });
+      recenter();
+    } else if (kind === 'trunk') {
+      /* Trunk lid shell, sedan scale: crowned skin, underside ribs,
+         edge trim, latch, hinge pads and a plate recess. */
+      var lid = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.035, 0.72, 12, 1, 6), paint);
+      g.add(lid);
+      lid.position.set(0, 0.0475, 0);
+      var lv = lid.geometry.attributes.position;
+      for (var q = 0; q < lv.count; q++) {
+        var lu = lv.getX(q) / 0.78, lw = lv.getZ(q) / 0.36;
+        lv.setY(q, lv.getY(q) - 0.045 * lu * lu - 0.02 * lw * lw);
+      }
+      lid.geometry.computeVertexNormals();
+      [-0.55, 0.55].forEach(function (x) {
+        box(g, 0.05, 0.03, 0.66, trim, x, -0.025, 0);             /* underside ribs */
+      });
+      box(g, 1.2, 0.03, 0.05, trim, 0, -0.025, 0);                /* cross rib */
+      [-0.79, 0.79].forEach(function (x) {
+        box(g, 0.04, 0.03, 0.74, trim, x, 0.02, 0);               /* edge trim */
+      });
+      box(g, 0.14, 0.05, 0.08, steel, 0, -0.03, 0.34);            /* latch */
+      [-0.45, 0.45].forEach(function (x) {
+        box(g, 0.10, 0.04, 0.06, steel, x, -0.04, -0.36);         /* hinge pads */
+      });
+      box(g, 0.44, 0.012, 0.24, trim, 0, 0.054, 0.10);            /* plate recess */
+      recenter();
     } else {
       throw new Error('Unknown crash part: ' + kind);
     }
