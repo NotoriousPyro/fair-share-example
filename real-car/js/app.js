@@ -23,6 +23,8 @@ RC.app = (function () {
   var playViewWarmedIntro = false; /* and one on the first intro frame */
   var warmCam = null;
   var shaderQueue = null;    /* meshes whose shaders the menu still has to build */
+  var chaseParts = null;     /* a police car and smoke, never drawn, see below */
+  var chaseBuilt = false;
 
   function el(tag, className, text) {
     var e = document.createElement(tag);
@@ -77,6 +79,37 @@ RC.app = (function () {
     cam.updateMatrixWorld(true);
   }
 
+  /* The first police car and the first smoke come into being mid-chase,
+     about 8 ms for each of their four shaders. So one of each is made
+     here, with the materials of police.js (ensurePoliceGlow) and garage.js
+     (initSmoke). It is never in the scene, and never disposed: three.js
+     drops a shader together with the last material that uses it. */
+  function makeChaseParts() {
+    if (chaseParts) return;
+    chaseParts = RC.models.vehicles.cruiser();
+    [RC.policeGlowRed, RC.policeGlowBlue].forEach(function (asset) {
+      if (!asset) return;
+      chaseParts.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
+        map: asset.texture(), transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, fog: false, toneMapped: false
+      })));
+    });
+    chaseParts.add(new THREE.Sprite(new THREE.SpriteMaterial({
+      map: RC.policeGlowRed ? RC.policeGlowRed.texture() : null,
+      transparent: true, depthWrite: false
+    })));
+  }
+
+  /* For a round started before the menu got to them. */
+  function buildChaseShaders() {
+    if (chaseBuilt) return;
+    chaseBuilt = true;
+    makeChaseParts();
+    var part = Object.create(RC.core.scene);
+    part.traverse = function (visit) { chaseParts.traverse(visit); };
+    RC.core.renderer.compile(part, RC.camera.camera);
+  }
+
   /* The warm-up renders only cover what the start view shows. A shop or
      the airport coming into view on the first turn would build its shaders
      right then, about 0.08 s each. So the menu builds the rest too: one
@@ -87,7 +120,8 @@ RC.app = (function () {
       /* one mesh for each material and way of drawing it */
       var seen = {};
       shaderQueue = [];
-      scene.traverse(function (o) {
+      makeChaseParts();
+      [scene, chaseParts].forEach(function (root) { root.traverse(function (o) {
         [].concat(o.material || []).forEach(function (m) {
           var key = [m.uuid, o.receiveShadow, !!o.isInstancedMesh, !!o.instanceColor,
             !!o.isSkinnedMesh].join();
@@ -95,7 +129,7 @@ RC.app = (function () {
           seen[key] = true;
           shaderQueue.push(o);
         });
-      });
+      }); });
     }
     if (!shaderQueue.length) return;
     /* compile() takes lights and fog from the scene it is given, but builds
@@ -310,6 +344,7 @@ RC.app = (function () {
     RC.camera.setMode(save.cameraMode);
     RC.camera.snap(RC.car.state);
     if (!playViewWarmed) RC.arrest.warmUp(RC.camera.camera);
+    buildChaseShaders();
     RC.hud.update(RC.car.state);
     setState('play');
   }
