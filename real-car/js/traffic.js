@@ -84,6 +84,15 @@
  *   narrow country road (8 m) the car ahead stops and pulls over about a
  *   meter toward the edge and the siren vehicle squeezes past close —
  *   the road leaves no more room (maker choice, stands in the goal).
+ * - Hardware van batching: on a real GPU (RC.core.weak === false) the
+ *   packed van's body, four wheels and contact shadow draw through one
+ *   shared InstancedMesh per part across the fleet. Only parts inside
+ *   the drawing camera's frustum are batched, at render time; the rest
+ *   keep their own culled draws. Each van keeps its own meshes and they
+ *   stay visible between frames — only inside the render call are
+ *   batched parts hidden and the batches shown, so shots and scene
+ *   walks are unchanged. Taillights and burnt-out vans keep their own
+ *   draws. Weak mode never enters this path.
  * - Speeds per road class (map sec.4, calmed): city ~12 m/s, country
  *   ~18, highway ~24, ramps ~11, slower through intersections.
  *
@@ -144,6 +153,12 @@ RC.traffic = (function () {
   var MIN_SPAWN_DIST_CAR = 12;
   var VIEW_SPHERE_R = 4;
   var viewPos = null, viewFrustum = null, viewMatrix = null, viewSphere = null;
+  /* Hardware van batching state (see the block above init). */
+  var vanBatches = {};       /* part name -> { mesh, capacity, shown } */
+  var vanEntries = [];       /* { v, parts: [{ mesh, batch, mat, visible, batched }] } */
+  var vanWrapInstalled = false;
+  var vanFrustum = null, vanProjMatrix = null, vanSphere = null;
+  var VAN_PART_NAME = /^(body|contact-shadow|wheel-(front|back)-(left|right))$/;
 
   /* Physical road checks see active vehicles and retained wrecks. Dead
      AI entries are ignored; a wreck stays solid after its AI is retired. */
@@ -2564,6 +2579,236 @@ RC.traffic = (function () {
     });
   }
 
+  /* ---------- hardware-side van batching ----------
+   * On a real GPU every traffic van draws its body, four wheels and
+   * contact shadow as six separate calls. The packed van parts are
+   * byte-identical across the fleet, so one InstancedMesh per part
+   * draws every batched van at once. Each van keeps its own meshes and
+   * they stay visible between frames — only inside the render call are
+   * the batched parts hidden and the shared batches shown, so shots,
+   * rays and every system that walks the scene find the car exactly as
+   * before. A van whose part material changes (a burnt-out car wears
+   * charred clones) leaves the batch and keeps its own draws; a van
+   * that leaves the fleet list (despawned or taken by the player) is
+   * unbatched the same frame. Taillights are never batched: each
+   * van's brake glow is its own material. Weak mode never enters any
+   * of this — the far-detail twins own the vans there. */
+
+  function hardwareGPU() {
+    return !!(RC.core && RC.core.weak === false);
+  }
+
+  function vanVisibleChain(o) {
+    for (var p = o; p; p = p.parent) {
+      if (!p.visible) return false;
+    }
+    return true;
+  }
+
+  /* the packed van layout only: body, four wheel meshes, shadow blob */
+  function vanBatchParts(mesh) {
+    var parts = [];
+    mesh.traverse(function (o) {
+      if (o.isMesh && VAN_PART_NAME.test(o.name)) parts.push(o);
+    });
+    return parts.length === 6 ? parts : null;
+  }
+
+  function makeVanBatch(name, part) {
+    var mesh = new THREE.InstancedMesh(part.geometry.clone(), part.material.clone(), 32);
+    mesh.name = 'traffic-van-' + name + '-batch';
+    /* render-only proxy: scene rays find each van's own meshes */
+    mesh.raycast = function () {};
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    /* matrices are rewritten every frame; a batch bounding sphere
+       would either cull visible vans or draw the whole map */
+    mesh.frustumCulled = false;
+    mesh.castShadow = part.castShadow;
+    mesh.receiveShadow = part.receiveShadow;
+    mesh.renderOrder = part.renderOrder;
+    mesh.count = 0;
+    mesh.visible = false;
+    scene.add(mesh);
+    var b = { mesh: mesh, capacity: 32, shown: false };
+    vanBatches[name] = b;
+    return b;
+  }
+
+  function growVanBatch(b) {
+    var old = b.mesh;
+    var mesh = new THREE.InstancedMesh(old.geometry, old.material, b.capacity * 2);
+    mesh.name = old.name;
+    mesh.raycast = function () {};
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.castShadow = old.castShadow;
+    mesh.receiveShadow = old.receiveShadow;
+    mesh.renderOrder = old.renderOrder;
+    mesh.count = old.count;
+    mesh.instanceMatrix.array.set(old.instanceMatrix.array.subarray(0, old.count * 16));
+    mesh.visible = old.visible;
+    scene.add(mesh);
+    scene.remove(old);
+    if (typeof old.dispose === 'function') old.dispose();
+    b.mesh = mesh;
+    b.capacity *= 2;
+  }
+
+  function vanEntry(v) {
+    for (var i = 0; i < vanEntries.length; i++) {
+      if (vanEntries[i].v === v) return vanEntries[i];
+    }
+    return null;
+  }
+
+  function registerVan(v) {
+    var meshes = vanBatchParts(v.mesh);
+    if (!meshes) return;
+    var e = { v: v, parts: [] };
+    for (var i = 0; i < meshes.length; i++) {
+      var m = meshes[i];
+      e.parts.push({
+        mesh: m,
+        batch: vanBatches[m.name] || makeVanBatch(m.name, m),
+        mat: m.material,
+        visible: m.visible,
+        batched: true
+      });
+    }
+    vanEntries.push(e);
+    installVanWrap();
+  }
+
+  function unbatchVan(e) {
+    for (var i = 0; i < e.parts.length; i++) {
+      var p = e.parts[i];
+      if (p.batched) {
+        p.mesh.visible = p.visible;
+        p.batched = false;
+      }
+    }
+  }
+
+  function clearVanBatches() {
+    for (var i = 0; i < vanEntries.length; i++) unbatchVan(vanEntries[i]);
+    vanEntries.length = 0;
+    for (var key in vanBatches) {
+      vanBatches[key].mesh.count = 0;
+      vanBatches[key].mesh.visible = false;
+    }
+  }
+
+  /* Once per frame, after every vehicle has its final pose: drop vans
+   * that left the fleet, unbatch parts whose material changed, register
+   * new vans and refresh their world matrices. The instance matrices
+   * themselves are written at render time, where the camera is known. */
+  function syncVanBatches() {
+    if (!hardwareGPU() || !scene) return;
+    var i, j, e, p;
+    for (i = vanEntries.length - 1; i >= 0; i--) {
+      e = vanEntries[i];
+      if (e.v.dead || !e.v.mesh || !e.v.mesh.parent ||
+          (vehicles.indexOf(e.v) < 0 && wrecks.indexOf(e.v) < 0)) {
+        unbatchVan(e);
+        vanEntries.splice(i, 1);
+        continue;
+      }
+      /* a burnt-out van wears charred material clones: its parts keep
+         their own draws from then on */
+      for (j = 0; j < e.parts.length; j++) {
+        p = e.parts[j];
+        if (p.batched && p.mesh.material !== p.mat) {
+          p.mesh.visible = p.visible;
+          p.batched = false;
+        }
+      }
+    }
+    for (i = 0; i < vehicles.length; i++) {
+      var v = vehicles[i];
+      if (v.type === 'van' && !v.dead && v.mesh && v.mesh.parent && !vanEntry(v)) {
+        registerVan(v);
+      }
+    }
+    for (i = 0; i < vanEntries.length; i++) {
+      vanEntries[i].v.mesh.updateMatrixWorld(true);
+    }
+  }
+
+  /* Render time, camera known: write one instance per batched part
+   * inside the drawing camera's frustum and hide that part, so the
+   * shared batch draws it instead. A part outside the frustum is left
+   * visible and untouched — the renderer culls it from the main pass
+   * and still draws it into the shadow map exactly as before. Vans
+   * under a hidden root (card vignettes) stay out entirely. Between
+   * renders every van is back to its own meshes, so shots and scene
+   * walks see the old tree. */
+  function renderVanBatches(camera) {
+    if (!vanFrustum) {
+      vanFrustum = new THREE.Frustum();
+      vanProjMatrix = new THREE.Matrix4();
+      vanSphere = new THREE.Sphere();
+    }
+    camera.updateMatrixWorld();
+    vanProjMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    vanFrustum.setFromProjectionMatrix(vanProjMatrix);
+    var i, j, key, e, p, b;
+    for (key in vanBatches) {
+      vanBatches[key].mesh.count = 0;
+      vanBatches[key].shown = false;
+    }
+    for (i = 0; i < vanEntries.length; i++) {
+      e = vanEntries[i];
+      for (j = 0; j < e.parts.length; j++) {
+        p = e.parts[j];
+        if (!p.batched) continue;
+        /* same tests the renderer itself applies per object: an
+           invisible ancestor prunes the subtree, layers cull per object */
+        if (!vanVisibleChain(p.mesh) || !p.mesh.layers.test(camera.layers)) continue;
+        if (!p.mesh.geometry.boundingSphere) p.mesh.geometry.computeBoundingSphere();
+        vanSphere.copy(p.mesh.geometry.boundingSphere).applyMatrix4(p.mesh.matrixWorld);
+        if (!vanFrustum.intersectsSphere(vanSphere)) continue;
+        b = p.batch;
+        if (b.mesh.count >= b.capacity) growVanBatch(b);
+        b.mesh.setMatrixAt(b.mesh.count++, p.mesh.matrixWorld);
+        p.mesh.visible = false;
+        b.shown = true;
+      }
+    }
+    for (key in vanBatches) {
+      b = vanBatches[key];
+      b.mesh.instanceMatrix.needsUpdate = true;
+      b.mesh.visible = b.shown && b.mesh.count > 0;
+    }
+  }
+
+  function restoreVanBatches() {
+    var i, j, key;
+    for (i = 0; i < vanEntries.length; i++) {
+      var e = vanEntries[i];
+      for (j = 0; j < e.parts.length; j++) {
+        var p = e.parts[j];
+        if (p.batched) p.mesh.visible = p.visible;
+      }
+    }
+    for (key in vanBatches) vanBatches[key].mesh.visible = false;
+  }
+
+  function installVanWrap() {
+    if (vanWrapInstalled || !RC.core || !RC.core.renderer) return;
+    var r = RC.core.renderer;
+    var orig = r.render.bind(r);
+    r.render = function (s, camera) {
+      var on = vanEntries.length > 0 && hardwareGPU() && !!camera;
+      if (on) renderVanBatches(camera);
+      try {
+        orig(s, camera);
+      } finally {
+        if (on) restoreVanBatches();
+      }
+    };
+    vanWrapInstalled = true;
+  }
+
   function init(s) {
     scene = s || null;
     buildGraphData();
@@ -2571,6 +2816,7 @@ RC.traffic = (function () {
   }
 
   function reset() {
+    clearVanBatches();
     for (var i = 0; i < vehicles.length; i++) removeVehicle(vehicles[i]);
     /* keep the same array objects: the exported references must stay
        live across resets */
@@ -2647,6 +2893,7 @@ RC.traffic = (function () {
        are recycled (cheap when at target: three count passes) */
     maintain();
     updateSiren();
+    syncVanBatches();
   }
 
   return {
