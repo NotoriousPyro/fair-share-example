@@ -237,6 +237,8 @@ RC.fenceShop = (function () {
       hintEl.className = 'shop-msg dealership-msg';
       document.body.appendChild(hintEl);
     }
+    /* Keep the centred desktop hint clear of the 300px stock panel. */
+    hintEl.style.left = window.innerWidth > 760 && window.innerHeight > 500 ? 'max(50%, 510px)' : '';
     hintEl.style.top = compactPhone() && !document.body.classList.contains('on-foot') ? '58.5vh' : '';
     if (hintEl.textContent !== text) hintEl.textContent = text;
     hintEl.style.display = text ? '' : 'none';
