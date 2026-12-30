@@ -496,6 +496,22 @@ RC.traffic = (function () {
     return passTarget;
   }
 
+  /* The right dodge needs a clear corridor: a vehicle ahead in or beside
+     the lane would be clipped while the car moves sideways through the
+     gap — the keep-distance loop below only looks along the lane. */
+  function dodgeClear(v, f) {
+    for (var i = 0; i < vehicles.length; i++) {
+      var w = vehicles[i];
+      if (w === v || w.dead) continue;
+      var wx = w.x - v.x, wz = w.z - v.z;
+      var wa = wx * f.x + wz * f.z;
+      if (wa < -4 || wa > 35) continue;
+      var wl = wx * -f.z + wz * f.x;
+      if (wl > -2.5 && wl < 2.5) return false;
+    }
+    return true;
+  }
+
   function updateVehicle(v, dt) {
     var key = edgeKey(v.edge.a, v.edge.b);
     var poly = polylines[key];
@@ -578,6 +594,21 @@ RC.traffic = (function () {
         ppx * ppx + ppz * ppz < 45 * 45 &&
         Math.abs(ppx * -f.z + ppz * f.x) < 2.8;
     }
+    /* The player's lateral half-extent along this car's lateral axis,
+       and whether he stands turned across the road (heading over ~30
+       degrees off this car's axis). A turned body reaches far into the
+       lane although his centre may sit outside it; a player parked
+       along the road keeps his width only. Box from the player car's
+       collision circles: r 1.05 at +/-1.25 along the heading. */
+    var latHalf = 1.05, turned = false;
+    if (pp && RC.car && RC.car.state && typeof RC.car.state.heading === 'number') {
+      var ph = RC.car.state.heading;
+      var ux = -Math.sin(ph), uz = -Math.cos(ph);
+      var nlx = -f.z, nlz = f.x;
+      latHalf = 1.05 * Math.abs(-Math.cos(ph) * nlx + Math.sin(ph) * nlz) +
+                2.3 * Math.abs(ux * nlx + uz * nlz);
+      turned = Math.abs(ux * f.x + uz * f.z) < 0.87;
+    }
     if (pp && !passingPlayer && RC.car && RC.car.state && typeof RC.car.state.heading === 'number') {
       var cst = RC.car.state;
       var pvx = -Math.sin(cst.heading) * cst.speed;
@@ -589,9 +620,16 @@ RC.traffic = (function () {
         var tStar = -(rx2 * rvx + rz2 * rvz) / rr;
         if (tStar > 0 && tStar < 3) {
           var cx = rx2 + rvx * tStar, cz = rz2 + rvz * tStar;
-          if (cx * cx + cz * cz < 2.6 * 2.6) {
+          var thr = 2.6 + Math.max(0, latHalf - 1.05);
+          if (cx * cx + cz * cz < thr * thr) {
+            var plS2 = rx2 * -f.z + rz2 * f.x;
+            var turnedClear = turned &&
+              (plS2 + latHalf <= -1.25 || plS2 - latHalf >= 1.25);
             var room = widthOf(cls) / 2 - LANE - 1.0;
-            if (midOvertake) {
+            if (turnedClear) {
+              /* turned body clear of this lane on both sides: no dodge,
+                 no stop — the car passes with room to spare */
+            } else if (midOvertake) {
               /* mid-pass: hold the lane and stop rather than steer
                  back into the vehicle being passed */
               v.swerveTarget = v.swerve;
@@ -607,7 +645,7 @@ RC.traffic = (function () {
                  back into the player's path. A siren unit with a
                  parked player ahead keeps its lane instead — the
                  overtake passes them, and the stop below still guards. */
-              if (!parkedPlayerAhead) {
+              if (!parkedPlayerAhead && !turned && dodgeClear(v, f)) {
                 v.swerveTarget = Math.min(room, 1.2 + (3 - tStar) * 0.8);
               }
               if (tStar < 0.6) {
@@ -653,7 +691,15 @@ RC.traffic = (function () {
          its collision projection swerves it clear rather than
          stopping dead and deadlocking the road. */
       var stopLeft = sirenUnit ? -2.7 : -1.5;
-      if (dist < 4.2 && ahead > -0.5 && plSigned > stopLeft && plSigned < 2.6) {
+      /* The bounds read the player's body edges, not his centre, so a
+         turned body reaching into the lane still stops the car; for a
+         player parked along the road they reduce to the centre bounds
+         exactly. The turned clause stops for any body within a car
+         width plus margin of this car's corridor. */
+      var nearL = plSigned + latHalf, nearR = plSigned - latHalf;
+      var inStop = (nearL > stopLeft + 1.05 && nearR < 1.55) ||
+                   (turned && nearL > -1.25 && nearR < 1.25);
+      if (dist < 4.2 + Math.max(0, latHalf - 1.05) && ahead > -0.5 && inStop) {
         if (midOvertake) v.swerveTarget = v.swerve;   /* hold the pass lane */
         v.speed = 0;
         placeVehicle(v);
@@ -671,7 +717,9 @@ RC.traffic = (function () {
          a peripheral obstacle and its collision projection swerves it
          clear instead of stopping dead and deadlocking the junction. */
       var slowLeft = sirenUnit ? -2.7 : -1.0;
-      if (ahead > 0 && dist < 14 && plSigned > slowLeft && plSigned < 3.2) {
+      var inSlow = (nearL > slowLeft + 1.05 && nearR < 2.15) ||
+                   (turned && nearL > -1.25 && nearR < 1.25);
+      if (ahead > 0 && dist < 14 && inSlow) {
         target = Math.min(target, Math.max(0, (dist - 5.5) * 1.2));
       }
     }
@@ -731,17 +779,21 @@ RC.traffic = (function () {
       }
     }
 
-    /* keep distance from other vehicles ahead */
+    /* keep distance from other vehicles ahead — the gate reaches out by
+       the braking distance, and the target never exceeds the speed the
+       car can still shed before the gap closes, so even a full-speed
+       approach to a stopped vehicle stops short of it */
     for (var i = 0; i < vehicles.length; i++) {
       var o = vehicles[i];
       if (o === v || o.dead) continue;
       var ox = o.x - v.x, oz = o.z - v.z;
       var od = Math.sqrt(ox * ox + oz * oz);
-      if (od > 0.01 && od < 10) {
+      if (od > 0.01 && od < 10 + v.speed * v.speed / (2 * BRAKE)) {
         var oahead = ox * f.x + oz * f.z;
         var olateral = Math.abs(ox * -f.z + oz * f.x);
         if (oahead > 0 && olateral < 2.5) {
-          target = Math.min(target, Math.max(0, (od - 5) * 1.1));
+          target = Math.min(target, Math.max(0, (od - 5) * 1.1),
+                            Math.sqrt(2 * BRAKE * Math.max(0, od - 5)));
         }
       }
     }
