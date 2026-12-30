@@ -54,9 +54,7 @@
  *                  of pixels; a dropped chimney changes the roofline,
  *                  which ruling M-2032 forbids). Silhouettes (walls,
  *                  roofs, canopies, signs, corner trims, chimneys) stay
- *                  identical in every band. Far levels also skip the
- *                  shadow pass: their detached bases linger in menu haze.
- *                  Full and mid levels keep their shadows.
+ *                  identical in every band.
  * Doors sit on the ground line in every band (plan addendum 41): the
  * doorstep is a low threshold plate in front of the door slab, not a
  * deep plinth — the old 1 m deep step hid the door's bottom 0.2 m and
@@ -157,11 +155,6 @@
     [['full', 0], ['mid', LOD_MID], ['far', LOD_FAR]].forEach(function (level) {
       buildingBand = level[0];
       var g = buildLevel(level[0]);
-      if (level[0] === 'far') {
-        /* Distant bases linger in menu haze; driving is already beyond
-           the shadow camera at this band. Nearby bands keep their shadows. */
-        g.traverse(function (o) { if (o.isMesh) o.castShadow = false; });
-      }
       if (level[0] === 'full') full = g;
       lod.addLevel(g, level[1]);
     });
