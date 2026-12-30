@@ -668,9 +668,7 @@ RC.weapons = (function () {
     }
     staggerT = 0;
   }
-  function playerBlastHarm(distance) {
-    if (!(distance >= 0) || distance >= PLAYER_BLAST_RADIUS) return;
-    var intensity = 1 - distance / PLAYER_BLAST_RADIUS;
+  function applyPlayerHarm(intensity) {
     if (RC.carFirefx && typeof RC.carFirefx.playerBlastFlash === 'function') {
       RC.carFirefx.playerBlastFlash(intensity);
     }
@@ -718,6 +716,19 @@ RC.weapons = (function () {
         t: BLOOD_POOL_TIME, dur: BLOOD_POOL_TIME
       });
     }
+  }
+
+  function playerBlastHarm(distance) {
+    if (!(distance >= 0) || distance >= PLAYER_BLAST_RADIUS) return;
+    applyPlayerHarm(1 - distance / PLAYER_BLAST_RADIUS);
+  }
+
+  /* A police round that reaches the player hurts in the same language
+     as a blast at close range: the vignette edge and the voice always,
+     and on foot blood at the wound with the flinch. The crouch stays
+     shallow, as updateStagger requires for the chase camera. */
+  function playerShotHarm() {
+    applyPlayerHarm(0.75);
   }
 
   function spawnBlood(point, root, dir) {
@@ -1524,6 +1535,7 @@ RC.weapons = (function () {
     get shotAgeMs() { return nowMs() - lastFireAt; },
     addReserve: addReserve,
     syncButton: syncButton,
-    playerBlastHarm: playerBlastHarm
+    playerBlastHarm: playerBlastHarm,
+    playerShotHarm: playerShotHarm
   };
 })();
