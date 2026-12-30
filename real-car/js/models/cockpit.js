@@ -145,7 +145,7 @@ RC.models.cockpit = (function () {
 
   /* Dashboard: full-width dash with a top pad, an instrument binnacle with
      two live emissive gauges (speedo, tach - needles driven every frame
-     via userData.updateGauges) and warning lights, plus a live canvas
+     via userData.updateGauges) and a parking-brake telltale, plus a live canvas
      odometer strip under the cluster (pre-offset to the driver side,
      DRIVER_X, so the cluster sits in front of the driver seat), a center
      stack with an emissive screen, air vents and a passenger airbag
@@ -196,15 +196,31 @@ RC.models.cockpit = (function () {
     tach.position.set(0.088, 0.935, -0.674);
     cluster.add(tach);
 
-    /* warning light dots on a small strip left of the binnacle */
-    cluster.add(box(0.035, 0.15, 0.015, lambert(0x0b0d11), -0.245, 0.87, -0.6875));
-    var lights = [
-      [0xff3b30, 0.82],
-      [0xffb340, 0.87],
-      [0x34c759, 0.92]
-    ];
-    for (var i = 0; i < lights.length; i++) {
-      cluster.add(disc(0.006, lambert(0x0a0a0a, lights[i][0], 0.8), -0.245, lights[i][1], -0.679));
+    /* Parking brake: a circled P between two brake shoes. */
+    var brakeFace = makeCanvas(128, 128, function (ctx) {
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(64, 64, 40, 0, Math.PI * 2);
+      ctx.stroke();
+      for (var side = 0; side < 2; side++) {
+        ctx.beginPath();
+        ctx.arc(64, 64, 57, side * Math.PI - 0.75, side * Math.PI + 0.75);
+        ctx.stroke();
+      }
+      ctx.font = 'bold 70px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('P', 64, 89);
+    });
+    var brakeLamp;
+    if (brakeFace) {
+      cluster.add(box(0.053, 0.048, 0.015, lambert(0x0b0d11), -0.257, 0.92, -0.6875));
+      brakeLamp = new THREE.MeshBasicMaterial({
+        map: texFrom(brakeFace), transparent: true, color: 0x34383c
+      });
+      var symbol = new THREE.Mesh(new THREE.PlaneGeometry(0.041, 0.041), brakeLamp);
+      symbol.position.set(-0.257, 0.92, -0.679);
+      cluster.add(symbol);
     }
 
     /* odometer strip under the cluster: canvas digits on a dark backlit
@@ -251,6 +267,10 @@ RC.models.cockpit = (function () {
     var speedoNeedle = speedo.userData.needle;
     var tachNeedle = tach.userData.needle;
     g.userData.updateGauges = function (speedMps, rpm, odometerM) {
+      if (brakeLamp) {
+        var engaged = RC.car && RC.car.state && RC.car.state.handbrake;
+        brakeLamp.color.setHex(engaged ? 0xff392e : 0x34383c);
+      }
       var kmh = Math.abs(speedMps) * 3.6;
       speedoNeedle.rotation.z = 2.3 - Math.min(1, kmh / maxKmh) * 4.6;
       tachNeedle.rotation.z = 2.3 - Math.min(1, Math.max(0, rpm / 7000)) * 4.6;
