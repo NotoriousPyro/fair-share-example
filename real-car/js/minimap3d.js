@@ -1,0 +1,469 @@
+/* Real Car — 3D satnav minimap, visual only.
+ *
+ * RC.minimap3d = { build(panel), update(carState, force), active(),
+ *                  density(), zoom() }
+ *
+ * build(panel) puts a perspective 3D view of the road network into the
+ * hud's minimap panel and returns true; it returns false when WebGL is
+ * unavailable so the hud keeps its 2D canvas map. update(carState) renders
+ * the view — the hud calls it from its update loop; nothing self-starts.
+ * density() and zoom() expose the last road-density count and the eased
+ * zoom factor (0 = far country view, 1 = close city view) as read-only
+ * state for tests.
+ *
+ * The view is a satnav chase: a perspective camera behind the car at low
+ * height looking forward along its heading, roads drawn as flat colored
+ * ribbons on a dark ground plane, a cyan dart on the car and a yellow
+ * beacon on the active mission marker. On foot the view follows the
+ * player instead of the car (RC.player.state mirrors the active mode).
+ *
+ * Automatic zoom: every rendered frame counts the road segments within
+ * DENSITY_RADIUS of the car; a dense city grid keeps the camera close and
+ * low, sparse country or highway pulls it back and up so more road shows.
+ * The zoom eases toward its target so it never pops.
+ *
+ * Road geometry is built once from RC.world.graph (the same segment
+ * extraction as the hud's 2D map; ramp edges become arc chords from the
+ * road meshes' userData) and merged into one mesh per road class, each
+ * class on its own height layer so crossings never z-fight. All materials
+ * are unlit MeshBasicMaterial so the map reads the same day and night.
+ *
+ * Classic script, self-registers on window.RC. Needs THREE. THREE and DOM
+ * objects are created only inside functions.
+ */
+window.RC = window.RC || {};
+RC.minimap3d = (function () {
+  'use strict';
+
+  var DENSITY_RADIUS = 130;   /* meters around the car counted for zoom */
+  var SPARSE_AT = 3;          /* segments within radius => full zoom-out */
+  var DENSE_AT = 14;          /* segments within radius => full zoom-in */
+  /* Satnav tilt: the camera sits behind and above the car looking down
+     the road ahead (~35-40 degrees), so the panel reads as a map
+     instead of an edge-on strip. City stays close and low, country
+     pulls back and up to show more road. */
+  var NEAR = { dist: 30, height: 40, ahead: 20, lookY: 0 };
+  var FAR = { dist: 130, height: 110, ahead: 80, lookY: 0 };
+  var RENDER_MS = 33;         /* ~30 fps is plenty for a map */
+  var SKY_COLOR = 0x0a141d;
+  var GROUND_COLOR = 0x16232e;
+  var ROAD_Y = { street: 0.06, arterial: 0.08, country: 0.10, highway: 0.12, ramp: 0.14 };
+  /* Same widths as the real road surfaces (roads.js builds street 12,
+     arterial 16, country 8, highway 17, ramp 6 meters), so the dart
+     always sits on its road, even at the lane edge. */
+  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+  var ROAD_COLORS = {
+    arterial: 0xb0bac4, country: 0xa58355, highway: 0xe39a4e,
+    ramp: 0x7c8288, street: 0x77838e
+  };
+  var DART_COLOR = 0x62d9ff;
+  var MARKER_COLOR = 0xffd54a;
+
+  var canvas = null;
+  var renderer = null;
+  var scene = null;
+  var camera = null;
+  var lookTarget = null;
+  var groundMesh = null;
+  var roadsGroup = null;
+  var dart = null;
+  var dartBack = null;
+  var markerGroup = null;
+  var edgeDot = null;       /* the target, held at the map's edge while it is out of view */
+  var projected = null;
+  var segments = [];
+  var roadsBuilt = false;
+  var arcCache = null;
+  var zoom = 0;
+  var lastDensity = 0;
+  var lastRender = 0;
+  var lastW = 0;
+  var lastH = 0;
+
+  /* ---------- graph extraction (mirrors the hud's 2D map) ---------- */
+
+  function nodePosition(node) {
+    if (!node) return null;
+    var point = node.pos || node.position || node;
+    return point && typeof point.x === 'number' && typeof point.z === 'number' ? point : null;
+  }
+
+  function rampArcs() {
+    if (arcCache) return arcCache;
+    var sceneRef = RC.core && RC.core.scene;
+    if (!sceneRef || typeof sceneRef.traverse !== 'function') return {};
+    var found = {};
+    sceneRef.traverse(function (obj) {
+      var ud = obj.userData;
+      if (ud && ud.arc && Array.isArray(ud.edges)) {
+        ud.edges.forEach(function (pair) {
+          if (!Array.isArray(pair) || pair.length < 2) return;
+          found[pair[0] + '|' + pair[1]] = ud.arc;
+          found[pair[1] + '|' + pair[0]] = ud.arc;
+        });
+      }
+    });
+    arcCache = found;
+    return arcCache;
+  }
+
+  function readSegments() {
+    var graph = RC.world && RC.world.graph;
+    var out = [];
+    if (!graph || !graph.nodes || !graph.edges) return out;
+    var nodes = graph.nodes;
+    var byId = {};
+    function fromRef(ref) {
+      if (Array.isArray(nodes) && typeof ref === 'number') return nodes[ref];
+      return byId[ref];
+    }
+    function addNode(node, key) {
+      var point = nodePosition(node);
+      if (!point) return;
+      byId[key] = node;
+    }
+    if (Array.isArray(nodes)) {
+      nodes.forEach(function (node, index) {
+        addNode(node, node.id === undefined ? index : node.id);
+      });
+    } else {
+      Object.keys(nodes).forEach(function (id) { addNode(nodes[id], id); });
+    }
+    graph.edges.forEach(function (edge) {
+      var a = nodePosition(fromRef(edge.a));
+      var b = nodePosition(fromRef(edge.b));
+      if (!a || !b) return;
+      var segment = { a: a, b: b, kind: edge.class || edge.kind || 'street' };
+      if (typeof edge.a === 'string' && typeof edge.b === 'string') {
+        var arc = rampArcs()[edge.a + '|' + edge.b];
+        if (arc) segment.arc = arc;
+      }
+      out.push(segment);
+    });
+    return out;
+  }
+
+  /* ---------- geometry ---------- */
+
+  function pushQuad(pos, a, b, w, y) {
+    var dx = b.x - a.x;
+    var dz = b.z - a.z;
+    var len = Math.hypot(dx, dz) || 1;
+    var nx = (-dz / len) * (w / 2);
+    var nz = (dx / len) * (w / 2);
+    pos.push(a.x + nx, y, a.z + nz, a.x - nx, y, a.z - nz, b.x + nx, y, b.z + nz);
+    pos.push(a.x - nx, y, a.z - nz, b.x - nx, y, b.z - nz, b.x + nx, y, b.z + nz);
+  }
+
+  function arcChords(seg) {
+    var c = seg.arc;
+    var r = Math.hypot(seg.a.x - c.x, seg.a.z - c.z) || 1;
+    var a0 = Math.atan2(seg.a.z - c.z, seg.a.x - c.x);
+    var a1 = Math.atan2(seg.b.z - c.z, seg.b.x - c.x);
+    var diff = a1 - a0;
+    while (diff > Math.PI) diff -= 2 * Math.PI;
+    while (diff < -Math.PI) diff += 2 * Math.PI;
+    var n = 10;
+    var out = [];
+    var prev = seg.a;
+    for (var i = 1; i <= n; i++) {
+      var ang = a0 + diff * (i / n);
+      var p = { x: c.x + Math.cos(ang) * r, z: c.z + Math.sin(ang) * r };
+      out.push({ a: prev, b: p });
+      prev = p;
+    }
+    return out;
+  }
+
+  function roadMesh(kind, list) {
+    var pos = [];
+    var w = ROAD_W[kind] || 5;
+    var y = ROAD_Y[kind] || 0.06;
+    list.forEach(function (seg) {
+      if (seg.arc) {
+        arcChords(seg).forEach(function (ch) { pushQuad(pos, ch.a, ch.b, w, y); });
+      } else {
+        pushQuad(pos, seg.a, seg.b, w, y);
+      }
+    });
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    var mat = new THREE.MeshBasicMaterial({
+      color: ROAD_COLORS[kind] || 0x77838e,
+      side: THREE.DoubleSide
+    });
+    var mesh = new THREE.Mesh(geo, mat);
+    mesh.name = 'minimap3d-road-' + kind;
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
+  function buildRoads() {
+    var list = readSegments();
+    if (!list.length) return false;   /* world not ready yet; retry next update */
+    segments = list;
+    roadsGroup = new THREE.Group();
+    roadsGroup.name = 'minimap3d-roads';
+    var byKind = {};
+    list.forEach(function (seg) {
+      var kind = seg.kind || 'street';
+      if (!byKind[kind]) byKind[kind] = [];
+      byKind[kind].push(seg);
+    });
+    Object.keys(byKind).forEach(function (kind) {
+      roadsGroup.add(roadMesh(kind, byKind[kind]));
+    });
+    scene.add(roadsGroup);
+    roadsBuilt = true;
+    return true;
+  }
+
+  function buildStatics() {
+    var groundGeo = new THREE.PlaneGeometry(6000, 6000);
+    groundMesh = new THREE.Mesh(groundGeo, new THREE.MeshBasicMaterial({ color: GROUND_COLOR }));
+    groundMesh.rotation.x = -Math.PI / 2;
+    groundMesh.position.y = 0;
+    groundMesh.name = 'minimap3d-ground';
+    scene.add(groundMesh);
+
+    /* Player dart: flat chevron in the XZ plane pointing -Z (heading 0),
+       dark outline underneath, cyan on top — the 2D map's dart colors. */
+    function dartGeo(scale) {
+      var g = new THREE.BufferGeometry();
+      var s = scale;
+      g.setAttribute('position', new THREE.Float32BufferAttribute([
+        0, 0, -1.6 * s, -0.9 * s, 0, 1.0 * s, 0, 0, 0.45 * s,
+        0, 0, -1.6 * s, 0, 0, 0.45 * s, 0.9 * s, 0, 1.0 * s
+      ], 3));
+      return g;
+    }
+    dartBack = new THREE.Mesh(dartGeo(1.35), new THREE.MeshBasicMaterial({ color: 0x06121a, side: THREE.DoubleSide }));
+    dartBack.name = 'minimap3d-dart-back';
+    dartBack.frustumCulled = false;
+    scene.add(dartBack);
+    dart = new THREE.Mesh(dartGeo(1), new THREE.MeshBasicMaterial({ color: DART_COLOR, side: THREE.DoubleSide }));
+    dart.name = 'minimap3d-dart';
+    dart.frustumCulled = false;
+    scene.add(dart);
+
+    /* Mission marker: ground ring + pole + diamond beacon. */
+    markerGroup = new THREE.Group();
+    markerGroup.name = 'minimap3d-marker';
+    var ring = new THREE.Mesh(
+      new THREE.RingGeometry(2.2, 3.2, 24),
+      new THREE.MeshBasicMaterial({ color: MARKER_COLOR, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.5;
+    markerGroup.add(ring);
+    var pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.18, 7, 6),
+      new THREE.MeshBasicMaterial({ color: MARKER_COLOR })
+    );
+    pole.position.y = 3.5;
+    markerGroup.add(pole);
+    var beacon = new THREE.Mesh(
+      new THREE.OctahedronGeometry(1.6, 0),
+      new THREE.MeshBasicMaterial({ color: MARKER_COLOR })
+    );
+    beacon.position.y = 7.5;
+    markerGroup.add(beacon);
+    markerGroup.visible = false;
+    scene.add(markerGroup);
+  }
+
+  /* ---------- marker (mirrors the hud's 2D map) ---------- */
+
+  function missionMarker() {
+    if (RC.missions) {
+      var raw = null;
+      if (typeof RC.missions.getMarker === 'function') raw = RC.missions.getMarker();
+      else if ('currentMarker' in RC.missions) raw = RC.missions.currentMarker;
+      else if (RC.missions.marker) raw = RC.missions.marker;
+      var point = nodePosition(raw);
+      if (point) return point;
+    }
+    if (RC.world && typeof RC.world.pointAt === 'function') {
+      var p = RC.world.pointAt(0.5);
+      return p && p.pos ? p.pos : null;
+    }
+    return null;
+  }
+
+  function markerIsActive(marker) {
+    if (!marker) return false;
+    if (RC.missions && typeof RC.missions.isActive === 'function') {
+      return RC.missions.isActive();
+    }
+    return true;
+  }
+
+  /* ---------- zoom ---------- */
+
+  function segDist(px, pz, seg) {
+    var dx = seg.b.x - seg.a.x;
+    var dz = seg.b.z - seg.a.z;
+    var l2 = dx * dx + dz * dz;
+    var t = l2 ? ((px - seg.a.x) * dx + (pz - seg.a.z) * dz) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    var qx = seg.a.x + t * dx;
+    var qz = seg.a.z + t * dz;
+    return Math.hypot(px - qx, pz - qz);
+  }
+
+  function updateCamera(pos, heading, dt) {
+    var density = 0;
+    for (var i = 0; i < segments.length; i++) {
+      if (segDist(pos.x, pos.z, segments[i]) < DENSITY_RADIUS) density++;
+    }
+    lastDensity = density;
+    var target = Math.max(0, Math.min(1, (density - SPARSE_AT) / (DENSE_AT - SPARSE_AT)));
+    zoom += (target - zoom) * Math.min(1, dt * 1.5);
+    var dist = FAR.dist + (NEAR.dist - FAR.dist) * zoom;
+    var height = FAR.height + (NEAR.height - FAR.height) * zoom;
+    var ahead = FAR.ahead + (NEAR.ahead - FAR.ahead) * zoom;
+    var lookY = FAR.lookY + (NEAR.lookY - FAR.lookY) * zoom;
+    var fx = -Math.sin(heading);
+    var fz = -Math.cos(heading);
+    camera.position.set(pos.x - fx * dist, height, pos.z - fz * dist);
+    lookTarget.set(pos.x + fx * ahead, lookY, pos.z + fz * ahead);
+    camera.lookAt(lookTarget);
+  }
+
+  /* ---------- public API ---------- */
+
+  function resize() {
+    if (!renderer || !canvas) return;
+    var w = canvas.clientWidth || 284;
+    var h = canvas.clientHeight || 200;
+    lastW = canvas.clientWidth;
+    lastH = canvas.clientHeight;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / Math.max(1, h);
+    camera.updateProjectionMatrix();
+  }
+
+  function build(panel) {
+    if (renderer) return true;
+    if (typeof document === 'undefined' || !panel) return false;
+    canvas = document.createElement('canvas');
+    canvas.className = 'minimap-canvas';
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', '3D road minimap');
+    panel.appendChild(canvas);
+    edgeDot = document.createElement('div');
+    edgeDot.className = 'minimap-target';
+    edgeDot.hidden = true;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+    } catch (e) {
+      renderer = null;
+    }
+    if (!renderer) {
+      panel.removeChild(canvas);
+      canvas = null;
+      return false;
+    }
+    renderer.setClearColor(SKY_COLOR, 1);
+    scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(SKY_COLOR, 300, 1500);
+    camera = new THREE.PerspectiveCamera(55, 1, 5, 2500);
+    lookTarget = new THREE.Vector3();
+    projected = new THREE.Vector3();
+    panel.appendChild(edgeDot);
+    buildStatics();
+    window.addEventListener('resize', resize);
+    resize();
+    return true;
+  }
+
+  /* The target always shows: as the beacon while it is in view, else as a
+     dot on the map's edge on the side where it lies. */
+  function placeMarker(m, st, heading) {
+    var w = canvas.clientWidth;
+    var h = canvas.clientHeight;
+    markerGroup.position.set(m.x, 0, m.z);
+    var away = camera.position.distanceTo(markerGroup.position);
+    markerGroup.scale.setScalar(Math.max(1, away / 70 * Math.max(1, 130 / Math.max(1, h))));
+    camera.updateMatrixWorld();
+    projected.set(m.x, 0, m.z).applyMatrix4(camera.matrixWorldInverse);
+    var ahead = projected.z < -camera.near;
+    projected.set(m.x, 0, m.z).project(camera);
+    var tx = (projected.x + 1) / 2 * w;
+    var ty = (1 - projected.y) / 2 * h;
+    var pad = 8;
+    var seen = ahead && tx > pad && tx < w - pad && ty > pad && ty < h - pad;
+    markerGroup.visible = seen;
+    edgeDot.hidden = seen;
+    if (seen) return;
+    projected.set(st.pos.x, 0, st.pos.z).project(camera);
+    var cx = (projected.x + 1) / 2 * w;
+    var cy = (1 - projected.y) / 2 * h;
+    var dx = tx - cx;
+    var dy = ty - cy;
+    if (!ahead) {
+      var ox = m.x - st.pos.x;
+      var oz = m.z - st.pos.z;
+      dx = ox * Math.cos(heading) - oz * Math.sin(heading);
+      dy = ox * Math.sin(heading) + oz * Math.cos(heading);
+    }
+    var kx = dx > 0 ? (w - pad - cx) / dx : dx < 0 ? (pad - cx) / dx : Infinity;
+    var ky = dy > 0 ? (h - pad - cy) / dy : dy < 0 ? (pad - cy) / dy : Infinity;
+    var k = Math.min(kx, ky);
+    if (!isFinite(k)) k = 0;
+    edgeDot.style.left = (canvas.offsetLeft + cx + dx * k) + 'px';
+    edgeDot.style.top = (canvas.offsetTop + cy + dy * k) + 'px';
+  }
+
+  function update(carState, force) {
+    if (!renderer || !camera) return false;
+    var st = carState;
+    if (RC.player && RC.player.state && RC.player.state.mode === 'foot') st = RC.player.state;
+    if (!st || !st.pos) return false;
+    var now = performance.now();
+    if (!force && now - lastRender < RENDER_MS) return false;
+    var dt = Math.min(0.1, Math.max(0.001, (now - lastRender) / 1000));
+    lastRender = now;
+    if (canvas.clientWidth !== lastW || canvas.clientHeight !== lastH) resize();
+    if (!roadsBuilt) buildRoads();
+    var heading = st.heading || 0;
+    updateCamera(st.pos, heading, dt);
+    /* The dart is a map marker, not a scale model: keep it readable at
+       both zooms (bigger when the camera is far). */
+    var camDist = Math.hypot(FAR.dist + (NEAR.dist - FAR.dist) * zoom, FAR.height + (NEAR.height - FAR.height) * zoom);
+    var dartScale = camDist * 0.03 * Math.max(1, 130 / Math.max(1, canvas.clientHeight));
+    dart.position.set(st.pos.x, 0.5, st.pos.z);
+    dart.rotation.y = heading;
+    dart.scale.setScalar(dartScale);
+    dartBack.position.set(st.pos.x, 0.4, st.pos.z);
+    dartBack.rotation.y = heading;
+    dartBack.scale.setScalar(dartScale);
+    var m = missionMarker();
+    var show = m && markerIsActive(m);
+    if (show) placeMarker(m, st, heading);
+    else { markerGroup.visible = false; edgeDot.hidden = true; }
+    renderer.render(scene, camera);
+    return true;
+  }
+
+  function active() {
+    return !!renderer;
+  }
+
+  function density() {
+    return lastDensity;
+  }
+
+  function zoomLevel() {
+    return zoom;
+  }
+
+  return {
+    build: build,
+    update: update,
+    active: active,
+    density: density,
+    zoom: zoomLevel
+  };
+})();
