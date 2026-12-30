@@ -602,7 +602,10 @@ RC.traffic = (function () {
       var e = edges[list[i]];
       if (e === v.edge) continue;
       var other = e.a === endNode ? e.b : e.a;
-      if (other === 'H1' || other === 'H5') continue; /* barrier ends */
+      /* H4 southbound continues to the existing barrier despawn. */
+      var continueToBarrier = endNode === 'H4' && other === 'H5' &&
+        v.edge.class === 'highway' && v.dir > 0;
+      if ((other === 'H1' || other === 'H5') && !continueToBarrier) continue; /* barrier ends */
       if (e.oneWay && e.a !== endNode) continue;      /* one-way against us */
       var w = 1;
       if (e.class === v.edge.class) w = 3;
