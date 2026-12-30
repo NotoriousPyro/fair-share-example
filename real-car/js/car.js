@@ -1552,6 +1552,25 @@ RC.car = (function () {
     }
   }
 
+  /* A repair in the garage: this car loses its dents and gets its
+     wheels back. Wheels on the ground and marks on walls stay. */
+  function repairVisuals(car) {
+    function ofCar(o) {
+      while (o && o !== car) o = o.parent;
+      return !!o;
+    }
+    dents = dents.filter(function (d) {
+      if (!ofCar(d)) return true;
+      d.parent.remove(d);
+      return false;
+    });
+    lostPivots = lostPivots.filter(function (w) {
+      if (!ofCar(w)) return true;
+      w.visible = true;
+      return false;
+    });
+  }
+
   function clearDamageVisuals() {
     var i;
     for (i = 0; i < dents.length; i++) if (dents[i].parent) dents[i].parent.remove(dents[i]);
@@ -1944,6 +1963,7 @@ RC.car = (function () {
   function resetHealth(onlyRoot) {
     var fx = window.RC && RC.carFirefx;
     if (!onlyRoot && fx && typeof fx.clear === 'function') fx.clear();
+    if (onlyRoot) repairVisuals(onlyRoot);
     for (var i = healthEntries.length - 1; i >= 0; i--) {
       var e = healthEntries[i];
       if (onlyRoot && e.root !== onlyRoot) continue;
