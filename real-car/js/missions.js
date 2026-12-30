@@ -802,8 +802,7 @@ RC.missions = (function () {
   function ambulanceInside(poi) {
     if (!ambulance || !poi) return false;
     var dx = ambulance.x - poi.x, dz = ambulance.z - poi.z;
-    if (radius === undefined) radius = poi.radius;
-    return dx * dx + dz * dz <= radius * radius;
+    return dx * dx + dz * dz <= poi.radius * poi.radius;
   }
 
   /* ---------- quest flow ---------- */
