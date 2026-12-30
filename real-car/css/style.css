@@ -269,7 +269,17 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 .control-desc { text-align: right; opacity: 0.82; }
 
 @media (min-width: 761px) {
-  .overlay.menu { justify-content: flex-start; padding-left: 6vw; }
+  .overlay.menu { justify-content: flex-start; padding-left: 3vw; }
+  .overlay.menu .menu-box { width: 320px; }
+}
+@media (max-width: 760px) {
+  .overlay.menu .menu-box { width: 300px; }
+}
+@media (max-width: 760px) and (orientation: portrait) {
+  .overlay.menu { align-items: flex-end; padding-bottom: 5vh; }
+}
+@media (max-width: 760px) and (orientation: landscape) {
+  .overlay.menu { justify-content: flex-start; padding-left: 3vw; }
 }
 @media (min-width: 761px) and (pointer: fine) {
   .touch { display: none; }
