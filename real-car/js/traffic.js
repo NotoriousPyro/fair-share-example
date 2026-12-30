@@ -102,6 +102,7 @@ RC.traffic = (function () {
   var WHEEL_YAW_LP = 3;         /* 1/s, yaw-rate low-pass (~0.3 s window) */
   var WHEELBASE_DEFAULT = 2.6;  /* m, fallback when pivots are missing */
   var TURN_LEAD = 6;         /* m down the new lane where a corner curve rejoins */
+  var CORNER_LEAD = 7.5;    /* start ordinary turns earlier for a wider radius */
   var TURN_SPEED = 6;        /* m/s cap while a car corners through a node */
   var BARRIER_Z = 566;         /* stop short of the z=+/-570 barriers */
   var FAR_DESPAWN = 320;       /* recycle vehicles far from the player */
@@ -357,26 +358,40 @@ RC.traffic = (function () {
     return s;
   }
 
-  /* Cornering at node arrivals. The next edge's lane often does not line
-     up with the old one (2-3 m at a crossing, more onto a ramp arc), and
-     the instant edge switch used to teleport the car sideways in one
-     frame. Instead the car drives a quadratic curve from where it stands
-     to a rejoin point down the new lane; v.turn carries the curve,
-     placeVehicle delegates here while it is active, and updateVehicle
-     advances u with the distance driven. Police cruisers and dispatched
-     siren units curve like everyone else; police.js and emergency.js
-     re-aim them through redirectTurn, which rebuilds the curve for the
-     new edge. */
+  /* Pursuit and dispatch can re-aim mid-turn. Keep their shorter
+     quadratic joins, including the original entry and exit distances. */
+  function turnLead(v, nodeId) {
+    /* Keep the lane handoff inside the 8 m city junction box. */
+    if (nodes[nodeId].class !== 'city' || v.type === 'cruiser' ||
+        v.mesh.userData.sirenActive) return TURN_LEAD;
+    return CORNER_LEAD;
+  }
+
   function placeTurn(v) {
     var t = v.turn;
     var u = t.u > 1 ? 1 : t.u;
-    var iu = 1 - u;
-    var x = iu * iu * t.p0x + 2 * iu * u * t.p1x + u * u * t.p2x;
-    var z = iu * iu * t.p0z + 2 * iu * u * t.p1z + u * u * t.p2z;
-    var tx = 2 * iu * (t.p1x - t.p0x) + 2 * u * (t.p2x - t.p1x);
-    var tz = 2 * iu * (t.p1z - t.p0z) + 2 * u * (t.p2z - t.p1z);
-    var tl = Math.sqrt(tx * tx + tz * tz) || 1;
-    v.fx = tx / tl; v.fz = tz / tl;
+    var x, z;
+    if (t.radius) {
+      /* Travel in metres along the entry, quarter circle and exit.
+         The lane tangents form the local axes for either turn direction. */
+      var d = u * t.len - t.entry;
+      var angle = Math.max(0, Math.min(Math.PI / 2, d / t.radius));
+      var sin = Math.sin(angle), cos = Math.cos(angle);
+      var along = Math.min(0, d) - t.radius * (1 - sin);
+      var across = t.radius * (1 - cos) + Math.max(0, d - t.radius * Math.PI / 2);
+      x = t.p1x + along * t.inX + across * t.outX;
+      z = t.p1z + along * t.inZ + across * t.outZ;
+      v.fx = cos * t.inX + sin * t.outX;
+      v.fz = cos * t.inZ + sin * t.outZ;
+    } else {
+      var iu = 1 - u;
+      x = iu * iu * t.p0x + 2 * iu * u * t.p1x + u * u * t.p2x;
+      z = iu * iu * t.p0z + 2 * iu * u * t.p1z + u * u * t.p2z;
+      var tx = 2 * iu * (t.p1x - t.p0x) + 2 * u * (t.p2x - t.p1x);
+      var tz = 2 * iu * (t.p1z - t.p0z) + 2 * u * (t.p2z - t.p1z);
+      var tl = Math.sqrt(tx * tx + tz * tz) || 1;
+      v.fx = tx / tl; v.fz = tz / tl;
+    }
     /* Blend lane changes, but keep the full displacement of a side hit. */
     var sw = ((v.swerve || 0) - t.swerve) * (t.sideHit ? 1 : u);
     x += -v.fz * sw; z += v.fx * sw;
@@ -386,11 +401,11 @@ RC.traffic = (function () {
     return { x: x, z: z };
   }
 
-  function startTurn(v, fromX, fromZ, fromH) {
+  function startTurn(v, fromX, fromZ, fromH, travel) {
     var np = polylines[edgeKey(v.edge.a, v.edge.b)];
     if (np.len < 2) { placeVehicle(v); return; }
     /* rejoin point down the new lane */
-    var lead = Math.min(TURN_LEAD, np.len - 0.5);
+    var lead = Math.min(turnLead(v, v.dir > 0 ? v.edge.a : v.edge.b), np.len - 0.5);
     var save = v.progress;
     v.progress = lead;
     placeVehicle(v);
@@ -402,10 +417,10 @@ RC.traffic = (function () {
     var d0x = -Math.sin(fromH), d0z = -Math.cos(fromH);
     var d2x = -Math.sin(toH), d2z = -Math.cos(toH);
     var cross = d0x * d2z - d0z * d2x;
-    var p1x, p1z;
+    var p1x, p1z, a;
     var dot = d0x * d2x + d0z * d2z;
     if (Math.abs(cross) > 0.15) {
-      var a = ((toX - fromX) * d2z - (toZ - fromZ) * d2x) / cross;
+      a = ((toX - fromX) * d2z - (toZ - fromZ) * d2x) / cross;
       if (a < 0 || a > 40) {
         p1x = (fromX + toX) / 2; p1z = (fromZ + toZ) / 2;
       } else {
@@ -416,6 +431,21 @@ RC.traffic = (function () {
       var ahead = dot < 0 ? TURN_LEAD : 0;
       p1x = (fromX + toX) / 2 + d0x * ahead;
       p1z = (fromZ + toZ) / 2 + d0z * ahead;
+    }
+    /* Round a square corner with the largest circle tangent to both
+       lane segments. A frame of approach travel can make them unequal. */
+    if (Math.abs(dot) < 1e-6 && v.type !== 'cruiser' && !v.mesh.userData.sirenActive) {
+      var exit = (toX - p1x) * d2x + (toZ - p1z) * d2z;
+      var radius = Math.min(a, exit);
+      if (radius > 0.5 && a <= 40) {
+        var arcLength = a + exit + radius * (Math.PI / 2 - 2);
+        v.turn = { u: (travel || 0) / arcLength, len: arcLength,
+          swerve: v.swerve || 0, slow: true, radius: radius, entry: a - radius,
+          p1x: p1x, p1z: p1z, inX: d0x, inZ: d0z, outX: d2x, outZ: d2z };
+        v.turnLead = lead;
+        placeTurn(v);
+        return;
+      }
     }
     /* curve length, sampled */
     var len = 0, px = fromX, pz = fromZ;
@@ -1337,7 +1367,12 @@ RC.traffic = (function () {
     }
 
     /* accelerate / brake toward the target; a cornering car stays slow */
-    if (v.turn && v.turn.slow && target > TURN_SPEED) target = TURN_SPEED;
+    if (v.turn && v.turn.slow) {
+      /* Tighter bends need a lower speed to keep lateral acceleration
+         near 3 m/s². Approach and exit use the usual braking and throttle. */
+      var cornerSpeed = v.turn.radius ? Math.sqrt(3 * v.turn.radius) : TURN_SPEED;
+      target = Math.min(target, TURN_SPEED, cornerSpeed);
+    }
     if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
     else v.speed = Math.max(target, v.speed - BRAKE * dt);
     if (v.sirenStopSpeed != null) v.speed = Math.min(v.speed, v.sirenStopSpeed);
@@ -1347,8 +1382,10 @@ RC.traffic = (function () {
          rejoin point when the curve completes */
       v.turn.u += v.speed * dt / v.turn.len;
       if (v.turn.u >= 1) {
+        /* Keep the fraction of the step beyond the tangent point. */
+        var extra = v.turn.radius ? (v.turn.u - 1) * v.turn.len : 0;
         v.turn = null;
-        v.progress = v.turnLead;
+        v.progress = v.turnLead + extra;
       }
     } else {
       v.progress += v.speed * dt;
@@ -1356,9 +1393,9 @@ RC.traffic = (function () {
     }
 
     /* arrival at the end node */
-    /* the curve starts TURN_LEAD before the node, so that the new lane is
+    /* The curve starts before the node, so that the new lane is
        still ahead of the car on a right turn too */
-    var early = Math.min(TURN_LEAD, poly.len / 2);
+    var early = Math.min(turnLead(v, endNode), poly.len / 2);
     /* The midpoint of a continuous ramp is not a junction. */
     var midRamp = poly.circle && nodes[endNode].class === 'ramp';
     if (midRamp) early = 0;
@@ -1374,7 +1411,7 @@ RC.traffic = (function () {
       var np = polylines[edgeKey(v.edge.a, v.edge.b)];
       if (!np) { v.dead = true; return; }
       v.progress = Math.min(overflow, np.len);
-      if (!midRamp) startTurn(v, fromX, fromZ, fromH);
+      if (!midRamp) startTurn(v, fromX, fromZ, fromH, v.speed * dt);
     }
 
     placeVehicle(v);
