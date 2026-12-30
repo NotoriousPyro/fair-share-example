@@ -352,7 +352,10 @@ RC.audio = (function () {
    * mute silences the bed with everything else; pause, menu and the
    * other non-play states fade it out (canon: pause silences loops).
    */
-  var HUM_LEVEL = 0.010;      /* pre-master; idle engine gain is 0.035 */
+  /* Pre-master. Measured at the master, A-weighted: about 4 dB under the
+   * idling engine, so it is heard beside it (at 0.010 through 240 Hz it
+   * was lost under it). Driving covers it. */
+  var HUM_LEVEL = 0.025;
 
   function dayNow() {
     try {
@@ -370,7 +373,7 @@ RC.audio = (function () {
     src.buffer = buildNoise(ac);
     src.loop = true;
     var lp = ac.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = 240; lp.Q.value = 0.5;
+    lp.type = 'lowpass'; lp.frequency.value = 400; lp.Q.value = 0.5;
     var hum = ac.createGain(); hum.gain.value = 0.0001;
     src.connect(lp); lp.connect(hum); hum.connect(master);
     var o1 = ac.createOscillator(); o1.type = 'sine'; o1.frequency.value = 55;
@@ -463,7 +466,7 @@ RC.audio = (function () {
       });
     }
     /* random-walk filter drift: the bed never repeats audibly */
-    a.lp.frequency.setTargetAtTime(200 + Math.random() * 90, t, 0.6);
+    a.lp.frequency.setTargetAtTime(340 + Math.random() * 120, t, 0.6);
     var wantBirds = on && ambStats.day && !muted;
     if (wantBirds && !birdTimer) scheduleBirds();
     if (!wantBirds && birdTimer) { clearTimeout(birdTimer); birdTimer = null; }
