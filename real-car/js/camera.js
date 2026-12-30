@@ -24,8 +24,9 @@
  * lookAroundLimit radians per side and +/-0.55 rad pitch; when the drag
  * ends the offset returns to zero at recenterSpeed rad/s.
  * Cockpit: the eye sits at tuning camera.cockpitEye in car-local space
- * (the interior model is built around (0, 1.2, 0) looking -Z), rigid to
- * the car; dragging turns the head (yaw + pitch) with the same recenter.
+ * (currently (-0.28, 1.2, 0): the driver sits left of the interior
+ * origin, which is the floor pan at y = 0), rigid to the car; dragging
+ * turns the head (yaw + pitch) with the same recenter.
  * setMode also swaps the car's exterior/interior visibility via
  * RC.car.setCockpitView when present.
  *

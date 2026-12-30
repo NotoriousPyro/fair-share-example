@@ -95,6 +95,7 @@ RC.missions = (function () {
   var card5 = null;        /* card-5 vignette state while it shows */
   var lastState = null;    /* app state at the last update, for refreshes */
   var ambulance = null;    /* { mesh, pts, idx, x, z, heading, arrived } */
+  var ambFlashT = 0;       /* lightbar flash clock for the escort */
   var escortArrived = false; /* ambulance reached the clinic endpoint */
   var dismissedPoi = null; /* re-arm after leaving the marker */
   var lastArrowKey = null; /* last HUD arrow target, to avoid reset spam */
@@ -759,6 +760,16 @@ RC.missions = (function () {
   function updateAmbulance(dt, car) {
     var a = ambulance;
     if (!a || a.arrived) return;
+    /* Lightbar: alternate the red and blue lamps the way traffic.js
+       flashLights does for dispatched siren units, so the escort reads
+       as an emergency vehicle while it drives. */
+    ambFlashT += dt;
+    var flashOn = (ambFlashT * 3) % 1 < 0.5;
+    var bar = a.mesh.userData && a.mesh.userData.lightbar;
+    if (bar && bar.red && bar.blue) {
+      bar.red.emissiveIntensity = flashOn ? 1.5 : 0.05;
+      bar.blue.emissiveIntensity = flashOn ? 0.05 : 1.5;
+    }
     var target = a.pts[a.idx];
     var dx = target.x - a.x, dz = target.z - a.z;
     var d = Math.sqrt(dx * dx + dz * dz);
@@ -838,12 +849,13 @@ RC.missions = (function () {
     if (cardQuest) {
       closeCard();
       refreshMarkers();
-      return;
+      return true;
     }
-    if (!activeQuest) return;
+    if (!activeQuest) return false;
     pickedUp = false;
     if (activeQuest.id === 'ambulanceEscort') spawnAmbulance();
     refreshMarkers();
+    return true;
   }
 
   /* ---------- shell lifecycle ---------- */
