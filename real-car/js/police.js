@@ -28,8 +28,25 @@
  * and holds the lane — a rolling roadblock the player must brake or
  * swerve around. Behind a moving player cruisers hold a star-scaled
  * following distance (20 m at 1 star down to contact range at 3 stars)
- * and close in for the arrest once the player slows; all of it
- * non-graphic, no damage and no physics pushed into the player car.
+ * and close in for the arrest once the player slows; below the top star
+ * all of it non-graphic, no damage and no physics pushed into the player
+ * car.
+ *
+ * Takedown attempts (same ruling, judgment calls within it): at 3 stars,
+ * and only there, one cruiser at a time close behind or alongside a
+ * fleeing driver leaves the graph and drives at him — a ram straight
+ * from behind, or a PIT that pulls alongside and steers into his rear
+ * quarter — instead of only following. An attempt starts only while the
+ * player is on the road and moving faster than catch speed (a slow
+ * player is arrested by the ordinary close-in, never rammed), runs on a
+ * per-cruiser cooldown with a gap between attempts, and ends once the
+ * hit has landed (a short sustained push), when it times out, when the
+ * player slows, leaves the road or pulls away; the cruiser then eases back onto the graph. The
+ * contact itself is resolved by the car module exactly like any traffic
+ * contact — the shove, speed loss and deflection are the player car's
+ * own collision response, nothing is written into it from here. One and
+ * two stars never attach, and the off-road and on-foot regimes are
+ * untouched.
  *
  * Roadblock attempts (same ruling, judgment calls within it): from
  * 2 stars police also try stationary roadblocks — cruiser cars parked
@@ -128,6 +145,28 @@ RC.police = (function () {
   var DIRECT_ALIGN = 0.9;     /* heading dot road tangent required to rejoin */
   var DIRECT_CREEP = 1;       /* m/s while returning to an eligible road */
   var BARRIER_Z = 566;        /* closed highway ends in traffic.js */
+  var TAKEDOWN_STARS = 3;     /* stars at which cruisers attempt ram/PIT takedowns */
+  var TAKEDOWN_MIN_SPEED = 8; /* m/s: only a driver moving at least this fast is rammed */
+  var RAM_RANGE = 30;         /* m behind the player a ram attempt may start from */
+  var RAM_LAT = 3.5;          /* m sideways: within this a trailing cruiser rams straight */
+  var RAM_CLOSING = 6;        /* m/s over the player's speed a rammer may drive */
+  var RAM_STOP = 3.5;         /* m from the player center a rammer's step is capped at */
+  var RAM_CONTACT_PD = 5;     /* m: this close with the contact flag set, the hit has landed */
+  var RAM_DEEP_PD = 2.2;      /* m: overlap this deep ends the attempt at once */
+  var RAM_PUSH_TIME = 0.6;    /* s of sustained contact that ends a ram attempt */
+  var RAM_TIME = 5;           /* s a ram attempt runs before it is broken off */
+  var PIT_BEHIND_MAX = 8;     /* m behind the player an alongside cruiser may start a PIT from */
+  var PIT_LAT_MIN = 1.8;      /* m sideways: outside this a cruiser is alongside, not behind */
+  var PIT_LAT_MAX = 5;        /* m sideways: beyond this he is too far out to steer in */
+  var PIT_CLOSING = 4;        /* m/s over the player's speed a PIT car may drive */
+  var PIT_STOP = 1;           /* m short of the aim point a PIT car's step is capped at */
+  var PIT_AIM_BACK = 0.8;     /* m behind the player center the PIT aim point sits */
+  var PIT_AIM_LAT = 1;        /* m to the side the PIT aim point sits */
+  var PIT_PUSH_TIME = 0.3;    /* s of sustained contact that ends a PIT attempt */
+  var PIT_TIME = 4;           /* s a PIT attempt runs before it is broken off */
+  var TAKEDOWN_GAP = 8;       /* s between takedown attempts, one at a time */
+  var TAKEDOWN_COOLDOWN = 12; /* s a cruiser sits out after its attempt */
+  var TAKEDOWN_RETURN_MAX = 4; /* s the eased handback may take before it is forced */
 
   var scene = null;
   var graph = null, nodes = null, edges = null, incident = {};
@@ -135,6 +174,7 @@ RC.police = (function () {
   var cruisers = [];
   var roadblocks = [];       /* stationary block cars: { mesh, x, z, fx, fz, born, phase } */
   var roadblockTimer = 0;
+  var takedownTimer = 0;
   var time = 0, escapeTimer = 0, speedTimer = 0;
   var cooldowns = {};
   var sirenOn = false;
@@ -242,6 +282,7 @@ RC.police = (function () {
     if (v > old) spawnCruisers(v - old);
     else if (v < old) despawnExtras();
     if (v >= ROADBLOCK_STARS && old < ROADBLOCK_STARS) roadblockTimer = 3;
+    if (v >= TAKEDOWN_STARS && old < TAKEDOWN_STARS) takedownTimer = TAKEDOWN_GAP;
   }
 
   function addStars(n) { setWanted(state.wanted + n); }
@@ -938,6 +979,8 @@ RC.police = (function () {
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;
+      /* a takedown attempt owns its cruiser's mode until it ends */
+      if (v.directMode === 'ram' || v.directMode === 'pit') continue;
       var wx = v.x - pp.x, wz = v.z - pp.z;
       var d2 = wx * wx + wz * wz;
       var off, farOffroad = false;
@@ -973,6 +1016,101 @@ RC.police = (function () {
         v.directMode = 'return';
       }
     }
+  }
+
+  /* Break off a takedown attempt: the cruiser eases back to the graph
+     (or hands the player to the ordinary regimes) and sits out its
+     cooldown. */
+  function endTakedown(v, mode) {
+    v.directMode = mode;
+    v.takedownT = 0;
+    v.ramContactT = 0;
+    v.takedownEnd = time;
+    v.ramUntil = time + TAKEDOWN_COOLDOWN;
+    takedownTimer = TAKEDOWN_GAP;
+  }
+
+  /* Takedown attempts at the top star level. One cruiser at a time
+     leaves the graph to ram the player from behind or steer into his
+     rear quarter; the attempt owns the cruiser's direct mode until it
+     ends, so updateDirectModes leaves such cruisers alone. Ends once
+     the hit has landed, on timeout, on a slowed or escaped player, or
+     when the player leaves the road or the stars drop. */
+  function updateTakedowns(dt, pp) {
+    if (takedownTimer > 0) takedownTimer -= dt;
+    var running = state.wanted >= TAKEDOWN_STARS && !onFoot() && !!pp;
+    var nr = running && RC.world && typeof RC.world.nearestRoad === 'function' ?
+      RC.world.nearestRoad(pp) : null;
+    var onRoad = !!(running && nr && nr.dist <= OFF_ROAD);
+    var slow = running && playerSpeed() * 3.6 <= CATCH_KMH;
+    var pf = running ? playerForward() : null;
+    var busy = false;
+    for (var i = 0; i < cruisers.length; i++) {
+      var v = cruisers[i];
+      if (v.dead || (v.directMode !== 'ram' && v.directMode !== 'pit')) continue;
+      busy = true;
+      var rx = v.x - pp.x, rz = v.z - pp.z;
+      var pd = Math.sqrt(rx * rx + rz * rz);
+      v.takedownT = (v.takedownT || 0) + dt;
+      var limit = v.directMode === 'ram' ? RAM_TIME : PIT_TIME;
+      /* the hit counts once the cars are actually touching: the player
+         car's contact flag with the cruiser this close, sustained for
+         the push time — a center distance alone never reaches, the
+         contact push-out holds the cars apart */
+      var touching = !!(RC.car && RC.car.state && RC.car.state.contact) && pd <= RAM_CONTACT_PD;
+      v.ramContactT = touching ? (v.ramContactT || 0) + dt : 0;
+      var pushTime = v.directMode === 'ram' ? RAM_PUSH_TIME : PIT_PUSH_TIME;
+      if (!onRoad || slow) endTakedown(v, 'return');
+      else if (v.ramContactT >= pushTime || pd <= RAM_DEEP_PD) endTakedown(v, 'return');
+      else if (v.takedownT >= limit) endTakedown(v, 'return');
+      else if (pd > RAM_RANGE * 1.6) endTakedown(v, 'return');
+    }
+    /* A cruiser whose attempt ended eases back to the graph in return
+       mode, but that mode caps its speed and can stall against
+       roadside furniture while the player drives on: bound the
+       handback and put the cruiser back on the graph by force. */
+    for (var j = 0; j < cruisers.length; j++) {
+      var r = cruisers[j];
+      if (r.dead || typeof r.takedownEnd !== 'number') continue;
+      if (!r.directPursuit || r.directMode !== 'return') { r.takedownEnd = null; continue; }
+      if (time - r.takedownEnd < TAKEDOWN_RETURN_MAX) continue;
+      var rnr = RC.world && typeof RC.world.nearestRoad === 'function' ?
+        RC.world.nearestRoad(r) : null;
+      var rdir = 1;
+      if (rnr && rnr.tangent) {
+        rdir = (r.fx * rnr.tangent.x + r.fz * rnr.tangent.z) >= 0 ? 1 : -1;
+      }
+      if (detachDirect(r, rnr, rdir)) r.takedownEnd = null;
+      else r.takedownEnd = time;   /* no eligible edge here: try again later */
+    }
+    if (busy || !onRoad || slow || takedownTimer > 0) return;
+    if (playerSpeed() < TAKEDOWN_MIN_SPEED) return;
+    /* the closest eligible cruiser goes in: alongside means a PIT at
+       the rear quarter, directly behind means a straight ram */
+    var best = null, bestD = Infinity, bestMode = 'ram';
+    for (var k = 0; k < cruisers.length; k++) {
+      var c = cruisers[k];
+      if (c.dead || c.directPursuit) continue;
+      if (typeof c.ramUntil === 'number' && time < c.ramUntil) continue;
+      var dx = c.x - pp.x, dz = c.z - pp.z;
+      var d = Math.sqrt(dx * dx + dz * dz);
+      if (d > RAM_RANGE || d < RAM_CONTACT_PD) continue;
+      var behind = -(dx * pf.x + dz * pf.z);
+      var lat = dx * -pf.z + dz * pf.x;
+      if (c.fx * pf.x + c.fz * pf.z <= 0.3) continue;
+      var mode = null;
+      if (behind >= -1 && behind <= PIT_BEHIND_MAX &&
+          Math.abs(lat) >= PIT_LAT_MIN && Math.abs(lat) <= PIT_LAT_MAX) mode = 'pit';
+      else if (behind > 2 && behind <= RAM_RANGE && Math.abs(lat) <= RAM_LAT) mode = 'ram';
+      if (!mode) continue;
+      if (d < bestD) { bestD = d; best = c; bestMode = mode; }
+    }
+    if (!best) return;
+    attachDirect(best);
+    best.directMode = bestMode;
+    best.takedownT = 0;
+    best.takedownEnd = null;
+    takedownTimer = TAKEDOWN_GAP;
   }
 
   function directEdgeEligible(e) {
@@ -1068,6 +1206,13 @@ RC.police = (function () {
       v.directRejoinDir = 0;
       v.directRejoinEdge = '';
     }
+    if (v.directMode === 'pit') {
+      /* aim at the rear quarter on the cruiser's own side */
+      var pf = playerForward();
+      var side = ((v.x - pp.x) * -pf.z + (v.z - pp.z) * pf.x) >= 0 ? 1 : -1;
+      targetX = pp.x - pf.x * PIT_AIM_BACK - pf.z * side * PIT_AIM_LAT;
+      targetZ = pp.z - pf.z * PIT_AIM_BACK + pf.x * side * PIT_AIM_LAT;
+    }
     var dx = targetX - v.x, dz = targetZ - v.z;
     var targetDistance = Math.sqrt(dx * dx + dz * dz);
     var current = Math.atan2(-v.fx, -v.fz);
@@ -1095,7 +1240,10 @@ RC.police = (function () {
       best.heading = current + best.turn;
     }
     var advanceClear = directPathClear(v, best.heading, 1.5);
-    var targetSpeed = Math.min(target, v.directMode === 'return' ? 6 : 12);
+    var takedown = v.directMode === 'ram' || v.directMode === 'pit';
+    var targetSpeed = takedown ?
+      Math.min(target, playerSpeed() + (v.directMode === 'ram' ? RAM_CLOSING : PIT_CLOSING)) :
+      Math.min(target, v.directMode === 'return' ? 6 : 12);
     if (blocked || !advanceClear) targetSpeed = 0;
     var stopGap = 0;
     if (v.directMode === 'intercept') {
@@ -1122,7 +1270,12 @@ RC.police = (function () {
     v.speed += clampDirect(dv, -DIRECT_BRAKE * dt, DIRECT_ACCEL * dt);
     v.speed = Math.max(0, v.speed);
     var step = v.speed * dt;
-    if (v.directMode === 'intercept') {
+    if (v.directMode === 'ram') {
+      var pdRam = Math.sqrt((pp.x - v.x) * (pp.x - v.x) + (pp.z - v.z) * (pp.z - v.z));
+      step = Math.min(step, Math.max(0, pdRam - RAM_STOP));
+    } else if (v.directMode === 'pit') {
+      step = Math.min(step, Math.max(0, targetDistance - PIT_STOP));
+    } else if (v.directMode === 'intercept') {
       var pd = Math.sqrt((pp.x - v.x) * (pp.x - v.x) +
         (pp.z - v.z) * (pp.z - v.z));
       step = Math.min(step, Math.max(0, pd - stopGap));
@@ -1517,6 +1670,7 @@ RC.police = (function () {
     state.wanted = 0;
     escapeTimer = 0;
     speedTimer = 0;
+    takedownTimer = 0;
     cooldowns = {};
     incidents = [];
     stopSiren();
@@ -1550,6 +1704,7 @@ RC.police = (function () {
     state.wanted = 0;
     escapeTimer = 0;
     speedTimer = 0;
+    takedownTimer = 0;
     cooldowns = {};
     incidents = [];
     stopSiren();
@@ -1564,6 +1719,7 @@ RC.police = (function () {
     checkSpeeding(dt);
     var target = cruisers.length ? pursuitTarget() : 0;
     updateDirectModes(pp);
+    updateTakedowns(dt, pp);
     steerCruisers(pp);
     matchSpeeds(dt, pp, target);
     driveDirectCruisers(dt, pp, target);
