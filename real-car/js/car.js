@@ -63,9 +63,10 @@
  *   jumping in one frame; its own driving then re-accelerates it and
  *   eases it back into the lane.
  * - Ride height: the car rides at the height of the ground below it. A
- *   ray straight down under each wheel, tested only against the raised
+ *   ray straight down under each wheel, tested against the raised
  *   pavement meshes (userData.kind 'sidewalk' from RC.roads.build —
- *   kerb strips and corner arcs), samples the ground under all four
+ *   kerb strips and corner arcs) and the backdrop hill ridges (LOD
+ *   groups named 'hill-ridge'), samples the ground under all four
  *   wheels. The body takes the plane through the samples — mean
  *   height, roll from the left/right averages, pitch from the
  *   front/back averages — and each wheel keeps its own residual
@@ -73,9 +74,9 @@
  *   wheels on the kerb lean the body, all four on it ride level at
  *   kerb top. The approach is smoothed so the climb reads as
  *   suspension travel, and the contact shadow stays flat on the
- *   ground. Every other surface (road ribbons, junction patches,
- *   gravel shoulders, grass) sits within 2.5 cm of y=0 and keeps the
- *   old height.
+ *   ground. Road ribbons, junction patches, gravel shoulders and grass
+ *   sit within 2.5 cm of y=0 and keep the old height; trees, buildings
+ *   and fences are not ground and stay unsampled.
  *
  * Visuals: the exterior is RC.models.sedan() (wheels spin with speed
  * and the front wheels steer, via their userData). The cockpit
@@ -291,21 +292,34 @@ RC.car = (function () {
     });
   }
 
-  /* Raised pavement meshes — kerb strips and corner arcs — collected
-     once from the world subtree: RC.roads.build tags them userData.kind
-     'sidewalk'. Every other driveable surface (road ribbons, junction
-     patches, gravel shoulders, grass) sits within 2.5 cm of y=0, so
-     only these change the height the car rides at. */
+  /* Raised ground meshes collected once from the world subtree: kerb
+     strips and corner arcs (RC.roads.build tags them userData.kind
+     'sidewalk') and the backdrop hill ridges (LOD groups named
+     'hill-ridge'). Every other driveable surface (road ribbons,
+     junction patches, gravel shoulders, grass) sits within 2.5 cm of
+     y=0, so only these change the height the car rides at. */
   function buildKerbGrid() {
     var scene = root && root.parent;
     var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
     if (!world) return;                       /* world not built yet: retry */
     kerbGrid = {};
-    groundRay = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0), 0, 4);
+    /* The ray starts above the tallest ridge crest (12 m) and reaches
+       past y=0, so a wheel under a hill slope still finds its surface. */
+    groundRay = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0), 0, 24);
     groundHit = new THREE.Vector3();
     scene.updateMatrixWorld(true);
     world.traverse(function (o) {
-      if (!o.isMesh || o.userData.kind !== 'sidewalk') return;
+      if (!o.isMesh) return;
+      if (o.userData.kind !== 'sidewalk') {
+        /* Hill ridges: skip the LOD bands the camera is not showing
+           (every band carries the same geometry). */
+        var ridge = false;
+        for (var p = o.parent; p && p !== world; p = p.parent) {
+          if (p.visible === false) return;
+          if (p.name === 'hill-ridge') { ridge = true; break; }
+        }
+        if (!ridge) return;
+      }
       /* The park ramps are separate, rotated meshes. Keep their local
          ray tests so rounding at the slope edges stays identical. */
       if (o.userData.subkind === 'curbRamp') {
@@ -345,7 +359,7 @@ RC.car = (function () {
   function groundHeight(x, z) {
     if (!kerbGrid) buildKerbGrid();
     if (!kerbGrid) return 0;
-    groundRay.ray.origin.set(x, 2, z);
+    groundRay.ray.origin.set(x, 20, z);
     rampHits.length = 0;
     groundRay.intersectObjects(kerbRamps, false, rampHits);
     var height = rampHits.length ? rampHits[0].point.y : 0;
