@@ -459,6 +459,21 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   .control-row { gap: 10px; font-size: 12px; }
 }
 
+/* Upright phones: Camera, Mute and Pause keep to the top quarter, so the
+   traffic light across the junction shows at the right edge below them. */
+@media (max-width: 760px) and (min-height: 501px) and (orientation: portrait) {
+  #btn-camera, #btn-mute, #btn-pause { height: 7%; }
+  #btn-mute { top: 10%; }
+  #btn-pause { top: 18%; }
+}
+
+/* Short, wide windows with a mouse: a full-size map would reach up into the
+   road and cover the traffic light across the junction. */
+@media (max-height: 500px) and (min-width: 761px) and (pointer: fine) {
+  .minimap { width: 170px; }
+  .minimap-canvas { width: 154px; height: 96px; }
+}
+
 /* While the lot is open on portrait phones, stack Walk below the Buy
    button and the hint below Walk. The 64 px Buy button ends at 34vh+140;
    Walk is 7vh high, so every gap stays 8 px instead of colliding on
