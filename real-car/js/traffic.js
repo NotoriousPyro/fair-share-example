@@ -302,6 +302,28 @@ RC.traffic = (function () {
     };
   }
 
+  /* Nearest distance-along on a polyline to a world point, expressed as
+     progress in the travel direction, plus the off-edge distance.
+     Coarse scan, then refine. */
+  function projectOnPoly(poly, x, z, dir) {
+    var bestD = 0, bestDist = Infinity;
+    var step = Math.max(1, poly.len / 48);
+    for (var d = 0; d <= poly.len; d += step) {
+      var s = samplePoly(poly, d);
+      var dx = s.x - x, dz = s.z - z;
+      var dist = dx * dx + dz * dz;
+      if (dist < bestDist) { bestDist = dist; bestD = d; }
+    }
+    var lo = Math.max(0, bestD - step), hi = Math.min(poly.len, bestD + step);
+    for (var d2 = lo; d2 <= hi; d2 += step / 8) {
+      var s2 = samplePoly(poly, d2);
+      var dx2 = s2.x - x, dz2 = s2.z - z;
+      var dist2 = dx2 * dx2 + dz2 * dz2;
+      if (dist2 < bestDist) { bestDist = dist2; bestD = d2; }
+    }
+    return { d: dir > 0 ? bestD : poly.len - bestD, dist: Math.sqrt(bestDist) };
+  }
+
   function dirLetter(fx, fz) {
     if (Math.abs(fx) >= Math.abs(fz)) return fx > 0 ? 'e' : 'w';
     return fz > 0 ? 's' : 'n';
@@ -397,17 +419,30 @@ RC.traffic = (function () {
     x += -v.fz * sw; z += v.fx * sw;
     v.x = x; v.z = z;
     v.mesh.position.set(x, 0, z);
-    v.mesh.rotation.y = Math.atan2(-v.fx, -v.fz) + (v.knockYaw || 0);
+    var rotY = Math.atan2(-v.fx, -v.fz);
+    /* Re-blend a rebuilt curve's entry: ease the displayed heading from
+       the pose heading onto the curve tangent (blend length is chosen
+       when the curve is built). */
+    if (t.h0 !== undefined && u < t.blendU) {
+      var dh = rotY - t.h0;
+      while (dh > Math.PI) dh -= 2 * Math.PI;
+      while (dh < -Math.PI) dh += 2 * Math.PI;
+      rotY = t.h0 + dh * (u / t.blendU);
+    }
+    v.mesh.rotation.y = rotY + (v.knockYaw || 0);
     return { x: x, z: z };
   }
 
   function startTurn(v, fromX, fromZ, fromH, travel) {
     var np = polylines[edgeKey(v.edge.a, v.edge.b)];
     if (np.len < 2) { placeVehicle(v); return; }
-    /* rejoin point down the new lane */
+    /* rejoin point down the new lane, ahead of where the unit is now
+       (at a node arrival the progress is only the frame's overflow) */
     var lead = Math.min(turnLead(v, v.dir > 0 ? v.edge.a : v.edge.b), np.len - 0.5);
     var save = v.progress;
-    v.progress = lead;
+    var rejoin = Math.min(save + lead, np.len - 0.5);
+    if (rejoin < save + 0.5) rejoin = Math.min(save + 0.5, np.len - 0.5);
+    v.progress = rejoin;
     placeVehicle(v);
     var toX = v.x, toZ = v.z;
     var toH = Math.atan2(-v.fx, -v.fz);
@@ -417,12 +452,13 @@ RC.traffic = (function () {
     var d0x = -Math.sin(fromH), d0z = -Math.cos(fromH);
     var d2x = -Math.sin(toH), d2z = -Math.cos(toH);
     var cross = d0x * d2z - d0z * d2x;
-    var p1x, p1z, a;
+    var p1x, p1z, a, fallback = false;
     var dot = d0x * d2x + d0z * d2z;
     if (Math.abs(cross) > 0.15) {
       a = ((toX - fromX) * d2z - (toZ - fromZ) * d2x) / cross;
       if (a < 0 || a > 40) {
         p1x = (fromX + toX) / 2; p1z = (fromZ + toZ) / 2;
+        fallback = true;
       } else {
         p1x = fromX + d0x * a; p1z = fromZ + d0z * a;
       }
@@ -431,10 +467,19 @@ RC.traffic = (function () {
       var ahead = dot < 0 ? TURN_LEAD : 0;
       p1x = (fromX + toX) / 2 + d0x * ahead;
       p1z = (fromZ + toZ) / 2 + d0z * ahead;
+      fallback = true;
     }
     /* Round a square corner with the largest circle tangent to both
-       lane segments. A frame of approach travel can make them unequal. */
-    if (Math.abs(dot) < 1e-6 && v.type !== 'cruiser' && !v.mesh.userData.sirenActive) {
+       lane segments. A frame of approach travel can make them unequal.
+       Dispatched siren units take the arc too, and at a slightly wider
+       angle: the quadratic join below turns much tighter at speed and
+       snapped the heading when a mid-turn re-aim rebuilt it, and their
+       arrival heading carries curve noise a strict perpendicular test
+       rejects. Cruisers keep the quadratic (pursuit re-aims constantly,
+       police.js domain). */
+    var sirenUnit = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive) &&
+      v.type !== 'cruiser';
+    if (Math.abs(dot) < (sirenUnit ? 0.02 : 1e-6) && v.type !== 'cruiser') {
       var exit = (toX - p1x) * d2x + (toZ - p1z) * d2z;
       var radius = Math.min(a, exit);
       if (radius > 0.5 && a <= 40) {
@@ -442,24 +487,65 @@ RC.traffic = (function () {
         v.turn = { u: (travel || 0) / arcLength, len: arcLength,
           swerve: v.swerve || 0, slow: true, radius: radius, entry: a - radius,
           p1x: p1x, p1z: p1z, inX: d0x, inZ: d0z, outX: d2x, outZ: d2z };
-        v.turnLead = lead;
+        v.turnLead = rejoin;
         placeTurn(v);
         return;
       }
     }
-    /* curve length, sampled */
+    if (fallback && sirenUnit) {
+      /* Fallback control points sit off the new lane line, so the curve
+         arrives at an angle and snaps when it hands back to the lane.
+         On the line instead, the exit tangent is the lane direction;
+         the entry angle is eased by the heading blend below. */
+      var fdx = toX - fromX, fdz = toZ - fromZ;
+      var ct = Math.max(1, Math.min(40, Math.sqrt(fdx * fdx + fdz * fdz) * 0.5));
+      p1x = toX - d2x * ct; p1z = toZ - d2z * ct;
+    }
+    /* curve length and tightest bend, sampled */
     var len = 0, px = fromX, pz = fromZ;
+    var t0x = p1x - fromX, t0z = p1z - fromZ;
+    var hTan0 = Math.atan2(-t0x, -t0z);   /* curve tangent heading at u = 0 */
+    var ph = hTan0, minR = Infinity;
     for (var i = 1; i <= 12; i++) {
       var u = i / 12, iu = 1 - u;
       var x = iu * iu * fromX + 2 * iu * u * p1x + u * u * toX;
       var z = iu * iu * fromZ + 2 * iu * u * p1z + u * u * toZ;
-      len += Math.sqrt((x - px) * (x - px) + (z - pz) * (z - pz));
-      px = x; pz = z;
+      var segLen = Math.sqrt((x - px) * (x - px) + (z - pz) * (z - pz));
+      len += segLen;
+      var tx = 2 * iu * (p1x - fromX) + 2 * u * (toX - p1x);
+      var tz = 2 * iu * (p1z - fromZ) + 2 * u * (toZ - p1z);
+      var h = Math.atan2(-tx, -tz);
+      var dh = h - ph;
+      while (dh > Math.PI) dh -= 2 * Math.PI;
+      while (dh < -Math.PI) dh += 2 * Math.PI;
+      if (segLen > 1e-4 && Math.abs(dh) > 1e-4) {
+        var r = segLen / Math.abs(dh);
+        if (r < minR) minR = r;
+      }
+      px = x; pz = z; ph = h;
     }
     if (len < 0.5) { placeVehicle(v); return; }
-    v.turn = { u: 0, len: len, swerve: v.swerve || 0, slow: dot < 0.9, p0x: fromX, p0z: fromZ,
+    var turn = { u: 0, len: len, swerve: v.swerve || 0, slow: dot < 0.9, p0x: fromX, p0z: fromZ,
       p1x: p1x, p1z: p1z, p2x: toX, p2z: toZ };
-    v.turnLead = lead;
+    /* Tight bends get the same 3 m/s² speed cap the arcs use (dispatched
+       siren units only; other traffic keeps its original cap). */
+    if (minR < Infinity && sirenUnit) turn.curveR = Math.max(0.5, minR);
+    /* A rebuilt curve can leave at an angle to the pose heading (a
+       re-aim onto a different edge): ease the displayed heading onto
+       the curve over the first metres instead of snapping it. */
+    var mismatch = hTan0 - fromH;
+    while (mismatch > Math.PI) mismatch -= 2 * Math.PI;
+    while (mismatch < -Math.PI) mismatch += 2 * Math.PI;
+    if (sirenUnit && Math.abs(mismatch) > 0.05) {
+      turn.h0 = fromH;
+      /* Spread the correction over enough metres that no single frame
+         turns more than ~2°: a sharp re-aim at speed needs a longer
+         blend than a gentle one. */
+      var blendLen = Math.max(3, Math.abs(mismatch) * v.speed / 60 / 0.035);
+      turn.blendU = Math.min(1, blendLen / len);
+    }
+    v.turn = turn;
+    v.turnLead = rejoin;
     placeTurn(v);
   }
 
@@ -472,15 +558,26 @@ RC.traffic = (function () {
     var fromH = (typeof v.arriveH === 'number') ? v.arriveH
       : Math.atan2(-v.fx, -v.fz);
     var np = polylines[edgeKey(edge.a, edge.b)];
-    if (!np) { v.dead = true; return; }
+    if (!np) { v.dead = true; return false; }
+    var proj = projectOnPoly(np, fromX, fromZ, dir);
+    /* A re-aim that catches the unit at the target edge's far end (the
+       leg is already driven) or far off the edge (a stale path node)
+       cannot build a sane curve: leave the unit on its current edge and
+       report the refusal — the caller re-plans from where it is. */
+    if (proj.dist > 14 || proj.d > np.len - 0.75) return false;
     v.edge = edge;
     v.dir = dir;
-    v.progress = 0;
+    /* Start from where the unit actually is on the new edge, not from
+       the edge's travel start: a re-aim can catch the unit mid-edge,
+       and a rejoin point measured from the wrong end stretches the
+       curve across the map. */
+    v.progress = proj.d;
     /* drop any active curve first: startTurn measures the rejoin point
        through placeVehicle, which would otherwise delegate to the old
        curve and rebuild a degenerate one */
     v.turn = null;
     startTurn(v, fromX, fromZ, fromH);
+    return true;
   }
 
   /* Cache the wheel centres in vehicle space on the first kerb approach.
@@ -1367,16 +1464,37 @@ RC.traffic = (function () {
     }
 
     /* accelerate / brake toward the target; a cornering car stays slow */
+    var sirenCap = sirenOn && v.type !== 'cruiser';
     if (v.turn && v.turn.slow) {
       /* Tighter bends need a lower speed to keep lateral acceleration
-         near 3 m/s². Approach and exit use the usual braking and throttle. */
-      var cornerSpeed = v.turn.radius ? Math.sqrt(3 * v.turn.radius) : TURN_SPEED;
+         near 3 m/s². Approach and exit use the usual braking and throttle.
+         Quads carry their tightest bend only for dispatched siren units;
+         everyone else keeps the original flat cap. */
+      var bendR = v.turn.radius || (sirenCap ? v.turn.curveR : null);
+      var cornerSpeed = bendR ? Math.sqrt(3 * bendR) : TURN_SPEED;
       target = Math.min(target, TURN_SPEED, cornerSpeed);
+    } else if (v.turn && sirenCap && v.turn.curveR && v.turn.curveR < 12) {
+      /* A bulging join can loop tightly even when its entry and exit
+         directions are parallel, so a tight bend caps a siren unit even
+         when the join is not flagged slow. */
+      target = Math.min(target, TURN_SPEED, Math.sqrt(3 * v.turn.curveR));
+    }
+    /* A siren unit runs the lights, so no junction rule slows it on the
+       approach: brake toward the node early enough to enter the corner
+       at a speed its radius can hold, or the heading whips round. */
+    if (sirenOn && v.type !== 'cruiser' && !v.turn) {
+      var room = distToNode - Math.min(turnLead(v, endNode), poly.len / 2);
+      if (room > 0) target = Math.min(target, Math.sqrt(36 + 2 * BRAKE * room));
     }
     if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
     else v.speed = Math.max(target, v.speed - BRAKE * dt);
     if (v.sirenStopSpeed != null) v.speed = Math.min(v.speed, v.sirenStopSpeed);
 
+    /* arriveH lives for one frame only: the arrival block below sets it
+       fresh, and emergency steer (which runs after this update) may read
+       it in that same frame. Any later rebuild must start from the
+       heading the car actually has now, not a stale pre-turn heading. */
+    v.arriveH = undefined;
     if (v.turn) {
       /* cornering: the curve owns the position; progress picks up at the
          rejoin point when the curve completes */
