@@ -669,6 +669,16 @@ RC.world = (function () {
     } else {
       mat.color = new THREE.Color(0x4a7c3a);
     }
+    /* SwiftShader can draw grass over the road and dashboard when a
+       grid vertex lies exactly in the eye plane (clip w = 0). Nudge
+       only those vertices, still well behind the 0.1 m near plane. */
+    if (RC.core && RC.core.renderer && !RC.core.renderer.shadowMap.enabled) {
+      mat.onBeforeCompile = function (shader) {
+        shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>',
+          '#include <project_vertex>\n' +
+          'if (abs(gl_Position.w) < 0.0001) gl_Position = projectionMatrix * vec4(mvPosition.xy, -0.001, 1.0);');
+      };
+    }
     var ground = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400, 64, 64), mat);
     /* Tessellated: a single 2-triangle quad interpolates depth across its
        whole span, which beats the road ribbons (y=0.02) at grazing
@@ -1367,7 +1377,7 @@ RC.world = (function () {
           placedByPoi[p.poi] = obj;
         }
       }
-      if (p.model === 'buildings.house' && obj.userData.size) {
+      if (p.model === 'buildings.house' && !p.poi && obj.userData.size) {
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size });
       }
       root.add(obj);
@@ -1734,21 +1744,17 @@ RC.world = (function () {
       decal(D.parkPath, [84, true], -450, -150, 0);
       decal(D.parkPath, [84, true], -450, -150, Math.PI / 2);
 
-      /* Front paths for the generic houses around the junction the menu
-         camera orbits: a paved walk from each door to the nearest road's
+      /* Front paths for city houses: a paved walk from each door to the nearest road's
          sidewalk, built from the park path factory (sidewalk texture,
          curb ramp at the road end). Both ends tuck under what they meet
          — the door end hides its ramp inside the house, the road end
          tucks 1 m under the raised sidewalk so the ramp meets its top —
          and the tiling is baked into the UVs so the whole set bakes into
          one mesh (one draw call) like the intersection paint below. */
-      if (typeof D.parkPath === 'function' && graph && graph.nodes.C22 && placedHouses.length) {
-        var menuNode = graph.nodes.C22;
+      if (typeof D.parkPath === 'function' && graph && placedHouses.length) {
         var pathGroups = [];
         for (var hi = 0; hi < placedHouses.length; hi++) {
           var hs = placedHouses[hi];
-          if (Math.sqrt((hs.x - menuNode.x) * (hs.x - menuNode.x) +
-                        (hs.z - menuNode.z) * (hs.z - menuNode.z)) > 100) continue;
           var outX = Math.sin(hs.rotY), outZ = Math.cos(hs.rotY);
           var halfD = (hs.size ? hs.size.z : 8) / 2 + 0.12;
           var ox = hs.x + outX * halfD, oz = hs.z + outZ * halfD;
@@ -1758,7 +1764,7 @@ RC.world = (function () {
             if (t2 > 0 && (bestT < 0 || t2 < bestT)) { bestT = t2; bestCls = graph.edges[ei2].class; }
           }
           if (bestT < 0 || bestT > 45) continue;
-          var vis = bestT - widthOf(bestCls) / 2;   /* door face to road edge */
+          var vis = bestT - widthOf(bestCls) / 2 - 3;  /* stop at the 3 m sidewalk */
           if (vis < 3) continue;
           var pathL = vis + 1 + 2.5;                /* road tuck 1 m + door tuck 2.5 m */
           if (pathL <= 4) continue;

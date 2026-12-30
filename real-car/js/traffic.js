@@ -95,6 +95,8 @@ RC.traffic = (function () {
   var LANE = 1.75;             /* lane center offset (map sec.1) */
   var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11 };
   var ACCEL = 6, BRAKE = 10;
+  var HOLD_YIELD_MARGIN = 0.5; /* m/s above the braking curve that marks a ram push */
+  var HOLD_YIELD_GAP = 0.15;   /* m before the stop line where a yielded roll stops */
   var WHEEL_STEER_MAX = 0.6;    /* rad, front wheel steer cap (~34 deg) */
   var WHEEL_STEER_LERP = 8;     /* 1/s, steer easing toward the turn */
   var WHEEL_YAW_LP = 3;         /* 1/s, yaw-rate low-pass (~0.3 s window) */
@@ -606,6 +608,19 @@ RC.traffic = (function () {
       v.progress = 0;
       return;
     }
+    /* A ramp can double back across oncoming traffic. Compare the
+       departure tangent (not the chord of a curved ramp) to the current
+       heading. Keep the original choices if every exit turns over 120°. */
+    if (cands.length > 1) {
+      var forward = cands.filter(function (candidate) {
+        var edge = candidate.e;
+        var poly = polylines[edgeKey(edge.a, edge.b)];
+        var dir = edge.a === endNode ? 1 : -1;
+        var start = samplePoly(poly, dir > 0 ? 0 : poly.len);
+        return dir * (v.fx * start.fx + v.fz * start.fz) >= -0.5;
+      });
+      if (forward.length) cands = forward;
+    }
     var total = 0;
     for (var c = 0; c < cands.length; c++) total += cands[c].w;
     var r = rand() * total, pick = cands[0].e;
@@ -801,14 +816,63 @@ RC.traffic = (function () {
         if (distToNode - halfLen > lineDist) {
           /* nose still before the line: hold at the stop distance */
           if (distToNode <= stopDist + 0.3) {
-            v.progress = poly.len - stopDist;
-            if (v.progress < 0) v.progress = 0;
-            v.speed = 0;
-            placeVehicle(v);
-            return;
+            /* A ram shove counts for a moment: a car moving faster than
+               the braking curve allows at this distance was pushed from
+               behind (the push arrives as v.speed). It yields — the hold
+               lets go and the light rule resumes by itself once the push
+               has decayed. Room is measured from the nose to the line, so
+               a car resting close to the line still lurches instead of
+               having the push wiped by a zero room. */
+            var holdCurve = Math.sqrt(2 * BRAKE * Math.max(0, distToNode - stopDist));
+            if (v.speed > holdCurve + HOLD_YIELD_MARGIN) {
+              var noseRoom = (distToNode - halfLen) - lineDist;
+              var minAhead = Infinity;
+              for (var pi = 0; pi < vehicles.length; pi++) {
+                var pv = vehicles[pi];
+                if (pv === v || pv.dead) continue;
+                var pdx = pv.x - v.x, pdz = pv.z - v.z;
+                var pAlong = pdx * f.x + pdz * f.z;
+                var pLat = Math.abs(pdx * -f.z + pdz * f.x);
+                if (pAlong > 0 && pLat < 2.5 && pAlong < minAhead) minAhead = pAlong;
+              }
+              var rollDist = v.speed * v.speed / (2 * BRAKE);
+              /* the roll may cross the line only when it cannot reach the
+                 car ahead (5 m buffer kept) and the box is clear */
+              var queueClear = (minAhead - 5) >= rollDist;
+              var hardPush = rollDist > Math.max(0, noseRoom) + 1;
+              if (hardPush && queueClear && boxClear(endNode, v)) {
+                /* too fast to stop before the line and the way is clear:
+                   brake only — the car rolls over the line, and the
+                   over-the-line rule takes over from there */
+                target = 0;
+              } else {
+                /* roll up to the line (or the queue buffer) and stop: the
+                   target rests the nose at the line gap, the speed caps
+                   shed exactly the room left, and the per-frame cap keeps
+                   the advance inside one frame at any frame rate. The 2 cm
+                   margin keeps the nose strictly before the line. */
+                var rollRoom = Math.max(0, Math.min(noseRoom, minAhead - 5));
+                var safeRoom = Math.max(0, rollRoom - 0.02);
+                target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, rollRoom - HOLD_YIELD_GAP)));
+                var capRoom = Math.sqrt(2 * BRAKE * safeRoom);
+                if (v.speed > capRoom) v.speed = capRoom;
+                var stepRoom = safeRoom / dt;
+                if (v.speed > stepRoom) v.speed = stepRoom;
+              }
+            } else {
+              if (distToNode > stopDist) {
+                /* alignment only — never snap a car backward */
+                v.progress = poly.len - stopDist;
+                if (v.progress < 0) v.progress = 0;
+              }
+              v.speed = 0;
+              placeVehicle(v);
+              return;
+            }
+          } else {
+            var brakeDist = Math.max(0, distToNode - stopDist);
+            target = Math.min(target, Math.sqrt(2 * BRAKE * brakeDist));
           }
-          var brakeDist = Math.max(0, distToNode - stopDist);
-          target = Math.min(target, Math.sqrt(2 * BRAKE * brakeDist));
         } else {
           /* nose over the line: drive on and clear the box */
           target = Math.min(target, 8);
@@ -872,7 +936,10 @@ RC.traffic = (function () {
       if (rr > 0.04) {
         var rx2 = pp.x - v.x, rz2 = pp.z - v.z;
         var tStar = -(rx2 * rvx + rz2 * rvz) / rr;
-        if (tStar > 0 && tStar < 3) {
+        /* a player behind is a ram, not a collision course: the push
+           rules own that interaction, and this projection must not stop
+           the car while he closes in from behind */
+        if (tStar > 0 && tStar < 3 && rx2 * f.x + rz2 * f.z > -3) {
           var cx = rx2 + rvx * tStar, cz = rz2 + rvz * tStar;
           var thr = 2.6 + Math.max(0, latHalf - 1.05);
           if (cx * cx + cz * cz < thr * thr) {
