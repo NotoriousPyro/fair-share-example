@@ -678,10 +678,16 @@ RC.car = (function () {
         wvx -= bnx * postRelative;
         wvz -= bnz * postRelative;
       }
-    } else {
+    } else if (!rearRam) {
       wvx -= bnx * vn;
       wvz -= bnz * vn;
     }
+    /* A rear-ram contact that is no longer closing relative to the car
+       (it pulled away or matches speed - typically the next movement
+       substep of the same frame, before traffic.js has moved the car)
+       keeps the player's speed: the push-out above already separated
+       them, and taking all speed here dead-stopped rear rams whenever
+       the frame was split into substeps. */
     state.speed = wvx * -sinH + wvz * -cosH;
     latVel = wvx * cosH + wvz * -sinH;
     if (report && RC.audio && typeof RC.audio.crash === 'function') {
