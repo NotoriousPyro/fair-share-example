@@ -483,9 +483,20 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
     left: 50%;
     right: auto;
     transform: translateX(-50%);
-    /* never reach left of x 160: the map sits at 66-150 below the stars,
-       and a wrapped (multi-line) quest text must stay clear of it */
     max-width: min(44vw, calc(100vw - 320px));
+  }
+  /* Chase view: center even a wrapped mission between the map's right
+     edge (66 + 146px) and the Camera column (76vw), with 8px gutters. */
+  @media (min-width: 460px) {
+    body:not(.cockpit-view):not(.on-foot) .objective {
+      left: 220px;
+      right: calc(24vw + 8px);
+      width: fit-content;
+      max-width: 44vw;
+      margin-inline: auto;
+      background: #172331;
+      transform: none;
+    }
   }
   .dealership-msg {
     top: 56vh;
