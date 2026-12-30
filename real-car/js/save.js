@@ -10,7 +10,8 @@ RC.save = (function () {
   var defaults = {
     roundsCompleted: 0,
     muted: false,
-    showFPS: false,
+    showFPS: true,
+    fpsOnByDefault: true, /* saves without it are from when FPS was off by default */
     cameraMode: 'chase',
     introSeen: false,
     controlsSeen: false,
@@ -100,7 +101,12 @@ RC.save = (function () {
     data = freshData();
     try {
       var raw = window.localStorage.getItem(KEY);
-      if (raw) absorb(JSON.parse(raw));
+      if (raw) {
+        var stored = JSON.parse(raw);
+        absorb(stored);
+        /* an old save holds the old default, not a choice: show it once */
+        if (stored && stored.fpsOnByDefault !== true) data.showFPS = true;
+      }
     } catch (e) {
       /* storage unavailable: play without saving */
     }
@@ -157,17 +163,26 @@ RC.save = (function () {
     /* any stored data counts as a session to continue: purchases and
        upgrades move the wallet and the garage, settings move their
        flags - a player who skipped the intro still keeps his data.
-       controlsSeen stays out: canon saves progress at the hospital card */
+       controlsSeen stays out: canon saves progress at the hospital card.
+       showFPS stays out too: it defaults on, so counting it would mark
+       every fresh session as progress and force the Continue button. */
     return current.roundsCompleted > 0 || current.introSeen === true ||
       current.ownedCars.length > 0 || Object.keys(current.quests).length > 0 ||
       current.wallet !== defaults.wallet ||
-      current.muted === true || current.showFPS === true ||
+      current.muted === true ||
       current.cameraMode !== defaults.cameraMode ||
       !!(g && (g.damage > 0 || g.engine > 0 || g.handling > 0 || !!g.plate));
   }
 
+  /* Store the reward and completion together. The hospital run is
+     one-time, while a new successful run of a job earns another fare. */
+  var missionReward = 100;
+
   function markIntroSeen() {
-    load().introSeen = true;
+    var current = load();
+    if (current.introSeen) return;
+    current.introSeen = true;
+    current.wallet += missionReward;
     save();
   }
 
@@ -178,7 +193,9 @@ RC.save = (function () {
 
   function markQuestCompleted(questId) {
     if (!questId) return;
-    load().quests[questId] = true;
+    var current = load();
+    current.quests[questId] = true;
+    current.wallet += missionReward;
     save();
   }
 
@@ -197,6 +214,15 @@ RC.save = (function () {
     save();
     return load().wallet;
   }
+
+  /* Console shortcut for testing purchases in the current save. */
+  window.giveCash = function (amount) {
+    if (!Number.isSafeInteger(amount) || amount <= 0 ||
+        wallet() + amount > Number.MAX_SAFE_INTEGER) {
+      throw new RangeError('Use a positive whole dollar amount within the wallet limit.');
+    }
+    return addWallet(amount);
+  };
 
   function spendWallet(n) {
     var w = load();
@@ -227,6 +253,7 @@ RC.save = (function () {
     load: load,
     save: save,
     hasProgress: hasProgress,
+    missionReward: missionReward,
     markIntroSeen: markIntroSeen,
     markControlsSeen: markControlsSeen,
     markQuestCompleted: markQuestCompleted,

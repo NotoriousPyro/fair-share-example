@@ -29,6 +29,13 @@
  * turns the head (yaw + pitch) with the same recenter.
  * setMode also swaps the car's exterior/interior visibility via
  * RC.car.setCockpitView when present.
+ * Aim (on foot with the pistol aimed — weapons.js state.aiming reaches
+ * update as carState.aim): an over-the-shoulder pose behind his right
+ * shoulder looking along the aim direction, so the screen center (the
+ * reticle) is exactly the line fire() shoots down. Dragging turns the
+ * aim itself and it holds (no recenter while aiming); the pose glides
+ * in and out against the chase pose (aimBlend). The driving modes and
+ * the C switch are untouched.
  *
  * Heading convention matches RC.car: forward = (-sin h, -cos h).
  *
@@ -58,6 +65,10 @@ RC.camera = (function () {
   var PULL_OUT_EASE = 2.5;  /* ease back out slowly when the way is clear */
   var CANDIDATE_RADIUS = 20;   /* m, obstacle-ray pre-filter around the car */
   var CANDIDATE_INTERVAL = 0.5; /* s between candidate-list rebuilds */
+  var AIM_DIST = 2.6;         /* m behind the player while aiming */
+  var AIM_HEIGHT = 1.55;      /* m, over-the-shoulder eye height */
+  var AIM_SIDE = 0.5;         /* m to his right (the pistol arm side) */
+  var AIM_BLEND_RATE = 10;    /* 1/s, glide between chase and aim pose */
 
   var tuning = DEFAULTS;
   var camera = null;
@@ -80,12 +91,20 @@ RC.camera = (function () {
   var vehicleInverse = null;
   var vehicleBox = null;
   var vehicleHit = null;
+  var aiming = false;       /* over-the-shoulder aim pose requested */
+  var aimYaw = 0;           /* aim direction, heading convention */
+  var aimPitch = 0;
+  var aimBlend = 0;         /* 0 = chase pose .. 1 = aim pose (eased) */
+  var aimP = null;          /* scratch aim pose for the blend */
+  var aimL = null;
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
   function init() {
     look = new THREE.Vector3();
     lookOff = new THREE.Vector3();
+    aimP = new THREE.Vector3();
+    aimL = new THREE.Vector3();
     raycaster = new THREE.Raycaster();
     if (RC.data && RC.data.tuning && RC.data.tuning.camera) {
       tuning = RC.data.tuning.camera;
@@ -117,6 +136,14 @@ RC.camera = (function () {
       var dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
+      if (aiming) {
+        /* aiming: the drag turns the aim itself (look right = yaw
+           decreases, the cockpit convention) and it holds there — no
+           recenter while aiming */
+        aimYaw -= dx * YAW_SENS;
+        aimPitch = clamp(aimPitch - dy * PITCH_SENS, -PITCH_LIMIT, PITCH_LIMIT);
+        return;
+      }
       lookYaw = clamp(lookYaw + dx * YAW_SENS, -tuning.lookAroundLimit, tuning.lookAroundLimit);
       lookPitch = clamp(lookPitch - dy * PITCH_SENS, -PITCH_LIMIT, PITCH_LIMIT);
     });
@@ -313,12 +340,94 @@ RC.camera = (function () {
     );
   }
 
+  /* Over-the-shoulder aim pose (on foot, pistol aimed): the camera sits
+     behind and to the right of the player at shoulder height and looks
+     along the aim direction, so the screen center — the reticle — is
+     exactly the line fire() shoots down. aimYaw follows the heading
+     convention (forward = (-sin h, -cos h)). The shoulder offset shrinks
+     on narrow portrait screens, where the full offset would push him
+     off the edge of the frame. */
+  function aimTarget(carState, outPos, outLook) {
+    var fx = -Math.sin(aimYaw), fz = -Math.cos(aimYaw);
+    var aspect = camera ? camera.aspect : 1.6;
+    var side = AIM_SIDE * Math.min(1, Math.max(0.4, aspect / 1.5));
+    var rx = Math.cos(aimYaw), rz = -Math.sin(aimYaw);
+    outPos.set(
+      carState.pos.x - fx * AIM_DIST + rx * side,
+      carState.pos.y + AIM_HEIGHT,
+      carState.pos.z - fz * AIM_DIST + rz * side
+    );
+    var cp = Math.cos(aimPitch);
+    outLook.set(
+      outPos.x + fx * cp * 10,
+      outPos.y + Math.sin(aimPitch) * 10,
+      outPos.z + fz * cp * 10
+    );
+  }
+
+  /* Pull the aim pose in front of anything between his head and the
+     camera — a wall, or his own car when he stands beside it (the own
+     car is excluded from the chase candidate list, so test it here
+     explicitly). His own figure and shadow never pull it in. The look
+     direction is kept, so the reticle line stays the aim line. */
+  function aimCollide(carState, outPos, outLook) {
+    var fromX = carState.pos.x, fromY = carState.pos.y + 1.2, fromZ = carState.pos.z;
+    var dx = outPos.x - fromX, dy = outPos.y - fromY, dz = outPos.z - fromZ;
+    var len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (!(len > 0.001) || !raycaster) return;
+    var ux = dx / len, uy = dy / len, uz = dz / len;
+    raycaster.set(new THREE.Vector3(fromX, fromY, fromZ),
+      new THREE.Vector3(ux, uy, uz));
+    raycaster.near = 0;
+    raycaster.far = len + 0.2;
+    var hits = raycaster.intersectObjects(rayCandidates || [], false);
+    var extra = [];
+    if (RC.car && RC.car.mesh && RC.car.mesh.visible) extra.push(RC.car.mesh);
+    var ps = RC.player && RC.player.state;
+    if (ps && ps.car && ps.car.mesh && ps.car.mesh.visible) extra.push(ps.car.mesh);
+    if (extra.length) hits = hits.concat(raycaster.intersectObjects(extra, true));
+    var best = Infinity;
+    for (var i = 0; i < hits.length; i++) {
+      var own = false;
+      for (var p = hits[i].object; p; p = p.parent) {
+        if (p.userData && p.userData.ownPlayer) { own = true; break; }
+      }
+      if (!own && hits[i].distance < best) best = hits[i].distance;
+    }
+    if (best < len) {
+      var d = Math.max(0.7, best - 0.25);
+      outPos.set(fromX + ux * d, fromY + uy * d, fromZ + uz * d);
+      var fx = -Math.sin(aimYaw), fz = -Math.cos(aimYaw);
+      var cp = Math.cos(aimPitch);
+      outLook.set(
+        outPos.x + fx * cp * 10,
+        outPos.y + Math.sin(aimPitch) * 10,
+        outPos.z + fz * cp * 10
+      );
+    }
+  }
+
   function snap(carState) {
     if (!camera || !carState || !carState.pos) return;
     lookYaw = 0;
     lookPitch = 0;
     var p = new THREE.Vector3();
     var l = new THREE.Vector3();
+    if (carState.aim) {
+      /* straight to the aim pose (probes, round starts) */
+      aiming = true;
+      aimYaw = carState.heading;
+      aimPitch = 0;
+      aimBlend = 1;
+      aimTarget(carState, p, l);
+      aimCollide(carState, p, l);
+      camera.position.copy(p);
+      look.copy(l);
+      camera.lookAt(look);
+      return;
+    }
+    aiming = false;
+    aimBlend = 0;
     if (mode === 'cockpit') {
       cockpitTarget(carState, p, l);
     } else {
@@ -336,16 +445,24 @@ RC.camera = (function () {
 
   function update(dt, carState) {
     if (!camera || !carState || !carState.pos) return;
-    recenter(dt);
+    var wasAiming = aiming;
+    aiming = !!carState.aim;
+    if (aiming && !wasAiming) {
+      /* entering aim: the aim starts along the current view direction */
+      aimYaw = camAngle === null ? carState.heading : camAngle;
+      aimPitch = lookPitch;
+    }
+    /* no recenter while aiming: the drag turns the aim and it holds */
+    if (!aiming) recenter(dt);
     var p = new THREE.Vector3();
     var l = new THREE.Vector3();
-    if (mode === 'cockpit') {
+    if (mode === 'cockpit' && !aiming) {
       cockpitTarget(carState, p, l);
       camera.position.copy(p);            /* rigid to the car */
       look.copy(l);
+      aimBlend = 0;
     } else {
       chasePosition(carState, dt, p);
-      camera.position.copy(p);   /* absolute pose: fixed distance, smoothed angle */
       chaseLookTarget(carState, l);
       /* Ease the look OFFSET from the car, not the world-space point: a
          world-space ease trails a moving target by speed/LOOK_EASE metres,
@@ -359,12 +476,27 @@ RC.camera = (function () {
       look.set(carState.pos.x + lookOff.x,
                carState.pos.y + lookOff.y,
                carState.pos.z + lookOff.z);
+      if (!aiming && aimBlend === 0) {
+        camera.position.copy(p);   /* absolute pose: fixed distance, smoothed angle */
+      }
+    }
+    if (aiming || aimBlend > 0) {
+      /* glide between the chase pose and the over-the-shoulder aim pose
+         so entering and leaving aim never cuts */
+      aimTarget(carState, aimP, aimL);
+      aimCollide(carState, aimP, aimL);
+      aimBlend += ((aiming ? 1 : 0) - aimBlend) * (1 - Math.exp(-dt * AIM_BLEND_RATE));
+      if (aiming && aimBlend > 0.995) aimBlend = 1;
+      if (!aiming && aimBlend < 0.005) aimBlend = 0;
+      camera.position.lerpVectors(p, aimP, aimBlend);
+      look.lerpVectors(l, aimL, aimBlend);
     }
     camera.lookAt(look);
   }
 
   function look_() {
-    return { yaw: lookYaw, pitch: lookPitch, dragging: dragging, mode: mode };
+    return { yaw: lookYaw, pitch: lookPitch, dragging: dragging, mode: mode,
+      aiming: aiming, worldYaw: aiming ? aimYaw : camAngle };
   }
 
   var api = {
