@@ -5,7 +5,7 @@
  *   update()   call once a frame while playing, and when play stops. Draws
  *              the hint line and the panel, and sells when the interact key
  *              goes down
- *   hint()     null out of reach, else { name, price, count, reason, phone }:
+ *   hint()     null out of reach or with an empty bag on phones, else { name, price, count, reason, phone }:
  *              what a sale pays now and why it would fail (null = it works).
  *              For the HUD's action button, which only presses the key
  *   sell()     sells everything; the record of the sale, or null
@@ -56,7 +56,7 @@ RC.fenceShop = (function () {
   /* closed during an arrest and behind the menus */
   function playing() { return !RC.app || RC.app.getState() === 'play'; }
 
-  function hint() {
+  function shopState() {
     if (!playing()) return null;
     var poi = RC.data && RC.data.pois && RC.data.pois[POI];
     var at = playerAt();
@@ -71,8 +71,15 @@ RC.fenceShop = (function () {
       phone: isPhoneLike() };
   }
 
+  /* The HUD action is optional; the receipt stays in the shop. */
+  function hint() {
+    var h = shopState();
+    return h && h.phone && !h.count ? null : h;
+  }
+
   function hintText(h) {
     if (h.reason) return h.name + ' - ' + h.reason;
+    if (compactPhone()) return NAME + ' · Tap Sell all';
     return h.name + ' - ' + (h.phone ? 'tap Sell all' : 'press E to sell all') +
       ' for $' + h.price;
   }
@@ -83,7 +90,7 @@ RC.fenceShop = (function () {
   }
 
   function sell() {
-    var h = hint();
+    var h = shopState();
     if (!h) return null;             /* E elsewhere: stay silent */
     if (h.reason) {
       toast(h.reason.charAt(0).toUpperCase() + h.reason.slice(1));
@@ -115,6 +122,7 @@ RC.fenceShop = (function () {
     el = { root: root };
     var head = add(root, 'div', 'flex:none;display:flex;flex-wrap:wrap;' +
       'justify-content:space-between;gap:0 8px;margin-bottom:4px');
+    el.head = head;
     add(head, 'b', '', NAME);
     var purse = add(head, 'span', '');
     el.walletWord = add(purse, 'span', '', 'Wallet ');
@@ -139,6 +147,7 @@ RC.fenceShop = (function () {
     var icon = RC.lootIcons && (RC.lootIcons[item.item] || RC.lootIcons[item.kind]);
     if (icon) {
       var img = add(line, 'img', 'flex:none;width:30px;height:30px');
+      if (compactPhone()) img.style.width = img.style.height = '20px';
       img.src = icon.src;
       img.alt = '';
     }
@@ -150,15 +159,38 @@ RC.fenceShop = (function () {
   /* The stylesheet places the panel; here only what the goods need. A big
      window shows them all above the speedometer. A low one, such as a phone
      on its side, drops the sum, which the button and the HUD repeat. */
+  function compactPhone() {
+    return window.innerWidth <= 760 &&
+      window.innerHeight < 820;
+  }
+
   function fit() {
     var low = window.innerHeight <= 500, wide = window.innerWidth > 760;
     var lowDesk = low && wide && !window.matchMedia('(pointer: coarse)').matches;
-    el.root.style.maxHeight = lowDesk ? 'calc(100vh - 170px)' :
+    /* Between the mission banner and the horn. The HUD already shows
+       the wallet, and the phone HUD supplies the Sell all button. */
+    var compact = compactPhone();
+    el.root.style.top = compact && !low ? '32vh' : '';
+    el.root.style.left = compact ? (low ? 'min(264px, 46.5vw)' : '19vw') : '';
+    el.root.style.padding = compact ? '4px 8px' : '';
+    el.root.style.fontSize = compact && low ? '12px' : '';
+    el.head.style.display = compact ? 'none' : 'flex';
+    el.root.style.maxHeight = compact && !low ? 'calc(19vh - 5px)' :
+      lowDesk ? 'calc(100vh - 170px)' :
       (wide && !low ? 'max(240px, calc(100vh - 300px))' : '');
-    el.root.style.width = lowDesk ? '236px' : '';   /* clear of the hint line */
-    el.total.style.display = low && shown.goods ? 'none' : '';
-    el.sell.style.minHeight = low ? '32px' : '40px';
-    el.sell.style.marginTop = low ? '2px' : '6px';
+    el.root.style.width = compact && low ? 'min(180px, 26vw)' : lowDesk ? '236px' : '';   /* clear of the hint line */
+    var phoneSell = compact && document.getElementById('btn-buy');
+    el.sell.style.display = phoneSell ? 'none' : '';
+    el.total.style.display = (low || compact) && !phoneSell && shown.goods ? 'none' : '';
+    if (phoneSell && shown.goods) {
+      el.total.style.fontWeight = 'bold';
+      el.total.style.color = '#ffd479';
+    } else {
+      el.total.style.fontWeight = el.total.style.color = '';
+    }
+    el.sell.style.minHeight = low || compact ? '32px' : '40px';
+    el.sell.style.marginTop = low || compact ? '2px' : '6px';
+    el.total.style.marginTop = compact ? '4px' : '6px';
     el.walletWord.style.display = low ? 'none' : '';
   }
 
@@ -194,6 +226,10 @@ RC.fenceShop = (function () {
         things(countOf(last.items)) + ' worth $' + last.value + '. The owner paid $' + last.paid + '.' :
         'Bring stolen goods here. The owner pays about a third and asks nothing.';
     }
+    if (compactPhone() && shown.goods) {
+      el.total.textContent = h.count ? 'Value $' + RC.loot.totalValue() + ' · Offer $' + h.price :
+        'Value $' + last.value + ' · Paid $' + last.paid;
+    }
     el.sell.textContent = h.count ? 'Sell all for $' + h.price : 'Nothing to sell';
     el.sell.disabled = !h.count;
     el.sell.style.opacity = h.count ? '1' : '0.55';
@@ -208,6 +244,9 @@ RC.fenceShop = (function () {
       hintEl.className = 'shop-msg dealership-msg';
       document.body.appendChild(hintEl);
     }
+    /* Keep the centred desktop hint clear of the 300px stock panel. */
+    hintEl.style.left = window.innerWidth > 760 && window.innerHeight > 500 ? 'max(50%, 510px)' : '';
+    hintEl.style.top = compactPhone() && window.innerHeight > 500 && !document.body.classList.contains('on-foot') ? '58.5vh' : '';
     if (hintEl.textContent !== text) hintEl.textContent = text;
     hintEl.style.display = text ? '' : 'none';
   }
@@ -218,7 +257,7 @@ RC.fenceShop = (function () {
     if (pressed || (down && !prevInteract)) sell();
     pressed = false;
     prevInteract = down;
-    var h = hint();
+    var h = shopState();
     renderPanel(h);
     renderHint(h);
   }
