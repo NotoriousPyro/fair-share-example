@@ -918,7 +918,7 @@ RC.traffic = (function () {
     if (v.speed > 3 || v.turn || dispatched(v) || v.type === 'cruiser') return null;
     for (var i = 0; i < vehicles.length; i++) {
       var u = vehicles[i];
-      if (u.dead || !(u.laneWait > 3) || u.edge !== v.edge || u.dir === v.dir || !dispatched(u)) continue;
+      if (u.dead || !(u.laneWait > 3) || u.edge !== v.edge || u.dir === v.dir || !sirenResponse(u)) continue;
       var a = (u.x - v.x) * f.x + (u.z - v.z) * f.z;
       if (a > -YIELD_PAST && a < 45) return u;
     }
@@ -926,8 +926,7 @@ RC.traffic = (function () {
   }
 
   function overtakeSwerve(v, f, pp) {
-    var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
-    if (!v.emergency || !sirenOn) { v.overtake = null; return 0; }
+    if (!sirenResponse(v)) { v.overtake = null; return 0; }
     /* In a turn, what is ahead may stand in any lane of the next road:
        start no pass there, or both wait for each other. */
     if (v.turn && (v.swerve || 0) > -1.0) { v.overtake = null; return 0; }
@@ -1274,6 +1273,14 @@ RC.traffic = (function () {
     return !!(v.emergency && v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
   }
 
+  /* A cruiser with its pursuit siren on has the same yield/overtake
+     right-of-way as a dispatched emergency unit; police.js owns its
+     lights and audio. */
+  function sirenResponse(v) {
+    return !!((v.emergency || v.type === 'cruiser') && v.mesh && v.mesh.userData &&
+      v.mesh.userData.sirenActive);
+  }
+
   function halfLength(v) {
     return (v.mesh && v.mesh.userData && v.mesh.userData.size
       ? v.mesh.userData.size.z : 4.4) / 2;
@@ -1291,6 +1298,7 @@ RC.traffic = (function () {
      turn it at most once around a 5 m circle, up to 24 degrees, and less
      at speed (2.5 m/s sideways). steerYaw is to the right. */
   function steerSwerve(v, want, dt) {
+    v.swerve = v.swerve || 0;   /* a fresh cruiser has none yet: NaN from here on */
     var err = want - v.swerve, yaw = v.steerYaw || 0;
     var most = Math.min(0.42, Math.atan(2.5 / Math.max(v.speed, 0.1)));
     var aim = Math.atan(err / Math.max(3, v.speed * 0.8));
@@ -1330,7 +1338,7 @@ RC.traffic = (function () {
        below every frame, so it returns to the lane when clear) */
     var swTarget = v.swerveTarget || 0;
     var swRate = 2.5 * dt;
-    if (dispatched(v) || v.steerYaw) steerSwerve(v, swTarget, dt);
+    if (sirenResponse(v) || v.steerYaw) steerSwerve(v, swTarget, dt);
     else if (v.swerve < swTarget) v.swerve = Math.min(swTarget, v.swerve + swRate);
     else if (v.swerve > swTarget) v.swerve = Math.max(swTarget, v.swerve - swRate);
     v.swerveTarget = 0;
@@ -1566,7 +1574,7 @@ RC.traffic = (function () {
        ahead in its lane: the overtake below owns passing them (left
        when the adjacent lane is free, a wait behind them when it is
        not). The projection's hard stop still guards the player. */
-    var sirenUnit = !!(v.emergency && v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
+    var sirenUnit = sirenResponse(v);
     var parkedPlayerAhead = false;
     if (sirenUnit && pp && RC.car && RC.car.state) {
       var ppx = pp.x - v.x, ppz = pp.z - v.z;
@@ -1774,8 +1782,7 @@ RC.traffic = (function () {
     if (!sirenUnit) {
       for (var yi = 0; yi < vehicles.length; yi++) {
         var ev = vehicles[yi];
-        if (ev === v || ev.dead || !ev.emergency) continue;
-        if (!ev.mesh || !ev.mesh.userData || !ev.mesh.userData.sirenActive) continue;
+        if (ev === v || ev.dead || !sirenResponse(ev)) continue;
         if (ev.edge !== v.edge || ev.dir !== v.dir) continue;
         /* not in a corner: a unit that turns starts no pass, so a car
            standing there would hold it for good */
