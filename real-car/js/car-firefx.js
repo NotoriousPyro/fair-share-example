@@ -16,35 +16,44 @@
  * Object3D or a plain { x, y, z } pose; update re-reads a moving
  * target's world position every frame, so a burning car can still
  * drive. options may pass { size } in meters (default 2, clamped to the
- * building-fire minimums). Flames are additive billboard quads with a canvas radial-gradient texture
- * and smoke is plain grey billboard quads — the building-fire look
- * of models/fire.js scaled to a car. A burning car carries the same
- * night light: one warm distance-limited PointLight plus an additive
- * ground pool in the street-lamp convention, both following the
- * lamps' night trigger and capped at two lights module-wide (point
- * lights are the costly part; further fires keep the pool only).
+ * building-fire minimums). Flames are billboard quads with a canvas
+ * radial-gradient texture, normal-blended with saturated tints so
+ * they read as fire by day instead of washing out to a pale additive
+ * glow; smoke is dark billboard quads — the building-fire look of
+ * models/fire.js scaled to a car. A burning car carries the night
+ * glow as an additive ground pool in the street-lamp convention,
+ * following the lamps' night trigger. No PointLight is added:
+ * introducing one mid-game recompiles every material's shader and
+ * freezes the frame, so the pool carries the light.
  * Billboards turn to face RC.camera.camera when it is present.
  *
  * explode(at) returns a one-shot burst handle: a flash quad, an
- * expanding fireball core, ballistic ember quads, rising smoke and a
- * ground glow flash, about 1.6 s, then it disposes itself inside
- * update. at is a world pose or an Object3D (its current world
- * position is used once); the burst is lifted to mid-car height so
- * the car body does not swallow it. No scene light is added for the
- * burst, so the renderer's light count never changes mid-explosion;
- * the ground pool fakes the flash. At most four bursts live at once,
- * the oldest removed first.
+ * expanding fireball core, ballistic ember quads, rising dark smoke
+ * and a ground glow flash, about 2.8 s, then it disposes itself
+ * inside update. at is a world pose or an Object3D (its current
+ * world position is used once); the burst sits just above the road
+ * and its parts are scaled up so the fireball swallows the car,
+ * while the ground pool keeps its own size. When at is a car
+ * Object3D, its fire is put out and the car is left burnt at the
+ * same moment — the fireball hides both changes; the returned handle
+ * carries that burnt handle as .burnt, and the caller adds both
+ * groups to the scene. No scene light is added for the burst, so the
+ * renderer's light count never changes mid-explosion; the ground
+ * pool fakes the flash. At most four bursts live at once, the oldest
+ * removed first.
  *
  * remove(handle) puts out one fire or takes back one burnt state
- * early (the wiring ends the fire when the explosion starts);
+ * early (explode() ends the fire itself when the explosion starts);
  * clear() takes everything, as on a round reset.
  *
- * burnt(target) returns the burnt-out handle: it darkens the
- * target's own materials (cloned per mesh, originals kept, so shared
- * car paints are never touched and clear() restores everything) and
- * adds a thin smouldering smoke wisp with ember flicker that follows
- * the target like the fire does. A plain pose target gets the
- * smoulder only.
+ * burnt(target) returns the burnt-out handle: it replaces the
+ * target's own materials with one near-black char material per mesh
+ * (originals kept, so shared car paints are never touched and
+ * clear() restores everything; ground shadow blobs are left alone)
+ * and adds a thin smouldering smoke wisp with ember flicker that
+ * follows the target like the fire does. A plain pose target gets
+ * the smoulder only. Calling burnt() again on the same target
+ * returns the existing handle.
  *
  * Motion is a pure function of each handle's accumulated time; a
  * mulberry32 seed from fnv1a of the rounded start position plus a
@@ -62,13 +71,14 @@ RC.carFirefx = (function () {
   'use strict';
 
   var TAU = Math.PI * 2;
-  var FLAME_TINTS = [0xfff2c0, 0xffd27a, 0xff9a3c, 0xff7a2a];
-  var SMOKE_TINTS = [0x6a6a6a, 0x7a7a7a, 0x5a5a5a];
-  var MAX_LIGHTS = 2;        /* point lights are the costly part; further fires keep the pool only */
+  var FLAME_TINTS = [0xffc04a, 0xff8a1e, 0xff5a10, 0xe03c08];
+  var SMOKE_TINTS = [0x1c1a19, 0x2a2726, 0x141212];
+  var MAX_LIGHTS = 0;        /* no point lights: adding one mid-game recompiles every material's shader and freezes the frame; the ground pool carries the night glow */
   var LIGHT_FADE_IN = 1.5;   /* seconds for the light to reach full strength after ignition */
   var MAX_BURSTS = 4;
-  var BURST_TIME = 1.6;
-  var BURST_LIFT = 0.7;      /* burst origin lifted to mid-car height */
+  var BURST_TIME = 2.8;
+  var BURST_SCALE = 2.4;     /* burst parts grow by this; the ground pool keeps its own size */
+  var BURST_LIFT = 0.25;     /* burst origin just above the road, so the fireball swallows the car */
   var FLASH_TIME = 0.3;
   var POOL_TIME = 0.5;
   var GRAVITY_HALF = 2.6;
@@ -164,8 +174,8 @@ RC.carFirefx = (function () {
       [1, 'rgba(255,255,255,0)']
     ]);
     smokeTex = radialTex([
-      [0, 'rgba(255,255,255,0.55)'],
-      [0.5, 'rgba(255,255,255,0.25)'],
+      [0, 'rgba(255,255,255,0.9)'],
+      [0.5, 'rgba(255,255,255,0.5)'],
       [1, 'rgba(255,255,255,0)']
     ]);
     poolTex = radialTex([
@@ -249,7 +259,7 @@ RC.carFirefx = (function () {
     for (i = 0; i < flameCount; i++) {
       a = rnd() * TAU;
       rad = R * Math.sqrt(rnd());
-      mat = quadMat(FLAME_TINTS[Math.floor(rnd() * FLAME_TINTS.length)], flameTex, true);
+      mat = quadMat(FLAME_TINTS[Math.floor(rnd() * FLAME_TINTS.length)], flameTex, false);
       mesh = effectMesh('car-fire-flame', mat);
       h.mats.push(mat);
       addPart(h, 'flame', mesh, {
@@ -277,10 +287,10 @@ RC.carFirefx = (function () {
       });
     }
 
-    /* Night light, scaled with the fire: one distance-limited point
-       light (while fewer than MAX_LIGHTS fires carry one) and an
-       additive ground pool. Both start off and invisible; update
-       switches them with the night trigger. */
+    /* Night glow, scaled with the fire: an additive ground pool in
+       the street-lamp convention (MAX_LIGHTS is 0, so no point light
+       is ever added - adding one mid-game freezes the frame). Starts
+       off and invisible; update switches it with the night trigger. */
     var lit = 0;
     for (var q = 0; q < handles.length; q++) if (handles[q].light) lit++;
     if (lit < MAX_LIGHTS) {
@@ -349,6 +359,10 @@ RC.carFirefx = (function () {
     if (h.target) {
       h.target.getWorldPosition(tmpVec);
       h.group.position.copy(tmpVec);
+      /* from the bonnet (cars face -Z), not from under the roof */
+      if (h.target.isObject3D) {
+        h.group.position.add(tmpVec.set(0, 0.45, -1.5).applyQuaternion(h.target.quaternion));
+      }
     } else if (h.pose) {
       h.group.position.copy(h.pose);
     }
@@ -381,7 +395,7 @@ RC.carFirefx = (function () {
       up = 0.25 + rnd() * 0.75;
       rad = Math.sqrt(Math.max(0, 1 - up * up));
       speed = 2 + rnd() * 3;
-      mat = quadMat(FLAME_TINTS[Math.floor(rnd() * FLAME_TINTS.length)], flameTex, true);
+      mat = quadMat(FLAME_TINTS[Math.floor(rnd() * FLAME_TINTS.length)], flameTex, false);
       mesh = effectMesh('car-explosion-ember', mat);
       h.mats.push(mat);
       h.parts.push({
@@ -395,10 +409,10 @@ RC.carFirefx = (function () {
     /* fireball core: slow deep-orange quads that swell and fade, so the
        burst reads as one explosion instead of scattered sparks */
     var CORE_TINTS = [0xff7a2a, 0xff6a1a, 0xff9a3c];
-    for (i = 0; i < 5; i++) {
+    for (i = 0; i < 8; i++) {
       a = rnd() * TAU;
-      rad = 0.35 * Math.sqrt(rnd());
-      mat = quadMat(CORE_TINTS[i % CORE_TINTS.length], flameTex, true);
+      rad = 0.5 * Math.sqrt(rnd());
+      mat = quadMat(CORE_TINTS[i % CORE_TINTS.length], flameTex, false);
       mesh = effectMesh('car-explosion-core', mat);
       h.mats.push(mat);
       h.parts.push({
@@ -406,24 +420,38 @@ RC.carFirefx = (function () {
         ox: Math.cos(a) * rad, oy: 0.3 + rnd() * 0.5, oz: Math.sin(a) * rad,
         vx: Math.cos(a) * (0.3 + rnd() * 0.5), vy: 0.4 + rnd() * 0.5,
         vz: Math.sin(a) * (0.3 + rnd() * 0.5),
-        s0: 0.5 + rnd() * 0.35, spin: rnd() * TAU
+        s0: 0.8 + rnd() * 0.5, spin: rnd() * TAU
       });
       h.group.add(mesh);
     }
-    for (i = 0; i < 10; i++) {
+    for (i = 0; i < 16; i++) {
       a = rnd() * TAU;
-      rad = 0.8 * Math.sqrt(rnd());
+      rad = 0.55 * Math.sqrt(rnd());
       mat = smokeMat(rnd);
       mesh = effectMesh('car-explosion-smoke', mat);
       h.mats.push(mat);
       h.parts.push({
         kind: 'smoke', mesh: mesh,
         ox: Math.cos(a) * rad, oy: 0.5 + rnd() * 0.4, oz: Math.sin(a) * rad,
-        vx: Math.cos(a) * (0.6 + rnd() * 1.4), vy: 0.7 + rnd() * 0.8,
-        vz: Math.sin(a) * (0.6 + rnd() * 1.4),
-        s0: 0.8 + rnd() * 0.5, delay: 0.08 + rnd() * 0.12
+        vx: Math.cos(a) * (0.3 + rnd() * 0.8), vy: 0.5 + rnd() * 0.6,
+        vz: Math.sin(a) * (0.3 + rnd() * 0.8),
+        s0: 0.7 + rnd() * 0.5, delay: 0.3 + rnd() * 0.3
       });
       h.group.add(mesh);
+    }
+
+    /* Scale the parts, not the group: the ground pool keeps its own
+       size, so its glow cannot lift through the car body. Vertical
+       offsets stay at car scale so the fireball sits on the car. */
+    for (i = 0; i < h.parts.length; i++) {
+      var p = h.parts[i];
+      p.ox *= BURST_SCALE; p.oz *= BURST_SCALE;
+      p.s0 *= BURST_SCALE;
+      /* only the sparks fly further; fireball and smoke keep car-scale
+         velocities so the blast stays one explosion at the wreck */
+      if (p.kind === 'ember') {
+        p.vx *= BURST_SCALE; p.vy *= BURST_SCALE; p.vz *= BURST_SCALE;
+      }
     }
 
     var pool = effectMesh('car-explosion-pool', poolMat());
@@ -441,7 +469,7 @@ RC.carFirefx = (function () {
     var t = h.time;
     var fl = Math.max(0, 1 - t / FLASH_TIME);
     h.flash.visible = fl > 0;
-    var fs = 1.0 + (1 - fl) * 3.5;
+    var fs = (1.0 + (1 - fl) * 3.5) * BURST_SCALE;
     h.flash.scale.set(fs, fs, 1);
     h.flash.material.opacity = 0.85 * fl;
     if (camera) h.flash.quaternion.copy(camera.quaternion);
@@ -454,7 +482,7 @@ RC.carFirefx = (function () {
         mesh.visible = t < p.life;
         mesh.position.set(
           p.ox + p.vx * t,
-          p.oy + p.vy * t - GRAVITY_HALF * t * t,
+          p.oy + p.vy * t - GRAVITY_HALF * BURST_SCALE * t * t,
           p.oz + p.vz * t
         );
         var sc = p.s0 * (1 + 1.6 * u);
@@ -463,12 +491,12 @@ RC.carFirefx = (function () {
           (0.75 + 0.25 * Math.sin(t * 20 + p.spin));
         if (camera) mesh.quaternion.copy(camera.quaternion);
       } else if (p.kind === 'core') {
-        var uc = Math.min(1, t / 0.6);
-        mesh.visible = t < 0.8;
+        var uc = Math.min(1, t / 1.3);
+        mesh.visible = t < 1.6;
         mesh.position.set(p.ox + p.vx * t, p.oy + p.vy * t, p.oz + p.vz * t);
         var cs = p.s0 * (1 + 2.2 * uc);
         mesh.scale.set(cs, cs, 1);
-        mesh.material.opacity = 0.75 * (1 - uc) *
+        mesh.material.opacity = 0.85 * (1 - uc) *
           (0.8 + 0.2 * Math.sin(t * 14 + p.spin));
         if (camera) mesh.quaternion.copy(camera.quaternion);
       } else {
@@ -479,7 +507,7 @@ RC.carFirefx = (function () {
         mesh.position.set(p.ox + p.vx * t2, p.oy + p.vy * t2, p.oz + p.vz * t2);
         var ss = p.s0 * (0.6 + 2.2 * u2);
         mesh.scale.set(ss, ss, 1);
-        mesh.material.opacity = 0.45 * Math.min(1, u2 * 6) * (1 - u2);
+        mesh.material.opacity = 0.95 * Math.min(1, u2 * 6) * (1 - u2);
         if (camera) mesh.quaternion.copy(camera.quaternion);
       }
     }
@@ -503,21 +531,21 @@ RC.carFirefx = (function () {
     h.group.name = 'car-burnt';
     h.group.userData.weaponEffect = true;
 
-    /* Char the target's own materials: cloned per mesh, originals
-       kept, so shared car paints are never touched and clear()
-       restores everything. */
+    /* Char the target's own materials: one near-black material per
+       mesh, originals kept, so shared car paints are never touched
+       and clear() restores everything. Ground shadow blobs are left
+       alone - a charred shadow square on the road reads as a bug. */
     if (target && typeof target.traverse === 'function') {
       target.traverse(function (o) {
         if (!o.isMesh || !o.material) return;
+        if (o.name.indexOf('contact-shadow') >= 0) return;
         var mats = Array.isArray(o.material) ? o.material : [o.material];
         var clones = [];
         var touched = false;
         for (var i = 0; i < mats.length; i++) {
           var m = mats[i];
           if (!m || !m.color) { clones.push(m); continue; }
-          var c = m.clone();
-          c.color.multiplyScalar(0.035);
-          if (c.emissive) c.emissive.multiplyScalar(0.05);
+          var c = new THREE.MeshStandardMaterial({ color: 0x15120f, roughness: 1, side: m.side });
           clones.push(c);
           h.mats.push(c);
           touched = true;
@@ -649,15 +677,30 @@ RC.carFirefx = (function () {
   function explode(at) {
     discover();
     var p = null;
+    var obj = null;
     if (at && typeof at.getWorldPosition === 'function') {
+      obj = at;
       p = at.getWorldPosition(new THREE.Vector3());
     } else {
       p = vector(at, null);
     }
     if (!p) return null;
+    /* A car that explodes stops burning and stays as a burnt shell.
+       Both changes happen now, while the fireball hides them, so the
+       wiring only has to call explode(car). */
+    var burntHandle = null;
+    if (obj) {
+      for (var f = handles.length - 1; f >= 0; f--) {
+        if (handles[f].kind === 'fire' && handles[f].target === obj) remove(handles[f]);
+      }
+      burntHandle = burnt(obj);
+    }
     p.y += BURST_LIFT;
     var h = makeBurst(p, nextSeed(posKey(p)));
     handles.push(h);
+    /* the caller adds both groups to the scene: this burst and the
+       burnt shell it left behind (h.burnt) */
+    h.burnt = burntHandle;
     var live = [];
     for (var i = 0; i < handles.length; i++) {
       if (handles[i].kind === 'burst') live.push(handles[i]);
@@ -671,6 +714,9 @@ RC.carFirefx = (function () {
   }
 
   function burnt(target) {
+    for (var b = 0; b < handles.length; b++) {
+      if (handles[b].kind === 'burnt' && handles[b].target && handles[b].target === target) return handles[b];
+    }
     discover();
     var t = targetInfo(target);
     if (!t) return null;
