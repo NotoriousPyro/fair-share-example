@@ -399,8 +399,12 @@ RC.player = (function () {
   function syncTouchButton(nearCar) {
     if (!touchBtn) return;
     /* the HUD shows its touch controls only on phone/coarse pointers
-       (css media query); this button follows the same rule */
-    var show = isTouchDevice() && (state.mode === 'driving' || nearCar);
+       (css media query); this button follows the same rule, and only
+       while playing — it must not stick out behind the main menu */
+    var st = (RC.app && typeof RC.app.getState === 'function') ?
+      RC.app.getState() : 'play';
+    var show = st === 'play' && isTouchDevice() &&
+      (state.mode === 'driving' || nearCar);
     touchBtn.style.display = show ? 'block' : 'none';
     touchBtn.textContent = state.mode === 'driving' ? 'Exit' : 'Enter';
   }
@@ -737,6 +741,10 @@ RC.player = (function () {
         kind: state.car.kind,
         entry: state.car.entry
       });
+      /* exit shows the stolen car — and not the own mesh that cockpit
+         view may have swapped in while driving it */
+      state.car.mesh.visible = true;
+      if (RC.car && RC.car.mesh) RC.car.mesh.visible = false;
     } else {
       ownStanding = true;
     }
@@ -886,6 +894,15 @@ RC.player = (function () {
         if (state.car && state.car.kind !== 'own' && state.car.mesh) {
           state.car.mesh.position.set(car.pos.x, car.pos.y || 0, car.pos.z);
           state.car.mesh.rotation.y = car.heading;
+          /* cockpit in a taken car shows the own car's interior (its
+             exterior is hidden by setCockpitView) and hides the taken
+             body that would block the view; chase shows the taken car
+             and hides the own mesh. Enforced every frame so any camera
+             mode switch stays consistent. */
+          var inCockpit = RC.camera && typeof RC.camera.getMode === 'function' &&
+            RC.camera.getMode() === 'cockpit';
+          state.car.mesh.visible = !inCockpit;
+          if (RC.car && RC.car.mesh) RC.car.mesh.visible = inCockpit;
         }
       }
       updateFleers(dt);
@@ -953,6 +970,7 @@ RC.player = (function () {
     exit: exit,
     update: update,
     reset: reset,
+    syncTouchButton: syncTouchButton,
     state: state
   };
 })()

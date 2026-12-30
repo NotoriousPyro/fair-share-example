@@ -134,7 +134,19 @@ RC.app = (function () {
     if (state === 'busted' && s !== 'busted' && RC.hud.hideBusted) {
       RC.hud.hideBusted();
     }
+    if (state === 'busted' && s !== 'busted' && RC.player &&
+        typeof RC.player.init === 'function') {
+      /* leaving busted (respawn): police.respawn has already moved the
+         car to the respawn spot — put the player in the driver's seat
+         there instead of leaving him on foot where he was arrested */
+      RC.player.init();
+    }
     state = s;
+    /* the on-foot touch button follows the app state (it must not
+       stick out behind the main menu) */
+    if (RC.player && typeof RC.player.syncTouchButton === 'function') {
+      RC.player.syncTouchButton();
+    }
     var cam = RC.camera.camera;
     if (cam && s !== 'menu' && menuFovSaved && cam.fov !== menuFovSaved) {
       cam.fov = menuFovSaved;
@@ -194,6 +206,10 @@ RC.app = (function () {
   }
 
   function toggleCamera() {
+    /* on foot there is no cockpit to sit in — C does nothing and the
+       chase camera stays (cockpit view exists only in a car) */
+    var ps = RC.player && RC.player.state;
+    if (ps && ps.mode === 'foot') return;
     var next = RC.camera.getMode() === 'chase' ? 'cockpit' : 'chase';
     RC.camera.setMode(next);
     save.cameraMode = next;
