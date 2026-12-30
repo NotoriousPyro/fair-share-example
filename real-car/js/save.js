@@ -18,7 +18,8 @@ RC.save = (function () {
     controlsSeen: false,
     wallet: 200,          /* starting cash; restocks and fines draw from it */
     ownedCars: [],        /* dealership records: id, model, variant and pose */
-    loot: [],             /* kinds of the stolen things carried - used by js/loot.js */
+    loot: [],             /* the stolen things carried - used by js/loot.js */
+    robbed: {},           /* by house, the indexes of its things that are gone - js/loot.js */
     fenced: [],           /* records of sold loot - used by js/fence.js */
     garage: null,         /* garage state (damage, upgrades, plate) - owned by js/garage.js */
     quests: {}
@@ -31,12 +32,13 @@ RC.save = (function () {
     var d = {};
     for (var k in defaults) {
       if (k === 'quests' || k === 'ownedCars' || k === 'loot' ||
-          k === 'fenced' || k === 'garage') continue;
+          k === 'robbed' || k === 'fenced' || k === 'garage') continue;
       d[k] = defaults[k];
     }
     d.quests = {};
     d.ownedCars = [];
     d.loot = [];
+    d.robbed = {};
     d.fenced = [];
     d.garage = null;
     return d;
@@ -51,7 +53,7 @@ RC.save = (function () {
     if (!data || !parsed || typeof parsed !== 'object') return;
     for (var k in defaults) {
       if (k === 'quests' || k === 'ownedCars' || k === 'loot' ||
-          k === 'fenced' || k === 'garage') continue;
+          k === 'robbed' || k === 'fenced' || k === 'garage') continue;
       if (typeof parsed[k] === 'undefined') continue;
       if (k === 'wallet' &&
           (typeof parsed[k] !== 'number' || !isFinite(parsed[k]))) continue;
@@ -88,6 +90,13 @@ RC.save = (function () {
       data.loot.length = 0;
       pl.forEach(function (kind) {
         if (typeof kind === 'string') data.loot.push(kind);
+      });
+    }
+    var pr = parsed.robbed;
+    if (pr && typeof pr === 'object' && !Array.isArray(pr)) {
+      Object.keys(data.robbed).forEach(function (house) { delete data.robbed[house]; });
+      Object.keys(pr).forEach(function (house) {
+        if (Array.isArray(pr[house])) data.robbed[house] = pr[house].filter(Number.isInteger);
       });
     }
     var pf = parsed.fenced;
@@ -189,7 +198,7 @@ RC.save = (function () {
        every fresh session as progress and force the Continue button. */
     return current.roundsCompleted > 0 || current.introSeen === true ||
       current.ownedCars.length > 0 || current.loot.length > 0 ||
-      current.fenced.length > 0 ||
+      current.fenced.length > 0 || Object.keys(current.robbed).length > 0 ||
       Object.keys(current.quests).length > 0 ||
       current.wallet !== defaults.wallet ||
       current.muted === true ||
