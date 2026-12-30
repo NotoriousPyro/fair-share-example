@@ -9,17 +9,19 @@
  * scene or valid point is available. init({ scene }) overrides scene
  * discovery through RC.core.scene and clears older bursts.
  *
- * Each burst has warm ballistic points, a surface-aligned radial flash
- * quad and a small point-light flash lasting 0.10 s. Particles live at
- * most 0.42 s. The shell calls update(dt) once per frame; nothing
- * self-starts. active() returns the live burst count and clear() removes
- * every burst.
+ * Each burst has larger orange ballistic points and a surface-aligned
+ * radial flash quad that grows to 0.60 m and fades in 0.10 s. Particles
+ * live at most 0.42 s. No scene light is added, so the renderer's light
+ * count never changes. The shell calls update(dt) once per frame;
+ * nothing self-starts. active() returns the live burst count and clear()
+ * removes every burst.
  *
  * Motion is a pure function of burst time. A seed made from the rounded
  * impact position and burst serial makes a fixed-dt sequence repeatable.
  * At most six bursts live at once; the oldest is removed first. Every
- * burst disposes its own geometry and materials. One radial canvas
- * texture is shared for the module's lifetime. No external assets.
+ * burst disposes its own geometry. Two materials and one radial canvas
+ * texture are shared for the module's lifetime, so repeated shots do not
+ * rebuild shader programs. No external assets.
  *
  * Effect meshes never block weapon rays. Classic script, self-registers
  * on window.RC. THREE and DOM objects are created only inside functions.
@@ -35,9 +37,9 @@ RC.impactSpark = (function () {
   var MAX_BURSTS = 6;
   var GRAVITY_HALF = 3.25;
   var TINTS = [
-    [1.0, 0.90, 0.62],
-    [1.0, 0.64, 0.24],
-    [1.0, 0.78, 0.38]
+    [1.0, 0.72, 0.28],
+    [1.0, 0.48, 0.12],
+    [1.0, 0.60, 0.18]
   ];
 
   var scene = null;
@@ -45,6 +47,8 @@ RC.impactSpark = (function () {
   var bursts = [];
   var serial = 0;
   var sparkTexture = null;
+  var pointsMaterial = null;
+  var flashMaterial = null;
 
   function fnv1a(str) {
     var h = 2166136261;
@@ -92,6 +96,34 @@ RC.impactSpark = (function () {
     sparkTexture.colorSpace = THREE.SRGBColorSpace;
   }
 
+  function ensureMaterials() {
+    if (pointsMaterial && flashMaterial) return;
+    pointsMaterial = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.11,
+      map: sparkTexture,
+      transparent: true,
+      alphaTest: 0.01,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+      vertexColors: true,
+      sizeAttenuation: true,
+      toneMapped: false
+    });
+    flashMaterial = new THREE.MeshBasicMaterial({
+      color: 0xff7f24,
+      map: sparkTexture,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -4,
+      toneMapped: false,
+      vertexColors: true
+    });
+  }
+
   function flashGeometry() {
     var geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute([
@@ -100,12 +132,20 @@ RC.impactSpark = (function () {
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute([
       0, 0, 1, 0, 1, 1, 0, 1
     ], 2));
+    var tint = new Float32Array(16);
+    for (var i = 0; i < 4; i++) {
+      tint[i * 4] = 1;
+      tint[i * 4 + 1] = 1;
+      tint[i * 4 + 2] = 1;
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(tint, 4));
     geometry.setIndex([0, 1, 2, 0, 2, 3]);
     return geometry;
   }
 
   function makeBurst(point, normal, seed) {
     ensureTexture();
+    ensureMaterials();
     var rnd = mulberry32(seed);
     var group = new THREE.Group();
     group.name = 'impact-spark';
@@ -113,40 +153,17 @@ RC.impactSpark = (function () {
     group.userData.weaponEffect = true;
 
     var positions = new Float32Array(PARTICLE_COUNT * 3);
-    var colors = new Float32Array(PARTICLE_COUNT * 3);
+    var colors = new Float32Array(PARTICLE_COUNT * 4);
     var geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    var material = new THREE.PointsMaterial({
-      color: 0xffffff,
-      size: 0.065,
-      map: sparkTexture,
-      transparent: true,
-      alphaTest: 0.01,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      vertexColors: true,
-      sizeAttenuation: true,
-      toneMapped: false
-    });
-    var points = new THREE.Points(geometry, material);
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4));
+    var points = new THREE.Points(geometry, pointsMaterial);
     points.name = 'impact-spark-particles';
     points.frustumCulled = false;
     points.userData.weaponEffect = true;
     points.raycast = function () {};
     group.add(points);
 
-    var flashMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffd28a,
-      map: sparkTexture,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -4,
-      toneMapped: false
-    });
     var flash = new THREE.Mesh(flashGeometry(), flashMaterial);
     flash.name = 'impact-spark-flash';
     flash.frustumCulled = false;
@@ -155,11 +172,6 @@ RC.impactSpark = (function () {
     flash.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
     flash.position.copy(normal).multiplyScalar(0.01);
     group.add(flash);
-
-    var light = new THREE.PointLight(0xffc56b, 0, 2.4, 2);
-    light.name = 'impact-spark-light';
-    light.position.y = 0.12;
-    group.add(light);
 
     var tangent = Math.abs(normal.y) < 0.9 ?
       new THREE.Vector3(0, 1, 0).cross(normal) :
@@ -190,7 +202,7 @@ RC.impactSpark = (function () {
         b: tint[2] * brightness
       });
     }
-    return { group: group, points: points, flash: flash, light: light,
+    return { group: group, points: points, flash: flash,
       parts: parts, time: 0 };
   }
 
@@ -204,30 +216,30 @@ RC.impactSpark = (function () {
       positions.array[j + 1] = p.oy + p.vy * t - GRAVITY_HALF * t * t;
       positions.array[j + 2] = p.oz + p.vz * t;
       var fade = Math.max(0, 1 - t / p.life);
-      var brightness = fade * fade * 1.35;
-      colors.array[j] = p.r * brightness;
-      colors.array[j + 1] = p.g * brightness;
-      colors.array[j + 2] = p.b * brightness;
+      /* RGBA vertex colors keep the tint orange while alpha fades, so a
+         daytime burst never fades through black. */
+      var c = i * 4;
+      colors.array[c] = p.r;
+      colors.array[c + 1] = p.g;
+      colors.array[c + 2] = p.b;
+      colors.array[c + 3] = fade;
     }
     positions.needsUpdate = true;
     colors.needsUpdate = true;
 
     var flashLeft = Math.max(0, 1 - t / FLASH_TIME);
     burst.flash.visible = flashLeft > 0;
-    burst.flash.material.opacity = 0.9 * flashLeft;
-    var size = 0.18 + (1 - flashLeft) * 0.12;
+    var flashColors = burst.flash.geometry.attributes.color;
+    for (var v = 0; v < 4; v++) flashColors.array[v * 4 + 3] = 0.95 * flashLeft;
+    flashColors.needsUpdate = true;
+    var size = 0.40 + (1 - flashLeft) * 0.20;
     burst.flash.scale.set(size, size, 1);
-    burst.light.visible = flashLeft > 0;
-    burst.light.intensity = 1.1 * flashLeft;
   }
 
   function disposeBurst(burst) {
     if (burst.group.parent) burst.group.parent.remove(burst.group);
     burst.points.geometry.dispose();
-    burst.points.material.dispose();
     burst.flash.geometry.dispose();
-    burst.flash.material.dispose();
-    if (burst.light.dispose) burst.light.dispose();
   }
 
   function spawn(point, normal) {
