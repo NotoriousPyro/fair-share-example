@@ -208,7 +208,10 @@ RC.camera = (function () {
       vehicleInverse.copy(v.mesh.matrixWorld).invert();
       vehicleRay.copy(raycaster.ray).applyMatrix4(vehicleInverse);
       vehicleBox.min.set(-size.x / 2, 0, -size.z / 2);
-      vehicleBox.max.set(size.x / 2, size.height, size.z / 2);
+      /* The centre ray can clear a tall roof while the lower view is
+         still blocked. Keep ordinary traffic at its measured height. */
+      var roofMargin = size.height > 2 ? 0.4 : 0;
+      vehicleBox.max.set(size.x / 2, size.height + roofMargin, size.z / 2);
       var hit = vehicleRay.intersectBox(vehicleBox, vehicleHit);
       if (!hit) continue;
       hit.applyMatrix4(v.mesh.matrixWorld);
