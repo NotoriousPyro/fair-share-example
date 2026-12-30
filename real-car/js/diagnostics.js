@@ -16,6 +16,8 @@ window.addEventListener('DOMContentLoaded', function () {
 
   var block = document.createElement('div');
   block.id = 'diagnostics-block';
+  panel.style.maxHeight = '92vh';
+  panel.style.overflowY = 'auto';
 
   var version = document.createElement('div');
   version.style.cssText = 'font:14px sans-serif;opacity:0.85;margin:2px 0 8px';
@@ -35,7 +37,7 @@ window.addEventListener('DOMContentLoaded', function () {
 
   var out = document.createElement('textarea');
   out.readOnly = true;
-  out.rows = 12;
+  out.rows = window.innerHeight < 500 ? 4 : 12;
   out.style.cssText = 'display:none;width:100%;box-sizing:border-box;font:11px monospace;margin-top:6px';
   block.appendChild(out);
 
@@ -43,6 +45,23 @@ window.addEventListener('DOMContentLoaded', function () {
   else panel.appendChild(block);
 
   var measuring = false;
+
+  /* Frame rate while really driving: the pause menu stands still and
+     flatters it. Keeps the last full 2 s of play; one counter a frame. */
+  var drive = null, dStart = null, dFrames = 0;
+  function watchDrive(now) {
+    if (!RC.app || RC.app.getState() !== 'play' || document.hidden) dStart = null;
+    else if (dStart === null) { dStart = now; dFrames = 0; }
+    else {
+      dFrames++;
+      if (now - dStart >= 2000) {
+        drive = { fps: dFrames * 1000 / (now - dStart), ms: (now - dStart) / dFrames };
+        dStart = now; dFrames = 0;
+      }
+    }
+    requestAnimationFrame(watchDrive);
+  }
+  requestAnimationFrame(watchDrive);
 
   function setStatus(text) { status.textContent = text; }
 
@@ -72,16 +91,37 @@ window.addEventListener('DOMContentLoaded', function () {
     return lines;
   }
 
+  /* Unique materials currently in the scene: per-draw state cost
+     (program switches, texture binds) shows up here, not in triangles. */
+  function countMaterials() {
+    var seen = [];
+    var scene = RC.core && RC.core.scene;
+    if (!scene) return 'n/a';
+    scene.traverse(function (o) {
+      if (!o.material) return;
+      var list = Array.isArray(o.material) ? o.material : [o.material];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && seen.indexOf(list[i]) === -1) seen.push(list[i]);
+      }
+    });
+    return seen.length;
+  }
+
   function compose(fps, frameMs, seconds) {
     var renderer = RC.core && RC.core.renderer;
     var info = renderer && renderer.info && renderer.info.render;
+    var programs = renderer && renderer.info && renderer.info.programs;
     var lines = [
       'Real Car diagnostics',
       'version: ' + (RC.version || 'unknown'),
-      'fps: ' + fps.toFixed(1) + ' avg, ' + frameMs.toFixed(1) + ' ms/frame over ' +
+      'fps driving: ' + (drive ? drive.fps.toFixed(1) + ' avg, ' + drive.ms.toFixed(1) +
+        ' ms/frame, last 2 s before the pause' : 'not measured, drive for 2 s first'),
+      'fps paused: ' + fps.toFixed(1) + ' avg, ' + frameMs.toFixed(1) + ' ms/frame over ' +
         seconds.toFixed(1) + ' s',
       'draw calls: ' + (info ? info.calls : 'n/a'),
       'triangles: ' + (info ? info.triangles : 'n/a'),
+      'programs: ' + (programs ? programs.length : 'n/a'),
+      'materials: ' + countMaterials(),
       'gpu: ' + (renderer ? gpuName(renderer) : 'n/a'),
       /* core.js init sets shadowMap.enabled = !weak, so the live
          renderer state is the weak-mode flag actually in effect */
