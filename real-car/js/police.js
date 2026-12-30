@@ -514,6 +514,10 @@ RC.police = (function () {
         tried[key] = 1;
         var probe = { edge: spot.edge, dir: spot.dir, progress: prog, mesh: null };
         placeImmediate(probe);
+        /* Never spawn on top of the player: a probe within 25 m of him
+           is skipped, whatever candidate spot it came from. */
+        var ddx = probe.x - pp.x, ddz = probe.z - pp.z;
+        if (ddx * ddx + ddz * ddz < 625) continue;
         if (clearOfTraffic(probe.x, probe.z, 10)) { chosen = prog; chosenSpot = spot; break; }
       }
     }
