@@ -906,7 +906,7 @@ RC.car = (function () {
      a walker down; that module owns the fall and blood. */
   function personImpact() {
     var impact = Math.abs(state.speed);
-    state.speed *= 0.55;
+    state.speed *= 0.85;
     state.contact = true;
     if (impact > CRASH_MIN_IMPACT && RC.audio && typeof RC.audio.crash === 'function') {
       RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
