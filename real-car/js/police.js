@@ -503,6 +503,7 @@ RC.police = (function () {
       -7, 7, -21, 21, -35, 35, -49, 49, -56, 28, -63, 42, -77, 56, -70, 70,
       -84, 84, -98, 98, -112, 112];
     var chosen = null, chosenSpot = null, tried = {};
+    var fwd = playerForward();
     for (var s = 0; s < spots.length && chosen === null; s++) {
       var spot = spots[s];
       var len = edgeLen(spot.edge);
@@ -517,7 +518,10 @@ RC.police = (function () {
         /* Never spawn on top of the player: a probe within 25 m of him
            is skipped, whatever candidate spot it came from. */
         var ddx = probe.x - pp.x, ddz = probe.z - pp.z;
-        if (ddx * ddx + ddz * ddz < 625) continue;
+        var dd = Math.sqrt(ddx * ddx + ddz * ddz);
+        if (dd < 25) continue;
+        /* Nor in his view: nothing may pop up on the road ahead. */
+        if (dd < 120 && ddx * fwd.x + ddz * fwd.z > 0.5 * dd) continue;
         if (clearOfTraffic(probe.x, probe.z, 10)) { chosen = prog; chosenSpot = spot; break; }
       }
     }
