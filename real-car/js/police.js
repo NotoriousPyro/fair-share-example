@@ -93,6 +93,7 @@ RC.police = (function () {
   var LANE = 1.75;            /* lane center offset, mirrors traffic */
   var OFF_ROAD = 10;          /* m from the centerline: beyond this, no limit */
   var OFF_ROAD_FOOT = 4;      /* m: on foot the pavement is already out of reach of the lanes */
+  var FOOT_DIRECT = 40;       /* m: this close to a walker, cruisers drive straight at them */
   var GAP_MIN = 6;            /* m: never close on same-lane traffic below this */
   var GAP_FULL = 14;          /* m: beyond this the pursuit excess applies fully */
   var BLOCK_STARS = 3;        /* stars at which cruisers block ahead of the player */
@@ -924,9 +925,13 @@ RC.police = (function () {
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;
+      /* close to a walker the cruiser leaves its lane, on the road too */
+      var wx = v.x - pp.x, wz = v.z - pp.z;
+      var off = nr.dist > limit ||
+        (onFoot() && wx * wx + wz * wz < FOOT_DIRECT * FOOT_DIRECT);
       if (!v.directPursuit) {
-        if (nr.dist > limit) attachDirect(v);
-      } else if (nr.dist > limit) {
+        if (off) attachDirect(v);
+      } else if (off) {
         v.directMode = 'intercept';
         v.directRejoinDir = 0;
         v.directRejoinEdge = '';
