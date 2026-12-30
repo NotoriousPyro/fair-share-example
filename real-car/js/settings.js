@@ -73,6 +73,13 @@ window.addEventListener('DOMContentLoaded', function () {
   document.querySelector('#hud .stars').prepend(counter);
   var request, start, frames;
 
+  /* the version rides along so it is readable at a glance in play,
+     with or without the FPS part (leader report: both were only
+     findable by digging through Settings) */
+  function versionTag() {
+    return 'v' + ((window.RC && RC.version) || 'unknown');
+  }
+
   function measure(now) {
     if (RC.app.getState() !== 'play' || document.hidden) {
       start = null;
@@ -83,7 +90,7 @@ window.addEventListener('DOMContentLoaded', function () {
     } else {
       frames++;
       if (now - start >= 500) {
-        counter.textContent = Math.round(frames * 1000 / (now - start)) + ' FPS';
+        counter.textContent = versionTag() + ' · ' + Math.round(frames * 1000 / (now - start)) + ' FPS';
         counter.hidden = false;
         start = now;
         frames = 0;
@@ -97,10 +104,15 @@ window.addEventListener('DOMContentLoaded', function () {
     toggle.setAttribute('aria-checked', String(enabled));
     status.textContent = enabled ? 'On' : 'Off';
     status.style.background = enabled ? '#2364bd' : '#101c28';
-    counter.hidden = true;
-    start = null;
-    if (enabled) request = requestAnimationFrame(measure);
-    else if (request !== undefined) cancelAnimationFrame(request);
+    if (enabled) {
+      counter.hidden = true;   /* measure() reveals it on the next play tick */
+      start = null;
+      request = requestAnimationFrame(measure);
+    } else {
+      if (request !== undefined) cancelAnimationFrame(request);
+      counter.textContent = versionTag();   /* version stays readable */
+      counter.hidden = false;
+    }
   }
   sync();
 });
