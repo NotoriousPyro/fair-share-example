@@ -33,18 +33,16 @@
  * inside update. at is a world pose or an Object3D (its current
  * world position is used once); the burst sits just above the road
  * and its parts are scaled up so the fireball swallows the car,
- * while the ground pool keeps its own size. When at is a car
- * Object3D, its fire is put out and the car is left burnt at the
- * same moment — the fireball hides both changes; the returned handle
- * carries that burnt handle as .burnt, and the caller adds both
- * groups to the scene. No scene light is added for the burst, so the
- * renderer's light count never changes mid-explosion; the ground
- * pool fakes the flash. At most four bursts live at once, the oldest
- * removed first.
+ * while the ground pool keeps its own size. The burst is neutral:
+ * explode() never puts out a fire or chars a car — the caller owns
+ * that handover and calls burnt() itself, right after explode() so
+ * the char lands under the flash. No scene light is added for the
+ * burst, so the renderer's light count never changes mid-explosion;
+ * the ground pool fakes the flash. At most four bursts live at once,
+ * the oldest removed first.
  *
  * remove(handle) puts out one fire or takes back one burnt state
- * early (explode() ends the fire itself when the explosion starts);
- * clear() takes everything, as on a round reset.
+ * early; clear() takes everything, as on a round reset.
  *
  * burnt(target) returns the burnt-out handle: it replaces the
  * target's own materials with one near-black char material per mesh
@@ -689,30 +687,15 @@ RC.carFirefx = (function () {
   function explode(at) {
     discover();
     var p = null;
-    var obj = null;
     if (at && typeof at.getWorldPosition === 'function') {
-      obj = at;
       p = at.getWorldPosition(new THREE.Vector3());
     } else {
       p = vector(at, null);
     }
     if (!p) return null;
-    /* A car that explodes stops burning and stays as a burnt shell.
-       Both changes happen now, while the fireball hides them, so the
-       wiring only has to call explode(car). */
-    var burntHandle = null;
-    if (obj) {
-      for (var f = handles.length - 1; f >= 0; f--) {
-        if (handles[f].kind === 'fire' && handles[f].target === obj) remove(handles[f]);
-      }
-      burntHandle = burnt(obj);
-    }
     p.y += BURST_LIFT;
     var h = makeBurst(p, nextSeed(posKey(p)));
     handles.push(h);
-    /* the caller adds both groups to the scene: this burst and the
-       burnt shell it left behind (h.burnt) */
-    h.burnt = burntHandle;
     var live = [];
     for (var i = 0; i < handles.length; i++) {
       if (handles[i].kind === 'burst') live.push(handles[i]);
