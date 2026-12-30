@@ -601,55 +601,120 @@
     return tex;
   }
 
-  /* Waits for the async jpeg colormap, then gives the lamp meshes their
-   * clean shape and swaps the whole car onto the inpainted colormap so the
-   * footprint blend matches the surrounding paint. Keeps the stock lamps
-   * when the colormap never arrives. */
-  function refineRearLamps(group) {
+  /* The lamp meshes and the body-paint mesh of one built car. */
+  function lampParts(group) {
     var lampMeshes = [], paintMesh = null;
     group.traverse(function (o) {
       if (!o.isMesh) return;
       if (o.name.indexOf('taillight') === 0) lampMeshes.push(o);
       if (o.name === 'body-paint') paintMesh = o;
     });
-    if (!lampMeshes.length || !paintMesh) return;
+    return lampMeshes.length && paintMesh ?
+      { lamps: lampMeshes, paint: paintMesh } : null;
+  }
+
+  /* One skin, one material: the lamp triangles take the body's own
+   * material, so the shader paints the lens over both without a seam. */
+  function shareLampPaint(parts, shaderFn) {
+    parts.lamps.forEach(function (m) {
+      m.material.dispose();
+      m.material = parts.paint.material;
+    });
+    parts.paint.material.emissive.setRGB(1, 0.021, 0.021);
+    parts.paint.material.onBeforeCompile = shaderFn;   /* the same shape on the body around it */
+  }
+
+  /* Waits for the async jpeg colormap, then runs done(tex). Gives up
+   * after ~4 s, keeping the stock lamps when the colormap never arrives. */
+  function pollColormap(parts, done) {
     var tries = 0;
     (function poll() {
-      var mat = paintMesh.material;
+      var mat = parts.paint.material;
       var tex = mat && mat.map;
-      if (tex && tex.image && tex.image.complete !== false) { apply(tex); return; }
-      if (++tries > 40) return;   /* ~4 s */
+      if (tex && tex.image && tex.image.complete !== false) { done(tex); return; }
+      if (++tries > 40) return;
       setTimeout(poll, 100);
     })();
+  }
 
-    function apply(origTex) {
-      if (origTex.userData.lampFixCopy) return;   /* already refined */
-      var entry = lampFixCache[origTex.uuid];
-      if (!entry) {
-        entry = lampFixCache[origTex.uuid] = {
-          tex: inpaintedColormap(origTex, lampMeshes)
-        };
-        entry.tex.userData.lampFixCopy = true;
-      }
-      lampMeshes.forEach(function (m) {
-        /* the body's own material: lamp triangles and body are one skin,
-           the shader paints the lens over both */
-        m.material.dispose();
-        m.material = paintMesh.material;
-      });
-      paintMesh.material.emissive.setRGB(1, 0.021, 0.021);
-      paintMesh.material.onBeforeCompile = lampShader;   /* the same shape on the body around it */
-      group.traverse(function (o) {
-        if (o.isMesh && o.material && o.material.map === origTex) {
-          o.material.map = entry.tex;
-          o.material.needsUpdate = true;
-        }
-      });
+  /* Swaps the whole car onto the inpainted colormap so the old lamp
+   * footprint blends into the surrounding paint. */
+  function swapToInpainted(group, parts, origTex) {
+    if (origTex.userData.lampFixCopy) return;   /* already refined */
+    var entry = lampFixCache[origTex.uuid];
+    if (!entry) {
+      entry = lampFixCache[origTex.uuid] = {
+        tex: inpaintedColormap(origTex, parts.lamps)
+      };
+      entry.tex.userData.lampFixCopy = true;
     }
+    group.traverse(function (o) {
+      if (o.isMesh && o.material && o.material.map === origTex) {
+        o.material.map = entry.tex;
+        o.material.needsUpdate = true;
+      }
+    });
+  }
+
+  /* Waits for the async jpeg colormap, then gives the lamp meshes their
+   * clean shape and swaps the whole car onto the inpainted colormap so the
+   * footprint blend matches the surrounding paint. Keeps the stock lamps
+   * when the colormap never arrives. */
+  function refineRearLamps(group) {
+    var parts = lampParts(group);
+    if (!parts) return;
+    pollColormap(parts, function (origTex) {
+      if (origTex.userData.lampFixCopy) return;   /* already refined */
+      shareLampPaint(parts, lampShader);
+      swapToInpainted(group, parts, origTex);
+    });
+  }
+
+  /* lampShader for a car whose paint geometry was moved into car space
+   * (refineSharedLamps below): subtract the offset again so the lens
+   * constants still land on the lamps. */
+  function offsetLampShader(off) {
+    var line = 'vLampPos = position - vec3(' + off.x.toFixed(4) + ',' +
+      off.y.toFixed(4) + ',' + off.z.toFixed(4) + ');';
+    return function (shader) {
+      lampShader(shader);
+      shader.vertexShader = shader.vertexShader.replace('vLampPos = position;', line);
+    };
+  }
+
+  /* The same rear-lamp refinement as the player car, for the traffic and
+   * parked sedans built in vehicles.js. It runs at build time, not when
+   * the colormap arrives: world.js merges a parked car's same-material
+   * meshes into one part right after the builder returns, and only a lamp
+   * that already shares the body paint joins that part (the world
+   * taillight batch never sees it). The lamp shader reads raw geometry
+   * positions while that merge bakes car space, so the paint meshes'
+   * geometry moves into car space here (the mesh position compensates and
+   * the car looks identical) and the shader wrapper subtracts the offset. */
+  function refineSharedLamps(group, model) {
+    var parts = lampParts(group);
+    if (!parts) return;
+    var off = model.position.clone();
+    shareLampPaint(parts, offsetLampShader(off));
+    /* Smooth before the geometry move: the signature then matches the
+     * player car's, so the blur is computed once and cached. */
+    smoothPaintNormals(model);
+    parts.lamps.concat([parts.paint]).forEach(function (m) {
+      m.geometry.translate(off.x, off.y, off.z);
+      m.position.sub(off);
+    });
+    pollColormap(parts, function (origTex) {
+      swapToInpainted(group, parts, origTex);
+    });
   }
 
   /* Position-welded blur of the body-paint normal field: the scan normals
-   * carry low-frequency waves that read as a crumpled trunk lid. */
+   * carry low-frequency waves that read as a crumpled trunk lid. The blur
+   * is deterministic per geometry content and every packed sedan build
+   * carries the same geometry, so the result is computed once and copied
+   * into later builds (signature: vertex count and first vertex per mesh). */
+  var smoothCache = {};
+
   function smoothPaintNormals(model) {
     var meshes = [];
     /* body and lamps together: they are one skin, a seam would show */
@@ -658,6 +723,18 @@
     });
     if (!meshes.length || meshes[0].geometry.userData.normalsSmoothed) return;
     meshes[0].geometry.userData.normalsSmoothed = true;
+    var sig = meshes.map(function (m) {
+      var p = m.geometry.attributes.position;
+      return p.count + ':' + p.getX(0).toFixed(3) + ',' + p.getY(0).toFixed(3) + ',' + p.getZ(0).toFixed(3);
+    }).join('|');
+    var cached = smoothCache[sig];
+    if (cached) {
+      meshes.forEach(function (m, i) {
+        m.geometry.attributes.normal.array.set(cached[i]);
+        m.geometry.attributes.normal.needsUpdate = true;
+      });
+      return;
+    }
     var R = 0.06, REAR_R = 0.22;   /* the trunk's waves are wider than the panel gaps elsewhere */
     var weld = {}, uniq = [];
     meshes.forEach(function (mesh) {
@@ -720,6 +797,9 @@
     });
     uniq.forEach(function (e, ui) {
       e.idx.forEach(function (at) { at[0].setXYZ(at[1], out[ui][0], out[ui][1], out[ui][2]); });
+    });
+    smoothCache[sig] = meshes.map(function (m) {
+      return Float32Array.from(m.geometry.attributes.normal.array);
     });
   }
 
@@ -909,4 +989,7 @@
   }
 
   window.RC.models.sedan = sedan;
+  /* Shared with vehicles.js: the same refinement for traffic and parked
+   * sedans, applied at build time so parked-car merging carries it. */
+  sedan.refineSharedLamps = refineSharedLamps;
 }());

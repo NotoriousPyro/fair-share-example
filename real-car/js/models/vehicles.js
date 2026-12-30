@@ -550,7 +550,14 @@
     group.userData.wheels = wheels;
     if (opts.lightbar) addPackedLightbar(group, model);
     if (opts.beacons) addPackedBeacons(group, model);
-    return packedFinish(group, outName);
+    var finished = packedFinish(group, outName);
+    /* The player car's rear-lamp refinement (sedan.js), applied at build
+     * time so the world's parked-car merging carries it too. */
+    if (modelName === 'sedan' && RC.models.sedan &&
+        typeof RC.models.sedan.refineSharedLamps === 'function') {
+      RC.models.sedan.refineSharedLamps(finished, model);
+    }
+    return finished;
   }
 
   function van() {
