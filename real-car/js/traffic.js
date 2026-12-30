@@ -274,12 +274,11 @@ RC.traffic = (function () {
       var thM = Math.atan2(M.z - circle.z, M.x - circle.x);
       var thB = Math.atan2(B.z - circle.z, B.x - circle.x);
       var sweep = angDiff(thM - thA) + angDiff(thB - thM);
-      /* Sample the circle itself so yaw follows the tangent continuously. */
-      var step = sweep / (chain.length - 1);
+      var path = RC.roads.rampPath(circle, thA, sweep);
+      var step = path.len / (chain.length - 1);
       for (var c = 0; c + 1 < chain.length; c++) {
         polylines[edgeKey(chain[c], chain[c + 1])] = {
-          circle: circle, start: thA + step * c, sign: step < 0 ? -1 : 1,
-          len: Math.abs(step) * circle.r
+          circle: path, start: step * c, len: step
         };
       }
     }
@@ -288,15 +287,7 @@ RC.traffic = (function () {
   function samplePoly(poly, d) {
     if (d < 0) d = 0;
     if (d > poly.len) d = poly.len;
-    if (poly.circle) {
-      var arc = poly.circle;
-      var angle = poly.start + poly.sign * d / arc.r;
-      var cos = Math.cos(angle), sin = Math.sin(angle);
-      return {
-        x: arc.x + arc.r * cos, z: arc.z + arc.r * sin,
-        fx: -poly.sign * sin, fz: poly.sign * cos
-      };
-    }
+    if (poly.circle) return RC.roads.sampleRamp(poly.circle, poly.start + d);
     var i = 0;
     while (i < poly.cum.length - 2 && poly.cum[i + 1] < d) i++;
     var segLen = poly.cum[i + 1] - poly.cum[i];
