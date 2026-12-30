@@ -397,6 +397,8 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 @media (max-width: 760px) and (min-height: 501px) {
   body.dealership-open #btn-handbrake { top: calc(34vh + 148px); }
   body.dealership-open .dealership-msg { top: calc(41vh + 156px); }
+  /* on foot Fire stands in the same place as Walk and the message */
+  body.dealership-open #btn-fire { display: none !important; }
 }
 
 /* Short landscape viewports (phones held sideways): the portrait stack
