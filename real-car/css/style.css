@@ -332,16 +332,19 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 /* Short landscape viewports (phones held sideways): the portrait stack
    - stars, banner, action buttons, dash - does not fit one column, so
    the banner moves to the top center, the stars to the top left corner,
-   the map shrinks clear of the Pause button, and the dash sits closer
-   to the pedals. The Reload/Buy places for this case are set in hud.js
-   (placeActionButtons) with the same height condition. */
+   the map shrinks into the free spot right of the Reload/Buy buttons
+   (the top center is the road ahead and must stay visible), and the
+   dash sits closer to the pedals. The Reload/Buy places for this case
+   are set in hud.js (placeActionButtons) with the same height condition. */
 @media (max-height: 500px) and (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .objective {
     top: 8px;
     left: 50%;
     right: auto;
     transform: translateX(-50%);
-    max-width: 44vw;
+    /* never reach left of x 160: the map sits at 66-150 below the stars,
+       and a wrapped (multi-line) quest text must stay clear of it */
+    max-width: min(44vw, calc(100vw - 320px));
   }
   .top-right { top: 8px; }
   .dash { bottom: calc(22% + 4px); }
@@ -353,15 +356,16 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   .gear-label { font-size: 8px; }
   .minimap {
     /* short landscape: the right column is fully packed (Camera/Mute/
-       Pause/Enter/Fire buttons above the pedals), so the map moves to
-       top center, below the objective pill and clear of every touch
-       rect; the hud root is pointer-events:none, so it never blocks
-       a drag */
-    left: 50%;
+       Pause/Enter/Fire buttons above the pedals) and the top center is
+       the road ahead, so the map sits top left - right of the Reload/
+       Buy buttons (hud.js placeActionButtons: left 14px, 44px wide,
+       tops 42 and 90) and below the stars; the hud root is
+       pointer-events:none, so it never blocks a drag */
+    left: 66px;
     right: auto;
-    top: 96px;
+    top: 44px;
     bottom: auto;
-    transform: translateX(-50%);
+    transform: none;
     width: 84px;
     padding: 4px;
   }

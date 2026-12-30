@@ -66,6 +66,7 @@ RC.hud = (function () {
   var shopMsgTimer = null;
   var interactCode = 'KeyE';
   var prevInteractDown = false;
+  var lastShopSig = null;
   var lastPlaceKey = '';
   var lastPillKey = '';
   var pillBottomCache = 0;
@@ -1026,6 +1027,18 @@ RC.hud = (function () {
     return '';
   }
 
+  /* Wallet + ammo signature, sampled every frame: when a press changes
+     it, the buy (or another weapons action) already went through -
+     weapons.js confirms by changing state - so no failure reason may
+     show for that press, whatever the update order (weapons before or
+     after the HUD). */
+  function shopSig() {
+    var w = RC.weapons;
+    var a = w && typeof w.ammoState === 'function' ? w.ammoState() : null;
+    var wallet = RC.save && typeof RC.save.wallet === 'function' ? RC.save.wallet() : 0;
+    return wallet + '|' + (a ? a.mag + ',' + a.reserve + ',' + (a.reloading ? 1 : 0) : '');
+  }
+
   function flashShopMsg(text) {
     if (!shopMsgEl) return;
     shopMsgEl.textContent = text;
@@ -1062,7 +1075,10 @@ RC.hud = (function () {
     if (buyBtn && phone && inRange) buyBtn.style.opacity = blocked ? '0.55' : '';
     var input = RC.core && RC.core.input;
     var down = !!(input && input.keys && input.keys[interactCode]);
-    if (down && !prevInteractDown && inRange) {
+    var sig = shopSig();
+    var changedOnPress = lastShopSig !== null && sig !== lastShopSig;
+    lastShopSig = sig;
+    if (down && !prevInteractDown && inRange && !changedOnPress) {
       var reason = blocked || shopBlockReason(carState);
       if (reason) flashShopMsg(reason);
     }
