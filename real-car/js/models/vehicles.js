@@ -564,7 +564,7 @@
     var full = packedVehicle('van', 'van');
     if (!full) return makeVan(0x6f8792, false);
     if (RC.carLod) {
-      RC.carLod.attach(full, function (c) { return makeVan(c || 0x6f8792, false); });
+      RC.carLod.attach(full, function (c) { return makeVan(c || 0x5a6f96, false); });
     }
     return full;
   }

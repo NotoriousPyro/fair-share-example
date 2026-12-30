@@ -57,6 +57,30 @@ RC.carLod = (function () {
     }
   }
 
+  /* Largest textured mesh of a car group (the body that carries the
+   * livery); null when the group has no textured mesh. */
+  function largestTextured(group) {
+    var best = null, bestTris = 0;
+    group.traverse(function (o) {
+      if (!o.isMesh || !o.geometry || !o.material || !o.material.map) return;
+      var g = o.geometry;
+      if (!g.attributes.uv) return;
+      var tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
+      if (tris > bestTris) { bestTris = tris; best = o; }
+    });
+    return best;
+  }
+
+  /* True while the body colormap jpeg has not arrived yet — the color
+   * sample would fall back to the primitive's default, so the build
+   * waits (bounded by the caller's retry count). */
+  function colormapPending(group) {
+    var best = largestTextured(group);
+    if (!best) return false;
+    var img = best.material.map.image;
+    return !img || !img.width || img.complete === false;
+  }
+
   /* The texel color the packed body actually shows: the sunlit half of
  * the texels under its largest textured mesh's UV footprint (the mean
  * of the brighter half — the global mean drags in baked shadows that
@@ -113,14 +137,7 @@ RC.carLod = (function () {
   /* The color the packed body renders with: its footprint texel
    * average times the material color (the tint, for painted cars). */
   function bodyColor(group) {
-    var best = null, bestTris = 0;
-    group.traverse(function (o) {
-      if (!o.isMesh || !o.geometry || !o.material || !o.material.map) return;
-      var g = o.geometry;
-      if (!g.attributes.uv) return;
-      var tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
-      if (tris > bestTris) { bestTris = tris; best = o; }
-    });
+    var best = largestTextured(group);
     if (!best) return null;
     var avg = footAverage(best);
     if (!avg) return null;
@@ -174,8 +191,13 @@ RC.carLod = (function () {
   }
 
   function build(entry) {
-    /* Sample the packed body color before any re-parenting, so the
-     * twin can wear the same livery instead of its fallback color. */
+    /* The colormap jpeg arrives async; building before it lands would
+     * bake the primitive's fallback color instead of the real livery.
+     * Defer (bounded) until it is ready. Returns 'defer' when waiting. */
+    if (colormapPending(entry.group)) {
+      entry.retries = (entry.retries || 0) + 1;
+      if (entry.retries < 40) return 'defer';
+    }
     var col = null;
     try { col = bodyColor(entry.group); } catch (e) { col = null; }
     var tint = col ? new THREE.Color(col[0], col[1], col[2]) : null;
@@ -197,6 +219,37 @@ RC.carLod = (function () {
     while (entry.group.children.length) full.add(entry.group.children[0]);
     entry.group.add(full);
     entry.group.add(mesh);
+    /* Match the packed car's size exactly: the primitive shapes differ
+     * (a van twin stands taller, trucks run longer), which reads as the
+     * car changing size at the swap. Scale the twin per axis to the
+     * full-detail bounds and align centers (x/z) and bottom (y). */
+    entry.group.updateWorldMatrix(true, false);
+    full.updateMatrixWorld(true);
+    var inv = new THREE.Matrix4().copy(entry.group.matrixWorld).invert();
+    var m4 = new THREE.Matrix4();
+    var fullBox = new THREE.Box3();
+    full.traverse(function (o) {
+      if (!o.isMesh || !o.geometry || o.name === 'contact-shadow') return;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      m4.multiplyMatrices(inv, o.matrixWorld);
+      fullBox.union(o.geometry.boundingBox.clone().applyMatrix4(m4));
+    });
+    mesh.geometry.computeBoundingBox();
+    var twinBox = mesh.geometry.boundingBox;
+    if (!fullBox.isEmpty() && twinBox) {
+      var fs = fullBox.getSize(new THREE.Vector3());
+      var ts = twinBox.getSize(new THREE.Vector3());
+      if (ts.x > 0 && ts.y > 0 && ts.z > 0 && fs.x > 0 && fs.y > 0 && fs.z > 0) {
+        mesh.scale.set(fs.x / ts.x, fs.y / ts.y, fs.z / ts.z);
+        var fc = fullBox.getCenter(new THREE.Vector3());
+        var tc = twinBox.getCenter(new THREE.Vector3());
+        mesh.position.set(
+          fc.x - tc.x * mesh.scale.x,
+          fullBox.min.y - twinBox.min.y * mesh.scale.y,
+          fc.z - tc.z * mesh.scale.z
+        );
+      }
+    }
     entry.full = full;
     entry.twin = mesh;
     entry.far = false;
@@ -210,7 +263,10 @@ RC.carLod = (function () {
      * during play only a couple per frame, for late traffic spawns. */
     var st = RC.app && typeof RC.app.getState === 'function' ? RC.app.getState() : 'play';
     var budget = st === 'play' ? BUILD_PER_FRAME : MENU_BUILD_PER_FRAME;
-    while (pending.length && budget-- > 0) build(pending.shift());
+    while (pending.length && budget-- > 0) {
+      var next = pending.shift();
+      if (build(next) === 'defer') { pending.push(next); break; }
+    }
     if (!camera) return;
     var ps = RC.player && RC.player.state;
     var driven = ps && ps.mode === 'driving' && ps.car ? ps.car.mesh : null;
