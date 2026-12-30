@@ -167,7 +167,7 @@ RC.car = (function () {
   var COLLISION_DAMAGE_PER_MS = 1.5; /* health points per m/s of impact above CRASH_MIN_IMPACT */
   var COLLISION_DAMAGE_MAX = 20;    /* cap on one reported impact's health damage */
   var TREE_TRUNK_HALF = 0.4;        /* m, solid half width of a tree: the trunk, not the crown */
-  var POLE_HALF = 0.25;             /* m, solid half width of a lamppost: the base, not the arm */
+  var POLE_HALF = 0.25;             /* m, solid half width of a lamppost or traffic light: the base, not the arm */
   var TRAFFIC_REACH = 8;            /* m, broad-phase before a traffic footprint is built */
   var RAM_SPEED_LOSS = 0.4;         /* m/s of speed a rammed car loses per m/s of impact */
   var RAM_SPEED_MIN = 0.5;          /* m/s, smallest visible dip */
@@ -220,6 +220,7 @@ RC.car = (function () {
   var sliding = false;          /* handbrake slide not caught yet */
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
+  var signalPosts = null;       /* the instanced traffic lights, see signalPostHit */
   /* Movable solid props registered by other modules (the mission
      ambulance): tested per frame from their mesh's live pose, the same
      way the player's standing cars are. */
@@ -298,7 +299,8 @@ RC.car = (function () {
      fences (models/nature.js — all carry userData.size), parked cars
      (any vehicle carries userData.wheels), the road-closed barriers,
      the backdrop hill ridges (from their world bounds) and the batched
-     lampposts (from the pole records the batch keeps). Excluded on
+     lampposts (from the pole records the batch keeps). Traffic lights
+     are tested per frame instead (signalPostHit). Excluded on
      purpose: the backdrop treeline, the pond (water, not solid) and the
      remaining street furniture — those stay drive-through as before. */
   var BUILDING_NAMES = {
@@ -333,6 +335,10 @@ RC.car = (function () {
             obj: o
           });
         }
+        return;
+      }
+      if (o.name === 'trafficLight-static') {
+        signalPosts = o;
         return;
       }
       if (o.name === 'hill-ridge') {
@@ -651,6 +657,23 @@ RC.car = (function () {
     };
   }
 
+  /* Traffic lights are one instanced mesh. World.js refills it for each
+     picture, always with every post within 60 m of the camera, so the
+     posts near the car are read from it as they stand. */
+  var postBox = { x: 0, z: 0, cos: 1, sin: 0, hx: POLE_HALF, hz: POLE_HALF,
+    bound: POLE_HALF * Math.SQRT2 + CAR_RADIUS };
+  function signalPostHit(cxp, czp) {
+    if (!signalPosts) return null;
+    var at = signalPosts.instanceMatrix.array, best = null;
+    for (var i = 0; i < signalPosts.count; i++) {
+      postBox.x = at[i * 16 + 12];
+      postBox.z = at[i * 16 + 14];
+      var hit = circleHit(cxp, czp, postBox);
+      if (hit && (!best || hit.pen > best.pen)) best = hit;
+    }
+    return best;
+  }
+
   /* One moving vehicle as an oriented footprint, rebuilt each frame
      from the public traffic seam (RC.traffic.vehicles): they drive, so
      unlike the static obstacles they cannot be collected once. The
@@ -838,6 +861,10 @@ RC.car = (function () {
         if (hit && hit.pen > bestPen) {
           bestPen = hit.pen; bnx = hit.nx; bnz = hit.nz; bestVeh = null;
         }
+      }
+      var post = signalPostHit(cxp, czp);
+      if (post && post.pen > bestPen) {
+        bestPen = post.pen; bnx = post.nx; bnz = post.nz; bestVeh = null;
       }
       for (var j = 0; j < vs.length + wrecks.length; j++) {
         var v = j < vs.length ? vs[j] : wrecks[j - vs.length];
