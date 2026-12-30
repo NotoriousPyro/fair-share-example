@@ -62,9 +62,11 @@
  *   collision circles along the heading test them each frame, push the
  *   car out, remove the into-obstacle velocity component (slide along)
  *   and report RC.audio.crash with an intensity from the impact speed.
- *   A rammed traffic car reacts too: it loses speed and is shoved off
- *   its line, then its own driving re-accelerates it and eases it back
- *   into the lane.
+ *   A rammed traffic car reacts too: a hit from behind pushes it
+ *   forward so it rolls on, a head-on hit costs it speed, and the
+ *   sideways shove eases over 0.2 s with a little turn instead of
+ *   jumping in one frame; its own driving then re-accelerates it and
+ *   eases it back into the lane.
  * - Ride height: the car rides at the height of the ground below it. A
  *   ray straight down under each wheel, tested only against the raised
  *   pavement meshes (userData.kind 'sidewalk' from RC.roads.build —
@@ -148,6 +150,20 @@ RC.car = (function () {
   var RAM_SWERVE_PER_IMPACT = 0.08; /* m of sideways shove per m/s of impact */
   var RAM_SWERVE_MIN = 0.15;        /* m, smallest visible shove */
   var RAM_SWERVE_MAX = 0.7;         /* m, cap on one shove */
+  var RAM_PUSH_PER_IMPACT = 0.5;    /* m/s of forward push a rear hit gives per m/s of impact */
+  var RAM_PUSH_MIN = 1.5;           /* m/s, smallest visible roll-on */
+  var RAM_PUSH_MAX = 6;             /* m/s, cap on one push */
+  var RAM_FOLLOW_DIST = 5;          /* m, centre distance traffic.js keeps to the car ahead */
+  var RAM_BRAKE = 10;               /* m/s^2, the decel traffic.js brakes by (its BRAKE) */
+  var KNOCK_TIME = 0.2;             /* s the sideways knock eases over, not one frame */
+  var KNOCK_YAW_PER_M = 0.25;       /* rad of little turn per m of knock */
+  var KNOCK_YAW_MAX = 0.12;         /* rad, cap on the turn (~7 deg) */
+  var KNOCK_YAW_OUT = 0.4;          /* rad/s the turn eases back out after the knock */
+  /* Active ram knocks, eased here over KNOCK_TIME so the shove never
+     jumps in one frame. Entries write only public vehicle fields;
+     traffic.js owns the swerve recovery and reads v.knockYaw for the
+     little turn (placeVehicle adds it to the heading). */
+  var knocks = [];
   var GROUND_LERP = 10;             /* 1/s ride-height smoothing toward the ground below */
   var WHEEL_TRACK = 0.75;           /* half track, m: fallback ground-sample offset */
 
@@ -453,14 +469,39 @@ RC.car = (function () {
     return trafficBox;
   }
 
-  /* A rammed traffic car visibly reacts: it loses speed and is shoved
-     off its line, away from the player. Both writes go to the public
-     vehicle object, not to traffic.js — that module owns the recovery:
-     it re-accelerates toward its target speed and eases the swerve back
-     into the lane at 2.5 m/s, so the car resumes its route on its own.
-     Called at most once per crash report, so a sustained contact does
-     not accumulate shoves. (nx, nz) is the contact normal, out of the
-     hit car toward the player. */
+  /* Room a rammed car can still roll into: centre distance to the
+     nearest vehicle ahead in its lane, minus the follow distance
+     traffic.js keeps. Null when the lane ahead is empty. */
+  function roomAhead(v) {
+    var vs = (RC.traffic && RC.traffic.vehicles) || [];
+    var best = null;
+    for (var i = 0; i < vs.length; i++) {
+      var o = vs[i];
+      if (!o || o === v || o.dead) continue;
+      var ox = o.x - v.x, oz = o.z - v.z;
+      var od = Math.sqrt(ox * ox + oz * oz);
+      if (od < 0.01) continue;
+      /* the follow gate's lane test: ahead along its forward, within
+         2.5 m to the side */
+      if (ox * v.fx + oz * v.fz > 0 && Math.abs(ox * -v.fz + oz * v.fx) < 2.5) {
+        if (best === null || od < best) best = od;
+      }
+    }
+    return best === null ? null : best - RAM_FOLLOW_DIST;
+  }
+
+  /* A rammed traffic car visibly reacts: a hit from behind pushes it
+     forward so it rolls on (capped by the room left to the car ahead,
+     so a ram into a queue never shoves it through the leader), a
+     head-on hit still costs it speed, and the sideways shove eases
+     over KNOCK_TIME with a little turn instead of jumping in one
+     frame. Writes go to the public vehicle object, not to traffic.js
+     — that module owns the recovery: it re-accelerates toward its
+     target speed, eases the swerve back into the lane at 2.5 m/s, and
+     adds v.knockYaw to the heading, so the car resumes its route on
+     its own. Called at most once per crash report (0.3 s apart); a
+     repeat report restarts the ease from the current swerve. (nx, nz)
+     is the contact normal, out of the hit car toward the player. */
   function rammedVehicleReacts(v, impact, nx, nz) {
     var rvx = -v.fz, rvz = v.fx;           /* its right, as placeVehicle uses */
     var s = -(nx * rvx + nz * rvz);         /* the push is -n: away from the player */
@@ -468,10 +509,71 @@ RC.car = (function () {
        toward its right, the road edge — the side its own avoidance
        uses — and never weaker than half the shove. */
     var side = (s < 0 ? -1 : 1) * Math.max(Math.abs(s), 0.5);
-    v.speed = Math.max(0, (v.speed || 0) -
-      clamp(impact * RAM_SPEED_LOSS, RAM_SPEED_MIN, RAM_SPEED_MAX));
-    v.swerve = (v.swerve || 0) + side *
+    var mag = side *
       clamp(impact * RAM_SWERVE_PER_IMPACT, RAM_SWERVE_MIN, RAM_SWERVE_MAX);
+    /* The push along its own forward: positive means the hit came from
+       behind and drives it forward. */
+    var fwd = -(nx * v.fx + nz * v.fz);
+    if (fwd > 0) {
+      v.speed = (v.speed || 0) + fwd *
+        clamp(impact * RAM_PUSH_PER_IMPACT, RAM_PUSH_MIN, RAM_PUSH_MAX);
+      /* Never shove it into the car ahead: cap the speed at what it
+         can still shed over the room left, on the same braking curve
+         traffic.js follows, so a ram into a queue rolls the car up
+         behind the leader instead of through it. An empty lane ahead
+         leaves the push untouched. */
+      var room = roomAhead(v);
+      if (room !== null) {
+        var cap = Math.sqrt(2 * RAM_BRAKE * Math.max(0, room));
+        if (v.speed > cap) v.speed = cap;
+      }
+    } else {
+      v.speed = Math.max(0, (v.speed || 0) -
+        clamp(impact * RAM_SPEED_LOSS, RAM_SPEED_MIN, RAM_SPEED_MAX));
+    }
+    /* Register (or restart) the eased knock: the shove spreads over
+       KNOCK_TIME and the little turn eases in with it, turning with
+       the shove (positive rotation.y is a left turn, so a shove to
+       its right turns the nose right, negative yaw). */
+    var k = null;
+    for (var i = 0; i < knocks.length; i++) if (knocks[i].v === v) k = knocks[i];
+    if (!k) { k = { v: v }; knocks.push(k); }
+    k.from = v.swerve || 0;
+    k.to = k.from + mag;
+    k.yawFrom = v.knockYaw || 0;
+    /* the turn stays little even under sustained contact: the target
+       is capped, not stacked */
+    k.yawTo = clamp(k.yawFrom - Math.sign(mag) *
+      Math.min(KNOCK_YAW_MAX, Math.abs(mag) * KNOCK_YAW_PER_M),
+      -KNOCK_YAW_MAX, KNOCK_YAW_MAX);
+    k.t = 0;
+  }
+
+  /* Ease the active knocks once per frame: the shove spreads over
+     KNOCK_TIME and the turn eases in with it, then the turn eases back
+     out while traffic.js recovers the swerve on its own. Mid-knock the
+     swerve target is pinned to the current swerve (the same hold
+     traffic.js uses for a pass lane) so its 2.5 m/s pull-back cannot
+     eat the shove while it is being applied. */
+  function easeKnocks(dt) {
+    for (var i = knocks.length - 1; i >= 0; i--) {
+      var k = knocks[i], v = k.v;
+      if (!v || v.dead) { knocks.splice(i, 1); continue; }
+      k.t += dt;
+      if (k.t < KNOCK_TIME) {
+        var p = k.t / KNOCK_TIME;
+        v.swerve = k.from + (k.to - k.from) * p;
+        v.swerveTarget = v.swerve;
+        v.knockYaw = k.yawFrom + (k.yawTo - k.yawFrom) * p;
+      } else {
+        var y = v.knockYaw || 0;
+        if (y !== 0) {
+          var step = KNOCK_YAW_OUT * dt;
+          v.knockYaw = Math.abs(y) <= step ? 0 : y - Math.sign(y) * step;
+        }
+        if (!v.knockYaw) knocks.splice(i, 1);
+      }
+    }
   }
 
   /* Two collision circles along the heading against the static
@@ -743,6 +845,7 @@ RC.car = (function () {
     /* static obstacles: push out, slide along, report the impact */
     if (!obstacles) buildObstacles();
     if (obstacles) resolveImpacts();
+    easeKnocks(dt);
 
     /* ride at the ground below: body plane through the wheel samples,
        per-wheel residuals, flat contact shadow */

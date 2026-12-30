@@ -85,12 +85,14 @@ RC.player = (function () {
   var FLEE_SPEED = 3.6;        /* m/s, a jacked driver running away */
   var FLEE_TIME = 6;           /* s a fleeing driver stays visible */
   var EXIT_MAX_SPEED = 1.2;    /* m/s — step out only when nearly still */
+  var FOOT_GROUND_LERP = 14;   /* 1/s — stand on the ground over a few frames */
 
   var scene = null;
   var figure = null;
   var contactShadow = null;
   var touchBtn = null;
   var bobPhase = 0;
+  var footY = 0;               /* eased ground height under his feet */
   var fleers = [];
   var props = [];               /* static enterable cars he left standing */
   var consumed = {};            /* parked entry key -> { mesh, entry } */
@@ -150,16 +152,39 @@ RC.player = (function () {
   function makeContactShadow(size) {
     var tex = contactTexture();
     if (!tex) return null;
+    /* same recipe as the pedestrians' contact patches: the geometry
+       lies flat and is offset in depth, so the patch never z-fights
+       the pavement it rests on */
+    var geo = new THREE.PlaneGeometry(size, size);
+    geo.rotateX(-Math.PI / 2);
     var m = new THREE.Mesh(
-      new THREE.PlaneGeometry(size, size),
+      geo,
       new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
-        depthWrite: false
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -8
       }));
-    m.rotation.x = -Math.PI / 2;
     m.name = 'player-contact-shadow';
+    m.renderOrder = 1;
+    m.frustumCulled = false;
+    m.raycast = function () {};
     return m;
+  }
+
+  /* Ground height under a point, reusing the car's kerb query
+     (RC.car.groundHeight) instead of duplicating the raycast. */
+  function groundAt(x, z) {
+    if (RC.car && typeof RC.car.groundHeight === 'function') {
+      try {
+        return RC.car.groundHeight(x, z) || 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+    return 0;
   }
 
   function showFigure(on) {
@@ -759,10 +784,16 @@ RC.player = (function () {
     state.heading = h;
     if (!state.pos) state.pos = new THREE.Vector3();
     state.pos.set(cx - Math.cos(h) * EXIT_SIDE, 0, cz + Math.sin(h) * EXIT_SIDE);
+    /* stand on the ground where he steps out, no ease-in pop */
+    footY = groundAt(state.pos.x, state.pos.z);
     showFigure(true);
     if (figure) {
       figure.position.copy(state.pos);
+      figure.position.y = footY;
       figure.rotation.y = h;
+    }
+    if (contactShadow) {
+      contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
     }
     if (RC.camera && typeof RC.camera.snap === 'function') {
       RC.camera.snap({ pos: state.pos, heading: h, speed: 0 });
@@ -844,15 +875,17 @@ RC.player = (function () {
     state.heading = h;
     if (!state.pos) state.pos = new THREE.Vector3();
     state.pos.set(cx - Math.cos(h) * EXIT_SIDE, 0, cz + Math.sin(h) * EXIT_SIDE);
+    footY = groundAt(state.pos.x, state.pos.z);
     showFigure(true);
     if (figure) {
       figure.position.copy(state.pos);
+      figure.position.y = footY;
       figure.rotation.y = h;
       figure.rotation.x = 0;
     }
     if (contactShadow) {
       contactShadow.visible = true;
-      contactShadow.position.set(state.pos.x, 0.03, state.pos.z);
+      contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
     }
     syncTouchButton(false);
   }
@@ -932,13 +965,18 @@ RC.player = (function () {
     state.pos.x = clamp(state.pos.x + fx * state.speed * dt, -BOUNDS, BOUNDS);
     state.pos.z = clamp(state.pos.z + fz * state.speed * dt, -BOUNDS, BOUNDS);
 
+    /* stand on the ground under his feet — pavement, kerbs — eased
+       over a few frames so stepping on and off a kerb does not pop */
+    footY += (groundAt(state.pos.x, state.pos.z) - footY) *
+      Math.min(1, FOOT_GROUND_LERP * dt);
+
     if (figure) {
       figure.position.copy(state.pos);
       figure.rotation.y = state.heading;
       /* gait: bob, lean and limb swing that scale with speed */
       var gait = Math.min(1, Math.abs(state.speed) / RUN_SPEED);
       bobPhase += Math.abs(state.speed) * dt * 2.4;
-      figure.position.y = Math.abs(Math.sin(bobPhase)) * 0.035 * gait;
+      figure.position.y = footY + Math.abs(Math.sin(bobPhase)) * 0.035 * gait;
       figure.rotation.x = -gait * 0.07;
       if (rig) {
         var swing = Math.sin(bobPhase) * 0.55 * gait;
@@ -950,7 +988,7 @@ RC.player = (function () {
     }
     if (contactShadow) {
       contactShadow.visible = true;
-      contactShadow.position.set(state.pos.x, 0.03, state.pos.z);
+      contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
     }
 
     /* chase camera on foot, through the merged camera module */
