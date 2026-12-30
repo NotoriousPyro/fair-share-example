@@ -11,6 +11,7 @@ RC.save = (function () {
     roundsCompleted: 0,
     muted: false,
     showFPS: true,
+    fpsOnByDefault: true, /* saves without it are from when FPS was off by default */
     cameraMode: 'chase',
     introSeen: false,
     controlsSeen: false,
@@ -100,7 +101,12 @@ RC.save = (function () {
     data = freshData();
     try {
       var raw = window.localStorage.getItem(KEY);
-      if (raw) absorb(JSON.parse(raw));
+      if (raw) {
+        var stored = JSON.parse(raw);
+        absorb(stored);
+        /* an old save holds the old default, not a choice: show it once */
+        if (stored && stored.fpsOnByDefault !== true) data.showFPS = true;
+      }
     } catch (e) {
       /* storage unavailable: play without saving */
     }
