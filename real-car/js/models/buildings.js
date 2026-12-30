@@ -752,6 +752,11 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+x';
     g.userData.canopy = { side: '+x', width: cw };
+    /* Plain parts (roof boxes, deck, canopy, columns, door) merge into
+       one vertex-colored draw with each part's roughness baked in, the
+       same pattern as the houses; the facade box (array material),
+       sign and clock keep their own materials. 14 draws become 6. */
+    mergeStaticParts(g);
     return g;
   }
 
