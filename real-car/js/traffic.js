@@ -95,6 +95,8 @@ RC.traffic = (function () {
   var LANE = 1.75;             /* lane center offset (map sec.1) */
   var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11 };
   var ACCEL = 6, BRAKE = 10;
+  var HOLD_YIELD_MARGIN = 0.5; /* m/s above the braking curve that marks a ram push */
+  var HOLD_YIELD_GAP = 0.15;   /* m before the stop line where a yielded roll stops */
   var WHEEL_STEER_MAX = 0.6;    /* rad, front wheel steer cap (~34 deg) */
   var WHEEL_STEER_LERP = 8;     /* 1/s, steer easing toward the turn */
   var WHEEL_YAW_LP = 3;         /* 1/s, yaw-rate low-pass (~0.3 s window) */
@@ -797,14 +799,44 @@ RC.traffic = (function () {
         if (distToNode - halfLen > lineDist) {
           /* nose still before the line: hold at the stop distance */
           if (distToNode <= stopDist + 0.3) {
-            v.progress = poly.len - stopDist;
-            if (v.progress < 0) v.progress = 0;
-            v.speed = 0;
-            placeVehicle(v);
-            return;
+            /* A ram shove counts for a moment: a car moving faster than
+               the braking curve allows at this distance was pushed from
+               behind (the push arrives as v.speed). It yields — rolls
+               forward toward the line, braking to stop just before it,
+               never into the box or into the car ahead — and the hold
+               resumes by itself once the push has decayed. */
+            var holdCurve = Math.sqrt(2 * BRAKE * Math.max(0, distToNode - stopDist));
+            if (v.speed > holdCurve + HOLD_YIELD_MARGIN) {
+              var lineRoom = (distToNode - halfLen) - (lineDist + HOLD_YIELD_GAP);
+              for (var pi = 0; pi < vehicles.length; pi++) {
+                var pv = vehicles[pi];
+                if (pv === v || pv.dead) continue;
+                var pdx = pv.x - v.x, pdz = pv.z - v.z;
+                var pAlong = pdx * f.x + pdz * f.z;
+                var pLat = Math.abs(pdx * -f.z + pdz * f.x);
+                if (pAlong > 0 && pLat < 2.5) {
+                  lineRoom = Math.min(lineRoom, pAlong - 5);
+                }
+              }
+              lineRoom = Math.max(0, lineRoom);
+              target = Math.min(target, Math.sqrt(2 * BRAKE * lineRoom));
+              /* never cross the line within one frame, at any frame rate */
+              var stepRoom = lineRoom / dt;
+              if (v.speed > stepRoom) v.speed = stepRoom;
+            } else {
+              if (distToNode > stopDist) {
+                /* alignment only — never snap a car backward */
+                v.progress = poly.len - stopDist;
+                if (v.progress < 0) v.progress = 0;
+              }
+              v.speed = 0;
+              placeVehicle(v);
+              return;
+            }
+          } else {
+            var brakeDist = Math.max(0, distToNode - stopDist);
+            target = Math.min(target, Math.sqrt(2 * BRAKE * brakeDist));
           }
-          var brakeDist = Math.max(0, distToNode - stopDist);
-          target = Math.min(target, Math.sqrt(2 * BRAKE * brakeDist));
         } else {
           /* nose over the line: drive on and clear the box */
           target = Math.min(target, 8);
