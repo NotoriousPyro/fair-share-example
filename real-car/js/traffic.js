@@ -121,6 +121,7 @@ RC.traffic = (function () {
   var WHEELBASE_DEFAULT = 2.6;  /* m, fallback when pivots are missing */
   var BODY_CLEAR = 1.9;      /* m beside a car's middle where it would touch somebody lying */
   var BODY_WAIT = 12;        /* s behind somebody lying before a car creeps on */
+  var BODY_WAIT_JUNCTION = 4; /* the same at a junction, which others wait for */
   var TURN_LEAD = 6;         /* m down the new lane where a corner curve rejoins */
   var CORNER_LEAD = 7.5;    /* start ordinary turns earlier for a wider radius */
   var TURN_SPEED = 6;        /* m/s cap while a car corners through a node */
@@ -1201,9 +1202,13 @@ RC.traffic = (function () {
       if (ba - halfLength(v) - 2.3 < (v.speed * v.speed) / (2 * BRAKE) - 1) return 0;
       var rWant = Math.min(Math.max(bl + 2.6, 2 * LANE), maxRight);
       var lWant = Math.max(Math.min(bl - 2.6, -2 * LANE), -maxLeft);
+      /* Round somebody lying close before a junction there is no room to be
+         back in lane, and cars turn into the other lane: do not pass. */
+      var beyond = blocker.person && poly ? poly.len - v.progress - ba : Infinity;
+      if (beyond < 20) return 0;
       if (rWant - bl >= 2.4 && wreckRightClear(v, f, blocker, rWant, out)) {
         side = 1; want = rWant;
-      } else if (bl - lWant >= 2.4 && wreckLeftClear(v, f, blocker, ba, out)) {
+      } else if (beyond > 35 && bl - lWant >= 2.4 && wreckLeftClear(v, f, blocker, ba, out)) {
         side = -1; want = lWant;
       } else {
         return 0;               /* no room either side: wait behind */
@@ -1464,6 +1469,22 @@ RC.traffic = (function () {
     var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
     v.sirenStopSpeed = null;
     if (v.turn || distToNode > 30) v.boxWait = 0;
+    /* somebody lying on the road ahead, and how long this car stands for it */
+    var people = lying(), bodyRoom = Infinity;
+    for (var li = 0; li < people.length; li++) {
+      var lx = people[li].x - v.x, lz = people[li].z - v.z;
+      var la = lx * f.x + lz * f.z;
+      if (la > 0 && la < bodyRoom && Math.abs(lx * -f.z + lz * f.x) < BODY_CLEAR) bodyRoom = la;
+    }
+    if (bodyRoom > 30) v.bodyWait = 0;
+    else if (v.speed < 0.3) v.bodyWait = (v.bodyWait || 0) + dt;
+    var atJunction = v.turn || distToNode < 25 || v.progress < 15;
+    var bodyWaited = v.bodyWait > (atJunction ? BODY_WAIT_JUNCTION : BODY_WAIT);
+    /* Somebody lies between the stop line and the junction: wait at the
+       line, not with the nose over it, so that only one car at a time
+       creeps on into the junction. */
+    var bodyPastLine = !bodyWaited && bodyRoom < distToNode &&
+      bodyRoom > distToNode - lineDist - 1;
     /* Leaving H4, the ramp shares the northbound lane before it bends
        across southbound traffic 37 m into the loop. Keep the nose in
        our lane until there is time to clear the crossing from rest. */
@@ -1512,7 +1533,7 @@ RC.traffic = (function () {
          crossing or oncoming traffic (its own queue excepted); otherwise
          it holds at the stop line like a red. Entering an occupied box is
          what locks junctions into circular waits. */
-      var hold = yieldRamp || light !== 'green' || !boxFreeForEntry(endNode, v);
+      var hold = yieldRamp || light !== 'green' || bodyPastLine || !boxFreeForEntry(endNode, v);
       if (hold && sirenOn) {
         /* Brake for vehicles in or entering the junction. Share
            this frame's braking limit with the police pursuit boost. */
@@ -1997,18 +2018,10 @@ RC.traffic = (function () {
     /* The same for somebody lying on the road: stop short, until the pass
        above has carried the car clear. With no way round for long, creep on
        and shove the body aside; a siren unit does so at once. */
-    var people = lying(), bodyRoom = Infinity;
-    for (var li = 0; li < people.length; li++) {
-      var lx = people[li].x - v.x, lz = people[li].z - v.z;
-      var la = lx * f.x + lz * f.z;
-      if (la > 0 && la < bodyRoom && Math.abs(lx * -f.z + lz * f.x) < BODY_CLEAR) bodyRoom = la;
-    }
     if (bodyRoom < 30) {
-      if (v.speed < 0.3) v.bodyWait = (v.bodyWait || 0) + dt;
-      var slowest = sirenUnit ? 4 : v.bodyWait > BODY_WAIT ? 1.5 : 0;
-      target = Math.min(target, Math.max(slowest,
+      target = Math.min(target, Math.max(sirenUnit ? 4 : bodyWaited ? 1.5 : 0,
         Math.sqrt(2 * BRAKE * Math.max(0, bodyRoom - halfLen - 2.4))));
-    } else v.bodyWait = 0;
+    }
 
     /* keep distance from other vehicles ahead — the gate reaches out by
        the braking distance, and the target never exceeds the speed the
@@ -2043,7 +2056,10 @@ RC.traffic = (function () {
           if (!o.wreck && (!o.edge || !v.edge || o.edge.a !== v.edge.a ||
               o.edge.b !== v.edge.b || o.dir !== v.dir)) {
             var bx = -ox, bz = -oz;
-            if (od < 10 + o.speed * o.speed / (2 * BRAKE) &&
+            /* one that is out in this lane to pass something is braked for */
+            var inMyLane = o.edge && v.edge && o.edge.a === v.edge.a &&
+              o.edge.b === v.edge.b && (o.swerve || 0) < -1 && !((v.swerve || 0) < -1);
+            if (!inMyLane && od < 10 + o.speed * o.speed / (2 * BRAKE) &&
                 bx * o.fx + bz * o.fz > 0 &&
                 Math.abs(bx * -o.fz + bz * o.fx) < 2.5) continue;
           }
