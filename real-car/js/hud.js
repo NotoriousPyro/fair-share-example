@@ -216,11 +216,11 @@ RC.hud = (function () {
   function stickFlags(dx, dy, rad) {
     var t = RC.core && RC.core.input && RC.core.input.touch;
     if (!t) return;
-    var dz = rad * 0.25;
-    t.gas = dy < -dz;
-    t.brake = dy > dz;
-    t.left = dx < -dz;
-    t.right = dx > dz;
+    /* x right, y up, length 0..1 (the knob travels 0.6 of the radius);
+       player.js walks where the stick points, seen from the camera */
+    var x = dx / (rad * 0.6), y = -dy / (rad * 0.6);
+    var len = Math.sqrt(x * x + y * y);
+    t.stick = len < 0.2 ? null : { x: x / len, y: y / len, len: Math.min(1, len) };
   }
 
   function stickReset() {
@@ -259,9 +259,9 @@ RC.hud = (function () {
     var zw = zone.w * window.innerWidth;
     var zh = zone.h * window.innerHeight;
     /* square side from the smaller axis, centered in the zone */
-    var side = Math.min(zw, zh);
+    var side = Math.max(Math.min(zw, zh), 104);   /* a thumb needs this in landscape */
     stickEl.style.left = (zone.x * window.innerWidth + (zw - side) / 2) + 'px';
-    stickEl.style.top = (zone.y * window.innerHeight + (zh - side) / 2) + 'px';
+    stickEl.style.top = Math.min(zone.y * window.innerHeight + (zh - side) / 2, window.innerHeight - side - 6) + 'px';
     stickEl.style.width = side + 'px';
     stickEl.style.height = side + 'px';
   }
