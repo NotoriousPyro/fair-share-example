@@ -646,6 +646,7 @@ RC.weapons = (function () {
   var fireBtn = null;
   var fireRect = null;
   var fireRectFoot = null;
+  var fireRectFootShort = null;
   var coarseMql = null;
 
   function isTouchDevice() {
@@ -670,6 +671,12 @@ RC.weapons = (function () {
     /* on foot the chase camera puts the parked car on the right, under
        the reserved rect — mirror the button to the clear left edge */
     fireRectFoot = { x: 0.04, y: fireRect.y, w: fireRect.w, h: fireRect.h };
+    /* Short portrait screens put the dash top inside the full-height
+       foot rect. Same left/width, 1% lower so Walk and Fire have a gap,
+       and ending at 67% of the viewport above the dash; tall phones
+       keep the full rect. */
+    fireRectFootShort = { x: fireRectFoot.x, y: fireRectFoot.y + 0.01,
+      w: fireRectFoot.w, h: Math.min(fireRectFoot.h, 0.66 - fireRectFoot.y) };
     var rect = fireRect;
     fireBtn = document.createElement('button');
     fireBtn.id = 'btn-fire';
@@ -699,10 +706,16 @@ RC.weapons = (function () {
     var ps = RC.player && RC.player.state;
     var onFoot = !!(ps && ps.mode === 'foot');
     var tall = window.innerHeight > window.innerWidth;
-    var r = (onFoot && tall && fireRectFoot) ? fireRectFoot : fireRect;
+    /* Below 800px tall the full foot rect reaches the dash; the short
+       rect moves the top down slightly and trims the height. */
+    var shortFoot = onFoot && tall && window.innerHeight < 800;
+    var r = (onFoot && tall && fireRectFoot) ?
+      (shortFoot && fireRectFootShort ? fireRectFootShort : fireRectFoot) : fireRect;
     if (r) {
       fireBtn.style.left = (r.x * 100) + '%';
       fireBtn.style.top = (r.y * 100) + '%';
+      fireBtn.style.width = (r.w * 100) + '%';
+      fireBtn.style.height = (r.h * 100) + '%';
     }
     var show = st === 'play' && state.equipped && isTouchDevice() && !cardUp();
     fireBtn.style.display = show ? 'block' : 'none';
@@ -963,7 +976,15 @@ RC.weapons = (function () {
           result.effect = 'already-down';
         }
       } else if (hit.tag.kind === 'car' || hit.tag.kind === 'prop') {
-        spawnSpark(hit.point, hit.normal);
+        /* The ballistic burst replaces the round glow on car hits, never
+           stacks on it; the decal stays the fallback when the spark module
+           is absent and the only effect for props. */
+        if (hit.tag.kind === 'car' && RC.impactSpark &&
+            typeof RC.impactSpark.spawn === 'function') {
+          RC.impactSpark.spawn(hit.point, hit.normal);
+        } else {
+          spawnSpark(hit.point, hit.normal);
+        }
         playImpact();
         state.lastHit = hit.tag.kind;
         result.hit = hit.tag.kind;
@@ -1072,6 +1093,9 @@ RC.weapons = (function () {
         effects.splice(i, 1);
       }
     }
+    if (RC.impactSpark && typeof RC.impactSpark.update === 'function') {
+      RC.impactSpark.update(dt);
+    }
     syncButton();  /* story cards come and go within play */
   }
 
@@ -1095,8 +1119,18 @@ RC.weapons = (function () {
     return state;
   }
 
+  /* Page-load hook: app.js init calls this before the first rendered
+     frame, so the muzzle flash lamp is in the scene from the start and
+     no runtime light-count change ever rebuilds shaders - not at round
+     start, not at the first shot. */
+  function preloadLamp() {
+    discover();
+    ensureFlash();
+  }
+
   return {
     equip: equip,
+    preloadLamp: preloadLamp,
     update: update,
     fire: fire,
     state: state,

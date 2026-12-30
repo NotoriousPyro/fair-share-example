@@ -478,7 +478,7 @@
           '\tdiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012), lampBezel);\n' +
           '\tdiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.02, 0.03), lampLens);')
         .replace('#include <emissivemap_fragment>',
-          '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance = vec3(1.0, 0.021, 0.021) * lampLens;');
+          '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= lampLens;');
   }
 
   function rasterUVTriangle(mask, TS, flipY, a, b, c) {
@@ -741,6 +741,7 @@
         m.material.dispose();
         m.material = paintMesh.material;
       });
+      paintMesh.material.emissive.setRGB(1, 0.021, 0.021);
       paintMesh.material.onBeforeCompile = lampShader;   /* the same shape on the body around it */
       group.traverse(function (o) {
         if (o.isMesh && o.material && o.material.map === origTex) {
