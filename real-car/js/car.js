@@ -152,7 +152,8 @@ RC.car = (function () {
   var RAM_SWERVE_MAX = 0.7;         /* m, cap on one shove */
   var RAM_PUSH_PER_IMPACT = 0.5;    /* m/s of forward push a rear hit gives per m/s of impact */
   var RAM_PUSH_MIN = 1.5;           /* m/s, smallest visible roll-on */
-  var RAM_PUSH_MAX = 6;             /* m/s, cap on one push */
+  var RAM_PUSH_MAX = 14;            /* m/s, cap on one push */
+  var RAM_PLAYER_CARRY = 0.5;       /* share of closing speed the player keeps in a car-to-car hit */
   var RAM_FOLLOW_DIST = 5;          /* m, centre distance traffic.js keeps to the car ahead */
   var RAM_BRAKE = 10;               /* m/s^2, the decel traffic.js brakes by (its BRAKE) */
   var KNOCK_TIME = 0.2;             /* s the sideways knock eases over, not one frame */
@@ -267,7 +268,8 @@ RC.car = (function () {
         x: wp.x, z: wp.z,
         cos: Math.cos(rot), sin: Math.sin(rot),
         hx: hx, hz: hz,
-        bound: Math.sqrt(hx * hx + hz * hz) + CAR_AXLE + CAR_RADIUS + 1
+        bound: Math.sqrt(hx * hx + hz * hz) + CAR_AXLE + CAR_RADIUS + 1,
+        obj: o
       });
     });
   }
@@ -414,6 +416,20 @@ RC.car = (function () {
     contactShadow.quaternion.copy(shadowQParent.invert()).multiply(shadowQWant);
   }
 
+  /* Is this object still inside the world group? Taken parked cars are
+     attached out of it (player.js enter) and round restore attaches them
+     back at their own parking spot (player.js restoreTaken), so group
+     membership - not the once-collected list - says whether a static
+     obstacle exists right now. */
+  function inWorld(o) {
+    var p = o;
+    while (p) {
+      if (p.name === 'world') return true;
+      p = p.parent;
+    }
+    return false;
+  }
+
   /* Circle vs one oriented footprint: the deepest penetration of the
      collision circle at (cxp, czp) into o {x, z, cos, sin, hx, hz,
      bound}, or null when clear. The normal comes back in world space,
@@ -422,6 +438,9 @@ RC.car = (function () {
   function circleHit(cxp, czp, o) {
     var dx = cxp - o.x, dz = czp - o.z;
     if (dx * dx + dz * dz > o.bound * o.bound) return null;
+    /* only near hits pay the parent walk; dead entries (mesh taken out
+       of the world group) never push */
+    if (o.obj && !inWorld(o.obj)) return null;
     /* into the obstacle's local frame */
     var lx = dx * o.cos - dz * o.sin;
     var lz = dx * o.sin + dz * o.cos;
@@ -613,23 +632,53 @@ RC.car = (function () {
     if (bestPen <= 0) return;
     state.pos.x += bnx * bestPen;
     state.pos.z += bnz * bestPen;
-    /* world velocity, then remove the into-wall component */
+    /* world velocity, then remove the into-wall component. A rear ram
+       shares the closing speed with the moving car; static obstacles,
+       side hits and head-on hits keep the old slide/stop response. */
     var wvx = -sinH * state.speed + cosH * latVel;
     var wvz = -cosH * state.speed - sinH * latVel;
     var vn = wvx * bnx + wvz * bnz;
     if (vn >= 0) return;                 /* already moving out: no impact */
     var impact = -vn;
-    wvx -= bnx * vn;
-    wvz -= bnz * vn;
-    state.speed = wvx * -sinH + wvz * -cosH;
-    latVel = wvx * cosH + wvz * -sinH;
     var now = (window.performance && performance.now ? performance.now() : Date.now()) / 1000;
-    if (impact > CRASH_MIN_IMPACT && now - lastCrashReport > CRASH_REPORT_GAP) {
+    var report = impact > CRASH_MIN_IMPACT && now - lastCrashReport > CRASH_REPORT_GAP;
+    var rearRam = false;
+    var relativeVn = vn;
+    var tvx = 0, tvz = 0;
+    if (bestVeh && impact > CRASH_MIN_IMPACT) {
+      var fwd = -(bnx * bestVeh.fx + bnz * bestVeh.fz);
+      if (fwd > 0) {
+        rearRam = true;
+        tvx = bestVeh.fx * (bestVeh.speed || 0);
+        tvz = bestVeh.fz * (bestVeh.speed || 0);
+        relativeVn = (wvx - tvx) * bnx + (wvz - tvz) * bnz;
+      }
+    }
+    if (report) {
       lastCrashReport = now;
       if (bestVeh) rammedVehicleReacts(bestVeh, impact, bnx, bnz);
-      if (RC.audio && typeof RC.audio.crash === 'function') {
-        RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
+    }
+    if (rearRam && relativeVn < 0) {
+      /* Keep half of the closing speed, then do not leave the player
+         closing on the car after its existing push. This prevents a
+         second full impact on the next frame. */
+      wvx -= bnx * relativeVn * (1 - RAM_PLAYER_CARRY);
+      wvz -= bnz * relativeVn * (1 - RAM_PLAYER_CARRY);
+      var postTvx = bestVeh.fx * (bestVeh.speed || 0);
+      var postTvz = bestVeh.fz * (bestVeh.speed || 0);
+      var postRelative = (wvx - postTvx) * bnx + (wvz - postTvz) * bnz;
+      if (postRelative < 0) {
+        wvx -= bnx * postRelative;
+        wvz -= bnz * postRelative;
       }
+    } else {
+      wvx -= bnx * vn;
+      wvz -= bnz * vn;
+    }
+    state.speed = wvx * -sinH + wvz * -cosH;
+    latVel = wvx * cosH + wvz * -sinH;
+    if (report && RC.audio && typeof RC.audio.crash === 'function') {
+      RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
     }
   }
 

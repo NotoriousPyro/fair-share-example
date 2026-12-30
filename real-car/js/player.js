@@ -85,12 +85,14 @@ RC.player = (function () {
   var FLEE_SPEED = 3.6;        /* m/s, a jacked driver running away */
   var FLEE_TIME = 6;           /* s a fleeing driver stays visible */
   var EXIT_MAX_SPEED = 1.2;    /* m/s — step out only when nearly still */
+  var FOOT_GROUND_LERP = 14;   /* 1/s — stand on the ground over a few frames */
 
   var scene = null;
   var figure = null;
   var contactShadow = null;
   var touchBtn = null;
   var bobPhase = 0;
+  var footY = 0;               /* eased ground height under his feet */
   var fleers = [];
   var props = [];               /* static enterable cars he left standing */
   var consumed = {};            /* parked entry key -> { mesh, entry } */
@@ -150,16 +152,39 @@ RC.player = (function () {
   function makeContactShadow(size) {
     var tex = contactTexture();
     if (!tex) return null;
+    /* same recipe as the pedestrians' contact patches: the geometry
+       lies flat and is offset in depth, so the patch never z-fights
+       the pavement it rests on */
+    var geo = new THREE.PlaneGeometry(size, size);
+    geo.rotateX(-Math.PI / 2);
     var m = new THREE.Mesh(
-      new THREE.PlaneGeometry(size, size),
+      geo,
       new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
-        depthWrite: false
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -8
       }));
-    m.rotation.x = -Math.PI / 2;
     m.name = 'player-contact-shadow';
+    m.renderOrder = 1;
+    m.frustumCulled = false;
+    m.raycast = function () {};
     return m;
+  }
+
+  /* Ground height under a point, reusing the car's kerb query
+     (RC.car.groundHeight) instead of duplicating the raycast. */
+  function groundAt(x, z) {
+    if (RC.car && typeof RC.car.groundHeight === 'function') {
+      try {
+        return RC.car.groundHeight(x, z) || 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+    return 0;
   }
 
   function showFigure(on) {
@@ -637,12 +662,48 @@ RC.player = (function () {
         scene.attach(mesh);   /* out of the world group, world pose kept */
       }
       consumed[entryKey(e)] = { mesh: mesh, entry: e };
+      /* The parked mesh is merged static geometry (its wheel holders are
+         empty), so its wheels cannot turn. Build a fresh car from the same
+         factory and variant — identical look, real wheel pivots — and drive
+         that instead. The merged original stays hidden as the batch and
+         restore bookkeeping object (restoreTaken puts it back on round
+         reset). One car at a time, so the draw cost is negligible and the
+         unstolen fleet keeps its merged meshes. */
+      var dyn = null;
+      try {
+        var mParts = String((e && e.model) || 'vehicles.sedan').split('.');
+        var mColl = RC.models && RC.models[mParts[0]];
+        var mFn = mColl && mColl[mParts[1]];
+        if (typeof mFn === 'function') {
+          dyn = e && e.variant !== undefined ? mFn(e.variant) : mFn();
+        }
+      } catch (err) { dyn = null; }
+      if (dyn && mesh && scene) {
+        dyn.position.copy(mesh.position);
+        dyn.rotation.copy(mesh.rotation);
+        scene.add(dyn);
+        dyn.updateMatrixWorld(true);
+        /* Spin radius per wheel (packed holders carry none): half the
+           wheel's bounding-box height, measured once at the swap. */
+        var dWheels = dyn.userData && dyn.userData.wheels;
+        if (dWheels) {
+          for (var wi = 0; wi < dWheels.length; wi++) {
+            var ww = dWheels[wi];
+            if (ww.userData && !ww.userData.radius) {
+              var wb = new THREE.Box3().setFromObject(ww);
+              ww.userData.radius = Math.max(0.05, wb.getSize(new THREE.Vector3()).y / 2);
+            }
+          }
+        }
+        mesh.visible = false;
+        consumed[entryKey(e)].dyn = dyn;
+      }
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: e.x, y: 0, z: e.z }, e.rotationY || 0);
       }
       report('carTheft', { parkedCar: true, x: e.x, z: e.z });
       state.mode = 'driving';
-      state.car = { kind: 'parked', mesh: mesh, entry: e };
+      state.car = { kind: 'parked', mesh: dyn || mesh, entry: e };
       showFigure(false);
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
         RC.camera.snap(RC.car.state);
@@ -759,10 +820,16 @@ RC.player = (function () {
     state.heading = h;
     if (!state.pos) state.pos = new THREE.Vector3();
     state.pos.set(cx - Math.cos(h) * EXIT_SIDE, 0, cz + Math.sin(h) * EXIT_SIDE);
+    /* stand on the ground where he steps out, no ease-in pop */
+    footY = groundAt(state.pos.x, state.pos.z);
     showFigure(true);
     if (figure) {
       figure.position.copy(state.pos);
+      figure.position.y = footY;
       figure.rotation.y = h;
+    }
+    if (contactShadow) {
+      contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
     }
     if (RC.camera && typeof RC.camera.snap === 'function') {
       RC.camera.snap({ pos: state.pos, heading: h, speed: 0 });
@@ -844,15 +911,17 @@ RC.player = (function () {
     state.heading = h;
     if (!state.pos) state.pos = new THREE.Vector3();
     state.pos.set(cx - Math.cos(h) * EXIT_SIDE, 0, cz + Math.sin(h) * EXIT_SIDE);
+    footY = groundAt(state.pos.x, state.pos.z);
     showFigure(true);
     if (figure) {
       figure.position.copy(state.pos);
+      figure.position.y = footY;
       figure.rotation.y = h;
       figure.rotation.x = 0;
     }
     if (contactShadow) {
       contactShadow.visible = true;
-      contactShadow.position.set(state.pos.x, 0.03, state.pos.z);
+      contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
     }
     syncTouchButton(false);
   }
@@ -860,6 +929,13 @@ RC.player = (function () {
   function restoreTaken(kind, mesh, entry) {
     if (!mesh) return;
     if (kind === 'parked' && entry) {
+      /* A theft may have swapped in a dynamic wheel-pivot build (see
+         enter): discard that variant and put the merged original back. */
+      var rec = consumed[entryKey(entry)] || null;
+      if (rec && rec.dyn) {
+        if (rec.dyn.parent) rec.dyn.parent.remove(rec.dyn);
+        if (rec.mesh) mesh = rec.mesh;
+      }
       var world = scene && scene.getObjectByName('world');
       if (world && typeof world.attach === 'function') {
         world.attach(mesh);
@@ -894,6 +970,25 @@ RC.player = (function () {
         if (state.car && state.car.kind !== 'own' && state.car.mesh) {
           state.car.mesh.position.set(car.pos.x, car.pos.y || 0, car.pos.z);
           state.car.mesh.rotation.y = car.heading;
+          /* Wheel spin for a stolen parked car: the build swapped in at
+             theft carries wheel pivots (userData.wheels). rotation.x
+             decreases as the car rolls forward — checked against the rim
+             vertices, plus X turns the top of the wheel toward the tail.
+             Spin the spin node when the pivot has one, else the pivot
+             itself; radius measured at the swap. Spin only: front-wheel
+             steer is left out here. */
+          if (state.car.kind === 'parked') {
+            var tWheels = state.car.mesh.userData && state.car.mesh.userData.wheels;
+            if (tWheels) {
+              var tSpin = (car.speed || 0) * dt;
+              for (var ti = 0; ti < tWheels.length; ti++) {
+                var tw = tWheels[ti];
+                var tNode = (tw.userData && tw.userData.spin) || tw;
+                var tR = (tw.userData && tw.userData.radius) || 0.33;
+                tNode.rotation.x -= tSpin / tR;
+              }
+            }
+          }
           /* cockpit in a taken car shows the own car's interior (its
              exterior is hidden by setCockpitView) and hides the taken
              body that would block the view; chase shows the taken car
@@ -932,13 +1027,18 @@ RC.player = (function () {
     state.pos.x = clamp(state.pos.x + fx * state.speed * dt, -BOUNDS, BOUNDS);
     state.pos.z = clamp(state.pos.z + fz * state.speed * dt, -BOUNDS, BOUNDS);
 
+    /* stand on the ground under his feet — pavement, kerbs — eased
+       over a few frames so stepping on and off a kerb does not pop */
+    footY += (groundAt(state.pos.x, state.pos.z) - footY) *
+      Math.min(1, FOOT_GROUND_LERP * dt);
+
     if (figure) {
       figure.position.copy(state.pos);
       figure.rotation.y = state.heading;
       /* gait: bob, lean and limb swing that scale with speed */
       var gait = Math.min(1, Math.abs(state.speed) / RUN_SPEED);
       bobPhase += Math.abs(state.speed) * dt * 2.4;
-      figure.position.y = Math.abs(Math.sin(bobPhase)) * 0.035 * gait;
+      figure.position.y = footY + Math.abs(Math.sin(bobPhase)) * 0.035 * gait;
       figure.rotation.x = -gait * 0.07;
       if (rig) {
         var swing = Math.sin(bobPhase) * 0.55 * gait;
@@ -950,7 +1050,7 @@ RC.player = (function () {
     }
     if (contactShadow) {
       contactShadow.visible = true;
-      contactShadow.position.set(state.pos.x, 0.03, state.pos.z);
+      contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
     }
 
     /* chase camera on foot, through the merged camera module */

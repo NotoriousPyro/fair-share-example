@@ -1167,8 +1167,25 @@ RC.hud = (function () {
     }
   }
 
+  /* Story cards own the screen: the intro cards (#intro-card) and the
+     card-5 hospital vignette (#mission-card5) keep the HUD hidden while
+     they are up. app.js setState raises the HUD for the 'intro' state,
+     so a pause + Resume cycle on a card would otherwise lay the
+     speedometer, map, pedals and buttons over the card text. Both
+     dismiss paths remove their card element before re-showing the HUD
+     (intro handoff, card-5 dismiss), so this only suppresses the raise
+     while a card is genuinely up. */
+  function storyCardUp() {
+    var card = document.getElementById('intro-card');
+    if (card && card.style.display !== 'none') return true;
+    var c5 = document.getElementById('mission-card5');
+    return !!(c5 && c5.style.display !== 'none');
+  }
+
   function show(v) {
-    if (root) root.style.display = v ? 'block' : 'none';
+    if (!root) return;
+    if (v && storyCardUp()) v = false;
+    root.style.display = v ? 'block' : 'none';
   }
 
   function setMuted(m) {
