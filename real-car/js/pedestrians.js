@@ -101,8 +101,11 @@
  *   ground is never driven through either: the car shoves it ahead and
  *   off to the side and loses a little speed per fresh shove, so it
  *   drives on past the body instead of over it. Walkers still do not
- *   collide with each other, and traffic cars are out of this module's
- *   scope.
+ *   collide with each other. Traffic cars knock a standing walker down
+ *   through the same onShot hook (no crime report, no player-car
+ *   impact — those belong to the car the player drives); a moving car
+ *   sheds a little speed and then keeps yielding per the existing
+ *   logic, and bodies already down are skipped, so no casualty chain.
  *
  * Determinism: no Math.random anywhere. Every draw is an fnv1a hash of
  * a stable slot id (the same PRNG convention as the data files), so
@@ -2406,6 +2409,73 @@ RC.pedestrians = (function () {
     }
   }
 
+  /* Once per frame: does a moving traffic car overlap a standing walker?
+     The same shared onShot hook and fall as the player's car, but no
+     crime report and no player-car impact — those belong to the car the
+     player drives. The traffic car sheds a little speed like
+     personImpact does and then keeps yielding per the existing logic,
+     so a queue or a stopped car never mows a crowd down; bodies already
+     down are skipped, which also breaks any casualty chain. */
+  function trafficCarHits() {
+    var list = RC.traffic && RC.traffic.vehicles;
+    if (!list) return;
+    for (var vi = 0; vi < list.length; vi++) {
+      var v = list[vi];
+      if (!v || v.dead || !v.mesh) continue;
+      var speed = v.speed || 0;
+      if (Math.abs(speed) < CAR_HIT_MIN_SPEED) continue;
+      var fx = v.fx, fz = v.fz;
+      if (typeof fx !== 'number' || typeof fz !== 'number') continue;
+      var fl = Math.sqrt(fx * fx + fz * fz);
+      if (fl < 0.001) continue;
+      fx /= fl; fz /= fl;
+      /* traffic convention: forward = (fx, fz), right = (-fz, fx) */
+      var sign = speed < 0 ? -1 : 1;
+      var dirX = fx * sign, dirZ = fz * sign;
+      var size = v.mesh.userData && v.mesh.userData.size;
+      var half = {
+        across: (size ? size.x : 1.8) / 2 + WALKER_RADIUS,
+        along: (size ? size.z : 4.4) / 2 + WALKER_RADIUS
+      };
+      var hitAny = false;
+      for (var i = 0; i < walkers.length; i++) {
+        var w = walkers[i];
+        if (w.dead || w.down) continue;
+        var dx = w.x - v.x, dz = w.z - v.z;
+        var along = dx * fx + dz * fz;
+        var across = dx * -fz + dz * fx;
+        if (Math.abs(along) > half.along || Math.abs(across) > half.across) continue;
+        w.root.userData.shotDown = true;
+        /* Thrown ahead by the front, aside by a flank or a corner. */
+        var deep = half.along - along * sign;
+        var flank = deep > 0.8 + Math.abs(speed) * 0.06;
+        if (!flank) {   /* a fast car is already inside the body: meet it at the front */
+          w.x += dirX * deep;
+          w.z += dirZ * deep;
+          w.root.position.x = w.x;
+          w.root.position.z = w.z;
+        }
+        var push = across / half.across * (flank ? 2 : 0.5);
+        var hitX = dirX * (flank ? 0.4 : 1) - fz * push;
+        var hitZ = dirZ * (flank ? 0.4 : 1) + fx * push;
+        w.root.userData.onShot({ x: hitX, z: hitZ });
+        if (w.fall) {
+          /* the root tipping is driven here in stepWalker, as for blasts —
+             the weapons module only tips the roots of its own shot falls */
+          w.fall.tipRoot = true;
+          w.fall.angle = 0;
+          var pace = Math.abs(speed);
+          w.fall.slide = flank ? 2.5 : Math.min(22, Math.max(3.5, pace * 1.05));
+          w.fall.hop = flank ? 0 : Math.min(0.5, pace * 0.03);
+          w.fall.room = throwRoom(w, w.fall.dx, w.fall.dz);
+        }
+        bloodMark(w, w.groundY + 1.0);
+        hitAny = true;
+      }
+      if (hitAny) v.speed *= 0.85;   /* the car feels the impact, then yields on */
+    }
+  }
+
   /* ---- crime reporting: a walker run down is harm to a person ---- */
 
   function crimeTrigger(event) {
@@ -2576,6 +2646,7 @@ RC.pedestrians = (function () {
       }
     }
     carHits();
+    trafficCarHits();
     shoveBodies();
     updateCarBlood();
     updateContacts(sc);
