@@ -346,6 +346,10 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 @media (max-width: 760px) and (orientation: landscape) {
   .overlay.menu { justify-content: flex-start; padding-left: 3vw; }
 }
+@media (max-width: 760px) and (orientation: landscape) and (max-height: 360px) {
+  /* Keep Continue and the version line inside the panel at 320px high. */
+  .overlay.menu .menu-box { padding-block: 8px; gap: 5px; }
+}
 @media (min-width: 761px) and (pointer: fine) {
   .touch { display: none; }
 }
