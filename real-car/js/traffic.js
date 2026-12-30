@@ -95,6 +95,10 @@ RC.traffic = (function () {
   var LANE = 1.75;             /* lane center offset (map sec.1) */
   var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11 };
   var ACCEL = 6, BRAKE = 10;
+  var WHEEL_STEER_MAX = 0.6;    /* rad, front wheel steer cap (~34 deg) */
+  var WHEEL_STEER_LERP = 8;     /* 1/s, steer easing toward the turn */
+  var WHEEL_YAW_LP = 3;         /* 1/s, yaw-rate low-pass (~0.3 s window) */
+  var WHEELBASE_DEFAULT = 2.6;  /* m, fallback when pivots are missing */
   var BARRIER_Z = 566;         /* despawn just before the z=+/-570 barriers */
   var FAR_DESPAWN = 320;       /* recycle vehicles far from the player */
   var SIREN_RANGE = 70;
@@ -410,6 +414,74 @@ RC.traffic = (function () {
     try {
       return RC.world.lightState(endNode, dirLetter(f.x, f.z));
     } catch (e) { return 'green'; }
+  }
+
+  /* Wheel spin and steer, once per frame after the pose settles. The
+     pivots in userData.wheels are the visible wheels; spinning is
+     rotation around the axle, NEGATIVE for forward rolling (checked
+     against real rim vertices: positive turns the top of the wheel
+     toward the tail). Front pivots also steer into the turn — the
+     bicycle-model angle from the yaw rate, eased so polyline corners
+     do not snap. The yaw rate is low-passed first: edges are straight
+     and node turns are one-frame heading jumps, so the instantaneous
+     rate is all spikes — the filter's average is the true curvature.
+     Cached per vehicle: radius from the wheel mesh geometry in local
+     space (kerb ride offsets and body lean cannot skew it), rotation
+     order YXZ so steer and spin compose without wobble. Vehicles
+     without separate wheels (packed trucks) skip. */
+  function spinWheels(v, dt) {
+    var list = v.wheelSpin;
+    if (!list) {
+      list = v.wheelSpin = [];
+      var wheels = (v.mesh && v.mesh.userData && v.mesh.userData.wheels) || [];
+      for (var i = 0; i < wheels.length; i++) {
+        var node = wheels[i];
+        if (!node) continue;
+        var r = node.userData.radius || 0;
+        if (!r) {
+          var h = 0;
+          for (var j = 0; j < node.children.length; j++) {
+            var c = node.children[j];
+            if (!c.isMesh || !c.geometry) continue;
+            if (!c.geometry.boundingBox) c.geometry.computeBoundingBox();
+            var bb = c.geometry.boundingBox;
+            if (bb.max.y - bb.min.y > h) h = bb.max.y - bb.min.y;
+          }
+          r = h / 2 || 0.33;
+        }
+        node.rotation.order = 'YXZ';
+        list.push({ node: node, r: r, front: !!node.userData.front });
+      }
+      /* front axle to rear axle, from the pivot positions (front
+         left/right then rear left/right) */
+      v.wheelBase = (wheels.length >= 3 && wheels[0] && wheels[2]) ?
+        Math.abs(wheels[0].position.z - wheels[2].position.z) || WHEELBASE_DEFAULT :
+        WHEELBASE_DEFAULT;
+      v.prevYaw = null;
+      v.yawRateLP = 0;
+      v.steerVis = 0;
+    }
+    if (!list.length) return;
+    var yaw = Math.atan2(-v.fx, -v.fz);
+    if (v.prevYaw === null) v.prevYaw = yaw;
+    var dyaw = yaw - v.prevYaw;
+    if (dyaw > Math.PI) dyaw -= 2 * Math.PI;
+    else if (dyaw < -Math.PI) dyaw += 2 * Math.PI;
+    v.prevYaw = yaw;
+    var speed = Math.abs(v.speed || 0);
+    var yawRateInst = dt > 0 ? dyaw / dt : 0;
+    v.yawRateLP += (yawRateInst - v.yawRateLP) * Math.min(1, dt * WHEEL_YAW_LP);
+    var target = speed > 0.5 ?
+      Math.atan2(v.wheelBase * v.yawRateLP, Math.max(speed, 3)) : 0;
+    if (target > WHEEL_STEER_MAX) target = WHEEL_STEER_MAX;
+    else if (target < -WHEEL_STEER_MAX) target = -WHEEL_STEER_MAX;
+    v.steerVis += (target - v.steerVis) * Math.min(1, dt * WHEEL_STEER_LERP);
+    var spin = (v.speed || 0) * dt;
+    for (var k = 0; k < list.length; k++) {
+      var w = list[k];
+      if (w.front) w.node.rotation.y = v.steerVis;
+      w.node.rotation.x -= spin / w.r;
+    }
   }
 
   /* is the intersection box around nodeId free of other vehicles? */
@@ -909,6 +981,7 @@ RC.traffic = (function () {
     }
 
     placeVehicle(v);
+    spinWheels(v, dt);
 
     /* despawn at the road-closed barriers before H1/H5 */
     if ((cls === 'highway' || cls === 'ramp') && Math.abs(v.z) > BARRIER_Z) {
@@ -928,12 +1001,16 @@ RC.traffic = (function () {
       }
     }
     /* ambient emergency vehicles leave after their seeded lifetime so
-       their presence stays occasional (leader ruling) — out of view
-       when possible, overdue only once behind the camera: a unit never
+       their presence stays occasional (leader ruling). Haze starts at
+       90 m, so a unit past 150 m can still be seen: distance alone
+       never kills it in view — past 150 m it leaves only behind the
+       camera, or deep in the haze at 300 m. Within 150 m an overdue
+       unit leaves once behind the camera (30 s grace), so a unit never
        vanishes while the player looks at it */
     if (v.ambientUntil && time > v.ambientUntil) {
       var adx = pp ? v.x - pp.x : 0, adz = pp ? v.z - pp.z : 0;
-      if (!pp || adx * adx + adz * adz > 150 * 150 ||
+      var ad2 = adx * adx + adz * adz;
+      if (!pp || (ad2 > 150 * 150 && (ad2 >= 300 * 300 || behindCamera(v))) ||
           (time > v.ambientUntil + 30 && behindCamera(v))) {
         v.dead = true;
         return;
