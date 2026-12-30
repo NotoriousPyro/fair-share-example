@@ -92,6 +92,7 @@ RC.police = (function () {
   var SIREN_RANGE = 70;       /* m: same range ambient sirens use */
   var LANE = 1.75;            /* lane center offset, mirrors traffic */
   var OFF_ROAD = 10;          /* m from the centerline: beyond this, no limit */
+  var OFF_ROAD_FOOT = 4;      /* m: on foot the pavement is already out of reach of the lanes */
   var GAP_MIN = 6;            /* m: never close on same-lane traffic below this */
   var GAP_FULL = 14;          /* m: beyond this the pursuit excess applies fully */
   var BLOCK_STARS = 3;        /* stars at which cruisers block ahead of the player */
@@ -154,21 +155,30 @@ RC.police = (function () {
     return typeof m === 'number' ? m : 3;
   }
 
+  function onFoot() {
+    var ps = RC.player && RC.player.state;
+    return !!(ps && ps.mode === 'foot' && ps.pos);
+  }
+
   function playerPos() {
     /* on foot the police track the walker, not the parked car */
-    var ps = RC.player && RC.player.state;
-    if (ps && ps.mode === 'foot' && ps.pos) return ps.pos;
+    if (onFoot()) return RC.player.state.pos;
     return (RC.car && RC.car.state && RC.car.state.pos) || null;
   }
 
   function playerSpeed() {
-    var ps = RC.player && RC.player.state;
-    if (ps && ps.mode === 'foot') return Math.abs(ps.speed || 0);
+    if (onFoot()) return Math.abs(RC.player.state.speed || 0);
     return (RC.car && RC.car.state) ? Math.abs(RC.car.state.speed) : 0;
   }
 
+  /* Nobody outruns a cruiser on foot: a runner can be caught too. */
+  function catchable() {
+    return onFoot() || playerSpeed() * 3.6 <= CATCH_KMH;
+  }
+
   function playerForward() {
-    var h = (RC.car && RC.car.state) ? RC.car.state.heading : 0;
+    var h = onFoot() ? RC.player.state.heading :
+      ((RC.car && RC.car.state) ? RC.car.state.heading : 0);
     return { x: -Math.sin(h), z: -Math.cos(h) };
   }
 
@@ -910,16 +920,17 @@ RC.police = (function () {
     if (!RC.world || typeof RC.world.nearestRoad !== 'function') return;
     var nr = RC.world.nearestRoad(pp);
     if (!nr) return;
+    var limit = onFoot() ? OFF_ROAD_FOOT : OFF_ROAD;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;
       if (!v.directPursuit) {
-        if (nr.dist > OFF_ROAD) attachDirect(v);
-      } else if (nr.dist > OFF_ROAD) {
+        if (nr.dist > limit) attachDirect(v);
+      } else if (nr.dist > limit) {
         v.directMode = 'intercept';
         v.directRejoinDir = 0;
         v.directRejoinEdge = '';
-      } else if (nr.dist < OFF_ROAD - 2) {
+      } else if (nr.dist < limit - 2) {
         v.directMode = 'return';
       }
     }
@@ -1046,7 +1057,7 @@ RC.police = (function () {
     var stopGap = 0;
     if (v.directMode === 'intercept') {
       var fi = Math.max(0, Math.min(FOLLOW_GAP.length - 1, state.wanted - 1));
-      var slowPlayer = playerSpeed() * 3.6 < CATCH_KMH;
+      var slowPlayer = catchable();
       /* Stop just inside catch range; stopping on the boundary itself
          would leave checkBusted waiting forever. */
       stopGap = slowPlayer ? Math.max(0, CATCH_RADIUS - 1) : FOLLOW_GAP[fi];
@@ -1255,7 +1266,7 @@ RC.police = (function () {
     var fi = Math.max(0, Math.min(FOLLOW_GAP.length - 1, state.wanted - 1));
     var follow = FOLLOW_GAP[fi];
     /* a slow player is being arrested: close in regardless of the gap */
-    var slowPlayer = playerSpeed() * 3.6 < CATCH_KMH;
+    var slowPlayer = catchable();
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead || v.directPursuit) { v.pursuitReal = v.speed; continue; }
@@ -1385,7 +1396,7 @@ RC.police = (function () {
 
   function checkBusted(pp) {
     if (state.wanted <= 0) return;
-    if (playerSpeed() * 3.6 > CATCH_KMH) return;
+    if (!catchable()) return;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;
