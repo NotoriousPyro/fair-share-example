@@ -303,6 +303,8 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Steer', 'Left and Right buttons'));
     phoneSection.appendChild(controlRow('Drive', 'Gas pedal'));
     phoneSection.appendChild(controlRow('Brake / reverse', 'Brake pedal'));
+    phoneSection.appendChild(controlRow('Handbrake', 'Handbrake button'));
+    phoneSection.appendChild(controlRow('Horn', 'Horn button'));
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
@@ -315,6 +317,8 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Drive', 'W or Up arrow'));
     computerSection.appendChild(controlRow('Steer', 'A D or Left arrow Right arrow'));
     computerSection.appendChild(controlRow('Brake / reverse', 'S or Down arrow'));
+    computerSection.appendChild(controlRow('Handbrake', 'Shift'));
+    computerSection.appendChild(controlRow('Horn', 'H'));
     computerSection.appendChild(controlRow('Camera', 'C'));
     computerSection.appendChild(controlRow('Look around', 'Drag with the mouse'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
@@ -783,6 +787,24 @@ RC.hud = (function () {
     }, 'pedal gas', 'gas'));
     touch.appendChild(steer);
     touch.appendChild(pedals);
+    /* Handbrake and horn: hold buttons that press the same raw key codes
+       the keyboard drives — car.js polls inputMap.keys.handbrake/.horn
+       straight from RC.core.input.keys, the seam pressActionKey uses —
+       placed from their inputMap rects like the pedals, so they show in
+       the phone layout only (the .touch container hides on desktop). */
+    var imKeys = (RC.data && RC.data.inputMap && RC.data.inputMap.keys) || {};
+    var handbrakeCode = (imKeys.handbrake && imKeys.handbrake[0]) || 'ShiftLeft';
+    var hornCode = (imKeys.horn && imKeys.horn[0]) || 'KeyH';
+    touch.appendChild(holdButton('btn-handbrake', el('span', 'pedal-label', 'Handbrake'), function () {
+      pressActionKey(handbrakeCode);
+    }, function () {
+      releaseActionKey(handbrakeCode);
+    }, 'pedal', 'handbrakeButton'));
+    touch.appendChild(holdButton('btn-horn', el('span', 'pedal-label', 'Horn'), function () {
+      pressActionKey(hornCode);
+    }, function () {
+      releaseActionKey(hornCode);
+    }, 'pedal', 'hornButton'));
     root.appendChild(touch);
     buildActionButtons();
     document.body.appendChild(root);
