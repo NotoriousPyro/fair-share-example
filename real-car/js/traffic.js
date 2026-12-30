@@ -438,7 +438,12 @@ RC.traffic = (function () {
         var pa = px * f.x + pz * f.z;
         var pl = px * -f.z + pz * f.x;
         var ps = RC.car && RC.car.state ? Math.abs(RC.car.state.speed || 0) : 99;
-        if (pd < bestD && pa > 0 && pl > -1.5 && pl < 3.0 && ps < 2) { best = 'player'; bestD = pd; }
+        /* the player may stop on the centre line or up to 0.8 m into
+           the oncoming lane (pl = -LANE - 0.8 = -2.55), which is outside
+           a traffic vehicle's lane discipline — give the player a wider
+           berth than vehicles; at 1.2 m left (pl = -2.95) the player is
+           clear of this lane and is not acquired */
+        if (pd < bestD && pa > 0 && pl > -2.7 && pl < 3.0 && ps < 2) { best = 'player'; bestD = pd; }
       }
       if (best) v.overtake = blocker = best;
     }
@@ -446,30 +451,49 @@ RC.traffic = (function () {
     var bx = (blocker === 'player' ? pp.x : blocker.x) - v.x;
     var bz = (blocker === 'player' ? pp.z : blocker.z) - v.z;
     var ba = bx * f.x + bz * f.z;
-    if (ba < -3 || ba > 25) { v.overtake = null; return 0; }   /* behind, or pulled away: back to lane */
+    if (ba < -5 || ba > 25) { v.overtake = null; return 0; }   /* fully past, or pulled away: back to lane */
     /* the blocker moves off again: drop the pass while still behind it
        (alongside, the pass is completed instead) */
     var bSpeed = blocker === 'player'
       ? (RC.car && RC.car.state ? Math.abs(RC.car.state.speed || 0) : 0)
       : blocker.speed;
     if (ba > 4 && bSpeed >= 2) { v.overtake = null; return 0; }
-    /* Keep testing the adjacent lane until the pass is committed AND
-       the blocker is alongside: an oncoming car appearing during the
-       swing still aborts it (swerving back while the blocker is ahead
-       is safe), but once alongside there is no abort — cutting back
-       would hit the blocker. Cars in my own lane do not occupy the
-       lane I would swerve into. */
-    if ((v.swerve || 0) > -1.0 || ba > 4) {
+    /* Keep testing the adjacent lane until this unit has crossed the
+       centre line (swerve <= -LANE): up to there it returns and waits,
+       after that it finishes the pass, since cutting back would hit the
+       blocker. How far ahead must be free depends on how fast the
+       oncoming car drives: the pass takes about 5 s, and at highway
+       speed that car covers over 100 m meanwhile. Its lateral is
+       measured from my lane center (swerve removed), so it stays in
+       view while I move left; the outer bound leaves parallel roads
+       out. Cars in my own lane do not occupy the lane I swerve into. */
+    if ((v.swerve || 0) > -LANE) {
+      var passTime = (v.swerve || 0) > -0.2 ? 6 : 4.5;   /* s; less once under way */
       for (var j = 0; j < vehicles.length; j++) {
         var w = vehicles[j];
         if (w === v || w.dead || w === blocker) continue;
         var wx = w.x - v.x, wz = w.z - v.z;
         var wa = wx * f.x + wz * f.z;
-        if (wa < -8 || wa > 35) continue;
-        if (wx * -f.z + wz * f.x < -1.0) return 0;   /* adjacent lane occupied: wait */
+        var wl = wx * -f.z + wz * f.x + (v.swerve || 0);
+        if (wl > -1.0 || wl < -9) continue;
+        var closing = w.fx * f.x + w.fz * f.z < 0 ? (w.speed || 0) : 0;
+        if (wa > -8 && wa < Math.max(35, ba + 12 + closing * passTime)) return 0;
       }
     }
-    return -2 * LANE;   /* adjacent lane center is one lane-width left */
+    /* Measure the pass from where the blocker stands, not from my
+       lane: a fixed one-lane swerve leaves only 1.75 m between centres
+       when the blocker is on the centre line — two ~1.9 m-wide cars
+       would overlap. Keep at least one lane-width of swerve and 2.6 m
+       between centres, clamped to stay 1 m inside the road edge.
+       The blocker lateral is measured from my lane center (swerve
+       removed): v.x already includes the swerve offset, and measuring
+       from the current swerved position feeds back and stops the
+       swerve short of the intended gap. */
+    var bl = bx * -f.z + bz * f.x + (v.swerve || 0);
+    var maxLeft = widthOf(v.edge.class) / 2 + LANE - 1.0;
+    var passTarget = Math.min(bl - 2.6, -2 * LANE);
+    if (passTarget < -maxLeft) passTarget = -maxLeft;
+    return passTarget;
   }
 
   function updateVehicle(v, dt) {
@@ -552,7 +576,7 @@ RC.traffic = (function () {
       parkedPlayerAhead = Math.abs(RC.car.state.speed || 0) < 2 &&
         ppx * f.x + ppz * f.z > 0 &&
         ppx * ppx + ppz * ppz < 45 * 45 &&
-        Math.abs(ppx * -f.z + ppz * f.x) < 2.6;
+        Math.abs(ppx * -f.z + ppz * f.x) < 2.8;
     }
     if (pp && !passingPlayer && RC.car && RC.car.state && typeof RC.car.state.heading === 'number') {
       var cst = RC.car.state;
@@ -620,16 +644,34 @@ RC.traffic = (function () {
       var rx = pp.x - v.x, rz = pp.z - v.z;
       var dist = Math.sqrt(rx * rx + rz * rz);
       var ahead = rx * f.x + rz * f.z;
-      var lateral = Math.abs(rx * -f.z + rz * f.x);
+      var plSigned = rx * -f.z + rz * f.x;
       /* hard stop only for the player directly ahead in this lane —
-         oncoming traffic in the other lane passes without stopping */
-      if (dist < 4.2 && ahead > -0.5 && lateral < 2.6) {
+         oncoming traffic in the other lane passes without stopping.
+         Siren units use the wide bound (they are preparing an
+         overtake); ordinary traffic uses a narrow bound so an
+         oncoming car treats a centre-line player as peripheral and
+         its collision projection swerves it clear rather than
+         stopping dead and deadlocking the road. */
+      var stopLeft = sirenUnit ? -2.7 : -1.5;
+      if (dist < 4.2 && ahead > -0.5 && plSigned > stopLeft && plSigned < 2.6) {
         if (midOvertake) v.swerveTarget = v.swerve;   /* hold the pass lane */
         v.speed = 0;
         placeVehicle(v);
-        return;
+        /* a siren unit with a pending pass must still reach the
+           overtake logic below — an early return here locks it behind
+           the player forever once it has closed to hard-stop range
+           (e.g. after waiting for an oncoming car to clear) */
+        if (!(sirenUnit && v.overtake && !midOvertake)) return;
       }
-      if (ahead > 0 && dist < 14 && lateral < 3.2) {
+      /* slow only for a player on this side of the centre line — one
+         parked in the oncoming lane leaves this lane free. Siren units
+         use a wide bound (they are preparing an overtake and must not
+         creep up on a centre-line player); ordinary traffic uses a
+         narrow bound so an oncoming car treats a centre-line player as
+         a peripheral obstacle and its collision projection swerves it
+         clear instead of stopping dead and deadlocking the junction. */
+      var slowLeft = sirenUnit ? -2.7 : -1.0;
+      if (ahead > 0 && dist < 14 && plSigned > slowLeft && plSigned < 3.2) {
         target = Math.min(target, Math.max(0, (dist - 5.5) * 1.2));
       }
     }
@@ -665,7 +707,29 @@ RC.traffic = (function () {
        in the lane when the adjacent lane is free (helper above); the
        swerve eases back once the blocker is behind */
     var ovTarget = overtakeSwerve(v, f, pp);
-    if (ovTarget) v.swerveTarget = Math.min(v.swerveTarget || 0, ovTarget);
+    if (ovTarget) {
+      v.swerveTarget = Math.min(v.swerveTarget || 0, ovTarget);
+      /* During the swerve transition, cap forward speed so the lateral
+         movement completes with a 6 m buffer still in hand before the
+         blocker: maxSpeed = (forwardDist - 6) / timeNeeded, where
+         timeNeeded = remaining lateral / 2.5 (the easing rate). When
+         closer than 6 m the unit stops and lets the swerve complete in
+         place (the easing is time-based, not speed-based), then
+         accelerates past with full clearance. Released once the swerve
+         is within 0.3 m of its target. */
+      if ((v.swerve || 0) > ovTarget + 0.3 && v.overtake) {
+        var blk = v.overtake === 'player' ? pp : v.overtake;
+        if (blk) {
+          var bdx = blk.x - v.x, bdz = blk.z - v.z;
+          var bAhead = bdx * f.x + bdz * f.z;
+          if (bAhead > 0 && bAhead < 30) {
+            var remaining = Math.abs(ovTarget - (v.swerve || 0));
+            var timeNeeded = remaining / 2.5;
+            target = Math.min(target, Math.max(0, (bAhead - 6) / Math.max(timeNeeded, 0.1)));
+          }
+        }
+      }
+    }
 
     /* keep distance from other vehicles ahead */
     for (var i = 0; i < vehicles.length; i++) {
