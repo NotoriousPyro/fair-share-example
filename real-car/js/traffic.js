@@ -387,7 +387,7 @@ RC.traffic = (function () {
     v.mesh.position.set(v.x, 0, v.z);
     /* the ram knock's little turn, eased by car.js on the public
        v.knockYaw field (0 when no knock is active) */
-    v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0);
+    v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0) - (v.steerYaw || 0);
     return s;
   }
 
@@ -431,8 +431,9 @@ RC.traffic = (function () {
       var tl = Math.sqrt(tx * tx + tz * tz) || 1;
       v.fx = tx / tl; v.fz = tz / tl;
     }
-    /* Blend lane changes, but keep the full displacement of a side hit. */
-    var sw = ((v.swerve || 0) - t.swerve) * (t.sideHit ? 1 : u);
+    /* Blend lane changes, but keep the full displacement of a side hit and
+       of a siren unit, which points its nose along it. */
+    var sw = ((v.swerve || 0) - t.swerve) * (t.sideHit || dispatched(v) ? 1 : u);
     x += -v.fz * sw; z += v.fx * sw;
     v.x = x; v.z = z;
     v.mesh.position.set(x, 0, z);
@@ -446,7 +447,7 @@ RC.traffic = (function () {
       while (dh < -Math.PI) dh += 2 * Math.PI;
       rotY = t.h0 + dh * (u / t.blendU);
     }
-    v.mesh.rotation.y = rotY + (v.knockYaw || 0);
+    v.mesh.rotation.y = rotY + (v.knockYaw || 0) - (v.steerYaw || 0);
     return { x: x, z: z };
   }
 
@@ -733,7 +734,7 @@ RC.traffic = (function () {
       v.steerVis = 0;
     }
     if (!list.length) return;
-    var yaw = Math.atan2(-v.fx, -v.fz);
+    var yaw = Math.atan2(-v.fx, -v.fz) - (v.steerYaw || 0);
     if (v.prevYaw === null) v.prevYaw = yaw;
     var dyaw = yaw - v.prevYaw;
     if (dyaw > Math.PI) dyaw -= 2 * Math.PI;
@@ -893,13 +894,14 @@ RC.traffic = (function () {
     var blocker = v.overtake;
     if (blocker === 'player' && !pp) blocker = v.overtake = null;
     if (blocker && blocker !== 'player' && roadDead(blocker)) blocker = v.overtake = null;
-    if (!blocker && (v.swerve || 0) > -1.0) {
+    if (!blocker) {
       /* Look far enough ahead to commit before the player avoidance
          would steer this unit right (siren units do not pull right for
-         a parked player — see updateVehicle). Never acquire while
-         already swerved left (mid-pass or returning), so a car parked
-         in the oncoming lane is never taken as a blocker. */
-      var best = null, bestD = 30;
+         a parked player — see updateVehicle). Sideways distances count
+         from my lane, not from where a pass has taken me, so a car parked
+         in the oncoming lane is never taken as a blocker, and the next
+         one standing in my lane is passed in the same go. */
+      var best = null, bestD = 30, out = v.swerve || 0;
       for (var i = 0; i < roadCount(); i++) {
         var o = roadAt(i);
         if (o === v || roadDead(o) || o.speed >= 2) continue;
@@ -907,7 +909,7 @@ RC.traffic = (function () {
         var od = Math.sqrt(ox * ox + oz * oz);
         if (od >= bestD) continue;
         var oa = ox * f.x + oz * f.z;
-        var ol = ox * -f.z + oz * f.x;
+        var ol = ox * -f.z + oz * f.x + out;
         /* in my lane or pulled right to yield, not in the oncoming lane */
         if (oa > 0 && ol > -1.5 && ol < 3.0) { best = o; bestD = od; }
       }
@@ -915,7 +917,7 @@ RC.traffic = (function () {
         var px = pp.x - v.x, pz = pp.z - v.z;
         var pd = Math.sqrt(px * px + pz * pz);
         var pa = px * f.x + pz * f.z;
-        var pl = px * -f.z + pz * f.x;
+        var pl = px * -f.z + pz * f.x + out;
         var ps = RC.car && RC.car.state ? Math.abs(RC.car.state.speed || 0) : 99;
         /* the player may stop on the centre line or up to 0.8 m into
            the oncoming lane (pl = -LANE - 0.8 = -2.55), which is outside
@@ -931,6 +933,9 @@ RC.traffic = (function () {
     var bz = (blocker === 'player' ? pp.z : blocker.z) - v.z;
     var ba = bx * f.x + bz * f.z;
     if (ba < -5 || ba > 25) { v.overtake = null; return 0; }   /* fully past, or pulled away: back to lane */
+    /* picked up while turning, it can turn out to stand in another lane */
+    if (!v.turn && bx * -f.z + bz * f.x + (v.swerve || 0) <
+        (blocker === 'player' ? -2.7 : -1.5)) { v.overtake = null; return 0; }
     /* the blocker moves off again: drop the pass while still behind it
        (alongside, the pass is completed instead) */
     var bSpeed = blocker === 'player'
@@ -1001,6 +1006,59 @@ RC.traffic = (function () {
     return (v.x - cam.position.x) * d.x + (v.z - cam.position.z) * d.z < -5;
   }
 
+  /* A siren unit on its way: it steers around things instead of being
+     moved sideways, so it needs room ahead (passRoom) to pull out. */
+  function dispatched(v) {
+    return !!(v.emergency && v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
+  }
+
+  function halfLength(v) {
+    return (v.mesh && v.mesh.userData && v.mesh.userData.size
+      ? v.mesh.userData.size.z : 4.4) / 2;
+  }
+
+  /* Metres between the centres that a unit needs to get within 1 m of a
+     line `side` metres to its left, as steerSwerve drives: 1.1 m to turn
+     the nose, then 0.45 m sideways for each metre. */
+  function passRoom(v, side) {
+    var turned = Math.max(0, Math.min(1, -(v.steerYaw || 0) / 0.42));
+    return halfLength(v) + 2.3 + 1.1 * (1 - turned) + (side - 1) / 0.45;
+  }
+
+  /* Move sideways only by driving with the nose turned: the front wheels
+     turn it at most once around a 5 m circle, up to 24 degrees, and less
+     at speed (2.5 m/s sideways). steerYaw is to the right. */
+  function steerSwerve(v, want, dt) {
+    var err = want - v.swerve, yaw = v.steerYaw || 0;
+    var most = Math.min(0.42, Math.atan(2.5 / Math.max(v.speed, 0.1)));
+    var aim = Math.atan(err / Math.max(3, v.speed * 0.8));
+    aim = Math.max(-most, Math.min(most, aim));
+    var step = Math.min(1, v.speed / 5) * dt;
+    yaw += Math.max(-step, Math.min(step, aim - yaw));
+    v.swerve += Math.tan(yaw) * v.speed * dt;
+    if (Math.abs(want - v.swerve) < 0.02 && Math.abs(yaw) < 0.01) {
+      v.swerve = want;
+      yaw = 0;
+    }
+    v.steerYaw = yaw;
+  }
+
+  /* Room to roll back a little: nothing close behind in the way. */
+  function clearBehind(v, f, pp) {
+    if (v.turn || v.progress < 3) return false;
+    var reach = halfLength(v) + 5;
+    function inWay(o) {
+      var x = o.x - v.x, z = o.z - v.z, a = x * f.x + z * f.z;
+      return a < 0 && a > -reach && Math.abs(x * -f.z + z * f.x) < 2.2;
+    }
+    if (pp && inWay(pp)) return false;
+    for (var i = 0; i < roadCount(); i++) {
+      var o = roadAt(i);
+      if (o !== v && !roadDead(o) && inWay(o)) return false;
+    }
+    return true;
+  }
+
   function updateVehicle(v, dt) {
     var key = edgeKey(v.edge.a, v.edge.b);
     var poly = polylines[key];
@@ -1010,7 +1068,8 @@ RC.traffic = (function () {
        below every frame, so it returns to the lane when clear) */
     var swTarget = v.swerveTarget || 0;
     var swRate = 2.5 * dt;
-    if (v.swerve < swTarget) v.swerve = Math.min(swTarget, v.swerve + swRate);
+    if (dispatched(v) || v.steerYaw) steerSwerve(v, swTarget, dt);
+    else if (v.swerve < swTarget) v.swerve = Math.min(swTarget, v.swerve + swRate);
     else if (v.swerve > swTarget) v.swerve = Math.max(swTarget, v.swerve - swRate);
     v.swerveTarget = 0;
     var s = placeVehicle(v);
@@ -1441,26 +1500,43 @@ RC.traffic = (function () {
     var ovTarget = overtakeSwerve(v, f, pp);
     if (ovTarget) {
       v.swerveTarget = Math.min(v.swerveTarget || 0, ovTarget);
-      /* During the swerve transition, cap forward speed so the lateral
-         movement completes with a 6 m buffer still in hand before the
-         blocker: maxSpeed = (forwardDist - 6) / timeNeeded, where
-         timeNeeded = remaining lateral / 2.5 (the easing rate). When
-         closer than 6 m the unit stops and lets the swerve complete in
-         place (the easing is time-based, not speed-based), then
-         accelerates past with full clearance. Released once the swerve
-         is within 0.3 m of its target. */
-      if ((v.swerve || 0) > ovTarget + 0.3 && v.overtake) {
-        var blk = v.overtake === 'player' ? pp : v.overtake;
-        if (blk) {
-          var bdx = blk.x - v.x, bdz = blk.z - v.z;
-          var bAhead = bdx * f.x + bdz * f.z;
-          if (bAhead > 0 && bAhead < 30) {
-            var remaining = Math.abs(ovTarget - (v.swerve || 0));
-            var timeNeeded = remaining / 2.5;
-            target = Math.min(target, Math.max(0, (bAhead - 6) / Math.max(timeNeeded, 0.1)));
-          }
+    }
+    /* Pulling out takes room ahead, so wait that far back, slow down when
+       it gets short while pulling out, and roll back if it is too short. */
+    var blk = v.overtake === 'player' ? pp : v.overtake;
+    var rolling = false;
+    if (blk) {
+      var bAhead = (blk.x - v.x) * f.x + (blk.z - v.z) * f.z;
+      var side = Math.max(0, (v.swerve || 0) - (ovTarget || -2 * LANE));
+      /* pulled over far enough: drive straight past, as the distance
+         keeping below allows */
+      var beside = (blk.x - v.x) * -f.z + (blk.z - v.z) * f.x + (v.swerve || 0);
+      if (bAhead > 0 && side > 1 && (ovTarget || beside < 2.5)) {
+        var spare = bAhead - passRoom(v, side);
+        if (!ovTarget) target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, spare - 1)));
+        else {
+          var gap = bAhead - halfLen - 2.3;
+          /* still not out after a while: squeeze out anyway */
+          v.passWait = (v.passWait || 0) + dt;
+          var canRoll = v.passWait < 8 && spare < -0.3 && clearBehind(v, f, pp);
+          var creep = !canRoll && (gap > 1 || v.passWait > 8) ? 1.5 : 0;
+          target = Math.min(target, canRoll ? 0 : Math.max(creep, gap / (side / 2.5 + 0.6)));
         }
+        rolling = v.speed < 0.3 && !(v.passWait > 8) &&
+          spare < (v.rollingBack ? 1 : -0.3) && clearBehind(v, f, pp);
       }
+    } else v.passWait = 0;
+    v.rollingBack = rolling;
+    if (rolling) {
+      var back = 1.5 * dt;
+      v.progress -= back;
+      v.swerve -= Math.tan(v.steerYaw || 0) * back;
+      v.swerveTarget = v.swerve;
+      placeVehicle(v);
+      v.speed = -1.5;                /* for the wheels only */
+      spinWheels(v, dt);
+      v.speed = 0;
+      return;
     }
 
     /* keep distance from other vehicles ahead — the gate reaches out by
@@ -1470,6 +1546,7 @@ RC.traffic = (function () {
     for (var i = 0; i < roadCount(); i++) {
       var o = roadAt(i);
       if (o === v || roadDead(o)) continue;
+      if (ovTarget && o === v.overtake) continue;   /* paced above */
       var ox = o.x - v.x, oz = o.z - v.z;
       var od = Math.sqrt(ox * ox + oz * oz);
       if (od > 0.01 && od < 10 + v.speed * v.speed / (2 * BRAKE)) {
