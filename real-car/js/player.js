@@ -985,7 +985,17 @@ RC.player = (function () {
       rig.armR.add(gun);
     }
     if (rig.pistol) rig.pistol.visible = !!armed;
-    rig.armR.rotation.x = armed && rig.pistol ? Math.PI / 2 - figure.rotation.x : swing;
+    if (!armed || !rig.pistol) {
+      rig.armR.rotation.x = swing;
+      return;
+    }
+    /* Keep the muzzle down while walking. Ease back to carry over the
+       last quarter second of the aiming window, or lower for reload. */
+    var age = RC.weapons.shotAgeMs;
+    var aim = age < 3000 && !RC.weapons.ammoState().reloading ?
+      1 - smoothstep(2750, 3000, age) : 0;
+    var carry = swing * 0.35;
+    rig.armR.rotation.x = carry + (Math.PI / 2 - figure.rotation.x - carry) * aim;
   }
 
   function update(dt) {
@@ -1091,6 +1101,9 @@ RC.player = (function () {
     reset: reset,
     syncTouchButton: syncTouchButton,
     state: state,
+    syncPistolPose: function () {
+      if (state.mode === 'foot' && rig) poseRightArm(0);
+    },
     get heldPistol() {
       return state.mode === 'foot' && rig && rig.pistol && rig.pistol.visible ? rig.pistol : null;
     },
