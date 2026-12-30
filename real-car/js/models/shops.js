@@ -40,8 +40,9 @@ RC.models.shops = (function () {
       ctx.textBaseline = 'middle';
       ctx.fillText(text, 384, 66, 714);
       var tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
       var panel = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.73),
-        new THREE.MeshBasicMaterial({ map: tex }));
+        new THREE.MeshLambertMaterial({ map: tex }));
       panel.position.set(x, y, 0.155);
       parent.add(panel);
     }
@@ -86,6 +87,7 @@ RC.models.shops = (function () {
       }
     }
     var masonry = new THREE.CanvasTexture(brick);
+    masonry.colorSpace = THREE.SRGBColorSpace;
     masonry.wrapS = masonry.wrapT = THREE.RepeatWrapping;
     masonry.repeat.set(3, 2);
     var walls = box(root, 10, 4.35, 8,
@@ -123,7 +125,45 @@ RC.models.shops = (function () {
       box(root, 1.02, 0.035, 0.045, roof, -2.3, 2.86 + slat * 0.1, -4.09);
     }
     box(root, 0.07, 0.23, 0.16, brass, 1.98, 1.1, -4.11);
+    mergePlain(root);
     return root;
+  }
+
+  /* All untextured parts share one draw, and all glass another. */
+  function mergePlain(root) {
+    root.updateMatrixWorld(true);
+    var inverse = root.matrixWorld.clone().invert();
+    var solid = [], glass = [];
+    root.traverse(function (part) {
+      if (!part.isMesh || part.material.map) return;
+      (part.material.transparent ? glass : solid).push(part);
+    });
+    [solid, glass].forEach(function (parts) {
+      var position = [], normal = [], color = [], index = [];
+      parts.forEach(function (part) {
+        var geo = part.geometry, first = position.length / 3;
+        geo.applyMatrix4(inverse.clone().multiply(part.matrixWorld));
+        var p = geo.attributes.position, n = geo.attributes.normal, c = part.material.color;
+        for (var i = 0; i < p.count; i++) {
+          position.push(p.getX(i), p.getY(i), p.getZ(i));
+          normal.push(n.getX(i), n.getY(i), n.getZ(i));
+          color.push(c.r, c.g, c.b);
+        }
+        for (var k = 0; k < geo.index.count; k++) index.push(first + geo.index.getX(k));
+        part.parent.remove(part);
+        geo.dispose();
+      });
+      var merged = new THREE.BufferGeometry();
+      merged.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+      merged.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+      merged.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+      merged.setIndex(index);
+      var material = parts === glass ? parts[0].material :
+        new THREE.MeshLambertMaterial({ vertexColors: true });
+      var mesh = new THREE.Mesh(merged, material);
+      mesh.receiveShadow = true;
+      root.add(mesh);
+    });
   }
 
   return { cashAndCarry: cashAndCarry };
