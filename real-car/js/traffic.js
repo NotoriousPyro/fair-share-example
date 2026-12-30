@@ -1845,6 +1845,12 @@ RC.traffic = (function () {
           if (yRoom > 0.4) {
             v.swerveTarget = Math.max(v.swerveTarget || 0, yRoom);
           }
+          /* The unit has no room to swing out and cannot roll back: roll
+             on slowly to make some, as far as the road ahead allows. */
+          if (ev.overtake === v && ev.passWait > 8 && ev.passWait < 14) {
+            target = Math.min(target, 1.5);
+            break;
+          }
           v.speed = 0;
           placeVehicle(v);
           return;
@@ -1881,7 +1887,9 @@ RC.traffic = (function () {
           /* still not out after a while: squeeze out anyway */
           v.passWait = (v.passWait || 0) + dt;
           var canRoll = v.passWait < 8 && spare < -0.3 && clearBehind(v, f, pp);
-          var creep = !canRoll && gap > 1 ? 1.5 : 0;
+          /* last resort, when the car ahead could not make room either:
+             rather brush past than stand there for good */
+          var creep = !canRoll && (gap > 1 || v.passWait > 14) ? 1.5 : 0;
           target = Math.min(target, canRoll ? 0 : Math.max(creep, gap / (side / 2.5 + 0.6)));
         }
         rolling = v.speed < 0.3 && !(v.passWait > 8) &&
