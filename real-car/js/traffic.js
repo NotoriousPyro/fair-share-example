@@ -363,10 +363,10 @@ RC.traffic = (function () {
      frame. Instead the car drives a quadratic curve from where it stands
      to a rejoin point down the new lane; v.turn carries the curve,
      placeVehicle delegates here while it is active, and updateVehicle
-     advances u with the distance driven. Dispatched siren units keep the
-     instant switch — their module overrides edge/dir on this same frame.
-     Police cruisers curve like everyone else; police.js re-aims them
-     through redirectTurn, which rebuilds the curve for the new edge. */
+     advances u with the distance driven. Police cruisers and dispatched
+     siren units curve like everyone else; police.js and emergency.js
+     re-aim them through redirectTurn, which rebuilds the curve for the
+     new edge. */
   function placeTurn(v) {
     var t = v.turn;
     var u = t.u > 1 ? 1 : t.u;
@@ -387,11 +387,6 @@ RC.traffic = (function () {
   }
 
   function startTurn(v, fromX, fromZ, fromH) {
-    if (v.type !== 'cruiser' &&
-        (v.mesh && v.mesh.userData && v.mesh.userData.sirenActive)) {
-      placeVehicle(v);
-      return;
-    }
     var np = polylines[edgeKey(v.edge.a, v.edge.b)];
     if (np.len < 2) { placeVehicle(v); return; }
     /* rejoin point down the new lane */
@@ -1363,9 +1358,7 @@ RC.traffic = (function () {
     /* arrival at the end node */
     /* the curve starts TURN_LEAD before the node, so that the new lane is
        still ahead of the car on a right turn too */
-    var early = (v.type !== 'cruiser' &&
-      (v.mesh && v.mesh.userData && v.mesh.userData.sirenActive))
-      ? 0 : Math.min(TURN_LEAD, poly.len / 2);
+    var early = Math.min(TURN_LEAD, poly.len / 2);
     /* The midpoint of a continuous ramp is not a junction. */
     var midRamp = poly.circle && nodes[endNode].class === 'ramp';
     if (midRamp) early = 0;
