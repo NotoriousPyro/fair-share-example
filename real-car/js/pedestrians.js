@@ -2555,6 +2555,27 @@ RC.pedestrians = (function () {
     }
   }
 
+  /* Other modules keep their own poses and lifetime. Register only
+     after landing so these bodies never enter the walker simulation. */
+  var bodies = [];
+  function registerBody(root, groundY, dx, dz) {
+    var body = {
+      root: root, x: root.position.x, z: root.position.z, groundY: groundY,
+      down: true, downAt: time - FALL_SECONDS,
+      fall: { dx: dx, dz: dz, slide: 0 },
+      remove: function () {
+        var i = bodies.indexOf(body);
+        if (i >= 0) bodies.splice(i, 1);
+      }
+    };
+    bodies.push(body);
+    return body;
+  }
+
+  function roadBodies() {
+    return bodies.length ? walkers.concat(bodies) : walkers;
+  }
+
   function settled(w) {
     return w.down && !w.dead && w.fall && time - w.downAt >= FALL_SECONDS;
   }
@@ -2562,10 +2583,10 @@ RC.pedestrians = (function () {
   /* A car never drives through a body on the ground: it shoves it ahead
      and off to the side. (dirX, dirZ) is the way the car moves, half its
      half extents. Says whether it met one afresh. */
-  function shoveBodies(x, z, dirX, dirZ, speed, half) {
+  function shoveBodies(people, x, z, dirX, dirZ, speed, half) {
     var met = false;
-    for (var i = 0; i < walkers.length; i++) {
-      var w = walkers[i];
+    for (var i = 0; i < people.length; i++) {
+      var w = people[i];
       if (!settled(w)) continue;
       /* the feet are the root; the head lies a body length along the fall */
       var fx = w.fall.dx * 0.85, fz = w.fall.dz * 0.85;
@@ -2601,12 +2622,13 @@ RC.pedestrians = (function () {
   }
 
   function carsShoveBodies() {
-    if (!walkers.some(settled)) return;
+    var people = roadBodies();
+    if (!people.some(settled)) return;
     var cst = RC.car && RC.car.state;
     var pst = RC.player && RC.player.state;
     if (cst && cst.pos && pst && pst.mode === 'driving' && Math.abs(cst.speed || 0) >= 0.2) {
       var sign = cst.speed < 0 ? -1 : 1;
-      if (shoveBodies(cst.pos.x, cst.pos.z, -Math.sin(cst.heading) * sign,
+      if (shoveBodies(people, cst.pos.x, cst.pos.z, -Math.sin(cst.heading) * sign,
           -Math.cos(cst.heading) * sign, Math.abs(cst.speed), carHalfSize())) {
         cst.speed *= 0.85;
         cst.contact = true;
@@ -2617,7 +2639,7 @@ RC.pedestrians = (function () {
       var v = list[i];
       if (!v || v.dead || !v.mesh || !(Math.abs(v.speed) >= 0.2)) continue;
       var way = v.speed < 0 ? -1 : 1;
-      if (shoveBodies(v.x, v.z, v.fx * way, v.fz * way, Math.abs(v.speed),
+      if (shoveBodies(people, v.x, v.z, v.fx * way, v.fz * way, Math.abs(v.speed),
           trafficHalfSize(v))) v.speed *= 0.85;
     }
   }
@@ -2626,8 +2648,9 @@ RC.pedestrians = (function () {
      one entry, with the middle of the body. */
   function lyingOnRoad() {
     var list = [];
-    for (var i = 0; i < walkers.length; i++) {
-      var w = walkers[i];
+    var people = roadBodies();
+    for (var i = 0; i < people.length; i++) {
+      var w = people[i];
       if (!settled(w) || !(w.groundY < 0.08)) continue;
       var spot = w.lying || (w.lying = { wreck: true, person: true });
       spot.x = w.x + w.fall.dx * 0.85;
@@ -2701,6 +2724,9 @@ RC.pedestrians = (function () {
     }
     carHits();
     trafficCarHits();
+    for (var j = 0; j < bodies.length; j++) {
+      if (bodies[j].fall.slide > 0) slideBody(bodies[j], dt);
+    }
     carsShoveBodies();
     updateCarBlood();
     updateContacts(sc);
@@ -2711,6 +2737,7 @@ RC.pedestrians = (function () {
       removeWalker(i);
     }
     walkers = [];
+    bodies.length = 0;
     for (var b = 0; b < carBlood.length; b++) {
       var m = carBlood[b];
       if (m.sprite.parent) m.sprite.parent.remove(m.sprite);
@@ -2725,6 +2752,6 @@ RC.pedestrians = (function () {
   }
 
   return { update: update, reset: reset, rigWalker: rigWalker,
-    restPoses: REST_POSES, blast: blast,
+    registerBody: registerBody, restPoses: REST_POSES, blast: blast,
     bailOut: bailOut, roomAhead: roomAhead, lyingOnRoad: lyingOnRoad };
 })();
