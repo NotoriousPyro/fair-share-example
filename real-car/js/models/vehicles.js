@@ -667,29 +667,34 @@
   }
 
   var cruiserPlateMap;
+  var PLATE_COUNT = 8;
+  var nextPlate = 0;
   function addCruiserPlate(group) {
     if (!cruiserPlateMap) {
       var canvas = document.createElement('canvas');
       canvas.width = 256;
-      canvas.height = 112;
+      canvas.height = 112 * PLATE_COUNT;
       var ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#181d22';
-      ctx.fillRect(0, 0, 256, 112);
-      ctx.fillStyle = '#f4f1e8';
-      ctx.fillRect(9, 9, 238, 94);
-      ctx.strokeStyle = '#49515a';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(15, 15, 226, 82);
-      ctx.fillStyle = '#142637';
-      ctx.font = 'bold 62px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('PD 01', 128, 59);
-      [27, 229].forEach(function (x) {
-        ctx.beginPath();
-        ctx.arc(x, 56, 4, 0, Math.PI * 2);
-        ctx.fill();
-      });
+      for (var unit = 1; unit <= PLATE_COUNT; unit++) {
+        ctx.fillStyle = '#181d22';
+        ctx.fillRect(0, 0, 256, 112);
+        ctx.fillStyle = '#f4f1e8';
+        ctx.fillRect(9, 9, 238, 94);
+        ctx.strokeStyle = '#49515a';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(15, 15, 226, 82);
+        ctx.fillStyle = '#142637';
+        ctx.font = 'bold 62px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('PD 0' + unit, 128, 59);
+        [27, 229].forEach(function (x) {
+          ctx.beginPath();
+          ctx.arc(x, 56, 4, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.translate(0, 112);
+      }
       cruiserPlateMap = new THREE.CanvasTexture(canvas);
       cruiserPlateMap.colorSpace = THREE.SRGBColorSpace;
     }
@@ -702,9 +707,14 @@
        on the other faces so the trim and plate share one draw call. */
     var plate = box(group, 0.55, 0.24, 0.09, mat, 0, 0.65, 2.199, 'license_plate_rear');
     plate.rotation.x = -0.19;
-    var geo = plate.geometry;
-    for (var i = 0; i < geo.attributes.uv.count; i++) {
-      if (geo.attributes.normal.getZ(i) < 1) geo.attributes.uv.setXY(i, 0, 0);
+    /* Canvas rows run top-down, UVs bottom-up. Only the geometry
+       selects a number, so every cruiser shares the same texture. */
+    var row = PLATE_COUNT - 1 - nextPlate;
+    nextPlate = (nextPlate + 1) % PLATE_COUNT;
+    var uv = plate.geometry.attributes.uv;
+    for (var i = 0; i < uv.count; i++) {
+      if (plate.geometry.attributes.normal.getZ(i) < 1) uv.setXY(i, 0, 0);
+      else uv.setY(i, (row + uv.getY(i)) / PLATE_COUNT);
     }
   }
 
