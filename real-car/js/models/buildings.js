@@ -822,8 +822,44 @@
   }
 
   function house(variant, heightM) {
-    return buildingLOD('house', function (band) {
+    var lod = buildingLOD('house', function (band) {
       return houseLevel(variant, heightM, band);
+    });
+    var renderer = RC.core && RC.core.renderer;
+    if (renderer && renderer.shadowMap.enabled) lightWindows(lod, variant);
+    return lod;
+  }
+
+  /* One emission mask per house, shared by all detail levels. Match the
+     glass inside each 64 px facade bay at half resolution. */
+  function lightWindows(lod, variant) {
+    var seed = hashVariant(variant);
+    var canvas = makeCanvas(128, 128, function (ctx) {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, 128, 128);
+      for (var i = 0; i < 16; i++) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        if (seed % 5 >= 2) continue;
+        ctx.fillStyle = seed % 2 ? '#ffd69a' : '#e8aa66';
+        ctx.fillRect((i % 4) * 32 + 8, Math.floor(i / 4) * 32 + 6, 16, 18);
+      }
+    });
+    if (!canvas) return;
+    var mask = texFrom(canvas);
+    mask.wrapS = mask.wrapT = THREE.RepeatWrapping;
+    lod.traverse(function (mesh) {
+      if (!mesh.isMesh || !mesh.material.map) return;
+      var m = mesh.material;
+      mask.repeat.copy(m.map.repeat).multiplyScalar(m.map.image.width / 256);
+      m.emissiveMap = mask;
+      m.emissive.setHex(0xffffff);
+      m.emissiveIntensity = 0;
+      mesh.onBeforeRender = function () {
+        var phase = RC.daycycle && RC.daycycle.phase;
+        if (!phase) return;
+        m.emissiveIntensity = phase.from === 'night' ? 1 - phase.blend :
+          phase.to === 'night' ? phase.blend : 0;
+      };
     });
   }
 
