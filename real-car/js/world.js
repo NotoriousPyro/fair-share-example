@@ -1678,6 +1678,9 @@ RC.world = (function () {
            highway gap the along-row jitter clamps back to the slot. */
         var jv = v + (hash01(seed + 13) - 0.5) * 10;
         if (skipHi && jv > 376 && jv < 424) jv = v;
+        /* Leave the view down both tracks clear of the first pine.
+           The eastern rail stop ends at x=-551.15, crowns reach 2.3 m. */
+        if (axis === 'x' && fixed < 0) jv = Math.max(jv, -548);
         var jf = fixed + (fixed < 0 ? -1 : 1) * hash01(seed + 17) * 2.5;
         var x = axis === 'x' ? jv : jf;
         var z = axis === 'x' ? jf : jv;
@@ -1692,9 +1695,10 @@ RC.world = (function () {
     row(-562, 'z', false);  /* west (behind the station tracks) */
     row(562, 'z', false);   /* east */
     /* a few trees across the tracks' south end (z=-340): the map fades
-       both track ends into the tree line */
+       both track ends into the tree line. Keep even the nearer crowns
+       beyond the buffer stops, which extend to z=-338.44. */
     for (var t = 0; t < 6; t++) {
-      var tx = -560 + t * 4.5, tz = -336 - (t % 2) * 3;
+      var tx = -560 + t * 4.5, tz = -335 + (t % 2) * 3;
       backdropTrees.push(backdropTree(tx, tz, 7000 + t));
     }
     buildBackdropBatch();
