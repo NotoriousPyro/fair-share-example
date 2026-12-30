@@ -1527,6 +1527,57 @@ RC.police = (function () {
     }
   }
 
+  function ensurePoliceGlow(mesh) {
+    if (mesh.userData.policeGlow) return mesh.userData.policeGlow;
+    var redAsset = RC.policeGlowRed, blueAsset = RC.policeGlowBlue;
+    if (!redAsset || !blueAsset || typeof redAsset.texture !== 'function' ||
+        typeof blueAsset.texture !== 'function') return null;
+    var glow = {};
+    mesh.updateWorldMatrix(true, true);
+    ['red', 'blue'].forEach(function (color) {
+      var lamp = mesh.getObjectByName('lightbar-' + color);
+      if (!lamp) return;
+      var base = lamp.getWorldPosition(new THREE.Vector3());
+      mesh.worldToLocal(base);
+      var asset = color === 'red' ? redAsset : blueAsset;
+      var material = new THREE.MeshBasicMaterial({
+        map: asset.texture(), transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false,
+        fog: false, toneMapped: false
+      });
+      var plane = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3), material);
+      plane.name = 'police-glow-' + color;
+      plane.userData.lodPersistent = true;
+      plane.position.copy(base);
+      plane.visible = false;
+      plane.raycast = function () {};   /* visual only, never a hit target */
+      mesh.add(plane);
+      glow[color] = { mesh: plane, material: material, base: base };
+    });
+    mesh.userData.policeGlow = glow;
+    return glow;
+  }
+
+  function updatePoliceGlow(mesh, redOn, active) {
+    var glow = ensurePoliceGlow(mesh);
+    if (!glow) return;
+    var camera = RC.camera && RC.camera.camera;
+    ['red', 'blue'].forEach(function (color) {
+      var g = glow[color];
+      if (!g) return;
+      var on = active && (redOn ? color === 'red' : color === 'blue');
+      g.mesh.visible = on;
+      g.material.opacity = on ? 0.9 : 0;
+      if (!on || !camera) return;
+      g.mesh.position.copy(g.base);
+      var world = g.mesh.getWorldPosition(new THREE.Vector3());
+      var direction = camera.position.clone().sub(world).normalize();
+      world.addScaledVector(direction, 0.3);
+      g.mesh.position.copy(mesh.worldToLocal(world));
+      g.mesh.lookAt(camera.position);
+    });
+  }
+
   function flashLights() {
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
@@ -1536,6 +1587,7 @@ RC.police = (function () {
       var on = ((time * 3 + v.phase) % 1) < 0.5;
       bar.red.emissiveIntensity = on ? 1.5 : 0.05;
       bar.blue.emissiveIntensity = on ? 0.05 : 1.5;
+      updatePoliceGlow(v.mesh, on, true);
     }
     for (var k = 0; k < roadblocks.length; k++) {
       var rb = roadblocks[k];
@@ -1544,11 +1596,13 @@ RC.police = (function () {
       if (!rbar || !rbar.red || !rbar.blue) continue;
       if (state.wanted < ROADBLOCK_STARS) {
         rbar.red.emissiveIntensity = rbar.blue.emissiveIntensity = 0.05;
+        updatePoliceGlow(rb.mesh, false, false);
         continue;
       }
       var ron = ((time * 3 + rb.phase) % 1) < 0.5;
       rbar.red.emissiveIntensity = ron ? 1.5 : 0.05;
       rbar.blue.emissiveIntensity = ron ? 0.05 : 1.5;
+      updatePoliceGlow(rb.mesh, ron, true);
     }
   }
 
