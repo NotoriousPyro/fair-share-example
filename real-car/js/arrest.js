@@ -83,9 +83,9 @@ RC.arrest = (function () {
 
   /* Packed cars have a single shell. Clip only the driver opening,
      in door-local coordinates, on temporary copies of the body materials. */
-  function openCabin(root, base, materials) {
+  function openCabin(root, base, materials, closed) {
     var replaced = [];
-    var planes = [[1, 0, 0, -0.63], [0, -1, 0, 0.29], [0, 1, 0, -1.35],
+    var planes = [[1, 0, 0, -0.63], [0, -1, 0, closed ? 0.92 : 0.29], [0, 1, 0, -1.35],
       [0, 0, -1, 0], [0, 0, 1, -1.1]].map(function (p) {
       return new THREE.Plane().setComponents(p[0], p[1], p[2], p[3]).applyMatrix4(base.matrixWorld);
     });
@@ -117,6 +117,21 @@ RC.arrest = (function () {
     };
   }
 
+  /* A steel push bumper with swept ends covers the rough leading edge
+     of the packed cruiser in the close roadside shot. */
+  var bumper;
+  function buildBumper() {
+    bumper = new THREE.Group();
+    var steel = 0x252c32;
+    part(bumper, 0x15191c, 1.06, 0.29, 0.15, 0, 0.61, -2.22);
+    part(bumper, steel, 1.39, 0.17, 0.17, 0, 0.405, -2.235);
+    part(bumper, steel, 1.02, 0.065, 0.08, 0, 0.72, -2.335);
+    [-1, 1].forEach(function (side) {
+      part(bumper, steel, 0.49, 0.18, 0.16, side * 0.755, 0.43, -2.03).rotation.y = -side * 1.14;
+      part(bumper, 0x11161b, 0.085, 0.53, 0.15, side * 0.49, 0.54, -2.31);
+    });
+  }
+
   function door(police) {
     var base = new THREE.Group();
     var pivot = new THREE.Group();
@@ -124,6 +139,7 @@ RC.arrest = (function () {
     var trim = 0x141b24;
     var materials = [];
     var restore;
+    var closed;
     var vehicle;
     part(base, trim, 0.88, 0.08, 1.1, 0.42, 0.31, 0.55);
     part(base, trim, 0.06, 0.99, 1.1, 0.79, 0.82, 0.55);
@@ -138,15 +154,26 @@ RC.arrest = (function () {
     seat.rotation.x = 0.17;
     part(seat, 0x374653, 0.29, 0.16, 0.15, 0, 0.35, 0);
     part(seat, 0x263038, 0.54, 0.14, 0.61, 0, -0.23, -0.26);
-    var paint = part(pivot, police ? 0xe7ecf0 : 0x9e2a2b, 0.074, 0.62, 1.11, -0.04, 0.62, 0.55);
-    part(pivot, trim, 0.028, 0.50, 1.04, 0.008, 0.65, 0.55);
-    var glass = part(pivot, 0x6389a1, 0.02, 0.39, 1.03, -0.04, 1.12, 0.55);
+    var panel = new THREE.Group();
+    pivot.add(panel);
+    var paint = part(panel, police ? 0xe7ecf0 : 0x9e2a2b, 0.074, 0.62, 1.11, -0.04, 0.62, 0.55);
+    part(panel, trim, 0.028, 0.50, 1.04, 0.008, 0.65, 0.55);
+    /* The top of the window follows the roof and the sloped A-pillar. */
+    var frame = new THREE.Group();
+    pivot.add(frame);
+    frame.position.set(-0.04, 0.92, 0);
+    frame.rotation.z = -0.37;
+    var glass = part(frame, 0x6389a1, 0.02, 0.42, 1.03, 0, 0.21, 0.55);
+    var vertices = glass.geometry.attributes.position;
+    for (var i = 0; i < vertices.count; i++) {
+      if (vertices.getY(i) > 0 && vertices.getZ(i) < 0) vertices.setZ(i, -0.2);
+    }
     glass.material.transparent = true;
-    glass.material.opacity = 0.42;
-    part(pivot, trim, 0.046, 0.04, 1.1, -0.04, 1.325, 0.55);
-    part(pivot, trim, 0.05, 0.42, 0.04, -0.04, 1.12, 0.02);
-    part(pivot, trim, 0.05, 0.42, 0.04, -0.04, 1.12, 1.08);
-    part(pivot, 0xb7bcc1, 0.038, 0.042, 0.18, -0.086, 0.82, 0.9);
+    glass.material.opacity = 0.32;
+    part(frame, trim, 0.046, 0.04, 0.78, 0, 0.43, 0.71);
+    part(frame, trim, 0.05, 0.54, 0.04, 0, 0.21, 0.18).rotation.x = 0.65;
+    part(frame, trim, 0.05, 0.44, 0.04, 0, 0.21, 1.08);
+    part(panel, 0xb7bcc1, 0.038, 0.042, 0.18, -0.086, 0.82, 0.9);
     scene.add(base);
     return {
       place: function (mesh, pos, heading, width, color) {
@@ -156,14 +183,22 @@ RC.arrest = (function () {
         base.updateMatrixWorld(true);
         if (color) paint.material.color.copy(color);
       },
-      open: function (t) {
-        base.visible = t > 0;
-        if (t > 0 && !restore) restore = openCabin(vehicle, base, materials);
-        if (!t && restore) {
+      open: function (t, seated) {
+        base.visible = t > 0 || !!seated;
+        /* Retain the original painted body until the hinge starts moving. */
+        var windowOnly = seated && !t;
+        if (base.visible && (!restore || closed !== !!windowOnly)) {
+          if (restore) restore();
+          closed = !!windowOnly;
+          panel.visible = !closed;
+          restore = openCabin(vehicle, base, materials, closed);
+        }
+        if (!base.visible && restore) {
           restore();
           restore = null;
           vehicle = null;
         }
+        pivot.position.x = 0.115 * (1 - t);
         pivot.rotation.y = -1.16 * t;
       }
     };
@@ -281,6 +316,7 @@ RC.arrest = (function () {
     if (!officer) {
       scene = RC.core.scene;
       buildOfficer();
+      buildBumper();
       cruiserDoor = door(true);
       driverDoor = door(false);
       buildPanel();
@@ -380,6 +416,7 @@ RC.arrest = (function () {
       });
       driverDoor.place(mesh, target, heading, width, paint || new THREE.Color(0x343d48));
     }
+    cruiser.add(bumper);
     cruiserDoor.place(cruiser, cruiser.position, h, 0.94);
     driverDoor.open(0);
     cruiserDoor.open(0);
@@ -455,7 +492,8 @@ RC.arrest = (function () {
     var aim = r.phase === 'warn' ? ease(t * 3) : shot ? 1 : 0;
     var grab = pulling && r.choice !== 'comply' ? Math.sin(t * Math.PI) : 0;
     cruiserDoor.open(exiting ? ease(t * 3) * ease((1 - t) * 4) : 0);
-    driverDoor.open(r.foot || r.bike || walking || exiting ? 0 : order ? ease(t * 1.6) : 1);
+    var seated = !r.foot && !r.bike && (walking || exiting || order);
+    driverDoor.open(r.foot || r.bike || walking || exiting ? 0 : order ? ease(t * 1.6) : 1, seated);
 
     var subject = r.target.clone();
     if (!r.foot) subject.add(offset(r.heading, -r.width + 0.32 - 0.92 * pull, -0.27 + 0.54 * pull));
@@ -475,7 +513,8 @@ RC.arrest = (function () {
     var ground = RC.car.groundHeight(pos.x, pos.z);
     pos.y = ground - 0.065 * stride * stride - (1 - stepOut) * 0.32;
     officer.visible = shadow.visible = stepOut > 0.18;
-    shadow.position.set(pos.x, ground + 0.035, pos.z);
+    shadow.position.set(pos.x, ground + 0.025, pos.z);
+    if (walking) shadow.position.add(offset(officer.rotation.y, 0, Math.abs(stride) * 0.32));
     rig.legL.rotation.x = stride * 0.43;
     rig.legR.rotation.x = -stride * 0.43;
     rig.spine.rotation.x = -0.23 * grab - 0.11 * reach;
@@ -486,7 +525,7 @@ RC.arrest = (function () {
       (shot ? 0.19 * (1 - ease(t * 4)) : 0);
     pistol.visible = aiming;
     pistol.userData.flash.visible = shot && r.elapsed < 0.12;
-    if (r.foot || (order && !r.bike) || pulling || pull > 0) {
+    if (r.foot || seated || pulling || pull > 0) {
       var bend = shot ? ease(t * 4) : cuff && fought ? 1 - ease(t) : 0;
       var turn = cuff ? ease(t * 2) : 0;
       var facing = r.foot ? r.heading : r.heading - Math.PI * pull;
@@ -496,10 +535,10 @@ RC.arrest = (function () {
     /* Keep the officer and driver above the touch choices even in portrait. */
     var cam = RC.camera.camera;
     var focus = subject.clone().lerp(pos, exiting ? 1 : walking ? 1 - ease(t) * 0.55 : 0.45);
-    focus.y = ground + 0.89;
+    focus.y = ground + (walking ? 0.73 : 0.89);
     var angle = exiting ? r.cruiser.rotation.y : r.heading;
     var side = exiting ? -1 : r.cameraSide;
-    var distance = Math.max(3.25, 2.05 / cam.aspect);
+    var distance = Math.max(walking ? 3.85 : 3.25, 2.05 / cam.aspect);
     cam.position.copy(focus).add(offset(angle, side * distance, distance * 0.36));
     cam.position.y += walking ? 1.35 : 0.95;
     cam.lookAt(focus);
@@ -525,6 +564,7 @@ RC.arrest = (function () {
     officer.visible = shadow.visible = hit.visible = false;
     driverDoor.open(0);
     cruiserDoor.open(0);
+    run.cruiser.remove(bumper);
     RC.core.renderer.localClippingEnabled = run.clipping;
     RC.camera.setMode(run.mode);
     run = null;
