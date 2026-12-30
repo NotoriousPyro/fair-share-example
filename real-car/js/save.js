@@ -79,8 +79,17 @@ RC.save = (function () {
 
   function hasProgress() {
     var current = load();
+    var g = current.garage;
+    /* any stored data counts as a session to continue: purchases and
+       upgrades move the wallet and the garage, settings move their
+       flags - a player who skipped the intro still keeps his data.
+       controlsSeen stays out: canon saves progress at the hospital card */
     return current.roundsCompleted > 0 || current.introSeen === true ||
-      current.ownedCars.length > 0;
+      current.ownedCars.length > 0 || Object.keys(current.quests).length > 0 ||
+      current.wallet !== defaults.wallet ||
+      current.muted === true || current.showFPS === true ||
+      current.cameraMode !== defaults.cameraMode ||
+      !!(g && (g.damage > 0 || g.engine > 0 || g.handling > 0 || !!g.plate));
   }
 
   function markIntroSeen() {
