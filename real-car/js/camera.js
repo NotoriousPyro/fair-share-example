@@ -200,13 +200,30 @@ RC.camera = (function () {
     /* The driven vehicle can have its own mesh outside RC.car.mesh. */
     var ps = RC.player && RC.player.state;
     var ridden = ps && ps.mode === 'driving' && ps.car && ps.car.mesh;
-    var r2 = CANDIDATE_RADIUS * CANDIDATE_RADIUS;
     /* Taken parked cars leave a hidden static copy at the curb. */
     scene.traverseVisible(function (o) {
       if (!o.isMesh) return;
       var e = o.matrixWorld.elements;
       var dx = e[12] - carPos.x, dz = e[14] - carPos.z;
-      if (dx * dx + dz * dz > r2) return;
+      var reach = CANDIDATE_RADIUS;
+      /* A ridge segment is much longer than the filter radius. Its origin
+         can be far away while its slope reaches the car, so measure these
+         terrain meshes by their world bounding sphere instead. Other large
+         meshes, such as the ground and sky, keep the ordinary origin test. */
+      if (o.geometry && o.name && o.name.indexOf('ridge-') === 0) {
+        if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+        var sphere = o.geometry.boundingSphere;
+        var c = sphere.center;
+        var cx = e[0] * c.x + e[4] * c.y + e[8] * c.z + e[12];
+        var cz = e[2] * c.x + e[6] * c.y + e[10] * c.z + e[14];
+        var sx = Math.sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
+        var sy = Math.sqrt(e[4] * e[4] + e[5] * e[5] + e[6] * e[6]);
+        var sz = Math.sqrt(e[8] * e[8] + e[9] * e[9] + e[10] * e[10]);
+        dx = cx - carPos.x;
+        dz = cz - carPos.z;
+        reach += sphere.radius * Math.max(sx, sy, sz);
+      }
+      if (dx * dx + dz * dz > reach * reach) return;
       for (var p = o; p; p = p.parent) {
         if (p === carMesh || p === ridden) return;
       }
@@ -260,8 +277,9 @@ RC.camera = (function () {
   function obstacleLimitedDistance(carState, camAngleNow) {
     var d = tuning.chaseDistance;
     if (!raycaster || !rayCandidates || !rayCandidates.length) return d;
-    var eyeY = carState.pos.y + 1.0;
-    var dy = tuning.chaseHeight - 1.0;
+    /* Start at the visible body line: a lower ray can begin inside a ridge. */
+    var eyeY = carState.pos.y + 1.2;
+    var dy = tuning.chaseHeight - 1.2;
     var fullLen = Math.sqrt(d * d + dy * dy);
     raycaster.set(
       new THREE.Vector3(carState.pos.x, eyeY, carState.pos.z),
