@@ -346,6 +346,13 @@ RC.app = (function () {
          now, so car.js collects them as solid obstacles on this first
          update (the static list is built lazily, once) */
       if (RC.dealership && typeof RC.dealership.update === 'function') RC.dealership.update(dt);
+      /* The horn bypasses the neutral input above and polls raw keys.
+         Release it on exit and discard presses while walking. */
+      if (onFoot) {
+        var bindings = RC.data.inputMap.keys;
+        var horn = bindings.horn || [];
+        for (var i = 0; i < horn.length; i++) RC.core.input.keys[horn[i]] = false;
+      }
       RC.car.update(dt, onFoot ? { steer: 0, throttle: 0, brake: 0 } : input);
       if (!onFoot) RC.camera.update(dt, RC.car.state);
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
