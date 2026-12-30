@@ -103,12 +103,14 @@ RC.models.cockpit = (function () {
     pivot.rotation.z = needleAngle;
     g.add(pivot);
     g.add(disc(radius * 0.1, lambert(0x111111, 0xcccccc, 0.7), 0, 0, 0.005));
+    g.userData.needle = pivot;   /* car.js drives it via updateGauges */
     return g;
   }
 
   /* Dashboard: full-width dash with a top pad, an instrument binnacle with
-     four emissive gauges (speedo, tach, fuel, temperature), warning
-     lights and a canvas odometer strip (pre-offset to the driver side,
+     two live emissive gauges (speedo, tach - needles driven every frame
+     via userData.updateGauges) and warning lights, plus a live canvas
+     odometer strip under the cluster (pre-offset to the driver side,
      DRIVER_X, so the cluster sits in front of the driver seat), a center
      stack with an emissive screen, air vents and a passenger airbag
      seam. The driver faces -Z, so the dash body sits at negative z and
@@ -135,9 +137,9 @@ RC.models.cockpit = (function () {
     var cluster = new THREE.Group();
     cluster.position.x = DRIVER_X;
     g.add(cluster);
-    cluster.add(box(0.56, 0.08, 0.14, pad, 0, 1.03, -0.715));
+    cluster.add(box(0.42, 0.08, 0.14, pad, 0, 1.03, -0.715));
     /* cluster face panel, slightly proud of the dash face */
-    cluster.add(box(0.52, 0.15, 0.045, lambert(0x0b0d11), 0, 0.935, -0.6975));
+    cluster.add(box(0.38, 0.15, 0.045, lambert(0x0b0d11), 0, 0.935, -0.6975));
 
     var speedo = gauge(0.072, 2.3, 0x3fa9ff);
     speedo.position.set(-0.088, 0.935, -0.674);
@@ -145,40 +147,40 @@ RC.models.cockpit = (function () {
     var tach = gauge(0.072, 0.9, 0x3fa9ff);
     tach.position.set(0.088, 0.935, -0.674);
     cluster.add(tach);
-    /* fuel and temperature, small gauges flanking the big two */
-    var fuel = gauge(0.042, -1.18, 0xffd23f);
-    fuel.position.set(-0.205, 0.935, -0.674);
-    cluster.add(fuel);
-    var temp = gauge(0.042, 0.3, 0x7fd4ff);
-    temp.position.set(0.205, 0.935, -0.674);
-    cluster.add(temp);
 
     /* warning light dots on a small strip left of the binnacle */
-    cluster.add(box(0.035, 0.15, 0.015, lambert(0x0b0d11), -0.315, 0.87, -0.6875));
+    cluster.add(box(0.035, 0.15, 0.015, lambert(0x0b0d11), -0.245, 0.87, -0.6875));
     var lights = [
       [0xff3b30, 0.82],
       [0xffb340, 0.87],
       [0x34c759, 0.92]
     ];
     for (var i = 0; i < lights.length; i++) {
-      cluster.add(disc(0.006, lambert(0x0a0a0a, lights[i][0], 0.8), -0.315, lights[i][1], -0.679));
+      cluster.add(disc(0.006, lambert(0x0a0a0a, lights[i][0], 0.8), -0.245, lights[i][1], -0.679));
     }
 
     /* odometer strip under the cluster: canvas digits on a dark backlit
-       face, like the screens (static reading - no odometer state) */
-    var odoCv = makeCanvas(256, 40, function (g2, w, h) {
-      g2.fillStyle = '#05070a';
-      g2.fillRect(0, 0, w, h);
-      g2.fillStyle = '#ffb340';
-      g2.font = 'bold 26px monospace';
-      g2.textAlign = 'left';
-      g2.textBaseline = 'middle';
-      g2.fillText('004217', 10, h / 2 + 1);
-      g2.font = 'bold 13px monospace';
-      g2.fillText('km', 182, h / 2 + 2);
-    });
-    if (odoCv) {
-      var odoTex = texFrom(odoCv);
+       face, redrawn by updateGauges as the distance count changes */
+    var odoCanvas = makeCanvas(256, 40, function () {});
+    var odoCtx = odoCanvas ? odoCanvas.getContext('2d') : null;
+    var odoTex = odoCanvas ? texFrom(odoCanvas) : null;
+    var lastOdoInt = -1;
+    function drawOdo(kmInt) {
+      if (!odoCtx) return;
+      odoCtx.fillStyle = '#05070a';
+      odoCtx.fillRect(0, 0, 256, 40);
+      odoCtx.fillStyle = '#ffb340';
+      odoCtx.font = 'bold 26px monospace';
+      odoCtx.textAlign = 'left';
+      odoCtx.textBaseline = 'middle';
+      odoCtx.fillText(('000000' + kmInt).slice(-6), 10, 21);
+      odoCtx.font = 'bold 13px monospace';
+      odoCtx.fillText('km', 182, 22);
+      odoTex.needsUpdate = true;
+    }
+    drawOdo(0);
+    lastOdoInt = 0;
+    if (odoTex) {
       var odo = new THREE.Mesh(
         new THREE.PlaneGeometry(0.20, 0.030),
         new THREE.MeshLambertMaterial({
@@ -191,6 +193,31 @@ RC.models.cockpit = (function () {
       odo.position.set(0, 0.828, -0.6765);
       cluster.add(odo);
     }
+
+    /* Live instruments, called every frame from car.js update/reset
+       (same idiom as the sedan's userData.updateLights): the needles
+       track speed and rpm, the odometer tracks distance driven.
+       Angles: rest positions are the build-time angles (speedo 2.3,
+       tach 0.9 = idle); full scale sweeps clockwise to -2.3.
+       RPM bounds mirror car.js IDLE_RPM/REDLINE_RPM (not exported). */
+    var speedoNeedle = speedo.userData.needle;
+    var tachNeedle = tach.userData.needle;
+    var maxKmh = 180;   /* tuning car.maxSpeed 50 m/s */
+    if (RC.data && RC.data.tuning && RC.data.tuning.car &&
+        RC.data.tuning.car.maxSpeed) {
+      maxKmh = RC.data.tuning.car.maxSpeed * 3.6;
+    }
+    g.userData.updateGauges = function (speedMps, rpm, odometerM) {
+      var kmh = Math.abs(speedMps) * 3.6;
+      speedoNeedle.rotation.z = 2.3 - Math.min(1, kmh / maxKmh) * 4.6;
+      var rpmF = Math.min(1, Math.max(0, (rpm - 700) / 5800));
+      tachNeedle.rotation.z = 0.9 - rpmF * 3.2;
+      var kmInt = Math.floor(odometerM / 1000);
+      if (kmInt !== lastOdoInt) {
+        lastOdoInt = kmInt;
+        drawOdo(kmInt);
+      }
+    };
 
     /* infotainment screen on the dash face, right of the wheel */
     g.add(box(0.36, 0.18, 0.02, lambert(0x0b0d11), 0.44, 0.87, -0.69));

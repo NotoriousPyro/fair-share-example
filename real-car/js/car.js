@@ -190,6 +190,7 @@ RC.car = (function () {
   var wheelSpin = null;
   var wheels = [];
   var updateLights = null;
+  var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
   var cockpit = false;
   var latVel = 0;               /* lateral slide velocity, m/s, + = right */
   var sliding = false;          /* handbrake slide not caught yet */
@@ -205,6 +206,7 @@ RC.car = (function () {
   var wheelH = [];              /* ground height under each wheel */
   var shadowQ = null, shadowQParent = null, shadowQWant = null, shadowE = null;
   var lastCrashReport = -1;
+  var lastOdoPos = null;        /* previous frame pos, for the odometer */
 
   var state = {
     pos: null,
@@ -212,6 +214,7 @@ RC.car = (function () {
     speed: 0,
     groundSpeed: 0,
     rpm: IDLE_RPM,
+    odometer: 0,         /* meters driven this session, pos-delta sum */
     gear: 1,
     steer: 0,
     throttle: 0,
@@ -799,7 +802,9 @@ RC.car = (function () {
     g.name = 'car-interior';
     if (!RC.models || !RC.models.cockpit) return g;
     var c = RC.models.cockpit;
-    g.add(c.dashboard());
+    var dash = c.dashboard();
+    gaugeUpdate = dash.userData.updateGauges || null;
+    g.add(dash);
     var wheelGroup = c.wheel();
     wheelSpin = wheelGroup.userData.wheel || null;
     g.add(wheelGroup);
@@ -887,6 +892,7 @@ RC.car = (function () {
 
   function reset(pos, heading) {
     state.pos.copy(pos);
+    lastOdoPos = state.pos.clone();   /* teleport: re-sync, no fake distance */
     state.heading = heading || 0;
     state.speed = 0;
     state.rpm = IDLE_RPM;
@@ -917,6 +923,7 @@ RC.car = (function () {
     }
     if (wheelSpin) wheelSpin.rotation.z = 0;
     if (updateLights) updateLights();
+    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     sync();
     syncLights();
     updateShadow();
@@ -1069,6 +1076,18 @@ RC.car = (function () {
     var ratio = gears[gear - 1].ratio;
     state.rpm = clamp(IDLE_RPM + absV * ratio * 140, IDLE_RPM, REDLINE_RPM);
 
+    /* session odometer: distance actually moved this frame (pos delta,
+       so impact pushes count); reset re-syncs the reference so
+       teleports add no fake distance */
+    if (lastOdoPos) {
+      var odx = state.pos.x - lastOdoPos.x;
+      var odz = state.pos.z - lastOdoPos.z;
+      state.odometer += Math.sqrt(odx * odx + odz * odz);
+      lastOdoPos.copy(state.pos);
+    } else {
+      lastOdoPos = state.pos.clone();
+    }
+
     sync();
 
     /* visuals */
@@ -1092,6 +1111,7 @@ RC.car = (function () {
     }
     if (wheelSpin) wheelSpin.rotation.z = steer * WHEEL_VIS_MAX;
     if (updateLights) updateLights();
+    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     syncLights();
   }
 
