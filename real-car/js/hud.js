@@ -78,6 +78,7 @@ RC.hud = (function () {
   var eraseConfirmEl = null;
   var eraseConfirmOpen = false;
   var eraseBypass = false;
+  var eraseOpenedAt = 0;
 
   function el(tag, className, text) {
     var e = document.createElement(tag);
@@ -436,6 +437,15 @@ RC.hud = (function () {
       !!(g && (g.damage > 0 || g.engine > 0 || g.handling > 0 || !!g.plate));
   }
 
+  function closeEraseConfirm() {
+    eraseConfirmOpen = false;
+    eraseConfirmEl.style.display = 'none';
+    var menu = document.getElementById('menu');
+    if (menu) menu.inert = false;
+    var b = document.getElementById('btn-new');
+    if (b) b.focus();
+  }
+
   function buildEraseConfirm() {
     eraseConfirmEl = el('div', 'overlay erase-confirm-overlay');
     eraseConfirmEl.id = 'erase-confirm';
@@ -445,8 +455,9 @@ RC.hud = (function () {
     box.appendChild(el('h1', 'title', 'Erase save and start over?'));
     box.appendChild(el('p', 'subtitle', 'Wallet, cars, quests and upgrades will be erased. Sound, FPS and view settings are kept.'));
     box.appendChild(button('btn-erase-confirm', 'Erase and start over', 'big-btn', function () {
-      eraseConfirmOpen = false;
-      eraseConfirmEl.style.display = 'none';
+      /* a double tap on New game lands here on a phone */
+      if (performance.now() - eraseOpenedAt < 600) return;
+      closeEraseConfirm();
       /* re-dispatch so save.js's capture reset and app.js's handler run
          exactly as a real New game click would */
       eraseBypass = true;
@@ -455,8 +466,7 @@ RC.hud = (function () {
       eraseBypass = false;
     }));
     box.appendChild(button('btn-erase-cancel', 'Cancel', 'big-btn secondary', function () {
-      eraseConfirmOpen = false;
-      eraseConfirmEl.style.display = 'none';
+      closeEraseConfirm();
     }));
     eraseConfirmEl.appendChild(box);
     document.body.appendChild(eraseConfirmEl);
@@ -474,8 +484,13 @@ RC.hud = (function () {
     e.stopPropagation();                    /* before save.js's document capture */
     e.preventDefault();
     eraseConfirmOpen = true;
+    eraseOpenedAt = performance.now();
     if (!eraseConfirmEl) buildEraseConfirm();
     eraseConfirmEl.style.display = 'flex';
+    /* the keyboard belongs to the question, and Enter means Cancel */
+    var menu = document.getElementById('menu');
+    if (menu) menu.inert = true;
+    document.getElementById('btn-erase-cancel').focus();
   }
 
   function buildBusted() {
@@ -947,6 +962,12 @@ RC.hud = (function () {
     buildEraseConfirm();
     /* window capture runs before save.js's document-capture reset */
     window.addEventListener('click', interceptNewGameClick, true);
+    window.addEventListener('keydown', function (event) {
+      if (!eraseConfirmOpen || event.code !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeEraseConfirm();
+    }, true);
 
     window.addEventListener('keydown', function (event) {
       var pauseKeys = RC.data.inputMap.keys.pause;
