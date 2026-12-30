@@ -100,7 +100,6 @@ RC.traffic = (function () {
   var WHEEL_YAW_LP = 3;         /* 1/s, yaw-rate low-pass (~0.3 s window) */
   var WHEELBASE_DEFAULT = 2.6;  /* m, fallback when pivots are missing */
   var TURN_LEAD = 6;         /* m down the new lane where a corner curve rejoins */
-  var TURN_MIN_JUMP = 0.6;   /* m; smaller lane misalignments are not visible */
   var TURN_SPEED = 6;        /* m/s cap while a car corners through a node */
   var BARRIER_Z = 566;         /* despawn just before the z=+/-570 barriers */
   var FAR_DESPAWN = 320;       /* recycle vehicles far from the player */
@@ -369,8 +368,11 @@ RC.traffic = (function () {
     var tx = 2 * iu * (t.p1x - t.p0x) + 2 * u * (t.p2x - t.p1x);
     var tz = 2 * iu * (t.p1z - t.p0z) + 2 * u * (t.p2z - t.p1z);
     var tl = Math.sqrt(tx * tx + tz * tz) || 1;
-    v.x = x; v.z = z;
     v.fx = tx / tl; v.fz = tz / tl;
+    /* a swerve that changed since the curve began is blended in */
+    var sw = ((v.swerve || 0) - t.swerve) * u;
+    x += -v.fz * sw; z += v.fx * sw;
+    v.x = x; v.z = z;
     v.mesh.position.set(x, 0, z);
     v.mesh.rotation.y = Math.atan2(-v.fx, -v.fz) + (v.knockYaw || 0);
     return { x: x, z: z };
@@ -383,11 +385,7 @@ RC.traffic = (function () {
       return;
     }
     var np = polylines[edgeKey(v.edge.a, v.edge.b)];
-    /* where the instant switch would put the car this frame */
-    placeVehicle(v);
-    var jx = v.x - fromX, jz = v.z - fromZ;
-    var jump = Math.sqrt(jx * jx + jz * jz);
-    if (jump < TURN_MIN_JUMP || np.len < 2) return;  /* already placed */
+    if (np.len < 2) { placeVehicle(v); return; }
     /* rejoin point down the new lane */
     var lead = Math.min(TURN_LEAD, np.len - 0.5);
     var save = v.progress;
@@ -402,6 +400,7 @@ RC.traffic = (function () {
     var d2x = -Math.sin(toH), d2z = -Math.cos(toH);
     var cross = d0x * d2z - d0z * d2x;
     var p1x, p1z;
+    var dot = d0x * d2x + d0z * d2z;
     if (Math.abs(cross) > 0.15) {
       var a = ((toX - fromX) * d2z - (toZ - fromZ) * d2x) / cross;
       if (a < 0 || a > 40) {
@@ -410,10 +409,10 @@ RC.traffic = (function () {
         p1x = fromX + d0x * a; p1z = fromZ + d0z * a;
       }
     } else {
-      var cx = toX - fromX, cz = toZ - fromZ;
-      var cl = Math.sqrt(cx * cx + cz * cz) || 1;
-      p1x = (fromX + toX) / 2 - cz / cl * jump * 0.5;
-      p1z = (fromZ + toZ) / 2 + cx / cl * jump * 0.5;
+      /* straight on: the middle; turning round: a loop ahead of the car */
+      var ahead = dot < 0 ? TURN_LEAD : 0;
+      p1x = (fromX + toX) / 2 + d0x * ahead;
+      p1z = (fromZ + toZ) / 2 + d0z * ahead;
     }
     /* curve length, sampled */
     var len = 0, px = fromX, pz = fromZ;
@@ -425,7 +424,7 @@ RC.traffic = (function () {
       px = x; pz = z;
     }
     if (len < 0.5) { placeVehicle(v); return; }
-    v.turn = { u: 0, len: len, p0x: fromX, p0z: fromZ,
+    v.turn = { u: 0, len: len, swerve: v.swerve || 0, slow: dot < 0.9, p0x: fromX, p0z: fromZ,
       p1x: p1x, p1z: p1z, p2x: toX, p2z: toZ };
     v.turnLead = lead;
     placeTurn(v);
@@ -1050,7 +1049,7 @@ RC.traffic = (function () {
     }
 
     /* accelerate / brake toward the target; a cornering car stays slow */
-    if (v.turn && target > TURN_SPEED) target = TURN_SPEED;
+    if (v.turn && v.turn.slow && target > TURN_SPEED) target = TURN_SPEED;
     if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
     else v.speed = Math.max(target, v.speed - BRAKE * dt);
 
@@ -1067,8 +1066,13 @@ RC.traffic = (function () {
     }
 
     /* arrival at the end node */
-    if (!v.turn && v.progress >= poly.len) {
-      var overflow = v.progress - poly.len;
+    /* the curve starts TURN_LEAD before the node, so that the new lane is
+       still ahead of the car on a right turn too */
+    var early = (v.type === 'cruiser' ||
+      (v.mesh && v.mesh.userData && v.mesh.userData.sirenActive))
+      ? 0 : Math.min(TURN_LEAD, poly.len / 2);
+    if (!v.turn && v.progress >= poly.len - early) {
+      var overflow = Math.max(0, v.progress - poly.len);
       var fromX = v.x, fromZ = v.z;
       var fromH = Math.atan2(-v.fx, -v.fz);
       chooseNextEdge(v, endNode);
