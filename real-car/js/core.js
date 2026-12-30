@@ -143,6 +143,7 @@ RC.core = (function () {
     });
 
     api.renderer = renderer;
+    api.weak = weak;
     api.scene = scene;
     api.sun = sun;
   }

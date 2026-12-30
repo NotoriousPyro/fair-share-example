@@ -561,28 +561,49 @@
   }
 
   function van() {
-    return packedVehicle('van', 'van') || makeVan(0x6f8792, false);
+    var full = packedVehicle('van', 'van');
+    if (!full) return makeVan(0x6f8792, false);
+    if (RC.carLod) {
+      RC.carLod.attach(full, function (c) { return makeVan(c || 0x6f8792, false); });
+    }
+    return full;
   }
 
   function ambulance() {
-    return packedVehicle('ambulance', 'ambulance', { lightbar: true }) ||
-      makeVan(0xf1f3ee, true);
+    var full = packedVehicle('ambulance', 'ambulance', { lightbar: true });
+    if (!full) return makeVan(0xf1f3ee, true);
+    if (RC.carLod) {
+      RC.carLod.attach(full, function (c) { return makeVan(c || 0xf1f3ee, true); });
+    }
+    return full;
   }
 
   function cruiser() {
-    return packedVehicle('police', 'police-cruiser', { lightbar: true }) ||
-      makeSedan(0x20262d, true);
+    var full = packedVehicle('police', 'police-cruiser', { lightbar: true });
+    if (!full) return makeSedan(0x20262d, true);
+    if (RC.carLod) {
+      RC.carLod.attach(full, function (c) { return makeSedan(c || 0x20262d, true); });
+    }
+    return full;
   }
 
   function firetruck() {
-    return packedVehicle('firetruck', 'fire-truck', { beacons: true }) ||
-      primitiveFiretruck();
+    var full = packedVehicle('firetruck', 'fire-truck', { beacons: true });
+    if (!full) return primitiveFiretruck();
+    if (RC.carLod) {
+      RC.carLod.attach(full, function () { return primitiveFiretruck(); });
+    }
+    return full;
   }
 
   function sedan(color) {
     var paint = color === undefined ? 0x4f86c6 : color;
-    return packedVehicle('sedan', 'traffic-sedan', { tint: paint }) ||
-      makeSedan(paint, false);
+    var full = packedVehicle('sedan', 'traffic-sedan', { tint: paint });
+    if (!full) return makeSedan(paint, false);
+    if (RC.carLod) {
+      RC.carLod.attach(full, function (c) { return makeSedan(c || paint, false); });
+    }
+    return full;
   }
 
   window.RC.models.vehicles = {
