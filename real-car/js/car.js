@@ -157,6 +157,9 @@ RC.car = (function () {
   var SIDE_HOLD_SPEED = 4;          /* m/s, below it a shoved car keeps its new place */
   var SIDE_TURN_RATE = 0.9;         /* rad/s, the deflection eases in, not one frame */
   var sideTurn = 0;                 /* rad of deflection still to turn */
+  var POLICE_HIT_TURN = 0.35;       /* rad the nose swings on a takedown's first touch */
+  var POLICE_HIT_SPEED_LOSS = 0.15; /* share of speed a takedown hit takes */
+  var POLICE_HIT_SOUND = 0.5;       /* crash intensity of the takedown hit */
   var RAM_FOLLOW_DIST = 5;          /* m, centre distance traffic.js keeps to the car ahead */
   var RAM_BRAKE = 10;               /* m/s^2, the decel traffic.js brakes by (its BRAKE) */
   var KNOCK_TIME = 0.2;             /* s the sideways knock eases over, not one frame */
@@ -732,6 +735,25 @@ RC.car = (function () {
     state.contact = true;
     state.pos.x += bnx * bestPen;
     state.pos.z += bnz * bestPen;
+    /* A takedown cruiser's first touch must be felt, not just seen: the
+       nose swings toward the cruiser's side (the push lands on the
+       rear) and the car loses a share of its speed. The deflection
+       eases in through sideTurn, so a driver who steers against it
+       stays on the road and one who does not runs off it. Once per
+       touch - police.js clears the latch when a new attempt starts. */
+    if (bestVeh && ps && ps.mode === 'driving' && !bestVeh.policeHitDone &&
+        (bestVeh.directMode === 'ram' || bestVeh.directMode === 'pit')) {
+      bestVeh.policeHitDone = true;
+      state.speed *= 1 - POLICE_HIT_SPEED_LOSS;
+      var nRight = bnx * cosH - bnz * sinH;
+      var latOff = (bestVeh.x - state.pos.x) * cosH - (bestVeh.z - state.pos.z) * sinH;
+      var yawSign = Math.abs(nRight) > 0.15 ? (nRight > 0 ? 1 : -1)
+        : Math.abs(latOff) > 0.5 ? (latOff > 0 ? -1 : 1) : 1;
+      sideTurn += yawSign * POLICE_HIT_TURN;
+      if (RC.audio && typeof RC.audio.crash === 'function') {
+        try { RC.audio.crash(POLICE_HIT_SOUND); } catch (e) {}
+      }
+    }
     /* Resolve contact in world space before projecting back onto the car. */
     var wvx = -sinH * state.speed + cosH * latVel;
     var wvz = -cosH * state.speed - sinH * latVel;
