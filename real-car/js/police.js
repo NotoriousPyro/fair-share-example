@@ -1395,12 +1395,22 @@ RC.police = (function () {
     if (!e) return false;
     var len = edgeLen(e);
     var fromA = clampDirect(nr.t * len, 0, len);
+    var A = nodes[e.a], B = nodes[e.b];
+    var ux = (B.x - A.x) / len, uz = (B.z - A.z) / len;
+    var fx = ux * dir, fz = uz * dir;
+    var rx = -fz, rz = fx;
+    var centerX = A.x + ux * fromA, centerZ = A.z + uz * fromA;
+    var offset = (v.x - centerX) * rx + (v.z - centerZ) * rz;
+    var currentH = v.mesh ? v.mesh.rotation.y : Math.atan2(-v.fx, -v.fz);
+    var roadH = Math.atan2(-fx, -fz);
     v.edge = e;
     v.dir = dir;
     v.progress = dir > 0 ? fromA : len - fromA;
     v.myEdge = e;
-    v.swerve = 0;
+    /* Keep the current offset and let traffic ease it into the lane. */
+    v.swerve = offset - LANE;
     v.swerveTarget = 0;
+    v.steerYaw = angleDirect(roadH + (v.knockYaw || 0) - currentH);
     v.directPursuit = false;
     v.directRejoinDir = 0;
     v.directRejoinEdge = '';
@@ -1408,8 +1418,7 @@ RC.police = (function () {
     v.directRoadDist = 0;
     v.directRoadClass = null;
     v.prevYaw = null;
-    v.turn = null;   /* graph resume starts fresh — no stale curve */
-    placeImmediate(v);
+    v.turn = null;
     if (v.mesh) {
       v.mesh.rotation.x = 0;
       v.mesh.rotation.z = 0;
