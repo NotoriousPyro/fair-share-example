@@ -169,14 +169,18 @@ RC.camera = (function () {
     var scene = RC.core && RC.core.scene;
     if (!scene) return;
     var carMesh = RC.car && RC.car.mesh;
+    /* The driven vehicle can have its own mesh outside RC.car.mesh. */
+    var ps = RC.player && RC.player.state;
+    var ridden = ps && ps.mode === 'driving' && ps.car && ps.car.mesh;
     var r2 = CANDIDATE_RADIUS * CANDIDATE_RADIUS;
-    scene.traverse(function (o) {
+    /* Taken parked cars leave a hidden static copy at the curb. */
+    scene.traverseVisible(function (o) {
       if (!o.isMesh) return;
       var e = o.matrixWorld.elements;
       var dx = e[12] - carPos.x, dz = e[14] - carPos.z;
       if (dx * dx + dz * dz > r2) return;
       for (var p = o; p; p = p.parent) {
-        if (p === carMesh) return;
+        if (p === carMesh || p === ridden) return;
       }
       rayCandidates.push(o);
     });
