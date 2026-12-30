@@ -1349,8 +1349,10 @@ RC.hud = (function () {
        screen, so the pedals move to one row at the bottom edge under the
        dials and the DOM dash moves to the top-center sky strip
        (applyDriveRects). Chase view and desktop keep their layout. */
-    var cockpit = !onFoot && isPhone() && RC.camera &&
+    var inCockpit = !onFoot && RC.camera &&
       typeof RC.camera.getMode === 'function' && RC.camera.getMode() === 'cockpit';
+    speedGauge.style.display = inCockpit ? 'none' : '';
+    var cockpit = inCockpit && isPhone();
     if (onFoot !== lastOnFoot || cockpit !== lastCockpit) {
       var footChanged = onFoot !== lastOnFoot;
       lastOnFoot = onFoot;
