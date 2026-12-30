@@ -131,7 +131,7 @@ RC.fenceShop = (function () {
 
   function row(item) {
     var line = add(el.rows, 'div', 'display:flex;align-items:center;gap:8px;padding:2px 0');
-    var icon = RC.lootIcons && RC.lootIcons[item.kind];
+    var icon = RC.lootIcons && (RC.lootIcons[item.item] || RC.lootIcons[item.kind]);
     if (icon) {
       var img = add(line, 'img', 'flex:none;width:30px;height:30px');
       img.src = icon.src;
@@ -219,9 +219,11 @@ RC.fenceShop = (function () {
   }
 
   window.addEventListener('keydown', function (e) {
-    /* a key in the pause menu or a scene must not sell afterwards */
-    if (!e.repeat && e.code === interactCode() &&
-        (!RC.app || RC.app.getState() === 'play')) pressed = true;
+    /* a key in the pause menu or a scene must not sell afterwards, also
+       not when it is still held as play goes on */
+    if (e.repeat || e.code !== interactCode()) return;
+    if (!RC.app || RC.app.getState() === 'play') pressed = true;
+    else prevInteract = true;
   });
 
   return { update: update, hint: hint, sell: sell };
