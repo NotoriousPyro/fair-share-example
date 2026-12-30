@@ -58,6 +58,7 @@ RC.hud = (function () {
   var lastMoney = '';
   var reloadBtn = null;
   var buyBtn = null;
+  var buyAmmoPrice = 50;   /* ammo price, kept so the label can be restored */
   var actionKeys = {};
   var actionFrame = 0;
   var coarseQuery = null;
@@ -1060,6 +1061,7 @@ RC.hud = (function () {
     var tuning = RC.data && RC.data.tuning;
     var pistol = tuning && tuning.weapons && tuning.weapons.pistol;
     if (pistol && pistol.shop && typeof pistol.shop.price === 'number') price = pistol.shop.price;
+    buyAmmoPrice = price;
     reloadBtn = actionButton('btn-reload', 'Reload', 'Reload (R)', reloadCode);
     buyBtn = actionButton('btn-buy', 'Buy $' + price, 'Buy ammo (E)', interactCode);
     /* brief reason when a buy attempt cannot go through (weapons.js
@@ -1129,7 +1131,25 @@ RC.hud = (function () {
       var r = shop.radius || 10;
       inRange = dx * dx + dz * dz <= r * r;
     }
-    if (buyBtn) buyBtn.style.display = phone && inRange ? '' : 'none';
+    /* the same button also sells a dealership display car: dealership.js
+       owns the buy and the hint, the button only drives the interact key,
+       labeled with the car's price while one is in reach */
+    var dealer = RC.dealership && typeof RC.dealership.hint === 'function' ?
+      RC.dealership.hint() : null;
+    if (buyBtn) {
+      var showBuy = phone && (inRange || !!dealer);
+      buyBtn.style.display = showBuy ? '' : 'none';
+      if (showBuy) {
+        var label = buyBtn.querySelector('.pedal-label');
+        if (label) {
+          label.textContent = dealer && !inRange ? 'Buy $' + dealer.price :
+            'Buy $' + buyAmmoPrice;
+        }
+        if (!inRange) {
+          buyBtn.style.opacity = dealer && dealer.reason ? '0.55' : '';
+        }
+      }
+    }
     placeActionButtons();
     /* Buy feedback: weapons.js stays silent when a restock cannot go
        through; show a short reason on the attempt edge (E or the Buy

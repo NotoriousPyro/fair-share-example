@@ -87,6 +87,17 @@
       notes: 'x=100 road west edge; clinic building at (60,-450)'
     },
 
+    dealership: {
+      id: 'dealership',
+      x: 104,
+      z: -200,
+      radius: 10,
+      road: 'x=100',
+      side: 'east',
+      building: { x: 140, z: -200 },
+      notes: 'x=100 country road east edge, mid-edge between N2 and N6; sales office at (140,-200) with a two-car forecourt between the building and the road'
+    },
+
     questMarkers: {
       trigger: 'stop',
       belowKmh: 5,
