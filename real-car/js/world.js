@@ -1036,7 +1036,7 @@ RC.world = (function () {
       if (!template) return;
       var on = template.material.clone(), off = template.material.clone();
       on.emissiveIntensity = 1;
-      off.emissiveIntensity = 0.05;
+      off.emissiveIntensity = 0;
       lamps[color] = {
         on: add('trafficLight-' + color + '-on', template, on),
         off: add('trafficLight-' + color + '-off', template, off)
@@ -1067,24 +1067,9 @@ RC.world = (function () {
   function updateTrafficLightBatches(camera) {
     var batch = trafficLightBatch;
     if (!batch || !camera) return;
-    /* Off lenses carry a faint day glow (0.05) so unlit glass still reads
-       as coloured in sunlight, but emissive is added after the night tint,
-       so after dark that glow reads as a second lit colour next to the
-       live one. Fade the shared off materials with the live sun, from the
-       day preset down to the dusk preset: full daylight is pixel-unchanged
-       and from dusk on exactly one colour is lit per head. */
-    var sunLight = RC.core && RC.core.sun;
-    var atmo = RC.data && RC.data.atmosphere;
-    var dayI = atmo && atmo.sun ? atmo.sun.intensity : undefined;
-    var duskI = atmo && atmo.dusk && atmo.dusk.sun ? atmo.dusk.sun.intensity : undefined;
-    if (sunLight && typeof dayI === 'number' && typeof duskI === 'number' && dayI > duskI) {
-      var k = (sunLight.intensity - duskI) / (dayI - duskI);
-      var glow = 0.05 * (k < 0 ? 0 : k > 1 ? 1 : k);
-      for (var gi = 0; gi < batch.colors.length; gi++) {
-        var gpair = batch.lamps[batch.colors[gi]];
-        if (gpair && gpair.off) gpair.off.material.emissiveIntensity = glow;
-      }
-    }
+    /* Off lenses stay dark at every hour (emissive 0 since the batch
+       build): unlit glass reads as dark, and any glow would read as a
+       second lit colour next to the live lamp. */
     batch.group.updateWorldMatrix(true, false);
     camera.updateMatrixWorld();
     batch.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
