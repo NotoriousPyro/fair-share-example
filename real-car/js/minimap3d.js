@@ -383,7 +383,8 @@ RC.minimap3d = (function () {
     updateCamera(st.pos, heading, dt);
     /* The dart is a map marker, not a scale model: keep it readable at
        both zooms (bigger when the camera is far). */
-    var dartScale = 2.2 - zoom * 0.8;
+    var camDist = Math.hypot(FAR.dist + (NEAR.dist - FAR.dist) * zoom, FAR.height + (NEAR.height - FAR.height) * zoom);
+    var dartScale = camDist * 0.03;
     dart.position.set(st.pos.x, 0.5, st.pos.z);
     dart.rotation.y = heading;
     dart.scale.setScalar(dartScale);
