@@ -71,13 +71,19 @@ window.addEventListener('DOMContentLoaded', function () {
   counter.id = 'fps-counter';
   counter.style.cssText = 'font:bold 12px monospace;padding-right:6px;border-right:1px solid #667581';
   document.querySelector('#hud .stars').prepend(counter);
+  /* On an upright phone the line would run under the buttons on the
+     right: break it, so the stars stay in the picture. */
+  var narrow = document.createElement('style');
+  narrow.textContent = '@media (max-width: 480px) { #fps-counter:not([hidden]) ' +
+    '{ display: inline-block; vertical-align: middle; max-width: 20ch; line-height: 1.2 } }';
+  document.head.appendChild(narrow);
   var request, start, frames;
 
   /* the version rides along so it is readable at a glance in play,
      with or without the FPS part (leader report: both were only
      findable by digging through Settings) */
   function versionTag() {
-    return 'v' + ((window.RC && RC.version) || 'unknown');
+    return (RC.version || 'unknown') + ' · build ' + (RC.build || 'dev');
   }
 
   function measure(now) {
