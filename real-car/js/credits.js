@@ -10,11 +10,9 @@
  * ships under, with author, source URL and terms. Back returns to the
  * menu. All DOM is created from JS; works from file:// with no fetch.
  *
- * Licence sources: ASSETS.md (packed assets) and tools/asset-sources.md
- * (evaluated sources). Quaternius is listed because the project brief
- * names it; ASSETS.md records it as evaluated and not chosen (QAL v1.0
- * Section 3a forbids standalone redistribution) — listed here for
- * completeness so the attribution record matches the brief.
+ * Licence source: ASSETS.md (packed assets), plus the vendored three.js.
+ * Only what the game really ships is listed; Quaternius packs were looked
+ * at (tools/asset-sources.md) but none is in the game.
  */
 (function () {
   'use strict';
@@ -65,16 +63,14 @@
       assets: 'Engine loop, siren, crash, gunshot, road ambience'
     },
     {
-      name: 'Quaternius asset packs',
-      author: 'Quaternius (quaternius.com)',
-      source: 'https://quaternius.com',
-      license: 'Quaternius Asset License (QAL) v1.0',
-      terms: 'Permits game use; forbids redistributing the assets ' +
-        'standalone or as an asset pack (Section 3a). Listed for ' +
-        'completeness — ASSETS.md records these packs as evaluated ' +
-        'and not chosen for that reason.',
-      url: 'https://quaternius.com/license.html',
-      assets: 'No Quaternius assets are shipped in the current build'
+      name: 'three.js',
+      author: 'three.js authors',
+      source: 'https://threejs.org',
+      license: 'MIT License',
+      terms: 'Copyright 2010-2023 Three.js Authors. Free to use, modify ' +
+        'and redistribute as long as this notice is kept.',
+      url: 'https://github.com/mrdoob/three.js/blob/dev/LICENSE',
+      assets: '3D graphics library'
     }
   ];
 
@@ -108,7 +104,8 @@
       '.credits-entry .credits-assets{font-size:12px;opacity:0.6;' +
       'margin-top:4px;}' +
       '.credits-entry a{color:#8ecafc;}' +
-      '.credits-back{margin-top:16px;}';
+      '.credits-foot{position:sticky;bottom:-24px;margin:0 -28px -24px;' +
+      'padding:12px 28px 16px;background:#0a0c10;}';
     document.head.appendChild(style);
   }
 
@@ -122,7 +119,7 @@
     var box = el('div', 'credits-box');
     box.appendChild(el('h1', '', 'Credits'));
     box.appendChild(el('div', 'credits-sub',
-      'Real Car ships the following external assets under these licenses.'));
+      'Real Car is made with these works by others.'));
 
     LICENSES.forEach(function (lic) {
       var entry = el('div', 'credits-entry');
@@ -139,14 +136,17 @@
       box.appendChild(entry);
     });
 
-    var backBtn = el('button', 'big-btn credits-back', 'Back');
+    var backBtn = el('button', 'big-btn', 'Back');
     backBtn.id = 'btn-credits-back';
     backBtn.type = 'button';
     backBtn.addEventListener('click', function () {
       if (RC.audio) { RC.audio.init(); RC.audio.click(); }
       close();
     });
-    box.appendChild(backBtn);
+    /* always in view, however long the list is */
+    var foot = el('div', 'credits-foot');
+    foot.appendChild(backBtn);
+    box.appendChild(foot);
 
     overlayEl.appendChild(box);
     document.body.appendChild(overlayEl);
@@ -155,17 +155,22 @@
   function open() {
     buildOverlay();
     overlayEl.classList.add('open');
+    overlayEl.firstChild.scrollTop = 0;
+    document.getElementById('btn-credits-back').focus({ preventScroll: true });
   }
 
   function close() {
-    if (overlayEl) overlayEl.classList.remove('open');
+    if (!overlayEl || !overlayEl.classList.contains('open')) return;
+    overlayEl.classList.remove('open');
+    if (menuBtn) menuBtn.focus();
   }
 
   function enhanceMenu() {
     var menu = document.getElementById('menu');
     if (!menu || menu.getAttribute('data-credits-enhanced')) return;
     var box = menu.querySelector('.menu-box');
-    if (!box) return;
+    /* hud.js adds Controls first; Credits goes below it */
+    if (!box || !document.getElementById('btn-controls')) return;
     menu.setAttribute('data-credits-enhanced', 'true');
 
     if (!menuBtn) {
@@ -182,6 +187,11 @@
   }
 
   function init() {
+    window.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || !overlayEl || !overlayEl.classList.contains('open')) return;
+      e.stopPropagation();
+      close();
+    }, true);
     /* The menu is built by app.js during its init; this script loads
        after app.js (index.html order), so the menu may already exist.
        Poll briefly for it, then enhance once. */
@@ -191,7 +201,7 @@
       var menu = document.getElementById('menu');
       if (menu && menu.querySelector('.menu-box')) {
         enhanceMenu();
-        clearInterval(timer);
+        if (menu.getAttribute('data-credits-enhanced')) clearInterval(timer);
       } else if (tries > 100) {
         clearInterval(timer);
       }
