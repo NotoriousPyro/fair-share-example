@@ -45,6 +45,7 @@ RC.models.cockpit = (function () {
      geometry by this inside their group so the group origin stays the
      shared interior origin. */
   var DRIVER_X = -0.28;
+  var DIAL_R = 0.066;
 
   function lambert(color, emissive, emissiveIntensity) {
     var m = new THREE.MeshLambertMaterial({ color: color });
@@ -146,7 +147,7 @@ RC.models.cockpit = (function () {
   /* Dashboard: full-width dash with a top pad, an instrument binnacle with
      two live emissive gauges (speedo, tach - needles driven every frame
      via userData.updateGauges) and a parking-brake telltale, plus a live canvas
-     odometer strip under the cluster (pre-offset to the driver side,
+     odometer between the dials (pre-offset to the driver side,
      DRIVER_X, so the cluster sits in front of the driver seat), a center
      stack with an emissive screen, air vents and a passenger airbag
      seam. The driver faces -Z, so the dash body sits at negative z and
@@ -173,9 +174,9 @@ RC.models.cockpit = (function () {
     var cluster = new THREE.Group();
     cluster.position.x = DRIVER_X;
     g.add(cluster);
-    cluster.add(box(0.42, 0.05, 0.13, pad, 0, 1.035, -0.745));
+    cluster.add(box(0.42, 0.05, 0.13, pad, 0, 1.051, -0.745));
     /* cluster face panel, slightly proud of the dash face */
-    cluster.add(box(0.38, 0.15, 0.045, lambert(0x0b0d11), 0, 0.935, -0.6975));
+    cluster.add(box(0.38, 0.15, 0.045, lambert(0x0b0d11), 0, 0.951, -0.6975));
 
     /* At least 220 km/h: with both engine tiers the car tops out near
        209 (tuning maxSpeed x1.16), and the cluster is built before any
@@ -187,13 +188,13 @@ RC.models.cockpit = (function () {
       maxKmh = Math.max(220,
         Math.ceil(RC.data.tuning.car.maxSpeed * 3.6 / 20) * 20);
     }
-    var speedo = gauge(0.072, 2.3, 0x3fa9ff,
-      dialFace(0.072, maxKmh, maxKmh > 160 ? 40 : 20, 2, 'km/h'));
-    speedo.position.set(-0.088, 0.935, -0.674);
+    var speedo = gauge(DIAL_R, 2.3, 0x3fa9ff,
+      dialFace(DIAL_R, maxKmh, maxKmh > 160 ? 40 : 20, 2, 'km/h'));
+    speedo.position.set(-0.097, 0.95, -0.674);
     cluster.add(speedo);
-    var tach = gauge(0.072, 1.84, 0x3fa9ff,
-      dialFace(0.072, 7, 1, 2, 'x1000', 6));
-    tach.position.set(0.088, 0.935, -0.674);
+    var tach = gauge(DIAL_R, 1.84, 0x3fa9ff,
+      dialFace(DIAL_R, 7, 1, 2, 'x1000', 6));
+    tach.position.set(0.097, 0.95, -0.674);
     cluster.add(tach);
 
     /* Parking brake: a circled P between two brake shoes. */
@@ -214,39 +215,38 @@ RC.models.cockpit = (function () {
     });
     var brakeLamp;
     if (brakeFace) {
-      cluster.add(box(0.053, 0.048, 0.015, lambert(0x0b0d11), -0.257, 0.92, -0.6875));
       brakeLamp = new THREE.MeshBasicMaterial({
         map: texFrom(brakeFace), transparent: true, color: 0x34383c
       });
-      var symbol = new THREE.Mesh(new THREE.PlaneGeometry(0.041, 0.041), brakeLamp);
-      symbol.position.set(-0.257, 0.92, -0.679);
+      var symbol = new THREE.Mesh(new THREE.PlaneGeometry(0.036, 0.036), brakeLamp);
+      symbol.position.set(0, 0.948, -0.673);
       cluster.add(symbol);
     }
 
-    /* odometer strip under the cluster: canvas digits on a dark backlit
-       face, redrawn by updateGauges as the distance count changes */
-    var odoCanvas = makeCanvas(256, 40, function () {});
+    /* odometer between the dials, above the brake lamp, where neither the
+       hub nor the spokes reach: canvas digits on a dark backlit face, redrawn by updateGauges as the distance count changes */
+    var odoCanvas = makeCanvas(224, 72, function () {});
     var odoCtx = odoCanvas ? odoCanvas.getContext('2d') : null;
     var odoTex = odoCanvas ? texFrom(odoCanvas) : null;
     var lastOdoInt = -1;
     function drawOdo(kmInt) {
       if (!odoCtx) return;
       odoCtx.fillStyle = '#05070a';
-      odoCtx.fillRect(0, 0, 256, 40);
+      odoCtx.fillRect(0, 0, 224, 72);
       odoCtx.fillStyle = '#ffb340';
-      odoCtx.font = 'bold 26px monospace';
-      odoCtx.textAlign = 'left';
+      odoCtx.font = 'bold 58px monospace';
+      odoCtx.textAlign = 'center';
       odoCtx.textBaseline = 'middle';
-      odoCtx.fillText(('000000' + kmInt).slice(-6), 10, 21);
-      odoCtx.font = 'bold 13px monospace';
-      odoCtx.fillText('km', 182, 22);
+      odoCtx.fillText(('000000' + kmInt).slice(-6), 112, 25);
+      odoCtx.font = 'bold 24px monospace';
+      odoCtx.fillText('km', 112, 61);
       odoTex.needsUpdate = true;
     }
     drawOdo(0);
     lastOdoInt = 0;
     if (odoTex) {
       var odo = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.20, 0.030),
+        new THREE.PlaneGeometry(0.078, 0.025),
         new THREE.MeshLambertMaterial({
           map: odoTex,
           emissive: 0xffffff,
@@ -254,7 +254,7 @@ RC.models.cockpit = (function () {
           emissiveIntensity: 0.55
         })
       );
-      odo.position.set(0, 0.828, -0.6765);
+      odo.position.set(0, 1.0, -0.674);
       cluster.add(odo);
     }
 
@@ -271,6 +271,7 @@ RC.models.cockpit = (function () {
         var engaged = RC.car && RC.car.state && RC.car.state.handbrake;
         brakeLamp.color.setHex(engaged ? 0xff392e : 0x34383c);
       }
+      updateMirror();
       var kmh = Math.abs(speedMps) * 3.6;
       speedoNeedle.rotation.z = 2.3 - Math.min(1, kmh / maxKmh) * 4.6;
       tachNeedle.rotation.z = 2.3 - Math.min(1, Math.max(0, rpm / 7000)) * 4.6;
@@ -310,9 +311,9 @@ RC.models.cockpit = (function () {
      userData.wheel (rotate .rotation.z to steer), on a tilted column with
      a stalk towards the dash. Pre-offset to the driver side (DRIVER_X) so
      it sits in front of the driver seat, not the cabin center. Center at
-     (DRIVER_X, 0.96, -0.60), about 0.6 m from the eye, tilted back;
-     spokes at 7:30 and 4:30 plus 6 o'clock, lowered from 10 and 2 so
-     they clear the instrument cluster dial faces. */
+     (DRIVER_X, 0.905, -0.52), low enough that the driver looks through the
+     upper half of the rim at the whole cluster; spokes at 9, 3 and 6
+     o'clock, below the dials. */
   function wheel() {
     var g = new THREE.Group();
     g.name = 'cockpit-wheel';
@@ -322,7 +323,7 @@ RC.models.cockpit = (function () {
     g.add(side);
 
     var column = new THREE.Group();
-    column.position.set(0, 0.96, -0.6);
+    column.position.set(0, 0.905, -0.52);
     column.rotation.x = -0.35;
     side.add(column);
 
@@ -330,7 +331,7 @@ RC.models.cockpit = (function () {
     column.add(spin);
 
     var rim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.17, 0.021, 12, 36),
+      new THREE.TorusGeometry(0.19, 0.018, 12, 48),
       lambert(0x17181c)
     );
     spin.add(rim);
@@ -341,32 +342,22 @@ RC.models.cockpit = (function () {
     spin.add(hub);
 
     var spokeMat = lambert(0x9aa0a8);
-    var spokeGeo = new THREE.BoxGeometry(0.13, 0.028, 0.018);
-    /* Upper pair lowered to 7:30 and 4:30: at 10 and 2 they crossed
-       both dial faces from the driver's eye, right where the needles
-       point at mid speed; 9 and 8 o'clock still clipped the dial
-       centers and lower faces, this angle clears the cluster. */
-    var spokeL = new THREE.Mesh(spokeGeo, spokeMat);
-    spokeL.position.set(-0.0603, -0.0603, 0.004);
-    spokeL.rotation.z = 3.927;
-    spin.add(spokeL);
-    var spokeR = new THREE.Mesh(spokeGeo, spokeMat);
-    spokeR.position.set(0.0603, -0.0603, 0.004);
-    spokeR.rotation.z = -0.785;
-    spin.add(spokeR);
-    spin.add(box(0.028, 0.13, 0.018, spokeMat, 0, -0.085, 0.004));
+    [-1, 1].forEach(function (s) {
+      spin.add(box(0.15, 0.028, 0.018, spokeMat, s * 0.11, -0.008, 0.004));
+    });
+    spin.add(box(0.028, 0.15, 0.018, spokeMat, 0, -0.11, 0.004));
 
     spin.add(disc(0.03, lambert(0x1c1e22), 0, 0, 0.017));
 
     /* column stalk from the dash to the wheel */
     var stalkGeo = new THREE.CylinderGeometry(0.024, 0.03, 0.17, 12);
     var stalk = new THREE.Mesh(stalkGeo, lambert(0x1d1f24));
-    stalk.position.set(0, 0.915, -0.645);
+    stalk.position.set(0, 0.87, -0.6);
     stalk.rotation.x = 1.05;
     side.add(stalk);
 
     g.userData.wheel = spin;
-    g.userData.size = { x: 0.38, z: 0.22, height: 0.38 };
+    g.userData.size = { x: 0.42, z: 0.24, height: 0.4 };
     return g;
   }
 
@@ -405,6 +396,107 @@ RC.models.cockpit = (function () {
 
     g.userData.size = { x: 0.53, z: 0.85, height: 1.3 };
     return g;
+  }
+
+  /* Rear-view mirror. The glass starts with a painted road behind the
+     car. On a real graphics card the view out of the rear window replaces
+     it: a tiny picture, drawn only while the glass is on screen and at
+     most MIRROR_HZ times a second. Software renderers keep the painting,
+     a second pass would cost them too much. */
+  var MIRROR_W = 256, MIRROR_H = 72, MIRROR_HZ = 15;
+  var mirrorSeen = null;      /* glass drawn since the last update */
+  var mirrorCam = null, mirrorTex = null, mirrorMat = null, mirrorAt = 0;
+
+  function mirrorGlass(cabin) {
+    var painted = makeCanvas(MIRROR_W, MIRROR_H, function (ctx, w, h) {
+      var sky = ctx.createLinearGradient(0, 0, 0, h * 0.5);
+      sky.addColorStop(0, '#7f9db6');
+      sky.addColorStop(1, '#b4c4cf');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#5d7350';
+      ctx.fillRect(0, h * 0.5, w, h * 0.5);
+      function strip(color, x0, x1) {      /* x at the bottom edge */
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(w / 2, h * 0.48);
+        ctx.lineTo(w / 2 + x0, h);
+        ctx.lineTo(w / 2 + x1, h);
+        ctx.fill();
+      }
+      strip('#8d9092', -118, 118);
+      strip('#53575b', -96, 96);
+      strip('#c9ccca', -3, 3);
+    });
+    var glass = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.07),
+      painted ? new THREE.MeshLambertMaterial({ map: texFrom(painted) }) :
+        lambert(0x35404c));
+    glass.position.z = 0.0155;
+    glass.userData.cabin = cabin;
+    glass.onBeforeRender = function () { mirrorSeen = glass; };
+    return glass;
+  }
+
+  /* Draws into a corner of the canvas and copies it from there, just
+     before the frame itself is drawn over it: a render target would need
+     a second build of every shader in view. */
+  function updateMirror() {
+    var glass = mirrorSeen;
+    var r = RC.core && RC.core.renderer, scene = RC.core && RC.core.scene;
+    if (!glass || !r || !scene || RC.core.weak !== false) return;
+    var now = performance.now();
+    if (now - mirrorAt < 1000 / MIRROR_HZ) return;
+    mirrorAt = now;
+    mirrorSeen = null;
+    if (!mirrorCam) {
+      mirrorCam = new THREE.PerspectiveCamera(11, MIRROR_W / MIRROR_H, 0.3, 260);
+      mirrorTex = new THREE.FramebufferTexture(
+        MIRROR_W, MIRROR_H, THREE.RGBAFormat);
+      mirrorTex.minFilter = mirrorTex.magFilter = THREE.LinearFilter;
+      /* the copy holds finished screen colors: show them as they are,
+         left and right swapped */
+      mirrorMat = new THREE.ShaderMaterial({
+        uniforms: { view: { value: mirrorTex } },
+        vertexShader: 'varying vec2 vUv; void main() {' +
+          ' vUv = vec2(1.0 - uv.x, uv.y);' +
+          ' gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'uniform sampler2D view; varying vec2 vUv; void main() {' +
+          /* the dark edge of the rear window, wider at the top */
+          ' vec2 p = abs(vec2((vUv.x - 0.5) * (2.0 + 0.18 * vUv.y), (vUv.y - 0.47) * 2.0));' +
+          ' vec2 q = max(p - vec2(0.84, 0.56), 0.0) * vec2(3.5, 1.0);' +
+          ' float edge = smoothstep(0.27, 0.31, length(q));' +
+          ' gl_FragColor = vec4(mix(texture2D(view, vUv).rgb * 0.88, vec3(0.03), edge), 1.0); }'
+      });
+    }
+    /* from the rear window, looking back */
+    mirrorCam.position.set(0, 1.35, 1.05);
+    glass.userData.cabin.localToWorld(mirrorCam.position);
+    glass.userData.cabin.getWorldQuaternion(mirrorCam.quaternion);
+    mirrorCam.rotateY(Math.PI);
+
+    var px = r.getPixelRatio(), shadows = r.shadowMap;
+    var view = r.getViewport(new THREE.Vector4());
+    var cut = r.getScissor(new THREE.Vector4()), cutOn = r.getScissorTest();
+    var auto = shadows.autoUpdate, due = shadows.needsUpdate;
+    var matrices = scene.matrixWorldAutoUpdate;
+    shadows.autoUpdate = shadows.needsUpdate = false;
+    scene.matrixWorldAutoUpdate = false;
+    r.setViewport(0, 0, MIRROR_W / px, MIRROR_H / px);
+    r.setScissor(0, 0, MIRROR_W / px, MIRROR_H / px);
+    r.setScissorTest(true);
+    r.render(scene, mirrorCam);
+    r.copyFramebufferToTexture(new THREE.Vector2(0, 0), mirrorTex);
+    r.setScissorTest(cutOn);
+    r.setScissor(cut);
+    r.setViewport(view);
+    scene.matrixWorldAutoUpdate = matrices;
+    shadows.autoUpdate = auto;
+    shadows.needsUpdate = due;
+    if (glass.material !== mirrorMat) {
+      if (glass.material.map) glass.material.map.dispose();
+      glass.material.dispose();
+      glass.material = mirrorMat;
+    }
   }
 
   /* Windshield and pillar frame: a raked ring (sill, header, two
@@ -450,12 +542,16 @@ RC.models.cockpit = (function () {
     g.add(box(1.72, 0.06, 0.3, trim, 0, 1.52, -0.86));
 
     /* rear-view mirror hanging from the header */
-    var stalkGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.07, 8);
+    var stalkGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.09, 8);
     var stalk = new THREE.Mesh(stalkGeo, trim);
-    stalk.position.set(0, 1.475, -0.8);
+    stalk.position.set(0, 1.465, -0.8);
     g.add(stalk);
-    g.add(box(0.2, 0.055, 0.03, lambert(0x101216), 0, 1.43, -0.785));
-    g.add(box(0.18, 0.04, 0.004, lambert(0x35404c), 0, 1.43, -0.768));
+    var mirror = new THREE.Group();
+    mirror.position.set(0, 1.4, -0.785);
+    mirror.rotation.y = -0.18;            /* turned to the driver */
+    g.add(mirror);
+    mirror.add(box(0.27, 0.085, 0.03, lambert(0x2a2d33)));
+    mirror.add(mirrorGlass(g));
 
     /* door cards close the cabin sides below the window line: inner face
        at x +/-0.795, from the floor pan top (y 0.04) to the sill
