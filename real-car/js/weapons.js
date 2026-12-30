@@ -779,6 +779,7 @@ RC.weapons = (function () {
     var size = typeof d.magSize === 'number' ? d.magSize : 12;
     if (ammo.mag >= size || ammo.reserve <= 0) return false;
     ammo.reloading = true;
+    if (RC.player && RC.player.syncPistolPose) RC.player.syncPistolPose();
     ammo.reloadT = typeof d.reloadTime === 'number' ? d.reloadTime : 1.5;
     return true;
   }
@@ -837,6 +838,9 @@ RC.weapons = (function () {
     if (!camera || !scene) discover();
     if (!camera || !scene) return { fired: false, reason: 'no-camera-or-scene' };
     lastFireAt = t;
+    /* A pointer shot can arrive between player updates. Lift the barrel
+       before triggerFlash reads its world position. */
+    if (RC.player && RC.player.syncPistolPose) RC.player.syncPistolPose();
     state.shotsFired++;
     if (ammo) ammo.mag--;
 
@@ -1013,6 +1017,7 @@ RC.weapons = (function () {
     fire: fire,
     state: state,
     ammoState: ammoState,
+    get shotAgeMs() { return nowMs() - lastFireAt; },
     addReserve: addReserve,
     syncButton: syncButton
   };
