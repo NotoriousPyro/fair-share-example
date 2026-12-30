@@ -70,7 +70,14 @@
  * the data linger time or keeps shooting near it (data continued-shots
  * thresholds).
  *
- * Classic script, self-registers on window.RC. No THREE, no DOM.
+ * Off-road pursuit: when the player is beyond OFF_ROAD from a centerline,
+ * flagged cruisers ease directly toward him with a cached-footprint
+ * look-ahead. When he returns, they align with and rejoin a non-ramp edge
+ * before traffic resumes. Ordinary road pursuit and wanted-zero traffic
+ * keep the existing graph path.
+ *
+ * Classic script, self-registers on window.RC. THREE is used only inside
+ * function bodies; no DOM.
  */
 window.RC = window.RC || {};
 RC.police = (function () {
@@ -109,6 +116,15 @@ RC.police = (function () {
   var ROADBLOCK_UNSEEN = 260; /* m from the player before its cars may leave ahead */
   var ROADBLOCK_GONE = 450;   /* m from the player at which a block is dropped */
   var ROADBLOCK_OFFSET = 3;   /* m from the centerline a block car's center sits */
+  var DIRECT_TURN = 1.8;      /* rad/s: eased off-road steering, not a snap */
+  var DIRECT_ACCEL = 6;       /* m/s2 while cutting across open ground */
+  var DIRECT_BRAKE = 10;      /* m/s2 for an obstacle or arrest stop */
+  var DIRECT_RADIUS = 1.8;    /* m: cruiser clearance in the look-ahead */
+  var DIRECT_CELL = 20;       /* m: static footprint grid cell */
+  var DIRECT_REJOIN = 0.5;    /* m outside the lane before graph handback */
+  var DIRECT_ALIGN = 0.9;     /* heading dot road tangent required to rejoin */
+  var DIRECT_CREEP = 1;       /* m/s while returning to an eligible road */
+  var BARRIER_Z = 566;        /* closed highway ends in traffic.js */
 
   var scene = null;
   var graph = null, nodes = null, edges = null, incident = {};
@@ -120,6 +136,7 @@ RC.police = (function () {
   var cooldowns = {};
   var sirenOn = false;
   var rngState = 20261227;
+  var directGrid = null;
 
   function rand() {
     rngState |= 0;
@@ -693,6 +710,337 @@ RC.police = (function () {
 
   /* ---------------- pursuit ---------------- */
 
+  /* Direct mode uses the same solid world footprints as car.js, cached
+     once into a small spatial grid. Taken parked cars are checked for
+     current world membership at lookup time, so moving one out of the
+     world also removes it from the pursuit look-ahead. */
+  var DIRECT_BUILDING_NAMES = {
+    hospital: 1, shop: 1, blueHouse: 1, station: 1,
+    airportHangar: 1, clinic: 1, house: 1
+  };
+  var DIRECT_NATURE_NAMES = {
+    barn: 1, silo: 1, fence: 1,
+    tree_round: 1, tree_conifer: 1, tree_fruit: 1
+  };
+
+  function clampDirect(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+  function angleDirect(a) {
+    while (a > Math.PI) a -= 2 * Math.PI;
+    while (a < -Math.PI) a += 2 * Math.PI;
+    return a;
+  }
+
+  function buildDirectGrid() {
+    if (directGrid) return;
+    var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
+    if (!world) return;
+    directGrid = {};
+    scene.updateMatrixWorld(true);
+    var wp = new THREE.Vector3();
+    var wq = new THREE.Quaternion();
+    var we = new THREE.Euler();
+    world.traverse(function (o) {
+      /* LOD roots carry the footprint; their level groups repeat it. */
+      if (o.parent && o.parent.isLOD) return;
+      var hx = 0, hz = 0;
+      if (o.name === 'road-closed-barrier') {
+        hx = 7.7; hz = 0.35;
+      } else if ((DIRECT_BUILDING_NAMES[o.name] || DIRECT_NATURE_NAMES[o.name]) &&
+                 o.userData && o.userData.size) {
+        hx = o.userData.size.x / 2;
+        hz = o.userData.size.z / 2;
+        if (o.name.indexOf('tree_') === 0) hx = hz = 0.4;
+      } else if (o.userData && o.userData.wheels !== undefined && o.userData.size) {
+        hx = o.userData.size.x / 2;
+        hz = o.userData.size.z / 2;
+      } else {
+        return;
+      }
+      if (!(hx > 0) || !(hz > 0)) return;
+      o.getWorldPosition(wp);
+      o.getWorldQuaternion(wq);
+      we.setFromQuaternion(wq, 'YXZ');
+      var rot = we.y, cos = Math.cos(rot), sin = Math.sin(rot);
+      var ex = Math.abs(cos) * hx + Math.abs(sin) * hz + DIRECT_RADIUS;
+      var ez = Math.abs(sin) * hx + Math.abs(cos) * hz + DIRECT_RADIUS;
+      var ob = { x: wp.x, z: wp.z, cos: cos, sin: sin, hx: hx, hz: hz, obj: o,
+        minX: wp.x - ex, maxX: wp.x + ex, minZ: wp.z - ez, maxZ: wp.z + ez };
+      var ix0 = Math.floor(ob.minX / DIRECT_CELL), ix1 = Math.floor(ob.maxX / DIRECT_CELL);
+      var iz0 = Math.floor(ob.minZ / DIRECT_CELL), iz1 = Math.floor(ob.maxZ / DIRECT_CELL);
+      for (var ix = ix0; ix <= ix1; ix++) {
+        for (var iz = iz0; iz <= iz1; iz++) {
+          var key = ix + ',' + iz;
+          (directGrid[key] = directGrid[key] || []).push(ob);
+        }
+      }
+    });
+  }
+
+  function directInWorld(o) {
+    var p = o;
+    while (p) {
+      if (p.name === 'world') return true;
+      p = p.parent;
+    }
+    return false;
+  }
+
+  function directStaticHit(x, z) {
+    if (!directGrid) return false;
+    var key = Math.floor(x / DIRECT_CELL) + ',' + Math.floor(z / DIRECT_CELL);
+    var list = directGrid[key];
+    if (!list) return false;
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (!directInWorld(o.obj) || x < o.minX || x > o.maxX || z < o.minZ || z > o.maxZ) {
+        continue;
+      }
+      var dx = x - o.x, dz = z - o.z;
+      var lx = dx * o.cos - dz * o.sin;
+      var lz = dx * o.sin + dz * o.cos;
+      var qx = clampDirect(lx, -o.hx, o.hx);
+      var qz = clampDirect(lz, -o.hz, o.hz);
+      var ddx = lx - qx, ddz = lz - qz;
+      if (ddx * ddx + ddz * ddz < DIRECT_RADIUS * DIRECT_RADIUS) return true;
+    }
+    return false;
+  }
+
+  function directMovingHit(x, z, self) {
+    var list = (RC.traffic && RC.traffic.vehicles) || [];
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (o === self || o.dead) continue;
+      var dx = o.x - x, dz = o.z - z;
+      if (dx * dx + dz * dz < 16) return true;
+    }
+    for (var k = 0; k < roadblocks.length; k++) {
+      var rb = roadblocks[k];
+      var rx = rb.x - x, rz = rb.z - z;
+      if (rx * rx + rz * rz < 16) return true;
+    }
+    return false;
+  }
+
+  function directPathClear(v, heading, distance) {
+    var fx = -Math.sin(heading), fz = -Math.cos(heading);
+    for (var d = 1.5; d <= distance; d += 1.5) {
+      var x = v.x + fx * d, z = v.z + fz * d;
+      if (directStaticHit(x, z) || directMovingHit(x, z, v)) return false;
+    }
+    return true;
+  }
+
+  function attachDirect(v) {
+    buildDirectGrid();
+    v.directPursuit = true;
+    v.directMode = 'intercept';
+    v.directRejoinDir = 0;
+    v.directRejoinEdge = '';
+    v.swerve = 0;
+    v.swerveTarget = 0;
+    v.myEdge = v.edge;
+  }
+
+  /* Off-road entry has a 2 m hysteresis band. Once direct, a cruiser
+     stays in that mode until it has eased back onto a validated edge. */
+  function updateDirectModes(pp) {
+    if (!cruisers.length) return;
+    if (!RC.world || typeof RC.world.nearestRoad !== 'function') return;
+    var nr = RC.world.nearestRoad(pp);
+    if (!nr) return;
+    for (var i = 0; i < cruisers.length; i++) {
+      var v = cruisers[i];
+      if (v.dead) continue;
+      if (!v.directPursuit) {
+        if (nr.dist > OFF_ROAD) attachDirect(v);
+      } else if (nr.dist > OFF_ROAD) {
+        v.directMode = 'intercept';
+        v.directRejoinDir = 0;
+        v.directRejoinEdge = '';
+      } else if (nr.dist < OFF_ROAD - 2) {
+        v.directMode = 'return';
+      }
+    }
+  }
+
+  function directEdgeEligible(e) {
+    return !!(e && e.class !== 'ramp' && nodes[e.a] && nodes[e.b] &&
+      e.a !== 'H1' && e.b !== 'H1' && e.a !== 'H5' && e.b !== 'H5');
+  }
+
+  function directRejoinEdgeFor(v, nr) {
+    if (!nr || !nr.edge || !nr.point) return null;
+    var e = findEdge(nr.edge[0], nr.edge[1]);
+    if (!directEdgeEligible(e)) return null;
+    if (Math.abs(v.z) >= BARRIER_Z || Math.abs(nr.point.z) >= BARRIER_Z) return null;
+    return e;
+  }
+
+  /* A ramp or closed-end edge cannot take the graph handback. Aim at
+     the nearest usable road projection instead of following that edge. */
+  function directReturnFallback(pp) {
+    if (!pp || !edges || !nodes) return null;
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      if (!directEdgeEligible(e)) continue;
+      var A = nodes[e.a], B = nodes[e.b];
+      var dx = B.x - A.x, dz = B.z - A.z;
+      var len2 = dx * dx + dz * dz;
+      if (!len2) continue;
+      var t = ((pp.x - A.x) * dx + (pp.z - A.z) * dz) / len2;
+      t = clampDirect(t, 0, 1);
+      var x = A.x + dx * t, z = A.z + dz * t;
+      if (Math.abs(z) >= BARRIER_Z) continue;
+      var d = (pp.x - x) * (pp.x - x) + (pp.z - z) * (pp.z - z);
+      if (d < bestD) { bestD = d; best = { x: x, z: z }; }
+    }
+    return best;
+  }
+
+  function detachDirect(v, nr, dir) {
+    var e = directRejoinEdgeFor(v, nr);
+    if (!e) return false;
+    var len = edgeLen(e);
+    var fromA = clampDirect(nr.t * len, 0, len);
+    v.edge = e;
+    v.dir = dir;
+    v.progress = dir > 0 ? fromA : len - fromA;
+    v.myEdge = e;
+    v.swerve = 0;
+    v.swerveTarget = 0;
+    v.directPursuit = false;
+    v.directRejoinDir = 0;
+    v.directRejoinEdge = '';
+    v.directRoadDist = 0;
+    v.directRoadClass = null;
+    v.prevYaw = null;
+    placeImmediate(v);
+    if (v.mesh) {
+      v.mesh.rotation.x = 0;
+      v.mesh.rotation.z = 0;
+    }
+    return true;
+  }
+
+  function driveDirect(v, dt, pp, target) {
+    var nr = RC.world && typeof RC.world.nearestRoad === 'function' ?
+      RC.world.nearestRoad(v) : null;
+    v.directRoadDist = nr ? nr.dist : 0;
+    v.directRoadClass = nr && nr['class'] ? nr['class'] : v.edge.class;
+    var targetX = pp.x, targetZ = pp.z, dir = 1, align = 0, signed = 0;
+    var rejoinEdge = v.directMode === 'return' ? directRejoinEdgeFor(v, nr) : null;
+    if (v.directMode === 'return' && rejoinEdge && nr.tangent) {
+      var tangent = nr.tangent;
+      var edgeId = nr.edge[0] + '|' + nr.edge[1];
+      if (v.directRejoinEdge !== edgeId || !v.directRejoinDir) {
+        v.directRejoinEdge = edgeId;
+        v.directRejoinDir = (v.fx * tangent.x + v.fz * tangent.z) >= 0 ? 1 : -1;
+      }
+      dir = v.directRejoinDir;
+      var rightX = -tangent.z * dir, rightZ = tangent.x * dir;
+      signed = (v.x - nr.point.x) * rightX + (v.z - nr.point.z) * rightZ;
+      /* Aim along the road in its right lane, not at the centerline:
+         placeImmediate() uses that same side when traffic resumes. */
+      targetX = nr.point.x + rightX * LANE + tangent.x * dir * 8;
+      targetZ = nr.point.z + rightZ * LANE + tangent.z * dir * 8;
+      align = (v.fx * tangent.x + v.fz * tangent.z) * dir;
+    } else if (v.directMode === 'return') {
+      var fallback = directReturnFallback(pp);
+      if (fallback) { targetX = fallback.x; targetZ = fallback.z; }
+      v.directRejoinDir = 0;
+      v.directRejoinEdge = '';
+    }
+    var dx = targetX - v.x, dz = targetZ - v.z;
+    var targetDistance = Math.sqrt(dx * dx + dz * dz);
+    var current = Math.atan2(-v.fx, -v.fz);
+    var desired = targetDistance > 0.01 ? Math.atan2(-dx, -dz) : current;
+    var maxTurn = DIRECT_TURN * dt;
+    var look = Math.min(10, 3 + v.speed * 0.45);
+    var best = null, bestScore = Infinity;
+    var offsets = [-1.2, -0.6, -0.3, 0, 0.3, 0.6, 1.2];
+    for (var k = 0; k < offsets.length; k++) {
+      /* Look wide for a way around, then ease toward it at DIRECT_TURN.
+         Only scanning the next frame's small arc deadlocks at a wall. */
+      var heading = current + offsets[k];
+      if (!directPathClear(v, heading, look)) continue;
+      var score = Math.abs(angleDirect(desired - heading)) + Math.abs(offsets[k]) * 0.08;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { heading: heading, turn: offsets[k] };
+      }
+    }
+    var blocked = !best;
+    if (blocked) {
+      best = { heading: current, turn: 0 };
+    } else {
+      best.turn = clampDirect(angleDirect(best.heading - current), -maxTurn, maxTurn);
+      best.heading = current + best.turn;
+    }
+    var advanceClear = directPathClear(v, best.heading, 1.5);
+    var targetSpeed = Math.min(target, v.directMode === 'return' ? 6 : 12);
+    if (blocked || !advanceClear) targetSpeed = 0;
+    var stopGap = 0;
+    if (v.directMode === 'intercept') {
+      var fi = Math.max(0, Math.min(FOLLOW_GAP.length - 1, state.wanted - 1));
+      var slowPlayer = playerSpeed() * 3.6 < CATCH_KMH;
+      /* Stop just inside catch range; stopping on the boundary itself
+         would leave checkBusted waiting forever. */
+      stopGap = slowPlayer ? Math.max(0, CATCH_RADIUS - 1) : FOLLOW_GAP[fi];
+      var playerDistance = Math.sqrt((pp.x - v.x) * (pp.x - v.x) +
+        (pp.z - v.z) * (pp.z - v.z));
+      if (playerDistance < stopGap + FOLLOW_TAPER) {
+        targetSpeed = Math.min(targetSpeed,
+          Math.max(0, (playerDistance - stopGap) * 1.5));
+      }
+    } else if (rejoinEdge) {
+      targetSpeed = Math.min(targetSpeed, Math.max(0, (LANE - signed) * 1.5 + 1));
+      if (!blocked && advanceClear) targetSpeed = Math.max(targetSpeed, DIRECT_CREEP);
+    }
+    var dv = targetSpeed - v.speed;
+    v.speed += clampDirect(dv, -DIRECT_BRAKE * dt, DIRECT_ACCEL * dt);
+    v.speed = Math.max(0, v.speed);
+    var step = v.speed * dt;
+    if (v.directMode === 'intercept') {
+      var pd = Math.sqrt((pp.x - v.x) * (pp.x - v.x) +
+        (pp.z - v.z) * (pp.z - v.z));
+      step = Math.min(step, Math.max(0, pd - stopGap));
+    } else if (rejoinEdge && targetDistance > 0.5) {
+      step = Math.min(step, Math.max(0, targetDistance - 0.5));
+    }
+    if (blocked || !advanceClear) step = 0;
+    if (step < v.speed * dt) v.speed = step / dt;
+    if (step > 0 || !advanceClear || v.directMode === 'return') {
+      v.fx = -Math.sin(best.heading);
+      v.fz = -Math.cos(best.heading);
+      if (step > 0) {
+        v.x += v.fx * step;
+        v.z += v.fz * step;
+        if (v.mesh) v.mesh.position.set(v.x, 0, v.z);
+      }
+      if (v.mesh) v.mesh.rotation.y = best.heading + (v.knockYaw || 0);
+    }
+    if (v.directMode === 'return' && rejoinEdge && nr.dist <= LANE + DIRECT_REJOIN &&
+        signed > LANE - DIRECT_REJOIN && align > DIRECT_ALIGN) {
+      if (directPathClear(v, Math.atan2(-v.fx, -v.fz), 3)) {
+        detachDirect(v, nr, dir);
+      }
+    }
+  }
+
+  function driveDirectCruisers(dt, pp, target) {
+    for (var i = 0; i < cruisers.length; i++) {
+      var v = cruisers[i];
+      if (v.dead || !v.directPursuit) continue;
+      driveDirect(v, dt, pp, target);
+      if (RC.traffic && typeof RC.traffic.finishDirectVehicle === 'function') {
+        RC.traffic.finishDirectVehicle(v, dt);
+      }
+    }
+  }
+
   function edgeTowardPoint(from, pp) {
     /* Already at the player's node: take the edge that stays closest. */
     var list = incident[from] || [];
@@ -753,7 +1101,7 @@ RC.police = (function () {
     if (!target) return;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
-      if (v.dead) continue;
+      if (v.dead || v.directPursuit) continue;
       if (v.edge === v.myEdge) continue;
       v.myEdge = v.edge;
       var atNode = v.dir > 0 ? v.edge.a : v.edge.b;
@@ -821,8 +1169,12 @@ RC.police = (function () {
      traffic ahead so cruisers never drive through other cars. At high
      stars a cruiser ahead of the player within block range slows to
      BLOCK_SLOW of the player speed — a rolling roadblock. */
-  function matchSpeeds(dt, pp) {
-    var target = pursuitTarget();
+  function matchSpeeds(dt, pp, target) {
+    var graphCruiser = false;
+    for (var g = 0; g < cruisers.length; g++) {
+      if (!cruisers[g].dead && !cruisers[g].directPursuit) { graphCruiser = true; break; }
+    }
+    if (!graphCruiser) return;
     var list = (RC.traffic && RC.traffic.vehicles) || [];
     var pf = playerForward();
     var fi = Math.max(0, Math.min(FOLLOW_GAP.length - 1, state.wanted - 1));
@@ -831,7 +1183,7 @@ RC.police = (function () {
     var slowPlayer = playerSpeed() * 3.6 < CATCH_KMH;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
-      if (v.dead) continue;
+      if (v.dead || v.directPursuit) continue;
       var t = target;
       var rx = v.x - pp.x, rz = v.z - pp.z;
       if (state.wanted >= BLOCK_STARS) {
@@ -1025,6 +1377,7 @@ RC.police = (function () {
   function init(s) {
     scene = s || null;
     buildGraph();
+    buildDirectGrid();
   }
 
   function reset() {
@@ -1045,8 +1398,11 @@ RC.police = (function () {
     var pp = playerPos();
     if (!pp) return;
     checkSpeeding(dt);
+    var target = cruisers.length ? pursuitTarget() : 0;
+    updateDirectModes(pp);
     steerCruisers(pp);
-    matchSpeeds(dt, pp);
+    matchSpeeds(dt, pp, target);
+    driveDirectCruisers(dt, pp, target);
     checkLingering(dt, pp);
     updateRoadblocks(dt, pp);
     flashLights();
