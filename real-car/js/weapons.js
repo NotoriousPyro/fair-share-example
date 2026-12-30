@@ -422,16 +422,21 @@ RC.weapons = (function () {
   function triggerFlash() {
     var f = ensureFlash();
     if (!f) return;
-    camera.updateMatrixWorld();
-    var p = new THREE.Vector3(MUZZLE.x, MUZZLE.y, MUZZLE.z);
-    camera.localToWorld(p);
-    var gun = gunPose();
-    if (gun) p.copy(gun.pos);
-    f.mesh.position.copy(p);
-    f.mesh.lookAt(camera.position);
-    f.mesh.visible = true;
-    f.mesh.material.opacity = 0.95;
-    f.light.position.copy(p);
+    var held = RC.player && RC.player.heldPistol;
+    f.held = held;
+    f.mesh.visible = !held;
+    if (held) {
+      held.userData.flash.material.opacity = 1;
+      held.userData.flash.visible = true;
+      held.userData.muzzle.getWorldPosition(f.light.position);
+    } else {
+      var gun = gunPose();
+      var p = gun ? gun.pos : camera.localToWorld(new THREE.Vector3(MUZZLE.x, MUZZLE.y, MUZZLE.z));
+      f.mesh.position.copy(p);
+      f.mesh.lookAt(camera.position);
+      f.mesh.material.opacity = 0.95;
+      f.light.position.copy(p);
+    }
     f.light.intensity = 2.2;
     f.t = FLASH_TIME;
   }
@@ -949,9 +954,17 @@ RC.weapons = (function () {
     if (flash && flash.t > 0) {
       flash.t -= dt;
       var k = Math.max(0, flash.t / FLASH_TIME);
-      flash.mesh.material.opacity = 0.95 * k;
+      if (flash.held) {
+        if (flash.held !== RC.player.heldPistol) flash.t = k = 0;
+        flash.held.userData.muzzle.getWorldPosition(flash.light.position);
+        flash.held.userData.flash.material.opacity = k;
+      } else {
+        flash.mesh.material.opacity = 0.95 * k;
+      }
       flash.light.intensity = 2.2 * k;
       if (flash.t <= 0) {
+        if (flash.held) flash.held.userData.flash.visible = false;
+        flash.held = null;
         flash.mesh.visible = false;
         flash.light.intensity = 0;
       }
