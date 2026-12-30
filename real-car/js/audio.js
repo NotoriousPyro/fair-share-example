@@ -3,7 +3,7 @@
  * audio files; everything is oscillators and generated noise.
  *
  * Interface (kept from the skeleton): RC.audio = { init(), engine(rpm),
- * siren(type), crash(), click(), updateSkid(state), horn(down),
+ * siren(type), crash(), click(), arrest(name), updateSkid(state), horn(down),
  * setMuted(bool), isMuted(), engineInfo(), sirenInfo(), skidInfo() }.
  *
  * init() binds a one-time autoplay unlock: on the first pointer/key
@@ -356,6 +356,7 @@ RC.audio = (function () {
       if (st === lastAppState) return;
       lastAppState = st;
       if (st !== 'play') stopPlayerSounds();
+      if (st === 'pause') stopArrestSounds();
       if (st === 'pause' && voice) {
         lastRpm = 0;
         stopVoice();
@@ -640,7 +641,8 @@ RC.audio = (function () {
     }
     var changed = lastMode && mode !== lastMode;
     lastMode = mode;
-    if (changed) {
+    /* An arrest plays its own door: getting pulled out is no second one. */
+    if (changed && audioCtx().currentTime - arrestAt > ARREST_DOOR_GAP) {
       /* Latch, low door-panel impact and a short muffled rattle. */
       var t = audioCtx().currentTime;
       fadePlayerVoices();
@@ -733,6 +735,95 @@ RC.audio = (function () {
       filter: { type: 'bandpass', freq: 2600, q: 0.8 } });
   }
 
+  /* The sounds of an arrest beside the car, by name:
+   *   'doorOpen'  0.7 s — handle, latch, the door swings to its stop
+   *   'doorClose' 0.4 s — the door swings shut, panel thump and latch
+   *   'pullOut'   1.4 s — clothes against the seat, then shoes on asphalt
+   *   'cuffs'     1.2 s — two ratchets, each ending in a lock snap
+   * One call plays one sound; other names do nothing. They are heard over
+   * the idling engine, about as strong as the ordinary car door, and stay
+   * below a siren close by. */
+  var ARREST_LEVEL = 4;       /* on every peak below */
+  var ARREST_DOOR_GAP = 4;    /* s without the ordinary door sound */
+  var arrestVoices = [];
+  var arrestAt = -Infinity;
+
+  function stopArrestSounds() {
+    while (arrestVoices.length) arrestVoices.pop().stop(0.03);
+    arrestAt = -Infinity;
+  }
+
+  var ARREST = {
+    doorOpen: function (noise, tone) {
+      noise(0, 0.035, 0.07, 'bandpass', 2300, 1500, 1.4);
+      noise(0.09, 0.05, 0.11, 'bandpass', 1500, 900, 1.2);
+      tone(0.09, 0.09, 0.02, 'triangle', 210, 120);
+      noise(0.16, 0.38, 0.022, 'bandpass', 420, 800, 0.8, 0.16);   /* swing */
+      noise(0.54, 0.13, 0.065, 'lowpass', 900, 350, 1);            /* stop */
+      tone(0.54, 0.13, 0.02, 'sine', 125, 70);
+    },
+    doorClose: function (noise, tone) {
+      noise(0, 0.22, 0.03, 'bandpass', 500, 1000, 0.8, 0.17);
+      tone(0.2, 0.22, 0.022, 'sine', 135, 55);
+      noise(0.2, 0.17, 0.075, 'lowpass', 950, 300, 1.2);
+      noise(0.215, 0.04, 0.08, 'bandpass', 1900, 1300, 1.2);
+      noise(0.29, 0.12, 0.025, 'bandpass', 950, 700, 2);           /* rattle */
+    },
+    pullOut: function (noise, tone) {
+      /* start, length, peak, pitch of each rub of cloth */
+      [[0, 0.20, 0.035, 1500], [0.17, 0.26, 0.045, 2100],
+       [0.40, 0.18, 0.045, 1300], [0.54, 0.32, 0.05, 1900],
+       [0.82, 0.24, 0.04, 1500]].forEach(function (c) {
+        noise(c[0], c[1], c[2], 'bandpass', c[3], c[3] * 0.65, 0.7, c[1] * 0.4);
+      });
+      tone(0.3, 0.14, 0.03, 'sine', 95, 65);                       /* seat */
+      [0.78, 1.0, 1.24].forEach(function (at, i) {
+        noise(at, 0.11, 0.075 - i * 0.01, 'lowpass', 560, 300, 1.4);
+        noise(at + 0.02, 0.10, 0.03, 'bandpass', 1700, 1200, 0.8, 0.03);
+      });
+    },
+    cuffs: function (noise, tone) {
+      [0, 0.68].forEach(function (at) {
+        for (var i = 0; i < 7; i++) {                              /* ratchet */
+          var t = at + i * 0.05 - i * i * 0.0018;
+          noise(t, 0.022, 0.05 + i * 0.004, 'bandpass', 3400 + i * 90, 0, 3);
+          tone(t, 0.028, 0.010, 'triangle', 2650 + i * 45, 0);
+        }
+        var snap = at + 0.33;
+        noise(snap, 0.05, 0.12, 'bandpass', 2500, 1700, 1.5);
+        tone(snap, 0.20, 0.012, 'sine', 3130, 0);                  /* steel ring */
+        tone(snap, 0.15, 0.008, 'sine', 4720, 0);
+        tone(snap, 0.05, 0.05, 'triangle', 420, 240);
+      });
+    }
+  };
+
+  function arrest(name) {
+    var s = synth();
+    if (!contextReady(s) || muted || !ARREST.hasOwnProperty(name)) return;
+    var t0 = audioCtx().currentTime;
+    var vary = 0.95 + Math.random() * 0.1;    /* never twice the same */
+    arrestVoices = arrestVoices.filter(function (v) { return !v.stopped; });
+    arrestAt = t0;
+    function opts(at, dur, peak, attack) {
+      attack = attack || 0.005;
+      return { when: t0 + at, dur: dur, peak: peak * ARREST_LEVEL, attack: attack,
+        release: Math.max(0.005, (dur - attack) * 0.85) };
+    }
+    ARREST[name](function (at, dur, peak, type, freq, freqEnd, q, attack) {
+      var o = opts(at, dur, peak, attack);
+      o.rate = vary;
+      o.filter = { type: type, freq: freq * vary, freqEnd: freqEnd * vary, q: q };
+      arrestVoices.push(s.noiseVoice(o));
+    }, function (at, dur, peak, type, freq, freqEnd) {
+      var o = opts(at, dur, peak);
+      o.type = type;
+      o.freq = freq * vary;
+      o.freqEnd = freqEnd * vary;
+      arrestVoices.push(s.oscVoice(o));
+    });
+  }
+
   function click() {
     var s = synth();
     if (!s) return;
@@ -759,7 +850,7 @@ RC.audio = (function () {
 
   function setMuted(m) {
     muted = !!m;
-    if (muted) stopPlayerSounds();
+    if (muted) { stopPlayerSounds(); stopArrestSounds(); }
     var s = synth();
     if (s) s.setMuted(muted);
   }
@@ -1026,6 +1117,7 @@ RC.audio = (function () {
     crash: crash,
     explosion: explosion,
     click: click,
+    arrest: arrest,
     updateSkid: updateSkid,
     skidInfo: skidInfo,
     horn: horn,

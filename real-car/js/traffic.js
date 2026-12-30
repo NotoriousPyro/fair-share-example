@@ -760,7 +760,7 @@ RC.traffic = (function () {
   }
 
   /* is the intersection box around nodeId free of other vehicles? */
-  function boxClear(nodeId, self, ignoreSameWaySirens, lookAhead) {
+  function boxClear(nodeId, self, ignoreSameWaySirens, lookAhead, passStanding) {
     var nd = nodes[nodeId];
     if (!nd) return true;
     var r = (nodeWidth[nodeId] || 12) / 2 + 2;
@@ -775,6 +775,7 @@ RC.traffic = (function () {
       if (ignoreSameWaySirens && o.mesh && o.mesh.userData &&
           o.mesh.userData.sirenActive &&
           self.fx * o.fx + self.fz * o.fz > 0.5) continue;
+      if (passStanding && !(o.speed > 0.3)) continue;
       var dx = o.x - nd.x, dz = o.z - nd.z;
       if (dx * dx + dz * dz < r * r) return false;
       /* Check the nearest point on the other car's path during braking.
@@ -891,12 +892,52 @@ RC.traffic = (function () {
      is not free it waits; the keep-distance block below holds it
      there. Dormant until dispatch sets userData.sirenActive. Returns
      the swerve target to hold this frame, 0 when not overtaking. */
+  function playerParked(pp) {
+    return !!(pp && RC.car && RC.car.state && Math.abs(RC.car.state.speed || 0) < 2);
+  }
+
+  /* How far a car pulls over to the right when both lanes are full: on a
+     narrow road with two wheels on the verge, or no unit fits between. */
+  function pullOver(cls) {
+    return Math.max(1.9, widthOf(cls) / 2 - LANE - 1.0);
+  }
+
+  /* A car of the other lane that has pulled over for siren unit u. */
+  function madeRoom(w, u) {
+    return w.yieldTo === u && w.dir !== u.dir &&
+      (w.swerve || 0) > pullOver(w.edge.class) - 0.1;
+  }
+
+  /* Both lanes full: a siren unit that has waited 3 s behind something
+     (laneWait) gets the standing cars of the other lane to pull over too,
+     until it is past them. Returns the unit. */
+  function oncomingSiren(v, f) {
+    if (v.speed > 3 || v.turn || dispatched(v) || v.type === 'cruiser') return null;
+    for (var i = 0; i < vehicles.length; i++) {
+      var u = vehicles[i];
+      if (u.dead || !(u.laneWait > 3) || u.edge !== v.edge || u.dir === v.dir || !dispatched(u)) continue;
+      var a = (u.x - v.x) * f.x + (u.z - v.z) * f.z;
+      if (a > -YIELD_PAST && a < 45) return u;
+    }
+    return null;
+  }
+
   function overtakeSwerve(v, f, pp) {
     var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
     if (!v.emergency || !sirenOn) { v.overtake = null; return 0; }
+    /* In a turn, what is ahead may stand in any lane of the next road:
+       start no pass there, or both wait for each other. */
+    if (v.turn && (v.swerve || 0) > -1.0) { v.overtake = null; return 0; }
     var blocker = v.overtake;
     if (blocker === 'player' && !pp) blocker = v.overtake = null;
     if (blocker && blocker !== 'player' && roadDead(blocker)) blocker = v.overtake = null;
+    /* past this one: look at once for the next, also for one beside me
+       while still out, so as not to cut back into it */
+    if (blocker) {
+      var was = blocker === 'player' ? pp : blocker;
+      if ((was.x - v.x) * f.x + (was.z - v.z) * f.z < -5) blocker = v.overtake = null;
+    }
+    var from = (v.swerve || 0) < -1.0 ? -5 : 0;
     if (!blocker) {
       /* Look far enough ahead to commit before the player avoidance
          would steer this unit right (siren units do not pull right for
@@ -914,7 +955,7 @@ RC.traffic = (function () {
         var oa = ox * f.x + oz * f.z;
         var ol = ox * -f.z + oz * f.x + out;
         /* in my lane or pulled right to yield, not in the oncoming lane */
-        if (oa > 0 && ol > -1.5 && ol < 3.0) { best = o; bestD = od; }
+        if (oa > from && ol > -1.5 && ol < 3.0) { best = o; bestD = od; }
       }
       if (pp) {
         var px = pp.x - v.x, pz = pp.z - v.z;
@@ -927,7 +968,7 @@ RC.traffic = (function () {
            a traffic vehicle's lane discipline — give the player a wider
            berth than vehicles; at 1.2 m left (pl = -2.95) the player is
            clear of this lane and is not acquired */
-        if (pd < bestD && pa > 0 && pl > -2.7 && pl < 3.0 && ps < 2) { best = 'player'; bestD = pd; }
+        if (pd < bestD && pa > from && pl > -2.7 && pl < 3.0 && ps < 2) { best = 'player'; bestD = pd; }
       }
       if (best) v.overtake = blocker = best;
     }
@@ -954,11 +995,27 @@ RC.traffic = (function () {
        measured from my lane center (swerve removed), so it stays in
        view while I move left; the outer bound leaves parallel roads
        out. Cars in my own lane do not occupy the lane I swerve into. */
+    var besideOncoming = -Infinity;
+    for (var k = 0; k < roadCount(); k++) {
+      var y = roadAt(k);
+      if (roadDead(y) || !madeRoom(y, v)) continue;
+      var yl = (y.x - v.x) * -f.z + (y.z - v.z) * f.x + (v.swerve || 0);
+      besideOncoming = Math.max(besideOncoming, yl + 2.35);
+    }
+    /* the player parked in the other lane before or beside the blocker:
+       no way past there, so stay in (or go back to) my own lane */
+    if (blocker !== 'player' && playerParked(pp)) {
+      var hx = pp.x - v.x, hz = pp.z - v.z, ha = hx * f.x + hz * f.z;
+      var hl = hx * -f.z + hz * f.x + (v.swerve || 0);
+      if (ha > 0 && ha < ba + 12 && hl <= -2.7 && hl > -6) return 0;
+    }
     if ((v.swerve || 0) > -LANE) {
+      /* no room between the two even so */
+      if (besideOncoming > bx * -f.z + bz * f.x + (v.swerve || 0) - 2.25) return 0;
       var passTime = (v.swerve || 0) > -0.2 ? 6 : 4.5;   /* s; less once under way */
       for (var j = 0; j < roadCount(); j++) {
         var w = roadAt(j);
-        if (w === v || roadDead(w) || w === blocker) continue;
+        if (w === v || roadDead(w) || w === blocker || madeRoom(w, v)) continue;
         var wx = w.x - v.x, wz = w.z - v.z;
         var wa = wx * f.x + wz * f.z;
         var wl = wx * -f.z + wz * f.x + (v.swerve || 0);
@@ -979,7 +1036,15 @@ RC.traffic = (function () {
     var bl = bx * -f.z + bz * f.x + (v.swerve || 0);
     var maxLeft = widthOf(v.edge.class) / 2 + LANE - 1.0;
     var passTarget = Math.min(bl - 2.6, -2 * LANE);
+    /* the player standing close to the blocker is passed in the same go */
+    if (blocker !== 'player' && playerParked(pp)) {
+      var qx = pp.x - v.x, qz = pp.z - v.z, qa = qx * f.x + qz * f.z;
+      var ql = qx * -f.z + qz * f.x + (v.swerve || 0);
+      if (qa > -5 && qa < ba + 15 && ql > -2.7 && ql < 3.0) passTarget = Math.min(passTarget, ql - 2.6);
+    }
     if (passTarget < -maxLeft) passTarget = -maxLeft;
+    /* between the blocker and a car that has pulled over in the other lane */
+    if (passTarget < besideOncoming) passTarget = besideOncoming;
     return passTarget;
   }
 
@@ -1244,6 +1309,13 @@ RC.traffic = (function () {
     var cls = v.edge.class;
     var target = SPEEDS[cls] || 12;
     if (v.burning) target = 0;       /* brake to a stop before the boom */
+    var waitingUnit = oncomingSiren(v, f);
+    if (waitingUnit) {
+      v.yieldTo = waitingUnit;
+      v.swerveTarget = pullOver(cls);
+      v.speed = 0;
+      return;
+    }
 
     /* intersection approach: lights + reduced speed through the box */
     var distToNode = poly.len - v.progress;
@@ -1269,6 +1341,7 @@ RC.traffic = (function () {
     var stopDist = lineDist + 0.2 + 0.5 + halfLen;
     var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
     v.sirenStopSpeed = null;
+    if (v.turn || distToNode > 30) v.boxWait = 0;
     /* Leaving H4, the ramp shares the northbound lane before it bends
        across southbound traffic 37 m into the loop. Keep the nose in
        our lane until there is time to clear the crossing from rest. */
@@ -1323,7 +1396,11 @@ RC.traffic = (function () {
            this frame's braking limit with the police pursuit boost. */
         var approachSpeed = Math.max(v.speed, v.pursuitReal || 0);
         if (distToNode - halfLen > lineDist &&
-            (yieldRamp || !boxClear(endNode, v, true, approachSpeed / BRAKE))) {
+            (yieldRamp || !boxClear(endNode, v, true, approachSpeed / BRAKE, v.boxWait > 5))) {
+          /* A car stuck in the junction would hold the unit for good: after
+             5 s it goes round those that stand, and the distance keeping
+             below still stops it for one in its way. */
+          if (v.speed < 0.3) v.boxWait = (v.boxWait || 0) + dt;
           var lineRoom = distToNode - stopDist;
           /* A new obstruction can appear after the nose has already
              entered the bumper gap. Use what remains up to the stripe. */
@@ -1489,6 +1566,16 @@ RC.traffic = (function () {
                 2.3 * Math.abs(ux * nlx + uz * nlz);
       turned = Math.abs(ux * f.x + uz * f.z) < 0.87;
     }
+    if (!sirenUnit || v.speed > 4) v.stoodFor = 0;
+    else if (v.speed < 0.3) v.stoodFor = (v.stoodFor || 0) + dt;
+    /* stood for a while although the parked player leaves room beside me */
+    if (v.stoodFor > 5 && !passingPlayer && playerParked(pp)) {
+      passingPlayer = Math.abs((pp.x - v.x) * -f.z + (pp.z - v.z) * f.x) > 2.3;
+    }
+    /* out in the other lane, with the parked player well to the right */
+    if (sirenUnit && (v.swerve || 0) < -1.0 && !passingPlayer && playerParked(pp)) {
+      passingPlayer = (pp.x - v.x) * -f.z + (pp.z - v.z) * f.x - latHalf > 1.2;
+    }
     if (pp && !passingPlayer && RC.car && RC.car.state && typeof RC.car.state.heading === 'number') {
       var cst = RC.car.state;
       var pvx = -Math.sin(cst.heading) * cst.speed;
@@ -1613,7 +1700,10 @@ RC.traffic = (function () {
          exactly. The turned clause stops for any body within a car
          width plus margin of this car's corridor. */
       var nearL = plSigned + latHalf, nearR = plSigned - latHalf;
-      var inStop = (nearL > stopLeft + 1.05 && nearR < 1.55) ||
+      /* a siren unit still a little out counts from its lane, as the
+         overtake does, or it stops for a car that neither of them passes */
+      var out = sirenUnit ? Math.min(0, v.swerve || 0) : 0;
+      var inStop = (nearL + out > stopLeft + 1.05 && nearR < 1.55) ||
                    (turned && nearL > -1.25 && nearR < 1.25);
       if (dist < 4.2 + Math.max(0, latHalf - 1.05) && ahead > -0.5 && inStop) {
         if (midOvertake) v.swerveTarget = v.swerve;   /* hold the pass lane */
@@ -1633,9 +1723,11 @@ RC.traffic = (function () {
          a peripheral obstacle and its collision projection swerves it
          clear instead of stopping dead and deadlocking the junction. */
       var slowLeft = sirenUnit ? -2.7 : -1.0;
-      var inSlow = (nearL > slowLeft + 1.05 && nearR < 2.15) ||
+      var inSlow = (nearL + out > slowLeft + 1.05 && nearR < 2.15) ||
                    (turned && nearL > -1.25 && nearR < 1.25);
-      if (sirenOn && ahead > 0 && (inSlow || (distToNode < 10 && dist < 9 && !v.overtake))) {
+      if (sirenOn && ahead > 0 && (inSlow ||
+          (distToNode < 10 && dist < 9 && !v.overtake &&
+           !(playerParked(pp) && (nearL < -1.25 || nearR > 1.25))))) {
         var playerRoom = Math.max(0, dist - 5.5);
         target = Math.min(target, Math.sqrt(2 * BRAKE * playerRoom));
       }
@@ -1661,6 +1753,9 @@ RC.traffic = (function () {
         if (ev === v || ev.dead || !ev.emergency) continue;
         if (!ev.mesh || !ev.mesh.userData || !ev.mesh.userData.sirenActive) continue;
         if (ev.edge !== v.edge || ev.dir !== v.dir) continue;
+        /* not in a corner: a unit that turns starts no pass, so a car
+           standing there would hold it for good */
+        if (v.turn || ev.turn) continue;
         var ydx = v.x - ev.x, ydz = v.z - ev.z;
         var yAhead = ydx * f.x + ydz * f.z;      /* I am ahead of it */
         var yLat = Math.abs(ydx * -f.z + ydz * f.x);
@@ -1689,6 +1784,10 @@ RC.traffic = (function () {
        it gets short while pulling out, and roll back if it is too short. */
     var blk = v.overtake === 'player' ? pp : v.overtake;
     var rolling = false;
+    /* not in a turn: the cars ahead there are in another road, and would
+       wait for this unit while it waits for them */
+    if (!blk || v.turn) { if (v.turn || (v.swerve || 0) > -0.5) v.laneWait = 0; }
+    else if (!ovTarget && v.speed < 0.5) v.laneWait = (v.laneWait || 0) + dt;
     if (blk) {
       var bAhead = (blk.x - v.x) * f.x + (blk.z - v.z) * f.z;
       var side = Math.max(0, (v.swerve || 0) - (ovTarget || -2 * LANE));
@@ -1774,6 +1873,8 @@ RC.traffic = (function () {
       if (ovTarget && o === v.overtake) continue;   /* paced above */
       var ox = o.x - v.x, oz = o.z - v.z;
       var od = Math.sqrt(ox * ox + oz * oz);
+      /* already inside a car that waits for me: drive out of it */
+      if (v.stoodFor > 8 && od < 4 && !(o.speed > 0.3)) continue;
       if (od > 0.01 && od < 10 + v.speed * v.speed / (2 * BRAKE)) {
         var oahead = ox * f.x + oz * f.z;
         var olateral = Math.abs(ox * -f.z + oz * f.x);

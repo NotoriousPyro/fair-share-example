@@ -28,6 +28,10 @@ RC.carLod = (function () {
   var wrapped = false;
   var tmp = new THREE.Vector3();
   var colorCache = {};             /* colormap uuid -> linear [r, g, b] */
+  var batches = {};
+  var batchFrustum = new THREE.Frustum();
+  var batchProjection = new THREE.Matrix4();
+  var batchSphere = new THREE.Sphere();
 
   var LAMP_HEIGHT = 1.8;          /* the flat lamps vanish far away; make them taller */
 
@@ -231,6 +235,139 @@ RC.carLod = (function () {
     });
   }
 
+  function hashAttribute(a) {
+    var bytes = new Uint8Array(a.array.buffer, a.array.byteOffset, a.array.byteLength);
+    var h = 2166136261;
+    for (var i = 0; i < bytes.length; i++) {
+      h ^= bytes[i];
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16);
+  }
+
+  /* Identical twin geometry and material can share one instanced draw.
+   * The color attribute stays in the key, so different paint never merges. */
+  function twinBatchKey(mesh) {
+    if (mesh.userData.lodBatchKey) return mesh.userData.lodBatchKey;
+    var g = mesh.geometry, parts = [g.type];
+    Object.keys(g.attributes).sort().forEach(function (name) {
+      var a = g.attributes[name];
+      parts.push(name, a.itemSize, a.normalized ? 1 : 0,
+        a.array.constructor.name, hashAttribute(a));
+    });
+    if (g.index) parts.push('index', g.index.array.constructor.name, hashAttribute(g.index));
+    var m = mesh.material || {};
+    parts.push(m.type, m.vertexColors ? 1 : 0, m.roughness, m.metalness,
+      m.color ? m.color.getHexString() : '', m.emissive ? m.emissive.getHexString() : '',
+      m.emissiveIntensity, m.transparent ? 1 : 0, m.opacity, m.side, m.blending,
+      m.depthWrite ? 1 : 0, m.depthTest ? 1 : 0,
+      m.map ? m.map.uuid : '', m.alphaMap ? m.alphaMap.uuid : '', m.alphaTest);
+    mesh.userData.lodBatchKey = parts.join('|');
+    return mesh.userData.lodBatchKey;
+  }
+
+  function restoreBatched() {
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i], twin = e.twin;
+      if (!twin || !twin.userData.lodBatched) continue;
+      twin.visible = e.far;
+      twin.userData.lodBatched = false;
+    }
+  }
+
+  function hierarchyVisible(o, scene) {
+    for (var p = o; p; p = p.parent) {
+      if (!p.visible) return false;
+      if (p === scene) return true;
+    }
+    return false;
+  }
+
+  function makeBatch(key, twin, scene) {
+    var capacity = Math.max(16, entries.length);
+    var mesh = new THREE.InstancedMesh(
+      twin.geometry.clone(), twin.material.clone(), capacity);
+    mesh.name = 'traffic-sedan-lod-batch';
+    /* Render-only proxy: scene rays must use the original car meshes. */
+    mesh.raycast = function () {};
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    /* Each instance is frustum-tested below; a sphere for the whole batch
+     * would either cull visible cars or draw the whole map. */
+    mesh.frustumCulled = false;
+    mesh.castShadow = twin.castShadow;
+    mesh.receiveShadow = twin.receiveShadow;
+    mesh.renderOrder = twin.renderOrder;
+    mesh.count = 0;
+    mesh.visible = false;
+    scene.add(mesh);
+    batches[key] = { mesh: mesh, geometry: mesh.geometry,
+      material: mesh.material, capacity: capacity };
+  }
+
+  function syncBatches(scene, camera, driven) {
+    var wanted = {};
+    if (scene && camera) {
+      camera.updateMatrixWorld();
+      batchProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      batchFrustum.setFromProjectionMatrix(batchProjection);
+      for (var i = 0; i < entries.length; i++) {
+        var e = entries[i], twin = e.twin;
+        /* a burnt-out car has another material: it keeps its own draw */
+        if (!twin || twin.material !== twin.userData.lodMaterial ||
+            e.group.name !== 'traffic-sedan' || !e.far ||
+            e.group === driven || !twin.visible ||
+            !twin.layers.test(camera.layers) || !hierarchyVisible(twin, scene)) continue;
+        twin.updateWorldMatrix(true, false);
+        var geometry = twin.geometry;
+        if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+        batchSphere.copy(geometry.boundingSphere).applyMatrix4(twin.matrixWorld);
+        if (!batchFrustum.intersectsSphere(batchSphere)) continue;
+        var key = twinBatchKey(twin);
+        if (!wanted[key]) wanted[key] = [];
+        wanted[key].push(twin);
+      }
+    }
+    for (var key in wanted) {
+      if (!batches[key]) makeBatch(key, wanted[key][0], scene);
+    }
+    for (key in batches) {
+      var b = batches[key], list = wanted[key] || [];
+      if (!scene || !camera || !list.length) {
+        b.mesh.count = 0;
+        b.mesh.visible = false;
+        continue;
+      }
+      if (b.mesh.parent !== scene) scene.add(b.mesh);
+      if (list.length > b.capacity) {
+        var old = b.mesh;
+        var grown = new THREE.InstancedMesh(b.geometry, b.material, list.length * 2);
+        grown.name = old.name;
+        grown.raycast = old.raycast;
+        grown.castShadow = old.castShadow;
+        grown.receiveShadow = old.receiveShadow;
+        grown.renderOrder = old.renderOrder;
+        grown.layers.mask = old.layers.mask;
+        grown.frustumCulled = false;
+        grown.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        if (old.parent) old.parent.remove(old);
+        old.dispose();
+        b.mesh = grown;
+        b.capacity = list.length * 2;
+        scene.add(grown);
+      }
+      /* The scene is at the identity transform, so world matrices are
+       * already the instance matrices its direct children need. */
+      for (var j = 0; j < list.length; j++) {
+        b.mesh.setMatrixAt(j, list[j].matrixWorld);
+        list[j].visible = false;
+        list[j].userData.lodBatched = true;
+      }
+      b.mesh.count = list.length;
+      b.mesh.instanceMatrix.needsUpdate = true;
+      b.mesh.visible = true;
+    }
+  }
+
   function build(entry) {
     /* The colormap jpeg arrives async; building before it lands would
      * bake the primitive's fallback color instead of the real livery.
@@ -252,12 +389,18 @@ RC.carLod = (function () {
       if (o.material) o.material.dispose();
     });
     mesh.visible = false;
+    mesh.userData.lodMaterial = mesh.material;
     /* All full-detail content moves under one sub-group at the group
-     * origin, so a single visibility flag swaps the whole car; local
-     * transforms are preserved exactly. */
+     * origin, so a single visibility flag swaps the whole car. Effects
+     * marked lodPersistent stay outside so they show in both versions;
+     * local transforms are preserved exactly. */
     var full = new THREE.Group();
     full.name = 'lod-full';
-    while (entry.group.children.length) full.add(entry.group.children[0]);
+    for (var i = entry.group.children.length - 1; i >= 0; i--) {
+      var child = entry.group.children[i];
+      if (child.userData.lodPersistent) continue;
+      full.add(child);
+    }
     entry.group.add(full);
     entry.group.add(mesh);
     /* Match the packed car's size exactly: the primitive shapes differ
@@ -297,8 +440,9 @@ RC.carLod = (function () {
     entries.push(entry);
   }
 
-  function evaluate(camera) {
-    if (!active()) { pending.length = 0; return; }
+  function evaluate(camera, scene) {
+    restoreBatched();
+    if (!active()) { pending.length = 0; syncBatches(scene, null, null); return; }
     /* Outside play (menu, intro cards) frames are not interaction-
      * critical, so twins build fast there and round start stays clean;
      * during play only a couple per frame, for late traffic spawns. */
@@ -308,7 +452,7 @@ RC.carLod = (function () {
       var next = pending.shift();
       if (build(next) === 'defer') { pending.push(next); break; }
     }
-    if (!camera) return;
+    if (!camera) { syncBatches(scene, null, null); return; }
     var ps = RC.player && RC.player.state;
     var driven = ps && ps.mode === 'driving' && ps.car ? ps.car.mesh : null;
     var cx = camera.position.x, cz = camera.position.z;
@@ -325,6 +469,7 @@ RC.carLod = (function () {
       e.full.visible = !far;
       e.twin.visible = far;
     }
+    syncBatches(scene, camera, driven);
   }
 
   function installWrap() {
@@ -332,8 +477,12 @@ RC.carLod = (function () {
     var r = RC.core.renderer;
     var orig = r.render.bind(r);
     r.render = function (scene, camera) {
-      evaluate(camera);
+      evaluate(camera, scene);
       orig(scene, camera);
+      /* the shared draw is for the picture only: shots and everything
+       * else that looks at the scene find each car's own twin */
+      restoreBatched();
+      for (var key in batches) batches[key].mesh.visible = false;
     };
     wrapped = true;
   }
@@ -346,7 +495,7 @@ RC.carLod = (function () {
   }
   function update() {
     installWrap();
-    evaluate(RC.camera && RC.camera.camera);
+    evaluate(RC.camera && RC.camera.camera, null);
   }
 
   return { attach: attach, update: update };

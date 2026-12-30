@@ -267,6 +267,7 @@ RC.app = (function () {
          there instead of leaving him on foot where he was arrested */
       RC.player.init();
     }
+    if (state === 'arrest' && s !== 'arrest') RC.arrest.clear();
     state = s;
     /* the on-foot touch button follows the app state (it must not
        stick out behind the main menu) */
@@ -398,6 +399,7 @@ RC.app = (function () {
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
       RC.police.update(dt);
+      if (state === 'arrest') return;
       if (RC.garage && typeof RC.garage.update === 'function') RC.garage.update(dt);
       /* weapons after police: its busted-fine watch must observe the
          transition into 'busted' on the catch frame itself */
@@ -405,6 +407,10 @@ RC.app = (function () {
       RC.missions.update(dt, RC.car.state);
       RC.hud.update(RC.car.state);
       RC.audio.engine(RC.car.state.rpm);
+    } else if (state === 'arrest') {
+      RC.arrest.update(dt);
+      /* The wallet observes the transition to busted on this frame. */
+      RC.weapons.update(dt);
     } else if (state === 'intro') {
       if (!playViewWarmedIntro) {
         playViewWarmedIntro = true;
