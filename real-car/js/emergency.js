@@ -51,9 +51,11 @@
  * it is present (RC.fire.ignite) and puts it out through the per-fire
  * seam (RC.fire.extinguish) when the engine arrives — ending a fire is
  * a dispatch decision, and only this emergency's own fire is put out.
- * Without the fire module, a documented emissive flame column (this
- * file) marks the scene instead: building origins sit at the footprint
- * center, so the column rises past typical rooftops to stay visible.
+ * The fire burns at the building wall facing the nearest road (wallSpot
+ * below), size about 6, so it is visible from the road day and night —
+ * not at the footprint center, where a small flame hides inside the
+ * walls. Without the fire module, a documented emissive flame column
+ * (this file) marks the scene instead at the same wall spot.
  * The fire module's own update(dt) must
  * be called by the frame loop for its effect to animate.
  *
@@ -265,6 +267,48 @@ RC.emergency = (function () {
     return false;
   }
 
+  /* The built placement object at (x, z), for its measured footprint
+     (userData.size = full extents; the models convention grounds every
+     building at its footprint center). */
+  function placedBuildingAt(x, z) {
+    var scene = RC.core && RC.core.scene;
+    if (!scene || typeof scene.traverse !== 'function') return null;
+    var found = null;
+    scene.traverse(function (o) {
+      if (found || !o.userData || !o.userData.size) return;
+      if (Math.abs(o.position.x - x) < 0.01 && Math.abs(o.position.z - z) < 0.01) found = o;
+    });
+    return found;
+  }
+
+  /* Where a building fire should burn: the wall facing the nearest
+     road, not the footprint center (a mid-house flame is invisible
+     from outside - rakuuna M-3880). Steps from the center towards the
+     nearest road point by the wall distance along that direction
+     (ray vs the rotated footprint box), plus a hand's width so the
+     flames lick out of the wall. Falls back to the center when the
+     built object or the road query is unavailable. */
+  function wallSpot(b) {
+    var obj = placedBuildingAt(b.x, b.z);
+    var road = (RC.world && typeof RC.world.nearestRoad === 'function')
+      ? RC.world.nearestRoad({ x: b.x, z: b.z }) : null;
+    if (!obj || !obj.userData.size || !road || !road.point) return { x: b.x, z: b.z };
+    var dx = road.point.x - b.x, dz = road.point.z - b.z;
+    var dl = Math.sqrt(dx * dx + dz * dz);
+    if (dl < 0.001) return { x: b.x, z: b.z };
+    dx /= dl; dz /= dl;
+    var rot = obj.rotation.y || 0;
+    var cs = Math.cos(rot), sn = Math.sin(rot);
+    var lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
+    var sz = obj.userData.size;
+    var tx = Math.abs(lx) > 0.0001 ? (sz.x / 2) / Math.abs(lx) : Infinity;
+    var tz = Math.abs(lz) > 0.0001 ? (sz.z / 2) / Math.abs(lz) : Infinity;
+    var reach = Math.min(tx, tz);
+    if (!isFinite(reach)) return { x: b.x, z: b.z };
+    reach += 0.3;
+    return { x: b.x + dx * reach, z: b.z + dz * reach };
+  }
+
   function raiseFire() {
     var list = (RC.data && RC.data.placements) || [];
     var buildings = [];
@@ -273,10 +317,11 @@ RC.emergency = (function () {
     }
     if (!buildings.length) return;
     var b = buildings[Math.floor(rand() * buildings.length) % buildings.length];
+    var spot = wallSpot(b);
     var e = {
-      kind: 'fire', x: b.x, z: b.z,
+      kind: 'fire', x: spot.x, z: spot.z,
       node: nearestNode(b.x, b.z),
-      size: 1 + rand() * 0.6,
+      size: 5 + rand() * 2,
       service: SERVICE_MIN + rand() * (SERVICE_MAX - SERVICE_MIN),
       phase: 'pending', vehicle: null, marker: null
     };
