@@ -52,6 +52,11 @@ RC.app = (function () {
     buildPassed();
     bindKeys();
 
+    /* The muzzle flash lamp joins before the first rendered frame, so no
+       runtime light-count change ever rebuilds shaders mid-session. */
+    if (RC.weapons && typeof RC.weapons.preloadLamp === 'function') {
+      RC.weapons.preloadLamp();
+    }
     RC.core.start(update);
     setState('menu');
   }
