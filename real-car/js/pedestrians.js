@@ -136,8 +136,12 @@ RC.pedestrians = (function () {
       '-1': { spine: 0.09, legs: -0.10, arms: -0.24, lift: 0.2249 }
     },
     'pedestrian-1': {
-      '1': { spine: -0.12, legs: 0.12, arms: 0.22, armRX: 0.17, armRY: -1.6703, lift: 0.2200 },
-      '-1': { spine: 0.07, legs: -0.12, arms: -0.23, armRX: -0.17, armRY: 1.4213, lift: 0.2056 }
+      /* folderRX/folderRY turn the carried folder flat through its own
+         bone; the arm itself keeps the plain arms hinge like every
+         other figure. folderRX = the old armRX - arms, so the folder's
+         final placement is unchanged. */
+      '1': { spine: -0.12, legs: 0.12, arms: 0.22, folderRX: -0.05, folderRY: -1.6703, lift: 0.2200 },
+      '-1': { spine: 0.07, legs: -0.12, arms: -0.23, folderRX: 0.06, folderRY: 1.4213, lift: 0.2056 }
     }
   };
 
@@ -152,11 +156,173 @@ RC.pedestrians = (function () {
     '5144-5146,5148,5159-5164,5170,5172,5176,5219,5221,5235-5237,5258-5264,5277-5280,' +
     '5282-5285,5288,5308-5322,5341-5350,5352-5355,5361-5363,5365,5368,5383,5393';
   var folderVertices = {};
+  var maxFolderVertex = 0;
   FOLDER_VERTEX_RANGES.split(',').forEach(function (range) {
     var ends = range.split('-');
     var first = Number(ends[0]), last = Number(ends[1] || ends[0]);
     for (var i = first; i <= last; i++) folderVertices[i] = true;
+    if (last > maxFolderVertex) maxFolderVertex = last;
   });
+
+  /* ---- carried-folder surgery (pedestrian-1 only) -------------------
+   * The packed folder carrier is ONE skin: the jacket surface ends at a
+   * rim on her right side and the folder surface continues from that
+   * same rim through position-duplicate vertices and a handful of
+   * mixed folder/body triangles. Binding the folder to a bone of its
+   * own therefore tears the body open unless the seam is rebuilt:
+   * - the mixed triangles are dropped, so no triangle spans the folder
+   *   bone and the body any more and nothing can streak;
+   * - the opening the folder leaves behind is closed with a liner: every
+   *   folder and mixed triangle is duplicated onto the body, welded to
+   *   the jacket rim at the shared positions and flattened onto the
+   *   torso over the folder's footprint, riding the spine weights of the
+   *   surrounding jacket and wearing its navy, so the closed opening
+   *   reads as coat, not as a hole.
+   * The result is identical for every walker of the model, so it is
+   * computed once per model and applied to each cloned geometry. */
+  var folderSurgeryCache = {};
+
+  function folderSurgery(name, geo, skinIndex, skinWeight, folderBoneIndex,
+      weightAt) {
+    var pos = geo.getAttribute('position');
+    var nrm = geo.getAttribute('normal');
+    var uv = geo.getAttribute('uv');
+    var index = geo.getIndex();
+    if (!pos || !nrm || !uv || !index) return;
+    var v0 = pos.count, t0 = index.count / 3;
+    var key = name + ':' + v0;
+    var cached = folderSurgeryCache[key];
+    if (!cached) {
+      cached = computeFolderSurgery(pos, nrm, uv, index, v0, t0,
+        skinIndex, skinWeight, folderBoneIndex, weightAt);
+      if (!cached) return;               /* unexpected mesh: leave it */
+      folderSurgeryCache[key] = cached;
+    }
+    /* apply: rebuilt index plus the appended vertices */
+    var P = [], N = [], U = [];
+    for (var i = 0; i < v0; i++) {
+      P.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+      N.push(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+      U.push(uv.getX(i), uv.getY(i));
+    }
+    var add = cached.add;
+    for (var j = 0; j < add.length; j++) {
+      P.push(add[j].p[0], add[j].p[1], add[j].p[2]);
+      N.push(add[j].n[0], add[j].n[1], add[j].n[2]);
+      U.push(add[j].u[0], add[j].u[1]);
+      for (var k = 0; k < 4; k++) {
+        skinIndex.push(add[j].si[k]);
+        skinWeight.push(add[j].sw[k]);
+      }
+    }
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+    geo.setIndex(new THREE.Uint16BufferAttribute(cached.index, 1));
+  }
+
+  function computeFolderSurgery(pos, nrm, uv, index, v0, t0,
+      skinIndex, skinWeight, folderBoneIndex, weightAt) {
+    var isFolder = function (i) { return folderVertices[i] === true; };
+    if (v0 <= maxFolderVertex || v0 + 1024 >= 65536) return null;  /* unknown mesh */
+    var ix = index.array;
+    /* triangle classes: folder-only, body-only, mixed */
+    var cls = new Array(t0);
+    for (var t = 0; t < t0; t++) {
+      var n = (isFolder(ix[t * 3]) ? 1 : 0) + (isFolder(ix[t * 3 + 1]) ? 1 : 0) +
+        (isFolder(ix[t * 3 + 2]) ? 1 : 0);
+      cls[t] = n === 3 ? 'F' : n === 0 ? 'B' : 'M';
+    }
+    /* weld positions; body vertices preferred as representatives, so a
+       position shared by jacket and folder keeps the jacket vertex */
+    var canon = {}, rep = new Array(v0);
+    var pkey = function (i) {
+      return pos.getX(i).toFixed(4) + ',' + pos.getY(i).toFixed(4) + ',' +
+        pos.getZ(i).toFixed(4);
+    };
+    for (var i = 0; i < v0; i++) {
+      var k = pkey(i);
+      if (!(k in canon) || (isFolder(canon[k]) && !isFolder(i))) canon[k] = i;
+    }
+    for (var i2 = 0; i2 < v0; i2++) rep[i2] = canon[pkey(i2)];
+
+    /* The jacket has no cloth under the carried folder: the folder shell
+       itself was that surface, joined to the jacket rim through
+       position-duplicate vertices and the mixed triangles. When the folder
+       turns away on its own bone the opening would show the unlit inside of
+       the coat. The liner below closes it: every folder and mixed triangle is
+       duplicated onto the body. Vertices at positions the jacket shares stay
+       exactly on the rim, so the liner welds to the coat; vertices over the
+       folder's own footprint are flattened onto the torso (x capped) and sunk
+       a little, so the carried folder still hides the liner while walking.
+       The duplicates ride the spine weights of the cloth around them and wear
+       the dress navy, so the closed opening reads as coat, not as a hole. The
+       original mixed triangles are dropped so nothing spans the folder bone
+       and the body any more and nothing can streak. */
+    var CAP = 0.20;    /* m: folder-shell vertices beyond this x are flattened onto the torso */
+    var SINK = 0.008;  /* m the liner tucks in, so the carried folder still hides it walking */
+    var NAVY_U = 0.4424, NAVY_V = 0.4463;
+    var add = [], linerIndex = [];
+    var linerVert = {};   /* welded representative -> appended vertex index */
+    function linerVertex(r) {
+      if (linerVert[r] !== undefined) return linerVert[r];
+      var x = pos.getX(r), y = pos.getY(r), z = pos.getZ(r);
+      if (isFolder(r)) {          /* folder-only position: flatten onto torso */
+        if (x > CAP) x = CAP;
+        x -= SINK;
+      }
+      var wv = weightAt(x, y);
+      var ni = v0 + add.length;
+      add.push({ p: [x, y, z], n: [0, 0, 0], u: [NAVY_U, NAVY_V], si: wv.si, sw: wv.sw });
+      linerVert[r] = ni;
+      return ni;
+    }
+    for (var t2 = 0; t2 < t0; t2++) {
+      if (cls[t2] === 'B') continue;
+      var a = rep[ix[t2 * 3]], b = rep[ix[t2 * 3 + 1]], c = rep[ix[t2 * 3 + 2]];
+      if (a === b || b === c || a === c) continue;
+      linerIndex.push(linerVertex(a), linerVertex(b), linerVertex(c));
+    }
+    /* Shade the liner like the coat around it: each liner vertex takes a
+       distance-weighted blend of the nearby jacket vertices' smooth normals,
+       so the closed opening catches the light as the body does instead of
+       reading as a flat dark panel stuck on the coat. */
+    var bodyIdx = [];
+    for (var bv = 0; bv < v0; bv++) if (!isFolder(bv)) bodyIdx.push(bv);
+    var NR = 0.07, NR2 = NR * NR;
+    for (var li = 0; li < add.length; li++) {
+      var lp = add[li].p;
+      var ax = 0, ay = 0, az = 0, aw = 0, bestD = 1e9, bestN = -1;
+      for (var bi = 0; bi < bodyIdx.length; bi++) {
+        var bv2 = bodyIdx[bi];
+        var dx = pos.getX(bv2) - lp[0], dy = pos.getY(bv2) - lp[1],
+          dz = pos.getZ(bv2) - lp[2];
+        var dd = dx * dx + dy * dy + dz * dz;
+        if (dd < bestD) { bestD = dd; bestN = bv2; }
+        if (dd < NR2) {
+          var w2 = 1 - dd / NR2;
+          ax += nrm.getX(bv2) * w2; ay += nrm.getY(bv2) * w2;
+          az += nrm.getZ(bv2) * w2; aw += w2;
+        }
+      }
+      var pe = add[li];
+      if (aw > 0) {
+        var pl = Math.sqrt(ax * ax + ay * ay + az * az) || 1;
+        pe.n[0] = ax / pl; pe.n[1] = ay / pl; pe.n[2] = az / pl;
+      } else if (bestN >= 0) {
+        pe.n[0] = nrm.getX(bestN); pe.n[1] = nrm.getY(bestN);
+        pe.n[2] = nrm.getZ(bestN);
+      }
+    }
+    /* rebuilt index: the liner, then the original body and folder triangles;
+       the original mixed triangles are dropped */
+    var newIndex = linerIndex.slice();
+    for (var t5 = 0; t5 < t0; t5++) {
+      if (cls[t5] === 'M') continue;
+      newIndex.push(ix[t5 * 3], ix[t5 * 3 + 1], ix[t5 * 3 + 2]);
+    }
+    return { index: newIndex, add: add };
+  }
 
   /* Spawn probability per slot, by road class: city busy, country
    * visibly fewer (proportionally random per road type). */
@@ -536,24 +702,32 @@ RC.pedestrians = (function () {
     armR.name = 'arm-r';
     armR.position.set(shoulderX, shoulderY - hipY, 0);
     spine.add(armR);
-    var bones = [spine, legL, legR, armL, armR];
+    /* the folder carrier gets a sixth bone for the folder itself,
+       under armR at the same origin: the fall can then turn the
+       folder flat without rolling the arm (which tore the body) */
+    var folderBone = null;
+    if (root.name === 'pedestrian-1') {
+      folderBone = new THREE.Bone();
+      folderBone.name = 'folder';
+      armR.add(folderBone);
+    }
+    var bones = folderBone ?
+      [spine, legL, legR, armL, armR, folderBone] :
+      [spine, legL, legR, armL, armR];
+    var folderBoneIndex = folderBone ? 5 : -1;
     /* weights, the same bands as the player figure: legs blend in
        over a 0.1 H band around the hip and split left/right smoothly
        across the middle; arms blend in by distance from the middle,
        gated above the shoes so the feet stay with the legs (the hands
        hang at |x| 0.22-0.34, clear of the thighs at 0.20); everything
-       else rides the spine, except the carried folder on armR */
+       else rides the spine, except the carried folder on its own bone */
     var pos = geo.getAttribute('position');
     var band = 0.05 * H;
     var skinIndex = [], skinWeight = [];
-    for (var i = 0; i < pos.count; i++) {
-      var x = pos.getX(i), y = pos.getY(i);
-      if (root.name === 'pedestrian-1' && folderVertices[i]) {
-        /* The carried folder follows armR so the fall can turn it flat. */
-        skinIndex.push(4, 0, 0, 0);
-        skinWeight.push(1, 0, 0, 0);
-        continue;
-      }
+    /* the weight bands as a function of position, so vertices the
+       folder-seam liner adds take the same weights as the skin
+       around them */
+    function weightsAt(x, y) {
       var wArm = smoothstep(-0.30, -0.22, y) *
         smoothstep(0.20, 0.24, Math.abs(x));
       var wLeg = smoothstep(hipY + band, hipY - band, y) * (1 - wArm);
@@ -565,10 +739,33 @@ RC.pedestrians = (function () {
       order.sort(function (a, b) { return w[b] - w[a]; });
       var sum = w[order[0]] + w[order[1]] + w[order[2]] + w[order[3]];
       if (!(sum > 0)) { order = [0, 1, 2, 3]; w[0] = 1; sum = 1; }
+      var si = [], sw = [];
       for (var k = 0; k < 4; k++) {
-        skinIndex.push(order[k]);
-        skinWeight.push(w[order[k]] / sum);
+        si.push(order[k]);
+        sw.push(w[order[k]] / sum);
       }
+      return { si: si, sw: sw };
+    }
+    for (var i = 0; i < pos.count; i++) {
+      var x = pos.getX(i), y = pos.getY(i);
+      if (folderBone && folderVertices[i]) {
+        /* The carried folder follows its own bone so the fall can turn
+           it flat without rolling the arm. */
+        skinIndex.push(folderBoneIndex, 0, 0, 0);
+        skinWeight.push(1, 0, 0, 0);
+        continue;
+      }
+      var wv = weightsAt(x, y);
+      for (var wk = 0; wk < 4; wk++) {
+        skinIndex.push(wv.si[wk]);
+        skinWeight.push(wv.sw[wk]);
+      }
+    }
+    /* rebuild the folder seam (mixed triangles dropped, body opening
+       lined) before the skin attributes are set */
+    if (folderBone) {
+      folderSurgery(root.name, geo, skinIndex, skinWeight, folderBoneIndex,
+        weightsAt);
     }
     geo.setAttribute('skinIndex',
       new THREE.Uint16BufferAttribute(skinIndex, 4));
@@ -599,6 +796,7 @@ RC.pedestrians = (function () {
        wide, so its swing caps lower; the trousered variant takes the
        full player-figure swing */
     return { spine: spine, legL: legL, legR: legR, armL: armL, armR: armR,
+      folder: folderBone,
       maxSwing: root.name === 'pedestrian-1' ? 0.32 : 0.55 };
   }
 
@@ -695,11 +893,13 @@ RC.pedestrians = (function () {
       var pose = poses && poses[side] ||
         { spine: 0, legs: 0, arms: 0, lift: FALL_LIFT };
       var from = {};
-      ['spine', 'legL', 'legR', 'armL', 'armR'].forEach(function (name) {
+      ['spine', 'legL', 'legR', 'armL', 'armR', 'folder'].forEach(function (name) {
         from[name] = walker.rig && walker.rig[name] ? walker.rig[name].rotation.x : 0;
       });
-      var fromY = { armR: walker.rig && walker.rig.armR ?
-        walker.rig.armR.rotation.y : 0 };
+      var fromY = {
+        armR: walker.rig && walker.rig.armR ? walker.rig.armR.rotation.y : 0,
+        folder: walker.rig && walker.rig.folder ? walker.rig.folder.rotation.y : 0
+      };
       walker.fall = { dx: dx, dz: dz, pose: pose, from: from, fromY: fromY };
       fleeWave(walker.x, walker.z);
     };
@@ -1166,8 +1366,13 @@ RC.pedestrians = (function () {
         restBone(w, 'legL', pose.legs, k);
         restBone(w, 'legR', pose.legs, k);
         restBone(w, 'armL', pose.arms, k);
-        restBone(w, 'armR', pose.armRX === undefined ? pose.arms : pose.armRX, k);
-        restBoneY(w, 'armR', pose.armRY || 0, k);
+        restBone(w, 'armR', pose.arms, k);
+        if (pose.folderRX !== undefined) {
+          /* the folder turns flat through its own bone; the arm keeps
+             the plain hinge so the body is not torn open */
+          restBone(w, 'folder', pose.folderRX, k);
+          restBoneY(w, 'folder', pose.folderRY || 0, k);
+        }
         w.root.position.y = w.groundY + liftK * pose.lift;
       } else {
         w.root.position.y = w.groundY + liftK * FALL_LIFT;
