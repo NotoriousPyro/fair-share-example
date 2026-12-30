@@ -894,7 +894,8 @@ RC.police = (function () {
      world also removes it from the pursuit look-ahead. */
   var DIRECT_BUILDING_NAMES = {
     hospital: 1, shop: 1, blueHouse: 1, station: 1,
-    airportHangar: 1, clinic: 1, house: 1
+    airportHangar: 1, clinic: 1, house: 1,
+    'cash-and-carry': 1
   };
   var DIRECT_NATURE_NAMES = {
     barn: 1, silo: 1, fence: 1, rail_stop: 1,
