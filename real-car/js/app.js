@@ -316,6 +316,8 @@ RC.app = (function () {
     if (RC.weapons && typeof RC.weapons.syncButton === 'function') {
       RC.weapons.syncButton();
     }
+    /* closes the shop's panel for an arrest and behind the menus */
+    if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
     var cam = RC.camera.camera;
     if (cam && s !== 'menu' && menuFovSaved && cam.fov !== menuFovSaved) {
       cam.fov = menuFovSaved;
