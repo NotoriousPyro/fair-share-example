@@ -177,6 +177,7 @@ RC.car = (function () {
 
   var tuning = DEFAULTS;
   var root = null;
+  var bodyTilt = null;
   var exterior = null;
   var interior = null;
   var wheelSpin = null;
@@ -740,18 +741,26 @@ RC.car = (function () {
     root = new THREE.Group();
     root.name = 'player-car';
 
+    bodyTilt = new THREE.Group();
+    root.add(bodyTilt);
     exterior = new THREE.Group();
     exterior.name = 'car-exterior';
+    bodyTilt.add(exterior);
     if (RC.models && RC.models.sedan) {
       var sedan = RC.models.sedan({});
       exterior.add(sedan);
+      /* Cockpit view hides the bodywork. Keep the beams and their aim
+         on the same suspension as the body in both views. */
+      (sedan.userData.headlightSpots || []).forEach(function (spot) {
+        bodyTilt.attach(spot);
+        bodyTilt.attach(spot.target);
+      });
       wheels = sedan.userData.wheels || [];
       updateLights = sedan.userData.updateLights || null;
       if (updateLights) updateLights();
     } else if (window.console) {
       console.error('RC.car: RC.models.sedan is not loaded');
     }
-    root.add(exterior);
 
     interior = buildInterior();
     root.add(interior);
@@ -789,9 +798,9 @@ RC.car = (function () {
     terrainRoll = 0;
     terrainPitch = 0;
     applyTerrain(0, true);
-    if (exterior) {
-      exterior.rotation.x = terrainPitch;
-      exterior.rotation.z = terrainRoll;
+    if (bodyTilt) {
+      bodyTilt.rotation.x = terrainPitch;
+      bodyTilt.rotation.z = terrainRoll;
     }
     for (var i = 0; i < wheels.length; i++) {
       wheels[i].rotation.y = 0;
@@ -951,9 +960,9 @@ RC.car = (function () {
     var latAccel = absV * turnRate(v) * Math.abs(steer) * grip;
     var rollMax = tuning.maxSpeed * tuning.steerHighSpeed;
     var rollDeg = tuning.bodyRoll * clamp(latAccel / rollMax, 0, 1);
-    if (exterior) {
-      exterior.rotation.x = terrainPitch;
-      exterior.rotation.z = steer * rollDeg * Math.PI / 180 + terrainRoll;
+    if (bodyTilt) {
+      bodyTilt.rotation.x = terrainPitch;
+      bodyTilt.rotation.z = steer * rollDeg * Math.PI / 180 + terrainRoll;
     }
 
     var steerVis = steer * STEER_VIS_MAX * (1 - 0.6 * clamp(absV / tuning.maxSpeed, 0, 1));
