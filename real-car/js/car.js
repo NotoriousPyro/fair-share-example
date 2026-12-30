@@ -153,6 +153,8 @@ RC.car = (function () {
   var RAM_PUSH_PER_IMPACT = 0.5;    /* m/s of forward push a rear hit gives per m/s of impact */
   var RAM_PUSH_MIN = 1.5;           /* m/s, smallest visible roll-on */
   var RAM_PUSH_MAX = 6;             /* m/s, cap on one push */
+  var RAM_FOLLOW_DIST = 5;          /* m, centre distance traffic.js keeps to the car ahead */
+  var RAM_BRAKE = 10;               /* m/s^2, the decel traffic.js brakes by (its BRAKE) */
   var KNOCK_TIME = 0.2;             /* s the sideways knock eases over, not one frame */
   var KNOCK_YAW_PER_M = 0.25;       /* rad of little turn per m of knock */
   var KNOCK_YAW_MAX = 0.12;         /* rad, cap on the turn (~7 deg) */
@@ -467,17 +469,39 @@ RC.car = (function () {
     return trafficBox;
   }
 
+  /* Room a rammed car can still roll into: centre distance to the
+     nearest vehicle ahead in its lane, minus the follow distance
+     traffic.js keeps. Null when the lane ahead is empty. */
+  function roomAhead(v) {
+    var vs = (RC.traffic && RC.traffic.vehicles) || [];
+    var best = null;
+    for (var i = 0; i < vs.length; i++) {
+      var o = vs[i];
+      if (!o || o === v || o.dead) continue;
+      var ox = o.x - v.x, oz = o.z - v.z;
+      var od = Math.sqrt(ox * ox + oz * oz);
+      if (od < 0.01) continue;
+      /* the follow gate's lane test: ahead along its forward, within
+         2.5 m to the side */
+      if (ox * v.fx + oz * v.fz > 0 && Math.abs(ox * -v.fz + oz * v.fx) < 2.5) {
+        if (best === null || od < best) best = od;
+      }
+    }
+    return best === null ? null : best - RAM_FOLLOW_DIST;
+  }
+
   /* A rammed traffic car visibly reacts: a hit from behind pushes it
-     forward so it rolls on, a head-on hit still costs it speed, and
-     the sideways shove eases over KNOCK_TIME with a little turn
-     instead of jumping in one frame. Writes go to the public vehicle
-     object, not to traffic.js — that module owns the recovery: it
-     re-accelerates toward its target speed, eases the swerve back
-     into the lane at 2.5 m/s, and adds v.knockYaw to the heading, so
-     the car resumes its route on its own. Called at most once per
-     crash report (0.3 s apart); a repeat report restarts the ease
-     from the current swerve. (nx, nz) is the contact normal, out of
-     the hit car toward the player. */
+     forward so it rolls on (capped by the room left to the car ahead,
+     so a ram into a queue never shoves it through the leader), a
+     head-on hit still costs it speed, and the sideways shove eases
+     over KNOCK_TIME with a little turn instead of jumping in one
+     frame. Writes go to the public vehicle object, not to traffic.js
+     — that module owns the recovery: it re-accelerates toward its
+     target speed, eases the swerve back into the lane at 2.5 m/s, and
+     adds v.knockYaw to the heading, so the car resumes its route on
+     its own. Called at most once per crash report (0.3 s apart); a
+     repeat report restarts the ease from the current swerve. (nx, nz)
+     is the contact normal, out of the hit car toward the player. */
   function rammedVehicleReacts(v, impact, nx, nz) {
     var rvx = -v.fz, rvz = v.fx;           /* its right, as placeVehicle uses */
     var s = -(nx * rvx + nz * rvz);         /* the push is -n: away from the player */
@@ -493,6 +517,16 @@ RC.car = (function () {
     if (fwd > 0) {
       v.speed = (v.speed || 0) + fwd *
         clamp(impact * RAM_PUSH_PER_IMPACT, RAM_PUSH_MIN, RAM_PUSH_MAX);
+      /* Never shove it into the car ahead: cap the speed at what it
+         can still shed over the room left, on the same braking curve
+         traffic.js follows, so a ram into a queue rolls the car up
+         behind the leader instead of through it. An empty lane ahead
+         leaves the push untouched. */
+      var room = roomAhead(v);
+      if (room !== null) {
+        var cap = Math.sqrt(2 * RAM_BRAKE * Math.max(0, room));
+        if (v.speed > cap) v.speed = cap;
+      }
     } else {
       v.speed = Math.max(0, (v.speed || 0) -
         clamp(impact * RAM_SPEED_LOSS, RAM_SPEED_MIN, RAM_SPEED_MAX));
