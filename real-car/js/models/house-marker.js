@@ -6,7 +6,7 @@ RC.models = RC.models || {};
 RC.models.houseMarker = (function () {
   'use strict';
 
-  var plaque;
+  var plaque, border;
 
   function build() {
     var canvas = document.createElement('canvas');
@@ -53,12 +53,39 @@ RC.models.houseMarker = (function () {
     return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: face }));
   }
 
+  /* A luminous strip inset around the leaf stays legible from the road.
+     Bake the glow into the texture so it needs no additional lights. */
+  function buildBorder() {
+    var canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 512;
+    var ctx = canvas.getContext('2d');
+    ctx.shadowColor = '#00ff87';
+    ctx.shadowBlur = 15;
+    ctx.strokeStyle = '#00ff73';
+    ctx.lineWidth = 26;
+    ctx.strokeRect(15, 15, 226, 482);
+    ctx.strokeStyle = '#9effc7';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(15, 15, 226, 482);
+    var texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.Mesh(new THREE.PlaneGeometry(0.94, 2.06),
+      new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false }));
+  }
+
   return function houseMarker() {
-    if (!plaque) plaque = build();
-    var marker = plaque.clone();
+    if (!plaque) {
+      plaque = build();
+      border = buildBorder();
+    }
+    var marker = new THREE.Group();
     marker.name = 'house-marker';
-    marker.position.set(0.48, 1.42, 0.044);
-    marker.userData.size = { x: 0.64, z: 0.024, height: 0.24 };
+    marker.position.set(0.48, 1.04, 0.032);
+    var sign = plaque.clone();
+    sign.position.set(0, 0.38, 0.012);
+    marker.add(sign, border.clone());
+    marker.userData.size = { x: 0.94, z: 0.024, height: 2.06 };
     return marker;
   };
 })();
