@@ -82,13 +82,22 @@ RC.core = (function () {
       !/laptop|mobile|tegra|shield|\d{3,4}m\b/i.test(name);
   }
 
+  /* Keep small screens at the existing weak-mode scale. On larger
+     displays aim for 405 pixels on the short side (720x405 at 16:9),
+     without dropping below half resolution. The HUD stays at CSS size. */
+  function weakPixelRatio() {
+    var shortSide = Math.min(window.innerWidth, window.innerHeight);
+    return Math.min(window.devicePixelRatio || 1, 0.75, Math.max(0.5, 405 / shortSide));
+  }
+
+  var weak = false;
   function init(container) {
     var q = qualityOverride();
     var name = q ? null : gpuName();
-    var weak = weakQuality(name, q);
+    weak = weakQuality(name, q);
     var fullShadows = !weak && fullShadowQuality(name, q);
     renderer = new THREE.WebGLRenderer({ antialias: !weak });
-    renderer.setPixelRatio(weak ? Math.min(window.devicePixelRatio || 1, 0.75) :
+    renderer.setPixelRatio(weak ? weakPixelRatio() :
       Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.shadowMap.enabled = !weak;
@@ -150,6 +159,10 @@ RC.core = (function () {
 
   function onResize() {
     if (!renderer) return;
+    if (weak) {
+      var ratio = weakPixelRatio();
+      if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
+    }
     renderer.setSize(window.innerWidth, window.innerHeight);
     for (var i = 0; i < resizeHandlers.length; i++) resizeHandlers[i]();
   }
