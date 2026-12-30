@@ -177,6 +177,14 @@ RC.camera = (function () {
     /* Taken parked cars leave a hidden static copy at the curb. */
     scene.traverseVisible(function (o) {
       if (!o.isMesh) return;
+      /* House batches sit at the origin while their instances are
+         spread over the map, so the position pre-filter below would
+         drop them; keep them and let the ray test the instances.
+         Other batches fall through to the pre-filter as before. */
+      if (o.isInstancedMesh && o.name.indexOf('houseBatch-') === 0) {
+        rayCandidates.push(o);
+        return;
+      }
       var e = o.matrixWorld.elements;
       var dx = e[12] - carPos.x, dz = e[14] - carPos.z;
       if (dx * dx + dz * dz > r2) return;

@@ -156,6 +156,8 @@ RC.world = (function () {
   var walkTotal = 0;
   var lights = [];        /* {node, axis, lamps, last} */
   var trafficLightBatch = null;
+  var houseBatch = null;      /* instanced generic houses across placements */
+  var houseSig = null;        /* camera/fog signature of the last house update */
   var infoCache = {};
   var patchCache = {};
   var incident = {};
@@ -1654,6 +1656,7 @@ RC.world = (function () {
   function buildPlacements() {
     var list = (RC.data && RC.data.placements) || [];
     if (!RC.models) return;
+    var houseList = [];
     for (var i = 0; i < list.length; i++) {
       var p = list[i];
       var parts = String(p.model).split('.');
@@ -1662,6 +1665,9 @@ RC.world = (function () {
       if (typeof fn !== 'function') continue; /* model file not merged */
       /* Tree placement check: drop trees on paved paths/roads. */
       if (p.model === 'nature.tree' && treeOnPaved(p.x, p.z)) continue;
+      /* Generic houses are instanced across placements (one batch set
+         built after the loop); POI houses keep their own LOD objects. */
+      if (p.model === 'buildings.house' && !p.poi) { houseList.push(p); continue; }
       var obj;
       if (p.model === 'nature.fence') obj = fn(p.variant);       /* variant = length */
       else if (p.model === 'nature.tree') obj = fn(p.variant);
@@ -1679,10 +1685,145 @@ RC.world = (function () {
           placedByPoi[p.poi] = obj;
         }
       }
-      if (p.model === 'buildings.house' && !p.poi && obj.userData.size) {
-        placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size });
-      }
       root.add(obj);
+    }
+    if (houseList.length) buildHouseBatch(houseList);
+  }
+
+  /* One factory template per (variant, height) key: buildings.js is
+     deterministic per key (no Math.random), so every placement of a key
+     shares the template's geometries and materials and the look is
+     unchanged. Each placement keeps an invisible 'house' proxy with
+     userData.size at its spot, so car.js buildObstacles and
+     emergency.js placedBuildingAt find the same footprint boxes as
+     before. Bands follow the pinned LOD distances (0/60/150 m) exactly
+     as THREE.LOD switched them; instance matrices are precomputed once
+     (houses never move) and only the band assignment runs per frame. */
+  function makeHouseTemplate(variant, height, capacity, group, all) {
+    var lod = RC.models.buildings.house(variant, height);
+    if (!lod || !lod.levels || !lod.levels.length) return null;
+    lod.position.set(0, 0, 0);
+    lod.rotation.y = 0;
+    lod.updateMatrixWorld(true);
+    var bands = [];
+    for (var b = 0; b < lod.levels.length; b++) {
+      var parts = [];
+      lod.levels[b].object.traverse(function (o) {
+        if (!o.isMesh) return;
+        var mesh = new THREE.InstancedMesh(o.geometry, o.material, capacity);
+        mesh.name = 'houseBatch-' + b + '-' + parts.length;
+        mesh.castShadow = o.castShadow;
+        mesh.receiveShadow = o.receiveShadow;
+        mesh.renderOrder = o.renderOrder;
+        /* night windows: the template mesh's callback drives the shared
+           material's emissiveIntensity from the day cycle */
+        if (o.onBeforeRender) mesh.onBeforeRender = o.onBeforeRender;
+        mesh.frustumCulled = true;   /* fresh sphere per update culls whole bands */
+        mesh.visible = false;
+        mesh.count = 0;
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.userData.next = 0;
+        group.add(mesh);
+        all.push(mesh);
+        parts.push({ mesh: mesh, local: o.matrixWorld.clone() });
+      });
+      bands.push(parts);
+    }
+    return { userData: lod.userData, bands: bands };
+  }
+
+  function buildHouseBatch(list) {
+    if (!root || !RC.models || !RC.models.buildings ||
+        typeof RC.models.buildings.house !== 'function') return;
+    var group = new THREE.Group();
+    group.name = 'houseBatches';
+    var templates = {}, counts = {}, all = [], records = [];
+    var i, p, key;
+    for (i = 0; i < list.length; i++) {
+      p = list[i];
+      key = p.variant + '|' + (p.height === undefined ? '' : p.height);
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    for (i = 0; i < list.length; i++) {
+      p = list[i];
+      key = p.variant + '|' + (p.height === undefined ? '' : p.height);
+      var tpl = templates[key];
+      if (!tpl) {
+        tpl = templates[key] = makeHouseTemplate(p.variant, p.height, counts[key], group, all);
+        if (!tpl || !tpl.userData.size) continue;   /* as before: no obj, no placement */
+      }
+      var rotY = p.rotationY || 0;
+      var place = new THREE.Matrix4().compose(
+        new THREE.Vector3(p.x, 0, p.z),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rotY, 0)),
+        new THREE.Vector3(1, 1, 1));
+      var recBands = [];
+      for (var b = 0; b < tpl.bands.length; b++) {
+        var src = tpl.bands[b], dst = [];
+        for (var pi = 0; pi < src.length; pi++) {
+          dst.push({ mesh: src[pi].mesh,
+            matrix: new THREE.Matrix4().multiplyMatrices(place, src[pi].local) });
+        }
+        recBands.push(dst);
+      }
+      records.push({ x: p.x, z: p.z, bands: recBands });
+      /* the footprint object collision and building queries used */
+      var proxy = new THREE.Object3D();
+      proxy.name = 'house';
+      proxy.position.set(p.x, 0, p.z);
+      proxy.rotation.y = rotY;
+      proxy.userData.size = { x: tpl.userData.size.x, z: tpl.userData.size.z,
+        height: tpl.userData.size.height };
+      if (p.radius !== undefined) proxy.userData.radius = p.radius;
+      proxy.visible = false;
+      root.add(proxy);
+      placedHouses.push({ x: p.x, z: p.z, rotY: rotY, size: tpl.userData.size });
+    }
+    if (!records.length) return;
+    root.add(group);
+    houseBatch = { group: group, all: all, records: records };
+    houseSig = null;
+  }
+
+  /* Band assignment rides the render itself, like the backdrop trees:
+     once per rendered frame with the exact camera, skipped when the
+     camera and fog have not moved. Every placement pushes its current
+     band's precomputed matrices; nothing is frustum- or distance-culled
+     here, so everything that drew before still draws (houses are low
+     poly) and shadows keep every caster. */
+  function updateHouseBatches(camera) {
+    var batch = houseBatch;
+    if (!batch || !camera) return;
+    var fog = scene && scene.fog;
+    var far = fog && typeof fog.far === 'number' && fog.far > 0 ? fog.far : 0;
+    var cp = camera.position;
+    var zoom = camera.zoom || 1;
+    var sig = far + '|' + cp.x.toFixed(2) + '|' + cp.y.toFixed(2) + '|' +
+      cp.z.toFixed(2) + '|' + zoom;
+    if (sig === houseSig) return;
+    houseSig = sig;
+    var all = batch.all, i;
+    for (i = 0; i < all.length; i++) all[i].userData.next = 0;
+    for (var r = 0; r < batch.records.length; r++) {
+      var rec = batch.records[r];
+      var dx = rec.x - cp.x, dy = -cp.y, dz = rec.z - cp.z;   /* plots sit at y=0 */
+      var d3 = Math.sqrt(dx * dx + dy * dy + dz * dz) / zoom;
+      var b = d3 < 60 ? 0 : d3 < 150 ? 1 : 2;           /* the pinned bands */
+      var parts = rec.bands[b];
+      for (var p = 0; p < parts.length; p++) {
+        var mesh = parts[p].mesh;
+        mesh.setMatrixAt(mesh.userData.next, parts[p].matrix);
+        mesh.userData.next++;
+      }
+    }
+    for (i = 0; i < all.length; i++) {
+      var m = all[i];
+      m.count = m.userData.next;
+      m.visible = m.count > 0;
+      m.instanceMatrix.needsUpdate = true;
+      /* fresh bounds so the renderer frustum-culls a whole band when
+         none of its houses are in view, and rays early-out on them */
+      if (m.count > 0) m.computeBoundingSphere();
     }
   }
 
@@ -2403,6 +2544,7 @@ RC.world = (function () {
         updateBackdropBatch(camera);
         updateMenuNature(camera);
         updateTrafficLightBatches(camera);
+        updateHouseBatches(camera);
       };
     }
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
