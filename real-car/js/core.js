@@ -29,11 +29,37 @@ RC.core = (function () {
     }
   };
 
+  /* Weak-GPU quality mode: on software or integrated Intel renderers the
+     per-draw submission cost dominates the frame, so shadows off, a
+     capped pixel ratio and no antialias keep the frame time sane.
+     ?quality=low forces the mode on any machine, ?quality=high forces
+     the normal path; with neither, the unmasked renderer string decides. */
+  function weakQuality() {
+    var q = /[?&#]quality=(low|high)\b/.exec((window.location.search || '') +
+      (window.location.hash || ''));
+    if (q) return q[1] === 'low';
+    try {
+      var canvas = document.createElement('canvas');
+      var gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+      if (!gl) return false;
+      var ext = gl.getExtension('WEBGL_debug_renderer_info');
+      var name = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) :
+        gl.getParameter(gl.RENDERER));
+      var lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+      return /intel|software|llvmpipe|swiftshader/i.test(name);
+    } catch (e) {
+      return false;
+    }
+  }
+
   function init(container) {
-    renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    var weak = weakQuality();
+    renderer = new THREE.WebGLRenderer({ antialias: !weak });
+    renderer.setPixelRatio(weak ? Math.min(window.devicePixelRatio || 1, 0.75) :
+      Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = !weak;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     if (THREE.SRGBColorSpace && 'outputColorSpace' in renderer) {
       renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -50,7 +76,7 @@ RC.core = (function () {
 
     sun = new THREE.DirectionalLight(0xfff1de, 2.2);
     sun.position.set(70, 110, 45);
-    sun.castShadow = true;
+    sun.castShadow = !weak;
     sun.shadow.mapSize.set(2048, 2048); /* 0.13 m/texel over +/-130 m: thin casters (trunks, poles) keep their shadows */
     sun.shadow.camera.left = -130;
     sun.shadow.camera.right = 130;
