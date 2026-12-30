@@ -1181,6 +1181,7 @@ RC.player = (function () {
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
     else if (state.speed > target) state.speed = Math.max(target, state.speed - accel);
 
+    var pace = Math.abs(state.speed);     /* how fast his legs go */
     if (aiming) {
       /* movement relative to the aim line: forward speed along it,
          steer strafes, the stick overrides with its own direction */
@@ -1194,6 +1195,12 @@ RC.player = (function () {
         var sa = aimYaw + offA;
         mvX = -Math.sin(sa) * state.speed;
         mvZ = -Math.cos(sa) * state.speed;
+      }
+      pace = Math.sqrt(mvX * mvX + mvZ * mvZ);
+      if (pace > RUN_SPEED) {   /* forward and sideways together is no faster */
+        mvX *= RUN_SPEED / pace;
+        mvZ *= RUN_SPEED / pace;
+        pace = RUN_SPEED;
       }
       state.pos.x = clamp(state.pos.x + mvX * dt, -BOUNDS, BOUNDS);
       state.pos.z = clamp(state.pos.z + mvZ * dt, -BOUNDS, BOUNDS);
@@ -1216,8 +1223,8 @@ RC.player = (function () {
       figure.position.copy(state.pos);
       figure.rotation.y = state.heading;
       /* gait: bob, lean and limb swing that scale with speed */
-      var gait = Math.min(1, Math.abs(state.speed) / RUN_SPEED);
-      bobPhase += Math.abs(state.speed) * dt * 2.4;
+      var gait = Math.min(1, pace / RUN_SPEED);
+      bobPhase += pace * dt * 2.4;
       figure.position.y = footY + Math.abs(Math.sin(bobPhase)) * 0.035 * gait;
       figure.rotation.x = -gait * 0.07;
       if (rig) {

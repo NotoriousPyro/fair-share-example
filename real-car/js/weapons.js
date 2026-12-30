@@ -602,34 +602,51 @@ RC.weapons = (function () {
   function bindPointer() {
     if (pointerBound || !canvas || !canvas.addEventListener) return;
     pointerBound = true;
-    canvas.addEventListener('pointerdown', function (e) {
-      /* right mouse aims (hold) and never fires — without this branch
-         any button would fire on a quick click */
-      if (e.button === 2) { aimHeld = true; return; }
-      downInfo = { id: e.pointerId, x: e.clientX, y: e.clientY, t: nowMs() };
-    });
-    canvas.addEventListener('pointerup', function (e) {
-      if (e.button === 2) { aimHeld = false; downInfo = null; return; }
-      var d = downInfo;
-      downInfo = null;
-      if (!d || d.id !== e.pointerId) return;
-      /* the tap that turns a story card is not a shot */
-      var st = (RC.app && RC.app.getState) ? RC.app.getState() : 'play';
-      if (st !== 'play' || cardUp()) return;
-      var dx = e.clientX - d.x, dy = e.clientY - d.y;
-      if (dx * dx + dy * dy > CLICK_MOVE_PX * CLICK_MOVE_PX) return;
-      if (nowMs() - d.t > CLICK_TIME_MS) return;
-      var r = canvas.getBoundingClientRect();
-      if (!r.width || !r.height) return;
-      fireInput(((e.clientX - r.left) / r.width) * 2 - 1,
-                -((e.clientY - r.top) / r.height) * 2 + 1);
-    });
-    /* a release outside the canvas (or a lost window) still ends the
-       aim hold, so the aim cannot stick on */
-    window.addEventListener('pointerup', function (e) {
-      if (e.button === 2) aimHeld = false;
-    });
-    window.addEventListener('blur', function () { aimHeld = false; });
+    /* Mouse buttons arrive as bitmask transitions, not always as
+       down/up: with one button held the browser reports the second one
+       as a pointermove. Track the buttons bitmask on every pointer
+       event and act on the edges, so a left click while the right
+       button aims still shoots, and letting go of the right button
+       first still ends the aim. Presses count only from the road view
+       (e.target === canvas, so HUD buttons never shoot); releases count
+       from anywhere. The click still fires on release with the old
+       travel/time discrimination, so dragging to adjust the aim does
+       not shoot. */
+    var prevButtons = 0;
+    function buttonEdges(e) {
+      var buttons = e.buttons || 0;
+      var pressed = buttons & ~prevButtons;
+      var released = prevButtons & ~buttons;
+      prevButtons = buttons;
+      if ((pressed & 2) && e.target === canvas) { aimHeld = true; downInfo = null; }
+      if (released & 2) aimHeld = false;
+      if ((pressed & 1) && e.target === canvas) {
+        downInfo = { id: e.pointerId, x: e.clientX, y: e.clientY, t: nowMs() };
+      }
+      if (released & 1) {
+        var d = downInfo;
+        downInfo = null;
+        if (!d || d.id !== e.pointerId) return;
+        /* the tap that turns a story card is not a shot */
+        var st = (RC.app && RC.app.getState) ? RC.app.getState() : 'play';
+        if (st !== 'play' || cardUp()) return;
+        var dx = e.clientX - d.x, dy = e.clientY - d.y;
+        if (dx * dx + dy * dy > CLICK_MOVE_PX * CLICK_MOVE_PX) return;
+        if (nowMs() - d.t > CLICK_TIME_MS) return;
+        var r = canvas.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        fireInput(((e.clientX - r.left) / r.width) * 2 - 1,
+                  -((e.clientY - r.top) / r.height) * 2 + 1);
+      }
+    }
+    canvas.addEventListener('pointerdown', buttonEdges);
+    canvas.addEventListener('pointermove', buttonEdges);
+    canvas.addEventListener('pointerup', buttonEdges);
+    window.addEventListener('pointermove', buttonEdges);
+    window.addEventListener('pointerup', buttonEdges);
+    /* a lost window ends the aim hold and resets the tracker, so the
+       next press is seen as a fresh edge */
+    window.addEventListener('blur', function () { aimHeld = false; prevButtons = 0; });
   }
 
   /* Edge latch: a polled edge misses a quick tap when the frame rate is
