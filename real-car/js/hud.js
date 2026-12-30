@@ -282,10 +282,12 @@ RC.hud = (function () {
       stickMove(e);
     });
     stickEl.addEventListener('pointermove', function (e) {
+      e.stopPropagation();   /* the camera drag listens on the window: two thumbs, two jobs */
       if (e.pointerId !== stickPointer) return;
       stickMove(e);
     });
     function up(e) {
+      e.stopPropagation();
       if (e.pointerId !== stickPointer) return;
       stickReset();
     }
