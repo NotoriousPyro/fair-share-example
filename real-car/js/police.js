@@ -1252,6 +1252,8 @@ RC.police = (function () {
         v.directRejoinDir = 0;
         v.directRejoinEdge = '';
       } else if (farOffroad || nr.dist < limit - 2) {
+        /* sight lost: bound the slow way back like after a takedown */
+        if (v.directMode !== 'return') v.takedownEnd = time;
         v.directMode = 'return';
       }
     }
@@ -1496,7 +1498,7 @@ RC.police = (function () {
     var takedown = v.directMode === 'ram' || v.directMode === 'pit';
     var targetSpeed = takedown ?
       Math.min(target, playerSpeed() + (v.directMode === 'ram' ? RAM_CLOSING : PIT_CLOSING)) :
-      Math.min(target, v.directMode === 'return' ? 6 : onFoot() || v.directDetour ? 12 : 18);
+      Math.min(target, v.directMode === 'return' ? 12 : onFoot() || v.directDetour ? 12 : 18);
     if (blocked || !advanceClear) targetSpeed = 0;
     var stopGap = 0;
     if (v.directMode === 'intercept') {
