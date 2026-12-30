@@ -48,9 +48,9 @@
  * seated, and never the unvetted kid models). The packed mesh is one
  * merged geometry welded at every hinge, so cutting it into parts
  * tears the welds open when a limb swings. The figure keeps the mesh
- * whole and bends it instead: a skinned mesh with bones at the hips
- * and shoulders, weights blending smoothly over a band around each
- * hinge — the packed geometry, material and vetted face stay
+ * whole and bends it instead: a skinned mesh with bones at the hips,
+ * knees, shoulders and elbows, weights blending smoothly over a band
+ * around each hinge — the packed geometry, material and vetted face stay
  * untouched, and a welded vertex moves once, so no seam can open.
  * Background pedestrians stay packed. If the character models are
  * absent the figure is a clearly named capsule placeholder. The figure carries a soft contact shadow
@@ -201,9 +201,10 @@ RC.player = (function () {
    The packed pedestrian is one merged mesh welded at every hinge, so
    cutting it into parts tears the welds open when a limb swings. The
    player figure keeps the mesh whole and bends it instead: a skinned
-   mesh with bones at the hips and shoulders and weights that blend
-   smoothly over a band around each hinge. A welded vertex is a single
-   vertex, so it moves once and no seam can open; the packed geometry,
+   mesh with bones at the hips, knees, shoulders and elbows and weights
+   that blend smoothly over a band around each hinge. A welded vertex is
+   a single vertex, so it moves once and no seam can open; the packed
+   geometry,
    material and face are untouched. Background pedestrians stay packed. */
 
   var rig = null;   /* limb bones of the skinned player figure */
@@ -280,8 +281,8 @@ RC.player = (function () {
     var shoulderY = neckY - 0.06 * H;
     var hipX = 0.09, shoulderX = 0.20;
     var mat = Array.isArray(src.material) ? src.material[0] : src.material;
-    /* bones: the spine at the pelvis, one per leg at the hip, one per
-       arm at the shoulder; the head rides the spine and stays rigid */
+    /* bones: the spine at the pelvis, one per leg at the hip and knee,
+       one per arm at the shoulder and elbow; the head rides the spine */
     var spine = new THREE.Bone();
     spine.name = 'spine';
     spine.position.set(0, hipY, 0);
@@ -299,7 +300,11 @@ RC.player = (function () {
     armR.name = 'arm-r';
     armR.position.set(shoulderX, shoulderY - hipY, 0);
     spine.add(armR);
-    var bones = [spine, legL, legR, armL, armR];
+    var hinges = RC.models.characters.addLimbHinges(
+      { legL: legL, legR: legR, armL: armL, armR: armR },
+      minY, H, hipY, shoulderY);
+    var bones = [spine, legL, legR, armL, armR].concat(hinges.list);
+    var childBones = [-1, 5, 6, 7, 8];
     /* Weights are a pure function of the vertex position, so welded
        vertices always get the same weights and move together. Legs
        blend in over a 0.1 H band around the hip and split left/right
@@ -324,14 +329,13 @@ RC.player = (function () {
       var side = smoothstep(-0.04, 0.04, x);
       var w = [1 - wArm - wLeg, wLeg * (1 - side), wLeg * side,
         x < 0 ? wArm : 0, x > 0 ? wArm : 0];
-      /* keep the four strongest influences, normalised */
-      var order = [0, 1, 2, 3, 4];
-      order.sort(function (a, b) { return w[b] - w[a]; });
-      var sum = w[order[0]] + w[order[1]] + w[order[2]] + w[order[3]];
-      if (!(sum > 0)) { order = [0, 1, 2, 3]; w[0] = 1; sum = 1; }
+      var knee = smoothstep(hinges.kneeY + band, hinges.kneeY - band, y);
+      var elbow = smoothstep(hinges.elbowY + band, hinges.elbowY - band, y);
+      var mapped = RC.models.characters.limbWeights(w,
+        [0, knee, knee, elbow, elbow], childBones);
       for (var k = 0; k < 4; k++) {
-        skinIndex.push(order[k]);
-        skinWeight.push(w[order[k]] / sum);
+        skinIndex.push(mapped.si[k]);
+        skinWeight.push(mapped.sw[k]);
       }
     }
     geo.setAttribute('skinIndex',
@@ -355,7 +359,11 @@ RC.player = (function () {
     g.scale.setScalar(KID_HEIGHT / H);
     g.updateMatrixWorld(true);
     skinned.bind(new THREE.Skeleton(bones));
-    rig = { legL: legL, legR: legR, armL: armL, armR: armR };
+    rig = {
+      legL: legL, legR: legR, armL: armL, armR: armR,
+      kneeL: hinges.kneeL, kneeR: hinges.kneeR,
+      elbowL: hinges.elbowL, elbowR: hinges.elbowR
+    };
     finishFigure(g);
     return g;
   }
@@ -1014,15 +1022,20 @@ RC.player = (function () {
     state.heading = heading;
     state.speed = 0;
     figure.position.copy(pos);
-    var ground = groundAt(pos.x, pos.z);
-    figure.position.y = ground - 0.27 * seated - 0.55 * (1 - Math.cos(crouch * 0.5));
+    var ground = groundAt(pos.x, pos.z), angle = crouch * 0.9;
+    /* Opposite hip and knee angles keep the soles level. The root terms
+       are the measured thigh shortening and hinge-offset lift at this scale. */
+    figure.position.y = ground - 0.27 * seated - 0.37 * (1 - Math.cos(angle)) +
+      0.0466 * Math.sin(angle);
     figure.rotation.set(0, heading, 0);
     if (rig) {
       if (rig.pistol) rig.pistol.visible = false;
-      rig.legL.rotation.x = crouch * 0.5 + seated * 1.18;
-      rig.legR.rotation.x = -crouch * 0.5 + seated * 1.18;
+      rig.legL.rotation.x = angle + seated * 1.18;
+      rig.legR.rotation.x = angle + seated * 1.18;
       rig.armR.parent.rotation.x = -crouch * 0.44;
       rig.armL.rotation.x = rig.armR.rotation.x = reach + (1.28 - reach) * seated;
+      rig.kneeL.rotation.x = rig.kneeR.rotation.x = -angle;
+      rig.elbowL.rotation.x = rig.elbowR.rotation.x = -reach * 0.65;
     }
     if (contactShadow) {
       contactShadow.visible = seated < 0.4;
@@ -1260,6 +1273,8 @@ RC.player = (function () {
       figure.rotation.x = -gait * 0.07;
       if (rig) {
         var swing = Math.sin(bobPhase) * 0.55 * gait;
+        rig.kneeL.rotation.x = rig.kneeR.rotation.x = 0;
+        rig.elbowL.rotation.x = rig.elbowR.rotation.x = 0;
         rig.legL.rotation.x = swing;
         rig.legR.rotation.x = -swing;
         rig.armL.rotation.x = -swing * 0.7;
