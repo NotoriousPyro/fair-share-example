@@ -917,7 +917,7 @@ RC.car = (function () {
       if (w.userData.steerable) w.rotation.y = -steerVis;
       if (w.userData.spin) {
         var r = w.userData.radius || 0.33;
-        w.userData.spin.rotation.x += spin / r;
+        w.userData.spin.rotation.x -= spin / r;
       }
     }
     if (wheelSpin) wheelSpin.rotation.z = steer * WHEEL_VIS_MAX;
