@@ -527,7 +527,7 @@
           if (h.nextHorn === null) h.nextHorn = t + 6 + (numericId % 4) * 2;
           /* One blast per interval, never a catch-up burst after a stall. */
           if (t >= h.nextHorn) {
-            trafficHorn(d, relX, 0.42, 0.11);
+            trafficHorn(d, relX, 0.5, 0.32);
             h.nextHorn = t + 20 + (numericId % 4) * 2;
           }
         }
