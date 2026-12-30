@@ -740,8 +740,10 @@ RC.audio = (function () {
    *   'doorClose' 0.4 s — the door swings shut, panel thump and latch
    *   'pullOut'   1.4 s — clothes against the seat, then shoes on asphalt
    *   'cuffs'     1.2 s — two ratchets, each ending in a lock snap
-   * One call plays one sound; other names do nothing. The peaks keep each
-   * one at or below the idling engine, so they never cover it. */
+   * One call plays one sound; other names do nothing. They are heard over
+   * the idling engine, about as strong as the ordinary car door, and stay
+   * below a siren close by. */
+  var ARREST_LEVEL = 4;       /* on every peak below */
   var ARREST_DOOR_GAP = 4;    /* s without the ordinary door sound */
   var arrestVoices = [];
   var arrestAt = -Infinity;
@@ -805,7 +807,7 @@ RC.audio = (function () {
     arrestAt = t0;
     function opts(at, dur, peak, attack) {
       attack = attack || 0.005;
-      return { when: t0 + at, dur: dur, peak: peak, attack: attack,
+      return { when: t0 + at, dur: dur, peak: peak * ARREST_LEVEL, attack: attack,
         release: Math.max(0.005, (dur - attack) * 0.85) };
     }
     ARREST[name](function (at, dur, peak, type, freq, freqEnd, q, attack) {
