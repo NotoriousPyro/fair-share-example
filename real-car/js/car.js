@@ -1715,7 +1715,8 @@ RC.car = (function () {
       /* a ray also meets hidden things: panels and wheels that are gone */
       var shown = h.object;
       while (shown && shown.visible && shown !== target) shown = shown.parent;
-      if (shown !== target || !target.visible) continue;
+      /* Cockpit view hides the entire target, but it still takes damage. */
+      if (shown !== target) continue;
       var panel = panelOf(h.object);
       if (h.object.name === 'crashDent' || h.object.name === 'wallMark' ||
           h.object.name === 'looseWheel') continue;
