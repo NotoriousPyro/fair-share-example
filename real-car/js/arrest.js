@@ -419,13 +419,20 @@ RC.arrest = (function () {
     var start = cruiser.position.clone().add(offset(h, -1.48, 0.19));
     var end = foot ? target.clone().add(offset(heading, 0, -0.65)) :
       target.clone().add(offset(heading, -width - 0.53, 0.43));
-    var path = approach(start, end, cruiser, car.pos, car.heading,
+    /* Stop short of cover instead of walking around a hiding player. */
+    var cover = foot && RC.weapons.policeCover(start.clone().setY(start.y + 1.05),
+      target.clone().setY(target.y + 1.05), cruiser);
+    if (cover) {
+      heading = face(target, start);
+      end.copy(start).addScaledVector(target.clone().sub(start).normalize(), Math.max(0, cover.distance - 1));
+    }
+    var path = start.equals(end) ? new THREE.LineCurve3(start, end) : approach(start, end, cruiser, car.pos, car.heading,
       foot ? 0.92 : width, mesh && mesh.userData.size ? mesh.userData.size.z / 2 : 2.24);
     var renderer = RC.core.renderer;
     var clipping = renderer.localClippingEnabled;
     renderer.localClippingEnabled = true;
     run = { clipping: clipping, foot: foot, bike: bike, own: !mesh || mesh === RC.car.mesh, target: target, heading: heading, width: width,
-      path: path, start: start, end: end, cruiser: cruiser, mode: RC.camera.getMode(), choice: null };
+      covered: !!cover, path: path, start: start, end: end, cruiser: cruiser, mode: RC.camera.getMode(), choice: null };
     /* A walker may be standing right beside their parked car. Film
        from the open side, away from its roof and windows. */
     var side = offset(heading, 1, 0);
@@ -456,7 +463,7 @@ RC.arrest = (function () {
     beat('exit', 1.35, foot ? 'foot.1' : 'approach.1');
   }
 
-  function advance(r) {
+  function advance(r, subject) {
     switch (r.phase) {
       case 'exit':
         sound('doorClose');
@@ -489,7 +496,8 @@ RC.arrest = (function () {
         beat('warn', 1.45, 'resist.3');
         break;
       case 'warn':
-        RC.weapons.playGunshot();
+        var muzzle = pistol.userData.flash.getWorldPosition(new THREE.Vector3());
+        r.playerHit = RC.weapons.policeShot(muzzle, subject, officer);
         beat('shot', 0.95, 'shot.1');
         break;
       case 'shot':
@@ -533,7 +541,7 @@ RC.arrest = (function () {
     } else if (walking) {
       r.path.getPoint(t, pos);
     } else {
-      var back = r.foot ? -retreat : 0.53 * pull + retreat;
+      var back = r.covered ? 0 : r.foot ? -retreat : 0.53 * pull + retreat;
       pos.copy(r.end).add(offset(r.heading, 0, back));
     }
     var faceTarget = walking && t < 0.96 ? r.path.getPoint(t + 0.04) : subject;
@@ -553,14 +561,18 @@ RC.arrest = (function () {
     rig.armR.rotation.z = -aim * 0.21 + reach * 0.22;
     rig.armR.rotation.x = stride * 0.31 + reach * 0.99 + aim * 0.94 +   /* at the chest, not over the head */
       (shot ? 0.19 * (1 - ease(t * 4)) : 0);
+    pistol.rotation.x = -Math.PI / 2 + (r.covered ? 0.45 : 0);
     pistol.visible = aiming;
     pistol.userData.flash.visible = shot && r.elapsed < 0.12;
     if (r.foot || seated || pulling || pull > 0) {
-      var bend = shot ? ease(t * 4) : cuff && fought ? 1 - ease(t) : 0;
+      var bend = !r.playerHit ? 0 : shot ? ease(t * 4) : cuff && fought ? 1 - ease(t) : 0;
+      /* Duck behind cover before the shot and rise to surrender. */
+      var duck = r.covered && fought ? (r.phase === 'resist' ? ease(t) :
+        aiming ? 1 : cuff ? 1 - ease(t * 2) : 0) : 0;
       var turn = cuff ? ease(t * 2) : 0;
       var facing = r.foot ? r.heading : r.heading - Math.PI * pull;
-      RC.player.poseArrest(subject, facing + turn * Math.PI, bend,
-        cuff ? -0.48 : fought ? 1.1 : 0.45, r.foot ? 0 : 1 - pull);
+      RC.player.poseArrest(subject, facing + turn * Math.PI + duck * 1.5, Math.max(bend, duck * 0.85),
+        cuff ? -0.48 : fought ? 1.1 - 0.45 * duck : 0.45, r.foot ? 0 : 1 - pull);
     }
     /* Keep the officer and driver above the touch choices even in portrait. */
     var cam = RC.camera.camera;
@@ -569,12 +581,13 @@ RC.arrest = (function () {
     var angle = exiting ? r.cruiser.rotation.y : r.heading;
     var side = exiting ? -1 : r.cameraSide;
     var distance = Math.max(walking ? 3.85 : 3.25, 2.05 / cam.aspect);
+    if (r.covered && !exiting) distance = Math.max(distance, 4.7, subject.distanceTo(pos) * 1.45 / cam.aspect);
     cam.position.copy(focus).add(offset(angle, side * distance, distance * 0.36));
     cam.position.y += walking ? 1.35 : 0.95;
     cam.lookAt(focus);
     /* The wound sits on the side of the chest the camera sees, clear of the
        body, and stays until the scene ends. */
-    hit.visible = shot || (cuff && fought);
+    hit.visible = !!r.playerHit && (shot || cuff);
     if (hit.visible) {
       var hurt = shot ? ease(t * 4) : 1 - ease(t);
       var toCam = cam.position.clone().sub(subject).setY(0).normalize();
@@ -600,7 +613,7 @@ RC.arrest = (function () {
       pool.material.opacity = 0.9 * ease((since - 0.25) / 0.4);
       edge.style.opacity = 1 - 0.65 * ease(since / 0.9) - 0.35 * ease((since - 1.1) / 1.2);
     }
-    if (t >= 1) advance(r);
+    if (t >= 1) advance(r, subject);
   }
 
   function clear() {

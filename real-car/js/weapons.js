@@ -440,6 +440,43 @@ RC.weapons = (function () {
     } catch (e) { fail(); }
   }
 
+  /* Arrest shots never enter the player's ammo or crime reporting path.
+     Probe once as the officer approaches and again from the raised pistol. */
+  function policeCover(origin, aim, shooter, stray) {
+    var dir = aim.clone().sub(origin);
+    var raycast = new THREE.Raycaster(origin, dir.clone().normalize(), 0, stray ? 40 : dir.length());
+    var solids = [];
+    scene.updateMatrixWorld(true);
+    scene.traverseVisible(function (o) {
+      if (o.isMesh && !o.userData.weaponEffect && !underOwnPlayer(o) &&
+          !underRoot(o, shooter) && !/^parked-car-/.test(o.name)) solids.push(o);
+    });
+    return raycast.intersectObjects(solids, false)[0];
+  }
+
+  function policeShot(origin, subject, shooter) {
+    playGunshot();
+    tagMovingCars();
+    tagWorldCars();
+    var aim = subject.clone();
+    aim.y += 1.05;
+    var side = new THREE.Vector3(aim.z - origin.z, 0, origin.x - aim.x);
+    var spread = Math.max(0.39, side.length() * 0.12);
+    var drift = (Math.random() * 2 - 1) * spread;
+    var stray = Math.abs(drift) > 0.26;
+    var point = aim.clone().addScaledVector(side.normalize(), drift);
+    var hit = policeCover(origin, point, shooter, stray);
+    /* A narrow gap beside cover must not turn a near miss into a wound. */
+    if (!hit && !stray) hit = policeCover(origin, aim, shooter);
+    if (!hit) return !stray;
+    var tag = tagOf(hit.object);
+    if (tag && tag.kind === 'car') RC.car.health.damage(tag.root, SHOT_DAMAGE);
+    var normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    spawnSpark(hit.point, normal);
+    playImpact();
+    return false;
+  }
+
   function playGunshot() {
     var out = audioOut();
     if (!out) return;
@@ -1383,6 +1420,8 @@ RC.weapons = (function () {
     update: update,
     fire: fire,
     playGunshot: playGunshot,
+    policeCover: policeCover,
+    policeShot: policeShot,
     state: state,
     ammoState: ammoState,
     get shotAgeMs() { return nowMs() - lastFireAt; },
