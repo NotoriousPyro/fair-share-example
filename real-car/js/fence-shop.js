@@ -2,8 +2,9 @@
  * pattern of dealership.js. RC.fence does the selling, this shows it.
  *
  * RC.fenceShop = {
- *   update()   call once a frame while playing. Draws the hint line and the
- *              panel, and sells when the interact key goes down
+ *   update()   call once a frame while playing, and when play stops. Draws
+ *              the hint line and the panel, and sells when the interact key
+ *              goes down
  *   hint()     null out of reach, else { name, price, count, reason, phone }:
  *              what a sale pays now and why it would fail (null = it works).
  *              For the HUD's action button, which only presses the key
@@ -52,7 +53,11 @@ RC.fenceShop = (function () {
 
   function things(n) { return n + (n === 1 ? ' thing' : ' things'); }
 
+  /* closed during an arrest and behind the menus */
+  function playing() { return !RC.app || RC.app.getState() === 'play'; }
+
   function hint() {
+    if (!playing()) return null;
     var poi = RC.data && RC.data.pois && RC.data.pois[POI];
     var at = playerAt();
     if (!poi || !at) return null;
@@ -225,7 +230,7 @@ RC.fenceShop = (function () {
   }
 
   function renderHint(h) {
-    var text = Date.now() < toastUntil ? toastText : (h ? hintText(h) : '');
+    var text = playing() && Date.now() < toastUntil ? toastText : (h ? hintText(h) : '');
     if (!hintEl) {
       if (!text) return;
       hintEl = document.createElement('div');
@@ -252,7 +257,7 @@ RC.fenceShop = (function () {
     /* a key in the pause menu or a scene must not sell afterwards, also
        not when it is still held as play goes on */
     if (e.repeat || e.code !== interactCode()) return;
-    if (!RC.app || RC.app.getState() === 'play') pressed = true;
+    if (playing()) pressed = true;
     else prevInteract = true;
   });
 
