@@ -14,12 +14,9 @@
  * - ramp edges drawn as smooth curves, not straight segments (map
  *   road-class spec: "draw a smooth curve, radius >= 40 m, from the
  *   highway edge lane to the country road end through the ramp mid
- *   node"): each maximal ramp chain — walking the one-way ramp edges
- *   from a non-ramp node through the ramp mid nodes to the next
- *   non-ramp node — is drawn as the arc of the circle through its
- *   nodes, sampled into a triangle-strip ribbon 6 m wide. This map's
- *   four chains are semicircles of radius 50 m (>= 40) centered
- *   (350,-300) and (350,300), passing exactly through RN1/RN2/RS1/RS2.
+ *   node"): each loop uses two 40 m bends and straight approaches
+ *   tangent to the right-hand lanes. The mid node identifies the
+ *   outside of the loop, 10 m inside the new crest.
  *   Height hierarchy keeps every overlap coplanar-safe: road surfaces
  *   y = 0.02 < shoulders 0.021 < ramp arcs 0.022 < patches 0.025, so
  *   the merge overlaps (arc over highway/country surface, arc over
@@ -201,24 +198,48 @@ RC.roads = (function () {
     return Math.abs((P.x - A.x) * dz - (P.z - A.z) * dx) / len;
   }
 
-  /* Sampled triangle-strip ribbon along a circular arc: center circle,
-     from angle thA sweeping `sweep` radians (signed), width w, at
-     height y. Endpoints land exactly on the arc's end points. */
-  function arcRibbon(circle, thA, sweep, w, y, material) {
-    var segs = Math.max(16, Math.ceil(Math.abs(sweep) * circle.r / 3));
-    var sgn = sweep >= 0 ? 1 : -1;
+  /* Share distance along the road with traffic. A semicircle becomes
+     two quarter turns joined across the crest, with straight ends.
+     Other sweeps keep their original circular path. */
+  function rampPath(circle, start, sweep) {
+    var loop = Math.abs(Math.abs(sweep) - Math.PI) < 1e-6 && circle.r >= 40;
+    var radius = loop ? 40 : circle.r;
+    var lead = loop ? 20 : 0;
+    var top = loop ? circle.r + 1.75 - radius : 0;
+    var bend = Math.abs(sweep) * radius / 2;
+    return { x: circle.x, z: circle.z, start: start, sweep: sweep,
+      radius: radius, lead: lead, top: top, bend: bend, len: 2 * (lead + bend + top) };
+  }
+
+  function sampleRamp(path, d) {
+    var sign = path.sweep < 0 ? -1 : 1;
+    /* Measure from the nearer end, reversing the tangent on return. */
+    var back = d > path.len / 2;
+    var along = (back ? path.len - d : d) - path.lead;
+    var angle = path.start + (back ? path.sweep : 0);
+    var nx = Math.cos(angle), nz = Math.sin(angle);
+    var dir = back ? -sign : sign;
+    var turn = Math.max(0, Math.min(along, path.bend)) / path.radius;
+    var cos = Math.cos(turn), sin = Math.sin(turn);
+    var out = path.top + path.radius * cos - Math.max(0, along - path.bend);
+    var forward = path.lead + path.radius * sin + Math.min(0, along);
+    return {
+      x: path.x + nx * out - dir * nz * forward,
+      z: path.z + nz * out + dir * nx * forward,
+      fx: sign * (-nz * cos - dir * nx * sin),
+      fz: sign * (nx * cos - dir * nz * sin)
+    };
+  }
+
+  function arcRibbon(path, w, y, material) {
+    var segs = Math.max(16, 2 * Math.ceil(path.len / 6));
     var hw = w / 2;
     var verts = [];
     var idx = [];
     for (var i = 0; i <= segs; i++) {
-      var th = thA + sweep * i / segs;
-      var px = circle.x + circle.r * Math.cos(th);
-      var pz = circle.z + circle.r * Math.sin(th);
-      /* travel tangent, then its perpendicular */
-      var tx = -Math.sin(th) * sgn;
-      var tz = Math.cos(th) * sgn;
-      var nx = -tz;
-      var nz = tx;
+      var sample = sampleRamp(path, path.len * i / segs);
+      var px = sample.x, pz = sample.z;
+      var nx = -sample.fz, nz = sample.fx;
       verts.push(px + nx * hw, y, pz + nz * hw);
       verts.push(px - nx * hw, y, pz - nz * hw);
       if (i < segs) {
@@ -637,7 +658,8 @@ RC.roads = (function () {
       }
       if (!ok) { straightChain(ch); continue; }
 
-      var arc = arcRibbon(circle, thA, sweep, widthOf('ramp'), RAMP_Y, matFor('ramp'));
+      var path = rampPath(circle, thA, sweep);
+      var arc = arcRibbon(path, widthOf('ramp'), RAMP_Y, matFor('ramp'));
       var chainEdges = [];
       for (var ce = 0; ce + 1 < ch.length; ce++) chainEdges.push([ch[ce], ch[ce + 1]]);
       /* oneWay: every edge of the chain is one-way in the walk direction */
@@ -700,6 +722,8 @@ RC.roads = (function () {
 
   return {
     build: build,
+    rampPath: rampPath,
+    sampleRamp: sampleRamp,
     widths: WIDTHS,
     surfaceY: SURFACE_Y,
     sidewalkHeight: SIDEWALK_H
