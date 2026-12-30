@@ -143,10 +143,20 @@ RC.hud = RC.hud || {};
       bottom: height - 36,
       size: 52
     };
+    /* A phone held sideways leaves less than that box needs between the
+       buttons and the dash. The free place is the windscreen between the
+       map (ends at x 212) and the button column (starts at 76%). */
+    var low = cockpit && width > height && box.bottom - box.top < 80;
+    if (low) {
+      box.left = 240;
+      box.right = width * 0.76 - 28;
+      box.top = 116;
+      box.size = 40;
+    }
     box.cx = (box.left + box.right) / 2;
     box.cy = (box.top + box.bottom) / 2;
     box.phone = phone;
-    if (box.right - box.left < 80 || box.bottom - box.top < 80) return null;
+    if (box.right - box.left < 80 || box.bottom - box.top < (low ? 24 : 80)) return null;
     return box;
   }
 
@@ -165,12 +175,12 @@ RC.hud = RC.hud || {};
 
   function findObstacles() {
     /* #player-enter-exit is player.js's phone Exit button, #dealership-choice
-       is the dealership model panel and #btn-fire is weapons.js's Fire
-       button: all three use ids (Fire carries no class at all) rather than
+       is the dealership model panel, #btn-fire and #btn-aim are weapons.js's
+       Fire and Aim buttons: all use ids (Fire carries no class at all) rather than
        the class selectors below, which would miss them - the arrow used to
        land underneath Fire */
     var nodes = document.querySelectorAll(
-      '.dash, .objective, .top-right, .minimap, .touch, .hud-btn, .ctrl, #player-enter-exit, #dealership-choice, #btn-fire'
+      '.dash, .objective, .top-right, .minimap, .touch, .hud-btn, .ctrl, #player-enter-exit, #dealership-choice, #btn-fire, #btn-aim'
     );
     /* The counter beside the stars comes back a moment after a pause and
        pushes them aside, maybe after the arrow has its place for this frame.
