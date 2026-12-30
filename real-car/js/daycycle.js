@@ -142,6 +142,15 @@ RC.daycycle = (function () {
     return list[0];
   }
 
+  function blendClouds(a, b, k) {
+    if (!a || !b) return null;
+    return {
+      light: lerpColor(a.light, b.light, k),
+      shade: lerpColor(a.shade, b.shade, k),
+      amount: lerp(a.amount, b.amount, k)
+    };
+  }
+
   function blendState(a, b, k) {
     return {
       sun: {
@@ -164,7 +173,8 @@ RC.daycycle = (function () {
       },
       sky: {
         topColor: lerpColor(a.sky.topColor, b.sky.topColor, k),
-        horizonColor: lerpColor(a.sky.horizonColor, b.sky.horizonColor, k)
+        horizonColor: lerpColor(a.sky.horizonColor, b.sky.horizonColor, k),
+        clouds: blendClouds(a.sky.clouds, b.sky.clouds, k)
       }
     };
   }
@@ -267,6 +277,11 @@ RC.daycycle = (function () {
         scene.background.setStyle(s.sky.horizonColor);
       }
       applySky(s.sky.topColor, s.sky.horizonColor);
+      if (RC.clouds && s.sky.clouds && skyDome && skyDome.material) {
+        RC.clouds.attach(skyDome.material);
+        s.sky.clouds.amount *= 1 - 0.8 * mix;   /* haze hides most of them */
+        RC.clouds.set(s.sky.clouds, s.sun, clock);
+      }
     }
     if (hemi) {
       hemi.color.setStyle(s.ambient.color);
