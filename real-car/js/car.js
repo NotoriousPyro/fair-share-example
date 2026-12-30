@@ -482,6 +482,7 @@ RC.car = (function () {
          flat shadow (wheelRidge says which ground won under each wheel) */
       shadowOnHill = false;
       for (var s = 0; s < wheelRidge.length; s++) if (wheelRidge[s]) shadowOnHill = true;
+      if (shadowOnHill) contactShadow.position.y += 0.06; // clear ridges between wheel samples
       updateShadow();
     }
   }
