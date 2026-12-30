@@ -5,7 +5,7 @@
  *   update()   call once a frame while playing, and when play stops. Draws
  *              the hint line and the panel, and sells when the interact key
  *              goes down
- *   hint()     null out of reach, else { name, price, count, reason, phone }:
+ *   hint()     null out of reach or with an empty bag on phones, else { name, price, count, reason, phone }:
  *              what a sale pays now and why it would fail (null = it works).
  *              For the HUD's action button, which only presses the key
  *   sell()     sells everything; the record of the sale, or null
@@ -56,7 +56,7 @@ RC.fenceShop = (function () {
   /* closed during an arrest and behind the menus */
   function playing() { return !RC.app || RC.app.getState() === 'play'; }
 
-  function hint() {
+  function shopState() {
     if (!playing()) return null;
     var poi = RC.data && RC.data.pois && RC.data.pois[POI];
     var at = playerAt();
@@ -69,6 +69,12 @@ RC.fenceShop = (function () {
     else if (!count) reason = 'nothing to sell';
     return { name: NAME, price: RC.fence.offer(), count: count, reason: reason,
       phone: isPhoneLike() };
+  }
+
+  /* The HUD action is optional; the receipt stays in the shop. */
+  function hint() {
+    var h = shopState();
+    return h && h.phone && !h.count ? null : h;
   }
 
   function hintText(h) {
@@ -84,7 +90,7 @@ RC.fenceShop = (function () {
   }
 
   function sell() {
-    var h = hint();
+    var h = shopState();
     if (!h) return null;             /* E elsewhere: stay silent */
     if (h.reason) {
       toast(h.reason.charAt(0).toUpperCase() + h.reason.slice(1));
@@ -154,7 +160,7 @@ RC.fenceShop = (function () {
      window shows them all above the speedometer. A low one, such as a phone
      on its side, drops the sum, which the button and the HUD repeat. */
   function compactPhone() {
-    return window.innerWidth <= 760 && window.innerHeight > 500 &&
+    return window.innerWidth <= 760 &&
       window.innerHeight < 820;
   }
 
@@ -164,14 +170,15 @@ RC.fenceShop = (function () {
     /* Between the mission banner and the horn. The HUD already shows
        the wallet, and the phone HUD supplies the Sell all button. */
     var compact = compactPhone();
-    el.root.style.top = compact ? '32vh' : '';
-    el.root.style.left = compact ? '19vw' : '';
+    el.root.style.top = compact && !low ? '32vh' : '';
+    el.root.style.left = compact ? (low ? 'min(264px, 46.5vw)' : '19vw') : '';
     el.root.style.padding = compact ? '4px 8px' : '';
+    el.root.style.fontSize = compact && low ? '12px' : '';
     el.head.style.display = compact ? 'none' : 'flex';
-    el.root.style.maxHeight = compact ? 'calc(19vh - 5px)' :
+    el.root.style.maxHeight = compact && !low ? 'calc(19vh - 5px)' :
       lowDesk ? 'calc(100vh - 170px)' :
       (wide && !low ? 'max(240px, calc(100vh - 300px))' : '');
-    el.root.style.width = lowDesk ? '236px' : '';   /* clear of the hint line */
+    el.root.style.width = compact && low ? 'min(180px, 26vw)' : lowDesk ? '236px' : '';   /* clear of the hint line */
     var phoneSell = compact && document.getElementById('btn-buy');
     el.sell.style.display = phoneSell ? 'none' : '';
     el.total.style.display = (low || compact) && !phoneSell && shown.goods ? 'none' : '';
@@ -239,7 +246,7 @@ RC.fenceShop = (function () {
     }
     /* Keep the centred desktop hint clear of the 300px stock panel. */
     hintEl.style.left = window.innerWidth > 760 && window.innerHeight > 500 ? 'max(50%, 510px)' : '';
-    hintEl.style.top = compactPhone() && !document.body.classList.contains('on-foot') ? '58.5vh' : '';
+    hintEl.style.top = compactPhone() && window.innerHeight > 500 && !document.body.classList.contains('on-foot') ? '58.5vh' : '';
     if (hintEl.textContent !== text) hintEl.textContent = text;
     hintEl.style.display = text ? '' : 'none';
   }
@@ -250,7 +257,7 @@ RC.fenceShop = (function () {
     if (pressed || (down && !prevInteract)) sell();
     pressed = false;
     prevInteract = down;
-    var h = hint();
+    var h = shopState();
     renderPanel(h);
     renderHint(h);
   }
