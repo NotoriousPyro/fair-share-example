@@ -1195,6 +1195,59 @@ RC.pedestrians = (function () {
     return false;
   }
 
+  /* A single soft contact pass for the whole crowd. Use the walking
+     surface, not the bobbing figure origin, even when shadows are off. */
+  var contacts = null;
+  var contactMatrix = null;
+
+  function updateContacts(sc) {
+    if (typeof document === 'undefined') return;
+    if (!contacts && walkers.length) {
+      var canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 64;
+      var ctx = canvas.getContext('2d');
+      var shade = ctx.createRadialGradient(32, 32, 3, 32, 32, 32);
+      shade.addColorStop(0, 'rgba(0,0,0,0.64)');
+      shade.addColorStop(0.5, 'rgba(0,0,0,0.22)');
+      shade.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, 0, 64, 64);
+      var plane = new THREE.PlaneGeometry(0.54, 0.82);
+      plane.rotateX(-Math.PI / 2);
+      var material = new THREE.MeshBasicMaterial({
+        map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8
+      });
+      contacts = new THREE.InstancedMesh(plane, material, MAX_WALKERS * 2);
+      contacts.name = 'pedestrian-contacts';
+      contacts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      contacts.frustumCulled = false; /* walkers move outside the initial bounds */
+      contacts.raycast = function () {}; /* never block the camera or a shot */
+      contacts.renderOrder = 1;
+      contactMatrix = new THREE.Matrix4();
+      sc.add(contacts);
+    }
+    if (!contacts) return;
+    contacts.count = walkers.length * 2;
+    for (var i = 0; i < walkers.length; i++) {
+      var w = walkers[i];
+      /* Project both shoes onto the ground. The legs swing about
+         the hips at 47% of the figure height, facing local -Z. */
+      var yaw = w.root.rotation.y;
+      var c = Math.cos(yaw), s = Math.sin(yaw);
+      contactMatrix.makeRotationY(yaw);
+      for (var j = 0; j < 2; j++) {
+        var leg = w.rig && (j ? w.rig.legR : w.rig.legL);
+        var x = leg ? leg.position.x : (j ? 0.1 : -0.1);
+        var z = -0.05;
+        if (leg && !w.down) z -= Math.sin(leg.rotation.x) * w.root.userData.size.height * 0.47;
+        contactMatrix.setPosition(w.x + c * x + s * z, w.groundY + 0.015, w.z - s * x + c * z);
+        contacts.setMatrixAt(i * 2 + j, contactMatrix);
+      }
+    }
+    contacts.instanceMatrix.needsUpdate = true;
+  }
+
   /* ---- the interface ---------------------------------------------- */
 
   function update(dt) {
@@ -1256,6 +1309,7 @@ RC.pedestrians = (function () {
         if (!trySpawn(sc, px, pz)) break;
       }
     }
+    updateContacts(sc);
   }
 
   function reset() {
@@ -1263,6 +1317,7 @@ RC.pedestrians = (function () {
       removeWalker(i);
     }
     walkers = [];
+    if (contacts) contacts.count = 0;
     occupied = {};
     lastShots = null;
     time = 0;
