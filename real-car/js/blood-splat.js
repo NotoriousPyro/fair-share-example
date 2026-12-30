@@ -63,6 +63,14 @@ RC.bloodSplat = (function () {
     sprite.scale.setScalar(0.28);
     sprite.userData.weaponEffect = true;
     sprite.raycast = function () {};
+    /* A sprite takes no light: darken it with the day, or it glows at night. */
+    sprite.onBeforeRender = function () {
+      var day = RC.daycycle && RC.daycycle.phase;
+      if (!day) return;
+      var night = (day.from === 'night' ? 1 - day.blend : 0) +
+        (day.to === 'night' ? day.blend : 0);
+      this.material.color.setScalar(1 - 0.8 * Math.min(1, night));
+    };
     return sprite;
   }
 
