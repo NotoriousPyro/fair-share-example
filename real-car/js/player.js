@@ -1261,6 +1261,11 @@ RC.player = (function () {
     reset: reset,
     syncTouchButton: syncTouchButton,
     state: state,
+    /* Read-only diagnostic for the HUD's out-of-range enter hint: true
+       when any enterable car is within ENTER_RADIUS right now. The phone
+       Enter button hides itself out of range (syncTouchButton above);
+       the desktop key has no such guard, so the HUD asks here. */
+    carInReach: function () { return !!nearestCar(); },
     syncPistolPose: function () {
       if (state.mode === 'foot' && rig) poseRightArm(0);
     },
