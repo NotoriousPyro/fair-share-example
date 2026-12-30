@@ -313,6 +313,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
+    phoneSection.appendChild(controlRow('Fire', 'Fire button'));
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
     phoneSection.appendChild(controlRow('Buy ammo', 'Buy button in shop range'));
     box.appendChild(phoneSection);
@@ -328,6 +329,9 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Camera', 'C'));
     computerSection.appendChild(controlRow('Look around', 'Drag with the mouse'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
+    computerSection.appendChild(controlRow('Fire', 'Space or click'));
+    computerSection.appendChild(controlRow('Reload', 'R'));
+    computerSection.appendChild(controlRow('Buy ammo', 'E, in shop range'));
     computerSection.appendChild(el('p', 'help', 'Look around works in chase view and recenters after release.'));
     box.appendChild(computerSection);
 

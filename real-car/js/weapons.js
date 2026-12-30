@@ -145,6 +145,7 @@ RC.weapons = (function () {
   var lastFireAt = -1e9;
   var prevFireDown = false;
   var fireLatched = false;    /* keydown latch: presses between frames */
+  var fireHoldUntilRelease = false; /* a press that closed a card is not a shot */
   var downInfo = null;
   var effects = [];
   var flash = null;
@@ -530,15 +531,31 @@ RC.weapons = (function () {
   function bindKeyLatch() {
     if (keysLatched || typeof window === 'undefined' || !window.addEventListener) return;
     keysLatched = true;
+    /* capture phase: this runs before the quest and hospital cards'
+       own key handlers, so a press that closes a card still sees the
+       card up here */
     window.addEventListener('keydown', function (e) {
       if (e.repeat) return;
+      /* the card check comes first: the hospital card shows in the
+         intro state, and its closing press must not become a shot on
+         the first play frame after dismissal */
+      if (cardUp()) {
+        /* the press goes to the card, not to the gun: remember nothing,
+           and no shot until the fire key is released (the polled edge
+           still sees the key held down after the card closes) */
+        if (fireCodes().indexOf(e.code) !== -1) fireHoldUntilRelease = true;
+        return;
+      }
       var st = (RC.app && typeof RC.app.getState === 'function') ?
         RC.app.getState() : 'play';
       if (st !== 'play') return;
       if (fireCodes().indexOf(e.code) !== -1) fireLatched = true;
       else if (actionCodes('reload').indexOf(e.code) !== -1) reloadLatched = true;
       else if (actionCodes('interact').indexOf(e.code) !== -1) interactLatched = true;
-    });
+    }, true);
+    window.addEventListener('keyup', function (e) {
+      if (fireCodes().indexOf(e.code) !== -1) fireHoldUntilRelease = false;
+    }, true);
   }
 
   /* ---- phone fire button (join seam: the button calls fire()) ---- */
@@ -871,7 +888,11 @@ RC.weapons = (function () {
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
 
     var down = fireKeyDown();
-    if ((down && !prevFireDown) || fireLatched) fire();
+    /* a press that closed a card is not a shot: the keyup listener
+       clears the hold on release; the poll is the safety for a missed
+       keyup (window blur) */
+    if (fireHoldUntilRelease && !down) fireHoldUntilRelease = false;
+    if (!fireHoldUntilRelease && ((down && !prevFireDown) || fireLatched)) fire();
     prevFireDown = down;
     fireLatched = false;
 
