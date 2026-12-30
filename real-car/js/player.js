@@ -660,6 +660,7 @@ RC.player = (function () {
       preserveOwnCar();
       if (mesh && scene && typeof scene.attach === 'function') {
         scene.attach(mesh);   /* out of the world group, world pose kept */
+        mesh.rotation.set(0, e.rotationY || 0, 0);  /* pure yaw before the wheel model copies it */
       }
       consumed[entryKey(e)] = { mesh: mesh, entry: e };
       /* The parked mesh is merged static geometry (its wheel holders are
@@ -701,7 +702,9 @@ RC.player = (function () {
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: e.x, y: 0, z: e.z }, e.rotationY || 0);
       }
-      report('carTheft', { parkedCar: true, x: e.x, z: e.z });
+      /* a bought car is legal property — only a stolen parked car
+         reports the theft (dealership.js flags its entries owned) */
+      if (!e.owned) report('carTheft', { parkedCar: true, x: e.x, z: e.z });
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: dyn || mesh, entry: e };
       showFigure(false);
@@ -716,6 +719,7 @@ RC.player = (function () {
       var pmesh = c.prop.mesh;
       var pentry = c.prop.entry;
       removeProp(c.prop);
+      if (scene) scene.add(pmesh);   /* removeProp took it out of the scene */
       preserveOwnCar();
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: pmesh.position.x, y: 0, z: pmesh.position.z },
@@ -734,6 +738,7 @@ RC.player = (function () {
       /* re-entering a jacked car he left standing — no new crime */
       var tmesh = c.prop.mesh;
       removeProp(c.prop);
+      if (scene) scene.add(tmesh);   /* removeProp took it out of the scene */
       preserveOwnCar();
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: tmesh.position.x, y: 0, z: tmesh.position.z },
@@ -751,12 +756,16 @@ RC.player = (function () {
     /* traffic: carjack — the driver flees on foot, the theft is reported,
        and the taken car keeps its own mesh and colour */
     var v = c.vehicle;
-    var vh = Math.atan2(-(v.fx || 0), -(v.fz || -1));
+    var fx = v.fx || 0, fz = v.fz || 0;
+    var vh = (fx || fz) ? Math.atan2(-fx, -fz) : 0;
     preserveOwnCar();
     report('carJacking', { movingCar: true, x: v.x, z: v.z });
     spawnFleer(v.x - Math.cos(vh) * EXIT_SIDE, v.z + Math.sin(vh) * EXIT_SIDE, vh);
     if (v.mesh && scene && typeof scene.attach === 'function') {
       scene.attach(v.mesh);
+      /* attach can express southward yaw with half-turns on X and Z.
+         Restore pure yaw before the driving loop updates Y alone. */
+      v.mesh.rotation.set(0, vh, 0);
     }
     var vehicles = (RC.traffic && RC.traffic.vehicles) || [];
     var idx = vehicles.indexOf(v);
@@ -970,25 +979,8 @@ RC.player = (function () {
         if (state.car && state.car.kind !== 'own' && state.car.mesh) {
           state.car.mesh.position.set(car.pos.x, car.pos.y || 0, car.pos.z);
           state.car.mesh.rotation.y = car.heading;
-          /* Wheel spin for a stolen parked car: the build swapped in at
-             theft carries wheel pivots (userData.wheels). rotation.x
-             decreases as the car rolls forward — checked against the rim
-             vertices, plus X turns the top of the wheel toward the tail.
-             Spin the spin node when the pivot has one, else the pivot
-             itself; radius measured at the swap. Spin only: front-wheel
-             steer is left out here. */
-          if (state.car.kind === 'parked') {
-            var tWheels = state.car.mesh.userData && state.car.mesh.userData.wheels;
-            if (tWheels) {
-              var tSpin = (car.speed || 0) * dt;
-              for (var ti = 0; ti < tWheels.length; ti++) {
-                var tw = tWheels[ti];
-                var tNode = (tw.userData && tw.userData.spin) || tw;
-                var tR = (tw.userData && tw.userData.radius) || 0.33;
-                tNode.rotation.x -= tSpin / tR;
-              }
-            }
-          }
+          /* Wheel spin and steer for a taken car are driven in car.js
+             update (the same pattern as his own sedan), so nothing here. */
           /* cockpit in a taken car shows the own car's interior (its
              exterior is hidden by setCockpitView) and hides the taken
              body that would block the view; chase shows the taken car
@@ -1071,6 +1063,8 @@ RC.player = (function () {
     update: update,
     reset: reset,
     syncTouchButton: syncTouchButton,
-    state: state
+    state: state,
+    /* live getter: restoreRound reassigns the array on round reset */
+    get props() { return props; }
   };
 })()

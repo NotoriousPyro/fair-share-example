@@ -154,6 +154,7 @@ RC.world = (function () {
   var incident = {};
   var nodeWidth = {};
   var placedByPoi = {};
+  var placedHouses = [];
   var sun = null;
   var sunDir = null;
   var skyDome = null;
@@ -560,7 +561,7 @@ RC.world = (function () {
      color; world transform applied) so a hundred small paint markings
      or covers cost a single draw call. Returns null when empty. */
   function mergeDecalMeshes(groups, matParams, name) {
-    var pos = [], nrm = [], col = [];
+    var pos = [], nrm = [], col = [], uvs = [];
     var v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
     var any = false;
     groups.forEach(function (g) {
@@ -587,6 +588,9 @@ RC.world = (function () {
           }
           if (co) col.push(co.getX(vi), co.getY(vi), co.getZ(vi));
           else col.push(1, 1, 1);
+          var uo = o.geometry.attributes.uv;
+          if (uo) uvs.push(uo.getX(vi), uo.getY(vi));
+          else uvs.push(0, 0);
         }
       });
     });
@@ -595,6 +599,7 @@ RC.world = (function () {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    if (uvs.length) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     var params = matParams || {};
     params.vertexColors = true;
     var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial(params));
@@ -663,6 +668,16 @@ RC.world = (function () {
       mat.map = tex;
     } else {
       mat.color = new THREE.Color(0x4a7c3a);
+    }
+    /* SwiftShader can draw grass over the road and dashboard when a
+       grid vertex lies exactly in the eye plane (clip w = 0). Nudge
+       only those vertices, still well behind the 0.1 m near plane. */
+    if (RC.core && RC.core.renderer && !RC.core.renderer.shadowMap.enabled) {
+      mat.onBeforeCompile = function (shader) {
+        shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>',
+          '#include <project_vertex>\n' +
+          'if (abs(gl_Position.w) < 0.0001) gl_Position = projectionMatrix * vec4(mvPosition.xy, -0.001, 1.0);');
+      };
     }
     var ground = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400, 64, 64), mat);
     /* Tessellated: a single 2-triangle quad interpolates depth across its
@@ -800,6 +815,35 @@ RC.world = (function () {
 
   function buildMarkings(roadsGroup) {
     var white = [], yellow = [], colWhite = [], colYellow = [];
+    /* Both interchanges meet the west edge of the north-south highway.
+       Clip each ramp stripe there and leave the shoulder open between
+       the two intersections. The paired semicircles share this opening. */
+    var openings = {};
+    var shoulder = 7;
+    if (roadsGroup) {
+      roadsGroup.traverse(function (o) {
+        if (!o.isMesh || !o.userData || !o.userData.arc) return;
+        var arc = o.userData.arc, ids = o.userData.nodes;
+        var h = graph.nodes[ids[0]].class === 'highway' ? ids[0] : ids[ids.length - 1];
+        var dx = graph.nodes[h].x - shoulder - arc.x;
+        var side = graph.nodes[ids[1]].z < arc.z ? -1 : 1;
+        var inset = o.userData.width / 2 - 0.1;
+        var gap = openings[h] = {};
+        for (var sign = -1; sign <= 1; sign += 2) {
+          var r = arc.radius + sign * inset;
+          var start = Math.acos(dx / r);
+          var x = arc.x + dx, z = arc.z + side * r * Math.sin(start);
+          gap[sign < 0 ? 'inner' : 'outer'] = Math.abs(z - arc.z);
+          var steps = Math.ceil((Math.PI - start) * r / 3);
+          for (var j = 1; j <= steps; j++) {
+            var angle = start + (Math.PI - start) * j / steps;
+            var nx = arc.x + r * Math.cos(angle), nz = arc.z + side * r * Math.sin(angle);
+            quadPush(white, colWhite, x, z, nx, nz, 0, 0.15);
+            x = nx; z = nz;
+          }
+        }
+      });
+    }
     var edges = graph.edges;
     for (var i = 0; i < edges.length; i++) {
       var e = edges[i];
@@ -838,28 +882,14 @@ RC.world = (function () {
         emitSolid(yellow, colYellow, sx, sz, ux, uz, usable, -0.16, 0.12);
         emitDashed(white, colWhite, sx, sz, ux, uz, usable, 3.5, 0.15, 3, 6);
         emitDashed(white, colWhite, sx, sz, ux, uz, usable, -3.5, 0.15, 3, 6);
-        emitSolid(white, colWhite, sx, sz, ux, uz, usable, 7, 0.15);
-        emitSolid(white, colWhite, sx, sz, ux, uz, usable, -7, 0.15);
+        var ga = openings[e.a], gb = openings[e.b];
+        var from = ga ? ga.outer : offA, to = gb ? len - gb.outer : len - offB;
+        emitSolid(white, colWhite, a.x + ux * from, a.z + uz * from, ux, uz, to - from, shoulder, 0.15);
+        if (ga) emitSolid(white, colWhite, sx, sz, ux, uz, ga.inner - offA, shoulder, 0.15);
+        if (gb) emitSolid(white, colWhite, b.x - ux * gb.inner, b.z - uz * gb.inner,
+                          ux, uz, gb.inner - offB, shoulder, 0.15);
+        emitSolid(white, colWhite, sx, sz, ux, uz, usable, -shoulder, 0.15);
       }
-    }
-    /* ramp arcs: solid white edge lines sampled along the arc */
-    if (roadsGroup) {
-      roadsGroup.traverse(function (o) {
-        if (!o.isMesh || !o.userData || !o.userData.arc) return;
-        var pos = o.geometry && o.geometry.attributes && o.geometry.attributes.position;
-        if (!pos) return;
-        var pts = [];
-        for (var k = 0; k + 1 < pos.count; k += 2) {
-          pts.push({
-            x: (pos.getX(k) + pos.getX(k + 1)) / 2,
-            z: (pos.getZ(k) + pos.getZ(k + 1)) / 2
-          });
-        }
-        for (var j = 0; j + 1 < pts.length; j++) {
-          quadPush(white, colWhite, pts[j].x, pts[j].z, pts[j + 1].x, pts[j + 1].z, 2.9, 0.15);
-          quadPush(white, colWhite, pts[j].x, pts[j].z, pts[j + 1].x, pts[j + 1].z, -2.9, 0.15);
-        }
-      });
     }
     /* stop lines at city approaches (sec.6): across the approach lanes,
        before the crossing road's edge. Skipped on one-way edges that
@@ -1362,6 +1392,9 @@ RC.world = (function () {
           placedByPoi[p.poi] = obj;
         }
       }
+      if (p.model === 'buildings.house' && !p.poi && obj.userData.size) {
+        placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size });
+      }
       root.add(obj);
     }
   }
@@ -1618,6 +1651,20 @@ RC.world = (function () {
    * activates as soon as RC.models.airport / .railway / .decals exist
    * (adding their script tags activates them). Coordinates per
    * map-layout.md v2 sec.7/8. */
+  /* Distance along the ray (ox,oz)+t*(dx,dz), t>0, where it crosses edge
+     e's centreline segment, or -1 when it misses. 2D cross products. */
+  function rayEdgeT(ox, oz, dx, dz, e) {
+    var a = graph.nodes[e.a], b = graph.nodes[e.b];
+    if (!a || !b) return -1;
+    var ex = b.x - a.x, ez = b.z - a.z;
+    var den = dx * ez - dz * ex;
+    if (Math.abs(den) < 1e-6) return -1;
+    var t = ((a.x - ox) * ez - (a.z - oz) * ex) / den;
+    var s = ((a.x - ox) * dz - (a.z - oz) * dx) / den;
+    if (t <= 0 || s < 0 || s > 1) return -1;
+    return t;
+  }
+
   function buildGuardedExtras() {
     if (!RC.models) return;
     var M = RC.models;
@@ -1711,6 +1758,70 @@ RC.world = (function () {
          raised sidewalk tops at all four ends. */
       decal(D.parkPath, [84, true], -450, -150, 0);
       decal(D.parkPath, [84, true], -450, -150, Math.PI / 2);
+
+      /* Front paths for city houses: a paved walk from each door to the nearest road's
+         sidewalk, built from the park path factory (sidewalk texture,
+         curb ramp at the road end). Both ends tuck under what they meet
+         — the door end hides its ramp inside the house, the road end
+         tucks 1 m under the raised sidewalk so the ramp meets its top —
+         and the tiling is baked into the UVs so the whole set bakes into
+         one mesh (one draw call) like the intersection paint below. */
+      if (typeof D.parkPath === 'function' && graph && placedHouses.length) {
+        var pathGroups = [];
+        for (var hi = 0; hi < placedHouses.length; hi++) {
+          var hs = placedHouses[hi];
+          var outX = Math.sin(hs.rotY), outZ = Math.cos(hs.rotY);
+          var halfD = (hs.size ? hs.size.z : 8) / 2 + 0.12;
+          var ox = hs.x + outX * halfD, oz = hs.z + outZ * halfD;
+          var bestT = -1, bestCls = 'street';
+          for (var ei2 = 0; ei2 < graph.edges.length; ei2++) {
+            var t2 = rayEdgeT(ox, oz, outX, outZ, graph.edges[ei2]);
+            if (t2 > 0 && (bestT < 0 || t2 < bestT)) { bestT = t2; bestCls = graph.edges[ei2].class; }
+          }
+          if (bestT < 0 || bestT > 45) continue;
+          var vis = bestT - widthOf(bestCls) / 2 - 3;  /* stop at the 3 m sidewalk */
+          if (vis < 3) continue;
+          var pathL = vis + 1 + 2.5;                /* road tuck 1 m + door tuck 2.5 m */
+          if (pathL <= 4) continue;
+          var midD = (vis - 1.5) / 2;
+          var grp = decal(D.parkPath, [pathL, true],
+            ox + outX * midD, oz + outZ * midD, Math.atan2(outX, outZ));
+          if (!grp) continue;
+          /* bake the 3 m tiling into the UVs so one shared material
+             serves every path (plane v spans the length, ramps are in
+             metres from the extrude UV generator) */
+          var planeUv = grp.children[0] && grp.children[0].geometry &&
+            grp.children[0].geometry.attributes.uv;
+          if (planeUv) {
+            for (var ui = 0; ui < planeUv.count; ui++) planeUv.setY(ui, planeUv.getY(ui) * (pathL / 3));
+          }
+          for (var ci = 1; ci < grp.children.length; ci++) {
+            var cuv = grp.children[ci].geometry && grp.children[ci].geometry.attributes.uv;
+            if (!cuv) continue;
+            for (var ui2 = 0; ui2 < cuv.count; ui2++) {
+              cuv.setX(ui2, cuv.getX(ui2) / 3);
+              cuv.setY(ui2, cuv.getY(ui2) / 3);
+            }
+          }
+          pathGroups.push(grp);
+        }
+        if (pathGroups.length) {
+          var walkTex = null;
+          try {
+            if (RC.textures && typeof RC.textures.sidewalk === 'function') walkTex = RC.textures.sidewalk();
+          } catch (e) { walkTex = null; }
+          if (walkTex) {
+            walkTex.wrapS = THREE.RepeatWrapping;
+            walkTex.wrapT = THREE.RepeatWrapping;
+            walkTex.repeat.set(1, 1);
+          }
+          var pathsMerged = mergeDecalMeshes(pathGroups, {
+            map: walkTex, color: walkTex ? 0xffffff : 0x99998f, roughness: 0.95, metalness: 0
+          }, 'front-paths');
+          if (pathsMerged) root.add(pathsMerged);
+          disposeGroups(pathGroups);
+        }
+      }
 
       /* intersection paint: the deterministic placement list from
          decals.js (crosswalks, lane arrows), created through the same

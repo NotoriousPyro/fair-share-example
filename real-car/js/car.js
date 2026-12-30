@@ -62,6 +62,9 @@
  *   collision circles along the heading test them each frame, push the
  *   car out, remove the into-obstacle velocity component (slide along)
  *   and report RC.audio.crash with an intensity from the impact speed.
+ *   The frame move is split into substeps of at most SUBSTEP_MAX_DIST
+ *   (under CAR_RADIUS) so a fast frame cannot carry a circle past a
+ *   thin footprint between samples.
  *   A rammed traffic car reacts too: a hit from behind pushes it
  *   forward so it rolls on, a head-on hit costs it speed, and the
  *   sideways shove eases over 0.2 s with a little turn instead of
@@ -139,6 +142,10 @@ RC.car = (function () {
   var SLIP_MAX = 1.5;               /* cap on the reported slip ratio */
   var CAR_RADIUS = 1.05;            /* collision circle radius, m */
   var CAR_AXLE = 1.25;              /* circle offset from center along heading, m */
+  var SUBSTEP_MAX_DIST = 0.6;       /* m, longest single movement step in update:
+                                       under CAR_RADIUS, so no step can carry a
+                                       collision circle past a footprint between
+                                       samples (through a fence, out its far side) */
   var CRASH_MIN_IMPACT = 1.2;       /* m/s into the wall before a sound */
   var CRASH_REPORT_GAP = 0.3;       /* s between crash reports in one contact */
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
@@ -154,9 +161,14 @@ RC.car = (function () {
   var RAM_PUSH_MIN = 1.5;           /* m/s, smallest visible roll-on */
   var RAM_PUSH_MAX = 14;            /* m/s, cap on one push */
   var RAM_PLAYER_CARRY = 0.5;       /* share of closing speed the player keeps in a car-to-car hit */
+  var SIDE_TURN_MAX = 0.22;         /* rad, player deflection at a crossing */
+  var SIDE_HOLD_SPEED = 4;          /* m/s, below it a shoved car keeps its new place */
+  var SIDE_TURN_RATE = 0.9;         /* rad/s, the deflection eases in, not one frame */
+  var sideTurn = 0;                 /* rad of deflection still to turn */
   var RAM_FOLLOW_DIST = 5;          /* m, centre distance traffic.js keeps to the car ahead */
   var RAM_BRAKE = 10;               /* m/s^2, the decel traffic.js brakes by (its BRAKE) */
   var KNOCK_TIME = 0.2;             /* s the sideways knock eases over, not one frame */
+  var SIDE_TIME = 2 * KNOCK_TIME;    /* s for a side shove to coast to rest */
   var KNOCK_YAW_PER_M = 0.25;       /* rad of little turn per m of knock */
   var KNOCK_YAW_MAX = 0.12;         /* rad, cap on the turn (~7 deg) */
   var KNOCK_YAW_OUT = 0.4;          /* rad/s the turn eases back out after the knock */
@@ -170,6 +182,9 @@ RC.car = (function () {
 
   var tuning = DEFAULTS;
   var root = null;
+  var bodyTilt = null;
+  var lightsRig = null;         /* the beams' own rig, under the scene */
+  var rigQ = null;              /* scratch quaternion for syncLights */
   var exterior = null;
   var interior = null;
   var wheelSpin = null;
@@ -180,9 +195,10 @@ RC.car = (function () {
   var sliding = false;          /* handbrake slide not caught yet */
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
-  var kerbMeshes = null;        /* raised pavement meshes, built lazily */
-  var groundRay = null;         /* downward ray for the ground-height query */
-  var groundFrom = null, groundDown = null;
+  var KERB_CELL = 16;           /* metres per sidewalk lookup cell */
+  var kerbGrid = null;
+  var kerbRamps = [], rampHits = [];
+  var groundRay = null, groundHit = null;
   var terrainRoll = 0, terrainPitch = 0;   /* smoothed body lean, rad */
   var contactShadow = null;     /* the model's blob, kept flat on the ground */
   var wheelRest = [];           /* per wheel: local x/z, rest y, radius, node */
@@ -200,7 +216,8 @@ RC.car = (function () {
     steer: 0,
     throttle: 0,
     slip: 0,
-    handbrake: false
+    handbrake: false,
+    contact: false
   };
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
@@ -279,36 +296,68 @@ RC.car = (function () {
      'sidewalk'. Every other driveable surface (road ribbons, junction
      patches, gravel shoulders, grass) sits within 2.5 cm of y=0, so
      only these change the height the car rides at. */
-  function collectKerbMeshes() {
+  function buildKerbGrid() {
     var scene = root && root.parent;
     var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
     if (!world) return;                       /* world not built yet: retry */
-    kerbMeshes = [];
+    kerbGrid = {};
+    groundRay = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0), 0, 4);
+    groundHit = new THREE.Vector3();
     scene.updateMatrixWorld(true);
     world.traverse(function (o) {
-      if (o.isMesh && o.userData && o.userData.kind === 'sidewalk') {
-        kerbMeshes.push(o);
+      if (!o.isMesh || o.userData.kind !== 'sidewalk') return;
+      /* The park ramps are separate, rotated meshes. Keep their local
+         ray tests so rounding at the slope edges stays identical. */
+      if (o.userData.subkind === 'curbRamp') {
+        kerbRamps.push(o);
+        return;
+      }
+      var pos = o.geometry.attributes.position, index = o.geometry.index;
+      var vertices = [];
+      for (var i = 0; i < pos.count; i++) {
+        vertices.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld));
+      }
+      /* The render batch spans the city. Index just the upward faces
+         a downward ray can hit, including the rounded kerb corners. */
+      var count = index ? index.count : pos.count;
+      for (var j = 0; j < count; j += 3) {
+        var a = vertices[index ? index.getX(j) : j];
+        var b = vertices[index ? index.getX(j + 1) : j + 1];
+        var c = vertices[index ? index.getX(j + 2) : j + 2];
+        if ((b.z - a.z) * (c.x - a.x) <= (b.x - a.x) * (c.z - a.z)) continue;
+        var minX = Math.floor(Math.min(a.x, b.x, c.x) / KERB_CELL);
+        var maxX = Math.floor(Math.max(a.x, b.x, c.x) / KERB_CELL);
+        var minZ = Math.floor(Math.min(a.z, b.z, c.z) / KERB_CELL);
+        var maxZ = Math.floor(Math.max(a.z, b.z, c.z) / KERB_CELL);
+        for (var x = minX; x <= maxX; x++) {
+          var column = kerbGrid[x] || (kerbGrid[x] = {});
+          for (var z = minZ; z <= maxZ; z++) {
+            if (!column[z]) column[z] = [];
+            column[z].push(a, b, c);
+          }
+        }
       }
     });
   }
 
-  /* Height of the ground under a point: a ray straight down from above
-     the car against the kerb meshes only, so junction patches, trimmed
-     strip ends and corner arcs answer exactly. 0 when nothing raised
-     is below the point. */
+  /* Same downward triangle test as the mesh raycast. Keep the highest
+     hit where strips overlap, without allocating a hit list per wheel. */
   function groundHeight(x, z) {
-    if (!kerbMeshes) collectKerbMeshes();
-    if (!kerbMeshes || !kerbMeshes.length) return 0;
-    if (!groundRay) {
-      groundFrom = new THREE.Vector3();
-      groundDown = new THREE.Vector3(0, -1, 0);
-      groundRay = new THREE.Raycaster();
+    if (!kerbGrid) buildKerbGrid();
+    if (!kerbGrid) return 0;
+    groundRay.ray.origin.set(x, 2, z);
+    rampHits.length = 0;
+    groundRay.intersectObjects(kerbRamps, false, rampHits);
+    var height = rampHits.length ? rampHits[0].point.y : 0;
+    var column = kerbGrid[Math.floor(x / KERB_CELL)];
+    var faces = column && column[Math.floor(z / KERB_CELL)];
+    if (!faces) return height;
+    for (var i = 0; i < faces.length; i += 3) {
+      if (groundRay.ray.intersectTriangle(faces[i], faces[i + 1], faces[i + 2], true, groundHit)) {
+        height = Math.max(height, groundHit.y);
+      }
     }
-    groundRay.set(groundFrom.set(x, 2, z), groundDown);
-    groundRay.near = 0;
-    groundRay.far = 4;
-    var hits = groundRay.intersectObjects(kerbMeshes, false);
-    return hits.length ? hits[0].point.y : 0;
+    return height;
   }
 
   /* Per-wheel rest data in car-local space (x right, z back), captured
@@ -488,6 +537,28 @@ RC.car = (function () {
     return trafficBox;
   }
 
+  /* A car the player left standing (the props list on RC.player): same
+   * oriented footprint as a traffic vehicle, rebuilt each frame from the
+   * mesh's current pose — props stand where they were left, and the list
+   * only holds what stands now. No obj on the scratch box: props live at
+   * scene level by design, so circleHit's in-world check must not apply.
+   * Reuses one scratch object, consumed at once. */
+  var propBox = { x: 0, z: 0, cos: 1, sin: 0, hx: 0, hz: 0, bound: 0 };
+  function propFootprint(p) {
+    var mesh = p.mesh;
+    var size = (mesh.userData && mesh.userData.size) || { x: 1.9, z: 4.4 };
+    var rot = mesh.rotation.y;
+    propBox.x = mesh.position.x;
+    propBox.z = mesh.position.z;
+    propBox.cos = Math.cos(rot);
+    propBox.sin = Math.sin(rot);
+    propBox.hx = size.x / 2;
+    propBox.hz = size.z / 2;
+    propBox.bound = Math.sqrt(propBox.hx * propBox.hx + propBox.hz * propBox.hz) +
+      CAR_AXLE + CAR_RADIUS + 1;
+    return propBox;
+  }
+
   /* Room a rammed car can still roll into: centre distance to the
      nearest vehicle ahead in its lane, minus the follow distance
      traffic.js keeps. Null when the lane ahead is empty. */
@@ -578,12 +649,21 @@ RC.car = (function () {
     for (var i = knocks.length - 1; i >= 0; i--) {
       var k = knocks[i], v = k.v;
       if (!v || v.dead) { knocks.splice(i, 1); continue; }
+      var duration = k.sideSpeed ? SIDE_TIME : KNOCK_TIME;
+      var pushing = k.t < duration;
       k.t += dt;
-      if (k.t < KNOCK_TIME) {
-        var p = k.t / KNOCK_TIME;
+      if (k.sideSpeed ? pushing : k.t < duration) {
+        var p = Math.min(1, k.t / duration);
+        /* Linear loss of sideways speed under tyre friction. */
+        if (k.sideSpeed) p *= 2 - p;
+        if (k.sideSpeed && v.turn) v.turn.sideHit = true;
         v.swerve = k.from + (k.to - k.from) * p;
         v.swerveTarget = v.swerve;
         v.knockYaw = k.yawFrom + (k.yawTo - k.yawFrom) * p;
+      } else if (k.sideSpeed && (v.speed || 0) < SIDE_HOLD_SPEED) {
+        /* a standing car cannot slide back sideways: it stays where it
+           was shoved until it drives on */
+        v.swerveTarget = v.swerve;
       } else {
         var y = v.knockYaw || 0;
         if (y !== 0) {
@@ -609,6 +689,10 @@ RC.car = (function () {
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
     var bestPen = 0, bnx = 0, bnz = 0, bestVeh = null;
     var vs = (RC.traffic && RC.traffic.vehicles) || [];
+    /* On foot RC.car.state rests inside the car he just left: traffic
+       brakes for that place, so nothing may push it out. */
+    var ps = RC.player && RC.player.state;
+    var props = (ps && ps.mode === 'driving' && RC.player.props) || [];
     for (var c = -1; c <= 1; c += 2) {
       var cxp = state.pos.x - sinH * CAR_AXLE * c;
       var czp = state.pos.z - cosH * CAR_AXLE * c;
@@ -628,13 +712,25 @@ RC.car = (function () {
           bestPen = vhit.pen; bnx = vhit.nx; bnz = vhit.nz; bestVeh = v;
         }
       }
+      /* Cars the player left standing: solid where they stand now,
+         tested like traffic but answered as static obstacles (no ram
+         reaction — they do not drive). */
+      for (var k = 0; k < props.length; k++) {
+        var p = props[k];
+        if (!p || !p.mesh) continue;
+        var px = p.mesh.position.x - cxp, pz = p.mesh.position.z - czp;
+        if (px * px + pz * pz > TRAFFIC_REACH * TRAFFIC_REACH) continue;
+        var phit = circleHit(cxp, czp, propFootprint(p));
+        if (phit && phit.pen > bestPen) {
+          bestPen = phit.pen; bnx = phit.nx; bnz = phit.nz; bestVeh = null;
+        }
+      }
     }
     if (bestPen <= 0) return;
+    state.contact = true;
     state.pos.x += bnx * bestPen;
     state.pos.z += bnz * bestPen;
-    /* world velocity, then remove the into-wall component. A rear ram
-       shares the closing speed with the moving car; static obstacles,
-       side hits and head-on hits keep the old slide/stop response. */
+    /* Resolve contact in world space before projecting back onto the car. */
     var wvx = -sinH * state.speed + cosH * latVel;
     var wvz = -cosH * state.speed - sinH * latVel;
     var vn = wvx * bnx + wvz * bnz;
@@ -642,23 +738,56 @@ RC.car = (function () {
     var impact = -vn;
     var now = (window.performance && performance.now ? performance.now() : Date.now()) / 1000;
     var report = impact > CRASH_MIN_IMPACT && now - lastCrashReport > CRASH_REPORT_GAP;
-    var rearRam = false;
+    var rearRam = false, sideHit = false;
+    var turn = 0;
     var relativeVn = vn;
     var tvx = 0, tvz = 0;
     if (bestVeh && impact > CRASH_MIN_IMPACT) {
       var fwd = -(bnx * bestVeh.fx + bnz * bestVeh.fz);
-      if (fwd > 0) {
+      /* A corner can have a small forward component even on a broadside. */
+      sideHit = Math.abs(fwd) < Math.SQRT1_2;
+      if (!sideHit && fwd > 0) {
         rearRam = true;
         tvx = bestVeh.fx * (bestVeh.speed || 0);
         tvz = bestVeh.fz * (bestVeh.speed || 0);
         relativeVn = (wvx - tvx) * bnx + (wvz - tvz) * bnz;
       }
     }
+    var knock = null;
+    if (bestVeh && (sideHit || report)) {
+      for (var j = 0; j < knocks.length; j++) {
+        if (knocks[j].v === bestVeh) knock = knocks[j];
+      }
+      if (sideHit && knock && knock.sideSpeed && knock.t < SIDE_TIME) report = false;
+    }
     if (report) {
+      if (knock) knock.sideSpeed = 0;
       lastCrashReport = now;
       if (bestVeh) rammedVehicleReacts(bestVeh, impact, bnx, bnz);
     }
-    if (rearRam && relativeVn < 0) {
+    if (sideHit) {
+      /* Traffic advances only after all player substeps. While its knock
+         is in progress, slide against that moving side, not a fixed wall. */
+      var side = bnx * bestVeh.fz - bnz * bestVeh.fx;
+      if (report) {
+        /* rammedVehicleReacts reuses an active knock or appends one. */
+        knock = knock || knocks[knocks.length - 1];
+        var shared = Math.min(impact * RAM_PLAYER_CARRY, RAM_PUSH_MAX);
+        knock.sideSpeed = side * shared;
+        knock.to = knock.from + knock.sideSpeed * SIDE_TIME / 2;
+        /* Deflect along the slide, or with cross traffic on a square hit. */
+        var right = bnx * cosH - bnz * sinH;
+        var across = bestVeh.fx * cosH - bestVeh.fz * sinH;
+        var deflect = Math.abs(right) > 0.1 ? right : across;
+        turn = -Math.sign(state.speed * deflect) *
+          Math.min(SIDE_TURN_MAX, shared * 0.016);
+      }
+      var carry = knock && knock.sideSpeed && knock.t < SIDE_TIME ?
+        Math.max(0, knock.sideSpeed * side * (1 - knock.t / SIDE_TIME)) : 0;
+      var loss = Math.max(0, impact - carry);
+      wvx += bnx * loss;
+      wvz += bnz * loss;
+    } else if (rearRam && relativeVn < 0) {
       /* Keep half of the closing speed, then do not leave the player
          closing on the car after its existing push. This prevents a
          second full impact on the next frame. */
@@ -671,12 +800,19 @@ RC.car = (function () {
         wvx -= bnx * postRelative;
         wvz -= bnz * postRelative;
       }
-    } else {
+    } else if (!rearRam) {
       wvx -= bnx * vn;
       wvz -= bnz * vn;
     }
+    /* A rear-ram contact that is no longer closing relative to the car
+       (it pulled away or matches speed - typically the next movement
+       substep of the same frame, before traffic.js has moved the car)
+       keeps the player's speed: the push-out above already separated
+       them, and taking all speed here dead-stopped rear rams whenever
+       the frame was split into substeps. */
     state.speed = wvx * -sinH + wvz * -cosH;
     latVel = wvx * cosH + wvz * -sinH;
+    if (turn) sideTurn = turn;
     if (report && RC.audio && typeof RC.audio.crash === 'function') {
       RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
     }
@@ -727,18 +863,33 @@ RC.car = (function () {
     root = new THREE.Group();
     root.name = 'player-car';
 
+    bodyTilt = new THREE.Group();
+    root.add(bodyTilt);
     exterior = new THREE.Group();
     exterior.name = 'car-exterior';
+    bodyTilt.add(exterior);
     if (RC.models && RC.models.sedan) {
       var sedan = RC.models.sedan({});
       exterior.add(sedan);
+      /* The beams ride their own rig under the scene, not under root.
+         Cockpit view hides the bodywork, and player.js hides root while
+         he drives a foreign car (its update enforces root.visible from
+         the camera mode every frame) - either way the beams must keep
+         lighting the road ahead of whatever car he drives. syncLights
+         mirrors root plus the body suspension tilt onto the rig. */
+      lightsRig = new THREE.Group();
+      lightsRig.name = 'player-car-lights';
+      scene.add(lightsRig);
+      (sedan.userData.headlightSpots || []).forEach(function (spot) {
+        lightsRig.attach(spot);
+        lightsRig.attach(spot.target);
+      });
       wheels = sedan.userData.wheels || [];
       updateLights = sedan.userData.updateLights || null;
       if (updateLights) updateLights();
     } else if (window.console) {
       console.error('RC.car: RC.models.sedan is not loaded');
     }
-    root.add(exterior);
 
     interior = buildInterior();
     root.add(interior);
@@ -746,6 +897,7 @@ RC.car = (function () {
     scene.add(root);
     api.mesh = root;
     sync();
+    syncLights();
     captureWheelRest();
   }
 
@@ -753,6 +905,25 @@ RC.car = (function () {
     if (!root) return;
     root.position.copy(state.pos);
     root.rotation.y = state.heading;
+  }
+
+  /* Mirror root plus the body suspension tilt onto the lights rig, so
+     the beams follow the driven car even while root itself is hidden
+     (foreign car, chase view) or its bodywork is hidden (cockpit).
+     Rendered whenever root is rendered, and also while he drives a
+     foreign car - on foot or parked, root's own visibility rules. */
+  function syncLights() {
+    if (!lightsRig || !root) return;
+    lightsRig.position.copy(root.position);
+    lightsRig.quaternion.copy(root.quaternion);
+    if (bodyTilt) {
+      if (!rigQ) rigQ = new THREE.Quaternion();
+      lightsRig.quaternion.multiply(rigQ.copy(bodyTilt.quaternion));
+    }
+    var ps = RC.player && RC.player.state;
+    var foreignDriven = !!(ps && ps.mode === 'driving' && ps.car &&
+      ps.car.kind && ps.car.kind !== 'own');
+    lightsRig.visible = root.visible || foreignDriven;
   }
 
   function reset(pos, heading) {
@@ -766,6 +937,8 @@ RC.car = (function () {
     state.slip = 0;
     state.groundSpeed = 0;
     state.handbrake = false;
+    state.contact = false;
+    sideTurn = 0;
     latVel = 0;
     sliding = false;
     lastCrashReport = -1;
@@ -776,9 +949,9 @@ RC.car = (function () {
     terrainRoll = 0;
     terrainPitch = 0;
     applyTerrain(0, true);
-    if (exterior) {
-      exterior.rotation.x = terrainPitch;
-      exterior.rotation.z = terrainRoll;
+    if (bodyTilt) {
+      bodyTilt.rotation.x = terrainPitch;
+      bodyTilt.rotation.z = terrainRoll;
     }
     for (var i = 0; i < wheels.length; i++) {
       wheels[i].rotation.y = 0;
@@ -787,6 +960,7 @@ RC.car = (function () {
     if (wheelSpin) wheelSpin.rotation.z = 0;
     if (updateLights) updateLights();
     sync();
+    syncLights();
     updateShadow();
   }
 
@@ -803,6 +977,7 @@ RC.car = (function () {
     var brake = input.brake ? 1 : 0;
     state.steer = steer;
     state.throttle = throttle;
+    state.contact = false;
 
     /* Controls core.js input.state() does not produce are polled from
        the raw key map, and only while actually driving: in end-of-round
@@ -886,15 +1061,35 @@ RC.car = (function () {
     v = clamp(vLong, -MAX_REVERSE, tuning.maxSpeed);
     state.speed = v;
 
-    /* integrate along the model's forward vector (-sin h, -cos h) plus
-       the lateral slide (right vector is (cos h, -sin h)) */
-    state.pos.x += (-sinH * v + cosH * latVel) * dt;
-    state.pos.z += (-cosH * v - sinH * latVel) * dt;
-
-    /* static obstacles: push out, slide along, report the impact */
+    /* Integrate along the model's forward vector (-sin h, -cos h) plus
+       the lateral slide (right vector is (cos h, -sin h)), in substeps
+       of at most SUBSTEP_MAX_DIST. One long step can carry a collision
+       circle past a thin footprint (a fence is 0.18 m thick): at the
+       0.05 s frame clamp a fast car moves metres per frame, the circle
+       lands beyond the fence's mid plane, and the push-out ejects it
+       out the FAR side - through the fence. A substep under CAR_RADIUS
+       cannot jump the catch window of any footprint. Each substep
+       re-tests the impacts and adopts the speed they leave, so a car
+       stopped by a wall stays stopped for the rest of the frame. At
+       60 fps in normal driving this is one step, as before. */
     if (!obstacles) buildObstacles();
-    if (obstacles) resolveImpacts();
+    var frameDist = Math.sqrt(v * v + latVel * latVel) * dt;
+    var steps = Math.max(1, Math.ceil(frameDist / SUBSTEP_MAX_DIST));
+    var sdt = dt / steps;
+    for (var s = 0; s < steps; s++) {
+      state.pos.x += (-sinH * v + cosH * latVel) * sdt;
+      state.pos.z += (-cosH * v - sinH * latVel) * sdt;
+      if (obstacles) {
+        resolveImpacts();
+        v = state.speed;
+      }
+    }
     easeKnocks(dt);
+    if (sideTurn) {
+      var bend = clamp(sideTurn, -SIDE_TURN_RATE * dt, SIDE_TURN_RATE * dt);
+      state.heading += bend;
+      sideTurn -= bend;
+    }
 
     /* ride at the ground below: body plane through the wheel samples,
        per-wheel residuals, flat contact shadow */
@@ -923,9 +1118,9 @@ RC.car = (function () {
     var latAccel = absV * turnRate(v) * Math.abs(steer) * grip;
     var rollMax = tuning.maxSpeed * tuning.steerHighSpeed;
     var rollDeg = tuning.bodyRoll * clamp(latAccel / rollMax, 0, 1);
-    if (exterior) {
-      exterior.rotation.x = terrainPitch;
-      exterior.rotation.z = steer * rollDeg * Math.PI / 180 + terrainRoll;
+    if (bodyTilt) {
+      bodyTilt.rotation.x = terrainPitch;
+      bodyTilt.rotation.z = steer * rollDeg * Math.PI / 180 + terrainRoll;
     }
 
     var steerVis = steer * STEER_VIS_MAX * (1 - 0.6 * clamp(absV / tuning.maxSpeed, 0, 1));
@@ -938,8 +1133,39 @@ RC.car = (function () {
         w.userData.spin.rotation.x -= spin / r;
       }
     }
+    /* A taken car (stolen parked or jacked traffic) keeps its own mesh,
+       so his own sedan's loop above never touches its wheels. Drive them
+       here with the same pattern: spin with speed, front pivots steer
+       with the input and recenter on straights. Wheel builds differ —
+       the own sedan carries steerable pivots with spin child nodes,
+       the vehicles factory pivots carry a front flag and spin directly
+       — so handle both. A pivot that takes both steer and spin composes
+       them in YXZ, the order traffic uses; the switch keeps the pose a
+       jacked car froze mid-spin. Radius falls back to 0.33 like the own
+       sedan's loop (the theft swap measures the parked build's). */
+    var taken = RC.player && RC.player.state && RC.player.state.car;
+    if (taken && taken.kind !== 'own' && taken.mesh) {
+      var tWheels = (taken.mesh.userData && taken.mesh.userData.wheels) || [];
+      for (var ti = 0; ti < tWheels.length; ti++) {
+        var tw = tWheels[ti];
+        if (!tw) continue;
+        var tFront = !!(tw.userData && (tw.userData.steerable || tw.userData.front));
+        if (tFront) {
+          if (tw.rotation.order !== 'YXZ') {
+            var tq = tw.quaternion.clone();
+            tw.rotation.order = 'YXZ';
+            tw.quaternion.copy(tq);
+          }
+          tw.rotation.y = -steerVis;
+        }
+        var tNode = (tw.userData && tw.userData.spin) || tw;
+        var tR = (tw.userData && tw.userData.radius) || 0.33;
+        tNode.rotation.x -= spin / tR;
+      }
+    }
     if (wheelSpin) wheelSpin.rotation.z = steer * WHEEL_VIS_MAX;
     if (updateLights) updateLights();
+    syncLights();
   }
 
   var api = {

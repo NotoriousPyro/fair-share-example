@@ -28,7 +28,7 @@
  *   arcs the road builder draws (circumcircle through the chain nodes,
  *   sampled), so ramp traffic curves instead of cutting the chord.
  * - Keeps right: lane center offset +1.75 m from the centerline on the
- *   right-hand side of the travel direction (map sec.1).
+ *   right-hand side of travel, centred on single-lane ramps.
  * - Obeys lights: approaching a signalized node, RC.world.lightState(
  *   nodeId, dir) is queried with the travel direction; red (and yellow
  *   when far enough to stop) holds the vehicle at the stop line, green
@@ -95,10 +95,14 @@ RC.traffic = (function () {
   var LANE = 1.75;             /* lane center offset (map sec.1) */
   var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11 };
   var ACCEL = 6, BRAKE = 10;
+  var HOLD_YIELD_MARGIN = 0.5; /* m/s above the braking curve that marks a ram push */
+  var HOLD_YIELD_GAP = 0.15;   /* m before the stop line where a yielded roll stops */
   var WHEEL_STEER_MAX = 0.6;    /* rad, front wheel steer cap (~34 deg) */
   var WHEEL_STEER_LERP = 8;     /* 1/s, steer easing toward the turn */
   var WHEEL_YAW_LP = 3;         /* 1/s, yaw-rate low-pass (~0.3 s window) */
   var WHEELBASE_DEFAULT = 2.6;  /* m, fallback when pivots are missing */
+  var TURN_LEAD = 6;         /* m down the new lane where a corner curve rejoins */
+  var TURN_SPEED = 6;        /* m/s cap while a car corners through a node */
   var BARRIER_Z = 566;         /* despawn just before the z=+/-570 barriers */
   var FAR_DESPAWN = 320;       /* recycle vehicles far from the player */
   var SIREN_RANGE = 70;
@@ -264,15 +268,13 @@ RC.traffic = (function () {
       var thM = Math.atan2(M.z - circle.z, M.x - circle.x);
       var thB = Math.atan2(B.z - circle.z, B.x - circle.x);
       var sweep = angDiff(thM - thA) + angDiff(thB - thM);
-      var S = 24, pts = [];
-      for (var s = 0; s <= S; s++) {
-        var th = thA + sweep * s / S;
-        pts.push({ x: circle.x + circle.r * Math.cos(th), z: circle.z + circle.r * Math.sin(th) });
-      }
-      var per = S / (chain.length - 1);
+      /* Sample the circle itself so yaw follows the tangent continuously. */
+      var step = sweep / (chain.length - 1);
       for (var c = 0; c + 1 < chain.length; c++) {
-        var seg = pts.slice(Math.round(c * per), Math.round((c + 1) * per) + 1);
-        polylines[edgeKey(chain[c], chain[c + 1])] = makePoly(seg);
+        polylines[edgeKey(chain[c], chain[c + 1])] = {
+          circle: circle, start: thA + step * c, sign: step < 0 ? -1 : 1,
+          len: Math.abs(step) * circle.r
+        };
       }
     }
   }
@@ -280,6 +282,15 @@ RC.traffic = (function () {
   function samplePoly(poly, d) {
     if (d < 0) d = 0;
     if (d > poly.len) d = poly.len;
+    if (poly.circle) {
+      var arc = poly.circle;
+      var angle = poly.start + poly.sign * d / arc.r;
+      var cos = Math.cos(angle), sin = Math.sin(angle);
+      return {
+        x: arc.x + arc.r * cos, z: arc.z + arc.r * sin,
+        fx: -poly.sign * sin, fz: poly.sign * cos
+      };
+    }
     var i = 0;
     while (i < poly.cum.length - 2 && poly.cum[i + 1] < d) i++;
     var segLen = poly.cum[i + 1] - poly.cum[i];
@@ -327,6 +338,7 @@ RC.traffic = (function () {
   }
 
   function placeVehicle(v) {
+    if (v.turn) return placeTurn(v);
     var key = edgeKey(v.edge.a, v.edge.b);
     var poly = polylines[key];
     if (!poly) return null;
@@ -336,7 +348,8 @@ RC.traffic = (function () {
     /* right of travel = (-fz, fx); lane center on the right, plus the
        avoidance swerve (0 when no collision course) */
     var rx = -f.z, rz = f.x;
-    var off = LANE + (v.swerve || 0);
+    /* One-way ramps have a single lane centred on the arc. */
+    var off = (poly.circle ? 0 : LANE) + (v.swerve || 0);
     v.x = s.x + rx * off;
     v.z = s.z + rz * off;
     v.fx = f.x; v.fz = f.z;
@@ -345,6 +358,86 @@ RC.traffic = (function () {
        v.knockYaw field (0 when no knock is active) */
     v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0);
     return s;
+  }
+
+  /* Cornering at node arrivals. The next edge's lane often does not line
+     up with the old one (2-3 m at a crossing, more onto a ramp arc), and
+     the instant edge switch used to teleport the car sideways in one
+     frame. Instead the car drives a quadratic curve from where it stands
+     to a rejoin point down the new lane; v.turn carries the curve,
+     placeVehicle delegates here while it is active, and updateVehicle
+     advances u with the distance driven. Units steered from outside
+     (dispatched sirens, police cruisers) keep the instant switch — their
+     module overrides edge/dir on this same frame. */
+  function placeTurn(v) {
+    var t = v.turn;
+    var u = t.u > 1 ? 1 : t.u;
+    var iu = 1 - u;
+    var x = iu * iu * t.p0x + 2 * iu * u * t.p1x + u * u * t.p2x;
+    var z = iu * iu * t.p0z + 2 * iu * u * t.p1z + u * u * t.p2z;
+    var tx = 2 * iu * (t.p1x - t.p0x) + 2 * u * (t.p2x - t.p1x);
+    var tz = 2 * iu * (t.p1z - t.p0z) + 2 * u * (t.p2z - t.p1z);
+    var tl = Math.sqrt(tx * tx + tz * tz) || 1;
+    v.fx = tx / tl; v.fz = tz / tl;
+    /* Blend lane changes, but keep the full displacement of a side hit. */
+    var sw = ((v.swerve || 0) - t.swerve) * (t.sideHit ? 1 : u);
+    x += -v.fz * sw; z += v.fx * sw;
+    v.x = x; v.z = z;
+    v.mesh.position.set(x, 0, z);
+    v.mesh.rotation.y = Math.atan2(-v.fx, -v.fz) + (v.knockYaw || 0);
+    return { x: x, z: z };
+  }
+
+  function startTurn(v, fromX, fromZ, fromH) {
+    if (v.type === 'cruiser' ||
+        (v.mesh && v.mesh.userData && v.mesh.userData.sirenActive)) {
+      placeVehicle(v);
+      return;
+    }
+    var np = polylines[edgeKey(v.edge.a, v.edge.b)];
+    if (np.len < 2) { placeVehicle(v); return; }
+    /* rejoin point down the new lane */
+    var lead = Math.min(TURN_LEAD, np.len - 0.5);
+    var save = v.progress;
+    v.progress = lead;
+    placeVehicle(v);
+    var toX = v.x, toZ = v.z;
+    var toH = Math.atan2(-v.fx, -v.fz);
+    v.progress = save;
+    /* control point where the old and new lane lines meet; near-parallel
+       lines (a dead-end turnaround) bulge to the side instead */
+    var d0x = -Math.sin(fromH), d0z = -Math.cos(fromH);
+    var d2x = -Math.sin(toH), d2z = -Math.cos(toH);
+    var cross = d0x * d2z - d0z * d2x;
+    var p1x, p1z;
+    var dot = d0x * d2x + d0z * d2z;
+    if (Math.abs(cross) > 0.15) {
+      var a = ((toX - fromX) * d2z - (toZ - fromZ) * d2x) / cross;
+      if (a < 0 || a > 40) {
+        p1x = (fromX + toX) / 2; p1z = (fromZ + toZ) / 2;
+      } else {
+        p1x = fromX + d0x * a; p1z = fromZ + d0z * a;
+      }
+    } else {
+      /* straight on: the middle; turning round: a loop ahead of the car */
+      var ahead = dot < 0 ? TURN_LEAD : 0;
+      p1x = (fromX + toX) / 2 + d0x * ahead;
+      p1z = (fromZ + toZ) / 2 + d0z * ahead;
+    }
+    /* curve length, sampled */
+    var len = 0, px = fromX, pz = fromZ;
+    for (var i = 1; i <= 12; i++) {
+      var u = i / 12, iu = 1 - u;
+      var x = iu * iu * fromX + 2 * iu * u * p1x + u * u * toX;
+      var z = iu * iu * fromZ + 2 * iu * u * p1z + u * u * toZ;
+      len += Math.sqrt((x - px) * (x - px) + (z - pz) * (z - pz));
+      px = x; pz = z;
+    }
+    if (len < 0.5) { placeVehicle(v); return; }
+    v.turn = { u: 0, len: len, swerve: v.swerve || 0, slow: dot < 0.9, p0x: fromX, p0z: fromZ,
+      p1x: p1x, p1z: p1z, p2x: toX, p2z: toZ };
+    v.turnLead = lead;
+    placeTurn(v);
   }
 
   /* Cache the wheel centres in vehicle space on the first kerb approach.
@@ -367,9 +460,13 @@ RC.traffic = (function () {
      Normal lanes are well inside the kerb. Avoid casting rays there. */
   function rideKerb(v) {
     var mesh = v.mesh;
-    var cls = v.edge.class;
-    var near = (cls === 'street' || cls === 'arterial') &&
-      Math.abs(LANE + v.swerve) + 1.5 >= widthOf(cls) / 2;
+    var cls = v.directPursuit && v.directRoadClass ? v.directRoadClass : v.edge.class;
+    var halfWidth = widthOf(cls) / 2;
+    var near = v.directPursuit ?
+      (typeof v.directRoadDist === 'number' &&
+       v.directRoadDist > halfWidth - 2.5 && v.directRoadDist < halfWidth + 2.5) :
+      ((cls === 'street' || cls === 'arterial') &&
+       Math.abs(LANE + v.swerve) + 1.5 >= halfWidth);
     var cam = RC.camera && RC.camera.camera;
     if (near && cam && scene && scene.fog) {
       var dx = v.x - cam.position.x, dz = v.z - cam.position.z;
@@ -505,7 +602,10 @@ RC.traffic = (function () {
       var e = edges[list[i]];
       if (e === v.edge) continue;
       var other = e.a === endNode ? e.b : e.a;
-      if (other === 'H1' || other === 'H5') continue; /* barrier ends */
+      /* H4 southbound continues to the existing barrier despawn. */
+      var continueToBarrier = endNode === 'H4' && other === 'H5' &&
+        v.edge.class === 'highway' && v.dir > 0;
+      if ((other === 'H1' || other === 'H5') && !continueToBarrier) continue; /* barrier ends */
       if (e.oneWay && e.a !== endNode) continue;      /* one-way against us */
       var w = 1;
       if (e.class === v.edge.class) w = 3;
@@ -518,6 +618,19 @@ RC.traffic = (function () {
       v.dir = -v.dir;
       v.progress = 0;
       return;
+    }
+    /* A ramp can double back across oncoming traffic. Compare the
+       departure tangent (not the chord of a curved ramp) to the current
+       heading. Keep the original choices if every exit turns over 120°. */
+    if (cands.length > 1) {
+      var forward = cands.filter(function (candidate) {
+        var edge = candidate.e;
+        var poly = polylines[edgeKey(edge.a, edge.b)];
+        var dir = edge.a === endNode ? 1 : -1;
+        var start = samplePoly(poly, dir > 0 ? 0 : poly.len);
+        return dir * (v.fx * start.fx + v.fz * start.fz) >= -0.5;
+      });
+      if (forward.length) cands = forward;
     }
     var total = 0;
     for (var c = 0; c < cands.length; c++) total += cands[c].w;
@@ -714,14 +827,63 @@ RC.traffic = (function () {
         if (distToNode - halfLen > lineDist) {
           /* nose still before the line: hold at the stop distance */
           if (distToNode <= stopDist + 0.3) {
-            v.progress = poly.len - stopDist;
-            if (v.progress < 0) v.progress = 0;
-            v.speed = 0;
-            placeVehicle(v);
-            return;
+            /* A ram shove counts for a moment: a car moving faster than
+               the braking curve allows at this distance was pushed from
+               behind (the push arrives as v.speed). It yields — the hold
+               lets go and the light rule resumes by itself once the push
+               has decayed. Room is measured from the nose to the line, so
+               a car resting close to the line still lurches instead of
+               having the push wiped by a zero room. */
+            var holdCurve = Math.sqrt(2 * BRAKE * Math.max(0, distToNode - stopDist));
+            if (v.speed > holdCurve + HOLD_YIELD_MARGIN) {
+              var noseRoom = (distToNode - halfLen) - lineDist;
+              var minAhead = Infinity;
+              for (var pi = 0; pi < vehicles.length; pi++) {
+                var pv = vehicles[pi];
+                if (pv === v || pv.dead) continue;
+                var pdx = pv.x - v.x, pdz = pv.z - v.z;
+                var pAlong = pdx * f.x + pdz * f.z;
+                var pLat = Math.abs(pdx * -f.z + pdz * f.x);
+                if (pAlong > 0 && pLat < 2.5 && pAlong < minAhead) minAhead = pAlong;
+              }
+              var rollDist = v.speed * v.speed / (2 * BRAKE);
+              /* the roll may cross the line only when it cannot reach the
+                 car ahead (5 m buffer kept) and the box is clear */
+              var queueClear = (minAhead - 5) >= rollDist;
+              var hardPush = rollDist > Math.max(0, noseRoom) + 1;
+              if (hardPush && queueClear && boxClear(endNode, v)) {
+                /* too fast to stop before the line and the way is clear:
+                   brake only — the car rolls over the line, and the
+                   over-the-line rule takes over from there */
+                target = 0;
+              } else {
+                /* roll up to the line (or the queue buffer) and stop: the
+                   target rests the nose at the line gap, the speed caps
+                   shed exactly the room left, and the per-frame cap keeps
+                   the advance inside one frame at any frame rate. The 2 cm
+                   margin keeps the nose strictly before the line. */
+                var rollRoom = Math.max(0, Math.min(noseRoom, minAhead - 5));
+                var safeRoom = Math.max(0, rollRoom - 0.02);
+                target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, rollRoom - HOLD_YIELD_GAP)));
+                var capRoom = Math.sqrt(2 * BRAKE * safeRoom);
+                if (v.speed > capRoom) v.speed = capRoom;
+                var stepRoom = safeRoom / dt;
+                if (v.speed > stepRoom) v.speed = stepRoom;
+              }
+            } else {
+              if (distToNode > stopDist) {
+                /* alignment only — never snap a car backward */
+                v.progress = poly.len - stopDist;
+                if (v.progress < 0) v.progress = 0;
+              }
+              v.speed = 0;
+              placeVehicle(v);
+              return;
+            }
+          } else {
+            var brakeDist = Math.max(0, distToNode - stopDist);
+            target = Math.min(target, Math.sqrt(2 * BRAKE * brakeDist));
           }
-          var brakeDist = Math.max(0, distToNode - stopDist);
-          target = Math.min(target, Math.sqrt(2 * BRAKE * brakeDist));
         } else {
           /* nose over the line: drive on and clear the box */
           target = Math.min(target, 8);
@@ -785,7 +947,10 @@ RC.traffic = (function () {
       if (rr > 0.04) {
         var rx2 = pp.x - v.x, rz2 = pp.z - v.z;
         var tStar = -(rx2 * rvx + rz2 * rvz) / rr;
-        if (tStar > 0 && tStar < 3) {
+        /* a player behind is a ram, not a collision course: the push
+           rules own that interaction, and this projection must not stop
+           the car while he closes in from behind */
+        if (tStar > 0 && tStar < 3 && rx2 * f.x + rz2 * f.z > -3) {
           var cx = rx2 + rvx * tStar, cz = rz2 + rvz * tStar;
           var thr = 2.6 + Math.max(0, latHalf - 1.05);
           if (cx * cx + cz * cz < thr * thr) {
@@ -965,19 +1130,41 @@ RC.traffic = (function () {
       }
     }
 
-    /* accelerate / brake toward the target */
+    /* accelerate / brake toward the target; a cornering car stays slow */
+    if (v.turn && v.turn.slow && target > TURN_SPEED) target = TURN_SPEED;
     if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
     else v.speed = Math.max(target, v.speed - BRAKE * dt);
 
-    v.progress += v.speed * dt;
+    if (v.turn) {
+      /* cornering: the curve owns the position; progress picks up at the
+         rejoin point when the curve completes */
+      v.turn.u += v.speed * dt / v.turn.len;
+      if (v.turn.u >= 1) {
+        v.turn = null;
+        v.progress = v.turnLead;
+      }
+    } else {
+      v.progress += v.speed * dt;
+    }
 
     /* arrival at the end node */
-    if (v.progress >= poly.len) {
-      var overflow = v.progress - poly.len;
+    /* the curve starts TURN_LEAD before the node, so that the new lane is
+       still ahead of the car on a right turn too */
+    var early = (v.type === 'cruiser' ||
+      (v.mesh && v.mesh.userData && v.mesh.userData.sirenActive))
+      ? 0 : Math.min(TURN_LEAD, poly.len / 2);
+    /* The midpoint of a continuous ramp is not a junction. */
+    var midRamp = poly.circle && nodes[endNode].class === 'ramp';
+    if (midRamp) early = 0;
+    if (!v.turn && v.progress >= poly.len - early) {
+      var overflow = Math.max(0, v.progress - poly.len);
+      var fromX = v.x, fromZ = v.z;
+      var fromH = Math.atan2(-v.fx, -v.fz);
       chooseNextEdge(v, endNode);
       var np = polylines[edgeKey(v.edge.a, v.edge.b)];
       if (!np) { v.dead = true; return; }
       v.progress = Math.min(overflow, np.len);
+      if (!midRamp) startTurn(v, fromX, fromZ, fromH);
     }
 
     placeVehicle(v);
@@ -1167,7 +1354,19 @@ RC.traffic = (function () {
   }
 
   function removeVehicle(v) {
-    if (v.mesh && v.mesh.parent) v.mesh.parent.remove(v.mesh);
+    if (v.mesh) {
+      if (v.mesh.parent) v.mesh.parent.remove(v.mesh);
+      /* Each vehicle owns its geometry and materials. Packed textures
+         are shared across the fleet and stay in the asset cache. */
+      v.mesh.traverse(function (o) {
+        if (o.geometry) o.geometry.dispose();
+        if (Array.isArray(o.material)) {
+          o.material.forEach(function (m) { m.dispose(); });
+        } else if (o.material) {
+          o.material.dispose();
+        }
+      });
+    }
     v.dead = true;
   }
 
@@ -1476,6 +1675,34 @@ RC.traffic = (function () {
     spawnInitial();
   }
 
+  /* police.js owns flagged cruisers only while play is running. A round
+     that ends mid-pursuit retires them instead of freezing off-graph or
+     teleporting them back to a stale edge when traffic resumes. */
+  function directOwned(v) {
+    if (!v.directPursuit) return false;
+    if (RC.app && typeof RC.app.getState === 'function') {
+      var state = RC.app.getState();
+      if (state === 'menu' || state === 'passed' || state === 'busted') {
+        v.directPursuit = false;
+        v.dead = true;
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /* Visual completion for a cruiser after police.js moves it directly.
+     The ordinary loops skip flagged cars, so this keeps their wheels,
+     kerb pose, headlights and brake lights in the same order as traffic. */
+  function finishDirectVehicle(v, dt) {
+    if (!v || v.dead || !v.mesh) return;
+    spinWheels(v, dt);
+    rideKerb(v);
+    flashLights(v);
+    updateLights(v);
+    updateBrakeLights(v);
+  }
+
   function update(dt) {
     if (dt <= 0) return;
     time += dt;
@@ -1483,7 +1710,9 @@ RC.traffic = (function () {
     if (!graph) return;
     var i;
     for (i = 0; i < vehicles.length; i++) {
-      if (!vehicles[i].dead) updateVehicle(vehicles[i], dt);
+      if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
+        updateVehicle(vehicles[i], dt);
+      }
     }
     /* sweep dead vehicles */
     for (i = vehicles.length - 1; i >= 0; i--) {
@@ -1496,6 +1725,7 @@ RC.traffic = (function () {
       }
     }
     for (i = 0; i < vehicles.length; i++) {
+      if (directOwned(vehicles[i])) continue;
       rideKerb(vehicles[i]);
       flashLights(vehicles[i]);
       updateLights(vehicles[i]);
@@ -1512,6 +1742,7 @@ RC.traffic = (function () {
     update: update,
     reset: reset,
     vehicles: vehicles,
-    spawnEmergency: spawnEmergency
+    spawnEmergency: spawnEmergency,
+    finishDirectVehicle: finishDirectVehicle
   };
 })();

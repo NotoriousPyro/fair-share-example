@@ -58,6 +58,7 @@ RC.hud = (function () {
   var lastMoney = '';
   var reloadBtn = null;
   var buyBtn = null;
+  var buyAmmoPrice = 50;   /* ammo price, kept so the label can be restored */
   var actionKeys = {};
   var actionFrame = 0;
   var coarseQuery = null;
@@ -72,6 +73,7 @@ RC.hud = (function () {
   var lastPlaceKey = '';
   var lastPillKey = '';
   var pillBottomCache = 0;
+  var cardSuppressed = false;   /* a story card vetoed a HUD raise */
 
   function el(tag, className, text) {
     var e = document.createElement(tag);
@@ -349,6 +351,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
+    phoneSection.appendChild(controlRow('Fire', 'Fire button'));
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
     phoneSection.appendChild(controlRow('Buy ammo', 'Buy button in shop range'));
     scroll.appendChild(phoneSection);
@@ -364,6 +367,9 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Camera', 'C'));
     computerSection.appendChild(controlRow('Look around', 'Drag with the mouse'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
+    computerSection.appendChild(controlRow('Fire', 'Space or click'));
+    computerSection.appendChild(controlRow('Reload', 'R'));
+    computerSection.appendChild(controlRow('Buy ammo', 'E, in shop range'));
     computerSection.appendChild(el('p', 'help', 'Look around works in chase view and recenters after release.'));
     scroll.appendChild(computerSection);
 
@@ -914,6 +920,14 @@ RC.hud = (function () {
 
   function update(carState) {
     if (!root) return;
+    /* a story card vetoed a HUD raise (pause + Resume on a card): raise
+       the HUD again on the first frame with no card up, so closing the
+       card never leaves the driving HUD hidden */
+    if (cardSuppressed && !storyCardUp() && RC.app &&
+        typeof RC.app.getState === 'function' && RC.app.getState() === 'play') {
+      cardSuppressed = false;
+      show(true);
+    }
     updateActionButtons(carState);
     /* On foot the driving instruments step aside (style.css body.on-foot):
        no speedo, speed or gear to read, and the phone Handbrake button
@@ -1129,6 +1143,7 @@ RC.hud = (function () {
     var tuning = RC.data && RC.data.tuning;
     var pistol = tuning && tuning.weapons && tuning.weapons.pistol;
     if (pistol && pistol.shop && typeof pistol.shop.price === 'number') price = pistol.shop.price;
+    buyAmmoPrice = price;
     reloadBtn = actionButton('btn-reload', 'Reload', 'Reload (R)', reloadCode);
     buyBtn = actionButton('btn-buy', 'Buy $' + price, 'Buy ammo (E)', interactCode);
     /* brief reason when a buy attempt cannot go through (weapons.js
@@ -1193,12 +1208,37 @@ RC.hud = (function () {
     if (reloadBtn) reloadBtn.style.display = phone && armed ? '' : 'none';
     var inRange = false;
     var shop = RC.data && RC.data.pois && RC.data.pois.shop;
-    if (shop && carState && carState.pos) {
-      var dx = shop.x - carState.pos.x, dz = shop.z - carState.pos.z;
+    var ps = RC.player && RC.player.state;
+    var at = ps && ps.mode === 'foot' && ps.pos ? ps.pos : carState && carState.pos;
+    if (shop && at) {
+      var dx = shop.x - at.x, dz = shop.z - at.z;
       var r = shop.radius || 10;
       inRange = dx * dx + dz * dz <= r * r;
     }
-    if (buyBtn) buyBtn.style.display = phone && inRange ? '' : 'none';
+    /* the same button also sells a dealership display car: dealership.js
+       owns the buy and the hint, the button only drives the interact key,
+       labeled with the car's price while one is in reach */
+    var dealer = RC.dealership && typeof RC.dealership.hint === 'function' ?
+      RC.dealership.hint() : null;
+    /* ...and opens the garage: garage.js owns the panel and the hint,
+       the button only drives the same interact key, labeled Garage */
+    var garage = RC.garage && typeof RC.garage.hint === 'function' ?
+      RC.garage.hint() : null;
+    if (buyBtn) {
+      var showBuy = phone && (inRange || !!dealer || !!garage);
+      buyBtn.style.display = showBuy ? '' : 'none';
+      if (showBuy) {
+        var label = buyBtn.querySelector('.pedal-label');
+        if (label) {
+          label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
+            (dealer ? 'Buy $' + dealer.price : 'Garage');
+        }
+        if (!inRange) {
+          var extra = dealer || garage;
+          buyBtn.style.opacity = extra && extra.reason ? '0.55' : '';
+        }
+      }
+    }
     placeActionButtons();
     /* Buy feedback: weapons.js stays silent when a restock cannot go
        through; show a short reason on the attempt edge (E or the Buy
@@ -1236,24 +1276,33 @@ RC.hud = (function () {
     }
   }
 
-  /* Story cards own the screen: the intro cards (#intro-card) and the
-     card-5 hospital vignette (#mission-card5) keep the HUD hidden while
-     they are up. app.js setState raises the HUD for the 'intro' state,
-     so a pause + Resume cycle on a card would otherwise lay the
-     speedometer, map, pedals and buttons over the card text. Both
-     dismiss paths remove their card element before re-showing the HUD
-     (intro handoff, card-5 dismiss), so this only suppresses the raise
-     while a card is genuinely up. */
+  /* Story cards own the screen: the intro cards (#intro-card), the
+     card-5 hospital vignette (#mission-card5) and the quest offer card
+     (#quest-card) keep the HUD hidden while they are up. app.js
+     setState raises the HUD for the 'intro' and 'play' states, so a
+     pause + Resume cycle on a card would otherwise lay the speedometer,
+     map, pedals and buttons over the card text. The intro and card-5
+     dismiss paths remove their card element before re-showing the HUD;
+     the quest card's close paths (Start, Not now, walking away) call no
+     show at all, so a raise suppressed by a card is remembered and
+     update() raises the HUD again on the first frame with no card up. */
   function storyCardUp() {
     var card = document.getElementById('intro-card');
     if (card && card.style.display !== 'none') return true;
     var c5 = document.getElementById('mission-card5');
-    return !!(c5 && c5.style.display !== 'none');
+    if (c5 && c5.style.display !== 'none') return true;
+    var quest = document.getElementById('quest-card');
+    return !!(quest && quest.style.display !== 'none');
   }
 
   function show(v) {
     if (!root) return;
-    if (v && storyCardUp()) v = false;
+    if (v && storyCardUp()) {
+      cardSuppressed = true;
+      v = false;
+    } else if (v) {
+      cardSuppressed = false;
+    }
     root.style.display = v ? 'block' : 'none';
   }
 

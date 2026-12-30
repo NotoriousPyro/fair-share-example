@@ -52,7 +52,11 @@ RC.data.pedestrianPalettes = [
   { coat: 0x8a7a6a, trousers: 0x2f3a45, skin: 0xf0d0b0 },
   { coat: 0x5a4a4a, trousers: 0x453e36, skin: 0xa9714b },
   { coat: 0x4f5f6f, trousers: 0x3c4048, skin: 0x6f4a2f },
-  { coat: 0x6a6a5a, trousers: 0x4e4438, skin: 0x7a4f33 }
+  { coat: 0x6a6a5a, trousers: 0x4e4438, skin: 0x7a4f33 },
+  { coat: 0x6a5a4a, trousers: 0x4a5560, skin: 0xe0ac7e },
+  { coat: 0x4a4a42, trousers: 0x6a5a48, skin: 0xc98e62 },
+  { coat: 0x5a4a5a, trousers: 0x3a3a42, skin: 0xf0d0b0 },
+  { coat: 0x3f5a4a, trousers: 0x5a4a3a, skin: 0x8d5a3b }
 ];
 
 (function () {

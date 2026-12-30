@@ -29,33 +29,64 @@ RC.core = (function () {
     }
   };
 
+  function qualityOverride() {
+    return /[?&#]quality=(low|high)\b/.exec((window.location.search || '') +
+      (window.location.hash || ''));
+  }
+
+  function gpuName() {
+    try {
+      var canvas = document.createElement('canvas');
+      var gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+      if (!gl) return '';
+      var ext = gl.getExtension('WEBGL_debug_renderer_info');
+      var name = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) :
+        gl.getParameter(gl.RENDERER));
+      var lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+      return name;
+    } catch (e) {
+      return '';
+    }
+  }
+
   /* Weak-GPU quality mode: on software renderers, integrated Intel GPUs
      or Windows' basic render driver (no graphics driver installed) the
      per-draw submission cost dominates the frame, so shadows off, a
      capped pixel ratio and no antialias keep the frame time sane.
      ?quality=low forces the mode on any machine, ?quality=high forces
      the normal path; with neither, the unmasked renderer string decides. */
-  function weakQuality() {
-    var q = /[?&#]quality=(low|high)\b/.exec((window.location.search || '') +
-      (window.location.hash || ''));
+  function weakQuality(name, q) {
+    if (q === undefined) q = qualityOverride();
     if (q) return q[1] === 'low';
-    try {
-      var canvas = document.createElement('canvas');
-      var gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-      if (!gl) return false;
-      var ext = gl.getExtension('WEBGL_debug_renderer_info');
-      var name = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) :
-        gl.getParameter(gl.RENDERER));
-      var lose = gl.getExtension('WEBGL_lose_context');
-      if (lose) lose.loseContext();
-      return /intel|software|llvmpipe|swiftshader|basic render/i.test(name);
-    } catch (e) {
-      return false;
-    }
+    return /intel|software|llvmpipe|swiftshader|basic render/i.test(
+      name === undefined ? gpuName() : name);
+  }
+
+  /* Only high-confidence desktop cards keep the full sun shadow pass.
+     Phones, integrated GPUs and unknown renderers skip it; strong
+     discrete gaming laptops keep it too (GeForce RTX "Laptop GPU" and
+     Radeon RX M parts are decent devices). Apple stays out: Safari
+     reports Apple phones and Macs under the same GPU name, so the list
+     cannot tell them apart. An explicit quality=high remains a
+     full-quality override for every renderer. */
+  function fullShadowQuality(name, q) {
+    if (q === undefined) q = qualityOverride();
+    if (q) return q[1] === 'high';
+    name = name === undefined ? gpuName() : name;
+    /* Strong discrete mobile parts: "GeForce RTX 3060 Laptop GPU",
+       "Radeon RX 6800M" (also "Radeon(TM) RX ..."). Weaker mobile parts
+       (GTX laptops, old M-suffix cards) and phones stay out. */
+    if (/geforce\s+rtx\s*\d{2,4}\b[^)]*laptop|radeon(?:\s*\(tm\))?\s+rx\s*\d{3,4}m\b/i.test(name)) return true;
+    return /geforce\s+(gtx|rtx)\s*\d|quadro\s+rtx\s*\d|rtx\s+a\d{2,}|radeon\s+rx\s*\d|radeon\s+pro\s+w\s*\d|firepro\s+w\s*\d/i.test(name) &&
+      !/laptop|mobile|tegra|shield|\d{3,4}m\b/i.test(name);
   }
 
   function init(container) {
-    var weak = weakQuality();
+    var q = qualityOverride();
+    var name = q ? null : gpuName();
+    var weak = weakQuality(name, q);
+    var fullShadows = !weak && fullShadowQuality(name, q);
     renderer = new THREE.WebGLRenderer({ antialias: !weak });
     renderer.setPixelRatio(weak ? Math.min(window.devicePixelRatio || 1, 0.75) :
       Math.min(window.devicePixelRatio || 1, 2));
@@ -77,7 +108,7 @@ RC.core = (function () {
 
     sun = new THREE.DirectionalLight(0xfff1de, 2.2);
     sun.position.set(70, 110, 45);
-    sun.castShadow = !weak;
+    sun.castShadow = fullShadows;
     sun.shadow.mapSize.set(4096, 4096); /* 0.063 m/texel over +/-130 m: fine enough that normalBias 0.10 (data/atmosphere.js) clears glass acne without detaching trunk shadows */
     sun.shadow.camera.left = -130;
     sun.shadow.camera.right = 130;
