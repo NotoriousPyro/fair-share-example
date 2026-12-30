@@ -145,6 +145,7 @@ RC.car = (function () {
   var COLLISION_DAMAGE_PER_MS = 1.5; /* health points per m/s of impact above CRASH_MIN_IMPACT */
   var COLLISION_DAMAGE_MAX = 20;    /* cap on one reported impact's health damage */
   var TREE_TRUNK_HALF = 0.4;        /* m, solid half width of a tree: the trunk, not the crown */
+  var POLE_HALF = 0.25;             /* m, solid half width of a lamppost: the base, not the arm */
   var TRAFFIC_REACH = 8;            /* m, broad-phase before a traffic footprint is built */
   var RAM_SPEED_LOSS = 0.4;         /* m/s of speed a rammed car loses per m/s of impact */
   var RAM_SPEED_MIN = 0.5;          /* m/s, smallest visible dip */
@@ -196,6 +197,22 @@ RC.car = (function () {
   var sliding = false;          /* handbrake slide not caught yet */
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
+  /* Movable solid props registered by other modules (the mission
+     ambulance): tested per frame from their mesh's live pose, the same
+     way the player's standing cars are. */
+  var dynamicStatics = [];
+  function addDynamicStatic(mesh) {
+    if (!mesh) return;
+    for (var i = 0; i < dynamicStatics.length; i++) {
+      if (dynamicStatics[i].mesh === mesh) return;
+    }
+    dynamicStatics.push({ mesh: mesh });
+  }
+  function removeDynamicStatic(mesh) {
+    for (var i = dynamicStatics.length - 1; i >= 0; i--) {
+      if (dynamicStatics[i].mesh === mesh) dynamicStatics.splice(i, 1);
+    }
+  }
   var KERB_CELL = 16;           /* metres per sidewalk lookup cell */
   var kerbGrid = null, ridgeGrid = null;
   var kerbRamps = [], rampHits = [];
@@ -244,10 +261,11 @@ RC.car = (function () {
      tested per frame in resolveImpacts). Included: buildings (named
      factories in models/buildings.js), the farm buildings, trees and
      fences (models/nature.js — all carry userData.size), parked cars
-     (any vehicle carries userData.wheels) and the road-closed barriers.
-     Excluded on purpose: the backdrop treeline and hills (beyond the
-     barriers, no size data), the pond (water, not solid) and street
-     furniture — those stay drive-through as before. */
+     (any vehicle carries userData.wheels), the road-closed barriers,
+     the backdrop hill ridges (from their world bounds) and the batched
+     lampposts (from the pole records the batch keeps). Excluded on
+     purpose: the backdrop treeline, the pond (water, not solid) and the
+     remaining street furniture — those stay drive-through as before. */
   var BUILDING_NAMES = {
     hospital: 1, shop: 1, blueHouse: 1, station: 1,
     airportHangar: 1, clinic: 1, house: 1
@@ -268,6 +286,36 @@ RC.car = (function () {
     var we = new THREE.Euler();
     world.traverse(function (o) {
       var hx = 0, hz = 0;
+      if (o.name === 'streetlight-batches' && o.userData && o.userData.poles) {
+        /* Lampposts are batched, so no pole is a scene object: register
+           one small footprint per pole from the records the batch keeps. */
+        for (var pi = 0; pi < o.userData.poles.length; pi++) {
+          var pole = o.userData.poles[pi];
+          obstacles.push({
+            x: pole.x, z: pole.z, cos: 1, sin: 0,
+            hx: POLE_HALF, hz: POLE_HALF,
+            bound: Math.sqrt(2 * POLE_HALF * POLE_HALF) + CAR_AXLE + CAR_RADIUS + 1,
+            obj: o
+          });
+        }
+        return;
+      }
+      if (o.name === 'hill-ridge') {
+        /* Hill segments stand at rotations 0 or PI/2 (world.js
+           buildHillRing), so the world AABB is the exact oriented
+           footprint; register it axis-aligned. Every band shares one
+           crest, so the union box is the ridge itself. */
+        var box = new THREE.Box3().setFromObject(o);
+        var bhx = (box.max.x - box.min.x) / 2, bhz = (box.max.z - box.min.z) / 2;
+        if (!(bhx > 0) || !(bhz > 0)) return;
+        obstacles.push({
+          x: (box.min.x + box.max.x) / 2, z: (box.min.z + box.max.z) / 2,
+          cos: 1, sin: 0, hx: bhx, hz: bhz,
+          bound: Math.sqrt(bhx * bhx + bhz * bhz) + CAR_AXLE + CAR_RADIUS + 1,
+          obj: o
+        });
+        return;
+      }
       if (o.name === 'road-closed-barrier') {
         hx = 7.7; hz = 0.35;
       } else if ((BUILDING_NAMES[o.name] || NATURE_NAMES[o.name]) &&
@@ -780,6 +828,18 @@ RC.car = (function () {
           bestPen = phit.pen; bnx = phit.nx; bnz = phit.nz; bestVeh = null;
         }
       }
+      /* Registered movables (the mission ambulance): solid where their
+         mesh stands now, answered as static obstacles like props. */
+      for (var q = 0; q < dynamicStatics.length; q++) {
+        var ds = dynamicStatics[q];
+        if (!ds || !ds.mesh) continue;
+        var sx = ds.mesh.position.x - cxp, sz = ds.mesh.position.z - czp;
+        if (sx * sx + sz * sz > TRAFFIC_REACH * TRAFFIC_REACH) continue;
+        var shit = circleHit(cxp, czp, propFootprint(ds));
+        if (shit && shit.pen > bestPen) {
+          bestPen = shit.pen; bnx = shit.nx; bnz = shit.nz; bestVeh = null;
+        }
+      }
     }
     if (bestPen <= 0) return;
     state.contact = true;
@@ -896,6 +956,19 @@ RC.car = (function () {
       }
     }
     if (report && RC.audio && typeof RC.audio.crash === 'function') {
+      RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
+    }
+  }
+
+  /* A person hit is soft — the body yields, so unlike a wall there is
+     no push-out — but the impact is felt: a sharp speed loss, the
+     contact flag and the crash sound. pedestrians.js calls this when the car runs
+     a walker down; that module owns the fall and blood. */
+  function personImpact() {
+    var impact = Math.abs(state.speed);
+    state.speed *= 0.85;
+    state.contact = true;
+    if (impact > CRASH_MIN_IMPACT && RC.audio && typeof RC.audio.crash === 'function') {
       RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
     }
   }
@@ -1582,9 +1655,13 @@ RC.car = (function () {
       }
     },
     setCockpitView: setCockpitView,
+    /* a walker run down: the felt half of the hit (pedestrians.js) */
+    personImpact: personImpact,
     /* parked cars can stand somewhere else after a round reset:
        collect the solid things again on the next update */
     refreshObstacles: function () { obstacles = null; },
+    addDynamicStatic: addDynamicStatic,
+    removeDynamicStatic: removeDynamicStatic,
     groundHeight: groundHeight,
     state: state,
     mesh: null,

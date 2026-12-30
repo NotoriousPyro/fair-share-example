@@ -51,6 +51,7 @@ RC.hud = (function () {
   var initRequested = false;
   var inputMapLoading = false;
   var controlsOffered = false;
+  var firstRunControls = false;
   var ammoEl = null;
   var ammoLabelEl = null;
   var ammoValueEl = null;
@@ -553,7 +554,7 @@ RC.hud = (function () {
     computerSection = el('section', 'controls-section');
     computerSection.appendChild(el('h2', '', 'Computer'));
     computerSection.appendChild(controlRow('Drive', 'W or Up arrow'));
-    computerSection.appendChild(controlRow('Steer', 'A D or Left arrow Right arrow'));
+    computerSection.appendChild(controlRow('Steer', 'A / D or Left / Right arrow'));
     computerSection.appendChild(controlRow('Brake / reverse', 'S or Down arrow'));
     computerSection.appendChild(controlRow('Handbrake', 'Shift'));
     computerSection.appendChild(controlRow('Horn', 'H'));
@@ -728,6 +729,7 @@ RC.hud = (function () {
 
   function closeControls() {
     if (controlsEl) controlsEl.style.display = 'none';
+    firstRunControls = false;
     RC.save.markControlsSeen();
   }
 
@@ -1011,6 +1013,104 @@ RC.hud = (function () {
        shown shrunk (most on phones), so the lower limits are in CSS px. */
     var shrink = mapContext.canvas.width / (mapContext.canvas.clientWidth || mapContext.canvas.width);
     var markerR = Math.max(3 * shrink, Math.min(7, 26 * scale));
+    var player = project(carState.pos);
+    /* Vehicle shadows sit below the mission marker and player dart. Only
+       collisions move them; a thin connector preserves the true position. */
+    var blipState = RC.player && RC.player.state && RC.player.state.mode === 'foot' ?
+      RC.player.state : carState;
+    var blips = RC.minimap3d && typeof RC.minimap3d.blips === 'function' && blipState ?
+      RC.minimap3d.blips(blipState.pos) : [];
+    var placed = [{ x: player.x, y: player.y, radius: 7 * shrink + 1 }];
+    if (showMarker) {
+      var markerPoint = project(marker);
+      placed.push({ x: markerPoint.x, y: markerPoint.y, radius: markerR + 1 });
+    }
+    function collision(x, y, radius) {
+      for (var i = 0; i < placed.length; i++) {
+        var other = placed[i];
+        if (Math.hypot(x - other.x, y - other.y) < radius + other.radius + shrink) return other;
+      }
+      return null;
+    }
+    /* At whole-graph zoom the vehicles of one city block land on the
+       same pixels. Give each blip the free spot nearest its true
+       position: expanding rings around that point, nearest first, so
+       nothing overlaps and the connector shows where it really is. */
+    function freeSpot(point, radius) {
+      function inside(x, y) {
+        return x >= radius + 2 && x <= width - radius - 2 &&
+          y >= radius + 2 && y <= height - radius - 2;
+      }
+      if (inside(point.x, point.y) && !collision(point.x, point.y, radius)) {
+        return { x: point.x, y: point.y };
+      }
+      var gap = radius + shrink * 1.5;
+      for (var ring = 1; ring <= 14; ring++) {
+        var r = ring * gap;
+        var steps = Math.min(48, Math.max(8, Math.ceil(2 * Math.PI * r / Math.max(2, radius))));
+        for (var k = 0; k < steps; k++) {
+          var angle = (k / steps) * Math.PI * 2 + ring * 0.7;
+          var x = point.x + Math.cos(angle) * r;
+          var y = point.y + Math.sin(angle) * r;
+          if (inside(x, y) && !collision(x, y, radius)) return { x: x, y: y };
+        }
+      }
+      return null;
+    }
+    var rank = { police: 0, emergency: 1, traffic: 2 };
+    blips.slice().sort(function (a, b) {
+      return rank[a.kind] - rank[b.kind] || a.distance - b.distance;
+    }).forEach(function (b) {
+      var point = project(b);
+      var radius = (b.kind === 'police' ? 3.4 : b.kind === 'emergency' ? 2.8 : 2.2) * shrink;
+      var spot = freeSpot(point, radius);
+      if (!spot) return;
+      var x = spot.x, y = spot.y;
+      /* The map background is near-black, so dark shadows get a faint
+         light rim; bright blips keep the dark rim. */
+      var color, rim;
+      if (b.kind === 'emergency') {
+        color = 'rgba(192,200,206,0.78)';
+        rim = 'rgba(3,10,16,0.9)';
+      } else if (b.kind === 'police') {
+        if (b.flash === 'red') {
+          color = 'rgba(255,48,69,0.95)';
+          rim = 'rgba(3,10,16,0.9)';
+        } else if (b.flash === 'blue') {
+          color = 'rgba(56,160,255,0.95)';
+          rim = 'rgba(3,10,16,0.9)';
+        } else {
+          color = 'rgba(40,55,68,0.92)';
+          rim = 'rgba(126,148,164,0.55)';
+        }
+      } else {
+        color = 'rgba(2,6,10,0.8)';
+        rim = 'rgba(126,148,164,0.6)';
+      }
+      mapContext.save();
+      if (Math.hypot(x - point.x, y - point.y) > 0.5) {
+        mapContext.globalAlpha = 0.35;
+        mapContext.strokeStyle = rim;
+        mapContext.lineWidth = Math.max(0.5, 0.45 * shrink);
+        mapContext.beginPath();
+        mapContext.moveTo(point.x, point.y);
+        mapContext.lineTo(x, y);
+        mapContext.stroke();
+        mapContext.globalAlpha = 1;
+      }
+      mapContext.translate(x, y);
+      mapContext.rotate(-(b.heading || 0));
+      mapContext.scale(0.62, 1);
+      mapContext.beginPath();
+      mapContext.arc(0, 0, radius, 0, Math.PI * 2);
+      mapContext.fillStyle = color;
+      mapContext.strokeStyle = rim;
+      mapContext.lineWidth = Math.max(0.6, 0.7 * shrink);
+      mapContext.fill();
+      mapContext.stroke();
+      placed.push({ x: x, y: y, radius: radius });
+      mapContext.restore();
+    });
     if (showMarker) {
       var target = project(marker);
       mapContext.fillStyle = '#ffd54a';
@@ -1022,7 +1122,6 @@ RC.hud = (function () {
       mapContext.stroke();
     }
 
-    var player = project(carState.pos);
     var dart = Math.max(11 / 18 * shrink, Math.min(1, 2.7 * scale));   /* 18 units long */
     mapContext.save();
     mapContext.translate(player.x, player.y);
@@ -1284,7 +1383,13 @@ RC.hud = (function () {
     if (!controlsOffered && !RC.save.load().controlsSeen &&
         RC.app && RC.app.getState() === 'play') {
       controlsOffered = true;
+      firstRunControls = true;
       openControls();
+    }
+    /* The first-run controls step aside as soon as the car drives, so
+       they never cover the speed or cash readouts out on the road. */
+    if (firstRunControls && Math.abs(carState.speed || 0) > 1) {
+      closeControls();
     }
     var kmh = Math.round(Math.abs(carState.speed) * 3.6);
     var fraction = Math.max(0, Math.min(1, kmh / gaugeMaxKmh));
