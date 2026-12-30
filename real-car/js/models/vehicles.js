@@ -457,7 +457,31 @@
         }
         float mask = smoothstep(0.58, 0.63, side) * smoothstep(0.0, 0.1, min(along + 1.1, 1.14 - along));
         diffuseColor.rgb = mix(diffuseColor.rgb, paint, mask);
-      }`);
+      }
+      /* Carry each pillar around the rear glass to the window sill. */
+      if (along > 0.75 && along < 1.75 && up > 0.88) {
+        float inner = 0.58 - 0.25 * (up - 0.94);
+        float pillar = min(along - 1.055 + 0.64 * (up - 0.94), side - inner);
+        float roof = max(pillar, up - 1.295);
+        vec3 frame = mix(vec3(0.016, 0.028, 0.044), vec3(0.82), smoothstep(-0.008, 0.008, roof));
+        vec3 panel = mix(vec3(0.022, 0.030, 0.042), frame, smoothstep(0.94, 0.95, up));
+        float coverage = smoothstep(0.76, 0.84, along) * smoothstep(0.88, 0.93, up);
+        coverage *= 1.0 - smoothstep(1.42, 1.46, along);
+        diffuseColor.rgb = mix(diffuseColor.rgb, panel, coverage);
+      }
+      /* The scan splits the lights on triangle edges. A single rounded
+         lens across both meshes also clips brake-light emission. */
+      /* Project along the corner, away from the folded outer seam. */
+      float across = side + 0.42 * (2.23 - along);
+      vec2 q = abs(vec2(across - 0.58, up - 0.775)) - vec2(0.105, 0.074);
+      float d = max(length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.035, 1.95 - along);
+      float aa = max(fwidth(d), 0.002);
+      float lens = 1.0 - smoothstep(-aa, aa, d);
+      float trim = 1.0 - smoothstep(-aa, aa, d - 0.018);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.022, 0.030, 0.042), smoothstep(1.37, 1.91, along));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.006), trim);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.22, 0.008, 0.012), lens);`)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance *= lens;');
   }
 
   /* Roof light bar whose materials traffic.js flashLights alternates.
@@ -595,9 +619,22 @@
       });
     group.userData.wheels = wheels;
     if (opts.lightbar) {
-      if (modelName === 'police') model.traverse(function (o) {
-        if (o.isMesh && o.name === 'body') o.material.onBeforeCompile = cruiserPaint;
-      });
+      if (modelName === 'police') {
+        var body, lamp;
+        model.traverse(function (o) {
+          if (o.isMesh && o.name === 'body') body = o;
+          if (o.isMesh && o.name === 'taillight') lamp = o;
+        });
+        if (body) {
+          body.material.onBeforeCompile = cruiserPaint;
+          if (lamp) {
+            body.material.emissive.copy(lamp.material.emissive);
+            body.material.emissiveIntensity = lamp.material.emissiveIntensity;
+            lamp.material.dispose();
+            lamp.material = body.material;
+          }
+        }
+      }
       addPackedLightbar(group, model, modelName === 'police');
     }
     if (opts.beacons) addPackedBeacons(group, model);
