@@ -89,6 +89,7 @@
   var bounceEnergy = 1;
   var resizeHooked = false;
   var listeners = [];
+  var clickWhilePaused = false; /* capture-phase record: click began while paused */
 
   function listen(target, type, fn, opts) {
     target.addEventListener(type, fn, opts);
@@ -460,10 +461,13 @@
 
   /* While the pause menu is open no card input counts. The pause key
      sets the paused state before its keydown reaches these window
-     handlers, and the Resume click restores the state before its
-     click bubbles up to them - so this check blocks everything
-     pressed behind the menu while still letting Resume advance
-     exactly one card. */
+     handlers, so paused() blocks keys pressed behind the menu. A click
+     is different: the Resume click restores the state before it
+     bubbles up here, so paused() alone would let it turn a card.
+     start() therefore records on every click, in the capture phase
+     before any button handler runs, whether the menu was open when
+     the click began (clickWhilePaused), and this handler ignores
+     those clicks - Resume turns no card. */
   function paused() {
     if (!RC.app || typeof RC.app.getState !== 'function') return false;
     try { return RC.app.getState() === 'pause'; } catch (e) { return false; }
@@ -472,6 +476,7 @@
   function onAdvanceInput(e) {
     if (!active) return;
     if (paused()) return;
+    if (e && e.type === 'click' && clickWhilePaused) return;
     if (e && e.type === 'keydown') {
       if (e.code !== 'Space' && e.code !== 'Enter' && e.key !== ' ' && e.key !== 'Enter') return;
       if (e.preventDefault) e.preventDefault();
@@ -536,6 +541,7 @@
     if (typeof document === 'undefined') return;
     active = true;
     cardIndex = 0;
+    clickWhilePaused = false;
     scene = RC.core.scene;
 
     /* app state: leave the menu so its orbit camera stops moving */
@@ -588,6 +594,10 @@
     document.body.appendChild(cardEl);
     document.body.appendChild(skipEl);
 
+    /* capture phase, before any button handler runs: record whether
+       the pause menu was open when this click began - the Resume
+       click restores the state before it bubbles up to onAdvanceInput */
+    listen(root, 'click', function () { clickWhilePaused = paused(); }, true);
     listen(root, 'click', onAdvanceInput);
     listen(root, 'keydown', onAdvanceInput);
     listen(skipEl, 'click', onSkipClick);
