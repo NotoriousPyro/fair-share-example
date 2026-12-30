@@ -167,6 +167,7 @@ RC.app = (function () {
   function startRound() {
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
+    if (RC.dealership && RC.dealership.clearStart) RC.dealership.clearStart();
     if (RC.player && typeof RC.player.init === 'function') RC.player.init();
     RC.traffic.reset();
     RC.police.reset();

@@ -877,6 +877,9 @@ RC.player = (function () {
     }
     fleers = [];
     if (RC.car && RC.car.mesh) RC.car.mesh.visible = true;
+    /* parked meshes just moved back to their entries: the driving
+       obstacle cache must be collected again on the next update */
+    if (RC.car && RC.car.refreshObstacles) RC.car.refreshObstacles();
   }
 
   /* Shell seam: call at startup and at every round start (app.js).

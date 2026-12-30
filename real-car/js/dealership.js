@@ -156,6 +156,22 @@ RC.dealership = (function () {
     }
   }
 
+  /* A bought car left on the start goes back to its lot spot before the
+     round reset puts the meshes at their entries (player.js init). */
+  function clearStart() {
+    var start = RC.data && RC.data.pois && RC.data.pois.start;
+    if (!start) return;
+    currentOwned = null;
+    for (var i = 0; i < STOCK.length; i++) {
+      var s = STOCK[i], e = s.entry;
+      if (!isOwnedEntry(e)) continue;
+      var dx = e.x - start.x, dz = e.z - start.z;
+      if (dx * dx + dz * dz >= 144) continue;
+      e.x = s.x; e.z = s.z; e.rotationY = s.rotationY;
+      persistOwned(e, null);
+    }
+  }
+
   function trackOwned() {
     var ps = RC.player && RC.player.state;
     if (ps && ps.mode === 'driving' && ps.car && isOwnedEntry(ps.car.entry)) {
@@ -464,6 +480,7 @@ RC.dealership = (function () {
 
   return {
     init: init,
+    clearStart: clearStart,
     update: update,
     hint: hint,
     stock: STOCK
