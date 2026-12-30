@@ -320,38 +320,68 @@ RC.hud = (function () {
   }
 
   /* In phone cockpit view the DOM dash would sit over the 3D wheel and
-     the left dial (the cockpit has its own dials). It moves to the clear
-     sky strip between the minimap and the right-hand column, centered in
-     that gap rather than in the viewport middle - on a 390px phone the
-     viewport middle is under the map, which covered the speed dial.
-     style.css shrinks the dash in this view and it scales down further
-     on narrower phones so it fits the strip; any other layout keeps its
-     CSS place. */
+     the left dial (the cockpit has its own dials). Upright it moves to
+     the clear sky strip between the minimap and the right-hand column,
+     centered in that gap rather than in the viewport middle - on a
+     390px phone the viewport middle is under the map, which covered the
+     speed dial. In short landscape the top band belongs to the mission
+     pill, so the dash moves to the left strip below the Handbrake row
+     and the pill centers in the map-to-column gap. style.css shrinks
+     the dash in this view and it scales down further on narrower phones
+     so it fits the strip; any other layout keeps its CSS place. */
   function applyDashPlacement(cockpit) {
     var dash = document.querySelector('.dash');
     if (!dash) return;
+    var pill = document.getElementById('objective');
     if (cockpit) {
       var map = document.querySelector('.minimap');
       var cam = document.getElementById('btn-camera');
       var mapRight = map ? map.getBoundingClientRect().right : 0;
       var colLeft = cam ? cam.getBoundingClientRect().left : window.innerWidth;
-      var mid = colLeft > mapRight ?
-        (mapRight + colLeft) / 2 : window.innerWidth / 2;
-      /* Narrower phones leave a smaller strip; scale the dash down so it
-         still fits between the map and the button column. */
-      var gap = colLeft - mapRight;
-      var wide = dash.offsetWidth;
-      var fit = gap > 16 && wide > gap - 8 ? (gap - 8) / wide : 1;
-      dash.style.top = '24px';
-      dash.style.bottom = 'auto';
-      dash.style.left = mid + 'px';
-      dash.style.transform = 'translateX(-50%)' +
-        (fit < 1 ? ' scale(' + fit.toFixed(3) + ')' : '');
+      if (window.matchMedia('(max-height: 500px)').matches) {
+        /* Short landscape: the top band belongs to the mission pill (any
+           text length) and the map, so the dash moves to the free strip
+           on the left, between the Handbrake/Horn row and the pedals,
+           clear of the 3D wheel and dials. The pill centers in the gap
+           between the map and the button column instead of the viewport
+           middle, which the widened map reaches into. */
+        var hb = document.getElementById('btn-handbrake');
+        var hbRect = hb ? hb.getBoundingClientRect() : null;
+        var rowBottom = (hbRect && hbRect.height) ? hbRect.bottom :
+          window.innerHeight * 0.58;
+        dash.style.top = (rowBottom + 6) + 'px';
+        dash.style.bottom = 'auto';
+        dash.style.left = '8px';
+        dash.style.transform = '';
+        if (pill && colLeft > mapRight + 120) {
+          pill.style.left = ((mapRight + colLeft) / 2) + 'px';
+          pill.style.transform = 'translateX(-50%)';
+          pill.style.maxWidth = (colLeft - mapRight - 8) + 'px';
+        }
+      } else {
+        var mid = colLeft > mapRight ?
+          (mapRight + colLeft) / 2 : window.innerWidth / 2;
+        /* Narrower phones leave a smaller strip; scale the dash down so
+           it still fits between the map and the button column. */
+        var gap = colLeft - mapRight;
+        var wide = dash.offsetWidth;
+        var fit = gap > 16 && wide > gap - 8 ? (gap - 8) / wide : 1;
+        dash.style.top = '24px';
+        dash.style.bottom = 'auto';
+        dash.style.left = mid + 'px';
+        dash.style.transform = 'translateX(-50%)' +
+          (fit < 1 ? ' scale(' + fit.toFixed(3) + ')' : '');
+      }
     } else {
       dash.style.top = '';
       dash.style.bottom = '';
       dash.style.left = '';
       dash.style.transform = '';
+      if (pill) {
+        pill.style.left = '';
+        pill.style.transform = '';
+        pill.style.maxWidth = '';
+      }
     }
   }
 
