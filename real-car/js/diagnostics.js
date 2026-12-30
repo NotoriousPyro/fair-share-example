@@ -24,6 +24,20 @@ window.addEventListener('DOMContentLoaded', function () {
   version.textContent = 'Version ' + (RC.version || 'unknown');
   block.appendChild(version);
 
+  var gpu = RC.core && RC.core.renderer ? gpuName(RC.core.renderer) : 'n/a';
+  var quality = RC.core && RC.core.quality || 'n/a';
+  var graphics = document.createElement('div');
+  graphics.style.cssText = 'font:14px/1.35 sans-serif;overflow-wrap:anywhere;margin-bottom:8px;white-space:pre-line';
+  // Keep the complete ANGLE driver string in the copied report.
+  var displayName = /swiftshader/i.test(gpu) ? 'SwiftShader' : gpu.replace(/^ANGLE \([^,]+, (.+), [^,]+\)$/, '$1')
+    .replace(/\s+\(0x[\da-f]+\).*|\s+Direct3D.*/i, '');
+  graphics.textContent = 'Quality: ' + quality + '\nGPU: ' + displayName +
+    '\nOverride in URL: ?quality=low or ?quality=high';
+  if (RC.core && RC.core.softwareRenderer(gpu)) {
+    graphics.textContent += '\nSoftware rendering detected. Check hardware acceleration in your browser settings.';
+  }
+  block.appendChild(graphics);
+
   var button = document.createElement('button');
   button.type = 'button';
   button.className = 'big-btn secondary';
@@ -43,6 +57,50 @@ window.addEventListener('DOMContentLoaded', function () {
 
   if (back && back.parentNode === panel) panel.insertBefore(block, back);
   else panel.appendChild(block);
+
+  /* Version + live FPS on the main menu, so a fresh session shows both
+     at a glance without opening Settings (leader report). The FPS part
+     follows the same Show FPS flag as the in-play counter; the menu
+     renders the live scene, so its frame rate is the real one for what
+     is on screen. */
+  var menuBox = document.querySelector('#menu .menu-box');
+  if (menuBox) {
+    var menuLine = document.createElement('div');
+    menuLine.id = 'menu-version';
+    menuLine.style.cssText = 'font:12px monospace;opacity:0.75;margin-top:10px;text-align:center';
+    menuLine.textContent = 'Version ' + (RC.version || 'unknown');
+    menuBox.appendChild(menuLine);
+    if (RC.core && RC.core.softwareRenderer(gpu)) {
+      var slow = document.createElement('div');
+      slow.id = 'menu-software';
+      slow.style.cssText = 'position:fixed;right:8px;top:8px;max-width:216px;box-sizing:border-box;' +
+        'padding:8px 10px;border-radius:8px;background:#ffd36b;' +
+        'color:#0a0e14;font:13px/1.3 sans-serif';
+      slow.textContent = 'Software rendering is slow. Search browser settings for ' +
+        '“acceleration”, turn it on and restart the browser.';
+      menuBox.parentNode.appendChild(slow);   /* beside the box: it is full on a small phone */
+    }
+    var mStart = null, mFrames = 0;
+    (function menuTick(now) {
+      if (!RC.app || RC.app.getState() !== 'menu' || document.hidden) {
+        mStart = null;
+      } else if (mStart === null) {
+        mStart = now;
+        mFrames = 0;
+      } else {
+        mFrames++;
+        if (now - mStart >= 500) {
+          var showFps = !!(RC.save && typeof RC.save.load === 'function' &&
+            RC.save.load().showFPS);
+          menuLine.textContent = 'Version ' + (RC.version || 'unknown') +
+            (showFps ? ' · ' + Math.round(mFrames * 1000 / (now - mStart)) + ' FPS' : '');
+          mStart = now;
+          mFrames = 0;
+        }
+      }
+      requestAnimationFrame(menuTick);
+    })(performance.now());
+  }
 
   var measuring = false;
 
@@ -122,7 +180,8 @@ window.addEventListener('DOMContentLoaded', function () {
       'triangles: ' + (info ? info.triangles : 'n/a'),
       'programs: ' + (programs ? programs.length : 'n/a'),
       'materials: ' + countMaterials(),
-      'gpu: ' + (renderer ? gpuName(renderer) : 'n/a'),
+      'gpu: ' + gpu,
+      'quality: ' + quality,
       /* core.js init sets shadowMap.enabled = !weak, so the live
          renderer state is the weak-mode flag actually in effect */
       'weak mode: ' + (renderer ? (renderer.shadowMap.enabled ? 'no' : 'yes') : 'n/a'),

@@ -345,6 +345,10 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 @media (max-width: 760px) and (orientation: landscape) {
   .overlay.menu { justify-content: flex-start; padding-left: 3vw; }
 }
+@media (max-width: 760px) and (orientation: landscape) and (max-height: 360px) {
+  /* Keep Continue and the version line inside the panel at 320px high. */
+  .overlay.menu .menu-box { padding-block: 8px; gap: 5px; }
+}
 @media (min-width: 761px) and (pointer: fine) {
   .touch { display: none; }
 }
@@ -535,4 +539,47 @@ body.on-foot .walk-stick { display: flex; }
    and short screens keep their own layout blocks above. */
 @media (min-width: 761px) and (min-height: 501px) and (pointer: fine) {
   body.on-foot .minimap { top: 110px; bottom: auto; }
+}
+
+/* Aim reticle (hud.js builds #reticle and toggles body.aiming from
+   RC.weapons.state.aiming): a small crosshair at the road-view center —
+   the exact line fire() shoots down while aiming. pointer-events none:
+   it never eats a drag or a shot tap. z-index 11 sits above the hud
+   root (10) and below the overlays (30/40) and touch buttons (12). */
+#reticle {
+  display: none;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  z-index: 11;
+  pointer-events: none;
+}
+body.aiming #reticle { display: block; }
+.ret-tick {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8), 0 0 4px rgba(0, 0, 0, 0.6);
+}
+.ret-t { width: 2px; height: 8px; left: -1px; top: -14px; }
+.ret-b { width: 2px; height: 8px; left: -1px; top: 6px; }
+.ret-l { width: 8px; height: 2px; left: -14px; top: -1px; }
+.ret-r { width: 8px; height: 2px; left: 6px; top: -1px; }
+.ret-dot {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  left: -2px;
+  top: -2px;
+  border-radius: 50%;
+  background: rgba(255, 72, 56, 0.95);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8), 0 0 4px rgba(0, 0, 0, 0.6);
+}
+
+/* Phone aim button while the aim is on (weapons.js syncButton toggles
+   .held from state.aiming) */
+#btn-aim.held {
+  background: rgba(90, 30, 30, 0.85);
+  border-color: rgba(255, 130, 130, 0.65);
 }
