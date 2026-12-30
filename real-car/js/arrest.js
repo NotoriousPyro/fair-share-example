@@ -330,8 +330,75 @@ RC.arrest = (function () {
     document.body.appendChild(panel);
   }
 
+  /* Footprints of the buildings around the scene, with what turns a point
+     in the world into one in the frame of the building. */
+  function wallsNear(pos) {
+    var world = RC.core.scene.getObjectByName('world'), walls = [];
+    if (!world) return walls;
+    world.updateMatrixWorld(true);
+    world.traverse(function (o) {
+      var size = o.userData.size;
+      if (!size || !(size.height > 2.5) || !(Math.min(size.x, size.z) > 3) ||
+          o.userData.wheels !== undefined || o.name.indexOf('tree') === 0) return;
+      var at = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
+      if (Math.hypot(at.x - pos.x, at.z - pos.z) > Math.hypot(size.x, size.z) / 2 + 25) return;
+      walls.push({ x: size.x / 2, z: size.z / 2, inverse: o.matrixWorld.clone().invert() });
+    });
+    return walls;
+  }
+
+  /* How much of the way from a to b is free of walls, 0 to 1. The camera
+     keeps WALL_GAP from them, or less when the scene itself is closer. */
+  var WALL_GAP = 0.35;
+  function freeWay(walls, a, b) {
+    return walls.reduce(function (free, wall) {
+      var from = a.clone().applyMatrix4(wall.inverse);
+      var way = b.clone().applyMatrix4(wall.inverse).sub(from);
+      var out = Math.max(Math.abs(from.x) - wall.x, Math.abs(from.z) - wall.z);
+      if (out <= 0) {              /* the scene is inside this one: see out */
+        way.add(from);
+        return Math.abs(way.x) < wall.x + WALL_GAP && Math.abs(way.z) < wall.z + WALL_GAP ?
+          Math.min(free, 0.01) : free;
+      }
+      var gap = Math.min(WALL_GAP, out * 0.8), enter = 0, leave = 1;
+      ['x', 'z'].forEach(function (axis) {
+        var half = wall[axis] + gap;
+        if (Math.abs(way[axis]) < 1e-6) {
+          if (Math.abs(from[axis]) > half) leave = -1;
+          return;
+        }
+        var t1 = (-half - from[axis]) / way[axis], t2 = (half - from[axis]) / way[axis];
+        enter = Math.max(enter, Math.min(t1, t2));
+        leave = Math.min(leave, Math.max(t1, t2));
+      });
+      return enter < leave ? Math.min(free, enter) : free;
+    }, 1);
+  }
+
+  /* Where the camera stands, as [across, behind] of the scene's heading:
+     the usual place, else the first one with a free view of the whole
+     beat, else the one that is free the furthest. */
+  function chooseView(walls, points, angle, side, distance, nearCar) {
+    var near = [[side, 0.36], [side, -0.36]], far = [[-side, 0.36], [-side, -0.36]];
+    /* along the car, also through a narrow gap between it and a wall */
+    var ends = [[side * 0.35, 1], [side * 0.35, -1], [side * 0.05, 1], [side * 0.05, -1]];
+    /* a car beside the scene would stand in the view from its side */
+    var views = nearCar ? near.concat(ends, far) :
+      [near[0], far[0], near[1], far[1]].concat(ends);
+    var best = views[0], most = -1;
+    views.forEach(function (view) {
+      var way = offset(angle, view[0] * distance, view[1] * distance);
+      var free = points.reduce(function (min, point) {
+        return Math.min(min, freeWay(walls, point, point.clone().add(way)));
+      }, 1);
+      if (free > most) { most = free; best = view; }
+    });
+    return best;
+  }
+
   function beat(name, duration, line) {
     run.phase = name;
+    run.view = null;
     run.elapsed = 0;
     run.duration = duration;
     var entry = RC.data.arrestDialogue.lines['arrest.' + line];
@@ -445,6 +512,8 @@ RC.arrest = (function () {
        from the open side, away from its roof and windows. */
     var side = offset(heading, 1, 0);
     run.cameraSide = foot && side.dot(car.pos.clone().sub(target)) < 0 ? 1 : -1;
+    run.nearCar = !foot || car.pos.distanceTo(target) < 4;
+    run.walls = wallsNear(target);
     if (!foot) {
       car.speed = 0;
       RC.car.setCockpitView(false);
@@ -653,13 +722,25 @@ RC.arrest = (function () {
     }
     /* Keep the officer and driver above the touch choices even in portrait. */
     var cam = RC.camera.camera;
-    var focus = subject.clone().lerp(pos, exiting ? 1 : (walking || flanking) ? 1 - ease(t) * 0.55 : 0.45);
+    var moving = walking || flanking;
+    var way = flanking ? r.flankPath : r.path;
+    function focusAt(at, officerAt) {
+      return subject.clone().lerp(officerAt, exiting ? 1 : moving ? 1 - ease(at) * 0.55 : 0.45);
+    }
+    var focus = focusAt(t, pos);
     focus.y = ground + ((walking || flanking) ? 0.73 : 0.89);
     var angle = exiting ? r.cruiser.rotation.y : r.heading;
     var side = exiting ? -1 : r.cameraSide;
     var distance = Math.max((walking || flanking) ? 3.85 : 3.25, 2.05 / cam.aspect);
     if (r.covered && !exiting) distance = Math.max(distance, 4.7, subject.distanceTo(pos) * 1.45 / cam.aspect);
-    cam.position.copy(focus).add(offset(angle, side * distance, distance * 0.36));
+    if (!r.view) {
+      r.view = chooseView(r.walls, moving ? [0, 0.25, 0.5, 0.75, 1].map(function (at) {
+        return focusAt(at, way.getPoint(at));
+      }) : [focus], angle, side, distance, exiting || r.nearCar);
+    }
+    var away = offset(angle, r.view[0] * distance, r.view[1] * distance);
+    cam.position.copy(focus).addScaledVector(away,
+      Math.max(0.2, freeWay(r.walls, focus, focus.clone().add(away))));
     cam.position.y += (walking || flanking) ? 1.35 : 0.95;
     cam.lookAt(focus);
     /* The wound sits on the side of the chest the camera sees, clear of the
