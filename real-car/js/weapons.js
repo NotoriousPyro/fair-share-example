@@ -1088,6 +1088,11 @@ RC.weapons = (function () {
 
   function equip(options) {
     discover(options);
+    /* Fixed pool at init: the muzzle flash lamp joins the scene here,
+       at intensity 0, never on the first shot. Adding a light at runtime
+       rebuilds every lit shader (~30 programs, a visible freeze), so the
+       light count must never change mid-game. ensureFlash is idempotent. */
+    ensureFlash();
     tagMovingCars();
     worldTagT = 0;  /* the first update frame scans the world group */
     initAmmo();
