@@ -519,11 +519,14 @@ RC.arrest = (function () {
       RC.car.setCockpitView(false);
       RC.car.mesh.visible = mesh === RC.car.mesh;
       if (mesh) mesh.visible = true;
+      /* A torn-off door leaves its hidden hinge on the sedan. */
+      var hinge = mesh && mesh.getObjectByName('doorLeft');
+      run.missingDoor = hinge && !hinge.visible;
       var paint;
-      if (mesh) mesh.traverse(function (o) {
+      if (mesh && !run.missingDoor) mesh.traverse(function (o) {
         if (o.isMesh && o.name === 'body-paint') paint = o.material.color;
       });
-      driverDoor.place(mesh, target, heading, width, paint || new THREE.Color(0x343d48));
+      if (!run.missingDoor) driverDoor.place(mesh, target, heading, width, paint || new THREE.Color(0x343d48));
     }
     cruiser.add(bumper);
     cruiserDoor.place(cruiser, cruiser.position, h, 0.94);
@@ -548,7 +551,7 @@ RC.arrest = (function () {
           r.foot ? 'foot.2' : 'approach.2');
         break;
       case 'walk':
-        if (!r.foot && !r.bike) sound('doorOpen');
+        if (!r.foot && !r.bike && !r.missingDoor) sound('doorOpen');
         beat('order', 1.55, r.foot ? 'foot.3' : 'orderOut.1');
         break;
       case 'order':
@@ -673,12 +676,16 @@ RC.arrest = (function () {
        opens; a taken fire engine or van would show a hole. */
     var seated = !r.foot && !r.bike &&
       (order || coverfire || (r.own && (walking || exiting)));
-    driverDoor.open(r.foot || r.bike || walking || exiting ? 0 : order ? ease(t * 1.6) : 1, seated);
+    if (!r.missingDoor) {
+      driverDoor.open(r.foot || r.bike || walking || exiting ? 0 : order ? ease(t * 1.6) : 1, seated);
+    }
 
     var subject = r.target.clone();
     if (!r.foot) subject.add(offset(r.heading,
       /* hands stay inside while the door is shut */
       -r.width + (seated ? 0.46 - 0.14 * (order ? ease(t * 1.6) : 0) : 0.32) - 0.92 * pull, -0.27 + 0.54 * pull));
+    /* Without the temporary door and sill, sit back in the actual seat. */
+    if (r.missingDoor) subject.add(offset(r.heading, 0.09, 0.19).multiplyScalar(1 - pull));
     var pos = officer.position;
     if (exiting) {
       pos.copy(r.start).add(offset(r.cruiser.rotation.y, (1 - stepOut) * 0.89, 0));
@@ -692,7 +699,7 @@ RC.arrest = (function () {
       (flanking ? r.flankPath : r.path).getPoint(t + 0.04) : subject;
     officer.rotation.y = face(pos, faceTarget);
     var stride = (walking || flanking) ? Math.sin(t * Math.PI * Math.round(r.duration * 3.8)) : 0;
-    var reach = order ? ease(t * 3) : pulling ? 1 : cuff ? 0.75 : 0;
+    var reach = order && !r.missingDoor ? ease(t * 3) : pulling ? 1 : cuff ? 0.75 : 0;
     var ground = RC.car.groundHeight(pos.x, pos.z);
     pos.y = ground - 0.065 * stride * stride - (1 - stepOut) * 0.32;
     officer.visible = shadow.visible = stepOut > 0.18;
