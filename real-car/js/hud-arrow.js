@@ -159,8 +159,10 @@ RC.hud = RC.hud || {};
 
   function readObstacles() {
     var rects = [];
+    /* #player-enter-exit is player.js's phone Exit button: inline
+       styles, no class, so the class selectors below would miss it */
     var nodes = document.querySelectorAll(
-      '.dash, .objective, .top-right, .minimap, .touch, .hud-btn, .ctrl'
+      '.dash, .objective, .top-right, .minimap, .touch, .hud-btn, .ctrl, #player-enter-exit'
     );
     for (var i = 0; i < nodes.length; i++) {
       var rect = nodes[i].getBoundingClientRect();
