@@ -162,9 +162,26 @@ RC.dealership = (function () {
     var start = RC.data && RC.data.pois && RC.data.pois.start;
     if (!start) return;
     currentOwned = null;
+    var kept = {};
+    ((RC.save && RC.save.load().ownedCars) || []).forEach(function (r) { kept[r.id] = true; });
     for (var i = 0; i < STOCK.length; i++) {
       var s = STOCK[i], e = s.entry;
       if (!isOwnedEntry(e)) continue;
+      if (!kept[s.id]) {
+        /* New game emptied the save: the car goes back on sale. */
+        var mesh = null;
+        RC.core.scene.traverse(function (o) {
+          if (!mesh && o.userData.size && Math.abs(o.position.x - e.x) < 0.75 &&
+              Math.abs(o.position.z - e.z) < 0.75 && o.children.length) mesh = o;
+        });
+        if (mesh) {
+          mesh.position.set(s.x, 0, s.z);
+          mesh.rotation.set(0, s.rotationY, 0);
+        }
+        e.x = s.x; e.z = s.z; e.rotationY = s.rotationY;
+        e.owned = false; e.forsale = true;
+        continue;
+      }
       var dx = e.x - start.x, dz = e.z - start.z;
       if (dx * dx + dz * dz >= 144) continue;
       e.x = s.x; e.z = s.z; e.rotationY = s.rotationY;
