@@ -535,6 +535,10 @@ RC.weapons = (function () {
        own key handlers, so a press that closes a card still sees the
        card up here */
     window.addEventListener('keydown', function (e) {
+      /* typing in a text field (the garage plate) is not a game key:
+         the panel stops these keys in the bubble phase, but this
+         listener runs in the capture phase, before the panel */
+      if (e.target && e.target.tagName === 'INPUT') return;
       if (e.repeat) return;
       /* the card check comes first: the hospital card shows in the
          intro state, and its closing press must not become a shot on
@@ -548,7 +552,13 @@ RC.weapons = (function () {
       }
       var st = (RC.app && typeof RC.app.getState === 'function') ?
         RC.app.getState() : 'play';
-      if (st !== 'play') return;
+      if (st !== 'play') {
+        /* a fire key pressed outside play (intro cards, menu, pause)
+           must not become a shot on the first play frame while the key
+           is still held down */
+        if (fireCodes().indexOf(e.code) !== -1) fireHoldUntilRelease = true;
+        return;
+      }
       if (fireCodes().indexOf(e.code) !== -1) fireLatched = true;
       else if (actionCodes('reload').indexOf(e.code) !== -1) reloadLatched = true;
       else if (actionCodes('interact').indexOf(e.code) !== -1) interactLatched = true;
