@@ -808,6 +808,22 @@ RC.audio = (function () {
 
   function isMuted() { return muted; }
 
+  /* New game resets the save to clean defaults (save.js listens for
+     the same click); re-sync the sound with the fresh save once the
+     click has fully landed, so a muted game unmutes on New game and
+     an unmuted one stays unmuted. Continue does not reset, so mute
+     persists across it. */
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('click', function (e) {
+      if (!e || !e.target || e.target.id !== 'btn-new') return;
+      setTimeout(function () {
+        if (window.RC && RC.save && typeof RC.save.load === 'function') {
+          setMuted(!!RC.save.load().muted);
+        }
+      }, 0);
+    }, true);
+  }
+
   /* Diagnostic snapshot of the engine voice for probes (null when
      silent): f0, cutoff, gains, trim, gear and the app state. */
   function engineInfo() {
