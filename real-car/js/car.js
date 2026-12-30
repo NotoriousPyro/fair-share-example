@@ -193,9 +193,10 @@ RC.car = (function () {
   var sliding = false;          /* handbrake slide not caught yet */
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
-  var kerbMeshes = null;        /* raised pavement meshes, built lazily */
-  var groundRay = null;         /* downward ray for the ground-height query */
-  var groundFrom = null, groundDown = null;
+  var KERB_CELL = 16;           /* metres per sidewalk lookup cell */
+  var kerbGrid = null;
+  var kerbRamps = [], rampHits = [];
+  var groundRay = null, groundHit = null;
   var terrainRoll = 0, terrainPitch = 0;   /* smoothed body lean, rad */
   var contactShadow = null;     /* the model's blob, kept flat on the ground */
   var wheelRest = [];           /* per wheel: local x/z, rest y, radius, node */
@@ -292,36 +293,68 @@ RC.car = (function () {
      'sidewalk'. Every other driveable surface (road ribbons, junction
      patches, gravel shoulders, grass) sits within 2.5 cm of y=0, so
      only these change the height the car rides at. */
-  function collectKerbMeshes() {
+  function buildKerbGrid() {
     var scene = root && root.parent;
     var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
     if (!world) return;                       /* world not built yet: retry */
-    kerbMeshes = [];
+    kerbGrid = {};
+    groundRay = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0), 0, 4);
+    groundHit = new THREE.Vector3();
     scene.updateMatrixWorld(true);
     world.traverse(function (o) {
-      if (o.isMesh && o.userData && o.userData.kind === 'sidewalk') {
-        kerbMeshes.push(o);
+      if (!o.isMesh || o.userData.kind !== 'sidewalk') return;
+      /* The park ramps are separate, rotated meshes. Keep their local
+         ray tests so rounding at the slope edges stays identical. */
+      if (o.userData.subkind === 'curbRamp') {
+        kerbRamps.push(o);
+        return;
+      }
+      var pos = o.geometry.attributes.position, index = o.geometry.index;
+      var vertices = [];
+      for (var i = 0; i < pos.count; i++) {
+        vertices.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld));
+      }
+      /* The render batch spans the city. Index just the upward faces
+         a downward ray can hit, including the rounded kerb corners. */
+      var count = index ? index.count : pos.count;
+      for (var j = 0; j < count; j += 3) {
+        var a = vertices[index ? index.getX(j) : j];
+        var b = vertices[index ? index.getX(j + 1) : j + 1];
+        var c = vertices[index ? index.getX(j + 2) : j + 2];
+        if ((b.z - a.z) * (c.x - a.x) <= (b.x - a.x) * (c.z - a.z)) continue;
+        var minX = Math.floor(Math.min(a.x, b.x, c.x) / KERB_CELL);
+        var maxX = Math.floor(Math.max(a.x, b.x, c.x) / KERB_CELL);
+        var minZ = Math.floor(Math.min(a.z, b.z, c.z) / KERB_CELL);
+        var maxZ = Math.floor(Math.max(a.z, b.z, c.z) / KERB_CELL);
+        for (var x = minX; x <= maxX; x++) {
+          var column = kerbGrid[x] || (kerbGrid[x] = {});
+          for (var z = minZ; z <= maxZ; z++) {
+            if (!column[z]) column[z] = [];
+            column[z].push(a, b, c);
+          }
+        }
       }
     });
   }
 
-  /* Height of the ground under a point: a ray straight down from above
-     the car against the kerb meshes only, so junction patches, trimmed
-     strip ends and corner arcs answer exactly. 0 when nothing raised
-     is below the point. */
+  /* Same downward triangle test as the mesh raycast. Keep the highest
+     hit where strips overlap, without allocating a hit list per wheel. */
   function groundHeight(x, z) {
-    if (!kerbMeshes) collectKerbMeshes();
-    if (!kerbMeshes || !kerbMeshes.length) return 0;
-    if (!groundRay) {
-      groundFrom = new THREE.Vector3();
-      groundDown = new THREE.Vector3(0, -1, 0);
-      groundRay = new THREE.Raycaster();
+    if (!kerbGrid) buildKerbGrid();
+    if (!kerbGrid) return 0;
+    groundRay.ray.origin.set(x, 2, z);
+    rampHits.length = 0;
+    groundRay.intersectObjects(kerbRamps, false, rampHits);
+    var height = rampHits.length ? rampHits[0].point.y : 0;
+    var column = kerbGrid[Math.floor(x / KERB_CELL)];
+    var faces = column && column[Math.floor(z / KERB_CELL)];
+    if (!faces) return height;
+    for (var i = 0; i < faces.length; i += 3) {
+      if (groundRay.ray.intersectTriangle(faces[i], faces[i + 1], faces[i + 2], true, groundHit)) {
+        height = Math.max(height, groundHit.y);
+      }
     }
-    groundRay.set(groundFrom.set(x, 2, z), groundDown);
-    groundRay.near = 0;
-    groundRay.far = 4;
-    var hits = groundRay.intersectObjects(kerbMeshes, false);
-    return hits.length ? hits[0].point.y : 0;
+    return height;
   }
 
   /* Per-wheel rest data in car-local space (x right, z back), captured

@@ -450,9 +450,13 @@ RC.traffic = (function () {
      Normal lanes are well inside the kerb. Avoid casting rays there. */
   function rideKerb(v) {
     var mesh = v.mesh;
-    var cls = v.edge.class;
-    var near = (cls === 'street' || cls === 'arterial') &&
-      Math.abs(LANE + v.swerve) + 1.5 >= widthOf(cls) / 2;
+    var cls = v.directPursuit && v.directRoadClass ? v.directRoadClass : v.edge.class;
+    var halfWidth = widthOf(cls) / 2;
+    var near = v.directPursuit ?
+      (typeof v.directRoadDist === 'number' &&
+       v.directRoadDist > halfWidth - 2.5 && v.directRoadDist < halfWidth + 2.5) :
+      ((cls === 'street' || cls === 'arterial') &&
+       Math.abs(LANE + v.swerve) + 1.5 >= halfWidth);
     var cam = RC.camera && RC.camera.camera;
     if (near && cam && scene && scene.fog) {
       var dx = v.x - cam.position.x, dz = v.z - cam.position.z;
@@ -1578,6 +1582,34 @@ RC.traffic = (function () {
     spawnInitial();
   }
 
+  /* police.js owns flagged cruisers only while play is running. A round
+     that ends mid-pursuit retires them instead of freezing off-graph or
+     teleporting them back to a stale edge when traffic resumes. */
+  function directOwned(v) {
+    if (!v.directPursuit) return false;
+    if (RC.app && typeof RC.app.getState === 'function') {
+      var state = RC.app.getState();
+      if (state === 'menu' || state === 'passed' || state === 'busted') {
+        v.directPursuit = false;
+        v.dead = true;
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /* Visual completion for a cruiser after police.js moves it directly.
+     The ordinary loops skip flagged cars, so this keeps their wheels,
+     kerb pose, headlights and brake lights in the same order as traffic. */
+  function finishDirectVehicle(v, dt) {
+    if (!v || v.dead || !v.mesh) return;
+    spinWheels(v, dt);
+    rideKerb(v);
+    flashLights(v);
+    updateLights(v);
+    updateBrakeLights(v);
+  }
+
   function update(dt) {
     if (dt <= 0) return;
     time += dt;
@@ -1585,7 +1617,9 @@ RC.traffic = (function () {
     if (!graph) return;
     var i;
     for (i = 0; i < vehicles.length; i++) {
-      if (!vehicles[i].dead) updateVehicle(vehicles[i], dt);
+      if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
+        updateVehicle(vehicles[i], dt);
+      }
     }
     /* sweep dead vehicles */
     for (i = vehicles.length - 1; i >= 0; i--) {
@@ -1598,6 +1632,7 @@ RC.traffic = (function () {
       }
     }
     for (i = 0; i < vehicles.length; i++) {
+      if (directOwned(vehicles[i])) continue;
       rideKerb(vehicles[i]);
       flashLights(vehicles[i]);
       updateLights(vehicles[i]);
@@ -1614,6 +1649,7 @@ RC.traffic = (function () {
     update: update,
     reset: reset,
     vehicles: vehicles,
-    spawnEmergency: spawnEmergency
+    spawnEmergency: spawnEmergency,
+    finishDirectVehicle: finishDirectVehicle
   };
 })();
