@@ -287,7 +287,7 @@
    * parts can share one draw. Returns null when a geometry has no
    * position attribute. */
   function mergeGeometries(items) {
-    var positions = [], normals = [], uvs = [], colors = [], indices = [];
+    var positions = [], normals = [], uvs = [], colors = [], roughness = [], indices = [];
     var vTotal = 0;
     var vec = new THREE.Vector3();
     var hasColor = false;
@@ -309,6 +309,7 @@
           normals.push(vec.x, vec.y, vec.z);
         }
         if (uv) uvs.push(uv.getX(i), uv.getY(i));
+        if (items[t].roughness !== undefined) roughness.push(items[t].roughness);
         if (hasColor) {
           colors.push(col ? col.r : 1, col ? col.g : 1, col ? col.b : 1);
         }
@@ -332,19 +333,27 @@
     if (hasColor && colors.length === positions.length) {
       out.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     }
+    if (roughness.length) {
+      out.setAttribute('partRoughness', new THREE.Float32BufferAttribute(roughness, 1));
+    }
     out.setIndex(indices);
     return out;
   }
 
-  /* Merge the static single-material part meshes of one level group:
-   * same triangles, same pixels, fewer draw calls (the traffic-light
-   * pattern, factory side). Multi-material meshes (the wall box) stay
-   * untouched. Plain opaque parts group by gloss alone — type,
-   * roughness, metalness, side — with each part's color baked into a
-   * vertex-color attribute, so differently colored parts of alike gloss
-   * share one draw; textured or transparent parts keep the per-material
-   * key they had. Materials are created per call inside this one
-   * building instance — nothing is cached across instances. */
+  /* Each triangle belongs to one part. Carry its original roughness
+   * alongside vertex color so the roof, door, frames and plain walls
+   * share one Standard draw without changing their highlights. */
+  function houseGloss(shader) {
+    shader.vertexShader = 'attribute float partRoughness; varying float vPartRoughness;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n vPartRoughness = partRoughness;');
+    shader.fragmentShader = 'varying float vPartRoughness;\n' +
+      shader.fragmentShader.replace('#include <roughnessmap_fragment>',
+        'float roughnessFactor = vPartRoughness;');
+  }
+
+  /* Plain parts share a material per type, metalness and side.
+   * Textured and transparent parts retain their material settings. */
   function mergeStaticParts(g) {
     g.updateMatrixWorld(true);
     var inv = new THREE.Matrix4().copy(g.matrixWorld).invert();
@@ -361,7 +370,7 @@
           (m.transparent ? 'T' + m.opacity : 'O') + '|' + m.side;
       } else {
         vc = true;
-        key = 'vc|' + m.type + '|' + rough + '|' + metal + '|' + m.side;
+        key = 'vc|' + m.type + '|' + metal + '|' + m.side;
       }
       if (!groups[key]) groups[key] = { mat: m, meshes: [], vc: vc };
       groups[key].meshes.push(o);
@@ -374,18 +383,16 @@
           geo: o.geometry,
           matrix: new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)
         };
-        if (grp.vc) item.color = o.material.color;
+        if (grp.vc) {
+          item.color = o.material.color;
+          item.roughness = o.material.roughness;
+        }
         return item;
       });
       var geo = mergeGeometries(items);
       if (!geo) return;
       var mat = grp.mat;
       if (grp.vc) {
-        /* one material per gloss group, the color riding in the
-           vertices; created per call like every material here. The
-           group key sorts by side, so the side must ride into the new
-           material too — a two-sided part would otherwise come out
-           one-sided (latent today: no plain part is two-sided). */
         if (buildingBand === 'far') {
           mat = new THREE.MeshLambertMaterial({
             vertexColors: true,
@@ -394,10 +401,10 @@
         } else {
           mat = new THREE.MeshStandardMaterial({
             vertexColors: true,
-            roughness: grp.mat.roughness === undefined ? 0.55 : grp.mat.roughness,
             metalness: grp.mat.metalness === undefined ? 0.02 : grp.mat.metalness,
             side: grp.mat.side
           });
+          mat.onBeforeCompile = houseGloss;
         }
       }
       g.add(prep(new THREE.Mesh(geo, mat)));
@@ -800,6 +807,31 @@
     });
   }
 
+  /* BoxGeometry orders faces +X, -X, +Y, -Y, +Z, -Z. The two sides
+   * and back share one window tile. Bake their horizontal bay counts
+   * into UVs and leave the common vertical repeat on the texture.
+   * The plain front, top and bottom can then join the other plain
+   * parts in mergeStaticParts. */
+  function addHouseWalls(g, w, h, d, wall) {
+    var bay = 3;
+    var facade = facadeMat(bay, h, wall, { bay: bay });
+    var geo = new THREE.BoxGeometry(w, h, d);
+    geo.clearGroups();
+    var plain = geo.clone();
+    var indices = geo.index.array;
+    plain.setIndex(new THREE.BufferAttribute(indices.slice(12, 30), 1));
+    geo.setIndex(Array.from(indices.slice(0, 12)).concat(Array.from(indices.slice(30))));
+    var uv = geo.attributes.uv;
+    for (var i = 0; i < uv.count; i++) {
+      var width = i < 8 ? d : w;
+      uv.setX(i, uv.getX(i) * Math.max(1, Math.round(width / bay)));
+    }
+    geo.translate(0, h / 2, 0);
+    plain.translate(0, h / 2, 0);
+    g.add(prep(new THREE.Mesh(geo, facade)));
+    g.add(prep(new THREE.Mesh(plain, mat(wall, 0.8))));
+  }
+
   function houseLevel(variant, heightM, band) {
     var hsh = hashVariant(variant);
     var W = 10 + (hsh % 3) * 2;
@@ -813,7 +845,7 @@
     var alongX = ((hsh >> 15) % 2) === 0;
     var g = new THREE.Group();
     g.name = 'house';
-    g.add(buildingBox(W, H, D, wall, { bay: 3, plainFaces: { '+z': true } }));
+    addHouseWalls(g, W, H, D, wall);
     var roof = gableRoof(W, D, 2.2 + ((hsh >> 17) % 2) * 0.8, mat(roofC, 0.7), alongX);
     roof.position.y = H;
     g.add(roof);

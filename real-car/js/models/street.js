@@ -22,10 +22,11 @@
  *   trafficLight()   pole at the origin, arm along +X, signal head at the
  *                   arm end with three lamps stacked red/yellow/green on
  *                   its -Z face (the face looking at oncoming traffic at
- *                   rotation.y = 0). The static parts (pole, arm, head
- *                   housing, cap, visor hoods) are merged per material
- *                   into three meshes; only the three lamps stay
- *                   separate meshes. userData.lamps = {red, yellow, green}
+ *                   rotation.y = 0). The static parts (pole, arm, base,
+ *                   head housing, cap, visor hoods) are merged into ONE
+ *                   mesh whose per-vertex color, roughness and metalness
+ *                   carry each part's own values; only the three lamps
+ *                   stay separate meshes. userData.lamps = {red, yellow, green}
  *                   holds the three emissive lamp MATERIALS; the world
  *                   switches them per approach, e.g.
  *                     lamps.red.emissiveIntensity = on ? 1 : 0.05
@@ -148,35 +149,55 @@
      r152 ships no BufferGeometryUtils, so the merge is manual: same
      vertices, same positions, one draw call instead of one per part.
      All inputs need position/normal/uv attributes (the primitives here
-     have them). */
+     have them). An item may carry `color` (CSS string or THREE.Color),
+     `roughness` and `metalness`: when any item has them, per-vertex
+     attributes are written (the buildings.js pattern) so parts with
+     different colors or gloss can share one material and one draw —
+     the gloss rides in `partRoughness`/`partMetalness`, read by the
+     material's onBeforeCompile patch (see lightGloss). */
   function mergeGeos(items) {
-    var vTotal = 0, iTotal = 0;
+    var vTotal = 0, iTotal = 0, hasColor = false, hasRough = false, hasMetal = false;
     for (var a = 0; a < items.length; a++) {
       var g = items[a].geo;
       vTotal += g.attributes.position.count;
       iTotal += g.index ? g.index.count : g.attributes.position.count;
+      if (items[a].color) hasColor = true;
+      if (items[a].roughness !== undefined) hasRough = true;
+      if (items[a].metalness !== undefined) hasMetal = true;
     }
     var positions = new Float32Array(vTotal * 3);
     var normals = new Float32Array(vTotal * 3);
     var uvs = new Float32Array(vTotal * 2);
+    var colors = hasColor ? new Float32Array(vTotal * 3) : null;
+    var roughs = hasRough ? new Float32Array(vTotal) : null;
+    var metals = hasMetal ? new Float32Array(vTotal) : null;
     var indices = new (vTotal > 65535 ? Uint32Array : Uint16Array)(iTotal);
     var v = new THREE.Vector3();
     var nm = new THREE.Matrix3();
     var vOff = 0, iOff = 0;
     for (var m = 0; m < items.length; m++) {
       var geo = items[m].geo, mat4 = items[m].matrix;
+      var col = items[m].color;
+      if (typeof col === 'string') col = new THREE.Color(col);
       var pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
       var index = geo.index;
       var vCount = pos.count;
       var iCount = index ? index.count : vCount;
       nm.getNormalMatrix(mat4);
       for (var i = 0; i < vCount; i++) {
-        var o3 = (vOff + i) * 3, o2 = (vOff + i) * 2;
+        var o3 = (vOff + i) * 3, o2 = (vOff + i) * 2, o1 = vOff + i;
         v.fromBufferAttribute(pos, i).applyMatrix4(mat4);
         positions[o3] = v.x; positions[o3 + 1] = v.y; positions[o3 + 2] = v.z;
         v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
         normals[o3] = v.x; normals[o3 + 1] = v.y; normals[o3 + 2] = v.z;
         uvs[o2] = uv.getX(i); uvs[o2 + 1] = uv.getY(i);
+        if (colors) {
+          colors[o3] = col ? col.r : 1;
+          colors[o3 + 1] = col ? col.g : 1;
+          colors[o3 + 2] = col ? col.b : 1;
+        }
+        if (roughs) roughs[o1] = items[m].roughness === undefined ? 1 : items[m].roughness;
+        if (metals) metals[o1] = items[m].metalness === undefined ? 0 : items[m].metalness;
       }
       for (var k = 0; k < iCount; k++) {
         indices[iOff + k] = (index ? index.getX(k) : k) + vOff;
@@ -188,8 +209,28 @@
     out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    if (colors) out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    if (roughs) out.setAttribute('partRoughness', new THREE.BufferAttribute(roughs, 1));
+    if (metals) out.setAttribute('partMetalness', new THREE.BufferAttribute(metals, 1));
     out.setIndex(new THREE.BufferAttribute(indices, 1));
     return out;
+  }
+
+  /* Shader patch for merged geometries whose parts keep their own
+     gloss: the per-vertex partRoughness/partMetalness attributes (written
+     by mergeGeos) replace the material-wide roughness/metalness, so
+     parts with different gloss share one Standard draw without changing
+     their highlights (the buildings.js houseGloss pattern, extended to
+     metalness). Attach as material.onBeforeCompile. */
+  function lightGloss(shader) {
+    shader.vertexShader = 'attribute float partRoughness;\nattribute float partMetalness;\n' +
+      'varying float vPartRoughness;\nvarying float vPartMetalness;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n vPartRoughness = partRoughness;\n vPartMetalness = partMetalness;');
+    shader.fragmentShader = 'varying float vPartRoughness;\nvarying float vPartMetalness;\n' +
+      shader.fragmentShader
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPartRoughness;')
+        .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPartMetalness;');
   }
 
   /* Merge transformed copies of ONE box into a single BufferGeometry;
@@ -327,25 +368,39 @@
   function trafficLight() {
     var g = new THREE.Group();
     g.name = 'trafficLight';
-    var poleMat = mat('#5a5f66', 0.5, 0.4);
-    var darkMat = mat('#2e3238', 0.6, 0.3);
     var headX = 3.4;
     function T(x, y, z) { return new THREE.Matrix4().makeTranslation(x, y, z); }
-    /* Static parts merged per material (same pattern as the guardrail
-       posts): pole + arm share poleMat; the
-       head housing, its cap and the three visor hoods share darkMat.
-       Same parts at the same positions — only draw calls change. The
-       three lamps stay separate meshes: the world switches their
-       materials via userData.lamps. */
-    g.add(prep(new THREE.Mesh(mergeGeos([
-      { geo: new THREE.CylinderGeometry(0.16, 0.16, 5.8, 10), matrix: T(0, 2.9, 0) },
-      { geo: new THREE.BoxGeometry(3.6, 0.16, 0.16), matrix: T(1.8, 5.72, 0) }
-    ]), poleMat)));
-    g.add(cyl(0.3, 0.25, mat('#4a4f56', 0.6, 0.3), 0, 0, 0, 10));
-    var dark = [
-      { geo: new THREE.BoxGeometry(0.9, 2.4, 0.5), matrix: T(headX, 4.6, 0) },
-      { geo: new THREE.BoxGeometry(1.0, 0.12, 0.6), matrix: T(headX, 5.86, 0) }
+    /* All static parts share ONE mesh and ONE material: pole, arm, base
+       and the head housing with its cap and three visor hoods are merged
+       into a single geometry whose per-vertex color, roughness and
+       metalness carry each part's own values (the buildings.js pattern,
+       gloss extended per vertex via lightGloss), so every part keeps its
+       exact old look. Same parts at the same positions — only draw calls
+       change. The three lamps stay separate meshes: the world switches
+       their materials via userData.lamps. */
+    var statics = [
+      { geo: new THREE.CylinderGeometry(0.16, 0.16, 5.8, 10), matrix: T(0, 2.9, 0),
+        color: '#5a5f66', roughness: 0.5, metalness: 0.4 },
+      { geo: new THREE.BoxGeometry(3.6, 0.16, 0.16), matrix: T(1.8, 5.72, 0),
+        color: '#5a5f66', roughness: 0.5, metalness: 0.4 },
+      { geo: new THREE.CylinderGeometry(0.3, 0.3, 0.25, 10), matrix: T(0, 0.125, 0),
+        color: '#4a4f56', roughness: 0.6, metalness: 0.3 },
+      { geo: new THREE.BoxGeometry(0.9, 2.4, 0.5), matrix: T(headX, 4.6, 0),
+        color: '#2e3238', roughness: 0.6, metalness: 0.3 },
+      { geo: new THREE.BoxGeometry(1.0, 0.12, 0.6), matrix: T(headX, 5.86, 0),
+        color: '#2e3238', roughness: 0.6, metalness: 0.3 }
     ];
+    var rows = [['red', 5.35], ['yellow', 4.6], ['green', 3.85]];
+    rows.forEach(function (row) {
+      /* visor hood above each lamp, tilted like the original mesh */
+      var hood = new THREE.Matrix4().makeRotationX(-0.35);
+      hood.setPosition(headX, row[1] + 0.34, -0.42);
+      statics.push({ geo: new THREE.BoxGeometry(0.66, 0.08, 0.3), matrix: hood,
+        color: '#2e3238', roughness: 0.6, metalness: 0.3 });
+    });
+    var staticMat = new THREE.MeshStandardMaterial({ vertexColors: true });
+    staticMat.onBeforeCompile = lightGloss;
+    g.add(prep(new THREE.Mesh(mergeGeos(statics), staticMat)));
     /* three lamps on the -Z face, red on top; each its own material so
      * the world can switch them via userData.lamps */
     var lamps = {
@@ -353,17 +408,12 @@
       yellow: glowMat('#ffc21a', 0.05),
       green: glowMat('#2aff5a', 0.05)
     };
-    [['red', 5.35], ['yellow', 4.6], ['green', 3.85]].forEach(function (row) {
+    rows.forEach(function (row) {
       var lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.1, 16), lamps[row[0]]);
       lamp.rotation.x = Math.PI / 2;
       lamp.position.set(headX, row[1], -0.3);
       g.add(lamp);
-      /* visor hood above each lamp, tilted like the original mesh */
-      var hood = new THREE.Matrix4().makeRotationX(-0.35);
-      hood.setPosition(headX, row[1] + 0.34, -0.42);
-      dark.push({ geo: new THREE.BoxGeometry(0.66, 0.08, 0.3), matrix: hood });
     });
-    g.add(prep(new THREE.Mesh(mergeGeos(dark), darkMat)));
     g.userData.lamps = lamps;
     g.userData.size = { x: 4.1, z: 0.7, height: 5.9 };
     g.userData.face = '-z';
