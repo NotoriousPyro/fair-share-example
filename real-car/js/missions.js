@@ -570,7 +570,7 @@ RC.missions = (function () {
     title.textContent = c5.title || '';
     var body = document.createElement('div');
     body.style.cssText = 'font:15px sans-serif;line-height:1.45';
-    body.textContent = c5.text || '';
+    body.textContent = rewardText(c5.text || '');
     var hint = document.createElement('div');
     hint.style.cssText = 'font:italic 12px sans-serif;opacity:0.75;margin-top:10px';
     hint.textContent = 'Click, tap, Space or Enter to continue';
@@ -627,6 +627,10 @@ RC.missions = (function () {
       st.hidden[j].obj.visible = st.hidden[j].visible;
     }
     if (RC.camera && st.savedCamera) RC.camera.camera = st.savedCamera;
+  }
+
+  function rewardText(text) {
+    return RC.save && RC.save.missionReward ? text + '  +$' + RC.save.missionReward : text;
   }
 
   /* Card-5 dismiss: save the intro as seen, unlock the givers, resume. */
@@ -840,7 +844,7 @@ RC.missions = (function () {
     /* the pass screen first, then the marker refresh, so the HUD
        arrow clears instead of pointing at a giver behind the overlay */
     if (RC.app && typeof RC.app.showPassed === 'function') {
-      RC.app.showPassed(quest.successText);
+      RC.app.showPassed(rewardText(quest.successText));
     }
     refreshMarkers();
   }

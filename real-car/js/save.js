@@ -166,8 +166,15 @@ RC.save = (function () {
       !!(g && (g.damage > 0 || g.engine > 0 || g.handling > 0 || !!g.plate));
   }
 
+  /* Store the reward and completion together. The hospital run is
+     one-time, while a new successful run of a job earns another fare. */
+  var missionReward = 100;
+
   function markIntroSeen() {
-    load().introSeen = true;
+    var current = load();
+    if (current.introSeen) return;
+    current.introSeen = true;
+    current.wallet += missionReward;
     save();
   }
 
@@ -178,7 +185,9 @@ RC.save = (function () {
 
   function markQuestCompleted(questId) {
     if (!questId) return;
-    load().quests[questId] = true;
+    var current = load();
+    current.quests[questId] = true;
+    current.wallet += missionReward;
     save();
   }
 
@@ -197,6 +206,15 @@ RC.save = (function () {
     save();
     return load().wallet;
   }
+
+  /* Console shortcut for testing purchases in the current save. */
+  window.giveCash = function (amount) {
+    if (!Number.isSafeInteger(amount) || amount <= 0 ||
+        wallet() + amount > Number.MAX_SAFE_INTEGER) {
+      throw new RangeError('Use a positive whole dollar amount within the wallet limit.');
+    }
+    return addWallet(amount);
+  };
 
   function spendWallet(n) {
     var w = load();
@@ -227,6 +245,7 @@ RC.save = (function () {
     load: load,
     save: save,
     hasProgress: hasProgress,
+    missionReward: missionReward,
     markIntroSeen: markIntroSeen,
     markControlsSeen: markControlsSeen,
     markQuestCompleted: markQuestCompleted,
