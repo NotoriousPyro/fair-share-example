@@ -3,11 +3,13 @@
  * js/vendor/three.min.js (window.THREE); works standalone.
  *
  * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
- * factory builds the packed Kenney Car Kit sedan (CC0, see ASSETS.md;
- * packed by tools/pack-assets.py, already scaled to meters and facing -Z)
- * with per-instance body paint recolored through the colormap, working
- * headlights (emissive lamps + spotlights tuned by
- * RC.data.atmosphere.headlights), visible wheels on steering/spinning
+ * factory builds the packed sedan (CC0, see ASSETS.md; packed by
+ * tools/pack-assets.py from tools/prep-mint-car.py output, already scaled
+ * to meters and facing -Z) with per-instance body paint tinted through
+ * the prep-split body-paint material (its colormap texels are
+ * neutralized to gray, so material.color multiplies them into the
+ * requested color), working headlights (emissive lamps + spotlights tuned
+ * by RC.data.atmosphere.headlights), visible wheels on steering/spinning
  * pivots and a soft contact shadow under the body. Headlights follow
  * RC.daycycle.isNight() when present; until then the live core sun at or
  * below RC.data.atmosphere.dusk.sun.intensity is the on-trigger, so bright
@@ -34,7 +36,7 @@
  * Materials are created per call (the standard() helper inside the
  * factory), so a per-instance tint or dispose never leaks into other
  * instances; no module-level material caches. Packed-model textures are
- * cached per recolor key inside js/assets/models.js.
+ * cached inside js/assets/models.js.
  * THREE is only touched inside function bodies, never at top level, so
  * script order never matters. Textures are canvas-generated in this
  * file — no external images (file:// rule).
@@ -42,10 +44,6 @@
 (function () {
   window.RC = window.RC || {};
   window.RC.models = window.RC.models || {};
-
-  /* Kenney sedan body-paint cell in the packed colormap; the per-instance
-   * recolor maps this paint family to options.color. */
-  var PAINT_FROM = 0xE96247;
 
   function packedAvailable() {
     return !!(RC.assets && typeof RC.assets.buildModel === 'function');
@@ -312,6 +310,26 @@
         object.receiveShadow = true;
       }
     });
+
+    /* Soft contact shadow blob under the body, same recipe as the packed
+     * sedan below: the road sits at y = 0.02 and carries a draw-time
+     * polygonOffset, so the plane sits above the road and pushes closer
+     * in depth to win the tie. Added after the shadow traverse so the
+     * blob itself casts and receives nothing. */
+    var size = group.userData.size;
+    var shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(size.x * 1.5, size.z * 1.45),
+      new THREE.MeshBasicMaterial({
+        map: contactShadowTexture(), transparent: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8
+      })
+    );
+    shadow.name = 'contact-shadow';
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.04;
+    shadow.renderOrder = 1;
+    group.add(shadow);
+
     return group;
   }
 
@@ -361,17 +379,81 @@
     });
   }
 
+  /* Surface probe results for the packed sedan, cached per size signature
+   * (the packed geometry is identical for every instance, so the rays only
+   * run once). */
+  var probeCache = {};
+
+  function surfaceProbe(model, x, y, fromZ, dir) {
+    var ray = new THREE.Raycaster(
+      new THREE.Vector3(x, y, fromZ), new THREE.Vector3(0, 0, dir), 0, 4);
+    var hits = ray.intersectObject(model, true);
+    if (!hits.length) return null;
+    var h = hits[0];
+    var n = h.face ? h.face.normal : null;
+    var nx = n ? n.x : 0, nz = n ? n.z : (dir > 0 ? -1 : 1);
+    /* flip the normal to point back toward the ray origin */
+    if (nz * dir > 0) { nx = -nx; nz = -nz; }
+    var l = Math.sqrt(nx * nx + nz * nz) || 1;
+    return { z: h.point.z, nx: nx / l, nz: nz / l };
+  }
+
+  function measureProbe(model, size, lampY) {
+    model.updateMatrixWorld(true);
+    var frontZ = -size.z / 2, rearZ = size.z / 2;
+    function lamp(side) {
+      var fractions = [0.22, 0.17, 0.12];
+      for (var i = 0; i < fractions.length; i++) {
+        var x = side * size.x * fractions[i];
+        var hit = surfaceProbe(model, x, lampY, frontZ - 0.6, 1);
+        /* reject hits far behind the nose (ray passed over the fascia) */
+        if (hit && hit.z < frontZ + size.z * 0.25) {
+          return { x: x, y: lampY, z: hit.z, nx: hit.nx, nz: hit.nz };
+        }
+      }
+      return { x: side * size.x * 0.22, y: lampY, z: -size.z * 0.47, nx: 0, nz: -1 };
+    }
+    function plates() {
+      /* raised from 0.20 to 0.34 of the height: at 0.20 the plate hung
+         under the bumper line; step down only when a ray misses */
+      var fractions = [0.34, 0.30, 0.26, 0.22];
+      for (var i = 0; i < fractions.length; i++) {
+        var y = size.height * fractions[i];
+        var rear = surfaceProbe(model, 0, y, rearZ + 0.6, -1);
+        var front = surfaceProbe(model, 0, y, frontZ - 0.6, 1);
+        if (rear && front) return { y: y, rearZ: rear.z, frontZ: front.z };
+      }
+      return { y: size.height * 0.34, rearZ: rearZ, frontZ: frontZ };
+    }
+    var pl = plates();
+    return {
+      lampL: lamp(-1), lampR: lamp(1),
+      plateY: pl.y, plateFrontZ: pl.frontZ, plateRearZ: pl.rearZ
+    };
+  }
+
   function packedSedan(options) {
     options = options || {};
     var color = options.color === undefined ? 0x9e2a2b : options.color;
-    var model = RC.assets.buildModel('sedan', { recolor: [[PAINT_FROM, color]] });
+    var model = RC.assets.buildModel('sedan', {});
+    /* Per-instance paint: the prep-split body-paint mesh carries the body
+     * panels (colormap texels neutralized to gray at prep time), so the
+     * requested color multiplies them with the photo shading preserved.
+     * Materials are created per buildModel call, so the tint never leaks
+     * into other instances; a jpeg colormap still loading keeps the color
+     * (the runtime builder only resets its own 0xcccccc sentinel). */
+    model.traverse(function (o) {
+      if (o.isMesh && o.name === 'body-paint') o.material.color.set(color);
+    });
     /* The packed body carries taillight faces of its own (split out at
-     * pack time so traffic brake lights work). They are part of the body
+     * prep time so traffic brake lights work). They are part of the body
      * shell, so they stay in place as the player car's taillights: taking
-     * them out leaves a hole. Named and lit below. */
+     * them out leaves a hole. One merged mesh carries both sides (brake
+     * lights always fire together; one mesh keeps the body-paint split
+     * draw-neutral). Named and lit below. */
     var modelLamps = [];
     model.traverse(function (o) {
-      if (o.isMesh && o.name.indexOf('taillight-') === 0) modelLamps.push(o);
+      if (o.isMesh && o.name.indexOf('taillight') === 0) modelLamps.push(o);
     });
     var group = new THREE.Group();
     group.name = 'player_sedan';
@@ -389,12 +471,9 @@
       if (!holder) return;
       var pivot = new THREE.Group();
       pivot.name = d[0];
+      /* The prepped wheels are re-origined to their centers at the correct
+       * track width, so the pivot sits exactly on the holder position. */
       pivot.position.copy(holder.position);
-      /* The packed body skirt reaches x +/-0.95 m while the original
-       * sidewalls stop at +/-0.76 m. Move each pivot 0.18 m outward so
-       * the outer sidewall clears the skirt in chase view without
-       * jutting past the body silhouette. */
-      pivot.position.x += pivot.position.x < 0 ? -0.18 : 0.18;
       var spin = new THREE.Group();
       spin.name = d[0] + '-spin';
       while (holder.children.length) spin.add(holder.children[0]);
@@ -414,14 +493,20 @@
 
     packedFinish(group);
     var size = group.userData.size;
-    var lampY = size.height * 0.42;
-    var lampX = size.x * 0.22;
-    /* The kit body slopes inward above the bumper: at lamp height the front
-     * surface sits at ~0.46*size.z, not at
-     * the bounding-box extremes. Place lamps on the actual surface. */
-    var lampZFront = -size.z * 0.47;
     var frontZ = -size.z / 2;
-    var rearZ = size.z / 2;
+    var lampY = size.height * 0.42;
+
+    /* Lamps and plates sit ON the body surface, found by probing the
+     * model with rays along Z: the bounding-box extremes float in front
+     * of a curved fascia and fixed offsets clip through it (ragged
+     * shards). The geometry is identical for every instance, so the
+     * probe results are cached per size signature. */
+    var probe = probeCache[size.x.toFixed(2) + 'x' + size.z.toFixed(2) +
+      'x' + size.height.toFixed(2)];
+    if (!probe) {
+      probe = probeCache[size.x.toFixed(2) + 'x' + size.z.toFixed(2) +
+        'x' + size.height.toFixed(2)] = measureProbe(model, size, lampY);
+    }
 
     /* Headlights: emissive lamps plus two spotlights, parameters pinned by
      * RC.data.atmosphere.headlights; targets reach 18 m ahead. The cone
@@ -435,10 +520,15 @@
       roughness: 0.2
     });
     var headlights = [-1, 1].map(function (side) {
-      return box(group, 0.30, 0.13, 0.05, lampMaterial,
-        side * lampX, lampY, lampZFront, side < 0 ? 'headlight_L' : 'headlight_R');
+      var p = side < 0 ? probe.lampL : probe.lampR;
+      var lamp = box(group, 0.30, 0.13, 0.05, lampMaterial,
+        p.x + p.nx * 0.02, p.y, p.z + p.nz * 0.02,
+        side < 0 ? 'headlight_L' : 'headlight_R');
+      lamp.rotation.y = Math.atan2(p.nx, p.nz);
+      return lamp;
     });
     var spots = [-1, 1].map(function (side) {
+      var p = side < 0 ? probe.lampL : probe.lampR;
       var spot = new THREE.SpotLight(
         hp.color === undefined ? 0xfff2d0 : hp.color,
         hp.intensity === undefined ? 20 : hp.intensity,
@@ -447,8 +537,8 @@
         0.5, 0.8
       );
       spot.name = side < 0 ? 'headlight-spot_L' : 'headlight-spot_R';
-      spot.position.set(side * lampX, lampY, lampZFront);
-      spot.target.position.set(side * lampX * 0.5, 0, frontZ - 18);
+      spot.position.set(p.x + p.nx * 0.06, p.y, p.z + p.nz * 0.06);
+      spot.target.position.set(p.x * 0.5, 0, frontZ - 18);
       group.add(spot);
       group.add(spot.target);
       return spot;
@@ -471,7 +561,10 @@
     });
     tailMaterial.side = THREE.DoubleSide;
     var taillights = modelLamps.map(function (lamp) {
-      lamp.name = lamp.name === 'taillight-left' ? 'taillight_L' : 'taillight_R';
+      /* The packed lamp is one merged mesh for both sides; the primitive
+       * fallback below still builds two. */
+      lamp.name = lamp.name === 'taillight-left' ? 'taillight_L'
+        : lamp.name === 'taillight-right' ? 'taillight_R' : 'taillight_LR';
       lamp.material = tailMaterial;
       return lamp;
     });
@@ -501,12 +594,12 @@
     var plateMaterialForCar = plateMaterial(options.plate || 'RC 01', 0.44 / 0.28);
     var frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.28), plateMaterialForCar);
     frontPlate.name = 'license_plate_front';
-    frontPlate.position.set(0, size.height * 0.20, frontZ - 0.005);
+    frontPlate.position.set(0, probe.plateY, probe.plateFrontZ - 0.01);
     frontPlate.rotation.y = Math.PI;
     plates.add(frontPlate);
     var rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.28), plateMaterialForCar);
     rearPlate.name = 'license_plate_rear';
-    rearPlate.position.set(0, size.height * 0.20, rearZ + 0.005);
+    rearPlate.position.set(0, probe.plateY, probe.plateRearZ + 0.01);
     plates.add(rearPlate);
     group.add(plates);
 

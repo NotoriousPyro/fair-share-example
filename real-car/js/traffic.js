@@ -512,6 +512,16 @@ RC.traffic = (function () {
     return true;
   }
 
+  /* Behind the camera: the player cannot see the unit go. The ambient
+     time-up sweep below uses it so an overdue unit leaves only out of
+     view instead of vanishing in front of the player. */
+  function behindCamera(v) {
+    var cam = RC.camera && RC.camera.camera;
+    if (!cam) return true;
+    var d = cam.getWorldDirection(new THREE.Vector3());
+    return (v.x - cam.position.x) * d.x + (v.z - cam.position.z) * d.z < -5;
+  }
+
   function updateVehicle(v, dt) {
     var key = edgeKey(v.edge.a, v.edge.b);
     var poly = polylines[key];
@@ -834,10 +844,12 @@ RC.traffic = (function () {
     }
     /* ambient emergency vehicles leave after their seeded lifetime so
        their presence stays occasional (leader ruling) — out of view
-       when possible, overdue always */
+       when possible, overdue only once behind the camera: a unit never
+       vanishes while the player looks at it */
     if (v.ambientUntil && time > v.ambientUntil) {
       var adx = pp ? v.x - pp.x : 0, adz = pp ? v.z - pp.z : 0;
-      if (!pp || adx * adx + adz * adz > 150 * 150 || time > v.ambientUntil + 30) {
+      if (!pp || adx * adx + adz * adz > 150 * 150 ||
+          (time > v.ambientUntil + 30 && behindCamera(v))) {
         v.dead = true;
         return;
       }
@@ -1051,10 +1063,12 @@ RC.traffic = (function () {
    * onlyType restricts the candidates to one vehicle type; dispatch
    * (the dispatch module's request spawn) additionally bypasses the
    * one-alive and cooldown gates for emergency types, so an emergency
-   * brings its own unit when none is free. Returns the vehicle object,
-   * or null when nothing could be placed — existing callers use the
+   * brings its own unit when none is free. forceSpot restricts the
+   * candidates to that one entry and skips the out-of-sight rule (the
+   * dispatch fallback). Returns the vehicle object, or null when
+   * nothing could be placed — existing callers use the
    * return in boolean context only. */
-  function spawnInArea(area, onlyType, dispatch) {
+  function spawnInArea(area, onlyType, dispatch, forceSpot) {
     var routes = RC.data && RC.data.routes;
     var spawns = (routes && routes.spawns) || [];
     var pp = playerPos();
@@ -1062,6 +1076,7 @@ RC.traffic = (function () {
     var cands = [];
     for (var i = 0; i < spawns.length; i++) {
       var sp = spawns[i];
+      if (forceSpot && sp !== forceSpot) continue;
       if (sp.area !== area) continue;
       if (onlyType && sp.vehicleType !== onlyType) continue;
       if ((sp.vehicleType === 'ambulance' || sp.vehicleType === 'firetruck')) {
@@ -1075,8 +1090,9 @@ RC.traffic = (function () {
       if (!nodes || !nodes[sp.nodeId]) continue;
       var nd = nodes[sp.nodeId];
       /* out-of-sight rule: skip points the viewer can see or that are
-         too close; the spot check below re-tests the exact placement */
-      if (!outOfSight(nd.x, nd.z, dispatch)) continue;
+         too close; the spot check below re-tests the exact placement.
+         A forced spot skips the view test (dispatch fallback). */
+      if (!forceSpot && !outOfSight(nd.x, nd.z, dispatch)) continue;
       /* prefer spawn points near the player so traffic feels alive
          around them; far points remain as fallback */
       var w = 1;
@@ -1152,7 +1168,8 @@ RC.traffic = (function () {
       for (var s = 0; s < spots.length && !placed; s++) {
         v.progress = spots[s];
         if (!placeVehicle(v)) break;
-        placed = clearOfTraffic(v.x, v.z, 12) && outOfSight(v.x, v.z, dispatch);
+        placed = clearOfTraffic(v.x, v.z, 12) &&
+          (forceSpot || outOfSight(v.x, v.z, dispatch));
       }
     }
     if (!placed || !v) { removeVehicle(v || { mesh: mesh }); return null; }
@@ -1175,11 +1192,31 @@ RC.traffic = (function () {
    * the type's pinned base node like the round-start pair and carries
    * no ambient lifetime; the dispatch module owns it from there
    * (siren, route, release). Returns the vehicle object, or null when
-   * no spawn point could be placed. */
-  function spawnEmergency(type) {
+   * no spawn point could be placed.
+   * With force set (a call that waited too long), the unit starts at
+   * the starting point FARTHEST from the player and the out-of-sight
+   * rule is skipped — the pop-in happens far away (review ruling). */
+  function spawnEmergency(type, force) {
     if (type !== 'ambulance' && type !== 'firetruck') return null;
     if (!graph) buildGraphData();
     if (!graph) return null;
+    if (force) {
+      var pp = playerPos();
+      var routes = RC.data && RC.data.routes;
+      var spawns = (routes && routes.spawns) || [];
+      var best = null, bestD = -1;
+      for (var f = 0; f < spawns.length; f++) {
+        var sp = spawns[f];
+        if (sp.vehicleType !== type) continue;
+        if (!nodes || !nodes[sp.nodeId]) continue;
+        var nd = nodes[sp.nodeId];
+        var fdx = nd.x - (pp ? pp.x : 0), fdz = nd.z - (pp ? pp.z : 0);
+        var fd = fdx * fdx + fdz * fdz;
+        if (fd > bestD) { bestD = fd; best = sp; }
+      }
+      if (!best) return null;
+      return spawnInArea(best.area, type, true, best);
+    }
     var areas = ['city', 'country', 'highway'];
     for (var i = 0; i < areas.length; i++) {
       var v = spawnInArea(areas[i], type, true);

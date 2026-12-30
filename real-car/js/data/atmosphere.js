@@ -24,7 +24,10 @@ RC.data.atmosphere = {
     elevationDeg: 52.9,
     intensity: 2.2,
     color: '#fff1de',
-    shadowNormalBias: 0.08,
+    /* ~2 shadow texels (0.13 m each over the +/-130 m camera): 0.08 left
+       diagonal self-shadow stripes on the player car glass, 0.25 clears
+       them without visibly detaching cast shadows. */
+    shadowNormalBias: 0.25,
     shadowCamera: {
       left: -130,
       right: 130,
@@ -60,7 +63,7 @@ RC.data.atmosphere.dusk = {
     elevationDeg: 3.5,
     intensity: 0.85,
     color: '#ffb26b',
-    shadowNormalBias: 0.08,
+    shadowNormalBias: 0.25,
     shadowCamera: {
       left: -130,
       right: 130,
@@ -129,7 +132,7 @@ RC.data.atmosphere.night = {
     elevationDeg: -8,
     intensity: 0.10,
     color: '#8fa8d8',
-    shadowNormalBias: 0.08,
+    shadowNormalBias: 0.25,
     shadowCamera: {
       left: -130,
       right: 130,

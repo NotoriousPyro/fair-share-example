@@ -55,13 +55,17 @@
  *                      sec.8). The map pins no bay markings; they are
  *                      left to the world integration.
  *                      userData.size = {x: w, z: d, height: 0}.
- *   parkPath(length)   park block path segment (map sec.7 "grass,
+ *   parkPath(length, curbRamps)
+ *                      park block path segment (map sec.7 "grass,
  *                      trees, paths"): 3 m wide along X (matching the
  *                      sidewalk width), length along Z, default 20,
  *                      paved with the sidewalk texture tiling every
  *                      3 m. Compose the park's paths from segments and
- *                      rotate as needed.
- *                      userData.size = {x: 3, z: length, height: 0}.
+ *                      rotate as needed. With curbRamps true, each end
+ *                      has a solid 1 m ramp from DECAL_Y to the 0.15 m
+ *                      sidewalk top, recorded in userData.curbRamps.
+ *                      userData.size = {x: 3, z: length, height: 0}
+ *                      describes the flat path, not the optional ramps.
  *   crosswalk(span, seed)  zebra crossing paint across a road: white bars
  *                      spanning X, band 3 m deep along Z, bars long
  *                      along Z (parallel to traffic at rotY 0), 0.6 m
@@ -312,13 +316,40 @@ RC.models.decals = (function () {
   }
 
   /* Park path segment: 3 m wide along X, length along Z, paved with
-     the sidewalk texture tiling every 3 m. */
-  function parkPath(length) {
+     the sidewalk texture tiling every 3 m. When curbRamps is true,
+     each end gets a solid 1 m ramp from the flush path to the 0.15 m
+     sidewalk top; the base size stays that of the flat path. */
+  function parkPath(length, curbRamps) {
     var L = length === undefined ? 20 : length;
+    var ramps = curbRamps && L > 4;
     var g = new THREE.Group();
     var mat = surfaceMaterial('sidewalk', '#99998f', PATH_W / 3, L / 3);
     g.add(groundPlane(PATH_W, L, mat, 0, DECAL_Y, 0));
-    return finish(g, 'parkPath', PATH_W, L);
+    if (ramps) {
+      var z0 = L / 2 - 2, z1 = L / 2 - 1;
+      var shape = new THREE.Shape();
+      shape.moveTo(z0, 0);
+      shape.lineTo(z1, 0);
+      shape.lineTo(z1, 0.15);
+      shape.lineTo(z0, DECAL_Y);
+      shape.closePath();
+      var geo = new THREE.ExtrudeGeometry(shape, {
+        depth: PATH_W, bevelEnabled: false, curveSegments: 1
+      });
+      geo.rotateY(-Math.PI / 2);
+      geo.translate(PATH_W / 2, 0, 0);
+      var rampMat = surfaceMaterial('sidewalk', '#99998f', PATH_W / 3, 1 / 3);
+      [0, Math.PI].forEach(function (turn) {
+        var ramp = new THREE.Mesh(geo, rampMat);
+        ramp.name = 'parkPathCurbRamp';
+        ramp.rotation.y = turn;
+        ramp.receiveShadow = true;
+        g.add(ramp);
+      });
+    }
+    var out = finish(g, 'parkPath', PATH_W, L);
+    if (ramps) out.userData.curbRamps = { height: 0.15, length: 1 };
+    return out;
   }
 
   /* ---- road paint markings (crosswalks, lane arrows) ---- */

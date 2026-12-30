@@ -96,6 +96,7 @@ RC.emergency = (function () {
   var SERVICE_MIN = 6, SERVICE_MAX = 12;   /* on-scene stay, s */
   var SHOT_SERVICE_MIN = 4, SHOT_SERVICE_MAX = 8;  /* "momentarily", s */
   var ARRIVE_DIST = 12;                    /* m, arrival radius at node */
+  var FORCE_WAIT = 20;                     /* s a call waits before the farthest-point fallback */
   var SHOT_JOIN_DIST = 20;                 /* m, repeated hits join an open shot */
   var BARRIER_NODES = { H1: true, H5: true };  /* road-closed ends */
 
@@ -323,7 +324,8 @@ RC.emergency = (function () {
       node: nearestNode(b.x, b.z),
       size: 5 + rand() * 2,
       service: SERVICE_MIN + rand() * (SERVICE_MAX - SERVICE_MIN),
-      phase: 'pending', vehicle: null, marker: null
+      phase: 'pending', vehicle: null, marker: null,
+      waitFrom: time
     };
     if (!e.node) return;
     e.sceneNode = e.node;   /* the scene node never moves; e.node walks the path */
@@ -348,7 +350,8 @@ RC.emergency = (function () {
       node: id,
       sceneNode: id,
       service: SERVICE_MIN + rand() * (SERVICE_MAX - SERVICE_MIN),
-      phase: 'pending', vehicle: null, marker: null
+      phase: 'pending', vehicle: null, marker: null,
+      waitFrom: time
     };
     emergencies.push(e);
   }
@@ -367,7 +370,8 @@ RC.emergency = (function () {
     emergencies.push({
       kind: 'shot', x: x, z: z, node: node, sceneNode: node,
       service: SHOT_SERVICE_MIN + rand() * (SHOT_SERVICE_MAX - SHOT_SERVICE_MIN),
-      phase: 'pending', vehicle: null, marker: null
+      phase: 'pending', vehicle: null, marker: null,
+      waitFrom: time
     });
   }
 
@@ -391,8 +395,11 @@ RC.emergency = (function () {
       if (d < bestD) { bestD = d; best = v; }
     }
     if (!best && RC.traffic && typeof RC.traffic.spawnEmergency === 'function') {
-      /* No free unit: the emergency brings its own (request spawn). */
-      best = RC.traffic.spawnEmergency(need);
+      /* No free unit: the emergency brings its own (request spawn).
+         A call that has waited FORCE_WAIT seconds falls back to the
+         farthest starting point, even in view (review ruling). */
+      var force = e.waitFrom !== undefined && time - e.waitFrom >= FORCE_WAIT;
+      best = RC.traffic.spawnEmergency(need, force);
     }
     if (!best || !best.mesh) return;   /* still none: wait and retry */
 
