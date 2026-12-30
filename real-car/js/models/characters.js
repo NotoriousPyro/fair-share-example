@@ -14,10 +14,12 @@
  * packed colormap models needs a recolor map, a decision for the module
  * that puts pedestrians on the sidewalks).
  *
- * kid(variant) cycles the packed child models (character-kid-a/b/c — real
- * CC0 children, 1.30/1.41/1.50 m by variant slot, see ASSETS.md) for the
- * intro yard kids; without models.js it falls back to nature.friend(variant),
- * the primitive kid, so the yard cards show children in both asset wirings.
+ * kid(variant, height?) cycles the packed child models (character-kid-a/b/c —
+ * real CC0 children, 1.30/1.41/1.50 m by variant slot, see ASSETS.md) as
+ * source figures. The intro requests teen heights so the yard friends read
+ * as the driver's peers; without models.js it falls back to
+ * nature.friend(variant) and applies the same requested height. With no
+ * height argument, the original child-sized figure is returned.
  *
  * Axes: meters, +Y up, north = -Z; a figure faces -Z at rotation.y = 0
  * (toes, knees and face toward -Z). dad() stands with its origin at ground
@@ -218,6 +220,22 @@ RC.models.characters = (function () {
     return group;
   }
 
+  /* Optional presentation height, measured after scaling so callers and
+   * contact shadows get the real extents. The default leaves the source
+   * figure untouched. */
+  function scaleToHeight(group, height) {
+    if (!group || !(height > 0)) return group;
+    var bounds = new THREE.Box3().setFromObject(group);
+    var current = bounds.getSize(new THREE.Vector3()).y;
+    if (!(current > 0)) return group;
+    group.scale.multiplyScalar(height / current);
+    group.updateMatrixWorld(true);
+    bounds.setFromObject(group);
+    var size = bounds.getSize(new THREE.Vector3());
+    group.userData.size = { x: size.x, z: size.z, height: size.y };
+    return group;
+  }
+
   /* No 'character-dad' here: the story has Dad seated in the passenger
    * seat, so the standing model never walks around as a random pedestrian. */
   var PED_MODELS = ['character-ped-m', 'character-ped-f'];
@@ -268,15 +286,60 @@ RC.models.characters = (function () {
     return primitiveDad();
   }
 
-  function kid(variant) {
+  function kid(variant, height) {
+    var i = Math.abs(Math.floor(variant || 0)) % KID_MODELS.length;
+    var group = null;
     if (packedAvailable()) {
-      var i = Math.abs(Math.floor(variant || 0)) % KID_MODELS.length;
-      return packedFigure(KID_MODELS[i], 'kid-' + i);
+      group = packedFigure(KID_MODELS[i], 'kid-' + i);
+    } else if (RC.models.nature && typeof RC.models.nature.friend === 'function') {
+      group = RC.models.nature.friend(variant);
     }
-    if (RC.models.nature && typeof RC.models.nature.friend === 'function') {
-      return RC.models.nature.friend(variant);
+    if (height > 0 && packedAvailable()) teenShape(group, TEEN_SHAPE[i]);
+    return scaleToHeight(group, height);
+  }
+
+  /* A child is not a small adult: the head is large and the legs short.
+   * neck and hip as parts of the height, head = size of the head,
+   * legs = length of the legs. */
+  var TEEN_SHAPE = [
+    { neck: 0.80, hip: 0.44, head: 0.74, legs: 1.14 },
+    { neck: 0.79, hip: 0.42, head: 0.72, legs: 1.18 },
+    { neck: 0.84, hip: 0.46, head: 0.86, legs: 1.06 }
+  ];
+  function teenShape(group, shape) {
+    group.updateMatrixWorld(true);
+    var box = new THREE.Box3().setFromObject(group), h = box.max.y - box.min.y;
+    var neck = box.min.y + shape.neck * h, hip = box.min.y + shape.hip * h;
+    var v = new THREE.Vector3(), back = new THREE.Matrix4();
+    var cx = 0, cz = 0, n = 0;
+    function each(fn) {
+      group.traverse(function (o) {
+        if (!o.isMesh || !o.geometry.attributes.position) return;
+        var p = o.geometry.attributes.position;
+        for (var k = 0; k < p.count; k++) fn(o, p, k, v.fromBufferAttribute(p, k).applyMatrix4(o.matrixWorld));
+      });
     }
-    return null;
+    group.traverse(function (o) { if (o.isMesh) o.geometry = o.geometry.clone(); });
+    each(function (o, p, k, w) {
+      if (Math.abs(w.y - neck) < 0.03 * h) { cx += w.x; cz += w.z; n++; }
+    });
+    if (n) { cx /= n; cz /= n; }
+    each(function (o, p, k, w) {
+      if (w.y > neck) {
+        /* blend over the neck so no step shows */
+        var t = Math.min(1, (w.y - neck) / (0.04 * h));
+        var s = 1 + (shape.head - 1) * t * t * (3 - 2 * t);
+        w.x = cx + (w.x - cx) * s; w.z = cz + (w.z - cz) * s;
+        w.y = neck + (w.y - neck) * shape.head;
+      } else if (w.y < hip) w.y = hip - (hip - w.y) * shape.legs;
+      w.applyMatrix4(back.copy(o.matrixWorld).invert());
+      p.setXYZ(k, w.x, w.y, w.z);
+    });
+    group.traverse(function (o) {
+      if (o.isMesh) { o.geometry.computeBoundingBox(); o.geometry.computeBoundingSphere(); }
+    });
+    var low = new THREE.Box3().setFromObject(group).min.y - box.min.y;
+    group.children.forEach(function (c) { c.position.y -= low; });
   }
 
   return { dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid };
