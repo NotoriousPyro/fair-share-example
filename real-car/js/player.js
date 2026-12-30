@@ -665,7 +665,9 @@ RC.player = (function () {
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: e.x, y: 0, z: e.z }, e.rotationY || 0);
       }
-      report('carTheft', { parkedCar: true, x: e.x, z: e.z });
+      /* a bought car is legal property — only a stolen parked car
+         reports the theft (dealership.js flags its entries owned) */
+      if (!e.owned) report('carTheft', { parkedCar: true, x: e.x, z: e.z });
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: mesh, entry: e };
       showFigure(false);
