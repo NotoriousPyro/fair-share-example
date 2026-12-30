@@ -24,6 +24,20 @@ window.addEventListener('DOMContentLoaded', function () {
   version.textContent = 'Version ' + (RC.version || 'unknown');
   block.appendChild(version);
 
+  var gpu = RC.core && RC.core.renderer ? gpuName(RC.core.renderer) : 'n/a';
+  var quality = RC.core && RC.core.quality || 'n/a';
+  var graphics = document.createElement('div');
+  graphics.style.cssText = 'font:14px/1.35 sans-serif;overflow-wrap:anywhere;margin-bottom:8px;white-space:pre-line';
+  // Keep the complete ANGLE driver string in the copied report.
+  var displayName = /swiftshader/i.test(gpu) ? 'SwiftShader' : gpu.replace(/^ANGLE \([^,]+, (.+), [^,]+\)$/, '$1')
+    .replace(/\s+\(0x[\da-f]+\).*|\s+Direct3D.*/i, '');
+  graphics.textContent = 'Quality: ' + quality + '\nGPU: ' + displayName +
+    '\nOverride in URL: ?quality=low or ?quality=high';
+  if (RC.core && RC.core.softwareRenderer(gpu)) {
+    graphics.textContent += '\nSoftware rendering detected. Check hardware acceleration in your browser settings.';
+  }
+  block.appendChild(graphics);
+
   var button = document.createElement('button');
   button.type = 'button';
   button.className = 'big-btn secondary';
@@ -156,7 +170,8 @@ window.addEventListener('DOMContentLoaded', function () {
       'triangles: ' + (info ? info.triangles : 'n/a'),
       'programs: ' + (programs ? programs.length : 'n/a'),
       'materials: ' + countMaterials(),
-      'gpu: ' + (renderer ? gpuName(renderer) : 'n/a'),
+      'gpu: ' + gpu,
+      'quality: ' + quality,
       /* core.js init sets shadowMap.enabled = !weak, so the live
          renderer state is the weak-mode flag actually in effect */
       'weak mode: ' + (renderer ? (renderer.shadowMap.enabled ? 'no' : 'yes') : 'n/a'),
