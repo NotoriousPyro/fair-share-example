@@ -812,7 +812,10 @@ RC.traffic = (function () {
          a crossing approach waits instead of entering at the same
          moment — two turn curves converging in the box was the corner
          overlap. A car resting before its line claims nothing. */
-      var oEnd = o.edge ? (o.dir > 0 ? o.edge.b : o.edge.a) : null;
+      /* A wreck never drives on to clear the box, so its nose over the
+         line claims nothing — only its body inside the box (the distance
+         check above) blocks entry. */
+      var oEnd = o.edge && !o.wreck ? (o.dir > 0 ? o.edge.b : o.edge.a) : null;
       if (oEnd === nodeId) {
         var op = polylines[edgeKey(o.edge.a, o.edge.b)];
         if (op) {
@@ -1128,6 +1131,13 @@ RC.traffic = (function () {
     var poly = polylines[edgeKey(v.edge.a, v.edge.b)];
     var base = poly && poly.circle ? 0 : LANE;
     var half = widthOf(v.edge.class) / 2;
+    /* the last 20 m of a ramp lie on the road it joins: use its width */
+    if (v.edge.class === 'ramp' && poly) {
+      var joins = v.dir > 0 ? v.edge.b : v.edge.a;
+      if (nodes[joins].class !== 'ramp' && poly.len - v.progress < 20) {
+        half = (nodeWidth[joins] || 12) / 2;
+      }
+    }
     var maxRight = half - 1.2 - base;
     var maxLeft = half - 1.2 + base;
     var side = v.wreckPassSide || 0;
@@ -1160,6 +1170,10 @@ RC.traffic = (function () {
         !wreckLeftClear(v, f, blocker, ba, out)) {
       v.wreckPass = null; v.wreckReturn = true; return 0;
     }
+    /* a pass begun in a bend was measured askew: widen it on the straight */
+    if (side > 0 && ba > 0 && bl + 2.6 > want) {
+      want = v.wreckPassTarget = Math.max(want, Math.min(Math.max(bl + 2.6, 2 * LANE), maxRight));
+    }
     return want;
   }
 
@@ -1172,9 +1186,17 @@ RC.traffic = (function () {
       if (o === v || o === blocker || roadDead(o)) continue;
       var ox = o.x - v.x, oz = o.z - v.z;
       var oa = ox * f.x + oz * f.z;
-      if (oa < -3 || oa > 35) continue;
+      /* a faster car behind arrives while this one is still moving over */
+      var same = o.fx * f.x + o.fz * f.z > 0.7;
+      var back = same && !o.wreck ? Math.max(0, o.speed - v.speed) * 3 : 0;
+      if (oa < -3 - back || oa > 35) continue;
       var ol = ox * -f.z + oz * f.x + out;
       if (ol > lo && ol < hi) return false;
+      /* and it may be on its way into the same lane */
+      if (same && o.wreckPass) {
+        ol += (o.wreckPassTarget || 0) - (o.swerve || 0);
+        if (ol > lo && ol < hi && oa < 0) return false;
+      }
     }
     return true;
   }
@@ -1356,7 +1378,7 @@ RC.traffic = (function () {
       if (roomToYield >= 0) {
         for (var ri = 0; ri < roadCount(); ri++) {
           var roadCar = roadAt(ri);
-          if (roadDead(roadCar) || !roadCar.edge || roadCar.edge.class !== 'highway') continue;
+          if (roadDead(roadCar) || roadCar.wreck || !roadCar.edge || roadCar.edge.class !== 'highway') continue;
           var roadEnd = roadCar.dir > 0 ? roadCar.edge.b : roadCar.edge.a;
           if (roadEnd !== startNode || roadCar.fz <= 0) continue;
           var toNode = nodes[startNode].z - roadCar.z;
@@ -1379,7 +1401,7 @@ RC.traffic = (function () {
         var mnd = nodes[endNode];
         for (var mi = 0; mi < roadCount(); mi++) {
           var mo = roadAt(mi);
-          if (mo === v || roadDead(mo) || !mo.edge || mo.edge.class === 'ramp') continue;
+          if (mo === v || roadDead(mo) || mo.wreck || !mo.edge || mo.edge.class === 'ramp') continue;
           var mEnd = mo.dir > 0 ? mo.edge.b : mo.edge.a;
           var mStart = mo.dir > 0 ? mo.edge.a : mo.edge.b;
           if (mEnd !== endNode && mStart !== endNode) continue;
@@ -1495,7 +1517,7 @@ RC.traffic = (function () {
               /* the same for anything alongside that the decaying
                  swerve would slide back into while held (a wreck, a
                  queued car): reuse the return-clear check */
-              if (!holdSwerve && (v.swerve || 0) > 0.05 &&
+              if (!holdSwerve && Math.abs(v.swerve || 0) > 0.05 &&
                   !wreckReturnClear(v, f, v.swerve)) holdSwerve = true;
               if (holdSwerve) v.swerveTarget = v.swerve;
               /* this return skips the wreck-pass helper below: drop a
