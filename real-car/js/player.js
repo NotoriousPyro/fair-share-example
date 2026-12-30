@@ -1,6 +1,10 @@
 /* Real Car — js/player.js: the on-foot player character.
  *
- * RC.player = { enter(), exit(), update(dt), state, reset() }
+ * RC.player = { init(), enter(), exit(), update(dt), state, reset() }
+ *
+ * init() is the shell seam (app.js calls it at startup and at every
+ * round start): it registers the enter/exit listener and puts the
+ * player in the driving seat — rounds start in the car.
  *
  * An on-foot controller for the young kid of the intro story: walk and
  * run anywhere on the map, enter the nearest car within about 3 m,
@@ -395,8 +399,12 @@ RC.player = (function () {
   function syncTouchButton(nearCar) {
     if (!touchBtn) return;
     /* the HUD shows its touch controls only on phone/coarse pointers
-       (css media query); this button follows the same rule */
-    var show = isTouchDevice() && (state.mode === 'driving' || nearCar);
+       (css media query); this button follows the same rule, and only
+       while playing — it must not stick out behind the main menu */
+    var st = (RC.app && typeof RC.app.getState === 'function') ?
+      RC.app.getState() : 'play';
+    var show = st === 'play' && isTouchDevice() &&
+      (state.mode === 'driving' || nearCar);
     touchBtn.style.display = show ? 'block' : 'none';
     touchBtn.textContent = state.mode === 'driving' ? 'Exit' : 'Enter';
   }
@@ -733,10 +741,19 @@ RC.player = (function () {
         kind: state.car.kind,
         entry: state.car.entry
       });
+      /* exit shows the stolen car — and not the own mesh that cockpit
+         view may have swapped in while driving it */
+      state.car.mesh.visible = true;
+      if (RC.car && RC.car.mesh) RC.car.mesh.visible = false;
     } else {
       ownStanding = true;
     }
     state.mode = 'foot';
+    /* stepping out of a cockpit view would leave the car exterior
+       hidden — back to the chase camera on foot */
+    if (RC.camera && typeof RC.camera.setMode === 'function') {
+      RC.camera.setMode('chase');
+    }
     state.car = null;
     state.speed = 0;
     state.heading = h;
@@ -756,8 +773,9 @@ RC.player = (function () {
 
   /* Put the player, the mode, taken cars and fleeing drivers back.
    * The shell calls this on a new game, after it resets RC.car. */
-  function reset() {
-    ensureInit();
+  /* Put taken cars, standing props and fleeing drivers back (round
+     reset). Shared by reset() and init(). */
+  function restoreRound() {
     /* taken cars go back: parked meshes return to the world group,
        jacked traffic meshes leave (the fleet respawns with the round) */
     if (state.car && state.car.kind !== 'own' && state.car.mesh) {
@@ -783,6 +801,36 @@ RC.player = (function () {
     }
     fleers = [];
     if (RC.car && RC.car.mesh) RC.car.mesh.visible = true;
+  }
+
+  /* Shell seam: call at startup and at every round start (app.js).
+     Registers the enter/exit listener through ensureInit and puts the
+     player in the driving seat of his own car — rounds start in the
+     car — so the mode, the engine audio fade (audio.js engineFade) and
+     the shell's car-update gate read the right state from frame one. */
+  function init() {
+    ensureInit();
+    restoreRound();
+    ownStanding = false;
+    state.mode = 'driving';
+    state.car = (RC.car && RC.car.mesh) ? { kind: 'own', mesh: RC.car.mesh } : null;
+    state.speed = 0;
+    state.running = false;
+    bobPhase = 0;
+    var car = RC.car && RC.car.state;
+    if (car && car.pos) {
+      if (!state.pos) state.pos = new THREE.Vector3();
+      state.pos.copy(car.pos);
+      state.heading = car.heading || 0;
+    }
+    showFigure(false);
+    if (contactShadow) contactShadow.visible = false;
+    syncTouchButton(true);
+  }
+
+  function reset() {
+    ensureInit();
+    restoreRound();
     ownStanding = true;
     state.mode = 'foot';
     state.car = null;
@@ -846,6 +894,15 @@ RC.player = (function () {
         if (state.car && state.car.kind !== 'own' && state.car.mesh) {
           state.car.mesh.position.set(car.pos.x, car.pos.y || 0, car.pos.z);
           state.car.mesh.rotation.y = car.heading;
+          /* cockpit in a taken car shows the own car's interior (its
+             exterior is hidden by setCockpitView) and hides the taken
+             body that would block the view; chase shows the taken car
+             and hides the own mesh. Enforced every frame so any camera
+             mode switch stays consistent. */
+          var inCockpit = RC.camera && typeof RC.camera.getMode === 'function' &&
+            RC.camera.getMode() === 'cockpit';
+          state.car.mesh.visible = !inCockpit;
+          if (RC.car && RC.car.mesh) RC.car.mesh.visible = inCockpit;
         }
       }
       updateFleers(dt);
@@ -908,10 +965,12 @@ RC.player = (function () {
   }
 
   return {
+    init: init,
     enter: enter,
     exit: exit,
     update: update,
     reset: reset,
+    syncTouchButton: syncTouchButton,
     state: state
   };
 })()

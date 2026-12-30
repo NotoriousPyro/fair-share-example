@@ -1,5 +1,5 @@
-/* Real Car — js/missions.js: the intro hospital run and the three
- * starter quests, with road-edge markers and stop triggers.
+/* Real Car — js/missions.js: the intro hospital run and driving and
+ * on-foot quests with shared road-edge markers.
  *
  * RC.missions = { init(scene), startRound(), stopRound(),
  *   update(dt, carState), isActive(), getMarker(), getObjective(),
@@ -27,7 +27,7 @@
  * unlocks the starter quests and returns to free roam. The card player
  * for cards 1-4 is js/intro.js.
  *
- * Starter quests (Special Delivery, Station Fare, Ambulance Escort):
+ * Quest cards: Next job switches between offers at the same stop;
  * after the intro is seen, the three giver markers show. Stopping
  * below 5 km/h with the car center inside a giver radius opens its
  * card (title, giver, objective); Start begins the quest and shows the
@@ -86,13 +86,17 @@ RC.missions = (function () {
   var cardTitle = null;
   var cardGiver = null;
   var cardObjective = null;
+  var nextJob = null;
+  var offers = [];
+  var pickedUp = false;
+  var wasOnFoot = false;
   var activeQuest = null;  /* quest data while a quest runs */
   var cardQuest = null;    /* quest whose card is open */
   var card5 = null;        /* card-5 vignette state while it shows */
   var lastState = null;    /* app state at the last update, for refreshes */
   var ambulance = null;    /* { mesh, pts, idx, x, z, heading, arrived } */
   var escortArrived = false; /* ambulance reached the clinic endpoint */
-  var declined = {};       /* giver poi ids whose card was closed with Not now */
+  var dismissedPoi = null; /* re-arm after leaving the marker */
   var lastArrowKey = null; /* last HUD arrow target, to avoid reset spam */
 
   function data() {
@@ -112,6 +116,25 @@ RC.missions = (function () {
       RC.app.getState() : null;
   }
 
+  function playerReady() {
+    return !!(RC.player && RC.player.state && RC.player.state.pos);
+  }
+
+  function onFoot() {
+    return playerReady() && RC.player.state.mode === 'foot';
+  }
+
+  /* Drivers can accept the parcel before stepping out. Walkers at
+     the shop go straight to that offer. */
+  function available(q) {
+    return q.triggers.success.type === 'foot' ? playerReady() : !onFoot();
+  }
+
+  function currentStep() {
+    var triggers = activeQuest.triggers;
+    return !pickedUp && triggers.pickup ? triggers.pickup : triggers.success;
+  }
+
   function carPos() {
     return (RC.car && RC.car.state && RC.car.state.pos) || null;
   }
@@ -127,10 +150,11 @@ RC.missions = (function () {
     return (d && d.quests) || [];
   }
 
-  function inside(pos, poi) {
+  function inside(pos, poi, radius) {
     if (!pos || !poi || typeof poi.radius !== 'number') return false;
     var dx = pos.x - poi.x, dz = pos.z - poi.z;
-    return dx * dx + dz * dz <= poi.radius * poi.radius;
+    if (radius === undefined) radius = poi.radius;
+    return dx * dx + dz * dz <= radius * radius;
   }
 
   function kmh(carState) {
@@ -164,6 +188,7 @@ RC.missions = (function () {
         color: color, transparent: true, opacity: 0.5
       })
     );
+    beam.name = 'marker-beam';
     beam.position.y = 9;
     g.add(beam);
     return g;
@@ -205,7 +230,13 @@ RC.missions = (function () {
 
   function showMarker(poiId) {
     if (!markers[poiId]) markers[poiId] = buildMarker(poiId);
-    if (markers[poiId]) markers[poiId].visible = true;
+    var marker = markers[poiId];
+    if (!marker) return;
+    var color = activeQuest ? COLOR_DEST : markerColor(poiId);
+    marker.children.forEach(function (part) { part.material.color.setHex(color); });
+    /* A beam through the camera obscures the view behind the card. */
+    marker.getObjectByName('marker-beam').visible = !cardQuest;
+    marker.visible = true;
   }
 
   function hideAllMarkers() {
@@ -228,10 +259,10 @@ RC.missions = (function () {
           !ambulance.arrived) {
         return [];
       }
-      return [activeQuest.destination];
+      return [currentStep().poi];
     }
     if (cardQuest) return [cardQuest.giver];
-    return ['shop', 'station', 'hospital'];
+    return onFoot() ? ['shop'] : ['shop', 'station', 'hospital'];
   }
 
   function refreshMarkers() {
@@ -249,8 +280,7 @@ RC.missions = (function () {
     if (!introSeen()) {
       return appState() === 'play' ? cardText(3) : '';
     }
-    if (activeQuest) return activeQuest.objectiveText;
-    if (cardQuest) return cardQuest.objectiveText;
+    if (activeQuest) return pickedUp ? activeQuest.afterPickupText : activeQuest.objectiveText;
     return '';
   }
 
@@ -268,13 +298,14 @@ RC.missions = (function () {
           !ambulance.arrived) {
         return { x: ambulance.x, z: ambulance.z };
       }
-      var d = p[activeQuest.destination];
+      var d = p[currentStep().poi];
       return d ? { x: d.x, z: d.z } : null;
     }
     if (cardQuest) {
       var g = p[cardQuest.giver];
       return g ? { x: g.x, z: g.z } : null;
     }
+    if (onFoot()) return { x: p.shop.x, z: p.shop.z };
     /* givers: nearest to the car */
     var car = carPos();
     var best = null, bestD = Infinity;
@@ -321,25 +352,23 @@ RC.missions = (function () {
     cardEl.className = 'overlay';
     cardEl.id = 'quest-card';
     cardEl.style.display = 'none';
-    /* taps outside the buttons fall through to the touch controls, so
-       a phone player can still drive, steer and pause with the card
-       up; only the two buttons capture touches */
+    /* Keep the touch controls outside the card usable. */
     cardEl.style.pointerEvents = 'none';
     var box = document.createElement('div');
-    box.className = 'menu-box';
-    box.style.pointerEvents = 'none';
+    box.className = 'menu-box controls-box';
+    box.style.pointerEvents = 'auto';
     cardTitle = document.createElement('h1');
     cardTitle.className = 'title';
+    cardTitle.setAttribute('aria-live', 'polite');
     cardGiver = document.createElement('p');
-    cardGiver.className = 'subtitle';
+    cardGiver.className = 'help';
     cardObjective = document.createElement('p');
-    cardObjective.className = 'help';
+    cardObjective.className = 'subtitle';
     var btn = document.createElement('button');
     btn.className = 'big-btn';
     btn.id = 'quest-start';
     btn.type = 'button';
     btn.textContent = 'Start';
-    btn.style.pointerEvents = 'auto';
     btn.addEventListener('click', function () {
       if (cardQuest) startQuest(cardQuest);
     });
@@ -348,14 +377,22 @@ RC.missions = (function () {
     noBtn.id = 'quest-not-now';
     noBtn.type = 'button';
     noBtn.textContent = 'Not now';
-    noBtn.style.pointerEvents = 'auto';
     noBtn.addEventListener('click', function () {
       declineCard();
+    });
+    nextJob = document.createElement('button');
+    nextJob.id = 'quest-next';
+    nextJob.textContent = 'Next job';
+    nextJob.type = 'button';
+    nextJob.className = 'big-btn secondary';
+    nextJob.addEventListener('click', function () {
+      if (cardQuest) selectOffer((offers.indexOf(cardQuest) + 1) % offers.length);
     });
     box.appendChild(cardTitle);
     box.appendChild(cardGiver);
     box.appendChild(cardObjective);
     box.appendChild(btn);
+    box.appendChild(nextJob);
     box.appendChild(noBtn);
     cardEl.appendChild(box);
     document.body.appendChild(cardEl);
@@ -363,6 +400,7 @@ RC.missions = (function () {
       if (!cardQuest) return;
       /* never act behind the pause menu or any other overlay */
       if (appState() !== 'play') return;
+      if (e.target === nextJob || e.target === noBtn) return;
       if (e.code === 'Space' || e.code === 'Enter') {
         e.preventDefault();
         startQuest(cardQuest);
@@ -370,13 +408,24 @@ RC.missions = (function () {
     });
   }
 
+  function selectOffer(index) {
+    var quest = offers[index];
+    cardQuest = quest;
+    nextJob.style.display = offers.length > 1 ? '' : 'none';
+    var count = offers.length > 1 ? 'Job ' + (index + 1) + ' of ' + offers.length + ' · ' : '';
+    cardTitle.textContent = quest.title;
+    cardGiver.textContent = count + quest.giverName;
+    cardObjective.textContent = quest.objectiveText;
+    if (quest.drivingHint && !onFoot()) cardObjective.textContent += ' ' + quest.drivingHint;
+  }
+
   function openCard(quest) {
     buildCard();
     if (!cardEl) return;
-    cardQuest = quest;
-    cardTitle.textContent = quest.title;
-    cardGiver.textContent = quest.giverName;
-    cardObjective.textContent = quest.objectiveText;
+    offers = quests().filter(function (q) {
+      return q.giver === quest.giver && available(q);
+    });
+    selectOffer(0);
     cardEl.style.display = 'flex';
     refreshMarkers();
   }
@@ -390,7 +439,7 @@ RC.missions = (function () {
      inside the giver marker; leaving the marker re-arms it. */
   function declineCard() {
     if (!cardQuest) return;
-    declined[cardQuest.giver] = true;
+    dismissedPoi = cardQuest.giver;
     closeCard();
     refreshMarkers();
   }
@@ -609,7 +658,7 @@ RC.missions = (function () {
      right of travel = (-fz, fx), lane center one offset right of the
      road centre. Graph nodes sit on centre lines, so each interior
      node is shifted by the right of its averaged travel direction.
-     The hospital spawn stays at the marker (parked at the driveway);
+     The first leg runs from the hospital driveway toward C33;
      the final point holds the right lane of the last road segment,
      projected abreast of the clinic and kept inside its marker. */
   function escortWaypoints() {
@@ -662,6 +711,21 @@ RC.missions = (function () {
     if (!pts || !scene || !RC.models || !RC.models.vehicles ||
         typeof RC.models.vehicles.ambulance !== 'function') return;
     var mesh = RC.models.vehicles.ambulance();
+    /* The player can park anywhere in Dispatch, including across the
+       driveway. Start along the first leg beyond their whole camera
+       orbit, keeping the rear bumper clear even when facing east. */
+    var car = RC.car && RC.car.state && RC.car.state.pos;
+    if (inside(car, pois().hospital)) {
+      var start = pts[0];
+      var dx = pts[1].x - start.x, dz = pts[1].z - start.z;
+      var length = Math.sqrt(dx * dx + dz * dz) || 1;
+      var along = ((car.x - start.x) * dx + (car.z - start.z) * dz) / length;
+      var camera = RC.data.tuning && RC.data.tuning.camera;
+      var clearance = (camera ? camera.chaseDistance : 8) + mesh.userData.size.z / 2 + 1;
+      var advance = Math.max(0, along + clearance);
+      start.x += dx / length * advance;
+      start.z += dz / length * advance;
+    }
     mesh.name = 'quest-ambulance';
     mesh.position.set(pts[0].x, 0, pts[0].z);
     scene.add(mesh);
@@ -745,6 +809,7 @@ RC.missions = (function () {
 
   function startQuest(quest) {
     closeCard();
+    pickedUp = false;
     activeQuest = quest;
     if (quest.id === 'ambulanceEscort') spawnAmbulance();
     refreshMarkers();
@@ -753,6 +818,9 @@ RC.missions = (function () {
   function passQuest() {
     var quest = activeQuest;
     if (!quest) return;
+    /* Continue at a delivery point that also offers jobs should leave
+       the player in free roam until they leave and return. */
+    dismissedPoi = quest.destination;
     activeQuest = null;
     despawnAmbulance();
     if (RC.save && typeof RC.save.markQuestCompleted === 'function') {
@@ -773,6 +841,7 @@ RC.missions = (function () {
       return;
     }
     if (!activeQuest) return;
+    pickedUp = false;
     if (activeQuest.id === 'ambulanceEscort') spawnAmbulance();
     refreshMarkers();
   }
@@ -790,7 +859,7 @@ RC.missions = (function () {
     cleanupCard5();
     lastState = null;
     escortArrived = false;
-    declined = {};
+    dismissedPoi = null;
     despawnAmbulance();
     closeCard();
     refreshMarkers();
@@ -802,7 +871,7 @@ RC.missions = (function () {
     cleanupCard5();
     lastState = null;
     escortArrived = false;
-    declined = {};
+    dismissedPoi = null;
     despawnAmbulance();
     closeCard();
     hideAllMarkers();
@@ -814,6 +883,12 @@ RC.missions = (function () {
     if (!scene || !carState) return;
     var st = appState();
     if (st !== 'play') return;
+    var foot = onFoot();
+    if (foot !== wasOnFoot) {
+      wasOnFoot = foot;
+      closeCard();
+      refreshMarkers();
+    }
     if (st !== lastState) {
       /* the play state was entered outside this module (round start,
          intro handoff, pass dismissal): re-evaluate the markers */
@@ -834,10 +909,12 @@ RC.missions = (function () {
       return;
     }
 
-    /* quest card: driving away without choosing closes it */
+    var pos = foot ? RC.player.state.pos : car;
+    if (dismissedPoi && !inside(pos, p[dismissedPoi])) dismissedPoi = null;
+    /* Walking or driving away without choosing closes the offer. */
     if (cardQuest) {
       var gp = p[cardQuest.giver];
-      if (!inside(car, gp)) {
+      if (!inside(pos, gp)) {
         closeCard();
         refreshMarkers();
       }
@@ -845,7 +922,8 @@ RC.missions = (function () {
     }
 
     if (activeQuest) {
-      var dest = p[activeQuest.destination];
+      var step = currentStep();
+      var dest = p[step.poi];
       if (activeQuest.id === 'ambulanceEscort') {
         updateAmbulance(dt, car);
         syncEscortMarker();
@@ -860,7 +938,18 @@ RC.missions = (function () {
         if (inside(car, dest) && ambulanceInside(dest)) passQuest();
         return;
       }
-      if (speed < STOP_KMH && inside(car, dest)) passQuest();
+      if (step.type === 'foot') {
+        var stop = pickedUp ? p.onFootQuest.dropOff : p.onFootQuest.store;
+        if (!foot || !inside(pos, dest, stop.radius)) return;
+      } else if (foot || speed >= step.belowKmh || !inside(car, dest)) {
+        return;
+      }
+      if (step === activeQuest.triggers.pickup) {
+        pickedUp = true;
+        refreshMarkers();
+      } else {
+        passQuest();
+      }
       return;
     }
 
@@ -869,13 +958,8 @@ RC.missions = (function () {
     var list = quests();
     for (var i = 0; i < list.length; i++) {
       var q = list[i];
-      var gq = p[q.giver];
-      var isInside = inside(car, gq);
-      if (declined[q.giver]) {
-        if (!isInside) declined[q.giver] = false;
-        continue;
-      }
-      if (speed < STOP_KMH && isInside) {
+      if (q.giver === dismissedPoi || !inside(pos, p[q.giver])) continue;
+      if (available(q) && (foot || speed < STOP_KMH)) {
         openCard(q);
         return;
       }

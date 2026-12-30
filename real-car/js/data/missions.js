@@ -157,6 +157,77 @@ RC.data.missions = {
         ambulanceWaitsAtNextTurn: true,
         successRequiresBothInside: ["player", "ambulance"]
       }
+    },
+    {
+      id: "cornerStoreRun",
+      title: "Corner Store Run",
+      giver: "shop",
+      giverName: "Mara at the corner shop",
+      destination: "station",
+      objectiveTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Corner Store Run", field: "Objective" },
+      objectiveText: "Pick up Mara’s parcel on foot at the shop. Deliver it on foot at the station.",
+      drivingHint: "Stop and press F or tap Exit to get out.",
+      afterPickupTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Corner Store Run", field: "After pickup" },
+      afterPickupText: "Take the parcel to the station. Deliver it on foot.",
+      successTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Corner Store Run", field: "Success" },
+      successText: "Parcel delivered. The station crew sends its thanks.",
+      triggers: {
+        start: { type: "stop", poi: "shop", belowKmh: 5 },
+        pickup: { type: "foot", poi: "shop" },
+        success: { type: "foot", poi: "station" }
+      },
+      rules: { replayable: true, failState: null, restartFromPauseMenu: true }
+    },
+    {
+      id: "prescriptionRun",
+      title: "Prescription Run",
+      giver: "hospital",
+      giverName: "Nurse Ada at the hospital",
+      destination: "hospital",
+      objectiveTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Prescription Run", field: "Objective" },
+      objectiveText: "Stop at the corner shop for Dad's prescription, then drive it back to the hospital. Follow the marker.",
+      afterPickupTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Prescription Run", field: "After pickup" },
+      afterPickupText: "Take Dad's prescription back to the hospital.",
+      successTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Prescription Run", field: "Success" },
+      successText: "Prescription delivered. Dad gets his medicine.",
+      triggers: {
+        start: { type: "stop", poi: "hospital", belowKmh: 5 },
+        pickup: { type: "stop", poi: "shop", belowKmh: 5 },
+        success: { type: "stop", poi: "hospital", belowKmh: 5 }
+      },
+      rules: { replayable: true, failState: null, restartFromPauseMenu: true }
+    },
+    {
+      id: "platformLunch",
+      title: "Platform Lunch",
+      giver: "shop",
+      giverName: "Mara at the corner shop",
+      destination: "station",
+      objectiveTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Platform Lunch", field: "Objective" },
+      objectiveText: "Take Alex's lunch to the station. Follow the marker and keep it level.",
+      successTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Platform Lunch", field: "Success" },
+      successText: "Lunch delivered. Alex catches his train.",
+      triggers: {
+        start: { type: "stop", poi: "shop", belowKmh: 5 },
+        success: { type: "stop", poi: "station", belowKmh: 5 }
+      },
+      rules: { replayable: true, failState: null, restartFromPauseMenu: true }
+    },
+    {
+      id: "airportSupplies",
+      title: "Airport Supplies",
+      giver: "hospital",
+      giverName: "Dispatch at the hospital",
+      destination: "airport",
+      objectiveTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Airport Supplies", field: "Objective" },
+      objectiveText: "Drive the medical case to the airport cargo desk. It is fragile, so take the smooth roads. Follow the marker.",
+      successTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Airport Supplies", field: "Success" },
+      successText: "Case delivered. The next flight is stocked.",
+      triggers: {
+        start: { type: "stop", poi: "hospital", belowKmh: 5 },
+        success: { type: "stop", poi: "airport", belowKmh: 5 }
+      },
+      rules: { replayable: true, failState: null, restartFromPauseMenu: true }
     }
   ]
 };
