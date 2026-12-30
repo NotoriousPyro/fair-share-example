@@ -505,6 +505,31 @@ body.on-foot .speed-box,
 body.on-foot .gear-main { display: none; }
 body.on-foot #btn-horn { display: none; }
 
+/* On foot the car pedals disappear and one movement stick takes over
+   (hud.js builds it from the inputMap walkStick zone and drives the
+   same touch flags the pedals drove). The stick lives in the .touch
+   container, so desktop (fine pointer) never shows it. */
+body.on-foot #btn-left,
+body.on-foot #btn-right,
+body.on-foot #btn-brake,
+body.on-foot #btn-gas { display: none; }
+.walk-stick {
+  display: none;
+  position: fixed;
+  z-index: 12;
+  border-radius: 50%;
+  padding: 0;
+  touch-action: none;
+}
+body.on-foot .walk-stick { display: flex; }
+.walk-stick-knob {
+  width: 40%;
+  height: 40%;
+  border-radius: 50%;
+  background: rgba(240, 244, 248, 0.8);
+  pointer-events: none;
+}
+
 /* On foot on desktop the map moves up clear of the car he just left
    (it stood under the bottom-right map at 1280x720); coarse pointers
    and short screens keep their own layout blocks above. */

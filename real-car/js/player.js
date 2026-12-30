@@ -75,6 +75,8 @@ RC.player = (function () {
 
   var WALK_SPEED = 1.6;        /* m/s with Shift held */
   var RUN_SPEED = 4.2;         /* m/s default gait */
+  var STICK_TURN = 10;         /* rad/s he turns to where the stick points */
+  var STICK_CAMERA = 1;        /* rad/s the camera swings after him at most */
   var BACK_SPEED = 1.2;        /* m/s walking backwards */
   var FOOT_ACCEL = 9;          /* m/s^2 toward the target gait */
   var TURN_RATE = 2.6;         /* rad/s on foot */
@@ -93,6 +95,7 @@ RC.player = (function () {
   var touchBtn = null;
   var bobPhase = 0;
   var footY = 0;               /* eased ground height under his feet */
+  var followYaw = null;         /* where the camera looks while the stick walks him */
   var fleers = [];
   var props = [];               /* static enterable cars he left standing */
   var consumed = {};            /* parked entry key -> { mesh, entry } */
@@ -879,6 +882,7 @@ RC.player = (function () {
     state.heading = h;
     if (!state.pos) state.pos = new THREE.Vector3();
     state.pos.set(cx - Math.cos(h) * EXIT_SIDE, 0, cz + Math.sin(h) * EXIT_SIDE);
+    followYaw = null;
     /* stand on the ground where he steps out, no ease-in pop */
     footY = groundAt(state.pos.x, state.pos.z);
     showFigure(true);
@@ -1128,6 +1132,25 @@ RC.player = (function () {
     if (inp.throttle) target = walking ? WALK_SPEED : RUN_SPEED;
     else if (inp.brake) target = -BACK_SPEED;
     state.running = !!inp.throttle && !walking;
+    /* Phone stick: he walks where it points, seen from the camera; a
+       short push walks, a full push runs. The camera swings after him
+       slowly, and not at all when he comes straight toward it. */
+    var stick = RC.core && RC.core.input && RC.core.input.touch &&
+      RC.core.input.touch.stick;
+    if (stick) {
+      if (followYaw === null) followYaw = state.heading;
+      var look = RC.camera && typeof RC.camera.look === 'function' ?
+        RC.camera.look().yaw : 0;
+      var off = Math.atan2(-stick.x, stick.y);
+      var want = followYaw - look + off;
+      var turn = Math.atan2(Math.sin(want - state.heading), Math.cos(want - state.heading));
+      state.heading += clamp(turn, -STICK_TURN * dt, STICK_TURN * dt);
+      followYaw += Math.sin(off) * STICK_CAMERA * stick.len * dt;
+      target = walking || stick.len < 0.6 ? WALK_SPEED : RUN_SPEED;
+      state.running = target === RUN_SPEED;
+    } else if (inp.throttle || inp.brake || inp.steer) {
+      followYaw = null;           /* keys: the camera sits behind him again */
+    }
     var accel = FOOT_ACCEL * dt;
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
     else if (state.speed > target) state.speed = Math.max(target, state.speed - accel);
@@ -1169,7 +1192,8 @@ RC.player = (function () {
     /* chase camera on foot, through the merged camera module */
     if (RC.camera && typeof RC.camera.update === 'function') {
       RC.camera.update(dt, {
-        pos: state.pos, heading: state.heading, speed: state.speed
+        pos: state.pos, heading: followYaw === null ? state.heading : followYaw,
+        speed: state.speed
       });
     }
 

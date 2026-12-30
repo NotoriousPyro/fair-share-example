@@ -68,6 +68,9 @@ RC.hud = (function () {
   var handbrakeLabelEl = null;
   var lastOnFoot = false;
   var lastCockpit = false;
+  var stickEl = null;
+  var stickKnob = null;
+  var stickPointer = null;
   var shopMsgTimer = null;
   var interactCode = 'KeyE';
   var prevInteractDown = false;
@@ -185,23 +188,12 @@ RC.hud = (function () {
     return b;
   }
 
-  /* On foot the four bottom pedals still drive walking (player.js reads
-     the same touch state), but the on-foot camera frames the kid
-     center-bottom, right behind the driving-mode rects (the pedals
-     covered the player's legs). Foot mode narrows them and pushes them to
-     the corners so the center stays clear; driving mode restores the
-     inputMap rects. */
-  var FOOT_RECTS = {
-    steeringLeft: { x: 0.02, y: 0.85, w: 0.15, h: 0.11 },
-    steeringRight: { x: 0.19, y: 0.85, w: 0.15, h: 0.11 },
-    brake: { x: 0.66, y: 0.85, w: 0.15, h: 0.11 },
-    gas: { x: 0.83, y: 0.85, w: 0.15, h: 0.11 }
-  };
   /* Phone cockpit view: the 3D wheel and dials own the middle of the
      bottom half, so the four pedals sit in one row at the bottom edge,
      under the dials (y 91.5-98.5%), where thumbs reach them; only the
      lower spoke ends and the distance counter sit behind them. Chase
-     view and foot mode keep their own rects. */
+     view keeps the inputMap rects; on foot the pedals hide and the
+     movement stick takes over (style.css body.on-foot). */
   var COCKPIT_RECTS = {
     steeringLeft: { x: 0.02, y: 0.915, w: 0.21, h: 0.07 },
     steeringRight: { x: 0.25, y: 0.915, w: 0.21, h: 0.07 },
@@ -215,12 +207,106 @@ RC.hud = (function () {
     gas: 'btn-gas'
   };
 
+  /* On-foot movement stick (phone): outside a car one thumbstick
+     replaces the four pedals. Dragging it sets the same
+     RC.core.input.touch flags the pedals drove, so player.js walking
+     is unchanged; style.css shows the stick and hides the pedals only
+     while body.on-foot, and the mode toggle in update() swaps them. */
+
+  function stickFlags(dx, dy, rad) {
+    var t = RC.core && RC.core.input && RC.core.input.touch;
+    if (!t) return;
+    /* x right, y up, length 0..1 (the knob travels 0.6 of the radius);
+       player.js walks where the stick points, seen from the camera */
+    var x = dx / (rad * 0.6), y = -dy / (rad * 0.6);
+    var len = Math.sqrt(x * x + y * y);
+    t.stick = len < 0.2 ? null : { x: x / len, y: y / len, len: Math.min(1, len) };
+  }
+
+  function stickReset() {
+    stickPointer = null;
+    if (stickKnob) stickKnob.style.transform = '';
+    if (stickEl) stickEl.classList.remove('held');
+    stickFlags(0, 0, 1);
+  }
+
+  function stickMove(e) {
+    var r = stickEl.getBoundingClientRect();
+    var dx = e.clientX - (r.left + r.width / 2);
+    var dy = e.clientY - (r.top + r.height / 2);
+    var rad = Math.min(r.width, r.height) / 2;
+    var len = Math.sqrt(dx * dx + dy * dy);
+    if (len > rad && len > 0) {
+      dx = dx / len * rad;
+      dy = dy / len * rad;
+    }
+    /* the knob (40% of the base) stays inside the circle: its center
+       travels at most rad - knobRadius = 0.6 * rad */
+    var klen = Math.sqrt(dx * dx + dy * dy);
+    var kmax = rad * 0.6;
+    if (klen > kmax) {
+      dx = dx / klen * kmax;
+      dy = dy / klen * kmax;
+    }
+    stickKnob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+    stickFlags(dx, dy, rad);
+  }
+
+  function layoutStick() {
+    if (!stickEl) return;
+    var zone = (RC.data && RC.data.inputMap && RC.data.inputMap.touch &&
+      RC.data.inputMap.touch.walkStick) || { x: 0.03, y: 0.78, w: 0.40, h: 0.20 };
+    var zw = zone.w * window.innerWidth;
+    var zh = zone.h * window.innerHeight;
+    /* square side from the smaller axis, centered in the zone */
+    var side = Math.max(Math.min(zw, zh), 104);   /* a thumb needs this in landscape */
+    stickEl.style.left = (zone.x * window.innerWidth + (zw - side) / 2) + 'px';
+    stickEl.style.top = Math.min(zone.y * window.innerHeight + (zh - side) / 2, window.innerHeight - side - 6) + 'px';
+    stickEl.style.width = side + 'px';
+    stickEl.style.height = side + 'px';
+  }
+
+  function buildWalkStick(container) {
+    stickEl = el('div', 'ctrl walk-stick');
+    stickEl.id = 'walk-stick';
+    stickKnob = el('div', 'walk-stick-knob');
+    stickEl.appendChild(stickKnob);
+    stickEl.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      if (stickPointer !== null) return;
+      stickPointer = e.pointerId;
+      if (stickEl.setPointerCapture) {
+        try { stickEl.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      }
+      stickEl.classList.add('held');
+      stickMove(e);
+    });
+    stickEl.addEventListener('pointermove', function (e) {
+      e.stopPropagation();   /* the camera drag listens on the window: two thumbs, two jobs */
+      if (e.pointerId !== stickPointer) return;
+      stickMove(e);
+    });
+    function up(e) {
+      e.stopPropagation();
+      if (e.pointerId !== stickPointer) return;
+      stickReset();
+    }
+    stickEl.addEventListener('pointerup', up);
+    stickEl.addEventListener('pointercancel', up);
+    stickEl.addEventListener('lostpointercapture', up);
+    container.appendChild(stickEl);
+    layoutStick();
+    if (RC.core && typeof RC.core.onResize === 'function') {
+      RC.core.onResize(layoutStick);
+    }
+  }
+
   function applyDriveRects(onFoot, cockpit) {
     var touch = (RC.data && RC.data.inputMap && RC.data.inputMap.touch) || {};
     for (var name in PEDAL_IDS) {
       var b = document.getElementById(PEDAL_IDS[name]);
       if (!b) continue;
-      var r = onFoot ? FOOT_RECTS[name] : (cockpit ? COCKPIT_RECTS[name] : touch[name]);
+      var r = cockpit ? COCKPIT_RECTS[name] : touch[name];
       if (!r) continue;
       b.style.setProperty('--rect-x', (r.x * 100) + '%');
       b.style.setProperty('--rect-y', (r.y * 100) + '%');
@@ -596,6 +682,7 @@ RC.hud = (function () {
     RC.core.input.touch.brake = false;
     var held = document.querySelectorAll('.ctrl.held');
     for (var i = 0; i < held.length; i++) held[i].classList.remove('held');
+    stickReset();
   }
 
   function hidePause() {
@@ -994,6 +1081,7 @@ RC.hud = (function () {
     }, function () {
       releaseActionKey(hornCode);
     }, 'pedal', 'hornButton'));
+    buildWalkStick(touch);
     root.appendChild(touch);
     buildActionButtons();
     document.body.appendChild(root);
@@ -1095,19 +1183,18 @@ RC.hud = (function () {
        no speedo, speed or gear to read, and the phone Handbrake button
        becomes the Walk modifier it actually is (player.js: Shift walks);
        the Horn button hides there (style.css) — it drives nothing on foot.
-       The four bottom pedals still drive walking (player.js reads the
-       same touch state), so foot mode narrows them and pushes them to
-       the corners, leaving the center clear where the kid stands. */
+       The four car pedals hide on foot too (style.css): one movement
+       stick bottom-left drives walking through the same touch flags. */
     var ps = RC.player && RC.player.state;
     var onFoot = !!(ps && ps.mode === 'foot');
     /* Phone cockpit view: the 3D wheel and dials own the bottom of the
        screen, so the pedals move to one row at the bottom edge under the
        dials and the DOM dash moves to the top-center sky strip
-       (applyDriveRects). Chase view, foot mode and desktop keep their
-       layout. */
+       (applyDriveRects). Chase view and desktop keep their layout. */
     var cockpit = !onFoot && isPhone() && RC.camera &&
       typeof RC.camera.getMode === 'function' && RC.camera.getMode() === 'cockpit';
     if (onFoot !== lastOnFoot || cockpit !== lastCockpit) {
+      var footChanged = onFoot !== lastOnFoot;
       lastOnFoot = onFoot;
       lastCockpit = cockpit;
       document.body.classList.toggle('on-foot', onFoot);
@@ -1115,6 +1202,9 @@ RC.hud = (function () {
         handbrakeLabelEl.textContent = onFoot ? 'Walk' : 'Handbrake';
       }
       applyDriveRects(onFoot, cockpit);
+      /* a drag held across the mode switch must not keep walking or
+         driving: drop the stick flags and recenter the knob */
+      if (footChanged) stickReset();
     }
     /* First play shows the controls once, never over the menu. */
     if (!controlsOffered && !RC.save.load().controlsSeen &&
