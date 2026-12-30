@@ -155,10 +155,15 @@ RC.police = (function () {
   }
 
   function playerPos() {
+    /* on foot the police track the walker, not the parked car */
+    var ps = RC.player && RC.player.state;
+    if (ps && ps.mode === 'foot' && ps.pos) return ps.pos;
     return (RC.car && RC.car.state && RC.car.state.pos) || null;
   }
 
   function playerSpeed() {
+    var ps = RC.player && RC.player.state;
+    if (ps && ps.mode === 'foot') return Math.abs(ps.speed || 0);
     return (RC.car && RC.car.state) ? Math.abs(RC.car.state.speed) : 0;
   }
 
