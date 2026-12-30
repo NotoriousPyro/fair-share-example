@@ -41,11 +41,13 @@ RC.models.motorbike = (function () {
   }
 
   /* Handlebar at the steering head (top of the fork, just behind the
-   headlight), within the seated rider's arm reach; the grips, mirrors
-   and steering stem all reference these constants. The front wheel,
-   fork, fender and headlight sit back from the original long front
-   end so the seated rider's hands reach the bar. */
-  var GRIP_X = 0.19, GRIP_Y = 0.95, GRIP_Z = -0.30;
+     headlight). The centre tube clamps at the fork and the ends sweep
+     back to the grips, so the seated rider's hands reach them with a
+     natural elbow bend instead of a full-stretch arm. The front wheel,
+     fork, fender and headlight sit back from the original long front
+     end so the bar stays within reach. */
+  var BAR_Y = 0.95, BAR_Z = -0.30;
+  var GRIP_X = 0.17, GRIP_Y = 0.93, GRIP_Z = -0.25;
 
   function ellipsoid(parent, sx, sy, sz, mat, x, y, z, name) {
     var mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), mat);
@@ -273,7 +275,7 @@ RC.models.motorbike = (function () {
       rail.rotation.x = Math.PI / 2;
       var fork = tube(body, 0.025, 0.72, m.chrome, side * 0.07, 0.66, -0.42, 'fork', 8);
       fork.rotation.x = 0.20;
-      var grip = tube(body, 0.032, 0.16, m.dark, side * GRIP_X, GRIP_Y, GRIP_Z, 'grip', 8);
+      var grip = tube(body, 0.032, 0.13, m.dark, side * GRIP_X, GRIP_Y, GRIP_Z, 'grip', 8);
       grip.rotation.z = Math.PI / 2;
       rod(body, 0.015,
         [side * (GRIP_X - 0.02), GRIP_Y + 0.02, GRIP_Z],
@@ -287,9 +289,13 @@ RC.models.motorbike = (function () {
     ellipsoid(body, 0.15, 0.08, 0.14, m.dark, 0, 0.69, 0.58, 'seat-hump');
     fender(body, 0.39, 0.025, m.paint, 0, 0.34, 0.78, 'rear-fender');
     fender(body, 0.39, 0.025, m.paint, 0, 0.34, -0.50, 'front-fender');
-    rod(body, 0.025, [0, 0.72, -0.42], [0, GRIP_Y, GRIP_Z], m.chrome, 'steering-stem', 8);
-    var handlebar = tube(body, 0.022, GRIP_X * 2 + 0.10, m.chrome, 0, GRIP_Y, GRIP_Z, 'handlebar', 8);
+    rod(body, 0.025, [0, 0.72, -0.42], [0, BAR_Y, BAR_Z], m.chrome, 'steering-stem', 8);
+    var handlebar = tube(body, 0.022, 0.16, m.chrome, 0, BAR_Y, BAR_Z, 'handlebar', 8);
     handlebar.rotation.z = Math.PI / 2;
+    [-1, 1].forEach(function (side) {
+      rod(body, 0.022, [side * 0.08, BAR_Y, BAR_Z],
+        [side * (GRIP_X - 0.05), GRIP_Y + 0.01, GRIP_Z + 0.015], m.chrome, 'handlebar-end', 8);
+    });
     var headShell = tube(body, 0.11, 0.10, m.chrome, 0, 0.90, -0.44, 'headlight-shell', 12);
     headShell.rotation.x = Math.PI / 2;
     var headLens = tube(body, 0.085, 0.02, m.headlight, 0, 0.90, -0.50, 'headlight-lens', 12);
@@ -360,14 +366,59 @@ RC.models.motorbike = (function () {
       [[0.13, 0.68, -0.08], [0.15, 0.36, -0.08]],
       [[0.15, 0.36, -0.08], [0.15, 0.30, -0.20]]
     ];
+    /* Cloth under the hand never belongs to the hand, but the baked
+       seat pose rests the hands on the knees, where distance alone
+       cannot tell a hand vertex from the cloth under it. The packed
+       colormap separates them: trousers sample blue-dominant, and
+       inside the hand-knee contact zone only warm (skin-toned) texels
+       keep the arm segments as candidates. While the colormap is still
+       decoding the same rule falls back to distance. Arm and leg
+       segments also never blend with each other. */
+    var uv = geo.attributes.uv;
+    var colAt = null;
+    try {
+      var mat0 = Array.isArray(src.material) ? src.material[0] : src.material;
+      var img = mat0 && mat0.map && mat0.map.image;
+      if (img && img.width && uv) {
+        var cvs = document.createElement('canvas');
+        cvs.width = img.width; cvs.height = img.height;
+        var cx = cvs.getContext('2d');
+        cx.drawImage(img, 0, 0);
+        var px = cx.getImageData(0, 0, img.width, img.height).data;
+        var W = img.width, H = img.height, flip = !!mat0.map.flipY;
+        colAt = function (u, v) {
+          var x = Math.max(0, Math.min(W - 1, Math.floor(u * W)));
+          var y = Math.max(0, Math.min(H - 1, Math.floor((flip ? 1 - v : v) * H)));
+          var o = (y * W + x) * 4, r = px[o], g = px[o + 1], b = px[o + 2];
+          return { pants: b > r * 1.12 && b >= g, warm: r > g && g > b };
+        };
+      }
+    } catch (e) { colAt = null; }
+    function segGroup(j) { return j <= 2 ? 0 : (j <= 8 ? 1 : 2); }
     var pos = geo.attributes.position, skinIndex = [], skinWeight = [];
     for (var i = 0; i < pos.count; i++) {
       var p = [pos.getX(i), pos.getY(i), pos.getZ(i)], distances = [];
+      var dLeg = Infinity, dArm = Infinity;
       for (var j = 0; j < segments.length; j++) {
-        distances.push({ j: j, d: distanceToSegment(p, segments[j][0], segments[j][1]) });
+        var d = distanceToSegment(p, segments[j][0], segments[j][1]);
+        distances.push({ j: j, d: d });
+        if (j >= 9 && d < dLeg) dLeg = d;
+        if (j >= 3 && j <= 8 && d < dArm) dArm = d;
       }
       distances.sort(function (a, b) { return a.d - b.d; });
-      var first = distances[0], second = distances[1];
+      var col = colAt ? colAt(uv.getX(i), uv.getY(i)) : null;
+      var isLeg = col
+        ? (col.pants || (dLeg < 0.09 && dArm < 0.08 && !col.warm))
+        : (segGroup(distances[0].j) === 1 && dLeg < 0.097);
+      var cand = distances.filter(function (e) {
+        return !(isLeg && segGroup(e.j) === 1);
+      });
+      var first = cand[0], second = null;
+      for (var m = 1; m < cand.length; m++) {
+        var g1 = segGroup(first.j), g2 = segGroup(cand[m].j);
+        if (!((g1 === 1 && g2 === 2) || (g1 === 2 && g2 === 1))) { second = cand[m]; break; }
+      }
+      if (!second) second = { j: first.j, d: first.d + 1 };
       var secondWeight = Math.max(0, 1 - (second.d - first.d) / 0.06);
       var sum = 1 + secondWeight;
       var ids = [first.j, second.j, 0, 0];
@@ -391,10 +442,10 @@ RC.models.motorbike = (function () {
     skinned.bind(new THREE.Skeleton(bones));
     spine.rotation.x = -0.60;
     neck.rotation.x = 0.45;
-    armL.rotation.x = armR.rotation.x = 1.15;
-    foreL.rotation.x = foreR.rotation.x = 0.25;
-    armL.rotation.z = -0.25;
-    armR.rotation.z = 0.25;
+    armL.rotation.x = armR.rotation.x = 1.0;
+    foreL.rotation.x = foreR.rotation.x = 0.9;
+    armL.rotation.z = -0.2;
+    armR.rotation.z = 0.2;
     out.updateMatrixWorld(true);
     geo.computeBoundingBox();
     var size = geo.boundingBox.getSize(new THREE.Vector3());
