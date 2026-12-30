@@ -19,12 +19,95 @@ RC.app = (function () {
   var MENU_FOV = 45;       /* menu orbit lens; play keeps the camera's own fov */
   var menuFovSaved = 0;    /* play fov captured before the menu narrows it */
   var introActive = false;   /* intro.js is running; survives the pause detour */
+  var playViewWarmed = false; /* one warm-up render done while the menu is up */
+  var playViewWarmedIntro = false; /* and one on the first intro frame */
+  var warmCam = null;
 
   function el(tag, className, text) {
     var e = document.createElement(tag);
     if (className) e.className = className;
     if (text) e.textContent = text;
     return e;
+  }
+
+  /* The intro hides the whole live world, so the road scene's shader
+     programs and textures would otherwise compile and upload on the
+     skip frame (~0.2-0.3 s once). Render one frame from the play view
+     while the menu is up - the same camera calls startRound makes, so
+     this is the view skip lands on - and restore the camera; the menu
+     branch re-poses it every frame, so nothing on screen changes. Runs
+     once, once the car's paint texture (the shared packed colormap)
+     has decoded: before that its upload would not happen yet. */
+  function carPaintDecoded() {
+    if (!RC.car || !RC.car.mesh || !RC.car.mesh.traverse) return true;
+    var found = false, ready = true;
+    RC.car.mesh.traverse(function (o) {
+      if (found || !o.isMesh || o.name !== 'body-paint' || !o.material) return;
+      found = true;
+      var img = o.material.map && o.material.map.image;
+      ready = !!img && img.complete !== false;
+    });
+    /* primitive fallback car: no body-paint mesh, nothing async to wait for */
+    return found ? ready : true;
+  }
+
+  function warmUpPlayView() {
+    var cam = RC.camera && RC.camera.camera;
+    if (!cam || !RC.core.renderer || !RC.core.scene || !RC.car || !RC.car.state) return;
+    var savedPos = cam.position.clone();
+    var savedQuat = cam.quaternion.clone();
+    var savedFov = cam.fov;
+    RC.camera.snap(RC.car.state);
+    /* Re-run the distance culling from this pose: props the menu camera
+       culled but the play view sees would otherwise first render (and
+       compile) on the skip frame. The next world tick re-culls from the
+       live camera within 200 ms. */
+    if (RC.world && typeof RC.world.cullDistantProps === 'function') {
+      RC.world.cullDistantProps();
+    }
+    RC.core.renderer.render(RC.core.scene, cam);
+    cam.position.copy(savedPos);
+    cam.quaternion.copy(savedQuat);
+    if (cam.fov !== savedFov) {
+      cam.fov = savedFov;
+      cam.updateProjectionMatrix();
+    }
+    cam.updateMatrixWorld(true);
+  }
+
+  /* Second warm-up pass, on the first intro frame: startRound has just
+     respawned traffic and built the round's props, so this render covers
+     what the skip frame will see that the menu pass could not. The intro
+     has hidden the world, so unhide it for this one render (the vignette
+     group stays hidden) and cull from this pose; the vignette render
+     later in the same frame overwrites the buffer, so nothing shows. */
+  function warmUpIntroFrame() {
+    var renderer = RC.core && RC.core.renderer;
+    var scene = RC.core && RC.core.scene;
+    if (!renderer || !scene || !RC.car || !RC.car.state || !RC.car.state.pos) return;
+    if (!warmCam) warmCam = new THREE.PerspectiveCamera(70, 1, 0.1, 2000);
+    var st = RC.car.state;
+    var h = st.heading || 0;
+    var bx = Math.sin(h), bz = Math.cos(h);   /* behind the car (cars face -Z) */
+    var el = renderer.domElement;
+    warmCam.aspect = (el.clientWidth || 1) / (el.clientHeight || 1);
+    warmCam.position.set(st.pos.x + bx * 7, (st.pos.y || 0) + 2.6, st.pos.z + bz * 7);
+    warmCam.lookAt(st.pos.x - bx * 3, (st.pos.y || 0) + 1.0, st.pos.z - bz * 3);
+    warmCam.updateProjectionMatrix();
+    warmCam.updateMatrixWorld(true);
+    var vis = [];
+    scene.children.forEach(function (c) {
+      vis.push([c, c.visible]);
+      c.visible = c.name !== 'intro-vignette';
+    });
+    var prevCam = RC.camera ? RC.camera.camera : null;
+    if (RC.camera) RC.camera.camera = warmCam;   /* cullDistantProps reads this */
+    if (RC.world && typeof RC.world.cullDistantProps === 'function') {
+      RC.world.cullDistantProps();
+    }
+    renderer.render(scene, warmCam);
+    if (RC.camera) RC.camera.camera = prevCam;
+    vis.forEach(function (p) { p[0].visible = p[1]; });
   }
 
   function init() {
@@ -278,9 +361,17 @@ RC.app = (function () {
       RC.hud.update(RC.car.state);
       RC.audio.engine(RC.car.state.rpm);
     } else if (state === 'intro') {
+      if (!playViewWarmedIntro) {
+        playViewWarmedIntro = true;
+        warmUpIntroFrame();
+      }
       if (RC.intro && typeof RC.intro.update === 'function') RC.intro.update(dt);
     } else if (state === 'menu') {
       menuAngle += dt * 0.06;
+      if (!playViewWarmed && carPaintDecoded()) {
+        playViewWarmed = true;
+        warmUpPlayView();
+      }
       var cam = RC.camera.camera;
       if (cam) {
         /* Orbit the C22 junction with equal x/z radii, height 20 and
