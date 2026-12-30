@@ -737,6 +737,7 @@ RC.player = (function () {
       /* re-entering a jacked car he left standing — no new crime */
       var tmesh = c.prop.mesh;
       removeProp(c.prop);
+      if (scene) scene.add(tmesh);   /* removeProp took it out of the scene */
       preserveOwnCar();
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: tmesh.position.x, y: 0, z: tmesh.position.z },
