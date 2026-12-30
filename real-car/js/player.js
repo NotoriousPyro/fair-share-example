@@ -660,6 +660,7 @@ RC.player = (function () {
       preserveOwnCar();
       if (mesh && scene && typeof scene.attach === 'function') {
         scene.attach(mesh);   /* out of the world group, world pose kept */
+        mesh.rotation.set(0, e.rotationY || 0, 0);  /* pure yaw before the wheel model copies it */
       }
       consumed[entryKey(e)] = { mesh: mesh, entry: e };
       /* The parked mesh is merged static geometry (its wheel holders are
