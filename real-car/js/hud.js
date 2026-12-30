@@ -300,6 +300,7 @@ RC.hud = (function () {
     layoutStick();
     if (RC.core && typeof RC.core.onResize === 'function') {
       RC.core.onResize(layoutStick);
+      RC.core.onResize(function () { if (lastCockpit) applyDashPlacement(true); });
     }
   }
 
@@ -320,17 +321,32 @@ RC.hud = (function () {
 
   /* In phone cockpit view the DOM dash would sit over the 3D wheel and
      the left dial (the cockpit has its own dials). It moves to the clear
-     sky strip at top center, between the minimap and the right-hand
-     column and above the mission pill; any other layout keeps its CSS
-     place. */
+     sky strip between the minimap and the right-hand column, centered in
+     that gap rather than in the viewport middle - on a 390px phone the
+     viewport middle is under the map, which covered the speed dial.
+     style.css shrinks the dash in this view and it scales down further
+     on narrower phones so it fits the strip; any other layout keeps its
+     CSS place. */
   function applyDashPlacement(cockpit) {
     var dash = document.querySelector('.dash');
     if (!dash) return;
     if (cockpit) {
+      var map = document.querySelector('.minimap');
+      var cam = document.getElementById('btn-camera');
+      var mapRight = map ? map.getBoundingClientRect().right : 0;
+      var colLeft = cam ? cam.getBoundingClientRect().left : window.innerWidth;
+      var mid = colLeft > mapRight ?
+        (mapRight + colLeft) / 2 : window.innerWidth / 2;
+      /* Narrower phones leave a smaller strip; scale the dash down so it
+         still fits between the map and the button column. */
+      var gap = colLeft - mapRight;
+      var wide = dash.offsetWidth;
+      var fit = gap > 16 && wide > gap - 8 ? (gap - 8) / wide : 1;
       dash.style.top = '24px';
       dash.style.bottom = 'auto';
-      dash.style.left = '50%';
-      dash.style.transform = 'translateX(-50%)';
+      dash.style.left = mid + 'px';
+      dash.style.transform = 'translateX(-50%)' +
+        (fit < 1 ? ' scale(' + fit.toFixed(3) + ')' : '');
     } else {
       dash.style.top = '';
       dash.style.bottom = '';
