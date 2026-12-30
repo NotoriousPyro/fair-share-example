@@ -88,10 +88,10 @@
  * clamp((speedKmh-12)/70, 0, 1) * clamp((slip-0.20)/0.80, 0, 1) capped
  * at 0.11, triggered above 12 km/h with slip above 0.25 or the
  * handbrake. engine() runs the skid pass on every call (app.js calls
- * it each frame while driving) and reads RC.car.state; the merged car
- * module exposes no lateral slip or handbrake yet, so the loop stays
- * silent in game until the physics supplies them — a documented seam,
- * no stand-in. updateSkid({ speedKmh, slip, handbrake }) takes the
+ * it each frame while driving) and reads RC.car.state. At launch the
+ * driven wheels can spin even at rest, so their excess speed drives
+ * the gain above the synth threshold. updateSkid({ speedKmh, slip,
+ * wheelSlip, handbrake }) takes the
  * values explicitly for callers and probes. horn(down) forwards to the
  * synth's canon horn (392/494 Hz triangles, low-pass 2200 Hz, gain
  * 0.12, attack 0.010 s, release 0.080 s, minimum 0.12 s, maximum 1.5 s
@@ -946,6 +946,7 @@ RC.audio = (function () {
     return {
       speedKmh: Math.abs(typeof st.groundSpeed === 'number'
         ? st.groundSpeed : (st.speed || 0)) * 3.6,
+      wheelSlip: st.wheelSlip,
       slip: handbrake ? Math.max(slip, 0.26) : slip,
       handbrake: handbrake
     };
@@ -964,9 +965,18 @@ RC.audio = (function () {
     var live = !!state || appState() === 'play';
     var speedKmh = live ? Math.max(0, st.speedKmh || 0) : 0;
     var slip = live ? Math.max(0, st.slip || 0) : 0;
+    var tyreKmh = speedKmh;
+    /* Spinning wheels at launch: loud enough to stand out from the engine
+       at full throttle, fading out from 12 to 22 km/h, not cut off. */
+    var launch = live && st.wheelSlip > 0.2
+      ? Math.min(1, Math.max(0, (22 - speedKmh) / 10)) : 0;
+    if (launch > 0) {
+      tyreKmh = Math.max(speedKmh, 12 + 70 * launch);
+      slip = Math.max(slip, st.wheelSlip * 1.7);
+    }
     var active = live && (st.active !== undefined ? !!st.active
       : (slip > 0.25 || !!st.handbrake));
-    try { skidHandle.set(active, speedKmh, slip); } catch (e) {}
+    try { skidHandle.set(active, tyreKmh, slip); } catch (e) {}
     skidLast = { active: active, speedKmh: speedKmh, slip: slip,
       handbrake: !!st.handbrake };
   }
