@@ -910,7 +910,7 @@ RC.car = (function () {
     exterior.name = 'car-exterior';
     bodyTilt.add(exterior);
     if (RC.models && RC.models.sedan) {
-      var sedan = RC.models.sedan({});
+      var sedan = RC.models.sedan({ headlightPool: true });
       exterior.add(sedan);
       /* The beams ride their own rig under the scene, not under root.
          Cockpit view hides the bodywork, and player.js hides root while
@@ -925,6 +925,9 @@ RC.car = (function () {
         lightsRig.attach(spot);
         lightsRig.attach(spot.target);
       });
+      if (sedan.userData.headlightPool) {
+        lightsRig.attach(sedan.userData.headlightPool);
+      }
       wheels = sedan.userData.wheels || [];
       /* Both lenses share a material. Keep the mesh because the packed
          sedan replaces its material when the paint texture arrives. */
@@ -974,7 +977,12 @@ RC.car = (function () {
     /* Dark, not hidden: hiding it changes the number of lights, which
        rebuilds every shader and freezes the game. */
     var lit = root.visible || foreignDriven;
-    lightsRig.children.forEach(function (o) { if (!o.isLight) o.visible = lit; });
+    lightsRig.children.forEach(function (o) {
+      if (o.isLight) return;
+      /* Targets follow the rig; the pool also needs night and an unburnt car. */
+      o.visible = lit && (!o.userData.headlightPool ||
+        (o.userData.night && !drivenBurnt));
+    });
     if (drivenBurnt || !lit) healthLightsOff(lightsRig);   /* after updateLights lit them */
   }
 
