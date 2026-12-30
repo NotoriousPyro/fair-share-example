@@ -9,6 +9,11 @@
   var body, reversed, lens, glass;
 
   /* Bake the fittings into one vertex-coloured mesh for instancing. */
+  /* Scale the assembly about its hanger, keeping the pole and mounting
+     height fixed. The lit disc needs to span several pixels on approach. */
+  var headScale = 1.2;
+  function headY(y) { return 5.475 + (y - 5.475) * headScale; }
+
   function housing() {
     var positions = [], normals = [], colors = [];
     var steel = 0x87949e, iron = 0x46515a, shell = 0x242a31, black = 0x101319;
@@ -55,6 +60,7 @@
     }
     add(new THREE.CylinderGeometry(0.087, 0.087, 0.18, 12), iron, 3.4, 5.74, 0);
     add(new THREE.CylinderGeometry(0.038, 0.038, 0.36, 10), iron, 3.4, 5.51, 0);
+    var headStart = positions.length;
     panel(0.68, 1.63, 0.032, 0.105, 4.66, 0.047, new THREE.Color(0xffbf34).multiplyScalar(1.7));
     panel(0.62, 1.57, 0.015, 0.08, 4.66, 0.079, black);
     /* Continuous rear mounting channel and bolted cross straps. */
@@ -82,6 +88,11 @@
         add(new THREE.BoxGeometry(0.026, 0.095, 0.045), steel, 3.4 + side * 0.218, y, 0.103);
       });
     }
+    for (var i = headStart; i < positions.length; i += 3) {
+      positions[i] = 3.4 + (positions[i] - 3.4) * headScale;
+      positions[i + 1] = headY(positions[i + 1]);
+      positions[i + 2] *= headScale;
+    }
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
@@ -98,8 +109,8 @@
     var glow = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
     glow.addColorStop(0, '#f4f4f4');
     glow.addColorStop(0.49, '#cccccc');
-    glow.addColorStop(0.58, '#aaaaaa');
-    glow.addColorStop(0.63, '#969696bc');
+    glow.addColorStop(0.62, '#c2c2c2');
+    glow.addColorStop(0.71, '#aaaaaacc');
     glow.addColorStop(1, '#00000000');
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, 128, 128);
@@ -121,7 +132,7 @@
   function trafficLight(face) {
     if (!body) {
       body = housing();
-      lens = new THREE.PlaneGeometry(0.59, 0.59);
+      lens = new THREE.PlaneGeometry(0.59 * headScale, 0.59 * headScale);
       glass = lensMap();
     }
     var g = new THREE.Group(), back = face === '-z';
@@ -147,18 +158,18 @@
       var mat = new THREE.MeshStandardMaterial({
         color: new THREE.Color(tints[i]).multiplyScalar(0.035),
         map: glass, emissiveMap: glass, transparent: true, depthWrite: false,
-        emissive: new THREE.Color(tints[i]).multiplyScalar(1.65),
+        emissive: new THREE.Color(tints[i]).multiplyScalar(2.25),
         emissiveIntensity: i === 0 ? 1 : 0, roughness: 0.36
       });
       lamps[color] = mat;
       var light = new THREE.Mesh(lens, mat);
       light.name = 'signal-' + color;
-      light.position.set(3.4, 4.66 + (1 - i) * 0.475, back ? -0.166 : 0.166);
+      light.position.set(3.4, headY(4.66 + (1 - i) * 0.475), (back ? -0.17 : 0.17) * headScale);
       if (back) light.rotation.y = Math.PI;
       g.add(light);
     });
     g.userData.face = back ? '-z' : '+z';
-    g.userData.size = { x: 4.02, z: 0.6712, height: 5.979 };
+    g.userData.size = { x: 4.088, z: 0.74944, height: 5.979 };
     return g;
   }
 
