@@ -103,6 +103,11 @@ RC.motorbike = (function () {
       try {
         original(dt, mapped);
         if (active && input && input.brake && state && state.speed < 0) state.speed = 0;
+        /* A contact can cancel the speed that normally produces yaw. */
+        if (active && state && state.contact && input && input.throttle &&
+            input.steer && !input.brake) {
+          state.heading -= input.steer * PROFILE.steerLowSpeed * dt;
+        }
       } finally {
         restoreProfile(saved);
       }
@@ -113,7 +118,7 @@ RC.motorbike = (function () {
     if (rider || !RC.models || !RC.models.motorbike ||
         typeof RC.models.motorbike.rider !== 'function') return;
     rider = RC.models.motorbike.rider();
-    rider.position.set(0, 0.30, 0.20);
+    if (!rider.userData.baked) rider.position.set(0, 0.30, 0.20);
     rider.visible = false;
   }
 
