@@ -156,8 +156,14 @@ RC.fenceShop = (function () {
     add(line, 'span', 'flex:none', '$' + item.count * item.value);
   }
 
+  /* Where the speed number begins; lower on foot or without the pistol. */
+  function dashTop() {
+    var dash = document.querySelector('.dash');
+    return dash ? dash.offsetTop : window.innerHeight - 132;
+  }
+
   /* The stylesheet places the panel; here only what the goods need. A big
-     window shows them all above the speedometer. A low one, such as a phone
+     window shows them all above the speed number. A low one, such as a phone
      on its side, drops the sum, which the button and the HUD repeat. */
   function compactPhone() {
     return window.innerWidth <= 760 &&
@@ -176,8 +182,7 @@ RC.fenceShop = (function () {
     el.root.style.fontSize = compact && low ? '12px' : '';
     el.head.style.display = compact ? 'none' : 'flex';
     el.root.style.maxHeight = compact && !low ? 'calc(19vh - 5px)' :
-      lowDesk ? 'calc(100vh - 170px)' :
-      (wide && !low ? 'max(240px, calc(100vh - 300px))' : '');
+      (lowDesk || (wide && !low) ? Math.max(120, dashTop() - el.root.offsetTop - 8) + 'px' : '');
     el.root.style.width = compact && low ? 'min(180px, 26vw)' : lowDesk ? '236px' : '';   /* clear of the hint line */
     var phoneSell = compact && document.getElementById('btn-buy');
     el.sell.style.display = phoneSell ? 'none' : '';
@@ -207,7 +212,7 @@ RC.fenceShop = (function () {
     var sales = RC.fence.sales(), last = sales[sales.length - 1];
     if (last && !Array.isArray(last.items)) last = null;   /* damaged save */
     var now = JSON.stringify([items, wallet, sales.length, h.price,
-      window.innerWidth, window.innerHeight]);
+      window.innerWidth, window.innerHeight, dashTop()]);
     if (now === shown.key) return;
     shown = { key: now, goods: !!(h.count || last) };
     el.wallet.textContent = '$' + wallet;
