@@ -366,6 +366,7 @@
   /* ---- the factories ---- */
 
   function trafficLight() {
+    if (RC.models.trafficlights) return RC.models.trafficlights.trafficLight('-z');
     var g = new THREE.Group();
     g.name = 'trafficLight';
     var headX = 3.4;
