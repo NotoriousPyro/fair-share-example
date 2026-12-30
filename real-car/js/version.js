@@ -6,5 +6,5 @@
   'use strict';
   var root = typeof window !== 'undefined' ? window : global;
   var RC = root.RC = root.RC || {};
-  RC.version = '0.2';
+  RC.version = '0.3';
 })();
