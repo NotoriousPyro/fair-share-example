@@ -179,7 +179,6 @@ RC.car = (function () {
   var root = null;
   var bodyTilt = null;
   var lightsRig = null;         /* the beams' own rig, under the scene */
-  var rigQ = null;              /* scratch quaternion for syncLights */
   var exterior = null;
   var interior = null;
   var wheelSpin = null;
@@ -917,13 +916,22 @@ RC.car = (function () {
          he drives a foreign car (its update enforces root.visible from
          the camera mode every frame) - either way the beams must keep
          lighting the road ahead of whatever car he drives. syncLights
-         mirrors root plus the body suspension tilt onto the rig. */
+         mirrors root's position and heading onto the rig. */
       lightsRig = new THREE.Group();
       lightsRig.name = 'player-car-lights';
       scene.add(lightsRig);
       (sedan.userData.headlightSpots || []).forEach(function (spot) {
         lightsRig.attach(spot);
         lightsRig.attach(spot.target);
+        /* Low beams, not high: pull the aim in from 18 m to 6 m ahead.
+           The cone's upper edge then climbs only ~0.05 m per metre and
+           stays below the signal heads hanging over the road (lenses at
+           3.8-5.3 m) out to the 45 m cutoff. Aimed at 18 m it climbs
+           ~0.12 m per metre and washes the lower lenses and housing
+           cream at 35-45 m, so a dark lens reads as lit and green reads
+           white. */
+        spot.target.position.y = 0;
+        spot.target.position.z = spot.position.z - 6;
       });
       if (sedan.userData.headlightPool) {
         lightsRig.attach(sedan.userData.headlightPool);
@@ -956,19 +964,20 @@ RC.car = (function () {
     root.rotation.y = state.heading;
   }
 
-  /* Mirror root plus the body suspension tilt onto the lights rig, so
-     the beams follow the driven car even while root itself is hidden
+  /* Mirror root's position and heading onto the lights rig, so the
+     beams follow the driven car even while root itself is hidden
      (foreign car, chase view) or its bodywork is hidden (cockpit).
+     The body suspension tilt is deliberately not mirrored: weight
+     transfer lifts the nose under throttle and rolls the body in
+     turns, and a tilting rig swings the cone's upper edge up into
+     the signal heads. Real low beams keep a level cutoff, so the
+     beams stay level with the chassis here.
      Rendered whenever root is rendered, and also while he drives a
      foreign car - on foot or parked, root's own visibility rules. */
   function syncLights() {
     if (!lightsRig || !root) return;
     lightsRig.position.copy(root.position);
     lightsRig.quaternion.copy(root.quaternion);
-    if (bodyTilt) {
-      if (!rigQ) rigQ = new THREE.Quaternion();
-      lightsRig.quaternion.multiply(rigQ.copy(bodyTilt.quaternion));
-    }
     var ps = RC.player && RC.player.state;
     var foreignDriven = !!(ps && ps.mode === 'driving' && ps.car &&
       ps.car.kind && ps.car.kind !== 'own');
