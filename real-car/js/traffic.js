@@ -337,7 +337,9 @@ RC.traffic = (function () {
     v.z = s.z + rz * off;
     v.fx = f.x; v.fz = f.z;
     v.mesh.position.set(v.x, 0, v.z);
-    v.mesh.rotation.y = Math.atan2(-f.x, -f.z);
+    /* the ram knock's little turn, eased by car.js on the public
+       v.knockYaw field (0 when no knock is active) */
+    v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0);
     return s;
   }
 

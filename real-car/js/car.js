@@ -475,9 +475,9 @@ RC.car = (function () {
      re-accelerates toward its target speed, eases the swerve back
      into the lane at 2.5 m/s, and adds v.knockYaw to the heading, so
      the car resumes its route on its own. Called at most once per
-     crash report, so a sustained contact does not accumulate shoves.
-     (nx, nz) is the contact normal, out of the hit car toward the
-     player. */
+     crash report (0.3 s apart); a repeat report restarts the ease
+     from the current swerve. (nx, nz) is the contact normal, out of
+     the hit car toward the player. */
   function rammedVehicleReacts(v, impact, nx, nz) {
     var rvx = -v.fz, rvz = v.fx;           /* its right, as placeVehicle uses */
     var s = -(nx * rvx + nz * rvz);         /* the push is -n: away from the player */
