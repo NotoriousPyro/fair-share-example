@@ -122,8 +122,9 @@
  *   house(variant, heightM?) 10-14 x 8-12, walls 5-7 (or the given
  *                   heightM) + gable roof — generic city house; variant (any value, default 0) deterministically
  *                   picks wall color, roof color, size, ridge direction
- *                   and chimney. Door, two framed windows and step on +Z
- *                   (default; the world rotates via userData.doorSide).
+ *                   and chimney. Window grids on all four walls, with the
+ *                   door and step on +Z (default; the world rotates the
+ *                   house via userData.doorSide).
  */
 (function () {
   'use strict';
@@ -807,11 +808,10 @@
     });
   }
 
-  /* BoxGeometry orders faces +X, -X, +Y, -Y, +Z, -Z. The two sides
-   * and back share one window tile. Bake their horizontal bay counts
-   * into UVs and leave the common vertical repeat on the texture.
-   * The plain front, top and bottom can then join the other plain
-   * parts in mergeStaticParts. */
+  /* BoxGeometry orders faces +X, -X, +Y, -Y, +Z, -Z. All four walls
+   * share one window tile. Bake their horizontal bay counts into UVs
+   * and leave the common vertical repeat on the texture. The plain top
+   * and bottom can then join the other plain parts in mergeStaticParts. */
   function addHouseWalls(g, w, h, d, wall) {
     var bay = 3;
     var facade = facadeMat(bay, h, wall, { bay: bay });
@@ -819,8 +819,8 @@
     geo.clearGroups();
     var plain = geo.clone();
     var indices = geo.index.array;
-    plain.setIndex(new THREE.BufferAttribute(indices.slice(12, 30), 1));
-    geo.setIndex(Array.from(indices.slice(0, 12)).concat(Array.from(indices.slice(30))));
+    plain.setIndex(new THREE.BufferAttribute(indices.slice(12, 24), 1));
+    geo.setIndex(Array.from(indices.slice(0, 12)).concat(Array.from(indices.slice(24))));
     var uv = geo.attributes.uv;
     for (var i = 0; i < uv.count; i++) {
       var width = i < 8 ? d : w;
@@ -849,9 +849,13 @@
     var roof = gableRoof(W, D, 2.2 + ((hsh >> 17) % 2) * 0.8, mat(roofC, 0.7), alongX);
     roof.position.y = H;
     g.add(roof);
+    /* odd bay count: the door stands in the middle window's bay */
+    var bays = Math.max(1, Math.round(W / 3));
+    if (bays % 2) {
+      var floorH = H / Math.max(1, Math.round(H / 3));
+      g.add(box(W / bays * 0.66, floorH * 0.88, 0.04, mat(wall, 0.8), 0, floorH * 0.07, D / 2 + 0.01));
+    }
     g.add(door(1.2, 2.2, '#5a4a3a', '+z', W, D, 0));
-    g.add(windowPane(1.3, 1.2, '+z', W, D, -W / 4, 1.4, '#f0ece0'));
-    g.add(windowPane(1.3, 1.2, '+z', W, D, W / 4, 1.4, '#f0ece0'));
     if ((hsh >> 19) % 2 === 0) {
       g.add(box(0.8, 1.8, 0.8, mat('#8a5a4a', 0.8), W / 4, H + 1, -D / 4));
     }
