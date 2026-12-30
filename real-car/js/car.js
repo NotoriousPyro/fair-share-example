@@ -60,6 +60,14 @@
  *   them each frame, push the car out, remove the into-wall velocity
  *   component (slide along the wall) and report RC.audio.crash with an
  *   intensity from the impact speed. Moving traffic is not included.
+ * - Ride height: the car rides at the height of the ground below it. A
+ *   ray straight down under each wheel, tested only against the raised
+ *   pavement meshes (userData.kind 'sidewalk' from RC.roads.build —
+ *   kerb strips and corner arcs), lifts the car onto the 0.15 m kerb
+ *   and settles it back on the road, smoothed so the climb reads as
+ *   suspension travel. Every other surface (road ribbons, junction
+ *   patches, gravel shoulders, grass) sits within 2.5 cm of y=0 and
+ *   keeps the old height.
  *
  * Visuals: the exterior is RC.models.sedan() (wheels spin with speed
  * and the front wheels steer, via their userData). The cockpit
@@ -121,6 +129,8 @@ RC.car = (function () {
   var CRASH_MIN_IMPACT = 1.2;       /* m/s into the wall before a sound */
   var CRASH_REPORT_GAP = 0.3;       /* s between crash reports in one contact */
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
+  var GROUND_LERP = 10;             /* 1/s ride-height smoothing toward the ground below */
+  var WHEEL_TRACK = 0.75;           /* half track, m: lateral offset of the ground samples */
 
   var tuning = DEFAULTS;
   var root = null;
@@ -134,6 +144,9 @@ RC.car = (function () {
   var sliding = false;          /* handbrake slide not caught yet */
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
+  var kerbMeshes = null;        /* raised pavement meshes, built lazily */
+  var groundRay = null;         /* downward ray for the ground-height query */
+  var groundFrom = null, groundDown = null;
   var lastCrashReport = -1;
 
   var state = {
@@ -207,6 +220,43 @@ RC.car = (function () {
         bound: Math.sqrt(hx * hx + hz * hz) + CAR_AXLE + CAR_RADIUS + 1
       });
     });
+  }
+
+  /* Raised pavement meshes — kerb strips and corner arcs — collected
+     once from the world subtree: RC.roads.build tags them userData.kind
+     'sidewalk'. Every other driveable surface (road ribbons, junction
+     patches, gravel shoulders, grass) sits within 2.5 cm of y=0, so
+     only these change the height the car rides at. */
+  function collectKerbMeshes() {
+    var scene = root && root.parent;
+    var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
+    if (!world) return;                       /* world not built yet: retry */
+    kerbMeshes = [];
+    scene.updateMatrixWorld(true);
+    world.traverse(function (o) {
+      if (o.isMesh && o.userData && o.userData.kind === 'sidewalk') {
+        kerbMeshes.push(o);
+      }
+    });
+  }
+
+  /* Height of the ground under a point: a ray straight down from above
+     the car against the kerb meshes only, so junction patches, trimmed
+     strip ends and corner arcs answer exactly. 0 when nothing raised
+     is below the point. */
+  function groundHeight(x, z) {
+    if (!kerbMeshes) collectKerbMeshes();
+    if (!kerbMeshes || !kerbMeshes.length) return 0;
+    if (!groundRay) {
+      groundFrom = new THREE.Vector3();
+      groundDown = new THREE.Vector3(0, -1, 0);
+      groundRay = new THREE.Raycaster();
+    }
+    groundRay.set(groundFrom.set(x, 2, z), groundDown);
+    groundRay.near = 0;
+    groundRay.far = 4;
+    var hits = groundRay.intersectObjects(kerbMeshes, false);
+    return hits.length ? hits[0].point.y : 0;
   }
 
   /* Two collision circles along the heading against the static
@@ -349,6 +399,7 @@ RC.car = (function () {
 
   function reset(pos, heading) {
     state.pos.copy(pos);
+    state.pos.y = groundHeight(state.pos.x, state.pos.z);
     state.heading = heading || 0;
     state.speed = 0;
     state.rpm = IDLE_RPM;
@@ -479,6 +530,20 @@ RC.car = (function () {
     /* static obstacles: push out, slide along, report the impact */
     if (!obstacles) buildObstacles();
     if (obstacles) resolveImpacts();
+
+    /* ride at the height of the ground below: sample the raised
+       pavement under each wheel and smooth toward the highest, so the
+       car climbs the kerb wheels-first and settles back on the road */
+    var gfx = -sinH, gfz = -cosH, grx = cosH, grz = -sinH;
+    var hTarget = 0;
+    for (var gs = -1; gs <= 1; gs += 2) {
+      for (var gt = -1; gt <= 1; gt += 2) {
+        hTarget = Math.max(hTarget, groundHeight(
+          state.pos.x + gfx * CAR_AXLE * gs + grx * WHEEL_TRACK * gt,
+          state.pos.z + gfz * CAR_AXLE * gs + grz * WHEEL_TRACK * gt));
+      }
+    }
+    state.pos.y += (hTarget - state.pos.y) * Math.min(1, dt * GROUND_LERP);
 
     /* speed over the ground, slide included — the skid audio reads this;
        forward speed alone collapses once the car is sideways */
