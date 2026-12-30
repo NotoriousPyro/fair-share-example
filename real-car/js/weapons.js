@@ -672,10 +672,11 @@ RC.weapons = (function () {
        the reserved rect — mirror the button to the clear left edge */
     fireRectFoot = { x: 0.04, y: fireRect.y, w: fireRect.w, h: fireRect.h };
     /* Short portrait screens put the dash top inside the full-height
-       foot rect. Same left/top/width, but the button ends at 67% of the
-       viewport, above the dash; tall phones keep the full rect. */
-    fireRectFootShort = { x: fireRectFoot.x, y: fireRectFoot.y,
-      w: fireRectFoot.w, h: Math.min(fireRectFoot.h, 0.67 - fireRectFoot.y) };
+       foot rect. Same left/width, 1% lower so Walk and Fire have a gap,
+       and ending at 67% of the viewport above the dash; tall phones
+       keep the full rect. */
+    fireRectFootShort = { x: fireRectFoot.x, y: fireRectFoot.y + 0.01,
+      w: fireRectFoot.w, h: Math.min(fireRectFoot.h, 0.66 - fireRectFoot.y) };
     var rect = fireRect;
     fireBtn = document.createElement('button');
     fireBtn.id = 'btn-fire';
@@ -706,7 +707,7 @@ RC.weapons = (function () {
     var onFoot = !!(ps && ps.mode === 'foot');
     var tall = window.innerHeight > window.innerWidth;
     /* Below 800px tall the full foot rect reaches the dash; the short
-       rect keeps its top and trims only its height. */
+       rect moves the top down slightly and trims the height. */
     var shortFoot = onFoot && tall && window.innerHeight < 800;
     var r = (onFoot && tall && fireRectFoot) ?
       (shortFoot && fireRectFootShort ? fireRectFootShort : fireRectFoot) : fireRect;
