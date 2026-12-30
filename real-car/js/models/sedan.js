@@ -312,6 +312,26 @@
         object.receiveShadow = true;
       }
     });
+
+    /* Soft contact shadow blob under the body, same recipe as the packed
+     * sedan below: the road sits at y = 0.02 and carries a draw-time
+     * polygonOffset, so the plane sits above the road and pushes closer
+     * in depth to win the tie. Added after the shadow traverse so the
+     * blob itself casts and receives nothing. */
+    var size = group.userData.size;
+    var shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(size.x * 1.5, size.z * 1.45),
+      new THREE.MeshBasicMaterial({
+        map: contactShadowTexture(), transparent: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8
+      })
+    );
+    shadow.name = 'contact-shadow';
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.04;
+    shadow.renderOrder = 1;
+    group.add(shadow);
+
     return group;
   }
 
