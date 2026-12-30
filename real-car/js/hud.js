@@ -35,6 +35,7 @@ RC.hud = (function () {
   var speedNeedle = null;
   var speedArc = null;
   var speedGauge = null;
+  var gaugeMaxKmh = 220;
   var mapCanvas = null;
   var mapContext = null;
   var lastMapDraw = 0;
@@ -179,7 +180,50 @@ RC.hud = (function () {
     return b;
   }
 
+  /* On foot the four bottom pedals still drive walking (player.js reads
+     the same touch state), but the on-foot camera frames the kid
+     center-bottom, right behind the driving-mode rects (the pedals
+     covered the player's legs). Foot mode narrows them and pushes them to
+     the corners so the center stays clear; driving mode restores the
+     inputMap rects. */
+  var FOOT_RECTS = {
+    steeringLeft: { x: 0.02, y: 0.85, w: 0.15, h: 0.11 },
+    steeringRight: { x: 0.19, y: 0.85, w: 0.15, h: 0.11 },
+    brake: { x: 0.66, y: 0.85, w: 0.15, h: 0.11 },
+    gas: { x: 0.83, y: 0.85, w: 0.15, h: 0.11 }
+  };
+  var PEDAL_IDS = {
+    steeringLeft: 'btn-left',
+    steeringRight: 'btn-right',
+    brake: 'btn-brake',
+    gas: 'btn-gas'
+  };
+
+  function applyFootRects(onFoot) {
+    var touch = (RC.data && RC.data.inputMap && RC.data.inputMap.touch) || {};
+    for (var name in PEDAL_IDS) {
+      var b = document.getElementById(PEDAL_IDS[name]);
+      if (!b) continue;
+      var r = onFoot ? FOOT_RECTS[name] : touch[name];
+      if (!r) continue;
+      b.style.setProperty('--rect-x', (r.x * 100) + '%');
+      b.style.setProperty('--rect-y', (r.y * 100) + '%');
+      b.style.setProperty('--rect-w', (r.w * 100) + '%');
+      b.style.setProperty('--rect-h', (r.h * 100) + '%');
+    }
+  }
+
   function buildGauge(dash) {
+    /* Full scale mirrors the cockpit dial: at least 220 km/h, because
+       with both engine tiers the car tops out near 209 and the gauge is
+       built before any purchase, so the derived value alone would pin
+       the needle at top speed. */
+    gaugeMaxKmh = 220;
+    if (RC.data && RC.data.tuning && RC.data.tuning.car &&
+        RC.data.tuning.car.maxSpeed) {
+      gaugeMaxKmh = Math.max(220,
+        Math.ceil(RC.data.tuning.car.maxSpeed * 3.6 / 20) * 20);
+    }
     speedGauge = svgEl('svg', {
       viewBox: '0 0 160 140',
       'class': 'speedo',
@@ -201,8 +245,11 @@ RC.hud = (function () {
     });
     speedGauge.appendChild(speedArc);
 
-    for (var i = 0; i <= 8; i++) {
-      var degrees = -120 + i * 30;
+    /* Ticks every 20 km/h, long every 40 — the same marking step the
+       cockpit dial face uses above 160 full scale. */
+    var majorKmh = gaugeMaxKmh > 160 ? 40 : 20;
+    for (var i = 0; i * (majorKmh / 2) <= gaugeMaxKmh; i++) {
+      var degrees = -120 + (i * (majorKmh / 2) / gaugeMaxKmh) * 240;
       var angle = degrees * Math.PI / 180;
       var inner = i % 2 === 0 ? 48 : 52;
       speedGauge.appendChild(svgEl('line', {
@@ -213,31 +260,31 @@ RC.hud = (function () {
         'class': 'speedo-tick'
       }));
     }
-    /* Needle before labels: at 0/60/120 km/h the needle points straight
-       at a label, and drawing it on top obscured the label text. Labels
-       carry a dark stroke outline (paint-order: stroke) so they stay
-       readable over the needle. Label y-center is 90, matching the
-       needle pivot and tick origin — the old 93 sat the labels ~4
-       degrees off the needle direction. */
+    /* Needle before labels: at a labelled speed the needle points
+       straight at a label, and drawing it on top obscured the label
+       text. Labels carry a dark stroke outline (paint-order: stroke)
+       so they stay readable over the needle. Label y-center is 90,
+       matching the needle pivot and tick origin — the old 93 sat the
+       labels ~4 degrees off the needle direction. */
     speedNeedle = svgEl('line', {
       x1: 80,
       y1: 90,
       x2: 80,
-      y2: 36,
+      y2: 46,
       'class': 'speedo-needle',
       transform: 'rotate(-120 80 90)'
     });
     speedGauge.appendChild(speedNeedle);
-    [['0', -120], ['60', 0], ['120', 120]].forEach(function (item) {
-      var angle = item[1] * Math.PI / 180;
+    for (var lv = 0; lv <= gaugeMaxKmh; lv += majorKmh) {
+      var langle = (-120 + (lv / gaugeMaxKmh) * 240) * Math.PI / 180;
       var label = svgEl('text', {
-        x: 80 + Math.sin(angle) * 39,
-        y: 90 - Math.cos(angle) * 39,
+        x: 80 + Math.sin(langle) * 39,
+        y: 90 - Math.cos(langle) * 39,
         'class': 'speedo-text'
       });
-      label.textContent = item[0];
+      label.textContent = String(lv);
       speedGauge.appendChild(label);
-    });
+    }
     speedGauge.appendChild(svgEl('circle', {
       cx: 80,
       cy: 90,
@@ -301,6 +348,10 @@ RC.hud = (function () {
     controlsEl.style.display = 'none';
     var box = el('div', 'menu-box controls-box');
     box.appendChild(el('h1', 'title', 'Controls'));
+    /* The sections scroll between the fixed title and the fixed Back
+       footer, so no row ever hides under the Back button. */
+    var scroll = el('div', 'controls-scroll');
+    box.appendChild(scroll);
 
     phoneSection = el('section', 'controls-section');
     phoneSection.appendChild(el('h2', '', 'Phone'));
@@ -316,7 +367,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Fire', 'Fire button'));
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
     phoneSection.appendChild(controlRow('Buy ammo', 'Buy button in shop range'));
-    box.appendChild(phoneSection);
+    scroll.appendChild(phoneSection);
 
     computerSection = el('section', 'controls-section');
     computerSection.appendChild(el('h2', '', 'Computer'));
@@ -333,14 +384,9 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Reload', 'R'));
     computerSection.appendChild(controlRow('Buy ammo', 'E, in shop range'));
     computerSection.appendChild(el('p', 'help', 'Look around works in chase view and recenters after release.'));
-    box.appendChild(computerSection);
+    scroll.appendChild(computerSection);
 
-    var backBtn = button('btn-controls-back', 'Back', 'big-btn', closeControls);
-    backBtn.style.order = '2';
-    /* short landscape screens scroll this card; keep Back in sight */
-    backBtn.style.position = 'sticky';
-    backBtn.style.bottom = '0';
-    box.appendChild(backBtn);
+    box.appendChild(button('btn-controls-back', 'Back', 'big-btn', closeControls));
     controlsEl.appendChild(box);
     document.body.appendChild(controlsEl);
     syncDeviceSections();
@@ -690,27 +736,36 @@ RC.hud = (function () {
       mapContext.stroke();
     });
 
+    /* Marker and dart scale with the map: at whole-graph zoom a city
+       block is ~17px, so the old fixed sizes (marker r7, dart 14px)
+       swallowed the road they sat on and hung off the grid edge. */
+    /* Never smaller on the screen than a person can see: the canvas is
+       shown shrunk (most on phones), so the lower limits are in CSS px. */
+    var shrink = mapContext.canvas.width / (mapContext.canvas.clientWidth || mapContext.canvas.width);
+    var markerR = Math.max(3 * shrink, Math.min(7, 26 * scale));
     if (showMarker) {
       var target = project(marker);
       mapContext.fillStyle = '#ffd54a';
       mapContext.strokeStyle = '#17202a';
-      mapContext.lineWidth = 2;
+      mapContext.lineWidth = Math.max(1, markerR * 0.3);
       mapContext.beginPath();
-      mapContext.arc(target.x, target.y, 7, 0, Math.PI * 2);
+      mapContext.arc(target.x, target.y, markerR, 0, Math.PI * 2);
       mapContext.fill();
       mapContext.stroke();
     }
 
     var player = project(carState.pos);
+    var dart = Math.max(11 / 18 * shrink, Math.min(1, 2.7 * scale));   /* 18 units long */
     mapContext.save();
     mapContext.translate(player.x, player.y);
     /* Heading 0 drives north (-Z), which is up on this map (screen y
        follows world z), so the dart rotates by -heading; the old
        PI - heading pointed it exactly opposite the car's travel. */
     mapContext.rotate(-(carState.heading || 0));
+    mapContext.scale(dart, dart);
     mapContext.fillStyle = '#62d9ff';
     mapContext.strokeStyle = '#06121a';
-    mapContext.lineWidth = 1.5;
+    mapContext.lineWidth = 1.2 / dart;
     mapContext.beginPath();
     mapContext.moveTo(0, -10);
     mapContext.lineTo(7, 8);
@@ -893,7 +948,10 @@ RC.hud = (function () {
     /* On foot the driving instruments step aside (style.css body.on-foot):
        no speedo, speed or gear to read, and the phone Handbrake button
        becomes the Walk modifier it actually is (player.js: Shift walks);
-       the Horn button hides there (style.css) — it drives nothing on foot. */
+       the Horn button hides there (style.css) — it drives nothing on foot.
+       The four bottom pedals still drive walking (player.js reads the
+       same touch state), so foot mode narrows them and pushes them to
+       the corners, leaving the center clear where the kid stands. */
     var ps = RC.player && RC.player.state;
     var onFoot = !!(ps && ps.mode === 'foot');
     if (onFoot !== lastOnFoot) {
@@ -902,6 +960,7 @@ RC.hud = (function () {
       if (handbrakeLabelEl) {
         handbrakeLabelEl.textContent = onFoot ? 'Walk' : 'Handbrake';
       }
+      applyFootRects(onFoot);
     }
     /* First play shows the controls once, never over the menu. */
     if (!controlsOffered && !RC.save.load().controlsSeen &&
@@ -910,7 +969,7 @@ RC.hud = (function () {
       openControls();
     }
     var kmh = Math.round(Math.abs(carState.speed) * 3.6);
-    var fraction = Math.max(0, Math.min(1, kmh / 120));
+    var fraction = Math.max(0, Math.min(1, kmh / gaugeMaxKmh));
     speedEl.textContent = String(kmh);
     speedNeedle.setAttribute('transform', 'rotate(' + (-120 + fraction * 240) + ' 80 90)');
     speedArc.setAttribute('stroke-dashoffset', String(100 - fraction * 100));
@@ -1047,22 +1106,55 @@ RC.hud = (function () {
   function placeActionButtons() {
     if (!reloadBtn || !buyBtn) return;
     var short = shortLayout();
-    var size = short ? '44px' : '64px';
+    var sizePx = short ? 44 : 64;
+    var gap = short ? 48 : 76;
+    var sideBySide = false;
     var top = short ? 42 : Math.round(window.innerHeight * 0.34);
     /* on short portrait screens the mission pill (up to three lines)
        reaches into the 34% row: start the buttons below it */
     var pb = short ? 0 : pillBottom();
     if (pb + 10 > top) top = Math.round(pb + 10);
-    var key = window.innerWidth + 'x' + window.innerHeight + '|' + short + '|' + top + '|' + size;
+    if (!short) {
+      /* Keep the stack clear of the Handbrake/Horn row (inputMap touch
+         rects): at 360x640 the 34% row reaches into it and Buy used to
+         lie over Handbrake. Shrink and stay above it - below that row are
+         the dash and, on foot, Fire; when the pill leaves no stacked
+         room, the two buttons share one row. */
+      var touch = (RC.data && RC.data.inputMap && RC.data.inputMap.touch) || {};
+      var hb = touch.handbrakeButton;
+      if (hb) {
+        var hbTop = hb.y * window.innerHeight;
+        if (top + gap + sizePx > hbTop - 2) {
+          sizePx = 44;
+          gap = 48;
+          var above = Math.round(hbTop - 8 - gap - sizePx);
+          if (above >= pb + 10) {
+            top = Math.max(Math.round(pb + 10), above);
+          } else {
+            /* A three-line pill leaves no room for a stacked pair above
+               the Handbrake row: keep the 44px targets and put Reload and
+               Buy side by side in one row under the pill. */
+            top = Math.round(pb + 10);
+            sideBySide = true;
+          }
+        }
+      }
+    }
+    var size = sizePx + 'px';
+    var key = window.innerWidth + 'x' + window.innerHeight + '|' + short + '|' + top + '|' + size +
+      '|' + gap + '|' + (sideBySide ? 1 : 0);
     if (key === lastPlaceKey) return;
     lastPlaceKey = key;
     reloadBtn.style.top = top + 'px';
-    buyBtn.style.top = (top + (short ? 48 : 76)) + 'px';
+    buyBtn.style.top = (sideBySide ? top : top + gap) + 'px';
+    /* side by side the pair ends at 100px, left of the car list (28vw) */
+    reloadBtn.style.left = (sideBySide ? 8 : 14) + 'px';
+    buyBtn.style.left = (sideBySide ? 8 + sizePx + 4 : 14) + 'px';
     var btns = [reloadBtn, buyBtn];
     for (var i = 0; i < btns.length; i++) {
       btns[i].style.width = size;
       btns[i].style.height = size;
-      btns[i].style.fontSize = short ? '11px' : '13px';
+      btns[i].style.fontSize = sizePx === 44 ? '11px' : '13px';
     }
   }
 

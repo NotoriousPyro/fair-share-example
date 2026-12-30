@@ -432,6 +432,377 @@
     };
   }
 
+  /* ---- rear lamp and trunk shading refinement (build-time, draw-neutral) ----
+   *
+   * The packed photogrammetry sedan carries two defects this repairs without
+   * changing triangle or draw counts. The taillight triangles were classified
+   * per triangle at prep time, so the lamp patches have ragged asymmetric
+   * boundaries and stray fragments; the mesh keeps its exact footprint (it
+   * plugs holes in the body shell) and the lamp shape is defined per vertex
+   * instead, the material blending body paint outside it. The scan's vertex
+   * normals carry low-frequency waves that read as a crumpled trunk lid from
+   * the chase camera; a position-welded blur of the normal field irons them
+   * out. */
+
+  var lampFixCache = {};   /* colormap uuid -> { tex } */
+
+  function vkey(x, y, z) { return x.toFixed(4) + ',' + y.toFixed(4) + ',' + z.toFixed(4); }
+  function vsub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function vdot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function vnorm(a) {
+    var l = Math.sqrt(vdot(a, a)) || 1;
+    return [a[0] / l, a[1] / l, a[2] / l];
+  }
+
+  /* The lamp shape is drawn per pixel, not per triangle or vertex: the scan's
+   * triangles there are 10 cm wide, so any mask they carry stays jagged. One
+   * rounded rectangle in model space (seen from behind, mirrored left/right)
+   * is painted on the lamp mesh AND on the body around it, so it does not
+   * matter where the lamp triangles end. */
+  function lampShader(shader) {
+    shader.vertexShader = 'varying vec3 vLampPos;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n\tvLampPos = position;');
+    shader.fragmentShader = 'varying vec3 vLampPos;\n' +
+      /* signed distance to the lamp outline, metres, negative inside */
+      'float lampDist() {\n' +
+      '\tvec2 q = abs(vec2(abs(vLampPos.x) - 0.655, vLampPos.y - 0.05)) - vec2(0.135, 0.06);\n' +
+      '\treturn length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.03;\n}\n' +
+      shader.fragmentShader
+        .replace('#include <map_fragment>',
+          '#include <map_fragment>\n\tfloat lampD = lampDist();\n' +
+          '\tfloat lampAA = max(fwidth(lampD), 0.002);\n' +
+          '\tfloat lampBezel = 1.0 - smoothstep(-lampAA, lampAA, lampD - 0.012);\n' +
+          '\tlampBezel *= step(1.6, vLampPos.z);   // the rear end only\n' +
+          '\tfloat lampLens = (1.0 - smoothstep(-lampAA, lampAA, lampD)) * step(1.6, vLampPos.z);\n' +
+          '\tdiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012), lampBezel);\n' +
+          '\tdiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.02, 0.03), lampLens);')
+        .replace('#include <emissivemap_fragment>',
+          '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= lampLens;');
+  }
+
+  function rasterUVTriangle(mask, TS, flipY, a, b, c) {
+    function px(u, v) {
+      var x = u * TS, y = (flipY ? 1 - v : v) * TS;
+      return [((x % TS) + TS) % TS, ((y % TS) + TS) % TS];
+    }
+    var A = px(a[0], a[1]), B = px(b[0], b[1]), C = px(c[0], c[1]);
+    var minx = Math.floor(Math.min(A[0], B[0], C[0])) - 1;
+    var maxx = Math.ceil(Math.max(A[0], B[0], C[0])) + 1;
+    var miny = Math.floor(Math.min(A[1], B[1], C[1])) - 1;
+    var maxy = Math.ceil(Math.max(A[1], B[1], C[1])) + 1;
+    var v0x = B[0] - A[0], v0y = B[1] - A[1];
+    var v1x = C[0] - A[0], v1y = C[1] - A[1];
+    var den = v0x * v1y - v1x * v0y;
+    if (Math.abs(den) < 1e-12) return;
+    for (var y = miny; y <= maxy; y++) {
+      for (var x = minx; x <= maxx; x++) {
+        var v2x = x + 0.5 - A[0], v2y = y + 0.5 - A[1];
+        var wb = (v2x * v1y - v1x * v2y) / den;
+        var wc = (v0x * v2y - v2x * v0y) / den;
+        var wa = 1 - wb - wc;
+        if (wa < -0.002 || wb < -0.002 || wc < -0.002) continue;
+        var xi = ((x % TS) + TS) % TS, yi = ((y % TS) + TS) % TS;
+        mask[yi * TS + xi] = 1;
+      }
+    }
+  }
+
+  function dilateMask(mask, TS, r) {
+    var out = new Uint8Array(TS * TS);
+    for (var y = 0; y < TS; y++) {
+      for (var x = 0; x < TS; x++) {
+        if (!mask[y * TS + x]) continue;
+        for (var dy = -r; dy <= r; dy++) {
+          for (var dx = -r; dx <= r; dx++) {
+            var yy = y + dy, xx = x + dx;
+            if (yy >= 0 && yy < TS && xx >= 0 && xx < TS) out[yy * TS + xx] = 1;
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /* Inpainted copy of the colormap: the texels under the taillight footprint
+   * keep the photo's red lens fragments (protected at prep time), which read
+   * as dark red stains once the lamp shape no longer covers them. Diffusion
+   * inpainting from the surrounding paint texels blends the footprint into
+   * the body. Cached per colormap; the edit is instance-independent. */
+  function inpaintedColormap(origTex, lampMeshes) {
+    var img = origTex.image;
+    var TS = img.width;
+    var canvas = document.createElement('canvas');
+    canvas.width = canvas.height = TS;
+    var ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, TS, TS);
+    var imageData = ctx.getImageData(0, 0, TS, TS);
+    var d = imageData.data;
+    var foot = new Uint8Array(TS * TS);
+    lampMeshes.forEach(function (m) {
+      var g = m.geometry, uv = g.attributes.uv, idx = g.index;
+      var n = idx ? idx.count / 3 : uv.count / 3;
+      for (var t = 0; t < n; t++) {
+        var ia = idx ? idx.getX(t * 3) : t * 3;
+        var ib = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        var ic = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        rasterUVTriangle(foot, TS, origTex.flipY,
+          [uv.getX(ia), uv.getY(ia)],
+          [uv.getX(ib), uv.getY(ib)],
+          [uv.getX(ic), uv.getY(ic)]);
+      }
+    });
+    var dil = dilateMask(foot, TS, 3);
+    /* pre-fill from non-dilated neighbours, then diffuse inward */
+    for (var y = 1; y < TS - 1; y++) {
+      for (var x = 1; x < TS - 1; x++) {
+        var i = y * TS + x;
+        if (!dil[i]) continue;
+        var sum = [0, 0, 0], cnt = 0;
+        [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (nb) {
+          var j = (y + nb[1]) * TS + (x + nb[0]);
+          if (dil[j]) return;
+          sum[0] += d[j * 4]; sum[1] += d[j * 4 + 1]; sum[2] += d[j * 4 + 2];
+          cnt++;
+        });
+        if (cnt) {
+          d[i * 4] = sum[0] / cnt;
+          d[i * 4 + 1] = sum[1] / cnt;
+          d[i * 4 + 2] = sum[2] / cnt;
+        }
+      }
+    }
+    for (var it = 0; it < 80; it++) {
+      var next = new Float32Array(TS * TS * 3);
+      for (var y2 = 1; y2 < TS - 1; y2++) {
+        for (var x2 = 1; x2 < TS - 1; x2++) {
+          var i2 = y2 * TS + x2;
+          if (!dil[i2]) continue;
+          for (var ch = 0; ch < 3; ch++) {
+            next[i2 * 3 + ch] = (d[(i2 - TS) * 4 + ch] + d[(i2 + TS) * 4 + ch] +
+              d[(i2 - 1) * 4 + ch] + d[(i2 + 1) * 4 + ch]) / 4;
+          }
+        }
+      }
+      for (var y3 = 1; y3 < TS - 1; y3++) {
+        for (var x3 = 1; x3 < TS - 1; x3++) {
+          var i3 = y3 * TS + x3;
+          if (!dil[i3]) continue;
+          for (var ch2 = 0; ch2 < 3; ch2++) d[i3 * 4 + ch2] = next[i3 * 3 + ch2];
+        }
+      }
+    }
+    ctx.putImageData(imageData, 0, 0);
+    var tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = origTex.flipY;
+    tex.wrapS = origTex.wrapS;
+    tex.wrapT = origTex.wrapT;
+    return tex;
+  }
+
+  /* The lamp meshes and the body-paint mesh of one built car. */
+  function lampParts(group) {
+    var lampMeshes = [], paintMesh = null;
+    group.traverse(function (o) {
+      if (!o.isMesh) return;
+      if (o.name.indexOf('taillight') === 0) lampMeshes.push(o);
+      if (o.name === 'body-paint') paintMesh = o;
+    });
+    return lampMeshes.length && paintMesh ?
+      { lamps: lampMeshes, paint: paintMesh } : null;
+  }
+
+  /* One skin, one material: the lamp triangles take the body's own
+   * material, so the shader paints the lens over both without a seam. */
+  function shareLampPaint(parts, shaderFn) {
+    parts.lamps.forEach(function (m) {
+      m.material.dispose();
+      m.material = parts.paint.material;
+    });
+    parts.paint.material.emissive.setRGB(1, 0.021, 0.021);
+    parts.paint.material.onBeforeCompile = shaderFn;   /* the same shape on the body around it */
+  }
+
+  /* Waits for the async jpeg colormap, then runs done(tex). Gives up
+   * after ~4 s, keeping the stock lamps when the colormap never arrives. */
+  function pollColormap(parts, done) {
+    var tries = 0;
+    (function poll() {
+      var mat = parts.paint.material;
+      var tex = mat && mat.map;
+      if (tex && tex.image && tex.image.complete !== false) { done(tex); return; }
+      if (++tries > 40) return;
+      setTimeout(poll, 100);
+    })();
+  }
+
+  /* Swaps the whole car onto the inpainted colormap so the old lamp
+   * footprint blends into the surrounding paint. */
+  function swapToInpainted(group, parts, origTex) {
+    if (origTex.userData.lampFixCopy) return;   /* already refined */
+    var entry = lampFixCache[origTex.uuid];
+    if (!entry) {
+      entry = lampFixCache[origTex.uuid] = {
+        tex: inpaintedColormap(origTex, parts.lamps)
+      };
+      entry.tex.userData.lampFixCopy = true;
+    }
+    group.traverse(function (o) {
+      if (o.isMesh && o.material && o.material.map === origTex) {
+        o.material.map = entry.tex;
+        o.material.needsUpdate = true;
+      }
+    });
+  }
+
+  /* Waits for the async jpeg colormap, then gives the lamp meshes their
+   * clean shape and swaps the whole car onto the inpainted colormap so the
+   * footprint blend matches the surrounding paint. Keeps the stock lamps
+   * when the colormap never arrives. */
+  function refineRearLamps(group) {
+    var parts = lampParts(group);
+    if (!parts) return;
+    pollColormap(parts, function (origTex) {
+      if (origTex.userData.lampFixCopy) return;   /* already refined */
+      shareLampPaint(parts, lampShader);
+      swapToInpainted(group, parts, origTex);
+    });
+  }
+
+  /* lampShader for a car whose paint geometry was moved into car space
+   * (refineSharedLamps below): subtract the offset again so the lens
+   * constants still land on the lamps. */
+  function offsetLampShader(off) {
+    var line = 'vLampPos = position - vec3(' + off.x.toFixed(4) + ',' +
+      off.y.toFixed(4) + ',' + off.z.toFixed(4) + ');';
+    return function (shader) {
+      lampShader(shader);
+      shader.vertexShader = shader.vertexShader.replace('vLampPos = position;', line);
+    };
+  }
+
+  /* The same rear-lamp refinement as the player car, for the traffic and
+   * parked sedans built in vehicles.js. It runs at build time, not when
+   * the colormap arrives: world.js merges a parked car's same-material
+   * meshes into one part right after the builder returns, and only a lamp
+   * that already shares the body paint joins that part (the world
+   * taillight batch never sees it). The lamp shader reads raw geometry
+   * positions while that merge bakes car space, so the paint meshes'
+   * geometry moves into car space here (the mesh position compensates and
+   * the car looks identical) and the shader wrapper subtracts the offset. */
+  function refineSharedLamps(group, model) {
+    var parts = lampParts(group);
+    if (!parts) return;
+    var off = model.position.clone();
+    shareLampPaint(parts, offsetLampShader(off));
+    /* Smooth before the geometry move: the signature then matches the
+     * player car's, so the blur is computed once and cached. */
+    smoothPaintNormals(model);
+    parts.lamps.concat([parts.paint]).forEach(function (m) {
+      m.geometry.translate(off.x, off.y, off.z);
+      m.position.sub(off);
+    });
+    pollColormap(parts, function (origTex) {
+      swapToInpainted(group, parts, origTex);
+    });
+  }
+
+  /* Position-welded blur of the body-paint normal field: the scan normals
+   * carry low-frequency waves that read as a crumpled trunk lid. The blur
+   * is deterministic per geometry content and every packed sedan build
+   * carries the same geometry, so the result is computed once and copied
+   * into later builds (signature: vertex count and first vertex per mesh). */
+  var smoothCache = {};
+
+  function smoothPaintNormals(model) {
+    var meshes = [];
+    /* body and lamps together: they are one skin, a seam would show */
+    model.traverse(function (o) {
+      if (o.isMesh && (o.name === 'body-paint' || o.name.indexOf('taillight') === 0)) meshes.push(o);
+    });
+    if (!meshes.length || meshes[0].geometry.userData.normalsSmoothed) return;
+    meshes[0].geometry.userData.normalsSmoothed = true;
+    var sig = meshes.map(function (m) {
+      var p = m.geometry.attributes.position;
+      return p.count + ':' + p.getX(0).toFixed(3) + ',' + p.getY(0).toFixed(3) + ',' + p.getZ(0).toFixed(3);
+    }).join('|');
+    var cached = smoothCache[sig];
+    if (cached) {
+      meshes.forEach(function (m, i) {
+        m.geometry.attributes.normal.array.set(cached[i]);
+        m.geometry.attributes.normal.needsUpdate = true;
+      });
+      return;
+    }
+    var R = 0.06, REAR_R = 0.22;   /* the trunk's waves are wider than the panel gaps elsewhere */
+    var weld = {}, uniq = [];
+    meshes.forEach(function (mesh) {
+      var pos = mesh.geometry.attributes.position, nrm = mesh.geometry.attributes.normal;
+      for (var i = 0; i < pos.count; i++) {
+        /* The scan folds the lip back through the rear quarter panel.
+           Fit the upper arch around the two wheel pivots (metres in
+           model space), tapering inward to clear the tyre. */
+        var x = Math.abs(pos.getX(i)), y = pos.getY(i) + 0.447, z = pos.getZ(i) - 1.277;
+        var radius = Math.sqrt(y * y + z * z);
+        if (x > 0.62 && y > 0.18 && radius > 0.32 && radius < 0.43) {
+          var lip = 0.35 + 0.04 * THREE.MathUtils.smoothstep(x, 0.75, 0.86);
+          pos.setY(i, y * lip / radius - 0.447);
+          pos.setZ(i, z * lip / radius + 1.277);
+        }
+        var k = vkey(pos.getX(i), pos.getY(i), pos.getZ(i));
+        var e = weld[k];
+        if (!e) {
+          e = weld[k] = { p: [pos.getX(i), pos.getY(i), pos.getZ(i)], n: [0, 0, 0], idx: [] };
+          uniq.push(e);
+        }
+        e.n[0] += nrm.getX(i); e.n[1] += nrm.getY(i); e.n[2] += nrm.getZ(i);
+        e.idx.push([nrm, i]);
+      }
+      pos.needsUpdate = true;
+      nrm.needsUpdate = true;
+    });
+    uniq.forEach(function (e) { e.n = vnorm(e.n); });
+    var cell = REAR_R, grid = {};
+    uniq.forEach(function (e, ui) {
+      var k = Math.floor(e.p[0] / cell) + ',' + Math.floor(e.p[1] / cell) + ',' + Math.floor(e.p[2] / cell);
+      (grid[k] = grid[k] || []).push(ui);
+    });
+    var out = uniq.map(function (e) {
+      var acc = [0, 0, 0], wsum = 0, r = e.p[2] > 1.3 ? REAR_R : R;
+      /* Continue the broad blur around the rear doors, excluding the
+         inward-facing wheel well so it cannot darken the side panel. */
+      var side = Math.abs(e.p[0]) > 0.73 && e.p[2] > 0.55 && e.p[2] < 1.87;
+      if (side) r = REAR_R;
+      var cx = Math.floor(e.p[0] / cell), cy = Math.floor(e.p[1] / cell), cz = Math.floor(e.p[2] / cell);
+      for (var dx = -1; dx <= 1; dx++) {
+        for (var dy = -1; dy <= 1; dy++) {
+          for (var dz = -1; dz <= 1; dz++) {
+            var list = grid[(cx + dx) + ',' + (cy + dy) + ',' + (cz + dz)];
+            if (!list) continue;
+            list.forEach(function (vi) {
+              var o = uniq[vi];
+              if (side && o.n[0] * Math.sign(e.p[0]) < 0.65) return;
+              var dd = vsub(o.p, e.p);
+              var dist = Math.sqrt(vdot(dd, dd));
+              if (dist > r) return;
+              var w = 1 - dist / r;
+              acc[0] += o.n[0] * w; acc[1] += o.n[1] * w; acc[2] += o.n[2] * w;
+              wsum += w;
+            });
+          }
+        }
+      }
+      return wsum > 0 ? vnorm(acc) : e.n;
+    });
+    uniq.forEach(function (e, ui) {
+      e.idx.forEach(function (at) { at[0].setXYZ(at[1], out[ui][0], out[ui][1], out[ui][2]); });
+    });
+    smoothCache[sig] = meshes.map(function (m) {
+      return Float32Array.from(m.geometry.attributes.normal.array);
+    });
+  }
+
   function packedSedan(options) {
     options = options || {};
     var color = options.color === undefined ? 0x9e2a2b : options.color;
@@ -608,6 +979,8 @@
     group.userData.headlightSpots = spots;
     group.userData.taillights = taillights;
     group.userData.licensePlate = plates;
+    smoothPaintNormals(model);
+    refineRearLamps(group);
     return group;
   }
 
@@ -616,4 +989,7 @@
   }
 
   window.RC.models.sedan = sedan;
+  /* Shared with vehicles.js: the same refinement for traffic and parked
+   * sedans, applied at build time so parked-car merging carries it. */
+  sedan.refineSharedLamps = refineSharedLamps;
 }());

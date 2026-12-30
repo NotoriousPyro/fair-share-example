@@ -75,7 +75,7 @@
  *   module setting mesh.userData.sirenActive = true on the dispatched
  *   vehicle (no other source; until dispatch exists, no vehicle has an
  *   active siren). A siren-active vehicle has right of way at lights
- *   (slows, proceeds when the box is clear) and same-lane traffic ahead
+ *   (keeps speed through a clear box) and same-lane traffic ahead
  *   of it yields (stops and pulls toward the edge) — both dormant until
  *   dispatch sets the flag. The yield is kept simple per the ruling: on a
  *   narrow country road (8 m) the car ahead stops and pulls over about a
@@ -814,23 +814,24 @@ RC.traffic = (function () {
     var halfLen = (v.mesh && v.mesh.userData && v.mesh.userData.size
       ? v.mesh.userData.size.z : 4.4) / 2;
     var stopDist = lineDist + 0.2 + 0.5 + halfLen;
+    v.sirenStopSpeed = null;
     if (distToNode < 45) {
       var light = lightFor(v, endNode, f);
       var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
       if (light !== 'green' && sirenOn) {
-        /* right of way (leader ruling): a siren-active vehicle does not
-           hold at red — it slows and proceeds when the box is clear,
-           waiting before the line only while another vehicle occupies
-           it. Dormant until dispatch sets userData.sirenActive. */
-        if (distToNode - halfLen > lineDist &&
-            distToNode <= stopDist + 0.3 && !boxClear(endNode, v, true)) {
-          v.progress = poly.len - stopDist;
-          if (v.progress < 0) v.progress = 0;
-          v.speed = 0;
-          placeVehicle(v);
-          return;
+        /* Only brake for vehicles in the junction. Share
+           this frame's braking limit with the police pursuit boost. */
+        if (distToNode - halfLen > lineDist && !boxClear(endNode, v, true)) {
+          var lineRoom = distToNode - stopDist;
+          if (lineRoom <= Math.max(0.3, v.speed * dt)) {
+            v.progress = Math.max(v.progress, poly.len - stopDist);
+            v.speed = 0;
+            placeVehicle(v);
+            return;
+          }
+          v.sirenStopSpeed = Math.sqrt(2 * BRAKE * lineRoom);
+          target = Math.min(target, v.sirenStopSpeed);
         }
-        target = Math.min(target, 5);
       } else if (light !== 'green') {
         if (distToNode - halfLen > lineDist) {
           /* nose still before the line: hold at the stop distance */
@@ -885,6 +886,18 @@ RC.traffic = (function () {
                 if (v.progress < 0) v.progress = 0;
               }
               v.speed = 0;
+              /* keep any avoidance swerve while holding here: this
+                 return skips the swerve-hold block below, and letting
+                 the swerve decay slides the stopped car sideways back
+                 into the player it swerved around */
+              var hpp = playerPos();
+              if (hpp && (v.swerve || 0) > 0.05) {
+                var hdx = hpp.x - v.x, hdz = hpp.z - v.z;
+                if (Math.sqrt(hdx * hdx + hdz * hdz) < 12 &&
+                    hdx * f.x + hdz * f.z > -8) {
+                  v.swerveTarget = v.swerve;
+                }
+              }
               placeVehicle(v);
               return;
             }
@@ -986,7 +999,34 @@ RC.traffic = (function () {
                  parked player ahead keeps its lane instead — the
                  overtake passes them, and the stop below still guards. */
               if (!parkedPlayerAhead && !turned && dodgeClear(v, f)) {
-                v.swerveTarget = Math.min(room, 1.2 + (3 - tStar) * 0.8);
+                var swerveWant = Math.min(room, 1.2 + (3 - tStar) * 0.8);
+                /* the swerve must actually clear him in the time left:
+                   after the shift the centres must stand a full body
+                   width apart, and the shift eases at 2.5 m/s, so a
+                   close course cannot develop it — a narrow road caps
+                   it below that anyway. Steering right without
+                   clearing only clips his corner, and the impact
+                   pushes his state sideways until the lane bounds
+                   below read him as clear and the car grinds through.
+                   When the swerve cannot clear, brake for him like
+                   for a stopped vehicle ahead; when even braking
+                   cannot stop in time, stop at once like the imminent
+                   stop below instead of grinding into him. */
+                var swerveCan = Math.min(swerveWant, (v.swerve || 0) + 2.5 * tStar);
+                var plAfter = plS2 + (v.swerve || 0) - swerveCan;
+                if (Math.abs(plAfter) < latHalf + 1.15) {
+                  var pd2 = Math.sqrt(rx2 * rx2 + rz2 * rz2);
+                  var stopCurve = Math.sqrt(2 * BRAKE * Math.max(0, pd2 - 5));
+                  if (v.speed > stopCurve + 0.5) {
+                    v.speed = 0;         /* too close to brake: stop at once */
+                    v.swerveTarget = v.swerve;   /* stop holding the swerve */
+                    placeVehicle(v);
+                    return;
+                  }
+                  target = Math.min(target, stopCurve);
+                } else {
+                  v.swerveTarget = swerveWant;
+                }
               }
               if (tStar < 0.6) {
                 v.speed = 0;         /* imminent: stop, holding the swerve */

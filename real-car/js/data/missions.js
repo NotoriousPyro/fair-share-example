@@ -166,6 +166,7 @@ RC.data.missions = {
       destination: "station",
       objectiveTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Corner Store Run", field: "Objective" },
       objectiveText: "Pick up Mara’s parcel on foot at the shop. Deliver it on foot at the station.",
+      drivingHintRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Corner Store Run", field: "Driving hint" },
       drivingHint: "Stop and press F or tap Exit to get out.",
       afterPickupTextRef: { doc: "mission-texts.md", section: "Additional quest briefs", card: "Corner Store Run", field: "After pickup" },
       afterPickupText: "Take the parcel to the station. Deliver it on foot.",
