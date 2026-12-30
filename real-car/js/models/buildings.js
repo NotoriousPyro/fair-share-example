@@ -276,7 +276,8 @@
     var t = texFrom(cv);
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(Math.max(1, Math.round(faceW / (bay * 2))), Math.max(1, Math.round(faceH / (bay * 2))));
+    /* half a pattern is one whole window, so the count per wall stays */
+    t.repeat.set(Math.max(1, Math.round(faceW / bay)) / 2, Math.max(1, Math.round(faceH / bay)) / 2);
     if (buildingBand === 'far') {
       return new THREE.MeshLambertMaterial({ map: t });
     }
