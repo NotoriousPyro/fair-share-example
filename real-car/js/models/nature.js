@@ -149,6 +149,53 @@
     return mesh;
   }
 
+  /* Merge transformed geometries that share one material into a single
+     BufferGeometry. Each item is {geo, matrix}; the matrix is baked into
+     the vertices (normals through the normal matrix), the inputs are
+     disposed, and the result keeps position/normal/uv plus the index. */
+  function mergeGeos(items) {
+    var vTotal = 0, iTotal = 0;
+    for (var a = 0; a < items.length; a++) {
+      var g = items[a].geo;
+      vTotal += g.attributes.position.count;
+      iTotal += g.index ? g.index.count : g.attributes.position.count;
+    }
+    var positions = new Float32Array(vTotal * 3);
+    var normals = new Float32Array(vTotal * 3);
+    var uvs = new Float32Array(vTotal * 2);
+    var indices = new (vTotal > 65535 ? Uint32Array : Uint16Array)(iTotal);
+    var v = new THREE.Vector3();
+    var nm = new THREE.Matrix3();
+    var vOff = 0, iOff = 0;
+    for (var m = 0; m < items.length; m++) {
+      var geo = items[m].geo, mat4 = items[m].matrix;
+      var pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
+      var index = geo.index;
+      var vCount = pos.count;
+      var iCount = index ? index.count : vCount;
+      nm.getNormalMatrix(mat4);
+      for (var i = 0; i < vCount; i++) {
+        var o3 = (vOff + i) * 3, o2 = (vOff + i) * 2;
+        v.fromBufferAttribute(pos, i).applyMatrix4(mat4);
+        positions[o3] = v.x; positions[o3 + 1] = v.y; positions[o3 + 2] = v.z;
+        v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
+        normals[o3] = v.x; normals[o3 + 1] = v.y; normals[o3 + 2] = v.z;
+        uvs[o2] = uv.getX(i); uvs[o2 + 1] = uv.getY(i);
+      }
+      for (var k = 0; k < iCount; k++) {
+        indices[iOff + k] = (index ? index.getX(k) : k) + vOff;
+      }
+      vOff += vCount; iOff += iCount;
+      geo.dispose();
+    }
+    var out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    out.setIndex(new THREE.BufferAttribute(indices, 1));
+    return out;
+  }
+
   function finish(group, name, size) {
     group.name = name;
     if (size) {
@@ -244,18 +291,28 @@
     return finish(group, 'silo', { length: 10, width: 10, height: 23 });
   }
 
-  /* fence(length): post-and-rail run along Z, variant doubles as length. */
+  /* fence(length): post-and-rail run along Z, variant doubles as length.
+     The posts and both rails share one wood material, so the whole run
+     merges into a single mesh: same boxes at the same positions, one
+     draw instead of one per post and rail. */
   function fence(length) {
     length = Math.max(1, Number(length) || 8);
     var group = new THREE.Group();
     var wood = standard({ color: 0x8b6545, roughness: 0.95 });
     var segments = Math.max(1, Math.ceil(length / 2));
+    var parts = [];
     for (var i = 0; i <= segments; i += 1) {
       var z = -length / 2 + i * length / segments;
-      box(group, 0.14, 1.2, 0.14, wood, 0, 0.6, z, 'fence_post_' + i);
+      parts.push({ geo: new THREE.BoxGeometry(0.14, 1.2, 0.14),
+        matrix: new THREE.Matrix4().makeTranslation(0, 0.6, z) });
     }
-    box(group, 0.10, 0.10, length, wood, 0, 0.45, 0, 'fence_rail_low');
-    box(group, 0.10, 0.10, length, wood, 0, 0.90, 0, 'fence_rail_high');
+    parts.push({ geo: new THREE.BoxGeometry(0.10, 0.10, length),
+      matrix: new THREE.Matrix4().makeTranslation(0, 0.45, 0) });
+    parts.push({ geo: new THREE.BoxGeometry(0.10, 0.10, length),
+      matrix: new THREE.Matrix4().makeTranslation(0, 0.90, 0) });
+    var mesh = new THREE.Mesh(mergeGeos(parts), wood);
+    mesh.name = 'fence_run';
+    group.add(mesh);
     return finish(group, 'fence', { length: length, width: 0.18, height: 1.2 });
   }
 
