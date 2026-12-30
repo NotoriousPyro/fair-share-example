@@ -619,11 +619,14 @@ RC.player = (function () {
         var swing = stride * f.rig.maxSwing;
         f.rig.legL.rotation.x = swing;
         f.rig.legR.rotation.x = -swing;
-        /* Lower the hips on extension. The skirt limits leg travel,
-           but both drivers can pump their arms through the full arc. */
+        /* Lower the hips on extension. Keep the folder carrier's
+           shorter walker swing so the sleeve and folder stay together. */
         f.mesh.position.y = 0.035 - 0.25 * swing * swing;
-        f.rig.armL.rotation.x = 0.5 - stride * 0.7;
-        f.rig.armR.rotation.x = 0.5 + stride * 0.7;
+        var carrying = f.rig.maxSwing < 0.4;
+        var lift = carrying ? 0 : 0.5;
+        var reach = (carrying ? swing : stride) * 0.7;
+        f.rig.armL.rotation.x = lift - reach;
+        f.rig.armR.rotation.x = lift + reach;
       }
       if (f.blob) {
         f.blob.position.set(f.mesh.position.x, 0.03, f.mesh.position.z);
