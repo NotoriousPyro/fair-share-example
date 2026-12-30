@@ -1713,8 +1713,10 @@ RC.car = (function () {
       var h = hits[i];
       if (!h.face) continue;
       /* a ray also meets hidden things: panels and wheels that are gone */
+      var shown = h.object;
+      while (shown && shown.visible && shown !== target) shown = shown.parent;
+      if (shown !== target || !target.visible) continue;
       var panel = panelOf(h.object);
-      if (panel && !panel.visible) continue;
       if (h.object.name === 'crashDent' || h.object.name === 'wallMark' ||
           h.object.name === 'looseWheel') continue;
       var q = h.object.getWorldQuaternion(new THREE.Quaternion());
