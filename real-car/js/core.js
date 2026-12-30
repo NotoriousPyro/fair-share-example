@@ -29,7 +29,8 @@ RC.core = (function () {
     }
   };
 
-  /* Weak-GPU quality mode: on software or integrated Intel renderers the
+  /* Weak-GPU quality mode: on software renderers, integrated Intel GPUs
+     or Windows' basic render driver (no graphics driver installed) the
      per-draw submission cost dominates the frame, so shadows off, a
      capped pixel ratio and no antialias keep the frame time sane.
      ?quality=low forces the mode on any machine, ?quality=high forces
@@ -47,7 +48,7 @@ RC.core = (function () {
         gl.getParameter(gl.RENDERER));
       var lose = gl.getExtension('WEBGL_lose_context');
       if (lose) lose.loseContext();
-      return /intel|software|llvmpipe|swiftshader/i.test(name);
+      return /intel|software|llvmpipe|swiftshader|basic render/i.test(name);
     } catch (e) {
       return false;
     }
