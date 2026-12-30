@@ -6,7 +6,7 @@
  * round start): it registers the enter/exit listener and puts the
  * player in the driving seat — rounds start in the car.
  *
- * An on-foot controller for the young kid of the intro story: walk and
+ * An on-foot controller for the teen of the intro story: walk and
  * run anywhere on the map, enter the nearest car within about 3 m,
  * exit anywhere (the car stays where it stands), and take parked or
  * moving cars, reporting the theft to the police wanted level.
@@ -43,7 +43,7 @@
  * Exit is refused while the car is still moving fast. reset() puts
  * the player, the mode, taken cars and fleeing drivers back.
  *
- * Casting: the player is a young kid — a child-scaled figure built
+ * Casting: the player is a teen, old enough to drive — a figure built
  * from the packed pedestrian (never the dad model, who exists only
  * seated, and never the unvetted kid models). The packed mesh is one
  * merged geometry welded at every hinge, so cutting it into parts
@@ -83,7 +83,7 @@ RC.player = (function () {
   var AIM_TURN = 10;          /* rad/s he turns onto the aim line while aiming */
   var ENTER_RADIUS = 3;        /* m, nearest car enter range */
   var EXIT_SIDE = 1.3;         /* m, step out to the driver (left) side */
-  var KID_HEIGHT = 1.25;       /* m, casting: the player is a young kid */
+  var KID_HEIGHT = 1.68;       /* m, casting: the player is a teen */
   var BOUNDS = 1150;           /* m, stay within the ground extents */
   var FLEE_SPEED = 3.6;        /* m/s, a jacked driver running away */
   var FLEE_TIME = 6;           /* s a fleeing driver stays visible */
@@ -1015,7 +1015,7 @@ RC.player = (function () {
     state.speed = 0;
     figure.position.copy(pos);
     var ground = groundAt(pos.x, pos.z);
-    figure.position.y = ground - 0.04 * seated - 0.55 * (1 - Math.cos(crouch * 0.5));
+    figure.position.y = ground - 0.27 * seated - 0.55 * (1 - Math.cos(crouch * 0.5));
     figure.rotation.set(0, heading, 0);
     if (rig) {
       if (rig.pistol) rig.pistol.visible = false;
