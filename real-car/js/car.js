@@ -900,6 +900,19 @@ RC.car = (function () {
     }
   }
 
+  /* A person hit is soft — the body yields, so unlike a wall there is
+     no push-out — but the impact is felt: a sharp speed loss, the
+     contact flag and the crash sound. pedestrians.js calls this when the car runs
+     a walker down; that module owns the fall and blood. */
+  function personImpact() {
+    var impact = Math.abs(state.speed);
+    state.speed *= 0.55;
+    state.contact = true;
+    if (impact > CRASH_MIN_IMPACT && RC.audio && typeof RC.audio.crash === 'function') {
+      RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
+    }
+  }
+
   function interpolate(c, v) {
     if (v <= c[0][0]) return c[0][1];
     for (var i = 1; i < c.length; i++) {
@@ -1579,6 +1592,8 @@ RC.car = (function () {
       }
     },
     setCockpitView: setCockpitView,
+    /* a walker run down: the felt half of the hit (pedestrians.js) */
+    personImpact: personImpact,
     /* parked cars can stand somewhere else after a round reset:
        collect the solid things again on the next update */
     refreshObstacles: function () { obstacles = null; },

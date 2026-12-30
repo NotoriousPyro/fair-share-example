@@ -90,8 +90,19 @@
  *   origin and the progress becomes 1-t — so a turn never jumps. If neither
  *   sidewalk path stays clear, the walker runs straight away and despawns
  *   out of sight.
- * - No interaction beyond the existing collision rules: walkers do not
- *   collide with the car or with each other.
+ * - The player's car is solid to walkers: running one down knocks the
+ *   walker over through the same onShot hook a shot uses (fall, flee
+ *   wave, shotDown guard), throws the body ahead of the front (aside
+ *   by a flank) where it slides to a stop, leaves a blood-splat mark
+ *   riding the wound, lets car.js feel the impact and reports the harm
+ *   to the police module through the same door a shooting uses
+ *   (personHarm with the victim type and honest witness counts), so
+ *   the instant-wanted rules apply to a walker run down. A body on the
+ *   ground is never driven through either: the car shoves it ahead and
+ *   off to the side and loses a little speed per fresh shove, so it
+ *   drives on past the body instead of over it. Walkers still do not
+ *   collide with each other, and traffic cars are out of this module's
+ *   scope.
  *
  * Determinism: no Math.random anywhere. Every draw is an fnv1a hash of
  * a stable slot id (the same PRNG convention as the data files), so
@@ -572,6 +583,8 @@ RC.pedestrians = (function () {
   var routes = null;       /* [{ route, slots: [slotId...] }] lazy cache */
   var lastShots = null;    /* shotsFired baseline for the flee watch */
   var time = 0;
+  var carBlood = [];       /* [{ sprite, root, local, until }] hit marks riding a wound */
+  var bloodScratch = null; /* scratch vector for the mark's world position */
 
   function hash01(str) {
     /* fnv1a -> [0,1): stable per id, the same convention as the data
@@ -1607,6 +1620,29 @@ RC.pedestrians = (function () {
     fall.angle = angle;
   }
 
+  /* A body hit by a car keeps the car's speed and slides to a stop. */
+  function slideBody(w, dt) {
+    var fall = w.fall;
+    var step = Math.min(fall.slide * dt, fall.room);
+    w.x += (fall.sx === undefined ? fall.dx : fall.sx) * step;
+    w.z += (fall.sz === undefined ? fall.dz : fall.sz) * step;
+    w.groundY = surfaceY(w.x, w.z);
+    w.root.position.x = w.x;
+    w.root.position.z = w.z;
+    fall.room -= step;
+    fall.slide = fall.room > 0 ? Math.max(0, fall.slide - SLIDE_DECEL * dt) : 0;
+  }
+
+  /* Free metres ahead of a thrown body, less the body's own length. */
+  function throwRoom(w, dx, dz) {
+    var world = scene() && scene().getObjectByName('world');
+    if (!world) return 30;
+    var ray = new THREE.Raycaster(new THREE.Vector3(w.x, w.groundY + 0.8, w.z),
+      new THREE.Vector3(dx, 0, dz), 0, 32);
+    var hit = ray.intersectObject(world, true)[0];
+    return hit ? Math.max(0, hit.distance - 1.9) : 30;
+  }
+
   function fleeState(w) {
     return { entry: w.entry, route: w.route, seg: w.seg, t: w.t,
       dir: w.dir, x: w.x, z: w.z };
@@ -1837,12 +1873,14 @@ RC.pedestrians = (function () {
 
   function stepWalker(w, dt) {
     if (w.down) {
-      /* Weapon hits tip the root in their own module; blast falls tip it
-         here while the limbs ease into the measured resting pose. */
+      /* Weapon hits tip the root in their own module; blast and car
+         falls tip it here (fall.tipRoot) while the limbs ease into the
+         measured resting pose. */
       var k = Math.min(1, (time - w.downAt) / FALL_SECONDS);
       var liftK = Math.sin(k * Math.PI / 2);
       if (w.fall) {
-        if (w.fall.blast) tipBlastFall(w, k);
+        if (w.fall.tipRoot) tipBlastFall(w, k);
+        if (w.fall.slide) slideBody(w, dt);
         var pose = w.fall.pose;
         restBone(w, 'spine', pose.spine, k);
         restBone(w, 'legL', pose.legs, k);
@@ -1855,7 +1893,8 @@ RC.pedestrians = (function () {
           restBone(w, 'folder', pose.folderRX, k);
           restBoneY(w, 'folder', pose.folderRY || 0, k);
         }
-        w.root.position.y = w.groundY + liftK * pose.lift;
+        w.root.position.y = w.groundY + liftK * pose.lift +
+          (w.fall.hop || 0) * 4 * k * (1 - k);
       } else {
         w.root.position.y = w.groundY + liftK * FALL_LIFT;
       }
@@ -2073,7 +2112,7 @@ RC.pedestrians = (function () {
       w.root.userData.shotDown = true;
       w.root.userData.onShot({ x: dx / len, z: dz / len });
       if (w.fall) {
-        w.fall.blast = true;
+        w.fall.tipRoot = true;   /* this module tips the root (below) */
         w.fall.angle = 0;
       }
     }
@@ -2280,6 +2319,200 @@ RC.pedestrians = (function () {
     return w;
   }
 
+  /* ---- the player's car vs walkers -------------------------------- */
+
+  var CAR_HIT_MIN_SPEED = 0.5;  /* m/s; a parked car never hits anyone */
+  var WALKER_RADIUS = 0.35;     /* m, the body a car can clip */
+  var SLIDE_DECEL = 9;          /* m/s2, a body on the road */
+  var BLOOD_MARK_SECONDS = 1.2; /* s the mark lingers at the wound */
+
+  /* Half extents of whatever the player drives plus the walker radius.
+     The own car's root carries no size, so it takes the sedan's. */
+  function carHalfSize() {
+    var car = RC.player && RC.player.state && RC.player.state.car;
+    var size = car && car.mesh && car.mesh.userData.size;
+    return {
+      across: (size ? size.x : 1.8) / 2 + WALKER_RADIUS,
+      along: (size ? size.z : 4.5) / 2 + WALKER_RADIUS
+    };
+  }
+
+  /* A blood-splat mark from the shared module, kept in the victim's
+     local space so it tips over with the body instead of hanging in
+     the air — the same convention the weapons module uses. */
+  function bloodMark(w, y) {
+    if (!RC.bloodSplat || typeof RC.bloodSplat.create !== 'function') return;
+    var sc = scene();
+    if (!sc) return;
+    var sprite = RC.bloodSplat.create();
+    sprite.position.set(w.x, y, w.z);
+    sprite.scale.setScalar(0.34);
+    sc.add(sprite);
+    w.root.updateMatrixWorld();
+    if (!bloodScratch) bloodScratch = new THREE.Vector3();
+    var local = w.root.worldToLocal(bloodScratch.set(w.x, y, w.z)).clone();
+    carBlood.push({ sprite: sprite, root: w.root, local: local,
+      until: time + BLOOD_MARK_SECONDS });
+  }
+
+  /* Once per frame: does the player's car overlap a standing walker?
+     The body yields, so the car is not pushed out — car.js feels the
+     impact instead — but the walker goes down along the car's travel
+     direction, exactly like a shot, and bystanders flee. */
+  function carHits() {
+    var cst = RC.car && RC.car.state;
+    if (!cst || typeof cst.heading !== 'number' || !cst.pos) return;
+    var speed = cst.speed || 0;
+    if (Math.abs(speed) < CAR_HIT_MIN_SPEED) return;
+    var half = carHalfSize();
+    var sinH = Math.sin(cst.heading), cosH = Math.cos(cst.heading);
+    /* heading convention: forward = (-sinH, -cosH), right = (cosH, -sinH) */
+    var sign = speed < 0 ? -1 : 1;
+    var dirX = -sinH * sign, dirZ = -cosH * sign;
+    for (var i = 0; i < walkers.length; i++) {
+      var w = walkers[i];
+      if (w.dead || w.down) continue;
+      var dx = w.x - cst.pos.x, dz = w.z - cst.pos.z;
+      var along = dx * -sinH + dz * -cosH;
+      var across = dx * cosH + dz * -sinH;
+      if (Math.abs(along) > half.along || Math.abs(across) > half.across) continue;
+      w.root.userData.shotDown = true;
+      /* Thrown ahead by the front, aside by a flank or a corner. */
+      var deep = half.along - along * sign;
+      var flank = deep > 0.8 + Math.abs(speed) * 0.06;
+      if (!flank) {   /* a fast car is already inside the body: meet it at the front */
+        w.x += dirX * deep;
+        w.z += dirZ * deep;
+        w.root.position.x = w.x;
+        w.root.position.z = w.z;
+      }
+      var push = across / half.across * (flank ? 2 : 0.5);
+      var hitX = dirX * (flank ? 0.4 : 1) + cosH * push;
+      var hitZ = dirZ * (flank ? 0.4 : 1) - sinH * push;
+      w.root.userData.onShot({ x: hitX, z: hitZ });
+      if (w.fall) {
+        /* the root tipping is driven here in stepWalker, as for blasts —
+           the weapons module only tips the roots of its own shot falls */
+        w.fall.tipRoot = true;
+        w.fall.angle = 0;
+        var pace = Math.abs(cst.speed);
+        w.fall.slide = flank ? 2.5 : Math.min(22, Math.max(3.5, pace * 1.05));
+        w.fall.hop = flank ? 0 : Math.min(0.5, pace * 0.03);
+        w.fall.room = throwRoom(w, w.fall.dx, w.fall.dz);
+      }
+      bloodMark(w, w.groundY + 1.0);
+      if (RC.car && typeof RC.car.personImpact === 'function') RC.car.personImpact();
+      reportCarHarm(w);
+    }
+  }
+
+  /* ---- crime reporting: a walker run down is harm to a person ---- */
+
+  function crimeTrigger(event) {
+    var data = RC.data && RC.data.police;
+    var list = data && data.triggers;
+    if (!list) return null;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].event === event) return list[i];
+    }
+    return null;
+  }
+
+  /* The same door a shooting uses: the police module applies its
+     instant-wanted rules to the report (an officer victim or police
+     near is instant wanted; harm witnessed raises a star). The counts
+     are honest - the victim never witnesses their own hit - and are
+     taken over the same radius the weapons module uses for its harm
+     reports. This module owns the walkers, so the counts come from
+     the walker list itself. */
+  function reportCarHarm(w) {
+    if (!crimeTrigger('personHarm')) return;
+    if (!RC.police || typeof RC.police.report !== 'function') return;
+    var shoot = crimeTrigger('shooting');
+    var th = (shoot && shoot.threshold) || {};
+    var radius = typeof th.witnessRadiusM === 'number' ? th.witnessRadiusM : 25;
+    var witnesses = 0, officers = 0;
+    for (var i = 0; i < walkers.length; i++) {
+      var o = walkers[i];
+      if (o === w || !o.root.parent) continue;
+      var dx = o.x - w.x, dz = o.z - w.z;
+      if (dx * dx + dz * dz > radius * radius) continue;
+      witnesses++;
+      if (o.root.userData && o.root.userData.victimType === 'officer') officers++;
+    }
+    RC.police.report('personHarm', {
+      victim: (w.root.userData && w.root.userData.victimType) || 'pedestrian',
+      witnessesNear: witnesses > 0,
+      witnessCount: witnesses,
+      policeNear: officers > 0,
+      x: Math.round(w.x * 100) / 100,
+      z: Math.round(w.z * 100) / 100
+    });
+  }
+
+  /* Hit marks ride the wound while they live, then are disposed. */
+  function updateCarBlood() {
+    for (var i = carBlood.length - 1; i >= 0; i--) {
+      var m = carBlood[i];
+      if (time >= m.until || !m.root.parent) {
+        if (m.sprite.parent) m.sprite.parent.remove(m.sprite);
+        if (m.sprite.material && m.sprite.material.dispose) m.sprite.material.dispose();
+        carBlood.splice(i, 1);
+        continue;
+      }
+      if (!bloodScratch) bloodScratch = new THREE.Vector3();
+      m.sprite.position.copy(bloodScratch.copy(m.local).applyMatrix4(m.root.matrixWorld));
+    }
+  }
+
+  /* A car never drives through a body on the ground: it shoves it ahead
+     and off to the side, and loses a little speed each time. */
+  function shoveBodies() {
+    var cst = RC.car && RC.car.state;
+    var pst = RC.player && RC.player.state;
+    if (!cst || !cst.pos || !pst || pst.mode !== 'driving') return;
+    var speed = cst.speed || 0;
+    if (Math.abs(speed) < 0.2) return;
+    var sign = speed < 0 ? -1 : 1;
+    var half = carHalfSize();
+    var sinH = Math.sin(cst.heading), cosH = Math.cos(cst.heading);
+    for (var i = 0; i < walkers.length; i++) {
+      var w = walkers[i];
+      if (!w.down || w.dead || !w.fall) continue;
+      if (time - w.downAt < FALL_SECONDS) continue;   /* still falling */
+      /* the feet are the root; the head lies a body length along the fall */
+      var fx = w.fall.dx * 0.85, fz = w.fall.dz * 0.85;
+      var dx = w.x + fx - cst.pos.x, dz = w.z + fz - cst.pos.z;
+      var along = (dx * -sinH + dz * -cosH) * sign;
+      var across = dx * cosH + dz * -sinH;
+      var reachA = Math.abs(fx * -sinH + fz * -cosH);
+      var reachS = Math.abs(fx * cosH + fz * -sinH);
+      var deep = half.along + reachA - along;
+      var beside = half.across + reachS - Math.abs(across);
+      if (deep < 0 || beside < 0 || along < -half.along - reachA) continue;
+      var out = across >= 0 ? 1 : -1;
+      var push = 0, aside = 0;
+      if (deep < 1 + Math.abs(speed) * 0.06) push = deep;   /* met by the front */
+      else aside = Math.min(0.3, beside);                   /* under the flank */
+      w.x += -sinH * sign * push + cosH * out * aside;
+      w.z += -cosH * sign * push - sinH * out * aside;
+      w.root.position.x = w.x;
+      w.root.position.z = w.z;
+      if (!push) continue;
+      var sx = -sinH * sign + cosH * out * 0.6, sz = -cosH * sign - sinH * out * 0.6;
+      var len = Math.sqrt(sx * sx + sz * sz);
+      var fresh = !(w.fall.slide > Math.abs(speed) * 0.5);
+      w.fall.sx = sx / len;
+      w.fall.sz = sz / len;
+      w.fall.slide = Math.max(2, Math.abs(speed) * 1.25);
+      if (fresh) {
+        w.fall.room = throwRoom(w, w.fall.sx, w.fall.sz);
+        cst.speed *= 0.85;
+        cst.contact = true;
+      }
+    }
+  }
+
   /* ---- the interface ---------------------------------------------- */
 
   function update(dt) {
@@ -2342,6 +2575,9 @@ RC.pedestrians = (function () {
         if (!trySpawn(sc, px, pz)) break;
       }
     }
+    carHits();
+    shoveBodies();
+    updateCarBlood();
     updateContacts(sc);
   }
 
@@ -2350,6 +2586,12 @@ RC.pedestrians = (function () {
       removeWalker(i);
     }
     walkers = [];
+    for (var b = 0; b < carBlood.length; b++) {
+      var m = carBlood[b];
+      if (m.sprite.parent) m.sprite.parent.remove(m.sprite);
+      if (m.sprite.material && m.sprite.material.dispose) m.sprite.material.dispose();
+    }
+    carBlood = [];
     if (contacts) contacts.count = 0;
     occupied = {};
     bailoutSerial = 0;
