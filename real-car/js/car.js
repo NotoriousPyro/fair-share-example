@@ -1380,8 +1380,11 @@ RC.car = (function () {
         dentMats.push(decalMaterial(dec.dentTexture(i * 7 + 1)));
       }
       if (RC.wallImpact) {
-        impactMats.push(decalMaterial(RC.wallImpact.plaster.texture()));
-        impactMats[0].color.setHex(0xaaaaaa);
+        impactMats = [RC.wallImpact.plaster, RC.wallImpact.brick].map(function (mark) {
+          var m = decalMaterial(mark.texture());
+          m.color.setHex(0xaaaaaa);
+          return m;
+        });
       }
     }
     if (veh && typeof veh.crashPart === 'function') {
@@ -1766,7 +1769,9 @@ RC.car = (function () {
       if (ok) {
         var m = h.object.material;
         var map = (Array.isArray(m) ? m[h.face.materialIndex] : m).map;
-        if (map && map.wrapS === THREE.RepeatWrapping) {
+        /* Facades with painted windows are 128 px pictures; brick and siding
+           repeat too, but are larger and bare. */
+        if (map && map.wrapS === THREE.RepeatWrapping && map.image.width === 128) {
           var u = h.uv.x * map.repeat.x * 2, v = h.uv.y * map.repeat.y * 2;
           u = (u - Math.floor(u)) * 64;
           v = (v - Math.floor(v)) * 64;
@@ -1835,7 +1840,7 @@ RC.car = (function () {
         root && root.parent) {
       var h3 = wallSpot(obj, cx, cz, nx, nz);
       if (h3) {
-        addDecal(wallMarks, MARK_MAX, impactMats, root.parent,
+        addDecal(wallMarks, MARK_MAX, [impactMats[obj.name === 'cash-and-carry' ? 1 : 0]], root.parent,
           h3.x, h3.y, h3.z, h3.nx, h3.ny, h3.nz, h3.w, seed, 'wallMark', h3.w / 2);
       }
     }
