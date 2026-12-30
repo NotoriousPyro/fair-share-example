@@ -1,6 +1,7 @@
-/* Real Car — the single version source. Bump this string in the same
- * pull request as every merge to main from now on, so a diagnostics
- * block always names the build it came from. */
+/* Real Car — the single version source. The coordinator bumps this
+ * string alone after merges to main; branches never edit this file,
+ * so open pull requests never clash on it. A diagnostics block
+ * names the build it came from. */
 (function () {
   'use strict';
   var root = typeof window !== 'undefined' ? window : global;
