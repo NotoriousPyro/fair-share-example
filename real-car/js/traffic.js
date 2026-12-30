@@ -2981,7 +2981,8 @@ RC.traffic = (function () {
         if (!v.dead && v.burning && !v.driverOut && Math.abs(v.speed) < 0.05 &&
             RC.pedestrians && typeof RC.pedestrians.bailOut === 'function') {
           v.driverOut = true;
-          RC.pedestrians.bailOut(v.x, v.z, Math.atan2(-v.fx, -v.fz));
+          RC.pedestrians.bailOut(v.x, v.z, Math.atan2(-v.fx, -v.fz),
+            v.type === 'cruiser');
         }
       }
     }

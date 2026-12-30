@@ -1025,13 +1025,14 @@ RC.pedestrians = (function () {
       maxSwing: root.name === 'pedestrian-1' ? 0.32 : 0.55 };
   }
 
-  function buildWalker(slotId, entry, wpIndex, x, z, civilian) {
+  function buildWalker(slotId, entry, wpIndex, x, z, role) {
     var route = entry.route;
     var characters = RC.models && RC.models.characters;
     if (!characters || typeof characters.pedestrian !== 'function') {
       return null;
     }
-    var officer = !civilian && hash01(slotId + '|officer') < OFFICER_SHARE;
+    var officer = role ? role === 'officer' :
+      hash01(slotId + '|officer') < OFFICER_SHARE;
     /* Officers walk as the realistic packed figure in a dark uniform:
        the packed colormap is repainted once into a shared dark-navy
        texture (green and blue cloth pixels become navy, skin stays),
@@ -1945,7 +1946,7 @@ RC.pedestrians = (function () {
   /* A burning car's driver leaves from the left door and clears the
    * blast area before standing still. The walker list owns his contacts,
    * blast response and round-reset disposal like every other person. */
-  function bailOut(x, z, heading) {
+  function bailOut(x, z, heading, officer) {
     var sc = scene();
     if (!sc) return null;
     if (walkers.length >= MAX_WALKERS) {
@@ -1990,7 +1991,8 @@ RC.pedestrians = (function () {
       { x: sx, z: sz }, { x: mx, z: mz }, { x: tx, z: tz }
     ] };
     var id = 'bailout-' + (++bailoutSerial);
-    var w = buildWalker(id, { route: route }, 0, sx, sz, true);
+    var w = buildWalker(id, { route: route }, 0, sx, sz,
+      officer ? 'officer' : 'civilian');
     if (!w) return null;
     w.bailout = { points: route.waypoints.slice(1), index: 0,
       arrived: false, stop: 0 };
@@ -2045,7 +2047,7 @@ RC.pedestrians = (function () {
       var ahead = (w.x - px) * fx + (w.z - pz) * fz > 0;
       var seen = inView(w.x, 1, w.z);
       if (d2 < NEAR_WINDOW * NEAR_WINDOW && seen) near++;
-      if (!w.bailout && d2 > (far + 20) * (far + 20)) {
+      if (d2 > (far + 20) * (far + 20)) {
         removeWalker(i);
         continue;
       }
