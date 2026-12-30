@@ -64,7 +64,8 @@
  *     trunk + two-cone silhouette per band, only segment counts drop
  *     (full 6/7, mid 4/5, far 3/4). The 60 m switch is
  *     below fog near, so mid keeps the full shape pixel-close; far
- *     drops castShadow (always outside the ±130 m shadow camera).
+ *     starts without castShadow for driving, and the menu enables it
+ *     for the backdrop view.
  *   - Occlusion culling: three.js frustum-culls objects outside the
  *     view; this file adds distance culling for the rest. Small props
  *     (traffic-light heads, streetlight poles, rail
@@ -901,9 +902,10 @@ RC.world = (function () {
      60-150 m, far >150 m, 3D distance / camera.zoom, no hysteresis —
      exactly what the per-tree LODs did), same geometries per band with
      only segment counts dropping (full 6/7, mid 4/5, far 3/4), same
-     per-tree height, rotation, scale and leaf color, same castShadow
-     per band (full+mid on — the shadow camera reaches +/-130 m — far
-     off, always outside it). Cone heights vary per tree, so cones are
+     per-tree height, rotation, scale and leaf color. Full+mid cast;
+     far starts off for driving and is enabled for the menu backdrop,
+     whose camera can be far from the player while the shadow camera
+     still covers the trees. Cone heights vary per tree, so cones are
      unit geometry with radius and height in the instance matrix; this
      three version divides instance normals by the column lengths, so
      the non-uniform scale keeps the original shading exactly. Distance
@@ -946,7 +948,7 @@ RC.world = (function () {
     var n = backdropTrees.length;
     var bands = [];
     for (var b = 0; b < 3; b++) {
-      var cast = b < 2;   /* far never casts: outside the shadow camera */
+      var cast = b < 2;   /* far starts off; the menu can enable it */
       var trunk = new THREE.InstancedMesh(
         new THREE.CylinderGeometry(0.22, 0.3, 2.2, segs[b].trunk), trunkMat, n);
       var cones = new THREE.InstancedMesh(
@@ -991,6 +993,13 @@ RC.world = (function () {
       if (!backdropTrees.length || !root) return;
       buildBackdropBatch();
     }
+    /* The menu camera can be far from the player while its treeline is
+       still inside the shadow camera. Far pines cast there; gameplay
+       keeps the far-band optimization. */
+    var menu = RC.app && typeof RC.app.getState === 'function' &&
+      RC.app.getState() === 'menu';
+    backdropBatch.bands[2].trunk.castShadow = menu;
+    backdropBatch.bands[2].cones.castShadow = menu;
     var fog = scene && scene.fog;
     var far = fog && typeof fog.far === 'number' && fog.far > 0 ? fog.far : 0;
     var limit = far > 0 ? far + 20 : Infinity;   /* the cullables rule */
@@ -1330,9 +1339,10 @@ RC.world = (function () {
       /* park block paths (sec.7): a crossing at the park center. 84 m so
          each end tucks 1 m under the raised block-side sidewalks (inner
          edges 82 m apart) - at 80 m every end stopped 1 m short on grass
-         with a squared cut. */
-      decal(D.parkPath, [84], -450, -150, 0);
-      decal(D.parkPath, [84], -450, -150, Math.PI / 2);
+         with a squared cut. Curb ramps carry the flush path up to the
+         raised sidewalk tops at all four ends. */
+      decal(D.parkPath, [84, true], -450, -150, 0);
+      decal(D.parkPath, [84, true], -450, -150, Math.PI / 2);
     }
   }
 
