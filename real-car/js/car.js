@@ -62,7 +62,9 @@
  *   collision circles along the heading test them each frame, push the
  *   car out, remove the into-obstacle velocity component (slide along)
  *   and report RC.audio.crash with an intensity from the impact speed.
- *   Traffic keeps its own driving — only the player car responds.
+ *   A rammed traffic car reacts too: it loses speed and is shoved off
+ *   its line, then its own driving re-accelerates it and eases it back
+ *   into the lane.
  *
  * Visuals: the exterior is RC.models.sedan() (wheels spin with speed
  * and the front wheels steer, via their userData). The cockpit
@@ -126,6 +128,12 @@ RC.car = (function () {
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
   var TREE_TRUNK_HALF = 0.4;        /* m, solid half width of a tree: the trunk, not the crown */
   var TRAFFIC_REACH = 8;            /* m, broad-phase before a traffic footprint is built */
+  var RAM_SPEED_LOSS = 0.4;         /* m/s of speed a rammed car loses per m/s of impact */
+  var RAM_SPEED_MIN = 0.5;          /* m/s, smallest visible dip */
+  var RAM_SPEED_MAX = 6;            /* m/s, cap on one dip */
+  var RAM_SWERVE_PER_IMPACT = 0.08; /* m of sideways shove per m/s of impact */
+  var RAM_SWERVE_MIN = 0.15;        /* m, smallest visible shove */
+  var RAM_SWERVE_MAX = 0.7;         /* m, cap on one shove */
 
   var tuning = DEFAULTS;
   var root = null;
@@ -279,6 +287,27 @@ RC.car = (function () {
     return trafficBox;
   }
 
+  /* A rammed traffic car visibly reacts: it loses speed and is shoved
+     off its line, away from the player. Both writes go to the public
+     vehicle object, not to traffic.js — that module owns the recovery:
+     it re-accelerates toward its target speed and eases the swerve back
+     into the lane at 2.5 m/s, so the car resumes its route on its own.
+     Called at most once per crash report, so a sustained contact does
+     not accumulate shoves. (nx, nz) is the contact normal, out of the
+     hit car toward the player. */
+  function rammedVehicleReacts(v, impact, nx, nz) {
+    var rvx = -v.fz, rvz = v.fx;           /* its right, as placeVehicle uses */
+    var s = -(nx * rvx + nz * rvz);         /* the push is -n: away from the player */
+    /* A dead-centre hit has no lateral part, but the car still swerves:
+       toward its right, the road edge — the side its own avoidance
+       uses — and never weaker than half the shove. */
+    var side = (s < 0 ? -1 : 1) * Math.max(Math.abs(s), 0.5);
+    v.speed = Math.max(0, (v.speed || 0) -
+      clamp(impact * RAM_SPEED_LOSS, RAM_SPEED_MIN, RAM_SPEED_MAX));
+    v.swerve = (v.swerve || 0) + side *
+      clamp(impact * RAM_SWERVE_PER_IMPACT, RAM_SWERVE_MIN, RAM_SWERVE_MAX);
+  }
+
   /* Two collision circles along the heading against the static
      footprints and the moving traffic. Only the single deepest contact
      is resolved per frame: accumulating both circles' pushes makes them
@@ -286,11 +315,12 @@ RC.car = (function () {
      rear pushes forward). The car is pushed out along the contact
      normal, the into-obstacle velocity component is removed (it slides
      along), and the impact is reported to the audio module with an
-     intensity from the impact speed. Traffic itself keeps driving —
-     only the player car responds. Mutates pos/speed/latVel. */
+     intensity from the impact speed. A rammed traffic car loses speed
+     and is shoved off its line; its own driving recovers it. Mutates
+     pos/speed/latVel and the hit vehicle's speed/swerve. */
   function resolveImpacts() {
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
-    var bestPen = 0, bnx = 0, bnz = 0;
+    var bestPen = 0, bnx = 0, bnz = 0, bestVeh = null;
     var vs = (RC.traffic && RC.traffic.vehicles) || [];
     for (var c = -1; c <= 1; c += 2) {
       var cxp = state.pos.x - sinH * CAR_AXLE * c;
@@ -298,7 +328,7 @@ RC.car = (function () {
       for (var i = 0; i < obstacles.length; i++) {
         var hit = circleHit(cxp, czp, obstacles[i]);
         if (hit && hit.pen > bestPen) {
-          bestPen = hit.pen; bnx = hit.nx; bnz = hit.nz;
+          bestPen = hit.pen; bnx = hit.nx; bnz = hit.nz; bestVeh = null;
         }
       }
       for (var j = 0; j < vs.length; j++) {
@@ -308,7 +338,7 @@ RC.car = (function () {
         if (vx * vx + vz * vz > TRAFFIC_REACH * TRAFFIC_REACH) continue;
         var vhit = circleHit(cxp, czp, trafficFootprint(v));
         if (vhit && vhit.pen > bestPen) {
-          bestPen = vhit.pen; bnx = vhit.nx; bnz = vhit.nz;
+          bestPen = vhit.pen; bnx = vhit.nx; bnz = vhit.nz; bestVeh = v;
         }
       }
     }
@@ -328,6 +358,7 @@ RC.car = (function () {
     var now = (window.performance && performance.now ? performance.now() : Date.now()) / 1000;
     if (impact > CRASH_MIN_IMPACT && now - lastCrashReport > CRASH_REPORT_GAP) {
       lastCrashReport = now;
+      if (bestVeh) rammedVehicleReacts(bestVeh, impact, bnx, bnz);
       if (RC.audio && typeof RC.audio.crash === 'function') {
         RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
       }
