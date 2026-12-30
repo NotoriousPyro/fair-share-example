@@ -2110,7 +2110,7 @@ RC.world = (function () {
       var pair = M.railway.railTrackPair(220, 6);
       pair.position.set(-555.5, 0, -450);
       root.add(pair);
-      cullables.push({ obj: pair, x: -555.5, z: -450, reach: 110 });
+      cullables.push({ obj: pair, x: -555.5, z: -450, reach: 112 });
     }
 
     if (M.decals) {
