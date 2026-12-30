@@ -1542,7 +1542,7 @@ RC.police = (function () {
       var asset = color === 'red' ? redAsset : blueAsset;
       var material = new THREE.MeshBasicMaterial({
         map: asset.texture(), transparent: true, opacity: 0,
-        blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false,
+        blending: THREE.AdditiveBlending, depthWrite: false,
         fog: false, toneMapped: false
       });
       var plane = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3), material);
@@ -1572,7 +1572,9 @@ RC.police = (function () {
       g.mesh.position.copy(g.base);
       var world = g.mesh.getWorldPosition(new THREE.Vector3());
       var direction = camera.position.clone().sub(world).normalize();
-      world.addScaledVector(direction, 0.3);
+      var far = camera.position.distanceTo(world);
+      world.addScaledVector(direction, Math.min(1, far * 0.3));
+      g.mesh.scale.setScalar(Math.max(1, Math.min(4.5, far / 14)));
       g.mesh.position.copy(mesh.worldToLocal(world));
       g.mesh.lookAt(camera.position);
     });
