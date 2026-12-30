@@ -574,13 +574,21 @@ RC.traffic = (function () {
   }
 
   /* is the intersection box around nodeId free of other vehicles? */
-  function boxClear(nodeId, self) {
+  function boxClear(nodeId, self, ignoreSameWaySirens) {
     var nd = nodes[nodeId];
     if (!nd) return true;
     var r = (nodeWidth[nodeId] || 12) / 2 + 2;
     for (var i = 0; i < vehicles.length; i++) {
       var o = vehicles[i];
       if (o === self || o.dead) continue;
+      /* a siren-active vehicle driving the same way does not count as
+         occupying the junction for the siren car behind it, so a
+         convoy does not stop for each other at every light; cross
+         traffic and normal cars still count. Callers that pass no
+         option (normal cars) keep the old rule. */
+      if (ignoreSameWaySirens && o.mesh && o.mesh.userData &&
+          o.mesh.userData.sirenActive &&
+          self.fx * o.fx + self.fz * o.fz > 0.5) continue;
       var dx = o.x - nd.x, dz = o.z - nd.z;
       if (dx * dx + dz * dz < r * r) return false;
     }
@@ -804,7 +812,7 @@ RC.traffic = (function () {
            waiting before the line only while another vehicle occupies
            it. Dormant until dispatch sets userData.sirenActive. */
         if (distToNode - halfLen > lineDist &&
-            distToNode <= stopDist + 0.3 && !boxClear(endNode, v)) {
+            distToNode <= stopDist + 0.3 && !boxClear(endNode, v, true)) {
           v.progress = poly.len - stopDist;
           if (v.progress < 0) v.progress = 0;
           v.speed = 0;
