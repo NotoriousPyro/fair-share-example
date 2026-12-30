@@ -125,6 +125,9 @@
  *                   and chimney. Window grids on all four walls, with the
  *                   door and step on +Z (default; the world rotates the
  *                   house via userData.doorSide).
+ *   home(kind, paint?) a family home with porch, eaves and dormers; kind is
+ *                   'cottage', 'bungalow', 'farmhouse' or 'ranch', paint 0
+ *                   or 1. Its furnished inside is interiors.js.
  */
 (function () {
   'use strict';
@@ -1007,6 +1010,611 @@
     return g;
   }
 
+  /* ---- family homes: porches, dormers, real eaves; one floor plan each ----
+   *
+   * home(kind, paint?): kind is a key of homePlans, paint picks one of the
+   * colour schemes of that kind. The front door faces +Z.
+   *
+   * The plan is shared with RC.models.interiors.home(kind), which has the
+   * same origin: put both at the same place and doors and windows line up.
+   * The outer walls and panes face outward only, so from inside they are
+   * not drawn and the street shows through the windows.
+   *   outline   corners of the outer walls, front left first, going right
+   *   rooms     [name, x0, z0, x1, z1] on the wall centre lines
+   *   windows   [x, z, width, height, sill above the floor], on a wall
+   *   front     the front door: x, z
+   *   doors     [x, z, width], openings inside; wider than 1.1 has no leaf
+   * userData.door is the hinge of the front door (rotation.y opens it),
+   * userData.floorY the floor height, userData.plan the plan. */
+  var HOME_FLOOR = 0.16;
+  var HOME_WALL = 2.9;       /* floor to eaves */
+  var HOME_DOOR = { w: 0.96, h: 2.08 };
+  var HOMES = {
+    cottage: {
+      outline: [[-4.7, 4], [4.7, 4], [4.7, -4], [-4.7, -4]],
+      rooms: [['living', -4.6, -0.4, 1.2, 3.9], ['kitchen', -4.6, -3.9, 1.2, -0.4],
+        ['bedroom', 1.2, -0.9, 4.6, 3.9], ['bath', 1.2, -3.9, 4.6, -0.9]],
+      front: { x: 0.2, z: 4 },
+      windows: [[-2.5, 4, 1.7, 1.35, 0.8], [2.9, 4, 1.4, 1.35, 0.8], [-4.7, 2.5, 1.3, 1.35, 0.8],
+        [-4.7, -2.2, 1.1, 1.1, 1.1], [-1.3, -4, 1.4, 1.0, 1.15], [4.7, 1.9, 1.3, 1.35, 0.8],
+        [4.7, -2.5, 0.7, 0.8, 1.4]],
+      doors: [[-2.4, -0.4, 1.7], [1.2, 0.5, 0.86], [2.2, -0.9, 0.8]],
+      paints: [{ wall: '#e9e1cd', trim: '#fbfaf5', roof: '#6d4a40', door: '#8c2f2b', shutter: '#3f5a52' },
+        { wall: '#b9cbd3', trim: '#fbfaf5', roof: '#4b4f57', door: '#d8a13c', shutter: '#2f4358' }]
+    },
+    bungalow: {
+      outline: [[-5.5, 4.5], [5.5, 4.5], [5.5, -4.5], [-5.5, -4.5]],
+      rooms: [['living', -5.4, -0.6, 0.4, 4.4], ['kitchen', -5.4, -4.4, 0.4, -0.6],
+        ['hall', 0.4, -4.4, 1.8, 1.0], ['bedroom', 0.4, 1.0, 5.4, 4.4],
+        ['bath', 1.8, -1.4, 5.4, 1.0], ['study', 1.8, -4.4, 5.4, -1.4]],
+      front: { x: -0.7, z: 4.5 },
+      windows: [[-3.3, 4.5, 2.0, 1.4, 0.75], [2.9, 4.5, 1.8, 1.4, 0.75], [-5.5, 2.0, 1.5, 1.35, 0.8],
+        [-5.5, -2.6, 1.2, 1.1, 1.1], [-2.6, -4.5, 1.5, 1.0, 1.15], [5.5, 2.7, 1.2, 1.35, 0.8],
+        [5.5, -0.2, 0.7, 0.8, 1.4], [3.6, -4.5, 1.5, 1.35, 0.8], [1.1, -4.5, 0.7, 1.35, 0.8]],
+      doors: [[-3.0, -0.6, 1.9], [0.4, 0.2, 1.0], [1.1, 1.0, 0.86], [1.8, -0.4, 0.8], [1.8, -2.4, 0.86]],
+      paints: [{ wall: '#7f8a6b', trim: '#efe6d0', roof: '#4d443c', door: '#7a4a26', shutter: '#5a3a26' },
+        { wall: '#a9805c', trim: '#f2ead8', roof: '#3f4a46', door: '#2f4f4a', shutter: '#4a3325' }]
+    },
+    farmhouse: {
+      outline: [[-6.1, 4.7], [-1.1, 4.7], [-1.1, 2.1], [6.1, 2.1], [6.1, -4.1], [-6.1, -4.1]],
+      rooms: [['living', -6, -0.4, -1.2, 4.6], ['kitchen', -6, -4, -1.2, -0.4],
+        ['dining', -1.2, -4, 2.2, 2], ['bedroom', 2.2, -1.4, 6, 2], ['bath', 2.2, -4, 6, -1.4]],
+      front: { x: 0.4, z: 2.1 },
+      windows: [[-3.6, 4.7, 2.2, 1.45, 0.7], [-6.1, 2.2, 1.5, 1.4, 0.75], [-6.1, -2.2, 1.1, 1.1, 1.1],
+        [-3.6, -4.1, 1.5, 1.0, 1.15], [0.5, -4.1, 1.7, 1.4, 0.75], [4.1, 2.1, 1.7, 1.4, 0.75],
+        [6.1, 0.3, 1.3, 1.4, 0.75], [6.1, -2.8, 0.7, 0.8, 1.4]],
+      doors: [[-1.2, 0.8, 1.6], [-1.2, -2.3, 1.6], [2.2, 0.9, 0.86], [2.2, -2.0, 0.8]],
+      paints: [{ wall: '#f2f1ec', trim: '#ffffff', roof: '#33373d', door: '#2f2a28', shutter: '#2f3338', batten: true },
+        { wall: '#9c3f34', trim: '#f6f2e8', roof: '#4a4744', door: '#f0ead8', shutter: '#f6f2e8', batten: true }]
+    },
+    ranch: {
+      outline: [[-7.3, 3.9], [7.3, 3.9], [7.3, -3.9], [-7.3, -3.9]],
+      rooms: [['living', -1.6, -0.8, 3.8, 3.8], ['kitchen', -1.6, -3.8, 3.8, -0.8],
+        ['hall', -2.9, -3.8, -1.6, 3.8], ['bedroom', -7.2, 0.7, -2.9, 3.8],
+        ['bath', -7.2, -1.3, -2.9, 0.7], ['study', -7.2, -3.8, -2.9, -1.3]],
+      front: { x: -0.7, z: 3.9 },
+      windows: [[1.7, 3.9, 2.3, 1.5, 0.65], [-5.0, 3.9, 1.8, 1.35, 0.8], [-2.25, 3.9, 0.5, 1.35, 0.8],
+        [-7.3, 2.3, 1.3, 1.35, 0.8], [-7.3, -0.3, 0.7, 0.8, 1.4], [-5.0, -3.9, 1.6, 1.35, 0.8],
+        [0.9, -3.9, 1.6, 1.0, 1.15], [-2.25, -3.9, 0.5, 1.35, 0.8]],
+      doors: [[1.4, -0.8, 1.9], [-1.6, 1.4, 1.0], [-2.9, 1.7, 0.86], [-2.9, -0.3, 0.8], [-2.9, -2.5, 0.86]],
+      garage: 5.55,
+      paints: [{ wall: '#ffffff', brick: '#a5604a', trim: '#f4efe2', roof: '#5b5a58', door: '#345a78', shutter: '#e8e2d2' },
+        { wall: '#ffffff', brick: '#c9b08e', trim: '#fdfbf4', roof: '#6a4436', door: '#7c2f2b', shutter: '#5a4334' }]
+    }
+  };
+
+  Object.keys(HOMES).forEach(function (k) { HOMES[k].floorY = HOME_FLOOR; });
+
+  /* Tiling maps, painted once per house and shared by its levels. They are
+     pale, so the material colour gives the paint. One tile is one metre
+     (roof: two). */
+  function homeMaps(plan, paint) {
+    var seed = 7;
+    function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+    function grain(g, w, h, n, a) {
+      for (var i = 0; i < n; i++) {
+        g.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,' + a + ')' : 'rgba(255,255,255,' + a + ')';
+        g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 5, 1);
+      }
+    }
+    function tex(size, draw) {
+      var cv = makeCanvas(size, size, draw);
+      if (!cv) return null;
+      var t = texFrom(cv);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      return t;
+    }
+    var maps = {};
+    maps.siding = tex(256, function (g, w, h) {
+      g.fillStyle = '#f3f3f3';
+      g.fillRect(0, 0, w, h);
+      var i, s;
+      if (paint.batten) {
+        for (i = 0; i < 3; i++) {       /* boards with a batten on each joint */
+          s = (i + 0.5) * w / 3;
+          g.fillStyle = 'rgba(0,0,0,0.30)'; g.fillRect(s + 8, 0, 5, h);
+          g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(s - 11, 0, 3, h);
+          g.fillStyle = '#ffffff'; g.fillRect(s - 8, 0, 16, h);
+        }
+      } else {
+        for (i = 0; i < 7; i++) {       /* lapped boards, shaded under each lip */
+          var y = i * h / 7, b = h / 7;
+          var gr = g.createLinearGradient(0, y, 0, y + b);
+          gr.addColorStop(0, '#9d9d9d'); gr.addColorStop(0.13, '#dedede');
+          gr.addColorStop(0.3, '#f1f1f1'); gr.addColorStop(1, '#fbfbfb');
+          g.fillStyle = gr; g.fillRect(0, y, w, b);
+          g.fillStyle = 'rgba(0,0,0,0.22)'; g.fillRect(rnd() * w, y, 1, b);
+        }
+      }
+      grain(g, w, h, 900, 0.03);
+    });
+    maps.brick = tex(256, function (g, w, h) {
+      g.fillStyle = '#cfc8bd';
+      g.fillRect(0, 0, w, h);
+      for (var r = 0; r < 12; r++) {
+        for (var c = -1; c < 4; c++) {
+          var l = 200 + Math.floor(rnd() * 55);
+          g.fillStyle = 'rgb(' + l + ',' + (l - 8) + ',' + (l - 12) + ')';
+          g.fillRect(c * 64 + (r % 2) * 32 + 2, r * h / 12 + 2, 60, h / 12 - 3);
+        }
+      }
+      grain(g, w, h, 2500, 0.06);
+    });
+    maps.roof = tex(256, function (g, w, h) {
+      g.fillStyle = '#8a8a8a';
+      g.fillRect(0, 0, w, h);
+      for (var r = 0; r < 10; r++) {
+        for (var c = -1; c < 9; c++) {
+          var l = 185 + Math.floor(rnd() * 70), y = r * h / 10;
+          g.fillStyle = 'rgb(' + l + ',' + l + ',' + l + ')';
+          g.fillRect(c * 32 + (r % 2) * 16 + 1, y, 30, h / 10);
+          g.fillStyle = 'rgba(0,0,0,0.38)'; g.fillRect(c * 32 + (r % 2) * 16, y + h / 10 - 3, 32, 3);
+        }
+      }
+      grain(g, w, h, 5000, 0.07);
+    });
+    function pane(lit) {
+      return function (g, w, h) {
+        var gr = g.createLinearGradient(0, 0, w * 0.5, h);
+        if (lit) { gr.addColorStop(0, '#ffdca0'); gr.addColorStop(1, '#c98a45'); }
+        else { gr.addColorStop(0, '#8fa9bd'); gr.addColorStop(0.4, '#4a5f70'); gr.addColorStop(1, '#263340'); }
+        g.fillStyle = gr;
+        g.fillRect(0, 0, w, h);
+        [0, 1].forEach(function (s) {   /* drawn-back curtains behind the glass */
+          for (var i = 0; i < 6; i++) {
+            var fold = i % 2 ? 0.75 : 0.95;
+            g.fillStyle = lit ? 'rgba(255,214,150,' + fold + ')' : 'rgba(' + (i % 2 ? '150,152,150' : '186,186,180') + ',0.75)';
+            var x = i * w * 0.036;
+            g.fillRect(s ? w - x - w * 0.036 : x, 0, w * 0.037, h);
+          }
+        });
+        if (!lit) {
+          g.fillStyle = 'rgba(255,255,255,0.13)';
+          g.beginPath(); g.moveTo(w * 0.3, 0); g.lineTo(w * 0.62, 0); g.lineTo(w * 0.3, h); g.lineTo(0, h); g.fill();
+        }
+      };
+    }
+    maps.glass = tex(128, pane(false));
+    maps.lit = tex(128, pane(true));
+    return maps;
+  }
+
+  function homeGeometry(points, uvs) {
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  /* Flat polygon a, b, c(, d), counter-clockwise from its front. The map
+     runs along a-b and up from it, in metres divided by tile. */
+  function flat(corners, tile) {
+    var a = corners[0], u = corners[1].clone().sub(a).normalize();
+    var n = u.clone().cross(corners[2].clone().sub(a)).normalize();
+    var v = n.clone().cross(u);
+    var pos = [], uv = [];
+    for (var i = 1; i + 1 < corners.length; i++) {
+      [a, corners[i], corners[i + 1]].forEach(function (p) {
+        var r = p.clone().sub(a);
+        pos.push(p.x, p.y, p.z);
+        uv.push(r.dot(u) / tile, r.dot(v) / tile);
+      });
+    }
+    return homeGeometry(pos, uv);
+  }
+
+  /* The scene lights undersides with a strong grass green. White eaves
+     would shine like green paint, so their colour takes the green out: as
+     much as that slope gets from the ground light, or steep ones turn lilac. */
+  function neutralUndersides(root) {
+    var done = [];
+    root.traverse(function (o) {
+      if (!o.isMesh || !o.geometry.attributes.normal || Array.isArray(o.material)) return;
+      if (done.indexOf(o.geometry) < 0) {
+        done.push(o.geometry);
+        var n = o.geometry.attributes.normal, c = new Float32Array(n.count * 3), old = o.geometry.attributes.color;
+        for (var i = 0; i < n.count; i++) {
+          var down = Math.max(0, -n.getY(i)), w = 0.5 - 0.5 * down;     /* share of sky */
+          var red = 0.069 + 0.554 * w, green = 0.202 + 0.574 * w, blue = 0.042 + 0.958 * w;
+          var less = down < 0.01 ? 1 : Math.max(0.42, Math.min(1, 0.575 * (red + blue) / green));
+          c[i * 3] = (old ? old.getX(i) : 1) * (1 + 0.1 * down);
+          c[i * 3 + 1] = (old ? old.getY(i) : 1) * less;
+          c[i * 3 + 2] = (old ? old.getZ(i) : 1) * (1 + 0.15 * down);
+        }
+        o.geometry.setAttribute('color', new THREE.BufferAttribute(c, 3));
+      }
+      o.material.vertexColors = true;
+    });
+  }
+
+  function home(kind, paintIndex) {
+    var plan = HOMES[kind] || HOMES.cottage;
+    var paint = plan.paints[(paintIndex || 0) % plan.paints.length];
+    var maps = homeMaps(plan, paint);
+    var lod = buildingLOD('home', function (band) {
+      return homeLevel(HOMES[kind] ? kind : 'cottage', plan, paint, maps, band);
+    });
+    /* the panes light up with the evening, as in the other houses */
+    neutralUndersides(lod);
+    lod.traverse(function (o) {
+      if (!o.isMesh || !o.material.map || o.material.map !== maps.glass) return;
+      var m = o.material;
+      m.emissiveMap = maps.lit;
+      m.emissive.setHex(0xffffff);
+      m.emissiveIntensity = 0;
+      o.onBeforeRender = function () {
+        var phase = RC.daycycle && RC.daycycle.phase;
+        if (!phase) return;
+        m.emissiveIntensity = 0.85 * ((phase.from === 'night' ? 1 - phase.blend : 0) +
+          (phase.to === 'night' ? phase.blend : 0));
+      };
+    });
+    return lod;
+  }
+
+  function homeLevel(kind, plan, paint, maps, band) {
+    var g = new THREE.Group();
+    g.name = 'home-' + kind;
+    var F = HOME_FLOOR, top = F + HOME_WALL;
+    var near = band !== 'far';
+    function V(x, y, z) { return new THREE.Vector3(x, y, z); }
+    function mapped(map, css, rough) {
+      var m = mat(css, rough);
+      m.map = map;
+      return m;
+    }
+    var brickWall = !!paint.brick;
+    var wallMat = mapped(brickWall ? maps.brick : maps.siding, brickWall ? paint.brick : paint.wall, 0.82);
+    var brickMat = mapped(maps.brick, paint.brick || '#9a5a46', 0.88);
+    var roofMat = mapped(maps.roof, paint.roof, 0.9);
+    var glassMat = mapped(maps.glass, '#ffffff', 0.12);
+    var trimMat = mat(paint.trim, 0.5);
+    var stone = mat('#a7a297', 0.9);
+    var deck = mat('#8d7f6d', 0.75);
+
+    function add(geo, material) {
+      var m = prep(new THREE.Mesh(geo, material));
+      g.add(m);
+      return m;
+    }
+    function put(w, h, d, material, x, y, z) {
+      var b = box(w, h, d, material, x, y, z);
+      g.add(b);
+      return b;
+    }
+
+    /* ---- one wall, with holes; its fittings stand in the wall's frame ---- */
+    function wall(p, q, holes, y0, y1, material) {
+      var L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      var dx = (q[0] - p[0]) / L, dz = (q[1] - p[1]) / L;
+      var us = [0, L], ys = [y0, y1];
+      holes.forEach(function (h) { us.push(h.u0, h.u1); ys.push(h.y0, h.y1); });
+      function up(a, b) { return a - b; }
+      us.sort(up); ys.sort(up);
+      var pos = [], uv = [];
+      for (var i = 1; i < us.length; i++) {
+        for (var j = 1; j < ys.length; j++) {
+          var a = us[i - 1], b = us[i], c = ys[j - 1], d = ys[j];
+          if (b - a < 1e-4 || d - c < 1e-4) continue;
+          var open = holes.some(function (h) {
+            return a + b > 2 * h.u0 && a + b < 2 * h.u1 && c + d > 2 * h.y0 && c + d < 2 * h.y1;
+          });
+          if (open) continue;
+          [[a, c], [b, c], [b, d], [a, c], [b, d], [a, d]].forEach(function (k) {
+            pos.push(p[0] + dx * k[0], k[1], p[1] + dz * k[0]);
+            uv.push(k[0], k[1]);
+          });
+        }
+      }
+      add(homeGeometry(pos, uv), material || wallMat);
+    }
+    /* part on a wall: u, y from its centre, out from the wall face */
+    function fitting(at, w, h, d, material, u, y, out) {
+      var m = prep(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material));
+      m.rotation.y = Math.atan2(at.nx, at.nz);
+      m.position.set(at.x + at.nz * u + at.nx * out, y, at.z - at.nx * u + at.nz * out);
+      g.add(m);
+      return m;
+    }
+    function windowOn(at, w, h, y, style) {
+      var mid = y + h / 2;
+      var pane = prep(new THREE.Mesh(new THREE.PlaneGeometry(w, h), glassMat));
+      pane.rotation.y = Math.atan2(at.nx, at.nz);
+      var back = style === 'plain' ? -0.015 : 0.05;  /* plain: on a gable, no hole behind */
+      pane.position.set(at.x - at.nx * back, mid, at.z - at.nz * back);
+      g.add(pane);
+      var t = 0.11;
+      fitting(at, t, h + t, 0.13, trimMat, -w / 2 - t / 2, mid, 0.005);
+      fitting(at, t, h + t, 0.13, trimMat, w / 2 + t / 2, mid, 0.005);
+      fitting(at, w + 2 * t + 0.08, 0.15, 0.16, trimMat, 0, y + h + 0.075, 0.02);
+      fitting(at, w + 2 * t + 0.1, 0.07, 0.24, trimMat, 0, y - 0.035, 0.05);
+      if (!near) return;
+      var bars = w > 1.9 ? 3 : w > 0.95 ? 2 : 1;
+      for (var i = 1; i < bars; i++) fitting(at, 0.05, h, 0.05, trimMat, -w / 2 + w * i / bars, mid, style === 'plain' ? 0.03 : -0.03);
+      fitting(at, w, 0.055, 0.055, trimMat, 0, y + h * 0.52, style === 'plain' ? 0.03 : -0.03);
+      if (style === 'plain') return;
+      if (paint.shutter && w < 1.9 && w > 0.95) {
+        var sh = mat(paint.shutter, 0.6), sw = Math.min(0.46, w * 0.32);
+        [-1, 1].forEach(function (s) {
+          var u = s * (w / 2 + t + sw / 2 + 0.03);
+          fitting(at, sw, h + 0.1, 0.045, sh, u, mid, 0.025);
+          /* raised rails make two sunk panels */
+          [-0.5, 0, 0.5].forEach(function (k) {
+            fitting(at, sw, 0.08, 0.03, sh, u, mid + k * (h + 0.02), 0.055);
+          });
+          [-1, 1].forEach(function (k) {
+            fitting(at, 0.06, h + 0.1, 0.03, sh, u + k * (sw / 2 - 0.03), mid, 0.055);
+          });
+        });
+      }
+      if (style === 'flowers') {
+        fitting(at, w + 0.1, 0.2, 0.22, mat('#6b4a33', 0.8), 0, y - 0.2, 0.15);
+        for (var f = 0; f < Math.round(w * 7); f++) {
+          var bloom = add(new THREE.IcosahedronGeometry(0.06 + (f % 3) * 0.015, 0),
+            mat(['#4f7a3a', '#d2453f', '#5b8a43', '#f0d9e0', '#e58a3a'][f % 5], 0.9));
+          var u = -w / 2 + (f + 0.5) / Math.round(w * 7) * w;
+          bloom.position.set(at.x + at.nz * u + at.nx * (0.13 + (f % 2) * 0.05),
+            y - 0.06 + (f % 3) * 0.03, at.z - at.nx * u + at.nz * (0.13 + (f % 2) * 0.05));
+        }
+      }
+    }
+
+    /* ---- roofs: tiles on top, boards underneath and along the edges ---- */
+    function slab(corners) {            /* corners seen from above, a-b along the eaves */
+      var n = corners[1].clone().sub(corners[0]).cross(corners[2].clone().sub(corners[0])).normalize();
+      var low = corners.map(function (p) { return p.clone().addScaledVector(n, -0.13); });
+      add(flat(corners, 2), roofMat);
+      add(flat(low.slice().reverse(), 1), trimMat);
+      for (var i = 0; i < corners.length; i++) {
+        var j = (i + 1) % corners.length;
+        add(flat([low[i], low[j], corners[j], corners[i]], 1), trimMat);
+      }
+    }
+    /* ridge along local X, or along Z when alongZ */
+    function gable(cx, cz, len, span, y, rise, alongZ, over, ends) {
+      function P(u, h, v) { return alongZ ? V(cx + v, y + h, cz - u) : V(cx + u, y + h, cz + v); }
+      var half = span / 2, slope = rise / half, o = over === undefined ? 0.45 : over;
+      var e = half + o, l = len / 2 + Math.min(o, 0.35), lift = 0.14;
+      slab([P(-l, lift - o * slope, e), P(l, lift - o * slope, e), P(l, rise + lift, 0), P(-l, rise + lift, 0)]);
+      slab([P(l, lift - o * slope, -e), P(-l, lift - o * slope, -e), P(-l, rise + lift, 0), P(l, rise + lift, 0)]);
+      var cap = put(alongZ ? 0.2 : 2 * l, 0.07, alongZ ? 2 * l : 0.2, mat(paint.roof, 0.9), cx, y + rise + lift - 0.03, cz);
+      cap.castShadow = false;
+      (ends || [1, -1]).forEach(function (s) {
+        var x = s * len / 2;
+        add(flat([P(x, 0, s * half), P(x, 0, -s * half), P(x, rise, 0)], 1), wallMat);
+      });
+    }
+    function hip(w, d, y, rise, o) {
+      var W = w / 2 + o, D = d / 2 + o, r = w / 2 - d / 2;
+      var A = V(-W, y, D), B = V(W, y, D), C = V(W, y, -D), E = V(-W, y, -D);
+      var L = V(-r, y + rise, 0), R = V(r, y + rise, 0);
+      slab([A, B, R, L]); slab([B, C, R]); slab([C, E, L, R]); slab([E, A, L]);
+      put(2 * W - 0.1, 0.04, 2 * D - 0.1, trimMat, 0, y - 0.16, 0);
+      put(2 * r, 0.08, 0.22, mat(paint.roof, 0.9), 0, y + rise - 0.03, 0);
+    }
+    function chimney(x, z, y1, w, d, yb) {
+      yb = yb || 0;
+      add(flatBox(w, y1 - yb, d, x, yb, z), brickMat);
+      put(w + 0.14, 0.14, d + 0.14, stone, x, y1, z);
+      if (near) {
+        [-1, 1].forEach(function (s) {
+          g.add(cyl(0.11, 0.32, mat('#a65f43', 0.85), x + (w > d ? s * w / 4 : 0), y1 + 0.14, z + (w > d ? 0 : s * d / 4), 10));
+        });
+      }
+    }
+    /* box with its map in metres */
+    function flatBox(w, h, d, x, y, z) {
+      var geo = new THREE.BoxGeometry(w, h, d), uv = geo.attributes.uv;
+      for (var i = 0; i < 24; i++) {
+        uv.setXY(i, uv.getX(i) * (i < 8 ? d : w), uv.getY(i) * (i > 7 && i < 16 ? d : h));
+      }
+      geo.translate(x, y + h / 2, z);
+      return geo;
+    }
+    function post(x, z, y0, y1, w) {
+      put(w, y1 - y0, w, trimMat, x, y0, z);
+      put(w + 0.09, 0.12, w + 0.09, trimMat, x, y0, z);
+      put(w + 0.09, 0.1, w + 0.09, trimMat, x, y1 - 0.1, z);
+    }
+    function railing(x0, z0, x1, z1) {
+      var L = Math.hypot(x1 - x0, z1 - z0), alongZ = Math.abs(z1 - z0) > Math.abs(x1 - x0);
+      [0.12, 0.86].forEach(function (y) {
+        put(alongZ ? 0.06 : L, 0.07, alongZ ? L : 0.06, trimMat, (x0 + x1) / 2, F + y, (z0 + z1) / 2);
+      });
+      if (!near) return;
+      var n = Math.floor(L / 0.15);
+      for (var i = 1; i < n; i++) {
+        put(0.035, 0.7, 0.035, trimMat, x0 + (x1 - x0) * i / n, F + 0.17, z0 + (z1 - z0) * i / n);
+      }
+    }
+    /* lean-to roof over a porch, sloping down to +Z */
+    function lean(x0, x1, zWall, zEdge, yWall, yEdge) {
+      slab([V(x0, yEdge, zEdge), V(x1, yEdge, zEdge), V(x1, yWall, zWall), V(x0, yWall, zWall)]);
+    }
+    function steps(x, z, w) {
+      put(w, F * 0.5, 0.34, stone, x, 0, z + 0.17);
+      if (near) put(0.86, 0.02, 0.5, mat('#5a4636', 1), plan.front.x, F, plan.front.z + 0.36);
+    }
+
+    /* ---- walls ---- */
+    var n = plan.outline.length;
+    for (var i = 0; i < n; i++) {
+      var p = plan.outline[i], q = plan.outline[(i + 1) % n];
+      var L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      var dir = [(q[0] - p[0]) / L, (q[1] - p[1]) / L];
+      var holes = [];
+      var along = function (x, z) {
+        var u = (x - p[0]) * dir[0] + (z - p[1]) * dir[1];
+        var off = Math.abs((x - p[0]) * dir[1] - (z - p[1]) * dir[0]);
+        return off < 0.02 && u > 0 && u < L ? u : null;
+      };
+      var at = function (x, z) { return { x: x, z: z, nx: -dir[1], nz: dir[0] }; };
+      plan.windows.forEach(function (w, k) {
+        var u = along(w[0], w[1]);
+        if (u === null) return;
+        holes.push({ u0: u - w[2] / 2, u1: u + w[2] / 2, y0: F + w[4], y1: F + w[4] + w[3] });
+        windowOn(at(w[0], w[1]), w[2], w[3], F + w[4],
+          kind === 'cottage' && w[1] === plan.front.z ? 'flowers' : '');
+      });
+      var du = along(plan.front.x, plan.front.z);
+      if (du !== null) {
+        holes.push({ u0: du - HOME_DOOR.w / 2, u1: du + HOME_DOOR.w / 2, y0: F, y1: F + HOME_DOOR.h });
+        var f = at(plan.front.x, plan.front.z), c = HOME_DOOR;
+        [-1, 1].forEach(function (s) {
+          fitting(f, 0.13, c.h + 0.06, 0.24, trimMat, s * (c.w / 2 + 0.065), F + c.h / 2, -0.03);
+        });
+        fitting(f, c.w + 0.4, 0.17, 0.28, trimMat, 0, F + c.h + 0.085, -0.01);
+        if (near) {                      /* wall lamp and house number */
+          fitting(f, 0.1, 0.2, 0.1, mat('#2c2c2e', 0.5), c.w / 2 + 0.36, F + 1.85, 0.07);
+          fitting(f, 0.07, 0.12, 0.07, mat('#fff0c8', 0.3), c.w / 2 + 0.36, F + 1.83, 0.1);
+          fitting(f, 0.24, 0.13, 0.02, mat('#2c2c2e', 0.5), c.w / 2 + 0.36, F + 1.5, 0.012);
+        }
+      }
+      wall(p, q, holes, 0, top);
+      /* stone foot and corner boards */
+      var mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2;
+      fitting(at(mx, mz), L + 0.08, F - 0.01, 0.08, stone, 0, F / 2, 0.0);
+      if (!brickWall) put(0.2, top, 0.2, trimMat, p[0] - 0.06 * Math.sign(p[0]), 0, p[1] - 0.06 * Math.sign(p[1]));
+      if (near && !brickWall) fitting(at(mx, mz), L, 0.16, 0.05, trimMat, 0, top - 0.1, 0.02);
+    }
+
+    /* ---- what makes each kind itself ---- */
+    var size = { x: 0, z: 0, height: top };
+    var fx = plan.front.x, fz = plan.front.z;
+    if (kind === 'cottage') {
+      gable(0, 0, 9.4, 8, top, 3.7, false, 0.5);
+      chimney(-5.05, 0.75, top + 4.2, 0.7, 1.1);
+      [-2.5, 2.9].forEach(function (x) {   /* dormers */
+        var z = 2.75, w = 1.7, y = top + 0.95;
+        wall([x - w / 2, z], [x + w / 2, z], [], y - 0.1, y + 1.35);
+        [-1, 1].forEach(function (s) {
+          wall(s < 0 ? [x - w / 2, z - 2.6] : [x + w / 2, z], s < 0 ? [x - w / 2, z] : [x + w / 2, z - 2.6], [], y - 0.6, y + 1.35);
+        });
+        gable(x, z - 1.3, 2.6, w, y + 1.35, 0.85, true, 0.2, [-1]);
+        var d = { x: x, z: z + 0.07, nx: 0, nz: 1 };
+        windowOn(d, 0.85, 0.95, y + 0.2, 'plain');
+      });
+      /* gabled porch */
+      put(2.9, F, 1.7, deck, fx, 0, fz + 0.85);
+      steps(fx, fz + 1.7, 1.7);
+      post(fx - 1.2, fz + 1.45, F, F + 2.6, 0.17);
+      post(fx + 1.2, fz + 1.45, F, F + 2.6, 0.17);
+      put(2.7, 0.2, 0.2, trimMat, fx, F + 2.6, fz + 1.45);
+      [-1, 1].forEach(function (s) { put(0.17, 0.2, 1.5, trimMat, fx + s * 1.2, F + 2.6, fz + 0.75); });
+      gable(fx, fz + 0.45, 2.3, 2.7, F + 2.82, 1.15, true, 0.25, [-1]);
+      railing(fx - 1.2, fz + 0.1, fx - 1.2, fz + 1.4);
+      railing(fx + 1.2, fz + 0.1, fx + 1.2, fz + 1.4);
+      size.x = 9.4; size.z = 8;
+    } else if (kind === 'bungalow') {
+      gable(0, 0.9, 10.8, 11, top, 2.45, true, 0.75);
+      chimney(5.85, 1.0, top + 1.9, 0.75, 1.3);
+      put(11, F, 2.0, deck, 0, 0, fz + 1.0);
+      steps(fx, fz + 2.0, 2.0);
+      /* tapered posts on brick piers carry the wide gable */
+      [-5.1, -2.1, 2.1, 5.1].forEach(function (x) {
+        add(flatBox(0.62, 1.05, 0.62, x, 0, fz + 1.65), brickMat);
+        put(0.74, 0.09, 0.74, stone, x, 1.05, fz + 1.65);
+        var t = add(new THREE.CylinderGeometry(0.2, 0.33, top - 1.14 - 0.24, 4, 1).rotateY(Math.PI / 4), trimMat);
+        t.position.set(x, 1.14 + (top - 1.38) / 2, fz + 1.65);
+      });
+      put(11, 0.26, 0.3, trimMat, 0, top - 0.26, fz + 1.65);
+      [[-4.7, -2.5], [2.5, 4.7]].forEach(function (r) { railing(r[0], fz + 1.65, r[1], fz + 1.65); });
+      add(flat([V(-5.5, top, fz), V(-5.5, top, fz + 1.8), V(5.5, top, fz + 1.8), V(5.5, top, fz)].reverse(), 1), trimMat);
+      windowOn({ x: 0, z: 0.9 + 5.4 + 0.02, nx: 0, nz: 1 }, 1.7, 0.75, top + 0.6, 'plain');
+      if (near) {                          /* knee braces under the eaves */
+        [-4.4, -2.2, 2.2, 4.4].forEach(function (x) {
+          var h = top + 2.45 * (1 - Math.abs(x) / 5.5);
+          put(0.12, 0.12, 0.62, mat(paint.shutter, 0.7), x, h - 0.28, 0.9 + 5.4 + 0.28);
+          var br = put(0.1, 0.1, 0.62, mat(paint.shutter, 0.7), x, h - 0.6, 0.9 + 5.4 + 0.2);
+          br.rotation.x = -0.75;
+        });
+      }
+      size.x = 11; size.z = 9;
+    } else if (kind === 'farmhouse') {
+      /* narrow eaves: they cross above the ceilings where the roofs meet */
+      gable(0, -1, 12.2, 6.2, top, 2.9, false, 0.3);
+      gable(-3.6, 1.55, 6.3, 5, top, 2.9, true, 0.2, [-1]);
+      windowOn({ x: -3.6, z: 4.72, nx: 0, nz: 1 }, 0.9, 1.05, top + 0.55, 'plain');
+      chimney(6.45, -1.2, top + 3.6, 0.7, 1.1);
+      var px0 = -1.1, px1 = 6.1, pz = 4.1;
+      put(px1 - px0, F, pz - 2.1, deck, (px0 + px1) / 2, 0, (pz + 2.1) / 2);
+      steps(fx, pz, 1.7);
+      lean(px0 + 0.02, px1 + 0.3, 2.12, pz + 0.3, top + 0.12, F + 2.42);
+      put(px1 - px0 - 0.1, 0.2, 0.16, trimMat, (px0 + px1) / 2, F + 2.2, pz - 0.15);
+      [px0 + 0.15, 1.5, 3.7, px1 - 0.15].forEach(function (x) { post(x, pz - 0.15, F, F + 2.24, 0.16); });
+      railing(1.6, pz - 0.15, 3.6, pz - 0.15);
+      railing(3.8, pz - 0.15, px1 - 0.2, pz - 0.15);
+      railing(px1 - 0.15, 2.2, px1 - 0.15, pz - 0.25);
+      size.x = 12.2; size.z = 8.8;
+    } else {
+      hip(14.6, 7.8, top + 0.02, 2.2, 0.65);
+      chimney(1.2, -1.4, top + 2.6, 1.1, 0.7, top);
+      put(4.2, F, 1.4, stone, 0.2, 0, fz + 0.7);
+      steps(fx, fz + 1.4, 1.7);
+      post(fx - 1.05, fz + 0.5, F, top - 0.12, 0.15);
+      post(fx + 1.05, fz + 0.5, F, top - 0.12, 0.15);
+      /* sectional garage door with a row of panes */
+      var gx = plan.garage, gd = { x: gx, z: fz, nx: 0, nz: 1 };
+      fitting(gd, 2.95, 2.36, 0.08, trimMat, 0, 1.18, 0.02);
+      for (var r = 0; r < 4; r++) {
+        for (var k = 0; k < 4; k++) {
+          var gu = -1.02 + k * 0.68, gy = 0.3 + r * 0.55;
+          if (r === 3 && near) {
+            var gp = prep(new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.34), glassMat));
+            gp.position.set(gx + gu, gy, fz + 0.115);
+            g.add(gp);
+          }
+          if (r < 3 || !near) fitting(gd, 0.58, 0.42, 0.03, mat('#e3ddcf', 0.5), gu, gy, 0.075);
+        }
+      }
+      put(3.3, 0.03, 3.4, mat('#a39f96', 0.95), gx, 0, fz + 1.7);
+      size.x = 14.6; size.z = 7.8;
+    }
+
+    if (near) {                            /* low shrubs along the front wall */
+      plan.windows.forEach(function (w, k) {
+        if (w[1] !== plan.outline[0][1] || kind === 'bungalow') return;
+        for (var b = 0; b < 4; b++) {
+          var shrub = add(new THREE.IcosahedronGeometry(0.3 + ((b * 7 + k) % 3) * 0.05, 1),
+            mat(['#4c6b36', '#587a3e', '#446232'][(b + k) % 3], 1));
+          shrub.scale.y = 0.85;
+          shrub.position.set(w[0] - 0.9 + b * 0.6, 0.22, w[1] + 0.5 + (b % 2) * 0.12);
+        }
+      });
+    }
+
+    /* the leaf hangs on its own hinge, left of the opening */
+    var hinge = new THREE.Group();
+    hinge.name = 'front-door';
+    hinge.position.set(fx - HOME_DOOR.w / 2, F, fz - 0.08);
+    var leaf = mat(paint.door, 0.45), sunk = mat(paint.door, 0.6);
+    sunk.color.multiplyScalar(0.72);
+    var dw = HOME_DOOR.w, dh = HOME_DOOR.h;
+    hinge.add(box(dw - 0.01, dh - 0.01, 0.045, leaf, dw / 2, 0.005, 0));
+    [1, -1].forEach(function (s) {
+      [[0.28, 0.2, 0.62], [0.68, 0.2, 0.62], [0.28, 0.95, 0.5], [0.68, 0.95, 0.5]].forEach(function (r) {
+        hinge.add(box(0.3, r[2], 0.012, sunk, r[0], r[1], s * 0.024));
+      });
+      hinge.add(box(0.7, 0.3, 0.012, mat('#5c7284', 0.15), dw / 2, 1.62, s * 0.024));
+      hinge.add(box(0.035, 0.18, 0.02, mat('#c9a960', 0.3), dw - 0.075, 0.93, s * 0.03));
+      hinge.add(box(0.12, 0.022, 0.022, mat('#c9a960', 0.3), dw - 0.11, 1.02, s * 0.06));
+    });
+    mergeStaticParts(hinge);
+    if (band === 'full') g.userData.door = hinge;
+
+    mergeStaticParts(g);
+    g.add(hinge);
+    g.userData.size = size;
+    g.userData.doorSide = '+z';
+    g.userData.kind = kind;
+    g.userData.plan = plan;
+    g.userData.floorY = HOME_FLOOR;
+    g.userData.wallHeight = HOME_WALL;
+    g.userData.doorSize = HOME_DOOR;
+    return g;
+  }
+
   models.buildings = {
     hospital: hospital,
     shop: shop,
@@ -1015,6 +1623,8 @@
     airportHangar: airportHangar,
     clinic: clinic,
     house: house,
+    home: home,
+    homePlans: HOMES,
     tintPaleBuilding: tintPaleBuilding,
     setNight: setNight
   };
