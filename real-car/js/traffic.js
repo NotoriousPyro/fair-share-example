@@ -922,6 +922,9 @@ RC.traffic = (function () {
   function overtakeSwerve(v, f, pp) {
     var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
     if (!v.emergency || !sirenOn) { v.overtake = null; return 0; }
+    /* In a turn, what is ahead may stand in any lane of the next road:
+       start no pass there, or both wait for each other. */
+    if (v.turn && (v.swerve || 0) > -1.0) { v.overtake = null; return 0; }
     var blocker = v.overtake;
     if (blocker === 'player' && !pp) blocker = v.overtake = null;
     if (blocker && blocker !== 'player' && roadDead(blocker)) blocker = v.overtake = null;
@@ -1379,6 +1382,12 @@ RC.traffic = (function () {
                 2.3 * Math.abs(ux * nlx + uz * nlz);
       turned = Math.abs(ux * f.x + uz * f.z) < 0.87;
     }
+    if (!sirenUnit || v.speed > 4) v.stoodFor = 0;
+    else if (v.speed < 0.3) v.stoodFor = (v.stoodFor || 0) + dt;
+    /* stood for a while although the parked player leaves room beside me */
+    if (v.stoodFor > 5 && !passingPlayer && playerParked(pp)) {
+      passingPlayer = Math.abs((pp.x - v.x) * -f.z + (pp.z - v.z) * f.x) > 2.3;
+    }
     /* out in the other lane, with the parked player well to the right */
     if (sirenUnit && (v.swerve || 0) < -1.0 && !passingPlayer && playerParked(pp)) {
       passingPlayer = (pp.x - v.x) * -f.z + (pp.z - v.z) * f.x - latHalf > 1.2;
@@ -1507,7 +1516,10 @@ RC.traffic = (function () {
          exactly. The turned clause stops for any body within a car
          width plus margin of this car's corridor. */
       var nearL = plSigned + latHalf, nearR = plSigned - latHalf;
-      var inStop = (nearL > stopLeft + 1.05 && nearR < 1.55) ||
+      /* a siren unit still a little out counts from its lane, as the
+         overtake does, or it stops for a car that neither of them passes */
+      var out = sirenUnit ? Math.min(0, v.swerve || 0) : 0;
+      var inStop = (nearL + out > stopLeft + 1.05 && nearR < 1.55) ||
                    (turned && nearL > -1.25 && nearR < 1.25);
       if (dist < 4.2 + Math.max(0, latHalf - 1.05) && ahead > -0.5 && inStop) {
         if (midOvertake) v.swerveTarget = v.swerve;   /* hold the pass lane */
@@ -1527,9 +1539,6 @@ RC.traffic = (function () {
          a peripheral obstacle and its collision projection swerves it
          clear instead of stopping dead and deadlocking the junction. */
       var slowLeft = sirenUnit ? -2.7 : -1.0;
-      /* a siren unit still a little out counts from its lane, as the
-         overtake does, or it stops for a car that neither of them passes */
-      var out = sirenUnit ? Math.min(0, v.swerve || 0) : 0;
       var inSlow = (nearL + out > slowLeft + 1.05 && nearR < 2.15) ||
                    (turned && nearL > -1.25 && nearR < 1.25);
       if (sirenOn && ahead > 0 && (inSlow ||
@@ -1625,9 +1634,6 @@ RC.traffic = (function () {
       v.speed = 0;
       return;
     }
-
-    if (!sirenUnit || v.speed > 2) v.stoodFor = 0;
-    else if (v.speed < 0.3) v.stoodFor = (v.stoodFor || 0) + dt;
 
     /* keep distance from other vehicles ahead — the gate reaches out by
        the braking distance, and the target never exceeds the speed the
