@@ -29,7 +29,7 @@
  * player within block range slows to a fraction of the player's speed
  * and holds the lane — a rolling roadblock the player must brake or
  * swerve around. Behind a moving player cruisers hold a star-scaled
- * following distance (20 m at 1 star down to contact range at 3 stars)
+ * following distance (10 m at 1 star down to contact range at 3 stars)
  * and close in for the arrest once the player slows; below the top star
  * all of it non-graphic, no damage and no physics pushed into the player
  * car.
@@ -109,7 +109,7 @@ RC.police = (function () {
   var OFF_ROAD = 10;          /* m from the centerline: beyond this, no limit */
   var OFF_ROAD_FOOT = 4;      /* m: on foot the pavement is already out of reach of the lanes */
   var FOOT_DIRECT = 40;       /* m: this close to a walker, cruisers drive straight at them */
-  var DRIVE_DIRECT = 45;      /* m: off-road player, only cruisers this close leave the road (road preferred farther out) */
+  var DRIVE_DIRECT = 45;      /* m: off-road player, commit even with an obstructed approach */
   var VERGE_RD = 4;           /* m from the centerline: past this a driving player is off the lanes (on the verge) */
   var VERGE_DIRECT = 25;      /* m: player on the verge, cruisers this close commit to intercept instead of driving past */
   var ESCAPE_ARRIVAL = 90;    /* s a far spawn gets to come within the escape distance */
@@ -120,7 +120,7 @@ RC.police = (function () {
   var BLOCK_STARS = 3;        /* stars at which cruisers block ahead of the player */
   var BLOCK_RANGE = 45;       /* m ahead of the player a blocking cruiser holds */
   var BLOCK_SLOW = 0.85;      /* blocking cruiser speed = player speed x this */
-  var FOLLOW_GAP = [20, 8, 4.5];  /* m behind the player held back by star level */
+  var FOLLOW_GAP = [10, 8, 4.5];  /* m behind the player held back by star level */
   var FOLLOW_TAPER = 8;       /* m over which the follow gap tapers in */
   var REAL_GROWTH = 8;        /* m/s2: a cruiser's real speed may grow by at most this in matchSpeeds */
   var ROADBLOCK_STARS = 2;    /* stars at which roadblock attempts start */
@@ -1197,8 +1197,17 @@ RC.police = (function () {
         /* close to a walker the cruiser leaves its lane, on the road too */
         off = nr.dist > limit || d2 < FOOT_DIRECT * FOOT_DIRECT;
       } else {
-        /* road preferred: an off-road player draws only cruisers that are
-           close; farther ones stay on the graph and route toward his node */
+        /* Use a clear approach from the verge, out of a queue or
+           from a wrong-way leg. Keep sight of the driver through
+           the pass instead of turning back to the nearest street. */
+        var wrongWay = wx * v.fx + wz * v.fz > 5;
+        var queued = v.speed < 3 && (v.overtake || v.sirenStopSpeed != null);
+        var bypass = !v.directPursuit && d2 > 144 && (wrongWay || queued);
+        var pursuing = v.directPursuit && v.directMode === 'intercept';
+        var closedEnd = v.edge !== v.myEdge && nr.edge && (nr.edge[0] === 'H1' || nr.edge[1] === 'H5');
+        var visible = (nr.dist > VERGE_RD || bypass || pursuing || closedEnd) &&
+          d2 < DIRECT_DETOUR_RANGE * DIRECT_DETOUR_RANGE &&
+          directSegClear(v.x, v.z, pp.x, pp.z);
         /* also from the piece of road beside him: a player who waits deep
            in a field is out of range of every road, but not out of reach */
         var ex = v.x - nr.point.x, ez = v.z - nr.point.z;
@@ -1214,7 +1223,22 @@ RC.police = (function () {
         /* Graph following can stall outside catch range. A slow player
            on the road also gets the direct final arrest approach. */
         var nearArrest = catchable() && d2 < ARREST_DIRECT * ARREST_DIRECT;
-        off = nearOffroad || nearVerge || nearArrest;
+        off = nearOffroad || nearVerge || nearArrest || visible;
+        /* Hand back only once travelling in the correct lane on the
+           player's road, with room to resume normal pursuit. */
+        if (pursuing && visible && !nearArrest && nr.dist <= VERGE_RD &&
+            nr.tangent && nr.edge && v.speed > 3) {
+          var road = RC.world.nearestRoad(v);
+          var t = nr.tangent;
+          var dir = wx * t.x + wz * t.z < 0 ? 1 : -1;
+          if (road && road.edge && road.edge[0] === nr.edge[0] &&
+              road.edge[1] === nr.edge[1] &&
+              (v.fx * t.x + v.fz * t.z) * dir > DIRECT_ALIGN &&
+              Math.abs((-(v.x - road.point.x) * t.z +
+                (v.z - road.point.z) * t.x) * dir - LANE) < DIRECT_REJOIN &&
+              directPathClear(v, Math.atan2(-v.fx, -v.fz), 6) &&
+              detachDirect(v, road, dir)) continue;
+        }
         var keep = nr.dist + DRIVE_DIRECT * 1.4;
         /* the way round to a gate may lead away from the player first,
            and past it he can still be a whole field away */
@@ -1228,6 +1252,8 @@ RC.police = (function () {
         v.directRejoinDir = 0;
         v.directRejoinEdge = '';
       } else if (farOffroad || nr.dist < limit - 2) {
+        /* sight lost: bound the slow way back like after a takedown */
+        if (v.directMode !== 'return') v.takedownEnd = time;
         v.directMode = 'return';
       }
     }
@@ -1305,7 +1331,7 @@ RC.police = (function () {
     var best = null, bestD = Infinity, bestMode = 'ram';
     for (var k = 0; k < cruisers.length; k++) {
       var c = cruisers[k];
-      if (c.dead || c.directPursuit) continue;
+      if (c.dead || (c.directPursuit && c.directMode !== 'intercept')) continue;
       if (typeof c.ramUntil === 'number' && time < c.ramUntil) continue;
       var dx = c.x - pp.x, dz = c.z - pp.z;
       var d = Math.sqrt(dx * dx + dz * dz);
@@ -1472,7 +1498,7 @@ RC.police = (function () {
     var takedown = v.directMode === 'ram' || v.directMode === 'pit';
     var targetSpeed = takedown ?
       Math.min(target, playerSpeed() + (v.directMode === 'ram' ? RAM_CLOSING : PIT_CLOSING)) :
-      Math.min(target, v.directMode === 'return' ? 6 : 12);
+      Math.min(target, v.directMode === 'return' ? 12 : onFoot() || v.directDetour ? 12 : 18);
     if (blocked || !advanceClear) targetSpeed = 0;
     var stopGap = 0;
     if (v.directMode === 'intercept') {
@@ -1607,14 +1633,15 @@ RC.police = (function () {
      instead of snapping to the new edge. */
   function steerCruisers(pp) {
     var target = nearestNode(pp);
-    /* a car waiting off the road: drive the piece of road beside it, where
-       a cruiser can leave the road, not only to the nearest crossing */
+    /* At either end of the player's road take that road. Comparing
+       far endpoints favours short side streets over a long straight. */
     var beside = null;
     var nr = !onFoot() && RC.world && typeof RC.world.nearestRoad === 'function' ?
       RC.world.nearestRoad(pp) : null;
-    if (nr && nr.edge && nr.dist > OFF_ROAD) {
+    if (nr && nr.edge) {
       beside = findEdge(nr.edge[0], nr.edge[1]);
-      if (beside) target = beside.oneWay || nr.t < 0.5 ? beside.a : beside.b;
+      if (beside && !directEdgeEligible(beside) && nr.dist <= OFF_ROAD) beside = null;
+      if (beside && nr.dist > OFF_ROAD) target = beside.oneWay || nr.t < 0.5 ? beside.a : beside.b;
     }
     if (!target) return;
     for (var i = 0; i < cruisers.length; i++) {
