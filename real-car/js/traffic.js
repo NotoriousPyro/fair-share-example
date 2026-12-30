@@ -1315,6 +1315,38 @@ RC.traffic = (function () {
   function steerSwerve(v, want, dt) {
     v.swerve = v.swerve || 0;   /* a fresh cruiser has none yet: NaN from here on */
     var err = want - v.swerve, yaw = v.steerYaw || 0;
+    /* Never steer through another vehicle: if the bodies overlap, aim
+       at the free side instead. At a standstill the turned nose cannot
+       drive the car sideways, so a unit that stopped mid-swerve inside
+       another vehicle would stay overlapped and then sweep through it
+       when it rolls again — ease out at the ordinary rate instead. */
+    var esc = null, escLat = 0, escHalfX = 0;
+    for (var i = 0; i < roadCount(); i++) {
+      var o = roadAt(i);
+      if (o === v || roadDead(o)) continue;
+      var ox = o.x - v.x, oz = o.z - v.z;
+      if (Math.abs(ox) + Math.abs(oz) > 8) continue;
+      var oa = ox * v.fx + oz * v.fz, ol = ox * -v.fz + oz * v.fx;
+      var sz = ((v.mesh && v.mesh.userData.size ? v.mesh.userData.size.z : 4.4) +
+                (o.mesh && o.mesh.userData.size ? o.mesh.userData.size.z : 4.4)) / 2;
+      var sx = ((v.mesh && v.mesh.userData.size ? v.mesh.userData.size.x : 1.8) +
+                (o.mesh && o.mesh.userData.size ? o.mesh.userData.size.x : 1.8)) / 2;
+      if (Math.abs(oa) < sz - 0.05 && Math.abs(ol) < sx - 0.05) {
+        esc = o; escLat = ol; escHalfX = sx;
+        break;
+      }
+    }
+    if (esc) {
+      want = escLat > 0 ? Math.min(want, escLat - escHalfX - 0.4)
+                        : Math.max(want, escLat + escHalfX + 0.4);
+      if (v.speed < 0.5) {
+        var rate = 2.5 * dt;
+        if (v.swerve < want) v.swerve = Math.min(want, v.swerve + rate);
+        else if (v.swerve > want) v.swerve = Math.max(want, v.swerve - rate);
+        v.steerYaw = 0;
+        return;
+      }
+    }
     var most = Math.min(0.42, Math.atan(2.5 / Math.max(v.speed, 0.1)));
     var aim = Math.atan(err / Math.max(3, v.speed * 0.8));
     aim = Math.max(-most, Math.min(most, aim));
@@ -1944,8 +1976,14 @@ RC.traffic = (function () {
              both vehicle lengths so a firetruck does not nose into the
              vehicle ahead (ordinary cars keep the old fixed 5 m) */
           var stopDist = v.emergency ? Math.max(5, halfLen + halfLength(o) + 0.6) : 5;
-          target = Math.min(target, Math.max(0, (od - stopDist) * 1.1),
-                            Math.sqrt(2 * BRAKE * Math.max(0, od - stopDist)));
+          var gateCurve = Math.sqrt(2 * BRAKE * Math.max(0, od - stopDist));
+          target = Math.min(target, Math.max(0, (od - stopDist) * 1.1), gateCurve);
+          /* police.js matchSpeeds adds pursuit progress on top of this
+             integration, which would defeat the braking above; cap its
+             target at the same curve through the channel it reads, so a
+             siren unit never closes faster than it can still stop. */
+          if (sirenOn) v.sirenStopSpeed = v.sirenStopSpeed == null ? gateCurve
+            : Math.min(v.sirenStopSpeed, gateCurve);
         }
       }
     }
