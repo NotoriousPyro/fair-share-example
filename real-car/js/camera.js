@@ -63,6 +63,8 @@ RC.camera = (function () {
   var PULL_MARGIN = 0.35;   /* m kept in front of a hit obstacle */
   var PULL_IN_EASE = 14;    /* pull in quickly on a real obstacle hit */
   var PULL_OUT_EASE = 2.5;  /* ease back out slowly when the way is clear */
+  var FOOT_DIST = 4.5;      /* m behind a walking player: a person is smaller */
+  var FOOT_HEIGHT = 2.6;    /* m, than a car; high enough to clear a car roof */
   var CANDIDATE_RADIUS = 20;   /* m, obstacle-ray pre-filter around the car */
   var CANDIDATE_INTERVAL = 0.5; /* s between candidate-list rebuilds */
   var AIM_DIST = 2.6;         /* m behind the player while aiming */
@@ -186,9 +188,19 @@ RC.camera = (function () {
     return d;
   }
 
+  function onFoot() {
+    var ps = RC.player && RC.player.state;
+    return !!ps && ps.mode === 'foot';
+  }
+
+  function chaseDistance() { return onFoot() ? FOOT_DIST : tuning.chaseDistance; }
+  function chaseHeight() { return onFoot() ? FOOT_HEIGHT : tuning.chaseHeight; }
+
   /* Meshes near the car that the obstacle ray may hit, rebuilt now and
      then: the world has thousands of meshes, so the per-frame ray only
-     tests this pre-filtered list. The player car itself is excluded. */
+     tests this pre-filtered list. The player car and the player's own
+     figure are excluded: the ray starts inside them. People walking by
+     must not pull the camera in on a walking player either. */
   function refreshCandidates(carPos, dt) {
     candidateTimer -= dt;
     if (rayCandidates && candidateTimer > 0) return;
@@ -200,6 +212,7 @@ RC.camera = (function () {
     /* The driven vehicle can have its own mesh outside RC.car.mesh. */
     var ps = RC.player && RC.player.state;
     var ridden = ps && ps.mode === 'driving' && ps.car && ps.car.mesh;
+    var foot = onFoot();
     /* Taken parked cars leave a hidden static copy at the curb. */
     scene.traverseVisible(function (o) {
       if (!o.isMesh) return;
@@ -225,7 +238,8 @@ RC.camera = (function () {
       }
       if (dx * dx + dz * dz > reach * reach) return;
       for (var p = o; p; p = p.parent) {
-        if (p === carMesh || p === ridden) return;
+        if (p === carMesh || p === ridden || p.userData.ownPlayer) return;
+        if (foot && p.userData.weaponTarget === 'person') return;
       }
       rayCandidates.push(o);
     });
@@ -275,11 +289,11 @@ RC.camera = (function () {
      obstacle or a vehicle's bounds first. Returns the target distance
      (easing happens in the caller). */
   function obstacleLimitedDistance(carState, camAngleNow) {
-    var d = tuning.chaseDistance;
+    var d = chaseDistance();
     if (!raycaster || !rayCandidates || !rayCandidates.length) return d;
     /* Start at the visible body line: a lower ray can begin inside a ridge. */
     var eyeY = carState.pos.y + 1.2;
-    var dy = tuning.chaseHeight - 1.2;
+    var dy = chaseHeight() - 1.2;
     var fullLen = Math.sqrt(d * d + dy * dy);
     raycaster.set(
       new THREE.Vector3(carState.pos.x, eyeY, carState.pos.z),
@@ -318,7 +332,7 @@ RC.camera = (function () {
     var target = carState.heading - lookYaw;
     if (camAngle === null) {
       camAngle = target;
-      curDist = tuning.chaseDistance;
+      curDist = chaseDistance();
     }
     camAngle += angleDiff(target, camAngle) * (1 - Math.exp(-dt * POS_EASE));
     refreshCandidates(carState.pos, dt);
@@ -345,7 +359,7 @@ RC.camera = (function () {
   function placeChase(carState, outPos) {
     outPos.set(
       carState.pos.x + Math.sin(camAngle) * curDist,
-      carState.pos.y + tuning.chaseHeight,
+      carState.pos.y + chaseHeight(),
       carState.pos.z + Math.cos(camAngle) * curDist
     );
   }
