@@ -26,8 +26,8 @@
  * - The walk animates with a small vertical bob synced to distance
  *   walked plus a limb swing. The packed figure is one merged mesh
  *   welded at every hinge, so the swing bends the whole mesh with
- *   smooth skin weights - bones at the hips and shoulders, weights
- *   blending over a band around each hinge, the same approach as the
+ *   smooth skin weights - bones at the hips, knees, shoulders and elbows,
+ *   weights blending over a band around each hinge, the same approach as the
  *   on-foot player figure - instead of cut parts, so no seam can
  *   open at full stride.
  * - Walkers spawn on free route slots and despawn beyond the live fog
@@ -343,16 +343,16 @@ RC.pedestrians = (function () {
       return { si: si, sw: sw };
     }
     function blendedWeights(cycle, p) {
-      var sums = [0, 0, 0, 0, 0, 0];
+      var sums = [];
       cycle.forEach(function (v) {
         var dx = pos.getX(v) - p[0], dy = pos.getY(v) - p[1], dz = pos.getZ(v) - p[2];
         var w = 1 / (dx * dx + dy * dy + dz * dz + 1e-5);
         for (var k = 0; k < 4; k++) {
           var bone = skinIndex[v * 4 + k];
-          sums[bone] += skinWeight[v * 4 + k] * w;
+          sums[bone] = (sums[bone] || 0) + skinWeight[v * 4 + k] * w;
         }
       });
-      var order = [0, 1, 2, 3, 4, 5];
+      var order = Object.keys(sums).map(function (key) { return Number(key); });
       order.sort(function (a, b) { return sums[b] - sums[a]; });
       var sum = sums[order[0]] + sums[order[1]] + sums[order[2]] + sums[order[3]];
       if (!(sum > 0)) return copiedWeights(cycle[0]);
@@ -873,8 +873,8 @@ RC.pedestrians = (function () {
      The packed figure is one merged mesh welded at every hinge, so
      cutting it into parts would tear the welds open when a limb
      swings. The walk swings the whole mesh instead: a skinned copy
-     with bones at the hips and shoulders and weights that blend
-     smoothly over a band around each hinge - the same approach as the
+     with bones at the hips, knees, shoulders and elbows and weights
+     that blend smoothly over a band around each hinge - the same approach as the
      on-foot player figure. Weights are a pure function of the vertex
      position, so welded vertices always get the same weights and move
      together; the packed geometry, material and face stay untouched
@@ -916,8 +916,8 @@ RC.pedestrians = (function () {
     var hipY = minY + 0.47 * H;
     var shoulderY = neckY - 0.06 * H;
     var hipX = 0.09, shoulderX = 0.20;
-    /* bones: the spine at the pelvis, one per leg at the hip, one per
-       arm at the shoulder; the head rides the spine and stays rigid */
+    /* bones: the spine at the pelvis, one per leg at the hip and knee,
+       one per arm at the shoulder and elbow; the head rides the spine */
     var spine = new THREE.Bone();
     spine.name = 'spine';
     spine.position.set(0, hipY, 0);
@@ -935,19 +935,25 @@ RC.pedestrians = (function () {
     armR.name = 'arm-r';
     armR.position.set(shoulderX, shoulderY - hipY, 0);
     spine.add(armR);
-    /* the folder carrier gets a sixth bone for the folder itself,
-       under armR at the same origin: the fall can then turn the
-       folder flat without rolling the arm (which tore the body) */
+    /* Folder stays at bone index 5. It starts under armR, then follows
+       the new elbow with its world transform preserved, so existing fall
+       poses keep their placement and the body seam stays closed. */
     var folderBone = null;
     if (root.name === 'pedestrian-1') {
       folderBone = new THREE.Bone();
       folderBone.name = 'folder';
       armR.add(folderBone);
     }
-    var bones = folderBone ?
+    var hinges = RC.models.characters.addLimbHinges(
+      { legL: legL, legR: legR, armL: armL, armR: armR, folder: folderBone },
+      minY, H, hipY, shoulderY);
+    var bones = (folderBone ?
       [spine, legL, legR, armL, armR, folderBone] :
-      [spine, legL, legR, armL, armR];
+      [spine, legL, legR, armL, armR]).concat(hinges.list);
     var folderBoneIndex = folderBone ? 5 : -1;
+    var firstHinge = bones.length - 4;
+    var childBones = [-1, firstHinge, firstHinge + 1,
+      firstHinge + 2, firstHinge + 3];
     /* weights, the same bands as the player figure: legs blend in
        over a 0.1 H band around the hip and split left/right smoothly
        across the middle; arms blend in by distance from the middle,
@@ -966,17 +972,10 @@ RC.pedestrians = (function () {
       var side = smoothstep(-0.04, 0.04, x);
       var w = [1 - wArm - wLeg, wLeg * (1 - side), wLeg * side,
         x < 0 ? wArm : 0, x > 0 ? wArm : 0];
-      /* keep the four strongest influences, normalised */
-      var order = [0, 1, 2, 3, 4];
-      order.sort(function (a, b) { return w[b] - w[a]; });
-      var sum = w[order[0]] + w[order[1]] + w[order[2]] + w[order[3]];
-      if (!(sum > 0)) { order = [0, 1, 2, 3]; w[0] = 1; sum = 1; }
-      var si = [], sw = [];
-      for (var k = 0; k < 4; k++) {
-        si.push(order[k]);
-        sw.push(w[order[k]] / sum);
-      }
-      return { si: si, sw: sw };
+      var knee = smoothstep(hinges.kneeY + band, hinges.kneeY - band, y);
+      var elbow = smoothstep(hinges.elbowY + band, hinges.elbowY - band, y);
+      return RC.models.characters.limbWeights(w,
+        [0, knee, knee, elbow, elbow], childBones);
     }
     for (var i = 0; i < pos.count; i++) {
       var x = pos.getX(i), y = pos.getY(i);
@@ -1026,6 +1025,8 @@ RC.pedestrians = (function () {
        full player-figure swing */
     return { spine: spine, legL: legL, legR: legR, armL: armL, armR: armR,
       folder: folderBone,
+      kneeL: hinges.kneeL, kneeR: hinges.kneeR,
+      elbowL: hinges.elbowL, elbowR: hinges.elbowR,
       maxSwing: root.name === 'pedestrian-1' ? 0.32 : 0.55 };
   }
 

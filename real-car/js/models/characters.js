@@ -1,6 +1,7 @@
 /* Real Car — character models (asset file, see plan.md addenda 2/3/5).
  *
- * RC.models.characters = { dad(), dadSeated(), pedestrian(variant), kid(variant) }
+ * RC.models.characters = { dad(), dadSeated(), pedestrian(variant),
+ * kid(variant), addLimbHinges(), limbWeights() }
  *
  * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
  * factories build the packed Mint CC0 realistic-human models (see
@@ -236,6 +237,92 @@ RC.models.characters = (function () {
     return group;
   }
 
+  /* Append knee and elbow hinges without changing existing bone indices.
+   * Packed figures put the knees near one quarter of their height and
+   * the elbows 0.19 heights below the shoulders; the small local offsets
+   * center each hinge inside its limb. A carried folder follows the right
+   * forearm with its world transform preserved. */
+  function addLimbHinges(parts, minY, H, hipY, shoulderY) {
+    var kneeY = minY + 0.25 * H, elbowY = shoulderY - 0.19 * H;
+    function hinge(parent, name, side, y) {
+      var bone = new THREE.Bone();
+      bone.name = name;
+      bone.position.set(side * 0.02, y, 0.05);
+      parent.add(bone);
+      return bone;
+    }
+    var kneeL = hinge(parts.legL, 'knee-l', -1, kneeY - hipY);
+    var kneeR = hinge(parts.legR, 'knee-r', 1, kneeY - hipY);
+    var elbowL = hinge(parts.armL, 'elbow-l', -1, elbowY - shoulderY);
+    var elbowR = hinge(parts.armR, 'elbow-r', 1, elbowY - shoulderY);
+    if (parts.folder) {
+      parts.armR.updateWorldMatrix(true, true);
+      elbowR.attach(parts.folder);
+    }
+    return {
+      kneeL: kneeL, kneeR: kneeR, elbowL: elbowL, elbowR: elbowR,
+      list: [kneeL, kneeR, elbowL, elbowR], kneeY: kneeY, elbowY: elbowY
+    };
+  }
+
+  /* Keep the old four logical influences when the new hinges are at
+   * rest: a child at rest has the same skin matrix as its parent. Split
+   * a selected influence only to articulate its joint, and merge the
+   * smallest logical group if four hardware slots would be exceeded. */
+  function limbWeights(w, lower, child) {
+    var order = [0, 1, 2, 3, 4];
+    order.sort(function (a, b) { return w[b] - w[a]; });
+    var sum = w[order[0]] + w[order[1]] + w[order[2]] + w[order[3]];
+    if (!(sum > 0)) { order = [0, 1, 2, 3]; w[0] = 1; sum = 1; }
+    var groups = [], entries = [];
+    function flatten() {
+      entries = [];
+      groups.forEach(function (group) {
+        group.entries.forEach(function (entry) {
+          if (entry.weight > 0) entries.push(entry);
+        });
+      });
+    }
+    for (var k = 0; k < 4; k++) {
+      var bone = order[k], weight = w[bone] / sum;
+      var group = {
+        bone: bone, weight: weight, lower: lower[bone] || 0,
+        child: child[bone], entries: []
+      };
+      var down = weight * group.lower;
+      if (group.child >= 0 && down > 0) {
+        if (weight - down > 0) {
+          group.entries.push({ index: bone, weight: weight - down });
+        }
+        group.entries.push({ index: group.child, weight: down });
+      } else if (weight > 0) {
+        group.entries.push({ index: bone, weight: weight });
+      }
+      groups.push(group);
+    }
+    flatten();
+    while (entries.length > 4) {
+      var pick = -1;
+      for (var g = 0; g < groups.length; g++) {
+        if (groups[g].entries.length > 1 &&
+            (pick < 0 || groups[g].weight < groups[pick].weight)) pick = g;
+      }
+      if (pick < 0) break;
+      var group = groups[pick];
+      var useChild = group.child >= 0 && group.lower > 0.5;
+      group.entries = [{
+        index: useChild ? group.child : group.bone, weight: group.weight
+      }];
+      flatten();
+    }
+    var si = [], sw = [];
+    for (var i = 0; i < 4; i++) {
+      si.push(entries[i] ? entries[i].index : 0);
+      sw.push(entries[i] ? entries[i].weight : 0);
+    }
+    return { si: si, sw: sw };
+  }
+
   /* No 'character-dad' here: the story has Dad seated in the passenger
    * seat, so the standing model never walks around as a random pedestrian. */
   var PED_MODELS = ['character-ped-m', 'character-ped-f'];
@@ -342,5 +429,8 @@ RC.models.characters = (function () {
     group.children.forEach(function (c) { c.position.y -= low; });
   }
 
-  return { dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid };
+  return {
+    dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid,
+    addLimbHinges: addLimbHinges, limbWeights: limbWeights
+  };
 })();
