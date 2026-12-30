@@ -864,6 +864,7 @@ RC.car = (function () {
     reset: reset,
     update: update,
     setCockpitView: setCockpitView,
+    groundHeight: groundHeight,
     state: state,
     mesh: null,
     maxSpeed: DEFAULTS.maxSpeed

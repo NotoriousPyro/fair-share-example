@@ -343,6 +343,68 @@ RC.traffic = (function () {
     return s;
   }
 
+  /* Cache the wheel centres in vehicle space on the first kerb approach.
+     Both vehicle builders list front left/right then rear left/right.
+     Packed trucks without separate wheels use their footprint instead. */
+  function wheelContacts(mesh) {
+    var wheels = mesh.userData.wheels || [];
+    var size = mesh.userData.size || { x: 1.9, z: 4.4 };
+    var contacts = [];
+    for (var i = 0; i < 4; i++) {
+      var node = wheels[i];
+      var p = node ? mesh.worldToLocal(node.getWorldPosition(new THREE.Vector3())) :
+        new THREE.Vector3((i % 2 ? 1 : -1) * size.x * 0.4, 0, (i < 2 ? -1 : 1) * size.z * 0.3);
+      contacts.push({ x: p.x, z: p.z, node: node, rest: node && node.position.y });
+    }
+    return contacts;
+  }
+
+  /* Only sample once per frame, after steering and movement settle.
+     Normal lanes are well inside the kerb. Avoid casting rays there. */
+  function rideKerb(v) {
+    var mesh = v.mesh;
+    var cls = v.edge.class;
+    var near = (cls === 'street' || cls === 'arterial') &&
+      Math.abs(LANE + v.swerve) + 1.5 >= widthOf(cls) / 2;
+    var cam = RC.camera && RC.camera.camera;
+    if (near && cam && scene && scene.fog) {
+      var dx = v.x - cam.position.x, dz = v.z - cam.position.z;
+      near = dx * dx + dz * dz < scene.fog.far * scene.fog.far;
+    }
+    if (!near && !v.onKerb) return;
+    if (!RC.car || !RC.car.groundHeight) return;
+    if (!v.contacts) {
+      v.contacts = wheelContacts(mesh);
+      v.shadow = mesh.getObjectByName('contact-shadow');
+    }
+    var w = v.contacts;
+    var yaw = mesh.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw);
+    for (var i = 0; i < w.length; i++) {
+      var p = w[i];
+      p.h = near ? RC.car.groundHeight(v.x + c * p.x + s * p.z, v.z - s * p.x + c * p.z) : 0;
+    }
+    var front = (w[0].h + w[1].h) / 2, rear = (w[2].h + w[3].h) / 2;
+    var left = (w[0].h + w[2].h) / 2, right = (w[1].h + w[3].h) / 2;
+    var height = (front + rear) / 2;
+    if (!height && !v.onKerb) return;
+    v.onKerb = height > 0;
+    var roll = Math.atan2(right - left, w[1].x - w[0].x);
+    var pitch = Math.atan2(front - rear, w[2].z - w[0].z);
+    mesh.position.y = height;
+    mesh.rotation.set(pitch, yaw, roll, 'YXZ');
+    /* Take up any remaining travel at the wheel, e.g. one tyre on a
+       junction corner. Cancel the body's lean on the flat shadow. */
+    for (var j = 0; j < w.length; j++) {
+      var wheel = w[j];
+      if (wheel.node) wheel.node.position.y = wheel.rest + wheel.h - height -
+        roll * wheel.x + pitch * wheel.z;
+    }
+    if (v.shadow) {
+      v.shadow.position.y = Math.min(w[0].h, w[1].h, w[2].h, w[3].h) - height + 0.04;
+      v.shadow.rotation.set(-Math.PI / 2 - pitch, 0, -roll, 'ZXY');
+    }
+  }
+
   function lightFor(v, endNode, f) {
     if (!RC.world || typeof RC.world.lightState !== 'function') return 'green';
     try {
@@ -1336,6 +1398,7 @@ RC.traffic = (function () {
       }
     }
     for (i = 0; i < vehicles.length; i++) {
+      rideKerb(vehicles[i]);
       flashLights(vehicles[i]);
       updateLights(vehicles[i]);
       updateBrakeLights(vehicles[i]);

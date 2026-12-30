@@ -9,6 +9,7 @@ RC.save = (function () {
   var defaults = {
     roundsCompleted: 0,
     muted: false,
+    showFPS: false,
     cameraMode: 'chase',
     introSeen: false,
     controlsSeen: false,

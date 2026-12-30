@@ -609,7 +609,7 @@ RC.missions = (function () {
      right of travel = (-fz, fx), lane center one offset right of the
      road centre. Graph nodes sit on centre lines, so each interior
      node is shifted by the right of its averaged travel direction.
-     The hospital spawn stays at the marker (parked at the driveway);
+     The first leg runs from the hospital driveway toward C33;
      the final point holds the right lane of the last road segment,
      projected abreast of the clinic and kept inside its marker. */
   function escortWaypoints() {
@@ -662,6 +662,21 @@ RC.missions = (function () {
     if (!pts || !scene || !RC.models || !RC.models.vehicles ||
         typeof RC.models.vehicles.ambulance !== 'function') return;
     var mesh = RC.models.vehicles.ambulance();
+    /* The player can park anywhere in Dispatch, including across the
+       driveway. Start along the first leg beyond their whole camera
+       orbit, keeping the rear bumper clear even when facing east. */
+    var car = RC.car && RC.car.state && RC.car.state.pos;
+    if (inside(car, pois().hospital)) {
+      var start = pts[0];
+      var dx = pts[1].x - start.x, dz = pts[1].z - start.z;
+      var length = Math.sqrt(dx * dx + dz * dz) || 1;
+      var along = ((car.x - start.x) * dx + (car.z - start.z) * dz) / length;
+      var camera = RC.data.tuning && RC.data.tuning.camera;
+      var clearance = (camera ? camera.chaseDistance : 8) + mesh.userData.size.z / 2 + 1;
+      var advance = Math.max(0, along + clearance);
+      start.x += dx / length * advance;
+      start.z += dz / length * advance;
+    }
     mesh.name = 'quest-ambulance';
     mesh.position.set(pts[0].x, 0, pts[0].z);
     scene.add(mesh);
