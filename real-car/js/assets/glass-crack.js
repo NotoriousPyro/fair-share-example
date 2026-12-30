@@ -43,14 +43,14 @@ RC.glassCrack = (function () {
     for (var i = 0; i < 14; i++) {
       var angle = (i + random() * 0.7) * Math.PI / 7;
       var ray = [{ x: 0, y: 0 }];
-      var length = 43 + random() * 69;
+      var length = 65 + random() * 47;
       for (var j = 1; j <= 12; j++) {
-        var p = step(ray[j - 1], angle + (random() - 0.5) * 0.95, length * j / 78);
+        var p = step(ray[j - 1], angle + (random() - 0.5) * 0.22, j <= 8 ? j * 1.1 : (length - 39.6) * j / 42);
         ray.push(p);
-        if (j >= 5 && j <= 10 && random() < 0.45) {
-          var fork = angle + (random() < 0.5 ? -1 : 1) * (0.4 + random() * 0.5);
+        if (j >= 8 && j <= 10 && random() < 0.16) {
+          var fork = angle + (random() < 0.5 ? -1 : 1) * (0.25 + random() * 0.3);
           var bend = step(p, fork, 5 + random() * 9);
-          fracture([p, bend, step(bend, fork + random() - 0.5, 5 + random() * 14)], 0.75);
+          fracture([p, bend, step(bend, fork + (random() - 0.5) * 0.3, 5 + random() * 14)], 0.75);
         }
       }
       fracture(ray, 1 + random() * 0.7);
@@ -60,11 +60,14 @@ RC.glassCrack = (function () {
     /* Broken arcs between neighbouring fractures and crushed glass at the hit. */
     rays.forEach(function (ray, index) {
       var next = rays[(index + 1) % rays.length];
-      for (var k = 3; k <= 8; k += 2) {
-        if (k > 3 && random() < 0.48) continue;
+      for (var k = 3; k <= 9; k++) {
+        if (k > 4 && random() < (k - 3) * 0.13) continue;
         var a = ray[k], b = next[k];
-        var mid = step({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, random() * Math.PI * 2, k * 0.7);
-        fracture([a, mid, b], 1);
+        var mid = step({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, random() * Math.PI * 2, k * 0.2);
+        var bend = 1 + random() * 0.06;
+        mid.x *= bend;
+        mid.y *= bend;
+        fracture([a, mid, b], 0.8);
       }
       ctx.beginPath();
       ctx.moveTo(0, 0);
