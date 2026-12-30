@@ -887,6 +887,7 @@ RC.car = (function () {
       var post = signalPostHit(cxp, czp);
       if (post && post.pen > bestPen) {
         bestPen = post.pen; bnx = post.nx; bnz = post.nz; bestVeh = null;
+        bestObj = null; bestCx = cxp; bestCz = czp;
       }
       for (var j = 0; j < vs.length + wrecks.length; j++) {
         var v = j < vs.length ? vs[j] : wrecks[j - vs.length];
