@@ -404,6 +404,13 @@ RC.hud = (function () {
     box.appendChild(el('h1', 'title', 'Paused'));
     box.appendChild(button('btn-resume', 'Resume', 'big-btn', closePause));
     box.appendChild(button('btn-restart', 'Restart', 'big-btn secondary', function () {
+      /* Restart means the active quest when there is one: missions
+         resets its own progress and play continues. Only a round with
+         no quest falls back to a full restart. */
+      if (RC.missions && RC.missions.restartActive && RC.missions.restartActive()) {
+        closePause();
+        return;
+      }
       hidePause();
       RC.app.startRound();
     }));
