@@ -952,30 +952,28 @@
     canvas.width = 128;
     canvas.height = 128;
     var g = canvas.getContext('2d');
-    var grad = g.createLinearGradient(0, 128, 0, 0);
-    grad.addColorStop(0, 'rgba(255, 236, 190, 0)');
-    grad.addColorStop(0.06, 'rgba(255, 236, 190, 0.75)');
-    grad.addColorStop(0.35, 'rgba(255, 224, 160, 0.65)');
-    grad.addColorStop(0.75, 'rgba(255, 224, 160, 0.5)');
-    grad.addColorStop(0.92, 'rgba(255, 224, 160, 0.2)');
-    grad.addColorStop(1, 'rgba(255, 214, 140, 0)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 128, 128);
-    g.globalCompositeOperation = 'destination-in';
-    var sides = g.createLinearGradient(0, 0, 128, 0);
-    sides.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    sides.addColorStop(0.08, 'rgba(0, 0, 0, 0)');
-    sides.addColorStop(0.2, 'rgba(0, 0, 0, 0.35)');
-    sides.addColorStop(0.3, 'rgba(0, 0, 0, 1)');
-    sides.addColorStop(0.4, 'rgba(0, 0, 0, 0.35)');
-    sides.addColorStop(0.5, 'rgba(0, 0, 0, 0.12)');
-    sides.addColorStop(0.6, 'rgba(0, 0, 0, 0.35)');
-    sides.addColorStop(0.7, 'rgba(0, 0, 0, 1)');
-    sides.addColorStop(0.8, 'rgba(0, 0, 0, 0.35)');
-    sides.addColorStop(0.92, 'rgba(0, 0, 0, 0)');
-    sides.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    g.fillStyle = sides;
-    g.fillRect(0, 0, 128, 128);
+    /* Each beam starts at its own lamp, spreads and meets the other one
+       ahead, as the spotlights do. x and z are metres on the road; the
+       first 2 m of the mesh lie under the car. */
+    var img = g.createImageData(128, 128);
+    for (var py = 0; py < 128; py++) {
+      var z = (127.5 - py) / 128 * 30 - 2;
+      var along = Math.max(0, Math.min(1, z / 3)) *
+        Math.max(0, Math.min(1, (28 - z) / 16));
+      var spread = 0.32 + 0.05 * Math.max(0, z);
+      for (var px = 0; px < 128; px++) {
+        var x = (px + 0.5) / 128 * 7 - 3.5;
+        var l = (x + 0.65) / spread, r = (x - 0.65) / spread;
+        var side = Math.min(1, Math.exp(-l * l / 2) + Math.exp(-r * r / 2));
+        var rim = 1 - Math.pow(Math.abs(x) / 3.5, 4);
+        var at = (py * 128 + px) * 4;
+        img.data[at] = 255;
+        img.data[at + 1] = 218;
+        img.data[at + 2] = 150;
+        img.data[at + 3] = 255 * 0.75 * along * side * rim;
+      }
+    }
+    g.putImageData(img, 0, 0);
     var texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     var material = new THREE.MeshBasicMaterial({
