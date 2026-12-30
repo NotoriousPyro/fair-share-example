@@ -59,15 +59,15 @@
  *   - Distance LOD: building and nature factories (models/buildings.js,
  *     models/nature.js) return THREE.LOD with the pinned bands, so
  *     placements get LOD automatically. This file's backdrop treeline
- *     (backdropTree) is also a THREE.LOD with the same bands — all
- *     three levels keep the trunk + two-cone silhouette; only segment
- *     counts drop (full 6/7, mid 4/5, far 3/4). The 60 m switch is
+ *     is batched instead (backdropTree descriptors + InstancedMesh per
+ *     band, see buildBackdropBatch): same pinned bands, same
+ *     trunk + two-cone silhouette per band, only segment counts drop
+ *     (full 6/7, mid 4/5, far 3/4). The 60 m switch is
  *     below fog near, so mid keeps the full shape pixel-close; far
  *     drops castShadow (always outside the ±130 m shadow camera).
- *     Materials are shared across levels within a tree.
  *   - Occlusion culling: three.js frustum-culls objects outside the
  *     view; this file adds distance culling for the rest. Small props
- *     (traffic-light heads, streetlight poles, backdrop trees, rail
+ *     (traffic-light heads, streetlight poles, rail
  *     tracks) register in `cullables` at build time; the frame tick
  *     hides them beyond scene.fog.far + 20 m — fully fogged means
  *     invisible, so drawing them is pure waste. Throttled to ~5 Hz;
@@ -893,80 +893,143 @@ RC.world = (function () {
     }
   }
 
-  /* Backdrop tree as a THREE.LOD with the pinned bands (leader ruling
-     M-1819, plan addendum 17: full <60 m, mid 60-150 m, far >150 m,
-     same as models/buildings.js and models/nature.js). The tree line
-     sits at the map edge (+/-562), so from anywhere in the driveable
-     area these trees span all three bands — the renderer switches
-     levels automatically by camera distance. All three levels keep
-     the trunk + two-cone silhouette; only segment counts drop.
-     Materials are shared across levels within a tree (the file
-     convention is per-call creation, not per-level). castShadow is on
-     for full+mid (the shadow camera reaches +/-130 m) and off for far
-     (always outside it). */
+  /* Backdrop trees, batched. The treeline used to be one THREE.LOD per
+     tree — ~3 draw calls per visible tree, ~96 along a row — so the
+     whole set is now six InstancedMeshes (trunk + cones per band) and
+     costs a handful of draws total. The look is unchanged: same pinned
+     bands (leader ruling M-1819, plan addendum 17: full <60 m, mid
+     60-150 m, far >150 m, 3D distance / camera.zoom, no hysteresis —
+     exactly what the per-tree LODs did), same geometries per band with
+     only segment counts dropping (full 6/7, mid 4/5, far 3/4), same
+     per-tree height, rotation, scale and leaf color, same castShadow
+     per band (full+mid on — the shadow camera reaches +/-130 m — far
+     off, always outside it). Cone heights vary per tree, so cones are
+     unit geometry with radius and height in the instance matrix; this
+     three version divides instance normals by the column lengths, so
+     the non-uniform scale keeps the original shading exactly. Distance
+     culling keeps the cullables rule (hidden beyond fog.far + 20 m,
+     horizontal distance) but runs per rendered frame here. */
+  var backdropTrees = [];       /* descriptors, filled by buildBackdrop */
+  var backdropBatch = null;     /* { bands: [...] } once built */
+  var backdropSig = null;       /* last camera/fog signature updated for */
+
+  /* Descriptor for one backdrop tree (was: a THREE.LOD per tree). */
   function backdropTree(x, z, seed) {
-    var h = 5 + hash01(seed) * 4;
+    return {
+      x: x, z: z,
+      h: 5 + hash01(seed) * 4,
+      rotY: hash01(seed + 11) * Math.PI * 2,
+      scale: 1,                 /* buildBackdrop jitters this per tree */
+      color: new THREE.Color().setHSL(0.28 + hash01(seed + 7) * 0.06, 0.55,
+        0.13 + hash01(seed + 3) * 0.07),
+      matrices: null            /* [trunk, cone1, cone2] world matrices */
+    };
+  }
+
+  function backdropConeMatrix(base, radius, height, y) {
+    return base.clone()
+      .multiply(new THREE.Matrix4().makeTranslation(0, y, 0))
+      .multiply(new THREE.Matrix4().makeScale(radius, height, radius));
+  }
+
+  /* Six InstancedMeshes for the whole treeline: per band (full/mid/far)
+     one trunk mesh and one cone mesh — both cones of a tree share the
+     cone mesh, two instances per tree. Materials are shared across all
+     trees now (the old per-tree materials are gone): one brown trunk
+     material, one white leaf material whose per-tree color rides as
+     instanceColor. */
+  function buildBackdropBatch() {
+    if (!backdropTrees.length || !root) return;
     var trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 1 });
-    var leafMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color().setHSL(0.28 + hash01(seed + 7) * 0.06, 0.55, 0.13 + hash01(seed + 3) * 0.07),
-      roughness: 1
+    var leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
+    var segs = [{ trunk: 6, cone: 7 }, { trunk: 4, cone: 5 }, { trunk: 3, cone: 4 }];
+    var n = backdropTrees.length;
+    var bands = [];
+    for (var b = 0; b < 3; b++) {
+      var cast = b < 2;   /* far never casts: outside the shadow camera */
+      var trunk = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(0.22, 0.3, 2.2, segs[b].trunk), trunkMat, n);
+      var cones = new THREE.InstancedMesh(
+        new THREE.ConeGeometry(1, 1, segs[b].cone), leafMat, n * 2);
+      [trunk, cones].forEach(function (m) {
+        m.name = 'backdrop-tree';
+        m.castShadow = cast;
+        m.frustumCulled = true;   /* per-band sphere, recomputed on rebuild */
+        m.visible = false;
+        m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        root.add(m);
+      });
+      bands.push({ trunk: trunk, cones: cones });
+    }
+    /* Per-tree world matrices for the three parts, built once (trees
+       never move). Cone geometry is unit radius/height; radius, height
+       and height position ride in the instance matrix — cone 1: r 2.1,
+       h*0.6 at y 2.2+h*0.3; cone 2: r 1.4, h*0.45 at y 2.2+h*0.62,
+       the original placements. */
+    var q = new THREE.Quaternion(), e = new THREE.Euler();
+    backdropTrees.forEach(function (t) {
+      e.set(0, t.rotY, 0);
+      q.setFromEuler(e);
+      var base = new THREE.Matrix4().compose(
+        new THREE.Vector3(t.x, 0, t.z), q,
+        new THREE.Vector3(t.scale, t.scale, t.scale));
+      t.matrices = [
+        base.clone().multiply(new THREE.Matrix4().makeTranslation(0, 1.1, 0)),
+        backdropConeMatrix(base, 2.1, t.h * 0.6, 2.2 + t.h * 0.3),
+        backdropConeMatrix(base, 1.4, t.h * 0.45, 2.2 + t.h * 0.62)
+      ];
     });
-    var lod = new THREE.LOD();
-    lod.name = 'backdrop-tree';
-    /* Full (<60 m): today's geometry — 6-segment trunk, two 7-segment
-       crown cones. */
-    var full = new THREE.Group();
-    var trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.2, 6), trunkMat);
-    trunk.position.y = 1.1;
-    trunk.castShadow = true;
-    full.add(trunk);
-    var c1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, h * 0.6, 7), leafMat);
-    c1.position.y = 2.2 + h * 0.3;
-    c1.castShadow = true;
-    full.add(c1);
-    var c2 = new THREE.Mesh(new THREE.ConeGeometry(1.4, h * 0.45, 7), leafMat);
-    c2.position.y = 2.2 + h * 0.62;
-    c2.castShadow = true;
-    full.add(c2);
-    lod.addLevel(full, 0);
-    /* Mid (60-150 m): same two-cone silhouette as full, fewer
-       segments (4-segment trunk, 5-segment cones). Fog starts at
-       90 m, so the 60 m switch is NOT fog-hidden — the mid level
-       keeps the full level's shape to stay pixel-close at the
-       boundary; only the segment count drops. */
-    var mid = new THREE.Group();
-    var midTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.2, 4), trunkMat);
-    midTrunk.position.y = 1.1;
-    midTrunk.castShadow = true;
-    mid.add(midTrunk);
-    var midC1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, h * 0.6, 5), leafMat);
-    midC1.position.y = 2.2 + h * 0.3;
-    midC1.castShadow = true;
-    mid.add(midC1);
-    var midC2 = new THREE.Mesh(new THREE.ConeGeometry(1.4, h * 0.45, 5), leafMat);
-    midC2.position.y = 2.2 + h * 0.62;
-    midC2.castShadow = true;
-    mid.add(midC2);
-    lod.addLevel(mid, 60);
-    /* Far (>150 m): same trunk + two-cone silhouette as full/mid,
-       fewest segments (3-segment trunk, 4-segment cones). The trunk
-       stays — without it the crown cones read as floating in the air
-       (matador M-3825). No castShadow: the shadow camera (±130 m)
-       never reaches this band. */
-    var far = new THREE.Group();
-    var farTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.2, 3), trunkMat);
-    farTrunk.position.y = 1.1;
-    far.add(farTrunk);
-    var farC1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, h * 0.6, 4), leafMat);
-    farC1.position.y = 2.2 + h * 0.3;
-    far.add(farC1);
-    var farC2 = new THREE.Mesh(new THREE.ConeGeometry(1.4, h * 0.45, 4), leafMat);
-    farC2.position.y = 2.2 + h * 0.62;
-    far.add(farC2);
-    lod.addLevel(far, 150);
-    lod.position.set(x, 0, z);
-    lod.rotation.y = hash01(seed + 11) * Math.PI * 2;
-    return lod;
+    backdropBatch = { bands: bands };
+  }
+
+  /* Re-assign every tree to its LOD band and rebuild the instance
+     lists. Runs from scene.onBeforeRender — once per rendered frame,
+     with the same camera the renderer is about to use, the moment the
+     old per-tree LODs switched levels. Skipped when nothing moved. */
+  function updateBackdropBatch(camera) {
+    if (!backdropBatch) {
+      if (!backdropTrees.length || !root) return;
+      buildBackdropBatch();
+    }
+    var fog = scene && scene.fog;
+    var far = fog && typeof fog.far === 'number' && fog.far > 0 ? fog.far : 0;
+    var limit = far > 0 ? far + 20 : Infinity;   /* the cullables rule */
+    var cp = camera.position;
+    var zoom = camera.zoom || 1;
+    var sig = far + '|' + cp.x.toFixed(2) + '|' + cp.y.toFixed(2) + '|' +
+      cp.z.toFixed(2) + '|' + zoom;
+    if (sig === backdropSig) return;
+    backdropSig = sig;
+    var counts = [0, 0, 0];
+    var limit2 = limit * limit;
+    for (var i = 0; i < backdropTrees.length; i++) {
+      var t = backdropTrees[i];
+      var dx = t.x - cp.x, dz = t.z - cp.z;
+      if (dx * dx + dz * dz >= limit2) continue;       /* fogged out */
+      var dy = -cp.y;                                   /* trees sit at y=0 */
+      var d3 = Math.sqrt(dx * dx + dy * dy + dz * dz) / zoom;
+      var b = d3 < 60 ? 0 : d3 < 150 ? 1 : 2;           /* the pinned bands */
+      var band = backdropBatch.bands[b];
+      var slot = counts[b]++;
+      band.trunk.setMatrixAt(slot, t.matrices[0]);
+      band.cones.setMatrixAt(slot * 2, t.matrices[1]);
+      band.cones.setMatrixAt(slot * 2 + 1, t.matrices[2]);
+      band.cones.setColorAt(slot * 2, t.color);
+      band.cones.setColorAt(slot * 2 + 1, t.color);
+    }
+    for (var b2 = 0; b2 < 3; b2++) {
+      var band2 = backdropBatch.bands[b2];
+      var n = counts[b2];
+      [band2.trunk, band2.cones].forEach(function (m) {
+        m.count = m === band2.cones ? n * 2 : n;
+        m.visible = n > 0;
+        m.instanceMatrix.needsUpdate = true;
+        if (m.instanceColor) m.instanceColor.needsUpdate = true;
+        /* fresh bounds so the renderer frustum-culls the whole band
+           when none of its trees are in view (menu, town centre) */
+        if (n > 0) m.computeBoundingSphere();
+      });
+    }
   }
 
   function buildBackdrop() {
@@ -990,9 +1053,8 @@ RC.world = (function () {
         var x = axis === 'x' ? jv : jf;
         var z = axis === 'x' ? jf : jv;
         var tree = backdropTree(x, z, seed);
-        tree.scale.setScalar(0.92 + hash01(seed + 19) * 0.16);
-        root.add(tree);
-        cullables.push({ obj: tree, x: x, z: z });
+        tree.scale = 0.92 + hash01(seed + 19) * 0.16;
+        backdropTrees.push(tree);
         seed++;
       }
     }
@@ -1004,10 +1066,9 @@ RC.world = (function () {
        both track ends into the tree line */
     for (var t = 0; t < 6; t++) {
       var tx = -560 + t * 4.5, tz = -336 - (t % 2) * 3;
-      var extraTree = backdropTree(tx, tz, 7000 + t);
-      root.add(extraTree);
-      cullables.push({ obj: extraTree, x: tx, z: tz });
+      backdropTrees.push(backdropTree(tx, tz, 7000 + t));
     }
+    buildBackdropBatch();
     if (RC.models && RC.models.backdrop &&
         typeof RC.models.backdrop.hillRidge === 'function') {
       buildHillRing();
@@ -1488,7 +1549,14 @@ RC.world = (function () {
     buildBackdrop();
     buildPlacements();
     buildGuardedExtras();
-    if (scene) scene.add(root);
+    if (scene) {
+      scene.add(root);
+      /* Band assignment rides the render itself: once per rendered
+         frame, with the exact camera the renderer is about to use. */
+      scene.onBeforeRender = function (renderer, sc, camera) {
+        updateBackdropBatch(camera);
+      };
+    }
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
   }
 
