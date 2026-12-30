@@ -1060,7 +1060,10 @@
       var on = headlightsAreOn();
       lampMaterial.emissiveIntensity = on ? lampBase : 0.05;
       spots.forEach(function (spot, i) {
-        spot.visible = on;
+        /* A changed number of lights rebuilds every shader in one frame
+           (over a second at the first nightfall): stay in, dark. Weak
+           machines pay for each light, so there they do switch off. */
+        spot.visible = on || !(RC.core && RC.core.weak);
         spot.intensity = on ? spotIntensities[i] : 0;
       });
     };

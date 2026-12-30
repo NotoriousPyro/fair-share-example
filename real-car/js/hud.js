@@ -1123,13 +1123,27 @@ RC.hud = (function () {
       if (!RC.app || RC.app.getState() !== 'play') return;
       if (rollingExit()) flashShopMsg('Stop the car first');
     }
+    /* Enter with no car in reach is likewise refused silently by
+       player.js (ENTER_RADIUS 3 m, not exported); say why on the attempt
+       edge. The phone Enter button hides itself out of range
+       (player.js syncTouchButton), so this mainly serves the desktop key. */
+    function hintEnterRange() {
+      if (!RC.app || RC.app.getState() !== 'play') return;
+      var ps = RC.player && RC.player.state;
+      if (!ps || ps.mode !== 'foot') return;
+      if (RC.player.carInReach && !RC.player.carInReach()) {
+        flashShopMsg('Walk closer to a car');
+      }
+    }
     window.addEventListener('keydown', function (event) {
       if (exitKeys.indexOf(event.code) === -1 || event.repeat) return;
       hintRollingExit();
+      hintEnterRange();
     });
     document.addEventListener('click', function (event) {
       if (!event.target || event.target.id !== 'player-enter-exit') return;
       hintRollingExit();
+      hintEnterRange();
     });
     window.addEventListener('resize', syncDeviceSections);
     window.addEventListener('resize', placeActionButtons);
