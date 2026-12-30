@@ -201,6 +201,18 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   display: block;
 }
 
+.minimap-target {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: #ffd23f;
+  box-shadow: 0 0 0 2px #06121a;
+  pointer-events: none;
+}
+.minimap-target[hidden] { display: none; }
+
 /* Touch controls */
 .touch {
   position: absolute;
@@ -494,11 +506,11 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
     top: 44px;
     bottom: auto;
     transform: none;
-    width: 84px;
+    width: 146px;
     padding: 4px;
   }
   .minimap-title { font-size: 7px; margin-bottom: 2px; }
-  .minimap-canvas { width: 74px; height: 74px; }
+  .minimap-canvas { width: 136px; height: 74px; }
 }
 
 /* On foot (hud.js toggles body.on-foot from RC.player.state.mode): the

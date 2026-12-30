@@ -69,6 +69,8 @@ RC.minimap3d = (function () {
   var dart = null;
   var dartBack = null;
   var markerGroup = null;
+  var edgeDot = null;       /* the target, held at the map's edge while it is out of view */
+  var projected = null;
   var segments = [];
   var roadsBuilt = false;
   var arcCache = null;
@@ -350,6 +352,9 @@ RC.minimap3d = (function () {
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', '3D road minimap');
     panel.appendChild(canvas);
+    edgeDot = document.createElement('div');
+    edgeDot.className = 'minimap-target';
+    edgeDot.hidden = true;
     try {
       renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
     } catch (e) {
@@ -365,10 +370,50 @@ RC.minimap3d = (function () {
     scene.fog = new THREE.Fog(SKY_COLOR, 300, 1500);
     camera = new THREE.PerspectiveCamera(55, 1, 5, 2500);
     lookTarget = new THREE.Vector3();
+    projected = new THREE.Vector3();
+    panel.appendChild(edgeDot);
     buildStatics();
     window.addEventListener('resize', resize);
     resize();
     return true;
+  }
+
+  /* The target always shows: as the beacon while it is in view, else as a
+     dot on the map's edge on the side where it lies. */
+  function placeMarker(m, st, heading) {
+    var w = canvas.clientWidth;
+    var h = canvas.clientHeight;
+    markerGroup.position.set(m.x, 0, m.z);
+    var away = camera.position.distanceTo(markerGroup.position);
+    markerGroup.scale.setScalar(Math.max(1, away / 70 * Math.max(1, 130 / Math.max(1, h))));
+    camera.updateMatrixWorld();
+    projected.set(m.x, 0, m.z).applyMatrix4(camera.matrixWorldInverse);
+    var ahead = projected.z < -camera.near;
+    projected.set(m.x, 0, m.z).project(camera);
+    var tx = (projected.x + 1) / 2 * w;
+    var ty = (1 - projected.y) / 2 * h;
+    var pad = 8;
+    var seen = ahead && tx > pad && tx < w - pad && ty > pad && ty < h - pad;
+    markerGroup.visible = seen;
+    edgeDot.hidden = seen;
+    if (seen) return;
+    projected.set(st.pos.x, 0, st.pos.z).project(camera);
+    var cx = (projected.x + 1) / 2 * w;
+    var cy = (1 - projected.y) / 2 * h;
+    var dx = tx - cx;
+    var dy = ty - cy;
+    if (!ahead) {
+      var ox = m.x - st.pos.x;
+      var oz = m.z - st.pos.z;
+      dx = ox * Math.cos(heading) - oz * Math.sin(heading);
+      dy = ox * Math.sin(heading) + oz * Math.cos(heading);
+    }
+    var kx = dx > 0 ? (w - pad - cx) / dx : dx < 0 ? (pad - cx) / dx : Infinity;
+    var ky = dy > 0 ? (h - pad - cy) / dy : dy < 0 ? (pad - cy) / dy : Infinity;
+    var k = Math.min(kx, ky);
+    if (!isFinite(k)) k = 0;
+    edgeDot.style.left = (canvas.offsetLeft + cx + dx * k) + 'px';
+    edgeDot.style.top = (canvas.offsetTop + cy + dy * k) + 'px';
   }
 
   function update(carState, force) {
@@ -387,7 +432,7 @@ RC.minimap3d = (function () {
     /* The dart is a map marker, not a scale model: keep it readable at
        both zooms (bigger when the camera is far). */
     var camDist = Math.hypot(FAR.dist + (NEAR.dist - FAR.dist) * zoom, FAR.height + (NEAR.height - FAR.height) * zoom);
-    var dartScale = camDist * 0.03;
+    var dartScale = camDist * 0.03 * Math.max(1, 130 / Math.max(1, canvas.clientHeight));
     dart.position.set(st.pos.x, 0.5, st.pos.z);
     dart.rotation.y = heading;
     dart.scale.setScalar(dartScale);
@@ -396,8 +441,8 @@ RC.minimap3d = (function () {
     dartBack.scale.setScalar(dartScale);
     var m = missionMarker();
     var show = m && markerIsActive(m);
-    markerGroup.visible = !!show;
-    if (show) markerGroup.position.set(m.x, 0, m.z);
+    if (show) placeMarker(m, st, heading);
+    else { markerGroup.visible = false; edgeDot.hidden = true; }
     renderer.render(scene, camera);
     return true;
   }
