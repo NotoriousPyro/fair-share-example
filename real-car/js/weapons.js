@@ -645,6 +645,9 @@ RC.weapons = (function () {
      for its action buttons. */
   function cardUp() {
     if (typeof document === 'undefined' || !document.getElementById) return false;
+    /* the hospital card lets taps through too and is removed when it
+       closes, so its presence alone means a card is up */
+    if (document.getElementById('mission-card5')) return true;
     var card = document.getElementById('quest-card');
     return !!(card && card.style.display !== 'none');
   }
