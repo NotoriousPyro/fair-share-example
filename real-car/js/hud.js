@@ -63,6 +63,8 @@ RC.hud = (function () {
   var coarseQuery = null;
   var arcCache = null;
   var shopMsgEl = null;
+  var handbrakeLabelEl = null;
+  var lastOnFoot = false;
   var shopMsgTimer = null;
   var interactCode = 'KeyE';
   var prevInteractDown = false;
@@ -248,7 +250,7 @@ RC.hud = (function () {
     speedBox.appendChild(speedEl);
     speedBox.appendChild(el('span', 'unit', 'km/h'));
     readout.appendChild(speedBox);
-    var gearBox = el('div', 'gear-box');
+    var gearBox = el('div', 'gear-box gear-main');
     gearBox.appendChild(el('span', 'gear-label', 'Gear'));
     gearEl = el('span', 'gear', 'N');
     gearBox.appendChild(gearEl);
@@ -303,6 +305,9 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Steer', 'Left and Right buttons'));
     phoneSection.appendChild(controlRow('Drive', 'Gas pedal'));
     phoneSection.appendChild(controlRow('Brake / reverse', 'Brake pedal'));
+    phoneSection.appendChild(controlRow('Handbrake', 'Handbrake button'));
+    phoneSection.appendChild(controlRow('Horn', 'Horn button'));
+    phoneSection.appendChild(controlRow('Get in / out', 'Enter / Exit button'));
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
@@ -315,6 +320,9 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Drive', 'W or Up arrow'));
     computerSection.appendChild(controlRow('Steer', 'A D or Left arrow Right arrow'));
     computerSection.appendChild(controlRow('Brake / reverse', 'S or Down arrow'));
+    computerSection.appendChild(controlRow('Handbrake', 'Shift'));
+    computerSection.appendChild(controlRow('Horn', 'H'));
+    computerSection.appendChild(controlRow('Get in / out', 'F, when stopped'));
     computerSection.appendChild(controlRow('Camera', 'C'));
     computerSection.appendChild(controlRow('Look around', 'Drag with the mouse'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
@@ -783,6 +791,25 @@ RC.hud = (function () {
     }, 'pedal gas', 'gas'));
     touch.appendChild(steer);
     touch.appendChild(pedals);
+    /* Handbrake and horn: hold buttons that press the same raw key codes
+       the keyboard drives — car.js polls inputMap.keys.handbrake/.horn
+       straight from RC.core.input.keys, the seam pressActionKey uses —
+       placed from their inputMap rects like the pedals, so they show in
+       the phone layout only (the .touch container hides on desktop). */
+    var imKeys = (RC.data && RC.data.inputMap && RC.data.inputMap.keys) || {};
+    var handbrakeCode = (imKeys.handbrake && imKeys.handbrake[0]) || 'ShiftLeft';
+    var hornCode = (imKeys.horn && imKeys.horn[0]) || 'KeyH';
+    handbrakeLabelEl = el('span', 'pedal-label', 'Handbrake');
+    touch.appendChild(holdButton('btn-handbrake', handbrakeLabelEl, function () {
+      pressActionKey(handbrakeCode);
+    }, function () {
+      releaseActionKey(handbrakeCode);
+    }, 'pedal', 'handbrakeButton'));
+    touch.appendChild(holdButton('btn-horn', el('span', 'pedal-label', 'Horn'), function () {
+      pressActionKey(hornCode);
+    }, function () {
+      releaseActionKey(hornCode);
+    }, 'pedal', 'hornButton'));
     root.appendChild(touch);
     buildActionButtons();
     document.body.appendChild(root);
@@ -798,6 +825,30 @@ RC.hud = (function () {
         event.preventDefault();
         togglePause();
       }
+    });
+    /* Enter/exit while rolling is refused silently by player.js (exit
+       needs under ~4 km/h); say why on the attempt edge — for the key
+       and for the phone Exit button (delegated: player.js builds that
+       button lazily, so listen at the document). */
+    var exitKeys = (RC.data.inputMap.keys && RC.data.inputMap.keys.enterExit) || ['KeyF'];
+    function rollingExit() {
+      var ps = RC.player && RC.player.state;
+      var car = RC.car && RC.car.state;
+      if (!ps || ps.mode !== 'driving' || !car || typeof car.speed !== 'number') return false;
+      /* mirrors player.js EXIT_MAX_SPEED (1.2 m/s), which is not exported */
+      return Math.abs(car.speed) > 1.2;
+    }
+    function hintRollingExit() {
+      if (!RC.app || RC.app.getState() !== 'play') return;
+      if (rollingExit()) flashShopMsg('Stop the car first');
+    }
+    window.addEventListener('keydown', function (event) {
+      if (exitKeys.indexOf(event.code) === -1 || event.repeat) return;
+      hintRollingExit();
+    });
+    document.addEventListener('click', function (event) {
+      if (!event.target || event.target.id !== 'player-enter-exit') return;
+      hintRollingExit();
     });
     window.addEventListener('resize', syncDeviceSections);
     window.addEventListener('resize', placeActionButtons);
@@ -825,6 +876,19 @@ RC.hud = (function () {
   function update(carState) {
     if (!root) return;
     updateActionButtons(carState);
+    /* On foot the driving instruments step aside (style.css body.on-foot):
+       no speedo, speed or gear to read, and the phone Handbrake button
+       becomes the Walk modifier it actually is (player.js: Shift walks);
+       the Horn button hides there (style.css) — it drives nothing on foot. */
+    var ps = RC.player && RC.player.state;
+    var onFoot = !!(ps && ps.mode === 'foot');
+    if (onFoot !== lastOnFoot) {
+      lastOnFoot = onFoot;
+      document.body.classList.toggle('on-foot', onFoot);
+      if (handbrakeLabelEl) {
+        handbrakeLabelEl.textContent = onFoot ? 'Walk' : 'Handbrake';
+      }
+    }
     /* First play shows the controls once, never over the menu. */
     if (!controlsOffered && !RC.save.load().controlsSeen &&
         RC.app && RC.app.getState() === 'play') {
@@ -1103,8 +1167,25 @@ RC.hud = (function () {
     }
   }
 
+  /* Story cards own the screen: the intro cards (#intro-card) and the
+     card-5 hospital vignette (#mission-card5) keep the HUD hidden while
+     they are up. app.js setState raises the HUD for the 'intro' state,
+     so a pause + Resume cycle on a card would otherwise lay the
+     speedometer, map, pedals and buttons over the card text. Both
+     dismiss paths remove their card element before re-showing the HUD
+     (intro handoff, card-5 dismiss), so this only suppresses the raise
+     while a card is genuinely up. */
+  function storyCardUp() {
+    var card = document.getElementById('intro-card');
+    if (card && card.style.display !== 'none') return true;
+    var c5 = document.getElementById('mission-card5');
+    return !!(c5 && c5.style.display !== 'none');
+  }
+
   function show(v) {
-    if (root) root.style.display = v ? 'block' : 'none';
+    if (!root) return;
+    if (v && storyCardUp()) v = false;
+    root.style.display = v ? 'block' : 'none';
   }
 
   function setMuted(m) {

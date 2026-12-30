@@ -355,6 +355,7 @@ RC.audio = (function () {
       var st = appState();
       if (st === lastAppState) return;
       lastAppState = st;
+      if (st !== 'play') stopPlayerSounds();
       if (st === 'pause' && voice) {
         lastRpm = 0;
         stopVoice();
@@ -674,6 +675,68 @@ RC.audio = (function () {
     }
   }
 
+  /* The player has already moved when the shell calls engine each frame.
+     Listen for successful transitions, not key or button presses. */
+  var lastMode = null;
+  var stepPhase = 0.7;
+  var lastFootTime = 0;
+  var playerVoices = [];
+
+  function fadePlayerVoices() {
+    while (playerVoices.length) playerVoices.pop().stop(0.01);
+  }
+
+  function stopPlayerSounds() {
+    lastMode = null;
+    stepPhase = 0.7;
+    fadePlayerVoices();
+  }
+
+  function playerSounds(s) {
+    var player = RC.player && RC.player.state;
+    var mode = player && player.mode;
+    if ((mode !== 'foot' && mode !== 'driving') || muted ||
+        s.contextState() !== 'running' || appState() !== 'play') {
+      stopPlayerSounds();
+      return;
+    }
+    var changed = lastMode && mode !== lastMode;
+    lastMode = mode;
+    if (changed) {
+      /* Latch, low door-panel impact and a short muffled rattle. */
+      var t = audioCtx().currentTime;
+      fadePlayerVoices();
+      playerVoices.push(s.noiseVoice({ dur: 0.04, peak: 0.16, release: 0.03,
+        filter: { type: 'bandpass', freq: 1850, q: 1.1 } }));
+      playerVoices.push(s.oscVoice({ when: t + 0.022, freq: 142, freqEnd: 58,
+        dur: 0.19, peak: 0.16, release: 0.16 }));
+      playerVoices.push(s.noiseVoice({ when: t + 0.022, dur: 0.16, peak: 0.32, release: 0.13,
+        filter: { type: 'lowpass', freq: 720, freqEnd: 180, q: 1.3 } }));
+    }
+    var speed = Math.abs(player.speed || 0);
+    if (mode !== 'foot' || speed < 0.1 || changed) {
+      stepPhase = 0.7;
+      return;
+    }
+
+    /* Start with a short first step. A longer running stride keeps
+       the cadence near two steps/s walking and three/s running. */
+    var now = audioCtx().currentTime;
+    var pace = clamp(speed / 4.2, 0, 1);
+    var stride = 0.55 + 0.75 * pace;
+    stepPhase += Math.min(0.05, now - lastFootTime) * speed / stride;
+    lastFootTime = now;
+    if (stepPhase < 1) return;
+    stepPhase -= 1;
+    var variation = 0.94 + Math.random() * 0.12;
+    fadePlayerVoices();
+    playerVoices.push(s.noiseVoice({ dur: 0.115, peak: 0.12 + pace * 0.08, release: 0.095,
+      rate: variation, filter: { type: 'lowpass', freq: 540 * variation, q: 1.5 } }));
+    playerVoices.push(s.noiseVoice({ when: now + 0.026, dur: 0.085,
+      peak: 0.035 + pace * 0.025, release: 0.065, rate: variation,
+      filter: { type: 'bandpass', freq: 1650 * variation, q: 0.85 } }));
+  }
+
   function engine(rpm) {
     var s = synth();
     if (!s) return;
@@ -681,6 +744,8 @@ RC.audio = (function () {
     startAmbientWatch();
     skidPass();          /* the skid loop rides this per-frame call */
     lastRpm = rpm || 0;
+    if (lastRpm > 0) playerSounds(s);
+    else stopPlayerSounds();
     if (appState() === 'pause') {
       /* paused: loops stay silent even for synthetic engine calls */
       stopVoice();
@@ -736,6 +801,7 @@ RC.audio = (function () {
 
   function setMuted(m) {
     muted = !!m;
+    if (muted) stopPlayerSounds();
     var s = synth();
     if (s) s.setMuted(muted);
   }

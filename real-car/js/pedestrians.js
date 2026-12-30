@@ -23,9 +23,13 @@
  *   kerb, and nobody floats. Nobody turns round in view, nobody jumps,
  *   nobody walks against the lane, and nobody walks on the road at
  *   sidewalk height.
- * - A simple walk bob (a small vertical step synced to distance
- *   walked) animates the walk; the packed figures are single static
- *   meshes, so there is no limb swing.
+ * - The walk animates with a small vertical bob synced to distance
+ *   walked plus a limb swing. The packed figure is one merged mesh
+ *   welded at every hinge, so the swing bends the whole mesh with
+ *   smooth skin weights - bones at the hips and shoulders, weights
+ *   blending over a band around each hinge, the same approach as the
+ *   on-foot player figure - instead of cut parts, so no seam can
+ *   open at full stride.
  * - Walkers spawn on free route slots and despawn beyond the live fog
  *   distance (fully fogged, so never in view). Out of the picture they
  *   start 55-110 m away, beside or behind the player; in the picture
@@ -359,6 +363,132 @@ RC.pedestrians = (function () {
     return true;
   }
 
+  /* ---- walk rig ------------------------------------------------------
+     The packed figure is one merged mesh welded at every hinge, so
+     cutting it into parts would tear the welds open when a limb
+     swings. The walk swings the whole mesh instead: a skinned copy
+     with bones at the hips and shoulders and weights that blend
+     smoothly over a band around each hinge - the same approach as the
+     on-foot player figure. Weights are a pure function of the vertex
+     position, so welded vertices always get the same weights and move
+     together; the packed geometry, material and face stay untouched
+     (the skin attributes go on a clone). */
+
+  function smoothstep(a, b, x) {
+    var t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  }
+
+  function findNeckY(mesh) {
+    /* narrowest slice between chest and head - the neck */
+    var pos = mesh.geometry.getAttribute('position');
+    var bestY = 0.55, bestW = 1e9;
+    for (var y = 0.25; y <= 0.70; y += 0.01) {
+      var w = 0;
+      for (var i = 0; i < pos.count; i++) {
+        if (Math.abs(pos.getY(i) - y) < 0.015) {
+          var ax = Math.abs(pos.getX(i));
+          if (ax > w) w = ax;
+        }
+      }
+      if (w > 0.02 && w < bestW) { bestW = w; bestY = y; }
+    }
+    return bestW < 0.16 ? bestY : 0.55;
+  }
+
+  function rigWalker(root) {
+    var src = null;
+    root.traverse(function (o) { if (o.isMesh && !src) src = o; });
+    if (!src || !src.geometry) return null;
+    var geo = src.geometry.clone();
+    geo.computeBoundingBox();
+    var bb = geo.boundingBox;
+    var minY = bb.min.y, maxY = bb.max.y;
+    var H = maxY - minY;
+    if (!(H > 0.5)) return null;
+    var neckY = findNeckY(src);
+    var hipY = minY + 0.47 * H;
+    var shoulderY = neckY - 0.06 * H;
+    var hipX = 0.09, shoulderX = 0.20;
+    /* bones: the spine at the pelvis, one per leg at the hip, one per
+       arm at the shoulder; the head rides the spine and stays rigid */
+    var spine = new THREE.Bone();
+    spine.name = 'spine';
+    spine.position.set(0, hipY, 0);
+    var legL = new THREE.Bone();
+    legL.name = 'leg-l';
+    legL.position.set(-hipX, hipY, 0);
+    var legR = new THREE.Bone();
+    legR.name = 'leg-r';
+    legR.position.set(hipX, hipY, 0);
+    var armL = new THREE.Bone();
+    armL.name = 'arm-l';
+    armL.position.set(-shoulderX, shoulderY - hipY, 0);
+    spine.add(armL);
+    var armR = new THREE.Bone();
+    armR.name = 'arm-r';
+    armR.position.set(shoulderX, shoulderY - hipY, 0);
+    spine.add(armR);
+    var bones = [spine, legL, legR, armL, armR];
+    /* weights, the same bands as the player figure: legs blend in
+       over a 0.1 H band around the hip and split left/right smoothly
+       across the middle; arms blend in by distance from the middle,
+       gated above the shoes so the feet stay with the legs (the hands
+       hang at |x| 0.22-0.34, clear of the thighs at 0.20); everything
+       else rides the spine */
+    var pos = geo.getAttribute('position');
+    var band = 0.05 * H;
+    var skinIndex = [], skinWeight = [];
+    for (var i = 0; i < pos.count; i++) {
+      var x = pos.getX(i), y = pos.getY(i);
+      var wArm = smoothstep(-0.30, -0.22, y) *
+        smoothstep(0.20, 0.24, Math.abs(x));
+      var wLeg = smoothstep(hipY + band, hipY - band, y) * (1 - wArm);
+      var side = smoothstep(-0.04, 0.04, x);
+      var w = [1 - wArm - wLeg, wLeg * (1 - side), wLeg * side,
+        x < 0 ? wArm : 0, x > 0 ? wArm : 0];
+      /* keep the four strongest influences, normalised */
+      var order = [0, 1, 2, 3, 4];
+      order.sort(function (a, b) { return w[b] - w[a]; });
+      var sum = w[order[0]] + w[order[1]] + w[order[2]] + w[order[3]];
+      if (!(sum > 0)) { order = [0, 1, 2, 3]; w[0] = 1; sum = 1; }
+      for (var k = 0; k < 4; k++) {
+        skinIndex.push(order[k]);
+        skinWeight.push(w[order[k]] / sum);
+      }
+    }
+    geo.setAttribute('skinIndex',
+      new THREE.Uint16BufferAttribute(skinIndex, 4));
+    geo.setAttribute('skinWeight',
+      new THREE.Float32BufferAttribute(skinWeight, 4));
+    var mat = Array.isArray(src.material) ? src.material[0] : src.material;
+    var skinned = new THREE.SkinnedMesh(geo, mat);
+    skinned.name = src.name;
+    skinned.castShadow = true;
+    skinned.receiveShadow = true;
+    /* the pivot carries the original mesh's own transform, so the
+       bones and the skin share the geometry's space exactly */
+    var pivot = new THREE.Group();
+    pivot.position.copy(src.position);
+    pivot.quaternion.copy(src.quaternion);
+    pivot.scale.copy(src.scale);
+    pivot.add(spine);
+    pivot.add(legL);
+    pivot.add(legR);
+    pivot.add(skinned);
+    var parent = src.parent;
+    parent.add(pivot);
+    parent.remove(src);
+    src.geometry.dispose();   /* built per call; the clone lives on */
+    root.updateMatrixWorld(true);
+    skinned.bind(new THREE.Skeleton(bones));
+    /* the skirted variant shears its skirt tube when the legs split
+       wide, so its swing caps lower; the trousered variant takes the
+       full player-figure swing */
+    return { legL: legL, legR: legR, armL: armL, armR: armR,
+      maxSwing: root.name === 'pedestrian-1' ? 0.32 : 0.55 };
+  }
+
   function buildWalker(slotId, entry, wpIndex, x, z) {
     var route = entry.route;
     var characters = RC.models && RC.models.characters;
@@ -375,6 +505,14 @@ RC.pedestrians = (function () {
     var root = characters.pedestrian(officer ? 0 :
       (hash01(slotId + '|variant') < 0.5 ? 0 : 1));
     if (!root) return null;
+
+    /* the walk rig on the packed figure (the primitive box figure
+       keeps its bob only); bound while the root still stands at the
+       origin, before it is placed on its slot */
+    var rig = null;
+    if (root.name && root.name.indexOf('pedestrian-') === 0) {
+      try { rig = rigWalker(root); } catch (e) { rig = null; }
+    }
 
     var uniformOk = true;
     if (officer) {
@@ -405,6 +543,7 @@ RC.pedestrians = (function () {
       dir: 1,                 /* waypoint order = with the lane */
       officer: officer,
       uniformOk: uniformOk,   /* officer uniform texture applied (retry if not) */
+      rig: rig,               /* limb bones of the walk rig, null when unrigged */
       down: false,
       downAt: 0,
       fleeUntil: 0,
@@ -961,6 +1100,18 @@ RC.pedestrians = (function () {
     w.groundY = surfaceY(w.x, w.z);
     w.phase += speed * dt * BOB_RATE;
     w.root.position.set(w.x, w.groundY + Math.abs(Math.sin(w.phase)) * BOB_HEIGHT, w.z);
+    /* limb swing on the walk rig, scaled by speed like the on-foot
+       player figure: legs opposite, arms counter-swinging, all on the
+       same phase as the bob so the gait stays in step */
+    if (w.rig) {
+      var gait = Math.min(1, speed / RUN_SPEED);
+      var amp = Math.min(0.55 * gait, w.rig.maxSwing || 0.55);
+      var swing = Math.sin(w.phase) * amp;
+      w.rig.legL.rotation.x = swing;
+      w.rig.legR.rotation.x = -swing;
+      w.rig.armL.rotation.x = -swing * 0.7;
+      w.rig.armR.rotation.x = swing * 0.7;
+    }
     w.age += dt;
   }
 
@@ -1044,6 +1195,59 @@ RC.pedestrians = (function () {
     return false;
   }
 
+  /* A single soft contact pass for the whole crowd. Use the walking
+     surface, not the bobbing figure origin, even when shadows are off. */
+  var contacts = null;
+  var contactMatrix = null;
+
+  function updateContacts(sc) {
+    if (typeof document === 'undefined') return;
+    if (!contacts && walkers.length) {
+      var canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 64;
+      var ctx = canvas.getContext('2d');
+      var shade = ctx.createRadialGradient(32, 32, 3, 32, 32, 32);
+      shade.addColorStop(0, 'rgba(0,0,0,0.64)');
+      shade.addColorStop(0.5, 'rgba(0,0,0,0.22)');
+      shade.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, 0, 64, 64);
+      var plane = new THREE.PlaneGeometry(0.54, 0.82);
+      plane.rotateX(-Math.PI / 2);
+      var material = new THREE.MeshBasicMaterial({
+        map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8
+      });
+      contacts = new THREE.InstancedMesh(plane, material, MAX_WALKERS * 2);
+      contacts.name = 'pedestrian-contacts';
+      contacts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      contacts.frustumCulled = false; /* walkers move outside the initial bounds */
+      contacts.raycast = function () {}; /* never block the camera or a shot */
+      contacts.renderOrder = 1;
+      contactMatrix = new THREE.Matrix4();
+      sc.add(contacts);
+    }
+    if (!contacts) return;
+    contacts.count = walkers.length * 2;
+    for (var i = 0; i < walkers.length; i++) {
+      var w = walkers[i];
+      /* Project both shoes onto the ground. The legs swing about
+         the hips at 47% of the figure height, facing local -Z. */
+      var yaw = w.root.rotation.y;
+      var c = Math.cos(yaw), s = Math.sin(yaw);
+      contactMatrix.makeRotationY(yaw);
+      for (var j = 0; j < 2; j++) {
+        var leg = w.rig && (j ? w.rig.legR : w.rig.legL);
+        var x = leg ? leg.position.x : (j ? 0.1 : -0.1);
+        var z = -0.05;
+        if (leg && !w.down) z -= Math.sin(leg.rotation.x) * w.root.userData.size.height * 0.47;
+        contactMatrix.setPosition(w.x + c * x + s * z, w.groundY + 0.015, w.z - s * x + c * z);
+        contacts.setMatrixAt(i * 2 + j, contactMatrix);
+      }
+    }
+    contacts.instanceMatrix.needsUpdate = true;
+  }
+
   /* ---- the interface ---------------------------------------------- */
 
   function update(dt) {
@@ -1105,6 +1309,7 @@ RC.pedestrians = (function () {
         if (!trySpawn(sc, px, pz)) break;
       }
     }
+    updateContacts(sc);
   }
 
   function reset() {
@@ -1112,6 +1317,7 @@ RC.pedestrians = (function () {
       removeWalker(i);
     }
     walkers = [];
+    if (contacts) contacts.count = 0;
     occupied = {};
     lastShots = null;
     time = 0;

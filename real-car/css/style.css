@@ -88,8 +88,9 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   text-align: center;
 }
 
-/* Brief reason when a buy attempt cannot go through (hud.js flashes it
-   on the interact edge); centered, clear of the top cluster and pedals */
+/* Brief reason when an action cannot go through (hud.js flashes it on
+   the attempt edge: a blocked buy, or enter/exit while rolling);
+   centered, clear of the top cluster and pedals */
 .shop-msg {
   position: absolute;
   left: 50%;
@@ -378,4 +379,20 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   }
   .minimap-title { font-size: 7px; margin-bottom: 2px; }
   .minimap-canvas { width: 74px; height: 74px; }
+}
+
+/* On foot (hud.js toggles body.on-foot from RC.player.state.mode): the
+   driving instruments step aside — no speedo, speed or gear to read —
+   and the phone Horn button hides (it drives nothing on foot; the
+   Handbrake button relabels to Walk in hud.js). */
+body.on-foot .speedo,
+body.on-foot .speed-box,
+body.on-foot .gear-main { display: none; }
+body.on-foot #btn-horn { display: none; }
+
+/* On foot on desktop the map moves up clear of the car he just left
+   (it stood under the bottom-right map at 1280x720); coarse pointers
+   and short screens keep their own layout blocks above. */
+@media (min-width: 761px) and (min-height: 501px) and (pointer: fine) {
+  body.on-foot .minimap { top: 110px; bottom: auto; }
 }

@@ -337,8 +337,72 @@ RC.traffic = (function () {
     v.z = s.z + rz * off;
     v.fx = f.x; v.fz = f.z;
     v.mesh.position.set(v.x, 0, v.z);
-    v.mesh.rotation.y = Math.atan2(-f.x, -f.z);
+    /* the ram knock's little turn, eased by car.js on the public
+       v.knockYaw field (0 when no knock is active) */
+    v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0);
     return s;
+  }
+
+  /* Cache the wheel centres in vehicle space on the first kerb approach.
+     Both vehicle builders list front left/right then rear left/right.
+     Packed trucks without separate wheels use their footprint instead. */
+  function wheelContacts(mesh) {
+    var wheels = mesh.userData.wheels || [];
+    var size = mesh.userData.size || { x: 1.9, z: 4.4 };
+    var contacts = [];
+    for (var i = 0; i < 4; i++) {
+      var node = wheels[i];
+      var p = node ? mesh.worldToLocal(node.getWorldPosition(new THREE.Vector3())) :
+        new THREE.Vector3((i % 2 ? 1 : -1) * size.x * 0.4, 0, (i < 2 ? -1 : 1) * size.z * 0.3);
+      contacts.push({ x: p.x, z: p.z, node: node, rest: node && node.position.y });
+    }
+    return contacts;
+  }
+
+  /* Only sample once per frame, after steering and movement settle.
+     Normal lanes are well inside the kerb. Avoid casting rays there. */
+  function rideKerb(v) {
+    var mesh = v.mesh;
+    var cls = v.edge.class;
+    var near = (cls === 'street' || cls === 'arterial') &&
+      Math.abs(LANE + v.swerve) + 1.5 >= widthOf(cls) / 2;
+    var cam = RC.camera && RC.camera.camera;
+    if (near && cam && scene && scene.fog) {
+      var dx = v.x - cam.position.x, dz = v.z - cam.position.z;
+      near = dx * dx + dz * dz < scene.fog.far * scene.fog.far;
+    }
+    if (!near && !v.onKerb) return;
+    if (!RC.car || !RC.car.groundHeight) return;
+    if (!v.contacts) {
+      v.contacts = wheelContacts(mesh);
+      v.shadow = mesh.getObjectByName('contact-shadow');
+    }
+    var w = v.contacts;
+    var yaw = mesh.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw);
+    for (var i = 0; i < w.length; i++) {
+      var p = w[i];
+      p.h = near ? RC.car.groundHeight(v.x + c * p.x + s * p.z, v.z - s * p.x + c * p.z) : 0;
+    }
+    var front = (w[0].h + w[1].h) / 2, rear = (w[2].h + w[3].h) / 2;
+    var left = (w[0].h + w[2].h) / 2, right = (w[1].h + w[3].h) / 2;
+    var height = (front + rear) / 2;
+    if (!height && !v.onKerb) return;
+    v.onKerb = height > 0;
+    var roll = Math.atan2(right - left, w[1].x - w[0].x);
+    var pitch = Math.atan2(front - rear, w[2].z - w[0].z);
+    mesh.position.y = height;
+    mesh.rotation.set(pitch, yaw, roll, 'YXZ');
+    /* Take up any remaining travel at the wheel, e.g. one tyre on a
+       junction corner. Cancel the body's lean on the flat shadow. */
+    for (var j = 0; j < w.length; j++) {
+      var wheel = w[j];
+      if (wheel.node) wheel.node.position.y = wheel.rest + wheel.h - height -
+        roll * wheel.x + pitch * wheel.z;
+    }
+    if (v.shadow) {
+      v.shadow.position.y = Math.min(w[0].h, w[1].h, w[2].h, w[3].h) - height + 0.04;
+      v.shadow.rotation.set(-Math.PI / 2 - pitch, 0, -roll, 'ZXY');
+    }
   }
 
   function lightFor(v, endNode, f) {
@@ -542,7 +606,21 @@ RC.traffic = (function () {
 
     /* intersection approach: lights + reduced speed through the box */
     var distToNode = poly.len - v.progress;
-    var stopDist = (nodeWidth[endNode] || 12) / 2 + 3;
+    var startNode = v.dir > 0 ? v.edge.a : v.edge.b;
+    /* Hold at the stop line world.js drew (behind the zebra when the
+       approach has one), not at the old box-edge + 3 spot: the line
+       distance plus a bumper gap plus this vehicle's own half length,
+       so long units (ambulance, fire engine) stop with the nose before
+       the line. A car whose nose is already over the line is never
+       snapped back — it drives on and clears the box. */
+    var lineDist = null;
+    if (RC.world && typeof RC.world.stopLineDist === 'function') {
+      lineDist = RC.world.stopLineDist(endNode, startNode);
+    }
+    if (lineDist == null) lineDist = (nodeWidth[endNode] || 12) / 2 + 3;
+    var halfLen = (v.mesh && v.mesh.userData && v.mesh.userData.size
+      ? v.mesh.userData.size.z : 4.4) / 2;
+    var stopDist = lineDist + 0.2 + 0.5 + halfLen;
     if (distToNode < 45) {
       var light = lightFor(v, endNode, f);
       var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
@@ -551,7 +629,8 @@ RC.traffic = (function () {
            hold at red — it slows and proceeds when the box is clear,
            waiting before the line only while another vehicle occupies
            it. Dormant until dispatch sets userData.sirenActive. */
-        if (distToNode <= stopDist + 0.3 && !boxClear(endNode, v)) {
+        if (distToNode - halfLen > lineDist &&
+            distToNode <= stopDist + 0.3 && !boxClear(endNode, v)) {
           v.progress = poly.len - stopDist;
           if (v.progress < 0) v.progress = 0;
           v.speed = 0;
@@ -560,15 +639,21 @@ RC.traffic = (function () {
         }
         target = Math.min(target, 5);
       } else if (light !== 'green') {
-        if (distToNode <= stopDist + 0.3) {
-          v.progress = poly.len - stopDist;
-          if (v.progress < 0) v.progress = 0;
-          v.speed = 0;
-          placeVehicle(v);
-          return;
+        if (distToNode - halfLen > lineDist) {
+          /* nose still before the line: hold at the stop distance */
+          if (distToNode <= stopDist + 0.3) {
+            v.progress = poly.len - stopDist;
+            if (v.progress < 0) v.progress = 0;
+            v.speed = 0;
+            placeVehicle(v);
+            return;
+          }
+          var brakeDist = Math.max(0, distToNode - stopDist);
+          target = Math.min(target, Math.sqrt(2 * BRAKE * brakeDist));
+        } else {
+          /* nose over the line: drive on and clear the box */
+          target = Math.min(target, 8);
         }
-        var brakeDist = Math.max(0, distToNode - stopDist);
-        target = Math.min(target, Math.sqrt(2 * BRAKE * brakeDist));
       } else if (distToNode < 22) {
         target = Math.min(target, 8);
       }
@@ -1334,6 +1419,7 @@ RC.traffic = (function () {
       }
     }
     for (i = 0; i < vehicles.length; i++) {
+      rideKerb(vehicles[i]);
       flashLights(vehicles[i]);
       updateLights(vehicles[i]);
       updateBrakeLights(vehicles[i]);

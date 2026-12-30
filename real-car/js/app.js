@@ -35,6 +35,7 @@ RC.app = (function () {
     RC.car.init(RC.core.scene);
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
+    if (RC.player && typeof RC.player.init === 'function') RC.player.init();
     RC.camera.init();
     RC.traffic.init(RC.core.scene);
     RC.police.init(RC.core.scene);
@@ -133,7 +134,19 @@ RC.app = (function () {
     if (state === 'busted' && s !== 'busted' && RC.hud.hideBusted) {
       RC.hud.hideBusted();
     }
+    if (state === 'busted' && s !== 'busted' && RC.player &&
+        typeof RC.player.init === 'function') {
+      /* leaving busted (respawn): police.respawn has already moved the
+         car to the respawn spot — put the player in the driver's seat
+         there instead of leaving him on foot where he was arrested */
+      RC.player.init();
+    }
     state = s;
+    /* the on-foot touch button follows the app state (it must not
+       stick out behind the main menu) */
+    if (RC.player && typeof RC.player.syncTouchButton === 'function') {
+      RC.player.syncTouchButton();
+    }
     var cam = RC.camera.camera;
     if (cam && s !== 'menu' && menuFovSaved && cam.fov !== menuFovSaved) {
       cam.fov = menuFovSaved;
@@ -153,6 +166,7 @@ RC.app = (function () {
   function startRound() {
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
+    if (RC.player && typeof RC.player.init === 'function') RC.player.init();
     RC.traffic.reset();
     RC.police.reset();
     if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') RC.pedestrians.reset();
@@ -192,6 +206,10 @@ RC.app = (function () {
   }
 
   function toggleCamera() {
+    /* on foot there is no cockpit to sit in — C does nothing and the
+       chase camera stays (cockpit view exists only in a car) */
+    var ps = RC.player && RC.player.state;
+    if (ps && ps.mode === 'foot') return;
     var next = RC.camera.getMode() === 'chase' ? 'cockpit' : 'chase';
     RC.camera.setMode(next);
     save.cameraMode = next;
@@ -220,8 +238,16 @@ RC.app = (function () {
   function update(dt) {
     if (state === 'play') {
       var input = RC.core.input.state();
-      RC.car.update(dt, input);
-      RC.camera.update(dt, RC.car.state);
+      var pstate = RC.player && RC.player.state;
+      /* On foot the module moves the character and chases the camera
+         itself (player.js header); driving, the shell drives RC.car and
+         the chase camera. The car still gets a zero-input update on
+         foot so traffic collisions and the ground query keep resolving
+         around the parked car — it just never takes the walk input. */
+      var onFoot = !!(pstate && pstate.mode === 'foot');
+      RC.car.update(dt, onFoot ? { steer: 0, throttle: 0, brake: 0 } : input);
+      if (!onFoot) RC.camera.update(dt, RC.car.state);
+      if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
