@@ -64,11 +64,14 @@
  *   dent decal on the player's car and on a rammed traffic car, at
  *   4 m/s a masonry mark on a building wall, and at 7 m/s the wheel
  *   nearest the contact hides and a shared-geometry clone tumbles to
- *   rest. Artwork (decals dentTexture/impactTexture, vehicles
+ *   rest. The player's own sedan also gives way where it was hit: at
+ *   5 m/s a door, the hood, the trunk lid or the bumper comes loose, at
+ *   7 m/s or when hit again it falls off (models/sedan-parts.js).
+ *   Artwork (decals dentTexture/impactTexture, vehicles
  *   crashPart) is built once at init — part models merged to one mesh
  *   per material, clones sharing geometry and materials — and capped
  *   (6 dents, 10 wall marks, 8 falling parts); round resets clear
- *   everything and restore hidden wheels. Light bumps leave no mark.
+ *   everything and restore wheels and panels. Light bumps leave no mark.
  * - Horn (H): edge-polled from the raw key map (core.js input.state()
  *   only produces steer/throttle/brake) and forwarded to
  *   RC.audio.horn(down); the synth enforces the canon min/max press.
@@ -286,6 +289,23 @@ RC.car = (function () {
      from the contact a mark may be. */
   var MARK_SIZES = [1, 0.7], MARK_LOWS = [0.4, 0.3, 0.5], MARK_REACH = 1.2;
   var PART_GRAVITY = 9.8, WHEELS_LOST_MAX = 2;
+  /* The own sedan's doors, hood, trunk lid and bumper (sedan-parts.js).
+     A hit loosens the panel on its side of the car, a harder one tears it
+     off. open: how a loose one hangs, about its hinge; lie: the turn about
+     Z that puts it on the ground with the painted side up. */
+  var LOOSEN_IMPACT = 5;        /* m/s into the obstacle */
+  var PANELS = {
+    bumper: { axis: 'z', open: 0.13, lie: 0 },
+    hood: { axis: 'x', open: 0.32, lie: 0 },
+    trunk: { axis: 'x', open: -0.6, lie: 0 },
+    doorLeft: { axis: 'y', open: -0.6, lie: -Math.PI / 2 },
+    doorRight: { axis: 'y', open: 0.6, lie: Math.PI / 2 }
+  };
+  var PANELS_AT = { front: ['bumper', 'hood'], rear: ['trunk'],
+    left: ['doorLeft'], right: ['doorRight'] };
+  var panels = null;            /* name -> { pivot, center, half, hangs } */
+  var swingT = 0;
+  var WHEEL_LIE = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
 
   var state = {
     pos: null,
@@ -1364,11 +1384,58 @@ RC.car = (function () {
       }
     }
     if (veh && typeof veh.crashPart === 'function') {
-      /* Only the wheel is wired: the sedan merges mirror, bumper and
-         hood into one body mesh, so a falling clone would duplicate
-         the original. The wheel pivot can be hidden cleanly. */
       partModels = { wheel: mergePart(veh.crashPart('wheel')) };
     }
+    buildPanels();
+  }
+
+  /* Cuts the panels out of the own sedan's body, once. A simple sedan
+     without the packed body keeps its one piece. */
+  function buildPanels() {
+    var cutter = RC.models && RC.models.sedanParts;
+    var packed = false;
+    exterior.traverse(function (o) { if (o.name === 'body-paint') packed = true; });
+    if (!cutter || !packed) return;
+    var pivots = cutter.attach(exterior.children[0]);
+    panels = {};
+    Object.keys(PANELS).forEach(function (name) {
+      var pivot = pivots[name], box = new THREE.Box3();
+      pivot.children.forEach(function (o) {
+        if (!o.isMesh) return;
+        /* the arrest scene opens the door in all skins called body... */
+        o.name = 'body-' + o.name;
+        o.geometry.computeBoundingBox();
+        box.union(o.geometry.boundingBox.clone().translate(o.position));
+      });
+      var center = box.getCenter(new THREE.Vector3());
+      var size = box.getSize(new THREE.Vector3());
+      var ground = flattest(pivot, center, PANELS[name].lie);
+      panels[name] = { pivot: pivot, center: center, lie: ground.turn,
+        half: ground.half, hangs: false,
+        reach: Math.max(size.x * (PANELS[name].lie ? 0 : 1), size.z) / 2 + 0.05 };
+    });
+  }
+
+  /* How a torn-off panel rests: tipped to where it is lowest, because a
+     hood keeps its slope and would stand on its front edge. half is the
+     height of its center over the ground then. */
+  function flattest(pivot, center, lie) {
+    var v = new THREE.Vector3(), best = null;
+    for (var tip = -0.4; tip <= 0.41; tip += 0.05) {
+      var turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(tip, 0, lie));
+      var low = Infinity, high = -Infinity;
+      pivot.children.forEach(function (o) {
+        if (!o.isMesh) return;
+        var at = o.geometry.attributes.position;
+        for (var i = 0; i < at.count; i++) {
+          v.fromBufferAttribute(at, i).add(o.position).sub(center).applyQuaternion(turn);
+          low = Math.min(low, v.y);
+          high = Math.max(high, v.y);
+        }
+      });
+      if (!best || high - low < best.height) best = { turn: turn, half: -low, height: high - low };
+    }
+    return best;
   }
 
   var DECAL_FWD = null;
@@ -1414,14 +1481,18 @@ RC.car = (function () {
     var h = Math.sin(x * 12.9898 + z * 78.233 + impact * 37.719) * 43758.5453;
     var rnd = h - Math.floor(h);
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
-    parts.push({
-      mesh: g,
+    addPart({
+      mesh: g, lie: WHEEL_LIE, half: 0.10,
       vx: -sinH * state.speed * 0.35 + nx * impact * 0.22 + (rnd - 0.5) * 1.5,
       vy: 1.4 + impact * 0.12 + rnd,
       vz: -cosH * state.speed * 0.35 + nz * impact * 0.22 + (rnd - 0.5) * 1.5,
       ax: (rnd - 0.5) * 9, ay: (rnd - 0.5) * 6, az: (rnd - 0.5) * 9,
       bounces: 0, rest: false, settle: 0, flat: null
     });
+  }
+
+  function addPart(part) {
+    parts.push(part);
     if (parts.length > PART_MAX) {
       var old = parts.shift();
       if (old.mesh.parent) old.mesh.parent.remove(old.mesh);
@@ -1430,20 +1501,28 @@ RC.car = (function () {
 
   function updateParts(dt) {
     for (var i = 0; i < parts.length; i++) {
-      var p = parts[i], m = p.mesh;
+      var p = parts[i], m = p.mesh, w = p.wall;
+      if (w && p.settle < 1) {
+        var gap = (m.position.x - w.x) * w.nx + (m.position.z - w.z) * w.nz;
+        var push = Math.max(0, w.reach - gap) * Math.min(1, dt * 6);
+        m.position.x += w.nx * push;
+        m.position.z += w.nz * push;
+      }
       if (p.rest) {
         /* Settle onto a flat lie: a wheel standing on edge reads as a
-           bug, so ease the axle upright (local X to world Y). */
+           bug, so ease the axle upright (local X to world Y); a door
+           comes down on its inside, the other panels lie as they were. */
         if (p.settle < 1) {
           if (!p.flat) {
             var yaw = Math.atan2(m.position.x - state.pos.x, m.position.z - state.pos.z);
             p.flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
-              .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2));
+              .multiply(p.lie);
           }
+          var ease = Math.min(1, dt * 2.5 / (1 - p.settle));
           p.settle = Math.min(1, p.settle + dt * 2.5);
-          m.quaternion.slerp(p.flat, Math.min(1, dt * 5));
-          var restY = groundHeight(m.position.x, m.position.z) + 0.10;
-          m.position.y += (restY - m.position.y) * Math.min(1, dt * 5);
+          m.quaternion.slerp(p.flat, ease);
+          var restY = groundHeight(m.position.x, m.position.z) + p.half;
+          m.position.y += (restY - m.position.y) * ease;
         }
         continue;
       }
@@ -1507,6 +1586,91 @@ RC.car = (function () {
     spawnPart(bx, 0.34, bz, nx, nz, impact);
   }
 
+  /* Loosens or tears off the panel that took the hit. The next one on
+     that side only comes loose: a car falls apart crash by crash. */
+  function damagePanels(nx, nz, impact, cx, cz) {
+    if (!panels || !root.visible || impact < LOOSEN_IMPACT) return;
+    var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+    var ahead = nx * sinH + nz * cosH, right = -nx * cosH + nz * sinH;
+    var side = Math.abs(ahead) >= Math.abs(right) ? (ahead > 0 ? 'front' : 'rear') :
+      (right > 0 ? 'right' : 'left');
+    var left = PANELS_AT[side].filter(function (name) { return panels[name].pivot.visible; });
+    if (!left.length) return;
+    if (panels[left[0]].hangs || impact >= DETACH_IMPACT) {
+      dropPanel(left.shift(), nx, nz, impact, cx, cz);
+      if (!left.length || impact < DETACH_IMPACT) return;
+    }
+    panels[left[0]].hangs = true;
+  }
+
+  function dropPanel(name, nx, nz, impact, cx, cz) {
+    var p = panels[name], scene = root.parent;
+    freshChain(p.pivot);
+    var at = p.pivot.localToWorld(p.center.clone());
+    /* no dent may float where the panel was, or fall with it */
+    dents = dents.filter(function (d) {
+      if (d.parent !== p.pivot && (d.parent !== bodyTilt ||
+          d.getWorldPosition(new THREE.Vector3()).distanceTo(at) > 1.1)) return true;
+      d.parent.remove(d);
+      return false;
+    });
+    var g = new THREE.Group(), skin = p.pivot.clone();
+    g.name = 'loosePanel';
+    skin.position.copy(p.center).negate();
+    skin.rotation.set(0, 0, 0);
+    g.add(skin);
+    g.position.copy(at);
+    p.pivot.getWorldQuaternion(g.quaternion);
+    p.pivot.getWorldScale(g.scale);
+    p.pivot.visible = false;
+    p.hangs = false;
+    lostPivots.push(p.pivot);
+    scene.add(g);
+    /* off to one side along the obstacle, clear of the car */
+    var toss = (Math.random() < 0.5 ? -1 : 1) * (2 + Math.random() * 1.2);
+    var carry = state.speed * 0.35;
+    addPart({
+      /* the face of the obstacle: the panel stays on this side of it */
+      wall: { nx: nx, nz: nz, x: cx - nx * CAR_RADIUS, z: cz - nz * CAR_RADIUS, reach: p.reach },
+      mesh: g, lie: p.lie, half: p.half * g.scale.y,
+      vx: -Math.sin(state.heading) * carry + nx * 0.6 - nz * toss,
+      vy: 1.6 + impact * 0.1,
+      vz: -Math.cos(state.heading) * carry + nz * 0.6 + nx * toss,
+      ax: (Math.random() - 0.5) * 7, ay: (Math.random() - 0.5) * 5, az: (Math.random() - 0.5) * 7,
+      bounces: 0, rest: false, settle: 0, flat: null
+    });
+  }
+
+  /* A loose panel hangs open and rattles with the speed. */
+  function updatePanels(dt) {
+    if (!panels) return;
+    swingT += dt;
+    var shake = Math.min(1, Math.abs(state.speed) / 20) * 0.05;
+    for (var name in panels) {
+      var p = panels[name];
+      if (!p.hangs) continue;
+      var axis = PANELS[name].axis;
+      var to = PANELS[name].open + shake * Math.sin(swingT * 11);
+      p.pivot.rotation[axis] += (to - p.pivot.rotation[axis]) * Math.min(1, dt * 9);
+    }
+  }
+
+  /* The panel of the own car this mesh belongs to, or null. */
+  function panelOf(o) {
+    while (o && panels) {
+      for (var name in panels) if (panels[name].pivot === o) return o;
+      o = o.parent;
+    }
+    return null;
+  }
+
+  function closePanels() {
+    for (var name in panels || {}) {
+      panels[name].hangs = false;
+      panels[name].pivot.rotation.set(0, 0, 0);
+    }
+  }
+
   var crashRay = null;
   /* matrixWorld only refreshes at render, but impacts resolve inside
      the physics substeps — refresh the ancestor chain so rays and
@@ -1538,11 +1702,15 @@ RC.car = (function () {
     for (var i = 0; i < hits.length; i++) {
       var h = hits[i];
       if (!h.face) continue;
+      /* a ray also meets hidden things: panels and wheels that are gone */
+      var panel = panelOf(h.object);
+      if (panel && !panel.visible) continue;
       if (h.object.name === 'crashDent' || h.object.name === 'wallMark' ||
           h.object.name === 'looseWheel') continue;
       var q = h.object.getWorldQuaternion(new THREE.Quaternion());
       var n = h.face.normal.clone().applyQuaternion(q);
-      return { x: h.point.x, y: h.point.y, z: h.point.z, nx: n.x, ny: n.y, nz: n.z };
+      return { x: h.point.x, y: h.point.y, z: h.point.z, nx: n.x, ny: n.y, nz: n.z,
+        object: h.object, panel: panel };
     }
     return null;
   }
@@ -1621,10 +1789,12 @@ RC.car = (function () {
   }
 
   /* Visual damage for one reported impact: dents on both cars, a
-     masonry mark on a building, a wheel off in a hard hit. Light bumps
+     masonry mark on a building, a panel loose or off the own car, a wheel
+     off in a hard hit. Light bumps
      below the thresholds leave nothing. */
   function crashVisuals(impact, nx, nz, pen, cx, cz, veh, obj) {
     if (!decalGeo && !partModels) return;
+    damagePanels(nx, nz, impact, cx, cz);
     var seed = Math.round(Math.abs(cx * 31 + cz * 17 + impact * 13) * 100);
     if (impact >= DENT_IMPACT && dentMats.length) {
       var self = drivenRoot();
@@ -1633,8 +1803,9 @@ RC.car = (function () {
         /* Offset the ray half a metre off the centreline: a dent
            centred on the grille would sit on the number plate. */
         var h = surfacePoint(cx - nx * 3 - nz * 0.5, 0.55, cz - nz * 3 + nx * 0.5, nx, nz, target);
-        if (h) {
-          addDecal(dents, DENT_MAX, dentMats, self === root && bodyTilt ? bodyTilt : self,
+        /* an open hole shows the damage: no dent on the seats or engine */
+        if (h && h.object.name !== 'sedan-interior') {
+          addDecal(dents, DENT_MAX, dentMats, h.panel || (self === root && bodyTilt ? bodyTilt : self),
             h.x + h.nx * 0.02, h.y, h.z + h.nz * 0.02, h.nx, h.ny, h.nz, 0.9, seed, 'crashDent');
         }
       }
@@ -1660,8 +1831,8 @@ RC.car = (function () {
     }
   }
 
-  /* A repair in the garage: this car loses its dents and gets its
-     wheels back. Wheels on the ground and marks on walls stay. */
+  /* A repair in the garage: this car loses its dents and gets its wheels
+     and panels back. Those on the ground and marks on walls stay. */
   function repairVisuals(car) {
     function ofCar(o) {
       while (o && o !== car) o = o.parent;
@@ -1677,6 +1848,7 @@ RC.car = (function () {
       w.visible = true;
       return false;
     });
+    if (car === root) closePanels();
   }
 
   function clearDamageVisuals() {
@@ -1693,6 +1865,7 @@ RC.car = (function () {
     parts.length = 0;
     for (i = 0; i < lostPivots.length; i++) lostPivots[i].visible = true;
     lostPivots.length = 0;
+    closePanels();
   }
 
   function init(scene) {
@@ -2352,6 +2525,7 @@ RC.car = (function () {
     syncLights();
     skidUpdate(dt, driving);
     updateParts(dt);
+    updatePanels(dt);
     updateHealth(dt);
     if (window.RC && RC.carFirefx && typeof RC.carFirefx.update === 'function') {
       RC.carFirefx.update(dt);
