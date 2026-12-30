@@ -1669,14 +1669,14 @@ RC.police = (function () {
     return Math.max((limit + margin) / 3.6, CRUISE_MIN);
   }
 
-  /* Nearest same-lane vehicle ahead of cruiser v within GAP_FULL, or
-     null when the lane is clear (the player car is not in this list —
-     the traffic hard stop handles the player). */
+  /* Nearest same-lane vehicle or wreck ahead of cruiser v within
+     GAP_FULL, or null when the lane is clear (the player car is not in
+     these lists — the traffic hard stop handles the player). */
   function gapAhead(v, list) {
     var best = null;
     for (var i = 0; i < list.length; i++) {
       var o = list[i];
-      if (o === v || o.dead) continue;
+      if (o === v || (o.dead && !o.wreck)) continue;
       var ox = o.x - v.x, oz = o.z - v.z;
       var od = Math.sqrt(ox * ox + oz * oz);
       if (od > GAP_FULL || od < 0.01) continue;
@@ -1693,7 +1693,7 @@ RC.police = (function () {
      excess over what traffic integrated this frame is added to v.progress
      directly. Hard stops (v.speed 0: red lights, the player directly
      ahead) are left alone, and the excess is tapered off near same-lane
-     traffic ahead so cruisers never drive through other cars. At high
+     traffic or wrecks ahead so cruisers never drive through them. At high
      stars a cruiser ahead of the player within block range slows to
      BLOCK_SLOW of the player speed — a rolling roadblock. */
   function matchSpeeds(dt, pp, target) {
@@ -1702,7 +1702,8 @@ RC.police = (function () {
       if (!cruisers[g].dead && !cruisers[g].directPursuit) { graphCruiser = true; break; }
     }
     if (!graphCruiser) return;
-    var list = (RC.traffic && RC.traffic.vehicles) || [];
+    var list = ((RC.traffic && RC.traffic.vehicles) || []).concat(
+      (RC.traffic && RC.traffic.wrecks) || []);
     var pf = playerForward();
     var fi = Math.max(0, Math.min(FOLLOW_GAP.length - 1, state.wanted - 1));
     var follow = FOLLOW_GAP[fi];
