@@ -10,7 +10,7 @@ RC.save = (function () {
   var defaults = {
     roundsCompleted: 0,
     muted: false,
-    showFPS: false,
+    showFPS: true,
     cameraMode: 'chase',
     introSeen: false,
     controlsSeen: false,
@@ -157,11 +157,13 @@ RC.save = (function () {
     /* any stored data counts as a session to continue: purchases and
        upgrades move the wallet and the garage, settings move their
        flags - a player who skipped the intro still keeps his data.
-       controlsSeen stays out: canon saves progress at the hospital card */
+       controlsSeen stays out: canon saves progress at the hospital card.
+       showFPS stays out too: it defaults on, so counting it would mark
+       every fresh session as progress and force the Continue button. */
     return current.roundsCompleted > 0 || current.introSeen === true ||
       current.ownedCars.length > 0 || Object.keys(current.quests).length > 0 ||
       current.wallet !== defaults.wallet ||
-      current.muted === true || current.showFPS === true ||
+      current.muted === true ||
       current.cameraMode !== defaults.cameraMode ||
       !!(g && (g.damage > 0 || g.engine > 0 || g.handling > 0 || !!g.plate));
   }
