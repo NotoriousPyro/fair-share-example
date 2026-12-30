@@ -69,9 +69,14 @@
  * - spawnAnchors: where cruisers enter the graph. Every city-class
  *   node on the grid perimeter — a city node whose x or z is the min
  *   or max among city nodes, i.e. the outer ring of the 5x5 grid — in
- *   graph declaration order, then the playable highway ends H2
- *   (z=-300) and H4 (z=+300). H1/H5 are excluded: they sit beyond the
- *   road-closed barriers (see spawns above).
+ *   graph declaration order, then the playable highway nodes H2
+ *   (z=-300), H3 (z=0) and H4 (z=+300), then every country-class node
+ *   in graph declaration order (N1..N24). H1/H5 are excluded: they sit
+ *   beyond the road-closed barriers (see spawns above). The country
+ *   nodes and H3 were added so a cruiser that starts far from a player
+ *   deep in the country or beside the highway can still route to him
+ *   before the wanted stars decay; the city ring alone left those
+ *   players out of reach of every spawn point.
  * - loops: cycles a cruiser can drive repeatedly while pursuing, each
  *   an ordered list of node ids in drive order; the last node connects
  *   back to the first. Every consecutive pair (including the closing
@@ -114,7 +119,10 @@ RC.data.routes = {
   ambulanceRoute: ['C33', 'C32', 'C31', 'C41', 'C51', 'C52', 'C53', 'N9', 'N10', 'N20', 'N21', 'N22', 'N7', 'N6', 'N2'],
   policePursuit: {
     spawnAnchors: ['C11', 'C12', 'C13', 'C14', 'C15', 'C21', 'C25', 'C31', 'C35',
-      'C41', 'C45', 'C51', 'C52', 'C53', 'C54', 'C55', 'H2', 'H4'],
+      'C41', 'C45', 'C51', 'C52', 'C53', 'C54', 'C55', 'H2', 'H3', 'H4',
+      'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'N7', 'N8', 'N9', 'N10', 'N11',
+      'N12', 'N13', 'N14', 'N15', 'N16', 'N17', 'N18', 'N19', 'N20', 'N21',
+      'N22', 'N23', 'N24'],
     loops: [
       ['C11', 'C12', 'C13', 'C14', 'C15', 'C25', 'C35', 'C45', 'C55', 'C54',
         'C53', 'C52', 'C51', 'C41', 'C31', 'C21'],
