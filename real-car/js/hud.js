@@ -181,8 +181,8 @@ RC.hud = (function () {
 
   /* On foot the four bottom pedals still drive walking (player.js reads
      the same touch state), but the on-foot camera frames the kid
-     center-bottom, right behind the driving-mode rects (T-287: pedals
-     over the player's legs). Foot mode narrows them and pushes them to
+     center-bottom, right behind the driving-mode rects (the pedals
+     covered the player's legs). Foot mode narrows them and pushes them to
      the corners so the center stays clear; driving mode restores the
      inputMap rects. */
   var FOOT_RECTS = {
@@ -335,8 +335,7 @@ RC.hud = (function () {
     var box = el('div', 'menu-box controls-box');
     box.appendChild(el('h1', 'title', 'Controls'));
     /* The sections scroll between the fixed title and the fixed Back
-       footer, so no row ever hides under the Back button (T-287: rows
-       used to sit half cut off below the sticky Back). */
+       footer, so no row ever hides under the Back button. */
     var scroll = el('div', 'controls-scroll');
     box.appendChild(scroll);
 
@@ -1092,6 +1091,7 @@ RC.hud = (function () {
     var short = shortLayout();
     var sizePx = short ? 44 : 64;
     var gap = short ? 48 : 76;
+    var sideBySide = false;
     var top = short ? 42 : Math.round(window.innerHeight * 0.34);
     /* on short portrait screens the mission pill (up to three lines)
        reaches into the 34% row: start the buttons below it */
@@ -1101,7 +1101,8 @@ RC.hud = (function () {
       /* Keep the stack clear of the Handbrake/Horn row (inputMap touch
          rects): at 360x640 the 34% row reaches into it and Buy used to
          lie over Handbrake. Move below that row when the steering row
-         leaves room, otherwise shrink and stay above it. */
+         leaves room, otherwise shrink and stay above it; when the pill
+         leaves no stacked room, the two buttons share one row. */
       var touch = (RC.data && RC.data.inputMap && RC.data.inputMap.touch) || {};
       var hb = touch.handbrakeButton;
       var steer = touch.steeringLeft;
@@ -1116,17 +1117,29 @@ RC.hud = (function () {
           } else {
             sizePx = 44;
             gap = 48;
-            top = Math.max(Math.round(pb + 10), Math.round(hbTop - 8 - gap - sizePx));
+            var above = Math.round(hbTop - 8 - gap - sizePx);
+            if (above >= pb + 10) {
+              top = Math.max(Math.round(pb + 10), above);
+            } else {
+              /* A three-line pill leaves no room for a stacked pair above
+                 the Handbrake row: keep the 44px targets and put Reload and
+                 Buy side by side in one row under the pill. */
+              top = Math.round(pb + 10);
+              sideBySide = true;
+            }
           }
         }
       }
     }
     var size = sizePx + 'px';
-    var key = window.innerWidth + 'x' + window.innerHeight + '|' + short + '|' + top + '|' + size;
+    var key = window.innerWidth + 'x' + window.innerHeight + '|' + short + '|' + top + '|' + size +
+      '|' + gap + '|' + (sideBySide ? 1 : 0);
     if (key === lastPlaceKey) return;
     lastPlaceKey = key;
     reloadBtn.style.top = top + 'px';
-    buyBtn.style.top = (top + gap) + 'px';
+    buyBtn.style.top = (sideBySide ? top : top + gap) + 'px';
+    reloadBtn.style.left = '14px';
+    buyBtn.style.left = (sideBySide ? 14 + sizePx + 8 : 14) + 'px';
     var btns = [reloadBtn, buyBtn];
     for (var i = 0; i < btns.length; i++) {
       btns[i].style.width = size;

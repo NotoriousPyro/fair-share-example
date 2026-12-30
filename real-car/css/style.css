@@ -282,8 +282,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   .overlay.menu { justify-content: flex-start; padding-left: 3vw; }
   .overlay.menu .menu-box { width: 320px; }
   /* Controls card: left panel below the mission pill, top strip
-     undimmed so the full title stays readable, car visible at center
-     (T-287: the centered box sliced the title and hid the car). */
+     undimmed so the full title stays readable, car visible at center. */
   .controls-overlay {
     justify-content: flex-start;
     align-items: flex-start;
@@ -300,7 +299,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   .overlay.menu { align-items: flex-end; padding-bottom: 5vh; }
   /* Controls card sits below the mission pill (top 164px, up to three
      lines) with the top strip undimmed, so the full title stays
-     readable above the card (T-287). */
+     readable above the card. */
   .controls-overlay {
     align-items: flex-start;
     padding-top: 248px;
