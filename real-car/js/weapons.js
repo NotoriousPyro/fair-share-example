@@ -150,6 +150,7 @@ RC.weapons = (function () {
   var downInfo = null;
   var effects = [];
   var worldTagT = 0;       /* s until the next parked-car scan */
+  var sparkMap = null;     /* one radial texture shared by all sparks */
   var flash = null;
   var gunBuffer = null;
   var gunContext = null;
@@ -260,6 +261,9 @@ RC.weapons = (function () {
     var kids = scene.children;
     for (var k = 0; k < kids.length; k++) {
       if (kids[k].name === 'standing-car') markCar(kids[k]);
+      else if (kids[k].userData && kids[k].userData.roadblock) {
+        markCar(kids[k]);   /* police roadblock cruisers */
+      }
     }
   }
 
@@ -458,6 +462,13 @@ RC.weapons = (function () {
     return new THREE.CanvasTexture(c);
   }
 
+  /* Made once and kept: every impact spark shares this one radial
+     texture, so a burst of sparks never allocates or leaks canvases. */
+  function sparkTexture() {
+    if (!sparkMap) sparkMap = flashTexture();
+    return sparkMap;
+  }
+
   function ensureFlash() {
     if (flash || !scene || !camera) return flash;
     var mesh = new THREE.Mesh(
@@ -498,8 +509,8 @@ RC.weapons = (function () {
     var mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(0.3, 0.3),
       new THREE.MeshBasicMaterial({
-        color: 0xffb347, transparent: true, opacity: 0.95,
-        blending: THREE.AdditiveBlending, depthWrite: false
+        color: 0xffb347, map: sparkTexture(), transparent: true,
+        opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false
       })
     );
     mesh.userData.weaponEffect = true;
@@ -911,6 +922,9 @@ RC.weapons = (function () {
     for (var i = 0; i < hits.length; i++) {
       var obj = hits[i].object;
       if (obj.userData && obj.userData.weaponEffect) continue;
+      /* the shared parked-car lamp and shadow batches sit in front of
+         the bodywork; the bullet passes through them to the car */
+      if (/^parked-car-/.test(obj.name || '')) continue;
       var tag = tagOf(obj);
       if (!tag) break;  /* untagged geometry stops the bullet */
       var normal = new THREE.Vector3(0, 1, 0);
