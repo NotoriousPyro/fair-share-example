@@ -123,7 +123,10 @@ RC.save = (function () {
      reset - it resumes the stored session. */
   function reset() {
     load();
+    /* Sound, FPS and view are the player's settings, not progress. */
+    var keep = { muted: data.muted, showFPS: data.showFPS, cameraMode: data.cameraMode };
     absorb(defaults);
+    for (var k in keep) data[k] = keep[k];
     save();
   }
 
