@@ -887,6 +887,29 @@ RC.traffic = (function () {
     var stopDist = lineDist + 0.2 + 0.5 + halfLen;
     var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
     v.sirenStopSpeed = null;
+    /* Leaving H4, the ramp shares the northbound lane before it bends
+       across southbound traffic 37 m into the loop. Keep the nose in
+       our lane until there is time to clear the crossing from rest. */
+    if (startNode === 'H4' && endNode === 'RS1' && !v.turn) {
+      var roomToYield = 26 - halfLen - v.progress;
+      if (roomToYield >= 0) {
+        for (var ri = 0; ri < vehicles.length; ri++) {
+          var roadCar = vehicles[ri];
+          if (roadCar.dead || !roadCar.edge || roadCar.edge.class !== 'highway') continue;
+          var roadEnd = roadCar.dir > 0 ? roadCar.edge.b : roadCar.edge.a;
+          if (roadEnd !== startNode || roadCar.fz <= 0) continue;
+          var toNode = nodes[startNode].z - roadCar.z;
+          /* Allow four seconds for the departing car to accelerate,
+             cross the opposing lane and clear it with its tail. */
+          if (toNode < 20 || toNode > 46 + roadCar.speed * 4) continue;
+          var brakeStep = BRAKE * dt;
+          var yieldSpeed = Math.sqrt(brakeStep * brakeStep + 2 * BRAKE * roomToYield) - brakeStep;
+          target = Math.min(target, yieldSpeed);
+          if (sirenOn) v.sirenStopSpeed = yieldSpeed;
+          break;
+        }
+      }
+    }
     if (distToNode < (merge ? 75 : 45)) {
       /* Only the ramp yields. Check the whole crossing and allow an
          approaching road vehicle time to reach it as we pull away. */
