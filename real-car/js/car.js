@@ -56,7 +56,8 @@
  *   RC.audio.horn(down); the synth enforces the canon min/max press.
  * - Impacts: static obstacles (building, barn, silo, tree and fence
  *   footprints via userData.size under the world root, parked cars,
- *   plus the road-closed barriers) are collected once; moving traffic
+ *   plus the road-closed barriers) are collected once (a tree is solid at its trunk only,
+ *   the car pushes through the leaves); moving traffic
  *   footprints are rebuilt each frame from RC.traffic.vehicles. Two
  *   collision circles along the heading test them each frame, push the
  *   car out, remove the into-obstacle velocity component (slide along)
@@ -123,6 +124,7 @@ RC.car = (function () {
   var CRASH_MIN_IMPACT = 1.2;       /* m/s into the wall before a sound */
   var CRASH_REPORT_GAP = 0.3;       /* s between crash reports in one contact */
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
+  var TREE_TRUNK_HALF = 0.4;        /* m, solid half width of a tree: the trunk, not the crown */
   var TRAFFIC_REACH = 8;            /* m, broad-phase before a traffic footprint is built */
 
   var tuning = DEFAULTS;
@@ -200,6 +202,8 @@ RC.car = (function () {
                  o.userData && o.userData.size) {
         hx = o.userData.size.x / 2;
         hz = o.userData.size.z / 2;
+        /* a car pushes through leaves and stops at the trunk */
+        if (o.name.indexOf('tree_') === 0) hx = hz = TREE_TRUNK_HALF;
       } else if (o.userData && o.userData.wheels !== undefined && o.userData.size) {
         hx = o.userData.size.x / 2;
         hz = o.userData.size.z / 2;
