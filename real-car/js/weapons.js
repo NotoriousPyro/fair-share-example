@@ -23,6 +23,13 @@
  * the phone fire button from RC.data.inputMap.touch.fireButton (it
  * calls fire()); the shell keeps its visibility through syncButton().
  *
+ * Aiming (on foot): holding the right mouse button (desktop) or tapping
+ * the phone Aim button (toggle) raises an over-the-shoulder camera with
+ * a center reticle (hud.js builds it, camera.js poses it). While aiming
+ * every trigger fires through the reticle — fireInput routes to
+ * fire(0, 0), the camera center ray — and the shot ray skips the
+ * shooter's own figure (underOwnPlayer), which the camera looks through.
+ *
  * Hit classification seam: a shootable object carries
  * userData.weaponTarget = 'car' | 'prop' | 'person' on itself or on one
  * of its ancestors (the pedestrian module tags its roots, this module
@@ -131,6 +138,7 @@ RC.weapons = (function () {
 
   var state = {
     equipped: false,
+    aiming: false,        /* over-the-shoulder aim on foot; this module owns it */
     shotsFired: 0,
     lastHit: null,        /* 'car' | 'prop' | 'person' | null */
     lastWitnesses: 0,
@@ -148,6 +156,10 @@ RC.weapons = (function () {
   var fireLatched = false;    /* keydown latch: presses between frames */
   var fireHoldUntilRelease = false; /* a press that closed a card is not a shot */
   var downInfo = null;
+  var aimHeld = false;      /* desktop: right mouse held on the road view */
+  var aimToggle = false;    /* phone: #btn-aim tapped on */
+  var aimBtn = null;
+  var aimRect = null;
   var effects = [];
   var worldTagT = 0;       /* s until the next parked-car scan */
   var sparkMap = null;     /* one radial texture shared by all sparks */
@@ -190,6 +202,18 @@ RC.weapons = (function () {
       o = o.parent;
     }
     return null;
+  }
+
+  /* The shooter's own figure and shadow (tagged ownPlayer in
+     player.js) never stop his bullet: the aim camera sits behind him,
+     so the center ray passes through his body on the way to the
+     target. */
+  function underOwnPlayer(o) {
+    while (o) {
+      if (o.userData && o.userData.ownPlayer) return true;
+      o = o.parent;
+    }
+    return false;
   }
 
   function eachPerson(fn) {
@@ -578,24 +602,51 @@ RC.weapons = (function () {
   function bindPointer() {
     if (pointerBound || !canvas || !canvas.addEventListener) return;
     pointerBound = true;
-    canvas.addEventListener('pointerdown', function (e) {
-      downInfo = { id: e.pointerId, x: e.clientX, y: e.clientY, t: nowMs() };
-    });
-    canvas.addEventListener('pointerup', function (e) {
-      var d = downInfo;
-      downInfo = null;
-      if (!d || d.id !== e.pointerId) return;
-      /* the tap that turns a story card is not a shot */
-      var st = (RC.app && RC.app.getState) ? RC.app.getState() : 'play';
-      if (st !== 'play' || cardUp()) return;
-      var dx = e.clientX - d.x, dy = e.clientY - d.y;
-      if (dx * dx + dy * dy > CLICK_MOVE_PX * CLICK_MOVE_PX) return;
-      if (nowMs() - d.t > CLICK_TIME_MS) return;
-      var r = canvas.getBoundingClientRect();
-      if (!r.width || !r.height) return;
-      fire(((e.clientX - r.left) / r.width) * 2 - 1,
-           -((e.clientY - r.top) / r.height) * 2 + 1);
-    });
+    /* Mouse buttons arrive as bitmask transitions, not always as
+       down/up: with one button held the browser reports the second one
+       as a pointermove. Track the buttons bitmask on every pointer
+       event and act on the edges, so a left click while the right
+       button aims still shoots, and letting go of the right button
+       first still ends the aim. Presses count only from the road view
+       (e.target === canvas, so HUD buttons never shoot); releases count
+       from anywhere. The click still fires on release with the old
+       travel/time discrimination, so dragging to adjust the aim does
+       not shoot. */
+    var prevButtons = 0;
+    function buttonEdges(e) {
+      var buttons = e.buttons || 0;
+      var pressed = buttons & ~prevButtons;
+      var released = prevButtons & ~buttons;
+      prevButtons = buttons;
+      if ((pressed & 2) && e.target === canvas) { aimHeld = true; downInfo = null; }
+      if (released & 2) aimHeld = false;
+      if ((pressed & 1) && e.target === canvas) {
+        downInfo = { id: e.pointerId, x: e.clientX, y: e.clientY, t: nowMs() };
+      }
+      if (released & 1) {
+        var d = downInfo;
+        downInfo = null;
+        if (!d || d.id !== e.pointerId) return;
+        /* the tap that turns a story card is not a shot */
+        var st = (RC.app && RC.app.getState) ? RC.app.getState() : 'play';
+        if (st !== 'play' || cardUp()) return;
+        var dx = e.clientX - d.x, dy = e.clientY - d.y;
+        if (dx * dx + dy * dy > CLICK_MOVE_PX * CLICK_MOVE_PX) return;
+        if (nowMs() - d.t > CLICK_TIME_MS) return;
+        var r = canvas.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        fireInput(((e.clientX - r.left) / r.width) * 2 - 1,
+                  -((e.clientY - r.top) / r.height) * 2 + 1);
+      }
+    }
+    canvas.addEventListener('pointerdown', buttonEdges);
+    canvas.addEventListener('pointermove', buttonEdges);
+    canvas.addEventListener('pointerup', buttonEdges);
+    window.addEventListener('pointermove', buttonEdges);
+    window.addEventListener('pointerup', buttonEdges);
+    /* a lost window ends the aim hold and resets the tracker, so the
+       next press is seen as a fresh edge */
+    window.addEventListener('blur', function () { aimHeld = false; prevButtons = 0; });
   }
 
   /* Edge latch: a polled edge misses a quick tap when the frame rate is
@@ -694,9 +745,35 @@ RC.weapons = (function () {
       var st = (RC.app && typeof RC.app.getState === 'function') ?
         RC.app.getState() : 'play';
       if (st !== 'play') return;
-      fire();
+      fireInput();
     });
     document.body.appendChild(fireBtn);
+  }
+
+  /* Phone aim button: tap toggles the over-the-shoulder aim on foot
+     (holding it would need a third thumb — the stick and Fire already
+     take the left thumb). Desktop aims with the right mouse button
+     instead (bindPointer). Shown and positioned by syncButton. */
+  function buildAimButton() {
+    if (aimBtn || typeof document === 'undefined') return;
+    var touch = (RC.data && RC.data.inputMap && RC.data.inputMap.touch) || {};
+    aimRect = touch.aimButton || { x: 0.76, y: 0.74, w: 0.20, h: 0.10 };
+    aimBtn = document.createElement('button');
+    aimBtn.id = 'btn-aim';
+    aimBtn.type = 'button';
+    aimBtn.textContent = 'Aim';
+    aimBtn.style.cssText = 'position:fixed;left:' + (aimRect.x * 100) + '%;top:' +
+      (aimRect.y * 100) + '%;width:' + (aimRect.w * 100) + '%;height:' + (aimRect.h * 100) +
+      '%;z-index:12;background:rgba(10,12,16,0.72);color:#f2f2ee;border:1px solid ' +
+      'rgba(255,255,255,0.25);border-radius:10px;font:bold 16px sans-serif;' +
+      'touch-action:manipulation;display:none;';
+    aimBtn.addEventListener('click', function () {
+      var st = (RC.app && typeof RC.app.getState === 'function') ?
+        RC.app.getState() : 'play';
+      if (st !== 'play') return;
+      aimToggle = !aimToggle;
+    });
+    document.body.appendChild(aimBtn);
   }
 
   /* Visibility follows the app state (the shell calls this on every
@@ -722,6 +799,17 @@ RC.weapons = (function () {
     }
     var show = st === 'play' && state.equipped && isTouchDevice() && !cardUp();
     fireBtn.style.display = show ? 'block' : 'none';
+    /* Aim button: phone, on foot only (aim exists on foot), same play
+       rules as Fire; .held mirrors the aim state (style.css) */
+    if (aimBtn) {
+      var ar = aimRect || { x: 0.76, y: 0.74, w: 0.20, h: 0.10 };
+      aimBtn.style.left = (ar.x * 100) + '%';
+      aimBtn.style.top = (ar.y * 100) + '%';
+      aimBtn.style.width = (ar.w * 100) + '%';
+      aimBtn.style.height = (ar.h * 100) + '%';
+      aimBtn.style.display = (show && onFoot) ? 'block' : 'none';
+      aimBtn.classList.toggle('held', !!state.aiming);
+    }
   }
 
   /* ---- ammo ---- */
@@ -905,6 +993,16 @@ RC.weapons = (function () {
     return !!(card && card.style.display !== 'none');
   }
 
+  /* Trigger routing: while aiming, every trigger (fire key, click,
+     phone Fire button) shoots through the reticle at the screen
+     center; outside aim the old routes stay — the gun line for keys,
+     the tapped point for pointer shots. */
+  function fireInput(x, y) {
+    if (state.aiming) return fire(0, 0);
+    if (typeof x === 'number') return fire(x, y);
+    return fire();
+  }
+
   function fire(x, y) {
     if (!state.equipped) return { fired: false, reason: 'not-equipped' };
     if (cardUp()) return { fired: false, reason: 'card-up' };
@@ -947,6 +1045,9 @@ RC.weapons = (function () {
     for (var i = 0; i < hits.length; i++) {
       var obj = hits[i].object;
       if (obj.userData && obj.userData.weaponEffect) continue;
+      /* his own figure and shadow never stop the bullet (the aim
+         camera looks through him) */
+      if (underOwnPlayer(obj)) continue;
       /* the shared parked-car lamp and shadow batches sit in front of
          the bodywork; the bullet passes through them to the car */
       if (/^parked-car-/.test(obj.name || '')) continue;
@@ -1001,6 +1102,18 @@ RC.weapons = (function () {
     if (!(dt > 0)) return;
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
 
+    /* Aim state, recomputed every frame so it cannot stick: on foot,
+       pistol equipped, playing, no card up, and the aim input held
+       (right mouse) or toggled (phone Aim button). Entering a car, a
+       card or the menu drops it. */
+    var psAim = RC.player && RC.player.state;
+    var onFootAim = !!(psAim && psAim.mode === 'foot');
+    var appSt = (RC.app && typeof RC.app.getState === 'function') ?
+      RC.app.getState() : 'play';
+    if (!onFootAim || !state.equipped || appSt !== 'play') aimToggle = false;
+    state.aiming = !!(state.equipped && onFootAim && appSt === 'play' &&
+      !cardUp() && (aimHeld || aimToggle));
+
     /* fresh car tags before the fire poll below; the world group is
        static within a round, so its scan runs twice a second */
     tagMovingCars();
@@ -1012,7 +1125,7 @@ RC.weapons = (function () {
        clears the hold on release; the poll is the safety for a missed
        keyup (window blur) */
     if (fireHoldUntilRelease && !down) fireHoldUntilRelease = false;
-    if (!fireHoldUntilRelease && ((down && !prevFireDown) || fireLatched)) fire();
+    if (!fireHoldUntilRelease && ((down && !prevFireDown) || fireLatched)) fireInput();
     prevFireDown = down;
     fireLatched = false;
 
@@ -1117,6 +1230,7 @@ RC.weapons = (function () {
     bindPointer();
     bindKeyLatch();
     buildFireButton();
+    buildAimButton();
     decodeGunshot();
     syncButton();
     return state;
