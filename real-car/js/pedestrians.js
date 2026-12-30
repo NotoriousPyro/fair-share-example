@@ -136,10 +136,27 @@ RC.pedestrians = (function () {
       '-1': { spine: 0.09, legs: -0.10, arms: -0.24, lift: 0.2249 }
     },
     'pedestrian-1': {
-      '1': { spine: -0.12, legs: 0.12, arms: 0.22, lift: 0.2200 },
-      '-1': { spine: 0.07, legs: -0.12, arms: -0.23, lift: 0.2059 }
+      '1': { spine: -0.12, legs: 0.12, arms: 0.22, armRX: 0.17, armRY: -1.6703, lift: 0.2200 },
+      '-1': { spine: 0.07, legs: -0.12, arms: -0.23, armRX: -0.17, armRY: 1.4213, lift: 0.2056 }
     }
   };
+
+  /* Packed vertex ranges for the folder carried on the right arm. */
+  var FOLDER_VERTEX_RANGES =
+    '5-62,159-200,202-271,275-280,282-295,3400-3513,3734-3736,3738-3741,3743-3748,3778-3784,' +
+    '3788-3790,3794-3807,3821-3839,3883-3893,3957-3976,4016-4025,4027-4030,4092,4097-4103,' +
+    '4265-4272,4318-4324,4389,4391-4397,4418-4426,4428-4430,4434-4436,4439,4444-4446,' +
+    '4449-4456,4459-4468,4470-4472,4476-4496,4498,4500-4501,4503-4504,4521,4526-4532,4649,' +
+    '4653-4720,4722,4775-4807,4810-4811,4814-4816,4821-4823,4825,4867-4875,4877-4880,' +
+    '4882-4883,4978-5039,5041,5043,5055,5058-5061,5063,5068-5128,5131-5132,5137-5140,5142,' +
+    '5144-5146,5148,5159-5164,5170,5172,5176,5219,5221,5235-5237,5258-5264,5277-5280,' +
+    '5282-5285,5288,5308-5322,5341-5350,5352-5355,5361-5363,5365,5368,5383,5393';
+  var folderVertices = {};
+  FOLDER_VERTEX_RANGES.split(',').forEach(function (range) {
+    var ends = range.split('-');
+    var first = Number(ends[0]), last = Number(ends[1] || ends[0]);
+    for (var i = first; i <= last; i++) folderVertices[i] = true;
+  });
 
   /* Spawn probability per slot, by road class: city busy, country
    * visibly fewer (proportionally random per road type). */
@@ -525,12 +542,18 @@ RC.pedestrians = (function () {
        across the middle; arms blend in by distance from the middle,
        gated above the shoes so the feet stay with the legs (the hands
        hang at |x| 0.22-0.34, clear of the thighs at 0.20); everything
-       else rides the spine */
+       else rides the spine, except the carried folder on armR */
     var pos = geo.getAttribute('position');
     var band = 0.05 * H;
     var skinIndex = [], skinWeight = [];
     for (var i = 0; i < pos.count; i++) {
       var x = pos.getX(i), y = pos.getY(i);
+      if (root.name === 'pedestrian-1' && folderVertices[i]) {
+        /* The carried folder follows armR so the fall can turn it flat. */
+        skinIndex.push(4, 0, 0, 0);
+        skinWeight.push(1, 0, 0, 0);
+        continue;
+      }
       var wArm = smoothstep(-0.30, -0.22, y) *
         smoothstep(0.20, 0.24, Math.abs(x));
       var wLeg = smoothstep(hipY + band, hipY - band, y) * (1 - wArm);
@@ -675,7 +698,9 @@ RC.pedestrians = (function () {
       ['spine', 'legL', 'legR', 'armL', 'armR'].forEach(function (name) {
         from[name] = walker.rig && walker.rig[name] ? walker.rig[name].rotation.x : 0;
       });
-      walker.fall = { dx: dx, dz: dz, pose: pose, from: from };
+      var fromY = { armR: walker.rig && walker.rig.armR ?
+        walker.rig.armR.rotation.y : 0 };
+      walker.fall = { dx: dx, dz: dz, pose: pose, from: from, fromY: fromY };
       fleeWave(walker.x, walker.z);
     };
 
@@ -1122,6 +1147,13 @@ RC.pedestrians = (function () {
     bone.rotation.x = from + (target - from) * k;
   }
 
+  function restBoneY(w, name, target, k) {
+    var bone = w.rig && w.rig[name];
+    if (!bone || !w.fall) return;
+    var from = w.fall.fromY && w.fall.fromY[name] || 0;
+    bone.rotation.y = from + (target - from) * k;
+  }
+
   function stepWalker(w, dt) {
     if (w.down) {
       /* The root tips through the weapons module while the limbs ease
@@ -1134,7 +1166,8 @@ RC.pedestrians = (function () {
         restBone(w, 'legL', pose.legs, k);
         restBone(w, 'legR', pose.legs, k);
         restBone(w, 'armL', pose.arms, k);
-        restBone(w, 'armR', pose.arms, k);
+        restBone(w, 'armR', pose.armRX === undefined ? pose.arms : pose.armRX, k);
+        restBoneY(w, 'armR', pose.armRY || 0, k);
         w.root.position.y = w.groundY + liftK * pose.lift;
       } else {
         w.root.position.y = w.groundY + liftK * FALL_LIFT;
