@@ -197,6 +197,11 @@ RC.police = (function () {
      the police or has shot at them within the last few seconds. No arrest
      attempt may start while the threat holds - resist means fight back. */
   var threatUntil = -Infinity, arrestHoldUntil = 0, returnFireAt = 0;
+  /* The officer who returns fire: one shared figure, parented to the
+     firing cruiser so it rides with the car and stays out of its own
+     line of fire. */
+  var fireOfficer = null, fireRig = null, firePistol = null;
+  var fireCruiser = null, fireSide = 1, fireFlashUntil = 0;
   var cooldowns = {};
   var sirenOn = false;
   var rngState = 20261227;
@@ -681,6 +686,14 @@ RC.police = (function () {
 
   function removeCruiser(v) {
     v.dead = true;
+    /* the return-fire officer rides as a child: move him out before the
+       car's geometries are disposed */
+    if (fireOfficer && fireOfficer.parent === v.mesh) {
+      v.mesh.remove(fireOfficer);
+      if (scene) scene.add(fireOfficer);
+      fireOfficer.visible = false;
+      fireCruiser = null;
+    }
     disposeCarMesh(v.mesh);
     var i = cruisers.indexOf(v);
     if (i >= 0) cruisers.splice(i, 1);
@@ -1555,6 +1568,8 @@ RC.police = (function () {
       stopGap = slowPlayer ? Math.max(0, CATCH_RADIUS - 1) : FOLLOW_GAP[fi];
       var playerDistance = Math.sqrt((pp.x - v.x) * (pp.x - v.x) +
         (pp.z - v.z) * (pp.z - v.z));
+      /* holding under fire: stop at the current distance, not catch range */
+      if (time < threatUntil) stopGap = Math.max(stopGap, playerDistance);
       if (playerDistance < stopGap + FOLLOW_TAPER) {
         var taperSpeed = Math.max(0, (playerDistance - stopGap) * 1.5);
         if (onFoot() && playerSpeed() > 0.5) {
@@ -1572,6 +1587,9 @@ RC.police = (function () {
         Math.abs(angleDirect(desired - current)) > 0.5) {
       targetSpeed = Math.min(targetSpeed, 6);
     }
+    /* Return fire from cover: while the player is an active threat the
+       cruisers hold where they are - no approach, no takedown. */
+    if (time < threatUntil) targetSpeed = 0;
     var dv = targetSpeed - v.speed;
     v.speed += clampDirect(dv, -DIRECT_BRAKE * dt, DIRECT_ACCEL * dt);
     v.speed = Math.max(0, v.speed);
@@ -1790,6 +1808,8 @@ RC.police = (function () {
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead || v.directPursuit) { v.pursuitReal = v.speed; continue; }
+      /* no pursuit excess while the player is an active threat */
+      if (time < threatUntil) { v.pursuitReal = v.speed; continue; }
       var t = target;
       var rx = v.x - pp.x, rz = v.z - pp.z;
       if (state.wanted >= BLOCK_STARS) {
@@ -2017,29 +2037,149 @@ RC.police = (function () {
     }
   }
 
-  /* Return fire from cover: while the player is an active threat the
-     nearest cruiser's officer shoots back. policeShot probes cover, so a
-     player behind solid cover sees the rounds spark off it. */
-  function updateReturnFire(pp) {
-    if (state.wanted <= 0 || time >= threatUntil || time < returnFireAt) return;
-    var best = null, bestD = RETURN_FIRE_RANGE * RETURN_FIRE_RANGE;
-    for (var i = 0; i < cruisers.length; i++) {
-      var v = cruisers[i];
-      if (v.dead || !v.mesh) continue;
-      var dx = v.x - pp.x, dz = v.z - pp.z, d2 = dx * dx + dz * dz;
-      if (d2 < bestD) { bestD = d2; best = v; }
+  /* The return-fire officer: a packed figure in a dark uniform with a
+     cap and a drawn pistol, built once and parented to the firing
+     cruiser so he rides with the car. */
+  function buildFireOfficer() {
+    if (fireOfficer || !scene) return;
+    var chars = RC.models && RC.models.characters;
+    if (!chars || typeof chars.pedestrian !== 'function' ||
+        !RC.pedestrians || typeof RC.pedestrians.rigWalker !== 'function' ||
+        typeof RC.models.pistol !== 'function') return;
+    var root = null, rig = null;
+    try {
+      root = chars.pedestrian(0);
+      rig = RC.pedestrians.rigWalker(root);
+    } catch (e) { root = null; rig = null; }
+    if (!root) return;
+    root.name = 'return-fire-officer';
+    if (rig) {
+      /* Dark uniform on this skin only, as the arrest officer wears:
+         face and hands keep their packed colours. */
+      root.traverse(function (m) {
+        if (!m.isSkinnedMesh) return;
+        var pos = m.geometry.attributes.position;
+        var colors = [];
+        for (var i = 0; i < pos.count; i++) {
+          var y = pos.getY(i), x = Math.abs(pos.getX(i));
+          if (y > 0.60 || (x > 0.22 && y < 0.16)) colors.push(1, 1, 1);
+          else colors.push(0.06, 0.075, 0.19);
+        }
+        m.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        m.material = m.material.clone();
+        m.material.vertexColors = true;
+      });
     }
-    if (!best || !RC.weapons || typeof RC.weapons.policeShot !== 'function') return;
+    var cap = new THREE.Mesh(new THREE.CylinderGeometry(0.134, 0.121, 0.096, 20),
+      new THREE.MeshStandardMaterial({ color: 0x162438 }));
+    var visor = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.015, 0.13),
+      new THREE.MeshStandardMaterial({ color: 0x101928 }));
+    visor.position.set(0, -0.044, -0.11);
+    cap.add(visor);
+    cap.position.y = (root.userData.size ? root.userData.size.height : 1.8) - 0.025;
+    root.add(cap);
+    if (rig) rig.spine.attach(cap);
+    firePistol = RC.models.pistol(null, true);
+    firePistol.rotation.x = -Math.PI / 2;
+    if (rig) {
+      firePistol.position.set(0.30 - rig.armR.position.x,
+        -0.085 - rig.armR.position.y - rig.spine.position.y, -0.10);
+      rig.armR.add(firePistol);
+    } else {
+      firePistol.position.set(0.3, 1.15, -0.25);
+      root.add(firePistol);
+    }
+    fireOfficer = root;
+    fireRig = rig;
+    root.visible = false;
+    scene.add(root);
+  }
+
+  /* Park the officer at the firing cruiser's side, leaning out with the
+     pistol up, facing the player. The side is latched when he first
+     appears so he holds his cover spot instead of sliding round the car. */
+  function updateFireOfficer(best, pp, active) {
+    if (!active || !best || !best.mesh) {
+      if (fireOfficer) {
+        fireOfficer.visible = false;
+        if (scene && fireOfficer.parent && fireOfficer.parent !== scene) {
+          fireOfficer.parent.remove(fireOfficer);
+          scene.add(fireOfficer);
+        }
+      }
+      fireCruiser = null;
+      return;
+    }
+    buildFireOfficer();
+    if (!fireOfficer) return;
+    if (fireCruiser !== best) {
+      fireCruiser = best;
+      var rx = pp.x - best.x, rz = pp.z - best.z;
+      fireSide = (rx * -best.fz + rz * best.fx) >= 0 ? 1 : -1;
+    }
+    if (fireOfficer.parent !== best.mesh) best.mesh.add(fireOfficer);
+    var h = best.mesh.rotation.y;
+    var lx = fireSide * 1.35, lz = 0.35;
+    fireOfficer.position.set(lx, 0, lz);
+    var wx = best.x + lx * Math.cos(h) + lz * Math.sin(h);
+    var wz = best.z - lx * Math.sin(h) + lz * Math.cos(h);
+    fireOfficer.rotation.y = Math.atan2(wx - pp.x, wz - pp.z) - h;
+    fireOfficer.visible = true;
+    if (fireRig) {
+      /* the aiming pose the arrest officer uses */
+      fireRig.spine.rotation.x = -0.11;
+      fireRig.armL.rotation.x = 0.86;
+      fireRig.armL.rotation.z = 0.48;
+      fireRig.armR.rotation.x = 0.94;
+      fireRig.armR.rotation.z = -0.21;
+      fireRig.legL.rotation.x = 0;
+      fireRig.legR.rotation.x = 0;
+    }
+  }
+
+  /* Return fire from cover: while the player is an active threat the
+     nearest cruiser's officer shoots back, visible at the car with his
+     muzzle flash. policeShot probes cover, so a player behind solid
+     cover sees the rounds spark off it; a round that reaches him hurts
+     like a blast. */
+  function updateReturnFire(pp) {
+    var active = state.wanted > 0 && time < threatUntil;
+    var best = null;
+    if (active) {
+      var bestD = RETURN_FIRE_RANGE * RETURN_FIRE_RANGE;
+      for (var i = 0; i < cruisers.length; i++) {
+        var v = cruisers[i];
+        if (v.dead || !v.mesh) continue;
+        var dx = v.x - pp.x, dz = v.z - pp.z, d2 = dx * dx + dz * dz;
+        if (d2 < bestD) { bestD = d2; best = v; }
+      }
+    }
+    updateFireOfficer(best, pp, active);
+    if (fireOfficer && firePistol) {
+      firePistol.userData.flash.visible =
+        fireOfficer.visible && time < fireFlashUntil;
+    }
+    if (!active || !best || time < returnFireAt) return;
+    if (!RC.weapons || typeof RC.weapons.policeShot !== 'function') return;
     returnFireAt = time + RETURN_FIRE_EVERY;
     var gh = RC.car && typeof RC.car.groundHeight === 'function';
-    var dx = pp.x - best.x, dz = pp.z - best.z;
-    var dl = Math.sqrt(dx * dx + dz * dz) || 1;
-    /* the officer leans out on the player's side of the cruiser */
-    var origin = new THREE.Vector3(best.x + dx / dl * 1.1,
-      (gh ? RC.car.groundHeight(best.x, best.z) : 0) + 1.3,
-      best.z + dz / dl * 1.1);
     var subject = new THREE.Vector3(pp.x, gh ? RC.car.groundHeight(pp.x, pp.z) : 0, pp.z);
-    RC.weapons.policeShot(origin, subject, best.mesh);
+    var origin;
+    if (fireOfficer && fireOfficer.visible && firePistol) {
+      /* from the visible muzzle */
+      origin = firePistol.userData.flash.getWorldPosition(new THREE.Vector3());
+      fireFlashUntil = time + 0.12;
+    } else {
+      var ddx = pp.x - best.x, ddz = pp.z - best.z;
+      var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
+      origin = new THREE.Vector3(best.x + ddx / dl * 1.1,
+        (gh ? RC.car.groundHeight(best.x, best.z) : 0) + 1.3,
+        best.z + ddz / dl * 1.1);
+    }
+    if (RC.weapons.policeShot(origin, subject, best.mesh) &&
+        typeof RC.weapons.playerShotHarm === 'function') {
+      RC.weapons.playerShotHarm();
+    }
   }
 
   function nearestRespawn(pp) {
@@ -2117,6 +2257,15 @@ RC.police = (function () {
     threatUntil = -Infinity;
     arrestHoldUntil = 0;
     returnFireAt = 0;
+    fireCruiser = null;
+    fireFlashUntil = 0;
+    if (fireOfficer) {
+      fireOfficer.visible = false;
+      if (scene && fireOfficer.parent && fireOfficer.parent !== scene) {
+        fireOfficer.parent.remove(fireOfficer);
+        scene.add(fireOfficer);
+      }
+    }
     cooldowns = {};
     incidents = [];
     stopSiren();
