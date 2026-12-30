@@ -309,6 +309,12 @@ RC.player = (function () {
       var x = pos.getX(i), y = pos.getY(i);
       var wArm = smoothstep(-0.30, -0.22, y) *
         smoothstep(0.20, 0.24, Math.abs(x));
+      /* The inside of the right sleeve narrows towards the shoulder.
+         Keep the elbow with the arm when it lifts into the aiming pose. */
+      if (x > 0 && y > 0.14) {
+        var inset = smoothstep(0.14, 0.24, y) * 0.035;
+        wArm = smoothstep(0.20 - inset, 0.24 - inset, x);
+      }
       var wLeg = smoothstep(hipY + band, hipY - band, y) * (1 - wArm);
       var side = smoothstep(-0.04, 0.04, x);
       var w = [1 - wArm - wLeg, wLeg * (1 - side), wLeg * side,
@@ -836,6 +842,7 @@ RC.player = (function () {
       figure.position.copy(state.pos);
       figure.position.y = footY;
       figure.rotation.y = h;
+      if (rig) poseRightArm(0);
     }
     if (contactShadow) {
       contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
@@ -964,6 +971,36 @@ RC.player = (function () {
 
   /* ---------- per-frame ---------- */
 
+  /* The packed figure has a shoulder bone but no wrist bone. Its
+     right palm rests at (0.30, -0.10, -0.025) in packed mesh space.
+     Rotate the grip back against the lifted arm and keep it life-size
+     under the child-scaled figure. */
+  function poseRightArm(swing) {
+    var armed = RC.weapons && RC.weapons.state && RC.weapons.state.equipped;
+    if (armed && !rig.pistol && RC.models.pistol) {
+      var gun = rig.pistol = RC.models.pistol(null, true);
+      var scale = 1 / figure.scale.x;
+      gun.scale.setScalar(scale);
+      gun.position.set(0.30 - rig.armR.position.x,
+        -0.10 - rig.armR.position.y - rig.armR.parent.position.y + 0.015 * scale,
+        -0.025 - 0.075 * scale);
+      gun.rotation.x = -Math.PI / 2;
+      rig.armR.add(gun);
+    }
+    if (rig.pistol) rig.pistol.visible = !!armed;
+    if (!armed || !rig.pistol) {
+      rig.armR.rotation.x = swing;
+      return;
+    }
+    /* Keep the muzzle down while walking. Ease back to carry over the
+       last quarter second of the aiming window, or lower for reload. */
+    var age = RC.weapons.shotAgeMs;
+    var aim = age < 3000 && !RC.weapons.ammoState().reloading ?
+      1 - smoothstep(2750, 3000, age) : 0;
+    var carry = swing * 0.35;
+    rig.armR.rotation.x = carry + (Math.PI / 2 - figure.rotation.x - carry) * aim;
+  }
+
   function update(dt) {
     ensureInit();
     if (!scene || !state.pos) return;
@@ -982,25 +1019,8 @@ RC.player = (function () {
         if (state.car && state.car.kind !== 'own' && state.car.mesh) {
           state.car.mesh.position.set(car.pos.x, car.pos.y || 0, car.pos.z);
           state.car.mesh.rotation.y = car.heading;
-          /* Wheel spin for a stolen parked car: the build swapped in at
-             theft carries wheel pivots (userData.wheels). rotation.x
-             decreases as the car rolls forward — checked against the rim
-             vertices, plus X turns the top of the wheel toward the tail.
-             Spin the spin node when the pivot has one, else the pivot
-             itself; radius measured at the swap. Spin only: front-wheel
-             steer is left out here. */
-          if (state.car.kind === 'parked') {
-            var tWheels = state.car.mesh.userData && state.car.mesh.userData.wheels;
-            if (tWheels) {
-              var tSpin = (car.speed || 0) * dt;
-              for (var ti = 0; ti < tWheels.length; ti++) {
-                var tw = tWheels[ti];
-                var tNode = (tw.userData && tw.userData.spin) || tw;
-                var tR = (tw.userData && tw.userData.radius) || 0.33;
-                tNode.rotation.x -= tSpin / tR;
-              }
-            }
-          }
+          /* Wheel spin and steer for a taken car are driven in car.js
+             update (the same pattern as his own sedan), so nothing here. */
           /* cockpit in a taken car shows the own car's interior (its
              exterior is hidden by setCockpitView) and hides the taken
              body that would block the view; chase shows the taken car
@@ -1057,7 +1077,7 @@ RC.player = (function () {
         rig.legL.rotation.x = swing;
         rig.legR.rotation.x = -swing;
         rig.armL.rotation.x = -swing * 0.7;
-        rig.armR.rotation.x = swing * 0.7;
+        poseRightArm(swing * 0.7);
       }
     }
     if (contactShadow) {
@@ -1083,6 +1103,14 @@ RC.player = (function () {
     update: update,
     reset: reset,
     syncTouchButton: syncTouchButton,
-    state: state
+    state: state,
+    syncPistolPose: function () {
+      if (state.mode === 'foot' && rig) poseRightArm(0);
+    },
+    get heldPistol() {
+      return state.mode === 'foot' && rig && rig.pistol && rig.pistol.visible ? rig.pistol : null;
+    },
+    /* live getter: restoreRound reassigns the array on round reset */
+    get props() { return props; }
   };
 })()

@@ -1,7 +1,7 @@
 /* Real Car — weapons: the pistol.
  *
  * RC.weapons = { equip(options?), update(dt), fire(x?, y?), state,
- *               ammoState(), addReserve(n) }
+ *               ammoState(), addReserve(n), syncButton() }
  *
  * A semi-auto pistol for the on-foot player. equip() arms it (idempotent)
  * and discovers what it needs from the merged modules: the camera from
@@ -18,9 +18,10 @@
  * tapped point (a drag look-around does not fire: pointer travel over
  * 6 px or over 350 ms is treated as a drag). The key codes come from
  * RC.data.inputMap.keys.fire (pointer entries excluded) and are polled
- * as an edge from RC.core.input.keys inside update(dt), so no extra
- * key listeners are bound. The HUD fire button and the crosshair are
- * join seams: the button calls RC.weapons.fire().
+ * as an edge from RC.core.input.keys inside update(dt), with a keydown
+ * latch so a quick tap between two frames is not lost. equip() builds
+ * the phone fire button from RC.data.inputMap.touch.fireButton (it
+ * calls fire()); the shell keeps its visibility through syncButton().
  *
  * Hit classification seam: a shootable object carries
  * userData.weaponTarget = 'car' | 'prop' | 'person' on itself or on one
@@ -143,6 +144,8 @@ RC.weapons = (function () {
   var ray = null;
   var lastFireAt = -1e9;
   var prevFireDown = false;
+  var fireLatched = false;    /* keydown latch: presses between frames */
+  var fireHoldUntilRelease = false; /* a press that closed a card is not a shot */
   var downInfo = null;
   var effects = [];
   var flash = null;
@@ -156,6 +159,8 @@ RC.weapons = (function () {
   var pickupsBuilt = false;
   var prevReloadDown = false;
   var prevInteractDown = false;
+  var reloadLatched = false;
+  var interactLatched = false;
   var prevAppState = null;
 
   function nowMs() {
@@ -362,12 +367,46 @@ RC.weapons = (function () {
 
   /* ---- effects ---- */
 
+  function onFootState() {
+    var ps = RC.player && RC.player.state;
+    return ps && ps.mode === 'foot' && ps.pos ? ps : null;
+  }
+
+  /* Where the gun is: in front of the walking player, or at the car's
+     front while driving. Centered on the aim line, so a shot flies
+     straight at whatever stands directly ahead. */
+  function gunPose() {
+    var foot = onFootState();
+    var st = foot || (RC.car && RC.car.state);
+    if (!st || !st.pos) return null;
+    var h = st.heading || 0;
+    var f = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
+    var ahead = foot ? 0.6 : 2.5;
+    return { dir: f, pos: new THREE.Vector3(
+      st.pos.x + f.x * ahead,
+      (st.pos.y || 0) + (foot ? 1.25 : 1.0),
+      st.pos.z + f.z * ahead) };
+  }
+
+  function flashTexture() {
+    var c = document.createElement('canvas');
+    c.width = c.height = 64;
+    var g = c.getContext('2d');
+    var d = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    d.addColorStop(0, 'rgba(255,250,225,1)');
+    d.addColorStop(0.3, 'rgba(255,214,120,0.8)');
+    d.addColorStop(1, 'rgba(255,150,40,0)');
+    g.fillStyle = d;
+    g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  }
+
   function ensureFlash() {
     if (flash || !scene || !camera) return flash;
     var mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.34, 0.34),
+      new THREE.PlaneGeometry(0.5, 0.5),
       new THREE.MeshBasicMaterial({
-        color: 0xffe9a8, transparent: true, opacity: 0,
+        map: flashTexture(), transparent: true, opacity: 0,
         blending: THREE.AdditiveBlending, depthWrite: false
       })
     );
@@ -383,14 +422,21 @@ RC.weapons = (function () {
   function triggerFlash() {
     var f = ensureFlash();
     if (!f) return;
-    camera.updateMatrixWorld();
-    var p = new THREE.Vector3(MUZZLE.x, MUZZLE.y, MUZZLE.z);
-    camera.localToWorld(p);
-    f.mesh.position.copy(p);
-    f.mesh.lookAt(camera.position);
-    f.mesh.visible = true;
-    f.mesh.material.opacity = 0.95;
-    f.light.position.copy(p);
+    var held = RC.player && RC.player.heldPistol;
+    f.held = held;
+    f.mesh.visible = !held;
+    if (held) {
+      held.userData.flash.material.opacity = 1;
+      held.userData.flash.visible = true;
+      held.userData.muzzle.getWorldPosition(f.light.position);
+    } else {
+      var gun = gunPose();
+      var p = gun ? gun.pos : camera.localToWorld(new THREE.Vector3(MUZZLE.x, MUZZLE.y, MUZZLE.z));
+      f.mesh.position.copy(p);
+      f.mesh.lookAt(camera.position);
+      f.mesh.material.opacity = 0.95;
+      f.light.position.copy(p);
+    }
     f.light.intensity = 2.2;
     f.t = FLASH_TIME;
   }
@@ -481,6 +527,119 @@ RC.weapons = (function () {
     });
   }
 
+  /* Edge latch: a polled edge misses a quick tap when the frame rate is
+   low, so the key press itself is remembered until the next update has
+   used it (the walking player's enter/exit key acts on keydown
+   directly for the same reason). Touch buttons drive the polled path
+   through RC.core.input.keys and need no latch. */
+  var keysLatched = false;
+  function bindKeyLatch() {
+    if (keysLatched || typeof window === 'undefined' || !window.addEventListener) return;
+    keysLatched = true;
+    /* capture phase: this runs before the quest and hospital cards'
+       own key handlers, so a press that closes a card still sees the
+       card up here */
+    window.addEventListener('keydown', function (e) {
+      /* typing in a text field (the garage plate) is not a game key:
+         the panel stops these keys in the bubble phase, but this
+         listener runs in the capture phase, before the panel */
+      if (e.target && e.target.tagName === 'INPUT') return;
+      if (e.repeat) return;
+      /* the card check comes first: the hospital card shows in the
+         intro state, and its closing press must not become a shot on
+         the first play frame after dismissal */
+      if (cardUp()) {
+        /* the press goes to the card, not to the gun: remember nothing,
+           and no shot until the fire key is released (the polled edge
+           still sees the key held down after the card closes) */
+        if (fireCodes().indexOf(e.code) !== -1) fireHoldUntilRelease = true;
+        return;
+      }
+      var st = (RC.app && typeof RC.app.getState === 'function') ?
+        RC.app.getState() : 'play';
+      if (st !== 'play') {
+        /* a fire key pressed outside play (intro cards, menu, pause)
+           must not become a shot on the first play frame while the key
+           is still held down */
+        if (fireCodes().indexOf(e.code) !== -1) fireHoldUntilRelease = true;
+        return;
+      }
+      if (fireCodes().indexOf(e.code) !== -1) fireLatched = true;
+      else if (actionCodes('reload').indexOf(e.code) !== -1) reloadLatched = true;
+      else if (actionCodes('interact').indexOf(e.code) !== -1) interactLatched = true;
+    }, true);
+    window.addEventListener('keyup', function (e) {
+      if (fireCodes().indexOf(e.code) !== -1) fireHoldUntilRelease = false;
+    }, true);
+  }
+
+  /* ---- phone fire button (join seam: the button calls fire()) ---- */
+
+  var fireBtn = null;
+  var fireRect = null;
+  var fireRectFoot = null;
+  var coarseMql = null;
+
+  function isTouchDevice() {
+    if (typeof window === 'undefined') return false;
+    if (window.innerWidth < 761) return true;
+    if (typeof navigator !== 'undefined' && (navigator.maxTouchPoints || 0) > 0) {
+      return true;
+    }
+    if (window.matchMedia) {
+      try {
+        if (!coarseMql) coarseMql = window.matchMedia('(pointer: coarse)');
+        return !!coarseMql.matches;
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  function buildFireButton() {
+    if (fireBtn || typeof document === 'undefined') return;
+    var touch = (RC.data && RC.data.inputMap && RC.data.inputMap.touch) || {};
+    fireRect = touch.fireButton || { x: 0.76, y: 0.58, w: 0.20, h: 0.12 };
+    /* on foot the chase camera puts the parked car on the right, under
+       the reserved rect — mirror the button to the clear left edge */
+    fireRectFoot = { x: 0.04, y: fireRect.y, w: fireRect.w, h: fireRect.h };
+    var rect = fireRect;
+    fireBtn = document.createElement('button');
+    fireBtn.id = 'btn-fire';
+    fireBtn.type = 'button';
+    fireBtn.textContent = 'Fire';
+    fireBtn.style.cssText = 'position:fixed;left:' + (rect.x * 100) + '%;top:' +
+      (rect.y * 100) + '%;width:' + (rect.w * 100) + '%;height:' + (rect.h * 100) +
+      '%;z-index:12;background:rgba(10,12,16,0.72);color:#f2f2ee;border:1px solid ' +
+      'rgba(255,255,255,0.25);border-radius:10px;font:bold 16px sans-serif;' +
+      'touch-action:manipulation;display:none;';
+    fireBtn.addEventListener('click', function () {
+      var st = (RC.app && typeof RC.app.getState === 'function') ?
+        RC.app.getState() : 'play';
+      if (st !== 'play') return;
+      fire();
+    });
+    document.body.appendChild(fireBtn);
+  }
+
+  /* Visibility follows the app state (the shell calls this on every
+     state change, like the walking player's touch button) and is
+     refreshed each update so a story card hides it again. */
+  function syncButton() {
+    if (!fireBtn) return;
+    var st = (RC.app && typeof RC.app.getState === 'function') ?
+      RC.app.getState() : 'play';
+    var ps = RC.player && RC.player.state;
+    var onFoot = !!(ps && ps.mode === 'foot');
+    var tall = window.innerHeight > window.innerWidth;
+    var r = (onFoot && tall && fireRectFoot) ? fireRectFoot : fireRect;
+    if (r) {
+      fireBtn.style.left = (r.x * 100) + '%';
+      fireBtn.style.top = (r.y * 100) + '%';
+    }
+    var show = st === 'play' && state.equipped && isTouchDevice() && !cardUp();
+    fireBtn.style.display = show ? 'block' : 'none';
+  }
+
   /* ---- ammo ---- */
 
   function ammoData() {
@@ -523,21 +682,30 @@ RC.weapons = (function () {
 
   /* Edge-polled action key from RC.data.inputMap.keys[name], same
      pattern as the fire key (pointer entries excluded). */
-  function actionDown(name) {
-    var input = RC.core && RC.core.input;
+  function actionCodes(name) {
     var map = RC.data && RC.data.inputMap;
     var keys = (map && map.keys && map.keys[name]) || [];
-    if (!input || !input.keys) return false;
+    var out = [];
     for (var i = 0; i < keys.length; i++) {
       if (keys[i] === 'PointerClick' || keys[i] === 'PointerDrag') continue;
-      if (input.keys[keys[i]]) return true;
+      out.push(keys[i]);
+    }
+    return out;
+  }
+
+  function actionDown(name) {
+    var input = RC.core && RC.core.input;
+    var codes = actionCodes(name);
+    if (!input || !input.keys) return false;
+    for (var i = 0; i < codes.length; i++) {
+      if (input.keys[codes[i]]) return true;
     }
     return false;
   }
 
   function playerPos() {
-    /* Driving position today; when the on-foot module lands, its walking
-       position is checked here too (documented seam, no stand-in). */
+    var foot = onFootState();
+    if (foot) return foot.pos;
     var st = RC.car && RC.car.state;
     return st && st.pos ? st.pos : null;
   }
@@ -611,6 +779,7 @@ RC.weapons = (function () {
     var size = typeof d.magSize === 'number' ? d.magSize : 12;
     if (ammo.mag >= size || ammo.reserve <= 0) return false;
     ammo.reloading = true;
+    if (RC.player && RC.player.syncPistolPose) RC.player.syncPistolPose();
     ammo.reloadT = typeof d.reloadTime === 'number' ? d.reloadTime : 1.5;
     return true;
   }
@@ -669,12 +838,18 @@ RC.weapons = (function () {
     if (!camera || !scene) discover();
     if (!camera || !scene) return { fired: false, reason: 'no-camera-or-scene' };
     lastFireAt = t;
+    /* A pointer shot can arrive between player updates. Lift the barrel
+       before triggerFlash reads its world position. */
+    if (RC.player && RC.player.syncPistolPose) RC.player.syncPistolPose();
     state.shotsFired++;
     if (ammo) ammo.mag--;
 
     camera.updateMatrixWorld();
     if (!ray) ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(x || 0, y || 0), camera);
+    var gun = typeof x === 'number' ? null : gunPose();
+    /* no aim assist: the shot flies straight along the aim line */
+    if (gun) ray.ray.set(gun.pos, gun.dir);
     var origin = ray.ray.origin;
     var dir = ray.ray.direction;
 
@@ -732,13 +907,20 @@ RC.weapons = (function () {
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
 
     var down = fireKeyDown();
-    if (down && !prevFireDown) fire();
+    /* a press that closed a card is not a shot: the keyup listener
+       clears the hold on release; the poll is the safety for a missed
+       keyup (window blur) */
+    if (fireHoldUntilRelease && !down) fireHoldUntilRelease = false;
+    if (!fireHoldUntilRelease && ((down && !prevFireDown) || fireLatched)) fire();
     prevFireDown = down;
+    fireLatched = false;
 
-    /* reload on R (edge) */
+    /* reload on R: polled edge plus the keydown latch, so a quick tap
+       between two frames is not lost at low frame rates */
     var reloadDown = actionDown('reload');
-    if (reloadDown && !prevReloadDown) startReload();
+    if ((reloadDown && !prevReloadDown) || reloadLatched) startReload();
     prevReloadDown = reloadDown;
+    reloadLatched = false;
 
     if (ammo && ammo.reloading) {
       ammo.reloadT -= dt;
@@ -753,10 +935,11 @@ RC.weapons = (function () {
       }
     }
 
-    /* interact on E (edge): corner-shop restock */
+    /* interact on E: corner-shop restock, same latch as reload */
     var interactDown = actionDown('interact');
-    if (interactDown && !prevInteractDown) tryShopRestock();
+    if ((interactDown && !prevInteractDown) || interactLatched) tryShopRestock();
     prevInteractDown = interactDown;
+    interactLatched = false;
 
     updatePickups(dt, playerPos());
 
@@ -775,9 +958,17 @@ RC.weapons = (function () {
     if (flash && flash.t > 0) {
       flash.t -= dt;
       var k = Math.max(0, flash.t / FLASH_TIME);
-      flash.mesh.material.opacity = 0.95 * k;
+      if (flash.held) {
+        if (flash.held !== RC.player.heldPistol) flash.t = k = 0;
+        flash.held.userData.muzzle.getWorldPosition(flash.light.position);
+        flash.held.userData.flash.material.opacity = k;
+      } else {
+        flash.mesh.material.opacity = 0.95 * k;
+      }
       flash.light.intensity = 2.2 * k;
       if (flash.t <= 0) {
+        if (flash.held) flash.held.userData.flash.visible = false;
+        flash.held = null;
         flash.mesh.visible = false;
         flash.light.intensity = 0;
       }
@@ -804,6 +995,7 @@ RC.weapons = (function () {
         effects.splice(i, 1);
       }
     }
+    syncButton();  /* story cards come and go within play */
   }
 
   function equip(options) {
@@ -812,7 +1004,10 @@ RC.weapons = (function () {
     buildPickups();
     state.equipped = true;
     bindPointer();
+    bindKeyLatch();
+    buildFireButton();
     decodeGunshot();
+    syncButton();
     return state;
   }
 
@@ -822,6 +1017,8 @@ RC.weapons = (function () {
     fire: fire,
     state: state,
     ammoState: ammoState,
-    addReserve: addReserve
+    get shotAgeMs() { return nowMs() - lastFireAt; },
+    addReserve: addReserve,
+    syncButton: syncButton
   };
 })();
