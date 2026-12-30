@@ -226,7 +226,7 @@ RC.hud = RC.hud || {};
     if (!box) return false;
     var desired = Math.atan2(dirX, -dirY);
     /* On foot the player fills the lower middle between the phone controls. */
-    var keepMiddleClear = box.phone && window.innerWidth > window.innerHeight &&
+    var keepMiddleClear = window.innerHeight <= 500 && window.innerWidth > window.innerHeight &&
       RC.player && RC.player.state && RC.player.state.mode === 'foot';
     var best = null;
     var bestScore = Infinity;
