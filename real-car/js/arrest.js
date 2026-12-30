@@ -36,7 +36,10 @@ RC.arrest = (function () {
       var colors = [];
       for (var i = 0; i < pos.count; i++) {
         var y = pos.getY(i), x = Math.abs(pos.getX(i));
-        if (y > 0.60 || (x > 0.22 && y < 0.16)) colors.push(1, 1, 1);
+        /* The neckline rises toward the back (+Z) under the hair. */
+        var collar = 0.63 + Math.max(-0.03, Math.min(0.05, pos.getZ(i) * 0.48));
+        if (y > collar || (x > 0.22 && y < 0.16)) colors.push(1, 1, 1);
+        else if (y > -0.12 && (x < 0.22 || y > 0.32)) colors.push(0.035, 0.013, 0.12);
         else colors.push(0.06, 0.075, 0.19);
       }
       m.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
