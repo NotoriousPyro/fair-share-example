@@ -202,6 +202,9 @@ RC.garage = (function () {
   function repairCurrentCar() {
     var d = drivenCar();
     if (!d) return;
+    if (RC.car && RC.car.health && typeof RC.car.health.reset === 'function') {
+      RC.car.health.reset(d.mesh);
+    }
     if (d.own) {
       g.damage = 0;
       persist();
@@ -411,7 +414,10 @@ RC.garage = (function () {
 
   function updateSmoke(dt, st) {
     if (!smoke.length) return;
-    if (isDriving() && carDamage() >= SMOKE_AT) {
+    var d = drivenCar();
+    var lowHealth = d && RC.car && RC.car.health &&
+      typeof RC.car.health.of === 'function' && RC.car.health.of(d.mesh) < 30;
+    if (isDriving() && (carDamage() >= SMOKE_AT || lowHealth)) {
       smokeTimer -= dt;
       if (smokeTimer <= 0) {
         spawnSmoke(st);

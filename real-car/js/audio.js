@@ -717,15 +717,19 @@ RC.audio = (function () {
    * thump, body noise sweeping down, and a short debris crackle, all
    * composed from the synth's one-shot voices so the synth module
    * itself stays untouched. Same master and mute as every other sound. */
-  function explosion() {
+  function explosion(distance) {
     var s = synth();
-    if (!s || !contextReady(s)) return;
+    if (!s) return;
+    var d = Math.max(0, Number(distance) || 0);
+    var far = 300;
+    var att = Math.pow(clamp(1 - (d - 5) / (far - 5), 0, 1), 2);
+    if (att <= 0 || !contextReady(s)) return;
     var t = audioCtx().currentTime;
     s.oscVoice({ when: t, type: 'triangle', freq: 90, freqEnd: 28,
-      dur: 0.9, peak: 0.5, release: 0.7 });
-    s.noiseVoice({ when: t, dur: 1.4, peak: 0.45, release: 1.0,
+      dur: 0.9, peak: 0.5 * att, release: 0.7 });
+    s.noiseVoice({ when: t, dur: 1.4, peak: 0.45 * att, release: 1.0,
       filter: { type: 'lowpass', freq: 1400, freqEnd: 60, q: 0.7 } });
-    s.noiseVoice({ when: t + 0.12, dur: 0.5, peak: 0.12, release: 0.4,
+    s.noiseVoice({ when: t + 0.12, dur: 0.5, peak: 0.12 * att, release: 0.4,
       filter: { type: 'bandpass', freq: 2600, q: 0.8 } });
   }
 

@@ -139,8 +139,8 @@ RC.car = (function () {
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
   var HEALTH_MAX = 100;             /* health points every car starts with */
   var BURN_TIME = 6;                /* s a zero-health car burns before it explodes */
-  var COLLISION_DAMAGE_PER_MS = 5;  /* health points per m/s of impact above CRASH_MIN_IMPACT */
-  var COLLISION_DAMAGE_MAX = 60;    /* cap on one reported impact's health damage */
+  var COLLISION_DAMAGE_PER_MS = 1.5; /* health points per m/s of impact above CRASH_MIN_IMPACT */
+  var COLLISION_DAMAGE_MAX = 20;    /* cap on one reported impact's health damage */
   var TREE_TRUNK_HALF = 0.4;        /* m, solid half width of a tree: the trunk, not the crown */
   var TRAFFIC_REACH = 8;            /* m, broad-phase before a traffic footprint is built */
   var RAM_SPEED_LOSS = 0.4;         /* m/s of speed a rammed car loses per m/s of impact */
@@ -563,10 +563,11 @@ RC.car = (function () {
      traffic.js keeps. Null when the lane ahead is empty. */
   function roomAhead(v) {
     var vs = (RC.traffic && RC.traffic.vehicles) || [];
+    var wrecks = (RC.traffic && RC.traffic.wrecks) || [];
     var best = null;
-    for (var i = 0; i < vs.length; i++) {
-      var o = vs[i];
-      if (!o || o === v || o.dead) continue;
+    for (var i = 0; i < vs.length + wrecks.length; i++) {
+      var o = i < vs.length ? vs[i] : wrecks[i - vs.length];
+      if (!o || o === v || (o.dead && !o.wreck)) continue;
       var ox = o.x - v.x, oz = o.z - v.z;
       var od = Math.sqrt(ox * ox + oz * oz);
       if (od < 0.01) continue;
@@ -688,6 +689,7 @@ RC.car = (function () {
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
     var bestPen = 0, bnx = 0, bnz = 0, bestVeh = null;
     var vs = (RC.traffic && RC.traffic.vehicles) || [];
+    var wrecks = (RC.traffic && RC.traffic.wrecks) || [];
     /* On foot RC.car.state rests inside the car he just left: traffic
        brakes for that place, so nothing may push it out. */
     var ps = RC.player && RC.player.state;
@@ -701,14 +703,15 @@ RC.car = (function () {
           bestPen = hit.pen; bnx = hit.nx; bnz = hit.nz; bestVeh = null;
         }
       }
-      for (var j = 0; j < vs.length; j++) {
-        var v = vs[j];
-        if (!v || v.dead || !v.mesh) continue;
+      for (var j = 0; j < vs.length + wrecks.length; j++) {
+        var v = j < vs.length ? vs[j] : wrecks[j - vs.length];
+        if (!v || (v.dead && !v.wreck) || !v.mesh) continue;
         var vx = v.x - cxp, vz = v.z - czp;
         if (vx * vx + vz * vz > TRAFFIC_REACH * TRAFFIC_REACH) continue;
         var vhit = circleHit(cxp, czp, trafficFootprint(v));
         if (vhit && vhit.pen > bestPen) {
-          bestPen = vhit.pen; bnx = vhit.nx; bnz = vhit.nz; bestVeh = v;
+          bestPen = vhit.pen; bnx = vhit.nx; bnz = vhit.nz;
+          bestVeh = v.wreck ? null : v;   /* a wreck answers as a static obstacle */
         }
       }
       /* Cars the player left standing: solid where they stand now,
@@ -944,7 +947,9 @@ RC.car = (function () {
     var ps = RC.player && RC.player.state;
     var foreignDriven = !!(ps && ps.mode === 'driving' && ps.car &&
       ps.car.kind && ps.car.kind !== 'own');
-    lightsRig.visible = root.visible || foreignDriven;
+    var drivenEntry = healthEntry(drivenRoot(), false);
+    var drivenBurnt = drivenEntry && drivenEntry.state === 'burnt';
+    lightsRig.visible = !drivenBurnt && (root.visible || foreignDriven);
   }
 
   function reset(pos, heading) {
@@ -1012,7 +1017,7 @@ RC.car = (function () {
    * collisions (the crash report below). At zero health the car catches
    * fire through RC.carFirefx, burns BURN_TIME seconds, then explodes:
    * a burst plus a sound, and a burnt-out wreck that stays where it
-   * stood. Traffic wrecks leave with their vehicle instead. The driver
+   * stood. Traffic wrecks stay solid until the player is far away. The driver
    * rule: no driver visuals exist, and if his own car would explode
    * while he is inside, he is forced out beside it first (the exit is
    * refused only while the car still moves, and it is stopped here). */
@@ -1048,9 +1053,40 @@ RC.car = (function () {
     return (RC.core && RC.core.scene) || null;
   }
 
+  function healthDistance(root) {
+    var ps = RC.player && RC.player.state;
+    var p = ps && ps.mode === 'foot' && ps.pos ? ps.pos : state.pos;
+    if (!p || !root) return 0;
+    var x = root.position ? root.position.x : 0;
+    var z = root.position ? root.position.z : 0;
+    if (typeof root.getWorldPosition === 'function') {
+      var wp = root.getWorldPosition(new THREE.Vector3());
+      x = wp.x;
+      z = wp.z;
+    }
+    var dx = x - p.x, dz = z - p.z;
+    return Math.sqrt(dx * dx + dz * dz);
+  }
+
+  function healthLightsOff(target) {
+    if (!target || typeof target.traverse !== 'function') return;
+    target.traverse(function (o) {
+      if (o.isLight) {
+        o.intensity = 0;
+        o.visible = false;
+      }
+      if (!o.isMesh || !o.material) return;
+      var mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (var i = 0; i < mats.length; i++) {
+        if (mats[i] && mats[i].emissive) mats[i].emissiveIntensity = 0;
+      }
+    });
+  }
+
   function startBurn(e) {
     e.state = 'burning';
     e.burnT = BURN_TIME;
+    if (e.vehicle) e.vehicle.burning = true;
     var fx = window.RC && RC.carFirefx;
     var scene = healthScene();
     if (fx && typeof fx.ignite === 'function' && scene) {
@@ -1076,26 +1112,42 @@ RC.car = (function () {
       var burst = fx.explode(e.root);
       if (burst && burst.group) scene.add(burst.group);
     }
-    if (RC.audio && typeof RC.audio.explosion === 'function') RC.audio.explosion();
+    if (RC.audio && typeof RC.audio.explosion === 'function') {
+      RC.audio.explosion(healthDistance(e.root));
+    }
     e.state = 'burnt';
     if (e.vehicle) {
-      /* a traffic wreck leaves with its vehicle instead of staying on the road */
+      /* retire the AI but keep its mesh as a solid wreck */
       if (RC.traffic && typeof RC.traffic.removeVehicle === 'function') {
-        RC.traffic.removeVehicle(e.vehicle);
+        RC.traffic.removeVehicle(e.vehicle, true);
       }
       e.vehicle = null;
-    } else if (fx && typeof fx.burnt === 'function' && scene) {
+    }
+    if (fx && typeof fx.burnt === 'function' && scene) {
       e.burnt = fx.burnt(e.root);
       if (e.burnt && e.burnt.group) scene.add(e.burnt.group);
       else e.burnt = null;
+    }
+    healthLightsOff(e.root);
+    if (e.root === root && lightsRig) {
+      lightsRig.visible = false;
+      healthLightsOff(lightsRig);
     }
   }
 
   function updateHealth(dt) {
     var ps = RC.player && RC.player.state;
     var driven = drivenRoot();
+    var fx = window.RC && RC.carFirefx;
     for (var i = healthEntries.length - 1; i >= 0; i--) {
       var e = healthEntries[i];
+      if (e.root !== root && !e.root.parent) {
+        /* a removed mesh must not boom or leave its effect behind */
+        if (e.fire && fx && typeof fx.remove === 'function') fx.remove(e.fire);
+        if (e.burnt && fx && typeof fx.remove === 'function') fx.remove(e.burnt);
+        healthEntries.splice(i, 1);
+        continue;
+      }
       if (e.state === 'burning') {
         e.burnT -= dt;
         if (e.burnT > 0) continue;
@@ -1109,8 +1161,6 @@ RC.car = (function () {
           if (out === false) { e.burnT = 0.5; continue; }
         }
         explodeEntry(e);
-      } else if (e.state === 'ok' && e.root !== root && !e.root.parent) {
-        healthEntries.splice(i, 1);   /* a recycled traffic car: drop the entry */
       }
     }
   }
@@ -1128,6 +1178,7 @@ RC.car = (function () {
       e.health = HEALTH_MAX;
       e.state = 'ok';
       e.burnT = 0;
+      if (e.vehicle) e.vehicle.burning = false;
       if (!onlyRoot && e.root !== root && !e.root.parent) healthEntries.splice(i, 1);
       if (onlyRoot) return;
     }
