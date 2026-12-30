@@ -440,38 +440,47 @@ RC.police = (function () {
     return { edge: e, dir: dir, progress: prog };
   }
 
-  /* Fallback when the player is off the graph: the nearest provided
-     pursuit anchor, on the edge that points most toward the player. */
+  /* Fallback when the player is off the graph: candidate spawn spots at the
+     nearest provided pursuit anchors, nearest anchor first, each anchor's
+     eligible edges ordered by how directly they point toward the player.
+     Several candidates, so spawnCruiser can try other roads when the first
+     choice is blocked; the first candidate is the old single spot. */
   function anchorSpot(pp) {
     var routes = RC.data && RC.data.routes;
     var pursuit = routes && routes.policePursuit;
     var anchors = pursuit && pursuit.spawnAnchors;
-    if (!anchors || !anchors.length || !graph) return null;
-    var best = null, bestD = Infinity;
+    if (!anchors || !anchors.length || !graph) return [];
+    var order = [];
     for (var i = 0; i < anchors.length; i++) {
       var n = nodes[anchors[i]];
       if (!n) continue;
       var dx = n.x - pp.x, dz = n.z - pp.z;
-      var d = dx * dx + dz * dz;
-      if (d < bestD) { bestD = d; best = anchors[i]; }
+      order.push({ id: anchors[i], d: dx * dx + dz * dz });
     }
-    if (!best) return null;
-    var list = incident[best] || [];
-    var pick = null, pickD = Infinity;
-    for (var k = 0; k < list.length; k++) {
-      var e = edges[list[k]];
-      if (e.class === 'ramp') continue;
-      var other = e.a === best ? e.b : e.a;
-      if (other === 'H1' || other === 'H5') continue;
-      if (e.oneWay && e.a !== best) continue;
-      var on = nodes[other];
-      if (!on) continue;
-      var dx2 = on.x - pp.x, dz2 = on.z - pp.z;
-      var d2 = dx2 * dx2 + dz2 * dz2;
-      if (d2 < pickD) { pickD = d2; pick = e; }
+    order.sort(function (a, b) { return a.d - b.d; });
+    var spots = [];
+    for (var j = 0; j < order.length && spots.length < 6; j++) {
+      var best = order[j].id;
+      var list = incident[best] || [];
+      var cand = [];
+      for (var k = 0; k < list.length; k++) {
+        var e = edges[list[k]];
+        if (e.class === 'ramp') continue;
+        var other = e.a === best ? e.b : e.a;
+        if (other === 'H1' || other === 'H5') continue;
+        if (e.oneWay && e.a !== best) continue;
+        var on = nodes[other];
+        if (!on) continue;
+        var dx2 = on.x - pp.x, dz2 = on.z - pp.z;
+        cand.push({ e: e, d: dx2 * dx2 + dz2 * dz2 });
+      }
+      cand.sort(function (a, b) { return a.d - b.d; });
+      for (var c = 0; c < cand.length && c < 2; c++) {
+        var pick = cand[c].e;
+        spots.push({ edge: pick, dir: pick.a === best ? 1 : -1, progress: 0 });
+      }
     }
-    if (!pick) return null;
-    return { edge: pick, dir: pick.a === best ? 1 : -1, progress: 0 };
+    return spots;
   }
 
   function spawnCruiser() {
@@ -479,18 +488,45 @@ RC.police = (function () {
     if (!pp || !graph) return false;
     var V = RC.models && RC.models.vehicles;
     if (!V || typeof V.cruiser !== 'function') return false;
-    var spot = spawnSpotBehind(pp) || anchorSpot(pp);
-    if (!spot) return false;
-    var len = edgeLen(spot.edge);
-    var offs = [0, -14, -28, 14, -42];
-    var chosen = null;
-    for (var i = 0; i < offs.length; i++) {
-      var prog = Math.max(0, Math.min(len, spot.progress + offs[i]));
-      var probe = { edge: spot.edge, dir: spot.dir, progress: prog, mesh: null };
-      placeImmediate(probe);
-      if (clearOfTraffic(probe.x, probe.z, 10)) { chosen = prog; break; }
+    /* Candidate spots, nearest first: the on-road spot behind the player,
+       then the pursuit anchors' edges (other roads when one is blocked). */
+    var spots = [];
+    var behind = spawnSpotBehind(pp);
+    if (behind) spots.push(behind);
+    spots = spots.concat(anchorSpot(pp));
+    if (!spots.length) return false;
+    /* The original offsets first, so a clear early probe spawns exactly
+       where it always did; the wider ring only runs when those are all
+       blocked. Clamped duplicates are skipped. Never fall back to an
+       unchecked spot: no clear probe anywhere means no spawn this time. */
+    var offs = [0, -14, -28, 14, -42,
+      -7, 7, -21, 21, -35, 35, -49, 49, -56, 28, -63, 42, -77, 56, -70, 70,
+      -84, 84, -98, 98, -112, 112];
+    var chosen = null, chosenSpot = null, tried = {};
+    var fwd = playerForward();
+    for (var s = 0; s < spots.length && chosen === null; s++) {
+      var spot = spots[s];
+      var len = edgeLen(spot.edge);
+      var edgeId = spot.edge.a + '>' + spot.edge.b + '|' + spot.dir;
+      for (var i = 0; i < offs.length; i++) {
+        var prog = Math.max(0, Math.min(len, spot.progress + offs[i]));
+        var key = edgeId + '|' + prog;
+        if (tried[key]) continue;
+        tried[key] = 1;
+        var probe = { edge: spot.edge, dir: spot.dir, progress: prog, mesh: null };
+        placeImmediate(probe);
+        /* Never spawn on top of the player: a probe within 25 m of him
+           is skipped, whatever candidate spot it came from. */
+        var ddx = probe.x - pp.x, ddz = probe.z - pp.z;
+        var dd = Math.sqrt(ddx * ddx + ddz * ddz);
+        if (dd < 25) continue;
+        /* Nor in his view: nothing may pop up on the road ahead. */
+        if (dd < 120 && ddx * fwd.x + ddz * fwd.z > 0.5 * dd) continue;
+        if (clearOfTraffic(probe.x, probe.z, 10)) { chosen = prog; chosenSpot = spot; break; }
+      }
     }
-    if (chosen === null) chosen = spot.progress;
+    if (chosen === null) return false;
+    var spot = chosenSpot;
     var mesh = V.cruiser();
     if (scene) scene.add(mesh);
     var v = {
