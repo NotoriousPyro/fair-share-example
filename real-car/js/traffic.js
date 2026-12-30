@@ -458,21 +458,27 @@ RC.traffic = (function () {
       ? (RC.car && RC.car.state ? Math.abs(RC.car.state.speed || 0) : 0)
       : blocker.speed;
     if (ba > 4 && bSpeed >= 2) { v.overtake = null; return 0; }
-    /* Keep testing the adjacent lane until the pass is committed: an
-       oncoming car appearing during the swing still aborts it
-       (swerving back while the blocker is ahead is safe), but once
-       this unit has crossed the centre line (swerve <= -LANE) it is
-       committed to the oncoming lane — cutting back now would be more
-       dangerous than continuing. Cars in my own lane do not occupy
-       the lane I would swerve into. */
-    if ((v.swerve || 0) > -LANE && ((v.swerve || 0) > -1.0 || ba > 4)) {
+    /* Keep testing the adjacent lane throughout the pass. Before the
+       swerve starts, look far ahead (60 m) so an approaching oncoming
+       car is caught in time to wait rather than swerve into it. During
+       the swerve, abort only while it is still safe to return — once
+       across the centre line (swerve <= -LANE) cutting back would be
+       more dangerous than continuing, so the unit holds its lane and
+       the speed cap in updateVehicle keeps the approach slow. Cars in
+       my own lane do not occupy the lane I would swerve into. */
+    var lookAhead = (v.swerve || 0) > -1.0 ? 60 : 40;
+    if ((v.swerve || 0) > -1.0 || ba > 4) {
       for (var j = 0; j < vehicles.length; j++) {
         var w = vehicles[j];
         if (w === v || w.dead || w === blocker) continue;
         var wx = w.x - v.x, wz = w.z - v.z;
         var wa = wx * f.x + wz * f.z;
-        if (wa < -8 || wa > 35) continue;
-        if (wx * -f.z + wz * f.x < -1.0) return 0;   /* adjacent lane occupied: wait */
+        if (wa < -8 || wa > lookAhead) continue;
+        if (wx * -f.z + wz * f.x < -1.0) {
+          /* adjacent lane occupied */
+          if ((v.swerve || 0) > -LANE) return 0;   /* safe to abort: wait */
+          v.oncomingBlocked = true;                 /* committed: hold lane */
+        }
       }
     }
     /* Measure the pass from where the blocker stands, not from my
@@ -641,11 +647,14 @@ RC.traffic = (function () {
       var ahead = rx * f.x + rz * f.z;
       var plSigned = rx * -f.z + rz * f.x;
       /* hard stop only for the player directly ahead in this lane —
-         oncoming traffic in the other lane passes without stopping;
-         the left bound matches the overtake acquisition window so a
-         player 0.4-0.8 m left of the centre line is passed, not stopped
-         for */
-      if (dist < 4.2 && ahead > -0.5 && plSigned > -2.7 && plSigned < 2.6) {
+         oncoming traffic in the other lane passes without stopping.
+         Siren units use the wide bound (they are preparing an
+         overtake); ordinary traffic uses a narrow bound so an
+         oncoming car treats a centre-line player as peripheral and
+         its collision projection swerves it clear rather than
+         stopping dead and deadlocking the road. */
+      var stopLeft = sirenUnit ? -2.7 : -1.5;
+      if (dist < 4.2 && ahead > -0.5 && plSigned > stopLeft && plSigned < 2.6) {
         if (midOvertake) v.swerveTarget = v.swerve;   /* hold the pass lane */
         v.speed = 0;
         placeVehicle(v);
@@ -656,8 +665,14 @@ RC.traffic = (function () {
         if (!(sirenUnit && v.overtake && !midOvertake)) return;
       }
       /* slow only for a player on this side of the centre line — one
-         parked in the oncoming lane leaves this lane free */
-      if (ahead > 0 && dist < 14 && plSigned > -2.7 && plSigned < 3.2) {
+         parked in the oncoming lane leaves this lane free. Siren units
+         use a wide bound (they are preparing an overtake and must not
+         creep up on a centre-line player); ordinary traffic uses a
+         narrow bound so an oncoming car treats a centre-line player as
+         a peripheral obstacle and its collision projection swerves it
+         clear instead of stopping dead and deadlocking the junction. */
+      var slowLeft = sirenUnit ? -2.7 : -1.0;
+      if (ahead > 0 && dist < 14 && plSigned > slowLeft && plSigned < 3.2) {
         target = Math.min(target, Math.max(0, (dist - 5.5) * 1.2));
       }
     }
@@ -692,6 +707,7 @@ RC.traffic = (function () {
     /* emergency overtake: pass a slow vehicle or a stopped player ahead
        in the lane when the adjacent lane is free (helper above); the
        swerve eases back once the blocker is behind */
+    v.oncomingBlocked = false;
     var ovTarget = overtakeSwerve(v, f, pp);
     if (ovTarget) {
       v.swerveTarget = Math.min(v.swerveTarget || 0, ovTarget);
@@ -714,6 +730,12 @@ RC.traffic = (function () {
             target = Math.min(target, Math.max(0, (bAhead - 6) / Math.max(timeNeeded, 0.1)));
           }
         }
+      }
+      /* Committed to the oncoming lane but an oncoming car is in it:
+         hold a moderate speed so the oncoming car has time to react
+         while this unit clears the lane — never stop dead in its path. */
+      if (v.oncomingBlocked) {
+        target = Math.min(target, 5);
       }
     }
 
