@@ -2059,7 +2059,10 @@ RC.police = (function () {
         var colors = [];
         for (var i = 0; i < pos.count; i++) {
           var y = pos.getY(i), x = Math.abs(pos.getX(i));
-          if (y > 0.60 || (x > 0.22 && y < 0.16)) colors.push(1, 1, 1);
+          /* The neckline rises toward the back (+Z) under the hair. */
+          var collar = 0.63 + Math.max(-0.03, Math.min(0.05, pos.getZ(i) * 0.48));
+          if (y > collar || (x > 0.22 && y < 0.16)) colors.push(1, 1, 1);
+          else if (y > -0.12 && (x < 0.22 || y > 0.32)) colors.push(0.035, 0.013, 0.12);
           else colors.push(0.06, 0.075, 0.19);
         }
         m.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
@@ -2125,14 +2128,16 @@ RC.police = (function () {
         limbs.push({ rot: rot, x: rot.x, z: rot.z, to: l[1] });
       });
     }
-    fallenOfficers.push({ root: root, limbs: limbs, lift: pose.lift,
+    var scale = 1 / (Math.hypot(info.x, info.z) || 1);
+    fallenOfficers.push({ dx: info.x * scale, dz: info.z * scale, root: root, limbs: limbs, lift: pose.lift,
       y: root.position.y, at: time });
     fireOfficer = fireRig = firePistol = fireCruiser = null;
     returnFireAt = time + RETURN_FIRE_EVERY;
   }
 
   function removeFallen(i) {
-    var root = fallenOfficers[i].root;
+    var f = fallenOfficers[i], root = f.root;
+    if (f.body) f.body.remove();
     if (root.parent) root.parent.remove(root);
     root.traverse(function (o) {
       if (!o.isMesh) return;
@@ -2153,6 +2158,10 @@ RC.police = (function () {
       var dx = f.root.position.x - pp.x, dz = f.root.position.z - pp.z;
       if (dx * dx + dz * dz > FALLEN_KEEP * FALLEN_KEEP) { removeFallen(i); continue; }
       var k = Math.min(1, (time - f.at) / FALLEN_SECONDS);
+      if (k === 1 && !f.body && RC.pedestrians.registerBody) {
+        f.body = RC.pedestrians.registerBody(f.root, f.y, f.dx, f.dz);
+      }
+      if (f.body) f.y = f.body.groundY;
       f.root.position.y = f.y + Math.sin(k * Math.PI / 2) * f.lift;
       for (var j = 0; j < f.limbs.length; j++) {
         var l = f.limbs[j];
