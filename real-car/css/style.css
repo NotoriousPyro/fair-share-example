@@ -30,7 +30,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   display: flex;
   align-items: center;
   gap: 10px;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 8px rgba(0, 0, 0, 0.6);
 }
 .speedo {
   width: 138px;
@@ -67,7 +67,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 .gear-box { display: flex; align-items: baseline; gap: 6px; }
 .gear-label {
   font-size: 11px;
-  opacity: 0.7;
+  opacity: 0.85;
   text-transform: uppercase;
   letter-spacing: 1px;
 }
@@ -229,7 +229,17 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   gap: 13px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.38);
 }
-.controls-box { overflow-y: auto; touch-action: pan-y; }
+.controls-box { overflow: hidden; }
+/* Sections scroll between the fixed title and the fixed Back footer
+   (hud.js buildControls), so no row ever hides under the Back button. */
+.controls-scroll {
+  overflow-y: auto;
+  touch-action: pan-y;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
 .title { font-size: 34px; letter-spacing: 0.5px; }
 .subtitle { font-size: 15px; opacity: 0.85; line-height: 1.45; }
 .help { font-size: 12.5px; opacity: 0.65; line-height: 1.5; }
@@ -271,12 +281,33 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 @media (min-width: 761px) {
   .overlay.menu { justify-content: flex-start; padding-left: 3vw; }
   .overlay.menu .menu-box { width: 320px; }
+  /* Controls card: left panel below the mission pill, top strip
+     undimmed so the full title stays readable, car visible at center
+     (T-287: the centered box sliced the title and hid the car). */
+  .controls-overlay {
+    justify-content: flex-start;
+    align-items: flex-start;
+    padding: 96px 0 12px 3vw;
+    background: linear-gradient(to bottom,
+      rgba(5, 9, 14, 0) 0, rgba(5, 9, 14, 0) 96px, rgba(5, 9, 14, 0.48) 96px);
+  }
+  .controls-overlay .controls-box { max-height: calc(100vh - 108px); }
 }
 @media (max-width: 760px) {
   .overlay.menu .menu-box { width: 300px; }
 }
 @media (max-width: 760px) and (orientation: portrait) {
   .overlay.menu { align-items: flex-end; padding-bottom: 5vh; }
+  /* Controls card sits below the mission pill (top 164px, up to three
+     lines) with the top strip undimmed, so the full title stays
+     readable above the card (T-287). */
+  .controls-overlay {
+    align-items: flex-start;
+    padding-top: 248px;
+    background: linear-gradient(to bottom,
+      rgba(5, 9, 14, 0) 0, rgba(5, 9, 14, 0) 248px, rgba(5, 9, 14, 0.48) 248px);
+  }
+  .controls-overlay .controls-box { max-height: calc(100vh - 260px); }
 }
 @media (max-width: 760px) and (orientation: landscape) {
   .overlay.menu { justify-content: flex-start; padding-left: 3vw; }
@@ -311,7 +342,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
     margin: 0;
   }
   .hud-btn.input-rect { padding: 6px 4px; }
-  .ctrl.input-rect { border-radius: 18px; }
+  .ctrl.input-rect { border-radius: 18px; background: rgba(5, 12, 20, 0.82); }
   .objective {
     top: 164px;
     left: 8px;
