@@ -124,6 +124,7 @@ RC.app = (function () {
     RC.traffic.init(RC.core.scene);
     RC.police.init(RC.core.scene);
     if (RC.emergency && typeof RC.emergency.init === 'function') RC.emergency.init();
+    if (RC.fire && typeof RC.fire.init === 'function') RC.fire.init();
     RC.missions.init(RC.core.scene);
     RC.hud.init();
 

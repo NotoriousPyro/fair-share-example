@@ -12,7 +12,7 @@ RC.core = (function () {
 
   var input = {
     keys: {},
-    touch: { left: false, right: false, gas: false, brake: false },
+    touch: { left: false, right: false, gas: false, brake: false, stick: null },
     state: function () {
       var k = input.keys;
       var t = input.touch;
@@ -155,6 +155,7 @@ RC.core = (function () {
       input.touch.right = false;
       input.touch.gas = false;
       input.touch.brake = false;
+      input.touch.stick = null;
     });
     document.addEventListener('contextmenu', function (e) {
       e.preventDefault();

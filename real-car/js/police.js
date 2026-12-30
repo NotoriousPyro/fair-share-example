@@ -62,13 +62,9 @@
  * their own witness — the weapons module excludes the victim root from
  * its witness and officer counts, so the payload numbers are used as
  * they arrive.
- * A shot officer or a pedestrian shot with police near raises stars at
- * once per the data; a witnessed hit raises one star (more with many
- * witnesses) on top of the star the shot itself raised; an unwitnessed
- * pedestrian shot or harm raises nothing at once — the spot and time are
- * tracked and a star rises only if the player lingers near the spot for
- * the data linger time or keeps shooting near it (data continued-shots
- * thresholds).
+ * Gunfire alone requires nearby police. Damage to a person is reported
+ * separately, including civilian witnesses and delayed escalation for
+ * unwitnessed harm. An officer hit carries its own two-star penalty.
  *
  * Off-road pursuit: when the player is beyond OFF_ROAD from a centerline,
  * flagged cruisers ease directly toward him with a cached-footprint
@@ -280,7 +276,7 @@ RC.police = (function () {
     }
   }
 
-  /* Unwitnessed shots and harms, tracked for the linger and
+  /* Unwitnessed harms, tracked for the linger and
      continued-shooting escalation: { x, z, time, linger, starred }. */
   var incidents = [];
 
@@ -345,23 +341,28 @@ RC.police = (function () {
   /* Other modules report crimes here, e.g.
      report('collision', { impactKmh: 30 }),
      report('carTheft', { parkedCar: true }),
-     report('shooting', { witnessCount: 2, x: 1, z: 2 }),
+     report('shooting', { policeNear: true, x: 1, z: 2 }),
      report('personHarm', { victim: 'pedestrian', witnessCount: 3,
        policeNear: false, x: 1, z: 2 }).
-     Shooting semantics: a witnessed shot raises a star; a shot officer
-     or a pedestrian shot with police near raises stars at once per the
-     data; a witnessed hit raises its stars on top of the shot's; an
-     unwitnessed pedestrian shot or harm raises nothing at once and is
-     tracked for the linger and continued-shooting escalation. */
+     The weapons report counts officers on foot. Check active cruisers
+     against the same radius at the shot origin. */
   function report(event, detail) {
     var d = detail || {};
     var trig = findTrigger(event);
     if (!trig) return false;
     var th = trig.threshold || {};
     if (event === 'shooting') {
-      var w = witnessCountOf(d);
-      if (!th.witnessesNear || w > 0) return raiseStar('shooting');
-      if (typeof d.x === 'number' && typeof d.z === 'number') noteIncident(d.x, d.z);
+      /* The separate officer hit already awards its full penalty. */
+      if (d.victim === 'officer') return false;
+      if (d.policeNear) return raiseStar('shooting');
+      if (typeof d.x !== 'number' || typeof d.z !== 'number') return false;
+      var radius = th.witnessRadiusM || 25;
+      for (var i = 0; i < cruisers.length; i++) {
+        var car = cruisers[i];
+        if (car.dead) continue;
+        var dx = car.x - d.x, dz = car.z - d.z;
+        if (dx * dx + dz * dz <= radius * radius) return raiseStar('shooting');
+      }
       return false;
     }
     if (event === 'personHarm') {
