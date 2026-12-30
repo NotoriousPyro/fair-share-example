@@ -62,7 +62,7 @@
  *                      3 m. Compose the park's paths from segments and
  *                      rotate as needed.
  *                      userData.size = {x: 3, z: length, height: 0}.
- *   crosswalk(span)    zebra crossing paint across a road: white bars
+ *   crosswalk(span, seed)  zebra crossing paint across a road: white bars
  *                      spanning X, band 3 m deep along Z, bars long
  *                      along Z (parallel to traffic at rotY 0), 0.6 m
  *                      wide with 0.6 m gaps, as many as fit the span
@@ -72,9 +72,10 @@
  *                      it clears the road surface (y 0.02) and the
  *                      intersection patches (top 0.025) and never
  *                      z-fights. No surface texture: it is paint, same
- *                      as roadPaint.
+ *                      as roadPaint. seed (optional) shifts the wear
+ *                      pattern so instances do not wear identically.
  *                      userData.size = {x: painted span, z: 3, height: 0}.
- *   laneArrow(dir)     lane arrow paint before a junction, tip toward
+ *   laneArrow(dir, seed)  lane arrow paint before a junction, tip toward
  *                      -Z at rotY 0 (the travel direction, same
  *                      convention as the vehicles): 0.35 m shaft plus
  *                      triangular head, one merged paint mesh at
@@ -82,16 +83,36 @@
  *                      dir: 'straight' (default; unknown values fall
  *                      back to it), 'left' (tip toward -X) or 'right'
  *                      (tip toward +X) — left/right turn the arrow
- *                      90 degrees inside the group.
+ *                      90 degrees inside the group. seed (optional)
+ *                      shifts the wear pattern.
  *                      userData.size = {x: 1.1, z: 3.1, height: 0}
  *                      straight, x/z swapped for left/right.
+ *   manhole()          manhole cover: one flat iron disc with a
+ *                      lighter rim ring, a single vertex-colored mesh
+ *                      at y = 0.03 with the road-paint polygon offset
+ *                      (factor -4, matching the world's merged
+ *                      markings) so it layers with paint without
+ *                      z-fighting. userData.size = {x: 0.8, z: 0.8,
+ *                      height: 0}. Placement is the world integration's
+ *                      job (lane centers along city streets, clear of
+ *                      junctions and paint).
+ *   wearAt(x, z)       deterministic paint-wear brightness multiplier
+ *                      (~0.5..1, patchy cell noise plus grain) used for
+ *                      the vertex colors of worn markings; exported so
+ *                      the world's merged lane markings wear the same
+ *                      way. Same input, same output on every load.
  *   intersectionMarkings()  deterministic placement list for the two
  *                      paint decals above, derived read-only from
  *                      RC.data.graph. Returns [{ make, args, x, z,
- *                      rotY }]; place each with
+ *                      rotY }] — args carries the factory arguments
+ *                      plus a wear seed (crosswalk: [span, seed],
+ *                      laneArrow: [dir, seed]); place each with
  *                      RC.models.decals[make].apply(null, args), then
  *                      position.set(x, 0, z) and rotation.y = rotY.
  *                      Empty array when the graph is not loaded.
+ *                      Markings are worn: paintMesh gives every vertex
+ *                      a wearAt brightness, so the paint reads patchy
+ *                      and faded instead of pristine white.
  *
  * Placement rule for intersectionMarkings() (exact, re-derivable;
  * same derivation style as the parkedCars data file):
@@ -105,32 +126,37 @@
  * - rng = mulberry32(nodeSeed(id)) with nodeSeed(id) = 7300 +
  *   (h >>> 0) % 997, where h = 0 and per character
  *   h = (h * 31 + charCode) | 0.
- * - Per approach draw r1, r2, r3 in order (always all three, so the
- *   sequence stays stable when a fit guard skips a marking).
- *   Distances are measured from the node along u. The junction box is
- *   the patch square of the WIDEST incident road (roads.js patchSide;
- *   half-side hs = widest / 2), not the approach width — an approach
- *   narrower than the crossing road would otherwise put paint inside
- *   the box (map sec.4: no markings inside the box). boundary =
- *   hs / max(|u.x|, |u.z|) is the box edge along u (hs on the
- *   axis-aligned city grid). world.js also draws the map sec.6 stop
- *   line at hs + 2 (0.4 m deep, same paint height) on every city
- *   approach, so paint keeps clear of [hs + 1.8, hs + 2.2] too.
+ * - Per approach draw r1, r2, r3, r4 in order (always all four, so the
+ *   sequence stays stable when a fit guard skips a marking). r4 seeds
+ *   the wear pattern: seed = 1 + floor(r4 * 997), passed as the last
+ *   factory arg. Distances are measured from the node along u. The
+ *   junction box is the patch square of the WIDEST incident road
+ *   (roads.js patchSide; half-side hs = widest / 2), not the approach
+ *   width — an approach narrower than the crossing road would
+ *   otherwise put paint inside the box (map sec.4: no markings inside
+ *   the box). boundary = hs / max(|u.x|, |u.z|) is the box edge along
+ *   u (hs on the axis-aligned city grid). world.js also draws the map
+ *   sec.6 stop line (0.4 m deep, same paint height) on every city
+ *   approach with incoming traffic: at hs + 2 when the approach has
+ *   no crosswalk, or behind the crosswalk (outer edge + GAP + 0.2
+ *   center) when it has one — the real order box, zebra, stop line —
+ *   so paint keeps clear of the stop line wherever it sits.
  *   GAP = 0.3 m separates paint from paint; a marking that would
  *   reach the far node's patch edge (len - farBoundary - GAP) is
  *   skipped.
- * - r1 < 0.75: crosswalk(w), 3 m band, inner edge at
+ * - r1 < 0.75: crosswalk(w, seed), 3 m band, inner edge at
  *   max(boundary, hs + 2.2) + GAP, centered at node + u * (inner + 1.5),
  *   rotY = atan2(u.x, u.z) (band across the road, clear of box and
  *   stop line).
- * - r2 < 0.5: laneArrow(dir) centered at node + u * d + (u.z, -u.x) *
+ * - r2 < 0.5: laneArrow(dir, seed) centered at node + u * d + (u.z, -u.x) *
  *   lat — the right side of the approaching traffic (travel is -u;
  *   (u.z, -u.x) is its right-hand normal) — rotY = atan2(u.x, u.z)
  *   (tip toward the node); dir from r3: < 0.6 'straight', < 0.85
  *   'left', else 'right'. d = max(w / 2 + 8, inner + 1.55, crosswalk
- *   outer edge + GAP + 1.55 when a crosswalk was placed on this
- *   approach): the w / 2 + 8 rule, pushed out past the stop line and
- *   past this approach's crosswalk (arrow half-length 1.55 along u).
+ *   outer edge + GAP + 0.4 + GAP + 1.55 when a crosswalk was placed
+ *   on this approach): the w / 2 + 8 rule, pushed out past the stop
+ *   line (which world.js draws behind the crosswalk) and past this
+ *   approach's crosswalk (arrow half-length 1.55 along u).
  *   lat = 1.75 (lane 1 center, map sec.1) except right-turn arrows on
  *   arterial/highway, which take the curb-lane center 5.25 (map sec.1
  *   lane centers (2k-1)*1.75; sec.4 edge lines at +/-7).
@@ -191,12 +217,34 @@ RC.models.decals = (function () {
   }
 
   /* Marking paint: matte white, polygon-offset so it never z-fights
-     the decal plane below (same convention as street.roadPaint). */
-  function paintMat(css) {
+     the decal plane below (same convention as street.roadPaint).
+     worn=true adds vertex colors (per-vertex wear brightness from
+     wearAt) so the paint reads patchy and faded instead of pristine. */
+  function paintMat(css, worn) {
     return new THREE.MeshStandardMaterial({
       color: css, roughness: 0.9, metalness: 0,
+      vertexColors: !!worn,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
     });
+  }
+
+  /* Deterministic wear for road paint: patchy cell noise (~1.6 m
+     cells, bilinear) plus fine grain, returning a brightness
+     multiplier in ~0.5..1. Same input, same output on every load. */
+  function wearHash(ix, iz) {
+    var h = (Math.imul(ix, 374761393) + Math.imul(iz, 668265263)) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177) | 0;
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  function wearAt(x, z) {
+    var cx = Math.floor(x / 1.6), cz = Math.floor(z / 1.6);
+    var fx = x / 1.6 - cx, fz = z / 1.6 - cz;
+    var a = wearHash(cx, cz), b = wearHash(cx + 1, cz);
+    var c = wearHash(cx, cz + 1), d = wearHash(cx + 1, cz + 1);
+    var v = (a + (b - a) * fx) * (1 - fz) + (c + (d - c) * fx) * fz;
+    var grain = wearHash(Math.floor(x * 7), Math.floor(z * 7));
+    return 0.5 + 0.35 * v + 0.15 * grain;
   }
 
   function finish(group, name, x, z) {
@@ -286,19 +334,26 @@ RC.models.decals = (function () {
 
   /* One flat paint mesh from top-down triangles: vertices at y = 0 in
      the group, mesh raised to DECAL_Y, polygon-offset paint material.
-     One mesh per marking keeps the draw cost at one call each. */
-  function paintMesh(tris, name) {
+     One mesh per marking keeps the draw cost at one call each.
+     seed decorrelates the wear pattern between instances (the world
+     passes a per-marking seed from the placement list). */
+  function paintMesh(tris, name, seed) {
     var pos = new Float32Array(tris.length * 3);
     var nrm = new Float32Array(tris.length * 3);
+    var col = new Float32Array(tris.length * 3);
+    var so = (seed || 0) * 13.7, to = (seed || 0) * 7.3;
     for (var i = 0, j = 0; i < tris.length; i += 2, j += 3) {
       pos[j] = tris[i];
       pos[j + 2] = tris[i + 1];
       nrm[j + 1] = 1;
+      var w = wearAt(tris[i] + so, tris[i + 1] + to);
+      col[j] = w; col[j + 1] = w; col[j + 2] = w;
     }
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-    var m = new THREE.Mesh(geo, paintMat(PAINT_CSS));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    var m = new THREE.Mesh(geo, paintMat(PAINT_CSS, true));
     m.position.y = DECAL_Y;
     m.name = name;
     m.receiveShadow = true;
@@ -321,8 +376,9 @@ RC.models.decals = (function () {
   }
 
   /* Zebra crossing paint across a road: bars spanning X, band 3 m
-     deep along Z, bars long along Z (parallel to traffic at rotY 0). */
-  function crosswalk(spanWidth) {
+     deep along Z, bars long along Z (parallel to traffic at rotY 0).
+     seed (optional) decorrelates the wear pattern between instances. */
+  function crosswalk(spanWidth, seed) {
     var S = spanWidth === undefined ? 12 : spanWidth;
     var n = Math.max(2, Math.floor(S / 1.2));
     var tris = [];
@@ -331,21 +387,68 @@ RC.models.decals = (function () {
       quadTris(tris, c - 0.3, -1.5, c + 0.3, 1.5);
     }
     var g = new THREE.Group();
-    g.add(paintMesh(tris, 'crosswalk'));
+    g.add(paintMesh(tris, 'crosswalk', seed));
     return finish(g, 'crosswalk', (n - 1) * 1.2 + 0.6, 3);
   }
 
   /* Lane arrow paint before a junction: tip toward -Z at rotY 0
-     (straight), turned 90 degrees inside the group for left/right. */
-  function laneArrow(dir) {
+     (straight), turned 90 degrees inside the group for left/right.
+     seed (optional) decorrelates the wear pattern. */
+  function laneArrow(dir, seed) {
     var d = dir || 'straight';
     var tris = [];
     quadTris(tris, -0.175, -0.45, 0.175, 1.55);        /* shaft */
     tris.push(-0.55, -0.45, 0.55, -0.45, 0, -1.55);     /* head */
     var g = new THREE.Group();
-    g.add(paintMesh(turnTris(tris, d), 'laneArrow'));
+    g.add(paintMesh(turnTris(tris, d), 'laneArrow', seed));
     var turned = d === 'left' || d === 'right';
     return finish(g, 'laneArrow', turned ? 3.1 : 1.1, turned ? 1.1 : 3.1);
+  }
+
+  /* Manhole cover: one flat iron disc with a lighter rim ring, built
+     as a single vertex-colored mesh (center fan plus rim strip) at
+     DECAL_Y with the road-paint polygon offset, so it layers with the
+     paint without z-fighting. userData.size = {x: 0.8, z: 0.8,
+     height: 0}. */
+  function manhole() {
+    var R1 = 0.30, R2 = 0.40, SEG = 20;
+    var pos = [], col = [], nrm = [];
+    var cDark = [0.16, 0.16, 0.17], cMid = [0.24, 0.24, 0.26], cRim = [0.38, 0.38, 0.41];
+    function vert(x, z, c) {
+      pos.push(x, 0, z); nrm.push(0, 1, 0); col.push(c[0], c[1], c[2]);
+    }
+    /* center fan (wound center, next, current so the normal is +Y) */
+    for (var i = 0; i < SEG; i++) {
+      var a0 = (i / SEG) * Math.PI * 2, a1 = ((i + 1) / SEG) * Math.PI * 2;
+      vert(0, 0, cDark);
+      vert(Math.cos(a1) * R1, Math.sin(a1) * R1, cMid);
+      vert(Math.cos(a0) * R1, Math.sin(a0) * R1, cMid);
+    }
+    /* rim strip, inner ring to outer ring */
+    for (var k = 0; k < SEG; k++) {
+      var b0 = (k / SEG) * Math.PI * 2, b1 = ((k + 1) / SEG) * Math.PI * 2;
+      var i0x = Math.cos(b0) * R1, i0z = Math.sin(b0) * R1;
+      var i1x = Math.cos(b1) * R1, i1z = Math.sin(b1) * R1;
+      var o0x = Math.cos(b0) * R2, o0z = Math.sin(b0) * R2;
+      var o1x = Math.cos(b1) * R2, o1z = Math.sin(b1) * R2;
+      vert(i0x, i0z, cMid); vert(i1x, i1z, cMid); vert(o1x, o1z, cRim);
+      vert(i0x, i0z, cMid); vert(o1x, o1z, cRim); vert(o0x, o0z, cRim);
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    var mat = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.55, metalness: 0.35,
+      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+    });
+    var m = new THREE.Mesh(geo, mat);
+    m.position.y = DECAL_Y;
+    m.name = 'manhole';
+    m.receiveShadow = true;
+    var g = new THREE.Group();
+    g.add(m);
+    return finish(g, 'manhole', R2 * 2, R2 * 2);
   }
 
   /* ---- deterministic placement from the road graph ---- */
@@ -410,7 +513,11 @@ RC.models.decals = (function () {
         var len = Math.sqrt(dx * dx + dz * dz) || 1;
         var ux = dx / len, uz = dz / len;
         var w = CLASS_W[edge.class] || 12;
-        var r1 = rng(), r2 = rng(), r3 = rng();
+        var r1 = rng(), r2 = rng(), r3 = rng(), r4 = rng();
+        /* r4 seeds the wear pattern of whatever this approach places
+           (drawn unconditionally, like r1-r3, so the sequence stays
+           stable when a fit guard skips a marking) */
+        var seed = 1 + Math.floor(r4 * 997);
         var rotY = Math.atan2(ux, uz);
         /* Box edge along u (hs on the axis-aligned city grid) and the
            far node's box edge; paint stays between them. The inner
@@ -426,21 +533,26 @@ RC.models.decals = (function () {
           crossOuter = crossCenter + 1.5;
           if (crossOuter <= fitLimit) {
             crossPlaced = true;
-            out.push({ make: 'crosswalk', args: [w],
+            out.push({ make: 'crosswalk', args: [w, seed],
               x: n.x + ux * crossCenter, z: n.z + uz * crossCenter, rotY: rotY });
           }
         }
         if (r2 < 0.5) {
           var dir = r3 < 0.6 ? 'straight' : (r3 < 0.85 ? 'left' : 'right');
           /* w/2 + 8, pushed out past the stop line and past this
-             approach's crosswalk (arrow half-length 1.55 along u). */
+             approach's crosswalk (arrow half-length 1.55 along u).
+             When a crosswalk was placed, world.js draws the stop line
+             behind it (0.4 m deep, GAP clear on both sides), so the
+             arrow clears that too. */
           var arrowDist = Math.max(w / 2 + 8, innerLimit + 1.55);
-          if (crossPlaced) arrowDist = Math.max(arrowDist, crossOuter + GAP + 1.55);
+          if (crossPlaced) {
+            arrowDist = Math.max(arrowDist, crossOuter + GAP + 0.4 + GAP + 1.55);
+          }
           if (arrowDist + 1.55 <= fitLimit) {
             /* Right-turn arrows take the curb lane on multi-lane
                classes; everything else stays in lane 1. */
             var lateral = (dir === 'right' && OUTER_LANE[edge.class]) || 1.75;
-            out.push({ make: 'laneArrow', args: [dir],
+            out.push({ make: 'laneArrow', args: [dir, seed],
               x: n.x + ux * arrowDist + uz * lateral,
               z: n.z + uz * arrowDist - ux * lateral, rotY: rotY });
           }
@@ -458,6 +570,8 @@ RC.models.decals = (function () {
     parkPath: parkPath,
     crosswalk: crosswalk,
     laneArrow: laneArrow,
+    manhole: manhole,
+    wearAt: wearAt,
     intersectionMarkings: intersectionMarkings
   };
 })();

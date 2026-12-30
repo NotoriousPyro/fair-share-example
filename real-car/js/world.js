@@ -133,6 +133,7 @@ RC.world = (function () {
   var HALF_WIDTH = 8.5;   /* widest road half width (highway, sec.4) */
   var LANE_OFFSET = 1.75; /* lane center offset (sec.1) */
   var MARKING_Y = 0.03;   /* paint height (roadPaint convention) */
+  var intersectionMarks = null; /* decals.js placement list, computed once in init */
   var CYCLE = 36;         /* traffic light period, seconds (sec.6) */
   var SUN_DIST = 140;     /* sun distance from its target */
   var SKY_R = 600;        /* sky dome radius (< camera far 700) */
@@ -474,7 +475,22 @@ RC.world = (function () {
 
   /* Push one flat quad (two triangles) into arr: centerline p1->p2,
      lateral offset, width, at MARKING_Y. */
-  function quadPush(arr, x1, z1, x2, z2, offset, width) {
+  /* Deterministic paint wear brightness at a world position, from
+     decals.js when loaded (patchy noise, ~0.5..1); 1 when absent. */
+  function paintWear(x, z) {
+    var D = RC.models && RC.models.decals;
+    if (D && typeof D.wearAt === 'function') return D.wearAt(x, z);
+    return 1;
+  }
+
+  /* Deterministic hash -> [0,1) for placement jitter (manholes). */
+  function edgeHash(n) {
+    var h = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b) | 0;
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) | 0;
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  function quadPush(arr, colArr, x1, z1, x2, z2, offset, width) {
     var dx = x2 - x1, dz = z2 - z1;
     var l = Math.sqrt(dx * dx + dz * dz);
     if (l < 0.001) return;
@@ -488,33 +504,106 @@ RC.world = (function () {
     var ex = x2 + ox - nx * hw, ez = z2 + oz - nz * hw;
     arr.push(ax, MARKING_Y, az, bx, MARKING_Y, bz, cx, MARKING_Y, cz);
     arr.push(bx, MARKING_Y, bz, ex, MARKING_Y, ez, cx, MARKING_Y, cz);
+    /* per-vertex wear brightness so the paint reads patchy and faded */
+    var wa = paintWear(ax, az), wb = paintWear(bx, bz);
+    var wc = paintWear(cx, cz), we = paintWear(ex, ez);
+    colArr.push(wa, wa, wa, wb, wb, wb, wc, wc, wc);
+    colArr.push(wb, wb, wb, we, we, we, wc, wc, wc);
   }
 
-  function emitSolid(arr, sx, sz, ux, uz, usable, offset, width) {
-    quadPush(arr, sx, sz, sx + ux * usable, sz + uz * usable, offset, width);
+  function emitSolid(arr, colArr, sx, sz, ux, uz, usable, offset, width) {
+    /* split long lines into ~3 m chunks so the wear noise varies along
+       them instead of grading over the whole length */
+    var CHUNK = 3;
+    for (var s = 0; s < usable - 0.001; s += CHUNK) {
+      var e = Math.min(s + CHUNK, usable);
+      quadPush(arr, colArr, sx + ux * s, sz + uz * s,
+        sx + ux * e, sz + uz * e, offset, width);
+    }
   }
 
-  function emitDashed(arr, sx, sz, ux, uz, usable, offset, width, dash, gap) {
+  function emitDashed(arr, colArr, sx, sz, ux, uz, usable, offset, width, dash, gap) {
     var period = dash + gap;
     for (var s = 0; s + dash <= usable + 0.001; s += period) {
-      quadPush(arr, sx + ux * s, sz + uz * s,
+      quadPush(arr, colArr, sx + ux * s, sz + uz * s,
         sx + ux * (s + dash), sz + uz * (s + dash), offset, width);
     }
   }
 
-  function markingsMesh(arr, color) {
+  function markingsMesh(arr, colArr, color) {
     if (!arr.length) return null;
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colArr, 3));
     geo.computeVertexNormals();
     var mat = new THREE.MeshStandardMaterial({
       color: color, roughness: 0.85, metalness: 0,
-      side: THREE.DoubleSide,
+      side: THREE.DoubleSide, vertexColors: true,
       polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
     });
     var m = new THREE.Mesh(geo, mat);
     m.receiveShadow = true;
     return m;
+  }
+
+  /* Bake many small decal groups into one mesh (position, normal,
+     color; world transform applied) so a hundred small paint markings
+     or covers cost a single draw call. Returns null when empty. */
+  function mergeDecalMeshes(groups, matParams, name) {
+    var pos = [], nrm = [], col = [];
+    var v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
+    var any = false;
+    groups.forEach(function (g) {
+      g.updateMatrixWorld(true);
+      g.traverse(function (o) {
+        if (!o.isMesh || !o.geometry) return;
+        var p = o.geometry.attributes.position;
+        if (!p) return;
+        any = true;
+        var no = o.geometry.attributes.normal;
+        var co = o.geometry.attributes.color;
+        nm.getNormalMatrix(o.matrixWorld);
+        var idx = o.geometry.index;
+        var count = idx ? idx.count : p.count;
+        for (var i = 0; i < count; i++) {
+          var vi = idx ? idx.getX(i) : i;
+          v.fromBufferAttribute(p, vi).applyMatrix4(o.matrixWorld);
+          pos.push(v.x, v.y, v.z);
+          if (no) {
+            n.fromBufferAttribute(no, vi).applyMatrix3(nm).normalize();
+            nrm.push(n.x, n.y, n.z);
+          } else {
+            nrm.push(0, 1, 0);
+          }
+          if (co) col.push(co.getX(vi), co.getY(vi), co.getZ(vi));
+          else col.push(1, 1, 1);
+        }
+      });
+    });
+    if (!any) return null;
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    var params = matParams || {};
+    params.vertexColors = true;
+    var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial(params));
+    m.name = name;
+    m.receiveShadow = true;
+    return m;
+  }
+
+  /* Dispose the source groups of a mergeDecalMeshes bake. */
+  function disposeGroups(groups) {
+    groups.forEach(function (g) {
+      if (g.parent) g.parent.remove(g);
+      g.traverse(function (o) {
+        if (o.isMesh) {
+          o.geometry.dispose();
+          if (o.material) o.material.dispose();
+        }
+      });
+    });
   }
 
   function canvasTexture(w, h, draw) {
@@ -620,7 +709,7 @@ RC.world = (function () {
   }
 
   function buildMarkings(roadsGroup) {
-    var white = [], yellow = [];
+    var white = [], yellow = [], colWhite = [], colYellow = [];
     var edges = graph.edges;
     for (var i = 0; i < edges.length; i++) {
       var e = edges[i];
@@ -636,25 +725,25 @@ RC.world = (function () {
       if (usable < 2) continue;
       var sx = a.x + ux * trimA, sz = a.z + uz * trimA;
       if (e.class === 'street') {
-        emitDashed(white, sx, sz, ux, uz, usable, 0, 0.15, 3, 6);
-        emitSolid(white, sx, sz, ux, uz, usable, 5.9, 0.15);
-        emitSolid(white, sx, sz, ux, uz, usable, -5.9, 0.15);
+        emitDashed(white, colWhite, sx, sz, ux, uz, usable, 0, 0.15, 3, 6);
+        emitSolid(white, colWhite, sx, sz, ux, uz, usable, 5.9, 0.15);
+        emitSolid(white, colWhite, sx, sz, ux, uz, usable, -5.9, 0.15);
       } else if (e.class === 'arterial') {
-        emitSolid(yellow, sx, sz, ux, uz, usable, 0.16, 0.12);
-        emitSolid(yellow, sx, sz, ux, uz, usable, -0.16, 0.12);
-        emitDashed(white, sx, sz, ux, uz, usable, 3.5, 0.15, 3, 6);
-        emitDashed(white, sx, sz, ux, uz, usable, -3.5, 0.15, 3, 6);
-        emitSolid(white, sx, sz, ux, uz, usable, 7, 0.15);
-        emitSolid(white, sx, sz, ux, uz, usable, -7, 0.15);
+        emitSolid(yellow, colYellow, sx, sz, ux, uz, usable, 0.16, 0.12);
+        emitSolid(yellow, colYellow, sx, sz, ux, uz, usable, -0.16, 0.12);
+        emitDashed(white, colWhite, sx, sz, ux, uz, usable, 3.5, 0.15, 3, 6);
+        emitDashed(white, colWhite, sx, sz, ux, uz, usable, -3.5, 0.15, 3, 6);
+        emitSolid(white, colWhite, sx, sz, ux, uz, usable, 7, 0.15);
+        emitSolid(white, colWhite, sx, sz, ux, uz, usable, -7, 0.15);
       } else if (e.class === 'country') {
-        emitDashed(white, sx, sz, ux, uz, usable, 0, 0.15, 3, 6);
+        emitDashed(white, colWhite, sx, sz, ux, uz, usable, 0, 0.15, 3, 6);
       } else if (e.class === 'highway') {
-        emitSolid(yellow, sx, sz, ux, uz, usable, 0.16, 0.12);
-        emitSolid(yellow, sx, sz, ux, uz, usable, -0.16, 0.12);
-        emitDashed(white, sx, sz, ux, uz, usable, 3.5, 0.15, 3, 6);
-        emitDashed(white, sx, sz, ux, uz, usable, -3.5, 0.15, 3, 6);
-        emitSolid(white, sx, sz, ux, uz, usable, 7, 0.15);
-        emitSolid(white, sx, sz, ux, uz, usable, -7, 0.15);
+        emitSolid(yellow, colYellow, sx, sz, ux, uz, usable, 0.16, 0.12);
+        emitSolid(yellow, colYellow, sx, sz, ux, uz, usable, -0.16, 0.12);
+        emitDashed(white, colWhite, sx, sz, ux, uz, usable, 3.5, 0.15, 3, 6);
+        emitDashed(white, colWhite, sx, sz, ux, uz, usable, -3.5, 0.15, 3, 6);
+        emitSolid(white, colWhite, sx, sz, ux, uz, usable, 7, 0.15);
+        emitSolid(white, colWhite, sx, sz, ux, uz, usable, -7, 0.15);
       }
     }
     /* ramp arcs: solid white edge lines sampled along the arc */
@@ -671,20 +760,26 @@ RC.world = (function () {
           });
         }
         for (var j = 0; j + 1 < pts.length; j++) {
-          quadPush(white, pts[j].x, pts[j].z, pts[j + 1].x, pts[j + 1].z, 2.9, 0.15);
-          quadPush(white, pts[j].x, pts[j].z, pts[j + 1].x, pts[j + 1].z, -2.9, 0.15);
+          quadPush(white, colWhite, pts[j].x, pts[j].z, pts[j + 1].x, pts[j + 1].z, 2.9, 0.15);
+          quadPush(white, colWhite, pts[j].x, pts[j].z, pts[j + 1].x, pts[j + 1].z, -2.9, 0.15);
         }
       });
     }
     /* stop lines at city approaches (sec.6): across the approach lanes,
-       ~2 m before the crossing road's edge */
+       before the crossing road's edge. Skipped on one-way edges that
+       start at the node (no approaching traffic). Placed behind this
+       approach's crosswalk when decals.js placed one — the real order
+       is box, zebra, stop line — else ~2 m before the edge. */
     var nodes = graph.nodes;
+    var marks = intersectionMarks || [];
     for (var id in nodes) {
       if (nodes[id].class !== 'city') continue;
       var list = incident[id] || [];
       for (var k2 = 0; k2 < list.length; k2++) {
         var e2 = list[k2];
+        if (e2.oneWay === 1 && e2.a === id) continue;
         var other = graph.nodes[e2.a === id ? e2.b : e2.a];
+        if (!other) continue;
         var nd = nodes[id];
         var ddx = nd.x - other.x, ddz = nd.z - other.z;
         var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
@@ -692,17 +787,30 @@ RC.world = (function () {
         var rx = -uz2, rz = ux2;                  /* right of travel */
         var crossHalf = (nodeWidth[id] || 12) / 2;
         var appHalf = widthOf(e2.class) / 2;
-        var cx = nd.x - ux2 * (crossHalf + 2) + rx * (appHalf / 2);
-        var cz = nd.z - uz2 * (crossHalf + 2) + rz * (appHalf / 2);
+        var stopDist = crossHalf + 2;
+        for (var mi = 0; mi < marks.length; mi++) {
+          var mk = marks[mi];
+          if (mk.make !== 'crosswalk') continue;
+          var ax2 = mk.x - nd.x, az2 = mk.z - nd.z;
+          var along = ax2 * ux2 + az2 * uz2;
+          var lat = ax2 * rx + az2 * rz;
+          /* crosswalk on this approach: band half-depth 1.5 + GAP */
+          if (along > 0 && along < crossHalf + 9 && Math.abs(lat) <= appHalf) {
+            var outer = along + 1.5 + 0.3;
+            if (outer + 0.2 > stopDist) stopDist = outer + 0.2;
+          }
+        }
+        var cx = nd.x - ux2 * stopDist + rx * (appHalf / 2);
+        var cz = nd.z - uz2 * stopDist + rz * (appHalf / 2);
         var barLen = Math.max(2, appHalf - 0.5);
-        quadPush(white,
+        quadPush(white, colWhite,
           cx - rx * barLen / 2, cz - rz * barLen / 2,
           cx + rx * barLen / 2, cz + rz * barLen / 2, 0, 0.4);
       }
     }
-    var wm = markingsMesh(white, 0xf0f0e8);
+    var wm = markingsMesh(white, colWhite, 0xf0f0e8);
     if (wm) { wm.name = 'markings-white'; root.add(wm); }
-    var ym = markingsMesh(yellow, 0xe8c21a);
+    var ym = markingsMesh(yellow, colYellow, 0xe8c21a);
     if (ym) { ym.name = 'markings-yellow'; root.add(ym); }
   }
 
@@ -1333,6 +1441,70 @@ RC.world = (function () {
          with a squared cut. */
       decal(D.parkPath, [84], -450, -150, 0);
       decal(D.parkPath, [84], -450, -150, Math.PI / 2);
+
+      /* intersection paint: the deterministic placement list from
+         decals.js (crosswalks, lane arrows), created through the same
+         decal() helper as the other decals, then baked into one mesh
+         so ~a hundred small paint quads cost a single draw call */
+      if (intersectionMarks && intersectionMarks.length) {
+        var paintGroups = [];
+        for (var mi = 0; mi < intersectionMarks.length; mi++) {
+          var mk = intersectionMarks[mi];
+          var obj = decal(D[mk.make], mk.args, mk.x, mk.z, mk.rotY);
+          if (obj) paintGroups.push(obj);
+        }
+        var paintMerged = mergeDecalMeshes(paintGroups, {
+          color: 0xf0f0e8, roughness: 0.9, metalness: 0,
+          polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+        }, 'markings-intersection');
+        if (paintMerged) root.add(paintMerged);
+        disposeGroups(paintGroups);
+      }
+
+      /* manhole covers: deterministic, in a lane center along city
+         streets and arterials, clear of junctions and of the
+         intersection paint; baked into one mesh like the paint */
+      if (typeof D.manhole === 'function') {
+        var marks = intersectionMarks || [];
+        var mhGroups = [];
+        for (var ei = 0; ei < graph.edges.length; ei++) {
+          var e3 = graph.edges[ei];
+          if (e3.class !== 'street' && e3.class !== 'arterial') continue;
+          var a3 = graph.nodes[e3.a], b3 = graph.nodes[e3.b];
+          if (!a3 || !b3) continue;
+          var dx3 = b3.x - a3.x, dz3 = b3.z - a3.z;
+          var len3 = Math.sqrt(dx3 * dx3 + dz3 * dz3);
+          if (len3 < 1) continue;
+          var ux3 = dx3 / len3, uz3 = dz3 / len3;
+          var trimA3 = patchHalf(e3.a), trimB3 = patchHalf(e3.b);
+          var usable3 = len3 - trimA3 - trimB3;
+          if (usable3 < 14) continue;
+          var sx3 = a3.x + ux3 * trimA3, sz3 = a3.z + uz3 * trimA3;
+          var s3 = 8 + edgeHash(ei * 3 + 1) * 16;
+          while (s3 < usable3 - 8) {
+            var lat3 = (edgeHash(ei * 7 + Math.floor(s3 * 5)) < 0.5 ? -1 : 1) * LANE_OFFSET;
+            var mx = sx3 + ux3 * s3 - uz3 * lat3;
+            var mz = sz3 + uz3 * s3 + ux3 * lat3;
+            var clear = true;
+            for (var q = 0; q < marks.length; q++) {
+              var qx = marks[q].x - mx, qz = marks[q].z - mz;
+              if (qx * qx + qz * qz < 6.25) { clear = false; break; } /* 2.5 m */
+            }
+            if (clear) {
+              var mh = decal(D.manhole, [], mx, mz,
+                edgeHash(ei * 11 + Math.floor(s3 * 7)) * Math.PI * 2);
+              if (mh) mhGroups.push(mh);
+            }
+            s3 += 24 + edgeHash(ei * 13 + Math.floor(s3 * 3)) * 22;
+          }
+        }
+        var mhMerged = mergeDecalMeshes(mhGroups, {
+          roughness: 0.55, metalness: 0.35,
+          polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+        }, 'manholes');
+        if (mhMerged) root.add(mhMerged);
+        disposeGroups(mhGroups);
+      }
     }
   }
 
@@ -1538,6 +1710,10 @@ RC.world = (function () {
       root.add(roadsGroup);
       buildSegments(roadsGroup);
       buildWalk();
+      if (RC.models && RC.models.decals &&
+          typeof RC.models.decals.intersectionMarkings === 'function') {
+        intersectionMarks = RC.models.decals.intersectionMarkings();
+      }
       buildMarkings(roadsGroup);
       buildTrafficLights();
       buildGuardrails();
