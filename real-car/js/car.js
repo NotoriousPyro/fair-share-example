@@ -949,8 +949,11 @@ RC.car = (function () {
       ps.car.kind && ps.car.kind !== 'own');
     var drivenEntry = healthEntry(drivenRoot(), false);
     var drivenBurnt = drivenEntry && drivenEntry.state === 'burnt';
-    lightsRig.visible = root.visible || foreignDriven;
-    if (drivenBurnt) healthLightsOff(lightsRig);   /* after updateLights lit them */
+    /* Dark, not hidden: hiding it changes the number of lights, which
+       rebuilds every shader and freezes the game. */
+    var lit = root.visible || foreignDriven;
+    lightsRig.children.forEach(function (o) { if (!o.isLight) o.visible = lit; });
+    if (drivenBurnt || !lit) healthLightsOff(lightsRig);   /* after updateLights lit them */
   }
 
   function reset(pos, heading) {
@@ -1108,6 +1111,10 @@ RC.car = (function () {
     var fx = window.RC && RC.carFirefx;
     var scene = healthScene();
     if (e.fire && fx && typeof fx.remove === 'function') { fx.remove(e.fire); e.fire = null; }
+    /* The driver's view of every car shows this car's interior: keep it
+       out of the charring, or the next car he takes is black inside. */
+    var keepInside = e.root === root && interior;
+    if (keepInside) root.remove(interior);
     if (fx && typeof fx.explode === 'function' && scene) {
       var burst = fx.explode(e.root);
       if (burst && burst.group) scene.add(burst.group);
@@ -1129,6 +1136,7 @@ RC.car = (function () {
       else e.burnt = null;
     }
     healthLightsOff(e.root);
+    if (keepInside) root.add(interior);
     if (e.root === root && lightsRig) {
       healthLightsOff(lightsRig);
     }
