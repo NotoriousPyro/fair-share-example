@@ -144,6 +144,14 @@ RC.police = (function () {
   var DIRECT_REJOIN = 0.5;    /* m outside the lane before graph handback */
   var DIRECT_ALIGN = 0.9;     /* heading dot road tangent required to rejoin */
   var DIRECT_CREEP = 1;       /* m/s while returning to an eligible road */
+  var DIRECT_DETOUR_PUSH = 3;   /* m a detour corner node clears its box per axis */
+  var DIRECT_DETOUR_CELL = 100; /* m around cruiser and player to gather detour boxes */
+  var DIRECT_DETOUR_RANGE = 150;/* m: beyond this the line check waits for the approach */
+  var DIRECT_DETOUR_CHECK = 0.4;/* s between line-to-player checks */
+  var DIRECT_DETOUR_REPLAN = 1.5;/* s between detour replans */
+  var DIRECT_DETOUR_LEG = 230;  /* m: longest leg the detour planner will test */
+  var DIRECT_DETOUR_KEEP = 15;  /* s after a plan before distance ends the chase */
+  var DIRECT_DETOUR_BOXES = 40; /* most boxes one detour plan considers */
   var BARRIER_Z = 566;        /* closed highway ends in traffic.js */
   var TAKEDOWN_STARS = 3;     /* stars at which cruisers attempt ram/PIT takedowns */
   var TAKEDOWN_MIN_SPEED = 8; /* m/s: only a driver moving at least this fast is rammed */
@@ -888,6 +896,7 @@ RC.police = (function () {
       var ex = Math.abs(cos) * hx + Math.abs(sin) * hz + DIRECT_RADIUS;
       var ez = Math.abs(sin) * hx + Math.abs(cos) * hz + DIRECT_RADIUS;
       var ob = { x: wp.x, z: wp.z, cos: cos, sin: sin, hx: hx, hz: hz, obj: o,
+        big: hx > 1 || hz > 1,
         minX: wp.x - ex, maxX: wp.x + ex, minZ: wp.z - ez, maxZ: wp.z + ez };
       var ix0 = Math.floor(ob.minX / DIRECT_CELL), ix1 = Math.floor(ob.maxX / DIRECT_CELL);
       var iz0 = Math.floor(ob.minZ / DIRECT_CELL), iz1 = Math.floor(ob.maxZ / DIRECT_CELL);
@@ -955,12 +964,190 @@ RC.police = (function () {
     return true;
   }
 
+  /* Large statics only: fences, buildings, barriers, parked cars. Trees
+     and other small props stay reactive — the per-frame scan already
+     slides around them, and planning around every trunk would flood
+     the detour graph. */
+  function directBigHit(x, z) {
+    if (!directGrid) return false;
+    var key = Math.floor(x / DIRECT_CELL) + ',' + Math.floor(z / DIRECT_CELL);
+    var list = directGrid[key];
+    if (!list) return false;
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (!o.big || !directInWorld(o.obj) || x < o.minX || x > o.maxX || z < o.minZ || z > o.maxZ) {
+        continue;
+      }
+      var dx = x - o.x, dz = z - o.z;
+      var lx = dx * o.cos - dz * o.sin;
+      var lz = dx * o.sin + dz * o.cos;
+      var qx = clampDirect(lx, -o.hx, o.hx);
+      var qz = clampDirect(lz, -o.hz, o.hz);
+      var ddx = lx - qx, ddz = lz - qz;
+      if (ddx * ddx + ddz * ddz < DIRECT_RADIUS * DIRECT_RADIUS) return true;
+    }
+    return false;
+  }
+
+  /* First large static along the segment, as a distance from (x0,z0),
+     or -1 when the line is clear. */
+  function directBlockAt(x0, z0, x1, z1) {
+    var dx = x1 - x0, dz = z1 - z0;
+    var len = Math.sqrt(dx * dx + dz * dz);
+    if (len < 1.5) return -1;
+    for (var d = 1.5; d < len; d += 1.5) {
+      var t = d / len;
+      if (directBigHit(x0 + dx * t, z0 + dz * t)) return d;
+    }
+    return -1;
+  }
+
+  /* Big-static segment test at planning granularity; the per-frame scan
+     remains the fine guard while driving. */
+  function directSegClear(x0, z0, x1, z1) {
+    var dx = x1 - x0, dz = z1 - z0;
+    var len = Math.sqrt(dx * dx + dz * dz);
+    if (len < 2) return true;
+    for (var d = 2; d < len; d += 2) {
+      var t = d / len;
+      if (directBigHit(x0 + dx * t, z0 + dz * t)) return false;
+    }
+    return true;
+  }
+
+  var detourTag = 0;
+
+  /* Detour around large statics: a small visibility graph over the
+     pushed-out corners of the big boxes near the cruiser and the
+     player, shortest clear path between them. Returns the corner
+     waypoints after the cruiser, or null when no route exists. */
+  function directDetourPlan(v, pp) {
+    if (!directGrid) return null;
+    var boxes = [];
+    var tag = ++detourTag;
+    function gather(cx, cz) {
+      var ix0 = Math.floor((cx - DIRECT_DETOUR_CELL) / DIRECT_CELL);
+      var ix1 = Math.floor((cx + DIRECT_DETOUR_CELL) / DIRECT_CELL);
+      var iz0 = Math.floor((cz - DIRECT_DETOUR_CELL) / DIRECT_CELL);
+      var iz1 = Math.floor((cz + DIRECT_DETOUR_CELL) / DIRECT_CELL);
+      for (var ix = ix0; ix <= ix1; ix++) {
+        for (var iz = iz0; iz <= iz1; iz++) {
+          var list = directGrid[ix + ',' + iz];
+          if (!list) continue;
+          for (var i = 0; i < list.length; i++) {
+            var o = list[i];
+            if (!o.big || o.detourTag === tag || !directInWorld(o.obj)) continue;
+            o.detourTag = tag;
+            boxes.push(o);
+          }
+        }
+      }
+    }
+    gather(v.x, v.z);
+    gather(pp.x, pp.z);
+    if (boxes.length > DIRECT_DETOUR_BOXES) {
+      /* keep the boxes nearest the middle of the cruiser-player line */
+      var mx = (v.x + pp.x) / 2, mz = (v.z + pp.z) / 2;
+      boxes.sort(function (a, b) {
+        var da = (a.x - mx) * (a.x - mx) + (a.z - mz) * (a.z - mz);
+        var db = (b.x - mx) * (b.x - mx) + (b.z - mz) * (b.z - mz);
+        return da - db;
+      });
+      boxes.length = DIRECT_DETOUR_BOXES;
+    }
+    /* nodes: 0 = cruiser, 1 = player, then four pushed corners per box */
+    var nx = [v.x, pp.x], nz = [v.z, pp.z];
+    for (var i = 0; i < boxes.length; i++) {
+      var o = boxes[i];
+      for (var sx = -1; sx <= 1; sx += 2) {
+        for (var sz = -1; sz <= 1; sz += 2) {
+          var lx = sx * (o.hx + DIRECT_DETOUR_PUSH);
+          var lz = sz * (o.hz + DIRECT_DETOUR_PUSH);
+          nx.push(o.x + o.cos * lx + o.sin * lz);
+          nz.push(o.z - o.sin * lx + o.cos * lz);
+        }
+      }
+    }
+    var n = nx.length;
+    var dist = [], prev = [], done = [];
+    for (var i = 0; i < n; i++) { dist.push(Infinity); prev.push(-1); done.push(false); }
+    dist[0] = 0;
+    for (var iter = 0; iter < n; iter++) {
+      var u = -1, bestD = Infinity;
+      for (var i = 0; i < n; i++) {
+        if (!done[i] && dist[i] < bestD) { bestD = dist[i]; u = i; }
+      }
+      if (u < 0) break;
+      done[u] = true;
+      if (u === 1) break;   /* player settled: shortest route found */
+      for (var w = 0; w < n; w++) {
+        if (done[w] || w === u) continue;
+        var dx = nx[w] - nx[u], dz = nz[w] - nz[u];
+        var leg = Math.sqrt(dx * dx + dz * dz);
+        if (leg > DIRECT_DETOUR_LEG || leg < 0.01) continue;
+        if (dist[u] + leg >= dist[w]) continue;
+        if (!directSegClear(nx[u], nz[u], nx[w], nz[w])) continue;
+        dist[w] = dist[u] + leg;
+        prev[w] = u;
+      }
+    }
+    if (prev[1] < 0) return null;   /* no route around */
+    var pts = [];
+    for (var cur = prev[1]; cur > 0; cur = prev[cur]) {
+      pts.push({ x: nx[cur], z: nz[cur] });
+    }
+    pts.reverse();
+    return pts;
+  }
+
+  /* Intercept detour bookkeeping: enter when a large static blocks the
+     line to the player beyond catch reach, follow the planned corner
+     waypoints, drop the detour once the line clears. */
+  function updateDirectDetour(v, pp, dt) {
+    var pd = Math.sqrt((pp.x - v.x) * (pp.x - v.x) + (pp.z - v.z) * (pp.z - v.z));
+    if (catchable() && v.speed < 0.5 && pd > CATCH_RADIUS + 0.5) {
+      v.directStuckT = (v.directStuckT || 0) + dt;
+    } else {
+      v.directStuckT = 0;
+    }
+    if (time < (v.directCheckT || 0)) return;
+    v.directCheckT = time + DIRECT_DETOUR_CHECK;
+    var blockD = directBlockAt(v.x, v.z, pp.x, pp.z);
+    if (blockD < 0) { v.directDetour = null; return; }   /* line clear */
+    /* within catch reach past the blocker: bust from the near edge */
+    if (pd - blockD <= CATCH_RADIUS - 0.5 && !(v.directStuckT > 2)) {
+      v.directDetour = null;
+      return;
+    }
+    if (pd > DIRECT_DETOUR_RANGE * (v.directDetour ? 1.5 : 1)) { v.directDetour = null; return; }
+    var detour = v.directDetour;
+    if (detour && detour.pts.length && time < detour.until) {
+      /* fresh plan: string-pull past waypoints the line already clears */
+      if (detour.pts.length > 1 &&
+          directSegClear(v.x, v.z, detour.pts[1].x, detour.pts[1].z)) {
+        detour.pts.shift();
+      }
+      if (directSegClear(v.x, v.z, detour.pts[0].x, detour.pts[0].z)) return;
+      /* first leg blocked: the plan is stale, replan below */
+    }
+    if (time < (v.directPlanT || 0)) return;
+    v.directPlanT = time + DIRECT_DETOUR_REPLAN;
+    var pts = directDetourPlan(v, pp);
+    v.directDetour = pts && pts.length ? { pts: pts, until: time + 6 } : null;
+    if (v.directDetour) v.directRouteT = time + DIRECT_DETOUR_KEEP;
+  }
+
   function attachDirect(v) {
     buildDirectGrid();
     v.directPursuit = true;
     v.directMode = 'intercept';
     v.directRejoinDir = 0;
     v.directRejoinEdge = '';
+    v.directDetour = null;
+    v.directStuckT = 0;
+    v.directCheckT = 0;
+    v.directPlanT = 0;
+    v.directRouteT = 0;
     v.swerve = 0;
     v.swerveTarget = 0;
     v.myEdge = v.edge;
@@ -1004,7 +1191,10 @@ RC.police = (function () {
           d2 < vergeRange * vergeRange;
         off = nearOffroad || nearVerge;
         var keep = nr.dist + DRIVE_DIRECT * 1.4;
-        farOffroad = nr.dist > limit && d2 > keep * keep;
+        /* the way round to a gate may lead away from the player first,
+           and past it he can still be a whole field away */
+        farOffroad = nr.dist > limit && d2 > keep * keep &&
+          !(time < (v.directRouteT || 0));
       }
       if (!v.directPursuit) {
         if (off) attachDirect(v);
@@ -1163,6 +1353,7 @@ RC.police = (function () {
     v.directPursuit = false;
     v.directRejoinDir = 0;
     v.directRejoinEdge = '';
+    v.directDetour = null;
     v.directRoadDist = 0;
     v.directRoadClass = null;
     v.prevYaw = null;
@@ -1213,6 +1404,18 @@ RC.police = (function () {
       var side = ((v.x - pp.x) * -pf.z + (v.z - pp.z) * pf.x) >= 0 ? 1 : -1;
       targetX = pp.x - pf.x * PIT_AIM_BACK - pf.z * side * PIT_AIM_LAT;
       targetZ = pp.z - pf.z * PIT_AIM_BACK + pf.x * side * PIT_AIM_LAT;
+    }
+    if (v.directMode === 'intercept') {
+      updateDirectDetour(v, pp, dt);
+      var dpts = v.directDetour && v.directDetour.pts;
+      if (dpts && dpts.length) {
+        var wp = dpts[0];
+        var wdx = wp.x - v.x, wdz = wp.z - v.z;
+        if (wdx * wdx + wdz * wdz < 16) { dpts.shift(); wp = dpts[0]; }
+        if (wp) { targetX = wp.x; targetZ = wp.z; }
+      }
+    } else if (v.directDetour) {
+      v.directDetour = null;   /* only intercept mode detours */
     }
     var dx = targetX - v.x, dz = targetZ - v.z;
     var targetDistance = Math.sqrt(dx * dx + dz * dz);
@@ -1266,6 +1469,11 @@ RC.police = (function () {
     } else if (rejoinEdge) {
       targetSpeed = Math.min(targetSpeed, Math.abs(LANE - signed) * 1.5 + 1);
       if (!blocked && advanceClear) targetSpeed = Math.max(targetSpeed, DIRECT_CREEP);
+    }
+    /* a detour turn has to fit through gate mouths: slow for sharp ones */
+    if (v.directDetour && v.directDetour.pts.length &&
+        Math.abs(angleDirect(desired - current)) > 0.5) {
+      targetSpeed = Math.min(targetSpeed, 6);
     }
     var dv = targetSpeed - v.speed;
     v.speed += clampDirect(dv, -DIRECT_BRAKE * dt, DIRECT_ACCEL * dt);
