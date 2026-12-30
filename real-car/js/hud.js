@@ -359,6 +359,11 @@ RC.hud = (function () {
           pill.style.maxWidth = (colLeft - mapRight - 8) + 'px';
         }
       } else {
+        if (pill) {
+          pill.style.left = '';
+          pill.style.transform = '';
+          pill.style.maxWidth = '';
+        }
         var mid = colLeft > mapRight ?
           (mapRight + colLeft) / 2 : window.innerWidth / 2;
         /* Narrower phones leave a smaller strip; scale the dash down so
