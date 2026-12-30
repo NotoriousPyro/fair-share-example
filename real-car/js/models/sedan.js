@@ -444,7 +444,7 @@
    * the chase camera; a position-welded blur of the normal field irons them
    * out. */
 
-  var lampFixCache = {};   /* colormap uuid -> { tex } */
+  var lampFixCache = {};   /* colormap uuid -> { tex, seamTex } */
 
   function vkey(x, y, z) { return x.toFixed(4) + ',' + y.toFixed(4) + ',' + z.toFixed(4); }
   function vsub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
@@ -601,6 +601,110 @@
     return tex;
   }
 
+  /* Paint-only copy of the colormap with the window-seam bleed removed.
+   * The scan's paint UVs at the glass boundaries (the rear window base
+   * above the trunk, the windscreen base) run along the ragged paint/glass
+   * atlas boundary, so the paint samples the seal's near-black chromatic
+   * texels and a black bar reads on the trunk from behind on foot. Paint
+   * texels are neutralized gray at prep time, so a chromatic texel inside
+   * the paint footprint is glass bleed: those, and only those, are
+   * diffusion-inpainted from neutral neighbours - the same diffusion
+   * inpaintedColormap uses for the lamp footprint. The body keeps the
+   * original colormap, so the window and its seal stay as scanned.
+   * Cached per colormap next to the lamp copy. */
+  function paintSeamColormap(origTex, paintMesh) {
+    var img = origTex.image;
+    var TS = img.width;
+    var canvas = document.createElement('canvas');
+    canvas.width = canvas.height = TS;
+    var ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, TS, TS);
+    var imageData = ctx.getImageData(0, 0, TS, TS);
+    var d = imageData.data;
+    function chroma(i) {
+      var r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2];
+      return Math.max(r, g, b) - Math.min(r, g, b);
+    }
+    function lum(i) {
+      return 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+    }
+    function bleed(i) { return chroma(i) > 5 && lum(i) < 110; }
+    var foot = new Uint8Array(TS * TS);
+    var geo = paintMesh.geometry, uv = geo.attributes.uv, idx = geo.index;
+    var n = idx ? idx.count / 3 : uv.count / 3;
+    for (var t = 0; t < n; t++) {
+      var ia = idx ? idx.getX(t * 3) : t * 3;
+      var ib = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+      var ic = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      rasterUVTriangle(foot, TS, origTex.flipY,
+        [uv.getX(ia), uv.getY(ia)],
+        [uv.getX(ib), uv.getY(ib)],
+        [uv.getX(ic), uv.getY(ic)]);
+    }
+    var dil = dilateMask(foot, TS, 2);
+    var bad = new Uint8Array(TS * TS);
+    for (var i = 0; i < TS * TS; i++) {
+      if (dil[i] && bleed(i)) bad[i] = 1;
+    }
+    /* pre-fill from neutral neighbours, then diffuse inward; chromatic
+       texels never feed the fill, so glass cannot bleed back in */
+    for (var y = 1; y < TS - 1; y++) {
+      for (var x = 1; x < TS - 1; x++) {
+        var i2 = y * TS + x;
+        if (!bad[i2]) continue;
+        var sum = [0, 0, 0], cnt = 0;
+        [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (nb) {
+          var j = (y + nb[1]) * TS + (x + nb[0]);
+          if (chroma(j) > 5) return;
+          sum[0] += d[j * 4]; sum[1] += d[j * 4 + 1]; sum[2] += d[j * 4 + 2];
+          cnt++;
+        });
+        if (cnt) {
+          d[i2 * 4] = sum[0] / cnt;
+          d[i2 * 4 + 1] = sum[1] / cnt;
+          d[i2 * 4 + 2] = sum[2] / cnt;
+        }
+      }
+    }
+    for (var it = 0; it < 80; it++) {
+      var next = new Float32Array(TS * TS * 3);
+      for (var y2 = 1; y2 < TS - 1; y2++) {
+        for (var x2 = 1; x2 < TS - 1; x2++) {
+          var i3 = y2 * TS + x2;
+          if (!bad[i3]) continue;
+          next[i3 * 3] = d[i3 * 4];
+          next[i3 * 3 + 1] = d[i3 * 4 + 1];
+          next[i3 * 3 + 2] = d[i3 * 4 + 2];
+          var acc = [0, 0, 0], cnt2 = 0;
+          [i3 - TS, i3 + TS, i3 - 1, i3 + 1].forEach(function (j2) {
+            if (chroma(j2) > 5) return;
+            acc[0] += d[j2 * 4]; acc[1] += d[j2 * 4 + 1]; acc[2] += d[j2 * 4 + 2];
+            cnt2++;
+          });
+          if (cnt2) {
+            next[i3 * 3] = acc[0] / cnt2;
+            next[i3 * 3 + 1] = acc[1] / cnt2;
+            next[i3 * 3 + 2] = acc[2] / cnt2;
+          }
+        }
+      }
+      for (var y3 = 1; y3 < TS - 1; y3++) {
+        for (var x3 = 1; x3 < TS - 1; x3++) {
+          var i4 = y3 * TS + x3;
+          if (!bad[i4]) continue;
+          for (var ch2 = 0; ch2 < 3; ch2++) d[i4 * 4 + ch2] = next[i4 * 3 + ch2];
+        }
+      }
+    }
+    ctx.putImageData(imageData, 0, 0);
+    var tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = origTex.flipY;
+    tex.wrapS = origTex.wrapS;
+    tex.wrapT = origTex.wrapT;
+    return tex;
+  }
+
   /* Waits for the async jpeg colormap, then gives the lamp meshes their
    * clean shape and swaps the whole car onto the inpainted colormap so the
    * footprint blend matches the surrounding paint. Keeps the stock lamps
@@ -644,6 +748,12 @@
           o.material.needsUpdate = true;
         }
       });
+      if (!entry.seamTex) {
+        entry.seamTex = paintSeamColormap(entry.tex, paintMesh);
+        entry.seamTex.userData.lampFixCopy = true;
+      }
+      paintMesh.material.map = entry.seamTex;
+      paintMesh.material.needsUpdate = true;
     }
   }
 
