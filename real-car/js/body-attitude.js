@@ -28,7 +28,7 @@ RC.bodyAttitude = (function () {
       var k = 1 - Math.exp(-16 * dt);
       pitchLoad += (targetPitch - pitchLoad) * k;
       rollLoad += (targetRoll - rollLoad) * k;
-      pitchVel += ((pitchLoad - pitch) * 55 - pitchVel * 9) * dt;
+      pitchVel += ((pitchLoad - pitch) * 60 - pitchVel * 4.5) * dt;
       pitch = Math.max(-0.065, Math.min(0.065, pitch + pitchVel * dt));
       roll += (rollLoad - roll) * k;
     }

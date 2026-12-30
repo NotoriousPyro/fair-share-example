@@ -254,10 +254,10 @@ RC.car = (function () {
      are recycled ribbon pieces in a fixed ring; smoke is a fixed puff
      pool. Both share the module's painted maps — never dispose a map. */
   var skidScene = null, skidApi = null, skidNight = null;
-  var puffPool = [], puffNext = 0;
+  var puffPool = [], puffNext = 0, puffWait = 0, warmMark = null;
   var markPool = [], markNext = 0;
   var markPts = [[], [], [], []], markLen = [0, 0, 0, 0];
-  var PUFF_COUNT = 24, PUFF_LIFE = 0.8, PUFF_OPACITY = 0.42;
+  var PUFF_COUNT = 64, PUFF_LIFE = 0.9, PUFF_OPACITY = 0.5;
   var MARK_COUNT = 48, MARK_WIDTH = 0.24;
 
   var state = {
@@ -1082,6 +1082,16 @@ RC.car = (function () {
       disposeMark(skidApi.segment(k * 3.1, k * 1.7,
         k * 3.1 + 1.3, k * 1.7 + 0.9, MARK_WIDTH, 0.5));
     }
+    /* One mark and one puff stay in the scene for good, too faint to
+       see, so their shaders are built while loading and never dropped. */
+    warmMark = skidApi.strip([[0, 0], [0, 1]], 0.01, 0);
+    warmMark.traverse(function (o) { o.frustumCulled = false; });
+    warmMark.position.y = -3;
+    scene.add(warmMark);
+    var warmPuff = skidApi.smokePuff(0.01, 0, 0);
+    warmPuff.frustumCulled = false;
+    warmPuff.position.y = -3;
+    scene.add(warmPuff);
   }
 
   function skidClear() {
@@ -1153,7 +1163,7 @@ RC.car = (function () {
       }
       var age = 1 - puff.userData.life / PUFF_LIFE;
       puff.material.opacity = PUFF_OPACITY * (1 - age);
-      var s = 0.7 * (1 + 1.1 * age);
+      var s = 0.7 * (1 + 2 * age);
       puff.scale.set(s, s, 1);
       puff.position.y += dt * 0.45;
     }
@@ -1165,11 +1175,16 @@ RC.car = (function () {
     var frontOn = active && driveSlip > 0.2;
     var rearOn = active && ((state.handbrake && Math.abs(state.speed) > 1.5) ||
       (sliding && Math.abs(latVel) > 1.2));
-    var emitted = 0, wp = { x: 0, z: 0 };
-    /* Piece length follows speed: about a tenth of a second of travel,
-       but never shorter than 0.8 m, so a crawling wheelspin leaves a
-       continuous mark instead of a dashed one. */
-    var target = clamp(state.groundSpeed * 0.12, 0.8, 2.0);
+    var wp = { x: 0, z: 0 };
+    /* Timed, not per frame: the pool lasts a full puff life for two wheels. */
+    puffWait -= dt;
+    var puffNow = puffWait <= 0;
+    if (puffNow) puffWait = PUFF_LIFE * 2 / PUFF_COUNT;
+    var backX = Math.sin(state.heading), backZ = Math.cos(state.heading);
+    /* Piece length follows speed: a fifth of a second of travel, never
+       shorter than 1.5 m, so the end fades of neighbouring pieces stay
+       rare and a slow slide leaves a continuous mark, not a dashed one. */
+    var target = clamp(state.groundSpeed * 0.2, 1.5, 3.0);
     for (var i = 0; i < wheelRest.length && i < 4; i++) {
       var w = wheels[i];
       var axle = w && w.userData ? w.userData.axle : null;
@@ -1183,14 +1198,25 @@ RC.car = (function () {
           markLen[i] += Math.hypot(wp.x - lp[0], wp.z - lp[1]);
         }
         pts.push([wp.x, wp.z]);
-        if (pts.length > 24) pts.shift();
-        if (emitted < 2 && (!front || driveSlip > 0.35)) {
-          emitPuff(wp.x, wp.z);
-          emitted++;
+        if (pts.length > 240) pts.shift();
+        if (puffNow && (!front || driveSlip > 0.35)) {
+          /* behind and just outside the tyre, or the body hides it */
+          var out = wheelRest[i].x < 0 ? -0.45 : 0.45;
+          emitPuff(wp.x + backX * 0.35 + backZ * out,
+            wp.z + backZ * 0.35 - backX * out);
         }
         if (markLen[i] >= target && pts.length >= 2) {
           addMark(skidApi.strip(pts, MARK_WIDTH, 0.6));
-          markPts[i] = [pts[pts.length - 1]];
+          /* Keep the last 0.45 m: the next piece's end fade then lands
+             exactly on this one's, and two complementary smoothstep
+             fades sum to full density instead of leaving a pale joint
+             that reads as a dashed trail on grass. */
+          var keep = [pts[pts.length - 1]], back = 0;
+          for (var k = pts.length - 2; k >= 0 && back < 0.45; k--) {
+            back += Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]);
+            keep.unshift(pts[k]);
+          }
+          markPts[i] = keep;
           markLen[i] = 0;
         }
       } else if (markPts[i].length) {
