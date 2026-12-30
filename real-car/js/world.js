@@ -111,7 +111,7 @@
  *     same time. The lamp materials (userData.lamps of each
  *     street.trafficLight) are switched by this file's own frame tick.
  *   - The sun (RC.core.sun) follows the player car so the shadow camera
- *     (±130 m) covers the area being driven; shadow.normalBias = 0.08
+ *     (±130 m) covers the area being driven; shadow.normalBias = 0.25
  *     (model convention); fog/sky/ambient from
  *     RC.data.atmosphere. The sun ANGLE is a shared input: when the day
  *     cycle module (RC.daycycle) is present, followSun reads its
