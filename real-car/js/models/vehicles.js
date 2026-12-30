@@ -425,13 +425,48 @@
     return hits.length ? hits[0].point.y : null;
   }
 
+  /* The police scan bakes dents and ragged paint into the door texture.
+     Lay the livery out in the packed body's local metres so it stays
+     continuous across UV seams and the clipped arrest doorway. */
+  function cruiserPaint(shader) {
+    shader.vertexShader = 'varying vec3 cruiserPos;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n cruiserPos = position;');
+    shader.fragmentShader = 'varying vec3 cruiserPos;\n' + shader.fragmentShader.replace(
+      '#include <map_fragment>', `#include <map_fragment>
+      float side = abs(cruiserPos.x);
+      float along = cruiserPos.z;
+      float up = cruiserPos.y + 0.764;
+      if (side > 0.58 && along > -1.1 && along < 1.14 && up > 0.23 && up < 1.36) {
+        vec3 paint = vec3(0.022, 0.030, 0.042);
+        float front = along + 0.855;
+        float rear = along - 0.19;
+        float edge = min(front, -rear);
+        float sill = 0.924 + 0.015 * along;
+        if (up < sill) {
+          float panel = smoothstep(0.0, 0.014, edge) * smoothstep(0.29, 0.305, up);
+          paint = mix(paint, vec3(0.79, 0.84, 0.86), panel);
+          if (abs(up - 0.825) < 0.016 && (abs(along - 0.023) < 0.08 || abs(along - 0.827) < 0.08))
+            paint = vec3(0.012);
+          if (abs(up - 0.34) < 0.015) paint *= 0.5;
+        } else {
+          float glass = min(along + 0.87 - 1.21 * (up - sill), 1.055 - along - 0.64 * (up - sill));
+          glass = min(glass, min(1.295 - up, up - sill));
+          bool pillar = up > 1.295 || along > 1.045 - 0.64 * (up - sill);
+          vec3 frame = pillar ? vec3(0.82) : paint;
+          paint = mix(frame, vec3(0.016, 0.028, 0.044), smoothstep(0.0, 0.018, min(glass, abs(rear) - 0.055)));
+        }
+        float mask = smoothstep(0.58, 0.63, side) * smoothstep(0.0, 0.1, min(along + 1.1, 1.14 - along));
+        diffuseColor.rgb = mix(diffuseColor.rgb, paint, mask);
+      }`);
+  }
+
   /* Roof light bar whose materials traffic.js flashLights alternates.
    * The scanned models carry their own molded light bar, so the roof is
    * scanned for a raised platform first and the boxes are set ON it; a
    * single mid ray used to land on the windshield rake or the bar top,
    * leaving the boxes floating over the curved roof. Without a molded
    * bar the boxes sit on the roof under the bar line. */
-  function addPackedLightbar(group, model) {
+  function addPackedLightbar(group, model, police) {
     group.updateMatrixWorld(true);
     var bounds = new THREE.Box3().setFromObject(group);
     var size = bounds.getSize(new THREE.Vector3());
@@ -491,12 +526,23 @@
     if (barY === null) barY = bounds.max.y - 0.02;
     var bar = new THREE.Group();
     bar.name = 'lightbar';
+    var lensHeight = 0.10;
+    if (police) {
+      /* The scan flares past the ray samples at both ends. Enclose
+         the original lenses with a low, continuous mounting rail. */
+      halfW = Math.max(halfW, 0.55);
+      barDepth = Math.max(barDepth, 0.44);
+      barY -= 0.09;
+      lensHeight = 0.12;
+      box(bar, 2 * halfW + 0.025, 0.10, barDepth + 0.025,
+        material(0x222932, 0.58, 0.18), 0, -0.10, 0, 'siren-mount');
+    }
     bar.position.set(0, barY, barZ);
     var red = emissive(0x3a0d0d, 0xff2a1a);
     var blue = emissive(0x0d1a3a, 0x2a5aff);
     var boxW = Math.max(0.2, halfW - 0.03);
-    box(bar, boxW, 0.10, barDepth, red, -(halfW / 2 + 0.015), 0, 0, 'lightbar-red');
-    box(bar, boxW, 0.10, barDepth, blue, halfW / 2 + 0.015, 0, 0, 'lightbar-blue');
+    box(bar, boxW, lensHeight, barDepth, red, -(halfW / 2 + 0.015), 0, 0, 'lightbar-red');
+    box(bar, boxW, lensHeight, barDepth, blue, halfW / 2 + 0.015, 0, 0, 'lightbar-blue');
     group.add(bar);
     group.userData.lightbar = { red: red, blue: blue };
     group.userData.lightbarGroup = bar;
@@ -548,7 +594,12 @@
         wheels.push(holder);
       });
     group.userData.wheels = wheels;
-    if (opts.lightbar) addPackedLightbar(group, model);
+    if (opts.lightbar) {
+      if (modelName === 'police') model.traverse(function (o) {
+        if (o.isMesh && o.name === 'body') o.material.onBeforeCompile = cruiserPaint;
+      });
+      addPackedLightbar(group, model, modelName === 'police');
+    }
     if (opts.beacons) addPackedBeacons(group, model);
     var finished = packedFinish(group, outName);
     /* The player car's rear-lamp refinement (sedan.js), applied at build
