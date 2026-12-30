@@ -82,11 +82,14 @@
  *   witnesses for the police rules. A hit walker stops walking and its
  *   userData.onShot hook starts a flee wave; independently, every
  *   increment of RC.weapons.state.shotsFired starts a flee wave for
- *   walkers near the player. Fleeing walkers run along their route
- *   away from the player at run speed for a few seconds, then resume
- *   the walk with the lane. Every turn round (flee start, flee end)
+ *   walkers near the player. Fleeing walkers run away from the danger at
+ *   run speed for a few seconds, then resume the walk with the lane. Both
+ *   directions are scored over the whole flee distance, including corner,
+ *   crossing and walk-off paths. Every turn round (flee start, flee end)
  *   mirrors the segment — the waypoint headed to becomes the new
- *   origin and the progress becomes 1-t — so a turn never jumps.
+ *   origin and the progress becomes 1-t — so a turn never jumps. If neither
+ *   sidewalk path stays clear, the walker runs straight away and despawns
+ *   out of sight.
  * - No interaction beyond the existing collision rules: walkers do not
  *   collide with the car or with each other.
  *
@@ -107,6 +110,7 @@ RC.pedestrians = (function () {
   var RUN_SPEED = 3.6;       /* m/s, fleeing */
   var FLEE_SECONDS = 6;      /* how long a flee wave lasts */
   var FLEE_RADIUS = 30;      /* m from the player or the victim */
+  var FLEE_LEAN = 0.20;      /* rad, forward lean around the feet while running */
   var NEAR_TARGET = 20;      /* walkers wanted in view, near */
   var NEAR_WINDOW = 130;     /* m: the near window around the player */
   var MAX_WALKERS = 32;      /* hard cap on live walkers */
@@ -136,10 +140,421 @@ RC.pedestrians = (function () {
       '-1': { spine: 0.09, legs: -0.10, arms: -0.24, lift: 0.2249 }
     },
     'pedestrian-1': {
-      '1': { spine: -0.12, legs: 0.12, arms: 0.22, lift: 0.2200 },
-      '-1': { spine: 0.07, legs: -0.12, arms: -0.23, lift: 0.2059 }
+      /* folderRX/folderRY turn the carried folder flat through its own
+         bone; the arm itself keeps the plain arms hinge like every
+         other figure. folderRX = the old armRX - arms, so the folder's
+         final placement is unchanged. */
+      '1': { spine: -0.12, legs: 0.12, arms: 0.22, folderRX: -0.05, folderRY: -1.6703, lift: 0.2200 },
+      '-1': { spine: 0.07, legs: -0.12, arms: -0.23, folderRX: 0.06, folderRY: 1.4213, lift: 0.2056 }
     }
   };
+
+  /* Packed vertex ranges for the folder carried on the right arm. */
+  var FOLDER_VERTEX_RANGES =
+    '5-62,159-200,202-271,275-280,282-295,3400-3513,3734-3736,3738-3741,3743-3748,3778-3784,' +
+    '3788-3790,3794-3807,3821-3839,3883-3893,3957-3976,4016-4025,4027-4030,4092,4097-4103,' +
+    '4265-4272,4318-4324,4389,4391-4397,4418-4426,4428-4430,4434-4436,4439,4444-4446,' +
+    '4449-4456,4459-4468,4470-4472,4476-4496,4498,4500-4501,4503-4504,4521,4526-4532,4649,' +
+    '4653-4720,4722,4775-4807,4810-4811,4814-4816,4821-4823,4825,4867-4875,4877-4880,' +
+    '4882-4883,4978-5039,5041,5043,5055,5058-5061,5063,5068-5128,5131-5132,5137-5140,5142,' +
+    '5144-5146,5148,5159-5164,5170,5172,5176,5219,5221,5235-5237,5258-5264,5277-5280,' +
+    '5282-5285,5288,5308-5322,5341-5350,5352-5355,5361-5363,5365,5368,5383,5393,' +
+    /* loose folder corners */
+    '272-274,3737,3742,3785-3787,3791-3793,3808-3809,4876,5040,5042,5056-5057,5129-5130,5281';
+  var folderVertices = {};
+  var maxFolderVertex = 0;
+  FOLDER_VERTEX_RANGES.split(',').forEach(function (range) {
+    var ends = range.split('-');
+    var first = Number(ends[0]), last = Number(ends[1] || ends[0]);
+    for (var i = first; i <= last; i++) folderVertices[i] = true;
+    if (last > maxFolderVertex) maxFolderVertex = last;
+  });
+
+  /* ---- carried-folder surgery (pedestrian-1 only) -------------------
+   * The packed folder carrier is ONE skin: the jacket surface ends at a
+   * rim on her right side and the folder surface continues from that
+   * same rim through position-duplicate vertices and a handful of
+   * mixed folder/body triangles. Binding the folder to a bone of its
+   * own therefore tears the body open unless the seam is rebuilt:
+   * - the mixed triangles are dropped, so no triangle spans the folder
+   *   bone and the body any more and nothing can streak;
+   * - the opening the folder leaves behind is closed from the body rim:
+   *   position-welded boundary cycles are filled with ear-clipped triangles,
+   *   with a center fan only for a concave leftover. Cap vertices keep the
+   *   rim's skin weights and wear the coat navy; their normals are averaged
+   *   from the cap faces so the closed opening reads as coat, not a hole.
+   * The result is identical for every walker of the model, so it is
+   * computed once per model and applied to each cloned geometry. */
+  var folderSurgeryCache = {};
+
+  function folderSurgery(name, geo, skinIndex, skinWeight) {
+    var pos = geo.getAttribute('position');
+    var nrm = geo.getAttribute('normal');
+    var uv = geo.getAttribute('uv');
+    var index = geo.getIndex();
+    if (!pos || !nrm || !uv || !index) return;
+    var v0 = pos.count, t0 = index.count / 3;
+    var key = name + ':' + v0;
+    var cached = folderSurgeryCache[key];
+    if (!cached) {
+      cached = computeFolderSurgery(pos, nrm, index, v0, t0,
+        skinIndex, skinWeight);
+      if (!cached) return;               /* unexpected mesh: leave it */
+      folderSurgeryCache[key] = cached;
+    }
+    /* apply: rebuilt index plus the appended vertices */
+    var P = [], N = [], U = [];
+    for (var i = 0; i < v0; i++) {
+      P.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+      N.push(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+      U.push(uv.getX(i), uv.getY(i));
+    }
+    var add = cached.add;
+    for (var j = 0; j < add.length; j++) {
+      P.push(add[j].p[0], add[j].p[1], add[j].p[2]);
+      N.push(add[j].n[0], add[j].n[1], add[j].n[2]);
+      U.push(add[j].u[0], add[j].u[1]);
+      for (var k = 0; k < 4; k++) {
+        skinIndex.push(add[j].si[k]);
+        skinWeight.push(add[j].sw[k]);
+      }
+    }
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+    geo.setIndex(new THREE.Uint16BufferAttribute(cached.index, 1));
+  }
+
+  function computeFolderSurgery(pos, nrm, index, v0, t0,
+      skinIndex, skinWeight) {
+    var isFolder = function (i) { return folderVertices[i] === true; };
+    if (v0 <= maxFolderVertex || v0 + 1024 >= 65536) return null;
+    var ix = index.array;
+    var cls = new Array(t0);
+    for (var t = 0; t < t0; t++) {
+      var n = (isFolder(ix[t * 3]) ? 1 : 0) + (isFolder(ix[t * 3 + 1]) ? 1 : 0) +
+        (isFolder(ix[t * 3 + 2]) ? 1 : 0);
+      cls[t] = n === 3 ? 'F' : n === 0 ? 'B' : 'M';
+    }
+    var canon = {}, rep = new Array(v0);
+    var pkey = function (i) {
+      return pos.getX(i).toFixed(4) + ',' + pos.getY(i).toFixed(4) + ',' +
+        pos.getZ(i).toFixed(4);
+    };
+    for (var i = 0; i < v0; i++) {
+      var k = pkey(i);
+      if (!(k in canon) || (isFolder(canon[k]) && !isFolder(i))) canon[k] = i;
+    }
+    for (var i2 = 0; i2 < v0; i2++) rep[i2] = canon[pkey(i2)];
+    var fmin = [1e9, 1e9, 1e9], fmax = [-1e9, -1e9, -1e9];
+    for (var f = 0; f < v0; f++) {
+      if (!isFolder(f)) continue;
+      var fp = [pos.getX(f), pos.getY(f), pos.getZ(f)];
+      for (var fc = 0; fc < 3; fc++) {
+        if (fp[fc] < fmin[fc]) fmin[fc] = fp[fc];
+        if (fp[fc] > fmax[fc]) fmax[fc] = fp[fc];
+      }
+    }
+    var edgeKey = function (a, b) { return a < b ? a + '_' + b : b + '_' + a; };
+    var directed = {};
+    for (var e0 = 0; e0 < t0; e0++) {
+      if (cls[e0] !== 'B') continue;
+      for (var e1 = 0; e1 < 3; e1++) {
+        var ea = rep[ix[e0 * 3 + e1]], eb = rep[ix[e0 * 3 + (e1 + 1) % 3]];
+        if (ea === eb) continue;
+        if (directed[eb + '_' + ea]) delete directed[eb + '_' + ea];
+        else directed[ea + '_' + eb] = [ea, eb];
+      }
+    }
+    var adj = {}, unused = {}, bodyDir = {};
+    Object.keys(directed).forEach(function (key) {
+      var e = directed[key], a = e[0], b = e[1], k = edgeKey(a, b);
+      unused[k] = true; bodyDir[k] = e;
+      (adj[a] = adj[a] || []).push({ to: b, key: k });
+      (adj[b] = adj[b] || []).push({ to: a, key: k });
+    });
+    var walks = [];
+    for (var walkGuard = 0; walkGuard < 100; walkGuard++) {
+      var firstKey = null;
+      for (var uk in unused) { firstKey = uk; break; }
+      if (!firstKey) break;
+      var start = Number(firstKey.split('_')[0]), at = start;
+      var walk = [], closed = false;
+      for (var step = 0; step < 1000; step++) {
+        var options = adj[at] || [], chosen = null;
+        for (var o = 0; o < options.length; o++) {
+          if (unused[options[o].key]) { chosen = options[o]; break; }
+        }
+        if (!chosen) break;
+        delete unused[chosen.key];
+        walk.push(at); at = chosen.to;
+        if (at === start) { closed = true; break; }
+      }
+      if (!closed) return null;
+      walks.push(walk);
+    }
+    function splitWalk(input) {
+      var walk = input.slice(), out = [];
+      for (var guard = 0; guard < 100; guard++) {
+        var first = {}, split = null;
+        for (var j = 0; j < walk.length; j++) {
+          var v = walk[j];
+          if (first[v] !== undefined) {
+            if (j - first[v] >= 3) { split = [first[v], j]; break; }
+          } else first[v] = j;
+        }
+        if (!split) break;
+        var si = split[0], sj = split[1];
+        out.push(walk.slice(si, sj));
+        walk.splice(si + 1, sj - si);
+      }
+      if (walk.length >= 3) out.push(walk);
+      return out;
+    }
+    var cycles = [], margin = 0.1;
+    walks.forEach(function (walk) {
+      splitWalk(walk).forEach(function (cycle) {
+        var inside = true;
+        cycle.forEach(function (v) {
+          var p = [pos.getX(v), pos.getY(v), pos.getZ(v)];
+          for (var c = 0; c < 3; c++) {
+            if (p[c] < fmin[c] - margin || p[c] > fmax[c] + margin) inside = false;
+          }
+        });
+        if (!inside || cycle.length < 3) return;
+        var agree = 0;
+        for (var ci = 0; ci < cycle.length; ci++) {
+          var a = cycle[ci], b = cycle[(ci + 1) % cycle.length];
+          var d = bodyDir[edgeKey(a, b)];
+          if (d && d[0] === a && d[1] === b) agree++;
+        }
+        if (agree * 2 > cycle.length) cycle.reverse();
+        cycles.push(cycle);
+      });
+    });
+    if (!cycles.length) return null;
+    var NAVY_U = 0.4424, NAVY_V = 0.4463;
+    var add = [], capIndex = [];
+    function copiedWeights(v) {
+      var si = [], sw = [];
+      for (var k = 0; k < 4; k++) {
+        si.push(skinIndex[v * 4 + k]); sw.push(skinWeight[v * 4 + k]);
+      }
+      return { si: si, sw: sw };
+    }
+    function blendedWeights(cycle, p) {
+      var sums = [0, 0, 0, 0, 0, 0];
+      cycle.forEach(function (v) {
+        var dx = pos.getX(v) - p[0], dy = pos.getY(v) - p[1], dz = pos.getZ(v) - p[2];
+        var w = 1 / (dx * dx + dy * dy + dz * dz + 1e-5);
+        for (var k = 0; k < 4; k++) {
+          var bone = skinIndex[v * 4 + k];
+          sums[bone] += skinWeight[v * 4 + k] * w;
+        }
+      });
+      var order = [0, 1, 2, 3, 4, 5];
+      order.sort(function (a, b) { return sums[b] - sums[a]; });
+      var sum = sums[order[0]] + sums[order[1]] + sums[order[2]] + sums[order[3]];
+      if (!(sum > 0)) return copiedWeights(cycle[0]);
+      var si = [], sw = [];
+      for (var k = 0; k < 4; k++) {
+        si.push(order[k]); sw.push(sums[order[k]] / sum);
+      }
+      return { si: si, sw: sw };
+    }
+    function addVertex(p, weights) {
+      var ni = v0 + add.length;
+      add.push({ p: p, n: [0, 0, 0], u: [NAVY_U, NAVY_V], si: weights.si, sw: weights.sw });
+      return ni;
+    }
+    function centroid(cycle) {
+      var c = [0, 0, 0];
+      cycle.forEach(function (v) {
+        c[0] += pos.getX(v) / cycle.length;
+        c[1] += pos.getY(v) / cycle.length;
+        c[2] += pos.getZ(v) / cycle.length;
+      });
+      return c;
+    }
+    function eigenSym(matrix) {
+      var a = matrix.map(function (row) { return row.slice(); });
+      var v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+      for (var iteration = 0; iteration < 100; iteration++) {
+        var p = 0, q = 1, largest = Math.abs(a[0][1]);
+        if (Math.abs(a[0][2]) > largest) { p = 0; q = 2; largest = Math.abs(a[0][2]); }
+        if (Math.abs(a[1][2]) > largest) { p = 1; q = 2; largest = Math.abs(a[1][2]); }
+        if (largest < 1e-12) break;
+        var theta = 0.5 * Math.atan2(2 * a[p][q], a[q][q] - a[p][p]);
+        var c = Math.cos(theta), s = Math.sin(theta);
+        var app = a[p][p], aqq = a[q][q], apq = a[p][q];
+        for (var k = 0; k < 3; k++) {
+          if (k === p || k === q) continue;
+          var akp = a[k][p], akq = a[k][q];
+          a[k][p] = a[p][k] = c * akp - s * akq;
+          a[k][q] = a[q][k] = s * akp + c * akq;
+        }
+        a[p][p] = c * c * app - 2 * s * c * apq + s * s * aqq;
+        a[q][q] = s * s * app + 2 * s * c * apq + c * c * aqq;
+        a[p][q] = a[q][p] = 0;
+        for (var row = 0; row < 3; row++) {
+          var vkp = v[row][p], vkq = v[row][q];
+          v[row][p] = c * vkp - s * vkq;
+          v[row][q] = s * vkp + c * vkq;
+        }
+      }
+      var order = [0, 1, 2].sort(function (i, j) { return a[i][i] - a[j][j]; });
+      return order.map(function (i) {
+        return { value: a[i][i], vector: [v[0][i], v[1][i], v[2][i]] };
+      });
+    }
+    function dot3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+    function makeFrame(cycle) {
+      var center = centroid(cycle), cov = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+      cycle.forEach(function (v) {
+        var d = [pos.getX(v) - center[0], pos.getY(v) - center[1], pos.getZ(v) - center[2]];
+        for (var i = 0; i < 3; i++) for (var j = 0; j < 3; j++) {
+          cov[i][j] += d[i] * d[j] / cycle.length;
+        }
+      });
+      var eig = eigenSym(cov), normal = eig[0].vector, u = eig[1].vector, v = eig[2].vector;
+      if (cycle.length === 57 || cycle.length === 64) {
+        /* These views keep the packed rim simple, so ear clipping needs no
+           center fan across the curved coat or sleeve opening. */
+        normal = cycle.length === 57 ?
+          [0.8217085768917409, -0.28194444444444455, 0.4952800671432914] :
+          [0.2640920264704561, 0.757486588731577, 0.5970506422796366];
+        var ref = Math.abs(normal[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+        u = [normal[1] * ref[2] - normal[2] * ref[1],
+          normal[2] * ref[0] - normal[0] * ref[2],
+          normal[0] * ref[1] - normal[1] * ref[0]];
+        var ul = Math.sqrt(dot3(u, u)) || 1;
+        u = [u[0] / ul, u[1] / ul, u[2] / ul];
+        v = [normal[1] * u[2] - normal[2] * u[1],
+          normal[2] * u[0] - normal[0] * u[2],
+          normal[0] * u[1] - normal[1] * u[0]];
+      } else if (normal[0] < 0) normal = [-normal[0], -normal[1], -normal[2]];
+      var proj = cycle.map(function (vert) {
+        var d = [pos.getX(vert) - center[0], pos.getY(vert) - center[1], pos.getZ(vert) - center[2]];
+        return [dot3(d, u), dot3(d, v)];
+      });
+      var area = 0;
+      for (var i = 0; i < proj.length; i++) {
+        var a = proj[i], b = proj[(i + 1) % proj.length];
+        area += a[0] * b[1] - b[0] * a[1];
+      }
+      return { center: center, u: u, v: v, proj: proj, area: area / 2, normal: normal };
+    }
+    function orient2(a, b, c) {
+      return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    }
+    function insideTriangle(p, a, b, c) {
+      return orient2(a, b, p) >= -1e-10 && orient2(b, c, p) >= -1e-10 &&
+        orient2(c, a, p) >= -1e-10;
+    }
+    function earClip(proj, work) {
+      var triangles = [];
+      while (work.length > 3) {
+        var clipped = false;
+        for (var k = 0; k < work.length; k++) {
+          var ia = work[(k + work.length - 1) % work.length], ib = work[k];
+          var ic = work[(k + 1) % work.length];
+          var a = proj[ia], b = proj[ib], c = proj[ic];
+          if (orient2(a, b, c) <= 1e-10) continue;
+          var contains = false;
+          for (var q = 0; q < work.length; q++) {
+            var iq = work[q];
+            if (iq === ia || iq === ib || iq === ic) continue;
+            if (insideTriangle(proj[iq], a, b, c)) { contains = true; break; }
+          }
+          if (contains) continue;
+          triangles.push([ia, ib, ic]); work.splice(k, 1); clipped = true; break;
+        }
+        if (!clipped) break;
+      }
+      return triangles;
+    }
+    cycles.forEach(function (cycle) {
+      var rim = cycle.map(function (v) {
+        return addVertex([pos.getX(v), pos.getY(v), pos.getZ(v)], copiedWeights(v));
+      });
+      var frame = makeFrame(cycle);
+      rim.forEach(function (index, i) {
+        var source = cycle[i], e = add[index - v0];
+        e.n[0] = nrm.getX(source); e.n[1] = nrm.getY(source); e.n[2] = nrm.getZ(source);
+      });
+      if (cycle.length === 3) {
+        capIndex.push(rim[0], rim[1], rim[2]);
+        return;
+      }
+      var work = cycle.map(function (v, i) { return i; });
+      if (frame.area < 0) work.reverse();
+      var triangles = Math.abs(frame.area) > 1e-12 ? earClip(frame.proj, work) : [];
+      var mid = -1, centerLocal = -1;
+      if (work.length === 3) {
+        triangles.push(work.slice());
+      } else if (work.length > 3) {
+        var remaining = work.map(function (i) { return cycle[i]; });
+        var center = centroid(remaining);
+        mid = addVertex(center, blendedWeights(remaining, center));
+        var cn = [0, 0, 0];
+        rim.forEach(function (index) {
+          var e = add[index - v0];
+          cn[0] += e.n[0]; cn[1] += e.n[1]; cn[2] += e.n[2];
+        });
+        var cl = Math.sqrt(cn[0] * cn[0] + cn[1] * cn[1] + cn[2] * cn[2]);
+        if (cl > 1e-8) { cn[0] /= cl; cn[1] /= cl; cn[2] /= cl; } else cn = frame.normal;
+        var ce = add[mid - v0]; ce.n[0] = cn[0]; ce.n[1] = cn[1]; ce.n[2] = cn[2];
+        centerLocal = frame.proj.length;
+        var d = [center[0] - frame.center[0], center[1] - frame.center[1], center[2] - frame.center[2]];
+        frame.proj.push([dot3(d, frame.u), dot3(d, frame.v)]);
+        for (var i = 0; i < work.length; i++) {
+          triangles.push([work[i], work[(i + 1) % work.length], centerLocal]);
+        }
+      }
+      var desired = frame.area < 0 ? -1 : 1;
+      triangles.forEach(function (tri) {
+        var turn = orient2(frame.proj[tri[0]], frame.proj[tri[1]], frame.proj[tri[2]]);
+        if (turn * desired < 0) { var swap = tri[1]; tri[1] = tri[2]; tri[2] = swap; }
+        capIndex.push(tri[0] === centerLocal ? mid : rim[tri[0]],
+          tri[1] === centerLocal ? mid : rim[tri[1]],
+          tri[2] === centerLocal ? mid : rim[tri[2]]);
+      });
+    });
+    /* Average the cap's own face normals. The rim normals above are only
+       a direction reference: using them unchanged makes the large triangles
+       read as dark folds when the carrier is lying down. */
+    var capSums = {};
+    for (var ct = 0; ct < capIndex.length; ct += 3) {
+      var ca = capIndex[ct], cb = capIndex[ct + 1], cc = capIndex[ct + 2];
+      if (ca < v0 || cb < v0 || cc < v0) continue;
+      var ea = add[ca - v0], eb = add[cb - v0], ec = add[cc - v0];
+      var ux = eb.p[0] - ea.p[0], uy = eb.p[1] - ea.p[1], uz = eb.p[2] - ea.p[2];
+      var vx = ec.p[0] - ea.p[0], vy = ec.p[1] - ea.p[1], vz = ec.p[2] - ea.p[2];
+      var fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
+      var fl = Math.sqrt(fx * fx + fy * fy + fz * fz);
+      if (!(fl > 1e-12)) continue;
+      fx /= fl; fy /= fl; fz /= fl;
+      var rx = ea.n[0] + eb.n[0] + ec.n[0];
+      var ry = ea.n[1] + eb.n[1] + ec.n[1];
+      var rz = ea.n[2] + eb.n[2] + ec.n[2];
+      if (fx * rx + fy * ry + fz * rz < 0) { fx = -fx; fy = -fy; fz = -fz; }
+      [ca, cb, cc].forEach(function (vi) {
+        var sum = capSums[vi] || (capSums[vi] = [0, 0, 0]);
+        sum[0] += fx; sum[1] += fy; sum[2] += fz;
+      });
+    }
+    Object.keys(capSums).forEach(function (key) {
+      var e = add[key - v0], sum = capSums[key];
+      var l = Math.sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
+      if (l > 1e-12) { e.n[0] = sum[0] / l; e.n[1] = sum[1] / l; e.n[2] = sum[2] / l; }
+    });
+    var newIndex = capIndex.slice();
+    for (var t5 = 0; t5 < t0; t5++) {
+      if (cls[t5] === 'M') continue;
+      newIndex.push(ix[t5 * 3], ix[t5 * 3 + 1], ix[t5 * 3 + 2]);
+    }
+    return { index: newIndex, add: add };
+  }
 
   /* Spawn probability per slot, by road class: city busy, country
    * visibly fewer (proportionally random per road type). */
@@ -153,6 +568,7 @@ RC.pedestrians = (function () {
 
   var walkers = [];        /* live walker records */
   var occupied = {};       /* slot id -> true while a walker holds it */
+  var bailoutSerial = 0;
   var routes = null;       /* [{ route, slots: [slotId...] }] lazy cache */
   var lastShots = null;    /* shotsFired baseline for the flee watch */
   var time = 0;
@@ -519,18 +935,31 @@ RC.pedestrians = (function () {
     armR.name = 'arm-r';
     armR.position.set(shoulderX, shoulderY - hipY, 0);
     spine.add(armR);
-    var bones = [spine, legL, legR, armL, armR];
+    /* the folder carrier gets a sixth bone for the folder itself,
+       under armR at the same origin: the fall can then turn the
+       folder flat without rolling the arm (which tore the body) */
+    var folderBone = null;
+    if (root.name === 'pedestrian-1') {
+      folderBone = new THREE.Bone();
+      folderBone.name = 'folder';
+      armR.add(folderBone);
+    }
+    var bones = folderBone ?
+      [spine, legL, legR, armL, armR, folderBone] :
+      [spine, legL, legR, armL, armR];
+    var folderBoneIndex = folderBone ? 5 : -1;
     /* weights, the same bands as the player figure: legs blend in
        over a 0.1 H band around the hip and split left/right smoothly
        across the middle; arms blend in by distance from the middle,
        gated above the shoes so the feet stay with the legs (the hands
        hang at |x| 0.22-0.34, clear of the thighs at 0.20); everything
-       else rides the spine */
+       else rides the spine, except the carried folder on its own bone */
     var pos = geo.getAttribute('position');
     var band = 0.05 * H;
     var skinIndex = [], skinWeight = [];
-    for (var i = 0; i < pos.count; i++) {
-      var x = pos.getX(i), y = pos.getY(i);
+    /* the weight bands as a function of position, so welded vertices
+       always receive the same influences */
+    function weightsAt(x, y) {
       var wArm = smoothstep(-0.30, -0.22, y) *
         smoothstep(0.20, 0.24, Math.abs(x));
       var wLeg = smoothstep(hipY + band, hipY - band, y) * (1 - wArm);
@@ -542,11 +971,31 @@ RC.pedestrians = (function () {
       order.sort(function (a, b) { return w[b] - w[a]; });
       var sum = w[order[0]] + w[order[1]] + w[order[2]] + w[order[3]];
       if (!(sum > 0)) { order = [0, 1, 2, 3]; w[0] = 1; sum = 1; }
+      var si = [], sw = [];
       for (var k = 0; k < 4; k++) {
-        skinIndex.push(order[k]);
-        skinWeight.push(w[order[k]] / sum);
+        si.push(order[k]);
+        sw.push(w[order[k]] / sum);
+      }
+      return { si: si, sw: sw };
+    }
+    for (var i = 0; i < pos.count; i++) {
+      var x = pos.getX(i), y = pos.getY(i);
+      if (folderBone && folderVertices[i]) {
+        /* The carried folder follows its own bone so the fall can turn
+           it flat without rolling the arm. */
+        skinIndex.push(folderBoneIndex, 0, 0, 0);
+        skinWeight.push(1, 0, 0, 0);
+        continue;
+      }
+      var wv = weightsAt(x, y);
+      for (var wk = 0; wk < 4; wk++) {
+        skinIndex.push(wv.si[wk]);
+        skinWeight.push(wv.sw[wk]);
       }
     }
+    /* rebuild the folder seam (mixed triangles dropped, body opening
+       capped) before the skin attributes are set */
+    if (folderBone) folderSurgery(root.name, geo, skinIndex, skinWeight);
     geo.setAttribute('skinIndex',
       new THREE.Uint16BufferAttribute(skinIndex, 4));
     geo.setAttribute('skinWeight',
@@ -576,16 +1025,18 @@ RC.pedestrians = (function () {
        wide, so its swing caps lower; the trousered variant takes the
        full player-figure swing */
     return { spine: spine, legL: legL, legR: legR, armL: armL, armR: armR,
+      folder: folderBone,
       maxSwing: root.name === 'pedestrian-1' ? 0.32 : 0.55 };
   }
 
-  function buildWalker(slotId, entry, wpIndex, x, z) {
+  function buildWalker(slotId, entry, wpIndex, x, z, role) {
     var route = entry.route;
     var characters = RC.models && RC.models.characters;
     if (!characters || typeof characters.pedestrian !== 'function') {
       return null;
     }
-    var officer = hash01(slotId + '|officer') < OFFICER_SHARE;
+    var officer = role ? role === 'officer' :
+      hash01(slotId + '|officer') < OFFICER_SHARE;
     /* Officers walk as the realistic packed figure in a dark uniform:
        the packed colormap is repainted once into a shared dark-navy
        texture (green and blue cloth pixels become navy, skin stays),
@@ -595,6 +1046,7 @@ RC.pedestrians = (function () {
     var root = characters.pedestrian(officer ? 0 :
       (hash01(slotId + '|variant') < 0.5 ? 0 : 1));
     if (!root) return null;
+    root.rotation.order = 'YXZ'; /* keep the run lean local to the facing direction */
 
     /* the walk rig on the packed figure (the primitive box figure
        keeps its bob only); bound while the root still stands at the
@@ -647,10 +1099,13 @@ RC.pedestrians = (function () {
       downAt: 0,
       fall: null,
       fleeUntil: 0,
+      fleeX: 0,
+      fleeZ: 0,
+      lean: 0,
       phase: hash01(slotId + '|phase') * Math.PI * 2,
       age: 0,
       corners: 0,
-      transition: null,       /* corner walk: { pts, i, entry } */
+      transition: null,       /* corner walk: { pts, seg, t, dir, entry, from } */
       exit: null,             /* straight out of sight: { dx, dz, until, switchTo } */
       dead: false,
       groundY: surfaceY(x, z),
@@ -662,6 +1117,8 @@ RC.pedestrians = (function () {
     root.userData.onShot = function (info) {
       walker.down = true;
       walker.downAt = time;
+      walker.lean = 0;
+      root.rotation.x = 0; /* do not carry the run lean into the measured fall */
       root.position.y = walker.groundY; /* the fall starts from the surface */
       var dx = info && info.x || 0, dz = info && info.z || 0;
       var len = Math.sqrt(dx * dx + dz * dz) || 1;
@@ -672,10 +1129,14 @@ RC.pedestrians = (function () {
       var pose = poses && poses[side] ||
         { spine: 0, legs: 0, arms: 0, lift: FALL_LIFT };
       var from = {};
-      ['spine', 'legL', 'legR', 'armL', 'armR'].forEach(function (name) {
+      ['spine', 'legL', 'legR', 'armL', 'armR', 'folder'].forEach(function (name) {
         from[name] = walker.rig && walker.rig[name] ? walker.rig[name].rotation.x : 0;
       });
-      walker.fall = { dx: dx, dz: dz, pose: pose, from: from };
+      var fromY = {
+        armR: walker.rig && walker.rig.armR ? walker.rig.armR.rotation.y : 0,
+        folder: walker.rig && walker.rig.folder ? walker.rig.folder.rotation.y : 0
+      };
+      walker.fall = { dx: dx, dz: dz, pose: pose, from: from, fromY: fromY };
       fleeWave(walker.x, walker.z);
     };
 
@@ -1088,7 +1549,7 @@ RC.pedestrians = (function () {
           }
         }
       }
-      w.transition = { pts: pts, i: 0, entry: pick };
+      startTransition(w, pts, pick);
       return;
     }
     /* no route starts there: the opposite side of the same edge starts
@@ -1101,7 +1562,7 @@ RC.pedestrians = (function () {
           e.startNode === endNode) { opp = e; break; }
     }
     if (opp) {
-      w.transition = { pts: [opp.route.waypoints[0]], i: 0, entry: opp };
+      startTransition(w, [opp.route.waypoints[0]], opp);
       return;
     }
     /* nothing continues: walk straight on, out of the player's sight,
@@ -1122,51 +1583,379 @@ RC.pedestrians = (function () {
     bone.rotation.x = from + (target - from) * k;
   }
 
+  function restBoneY(w, name, target, k) {
+    var bone = w.rig && w.rig[name];
+    if (!bone || !w.fall) return;
+    var from = w.fall.fromY && w.fall.fromY[name] || 0;
+    bone.rotation.y = from + (target - from) * k;
+  }
+
+  function tipBlastFall(w, k) {
+    var fall = w.fall;
+    var angle = Math.PI / 2 * k;
+    var delta = angle - (fall.angle || 0);
+    if (!(delta > 0)) return;
+    if (!fall.axis) {
+      var axis = new THREE.Vector3(0, 1, 0).cross(
+        new THREE.Vector3(fall.dx, 0, fall.dz));
+      if (axis.lengthSq() < 1e-6) axis.set(1, 0, 0);
+      axis.normalize();
+      fall.axis = axis;
+    }
+    w.root.rotateOnWorldAxis(fall.axis, delta);
+    fall.angle = angle;
+  }
+
+  function fleeState(w) {
+    return { entry: w.entry, route: w.route, seg: w.seg, t: w.t,
+      dir: w.dir, x: w.x, z: w.z };
+  }
+
+  function restoreFleeState(w, s) {
+    w.entry = s.entry;
+    w.route = s.route;
+    w.seg = s.seg;
+    w.t = s.t;
+    w.dir = s.dir;
+    w.x = s.x;
+    w.z = s.z;
+    w.transition = null;
+    w.exit = null;
+  }
+
+  /* A full path with both endpoint states, so a flee can reverse anywhere. */
+  function startTransition(w, pts, entry) {
+    var start = { x: w.x, z: w.z };
+    var end = w.route.waypoints[w.seg];
+    if (w.t === 0 && end) { start.x = end.x; start.z = end.z; }
+    var full = [start];
+    for (var i = 0; i < pts.length; i++) {
+      var p = full[full.length - 1];
+      if (dist2(p.x, p.z, pts[i].x, pts[i].z) > 1e-12) {
+        full.push({ x: pts[i].x, z: pts[i].z });
+      }
+    }
+    var from = fleeState(w);
+    from.x = start.x;
+    from.z = start.z;
+    w.transition = { pts: full, seg: 0, t: 0, dir: 1,
+      entry: entry, from: from };
+  }
+
+  function turnTransitionRound(tr) {
+    var ns = tr.t === 0 ? tr.seg : tr.seg + tr.dir;
+    var nd = -tr.dir;
+    var nt = tr.t === 0 ? 0 : 1 - tr.t;
+    if (!tr.pts[ns] || !tr.pts[ns + nd]) return false;
+    tr.seg = ns;
+    tr.t = nt;
+    tr.dir = nd;
+    return true;
+  }
+
+  function entryFleeState(entry) {
+    var p = entry.route.waypoints[0];
+    return { entry: entry, route: entry.route, seg: 0, t: 0,
+      dir: 1, x: p.x, z: p.z };
+  }
+
+  function rayPoints(w, state, dir, pts) {
+    var out = [{ x: w.x, z: w.z }];
+    var next = state.t === 0 ? state.seg + dir :
+      (dir === state.dir ? state.seg + dir : state.seg);
+    var guard = 0;
+    while (pts[next] && guard++ < pts.length + 2) {
+      out.push({ x: pts[next].x, z: pts[next].z });
+      next += dir;
+    }
+    return out;
+  }
+
+  function measurePath(pts, x, z, maxLen, extend) {
+    var out = [{ x: pts[0].x, z: pts[0].z }];
+    var length = 0;
+    var min = Math.sqrt(dist2(pts[0].x, pts[0].z, x, z));
+    function segment(a, b) {
+      var dx = b.x - a.x, dz = b.z - a.z;
+      var l2 = dx * dx + dz * dz;
+      var t = l2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / l2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      var d = Math.sqrt(dist2(a.x + dx * t, a.z + dz * t, x, z));
+      if (d < min) min = d;
+    }
+    for (var i = 1; i < pts.length && length < maxLen; i++) {
+      var a = pts[i - 1], b = pts[i];
+      var dx = b.x - a.x, dz = b.z - a.z;
+      var segLen = Math.sqrt(dx * dx + dz * dz);
+      if (segLen < 1e-9) continue;
+      if (length + segLen >= maxLen) {
+        var t = (maxLen - length) / segLen;
+        var end = { x: a.x + dx * t, z: a.z + dz * t };
+        segment(a, end);
+        out.push(end);
+        length = maxLen;
+        break;
+      }
+      segment(a, b);
+      out.push({ x: b.x, z: b.z });
+      length += segLen;
+    }
+    var last = out[out.length - 1];
+    if (extend && length < maxLen && out.length > 1) {
+      var prev = out[out.length - 2];
+      var dx2 = last.x - prev.x, dz2 = last.z - prev.z;
+      var len2 = Math.sqrt(dx2 * dx2 + dz2 * dz2) || 1;
+      var extra = { x: last.x + dx2 / len2 * (maxLen - length),
+        z: last.z + dz2 / len2 * (maxLen - length) };
+      segment(last, extra);
+      out.push(extra);
+      length = maxLen;
+      last = extra;
+    }
+    return { min: min, endD: Math.sqrt(dist2(last.x, last.z, x, z)),
+      length: length };
+  }
+
+  function endpointDirection(pts, dir) {
+    var a = dir > 0 ? pts[pts.length - 2] : pts[1];
+    var b = dir > 0 ? pts[pts.length - 1] : pts[0];
+    var dx = b.x - a.x, dz = b.z - a.z;
+    var len = Math.sqrt(dx * dx + dz * dz) || 1;
+    return { x: dx / len, z: dz / len };
+  }
+
+  function routeRay(w, dir, maxLen) {
+    var pts = w.route.waypoints;
+    var ray = rayPoints(w, w, dir, pts);
+    if (ray.length === 1) {
+      var d = endpointDirection(pts, dir);
+      ray.push({ x: w.x + d.x * maxLen, z: w.z + d.z * maxLen });
+    }
+    return ray;
+  }
+
+  function scoreRoute(w, dir, maxLen) {
+    var score = measurePath(routeRay(w, dir, maxLen), w.fleeX, w.fleeZ,
+      maxLen, true);
+    score.dir = dir;
+    return score;
+  }
+
+  function scoreBetter(a, b) {
+    if (Math.abs(a.min - b.min) > 1e-9) return a.min > b.min;
+    return a.endD > b.endD + 1e-9;
+  }
+
+  function scoreTransition(w, dir) {
+    var tr = w.transition;
+    var base = measurePath(rayPoints(w, tr, dir, tr.pts),
+      w.fleeX, w.fleeZ, RUN_SPEED * FLEE_SECONDS, false);
+    if (base.length >= RUN_SPEED * FLEE_SECONDS - 1e-9) {
+      base.dir = dir;
+      return base;
+    }
+    var end = dir > 0 ? entryFleeState(tr.entry) : fleeState(tr.from);
+    end.fleeX = w.fleeX;
+    end.fleeZ = w.fleeZ;
+    var left = RUN_SPEED * FLEE_SECONDS - base.length;
+    var f = scoreRoute(end, 1, left), b = scoreRoute(end, -1, left);
+    var best = scoreBetter(f, b) ? f : b;
+    return { min: Math.min(base.min, best.min), endD: best.endD,
+      length: RUN_SPEED * FLEE_SECONDS, dir: dir };
+  }
+
+  function chooseDirection(f, b, current) {
+    if (scoreBetter(f, b)) return 1;
+    if (scoreBetter(b, f)) return -1;
+    return current;
+  }
+
+  function setExitDirection(w, dx, dz) {
+    var len = Math.sqrt(dx * dx + dz * dz) || 1;
+    w.exit = { dx: dx / len, dz: dz / len, until: time + EXIT_SECONDS };
+  }
+
+  function setRouteDirection(w, dir) {
+    if (w.dir === dir) return;
+    if (turnRound(w) && w.dir === dir) return;
+    var ray = routeRay(w, dir, RUN_SPEED * FLEE_SECONDS);
+    if (ray.length > 1) setExitDirection(w, ray[1].x - w.x, ray[1].z - w.z);
+  }
+
+  function setTransitionDirection(w, dir) {
+    var tr = w.transition;
+    if (!tr || tr.dir === dir) return;
+    if (turnTransitionRound(tr)) return;
+    if (dir < 0) {
+      restoreFleeState(w, tr.from);
+    } else {
+      switchToEntry(w, tr.entry);
+    }
+    chooseFleeDirection(w);
+  }
+
+  function fleeStraightAway(w) {
+    var dx = w.x - w.fleeX, dz = w.z - w.fleeZ;
+    if (dx * dx + dz * dz < 1e-12) { dx = 1; dz = 0; }
+    /* Both sidewalk paths come too close: run directly away and leave
+       the route rather than following either one towards the danger. */
+    w.transition = null;
+    setExitDirection(w, dx, dz);
+  }
+
+  function chooseFleeDirection(w) {
+    if (w.transition) {
+      var tf = scoreTransition(w, 1), tb = scoreTransition(w, -1);
+      var dir = chooseDirection(tf, tb, w.transition.dir);
+      var best = dir > 0 ? tf : tb;
+      var currentD = Math.sqrt(dist2(w.x, w.z, w.fleeX, w.fleeZ));
+      if (best.min < currentD - 1.5) { fleeStraightAway(w); return; }
+      setTransitionDirection(w, dir);
+      return;
+    }
+    if (w.exit) {
+      var maxLen = RUN_SPEED * FLEE_SECONDS;
+      var ef = measurePath([{ x: w.x, z: w.z },
+        { x: w.x + w.exit.dx * maxLen, z: w.z + w.exit.dz * maxLen }],
+        w.fleeX, w.fleeZ, maxLen, false);
+      var eb = measurePath([{ x: w.x, z: w.z },
+        { x: w.x - w.exit.dx * maxLen, z: w.z - w.exit.dz * maxLen }],
+        w.fleeX, w.fleeZ, maxLen, false);
+      ef.dir = 1; eb.dir = -1;
+      if (chooseDirection(ef, eb, 1) < 0) {
+        w.exit.dx = -w.exit.dx;
+        w.exit.dz = -w.exit.dz;
+        w.exit.until = time + EXIT_SECONDS;
+      }
+      return;
+    }
+    var f = scoreRoute(w, 1, RUN_SPEED * FLEE_SECONDS);
+    var b = scoreRoute(w, -1, RUN_SPEED * FLEE_SECONDS);
+    setRouteDirection(w, chooseDirection(f, b, w.dir));
+  }
+
   function stepWalker(w, dt) {
     if (w.down) {
-      /* The root tips through the weapons module while the limbs ease
-         into the measured resting pose and the body meets the surface. */
+      /* Weapon hits tip the root in their own module; blast falls tip it
+         here while the limbs ease into the measured resting pose. */
       var k = Math.min(1, (time - w.downAt) / FALL_SECONDS);
       var liftK = Math.sin(k * Math.PI / 2);
       if (w.fall) {
+        if (w.fall.blast) tipBlastFall(w, k);
         var pose = w.fall.pose;
         restBone(w, 'spine', pose.spine, k);
         restBone(w, 'legL', pose.legs, k);
         restBone(w, 'legR', pose.legs, k);
         restBone(w, 'armL', pose.arms, k);
         restBone(w, 'armR', pose.arms, k);
+        if (pose.folderRX !== undefined) {
+          /* the folder turns flat through its own bone; the arm keeps
+             the plain hinge so the body is not torn open */
+          restBone(w, 'folder', pose.folderRX, k);
+          restBoneY(w, 'folder', pose.folderRY || 0, k);
+        }
         w.root.position.y = w.groundY + liftK * pose.lift;
       } else {
         w.root.position.y = w.groundY + liftK * FALL_LIFT;
       }
       return;
     }
+    if (w.bailout) {
+      var bail = w.bailout;
+      if (!bail.arrived) {
+        var bTarget = bail.points[bail.index];
+        var bx = bTarget.x - w.x, bz = bTarget.z - w.z;
+        var bd = Math.sqrt(bx * bx + bz * bz);
+        var bStep = Math.min(RUN_SPEED * dt, bd);
+        if (bd > 0.0001) {
+          w.x += bx / bd * bStep;
+          w.z += bz / bd * bStep;
+          faceToward(w, bx, bz);
+        }
+        if (bStep >= bd - 0.0001) {
+          w.x = bTarget.x; w.z = bTarget.z;
+          bail.index++;
+          if (bail.index >= bail.points.length) bail.arrived = true;
+        } else {
+          w.phase += RUN_SPEED * dt * BOB_RATE;
+        }
+      } else {
+        bail.stop = Math.min(1, bail.stop + dt * 5);
+      }
+      var settle = bail.arrived ? 1 - bail.stop : 1;
+      w.groundY = surfaceY(w.x, w.z);
+      w.root.position.set(w.x,
+        w.groundY + Math.abs(Math.sin(w.phase)) * BOB_HEIGHT * settle, w.z);
+      if (w.rig) {
+        var bSwing = Math.sin(w.phase) *
+          Math.min(0.55, w.rig.maxSwing || 0.55) * settle;
+        w.rig.legL.rotation.x = bSwing;
+        w.rig.legR.rotation.x = -bSwing;
+        w.rig.armL.rotation.x = -bSwing * 0.7;
+        w.rig.armR.rotation.x = bSwing * 0.7;
+      }
+      w.age += dt;
+      return;
+    }
     var fleeing = time < w.fleeUntil;
     var speed = fleeing ? RUN_SPEED : WALK_SPEED;
+    var leanTarget = fleeing ? FLEE_LEAN : 0;
+    w.lean += (leanTarget - w.lean) * Math.min(1, dt * 8);
+    w.root.rotation.x = -w.lean;
 
     if (!fleeing && w.dir === -1 && !w.transition && !w.exit) {
       turnRound(w); /* the flee is over: back with the lane */
     }
+    if (!fleeing && w.transition && w.transition.dir === -1) {
+      turnTransitionRound(w.transition);
+    }
 
     if (w.transition) {
-      /* round the corner along the chosen points: the meeting point
-         of the two sidewalk lines, or the round curb curve */
+      /* Follow the whole corner path in either direction. Its endpoints
+         restore the route state, so a flee reversal never jumps. */
       var tr = w.transition;
       var rem = speed * dt;
       var tguard = 0;
-      while (rem > 0 && tr.i < tr.pts.length && tguard++ < 64) {
-        var tp = tr.pts[tr.i];
-        var tdx = tp.x - w.x, tdz = tp.z - w.z;
+      while (tguard++ < 64) {
+        var tpts = tr.pts;
+        var ta = tpts[tr.seg], tb = tpts[tr.seg + tr.dir];
+        if (!ta || !tb) {
+          if (tr.dir < 0) {
+            if (fleeing) {
+              restoreFleeState(w, tr.from);
+              chooseFleeDirection(w);
+            } else {
+              tr.seg = 0;
+              tr.t = 0;
+              tr.dir = 1;
+              w.x = tpts[0].x;
+              w.z = tpts[0].z;
+            }
+          } else {
+            switchToEntry(w, tr.entry);
+            if (fleeing) chooseFleeDirection(w);
+          }
+          break;
+        }
+        if (!(rem > 0)) break;
+        var tdx = tb.x - ta.x, tdz = tb.z - ta.z;
         var td = Math.sqrt(tdx * tdx + tdz * tdz);
-        if (td < 1e-6) { tr.i++; continue; }
-        faceToward(w, tdx, tdz);
-        var step = Math.min(rem, td);
-        w.x += tdx / td * step;
-        w.z += tdz / td * step;
-        rem -= step;
-        if (step >= td) tr.i++;
+        if (td < 1e-6) { tr.seg += tr.dir; tr.t = 0; continue; }
+        var left = td * (1 - tr.t);
+        faceToward(w, tb.x - w.x, tb.z - w.z);
+        if (rem < left) {
+          w.x += tdx / td * rem;
+          w.z += tdz / td * rem;
+          tr.t += rem / td;
+          rem = 0;
+        } else {
+          w.x = tb.x;
+          w.z = tb.z;
+          rem -= left;
+          tr.seg += tr.dir;
+          tr.t = 0;
+        }
       }
-      if (tr.i >= tr.pts.length) switchToEntry(w, tr.entry);
     } else if (w.exit) {
       /* nothing continues past this end: walk straight on, out of
          the player's sight, and despawn there */
@@ -1184,7 +1973,10 @@ RC.pedestrians = (function () {
         if (!a || !b) {
           /* on an end waypoint: turn round on the spot (continuous at
              t = 0); this only happens to fleeing walkers */
-          if (w.t === 0) { w.dir = -w.dir; continue; }
+          if (w.t === 0) {
+            if (fleeing) { chooseFleeDirection(w); remaining = 0; break; }
+            w.dir = -w.dir; continue;
+          }
           turnRound(w);
           continue;
         }
@@ -1201,14 +1993,13 @@ RC.pedestrians = (function () {
           if (w.seg < 0) {
             /* near end while fleeing backwards: turn on the spot */
             w.seg = 0;
-            w.dir = 1;
+            if (fleeing) { w.dir = -1; chooseFleeDirection(w); }
+            else w.dir = 1;
             remaining = 0;
           } else if (w.seg >= pts.length - 1) {
             w.seg = pts.length - 1;
-            if (fleeing) {
-              w.dir = -1; /* turn on the spot, continuous at t = 0 */
-              remaining = 0;
-            } else {
+            if (fleeing) { w.dir = 1; chooseFleeDirection(w); }
+            else {
               remaining = 0;
               tryContinue(w);
               break;
@@ -1245,24 +2036,48 @@ RC.pedestrians = (function () {
     w.age += dt;
   }
 
-  function fleeWave(x, z) {
+  function fleeWave(x, z, again) {
     var until = time + FLEE_SECONDS;
     for (var i = 0; i < walkers.length; i++) {
       var w = walkers[i];
       if (w.down) continue;
       if (dist2(w.x, w.z, x, z) <= FLEE_RADIUS * FLEE_RADIUS) {
-        if (w.fleeUntil <= time && !w.transition && !w.exit) {
-          /* pick the away direction once, turning round without a jump
-             (the mirror keeps the position exactly where it is) */
-          var pts = w.route.waypoints;
-          var fwd = pts[w.seg + w.dir], back = pts[w.seg - w.dir];
-          var dFwd = fwd ? dist2(fwd.x, fwd.z, x, z) : -1;
-          var dBack = back ? dist2(back.x, back.z, x, z) : -1;
-          if (dBack > dFwd) turnRound(w);
+        /* Victim alerts turn an active flee only for a nearer, separate
+           danger. The blast or shot itself passes again=true and always
+           re-scores, even when it is farther than the previous danger. */
+        var nearer = dist2(w.fleeX, w.fleeZ, x, z) > 64 &&
+          dist2(w.x, w.z, x, z) < dist2(w.x, w.z, w.fleeX, w.fleeZ);
+        if ((w.fleeUntil <= time || again || nearer) && !w.bailout) {
+          /* Score both complete paths, not one waypoint: corners,
+             crossings and walk-offs must flee away too. */
+          w.fleeX = x;
+          w.fleeZ = z;
+          chooseFleeDirection(w);
         }
         w.fleeUntil = until;
       }
     }
+  }
+
+  function blast(x, z, radius) {
+    if (!(radius > 0)) return;
+    var r2 = radius * radius;
+    for (var i = 0; i < walkers.length; i++) {
+      var w = walkers[i];
+      if (w.dead || w.down) continue;
+      var dx = w.x - x, dz = w.z - z;
+      var d2 = dx * dx + dz * dz;
+      if (d2 > r2) continue;
+      var len = Math.sqrt(d2) || 1;
+      w.root.userData.shotDown = true;
+      w.root.userData.onShot({ x: dx / len, z: dz / len });
+      if (w.fall) {
+        w.fall.blast = true;
+        w.fall.angle = 0;
+      }
+    }
+    /* Re-score the actual blast after its victim alerts. */
+    fleeWave(x, z, true);
   }
 
   /* ---- spawning and despawning ------------------------------------ */
@@ -1405,6 +2220,65 @@ RC.pedestrians = (function () {
     contacts.instanceMatrix.needsUpdate = true;
   }
 
+  /* A burning car's driver leaves from the left door and clears the
+   * blast area before standing still. The walker list owns his contacts,
+   * blast response and round-reset disposal like every other person. */
+  function bailOut(x, z, heading, officer) {
+    var sc = scene();
+    if (!sc) return null;
+    if (walkers.length >= MAX_WALKERS) {
+      var drop = -1, dropD = -1;
+      for (var i = 0; i < walkers.length; i++) {
+        if (walkers[i].bailout) continue;
+        var d2 = dist2(walkers[i].x, walkers[i].z, x, z);
+        if (d2 > dropD) { drop = i; dropD = d2; }
+      }
+      if (drop < 0) return null;
+      removeWalker(drop);
+    }
+    var dx = -Math.cos(heading), dz = Math.sin(heading);
+    var fx = -Math.sin(heading), fz = -Math.cos(heading);
+    var sx = x + dx * 1.3, sz = z + dz * 1.3;
+    var mx = x - fx * 3 + dx * 1.3, mz = z - fz * 3 + dz * 1.3;
+    var rx = fx, rz = fz, lx = dx, lz = dz, baseX = x, baseZ = z, cls = 'street';
+    var nr = RC.world && typeof RC.world.nearestRoad === 'function' ?
+      RC.world.nearestRoad({ x: x, z: z }) : null;
+    if (nr && nr.point && nr.tangent) {
+      baseX = nr.point.x; baseZ = nr.point.z;
+      cls = nr['class'] || cls;
+      rx = nr.tangent.x; rz = nr.tangent.z;
+      if (rx * fx + rz * fz < 0) { rx = -rx; rz = -rz; }
+      lx = rz; lz = -rx;
+    }
+    var half = roadWidth(cls) / 2;
+    var offset = (cls === 'street' || cls === 'arterial') ? half + CURB_W / 2 :
+      cls === 'country' ? half + SHOULDER_W / 2 : Math.max(0.5, half - 0.5);
+    var carLat = (x - baseX) * lx + (z - baseZ) * lz;
+    var side = carLat >= 0 ? 1 : -1;
+    var delta = side * offset - carLat;
+    var back = Math.max(3, Math.sqrt(Math.max(0, 8.7 * 8.7 - delta * delta)));
+    var tx = x, tz = z;
+    for (var attempt = 0; attempt < 10; attempt++) {
+      tx = baseX + lx * side * offset - rx * back;
+      tz = baseZ + lz * side * offset - rz * back;
+      if ((cls !== 'street' && cls !== 'arterial') || surfaceY(tx, tz) === SIDEWALK_Y) break;
+      back += 1;
+    }
+    var route = { class: cls, waypoints: [
+      { x: sx, z: sz }, { x: mx, z: mz }, { x: tx, z: tz }
+    ] };
+    var id = 'bailout-' + (++bailoutSerial);
+    var w = buildWalker(id, { route: route }, 0, sx, sz,
+      officer ? 'officer' : 'civilian');
+    if (!w) return null;
+    w.bailout = { points: route.waypoints.slice(1), index: 0,
+      arrived: false, stop: 0 };
+    walkers.push(w);
+    occupied[id] = true;
+    sc.add(w.root);
+    return w;
+  }
+
   /* ---- the interface ---------------------------------------------- */
 
   function update(dt) {
@@ -1425,7 +2299,7 @@ RC.pedestrians = (function () {
     if (lastShots === null) {
       lastShots = shots;
     } else if (shots !== null && shots > lastShots) {
-      fleeWave(px, pz);
+      fleeWave(px, pz, true);
     }
     if (shots !== null) lastShots = shots;
 
@@ -1454,7 +2328,7 @@ RC.pedestrians = (function () {
         removeWalker(i);
         continue;
       }
-      if (walkers.length >= MAX_WALKERS && w.age > RECYCLE_AGE && !seen &&
+      if (!w.bailout && walkers.length >= MAX_WALKERS && w.age > RECYCLE_AGE && !seen &&
           (d2 > RECYCLE_AFTER * RECYCLE_AFTER ||
            (!ahead && d2 > RECYCLE_BEHIND * RECYCLE_BEHIND))) {
         removeWalker(i);
@@ -1477,9 +2351,11 @@ RC.pedestrians = (function () {
     walkers = [];
     if (contacts) contacts.count = 0;
     occupied = {};
+    bailoutSerial = 0;
     lastShots = null;
     time = 0;
   }
 
-  return { update: update, reset: reset, rigWalker: rigWalker };
+  return { update: update, reset: reset, rigWalker: rigWalker, blast: blast,
+    bailOut: bailOut };
 })();

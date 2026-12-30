@@ -36,6 +36,9 @@
  * - Never drives through the player: vehicles slow for the player car
  *   ahead in their lane and hard-stop inside 5.5 m; they also keep
  *   distance from each other.
+ * - Steers round burnt wrecks: ordinary traffic takes the right side
+ *   when the road has room and the corridor is clear, else the oncoming
+ *   lane when its scan is clear, else waits behind the wreck for a gap.
  * - Collision course (leader ruling): any vehicle whose projected path
  *   meets the player's within 3 s — including oncoming — swerves toward
  *   the right edge of its road (never off it) or stops when the course
@@ -81,6 +84,16 @@
  *   narrow country road (8 m) the car ahead stops and pulls over about a
  *   meter toward the edge and the siren vehicle squeezes past close —
  *   the road leaves no more room (maker choice, stands in the goal).
+ * - Hardware vehicle batching: on a real GPU (RC.core.weak === false)
+ *   the packed vans' and sedans' body, wheels and contact shadow draw
+ *   through one shared InstancedMesh per part across the fleet (sedan
+ *   body-paint batches key by paint colour and lamp intensity). Only
+ *   parts inside the drawing camera's frustum are batched, at render
+ *   time; the rest keep their own culled draws. Each vehicle keeps its
+ *   own meshes and they stay visible between frames — only inside the
+ *   render call are batched parts hidden and the batches shown, so
+ *   shots and scene walks are unchanged. Taillights and burnt-out
+ *   vehicles keep their own draws. Weak mode never enters this path.
  * - Speeds per road class (map sec.4, calmed): city ~12 m/s, country
  *   ~18, highway ~24, ramps ~11, slower through intersections.
  *
@@ -141,6 +154,13 @@ RC.traffic = (function () {
   var MIN_SPAWN_DIST_CAR = 12;
   var VIEW_SPHERE_R = 4;
   var viewPos = null, viewFrustum = null, viewMatrix = null, viewSphere = null;
+  /* Hardware vehicle batching state (see the block above init). */
+  var vehicleBatches = {};   /* batch key -> { mesh, capacity, shown, warmed } */
+  var vehicleEntries = [];   /* { v, kind, parts: [{ mesh, mat, visible, batched, paint }] } */
+  var batchWrapInstalled = false;
+  var batchFrustum = null, batchProjMatrix = null, batchSphere = null;
+  var VAN_PART_NAME = /^(body|contact-shadow|wheel-(front|back)-(left|right))$/;
+  var SEDAN_PART_NAME = /^(body|body-paint|contact-shadow|wheel-(front|back)-(left|right))$/;
 
   /* Physical road checks see active vehicles and retained wrecks. Dead
      AI entries are ignored; a wreck stays solid after its AI is retired. */
@@ -809,7 +829,10 @@ RC.traffic = (function () {
          a crossing approach waits instead of entering at the same
          moment — two turn curves converging in the box was the corner
          overlap. A car resting before its line claims nothing. */
-      var oEnd = o.edge ? (o.dir > 0 ? o.edge.b : o.edge.a) : null;
+      /* A wreck never drives on to clear the box, so its nose over the
+         line claims nothing — only its body inside the box (the distance
+         check above) blocks entry. */
+      var oEnd = o.edge && !o.wreck ? (o.dir > 0 ? o.edge.b : o.edge.a) : null;
       if (oEnd === nodeId) {
         var op = polylines[edgeKey(o.edge.a, o.edge.b)];
         if (op) {
@@ -912,7 +935,7 @@ RC.traffic = (function () {
     if (v.speed > 3 || v.turn || dispatched(v) || v.type === 'cruiser') return null;
     for (var i = 0; i < vehicles.length; i++) {
       var u = vehicles[i];
-      if (u.dead || !(u.laneWait > 3) || u.edge !== v.edge || u.dir === v.dir || !dispatched(u)) continue;
+      if (u.dead || !(u.laneWait > 3) || u.edge !== v.edge || u.dir === v.dir || !sirenResponse(u)) continue;
       var a = (u.x - v.x) * f.x + (u.z - v.z) * f.z;
       if (a > -YIELD_PAST && a < 45) return u;
     }
@@ -920,8 +943,7 @@ RC.traffic = (function () {
   }
 
   function overtakeSwerve(v, f, pp) {
-    var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
-    if (!v.emergency || !sirenOn) { v.overtake = null; return 0; }
+    if (!sirenResponse(v)) { v.overtake = null; return 0; }
     /* In a turn, what is ahead may stand in any lane of the next road:
        start no pass there, or both wait for each other. */
     if (v.turn && (v.swerve || 0) > -1.0) { v.overtake = null; return 0; }
@@ -1045,6 +1067,197 @@ RC.traffic = (function () {
     return passTarget;
   }
 
+  /* Ordinary traffic steering round a burnt wreck instead of queueing
+     behind it. Returns this frame's swerve target (negative left,
+     positive right) or 0 to stay in lane. A wreck in the lane ahead is
+     acquired within a reach that grows with speed; the right side is
+     taken when the road has room and the corridor is clear, otherwise
+     the oncoming lane when its scan is clear, otherwise the car waits
+     behind the wreck and tries again next frame. A committed pass holds
+     until the wreck is behind; a left pass still short of the centre
+     line eases back and waits when oncoming traffic appears. The
+     keep-distance gate keeps braking for the wreck until the swerve has
+     carried the car clear of its lane, so the pass never clips it. */
+  function wreckPassSwerve(v, f) {
+    /* ambient emergency vehicles pass wrecks like ordinary traffic; a
+       dispatched siren unit's swerve belongs to its own overtake logic
+       (steerSwerve cannot move sideways at a standstill) */
+    if (dispatched(v) || v.burning || v.turn) {
+      v.wreckPass = null;
+      v.wreckReturn = !dispatched(v) && !v.burning && Math.abs(v.swerve || 0) > 0.05;
+      return 0;
+    }
+    /* another behaviour owns the swerve this frame (player dodge,
+       hold): leave the swerve to it and keep the commitment for the
+       next frame, so the pass is not stranded mid-swerve */
+    if (v.swerveTarget) return 0;
+    var out = v.swerve || 0;
+    var blocker = v.wreckPass || null;
+    if (blocker && !blocker.wreck) blocker = v.wreckPass = null;
+    var bx = 0, bz = 0, ba = 0;
+    if (blocker) {
+      bx = blocker.x - v.x; bz = blocker.z - v.z;
+      ba = bx * f.x + bz * f.z;
+      if (ba > 90) { blocker = v.wreckPass = null; v.wreckReturn = false; }
+      else if (ba < -6) {
+        /* past the wreck: ease back only when the lane is clear, else
+           hold the pass lane until it is — returning into a queued car
+           would clip it while the car moves over */
+        if (wreckReturnClear(v, f, out)) {
+          v.wreckPass = null;
+          v.wreckReturn = true;
+          return 0;
+        }
+        return v.wreckPassTarget || 0;   /* hold the pass lane */
+      }
+    }
+    /* easing back from a finished or aborted pass: hold the swerve while
+       the lane alongside or ahead is occupied, else keep easing */
+    if (v.wreckReturn) {
+      if (Math.abs(out) < 0.05) { v.wreckReturn = false; return 0; }
+      var blocked = !wreckReturnClear(v, f, out);
+      if (blocked && Math.abs(out) < 2.2) {
+        /* do not freeze inside the overlap zone of the lane being
+           returned into: step back out to a body width (left returns
+           only when already across and the oncoming scan allows) */
+        if (out > 0) return 2.2;
+        if (out < -LANE && wreckLeftClear(v, f, null, 0, out)) return -2.2;
+      }
+      if (blocked) return out;
+      return 0;
+    }
+    if (!blocker) {
+      var reach = Math.max(30, v.speed * 3);
+      var best = null, bestD = reach;
+      for (var i = 0; i < roadCount(); i++) {
+        var o = roadAt(i);
+        if (o === v || !o.wreck) continue;
+        var ox = o.x - v.x, oz = o.z - v.z;
+        var od = Math.sqrt(ox * ox + oz * oz);
+        if (od >= bestD) continue;
+        var oa = ox * f.x + oz * f.z;
+        var ol = ox * -f.z + oz * f.x + out;
+        if (oa > 0 && ol > -2.0 && ol < 2.5) { best = o; bestD = od; }
+      }
+      if (!best) return 0;
+      blocker = best;
+      bx = blocker.x - v.x; bz = blocker.z - v.z;
+      ba = bx * f.x + bz * f.z;
+    }
+    var bl = bx * -f.z + bz * f.x + out;
+    /* room on each side in swerve metres from this car's lane line;
+       one-way circle roads centre their single lane on the arc */
+    var poly = polylines[edgeKey(v.edge.a, v.edge.b)];
+    var base = poly && poly.circle ? 0 : LANE;
+    var half = widthOf(v.edge.class) / 2;
+    /* the last 20 m of a ramp lie on the road it joins: use its width */
+    if (v.edge.class === 'ramp' && poly) {
+      var joins = v.dir > 0 ? v.edge.b : v.edge.a;
+      if (nodes[joins].class !== 'ramp' && poly.len - v.progress < 20) {
+        half = (nodeWidth[joins] || 12) / 2;
+      }
+    }
+    var maxRight = half - 1.2 - base;
+    var maxLeft = half - 1.2 + base;
+    var side = v.wreckPassSide || 0;
+    var want = v.wreckPassTarget || 0;
+    if (!v.wreckPass) {
+      /* only commit with room to stop behind the wreck if the pass
+         falls through: a late commit at speed cannot shed the speed in
+         the room left and would clip the wreck */
+      if (ba - halfLength(v) - 2.3 < (v.speed * v.speed) / (2 * BRAKE) - 1) return 0;
+      var rWant = Math.min(Math.max(bl + 2.6, 2 * LANE), maxRight);
+      var lWant = Math.max(Math.min(bl - 2.6, -2 * LANE), -maxLeft);
+      if (rWant - bl >= 2.4 && wreckRightClear(v, f, blocker, rWant, out)) {
+        side = 1; want = rWant;
+      } else if (bl - lWant >= 2.4 && wreckLeftClear(v, f, blocker, ba, out)) {
+        side = -1; want = lWant;
+      } else {
+        return 0;               /* no room either side: wait behind */
+      }
+      v.wreckPass = blocker;
+      v.wreckPassTarget = want;
+      v.wreckPassSide = side;
+      v.wreckReturn = false;
+      return want;
+    }
+    /* committed: hold the pass until the wreck is behind. Only a left
+       pass still short of the centre line eases back when oncoming
+       traffic appears; a right pass never abandons the lane it has
+       pulled into — the pass-lane distance keeping below paces it. */
+    if (side < 0 && ba > 2 && out > -LANE &&
+        !wreckLeftClear(v, f, blocker, ba, out)) {
+      v.wreckPass = null; v.wreckReturn = true; return 0;
+    }
+    /* a pass begun in a bend was measured askew: widen it on the straight */
+    if (side > 0 && ba > 0 && bl + 2.6 > want) {
+      want = v.wreckPassTarget = Math.max(want, Math.min(Math.max(bl + 2.6, 2 * LANE), maxRight));
+    }
+    return want;
+  }
+
+  /* Right corridor for a wreck pass: nobody in the band the pass line
+     runs through, from just behind to well ahead. */
+  function wreckRightClear(v, f, blocker, want, out) {
+    var lo = want - 1.3, hi = want + 1.3;
+    for (var i = 0; i < roadCount(); i++) {
+      var o = roadAt(i);
+      if (o === v || o === blocker || roadDead(o)) continue;
+      var ox = o.x - v.x, oz = o.z - v.z;
+      var oa = ox * f.x + oz * f.z;
+      /* a faster car behind arrives while this one is still moving over */
+      var same = o.fx * f.x + o.fz * f.z > 0.7;
+      var back = same && !o.wreck ? Math.max(0, o.speed - v.speed) * 3 : 0;
+      if (oa < -3 - back || oa > 35) continue;
+      var ol = ox * -f.z + oz * f.x + out;
+      if (ol > lo && ol < hi) return false;
+      /* and it may be on its way into the same lane */
+      if (same && o.wreckPass) {
+        ol += (o.wreckPassTarget || 0) - (o.swerve || 0);
+        if (ol > lo && ol < hi && oa < 0) return false;
+      }
+    }
+    return true;
+  }
+
+  /* The lane this car would ease back into must be clear: a queued car
+     ahead or alongside would be clipped while the swerve moves over.
+     The look-ahead spans what the remaining ease covers at this speed. */
+  function wreckReturnClear(v, f, out) {
+    var look = 5 + Math.max(v.speed, 10) * Math.abs(out) / 2.5;
+    var lo = Math.min(0, out) - 1.3, hi = Math.max(0, out) + 1.3;
+    for (var i = 0; i < roadCount(); i++) {
+      var o = roadAt(i);
+      if (o === v || roadDead(o)) continue;
+      var ox = o.x - v.x, oz = o.z - v.z;
+      var oa = ox * f.x + oz * f.z;
+      if (oa < -5 || oa > look) continue;
+      var ol = ox * -f.z + oz * f.x + out;
+      if (ol > lo && ol < hi) return false;
+    }
+    return true;
+  }
+
+  /* Oncoming scan for a left wreck pass, mirroring the emergency
+     overtake: anybody in the left window within the closing reach. */
+  function wreckLeftClear(v, f, blocker, ba, out) {
+    var passTime = out > -0.2 ? 6 : 4.5;
+    for (var i = 0; i < roadCount(); i++) {
+      var w = roadAt(i);
+      if (w === v || w === blocker || roadDead(w)) continue;
+      var wx = w.x - v.x, wz = w.z - v.z;
+      var wa = wx * f.x + wz * f.z;
+      var wl = wx * -f.z + wz * f.x + out;
+      var closing = w.fx * f.x + w.fz * f.z < 0 ? w.speed : 0;
+      /* a road may bend: the farther an oncoming car is, the farther to
+         the side it can stand; and this car covers ground itself */
+      var bend = closing && wa > 20 ? (wa - 20) * 0.5 : 0;
+      if (wl > -9 - bend && wl < -1 + bend && wa > -8 &&
+          wa < Math.max(35, ba + 45 + closing * (passTime + 2))) return false;
+    }
+    return true;
+  }
+
   /* The right dodge needs a clear corridor: a vehicle ahead in or beside
      the lane would be clipped while the car moves sideways through the
      gap — the keep-distance loop below only looks along the lane. */
@@ -1077,6 +1290,14 @@ RC.traffic = (function () {
     return !!(v.emergency && v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
   }
 
+  /* A cruiser with its pursuit siren on has the same yield/overtake
+     right-of-way as a dispatched emergency unit; police.js owns its
+     lights and audio. */
+  function sirenResponse(v) {
+    return !!((v.emergency || v.type === 'cruiser') && v.mesh && v.mesh.userData &&
+      v.mesh.userData.sirenActive);
+  }
+
   function halfLength(v) {
     return (v.mesh && v.mesh.userData && v.mesh.userData.size
       ? v.mesh.userData.size.z : 4.4) / 2;
@@ -1094,7 +1315,41 @@ RC.traffic = (function () {
      turn it at most once around a 5 m circle, up to 24 degrees, and less
      at speed (2.5 m/s sideways). steerYaw is to the right. */
   function steerSwerve(v, want, dt) {
-    var err = want - v.swerve, yaw = v.steerYaw || 0;
+    v.swerve = v.swerve || 0;   /* a fresh cruiser has none yet: NaN from here on */
+    var yaw = v.steerYaw || 0;
+    /* Never steer through another vehicle: if the bodies overlap, aim
+       at the free side instead. At a standstill the turned nose cannot
+       drive the car sideways, so a unit that stopped mid-swerve inside
+       another vehicle would stay overlapped and then sweep through it
+       when it rolls again — ease out at the ordinary rate instead. */
+    var esc = null, escLat = 0, escHalfX = 0;
+    for (var i = 0; i < roadCount(); i++) {
+      var o = roadAt(i);
+      if (o === v || roadDead(o)) continue;
+      var ox = o.x - v.x, oz = o.z - v.z;
+      if (Math.abs(ox) + Math.abs(oz) > 8) continue;
+      var oa = ox * v.fx + oz * v.fz, ol = ox * -v.fz + oz * v.fx;
+      var sz = ((v.mesh && v.mesh.userData.size ? v.mesh.userData.size.z : 4.4) +
+                (o.mesh && o.mesh.userData.size ? o.mesh.userData.size.z : 4.4)) / 2;
+      var sx = ((v.mesh && v.mesh.userData.size ? v.mesh.userData.size.x : 1.8) +
+                (o.mesh && o.mesh.userData.size ? o.mesh.userData.size.x : 1.8)) / 2;
+      if (Math.abs(oa) < sz - 0.05 && Math.abs(ol) < sx - 0.05) {
+        esc = o; escLat = ol; escHalfX = sx;
+        break;
+      }
+    }
+    if (esc) {
+      want = escLat > 0 ? Math.min(want, escLat - escHalfX - 0.4)
+                        : Math.max(want, escLat + escHalfX + 0.4);
+      if (v.speed < 0.5) {
+        var rate = 2.5 * dt;
+        if (v.swerve < want) v.swerve = Math.min(want, v.swerve + rate);
+        else if (v.swerve > want) v.swerve = Math.max(want, v.swerve - rate);
+        v.steerYaw = 0;
+        return;
+      }
+    }
+    var err = want - v.swerve;   /* after the escape guard, so the dodge steers */
     var most = Math.min(0.42, Math.atan(2.5 / Math.max(v.speed, 0.1)));
     var aim = Math.atan(err / Math.max(3, v.speed * 0.8));
     aim = Math.max(-most, Math.min(most, aim));
@@ -1133,7 +1388,7 @@ RC.traffic = (function () {
        below every frame, so it returns to the lane when clear) */
     var swTarget = v.swerveTarget || 0;
     var swRate = 2.5 * dt;
-    if (dispatched(v) || v.steerYaw) steerSwerve(v, swTarget, dt);
+    if (sirenResponse(v) || v.steerYaw) steerSwerve(v, swTarget, dt);
     else if (v.swerve < swTarget) v.swerve = Math.min(swTarget, v.swerve + swRate);
     else if (v.swerve > swTarget) v.swerve = Math.max(swTarget, v.swerve - swRate);
     v.swerveTarget = 0;
@@ -1184,7 +1439,7 @@ RC.traffic = (function () {
       if (roomToYield >= 0) {
         for (var ri = 0; ri < roadCount(); ri++) {
           var roadCar = roadAt(ri);
-          if (roadDead(roadCar) || !roadCar.edge || roadCar.edge.class !== 'highway') continue;
+          if (roadDead(roadCar) || roadCar.wreck || !roadCar.edge || roadCar.edge.class !== 'highway') continue;
           var roadEnd = roadCar.dir > 0 ? roadCar.edge.b : roadCar.edge.a;
           if (roadEnd !== startNode || roadCar.fz <= 0) continue;
           var toNode = nodes[startNode].z - roadCar.z;
@@ -1207,7 +1462,7 @@ RC.traffic = (function () {
         var mnd = nodes[endNode];
         for (var mi = 0; mi < roadCount(); mi++) {
           var mo = roadAt(mi);
-          if (mo === v || roadDead(mo) || !mo.edge || mo.edge.class === 'ramp') continue;
+          if (mo === v || roadDead(mo) || mo.wreck || !mo.edge || mo.edge.class === 'ramp') continue;
           var mEnd = mo.dir > 0 ? mo.edge.b : mo.edge.a;
           var mStart = mo.dir > 0 ? mo.edge.a : mo.edge.b;
           if (mEnd !== endNode && mStart !== endNode) continue;
@@ -1314,12 +1569,23 @@ RC.traffic = (function () {
                  the swerve decay slides the stopped car sideways back
                  into the player it swerved around */
               var hpp = playerPos();
+              var holdSwerve = false;
               if (hpp && (v.swerve || 0) > 0.05) {
                 var hdx = hpp.x - v.x, hdz = hpp.z - v.z;
                 if (Math.sqrt(hdx * hdx + hdz * hdz) < 12 &&
-                    hdx * f.x + hdz * f.z > -8) {
-                  v.swerveTarget = v.swerve;
-                }
+                    hdx * f.x + hdz * f.z > -8) holdSwerve = true;
+              }
+              /* the same for anything alongside that the decaying
+                 swerve would slide back into while held (a wreck, a
+                 queued car): reuse the return-clear check */
+              if (!holdSwerve && Math.abs(v.swerve || 0) > 0.05 &&
+                  !wreckReturnClear(v, f, v.swerve)) holdSwerve = true;
+              if (holdSwerve) v.swerveTarget = v.swerve;
+              /* this return skips the wreck-pass helper below: drop a
+                 stranded commitment so it cannot freeze mid-pass */
+              if (v.wreckPass) {
+                v.wreckPass = null;
+                v.wreckReturn = Math.abs(v.swerve || 0) > 0.05;
               }
               placeVehicle(v);
               return;
@@ -1358,7 +1624,7 @@ RC.traffic = (function () {
        ahead in its lane: the overtake below owns passing them (left
        when the adjacent lane is free, a wait behind them when it is
        not). The projection's hard stop still guards the player. */
-    var sirenUnit = !!(v.emergency && v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
+    var sirenUnit = sirenResponse(v);
     var parkedPlayerAhead = false;
     if (sirenUnit && pp && RC.car && RC.car.state) {
       var ppx = pp.x - v.x, ppz = pp.z - v.z;
@@ -1566,8 +1832,7 @@ RC.traffic = (function () {
     if (!sirenUnit) {
       for (var yi = 0; yi < vehicles.length; yi++) {
         var ev = vehicles[yi];
-        if (ev === v || ev.dead || !ev.emergency) continue;
-        if (!ev.mesh || !ev.mesh.userData || !ev.mesh.userData.sirenActive) continue;
+        if (ev === v || ev.dead || !sirenResponse(ev)) continue;
         if (ev.edge !== v.edge || ev.dir !== v.dir) continue;
         /* not in a corner: a unit that turns starts no pass, so a car
            standing there would hold it for good */
@@ -1581,6 +1846,12 @@ RC.traffic = (function () {
           var yRoom = widthOf(cls) / 2 - LANE - 1.0;
           if (yRoom > 0.4) {
             v.swerveTarget = Math.max(v.swerveTarget || 0, yRoom);
+          }
+          /* The unit has no room to swing out and cannot roll back: roll
+             on slowly to make some, as far as the road ahead allows. */
+          if (ev.overtake === v && ev.passWait > 8 && ev.passWait < 14) {
+            target = Math.min(target, 1.5);
+            break;
           }
           v.speed = 0;
           placeVehicle(v);
@@ -1618,7 +1889,9 @@ RC.traffic = (function () {
           /* still not out after a while: squeeze out anyway */
           v.passWait = (v.passWait || 0) + dt;
           var canRoll = v.passWait < 8 && spare < -0.3 && clearBehind(v, f, pp);
-          var creep = !canRoll && (gap > 1 || v.passWait > 8) ? 1.5 : 0;
+          /* last resort, when the car ahead could not make room either:
+             rather brush past than stand there for good */
+          var creep = !canRoll && (gap > 1 || v.passWait > 14) ? 1.5 : 0;
           target = Math.min(target, canRoll ? 0 : Math.max(creep, gap / (side / 2.5 + 0.6)));
         }
         rolling = v.speed < 0.3 && !(v.passWait > 8) &&
@@ -1636,6 +1909,47 @@ RC.traffic = (function () {
       spinWheels(v, dt);
       v.speed = 0;
       return;
+    }
+
+    /* wreck pass: ordinary traffic steers round a burnt wreck instead of
+       queueing behind it (helper above); the gate below keeps braking
+       for the wreck until the swerve has carried the car clear */
+    var wpTarget = wreckPassSwerve(v, f);
+    if (wpTarget) {
+      if (wpTarget < 0) v.swerveTarget = Math.min(v.swerveTarget || 0, wpTarget);
+      else v.swerveTarget = Math.max(v.swerveTarget || 0, wpTarget);
+    }
+    /* pace the approach so the swerve finishes before the bumper reaches
+       the wreck, the same shaping an overtake pull-out uses */
+    if (v.wreckPass) {
+      var wAhead = (v.wreckPass.x - v.x) * f.x + (v.wreckPass.z - v.z) * f.z;
+      var wRemain = Math.abs((v.wreckPassTarget || 0) - (v.swerve || 0));
+      if (wAhead > 0 && wRemain > 0.3) {
+        var wGap = wAhead - halfLen - 2.3;
+        target = Math.min(target, Math.max(wGap > 0 ? 1.5 : 0,
+          wGap / (wRemain / 2.5 + 0.6)));
+      }
+      /* keep distance from same-direction traffic ahead in the pass lane
+         too: the gate's own window reads the raw lateral and is blind
+         once this car has swerved out, so a follower closing at speed on
+         a slow pass would rear-end it. Read against the nominal lane so
+         the car ahead stays visible through the whole swerve. */
+      var passWant = v.wreckPassTarget || 0;
+      var passLo = passWant - 1.3, passHi = passWant + 1.3;
+      for (var qi = 0; qi < roadCount(); qi++) {
+        var qo = roadAt(qi);
+        if (qo === v || qo === v.wreckPass || roadDead(qo)) continue;
+        if (qo.fx * f.x + qo.fz * f.z <= 0) continue;   /* oncoming: scanned */
+        var qx = qo.x - v.x, qz = qo.z - v.z;
+        var qd = Math.sqrt(qx * qx + qz * qz);
+        if (qd < 0.01 || qd > 10 + v.speed * v.speed / (2 * BRAKE)) continue;
+        var qa = qx * f.x + qz * f.z;
+        var ql = qx * -f.z + qz * f.x + (v.swerve || 0);
+        if (qa > 0 && ql > passLo && ql < passHi) {
+          target = Math.min(target, Math.max(0, (qd - 5) * 1.1),
+                            Math.sqrt(2 * BRAKE * Math.max(0, qd - 5)));
+        }
+      }
     }
 
     /* keep distance from other vehicles ahead — the gate reaches out by
@@ -1669,8 +1983,22 @@ RC.traffic = (function () {
                 bx * o.fx + bz * o.fz > 0 &&
                 Math.abs(bx * -o.fz + bz * o.fx) < 2.5) continue;
           }
-          target = Math.min(target, Math.max(0, (od - 5) * 1.1),
-                            Math.sqrt(2 * BRAKE * Math.max(0, od - 5)));
+          /* Long bodies need more than the fixed 5 m centre distance:
+             scale the stop with both lengths when they would otherwise
+             overlap at 5 m. Emergency vehicles always; ordinary ones
+             only behind a wreck long enough to reach them, so short
+             wrecks and moving cars keep the old fixed 5 m. */
+          var bodyDist = halfLen + halfLength(o) + 0.6;
+          var stopDist = v.emergency ? Math.max(5, bodyDist)
+            : (o.wreck && halfLen + halfLength(o) > 5 ? bodyDist : 5);
+          var gateCurve = Math.sqrt(2 * BRAKE * Math.max(0, od - stopDist));
+          target = Math.min(target, Math.max(0, (od - stopDist) * 1.1), gateCurve);
+          /* police.js matchSpeeds adds pursuit progress on top of this
+             integration, which would defeat the braking above; cap its
+             target at the same curve through the channel it reads, so a
+             siren unit never closes faster than it can still stop. */
+          if (sirenOn) v.sirenStopSpeed = v.sirenStopSpeed == null ? gateCurve
+            : Math.min(v.sirenStopSpeed, gateCurve);
         }
       }
     }
@@ -2304,6 +2632,291 @@ RC.traffic = (function () {
     });
   }
 
+  /* ---------- hardware-side vehicle batching ----------
+   * On a real GPU every traffic van draws its body, four wheels and
+   * contact shadow as six separate calls, and every sedan its body,
+   * body-paint, four wheels and contact shadow as seven. The packed
+   * parts are byte-identical across the fleet, so one InstancedMesh
+   * per part draws every batched vehicle at once. Each vehicle keeps
+   * its own meshes and they stay visible between frames — only inside
+   * the render call are the batched parts hidden and the shared
+   * batches shown, so shots, rays and every system that walks the
+   * scene find the car exactly as before. A vehicle whose part
+   * material changes (a burnt-out car wears charred clones) leaves
+   * the batch and keeps its own draws; one that leaves the fleet list
+   * (despawned or taken by the player) is unbatched the same frame.
+   * Taillights are never batched: each vehicle's brake glow is its
+   * own material. A sedan's body-paint wears the car's own paint tint
+   * and shares its material with the taillight, which the brake
+   * system writes per car, so those batches key by paint colour,
+   * current lamp intensity and colormap, and the batch mirrors the
+   * intensity every frame. Weak mode never enters any of this — the
+   * far-detail twins own the vehicles there. */
+
+  function hardwareGPU() {
+    return !!(RC.core && RC.core.weak === false);
+  }
+
+  function visibleChain(o) {
+    for (var p = o; p; p = p.parent) {
+      if (!p.visible) return false;
+    }
+    return true;
+  }
+
+  /* The colormap image can arrive after the first cars are registered:
+     the key carries it, so a part moves to a textured batch then. */
+  function partKey(p) {
+    var m = p.mesh.material;
+    return p.mesh.name + '|' + (m && m.map ? m.map.uuid.slice(0, 8) : '');
+  }
+
+  /* body-paint keys by paint colour, current lamp intensity and
+     colormap; every other part is fleet-identical */
+  function sedanPartKey(p) {
+    var m = p.mesh.material;
+    if (p.mesh.name !== 'body-paint' || !m) return partKey(p);
+    var intensity = m.emissiveIntensity;
+    if (intensity === undefined) intensity = 1;
+    return 'body-paint|' + (m.color ? m.color.getHexString() : '') + '|' +
+      Math.round(intensity * 100) / 100 + '|' + (m.map ? m.map.uuid.slice(0, 8) : '');
+  }
+
+  /* what each batchable kind looks like: packed part layout, batch
+     name prefix and the per-part key rule */
+  var BATCH_KINDS = {
+    van: {
+      regex: VAN_PART_NAME, count: 6, prefix: 'traffic-van-',
+      key: partKey
+    },
+    sedan: {
+      regex: SEDAN_PART_NAME, count: 7, prefix: 'traffic-sedan-',
+      key: sedanPartKey
+    }
+  };
+
+  function makeBatch(key, kindId, mesh) {
+    var kind = BATCH_KINDS[kindId];
+    var src = mesh.material;
+    var mat = src.clone();
+    /* the lamp shader and its cache key must survive the clone */
+    if (src.onBeforeCompile) mat.onBeforeCompile = src.onBeforeCompile;
+    if (src.customProgramCacheKey) mat.customProgramCacheKey = src.customProgramCacheKey;
+    var inst = new THREE.InstancedMesh(mesh.geometry.clone(), mat, 32);
+    inst.name = kind.prefix + key.slice(kindId.length + 1).replace(/\|/g, '-') + '-batch';
+    /* render-only proxy: scene rays find each vehicle's own meshes */
+    inst.raycast = function () {};
+    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    /* matrices are rewritten every frame; a batch bounding sphere
+       would either cull visible vehicles or draw the whole map */
+    inst.frustumCulled = false;
+    inst.castShadow = mesh.castShadow;
+    inst.receiveShadow = mesh.receiveShadow;
+    inst.renderOrder = mesh.renderOrder;
+    inst.count = 0;
+    inst.visible = false;
+    scene.add(inst);
+    var b = { mesh: inst, capacity: 32, shown: false, warmed: false };
+    vehicleBatches[key] = b;
+    return b;
+  }
+
+  function growBatch(b) {
+    var old = b.mesh;
+    var mesh = new THREE.InstancedMesh(old.geometry, old.material, b.capacity * 2);
+    mesh.name = old.name;
+    mesh.raycast = function () {};
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.castShadow = old.castShadow;
+    mesh.receiveShadow = old.receiveShadow;
+    mesh.renderOrder = old.renderOrder;
+    mesh.count = old.count;
+    mesh.instanceMatrix.array.set(old.instanceMatrix.array.subarray(0, old.count * 16));
+    mesh.visible = old.visible;
+    scene.add(mesh);
+    scene.remove(old);
+    if (typeof old.dispose === 'function') old.dispose();
+    b.mesh = mesh;
+    b.capacity *= 2;
+  }
+
+  function entryFor(v) {
+    for (var i = 0; i < vehicleEntries.length; i++) {
+      if (vehicleEntries[i].v === v) return vehicleEntries[i];
+    }
+    return null;
+  }
+
+  function registerVehicle(v, kindId) {
+    var kind = BATCH_KINDS[kindId];
+    var meshes = [];
+    v.mesh.traverse(function (o) {
+      if (o.isMesh && kind.regex.test(o.name || '')) meshes.push(o);
+    });
+    if (meshes.length !== kind.count) return;
+    var e = { v: v, kind: kindId, parts: [] };
+    for (var i = 0; i < meshes.length; i++) {
+      var p = { mesh: meshes[i], mat: meshes[i].material,
+        visible: meshes[i].visible, batched: true,
+        paint: meshes[i].name === 'body-paint' };
+      e.parts.push(p);
+      /* create the batch now so its program warms up behind the menu */
+      var key = kindId + '|' + kind.key(p);
+      if (!vehicleBatches[key]) makeBatch(key, kindId, p.mesh);
+    }
+    vehicleEntries.push(e);
+    installBatchWrap();
+  }
+
+  function unbatchEntry(e) {
+    for (var i = 0; i < e.parts.length; i++) {
+      var p = e.parts[i];
+      if (p.batched) {
+        p.mesh.visible = p.visible;
+        p.batched = false;
+      }
+    }
+  }
+
+  function clearVehicleBatches() {
+    for (var i = 0; i < vehicleEntries.length; i++) unbatchEntry(vehicleEntries[i]);
+    vehicleEntries.length = 0;
+    for (var key in vehicleBatches) {
+      vehicleBatches[key].mesh.count = 0;
+      vehicleBatches[key].mesh.visible = false;
+    }
+  }
+
+  /* Once per frame, after every vehicle has its final pose: drop
+   * vehicles that left the fleet, unbatch parts whose material changed,
+   * register new vehicles and refresh their world matrices. The
+   * instance matrices themselves are written at render time, where the
+   * camera is known. */
+  function syncVehicleBatches() {
+    if (!hardwareGPU() || !scene) return;
+    var i, j, e, p, v, kindId;
+    for (i = vehicleEntries.length - 1; i >= 0; i--) {
+      e = vehicleEntries[i];
+      if (e.v.dead || !e.v.mesh || !e.v.mesh.parent ||
+          (vehicles.indexOf(e.v) < 0 && wrecks.indexOf(e.v) < 0)) {
+        unbatchEntry(e);
+        vehicleEntries.splice(i, 1);
+        continue;
+      }
+      /* a burnt-out car wears charred material clones: its parts keep
+         their own draws from then on */
+      for (j = 0; j < e.parts.length; j++) {
+        p = e.parts[j];
+        if (p.batched && p.mesh.material !== p.mat) {
+          p.mesh.visible = p.visible;
+          p.batched = false;
+        }
+      }
+    }
+    for (i = 0; i < vehicles.length; i++) {
+      v = vehicles[i];
+      if (v.dead || !v.mesh || !v.mesh.parent || entryFor(v)) continue;
+      kindId = v.type === 'van' ? 'van' : v.type === 'sedan' ? 'sedan' : null;
+      if (kindId) registerVehicle(v, kindId);
+    }
+    for (i = 0; i < vehicleEntries.length; i++) {
+      vehicleEntries[i].v.mesh.updateMatrixWorld(true);
+    }
+  }
+
+  /* Render time, camera known: write one instance per batched part
+   * inside the drawing camera's frustum and hide that part, so the
+   * shared batch draws it instead. A part outside the frustum is left
+   * visible and untouched — the renderer culls it from the main pass
+   * and still draws it into the shadow map exactly as before. Vehicles
+   * under a hidden root (card vignettes) stay out entirely. Between
+   * renders every vehicle is back to its own meshes, so shots and scene
+   * walks see the old tree. */
+  function renderVehicleBatches(camera) {
+    if (!batchFrustum) {
+      batchFrustum = new THREE.Frustum();
+      batchProjMatrix = new THREE.Matrix4();
+      batchSphere = new THREE.Sphere();
+    }
+    camera.updateMatrixWorld();
+    batchProjMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    batchFrustum.setFromProjectionMatrix(batchProjMatrix);
+    var i, j, key, e, p, b, kind;
+    for (key in vehicleBatches) {
+      vehicleBatches[key].mesh.count = 0;
+      vehicleBatches[key].shown = false;
+    }
+    for (i = 0; i < vehicleEntries.length; i++) {
+      e = vehicleEntries[i];
+      kind = BATCH_KINDS[e.kind];
+      for (j = 0; j < e.parts.length; j++) {
+        p = e.parts[j];
+        if (!p.batched) continue;
+        /* same tests the renderer itself applies per object: an
+           invisible ancestor prunes the subtree, layers cull per object */
+        if (!visibleChain(p.mesh) || !p.mesh.layers.test(camera.layers)) continue;
+        if (!p.mesh.geometry.boundingSphere) p.mesh.geometry.computeBoundingSphere();
+        batchSphere.copy(p.mesh.geometry.boundingSphere).applyMatrix4(p.mesh.matrixWorld);
+        if (!batchFrustum.intersectsSphere(batchSphere)) continue;
+        /* the key is recomputed every frame: a braking car or an
+           arrived colormap routes its paint to another batch */
+        key = e.kind + '|' + kind.key(p);
+        b = vehicleBatches[key] || makeBatch(key, e.kind, p.mesh);
+        if (b.mesh.count >= b.capacity) growBatch(b);
+        b.mesh.setMatrixAt(b.mesh.count++, p.mesh.matrixWorld);
+        p.mesh.visible = false;
+        b.shown = true;
+        /* the brake system writes the car's own paint material; the
+           shared batch mirrors it (cars in one batch agree on it) */
+        if (p.paint) b.mesh.material.emissiveIntensity = p.mesh.material.emissiveIntensity;
+      }
+    }
+    for (key in vehicleBatches) {
+      b = vehicleBatches[key];
+      /* The instanced shaders are built on the first draw. Do that at once,
+         behind the menu, with a vehicle of size zero, not when the first
+         one comes into view in play (a 0.1 s freeze). */
+      if (!b.warmed) {
+        b.warmed = true;
+        if (!b.mesh.count) {
+          b.mesh.setMatrixAt(b.mesh.count++, new THREE.Matrix4().makeScale(0, 0, 0));
+          b.shown = true;
+        }
+      }
+      b.mesh.instanceMatrix.needsUpdate = true;
+      b.mesh.visible = b.shown && b.mesh.count > 0;
+    }
+  }
+
+  function restoreVehicleBatches() {
+    var i, j, key;
+    for (i = 0; i < vehicleEntries.length; i++) {
+      var e = vehicleEntries[i];
+      for (j = 0; j < e.parts.length; j++) {
+        var p = e.parts[j];
+        if (p.batched) p.mesh.visible = p.visible;
+      }
+    }
+    for (key in vehicleBatches) vehicleBatches[key].mesh.visible = false;
+  }
+
+  function installBatchWrap() {
+    if (batchWrapInstalled || !RC.core || !RC.core.renderer) return;
+    var r = RC.core.renderer;
+    var orig = r.render.bind(r);
+    r.render = function (s, camera) {
+      var on = vehicleEntries.length > 0 && hardwareGPU() && !!camera;
+      if (on) renderVehicleBatches(camera);
+      try {
+        orig(s, camera);
+      } finally {
+        if (on) restoreVehicleBatches();
+      }
+    };
+    batchWrapInstalled = true;
+  }
+
   function init(s) {
     scene = s || null;
     buildGraphData();
@@ -2311,6 +2924,7 @@ RC.traffic = (function () {
   }
 
   function reset() {
+    clearVehicleBatches();
     for (var i = 0; i < vehicles.length; i++) removeVehicle(vehicles[i]);
     /* keep the same array objects: the exported references must stay
        live across resets */
@@ -2363,6 +2977,13 @@ RC.traffic = (function () {
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
         updateVehicle(vehicles[i], dt);
+        var v = vehicles[i];
+        if (!v.dead && v.burning && !v.driverOut && Math.abs(v.speed) < 0.05 &&
+            RC.pedestrians && typeof RC.pedestrians.bailOut === 'function') {
+          v.driverOut = true;
+          RC.pedestrians.bailOut(v.x, v.z, Math.atan2(-v.fx, -v.fz),
+            v.type === 'cruiser');
+        }
       }
     }
     /* sweep dead vehicles */
@@ -2387,6 +3008,7 @@ RC.traffic = (function () {
        are recycled (cheap when at target: three count passes) */
     maintain();
     updateSiren();
+    syncVehicleBatches();
   }
 
   return {

@@ -425,13 +425,72 @@
     return hits.length ? hits[0].point.y : null;
   }
 
+  /* The police scan bakes dents and ragged paint into the door texture.
+     Lay the livery out in the packed body's local metres so it stays
+     continuous across UV seams and the clipped arrest doorway. */
+  function cruiserPaint(shader) {
+    shader.vertexShader = 'varying vec3 cruiserPos;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n cruiserPos = position;');
+    shader.fragmentShader = 'varying vec3 cruiserPos;\n' + shader.fragmentShader.replace(
+      '#include <map_fragment>', `#include <map_fragment>
+      float side = abs(cruiserPos.x);
+      float along = cruiserPos.z;
+      float up = cruiserPos.y + 0.764;
+      if (side > 0.58 && along > -1.1 && along < 1.14 && up > 0.23 && up < 1.36) {
+        vec3 paint = vec3(0.022, 0.030, 0.042);
+        float front = along + 0.855;
+        float rear = along - 0.19;
+        float edge = min(front, -rear);
+        float sill = 0.924 + 0.015 * along;
+        if (up < sill) {
+          float panel = smoothstep(0.0, 0.014, edge) * smoothstep(0.29, 0.305, up);
+          paint = mix(paint, vec3(0.79, 0.84, 0.86), panel);
+          if (abs(up - 0.825) < 0.016 && (abs(along - 0.023) < 0.08 || abs(along - 0.827) < 0.08))
+            paint = vec3(0.012);
+          if (abs(up - 0.34) < 0.015) paint *= 0.5;
+        } else {
+          float glass = min(along + 0.87 - 1.21 * (up - sill), 1.055 - along - 0.64 * (up - sill));
+          glass = min(glass, min(1.295 - up, up - sill));
+          bool pillar = up > 1.295 || along > 1.045 - 0.64 * (up - sill);
+          vec3 frame = pillar ? vec3(0.82) : paint;
+          paint = mix(frame, vec3(0.016, 0.028, 0.044), smoothstep(0.0, 0.018, min(glass, abs(rear) - 0.055)));
+        }
+        float mask = smoothstep(0.58, 0.63, side) * smoothstep(0.0, 0.1, min(along + 1.1, 1.14 - along));
+        diffuseColor.rgb = mix(diffuseColor.rgb, paint, mask);
+      }
+      /* Carry each pillar around the rear glass to the window sill. */
+      if (along > 0.75 && along < 1.75 && up > 0.88) {
+        float inner = 0.58 - 0.25 * (up - 0.94);
+        float pillar = min(along - 1.055 + 0.64 * (up - 0.94), side - inner);
+        float roof = max(pillar, up - 1.295);
+        vec3 frame = mix(vec3(0.016, 0.028, 0.044), vec3(0.82), smoothstep(-0.008, 0.008, roof));
+        vec3 panel = mix(vec3(0.022, 0.030, 0.042), frame, smoothstep(0.94, 0.95, up));
+        float coverage = smoothstep(0.76, 0.84, along) * smoothstep(0.88, 0.93, up);
+        coverage *= 1.0 - smoothstep(1.42, 1.46, along);
+        diffuseColor.rgb = mix(diffuseColor.rgb, panel, coverage);
+      }
+      /* The scan splits the lights on triangle edges. A single rounded
+         lens across both meshes also clips brake-light emission. */
+      /* Project along the corner, away from the folded outer seam. */
+      float across = side + 0.42 * (2.23 - along);
+      vec2 q = abs(vec2(across - 0.58, up - 0.775)) - vec2(0.105, 0.074);
+      float d = max(length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.035, 1.95 - along);
+      float aa = max(fwidth(d), 0.002);
+      float lens = 1.0 - smoothstep(-aa, aa, d);
+      float trim = 1.0 - smoothstep(-aa, aa, d - 0.018);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.022, 0.030, 0.042), smoothstep(1.37, 1.91, along));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.006), trim);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.22, 0.008, 0.012), lens);`)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance *= lens;');
+  }
+
   /* Roof light bar whose materials traffic.js flashLights alternates.
    * The scanned models carry their own molded light bar, so the roof is
    * scanned for a raised platform first and the boxes are set ON it; a
    * single mid ray used to land on the windshield rake or the bar top,
    * leaving the boxes floating over the curved roof. Without a molded
    * bar the boxes sit on the roof under the bar line. */
-  function addPackedLightbar(group, model) {
+  function addPackedLightbar(group, model, police) {
     group.updateMatrixWorld(true);
     var bounds = new THREE.Box3().setFromObject(group);
     var size = bounds.getSize(new THREE.Vector3());
@@ -491,12 +550,23 @@
     if (barY === null) barY = bounds.max.y - 0.02;
     var bar = new THREE.Group();
     bar.name = 'lightbar';
+    var lensHeight = 0.10;
+    if (police) {
+      /* The scan flares past the ray samples at both ends. Enclose
+         the original lenses with a low, continuous mounting rail. */
+      halfW = Math.max(halfW, 0.55);
+      barDepth = Math.max(barDepth, 0.44);
+      barY -= 0.09;
+      lensHeight = 0.12;
+      box(bar, 2 * halfW + 0.025, 0.10, barDepth + 0.025,
+        material(0x222932, 0.58, 0.18), 0, -0.10, 0, 'siren-mount');
+    }
     bar.position.set(0, barY, barZ);
     var red = emissive(0x3a0d0d, 0xff2a1a);
     var blue = emissive(0x0d1a3a, 0x2a5aff);
     var boxW = Math.max(0.2, halfW - 0.03);
-    box(bar, boxW, 0.10, barDepth, red, -(halfW / 2 + 0.015), 0, 0, 'lightbar-red');
-    box(bar, boxW, 0.10, barDepth, blue, halfW / 2 + 0.015, 0, 0, 'lightbar-blue');
+    box(bar, boxW, lensHeight, barDepth, red, -(halfW / 2 + 0.015), 0, 0, 'lightbar-red');
+    box(bar, boxW, lensHeight, barDepth, blue, halfW / 2 + 0.015, 0, 0, 'lightbar-blue');
     group.add(bar);
     group.userData.lightbar = { red: red, blue: blue };
     group.userData.lightbarGroup = bar;
@@ -548,7 +618,25 @@
         wheels.push(holder);
       });
     group.userData.wheels = wheels;
-    if (opts.lightbar) addPackedLightbar(group, model);
+    if (opts.lightbar) {
+      if (modelName === 'police') {
+        var body, lamp;
+        model.traverse(function (o) {
+          if (o.isMesh && o.name === 'body') body = o;
+          if (o.isMesh && o.name === 'taillight') lamp = o;
+        });
+        if (body) {
+          body.material.onBeforeCompile = cruiserPaint;
+          if (lamp) {
+            body.material.emissive.copy(lamp.material.emissive);
+            body.material.emissiveIntensity = lamp.material.emissiveIntensity;
+            lamp.material.dispose();
+            lamp.material = body.material;
+          }
+        }
+      }
+      addPackedLightbar(group, model, modelName === 'police');
+    }
     if (opts.beacons) addPackedBeacons(group, model);
     var finished = packedFinish(group, outName);
     /* The player car's rear-lamp refinement (sedan.js), applied at build
@@ -578,9 +666,62 @@
     return full;
   }
 
+  var cruiserPlateMap;
+  var PLATE_COUNT = 8;
+  var nextPlate = 0;
+  function addCruiserPlate(group) {
+    if (!cruiserPlateMap) {
+      var canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 112 * PLATE_COUNT;
+      var ctx = canvas.getContext('2d');
+      for (var unit = 1; unit <= PLATE_COUNT; unit++) {
+        ctx.fillStyle = '#181d22';
+        ctx.fillRect(0, 0, 256, 112);
+        ctx.fillStyle = '#f4f1e8';
+        ctx.fillRect(9, 9, 238, 94);
+        ctx.strokeStyle = '#49515a';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(15, 15, 226, 82);
+        ctx.fillStyle = '#142637';
+        ctx.font = 'bold 62px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('PD 0' + unit, 128, 59);
+        [27, 229].forEach(function (x) {
+          ctx.beginPath();
+          ctx.arc(x, 56, 4, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.translate(0, 112);
+      }
+      cruiserPlateMap = new THREE.CanvasTexture(canvas);
+      cruiserPlateMap.colorSpace = THREE.SRGBColorSpace;
+    }
+    var mat = new THREE.MeshStandardMaterial({
+      map: cruiserPlateMap, roughness: 0.55,
+      emissiveMap: cruiserPlateMap, emissive: 0xffffff, emissiveIntensity: 0.12
+    });
+    /* Follow the slope above the bumper, bedding the rim in the scan.
+       Only the outward (+Z) face carries text. Sample the dark corner
+       on the other faces so the trim and plate share one draw call. */
+    var plate = box(group, 0.55, 0.24, 0.09, mat, 0, 0.65, 2.199, 'license_plate_rear');
+    plate.rotation.x = -0.19;
+    /* Canvas rows run top-down, UVs bottom-up. Only the geometry
+       selects a number, so every cruiser shares the same texture. */
+    var row = PLATE_COUNT - 1 - nextPlate;
+    nextPlate = (nextPlate + 1) % PLATE_COUNT;
+    var uv = plate.geometry.attributes.uv;
+    for (var i = 0; i < uv.count; i++) {
+      if (plate.geometry.attributes.normal.getZ(i) < 1) uv.setXY(i, 0, 0);
+      else uv.setY(i, (row + uv.getY(i)) / PLATE_COUNT);
+    }
+  }
+
   function cruiser() {
     var full = packedVehicle('police', 'police-cruiser', { lightbar: true });
     if (!full) return makeSedan(0x20262d, true);
+    addCruiserPlate(full);
     if (RC.carLod) {
       RC.carLod.attach(full, function (c) { return makeSedan(c || 0x20262d, true); });
     }
