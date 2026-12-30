@@ -1064,8 +1064,12 @@ RC.police = (function () {
       var playerDistance = Math.sqrt((pp.x - v.x) * (pp.x - v.x) +
         (pp.z - v.z) * (pp.z - v.z));
       if (playerDistance < stopGap + FOLLOW_TAPER) {
-        targetSpeed = Math.min(targetSpeed,
-          Math.max(0, (playerDistance - stopGap) * 1.5));
+        var taperSpeed = Math.max(0, (playerDistance - stopGap) * 1.5);
+        if (onFoot() && playerSpeed() > 0.5) {
+          /* a cruiser outruns a runner: keep closing to catch radius */
+          taperSpeed = Math.max(taperSpeed, playerSpeed() + 2);
+        }
+        targetSpeed = Math.min(targetSpeed, taperSpeed);
       }
     } else if (rejoinEdge) {
       targetSpeed = Math.min(targetSpeed, Math.max(0, (LANE - signed) * 1.5 + 1));
