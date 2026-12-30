@@ -25,11 +25,12 @@ neutralizes the paint texels so the runtime can tint them:
   three vertex UVs plus the centroid: paint (hue/saturation family of the
   body color, per-model config), taillight (red-dominant samples behind a
   rear z threshold, per-model config), trim (everything else). Taillight
-  triangles move to taillight-left / taillight-right nodes whose material
-  carries emissiveFactor + KHR_materials_emissive_strength (pack-assets.py
-  reads them into the packed e/ei fields). Paint triangles (only for
-  models with a paint config - the sedan, the one tinted model) move to a
-  body-paint node.
+  triangles move to one merged 'taillight' node (both sides; brake lights
+  always fire together, and one mesh per vehicle keeps the body-paint
+  split draw-neutral) whose material carries emissiveFactor +
+  KHR_materials_emissive_strength (pack-assets.py reads them into the
+  packed e/ei fields). Paint triangles (only for models with a paint
+  config - the sedan, the one tinted model) move to a body-paint node.
 - Paint texels in the diffuse are neutralized to gray luminance, but only
   texels whose every sampling triangle is paint (UV rasterization marks),
   so glass, tires, chrome and lights keep their photo colors. The runtime
@@ -720,14 +721,14 @@ def main():
         nodes.append(emit(name, lambda t, wi=wi: tri_wheel[t] == wi, 'body',
                           translation=(cx, cy, cz), reorigin=(cx, cy, cz)))
         print('  %s center (%.3f, %.3f, %.3f) verts %d' % (name, cx, cy, cz, len(pos)))
-    for side, sign in (('left', 1), ('right', -1)):
-        def tail_filter(t, sign=sign):
-            if tri_class[t] != 'taillight':
-                return False
-            i0 = indices[t * 3]
-            return (positions[i0][0] * sign) > 0
-        if any(tail_filter(t) for t in range(n_tris)):
-            nodes.append(emit('taillight-' + side, tail_filter, 'taillight'))
+    # one merged taillight node for both sides: brake lights always fire
+    # together (traffic.js brightens every taillight* mesh on braking), so
+    # one mesh per vehicle behaves identically and keeps the body-paint
+    # split draw-neutral (+1 mesh for the paint, -1 for the merged lamps)
+    def tail_filter(t):
+        return tri_class[t] == 'taillight'
+    if any(tail_filter(t) for t in range(n_tris)):
+        nodes.append(emit('taillight', tail_filter, 'taillight'))
 
     build_output_glb(nodes, diffuse_jpeg, out_path)
     print('%s: tris %d -> %s; neutralized texels %d; nodes %s' % (

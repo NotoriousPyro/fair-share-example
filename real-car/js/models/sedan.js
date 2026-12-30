@@ -370,12 +370,14 @@
       if (o.isMesh && o.name === 'body-paint') o.material.color.set(color);
     });
     /* The packed body carries taillight faces of its own (split out at
-     * pack time so traffic brake lights work). They are part of the body
+     * prep time so traffic brake lights work). They are part of the body
      * shell, so they stay in place as the player car's taillights: taking
-     * them out leaves a hole. Named and lit below. */
+     * them out leaves a hole. One merged mesh carries both sides (brake
+     * lights always fire together; one mesh keeps the body-paint split
+     * draw-neutral). Named and lit below. */
     var modelLamps = [];
     model.traverse(function (o) {
-      if (o.isMesh && o.name.indexOf('taillight-') === 0) modelLamps.push(o);
+      if (o.isMesh && o.name.indexOf('taillight') === 0) modelLamps.push(o);
     });
     var group = new THREE.Group();
     group.name = 'player_sedan';
@@ -472,7 +474,10 @@
     });
     tailMaterial.side = THREE.DoubleSide;
     var taillights = modelLamps.map(function (lamp) {
-      lamp.name = lamp.name === 'taillight-left' ? 'taillight_L' : 'taillight_R';
+      /* The packed lamp is one merged mesh for both sides; the primitive
+       * fallback below still builds two. */
+      lamp.name = lamp.name === 'taillight-left' ? 'taillight_L'
+        : lamp.name === 'taillight-right' ? 'taillight_R' : 'taillight_LR';
       lamp.material = tailMaterial;
       return lamp;
     });
