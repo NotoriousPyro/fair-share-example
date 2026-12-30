@@ -366,12 +366,64 @@ RC.weapons = (function () {
 
   /* ---- effects ---- */
 
+  function onFootState() {
+    var ps = RC.player && RC.player.state;
+    return ps && ps.mode === 'foot' && ps.pos ? ps : null;
+  }
+
+  /* Where the gun is: the walking player's hand, or beside the car's
+     windscreen while driving. */
+  function gunPose() {
+    var foot = onFootState();
+    var st = foot || (RC.car && RC.car.state);
+    if (!st || !st.pos) return null;
+    var h = st.heading || 0;
+    var f = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
+    var ahead = foot ? 0.6 : 2.5, side = foot ? 0.25 : 0;
+    return { dir: f, pos: new THREE.Vector3(
+      st.pos.x + f.x * ahead - f.z * side,
+      (st.pos.y || 0) + (foot ? 1.25 : 1.0),
+      st.pos.z + f.z * ahead + f.x * side) };
+  }
+
+  /* A shot without a tapped point goes straight ahead of the player and
+     bends to the nearest person close to that line. */
+  function aimAhead(gun) {
+    var best = null, bestD = 40;
+    var p = new THREE.Vector3();
+    eachPerson(function (o) {
+      if (!o.visible || o.userData.shotDown) return;
+      o.getWorldPosition(p);
+      var dx = p.x - gun.pos.x, dz = p.z - gun.pos.z;
+      var d = dx * gun.dir.x + dz * gun.dir.z;
+      var lat = Math.abs(-dx * gun.dir.z + dz * gun.dir.x);
+      if (d > 0.3 && d < bestD && lat < 0.6 + d * 0.05) {
+        bestD = d;
+        best = new THREE.Vector3(p.x, p.y + 1.1, p.z);
+      }
+    });
+    return best ? best.sub(gun.pos).normalize() : gun.dir;
+  }
+
+  function flashTexture() {
+    var c = document.createElement('canvas');
+    c.width = c.height = 64;
+    var g = c.getContext('2d');
+    var d = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    d.addColorStop(0, 'rgba(255,250,225,1)');
+    d.addColorStop(0.3, 'rgba(255,214,120,0.8)');
+    d.addColorStop(1, 'rgba(255,150,40,0)');
+    g.fillStyle = d;
+    g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  }
+
   function ensureFlash() {
     if (flash || !scene || !camera) return flash;
     var mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.34, 0.34),
+      new THREE.PlaneGeometry(0.5, 0.5),
       new THREE.MeshBasicMaterial({
-        color: 0xffe9a8, transparent: true, opacity: 0,
+        map: flashTexture(), transparent: true, opacity: 0,
         blending: THREE.AdditiveBlending, depthWrite: false
       })
     );
@@ -390,6 +442,8 @@ RC.weapons = (function () {
     camera.updateMatrixWorld();
     var p = new THREE.Vector3(MUZZLE.x, MUZZLE.y, MUZZLE.z);
     camera.localToWorld(p);
+    var gun = gunPose();
+    if (gun) p.copy(gun.pos);
     f.mesh.position.copy(p);
     f.mesh.lookAt(camera.position);
     f.mesh.visible = true;
@@ -562,7 +616,8 @@ RC.weapons = (function () {
       RC.app.getState() : 'play';
     var ps = RC.player && RC.player.state;
     var onFoot = !!(ps && ps.mode === 'foot');
-    var r = (onFoot && fireRectFoot) ? fireRectFoot : fireRect;
+    var tall = window.innerHeight > window.innerWidth;
+    var r = (onFoot && tall && fireRectFoot) ? fireRectFoot : fireRect;
     if (r) {
       fireBtn.style.left = (r.x * 100) + '%';
       fireBtn.style.top = (r.y * 100) + '%';
@@ -635,8 +690,8 @@ RC.weapons = (function () {
   }
 
   function playerPos() {
-    /* Driving position today; when the on-foot module lands, its walking
-       position is checked here too (documented seam, no stand-in). */
+    var foot = onFootState();
+    if (foot) return foot.pos;
     var st = RC.car && RC.car.state;
     return st && st.pos ? st.pos : null;
   }
@@ -774,6 +829,8 @@ RC.weapons = (function () {
     camera.updateMatrixWorld();
     if (!ray) ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(x || 0, y || 0), camera);
+    var gun = typeof x === 'number' ? null : gunPose();
+    if (gun) ray.ray.set(gun.pos, aimAhead(gun));
     var origin = ray.ray.origin;
     var dir = ray.ray.direction;
 

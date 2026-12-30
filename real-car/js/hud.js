@@ -1126,8 +1126,10 @@ RC.hud = (function () {
     if (reloadBtn) reloadBtn.style.display = phone && armed ? '' : 'none';
     var inRange = false;
     var shop = RC.data && RC.data.pois && RC.data.pois.shop;
-    if (shop && carState && carState.pos) {
-      var dx = shop.x - carState.pos.x, dz = shop.z - carState.pos.z;
+    var ps = RC.player && RC.player.state;
+    var at = ps && ps.mode === 'foot' && ps.pos ? ps.pos : carState && carState.pos;
+    if (shop && at) {
+      var dx = shop.x - at.x, dz = shop.z - at.z;
       var r = shop.radius || 10;
       inRange = dx * dx + dz * dz <= r * r;
     }
