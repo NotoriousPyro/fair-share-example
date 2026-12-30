@@ -67,6 +67,7 @@ RC.hud = (function () {
   var shopMsgEl = null;
   var handbrakeLabelEl = null;
   var lastOnFoot = false;
+  var lastCockpit = false;
   var shopMsgTimer = null;
   var interactCode = 'KeyE';
   var prevInteractDown = false;
@@ -196,6 +197,17 @@ RC.hud = (function () {
     brake: { x: 0.66, y: 0.85, w: 0.15, h: 0.11 },
     gas: { x: 0.83, y: 0.85, w: 0.15, h: 0.11 }
   };
+  /* Phone cockpit view: the 3D wheel and dials own the middle of the
+     bottom half, so the four pedals sit in one row at the bottom edge,
+     under the dials (y 91.5-98.5%), where thumbs reach them; only the
+     lower spoke ends and the distance counter sit behind them. Chase
+     view and foot mode keep their own rects. */
+  var COCKPIT_RECTS = {
+    steeringLeft: { x: 0.02, y: 0.915, w: 0.21, h: 0.07 },
+    steeringRight: { x: 0.25, y: 0.915, w: 0.21, h: 0.07 },
+    brake: { x: 0.54, y: 0.915, w: 0.21, h: 0.07 },
+    gas: { x: 0.77, y: 0.915, w: 0.21, h: 0.07 }
+  };
   var PEDAL_IDS = {
     steeringLeft: 'btn-left',
     steeringRight: 'btn-right',
@@ -203,17 +215,39 @@ RC.hud = (function () {
     gas: 'btn-gas'
   };
 
-  function applyFootRects(onFoot) {
+  function applyDriveRects(onFoot, cockpit) {
     var touch = (RC.data && RC.data.inputMap && RC.data.inputMap.touch) || {};
     for (var name in PEDAL_IDS) {
       var b = document.getElementById(PEDAL_IDS[name]);
       if (!b) continue;
-      var r = onFoot ? FOOT_RECTS[name] : touch[name];
+      var r = onFoot ? FOOT_RECTS[name] : (cockpit ? COCKPIT_RECTS[name] : touch[name]);
       if (!r) continue;
       b.style.setProperty('--rect-x', (r.x * 100) + '%');
       b.style.setProperty('--rect-y', (r.y * 100) + '%');
       b.style.setProperty('--rect-w', (r.w * 100) + '%');
       b.style.setProperty('--rect-h', (r.h * 100) + '%');
+    }
+    applyDashPlacement(cockpit && !onFoot);
+  }
+
+  /* In phone cockpit view the DOM dash would sit over the 3D wheel and
+     the left dial (the cockpit has its own dials). It moves to the clear
+     sky strip at top center, between the minimap and the right-hand
+     column and above the mission pill; any other layout keeps its CSS
+     place. */
+  function applyDashPlacement(cockpit) {
+    var dash = document.querySelector('.dash');
+    if (!dash) return;
+    if (cockpit) {
+      dash.style.top = '24px';
+      dash.style.bottom = 'auto';
+      dash.style.left = '50%';
+      dash.style.transform = 'translateX(-50%)';
+    } else {
+      dash.style.top = '';
+      dash.style.bottom = '';
+      dash.style.left = '';
+      dash.style.transform = '';
     }
   }
 
@@ -1052,13 +1086,21 @@ RC.hud = (function () {
        the corners, leaving the center clear where the kid stands. */
     var ps = RC.player && RC.player.state;
     var onFoot = !!(ps && ps.mode === 'foot');
-    if (onFoot !== lastOnFoot) {
+    /* Phone cockpit view: the 3D wheel and dials own the bottom of the
+       screen, so the pedals move to one row at the bottom edge under the
+       dials and the DOM dash moves to the top-center sky strip
+       (applyDriveRects). Chase view, foot mode and desktop keep their
+       layout. */
+    var cockpit = !onFoot && isPhone() && RC.camera &&
+      typeof RC.camera.getMode === 'function' && RC.camera.getMode() === 'cockpit';
+    if (onFoot !== lastOnFoot || cockpit !== lastCockpit) {
       lastOnFoot = onFoot;
+      lastCockpit = cockpit;
       document.body.classList.toggle('on-foot', onFoot);
       if (handbrakeLabelEl) {
         handbrakeLabelEl.textContent = onFoot ? 'Walk' : 'Handbrake';
       }
-      applyFootRects(onFoot);
+      applyDriveRects(onFoot, cockpit);
     }
     /* First play shows the controls once, never over the menu. */
     if (!controlsOffered && !RC.save.load().controlsSeen &&
