@@ -606,6 +606,19 @@ RC.traffic = (function () {
       v.progress = 0;
       return;
     }
+    /* A ramp can double back across oncoming traffic. Compare the
+       departure tangent (not the chord of a curved ramp) to the current
+       heading. Keep the original choices if every exit turns over 120°. */
+    if (cands.length > 1) {
+      var forward = cands.filter(function (candidate) {
+        var edge = candidate.e;
+        var poly = polylines[edgeKey(edge.a, edge.b)];
+        var dir = edge.a === endNode ? 1 : -1;
+        var start = samplePoly(poly, dir > 0 ? 0 : poly.len);
+        return dir * (v.fx * start.fx + v.fz * start.fz) >= -0.5;
+      });
+      if (forward.length) cands = forward;
+    }
     var total = 0;
     for (var c = 0; c < cands.length; c++) total += cands[c].w;
     var r = rand() * total, pick = cands[0].e;
