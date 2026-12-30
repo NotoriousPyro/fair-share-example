@@ -216,7 +216,8 @@ RC.car = (function () {
     steer: 0,
     throttle: 0,
     slip: 0,
-    handbrake: false
+    handbrake: false,
+    contact: false
   };
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
@@ -687,6 +688,7 @@ RC.car = (function () {
       }
     }
     if (bestPen <= 0) return;
+    state.contact = true;
     state.pos.x += bnx * bestPen;
     state.pos.z += bnz * bestPen;
     /* Resolve contact in world space before projecting back onto the car. */
@@ -896,6 +898,7 @@ RC.car = (function () {
     state.slip = 0;
     state.groundSpeed = 0;
     state.handbrake = false;
+    state.contact = false;
     sideTurn = 0;
     latVel = 0;
     sliding = false;
@@ -935,6 +938,7 @@ RC.car = (function () {
     var brake = input.brake ? 1 : 0;
     state.steer = steer;
     state.throttle = throttle;
+    state.contact = false;
 
     /* Controls core.js input.state() does not produce are polled from
        the raw key map, and only while actually driving: in end-of-round

@@ -98,6 +98,17 @@
       notes: 'x=100 country road east edge, mid-edge between N2 and N6; sales office at (140,-200) with a two-car forecourt between the building and the road'
     },
 
+    garage: {
+      id: 'garage',
+      x: 104,
+      z: -156,
+      radius: 10,
+      road: 'x=100',
+      side: 'east',
+      building: { x: 114, z: -156 },
+      notes: 'x=100 road east edge; garage at (114,-156), next to the dealership lot at z=-200'
+    },
+
     questMarkers: {
       trigger: 'stop',
       belowKmh: 5,
