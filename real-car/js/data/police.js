@@ -9,7 +9,7 @@
  *
  * Wanted level: 0..maxStars (3). Each trigger event below raises one star,
  * capped at maxStars. Bad things: speeding, collisions, car theft, harm to
- * a person, moving-car jacking, and shooting witnessed by people nearby.
+ * a person, moving-car jacking, and shooting near police.
  * Harm to a person registers non-graphically (the person falls; no wound
  * detail, no gore).
  *
@@ -34,16 +34,10 @@
  * - carJacking: movingCar — taking a moving car from its driver raises
  *               a star; reported by the on-foot module. The parked-car
  *               carTheft entry above is a separate crime and unchanged.
- * - shooting:   witnessesNear + witnessRadiusM — a gun fired in public
- *               view raises a star only when people who can see it are
- *               within witnessRadiusM meters (about a street width plus
- *               the near sidewalks on a 100 m city block); reported by
- *               the weapons module. A shot with no witnesses near
- *               raises nothing at once, but lingerRadiusM +
- *               lingerSeconds — staying within that radius that long
- *               after an unwitnessed shot or harm — raises a star, and
- *               continuedShots unwitnessed shots within continuedSeconds
- *               near the same spot raise one too.
+ * - shooting:   only nearby police respond to gunfire alone. The weapons
+ *               module also uses witnessRadiusM for harm reports.
+ *               The linger and continued thresholds below apply to
+ *               unwitnessed harm only, never to missed shots.
  *
  * spawnDistance: police cars spawn this far behind the player, on the
  * road graph, when the wanted level rises.
@@ -87,7 +81,7 @@ RC.data.police = {
     } },
     { event: 'carJacking', threshold: { movingCar: true } },
     { event: 'shooting', threshold: {
-      witnessesNear: true, witnessRadiusM: 25,
+      witnessRadiusM: 25,
       lingerRadiusM: 30, lingerSeconds: 20,
       continuedShots: 3, continuedSeconds: 12
     } }
