@@ -1367,7 +1367,7 @@ RC.world = (function () {
           placedByPoi[p.poi] = obj;
         }
       }
-      if (p.model === 'buildings.house' && obj.userData.size) {
+      if (p.model === 'buildings.house' && !p.poi && obj.userData.size) {
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size });
       }
       root.add(obj);
@@ -1734,21 +1734,17 @@ RC.world = (function () {
       decal(D.parkPath, [84, true], -450, -150, 0);
       decal(D.parkPath, [84, true], -450, -150, Math.PI / 2);
 
-      /* Front paths for the generic houses around the junction the menu
-         camera orbits: a paved walk from each door to the nearest road's
+      /* Front paths for city houses: a paved walk from each door to the nearest road's
          sidewalk, built from the park path factory (sidewalk texture,
          curb ramp at the road end). Both ends tuck under what they meet
          — the door end hides its ramp inside the house, the road end
          tucks 1 m under the raised sidewalk so the ramp meets its top —
          and the tiling is baked into the UVs so the whole set bakes into
          one mesh (one draw call) like the intersection paint below. */
-      if (typeof D.parkPath === 'function' && graph && graph.nodes.C22 && placedHouses.length) {
-        var menuNode = graph.nodes.C22;
+      if (typeof D.parkPath === 'function' && graph && placedHouses.length) {
         var pathGroups = [];
         for (var hi = 0; hi < placedHouses.length; hi++) {
           var hs = placedHouses[hi];
-          if (Math.sqrt((hs.x - menuNode.x) * (hs.x - menuNode.x) +
-                        (hs.z - menuNode.z) * (hs.z - menuNode.z)) > 100) continue;
           var outX = Math.sin(hs.rotY), outZ = Math.cos(hs.rotY);
           var halfD = (hs.size ? hs.size.z : 8) / 2 + 0.12;
           var ox = hs.x + outX * halfD, oz = hs.z + outZ * halfD;
@@ -1758,7 +1754,7 @@ RC.world = (function () {
             if (t2 > 0 && (bestT < 0 || t2 < bestT)) { bestT = t2; bestCls = graph.edges[ei2].class; }
           }
           if (bestT < 0 || bestT > 45) continue;
-          var vis = bestT - widthOf(bestCls) / 2;   /* door face to road edge */
+          var vis = bestT - widthOf(bestCls) / 2 - 3;  /* stop at the 3 m sidewalk */
           if (vis < 3) continue;
           var pathL = vis + 1 + 2.5;                /* road tuck 1 m + door tuck 2.5 m */
           if (pathL <= 4) continue;
