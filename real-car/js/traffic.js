@@ -1063,9 +1063,12 @@ RC.traffic = (function () {
      keep-distance gate keeps braking for the wreck until the swerve has
      carried the car clear of its lane, so the pass never clips it. */
   function wreckPassSwerve(v, f) {
-    if (v.emergency || v.burning || v.turn) {
+    /* ambient emergency vehicles pass wrecks like ordinary traffic; a
+       dispatched siren unit's swerve belongs to its own overtake logic
+       (steerSwerve cannot move sideways at a standstill) */
+    if (dispatched(v) || v.burning || v.turn) {
       v.wreckPass = null;
-      v.wreckReturn = !v.emergency && !v.burning && Math.abs(v.swerve || 0) > 0.05;
+      v.wreckReturn = !dispatched(v) && !v.burning && Math.abs(v.swerve || 0) > 0.05;
       return 0;
     }
     /* another behaviour owns the swerve this frame (player dodge,
@@ -1915,8 +1918,12 @@ RC.traffic = (function () {
                 bx * o.fx + bz * o.fz > 0 &&
                 Math.abs(bx * -o.fz + bz * o.fx) < 2.5) continue;
           }
-          target = Math.min(target, Math.max(0, (od - 5) * 1.1),
-                            Math.sqrt(2 * BRAKE * Math.max(0, od - 5)));
+          /* emergency vehicles are long: scale the stop distance with
+             both vehicle lengths so a firetruck does not nose into the
+             vehicle ahead (ordinary cars keep the old fixed 5 m) */
+          var stopDist = v.emergency ? Math.max(5, halfLen + halfLength(o) + 0.6) : 5;
+          target = Math.min(target, Math.max(0, (od - stopDist) * 1.1),
+                            Math.sqrt(2 * BRAKE * Math.max(0, od - stopDist)));
         }
       }
     }
