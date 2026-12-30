@@ -132,6 +132,14 @@ RC.arrest = (function () {
     });
   }
 
+  /* Lean the upper front edge back, along the windscreen. */
+  function slope(mesh, z) {
+    var vertices = mesh.geometry.attributes.position;
+    for (var i = 0; i < vertices.count; i++) {
+      if (vertices.getY(i) > 0 && vertices.getZ(i) < 0) vertices.setZ(i, z);
+    }
+  }
+
   function door(police) {
     var base = new THREE.Group();
     var pivot = new THREE.Group();
@@ -141,9 +149,11 @@ RC.arrest = (function () {
     var restore;
     var closed;
     var vehicle;
-    part(base, trim, 0.88, 0.08, 1.1, 0.42, 0.31, 0.55);
-    part(base, trim, 0.06, 0.99, 1.1, 0.79, 0.82, 0.55);
-    part(base, trim, 0.76, 0.54, 0.12, 0.39, 0.61, 0.04);
+    /* The sill and the front post show only in the open doorway. */
+    var sill = part(base, trim, 0.88, 0.08, 1.1, 0.42, 0.31, 0.55);
+    var far = part(base, trim, 0.06, 0.99, 1.1, 0.79, 0.82, 0.55);
+    var post = part(base, trim, 0.76, 0.54, 0.12, 0.39, 0.61, 0.04);
+    slope(far, 0.05);
     var wheel = new THREE.Mesh(new THREE.TorusGeometry(0.157, 0.02, 8, 24),
       new THREE.MeshStandardMaterial({ color: 0x303943 }));
     wheel.position.set(0.32, 0.9, 0.22);
@@ -164,10 +174,7 @@ RC.arrest = (function () {
     frame.position.set(-0.04, 0.92, 0);
     frame.rotation.z = -0.37;
     var glass = part(frame, 0x6389a1, 0.02, 0.42, 1.03, 0, 0.21, 0.55);
-    var vertices = glass.geometry.attributes.position;
-    for (var i = 0; i < vertices.count; i++) {
-      if (vertices.getY(i) > 0 && vertices.getZ(i) < 0) vertices.setZ(i, -0.2);
-    }
+    slope(glass, -0.2);
     glass.material.transparent = true;
     glass.material.opacity = 0.32;
     part(frame, trim, 0.046, 0.04, 0.78, 0, 0.43, 0.71);
@@ -190,7 +197,7 @@ RC.arrest = (function () {
         if (base.visible && (!restore || closed !== !!windowOnly)) {
           if (restore) restore();
           closed = !!windowOnly;
-          panel.visible = !closed;
+          panel.visible = sill.visible = post.visible = !closed;
           restore = openCabin(vehicle, base, materials, closed);
         }
         if (!base.visible && restore) {
@@ -399,7 +406,7 @@ RC.arrest = (function () {
     var renderer = RC.core.renderer;
     var clipping = renderer.localClippingEnabled;
     renderer.localClippingEnabled = true;
-    run = { clipping: clipping, foot: foot, bike: bike, target: target, heading: heading, width: width,
+    run = { clipping: clipping, foot: foot, bike: bike, own: !mesh || mesh === RC.car.mesh, target: target, heading: heading, width: width,
       path: path, start: start, end: end, cruiser: cruiser, mode: RC.camera.getMode(), choice: null };
     /* A walker may be standing right beside their parked car. Film
        from the open side, away from its roof and windows. */
@@ -492,11 +499,15 @@ RC.arrest = (function () {
     var aim = r.phase === 'warn' ? ease(t * 3) : shot ? 1 : 0;
     var grab = pulling && r.choice !== 'comply' ? Math.sin(t * Math.PI) : 0;
     cruiserDoor.open(exiting ? ease(t * 3) * ease((1 - t) * 4) : 0);
-    var seated = !r.foot && !r.bike && (walking || exiting || order);
+    /* Only the starter sedan's window fits the glass before the door
+       opens; a taken fire engine or van would show a hole. */
+    var seated = !r.foot && !r.bike && (order || (r.own && (walking || exiting)));
     driverDoor.open(r.foot || r.bike || walking || exiting ? 0 : order ? ease(t * 1.6) : 1, seated);
 
     var subject = r.target.clone();
-    if (!r.foot) subject.add(offset(r.heading, -r.width + 0.32 - 0.92 * pull, -0.27 + 0.54 * pull));
+    if (!r.foot) subject.add(offset(r.heading,
+      /* hands stay inside while the door is shut */
+      -r.width + (seated ? 0.46 - 0.14 * (order ? ease(t * 1.6) : 0) : 0.32) - 0.92 * pull, -0.27 + 0.54 * pull));
     var pos = officer.position;
     if (exiting) {
       pos.copy(r.start).add(offset(r.cruiser.rotation.y, (1 - stepOut) * 0.89, 0));
