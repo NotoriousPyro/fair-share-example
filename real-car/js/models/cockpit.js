@@ -85,13 +85,49 @@ RC.models.cockpit = (function () {
     return t;
   }
 
+  /* Printed dial face: marks and numbers on the same sweep the needle
+     uses (2.3 rad at 0, clockwise to -2.3 at max). */
+  function dialFace(radius, max, step, sub, unit, redFrom) {
+    var tex = makeCanvas(256, 256, function (ctx) {
+      ctx.fillStyle = '#05070a';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      var n = Math.round(max / step) * sub;
+      for (var i = 0; i <= n; i++) {
+        var v = i * step / sub, a = 2.3 - v / max * 4.6;
+        if (v > max) break;
+        var x = -Math.sin(a), y = -Math.cos(a), big = i % sub === 0;
+        ctx.strokeStyle = redFrom !== undefined && v >= redFrom ? '#ff4a3c' : '#e8eef4';
+        ctx.lineWidth = big ? 5 : 2.5;
+        ctx.beginPath();
+        ctx.moveTo(128 + x * 116, 128 + y * 116);
+        ctx.lineTo(128 + x * (big ? 98 : 106), 128 + y * (big ? 98 : 106));
+        ctx.stroke();
+        if (big) {
+          ctx.fillStyle = '#e8eef4';
+          ctx.font = 'bold 24px sans-serif';
+          ctx.fillText(String(v), 128 + x * 77, 128 + y * 77);
+        }
+      }
+      ctx.fillStyle = '#9fb0c0';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillText(unit, 128, 196);
+    });
+    if (!tex) return lambert(0x05070a);
+    var t = texFrom(tex);
+    return new THREE.MeshLambertMaterial({
+      map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.6
+    });
+  }
+
   /* One round gauge facing +Z (towards the driver): dark face, emissive
      ring, emissive needle on a pivot, center dot. */
-  function gauge(radius, needleAngle, ringColor) {
+  function gauge(radius, needleAngle, ringColor, face) {
     var g = new THREE.Group();
-    g.add(disc(radius, lambert(0x05070a), 0, 0, 0));
+    g.add(disc(radius, face, 0, 0, 0));
     var ring = new THREE.Mesh(
-      new THREE.TorusGeometry(radius, radius * 0.07, 8, 28),
+      new THREE.TorusGeometry(radius, radius * 0.03, 8, 40),
       lambert(0x0a0d12, ringColor, 0.9)
     );
     ring.position.z = 0.002;
@@ -137,14 +173,21 @@ RC.models.cockpit = (function () {
     var cluster = new THREE.Group();
     cluster.position.x = DRIVER_X;
     g.add(cluster);
-    cluster.add(box(0.42, 0.08, 0.14, pad, 0, 1.03, -0.715));
+    cluster.add(box(0.42, 0.05, 0.13, pad, 0, 1.035, -0.745));
     /* cluster face panel, slightly proud of the dash face */
     cluster.add(box(0.38, 0.15, 0.045, lambert(0x0b0d11), 0, 0.935, -0.6975));
 
-    var speedo = gauge(0.072, 2.3, 0x3fa9ff);
+    var maxKmh = 180;   /* tuning car.maxSpeed 50 m/s */
+    if (RC.data && RC.data.tuning && RC.data.tuning.car &&
+        RC.data.tuning.car.maxSpeed) {
+      maxKmh = Math.ceil(RC.data.tuning.car.maxSpeed * 3.6 / 20) * 20;
+    }
+    var speedo = gauge(0.072, 2.3, 0x3fa9ff,
+      dialFace(0.072, maxKmh, maxKmh > 160 ? 40 : 20, 2, 'km/h'));
     speedo.position.set(-0.088, 0.935, -0.674);
     cluster.add(speedo);
-    var tach = gauge(0.072, 0.9, 0x3fa9ff);
+    var tach = gauge(0.072, 1.84, 0x3fa9ff,
+      dialFace(0.072, 7, 1, 2, 'x1000', 6));
     tach.position.set(0.088, 0.935, -0.674);
     cluster.add(tach);
 
@@ -202,16 +245,10 @@ RC.models.cockpit = (function () {
        RPM bounds mirror car.js IDLE_RPM/REDLINE_RPM (not exported). */
     var speedoNeedle = speedo.userData.needle;
     var tachNeedle = tach.userData.needle;
-    var maxKmh = 180;   /* tuning car.maxSpeed 50 m/s */
-    if (RC.data && RC.data.tuning && RC.data.tuning.car &&
-        RC.data.tuning.car.maxSpeed) {
-      maxKmh = RC.data.tuning.car.maxSpeed * 3.6;
-    }
     g.userData.updateGauges = function (speedMps, rpm, odometerM) {
       var kmh = Math.abs(speedMps) * 3.6;
       speedoNeedle.rotation.z = 2.3 - Math.min(1, kmh / maxKmh) * 4.6;
-      var rpmF = Math.min(1, Math.max(0, (rpm - 700) / 5800));
-      tachNeedle.rotation.z = 0.9 - rpmF * 3.2;
+      tachNeedle.rotation.z = 2.3 - Math.min(1, Math.max(0, rpm / 7000)) * 4.6;
       var kmInt = Math.floor(odometerM / 1000);
       if (kmInt !== lastOdoInt) {
         lastOdoInt = kmInt;
