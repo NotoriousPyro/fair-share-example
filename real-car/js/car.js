@@ -1818,13 +1818,20 @@ RC.car = (function () {
       var self = drivenRoot();
       var target = self === root ? exterior : self;
       if (target) {
-        /* Offset the ray half a metre off the centreline: a dent
-           centred on the grille would sit on the number plate. */
-        var h = surfacePoint(cx - nx * 3 - nz * 0.5, 0.55, cz - nz * 3 + nx * 0.5, nx, nz, target);
+        /* Normally offset the ray to miss the plate. With the bumper gone
+           and hood up, only a narrow strip between the lamps remains. */
+        var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+        var nose = self === root && panels && (panels.hood.hangs || !panels.hood.pivot.visible) &&
+          nx * sinH + nz * cosH >= Math.SQRT1_2;
+        var dx = nose ? sinH : nx, dz = nose ? cosH : nz;
+        var offset = nose ? 0 : 0.5;
+        var h = surfacePoint(cx - dx * 3 - dz * offset, nose ? 0.63 : 0.55,
+          cz - dz * 3 + dx * offset, dx, dz, target);
         /* an open hole shows the damage: no dent on the seats or engine */
         if (h && h.object.name !== 'sedan-interior') {
           addDecal(dents, DENT_MAX, dentMats, h.panel || (self === root && bodyTilt ? bodyTilt : self),
-            h.x + h.nx * 0.02, h.y, h.z + h.nz * 0.02, h.nx, h.ny, h.nz, 0.9, seed, 'crashDent');
+            h.x + h.nx * 0.02, h.y, h.z + h.nz * 0.02, h.nx, h.ny, h.nz,
+            nose ? 0.16 : 0.9, seed, 'crashDent');
         }
       }
       if (veh && veh.mesh) {
