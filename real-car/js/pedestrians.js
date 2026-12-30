@@ -26,11 +26,16 @@
  * - A simple walk bob (a small vertical step synced to distance
  *   walked) animates the walk; the packed figures are single static
  *   meshes, so there is no limb swing.
- * - Walkers spawn near the player on free route slots and despawn
- *   beyond the live fog distance (fully fogged, so never in view).
- *   Spawns also skip the active camera frustum and a minimum distance,
- *   so nobody pops into plain view; when the population cap is reached
- *   the farthest walker is recycled only while out of view.
+ * - Walkers spawn on free route slots and despawn beyond the live fog
+ *   distance (fully fogged, so never in view). Out of the picture they
+ *   start 55-110 m away, beside or behind the player; in the picture
+ *   they start only far ahead (140-200 m), where a person is a few
+ *   pixels high, so the streets ahead fill while driving and nobody
+ *   pops up close by. Only walkers in the picture within the near
+ *   window count toward the near target, a freed slot fills the
+ *   visible streets far ahead first, then the streets ahead out of
+ *   sight, and at the population cap those far behind are recycled
+ *   first, so people are seen ahead on the sidewalks while driving.
  * - Presence per road type is proportional and deterministic: city
  *   streets and arterials busy, country routes visibly fewer, with a
  *   seeded per-slot draw so some side streets sit empty at times. The
@@ -46,13 +51,16 @@
  *   flat-color figures by part name (torso and arms take the coat,
  *   legs the trousers, head and neck the skin).
  * - Officers: a seeded minority (about 1 in 12) of walkers are police
- *   officers on foot patrol. They walk as the colourable primitive
- *   figure (characters.primitivePedestrian — the same box figure the
- *   no-packed-script wiring uses) painted with the dark uniform
- *   palette (coat 0x3f4a5a, trousers 0x38465a) plus a round navy cap
- *   that sits on the head — a cylinder crown and a round visor, no
- *   boxes — in every asset wiring, so police read as police at a
- *   glance (the packed models cannot be recoloured; leader ruling).
+ *   officers on foot patrol. They walk as the realistic packed figure
+ *   in a dark uniform: the packed colormap is repainted once into a
+ *   shared canvas texture (green and blue cloth pixels become dark
+ *   navy with their luminance kept, skin and shoes stay), because the
+ *   asset pipeline cannot recolour the packed JPEG colormaps; one
+ *   shared texture serves all officers. A round navy cap (cylinder
+ *   crown and round visor) sits on the head. Without the packed
+ *   models the primitive figure takes the dark uniform palette
+ *   instead, so police read as police at a glance in every wiring
+ *   (leader ruling).
  *   Their root carries
  *   userData.victimType = 'officer' (everyone else 'pedestrian') so
  *   the weapons module reports the victim type and the police module
@@ -95,13 +103,17 @@ RC.pedestrians = (function () {
   var RUN_SPEED = 3.6;       /* m/s, fleeing */
   var FLEE_SECONDS = 6;      /* how long a flee wave lasts */
   var FLEE_RADIUS = 30;      /* m from the player or the victim */
-  var NEAR_TARGET = 20;      /* walkers wanted within the near window */
+  var NEAR_TARGET = 20;      /* walkers wanted in view, near */
   var NEAR_WINDOW = 130;     /* m: the near window around the player */
   var MAX_WALKERS = 32;      /* hard cap on live walkers */
   var SPAWN_MIN = 55;        /* m from the player: never pop in view */
   var SPAWN_MAX = 110;       /* m from the player: near enough to matter */
+  var FAR_SPAWN_MIN = 140;   /* m: in the picture only this far ahead,
+                                where a person is a few pixels high */
+  var FAR_SPAWN_MAX = 200;   /* m: farthest in-picture start */
   var RECYCLE_AFTER = 260;   /* m: recycle only beyond this, and unseen */
-  var RECYCLE_AGE = 20;      /* s: grace before a walker can be recycled */
+  var RECYCLE_BEHIND = 140;  /* m: at the cap, drop those far behind first */
+  var RECYCLE_AGE = 10;      /* s: grace before a walker can be recycled */
   var FOG_FALLBACK = 420;    /* m when the scene carries no fog */
   var OFFICER_SHARE = 0.083; /* seeded share on foot patrol (1 in 12) */
   var BOB_HEIGHT = 0.035;    /* m, the walk bob amplitude */
@@ -275,6 +287,78 @@ RC.pedestrians = (function () {
     root.add(cap);
   }
 
+  /* One shared dark-uniform texture for all officers, repainted once
+   * from the packed colormap: cloth pixels (green or blue dominant)
+   * become dark navy with their luminance kept, skin and shoes stay.
+   * The asset pipeline cannot recolour the packed JPEG colormaps, so
+   * the loaded image is repainted into a canvas here; the shared
+   * source texture is never mutated. */
+  var officerTex = null;
+  var officerTexSrc = null;
+  function officerTexture(srcTex) {
+    if (officerTex && officerTexSrc === srcTex.image) return officerTex;
+    var im = srcTex.image;
+    if (!im || !im.width) return null;
+    var c = document.createElement('canvas');
+    c.width = im.width;
+    c.height = im.height;
+    var q = c.getContext('2d');
+    q.drawImage(im, 0, 0);
+    var d = q.getImageData(0, 0, c.width, c.height), a = d.data;
+    for (var i = 0; i < a.length; i += 4) {
+      var r = a[i], g = a[i + 1], b = a[i + 2];
+      if (g > r * 1.12 || b > r * 1.12) {
+        var l = (r + g + b) / 3 / 255;
+        var k = (0.55 + l * 0.9) * 1.2;
+        a[i] = 26 * k;
+        a[i + 1] = 34 * k;
+        a[i + 2] = 58 * k;
+      }
+    }
+    q.putImageData(d, 0, 0);
+    var t = new THREE.CanvasTexture(c);
+    t.flipY = srcTex.flipY;
+    if (THREE.SRGBColorSpace) t.colorSpace = srcTex.colorSpace;
+    t.wrapS = srcTex.wrapS;
+    t.wrapT = srcTex.wrapT;
+    t.magFilter = srcTex.magFilter;
+    t.minFilter = srcTex.minFilter;
+    t.generateMipmaps = srcTex.generateMipmaps;
+    t.needsUpdate = true;
+    officerTex = t;
+    officerTexSrc = im;
+    return t;
+  }
+
+  /* Dark uniform on an officer. Packed figure: swap in the shared
+   * recoloured texture once the colormap has loaded (the asset
+   * pipeline assigns it asynchronously, so this is retried from
+   * update until it takes). Primitive fallback wiring: the uniform
+   * palette by part name. Returns true when the uniform is on. */
+  function paintOfficer(root) {
+    if (root.name && root.name.indexOf('pedestrian-') === 0) {
+      var done = true;
+      root.traverse(function (o) {
+        if (!o.isMesh || !o.material) return;
+        if (o.material.map && o.material.map.image) {
+          var t = officerTexture(o.material.map);
+          if (t) {
+            o.material.map = t;
+            o.material.color.set(0xffffff);
+            o.material.needsUpdate = true;
+          } else {
+            done = false;
+          }
+        } else if (!o.material.map) {
+          done = false; /* colormap still loading: retry next update */
+        }
+      });
+      return done;
+    }
+    applyPalette(root, UNIFORM);
+    return true;
+  }
+
   function buildWalker(slotId, entry, wpIndex, x, z) {
     var route = entry.route;
     var characters = RC.models && RC.models.characters;
@@ -282,22 +366,29 @@ RC.pedestrians = (function () {
       return null;
     }
     var officer = hash01(slotId + '|officer') < OFFICER_SHARE;
-    /* officers walk as the colourable primitive figure with the dark
-       uniform, in every wiring (leader ruling: police must read as
-       police at a glance; the packed models cannot be recoloured) */
-    var root = officer && typeof characters.primitivePedestrian === 'function' ?
-      characters.primitivePedestrian() :
-      characters.pedestrian(officer ? 0 : (hash01(slotId + '|variant') < 0.5 ? 0 : 1));
+    /* Officers walk as the realistic packed figure in a dark uniform:
+       the packed colormap is repainted once into a shared dark-navy
+       texture (green and blue cloth pixels become navy, skin stays),
+       so police read as police at a glance next to the packed
+       pedestrians (leader ruling). Without the packed models the
+       primitive figure takes the uniform palette instead. */
+    var root = characters.pedestrian(officer ? 0 :
+      (hash01(slotId + '|variant') < 0.5 ? 0 : 1));
     if (!root) return null;
 
-    var palettes = RC.data && RC.data.pedestrianPalettes;
-    var palette = UNIFORM;
-    if (!officer && palettes && typeof palettes.assignPalette === 'function' &&
-        palettes.length) {
-      palette = palettes[palettes.assignPalette(slotId)] || UNIFORM;
+    var uniformOk = true;
+    if (officer) {
+      uniformOk = paintOfficer(root);
+      addOfficerCap(root);
+    } else {
+      var palettes = RC.data && RC.data.pedestrianPalettes;
+      var palette = UNIFORM;
+      if (palettes && typeof palettes.assignPalette === 'function' &&
+          palettes.length) {
+        palette = palettes[palettes.assignPalette(slotId)] || UNIFORM;
+      }
+      applyPalette(root, palette); /* primitive figures only; no-op packed */
     }
-    applyPalette(root, palette); /* primitive figures only; no-op packed */
-    if (officer) addOfficerCap(root);
 
     root.userData.weaponTarget = 'person';
     root.userData.victimType = officer ? 'officer' : 'pedestrian';
@@ -313,6 +404,7 @@ RC.pedestrians = (function () {
       t: atEnd ? 1 : 0,
       dir: 1,                 /* waypoint order = with the lane */
       officer: officer,
+      uniformOk: uniformOk,   /* officer uniform texture applied (retry if not) */
       down: false,
       downAt: 0,
       fleeUntil: 0,
@@ -910,25 +1002,43 @@ RC.pedestrians = (function () {
   function trySpawn(sc, px, pz) {
     var list = routeData();
     if (!list.length) return false;
-    var cam = camera();
-    for (var i = 0; i < list.length; i++) {
-      var entry = list[i];
-      var route = entry.route;
-      var chance = SLOT_CHANCE[route.class] || 0.05;
-      for (var s = 0; s < entry.slots.length; s++) {
-        var slotId = entry.slots[s];
-        if (occupied[slotId]) continue;
-        if (hash01('walk|' + slotId) >= chance) continue;
-        var wp = route.waypoints[s];
-        var d2 = dist2(wp.x, wp.z, px, pz);
-        if (d2 < SPAWN_MIN * SPAWN_MIN || d2 > SPAWN_MAX * SPAWN_MAX) continue;
-        if (inView(wp.x, 1, wp.z)) continue;
-        var w = buildWalker(slotId, entry, s, wp.x, wp.z);
-        if (!w) return false;
-        walkers.push(w);
-        occupied[slotId] = true;
-        if (sc) sc.add(w.root);
-        return true;
+    var cst = RC.car && RC.car.state;
+    var fx = cst && typeof cst.heading === 'number' ? -Math.sin(cst.heading) : 0;
+    var fz = cst && typeof cst.heading === 'number' ? -Math.cos(cst.heading) : -1;
+    /* Three passes, best first: slots in the picture far ahead (they
+       become the people seen ahead while driving), then slots ahead
+       out of sight (round the next corner), then any eligible slot. */
+    for (var pass = 0; pass < 3; pass++) {
+      for (var i = 0; i < list.length; i++) {
+        var entry = list[i];
+        var route = entry.route;
+        var chance = SLOT_CHANCE[route.class] || 0.05;
+        for (var s = 0; s < entry.slots.length; s++) {
+          var slotId = entry.slots[s];
+          if (occupied[slotId]) continue;
+          if (hash01('walk|' + slotId) >= chance) continue;
+          var wp = route.waypoints[s];
+          var d2 = dist2(wp.x, wp.z, px, pz);
+          var vis = inView(wp.x, 1, wp.z);
+          if (pass === 0 && !vis) continue;
+          if (pass === 1 && (vis || (wp.x - px) * fx + (wp.z - pz) * fz <= 0)) continue;
+          /* Out of the picture, start beside or behind at 55-110 m as
+             before. In the picture, start only far ahead (140-200 m),
+             where a person is a few pixels high, so the streets ahead
+             fill while driving and nobody pops up close by. */
+          if (vis) {
+            if (d2 < FAR_SPAWN_MIN * FAR_SPAWN_MIN ||
+                d2 > FAR_SPAWN_MAX * FAR_SPAWN_MAX) continue;
+          } else if (d2 < SPAWN_MIN * SPAWN_MIN || d2 > SPAWN_MAX * SPAWN_MAX) {
+            continue;
+          }
+          var w = buildWalker(slotId, entry, s, wp.x, wp.z);
+          if (!w) return false;
+          walkers.push(w);
+          occupied[slotId] = true;
+          if (sc) sc.add(w.root);
+          return true;
+        }
       }
     }
     return false;
@@ -959,21 +1069,32 @@ RC.pedestrians = (function () {
     if (shots !== null) lastShots = shots;
 
     /* move, then despawn beyond the live fog distance; at the cap,
-     * recycle the farthest walkers only while they are out of view */
+     * recycle those far behind first, then the farthest, only while
+     * out of view */
     var far = fogFar(sc);
+    /* only people in the picture within the near window count toward
+       the target, so the visible streets fill instead of the ones
+       beside or behind, which nobody sees */
+    var cst = RC.car && RC.car.state;
+    var fx = cst && typeof cst.heading === 'number' ? -Math.sin(cst.heading) : 0;
+    var fz = cst && typeof cst.heading === 'number' ? -Math.cos(cst.heading) : -1;
     var near = 0;
     for (var i = walkers.length - 1; i >= 0; i--) {
       var w = walkers[i];
       stepWalker(w, dt);
       if (w.dead) { removeWalker(i); continue; }
+      if (w.officer && !w.uniformOk) w.uniformOk = paintOfficer(w.root);
       var d2 = dist2(w.x, w.z, px, pz);
-      if (d2 < NEAR_WINDOW * NEAR_WINDOW) near++;
+      var ahead = (w.x - px) * fx + (w.z - pz) * fz > 0;
+      var seen = inView(w.x, 1, w.z);
+      if (d2 < NEAR_WINDOW * NEAR_WINDOW && seen) near++;
       if (d2 > (far + 20) * (far + 20)) {
         removeWalker(i);
         continue;
       }
-      if (walkers.length >= MAX_WALKERS && w.age > RECYCLE_AGE &&
-          d2 > RECYCLE_AFTER * RECYCLE_AFTER && !inView(w.x, 1, w.z)) {
+      if (walkers.length >= MAX_WALKERS && w.age > RECYCLE_AGE && !seen &&
+          (d2 > RECYCLE_AFTER * RECYCLE_AFTER ||
+           (!ahead && d2 > RECYCLE_BEHIND * RECYCLE_BEHIND))) {
         removeWalker(i);
       }
     }
