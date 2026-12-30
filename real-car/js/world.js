@@ -155,6 +155,7 @@ RC.world = (function () {
   var walkCum = [0];      /* cumulative length per walk point */
   var walkTotal = 0;
   var lights = [];        /* {node, axis, lamps, last} */
+  var trafficLightBatch = null;
   var infoCache = {};
   var patchCache = {};
   var incident = {};
@@ -940,6 +941,7 @@ RC.world = (function () {
   function buildTrafficLights() {
     if (!RC.models || !RC.models.street || !RC.models.street.trafficLight) return;
     var nodes = graph.nodes;
+    var records = [];
     for (var id in nodes) {
       if (nodes[id].class !== 'city') continue;
       var list = incident[id] || [];
@@ -970,17 +972,131 @@ RC.world = (function () {
           nd.z - uz * (crossHalf + 2) + rz * lateral
         );
         head.rotation.y = Math.atan2(ux, uz);
-        root.add(head);
-        cullables.push({ obj: head, x: head.position.x, z: head.position.z });
+        head.updateMatrixWorld(true);
+        var light = null;
         if (head.userData && head.userData.lamps) {
-          lights.push({
+          light = {
             node: id,
             axis: dirAxis(dirLetter(ux, uz)),
             lamps: head.userData.lamps,
             last: null
+          };
+          lights.push(light);
+        }
+        var record = {
+          head: head, light: light,
+          x: head.position.x, z: head.position.z,
+          staticMesh: head.children[0], lampMeshes: {}
+        };
+        head.children.forEach(function (mesh) {
+          ['red', 'yellow', 'green'].forEach(function (color) {
+            if (head.userData.lamps && mesh.material === head.userData.lamps[color]) {
+              record.lampMeshes[color] = mesh;
+            }
           });
+        });
+        records.push(record);
+      }
+    }
+    trafficLightBatch = makeTrafficLightBatch(records);
+    if (trafficLightBatch) root.add(trafficLightBatch.group);
+    updateLamps();
+  }
+
+  /* One static draw plus on/off draws per lens color. Factory heads stay
+     detached as matrix and state records; visible instances are packed
+     per part so distance and frustum culling keep their old behavior. */
+  function makeTrafficLightBatch(records) {
+    if (!records.length) return null;
+    var first = records[0];
+    var group = new THREE.Group();
+    group.name = 'trafficLight-batches';
+    var all = [];
+    function add(name, template, material) {
+      var mesh = new THREE.InstancedMesh(template.geometry, material, records.length);
+      mesh.name = name;
+      mesh.castShadow = template.castShadow;
+      mesh.receiveShadow = template.receiveShadow;
+      mesh.frustumCulled = false;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.count = 0;
+      mesh.visible = false;
+      mesh.userData.next = 0;
+      group.add(mesh);
+      all.push(mesh);
+      return mesh;
+    }
+    var staticBatch = add('trafficLight-static', first.staticMesh, first.staticMesh.material);
+    var lamps = {};
+    ['red', 'yellow', 'green'].forEach(function (color) {
+      var template = first.lampMeshes[color];
+      if (!template) return;
+      var on = template.material.clone(), off = template.material.clone();
+      on.emissiveIntensity = 1;
+      off.emissiveIntensity = 0.05;
+      lamps[color] = {
+        on: add('trafficLight-' + color + '-on', template, on),
+        off: add('trafficLight-' + color + '-off', template, off)
+      };
+    });
+    return {
+      group: group, records: records, static: staticBatch, lamps: lamps, all: all,
+      colors: ['red', 'yellow', 'green'],
+      frustum: new THREE.Frustum(), projection: new THREE.Matrix4(),
+      worldMatrix: new THREE.Matrix4(), sphere: new THREE.Sphere()
+    };
+  }
+
+  function trafficPartVisible(batch, mesh, matrix) {
+    var geometry = mesh.geometry;
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    batch.worldMatrix.multiplyMatrices(batch.group.matrixWorld, matrix);
+    batch.sphere.copy(geometry.boundingSphere).applyMatrix4(batch.worldMatrix);
+    return batch.frustum.intersectsSphere(batch.sphere);
+  }
+
+  function pushTrafficInstance(mesh, matrix) {
+    var index = mesh.userData.next;
+    mesh.setMatrixAt(index, matrix);
+    mesh.userData.next = index + 1;
+  }
+
+  function updateTrafficLightBatches(camera) {
+    var batch = trafficLightBatch;
+    if (!batch || !camera) return;
+    batch.group.updateWorldMatrix(true, false);
+    camera.updateMatrixWorld();
+    batch.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    batch.frustum.setFromProjectionMatrix(batch.projection);
+    for (var i = 0; i < batch.all.length; i++) batch.all[i].userData.next = 0;
+    var far = scene && scene.fog ? scene.fog.far : 0;
+    for (var r = 0; r < batch.records.length; r++) {
+      var record = batch.records[r];
+      if (typeof far === 'number' && far > 0) {
+        var dx = record.x - camera.position.x, dz = record.z - camera.position.z;
+        var limit = far + 20;
+        if (dx * dx + dz * dz >= limit * limit) continue;
+      }
+      if (trafficPartVisible(batch, batch.static, record.staticMesh.matrixWorld)) {
+        pushTrafficInstance(batch.static, record.staticMesh.matrixWorld);
+      }
+      for (var c = 0; c < 3; c++) {
+        var color = batch.colors[c];
+        var mesh = record.lampMeshes[color], pair = batch.lamps[color];
+        if (!mesh || !pair) continue;
+        var state = record.light && record.light.last;
+        if (!state && record.light) state = stateFor(record.light.node, record.light.axis);
+        var target = state === color ? pair.on : pair.off;
+        if (trafficPartVisible(batch, target, mesh.matrixWorld)) {
+          pushTrafficInstance(target, mesh.matrixWorld);
         }
       }
+    }
+    for (var b = 0; b < batch.all.length; b++) {
+      var mesh = batch.all[b];
+      mesh.count = mesh.userData.next;
+      mesh.visible = mesh.count > 0;
+      mesh.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -2281,6 +2397,7 @@ RC.world = (function () {
       scene.onBeforeRender = function (renderer, sc, camera) {
         updateBackdropBatch(camera);
         updateMenuNature(camera);
+        updateTrafficLightBatches(camera);
       };
     }
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);

@@ -62,13 +62,9 @@
  * their own witness — the weapons module excludes the victim root from
  * its witness and officer counts, so the payload numbers are used as
  * they arrive.
- * A shot officer or a pedestrian shot with police near raises stars at
- * once per the data; a witnessed hit raises one star (more with many
- * witnesses) on top of the star the shot itself raised; an unwitnessed
- * pedestrian shot or harm raises nothing at once — the spot and time are
- * tracked and a star rises only if the player lingers near the spot for
- * the data linger time or keeps shooting near it (data continued-shots
- * thresholds).
+ * Gunfire alone requires nearby police. Damage to a person is reported
+ * separately, including civilian witnesses and delayed escalation for
+ * unwitnessed harm. An officer hit carries its own two-star penalty.
  *
  * Off-road pursuit: when the player is beyond OFF_ROAD from a centerline,
  * flagged cruisers ease directly toward him with a cached-footprint
@@ -92,6 +88,8 @@ RC.police = (function () {
   var SIREN_RANGE = 70;       /* m: same range ambient sirens use */
   var LANE = 1.75;            /* lane center offset, mirrors traffic */
   var OFF_ROAD = 10;          /* m from the centerline: beyond this, no limit */
+  var OFF_ROAD_FOOT = 4;      /* m: on foot the pavement is already out of reach of the lanes */
+  var FOOT_DIRECT = 40;       /* m: this close to a walker, cruisers drive straight at them */
   var GAP_MIN = 6;            /* m: never close on same-lane traffic below this */
   var GAP_FULL = 14;          /* m: beyond this the pursuit excess applies fully */
   var BLOCK_STARS = 3;        /* stars at which cruisers block ahead of the player */
@@ -154,16 +152,30 @@ RC.police = (function () {
     return typeof m === 'number' ? m : 3;
   }
 
+  function onFoot() {
+    var ps = RC.player && RC.player.state;
+    return !!(ps && ps.mode === 'foot' && ps.pos);
+  }
+
   function playerPos() {
+    /* on foot the police track the walker, not the parked car */
+    if (onFoot()) return RC.player.state.pos;
     return (RC.car && RC.car.state && RC.car.state.pos) || null;
   }
 
   function playerSpeed() {
+    if (onFoot()) return Math.abs(RC.player.state.speed || 0);
     return (RC.car && RC.car.state) ? Math.abs(RC.car.state.speed) : 0;
   }
 
+  /* Nobody outruns a cruiser on foot: a runner can be caught too. */
+  function catchable() {
+    return onFoot() || playerSpeed() * 3.6 <= CATCH_KMH;
+  }
+
   function playerForward() {
-    var h = (RC.car && RC.car.state) ? RC.car.state.heading : 0;
+    var h = onFoot() ? RC.player.state.heading :
+      ((RC.car && RC.car.state) ? RC.car.state.heading : 0);
     return { x: -Math.sin(h), z: -Math.cos(h) };
   }
 
@@ -264,7 +276,7 @@ RC.police = (function () {
     }
   }
 
-  /* Unwitnessed shots and harms, tracked for the linger and
+  /* Unwitnessed harms, tracked for the linger and
      continued-shooting escalation: { x, z, time, linger, starred }. */
   var incidents = [];
 
@@ -329,23 +341,28 @@ RC.police = (function () {
   /* Other modules report crimes here, e.g.
      report('collision', { impactKmh: 30 }),
      report('carTheft', { parkedCar: true }),
-     report('shooting', { witnessCount: 2, x: 1, z: 2 }),
+     report('shooting', { policeNear: true, x: 1, z: 2 }),
      report('personHarm', { victim: 'pedestrian', witnessCount: 3,
        policeNear: false, x: 1, z: 2 }).
-     Shooting semantics: a witnessed shot raises a star; a shot officer
-     or a pedestrian shot with police near raises stars at once per the
-     data; a witnessed hit raises its stars on top of the shot's; an
-     unwitnessed pedestrian shot or harm raises nothing at once and is
-     tracked for the linger and continued-shooting escalation. */
+     The weapons report counts officers on foot. Check active cruisers
+     against the same radius at the shot origin. */
   function report(event, detail) {
     var d = detail || {};
     var trig = findTrigger(event);
     if (!trig) return false;
     var th = trig.threshold || {};
     if (event === 'shooting') {
-      var w = witnessCountOf(d);
-      if (!th.witnessesNear || w > 0) return raiseStar('shooting');
-      if (typeof d.x === 'number' && typeof d.z === 'number') noteIncident(d.x, d.z);
+      /* The separate officer hit already awards its full penalty. */
+      if (d.victim === 'officer') return false;
+      if (d.policeNear) return raiseStar('shooting');
+      if (typeof d.x !== 'number' || typeof d.z !== 'number') return false;
+      var radius = th.witnessRadiusM || 25;
+      for (var i = 0; i < cruisers.length; i++) {
+        var car = cruisers[i];
+        if (car.dead) continue;
+        var dx = car.x - d.x, dz = car.z - d.z;
+        if (dx * dx + dz * dz <= radius * radius) return raiseStar('shooting');
+      }
       return false;
     }
     if (event === 'personHarm') {
@@ -905,16 +922,21 @@ RC.police = (function () {
     if (!RC.world || typeof RC.world.nearestRoad !== 'function') return;
     var nr = RC.world.nearestRoad(pp);
     if (!nr) return;
+    var limit = onFoot() ? OFF_ROAD_FOOT : OFF_ROAD;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;
+      /* close to a walker the cruiser leaves its lane, on the road too */
+      var wx = v.x - pp.x, wz = v.z - pp.z;
+      var off = nr.dist > limit ||
+        (onFoot() && wx * wx + wz * wz < FOOT_DIRECT * FOOT_DIRECT);
       if (!v.directPursuit) {
-        if (nr.dist > OFF_ROAD) attachDirect(v);
-      } else if (nr.dist > OFF_ROAD) {
+        if (off) attachDirect(v);
+      } else if (off) {
         v.directMode = 'intercept';
         v.directRejoinDir = 0;
         v.directRejoinEdge = '';
-      } else if (nr.dist < OFF_ROAD - 2) {
+      } else if (nr.dist < limit - 2) {
         v.directMode = 'return';
       }
     }
@@ -1041,15 +1063,19 @@ RC.police = (function () {
     var stopGap = 0;
     if (v.directMode === 'intercept') {
       var fi = Math.max(0, Math.min(FOLLOW_GAP.length - 1, state.wanted - 1));
-      var slowPlayer = playerSpeed() * 3.6 < CATCH_KMH;
+      var slowPlayer = catchable();
       /* Stop just inside catch range; stopping on the boundary itself
          would leave checkBusted waiting forever. */
       stopGap = slowPlayer ? Math.max(0, CATCH_RADIUS - 1) : FOLLOW_GAP[fi];
       var playerDistance = Math.sqrt((pp.x - v.x) * (pp.x - v.x) +
         (pp.z - v.z) * (pp.z - v.z));
       if (playerDistance < stopGap + FOLLOW_TAPER) {
-        targetSpeed = Math.min(targetSpeed,
-          Math.max(0, (playerDistance - stopGap) * 1.5));
+        var taperSpeed = Math.max(0, (playerDistance - stopGap) * 1.5);
+        if (onFoot() && playerSpeed() > 0.5) {
+          /* a cruiser outruns a runner: keep closing to catch radius */
+          taperSpeed = Math.max(taperSpeed, playerSpeed() + 2);
+        }
+        targetSpeed = Math.min(targetSpeed, taperSpeed);
       }
     } else if (rejoinEdge) {
       targetSpeed = Math.min(targetSpeed, Math.max(0, (LANE - signed) * 1.5 + 1));
@@ -1250,7 +1276,7 @@ RC.police = (function () {
     var fi = Math.max(0, Math.min(FOLLOW_GAP.length - 1, state.wanted - 1));
     var follow = FOLLOW_GAP[fi];
     /* a slow player is being arrested: close in regardless of the gap */
-    var slowPlayer = playerSpeed() * 3.6 < CATCH_KMH;
+    var slowPlayer = catchable();
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead || v.directPursuit) { v.pursuitReal = v.speed; continue; }
@@ -1380,7 +1406,7 @@ RC.police = (function () {
 
   function checkBusted(pp) {
     if (state.wanted <= 0) return;
-    if (playerSpeed() * 3.6 > CATCH_KMH) return;
+    if (!catchable()) return;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;

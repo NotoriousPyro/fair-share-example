@@ -52,7 +52,12 @@ RC.data.inputMap = {
        and the mission pill, above the dash, clear of the map — disjoint
        from every rect above on the 390x844 reference viewport. */
     handbrakeButton: { x: 0.04, y: 0.51, w: 0.22, h: 0.07 },
-    hornButton: { x: 0.28, y: 0.51, w: 0.18, h: 0.07 }
+    hornButton: { x: 0.28, y: 0.51, w: 0.18, h: 0.07 },
+    /* On-foot movement stick zone, bottom left: outside a car one
+       thumbstick replaces the four pedals (hud.js builds the stick,
+       style.css shows it only on foot). The circle is sized from the
+       smaller axis of this zone, so it stays round at any viewport. */
+    walkStick: { x: 0.03, y: 0.78, w: 0.40, h: 0.20 }
   },
 
   landscapeNote: 'In landscape, keep steering at bottom left, pedals at bottom right and Camera/Mute/Pause at top right. Do not rotate these portrait rects; preserve disjoint touch zones and leave the center road view draggable. Handbrake and Horn sit mid-left, above the steering zone.'
