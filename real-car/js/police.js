@@ -1672,9 +1672,7 @@ RC.police = (function () {
       var dx = v.x - pp.x, dz = v.z - pp.z;
       if (dx * dx + dz * dz <= CATCH_RADIUS * CATCH_RADIUS) {
         stopSiren();
-        if (RC.app && typeof RC.app.setState === 'function') {
-          RC.app.setState('busted');
-        }
+        RC.arrest.start(v.mesh);
         return;
       }
     }
@@ -1684,9 +1682,7 @@ RC.police = (function () {
       var rdx = rb.x - pp.x, rdz = rb.z - pp.z;
       if (rdx * rdx + rdz * rdz <= CATCH_RADIUS * CATCH_RADIUS) {
         stopSiren();
-        if (RC.app && typeof RC.app.setState === 'function') {
-          RC.app.setState('busted');
-        }
+        RC.arrest.start(rb.mesh);
         return;
       }
     }
