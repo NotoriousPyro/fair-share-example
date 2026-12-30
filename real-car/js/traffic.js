@@ -812,7 +812,10 @@ RC.traffic = (function () {
          a crossing approach waits instead of entering at the same
          moment — two turn curves converging in the box was the corner
          overlap. A car resting before its line claims nothing. */
-      var oEnd = o.edge ? (o.dir > 0 ? o.edge.b : o.edge.a) : null;
+      /* A wreck never drives on to clear the box, so its nose over the
+         line claims nothing — only its body inside the box (the distance
+         check above) blocks entry. */
+      var oEnd = o.edge && !o.wreck ? (o.dir > 0 ? o.edge.b : o.edge.a) : null;
       if (oEnd === nodeId) {
         var op = polylines[edgeKey(o.edge.a, o.edge.b)];
         if (op) {
