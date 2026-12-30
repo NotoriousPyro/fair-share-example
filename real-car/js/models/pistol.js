@@ -1,4 +1,4 @@
-/* First-person right hand, sleeve and pistol. Mount at the cockpit eye
+/* First-person right hand, forearm and pistol. Mount at the cockpit eye
  * with the camera's orientation (-Z forward). Call userData.setAspect
  * on resize. userData.muzzle is the barrel tip; show userData.flash
  * only during the shot. No scene or input changes on load. */
@@ -60,7 +60,8 @@ RC.models.pistol = function (aspect) {
   }
 
   var steel = 0x495361, dark = 0x202731, grip = 0x303743;
-  var skin = 0xc58964, warm = 0xd99d74;
+  /* Match the exposed forearm in the player's packed pedestrian model. */
+  var skin = 0xd79e8a, warm = 0xdda490;
   /* Bevelled slide, recessed back plate, serrations and open sights. */
   var profile = new THREE.Shape();
   profile.moveTo(-15, -14);
@@ -104,7 +105,7 @@ RC.models.pistol = function (aspect) {
   oval(warm, 23, 42, 25, -9, -72, 11, -0.21, 0, -0.24);
   joint(warm, [-9, -67, 14], [-21, -42, -6], 18, 13);
   joint(warm, [-21, -42, -6], [-22, -28, -33], 13, 10);
-  oval(0xeab994, 1.6, 6, 9, -31, -28, -30, -0.19);
+  oval(0xe9b8a8, 1.6, 6, 9, -31, -28, -30, -0.19);
   joint(skin, [22, -59, 5], [24, -26, -38], 18, 11);
   joint(warm, [24, -26, -38], [20, -23, -99], 11, 8);
   for (var finger = 0; finger < 3; finger++) {
@@ -114,14 +115,13 @@ RC.models.pistol = function (aspect) {
     joint(warm, [-15, y, z - 13], [-22, y, z + 8], 10, 9);
     joint(warm, [-22, y, z + 8], [-21, y + 2, z + 26], 9, 9);
   }
-  oval(skin, 33, 35, 61, 19, -102, 50, 0.44, 0.22);
-  function sleeve(radius, end, length, tint, x, y, z) {
-    part(new THREE.CylinderGeometry(radius, end, length, 16), tint,
-      x, y, z, -1.1, 0.23);
-  }
-  sleeve(42, 44, 31, 0x33465a, 25, -116, 72);
-  sleeve(43, 43, 3, 0x72889a, 23, -111, 63);
-  sleeve(47, 66, 188, 0x526a82, 48, -165, 165);
+  /* Bare wrist tapers into the palm and widens towards the elbow. */
+  var profileArm = [
+    new THREE.Vector2(51, -260), new THREE.Vector2(38, -120),
+    new THREE.Vector2(30, -65), new THREE.Vector2(29, -44),
+    new THREE.Vector2(30, -25), new THREE.Vector2(26, 0)
+  ];
+  part(new THREE.LatheGeometry(profileArm, 20), skin, 14, -82, 18, -1.1, 0.23);
 
   var geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
