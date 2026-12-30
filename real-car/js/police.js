@@ -517,7 +517,19 @@ RC.police = (function () {
 
   function removeCruiser(v) {
     v.dead = true;
-    if (v.mesh && v.mesh.parent) v.mesh.parent.remove(v.mesh);
+    /* A traffic reset may already have detached and disposed this car.
+       Packed maps and the contact shadow texture belong to the fleet. */
+    if (v.mesh && v.mesh.parent) {
+      v.mesh.parent.remove(v.mesh);
+      v.mesh.traverse(function (o) {
+        if (o.geometry) o.geometry.dispose();
+        if (Array.isArray(o.material)) {
+          o.material.forEach(function (m) { m.dispose(); });
+        } else if (o.material) {
+          o.material.dispose();
+        }
+      });
+    }
     var i = cruisers.indexOf(v);
     if (i >= 0) cruisers.splice(i, 1);
     var list = RC.traffic && RC.traffic.vehicles;
