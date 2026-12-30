@@ -24,10 +24,12 @@ RC.data.atmosphere = {
     elevationDeg: 52.9,
     intensity: 2.2,
     color: '#fff1de',
-    /* ~2 shadow texels (0.13 m each over the +/-130 m camera): 0.08 left
-       diagonal self-shadow stripes on the player car glass, 0.25 clears
-       them without visibly detaching cast shadows. */
-    shadowNormalBias: 0.25,
+    /* 0.25 cleared the diagonal self-shadow stripes the 2048 map (0.13 m
+       texels) left on the player car glass, but detached thin casters:
+       menu tree trunks showed a bright gap to their shadows. At the 4096
+       map (0.063 m texels, core.js) 0.10 keeps the glass clean and lets
+       trunk shadows meet their trunks again (A/B'd against both). */
+    shadowNormalBias: 0.10,
     shadowCamera: {
       left: -130,
       right: 130,
