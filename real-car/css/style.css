@@ -311,23 +311,17 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
     font-size: 12px;
     padding: 6px 9px;
   }
-  .minimap { right: 8px; bottom: calc(22% + 16px); width: 100px; padding: 5px; }
-  .minimap-title { margin-bottom: 3px; font-size: 8px; }
-  .minimap-canvas { width: 90px; height: 90px; }
+  /* Keep the map out of the right-hand Camera/Mute/Pause/Enter/Fire
+     column. This compact top-left position ends above the stars and
+     mission pill, leaving the centered road and car visible. */
+  .minimap { left: 8px; right: auto; top: 4px; bottom: auto; width: 84px; padding: 4px; }
+  .minimap-title { margin-bottom: 2px; font-size: 7px; }
+  .minimap-canvas { width: 74px; height: 74px; }
   .touch { padding: 0; }
   .ctrl-group { gap: 8px; }
   .menu-box { width: 360px; padding: 20px 18px; gap: 10px; }
   .title { font-size: 28px; }
   .control-row { gap: 10px; font-size: 12px; }
-}
-
-/* Short portrait phones: the right column (Camera/Mute/Pause/Enter/Fire
-   above the pedals) reaches the map's top edge - shrink the map so it
-   clears the Enter button (inputMap enterExitButton ends at 56% vh) */
-@media (max-width: 760px) and (max-height: 620px) {
-  .minimap { width: 84px; padding: 4px; }
-  .minimap-title { font-size: 7px; margin-bottom: 2px; }
-  .minimap-canvas { width: 74px; height: 74px; }
 }
 
 /* Short landscape viewports (phones held sideways): the portrait stack
