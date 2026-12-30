@@ -979,25 +979,8 @@ RC.player = (function () {
         if (state.car && state.car.kind !== 'own' && state.car.mesh) {
           state.car.mesh.position.set(car.pos.x, car.pos.y || 0, car.pos.z);
           state.car.mesh.rotation.y = car.heading;
-          /* Wheel spin for a stolen parked car: the build swapped in at
-             theft carries wheel pivots (userData.wheels). rotation.x
-             decreases as the car rolls forward — checked against the rim
-             vertices, plus X turns the top of the wheel toward the tail.
-             Spin the spin node when the pivot has one, else the pivot
-             itself; radius measured at the swap. Spin only: front-wheel
-             steer is left out here. */
-          if (state.car.kind === 'parked') {
-            var tWheels = state.car.mesh.userData && state.car.mesh.userData.wheels;
-            if (tWheels) {
-              var tSpin = (car.speed || 0) * dt;
-              for (var ti = 0; ti < tWheels.length; ti++) {
-                var tw = tWheels[ti];
-                var tNode = (tw.userData && tw.userData.spin) || tw;
-                var tR = (tw.userData && tw.userData.radius) || 0.33;
-                tNode.rotation.x -= tSpin / tR;
-              }
-            }
-          }
+          /* Wheel spin and steer for a taken car are driven in car.js
+             update (the same pattern as his own sedan), so nothing here. */
           /* cockpit in a taken car shows the own car's interior (its
              exterior is hidden by setCockpitView) and hides the taken
              body that would block the view; chase shows the taken car
@@ -1080,6 +1063,8 @@ RC.player = (function () {
     update: update,
     reset: reset,
     syncTouchButton: syncTouchButton,
-    state: state
+    state: state,
+    /* live getter: restoreRound reassigns the array on round reset */
+    get props() { return props; }
   };
 })()
