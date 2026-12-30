@@ -99,6 +99,8 @@ RC.traffic = (function () {
   var WHEEL_STEER_LERP = 8;     /* 1/s, steer easing toward the turn */
   var WHEEL_YAW_LP = 3;         /* 1/s, yaw-rate low-pass (~0.3 s window) */
   var WHEELBASE_DEFAULT = 2.6;  /* m, fallback when pivots are missing */
+  var TURN_LEAD = 6;         /* m down the new lane where a corner curve rejoins */
+  var TURN_SPEED = 6;        /* m/s cap while a car corners through a node */
   var BARRIER_Z = 566;         /* despawn just before the z=+/-570 barriers */
   var FAR_DESPAWN = 320;       /* recycle vehicles far from the player */
   var SIREN_RANGE = 70;
@@ -327,6 +329,7 @@ RC.traffic = (function () {
   }
 
   function placeVehicle(v) {
+    if (v.turn) return placeTurn(v);
     var key = edgeKey(v.edge.a, v.edge.b);
     var poly = polylines[key];
     if (!poly) return null;
@@ -345,6 +348,86 @@ RC.traffic = (function () {
        v.knockYaw field (0 when no knock is active) */
     v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0);
     return s;
+  }
+
+  /* Cornering at node arrivals. The next edge's lane often does not line
+     up with the old one (2-3 m at a crossing, more onto a ramp arc), and
+     the instant edge switch used to teleport the car sideways in one
+     frame. Instead the car drives a quadratic curve from where it stands
+     to a rejoin point down the new lane; v.turn carries the curve,
+     placeVehicle delegates here while it is active, and updateVehicle
+     advances u with the distance driven. Units steered from outside
+     (dispatched sirens, police cruisers) keep the instant switch — their
+     module overrides edge/dir on this same frame. */
+  function placeTurn(v) {
+    var t = v.turn;
+    var u = t.u > 1 ? 1 : t.u;
+    var iu = 1 - u;
+    var x = iu * iu * t.p0x + 2 * iu * u * t.p1x + u * u * t.p2x;
+    var z = iu * iu * t.p0z + 2 * iu * u * t.p1z + u * u * t.p2z;
+    var tx = 2 * iu * (t.p1x - t.p0x) + 2 * u * (t.p2x - t.p1x);
+    var tz = 2 * iu * (t.p1z - t.p0z) + 2 * u * (t.p2z - t.p1z);
+    var tl = Math.sqrt(tx * tx + tz * tz) || 1;
+    v.fx = tx / tl; v.fz = tz / tl;
+    /* a swerve that changed since the curve began is blended in */
+    var sw = ((v.swerve || 0) - t.swerve) * u;
+    x += -v.fz * sw; z += v.fx * sw;
+    v.x = x; v.z = z;
+    v.mesh.position.set(x, 0, z);
+    v.mesh.rotation.y = Math.atan2(-v.fx, -v.fz) + (v.knockYaw || 0);
+    return { x: x, z: z };
+  }
+
+  function startTurn(v, fromX, fromZ, fromH) {
+    if (v.type === 'cruiser' ||
+        (v.mesh && v.mesh.userData && v.mesh.userData.sirenActive)) {
+      placeVehicle(v);
+      return;
+    }
+    var np = polylines[edgeKey(v.edge.a, v.edge.b)];
+    if (np.len < 2) { placeVehicle(v); return; }
+    /* rejoin point down the new lane */
+    var lead = Math.min(TURN_LEAD, np.len - 0.5);
+    var save = v.progress;
+    v.progress = lead;
+    placeVehicle(v);
+    var toX = v.x, toZ = v.z;
+    var toH = Math.atan2(-v.fx, -v.fz);
+    v.progress = save;
+    /* control point where the old and new lane lines meet; near-parallel
+       lines (a dead-end turnaround) bulge to the side instead */
+    var d0x = -Math.sin(fromH), d0z = -Math.cos(fromH);
+    var d2x = -Math.sin(toH), d2z = -Math.cos(toH);
+    var cross = d0x * d2z - d0z * d2x;
+    var p1x, p1z;
+    var dot = d0x * d2x + d0z * d2z;
+    if (Math.abs(cross) > 0.15) {
+      var a = ((toX - fromX) * d2z - (toZ - fromZ) * d2x) / cross;
+      if (a < 0 || a > 40) {
+        p1x = (fromX + toX) / 2; p1z = (fromZ + toZ) / 2;
+      } else {
+        p1x = fromX + d0x * a; p1z = fromZ + d0z * a;
+      }
+    } else {
+      /* straight on: the middle; turning round: a loop ahead of the car */
+      var ahead = dot < 0 ? TURN_LEAD : 0;
+      p1x = (fromX + toX) / 2 + d0x * ahead;
+      p1z = (fromZ + toZ) / 2 + d0z * ahead;
+    }
+    /* curve length, sampled */
+    var len = 0, px = fromX, pz = fromZ;
+    for (var i = 1; i <= 12; i++) {
+      var u = i / 12, iu = 1 - u;
+      var x = iu * iu * fromX + 2 * iu * u * p1x + u * u * toX;
+      var z = iu * iu * fromZ + 2 * iu * u * p1z + u * u * toZ;
+      len += Math.sqrt((x - px) * (x - px) + (z - pz) * (z - pz));
+      px = x; pz = z;
+    }
+    if (len < 0.5) { placeVehicle(v); return; }
+    v.turn = { u: 0, len: len, swerve: v.swerve || 0, slow: dot < 0.9, p0x: fromX, p0z: fromZ,
+      p1x: p1x, p1z: p1z, p2x: toX, p2z: toZ };
+    v.turnLead = lead;
+    placeTurn(v);
   }
 
   /* Cache the wheel centres in vehicle space on the first kerb approach.
@@ -965,19 +1048,38 @@ RC.traffic = (function () {
       }
     }
 
-    /* accelerate / brake toward the target */
+    /* accelerate / brake toward the target; a cornering car stays slow */
+    if (v.turn && v.turn.slow && target > TURN_SPEED) target = TURN_SPEED;
     if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
     else v.speed = Math.max(target, v.speed - BRAKE * dt);
 
-    v.progress += v.speed * dt;
+    if (v.turn) {
+      /* cornering: the curve owns the position; progress picks up at the
+         rejoin point when the curve completes */
+      v.turn.u += v.speed * dt / v.turn.len;
+      if (v.turn.u >= 1) {
+        v.turn = null;
+        v.progress = v.turnLead;
+      }
+    } else {
+      v.progress += v.speed * dt;
+    }
 
     /* arrival at the end node */
-    if (v.progress >= poly.len) {
-      var overflow = v.progress - poly.len;
+    /* the curve starts TURN_LEAD before the node, so that the new lane is
+       still ahead of the car on a right turn too */
+    var early = (v.type === 'cruiser' ||
+      (v.mesh && v.mesh.userData && v.mesh.userData.sirenActive))
+      ? 0 : Math.min(TURN_LEAD, poly.len / 2);
+    if (!v.turn && v.progress >= poly.len - early) {
+      var overflow = Math.max(0, v.progress - poly.len);
+      var fromX = v.x, fromZ = v.z;
+      var fromH = Math.atan2(-v.fx, -v.fz);
       chooseNextEdge(v, endNode);
       var np = polylines[edgeKey(v.edge.a, v.edge.b)];
       if (!np) { v.dead = true; return; }
       v.progress = Math.min(overflow, np.len);
+      startTurn(v, fromX, fromZ, fromH);
     }
 
     placeVehicle(v);
