@@ -1185,8 +1185,187 @@ RC.world = (function () {
     }
   }
 
+  var parkedBatchParts = [];
+
+  /* Merge transformed position/normal/uv geometries into one. The
+     vendored three r152 has no BufferGeometryUtils; inputs are disposed
+     after their vertices are copied. Batch items may also carry car and
+     own: their original index ranges let a driven root leave and rejoin
+     its shared batch without moving the other cars' geometry. */
+  function mergeParkedGeos(items) {
+    var vTotal = 0, iTotal = 0;
+    for (var a = 0; a < items.length; a++) {
+      var g = items[a].geo;
+      vTotal += g.attributes.position.count;
+      iTotal += g.index ? g.index.count : g.attributes.position.count;
+    }
+    var positions = new Float32Array(vTotal * 3);
+    var normals = new Float32Array(vTotal * 3);
+    var uvs = new Float32Array(vTotal * 2);
+    var indices = new (vTotal > 65535 ? Uint32Array : Uint16Array)(iTotal);
+    var ranges = [];
+    var v = new THREE.Vector3();
+    var nm = new THREE.Matrix3();
+    var vOff = 0, iOff = 0;
+    for (var m = 0; m < items.length; m++) {
+      var geo = items[m].geo, mat4 = items[m].matrix;
+      var pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
+      var index = geo.index;
+      var vCount = pos.count;
+      var iCount = index ? index.count : vCount;
+      nm.getNormalMatrix(mat4);
+      for (var i = 0; i < vCount; i++) {
+        var o3 = (vOff + i) * 3, o2 = (vOff + i) * 2;
+        v.fromBufferAttribute(pos, i).applyMatrix4(mat4);
+        positions[o3] = v.x; positions[o3 + 1] = v.y; positions[o3 + 2] = v.z;
+        v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
+        normals[o3] = v.x; normals[o3 + 1] = v.y; normals[o3 + 2] = v.z;
+        uvs[o2] = uv.getX(i); uvs[o2 + 1] = uv.getY(i);
+      }
+      var rangeStart = iOff;
+      for (var k = 0; k < iCount; k++) {
+        indices[iOff + k] = (index ? index.getX(k) : k) + vOff;
+      }
+      if (items[m].car) {
+        ranges.push({ car: items[m].car, own: items[m].own,
+          start: rangeStart, count: iCount,
+          indices: indices.slice(rangeStart, rangeStart + iCount) });
+      }
+      vOff += vCount; iOff += iCount;
+      geo.dispose();
+    }
+    var out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    out.setIndex(new THREE.BufferAttribute(indices, 1));
+    if (ranges.length) out.userData.parkedRanges = ranges;
+    return out;
+  }
+
+  function parkedMaterialKey(mesh) {
+    var m = mesh.material;
+    return [m.type, m.map ? m.map.uuid : '-', m.color ? m.color.getHexString() : '-',
+      m.emissive ? m.emissive.getHexString() : '-', m.emissiveIntensity,
+      m.roughness, m.metalness, m.side, m.transparent, m.opacity,
+      mesh.castShadow, mesh.receiveShadow, mesh.renderOrder].join('|');
+  }
+
+  /* Merge repeated static material groups while preserving the root's
+     collision metadata. Each root keeps its own shadow mesh for driving;
+     the shared batch and the root copy are switched in the frame tick. */
+  function mergeParkedCar(car, shadowItems) {
+    car.updateMatrixWorld(true);
+    var invCar = new THREE.Matrix4().copy(car.matrixWorld).invert();
+    var invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    var groups = {}, order = [], shadowMeshes = [];
+    car.traverse(function (o) {
+      if (!o.isMesh) return;
+      if (o.name === 'contact-shadow') {
+        shadowMeshes.push(o);
+        shadowItems.push({
+          geo: o.geometry.clone(),
+          matrix: new THREE.Matrix4().multiplyMatrices(invRoot, o.matrixWorld),
+          material: o.material.clone(), car: car, own: o,
+          renderOrder: o.renderOrder,
+          castShadow: o.castShadow, receiveShadow: o.receiveShadow
+        });
+        return;
+      }
+      var key = parkedMaterialKey(o);
+      if (!groups[key]) { groups[key] = []; order.push(key); }
+      groups[key].push(o);
+    });
+    var parts = [], mergedMeshes = [];
+    order.forEach(function (key) {
+      var meshes = groups[key];
+      if (meshes.length < 2) return;
+      var items = meshes.map(function (o) {
+        return { geo: o.geometry,
+          matrix: new THREE.Matrix4().multiplyMatrices(invCar, o.matrixWorld) };
+      });
+      var first = meshes[0];
+      var part = new THREE.Mesh(mergeParkedGeos(items), first.material);
+      part.name = 'parked-static-' + parts.length;
+      part.castShadow = first.castShadow;
+      part.receiveShadow = first.receiveShadow;
+      part.renderOrder = first.renderOrder;
+      parts.push(part);
+      mergedMeshes.push.apply(mergedMeshes, meshes);
+      for (var i = 1; i < meshes.length; i++) {
+        if (meshes[i].material !== first.material) meshes[i].material.dispose();
+      }
+    });
+    mergedMeshes.forEach(function (o) { if (o.parent) o.parent.remove(o); });
+    shadowMeshes.forEach(function (o) { o.visible = false; });
+    parts.forEach(function (part) { car.add(part); });
+  }
+
+  /* Keep the emissive mesh under its root for driving, and put a cloned
+     copy in the shared parked batch. Body paint stays a separate material. */
+  function batchParkedTaillights(car, items) {
+    car.updateMatrixWorld(true);
+    var invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    var meshes = [];
+    car.traverse(function (o) {
+      if (!o.isMesh || o.name !== 'taillight') return;
+      meshes.push(o);
+      items.push({
+        geo: o.geometry.clone(),
+        matrix: new THREE.Matrix4().multiplyMatrices(invRoot, o.matrixWorld),
+        material: o.material.clone(), car: car, own: o,
+        renderOrder: o.renderOrder,
+        castShadow: o.castShadow, receiveShadow: o.receiveShadow
+      });
+    });
+    meshes.forEach(function (o) { o.visible = false; });
+  }
+
+  function buildParkedBatches(items, name) {
+    var groups = {}, order = [];
+    items.forEach(function (item) {
+      var key = parkedMaterialKey(item);
+      if (!groups[key]) { groups[key] = []; order.push(key); }
+      groups[key].push(item);
+    });
+    order.forEach(function (key, index) {
+      var group = groups[key], first = group[0];
+      var geo = mergeParkedGeos(group);
+      var mesh = new THREE.Mesh(geo, first.material);
+      mesh.name = name + (index ? '-' + index : '');
+      mesh.renderOrder = first.renderOrder;
+      mesh.castShadow = first.castShadow;
+      mesh.receiveShadow = first.receiveShadow;
+      (geo.userData.parkedRanges || []).forEach(function (range) {
+        parkedBatchParts.push({ car: range.car, own: range.own, mesh: mesh,
+          start: range.start, count: range.count, indices: range.indices,
+          inWorld: true });
+      });
+      for (var i = 1; i < group.length; i++) {
+        if (group[i].material !== first.material) group[i].material.dispose();
+      }
+      root.add(mesh);
+    });
+  }
+
+  function updateParkedBatchParts() {
+    for (var i = 0; i < parkedBatchParts.length; i++) {
+      var part = parkedBatchParts[i];
+      var inWorld = part.car.parent === root;
+      if (inWorld === part.inWorld) continue;
+      var index = part.mesh.geometry.index;
+      if (inWorld) index.array.set(part.indices, part.start);
+      else index.array.fill(0, part.start, part.start + part.count);
+      index.needsUpdate = true;
+      part.own.visible = !inWorld;
+      part.inWorld = inWorld;
+    }
+  }
+
   function buildParkedCars() {
     if (!RC.models || !RC.models.vehicles) return;
+    var shadowItems = [], taillightItems = [];
+    root.updateMatrixWorld(true);
     /* Pinned spawn list (pure data, also read by the police module for
        the car-theft trigger): place exactly these when present. */
     var list = RC.data && RC.data.parkedCars;
@@ -1206,7 +1385,11 @@ RC.world = (function () {
         obj.position.set(p.x, 0, p.z);
         obj.rotation.y = p.rotationY || 0;
         root.add(obj);
+        mergeParkedCar(obj, shadowItems);
+        batchParkedTaillights(obj, taillightItems);
       }
+      buildParkedBatches(shadowItems, 'parked-car-contact-shadows');
+      buildParkedBatches(taillightItems, 'parked-car-taillights');
       return;
     }
     /* Fallback when the data file is not loaded: derive 2 cars per
@@ -1241,9 +1424,13 @@ RC.world = (function () {
           car.position.set(px, 0, pz);
           car.rotation.y = Math.atan2(-fx, -fz);
           root.add(car);
+          mergeParkedCar(car, shadowItems);
+          batchParkedTaillights(car, taillightItems);
         }
       }
     }
+    buildParkedBatches(shadowItems, 'parked-car-contact-shadows');
+    buildParkedBatches(taillightItems, 'parked-car-taillights');
   }
 
   /* Guarded placements for model files not merged yet: the code below
@@ -1517,6 +1704,7 @@ RC.world = (function () {
   function tick() {
     if (!built) return;
     updateLamps();
+    updateParkedBatchParts();
     followSun();
     followSky();
     var now = nowMs();
