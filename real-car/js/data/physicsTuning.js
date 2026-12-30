@@ -36,7 +36,7 @@ RC.data.physicsTuning = {
     staticRearLoadN: 5886,      /* 0.4 * 1500 * 9.81 — rear axle at rest */
     loadTransferNPerMps2: 306   /* m*h/L = 1500*0.55/2.7 newtons moved between
                                    the axles per 1 m/s^2 of longitudinal accel.
-                                   Full braking at 8.8 m/s^2 moves ~2.7 kN
+                                   Full braking at 8.6 m/s^2 moves ~2.6 kN
                                    forward, about 30% of the static front load
                                    — why the front tires and front brakes do
                                    most of the work, the rear axle lightens,
@@ -61,16 +61,22 @@ RC.data.physicsTuning = {
      fraction of maxDecelMps2 per pedal position, linear between knots —
      the same knot style as the acceleration curve in js/data/tuning.js. */
   brakes: {
-    maxDecelMps2: 8.8,   /* mu 0.9 * 9.81 on dry asphalt; ABS holds a family
-                            sedan at the tire limit (instrumented stops run
-                            0.85-0.95 g) */
-    frontBias: 0.65,     /* share of brake force on the front axle; proportioning
-                            valves run 0.6-0.7 front because braking loads the
-                            front axle (see weightTransfer) */
+    maxDecelMps2: 8.6,   /* the decel at which the FRONT tires reach their grip
+                            limit first with the 0.8 bias below (a locking front
+                            axle understeers, which is stable); about 0.88 g on
+                            dry asphalt, inside the 0.85-0.95 g of instrumented
+                            ABS stops. Not simply mu*g: the bias and the load
+                            transfer decide which axle slides first */
+    frontBias: 0.8,      /* share of brake force on the front axle. With the
+                            load transfer under braking (see weightTransfer)
+                            this makes the front axle reach its limit first on
+                            dry, wet and snow — a lower bias such as 0.65 would
+                            lock the unloaded rear axle first (~6.6 m/s^2 dry,
+                            ~4.7 wet) and spin the car */
     pedalCurve: [        /* [pedal 0..1, fraction of maxDecelMps2] */
       [0, 0],
       [0.25, 0.3],       /* light pedal: ~2.6 m/s^2, gentle traffic slowing */
-      [0.5, 0.6],        /* half pedal: ~5.3 m/s^2, brisk but controlled */
+      [0.5, 0.6],        /* half pedal: ~5.2 m/s^2, brisk but controlled */
       [0.75, 0.85],
       [1, 1]             /* full pedal: the tire limit, ABS cycling */
     ],
