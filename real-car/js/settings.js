@@ -12,6 +12,7 @@ window.addEventListener('DOMContentLoaded', function () {
   title.textContent = 'Settings';
   panel.appendChild(title);
   pause.appendChild(panel);
+  panel.id = 'settings-panel';
 
   function button(id, label, action) {
     var b = document.createElement('button');
