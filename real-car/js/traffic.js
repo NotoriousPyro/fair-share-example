@@ -512,6 +512,16 @@ RC.traffic = (function () {
     return true;
   }
 
+  /* Behind the camera: the player cannot see the unit go. The ambient
+     time-up sweep below uses it so an overdue unit leaves only out of
+     view instead of vanishing in front of the player. */
+  function behindCamera(v) {
+    var cam = RC.camera && RC.camera.camera;
+    if (!cam) return true;
+    var d = cam.getWorldDirection(new THREE.Vector3());
+    return (v.x - cam.position.x) * d.x + (v.z - cam.position.z) * d.z < -5;
+  }
+
   function updateVehicle(v, dt) {
     var key = edgeKey(v.edge.a, v.edge.b);
     var poly = polylines[key];
@@ -834,10 +844,12 @@ RC.traffic = (function () {
     }
     /* ambient emergency vehicles leave after their seeded lifetime so
        their presence stays occasional (leader ruling) — out of view
-       when possible, overdue always */
+       when possible, overdue only once behind the camera: a unit never
+       vanishes while the player looks at it */
     if (v.ambientUntil && time > v.ambientUntil) {
       var adx = pp ? v.x - pp.x : 0, adz = pp ? v.z - pp.z : 0;
-      if (!pp || adx * adx + adz * adz > 150 * 150 || time > v.ambientUntil + 30) {
+      if (!pp || adx * adx + adz * adz > 150 * 150 ||
+          (time > v.ambientUntil + 30 && behindCamera(v))) {
         v.dead = true;
         return;
       }
