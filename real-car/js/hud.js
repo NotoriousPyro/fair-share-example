@@ -68,6 +68,8 @@ RC.hud = (function () {
   var handbrakeLabelEl = null;
   var lastOnFoot = false;
   var lastCockpit = false;
+  var reticleEl = null;
+  var lastAiming = false;
   var stickEl = null;
   var stickKnob = null;
   var stickPointer = null;
@@ -489,6 +491,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
     phoneSection.appendChild(controlRow('Fire', 'Fire button'));
+    phoneSection.appendChild(controlRow('Aim', 'Aim button (tap), on foot'));
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
     phoneSection.appendChild(controlRow('Buy ammo', 'Buy button in shop range'));
     scroll.appendChild(phoneSection);
@@ -505,6 +508,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Look around', 'Drag with the mouse'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Fire', 'Space or click'));
+    computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));
     computerSection.appendChild(controlRow('Reload', 'R'));
     computerSection.appendChild(controlRow('Buy ammo', 'E, in shop range'));
     computerSection.appendChild(el('p', 'help', 'Look around works in chase view and recenters after release.'));
@@ -1084,6 +1088,7 @@ RC.hud = (function () {
     buildWalkStick(touch);
     root.appendChild(touch);
     buildActionButtons();
+    buildReticle();
     document.body.appendChild(root);
 
     buildControls();
@@ -1191,6 +1196,18 @@ RC.hud = (function () {
       /* a drag held across the mode switch must not keep walking or
          driving: drop the stick flags and recenter the knob */
       if (footChanged) stickReset();
+    }
+    /* Aim reticle visibility: body.aiming shows the crosshair
+       (style.css) while the pistol is aimed on foot — weapons.js owns
+       state.aiming; the app-state check keeps it down in the states
+       hud.update still sees (passed/busted). */
+    var wAim = RC.weapons;
+    var aimingNow = !!(wAim && wAim.state && wAim.state.aiming) &&
+      !!(RC.app && typeof RC.app.getState === 'function' &&
+        RC.app.getState() === 'play');
+    if (aimingNow !== lastAiming) {
+      lastAiming = aimingNow;
+      document.body.classList.toggle('aiming', aimingNow);
     }
     /* First play shows the controls once, never over the menu. */
     if (!controlsOffered && !RC.save.load().controlsSeen &&
@@ -1405,6 +1422,23 @@ RC.hud = (function () {
     shopMsgEl.style.display = 'none';
     root.appendChild(shopMsgEl);
     placeActionButtons();
+  }
+
+  /* Aim reticle: the crosshair at the road-view center, shown only
+     while aiming on foot (body.aiming from update; style.css draws
+     it). It lives in the hud root, so the menu hiding the HUD hides
+     it too, and the root's pointer-events:none keeps it from eating
+     drags or shot taps. The center is exactly the line fire() shoots
+     down while aiming (weapons.js fireInput -> fire(0, 0)). */
+  function buildReticle() {
+    reticleEl = el('div', 'reticle');
+    reticleEl.id = 'reticle';
+    reticleEl.appendChild(el('div', 'ret-tick ret-t'));
+    reticleEl.appendChild(el('div', 'ret-tick ret-b'));
+    reticleEl.appendChild(el('div', 'ret-tick ret-l'));
+    reticleEl.appendChild(el('div', 'ret-tick ret-r'));
+    reticleEl.appendChild(el('div', 'ret-dot'));
+    root.appendChild(reticleEl);
   }
 
   /* Why a corner-shop restock cannot go through right now, mirroring
