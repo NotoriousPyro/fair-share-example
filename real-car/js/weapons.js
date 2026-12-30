@@ -639,8 +639,19 @@ RC.weapons = (function () {
 
   /* ---- the pistol ---- */
 
+  /* The quest card lets taps fall through to the canvas on purpose
+     (a phone player can still drive with the card up), so no shot may
+     fire while it is open — the same visibility signal the HUD reads
+     for its action buttons. */
+  function cardUp() {
+    if (typeof document === 'undefined' || !document.getElementById) return false;
+    var card = document.getElementById('quest-card');
+    return !!(card && card.style.display !== 'none');
+  }
+
   function fire(x, y) {
     if (!state.equipped) return { fired: false, reason: 'not-equipped' };
+    if (cardUp()) return { fired: false, reason: 'card-up' };
     var t = nowMs();
     if (t - lastFireAt < FIRE_INTERVAL_MS) {
       return { fired: false, reason: 'cooldown' };
