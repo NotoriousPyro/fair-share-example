@@ -451,20 +451,21 @@ RC.traffic = (function () {
     var bx = (blocker === 'player' ? pp.x : blocker.x) - v.x;
     var bz = (blocker === 'player' ? pp.z : blocker.z) - v.z;
     var ba = bx * f.x + bz * f.z;
-    if (ba < -3 || ba > 25) { v.overtake = null; return 0; }   /* behind, or pulled away: back to lane */
+    if (ba < -5 || ba > 25) { v.overtake = null; return 0; }   /* fully past, or pulled away: back to lane */
     /* the blocker moves off again: drop the pass while still behind it
        (alongside, the pass is completed instead) */
     var bSpeed = blocker === 'player'
       ? (RC.car && RC.car.state ? Math.abs(RC.car.state.speed || 0) : 0)
       : blocker.speed;
     if (ba > 4 && bSpeed >= 2) { v.overtake = null; return 0; }
-    /* Keep testing the adjacent lane until the pass is committed AND
-       the blocker is alongside: an oncoming car appearing during the
-       swing still aborts it (swerving back while the blocker is ahead
-       is safe), but once alongside there is no abort — cutting back
-       would hit the blocker. Cars in my own lane do not occupy the
-       lane I would swerve into. */
-    if ((v.swerve || 0) > -1.0 || ba > 4) {
+    /* Keep testing the adjacent lane until the pass is committed: an
+       oncoming car appearing during the swing still aborts it
+       (swerving back while the blocker is ahead is safe), but once
+       this unit has crossed the centre line (swerve <= -LANE) it is
+       committed to the oncoming lane — cutting back now would be more
+       dangerous than continuing. Cars in my own lane do not occupy
+       the lane I would swerve into. */
+    if ((v.swerve || 0) > -LANE && ((v.swerve || 0) > -1.0 || ba > 4)) {
       for (var j = 0; j < vehicles.length; j++) {
         var w = vehicles[j];
         if (w === v || w.dead || w === blocker) continue;
@@ -692,7 +693,29 @@ RC.traffic = (function () {
        in the lane when the adjacent lane is free (helper above); the
        swerve eases back once the blocker is behind */
     var ovTarget = overtakeSwerve(v, f, pp);
-    if (ovTarget) v.swerveTarget = Math.min(v.swerveTarget || 0, ovTarget);
+    if (ovTarget) {
+      v.swerveTarget = Math.min(v.swerveTarget || 0, ovTarget);
+      /* During the swerve transition, cap forward speed so the lateral
+         movement completes with a 6 m buffer still in hand before the
+         blocker: maxSpeed = (forwardDist - 6) / timeNeeded, where
+         timeNeeded = remaining lateral / 2.5 (the easing rate). When
+         closer than 6 m the unit stops and lets the swerve complete in
+         place (the easing is time-based, not speed-based), then
+         accelerates past with full clearance. Released once the swerve
+         is within 0.3 m of its target. */
+      if ((v.swerve || 0) > ovTarget + 0.3 && v.overtake) {
+        var blk = v.overtake === 'player' ? pp : v.overtake;
+        if (blk) {
+          var bdx = blk.x - v.x, bdz = blk.z - v.z;
+          var bAhead = bdx * f.x + bdz * f.z;
+          if (bAhead > 0 && bAhead < 30) {
+            var remaining = Math.abs(ovTarget - (v.swerve || 0));
+            var timeNeeded = remaining / 2.5;
+            target = Math.min(target, Math.max(0, (bAhead - 6) / Math.max(timeNeeded, 0.1)));
+          }
+        }
+      }
+    }
 
     /* keep distance from other vehicles ahead */
     for (var i = 0; i < vehicles.length; i++) {
