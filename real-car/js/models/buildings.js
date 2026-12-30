@@ -382,14 +382,21 @@
       var mat = grp.mat;
       if (grp.vc) {
         /* one material per gloss group, the color riding in the
-           vertices; created per call like every material here */
+           vertices; created per call like every material here. The
+           group key sorts by side, so the side must ride into the new
+           material too — a two-sided part would otherwise come out
+           one-sided (latent today: no plain part is two-sided). */
         if (buildingBand === 'far') {
-          mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+          mat = new THREE.MeshLambertMaterial({
+            vertexColors: true,
+            side: grp.mat.side
+          });
         } else {
           mat = new THREE.MeshStandardMaterial({
             vertexColors: true,
             roughness: grp.mat.roughness === undefined ? 0.55 : grp.mat.roughness,
-            metalness: grp.mat.metalness === undefined ? 0.02 : grp.mat.metalness
+            metalness: grp.mat.metalness === undefined ? 0.02 : grp.mat.metalness,
+            side: grp.mat.side
           });
         }
       }
