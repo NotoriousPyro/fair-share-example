@@ -54,12 +54,14 @@
  * - Horn (H): edge-polled from the raw key map (core.js input.state()
  *   only produces steer/throttle/brake) and forwarded to
  *   RC.audio.horn(down); the synth enforces the canon min/max press.
- * - Impacts: static obstacles (building and parked-car footprints via
- *   userData.size under the world root, plus the road-closed barriers)
- *   are collected once; two collision circles along the heading test
- *   them each frame, push the car out, remove the into-wall velocity
- *   component (slide along the wall) and report RC.audio.crash with an
- *   intensity from the impact speed. Moving traffic is not included.
+ * - Impacts: static obstacles (building, barn, silo, tree and fence
+ *   footprints via userData.size under the world root, parked cars,
+ *   plus the road-closed barriers) are collected once; moving traffic
+ *   footprints are rebuilt each frame from RC.traffic.vehicles. Two
+ *   collision circles along the heading test them each frame, push the
+ *   car out, remove the into-obstacle velocity component (slide along)
+ *   and report RC.audio.crash with an intensity from the impact speed.
+ *   Traffic keeps its own driving — only the player car responds.
  *
  * Visuals: the exterior is RC.models.sedan() (wheels spin with speed
  * and the front wheels steer, via their userData). The cockpit
@@ -121,6 +123,7 @@ RC.car = (function () {
   var CRASH_MIN_IMPACT = 1.2;       /* m/s into the wall before a sound */
   var CRASH_REPORT_GAP = 0.3;       /* s between crash reports in one contact */
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
+  var TRAFFIC_REACH = 8;            /* m, broad-phase before a traffic footprint is built */
 
   var tuning = DEFAULTS;
   var root = null;
@@ -163,14 +166,21 @@ RC.car = (function () {
   }
 
   /* Static obstacle footprints, collected once from the world subtree
-     (moving traffic is added to the scene directly and stays out).
-     Included: buildings (named factories in models/buildings.js),
-     parked cars (any vehicle carries userData.wheels) and the
-     road-closed barriers. Excluded on purpose: nature, backdrop hills,
-     street furniture — those stay drive-through as before. */
+     (moving traffic is added to the scene directly and stays out; it is
+     tested per frame in resolveImpacts). Included: buildings (named
+     factories in models/buildings.js), the farm buildings, trees and
+     fences (models/nature.js — all carry userData.size), parked cars
+     (any vehicle carries userData.wheels) and the road-closed barriers.
+     Excluded on purpose: the backdrop treeline and hills (beyond the
+     barriers, no size data), the pond (water, not solid) and street
+     furniture — those stay drive-through as before. */
   var BUILDING_NAMES = {
     hospital: 1, shop: 1, blueHouse: 1, station: 1,
     airportHangar: 1, clinic: 1, house: 1
+  };
+  var NATURE_NAMES = {
+    barn: 1, silo: 1, fence: 1,
+    tree_round: 1, tree_conifer: 1, tree_fruit: 1
   };
 
   function buildObstacles() {
@@ -186,7 +196,8 @@ RC.car = (function () {
       var hx = 0, hz = 0;
       if (o.name === 'road-closed-barrier') {
         hx = 7.7; hz = 0.35;
-      } else if (BUILDING_NAMES[o.name] && o.userData && o.userData.size) {
+      } else if ((BUILDING_NAMES[o.name] || NATURE_NAMES[o.name]) &&
+                 o.userData && o.userData.size) {
         hx = o.userData.size.x / 2;
         hz = o.userData.size.z / 2;
       } else if (o.userData && o.userData.wheels !== undefined && o.userData.size) {
@@ -209,47 +220,91 @@ RC.car = (function () {
     });
   }
 
+  /* Circle vs one oriented footprint: the deepest penetration of the
+     collision circle at (cxp, czp) into o {x, z, cos, sin, hx, hz,
+     bound}, or null when clear. The normal comes back in world space,
+     out of the obstacle toward the car. Shared by the static
+     footprints and the per-frame traffic footprints. */
+  function circleHit(cxp, czp, o) {
+    var dx = cxp - o.x, dz = czp - o.z;
+    if (dx * dx + dz * dz > o.bound * o.bound) return null;
+    /* into the obstacle's local frame */
+    var lx = dx * o.cos - dz * o.sin;
+    var lz = dx * o.sin + dz * o.cos;
+    var qx = clamp(lx, -o.hx, o.hx);
+    var qz = clamp(lz, -o.hz, o.hz);
+    var ddx = lx - qx, ddz = lz - qz;
+    var d2 = ddx * ddx + ddz * ddz;
+    if (d2 >= CAR_RADIUS * CAR_RADIUS) return null;
+    var nlx, nlz, pen;
+    if (d2 > 1e-6) {
+      var d = Math.sqrt(d2);
+      nlx = ddx / d; nlz = ddz / d; pen = CAR_RADIUS - d;
+    } else {
+      /* center inside the footprint: least-penetration axis */
+      var ox = o.hx - Math.abs(lx), oz = o.hz - Math.abs(lz);
+      if (ox < oz) { nlx = lx >= 0 ? 1 : -1; nlz = 0; pen = ox + CAR_RADIUS; }
+      else { nlx = 0; nlz = lz >= 0 ? 1 : -1; pen = oz + CAR_RADIUS; }
+    }
+    /* normal back to world (out of the wall, toward the car) */
+    return {
+      pen: pen,
+      nx: nlx * o.cos + nlz * o.sin,
+      nz: -nlx * o.sin + nlz * o.cos
+    };
+  }
+
+  /* One moving vehicle as an oriented footprint, rebuilt each frame
+     from the public traffic seam (RC.traffic.vehicles): they drive, so
+     unlike the static obstacles they cannot be collected once. The
+     mesh carries userData.size like every packed vehicle; the plain-box
+     fallback body has none, so that body's own 1.9 x 4.4 m apply.
+     Reuses one scratch object — the result is consumed at once. */
+  var trafficBox = { x: 0, z: 0, cos: 1, sin: 0, hx: 0, hz: 0, bound: 0 };
+  function trafficFootprint(v) {
+    var size = (v.mesh.userData && v.mesh.userData.size) || { x: 1.9, z: 4.4 };
+    var rot = v.mesh.rotation.y;
+    trafficBox.x = v.x;
+    trafficBox.z = v.z;
+    trafficBox.cos = Math.cos(rot);
+    trafficBox.sin = Math.sin(rot);
+    trafficBox.hx = size.x / 2;
+    trafficBox.hz = size.z / 2;
+    trafficBox.bound = Math.sqrt(trafficBox.hx * trafficBox.hx + trafficBox.hz * trafficBox.hz) +
+      CAR_AXLE + CAR_RADIUS + 1;
+    return trafficBox;
+  }
+
   /* Two collision circles along the heading against the static
-     footprints. Only the single deepest contact is resolved per frame:
-     accumulating both circles' pushes makes them cancel when the car is
-     deep inside a footprint (front pushes back, rear pushes forward).
-     The car is pushed out along the contact normal, the into-wall
-     velocity component is removed (it slides along the wall), and the
-     impact is reported to the audio module with an intensity from the
-     impact speed. Mutates pos/speed/latVel. */
+     footprints and the moving traffic. Only the single deepest contact
+     is resolved per frame: accumulating both circles' pushes makes them
+     cancel when the car is deep inside a footprint (front pushes back,
+     rear pushes forward). The car is pushed out along the contact
+     normal, the into-obstacle velocity component is removed (it slides
+     along), and the impact is reported to the audio module with an
+     intensity from the impact speed. Traffic itself keeps driving —
+     only the player car responds. Mutates pos/speed/latVel. */
   function resolveImpacts() {
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
     var bestPen = 0, bnx = 0, bnz = 0;
+    var vs = (RC.traffic && RC.traffic.vehicles) || [];
     for (var c = -1; c <= 1; c += 2) {
       var cxp = state.pos.x - sinH * CAR_AXLE * c;
       var czp = state.pos.z - cosH * CAR_AXLE * c;
       for (var i = 0; i < obstacles.length; i++) {
-        var o = obstacles[i];
-        var dx = cxp - o.x, dz = czp - o.z;
-        if (dx * dx + dz * dz > o.bound * o.bound) continue;
-        /* into the obstacle's local frame */
-        var lx = dx * o.cos - dz * o.sin;
-        var lz = dx * o.sin + dz * o.cos;
-        var qx = clamp(lx, -o.hx, o.hx);
-        var qz = clamp(lz, -o.hz, o.hz);
-        var ddx = lx - qx, ddz = lz - qz;
-        var d2 = ddx * ddx + ddz * ddz;
-        if (d2 >= CAR_RADIUS * CAR_RADIUS) continue;
-        var nlx, nlz, pen;
-        if (d2 > 1e-6) {
-          var d = Math.sqrt(d2);
-          nlx = ddx / d; nlz = ddz / d; pen = CAR_RADIUS - d;
-        } else {
-          /* center inside the footprint: least-penetration axis */
-          var ox = o.hx - Math.abs(lx), oz = o.hz - Math.abs(lz);
-          if (ox < oz) { nlx = lx >= 0 ? 1 : -1; nlz = 0; pen = ox + CAR_RADIUS; }
-          else { nlx = 0; nlz = lz >= 0 ? 1 : -1; pen = oz + CAR_RADIUS; }
+        var hit = circleHit(cxp, czp, obstacles[i]);
+        if (hit && hit.pen > bestPen) {
+          bestPen = hit.pen; bnx = hit.nx; bnz = hit.nz;
         }
-        if (pen > bestPen) {
-          bestPen = pen;
-          /* normal back to world (out of the wall, toward the car) */
-          bnx = nlx * o.cos + nlz * o.sin;
-          bnz = -nlx * o.sin + nlz * o.cos;
+      }
+      for (var j = 0; j < vs.length; j++) {
+        var v = vs[j];
+        if (!v || v.dead || !v.mesh) continue;
+        var vx = v.x - cxp, vz = v.z - czp;
+        if (vx * vx + vz * vz > TRAFFIC_REACH * TRAFFIC_REACH) continue;
+        var vhit = circleHit(cxp, czp, trafficFootprint(v));
+        if (vhit && vhit.pen > bestPen) {
+          bestPen = vhit.pen; bnx = vhit.nx; bnz = vhit.nz;
         }
       }
     }
