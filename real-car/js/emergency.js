@@ -565,8 +565,9 @@ RC.emergency = (function () {
    * traffic's past and despawn the unit the moment it is released
    * (review M-4026). So the leaving time runs on this module's dt and
    * hands the unit to traffic's own sweep (v.dead) when it expires —
-   * once it is far away, or 30 s past it as soon as it is behind the
-   * camera: a unit never vanishes while the player looks at it. No
+   * once it is far away and out of sight (behind the camera or deep
+   * in the haze, 300 m or more), or 30 s past it as soon as it is
+   * behind the camera: a unit never vanishes in clear view. No
    * traffic.js edit; a re-dispatch drops the entry (isDispatched below). */
   function releaseUnit(v) {
     if (!v || !v.mesh || !v.mesh.userData) return;
@@ -603,7 +604,12 @@ RC.emergency = (function () {
       if (time < e.until) continue;
       var dx = px === null ? 0 : v.x - px;
       var dz = pz === null ? 0 : v.z - pz;
-      var outOfView = px === null || dx * dx + dz * dz > 150 * 150;
+      var dist2 = dx * dx + dz * dz;
+      /* past 150 m the unit counts as out of view only when the camera
+         cannot see it either: behind the camera, or deep in the haze
+         (300 m or more) - at 150-300 m ahead of the camera it stays */
+      var outOfView = px === null ||
+        (dist2 > 150 * 150 && (behindCamera(v) || dist2 > 300 * 300));
       if (outOfView || (time > e.until + 30 && behindCamera(v))) {
         v.dead = true;              /* traffic's own sweep removes it */
         leaving.splice(i, 1);
