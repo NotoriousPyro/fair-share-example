@@ -30,6 +30,7 @@ RC.data.inputMap = {
     lookAround: ['PointerDrag'],
     enterExit: ['KeyF'],
     fire: ['Space', 'PointerClick'],
+    aim: ['PointerRight'],
     reload: ['KeyR'],
     interact: ['KeyE'],
     handbrake: ['ShiftLeft', 'ShiftRight'],
@@ -57,7 +58,12 @@ RC.data.inputMap = {
        thumbstick replaces the four pedals (hud.js builds the stick,
        style.css shows it only on foot). The circle is sized from the
        smaller axis of this zone, so it stays round at any viewport. */
-    walkStick: { x: 0.03, y: 0.78, w: 0.40, h: 0.20 }
+    walkStick: { x: 0.03, y: 0.78, w: 0.40, h: 0.20 },
+    /* On-foot aim button, bottom right (phone): tap toggles the
+       over-the-shoulder aim (weapons.js builds it). Hidden while
+       driving; disjoint from fireButton (y 0.58-0.70) and the gas
+       pedal (y 0.86-0.96), which never show together with it. */
+    aimButton: { x: 0.76, y: 0.74, w: 0.20, h: 0.10 }
   },
 
   landscapeNote: 'In landscape, keep steering at bottom left, pedals at bottom right and Camera/Mute/Pause at top right. Do not rotate these portrait rects; preserve disjoint touch zones and leave the center road view draggable. Handbrake and Horn sit mid-left, above the steering zone.'
