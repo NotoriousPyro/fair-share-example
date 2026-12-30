@@ -313,6 +313,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
+    phoneSection.appendChild(controlRow('Fire', 'Fire button'));
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
     phoneSection.appendChild(controlRow('Buy ammo', 'Buy button in shop range'));
     box.appendChild(phoneSection);
@@ -328,6 +329,9 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Camera', 'C'));
     computerSection.appendChild(controlRow('Look around', 'Drag with the mouse'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
+    computerSection.appendChild(controlRow('Fire', 'Space or click'));
+    computerSection.appendChild(controlRow('Reload', 'R'));
+    computerSection.appendChild(controlRow('Buy ammo', 'E, in shop range'));
     computerSection.appendChild(el('p', 'help', 'Look around works in chase view and recenters after release.'));
     box.appendChild(computerSection);
 
@@ -1135,8 +1139,10 @@ RC.hud = (function () {
     if (reloadBtn) reloadBtn.style.display = phone && armed ? '' : 'none';
     var inRange = false;
     var shop = RC.data && RC.data.pois && RC.data.pois.shop;
-    if (shop && carState && carState.pos) {
-      var dx = shop.x - carState.pos.x, dz = shop.z - carState.pos.z;
+    var ps = RC.player && RC.player.state;
+    var at = ps && ps.mode === 'foot' && ps.pos ? ps.pos : carState && carState.pos;
+    if (shop && at) {
+      var dx = shop.x - at.x, dz = shop.z - at.z;
       var r = shop.radius || 10;
       inRange = dx * dx + dz * dz <= r * r;
     }
@@ -1145,17 +1151,22 @@ RC.hud = (function () {
        labeled with the car's price while one is in reach */
     var dealer = RC.dealership && typeof RC.dealership.hint === 'function' ?
       RC.dealership.hint() : null;
+    /* ...and opens the garage: garage.js owns the panel and the hint,
+       the button only drives the same interact key, labeled Garage */
+    var garage = RC.garage && typeof RC.garage.hint === 'function' ?
+      RC.garage.hint() : null;
     if (buyBtn) {
-      var showBuy = phone && (inRange || !!dealer);
+      var showBuy = phone && (inRange || !!dealer || !!garage);
       buyBtn.style.display = showBuy ? '' : 'none';
       if (showBuy) {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
-          label.textContent = dealer && !inRange ? 'Buy $' + dealer.price :
-            'Buy $' + buyAmmoPrice;
+          label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
+            (dealer ? 'Buy $' + dealer.price : 'Garage');
         }
         if (!inRange) {
-          buyBtn.style.opacity = dealer && dealer.reason ? '0.55' : '';
+          var extra = dealer || garage;
+          buyBtn.style.opacity = extra && extra.reason ? '0.55' : '';
         }
       }
     }

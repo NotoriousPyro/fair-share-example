@@ -1,6 +1,6 @@
 /* Real Car — save: progress, settings and the wallet in localStorage.
- * The wallet (starting cash) pays corner-shop restocks and the busted
- * fine; it persists across reloads like the other fields. */
+ * The wallet (starting cash) pays corner-shop restocks, garage work and
+ * the busted fine; it persists across reloads like the other fields. */
 window.RC = window.RC || {};
 RC.save = (function () {
   'use strict';
@@ -14,6 +14,7 @@ RC.save = (function () {
     introSeen: false,
     controlsSeen: false,
     wallet: 200,          /* starting cash; restocks and fines draw from it */
+    garage: null,         /* garage state (damage, upgrades, plate) - owned by js/garage.js */
     quests: {}
   };
   var data = null;

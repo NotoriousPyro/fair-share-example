@@ -64,12 +64,20 @@ RC.core = (function () {
   }
 
   /* Only high-confidence desktop cards keep the full sun shadow pass.
-     Phones, integrated GPUs and unknown renderers skip it; an explicit
-     quality=high remains a full-quality override for every renderer. */
+     Phones, integrated GPUs and unknown renderers skip it; strong
+     discrete gaming laptops keep it too (GeForce RTX "Laptop GPU" and
+     Radeon RX M parts are decent devices). Apple stays out: Safari
+     reports Apple phones and Macs under the same GPU name, so the list
+     cannot tell them apart. An explicit quality=high remains a
+     full-quality override for every renderer. */
   function fullShadowQuality(name, q) {
     if (q === undefined) q = qualityOverride();
     if (q) return q[1] === 'high';
     name = name === undefined ? gpuName() : name;
+    /* Strong discrete mobile parts: "GeForce RTX 3060 Laptop GPU",
+       "Radeon RX 6800M" (also "Radeon(TM) RX ..."). Weaker mobile parts
+       (GTX laptops, old M-suffix cards) and phones stay out. */
+    if (/geforce\s+rtx\s*\d{2,4}\b[^)]*laptop|radeon(?:\s*\(tm\))?\s+rx\s*\d{3,4}m\b/i.test(name)) return true;
     return /geforce\s+(gtx|rtx)\s*\d|quadro\s+rtx\s*\d|rtx\s+a\d{2,}|radeon\s+rx\s*\d|radeon\s+pro\s+w\s*\d|firepro\s+w\s*\d/i.test(name) &&
       !/laptop|mobile|tegra|shield|\d{3,4}m\b/i.test(name);
   }

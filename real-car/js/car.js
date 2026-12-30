@@ -216,7 +216,8 @@ RC.car = (function () {
     steer: 0,
     throttle: 0,
     slip: 0,
-    handbrake: false
+    handbrake: false,
+    contact: false
   };
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
@@ -536,6 +537,28 @@ RC.car = (function () {
     return trafficBox;
   }
 
+  /* A car the player left standing (the props list on RC.player): same
+   * oriented footprint as a traffic vehicle, rebuilt each frame from the
+   * mesh's current pose — props stand where they were left, and the list
+   * only holds what stands now. No obj on the scratch box: props live at
+   * scene level by design, so circleHit's in-world check must not apply.
+   * Reuses one scratch object, consumed at once. */
+  var propBox = { x: 0, z: 0, cos: 1, sin: 0, hx: 0, hz: 0, bound: 0 };
+  function propFootprint(p) {
+    var mesh = p.mesh;
+    var size = (mesh.userData && mesh.userData.size) || { x: 1.9, z: 4.4 };
+    var rot = mesh.rotation.y;
+    propBox.x = mesh.position.x;
+    propBox.z = mesh.position.z;
+    propBox.cos = Math.cos(rot);
+    propBox.sin = Math.sin(rot);
+    propBox.hx = size.x / 2;
+    propBox.hz = size.z / 2;
+    propBox.bound = Math.sqrt(propBox.hx * propBox.hx + propBox.hz * propBox.hz) +
+      CAR_AXLE + CAR_RADIUS + 1;
+    return propBox;
+  }
+
   /* Room a rammed car can still roll into: centre distance to the
      nearest vehicle ahead in its lane, minus the follow distance
      traffic.js keeps. Null when the lane ahead is empty. */
@@ -666,6 +689,10 @@ RC.car = (function () {
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
     var bestPen = 0, bnx = 0, bnz = 0, bestVeh = null;
     var vs = (RC.traffic && RC.traffic.vehicles) || [];
+    /* On foot RC.car.state rests inside the car he just left: traffic
+       brakes for that place, so nothing may push it out. */
+    var ps = RC.player && RC.player.state;
+    var props = (ps && ps.mode === 'driving' && RC.player.props) || [];
     for (var c = -1; c <= 1; c += 2) {
       var cxp = state.pos.x - sinH * CAR_AXLE * c;
       var czp = state.pos.z - cosH * CAR_AXLE * c;
@@ -685,8 +712,22 @@ RC.car = (function () {
           bestPen = vhit.pen; bnx = vhit.nx; bnz = vhit.nz; bestVeh = v;
         }
       }
+      /* Cars the player left standing: solid where they stand now,
+         tested like traffic but answered as static obstacles (no ram
+         reaction — they do not drive). */
+      for (var k = 0; k < props.length; k++) {
+        var p = props[k];
+        if (!p || !p.mesh) continue;
+        var px = p.mesh.position.x - cxp, pz = p.mesh.position.z - czp;
+        if (px * px + pz * pz > TRAFFIC_REACH * TRAFFIC_REACH) continue;
+        var phit = circleHit(cxp, czp, propFootprint(p));
+        if (phit && phit.pen > bestPen) {
+          bestPen = phit.pen; bnx = phit.nx; bnz = phit.nz; bestVeh = null;
+        }
+      }
     }
     if (bestPen <= 0) return;
+    state.contact = true;
     state.pos.x += bnx * bestPen;
     state.pos.z += bnz * bestPen;
     /* Resolve contact in world space before projecting back onto the car. */
@@ -896,6 +937,7 @@ RC.car = (function () {
     state.slip = 0;
     state.groundSpeed = 0;
     state.handbrake = false;
+    state.contact = false;
     sideTurn = 0;
     latVel = 0;
     sliding = false;
@@ -935,6 +977,7 @@ RC.car = (function () {
     var brake = input.brake ? 1 : 0;
     state.steer = steer;
     state.throttle = throttle;
+    state.contact = false;
 
     /* Controls core.js input.state() does not produce are polled from
        the raw key map, and only while actually driving: in end-of-round
@@ -1088,6 +1131,36 @@ RC.car = (function () {
       if (w.userData.spin) {
         var r = w.userData.radius || 0.33;
         w.userData.spin.rotation.x -= spin / r;
+      }
+    }
+    /* A taken car (stolen parked or jacked traffic) keeps its own mesh,
+       so his own sedan's loop above never touches its wheels. Drive them
+       here with the same pattern: spin with speed, front pivots steer
+       with the input and recenter on straights. Wheel builds differ —
+       the own sedan carries steerable pivots with spin child nodes,
+       the vehicles factory pivots carry a front flag and spin directly
+       — so handle both. A pivot that takes both steer and spin composes
+       them in YXZ, the order traffic uses; the switch keeps the pose a
+       jacked car froze mid-spin. Radius falls back to 0.33 like the own
+       sedan's loop (the theft swap measures the parked build's). */
+    var taken = RC.player && RC.player.state && RC.player.state.car;
+    if (taken && taken.kind !== 'own' && taken.mesh) {
+      var tWheels = (taken.mesh.userData && taken.mesh.userData.wheels) || [];
+      for (var ti = 0; ti < tWheels.length; ti++) {
+        var tw = tWheels[ti];
+        if (!tw) continue;
+        var tFront = !!(tw.userData && (tw.userData.steerable || tw.userData.front));
+        if (tFront) {
+          if (tw.rotation.order !== 'YXZ') {
+            var tq = tw.quaternion.clone();
+            tw.rotation.order = 'YXZ';
+            tw.quaternion.copy(tq);
+          }
+          tw.rotation.y = -steerVis;
+        }
+        var tNode = (tw.userData && tw.userData.spin) || tw;
+        var tR = (tw.userData && tw.userData.radius) || 0.33;
+        tNode.rotation.x -= spin / tR;
       }
     }
     if (wheelSpin) wheelSpin.rotation.z = steer * WHEEL_VIS_MAX;

@@ -610,7 +610,10 @@ RC.traffic = (function () {
       var e = edges[list[i]];
       if (e === v.edge) continue;
       var other = e.a === endNode ? e.b : e.a;
-      if (other === 'H1' || other === 'H5') continue; /* barrier ends */
+      /* H4 southbound continues to the existing barrier despawn. */
+      var continueToBarrier = endNode === 'H4' && other === 'H5' &&
+        v.edge.class === 'highway' && v.dir > 0;
+      if ((other === 'H1' || other === 'H5') && !continueToBarrier) continue; /* barrier ends */
       if (e.oneWay && e.a !== endNode) continue;      /* one-way against us */
       var w = 1;
       if (e.class === v.edge.class) w = 3;
@@ -1359,7 +1362,19 @@ RC.traffic = (function () {
   }
 
   function removeVehicle(v) {
-    if (v.mesh && v.mesh.parent) v.mesh.parent.remove(v.mesh);
+    if (v.mesh) {
+      if (v.mesh.parent) v.mesh.parent.remove(v.mesh);
+      /* Each vehicle owns its geometry and materials. Packed textures
+         are shared across the fleet and stay in the asset cache. */
+      v.mesh.traverse(function (o) {
+        if (o.geometry) o.geometry.dispose();
+        if (Array.isArray(o.material)) {
+          o.material.forEach(function (m) { m.dispose(); });
+        } else if (o.material) {
+          o.material.dispose();
+        }
+      });
+    }
     v.dead = true;
   }
 
