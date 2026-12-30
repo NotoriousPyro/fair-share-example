@@ -666,9 +666,52 @@
     return full;
   }
 
+  var cruiserPlateMap;
+  function addCruiserPlate(group) {
+    if (!cruiserPlateMap) {
+      var canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 112;
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#181d22';
+      ctx.fillRect(0, 0, 256, 112);
+      ctx.fillStyle = '#f4f1e8';
+      ctx.fillRect(9, 9, 238, 94);
+      ctx.strokeStyle = '#49515a';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(15, 15, 226, 82);
+      ctx.fillStyle = '#142637';
+      ctx.font = 'bold 62px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('PD 01', 128, 59);
+      [27, 229].forEach(function (x) {
+        ctx.beginPath();
+        ctx.arc(x, 56, 4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      cruiserPlateMap = new THREE.CanvasTexture(canvas);
+      cruiserPlateMap.colorSpace = THREE.SRGBColorSpace;
+    }
+    var mat = new THREE.MeshStandardMaterial({
+      map: cruiserPlateMap, roughness: 0.55,
+      emissiveMap: cruiserPlateMap, emissive: 0xffffff, emissiveIntensity: 0.12
+    });
+    /* Follow the slope above the bumper, bedding the rim in the scan.
+       Only the outward (+Z) face carries text. Sample the dark corner
+       on the other faces so the trim and plate share one draw call. */
+    var plate = box(group, 0.55, 0.24, 0.09, mat, 0, 0.65, 2.199, 'license_plate_rear');
+    plate.rotation.x = -0.19;
+    var geo = plate.geometry;
+    for (var i = 0; i < geo.attributes.uv.count; i++) {
+      if (geo.attributes.normal.getZ(i) < 1) geo.attributes.uv.setXY(i, 0, 0);
+    }
+  }
+
   function cruiser() {
     var full = packedVehicle('police', 'police-cruiser', { lightbar: true });
     if (!full) return makeSedan(0x20262d, true);
+    addCruiserPlate(full);
     if (RC.carLod) {
       RC.carLod.attach(full, function (c) { return makeSedan(c || 0x20262d, true); });
     }
