@@ -1,6 +1,7 @@
-/* Real Car — save: progress, settings, wallet and owned cars in localStorage.
- * The wallet (starting cash) pays corner-shop restocks, dealership stock
- * and the busted fine; owned-car records keep model and last parked pose. */
+/* Real Car — save: progress, settings, wallet, garage and owned cars in localStorage.
+ * The wallet (starting cash) pays corner-shop restocks, dealership stock,
+ * garage work and the busted fine; owned-car records keep model and last
+ * parked pose; it all persists across reloads like the other fields. */
 window.RC = window.RC || {};
 RC.save = (function () {
   'use strict';
@@ -15,6 +16,7 @@ RC.save = (function () {
     controlsSeen: false,
     wallet: 200,          /* starting cash; restocks and fines draw from it */
     ownedCars: [],        /* dealership records: id, model, variant and pose */
+    garage: null,         /* garage state (damage, upgrades, plate) - owned by js/garage.js */
     quests: {}
   };
   var data = null;
