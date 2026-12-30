@@ -43,7 +43,7 @@
  * fire and dies out over half a second when the fire is extinguished;
  * in daylight both stay off (invisible lights cost nothing), so day
  * fires are unchanged. Point lights are the costly part, so at most
- * MAX_FIRE_LIGHTS burning fires carry one — further fires keep the
+ * MAX_FIRE_LIGHTS burning or fading fires carry one — further fires keep the
  * ground pool only. Measured on the dev machine over http --3d at
  * 1280x720: one burning fire at night holds 60 fps; six simultaneous
  * fires (far beyond what dispatch produces) hold 50 fps with the cap
@@ -233,6 +233,7 @@ RC.fire = (function () {
        off and invisible; update switches them with the night trigger. */
     var lit = 0;
     for (var q = 0; q < fires.length; q++) if (fires[q].light) lit++;
+    for (q = 0; q < fading.length; q++) if (fading[q].light) lit++;
     if (lit < MAX_FIRE_LIGHTS) {
       var light = new THREE.PointLight(0xffa54a, 0, Math.max(8, s * 2.2));
       light.position.set(0, H * 0.45, 0);
