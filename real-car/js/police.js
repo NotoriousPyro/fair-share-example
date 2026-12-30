@@ -149,7 +149,8 @@ RC.police = (function () {
   var DIRECT_DETOUR_RANGE = 150;/* m: beyond this the line check waits for the approach */
   var DIRECT_DETOUR_CHECK = 0.4;/* s between line-to-player checks */
   var DIRECT_DETOUR_REPLAN = 1.5;/* s between detour replans */
-  var DIRECT_DETOUR_LEG = 130;  /* m: longest leg the detour planner will test */
+  var DIRECT_DETOUR_LEG = 230;  /* m: longest leg the detour planner will test */
+  var DIRECT_DETOUR_KEEP = 15;  /* s after a plan before distance ends the chase */
   var DIRECT_DETOUR_BOXES = 40; /* most boxes one detour plan considers */
   var BARRIER_Z = 566;        /* closed highway ends in traffic.js */
   var TAKEDOWN_STARS = 3;     /* stars at which cruisers attempt ram/PIT takedowns */
@@ -1118,7 +1119,7 @@ RC.police = (function () {
       v.directDetour = null;
       return;
     }
-    if (pd > DIRECT_DETOUR_RANGE) { v.directDetour = null; return; }
+    if (pd > DIRECT_DETOUR_RANGE * (v.directDetour ? 1.5 : 1)) { v.directDetour = null; return; }
     var detour = v.directDetour;
     if (detour && detour.pts.length && time < detour.until) {
       /* fresh plan: string-pull past waypoints the line already clears */
@@ -1133,6 +1134,7 @@ RC.police = (function () {
     v.directPlanT = time + DIRECT_DETOUR_REPLAN;
     var pts = directDetourPlan(v, pp);
     v.directDetour = pts && pts.length ? { pts: pts, until: time + 6 } : null;
+    if (v.directDetour) v.directRouteT = time + DIRECT_DETOUR_KEEP;
   }
 
   function attachDirect(v) {
@@ -1145,6 +1147,7 @@ RC.police = (function () {
     v.directStuckT = 0;
     v.directCheckT = 0;
     v.directPlanT = 0;
+    v.directRouteT = 0;
     v.swerve = 0;
     v.swerveTarget = 0;
     v.myEdge = v.edge;
@@ -1188,7 +1191,10 @@ RC.police = (function () {
           d2 < vergeRange * vergeRange;
         off = nearOffroad || nearVerge;
         var keep = nr.dist + DRIVE_DIRECT * 1.4;
-        farOffroad = nr.dist > limit && d2 > keep * keep;
+        /* the way round to a gate may lead away from the player first,
+           and past it he can still be a whole field away */
+        farOffroad = nr.dist > limit && d2 > keep * keep &&
+          !(time < (v.directRouteT || 0));
       }
       if (!v.directPursuit) {
         if (off) attachDirect(v);
