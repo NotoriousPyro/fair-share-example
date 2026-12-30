@@ -75,7 +75,7 @@
  *   module setting mesh.userData.sirenActive = true on the dispatched
  *   vehicle (no other source; until dispatch exists, no vehicle has an
  *   active siren). A siren-active vehicle has right of way at lights
- *   (slows, proceeds when the box is clear) and same-lane traffic ahead
+ *   (keeps speed through a clear box) and same-lane traffic ahead
  *   of it yields (stops and pulls toward the edge) — both dormant until
  *   dispatch sets the flag. The yield is kept simple per the ruling: on a
  *   narrow country road (8 m) the car ahead stops and pulls over about a
@@ -814,23 +814,24 @@ RC.traffic = (function () {
     var halfLen = (v.mesh && v.mesh.userData && v.mesh.userData.size
       ? v.mesh.userData.size.z : 4.4) / 2;
     var stopDist = lineDist + 0.2 + 0.5 + halfLen;
+    v.sirenStopSpeed = null;
     if (distToNode < 45) {
       var light = lightFor(v, endNode, f);
       var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
       if (light !== 'green' && sirenOn) {
-        /* right of way (leader ruling): a siren-active vehicle does not
-           hold at red — it slows and proceeds when the box is clear,
-           waiting before the line only while another vehicle occupies
-           it. Dormant until dispatch sets userData.sirenActive. */
-        if (distToNode - halfLen > lineDist &&
-            distToNode <= stopDist + 0.3 && !boxClear(endNode, v, true)) {
-          v.progress = poly.len - stopDist;
-          if (v.progress < 0) v.progress = 0;
-          v.speed = 0;
-          placeVehicle(v);
-          return;
+        /* Only brake for vehicles in the junction. Share
+           this frame's braking limit with the police pursuit boost. */
+        if (distToNode - halfLen > lineDist && !boxClear(endNode, v, true)) {
+          var lineRoom = distToNode - stopDist;
+          if (lineRoom <= Math.max(0.3, v.speed * dt)) {
+            v.progress = Math.max(v.progress, poly.len - stopDist);
+            v.speed = 0;
+            placeVehicle(v);
+            return;
+          }
+          v.sirenStopSpeed = Math.sqrt(2 * BRAKE * lineRoom);
+          target = Math.min(target, v.sirenStopSpeed);
         }
-        target = Math.min(target, 5);
       } else if (light !== 'green') {
         if (distToNode - halfLen > lineDist) {
           /* nose still before the line: hold at the stop distance */
