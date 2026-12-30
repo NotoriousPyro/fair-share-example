@@ -479,6 +479,16 @@
           '\tfloat arch = length(vLampPos.yz - vec2(-0.445, -1.267));\n' +
           '\tpanel = max(panel, smoothstep(0.74, 0.82, abs(vLampPos.x)) * (1.0 - smoothstep(0.46, 0.64, arch)));\n' +
           '\tdiffuseColor.rgb = mix(diffuseColor.rgb, diffuse * 0.72, panel);\n' +
+          /* Lift dark scan creases across the hood and front fenders only. */
+          '\tfloat frontZ = 1.0 - smoothstep(-0.90, -0.50, vLampPos.z);\n' +
+          '\tfloat hoodPaint = frontZ * (1.0 - smoothstep(0.76, 0.88, abs(vLampPos.x))) * smoothstep(-0.20, 0.0, vLampPos.y);\n' +
+          '\tfloat fenderPaint = frontZ * smoothstep(0.58, 0.70, abs(vLampPos.x)) * smoothstep(-0.50, -0.32, vLampPos.y);\n' +
+          '\tfenderPaint *= 1.0 - smoothstep(0.32, 0.50, vLampPos.y);\n' +
+          '\tfloat baseLum = max(dot(diffuse, vec3(0.299, 0.587, 0.114)), 0.001);\n' +
+          '\tfloat paintLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));\n' +
+          '\tfloat darkCrease = 1.0 - smoothstep(0.70, 1.0, paintLum / baseLum);\n' +
+          '\tfloat frontPaint = max(hoodPaint, fenderPaint) * darkCrease;\n' +
+          '\tdiffuseColor.rgb = mix(diffuseColor.rgb, diffuse, frontPaint);\n' +
           '\tfloat lampAA = max(fwidth(lampD), 0.002);\n' +
           '\tfloat lampBezel = 1.0 - smoothstep(-lampAA, lampAA, lampD - 0.012);\n' +
           '\tlampBezel *= step(1.6, vLampPos.z);   // the rear end only\n' +
@@ -834,12 +844,92 @@
     });
   }
 
-  /* Position-welded blur of the body-paint normal field: the scan normals
-   * carry low-frequency waves that read as a crumpled trunk lid. The blur
-   * is deterministic per geometry content and every packed sedan build
-   * carries the same geometry, so the result is computed once and copied
-   * into later builds (signature: vertex count and first vertex per mesh). */
+  /* Position-welded repair of the body-paint skin: relax the folded front
+   * panels, then blur the scan's low-frequency normal waves. The result is
+   * deterministic per geometry content and every packed sedan build carries
+   * the same geometry, so it is computed once and copied into later builds
+   * (signature: vertex count and first vertex per mesh). */
   var smoothCache = {};
+
+  function frontRelaxWeight(e) {
+    var x = e.p[0], y = e.p[1], z = e.p[2], n = e.n;
+    var w = (1 - THREE.MathUtils.smoothstep(z, -0.85, -0.55)) *
+      THREE.MathUtils.smoothstep(y, -0.55, -0.35);
+    if (e.arch) return 0;
+    /* Keep the fitted wheel lips and the inward-facing wheel well fixed. */
+    if (Math.abs(x) > 0.73 && z > -1.85 && z < -0.55 && n[1] < 0.25 &&
+        n[0] * Math.sign(x) < 0.65) return 0;
+    return w;
+  }
+
+  /* Four small Laplacian steps fair the visible outer front skin along its
+   * own triangles. UVs stay untouched, and a 3 cm clamp protects panel gaps
+   * and lamp seating. Normals are rebuilt only where the skin moved. */
+  function relaxFrontPaint(meshes, uniq, meshIds) {
+    var neighbors = uniq.map(function () { return {}; });
+    meshes.forEach(function (mesh, mi) {
+      var ids = meshIds[mi], index = mesh.geometry.index;
+      var count = index ? index.count : mesh.geometry.attributes.position.count;
+      for (var t = 0; t < count; t += 3) {
+        var a = ids[index ? index.getX(t) : t];
+        var b = ids[index ? index.getX(t + 1) : t + 1];
+        var c = ids[index ? index.getX(t + 2) : t + 2];
+        neighbors[a][b] = neighbors[a][c] = true;
+        neighbors[b][a] = neighbors[b][c] = true;
+        neighbors[c][a] = neighbors[c][b] = true;
+      }
+    });
+    var weights = uniq.map(frontRelaxWeight);
+    var points = uniq.map(function (e) { return e.p.slice(); });
+    var original = points.map(function (p) { return p.slice(); });
+    for (var iteration = 0; iteration < 4; iteration++) {
+      var next = points.map(function (p) { return p.slice(); });
+      uniq.forEach(function (e, i) {
+        if (!weights[i]) return;
+        var avg = [0, 0, 0], count = 0, list = neighbors[i];
+        Object.keys(list).forEach(function (key) {
+          var p = points[+key];
+          avg[0] += p[0]; avg[1] += p[1]; avg[2] += p[2]; count++;
+        });
+        if (!count) return;
+        var w = 0.35 * weights[i];
+        next[i][0] = points[i][0] + (avg[0] / count - points[i][0]) * w;
+        next[i][1] = points[i][1] + (avg[1] / count - points[i][1]) * w;
+        next[i][2] = points[i][2] + (avg[2] / count - points[i][2]) * w;
+      });
+      points = next;
+    }
+    uniq.forEach(function (e, i) {
+      var d = vsub(points[i], original[i]), dist = Math.sqrt(vdot(d, d));
+      if (dist > 0.03) {
+        var scale = 0.03 / dist;
+        points[i] = [original[i][0] + d[0] * scale,
+          original[i][1] + d[1] * scale, original[i][2] + d[2] * scale];
+      }
+      e.p = points[i];
+      e.posIdx.forEach(function (at) {
+        at[0].setXYZ(at[1], e.p[0], e.p[1], e.p[2]);
+      });
+    });
+    meshes.forEach(function (mesh) {
+      mesh.geometry.computeVertexNormals();
+      mesh.geometry.attributes.position.needsUpdate = true;
+    });
+    uniq.forEach(function (e, i) {
+      var w = weights[i];
+      if (!w) return;
+      var acc = [0, 0, 0];
+      e.idx.forEach(function (at) {
+        acc[0] += at[0].getX(at[1]);
+        acc[1] += at[0].getY(at[1]);
+        acc[2] += at[0].getZ(at[1]);
+      });
+      var computed = vnorm(acc), base = e.n;
+      e.n = vnorm([base[0] * (1 - w) + computed[0] * w,
+        base[1] * (1 - w) + computed[1] * w,
+        base[2] * (1 - w) + computed[2] * w]);
+    });
+  }
 
   function smoothPaintNormals(model) {
     var meshes = [];
@@ -865,17 +955,20 @@
       return;
     }
     var R = 0.06, REAR_R = 0.22;   /* the trunk's waves are wider than the panel gaps elsewhere */
-    var weld = {}, uniq = [];
+    var weld = {}, uniq = [], meshIds = [];
     meshes.forEach(function (mesh) {
       var pos = mesh.geometry.attributes.position, nrm = mesh.geometry.attributes.normal;
+      var ids = [];
+      meshIds.push(ids);
       for (var i = 0; i < pos.count; i++) {
         /* Fit both upper lips around their wheel pivots in model space.
            Taper inward to clear the tyre. */
         var front = pos.getZ(i) < 0;
         var axle = front ? -1.267 : 1.277, height = front ? -0.445 : -0.447;
         var x = Math.abs(pos.getX(i)), y = pos.getY(i) - height, z = pos.getZ(i) - axle;
-        var radius = Math.sqrt(y * y + z * z);
+        var radius = Math.sqrt(y * y + z * z), archVertex = false;
         if (x > 0.62 && y > 0.18 && radius > 0.32 && radius < 0.43) {
+          archVertex = true;
           var lip = 0.35 + 0.04 * THREE.MathUtils.smoothstep(x, 0.75, 0.86);
           /* The front scan doubles back behind the outer rim. Bring
              the folded strip forward to meet the surrounding skin. */
@@ -893,16 +986,21 @@
         var k = vkey(pos.getX(i), pos.getY(i), pos.getZ(i));
         var e = weld[k];
         if (!e) {
-          e = weld[k] = { p: [pos.getX(i), pos.getY(i), pos.getZ(i)], n: [0, 0, 0], idx: [] };
+          e = weld[k] = { p: [pos.getX(i), pos.getY(i), pos.getZ(i)], n: [0, 0, 0],
+            idx: [], posIdx: [], arch: false, ui: uniq.length };
           uniq.push(e);
         }
+        ids.push(e.ui);
+        e.arch = e.arch || archVertex;
         e.n[0] += nrm.getX(i); e.n[1] += nrm.getY(i); e.n[2] += nrm.getZ(i);
         e.idx.push([nrm, i]);
+        e.posIdx.push([pos, i]);
       }
       pos.needsUpdate = true;
       nrm.needsUpdate = true;
     });
     uniq.forEach(function (e) { e.n = vnorm(e.n); });
+    relaxFrontPaint(meshes, uniq, meshIds);
     var cell = REAR_R, grid = {};
     uniq.forEach(function (e, ui) {
       var k = Math.floor(e.p[0] / cell) + ',' + Math.floor(e.p[1] / cell) + ',' + Math.floor(e.p[2] / cell);
