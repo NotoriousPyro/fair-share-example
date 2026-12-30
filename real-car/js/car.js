@@ -1202,7 +1202,11 @@ RC.car = (function () {
         tNode.rotation.x -= spin / tR;
       }
     }
-    if (wheelSpin) wheelSpin.rotation.z = steerVis * rack.ratio;
+    /* The spin group's +Z axis points at the driver, so a positive
+       rotation.z turns the wheel counterclockwise from the seat (top
+       towards the left). Left steer gives a negative steerVis, hence
+       the minus sign; the road wheels above use -steerVis in Y. */
+    if (wheelSpin) wheelSpin.rotation.z = -steerVis * rack.ratio;
     /* The brake control doubles as reverse once stopped. */
     if (tailLamp) tailLamp.material.emissiveIntensity = braking ? tailBase * 3 : tailBase;
     if (updateLights) updateLights();

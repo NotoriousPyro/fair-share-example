@@ -581,11 +581,15 @@ RC.player = (function () {
     var g = null;
     if (RC.models && RC.models.characters &&
         typeof RC.models.characters.pedestrian === 'function') {
-      g = RC.models.characters.pedestrian(1);
+      g = RC.models.characters.pedestrian(Math.random() < 0.5 ? 0 : 1);
     }
     if (!g) return;
+    /* Bind at the origin, before moving the driver to the car door. */
+    var runner = RC.pedestrians && g.name.indexOf('pedestrian-') === 0
+      ? RC.pedestrians.rigWalker(g) : null;
     g.position.set(x, 0, z);
-    g.rotation.y = heading;
+    g.rotation.y = heading + Math.PI / 2;
+    if (runner) g.getObjectByName('spine').rotation.x = -0.24;
     scene.add(g);
     var blob = makeContactShadow(1.2);
     if (blob) {
@@ -596,6 +600,7 @@ RC.player = (function () {
     var fx = -Math.sin(heading), fz = -Math.cos(heading);
     fleers.push({
       mesh: g,
+      rig: runner,
       blob: blob,
       dx: fz, dz: -fx,          /* left of the car's facing */
       t: FLEE_TIME
@@ -608,13 +613,31 @@ RC.player = (function () {
       f.t -= dt;
       f.mesh.position.x += f.dx * FLEE_SPEED * dt;
       f.mesh.position.z += f.dz * FLEE_SPEED * dt;
-      f.mesh.rotation.y = Math.atan2(-f.dx, -f.dz);
+      /* Counter-swing the arms at the player's running cadence. */
+      var stride = Math.sin((FLEE_TIME - f.t) * FLEE_SPEED * 2.4);
+      if (f.rig) {
+        var swing = stride * f.rig.maxSwing;
+        f.rig.legL.rotation.x = swing;
+        f.rig.legR.rotation.x = -swing;
+        /* Lower the hips on extension. Keep the folder carrier's
+           shorter walker swing so the sleeve and folder stay together. */
+        f.mesh.position.y = 0.035 - 0.25 * swing * swing;
+        var carrying = f.rig.maxSwing < 0.4;
+        var lift = carrying ? 0 : 0.5;
+        var reach = (carrying ? swing : stride) * 0.7;
+        f.rig.armL.rotation.x = lift - reach;
+        f.rig.armR.rotation.x = lift + reach;
+      }
       if (f.blob) {
         f.blob.position.set(f.mesh.position.x, 0.03, f.mesh.position.z);
       }
       if (f.t <= 0) {
+        /* an expired fleer leaves the array here, so the round reset
+           never disposes it: free what it owns now, as restoreRound does */
         if (f.mesh.parent) f.mesh.parent.remove(f.mesh);
+        if (f.mesh) disposeTree(f.mesh);
         if (f.blob && f.blob.parent) f.blob.parent.remove(f.blob);
+        if (f.blob) disposeTree(f.blob);
         fleers.splice(i, 1);
       }
     }
@@ -869,6 +892,7 @@ RC.player = (function () {
     if (!root) return;
     root.traverse(function (o) {
       if (o.geometry && o.geometry.dispose) o.geometry.dispose();
+      if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose();
       var ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
       var nm = o.name || '';
       for (var i = 0; i < ms.length; i++) {
