@@ -78,7 +78,7 @@ RC.core = (function () {
     sun = new THREE.DirectionalLight(0xfff1de, 2.2);
     sun.position.set(70, 110, 45);
     sun.castShadow = !weak;
-    sun.shadow.mapSize.set(2048, 2048); /* 0.13 m/texel over +/-130 m: thin casters (trunks, poles) keep their shadows */
+    sun.shadow.mapSize.set(4096, 4096); /* 0.063 m/texel over +/-130 m: fine enough that normalBias 0.10 (data/atmosphere.js) clears glass acne without detaching trunk shadows */
     sun.shadow.camera.left = -130;
     sun.shadow.camera.right = 130;
     sun.shadow.camera.top = 130;

@@ -112,7 +112,7 @@
  *     same time. The lamp materials (userData.lamps of each
  *     street.trafficLight) are switched by this file's own frame tick.
  *   - The sun (RC.core.sun) follows the player car so the shadow camera
- *     (±130 m) covers the area being driven; shadow.normalBias = 0.25
+ *     (±130 m) covers the area being driven; shadow.normalBias = 0.10
  *     (model convention); fog/sky/ambient from
  *     RC.data.atmosphere. The sun ANGLE is a shared input: when the day
  *     cycle module (RC.daycycle) is present, followSun reads its
@@ -715,6 +715,30 @@ RC.world = (function () {
       }
       o.castShadow = false;
       o.receiveShadow = true;
+    });
+  }
+
+  /* Segments and markings need individual arcs first. Keep sidewalks
+     distinct for the car's kerb raycasts and retain the road depth bias. */
+  function batchRoads(group) {
+    var batches = new Map();
+    group.children.forEach(function (mesh) {
+      var items = batches.get(mesh.material);
+      if (!items) {
+        items = [];
+        batches.set(mesh.material, items);
+      }
+      mesh.updateMatrix();
+      items.push({ geo: mesh.geometry, matrix: mesh.matrix, mesh: mesh });
+    });
+    group.clear();
+    batches.forEach(function (items, material) {
+      var first = items[0].mesh;
+      var part = new THREE.Mesh(mergeStaticGeos(items), material);
+      part.userData.kind = first.userData.kind;
+      part.receiveShadow = first.receiveShadow;
+      part.onBeforeRender = first.onBeforeRender;
+      group.add(part);
     });
   }
 
@@ -1349,7 +1373,7 @@ RC.world = (function () {
      after their vertices are copied. Batch items may also carry car and
      own: their original index ranges let a driven root leave and rejoin
      its shared batch without moving the other cars' geometry. */
-  function mergeParkedGeos(items) {
+  function mergeStaticGeos(items) {
     var vTotal = 0, iTotal = 0;
     for (var a = 0; a < items.length; a++) {
       var g = items[a].geo;
@@ -1442,7 +1466,7 @@ RC.world = (function () {
           matrix: new THREE.Matrix4().multiplyMatrices(invCar, o.matrixWorld) };
       });
       var first = meshes[0];
-      var part = new THREE.Mesh(mergeParkedGeos(items), first.material);
+      var part = new THREE.Mesh(mergeStaticGeos(items), first.material);
       part.name = 'parked-static-' + parts.length;
       part.castShadow = first.castShadow;
       part.receiveShadow = first.receiveShadow;
@@ -1487,7 +1511,7 @@ RC.world = (function () {
     });
     order.forEach(function (key, index) {
       var group = groups[key], first = group[0];
-      var geo = mergeParkedGeos(group);
+      var geo = mergeStaticGeos(group);
       var mesh = new THREE.Mesh(geo, first.material);
       mesh.name = name + (index ? '-' + index : '');
       mesh.renderOrder = first.renderOrder;
@@ -1962,6 +1986,7 @@ RC.world = (function () {
         intersectionMarks = RC.models.decals.intersectionMarkings();
       }
       buildMarkings(roadsGroup);
+      batchRoads(roadsGroup);
       buildTrafficLights();
       buildGuardrails();
       buildGantries();
