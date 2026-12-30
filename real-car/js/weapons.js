@@ -371,38 +371,20 @@ RC.weapons = (function () {
     return ps && ps.mode === 'foot' && ps.pos ? ps : null;
   }
 
-  /* Where the gun is: the walking player's hand, or beside the car's
-     windscreen while driving. */
+  /* Where the gun is: in front of the walking player, or at the car's
+     front while driving. Centered on the aim line, so a shot flies
+     straight at whatever stands directly ahead. */
   function gunPose() {
     var foot = onFootState();
     var st = foot || (RC.car && RC.car.state);
     if (!st || !st.pos) return null;
     var h = st.heading || 0;
     var f = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
-    var ahead = foot ? 0.6 : 2.5, side = foot ? 0.25 : 0;
+    var ahead = foot ? 0.6 : 2.5;
     return { dir: f, pos: new THREE.Vector3(
-      st.pos.x + f.x * ahead - f.z * side,
+      st.pos.x + f.x * ahead,
       (st.pos.y || 0) + (foot ? 1.25 : 1.0),
-      st.pos.z + f.z * ahead + f.x * side) };
-  }
-
-  /* A shot without a tapped point goes straight ahead of the player and
-     bends to the nearest person close to that line. */
-  function aimAhead(gun) {
-    var best = null, bestD = 40;
-    var p = new THREE.Vector3();
-    eachPerson(function (o) {
-      if (!o.visible || o.userData.shotDown) return;
-      o.getWorldPosition(p);
-      var dx = p.x - gun.pos.x, dz = p.z - gun.pos.z;
-      var d = dx * gun.dir.x + dz * gun.dir.z;
-      var lat = Math.abs(-dx * gun.dir.z + dz * gun.dir.x);
-      if (d > 0.3 && d < bestD && lat < 0.6 + d * 0.05) {
-        bestD = d;
-        best = new THREE.Vector3(p.x, p.y + 1.1, p.z);
-      }
-    });
-    return best ? best.sub(gun.pos).normalize() : gun.dir;
+      st.pos.z + f.z * ahead) };
   }
 
   function flashTexture() {
@@ -830,7 +812,8 @@ RC.weapons = (function () {
     if (!ray) ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(x || 0, y || 0), camera);
     var gun = typeof x === 'number' ? null : gunPose();
-    if (gun) ray.ray.set(gun.pos, aimAhead(gun));
+    /* no aim assist: the shot flies straight along the aim line */
+    if (gun) ray.ray.set(gun.pos, gun.dir);
     var origin = ray.ray.origin;
     var dir = ray.ray.direction;
 
