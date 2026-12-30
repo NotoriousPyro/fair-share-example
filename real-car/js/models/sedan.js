@@ -663,6 +663,16 @@
     meshes.forEach(function (mesh) {
       var pos = mesh.geometry.attributes.position, nrm = mesh.geometry.attributes.normal;
       for (var i = 0; i < pos.count; i++) {
+        /* The scan folds the lip back through the rear quarter panel.
+           Fit the upper arch around the two wheel pivots (metres in
+           model space), tapering inward to clear the tyre. */
+        var x = Math.abs(pos.getX(i)), y = pos.getY(i) + 0.447, z = pos.getZ(i) - 1.277;
+        var radius = Math.sqrt(y * y + z * z);
+        if (x > 0.62 && y > 0.18 && radius > 0.32 && radius < 0.43) {
+          var lip = 0.35 + 0.04 * THREE.MathUtils.smoothstep(x, 0.75, 0.86);
+          pos.setY(i, y * lip / radius - 0.447);
+          pos.setZ(i, z * lip / radius + 1.277);
+        }
         var k = vkey(pos.getX(i), pos.getY(i), pos.getZ(i));
         var e = weld[k];
         if (!e) {
@@ -672,6 +682,7 @@
         e.n[0] += nrm.getX(i); e.n[1] += nrm.getY(i); e.n[2] += nrm.getZ(i);
         e.idx.push([nrm, i]);
       }
+      pos.needsUpdate = true;
       nrm.needsUpdate = true;
     });
     uniq.forEach(function (e) { e.n = vnorm(e.n); });
@@ -682,6 +693,10 @@
     });
     var out = uniq.map(function (e) {
       var acc = [0, 0, 0], wsum = 0, r = e.p[2] > 1.3 ? REAR_R : R;
+      /* Continue the broad blur around the rear doors, excluding the
+         inward-facing wheel well so it cannot darken the side panel. */
+      var side = Math.abs(e.p[0]) > 0.73 && e.p[2] > 0.55 && e.p[2] < 1.87;
+      if (side) r = REAR_R;
       var cx = Math.floor(e.p[0] / cell), cy = Math.floor(e.p[1] / cell), cz = Math.floor(e.p[2] / cell);
       for (var dx = -1; dx <= 1; dx++) {
         for (var dy = -1; dy <= 1; dy++) {
@@ -690,6 +705,7 @@
             if (!list) continue;
             list.forEach(function (vi) {
               var o = uniq[vi];
+              if (side && o.n[0] * Math.sign(e.p[0]) < 0.65) return;
               var dd = vsub(o.p, e.p);
               var dist = Math.sqrt(vdot(dd, dd));
               if (dist > r) return;

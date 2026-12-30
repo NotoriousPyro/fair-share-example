@@ -613,8 +613,12 @@ RC.player = (function () {
         f.blob.position.set(f.mesh.position.x, 0.03, f.mesh.position.z);
       }
       if (f.t <= 0) {
+        /* an expired fleer leaves the array here, so the round reset
+           never disposes it: free what it owns now, as restoreRound does */
         if (f.mesh.parent) f.mesh.parent.remove(f.mesh);
+        if (f.mesh) disposeTree(f.mesh);
         if (f.blob && f.blob.parent) f.blob.parent.remove(f.blob);
+        if (f.blob) disposeTree(f.blob);
         fleers.splice(i, 1);
       }
     }
