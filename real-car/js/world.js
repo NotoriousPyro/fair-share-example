@@ -815,6 +815,35 @@ RC.world = (function () {
 
   function buildMarkings(roadsGroup) {
     var white = [], yellow = [], colWhite = [], colYellow = [];
+    /* Both interchanges meet the west edge of the north-south highway.
+       Clip each ramp stripe there and leave the shoulder open between
+       the two intersections. The paired semicircles share this opening. */
+    var openings = {};
+    var shoulder = 7;
+    if (roadsGroup) {
+      roadsGroup.traverse(function (o) {
+        if (!o.isMesh || !o.userData || !o.userData.arc) return;
+        var arc = o.userData.arc, ids = o.userData.nodes;
+        var h = graph.nodes[ids[0]].class === 'highway' ? ids[0] : ids[ids.length - 1];
+        var dx = graph.nodes[h].x - shoulder - arc.x;
+        var side = graph.nodes[ids[1]].z < arc.z ? -1 : 1;
+        var inset = o.userData.width / 2 - 0.1;
+        var gap = openings[h] = {};
+        for (var sign = -1; sign <= 1; sign += 2) {
+          var r = arc.radius + sign * inset;
+          var start = Math.acos(dx / r);
+          var x = arc.x + dx, z = arc.z + side * r * Math.sin(start);
+          gap[sign < 0 ? 'inner' : 'outer'] = Math.abs(z - arc.z);
+          var steps = Math.ceil((Math.PI - start) * r / 3);
+          for (var j = 1; j <= steps; j++) {
+            var angle = start + (Math.PI - start) * j / steps;
+            var nx = arc.x + r * Math.cos(angle), nz = arc.z + side * r * Math.sin(angle);
+            quadPush(white, colWhite, x, z, nx, nz, 0, 0.15);
+            x = nx; z = nz;
+          }
+        }
+      });
+    }
     var edges = graph.edges;
     for (var i = 0; i < edges.length; i++) {
       var e = edges[i];
@@ -853,28 +882,14 @@ RC.world = (function () {
         emitSolid(yellow, colYellow, sx, sz, ux, uz, usable, -0.16, 0.12);
         emitDashed(white, colWhite, sx, sz, ux, uz, usable, 3.5, 0.15, 3, 6);
         emitDashed(white, colWhite, sx, sz, ux, uz, usable, -3.5, 0.15, 3, 6);
-        emitSolid(white, colWhite, sx, sz, ux, uz, usable, 7, 0.15);
-        emitSolid(white, colWhite, sx, sz, ux, uz, usable, -7, 0.15);
+        var ga = openings[e.a], gb = openings[e.b];
+        var from = ga ? ga.outer : offA, to = gb ? len - gb.outer : len - offB;
+        emitSolid(white, colWhite, a.x + ux * from, a.z + uz * from, ux, uz, to - from, shoulder, 0.15);
+        if (ga) emitSolid(white, colWhite, sx, sz, ux, uz, ga.inner - offA, shoulder, 0.15);
+        if (gb) emitSolid(white, colWhite, b.x - ux * gb.inner, b.z - uz * gb.inner,
+                          ux, uz, gb.inner - offB, shoulder, 0.15);
+        emitSolid(white, colWhite, sx, sz, ux, uz, usable, -shoulder, 0.15);
       }
-    }
-    /* ramp arcs: solid white edge lines sampled along the arc */
-    if (roadsGroup) {
-      roadsGroup.traverse(function (o) {
-        if (!o.isMesh || !o.userData || !o.userData.arc) return;
-        var pos = o.geometry && o.geometry.attributes && o.geometry.attributes.position;
-        if (!pos) return;
-        var pts = [];
-        for (var k = 0; k + 1 < pos.count; k += 2) {
-          pts.push({
-            x: (pos.getX(k) + pos.getX(k + 1)) / 2,
-            z: (pos.getZ(k) + pos.getZ(k + 1)) / 2
-          });
-        }
-        for (var j = 0; j + 1 < pts.length; j++) {
-          quadPush(white, colWhite, pts[j].x, pts[j].z, pts[j + 1].x, pts[j + 1].z, 2.9, 0.15);
-          quadPush(white, colWhite, pts[j].x, pts[j].z, pts[j + 1].x, pts[j + 1].z, -2.9, 0.15);
-        }
-      });
     }
     /* stop lines at city approaches (sec.6): across the approach lanes,
        before the crossing road's edge. Skipped on one-way edges that

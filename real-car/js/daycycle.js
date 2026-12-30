@@ -157,6 +157,9 @@ RC.daycycle = (function () {
       },
       ambient: {
         color: lerpColor(a.ambient.color, b.ambient.color, k),
+        /* presets without a groundColor fall back to their sky color */
+        groundColor: lerpColor(a.ambient.groundColor || a.ambient.color,
+          b.ambient.groundColor || b.ambient.color, k),
         intensity: lerp(a.ambient.intensity, b.ambient.intensity, k)
       },
       sky: {
@@ -267,7 +270,23 @@ RC.daycycle = (function () {
     }
     if (hemi) {
       hemi.color.setStyle(s.ambient.color);
+      if (s.ambient.groundColor && hemi.groundColor) {
+        hemi.groundColor.setStyle(s.ambient.groundColor);
+      }
       hemi.intensity = s.ambient.intensity;
+    }
+    /* Building walls take the same night weight through a shared shader
+       uniform (models/buildings.js setNight). Vertical walls receive
+       half sky and half ground light, so the groundColor above alone
+       leaves them brighter than the ground they stand on; up-facing
+       grass and road keep the sky light and are not tinted. */
+    if (RC.models && RC.models.buildings &&
+        typeof RC.models.buildings.setNight === 'function') {
+      var nw = 0;
+      if (phase.from === 'night') nw += 1 - phase.blend;
+      if (phase.to === 'night') nw += phase.blend;
+      if (phase.from === phase.to) nw = phase.name === 'night' ? 1 : 0;
+      RC.models.buildings.setNight(nw);
     }
     return true;
   }
