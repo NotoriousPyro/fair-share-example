@@ -486,11 +486,11 @@ RC.player = (function () {
     var parked = RC.data && RC.data.parkedCars;
     if (parked && typeof parked.length === 'number') {
       /* every placed, unconsumed entry within range, nearest wins;
-         entries the world never placed (no mesh, e.g. inside the start
-         clear radius) are not cars and cannot be entered */
+         unsold dealership stock and entries the world never placed (no
+         mesh, e.g. inside the start clear radius) cannot be entered */
       for (var pi = 0; pi < parked.length; pi++) {
         var e = parked[pi];
-        if (!e || typeof e.x !== 'number' || consumed[entryKey(e)]) continue;
+        if (!e || e.forsale || typeof e.x !== 'number' || consumed[entryKey(e)]) continue;
         var dp = dist2(p.x, p.z, e.x, e.z);
         if (dp <= bestD && dp < r2 && parkedMesh(e)) {
           bestD = dp;
@@ -718,6 +718,7 @@ RC.player = (function () {
       var pmesh = c.prop.mesh;
       var pentry = c.prop.entry;
       removeProp(c.prop);
+      if (scene) scene.add(pmesh);   /* removeProp took it out of the scene */
       preserveOwnCar();
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: pmesh.position.x, y: 0, z: pmesh.position.z },

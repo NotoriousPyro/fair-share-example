@@ -31,6 +31,7 @@ RC.app = (function () {
     save = RC.save.load();
 
     RC.core.init(document.body);
+    if (RC.dealership && typeof RC.dealership.init === 'function') RC.dealership.init();
     RC.world.init(RC.core.scene);
     RC.car.init(RC.core.scene);
     var pose = RC.world.startPose();

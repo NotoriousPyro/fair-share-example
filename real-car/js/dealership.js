@@ -1,27 +1,15 @@
-/* Real Car — dealership: a two-car lot on the country fringe (east of the
- * x=100 road at z=-200, mid-edge between N2 and N6) where wallet cash buys
- * a display car. Unsold stock is scenery: nearestCar only sees data
- * entries, props, his own car and traffic, so a display car cannot be
- * entered until it is bought. A bought car joins RC.data.parkedCars
- * flagged owned, and because its mesh already sits as a world-group child
- * at the entry spot, the normal parked-car path takes over — F enters,
- * player.js drives it, exit leaves it as a re-enterable prop, round reset
- * returns it to its spot. player.js skips the theft report for owned
- * entries, so buying is legal. Buy interaction follows the corner-shop
- * pattern (weapons.js tryShopRestock): E edge, on foot or stopped under
- * 5 km/h, no wanted stars, RC.save.spendWallet.
+/* Real Car — dealership: a four-car lot on the country fringe (east of the
+ * x=100 road at z=-200). Stock registers before world.init so the existing
+ * parked-car batcher draws it; forsale entries cannot be entered until
+ * bought. Ownership, model and last parked pose persist in RC.save. The
+ * normal parked-car path then drives and re-enters the car without theft.
  *
- * Review pass: the lot carries a CAR SALES sign at the road edge and a
- * price board at each car; while an unsold car is in reach a persistent
- * line names it, its price and the key (phone: tap Buy), or says why a
- * buy fails right now (stars, still rolling, short wallet); the HUD's
- * phone Buy button shows here too, labeled with the price, and drives the
- * same interact key. app.js calls this update BEFORE RC.car.update, so
- * the display cars are in the world group when car.js collects its static
- * obstacles on that first update — they are solid, and a bought car driven
- * away stops being solid at its old spot like any taken parked car.
- * Fixed stock and prices inline; no persistence across reloads (the
- * wallet persists; stock resets). */
+ * A radio choice names every available model and price. The existing E key
+ * and HUD Buy button purchase the selected car; one hint line gives the
+ * price, platform-correct next action and any failed-buy reason. Owned
+ * poses save on exit and before reload. A car left in START's clear radius
+ * returns to its display spot on reload so it cannot overlap the new round.
+ */
 window.RC = window.RC || {};
 RC.dealership = (function () {
   'use strict';
@@ -33,25 +21,152 @@ RC.dealership = (function () {
   var TOAST_MS = 3500;
 
   /* forecourt slab between the sales office (placements.js) and the road */
-  var LOT = { x: 125, z: -200, w: 38, d: 28 };
+  var LOT = { x: 125, z: -200, w: 38, d: 44 };
 
-  /* display stock, facing the road (west): vehicles face -Z at
-     rotationY 0, so facing -X is rotationY +PI/2. board is the price
-     board spot, just off the car's nose on the road side. */
+  /* Display stock faces west. ids are stable save keys; board is the
+     price-board spot just off the car's nose on the road side. */
   var STOCK = [
-    { model: 'vehicles.sedan', name: 'Sedan', variant: 0x8c3a3a, price: PRICE_SEDAN,
-      x: 122, z: -194, rotationY: Math.PI / 2, board: [119.0, -192.0] },
-    { model: 'vehicles.van', name: 'Van', price: PRICE_VAN,
-      x: 122, z: -206, rotationY: Math.PI / 2, board: [119.0, -208.0] }
+    { id: 'sedan-red', model: 'vehicles.sedan', name: 'Sedan', variant: 0x8c3a3a,
+      price: PRICE_SEDAN, x: 122, z: -194, rotationY: Math.PI / 2, board: [119.0, -192.0] },
+    { id: 'van', model: 'vehicles.van', name: 'Van', price: PRICE_VAN,
+      x: 122, z: -206, rotationY: Math.PI / 2, board: [119.0, -208.0] },
+    { id: 'sedan-blue', model: 'vehicles.sedan', name: 'Blue sedan', variant: 0x4f86c6,
+      price: 165, x: 122, z: -182, rotationY: Math.PI / 2, board: [119.0, -180.0] },
+    { id: 'sedan-green', model: 'vehicles.sedan', name: 'Green sedan', variant: 0x3f6b4f,
+      price: 170, x: 122, z: -218, rotationY: Math.PI / 2, board: [119.0, -216.0] }
   ];
 
+  var initialized = false;
   var built = false;
-  var sold = [];        /* stock indices already bought */
+  var selected = -1;
+  var currentOwned = null;
   var hintEl = null;    /* one element for the persistent hint and toasts */
+  var choiceEl = null;
   var toastText = '';
   var toastUntil = 0;
   var prevInteract = false;
   var interactCode = 'KeyE';
+
+  function findStock(id) {
+    for (var i = 0; i < STOCK.length; i++) {
+      if (STOCK[i].id === String(id)) return STOCK[i];
+    }
+    return null;
+  }
+
+  function findEntry(id) {
+    var list = (RC.data && RC.data.parkedCars) || [];
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (e && e.edgeId === 'dealership' && String(e.t) === String(id)) return e;
+    }
+    return null;
+  }
+
+  function isOwnedEntry(e) {
+    return !!(e && e.edgeId === 'dealership' && e.owned);
+  }
+
+  function validRecord(r) {
+    return !!(r && typeof r.id === 'string' && r.id &&
+      (r.model === 'vehicles.sedan' || r.model === 'vehicles.van') &&
+      typeof r.x === 'number' && isFinite(r.x) &&
+      typeof r.z === 'number' && isFinite(r.z) &&
+      typeof r.rotationY === 'number' && isFinite(r.rotationY));
+  }
+
+  function recordFor(e) {
+    var s = findStock(e.t);
+    var r = { id: String(e.t), model: e.model,
+      name: s ? s.name : (e.name || 'Car'), price: s ? s.price : (e.price || 0),
+      x: e.x, z: e.z, rotationY: e.rotationY || 0 };
+    if (typeof e.variant === 'number') r.variant = e.variant;
+    return r;
+  }
+
+  function persistOwned(e, pose) {
+    if (!isOwnedEntry(e) || !RC.save || typeof RC.save.saveOwnedCar !== 'function') return;
+    if (pose && pose.pos && typeof pose.pos.x === 'number' && typeof pose.pos.z === 'number') {
+      e.x = pose.pos.x; e.z = pose.pos.z;
+      e.rotationY = pose.heading || 0;
+    }
+    RC.save.saveOwnedCar(recordFor(e));
+  }
+
+  function saveCurrentOwned() {
+    var ps = RC.player && RC.player.state;
+    var e = currentOwned;
+    if (ps && ps.mode === 'driving' && ps.car && isOwnedEntry(ps.car.entry)) {
+      e = ps.car.entry;
+    }
+    if (e) persistOwned(e, RC.car && RC.car.state);
+  }
+
+  function init() {
+    if (initialized) return;
+    initialized = true;
+    if (!RC.data) RC.data = {};
+    if (!RC.data.parkedCars) RC.data.parkedCars = [];
+    for (var i = 0; i < STOCK.length; i++) {
+      var s = STOCK[i];
+      var e = findEntry(s.id);
+      if (!e) {
+        e = { edgeId: 'dealership', t: s.id };
+        RC.data.parkedCars.push(e);
+      }
+      s.entry = e;
+      e.x = s.x; e.z = s.z; e.rotationY = s.rotationY;
+      e.model = s.model; e.name = s.name; e.price = s.price;
+      e.forsale = true; e.owned = false;
+      if (s.variant !== undefined) e.variant = s.variant;
+      else delete e.variant;
+    }
+    var records = RC.save && RC.save.load() ? (RC.save.load().ownedCars || []) : [];
+    for (var r = 0; r < records.length; r++) {
+      var rec = records[r];
+      if (!validRecord(rec)) continue;
+      var stock = findStock(rec.id);
+      var owned = stock ? stock.entry : findEntry(rec.id);
+      if (!owned) {
+        owned = { edgeId: 'dealership', t: rec.id };
+        RC.data.parkedCars.push(owned);
+        if (stock) stock.entry = owned;
+      }
+      var x = rec.x, z = rec.z, heading = rec.rotationY;
+      var start = RC.data.pois && RC.data.pois.start;
+      var relocated = false;
+      if (stock && start) {
+        var dx = x - start.x, dz = z - start.z;
+        if (dx * dx + dz * dz < 144) {
+          x = stock.x; z = stock.z; heading = stock.rotationY;
+          relocated = true;
+        }
+      }
+      owned.x = x; owned.z = z; owned.rotationY = heading;
+      owned.model = rec.model; owned.owned = true; owned.forsale = false;
+      owned.name = rec.name || (stock ? stock.name : 'Car');
+      owned.price = typeof rec.price === 'number' ? rec.price : (stock ? stock.price : 0);
+      if (typeof rec.variant === 'number') owned.variant = rec.variant;
+      else if (stock && stock.variant !== undefined) owned.variant = stock.variant;
+      else delete owned.variant;
+      if (relocated) persistOwned(owned, null);
+    }
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('beforeunload', saveCurrentOwned);
+    }
+  }
+
+  function trackOwned() {
+    var ps = RC.player && RC.player.state;
+    if (ps && ps.mode === 'driving' && ps.car && isOwnedEntry(ps.car.entry)) {
+      currentOwned = ps.car.entry;
+      return;
+    }
+    if (currentOwned) {
+      if (ps && ps.mode === 'foot') persistOwned(currentOwned, RC.car && RC.car.state);
+      currentOwned = null;
+    }
+  }
 
   /* Canvas-lettered sign face, the street.js makeCanvas/texFrom pattern:
      cream board, dark border, bold centered text; null without document. */
@@ -106,6 +221,17 @@ RC.dealership = (function () {
     return g;
   }
 
+  function meshAt(world, e) {
+    if (!world || !e) return null;
+    var kids = world.children;
+    for (var i = 0; i < kids.length; i++) {
+      var o = kids[i];
+      if (Math.abs(o.position.x - e.x) < 0.75 &&
+          Math.abs(o.position.z - e.z) < 0.75 && o.children.length) return o;
+    }
+    return null;
+  }
+
   function build() {
     var scene = RC.core && RC.core.scene;
     var world = scene && typeof scene.getObjectByName === 'function' ?
@@ -119,34 +245,24 @@ RC.dealership = (function () {
     slab.position.set(LOT.x, 0.02, LOT.z);   /* road surface height */
     slab.name = 'dealership-forecourt';
     world.add(slab);
-    /* display cars as world-group children at their stock spots, so
-       player.js parkedMesh() finds one once its data entry exists, and
-       car.js buildObstacles collects them (app.js updates this module
-       before RC.car.update) */
+    /* world.init built and batched these roots from the registered
+       entries. Link them for price boards and draw measurements. */
     for (var i = 0; i < STOCK.length; i++) {
       var s = STOCK[i];
-      var parts = String(s.model).split('.');
-      var coll = RC.models && RC.models[parts[0]];
-      var fn = coll && coll[parts[1]];
-      if (typeof fn !== 'function') continue;
-      var obj = s.variant !== undefined ? fn(s.variant) : fn();
-      if (!obj) continue;
-      obj.position.set(s.x, 0, s.z);
-      obj.rotation.y = s.rotationY;
-      obj.name = 'dealership-stock-' + i;
-      world.add(obj);
-      s.mesh = obj;
+      s.mesh = meshAt(world, s.entry);
     }
     /* price boards at the cars (street.js signPost, face turned west)
        and the CAR SALES sign at the road edge */
     if (RC.models && RC.models.street &&
         typeof RC.models.street.signPost === 'function') {
       for (var b = 0; b < STOCK.length; b++) {
+        if (!STOCK[b].entry.forsale) continue;
         var board = RC.models.street.signPost('$' + STOCK[b].price);
         board.position.set(STOCK[b].board[0], 0, STOCK[b].board[1]);
         board.rotation.y = Math.PI / 2;
         board.name = 'dealership-price-' + b;
         world.add(board);
+        STOCK[b].boardMesh = board;
       }
     }
     world.add(buildSign());
@@ -168,16 +284,27 @@ RC.dealership = (function () {
     return RC.police && RC.police.state ? (RC.police.state.wanted || 0) : 0;
   }
 
-  /* nearest unsold display car in reach — the same pick tryBuy makes */
+  /* Nearest available car opens the lot UI and supplies the initial
+     selection. A radio choice then stays selected while the lot is open. */
   function nearestStock(pp) {
     var best = -1, bestD = BUY_RADIUS * BUY_RADIUS;
     for (var i = 0; i < STOCK.length; i++) {
-      if (sold.indexOf(i) !== -1 || !STOCK[i].mesh) continue;
-      var dx = STOCK[i].x - pp.pos.x, dz = STOCK[i].z - pp.pos.z;
+      var s = STOCK[i];
+      if (!s.entry || !s.entry.forsale || !s.mesh) continue;
+      var dx = s.x - pp.pos.x, dz = s.z - pp.pos.z;
       var d = dx * dx + dz * dz;
       if (d < bestD) { bestD = d; best = i; }
     }
     return best;
+  }
+
+  function selectedStock(pp) {
+    var nearest = nearestStock(pp);
+    if (nearest === -1) { selected = -1; return -1; }
+    if (selected < 0 || !STOCK[selected] || !STOCK[selected].entry.forsale) {
+      selected = nearest;
+    }
+    return selected;
   }
 
   function isPhoneLike() {
@@ -187,13 +314,13 @@ RC.dealership = (function () {
   }
 
   /* Public hint for the HUD's phone Buy button and the hint line: null
-     when no unsold car is in reach, else the car, its price and why a
-     buy would fail right now (reason null = can buy). */
+     when the lot is out of reach, else the selected car, its price and
+     why a buy would fail right now (reason null = can buy). */
   function hint() {
     if (!built) return null;
     var pp = playerPos();
     if (!pp) return null;
-    var i = nearestStock(pp);
+    var i = selectedStock(pp);
     if (i === -1) return null;
     var s = STOCK[i];
     var reason = null;
@@ -217,8 +344,58 @@ RC.dealership = (function () {
     if (typeof document === 'undefined' || !document.body) return;
     if (hintEl && hintEl.parentNode) return;
     hintEl = document.createElement('div');
-    hintEl.className = 'shop-msg';   /* existing HUD style, no css edit */
+    hintEl.className = 'shop-msg dealership-msg';
     document.body.appendChild(hintEl);
+  }
+
+  function ensureChoiceEl() {
+    if (typeof document === 'undefined' || !document.body) return;
+    if (choiceEl && choiceEl.parentNode) return;
+    choiceEl = document.createElement('div');
+    choiceEl.id = 'dealership-choice';
+    choiceEl.className = 'dealership-choice';
+    var title = document.createElement('div');
+    title.className = 'dealership-choice-title';
+    title.textContent = 'Choose a car';
+    choiceEl.appendChild(title);
+    for (var i = 0; i < STOCK.length; i++) {
+      (function (index) {
+        var s = STOCK[index];
+        var label = document.createElement('label');
+        label.className = 'dealership-choice-row';
+        var input = document.createElement('input');
+        input.type = 'radio'; input.name = 'dealership-model';
+        input.id = 'dealership-model-' + s.id; input.value = index;
+        input.addEventListener('change', function () {
+          if (input.checked) selected = index;
+        });
+        var text = document.createElement('span');
+        text.textContent = s.name + ' — $' + s.price;
+        label.appendChild(input); label.appendChild(text);
+        choiceEl.appendChild(label);
+        s.choiceInput = input; s.choiceLabel = label;
+      })(i);
+    }
+    document.body.appendChild(choiceEl);
+  }
+
+  function renderChoice(h) {
+    if (h) ensureChoiceEl();
+    if (typeof document !== 'undefined' && document.body) {
+      if (h) document.body.classList.add('dealership-open');
+      else document.body.classList.remove('dealership-open');
+    }
+    for (var i = 0; i < STOCK.length; i++) {
+      var s = STOCK[i];
+      var available = !!(s.entry && s.entry.forsale);
+      if (s.boardMesh) s.boardMesh.visible = available;
+      if (s.choiceLabel) s.choiceLabel.style.display = available ? '' : 'none';
+      if (s.choiceInput) {
+        s.choiceInput.disabled = !available;
+        s.choiceInput.checked = available && i === selected;
+      }
+    }
+    if (choiceEl) choiceEl.style.display = h ? '' : 'none';
   }
 
   /* attempt result: shows over the hint line for TOAST_MS, then the
@@ -231,7 +408,7 @@ RC.dealership = (function () {
   function tryBuy() {
     var pp = playerPos();
     if (!pp) return false;
-    var i = nearestStock(pp);
+    var i = selectedStock(pp);
     if (i === -1) return false;      /* E elsewhere: stay silent */
     var s = STOCK[i];
     if (wantedStars() > 0) {
@@ -248,16 +425,12 @@ RC.dealership = (function () {
       return false;
     }
     if (!RC.save.spendWallet(s.price)) return false;
-    /* the bought car joins the parked-car data flagged owned: the
-       existing enter path (F) drives it away and reports no theft */
-    var entry = { edgeId: 'dealership', t: i, x: s.x, z: s.z,
-      rotationY: s.rotationY, model: s.model, owned: true };
-    if (s.variant !== undefined) entry.variant = s.variant;
-    if (RC.data && RC.data.parkedCars && typeof RC.data.parkedCars.push === 'function') {
-      RC.data.parkedCars.push(entry);
-    }
-    sold.push(i);
-    toast('Bought for $' + s.price + ' — press F to drive it away');
+    var entry = s.entry;
+    entry.forsale = false; entry.owned = true;
+    persistOwned(entry, null);
+    selected = -1;
+    toast('Bought ' + s.name + ' $' + s.price + ' — ' +
+      (isPhoneLike() ? 'tap Enter' : 'press F') + ' near the car');
     if (RC.audio && typeof RC.audio.click === 'function') {
       try { RC.audio.click(); } catch (e) { /* a broken sound never blocks */ }
     }
@@ -266,6 +439,7 @@ RC.dealership = (function () {
 
   function update() {
     if (!built && !build()) return;
+    trackOwned();
     var keys = (RC.data && RC.data.inputMap && RC.data.inputMap.keys) || {};
     interactCode = (keys.interact && keys.interact[0]) || 'KeyE';
     var input = RC.core && RC.core.input;
@@ -274,6 +448,7 @@ RC.dealership = (function () {
     prevInteract = down;
     /* hint line / toast result, re-rendered every frame */
     var h = hint();
+    renderChoice(h);
     var now = Date.now();
     var show = now < toastUntil ? toastText : (h ? hintText(h) : null);
     if (show === null) {
@@ -288,6 +463,7 @@ RC.dealership = (function () {
   }
 
   return {
+    init: init,
     update: update,
     hint: hint,
     stock: STOCK
