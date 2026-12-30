@@ -734,6 +734,11 @@ RC.missions = (function () {
     mesh.name = 'quest-ambulance';
     mesh.position.set(pts[0].x, 0, pts[0].z);
     scene.add(mesh);
+    /* Solid to the player's car while it exists: registered as a movable
+       static, tested per frame from its live pose (it drives the route). */
+    if (RC.car && typeof RC.car.addDynamicStatic === 'function') {
+      RC.car.addDynamicStatic(mesh);
+    }
     ambulance = {
       mesh: mesh, pts: pts, idx: 1,
       x: pts[0].x, z: pts[0].z, heading: 0, arrived: false, holding: false
@@ -743,6 +748,9 @@ RC.missions = (function () {
 
   function despawnAmbulance() {
     if (ambulance && ambulance.mesh && scene) {
+      if (RC.car && typeof RC.car.removeDynamicStatic === 'function') {
+        RC.car.removeDynamicStatic(ambulance.mesh);
+      }
       scene.remove(ambulance.mesh);
     }
     ambulance = null;
