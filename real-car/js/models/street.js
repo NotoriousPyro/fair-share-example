@@ -442,11 +442,22 @@
   function streetlight() {
     var g = new THREE.Group();
     g.name = 'streetlight';
-    var poleMat = mat('#5a5f66', 0.5, 0.4);
-    g.add(cyl(0.25, 0.3, mat('#4a4f56', 0.6, 0.3), 0, 0, 0, 10));
-    g.add(cyl(0.12, 9, poleMat, 0, 0.3, 0, 10));
-    g.add(box(2.2, 0.12, 0.12, poleMat, 1.1, 8.9, 0));
-    g.add(box(0.7, 0.22, 0.4, mat('#3a3f46', 0.5, 0.4), 2.1, 8.7, 0));
+    /* Base, pole, arm and housing share one draw. Keep the lens and
+       ground pool independent so their night callbacks still run. */
+    function T(x, y) { return new THREE.Matrix4().makeTranslation(x, y, 0); }
+    var statics = [
+      { geo: new THREE.CylinderGeometry(0.25, 0.25, 0.3, 10), matrix: T(0, 0.15),
+        color: '#4a4f56', roughness: 0.6, metalness: 0.3 },
+      { geo: new THREE.CylinderGeometry(0.12, 0.12, 9, 10), matrix: T(0, 4.8),
+        color: '#5a5f66', roughness: 0.5, metalness: 0.4 },
+      { geo: new THREE.BoxGeometry(2.2, 0.12, 0.12), matrix: T(1.1, 8.96),
+        color: '#5a5f66', roughness: 0.5, metalness: 0.4 },
+      { geo: new THREE.BoxGeometry(0.7, 0.22, 0.4), matrix: T(2.1, 8.81),
+        color: '#3a3f46', roughness: 0.5, metalness: 0.4 }
+    ];
+    var staticMat = new THREE.MeshStandardMaterial({ vertexColors: true });
+    staticMat.onBeforeCompile = lightGloss;
+    g.add(prep(new THREE.Mesh(mergeGeos(statics), staticMat)));
     var lampMat = glowMat('#ffe9b0', 1);
     var lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.08, 12), lampMat);
     lamp.position.set(2.1, 8.66, 0);
