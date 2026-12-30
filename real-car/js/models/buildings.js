@@ -849,6 +849,12 @@
     var roof = gableRoof(W, D, 2.2 + ((hsh >> 17) % 2) * 0.8, mat(roofC, 0.7), alongX);
     roof.position.y = H;
     g.add(roof);
+    /* odd bay count: the door stands in the middle window's bay */
+    var bays = Math.max(1, Math.round(W / 3));
+    if (bays % 2) {
+      var floorH = H / Math.max(1, Math.round(H / 3));
+      g.add(box(W / bays * 0.66, floorH * 0.88, 0.04, mat(wall, 0.8), 0, floorH * 0.07, D / 2 + 0.01));
+    }
     g.add(door(1.2, 2.2, '#5a4a3a', '+z', W, D, 0));
     if ((hsh >> 19) % 2 === 0) {
       g.add(box(0.8, 1.8, 0.8, mat('#8a5a4a', 0.8), W / 4, H + 1, -D / 4));
