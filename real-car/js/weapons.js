@@ -963,7 +963,15 @@ RC.weapons = (function () {
           result.effect = 'already-down';
         }
       } else if (hit.tag.kind === 'car' || hit.tag.kind === 'prop') {
-        spawnSpark(hit.point, hit.normal);
+        /* The ballistic burst replaces the round glow on car hits, never
+           stacks on it; the decal stays the fallback when the spark module
+           is absent and the only effect for props. */
+        if (hit.tag.kind === 'car' && RC.impactSpark &&
+            typeof RC.impactSpark.spawn === 'function') {
+          RC.impactSpark.spawn(hit.point, hit.normal);
+        } else {
+          spawnSpark(hit.point, hit.normal);
+        }
         playImpact();
         state.lastHit = hit.tag.kind;
         result.hit = hit.tag.kind;
@@ -1072,11 +1080,19 @@ RC.weapons = (function () {
         effects.splice(i, 1);
       }
     }
+    if (RC.impactSpark && typeof RC.impactSpark.update === 'function') {
+      RC.impactSpark.update(dt);
+    }
     syncButton();  /* story cards come and go within play */
   }
 
   function equip(options) {
     discover(options);
+    /* Fixed pool at init: the muzzle flash lamp joins the scene here,
+       at intensity 0, never on the first shot. Adding a light at runtime
+       rebuilds every lit shader (~30 programs, a visible freeze), so the
+       light count must never change mid-game. ensureFlash is idempotent. */
+    ensureFlash();
     tagMovingCars();
     worldTagT = 0;  /* the first update frame scans the world group */
     initAmmo();
@@ -1090,8 +1106,18 @@ RC.weapons = (function () {
     return state;
   }
 
+  /* Page-load hook: app.js init calls this before the first rendered
+     frame, so the muzzle flash lamp is in the scene from the start and
+     no runtime light-count change ever rebuilds shaders - not at round
+     start, not at the first shot. */
+  function preloadLamp() {
+    discover();
+    ensureFlash();
+  }
+
   return {
     equip: equip,
+    preloadLamp: preloadLamp,
     update: update,
     fire: fire,
     state: state,
