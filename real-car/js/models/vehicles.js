@@ -4,14 +4,15 @@
  * (window.THREE); works standalone.
  *
  * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
- * factories build the packed Kenney Car Kit models (CC0, see ASSETS.md;
- * packed by tools/pack-assets.py, already scaled to meters and facing -Z).
- * Without it they fall back to the primitive box builders below, so the
- * game runs identically until index.html loads the packed scripts.
- * The packed sedan body paint is recolored per instance through the
- * colormap (PAINT_FROM -> the requested color); emergency vehicles get
+ * factories build the packed models (CC0, see ASSETS.md; packed by
+ * tools/pack-assets.py from tools/prep-mint-car.py output, already scaled
+ * to meters and facing -Z). The packed sedan body paint is tinted per
+ * instance through the prep-split body-paint material (material.color
+ * multiplies its neutralized colormap texels); emergency vehicles get
  * emissive lightbar/beacon meshes whose materials userData exposes for
- * traffic.js flashLights.
+ * traffic.js flashLights. Without models.js the factories fall back to
+ * the primitive box builders below, so the game runs identically until
+ * index.html loads the packed scripts.
  *
  * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
  * meters, +Y up, north = -Z; every vehicle faces -Z at rotation.y = 0
@@ -28,7 +29,7 @@
  * Materials are created per call (the material()/palette() helpers
  * inside the factories), so a per-instance tint or dispose never leaks
  * into other instances; no module-level material caches. Packed-model
- * textures are cached per recolor key inside js/assets/models.js.
+ * textures are cached inside js/assets/models.js.
  * THREE is only touched inside function bodies, never at top level, so
  * script order never matters. No external images (file:// rule).
  */
@@ -37,11 +38,6 @@
 
   window.RC = window.RC || {};
   window.RC.models = window.RC.models || {};
-
-  /* Kenney sedan body-paint cell in the packed colormap (tools/pack-assets.py
-   * analysis); the per-instance recolor maps this family to the requested
-   * color. Only the sedan takes a color; liveries keep their packed paint. */
-  var PAINT_FROM = 0xE96247;
 
   function packedAvailable() {
     return !!(RC.assets && typeof RC.assets.buildModel === 'function');
@@ -430,21 +426,77 @@
   }
 
   /* Roof light bar whose materials traffic.js flashLights alternates.
-   * Sits directly on the roof under its center line. */
+   * The scanned models carry their own molded light bar, so the roof is
+   * scanned for a raised platform first and the boxes are set ON it; a
+   * single mid ray used to land on the windshield rake or the bar top,
+   * leaving the boxes floating over the curved roof. Without a molded
+   * bar the boxes sit on the roof under the bar line. */
   function addPackedLightbar(group, model) {
     group.updateMatrixWorld(true);
     var bounds = new THREE.Box3().setFromObject(group);
     var size = bounds.getSize(new THREE.Vector3());
-    var barZ = -size.z * 0.05;
-    var roofY = roofYAt(model, 0, barZ);
-    if (roofY === null) roofY = size.y;
+    var N = 28, z0 = -size.z * 0.35, z1 = size.z * 0.35;
+    var prof = [];
+    for (var i = 0; i <= N; i++) {
+      var z = z0 + (z1 - z0) * i / N;
+      prof.push({ z: z, y: roofYAt(model, 0, z) });
+    }
+    var ys = [];
+    for (i = 0; i < prof.length; i++) if (prof[i].y !== null) ys.push(prof[i].y);
+    var barZ = -size.z * 0.05, barTop = null, barDepth = 0.24;
+    var halfW = size.x * 0.42;
+    if (ys.length) {
+      var sorted = ys.slice().sort(function (a, b) { return a - b; });
+      var med = sorted[Math.floor(sorted.length / 2)];
+      var yMax = sorted[sorted.length - 1];
+      if (yMax - med >= 0.05) {
+        var peak = 0;
+        for (i = 1; i < prof.length; i++) {
+          if (prof[i].y !== null && (prof[peak].y === null || prof[i].y > prof[peak].y)) peak = i;
+        }
+        var lo = peak, hi = peak;
+        while (lo > 0 && prof[lo - 1].y !== null && prof[lo - 1].y >= yMax - 0.03) lo--;
+        while (hi < prof.length - 1 && prof[hi + 1].y !== null && prof[hi + 1].y >= yMax - 0.03) hi++;
+        barTop = yMax;
+        barZ = (prof[lo].z + prof[hi].z) / 2;
+        barDepth = Math.min(0.40, Math.max(0.15, prof[hi].z - prof[lo].z + (z1 - z0) / N));
+        /* width: rays across x at the bar's z, keeping hits near the top */
+        var hw = 0;
+        for (var xf = 0.05; xf <= 0.46; xf += 0.05) {
+          for (var s = -1; s <= 1; s += 2) {
+            var y = roofYAt(model, s * xf * size.x, barZ);
+            if (y !== null && y >= barTop - 0.04) hw = Math.max(hw, xf * size.x);
+          }
+        }
+        if (hw > 0) halfW = Math.min(size.x * 0.48, Math.max(size.x * 0.25, hw));
+      }
+    }
+    if (barTop === null) {
+      barTop = roofYAt(model, 0, barZ);
+    }
+    /* The moulded bar is highest at its centre and lower under the boxes,
+       which stand to the sides of that peak; measure the surface under
+       each box's middle and sit the bar on the lower one, sunk 2 cm, so
+       no box floats over the sloping bar top. The boxes' bottom edges
+       sit on the group origin, so bar.position.y is the box bottom. */
+    var barY = null;
+    if (barTop !== null) {
+      var boxX = halfW / 2 + 0.015;
+      var yL = roofYAt(model, -boxX, barZ);
+      var yR = roofYAt(model, boxX, barZ);
+      var under = (yL !== null && yR !== null) ? Math.min(yL, yR)
+        : (yL !== null ? yL : yR);
+      barY = (under !== null ? under : barTop) - 0.02;
+    }
+    if (barY === null) barY = bounds.max.y - 0.02;
     var bar = new THREE.Group();
     bar.name = 'lightbar';
-    bar.position.set(0, roofY, barZ);
+    bar.position.set(0, barY, barZ);
     var red = emissive(0x3a0d0d, 0xff2a1a);
     var blue = emissive(0x0d1a3a, 0x2a5aff);
-    box(bar, size.x * 0.42, 0.10, 0.24, red, -size.x * 0.24, 0, 0, 'lightbar-red');
-    box(bar, size.x * 0.42, 0.10, 0.24, blue, size.x * 0.24, 0, 0, 'lightbar-blue');
+    var boxW = Math.max(0.2, halfW - 0.03);
+    box(bar, boxW, 0.10, barDepth, red, -(halfW / 2 + 0.015), 0, 0, 'lightbar-red');
+    box(bar, boxW, 0.10, barDepth, blue, halfW / 2 + 0.015, 0, 0, 'lightbar-blue');
     group.add(bar);
     group.userData.lightbar = { red: red, blue: blue };
     group.userData.lightbarGroup = bar;
@@ -473,9 +525,18 @@
   function packedVehicle(modelName, outName, opts) {
     if (!packedAvailable()) return null;
     opts = opts || {};
-    var options = {};
-    if (opts.tint !== undefined) options.recolor = [[PAINT_FROM, opts.tint]];
-    var model = RC.assets.buildModel(modelName, options);
+    var model = RC.assets.buildModel(modelName, {});
+    /* Per-instance paint: the prep-split body-paint mesh carries the body
+     * panels (colormap texels neutralized to gray at prep time), so the
+     * requested color multiplies them. Only the sedan takes a color;
+     * models without a body-paint node keep their packed livery.
+     * Materials are created per buildModel call, so the tint never leaks
+     * into other instances. */
+    if (opts.tint !== undefined) {
+      model.traverse(function (o) {
+        if (o.isMesh && o.name === 'body-paint') o.material.color.set(opts.tint);
+      });
+    }
     var group = new THREE.Group();
     group.add(model);
     var wheels = [];

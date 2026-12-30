@@ -17,28 +17,37 @@ Download mechanics that were verified working:
 - Poly Haven: direct files under `https://dl.polyhaven.org/file/ph-assets/...`,
   listed by `https://api.polyhaven.com/files/<asset-id>`.
 
-## Car pack — Kenney Car Kit 3.1 (chosen)
+## Car pack — Mint (chosen 2026-12-30; replaces the Kenney Car Kit)
 
-| Field | Value |
-|---|---|
-| Source page | https://kenney.nl/assets/car-kit (states "CC0 License", 45 assets, released July 24, 2022) |
-| Author | Kenney (www.kenney.nl) |
-| Licence | CC0 1.0 — checked on the source page and in `License.txt` inside the archive ("License: (Creative Commons Zero, CC0)"; crediting Kenney is optional) |
-| Downloaded | `kenney-car-kit.zip`, 4,814,237 bytes, 268 entries, to the local source folder |
-| Formats | GLB and FBX under `Models/`; textures as PNG |
-| Download endpoint | `https://kenney.nl/download-link/6173736574732f6361722d6b6974` |
+The Kenney Car Kit 3.1 (CC0, https://kenney.nl/assets/car-kit, download
+endpoint `https://kenney.nl/download-link/6173736574732f6361722d6b6974`)
+was packed first, but its cars read as toys — short bodies, oversized
+wheels outside the body. Replaced with mint.gg photogrammetry scans,
+vetted the same way as the character pack below: every model page carries
+`"license":"https://creativecommons.org/publicdomain/zero/1.0/"` in its
+JSON-LD structured data; the vetting evidence was filed with
+the asset-replacement task. 36 candidate vehicle GLBs
+were downloaded and component-analyzed for separable wheels before
+choosing; no fire truck in the catalog has separable wheels, so the
+firetruck keeps static wheels as a documented stopgap.
 
-Model mapping (GLB sizes as downloaded; base64 inflates ~33%):
+| Packed as | Mint slug | Source page | Source tris | GLB size | Wheels |
+|---|---|---|---|---|---|
+| `sedan` | `1990s-family-sedan` | https://mint.gg/free-3d-models/1990s-family-sedan | 19,938 | 1,791,052 B | separable |
+| `van` | `blue-minivan` | https://mint.gg/free-3d-models/blue-minivan | 19,180 | 2,100,488 B | separable |
+| `ambulance` | `white-ambulance` | https://mint.gg/free-3d-models/white-ambulance | 19,396 | 1,796,604 B | separable |
+| `police` | `black-and-white-police-car` | https://mint.gg/free-3d-models/black-and-white-police-car | 19,778 | 1,727,360 B | separable |
+| `firetruck` | `aerial-ladder-fire-truck` | https://mint.gg/free-3d-models/aerial-ladder-fire-truck | 19,480 | 3,174,284 B | welded (stopgap) |
 
-| Need | Model | Size |
-|---|---|---|
-| Player sedan | `sedan.glb` (alt `sedan-sports.glb`) | 172,216 B (177,676 B) |
-| Traffic van | `van.glb` | 175,664 B |
-| Traffic ambulance | `ambulance.glb` | 233,612 B |
-| Traffic fire truck | `firetruck.glb` | 232,448 B |
-| Traffic police cruiser | `police.glb` (alt `tractor-police.glb` 196,308 B) | 195,336 B |
-| Extra traffic variants | `truck.glb` 176,360 B, `suv.glb` 207,572 B, `taxi.glb` 175,608 B | — |
-| Wheels (separate) | `wheel-default.glb` etc. | 26,820–36,644 B |
+Prep: `tools/prep-mint-car.py` splits the welded scan into body /
+body-paint / wheel-* / taillight-* nodes, re-origins the wheels to their
+centers, classifies paint vs trim vs taillight triangles by sampling the
+diffuse, neutralizes paint texels to gray luminance (per-instance paint
+goes through `material.color`), and decimates per component BEFORE the
+split (body 7000 tris, wheels 700; firetruck body 9000) so the split
+primitives keep identical boundary vertices. Bake scales to real meters:
+sedan 2.37 (4.48 m), van 2.30 (4.36 m), ambulance 2.26 (4.28 m), police
+2.45 (4.63 m), firetruck 3.20 (6.09 m); colormaps 512px JPEG.
 
 ## Character packs (evaluated; Mint chosen 2026-12-29, see below)
 
@@ -87,12 +96,12 @@ alternatives to the Mini Characters models.
   License (QAL) v1.0" (updated 2026-08-28), which permits game use but
   forbids redistributing the assets standalone or as an asset pack
   (Section 3a). Packing models as base64 into a public repository sits
-  against that clause, so the packs were not chosen. Re-verified 2026-12-29
-  (T-219): the QAL v1.0 page and its Section 3a restriction are still live.
+  against that clause, so the packs were not chosen. Re-verified 2026-12-29:
+  the QAL v1.0 page and its Section 3a restriction are still live.
   Section 7 grandfathers assets obtained under an earlier licence, but
   downloading today means QAL v1.0 applies.
 
-## Character pack — Mint (chosen for T-219, 2026-12-29)
+## Character pack — Mint (chosen 2026-12-29)
 
 Realistic-proportioned CC0 human models in GLB format, replacing the Kenney
 Blocky Characters. Every model page states "CC0" and links the license URL
@@ -133,10 +142,9 @@ HTTP 200 on 2026-12-27.
 
 ## Size budget note
 
-The already-packed textures and sounds total 2.58 MB (see ASSETS.md) against
-a ~5 MB packed budget. A lean model selection — player sedan, van, ambulance
-and police GLBs, three protagonist body models, walk + idle animations and
-the shooter prop — is about 1.4 MB raw, roughly 1.9 MB packed, bringing the
-total to ~4.5 MB. Packing every model listed above (~2.6 MB raw, ~3.5 MB
-packed) would exceed the budget, so the packing step must select a subset or
-downscale; the per-model sizes above are the input for that choice.
+The packed total is ~7.0 MB (see ASSETS.md) against the packer's ~5 MB
+soft warning — the warning was already exceeded before the car
+replacement (6.0 MB with the toy kit); the realistic scans add ~1.0 MB
+net. Trimming levers if the budget ever matters: lower the prep
+decimation targets (body_tris/wheel_tris in tools/prep-mint-car.py), drop
+the car colormaps from 512px to 256px JPEG, or re-encode sounds.
