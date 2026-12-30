@@ -84,6 +84,7 @@ RC.minimap3d = (function () {
   var blipPools = {};
   var blipGeometry = null;
   var blipDummy = null;
+  var blipSize = new THREE.Vector3(), blipLean = new THREE.Matrix4(), blipTurn = new THREE.Matrix4();
 
   /* ---------- graph extraction (mirrors the hud's 2D map) ---------- */
 
@@ -399,7 +400,7 @@ RC.minimap3d = (function () {
     blipGeometry.rotateX(-Math.PI / 2);
     blipDummy = new THREE.Object3D();
     var styles = {
-      traffic: [0x02060a, 0.72], emergency: [0xc0c8ce, 0.72],
+      traffic: [0x02060a, 0.85], emergency: [0xc0c8ce, 0.72],
       police: [0x283744, 0.85], red: [0xff3045, 0.95], blue: [0x38a0ff, 0.95]
     };
     Object.keys(styles).forEach(function (key) {
@@ -420,8 +421,30 @@ RC.minimap3d = (function () {
     });
   }
 
-  function updateBlips(center, scale) {
+  /* A police car outside the picture, mostly one close behind, is held at
+     the edge of the map on its side, so the chase stays visible. */
+  function pinToEdge(pos, center) {
+    var dx = pos.x - center.x, dz = pos.z - center.z;
+    function seen(k) {
+      projected.set(center.x + dx * k, 0.24, center.z + dz * k).applyMatrix4(camera.matrixWorldInverse);
+      if (projected.z > -camera.near) return false;
+      projected.applyMatrix4(camera.projectionMatrix);
+      return Math.abs(projected.x) < 0.94 && Math.abs(projected.y) < 0.9;
+    }
+    if (seen(1)) return;
+    var lo = 0, hi = 1;
+    for (var i = 0; i < 9; i++) {
+      var mid = (lo + hi) / 2;
+      if (seen(mid)) lo = mid; else hi = mid;
+    }
+    pos.x = center.x + dx * lo;
+    pos.z = center.z + dz * lo;
+  }
+
+  function updateBlips(center, scale, heading) {
     if (!blipDummy) return;
+    camera.updateMatrixWorld();
+    var near = Math.hypot(camera.position.x - center.x, camera.position.y, camera.position.z - center.z);
     Object.keys(blipPools).forEach(function (key) { blipPools[key].userData.next = 0; });
     vehicleBlips(center).forEach(function (b) {
       var key = b.kind === 'police' ? (b.flash || 'police') : b.kind;
@@ -429,9 +452,21 @@ RC.minimap3d = (function () {
       if (!pool) return;
       var index = pool.userData.next++;
       blipDummy.position.set(b.x, 0.24, b.z);
+      if (b.kind === 'police') pinToEdge(blipDummy.position, center);
+      /* same size on the map near and far, like the mission marker; the
+         flat ellipse is stretched where the camera looks along the ground */
+      var away = camera.position.distanceTo(blipDummy.position);
+      /* police a little larger still, so the flash reads at a glance */
+      var size = scale * away / near * (b.kind === 'police' ? 1.3 : 1);
+      var lean = Math.min(3, away / camera.position.y * 0.62);
       blipDummy.rotation.set(0, b.heading, 0);
-      blipDummy.scale.set(scale * 0.62, 1, scale);
       blipDummy.updateMatrix();
+      blipDummy.matrix.scale(blipSize.set(size * 0.62, 1, size));
+      blipDummy.matrix.premultiply(blipLean.makeTranslation(-blipDummy.position.x, 0, -blipDummy.position.z));
+      blipDummy.matrix.premultiply(blipTurn.makeRotationY(-heading));
+      blipDummy.matrix.premultiply(blipLean.makeScale(1, 1, lean));
+      blipDummy.matrix.premultiply(blipTurn.makeRotationY(heading));
+      blipDummy.matrix.premultiply(blipLean.makeTranslation(blipDummy.position.x, 0, blipDummy.position.z));
       pool.setMatrixAt(index, blipDummy.matrix);
     });
     Object.keys(blipPools).forEach(function (key) {
@@ -551,7 +586,7 @@ RC.minimap3d = (function () {
     dartBack.position.set(st.pos.x, 0.4, st.pos.z);
     dartBack.rotation.y = heading;
     dartBack.scale.setScalar(dartScale);
-    updateBlips(st.pos, dartScale * 0.55);
+    updateBlips(st.pos, dartScale * 0.55, heading);
     var m = missionMarker();
     var show = m && markerIsActive(m);
     if (show) placeMarker(m, st, heading);
