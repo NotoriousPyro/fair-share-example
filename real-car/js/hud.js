@@ -62,6 +62,14 @@ RC.hud = (function () {
   var actionFrame = 0;
   var coarseQuery = null;
   var arcCache = null;
+  var shopMsgEl = null;
+  var shopMsgTimer = null;
+  var interactCode = 'KeyE';
+  var prevInteractDown = false;
+  var lastShopSig = null;
+  var lastPlaceKey = '';
+  var lastPillKey = '';
+  var pillBottomCache = 0;
 
   function el(tag, className, text) {
     var e = document.createElement(tag);
@@ -315,6 +323,9 @@ RC.hud = (function () {
 
     var backBtn = button('btn-controls-back', 'Back', 'big-btn', closeControls);
     backBtn.style.order = '2';
+    /* short landscape screens scroll this card; keep Back in sight */
+    backBtn.style.position = 'sticky';
+    backBtn.style.bottom = '0';
     box.appendChild(backBtn);
     controlsEl.appendChild(box);
     document.body.appendChild(controlsEl);
@@ -857,8 +868,7 @@ RC.hud = (function () {
   }
 
   /* Phone layout test, same formula as syncDeviceSections: narrow viewport
-     or a coarse pointer or touch points. Gates the action buttons and the
-     cash readout so the desktop HUD stays pixel-unchanged. */
+     or a coarse pointer or touch points. Gates the action buttons. */
   function isPhone() {
     if (window.innerWidth < 761) return true;
     if ((navigator.maxTouchPoints || 0) > 0) return true;
@@ -868,13 +878,12 @@ RC.hud = (function () {
     return !!(coarseQuery && coarseQuery.matches);
   }
 
-  /* Cash readout: the save module's wallet in the dash readout, phone
-     layout only. */
+  /* Cash readout: the save module's wallet in the dash readout, every
+     layout (T-225 kept the desktop pixel-unchanged; the money readout is
+     wanted on desktop too). */
   function updateMoney() {
     if (!moneyValueEl || !moneyValueEl.parentNode) return;
-    var phone = isPhone();
-    moneyValueEl.parentNode.style.display = phone ? '' : 'none';
-    if (!phone) return;
+    moneyValueEl.parentNode.style.display = '';
     var w = RC.save && typeof RC.save.wallet === 'function' ? RC.save.wallet() : 0;
     var text = '$' + w;
     if (text !== lastMoney) {
@@ -940,12 +949,37 @@ RC.hud = (function () {
     try { return window.matchMedia('(pointer: coarse)').matches; } catch (e) { return false; }
   }
 
+  /* Bottom of the mission pill, recomputed only when its text,
+     visibility or the viewport changed (getBoundingClientRect forces
+     layout, so it is not read every frame). */
+  function pillBottom() {
+    var key = window.innerWidth + 'x' + window.innerHeight + '|' +
+      (objectiveEl ? objectiveEl.textContent + '|' + objectiveEl.style.display : '');
+    if (key !== lastPillKey) {
+      lastPillKey = key;
+      pillBottomCache = 0;
+      if (objectiveEl && objectiveEl.style.display !== 'none') {
+        var r = objectiveEl.getBoundingClientRect();
+        if (r.height > 0) pillBottomCache = r.bottom;
+      }
+    }
+    return pillBottomCache;
+  }
+
   function placeActionButtons() {
     if (!reloadBtn || !buyBtn) return;
     var short = shortLayout();
     var size = short ? '44px' : '64px';
-    reloadBtn.style.top = short ? '42px' : '34%';
-    buyBtn.style.top = short ? '90px' : 'calc(34% + 76px)';
+    var top = short ? 42 : Math.round(window.innerHeight * 0.34);
+    /* on short portrait screens the mission pill (up to three lines)
+       reaches into the 34% row: start the buttons below it */
+    var pb = short ? 0 : pillBottom();
+    if (pb + 10 > top) top = Math.round(pb + 10);
+    var key = window.innerWidth + 'x' + window.innerHeight + '|' + short + '|' + top + '|' + size;
+    if (key === lastPlaceKey) return;
+    lastPlaceKey = key;
+    reloadBtn.style.top = top + 'px';
+    buyBtn.style.top = (top + (short ? 48 : 76)) + 'px';
     var btns = [reloadBtn, buyBtn];
     for (var i = 0; i < btns.length; i++) {
       btns[i].style.width = size;
@@ -957,14 +991,63 @@ RC.hud = (function () {
   function buildActionButtons() {
     var keys = (RC.data && RC.data.inputMap && RC.data.inputMap.keys) || {};
     var reloadCode = (keys.reload && keys.reload[0]) || 'KeyR';
-    var interactCode = (keys.interact && keys.interact[0]) || 'KeyE';
+    interactCode = (keys.interact && keys.interact[0]) || 'KeyE';
     var price = 50;
     var tuning = RC.data && RC.data.tuning;
     var pistol = tuning && tuning.weapons && tuning.weapons.pistol;
     if (pistol && pistol.shop && typeof pistol.shop.price === 'number') price = pistol.shop.price;
     reloadBtn = actionButton('btn-reload', 'Reload', 'Reload (R)', reloadCode);
     buyBtn = actionButton('btn-buy', 'Buy $' + price, 'Buy ammo (E)', interactCode);
+    /* brief reason when a buy attempt cannot go through (weapons.js
+       stays silent on purpose; the input state is the seam) */
+    shopMsgEl = el('div', 'shop-msg', '');
+    shopMsgEl.style.display = 'none';
+    root.appendChild(shopMsgEl);
     placeActionButtons();
+  }
+
+  /* Why a corner-shop restock cannot go through right now, mirroring
+     weapons.js tryShopRestock in the same order and from the same data
+     (tuning pistol reserveCap/shop.price, pois questMarkers.belowKmh);
+     '' when the buy would succeed. The caller checks shop range. */
+  function shopBlockReason(carState) {
+    var w = RC.weapons;
+    if (!w || !w.state || !w.state.equipped || typeof w.ammoState !== 'function') return 'No weapon';
+    var kmh = carState ? Math.abs(carState.speed) * 3.6 : 0;
+    var qm = (RC.data && RC.data.pois && RC.data.pois.questMarkers) || {};
+    var stopKmh = typeof qm.belowKmh === 'number' ? qm.belowKmh : 5;
+    if (kmh >= stopKmh) return 'Stop to buy';
+    if (RC.police && RC.police.state && RC.police.state.wanted > 0) return 'Lose the stars';
+    var d = (RC.data && RC.data.tuning && RC.data.tuning.weapons && RC.data.tuning.weapons.pistol) || {};
+    var cap = typeof d.reserveCap === 'number' ? d.reserveCap : 60;
+    if (w.ammoState().reserve >= cap) return 'Ammo full';
+    var price = d.shop && typeof d.shop.price === 'number' ? d.shop.price : 50;
+    var wallet = RC.save && typeof RC.save.wallet === 'function' ? RC.save.wallet() : 0;
+    if (wallet < price) return 'Need $' + price;
+    return '';
+  }
+
+  /* Wallet + ammo signature, sampled every frame: when a press changes
+     it, the buy (or another weapons action) already went through -
+     weapons.js confirms by changing state - so no failure reason may
+     show for that press, whatever the update order (weapons before or
+     after the HUD). */
+  function shopSig() {
+    var w = RC.weapons;
+    var a = w && typeof w.ammoState === 'function' ? w.ammoState() : null;
+    var wallet = RC.save && typeof RC.save.wallet === 'function' ? RC.save.wallet() : 0;
+    return wallet + '|' + (a ? a.mag + ',' + a.reserve + ',' + (a.reloading ? 1 : 0) : '');
+  }
+
+  function flashShopMsg(text) {
+    if (!shopMsgEl) return;
+    shopMsgEl.textContent = text;
+    shopMsgEl.style.display = '';
+    if (shopMsgTimer) clearTimeout(shopMsgTimer);
+    shopMsgTimer = setTimeout(function () {
+      if (shopMsgEl) shopMsgEl.style.display = 'none';
+      shopMsgTimer = null;
+    }, 1600);
   }
 
   function updateActionButtons(carState) {
@@ -983,6 +1066,23 @@ RC.hud = (function () {
       inRange = dx * dx + dz * dz <= r * r;
     }
     if (buyBtn) buyBtn.style.display = phone && inRange ? '' : 'none';
+    placeActionButtons();
+    /* Buy feedback: weapons.js stays silent when a restock cannot go
+       through; show a short reason on the attempt edge (E or the Buy
+       button drive the same input state) and dim the button while
+       blocked. */
+    var blocked = phone && inRange ? shopBlockReason(carState) : '';
+    if (buyBtn && phone && inRange) buyBtn.style.opacity = blocked ? '0.55' : '';
+    var input = RC.core && RC.core.input;
+    var down = !!(input && input.keys && input.keys[interactCode]);
+    var sig = shopSig();
+    var changedOnPress = lastShopSig !== null && sig !== lastShopSig;
+    lastShopSig = sig;
+    if (down && !prevInteractDown && inRange && !changedOnPress) {
+      var reason = blocked || shopBlockReason(carState);
+      if (reason) flashShopMsg(reason);
+    }
+    prevInteractDown = down;
   }
 
   function setStars(n) {
