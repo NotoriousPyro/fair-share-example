@@ -9,15 +9,16 @@
  * Both lie 0.05 m above their group origin to clear road paint; this is
  * placement height, not a Y extent. Geometry and RGBA vertex colours taper
  * the ends and vary width and rubber density. userData.size = {x, z, height}
- * exactly; height is
- * 0 for marks. doorSide is N/A: these symmetric
- * effects have no entrance.
+ * exactly; height is 0 for marks. doorSide is N/A: these symmetric effects
+ * have no entrance.
  *
  * smokePuff() returns a Sprite whose origin is the centre of its base;
  * it extends upward by size. userData.size = {x: size, z: size,
- * height: size}. Materials and canvas textures are created PER CALL so
- * consumers can fade, tint, transform and dispose each effect
- * independently.
+ * height: size}. Materials are created PER CALL so consumers can fade,
+ * tint, transform and dispose each effect's material independently. Four
+ * rubber and four smoke canvas maps are painted lazily and shared; never
+ * dispose a shared map with one effect. Smoke colour is chosen when the
+ * puff is created: light grey by day, dark blue-grey at night.
  *
  *   segment(ax, az, bx, bz, width, opacity)  -> THREE.Group
  *   strip(points, width, opacity)            -> THREE.Group
@@ -99,7 +100,17 @@ RC.models.skid = (function () {
 
   /* White rubber density with transparent edges, longitudinal ridges and
      small worn gaps. The material supplies the dark rubber colour. */
-  function rubberTexture(seed, repeatY) {
+  /* A drift makes dozens of puffs and marks: a few pictures are painted
+     once and shared. Do not dispose the map with a single effect. */
+  var KINDS = 4;
+  var rubberMaps = [], smokeMaps = [];
+  function sharedMap(list, seed, paint) {
+    var k = (seed >>> 0) % KINDS;
+    if (!list[k]) list[k] = paint(k);
+    return list[k];
+  }
+
+  function rubberTexture(seed) {
     var canvas = document.createElement('canvas');
     canvas.width = 64;
     canvas.height = 256;
@@ -138,15 +149,14 @@ RC.models.skid = (function () {
     var map = new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;
     map.wrapS = map.wrapT = THREE.RepeatWrapping;
-    map.repeat.set(1, repeatY);
     map.anisotropy = 4;
     return map;
   }
 
-  function rubberMaterial(seed, alpha, repeatY) {
+  function rubberMaterial(seed, alpha) {
     return new THREE.MeshBasicMaterial({
       color: 0x181818,
-      map: rubberTexture(seed, repeatY),
+      map: sharedMap(rubberMaps, seed, rubberTexture),
       transparent: true,
       opacity: alpha,
       vertexColors: true,
@@ -185,9 +195,9 @@ RC.models.skid = (function () {
     }
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
     var mesh = new THREE.Mesh(geometry, rubberMaterial(seed,
-      opacity(opacityValue, DEFAULT_MARK_OPACITY),
-      Math.max(1, length / 2)
-    ));
+      opacity(opacityValue, DEFAULT_MARK_OPACITY)));
+    var uv = geometry.attributes.uv, repeatY = Math.max(1, length / 2);
+    for (var u = 0; u < uv.count; u++) uv.setY(u, uv.getY(u) * repeatY);
     mesh.name = 'skidRubber';
     mesh.position.y = MARK_Y;
     mesh.receiveShadow = true;
@@ -283,7 +293,7 @@ RC.models.skid = (function () {
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
     geometry.setIndex(indices);
     var mesh = new THREE.Mesh(geometry, rubberMaterial(seed,
-      opacity(opacityValue, DEFAULT_MARK_OPACITY), 1));
+      opacity(opacityValue, DEFAULT_MARK_OPACITY)));
     mesh.name = 'skidRibbon';
     mesh.position.y = MARK_Y;
     mesh.receiveShadow = true;
@@ -344,12 +354,18 @@ RC.models.skid = (function () {
     return map;
   }
 
+  /* Sprites take no light: at night the smoke is dark blue-grey. */
+  function smokeColor() {
+    var night = RC.daycycle && RC.daycycle.isNight && RC.daycycle.isNight();
+    return night ? 0x4a5468 : 0xf0f2f3;
+  }
+
   function smokePuff(size, opacityValue, seed) {
     var s = positive(size, DEFAULT_SMOKE_SIZE);
     var rnd = randomFor(finite(seed) ? seed | 0 : 0);
     var material = new THREE.SpriteMaterial({
-      map: smokeTexture(finite(seed) ? seed | 0 : 0),
-      color: 0xf0f2f3,
+      map: sharedMap(smokeMaps, finite(seed) ? seed | 0 : 0, smokeTexture),
+      color: smokeColor(),
       transparent: true,
       opacity: opacity(opacityValue, DEFAULT_SMOKE_OPACITY),
       depthWrite: false,
