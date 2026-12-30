@@ -1117,33 +1117,25 @@ RC.hud = (function () {
     if (!short) {
       /* Keep the stack clear of the Handbrake/Horn row (inputMap touch
          rects): at 360x640 the 34% row reaches into it and Buy used to
-         lie over Handbrake. Move below that row when the steering row
-         leaves room, otherwise shrink and stay above it; when the pill
-         leaves no stacked room, the two buttons share one row. */
+         lie over Handbrake. Shrink and stay above it - below that row are
+         the dash and, on foot, Fire; when the pill leaves no stacked
+         room, the two buttons share one row. */
       var touch = (RC.data && RC.data.inputMap && RC.data.inputMap.touch) || {};
       var hb = touch.handbrakeButton;
-      var steer = touch.steeringLeft;
       if (hb) {
         var hbTop = hb.y * window.innerHeight;
-        var hbBottom = (hb.y + hb.h) * window.innerHeight;
         if (top + gap + sizePx > hbTop - 2) {
-          var steerTop = steer ? steer.y * window.innerHeight : window.innerHeight;
-          var below = Math.round(hbBottom + 8);
-          if (below + gap + sizePx <= steerTop - 8) {
-            top = below;
+          sizePx = 44;
+          gap = 48;
+          var above = Math.round(hbTop - 8 - gap - sizePx);
+          if (above >= pb + 10) {
+            top = Math.max(Math.round(pb + 10), above);
           } else {
-            sizePx = 44;
-            gap = 48;
-            var above = Math.round(hbTop - 8 - gap - sizePx);
-            if (above >= pb + 10) {
-              top = Math.max(Math.round(pb + 10), above);
-            } else {
-              /* A three-line pill leaves no room for a stacked pair above
-                 the Handbrake row: keep the 44px targets and put Reload and
-                 Buy side by side in one row under the pill. */
-              top = Math.round(pb + 10);
-              sideBySide = true;
-            }
+            /* A three-line pill leaves no room for a stacked pair above
+               the Handbrake row: keep the 44px targets and put Reload and
+               Buy side by side in one row under the pill. */
+            top = Math.round(pb + 10);
+            sideBySide = true;
           }
         }
       }
