@@ -1,0 +1,1121 @@
+/* Real Car — js/pedestrians.js: ambient people walking the sidewalks.
+ *
+ * RC.pedestrians = { update(dt), reset() } — update(dt) runs every play
+ * frame and reset() on round start; the shell join wires the calls,
+ * this file only defines the module.
+ *
+ * What it does:
+ * - Walkers follow the deterministic sidewalk routes of
+ *   RC.data.pedestrianRoutes (consumed as merged — routes and
+ *   forEdge(edgeId); nothing is derived here). Walking direction
+ *   follows the route waypoint order, and each sidewalk runs with its
+ *   adjacent traffic lane. At a route end the walker goes on round the
+ *   corner onto a route that starts at that node, through the point
+ *   where the two sidewalk lines meet (straight on, the lines are one
+ *   and no corner point is needed); at the round corners, where the
+ *   raised curb curves around the node, it follows that curve. Where
+ *   no route starts there it crosses straight over to the opposite
+ *   side of the same edge, or — with no opposite side either — walks
+ *   straight on out of the player's sight and despawns. Every step's
+ *   height follows the surface under the walker (raised curb, road
+ *   surface or ground, mirroring roads.js), so real street crossings
+ *   dip to road height between the kerbs and rise again at the far
+ *   kerb, and nobody floats. Nobody turns round in view, nobody jumps,
+ *   nobody walks against the lane, and nobody walks on the road at
+ *   sidewalk height.
+ * - A simple walk bob (a small vertical step synced to distance
+ *   walked) animates the walk; the packed figures are single static
+ *   meshes, so there is no limb swing.
+ * - Walkers spawn on free route slots and despawn beyond the live fog
+ *   distance (fully fogged, so never in view). Out of the picture they
+ *   start 55-110 m away, beside or behind the player; in the picture
+ *   they start only far ahead (140-200 m), where a person is a few
+ *   pixels high, so the streets ahead fill while driving and nobody
+ *   pops up close by. Only walkers in the picture within the near
+ *   window count toward the near target, a freed slot fills the
+ *   visible streets far ahead first, then the streets ahead out of
+ *   sight, and at the population cap those far behind are recycled
+ *   first, so people are seen ahead on the sidewalks while driving.
+ * - Presence per road type is proportional and deterministic: city
+ *   streets and arterials busy, country routes visibly fewer, with a
+ *   seeded per-slot draw so some side streets sit empty at times. The
+ *   city-scale guide is 20-30 walkers near the player.
+ * - Models come from the RC.models.characters variants
+ *   (pedestrian(variant): the packed pedestrian models when
+ *   js/assets/models.js is loaded, the primitive box figure otherwise).
+ * - Clothing: every walker draws a deterministic palette through
+ *   RC.data.pedestrianPalettes.assignPalette(id). The runtime builder
+ *   does not support recolor on the packed JPEG colormaps (cars keep
+ *   raw RGBA for recolor; characters do not), so packed figures keep
+ *   their baked clothing and the palette is applied to the primitive
+ *   flat-color figures by part name (torso and arms take the coat,
+ *   legs the trousers, head and neck the skin).
+ * - Officers: a seeded minority (about 1 in 12) of walkers are police
+ *   officers on foot patrol. They walk as the realistic packed figure
+ *   in a dark uniform: the packed colormap is repainted once into a
+ *   shared canvas texture (green and blue cloth pixels become dark
+ *   navy with their luminance kept, skin and shoes stay), because the
+ *   asset pipeline cannot recolour the packed JPEG colormaps; one
+ *   shared texture serves all officers. A round navy cap (cylinder
+ *   crown and round visor) sits on the head. Without the packed
+ *   models the primitive figure takes the dark uniform palette
+ *   instead, so police read as police at a glance in every wiring
+ *   (leader ruling).
+ *   Their root carries
+ *   userData.victimType = 'officer' (everyone else 'pedestrian') so
+ *   the weapons module reports the victim type and the police module
+ *   can apply its instant-wanted rules (a shot officer, or harm with
+ *   police near).
+ * - Shooting: every root is tagged userData.weaponTarget = 'person'
+ *   with its origin at foot level on the walking surface (the raised
+ *   curb top, the road surface or the ground under the walker — the
+ *   height follows the surface, mirroring roads.js), so a
+ *   hit tips the figure over around the feet, and the module lifts the
+ *   pivot through the fall (FALL_LIFT over FALL_SECONDS) so the lying
+ *   body comes to rest on top of the surface instead of sinking
+ *   through it — the weapons module animates the fall and
+ *   guards repeats with userData.shotDown — and bystanders count as
+ *   witnesses for the police rules. A hit walker stops walking and its
+ *   userData.onShot hook starts a flee wave; independently, every
+ *   increment of RC.weapons.state.shotsFired starts a flee wave for
+ *   walkers near the player. Fleeing walkers run along their route
+ *   away from the player at run speed for a few seconds, then resume
+ *   the walk with the lane. Every turn round (flee start, flee end)
+ *   mirrors the segment — the waypoint headed to becomes the new
+ *   origin and the progress becomes 1-t — so a turn never jumps.
+ * - No interaction beyond the existing collision rules: walkers do not
+ *   collide with the car or with each other.
+ *
+ * Determinism: no Math.random anywhere. Every draw is an fnv1a hash of
+ * a stable slot id (the same PRNG convention as the data files), so
+ * the same player position produces the same walkers on every load.
+ *
+ * Conventions: classic script, self-registers on window.RC, touches
+ * THREE and the other modules only inside function bodies (script
+ * order never matters). Units meters; +Y up; north = -Z; east = +X;
+ * figures face -Z at rotation.y = 0.
+ */
+window.RC = window.RC || {};
+RC.pedestrians = (function () {
+  'use strict';
+
+  var WALK_SPEED = 1.35;     /* m/s, a relaxed city walk */
+  var RUN_SPEED = 3.6;       /* m/s, fleeing */
+  var FLEE_SECONDS = 6;      /* how long a flee wave lasts */
+  var FLEE_RADIUS = 30;      /* m from the player or the victim */
+  var NEAR_TARGET = 20;      /* walkers wanted in view, near */
+  var NEAR_WINDOW = 130;     /* m: the near window around the player */
+  var MAX_WALKERS = 32;      /* hard cap on live walkers */
+  var SPAWN_MIN = 55;        /* m from the player: never pop in view */
+  var SPAWN_MAX = 110;       /* m from the player: near enough to matter */
+  var FAR_SPAWN_MIN = 140;   /* m: in the picture only this far ahead,
+                                where a person is a few pixels high */
+  var FAR_SPAWN_MAX = 200;   /* m: farthest in-picture start */
+  var RECYCLE_AFTER = 260;   /* m: recycle only beyond this, and unseen */
+  var RECYCLE_BEHIND = 140;  /* m: at the cap, drop those far behind first */
+  var RECYCLE_AGE = 10;      /* s: grace before a walker can be recycled */
+  var FOG_FALLBACK = 420;    /* m when the scene carries no fog */
+  var OFFICER_SHARE = 0.083; /* seeded share on foot patrol (1 in 12) */
+  var BOB_HEIGHT = 0.035;    /* m, the walk bob amplitude */
+  var BOB_RATE = 7.5;        /* rad of bob phase per meter walked */
+  var SPAWN_PER_FRAME = 2;   /* spawn budget per update */
+  var SIDEWALK_Y = 0.15;     /* m, raised sidewalk top (roads.js SIDEWALK_H) */
+  var EXIT_SECONDS = 45;     /* s failsafe for walking straight out of sight */
+  var ROAD_Y = 0.02;         /* m, road surface height for street crossings */
+  var FALL_SECONDS = 0.5;    /* s, the weapons module's fall duration */
+  var FALL_LIFT = 0.22;      /* m, pivot lift through the fall so the
+                                lying body rests on the surface, not in it */
+
+  /* Spawn probability per slot, by road class: city busy, country
+   * visibly fewer (proportionally random per road type). */
+  var SLOT_CHANCE = { street: 0.22, arterial: 0.30, country: 0.10 };
+
+  /* Officer uniform, painted on the colorable primitive figure (the
+   * packed colormaps cannot be recolored); the round navy cap is added
+   * in both asset wirings. */
+  var UNIFORM = { coat: 0x3f4a5a, trousers: 0x38465a, skin: 0xe8b98a };
+  var CAP_COLOR = 0x232c40;
+
+  var walkers = [];        /* live walker records */
+  var occupied = {};       /* slot id -> true while a walker holds it */
+  var routes = null;       /* [{ route, slots: [slotId...] }] lazy cache */
+  var lastShots = null;    /* shotsFired baseline for the flee watch */
+  var time = 0;
+
+  function hash01(str) {
+    /* fnv1a -> [0,1): stable per id, the same convention as the data
+       files, so every draw survives any change in call order */
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0) / 4294967296;
+  }
+
+  function scene() { return RC.core && RC.core.scene; }
+  function camera() { return RC.camera && RC.camera.camera; }
+  function playerPos() {
+    var st = RC.car && RC.car.state;
+    return st && st.pos ? st.pos : null;
+  }
+
+  function fogFar(sc) {
+    return (sc && sc.fog && typeof sc.fog.far === 'number') ?
+      sc.fog.far : FOG_FALLBACK;
+  }
+
+  /* One frustum per update, composed from the live camera. */
+  var frustum = null;
+  function updateFrustum(cam) {
+    frustum = null;
+    if (!cam || !cam.projectionMatrix) return;
+    cam.updateMatrixWorld();
+    var m = new THREE.Matrix4().multiplyMatrices(
+      cam.projectionMatrix, cam.matrixWorldInverse);
+    frustum = new THREE.Frustum().setFromProjectionMatrix(m);
+  }
+  var probe = null;
+  function inView(x, y, z) {
+    if (!frustum) return false;
+    if (!probe) probe = new THREE.Vector3();
+    probe.set(x, y, z);
+    return frustum.containsPoint(probe);
+  }
+
+  function slotKey(route, w) {
+    /* side and waypoint index first, edge id last: fnv1a avalanches
+     * the early characters of a string thoroughly but its last
+     * characters only weakly, so the varying parts come first */
+    return route.side + '|' + w + '|' + route.edgeId;
+  }
+
+  var startsAt = {};     /* node id -> [entry...] routes starting there */
+
+  function routeData() {
+    if (routes) return routes;
+    routes = [];
+    startsAt = {};
+    var data = RC.data && RC.data.pedestrianRoutes;
+    var list = data && data.routes;
+    if (!list || !list.length) return routes;
+    /* graph edge lookup by edge id (node ids may contain dashes) */
+    var byEdge = {};
+    var graph = RC.data && RC.data.graph;
+    var edges = (graph && graph.edges) || [];
+    for (var e = 0; e < edges.length; e++) {
+      byEdge[edges[e].a + '-' + edges[e].b] = edges[e];
+    }
+    var nodes = (graph && graph.nodes) || {};
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (!r || !r.waypoints || r.waypoints.length < 2) continue;
+      var slots = [];
+      for (var w = 0; w < r.waypoints.length; w++) {
+        slots.push(slotKey(r, w));
+      }
+      var entry = { route: r, slots: slots };
+      /* ends, the route's sidewalk-line foot at each node (the point
+         on the offset line closest to the node) and the line
+         directions: corner turns go through the point where the two
+         sidewalk lines meet, or follow the round curb curve */
+      var edge = byEdge[r.edgeId];
+      var na = edge && nodes[edge.a], nb = edge && nodes[edge.b];
+      if (na && nb) {
+        var ux = nb.x - na.x, uz = nb.z - na.z;
+        var len = Math.sqrt(ux * ux + uz * uz) || 1;
+        ux /= len; uz /= len;
+        var signed = r.side * (r.offset || 0);
+        entry.startNode = r.side === 1 ? edge.a : edge.b;
+        entry.endNode = r.side === 1 ? edge.b : edge.a;
+        /* right normal of a->b is (-uz, ux) */
+        var sn = nodes[entry.startNode], en = nodes[entry.endNode];
+        if (sn) entry.startFoot = { x: sn.x - uz * signed, z: sn.z + ux * signed };
+        if (en) entry.endFoot = { x: en.x - uz * signed, z: en.z + ux * signed };
+        entry.dir = { x: ux, z: uz };
+        entry.travel = r.side === 1 ? { x: ux, z: uz } : { x: -ux, z: -uz };
+        (startsAt[entry.startNode] = startsAt[entry.startNode] || []).push(entry);
+      }
+      routes.push(entry);
+    }
+    return routes;
+  }
+
+  function dist2(ax, az, bx, bz) {
+    var dx = ax - bx, dz = az - bz;
+    return dx * dx + dz * dz;
+  }
+
+  /* ---- figures ---------------------------------------------------- */
+
+  function applyPalette(root, palette) {
+    /* Primitive flat-color figures only: the packed colormaps cannot
+     * be recolored per instance (see the module header). Parts are
+     * named by the characters module; materials are per figure. */
+    var painted = false;
+    root.traverse(function (o) {
+      if (!o.isMesh || !o.material || o.material.map) return;
+      var n = o.name || '';
+      var hex = null;
+      if (n === 'torso' || n.indexOf('arm') === 0) hex = palette.coat;
+      else if (n.indexOf('leg') === 0) hex = palette.trousers;
+      else if (n === 'head' || n === 'neck') hex = palette.skin;
+      if (hex !== null && o.material.color) {
+        o.material.color.setHex(hex);
+        painted = true;
+      }
+    });
+    return painted;
+  }
+
+  function addOfficerCap(root) {
+    /* round cap that sits on the head: a cylinder crown sunk onto the
+       top of the head and a round visor in front (forward is -Z) */
+    var h = (root.userData.size && root.userData.size.height) || 1.8;
+    var mat = new THREE.MeshStandardMaterial({
+      color: CAP_COLOR, roughness: 0.85
+    });
+    var cap = new THREE.Group();
+    cap.name = 'officer-cap';
+    var crown = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.14, 0.10, 14), mat);
+    crown.position.set(0, h - 0.035, 0.005);
+    var brim = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.02, 14), mat);
+    brim.position.set(0, h - 0.09, -0.05);
+    cap.add(crown);
+    cap.add(brim);
+    cap.traverse(function (o) { if (o.isMesh) o.castShadow = true; });
+    root.add(cap);
+  }
+
+  /* One shared dark-uniform texture for all officers, repainted once
+   * from the packed colormap: cloth pixels (green or blue dominant)
+   * become dark navy with their luminance kept, skin and shoes stay.
+   * The asset pipeline cannot recolour the packed JPEG colormaps, so
+   * the loaded image is repainted into a canvas here; the shared
+   * source texture is never mutated. */
+  var officerTex = null;
+  var officerTexSrc = null;
+  function officerTexture(srcTex) {
+    if (officerTex && officerTexSrc === srcTex.image) return officerTex;
+    var im = srcTex.image;
+    if (!im || !im.width) return null;
+    var c = document.createElement('canvas');
+    c.width = im.width;
+    c.height = im.height;
+    var q = c.getContext('2d');
+    q.drawImage(im, 0, 0);
+    var d = q.getImageData(0, 0, c.width, c.height), a = d.data;
+    for (var i = 0; i < a.length; i += 4) {
+      var r = a[i], g = a[i + 1], b = a[i + 2];
+      if (g > r * 1.12 || b > r * 1.12) {
+        var l = (r + g + b) / 3 / 255;
+        var k = (0.55 + l * 0.9) * 1.2;
+        a[i] = 26 * k;
+        a[i + 1] = 34 * k;
+        a[i + 2] = 58 * k;
+      }
+    }
+    q.putImageData(d, 0, 0);
+    var t = new THREE.CanvasTexture(c);
+    t.flipY = srcTex.flipY;
+    if (THREE.SRGBColorSpace) t.colorSpace = srcTex.colorSpace;
+    t.wrapS = srcTex.wrapS;
+    t.wrapT = srcTex.wrapT;
+    t.magFilter = srcTex.magFilter;
+    t.minFilter = srcTex.minFilter;
+    t.generateMipmaps = srcTex.generateMipmaps;
+    t.needsUpdate = true;
+    officerTex = t;
+    officerTexSrc = im;
+    return t;
+  }
+
+  /* Dark uniform on an officer. Packed figure: swap in the shared
+   * recoloured texture once the colormap has loaded (the asset
+   * pipeline assigns it asynchronously, so this is retried from
+   * update until it takes). Primitive fallback wiring: the uniform
+   * palette by part name. Returns true when the uniform is on. */
+  function paintOfficer(root) {
+    if (root.name && root.name.indexOf('pedestrian-') === 0) {
+      var done = true;
+      root.traverse(function (o) {
+        if (!o.isMesh || !o.material) return;
+        if (o.material.map && o.material.map.image) {
+          var t = officerTexture(o.material.map);
+          if (t) {
+            o.material.map = t;
+            o.material.color.set(0xffffff);
+            o.material.needsUpdate = true;
+          } else {
+            done = false;
+          }
+        } else if (!o.material.map) {
+          done = false; /* colormap still loading: retry next update */
+        }
+      });
+      return done;
+    }
+    applyPalette(root, UNIFORM);
+    return true;
+  }
+
+  function buildWalker(slotId, entry, wpIndex, x, z) {
+    var route = entry.route;
+    var characters = RC.models && RC.models.characters;
+    if (!characters || typeof characters.pedestrian !== 'function') {
+      return null;
+    }
+    var officer = hash01(slotId + '|officer') < OFFICER_SHARE;
+    /* Officers walk as the realistic packed figure in a dark uniform:
+       the packed colormap is repainted once into a shared dark-navy
+       texture (green and blue cloth pixels become navy, skin stays),
+       so police read as police at a glance next to the packed
+       pedestrians (leader ruling). Without the packed models the
+       primitive figure takes the uniform palette instead. */
+    var root = characters.pedestrian(officer ? 0 :
+      (hash01(slotId + '|variant') < 0.5 ? 0 : 1));
+    if (!root) return null;
+
+    var uniformOk = true;
+    if (officer) {
+      uniformOk = paintOfficer(root);
+      addOfficerCap(root);
+    } else {
+      var palettes = RC.data && RC.data.pedestrianPalettes;
+      var palette = UNIFORM;
+      if (palettes && typeof palettes.assignPalette === 'function' &&
+          palettes.length) {
+        palette = palettes[palettes.assignPalette(slotId)] || UNIFORM;
+      }
+      applyPalette(root, palette); /* primitive figures only; no-op packed */
+    }
+
+    root.userData.weaponTarget = 'person';
+    root.userData.victimType = officer ? 'officer' : 'pedestrian';
+    root.userData.walkerId = slotId;
+
+    var atEnd = wpIndex >= route.waypoints.length - 1;
+    var walker = {
+      id: slotId,
+      root: root,
+      entry: entry,
+      route: route,
+      seg: atEnd ? route.waypoints.length - 2 : wpIndex,
+      t: atEnd ? 1 : 0,
+      dir: 1,                 /* waypoint order = with the lane */
+      officer: officer,
+      uniformOk: uniformOk,   /* officer uniform texture applied (retry if not) */
+      down: false,
+      downAt: 0,
+      fleeUntil: 0,
+      phase: hash01(slotId + '|phase') * Math.PI * 2,
+      age: 0,
+      corners: 0,
+      transition: null,       /* corner walk: { pts, i, entry } */
+      exit: null,             /* straight out of sight: { dx, dz, until, switchTo } */
+      dead: false,
+      groundY: surfaceY(x, z),
+      x: x,
+      z: z
+    };
+    /* The hit reaction: stop walking (the weapons module tips the
+       figure over) and start a flee wave around the victim. */
+    root.userData.onShot = function () {
+      walker.down = true;
+      walker.downAt = time;
+      root.position.y = walker.groundY; /* the fall starts from the surface */
+      fleeWave(walker.x, walker.z);
+    };
+
+    root.position.set(x, walker.groundY, z);
+    faceAlong(walker, 0);
+    return walker;
+  }
+
+  function faceAlong(walker, dt) {
+    var pts = walker.route.waypoints;
+    var a = pts[walker.seg];
+    var b = pts[walker.seg + walker.dir];
+    if (!a || !b) return;
+    var dx = b.x - a.x, dz = b.z - a.z;
+    if (dx * dx + dz * dz < 1e-9) return;
+    /* figures face -Z at rotation.y = 0 */
+    walker.root.rotation.y = Math.atan2(-dx, -dz);
+  }
+
+  function faceToward(walker, dx, dz) {
+    if (dx * dx + dz * dz < 1e-9) return;
+    walker.root.rotation.y = Math.atan2(-dx, -dz);
+  }
+
+  /* ---- the surface under a walker ---------------------------------
+     Mirrors roads.js exactly (same road widths, side-aware strip
+     trims, junction patches, gravel shoulders and round corner curbs),
+     so a walker's height always matches the drawn surface: the raised
+     curb top on the sidewalk strips and corner curves, the road
+     surface on the roadway ribbons and patches, the ground elsewhere. */
+
+  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+  var CURB_W = 3;        /* roads.js SIDEWALK_W */
+  var SHOULDER_W = 1;    /* roads.js SHOULDER_W */
+
+  function roadWidth(cls) { return ROAD_W[cls] || ROAD_W.street; }
+
+  function angDiff(a) {
+    while (a > Math.PI) a -= 2 * Math.PI;
+    while (a <= -Math.PI) a += 2 * Math.PI;
+    return a;
+  }
+
+  var surf = null;       /* lazy cache of the surface shapes */
+  function surfData() {
+    if (surf) return surf;
+    var graph = RC.data && RC.data.graph;
+    var nodes = (graph && graph.nodes) || {};
+    var edges = (graph && graph.edges) || [];
+    var incident = {}, nodeWidth = {};
+    var i, e, w;
+    for (i = 0; i < edges.length; i++) {
+      e = edges[i];
+      w = roadWidth(e.class);
+      (incident[e.a] = incident[e.a] || []).push(e);
+      (incident[e.b] = incident[e.b] || []).push(e);
+      nodeWidth[e.a] = Math.max(nodeWidth[e.a] || 0, w);
+      nodeWidth[e.b] = Math.max(nodeWidth[e.b] || 0, w);
+    }
+    function isRampMid(id) {
+      var nd = nodes[id];
+      if (nd && nd.class === 'ramp') return true;
+      var list = incident[id] || [];
+      if (!list.length) return false;
+      for (var k = 0; k < list.length; k++) {
+        if (list[k].class !== 'ramp') return false;
+      }
+      return true;
+    }
+    function needsPatch(id) {
+      var list = incident[id] || [];
+      if (list.length < 2) return false;
+      if (isRampMid(id)) return false;
+      if (list.length > 2) return true;
+      var e1 = list[0], e2 = list[1];
+      if (e1.class !== e2.class) return true;
+      var n1 = nodes[e1.a === id ? e1.b : e1.a];
+      var n2 = nodes[e2.a === id ? e2.b : e2.a];
+      var n0 = nodes[id];
+      var d1x = n1.x - n0.x, d1z = n1.z - n0.z;
+      var d2x = n2.x - n0.x, d2z = n2.z - n0.z;
+      var l1 = Math.sqrt(d1x * d1x + d1z * d1z) || 1;
+      var l2 = Math.sqrt(d2x * d2x + d2z * d2z) || 1;
+      return (d1x * d2x + d1z * d2z) / (l1 * l2) > -0.999;
+    }
+    function patchSide(id) { return nodeWidth[id] || ROAD_W.street; }
+    /* does an incident edge (other than skip) leave node id toward
+       (dx, dz)? a strip end trims only then, else it runs to the node
+       center (roads.js side-aware trim) */
+    function armTowardSide(id, skip, dx, dz) {
+      var list = incident[id] || [];
+      var n0 = nodes[id];
+      if (!n0) return false;
+      for (var k = 0; k < list.length; k++) {
+        var e2 = list[k];
+        if (e2 === skip) continue;
+        var other = nodes[e2.a === id ? e2.b : e2.a];
+        if (!other) continue;
+        var ddx = other.x - n0.x, ddz = other.z - n0.z;
+        var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
+        if ((ddx / dl) * dx + (ddz / dl) * dz > 0.5) return true;
+      }
+      return false;
+    }
+    /* does a country edge continue past node id toward (dx, dz) with
+       no street/arterial edge continuing the same way? then a strip
+       runs straight past the node (negative trim, roads.js) */
+    function countryContinues(id, skip, dx, dz) {
+      var list = incident[id] || [];
+      var n0 = nodes[id];
+      if (!n0) return false;
+      var hasCountry = false;
+      for (var k = 0; k < list.length; k++) {
+        var e2 = list[k];
+        if (e2 === skip) continue;
+        var other = nodes[e2.a === id ? e2.b : e2.a];
+        if (!other) continue;
+        var ddx = other.x - n0.x, ddz = other.z - n0.z;
+        var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
+        var dot = (ddx / dl) * dx + (ddz / dl) * dz;
+        if (dot < 0.999) continue;
+        if (e2.class === 'street' || e2.class === 'arterial') return false;
+        if (e2.class === 'country') hasCountry = true;
+      }
+      return hasCountry;
+    }
+    var d = { roads: [], patches: [], strips: [], shoulders: [], curbs: [] };
+    for (i = 0; i < edges.length; i++) {
+      e = edges[i];
+      if (e.class === 'ramp') continue;
+      var a = nodes[e.a], b = nodes[e.b];
+      if (!a || !b) continue;
+      w = roadWidth(e.class);
+      var dx = b.x - a.x, dz = b.z - a.z;
+      var len = Math.sqrt(dx * dx + dz * dz);
+      if (len < 0.001) continue;
+      var ux = dx / len, uz = dz / len, nx = -uz, nz = ux;
+      d.roads.push({ ax: a.x, az: a.z, ux: ux, uz: uz, nx: nx, nz: nz,
+        len: len, half: w / 2 });
+      if (e.class === 'street' || e.class === 'arterial') {
+        for (var s = -1; s <= 1; s += 2) {
+          var off = (w / 2 + CURB_W / 2) * s;
+          var sdx = nx * s, sdz = nz * s;
+          var trimA = armTowardSide(e.a, e, sdx, sdz) ? patchSide(e.a) / 2 : 0;
+          var trimB = armTowardSide(e.b, e, sdx, sdz) ? patchSide(e.b) / 2 : 0;
+          if (trimA === 0 && countryContinues(e.a, e, -ux, -uz)) {
+            trimA = -patchSide(e.a) / 2;
+          }
+          if (trimB === 0 && countryContinues(e.b, e, ux, uz)) {
+            trimB = -patchSide(e.b) / 2;
+          }
+          var stripLen = len - trimA - trimB;
+          if (stripLen > 1) {
+            d.strips.push({ ax: a.x, az: a.z, ux: ux, uz: uz, nx: nx, nz: nz,
+              t0: trimA, t1: trimA + stripLen, off: off, halfW: CURB_W / 2 });
+          }
+        }
+      } else if (e.class === 'country') {
+        var trimSA = needsPatch(e.a) ? patchSide(e.a) / 2 : 0;
+        var trimSB = needsPatch(e.b) ? patchSide(e.b) / 2 : 0;
+        var shLen = len - trimSA - trimSB;
+        if (shLen > 1) {
+          d.shoulders.push({ ax: a.x, az: a.z, ux: ux, uz: uz, nx: nx, nz: nz,
+            t0: trimSA, t1: trimSA + shLen, inner: w / 2, outer: w / 2 + SHOULDER_W });
+        }
+      }
+    }
+    for (var id in nodes) {
+      if (!needsPatch(id)) continue;
+      var n = nodes[id];
+      d.patches.push({ x: n.x, z: n.z, half: patchSide(id) / 2 });
+    }
+    /* round corner curbs: where two street/arterial edges meet at a
+       node and both outward-facing strip ends run untrimmed, a raised
+       quarter annulus fills the corner (roads.js corner curbs) */
+    for (var nid in nodes) {
+      var n0 = nodes[nid];
+      var nList = [];
+      var inc = incident[nid] || [];
+      for (var k = 0; k < inc.length; k++) {
+        var ek = inc[k];
+        if (ek.class === 'street' || ek.class === 'arterial') nList.push(ek);
+      }
+      if (nList.length < 2) continue;
+      for (var p = 0; p < nList.length; p++) {
+        for (var q = p + 1; q < nList.length; q++) {
+          var e1 = nList[p], e2 = nList[q];
+          var o1 = nodes[e1.a === nid ? e1.b : e1.a];
+          var o2 = nodes[e2.a === nid ? e2.b : e2.a];
+          if (!o1 || !o2) continue;
+          var d1x = o1.x - n0.x, d1z = o1.z - n0.z;
+          var d2x = o2.x - n0.x, d2z = o2.z - n0.z;
+          var l1 = Math.sqrt(d1x * d1x + d1z * d1z) || 1;
+          var l2 = Math.sqrt(d2x * d2x + d2z * d2z) || 1;
+          d1x /= l1; d1z /= l1; d2x /= l2; d2z /= l2;
+          if (Math.abs(d1x * d2x + d1z * d2z) > 0.999) continue;
+          var e1a = nodes[e1.a], e1b = nodes[e1.b];
+          var e1dx = e1b.x - e1a.x, e1dz = e1b.z - e1a.z;
+          var e1l = Math.sqrt(e1dx * e1dx + e1dz * e1dz) || 1;
+          var n1x = -e1dz / e1l, n1z = e1dx / e1l;
+          var e2a = nodes[e2.a], e2b = nodes[e2.b];
+          var e2dx = e2b.x - e2a.x, e2dz = e2b.z - e2a.z;
+          var e2l = Math.sqrt(e2dx * e2dx + e2dz * e2dz) || 1;
+          var n2x = -e2dz / e2l, n2z = e2dx / e2l;
+          var s1t = (n1x * d2x + n1z * d2z) >= 0 ? 1 : -1;
+          var s2t = (n2x * d1x + n2z * d1z) >= 0 ? 1 : -1;
+          var f1x = n1x * -s1t, f1z = n1z * -s1t;
+          var f2x = n2x * -s2t, f2z = n2z * -s2t;
+          if (armTowardSide(nid, e1, f1x, f1z)) continue;
+          if (armTowardSide(nid, e2, f2x, f2z)) continue;
+          var innerR = Math.max(roadWidth(e1.class), roadWidth(e2.class)) / 2;
+          var th1 = Math.atan2(f1z, f1x), th2 = Math.atan2(f2z, f2x);
+          var sweep = angDiff(th2 - th1);
+          if (Math.abs(sweep) > Math.PI * 0.95 || Math.abs(sweep) < 0.01) continue;
+          d.curbs.push({ x: n0.x, z: n0.z, innerR: innerR,
+            outerR: innerR + CURB_W, th1: th1, sweep: sweep });
+        }
+      }
+    }
+    surf = d;
+    return d;
+  }
+
+  function surfaceY(x, z) {
+    /* the walking height under a point: the raised curb top on a
+       sidewalk strip or round corner curb, else the road surface on a
+       roadway ribbon, junction patch or gravel shoulder, else the
+       ground — so crossings dip to the road and rise at the kerb */
+    var d = surfData();
+    var i, s;
+    for (i = 0; i < d.strips.length; i++) {
+      s = d.strips[i];
+      var rx = x - s.ax, rz = z - s.az;
+      var proj = rx * s.ux + rz * s.uz;
+      if (proj < s.t0 || proj > s.t1) continue;
+      var perp = rx * s.nx + rz * s.nz;
+      if (Math.abs(perp - s.off) <= s.halfW + 1e-9) return SIDEWALK_Y;
+    }
+    for (i = 0; i < d.curbs.length; i++) {
+      var c = d.curbs[i];
+      var cdx = x - c.x, cdz = z - c.z;
+      var r = Math.sqrt(cdx * cdx + cdz * cdz);
+      if (r < c.innerR - 1e-9 || r > c.outerR + 1e-9) continue;
+      var rel = angDiff(Math.atan2(cdz, cdx) - c.th1);
+      if (c.sweep >= 0 ? (rel >= -1e-9 && rel <= c.sweep + 1e-9)
+                        : (rel <= 1e-9 && rel >= c.sweep - 1e-9)) {
+        return SIDEWALK_Y;
+      }
+    }
+    for (i = 0; i < d.roads.length; i++) {
+      s = d.roads[i];
+      var rrx = x - s.ax, rrz = z - s.az;
+      var rproj = rrx * s.ux + rrz * s.uz;
+      if (rproj < 0 || rproj > s.len) continue;
+      var rperp = rrx * s.nx + rrz * s.nz;
+      if (Math.abs(rperp) <= s.half + 1e-9) return ROAD_Y;
+    }
+    for (i = 0; i < d.patches.length; i++) {
+      var pa = d.patches[i];
+      if (Math.abs(x - pa.x) <= pa.half + 1e-9 &&
+          Math.abs(z - pa.z) <= pa.half + 1e-9) return ROAD_Y;
+    }
+    for (i = 0; i < d.shoulders.length; i++) {
+      s = d.shoulders[i];
+      var srx = x - s.ax, srz = z - s.az;
+      var sproj = srx * s.ux + srz * s.uz;
+      if (sproj < s.t0 || sproj > s.t1) continue;
+      var sperp = Math.abs(srx * s.nx + srz * s.nz);
+      if (sperp >= s.inner - 1e-9 && sperp <= s.outer + 1e-9) return ROAD_Y;
+    }
+    return 0;
+  }
+
+  function pathSurface(pts) {
+    /* sample a polyline every 0.75 m: how much of it crosses open
+       ground and how much crosses road surface (genuine crossings) */
+    var grass = 0, road = 0;
+    for (var i = 0; i + 1 < pts.length; i++) {
+      var a = pts[i], b = pts[i + 1];
+      var dx = b.x - a.x, dz = b.z - a.z;
+      var len = Math.sqrt(dx * dx + dz * dz);
+      var n = Math.max(1, Math.ceil(len / 0.75));
+      for (var k = 0; k <= n; k++) {
+        if (i > 0 && k === 0) continue;
+        var t = k / n;
+        var y = surfaceY(a.x + dx * t, a.z + dz * t);
+        if (y >= SIDEWALK_Y * 0.5) continue;
+        if (y >= ROAD_Y * 0.5) road++; else grass++;
+      }
+    }
+    return { grass: grass, road: road };
+  }
+
+  function curbPath(node, entry, pick, P, wp0) {
+    /* the round-curb corner path: an arc around the node at the curb
+       centre radius, joining the two sidewalk lines where that circle
+       meets them on the corner side; null when the arc is not sane.
+       Returned with P first, so the caller drops it for the walk. */
+    var fA = entry.endFoot, fB = pick.startFoot;
+    if (!fA || !fB || !entry.dir || !pick.dir) return null;
+    var offA = Math.abs(entry.route.offset || 0);
+    var offB = Math.abs(pick.route.offset || 0);
+    var rC = Math.max(Math.max(roadWidth(entry.route.class),
+      roadWidth(pick.route.class)) / 2 + CURB_W / 2, offA, offB);
+    function meet(foot, off, dir, target) {
+      var dd = Math.sqrt(Math.max(0, rC * rC - off * off));
+      var a = { x: foot.x + dir.x * dd, z: foot.z + dir.z * dd };
+      var b = { x: foot.x - dir.x * dd, z: foot.z - dir.z * dd };
+      return dist2(a.x, a.z, target.x, target.z) <=
+        dist2(b.x, b.z, target.x, target.z) ? a : b;
+    }
+    var X = meet(fA, offA, entry.dir, fB);
+    var Y = meet(fB, offB, pick.dir, fA);
+    var td = entry.travel || entry.dir;
+    if ((X.x - P.x) * td.x + (X.z - P.z) * td.z < -0.5) return null;
+    var thX = Math.atan2(X.z - node.z, X.x - node.x);
+    var thY = Math.atan2(Y.z - node.z, Y.x - node.x);
+    var sw = angDiff(thY - thX);
+    if (Math.abs(sw) < 0.01 || Math.abs(sw) > Math.PI * 0.95) return null;
+    var pts = [P, X];
+    var steps = Math.max(2, Math.ceil(Math.abs(sw) * rC / 0.75));
+    for (var k = 1; k < steps; k++) {
+      var th = thX + sw * (k / steps);
+      pts.push({ x: node.x + Math.cos(th) * rC, z: node.z + Math.sin(th) * rC });
+    }
+    pts.push(Y);
+    pts.push(wp0);
+    return pts;
+  }
+
+  function turnRound(w) {
+    /* mirror the segment so the position stays exactly where it is:
+       the waypoint headed to becomes the new origin, progress 1-t.
+       On a waypoint (t = 0) a plain direction flip is continuous. */
+    var pts = w.route.waypoints;
+    var ns = w.t === 0 ? w.seg : w.seg + w.dir;
+    var nd = -w.dir;
+    var nt = w.t === 0 ? 0 : 1 - w.t;
+    if (!pts[ns] || !pts[ns + nd]) return false;
+    w.seg = ns;
+    w.t = nt;
+    w.dir = nd;
+    return true;
+  }
+
+  function switchToEntry(w, entry) {
+    /* continue on another route; continuous when arriving through a
+       transition (its last point is this route's first waypoint) */
+    w.entry = entry;
+    w.route = entry.route;
+    w.seg = 0;
+    w.t = 0;
+    w.dir = 1;
+    w.transition = null;
+    w.exit = null;
+    var p = entry.route.waypoints[0];
+    w.x = p.x;
+    w.z = p.z;
+  }
+
+  function lineIntersection(ax, az, dx, dz, bx, bz, ex, ez) {
+    /* intersection of line A (point a, direction d) with line B (point
+       b, direction e); null when the lines are parallel */
+    var den = dx * ez - dz * ex;
+    if (Math.abs(den) < 1e-6) return null;
+    var t = ((bx - ax) * ez - (bz - az) * ex) / den;
+    return { x: ax + dx * t, z: az + dz * t };
+  }
+
+  function tryContinue(w) {
+    /* the walker reached the far end of its route: go on round the
+       corner onto a route that starts at that node, through the point
+       where the two sidewalk lines meet (the corner itself); straight
+       on, the lines are one and the walker simply continues */
+    var entry = w.entry;
+    var endNode = entry.endNode;
+    var nodes = (RC.data && RC.data.graph && RC.data.graph.nodes) || {};
+    var node = nodes[endNode];
+    var cands = [];
+    var list = startsAt[endNode] || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].route !== w.route && list[i].route.edgeId !== w.route.edgeId) {
+        cands.push(list[i]);
+      }
+    }
+    if (cands.length && node && entry.endFoot) {
+      var pick = cands[Math.floor(hash01(w.id + '|corner|' + endNode + '|' + w.corners) *
+        cands.length) % cands.length];
+      w.corners++;
+      var wp0 = pick.route.waypoints[0];
+      var pts = [wp0];
+      if (pick.startFoot && pick.dir) {
+        var td = entry.travel || entry.dir;
+        var C = lineIntersection(w.x, w.z, td.x, td.z,
+          pick.startFoot.x, pick.startFoot.z, pick.dir.x, pick.dir.z);
+        var lim = 3 * Math.max(entry.route.offset || 7.5, pick.route.offset || 7.5);
+        if (C && (C.x - w.x) * td.x + (C.z - w.z) * td.z > -0.5 &&
+            dist2(C.x, C.z, node.x, node.z) < lim * lim) {
+          /* round the corner through the point where the two sidewalk
+             lines meet; where that path would cross open ground (the
+             round corners), follow the raised curb curve instead */
+          pts = [C, wp0];
+          var here = { x: w.x, z: w.z };
+          if (pathSurface([here, C, wp0]).grass > 0) {
+            var arc = curbPath(node, entry, pick, here, wp0);
+            if (arc) {
+              var as = pathSurface(arc);
+              if (as.grass === 0 && as.road === 0) pts = arc.slice(1);
+            }
+          }
+        }
+      }
+      w.transition = { pts: pts, i: 0, entry: pick };
+      return;
+    }
+    /* no route starts there: the opposite side of the same edge starts
+       at this node — cross straight over to it */
+    var opp = null;
+    var all = routeData();
+    for (var j = 0; j < all.length; j++) {
+      var e = all[j];
+      if (e.route.edgeId === w.route.edgeId && e.route.side !== w.route.side &&
+          e.startNode === endNode) { opp = e; break; }
+    }
+    if (opp) {
+      w.transition = { pts: [opp.route.waypoints[0]], i: 0, entry: opp };
+      return;
+    }
+    /* nothing continues: walk straight on, out of the player's sight,
+       and despawn there */
+    var pts2 = w.route.waypoints;
+    var a = pts2[pts2.length - 2], b = pts2[pts2.length - 1];
+    var dx = b.x - a.x, dz = b.z - a.z;
+    var len = Math.sqrt(dx * dx + dz * dz) || 1;
+    w.exit = { dx: dx / len, dz: dz / len, until: time + EXIT_SECONDS };
+  }
+
+  /* ---- movement --------------------------------------------------- */
+
+  function stepWalker(w, dt) {
+    if (w.down) {
+      /* the weapons module tips the figure over around its origin;
+         lift the pivot through the fall so the lying body comes to
+         rest on the walking surface instead of sinking through it */
+      var k = Math.min(1, (time - w.downAt) / FALL_SECONDS);
+      w.root.position.y = w.groundY + k * FALL_LIFT;
+      return;
+    }
+    var fleeing = time < w.fleeUntil;
+    var speed = fleeing ? RUN_SPEED : WALK_SPEED;
+
+    if (!fleeing && w.dir === -1 && !w.transition && !w.exit) {
+      turnRound(w); /* the flee is over: back with the lane */
+    }
+
+    if (w.transition) {
+      /* round the corner along the chosen points: the meeting point
+         of the two sidewalk lines, or the round curb curve */
+      var tr = w.transition;
+      var rem = speed * dt;
+      var tguard = 0;
+      while (rem > 0 && tr.i < tr.pts.length && tguard++ < 64) {
+        var tp = tr.pts[tr.i];
+        var tdx = tp.x - w.x, tdz = tp.z - w.z;
+        var td = Math.sqrt(tdx * tdx + tdz * tdz);
+        if (td < 1e-6) { tr.i++; continue; }
+        faceToward(w, tdx, tdz);
+        var step = Math.min(rem, td);
+        w.x += tdx / td * step;
+        w.z += tdz / td * step;
+        rem -= step;
+        if (step >= td) tr.i++;
+      }
+      if (tr.i >= tr.pts.length) switchToEntry(w, tr.entry);
+    } else if (w.exit) {
+      /* nothing continues past this end: walk straight on, out of
+         the player's sight, and despawn there */
+      w.x += w.exit.dx * speed * dt;
+      w.z += w.exit.dz * speed * dt;
+      faceToward(w, w.exit.dx, w.exit.dz);
+      if (!inView(w.x, 1, w.z) || time > w.exit.until) w.dead = true;
+    } else {
+      var pts = w.route.waypoints;
+      var remaining = speed * dt;
+      var guard = 0;
+      while (remaining > 0 && guard++ < 64) {
+        var a = pts[w.seg];
+        var b = pts[w.seg + w.dir];
+        if (!a || !b) {
+          /* on an end waypoint: turn round on the spot (continuous at
+             t = 0); this only happens to fleeing walkers */
+          if (w.t === 0) { w.dir = -w.dir; continue; }
+          turnRound(w);
+          continue;
+        }
+        var segLen = Math.sqrt(dist2(a.x, a.z, b.x, b.z));
+        if (segLen < 1e-6) { w.seg += w.dir; w.t = 0; continue; }
+        var left = segLen * (1 - w.t);
+        if (remaining < left) {
+          w.t += remaining / segLen;
+          remaining = 0;
+        } else {
+          remaining -= left;
+          w.seg += w.dir;
+          w.t = 0;
+          if (w.seg < 0) {
+            /* near end while fleeing backwards: turn on the spot */
+            w.seg = 0;
+            w.dir = 1;
+            remaining = 0;
+          } else if (w.seg >= pts.length - 1) {
+            w.seg = pts.length - 1;
+            if (fleeing) {
+              w.dir = -1; /* turn on the spot, continuous at t = 0 */
+              remaining = 0;
+            } else {
+              remaining = 0;
+              tryContinue(w);
+              break;
+            }
+          }
+        }
+      }
+
+      var p0 = pts[w.seg];
+      var p1 = pts[w.seg + w.dir] || p0;
+      w.x = p0.x + (p1.x - p0.x) * w.t;
+      w.z = p0.z + (p1.z - p0.z) * w.t;
+      faceAlong(w, dt);
+    }
+
+    /* the walk bob rides on the surface under the walker — raised
+       curb, road surface or ground — so crossings dip to the road
+       between the kerbs and rise again, and nobody floats */
+    w.groundY = surfaceY(w.x, w.z);
+    w.phase += speed * dt * BOB_RATE;
+    w.root.position.set(w.x, w.groundY + Math.abs(Math.sin(w.phase)) * BOB_HEIGHT, w.z);
+    w.age += dt;
+  }
+
+  function fleeWave(x, z) {
+    var until = time + FLEE_SECONDS;
+    for (var i = 0; i < walkers.length; i++) {
+      var w = walkers[i];
+      if (w.down) continue;
+      if (dist2(w.x, w.z, x, z) <= FLEE_RADIUS * FLEE_RADIUS) {
+        if (w.fleeUntil <= time && !w.transition && !w.exit) {
+          /* pick the away direction once, turning round without a jump
+             (the mirror keeps the position exactly where it is) */
+          var pts = w.route.waypoints;
+          var fwd = pts[w.seg + w.dir], back = pts[w.seg - w.dir];
+          var dFwd = fwd ? dist2(fwd.x, fwd.z, x, z) : -1;
+          var dBack = back ? dist2(back.x, back.z, x, z) : -1;
+          if (dBack > dFwd) turnRound(w);
+        }
+        w.fleeUntil = until;
+      }
+    }
+  }
+
+  /* ---- spawning and despawning ------------------------------------ */
+
+  function removeWalker(i) {
+    var w = walkers[i];
+    if (w.root.parent) w.root.parent.remove(w.root);
+    w.root.traverse(function (o) {
+      if (o.isMesh) {
+        if (o.geometry && o.geometry.dispose) o.geometry.dispose();
+        if (o.material && o.material.dispose) o.material.dispose();
+      }
+    });
+    delete occupied[w.id];
+    walkers.splice(i, 1);
+  }
+
+  function trySpawn(sc, px, pz) {
+    var list = routeData();
+    if (!list.length) return false;
+    var cst = RC.car && RC.car.state;
+    var fx = cst && typeof cst.heading === 'number' ? -Math.sin(cst.heading) : 0;
+    var fz = cst && typeof cst.heading === 'number' ? -Math.cos(cst.heading) : -1;
+    /* Three passes, best first: slots in the picture far ahead (they
+       become the people seen ahead while driving), then slots ahead
+       out of sight (round the next corner), then any eligible slot. */
+    for (var pass = 0; pass < 3; pass++) {
+      for (var i = 0; i < list.length; i++) {
+        var entry = list[i];
+        var route = entry.route;
+        var chance = SLOT_CHANCE[route.class] || 0.05;
+        for (var s = 0; s < entry.slots.length; s++) {
+          var slotId = entry.slots[s];
+          if (occupied[slotId]) continue;
+          if (hash01('walk|' + slotId) >= chance) continue;
+          var wp = route.waypoints[s];
+          var d2 = dist2(wp.x, wp.z, px, pz);
+          var vis = inView(wp.x, 1, wp.z);
+          if (pass === 0 && !vis) continue;
+          if (pass === 1 && (vis || (wp.x - px) * fx + (wp.z - pz) * fz <= 0)) continue;
+          /* Out of the picture, start beside or behind at 55-110 m as
+             before. In the picture, start only far ahead (140-200 m),
+             where a person is a few pixels high, so the streets ahead
+             fill while driving and nobody pops up close by. */
+          if (vis) {
+            if (d2 < FAR_SPAWN_MIN * FAR_SPAWN_MIN ||
+                d2 > FAR_SPAWN_MAX * FAR_SPAWN_MAX) continue;
+          } else if (d2 < SPAWN_MIN * SPAWN_MIN || d2 > SPAWN_MAX * SPAWN_MAX) {
+            continue;
+          }
+          var w = buildWalker(slotId, entry, s, wp.x, wp.z);
+          if (!w) return false;
+          walkers.push(w);
+          occupied[slotId] = true;
+          if (sc) sc.add(w.root);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /* ---- the interface ---------------------------------------------- */
+
+  function update(dt) {
+    if (!(dt > 0)) return;
+    var sc = scene();
+    var pp = playerPos();
+    if (!sc || !pp) return;
+    time += dt;
+    var px = pp.x, pz = pp.z;
+
+    updateFrustum(camera());
+
+    /* flee watch: every shot fired near the player starts a wave */
+    var weapons = RC.weapons;
+    var shots = (weapons && weapons.state &&
+      typeof weapons.state.shotsFired === 'number') ?
+      weapons.state.shotsFired : null;
+    if (lastShots === null) {
+      lastShots = shots;
+    } else if (shots !== null && shots > lastShots) {
+      fleeWave(px, pz);
+    }
+    if (shots !== null) lastShots = shots;
+
+    /* move, then despawn beyond the live fog distance; at the cap,
+     * recycle those far behind first, then the farthest, only while
+     * out of view */
+    var far = fogFar(sc);
+    /* only people in the picture within the near window count toward
+       the target, so the visible streets fill instead of the ones
+       beside or behind, which nobody sees */
+    var cst = RC.car && RC.car.state;
+    var fx = cst && typeof cst.heading === 'number' ? -Math.sin(cst.heading) : 0;
+    var fz = cst && typeof cst.heading === 'number' ? -Math.cos(cst.heading) : -1;
+    var near = 0;
+    for (var i = walkers.length - 1; i >= 0; i--) {
+      var w = walkers[i];
+      stepWalker(w, dt);
+      if (w.dead) { removeWalker(i); continue; }
+      if (w.officer && !w.uniformOk) w.uniformOk = paintOfficer(w.root);
+      var d2 = dist2(w.x, w.z, px, pz);
+      var ahead = (w.x - px) * fx + (w.z - pz) * fz > 0;
+      var seen = inView(w.x, 1, w.z);
+      if (d2 < NEAR_WINDOW * NEAR_WINDOW && seen) near++;
+      if (d2 > (far + 20) * (far + 20)) {
+        removeWalker(i);
+        continue;
+      }
+      if (walkers.length >= MAX_WALKERS && w.age > RECYCLE_AGE && !seen &&
+          (d2 > RECYCLE_AFTER * RECYCLE_AFTER ||
+           (!ahead && d2 > RECYCLE_BEHIND * RECYCLE_BEHIND))) {
+        removeWalker(i);
+      }
+    }
+
+    /* spawn up to the budget while the near window is under target */
+    if (near < NEAR_TARGET && walkers.length < MAX_WALKERS) {
+      for (var n = 0; n < SPAWN_PER_FRAME && walkers.length < MAX_WALKERS; n++) {
+        if (!trySpawn(sc, px, pz)) break;
+      }
+    }
+  }
+
+  function reset() {
+    for (var i = walkers.length - 1; i >= 0; i--) {
+      removeWalker(i);
+    }
+    walkers = [];
+    occupied = {};
+    lastShots = null;
+    time = 0;
+  }
+
+  return { update: update, reset: reset };
+})();
