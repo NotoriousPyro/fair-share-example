@@ -728,9 +728,36 @@ RC.carFirefx = (function () {
     return true;
   }
 
+  /* Screen-edge harm flash for a player caught in a blast: the damage
+     vignette red edge as a DOM overlay (the arrest module's technique),
+     fading inside update. Visual only, like every effect here. */
+  var blastEdge = null, blastEdgeT = 0, blastEdgePeak = 0;
+  var BLAST_EDGE_DUR = 2.2;   /* s the red edge fades over */
+  function playerBlastFlash(intensity) {
+    if (!(intensity > 0) || typeof document === 'undefined') return;
+    if (!RC.damageVignette || typeof RC.damageVignette.texture !== 'function') return;
+    if (!blastEdge) {
+      blastEdge = RC.damageVignette.texture().image;
+      blastEdge.id = 'blast-vignette';
+      blastEdge.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;' +
+        'opacity:0;pointer-events:none;z-index:30';
+      document.body.appendChild(blastEdge);
+    }
+    blastEdgePeak = Math.max(blastEdgePeak, Math.min(1, intensity));
+    blastEdgeT = BLAST_EDGE_DUR;
+  }
+
   function update(dt) {
     discover();
     if (!(dt > 0)) return;
+    if (blastEdgeT > 0) {
+      blastEdgeT = Math.max(0, blastEdgeT - dt);
+      if (blastEdge) {
+        blastEdge.style.opacity = String(blastEdgePeak *
+          Math.min(1, blastEdgeT / (BLAST_EDGE_DUR * 0.75)));
+      }
+      if (blastEdgeT === 0) blastEdgePeak = 0;
+    }
     for (var i = handles.length - 1; i >= 0; i--) {
       var h = handles[i];
       h.time += dt;
@@ -755,6 +782,9 @@ RC.carFirefx = (function () {
   function clear() {
     for (var i = 0; i < handles.length; i++) disposeHandle(handles[i]);
     handles.length = 0;
+    blastEdgeT = 0;
+    blastEdgePeak = 0;
+    if (blastEdge) blastEdge.style.opacity = '0';
   }
 
   return {
@@ -765,6 +795,7 @@ RC.carFirefx = (function () {
     remove: remove,
     update: update,
     active: active,
-    clear: clear
+    clear: clear,
+    playerBlastFlash: playerBlastFlash
   };
 })();
