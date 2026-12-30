@@ -1009,6 +1009,11 @@ RC.police = (function () {
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
         RC.camera.snap(RC.car.state);
       }
+      /* the game moved the player: drop the walkers around the old
+         spot so the streets around the new one fill at once */
+      if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') {
+        RC.pedestrians.reset();
+      }
     }
     if (RC.app && typeof RC.app.setState === 'function') {
       RC.app.setState('play');

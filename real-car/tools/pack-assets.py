@@ -17,8 +17,10 @@ Usage:
                lines (a previous last entry only gains its separating comma
                when a new name sorts after it), sections stay sorted by name,
                and names that already exist are skipped with a warning.
-               Models only — a source folder that also holds textures/ or
-               sounds/ is refused.
+               With --replace, same-named entries are overwritten instead
+               and colormap textures no model references anymore are
+               pruned. Models only — a source folder that also holds
+               textures/ or sounds/ is refused.
 
 The generated scripts are classic scripts that self-register on window.RC
 (RC.assets.textures.<name> as a data URL, RC.assets.sounds.<name> as base64
@@ -32,19 +34,26 @@ Models: every .glb under models/ (searched recursively) is packed. Rigid
 models ship their node tree as-is. Skinned (rigged) models must be baked to
 a static pose through models/bake.json, which maps a GLB path (relative to
 models/) to a list of entries; each entry is
-[outputName, animationName, timeSeconds, scale, targetTris, colormapSize]
+[outputName, animationName, timeSeconds, scale, targetTris, colormapSize,
+textureFormat, kitFixes]
 where only outputName is required and the rest are optional (null = default):
 animationName+timeSeconds bake a skinned model to a static pose (CPU
 skinning, joints and animations are not shipped); scale multiplies all
 lengths (uniform); targetTris > 0 decimates each primitive to roughly that
 triangle count by vertex clustering; colormapSize sets the packed colormap
-square in pixels (default 256). All models are emitted facing -Z (glTF
-models that face +Z are rotated 180 degrees about Y during packing). Each
-model's colormap texture — the first image, whether URI-based or embedded
-in the GLB binary chunk — is packed as raw RGBA pixels
-(RC.assets.modelTextures.<name> = {data, width, height}) so the runtime
-builder can recolor it synchronously per instance (options.tint /
-options.recolor of RC.assets.buildModel) without any async image load.
+square in pixels (default 256); textureFormat is 'rgba' (raw pixels, the
+runtime can recolor them per instance) or 'jpeg' (a data URL, sharper and
+smaller at the same size, no runtime recolor - per-instance paint then goes
+through material.color); kitFixes runs the Kenney car-kit fixes (glass
+recolor + taillight face split), which are keyed to the kit's colormap UV
+cells and must stay off for any other UV layout. All models are emitted
+facing -Z (glTF models that face +Z are rotated 180 degrees about Y during
+packing). Each model's colormap texture — the first image, whether
+URI-based or embedded in the GLB binary chunk — is packed as raw RGBA
+pixels or a JPEG data URL (RC.assets.modelTextures.<name>), so the game
+still opens from file:// with nothing fetched at runtime. Material
+emissiveFactor (+ KHR_materials_emissive_strength) on a rigid primitive is
+carried into the packed e/ei fields.
 """
 
 import array
@@ -64,8 +73,10 @@ SOUND_EXT = {'.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
 WARN_BYTES = 5 * 1024 * 1024  # packed total should stay within a few MB
 COLORMAP_SIZE = 256  # packed colormap textures are resized to this square
 
-# Models that get the car-kit fixes below (glass recolor + taillight faces).
-CAR_MODELS = ('sedan', 'van', 'ambulance', 'firetruck', 'police')
+# The Kenney car-kit fixes below (glass recolor + taillight faces) are
+# keyed to the kit's colormap UV cells. They run only for bake.json entries
+# whose kitFixes field asks for them - on any other UV layout they would
+# recolor and split the wrong triangles.
 
 # Recolor-map entry for the car kit's window cell, applied at pack time:
 # (u0, v0, u1, v1, to_hex) — texels inside the UV rect move to to_hex,
@@ -553,7 +564,7 @@ def extract_embedded_image(gltf, bin_chunk, image_index, glb_dir):
     return path
 
 
-def decimate_mesh(positions, normals, uvs, indices, target_tris):
+def decimate_mesh(positions, normals, uvs, indices, target_tris, return_map=False):
     """Vertex-clustering decimation to roughly `target_tris` triangles.
 
     Two passes so the mesh stays watertight AND the texture atlas does not
@@ -572,9 +583,14 @@ def decimate_mesh(positions, normals, uvs, indices, target_tris):
     Triangles whose three corners collapse to the same output vertex are
     dropped. Grid resolution is found by binary search so the result lands
     near target_tris. Returns (positions, normals, uvs, indices) as flat
-    lists."""
+    lists; with return_map=true a fifth element maps each output triangle
+    to the input triangle it came from (for carrying per-triangle labels
+    through decimation)."""
     n_verts = len(positions) // 3
     if n_verts == 0 or len(indices) // 3 <= target_tris:
+        if return_map:
+            return (positions, normals, uvs, indices,
+                    list(range(len(indices) // 3)))
         return positions, normals, uvs, indices
     # pad missing UVs with zeros so clustering can average them
     if len(uvs) < n_verts * 2:
@@ -672,11 +688,13 @@ def decimate_mesh(positions, normals, uvs, indices, target_tris):
         # output vertex). Corners in the same 3D cluster but different UV
         # cells are NOT degenerate — they form the seam triangles.
         new_idx = []
-        for a, b, c in tris:
+        tri_map = []
+        for ti, (a, b, c) in enumerate(tris):
             na, nb, nc = vert_out[a], vert_out[b], vert_out[c]
             if na != nb and nb != nc and na != nc:
                 new_idx.extend([na, nb, nc])
-        return new_pos, new_nrm, new_uv, new_idx
+                tri_map.append(ti)
+        return new_pos, new_nrm, new_uv, new_idx, tri_map
 
     # binary search grid resolution to hit target_tris
     # lower resolution = coarser grid = fewer triangles
@@ -694,7 +712,9 @@ def decimate_mesh(positions, normals, uvs, indices, target_tris):
             lo = mid + 1   # too few tris: go finer (higher res)
         if lo > hi:
             break
-    return best
+    if return_map:
+        return best[0], best[1], best[2], best[3], best[4]
+    return best[:4]
 
 
 def dominant_colors(gltf, bin_chunk, tex_path, limit=8):
@@ -724,13 +744,16 @@ def dominant_colors(gltf, bin_chunk, tex_path, limit=8):
 
 
 def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0,
-               target_tris=0, colormap_size=COLORMAP_SIZE, texture_format='rgba'):
+               target_tris=0, colormap_size=COLORMAP_SIZE, texture_format='rgba',
+               kit_fixes=False):
     """Emit one packed model entry. bake = (animIndex, time) or None.
     scale multiplies all lengths (uniform, so normals are unchanged).
     target_tris > 0 decimates each primitive to roughly that triangle count
     (vertex clustering). colormap_size sets the packed colormap square.
     texture_format: 'rgba' (raw pixels, recolorable) or 'jpeg' (data URL,
-    smaller at higher resolution, no recolor)."""
+    smaller at higher resolution, no recolor). kit_fixes runs the Kenney
+    car-kit fixes (glass recolor + taillight split) - only for kit UV
+    layouts."""
     nodes_out = []
     if bake is not None:
         anim_index, time_s = bake
@@ -807,11 +830,23 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                     pos, nrm, uv, idx = decimate_mesh(pos, nrm, uv, idx, target_tris)
                     # recompute index component type for the reduced vertex count
                     icomp = 5123 if len(pos) // 3 < 65536 else 5125
-                prims.append({'positions': pos, 'normals': nrm, 'uvs': uv,
-                              'indices': idx, 'index_comp': icomp})
+                entry = {'positions': pos, 'normals': nrm, 'uvs': uv,
+                         'indices': idx, 'index_comp': icomp}
+                mi = prim.get('material')
+                if mi is not None and mi < len(gltf.get('materials', [])):
+                    mat = gltf['materials'][mi]
+                    ef = mat.get('emissiveFactor')
+                    if ef and any(c > 0 for c in ef):
+                        entry['e'] = ((int(ef[0] * 255 + 0.5) << 16)
+                                      | (int(ef[1] * 255 + 0.5) << 8)
+                                      | int(ef[2] * 255 + 0.5))
+                        ext = mat.get('extensions', {}).get(
+                            'KHR_materials_emissive_strength', {})
+                        entry['ei'] = ext.get('emissiveStrength', 1.0)
+                prims.append(entry)
             raw_nodes.append({'n': node.get('name', 'node%d' % ni),
                               't': [-t[0], t[1], -t[2]], 'prims': prims})
-        if name in CAR_MODELS:
+        if kit_fixes:
             split_taillights(raw_nodes)
         for rn in raw_nodes:
             prims_out = []
@@ -853,7 +888,7 @@ def emit_model(name, gltf, bin_chunk, glb_dir, bake, textures, models, scale=1.0
                                           'format': 'jpeg'}
                 else:
                     b64, w, h = pack_colormap(tex_path, colormap_size)
-                    if name in CAR_MODELS:
+                    if kit_fixes:
                         b64 = apply_uv_recolor(b64, w, h, GLASS_RECOLOR)
                     textures[tex_name] = {'data': b64, 'width': w, 'height': h,
                                           'format': 'rgba'}
@@ -922,10 +957,11 @@ BUILDER_JS = r'''
         tex.needsUpdate = true;
         jpegCache[name] = tex;
         delete jpegPending[name];
-        /* assign to any materials built before the image finished */
+        /* assign to any materials built before the image finished;
+         * keep a per-instance color set after buildModel returned */
         (jpegWaiters[name] || []).forEach(function (mat) {
           mat.map = tex;
-          mat.color.set(0xffffff);
+          if (mat.color.getHex() === 0xcccccc) mat.color.set(0xffffff);
           mat.needsUpdate = true;
         });
         delete jpegWaiters[name];
@@ -939,8 +975,8 @@ BUILDER_JS = r'''
     if (textureCache[key]) return textureCache[key];
     var entry = RC.assets.modelTextures[model.tex];
     if (entry.format === 'jpeg') {
-      /* JPEG colormaps are pre-loaded; recolor is not supported on them
-       * (characters do not use it — cars keep raw RGBA for recolor). */
+      /* JPEG colormaps are pre-loaded; runtime recolor is not supported on
+       * them - per-instance paint goes through material.color instead. */
       var jpegTex = jpegCache[model.tex] || null;
       if (jpegTex) { textureCache[key] = jpegTex; return jpegTex; }
       /* not loaded yet: callers register their material as a waiter */
@@ -1063,20 +1099,27 @@ def write_models_module(path, textures, models):
         f.write(BUILDER_JS)
 
 
-def append_models_module(path, textures, models):
+def append_models_module(path, textures, models, replace=False):
     """Merge newly packed models into an existing models.js instead of
     rewriting it. Existing entries keep their exact lines (a previous last
     entry only gains its separating comma when a new name sorts after it),
     sections stay sorted by name like write_models_module emits them, and
-    names that already exist are skipped with a warning."""
+    names that already exist are skipped with a warning. With replace=True
+    same-named entries are overwritten instead, and colormap textures that
+    no model references anymore are pruned (a replaced model's old
+    colormap would otherwise ship as dead weight)."""
     with open(path) as f:
         lines = f.read().split('\n')
 
-    def merge(tag, new_items, serialize):
+    def section(tag):
         open_i = lines.index(tag)
         close_i = open_i + 1
         while lines[close_i] != '};':
             close_i += 1
+        return open_i, close_i
+
+    def merge(tag, new_items, serialize):
+        open_i, close_i = section(tag)
         entries = []
         for i in range(open_i + 1, close_i):
             m = re.match(r'  "([^"]+)":', lines[i])
@@ -1086,12 +1129,15 @@ def append_models_module(path, textures, models):
             line = lines[i]
             entries.append((m.group(1), line[:-1] if line.endswith(',') else line))
         existing = set(n for n, _ in entries)
-        added = 0
+        added = replaced = 0
         for name, item in sorted(new_items):
             if name in existing:
-                print('warning: %s already in %s — skipped'
-                      % (name, os.path.basename(path)))
-                continue
+                if not replace:
+                    print('warning: %s already in %s — skipped'
+                          % (name, os.path.basename(path)))
+                    continue
+                entries = [(n, l) for n, l in entries if n != name]
+                replaced += 1
             entries.append((name, serialize(name, item)))
             added += 1
         if not added:
@@ -1101,7 +1147,8 @@ def append_models_module(path, textures, models):
             text + (',' if i < len(entries) - 1 else '')
             for i, (n, text) in enumerate(entries)
         ]
-        print('appended %d entries to %s' % (added, tag))
+        print('appended %d entries to %s%s'
+              % (added, tag, ' (replaced %d)' % replaced if replaced else ''))
 
     def ser_tex(name, entry):
         fmt = entry.get('format', 'rgba')
@@ -1114,6 +1161,40 @@ def append_models_module(path, textures, models):
     merge('RC.assets.models = {', models.items(), ser_model)
     merge('RC.assets.modelTextures = {', textures.items(), ser_tex)
 
+    if replace:
+        # drop colormap textures no model references anymore
+        referenced = set()
+        open_i, close_i = section('RC.assets.models = {')
+        for i in range(open_i + 1, close_i):
+            line = lines[i].strip()
+            if line.endswith(','):
+                line = line[:-1]
+            m = re.match(r'"[^"]+": (.*)$', line)
+            if not m:
+                continue
+            try:
+                entry = json.loads(m.group(1))
+            except ValueError:
+                continue
+            if entry.get('tex'):
+                referenced.add(entry['tex'])
+        open_i, close_i = section('RC.assets.modelTextures = {')
+        kept = []
+        pruned = 0
+        for i in range(open_i + 1, close_i):
+            m = re.match(r'  "([^"]+)":', lines[i])
+            if m and m.group(1) not in referenced:
+                pruned += 1
+                continue
+            kept.append(lines[i].rstrip(','))
+        lines[open_i + 1:close_i] = [
+            text + (',' if i < len(kept) - 1 else '')
+            for i, text in enumerate(kept)
+        ]
+        if pruned:
+            print('pruned %d unreferenced textures from %s'
+                  % (pruned, os.path.basename(path)))
+
     with open(path, 'w') as f:
         f.write('\n'.join(lines))
 
@@ -1125,11 +1206,16 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     max_size = 512
     append = False
+    replace = False
     for a in sys.argv[1:]:
         if a.startswith('--max-size='):
             max_size = int(a.split('=', 1)[1])
         elif a == '--append':
             append = True
+        elif a == '--replace':
+            replace = True
+    if replace and not append:
+        sys.exit('--replace only makes sense with --append')
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     source_dir = args[0] if len(args) > 0 else os.path.join(repo_root, 'assets-src')
     out_dir = args[1] if len(args) > 1 else repo_root
@@ -1164,8 +1250,9 @@ def main():
                 sys.exit('%s is skinned but has no bake.json entry' % rel)
             entries = [[asset_name(path), None, None]]
         for e in entries:
-            e = e + [None] * (7 - len(e))
-            out_name, anim_name, time_s, model_scale, target_tris, colormap_size, texture_format = e[:7]
+            e = e + [None] * (8 - len(e))
+            (out_name, anim_name, time_s, model_scale, target_tris,
+             colormap_size, texture_format, kit_fixes) = e[:8]
             bake = None
             if anim_name is not None:
                 anims = gltf.get('animations', [])
@@ -1176,7 +1263,7 @@ def main():
             emit_model(out_name, gltf, bin_chunk, os.path.dirname(path),
                        bake, model_textures, models, float(model_scale or 1.0),
                        int(target_tris or 0), int(colormap_size or COLORMAP_SIZE),
-                       texture_format or 'rgba')
+                       texture_format or 'rgba', bool(kit_fixes))
             print('model   %-20s %8d bytes raw -> %d nodes' %
                   (out_name, os.path.getsize(path), len(models[out_name]['nodes'])))
 
@@ -1209,7 +1296,8 @@ def main():
                 sys.exit('--append merges models only; pack textures/ and sounds/ in a full run')
             if not os.path.isfile(models_path):
                 sys.exit('--append needs an existing %s to merge into' % models_path)
-            append_models_module(models_path, model_textures, models)
+            append_models_module(models_path, model_textures, models,
+                                 replace=replace)
         else:
             write_models_module(models_path, model_textures, models)
 

@@ -19,9 +19,11 @@ nothing is fetched at runtime:
   `atob` → `Uint8Array` → `AudioContext.decodeAudioData`.
 - `js/assets/models.js` — `RC.assets.models.<name>` holds packed model
   geometry (base64 typed arrays) and `RC.assets.modelTextures.<name>` the
-  raw RGBA colormaps; `RC.assets.buildModel(name, options)` builds a
-  `THREE.Group` (options.tint / options.recolor recolor the colormap per
-  instance). The model files under `js/models/` build these when the script
+  colormaps (raw RGBA or JPEG data URLs); `RC.assets.buildModel(name,
+  options)` builds a `THREE.Group` (options.tint / options.recolor recolor
+  a raw RGBA colormap per instance; JPEG-colormap models take per-instance
+  color through `material.color` instead). The model files under
+  `js/models/` build these when the script
   is loaded and fall back to their primitive builders until index.html
   includes it.
 
@@ -33,10 +35,12 @@ The source folder holds `textures/` (jpg/png), `sounds/` (ogg/mp3/wav/m4a)
 and `models/` (GLB + colormaps + `bake.json`, see the Models section).
 Images are downscaled to 512 px and re-encoded as JPEG (quality 82) when
 Pillow is installed; sounds are packed unchanged; model colormaps are
-resized to 256 px raw RGBA, with repeat wrapping for atlases whose UVs leave
-the 0..1 range. Packed total: **5.70 MB** (base64 included; the packer's
-soft warning triggers above 5 MB — the three child models added ~0.8 MB),
-still a few MB so `file://` load stays fast.
+resized to 256 px raw RGBA (cars and characters now use 512 px JPEG), with
+repeat wrapping for atlases whose UVs leave the 0..1 range. Packed total:
+**7.0 MB** (base64 included; the packer's soft warning triggers above
+5 MB — it already did before the car replacement at 6.0 MB; the realistic
+car scans add ~1.0 MB net over the toy kit they replace), still a few MB
+so `file://` load stays fast.
 
 ## Textures (ambientCG — all CC0 1.0)
 
@@ -67,7 +71,7 @@ Direct file URLs follow the pattern
 `https://opengameart.org/sites/default/files/<file>` (URL-encoded spaces).
 CC0 1.0 deed: https://creativecommons.org/publicdomain/zero/1.0/.
 
-## Models (Kenney — all CC0 1.0)
+## Models (all CC0 1.0)
 
 Packed as base64 geometry plus colormaps in `js/assets/models.js`
 (`RC.assets.models.<name>`, built at runtime with `RC.assets.buildModel`).
@@ -75,28 +79,42 @@ Regenerate with `python3 tools/pack-assets.py <source-folder>`; new models
 can instead be merged into the existing `js/assets/models.js` without
 rewriting it (`python3 tools/pack-assets.py <source-folder> --append`:
 existing entries keep their exact lines, names that already exist are
-skipped, textures/ and sounds/ are refused in that mode); the source
-folder holds `models/` with the GLB files, their `Textures/colormap.png`
-and a `bake.json` that lists, per GLB, the output names with an optional
-baked animation pose, a uniform scale to meters, an optional triangle
-decimation target and an optional colormap size and format. Character
-geometry is simplified with gltfpack (edge-collapse, `-slb -vpf -vtf
--vnf`) before packing — vertex-clustering decimation in the packer is
-available but destroys thin features (forearms, shins, faces) at game
-viewing distances. Colormaps come in two formats: raw RGBA (recolorable
-per instance via options.recolor — used for cars) and JPEG data URL
-(sharper at 512px and smaller than raw 256px — used for characters, which
-do not recolor; pre-loaded at script parse, materials built before load
-are updated when the image arrives). Characters are static poses (CPU
-skinning for rigged models, scene-root transforms for rigid node-animated
-models); joints and animations are not shipped. All models face -Z with
-their origin at the ground center. Embedded (bufferView) glTF images are
-extracted for the colormap; URI-based images are resolved relative to the
-GLB.
+skipped; add `--replace` to overwrite same-named entries and prune
+colormaps no model references anymore; textures/ and sounds/ are refused
+in that mode); the source folder holds `models/` with the GLB files and a
+`bake.json` that lists, per GLB, the output names with an optional baked
+animation pose, a uniform scale to meters, an optional triangle decimation
+target and an optional colormap size and format. Character geometry is
+simplified with gltfpack (edge-collapse, `-slb -vpf -vtf -vnf`) before
+packing — vertex-clustering decimation in the packer is available but
+destroys thin features (forearms, shins, faces) at game viewing distances.
+The cars are mint.gg photogrammetry scans pre-processed by
+`tools/prep-mint-car.py` (splits the welded mesh into body / body-paint /
+wheel-* / taillight-* nodes, re-origins the wheels, classifies paint vs
+trim vs taillight triangles by sampling the diffuse, neutralizes paint
+texels to gray luminance, and decimates per component before the split so
+the split primitives keep identical boundary vertices); per-instance car
+paint then goes through `material.color` on the body-paint mesh, not
+through colormap recolor. Colormaps come in two formats: raw RGBA
+(recolorable per instance via options.recolor) and JPEG data URL (sharper
+at 512px and smaller than raw 256px — used for characters and cars;
+pre-loaded at script parse, materials built before load are updated when
+the image arrives, keeping any per-instance color set meanwhile).
+Characters are static poses (CPU skinning for rigged models, scene-root
+transforms for rigid node-animated models); joints and animations are not
+shipped. All models face -Z with their origin at the ground center.
+Embedded (bufferView) glTF images are extracted for the colormap;
+URI-based images are resolved relative to the GLB. Material
+emissiveFactor (+ KHR_materials_emissive_strength) on rigid primitives is
+carried into the packed emissive fields (the cars' taillights).
 
 | Packed as | Source page | Author | Licence | Credit required |
 |---|---|---|---|---|
-| `sedan`, `van`, `ambulance`, `firetruck`, `police` (Kenney Car Kit 3.1: `sedan.glb`, `van.glb`, `ambulance.glb`, `firetruck.glb`, `police.glb` + shared `colormap.png`) | https://kenney.nl/assets/car-kit | Kenney (www.kenney.nl) | CC0 1.0 (checked on the source page and in `License.txt` inside the archive) | None required |
+| `sedan` (Mint `1990s-family-sedan`: metallic green four-door sedan; prepped by tools/prep-mint-car.py — separable wheels, paint split for per-instance tint, ~9.8k tris, 512px JPEG colormap, scaled to 4.48 m) | https://mint.gg/free-3d-models/1990s-family-sedan | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page: https://creativecommons.org/publicdomain/zero/1.0/) | None required |
+| `van` (Mint `blue-minivan`: blue minivan with roof rails; separable wheels, ~9.8k tris, scaled to 4.36 m) | https://mint.gg/free-3d-models/blue-minivan | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `ambulance` (Mint `white-ambulance`: white box-body ambulance with red stripe and roof light bar; separable wheels, ~10k tris, scaled to 4.28 m) | https://mint.gg/free-3d-models/white-ambulance | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `police` (Mint `black-and-white-police-car`: black-and-white patrol sedan with push bumper and roof light bar; separable wheels, ~9.9k tris, scaled to 4.63 m) | https://mint.gg/free-3d-models/black-and-white-police-car | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `firetruck` (Mint `aerial-ladder-fire-truck`: red aerial ladder engine; wheels welded into the body mesh, so it ships without wheel nodes — static wheels, a documented stopgap; ~9.1k tris, scaled to 6.09 m) | https://mint.gg/free-3d-models/aerial-ladder-fire-truck | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 | `character-dad` (Mint `realistic-human`: standing adult male, white long-sleeve shirt, dark navy trousers, black shoes; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap) | https://mint.gg/free-3d-models/realistic-human | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page: https://creativecommons.org/publicdomain/zero/1.0/) | None required |
 | `character-dad-seated` (Mint `man-sitting-on-chair`: seated adult male, green crew-neck sweater, faded blue jeans, brown shoes; no chair mesh; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap) | https://mint.gg/free-3d-models/man-sitting-on-chair | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 | `character-ped-m` (Mint `man-in-casual-clothes`: standing adult male in casual clothes; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap) | https://mint.gg/free-3d-models/man-in-casual-clothes | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
@@ -105,13 +123,10 @@ GLB.
 | `character-kid-b` (Mint `realistic-kid`: standing child in a t-shirt, trousers and sneakers; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap, baked to 1.41 m) | https://mint.gg/free-3d-models/realistic-kid | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 | `character-kid-c` (Mint `kid-basketball-player`: standing child in play clothes holding a basketball in front; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap, baked to 1.50 m) | https://mint.gg/free-3d-models/kid-basketball-player | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 
-Note: Mint generates these models with AI (per reviewer note, T-219). The
+Note: Mint generates these models with AI (per reviewer note). The
 CC0 dedication applies to the generated output.
 
-Kenney download mechanics: the asset page carries `data-download-id` (hex of
-`assets/<slug>`); `GET https://kenney.nl/download-link/<hex-id>` with a
-`Referer` header for the asset page returns JSON `{"url": ...}` with a
-short-lived signed download link. Mint download mechanics: `GET
+Mint download mechanics: `GET
 https://mint.gg/free-3d-models/download/<slug>.glb` returns the GLB
 directly (a 307 redirect to cdn.mint.gg — follow redirects; a browser
 User-Agent and a `Referer` header for the model page may be required),
