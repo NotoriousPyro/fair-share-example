@@ -299,8 +299,12 @@ RC.daycycle = (function () {
   }
 
   function tick(now) {
-    if (external) return;
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+    /* Once the shell owns the clock (update called externally) this loop
+       never advances it, but keeps applying the frozen state every frame
+       so the scene stays composed, weather mix included, instead of
+       falling back to whatever other module writes last. */
+    if (external) { step(0); return; }
     if (!last) last = now;
     var dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
     last = now;
