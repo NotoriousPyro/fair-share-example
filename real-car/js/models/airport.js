@@ -270,6 +270,10 @@
     g.add(cap(box(cd, 0.18, 5, mat('#b8b4a8', 0.7), -W / 2 - cd / 2, 3.4, 0)));
     g.add(cyl(0.09, 3.4, mat('#9a968c', 0.6), -W / 2 - cd + 0.15, 0, -2, 6));
     g.add(cyl(0.09, 3.4, mat('#9a968c', 0.6), -W / 2 - cd + 0.15, 0, 2, 6));
+    /* Keep the lettering legible under the normal night lighting. */
+    if (models.buildings && models.buildings.tintPaleBuilding) {
+      models.buildings.tintPaleBuilding(g);
+    }
     /* TERMINAL sign above the door, facing -X (the road side) */
     var sign = facePlane(6, 1.2, signMat('TERMINAL', '#1f3a5f', '#ffffff'), -W / 2 - 0.07, 4.7, 0);
     sign.rotation.y = -Math.PI / 2;
@@ -313,6 +317,13 @@
     g.add(beacon);
     /* entrance door at the base, on -X (toward the terminal/apron) */
     g.add(door(1.2, 2.4, '#44546a', '-x', 6, 6, 0));
+    /* Pale shaft reads dark at night like the terminal and the houses:
+       the same buildings.js hook T-365 used for the terminal. The beacon
+       keeps its emissive red either way (the tint multiplies diffuse
+       only), so it still marks the tower after dark. */
+    if (models.buildings && models.buildings.tintPaleBuilding) {
+      models.buildings.tintPaleBuilding(g);
+    }
     g.userData.doorSide = '-x';
     var done = finish(g, 'control-tower');
     /* nominal size + documented overhang, the same pattern as the
