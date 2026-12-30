@@ -288,6 +288,8 @@ RC.carLod = (function () {
     var mesh = new THREE.InstancedMesh(
       twin.geometry.clone(), twin.material.clone(), capacity);
     mesh.name = 'traffic-sedan-lod-batch';
+    /* Render-only proxy: scene rays must use the original car meshes. */
+    mesh.raycast = function () {};
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     /* Each instance is frustum-tested below; a sphere for the whole batch
      * would either cull visible cars or draw the whole map. */
@@ -310,7 +312,9 @@ RC.carLod = (function () {
       batchFrustum.setFromProjectionMatrix(batchProjection);
       for (var i = 0; i < entries.length; i++) {
         var e = entries[i], twin = e.twin;
-        if (!twin || e.group.name !== 'traffic-sedan' || !e.far ||
+        /* a burnt-out car has another material: it keeps its own draw */
+        if (!twin || twin.material !== twin.userData.lodMaterial ||
+            e.group.name !== 'traffic-sedan' || !e.far ||
             e.group === driven || !twin.visible ||
             !twin.layers.test(camera.layers) || !hierarchyVisible(twin, scene)) continue;
         twin.updateWorldMatrix(true, false);
@@ -338,6 +342,7 @@ RC.carLod = (function () {
         var old = b.mesh;
         var grown = new THREE.InstancedMesh(b.geometry, b.material, list.length * 2);
         grown.name = old.name;
+        grown.raycast = old.raycast;
         grown.castShadow = old.castShadow;
         grown.receiveShadow = old.receiveShadow;
         grown.renderOrder = old.renderOrder;
@@ -384,6 +389,7 @@ RC.carLod = (function () {
       if (o.material) o.material.dispose();
     });
     mesh.visible = false;
+    mesh.userData.lodMaterial = mesh.material;
     /* All full-detail content moves under one sub-group at the group
      * origin, so a single visibility flag swaps the whole car. Effects
      * marked lodPersistent stay outside so they show in both versions;
@@ -473,6 +479,10 @@ RC.carLod = (function () {
     r.render = function (scene, camera) {
       evaluate(camera, scene);
       orig(scene, camera);
+      /* the shared draw is for the picture only: shots and everything
+       * else that looks at the scene find each car's own twin */
+      restoreBatched();
+      for (var key in batches) batches[key].mesh.visible = false;
     };
     wrapped = true;
   }
@@ -485,7 +495,7 @@ RC.carLod = (function () {
   }
   function update() {
     installWrap();
-    evaluate(RC.camera && RC.camera.camera, RC.core && RC.core.scene);
+    evaluate(RC.camera && RC.camera.camera, null);
   }
 
   return { attach: attach, update: update };
