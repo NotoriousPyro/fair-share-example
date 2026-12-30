@@ -184,13 +184,33 @@
    * tint covers the facade texture and merged vertex colors alike. */
   var NIGHT_WALL = 0.55;
   var nightUniform = { value: 0 };
-  function nightShader(shader) {
+  function tintWalls(shader, scale) {
     shader.uniforms.nightMix = nightUniform;
     shader.fragmentShader = 'uniform float nightMix;\n' +
       shader.fragmentShader.replace('#include <color_fragment>',
         '#include <color_fragment>\n\tdiffuseColor.rgb *= mix(1.0, ' +
-        NIGHT_WALL.toFixed(2) + ', nightMix);');
+        scale.toFixed(2) + ', nightMix);');
   }
+  function nightShader(shader) {
+    tintWalls(shader, NIGHT_WALL);
+  }
+
+  /* The pale clinic and terminal need a deeper night tint to match the
+     houses. Use a distinct compile hook so Three caches the two shaders
+     separately, including for the clinic's far Lambert materials. */
+  function paleWallShader(shader) {
+    tintWalls(shader, 0.29);
+  }
+
+  function tintPaleBuilding(group) {
+    group.traverse(function (o) {
+      if (!o.isMesh) return;
+      var materials = Array.isArray(o.material) ? o.material : [o.material];
+      materials.forEach(function (m) { m.onBeforeCompile = paleWallShader; });
+    });
+    return group;
+  }
+
   function setNight(k) {
     if (k === nightUniform.value) return;
     nightUniform.value = k;
@@ -802,7 +822,7 @@
   }
 
   function clinic() {
-    return buildingLOD('clinic', clinicLevel);
+    return tintPaleBuilding(buildingLOD('clinic', clinicLevel));
   }
 
   function clinicLevel(band) {
@@ -970,6 +990,7 @@
     airportHangar: airportHangar,
     clinic: clinic,
     house: house,
+    tintPaleBuilding: tintPaleBuilding,
     setNight: setNight
   };
 })();
