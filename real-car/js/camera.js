@@ -75,6 +75,10 @@ RC.camera = (function () {
   var raycaster = null;
   var rayCandidates = null;
   var candidateTimer = 0;
+  var vehicleRay = null;
+  var vehicleInverse = null;
+  var vehicleBox = null;
+  var vehicleHit = null;
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
@@ -178,10 +182,46 @@ RC.camera = (function () {
     });
   }
 
+  /* Nearest hit along the obstacle ray against a traffic vehicle's own
+     oriented bounds. Packed body triangles can sit below their measured
+     roof line, so a mesh-only ray can pass over a vehicle whose roof still
+     fills the chase view. */
+  function vehicleRayDistance(carPos, maxDistance) {
+    if (!RC.traffic || !RC.traffic.vehicles) return Infinity;
+    if (!vehicleRay) {
+      vehicleRay = new THREE.Ray();
+      vehicleInverse = new THREE.Matrix4();
+      vehicleBox = new THREE.Box3();
+      vehicleHit = new THREE.Vector3();
+    }
+    var nearest = Infinity;
+    var vehicles = RC.traffic.vehicles;
+    for (var i = 0; i < vehicles.length; i++) {
+      var v = vehicles[i];
+      if (v.dead || !v.mesh || !v.mesh.visible || !v.mesh.userData) continue;
+      var size = v.mesh.userData.size;
+      if (!size || !(size.x > 0) || !(size.z > 0) || !(size.height > 0)) continue;
+      var e = v.mesh.matrixWorld.elements;
+      var dx = e[12] - carPos.x, dz = e[14] - carPos.z;
+      var reach = maxDistance + Math.max(size.x, size.z);
+      if (dx * dx + dz * dz > reach * reach) continue;
+      vehicleInverse.copy(v.mesh.matrixWorld).invert();
+      vehicleRay.copy(raycaster.ray).applyMatrix4(vehicleInverse);
+      vehicleBox.min.set(-size.x / 2, 0, -size.z / 2);
+      vehicleBox.max.set(size.x / 2, size.height, size.z / 2);
+      var hit = vehicleRay.intersectBox(vehicleBox, vehicleHit);
+      if (!hit) continue;
+      hit.applyMatrix4(v.mesh.matrixWorld);
+      var distance = hit.distanceTo(raycaster.ray.origin);
+      if (distance <= maxDistance && distance < nearest) nearest = distance;
+    }
+    return nearest;
+  }
+
   /* Horizontal distance the camera may keep this frame: the full tuning
      distance, shortened only when the view ray from the car hits a real
-     obstacle first. Returns the target distance (easing happens in the
-     caller). */
+     obstacle or a vehicle's bounds first. Returns the target distance
+     (easing happens in the caller). */
   function obstacleLimitedDistance(carState, camAngleNow) {
     var d = tuning.chaseDistance;
     if (!raycaster || !rayCandidates || !rayCandidates.length) return d;
@@ -195,9 +235,12 @@ RC.camera = (function () {
     raycaster.near = 0;
     raycaster.far = fullLen + 0.3;
     var hits = raycaster.intersectObjects(rayCandidates, false);
-    if (!hits.length || hits[0].distance >= fullLen) return d;
+    var hitDistance = hits.length ? hits[0].distance : Infinity;
+    var vehicleDistance = vehicleRayDistance(carState.pos, fullLen + 0.3);
+    if (vehicleDistance < hitDistance) hitDistance = vehicleDistance;
+    if (hitDistance >= fullLen) return d;
     /* hit at ray distance r sits at horizontal distance r * d / fullLen */
-    return Math.max(MIN_DIST, hits[0].distance * d / fullLen - PULL_MARGIN);
+    return Math.max(MIN_DIST, hitDistance * d / fullLen - PULL_MARGIN);
   }
 
   function chaseLookTarget(carState, outLook) {
