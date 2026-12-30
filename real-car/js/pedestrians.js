@@ -568,6 +568,7 @@ RC.pedestrians = (function () {
 
   var walkers = [];        /* live walker records */
   var occupied = {};       /* slot id -> true while a walker holds it */
+  var bailoutSerial = 0;
   var routes = null;       /* [{ route, slots: [slotId...] }] lazy cache */
   var lastShots = null;    /* shotsFired baseline for the flee watch */
   var time = 0;
@@ -1028,13 +1029,14 @@ RC.pedestrians = (function () {
       maxSwing: root.name === 'pedestrian-1' ? 0.32 : 0.55 };
   }
 
-  function buildWalker(slotId, entry, wpIndex, x, z) {
+  function buildWalker(slotId, entry, wpIndex, x, z, role) {
     var route = entry.route;
     var characters = RC.models && RC.models.characters;
     if (!characters || typeof characters.pedestrian !== 'function') {
       return null;
     }
-    var officer = hash01(slotId + '|officer') < OFFICER_SHARE;
+    var officer = role ? role === 'officer' :
+      hash01(slotId + '|officer') < OFFICER_SHARE;
     /* Officers walk as the realistic packed figure in a dark uniform:
        the packed colormap is repainted once into a shared dark-navy
        texture (green and blue cloth pixels become navy, skin stays),
@@ -1858,6 +1860,43 @@ RC.pedestrians = (function () {
       }
       return;
     }
+    if (w.bailout) {
+      var bail = w.bailout;
+      if (!bail.arrived) {
+        var bTarget = bail.points[bail.index];
+        var bx = bTarget.x - w.x, bz = bTarget.z - w.z;
+        var bd = Math.sqrt(bx * bx + bz * bz);
+        var bStep = Math.min(RUN_SPEED * dt, bd);
+        if (bd > 0.0001) {
+          w.x += bx / bd * bStep;
+          w.z += bz / bd * bStep;
+          faceToward(w, bx, bz);
+        }
+        if (bStep >= bd - 0.0001) {
+          w.x = bTarget.x; w.z = bTarget.z;
+          bail.index++;
+          if (bail.index >= bail.points.length) bail.arrived = true;
+        } else {
+          w.phase += RUN_SPEED * dt * BOB_RATE;
+        }
+      } else {
+        bail.stop = Math.min(1, bail.stop + dt * 5);
+      }
+      var settle = bail.arrived ? 1 - bail.stop : 1;
+      w.groundY = surfaceY(w.x, w.z);
+      w.root.position.set(w.x,
+        w.groundY + Math.abs(Math.sin(w.phase)) * BOB_HEIGHT * settle, w.z);
+      if (w.rig) {
+        var bSwing = Math.sin(w.phase) *
+          Math.min(0.55, w.rig.maxSwing || 0.55) * settle;
+        w.rig.legL.rotation.x = bSwing;
+        w.rig.legR.rotation.x = -bSwing;
+        w.rig.armL.rotation.x = -bSwing * 0.7;
+        w.rig.armR.rotation.x = bSwing * 0.7;
+      }
+      w.age += dt;
+      return;
+    }
     var fleeing = time < w.fleeUntil;
     var speed = fleeing ? RUN_SPEED : WALK_SPEED;
     var leanTarget = fleeing ? FLEE_LEAN : 0;
@@ -2003,7 +2042,7 @@ RC.pedestrians = (function () {
       var w = walkers[i];
       if (w.down) continue;
       if (dist2(w.x, w.z, x, z) <= FLEE_RADIUS * FLEE_RADIUS) {
-        if (w.fleeUntil <= time) {
+        if (w.fleeUntil <= time && !w.bailout) {
           /* Score both complete paths, not one waypoint: corners,
              crossings and walk-offs must flee away too. */
           w.fleeX = x;
@@ -2175,6 +2214,65 @@ RC.pedestrians = (function () {
     contacts.instanceMatrix.needsUpdate = true;
   }
 
+  /* A burning car's driver leaves from the left door and clears the
+   * blast area before standing still. The walker list owns his contacts,
+   * blast response and round-reset disposal like every other person. */
+  function bailOut(x, z, heading, officer) {
+    var sc = scene();
+    if (!sc) return null;
+    if (walkers.length >= MAX_WALKERS) {
+      var drop = -1, dropD = -1;
+      for (var i = 0; i < walkers.length; i++) {
+        if (walkers[i].bailout) continue;
+        var d2 = dist2(walkers[i].x, walkers[i].z, x, z);
+        if (d2 > dropD) { drop = i; dropD = d2; }
+      }
+      if (drop < 0) return null;
+      removeWalker(drop);
+    }
+    var dx = -Math.cos(heading), dz = Math.sin(heading);
+    var fx = -Math.sin(heading), fz = -Math.cos(heading);
+    var sx = x + dx * 1.3, sz = z + dz * 1.3;
+    var mx = x - fx * 3 + dx * 1.3, mz = z - fz * 3 + dz * 1.3;
+    var rx = fx, rz = fz, lx = dx, lz = dz, baseX = x, baseZ = z, cls = 'street';
+    var nr = RC.world && typeof RC.world.nearestRoad === 'function' ?
+      RC.world.nearestRoad({ x: x, z: z }) : null;
+    if (nr && nr.point && nr.tangent) {
+      baseX = nr.point.x; baseZ = nr.point.z;
+      cls = nr['class'] || cls;
+      rx = nr.tangent.x; rz = nr.tangent.z;
+      if (rx * fx + rz * fz < 0) { rx = -rx; rz = -rz; }
+      lx = rz; lz = -rx;
+    }
+    var half = roadWidth(cls) / 2;
+    var offset = (cls === 'street' || cls === 'arterial') ? half + CURB_W / 2 :
+      cls === 'country' ? half + SHOULDER_W / 2 : Math.max(0.5, half - 0.5);
+    var carLat = (x - baseX) * lx + (z - baseZ) * lz;
+    var side = carLat >= 0 ? 1 : -1;
+    var delta = side * offset - carLat;
+    var back = Math.max(3, Math.sqrt(Math.max(0, 8.7 * 8.7 - delta * delta)));
+    var tx = x, tz = z;
+    for (var attempt = 0; attempt < 10; attempt++) {
+      tx = baseX + lx * side * offset - rx * back;
+      tz = baseZ + lz * side * offset - rz * back;
+      if ((cls !== 'street' && cls !== 'arterial') || surfaceY(tx, tz) === SIDEWALK_Y) break;
+      back += 1;
+    }
+    var route = { class: cls, waypoints: [
+      { x: sx, z: sz }, { x: mx, z: mz }, { x: tx, z: tz }
+    ] };
+    var id = 'bailout-' + (++bailoutSerial);
+    var w = buildWalker(id, { route: route }, 0, sx, sz,
+      officer ? 'officer' : 'civilian');
+    if (!w) return null;
+    w.bailout = { points: route.waypoints.slice(1), index: 0,
+      arrived: false, stop: 0 };
+    walkers.push(w);
+    occupied[id] = true;
+    sc.add(w.root);
+    return w;
+  }
+
   /* ---- the interface ---------------------------------------------- */
 
   function update(dt) {
@@ -2224,7 +2322,7 @@ RC.pedestrians = (function () {
         removeWalker(i);
         continue;
       }
-      if (walkers.length >= MAX_WALKERS && w.age > RECYCLE_AGE && !seen &&
+      if (!w.bailout && walkers.length >= MAX_WALKERS && w.age > RECYCLE_AGE && !seen &&
           (d2 > RECYCLE_AFTER * RECYCLE_AFTER ||
            (!ahead && d2 > RECYCLE_BEHIND * RECYCLE_BEHIND))) {
         removeWalker(i);
@@ -2247,9 +2345,11 @@ RC.pedestrians = (function () {
     walkers = [];
     if (contacts) contacts.count = 0;
     occupied = {};
+    bailoutSerial = 0;
     lastShots = null;
     time = 0;
   }
 
-  return { update: update, reset: reset, rigWalker: rigWalker, blast: blast };
+  return { update: update, reset: reset, rigWalker: rigWalker, blast: blast,
+    bailOut: bailOut };
 })();
