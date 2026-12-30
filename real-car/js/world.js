@@ -831,20 +831,33 @@ RC.world = (function () {
         if (!o.isMesh || !o.userData || !o.userData.arc) return;
         var arc = o.userData.arc, ids = o.userData.nodes;
         var h = graph.nodes[ids[0]].class === 'highway' ? ids[0] : ids[ids.length - 1];
-        var dx = graph.nodes[h].x - shoulder - arc.x;
-        var side = graph.nodes[ids[1]].z < arc.z ? -1 : 1;
-        var inset = o.userData.width / 2 - 0.1;
+        /* Walk the actual strip from the highway, clipping the first
+           segment of each stripe at the shoulder. */
+        var edgeX = graph.nodes[h].x - shoulder;
+        var pos = o.geometry.attributes.position;
+        var fromHighway = ids[0] === h;
+        var country = graph.nodes[fromHighway ? ids[ids.length - 1] : ids[0]];
+        var joinsRoad = Math.abs(graph.nodes[ids[1]].z) < Math.abs(country.z);
+        var inset = 0.1 / o.userData.width;
         var gap = openings[h] = {};
-        for (var sign = -1; sign <= 1; sign += 2) {
-          var r = arc.radius + sign * inset;
-          var start = Math.acos(dx / r);
-          var x = arc.x + dx, z = arc.z + side * r * Math.sin(start);
-          gap[sign < 0 ? 'inner' : 'outer'] = Math.abs(z - arc.z);
-          var steps = Math.ceil((Math.PI - start) * r / 3);
-          for (var j = 1; j <= steps; j++) {
-            var angle = start + (Math.PI - start) * j / steps;
-            var nx = arc.x + r * Math.cos(angle), nz = arc.z + side * r * Math.sin(angle);
-            quadPush(white, colWhite, x, z, nx, nz, 0, 0.15);
+        for (var side = 0; side < 2; side++) {
+          var x, z;
+          for (var j = 0; j < pos.count; j += 2) {
+            var base = fromHighway ? j : pos.count - 2 - j;
+            var a = base + side, b = base + 1 - side;
+            var nx = pos.getX(a) + (pos.getX(b) - pos.getX(a)) * inset;
+            var nz = pos.getZ(a) + (pos.getZ(b) - pos.getZ(a)) * inset;
+            /* End before the country junction or its continuing lane. */
+            if ((nx < arc.x && Math.abs(nz - country.z) < 4) ||
+                (joinsRoad && Math.abs(nx - country.x) <= 4)) break;
+            if (j && nx < edgeX) {
+              if (x >= edgeX) {
+                z += (nz - z) * (edgeX - x) / (nx - x);
+                x = edgeX;
+                gap[side ? 'inner' : 'outer'] = Math.abs(z - arc.z);
+              }
+              quadPush(white, colWhite, x, z, nx, nz, 0, 0.15);
+            }
             x = nx; z = nz;
           }
         }
