@@ -105,7 +105,9 @@
  *   through the same onShot hook (no crime report, no player-car
  *   impact — those belong to the car the player drives). That is left
  *   for somebody who steps out too late: traffic asks roomAhead() and
- *   brakes for a walker on the road ahead of it.
+ *   brakes for a walker on the road ahead of it. For somebody lying on
+ *   the road it asks lyingOnRoad() and drives round them; a car that
+ *   cannot shoves the body aside as the player's car does.
  *
  * Determinism: no Math.random anywhere. Every draw is an fnv1a hash of
  * a stable slot id (the same PRNG convention as the data files), so
@@ -2340,6 +2342,14 @@ RC.pedestrians = (function () {
     };
   }
 
+  function trafficHalfSize(v) {
+    var size = v.mesh.userData && v.mesh.userData.size;
+    return {
+      across: (size ? size.x : 1.8) / 2 + WALKER_RADIUS,
+      along: (size ? size.z : 4.4) / 2 + WALKER_RADIUS
+    };
+  }
+
   /* A blood-splat mark from the shared module, kept in the victim's
      local space so it tips over with the body instead of hanging in
      the air — the same convention the weapons module uses. */
@@ -2429,7 +2439,7 @@ RC.pedestrians = (function () {
      crime report and no player-car impact — those belong to the car the
      player drives. Traffic brakes for people ahead (roomAhead), so
      this is for one who steps out too late for it to stop. Bodies
-     already down are skipped. */
+     already down are for carsShoveBodies. */
   function trafficCarHits() {
     var list = RC.traffic && RC.traffic.vehicles;
     if (!list) return;
@@ -2446,11 +2456,7 @@ RC.pedestrians = (function () {
       /* traffic convention: forward = (fx, fz), right = (-fz, fx) */
       var sign = speed < 0 ? -1 : 1;
       var dirX = fx * sign, dirZ = fz * sign;
-      var size = v.mesh.userData && v.mesh.userData.size;
-      var half = {
-        across: (size ? size.x : 1.8) / 2 + WALKER_RADIUS,
-        along: (size ? size.z : 4.4) / 2 + WALKER_RADIUS
-      };
+      var half = trafficHalfSize(v);
       var hitAny = false;
       for (var i = 0; i < walkers.length; i++) {
         var w = walkers[i];
@@ -2549,52 +2555,86 @@ RC.pedestrians = (function () {
     }
   }
 
+  function settled(w) {
+    return w.down && !w.dead && w.fall && time - w.downAt >= FALL_SECONDS;
+  }
+
   /* A car never drives through a body on the ground: it shoves it ahead
-     and off to the side, and loses a little speed each time. */
-  function shoveBodies() {
-    var cst = RC.car && RC.car.state;
-    var pst = RC.player && RC.player.state;
-    if (!cst || !cst.pos || !pst || pst.mode !== 'driving') return;
-    var speed = cst.speed || 0;
-    if (Math.abs(speed) < 0.2) return;
-    var sign = speed < 0 ? -1 : 1;
-    var half = carHalfSize();
-    var sinH = Math.sin(cst.heading), cosH = Math.cos(cst.heading);
+     and off to the side. (dirX, dirZ) is the way the car moves, half its
+     half extents. Says whether it met one afresh. */
+  function shoveBodies(x, z, dirX, dirZ, speed, half) {
+    var met = false;
     for (var i = 0; i < walkers.length; i++) {
       var w = walkers[i];
-      if (!w.down || w.dead || !w.fall) continue;
-      if (time - w.downAt < FALL_SECONDS) continue;   /* still falling */
+      if (!settled(w)) continue;
       /* the feet are the root; the head lies a body length along the fall */
       var fx = w.fall.dx * 0.85, fz = w.fall.dz * 0.85;
-      var dx = w.x + fx - cst.pos.x, dz = w.z + fz - cst.pos.z;
-      var along = (dx * -sinH + dz * -cosH) * sign;
-      var across = dx * cosH + dz * -sinH;
-      var reachA = Math.abs(fx * -sinH + fz * -cosH);
-      var reachS = Math.abs(fx * cosH + fz * -sinH);
+      var dx = w.x + fx - x, dz = w.z + fz - z;
+      var along = dx * dirX + dz * dirZ;
+      var across = dx * -dirZ + dz * dirX;
+      var reachA = Math.abs(fx * dirX + fz * dirZ);
+      var reachS = Math.abs(fx * -dirZ + fz * dirX);
       var deep = half.along + reachA - along;
       var beside = half.across + reachS - Math.abs(across);
       if (deep < 0 || beside < 0 || along < -half.along - reachA) continue;
       var out = across >= 0 ? 1 : -1;
       var push = 0, aside = 0;
-      if (deep < 1 + Math.abs(speed) * 0.06) push = deep;   /* met by the front */
-      else aside = Math.min(0.3, beside);                   /* under the flank */
-      w.x += -sinH * sign * push + cosH * out * aside;
-      w.z += -cosH * sign * push - sinH * out * aside;
+      if (deep < 1 + speed * 0.06) push = deep;   /* met by the front */
+      else aside = Math.min(0.3, beside);         /* under the flank */
+      w.x += dirX * push - dirZ * out * aside;
+      w.z += dirZ * push + dirX * out * aside;
       w.root.position.x = w.x;
       w.root.position.z = w.z;
       if (!push) continue;
-      var sx = -sinH * sign + cosH * out * 0.6, sz = -cosH * sign - sinH * out * 0.6;
+      var sx = dirX - dirZ * out * 0.6, sz = dirZ + dirX * out * 0.6;
       var len = Math.sqrt(sx * sx + sz * sz);
-      var fresh = !(w.fall.slide > Math.abs(speed) * 0.5);
+      var fresh = !(w.fall.slide > speed * 0.5);
       w.fall.sx = sx / len;
       w.fall.sz = sz / len;
-      w.fall.slide = Math.max(2, Math.abs(speed) * 1.25);
+      w.fall.slide = Math.max(2, speed * 1.25);
       if (fresh) {
         w.fall.room = throwRoom(w, w.fall.sx, w.fall.sz);
+        met = true;
+      }
+    }
+    return met;
+  }
+
+  function carsShoveBodies() {
+    if (!walkers.some(settled)) return;
+    var cst = RC.car && RC.car.state;
+    var pst = RC.player && RC.player.state;
+    if (cst && cst.pos && pst && pst.mode === 'driving' && Math.abs(cst.speed || 0) >= 0.2) {
+      var sign = cst.speed < 0 ? -1 : 1;
+      if (shoveBodies(cst.pos.x, cst.pos.z, -Math.sin(cst.heading) * sign,
+          -Math.cos(cst.heading) * sign, Math.abs(cst.speed), carHalfSize())) {
         cst.speed *= 0.85;
         cst.contact = true;
       }
     }
+    var list = (RC.traffic && RC.traffic.vehicles) || [];
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i];
+      if (!v || v.dead || !v.mesh || !(Math.abs(v.speed) >= 0.2)) continue;
+      var way = v.speed < 0 ? -1 : 1;
+      if (shoveBodies(v.x, v.z, v.fx * way, v.fz * way, Math.abs(v.speed),
+          trafficHalfSize(v))) v.speed *= 0.85;
+    }
+  }
+
+  /* People lying on the roadway, for traffic to drive round: each keeps
+     one entry, with the middle of the body. */
+  function lyingOnRoad() {
+    var list = [];
+    for (var i = 0; i < walkers.length; i++) {
+      var w = walkers[i];
+      if (!settled(w) || !(w.groundY < 0.08)) continue;
+      var spot = w.lying || (w.lying = { wreck: true, person: true });
+      spot.x = w.x + w.fall.dx * 0.85;
+      spot.z = w.z + w.fall.dz * 0.85;
+      list.push(spot);
+    }
+    return list;
   }
 
   /* ---- the interface ---------------------------------------------- */
@@ -2661,7 +2701,7 @@ RC.pedestrians = (function () {
     }
     carHits();
     trafficCarHits();
-    shoveBodies();
+    carsShoveBodies();
     updateCarBlood();
     updateContacts(sc);
   }
@@ -2684,6 +2724,7 @@ RC.pedestrians = (function () {
     time = 0;
   }
 
-  return { update: update, reset: reset, rigWalker: rigWalker, blast: blast,
-    bailOut: bailOut, roomAhead: roomAhead };
+  return { update: update, reset: reset, rigWalker: rigWalker,
+    restPoses: REST_POSES, blast: blast,
+    bailOut: bailOut, roomAhead: roomAhead, lyingOnRoad: lyingOnRoad };
 })();

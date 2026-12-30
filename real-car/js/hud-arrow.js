@@ -21,10 +21,11 @@ RC.hud = RC.hud || {};
   var frame = 0;
   var projected = null;
   var cameraSpace = null;
+  var obstacleNodes = [];
   var obstacleRects = [];
   var obstaclesAt = 0;
-  var obstacleWidth = 0;
-  var obstacleHeight = 0;
+  var observer = null;
+  var observed = [];
 
   function hideArrow() {
     if (!arrow) return;
@@ -162,8 +163,7 @@ RC.hud = RC.hud || {};
     return { x: box.cx + dx * distance, y: box.cy + dy * distance };
   }
 
-  function readObstacles() {
-    var rects = [];
+  function findObstacles() {
     /* #player-enter-exit is player.js's phone Exit button, #dealership-choice
        is the dealership model panel and #btn-fire is weapons.js's Fire
        button: all three use ids (Fire carries no class at all) rather than
@@ -172,6 +172,21 @@ RC.hud = RC.hud || {};
     var nodes = document.querySelectorAll(
       '.dash, .objective, .top-right, .minimap, .touch, .hud-btn, .ctrl, #player-enter-exit, #dealership-choice, #btn-fire'
     );
+    /* The counter beside the stars comes back a moment after a pause and
+       pushes them aside, maybe after the arrow has its place for this frame.
+       The observer is called before the frame is drawn, so it moves away. */
+    if (!observer && window.ResizeObserver) observer = new ResizeObserver(updateArrow);
+    for (var i = 0; observer && i < nodes.length; i++) {
+      if (observed.indexOf(nodes[i]) >= 0) continue;
+      observed.push(nodes[i]);
+      observer.observe(nodes[i]);
+    }
+    return nodes;
+  }
+
+  /* measured anew each time: parts of the HUD move and come and go */
+  function readObstacles(nodes) {
+    var rects = [];
     for (var i = 0; i < nodes.length; i++) {
       var rect = nodes[i].getBoundingClientRect();
       if (!rect.width || !rect.height) continue;
@@ -266,13 +281,11 @@ RC.hud = RC.hud || {};
     dirY /= length;
 
     var now = performance.now();
-    if (now - obstaclesAt > 250 || obstacleWidth !== window.innerWidth ||
-        obstacleHeight !== window.innerHeight) {
-      obstacleRects = readObstacles();
+    if (now - obstaclesAt > 250) {
+      obstacleNodes = findObstacles();
       obstaclesAt = now;
-      obstacleWidth = window.innerWidth;
-      obstacleHeight = window.innerHeight;
     }
+    obstacleRects = readObstacles(obstacleNodes);
     if (!placeArrow(dirX, dirY)) {
       hideArrow();
       return;
