@@ -1382,6 +1382,7 @@ RC.weapons = (function () {
     preloadLamp: preloadLamp,
     update: update,
     fire: fire,
+    playGunshot: playGunshot,
     state: state,
     ammoState: ammoState,
     get shotAgeMs() { return nowMs() - lastFireAt; },
