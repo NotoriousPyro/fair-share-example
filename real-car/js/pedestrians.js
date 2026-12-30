@@ -75,10 +75,10 @@
  *   curb top, the road surface or the ground under the walker — the
  *   height follows the surface, mirroring roads.js), so a
  *   hit tips the figure over around the feet, and the module lifts the
- *   pivot through the fall (FALL_LIFT over FALL_SECONDS) so the lying
- *   body comes to rest on top of the surface instead of sinking
- *   through it — the weapons module animates the fall and
- *   guards repeats with userData.shotDown — and bystanders count as
+ *   pivot and eases the hinges into a measured resting pose over
+ *   FALL_SECONDS so the back, chest and limbs meet the surface; the
+ *   weapons module animates the fall and guards repeats with
+ *   userData.shotDown — and bystanders count as
  *   witnesses for the police rules. A hit walker stops walking and its
  *   userData.onShot hook starts a flee wave; independently, every
  *   increment of RC.weapons.state.shotsFired starts a flee wave for
@@ -127,8 +127,19 @@ RC.pedestrians = (function () {
   var EXIT_SECONDS = 45;     /* s failsafe for walking straight out of sight */
   var ROAD_Y = 0.02;         /* m, road surface height for street crossings */
   var FALL_SECONDS = 0.5;    /* s, the weapons module's fall duration */
-  var FALL_LIFT = 0.22;      /* m, pivot lift through the fall so the
-                                lying body rests on the surface, not in it */
+  var FALL_LIFT = 0.22;      /* m, fallback pivot lift for an unrigged figure */
+  /* Resting heights and hinge angles measured for each packed figure.
+     Side 1 falls forward onto the chest, -1 backward onto the back. */
+  var REST_POSES = {
+    'pedestrian-0': {
+      '1': { spine: -0.05, legs: 0, arms: 0.16, lift: 0.1823 },
+      '-1': { spine: 0.09, legs: -0.10, arms: -0.24, lift: 0.2249 }
+    },
+    'pedestrian-1': {
+      '1': { spine: -0.12, legs: 0.12, arms: 0.22, lift: 0.2200 },
+      '-1': { spine: 0.07, legs: -0.12, arms: -0.23, lift: 0.2059 }
+    }
+  };
 
   /* Spawn probability per slot, by road class: city busy, country
    * visibly fewer (proportionally random per road type). */
@@ -564,7 +575,7 @@ RC.pedestrians = (function () {
     /* the skirted variant shears its skirt tube when the legs split
        wide, so its swing caps lower; the trousered variant takes the
        full player-figure swing */
-    return { legL: legL, legR: legR, armL: armL, armR: armR,
+    return { spine: spine, legL: legL, legR: legR, armL: armL, armR: armR,
       maxSwing: root.name === 'pedestrian-1' ? 0.32 : 0.55 };
   }
 
@@ -634,6 +645,7 @@ RC.pedestrians = (function () {
       rig: rig,               /* limb bones of the walk rig, null when unrigged */
       down: false,
       downAt: 0,
+      fall: null,
       fleeUntil: 0,
       phase: hash01(slotId + '|phase') * Math.PI * 2,
       age: 0,
@@ -645,12 +657,25 @@ RC.pedestrians = (function () {
       x: x,
       z: z
     };
-    /* The hit reaction: stop walking (the weapons module tips the
-       figure over) and start a flee wave around the victim. */
-    root.userData.onShot = function () {
+    /* The hit reaction: stop walking, ease the limbs into their resting
+       pose and start a flee wave around the victim. */
+    root.userData.onShot = function (info) {
       walker.down = true;
       walker.downAt = time;
       root.position.y = walker.groundY; /* the fall starts from the surface */
+      var dx = info && info.x || 0, dz = info && info.z || 0;
+      var len = Math.sqrt(dx * dx + dz * dz) || 1;
+      dx /= len; dz /= len;
+      var facingX = -Math.sin(root.rotation.y), facingZ = -Math.cos(root.rotation.y);
+      var side = dx * facingX + dz * facingZ >= 0 ? 1 : -1;
+      var poses = REST_POSES[root.name];
+      var pose = poses && poses[side] ||
+        { spine: 0, legs: 0, arms: 0, lift: FALL_LIFT };
+      var from = {};
+      ['spine', 'legL', 'legR', 'armL', 'armR'].forEach(function (name) {
+        from[name] = walker.rig && walker.rig[name] ? walker.rig[name].rotation.x : 0;
+      });
+      walker.fall = { dx: dx, dz: dz, pose: pose, from: from };
       fleeWave(walker.x, walker.z);
     };
 
@@ -1090,13 +1115,30 @@ RC.pedestrians = (function () {
 
   /* ---- movement --------------------------------------------------- */
 
+  function restBone(w, name, target, k) {
+    var bone = w.rig && w.rig[name];
+    if (!bone || !w.fall) return;
+    var from = w.fall.from[name] || 0;
+    bone.rotation.x = from + (target - from) * k;
+  }
+
   function stepWalker(w, dt) {
     if (w.down) {
-      /* the weapons module tips the figure over around its origin;
-         lift the pivot through the fall so the lying body comes to
-         rest on the walking surface instead of sinking through it */
+      /* The root tips through the weapons module while the limbs ease
+         into the measured resting pose and the body meets the surface. */
       var k = Math.min(1, (time - w.downAt) / FALL_SECONDS);
-      w.root.position.y = w.groundY + k * FALL_LIFT;
+      var liftK = Math.sin(k * Math.PI / 2);
+      if (w.fall) {
+        var pose = w.fall.pose;
+        restBone(w, 'spine', pose.spine, k);
+        restBone(w, 'legL', pose.legs, k);
+        restBone(w, 'legR', pose.legs, k);
+        restBone(w, 'armL', pose.arms, k);
+        restBone(w, 'armR', pose.arms, k);
+        w.root.position.y = w.groundY + liftK * pose.lift;
+      } else {
+        w.root.position.y = w.groundY + liftK * FALL_LIFT;
+      }
       return;
     }
     var fleeing = time < w.fleeUntil;
@@ -1297,6 +1339,7 @@ RC.pedestrians = (function () {
      surface, not the bobbing figure origin, even when shadows are off. */
   var contacts = null;
   var contactMatrix = null;
+  var contactScale = null;
 
   function updateContacts(sc) {
     if (typeof document === 'undefined') return;
@@ -1329,6 +1372,22 @@ RC.pedestrians = (function () {
     contacts.count = walkers.length * 2;
     for (var i = 0; i < walkers.length; i++) {
       var w = walkers[i];
+      if (w.down && w.fall) {
+        /* A fallen body needs its contact under the torso and legs,
+           not at the shoes. */
+        var fall = w.fall;
+        var downYaw = Math.atan2(-fall.dx, -fall.dz);
+        contactMatrix.makeRotationY(downYaw);
+        if (!contactScale) contactScale = new THREE.Vector3(1.25, 1, 1.5);
+        contactMatrix.scale(contactScale);
+        for (var j = 0; j < 2; j++) {
+          var along = w.root.userData.size.height * (j ? 0.78 : 0.38);
+          contactMatrix.setPosition(w.x + fall.dx * along, w.groundY + 0.015,
+            w.z + fall.dz * along);
+          contacts.setMatrixAt(i * 2 + j, contactMatrix);
+        }
+        continue;
+      }
       /* Project both shoes onto the ground. The legs swing about
          the hips at 47% of the figure height, facing local -Z. */
       var yaw = w.root.rotation.y;
