@@ -451,13 +451,16 @@ RC.hud = (function () {
   function buildMinimap() {
     var panel = el('div', 'panel minimap');
     panel.appendChild(el('div', 'minimap-title', 'Map'));
+    root.appendChild(panel);
+    /* The 3D satnav module owns the panel when it is loaded and WebGL
+       works; the 2D canvas below stays as the fallback. */
+    if (RC.minimap3d && RC.minimap3d.build(panel)) return;
     mapCanvas = el('canvas', 'minimap-canvas');
     mapCanvas.width = 240;
     mapCanvas.height = 240;
     mapCanvas.setAttribute('role', 'img');
     mapCanvas.setAttribute('aria-label', 'Road minimap');
     panel.appendChild(mapCanvas);
-    root.appendChild(panel);
     mapContext = mapCanvas.getContext('2d');
   }
 
@@ -1246,7 +1249,8 @@ RC.hud = (function () {
     updateObjective();
     updateAmmo();
     updateMoney();
-    drawMinimap(carState, false);
+    if (RC.minimap3d && RC.minimap3d.active()) RC.minimap3d.update(carState, false);
+    else drawMinimap(carState, false);
   }
 
   /* Ammo readout: live mag/reserve from the weapons module's documented
@@ -1636,6 +1640,10 @@ RC.hud = (function () {
     showBusted: showBusted,
     hideBusted: hideBusted,
     drawMinimap: function (carState) {
+      if (RC.minimap3d && RC.minimap3d.active()) {
+        RC.minimap3d.update(carState || RC.car.state, true);
+        return;
+      }
       drawMinimap(carState || RC.car.state, true);
     }
   };
