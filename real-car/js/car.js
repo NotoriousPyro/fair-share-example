@@ -195,13 +195,16 @@ RC.car = (function () {
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
   var KERB_CELL = 16;           /* metres per sidewalk lookup cell */
-  var kerbGrid = null;
+  var kerbGrid = null, ridgeGrid = null;
   var kerbRamps = [], rampHits = [];
+  var groundRidge = false;      /* last groundHeight winner came from a hill ridge */
   var groundRay = null, groundHit = null;
   var terrainRoll = 0, terrainPitch = 0;   /* smoothed body lean, rad */
   var contactShadow = null;     /* the model's blob, kept flat on the ground */
+  var shadowOnHill = false;     /* shadow lies on the slope when the ground is ridge */
   var wheelRest = [];           /* per wheel: local x/z, rest y, radius, node */
   var wheelH = [];              /* ground height under each wheel */
+  var wheelRidge = [];          /* per wheel: the winning ground was a hill ridge */
   var shadowQ = null, shadowQParent = null, shadowQWant = null, shadowE = null;
   var lastCrashReport = -1;
   var lastOdoPos = null;        /* previous frame pos, for the odometer */
@@ -303,6 +306,7 @@ RC.car = (function () {
     var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
     if (!world) return;                       /* world not built yet: retry */
     kerbGrid = {};
+    ridgeGrid = {};
     /* The ray starts above the tallest ridge crest (12 m) and reaches
        past y=0, so a wheel under a hill slope still finds its surface. */
     groundRay = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0), 0, 24);
@@ -310,15 +314,18 @@ RC.car = (function () {
     scene.updateMatrixWorld(true);
     world.traverse(function (o) {
       if (!o.isMesh) return;
+      var grid = kerbGrid;
       if (o.userData.kind !== 'sidewalk') {
         /* Hill ridges: skip the LOD bands the camera is not showing
-           (every band carries the same geometry). */
+           (every band carries the same geometry). They index into their
+           own grid so the shadow can tell hill ground from road/kerb. */
         var ridge = false;
         for (var p = o.parent; p && p !== world; p = p.parent) {
           if (p.visible === false) return;
           if (p.name === 'hill-ridge') { ridge = true; break; }
         }
         if (!ridge) return;
+        grid = ridgeGrid;
       }
       /* The park ramps are separate, rotated meshes. Keep their local
          ray tests so rounding at the slope edges stays identical. */
@@ -344,7 +351,7 @@ RC.car = (function () {
         var minZ = Math.floor(Math.min(a.z, b.z, c.z) / KERB_CELL);
         var maxZ = Math.floor(Math.max(a.z, b.z, c.z) / KERB_CELL);
         for (var x = minX; x <= maxX; x++) {
-          var column = kerbGrid[x] || (kerbGrid[x] = {});
+          var column = grid[x] || (grid[x] = {});
           for (var z = minZ; z <= maxZ; z++) {
             if (!column[z]) column[z] = [];
             column[z].push(a, b, c);
@@ -363,12 +370,25 @@ RC.car = (function () {
     rampHits.length = 0;
     groundRay.intersectObjects(kerbRamps, false, rampHits);
     var height = rampHits.length ? rampHits[0].point.y : 0;
+    groundRidge = false;
     var column = kerbGrid[Math.floor(x / KERB_CELL)];
     var faces = column && column[Math.floor(z / KERB_CELL)];
-    if (!faces) return height;
-    for (var i = 0; i < faces.length; i += 3) {
-      if (groundRay.ray.intersectTriangle(faces[i], faces[i + 1], faces[i + 2], true, groundHit)) {
-        height = Math.max(height, groundHit.y);
+    if (faces) {
+      for (var i = 0; i < faces.length; i += 3) {
+        if (groundRay.ray.intersectTriangle(faces[i], faces[i + 1], faces[i + 2], true, groundHit)) {
+          height = Math.max(height, groundHit.y);
+        }
+      }
+    }
+    /* hill ridges live in their own grid so the shadow can tell them
+       from road and kerb (which keep the flat shadow) */
+    var rcolumn = ridgeGrid && ridgeGrid[Math.floor(x / KERB_CELL)];
+    var rfaces = rcolumn && rcolumn[Math.floor(z / KERB_CELL)];
+    if (rfaces) {
+      for (var k = 0; k < rfaces.length; k += 3) {
+        if (groundRay.ray.intersectTriangle(rfaces[k], rfaces[k + 1], rfaces[k + 2], true, groundHit)) {
+          if (groundHit.y > height) { height = groundHit.y; groundRidge = true; }
+        }
       }
     }
     return height;
@@ -401,6 +421,7 @@ RC.car = (function () {
     }
     contactShadow = exterior.getObjectByName('contact-shadow') || null;
     wheelH = wheelRest.map(function () { return 0; });
+    wheelRidge = wheelRest.map(function () { return false; });
   }
 
   /* Ground height under each wheel at the current pose. Car-local
@@ -413,6 +434,7 @@ RC.car = (function () {
       wheelH[i] = groundHeight(
         state.pos.x + w.x * cosH + w.z * sinH,
         state.pos.z - w.x * sinH + w.z * cosH);
+      wheelRidge[i] = groundRidge;
     }
   }
 
@@ -456,13 +478,19 @@ RC.car = (function () {
     RC.bodyAttitude.update(dt, snap, state, latVel, bodyTilt, wheelRest, terrainPitch, terrainRoll, tuning.bodyRoll);
     if (contactShadow && exterior) {
       contactShadow.position.y = targetY - state.pos.y + 0.04;
+      /* on a hill the shadow lies on the slope; road and kerb keep the
+         flat shadow (wheelRidge says which ground won under each wheel) */
+      shadowOnHill = false;
+      for (var s = 0; s < wheelRidge.length; s++) if (wheelRidge[s]) shadowOnHill = true;
       updateShadow();
     }
   }
 
-  /* Keep the contact shadow flat on the ground and aligned with the
+  /* Keep the contact shadow on the ground and aligned with the
      heading: its wanted world orientation countered through the
-     parent chain, so body lean never tilts or lifts it. */
+     parent chain, so body lean never tilts or lifts it. On hill
+     ground it also takes the terrain plane's tilt, so the slope does
+     not cut it in a hard line; road and kerb keep it flat. */
   function updateShadow() {
     if (!contactShadow || !exterior) return;
     if (!shadowQ) {
@@ -473,6 +501,12 @@ RC.car = (function () {
     }
     shadowE.set(0, state.heading, 0);
     shadowQWant.setFromEuler(shadowE);
+    if (shadowOnHill) {
+      /* terrain plane normal in car-local space is (-roll, 1, pitch) */
+      shadowE.set(terrainPitch, 0, terrainRoll);
+      shadowQ.setFromEuler(shadowE);
+      shadowQWant.multiply(shadowQ);
+    }
     shadowE.set(-Math.PI / 2, 0, 0);
     shadowQ.setFromEuler(shadowE);
     shadowQWant.multiply(shadowQ);
