@@ -512,6 +512,18 @@ RC.carFirefx = (function () {
       }
     }
 
+    /* Draw the blast in front of the wreck: move flash, fireball and smoke
+       towards the viewer, or the near half of the car cuts through them. */
+    if (camera) {
+      tmpVec.copy(camera.position).sub(h.group.position);
+      var pull = Math.min(3, tmpVec.length() * 0.4);
+      tmpVec.setLength(pull);
+      h.flash.position.set(tmpVec.x, 0.8 + tmpVec.y, tmpVec.z);
+      for (var j = 0; j < h.parts.length; j++) {
+        if (h.parts[j].kind !== 'ember') h.parts[j].mesh.position.add(tmpVec);
+      }
+    }
+
     var pl = Math.max(0, 1 - t / POOL_TIME);
     h.pool.visible = pl > 0;
     var ps = 1 + (1 - pl) * 4;
