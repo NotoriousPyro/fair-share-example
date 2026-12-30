@@ -168,6 +168,7 @@ RC.fenceShop = (function () {
     el.root.style.flexDirection = 'column';
     var items = RC.loot.list(), wallet = RC.save.wallet();
     var sales = RC.fence.sales(), last = sales[sales.length - 1];
+    if (last && !Array.isArray(last.items)) last = null;   /* damaged save */
     var now = JSON.stringify([items, wallet, sales.length, h.price,
       window.innerWidth, window.innerHeight]);
     if (now === shown.key) return;
@@ -218,7 +219,9 @@ RC.fenceShop = (function () {
   }
 
   window.addEventListener('keydown', function (e) {
-    if (!e.repeat && e.code === interactCode()) pressed = true;
+    /* a key in the pause menu or a scene must not sell afterwards */
+    if (!e.repeat && e.code === interactCode() &&
+        (!RC.app || RC.app.getState() === 'play')) pressed = true;
   });
 
   return { update: update, hint: hint, sell: sell };
