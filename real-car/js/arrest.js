@@ -571,7 +571,7 @@ RC.arrest = (function () {
         aiming ? 1 : cuff ? 1 - ease(t * 2) : 0) : 0;
       var turn = cuff ? ease(t * 2) : 0;
       var facing = r.foot ? r.heading : r.heading - Math.PI * pull;
-      RC.player.poseArrest(subject, facing + turn * Math.PI + duck * 1.5, Math.max(bend, duck * 1.35),
+      RC.player.poseArrest(subject, facing + turn * Math.PI, Math.max(bend, duck * 1.35),
         cuff ? -0.48 : fought ? 1.1 - 0.45 * duck : 0.45, r.foot ? 0 : 1 - pull);
     }
     /* Keep the officer and driver above the touch choices even in portrait. */
