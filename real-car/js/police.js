@@ -574,25 +574,35 @@ RC.police = (function () {
       -84, 84, -98, 98, -112, 112];
     var chosen = null, chosenSpot = null, tried = {};
     var fwd = playerForward();
-    for (var s = 0; s < spots.length && chosen === null; s++) {
-      var spot = spots[s];
-      var len = edgeLen(spot.edge);
-      var edgeId = spot.edge.a + '>' + spot.edge.b + '|' + spot.dir;
-      for (var i = 0; i < offs.length; i++) {
-        var prog = Math.max(0, Math.min(len, spot.progress + offs[i]));
-        var key = edgeId + '|' + prog;
-        if (tried[key]) continue;
-        tried[key] = 1;
-        var probe = { edge: spot.edge, dir: spot.dir, progress: prog, mesh: null };
-        placeImmediate(probe);
-        /* Never spawn on top of the player: a probe within 25 m of him
-           is skipped, whatever candidate spot it came from. */
-        var ddx = probe.x - pp.x, ddz = probe.z - pp.z;
-        var dd = Math.sqrt(ddx * ddx + ddz * ddz);
-        if (dd < 25) continue;
-        /* Nor in his view: nothing may pop up on the road ahead. */
-        if (dd < 120 && ddx * fwd.x + ddz * fwd.z > 0.5 * dd) continue;
-        if (clearOfTraffic(probe.x, probe.z, 10)) { chosen = prog; chosenSpot = spot; break; }
+    /* Two passes over the candidates: the wide view margin first, then the
+       old 120 m one, which only runs when the first found nothing at all.
+       A spot whose every probe sits in the driver's view still gets its
+       cruiser that way - a chase that never starts is worse than a spawn
+       that looks far. */
+    for (var pass = 0; pass < 2 && chosen === null; pass++) {
+      var viewMin = pass === 0 ? 180 : 120;
+      tried = {};
+      for (var s = 0; s < spots.length && chosen === null; s++) {
+        var spot = spots[s];
+        var len = edgeLen(spot.edge);
+        var edgeId = spot.edge.a + '>' + spot.edge.b + '|' + spot.dir;
+        for (var i = 0; i < offs.length; i++) {
+          var prog = Math.max(0, Math.min(len, spot.progress + offs[i]));
+          var key = edgeId + '|' + prog;
+          if (tried[key]) continue;
+          tried[key] = 1;
+          var probe = { edge: spot.edge, dir: spot.dir, progress: prog, mesh: null };
+          placeImmediate(probe);
+          /* Never spawn on top of the player: a probe within 25 m of him
+             is skipped, whatever candidate spot it came from. */
+          var ddx = probe.x - pp.x, ddz = probe.z - pp.z;
+          var dd = Math.sqrt(ddx * ddx + ddz * ddz);
+          if (dd < 25) continue;
+          /* Nor in his view: nothing may pop up on the road ahead within
+             this pass's view margin. */
+          if (dd < viewMin && ddx * fwd.x + ddz * fwd.z > 0.5 * dd) continue;
+          if (clearOfTraffic(probe.x, probe.z, 10)) { chosen = prog; chosenSpot = spot; break; }
+        }
       }
     }
     if (chosen === null) return false;
