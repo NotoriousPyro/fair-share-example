@@ -996,6 +996,13 @@ RC.traffic = (function () {
       var yl = (y.x - v.x) * -f.z + (y.z - v.z) * f.x + (v.swerve || 0);
       besideOncoming = Math.max(besideOncoming, yl + 2.35);
     }
+    /* the player parked in the other lane before or beside the blocker:
+       no way past there, so stay in (or go back to) my own lane */
+    if (blocker !== 'player' && playerParked(pp)) {
+      var hx = pp.x - v.x, hz = pp.z - v.z, ha = hx * f.x + hz * f.z;
+      var hl = hx * -f.z + hz * f.x + (v.swerve || 0);
+      if (ha > 0 && ha < ba + 12 && hl <= -2.7 && hl > -6) return 0;
+    }
     if ((v.swerve || 0) > -LANE) {
       /* no room between the two even so */
       if (besideOncoming > bx * -f.z + bz * f.x + (v.swerve || 0) - 2.25) return 0;
@@ -1520,7 +1527,10 @@ RC.traffic = (function () {
          a peripheral obstacle and its collision projection swerves it
          clear instead of stopping dead and deadlocking the junction. */
       var slowLeft = sirenUnit ? -2.7 : -1.0;
-      var inSlow = (nearL > slowLeft + 1.05 && nearR < 2.15) ||
+      /* a siren unit still a little out counts from its lane, as the
+         overtake does, or it stops for a car that neither of them passes */
+      var out = sirenUnit ? Math.min(0, v.swerve || 0) : 0;
+      var inSlow = (nearL + out > slowLeft + 1.05 && nearR < 2.15) ||
                    (turned && nearL > -1.25 && nearR < 1.25);
       if (sirenOn && ahead > 0 && (inSlow ||
           (distToNode < 10 && dist < 9 && !v.overtake &&
@@ -1578,7 +1588,9 @@ RC.traffic = (function () {
        it gets short while pulling out, and roll back if it is too short. */
     var blk = v.overtake === 'player' ? pp : v.overtake;
     var rolling = false;
-    if (!blk) { if ((v.swerve || 0) > -0.5) v.laneWait = 0; }
+    /* not in a turn: the cars ahead there are in another road, and would
+       wait for this unit while it waits for them */
+    if (!blk || v.turn) { if (v.turn || (v.swerve || 0) > -0.5) v.laneWait = 0; }
     else if (!ovTarget && v.speed < 0.5) v.laneWait = (v.laneWait || 0) + dt;
     if (blk) {
       var bAhead = (blk.x - v.x) * f.x + (blk.z - v.z) * f.z;
