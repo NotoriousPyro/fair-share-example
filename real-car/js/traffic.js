@@ -1314,7 +1314,7 @@ RC.traffic = (function () {
      at speed (2.5 m/s sideways). steerYaw is to the right. */
   function steerSwerve(v, want, dt) {
     v.swerve = v.swerve || 0;   /* a fresh cruiser has none yet: NaN from here on */
-    var err = want - v.swerve, yaw = v.steerYaw || 0;
+    var yaw = v.steerYaw || 0;
     /* Never steer through another vehicle: if the bodies overlap, aim
        at the free side instead. At a standstill the turned nose cannot
        drive the car sideways, so a unit that stopped mid-swerve inside
@@ -1347,6 +1347,7 @@ RC.traffic = (function () {
         return;
       }
     }
+    var err = want - v.swerve;   /* after the escape guard, so the dodge steers */
     var most = Math.min(0.42, Math.atan(2.5 / Math.max(v.speed, 0.1)));
     var aim = Math.atan(err / Math.max(3, v.speed * 0.8));
     aim = Math.max(-most, Math.min(most, aim));
@@ -1880,7 +1881,7 @@ RC.traffic = (function () {
           /* still not out after a while: squeeze out anyway */
           v.passWait = (v.passWait || 0) + dt;
           var canRoll = v.passWait < 8 && spare < -0.3 && clearBehind(v, f, pp);
-          var creep = !canRoll && (gap > 1 || v.passWait > 8) ? 1.5 : 0;
+          var creep = !canRoll && gap > 1 ? 1.5 : 0;
           target = Math.min(target, canRoll ? 0 : Math.max(creep, gap / (side / 2.5 + 0.6)));
         }
         rolling = v.speed < 0.3 && !(v.passWait > 8) &&
@@ -1972,10 +1973,14 @@ RC.traffic = (function () {
                 bx * o.fx + bz * o.fz > 0 &&
                 Math.abs(bx * -o.fz + bz * o.fx) < 2.5) continue;
           }
-          /* emergency vehicles are long: scale the stop distance with
-             both vehicle lengths so a firetruck does not nose into the
-             vehicle ahead (ordinary cars keep the old fixed 5 m) */
-          var stopDist = v.emergency ? Math.max(5, halfLen + halfLength(o) + 0.6) : 5;
+          /* Long bodies need more than the fixed 5 m centre distance:
+             scale the stop with both lengths when they would otherwise
+             overlap at 5 m. Emergency vehicles always; ordinary ones
+             only behind a wreck long enough to reach them, so short
+             wrecks and moving cars keep the old fixed 5 m. */
+          var bodyDist = halfLen + halfLength(o) + 0.6;
+          var stopDist = v.emergency ? Math.max(5, bodyDist)
+            : (o.wreck && halfLen + halfLength(o) > 5 ? bodyDist : 5);
           var gateCurve = Math.sqrt(2 * BRAKE * Math.max(0, od - stopDist));
           target = Math.min(target, Math.max(0, (od - stopDist) * 1.1), gateCurve);
           /* police.js matchSpeeds adds pursuit progress on top of this
