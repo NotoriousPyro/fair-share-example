@@ -1021,6 +1021,9 @@ RC.world = (function () {
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.count = 0;
       mesh.visible = false;
+      /* the instances change with the view: a sphere kept from the first
+         shot would let later shots fly through the poles */
+      mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
       mesh.userData.next = 0;
       group.add(mesh);
       all.push(mesh);
@@ -1072,12 +1075,14 @@ RC.world = (function () {
     var far = scene && scene.fog ? scene.fog.far : 0;
     for (var r = 0; r < batch.records.length; r++) {
       var record = batch.records[r];
+      var dx = record.x - camera.position.x, dz = record.z - camera.position.z;
+      /* a pole just out of view still throws its shadow into it */
+      var near = dx * dx + dz * dz < 60 * 60;
       if (typeof far === 'number' && far > 0) {
-        var dx = record.x - camera.position.x, dz = record.z - camera.position.z;
         var limit = far + 20;
         if (dx * dx + dz * dz >= limit * limit) continue;
       }
-      if (trafficPartVisible(batch, batch.static, record.staticMesh.matrixWorld)) {
+      if (near || trafficPartVisible(batch, batch.static, record.staticMesh.matrixWorld)) {
         pushTrafficInstance(batch.static, record.staticMesh.matrixWorld);
       }
       for (var c = 0; c < 3; c++) {
