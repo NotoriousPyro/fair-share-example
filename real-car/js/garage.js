@@ -1,0 +1,726 @@
+/* Real Car — garage: repairs, upgrades and custom license plate text.
+ *
+ * RC.garage adds one service point on the x=100 country road (east edge,
+ * z=-156), next to the dealership lot at z=-200: a house-variant building
+ * placed through RC.data.placements, plus a forecourt pad and a GARAGE
+ * sign built here so no world-file edit is needed. The player stops inside
+ * the POI radius (below 5 km/h, the quest-marker stop speed) and presses
+ * the interact key (RC.data.inputMap.keys.interact) to open the panel.
+ * Service is refused while the police want him (RC.police.state.wanted
+ * above 0), the same rule the corner-shop restock uses.
+ *
+ * Damage: no damage system exists elsewhere, so this module keeps one
+ * (0-100, persisted). Crashes feed it through a deceleration spike
+ * watched in update(dt): a slowdown above 30 m/s^2 that is neither a
+ * teleport (respawn) nor braking. Scratch decals appear on the driven
+ * car from 10 points, hood smoke from 40; a repair clears both, so the
+ * fix is visible at any damage level.
+ *
+ * Upgrades mutate RC.data.tuning.car in place (the reference car.js
+ * reads every frame) from a base copy captured at init, so purchased
+ * tiers survive a reload; RC.car.maxSpeed is kept in sync.
+ *
+ * The plate is redrawn with this module's own canvas code (same look as
+ * the sedan factory's plate) and swapped onto the plate meshes found via
+ * userData.licensePlate under RC.car.mesh — no model-file edit.
+ *
+ * Persistence: one line in js/save.js defaults (garage: null) lets
+ * RC.save.load() carry the state through; this module writes
+ * data.garage and calls RC.save.save().
+ *
+ * Join requirement: app.js calls RC.garage.update(dt) once per frame in
+ * the play state (one guarded line after RC.police.update(dt)). Without
+ * that line the module stays inert. Files touched: index.html (script
+ * tag), js/app.js (the one line), js/data/pois.js and placements.js
+ * (the garage rows), js/save.js (the defaults line).
+ */
+window.RC = window.RC || {};
+RC.garage = (function () {
+  'use strict';
+
+  var POI_ID = 'garage';
+  var STOP_KMH = 5;          /* same stop speed as the quest markers */
+  var DECEL_CRASH = 30;      /* m/s^2 above which a slowdown is a crash */
+  var DAMAGE_SCALE = 0.05;   /* damage points per m/s^2 above the threshold */
+  var DAMAGE_MAX_HIT = 35;   /* cap per single crash */
+  var SMOKE_AT = 40;         /* hood smoke from this damage up */
+  var DECAL_STEPS = [10, 30, 50, 70, 90];
+  var REPAIR_PER_POINT = 2;
+  var REPAIR_MIN = 10;
+  var UPGRADES = {
+    engine: { prices: [150, 300], speed: 0.08, accel: 0.08 },
+    handling: { prices: [120, 240], steer: 0.10 }
+  };
+  var PLATE_MAX = 8;
+  var PLATE_DEFAULT = 'RC 01';
+
+  var inited = false;
+  var data = null;           /* RC.save.load() result */
+  var g = null;              /* data.garage: { damage, engine, handling, plate } */
+  var base = null;           /* tuning copy captured before any upgrade */
+  var poi = null;
+  var panel = null;
+  var el = {};
+  var toastTimer = null;
+  var open = false;
+  var prevInteract = false;
+  var interactPressed = false;   /* keydown edge, so a fast press is never missed */
+  var prevSpeed = 0;
+  var prevPos = null;
+  var smokeTex = null;
+  var smoke = [];
+  var smokeTimer = 0;
+  var decals = [];
+  var decalParent = null;
+  var plateRoots = [];
+  var plateMats = [];
+  var forecourtDone = false;
+
+  /* Local spots on the car body (front is -z), ordered so the first
+   * scratches sit where the chase camera sees them: trunk, then the
+   * rear quarters, then hood and front fender. */
+  var DECAL_SPOTS = [
+    { p: [0.0, 0.85, 2.26], r: [0, 0, 0] },
+    { p: [-0.84, 0.55, 1.5], r: [0, -Math.PI / 2, 0] },
+    { p: [0.84, 0.52, 1.4], r: [0, Math.PI / 2, 0] },
+    { p: [0.35, 0.93, -1.6], r: [-Math.PI / 2, 0, 0] },
+    { p: [-0.84, 0.52, -0.9], r: [0, -Math.PI / 2, 0] }
+  ];
+
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+  function persist() {
+    if (data) RC.save.save();
+  }
+
+  function toast(msg) {
+    if (!el.toast) return;
+    el.toast.textContent = msg;
+    el.toast.style.opacity = '1';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      if (el.toast) el.toast.style.opacity = '0';
+    }, 1800);
+  }
+
+  /* ---- persistence ---- */
+
+  function loadState() {
+    data = RC.save.load();
+    var s = data.garage;
+    if (!s || typeof s !== 'object') {
+      s = data.garage = { damage: 0, engine: 0, handling: 0, plate: '' };
+    }
+    g = {
+      damage: clamp(Number(s.damage) || 0, 0, 100),
+      engine: clamp(Math.round(Number(s.engine) || 0), 0, UPGRADES.engine.prices.length),
+      handling: clamp(Math.round(Number(s.handling) || 0), 0, UPGRADES.handling.prices.length),
+      plate: typeof s.plate === 'string' ? s.plate : ''
+    };
+    data.garage = g;
+  }
+
+  /* ---- upgrades ---- */
+
+  function captureBase() {
+    var t = RC.data && RC.data.tuning && RC.data.tuning.car;
+    if (!t) return null;
+    var knots = [];
+    for (var i = 0; i < t.accelCurve.length; i++) {
+      knots.push([t.accelCurve[i][0], t.accelCurve[i][1]]);
+    }
+    return {
+      maxSpeed: t.maxSpeed,
+      knots: knots,
+      steerLow: t.steerLowSpeed,
+      steerHigh: t.steerHighSpeed
+    };
+  }
+
+  /* Mutates the shared tuning object in place: car.js reads
+   * tuning.* every frame, so the new tiers drive immediately. */
+  function applyUpgrades() {
+    var t = RC.data && RC.data.tuning && RC.data.tuning.car;
+    if (!t || !base) return;
+    var eng = g.engine || 0;
+    var han = g.handling || 0;
+    t.maxSpeed = base.maxSpeed * (1 + UPGRADES.engine.speed * eng);
+    for (var i = 0; i < base.knots.length && i < t.accelCurve.length; i++) {
+      t.accelCurve[i][1] = base.knots[i][1] * (1 + UPGRADES.engine.accel * eng);
+    }
+    t.steerLowSpeed = base.steerLow * (1 + UPGRADES.handling.steer * han);
+    t.steerHighSpeed = base.steerHigh * (1 + UPGRADES.handling.steer * han);
+    if (RC.car) RC.car.maxSpeed = t.maxSpeed;
+  }
+
+  /* ---- damage ---- */
+
+  function addDamage(n) {
+    if (!(n > 0)) return;
+    g.damage = clamp(g.damage + n, 0, 100);
+    persist();
+  }
+
+  function trackDamage(dt, st) {
+    if (!prevPos) {
+      prevPos = st.pos.clone();
+      prevSpeed = st.speed;
+      return;
+    }
+    var dx = st.pos.x - prevPos.x;
+    var dz = st.pos.z - prevPos.z;
+    var moved = Math.sqrt(dx * dx + dz * dz);
+    /* a respawn teleports the car; that is not a crash */
+    var jump = moved > Math.abs(prevSpeed) * dt * 2 + 2;
+    if (!jump && dt > 0) {
+      var a0 = Math.abs(prevSpeed);
+      var a1 = Math.abs(st.speed);
+      var decel = (a0 - a1) / dt;
+      if (prevSpeed * st.speed < 0) decel = (a0 + a1) / dt;
+      if (decel > DECEL_CRASH && a0 > 2) {
+        addDamage(Math.min(DAMAGE_MAX_HIT, (decel - DECEL_CRASH) * DAMAGE_SCALE));
+      }
+    }
+    prevSpeed = st.speed;
+    prevPos.copy(st.pos);
+  }
+
+  /* ---- visible damage: scratch decals ---- */
+
+  function decalCount() {
+    var n = 0;
+    for (var i = 0; i < DECAL_STEPS.length; i++) {
+      if (g.damage >= DECAL_STEPS[i]) n++;
+    }
+    return n;
+  }
+
+  function clearDecals() {
+    for (var i = 0; i < decals.length; i++) {
+      if (decals[i].parent) decals[i].parent.remove(decals[i]);
+      decals[i].geometry.dispose();
+      decals[i].material.dispose();
+    }
+    decals = [];
+  }
+
+  function updateDecals() {
+    var want = decalCount();
+    if (want === decals.length) return;
+    if (want < decals.length) {
+      clearDecals();
+    }
+    if (!decalParent) return;
+    for (var i = decals.length; i < want && i < DECAL_SPOTS.length; i++) {
+      var spot = DECAL_SPOTS[i];
+      var m = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.30, 0.10),
+        new THREE.MeshStandardMaterial({
+          color: 0x1c1c1c, roughness: 0.9, metalness: 0.0,
+          transparent: true, opacity: 0.85,
+          polygonOffset: true, polygonOffsetFactor: -2
+        })
+      );
+      m.position.set(spot.p[0], spot.p[1], spot.p[2]);
+      m.rotation.set(spot.r[0], spot.r[1], spot.r[2]);
+      decalParent.add(m);
+      decals.push(m);
+    }
+  }
+
+  /* ---- visible damage: hood smoke ---- */
+
+  function initSmoke() {
+    var canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    var ctx = canvas.getContext('2d');
+    var grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(70,70,70,0.8)');
+    grad.addColorStop(1, 'rgba(70,70,70,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+    smokeTex = new THREE.CanvasTexture(canvas);
+    var scene = RC.core && RC.core.scene;
+    if (!scene) return;
+    for (var i = 0; i < 8; i++) {
+      var sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: smokeTex, transparent: true, opacity: 0,
+        depthWrite: false, color: 0x3a3a3a
+      }));
+      sp.visible = false;
+      scene.add(sp);
+      smoke.push({ sprite: sp, life: 0 });
+    }
+  }
+
+  function spawnSmoke(st) {
+    for (var i = 0; i < smoke.length; i++) {
+      if (smoke[i].life > 0) continue;
+      var h = st.heading || 0;
+      var fx = -Math.sin(h);
+      var fz = -Math.cos(h);
+      var sp = smoke[i].sprite;
+      sp.position.set(
+        st.pos.x + fx * 1.7 + (Math.random() - 0.5) * 0.3,
+        1.0,
+        st.pos.z + fz * 1.7 + (Math.random() - 0.5) * 0.3
+      );
+      sp.scale.set(0.7, 0.7, 0.7);
+      sp.material.opacity = 0.75;
+      sp.visible = true;
+      smoke[i].life = 1.4;
+      return;
+    }
+  }
+
+  function updateSmoke(dt, st) {
+    if (!smoke.length) return;
+    if (g.damage >= SMOKE_AT) {
+      smokeTimer -= dt;
+      if (smokeTimer <= 0) {
+        spawnSmoke(st);
+        smokeTimer = 0.10 + Math.random() * 0.08;
+      }
+    }
+    for (var i = 0; i < smoke.length; i++) {
+      var s = smoke[i];
+      if (s.life <= 0) continue;
+      s.life -= dt;
+      var sp = s.sprite;
+      if (s.life <= 0) {
+        sp.visible = false;
+        sp.material.opacity = 0;
+        continue;
+      }
+      sp.position.y += dt * 1.3;
+      var k = 1 - s.life / 1.4;
+      var sc = 0.7 + k * 1.3;
+      sp.scale.set(sc, sc, sc);
+      sp.material.opacity = 0.75 * (s.life / 1.4);
+    }
+  }
+
+  function clearSmoke() {
+    for (var i = 0; i < smoke.length; i++) {
+      smoke[i].life = 0;
+      smoke[i].sprite.visible = false;
+      smoke[i].sprite.material.opacity = 0;
+    }
+  }
+
+  /* ---- license plate ---- */
+
+  function sanitizePlate(text) {
+    var t = String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '');
+    t = t.replace(/\s+/g, ' ').trim().slice(0, PLATE_MAX);
+    return t || PLATE_DEFAULT;
+  }
+
+  /* Same look as the sedan factory's plate: cream fill, dark border,
+   * bold centered text on a canvas texture. */
+  function drawPlate(text, aspect) {
+    var canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = Math.round(256 / (aspect || 4));
+    var ctx = canvas.getContext('2d');
+    var cw = canvas.width;
+    var ch = canvas.height;
+    ctx.fillStyle = '#f4f1e8';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.strokeStyle = '#222222';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, cw - 6, ch - 6);
+    ctx.fillStyle = '#111111';
+    ctx.font = 'bold ' + Math.round(ch * 0.45) + 'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, cw / 2, ch / 2 + ch * 0.03);
+    var texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshStandardMaterial({
+      map: texture, roughness: 0.55, metalness: 0.05
+    });
+  }
+
+  function applyPlate() {
+    var text = sanitizePlate(g.plate);
+    for (var i = 0; i < plateMats.length; i++) {
+      if (plateMats[i].map) plateMats[i].map.dispose();
+      plateMats[i].dispose();
+    }
+    plateMats = [];
+    for (var r = 0; r < plateRoots.length; r++) {
+      var meshes = plateRoots[r].children;
+      for (var m = 0; m < meshes.length; m++) {
+        var mesh = meshes[m];
+        if (!mesh.geometry || !mesh.geometry.parameters) continue;
+        var p = mesh.geometry.parameters;
+        var aspect = (p.width && p.height) ? p.width / p.height : 4;
+        var mat = drawPlate(text, aspect);
+        mesh.material = mat;
+        plateMats.push(mat);
+      }
+    }
+  }
+
+  /* Finds the plate groups under the driven car (the mesh can be
+   * rebuilt on reset or swapped when entering another car) and keeps
+   * the custom text and the decals on whichever body is current. */
+  function watchCar() {
+    var mesh = RC.car && RC.car.mesh;
+    if (!mesh) return;
+    var roots = [];
+    mesh.traverse(function (o) {
+      if (o.userData && o.userData.licensePlate) roots.push(o.userData.licensePlate);
+    });
+    var changed = roots.length !== plateRoots.length;
+    if (!changed) {
+      for (var i = 0; i < roots.length; i++) {
+        if (roots[i] !== plateRoots[i]) { changed = true; break; }
+      }
+    }
+    if (!changed) return;
+    plateRoots = roots;
+    applyPlate();
+    /* decals ride on the body that carries the plates */
+    var parent = roots.length ? roots[0].parent : null;
+    if (parent !== decalParent) {
+      clearDecals();
+      decalParent = parent;
+      updateDecals();
+    }
+  }
+
+  /* ---- forecourt pad and sign (built here, no world-file edit) ---- */
+
+  function buildForecourt() {
+    if (forecourtDone) return;
+    forecourtDone = true;
+    var scene = RC.core && RC.core.scene;
+    if (!scene || !poi) return;
+    var building = null;
+    scene.traverse(function (o) {
+      if (!building && o.userData && o.userData.poi === POI_ID) building = o;
+    });
+    var bx = poi.building ? poi.building.x : 114;
+    var bz = poi.building ? poi.building.z : -156;
+
+    var pad = new THREE.Mesh(
+      new THREE.PlaneGeometry(6, 16),
+      new THREE.MeshStandardMaterial({ color: 0x8f8f88, roughness: 0.95, metalness: 0.0 })
+    );
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.set(poi.x + 3, 0.025, bz);
+    pad.name = 'garage-forecourt';
+    scene.add(pad);
+
+    var faceX = bx - 5;
+    if (building) {
+      var box = new THREE.Box3().setFromObject(building);
+      if (isFinite(box.min.x)) faceX = box.min.x;
+    }
+    var canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 64;
+    var ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#1d2733';
+    ctx.fillRect(0, 0, 256, 64);
+    ctx.strokeStyle = '#e8e8e8';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, 252, 60);
+    ctx.fillStyle = '#f4f1e8';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('GARAGE', 128, 34);
+    var tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    var sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.0, 0.75),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0.1 })
+    );
+    sign.position.set(faceX - 0.06, 2.6, bz);
+    sign.rotation.y = -Math.PI / 2;
+    sign.name = 'garage-sign';
+    scene.add(sign);
+  }
+
+  /* ---- panel UI (inline styles, class overlay so clicks count as UI) ---- */
+
+  function makeButton(id, label, secondary) {
+    var b = document.createElement('button');
+    b.id = id;
+    b.textContent = label;
+    b.style.display = 'block';
+    b.style.width = '100%';
+    b.style.margin = '6px 0';
+    b.style.padding = '10px 8px';
+    b.style.minHeight = '44px';
+    b.style.fontSize = '15px';
+    b.style.color = '#ffffff';
+    b.style.background = secondary ? '#444a52' : '#2f6fed';
+    b.style.border = 'none';
+    b.style.borderRadius = '8px';
+    b.style.cursor = 'pointer';
+    return b;
+  }
+
+  function buildPanel() {
+    panel = document.createElement('div');
+    panel.id = 'garage-panel';
+    panel.className = 'overlay';
+    var phone = window.innerWidth < 600;
+    panel.style.position = 'fixed';
+    panel.style.top = phone ? '96px' : '112px';
+    panel.style.bottom = 'auto';   /* the .overlay class sets inset: 0 */
+    panel.style.right = phone ? 'auto' : '14px';
+    panel.style.left = phone ? '50%' : 'auto';
+    panel.style.transform = phone ? 'translateX(-50%)' : 'none';
+    panel.style.width = phone ? 'min(92vw, 340px)' : '264px';
+    panel.style.maxHeight = '76vh';
+    panel.style.overflowY = 'auto';
+    panel.style.background = 'rgba(20,22,26,0.94)';
+    panel.style.color = '#eeeeee';
+    panel.style.borderRadius = '10px';
+    panel.style.padding = '14px';
+    panel.style.font = '14px sans-serif';
+    panel.style.zIndex = '30';
+    panel.style.display = 'none';
+    panel.style.boxSizing = 'border-box';
+
+    var title = document.createElement('div');
+    title.textContent = 'Garage';
+    title.style.fontSize = '18px';
+    title.style.fontWeight = 'bold';
+    title.style.marginBottom = '8px';
+    panel.appendChild(title);
+
+    el.condition = document.createElement('div');
+    el.condition.id = 'garage-condition';
+    el.condition.style.margin = '4px 0 8px';
+    panel.appendChild(el.condition);
+
+    el.repair = makeButton('garage-repair', 'Repair');
+    el.repair.addEventListener('click', doRepair);
+    panel.appendChild(el.repair);
+
+    el.engine = makeButton('garage-engine', 'Engine');
+    el.engine.addEventListener('click', function () { doUpgrade('engine'); });
+    panel.appendChild(el.engine);
+
+    el.handling = makeButton('garage-handling', 'Handling');
+    el.handling.addEventListener('click', function () { doUpgrade('handling'); });
+    panel.appendChild(el.handling);
+
+    var plateRow = document.createElement('div');
+    plateRow.style.margin = '10px 0 4px';
+    el.plateInput = document.createElement('input');
+    el.plateInput.id = 'garage-plate-input';
+    el.plateInput.maxLength = PLATE_MAX;
+    el.plateInput.style.width = '55%';
+    el.plateInput.style.padding = '8px';
+    el.plateInput.style.fontSize = '16px';
+    el.plateInput.style.textTransform = 'uppercase';
+    el.plateInput.style.background = '#f4f1e8';
+    el.plateInput.style.color = '#111111';
+    el.plateInput.style.border = 'none';
+    el.plateInput.style.borderRadius = '6px';
+    el.plateInput.style.boxSizing = 'border-box';
+    plateRow.appendChild(el.plateInput);
+    el.plateApply = makeButton('garage-plate-apply', 'Set plate', true);
+    el.plateApply.style.display = 'inline-block';
+    el.plateApply.style.width = '40%';
+    el.plateApply.style.margin = '0 0 0 4%';
+    el.plateApply.style.minHeight = '38px';
+    el.plateApply.style.padding = '6px';
+    el.plateApply.addEventListener('click', doPlate);
+    plateRow.appendChild(el.plateApply);
+    panel.appendChild(plateRow);
+
+    el.wallet = document.createElement('div');
+    el.wallet.id = 'garage-wallet';
+    el.wallet.style.margin = '8px 0';
+    panel.appendChild(el.wallet);
+
+    el.close = makeButton('garage-close', 'Close', true);
+    el.close.addEventListener('click', closePanel);
+    panel.appendChild(el.close);
+
+    document.body.appendChild(panel);
+
+    /* the toast lives outside the panel so refusals show while it is
+       closed (e.g. pressing E with the police on his tail) */
+    el.toast = document.createElement('div');
+    el.toast.id = 'garage-toast';
+    el.toast.style.position = 'fixed';
+    el.toast.style.left = '50%';
+    el.toast.style.bottom = '88px';
+    el.toast.style.transform = 'translateX(-50%)';
+    el.toast.style.background = 'rgba(20,22,26,0.94)';
+    el.toast.style.color = '#ffd479';
+    el.toast.style.padding = '8px 14px';
+    el.toast.style.borderRadius = '8px';
+    el.toast.style.font = '14px sans-serif';
+    el.toast.style.zIndex = '31';
+    el.toast.style.opacity = '0';
+    el.toast.style.transition = 'opacity 0.4s';
+    el.toast.style.pointerEvents = 'none';
+    document.body.appendChild(el.toast);
+  }
+
+  function refreshPanel() {
+    if (!panel) return;
+    var condition = 100 - Math.round(g.damage);
+    el.condition.textContent = 'Condition: ' + condition + '%';
+    var cost = Math.max(REPAIR_MIN, Math.round(g.damage * REPAIR_PER_POINT));
+    if (g.damage <= 0) {
+      el.repair.textContent = 'No damage to repair';
+      el.repair.style.opacity = '0.55';
+    } else {
+      el.repair.textContent = 'Repair — $' + cost;
+      el.repair.style.opacity = '1';
+    }
+    var eT = g.engine || 0;
+    el.engine.textContent = eT >= UPGRADES.engine.prices.length
+      ? 'Engine: tier ' + eT + ' (max)'
+      : 'Engine tier ' + (eT + 1) + ' — $' + UPGRADES.engine.prices[eT];
+    el.engine.style.opacity = eT >= UPGRADES.engine.prices.length ? '0.55' : '1';
+    var hT = g.handling || 0;
+    el.handling.textContent = hT >= UPGRADES.handling.prices.length
+      ? 'Handling: tier ' + hT + ' (max)'
+      : 'Handling tier ' + (hT + 1) + ' — $' + UPGRADES.handling.prices[hT];
+    el.handling.style.opacity = hT >= UPGRADES.handling.prices.length ? '0.55' : '1';
+    el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
+  }
+
+  function openPanel() {
+    open = true;
+    if (panel) panel.style.display = 'block';
+    if (el.plateInput) el.plateInput.value = sanitizePlate(g.plate);
+    refreshPanel();
+  }
+
+  function closePanel() {
+    open = false;
+    if (panel) panel.style.display = 'none';
+  }
+
+  /* ---- actions ---- */
+
+  function doRepair() {
+    if (g.damage <= 0) {
+      toast('No damage to repair');
+      return;
+    }
+    var cost = Math.max(REPAIR_MIN, Math.round(g.damage * REPAIR_PER_POINT));
+    if (!RC.save.spendWallet(cost)) {
+      toast('Need $' + cost);
+      return;
+    }
+    g.damage = 0;
+    persist();
+    clearDecals();
+    clearSmoke();
+    toast('Repaired');
+    refreshPanel();
+  }
+
+  function doUpgrade(kind) {
+    var u = UPGRADES[kind];
+    var tier = g[kind] || 0;
+    if (tier >= u.prices.length) {
+      toast('Already maxed');
+      return;
+    }
+    var price = u.prices[tier];
+    if (!RC.save.spendWallet(price)) {
+      toast('Need $' + price);
+      return;
+    }
+    g[kind] = tier + 1;
+    applyUpgrades();
+    persist();
+    toast(kind === 'engine' ? 'Engine tier ' + (tier + 1) : 'Handling tier ' + (tier + 1));
+    refreshPanel();
+  }
+
+  function doPlate() {
+    g.plate = sanitizePlate(el.plateInput.value);
+    persist();
+    applyPlate();
+    el.plateInput.value = g.plate;
+    toast('Plate updated');
+    refreshPanel();
+  }
+
+  /* ---- POI trigger ---- */
+
+  function interactCode() {
+    var keys = RC.data && RC.data.inputMap && RC.data.inputMap.keys;
+    return (keys && keys.interact && keys.interact[0]) || 'KeyE';
+  }
+
+  function trigger(st) {
+    if (!poi) return;
+    var dx = poi.x - st.pos.x;
+    var dz = poi.z - st.pos.z;
+    var r = poi.radius || 10;
+    var inside = dx * dx + dz * dz <= r * r;
+    var kmh = Math.abs(st.speed) * 3.6;
+    var input = RC.core && RC.core.input;
+    var down = !!(input && input.keys && input.keys[interactCode()]);
+    var edge = interactPressed || (down && !prevInteract);
+    interactPressed = false;
+    prevInteract = down;
+    if (edge && inside && kmh < STOP_KMH && !open) {
+      var wanted = RC.police && RC.police.state ? RC.police.state.wanted : 0;
+      if (wanted > 0) {
+        toast('Lose the police first');
+      } else {
+        openPanel();
+      }
+    }
+    if (open && (!inside || kmh > 15)) closePanel();
+  }
+
+  /* ---- init and per-frame update ---- */
+
+  function init() {
+    if (!RC.save || typeof RC.save.load !== 'function') return;
+    if (!RC.data || !RC.data.pois || !RC.data.pois[POI_ID]) return;
+    poi = RC.data.pois[POI_ID];
+    loadState();
+    base = captureBase();
+    applyUpgrades();
+    buildPanel();
+    buildForecourt();
+    initSmoke();
+    /* event-based edge on top of the per-frame key map: a quick tap
+       between two frames (low fps) still opens the panel */
+    window.addEventListener('keydown', function (e) {
+      if (e.repeat) return;
+      if (e.code === interactCode()) interactPressed = true;
+    });
+    inited = true;
+  }
+
+  function update(dt) {
+    if (!inited) init();
+    if (!inited) return;
+    var st = RC.car && RC.car.state;
+    if (!st || !st.pos) return;
+    trackDamage(dt, st);
+    watchCar();
+    updateDecals();
+    updateSmoke(dt, st);
+    trigger(st);
+    if (open) refreshPanel();
+  }
+
+  return {
+    update: update,
+    addDamage: addDamage,
+    state: function () { return g; }
+  };
+})();
