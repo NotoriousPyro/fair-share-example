@@ -1,5 +1,9 @@
 /* Tabletop valuables. Front faces +Z, origin on the supporting surface.
- * Build in millimetres and bake each prop into one mesh in metres. */
+ * Build in millimetres and bake each prop into one mesh in metres.
+ * Build-once-and-share: every model bakes once at module init and each
+ * factory call returns a clone sharing the template's geometry and
+ * material, never a rebuild per instance. three.min.js loads before
+ * this file (index.html tag order), so init baking is safe. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 
@@ -48,7 +52,7 @@ RC.models.loot = (function () {
   var gold = 0xffc551, silver = 0xbcc3c8, black = 0x111419, graphite = 0x30353b;
   var front = Math.PI / 2;
 
-  function jewellery() {
+  function buildJewellery() {
     return model('jewellery', function (box, disc, part) {
       var leather = 0x621d2b, velvet = 0x330f21;
       box(228, 53, 146, leather, 0, 26.5, 14);
@@ -78,7 +82,7 @@ RC.models.loot = (function () {
     });
   }
 
-  function cash() {
+  function buildCash() {
     return model('cash', function (box, disc) {
       /* Stagger the bundles, with separate paper edges and bank straps. */
       function bundle(x, y, z) {
@@ -103,7 +107,7 @@ RC.models.loot = (function () {
     });
   }
 
-  function tv() {
+  function buildTv() {
     return model('tv', function (box) {
       box(1000, 581, 34, black, 0, 371, 0);
       box(980, 552, 3, 0x192634, 0, 375, 18);
@@ -121,7 +125,7 @@ RC.models.loot = (function () {
     });
   }
 
-  function electronics() {
+  function buildElectronics() {
     return model('electronics', function (box, disc) {
       box(144, 70, 49, graphite, 0, 35, -39);
       box(146, 16, 50, silver, 0, 78, -39);
@@ -147,5 +151,90 @@ RC.models.loot = (function () {
     });
   }
 
-  return { jewellery: jewellery, cash: cash, tv: tv, electronics: electronics };
+  function buildLaptop() {
+    return model('laptop', function (box, disc, part) {
+      var aluminium = 0xc9ced4, keys = 0x1b1f24;
+      /* Base with a recessed key deck and a trackpad. */
+      box(330, 12, 230, aluminium, 0, 6, 0);
+      box(310, 3, 140, graphite, 0, 13.5, -25);
+      for (var r = 0; r < 4; r++) {
+        for (var c = 0; c < 12; c++) {
+          box(22, 2.5, 18, keys, -126 + c * 23, 15.5, -80 + r * 21);
+        }
+      }
+      box(100, 2, 62, 0xaeb4ba, 0, 13, 80);
+      box(60, 3, 2, silver, 0, 12, 113);
+      box(330, 4, 8, black, 0, 12, -113);
+      /* Lid hinged at the back edge: each geometry is pre-translated
+         so the part rotation pivots on the hinge line. */
+      var tilt = -0.24;
+      part(new THREE.BoxGeometry(330, 225, 9).translate(0, 112.5, 0),
+        aluminium, 0, 13, -111, tilt);
+      part(new THREE.BoxGeometry(306, 198, 2).translate(0, 112.5, 6.5),
+        0x16283a, 0, 13, -111, tilt);
+      part(new THREE.BoxGeometry(288, 180, 1).translate(0, 112.5, 8),
+        0x24445e, 0, 13, -111, tilt);
+    });
+  }
+
+  function buildWristwatch() {
+    return model('wristwatch', function (box, disc) {
+      var leather = 0x5a3a22, steel = 0xc8cdd2, dial = 0xf2ecdc;
+      /* Strap lying flat with keeper loops, buckle at the front. */
+      box(22, 5, 95, leather, 0, 2.5, 62);
+      box(22, 5, 95, leather, 0, 2.5, -62);
+      box(26, 7, 4, 0x3d2717, 0, 3.5, 45);
+      box(26, 7, 4, 0x3d2717, 0, 3.5, -45);
+      box(26, 4, 14, silver, 0, 3, 108);
+      disc(2, 16, silver, 0, 5.5, 108, front);
+      /* Case with the dial up, hands and a crown nub. */
+      disc(21, 7, steel, 0, 3.5, 0);
+      disc(17, 1.5, dial, 0, 7.75, 0);
+      box(2.5, 1, 12, black, 0, 8.8, 4);
+      box(3, 1, 8, black, 1.5, 8.8, -2.5, 0, 0.5);
+      disc(1.5, 1.5, gold, 0, 9, 0);
+      [-11, 11].forEach(function (x) {
+        [-20, 20].forEach(function (z) {
+          box(5, 4, 10, steel, x, 4, z);
+        });
+      });
+      box(6, 5, 5, gold, 23, 3.5, 0);
+    });
+  }
+
+  function buildNecklace() {
+    return model('necklace', function (box, disc, part) {
+      /* Beaded chain lying in an oval, clasp at the back. */
+      for (var i = 0; i < 44; i++) {
+        var a = i * Math.PI * 2 / 44;
+        part(new THREE.SphereGeometry(2.6, 6, 5), gold,
+          68 * Math.cos(a), 2.6, 46 * Math.sin(a));
+      }
+      box(10, 5, 6, silver, 0, 3, -47);
+      /* Pendant at the front: bail, medallion and a faceted stone. */
+      disc(3, 6, gold, 0, 4, 50, front);
+      disc(11, 3, gold, 0, 1.5, 60);
+      part(new THREE.OctahedronGeometry(6), 0x14d4a5, 0, 7, 60);
+    });
+  }
+
+  var templates = {
+    jewellery: buildJewellery(), cash: buildCash(), tv: buildTv(),
+    electronics: buildElectronics(), laptop: buildLaptop(),
+    wristwatch: buildWristwatch(), necklace: buildNecklace()
+  };
+  function shared(name) { return templates[name].clone(); }
+
+  function jewellery() { return shared('jewellery'); }
+  function cash() { return shared('cash'); }
+  function tv() { return shared('tv'); }
+  function electronics() { return shared('electronics'); }
+  function laptop() { return shared('laptop'); }
+  function wristwatch() { return shared('wristwatch'); }
+  function necklace() { return shared('necklace'); }
+
+  return {
+    jewellery: jewellery, cash: cash, tv: tv, electronics: electronics,
+    laptop: laptop, wristwatch: wristwatch, necklace: necklace
+  };
 })();
