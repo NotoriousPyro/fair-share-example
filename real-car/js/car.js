@@ -949,7 +949,8 @@ RC.car = (function () {
       ps.car.kind && ps.car.kind !== 'own');
     var drivenEntry = healthEntry(drivenRoot(), false);
     var drivenBurnt = drivenEntry && drivenEntry.state === 'burnt';
-    lightsRig.visible = !drivenBurnt && (root.visible || foreignDriven);
+    lightsRig.visible = root.visible || foreignDriven;
+    if (drivenBurnt) healthLightsOff(lightsRig);   /* after updateLights lit them */
   }
 
   function reset(pos, heading) {
@@ -1071,10 +1072,9 @@ RC.car = (function () {
   function healthLightsOff(target) {
     if (!target || typeof target.traverse !== 'function') return;
     target.traverse(function (o) {
-      if (o.isLight) {
-        o.intensity = 0;
-        o.visible = false;
-      }
+      /* dark, not hidden: a changed number of lights rebuilds every
+         shader and freezes the game for over a second (see sedan.js) */
+      if (o.isLight) o.intensity = 0;
       if (!o.isMesh || !o.material) return;
       var mats = Array.isArray(o.material) ? o.material : [o.material];
       for (var i = 0; i < mats.length; i++) {
@@ -1130,7 +1130,6 @@ RC.car = (function () {
     }
     healthLightsOff(e.root);
     if (e.root === root && lightsRig) {
-      lightsRig.visible = false;
       healthLightsOff(lightsRig);
     }
   }
