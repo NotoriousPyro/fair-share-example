@@ -35,6 +35,7 @@ RC.app = (function () {
     RC.car.init(RC.core.scene);
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
+    if (RC.player && typeof RC.player.init === 'function') RC.player.init();
     RC.camera.init();
     RC.traffic.init(RC.core.scene);
     RC.police.init(RC.core.scene);
@@ -153,6 +154,7 @@ RC.app = (function () {
   function startRound() {
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
+    if (RC.player && typeof RC.player.init === 'function') RC.player.init();
     RC.traffic.reset();
     RC.police.reset();
     if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') RC.pedestrians.reset();
@@ -220,8 +222,16 @@ RC.app = (function () {
   function update(dt) {
     if (state === 'play') {
       var input = RC.core.input.state();
-      RC.car.update(dt, input);
-      RC.camera.update(dt, RC.car.state);
+      var pstate = RC.player && RC.player.state;
+      /* On foot the module moves the character and chases the camera
+         itself (player.js header); driving, the shell drives RC.car and
+         the chase camera. The car still gets a zero-input update on
+         foot so traffic collisions and the ground query keep resolving
+         around the parked car — it just never takes the walk input. */
+      var onFoot = !!(pstate && pstate.mode === 'foot');
+      RC.car.update(dt, onFoot ? { steer: 0, throttle: 0, brake: 0 } : input);
+      if (!onFoot) RC.camera.update(dt, RC.car.state);
+      if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
