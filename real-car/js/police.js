@@ -116,6 +116,7 @@ RC.police = (function () {
   var ARREST_DIRECT = 25;     /* m: a slow player, cruisers this close commit to the final arrest approach */
   var SPAWN_REPOINT = 60;     /* m: a spawn pointed away from a player this close re-points at once */
   var GAP_MIN = 6;            /* m: never close on same-lane traffic below this */
+  var PURSUIT_BRAKE = 10;      /* m/s^2, the decel traffic.js integrates */
   var GAP_FULL = 14;          /* m: beyond this the pursuit excess applies fully */
   var BLOCK_STARS = 3;        /* stars at which cruisers block ahead of the player */
   var BLOCK_RANGE = 45;       /* m ahead of the player a blocking cruiser holds */
@@ -1692,6 +1693,24 @@ RC.police = (function () {
     return best;
   }
 
+  /* Same reach as gapAhead but a wide cone: cars pulled over to yield
+     and cars beside a pass transition sit outside the lane cone, and
+     the pursuit advance must see them too. */
+  function gapAheadWide(v, list) {
+    var best = null;
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (o === v || (o.dead && !o.wreck)) continue;
+      var ox = o.x - v.x, oz = o.z - v.z;
+      var od = Math.sqrt(ox * ox + oz * oz);
+      if (od > 25 || od < 0.01) continue;
+      var ahead = ox * v.fx + oz * v.fz;
+      var lateral = Math.abs(ox * -v.fz + oz * v.fx);
+      if (ahead > 0 && lateral < 3.5 && (best === null || od < best)) best = od;
+    }
+    return best;
+  }
+
   /* Proportionate pursuit speed. The traffic module integrates every
      vehicle at its road class speed and brakes higher speeds back toward
      it each frame, so writing v.speed here loses; instead the pursuit
@@ -1737,6 +1756,15 @@ RC.police = (function () {
         if (gap !== null) {
           if (gap <= GAP_MIN) { v.pursuitReal = v.speed; continue; }
           if (gap < GAP_FULL) adv *= (gap - GAP_MIN) / (GAP_FULL - GAP_MIN);
+        }
+        /* Never close faster than the braking curve allows: the pursuit
+           excess may not push the real speed above what still stops clear
+           of the nearest car in the wide cone (yielded cars and pass
+           transitions sit outside gapAhead's narrow one). */
+        var wide = gapAheadWide(v, list);
+        if (wide !== null) {
+          var curve = Math.sqrt(2 * PURSUIT_BRAKE * Math.max(0, wide - GAP_MIN));
+          if (v.speed + adv / dt > curve) adv = Math.max(0, curve - v.speed) * dt;
         }
         /* hold the star-level following distance behind a moving player */
         if (!slowPlayer) {
