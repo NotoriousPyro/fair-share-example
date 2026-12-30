@@ -45,6 +45,8 @@ RC.minimap3d = (function () {
   var NEAR = { dist: 30, height: 40, ahead: 20, lookY: 0 };
   var FAR = { dist: 130, height: 110, ahead: 80, lookY: 0 };
   var RENDER_MS = 33;         /* ~30 fps is plenty for a map */
+  var BLIP_RADIUS = 150;      /* nearby vehicles only, metres around the map centre */
+  var BLIP_LIMIT = 16;        /* nearest first, so traffic cannot cover the road */
   var SKY_COLOR = 0x0a141d;
   var GROUND_COLOR = 0x16232e;
   var ROAD_Y = { street: 0.06, arterial: 0.08, country: 0.10, highway: 0.12, ramp: 0.14 };
@@ -79,6 +81,9 @@ RC.minimap3d = (function () {
   var lastRender = 0;
   var lastW = 0;
   var lastH = 0;
+  var blipPools = {};
+  var blipGeometry = null;
+  var blipDummy = null;
 
   /* ---------- graph extraction (mirrors the hud's 2D map) ---------- */
 
@@ -270,6 +275,7 @@ RC.minimap3d = (function () {
     markerGroup.add(beacon);
     markerGroup.visible = false;
     scene.add(markerGroup);
+    buildBlips();
   }
 
   /* ---------- marker (mirrors the hud's 2D map) ---------- */
@@ -328,6 +334,112 @@ RC.minimap3d = (function () {
     camera.position.set(pos.x - fx * dist, height, pos.z - fz * dist);
     lookTarget.set(pos.x + fx * ahead, lookY, pos.z + fz * ahead);
     camera.lookAt(lookTarget);
+  }
+
+  /* ---------- vehicle blips (shared with the 2D fallback) ---------- */
+
+  function vehicleBlips(center) {
+    if (!center) return [];
+    var out = [], seen = [];
+    var ps = RC.player && RC.player.state;
+    var activeMesh = ps && ps.car ? ps.car.mesh : null;
+    function add(mesh, x, z, type, fx, fz) {
+      if (!mesh || seen.indexOf(mesh) >= 0 || mesh === activeMesh) return;
+      if ((!ps || ps.mode !== 'foot') && RC.car && mesh === RC.car.mesh) return;
+      if (typeof x !== 'number' || typeof z !== 'number') {
+        if (!mesh.position) return;
+        x = mesh.position.x; z = mesh.position.z;
+      }
+      var distance = Math.hypot(x - center.x, z - center.z);
+      if (distance > BLIP_RADIUS) return;
+      var ud = mesh.userData || {};
+      var police = type === 'cruiser' || ud.roadblock === true;
+      var emergency = !police && (type === 'ambulance' || type === 'firetruck');
+      var flash = null;
+      if (police) {
+        var bar = ud.lightbar;
+        if (bar && bar.red && bar.blue) {
+          var red = bar.red.emissiveIntensity || 0;
+          var blue = bar.blue.emissiveIntensity || 0;
+          if (red > blue * 1.5) flash = 'red';
+          else if (blue > red * 1.5) flash = 'blue';
+        }
+      }
+      var heading = mesh.rotation ? mesh.rotation.y || 0 : 0;
+      if (typeof fx === 'number' && typeof fz === 'number' && (fx || fz)) {
+        heading = Math.atan2(-fx, -fz);
+      }
+      out.push({ mesh: mesh, x: x, z: z, distance: distance, heading: heading,
+        kind: police ? 'police' : emergency ? 'emergency' : 'traffic', flash: flash });
+      seen.push(mesh);
+    }
+    var list = (RC.traffic && RC.traffic.vehicles) || [];
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i];
+      if (!v || v.dead) continue;
+      add(v.mesh, v.x, v.z, v.type, v.fx, v.fz);
+    }
+    /* Roadblock cruisers are direct scene children, not fleet members.
+       Checking only the roots avoids walking the whole world every frame. */
+    var sceneRef = RC.core && RC.core.scene;
+    var roots = sceneRef && sceneRef.children ? sceneRef.children : [];
+    for (var r = 0; r < roots.length; r++) {
+      var root = roots[r];
+      if (root.userData && root.userData.roadblock) {
+        add(root, root.position.x, root.position.z, 'cruiser');
+      }
+    }
+    out.sort(function (a, b) { return a.distance - b.distance; });
+    return out.slice(0, BLIP_LIMIT);
+  }
+
+  function buildBlips() {
+    if (typeof THREE.InstancedMesh !== 'function') return;
+    blipGeometry = new THREE.CircleGeometry(1, 12);
+    blipGeometry.rotateX(-Math.PI / 2);
+    blipDummy = new THREE.Object3D();
+    var styles = {
+      traffic: [0x02060a, 0.72], emergency: [0xc0c8ce, 0.72],
+      police: [0x283744, 0.85], red: [0xff3045, 0.95], blue: [0x38a0ff, 0.95]
+    };
+    Object.keys(styles).forEach(function (key) {
+      var style = styles[key];
+      var material = new THREE.MeshBasicMaterial({
+        color: style[0], transparent: true, opacity: style[1],
+        side: THREE.DoubleSide, depthWrite: false
+      });
+      var pool = new THREE.InstancedMesh(blipGeometry, material, BLIP_LIMIT);
+      pool.name = 'minimap3d-blips-' + key;
+      pool.frustumCulled = false;
+      pool.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      pool.count = 0;
+      pool.visible = false;
+      pool.userData.next = 0;
+      scene.add(pool);
+      blipPools[key] = pool;
+    });
+  }
+
+  function updateBlips(center, scale) {
+    if (!blipDummy) return;
+    Object.keys(blipPools).forEach(function (key) { blipPools[key].userData.next = 0; });
+    vehicleBlips(center).forEach(function (b) {
+      var key = b.kind === 'police' ? (b.flash || 'police') : b.kind;
+      var pool = blipPools[key];
+      if (!pool) return;
+      var index = pool.userData.next++;
+      blipDummy.position.set(b.x, 0.24, b.z);
+      blipDummy.rotation.set(0, b.heading, 0);
+      blipDummy.scale.set(scale * 0.62, 1, scale);
+      blipDummy.updateMatrix();
+      pool.setMatrixAt(index, blipDummy.matrix);
+    });
+    Object.keys(blipPools).forEach(function (key) {
+      var pool = blipPools[key];
+      pool.count = pool.userData.next;
+      pool.visible = pool.count > 0;
+      pool.instanceMatrix.needsUpdate = true;
+    });
   }
 
   /* ---------- public API ---------- */
@@ -439,6 +551,7 @@ RC.minimap3d = (function () {
     dartBack.position.set(st.pos.x, 0.4, st.pos.z);
     dartBack.rotation.y = heading;
     dartBack.scale.setScalar(dartScale);
+    updateBlips(st.pos, dartScale * 0.55);
     var m = missionMarker();
     var show = m && markerIsActive(m);
     if (show) placeMarker(m, st, heading);
@@ -464,6 +577,7 @@ RC.minimap3d = (function () {
     update: update,
     active: active,
     density: density,
-    zoom: zoomLevel
+    zoom: zoomLevel,
+    blips: vehicleBlips
   };
 })();
