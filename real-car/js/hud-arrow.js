@@ -225,18 +225,22 @@ RC.hud = RC.hud || {};
     var box = safeLayout();
     if (!box) return false;
     var desired = Math.atan2(dirX, -dirY);
+    /* On foot the player fills the lower middle between the phone controls. */
+    var keepMiddleClear = box.phone && window.innerWidth > window.innerHeight &&
+      RC.player && RC.player.state && RC.player.state.mode === 'foot';
     var best = null;
     var bestScore = Infinity;
     for (var i = 0; i < 72; i++) {
       var angle = i * Math.PI * 2 / 72;
       var point = pointAtAngle(box, angle);
+      if (keepMiddleClear && Math.abs(point.x - box.cx) < window.innerWidth / 6) continue;
       if (blocked(point.x, point.y, box.size)) continue;
       var difference = Math.abs(Math.atan2(
         Math.sin(angle - desired), Math.cos(angle - desired)
       ));
       var score = difference;
       var side = point.x <= box.left + 0.5 || point.x >= box.right - 0.5;
-      if (box.phone && dirY > 0.35 && point.y > box.cy && !side) score += 1.5;
+      if (box.phone && !keepMiddleClear && dirY > 0.35 && point.y > box.cy && !side) score += 1.5;
       if (score < bestScore) {
         bestScore = score;
         best = point;
