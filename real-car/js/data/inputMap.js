@@ -41,8 +41,8 @@ RC.data.inputMap = {
   touch: {
     steeringLeft: { x: 0.04, y: 0.78, w: 0.20, h: 0.18 },
     steeringRight: { x: 0.28, y: 0.78, w: 0.20, h: 0.18 },
-    gas: { x: 0.76, y: 0.78, w: 0.20, h: 0.18 },
-    brake: { x: 0.52, y: 0.78, w: 0.20, h: 0.18 },
+    gas: { x: 0.76, y: 0.86, w: 0.20, h: 0.10 },
+    brake: { x: 0.52, y: 0.86, w: 0.20, h: 0.10 },
     cameraButton: { x: 0.76, y: 0.02, w: 0.20, h: 0.12 },
     pauseButton: { x: 0.76, y: 0.30, w: 0.20, h: 0.12 },
     enterExitButton: { x: 0.76, y: 0.44, w: 0.20, h: 0.12 },
