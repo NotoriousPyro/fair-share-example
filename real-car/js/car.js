@@ -1,5 +1,5 @@
 /* Real Car — car: the player sedan (RC.models.sedan) and its driving
- * physics, tuned by RC.data.tuning.car (js/data/tuning.js).
+ * physics, tuned by RC.data.tuning.car and RC.data.physicsTuning.
  *
  * Interface (plan.md): RC.car = { init(scene), reset(pos, heading),
  * update(dt, input), state, mesh, maxSpeed } plus setCockpitView(bool)
@@ -14,20 +14,15 @@
  * convention as RC.data.pois start.headingVector { x: 0, z: -1 }.
  * world.startPose() must return headings in this convention.
  *
- * Physics (numbers from RC.data.tuning.car; the defaults below mirror
- * that file so the module still runs if it is absent):
+ * Physics (engine and gearbox defaults mirror js/data/tuning.js):
  * - Full throttle follows accelCurve (knots [speedMps, accelMps2],
  *   linear interpolation); speed is capped at maxSpeed. 0-50 km/h in
  *   about 6 s per the curve.
- * - Braking decelerates at brakeDecel (8.5 m/s^2): 50 km/h stops in
- *   about 11 m. Brake held at standstill reverses (module choice:
- *   40% of the curve's initial accel, capped at 6 m/s back).
- * - Coasting drag is module-owned: 0.4 m/s^2 rolling + 0.0009 v^2.
- * - Steering: yaw rate interpolates steerLowSpeed (1.8 rad/s) at 0 to
- *   steerHighSpeed (0.55 rad/s) at maxSpeed — visibly tighter at low
- *   speed. Module choice: a grip ramp min(1, |v| / 2.5) so the car
- *   cannot spin in place, and reverse steering inverts with the sign
- *   of speed.
+ * - Service brakes build pressure and share tyre grip with steering.
+ *   Holding brake at rest selects reverse. Coasting adds rolling and
+ *   aerodynamic resistance.
+ * - Road-wheel angle follows the rack rate and speed curve. Bicycle
+ *   geometry gives the requested yaw, limited by axle loads and grip.
  * - Automatic 5-speed gearbox: upshift at each gear's upAt (m/s),
  *   downshift 2 m/s below the lower gear's upAt (hysteresis).
  *   rpm = 700 + |v| * ratio * 140, clamped to 700..6500 (redline),
@@ -35,11 +30,8 @@
  * - Body roll: up to bodyRoll degrees (4) towards the outside of a
  *   turn, scaling with lateral acceleration (v * yawRate), applied to
  *   the exterior model only.
- * - Off-road: when RC.world provides nearestRoad(pos) and halfWidth,
- *   driving beyond the road edge adds soft-ground drag that grows with
- *   speed (0.8 m/s^2 at rest plus 0.12 per m/s, module choice): grass
- *   caps full gas near 40 km/h and slows reversing to a crawl, but the
- *   constant part stays below reverse accel so the car is never stranded.
+ * - Soft ground limits full gas to about 40 km/h. Resistance builds
+ *   gradually in reverse so the car can back out of a field.
  * - Lateral slip + handbrake (the canon skid trigger):
  *   the velocity vector lags the heading — grip damps the lateral part
  *   quickly in normal driving; the handbrake (Shift) lets the rear
@@ -127,16 +119,12 @@ RC.car = (function () {
   var DRAG_QUAD = 0.0009;           /* coasting quadratic drag */
   var OFFROAD_DRAG_BASE = 0.8;     /* m/s^2 soft-ground drag at rest */
   var OFFROAD_DRAG_SLOPE = 0.12;   /* extra m/s^2 per m/s on soft ground */
-  var GRIP_RAMP = 2.5;              /* m/s to full low-speed grip */
   var IDLE_RPM = 700;
   var REDLINE_RPM = 6500;
-  var STEER_VIS_MAX = 0.5;          /* rad, front wheel visual angle */
-  var WHEEL_VIS_MAX = 1.5;          /* rad, cockpit steering wheel */
-  var HANDBRAKE_DECEL = 7;          /* m/s^2 with the handbrake pulled */
-  var HANDBRAKE_YAW = 1.35;         /* yaw multiplier with the handbrake pulled */
+  var physics = RC.data.physicsTuning;
+  var DEG = Math.PI / 180;
+  var HANDBRAKE_YAW = 1.35;         /* rear slides outward under lock */
   var GRIP_LATERAL = 9;             /* 1/s lateral damping, normal grip */
-  var SLIDE_DECEL = 8;              /* m/s^2 tyre friction on the slide, handbrake pulled */
-  var RECOVER_DECEL = 14;           /* m/s^2 on the slide once it is let go, until the grip is back */
   var SLIDE_END = 1;                /* m/s of slide below which normal grip takes over */
   var SLIP_V_FLOOR = 2;             /* m/s denominator floor for the slip ratio */
   var SLIP_MAX = 1.5;               /* cap on the reported slip ratio */
@@ -190,7 +178,10 @@ RC.car = (function () {
   var wheelSpin = null;
   var wheels = [];
   var updateLights = null;
+  var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
   var cockpit = false;
+  var wheelAngle = 0;           /* road wheel, degrees right */
+  var pressure = 0;             /* service brake, 0..1 */
   var latVel = 0;               /* lateral slide velocity, m/s, + = right */
   var sliding = false;          /* handbrake slide not caught yet */
   var hornDown = false;
@@ -205,6 +196,7 @@ RC.car = (function () {
   var wheelH = [];              /* ground height under each wheel */
   var shadowQ = null, shadowQParent = null, shadowQWant = null, shadowE = null;
   var lastCrashReport = -1;
+  var lastOdoPos = null;        /* previous frame pos, for the odometer */
 
   var state = {
     pos: null,
@@ -212,6 +204,7 @@ RC.car = (function () {
     speed: 0,
     groundSpeed: 0,
     rpm: IDLE_RPM,
+    odometer: 0,         /* meters driven this session, pos-delta sum */
     gear: 1,
     steer: 0,
     throttle: 0,
@@ -439,6 +432,7 @@ RC.car = (function () {
       var plane = state.pos.y + terrainRoll * ww.x - terrainPitch * ww.z;
       ww.node.position.y = ww.restY + (wheelH[j] - plane);
     }
+    RC.bodyAttitude.update(dt, snap, state, latVel, bodyTilt, wheelRest, terrainPitch, terrainRoll, tuning.bodyRoll);
     if (contactShadow && exterior) {
       contactShadow.position.y = targetY - state.pos.y + 0.04;
       updateShadow();
@@ -818,8 +812,7 @@ RC.car = (function () {
     }
   }
 
-  function curveAccel(v) {
-    var c = tuning.accelCurve;
+  function interpolate(c, v) {
     if (v <= c[0][0]) return c[0][1];
     for (var i = 1; i < c.length; i++) {
       if (v <= c[i][0]) {
@@ -830,9 +823,17 @@ RC.car = (function () {
     return c[c.length - 1][1];
   }
 
-  function turnRate(v) {
-    var t = clamp(Math.abs(v) / tuning.maxSpeed, 0, 1);
-    return tuning.steerLowSpeed + (tuning.steerHighSpeed - tuning.steerLowSpeed) * t;
+  /* Remaining lateral acceleration at an axle after drive or braking,
+     expressed per kg of total vehicle mass. */
+  function lateralGrip(limit, used) {
+    return Math.sqrt(Math.max(0, limit * limit - used * used));
+  }
+
+  /* Match the concrete pads built by garage.js and dealership.js. */
+  function onForecourt(pos) {
+    var garage = RC.data.pois && RC.data.pois.garage;
+    return (garage && Math.abs(pos.x - garage.x - 3) <= 3 && Math.abs(pos.z - garage.z) <= 8) ||
+      (Math.abs(pos.x - 125) <= 19 && Math.abs(pos.z + 200) <= 22);
   }
 
   function buildInterior() {
@@ -840,7 +841,9 @@ RC.car = (function () {
     g.name = 'car-interior';
     if (!RC.models || !RC.models.cockpit) return g;
     var c = RC.models.cockpit;
-    g.add(c.dashboard());
+    var dash = c.dashboard();
+    gaugeUpdate = dash.userData.updateGauges || null;
+    g.add(dash);
     var wheelGroup = c.wheel();
     wheelSpin = wheelGroup.userData.wheel || null;
     g.add(wheelGroup);
@@ -928,6 +931,7 @@ RC.car = (function () {
 
   function reset(pos, heading) {
     state.pos.copy(pos);
+    lastOdoPos = state.pos.clone();   /* teleport: re-sync, no fake distance */
     state.heading = heading || 0;
     state.speed = 0;
     state.rpm = IDLE_RPM;
@@ -939,6 +943,7 @@ RC.car = (function () {
     state.handbrake = false;
     state.contact = false;
     sideTurn = 0;
+    wheelAngle = pressure = 0;
     latVel = 0;
     sliding = false;
     lastCrashReport = -1;
@@ -949,16 +954,13 @@ RC.car = (function () {
     terrainRoll = 0;
     terrainPitch = 0;
     applyTerrain(0, true);
-    if (bodyTilt) {
-      bodyTilt.rotation.x = terrainPitch;
-      bodyTilt.rotation.z = terrainRoll;
-    }
     for (var i = 0; i < wheels.length; i++) {
       wheels[i].rotation.y = 0;
       if (wheels[i].userData.spin) wheels[i].userData.spin.rotation.x = 0;
     }
     if (wheelSpin) wheelSpin.rotation.z = 0;
     if (updateLights) updateLights();
+    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     sync();
     syncLights();
     updateShadow();
@@ -994,70 +996,96 @@ RC.car = (function () {
 
     var v = state.speed;
 
-    /* longitudinal */
-    if (throttle) {
-      v += curveAccel(Math.max(0, v)) * dt;
-    } else if (brake) {
-      if (v > 0.2) v -= tuning.brakeDecel * dt;
-      else v -= curveAccel(0) * REVERSE_ACCEL_FACTOR * dt;
-    } else {
-      var drag = ROLL_RESIST + DRAG_QUAD * v * v;
-      if (v > 0) v = Math.max(0, v - drag * dt);
-      else if (v < 0) v = Math.min(0, v + drag * dt);
-    }
-    if (brake && throttle) v -= tuning.brakeDecel * dt;   /* both pedals: brake wins */
-
-    /* handbrake: strong decel toward a stop, never reverses */
-    if (handbrake) {
-      if (v > 0) v = Math.max(0, v - HANDBRAKE_DECEL * dt);
-      else if (v < 0) v = Math.min(0, v + HANDBRAKE_DECEL * dt);
-    }
-
-    /* off-road drag when the world exposes the road query: soft ground
-       resists more the faster the car goes, and the constant part stays
-       below reverse accel, so grass slows the car noticeably without
-       ever trapping it - full gas still drives and reverse always moves */
-    if (RC.world && RC.world.nearestRoad && typeof RC.world.halfWidth === 'number') {
+    var grip = physics.grip;
+    var mu = grip.asphaltDry, grass = false;
+    if (RC.world && RC.world.nearestRoad) {
       var near = RC.world.nearestRoad(state.pos);
-      if (near && near.dist > RC.world.halfWidth + 0.6) {
-        var offDrag = OFFROAD_DRAG_BASE + OFFROAD_DRAG_SLOPE * Math.abs(v);
-        if (v > 0) v = Math.max(0, v - offDrag * dt);
-        else if (v < 0) v = Math.min(0, v + offDrag * dt);
+      var widths = RC.roads && RC.roads.widths;
+      var half = near && widths && widths[near.class] ? widths[near.class] / 2 : RC.world.halfWidth;
+      if (near && near.dist > half) {
+        var pavement = near.class === 'street' || near.class === 'arterial';
+        if (onForecourt(state.pos)) mu = grip.concrete;
+        else if (near.dist <= half + (pavement ? 3 : 0.6)) mu = pavement ? grip.concrete : grip.gravel;
+        else { mu = grip.grass; grass = true; }
       }
     }
 
+    var car = physics.vehicle, loads = physics.weightTransfer, brakes = physics.brakes;
+    /* Garage tiers and the motorbike change the shared tuning in place.
+       Keep their relative gains over the stock sedan at each speed. */
+    var low = tuning.steerLowSpeed / DEFAULTS.steerLowSpeed;
+    var high = tuning.steerHighSpeed / DEFAULTS.steerHighSpeed;
+    var handling = low + (high - low) * clamp(Math.abs(v) / tuning.maxSpeed, 0, 1);
+    mu *= handling;
+    var front = loads.staticFrontLoadN / car.massKg;
+    var rear = loads.staticRearLoadN / car.massKg;
+    var transfer = loads.loadTransferNPerMps2 / car.massKg;
+    var bias = brakes.frontBias;
+    var drive = 0, stop = 0;
+    var braking = brake && (v > 0 || throttle);
+    pressure = braking ? Math.min(1, pressure + dt / brakes.applyLagS) : 0;
+    if (braking) {
+      /* Solve bias * decel <= mu * (front + transfer * decel)
+         and the corresponding rear constraint before applying force. */
+      /* ABS leaves some steering authority during a hard stop. */
+      var brakingMu = mu * (1 - 0.1 * Math.abs(steer));
+      var maxBrake = brakes.maxDecelMps2 * tuning.brakeDecel / DEFAULTS.brakeDecel;
+      stop = Math.min(maxBrake * interpolate(brakes.pedalCurve, pressure),
+        brakingMu * front / (bias - brakingMu * transfer),
+        brakingMu * rear / (1 - bias + brakingMu * transfer));
+    } else if (throttle) {
+      drive = Math.min(interpolate(tuning.accelCurve, v), mu * front / (1 + mu * transfer));
+    } else if (brake) {
+      drive = -tuning.accelCurve[0][1] * REVERSE_ACCEL_FACTOR;
+    }
+    if (handbrake && !braking) {
+      drive = 0;
+      bias = 0;
+      /* Locked tyres rub opposite the slide. Resolve the longitudinal
+         part first, leaving the rest of the rear friction circle for
+         lateral drag. Braking in reverse loads the rear axle. */
+      var along = v / (Math.sqrt(v * v + latVel * latVel) || 1);
+      stop = mu * rear * Math.abs(along) / (1 + mu * along * transfer);
+    }
+    var direction = Math.sign(v);
+    var accel = drive - direction * stop;
+    var shift = accel * transfer;
+    var frontGrip = lateralGrip(mu * (front - shift), drive - direction * stop * bias);
+    var rearGrip = lateralGrip(mu * (rear + shift), stop * (1 - bias));
+    var share = car.staticFrontShare;
+    var corner = Math.min(frontGrip / share, rearGrip / (1 - share));
+
+    v += drive * dt;
+    var drag = throttle || brake || handbrake ? 0 : ROLL_RESIST + DRAG_QUAD * v * v;
+    if (grass) {
+      var resistance = v < 0 ? -v / MAX_REVERSE : 1;
+      drag += OFFROAD_DRAG_BASE * resistance + OFFROAD_DRAG_SLOPE * Math.abs(v);
+    }
+    v = Math.sign(v) * Math.max(0, Math.abs(v) - (stop + drag) * dt);
     v = clamp(v, -MAX_REVERSE, tuning.maxSpeed);
 
-    /* steering: yaw rate from the tuning curve, grip ramp at low speed,
-       inverted in reverse; +1 steer = right = heading decreases. The
-       handbrake lets the rear step out, so it yaws faster. */
-    var absV = Math.abs(v);
-    var grip = Math.min(1, absV / GRIP_RAMP);
-    var direction = v < -0.1 ? -1 : 1;
-    var yaw = -steer * turnRate(v) * grip * direction * (handbrake ? HANDBRAKE_YAW : 1) * dt;
+    var absV = Math.abs(v), rack = physics.steering;
+    var target = steer * Math.min(rack.maxAngleDeg, handling * interpolate(rack.angleBySpeed, absV));
+    var step = rack.maxRateDegPerSec * handling * dt;
+    wheelAngle += clamp(target - wheelAngle, -step, step);
+    var steerVis = wheelAngle * DEG;
+    var rate = -v * Math.tan(steerVis) / car.wheelbaseM;
+    /* A locked rear cannot balance the front axle's turning moment.
+       Allow yaw ahead of the velocity vector until rear grip returns. */
+    var maxRate = corner / Math.max(absV, 0.1);
+    var yaw = (handbrake ? rate * HANDBRAKE_YAW : clamp(rate, -maxRate, maxRate)) * dt;
 
-    /* The velocity vector lags the heading — that lag is the slip.
-       Build the world velocity on the old axes, decompose it on the new
-       ones, and damp the lateral part: quickly with normal grip, by
-       plain friction with the handbrake pulled (the rear slides, GTA-style). */
-    var oldSin = Math.sin(state.heading), oldCos = Math.cos(state.heading);
+    /* Rotate velocity into the new body axes. At zero yaw this keeps
+       a stopped car exactly at rest even with residual lateral slip. */
+    var c = Math.cos(yaw), sn = Math.sin(yaw);
+    var vLong = v * c - latVel * sn;
+    var vLat = latVel * c + v * sn;
     state.heading += yaw;
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
-    var wvx = -oldSin * v + oldCos * latVel;
-    var wvz = -oldCos * v - oldSin * latVel;
-    var vLong = wvx * -sinH + wvz * -cosH;
-    var vLat = wvx * cosH + wvz * -sinH;
     sliding = handbrake || (sliding && Math.abs(vLat) > SLIDE_END);
-    if (sliding) {
-      /* constant friction and no cap: a cap would swallow the speed as
-         the car turns sideways and stop it almost on the spot */
-      var slow = (handbrake ? SLIDE_DECEL : RECOVER_DECEL) * dt;
-      latVel = vLat > 0 ? Math.max(0, vLat - slow) : Math.min(0, vLat + slow);
-    } else {
-      vLat *= Math.exp(-GRIP_LATERAL * dt);
-      var latCap = Math.abs(vLong) * 0.8 + 1.5;
-      latVel = clamp(vLat, -latCap, latCap);
-    }
+    var available = frontGrip + rearGrip;
+    var damping = sliding ? 1 : 1 - Math.exp(-GRIP_LATERAL * dt);
+    latVel = vLat - clamp(vLat * damping, -available * dt, available * dt);
     v = clamp(vLong, -MAX_REVERSE, tuning.maxSpeed);
     state.speed = v;
 
@@ -1112,19 +1140,23 @@ RC.car = (function () {
     var ratio = gears[gear - 1].ratio;
     state.rpm = clamp(IDLE_RPM + absV * ratio * 140, IDLE_RPM, REDLINE_RPM);
 
+    /* session odometer: distance actually moved this frame (pos delta,
+       so impact pushes count); reset re-syncs the reference so
+       teleports add no fake distance */
+    if (lastOdoPos) {
+      var odx = state.pos.x - lastOdoPos.x;
+      var odz = state.pos.z - lastOdoPos.z;
+      state.odometer += Math.sqrt(odx * odx + odz * odz);
+      lastOdoPos.copy(state.pos);
+    } else {
+      lastOdoPos = state.pos.clone();
+    }
+
     sync();
 
     /* visuals */
-    var latAccel = absV * turnRate(v) * Math.abs(steer) * grip;
-    var rollMax = tuning.maxSpeed * tuning.steerHighSpeed;
-    var rollDeg = tuning.bodyRoll * clamp(latAccel / rollMax, 0, 1);
-    if (bodyTilt) {
-      bodyTilt.rotation.x = terrainPitch;
-      bodyTilt.rotation.z = steer * rollDeg * Math.PI / 180 + terrainRoll;
-    }
+    var spin = v * dt;
 
-    var steerVis = steer * STEER_VIS_MAX * (1 - 0.6 * clamp(absV / tuning.maxSpeed, 0, 1));
-    var spin = (v * dt);
     for (var i = 0; i < wheels.length; i++) {
       var w = wheels[i];
       if (w.userData.steerable) w.rotation.y = -steerVis;
@@ -1163,8 +1195,9 @@ RC.car = (function () {
         tNode.rotation.x -= spin / tR;
       }
     }
-    if (wheelSpin) wheelSpin.rotation.z = steer * WHEEL_VIS_MAX;
+    if (wheelSpin) wheelSpin.rotation.z = steerVis * rack.ratio;
     if (updateLights) updateLights();
+    if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
     syncLights();
   }
 
@@ -1173,6 +1206,9 @@ RC.car = (function () {
     reset: reset,
     update: update,
     setCockpitView: setCockpitView,
+    /* parked cars can stand somewhere else after a round reset:
+       collect the solid things again on the next update */
+    refreshObstacles: function () { obstacles = null; },
     groundHeight: groundHeight,
     state: state,
     mesh: null,

@@ -309,6 +309,12 @@ RC.player = (function () {
       var x = pos.getX(i), y = pos.getY(i);
       var wArm = smoothstep(-0.30, -0.22, y) *
         smoothstep(0.20, 0.24, Math.abs(x));
+      /* The inside of the right sleeve narrows towards the shoulder.
+         Keep the elbow with the arm when it lifts into the aiming pose. */
+      if (x > 0 && y > 0.14) {
+        var inset = smoothstep(0.14, 0.24, y) * 0.035;
+        wArm = smoothstep(0.20 - inset, 0.24 - inset, x);
+      }
       var wLeg = smoothstep(hipY + band, hipY - band, y) * (1 - wArm);
       var side = smoothstep(-0.04, 0.04, x);
       var w = [1 - wArm - wLeg, wLeg * (1 - side), wLeg * side,
@@ -486,11 +492,11 @@ RC.player = (function () {
     var parked = RC.data && RC.data.parkedCars;
     if (parked && typeof parked.length === 'number') {
       /* every placed, unconsumed entry within range, nearest wins;
-         entries the world never placed (no mesh, e.g. inside the start
-         clear radius) are not cars and cannot be entered */
+         unsold dealership stock and entries the world never placed (no
+         mesh, e.g. inside the start clear radius) cannot be entered */
       for (var pi = 0; pi < parked.length; pi++) {
         var e = parked[pi];
-        if (!e || typeof e.x !== 'number' || consumed[entryKey(e)]) continue;
+        if (!e || e.forsale || typeof e.x !== 'number' || consumed[entryKey(e)]) continue;
         var dp = dist2(p.x, p.z, e.x, e.z);
         if (dp <= bestD && dp < r2 && parkedMesh(e)) {
           bestD = dp;
@@ -836,6 +842,7 @@ RC.player = (function () {
       figure.position.copy(state.pos);
       figure.position.y = footY;
       figure.rotation.y = h;
+      if (rig) poseRightArm(0);
     }
     if (contactShadow) {
       contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
@@ -851,6 +858,31 @@ RC.player = (function () {
    * The shell calls this on a new game, after it resets RC.car. */
   /* Put taken cars, standing props and fleeing drivers back (round
      reset). Shared by reset() and init(). */
+  /* Dispose what a removed object owns. The model factories build
+     geometries and materials per call, so those go with the object;
+     packed-model textures are cached in the asset cache and shared
+     between cars, so maps stay - except the per-instance canvas
+     textures (contact shadow, license plate) when the caller passes
+     perInstanceMaps for an object that owns them (the standing copy
+     of the own car). Mirrors traffic.js removeVehicle. */
+  function disposeTree(root, perInstanceMaps) {
+    if (!root) return;
+    root.traverse(function (o) {
+      if (o.geometry && o.geometry.dispose) o.geometry.dispose();
+      var ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+      var nm = o.name || '';
+      for (var i = 0; i < ms.length; i++) {
+        var m = ms[i];
+        if (!m) continue;
+        if (perInstanceMaps && m.map && m.map.dispose &&
+            (nm === 'contact-shadow' || nm.indexOf('license_plate') === 0)) {
+          m.map.dispose();
+        }
+        if (m.dispose) m.dispose();
+      }
+    });
+  }
+
   function restoreRound() {
     /* taken cars go back: parked meshes return to the world group,
        jacked traffic meshes leave (the fleet respawns with the round) */
@@ -861,6 +893,9 @@ RC.player = (function () {
       var p = props[i];
       if (p.kind === 'own') {
         if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
+        /* the standing copy owns its build: free it, including its own
+           contact-shadow and plate canvas textures */
+        disposeTree(p.mesh, true);
       } else {
         restoreTaken(p.kind, p.mesh, p.entry);
       }
@@ -871,12 +906,17 @@ RC.player = (function () {
       if (fleers[f].mesh && fleers[f].mesh.parent) {
         fleers[f].mesh.parent.remove(fleers[f].mesh);
       }
+      if (fleers[f].mesh) disposeTree(fleers[f].mesh);
       if (fleers[f].blob && fleers[f].blob.parent) {
         fleers[f].blob.parent.remove(fleers[f].blob);
       }
+      if (fleers[f].blob) disposeTree(fleers[f].blob);
     }
     fleers = [];
     if (RC.car && RC.car.mesh) RC.car.mesh.visible = true;
+    /* parked meshes just moved back to their entries: the driving
+       obstacle cache must be collected again on the next update */
+    if (RC.car && RC.car.refreshObstacles) RC.car.refreshObstacles();
   }
 
   /* Shell seam: call at startup and at every round start (app.js).
@@ -943,23 +983,59 @@ RC.player = (function () {
       var rec = consumed[entryKey(entry)] || null;
       if (rec && rec.dyn) {
         if (rec.dyn.parent) rec.dyn.parent.remove(rec.dyn);
+        disposeTree(rec.dyn);
         if (rec.mesh) mesh = rec.mesh;
       }
       var world = scene && scene.getObjectByName('world');
       if (world && typeof world.attach === 'function') {
         world.attach(mesh);
       }
-      /* back to its own parking spot, not where it was last left */
+      /* back to its own parking spot, not where it was last left.
+         attach can express a southward yaw as half-turns on X and Z
+         (enter() clears the same scramble at theft), so reset the
+         whole euler to pure yaw, not just Y */
       mesh.position.set(entry.x, 0, entry.z);
-      mesh.rotation.y = entry.rotationY || 0;
+      mesh.rotation.set(0, entry.rotationY || 0, 0);
       mesh.visible = true;
       delete consumed[entryKey(entry)];
     } else if (mesh.parent) {
       mesh.parent.remove(mesh);
+      /* a jacked traffic car leaves for good; the fleet respawns */
+      disposeTree(mesh);
     }
   }
 
   /* ---------- per-frame ---------- */
+
+  /* The packed figure has a shoulder bone but no wrist bone. Its
+     right palm rests at (0.30, -0.10, -0.025) in packed mesh space.
+     Rotate the grip back against the lifted arm and keep it life-size
+     under the child-scaled figure. */
+  function poseRightArm(swing) {
+    var armed = RC.weapons && RC.weapons.state && RC.weapons.state.equipped;
+    if (armed && !rig.pistol && RC.models.pistol) {
+      var gun = rig.pistol = RC.models.pistol(null, true);
+      var scale = 1 / figure.scale.x;
+      gun.scale.setScalar(scale);
+      gun.position.set(0.30 - rig.armR.position.x,
+        -0.10 - rig.armR.position.y - rig.armR.parent.position.y + 0.015 * scale,
+        -0.025 - 0.075 * scale);
+      gun.rotation.x = -Math.PI / 2;
+      rig.armR.add(gun);
+    }
+    if (rig.pistol) rig.pistol.visible = !!armed;
+    if (!armed || !rig.pistol) {
+      rig.armR.rotation.x = swing;
+      return;
+    }
+    /* Keep the muzzle down while walking. Ease back to carry over the
+       last quarter second of the aiming window, or lower for reload. */
+    var age = RC.weapons.shotAgeMs;
+    var aim = age < 3000 && !RC.weapons.ammoState().reloading ?
+      1 - smoothstep(2750, 3000, age) : 0;
+    var carry = swing * 0.35;
+    rig.armR.rotation.x = carry + (Math.PI / 2 - figure.rotation.x - carry) * aim;
+  }
 
   function update(dt) {
     ensureInit();
@@ -1037,7 +1113,7 @@ RC.player = (function () {
         rig.legL.rotation.x = swing;
         rig.legR.rotation.x = -swing;
         rig.armL.rotation.x = -swing * 0.7;
-        rig.armR.rotation.x = swing * 0.7;
+        poseRightArm(swing * 0.7);
       }
     }
     if (contactShadow) {
@@ -1064,6 +1140,12 @@ RC.player = (function () {
     reset: reset,
     syncTouchButton: syncTouchButton,
     state: state,
+    syncPistolPose: function () {
+      if (state.mode === 'foot' && rig) poseRightArm(0);
+    },
+    get heldPistol() {
+      return state.mode === 'foot' && rig && rig.pistol && rig.pistol.visible ? rig.pistol : null;
+    },
     /* live getter: restoreRound reassigns the array on round reset */
     get props() { return props; }
   };
