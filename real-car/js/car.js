@@ -183,6 +183,8 @@ RC.car = (function () {
   var tuning = DEFAULTS;
   var root = null;
   var bodyTilt = null;
+  var lightsRig = null;         /* the beams' own rig, under the scene */
+  var rigQ = null;              /* scratch quaternion for syncLights */
   var exterior = null;
   var interior = null;
   var wheelSpin = null;
@@ -830,11 +832,18 @@ RC.car = (function () {
     if (RC.models && RC.models.sedan) {
       var sedan = RC.models.sedan({});
       exterior.add(sedan);
-      /* Cockpit view hides the bodywork. Keep the beams and their aim
-         on the same suspension as the body in both views. */
+      /* The beams ride their own rig under the scene, not under root.
+         Cockpit view hides the bodywork, and player.js hides root while
+         he drives a foreign car (its update enforces root.visible from
+         the camera mode every frame) - either way the beams must keep
+         lighting the road ahead of whatever car he drives. syncLights
+         mirrors root plus the body suspension tilt onto the rig. */
+      lightsRig = new THREE.Group();
+      lightsRig.name = 'player-car-lights';
+      scene.add(lightsRig);
       (sedan.userData.headlightSpots || []).forEach(function (spot) {
-        bodyTilt.attach(spot);
-        bodyTilt.attach(spot.target);
+        lightsRig.attach(spot);
+        lightsRig.attach(spot.target);
       });
       wheels = sedan.userData.wheels || [];
       updateLights = sedan.userData.updateLights || null;
@@ -849,6 +858,7 @@ RC.car = (function () {
     scene.add(root);
     api.mesh = root;
     sync();
+    syncLights();
     captureWheelRest();
   }
 
@@ -856,6 +866,25 @@ RC.car = (function () {
     if (!root) return;
     root.position.copy(state.pos);
     root.rotation.y = state.heading;
+  }
+
+  /* Mirror root plus the body suspension tilt onto the lights rig, so
+     the beams follow the driven car even while root itself is hidden
+     (foreign car, chase view) or its bodywork is hidden (cockpit).
+     Rendered whenever root is rendered, and also while he drives a
+     foreign car - on foot or parked, root's own visibility rules. */
+  function syncLights() {
+    if (!lightsRig || !root) return;
+    lightsRig.position.copy(root.position);
+    lightsRig.quaternion.copy(root.quaternion);
+    if (bodyTilt) {
+      if (!rigQ) rigQ = new THREE.Quaternion();
+      lightsRig.quaternion.multiply(rigQ.copy(bodyTilt.quaternion));
+    }
+    var ps = RC.player && RC.player.state;
+    var foreignDriven = !!(ps && ps.mode === 'driving' && ps.car &&
+      ps.car.kind && ps.car.kind !== 'own');
+    lightsRig.visible = root.visible || foreignDriven;
   }
 
   function reset(pos, heading) {
@@ -892,6 +921,7 @@ RC.car = (function () {
     if (wheelSpin) wheelSpin.rotation.z = 0;
     if (updateLights) updateLights();
     sync();
+    syncLights();
     updateShadow();
   }
 
@@ -1066,6 +1096,7 @@ RC.car = (function () {
     }
     if (wheelSpin) wheelSpin.rotation.z = steer * WHEEL_VIS_MAX;
     if (updateLights) updateLights();
+    syncLights();
   }
 
   var api = {
