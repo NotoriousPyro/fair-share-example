@@ -2036,13 +2036,18 @@ RC.pedestrians = (function () {
     w.age += dt;
   }
 
-  function fleeWave(x, z) {
+  function fleeWave(x, z, again) {
     var until = time + FLEE_SECONDS;
     for (var i = 0; i < walkers.length; i++) {
       var w = walkers[i];
       if (w.down) continue;
       if (dist2(w.x, w.z, x, z) <= FLEE_RADIUS * FLEE_RADIUS) {
-        if (w.fleeUntil <= time && !w.bailout) {
+        /* Victim alerts turn an active flee only for a nearer, separate
+           danger. The blast or shot itself passes again=true and always
+           re-scores, even when it is farther than the previous danger. */
+        var nearer = dist2(w.fleeX, w.fleeZ, x, z) > 64 &&
+          dist2(w.x, w.z, x, z) < dist2(w.x, w.z, w.fleeX, w.fleeZ);
+        if ((w.fleeUntil <= time || again || nearer) && !w.bailout) {
           /* Score both complete paths, not one waypoint: corners,
              crossings and walk-offs must flee away too. */
           w.fleeX = x;
@@ -2056,7 +2061,6 @@ RC.pedestrians = (function () {
 
   function blast(x, z, radius) {
     if (!(radius > 0)) return;
-    fleeWave(x, z);
     var r2 = radius * radius;
     for (var i = 0; i < walkers.length; i++) {
       var w = walkers[i];
@@ -2072,6 +2076,8 @@ RC.pedestrians = (function () {
         w.fall.angle = 0;
       }
     }
+    /* Re-score the actual blast after its victim alerts. */
+    fleeWave(x, z, true);
   }
 
   /* ---- spawning and despawning ------------------------------------ */
@@ -2293,7 +2299,7 @@ RC.pedestrians = (function () {
     if (lastShots === null) {
       lastShots = shots;
     } else if (shots !== null && shots > lastShots) {
-      fleeWave(px, pz);
+      fleeWave(px, pz, true);
     }
     if (shots !== null) lastShots = shots;
 
