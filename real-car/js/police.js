@@ -964,6 +964,11 @@ RC.police = (function () {
       var dx = o.x - x, dz = o.z - z;
       if (dx * dx + dz * dz < 16) return true;
     }
+    var burnt = (RC.traffic && RC.traffic.wrecks) || [];
+    for (var w = 0; w < burnt.length; w++) {
+      var wx = burnt[w].x - x, wz = burnt[w].z - z;
+      if (wx * wx + wz * wz < 12) return true;
+    }
     for (var k = 0; k < roadblocks.length; k++) {
       var rb = roadblocks[k];
       var rx = rb.x - x, rz = rb.z - z;
