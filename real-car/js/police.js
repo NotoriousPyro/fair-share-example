@@ -515,21 +515,26 @@ RC.police = (function () {
     }
   }
 
+  /* Detach one police car and free its per-instance geometries and
+     materials. A traffic reset may already have detached and disposed
+     the car, so only a parented mesh is touched. Packed maps and the
+     contact shadow texture belong to the fleet and stay. */
+  function disposeCarMesh(mesh) {
+    if (!mesh || !mesh.parent) return;
+    mesh.parent.remove(mesh);
+    mesh.traverse(function (o) {
+      if (o.geometry) o.geometry.dispose();
+      if (Array.isArray(o.material)) {
+        o.material.forEach(function (m) { m.dispose(); });
+      } else if (o.material) {
+        o.material.dispose();
+      }
+    });
+  }
+
   function removeCruiser(v) {
     v.dead = true;
-    /* A traffic reset may already have detached and disposed this car.
-       Packed maps and the contact shadow texture belong to the fleet. */
-    if (v.mesh && v.mesh.parent) {
-      v.mesh.parent.remove(v.mesh);
-      v.mesh.traverse(function (o) {
-        if (o.geometry) o.geometry.dispose();
-        if (Array.isArray(o.material)) {
-          o.material.forEach(function (m) { m.dispose(); });
-        } else if (o.material) {
-          o.material.dispose();
-        }
-      });
-    }
+    disposeCarMesh(v.mesh);
     var i = cruisers.indexOf(v);
     if (i >= 0) cruisers.splice(i, 1);
     var list = RC.traffic && RC.traffic.vehicles;
@@ -677,7 +682,7 @@ RC.police = (function () {
   }
 
   function removeRoadblock(rb) {
-    if (rb.mesh && rb.mesh.parent) rb.mesh.parent.remove(rb.mesh);
+    disposeCarMesh(rb.mesh);
     var i = roadblocks.indexOf(rb);
     if (i >= 0) roadblocks.splice(i, 1);
   }
