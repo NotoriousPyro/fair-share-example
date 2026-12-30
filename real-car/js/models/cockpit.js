@@ -19,11 +19,15 @@
  * only inside function bodies (script order never matters), no external
  * images or audio. userData.size = {x, z, height} in meters (extents
  * along X, Z and Y). userData.doorSide is N/A (no entrance). frame()
- * also builds the cabin floor pan — a dark carpet slab at y 0..0.04,
- * x +/-0.86, z -1.25..0.66, spanning the footwell under both seats so
- * the seat rails rest on it; frame() keeps its nominal ring size in
- * userData.size and records the measured excess per axis (Box3 span
- * minus size) in userData.overhang. Materials are created per call
+ * also closes the cabin: door cards with armrests below the side
+ * windows (sill caps, roof rails, B-pillars and vent fillers frame the
+ * open window band, as in a real car) and a rear parcel shelf, bulkhead,
+ * C-pillars and header behind the seats. The cabin floor pan is a dark
+ * carpet slab at y 0..0.04, x +/-0.86, z -1.25..0.96, spanning the
+ * footwell under both seats so the seat rails rest on it; frame() keeps
+ * its nominal ring size in userData.size and records the measured
+ * excess per axis (Box3 span minus size) in userData.overhang.
+ * Materials are created per call
  * (the lambert/glow helpers inside the factories), so tint/dispose
  * stays per instance.
  * wheel() exposes the spinning part as userData.wheel (rotate its
@@ -63,6 +67,24 @@ RC.models.cockpit = (function () {
     return mesh;
   }
 
+  /* Canvas-generated texture helpers (no external images - file:// rule),
+     same idiom as js/models/street.js. */
+  function makeCanvas(w, h, draw) {
+    if (typeof document === 'undefined') return null;
+    var c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    draw(c.getContext('2d'), w, h);
+    return c;
+  }
+
+  function texFrom(canvas) {
+    var t = new THREE.CanvasTexture(canvas);
+    if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  }
+
   /* One round gauge facing +Z (towards the driver): dark face, emissive
      ring, emissive needle on a pivot, center dot. */
   function gauge(radius, needleAngle, ringColor) {
@@ -85,12 +107,13 @@ RC.models.cockpit = (function () {
   }
 
   /* Dashboard: full-width dash with a top pad, an instrument binnacle with
-     two emissive gauges and warning lights (pre-offset to the driver side,
+     four emissive gauges (speedo, tach, fuel, temperature), warning
+     lights and a canvas odometer strip (pre-offset to the driver side,
      DRIVER_X, so the cluster sits in front of the driver seat), a center
-     stack with an emissive screen, and a passenger panel line. The driver
-     faces -Z, so the dash body sits at negative z and its faces look back
-     towards +Z. Driver-facing surface at z = -0.68, about 0.68 m from the
-     eye. */
+     stack with an emissive screen, air vents and a passenger airbag
+     seam. The driver faces -Z, so the dash body sits at negative z and
+     its faces look back towards +Z. Driver-facing surface at z = -0.68,
+     about 0.68 m from the eye. */
   function dashboard() {
     var g = new THREE.Group();
     g.name = 'cockpit-dashboard';
@@ -112,9 +135,9 @@ RC.models.cockpit = (function () {
     var cluster = new THREE.Group();
     cluster.position.x = DRIVER_X;
     g.add(cluster);
-    cluster.add(box(0.42, 0.08, 0.14, pad, 0, 1.03, -0.715));
+    cluster.add(box(0.56, 0.08, 0.14, pad, 0, 1.03, -0.715));
     /* cluster face panel, slightly proud of the dash face */
-    cluster.add(box(0.38, 0.15, 0.045, lambert(0x0b0d11), 0, 0.935, -0.6975));
+    cluster.add(box(0.52, 0.15, 0.045, lambert(0x0b0d11), 0, 0.935, -0.6975));
 
     var speedo = gauge(0.072, 2.3, 0x3fa9ff);
     speedo.position.set(-0.088, 0.935, -0.674);
@@ -122,21 +145,73 @@ RC.models.cockpit = (function () {
     var tach = gauge(0.072, 0.9, 0x3fa9ff);
     tach.position.set(0.088, 0.935, -0.674);
     cluster.add(tach);
+    /* fuel and temperature, small gauges flanking the big two */
+    var fuel = gauge(0.042, -1.18, 0xffd23f);
+    fuel.position.set(-0.205, 0.935, -0.674);
+    cluster.add(fuel);
+    var temp = gauge(0.042, 0.3, 0x7fd4ff);
+    temp.position.set(0.205, 0.935, -0.674);
+    cluster.add(temp);
 
     /* warning light dots on a small strip left of the binnacle */
-    cluster.add(box(0.035, 0.15, 0.015, lambert(0x0b0d11), -0.245, 0.87, -0.6875));
+    cluster.add(box(0.035, 0.15, 0.015, lambert(0x0b0d11), -0.315, 0.87, -0.6875));
     var lights = [
       [0xff3b30, 0.82],
       [0xffb340, 0.87],
       [0x34c759, 0.92]
     ];
     for (var i = 0; i < lights.length; i++) {
-      cluster.add(disc(0.006, lambert(0x0a0a0a, lights[i][0], 0.8), -0.245, lights[i][1], -0.679));
+      cluster.add(disc(0.006, lambert(0x0a0a0a, lights[i][0], 0.8), -0.315, lights[i][1], -0.679));
+    }
+
+    /* odometer strip under the cluster: canvas digits on a dark backlit
+       face, like the screens (static reading - no odometer state) */
+    var odoCv = makeCanvas(256, 40, function (g2, w, h) {
+      g2.fillStyle = '#05070a';
+      g2.fillRect(0, 0, w, h);
+      g2.fillStyle = '#ffb340';
+      g2.font = 'bold 26px monospace';
+      g2.textAlign = 'left';
+      g2.textBaseline = 'middle';
+      g2.fillText('004217', 10, h / 2 + 1);
+      g2.font = 'bold 13px monospace';
+      g2.fillText('km', 182, h / 2 + 2);
+    });
+    if (odoCv) {
+      var odoTex = texFrom(odoCv);
+      var odo = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.20, 0.030),
+        new THREE.MeshLambertMaterial({
+          map: odoTex,
+          emissive: 0xffffff,
+          emissiveMap: odoTex,
+          emissiveIntensity: 0.55
+        })
+      );
+      odo.position.set(0, 0.828, -0.6765);
+      cluster.add(odo);
     }
 
     /* infotainment screen on the dash face, right of the wheel */
     g.add(box(0.36, 0.18, 0.02, lambert(0x0b0d11), 0.44, 0.87, -0.69));
     g.add(box(0.32, 0.14, 0.006, lambert(0x0a1420, 0x1f4f7a, 0.7), 0.44, 0.87, -0.678));
+
+    /* air vents: two in the center dash between cluster and screen, one
+       on the passenger side with its airbag seam, plus demister strips
+       on the top pad below the windshield */
+    var ventDark = lambert(0x0b0d11);
+    var slatMat = lambert(0x3a3d44);
+    function vent(x) {
+      g.add(box(0.11, 0.065, 0.012, ventDark, x, 0.90, -0.675));
+      g.add(box(0.095, 0.010, 0.014, slatMat, x, 0.885, -0.6735));
+      g.add(box(0.095, 0.010, 0.014, slatMat, x, 0.915, -0.6735));
+    }
+    vent(0.05);
+    vent(0.19);
+    vent(0.72);
+    g.add(box(0.26, 0.005, 0.005, slatMat, 0.72, 0.845, -0.6765));
+    g.add(box(0.34, 0.006, 0.05, ventDark, -0.45, 1.016, -1.12));
+    g.add(box(0.34, 0.006, 0.05, ventDark, 0.45, 1.016, -1.12));
 
     g.userData.size = { x: 1.72, z: 0.62, height: 0.79 };
     return g;
@@ -240,9 +315,12 @@ RC.models.cockpit = (function () {
 
   /* Windshield and pillar frame: a raked ring (sill, header, two
      A-pillars) with a faint glass pane, a roof panel with header filler,
-     a rear-view mirror, the door sill rails at the sides, and the cabin
-     floor pan under both seats. Windshield base at z = -1.38, about
-     1.4 m from the eye. */
+     a rear-view mirror, door cards with armrests and handles closing the
+     sides below the window line (sill caps, roof rails, B-pillars and
+     vent fillers framing the open window band), a rear parcel shelf,
+     bulkhead, C-pillars and header closing the back, and the cabin floor
+     pan under both seats. Windshield base at z = -1.38, about 1.4 m from
+     the eye. */
   function frame() {
     var g = new THREE.Group();
     g.name = 'cockpit-frame';
@@ -272,8 +350,9 @@ RC.models.cockpit = (function () {
     glass.position.set(0, 0.31, 0);
     ws.add(glass);
 
-    /* roof panel and the filler between header and roof */
-    g.add(box(1.72, 0.05, 1.25, lambert(0x17181c), 0, 1.55, -0.1));
+    /* roof panel and the filler between header and roof; the panel runs
+       back to the rear header so no sky shows through a roof gap */
+    g.add(box(1.72, 0.05, 1.71, lambert(0x17181c), 0, 1.55, 0.13));
     g.add(box(1.72, 0.06, 0.3, trim, 0, 1.52, -0.86));
 
     /* rear-view mirror hanging from the header */
@@ -284,21 +363,52 @@ RC.models.cockpit = (function () {
     g.add(box(0.2, 0.055, 0.03, lambert(0x101216), 0, 1.43, -0.785));
     g.add(box(0.18, 0.04, 0.004, lambert(0x35404c), 0, 1.43, -0.768));
 
-    /* door sill rails at the sides */
-    g.add(box(0.06, 0.05, 1.1, trim, -0.85, 1.02, -0.05));
-    g.add(box(0.06, 0.05, 1.1, trim, 0.85, 1.02, -0.05));
+    /* door cards close the cabin sides below the window line: inner face
+       at x +/-0.795, from the floor pan top (y 0.04) to the sill
+       (y 1.00), running from the windshield base (z -1.38) to behind
+       the seats (z 0.66), each with an armrest and a pull handle. The
+       sill cap forms the window ledge along the card top, the roof rail
+       the window top, and the B-pillar the window's rear edge; the vent
+       filler closes the triangle between the sill front and the
+       A-pillar. Above the sill the side window stays open, as in a real
+       car. */
+    var cardMat = lambert(0x22252b);
+    var armMat = lambert(0x2a2d33);
+    var handleMat = lambert(0x9aa0a8);
+    [-1, 1].forEach(function (s) {
+      g.add(box(0.06, 0.96, 2.04, cardMat, s * 0.825, 0.52, -0.36));
+      g.add(box(0.12, 0.07, 0.45, armMat, s * 0.74, 0.70, 0.12));
+      g.add(box(0.025, 0.035, 0.14, handleMat, s * 0.785, 0.88, -0.25));
+      g.add(box(0.10, 0.05, 2.04, trim, s * 0.825, 1.02, -0.36));
+      g.add(box(0.06, 0.05, 1.84, trim, s * 0.83, 1.505, 0.04));
+      g.add(box(0.06, 0.53, 0.10, trim, s * 0.83, 1.27, 0.61));
+      g.add(box(0.06, 0.20, 0.18, trim, s * 0.83, 1.10, -1.29));
+    });
 
     /* cabin floor pan: dark carpet from under the dash (z -1.25) to
-       behind the seat backs (z 0.66), full cabin width (x +/-0.86),
+       behind the rear bulkhead (z 0.96), full cabin width (x +/-0.86),
        top at y 0.04 so the seat rails (bottom y 0.04) rest on it
        instead of floating above bare ground */
-    g.add(box(1.72, 0.04, 1.91, lambert(0x241f1a), 0, 0.02, -0.295));
+    g.add(box(1.72, 0.04, 2.21, lambert(0x241f1a), 0, 0.02, -0.145));
+
+    /* rear closure: parcel shelf behind the seats, a bulkhead below it,
+       and C-pillars with a header framing the rear window, so the cabin
+       reads enclosed from the driver seat; the window opening between
+       them stays open, as in a real car */
+    var carpet = lambert(0x241f1a);
+    g.add(box(1.72, 0.04, 0.32, carpet, 0, 0.98, 0.80));
+    g.add(box(1.72, 0.94, 0.06, carpet, 0, 0.50, 0.93));
+    g.add(box(1.72, 0.13, 0.08, trim, 0, 1.465, 0.92));
+    [-1, 1].forEach(function (s) {
+      g.add(box(0.06, 0.53, 0.08, trim, s * 0.83, 1.26, 0.92));
+    });
 
     /* nominal ring size kept; overhang records the measured excess per
-       axis (Box3 span minus size): the pan hangs below the ring (y)
-       and reaches behind it (z) */
+       axis (Box3 span minus size): x span 1.75 (sill caps), y span
+       1.575 (floor to roof top), z span 2.365 (windshield base to roof
+       rear) against the nominal ring */
     g.userData.size = { x: 1.74, z: 1.91, height: 0.56 };
-    g.userData.overhang = { x: 0.02, y: 1.015, z: 0.17 };
+    g.userData.overhang = { x: 0.01, y: 1.015, z: 0.455 };
     return g;
   }
 
