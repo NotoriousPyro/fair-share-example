@@ -22,7 +22,7 @@ RC.carLod = (function () {
   'use strict';
 
   var FAR = 40, NEAR = 36;        /* metres from the camera; hysteresis */
-  var BUILD_PER_FRAME = 2;
+  var BUILD_PER_FRAME = 2, MENU_BUILD_PER_FRAME = 16;
   var entries = [], pending = [];
   var wrapped = false;
   var tmp = new THREE.Vector3();
@@ -205,7 +205,11 @@ RC.carLod = (function () {
 
   function evaluate(camera) {
     if (!active()) { pending.length = 0; return; }
-    var budget = BUILD_PER_FRAME;
+    /* Outside play (menu, intro cards) frames are not interaction-
+     * critical, so twins build fast there and round start stays clean;
+     * during play only a couple per frame, for late traffic spawns. */
+    var st = RC.app && typeof RC.app.getState === 'function' ? RC.app.getState() : 'play';
+    var budget = st === 'play' ? BUILD_PER_FRAME : MENU_BUILD_PER_FRAME;
     while (pending.length && budget-- > 0) build(pending.shift());
     if (!camera) return;
     var ps = RC.player && RC.player.state;
