@@ -642,9 +642,9 @@ RC.weapons = (function () {
       pool.rotation.x = -Math.PI / 2;
       /* under the fallen body, which tips away from the shot */
       pool.position.set(
-        root.position.x + dir.x / dl * 0.45,
+        root.position.x + dir.x / dl * 1.05,
         root.position.y + 0.04,
-        root.position.z + dir.z / dl * 0.45
+        root.position.z + dir.z / dl * 1.05
       );
       pool.userData.weaponEffect = true;
       pool.raycast = function () {};
@@ -1354,6 +1354,10 @@ RC.weapons = (function () {
     worldTagT = 0;  /* the first update frame scans the world group */
     initAmmo();
     buildPickups();
+    /* a new round starts clean: no blood from the last one */
+    for (var i = 0; i < effects.length; i++) {
+      if (/^blood/.test(effects[i].kind)) effects[i].t = 0;
+    }
     state.equipped = true;
     bindPointer();
     bindKeyLatch();
