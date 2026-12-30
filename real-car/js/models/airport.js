@@ -322,15 +322,17 @@
       g.add(box(0.08, 2, 0.08, mat('#5a5f66', 0.5), Math.cos(a) * 3.2, 9.25, Math.sin(a) * 3.2));
     }
     g.add(cap(cyl(3.5, 0.3, mat('#8a867c', 0.7), 0, 11.25, 0, 20))); /* roof disc */
-    g.add(cyl(0.06, 0.36, mat('#5a5f66', 0.5), 0, 11.55, 0, 6));  /* antenna mast */
-    /* Roof beacon: 52 cm across (was 18 cm - invisible at distance
-       after dark). The top stays at the map-nominal height 12, so the
-       mast tip hides inside the globe. */
+    g.add(cyl(0.06, 1.75, mat('#5a5f66', 0.5), 0, 11.55, 0, 6));  /* antenna mast */
+    /* Roof beacon: 52 cm across, on a mast 1.75 m above the roof, so
+       the roof edge does not hide it from somebody on the road nearby.
+       No fog on it: a lamp shines through the haze that swallows the
+       tower at night. */
     var beaconMat = new THREE.MeshStandardMaterial({
-      color: '#d94f3d', emissive: '#ff2a1a', emissiveIntensity: 0.25, roughness: 0.4
+      color: '#d94f3d', emissive: '#ff2a1a', emissiveIntensity: 0.25, roughness: 0.4,
+      fog: false
     });
     var beacon = prep(new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10), beaconMat));
-    beacon.position.set(0, 11.74, 0);                             /* beacon top = 12.0 */
+    beacon.position.set(0, 13.4, 0);
     g.add(beacon);
     /* Night-driven emissive, both emissive-only (no new scene light -
        a light-count change forces shader recompiles): the beacon burns
@@ -361,7 +363,7 @@
        footprint) and height 12; the cab floor ring and cab reach
        r=3.2 and the roof disc r=3.5, documented here, not in size */
     done.userData.size = { x: 6, z: 6, height: 12 };
-    done.userData.overhang = { cab: 0.2, roof: 0.5 };
+    done.userData.overhang = { cab: 0.2, roof: 0.5, y: 1.66 };   /* y: mast and beacon */
     return done;
   }
 
