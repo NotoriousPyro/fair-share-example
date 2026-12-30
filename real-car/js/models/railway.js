@@ -71,12 +71,13 @@
     return m;
   }
 
-  /* Merge transformed copies of ONE box into a single BufferGeometry.
-     The vendored three r152 ships no BufferGeometryUtils, so the merge
-     is manual: same vertices, same positions, one draw call instead of
-     one per copy. Each matrix places one copy (translations here). */
-  function mergeBoxes(w, h, d, matrices) {
-    var geo = new THREE.BoxGeometry(w, h, d);
+  /* Merge transformed copies of ONE existing geometry into a single
+     BufferGeometry (positions, normals, uvs, index) — same vertices,
+     one draw call instead of one per copy. The vendored three r152
+     ships no BufferGeometryUtils, so the merge is manual. Each matrix
+     places one copy. The source geometry is NOT disposed here; the
+     caller owns it (mergeBoxes below disposes its temporary box). */
+  function mergeCopies(geo, matrices) {
     var pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
     var index = geo.index;
     var vCount = pos.count;
@@ -108,6 +109,14 @@
     out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     out.setIndex(new THREE.BufferAttribute(indices, 1));
+    return out;
+  }
+
+  /* Merge transformed copies of ONE box into a single BufferGeometry.
+     Each matrix places one copy (translations here). */
+  function mergeBoxes(w, h, d, matrices) {
+    var geo = new THREE.BoxGeometry(w, h, d);
+    var out = mergeCopies(geo, matrices);
     geo.dispose();
     return out;
   }
@@ -195,9 +204,14 @@
     var wood = mat('#6b5a45', 0.9);
     var ballastSide = mat('#6e675c', 1);
 
-    /* ballast bed with a gravel-textured top */
-    g.add(box(BALLAST_W, BALLAST_H, L, ballastSide, 0, 0, 0));
-    g.add(groundPlane(BALLAST_W, L, gravelMat(L), 0, BALLAST_H + 0.002, 0));
+    /* ballast bed with a gravel-textured top; the part names let the
+       pair builder below find the pieces */
+    var ballast = box(BALLAST_W, BALLAST_H, L, ballastSide, 0, 0, 0);
+    ballast.name = 'rail-ballast';
+    g.add(ballast);
+    var gravel = groundPlane(BALLAST_W, L, gravelMat(L), 0, BALLAST_H + 0.002, 0);
+    gravel.name = 'rail-gravel';
+    g.add(gravel);
 
     /* sleepers every 0.6 m, inset half a gap from the ends — merged into
        ONE geometry: they were n separate meshes and, with the guardrail
@@ -208,18 +222,66 @@
       var z = -L / 2 + SLEEPER_GAP / 2 + i * ((L - SLEEPER_GAP) / (n - 1));
       sleeperMatrices.push(new THREE.Matrix4().makeTranslation(0, BALLAST_H + SLEEPER_H / 2, z));
     }
-    g.add(prep(new THREE.Mesh(mergeBoxes(SLEEPER_W, SLEEPER_H, SLEEPER_D, sleeperMatrices), wood)));
+    var sleepers = prep(new THREE.Mesh(mergeBoxes(SLEEPER_W, SLEEPER_H, SLEEPER_D, sleeperMatrices), wood));
+    sleepers.name = 'rail-sleepers';
+    g.add(sleepers);
 
     /* two steel rails at standard gauge, on top of the sleepers — the
        pair merges into one geometry as well */
     var railY = BALLAST_H + SLEEPER_H;
-    g.add(prep(new THREE.Mesh(mergeBoxes(RAIL_W, RAIL_H, L, [
+    var rails = prep(new THREE.Mesh(mergeBoxes(RAIL_W, RAIL_H, L, [
       new THREE.Matrix4().makeTranslation(GAUGE / 2, railY + RAIL_H / 2, 0),
       new THREE.Matrix4().makeTranslation(-GAUGE / 2, railY + RAIL_H / 2, 0)
-    ]), steel)));
+    ]), steel));
+    rails.name = 'rail-rails';
+    g.add(rails);
 
     return finish(g, 'rail-track');
   }
 
-  models.railway = { railTrack: railTrack };
+  /* Two parallel tracks as ONE group, for the map sec.7 pair. The plain
+     parts (ballast, sleepers, rails) merge across the pair into one mesh
+     each — same materials and vertices, one draw per part instead of one
+     per track. Each track keeps its own gravel top plane: gravelMat
+     speckles randomly per call, so the two tops stay distinct exactly as
+     two separate railTrack() calls produce them. The group is named
+     'rail-track' and centered between the tracks (local x = +/-gap/2);
+     userData.tracks lists both track centers in local space. */
+  function railTrackPair(length, gapX) {
+    var L = (typeof length === 'number' && length > 0) ? length : DEFAULT_LENGTH;
+    var gap = (typeof gapX === 'number' && gapX > 0) ? gapX : 6;
+    var half = gap / 2;
+    var a = railTrack(L);
+    var b = railTrack(L);
+    a.position.x = -half;
+    b.position.x = half;
+    var pair = new THREE.Group();
+    pair.name = 'rail-track';
+    pair.add(a);
+    pair.add(b);
+    pair.updateMatrixWorld(true);
+    ['rail-ballast', 'rail-sleepers', 'rail-rails'].forEach(function (name) {
+      var ma = a.getObjectByName(name), mb = b.getObjectByName(name);
+      var geo = mergeCopies(ma.geometry, [ma.matrixWorld, mb.matrixWorld]);
+      var mesh = prep(new THREE.Mesh(geo, ma.material));
+      mesh.name = name;
+      pair.add(mesh);
+      ma.parent.remove(ma);
+      mb.parent.remove(mb);
+      ma.geometry.dispose();
+      mb.geometry.dispose();
+    });
+    /* the gravel tops move into the pair keeping their world placement */
+    [a, b].forEach(function (g) {
+      pair.attach(g.getObjectByName('rail-gravel'));
+      pair.remove(g);
+    });
+    pair.updateMatrixWorld(true);
+    var s = new THREE.Box3().setFromObject(pair).getSize(new THREE.Vector3());
+    pair.userData.size = { x: s.x, z: s.z, height: s.y };
+    pair.userData.tracks = [{ x: -half, z: 0 }, { x: half, z: 0 }];
+    return pair;
+  }
+
+  models.railway = { railTrack: railTrack, railTrackPair: railTrackPair };
 })();
