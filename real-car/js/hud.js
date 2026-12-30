@@ -51,6 +51,7 @@ RC.hud = (function () {
   var initRequested = false;
   var inputMapLoading = false;
   var controlsOffered = false;
+  var firstRunControls = false;
   var ammoEl = null;
   var ammoLabelEl = null;
   var ammoValueEl = null;
@@ -553,7 +554,7 @@ RC.hud = (function () {
     computerSection = el('section', 'controls-section');
     computerSection.appendChild(el('h2', '', 'Computer'));
     computerSection.appendChild(controlRow('Drive', 'W or Up arrow'));
-    computerSection.appendChild(controlRow('Steer', 'A D or Left arrow Right arrow'));
+    computerSection.appendChild(controlRow('Steer', 'A / D or Left / Right arrow'));
     computerSection.appendChild(controlRow('Brake / reverse', 'S or Down arrow'));
     computerSection.appendChild(controlRow('Handbrake', 'Shift'));
     computerSection.appendChild(controlRow('Horn', 'H'));
@@ -728,6 +729,7 @@ RC.hud = (function () {
 
   function closeControls() {
     if (controlsEl) controlsEl.style.display = 'none';
+    firstRunControls = false;
     RC.save.markControlsSeen();
   }
 
@@ -1381,7 +1383,13 @@ RC.hud = (function () {
     if (!controlsOffered && !RC.save.load().controlsSeen &&
         RC.app && RC.app.getState() === 'play') {
       controlsOffered = true;
+      firstRunControls = true;
       openControls();
+    }
+    /* The first-run controls step aside as soon as the car drives, so
+       they never cover the speed or cash readouts out on the road. */
+    if (firstRunControls && Math.abs(carState.speed || 0) > 1) {
+      closeControls();
     }
     var kmh = Math.round(Math.abs(carState.speed) * 3.6);
     var fraction = Math.max(0, Math.min(1, kmh / gaugeMaxKmh));
