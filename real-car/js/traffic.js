@@ -12,8 +12,8 @@
  * RC.data.routes (spawns per area, densities {city, country, highway});
  * per that data no cruisers spawn here — police vehicles are the police
  * module's job. Highway spawns are H2/H4 inside the playable extent;
- * vehicles despawn at the road-closed barriers (z = -570/+570) before
- * the routing-only endpoints H1/H5, and far-from-player vehicles are
+ * southbound cars wait at the H5 barrier until out of view.
+ * Far-from-player vehicles are
  * recycled so the population stays near the action — except a
  * dispatched unit with its siren on, which is never far-recycled
  * mid-response and stays until the dispatch module releases it.
@@ -103,7 +103,7 @@ RC.traffic = (function () {
   var WHEELBASE_DEFAULT = 2.6;  /* m, fallback when pivots are missing */
   var TURN_LEAD = 6;         /* m down the new lane where a corner curve rejoins */
   var TURN_SPEED = 6;        /* m/s cap while a car corners through a node */
-  var BARRIER_Z = 566;         /* despawn just before the z=+/-570 barriers */
+  var BARRIER_Z = 566;         /* stop short of the z=+/-570 barriers */
   var FAR_DESPAWN = 320;       /* recycle vehicles far from the player */
   var SIREN_RANGE = 70;
   var PALETTE = [0x4f86c6, 0xb8bcc0, 0x2e3438, 0x8c3a3a, 0x3f6b4f, 0xd9d4c7, 0x6a4f8c];
@@ -582,13 +582,21 @@ RC.traffic = (function () {
   }
 
   /* is the intersection box around nodeId free of other vehicles? */
-  function boxClear(nodeId, self) {
+  function boxClear(nodeId, self, ignoreSameWaySirens) {
     var nd = nodes[nodeId];
     if (!nd) return true;
     var r = (nodeWidth[nodeId] || 12) / 2 + 2;
     for (var i = 0; i < vehicles.length; i++) {
       var o = vehicles[i];
       if (o === self || o.dead) continue;
+      /* a siren-active vehicle driving the same way does not count as
+         occupying the junction for the siren car behind it, so a
+         convoy does not stop for each other at every light; cross
+         traffic and normal cars still count. Callers that pass no
+         option (normal cars) keep the old rule. */
+      if (ignoreSameWaySirens && o.mesh && o.mesh.userData &&
+          o.mesh.userData.sirenActive &&
+          self.fx * o.fx + self.fz * o.fz > 0.5) continue;
       var dx = o.x - nd.x, dz = o.z - nd.z;
       if (dx * dx + dz * dz < r * r) return false;
     }
@@ -815,7 +823,7 @@ RC.traffic = (function () {
            waiting before the line only while another vehicle occupies
            it. Dormant until dispatch sets userData.sirenActive. */
         if (distToNode - halfLen > lineDist &&
-            distToNode <= stopDist + 0.3 && !boxClear(endNode, v)) {
+            distToNode <= stopDist + 0.3 && !boxClear(endNode, v, true)) {
           v.progress = poly.len - stopDist;
           if (v.progress < 0) v.progress = 0;
           v.speed = 0;
@@ -1130,6 +1138,14 @@ RC.traffic = (function () {
       }
     }
 
+    /* H5 is beyond the closure. Brake for the barrier like a stopped
+       vehicle, leaving extra room for long emergency vehicles. */
+    var barrierStop = Infinity;
+    if (endNode === 'H5') {
+      barrierStop = BARRIER_Z - Math.max(0, halfLen - 3);
+      target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, barrierStop - v.z)));
+    }
+
     /* accelerate / brake toward the target; a cornering car stays slow */
     if (v.turn && v.turn.slow && target > TURN_SPEED) target = TURN_SPEED;
     if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
@@ -1145,6 +1161,7 @@ RC.traffic = (function () {
       }
     } else {
       v.progress += v.speed * dt;
+      if (endNode === 'H5') v.progress = Math.min(v.progress, barrierStop - nodes[startNode].z);
     }
 
     /* arrival at the end node */
@@ -1170,7 +1187,27 @@ RC.traffic = (function () {
     placeVehicle(v);
     spinWheels(v, dt);
 
-    /* despawn at the road-closed barriers before H1/H5 */
+    /* Keep the lead car in the fleet so following traffic queues up.
+       Use the same whole-vehicle visibility check as spawning. */
+    if (v.z >= barrierStop - 0.001) {
+      v.speed = 0;
+      prepareView();
+      if (viewFrustum) {
+        viewSphere.center.set(v.x, 1, v.z);
+        var hidden = !viewFrustum.intersectsSphere(viewSphere);
+        /* Fog uses camera-space depth. Clear the queue even when a
+           distant player keeps looking towards the closed road. */
+        if (!hidden && scene && scene.fog && scene.fog.isFog) {
+          var depth = -viewSphere.center.applyMatrix4(RC.camera.camera.matrixWorldInverse).z;
+          hidden = depth > scene.fog.far + viewSphere.radius;
+        }
+        if (hidden) v.dead = true;
+      } else if (outOfSight(v.x, v.z, false)) {
+        v.dead = true;
+      }
+      return;
+    }
+    /* Other approaches to the edge of the playable road. */
     if ((cls === 'highway' || cls === 'ramp') && Math.abs(v.z) > BARRIER_Z) {
       v.dead = true;
       return;

@@ -1151,6 +1151,7 @@ RC.hud = (function () {
        labeled with the car's price while one is in reach */
     var dealer = RC.dealership && typeof RC.dealership.hint === 'function' ?
       RC.dealership.hint() : null;
+    if (dealer) inRange = false;  /* The display car takes priority over the ammo shop. */
     /* ...and opens the garage: garage.js owns the panel and the hint,
        the button only drives the same interact key, labeled Garage */
     var garage = RC.garage && typeof RC.garage.hint === 'function' ?

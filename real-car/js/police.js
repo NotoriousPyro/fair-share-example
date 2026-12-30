@@ -99,6 +99,9 @@ RC.police = (function () {
   var BLOCK_SLOW = 0.85;      /* blocking cruiser speed = player speed x this */
   var FOLLOW_GAP = [20, 8, 4.5];  /* m behind the player held back by star level */
   var FOLLOW_TAPER = 8;       /* m over which the follow gap tapers in */
+  var REAL_GROWTH = 8;        /* m/s2: a cruiser's real speed may grow by at most this in matchSpeeds */
+  var LINE_SPEED = 8;         /* m/s: speed a siren cruiser still brakes to at a red line */
+  var APPROACH_BRAKE = 10;    /* m/s2 assumed for that braking curve */
   var ROADBLOCK_STARS = 2;    /* stars at which roadblock attempts start */
   var ROADBLOCK_AHEAD = 260;  /* m ahead of the player a block is placed, at least */
   var ROADBLOCK_MIN = 200;    /* m: nearest a block may appear where the road ends */
@@ -514,7 +517,19 @@ RC.police = (function () {
 
   function removeCruiser(v) {
     v.dead = true;
-    if (v.mesh && v.mesh.parent) v.mesh.parent.remove(v.mesh);
+    /* A traffic reset may already have detached and disposed this car.
+       Packed maps and the contact shadow texture belong to the fleet. */
+    if (v.mesh && v.mesh.parent) {
+      v.mesh.parent.remove(v.mesh);
+      v.mesh.traverse(function (o) {
+        if (o.geometry) o.geometry.dispose();
+        if (Array.isArray(o.material)) {
+          o.material.forEach(function (m) { m.dispose(); });
+        } else if (o.material) {
+          o.material.dispose();
+        }
+      });
+    }
     var i = cruisers.indexOf(v);
     if (i >= 0) cruisers.splice(i, 1);
     var list = RC.traffic && RC.traffic.vehicles;
@@ -1169,6 +1184,41 @@ RC.police = (function () {
      traffic ahead so cruisers never drive through other cars. At high
      stars a cruiser ahead of the player within block range slows to
      BLOCK_SLOW of the player speed — a rolling roadblock. */
+  function dirLetter(fx, fz) {
+    if (Math.abs(fx) >= Math.abs(fz)) return fx > 0 ? 'e' : 'w';
+    return fz > 0 ? 's' : 'n';
+  }
+
+  /* Red-light approach cap for the pursuit target: while the light
+     ahead is not green and the nose is still before the line, the
+     target may not exceed the speed that still brakes to LINE_SPEED
+     at the line (v2 = LINE_SPEED2 + 2 * APPROACH_BRAKE * metres).
+     The traffic module slows a siren car at the line; without this
+     cap matchSpeeds would add the missing speed back in the same
+     frame and the car would cross at full pursuit speed. Returns
+     null when no cap applies. */
+  function redApproachCap(v) {
+    if (!RC.world || typeof RC.world.lightState !== 'function' || !v.edge) return null;
+    var endNode = v.dir > 0 ? v.edge.b : v.edge.a;
+    var startNode = v.dir > 0 ? v.edge.a : v.edge.b;
+    var nd = nodes && nodes[endNode];
+    if (!nd) return null;
+    var lineDist = (typeof RC.world.stopLineDist === 'function')
+      ? RC.world.stopLineDist(endNode, startNode) : null;
+    if (lineDist == null) return null;
+    var light;
+    try { light = RC.world.lightState(endNode, dirLetter(v.fx, v.fz)); }
+    catch (e) { return null; }
+    if (light === 'green') return null;
+    var dx = v.x - nd.x, dz = v.z - nd.z;
+    var halfLen = (v.mesh && v.mesh.userData && v.mesh.userData.size
+      ? v.mesh.userData.size.z : 4.4) / 2;
+    var nose = Math.sqrt(dx * dx + dz * dz) - halfLen;
+    if (nose <= lineDist) return null;
+    var metres = nose - lineDist;
+    return Math.sqrt(LINE_SPEED * LINE_SPEED + 2 * APPROACH_BRAKE * metres);
+  }
+
   function matchSpeeds(dt, pp, target) {
     var graphCruiser = false;
     for (var g = 0; g < cruisers.length; g++) {
@@ -1183,7 +1233,7 @@ RC.police = (function () {
     var slowPlayer = playerSpeed() * 3.6 < CATCH_KMH;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
-      if (v.dead || v.directPursuit) continue;
+      if (v.dead || v.directPursuit) { v.pursuitReal = v.speed; continue; }
       var t = target;
       var rx = v.x - pp.x, rz = v.z - pp.z;
       if (state.wanted >= BLOCK_STARS) {
@@ -1194,28 +1244,38 @@ RC.police = (function () {
           t = Math.min(t, playerSpeed() * BLOCK_SLOW);
         }
       }
-      if (!(v.speed > 0)) continue;
+      var cap = redApproachCap(v);
+      if (cap !== null && t > cap) t = cap;
+      if (!(v.speed > 0)) { v.pursuitReal = 0; continue; }
       var excess = t - v.speed;
-      if (excess === 0) continue;
+      if (excess === 0) { v.pursuitReal = v.speed; continue; }
       var adv = excess * dt;
       if (adv > 0) {
         var gap = gapAhead(v, list);
         if (gap !== null) {
-          if (gap <= GAP_MIN) continue;
+          if (gap <= GAP_MIN) { v.pursuitReal = v.speed; continue; }
           if (gap < GAP_FULL) adv *= (gap - GAP_MIN) / (GAP_FULL - GAP_MIN);
         }
         /* hold the star-level following distance behind a moving player */
         if (!slowPlayer) {
           var behind = -(rx * pf.x + rz * pf.z);
           var pgap = Math.sqrt(rx * rx + rz * rz);
-          if (behind > 0 && pgap <= follow) continue;
+          if (behind > 0 && pgap <= follow) { v.pursuitReal = v.speed; continue; }
           if (behind > 0 && pgap < follow + FOLLOW_TAPER) {
             adv *= (pgap - follow) / FOLLOW_TAPER;
           }
         }
+        /* growth limit: the real speed may grow by at most REAL_GROWTH
+           m/s per second against the remembered real speed of the last
+           frame, so a car leaving a standstill cannot leap to full
+           pursuit speed in one frame */
+        var prevReal = (typeof v.pursuitReal === 'number') ? v.pursuitReal : v.speed;
+        var room = prevReal + REAL_GROWTH * dt - v.speed;
+        if (adv > room * dt) adv = (room > 0 ? room : 0) * dt;
       }
       var len = Math.max(edgeLen(v.edge), v.progress);
       v.progress = Math.max(0, Math.min(len, v.progress + adv));
+      v.pursuitReal = v.speed + adv / dt;
     }
   }
 
@@ -1245,6 +1305,16 @@ RC.police = (function () {
   }
 
   function updateSiren(pp) {
+    /* Stars up means the pursuit siren is on. The traffic module reads
+       this same mesh flag for its right-of-way at red lights (slow and
+       proceed when the box is clear), so the flag is set here even when
+       audio is unavailable — the same feed the dispatch module uses for
+       ambulances and fire engines. */
+    for (var ci = 0; ci < cruisers.length; ci++) {
+      var cv = cruisers[ci];
+      if (cv.dead || !cv.mesh || !cv.mesh.userData) continue;
+      cv.mesh.userData.sirenActive = state.wanted > 0;
+    }
     if (!RC.audio || typeof RC.audio.siren !== 'function') return;
     var near = false;
     for (var i = 0; i < cruisers.length; i++) {

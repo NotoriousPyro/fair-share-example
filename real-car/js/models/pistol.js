@@ -1,15 +1,16 @@
 /* First-person right hand, forearm and pistol. Mount at the cockpit eye
  * with the camera's orientation (-Z forward). Call userData.setAspect
  * on resize. userData.muzzle is the barrel tip; show userData.flash
- * only during the shot. No scene or input changes on load. */
+ * only during the shot. Pass held=true for the bare pistol at the
+ * rig attachment point, without a second hand or camera offsets. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 
-RC.models.pistol = function (aspect) {
+RC.models.pistol = function (aspect, held) {
   'use strict';
 
   var root = new THREE.Group();
-  root.name = 'pistol-view';
+  root.name = held ? 'held-pistol' : 'pistol-view';
   var pose = new THREE.Group();
   root.add(pose);
   /* Model in millimetres around the back of the slide. */
@@ -19,7 +20,7 @@ RC.models.pistol = function (aspect) {
     pose.position.set(right, ratio < 1 ? -0.061 : -0.079, -0.36);
     pose.rotation.set(0.103, Math.atan2(right, 0.42), -0.065, 'YXZ');
   };
-  root.userData.setAspect(aspect || 1);
+  if (!held) root.userData.setAspect(aspect || 1);
 
   /* Bake the small pieces into a single vertex-coloured draw. */
   var positions = [], normals = [], colors = [];
@@ -99,29 +100,37 @@ RC.models.pistol = function (aspect) {
   box(steel, 17, 7, 56, 0, -60, -66);
   box(0x87919e, 9, 22, 6, 0, -40, -66, -0.3);
 
-  /* Right palm behind the grip, thumb down its left face, index
-     extended along the frame and three fingers curled round the front. */
-  oval(skin, 32, 49, 31, 13, -77, 11, -0.25, 0, 0.18);
-  oval(warm, 23, 42, 25, -9, -72, 11, -0.21, 0, -0.24);
-  joint(warm, [-9, -67, 14], [-21, -42, -6], 18, 13);
-  joint(warm, [-21, -42, -6], [-22, -28, -33], 13, 10);
-  oval(0xe9b8a8, 1.6, 6, 9, -31, -28, -30, -0.19);
-  joint(skin, [22, -59, 5], [24, -26, -38], 18, 11);
-  joint(warm, [24, -26, -38], [20, -23, -99], 11, 8);
-  for (var finger = 0; finger < 3; finger++) {
-    var y = -70 - finger * 18, z = -32 + finger * 4;
-    joint(skin, [22, y, 5], [21, y, z - 9], 14, 10);
-    joint(warm, [21, y, z - 9], [-15, y, z - 13], 10, 10);
-    joint(warm, [-15, y, z - 13], [-22, y, z + 8], 10, 9);
-    joint(warm, [-22, y, z + 8], [-21, y + 2, z + 26], 9, 9);
+  if (held) {
+    /* The rig supplies the palm. Close the fingers around the grip. */
+    for (var n = 0; n < 3; n++) {
+      oval(skin, 26 - n, 10, 17, -5, -68 - n * 18, -28 + n * 4);
+    }
+    oval(skin, 10, 26, 20, -18, -78, -10, 0.42);
+  } else {
+    /* Right palm behind the grip, thumb down its left face, index
+       extended along the frame and three fingers curled round the front. */
+    oval(skin, 32, 49, 31, 13, -77, 11, -0.25, 0, 0.18);
+    oval(warm, 23, 42, 25, -9, -72, 11, -0.21, 0, -0.24);
+    joint(warm, [-9, -67, 14], [-21, -42, -6], 18, 13);
+    joint(warm, [-21, -42, -6], [-22, -28, -33], 13, 10);
+    oval(0xe9b8a8, 1.6, 6, 9, -31, -28, -30, -0.19);
+    joint(skin, [22, -59, 5], [24, -26, -38], 18, 11);
+    joint(warm, [24, -26, -38], [20, -23, -99], 11, 8);
+    for (var finger = 0; finger < 3; finger++) {
+      var y = -70 - finger * 18, z = -32 + finger * 4;
+      joint(skin, [22, y, 5], [21, y, z - 9], 14, 10);
+      joint(warm, [21, y, z - 9], [-15, y, z - 13], 10, 10);
+      joint(warm, [-15, y, z - 13], [-22, y, z + 8], 10, 9);
+      joint(warm, [-22, y, z + 8], [-21, y + 2, z + 26], 9, 9);
+    }
+    /* Bare wrist tapers into the palm and widens towards the elbow. */
+    var profileArm = [
+      new THREE.Vector2(51, -260), new THREE.Vector2(38, -120),
+      new THREE.Vector2(30, -65), new THREE.Vector2(29, -44),
+      new THREE.Vector2(30, -25), new THREE.Vector2(26, 0)
+    ];
+    part(new THREE.LatheGeometry(profileArm, 20), skin, 14, -82, 18, -1.1, 0.23);
   }
-  /* Bare wrist tapers into the palm and widens towards the elbow. */
-  var profileArm = [
-    new THREE.Vector2(51, -260), new THREE.Vector2(38, -120),
-    new THREE.Vector2(30, -65), new THREE.Vector2(29, -44),
-    new THREE.Vector2(30, -25), new THREE.Vector2(26, 0)
-  ];
-  part(new THREE.LatheGeometry(profileArm, 20), skin, 14, -82, 18, -1.1, 0.23);
 
   var geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
