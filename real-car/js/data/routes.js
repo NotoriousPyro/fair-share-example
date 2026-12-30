@@ -33,6 +33,9 @@
  *   node C44 (4th Ave & South St) is an honest derivation choice, not
  *   doc-grounded: no fire-station, depot or warehouse POI exists in any
  *   canonical doc — move this spawn if the world places a service base.
+ *   A second firetruck starting point at node C41 (1st Ave & Main St,
+ *   the west side opposite C44) mirrors the ambulance pattern so a
+ *   fire far from C44 still gets an engine when C44 is in view.
  * vehicleType is one of the RC.models.vehicles types: sedan, van,
  * ambulance, firetruck. No cruiser spawns: police vehicles are spawned
  * by the police module, not by ambient traffic.
@@ -95,7 +98,8 @@ RC.data.routes = {
     { nodeId: 'H4', vehicleType: 'van', area: 'highway' },
     { nodeId: 'C34', vehicleType: 'ambulance', area: 'city' },
     { nodeId: 'C51', vehicleType: 'ambulance', area: 'city' },
-    { nodeId: 'C44', vehicleType: 'firetruck', area: 'city' }
+    { nodeId: 'C44', vehicleType: 'firetruck', area: 'city' },
+    { nodeId: 'C41', vehicleType: 'firetruck', area: 'city' }
   ],
   densities: { city: 6, country: 2, highway: 4 },
   ambulanceRoute: ['C33', 'C32', 'C31', 'C41', 'C51', 'C52', 'C53', 'N9', 'N10', 'N20', 'N21', 'N22', 'N7', 'N6', 'N2'],
