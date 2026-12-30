@@ -197,11 +197,16 @@ RC.police = (function () {
      the police or has shot at them within the last few seconds. No arrest
      attempt may start while the threat holds - resist means fight back. */
   var threatUntil = -Infinity, arrestHoldUntil = 0, returnFireAt = 0;
-  /* The officer who returns fire: one shared figure, parented to the
-     firing cruiser so it rides with the car and stays out of its own
-     line of fire. */
+  /* The officer who returns fire: one figure behind the firing cruiser.
+     He leaves the scene while hidden, so no bullet meets an unseen man.
+     A hit brings him down: he moves to fallenOfficers, his cruiser sends
+     no second one, and another cruiser's officer is a new figure. */
   var fireOfficer = null, fireRig = null, firePistol = null;
-  var fireCruiser = null, fireSide = 1, fireFlashUntil = 0;
+  var fireCruiser = null, fireSpot = null, fireWalk = 0, fireFlashUntil = 0;
+  var COVER_WALK = 2.2;       /* m/s round the car */
+  var fallenOfficers = [];
+  var FALLEN_SECONDS = 0.5;   /* s: matches the weapons module's fall */
+  var FALLEN_KEEP = 120;      /* m: a body further away is removed */
   var cooldowns = {};
   var sirenOn = false;
   var rngState = 20261227;
@@ -686,14 +691,7 @@ RC.police = (function () {
 
   function removeCruiser(v) {
     v.dead = true;
-    /* the return-fire officer rides as a child: move him out before the
-       car's geometries are disposed */
-    if (fireOfficer && fireOfficer.parent === v.mesh) {
-      v.mesh.remove(fireOfficer);
-      if (scene) scene.add(fireOfficer);
-      fireOfficer.visible = false;
-      fireCruiser = null;
-    }
+    if (fireCruiser === v) hideFireOfficer();
     disposeCarMesh(v.mesh);
     var i = cruisers.indexOf(v);
     if (i >= 0) cruisers.splice(i, 1);
@@ -2038,8 +2036,7 @@ RC.police = (function () {
   }
 
   /* The return-fire officer: a packed figure in a dark uniform with a
-     cap and a drawn pistol, built once and parented to the firing
-     cruiser so he rides with the car. */
+     cap and a drawn pistol, tagged so the player's bullets hit him. */
   function buildFireOfficer() {
     if (fireOfficer || !scene) return;
     var chars = RC.models && RC.models.characters;
@@ -2089,51 +2086,155 @@ RC.police = (function () {
       firePistol.position.set(0.3, 1.15, -0.25);
       root.add(firePistol);
     }
+    /* the flash card is light, not body */
+    firePistol.userData.flash.userData.weaponEffect = true;
+    firePistol.userData.flash.visible = false;
+    root.userData.weaponTarget = 'person';
+    root.userData.victimType = 'officer';
+    root.userData.onShot = dropFireOfficer;
     fireOfficer = root;
     fireRig = rig;
     root.visible = false;
-    scene.add(root);
   }
 
-  /* Park the officer at the firing cruiser's side, leaning out with the
-     pistol up, facing the player. The side is latched when he first
-     appears so he holds his cover spot instead of sliding round the car. */
-  function updateFireOfficer(best, pp, active) {
-    if (!active || !best || !best.mesh) {
-      if (fireOfficer) {
-        fireOfficer.visible = false;
-        if (scene && fireOfficer.parent && fireOfficer.parent !== scene) {
-          fireOfficer.parent.remove(fireOfficer);
-          scene.add(fireOfficer);
-        }
+  function hideFireOfficer() {
+    fireCruiser = null;
+    if (!fireOfficer) return;
+    fireOfficer.visible = false;
+    if (fireOfficer.parent) fireOfficer.parent.remove(fireOfficer);
+  }
+
+  /* Hit by the player: his fire ends at once. The weapons module tips the
+     body; the limbs ease into the resting pose the walkers use. */
+  function dropFireOfficer(info) {
+    var root = fireOfficer, rig = fireRig;
+    if (!root) return;
+    if (fireCruiser) fireCruiser.officerDown = true;
+    firePistol.userData.flash.visible = false;
+    root.name = 'fallen-officer';
+    var ahead = info.x * -Math.sin(root.rotation.y) +
+      info.z * -Math.cos(root.rotation.y);
+    var poses = RC.pedestrians.restPoses && RC.pedestrians.restPoses['pedestrian-0'];
+    var pose = (poses && poses[ahead >= 0 ? 1 : -1]) ||
+      { spine: 0, legs: 0, arms: 0, lift: 0.22 };
+    var limbs = [];
+    if (rig) {
+      [['spine', pose.spine], ['legL', pose.legs], ['legR', pose.legs],
+        ['armL', pose.arms], ['armR', pose.arms]].forEach(function (l) {
+        var rot = rig[l[0]].rotation;
+        limbs.push({ rot: rot, x: rot.x, z: rot.z, to: l[1] });
+      });
+    }
+    fallenOfficers.push({ root: root, limbs: limbs, lift: pose.lift,
+      y: root.position.y, at: time });
+    fireOfficer = fireRig = firePistol = fireCruiser = null;
+    returnFireAt = time + RETURN_FIRE_EVERY;
+  }
+
+  function removeFallen(i) {
+    var root = fallenOfficers[i].root;
+    if (root.parent) root.parent.remove(root);
+    root.traverse(function (o) {
+      if (!o.isMesh) return;
+      o.geometry.dispose();
+      o.material.dispose();
+      if (o.isSkinnedMesh) o.skeleton.dispose();
+    });
+    fallenOfficers.splice(i, 1);
+  }
+
+  function clearFallen() {
+    while (fallenOfficers.length) removeFallen(0);
+  }
+
+  function updateFallen(pp) {
+    for (var i = fallenOfficers.length - 1; i >= 0; i--) {
+      var f = fallenOfficers[i];
+      var dx = f.root.position.x - pp.x, dz = f.root.position.z - pp.z;
+      if (dx * dx + dz * dz > FALLEN_KEEP * FALLEN_KEEP) { removeFallen(i); continue; }
+      var k = Math.min(1, (time - f.at) / FALLEN_SECONDS);
+      f.root.position.y = f.y + Math.sin(k * Math.PI / 2) * f.lift;
+      for (var j = 0; j < f.limbs.length; j++) {
+        var l = f.limbs[j];
+        l.rot.x = l.x + (l.to - l.x) * k;
+        l.rot.z = l.z * (1 - k);
       }
-      fireCruiser = null;
+    }
+  }
+
+  /* Where he takes cover, in the car's own space (front is -Z): across
+     the bonnet or the boot when the player is off to one side, and at the
+     far corner when the player is straight ahead or behind. The car hides
+     his legs, and the cabin never stands in the line between the two: who
+     can shoot can be shot. The spot is a distance along the outline he
+     walks round the car, from its front left corner. */
+  function coverSpot(v, pp, out) {
+    var h = v.mesh.rotation.y;
+    var dx = pp.x - v.x, dz = pp.z - v.z;
+    var d = Math.sqrt(dx * dx + dz * dz) || 1;
+    var ux = (dx * Math.cos(h) - dz * Math.sin(h)) / d;
+    var uz = (dx * Math.sin(h) + dz * Math.cos(h)) / d;
+    var end = uz > 0 ? 1 : -1;
+    if (Math.abs(ux) > 0.2) {
+      var z = end * (out.z - 1.2);
+      return ux < 0 ? 2 * out.x + z + out.z : 4 * out.x + 3 * out.z - z;
+    }
+    /* the player's own side of the corner, else the gun hand's side */
+    var x = (Math.abs(ux) > 0.04 ? (ux > 0 ? 1 : -1) : -end) * (out.x - 0.52);
+    return end > 0 ? x + out.x : 3 * out.x + 2 * out.z - x;
+  }
+
+  function outlinePoint(at, out) {
+    if (at < 2 * out.x) return { x: at - out.x, z: -out.z };
+    at -= 2 * out.x;
+    if (at < 2 * out.z) return { x: out.x, z: at - out.z };
+    at -= 2 * out.z;
+    if (at < 2 * out.x) return { x: out.x - at, z: out.z };
+    return { x: -out.x, z: out.z - (at - 2 * out.x) };
+  }
+
+  /* Stand the officer in cover behind the firing cruiser with the pistol
+     up, facing the player. When the player moves he walks round the car to
+     keep it between them, slowly enough to be flanked up close. */
+  function updateFireOfficer(best, pp, active, dt) {
+    if (!active || !best || !best.mesh) {
+      hideFireOfficer();
       return;
     }
     buildFireOfficer();
     if (!fireOfficer) return;
     if (fireCruiser !== best) {
       fireCruiser = best;
-      var rx = pp.x - best.x, rz = pp.z - best.z;
-      fireSide = (rx * -best.fz + rz * best.fx) >= 0 ? 1 : -1;
+      fireSpot = null;
     }
-    if (fireOfficer.parent !== best.mesh) best.mesh.add(fireOfficer);
+    var size = best.mesh.userData.size || { x: 2.1, z: 4.6 };
+    var out = { x: size.x / 2 + 0.4, z: size.z / 2 + 0.4 };
+    var round = 4 * (out.x + out.z);
+    var want = coverSpot(best, pp, out);
+    if (fireSpot === null) fireSpot = want;
+    var way = want - fireSpot;
+    way -= round * Math.round(way / round);   /* the short way round */
+    var step = clampDirect(way, -COVER_WALK * dt, COVER_WALK * dt);
+    fireSpot = (fireSpot + step + round) % round;
+    fireWalk = Math.abs(way) > 0.05 ? fireWalk + Math.abs(step) * 4.5 : 0;
+    var spot = outlinePoint(fireSpot, out);
+    if (fireOfficer.parent !== scene) scene.add(fireOfficer);
     var h = best.mesh.rotation.y;
-    var lx = fireSide * 1.35, lz = 0.35;
-    fireOfficer.position.set(lx, 0, lz);
-    var wx = best.x + lx * Math.cos(h) + lz * Math.sin(h);
-    var wz = best.z - lx * Math.sin(h) + lz * Math.cos(h);
-    fireOfficer.rotation.y = Math.atan2(wx - pp.x, wz - pp.z) - h;
+    var wx = best.x + spot.x * Math.cos(h) + spot.z * Math.sin(h);
+    var wz = best.z - spot.x * Math.sin(h) + spot.z * Math.cos(h);
+    fireOfficer.position.set(wx, RC.car && typeof RC.car.groundHeight === 'function' ?
+      RC.car.groundHeight(wx, wz) : 0, wz);
+    fireOfficer.rotation.y = Math.atan2(wx - pp.x, wz - pp.z);
     fireOfficer.visible = true;
     if (fireRig) {
-      /* the aiming pose the arrest officer uses */
+      /* arms out level over the car, both hands at the gun */
       fireRig.spine.rotation.x = -0.11;
-      fireRig.armL.rotation.x = 0.86;
+      fireRig.armL.rotation.x = 1.52;
       fireRig.armL.rotation.z = 0.48;
-      fireRig.armR.rotation.x = 0.94;
+      fireRig.armR.rotation.x = 1.62;
       fireRig.armR.rotation.z = -0.21;
-      fireRig.legL.rotation.x = 0;
-      fireRig.legR.rotation.x = 0;
+      fireRig.legL.rotation.x = 0.45 * Math.sin(fireWalk);
+      fireRig.legR.rotation.x = -fireRig.legL.rotation.x;
     }
   }
 
@@ -2142,19 +2243,25 @@ RC.police = (function () {
      muzzle flash. policeShot probes cover, so a player behind solid
      cover sees the rounds spark off it; a round that reaches him hurts
      like a blast. */
-  function updateReturnFire(pp) {
+  function updateReturnFire(dt, pp) {
     var active = state.wanted > 0 && time < threatUntil;
     var best = null;
     if (active) {
       var bestD = RETURN_FIRE_RANGE * RETURN_FIRE_RANGE;
       for (var i = 0; i < cruisers.length; i++) {
         var v = cruisers[i];
-        if (v.dead || !v.mesh) continue;
+        if (v.dead || !v.mesh || v.officerDown) continue;
+        /* nobody gets out of a car that still rolls */
+        if (v !== fireCruiser && Math.abs(v.speed) > 0.5) continue;
         var dx = v.x - pp.x, dz = v.z - pp.z, d2 = dx * dx + dz * dz;
+        /* the officer already out keeps shooting unless another car is
+           clearly nearer */
+        if (v === fireCruiser) d2 *= 0.6;
         if (d2 < bestD) { bestD = d2; best = v; }
       }
     }
-    updateFireOfficer(best, pp, active);
+    updateFallen(pp);
+    updateFireOfficer(best, pp, active, dt);
     if (fireOfficer && firePistol) {
       firePistol.userData.flash.visible =
         fireOfficer.visible && time < fireFlashUntil;
@@ -2214,6 +2321,8 @@ RC.police = (function () {
     var heading = spot ? respawnHeading(spot) : 0;
     clearCruisers();
     clearRoadblocks();
+    hideFireOfficer();
+    clearFallen();
     state.wanted = 0;
     state.escapeSeenNear = false; escapeWait = 0;
     escapeTimer = 0;
@@ -2257,15 +2366,9 @@ RC.police = (function () {
     threatUntil = -Infinity;
     arrestHoldUntil = 0;
     returnFireAt = 0;
-    fireCruiser = null;
     fireFlashUntil = 0;
-    if (fireOfficer) {
-      fireOfficer.visible = false;
-      if (scene && fireOfficer.parent && fireOfficer.parent !== scene) {
-        fireOfficer.parent.remove(fireOfficer);
-        scene.add(fireOfficer);
-      }
-    }
+    hideFireOfficer();
+    clearFallen();
     cooldowns = {};
     incidents = [];
     stopSiren();
@@ -2291,7 +2394,7 @@ RC.police = (function () {
     updateSiren(pp);
     updateEscape(dt, pp);
     checkBusted(pp);
-    updateReturnFire(pp);
+    updateReturnFire(dt, pp);
     sweepDead();
   }
 

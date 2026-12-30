@@ -2684,6 +2684,7 @@ RC.pedestrians = (function () {
     time = 0;
   }
 
-  return { update: update, reset: reset, rigWalker: rigWalker, blast: blast,
+  return { update: update, reset: reset, rigWalker: rigWalker,
+    restPoses: REST_POSES, blast: blast,
     bailOut: bailOut, roomAhead: roomAhead };
 })();
