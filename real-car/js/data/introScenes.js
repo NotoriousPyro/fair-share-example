@@ -170,9 +170,9 @@ RC.data.introScenes = [
        opening, centered on dad's seat. The shell overfills the frame
        from here — roof underside above, dash below — and dad stays
        inside the narrow horizontal FOV; the wheel crops at phone
-       portrait (dad is the pin there), and the cutaway's open sides
-       let corner sky past the roof edge at the wide end of the band
-       (model limit, same wall the first framing pass hit) */
+       portrait (dad is the pin there), and the open side-window band
+       lets corner sky through at the wide end of the band (the door
+       cards close the cabin sides below the window line) */
     camera: {
       pos: { x: -496.72, y: 1.1, z: -151.7 },
       target: { x: -496.72, y: 0.7, z: -149.8 }

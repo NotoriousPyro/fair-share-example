@@ -106,6 +106,40 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   pointer-events: none;
   white-space: nowrap;
 }
+.dealership-msg { z-index: 11; }
+.dealership-choice {
+  position: absolute;
+  z-index: 11;
+  left: 18px;
+  top: 160px;
+  width: 300px;
+  max-height: 240px;
+  overflow-y: auto;
+  pointer-events: auto;
+  touch-action: pan-y;
+  background: rgba(9, 17, 27, 0.94);
+  color: #ffffff;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(151, 176, 194, 0.28);
+  font-size: 14px;
+}
+.dealership-choice-title { font-weight: 700; margin-bottom: 6px; }
+.dealership-choice-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.dealership-choice-row input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: 0 0 auto;
+  pointer-events: auto;
+}
 .top-right {
   position: absolute;
   top: 12px;
@@ -321,6 +355,28 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
     font-size: 12px;
     padding: 6px 9px;
   }
+  .dealership-msg {
+    left: 8px;
+    right: 96px;
+    top: 60vh;
+    max-width: 360px;
+    transform: none;
+    white-space: normal;
+    font-size: 14px;
+    line-height: 1.3;
+    padding: 8px 10px;
+  }
+  .dealership-choice {
+    left: 28vw;
+    right: 25vw;
+    top: max(225px, 26vh);
+    width: auto;
+    max-width: 360px;
+    max-height: calc(51vh - max(225px, 26vh) - 8px);
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+  .dealership-choice-row { padding: 4px 2px; }
   /* Keep the map out of the right-hand Camera/Mute/Pause/Enter/Fire
      column. This compact top-left position ends above the stars and
      mission pill, leaving the centered road and car visible. */
@@ -332,6 +388,17 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   .menu-box { width: 360px; padding: 20px 18px; gap: 10px; }
   .title { font-size: 28px; }
   .control-row { gap: 10px; font-size: 12px; }
+}
+
+/* While the lot is open on portrait phones, stack Walk below the Buy
+   button and the hint below Walk. The 64 px Buy button ends at 34vh+140;
+   Walk is 7vh high, so every gap stays 8 px instead of colliding on
+   shorter screens. Short landscape keeps its own layout below. */
+@media (max-width: 760px) and (min-height: 501px) {
+  body.dealership-open #btn-handbrake { top: calc(34vh + 148px); }
+  body.dealership-open .dealership-msg { top: calc(41vh + 156px); }
+  /* on foot Fire stands in the same place as Walk and the message */
+  body.dealership-open #btn-fire { display: none !important; }
 }
 
 /* Short landscape viewports (phones held sideways): the portrait stack
@@ -350,6 +417,20 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
     /* never reach left of x 160: the map sits at 66-150 below the stars,
        and a wrapped (multi-line) quest text must stay clear of it */
     max-width: min(44vw, calc(100vw - 320px));
+  }
+  .dealership-msg {
+    top: 56vh;
+    left: 160px;
+    right: 26vw;
+    max-width: none;
+    font-size: 12px;
+  }
+  .dealership-choice {
+    top: 70px;
+    left: 160px;
+    right: auto;
+    width: min(180px, calc(74vw - 160px));
+    max-height: min(140px, calc(56vh - 78px));
   }
   .top-right { top: 8px; }
   .dash { bottom: calc(22% + 4px); }

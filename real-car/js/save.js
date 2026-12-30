@@ -1,6 +1,7 @@
-/* Real Car — save: progress, settings and the wallet in localStorage.
- * The wallet (starting cash) pays corner-shop restocks, garage work and
- * the busted fine; it persists across reloads like the other fields. */
+/* Real Car — save: progress, settings, wallet, garage and owned cars in localStorage.
+ * The wallet (starting cash) pays corner-shop restocks, dealership stock,
+ * garage work and the busted fine; owned-car records keep model and last
+ * parked pose; it all persists across reloads like the other fields. */
 window.RC = window.RC || {};
 RC.save = (function () {
   'use strict';
@@ -14,6 +15,7 @@ RC.save = (function () {
     introSeen: false,
     controlsSeen: false,
     wallet: 200,          /* starting cash; restocks and fines draw from it */
+    ownedCars: [],        /* dealership records: id, model, variant and pose */
     garage: null,         /* garage state (damage, upgrades, plate) - owned by js/garage.js */
     quests: {}
   };
@@ -23,18 +25,19 @@ RC.save = (function () {
     if (data) return data;
     data = {};
     for (var k in defaults) {
-      if (k === 'quests') continue;
+      if (k === 'quests' || k === 'ownedCars') continue;
       data[k] = defaults[k];
     }
     /* fresh map per load: marking a quest must not mutate the
        exported defaults object */
     data.quests = {};
+    data.ownedCars = [];
     try {
       var raw = window.localStorage.getItem(KEY);
       if (raw) {
         var parsed = JSON.parse(raw);
         for (var k2 in defaults) {
-          if (k2 === 'quests') continue;
+          if (k2 === 'quests' || k2 === 'ownedCars') continue;
           if (parsed && typeof parsed[k2] !== 'undefined') data[k2] = parsed[k2];
         }
         /* carry a stored quests map through, but only when it is a
@@ -45,6 +48,16 @@ RC.save = (function () {
           for (var q in pq) {
             if (Object.prototype.hasOwnProperty.call(pq, q)) {
               data.quests[q] = pq[q];
+            }
+          }
+        }
+        /* Owned cars are records, not shared defaults. Ignore malformed
+           slots here; dealership.init validates each record's fields. */
+        var po = parsed && parsed.ownedCars;
+        if (Array.isArray(po)) {
+          for (var oi = 0; oi < po.length; oi++) {
+            if (po[oi] && typeof po[oi] === 'object' && !Array.isArray(po[oi])) {
+              data.ownedCars.push(po[oi]);
             }
           }
         }
@@ -66,7 +79,8 @@ RC.save = (function () {
 
   function hasProgress() {
     var current = load();
-    return current.roundsCompleted > 0 || current.introSeen === true;
+    return current.roundsCompleted > 0 || current.introSeen === true ||
+      current.ownedCars.length > 0;
   }
 
   function markIntroSeen() {
@@ -109,6 +123,21 @@ RC.save = (function () {
     return true;
   }
 
+  function saveOwnedCar(record) {
+    if (!record || typeof record.id !== 'string' || !record.id) return false;
+    var list = load().ownedCars;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id === record.id) {
+        list[i] = record;
+        save();
+        return true;
+      }
+    }
+    list.push(record);
+    save();
+    return true;
+  }
+
   return {
     key: KEY,
     defaults: defaults,
@@ -121,6 +150,7 @@ RC.save = (function () {
     isQuestCompleted: isQuestCompleted,
     wallet: wallet,
     addWallet: addWallet,
-    spendWallet: spendWallet
+    spendWallet: spendWallet,
+    saveOwnedCar: saveOwnedCar
   };
 })();
