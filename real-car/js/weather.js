@@ -9,7 +9,10 @@
  * the same timeline on every reload. stateAt(seconds) is the pure timeline
  * function; the module's own tick applies it to the exported scene interfaces
  * (RC.core.scene fog, RC.core.sun), blending fog color, near/far and sun
- * intensity/color so transitions never pop.
+ * intensity/color so transitions never pop. When the day cycle module is
+ * present it composes the weather into its own application, so this module
+ * then only keeps its state live (RC.weather.state) and leaves the scene
+ * to it.
  *
  * The module self-starts its tick on load because the app shell does not
  * call it yet; init() is exported and idempotent so the shell can call it
@@ -95,15 +98,20 @@ RC.weather = (function () {
     var A = w.states[s.from], B = w.states[s.to];
     if (!A || !B || !A.fog || !B.fog || !A.sun || !B.sun) return false;
     var t = s.blend;
+    state.name = s.name;
+    state.from = s.from;
+    state.to = s.to;
+    state.blend = s.blend;
+    /* The day cycle module composes the weather into its own application
+       every frame, so while it is present this module only keeps its
+       state live and leaves fog and sun to it - writing them here too
+       would fight it, whichever of the two runs last in the frame. */
+    if (RC.daycycle) return true;
     scene.fog.near = lerp(A.fog.near, B.fog.near, t);
     scene.fog.far = lerp(A.fog.far, B.fog.far, t);
     scene.fog.color.setStyle(lerpColor(A.fog.color, B.fog.color, t));
     sun.intensity = lerp(A.sun.intensity, B.sun.intensity, t);
     sun.color.setStyle(lerpColor(A.sun.color, B.sun.color, t));
-    state.name = s.name;
-    state.from = s.from;
-    state.to = s.to;
-    state.blend = s.blend;
     return true;
   }
 
