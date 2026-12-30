@@ -27,9 +27,10 @@
  *   (map section 1), so no spawns there.
  * - emergency: the ambulance is based at the hospital driveway edge
  *   C33-C34 (node C34; mission-texts.md puts Dispatch at the hospital),
- *   with a second starting point at node C51 (1st Ave & South St, the
- *   southwest corner) so a dispatch request still has an out-of-sight
- *   spawn when the player can see the hospital. The firetruck spawn at
+ *   with further starting points at three corners of the city grid (C51
+ *   southwest, C11 northwest, C15 northeast) so a dispatch request still
+ *   has an out-of-sight spawn when the player can see the hospital; one
+ *   corner alone can be in the same view as it. The firetruck spawn at
  *   node C44 (4th Ave & South St) is an honest derivation choice, not
  *   doc-grounded: no fire-station, depot or warehouse POI exists in any
  *   canonical doc — move this spawn if the world places a service base.
@@ -95,6 +96,8 @@ RC.data.routes = {
     { nodeId: 'H4', vehicleType: 'van', area: 'highway' },
     { nodeId: 'C34', vehicleType: 'ambulance', area: 'city' },
     { nodeId: 'C51', vehicleType: 'ambulance', area: 'city' },
+    { nodeId: 'C11', vehicleType: 'ambulance', area: 'city' },
+    { nodeId: 'C15', vehicleType: 'ambulance', area: 'city' },
     { nodeId: 'C44', vehicleType: 'firetruck', area: 'city' }
   ],
   densities: { city: 6, country: 2, highway: 4 },
