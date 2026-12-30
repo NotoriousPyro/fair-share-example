@@ -1151,17 +1151,22 @@ RC.hud = (function () {
        labeled with the car's price while one is in reach */
     var dealer = RC.dealership && typeof RC.dealership.hint === 'function' ?
       RC.dealership.hint() : null;
+    /* ...and opens the garage: garage.js owns the panel and the hint,
+       the button only drives the same interact key, labeled Garage */
+    var garage = RC.garage && typeof RC.garage.hint === 'function' ?
+      RC.garage.hint() : null;
     if (buyBtn) {
-      var showBuy = phone && (inRange || !!dealer);
+      var showBuy = phone && (inRange || !!dealer || !!garage);
       buyBtn.style.display = showBuy ? '' : 'none';
       if (showBuy) {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
-          label.textContent = dealer && !inRange ? 'Buy $' + dealer.price :
-            'Buy $' + buyAmmoPrice;
+          label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
+            (dealer ? 'Buy $' + dealer.price : 'Garage');
         }
         if (!inRange) {
-          buyBtn.style.opacity = dealer && dealer.reason ? '0.55' : '';
+          var extra = dealer || garage;
+          buyBtn.style.opacity = extra && extra.reason ? '0.55' : '';
         }
       }
     }

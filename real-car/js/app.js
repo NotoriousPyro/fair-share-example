@@ -263,6 +263,7 @@ RC.app = (function () {
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
       RC.police.update(dt);
+      if (RC.garage && typeof RC.garage.update === 'function') RC.garage.update(dt);
       /* weapons after police: its busted-fine watch must observe the
          transition into 'busted' on the catch frame itself */
       if (RC.weapons && typeof RC.weapons.update === 'function') RC.weapons.update(dt);

@@ -46,6 +46,10 @@ RC.data.atmosphere = {
   },
   ambient: {
     color: '#cfe4ff',
+    /* hemisphere ground bounce — the day green core.js starts the light
+       with, so daylight stays pixel-identical; the day cycle lerps this
+       per preset (js/daycycle.js) */
+    groundColor: '#4a7c3a',
     intensity: 0.9
   },
   sky: {
@@ -82,6 +86,7 @@ RC.data.atmosphere.dusk = {
   },
   ambient: {
     color: '#a894b8',
+    groundColor: '#2e2a20',
     intensity: 1.7
   },
   sky: {
@@ -127,7 +132,10 @@ RC.data.atmosphere.weather = {
  * deep blue but strong enough that the road edge, the grass and your own
  * car stay visible away from street lamps (real night is dark, not
  * blind); street lamps and headlights read on top of it. Fog and horizon
- * share their color again. Read by the day cycle module (js/daycycle.js). */
+ * share their color again. The groundColor is near black: up-facing
+ * grass and road keep the sky light and their measured night visibility,
+ * while vertical walls lose the day-green bounce they used to get from
+ * below. Read by the day cycle module (js/daycycle.js). */
 RC.data.atmosphere.night = {
   sun: {
     azimuthDeg: 256,
@@ -151,6 +159,7 @@ RC.data.atmosphere.night = {
   },
   ambient: {
     color: '#5d6f96',
+    groundColor: '#05070c',
     intensity: 2.2
   },
   sky: {
