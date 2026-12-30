@@ -64,6 +64,9 @@
  *                      rotate as needed. With curbRamps true, each end
  *                      has a solid 1 m ramp from DECAL_Y to the 0.15 m
  *                      sidewalk top, recorded in userData.curbRamps.
+ *                      The ramp meshes carry userData.kind 'sidewalk'
+ *                      so the car height query (car.js groundHeight)
+ *                      rides their slope instead of clipping through.
  *                      userData.size = {x: 3, z: length, height: 0}
  *                      describes the flat path, not the optional ramps.
  *   crosswalk(span, seed)  zebra crossing paint across a road: white bars
@@ -358,6 +361,11 @@ RC.models.decals = (function () {
         ramp.name = 'parkPathCurbRamp';
         ramp.rotation.y = turn;
         ramp.receiveShadow = true;
+        /* Tag like the kerb strips so car.js groundHeight raycasts
+           against the ramp and the car rides its slope instead of
+           clipping through it. */
+        ramp.userData.kind = 'sidewalk';
+        ramp.userData.subkind = 'curbRamp';
         g.add(ramp);
       });
     }
