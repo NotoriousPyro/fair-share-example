@@ -1194,6 +1194,9 @@ RC.car = (function () {
     reset: reset,
     update: update,
     setCockpitView: setCockpitView,
+    /* parked cars can stand somewhere else after a round reset:
+       collect the solid things again on the next update */
+    refreshObstacles: function () { obstacles = null; },
     groundHeight: groundHeight,
     state: state,
     mesh: null,
