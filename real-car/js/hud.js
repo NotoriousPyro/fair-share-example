@@ -425,10 +425,11 @@ RC.hud = (function () {
   function hasEraseProgress() {
     if (!RC.save || typeof RC.save.load !== 'function') return false;
     var s = RC.save, d = s.load(), def = s.defaults, g = d.garage;
-    /* progress only, per the ruling: wallet moved, quests, owned cars,
-       upgrades, intro seen. Settings (muted, showFPS, cameraMode) are
-       kept by the reset and never guard it. */
-    return d.wallet !== def.wallet ||
+    /* progress only, per the ruling: a finished round, wallet moved,
+       quests, owned cars, upgrades, intro seen. Settings (muted,
+       showFPS, cameraMode) are kept by the reset and never guard it. */
+    return d.roundsCompleted > 0 ||
+      d.wallet !== def.wallet ||
       Object.keys(d.quests).length > 0 ||
       d.ownedCars.length > 0 ||
       d.introSeen === true ||
