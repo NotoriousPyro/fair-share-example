@@ -492,11 +492,11 @@ RC.player = (function () {
     var parked = RC.data && RC.data.parkedCars;
     if (parked && typeof parked.length === 'number') {
       /* every placed, unconsumed entry within range, nearest wins;
-         entries the world never placed (no mesh, e.g. inside the start
-         clear radius) are not cars and cannot be entered */
+         unsold dealership stock and entries the world never placed (no
+         mesh, e.g. inside the start clear radius) cannot be entered */
       for (var pi = 0; pi < parked.length; pi++) {
         var e = parked[pi];
-        if (!e || typeof e.x !== 'number' || consumed[entryKey(e)]) continue;
+        if (!e || e.forsale || typeof e.x !== 'number' || consumed[entryKey(e)]) continue;
         var dp = dist2(p.x, p.z, e.x, e.z);
         if (dp <= bestD && dp < r2 && parkedMesh(e)) {
           bestD = dp;
@@ -914,6 +914,9 @@ RC.player = (function () {
     }
     fleers = [];
     if (RC.car && RC.car.mesh) RC.car.mesh.visible = true;
+    /* parked meshes just moved back to their entries: the driving
+       obstacle cache must be collected again on the next update */
+    if (RC.car && RC.car.refreshObstacles) RC.car.refreshObstacles();
   }
 
   /* Shell seam: call at startup and at every round start (app.js).
