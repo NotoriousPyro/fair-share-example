@@ -688,7 +688,10 @@ RC.car = (function () {
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
     var bestPen = 0, bnx = 0, bnz = 0, bestVeh = null;
     var vs = (RC.traffic && RC.traffic.vehicles) || [];
-    var props = (RC.player && RC.player.props) || [];
+    /* On foot RC.car.state rests inside the car he just left: traffic
+       brakes for that place, so nothing may push it out. */
+    var ps = RC.player && RC.player.state;
+    var props = (ps && ps.mode === 'driving' && RC.player.props) || [];
     for (var c = -1; c <= 1; c += 2) {
       var cxp = state.pos.x - sinH * CAR_AXLE * c;
       var czp = state.pos.z - cosH * CAR_AXLE * c;
