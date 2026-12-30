@@ -82,11 +82,14 @@
  *   witnesses for the police rules. A hit walker stops walking and its
  *   userData.onShot hook starts a flee wave; independently, every
  *   increment of RC.weapons.state.shotsFired starts a flee wave for
- *   walkers near the player. Fleeing walkers run along their route
- *   away from the player at run speed for a few seconds, then resume
- *   the walk with the lane. Every turn round (flee start, flee end)
+ *   walkers near the player. Fleeing walkers run away from the danger at
+ *   run speed for a few seconds, then resume the walk with the lane. Both
+ *   directions are scored over the whole flee distance, including corner,
+ *   crossing and walk-off paths. Every turn round (flee start, flee end)
  *   mirrors the segment — the waypoint headed to becomes the new
- *   origin and the progress becomes 1-t — so a turn never jumps.
+ *   origin and the progress becomes 1-t — so a turn never jumps. If neither
+ *   sidewalk path stays clear, the walker runs straight away and despawns
+ *   out of sight.
  * - No interaction beyond the existing collision rules: walkers do not
  *   collide with the car or with each other.
  *
@@ -107,6 +110,7 @@ RC.pedestrians = (function () {
   var RUN_SPEED = 3.6;       /* m/s, fleeing */
   var FLEE_SECONDS = 6;      /* how long a flee wave lasts */
   var FLEE_RADIUS = 30;      /* m from the player or the victim */
+  var FLEE_LEAN = 0.20;      /* rad, forward lean around the feet while running */
   var NEAR_TARGET = 20;      /* walkers wanted in view, near */
   var NEAR_WINDOW = 130;     /* m: the near window around the player */
   var MAX_WALKERS = 32;      /* hard cap on live walkers */
@@ -1042,6 +1046,7 @@ RC.pedestrians = (function () {
     var root = characters.pedestrian(officer ? 0 :
       (hash01(slotId + '|variant') < 0.5 ? 0 : 1));
     if (!root) return null;
+    root.rotation.order = 'YXZ'; /* keep the run lean local to the facing direction */
 
     /* the walk rig on the packed figure (the primitive box figure
        keeps its bob only); bound while the root still stands at the
@@ -1094,10 +1099,13 @@ RC.pedestrians = (function () {
       downAt: 0,
       fall: null,
       fleeUntil: 0,
+      fleeX: 0,
+      fleeZ: 0,
+      lean: 0,
       phase: hash01(slotId + '|phase') * Math.PI * 2,
       age: 0,
       corners: 0,
-      transition: null,       /* corner walk: { pts, i, entry } */
+      transition: null,       /* corner walk: { pts, seg, t, dir, entry, from } */
       exit: null,             /* straight out of sight: { dx, dz, until, switchTo } */
       dead: false,
       groundY: surfaceY(x, z),
@@ -1109,6 +1117,8 @@ RC.pedestrians = (function () {
     root.userData.onShot = function (info) {
       walker.down = true;
       walker.downAt = time;
+      walker.lean = 0;
+      root.rotation.x = 0; /* do not carry the run lean into the measured fall */
       root.position.y = walker.groundY; /* the fall starts from the surface */
       var dx = info && info.x || 0, dz = info && info.z || 0;
       var len = Math.sqrt(dx * dx + dz * dz) || 1;
@@ -1539,7 +1549,7 @@ RC.pedestrians = (function () {
           }
         }
       }
-      w.transition = { pts: pts, i: 0, entry: pick };
+      startTransition(w, pts, pick);
       return;
     }
     /* no route starts there: the opposite side of the same edge starts
@@ -1552,7 +1562,7 @@ RC.pedestrians = (function () {
           e.startNode === endNode) { opp = e; break; }
     }
     if (opp) {
-      w.transition = { pts: [opp.route.waypoints[0]], i: 0, entry: opp };
+      startTransition(w, [opp.route.waypoints[0]], opp);
       return;
     }
     /* nothing continues: walk straight on, out of the player's sight,
@@ -1594,6 +1604,234 @@ RC.pedestrians = (function () {
     }
     w.root.rotateOnWorldAxis(fall.axis, delta);
     fall.angle = angle;
+  }
+
+  function fleeState(w) {
+    return { entry: w.entry, route: w.route, seg: w.seg, t: w.t,
+      dir: w.dir, x: w.x, z: w.z };
+  }
+
+  function restoreFleeState(w, s) {
+    w.entry = s.entry;
+    w.route = s.route;
+    w.seg = s.seg;
+    w.t = s.t;
+    w.dir = s.dir;
+    w.x = s.x;
+    w.z = s.z;
+    w.transition = null;
+    w.exit = null;
+  }
+
+  /* A full path with both endpoint states, so a flee can reverse anywhere. */
+  function startTransition(w, pts, entry) {
+    var start = { x: w.x, z: w.z };
+    var end = w.route.waypoints[w.seg];
+    if (w.t === 0 && end) { start.x = end.x; start.z = end.z; }
+    var full = [start];
+    for (var i = 0; i < pts.length; i++) {
+      var p = full[full.length - 1];
+      if (dist2(p.x, p.z, pts[i].x, pts[i].z) > 1e-12) {
+        full.push({ x: pts[i].x, z: pts[i].z });
+      }
+    }
+    var from = fleeState(w);
+    from.x = start.x;
+    from.z = start.z;
+    w.transition = { pts: full, seg: 0, t: 0, dir: 1,
+      entry: entry, from: from };
+  }
+
+  function turnTransitionRound(tr) {
+    var ns = tr.t === 0 ? tr.seg : tr.seg + tr.dir;
+    var nd = -tr.dir;
+    var nt = tr.t === 0 ? 0 : 1 - tr.t;
+    if (!tr.pts[ns] || !tr.pts[ns + nd]) return false;
+    tr.seg = ns;
+    tr.t = nt;
+    tr.dir = nd;
+    return true;
+  }
+
+  function entryFleeState(entry) {
+    var p = entry.route.waypoints[0];
+    return { entry: entry, route: entry.route, seg: 0, t: 0,
+      dir: 1, x: p.x, z: p.z };
+  }
+
+  function rayPoints(w, state, dir, pts) {
+    var out = [{ x: w.x, z: w.z }];
+    var next = state.t === 0 ? state.seg + dir :
+      (dir === state.dir ? state.seg + dir : state.seg);
+    var guard = 0;
+    while (pts[next] && guard++ < pts.length + 2) {
+      out.push({ x: pts[next].x, z: pts[next].z });
+      next += dir;
+    }
+    return out;
+  }
+
+  function measurePath(pts, x, z, maxLen, extend) {
+    var out = [{ x: pts[0].x, z: pts[0].z }];
+    var length = 0;
+    var min = Math.sqrt(dist2(pts[0].x, pts[0].z, x, z));
+    function segment(a, b) {
+      var dx = b.x - a.x, dz = b.z - a.z;
+      var l2 = dx * dx + dz * dz;
+      var t = l2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / l2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      var d = Math.sqrt(dist2(a.x + dx * t, a.z + dz * t, x, z));
+      if (d < min) min = d;
+    }
+    for (var i = 1; i < pts.length && length < maxLen; i++) {
+      var a = pts[i - 1], b = pts[i];
+      var dx = b.x - a.x, dz = b.z - a.z;
+      var segLen = Math.sqrt(dx * dx + dz * dz);
+      if (segLen < 1e-9) continue;
+      if (length + segLen >= maxLen) {
+        var t = (maxLen - length) / segLen;
+        var end = { x: a.x + dx * t, z: a.z + dz * t };
+        segment(a, end);
+        out.push(end);
+        length = maxLen;
+        break;
+      }
+      segment(a, b);
+      out.push({ x: b.x, z: b.z });
+      length += segLen;
+    }
+    var last = out[out.length - 1];
+    if (extend && length < maxLen && out.length > 1) {
+      var prev = out[out.length - 2];
+      var dx2 = last.x - prev.x, dz2 = last.z - prev.z;
+      var len2 = Math.sqrt(dx2 * dx2 + dz2 * dz2) || 1;
+      var extra = { x: last.x + dx2 / len2 * (maxLen - length),
+        z: last.z + dz2 / len2 * (maxLen - length) };
+      segment(last, extra);
+      out.push(extra);
+      length = maxLen;
+      last = extra;
+    }
+    return { min: min, endD: Math.sqrt(dist2(last.x, last.z, x, z)),
+      length: length };
+  }
+
+  function endpointDirection(pts, dir) {
+    var a = dir > 0 ? pts[pts.length - 2] : pts[1];
+    var b = dir > 0 ? pts[pts.length - 1] : pts[0];
+    var dx = b.x - a.x, dz = b.z - a.z;
+    var len = Math.sqrt(dx * dx + dz * dz) || 1;
+    return { x: dx / len, z: dz / len };
+  }
+
+  function routeRay(w, dir, maxLen) {
+    var pts = w.route.waypoints;
+    var ray = rayPoints(w, w, dir, pts);
+    if (ray.length === 1) {
+      var d = endpointDirection(pts, dir);
+      ray.push({ x: w.x + d.x * maxLen, z: w.z + d.z * maxLen });
+    }
+    return ray;
+  }
+
+  function scoreRoute(w, dir, maxLen) {
+    var score = measurePath(routeRay(w, dir, maxLen), w.fleeX, w.fleeZ,
+      maxLen, true);
+    score.dir = dir;
+    return score;
+  }
+
+  function scoreBetter(a, b) {
+    if (Math.abs(a.min - b.min) > 1e-9) return a.min > b.min;
+    return a.endD > b.endD + 1e-9;
+  }
+
+  function scoreTransition(w, dir) {
+    var tr = w.transition;
+    var base = measurePath(rayPoints(w, tr, dir, tr.pts),
+      w.fleeX, w.fleeZ, RUN_SPEED * FLEE_SECONDS, false);
+    if (base.length >= RUN_SPEED * FLEE_SECONDS - 1e-9) {
+      base.dir = dir;
+      return base;
+    }
+    var end = dir > 0 ? entryFleeState(tr.entry) : fleeState(tr.from);
+    end.fleeX = w.fleeX;
+    end.fleeZ = w.fleeZ;
+    var left = RUN_SPEED * FLEE_SECONDS - base.length;
+    var f = scoreRoute(end, 1, left), b = scoreRoute(end, -1, left);
+    var best = scoreBetter(f, b) ? f : b;
+    return { min: Math.min(base.min, best.min), endD: best.endD,
+      length: RUN_SPEED * FLEE_SECONDS, dir: dir };
+  }
+
+  function chooseDirection(f, b, current) {
+    if (scoreBetter(f, b)) return 1;
+    if (scoreBetter(b, f)) return -1;
+    return current;
+  }
+
+  function setExitDirection(w, dx, dz) {
+    var len = Math.sqrt(dx * dx + dz * dz) || 1;
+    w.exit = { dx: dx / len, dz: dz / len, until: time + EXIT_SECONDS };
+  }
+
+  function setRouteDirection(w, dir) {
+    if (w.dir === dir) return;
+    if (turnRound(w) && w.dir === dir) return;
+    var ray = routeRay(w, dir, RUN_SPEED * FLEE_SECONDS);
+    if (ray.length > 1) setExitDirection(w, ray[1].x - w.x, ray[1].z - w.z);
+  }
+
+  function setTransitionDirection(w, dir) {
+    var tr = w.transition;
+    if (!tr || tr.dir === dir) return;
+    if (turnTransitionRound(tr)) return;
+    if (dir < 0) {
+      restoreFleeState(w, tr.from);
+    } else {
+      switchToEntry(w, tr.entry);
+    }
+    chooseFleeDirection(w);
+  }
+
+  function fleeStraightAway(w) {
+    var dx = w.x - w.fleeX, dz = w.z - w.fleeZ;
+    if (dx * dx + dz * dz < 1e-12) { dx = 1; dz = 0; }
+    /* Both sidewalk paths come too close: run directly away and leave
+       the route rather than following either one towards the danger. */
+    w.transition = null;
+    setExitDirection(w, dx, dz);
+  }
+
+  function chooseFleeDirection(w) {
+    if (w.transition) {
+      var tf = scoreTransition(w, 1), tb = scoreTransition(w, -1);
+      var dir = chooseDirection(tf, tb, w.transition.dir);
+      var best = dir > 0 ? tf : tb;
+      var currentD = Math.sqrt(dist2(w.x, w.z, w.fleeX, w.fleeZ));
+      if (best.min < currentD - 1.5) { fleeStraightAway(w); return; }
+      setTransitionDirection(w, dir);
+      return;
+    }
+    if (w.exit) {
+      var maxLen = RUN_SPEED * FLEE_SECONDS;
+      var ef = measurePath([{ x: w.x, z: w.z },
+        { x: w.x + w.exit.dx * maxLen, z: w.z + w.exit.dz * maxLen }],
+        w.fleeX, w.fleeZ, maxLen, false);
+      var eb = measurePath([{ x: w.x, z: w.z },
+        { x: w.x - w.exit.dx * maxLen, z: w.z - w.exit.dz * maxLen }],
+        w.fleeX, w.fleeZ, maxLen, false);
+      ef.dir = 1; eb.dir = -1;
+      if (chooseDirection(ef, eb, 1) < 0) {
+        w.exit.dx = -w.exit.dx;
+        w.exit.dz = -w.exit.dz;
+        w.exit.until = time + EXIT_SECONDS;
+      }
+      return;
+    }
+    var f = scoreRoute(w, 1, RUN_SPEED * FLEE_SECONDS);
+    var b = scoreRoute(w, -1, RUN_SPEED * FLEE_SECONDS);
+    setRouteDirection(w, chooseDirection(f, b, w.dir));
   }
 
   function stepWalker(w, dt) {
@@ -1661,30 +1899,63 @@ RC.pedestrians = (function () {
     }
     var fleeing = time < w.fleeUntil;
     var speed = fleeing ? RUN_SPEED : WALK_SPEED;
+    var leanTarget = fleeing ? FLEE_LEAN : 0;
+    w.lean += (leanTarget - w.lean) * Math.min(1, dt * 8);
+    w.root.rotation.x = -w.lean;
 
     if (!fleeing && w.dir === -1 && !w.transition && !w.exit) {
       turnRound(w); /* the flee is over: back with the lane */
     }
+    if (!fleeing && w.transition && w.transition.dir === -1) {
+      turnTransitionRound(w.transition);
+    }
 
     if (w.transition) {
-      /* round the corner along the chosen points: the meeting point
-         of the two sidewalk lines, or the round curb curve */
+      /* Follow the whole corner path in either direction. Its endpoints
+         restore the route state, so a flee reversal never jumps. */
       var tr = w.transition;
       var rem = speed * dt;
       var tguard = 0;
-      while (rem > 0 && tr.i < tr.pts.length && tguard++ < 64) {
-        var tp = tr.pts[tr.i];
-        var tdx = tp.x - w.x, tdz = tp.z - w.z;
+      while (tguard++ < 64) {
+        var tpts = tr.pts;
+        var ta = tpts[tr.seg], tb = tpts[tr.seg + tr.dir];
+        if (!ta || !tb) {
+          if (tr.dir < 0) {
+            if (fleeing) {
+              restoreFleeState(w, tr.from);
+              chooseFleeDirection(w);
+            } else {
+              tr.seg = 0;
+              tr.t = 0;
+              tr.dir = 1;
+              w.x = tpts[0].x;
+              w.z = tpts[0].z;
+            }
+          } else {
+            switchToEntry(w, tr.entry);
+            if (fleeing) chooseFleeDirection(w);
+          }
+          break;
+        }
+        if (!(rem > 0)) break;
+        var tdx = tb.x - ta.x, tdz = tb.z - ta.z;
         var td = Math.sqrt(tdx * tdx + tdz * tdz);
-        if (td < 1e-6) { tr.i++; continue; }
-        faceToward(w, tdx, tdz);
-        var step = Math.min(rem, td);
-        w.x += tdx / td * step;
-        w.z += tdz / td * step;
-        rem -= step;
-        if (step >= td) tr.i++;
+        if (td < 1e-6) { tr.seg += tr.dir; tr.t = 0; continue; }
+        var left = td * (1 - tr.t);
+        faceToward(w, tb.x - w.x, tb.z - w.z);
+        if (rem < left) {
+          w.x += tdx / td * rem;
+          w.z += tdz / td * rem;
+          tr.t += rem / td;
+          rem = 0;
+        } else {
+          w.x = tb.x;
+          w.z = tb.z;
+          rem -= left;
+          tr.seg += tr.dir;
+          tr.t = 0;
+        }
       }
-      if (tr.i >= tr.pts.length) switchToEntry(w, tr.entry);
     } else if (w.exit) {
       /* nothing continues past this end: walk straight on, out of
          the player's sight, and despawn there */
@@ -1702,7 +1973,10 @@ RC.pedestrians = (function () {
         if (!a || !b) {
           /* on an end waypoint: turn round on the spot (continuous at
              t = 0); this only happens to fleeing walkers */
-          if (w.t === 0) { w.dir = -w.dir; continue; }
+          if (w.t === 0) {
+            if (fleeing) { chooseFleeDirection(w); remaining = 0; break; }
+            w.dir = -w.dir; continue;
+          }
           turnRound(w);
           continue;
         }
@@ -1719,14 +1993,13 @@ RC.pedestrians = (function () {
           if (w.seg < 0) {
             /* near end while fleeing backwards: turn on the spot */
             w.seg = 0;
-            w.dir = 1;
+            if (fleeing) { w.dir = -1; chooseFleeDirection(w); }
+            else w.dir = 1;
             remaining = 0;
           } else if (w.seg >= pts.length - 1) {
             w.seg = pts.length - 1;
-            if (fleeing) {
-              w.dir = -1; /* turn on the spot, continuous at t = 0 */
-              remaining = 0;
-            } else {
+            if (fleeing) { w.dir = 1; chooseFleeDirection(w); }
+            else {
               remaining = 0;
               tryContinue(w);
               break;
@@ -1763,20 +2036,23 @@ RC.pedestrians = (function () {
     w.age += dt;
   }
 
-  function fleeWave(x, z) {
+  function fleeWave(x, z, again) {
     var until = time + FLEE_SECONDS;
     for (var i = 0; i < walkers.length; i++) {
       var w = walkers[i];
       if (w.down) continue;
       if (dist2(w.x, w.z, x, z) <= FLEE_RADIUS * FLEE_RADIUS) {
-        if (w.fleeUntil <= time && !w.transition && !w.exit && !w.bailout) {
-          /* pick the away direction once, turning round without a jump
-             (the mirror keeps the position exactly where it is) */
-          var pts = w.route.waypoints;
-          var fwd = pts[w.seg + w.dir], back = pts[w.seg - w.dir];
-          var dFwd = fwd ? dist2(fwd.x, fwd.z, x, z) : -1;
-          var dBack = back ? dist2(back.x, back.z, x, z) : -1;
-          if (dBack > dFwd) turnRound(w);
+        /* Victim alerts turn an active flee only for a nearer, separate
+           danger. The blast or shot itself passes again=true and always
+           re-scores, even when it is farther than the previous danger. */
+        var nearer = dist2(w.fleeX, w.fleeZ, x, z) > 64 &&
+          dist2(w.x, w.z, x, z) < dist2(w.x, w.z, w.fleeX, w.fleeZ);
+        if ((w.fleeUntil <= time || again || nearer) && !w.bailout) {
+          /* Score both complete paths, not one waypoint: corners,
+             crossings and walk-offs must flee away too. */
+          w.fleeX = x;
+          w.fleeZ = z;
+          chooseFleeDirection(w);
         }
         w.fleeUntil = until;
       }
@@ -1785,7 +2061,6 @@ RC.pedestrians = (function () {
 
   function blast(x, z, radius) {
     if (!(radius > 0)) return;
-    fleeWave(x, z);
     var r2 = radius * radius;
     for (var i = 0; i < walkers.length; i++) {
       var w = walkers[i];
@@ -1801,6 +2076,8 @@ RC.pedestrians = (function () {
         w.fall.angle = 0;
       }
     }
+    /* Re-score the actual blast after its victim alerts. */
+    fleeWave(x, z, true);
   }
 
   /* ---- spawning and despawning ------------------------------------ */
@@ -2022,7 +2299,7 @@ RC.pedestrians = (function () {
     if (lastShots === null) {
       lastShots = shots;
     } else if (shots !== null && shots > lastShots) {
-      fleeWave(px, pz);
+      fleeWave(px, pz, true);
     }
     if (shots !== null) lastShots = shots;
 
