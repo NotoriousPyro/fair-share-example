@@ -17,15 +17,18 @@
  *                         start() fades in over 0.25 s, stop() out over
  *                         0.20 s; oscillators are never recreated per frame.
  *   siren(type, id?)    -> handle { stop(), setPosition(d, relX) } for
- *                         'police' (slow wail 700-1400 Hz, 4.8 s cycle),
+ *                         'police' (four id-selected slow wails, 480-1240 Hz,
+ *                         4.8-6.4 s cycles; staggered occasional horn one-shots),
  *                         'ambulance' (two-tone 950/650 Hz, 1.0 s cycle),
  *                         'fire' (fast yelp 1050-1750 Hz with a 0.2 s
  *                         silence, 0.7 s cycle). Patterns are scheduled on
  *                         the absolute audio clock ~10 minutes ahead with
  *                         a fixed phase offset from id, so each voice starts
  *                         mid-cycle inside the pattern; fade-in 0.08 s to the
- *                         level for its distance, fade-out 0.25 s.
- *                         setPosition applies the doc's
+ *                         level for its distance, fade-out 0.25 s. Police horns
+ *                         start 6-12 s after unlock and repeat every 20-26 s,
+ *                         using the positional traffic-horn one-shot and its
+ *                         shared cooldown. setPosition applies the doc's
  *                         distance attenuation (full at 5 m, silent at
  *                         150 m), distance low-pass 8000->1200 Hz and pan
  *                         clamp(relX/30,-1,1)*0.8. At most 4 sirens sound
@@ -53,11 +56,12 @@
  *                         press, each press owning its own timers, so a
  *                         stuck input cannot drone and an earlier press
  *                         cannot cut a later one short.
- *   trafficHorn(d, relX?, dur?) — other vehicles' horn per sound-design.md
+ *   trafficHorn(d, relX?, dur?, level?) — other vehicles' horn per sound-design.md
  *                         sec.3: the same two-tone recipe as the player
  *                         horn (392+494 Hz triangles, 2200 Hz low-pass) at
- *                         HALF its gain (0.06 pre-master), one single blast
- *                         of dur seconds (default 0.4, clamped 0.25..0.50),
+ *                         HALF its gain (0.06 pre-master; optional level
+ *                         overrides it), one single blast of dur seconds
+ *                         (default 0.4, clamped 0.25..0.50),
  *                         attack 0.010 s / release 0.080 s, with the sirens'
  *                         distance attenuation (full at 5 m, silent at
  *                         150 m), distance low-pass 8000->1200 Hz and pan
@@ -409,11 +413,47 @@
     }
   };
 
+  /* Police cruisers keep a slow wail but not one harsh shared pitch.
+     Sine variants soften the top; triangle variants retain a little grit. */
+  var POLICE_VARIANTS = [
+    { wave: 'triangle', lp: 2500, near: 0.085, cycle: 5.6, lo: 620, hi: 1180 },
+    { wave: 'sine',     lp: 2200, near: 0.095, cycle: 6.4, lo: 480, hi: 920 },
+    { wave: 'triangle', lp: 2600, near: 0.075, cycle: 4.8, lo: 740, hi: 1240 },
+    { wave: 'sine',     lp: 2100, near: 0.085, cycle: 5.9, lo: 540, hi: 1020 }
+  ];
+
+  function policePattern(id) {
+    var v = POLICE_VARIANTS[Math.abs(id || 0) % POLICE_VARIANTS.length];
+    return {
+      wave: v.wave, lp: v.lp, near: v.near, cycle: v.cycle,
+      schedule: function (freq, t0) {
+        freq.setValueAtTime(v.lo, t0);
+        freq.linearRampToValueAtTime(v.hi, t0 + v.cycle / 2);
+        freq.linearRampToValueAtTime(v.lo, t0 + v.cycle);
+      }
+    };
+  }
+
   var SIREN_HORIZON = 600;   /* seconds of pattern scheduled ahead */
 
+  /* WebAudio rejects negative event times. Clamp only the event time, not
+     the cycle origin, so the phase and every following cycle stay aligned. */
+  function scheduleParam(param) {
+    return {
+      setValueAtTime: function (value, time) {
+        param.setValueAtTime(value, Math.max(0, time));
+      },
+      linearRampToValueAtTime: function (value, time) {
+        param.linearRampToValueAtTime(value, Math.max(0, time));
+      }
+    };
+  }
+
   function siren(type, id) {
-    var pat = SIREN_PATTERNS[type] || SIREN_PATTERNS.police;
-    var h = { n: null, phase: ((id || 0) * 0.37) % 1 };
+    var numericId = Math.abs(id || 0);
+    var pat = type === 'police' ? policePattern(numericId) :
+      (SIREN_PATTERNS[type] || SIREN_PATTERNS.police);
+    var h = { n: null, phase: (numericId * 0.37) % 1, nextHorn: null };
 
     function build() {
       var osc = ctx.createOscillator();
@@ -433,8 +473,9 @@
          ramps spanning now interpolate through it). */
       var t0 = ctx.currentTime + 0.08;
       var cycles = Math.ceil(SIREN_HORIZON / pat.cycle) + 1;
+      var frequency = scheduleParam(osc.frequency), gateGain = scheduleParam(gate.gain);
       for (var k = 0; k < cycles; k++) {
-        pat.schedule(osc.frequency, t0 + (k - h.phase) * pat.cycle, gate.gain);
+        pat.schedule(frequency, t0 + (k - h.phase) * pat.cycle, gateGain);
       }
       gain.gain.setValueAtTime(0.0001, t0);
       /* fade in to the level for the handle's current distance, not the
@@ -482,6 +523,14 @@
         n.gain.gain.setTargetAtTime(Math.max(handle.level, 0.0001), t, 0.05);
         n.distLp.frequency.setTargetAtTime(8000 + (1200 - 8000) * clamp((d - 5) / 145, 0, 1), t, 0.05);
         if (n.pan) n.pan.pan.setTargetAtTime(clamp((relX || 0) / 30, -1, 1) * 0.8, t, 0.05);
+        if (type === 'police') {
+          if (h.nextHorn === null) h.nextHorn = t + 6 + (numericId % 4) * 2;
+          /* One blast per interval, never a catch-up burst after a stall. */
+          if (t >= h.nextHorn) {
+            trafficHorn(d, relX, 0.42, 0.11);
+            h.nextHorn = t + 20 + (numericId % 4) * 2;
+          }
+        }
       },
       stop: function () {
         if (handle.stopped) return;
@@ -670,7 +719,7 @@
 
   /* ---- traffic horn (other vehicles) ---- */
 
-  function trafficHorn(d, relX, dur) {
+  function trafficHorn(d, relX, dur, level) {
     if (!ctx) return;
     var t = ctx.currentTime;
     /* 0.2 s retrigger cooldown on one clock; a fresh (offline) context
@@ -695,7 +744,8 @@
     lp.connect(distLp); distLp.connect(g);
     if (pan) { g.connect(pan); pan.connect(master); } else { g.connect(master); }
 
-    var peak = Math.max(0.06 * att, 0.0001);     /* half the player horn's 0.12 */
+    var hornLevel = level === undefined ? 0.06 : level;
+    var peak = Math.max(hornLevel * att, 0.0001);
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(peak, t + 0.010);
     g.gain.setValueAtTime(peak, t + len - 0.080);
