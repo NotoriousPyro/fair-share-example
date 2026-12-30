@@ -1119,8 +1119,18 @@ RC.weapons = (function () {
     return state;
   }
 
+  /* Page-load hook: app.js init calls this before the first rendered
+     frame, so the muzzle flash lamp is in the scene from the start and
+     no runtime light-count change ever rebuilds shaders - not at round
+     start, not at the first shot. */
+  function preloadLamp() {
+    discover();
+    ensureFlash();
+  }
+
   return {
     equip: equip,
+    preloadLamp: preloadLamp,
     update: update,
     fire: fire,
     state: state,
