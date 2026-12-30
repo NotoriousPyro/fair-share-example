@@ -542,7 +542,21 @@ RC.traffic = (function () {
 
     /* intersection approach: lights + reduced speed through the box */
     var distToNode = poly.len - v.progress;
-    var stopDist = (nodeWidth[endNode] || 12) / 2 + 3;
+    var startNode = v.dir > 0 ? v.edge.a : v.edge.b;
+    /* Hold at the stop line world.js drew (behind the zebra when the
+       approach has one), not at the old box-edge + 3 spot: the line
+       distance plus a bumper gap plus this vehicle's own half length,
+       so long units (ambulance, fire engine) stop with the nose before
+       the line. A car whose nose is already over the line is never
+       snapped back — it drives on and clears the box. */
+    var lineDist = null;
+    if (RC.world && typeof RC.world.stopLineDist === 'function') {
+      lineDist = RC.world.stopLineDist(endNode, startNode);
+    }
+    if (lineDist == null) lineDist = (nodeWidth[endNode] || 12) / 2 + 3;
+    var halfLen = (v.mesh && v.mesh.userData && v.mesh.userData.size
+      ? v.mesh.userData.size.z : 4.4) / 2;
+    var stopDist = lineDist + 0.2 + 0.5 + halfLen;
     if (distToNode < 45) {
       var light = lightFor(v, endNode, f);
       var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
@@ -551,7 +565,8 @@ RC.traffic = (function () {
            hold at red — it slows and proceeds when the box is clear,
            waiting before the line only while another vehicle occupies
            it. Dormant until dispatch sets userData.sirenActive. */
-        if (distToNode <= stopDist + 0.3 && !boxClear(endNode, v)) {
+        if (distToNode - halfLen > lineDist &&
+            distToNode <= stopDist + 0.3 && !boxClear(endNode, v)) {
           v.progress = poly.len - stopDist;
           if (v.progress < 0) v.progress = 0;
           v.speed = 0;
@@ -560,15 +575,21 @@ RC.traffic = (function () {
         }
         target = Math.min(target, 5);
       } else if (light !== 'green') {
-        if (distToNode <= stopDist + 0.3) {
-          v.progress = poly.len - stopDist;
-          if (v.progress < 0) v.progress = 0;
-          v.speed = 0;
-          placeVehicle(v);
-          return;
+        if (distToNode - halfLen > lineDist) {
+          /* nose still before the line: hold at the stop distance */
+          if (distToNode <= stopDist + 0.3) {
+            v.progress = poly.len - stopDist;
+            if (v.progress < 0) v.progress = 0;
+            v.speed = 0;
+            placeVehicle(v);
+            return;
+          }
+          var brakeDist = Math.max(0, distToNode - stopDist);
+          target = Math.min(target, Math.sqrt(2 * BRAKE * brakeDist));
+        } else {
+          /* nose over the line: drive on and clear the box */
+          target = Math.min(target, 8);
         }
-        var brakeDist = Math.max(0, distToNode - stopDist);
-        target = Math.min(target, Math.sqrt(2 * BRAKE * brakeDist));
       } else if (distToNode < 22) {
         target = Math.min(target, 8);
       }

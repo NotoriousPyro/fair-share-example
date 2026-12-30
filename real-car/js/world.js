@@ -3,7 +3,8 @@
  *
  * Interface (plan.md): RC.world = {
  *   init(scene), startPose(), nearestRoad(pos), pointAt(t),
- *   lightState(id, dir?, atMs?), graph, points, halfWidth, laneOffset,
+ *   lightState(id, dir?, atMs?), stopLineDist(nodeId, fromNodeId),
+ *   graph, points, halfWidth, laneOffset,
  *   sampleCount, length }
  *
  * Built from the canonical data modules (all merged, classic scripts):
@@ -477,7 +478,7 @@ RC.world = (function () {
   /* Push one flat quad (two triangles) into arr: centerline p1->p2,
      lateral offset, width, at MARKING_Y. */
   /* Deterministic paint wear brightness at a world position, from
-     decals.js when loaded (patchy noise, ~0.5..1); 1 when absent. */
+     decals.js when loaded (patchy noise, ~0.2..1 linear); 1 when absent. */
   function paintWear(x, z) {
     var D = RC.models && RC.models.decals;
     if (D && typeof D.wearAt === 'function') return D.wearAt(x, z);
@@ -492,6 +493,20 @@ RC.world = (function () {
   }
 
   function quadPush(arr, colArr, x1, z1, x2, z2, offset, width) {
+    var dx = x2 - x1, dz = z2 - z1;
+    var l = Math.sqrt(dx * dx + dz * dz);
+    if (l < 0.001) return;
+    /* split into ~0.5 m pieces so the per-vertex wear varies within a
+       stroke instead of grading corner to corner over metres */
+    var n = Math.max(1, Math.round(l / 0.5));
+    for (var i = 0; i < n; i++) {
+      quadPush1(arr, colArr,
+        x1 + dx * (i / n), z1 + dz * (i / n),
+        x1 + dx * ((i + 1) / n), z1 + dz * ((i + 1) / n), offset, width);
+    }
+  }
+
+  function quadPush1(arr, colArr, x1, z1, x2, z2, offset, width) {
     var dx = x2 - x1, dz = z2 - z1;
     var l = Math.sqrt(dx * dx + dz * dz);
     if (l < 0.001) return;
@@ -513,14 +528,8 @@ RC.world = (function () {
   }
 
   function emitSolid(arr, colArr, sx, sz, ux, uz, usable, offset, width) {
-    /* split long lines into ~3 m chunks so the wear noise varies along
-       them instead of grading over the whole length */
-    var CHUNK = 3;
-    for (var s = 0; s < usable - 0.001; s += CHUNK) {
-      var e = Math.min(s + CHUNK, usable);
-      quadPush(arr, colArr, sx + ux * s, sz + uz * s,
-        sx + ux * e, sz + uz * e, offset, width);
-    }
+    /* quadPush splits the stroke into ~0.5 m pieces for the wear */
+    quadPush(arr, colArr, sx, sz, sx + ux * usable, sz + uz * usable, offset, width);
   }
 
   function emitDashed(arr, colArr, sx, sz, ux, uz, usable, offset, width, dash, gap) {
@@ -709,6 +718,62 @@ RC.world = (function () {
     });
   }
 
+  /* Where a city approach's road paint starts, measured from the node
+     along the edge: the sec.6 stop-line spot — behind the crosswalk
+     when decals.js placed one on the approach, else crossHalf + 2.
+     Null when the approach gets no stop line (not a city node, or a
+     one-way edge that starts at the node). Also returns the frame
+     the stop-line bar is drawn in. */
+  function approachStop(id, e2) {
+    var nd = graph.nodes[id];
+    if (!nd || nd.class !== 'city') return null;
+    if (e2.oneWay === 1 && e2.a === id) return null;
+    var other = graph.nodes[e2.a === id ? e2.b : e2.a];
+    if (!other) return null;
+    var ddx = nd.x - other.x, ddz = nd.z - other.z;
+    var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
+    var ux2 = ddx / dl, uz2 = ddz / dl;       /* travel direction */
+    var rx = -uz2, rz = ux2;                  /* right of travel */
+    var crossHalf = (nodeWidth[id] || 12) / 2;
+    var appHalf = widthOf(e2.class) / 2;
+    var stopDist = crossHalf + 2;
+    var marks = intersectionMarks || [];
+    for (var mi = 0; mi < marks.length; mi++) {
+      var mk = marks[mi];
+      if (mk.make !== 'crosswalk') continue;
+      var ax2 = mk.x - nd.x, az2 = mk.z - nd.z;
+      /* along = distance from the node toward the APPROACH side
+         (opposite the travel direction) — the approach's own
+         crosswalk sits there; the one across the node must not
+         match (it used to, by the flipped sign, which put stop
+         lines on the box side of the zebra at T-junctions) */
+      var along = -(ax2 * ux2 + az2 * uz2);
+      var lat = ax2 * rx + az2 * rz;
+      /* crosswalk on this approach: band half-depth 1.5 + GAP */
+      if (along > 0 && along < crossHalf + 9 && Math.abs(lat) <= appHalf) {
+        var outer = along + 1.5 + 0.3;
+        if (outer + 0.2 > stopDist) stopDist = outer + 0.2;
+      }
+    }
+    return { dist: stopDist, ux: ux2, uz: uz2, rx: rx, rz: rz,
+      appHalf: appHalf };
+  }
+
+  /* Distance from a city node along the edge from fromNodeId where the
+     stop line is drawn (null when that approach has none) — traffic.js
+     holds red-light cars at this line. */
+  function stopLineDist(nodeId, fromNodeId) {
+    if (!graph || !graph.edges) return null;
+    for (var i = 0; i < graph.edges.length; i++) {
+      var e = graph.edges[i];
+      var other = e.a === nodeId ? e.b : (e.b === nodeId ? e.a : null);
+      if (other !== fromNodeId) continue;
+      var st = approachStop(nodeId, e);
+      return st ? st.dist : null;
+    }
+    return null;
+  }
+
   function buildMarkings(roadsGroup) {
     var white = [], yellow = [], colWhite = [], colYellow = [];
     var edges = graph.edges;
@@ -722,9 +787,15 @@ RC.world = (function () {
       if (len < 0.001) continue;
       var ux = dx / len, uz = dz / len;
       var trimA = patchHalf(e.a), trimB = patchHalf(e.b);
-      var usable = len - trimA - trimB;
+      /* Lane paint stops at each approach's stop line (0.3 m clear) —
+         never through the stop line or the zebra in front of it.
+         Approaches without a stop line keep the patch-edge trim. */
+      var stA = approachStop(e.a, e), stB = approachStop(e.b, e);
+      var offA = stA ? Math.max(trimA, stA.dist + 0.3) : trimA;
+      var offB = stB ? Math.max(trimB, stB.dist + 0.3) : trimB;
+      var usable = len - offA - offB;
       if (usable < 2) continue;
-      var sx = a.x + ux * trimA, sz = a.z + uz * trimA;
+      var sx = a.x + ux * offA, sz = a.z + uz * offA;
       if (e.class === 'street') {
         emitDashed(white, colWhite, sx, sz, ux, uz, usable, 0, 0.15, 3, 6);
         emitSolid(white, colWhite, sx, sz, ux, uz, usable, 5.9, 0.15);
@@ -772,41 +843,19 @@ RC.world = (function () {
        approach's crosswalk when decals.js placed one — the real order
        is box, zebra, stop line — else ~2 m before the edge. */
     var nodes = graph.nodes;
-    var marks = intersectionMarks || [];
     for (var id in nodes) {
       if (nodes[id].class !== 'city') continue;
       var list = incident[id] || [];
       for (var k2 = 0; k2 < list.length; k2++) {
-        var e2 = list[k2];
-        if (e2.oneWay === 1 && e2.a === id) continue;
-        var other = graph.nodes[e2.a === id ? e2.b : e2.a];
-        if (!other) continue;
+        var st = approachStop(id, list[k2]);
+        if (!st) continue;
         var nd = nodes[id];
-        var ddx = nd.x - other.x, ddz = nd.z - other.z;
-        var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
-        var ux2 = ddx / dl, uz2 = ddz / dl;       /* travel direction */
-        var rx = -uz2, rz = ux2;                  /* right of travel */
-        var crossHalf = (nodeWidth[id] || 12) / 2;
-        var appHalf = widthOf(e2.class) / 2;
-        var stopDist = crossHalf + 2;
-        for (var mi = 0; mi < marks.length; mi++) {
-          var mk = marks[mi];
-          if (mk.make !== 'crosswalk') continue;
-          var ax2 = mk.x - nd.x, az2 = mk.z - nd.z;
-          var along = ax2 * ux2 + az2 * uz2;
-          var lat = ax2 * rx + az2 * rz;
-          /* crosswalk on this approach: band half-depth 1.5 + GAP */
-          if (along > 0 && along < crossHalf + 9 && Math.abs(lat) <= appHalf) {
-            var outer = along + 1.5 + 0.3;
-            if (outer + 0.2 > stopDist) stopDist = outer + 0.2;
-          }
-        }
-        var cx = nd.x - ux2 * stopDist + rx * (appHalf / 2);
-        var cz = nd.z - uz2 * stopDist + rz * (appHalf / 2);
-        var barLen = Math.max(2, appHalf - 0.5);
+        var cx = nd.x - st.ux * st.dist + st.rx * (st.appHalf / 2);
+        var cz = nd.z - st.uz * st.dist + st.rz * (st.appHalf / 2);
+        var barLen = Math.max(2, st.appHalf - 0.5);
         quadPush(white, colWhite,
-          cx - rx * barLen / 2, cz - rz * barLen / 2,
-          cx + rx * barLen / 2, cz + rz * barLen / 2, 0, 0.4);
+          cx - st.rx * barLen / 2, cz - st.rz * barLen / 2,
+          cx + st.rx * barLen / 2, cz + st.rz * barLen / 2, 0, 0.4);
       }
     }
     var wm = markingsMesh(white, colWhite, 0xf0f0e8);
@@ -1509,7 +1558,7 @@ RC.world = (function () {
           }
         }
         var mhMerged = mergeDecalMeshes(mhGroups, {
-          roughness: 0.55, metalness: 0.35,
+          roughness: 0.7, metalness: 0.1,
           polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
         }, 'manholes');
         if (mhMerged) root.add(mhMerged);
@@ -1752,6 +1801,7 @@ RC.world = (function () {
     nearestRoad: nearestRoad,
     pointAt: pointAt,
     lightState: lightState,
+    stopLineDist: stopLineDist,
     get graph() { return graph; },
     get points() { return walkPts; },
     get sampleCount() { return walkPts.length; },
