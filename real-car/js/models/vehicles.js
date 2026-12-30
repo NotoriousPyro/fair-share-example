@@ -747,8 +747,8 @@
     return full;
   }
 
-  /* Loose panels in vehicle coordinates. The group origin stays on the
-     surviving fastener so the caller can swing it or release it. */
+  /* Loose panels in vehicle coordinates. Door and trunk rest on their base;
+     the other parts pivot around a fastener or axle. */
   function crashPart(kind, color) {
     var g = new THREE.Group();
     g.name = 'loose-' + kind;
@@ -760,6 +760,18 @@
       mesh.scale.set(rx, ry, rz);
       mesh.position.set(x, y, z);
       g.add(mesh);
+    }
+    /* Base-centre origin for the shell kinds: centre the built bounds on
+       X/Z and put their bottom at Y=0, so the part rests on the ground
+       when it breaks off and tumbles. */
+    function recenter() {
+      var bb = new THREE.Box3().setFromObject(g);
+      var c = bb.getCenter(new THREE.Vector3());
+      g.children.forEach(function (m) {
+        m.position.x -= c.x;
+        m.position.z -= c.z;
+        m.position.y -= bb.min.y;
+      });
     }
     if (kind === 'mirror') {
       /* Right stalk. Reflect the group on X for the driver's side. */
@@ -836,6 +848,63 @@
         box(g, 0.055, 0.042, 0.72, trim, side * 0.32, -0.094, -0.41).rotation.x = -0.11;
         box(g, 0.085, 0.04, 0.14, steel, side * 0.54, -0.081, -0.045);
       });
+    } else if (kind === 'door') {
+      /* Front door shell, sedan scale: outer skin, inner card, beltline,
+         window frame with glass, handle and hinge pads. */
+      box(g, 0.05, 0.58, 0.95, paint, 0.045, 0.04, 0);           /* outer skin */
+      box(g, 0.09, 0.56, 0.94, trim, -0.024, 0.04, 0);          /* inner card */
+      var inset = material(0x515760, 0.88);
+      oval(inset, -0.064, 0.39, 0, 0.022, 0.17, 0.42);
+      oval(trim, -0.085, 0.46, -0.2, 0.012, 0.049, 0.11);
+      box(g, 0.018, 0.02, 0.13, steel, -0.097, 0.45, -0.2);
+      oval(trim, -0.098, 0.32, 0.045, 0.061, 0.05, 0.255);
+      oval(inset, -0.103, 0.35, 0.045, 0.059, 0.024, 0.25);
+      box(g, 0.16, 0.03, 0.97, trim, 0, 0.60, 0);
+      box(g, 0.14, 0.04, 0.95, trim, 0, 0, 0);
+      /* Rake the leading edge of both glass and frame back to the roof. */
+      var glass = box(g, 0.02, 0.32, 0.87, material(0x416575, 0.20, 0.28),
+        0.045, 0.63, 0);
+      var pane = glass.geometry.attributes.position;
+      for (var n = 0; n < pane.count; n++) {
+        if (pane.getY(n) > 0 && pane.getZ(n) < 0) pane.setZ(n, -0.195);
+      }
+      box(g, 0.05, 0.40, 0.05, trim, 0.045, 0.59, -0.335).rotation.x = Math.atan(0.75);
+      box(g, 0.05, 0.34, 0.05, trim, 0.045, 0.63, 0.45);
+      box(g, 0.05, 0.04, 0.72, trim, 0.045, 0.94, 0.115);
+      oval(trim, 0.069, 0.51, 0.28, 0.009, 0.038, 0.098);
+      oval(steel, 0.079, 0.52, 0.28, 0.015, 0.018, 0.09);
+      [0.15, 0.45].forEach(function (y) {
+        box(g, 0.06, 0.05, 0.06, steel, 0, y, -0.47);             /* hinge pads */
+      });
+      recenter();
+    } else if (kind === 'trunk') {
+      /* Trunk lid shell, sedan scale: crowned skin, underside ribs,
+         edge trim, latch, hinge pads and a plate recess. */
+      var lid = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.035, 0.72, 12, 1, 6), paint);
+      g.add(lid);
+      lid.position.set(0, 0.0475, 0);
+      var lv = lid.geometry.attributes.position;
+      for (var q = 0; q < lv.count; q++) {
+        var lu = lv.getX(q) / 0.78, lw = lv.getZ(q) / 0.36;
+        lv.setY(q, lv.getY(q) - 0.045 * lu * lu - 0.02 * lw * lw);
+      }
+      lid.geometry.computeVertexNormals();
+      [-0.55, 0.55].forEach(function (x) {
+        box(g, 0.05, 0.04, 0.66, trim, x, -0.025, 0);             /* underside ribs */
+      });
+      box(g, 1.1, 0.06, 0.05, trim, 0, -0.025, 0);                /* cross rib */
+      [-0.77, 0.77].forEach(function (x) {
+        box(g, 0.025, 0.035, 0.72, trim, x, -0.025, 0);               /* edge trim */
+      });
+      box(g, 0.14, 0.05, 0.08, steel, 0, -0.03, 0.29);            /* latch */
+      [-0.45, 0.45].forEach(function (x) {
+        box(g, 0.10, 0.05, 0.06, steel, x, -0.04, -0.315);         /* hinge pads */
+      });
+      box(g, 1.50, 0.21, 0.045, paint, 0, -0.17, 0.34);            /* rear lip */
+      box(g, 0.52, 0.14, 0.014, trim, 0, -0.145, 0.366);
+      box(g, 0.43, 0.10, 0.012, steel, 0, -0.125, 0.376);
+      box(g, 0.86, 0.02, 0.024, steel, 0, -0.005, 0.37);
+      recenter();
     } else {
       throw new Error('Unknown crash part: ' + kind);
     }
