@@ -31,6 +31,7 @@ RC.app = (function () {
     save = RC.save.load();
 
     RC.core.init(document.body);
+    if (RC.dealership && typeof RC.dealership.init === 'function') RC.dealership.init();
     RC.world.init(RC.core.scene);
     RC.car.init(RC.core.scene);
     var pose = RC.world.startPose();
@@ -169,6 +170,7 @@ RC.app = (function () {
   function startRound() {
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
+    if (RC.dealership && RC.dealership.clearStart) RC.dealership.clearStart();
     if (RC.player && typeof RC.player.init === 'function') RC.player.init();
     /* the join arms the pistol each round (equip is idempotent; ammo
        persists across rounds per weapons.js) */
