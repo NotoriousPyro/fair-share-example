@@ -4,14 +4,15 @@
  * (window.THREE); works standalone.
  *
  * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
- * factories build the packed Kenney Car Kit models (CC0, see ASSETS.md;
- * packed by tools/pack-assets.py, already scaled to meters and facing -Z).
- * Without it they fall back to the primitive box builders below, so the
- * game runs identically until index.html loads the packed scripts.
- * The packed sedan body paint is recolored per instance through the
- * colormap (PAINT_FROM -> the requested color); emergency vehicles get
+ * factories build the packed models (CC0, see ASSETS.md; packed by
+ * tools/pack-assets.py from tools/prep-mint-car.py output, already scaled
+ * to meters and facing -Z). The packed sedan body paint is tinted per
+ * instance through the prep-split body-paint material (material.color
+ * multiplies its neutralized colormap texels); emergency vehicles get
  * emissive lightbar/beacon meshes whose materials userData exposes for
- * traffic.js flashLights.
+ * traffic.js flashLights. Without models.js the factories fall back to
+ * the primitive box builders below, so the game runs identically until
+ * index.html loads the packed scripts.
  *
  * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
  * meters, +Y up, north = -Z; every vehicle faces -Z at rotation.y = 0
@@ -28,7 +29,7 @@
  * Materials are created per call (the material()/palette() helpers
  * inside the factories), so a per-instance tint or dispose never leaks
  * into other instances; no module-level material caches. Packed-model
- * textures are cached per recolor key inside js/assets/models.js.
+ * textures are cached inside js/assets/models.js.
  * THREE is only touched inside function bodies, never at top level, so
  * script order never matters. No external images (file:// rule).
  */
@@ -37,11 +38,6 @@
 
   window.RC = window.RC || {};
   window.RC.models = window.RC.models || {};
-
-  /* Kenney sedan body-paint cell in the packed colormap (tools/pack-assets.py
-   * analysis); the per-instance recolor maps this family to the requested
-   * color. Only the sedan takes a color; liveries keep their packed paint. */
-  var PAINT_FROM = 0xE96247;
 
   function packedAvailable() {
     return !!(RC.assets && typeof RC.assets.buildModel === 'function');
@@ -473,9 +469,18 @@
   function packedVehicle(modelName, outName, opts) {
     if (!packedAvailable()) return null;
     opts = opts || {};
-    var options = {};
-    if (opts.tint !== undefined) options.recolor = [[PAINT_FROM, opts.tint]];
-    var model = RC.assets.buildModel(modelName, options);
+    var model = RC.assets.buildModel(modelName, {});
+    /* Per-instance paint: the prep-split body-paint mesh carries the body
+     * panels (colormap texels neutralized to gray at prep time), so the
+     * requested color multiplies them. Only the sedan takes a color;
+     * models without a body-paint node keep their packed livery.
+     * Materials are created per buildModel call, so the tint never leaks
+     * into other instances. */
+    if (opts.tint !== undefined) {
+      model.traverse(function (o) {
+        if (o.isMesh && o.name === 'body-paint') o.material.color.set(opts.tint);
+      });
+    }
     var group = new THREE.Group();
     group.add(model);
     var wheels = [];

@@ -3,11 +3,13 @@
  * js/vendor/three.min.js (window.THREE); works standalone.
  *
  * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
- * factory builds the packed Kenney Car Kit sedan (CC0, see ASSETS.md;
- * packed by tools/pack-assets.py, already scaled to meters and facing -Z)
- * with per-instance body paint recolored through the colormap, working
- * headlights (emissive lamps + spotlights tuned by
- * RC.data.atmosphere.headlights), visible wheels on steering/spinning
+ * factory builds the packed sedan (CC0, see ASSETS.md; packed by
+ * tools/pack-assets.py from tools/prep-mint-car.py output, already scaled
+ * to meters and facing -Z) with per-instance body paint tinted through
+ * the prep-split body-paint material (its colormap texels are
+ * neutralized to gray, so material.color multiplies them into the
+ * requested color), working headlights (emissive lamps + spotlights tuned
+ * by RC.data.atmosphere.headlights), visible wheels on steering/spinning
  * pivots and a soft contact shadow under the body. Headlights follow
  * RC.daycycle.isNight() when present; until then the live core sun at or
  * below RC.data.atmosphere.dusk.sun.intensity is the on-trigger, so bright
@@ -34,7 +36,7 @@
  * Materials are created per call (the standard() helper inside the
  * factory), so a per-instance tint or dispose never leaks into other
  * instances; no module-level material caches. Packed-model textures are
- * cached per recolor key inside js/assets/models.js.
+ * cached inside js/assets/models.js.
  * THREE is only touched inside function bodies, never at top level, so
  * script order never matters. Textures are canvas-generated in this
  * file — no external images (file:// rule).
@@ -42,10 +44,6 @@
 (function () {
   window.RC = window.RC || {};
   window.RC.models = window.RC.models || {};
-
-  /* Kenney sedan body-paint cell in the packed colormap; the per-instance
-   * recolor maps this paint family to options.color. */
-  var PAINT_FROM = 0xE96247;
 
   function packedAvailable() {
     return !!(RC.assets && typeof RC.assets.buildModel === 'function');
@@ -361,7 +359,16 @@
   function packedSedan(options) {
     options = options || {};
     var color = options.color === undefined ? 0x9e2a2b : options.color;
-    var model = RC.assets.buildModel('sedan', { recolor: [[PAINT_FROM, color]] });
+    var model = RC.assets.buildModel('sedan', {});
+    /* Per-instance paint: the prep-split body-paint mesh carries the body
+     * panels (colormap texels neutralized to gray at prep time), so the
+     * requested color multiplies them with the photo shading preserved.
+     * Materials are created per buildModel call, so the tint never leaks
+     * into other instances; a jpeg colormap still loading keeps the color
+     * (the runtime builder only resets its own 0xcccccc sentinel). */
+    model.traverse(function (o) {
+      if (o.isMesh && o.name === 'body-paint') o.material.color.set(color);
+    });
     /* The packed body carries taillight faces of its own (split out at
      * pack time so traffic brake lights work). They are part of the body
      * shell, so they stay in place as the player car's taillights: taking
@@ -386,12 +393,9 @@
       if (!holder) return;
       var pivot = new THREE.Group();
       pivot.name = d[0];
+      /* The prepped wheels are re-origined to their centers at the correct
+       * track width, so the pivot sits exactly on the holder position. */
       pivot.position.copy(holder.position);
-      /* The packed body skirt reaches x +/-0.95 m while the original
-       * sidewalls stop at +/-0.76 m. Move each pivot 0.18 m outward so
-       * the outer sidewall clears the skirt in chase view without
-       * jutting past the body silhouette. */
-      pivot.position.x += pivot.position.x < 0 ? -0.18 : 0.18;
       var spin = new THREE.Group();
       spin.name = d[0] + '-spin';
       while (holder.children.length) spin.add(holder.children[0]);
