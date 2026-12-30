@@ -5,11 +5,11 @@ RC.bodyAttitude = (function () {
   'use strict';
 
   var heading = 0, forward = 0, lateral = 0;
-  var pitch = 0, roll = 0, pitchLoad = 0, rollLoad = 0;
+  var pitch = 0, pitchVel = 0, roll = 0, pitchLoad = 0, rollLoad = 0;
 
   function update(dt, snap, state, latVel, body, wheels, roadPitch, roadRoll, rollDegrees) {
     if (snap) {
-      pitch = roll = pitchLoad = rollLoad = 0;
+      pitch = pitchVel = roll = pitchLoad = rollLoad = 0;
     } else if (dt > 0) {
       /* Express the previous velocity in the current body axes before
          differencing. A sliding car can yaw without much lateral load. */
@@ -20,15 +20,16 @@ RC.bodyAttitude = (function () {
 
       /* Positive pitch lifts the nose. Positive roll lifts the right
          side in a right turn. Limit suspension travel even on impact. */
-      var targetPitch = Math.max(-0.036, Math.min(0.036, longitudinal * 0.0048));
+      var targetPitch = Math.max(-0.055, Math.min(0.055, longitudinal * 0.0065));
       var targetRoll = Math.max(-1, Math.min(1, sideways / 10)) * rollDegrees * Math.PI / 180;
 
-      /* Two damped stages let the springs load and settle progressively.
-         Exponential response keeps the same feel over long frames. */
+      /* Load smoothing feeds a damped pitch spring, whose small overshoot
+         reads as suspension bounce. Roll keeps the two smooth stages. */
       var k = 1 - Math.exp(-16 * dt);
       pitchLoad += (targetPitch - pitchLoad) * k;
       rollLoad += (targetRoll - rollLoad) * k;
-      pitch += (pitchLoad - pitch) * k;
+      pitchVel += ((pitchLoad - pitch) * 55 - pitchVel * 9) * dt;
+      pitch = Math.max(-0.065, Math.min(0.065, pitch + pitchVel * dt));
       roll += (rollLoad - roll) * k;
     }
     heading = state.heading;
