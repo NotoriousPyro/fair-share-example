@@ -62,6 +62,9 @@
  *   collision circles along the heading test them each frame, push the
  *   car out, remove the into-obstacle velocity component (slide along)
  *   and report RC.audio.crash with an intensity from the impact speed.
+ *   The frame move is split into substeps of at most SUBSTEP_MAX_DIST
+ *   (under CAR_RADIUS) so a fast frame cannot carry a circle past a
+ *   thin footprint between samples.
  *   A rammed traffic car reacts too: a hit from behind pushes it
  *   forward so it rolls on, a head-on hit costs it speed, and the
  *   sideways shove eases over 0.2 s with a little turn instead of
@@ -139,6 +142,10 @@ RC.car = (function () {
   var SLIP_MAX = 1.5;               /* cap on the reported slip ratio */
   var CAR_RADIUS = 1.05;            /* collision circle radius, m */
   var CAR_AXLE = 1.25;              /* circle offset from center along heading, m */
+  var SUBSTEP_MAX_DIST = 0.6;       /* m, longest single movement step in update:
+                                       under CAR_RADIUS, so no step can carry a
+                                       collision circle past a footprint between
+                                       samples (through a fence, out its far side) */
   var CRASH_MIN_IMPACT = 1.2;       /* m/s into the wall before a sound */
   var CRASH_REPORT_GAP = 0.3;       /* s between crash reports in one contact */
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
@@ -886,14 +893,29 @@ RC.car = (function () {
     v = clamp(vLong, -MAX_REVERSE, tuning.maxSpeed);
     state.speed = v;
 
-    /* integrate along the model's forward vector (-sin h, -cos h) plus
-       the lateral slide (right vector is (cos h, -sin h)) */
-    state.pos.x += (-sinH * v + cosH * latVel) * dt;
-    state.pos.z += (-cosH * v - sinH * latVel) * dt;
-
-    /* static obstacles: push out, slide along, report the impact */
+    /* Integrate along the model's forward vector (-sin h, -cos h) plus
+       the lateral slide (right vector is (cos h, -sin h)), in substeps
+       of at most SUBSTEP_MAX_DIST. One long step can carry a collision
+       circle past a thin footprint (a fence is 0.18 m thick): at the
+       0.05 s frame clamp a fast car moves metres per frame, the circle
+       lands beyond the fence's mid plane, and the push-out ejects it
+       out the FAR side - through the fence. A substep under CAR_RADIUS
+       cannot jump the catch window of any footprint. Each substep
+       re-tests the impacts and adopts the speed they leave, so a car
+       stopped by a wall stays stopped for the rest of the frame. At
+       60 fps in normal driving this is one step, as before. */
     if (!obstacles) buildObstacles();
-    if (obstacles) resolveImpacts();
+    var frameDist = Math.sqrt(v * v + latVel * latVel) * dt;
+    var steps = Math.max(1, Math.ceil(frameDist / SUBSTEP_MAX_DIST));
+    var sdt = dt / steps;
+    for (var s = 0; s < steps; s++) {
+      state.pos.x += (-sinH * v + cosH * latVel) * sdt;
+      state.pos.z += (-cosH * v - sinH * latVel) * sdt;
+      if (obstacles) {
+        resolveImpacts();
+        v = state.speed;
+      }
+    }
     easeKnocks(dt);
 
     /* ride at the ground below: body plane through the wheel samples,
