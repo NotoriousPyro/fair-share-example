@@ -11,8 +11,10 @@
  * spawned behind the player on the road graph: they steer toward the
  * player at every node, flash their light bar and run the police siren
  * while within siren range. Stars clear one at a time when every cruiser
- * stays beyond the data escape distance for the data escape time. A
- * cruiser within catch range of a slow player ends the chase: the app
+ * stays beyond the data escape distance for the data escape time, once a
+ * cruiser has come within that distance. With no cruiser left, or after
+ * 90 s without one arriving, the star still clears. A cruiser within catch
+ * range of a slow player ends the chase: the app
  * shows Busted, and respawn() clears the stars and places the car
  * stationary at the nearest respawn spot.
  *
@@ -110,6 +112,8 @@ RC.police = (function () {
   var DRIVE_DIRECT = 45;      /* m: off-road player, only cruisers this close leave the road (road preferred farther out) */
   var VERGE_RD = 4;           /* m from the centerline: past this a driving player is off the lanes (on the verge) */
   var VERGE_DIRECT = 25;      /* m: player on the verge, cruisers this close commit to intercept instead of driving past */
+  var ESCAPE_ARRIVAL = 90;    /* s a far spawn gets to come within the escape distance */
+  var ARREST_DIRECT = 25;     /* m: a slow player, cruisers this close commit to the final arrest approach */
   var SPAWN_REPOINT = 60;     /* m: a spawn pointed away from a player this close re-points at once */
   var GAP_MIN = 6;            /* m: never close on same-lane traffic below this */
   var GAP_FULL = 14;          /* m: beyond this the pursuit excess applies fully */
@@ -178,7 +182,8 @@ RC.police = (function () {
 
   var scene = null;
   var graph = null, nodes = null, edges = null, incident = {};
-  var state = { wanted: 0 };
+  var state = { wanted: 0, escapeSeenNear: false };
+  var escapeWait = 0;         /* s wanted without a cruiser having come near yet */
   var cruisers = [];
   var roadblocks = [];       /* stationary block cars: { mesh, x, z, fx, fz, born, phase } */
   var roadblockTimer = 0;
@@ -287,6 +292,7 @@ RC.police = (function () {
     v = Math.max(0, Math.min(maxStars(), v));
     var old = state.wanted;
     state.wanted = v;
+    if (v <= 0) { escapeTimer = 0; state.escapeSeenNear = false; escapeWait = 0; }
     if (v > old) spawnCruisers(v - old);
     else if (v < old) despawnExtras();
     if (v >= ROADBLOCK_STARS && old < ROADBLOCK_STARS) roadblockTimer = 3;
@@ -617,10 +623,11 @@ RC.police = (function () {
     };
     placeImmediate(v);
     v.myEdge = spot.edge;
-    /* a spawn pointed away from a close player re-points at once instead of
-       driving to the far node first (road preferred, but commit when close) */
+    /* a spawn pointed away from a close or slow player re-points at once
+       instead of driving to the far node first (road preferred, but commit
+       when close; a parked player needs the response from any distance) */
     var sdx = pp.x - v.x, sdz = pp.z - v.z;
-    if (sdx * sdx + sdz * sdz < SPAWN_REPOINT * SPAWN_REPOINT &&
+    if ((sdx * sdx + sdz * sdz < SPAWN_REPOINT * SPAWN_REPOINT || catchable()) &&
         v.fx * sdx + v.fz * sdz < 0) {
       v.myEdge = null;
     }
@@ -1199,7 +1206,10 @@ RC.police = (function () {
         var vergeRange = v.directPursuit ? VERGE_DIRECT * 1.5 : VERGE_DIRECT;
         var nearVerge = nr.dist > VERGE_RD && nr.dist <= limit &&
           d2 < vergeRange * vergeRange;
-        off = nearOffroad || nearVerge;
+        /* Graph following can stall outside catch range. A slow player
+           on the road also gets the direct final arrest approach. */
+        var nearArrest = catchable() && d2 < ARREST_DIRECT * ARREST_DIRECT;
+        off = nearOffroad || nearVerge || nearArrest;
         var keep = nr.dist + DRIVE_DIRECT * 1.4;
         /* the way round to a gate may lead away from the player first,
            and past it he can still be a whole field away */
@@ -1862,16 +1872,29 @@ RC.police = (function () {
   /* ---------------- escape, busted, respawn ---------------- */
 
   function updateEscape(dt, pp) {
-    if (state.wanted <= 0) { escapeTimer = 0; return; }
+    if (state.wanted <= 0) { escapeTimer = 0; state.escapeSeenNear = false; escapeWait = 0; return; }
     var d = data();
     var far = typeof d.escapeDistance === 'number' ? d.escapeDistance : 150;
     var need = typeof d.escapeTime === 'number' ? d.escapeTime : 15;
-    var allFar = true;
+    var allFar = true, alive = false;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;
+      alive = true;
       var dx = v.x - pp.x, dz = v.z - pp.z;
-      if (dx * dx + dz * dz <= far * far) { allFar = false; break; }
+      if (dx * dx + dz * dz <= far * far) {
+        allFar = false;
+        state.escapeSeenNear = true;
+        break;
+      }
+    }
+    /* Distance alone is not an escape: a cruiser must first have come
+       within range, otherwise a distant spawn clears the star untouched.
+       With no cruiser left, or none arriving in time, the star still
+       clears: nothing else would ever end it. */
+    if (!state.escapeSeenNear && alive) {
+      escapeWait += dt;
+      if (escapeWait < ESCAPE_ARRIVAL) { escapeTimer = 0; return; }
     }
     if (!allFar) { escapeTimer = 0; return; }
     escapeTimer += dt;
@@ -1939,6 +1962,7 @@ RC.police = (function () {
     clearCruisers();
     clearRoadblocks();
     state.wanted = 0;
+    state.escapeSeenNear = false; escapeWait = 0;
     escapeTimer = 0;
     speedTimer = 0;
     takedownTimer = 0;
@@ -1973,6 +1997,7 @@ RC.police = (function () {
     clearCruisers();
     clearRoadblocks();
     state.wanted = 0;
+    state.escapeSeenNear = false; escapeWait = 0;
     escapeTimer = 0;
     speedTimer = 0;
     takedownTimer = 0;
