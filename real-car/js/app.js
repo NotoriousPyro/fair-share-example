@@ -79,11 +79,9 @@ RC.app = (function () {
     cam.updateMatrixWorld(true);
   }
 
-  /* The first police car and the first smoke come into being mid-chase,
-     about 8 ms for each of their four shaders. So one of each is made
-     here, with the materials of police.js (ensurePoliceGlow) and garage.js
-     (initSmoke). It is never in the scene, and never disposed: three.js
-     drops a shader together with the last material that uses it. */
+  /* Prebuild police lights, smoke and car fire before the first chase.
+     Keep these off-scene materials alive: three.js drops a shader
+     together with the last material that uses it. */
   function makeChaseParts() {
     if (chaseParts) return;
     chaseParts = RC.models.vehicles.cruiser();
@@ -94,6 +92,12 @@ RC.app = (function () {
         depthWrite: false, fog: false, toneMapped: false
       })));
     });
+    /* Match car-firefx.js quadMat. Flames and explosion embers share
+       this program, even after the burning car's materials are disposed. */
+    chaseParts.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
+      map: RC.policeGlowRed ? RC.policeGlowRed.texture() : new THREE.Texture(),
+      transparent: true, depthWrite: false, side: THREE.DoubleSide
+    })));
     chaseParts.add(new THREE.Sprite(new THREE.SpriteMaterial({
       map: RC.policeGlowRed ? RC.policeGlowRed.texture() : null,
       transparent: true, depthWrite: false
