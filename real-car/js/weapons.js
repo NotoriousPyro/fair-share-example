@@ -1,7 +1,7 @@
 /* Real Car — weapons: the pistol.
  *
  * RC.weapons = { equip(options?), update(dt), fire(x?, y?), state,
- *               ammoState(), addReserve(n) }
+ *               ammoState(), addReserve(n), syncButton() }
  *
  * A semi-auto pistol for the on-foot player. equip() arms it (idempotent)
  * and discovers what it needs from the merged modules: the camera from
@@ -18,9 +18,10 @@
  * tapped point (a drag look-around does not fire: pointer travel over
  * 6 px or over 350 ms is treated as a drag). The key codes come from
  * RC.data.inputMap.keys.fire (pointer entries excluded) and are polled
- * as an edge from RC.core.input.keys inside update(dt), so no extra
- * key listeners are bound. The HUD fire button and the crosshair are
- * join seams: the button calls RC.weapons.fire().
+ * as an edge from RC.core.input.keys inside update(dt), with a keydown
+ * latch so a quick tap between two frames is not lost. equip() builds
+ * the phone fire button from RC.data.inputMap.touch.fireButton (it
+ * calls fire()); the shell keeps its visibility through syncButton().
  *
  * Hit classification seam: a shootable object carries
  * userData.weaponTarget = 'car' | 'prop' | 'person' on itself or on one
@@ -143,6 +144,7 @@ RC.weapons = (function () {
   var ray = null;
   var lastFireAt = -1e9;
   var prevFireDown = false;
+  var fireLatched = false;    /* keydown latch: presses between frames */
   var downInfo = null;
   var effects = [];
   var flash = null;
@@ -156,6 +158,8 @@ RC.weapons = (function () {
   var pickupsBuilt = false;
   var prevReloadDown = false;
   var prevInteractDown = false;
+  var reloadLatched = false;
+  var interactLatched = false;
   var prevAppState = null;
 
   function nowMs() {
@@ -481,6 +485,92 @@ RC.weapons = (function () {
     });
   }
 
+  /* Edge latch: a polled edge misses a quick tap when the frame rate is
+   low, so the key press itself is remembered until the next update has
+   used it (the walking player's enter/exit key acts on keydown
+   directly for the same reason). Touch buttons drive the polled path
+   through RC.core.input.keys and need no latch. */
+  var keysLatched = false;
+  function bindKeyLatch() {
+    if (keysLatched || typeof window === 'undefined' || !window.addEventListener) return;
+    keysLatched = true;
+    window.addEventListener('keydown', function (e) {
+      if (e.repeat) return;
+      var st = (RC.app && typeof RC.app.getState === 'function') ?
+        RC.app.getState() : 'play';
+      if (st !== 'play') return;
+      if (fireCodes().indexOf(e.code) !== -1) fireLatched = true;
+      else if (actionCodes('reload').indexOf(e.code) !== -1) reloadLatched = true;
+      else if (actionCodes('interact').indexOf(e.code) !== -1) interactLatched = true;
+    });
+  }
+
+  /* ---- phone fire button (join seam: the button calls fire()) ---- */
+
+  var fireBtn = null;
+  var fireRect = null;
+  var fireRectFoot = null;
+  var coarseMql = null;
+
+  function isTouchDevice() {
+    if (typeof window === 'undefined') return false;
+    if (window.innerWidth < 761) return true;
+    if (typeof navigator !== 'undefined' && (navigator.maxTouchPoints || 0) > 0) {
+      return true;
+    }
+    if (window.matchMedia) {
+      try {
+        if (!coarseMql) coarseMql = window.matchMedia('(pointer: coarse)');
+        return !!coarseMql.matches;
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  function buildFireButton() {
+    if (fireBtn || typeof document === 'undefined') return;
+    var touch = (RC.data && RC.data.inputMap && RC.data.inputMap.touch) || {};
+    fireRect = touch.fireButton || { x: 0.76, y: 0.58, w: 0.20, h: 0.12 };
+    /* on foot the chase camera puts the parked car on the right, under
+       the reserved rect — mirror the button to the clear left edge */
+    fireRectFoot = { x: 0.04, y: fireRect.y, w: fireRect.w, h: fireRect.h };
+    var rect = fireRect;
+    fireBtn = document.createElement('button');
+    fireBtn.id = 'btn-fire';
+    fireBtn.type = 'button';
+    fireBtn.textContent = 'Fire';
+    fireBtn.style.cssText = 'position:fixed;left:' + (rect.x * 100) + '%;top:' +
+      (rect.y * 100) + '%;width:' + (rect.w * 100) + '%;height:' + (rect.h * 100) +
+      '%;z-index:12;background:rgba(10,12,16,0.72);color:#f2f2ee;border:1px solid ' +
+      'rgba(255,255,255,0.25);border-radius:10px;font:bold 16px sans-serif;' +
+      'touch-action:manipulation;display:none;';
+    fireBtn.addEventListener('click', function () {
+      var st = (RC.app && typeof RC.app.getState === 'function') ?
+        RC.app.getState() : 'play';
+      if (st !== 'play') return;
+      fire();
+    });
+    document.body.appendChild(fireBtn);
+  }
+
+  /* Visibility follows the app state (the shell calls this on every
+     state change, like the walking player's touch button) and is
+     refreshed each update so a story card hides it again. */
+  function syncButton() {
+    if (!fireBtn) return;
+    var st = (RC.app && typeof RC.app.getState === 'function') ?
+      RC.app.getState() : 'play';
+    var ps = RC.player && RC.player.state;
+    var onFoot = !!(ps && ps.mode === 'foot');
+    var r = (onFoot && fireRectFoot) ? fireRectFoot : fireRect;
+    if (r) {
+      fireBtn.style.left = (r.x * 100) + '%';
+      fireBtn.style.top = (r.y * 100) + '%';
+    }
+    var show = st === 'play' && state.equipped && isTouchDevice() && !cardUp();
+    fireBtn.style.display = show ? 'block' : 'none';
+  }
+
   /* ---- ammo ---- */
 
   function ammoData() {
@@ -523,14 +613,23 @@ RC.weapons = (function () {
 
   /* Edge-polled action key from RC.data.inputMap.keys[name], same
      pattern as the fire key (pointer entries excluded). */
-  function actionDown(name) {
-    var input = RC.core && RC.core.input;
+  function actionCodes(name) {
     var map = RC.data && RC.data.inputMap;
     var keys = (map && map.keys && map.keys[name]) || [];
-    if (!input || !input.keys) return false;
+    var out = [];
     for (var i = 0; i < keys.length; i++) {
       if (keys[i] === 'PointerClick' || keys[i] === 'PointerDrag') continue;
-      if (input.keys[keys[i]]) return true;
+      out.push(keys[i]);
+    }
+    return out;
+  }
+
+  function actionDown(name) {
+    var input = RC.core && RC.core.input;
+    var codes = actionCodes(name);
+    if (!input || !input.keys) return false;
+    for (var i = 0; i < codes.length; i++) {
+      if (input.keys[codes[i]]) return true;
     }
     return false;
   }
@@ -732,13 +831,16 @@ RC.weapons = (function () {
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
 
     var down = fireKeyDown();
-    if (down && !prevFireDown) fire();
+    if ((down && !prevFireDown) || fireLatched) fire();
     prevFireDown = down;
+    fireLatched = false;
 
-    /* reload on R (edge) */
+    /* reload on R: polled edge plus the keydown latch, so a quick tap
+       between two frames is not lost at low frame rates */
     var reloadDown = actionDown('reload');
-    if (reloadDown && !prevReloadDown) startReload();
+    if ((reloadDown && !prevReloadDown) || reloadLatched) startReload();
     prevReloadDown = reloadDown;
+    reloadLatched = false;
 
     if (ammo && ammo.reloading) {
       ammo.reloadT -= dt;
@@ -753,10 +855,11 @@ RC.weapons = (function () {
       }
     }
 
-    /* interact on E (edge): corner-shop restock */
+    /* interact on E: corner-shop restock, same latch as reload */
     var interactDown = actionDown('interact');
-    if (interactDown && !prevInteractDown) tryShopRestock();
+    if ((interactDown && !prevInteractDown) || interactLatched) tryShopRestock();
     prevInteractDown = interactDown;
+    interactLatched = false;
 
     updatePickups(dt, playerPos());
 
@@ -804,6 +907,7 @@ RC.weapons = (function () {
         effects.splice(i, 1);
       }
     }
+    syncButton();  /* story cards come and go within play */
   }
 
   function equip(options) {
@@ -812,7 +916,10 @@ RC.weapons = (function () {
     buildPickups();
     state.equipped = true;
     bindPointer();
+    bindKeyLatch();
+    buildFireButton();
     decodeGunshot();
+    syncButton();
     return state;
   }
 
@@ -822,6 +929,7 @@ RC.weapons = (function () {
     fire: fire,
     state: state,
     ammoState: ammoState,
-    addReserve: addReserve
+    addReserve: addReserve,
+    syncButton: syncButton
   };
 })();

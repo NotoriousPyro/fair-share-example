@@ -147,6 +147,9 @@ RC.app = (function () {
     if (RC.player && typeof RC.player.syncTouchButton === 'function') {
       RC.player.syncTouchButton();
     }
+    if (RC.weapons && typeof RC.weapons.syncButton === 'function') {
+      RC.weapons.syncButton();
+    }
     var cam = RC.camera.camera;
     if (cam && s !== 'menu' && menuFovSaved && cam.fov !== menuFovSaved) {
       cam.fov = menuFovSaved;
@@ -167,6 +170,9 @@ RC.app = (function () {
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
     if (RC.player && typeof RC.player.init === 'function') RC.player.init();
+    /* the join arms the pistol each round (equip is idempotent; ammo
+       persists across rounds per weapons.js) */
+    if (RC.weapons && typeof RC.weapons.equip === 'function') RC.weapons.equip();
     RC.traffic.reset();
     RC.police.reset();
     if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') RC.pedestrians.reset();
@@ -253,6 +259,9 @@ RC.app = (function () {
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
       RC.police.update(dt);
+      /* weapons after police: its busted-fine watch must observe the
+         transition into 'busted' on the catch frame itself */
+      if (RC.weapons && typeof RC.weapons.update === 'function') RC.weapons.update(dt);
       RC.missions.update(dt, RC.car.state);
       RC.hud.update(RC.car.state);
       RC.audio.engine(RC.car.state.rpm);
