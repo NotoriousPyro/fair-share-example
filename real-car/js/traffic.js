@@ -411,6 +411,12 @@ RC.traffic = (function () {
       z = iu * iu * t.p0z + 2 * iu * u * t.p1z + u * u * t.p2z;
       var tx = 2 * iu * (t.p1x - t.p0x) + 2 * u * (t.p2x - t.p1x);
       var tz = 2 * iu * (t.p1z - t.p0z) + 2 * u * (t.p2z - t.p1z);
+      if (t.c1x !== undefined) {
+        x = iu * iu * iu * t.p0x + 3 * iu * iu * u * t.c1x + 3 * iu * u * u * t.c2x + u * u * u * t.p2x;
+        z = iu * iu * iu * t.p0z + 3 * iu * iu * u * t.c1z + 3 * iu * u * u * t.c2z + u * u * u * t.p2z;
+        tx = iu * iu * (t.c1x - t.p0x) + 2 * iu * u * (t.c2x - t.c1x) + u * u * (t.p2x - t.c2x);
+        tz = iu * iu * (t.c1z - t.p0z) + 2 * iu * u * (t.c2z - t.c1z) + u * u * (t.p2z - t.c2z);
+      }
       var tl = Math.sqrt(tx * tx + tz * tz) || 1;
       v.fx = tx / tl; v.fz = tz / tl;
     }
@@ -452,7 +458,7 @@ RC.traffic = (function () {
     var d0x = -Math.sin(fromH), d0z = -Math.cos(fromH);
     var d2x = -Math.sin(toH), d2z = -Math.cos(toH);
     var cross = d0x * d2z - d0z * d2x;
-    var p1x, p1z, a, fallback = false;
+    var p1x, p1z, a, fallback = false, cubic = false, c1x, c1z, c2x, c2z;
     var dot = d0x * d2x + d0z * d2z;
     if (Math.abs(cross) > 0.15) {
       a = ((toX - fromX) * d2z - (toZ - fromZ) * d2x) / cross;
@@ -500,20 +506,36 @@ RC.traffic = (function () {
       var fdx = toX - fromX, fdz = toZ - fromZ;
       var ct = Math.max(1, Math.min(40, Math.sqrt(fdx * fdx + fdz * fdz) * 0.5));
       p1x = toX - d2x * ct; p1z = toZ - d2z * ct;
+      /* Leave along the heading the unit has and arrive along the lane:
+         with one control point a U-turn starts off backwards, and the
+         heading blend then slides the unit round sideways. */
+      ct = Math.max(4, Math.min(12, ct));
+      c1x = fromX + d0x * ct; c1z = fromZ + d0z * ct;
+      c2x = toX - d2x * ct; c2z = toZ - d2z * ct;
+      cubic = true;
     }
     /* curve length and tightest bend, sampled */
     var len = 0, px = fromX, pz = fromZ;
-    var t0x = p1x - fromX, t0z = p1z - fromZ;
+    var t0x = cubic ? d0x : p1x - fromX, t0z = cubic ? d0z : p1z - fromZ;
     var hTan0 = Math.atan2(-t0x, -t0z);   /* curve tangent heading at u = 0 */
     var ph = hTan0, minR = Infinity;
-    for (var i = 1; i <= 12; i++) {
-      var u = i / 12, iu = 1 - u;
+    var parts = cubic ? 24 : 12;
+    for (var i = 1; i <= parts; i++) {
+      var u = i / parts, iu = 1 - u;
       var x = iu * iu * fromX + 2 * iu * u * p1x + u * u * toX;
       var z = iu * iu * fromZ + 2 * iu * u * p1z + u * u * toZ;
+      if (cubic) {
+        x = iu * iu * iu * fromX + 3 * iu * iu * u * c1x + 3 * iu * u * u * c2x + u * u * u * toX;
+        z = iu * iu * iu * fromZ + 3 * iu * iu * u * c1z + 3 * iu * u * u * c2z + u * u * u * toZ;
+      }
       var segLen = Math.sqrt((x - px) * (x - px) + (z - pz) * (z - pz));
       len += segLen;
       var tx = 2 * iu * (p1x - fromX) + 2 * u * (toX - p1x);
       var tz = 2 * iu * (p1z - fromZ) + 2 * u * (toZ - p1z);
+      if (cubic) {
+        tx = iu * iu * (c1x - fromX) + 2 * iu * u * (c2x - c1x) + u * u * (toX - c2x);
+        tz = iu * iu * (c1z - fromZ) + 2 * iu * u * (c2z - c1z) + u * u * (toZ - c2z);
+      }
       var h = Math.atan2(-tx, -tz);
       var dh = h - ph;
       while (dh > Math.PI) dh -= 2 * Math.PI;
@@ -527,6 +549,7 @@ RC.traffic = (function () {
     if (len < 0.5) { placeVehicle(v); return; }
     var turn = { u: 0, len: len, swerve: v.swerve || 0, slow: dot < 0.9, p0x: fromX, p0z: fromZ,
       p1x: p1x, p1z: p1z, p2x: toX, p2z: toZ };
+    if (cubic) { turn.c1x = c1x; turn.c1z = c1z; turn.c2x = c2x; turn.c2z = c2z; }
     /* Tight bends get the same 3 m/s² speed cap the arcs use (dispatched
        siren units only; other traffic keeps its original cap). */
     if (minR < Infinity && sirenUnit) turn.curveR = Math.max(0.5, minR);
