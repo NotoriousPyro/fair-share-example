@@ -527,6 +527,26 @@ class GlbBuilder:
         return out
 
 
+def fix_winding(positions, normals, indices):
+    """Flip triangles whose geometric normal points against the sum of
+    their corner normals. A few triangles per scan face inward; they are
+    lit from the wrong side (or culled, showing the interior through the
+    hole) and read as dark or miscolored marks on the body."""
+    for t in range(0, len(indices), 3):
+        i0, i1, i2 = indices[t], indices[t + 1], indices[t + 2]
+        a, b, c = positions[i0], positions[i1], positions[i2]
+        e1x, e1y, e1z = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+        e2x, e2y, e2z = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+        cx = e1y * e2z - e1z * e2y
+        cy = e1z * e2x - e1x * e2z
+        cz = e1x * e2y - e1y * e2x
+        nx = normals[i0][0] + normals[i1][0] + normals[i2][0]
+        ny = normals[i0][1] + normals[i1][1] + normals[i2][1]
+        nz = normals[i0][2] + normals[i1][2] + normals[i2][2]
+        if cx * nx + cy * ny + cz * nz < 0:
+            indices[t + 1], indices[t + 2] = i2, i1
+
+
 def build_output_glb(nodes, diffuse_jpeg, path):
     """nodes: list of dicts {name, translation or None, positions, normals,
     uvs, indices, material} where material is 'body' or 'taillight'."""
@@ -946,6 +966,7 @@ def main():
                     nrm_out.append(normals[v])
                     uv_out.append(uvs[v])
                 idx_out.append(remap[v])
+        fix_winding(pos_out, nrm_out, idx_out)
         return {'name': node_name, 'translation': translation,
                 'positions': pos_out, 'normals': nrm_out, 'uvs': uv_out,
                 'indices': idx_out, 'material': material}

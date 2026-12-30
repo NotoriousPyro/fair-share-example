@@ -473,16 +473,30 @@
     }
     if (barTop === null) {
       barTop = roofYAt(model, 0, barZ);
-      if (barTop === null) barTop = size.y;
     }
+    /* The moulded bar is highest at its centre and lower under the boxes,
+       which stand to the sides of that peak; measure the surface under
+       each box's middle and sit the bar on the lower one, sunk 2 cm, so
+       no box floats over the sloping bar top. The boxes' bottom edges
+       sit on the group origin, so bar.position.y is the box bottom. */
+    var barY = null;
+    if (barTop !== null) {
+      var boxX = halfW / 2 + 0.015;
+      var yL = roofYAt(model, -boxX, barZ);
+      var yR = roofYAt(model, boxX, barZ);
+      var under = (yL !== null && yR !== null) ? Math.min(yL, yR)
+        : (yL !== null ? yL : yR);
+      barY = (under !== null ? under : barTop) - 0.02;
+    }
+    if (barY === null) barY = bounds.max.y - 0.02;
     var bar = new THREE.Group();
     bar.name = 'lightbar';
-    bar.position.set(0, barTop, barZ);
+    bar.position.set(0, barY, barZ);
     var red = emissive(0x3a0d0d, 0xff2a1a);
     var blue = emissive(0x0d1a3a, 0x2a5aff);
     var boxW = Math.max(0.2, halfW - 0.03);
-    box(bar, boxW, 0.10, barDepth, red, -(halfW / 2 + 0.015), 0.05, 0, 'lightbar-red');
-    box(bar, boxW, 0.10, barDepth, blue, halfW / 2 + 0.015, 0.05, 0, 'lightbar-blue');
+    box(bar, boxW, 0.10, barDepth, red, -(halfW / 2 + 0.015), 0, 0, 'lightbar-red');
+    box(bar, boxW, 0.10, barDepth, blue, halfW / 2 + 0.015, 0, 0, 'lightbar-blue');
     group.add(bar);
     group.userData.lightbar = { red: red, blue: blue };
     group.userData.lightbarGroup = bar;
