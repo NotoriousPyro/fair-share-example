@@ -1354,7 +1354,19 @@ RC.traffic = (function () {
   }
 
   function removeVehicle(v) {
-    if (v.mesh && v.mesh.parent) v.mesh.parent.remove(v.mesh);
+    if (v.mesh) {
+      if (v.mesh.parent) v.mesh.parent.remove(v.mesh);
+      /* Each vehicle owns its geometry and materials. Packed textures
+         are shared across the fleet and stay in the asset cache. */
+      v.mesh.traverse(function (o) {
+        if (o.geometry) o.geometry.dispose();
+        if (Array.isArray(o.material)) {
+          o.material.forEach(function (m) { m.dispose(); });
+        } else if (o.material) {
+          o.material.dispose();
+        }
+      });
+    }
     v.dead = true;
   }
 
