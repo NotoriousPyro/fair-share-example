@@ -97,11 +97,12 @@
  *   riding the wound, lets car.js feel the impact and reports the harm
  *   to the police module through the same door a shooting uses
  *   (personHarm with the victim type and honest witness counts), so
- *   the instant-wanted rules apply to a walker run down. Once a body
- *   rests it is solid too: the car stops against one lying in its path
- *   and never drives through it, while a body under the flank yields
- *   sideways. Walkers still do not collide with each other, and
- *   traffic cars are out of this module's scope.
+ *   the instant-wanted rules apply to a walker run down. A body on the
+ *   ground is never driven through either: the car shoves it ahead and
+ *   off to the side and loses a little speed per fresh shove, so it
+ *   drives on past the body instead of over it. Walkers still do not
+ *   collide with each other, and traffic cars are out of this module's
+ *   scope.
  *
  * Determinism: no Math.random anywhere. Every draw is an fnv1a hash of
  * a stable slot id (the same PRNG convention as the data files), so
@@ -1623,8 +1624,8 @@ RC.pedestrians = (function () {
   function slideBody(w, dt) {
     var fall = w.fall;
     var step = Math.min(fall.slide * dt, fall.room);
-    w.x += fall.dx * step;
-    w.z += fall.dz * step;
+    w.x += (fall.sx === undefined ? fall.dx : fall.sx) * step;
+    w.z += (fall.sz === undefined ? fall.dz : fall.sz) * step;
     w.groundY = surfaceY(w.x, w.z);
     w.root.position.x = w.x;
     w.root.position.z = w.z;
@@ -2464,65 +2465,51 @@ RC.pedestrians = (function () {
     }
   }
 
-  /* Resting bodies are solid: the car never drives through one. A body
-     lying in the car's path lengthwise stops the car (blockFwd/blockRev
-     let car.js hold the throttle off — the car can always drive AWAY
-     from a body, never into it) and is pushed back out; a body under
-     the flank yields sideways instead, squeeze-out style. The block
-     latches while the car stands against a body and releases when it
-     backs away or the body leaves the corridor. */
-  function restingBodiesBlock(dt) {
+  /* A car never drives through a body on the ground: it shoves it ahead
+     and off to the side, and loses a little speed each time. */
+  function shoveBodies() {
     var cst = RC.car && RC.car.state;
-    if (!cst || !cst.pos || typeof cst.heading !== 'number') return;
-    cst.blockFwd = false;
-    cst.blockRev = false;
     var pst = RC.player && RC.player.state;
-    if (!pst || pst.mode !== 'driving') return;
+    if (!cst || !cst.pos || !pst || pst.mode !== 'driving') return;
     var speed = cst.speed || 0;
+    if (Math.abs(speed) < 0.2) return;
+    var sign = speed < 0 ? -1 : 1;
     var half = carHalfSize();
     var sinH = Math.sin(cst.heading), cosH = Math.cos(cst.heading);
     for (var i = 0; i < walkers.length; i++) {
       var w = walkers[i];
-      if (!w.down || w.dead || !w.root.parent) continue;
+      if (!w.down || w.dead || !w.fall) continue;
       if (time - w.downAt < FALL_SECONDS) continue;   /* still falling */
-      if (w.fall && w.fall.slide) continue;           /* still sliding */
-      var dx = w.x - cst.pos.x, dz = w.z - cst.pos.z;
-      var along = dx * -sinH + dz * -cosH;
+      /* the feet are the root; the head lies a body length along the fall */
+      var fx = w.fall.dx * 0.85, fz = w.fall.dz * 0.85;
+      var dx = w.x + fx - cst.pos.x, dz = w.z + fz - cst.pos.z;
+      var along = (dx * -sinH + dz * -cosH) * sign;
       var across = dx * cosH + dz * -sinH;
-      var inNow = Math.abs(along) <= half.along && Math.abs(across) <= half.across;
-      var alongNext = along - speed * dt;
-      var entryNext = !inNow && Math.abs(alongNext) < half.along &&
-        Math.abs(across) <= half.across;
-      var nearFront = along > half.along - 0.3 && along < half.along + 0.3;
-      var nearRear = along > -half.along - 0.3 && along < -half.along + 0.3;
-      var touching = !inNow && (nearFront || nearRear) &&
-        Math.abs(across) <= half.across + 0.2;
-      if (!inNow && !entryNext && !touching) continue;
-      var ox = half.along - Math.abs(along);
-      var oy = half.across - Math.abs(across);
-      if (inNow && oy < ox) {
-        /* under the flank: the body yields sideways to the nearest
-           edge; a flank clip never stops the car */
-        var d = (across >= 0 ? half.across + 0.05 : -half.across - 0.05) - across;
-        d = Math.max(-0.25, Math.min(0.25, d));
-        w.x += cosH * d;
-        w.z += -sinH * d;
-        w.groundY = surfaceY(w.x, w.z);
-        w.root.position.x = w.x;
-        w.root.position.z = w.z;
-        continue;
+      var reachA = Math.abs(fx * -sinH + fz * -cosH);
+      var reachS = Math.abs(fx * cosH + fz * -sinH);
+      var deep = half.along + reachA - along;
+      var beside = half.across + reachS - Math.abs(across);
+      if (deep < 0 || beside < 0 || along < -half.along - reachA) continue;
+      var out = across >= 0 ? 1 : -1;
+      var push = 0, aside = 0;
+      if (deep < 1 + Math.abs(speed) * 0.06) push = deep;   /* met by the front */
+      else aside = Math.min(0.3, beside);                   /* under the flank */
+      w.x += -sinH * sign * push + cosH * out * aside;
+      w.z += -cosH * sign * push - sinH * out * aside;
+      w.root.position.x = w.x;
+      w.root.position.z = w.z;
+      if (!push) continue;
+      var sx = -sinH * sign + cosH * out * 0.6, sz = -cosH * sign - sinH * out * 0.6;
+      var len = Math.sqrt(sx * sx + sz * sz);
+      var fresh = !(w.fall.slide > Math.abs(speed) * 0.5);
+      w.fall.sx = sx / len;
+      w.fall.sz = sz / len;
+      w.fall.slide = Math.max(2, Math.abs(speed) * 1.25);
+      if (fresh) {
+        w.fall.room = throwRoom(w, w.fall.sx, w.fall.sz);
+        cst.speed *= 0.85;
+        cst.contact = true;
       }
-      /* lengthwise (or about to be): the car yields */
-      if (along >= 0) cst.blockFwd = true; else cst.blockRev = true;
-      if (!inNow && !entryNext) continue;   /* touching: flags only */
-      var push;
-      if (inNow) push = Math.min(0.5, ox + 0.02) * (along >= 0 ? -1 : 1);
-      else push = Math.min(0.5, half.along - Math.abs(alongNext)) *
-        (alongNext >= 0 ? -1 : 1);
-      cst.pos.x += -sinH * push;
-      cst.pos.z += -cosH * push;
-      cst.speed = 0;
-      cst.contact = true;
     }
   }
 
@@ -2589,7 +2576,7 @@ RC.pedestrians = (function () {
       }
     }
     carHits();
-    restingBodiesBlock(dt);
+    shoveBodies();
     updateCarBlood();
     updateContacts(sc);
   }
@@ -2605,10 +2592,6 @@ RC.pedestrians = (function () {
       if (m.sprite.material && m.sprite.material.dispose) m.sprite.material.dispose();
     }
     carBlood = [];
-    if (RC.car && RC.car.state) {
-      RC.car.state.blockFwd = false;
-      RC.car.state.blockRev = false;
-    }
     if (contacts) contacts.count = 0;
     occupied = {};
     bailoutSerial = 0;

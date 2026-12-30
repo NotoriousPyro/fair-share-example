@@ -194,7 +194,6 @@ RC.car = (function () {
   var pressure = 0;             /* service brake, 0..1 */
   var latVel = 0;               /* lateral slide velocity, m/s, + = right */
   var sliding = false;          /* handbrake slide not caught yet */
-  var personBrake = 0;          /* s of hard braking left after hitting a person */
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
   var KERB_CELL = 16;           /* metres per sidewalk lookup cell */
@@ -903,15 +902,12 @@ RC.car = (function () {
 
   /* A person hit is soft — the body yields, so unlike a wall there is
      no push-out — but the impact is felt: a sharp speed loss, the
-     contact flag, the crash sound and a short hard brake (the driver
-     stamps on the pedal), so the car cannot coast back over the body
-     the hit threw ahead. pedestrians.js calls this when the car runs
+     contact flag and the crash sound. pedestrians.js calls this when the car runs
      a walker down; that module owns the fall and blood. */
   function personImpact() {
     var impact = Math.abs(state.speed);
     state.speed *= 0.55;
     state.contact = true;
-    personBrake = 1.5;
     if (impact > CRASH_MIN_IMPACT && RC.audio && typeof RC.audio.crash === 'function') {
       RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
     }
@@ -1094,7 +1090,6 @@ RC.car = (function () {
     wheelAngle = pressure = 0;
     latVel = 0;
     sliding = false;
-    personBrake = 0;
     lastCrashReport = -1;
     if (hornDown) {
       hornDown = false;
@@ -1458,16 +1453,6 @@ RC.car = (function () {
     var damping = sliding ? 1 : 1 - Math.exp(-GRIP_LATERAL * dt);
     latVel = vLat - clamp(vLat * damping, -available * dt, available * dt);
     v = clamp(vLong, -MAX_REVERSE, tuning.maxSpeed);
-    /* Resting bodies block the car (pedestrians.js sets the flags each
-       frame): the throttle cannot rebuild speed against a body — the
-       car can always drive away from one, never into it. */
-    if ((state.blockFwd && v > 0) || (state.blockRev && v < 0)) v = 0;
-    /* The panic brake after hitting a person overrides the throttle
-       until it has bled the speed off. */
-    if (personBrake > 0) {
-      personBrake -= dt;
-      v = Math.sign(v) * Math.max(0, Math.abs(v) - 14 * dt);
-    }
     state.speed = v;
 
     /* Integrate along the model's forward vector (-sin h, -cos h) plus
