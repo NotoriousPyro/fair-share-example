@@ -909,7 +909,8 @@ RC.player = (function () {
     if (figure) {
       figure.position.copy(state.pos);
       figure.position.y = footY;
-      figure.rotation.y = h;
+      figure.rotation.set(0, h, 0);
+      poseLimbs(0, 0, 0, 0, 0);
       if (rig) poseRightArm(0);
     }
     if (contactShadow) {
@@ -1028,19 +1029,33 @@ RC.player = (function () {
     figure.position.y = ground - 0.27 * seated - 0.37 * (1 - Math.cos(angle)) +
       0.0466 * Math.sin(angle);
     figure.rotation.set(0, heading, 0);
-    if (rig) {
-      if (rig.pistol) rig.pistol.visible = false;
-      rig.legL.rotation.x = angle + seated * 1.18;
-      rig.legR.rotation.x = angle + seated * 1.18;
-      rig.armR.parent.rotation.x = -crouch * 0.44;
-      rig.armL.rotation.x = rig.armR.rotation.x = reach + (1.28 - reach) * seated;
-      rig.kneeL.rotation.x = rig.kneeR.rotation.x = -angle;
-      rig.elbowL.rotation.x = rig.elbowR.rotation.x = Math.abs(reach) * 0.4;
-    }
+    poseLimbs(angle + seated * 1.18, -angle, reach + (1.28 - reach) * seated,
+      Math.abs(reach) * 0.4, -crouch * 0.44);
     if (contactShadow) {
       contactShadow.visible = seated < 0.4;
       contactShadow.position.set(pos.x, ground + 0.03, pos.z);
     }
+  }
+
+  function poseLimbs(hip, knee, shoulder, elbow, lean) {
+    if (!rig) return;
+    if (rig.pistol) rig.pistol.visible = false;
+    rig.armR.parent.rotation.x = lean;
+    rig.legL.rotation.x = rig.legR.rotation.x = hip;
+    rig.kneeL.rotation.x = rig.kneeR.rotation.x = knee;
+    rig.armL.rotation.x = rig.armR.rotation.x = shoulder;
+    rig.elbowL.rotation.x = rig.elbowR.rotation.x = elbow;
+  }
+
+  function showDriver() {
+    var cabin = state.car && state.car.kind === 'own' && RC.car.exposedCabin();
+    showFigure(!!cabin);
+    if (!cabin || !figure) return;
+    figure.position.set(-0.4, -0.34, -0.09);
+    cabin.localToWorld(figure.position);
+    cabin.getWorldQuaternion(figure.quaternion);
+    /* Keep feet above the floor and bend elbows back from the dash. */
+    poseLimbs(1.88, -0.8, 0.85, 1.05, 0);
   }
 
   function reset() {
@@ -1064,8 +1079,7 @@ RC.player = (function () {
     if (figure) {
       figure.position.copy(state.pos);
       figure.position.y = footY;
-      figure.rotation.y = h;
-      figure.rotation.x = 0;
+      figure.rotation.set(0, h, 0);
     }
     if (contactShadow) {
       contactShadow.visible = true;
@@ -1170,6 +1184,7 @@ RC.player = (function () {
           if (RC.car && RC.car.mesh) RC.car.mesh.visible = inCockpit;
         }
       }
+      showDriver();
       updateFleers(dt);
       if (contactShadow) contactShadow.visible = false;
       syncTouchButton(true);

@@ -220,6 +220,7 @@ RC.car = (function () {
   var exterior = null;
   var interior = null;
   var wheelSpin = null;
+  var exteriorWheel = null;
   var wheels = [];
   var updateLights = null;
   var tailLamp = null, tailBase = 1;
@@ -1581,6 +1582,15 @@ RC.car = (function () {
       if (d < bestD) { bestD = d; best = i; bx = wp.x; bz = wp.z; }
     }
     if (best < 0) return;
+    list[best].getWorldPosition(wp);
+    var car = list === wheels ? root : veh.mesh;
+    dents = dents.filter(function (d) {
+      var owner = d.parent;
+      while (owner && owner !== car) owner = owner.parent;
+      if (!owner || d.getWorldPosition(new THREE.Vector3()).distanceTo(wp) > 1.1) return true;
+      d.parent.remove(d);
+      return false;
+    });
     list[best].visible = false;
     lostPivots.push(list[best]);
     spawnPart(bx, 0.34, bz, nx, nz, impact);
@@ -1703,8 +1713,11 @@ RC.car = (function () {
       var h = hits[i];
       if (!h.face) continue;
       /* a ray also meets hidden things: panels and wheels that are gone */
+      var shown = h.object;
+      while (shown && shown.visible && shown !== target) shown = shown.parent;
+      /* Cockpit view hides the entire target, but it still takes damage. */
+      if (shown !== target) continue;
       var panel = panelOf(h.object);
-      if (panel && !panel.visible) continue;
       if (h.object.name === 'crashDent' || h.object.name === 'wallMark' ||
           h.object.name === 'looseWheel') continue;
       var q = h.object.getWorldQuaternion(new THREE.Quaternion());
@@ -1933,6 +1946,13 @@ RC.car = (function () {
     captureWheelRest();
     skidInit(scene);
     buildDamageAssets();
+
+    if (panels && wheelSpin) {
+      exteriorWheel = RC.models.cockpit.wheel();
+      exteriorWheel.position.set(-0.12, 0.07, -0.12);
+      exteriorWheel.visible = false;
+      exterior.add(exteriorWheel);
+    }
   }
 
   function sync() {
@@ -2518,6 +2538,10 @@ RC.car = (function () {
        towards the left). Left steer gives a negative steerVis, hence
        the minus sign; the road wheels above use -steerVis in Y. */
     if (wheelSpin) wheelSpin.rotation.z = -steerVis * rack.ratio;
+    if (exteriorWheel) {
+      exteriorWheel.visible = !panels.doorLeft.pivot.visible || !panels.doorRight.pivot.visible;
+      exteriorWheel.userData.wheel.rotation.z = wheelSpin.rotation.z;
+    }
     /* The brake control doubles as reverse once stopped. */
     if (tailLamp) tailLamp.material.emissiveIntensity = braking ? tailBase * 3 : tailBase;
     if (updateLights) updateLights();
@@ -2545,6 +2569,11 @@ RC.car = (function () {
         var e = healthEntry(root, false);
         return e ? e.state : 'ok';
       }
+    },
+    /* The exposed seat follows the sprung body, including pitch and roll. */
+    exposedCabin: function () {
+      return panels && exterior.visible && root.visible &&
+        (!panels.doorLeft.pivot.visible || !panels.doorRight.pivot.visible) ? exterior : null;
     },
     setCockpitView: setCockpitView,
     /* a walker run down: the felt half of the hit (pedestrians.js) */
