@@ -503,7 +503,10 @@ RC.world = (function () {
     return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
   }
 
-  function quadPush(arr, colArr, x1, z1, x2, z2, offset, width) {
+  /* `along` is how far the piece starts from the start of its dashed line,
+     in metres; without it the line is solid. Only quadPush1 and
+     thinLines use it. */
+  function quadPush(arr, colArr, x1, z1, x2, z2, offset, width, along) {
     var dx = x2 - x1, dz = z2 - z1;
     var l = Math.sqrt(dx * dx + dz * dz);
     if (l < 0.001) return;
@@ -513,11 +516,12 @@ RC.world = (function () {
     for (var i = 0; i < n; i++) {
       quadPush1(arr, colArr,
         x1 + dx * (i / n), z1 + dz * (i / n),
-        x1 + dx * ((i + 1) / n), z1 + dz * ((i + 1) / n), offset, width);
+        x1 + dx * ((i + 1) / n), z1 + dz * ((i + 1) / n), offset, width,
+        along === undefined ? along : along + l * i / n);
     }
   }
 
-  function quadPush1(arr, colArr, x1, z1, x2, z2, offset, width) {
+  function quadPush1(arr, colArr, x1, z1, x2, z2, offset, width, along) {
     var dx = x2 - x1, dz = z2 - z1;
     var l = Math.sqrt(dx * dx + dz * dz);
     if (l < 0.001) return;
@@ -536,6 +540,11 @@ RC.world = (function () {
     var wc = paintWear(cx, cz), we = paintWear(ex, ez);
     colArr.push(wa, wa, wa, wb, wb, wb, wc, wc, wc);
     colArr.push(wb, wb, wb, we, we, we, wc, wc, wc);
+    if (!arr.line) return;
+    var s1 = along === undefined ? -1 : along;
+    var s2 = along === undefined ? -1 : along + l;
+    arr.line.push(nx, nz, width, s1, -nx, -nz, width, s1, nx, nz, width, s2);
+    arr.line.push(-nx, -nz, width, s1, -nx, -nz, width, s2, nx, nz, width, s2);
   }
 
   function emitSolid(arr, colArr, sx, sz, ux, uz, usable, offset, width) {
@@ -543,12 +552,116 @@ RC.world = (function () {
     quadPush(arr, colArr, sx, sz, sx + ux * usable, sz + uz * usable, offset, width);
   }
 
-  function emitDashed(arr, colArr, sx, sz, ux, uz, usable, offset, width, dash, gap) {
-    var period = dash + gap;
-    for (var s = 0; s + dash <= usable + 0.001; s += period) {
+  var DASH = 3, DASH_GAP = 6;   /* m */
+
+  function emitDashed(arr, colArr, sx, sz, ux, uz, usable, offset, width) {
+    var period = DASH + DASH_GAP;
+    for (var s = 0; s + DASH <= usable + 0.001; s += period) {
       quadPush(arr, colArr, sx + ux * s, sz + uz * s,
-        sx + ux * (s + dash), sz + uz * (s + dash), offset, width);
+        sx + ux * (s + DASH), sz + uz * (s + DASH), offset, width, s);
+      /* thinLines needs the gap too, to blend it with the dashes far away */
+      if (arr.line && s + period + DASH <= usable + 0.001) {
+        quadPush1(arr, colArr, sx + ux * (s + DASH), sz + uz * (s + DASH),
+          sx + ux * (s + period), sz + uz * (s + period), offset, width, s + DASH);
+      }
     }
+  }
+
+  /* Weak computers draw few pixels and no antialiasing: far off, a painted
+     line gets thinner than a pixel and breaks into pieces. There it is
+     drawn at least LINE_PX wide and as much fainter, and dashes shorter
+     than a pixel melt into an even line. Needs the `line` attribute:
+     direction to this side of the line (x, z), width, metres along it. */
+  var LINE_PX = 1.5;
+
+  function thinLines(mat, mesh) {
+    var size = { value: new THREE.Vector4(0, 0, 1, 1) };
+    mat.transparent = true;
+    mat.forceSinglePass = true;   /* else both sides are drawn, one after the other */
+    mesh.renderOrder = -1;   /* below the see-through shadows on the road */
+    mesh.onBeforeRender = function (renderer) {
+      renderer.getCurrentViewport(size.value);
+      mat.uniformsNeedUpdate = true;
+    };
+    mat.onBeforeCompile = function (shader) {
+      shader.uniforms.lineView = size;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', [
+          '#include <common>',
+          'attribute vec4 line;',
+          'uniform vec4 lineView;',
+          'varying float vLineAlpha;',
+          'varying float vLineAlong;'].join('\n'))
+        .replace('#include <begin_vertex>', [
+          '#include <begin_vertex>',
+          'vLineAlpha = 1.0;',
+          'vLineAlong = line.w;',
+          'vec3 across = vec3(line.x, 0.0, line.y);',
+          'mat4 toClip = projectionMatrix * modelViewMatrix;',
+          'vec4 at = toClip * vec4(position, 1.0);',
+          'if (at.w > 2.0) {',
+          /* how far one metre across and one along move on the screen */
+          '  vec4 a = toClip * vec4(across, 0.0);',
+          '  vec4 b = toClip * vec4(-line.y, 0.0, line.x, 0.0);',
+          '  vec2 px = lineView.zw * 0.5 / (at.w * at.w);',
+          '  vec2 wide = (a.xy * at.w - at.xy * a.w) * px;',
+          '  vec2 run = (b.xy * at.w - at.xy * b.w) * px;',
+          '  float perMetre = abs(wide.x * run.y - wide.y * run.x) / max(length(run), 1e-6);',
+          '  float drawn = clamp(' + LINE_PX.toFixed(2) + ' / max(perMetre, 1e-4), line.z, line.z * 100.0);',
+          '  vLineAlpha = line.z / drawn;',
+          '  transformed += across * (drawn - line.z) * 0.5;',
+          '}'].join('\n'));
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', [
+          '#include <common>',
+          'varying float vLineAlpha;',
+          'varying float vLineAlong;',
+          /* metres of paint between the start of the line and s */
+          'float linePaint(float s) {',
+          '  return floor(s / ' + (DASH + DASH_GAP).toFixed(1) + ') * ' + DASH.toFixed(1) +
+            ' + min(mod(s, ' + (DASH + DASH_GAP).toFixed(1) + '), ' + DASH.toFixed(1) + ');',
+          '}'].join('\n'))
+        .replace('#include <color_fragment>', [
+          '#include <color_fragment>',
+          'float lineStep = max(fwidth(vLineAlong), 0.01);',
+          'diffuseColor.a *= vLineAlpha;',
+          'if (vLineAlong > -0.5) {',
+          '  diffuseColor.a *= (linePaint(vLineAlong + lineStep * 0.5) -',
+          '    linePaint(vLineAlong - lineStep * 0.5)) / lineStep;',
+          '}',
+          'if (diffuseColor.a < 0.01) discard;'].join('\n'));
+    };
+  }
+
+  /* quadPush1 writes six corners for each half metre. Let a piece use the
+     end of the piece before it: a third of the corners to compute. */
+  function shareCorners(geo) {
+    var names = Object.keys(geo.attributes), from = geo.attributes;
+    var count = from.position.count, keep = [], index = [], end = null;
+    function same(i, j) {
+      return names.every(function (n) {
+        var a = from[n], k = a.itemSize;
+        for (var c = 0; c < k; c++) {
+          if (Math.abs(a.array[i * k + c] - a.array[j * k + c]) > 0.0005) return false;
+        }
+        return true;
+      });
+    }
+    function add(i) { keep.push(i); return keep.length - 1; }
+    for (var i = 0; i < count; i += 6) {
+      var joined = end && same(i, keep[end[0]]) && same(i + 1, keep[end[1]]);
+      var a = joined ? end[0] : add(i), b = joined ? end[1] : add(i + 1);
+      end = [add(i + 2), add(i + 4)];
+      index.push(a, b, end[0], b, end[1], end[0]);
+    }
+    names.forEach(function (n) {
+      var k = from[n].itemSize, out = new Float32Array(keep.length * k);
+      keep.forEach(function (v, at) {
+        for (var c = 0; c < k; c++) out[at * k + c] = from[n].array[v * k + c];
+      });
+      geo.setAttribute(n, new THREE.BufferAttribute(out, k));
+    });
+    geo.setIndex(index);
   }
 
   function markingsMesh(arr, colArr, color) {
@@ -564,6 +677,11 @@ RC.world = (function () {
     });
     var m = new THREE.Mesh(geo, mat);
     m.receiveShadow = true;
+    if (arr.line) {
+      geo.setAttribute('line', new THREE.Float32BufferAttribute(arr.line, 4));
+      shareCorners(geo);
+      thinLines(mat, m);
+    }
     return m;
   }
 
@@ -825,6 +943,11 @@ RC.world = (function () {
 
   function buildMarkings(roadsGroup) {
     var white = [], yellow = [], colWhite = [], colYellow = [];
+    var core = RC.core;
+    if (core && core.weak && core.renderer && core.renderer.capabilities.isWebGL2) {
+      white.line = [];
+      yellow.line = [];
+    }
     /* Both interchanges meet the west edge of the north-south highway.
        Clip each ramp stripe there and leave the shoulder open between
        the two intersections. The paired semicircles share this opening. */
@@ -888,23 +1011,23 @@ RC.world = (function () {
       if (usable < 2) continue;
       var sx = a.x + ux * offA, sz = a.z + uz * offA;
       if (e.class === 'street') {
-        emitDashed(white, colWhite, sx, sz, ux, uz, usable, 0, 0.15, 3, 6);
+        emitDashed(white, colWhite, sx, sz, ux, uz, usable, 0, 0.15);
         emitSolid(white, colWhite, sx, sz, ux, uz, usable, 5.9, 0.15);
         emitSolid(white, colWhite, sx, sz, ux, uz, usable, -5.9, 0.15);
       } else if (e.class === 'arterial') {
         emitSolid(yellow, colYellow, sx, sz, ux, uz, usable, 0.16, 0.12);
         emitSolid(yellow, colYellow, sx, sz, ux, uz, usable, -0.16, 0.12);
-        emitDashed(white, colWhite, sx, sz, ux, uz, usable, 3.5, 0.15, 3, 6);
-        emitDashed(white, colWhite, sx, sz, ux, uz, usable, -3.5, 0.15, 3, 6);
+        emitDashed(white, colWhite, sx, sz, ux, uz, usable, 3.5, 0.15);
+        emitDashed(white, colWhite, sx, sz, ux, uz, usable, -3.5, 0.15);
         emitSolid(white, colWhite, sx, sz, ux, uz, usable, 7, 0.15);
         emitSolid(white, colWhite, sx, sz, ux, uz, usable, -7, 0.15);
       } else if (e.class === 'country') {
-        emitDashed(white, colWhite, sx, sz, ux, uz, usable, 0, 0.15, 3, 6);
+        emitDashed(white, colWhite, sx, sz, ux, uz, usable, 0, 0.15);
       } else if (e.class === 'highway') {
         emitSolid(yellow, colYellow, sx, sz, ux, uz, usable, 0.16, 0.12);
         emitSolid(yellow, colYellow, sx, sz, ux, uz, usable, -0.16, 0.12);
-        emitDashed(white, colWhite, sx, sz, ux, uz, usable, 3.5, 0.15, 3, 6);
-        emitDashed(white, colWhite, sx, sz, ux, uz, usable, -3.5, 0.15, 3, 6);
+        emitDashed(white, colWhite, sx, sz, ux, uz, usable, 3.5, 0.15);
+        emitDashed(white, colWhite, sx, sz, ux, uz, usable, -3.5, 0.15);
         var ga = openings[e.a], gb = openings[e.b];
         var from = ga ? ga.outer : offA, to = gb ? len - gb.outer : len - offB;
         emitSolid(white, colWhite, a.x + ux * from, a.z + uz * from, ux, uz, to - from, shoulder, 0.15);
