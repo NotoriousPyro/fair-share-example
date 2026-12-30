@@ -861,6 +861,7 @@ RC.police = (function () {
     v.swerve = 0;
     v.swerveTarget = 0;
     v.myEdge = v.edge;
+    v.turn = null;   /* direct mode owns the car — no frozen curve */
   }
 
   /* Off-road entry has a 2 m hysteresis band. Once direct, a cruiser
@@ -937,6 +938,7 @@ RC.police = (function () {
     v.directRoadDist = 0;
     v.directRoadClass = null;
     v.prevYaw = null;
+    v.turn = null;   /* graph resume starts fresh — no stale curve */
     placeImmediate(v);
     if (v.mesh) {
       v.mesh.rotation.x = 0;
@@ -1115,7 +1117,10 @@ RC.police = (function () {
 
   /* Traffic moves the cruisers and picks a random edge at each node;
      after each arrival we re-point them along the shortest path to the
-     player, so the chase follows the road graph toward them. */
+     player, so the chase follows the road graph toward them. The
+     re-point goes through traffic's redirectTurn, which rebuilds the
+     corner curve from the current pose — the cruiser drives the turn
+     instead of snapping to the new edge. */
   function steerCruisers(pp) {
     var target = nearestNode(pp);
     if (!target) return;
@@ -1127,10 +1132,21 @@ RC.police = (function () {
       var atNode = v.dir > 0 ? v.edge.a : v.edge.b;
       var next = nextEdgeToward(atNode, target, pp);
       if (next) {
-        v.edge = next.edge;
-        v.dir = next.dir;
-        v.progress = 0;
+        if (next.edge.a === v.edge.a && next.edge.b === v.edge.b &&
+            next.dir === v.dir) {
+          /* traffic's own choice already aims at the player — keep its
+             edge object so the arrival is not re-triggered every frame */
+          v.myEdge = v.edge;
+          continue;
+        }
         v.myEdge = next.edge;
+        if (RC.traffic && typeof RC.traffic.redirectTurn === 'function') {
+          RC.traffic.redirectTurn(v, next.edge, next.dir);
+        } else {
+          v.edge = next.edge;
+          v.dir = next.dir;
+          v.progress = 0;
+        }
       }
     }
   }
