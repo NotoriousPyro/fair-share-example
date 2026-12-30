@@ -135,7 +135,7 @@ RC.roads = (function () {
     return mesh;
   }
 
-  /* Flat quad ribbon from (ax,az) to (bx,bz), width w, at height y,
+  /* Solid ribbon from (ax,az) to (bx,bz), width w, at height y,
      shifted sideways by offset (positive = left of a->b). */
   function ribbon(ax, az, bx, bz, w, y, material, offset) {
     var dx = bx - ax;
@@ -144,23 +144,11 @@ RC.roads = (function () {
     if (len < 0.001) return null;
     var nx = -dz / len;
     var nz = dx / len;
-    var hw = w / 2;
     var off = offset || 0;
-    var ox = nx * off;
-    var oz = nz * off;
-    var geo = new THREE.BufferGeometry();
-    var verts = new Float32Array([
-      ax + nx * hw + ox, y, az + nz * hw + oz,
-      ax - nx * hw + ox, y, az - nz * hw + oz,
-      bx + nx * hw + ox, y, bz + nz * hw + oz,
-      bx - nx * hw + ox, y, bz - nz * hw + oz
-    ]);
-    geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
-    geo.setIndex([0, 2, 1, 1, 2, 3]);
-    geo.computeVertexNormals();
-    var mesh = new THREE.Mesh(geo, material);
-    mesh.receiveShadow = true;
-    return mesh;
+    /* Close exposed edges down to grade without changing the surface
+       height or footprint at intersections. */
+    return boxAt(w, y, len, material, (ax + bx) / 2 + nx * off, y / 2,
+      (az + bz) / 2 + nz * off, Math.atan2(dx, dz));
   }
 
   function boxAt(w, h, d, material, x, y, z, rotY) {
@@ -703,8 +691,8 @@ RC.roads = (function () {
         var ew = widthOf(list[i].edge.class);
         if (ew > bestW) { bestW = ew; bestCls = list[i].edge.class; }
       }
-      var patch = boxAt(side, 0.02, side, matFor(bestCls),
-        n.x, PATCH_Y - 0.01, n.z, 0);
+      var patch = boxAt(side, PATCH_Y, side, matFor(bestCls),
+        n.x, PATCH_Y / 2, n.z, 0);
       patch.userData = { kind: 'intersection', node: pid, size: side, class: bestCls };
       group.add(patch);
       counts.patches++;

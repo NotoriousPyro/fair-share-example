@@ -447,7 +447,13 @@ RC.app = (function () {
           20,
           cz + Math.sin(menuAngle + Math.PI) * 65
         );
-        cam.lookAt(cx, lookY, cz);
+        /* Keep verticals parallel at the edges of the orbit. Shift the
+           lens down to frame the same junction as the old downward tilt.
+           The play FOV restore rebuilds the projection on menu exit. */
+        cam.lookAt(cx, cam.position.y, cz);
+        var projection = cam.projectionMatrix;
+        projection.elements[9] = (lookY - cam.position.y) / 65 * projection.elements[5];
+        cam.projectionMatrixInverse.copy(projection).invert();
       }
       RC.traffic.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
