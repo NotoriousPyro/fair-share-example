@@ -35,6 +35,7 @@ RC.hud = (function () {
   var speedNeedle = null;
   var speedArc = null;
   var speedGauge = null;
+  var gaugeMaxKmh = 220;
   var mapCanvas = null;
   var mapContext = null;
   var lastMapDraw = 0;
@@ -213,6 +214,16 @@ RC.hud = (function () {
   }
 
   function buildGauge(dash) {
+    /* Full scale mirrors the cockpit dial: at least 220 km/h, because
+       with both engine tiers the car tops out near 209 and the gauge is
+       built before any purchase, so the derived value alone would pin
+       the needle at top speed. */
+    gaugeMaxKmh = 220;
+    if (RC.data && RC.data.tuning && RC.data.tuning.car &&
+        RC.data.tuning.car.maxSpeed) {
+      gaugeMaxKmh = Math.max(220,
+        Math.ceil(RC.data.tuning.car.maxSpeed * 3.6 / 20) * 20);
+    }
     speedGauge = svgEl('svg', {
       viewBox: '0 0 160 140',
       'class': 'speedo',
@@ -234,8 +245,11 @@ RC.hud = (function () {
     });
     speedGauge.appendChild(speedArc);
 
-    for (var i = 0; i <= 8; i++) {
-      var degrees = -120 + i * 30;
+    /* Ticks every 20 km/h, long every 40 — the same marking step the
+       cockpit dial face uses above 160 full scale. */
+    var majorKmh = gaugeMaxKmh > 160 ? 40 : 20;
+    for (var i = 0; i * (majorKmh / 2) <= gaugeMaxKmh; i++) {
+      var degrees = -120 + (i * (majorKmh / 2) / gaugeMaxKmh) * 240;
       var angle = degrees * Math.PI / 180;
       var inner = i % 2 === 0 ? 48 : 52;
       speedGauge.appendChild(svgEl('line', {
@@ -246,12 +260,12 @@ RC.hud = (function () {
         'class': 'speedo-tick'
       }));
     }
-    /* Needle before labels: at 0/60/120 km/h the needle points straight
-       at a label, and drawing it on top obscured the label text. Labels
-       carry a dark stroke outline (paint-order: stroke) so they stay
-       readable over the needle. Label y-center is 90, matching the
-       needle pivot and tick origin — the old 93 sat the labels ~4
-       degrees off the needle direction. */
+    /* Needle before labels: at a labelled speed the needle points
+       straight at a label, and drawing it on top obscured the label
+       text. Labels carry a dark stroke outline (paint-order: stroke)
+       so they stay readable over the needle. Label y-center is 90,
+       matching the needle pivot and tick origin — the old 93 sat the
+       labels ~4 degrees off the needle direction. */
     speedNeedle = svgEl('line', {
       x1: 80,
       y1: 90,
@@ -261,16 +275,16 @@ RC.hud = (function () {
       transform: 'rotate(-120 80 90)'
     });
     speedGauge.appendChild(speedNeedle);
-    [['0', -120], ['60', 0], ['120', 120]].forEach(function (item) {
-      var angle = item[1] * Math.PI / 180;
+    for (var lv = 0; lv <= gaugeMaxKmh; lv += majorKmh) {
+      var langle = (-120 + (lv / gaugeMaxKmh) * 240) * Math.PI / 180;
       var label = svgEl('text', {
-        x: 80 + Math.sin(angle) * 39,
-        y: 90 - Math.cos(angle) * 39,
+        x: 80 + Math.sin(langle) * 39,
+        y: 90 - Math.cos(langle) * 39,
         'class': 'speedo-text'
       });
-      label.textContent = item[0];
+      label.textContent = String(lv);
       speedGauge.appendChild(label);
-    });
+    }
     speedGauge.appendChild(svgEl('circle', {
       cx: 80,
       cy: 90,
@@ -955,7 +969,7 @@ RC.hud = (function () {
       openControls();
     }
     var kmh = Math.round(Math.abs(carState.speed) * 3.6);
-    var fraction = Math.max(0, Math.min(1, kmh / 120));
+    var fraction = Math.max(0, Math.min(1, kmh / gaugeMaxKmh));
     speedEl.textContent = String(kmh);
     speedNeedle.setAttribute('transform', 'rotate(' + (-120 + fraction * 240) + ' 80 90)');
     speedArc.setAttribute('stroke-dashoffset', String(100 - fraction * 100));
