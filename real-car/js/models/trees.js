@@ -20,6 +20,46 @@ RC.models.trees = (function () {
     return n - Math.floor(n);
   }
 
+  /* One picture for every tree: broad leaves on the left half, needles on
+   * the right, and an opaque white corner for the plain wood. */
+  var foliage = null;
+  function foliageTexture() {
+    if (foliage) return foliage;
+    var canvas = document.createElement('canvas');
+    canvas.width = 512; canvas.height = 256;
+    var ctx = canvas.getContext('2d');
+    function tone(v) { var g = Math.round(150 + v * 105); return 'rgb(' + g + ',' + g + ',' + g + ')'; }
+    for (var i = 0; i < 150; i++) {
+      var a = hash(i, 1) * Math.PI * 2, d = Math.sqrt(hash(i, 2)) * 104;
+      ctx.save();
+      ctx.translate(128 + Math.cos(a) * d, 128 + Math.sin(a) * d);
+      ctx.rotate(hash(i, 3) * Math.PI * 2);
+      ctx.fillStyle = tone(hash(i, 4));
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 15, 7.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = tone(0);
+    ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(384, 250); ctx.lineTo(384, 14); ctx.stroke();
+    for (var n = 0; n < 84; n++) {
+      var y = 246 - (n >> 1) * 5.4, side = n % 2 ? 1 : -1;
+      var reach = (26 + 82 * (y / 256)) * (0.75 + hash(n, 5) * 0.25);
+      ctx.strokeStyle = tone(hash(n, 6));
+      ctx.lineWidth = 5.5;
+      ctx.beginPath(); ctx.moveTo(384, y);
+      ctx.lineTo(384 + side * reach, y - reach * 0.42); ctx.stroke();
+    }
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, 14, 14);
+    foliage = new THREE.CanvasTexture(canvas);
+    foliage.colorSpace = THREE.SRGBColorSpace;
+    foliage.anisotropy = 4;
+    return foliage;
+  }
+
   function tree(variant, x, z) {
     variant = Math.abs(Math.floor(Number(variant) || 0)) % names.length;
     if (!Number.isFinite(x) || !Number.isFinite(z)) { x = ++treeCount; z = 23.9; }
@@ -66,8 +106,15 @@ RC.models.trees = (function () {
     if (!conifer) cluster(lean * 0.65, h * 0.74, 0, w * 0.57, h * 0.18, w * 0.62);
     if (!conifer) cluster(lean, h * 0.89, 0, w * 0.52, h * 0.11, w * 0.53);
 
+    /* Weak machines: one plain Lambert shape, same outline, at any distance. */
+    var plain = !!(RC.core && RC.core.weak), plainMesh = null;
+
     function level(band) {
-      var positions = [], normals = [], colors = [], indices = [];
+      if (plain) {
+        band = 2;
+        if (plainMesh) return plainMesh.clone();
+      }
+      var positions = [], normals = [], colors = [], indices = [], uvs = [];
       function append(geo, tint) {
         var p = geo.attributes.position, n = geo.attributes.normal;
         var offset = positions.length / 3;
@@ -75,6 +122,7 @@ RC.models.trees = (function () {
           positions.push(p.getX(j), p.getY(j), p.getZ(j));
           normals.push(n.getX(j), n.getY(j), n.getZ(j));
           colors.push(tint.r, tint.g, tint.b);
+          uvs.push(0.01, 0.98);
         }
         var count = geo.index ? geo.index.count : p.count;
         for (var k = 0; k < count; k++) indices.push(offset + (geo.index ? geo.index.getX(k) : k));
@@ -94,30 +142,90 @@ RC.models.trees = (function () {
         geo.translate(p.x, p.y, p.z);
         append(geo, wood);
       });
-      if (conifer) {
-        var tip = new THREE.ConeGeometry(w * 0.22, h * 0.19, band === 2 ? 5 : 8);
-        tip.translate(lean, h * 0.92, 0);
-        append(tip, shade.clone().lerp(light, 0.35 + treeTint));
-      }
-      clusters.forEach(function (c, index) {
-        var hue = hash(index + x, z + 12);
-        function leaves(dx, dy, dz, radius, detail, tone) {
-          var geo = new THREE.IcosahedronGeometry(1, detail);
-          geo.rotateY(hue * Math.PI * 2);
-          geo.scale(c.rx * radius, c.ry * radius, c.rz * radius);
-          geo.translate(c.x + dx, c.y + dy, c.z + dz);
-          append(geo, shade.clone().lerp(light, tone * 0.7 + treeTint));
+      /* A leaf card seen from both sides, lit as part of the round crown. */
+      function card(center, right, up, out, tint, u) {
+        var offset = positions.length / 3;
+        for (var j = 0; j < 4; j++) {
+          var sx = j === 1 || j === 2 ? 1 : -1, sy = j > 1 ? 1 : -1;
+          positions.push(center.x + right.x * sx + up.x * sy,
+            center.y + right.y * sx + up.y * sy, center.z + right.z * sx + up.z * sy);
+          normals.push(out.x, out.y, out.z);
+          colors.push(tint.r, tint.g, tint.b);
+          uvs.push(u + (sx > 0 ? 0.49 : 0.01), sy > 0 ? 0.99 : 0.01);
         }
-        leaves(0, 0, 0, 1, band === 2 ? 0 : 1, hue);
-        if (band === 0) {
-          for (var l = 0; l < 4; l++) {
-            var azimuth = hue * 6.28 + l * 1.58;
-            leaves(Math.cos(azimuth) * c.rx * 0.53,
-              c.ry * (hash(index + l, x) - 0.2) * 0.64,
-              Math.sin(azimuth) * c.rz * 0.53, 0.56, 0, hash(l + x, z + index));
+        indices.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3,
+          offset + 2, offset + 1, offset, offset + 3, offset + 2, offset);
+      }
+      var out = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
+      var center = new THREE.Vector3(), dark = shade.clone().multiplyScalar(0.55);
+      if (plain && conifer) {
+        for (var q = 0; q < 6; q++) {
+          var up6 = q / 5, high = h * 0.26;
+          var skirt = new THREE.ConeGeometry(w * (1.25 - up6 * 0.95), high, 7, 1, true);
+          skirt.rotateY(q * 1.3);
+          skirt.translate(lean * (0.2 + up6 * 0.7), h * (0.17 + up6 * 0.57) + high / 2, 0);
+          append(skirt, shade.clone().lerp(light, up6 * 0.35 + treeTint));
+        }
+      } else if (plain) {
+        clusters.forEach(function (c, index) {
+          var blob = new THREE.IcosahedronGeometry(1, 0);
+          blob.rotateY(index * 2.1);
+          blob.scale(c.rx * 1.08, c.ry * 1.08, c.rz * 1.08);
+          blob.translate(c.x, c.y, c.z);
+          append(blob, shade.clone().lerp(light, hash(index + x, z + 12) * 0.6 + treeTint));
+        });
+      } else if (conifer) {
+        var tiers = 17;
+        for (var t = 0; t < tiers; t++) {
+          var f = t / (tiers - 1), boughs = Math.round(11 - f * 6);
+          var length = w * (1.12 * (1 - f) + 0.16), level0 = h * (0.17 + f * 0.76);
+          for (var b = 0; b < boughs; b++) {
+            var r1 = hash(x + t * 3.1, z + b * 1.7), r2 = hash(z + b * 2.3, x + t);
+            var turn = (b + r1 * 0.7) / boughs * Math.PI * 2 + t * 1.3;
+            var half = length * (0.42 + r2 * 0.13);
+            var droop = 0.3 - f * 0.5 + (r1 - 0.5) * 0.2;
+            up.set(Math.cos(turn), -droop, Math.sin(turn)).normalize().multiplyScalar(half);
+            right.set(-Math.sin(turn), (r2 - 0.5) * 0.7, Math.cos(turn))
+              .normalize().multiplyScalar(half * 0.62);
+            center.set(lean * level0 / h + up.x, level0 + up.y, up.z);
+            out.set(up.x, half * 0.9, up.z).normalize();
+            card(center, right, up, out,
+              shade.clone().lerp(light, r1 * 0.6 + treeTint), 0.5);
           }
         }
-      });
+        for (var s = 0; s < 3; s++) {
+          var side = s * Math.PI / 3;
+          center.set(lean, h * 0.95, 0);
+          up.set(0, h * 0.075, 0);
+          right.set(Math.cos(side) * 0.3, 0, Math.sin(side) * 0.3);
+          out.set(-Math.sin(side), 0.6, Math.cos(side)).normalize();
+          card(center, right, up, out, shade.clone().lerp(light, 0.4 + treeTint), 0.5);
+        }
+      } else {
+        clusters.forEach(function (c, index) {
+          var core = new THREE.IcosahedronGeometry(1, 0);
+          core.scale(c.rx * 0.6, c.ry * 0.6, c.rz * 0.6);
+          core.translate(c.x, c.y, c.z);
+          append(core, dark);
+          for (var l = 0; l < 30; l++) {
+            var r1 = hash(x + index * 5.3, z + l * 1.9), r2 = hash(z + l * 3.7, x + index);
+            var cy = 1 - 2 * (l + 0.5) / 30, ring = Math.sqrt(1 - cy * cy);
+            var turn = l * 2.39996 + r1;
+            out.set(Math.cos(turn) * ring, cy, Math.sin(turn) * ring);
+            var depth = 0.72 + r2 * 0.26;
+            center.set(c.x + out.x * c.rx * depth, c.y + out.y * c.ry * depth,
+              c.z + out.z * c.rz * depth);
+            up.set(r1 - 0.5, r2 - 0.5, hash(l, index + x) - 0.5).normalize();
+            right.crossVectors(up, out).normalize();
+            up.crossVectors(out, right).addScaledVector(out, r1 - 0.5).normalize();
+            var half = w * (0.17 + r2 * 0.06);
+            right.multiplyScalar(half); up.multiplyScalar(half);
+            var tone = 0.3 + cy * 0.3 + (r1 - 0.5) * 0.4 + treeTint;
+            out.y += 0.35; out.normalize();
+            card(center, right, up, out, shade.clone().lerp(light, tone), 0);
+          }
+        });
+      }
       if (variant === 2 && band === 0) {
         var fruit = new THREE.Color(0xb65339);
         clusters.forEach(function (c) {
@@ -133,12 +241,15 @@ RC.models.trees = (function () {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
       geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
       geo.setIndex(indices);
-      var mat = band === 2 ? new THREE.MeshLambertMaterial({ vertexColors: true }) :
-        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
+      var skin = plain ? null : foliageTexture();
+      var mat = plain ? new THREE.MeshLambertMaterial({ vertexColors: true }) : band === 2 ? new THREE.MeshLambertMaterial({ vertexColors: true, map: skin, alphaTest: 0.4 }) :
+        new THREE.MeshStandardMaterial({ vertexColors: true, map: skin, alphaTest: 0.4, roughness: 0.94 });
       var mesh = new THREE.Mesh(geo, mat);
       mesh.rotation.y = angle;
       mesh.castShadow = mesh.receiveShadow = true;
+      if (plain) plainMesh = mesh;
       return mesh;
     }
     var lod = new THREE.LOD();
