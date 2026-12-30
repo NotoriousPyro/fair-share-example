@@ -90,6 +90,10 @@ RC.police = (function () {
   var OFF_ROAD = 10;          /* m from the centerline: beyond this, no limit */
   var OFF_ROAD_FOOT = 4;      /* m: on foot the pavement is already out of reach of the lanes */
   var FOOT_DIRECT = 40;       /* m: this close to a walker, cruisers drive straight at them */
+  var DRIVE_DIRECT = 45;      /* m: off-road player, only cruisers this close leave the road (road preferred farther out) */
+  var VERGE_RD = 4;           /* m from the centerline: past this a driving player is off the lanes (on the verge) */
+  var VERGE_DIRECT = 25;      /* m: player on the verge, cruisers this close commit to intercept instead of driving past */
+  var SPAWN_REPOINT = 60;     /* m: a spawn pointed away from a player this close re-points at once */
   var GAP_MIN = 6;            /* m: never close on same-lane traffic below this */
   var GAP_FULL = 14;          /* m: beyond this the pursuit excess applies fully */
   var BLOCK_STARS = 3;        /* stars at which cruisers block ahead of the player */
@@ -554,6 +558,13 @@ RC.police = (function () {
     };
     placeImmediate(v);
     v.myEdge = spot.edge;
+    /* a spawn pointed away from a close player re-points at once instead of
+       driving to the far node first (road preferred, but commit when close) */
+    var sdx = pp.x - v.x, sdz = pp.z - v.z;
+    if (sdx * sdx + sdz * sdz < SPAWN_REPOINT * SPAWN_REPOINT &&
+        v.fx * sdx + v.fz * sdz < 0) {
+      v.myEdge = null;
+    }
     cruisers.push(v);
     var list = RC.traffic && RC.traffic.vehicles;
     if (list) list.push(v);
@@ -923,20 +934,42 @@ RC.police = (function () {
     var nr = RC.world.nearestRoad(pp);
     if (!nr) return;
     var limit = onFoot() ? OFF_ROAD_FOOT : OFF_ROAD;
+    var foot = onFoot();
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;
-      /* close to a walker the cruiser leaves its lane, on the road too */
       var wx = v.x - pp.x, wz = v.z - pp.z;
-      var off = nr.dist > limit ||
-        (onFoot() && wx * wx + wz * wz < FOOT_DIRECT * FOOT_DIRECT);
+      var d2 = wx * wx + wz * wz;
+      var off, farOffroad = false;
+      if (foot) {
+        /* close to a walker the cruiser leaves its lane, on the road too */
+        off = nr.dist > limit || d2 < FOOT_DIRECT * FOOT_DIRECT;
+      } else {
+        /* road preferred: an off-road player draws only cruisers that are
+           close; farther ones stay on the graph and route toward his node */
+        /* also from the piece of road beside him: a player who waits deep
+           in a field is out of range of every road, but not out of reach */
+        var ex = v.x - nr.point.x, ez = v.z - nr.point.z;
+        var nearOffroad = nr.dist > limit &&
+          (d2 < DRIVE_DIRECT * DRIVE_DIRECT ||
+           ex * ex + ez * ez < DRIVE_DIRECT * DRIVE_DIRECT);
+        /* alongside on the verge: close cruisers commit to intercept
+           instead of driving past (wider keep range once direct, so a
+           faster player does not make them flap on and off the road) */
+        var vergeRange = v.directPursuit ? VERGE_DIRECT * 1.5 : VERGE_DIRECT;
+        var nearVerge = nr.dist > VERGE_RD && nr.dist <= limit &&
+          d2 < vergeRange * vergeRange;
+        off = nearOffroad || nearVerge;
+        var keep = nr.dist + DRIVE_DIRECT * 1.4;
+        farOffroad = nr.dist > limit && d2 > keep * keep;
+      }
       if (!v.directPursuit) {
         if (off) attachDirect(v);
       } else if (off) {
         v.directMode = 'intercept';
         v.directRejoinDir = 0;
         v.directRejoinEdge = '';
-      } else if (nr.dist < limit - 2) {
+      } else if (farOffroad || nr.dist < limit - 2) {
         v.directMode = 'return';
       }
     }
@@ -1187,6 +1220,15 @@ RC.police = (function () {
      instead of snapping to the new edge. */
   function steerCruisers(pp) {
     var target = nearestNode(pp);
+    /* a car waiting off the road: drive the piece of road beside it, where
+       a cruiser can leave the road, not only to the nearest crossing */
+    var beside = null;
+    var nr = !onFoot() && RC.world && typeof RC.world.nearestRoad === 'function' ?
+      RC.world.nearestRoad(pp) : null;
+    if (nr && nr.edge && nr.dist > OFF_ROAD) {
+      beside = findEdge(nr.edge[0], nr.edge[1]);
+      if (beside) target = beside.oneWay || nr.t < 0.5 ? beside.a : beside.b;
+    }
     if (!target) return;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
@@ -1194,7 +1236,10 @@ RC.police = (function () {
       if (v.edge === v.myEdge) continue;
       v.myEdge = v.edge;
       var atNode = v.dir > 0 ? v.edge.a : v.edge.b;
-      var next = nextEdgeToward(atNode, target, pp);
+      var next = null;
+      if (beside && atNode === beside.a) next = { edge: beside, dir: 1 };
+      else if (beside && atNode === beside.b && !beside.oneWay) next = { edge: beside, dir: -1 };
+      else next = nextEdgeToward(atNode, target, pp);
       if (next) {
         if (next.edge.a === v.edge.a && next.edge.b === v.edge.b &&
             next.dir === v.dir) {
