@@ -294,7 +294,52 @@ RC.models.characters = (function () {
     } else if (RC.models.nature && typeof RC.models.nature.friend === 'function') {
       group = RC.models.nature.friend(variant);
     }
+    if (height > 0 && packedAvailable()) teenShape(group, TEEN_SHAPE[i]);
     return scaleToHeight(group, height);
+  }
+
+  /* A child is not a small adult: the head is large and the legs short.
+   * neck and hip as parts of the height, head = size of the head,
+   * legs = length of the legs. */
+  var TEEN_SHAPE = [
+    { neck: 0.80, hip: 0.44, head: 0.74, legs: 1.14 },
+    { neck: 0.79, hip: 0.42, head: 0.72, legs: 1.18 },
+    { neck: 0.84, hip: 0.46, head: 0.86, legs: 1.06 }
+  ];
+  function teenShape(group, shape) {
+    group.updateMatrixWorld(true);
+    var box = new THREE.Box3().setFromObject(group), h = box.max.y - box.min.y;
+    var neck = box.min.y + shape.neck * h, hip = box.min.y + shape.hip * h;
+    var v = new THREE.Vector3(), back = new THREE.Matrix4();
+    var cx = 0, cz = 0, n = 0;
+    function each(fn) {
+      group.traverse(function (o) {
+        if (!o.isMesh || !o.geometry.attributes.position) return;
+        var p = o.geometry.attributes.position;
+        for (var k = 0; k < p.count; k++) fn(o, p, k, v.fromBufferAttribute(p, k).applyMatrix4(o.matrixWorld));
+      });
+    }
+    group.traverse(function (o) { if (o.isMesh) o.geometry = o.geometry.clone(); });
+    each(function (o, p, k, w) {
+      if (Math.abs(w.y - neck) < 0.03 * h) { cx += w.x; cz += w.z; n++; }
+    });
+    if (n) { cx /= n; cz /= n; }
+    each(function (o, p, k, w) {
+      if (w.y > neck) {
+        /* blend over the neck so no step shows */
+        var t = Math.min(1, (w.y - neck) / (0.04 * h));
+        var s = 1 + (shape.head - 1) * t * t * (3 - 2 * t);
+        w.x = cx + (w.x - cx) * s; w.z = cz + (w.z - cz) * s;
+        w.y = neck + (w.y - neck) * shape.head;
+      } else if (w.y < hip) w.y = hip - (hip - w.y) * shape.legs;
+      w.applyMatrix4(back.copy(o.matrixWorld).invert());
+      p.setXYZ(k, w.x, w.y, w.z);
+    });
+    group.traverse(function (o) {
+      if (o.isMesh) { o.geometry.computeBoundingBox(); o.geometry.computeBoundingSphere(); }
+    });
+    var low = new THREE.Box3().setFromObject(group).min.y - box.min.y;
+    group.children.forEach(function (c) { c.position.y -= low; });
   }
 
   return { dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid };
