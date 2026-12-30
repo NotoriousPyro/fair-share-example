@@ -1,8 +1,9 @@
-/* Run on a fresh game page with look real-car/index.html --js real-car/tools/junction-deadlock.js
+/* Run with look real-car/index.html --js real-car/tools/junction-deadlock.js on five fresh pages.
+ * Each page covers 12 C23 and 2 N17 runs. Evaluate all 60 and 10 before calling a fix.
  * Advances traffic and signals only. Reload afterwards to resume normal play.
- * Each reset continues the game's seeded traffic stream. */
+ * To replay, use the same viewport and set skip to the reported value. */
 (() => {
-  const hz = 20, seconds = 600, runs = 3;
+  const hz = 20, seconds = 600, runs = 12;
   const traffic = RC.traffic, lights = RC.world.lightState;
   let tick = 0;
 
@@ -58,10 +59,13 @@
 
   try {
     RC.world.lightState = (id, dir) => lights(id, dir, tick * 1000 / hz);
-    const lines = [];
+    // Identical fresh pages otherwise replay the same seeded fleet.
+    const skip = Math.floor(Math.random() * 64);
+    for (let i = 0; i < skip; i++) traffic.reset();
+    const lines = ['Traffic resets skipped: ' + skip];
     for (let run = 1; run <= runs; run++) {
       lines.push(run + ' ' + observe('C23', -300, -400));
-      lines.push(run + ' ' + observe('N17', 300, 300));
+      if (run <= 2) lines.push(run + ' ' + observe('N17', 300, 300));
     }
     return lines.join('\n');
   } finally {
