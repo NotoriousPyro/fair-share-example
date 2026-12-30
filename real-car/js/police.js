@@ -1245,6 +1245,16 @@ RC.police = (function () {
   }
 
   function updateSiren(pp) {
+    /* Stars up means the pursuit siren is on. The traffic module reads
+       this same mesh flag for its right-of-way at red lights (slow and
+       proceed when the box is clear), so the flag is set here even when
+       audio is unavailable — the same feed the dispatch module uses for
+       ambulances and fire engines. */
+    for (var ci = 0; ci < cruisers.length; ci++) {
+      var cv = cruisers[ci];
+      if (cv.dead || !cv.mesh || !cv.mesh.userData) continue;
+      cv.mesh.userData.sirenActive = state.wanted > 0;
+    }
     if (!RC.audio || typeof RC.audio.siren !== 'function') return;
     var near = false;
     for (var i = 0; i < cruisers.length; i++) {
