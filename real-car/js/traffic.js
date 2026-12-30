@@ -603,6 +603,25 @@ RC.traffic = (function () {
     return true;
   }
 
+  /* May this car cross the stop line into the box? The box must be free
+     of traffic that is not its own queue (same edge, same direction): a
+     crossing or oncoming car inside the box would stop nose-to-nose with
+     the entering car and lock the junction into a circular wait. */
+  function boxFreeForEntry(nodeId, self) {
+    var nd = nodes[nodeId];
+    if (!nd) return true;
+    var r = (nodeWidth[nodeId] || 12) / 2 + 2;
+    for (var i = 0; i < vehicles.length; i++) {
+      var o = vehicles[i];
+      if (o === self || o.dead) continue;
+      if (o.edge && self.edge && o.edge.a === self.edge.a &&
+          o.edge.b === self.edge.b && o.dir === self.dir) continue;
+      var dx = o.x - nd.x, dz = o.z - nd.z;
+      if (dx * dx + dz * dz < r * r) return false;
+    }
+    return true;
+  }
+
   function chooseNextEdge(v, endNode) {
     var list = incident[endNode] || [];
     var cands = [];
@@ -817,7 +836,12 @@ RC.traffic = (function () {
     if (distToNode < 45) {
       var light = lightFor(v, endNode, f);
       var sirenOn = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
-      if (light !== 'green' && sirenOn) {
+      /* A green light only lets a car cross when the box is free of
+         crossing or oncoming traffic (its own queue excepted); otherwise
+         it holds at the stop line like a red. Entering an occupied box is
+         what locks junctions into circular waits. */
+      var hold = light !== 'green' || !boxFreeForEntry(endNode, v);
+      if (hold && sirenOn) {
         /* right of way (leader ruling): a siren-active vehicle does not
            hold at red — it slows and proceeds when the box is clear,
            waiting before the line only while another vehicle occupies
@@ -831,7 +855,7 @@ RC.traffic = (function () {
           return;
         }
         target = Math.min(target, 5);
-      } else if (light !== 'green') {
+      } else if (hold) {
         if (distToNode - halfLen > lineDist) {
           /* nose still before the line: hold at the stop distance */
           if (distToNode <= stopDist + 0.3) {
@@ -1165,6 +1189,13 @@ RC.traffic = (function () {
     for (var i = 0; i < vehicles.length; i++) {
       var o = vehicles[i];
       if (o === v || o.dead) continue;
+      /* Queue only behind traffic on the same edge and direction. At a
+         junction the paths of crossing or oncoming cars converge inside
+         the box, and this cone used to stop two such cars nose-to-nose,
+         each waiting for the other forever; crossing traffic is yielded
+         through the box rule at the stop line instead. */
+      if (!o.edge || !v.edge || o.edge.a !== v.edge.a ||
+          o.edge.b !== v.edge.b || o.dir !== v.dir) continue;
       var ox = o.x - v.x, oz = o.z - v.z;
       var od = Math.sqrt(ox * ox + oz * oz);
       if (od > 0.01 && od < 10 + v.speed * v.speed / (2 * BRAKE)) {
