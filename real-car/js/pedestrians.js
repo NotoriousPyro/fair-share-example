@@ -1578,13 +1578,30 @@ RC.pedestrians = (function () {
     bone.rotation.y = from + (target - from) * k;
   }
 
+  function tipBlastFall(w, k) {
+    var fall = w.fall;
+    var angle = Math.PI / 2 * k;
+    var delta = angle - (fall.angle || 0);
+    if (!(delta > 0)) return;
+    if (!fall.axis) {
+      var axis = new THREE.Vector3(0, 1, 0).cross(
+        new THREE.Vector3(fall.dx, 0, fall.dz));
+      if (axis.lengthSq() < 1e-6) axis.set(1, 0, 0);
+      axis.normalize();
+      fall.axis = axis;
+    }
+    w.root.rotateOnWorldAxis(fall.axis, delta);
+    fall.angle = angle;
+  }
+
   function stepWalker(w, dt) {
     if (w.down) {
-      /* The root tips through the weapons module while the limbs ease
-         into the measured resting pose and the body meets the surface. */
+      /* Weapon hits tip the root in their own module; blast falls tip it
+         here while the limbs ease into the measured resting pose. */
       var k = Math.min(1, (time - w.downAt) / FALL_SECONDS);
       var liftK = Math.sin(k * Math.PI / 2);
       if (w.fall) {
+        if (w.fall.blast) tipBlastFall(w, k);
         var pose = w.fall.pose;
         restBone(w, 'spine', pose.spine, k);
         restBone(w, 'legL', pose.legs, k);
@@ -1723,6 +1740,26 @@ RC.pedestrians = (function () {
           if (dBack > dFwd) turnRound(w);
         }
         w.fleeUntil = until;
+      }
+    }
+  }
+
+  function blast(x, z, radius) {
+    if (!(radius > 0)) return;
+    fleeWave(x, z);
+    var r2 = radius * radius;
+    for (var i = 0; i < walkers.length; i++) {
+      var w = walkers[i];
+      if (w.dead || w.down) continue;
+      var dx = w.x - x, dz = w.z - z;
+      var d2 = dx * dx + dz * dz;
+      if (d2 > r2) continue;
+      var len = Math.sqrt(d2) || 1;
+      w.root.userData.shotDown = true;
+      w.root.userData.onShot({ x: dx / len, z: dz / len });
+      if (w.fall) {
+        w.fall.blast = true;
+        w.fall.angle = 0;
       }
     }
   }
@@ -1943,5 +1980,5 @@ RC.pedestrians = (function () {
     time = 0;
   }
 
-  return { update: update, reset: reset, rigWalker: rigWalker };
+  return { update: update, reset: reset, rigWalker: rigWalker, blast: blast };
 })();
