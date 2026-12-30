@@ -396,7 +396,7 @@
       nextCricketAt = now + 0.8 + nightRandom() * 1.2;
     }
     if (nightVoice || now < nextCricketAt) return;
-    var voice = crickets();
+    var voice = crickets(1 + Math.floor(nightRandom() * 1e9));
     if (!voice.duration) {
       nextCricketAt = now + 0.5;
       return;
