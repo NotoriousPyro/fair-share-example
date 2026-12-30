@@ -725,7 +725,10 @@ RC.hud = (function () {
     /* Marker and dart scale with the map: at whole-graph zoom a city
        block is ~17px, so the old fixed sizes (marker r7, dart 14px)
        swallowed the road they sat on and hung off the grid edge. */
-    var markerR = Math.max(3, Math.min(7, 26 * scale));
+    /* Never smaller on the screen than a person can see: the canvas is
+       shown shrunk (most on phones), so the lower limits are in CSS px. */
+    var shrink = mapContext.canvas.width / (mapContext.canvas.clientWidth || mapContext.canvas.width);
+    var markerR = Math.max(3 * shrink, Math.min(7, 26 * scale));
     if (showMarker) {
       var target = project(marker);
       mapContext.fillStyle = '#ffd54a';
@@ -738,7 +741,7 @@ RC.hud = (function () {
     }
 
     var player = project(carState.pos);
-    var dart = Math.max(0.35, Math.min(1, 2.7 * scale));
+    var dart = Math.max(11 / 18 * shrink, Math.min(1, 2.7 * scale));   /* 18 units long */
     mapContext.save();
     mapContext.translate(player.x, player.y);
     /* Heading 0 drives north (-Z), which is up on this map (screen y
@@ -1138,8 +1141,9 @@ RC.hud = (function () {
     lastPlaceKey = key;
     reloadBtn.style.top = top + 'px';
     buyBtn.style.top = (sideBySide ? top : top + gap) + 'px';
-    reloadBtn.style.left = '14px';
-    buyBtn.style.left = (sideBySide ? 14 + sizePx + 8 : 14) + 'px';
+    /* side by side the pair ends at 100px, left of the car list (28vw) */
+    reloadBtn.style.left = (sideBySide ? 8 : 14) + 'px';
+    buyBtn.style.left = (sideBySide ? 8 + sizePx + 4 : 14) + 'px';
     var btns = [reloadBtn, buyBtn];
     for (var i = 0; i < btns.length; i++) {
       btns[i].style.width = size;
