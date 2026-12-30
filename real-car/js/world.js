@@ -2098,14 +2098,19 @@ RC.world = (function () {
     }
 
     if (M.railway && M.railway.railTrackPair) {
-      /* two visual-only tracks at x=-552/-546, z=-560..-340 (sec.7),
-         placed as one paired batch (plain parts merged across the pair,
-         each track keeps its own gravel top); the world fades the ends
+      /* two visual-only tracks, z=-560..-340 (sec.7), placed as one
+         paired batch (plain parts merged across the pair, each track
+         keeps its own gravel top). The pair sits at x=-555.5, so the
+         tracks run at -558.5/-552.5: the station's west wall is at
+         -549.3 and the backdrop tree line starts near -562.5, so both
+         tracks pass behind the building with clear grass on either
+         side (the old -552/-546 placement put the eastern track
+         through the station's back wall). The world fades the ends
          into the tree line/fog */
       var pair = M.railway.railTrackPair(220, 6);
-      pair.position.set(-549, 0, -450);
+      pair.position.set(-555.5, 0, -450);
       root.add(pair);
-      cullables.push({ obj: pair, x: -549, z: -450, reach: 110 });
+      cullables.push({ obj: pair, x: -555.5, z: -450, reach: 110 });
     }
 
     if (M.decals) {
