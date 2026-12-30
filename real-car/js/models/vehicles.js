@@ -747,8 +747,8 @@
     return full;
   }
 
-  /* Loose panels in vehicle coordinates. The group origin stays on the
-     surviving fastener so the caller can swing it or release it. */
+  /* Loose panels in vehicle coordinates. Door and trunk rest on their base;
+     the other parts pivot around a fastener or axle. */
   function crashPart(kind, color) {
     var g = new THREE.Group();
     g.name = 'loose-' + kind;
@@ -852,15 +852,27 @@
       /* Front door shell, sedan scale: outer skin, inner card, beltline,
          window frame with glass, handle and hinge pads. */
       box(g, 0.05, 0.58, 0.95, paint, 0.045, 0.04, 0);           /* outer skin */
-      box(g, 0.04, 0.50, 0.86, trim, -0.04, 0.08, 0);            /* inner card */
-      box(g, 0.16, 0.03, 0.97, trim, 0, 0.60, 0);                 /* beltline cap */
-      box(g, 0.14, 0.04, 0.95, trim, 0, 0, 0);                    /* bottom sill */
-      [-0.45, 0.45].forEach(function (z) {
-        box(g, 0.05, 0.34, 0.05, trim, 0.045, 0.63, z);          /* window pillars */
-      });
-      box(g, 0.05, 0.04, 0.95, trim, 0.045, 0.93, 0);             /* window top rail */
-      box(g, 0.02, 0.28, 0.84, material(0x416575, 0.20, 0.28), 0.045, 0.65, 0); /* glass */
-      box(g, 0.03, 0.035, 0.16, steel, 0.075, 0.50, 0.28);       /* handle */
+      box(g, 0.09, 0.56, 0.94, trim, -0.024, 0.04, 0);          /* inner card */
+      var inset = material(0x515760, 0.88);
+      oval(inset, -0.064, 0.39, 0, 0.022, 0.17, 0.42);
+      oval(trim, -0.085, 0.46, -0.2, 0.012, 0.049, 0.11);
+      box(g, 0.018, 0.02, 0.13, steel, -0.097, 0.45, -0.2);
+      oval(trim, -0.098, 0.32, 0.045, 0.061, 0.05, 0.255);
+      oval(inset, -0.103, 0.35, 0.045, 0.059, 0.024, 0.25);
+      box(g, 0.16, 0.03, 0.97, trim, 0, 0.60, 0);
+      box(g, 0.14, 0.04, 0.95, trim, 0, 0, 0);
+      /* Rake the leading edge of both glass and frame back to the roof. */
+      var glass = box(g, 0.02, 0.32, 0.87, material(0x416575, 0.20, 0.28),
+        0.045, 0.63, 0);
+      var pane = glass.geometry.attributes.position;
+      for (var n = 0; n < pane.count; n++) {
+        if (pane.getY(n) > 0 && pane.getZ(n) < 0) pane.setZ(n, -0.195);
+      }
+      box(g, 0.05, 0.40, 0.05, trim, 0.045, 0.59, -0.335).rotation.x = Math.atan(0.75);
+      box(g, 0.05, 0.34, 0.05, trim, 0.045, 0.63, 0.45);
+      box(g, 0.05, 0.04, 0.72, trim, 0.045, 0.94, 0.115);
+      oval(trim, 0.069, 0.51, 0.28, 0.009, 0.038, 0.098);
+      oval(steel, 0.079, 0.52, 0.28, 0.015, 0.018, 0.09);
       [0.15, 0.45].forEach(function (y) {
         box(g, 0.06, 0.05, 0.06, steel, 0, y, -0.47);             /* hinge pads */
       });
@@ -878,17 +890,20 @@
       }
       lid.geometry.computeVertexNormals();
       [-0.55, 0.55].forEach(function (x) {
-        box(g, 0.05, 0.03, 0.66, trim, x, -0.025, 0);             /* underside ribs */
+        box(g, 0.05, 0.04, 0.66, trim, x, -0.025, 0);             /* underside ribs */
       });
-      box(g, 1.2, 0.03, 0.05, trim, 0, -0.025, 0);                /* cross rib */
-      [-0.79, 0.79].forEach(function (x) {
-        box(g, 0.04, 0.03, 0.74, trim, x, 0.02, 0);               /* edge trim */
+      box(g, 1.1, 0.06, 0.05, trim, 0, -0.025, 0);                /* cross rib */
+      [-0.77, 0.77].forEach(function (x) {
+        box(g, 0.025, 0.035, 0.72, trim, x, -0.025, 0);               /* edge trim */
       });
-      box(g, 0.14, 0.05, 0.08, steel, 0, -0.03, 0.34);            /* latch */
+      box(g, 0.14, 0.05, 0.08, steel, 0, -0.03, 0.29);            /* latch */
       [-0.45, 0.45].forEach(function (x) {
-        box(g, 0.10, 0.04, 0.06, steel, x, -0.04, -0.36);         /* hinge pads */
+        box(g, 0.10, 0.05, 0.06, steel, x, -0.04, -0.315);         /* hinge pads */
       });
-      box(g, 0.44, 0.012, 0.24, trim, 0, 0.054, 0.10);            /* plate recess */
+      box(g, 1.50, 0.21, 0.045, paint, 0, -0.17, 0.34);            /* rear lip */
+      box(g, 0.52, 0.14, 0.014, trim, 0, -0.145, 0.366);
+      box(g, 0.43, 0.10, 0.012, steel, 0, -0.125, 0.376);
+      box(g, 0.86, 0.02, 0.024, steel, 0, -0.005, 0.37);
       recenter();
     } else {
       throw new Error('Unknown crash part: ' + kind);
