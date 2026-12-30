@@ -1223,7 +1223,6 @@ RC.traffic = (function () {
     if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
     else v.speed = Math.max(target, v.speed - BRAKE * dt);
     if (v.sirenStopSpeed != null) v.speed = Math.min(v.speed, v.sirenStopSpeed);
-    if (sirenOn && target < (SPEEDS[cls] || 12)) v.sirenStopSpeed = v.speed;
 
     if (v.turn) {
       /* cornering: the curve owns the position; progress picks up at the
