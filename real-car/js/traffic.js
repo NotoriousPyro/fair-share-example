@@ -1569,6 +1569,9 @@ RC.traffic = (function () {
         if (ev === v || ev.dead || !ev.emergency) continue;
         if (!ev.mesh || !ev.mesh.userData || !ev.mesh.userData.sirenActive) continue;
         if (ev.edge !== v.edge || ev.dir !== v.dir) continue;
+        /* not in a corner: a unit that turns starts no pass, so a car
+           standing there would hold it for good */
+        if (v.turn || ev.turn) continue;
         var ydx = v.x - ev.x, ydz = v.z - ev.z;
         var yAhead = ydx * f.x + ydz * f.z;      /* I am ahead of it */
         var yLat = Math.abs(ydx * -f.z + ydz * f.x);
