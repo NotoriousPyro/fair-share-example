@@ -1017,6 +1017,10 @@ RC.police = (function () {
         v.directRejoinEdge = edgeId;
         v.directRejoinDir = (v.fx * tangent.x + v.fz * tangent.z) >= 0 ? 1 : -1;
       }
+      /* Past the end of the road the aim point would lie farther out: turn round, or the car stops there for good. */
+      if (v.directRejoinDir > 0 ? nr.t >= 0.999 : nr.t <= 0.001) {
+        v.directRejoinDir = -v.directRejoinDir;
+      }
       dir = v.directRejoinDir;
       var rightX = -tangent.z * dir, rightZ = tangent.x * dir;
       signed = (v.x - nr.point.x) * rightX + (v.z - nr.point.z) * rightZ;
@@ -1078,7 +1082,7 @@ RC.police = (function () {
         targetSpeed = Math.min(targetSpeed, taperSpeed);
       }
     } else if (rejoinEdge) {
-      targetSpeed = Math.min(targetSpeed, Math.max(0, (LANE - signed) * 1.5 + 1));
+      targetSpeed = Math.min(targetSpeed, Math.abs(LANE - signed) * 1.5 + 1);
       if (!blocked && advanceClear) targetSpeed = Math.max(targetSpeed, DIRECT_CREEP);
     }
     var dv = targetSpeed - v.speed;
