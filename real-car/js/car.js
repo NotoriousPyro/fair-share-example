@@ -68,11 +68,17 @@
  * - Ride height: the car rides at the height of the ground below it. A
  *   ray straight down under each wheel, tested only against the raised
  *   pavement meshes (userData.kind 'sidewalk' from RC.roads.build —
- *   kerb strips and corner arcs), lifts the car onto the 0.15 m kerb
- *   and settles it back on the road, smoothed so the climb reads as
- *   suspension travel. Every other surface (road ribbons, junction
- *   patches, gravel shoulders, grass) sits within 2.5 cm of y=0 and
- *   keeps the old height.
+ *   kerb strips and corner arcs), samples the ground under all four
+ *   wheels. The body takes the plane through the samples — mean
+ *   height, roll from the left/right averages, pitch from the
+ *   front/back averages — and each wheel keeps its own residual
+ *   offset from that plane, so no wheel ever floats or sinks: two
+ *   wheels on the kerb lean the body, all four on it ride level at
+ *   kerb top. The approach is smoothed so the climb reads as
+ *   suspension travel, and the contact shadow stays flat on the
+ *   ground. Every other surface (road ribbons, junction patches,
+ *   gravel shoulders, grass) sits within 2.5 cm of y=0 and keeps the
+ *   old height.
  *
  * Visuals: the exterior is RC.models.sedan() (wheels spin with speed
  * and the front wheels steer, via their userData). The cockpit
@@ -143,7 +149,7 @@ RC.car = (function () {
   var RAM_SWERVE_MIN = 0.15;        /* m, smallest visible shove */
   var RAM_SWERVE_MAX = 0.7;         /* m, cap on one shove */
   var GROUND_LERP = 10;             /* 1/s ride-height smoothing toward the ground below */
-  var WHEEL_TRACK = 0.75;           /* half track, m: lateral offset of the ground samples */
+  var WHEEL_TRACK = 0.75;           /* half track, m: fallback ground-sample offset */
 
   var tuning = DEFAULTS;
   var root = null;
@@ -160,6 +166,11 @@ RC.car = (function () {
   var kerbMeshes = null;        /* raised pavement meshes, built lazily */
   var groundRay = null;         /* downward ray for the ground-height query */
   var groundFrom = null, groundDown = null;
+  var terrainRoll = 0, terrainPitch = 0;   /* smoothed body lean, rad */
+  var contactShadow = null;     /* the model's blob, kept flat on the ground */
+  var wheelRest = [];           /* per wheel: local x/z, rest y, radius, node */
+  var wheelH = [];              /* ground height under each wheel */
+  var shadowQ = null, shadowQParent = null, shadowQWant = null, shadowE = null;
   var lastCrashReport = -1;
 
   var state = {
@@ -280,6 +291,111 @@ RC.car = (function () {
     groundRay.far = 4;
     var hits = groundRay.intersectObjects(kerbMeshes, false);
     return hits.length ? hits[0].point.y : 0;
+  }
+
+  /* Per-wheel rest data in car-local space (x right, z back), captured
+     once at init: the ground is sampled under each wheel and the body
+     leans on the plane through the samples. Falls back to four fixed
+     offsets when the model exposes no wheel pivots (body lean only). */
+  function captureWheelRest() {
+    wheelRest = [];
+    if (!exterior) return;
+    exterior.updateMatrixWorld(true);
+    var wp = new THREE.Vector3();
+    for (var i = 0; i < wheels.length; i++) {
+      wheels[i].getWorldPosition(wp);
+      var lp = exterior.worldToLocal(wp.clone());
+      wheelRest.push({
+        x: lp.x, z: lp.z, node: wheels[i],
+        restY: wheels[i].position.y,
+        r: wheels[i].userData.radius || 0.33
+      });
+    }
+    if (!wheelRest.length) {
+      var pts = [[-WHEEL_TRACK, -CAR_AXLE], [WHEEL_TRACK, -CAR_AXLE],
+                 [-WHEEL_TRACK, CAR_AXLE], [WHEEL_TRACK, CAR_AXLE]];
+      for (var k = 0; k < pts.length; k++) {
+        wheelRest.push({ x: pts[k][0], z: pts[k][1], node: null, restY: 0, r: 0 });
+      }
+    }
+    contactShadow = exterior.getObjectByName('contact-shadow') || null;
+    wheelH = wheelRest.map(function () { return 0; });
+  }
+
+  /* Ground height under each wheel at the current pose. Car-local
+     (x right, z back) maps to world through the heading: right is
+     (cos h, -sin h), back is (sin h, cos h). */
+  function sampleGround() {
+    var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+    for (var i = 0; i < wheelRest.length; i++) {
+      var w = wheelRest[i];
+      wheelH[i] = groundHeight(
+        state.pos.x + w.x * cosH + w.z * sinH,
+        state.pos.z - w.x * sinH + w.z * cosH);
+    }
+  }
+
+  /* Ride at the ground below: the body takes the plane through the
+     wheel samples — mean height, roll from the left/right averages,
+     pitch from the front/back averages — smoothed so a kerb climb
+     reads as suspension travel. Each wheel then keeps the residual
+     between its own ground height and that plane as a local offset,
+     so no wheel ever floats or sinks, even mid-climb or with one
+     wheel on the kerb. The contact shadow stays flat on the ground
+     at the plane height. snap=true jumps straight to the targets. */
+  function applyTerrain(dt, snap) {
+    if (!wheelRest.length) return;
+    sampleGround();
+    var sum = 0, hL = 0, hR = 0, hF = 0, hB = 0;
+    var nL = 0, nR = 0, nF = 0, nB = 0;
+    var minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (var i = 0; i < wheelRest.length; i++) {
+      var w = wheelRest[i], h = wheelH[i];
+      sum += h;
+      if (w.x < 0) { hL += h; nL++; } else { hR += h; nR++; }
+      if (w.z < 0) { hF += h; nF++; } else { hB += h; nB++; }
+      if (w.x < minX) minX = w.x;
+      if (w.x > maxX) maxX = w.x;
+      if (w.z < minZ) minZ = w.z;
+      if (w.z > maxZ) maxZ = w.z;
+    }
+    var targetY = sum / wheelRest.length;
+    var targetRoll = Math.atan2(hR / (nR || 1) - hL / (nL || 1), maxX - minX || 1);
+    var targetPitch = Math.atan2(hF / (nF || 1) - hB / (nB || 1), maxZ - minZ || 1);
+    var k = snap ? 1 : Math.min(1, dt * GROUND_LERP);
+    state.pos.y += (targetY - state.pos.y) * k;
+    terrainRoll += (targetRoll - terrainRoll) * k;
+    terrainPitch += (targetPitch - terrainPitch) * k;
+    for (var j = 0; j < wheelRest.length; j++) {
+      var ww = wheelRest[j];
+      if (!ww.node) continue;
+      var plane = state.pos.y + terrainRoll * ww.x - terrainPitch * ww.z;
+      ww.node.position.y = ww.restY + (wheelH[j] - plane);
+    }
+    if (contactShadow && exterior) {
+      contactShadow.position.y = targetY - state.pos.y + 0.04;
+      updateShadow();
+    }
+  }
+
+  /* Keep the contact shadow flat on the ground and aligned with the
+     heading: its wanted world orientation countered through the
+     parent chain, so body lean never tilts or lifts it. */
+  function updateShadow() {
+    if (!contactShadow || !exterior) return;
+    if (!shadowQ) {
+      shadowQ = new THREE.Quaternion();
+      shadowQParent = new THREE.Quaternion();
+      shadowQWant = new THREE.Quaternion();
+      shadowE = new THREE.Euler();
+    }
+    shadowE.set(0, state.heading, 0);
+    shadowQWant.setFromEuler(shadowE);
+    shadowE.set(-Math.PI / 2, 0, 0);
+    shadowQ.setFromEuler(shadowE);
+    shadowQWant.multiply(shadowQ);
+    exterior.getWorldQuaternion(shadowQParent);
+    contactShadow.quaternion.copy(shadowQParent.invert()).multiply(shadowQWant);
   }
 
   /* Circle vs one oriented footprint: the deepest penetration of the
@@ -479,6 +595,7 @@ RC.car = (function () {
     scene.add(root);
     api.mesh = root;
     sync();
+    captureWheelRest();
   }
 
   function sync() {
@@ -489,7 +606,6 @@ RC.car = (function () {
 
   function reset(pos, heading) {
     state.pos.copy(pos);
-    state.pos.y = groundHeight(state.pos.x, state.pos.z);
     state.heading = heading || 0;
     state.speed = 0;
     state.rpm = IDLE_RPM;
@@ -506,7 +622,13 @@ RC.car = (function () {
       hornDown = false;
       if (RC.audio && typeof RC.audio.horn === 'function') RC.audio.horn(false);
     }
-    if (exterior) exterior.rotation.z = 0;
+    terrainRoll = 0;
+    terrainPitch = 0;
+    applyTerrain(0, true);
+    if (exterior) {
+      exterior.rotation.x = terrainPitch;
+      exterior.rotation.z = terrainRoll;
+    }
     for (var i = 0; i < wheels.length; i++) {
       wheels[i].rotation.y = 0;
       if (wheels[i].userData.spin) wheels[i].userData.spin.rotation.x = 0;
@@ -514,6 +636,7 @@ RC.car = (function () {
     if (wheelSpin) wheelSpin.rotation.z = 0;
     if (updateLights) updateLights();
     sync();
+    updateShadow();
   }
 
   function setCockpitView(on) {
@@ -621,19 +744,9 @@ RC.car = (function () {
     if (!obstacles) buildObstacles();
     if (obstacles) resolveImpacts();
 
-    /* ride at the height of the ground below: sample the raised
-       pavement under each wheel and smooth toward the highest, so the
-       car climbs the kerb wheels-first and settles back on the road */
-    var gfx = -sinH, gfz = -cosH, grx = cosH, grz = -sinH;
-    var hTarget = 0;
-    for (var gs = -1; gs <= 1; gs += 2) {
-      for (var gt = -1; gt <= 1; gt += 2) {
-        hTarget = Math.max(hTarget, groundHeight(
-          state.pos.x + gfx * CAR_AXLE * gs + grx * WHEEL_TRACK * gt,
-          state.pos.z + gfz * CAR_AXLE * gs + grz * WHEEL_TRACK * gt));
-      }
-    }
-    state.pos.y += (hTarget - state.pos.y) * Math.min(1, dt * GROUND_LERP);
+    /* ride at the ground below: body plane through the wheel samples,
+       per-wheel residuals, flat contact shadow */
+    applyTerrain(dt, false);
 
     /* speed over the ground, slide included — the skid audio reads this;
        forward speed alone collapses once the car is sideways */
@@ -658,7 +771,10 @@ RC.car = (function () {
     var latAccel = absV * turnRate(v) * Math.abs(steer) * grip;
     var rollMax = tuning.maxSpeed * tuning.steerHighSpeed;
     var rollDeg = tuning.bodyRoll * clamp(latAccel / rollMax, 0, 1);
-    if (exterior) exterior.rotation.z = steer * rollDeg * Math.PI / 180;
+    if (exterior) {
+      exterior.rotation.x = terrainPitch;
+      exterior.rotation.z = steer * rollDeg * Math.PI / 180 + terrainRoll;
+    }
 
     var steerVis = steer * STEER_VIS_MAX * (1 - 0.6 * clamp(absV / tuning.maxSpeed, 0, 1));
     var spin = (v * dt);
