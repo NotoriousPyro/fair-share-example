@@ -80,6 +80,7 @@ RC.player = (function () {
   var BACK_SPEED = 1.2;        /* m/s walking backwards */
   var FOOT_ACCEL = 9;          /* m/s^2 toward the target gait */
   var TURN_RATE = 2.6;         /* rad/s on foot */
+  var AIM_TURN = 10;          /* rad/s he turns onto the aim line while aiming */
   var ENTER_RADIUS = 3;        /* m, nearest car enter range */
   var EXIT_SIDE = 1.3;         /* m, step out to the driver (left) side */
   var KID_HEIGHT = 1.25;       /* m, casting: the player is a young kid */
@@ -374,6 +375,10 @@ RC.player = (function () {
     scene = (RC.core && RC.core.scene) || null;
     if (!scene || typeof THREE === 'undefined') return;
     figure = buildFigure();
+    /* the shot ray skips his own figure and shadow (weapons.js
+       underOwnPlayer): the aim camera sits behind him, so the center
+       ray passes through his body */
+    figure.userData.ownPlayer = true;
     if (!state.pos) {
       /* start on foot beside the driver door of the player car */
       var car = RC.car && RC.car.state;
@@ -389,6 +394,7 @@ RC.player = (function () {
     scene.add(figure);
     contactShadow = makeContactShadow(0.9);
     if (contactShadow) {
+      contactShadow.userData.ownPlayer = true;
       contactShadow.position.set(state.pos.x, 0.03, state.pos.z);
       scene.add(contactShadow);
     }
@@ -1078,10 +1084,13 @@ RC.player = (function () {
       return;
     }
     /* Keep the muzzle down while walking. Ease back to carry over the
-       last quarter second of the aiming window, or lower for reload. */
+       last quarter second of the aiming window, or lower for reload.
+       While aiming (weapons.js state.aiming) the arm stays up. */
     var age = RC.weapons.shotAgeMs;
-    var aim = age < 3000 && !RC.weapons.ammoState().reloading ?
-      1 - smoothstep(2750, 3000, age) : 0;
+    var reloading = RC.weapons.ammoState().reloading;
+    var aiming = !!(RC.weapons.state && RC.weapons.state.aiming);
+    var aim = aiming ? (reloading ? 0 : 1) :
+      (age < 3000 && !reloading ? 1 - smoothstep(2750, 3000, age) : 0);
     var carry = swing * 0.35;
     rig.armR.rotation.x = carry + (Math.PI / 2 - figure.rotation.x - carry) * aim;
   }
@@ -1128,6 +1137,7 @@ RC.player = (function () {
       RC.core.input.state() : { steer: 0, throttle: 0, brake: 0 };
     var keys = (RC.core && RC.core.input && RC.core.input.keys) || {};
     var walking = !!(keys.ShiftLeft || keys.ShiftRight);
+    var aiming = !!(RC.weapons && RC.weapons.state && RC.weapons.state.aiming);
     var target = 0;
     if (inp.throttle) target = walking ? WALK_SPEED : RUN_SPEED;
     else if (inp.brake) target = -BACK_SPEED;
@@ -1137,7 +1147,23 @@ RC.player = (function () {
        slowly, and not at all when he comes straight toward it. */
     var stick = RC.core && RC.core.input && RC.core.input.touch &&
       RC.core.input.touch.stick;
-    if (stick) {
+    var aimYaw = state.heading;
+    if (aiming) {
+      /* Aimed: he faces the reticle line (the camera's aim yaw) and
+         moves relative to it — W/S along the aim, A/D strafes, the
+         stick walks where it points seen from the aim camera. */
+      followYaw = null;
+      var camLook = RC.camera && typeof RC.camera.look === 'function' ?
+        RC.camera.look() : null;
+      if (camLook && typeof camLook.worldYaw === 'number') aimYaw = camLook.worldYaw;
+      var turnA = Math.atan2(Math.sin(aimYaw - state.heading),
+        Math.cos(aimYaw - state.heading));
+      state.heading += clamp(turnA, -AIM_TURN * dt, AIM_TURN * dt);
+      if (stick) {
+        target = walking || stick.len < 0.6 ? WALK_SPEED : RUN_SPEED;
+        state.running = target === RUN_SPEED;
+      }
+    } else if (stick) {
       if (followYaw === null) followYaw = state.heading;
       var look = RC.camera && typeof RC.camera.look === 'function' ?
         RC.camera.look().yaw : 0;
@@ -1155,13 +1181,38 @@ RC.player = (function () {
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
     else if (state.speed > target) state.speed = Math.max(target, state.speed - accel);
 
-    if (inp.steer) {
-      state.heading -= inp.steer * TURN_RATE * dt *
-        (state.speed < -0.1 ? -1 : 1);
+    var pace = Math.abs(state.speed);     /* how fast his legs go */
+    if (aiming) {
+      /* movement relative to the aim line: forward speed along it,
+         steer strafes, the stick overrides with its own direction */
+      var afx = -Math.sin(aimYaw), afz = -Math.cos(aimYaw);
+      var arx = Math.cos(aimYaw), arz = -Math.sin(aimYaw);
+      var strafe = walking ? WALK_SPEED : RUN_SPEED;
+      var mvX = afx * state.speed + arx * inp.steer * strafe;
+      var mvZ = afz * state.speed + arz * inp.steer * strafe;
+      if (stick) {
+        var offA = Math.atan2(-stick.x, stick.y);
+        var sa = aimYaw + offA;
+        mvX = -Math.sin(sa) * state.speed;
+        mvZ = -Math.cos(sa) * state.speed;
+      }
+      pace = Math.sqrt(mvX * mvX + mvZ * mvZ);
+      if (pace > RUN_SPEED) {   /* forward and sideways together is no faster */
+        mvX *= RUN_SPEED / pace;
+        mvZ *= RUN_SPEED / pace;
+        pace = RUN_SPEED;
+      }
+      state.pos.x = clamp(state.pos.x + mvX * dt, -BOUNDS, BOUNDS);
+      state.pos.z = clamp(state.pos.z + mvZ * dt, -BOUNDS, BOUNDS);
+    } else {
+      if (inp.steer) {
+        state.heading -= inp.steer * TURN_RATE * dt *
+          (state.speed < -0.1 ? -1 : 1);
+      }
+      var fx = -Math.sin(state.heading), fz = -Math.cos(state.heading);
+      state.pos.x = clamp(state.pos.x + fx * state.speed * dt, -BOUNDS, BOUNDS);
+      state.pos.z = clamp(state.pos.z + fz * state.speed * dt, -BOUNDS, BOUNDS);
     }
-    var fx = -Math.sin(state.heading), fz = -Math.cos(state.heading);
-    state.pos.x = clamp(state.pos.x + fx * state.speed * dt, -BOUNDS, BOUNDS);
-    state.pos.z = clamp(state.pos.z + fz * state.speed * dt, -BOUNDS, BOUNDS);
 
     /* stand on the ground under his feet — pavement, kerbs — eased
        over a few frames so stepping on and off a kerb does not pop */
@@ -1172,8 +1223,8 @@ RC.player = (function () {
       figure.position.copy(state.pos);
       figure.rotation.y = state.heading;
       /* gait: bob, lean and limb swing that scale with speed */
-      var gait = Math.min(1, Math.abs(state.speed) / RUN_SPEED);
-      bobPhase += Math.abs(state.speed) * dt * 2.4;
+      var gait = Math.min(1, pace / RUN_SPEED);
+      bobPhase += pace * dt * 2.4;
       figure.position.y = footY + Math.abs(Math.sin(bobPhase)) * 0.035 * gait;
       figure.rotation.x = -gait * 0.07;
       if (rig) {
@@ -1189,11 +1240,12 @@ RC.player = (function () {
       contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
     }
 
-    /* chase camera on foot, through the merged camera module */
+    /* chase camera on foot, through the merged camera module; aim asks
+       for the over-the-shoulder pose (camera.js) */
     if (RC.camera && typeof RC.camera.update === 'function') {
       RC.camera.update(dt, {
         pos: state.pos, heading: followYaw === null ? state.heading : followYaw,
-        speed: state.speed
+        speed: state.speed, aim: aiming
       });
     }
 
