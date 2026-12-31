@@ -1,0 +1,510 @@
+/* Real Car — js/flight.js: flying the aeroplane and the helicopter at the
+ * airport, and the two that pass over the town.
+ *
+ * RC.flight = { active(), update(dt), ambient(dt), quiet(), reset(),
+ *               board(kind), craft }
+ *
+ * On foot, walk to the marked door and press E (or tap the button). Aboard,
+ * one set of controls serves both: W/S power or forward and back, A/D turn,
+ * Space up, Shift down, C view, E step out once it stands still.
+ * The plane needs a take-off run and speed to stay up; the helicopter lifts
+ * straight and hovers when left alone. A hard or crooked landing, or a
+ * building or tree in the way, wrecks it; it is back on its stand shortly.
+ * While aboard, player.state stays 'foot' with pos following the aircraft,
+ * so the map follows; app.js leaves walking, weapons and police alone. */
+window.RC = window.RC || {};
+RC.flight = (function () {
+  'use strict';
+
+  var G = 9.81, ROTATE = 27, STALL = 22, TOP = 58, CEILING = 160;
+  var list = [], flying = null, ready = false, sky = [], skyTime = 0;
+  var ui = null, wrecked = 0, view = 'chase', camAt = null, lastPrompt = null;
+
+  function v3(x, y, z) { return new THREE.Vector3(x || 0, y || 0, z || 0); }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function toward(v, want, step) { return v < want ? Math.min(want, v + step) : Math.max(want, v - step); }
+  function ground(p) { return RC.car.groundHeight(p.x, p.z); }
+
+  /* ---- the aircraft ---- */
+
+  function add(kind, mesh) {
+    var d = mesh.userData;
+    mesh.rotation.reorder('YXZ');        /* so that y is the heading */
+    var craft = { kind: kind, mesh: mesh, home: mesh.position.clone(), homeYaw: mesh.rotation.y,
+      door: v3().copy(kind === 'plane' ? d.mount : d.mount.door),
+      /* what touches things: nose, tail, wing or rotor tips */
+      points: kind === 'plane' ? [v3(0, 1, -3.2), v3(0, 1.5, 3.8), v3(-5.4, 2.2, 0), v3(5.4, 2.2, 0)] :
+        [v3(0, 1, -2.4), v3(0, 1.5, 5.8), v3(-5, 2.9, 0), v3(5, 2.9, 0)] };
+    park(craft);
+    list.push(craft);
+    return craft;
+  }
+
+  function park(c) {
+    c.mesh.position.copy(c.home);
+    c.mesh.rotation.set(0, c.homeYaw, 0);
+    c.mesh.visible = true;
+    c.yaw = c.homeYaw;
+    c.speed = c.climb = c.power = c.pitch = c.roll = c.spin = 0;
+    c.grounded = true;
+    animate(c, 0);
+  }
+
+  /* Once the world stands, and before car.js takes note of what is solid. */
+  function setUp() {
+    var scene = RC.core && RC.core.scene;
+    var world = scene && scene.getObjectByName('world');
+    if (ready || !world) return;
+    ready = true;
+    var plane = RC.models.aeroplane && RC.models.aeroplane.plane;
+    if (plane) {
+      scene.attach(plane);
+      add('plane', plane);
+    }
+    /* the civilian helicopter on the apron is swapped for one of our own:
+       the world hides what is its own by distance */
+    var old = null;
+    world.traverse(function (o) {
+      if (o.name === 'helicopter' && Math.abs(o.position.x + 26) < 1) old = o;
+    });
+    if (old && RC.models.helicopter) {
+      var heli = RC.models.helicopter.create({});
+      heli.position.copy(old.position);
+      heli.rotation.y = old.rotation.y;
+      old.parent.remove(old);
+      scene.add(heli);
+      add('heli', heli);
+    }
+    if (RC.models.aeroplane) sky.push({ mesh: RC.models.aeroplane.create(), x: -250, z: -200, r: 170, y: 75, v: 34 });
+    if (RC.models.helicopter) sky.push({ mesh: RC.models.helicopter.create({}), x: -300, z: -300, r: 90, y: 45, v: 18 });
+    sky.forEach(function (s) {
+      s.mesh.rotation.order = 'YXZ';
+      scene.add(s.mesh);
+    });
+  }
+
+  function animate(c, dt) {
+    var update = c.mesh.userData.update;
+    if (!update) return;
+    if (c.kind === 'plane') {
+      update(dt, { power: c.power, speed: c.speed, grounded: c.grounded, pitch: c.pitch,
+        roll: c.roll, yaw: c.yaw, altitude: c.mesh.position.y });
+    } else {
+      c.spin = update(dt, { power: c.power, ground: ground(c.mesh.position),
+        listener: RC.core.camera ? RC.core.camera.position : c.mesh.position }) || 0;
+    }
+  }
+
+  /* The ones overhead go their rounds. */
+  function ambient(dt) {
+    setUp();
+    skyTime += dt;
+    sky.forEach(function (s, i) {
+      var a = skyTime * s.v / s.r + i * 2;
+      s.mesh.position.set(s.x + Math.cos(a) * s.r, s.y, s.z + Math.sin(a) * s.r);
+      s.mesh.rotation.set(0, Math.PI - a, i ? 0 : 0.3);
+      if (s.mesh.userData.update) {
+        s.mesh.userData.update(dt, { power: i ? 0.8 : 0.02, speed: s.v, grounded: false, pitch: 0,
+          roll: 0.3, yaw: Math.PI - a, altitude: s.y, listener: RC.camera.camera.position });
+      }
+    });
+    if (!flying) walkUp();
+  }
+
+  /* ---- keys and touch ---- */
+
+  function held() {
+    var k = RC.core.input.keys, map = RC.data.inputMap.keys, t = RC.core.input.touch;
+    function any(codes) { return codes.some(function (c) { return k[c]; }); }
+    return {
+      more: any(map.accelerate) || !!touch.more, less: any(map.brake) || !!touch.less,
+      turn: (any(map.steerRight) || touch.right ? 1 : 0) - (any(map.steerLeft) || touch.left ? 1 : 0) +
+        (t && t.stick ? t.stick.x : 0),
+      up: !!(k.Space || touch.up), down: !!(k.ShiftLeft || k.ShiftRight || touch.down)
+    };
+  }
+
+  var touch = {};
+
+  function still() {
+    var input = RC.core.input;
+    Object.keys(input.keys).forEach(function (c) { input.keys[c] = false; });
+    ['left', 'right', 'gas', 'brake'].forEach(function (n) { input.touch[n] = false; });
+    input.touch.stick = null;
+    touch = {};
+  }
+
+  /* ---- boarding ---- */
+
+  function doorAt(c) {
+    c.mesh.updateMatrixWorld();
+    return c.mesh.localToWorld(c.door.clone());
+  }
+
+  function near() {
+    var ps = RC.player && RC.player.state;
+    if (!ps || ps.mode !== 'foot' || !ps.pos || wrecked) return null;
+    return list.filter(function (c) {
+      var door = doorAt(c);
+      return Math.hypot(door.x - ps.pos.x, door.z - ps.pos.z) < 2.8;
+    })[0] || null;
+  }
+
+  function name(c) { return c.kind === 'plane' ? 'aeroplane' : 'helicopter'; }
+
+  /* the ring at the door, and the offer to get in */
+  function walkUp() {
+    if (!list.length) return;
+    build();
+    var ps = RC.player && RC.player.state, playing = RC.app.getState() === 'play';
+    list.forEach(function (c) {
+      var door = doorAt(c);
+      c.ring.position.set(door.x, ground(door) + 0.06, door.z);
+      c.ring.visible = playing && !!ps && ps.mode === 'foot' && !!ps.pos &&
+        Math.hypot(door.x - ps.pos.x, door.z - ps.pos.z) < 60;
+    });
+    var c = playing && near();
+    var prompt = c ? 'Board the ' + name(c) + ' \u00b7 E' : '';
+    if (prompt !== lastPrompt) {
+      lastPrompt = prompt;
+      ui.board.textContent = prompt;
+      ui.board.hidden = !prompt;
+    }
+  }
+
+  function board(kind) {
+    var c = kind ? list.filter(function (x) { return x.kind === kind; })[0] : near();
+    if (!c || flying || wrecked) return false;
+    build();
+    still();
+    flying = c;
+    camAt = null;
+    view = 'chase';
+    RC.player.hideBody(true);
+    list.forEach(function (x) { x.ring.visible = false; });
+    ui.board.hidden = true;
+    lastPrompt = null;
+    ui.panel.hidden = false;
+    document.body.classList.add('flying');
+    return true;
+  }
+
+  /* back on foot beside the door */
+  function leave(c) {
+    var ps = RC.player.state, door = doorAt(c);
+    flying = null;
+    c.power = 0;
+    animate(c, 0);
+    if (c.mesh.userData.stopSound) c.mesh.userData.stopSound();
+    ps.pos.set(door.x, 0, door.z);
+    ps.heading = c.yaw;
+    ps.speed = 0;
+    RC.player.hideBody(false);
+    ui.panel.hidden = true;
+    document.body.classList.remove('flying');
+    still();
+  }
+
+  function stepOut() {
+    var c = flying;
+    if (!c || !c.grounded || Math.abs(c.speed) > 1) return false;
+    leave(c);
+    return true;
+  }
+
+  /* ---- flight ---- */
+
+  function fly(c, dt) {
+    var p = c.mesh.position, k = held(), turn = clamp(k.turn, -1, 1);
+    var floor = ground(p), vy = 0;
+    if (c.kind === 'plane') {
+      c.power = clamp(c.power + ((k.more ? 1 : 0) - (k.less ? 1 : 0)) * 0.7 * dt, 0, 1);
+      var drag = 0.0016 * c.speed * c.speed +
+        (c.grounded ? 0.5 + (k.less && c.power === 0 ? 6 : 0) : 0);
+      c.speed = clamp(c.speed + (c.power * 7 - drag - (c.grounded ? 0 : G * Math.sin(c.pitch))) * dt, 0, TOP);
+      if (c.grounded) {
+        c.roll = 0;
+        c.yaw -= turn * Math.min(c.speed, 9) / 12 * dt;
+        /* the nose comes up only once there is air enough under the wings */
+        c.pitch = toward(c.pitch, k.up && c.speed > ROTATE - 3 ? 0.17 : 0, 0.25 * dt);
+        if (c.speed > ROTATE && c.pitch > 0.08) c.grounded = false;
+      } else {
+        c.roll = toward(c.roll, -turn * 0.6, 1.1 * dt);
+        c.yaw += G * Math.tan(c.roll) / Math.max(c.speed, 18) * dt;
+        var want = k.up ? 0.24 : k.down ? -0.11 : 0;      /* a descent it can land from */
+        if (p.y > CEILING) want = Math.min(want, 0);
+        var lack = Math.max(0, STALL - c.speed);
+        if (lack) want = -0.35;              /* stalled: the nose drops */
+        c.pitch = toward(c.pitch, want, (lack ? 0.6 : 0.3) * dt);
+        vy = c.speed * Math.sin(c.pitch) - lack * 0.9;
+      }
+    } else {
+      c.power = 1;
+      var up = c.spin > 0.9;                  /* the rotor takes a while */
+      c.climb = toward(c.climb, up && k.up && p.y < CEILING ? 6 : k.down ? -3.5 : up ? 0 : -2, 7 * dt);
+      if (c.grounded && c.climb > 0.5) c.grounded = false;
+      if (c.grounded) {
+        c.climb = Math.max(0, c.climb);
+        c.speed = c.pitch = c.roll = 0;
+      } else {
+        var go = k.more ? 30 : k.less ? -8 : 0;
+        c.speed = toward(c.speed, go, (go ? 6 : 8) * dt);
+        c.yaw -= turn * 0.9 * dt;
+        c.pitch = toward(c.pitch, k.more ? -0.16 : k.less ? 0.13 : 0, 0.3 * dt);
+        c.roll = toward(c.roll, -turn * 0.18 * Math.min(1, Math.abs(c.speed) / 12), 0.5 * dt);
+        vy = c.climb;
+      }
+    }
+    c.climb = c.kind === 'plane' ? vy : c.climb;
+    var flat = c.speed * (c.kind === 'plane' ? Math.cos(c.pitch) : 1);
+    p.x += -Math.sin(c.yaw) * flat * dt;
+    p.z += -Math.cos(c.yaw) * flat * dt;
+    p.y += vy * dt;
+    floor = ground(p);
+    if (c.grounded) p.y = floor;
+    else if (p.y <= floor && vy >= 0) p.y = floor;       /* just lifting off */
+    else if (p.y <= floor) {
+      /* touching down */
+      var hard = vy < -4.5 || Math.abs(c.roll) > 0.35 || c.pitch < -0.18 ||
+        (c.kind === 'heli' && Math.abs(c.speed) > 10);
+      p.y = floor;
+      if (hard) return crash(c);
+      c.grounded = true;
+      c.pitch = c.roll = c.climb = 0;
+    }
+    c.mesh.rotation.set(c.pitch, c.yaw, c.roll);
+    if (strikes(c)) crash(c);
+  }
+
+  /* A wing, nose, tail or rotor tip inside something that stands. */
+  function strikes(c) {
+    var p = c.mesh.position;
+    if (!RC.car.solidsNear || (c.grounded && Math.abs(c.speed) < 1)) return false;
+    var solids = RC.car.solidsNear(p.x, p.z, 10);
+    c.mesh.updateMatrixWorld();
+    return c.points.some(function (local) {
+      var at = c.mesh.localToWorld(local.clone());
+      return solids.some(function (s) {
+        var size = s.obj && s.obj.userData && s.obj.userData.size;
+        var top = size && size.height ? size.height : s.obj ? 4 : 0;
+        if (at.y - ground(at) > top) return false;
+        var dx = at.x - s.x, dz = at.z - s.z;
+        return Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
+      });
+    });
+  }
+
+  function crash(c) {
+    var at = c.mesh.position.clone();
+    leave(c);
+    c.mesh.visible = false;
+    wrecked = 4;
+    c.lost = true;
+    if (RC.blast) RC.blast.detonate({ x: at.x, y: at.y + 1, z: at.z }, { kind: 'rocket' });
+    RC.player.hideBody(true);
+    ui.note.textContent = 'You wrecked the ' + name(c) + ' \u00b7 back on the apron in a moment';
+    ui.note.hidden = false;
+  }
+
+  /* he walks away from it, on the apron, and it is whole again */
+  function recover() {
+    list.forEach(function (c) {
+      if (!c.lost) return;
+      c.lost = false;
+      park(c);
+      var door = doorAt(c), ps = RC.player.state;
+      ps.pos.set(door.x, 0, door.z);
+      RC.player.hideBody(false);
+    });
+    if (ui) ui.note.hidden = true;
+  }
+
+  /* ---- camera and instruments ---- */
+
+  function look(c, dt) {
+    var cam = RC.camera.camera, p = c.mesh.position;
+    var fwd = v3(-Math.sin(c.yaw), 0, -Math.cos(c.yaw));
+    c.mesh.updateMatrixWorld();
+    if (view === 'cockpit') {
+      var eye = c.mesh.userData.cockpit.eye || c.mesh.userData.cockpit;
+      cam.position.copy(c.mesh.localToWorld(v3(eye.x, eye.y, eye.z)));
+      cam.up.set(0, 1, 0).applyQuaternion(c.mesh.quaternion);
+      cam.lookAt(c.mesh.localToWorld(v3(eye.x, eye.y - 0.2, eye.z - 8)));
+    } else {
+      var back = c.kind === 'plane' ? 15 : 14;
+      var want = p.clone().addScaledVector(fwd, -back);
+      want.y += 5.5;
+      if (!camAt) camAt = want.clone();
+      camAt.lerp(want, 1 - Math.exp(-dt * 8));
+      /* never left far behind at speed */
+      if (camAt.distanceTo(want) > 4) camAt.sub(want).setLength(4).add(want);
+      camAt.y = Math.max(camAt.y, ground(camAt) + 1);
+      cam.position.copy(camAt);
+      cam.up.set(0, 1, 0);
+      cam.lookAt(p.x + fwd.x * 4, p.y + 1.8, p.z + fwd.z * 4);
+    }
+    if (cam.fov !== 65) {
+      cam.fov = 65;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  function hint(c) {
+    if (c.kind === 'heli') {
+      if (c.spin <= 0.9 && c.grounded) return 'Rotor spinning up\u2026';
+      if (c.grounded) return 'Hold Space to lift off \u00b7 E to step out';
+      return 'Space up \u00b7 Shift down gently to land \u00b7 let go to hover';
+    }
+    if (c.grounded && c.speed < 1) return 'W for power \u00b7 taxi with A and D \u00b7 E to step out';
+    if (c.grounded && c.speed < ROTATE - 3) return c.power > 0.9 ? 'Keep straight, gaining speed' :
+      'Taxi south, turn left onto the runway, then full power';
+    if (c.grounded) return 'Hold Space to take off (or S to cut power and brake)';
+    if (c.speed < STALL) return 'STALL \u00b7 push the nose down with Shift and add power';
+    return 'Land: ease power, Shift down gently, wings level';
+  }
+
+  function readout(c) {
+    var p = c.mesh.position;
+    var text = Math.round(Math.abs(c.speed) * 3.6) + ' km/h \u00b7 height ' +
+      Math.round(Math.max(0, p.y - ground(p))) + ' m \u00b7 ' +
+      (c.climb >= 0 ? '+' : '') + c.climb.toFixed(1) + ' m/s' +
+      (c.kind === 'plane' ? ' \u00b7 power ' + Math.round(c.power * 100) + '%' : '');
+    if (ui.values.textContent !== text) ui.values.textContent = text;
+    var tip = hint(c);
+    if (ui.hint.textContent !== tip) ui.hint.textContent = tip;
+    ui.out.hidden = !(c.grounded && Math.abs(c.speed) < 1);
+  }
+
+  function build() {
+    if (ui) return;
+    var style = document.createElement('style');
+    style.textContent =
+      'body.flying #hud > :not(.top-right), body.flying #player-enter-exit, body.flying .combat-choice' +
+      ' { display:none !important }' +
+      '.fly-ui { position:fixed; z-index:20; font:bold 15px system-ui,sans-serif; color:#fff }' +
+      '.fly-ui[hidden], .fly-ui [hidden] { display:none !important }' +
+      '.fly-ui button { min-width:52px; min-height:48px; padding:0 14px; border:0; border-radius:10px;' +
+      ' background:rgba(20,30,44,.82); color:#fff; font:inherit; touch-action:none; user-select:none }' +
+      '#fly-board { left:50%; bottom:22%; transform:translateX(-50%) }' +
+      '#fly-note { left:50%; top:30%; transform:translateX(-50%); background:rgba(20,30,44,.85);' +
+      ' padding:12px 18px; border-radius:10px }' +
+      '#fly-read { left:50%; bottom:10px; transform:translateX(-50%); text-align:center;' +
+      ' background:rgba(20,30,44,.78); padding:8px 16px; border-radius:12px; max-width:56vw }' +
+      '#fly-read small { display:block; font-weight:normal; margin-top:3px }' +
+      '.fly-pad { position:fixed; bottom:10px; display:grid; grid-template-columns:1fr 1fr; gap:8px }' +
+      '@media (hover:hover) and (pointer:fine) { .fly-pad { display:none } }' +
+      '@media (max-width:760px) { #fly-read { bottom:128px; max-width:92vw; width:max-content } }';
+    document.head.appendChild(style);
+    function el(tag, id, parent, text) {
+      var e = document.createElement(tag);
+      if (id) e.id = id;
+      if (text) e.textContent = text;
+      (parent || document.body).appendChild(e);
+      return e;
+    }
+    var boardBtn = el('div', 'fly-board');
+    boardBtn.className = 'fly-ui';
+    var button = el('button', null, boardBtn);
+    button.type = 'button';
+    button.addEventListener('click', function () { board(); });
+    var note = el('div', 'fly-note');
+    note.className = 'fly-ui';
+    var panel = el('div');
+    panel.className = 'fly-ui';
+    var read = el('div', 'fly-read', panel);
+    read.className = 'fly-ui';
+    var values = el('div', null, read), tip = el('small', null, read);
+    var out = el('button', 'fly-out', read, 'Step out \u00b7 E');
+    out.type = 'button';
+    out.addEventListener('click', stepOut);
+    function pad(side, names) {
+      var box = el('div', null, panel);
+      box.className = 'fly-pad';
+      box.style[side] = '10px';
+      names.forEach(function (n) {
+        var b = el('button', 'fly-' + n[0], box, n[1]);
+        b.type = 'button';
+        function set(on) { return function (e) { e.preventDefault(); touch[n[0]] = on; }; }
+        b.addEventListener('pointerdown', set(true));
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) { b.addEventListener(t, set(false)); });
+      });
+    }
+    pad('left', [['left', '\u25c0'], ['right', '\u25b6'], ['less', 'Slow'], ['more', 'Power']]);
+    pad('right', [['up', 'Up'], ['down', 'Down']]);
+    boardBtn.hidden = note.hidden = panel.hidden = true;
+    ui = { board: { set textContent(t) { button.textContent = t; }, set hidden(h) { boardBtn.hidden = h; } },
+      note: note, panel: panel, values: values, hint: tip, out: out };
+    list.forEach(function (c) {
+      var ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.8, 28),
+        new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.9, depthWrite: false }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.raycast = function () {};
+      ring.visible = false;
+      RC.core.scene.add(ring);
+      c.ring = ring;
+    });
+    window.addEventListener('keydown', function (e) {
+      if (e.repeat || RC.app.getState() !== 'play') return;
+      if (flying) {
+        if (e.code === 'KeyE') stepOut();
+        if (RC.data.inputMap.keys.camera.indexOf(e.code) !== -1) view = view === 'chase' ? 'cockpit' : 'chase';
+      } else if (e.code === 'KeyE' && near()) {
+        board();
+      }
+    });
+  }
+
+  /* ---- the frame ---- */
+
+  function update(dt) {
+    if (!flying) return;
+    var c = flying, step = Math.min(dt, 0.05);
+    var n = Math.max(1, Math.ceil(Math.abs(c.speed) * step / 0.7));
+    for (var i = 0; i < n && flying; i++) fly(c, step / n);
+    if (!flying) return;
+    animate(c, step);
+    var ps = RC.player.state;
+    ps.pos.copy(c.mesh.position);
+    ps.heading = c.yaw;
+    ps.speed = c.speed;
+    look(c, step);
+    readout(c);
+  }
+
+  function tickWreck(dt) {
+    if (!wrecked) return;
+    wrecked = Math.max(0, wrecked - dt);
+    if (!wrecked) recover();
+  }
+
+  /* paused, or the round is over: no engine heard */
+  function quiet() {
+    list.forEach(function (c) {
+      var power = c.power;
+      c.power = 0;
+      animate(c, 0);
+      if (c.mesh.userData.stopSound) c.mesh.userData.stopSound();
+      c.power = power;
+    });
+    if (ui) {
+      ui.board.hidden = true;
+      lastPrompt = null;
+    }
+    touch = {};
+  }
+
+  function reset() {
+    if (flying) leave(flying);
+    wrecked = 0;
+    list.forEach(function (c) { c.lost = false; park(c); });
+    if (ui) ui.note.hidden = true;
+  }
+
+  return {
+    active: function () { return !!flying; },
+    update: update,
+    ambient: function (dt) { ambient(dt); tickWreck(dt); },
+    quiet: quiet, reset: reset, board: board,
+    get craft() { return flying; }
+  };
+})();
