@@ -26,6 +26,8 @@ RC.gait = (function () {
 
   var HIP_TURN = 0.6;       /* rad the hips turn into a sideways step at most */
   var FOOT_TURN = 0.75;     /* rad between a foot and the body at most */
+  var HIP_TWIST = 0.45;     /* rad a thigh turns in its socket at most */
+  var APART = 0.14;         /* m, the least between the ankles, side to side */
   var STILL = 0.12;         /* m/s, below this he stands */
   var JUMP = 1.5;           /* m in one frame: he was put somewhere else */
 
@@ -144,12 +146,15 @@ RC.gait = (function () {
       }
       hipYaw += (side - hipYaw) * (1 - Math.exp(-9 * dt));
 
-      /* one cycle is two steps */
-      var stride = mix(0.99, 1.04, run) * Math.sqrt(pace * legLength * size / 0.8) * (1 - 0.22 * (1 - ahead * ahead) - (ahead < 0 ? 0.2 : 0));
+      /* one cycle is two steps; sideways they are short and quick, for the
+         one foot only closes up to the other */
+      var across = speed > 0.05 ? Math.abs(Math.sin(Math.atan2(vr, vf) + hipYaw)) : 0;
+      var stride = mix(0.99, 1.04, run) * Math.sqrt(pace * legLength * size / 0.8) * (1 - 0.22 * (1 - ahead * ahead) - (ahead < 0 ? 0.2 : 0)) *
+        (1 - 0.4 * across);
       /* Advance by actual travel, including the arc of a pivot. Keep a
          minimum cadence for short shuffles and finish a step on stopping. */
       var distance = Math.hypot(travel, spin * dt * 0.25);
-      var rate = moving ? clamp(distance / (dt * Math.max(stride, 0.1)), 0.8, 2.7) : active ? 1.55 : 0;
+      var rate = moving ? clamp(distance / (dt * Math.max(stride, 0.1)), 0.8, 2.7 + 0.8 * across) : active ? 1.55 : 0;
       var duty = mix(0.57, 0.32, run);
       if (moving && !active) {
         /* the foot on the side he goes or turns to starts */
@@ -159,6 +164,7 @@ RC.gait = (function () {
       } else phase += rate * dt;
 
       var narrow = go * Math.abs(ahead) * (1 - 0.3 * run), away = false;
+      var lc = Math.cos(yaw + hipYaw), ls = Math.sin(yaw + hipYaw);
       legs.forEach(function (leg, i) {
         var other = legs[1 - i], was = leg.p;
         leg.p = (phase + (i ? 0.5 : 0)) % 1;
@@ -168,8 +174,9 @@ RC.gait = (function () {
           var need = moving || off > 0.04 || turned > 0.12;
           if (need && !moving) away = true;
           var due = leg.p >= duty && need;
-          /* left too far behind, or twisted: do not drag it */
-          if (active && other.down && (off > 0.75 * legLength * size || turned > 1)) due = true;
+          /* left too far behind, or twisted: do not drag it, though both
+             be off the ground for a moment */
+          if (active && (off > 0.75 * legLength * size || other.down && turned > 0.7)) due = true;
           if (due) {
             leg.down = false;
             leg.p0 = Math.min(leg.p, 0.75);
@@ -200,6 +207,7 @@ RC.gait = (function () {
           leg.pitch = mix(f.pitch, roll(0), smooth(0.12, 0.86, u)) -
             mix(0.16, 0.47, run) * forward * fold;
           leg.lift = (0.032 + 0.03 * go + 0.16 * run * forward) * Math.sin(Math.PI * Math.pow(u, 0.74));
+          apart(leg, other, lc, ls);
           if (u >= 1) {
             leg.down = true;
             leg.lift = 0;
@@ -209,6 +217,9 @@ RC.gait = (function () {
           leg.lift = 0;
           var tilt = roll(clamp(leg.p / duty, 0, 1));
           leg.pitch += (tilt - leg.pitch) * (1 - Math.exp(-30 * dt));
+          /* turned further than a leg goes: the sole swivels on its ball */
+          var twisted = wrap(leg.yaw - yaw - hipYaw);
+          if (Math.abs(twisted) > FOOT_TURN) leg.yaw -= twisted - clamp(twisted, -FOOT_TURN, FOOT_TURN);
         }
       });
       if (!moving && !away) active = false;
@@ -269,7 +280,7 @@ RC.gait = (function () {
 
       legs.forEach(function (leg) {
         leg.hip.position.set(leg.hx, hipY + drop + leg.hy, leg.hz);
-        bend(leg, clamp(wrap(leg.yaw - yaw), -FOOT_TURN - HIP_TURN, FOOT_TURN + HIP_TURN));
+        bend(leg, turn + clamp(wrap(leg.yaw - yaw - turn), -HIP_TWIST, HIP_TWIST), wrap(leg.yaw - yaw));
       });
       spine.position.set(sway, hipY + drop, 0);
       var lean = 0.018 * vf + 0.012 * clamp(push, -6, 6);
@@ -287,8 +298,18 @@ RC.gait = (function () {
       });
     };
 
-    /* Two bones from the hip to the ankle, the knee toward the toes. */
-    function bend(leg, yaw) {
+    /* A lifted foot goes round the other, never through it: it stays on its
+       own side of a line along the hips. */
+    function apart(leg, other, c, s) {
+      var short = APART * size - leg.side * ((leg.x - other.x) * c - (leg.z - other.z) * s);
+      if (short <= 0) return;
+      leg.x += leg.side * short * c;
+      leg.z -= leg.side * short * s;
+    }
+
+    /* Two bones from the hip to the ankle, the knee toward the toes: yaw
+       is where the knee points, toes where the sole does. */
+    function bend(leg, yaw, toes) {
       var dx = leg.ax - leg.hip.position.x, dy = leg.ay - leg.hip.position.y, dz = leg.az - leg.hip.position.z;
       var c = Math.cos(yaw), s = Math.sin(yaw);
       var x = dx * c - dz * s, z = dx * s + dz * c;
@@ -302,7 +323,10 @@ RC.gait = (function () {
       leg.knee.rotation.x = Math.min(0, shin - thigh);
       var r = leg.knee.rotation.x;
       leg.knee.position.set(leg.kneeX, leg.kneeY + leg.hinge * Math.sin(r), leg.kneeZ + leg.hinge * (1 - Math.cos(r)));
-      leg.foot.rotation.set(clamp(leg.pitch - thigh - leg.knee.rotation.x, -1, 0.7), 0, -roll);
+      /* the ankle gives the rest of the way to where the sole lies */
+      leg.foot.rotation.order = 'YXZ';
+      leg.foot.rotation.set(clamp(leg.pitch - thigh - leg.knee.rotation.x, -1, 0.7),
+        clamp(wrap(toes - yaw), -0.4, 0.4), -roll);
     }
 
     walk.fade = function (k) {
@@ -314,7 +338,7 @@ RC.gait = (function () {
         leg.knee.rotation.x *= k;
         leg.knee.position.y = mix(leg.kneeY, leg.knee.position.y, k);
         leg.knee.position.z = mix(leg.kneeZ, leg.knee.position.z, k);
-        leg.foot.rotation.x *= k; leg.foot.rotation.z *= k;
+        leg.foot.rotation.x *= k; leg.foot.rotation.y *= k; leg.foot.rotation.z *= k;
         leg.arm.rotation.y *= k; leg.arm.rotation.z *= k;
         leg.elbow.rotation.x *= k;
       });

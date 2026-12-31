@@ -32,7 +32,6 @@ RC.hud = (function () {
   var objectiveEl = null;
   var muteBtn = null;
   var pauseMuteBtn = null;
-  var speedNeedle = null;
   var speedArc = null;
   var speedGauge = null;
   var gaugeMaxKmh = 220;
@@ -414,7 +413,17 @@ RC.hud = (function () {
       'aria-label': 'Speedometer, 0 kilometers per hour'
     });
     var arcPath = 'M 28 120 A 60 60 0 1 1 132 120';
-    speedGauge.appendChild(svgEl('path', {
+    /* the face behind the figures; phones and the cockpit, which has its
+       own dials, show the small one with no scale around it */
+    speedGauge.appendChild(svgEl('ellipse', {
+      cx: 80, cy: 73, rx: 93, ry: 72, 'class': 'speedo-face full'
+    }));
+    speedGauge.appendChild(svgEl('circle', {
+      cx: 80, cy: 93, r: 45, 'class': 'speedo-face compact'
+    }));
+    var scale = svgEl('g', { 'class': 'speedo-scale' });
+    speedGauge.appendChild(scale);
+    scale.appendChild(svgEl('path', {
       d: arcPath,
       'class': 'speedo-arc-back',
       pathLength: '100'
@@ -426,7 +435,7 @@ RC.hud = (function () {
       'stroke-dasharray': '100',
       'stroke-dashoffset': '100'
     });
-    speedGauge.appendChild(speedArc);
+    scale.appendChild(speedArc);
 
     /* Ticks every 20 km/h, long every 40 — the same marking step the
        cockpit dial face uses above 160 full scale. */
@@ -435,7 +444,7 @@ RC.hud = (function () {
       var degrees = -120 + (i * (majorKmh / 2) / gaugeMaxKmh) * 240;
       var angle = degrees * Math.PI / 180;
       var inner = i % 2 === 0 ? 48 : 52;
-      speedGauge.appendChild(svgEl('line', {
+      scale.appendChild(svgEl('line', {
         x1: 80 + Math.sin(angle) * inner,
         y1: 90 - Math.cos(angle) * inner,
         x2: 80 + Math.sin(angle) * 58,
@@ -443,16 +452,7 @@ RC.hud = (function () {
         'class': i % 2 ? 'speedo-tick' : 'speedo-tick major'
       }));
     }
-    /* Place numbers outside the arc so the needle never crosses them. */
-    speedNeedle = svgEl('line', {
-      x1: 80,
-      y1: 90,
-      x2: 80,
-      y2: 46,
-      'class': 'speedo-needle',
-      transform: 'rotate(-120 80 90)'
-    });
-    speedGauge.appendChild(speedNeedle);
+    /* Place numbers outside the arc, clear of the figures inside it. */
     for (var lv = 0; lv <= gaugeMaxKmh; lv += majorKmh) {
       var langle = (-120 + (lv / gaugeMaxKmh) * 240) * Math.PI / 180;
       var label = svgEl('text', {
@@ -461,27 +461,25 @@ RC.hud = (function () {
         'class': 'speedo-text'
       });
       label.textContent = String(lv);
-      speedGauge.appendChild(label);
+      scale.appendChild(label);
     }
-    speedGauge.appendChild(svgEl('circle', {
-      cx: 80,
-      cy: 90,
-      r: 5,
-      'class': 'speedo-hub'
-    }));
+    speedEl = svgEl('text', { x: 80, y: 83, 'class': 'speed' });
+    speedEl.textContent = '0';
+    speedGauge.appendChild(speedEl);
+    var unit = svgEl('text', { x: 80, y: 109, 'class': 'unit' });
+    unit.textContent = 'km/h';
+    speedGauge.appendChild(unit);
+    var gearRow = svgEl('text', { x: 80, y: 127, 'class': 'gear-main' });
+    var gearName = svgEl('tspan', { 'class': 'gear-label' });
+    gearName.textContent = 'GEAR ';
+    gearEl = svgEl('tspan', { 'class': 'gear' });
+    gearEl.textContent = 'N';
+    gearRow.appendChild(gearName);
+    gearRow.appendChild(gearEl);
+    speedGauge.appendChild(gearRow);
     dash.appendChild(speedGauge);
 
     var readout = el('div', 'readout');
-    var speedBox = el('div', 'speed-box');
-    speedEl = el('span', 'speed', '0');
-    speedBox.appendChild(speedEl);
-    speedBox.appendChild(el('span', 'unit', 'km/h'));
-    readout.appendChild(speedBox);
-    var gearBox = el('div', 'gear-box gear-main');
-    gearBox.appendChild(el('span', 'gear-label', 'Gear'));
-    gearEl = el('span', 'gear', 'N');
-    gearBox.appendChild(gearEl);
-    readout.appendChild(gearBox);
     var ammoBox = el('div', 'gear-box');
     ammoBox.style.display = 'none';
     ammoLabelEl = el('span', 'gear-label', 'Ammo');
@@ -1412,7 +1410,9 @@ RC.hud = (function () {
        (applyDriveRects). Chase view and desktop keep their layout. */
     var inCockpit = !onFoot && RC.camera &&
       typeof RC.camera.getMode === 'function' && RC.camera.getMode() === 'cockpit';
-    speedGauge.style.display = inCockpit ? 'none' : '';
+    var compact = inCockpit || document.body.classList.contains('touch-ui');
+    speedGauge.classList.toggle('compact', compact);
+    speedGauge.setAttribute('viewBox', compact ? '33 46 94 94' : '-15 0 190 145');
     var cockpit = inCockpit && isPhone();
     if (onFoot !== lastOnFoot || cockpit !== lastCockpit) {
       var footChanged = onFoot !== lastOnFoot;
@@ -1457,7 +1457,6 @@ RC.hud = (function () {
     var kmh = Math.round(Math.abs(carState.speed) * 3.6);
     var fraction = Math.max(0, Math.min(1, kmh / gaugeMaxKmh));
     speedEl.textContent = String(kmh);
-    speedNeedle.setAttribute('transform', 'rotate(' + (-120 + fraction * 240) + ' 80 90)');
     speedArc.setAttribute('stroke-dashoffset', String(100 - fraction * 100));
     speedGauge.setAttribute('aria-label', 'Speedometer, ' + kmh + ' kilometers per hour');
     var gear = 'N';
