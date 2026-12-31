@@ -535,6 +535,7 @@ RC.world = (function () {
     roadSegments: W.roadSegments,
     pointAt: pointAt,
     lightState: signals.lightState,
+    lampExposure: street.lampExposure,
     stopLineDist: markings.stopLineDist,
     /* Re-runs the distance culling from the current camera. Exported so
        the app's play-view warm-up can cull from the play pose before it
