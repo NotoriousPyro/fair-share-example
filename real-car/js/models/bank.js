@@ -8,6 +8,7 @@
  * RC.models.bank.loot()      the cash there is to take: [{ id, kind:
  *                            'drawer' | 'vault', position (world), taken }]
  * RC.models.bank.take(id)    true once: that cash leaves the shelf
+ * RC.models.bank.vaultDoor() where one stands at the vault door, or null
  * RC.models.bank.reset()     all of it back, doors shut
  * RC.models.bank.vaultLocked whoever runs the robbery may keep it shut */
 window.RC = window.RC || {};
@@ -326,8 +327,17 @@ RC.models.bank = (function () {
       block(side - 0.15, side + 0.15, back + T, wall + 0.15),
       block(left, gap0, wall - 0.15, wall + 0.15), block(gap1, side, wall - 0.15, wall + 0.15),
       block(W / 2 - 1.05, W / 2 - T, 1.5, 3.7), block(-W / 2 + T, -W / 2 + 1.05, 1.5, 3.7),
-      block(3.6, 5.2, -4.3, -3.5), block(-4.05, -2.75, 3.3, 3.9)
-    ];
+      block(3.6, 5.2, -4.3, -3.5), block(-4.05, -2.75, 3.3, 3.9),
+      /* the queue rope, the cabinets and the plant pots */
+      block(2.3, 2.5, 0.26, 3.14), block(0.92, 3.28, back + T, back + T + 0.58),
+      block(W / 2 - 1.06, W / 2 - 0.54, front - 1.16, front - 0.64),
+      block(-W / 2 + 0.54, -W / 2 + 1.06, front - 1.16, front - 0.64),
+      /* the manager's chair, the money shelves in the vault */
+      block(4.12, 4.68, -4.75, -4.65), block(-6.05, -3.95, back + T, back + T + 0.62)
+    ].concat(tellers.map(function (at) {
+      /* a teller's chair by its back only, so one still gets along the counter */
+      return block(at - 0.24, at + 0.24, COUNTER - 1.36, COUNTER - 1.2);
+    }));
     var shut = block(gap0, gap1, wall - 0.15, wall + 0.15);
 
     root.userData.size = { x: W, z: D, height: H + 0.5 };
@@ -427,7 +437,15 @@ RC.models.bank = (function () {
     walls(true);
   }
 
+  /* where one stands to work at the vault door */
+  function vaultDoor() {
+    if (!bank || bank.ruined) return null;
+    bank.root.updateMatrixWorld(true);
+    return bank.root.localToWorld(new THREE.Vector3(bank.shut.x, 1, VAULT.z + 0.6));
+  }
+
   var api = { create: create, update: update, loot: loot, take: take, reset: reset, inside: inside,
+    vaultDoor: vaultDoor,
     vaultLocked: false };
   return api;
 })();

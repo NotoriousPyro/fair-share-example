@@ -123,6 +123,8 @@ RC.models.stinger = (function () {
     var dx = opts.dx / len, dz = opts.dz / len;
     var length = opts.length || 3.6, n = Math.ceil(length / LINK);
     var ax = opts.x, az = opts.z;
+    /* a strip across the whole road takes longer to run out and pull in */
+    var run = Math.max(RUN, length * 0.12), pull = Math.max(PULL, length * 0.18);
     var kneel = { x: ax - dx * 0.74, z: az - dz * 0.74 };
     var home = opts.from || { x: ax - dx * 1.6, z: az - dz * 1.6 };
     var facing = Math.atan2(-dx, -dz);
@@ -210,14 +212,14 @@ RC.models.stinger = (function () {
       if (phase === 'walking') { if (walkTo(kneel, dt)) go('laying'); }
       else if (phase === 'laying') {
         turn(facing, dt);
-        down = clock < 0.75 + RUN + 0.25;
-        if (clock > 0.75) out = Math.max(out, 1 - Math.pow(1 - Math.min(1, (clock - 0.75) / RUN), 2));
-        if (clock > 0.75 + RUN + 0.75) go('deployed');
+        down = clock < 0.75 + run + 0.25;
+        if (clock > 0.75) out = Math.max(out, 1 - Math.pow(1 - Math.min(1, (clock - 0.75) / run), 2));
+        if (clock > 0.75 + run + 0.75) go('deployed');
       } else if (phase === 'pulling') {
         turn(facing, dt);
-        down = clock < 0.6 + PULL + 0.2;
-        if (clock > 0.6) out = Math.min(out, 1 - Math.min(1, (clock - 0.6) / PULL));
-        if (clock > 0.6 + PULL + 0.7) go('returning');
+        down = clock < 0.6 + pull + 0.2;
+        if (clock > 0.6) out = Math.min(out, 1 - Math.min(1, (clock - 0.6) / pull));
+        if (clock > 0.6 + pull + 0.7) go('returning');
       } else if (phase === 'returning') { if (walkTo(home, dt)) go('recovered'); }
 
       gait.step(dt, at.x, ground(at.x, at.z), at.z, yaw);
@@ -228,15 +230,15 @@ RC.models.stinger = (function () {
 
       var carried = phase === 'ready' || phase === 'returning' || phase === 'recovered' ||
         phase === 'walking' || (phase === 'laying' && clock < 0.45) ||
-        (phase === 'pulling' && clock > 0.6 + PULL + 0.2);
+        (phase === 'pulling' && clock > 0.6 + pull + 0.2);
       held = [rig.armL.quaternion.clone(), rig.elbowL.quaternion.clone(),
         rig.armR.quaternion.clone(), rig.elbowR.quaternion.clone()];
       var home0 = end(-0.1);
       /* both hands to the pack while kneeling, the right on the cord after */
       if (phase === 'laying' || phase === 'pulling') {
-        var bend = phase === 'laying' ? Math.min(1, clock / 0.5) * Math.min(1, Math.max(0, (0.75 + RUN + 0.6 - clock) / 0.4))
-          : Math.min(1, clock / 0.5) * Math.min(1, Math.max(0, (0.6 + PULL + 0.6 - clock) / 0.4));
-        var tug = phase === 'pulling' && clock > 0.6 && clock < 0.6 + PULL ? Math.sin(clock * 11) * 0.09 : 0;
+        var bend = phase === 'laying' ? Math.min(1, clock / 0.5) * Math.min(1, Math.max(0, (0.75 + run + 0.6 - clock) / 0.4))
+          : Math.min(1, clock / 0.5) * Math.min(1, Math.max(0, (0.6 + pull + 0.6 - clock) / 0.4));
+        var tug = phase === 'pulling' && clock > 0.6 && clock < 0.6 + pull ? Math.sin(clock * 11) * 0.09 : 0;
         hands = home0.clone();
         hands.y += 0.14;
         hands.x -= dx * (0.12 + tug);
