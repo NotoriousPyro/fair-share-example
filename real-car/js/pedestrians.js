@@ -2046,16 +2046,68 @@ RC.pedestrians = (function () {
 
   function fighters(x, z, reach) {
     return walkers.filter(function (w) {
-      return !w.down && !w.dead && !w.bailout && !w.task && w.rig && dist2(w.x, w.z, x, z) <= reach * reach;
+      return !w.down && !w.dead && !w.bailout && !w.task && !(w.balance && w.balance.owns) &&
+        w.rig && dist2(w.x, w.z, x, z) <= reach * reach;
     });
   }
 
   function engage(w, step) {
     stopBalance(w);
-    if (w.threat) clearThreat(w);
-    dropHands(w);
-    w.fleeUntil = 0;
+    if (w.officer) {
+      if (w.threat) clearThreat(w);
+      dropHands(w);
+      w.fleeUntil = 0;
+    }
+    w.shotCursor = RC.crewThreats.latest;
     w.melee = step;
+  }
+
+  // Stay on the walker's own pavement. Test the first strides before
+  // committing to a direction, including a corner already in progress.
+  function escapeDirection(w, me) {
+    var best = 0, far = dist2(w.x, w.z, me.x, me.z);
+    [1, -1].forEach(function (dir) {
+      var ray = w.transition ? rayPoints(w, w.transition, dir, w.transition.pts) : routeRay(w, dir, 2);
+      var next = ray[1];
+      if (!next) return;
+      var x = next.x - w.x, z = next.z - w.z;
+      if (x * (me.x - w.x) + z * (me.z - w.z) > 0) return;
+      var t = Math.min(1, 2 / (Math.hypot(x, z) || 1));
+      var to = { x: w.x + x * t, z: w.z + z * t };
+      var d = dist2(to.x, to.z, me.x, me.z);
+      if (d > far && RC.crewCover.reachable(w, to)) { best = dir; far = d; }
+    });
+    return best;
+  }
+
+  function defend(w, facts) {
+    var me = RC.player.state.pos;
+    if (w.shotCursor !== RC.crewThreats.latest) {
+      var nearbyShot = RC.crewThreats.since(w.shotCursor).find(function (s) {
+        return dist2(w.x, w.z, s.from.x, s.from.z) < FLEE_RADIUS * FLEE_RADIUS;
+      });
+      var danger = nearbyShot || RC.crewThreats.query(w.root, w.shotCursor)[0];
+      if (danger) {
+        w.fleeX = danger.from.x;
+        w.fleeZ = danger.from.z;
+        chooseFleeDirection(w);
+        w.fleeUntil = time + FLEE_SECONDS;
+      }
+      w.shotCursor = RC.crewThreats.latest;
+    }
+    if (w.escape || !w.melee) facts.visible = false;
+    var dir = escapeDirection(w, me);
+    facts.canEscape = !!dir;
+    var action = RC.pedestrianDefence.decide(w, time, facts);
+    if (action === 'retreat' && !facts.reeling) {
+      w.fleeX = me.x;
+      w.fleeZ = me.z;
+      w.fleeUntil = time + FLEE_SECONDS;
+      if (w.transition) setTransitionDirection(w, dir);
+      else setRouteDirection(w, dir);
+      return 'disengage';
+    }
+    return action;
   }
 
   function stand(w, x, z, yaw, dt) {
@@ -2071,7 +2123,9 @@ RC.pedestrians = (function () {
   function disengage(w) {
     if (!w.melee) return;
     w.melee = null;
-    if (w.down) return;
+    w.defence = null;
+    // Only officers advance away from their original route in a fight.
+    if (!w.officer || w.down) return;
     var path = nearestPath(w.x, w.z);
     if (path && path.d2 < 625) w.task = { pts: [path], seg: 0, off: true, wave: 0, join: path };
     else { w.fleeX = w.x + 1; w.fleeZ = w.z; fleeStraightAway(w); }
@@ -2811,7 +2865,7 @@ RC.pedestrians = (function () {
       after: afterWalk, stop: stopBalance, brush: brush },
     registerActor: registerActor, registerBody: registerBody, restPoses: REST_POSES, blast: blast,
     bailOut: bailOut, roomAhead: roomAhead, near: near, lyingOnRoad: lyingOnRoad, handsUp: handsUp,
-    hail: hail, fighters: fighters, engage: engage, stand: stand, disengage: disengage,
+    hail: hail, fighters: fighters, engage: engage, defend: defend, stand: stand, disengage: disengage,
     knockOut: knockOut, scare: fleeWave, waiting: waiting, there: there, walkTo: walkTo, release: release,
     board: board, alight: alight, dress: dress };
 })();

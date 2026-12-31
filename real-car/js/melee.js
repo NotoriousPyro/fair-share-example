@@ -22,6 +22,8 @@ RC.melee = (function () {
   var GUARDED = 0.25;         /* what a raised guard lets through */
   var GIVE_UP = 7;            /* m away, or SPENT s without landing a blow */
   var SPENT = 14;
+  var UNSTEADY = 0.35;       /* fraction of balance left */
+  var WINDED = 2;            /* seconds after standing, not during the fall */
 
   /* who struck, for the sounds: the player is 0, opponents take numbers from
      a small round, so that the sound module never remembers more than these */
@@ -40,7 +42,7 @@ RC.melee = (function () {
     var poses = rig && RC.fightPoses.make(rig, root);
     if (!poses) return null;
     return { id: 0, root: root, poses: poses, health: health, max: health, ready: 0,
-      recent: [], guardSince: null, stagger: 0 };
+      recent: [], guardSince: null, stagger: 0, winded: 0, lastHit: -Infinity };
   }
 
   function playerFighter() {
@@ -70,6 +72,9 @@ RC.melee = (function () {
 
   function guard(who, on) {
     if (!who) return;
+    /* A tired fighter drops his hands on impact, then raises them again
+       if still guarding. The block and the pose must lapse together. */
+    if (who.health <= who.max * UNSTEADY && who.stagger > 0) on = false;
     if (!on) who.guardSince = null;
     else if (who.guardSince === null) who.guardSince = clock;
     who.poses.guard(on);
@@ -120,9 +125,19 @@ RC.melee = (function () {
       Math.abs(angle(yawTo(to, from) - b.root.rotation.y)) < 1.1;
     var harm = DAMAGE[kind] * random(0.75, 1.25) * (guarded ? GUARDED : 1) *
       (b === player ? HURTS : 1);
-    b.health -= harm;
+    var limit = b.max * UNSTEADY;
+    var steady = b.health > limit;
+    b.lastHit = clock;
+    b.health = Math.max(b.winded > 0 ? 1 : 0, b.health - harm);
     b.stagger = guarded ? 0.12 : STAGGER[kind] * random(0.8, 1.2);
-    b.poses.hit(push, guarded ? 0.5 : kind === 'kick' ? 1 : 0.65);
+    var recoil = guarded ? 0.5 : kind === 'kick' ? 1 : 0.65;
+    if (b.health > 0 && b.health <= limit) {
+      b.stagger += 0.2;
+      guard(b, false);
+      recoil = 1;
+      if (b === player && steady) RC.hud.flash('Losing balance — step back');
+    }
+    b.poses.hit(push, recoil);
     sound(guarded ? 'block' : 'hit', a, kind);
     return push;
   }
@@ -174,6 +189,7 @@ RC.melee = (function () {
     });
     if (!best) return;
     RC.player.state.heading = player.root.rotation.y = yawTo(from, best.root.position);
+    return best;
   }
 
   /* the next number round that nobody in the fight holds */
@@ -185,17 +201,20 @@ RC.melee = (function () {
     return lastId;
   }
 
-  function provoke(o) {
-    if (opponents.indexOf(o) >= 0) return;
-    o.id = takeId();
-    opponents.push(o);
+  function provoke(o, event) {
+    if (opponents.indexOf(o) < 0) {
+      o.id = takeId();
+      opponents.push(o);
+      o.ready = clock + random(0.5, 0.9);
+      if (o.cop) o.who.melee = step;
+      else RC.pedestrians.engage(o.who, step);
+    }
     o.since = clock;
-    o.ready = clock + random(0.5, 0.9);
-    /* officers and two passers-by in five stand up to him; the rest run */
-    o.brave = o.officer || Math.random() < 0.4;
-    if (o.cop) o.who.melee = step;
-    else RC.pedestrians.engage(o.who, step);
-    RC.weapons.reportPersonHarm(o.root, o.root.position);
+    o.provocation = event;
+    if (event === 'hit' && !o.reported) {
+      RC.weapons.reportPersonHarm(o.root, o.root.position);
+      o.reported = true;
+    }
   }
 
   function release(o) {
@@ -230,7 +249,7 @@ RC.melee = (function () {
       var turn = angle(yawTo(at, me) - yaw);
       yaw += Math.max(-6 * dt, Math.min(6 * dt, turn));
       var near = o.poses.reach.punch;
-      if (o.brave && d > near && !o.poses.busy) {
+      if (o.officer && d > near && !o.poses.busy) {
         var pace = Math.min(1.6 * dt, d - near);
         var next = { x: x + (me.x - x) / d * pace, z: z + (me.z - z) / d * pace };
         if (!blocked({ x: x, z: z }, next)) { x = next.x; z = next.z; }
@@ -247,11 +266,19 @@ RC.melee = (function () {
   function think(o) {
     var me = RC.player.state.pos, at = o.root.position;
     var d = Math.hypot(me.x - at.x, me.z - at.z);
-    if (!o.brave) {                       /* reels, then runs for it */
-      if (o.stagger <= 0 && clock - o.since > 0.5) {
-        release(o);
-        RC.pedestrians.scare(me.x, me.z);
-      }
+    if (!o.officer) {
+      var facing = Math.abs(angle(yawTo(at, me) - o.root.rotation.y));
+      var ready = !o.poses.busy && !o.stagger && clock >= o.ready && facing < 0.5 &&
+        !opponents.some(function (other) { return other !== o && other.swingUntil > clock; });
+      var action = RC.pedestrians.defend(o.who, {
+        provocation: o.provocation, distance: d, reach: o.poses.reach.punch + 0.3,
+        visible: Math.abs(at.y - me.y) < 0.6 && !blocked(at, me) && RC.crewCover.reachable(at, me),
+        armed: !RC.combatInput.unarmed, ready: ready, reeling: o.stagger > 0
+      });
+      o.provocation = null;
+      if (action === 'disengage') { release(o); return; }
+      if (action === 'counter' && attack(o, 'punch')) o.swingUntil = clock + 1;
+      guard(o, action === 'guard' && !o.poses.busy && clock - o.since >= 0.2);
       return;
     }
     if (d > GIVE_UP || clock - o.since > SPENT) { release(o); return; }
@@ -267,7 +294,13 @@ RC.melee = (function () {
   /* ---- the frame ---- */
 
   function restore() {
-    if (player) player.poses.restore();
+    if (player) {
+      if (player.lean) {
+        player.lean.spine.rotation.x -= player.lean.bend;
+        player.lean = null;
+      }
+      player.poses.restore();
+    }
     opponents.forEach(function (o) { o.poses.restore(); });
   }
 
@@ -277,30 +310,62 @@ RC.melee = (function () {
     if (!me) return;
     var input = RC.combatInput.consume();
     if (!onFoot()) {
+      me.challenge = null;
       me.poses.stop();
       me.guardSince = null;
       while (opponents.length) release(opponents[0]);
       return;
     }
+    /* Only a melee knockout drains balance to zero. Leave other falls
+       and hospital treatment to the player and weapons systems. */
+    if (me.health === 0) {
+      me.health = me.max * 0.4;
+      me.winded = WINDED;
+      me.stagger = 0.65;
+      me.recent.length = 0;
+      RC.hud.flash('Winded — catch your breath');
+    } else {
+      me.winded = Math.max(0, me.winded - dt);
+      /* Repeated punches should wear him down, not let him recover
+         between blows and cross the warning threshold repeatedly. */
+      var rate = me.winded > 0 ? 2 : opponents.length ? 4 : 10;
+      if (clock - me.lastHit < 2) rate = 0;
+      me.health = Math.min(me.max, me.health + rate * dt);
+    }
     me.stagger = Math.max(0, me.stagger - dt);
-    me.health = Math.min(me.max, me.health + 4 * dt);
     guard(me, input.guard);
     if ((input.punch || input.kick) && !input.guard) {
-      faceNearest();
-      attack(me, input.kick ? 'kick' : 'punch');
+      var nearest = faceNearest();
+      if (attack(me, input.kick ? 'kick' : 'punch')) me.challenge = nearest;
     }
     me.poses.update(dt);
+    if (me.winded > 0) {
+      /* Catch his breath over bent hips, easing out as he steadies.
+         Restore before the next gait pass even when no fists are up. */
+      var spine = RC.player.body.rig.spine;
+      var bend = -0.38 * Math.min(1, (WINDED - me.winded) * 5) * me.winded / WINDED;
+      spine.rotation.x += bend;
+      me.lean = { spine: spine, bend: bend };
+    }
     var blow = me.poses.contact;
     if (blow) {
       var target = struck(blow.kind);
       if (target) {
-        provoke(target);
+        provoke(target, 'hit');
         var push = land(me, target, blow.kind);
-        target.since = clock;
         if (target.health <= 0) knockOut(target, push);
+      } else if (me.challenge && !me.challenge.officer) {
+        var w = me.challenge.who, at = me.root.position;
+        if (!w.down && !w.dead && w.root.parent && !w.task &&
+            Math.hypot(w.x - at.x, w.z - at.z) <= 1.8 && !blocked(at, w) &&
+            Math.abs(angle(yawTo(w, at) - w.root.rotation.y)) < 1.5) {
+          provoke(me.challenge, 'challenge');
+        }
       }
+      me.challenge = null;
     }
     opponents.slice().forEach(function (o) {
+      if (!me.health) return;  /* another blow already ended this fight */
       /* run down, shot or gone meanwhile */
       var gone = o.cop ? RC.police.footOfficers.indexOf(o.who) < 0 || o.who.arresting :
         o.who.down || o.who.dead || !o.root.parent;
@@ -316,10 +381,12 @@ RC.melee = (function () {
       o.poses.update(dt, me.root.position.clone().setY(me.root.position.y + 1));
       var hit = o.poses.contact;
       if (!hit || inReach(o, me, hit.kind) === null) return;
+      if (!o.officer && Math.hypot(hit.point.x - me.root.position.x,
+          hit.point.z - me.root.position.z) > 0.4) return;
       var away = land(o, me, hit.kind);
       o.since = clock;
       if (me.health <= 0) {
-        me.health = me.max;
+        me.guardSince = null;
         me.poses.stop();
         RC.player.knockDown(away.x, away.z, 0.3);
         while (opponents.length) release(opponents[0]);
@@ -328,6 +395,7 @@ RC.melee = (function () {
   }
 
   function reset() {
+    restore();
     if (player) player.poses.stop();
     opponents.forEach(function (o) {
       o.poses.stop();
