@@ -1051,7 +1051,18 @@ RC.camera = (function () {
     if (indoors() && !aiming && aimBlend === 0) upstairsView(carState);
     fitView();
     camera.lookAt(look);
+    if (jolt > 0.01) {
+      jolt *= Math.exp(-3.2 * dt);
+      var t = performance.now() / 1000;
+      camera.rotateZ(0.03 * jolt * Math.sin(t * 37));
+      camera.rotateX(0.022 * jolt * Math.sin(t * 53 + 1));
+      camera.rotateY(0.018 * jolt * Math.sin(t * 29 + 2));
+    }
   }
+
+  /* 0..1: a blow to the view, as of an explosion; it dies away */
+  var jolt = 0;
+  function shake(k) { jolt = Math.min(1, Math.max(jolt, k || 0)); }
 
   /* never through a floor: in the stair well on a flight, and under the
      ceiling of an upper room */
@@ -1077,6 +1088,7 @@ RC.camera = (function () {
   var api = {
     init: init,
     update: update,
+    shake: shake,
     snap: snap,
     trail: trail,
     cancelDrag: cancelDrag,

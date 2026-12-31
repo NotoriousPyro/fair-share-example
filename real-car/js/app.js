@@ -230,6 +230,7 @@ RC.app = (function () {
     buildMenu();
     buildPassed();
     bindKeys();
+    RC.lanWorld.init();
 
     /* The muzzle flash lamp joins before the first rendered frame, so no
        runtime light-count change ever rebuilds shaders mid-session. */
@@ -390,6 +391,7 @@ RC.app = (function () {
     if (RC.impactDebris) RC.impactDebris.clear();
     if (RC.melee) RC.melee.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
+    if (RC.blast) RC.blast.reset();
     if (RC.minimap3d) RC.minimap3d.collapse();
     holdScene = false;
     var pose = RC.world.startPose();
@@ -479,6 +481,7 @@ RC.app = (function () {
   }
 
   function update(dt) {
+    RC.lanWorld.update(dt);
     if (state === 'play') {
       var input = RC.core.input.state();
       var pstate = RC.player && RC.player.state;
@@ -507,6 +510,7 @@ RC.app = (function () {
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.blast) RC.blast.update(dt);
       if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
@@ -596,6 +600,7 @@ RC.app = (function () {
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.blast) RC.blast.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       RC.hud.update(RC.car.state);
     }
@@ -605,6 +610,7 @@ RC.app = (function () {
     init: init,
     setState: setState,
     startRound: startRound,
+    whenBuilt: whenBuilt,
     onRoundComplete: onRoundComplete,
     showPassed: showPassed,
     toggleCamera: toggleCamera,
