@@ -878,8 +878,10 @@
           s.lathe([[0, 0], [0.095, 0], [0.1, 0.1], [0.094, 0.1], [0.09, 0.01], [0, 0.01]], c - 0.13, H + 0.04, 0.2, metal('#8f3b32'));
           s.box(0.02, 0.012, 0.17, c - 0.13, H + 0.11, 0.38, paint(BLACK));
           /* hood */
-          s.box(w, 0.07, 0.46, c, 1.55, 0.24, metal());
-          s.box(0.26, 0.92, 0.26, c, 1.62, 0.15, metal());
+          if (o.hood !== false) {
+            s.box(w, 0.07, 0.46, c, 1.55, 0.24, metal());
+            s.box(0.26, 0.92, 0.26, c, 1.62, 0.15, metal());
+          }
         } else {
           s.box(w, H - 0.1, D - 0.03, c, 0.1, (D - 0.03) / 2, paint(css, 0.2));
           s.box(w, 0.1, D - 0.1, c, 0, (D - 0.1) / 2, paint('#3a3835', 0));
@@ -1801,6 +1803,23 @@
       var opts = items[items.length - 1][4];
       if (blocked) opts.run = run = ['drawers'].concat(run.slice(1));
       opts.gap = glass.map(function (p) { var c = (p[0] - units.u) * sign; return [c - p[1] / 2, c + p[1] / 2]; });
+      /* no extractor across a window: the stove changes places with a
+         cupboard that stands before solid wall, or goes without one */
+      var across = function (k) {
+        var x = -total / 2;
+        for (var j = 0; j < k; j++) x += run[j] === 'fridge' ? 0.74 : 0.6;
+        return opts.gap.some(function (g) { return x + 0.6 > g[0] - 0.02 && x < g[1] + 0.02; });
+      };
+      total = run.reduce(function (t, p) { return t + (p === 'fridge' ? 0.74 : 0.6); }, 0);
+      var stove = run.indexOf('stove');
+      if (across(stove)) {
+        var free = run.findIndex(function (p, j) { return (p === 'door' || p === 'drawers') && !across(j); });
+        if (free >= 0) {
+          run = opts.run = run.slice();
+          run[stove] = run[free];
+          run[free] = 'stove';
+        } else opts.hood = false;
+      }
       opts.things = [['microwave', total / 2 - 0.3, 0.2], ['kettle', -total / 2 + 1.05, 0.2]];
       break;
     }
@@ -1854,6 +1873,7 @@
     }
     plan.rooms.forEach(function (r) { loose(r[0], 'ceilingLamp', (r[1] + r[3]) / 2, (r[2] + r[4]) / 2, 0, {}); });
 
+    look.behind = taken;
     var from = walk();
     goals().forEach(function (g) {
       var path = [], c = cell(g[1], g[2]);
@@ -1932,7 +1952,14 @@
           if (off > 0.01 || off < -0.22 || u < 0.05 || u > q[6] - 0.05) return;
           holes.push([u - o.w / 2, u + o.w / 2, o.y0, o.y1]);
           var ax = q[0] + q[2] * u, az = q[1] + q[3] * u, deep = -off;
-          s.at(ax, 0, az, turn, function () { frame(s, o, deep, st, room, TRIM, q); });
+          /* no radiator where a piece stands against the wall under it */
+          var behind = (look.behind || []).some(function (b) {
+            return [-0.4, 0, 0.4].some(function (k) {
+              var x = ax + q[2] * k * o.w + q[4] * 0.1, z = az + q[3] * k * o.w + q[5] * 0.1;
+              return x > b[0] && x < b[2] && z > b[1] && z < b[3];
+            });
+          });
+          s.at(ax, 0, az, turn, function () { frame(s, o, deep, st, room, TRIM, q, behind); });
           var weight = o.type === 'window' ? 1 : o.type === 'arch' && o.w > 1.1 ? 0.3 : 0;
           if (!weight) return;
           var area = o.w * (o.y1 - o.y0) * weight, pts = [];
@@ -1957,11 +1984,19 @@
             var to = h[0] - (i < gaps.length ? 0.07 : 0), L = to - from;
             if (L > 0.03) {
               s.box(L, 0.11, 0.016, from + L / 2, 0, 0.008, mix(TRIM, { seg: 0.3, noShadow: true }));
-              if (st.tiled) s.box(L, 0.02, 0.014, from + L / 2, 1.34, 0.006, mix(TRIM, { noShadow: true }));
             }
             from = h[1] + 0.07;
           });
           s.box(q[6], 0.05, 0.04, q[6] / 2, CEIL - 0.05, 0.02, mix(TRIM, { seg: 0.35, noShadow: true }));
+          if (!st.tiled) return;
+          /* the edge of the tiles stops at every opening it would cross */
+          var at = 0;
+          holes.filter(function (h) { return h[2] < 1.34 && h[3] > 1.34; }).sort(function (a, b) { return a[0] - b[0]; })
+            .concat([[q[6] + 0.07, q[6]]]).forEach(function (h) {
+              var L = h[0] - 0.07 - at;
+              if (L > 0.03) s.box(L, 0.02, 0.014, at + L / 2, 1.34, 0.006, mix(TRIM, { noShadow: true }));
+              at = h[1] + 0.07;
+            });
         });
       });
       /* small windows leave a room dim, large ones fill it */
@@ -1973,7 +2008,7 @@
 
   /* what goes round an opening, seen from one room. x along the wall, +z
      into the room; the wall is deep thick behind z = 0 */
-  function frame(s, o, deep, st, room, TRIM, q) {
+  function frame(s, o, deep, st, room, TRIM, q, behind) {
     var w = o.w, h = o.y1 - o.y0, t = 0.07, T = mix(TRIM, { noShadow: true });
     [-1, 1].forEach(function (k) {
       s.box(t, h + (o.y0 ? t : 0) + t, 0.02, k * (w / 2 + t / 2), o.y0 - (o.y0 ? t : 0), 0.01, T);
@@ -1983,7 +2018,7 @@
     s.box(w, 0.012, deep + 0.025, 0, o.y1 - 0.01, 0.0125 - deep / 2, T);
     if (o.type === 'window') {
       s.box(w + 0.2, 0.03, deep + 0.09, 0, o.y0 - 0.03, 0.045 - deep / 2, mix(T, { r: 0.008 }));
-      if (o.w > 0.95 && o.y0 < 0.95 && !st.tiled) {      /* radiator */
+      if (o.w > 0.95 && o.y0 < 0.95 && !st.tiled && !behind) {      /* radiator */
         s.box(w * 0.85, 0.46, 0.06, 0, 0.14, 0.07, paint('#efece4', 0.4));
         for (var i = 0, n = Math.floor(w * 0.85 / 0.055); i < n; i++) s.box(0.034, 0.44, 0.02, -w * 0.425 + (i + 0.5) * w * 0.85 / n, 0.15, 0.108, mix(paint('#f3f0e8', 0.4), { noShadow: true }));
       }
