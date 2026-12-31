@@ -451,6 +451,8 @@ RC.world = (function () {
     init: init,
     startPose: startPose,
     nearestRoad: nearestRoad,
+    /* the drawn centre lines, [{ ax, az, bx, bz, cls, edge: [a, b] }] */
+    roadSegments: W.roadSegments,
     pointAt: pointAt,
     lightState: signals.lightState,
     stopLineDist: markings.stopLineDist,
