@@ -122,6 +122,12 @@ RC.worldParts.placement = function (W) {
         (Math.abs(x) < 20 && z > 397);
     }
 
+    function nearGrove(x, z) {
+      return RC.data.placements.some(function (p) {
+        return p.model === 'nature.tree' && Math.hypot(p.x - x, p.z - z) < 10;
+      });
+    }
+
     /* Follow each bank independently. Leave the sight triangles at
        junctions open and let patches of scrub alternate with open meadow. */
     W.graph.edges.forEach(function (e, index) {
@@ -141,13 +147,14 @@ RC.worldParts.placement = function (W) {
         }
         for (var t = 18 + random() * 12; t < len - 17; t += 8 + random() * 24) {
           var treeSite = random() < 0.16;
-          var offset = (treeSite ? 10 : 8) + random() * 3;
+          var offset = (treeSite ? 10 : 8) + random() * 7;
           var x = a.x + dx * t + nx * offset, z = a.z + dz * t + nz * offset;
           if (access(x, z) || Math.abs(x + 306) < 5 && Math.abs(z - 262) < 5 ||
               Math.abs(x + 262) < 5 && Math.abs(z - 306) < 5) continue;
           /* The eastern farm fence is only ten metres from the centreline. */
           if (x > 106 && x < 120 && z < -375 && z > -485) continue;
-          if (treeSite && t - lastTree > 16 && Math.abs(x - 105.5) > 7 && !treeOnPaved(x, z)) {
+          if (treeSite && t - lastTree > 16 && Math.abs(x - 105.5) > 7 &&
+              !treeOnPaved(x, z) && !nearGrove(x, z)) {
             lastTree = t;
             var tree = M.trees.tree(Math.floor(random() * 3), x, z);
             tree.position.set(x, 0, z);
@@ -155,7 +162,8 @@ RC.worldParts.placement = function (W) {
             cullables.push({ obj: tree, x: x, z: z, reach: 6 });
           } else {
             bushes.push({ x: x, z: z });
-            var next = { x: x + dx * 3, z: z + dz * 3 };
+            var stagger = 3 * edgeHash(seed + 713);
+            var next = { x: x + dx * 3 + nx * stagger, z: z + dz * 3 + nz * stagger };
             if (random() < 0.4 && !access(next.x, next.z)) bushes.push(next);
           }
         }
