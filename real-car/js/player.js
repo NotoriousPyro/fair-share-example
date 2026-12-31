@@ -840,7 +840,10 @@ RC.player = (function () {
      or null on foot with nothing in reach. A door comes before a car. */
   function action() {
     if (state.mode === 'driving') return { text: 'Exit', run: exit };
-    if (state.mode === 'passenger') return { text: 'Exit', run: RC.lanVehicles.leave };
+    if (state.mode === 'passenger') {
+      var air = RC.lanAircraft && RC.lanAircraft.riding !== null;
+      return { text: 'Exit', run: air ? RC.lanAircraft.leave : RC.lanVehicles.leave };
+    }
     if (state.mode === 'bail') return null;
     if (state.mode === 'tank') return { text: 'Exit', run: RC.tankDrive.leave };
     if (fall || !state.pos || (RC.flight && RC.flight.active())) return null;
