@@ -516,11 +516,13 @@ RC.carLod = (function () {
       if (all[i] && all[i].mesh === g) { veh = all[i]; break; }
     }
     if (!veh) return;
+    // A split skin and its moving doors cannot share the intact body batch.
+    if (entry.full.getObjectByName('doorLeft')) return;
     var parts = [];
     entry.full.traverse(function (o) {
       if (!o.isMesh || o.damageBase || !NEAR_PART_NAME.test(o.name || '')) return;
       parts.push({ mesh: o, key: nearPartKey(o), mat: o.material,
-        mapAtReg: o.material ? o.material.map : null, geo: null,
+        mapAtReg: o.material ? o.material.map : null, geo: o.geometry,
         visible: o.visible, batched: true });
     });
     if (!parts.length) return;
@@ -580,7 +582,7 @@ RC.carLod = (function () {
           p = e.nearParts[j];
           if (!p.batched) continue;
           mat = p.mesh.material;
-          if (p.mesh.damageBase || mat !== p.mat || e.group.userData.damaged) {
+          if (p.mesh.geometry !== p.geo || p.mesh.damageBase || mat !== p.mat || e.group.userData.damaged) {
             unbatchNearPart(p);
             continue;
           }
