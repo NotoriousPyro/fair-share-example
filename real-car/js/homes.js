@@ -275,8 +275,9 @@ RC.homes = (function () {
     if (!home.beds && home.inside && RC.models.bedSupport) {
       home.beds = RC.models.bedSupport.make(home.inside);
       home.beds.beds.forEach(function (bed) {
-        var c = bed.collider, alongX = c.x1 - c.x0 - (bed.x1 - bed.x0) < 0.095;
-        /* the head is at the end where the frame stands out more */
+        /* the frame stands out more along the bed than across it, and most
+           at the head */
+        var c = bed.collider, alongX = c.x1 - c.x0 - (bed.x1 - bed.x0) > c.z1 - c.z0 - (bed.z1 - bed.z0);
         var k = alongX ? ['x0', 'x1'] : ['z0', 'z1'];
         var low = bed[k[0]] - c[k[0]], high = c[k[1]] - bed[k[1]];
         var head = { x0: c.x0, x1: c.x1, z0: c.z0, z1: c.z1, top: c.top };
@@ -285,6 +286,22 @@ RC.homes = (function () {
       });
     }
     return home.beds;
+  }
+
+  /* something close on both sides of him, as he faces: too narrow to walk
+     through square on */
+  function narrow(pos, heading) {
+    if (!active || !active.inside) return false;
+    var boxes = active.inside.userData.colliders;
+    return [1, -1].every(function (side) {
+      return [0.25, 0.33, 0.4].some(function (far) {
+        var p = toHome(active, pos.x + Math.cos(heading) * far * side, pos.z - Math.sin(heading) * far * side);
+        return boxes.some(function (c) {
+          var b = c.head || c;
+          return p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1;
+        });
+      });
+    });
   }
 
   /* the feet that stand on a bed press into it: [{ x, z, load }] in the world */
@@ -460,7 +477,7 @@ RC.homes = (function () {
   }
 
   return {
-    add: add, list: list, action: action, move: move, press: press, floorAt: floorAt,
+    add: add, list: list, action: action, move: move, press: press, narrow: narrow, floorAt: floorAt,
     cameraRoom: cameraRoom, depth: depth, threshold: threshold, fromFront: fromFront, update: update, clear: clear,
     get active() { return active; }
   };

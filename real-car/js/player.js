@@ -100,6 +100,7 @@ RC.player = (function () {
   var touchBtn = null;
   var walk = null;             /* his walk (gait.js), with the rig */
   var climb = null;            /* his legs on and off a bed (bed-step.js) */
+  var twist = 0;               /* rad his shoulders are turned for a tight gap */
   var footY = 0;               /* eased ground height under his feet */
   var faceYaw = null;           /* the aim line he turns onto, also after letting go */
   var faced = false;            /* he is on it: his body follows it exactly */
@@ -1824,6 +1825,10 @@ RC.player = (function () {
         walk.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt);
         state.steps = walk.landed;
       }
+      /* shoulders first through a tight gap; aiming keeps them square */
+      var tight = !aiming && RC.homes && RC.homes.narrow(state.pos, state.heading);
+      twist += ((tight ? 1.15 : 0) - twist) * Math.min(1, 10 * dt);
+      if (rig && twist > 0.01) rig.spine.rotation.y = twist;
       if (climb) {
         climb.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt);
         if (RC.homes) RC.homes.press(dt, climb.active ? climb.feet : []);
