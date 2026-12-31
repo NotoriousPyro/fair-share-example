@@ -789,7 +789,8 @@ RC.arrest = (function () {
       cover = RC.weapons.policeCover(from.clone().setY(from.y + 1.05),
         target.clone().setY(target.y + 1.05), r.cruiser);
     } else {
-      end = outOfWalls(r.walls, target.clone().add(offset(heading, r.side * (r.width + STAND), 0.77)));
+      end = r.access ? r.access.helper.clone() :
+        outOfWalls(r.walls, target.clone().add(offset(heading, r.side * (r.width + STAND), 0.77)));
     }
     if (cover) {
       heading = face(target, from);
@@ -835,6 +836,11 @@ RC.arrest = (function () {
       if (!walker) things.push(footprint(cruiser));
       var way = doorSide(things, actual, car.heading, r.width);
       r.side = way.side;
+      if (lie) {
+        r.access = RC.vehicleEntry.opening(mesh, r.side);
+        if (!r.access) return false;
+        r.side = r.access.out;
+      }
       /* the door opens as far as there is room for its edge */
       r.most = Math.min(1, Math.asin(Math.min(1, way.room / 1.12)) / 1.16);
       if (r.kept.side !== r.side) r.kept.door = 0;
@@ -1125,7 +1131,7 @@ RC.arrest = (function () {
       case 'grab':
         if (r.hold) { r.hold.stop(); r.hold = null; }
         if (!r.foot) {
-          if (!RC.player.exit(r.side)) return;    /* still rolling: he holds on */
+          if (!RC.player.exit(r.side, r.access)) return;    /* still rolling: he holds on */
           if (body) body.stop();
           r.atDoor = false;
           r.foot = true;
@@ -1313,7 +1319,8 @@ RC.arrest = (function () {
     var actual = r.foot ? ps.pos : carAt(r);
     if (r.foot) r.contact.copy(actual);
     else {
-      r.contact.copy(actual).add(offset(RC.car.state.heading, r.side * (r.width + 0.12), 0.2));
+      if (r.access) r.contact.copy(r.access.stand);
+      else r.contact.copy(actual).add(offset(RC.car.state.heading, r.side * (r.width + 0.12), 0.2));
       placeDoor(r);
     }
     if (r.phase === 'exit') return stepOut(r, dt, t, danger);
@@ -1352,7 +1359,12 @@ RC.arrest = (function () {
       case 'grab':
         if (!r.foot) {
           if (!live() && (moved > 0.3 || !inReach(r, r.contact))) return follow(r);
-          if (r.lying) return advance(r);   /* he has crawled out: cuff him there */
+          if (r.access) {
+            var actor = RC.player.body;
+            RC.vehicleEntry.pose(r.access, 1 - t, actor.figure, actor.rig);
+            if (t === 1) advance(r);
+            return;
+          }
           return extract(r, dt, speed, fighting);
         }
         if (r.hold || (RC.grapple && r.choice !== 'comply' && r.kept.hold < GRIP)) {
@@ -1433,6 +1445,7 @@ RC.arrest = (function () {
 
   function clear(fallen) {
     if (!run) return;
+    if (run.access) run.access.door.swing(0);
     window.removeEventListener('keydown', key, true);
     window.removeEventListener('resize', placePanel);
     contest(false);

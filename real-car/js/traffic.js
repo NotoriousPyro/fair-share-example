@@ -713,10 +713,14 @@ RC.traffic = (function () {
     mesh.rotation.set(pitch, yaw, roll, 'YXZ');
     /* Take up any remaining travel at the wheel, e.g. one tyre on a
        junction corner. Cancel the body's lean on the flat shadow. */
+    var damage = mesh.userData.wheelDamage;
+    var effects = damage && damage.effects;
     for (var j = 0; j < w.length; j++) {
-      var wheel = w[j];
-      if (wheel.node) wheel.node.position.y = wheel.rest + wheel.h - height -
-        roll * wheel.x + pitch * wheel.z;
+      var wheel = w[j], hurt = damage && damage.wheels[j];
+      if (!wheel.node) continue;
+      var rest = wheel.rest;
+      if (hurt && hurt.node === wheel.node) rest = RC.models.wheelDamage.wheelHeight(hurt, effects);
+      wheel.node.position.y = rest + wheel.h - height - roll * wheel.x + pitch * wheel.z;
     }
     if (v.shadow) {
       v.shadow.position.y = Math.min(w[0].h, w[1].h, w[2].h, w[3].h) - height + 0.04;
@@ -796,9 +800,11 @@ RC.traffic = (function () {
     var spin = (v.speed || 0) * dt * (v.directPursuit && v.gear < 0 ? -1 : 1);
     for (var k = 0; k < list.length; k++) {
       var w = list[k];
-      if (w.front) w.node.rotation.y = v.steerVis;
+      if (!w.node.parent || !w.node.visible) continue;
+      w.node.rotation.y = w.front ? v.steerVis : 0;
       w.node.rotation.x -= spin / w.r;
     }
+    RC.models.wheelDamage.visual(v.mesh);
   }
 
   /* is the intersection box around nodeId free of other vehicles? */
@@ -2265,9 +2271,7 @@ RC.traffic = (function () {
       var room = distToNode - Math.min(turnLead(v, endNode), poly.len / 2);
       if (room > 0) target = Math.min(target, Math.sqrt(36 + 2 * BRAKE * room));
     }
-    if (tyres) target = Math.min(target, tyres.maxSpeed);
-    if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
-    else v.speed = Math.max(target, v.speed - BRAKE * dt);
+    v.speed = RC.aiVehicleDamage.speed(v.mesh, v.speed, target, ACCEL, BRAKE, dt, tyres);
     if (v.sirenStopSpeed != null) v.speed = Math.min(v.speed, v.sirenStopSpeed);
     if (v.passCap != null) v.speed = Math.max(Math.min(v.speed, v.passCap), v.speed - BRAKE * dt);
 
@@ -3270,10 +3274,13 @@ RC.traffic = (function () {
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
         var v = vehicles[i];
+        if (v === RC.vehicleEntry.vehicle && !v.skid) continue;
         var sweep = v.type === 'cruiser' && !v.skid && RC.police && RC.police.driveCruiser;
         if (sweep) sweep(v, dt, updateVehicle);
         else updateVehicle(v, dt);
-        if (!v.dead && v.burning && !v.driverOut && Math.abs(v.speed) < 0.05 &&
+        if (!v.dead && !v.driverOut && Math.abs(v.speed) < 0.05 &&
+            !RC.aiVehicleDamage.mobile(v.mesh) &&
+            (!RC.police || !RC.police.ownsCruiser(v)) &&
             RC.pedestrians && typeof RC.pedestrians.bailOut === 'function') {
           v.driverOut = true;
           RC.pedestrians.bailOut(v.x, v.z, Math.atan2(-v.fx, -v.fz),
