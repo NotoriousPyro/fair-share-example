@@ -75,7 +75,8 @@ RC.lanWorld = (function () {
     root.visible = label.visible = shadow.visible = false;
     RC.core.scene.add(root, label, shadow);
     rig.gait = RC.gait.make(rig, root);
-    return { root: root, gait: rig.gait, crouch: RC.models.playerCrouch(rig, root),
+    return { root: root, gait: rig.gait, climb: RC.models.bedStep.make(rig, root),
+      crouch: RC.models.playerCrouch(rig, root),
       restore: jacket(rig.body, id), label: label, shadow: shadow, trail: [], mode: 1 };
   }
 
@@ -110,7 +111,10 @@ RC.lanWorld = (function () {
     a.root.rotation.y = p.h;
     a.shadow.position.set(p.x, p.y + 0.015, p.z);
     a.crouch.restore();
-    a.gait.step(dt, p.x, p.y, p.z, p.h, function () { return p.y; });
+    var ground = function () { return p.y; };
+    a.gait.step(dt, p.x, p.y, p.z, p.h, ground);
+    var stair = RC.homes.stairAt(p.x, p.z, p.y);
+    if (stair || a.climb.active) a.climb.step(dt, p.x, p.y, p.z, p.h, ground, null, stair);
     a.crouch.update(dt, { down: !!(p.pose & 2), peek: !!(p.pose & 4),
       lean: p.pose & 8 ? -1 : p.pose & 16 ? 1 : 0, speed: speed });
     a.label.position.set(p.x, p.y + 2.05 - 0.5 * a.crouch.amount, p.z);

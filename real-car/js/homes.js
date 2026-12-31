@@ -378,18 +378,28 @@ RC.homes = (function () {
   /* The body and camera follow walkY's continuous grade. Only shoe
      placement needs the actual treads, including the first and last step
      while the body is still on the landing. */
-  function stairAt(x, z) {
-    var st = stairsOf(active);
-    if (!st || !active.inside) return null;
-    var at = toHome(active, x, z), first = st.flights[0];
+  function stairAt(x, z, remoteY) {
+    var remote = remoteY !== undefined;
+    var home = remote ? nearest(x, z, 12) : active;
+    var st = stairsOf(home);
+    if (!st || (!remote && !home.inside)) return null;
+    var at = toHome(home, x, z), first = st.flights[0];
     if (!ends(first, at.x) || at.z < first.zTop - 0.48 || at.z > first.zBottom + 0.48) return null;
     var index = flight >= 0 ? flight : at.z >= first.zBottom ? storey : storey - 1;
     var f = st.flights[index];
-    if (!f || (flight < 0 && at.z > f.zTop && at.z < f.zBottom)) return null;
-    var origin = toWorld(active, (f.x0 + f.x1) / 2, f.zBottom);
-    var m = active.shell.matrixWorld.elements;
+    if (remote) {
+      /* The flights overlap in plan. Use the interpolated foot height,
+         never the viewer's current flight, to pick the right treads. */
+      f = st.flights.find(function (candidate) {
+        var y = home.shell.userData.floorY + RC.models.houseStairs.walkY(candidate, at.z);
+        return Math.abs(y - remoteY) < 0.35;
+      });
+    }
+    if (!f || (!remote && flight < 0 && at.z > f.zTop && at.z < f.zBottom)) return null;
+    var origin = toWorld(home, (f.x0 + f.x1) / 2, f.zBottom);
+    var m = home.shell.matrixWorld.elements;
     return { x: origin.x, z: origin.z, dx: -m[8], dz: -m[10],
-      base: active.shell.userData.floorY + f.from, rise: (f.to - f.from) / f.steps,
+      base: home.shell.userData.floorY + f.from, rise: (f.to - f.from) / f.steps,
       run: (f.zBottom - f.zTop) / f.steps, steps: f.steps, half: (f.x1 - f.x0) / 2 };
   }
 
@@ -582,7 +592,7 @@ RC.homes = (function () {
 
   /* Share the same collision and stair rules with a remote walker. The
      local player's current room and flight must survive every guest step. */
-  function remoteStep(w, from, pos) {
+  function remoteStep(w, from, pos, ms) {
     var near = nearest(from.x, from.z, 12);
     if (near && !near.inside && (!preparing || preparing === near || preparing.inside)) prepare(near);
     var saved = [active, walking, flight, storey, climbZ];
@@ -592,6 +602,15 @@ RC.homes = (function () {
       flight = walking ? w.flight : -1;
       storey = walking ? w.storey : 0;
       climbZ = walking ? w.climbZ : 0;
+      var stair = stairAt(from.x, from.z);
+      if (stair) {
+        var distance = Math.hypot(pos.x - from.x, pos.z - from.z);
+        var limit = Math.min(0.76, stair.run / 0.34) * ms / 1000;
+        if (distance > limit) {
+          pos.x = from.x + (pos.x - from.x) * limit / distance;
+          pos.z = from.z + (pos.z - from.z) * limit / distance;
+        }
+      }
       RC.player.stopAtWalls(from, pos);
       var remote = walking;
       w.room = active;

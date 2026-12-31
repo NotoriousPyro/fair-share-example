@@ -8,6 +8,7 @@ RC.lanMotion = (function () {
 
   var PERIOD = 0.05, HISTORY = 5, DELAY = 100;
   var players = {}, pending = [], doors = {}, dirty = {};
+  var arrivals = {};
   var elapsed = 0, serial = 0, last = null, correction = null, present;
   var round = Math.round;
 
@@ -77,7 +78,7 @@ RC.lanMotion = (function () {
       if (!w.m || !ms) continue;
       var scale = Math.min(1, speed * ms / (Math.hypot(step[0], step[1]) || 1)) / 1000;
       var pos = { x: w.x + step[0] * scale, z: w.z + step[1] * scale };
-      w.y = RC.homes.remoteStep(w, w, pos);
+      w.y = RC.homes.remoteStep(w, w, pos, ms);
       w.x = pos.x; w.z = pos.z;
     }
   }
@@ -222,6 +223,7 @@ RC.lanMotion = (function () {
     });
     var me = local();
     if (lan.role === 'host') {
+      for (var seat in arrivals) if (performance.now() >= arrivals[seat]) join(Number(seat));
       var frame = [row(1, me)];
       lan.peers.forEach(function (id) {
         var w = players[id];
@@ -235,31 +237,72 @@ RC.lanMotion = (function () {
     elapsed = 0;
   }
 
+  /* Try the path first, beyond a full door swing. Recheck the live
+     walkers on every join, since a previous guest may have moved. */
+  function entrance(home) {
+    var front = home.front;
+    for (var row = 0; row < 6; row++) {
+      for (var i = 0; i < 9; i++) {
+        var x = front.x + Math.ceil(i / 2) * (i % 2 ? -1.25 : 1.25);
+        var z = front.z + 2.2 + row * 1.25;
+        var p = home.shell.localToWorld(new THREE.Vector3(x, 0, z));
+        if (home.jambs.some(function (b) {
+          return x > b.x0 - 0.45 && x < b.x1 + 0.45 && z > b.z0 - 0.45 && z < b.z1 + 0.45;
+        })) continue;
+        if (RC.car.solidsNear(p.x, p.z, 0.45).length) continue;
+        if (p.distanceTo(RC.car.state.pos) < 3) continue;
+        if (RC.traffic.vehicles.concat(RC.traffic.wrecks).some(function (v) {
+          return Math.hypot(p.x - v.x, p.z - v.z) < 3;
+        })) continue;
+        if (Object.keys(players).some(function (id) {
+          return Math.hypot(p.x - players[id].x, p.z - players[id].z) < 1.1;
+        })) continue;
+        return p;
+      }
+    }
+    return null;
+  }
+
+  function join(id) {
+    var lan = RC.lan;
+    if (lan.role !== 'host') return;
+    var me = local(), back = id === 3 ? 2.8 : 1.6, side = (id - 3) * 1.65;
+    var home = RC.homes.active;
+    var outside = home && entrance(home);
+    if (home && !outside) {
+      arrivals[id] = performance.now() + 500;
+      return;
+    }
+    delete arrivals[id];
+    var spawn = outside ? place(id, outside.x, outside.z, home.shell.rotation.y) :
+      place(id, me.x + Math.sin(me.h) * back + Math.cos(me.h) * side,
+        me.z + Math.cos(me.h) * back - Math.sin(me.h) * side, me.h);
+    lan.send('here', { x: spawn.x, z: spawn.z, h: spawn.h }, id);
+    /* The host may have opened doors before inviting anyone. */
+    RC.homes.list.forEach(function (home) {
+      var front = home.shell.userData.frontDoor;
+      if (front.angle) door(home, null, front.angle / front.maxAngle);
+      floors(home).forEach(function (floor) {
+        if (floor) floor.userData.doors.forEach(function (leaf) {
+          if (leaf.object.rotation.y) door(home, leaf, leaf.object.rotation.y / leaf.closed);
+        });
+      });
+    });
+    Object.keys(doors).forEach(function (key) { if (!dirty[key]) lan.send('leaf', doors[key], id); });
+  }
+
   function init(moved, arrive) {
     present = moved;
     var lan = RC.lan;
     lan.on('motion', receive);
-    lan.on('leave', function (id) { delete players[id]; });
+    lan.on('leave', function (id) { delete players[id]; delete arrivals[id]; });
     lan.on('end', function () {
-      players = {}; doors = {}; dirty = {}; pending = [];
+      players = {}; doors = {}; dirty = {}; pending = []; arrivals = {};
       serial = elapsed = 0; last = correction = null;
     });
     lan.define('leaf', { valid: validDoor });
     lan.on('leaf', applyDoor);
-    lan.on('join', function (id) {
-      if (lan.role !== 'host') return;
-      var me = local(), back = id === 3 ? 2.8 : 1.6, side = (id - 3) * 1.65;
-      var spawn = place(id, me.x + Math.sin(me.h) * back + Math.cos(me.h) * side,
-        me.z + Math.cos(me.h) * back - Math.sin(me.h) * side, me.h);
-      if (RC.homes.active) {
-        var home = RC.homes.active, front = home.front;
-        var outside = home.shell.localToWorld(new THREE.Vector3(front.x + side, 0, front.z + back));
-        spawn.x = outside.x; spawn.z = outside.z; spawn.h = home.shell.rotation.y;
-      }
-      spawn.y = RC.car.groundHeight(spawn.x, spawn.z);
-      lan.send('here', { x: spawn.x, z: spawn.z, h: spawn.h }, id);
-      Object.keys(doors).forEach(function (key) { lan.send('leaf', doors[key], id); });
-    });
+    lan.on('join', join);
     lan.on('here', function (d, from) {
       if (lan.role !== 'guest' || from !== 1) return;
       arrive(d);
