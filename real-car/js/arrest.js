@@ -1458,6 +1458,7 @@ RC.arrest = (function () {
   return { warmUp: warmUp, start: start, unpose: unpose, update: update, clear: clear, leave: leave,
     officerOf: officerOf,
     get source() { return run ? run.source : null; },
+    get approachingOfficer() { return run && run.foot && run.phase === 'walk' ? officer : null; },
     setPaused: function (paused) {
       panel.hidden = paused || !!(RC.struggleControls && RC.struggleControls.active) ||
         run.phase === 'return' || run.phase === 'board' ||
