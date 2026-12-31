@@ -129,7 +129,7 @@ RC.lanPopulation = (function () {
         return { id: r[0], slot: r[1], x: r[2] / 10, z: r[3] / 10, h: r[4] / 1000,
           down: !!(r[5] & 1), officer: !!(r[5] & 2) };
       }) };
-    RC.police.state.wanted = d[3];
+    RC.police.state.wanted = RC.wantedLevels.clamp(d[3]);
   }
 
   /* one step of the drawn town towards what the host last said */

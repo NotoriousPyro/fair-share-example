@@ -310,7 +310,7 @@ RC.car = (function () {
   };
   var NATURE_NAMES = {
     barn: 1, silo: 1, fence: 1, rail_stop: 1, guardrail: 1,
-    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1, helicopter: 1,
+    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1,
     tree_round: 1, tree_conifer: 1, tree_fruit: 1
   };
 
@@ -865,6 +865,18 @@ RC.car = (function () {
         if (ruin) ruin.forEach(add);
         else add(o);
       }
+    });
+    if (RC.aircraftHulls) RC.aircraftHulls.meshes.forEach(function (mesh) {
+      if (!mesh.parent || !mesh.visible || Math.abs(mesh.position.x - x0) > reach + 9 ||
+          Math.abs(mesh.position.z - z0) > reach + 9) return;
+      var ground = groundHeight(x0, z0);
+      var driven = drivenRoot(), size = driven && driven.userData.size;
+      var roof = ground + (size && size.height || 1.65);
+      RC.aircraftHulls.volumes(mesh).forEach(function (b) {
+        if (!withParked && (b.minY >= roof || b.maxY <= ground)) return;
+        add({ x: b.x, z: b.z, cos: b.cos, sin: b.sin, hx: b.hx, hz: b.hz,
+          minY: b.minY, maxY: b.maxY, aircraft: mesh, key: b });
+      });
     });
     if (signalPosts) {
       var at = signalPosts.instanceMatrix.array;
@@ -2973,7 +2985,12 @@ RC.car = (function () {
       RC.camera.setMode('chase');
       e.root.visible = true;
       RC.vehicleEntry.cancel();
-      RC.app.die(position);
+      if (RC.cheats && RC.cheats.invincible) {
+        var clear = RC.cheats.escape(position, state.heading, halfLength(e.root) + 1);
+        if (RC.arrest.active) RC.arrest.clear();
+        RC.player.exit(1, null, clear);
+        RC.audio.engine(0);
+      } else RC.app.die(position);
       RC.audio.horn(false);
       RC.audio.siren();
     }
@@ -3220,9 +3237,8 @@ RC.car = (function () {
         (hurt ? hurt.brake : 1)
     });
     if (hurt) {
-      /* what drags, drags hardest at speed: from rest the car can still crawl */
-      var resist = hurt.drag * Math.min(1, Math.abs(motion.speed) / 7) +
-        (Math.abs(motion.speed) > hurt.maxSpeed ? 4 : 0);
+      var resist = RC.models.wheelDamage.resistance(hurt, motion.speed,
+        motion.front.loadN, motion.rear.loadN);
       motion.speed -= Math.sign(motion.speed) * Math.min(Math.abs(motion.speed), resist * dt);
     }
     var yaw = motion.yaw;
@@ -3393,6 +3409,7 @@ RC.car = (function () {
   }
 
   var api = {
+    paintedWindow: paintedWindow,
     init: init,
     reset: reset,
     update: update,

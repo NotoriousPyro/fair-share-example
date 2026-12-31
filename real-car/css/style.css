@@ -185,7 +185,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 @keyframes star-pulse { 50% { fill-opacity: 0.25; } }
 @keyframes star-flash { 50% { fill-opacity: 0.2; } }
 /* Keep the version and stars inside the space reserved beside the
-   objective. The three star icons identify the compact wanted display. */
+   objective. The star icons identify the compact wanted display. */
 @media (max-width: 1200px), (pointer: coarse) {
   #fps-counter { max-width: 18ch; overflow-wrap: anywhere; }
   .stars-label { display: none; }
@@ -372,8 +372,9 @@ body.controls-open .overlay.menu .menu-box { visibility: hidden; }
 .big-btn.secondary { background: #263746; border-color: #4a5b68; }
 .big-btn.secondary:active { background: #344b5e; }
 /* On short screens the settings scroll; Back stays in sight at the foot. */
-#settings-panel { overflow-y: auto; }
-#settings-panel > * { flex-shrink: 0; }
+#settings-panel, #cheats-panel { overflow-y: auto; }
+#settings-panel > *, #cheats-panel > * { flex-shrink: 0; }
+body:has(#cheats-panel:not([hidden])) #launcher-line { display: none !important; }
 #btn-settings-back { position: sticky; bottom: -14px; box-shadow: 0 0 0 8px #09111b; }
 #graphics { z-index: 42; }
 #graphics .menu-box { overflow-y: auto; gap: 7px; padding: 16px 18px; }
@@ -1106,3 +1107,14 @@ body .hud .stars .star { filter: drop-shadow(0 1px 1px #000); }
    sideways: it scrolls. */
 #menu .menu-box { max-height: calc(100% - 24px); overflow-y: auto; }
 #menu .menu-box > * { flex-shrink: 0; }
+
+/* Keep all five pips visible beside the version and objective. */
+body .hud .stars .star { flex: 0 0 17px; width: 17px; height: 17px; }
+@media (max-width: 1200px), (pointer: coarse) {
+  body .hud .stars { gap: 3px; padding-inline: 6px; }
+  body .hud .stars .star { flex-basis: 13px; width: 13px; height: 13px; }
+  body .hud .stars #fps-counter { min-width: 0; }
+}
+@media (max-height:430px) {
+  #launcher-line { white-space: pre-line; top: auto; width: fit-content; left: 12px; transform: none; bottom: 70px; max-width: calc(100% - 232px); }
+}

@@ -97,7 +97,9 @@
             '#8a6a45', 0.7 + random() * 0.4, alongZ ? 0 : out * hang, 0, alongZ ? -out * hang : 0);
         }
         /* brick by brick up the two jambs, thicker low down */
-        [[from, 1], [to, -1]].forEach(function (end) {
+        [[from, 1], [to, -1]].forEach(function (end, k) {
+          /* between two real rooms the house's own doorway may be here */
+          if (own && opts.next(bay, SIDES[(alongZ ? 2 : 0) + k])) return;
           for (var py = y; py < y + high; py += 0.15) {
             var wide = 0.06 + random() * random() * 0.3 * (1.3 - (py - y) / high);
             piece(end[0] + end[1] * wide / 2, py + 0.07, 0.12 + random() * 0.12, wide,

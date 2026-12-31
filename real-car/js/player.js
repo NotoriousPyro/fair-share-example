@@ -296,7 +296,8 @@ RC.player = (function () {
       if (Math.hypot(b.mesh.position.x - x, b.mesh.position.z - z) > b.reach) return;
       var damage = RC.buildingDamage;
       /* a whole house with a floor plan is RC.homes' business: it has a way in */
-      if ((b.mesh.name === 'home' || b.mesh.userData.plan) && !(damage && damage.fallen(b.mesh))) return;
+      if ((b.mesh.name === 'home' || b.mesh.userData.plan) &&
+          (!(damage && damage.fallen(b.mesh)) || RC.homes && RC.homes.open(b.mesh))) return;
       /* the bunker counts its doors, a house its damage */
       var stamp = b.mesh.userData.blockStamp || b.mesh.userData.damageStamp;
       if (b.stamp !== stamp) {
@@ -711,7 +712,7 @@ RC.player = (function () {
   }
 
   function act() {
-    if (RC.vehicleEntry.active || RC.arrest.active && !atFreeCruiser()) return;
+    if (RC.vehicleEntry.active || RC.arrest.holding && !atFreeCruiser()) return;
     var a = action();
     if (!a) return;
     if (a.run !== enter && a.run !== exit) return a.run();
@@ -1205,9 +1206,9 @@ RC.player = (function () {
 
   /* side: -1 out on the driver's side, 1 on the other; left out, the
      driver's side. A wall there still sends him to the other one. */
-  function exit(side, trip) {
+  function exit(side, trip, escape) {
     ensureInit();
-    if (state.mode !== 'driving') return false;
+    if (state.mode !== 'driving' && !(escape && state.mode === 'passenger')) return false;
     var car = RC.car && RC.car.state;
     /* step out only when the car is nearly still — no jumping out at
        speed; the car keeps driving until it slows */
@@ -1221,7 +1222,7 @@ RC.player = (function () {
     /* out of a car that lies over: beside the body, not inside it */
     var lie = RC.vehicleRoll.lie((state.car && state.car.mesh) || RC.car.mesh);
     if (RC.vehicleEntry.active) RC.vehicleEntry.cancel();
-    if (lie && !trip) {
+    if (lie && !trip && !escape) {
       trip = RC.vehicleEntry.opening(state.car.mesh, side || -1);
       if (trip === false) return false;
     }
@@ -1275,7 +1276,7 @@ RC.player = (function () {
       door = trip.stand;
       state.heading = h + trip.out * 1.05;
     }
-    state.pos.set(door.x, 0, door.z);
+    state.pos.set(escape ? escape.x : door.x, 0, escape ? escape.z : door.z);
     faceYaw = null;
     /* stand on the ground where he steps out, no ease-in pop */
     footY = groundAt(state.pos.x, state.pos.z);
@@ -1429,6 +1430,7 @@ RC.player = (function () {
   }
 
   function injure(part, dx, dz, severity) {
+    if (RC.cheats && RC.cheats.invincible) return false;
     if (state.mode !== 'foot' || fall) return null;
     var unstable = RC.models.playerInjury.hit(part, dx, dz, severity);
     return unstable && !otherPose() ? knockDown(dx, dz, 0.1) : null;
@@ -1554,6 +1556,7 @@ RC.player = (function () {
      his back or his face, whichever the blast makes of it, lies a moment
      and gets up. Returns where he comes to rest and his figure. */
   function knockDown(dx, dz, force) {
+    if (RC.cheats && RC.cheats.invincible) return null;
     releaseGrip();
     if (state.mode !== 'foot' || !figure || !state.pos) return null;
     var len = Math.sqrt(dx * dx + dz * dz);
@@ -2006,13 +2009,14 @@ RC.player = (function () {
     var stair = RC.homes && RC.homes.stairAt(fromX, fromZ);
     /* One tread per weight transfer. Limit the approach too, including
        a diagonal strafe or a run arriving at the foot of the stairs. */
-    var stairSpeed = stair && Math.min(0.76, stair.run / 0.34);
+    var quickStair = state.running && !defensive && !state.crouch && !injury;
+    var stairSpeed = stair && RC.models.bedStep.stairSpeed(stair, quickStair);
     if (stair) {
       target = clamp(target, -stairSpeed, stairSpeed);
       state.running = false;
     }
     /* he takes it slowly getting on and off a bed, and walking on one */
-    if (RC.homes && RC.homes.active && target) {
+    if (!stair && RC.homes && RC.homes.active && target) {
       var on = groundAt(state.pos.x, state.pos.z), reach = 0.35 * (target < 0 ? -1 : 1);
       var next = groundAt(state.pos.x - Math.sin(state.heading) * reach,
         state.pos.z - Math.cos(state.heading) * reach);

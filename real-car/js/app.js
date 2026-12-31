@@ -95,6 +95,7 @@ RC.app = (function () {
         RC.arrest.warmUp(view);
         RC.models.patientStretcher.warmUp(view);
       });
+      RC.models.interiors.warmPlayer(RC.core.renderer);
     }
   }
 
@@ -348,6 +349,7 @@ RC.app = (function () {
   function die(position) {
     if (state !== 'play' && state !== 'busted') return false;
     if (RC.flight.active()) return RC.flight.destroy(RC.flight.craft);
+    if (RC.cheats && RC.cheats.invincible) return false;
     var ps = RC.player.state, cam = RC.camera.camera;
     ps.pos.copy(position);
     ps.speed = 0;
@@ -456,6 +458,7 @@ RC.app = (function () {
       arrestWarmed = true;
       RC.arrest.warmUp(RC.camera.camera);
       RC.models.patientStretcher.warmUp(RC.camera.camera);
+      RC.models.interiors.warmPlayer(RC.core.renderer);
     }
     buildChaseShaders();
     RC.hud.update(RC.car.state);
@@ -523,6 +526,8 @@ RC.app = (function () {
     RC.lanWorld.update(dt);
     if (state === 'play') RC.flight.ambient(dt);
     else RC.flight.quiet();
+    /* the weapons, which keep its line up to date, stand still then */
+    if (state !== 'play' || RC.flight.active()) RC.launcherGuide.hide();
     if (state === 'play' && RC.flight.active()) {
       /* aloft: the town goes on below; walking, weapons and the police wait */
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });

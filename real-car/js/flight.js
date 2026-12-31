@@ -140,10 +140,10 @@ RC.flight = (function () {
 
   function near() {
     var ps = RC.player && RC.player.state;
-    if (!ps || ps.mode !== 'foot' || !ps.pos || wrecked) return null;
+    if (!ps || ps.mode !== 'foot' || !ps.pos) return null;
     var closest = null, reach = 2.8;
     list.forEach(function (c) {
-      if (!c.grounded || c.mesh.userData.aiPilot) return;
+      if (c.burnt || !c.grounded || c.mesh.userData.aiPilot) return;
       var door = doorAt(c);
       var distance = Math.hypot(door.x - ps.pos.x, door.z - ps.pos.z);
       if (distance < reach && Math.abs(door.y - ground(ps.pos)) < 1.5) {
@@ -183,7 +183,7 @@ RC.flight = (function () {
     var c = kind ? list.find(function (x) {
       return kind === 'police' ? x.mesh.userData.police : x.kind === kind && !x.mesh.userData.police;
     }) : near();
-    if (!c || !c.grounded || c.mesh.userData.aiPilot || flying || wrecked ||
+    if (!c || !c.grounded || c.mesh.userData.aiPilot || flying || c.burnt ||
         RC.player.state.mode !== 'foot' || RC.app.getState() !== 'play') return false;
     build();
     still();
@@ -313,10 +313,11 @@ RC.flight = (function () {
     function hits(local, tip) {
       var at = c.mesh.localToWorld(local.clone());
       return solids.some(function (s) {
+        if (s.aircraft && (s.aircraft === c.mesh || at.y < s.minY || at.y > s.maxY)) return false;
         if (tip && RC.rotorStrike.handles(s.obj)) return false;
         var size = s.obj && s.obj.userData && s.obj.userData.size;
         var top = size && size.height ? size.height : s.obj ? 4 : 0;
-        if (at.y - ground(at) > top) return false;
+        if (!s.aircraft && at.y - ground(at) > top) return false;
         var dx = at.x - s.x, dz = at.z - s.z;
         return Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
       });
@@ -336,17 +337,22 @@ RC.flight = (function () {
     c.burnt = RC.carFirefx.burnt(c.mesh);
     RC.core.scene.add(c.burnt.group);
     RC.player.state.heading = c.yaw;
-    RC.app.die(at);
+    if (RC.cheats && RC.cheats.invincible) {
+      RC.player.state.pos.copy(RC.cheats.escape(at, c.yaw, 10));
+      RC.player.hideBody(false);
+    } else RC.app.die(at);
     if (RC.blast) RC.blast.detonate({ x: at.x, y: at.y + 1, z: at.z }, { kind: 'rocket' });
     return true;
   }
 
   function recover() {
-    if (!wrecked) return;
-    RC.carFirefx.remove(wrecked.burnt);
-    wrecked.burnt = null;
-    park(wrecked);
-    still();
+    list.forEach(function (c) {
+      if (!c.burnt) return;
+      RC.carFirefx.remove(c.burnt);
+      c.burnt = null;
+      park(c);
+    });
+    if (wrecked) still();
     wrecked = null;
   }
 

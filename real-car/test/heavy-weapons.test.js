@@ -35,6 +35,7 @@ function start() {
   let heavy = null;
   RC.combatInput = { available: () => app === 'play', unarmed: false, get heavy() { return heavy; },
     holster() { heavy = null; }, init() {}, sync() {}, clear() {} };
+  run('cheats.js');
   run('weapons.js');
   RC.weapons.equip();
   RC.weapons.update(0.02);
@@ -44,7 +45,7 @@ function start() {
   player.pos.set(0, 0, 0);
   heavy = 'launcher';
   return {
-    weapons: RC.weapons, blasts,
+    weapons: RC.weapons, cheats: RC.cheats, blasts,
     state(s) { app = s; },
     wait() { for (let i = 0; i < 40; i++) RC.weapons.update(0.1); }
   };
@@ -77,4 +78,26 @@ test('a new start takes the rocket in the air and what he carried', () => {
   assert.deepStrictEqual(g.blasts, []);
   assert.strictEqual(g.weapons.carried('launcher'), 0);
   assert.ok(!g.weapons.fire().reason.includes('ok'));
+});
+
+test('infinite ammunition keeps a rocket and the normal launch cooldown', () => {
+  const g = start();
+  g.cheats.set('infiniteAmmo', true);
+  assert.ok(g.weapons.fire().fired);
+  assert.strictEqual(g.weapons.carried('launcher'), 2);
+  assert.strictEqual(g.weapons.fire().reason, 'cooldown');
+  g.cheats.set('infiniteAmmo', false);
+  g.wait();
+  assert.deepStrictEqual(g.blasts, ['rocket']);
+});
+
+test('grant fills the actual pistol and heavy inventory', () => {
+  const g = start();
+  let futureStock = 0;
+  g.weapons.registerInventoryItem('future', () => { futureStock = 4; });
+  g.cheats.grant();
+  assert.strictEqual(futureStock, 4);
+  assert.strictEqual(g.weapons.ammoState().mag, 12);
+  assert.strictEqual(g.weapons.ammoState().reserve, 60);
+  for (const kind of ['launcher', 'grenade', 'tnt']) assert.ok(g.weapons.carried(kind) > 0);
 });
