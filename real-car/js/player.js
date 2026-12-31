@@ -1195,14 +1195,16 @@ RC.player = (function () {
   /* Astride a motorbike: the same figure that walks, hands on the grips and
      feet on the rests. z is how far back on the seat; splay and arms open
      the legs round the tank and close the hands to the bars. */
-  var RIDE = { hip: 1.38, knee: -1.45, shoulder: 0.18, elbow: 0.74, lean: -0.25,
-    splay: 0.345, arms: 0.165, z: 0.25 };
+  var RIDE = { hip: 1.27, knee: -1.07, shoulder: 0.385, elbow: 0.57, lean: -0.25,
+    splay: 0.34, arms: 0.085, z: 0.19 };
 
   /* share 1 is the riding pose; less of it as he comes off the bike */
   function poseAstride(share, knee, shoulder, lean) {
     poseLimbs(RIDE.hip * share, RIDE.knee * share + knee,
-      RIDE.shoulder * share + shoulder, RIDE.elbow * share, RIDE.lean * share + lean);
+      RIDE.shoulder * share + shoulder, RIDE.elbow * share, RIDE.lean * share + lean, true);
     if (!rig) return;
+    /* fingers round the bars until he is pulled off them */
+    if (rig.grip) rig.grip(share > 0.9 ? 1 : 0, share > 0.9 ? 1 : 0);
     rig.legR.rotation.z = RIDE.splay * share;
     rig.legL.rotation.z = -RIDE.splay * share;
     rig.armR.rotation.z = -RIDE.arms * share;
@@ -1417,8 +1419,8 @@ RC.player = (function () {
     }
   }
 
-  function poseLimbs(hip, knee, shoulder, elbow, lean) {
-    releaseGrip();
+  function poseLimbs(hip, knee, shoulder, elbow, lean, keepHands) {
+    releaseGrip(keepHands);
     if (!rig) return;
     if (rig.pistol) rig.pistol.visible = false;
     rig.armR.parent.rotation.x = lean;
