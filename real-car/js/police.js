@@ -253,8 +253,8 @@ RC.police = (function () {
      He leaves the scene while hidden, so no bullet meets an unseen man.
      A hit brings him down: he moves to fallenOfficers, his cruiser sends
      no second one, and another cruiser's officer is a new figure. */
-  var fireOfficer = null, fireRig = null, firePistol = null;
-  var fireCruiser = null, fireSpot = null, fireWalk = 0, fireFlashUntil = 0;
+  var fireOfficer = null, fireRig = null, fireGait = null, firePistol = null;
+  var fireCruiser = null, fireSpot = null, fireFlashUntil = 0;
   var COVER_WALK = 2.2;       /* m/s round the car */
   var fallenOfficers = [];
   var FALLEN_SECONDS = 0.5;   /* s: matches the weapons module's fall */
@@ -2823,7 +2823,7 @@ RC.police = (function () {
       f.z = officerPos.z;
       f.root.rotation.y = officerYaw;
       f.root.visible = true;
-      placeFoot(f);
+      placeFoot(f, 0);
     }
     if (RC.app.getState() === 'busted') stopSiren();
   }
@@ -2879,8 +2879,8 @@ RC.police = (function () {
     var pistol = RC.models.pistol(null, true);
     pistol.rotation.x = -Math.PI / 2;
     if (rig) {
-      pistol.position.copy(rig.palmR).add(new THREE.Vector3(0, 0.015, -0.075));
-      rig.armR.add(pistol);
+      pistol.position.copy(rig.palmR).sub(rig.elbowR.position).add(new THREE.Vector3(0, 0.015, -0.075));
+      rig.elbowR.add(pistol);
     } else {
       pistol.position.set(0.3, 1.15, -0.25);
       root.add(pistol);
@@ -2901,6 +2901,7 @@ RC.police = (function () {
     if (!o) return;
     fireOfficer = o.root;
     fireRig = o.rig;
+    fireGait = RC.gait.make(fireRig, fireOfficer);
     firePistol = o.pistol;
   }
 
@@ -2917,7 +2918,7 @@ RC.police = (function () {
     if (!fireOfficer) return;
     if (fireCruiser) fireCruiser.officerDown = true;
     layDown(fireOfficer, fireRig, firePistol, info);
-    fireOfficer = fireRig = firePistol = fireCruiser = null;
+    fireOfficer = fireRig = fireGait = firePistol = fireCruiser = null;
     returnFireAt = time + RETURN_FIRE_EVERY;
   }
 
@@ -2929,8 +2930,9 @@ RC.police = (function () {
     var poses = RC.pedestrians.restPoses && RC.pedestrians.restPoses['pedestrian-officer'];
     var pose = (poses && poses[ahead >= 0 ? 1 : -1]) ||
       { spine: 0, legs: 0, arms: 0, lift: 0.22 };
-    var limbs = [];
+    var limbs = [], gait = null;
     if (rig) {
+      gait = RC.gait.make(rig, root);
       [['spine', pose.spine], ['legL', pose.legs], ['legR', pose.legs],
         ['armL', pose.arms], ['armR', pose.arms]].forEach(function (l) {
         var rot = rig[l[0]].rotation;
@@ -2938,7 +2940,7 @@ RC.police = (function () {
       });
     }
     var scale = 1 / (Math.hypot(info.x, info.z) || 1);
-    fallenOfficers.push({ dx: info.x * scale, dz: info.z * scale, root: root, limbs: limbs, lift: pose.lift,
+    fallenOfficers.push({ dx: info.x * scale, dz: info.z * scale, root: root, limbs: limbs, gait: gait, lift: pose.lift,
       y: root.position.y, at: time });
   }
 
@@ -2980,6 +2982,7 @@ RC.police = (function () {
       }
       if (f.body) f.y = f.body.groundY;
       f.root.position.y = f.y + Math.sin(k * Math.PI / 2) * f.lift;
+      if (f.gait) f.gait.fade(1 - k * k);
       for (var j = 0; j < f.limbs.length; j++) {
         var l = f.limbs[j];
         l.rot.x = l.x + (l.to - l.x) * k;
@@ -3068,7 +3071,6 @@ RC.police = (function () {
     }
     var step = clampDirect(way, -COVER_WALK * dt, COVER_WALK * dt);
     fireSpot = (fireSpot + step + round) % round;
-    fireWalk = Math.abs(way) > 0.05 ? fireWalk + Math.abs(step) * 4.5 : 0;
     var spot = outlineWorld(best, fireSpot, out);
     if (fireOfficer.parent !== scene) scene.add(fireOfficer);
     var wx = spot.x, wz = spot.z;
@@ -3077,14 +3079,14 @@ RC.police = (function () {
     fireOfficer.rotation.y = Math.atan2(wx - pp.x, wz - pp.z);
     fireOfficer.visible = true;
     if (fireRig) {
+      if (fireGait) fireGait.step(dt, wx, fireOfficer.position.y, wz, fireOfficer.rotation.y);
       /* arms out level over the car, both hands at the gun */
+      fireRig.elbowL.rotation.x = fireRig.elbowR.rotation.x = 0;
       fireRig.spine.rotation.x = -0.11;
       fireRig.armL.rotation.x = 1.52;
       fireRig.armL.rotation.z = 0.48;
       fireRig.armR.rotation.x = 1.62;
       fireRig.armR.rotation.z = -0.21;
-      fireRig.legL.rotation.x = 0.45 * Math.sin(fireWalk);
-      fireRig.legR.rotation.x = -fireRig.legL.rotation.x;
     }
   }
 
@@ -3183,11 +3185,12 @@ RC.police = (function () {
   }
 
   function addFootOfficer(at, yaw) {
-    var f = { x: at.x, z: at.z, v: 0, walk: 0, side: 1, onFoot: true, officerDown: false };
+    var f = { x: at.x, z: at.z, v: 0, side: 1, onFoot: true, officerDown: false };
     var o = makeOfficer('foot-officer', function (info) { dropFootOfficer(f, info); });
     if (!o) return;
     f.root = o.root;
     f.rig = o.rig;
+    f.gait = RC.gait.make(f.rig, f.root);
     f.pistol = o.pistol;
     f.blob = new THREE.Mesh(new THREE.CircleGeometry(0.37, 24),
       new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.31, depthWrite: false,
@@ -3200,7 +3203,7 @@ RC.police = (function () {
     f.root.rotation.y = yaw;
     f.root.visible = true;
     scene.add(f.root);
-    placeFoot(f);
+    placeFoot(f, 0);
     footOfficers.push(f);
   }
 
@@ -3232,22 +3235,12 @@ RC.police = (function () {
 
   function footGap(f, pp) { return Math.hypot(f.x - pp.x, f.z - pp.z); }
 
-  function placeFoot(f) {
-    var stride = Math.sin(f.walk), run = Math.min(1, f.v / FOOT_SPEED);
-    var dip = 0.12 * stride * stride * run;
-    f.root.position.set(f.x, (RC.car && typeof RC.car.groundHeight === 'function' ?
-      RC.car.groundHeight(f.x, f.z) : 0) - dip, f.z);
-    f.blob.position.y = 0.025 + dip;
-    if (!f.rig) return;
-    var r = f.rig;
-    r.spine.rotation.x = -0.16 * run;
-    r.legL.rotation.x = stride * r.maxSwing * run;
-    r.legR.rotation.x = -r.legL.rotation.x;
-    r.kneeL.rotation.x = -0.7 * run * Math.max(0, -Math.cos(f.walk));
-    r.kneeR.rotation.x = -0.7 * run * Math.max(0, Math.cos(f.walk));
-    r.armL.rotation.x = (0.35 - stride * 0.6) * run;
-    r.armR.rotation.x = (0.35 + stride * 0.6) * run;
-    r.armL.rotation.z = r.armR.rotation.z = 0;
+  function placeFoot(f, dt) {
+    var floor = RC.car && typeof RC.car.groundHeight === 'function' ? RC.car.groundHeight : null;
+    var y = floor ? floor(f.x, f.z) : 0;
+    f.root.position.set(f.x, y, f.z);
+    f.blob.position.y = 0.025;
+    if (f.gait) f.gait.step(dt, f.x, y, f.z, f.root.rotation.y, floor);
   }
 
   /* Is this place inside a car, given the car's middle and heading? */
@@ -3336,10 +3329,10 @@ RC.police = (function () {
       if (pace) {
         f.x -= Math.sin(face) * f.v * dt;
         f.z -= Math.cos(face) * f.v * dt;
-        f.walk += f.v * 2.4 * dt;
       } else f.v = 0;
-      placeFoot(f);
+      placeFoot(f, dt);
       if (f === shooter && f.rig) {
+        f.rig.elbowL.rotation.x = f.rig.elbowR.rotation.x = 0;
         f.rig.spine.rotation.x = -0.11;
         f.rig.armL.rotation.x = 1.52;
         f.rig.armL.rotation.z = 0.48;

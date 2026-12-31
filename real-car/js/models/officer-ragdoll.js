@@ -155,7 +155,7 @@ RC.officerRagdoll = (function () {
     var drifting = vec();      /* m/s of the trunk over the ground, evened out */
     var feet = null;           /* by side: { at, from, to, t, time } and t null while it stands */
     var boxes = [];            /* cars: { from, to, x, z, ... } */
-    var facing = 0, fast = 0, lastStep = 'R', rise = null;
+    var facing = 0, calmed = 0, fast = 0, lastStep = 'R', rise = null;
 
     function mid(a, b, out) { return (out || vec()).copy(a).add(b).multiplyScalar(0.5); }
     function ground(x, z) {
@@ -450,6 +450,17 @@ RC.officerRagdoll = (function () {
       });
       return out;
     }
+    /* m/s of a car over the ground */
+    function pace(b) {
+      return Math.hypot(b.to.elements[12] - b.from.elements[12],
+        b.to.elements[14] - b.from.elements[14]) / (b.steps * STEP);
+    }
+    function traffic(at) {
+      return boxes.some(function (b) {
+        var q = at.clone().applyMatrix4(b.inverse);
+        return Math.abs(q.x) < b.x + 1 && Math.abs(q.z) < b.z + 1.5 && pace(b) > 0.3;
+      });
+    }
     /* he works his way to the nearer side and over the edge */
     function slideOff(b) {
       var q = mid(p.hipL, p.hipR).applyMatrix4(b.inverse);
@@ -479,7 +490,7 @@ RC.officerRagdoll = (function () {
 
     function rising() {
       /* a car that comes into him takes him down again */
-      if (besideCar(rise.at, 0)) {
+      if (besideCar(rise.at, 0) || traffic(rise.at)) {
         rise = null;
         clock = 0;
         state.phase = 'down';
@@ -696,11 +707,15 @@ RC.officerRagdoll = (function () {
       if (state.phase === 'rising') return rising();
       if (state.phase === 'down') {
         clock += STEP;
-        if (clock > 0.8) {
-          var under = carUnder();
-          if (!under) return getUp();
-          slideOff(under);
-        }
+        /* up only from the road, lying still, with no car moving close
+           by; a car that stops with him on it, he slides off */
+        var hips = mid(p.hipL, p.hipR);
+        var safe = hips.y - ground(hips.x, hips.z) < 0.45 && flat(motion(TRUNK)).length() < 0.3 &&
+          !traffic(hips);
+        calmed = safe ? calmed + STEP : 0;
+        if (clock > 0.8 && calmed > 0.5) return getUp();
+        var under = clock > 0.8 && carUnder();
+        if (under && pace(under) < 0.3) slideOff(under);
       }
       if (hold) {
         SIDES.forEach(function (s) {
@@ -715,7 +730,8 @@ RC.officerRagdoll = (function () {
         w['ank' + s] = feet ? 0 : 1 / mass['ank' + s];
         w['toe' + s] = feet ? 0 : 1 / mass['toe' + s];
       });
-      var keep = state.phase === 'down' ? 0.94 : 0.9985;
+      /* lying on a car he goes where it goes */
+      var keep = state.phase === 'down' && !Object.keys(touch).length ? 0.94 : 0.9985;
       NAMES.forEach(function (n) {
         if (!w[n]) return;
         d.subVectors(p[n], old[n]).multiplyScalar(keep);
