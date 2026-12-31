@@ -22,3 +22,27 @@ test('no hint far away, with it in hand, or long after', () => {
   assert.equal(at({ carried: 3, held: true }), '');
   assert.equal(at({ carried: 3, since: 60 }), '');
 });
+
+test('the line goes when he is high above the stand or it is hidden', () => {
+  const line = { style: {}, setAttribute() {} };
+  const RC = {
+    player: { state: { mode: 'foot', pos: { x: 3, y: 0, z: 0 } }, touch: () => false },
+    combatInput: { heavy: null, available: () => true },
+    data: { inputMap: { keys: { enterExit: ['KeyF'] } } }
+  };
+  const document = { getElementById: () => null, createElement: () => line,
+    body: { appendChild() {}, classList: { contains: () => false } } };
+  const window = { RC };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/heavy-weapons.js', 'utf8'),
+    { window, RC, document });
+  const stand = { position: { x: 0, y: 0, z: 0 }, getObjectByName: () => true };
+  RC.launcherGuide.update(0.1, stand, 0);
+  assert.equal(line.style.display, '');
+  RC.player.state.pos.y = 40;
+  RC.launcherGuide.update(0.1, stand, 0);
+  assert.equal(line.style.display, 'none');
+  RC.player.state.pos.y = 0;
+  RC.launcherGuide.update(0.1, stand, 0);
+  RC.launcherGuide.hide();
+  assert.equal(line.style.display, 'none');
+});
