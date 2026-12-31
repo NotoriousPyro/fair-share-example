@@ -1745,6 +1745,7 @@ RC.player = (function () {
         if (state.car && state.car.kind !== 'own' && state.car.mesh) {
           state.car.mesh.position.set(car.pos.x, car.pos.y || 0, car.pos.z);
           state.car.mesh.rotation.y = car.heading;
+          RC.vehicleRoll.pose(state.car.mesh, car.pos, car.heading);
           /* Wheel spin and steer for a taken car are driven in car.js
              update (the same pattern as his own sedan), so nothing here. */
           /* cockpit in a taken car shows the own car's interior (its
