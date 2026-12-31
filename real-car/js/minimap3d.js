@@ -806,6 +806,7 @@ RC.minimap3d = (function () {
   }
 
   function drawStreet(ctx, view) {
+    RC.policeRadar.draw(ctx, view.project);
     var t = RC.satnav.state.target;
     var title = t ? t.name + ' · ' + distanceLabel(t) : 'Tap to set a pin';
     if (caption.textContent !== title) caption.textContent = title;
@@ -930,22 +931,24 @@ RC.minimap3d = (function () {
       if (++keyAge > 20) layoutKey();
       return;
     }
+    /* under the route and the pins */
+    RC.policeRadar.draw(ink, screenPoint);
     if (RC.satnav.state.status === 'driving') {
       RC.satnavUI.drawMini(ink, screenPoint, lastW, lastH);
-      // The player dart and mission beacon are in the WebGL layer below.
-      ink.save();
-      ink.globalCompositeOperation = 'destination-out';
-      function reveal(pos, radius) {
-        var at = screenPoint(pos);
-        if (!at) return;
-        ink.beginPath();
-        ink.arc(at.x, at.y, radius, 0, Math.PI * 2);
-        ink.fill();
-      }
-      reveal(center, Math.max(7, lastH * 0.06));
-      if (markerGroup.visible) reveal(markerGroup.position, 7);
-      ink.restore();
     }
+    // The player dart and mission beacon are in the WebGL layer below.
+    ink.save();
+    ink.globalCompositeOperation = 'destination-out';
+    function reveal(pos, radius) {
+      var at = screenPoint(pos);
+      if (!at) return;
+      ink.beginPath();
+      ink.arc(at.x, at.y, radius, 0, Math.PI * 2);
+      ink.fill();
+    }
+    reveal(center, Math.max(7, lastH * 0.06));
+    if (markerGroup.visible) reveal(markerGroup.position, 7);
+    ink.restore();
     compactPin(center, heading);
     var small = lastH < 120;
     if (small) {      /* the Legend button's corner */

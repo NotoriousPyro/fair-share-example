@@ -1,0 +1,96 @@
+/* Real Car — what the police can see, on the maps and in the stars.
+ *
+ * RC.policeRadar = { phase(), draw(ctx, project) }
+ *
+ * draw() lays every officer's view on a 2D map, cut off where walls and
+ * vehicles cut it off (the rays of js/police-sight.js). project({x, z})
+ * gives the map pixel, or null where the point is off the map's world.
+ * phase() says what the police are doing about him: '' nothing,
+ * 'investigate' on their way but not yet seen him, 'chase' in sight,
+ * 'search' lost him. The stars show it. */
+window.RC = window.RC || {};
+RC.policeRadar = (function () {
+  'use strict';
+
+  var REFRESH = 400;     /* ms a clipped view is kept before it is cast again */
+  var LOST = 700;        /* ms out of every view before it counts as lost */
+  var NEAR = 320;        /* m: no view further off is cast */
+  var views = new WeakMap(), seen = false, lastSeenAt = -Infinity;
+
+  /* fill, edge: looking for him; sees him; not yet seen */
+  var COLOURS = {
+    search: ['rgba(255,190,50,0.28)', 'rgba(255,205,90,0.85)'],
+    chase: ['rgba(255,55,70,0.34)', 'rgba(255,100,110,0.95)'],
+    investigate: ['rgba(90,170,255,0.26)', 'rgba(140,200,255,0.85)']
+  };
+
+  function phase() {
+    var police = RC.police;
+    if (!police || !police.state.wanted) {
+      seen = false;
+      return '';
+    }
+    /* a guest has the host's stars but casts no rays of its own */
+    if (RC.lanPopulation && RC.lanPopulation.guest()) return 'chase';
+    var now = performance.now();
+    if (RC.policeSight.visible || (RC.arrest && RC.arrest.active)) {
+      seen = true;
+      lastSeenAt = now;
+    }
+    if (!seen) return 'investigate';
+    return now - lastSeenAt < LOST ? 'chase' : 'search';
+  }
+
+  /* Cast the view that has waited longest, one a call: the rays are the
+     dear part, and a phone draws this map many times a second. */
+  function refresh(cones, from, now) {
+    var due = null, oldest = now - REFRESH;
+    for (var i = 0; i < cones.length; i++) {
+      var c = cones[i];
+      if (Math.hypot(c.eye.x - from.x, c.eye.z - from.z) > NEAR) continue;
+      var view = views.get(c);
+      var at = view ? view.at : -Infinity;
+      if (at < oldest) { oldest = at; due = c; }
+    }
+    if (!due) return;
+    views.set(due, {
+      at: now, yaw: due.yaw,
+      arc: RC.policeSight.outline(due).map(function (p) {
+        return [p.x - due.eye.x, p.z - due.eye.z];
+      })
+    });
+  }
+
+  function draw(ctx, project) {
+    var sight = RC.policeSight;
+    if (!sight || !sight.cones.length) return;
+    var ps = RC.player && RC.player.state;
+    var from = ps && ps.mode === 'foot' && ps.pos ? ps.pos : RC.car.state.pos;
+    refresh(sight.cones, from, performance.now());
+    var mood = phase() || 'investigate';
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.lineJoin = 'round';
+    sight.cones.forEach(function (c) {
+      var view = views.get(c), eye = view && project(c.eye);
+      if (!eye) return;
+      /* the eye and the heading of this moment, the clipping of the last cast */
+      var turn = c.yaw - view.yaw, cos = Math.cos(turn), sin = Math.sin(turn);
+      ctx.beginPath();
+      ctx.moveTo(eye.x, eye.y);
+      view.arc.forEach(function (p) {
+        var q = project({ x: c.eye.x + p[0] * cos + p[1] * sin, z: c.eye.z - p[0] * sin + p[1] * cos });
+        if (q) ctx.lineTo(q.x, q.y);
+      });
+      ctx.closePath();
+      var colours = COLOURS[c.visible ? 'chase' : mood === 'chase' ? 'search' : mood];
+      ctx.fillStyle = colours[0];
+      ctx.strokeStyle = colours[1];
+      ctx.fill();
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+
+  return { phase: phase, draw: draw };
+})();
