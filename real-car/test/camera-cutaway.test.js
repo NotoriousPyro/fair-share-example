@@ -21,7 +21,7 @@ function house(room) {
   RC.player = { state: { mode: 'foot', pos: null }, crouch: () => ({ active: false }),
     hidden: false, hideBody(on) { this.hidden = on; } };
   RC.homes = { active: {}, list: [], depth: () => 0, threshold: () => 0, fromFront: () => 99,
-    ceiling: () => null, stairAt: () => null, stairView: () => null,
+    ceiling: () => null, stairAt: () => room.stairs ? {} : null, stairView: () => null,
     /* he looks along -z: behind him is +z, his right +x */
     cameraRoom: (at, x, z, far) => Math.min(far, z > 0.7 ? room.back : x > 0.7 ? room.right :
       x < -0.7 ? room.left : far) };
@@ -32,6 +32,7 @@ function house(room) {
   RC.homes.active.shell = room.open ? new THREE.Group() : new THREE.Mesh(
     new THREE.BoxGeometry(12, 12, 12), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
   const pos = new context.THREE.Vector3();
+  if (room.stairs) RC.homes.inside = null;
   RC.player.state.pos = pos;
   for (let i = 0; i < 60; i++) RC.camera.update(0.05, { pos, heading: 0, speed: 0, aim: true });
   return { near: RC.camera.camera.near, z: RC.camera.camera.position.z, hidden: RC.player.hidden };
@@ -56,6 +57,13 @@ test('where the sight would leave the house, it cuts nothing', () => {
 
 test('with room behind him nothing is cut', () => {
   assert.equal(house({ back: 5, right: 5, left: 5 }).near, 0.1);
+});
+
+test('on the stairs the shoulder view stays, between the walls of the well', () => {
+  const t = house({ stairs: true, back: 0.4, right: 0.45, left: 0.45 });
+  assert.ok(t.z > 0.9, 'the camera stays behind him');
+  assert.ok(t.near > 0.5, 'what stands behind him is left out');
+  assert.ok(!t.hidden);
 });
 
 test('the cut never reaches his back', () => {

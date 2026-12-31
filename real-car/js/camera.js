@@ -1073,6 +1073,63 @@ RC.camera = (function () {
   // When the wall leaves no space behind the player, line up with
   // the sights before hiding the body. A shoulder eye pushed straight
   // into the head can otherwise end up below the raised pistol.
+  /* free metres from a point indoors, up to 2 */
+  function freeFrom(from, dir, up, stair) {
+    var at = from.clone().setY(from.y + up);
+    var room = RC.homes.cameraRoom(at, dir.x, dir.z, 2);
+    raycaster.set(at, dir);
+    raycaster.near = 0;
+    raycaster.far = 2;
+    var hits = stair ? stairHits(RC.homes.active) : meshHits(rayCandidates || []);
+    hits.forEach(function (hit) { room = Math.min(room, hit.distance); });
+    return room;
+  }
+
+  /* On the stairs a wall or the rail is always close, too close to step
+     back from. The view stays over his shoulder, narrower and higher,
+     inside the well, and what stands behind him is left out of the
+     picture. Sets cut; false where that would show the outdoors. */
+  var stairPose = null;    /* the last one found: many sight lines to try */
+  function stairShoulder(carState, outPos, outLook) {
+    var direction = new THREE.Vector3(0, 0, -1).applyQuaternion(aimRotation());
+    var from = eye(carState);
+    var key = [from.x, from.y, from.z, direction.x, direction.y, direction.z, camera.aspect]
+      .map(function (n) { return Math.round(n * 100); }).join();
+    if (!stairPose || stairPose.key !== key) stairPose = findStairPose(from, direction, key);
+    if (!stairPose.at) return false;
+    outPos.copy(stairPose.at);
+    outLook.copy(outPos).addScaledVector(direction, 10);
+    cut = stairPose.near;
+    return true;
+  }
+
+  /* further back first, then nearer the middle of the well, then over the
+     other shoulder */
+  function findStairPose(from, direction, key) {
+    var ahead = direction.clone().setY(0).normalize();
+    var back = ahead.clone().negate();
+    var right = new THREE.Vector3(-ahead.z, 0, ahead.x);
+    function free(dir, up) { return freeFrom(from, dir, up, true); }
+    /* an upright phone shows little to the sides */
+    var wide = 0.7 * 1.3 * Math.tan(VIEW_FOV * Math.PI / 360) * camera.aspect;
+    var side = Math.min(0.42, wide, Math.max(0, free(right, 0) - 0.1));
+    /* under the floor or flight overhead */
+    var rise = clamp(free(new THREE.Vector3(0, 1, 0), 0) - 0.12, 0, 0.45);
+    var room = Math.min(free(back, 0), free(back, 0.22));
+    var other = Math.min(0.42, wide, Math.max(0, free(right.clone().negate(), 0) - 0.1));
+    var tries = [[1.3, side], [1, side], [1.3, 0.4 * side], [1, 0.4 * side],
+      [1.3, -other], [1, -other], [0.75, side], [0.75, 0.4 * side], [0.75, -other]];
+    for (var i = 0; i < tries.length; i++) {
+      var at = from.clone().addScaledVector(right, tries[i][1])
+        .addScaledVector(direction, -tries[i][0]);
+      at.y += rise;
+      var to = at.clone().addScaledVector(direction, 10);
+      var near = nearCut(from.clone().sub(at).dot(direction), room);
+      if (enclosed(at, to, near, STAIR_ACROSS, STAIR_UP)) return { key: key, at: at, near: near };
+    }
+    return { key: key, at: null };
+  }
+
   /* Indoors with a wall close behind, the shoulder view keeps its place
      and sees through that wall: everything nearer than the space he
      stands in is left out of the picture, and he stays whole. */
@@ -1084,17 +1141,7 @@ RC.camera = (function () {
     var right = new THREE.Vector3(back.z, 0, -back.x);
     var shoulder = outPos.clone().sub(from).dot(right);
     var stair = RC.homes.stairAt(carState.pos.x, carState.pos.z);
-    function free(dir, up) {
-      var at = from.clone().setY(from.y + up);
-      var room = RC.homes.cameraRoom(at, dir.x, dir.z, 2);
-      raycaster.set(at, dir);
-      raycaster.near = 0;
-      raycaster.far = 2;
-      var hits = stair ? stairHits(RC.homes.active) :
-        meshHits(rayCandidates || []);
-      hits.forEach(function (hit) { room = Math.min(room, hit.distance); });
-      return room;
-    }
+    function free(dir, up) { return freeFrom(from, dir, up, stair); }
     /* Seeing through the back wall also takes the near ends of the side
        walls out of the picture, and the outdoors would show there. */
     if (!wideEnough(shoulder, free(right, 0), free(right.clone().negate(), 0))) return 0;
@@ -1106,15 +1153,25 @@ RC.camera = (function () {
   /* Looking out through the cut, every side of the picture must still end
      on the house: one sight line that leaves it would show the outdoors. */
   var probe = null;
-  function enclosed(pos, target, near) {
+  var ACROSS = [-0.95, -0.6, 0.6, 0.95], UP = [0, 0.4];
+  /* from the stairs the gaps are narrow: out to the very edges, and down */
+  var STAIR_ACROSS = [-0.99, -0.85, -0.6, 0.6, 0.85, 0.99], STAIR_UP = [-0.6, 0, 0.45, 0.9];
+  function enclosed(pos, target, near, across, heights) {
     if (!probe) probe = camera.clone();
+    if (probe.aspect !== camera.aspect || probe.fov !== camera.fov) {
+      probe.aspect = camera.aspect;
+      probe.fov = camera.fov;
+      probe.updateProjectionMatrix();
+    }
     probe.position.copy(pos);
     probe.lookAt(target);
     probe.updateMatrixWorld();
-    return [-0.95, -0.6, 0.6, 0.95].every(function (x) {
-      return [0, 0.4].every(function (y) {
+    var ahead = probe.getWorldDirection(new THREE.Vector3());
+    return (across || ACROSS).every(function (x) {
+      return (heights || UP).every(function (y) {
         raycaster.setFromCamera({ x: x, y: y }, probe);
-        raycaster.near = near;
+        /* the cut is a flat plane: further along a slanting sight line */
+        raycaster.near = near / raycaster.ray.direction.dot(ahead);
         raycaster.far = 30;
         return stairHits(RC.homes.active).length > 0;
       });
@@ -1139,6 +1196,10 @@ RC.camera = (function () {
     aimTarget(carState, outPos, outLook);
     if (aiming && onFoot() && indoors() && !RC.player.crouch().active &&
         aimSettings && aimSettings.aimView === 'shoulder') {
+      if (RC.homes.stairAt(carState.pos.x, carState.pos.z)) {
+        if (stairShoulder(carState, outPos, outLook)) return false;
+        aimTarget(carState, outPos, outLook);
+      }
       var far = outPos.clone(), farLook = outLook.clone();
       if (!aimCollide(carState, outPos, outLook)) return false;
       cut = cutaway(carState, far, farLook);

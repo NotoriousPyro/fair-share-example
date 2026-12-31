@@ -1578,6 +1578,11 @@ RC.weapons = (function () {
     return group;
   }
 
+  /* what the picture leaves out behind him stops no shot */
+  function pastCut(camera) {
+    if (camera.near > 0.1) ray.ray.origin.addScaledVector(ray.ray.direction, camera.near);
+  }
+
   function launch(x, y) {
     var kind = combat.heavy, k = HEAVY[kind];
     if (!carried[kind]) return { fired: false, reason: 'empty' };
@@ -1593,6 +1598,7 @@ RC.weapons = (function () {
       camera.updateMatrixWorld();
       if (!ray) ray = new THREE.Raycaster();
       ray.setFromCamera(new THREE.Vector2(x || 0, y || 0), camera);
+      pastCut(camera);
       ray.far = 120;
       var hit = firstImpact(ray);
       var at = hit ? hit.point.clone() : ray.ray.at(60, new THREE.Vector3());
@@ -1818,6 +1824,7 @@ RC.weapons = (function () {
     camera.updateMatrixWorld();
     if (!ray) ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(x || 0, y || 0), camera);
+    pastCut(camera);
     var gun = typeof x === 'number' ? null : gunPose();
     /* no aim assist: the shot flies straight along the aim line */
     if (gun) ray.ray.set(gun.pos, gun.dir);
