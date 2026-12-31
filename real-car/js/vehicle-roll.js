@@ -12,6 +12,7 @@
  * but gravity, a blow or recover() ever turns it back.
  *
  * reset(dims, mesh) the vehicle now driven; dims null: it cannot tip.
+ * topple(mesh, side) a blow takes one that stands over (side +1: right).
  * step(dt, input) each frame, input.ay = the tyres' sideways acceleration
  * (m/s², + = right), input.g = the load on both axles per kg,
  * input.latVel and input.hit its sideways speed and contact change (m/s),
@@ -114,6 +115,25 @@ RC.vehicleRoll = (function () {
     state.unload = state.landed = 0;
     state.latKept = 1;
     show();
+  }
+
+  /* A blow from outside that takes a standing vehicle over, to side (+1
+     its right). False when it cannot go, or already lies over. */
+  function topple(mesh, side) {
+    var size = mesh.userData.size, b = find(mesh);
+    if (!size || !size.height || size.height > 3.4 || b && (b === cur || b.angle > 0.02)) return false;
+    if (!b) {
+      b = { mesh: mesh, pull: 0, righting: false, posed: false, last: null, offX: 0, offY: 0,
+        tall: size.height, half: size.x / 2,
+        height: size.height * (size.height > 2 ? 0.47 : 0.38) };
+      bodies.push(b);
+    }
+    b.x = mesh.position.x; b.y = mesh.position.y; b.z = mesh.position.z; b.h = mesh.rotation.y;
+    b.side = side;
+    b.angle = 0.03;
+    b.rate = 4.2;
+    place(b, null);
+    return true;
   }
 
   function clear() {
@@ -311,5 +331,5 @@ RC.vehicleRoll = (function () {
   }
 
   return { reset: reset, step: step, pose: pose, update: update, recover: recover,
-    moving: moving, base: base, lie: lie, move: move, clear: clear, state: state };
+    moving: moving, topple: topple, base: base, lie: lie, move: move, clear: clear, state: state };
 })();
