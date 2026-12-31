@@ -171,12 +171,27 @@ RC.vehicleBreach = (function () {
     if (!(fresh > 0.04)) return null;
     var energy = 0.5 * mass * into * into, cost = HOLDS * fresh;
     if (energy <= cost) return null;
-    list.push(rect(side, u0, u1, side.plane - 0.45, side.plane + 0.45));
+    api.open(shell, [side.alongX ? 1 : 0, u0, u1, side.plane,
+      hit.x, hit.z, hit.nx, hit.nz, car.vx, car.vz]);
+    return Math.sqrt(1 - cost / (0.5 * mass * speed * speed));
+  }
+
+  /* The hole itself, as numbers another machine can do the same with:
+     [alongX, from, to, plane, contact x, z, nx, nz, speed x, z]. False when
+     the house has that one already. */
+  function open(shell, d) {
+    var side = { alongX: d[0] === 1 }, plane = d[3];
+    var hole = rect(side, d[1], d[2], plane - 0.45, plane + 0.45);
+    var list = holes.get(shell) || [];
+    if (list.some(function (g) {
+      return g.x0 === hole.x0 && g.x1 === hole.x1 && g.z0 === hole.z0 && g.z1 === hole.z1;
+    })) return false;
+    list.push(hole);
     holes.set(shell, list);
     changes++;
-    RC.buildingDamage.breach(shell, rect(side, u0, u1, side.plane - 0.3, side.plane + 0.3),
-      { x: hit.x, z: hit.z, nx: hit.nx, nz: hit.nz }, { x: car.vx, z: car.vz });
-    return Math.sqrt(1 - cost / (0.5 * mass * speed * speed));
+    RC.buildingDamage.breach(shell, rect(side, d[1], d[2], plane - 0.3, plane + 0.3),
+      { x: d[4], z: d[5], nx: d[6], nz: d[7] }, { x: d[8], z: d[9] });
+    return true;
   }
 
   function inside(shell, x, z) {
@@ -227,7 +242,8 @@ RC.vehicleBreach = (function () {
     return kept;
   }
 
-  return { solids: solids, strike: strike, drive: drive, floorAt: floorAt, room: room, gaps: gaps,
+  var api = { open: open, solids: solids, strike: strike, drive: drive, floorAt: floorAt, room: room, gaps: gaps,
     breached: function (shell) { return holes.has(shell); },
     clear: function () { holes.clear(); changes++; } };
+  return api;
 })();
