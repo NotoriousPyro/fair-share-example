@@ -1176,6 +1176,7 @@
       lod.userData.plan = plan;
       lod.userData.floorY = plan.floorY;
       lod.userData.frontDoor = doorControl(lod, plan);
+      lod.userData.jambs = lod.levels[0].object.userData.jambs;
       lod.userData.door = lod.levels[0].object.getObjectByName('front-door');
     }
     glaze(lod);
@@ -1545,6 +1546,12 @@
   function houseEntry(g, w, front, style, base, floorH, fan) {
     var trim = mat(style.frameCss, 0.72), roof = mat(style.roof, 0.82), wall = mat(style.wall, 0.8);
     var head = base + HOME_DOOR.h + 0.15, clear = (fan ? 2.52 + fan + 0.1 : head + 0.05);
+    /* what stands on the ground either side of the door is solid */
+    function jambs(near, far, out) {
+      g.userData.jambs = [
+        { x0: -far, x1: -near, z0: front, z1: front + out },
+        { x0: near, x1: far, z0: front, z1: front + out }];
+    }
     function brace(x, y, long) {
       var b = box(0.085, 0.09, long, trim, x, y, front + long * 0.5);
       b.rotation.x = -0.68;
@@ -1574,6 +1581,7 @@
       var pediment = gableRoof(2.6, 0.7, 0.55, roof, false);
       pediment.position.set(0, clear + 0.26, front + 0.34);
       g.add(pediment);
+      jambs(0.8, 1.16, 0.3);
       g.add(prep(new THREE.Mesh(flat([new THREE.Vector3(-1.15, clear + 0.26, front + 0.67),
         new THREE.Vector3(1.15, clear + 0.26, front + 0.67),
         new THREE.Vector3(0, clear + 0.75, front + 0.67)], 1), trim)));
@@ -1586,6 +1594,7 @@
       });
       g.add(box(2.5, 0.34, 0.8, wall, 0, clear, front + 0.4));
       g.add(box(2.66, 0.1, 0.9, trim, 0, clear + 0.34, front + 0.43));
+      jambs(0.83, 1.2, 0.68);
     } else {
       var lift = (fan ? fan + 0.16 : 0) + 0.18;
       var hood = box(1.7, 0.12, 0.74, roof, 0, 2.31 + lift, front + 0.35);
