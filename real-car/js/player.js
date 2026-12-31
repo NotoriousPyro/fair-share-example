@@ -522,7 +522,7 @@ RC.player = (function () {
     var inside = home.inside;
     var p = inside.worldToLocal(localChest.copy(state.pos));
     p.y = 1.15;  /* lamps and chest both relative to the finished floor */
-    var rooms = inside.userData.rooms, room, nearest = Infinity;
+    var rooms = RC.homes.data(home).rooms, room, nearest = Infinity;
     for (var i = 0; i < rooms.length; i++) {
       var r = rooms[i];
       var d = Math.max(r.x0 - p.x, p.x - r.x1, 0) + Math.max(r.z0 - p.z, p.z - r.z1, 0);
@@ -1926,12 +1926,14 @@ RC.player = (function () {
     /* Pose the wrist before the camera reads the slide anchors. */
     if (rig) poseGrip(dt);
     if (RC.camera && typeof RC.camera.update === 'function') {
+      var up = RC.homes ? RC.homes.height() : 0;
       RC.camera.update(dt, {
-        pos: state.pos, heading: faceYaw !== null ? faceYaw : state.heading,
+        pos: up ? { x: state.pos.x, y: state.pos.y + up, z: state.pos.z } : state.pos,
+        heading: faceYaw !== null ? faceYaw : state.heading,
         speed: state.speed, aim: aiming, guarding: guarding,
         /* up on a bed: look that much higher, to keep his head in view */
         lift: RC.homes && RC.homes.active ?
-          footY - RC.homes.active.shell.userData.floorY : 0
+          footY - RC.homes.active.shell.userData.floorY - up : 0
       });
     }
 

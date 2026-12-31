@@ -492,7 +492,8 @@
       if (m.map || m.transparent) {
         key = m.type + '|' + (m.color ? m.color.getHexString() : '-') + '|' + rough + '|' +
           metal + '|' + (m.map ? m.map.uuid : 'nomap') + '|' +
-          (m.transparent ? 'T' + m.opacity : 'O') + '|' + m.side;
+          (m.transparent ? 'T' + m.opacity : 'O') + '|' + m.side +
+          (m.userData.glazing ? '|glazing' : '');
       } else {
         vc = true;
         key = 'vc|' + m.type + '|' + metal + '|' + m.side;
@@ -1180,6 +1181,7 @@
       lod.userData.frontDoor = doorControl(lod, plan);
       lod.userData.door = lod.levels[0].object.getObjectByName('front-door');
     }
+    glazeHouse(lod, lod.userData.plan);
     return lod;
   }
 
@@ -1222,7 +1224,7 @@
   function addHouseWalls(g, w, h, d, wall, base, style) {
     var facade = facadeMat(3, h, wall, style);
     var floors = Math.max(1, Math.round(h / 3)), storey = (h - base) / floors;
-    var points = [], uv = [], faces = [], trim = mat(style.frameCss, 0.74);
+    var points = [], uv = [], faces = [], panes = [], trim = mat(style.frameCss, 0.74);
     function face(nx, nz, width, depth) {
       function bayWindow(col, row, x, bay) {
         var bottom = base + row * storey;
@@ -1254,7 +1256,8 @@
           bottom + storey * 0.235 - 0.085, nz * (depth / 2 + 0.042) - nx * mid);
         sill.rotation.y = Math.atan2(nx, nz);
         g.add(sill);
-        faces.push(pane, pane + 1, pane + 2, pane, pane + 2, pane + 3);
+        panes.push({ first: pane, row: row,
+          x: nx * depth / 2 + nz * mid, z: nz * depth / 2 - nx * mid });
       }
       for (var j = 0; j < floors; j++) {
         /* Reserve a full doorway between the two banks of windows. */
@@ -1273,8 +1276,96 @@
     geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(faces);
+    var all = faces.slice();
+    panes.forEach(function (p) { paneIndex(all, p.first); });
+    geo.setIndex(all);
     geo.computeVertexNormals();
-    g.add(prep(new THREE.Mesh(geo, facade)));
+    geo.setIndex(faces);
+    var walls = prep(new THREE.Mesh(geo, facade));
+    g.add(walls);
+    /* until house() knows which of them have a room behind */
+    walls.userData.panes = panes;
+  }
+
+  function paneIndex(list, p) { list.push(p, p + 1, p + 2, p, p + 2, p + 3); }
+
+  /* ---- glazing: a window with a room behind it can be seen through ----
+   * lod.userData.glazing(n) clears the glass of the lowest n storeys of the
+   * closest view, 0 puts the painted panes back. */
+  function glassSheen(repeatX, repeatY, offsetX, offsetY) {
+    var cv = makeCanvas(128, 128, function (g, w, h) {
+      /* one window cell; the pane lies at u .25-.75, v .25-.81 */
+      g.fillStyle = 'rgba(170,200,214,0.10)';
+      g.fillRect(0, 0, w, h);
+      var sky = g.createLinearGradient(0, h * 0.19, 0, h * 0.5);
+      sky.addColorStop(0, 'rgba(222,238,250,0.34)');
+      sky.addColorStop(1, 'rgba(222,238,250,0)');
+      g.fillStyle = sky;
+      g.fillRect(0, h * 0.19, w, h * 0.31);
+      g.fillStyle = 'rgba(255,255,255,0.16)';
+      g.beginPath();
+      g.moveTo(w * 0.52, h * 0.19); g.lineTo(w * 0.63, h * 0.19);
+      g.lineTo(w * 0.4, h * 0.75); g.lineTo(w * 0.29, h * 0.75);
+      g.fill();
+    });
+    var m = new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false,
+      roughness: 0.06, metalness: 0.25, side: THREE.DoubleSide });
+    if (!cv) { m.opacity = 0.14; m.color.set('#9fc3cc'); return m; }
+    var t = texFrom(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeatX, repeatY);
+    t.offset.set(offsetX, offsetY);
+    m.map = t;
+    return m;
+  }
+
+  function glazingControl(lod, sheen) {
+    var list = [], shown = 0, clear = null;
+    lod.levels[0].object.traverse(function (o) {
+      if (o.isMesh && o.userData.row !== undefined) list.push({ mesh: o, solid: o.material });
+    });
+    return function (storeys) {
+      if (storeys === shown) return;
+      shown = storeys;
+      clear = clear || sheen();
+      list.forEach(function (e) {
+        e.mesh.material = e.mesh.userData.row < storeys ? clear : e.solid;
+      });
+    };
+  }
+
+  /* Street houses: of the ground floor only the windows the plan has can
+   * open (a partition or the stairs cross the others); upstairs all of them.
+   * Every level has panes; only the closest gets ones that can clear. */
+  function glazeHouse(lod, plan) {
+    var storeys = 1;
+    lod.levels.forEach(function (level, band) {
+      var walls = null;
+      level.object.traverse(function (o) { if (o.userData.panes) walls = o; });
+      if (!walls) return;
+      var panes = walls.userData.panes, geo = walls.geometry, groups = {};
+      delete walls.userData.panes;
+      var index = Array.prototype.slice.call(geo.index.array);
+      panes.forEach(function (p) {
+        var real = !band && plan && (p.row > 0 || plan.windows.some(function (w) {
+          return Math.abs(w[0] - p.x) < 0.05 && Math.abs(w[1] - p.z) < 0.05;
+        }));
+        if (!real) return paneIndex(index, p.first);
+        storeys = Math.max(storeys, p.row + 1);
+        paneIndex(groups[p.row] = groups[p.row] || [], p.first);
+      });
+      geo.setIndex(index);
+      Object.keys(groups).forEach(function (row) {
+        var glass = new THREE.BufferGeometry();
+        Object.keys(geo.attributes).forEach(function (a) { glass.setAttribute(a, geo.attributes[a]); });
+        glass.setIndex(groups[row]);
+        var mesh = prep(new THREE.Mesh(glass, walls.material));
+        mesh.userData.row = Number(row);
+        mesh.onBeforeRender = walls.onBeforeRender;
+        walls.parent.add(mesh);
+      });
+    });
+    lod.userData.glazing = glazingControl(lod, function () { return glassSheen(1, storeys, 0, 0); });
   }
 
   /* Keep the existing junction colours. Neighbouring lots elsewhere use
@@ -1776,6 +1867,10 @@
     /* the panes light up with the evening, as in the other houses */
     neutralUndersides(lod);
     lod.userData.frontDoor = doorControl(lod, plan);
+    lod.levels[0].object.traverse(function (o) {
+      if (o.isMesh && o.material.userData && o.material.userData.glazing) o.userData.row = 0;
+    });
+    lod.userData.glazing = glazingControl(lod, function () { return glassSheen(0.5, 0.5625, 0.25, 0.25); });
     lod.traverse(function (o) {
       if (!o.isMesh || !o.material.map || o.material.map !== maps.glass) return;
       var m = o.material;
@@ -1808,6 +1903,8 @@
     var brickMat = mapped(maps.brick, paint.brick || '#9a5a46', 0.88);
     var roofMat = mapped(maps.roof, paint.roof, 0.9);
     var glassMat = mapped(maps.glass, '#ffffff', 0.12);
+    var roomGlass = mapped(maps.glass, '#ffffff', 0.12);
+    roomGlass.userData.glazing = true;
     var trimMat = mat(paint.trim, 0.5);
     var stone = mat('#a7a297', 0.9);
     var deck = mat('#8d7f6d', 0.75);
@@ -1858,7 +1955,10 @@
     }
     function windowOn(at, w, h, y, style) {
       var mid = y + h / 2;
-      var pane = prep(new THREE.Mesh(new THREE.PlaneGeometry(w, h), glassMat));
+      var room = style !== 'plain' && plan.windows.some(function (win) {
+        return Math.abs(win[0] - at.x) < 0.05 && Math.abs(win[1] - at.z) < 0.05;
+      });
+      var pane = prep(new THREE.Mesh(new THREE.PlaneGeometry(w, h), room ? roomGlass : glassMat));
       pane.rotation.y = Math.atan2(at.nx, at.nz);
       var back = style === 'plain' ? -0.015 : 0.05;  /* plain: on a gable, no hole behind */
       pane.position.set(at.x - at.nx * back, mid, at.z - at.nz * back);
