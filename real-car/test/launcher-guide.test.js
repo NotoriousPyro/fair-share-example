@@ -46,3 +46,32 @@ test('the line goes when he is high above the stand or it is hidden', () => {
   RC.launcherGuide.hide();
   assert.equal(line.style.display, 'none');
 });
+
+test('the name tag does not fill the screen when the camera is beside it', () => {
+  const RC = {};
+  let sprite;
+  const canvas = { getContext: () => new Proxy({}, { get: () => () => {}, set: () => true }) };
+  const vec = () => ({ x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(this, { x, y, z }); } });
+  const THREE = {
+    CanvasTexture: function () {}, SpriteMaterial: function () {},
+    Sprite: function () {
+      sprite = this;
+      this.scale = vec();
+      this.position = vec();
+      this.matrixWorld = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1.6, 0, 1] };
+      this.updateMatrixWorld = () => {};
+    }
+  };
+  const window = { RC };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/heavy-weapons.js', 'utf8'),
+    { window, RC, THREE, document: { createElement: () => canvas } });
+  RC.launcherGuide.tag({ add() {} });
+  const seenFrom = z => {
+    sprite.onBeforeRender(null, null,
+      { matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1.6, z, 1] } });
+    return sprite.scale.x / z;       /* its width on the screen */
+  };
+  const far = seenFrom(9);
+  assert.ok(seenFrom(1) <= far * 1.01);
+  assert.equal(seenFrom(30), 2.2 / 30, 'from afar it is a sign in the world');
+});
