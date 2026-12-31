@@ -1342,7 +1342,7 @@ RC.buildingDamage = (function () {
   /* A roof is drawn from outside only. Opened up, it needs its underside, lit as
      the sky lights it and not as the grass does:
      the triangles above `above` once more, facing the other way. */
-  function* lined(geo, matrix, above) {
+  function* lined(geo, matrix, above, tinted) {
     var names = Object.keys(geo.attributes), pos = geo.attributes.position, v = new THREE.Vector3();
     var groups = geo.groups.length ? geo.groups : [{ start: 0, count: pos.count, materialIndex: 0 }];
     var order = [], ranges = [];
@@ -1357,13 +1357,19 @@ RC.buildingDamage = (function () {
       }
       ranges.push([from, order.length - from, g.materialIndex]);
     }
-    var out = new THREE.BufferGeometry();
+    var out = new THREE.BufferGeometry(), normal = geo.attributes.normal;
     for (var name of names) {
       var a = geo.attributes[name], size = a.itemSize, array = new Float32Array(order.length * size);
       for (var n = 0; n < order.length; n++) {
         if (n % 2048 === 0) yield;
         var o = order[n];
         for (var c = 0; c < size; c++) array[n * size + c] = o[1] < 0 && name === 'normal' ? (c === 1 ? 1 : 0) : a.array[o[0] * size + c];
+        /* turned up, it loses what kept a white underside from looking green:
+           under the sky that is pink */
+        if (tinted && o[1] < 0 && name === 'color') {
+          var tint = RC.models.buildings.undersideTint(normal.getY(o[0]));
+          for (var i = 0; i < 3; i++) array[n * size + i] /= tint[i];
+        }
       }
       out.setAttribute(name, new THREE.BufferAttribute(array, size));
     }
@@ -1505,7 +1511,7 @@ RC.buildingDamage = (function () {
       var base = saved ? saved.bare : rec ? rec.base : o.geometry;
       var cut = yield* carve(base, matrix, o.name === 'distant-rooms' ? open : boxes);
       if (!cut) continue;
-      replacements.push({ mesh: o, saved: saved, bare: cut.keep, geo: yield* lined(cut.keep, matrix, eaves) });
+      replacements.push({ mesh: o, saved: saved, bare: cut.keep, geo: yield* lined(cut.keep, matrix, eaves, o.userData.undersideTint) });
       var p = o, drawn = false;
       while (p) { drawn = drawn || p === full; p = p.parent; }
       if (drawn) {

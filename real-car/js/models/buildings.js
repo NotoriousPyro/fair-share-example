@@ -2405,6 +2405,7 @@
     house: house,
     home: home,
     paintedColours: paintedColours,
+    undersideTint: undersideTint,
     homePlans: HOMES,
     tintPaleBuilding: tintPaleBuilding,
     setNight: setNight
