@@ -54,9 +54,11 @@ RC.fightPoses = (function () {
 
     var held = BONES.map(function (n) { return { b: rig[n], p: new THREE.Vector3(), q: new THREE.Quaternion() }; });
     var holding = false;
-    var move = null, t = 0, side = 1, next = -1;
+    var move = null, t = 0, side = 1, next = 1;
     var up = false, raise = 0;
     var recoil = 1, back = 0, over = 0, force = 0;
+    var cut = 0;                   /* 1..0 while a hit takes him out of his own blow */
+    var joltBack = 0, joltOver = 0;
     var v = new THREE.Vector3();
 
     /* the middle of the palm from the elbow, the left one mirrored */
@@ -88,6 +90,7 @@ RC.fightPoses = (function () {
     function start(name) {
       if (move || recoil < 0.6) return false;
       move = name;
+      cut = 0;
       t = 0;
       return true;
     }
@@ -113,7 +116,7 @@ RC.fightPoses = (function () {
       back = z / d;
       force = k;
       recoil = 0;
-      if (k > 0.3) move = null;    /* knocked out of his own blow */
+      if (k > 0.3 && move && !cut) cut = 1;    /* knocked out of his own blow */
     };
     f.restore = function () {
       if (!holding) return;
@@ -122,7 +125,7 @@ RC.fightPoses = (function () {
     };
     f.stop = function () {
       f.restore();
-      move = null; up = false; raise = 0; recoil = 1;
+      move = null; cut = 0; up = false; raise = 0; recoil = 1; joltBack = joltOver = 0;
       f.busy = false; f.contact = null;
     };
 
@@ -155,18 +158,30 @@ RC.fightPoses = (function () {
       f.contact = null;
       raise += clamp((up ? 1 : 0) - raise, -dt / 0.22, dt / 0.14);
       if (recoil < 1) recoil = Math.min(1, recoil + dt / RECOIL);
-      var m = move && MOVES[move], out = 0, wind = 0, weight = 0, landed = false;
+      var name = move, m = move && MOVES[move], out = 0, wind = 0, weight = 0, landed = false;
       if (m) {
         var was = t, full = m.windup + m.strike;
-        t += dt;
+        if (!cut) t += dt;
         if (t < m.windup) wind = ease(t / m.windup);
         else if (t < full) { out = (t - m.windup) / m.strike; out *= out; wind = 1; }
         else { out = 1 - ease((t - full) / m.recover); wind = out; }
         weight = t < full ? ease(t / m.windup) : 1 - ease((t - full - m.recover * 0.4) / (m.recover * 0.6));
         if (was < full && t >= full) { out = wind = weight = 1; landed = true; }
+        if (cut) {                 /* the limb drops from where it was */
+          cut = Math.max(0, cut - dt / 0.14);
+          var left = ease(cut);
+          out *= left; wind *= left; weight *= left;
+          if (!cut) t = full + m.recover;
+        }
       }
       f.busy = !!move || recoil < 1;
       var jolt = recoil < 1 ? Math.sin(Math.PI * Math.pow(recoil, 0.5)) * force : 0;
+      /* a second hit starts from where the first one has him */
+      var follow = 1 - Math.exp(-35 * dt);
+      joltBack += (back * jolt - joltBack) * follow;
+      joltOver += (over * jolt - joltOver) * follow;
+      jolt = Math.hypot(joltBack, joltOver);
+      if (jolt < 0.002) jolt = 0;
       if (!m && raise <= 0 && !jolt) return;
 
       held.forEach(function (h) { h.p.copy(h.b.position); h.q.copy(h.b.quaternion); });
@@ -215,21 +230,21 @@ RC.fightPoses = (function () {
         rig.elbowR.rotation.x -= 0.9 * out;
       }
       if (jolt) {
-        rig.spine.rotation.x += 0.45 * back * jolt;
-        rig.spine.rotation.z -= 0.4 * over * jolt;
-        rig.spine.rotation.y += 0.25 * over * jolt;
-        shift(0.08 * over * jolt * size, 0.09 * back * jolt * size);
+        rig.spine.rotation.x += 0.45 * joltBack;
+        rig.spine.rotation.z -= 0.4 * joltOver;
+        rig.spine.rotation.y += 0.25 * joltOver;
+        shift(0.08 * joltOver * size, 0.09 * joltBack * size);
         [-1, 1].forEach(function (s) {
           var a = s < 0 ? rig.armL : rig.armR;
           a.rotation.z += s * 0.35 * jolt * (1 - raise);
-          a.rotation.x -= 0.2 * back * jolt;
+          a.rotation.x -= 0.2 * joltBack;
         });
       }
 
       if (move && t >= m.windup + m.strike + m.recover) move = null;
       if (landed) {
-        var limb = move === 'kick' ? 'footR' : side > 0 ? 'handR' : 'handL';
-        f.contact = { kind: move, limb: limb, point: f.limb(limb) };
+        var limb = name === 'kick' ? 'footR' : side > 0 ? 'handR' : 'handL';
+        f.contact = { kind: name, limb: limb, point: f.limb(limb) };
       }
     };
 
