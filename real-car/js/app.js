@@ -27,6 +27,8 @@ RC.app = (function () {
   var warmCam = null;
   var shaderQueue = null;    /* meshes whose shaders the menu still has to build */
   var shaderList = null, lampCount = 0, lampCounts = [];   /* once per number of emergency lamps */
+  var shaderSeen = {};       /* materials and ways of drawing them already queued */
+  var lateQueue = [], lateWait = 0;   /* added to the town since */
   var chaseParts = null;     /* a police car and smoke, never drawn, see below */
   var chaseBuilt = false;
 
@@ -138,6 +140,47 @@ RC.app = (function () {
     RC.emergencyLighting.eachCount(compile);
   }
 
+  /* one mesh for each material and way of drawing it */
+  function queueUnseen(root, queue) {
+    root.traverse(function (o) {
+      [].concat(o.material || []).forEach(function (m) {
+        var key = [m.uuid, o.receiveShadow, !!o.isInstancedMesh, !!o.instanceColor,
+          !!o.isSkinnedMesh].join();
+        if (shaderSeen[key]) return;
+        shaderSeen[key] = true;
+        queue.push(o);
+      });
+    });
+  }
+
+  /* Grass, the near faces of houses and new people join the town after the
+     menu. Drawn first, they get a shader for the lamps lit at that moment
+     only, and when a lamp then goes out or comes on they are all built in
+     one frame. So look for newcomers every second and a half, and build
+     theirs for each number of lamps: what 3 ms allow each frame, and after
+     a mesh that needed a new shader no more until the next. */
+  function warmNewcomers() {
+    var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
+    if (!lateQueue.length) {
+      if (++lateWait >= 90) {
+        lateWait = 0;
+        queueUnseen(scene, lateQueue);
+      }
+      return;
+    }
+    var next, built = renderer.info.programs.length;
+    var until = performance.now() + 3;
+    var part = Object.create(scene);
+    part.traverse = function (visit) { visit(next); };
+    var compile = function () { renderer.compile(part, cam); };
+    do {
+      next = lateQueue.pop();
+      compile();
+      RC.emergencyLighting.eachCount(compile);
+    } while (lateQueue.length && renderer.info.programs.length === built &&
+             performance.now() < until);
+  }
+
   /* Each shader program takes about 0.05 s to build, and a town has some
      hundred. Built by the first frame that draws them, the page would hang
      for seconds and ignore its buttons. So the menu builds them one a
@@ -151,18 +194,10 @@ RC.app = (function () {
     }
     if (!shaderQueue) {
       /* one mesh for each material and way of drawing it */
-      var seen = {};
       shaderQueue = [];
       makeChaseParts();
-      [scene, chaseParts].forEach(function (root) { root.traverse(function (o) {
-        [].concat(o.material || []).forEach(function (m) {
-          var key = [m.uuid, o.receiveShadow, !!o.isInstancedMesh, !!o.instanceColor,
-            !!o.isSkinnedMesh].join();
-          if (seen[key]) return;
-          seen[key] = true;
-          shaderQueue.push(o);
-        });
-      }); });
+      queueUnseen(scene, shaderQueue);
+      queueUnseen(chaseParts, shaderQueue);
       shaderList = shaderQueue.slice();
       for (var n = 0; n <= RC.emergencyLighting.count; n++) lampCounts.push(n);
       lampCount = lampCounts.shift();
@@ -621,6 +656,7 @@ RC.app = (function () {
       RC.satnavGuidance.update();
       RC.hud.update(RC.car.state);
       RC.audio.engine(RC.car.state.rpm);
+      warmNewcomers();
     } else if (state === 'intro') {
       if (!playViewWarmedIntro) {
         playViewWarmedIntro = true;
