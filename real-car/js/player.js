@@ -1770,6 +1770,7 @@ RC.player = (function () {
 
   return {
     init: init,
+    makeContactShadow: makeContactShadow,
     enter: enter,
     atFreeCruiser: atFreeCruiser,
     exit: exit,
