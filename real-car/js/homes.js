@@ -710,6 +710,8 @@ RC.homes = (function () {
       else if (h.inside) h.inside.visible = h === active || (door(h).angle > 0.001 && !!ps && !!ps.pos &&
         h.shell.position.distanceToSquared(ps.mode === 'foot' ? ps.pos : RC.car.state.pos) < 60 * 60);
       if (h.inside) throughDoor(h, h.inside.visible && h !== active);
+      /* glass clears only with a room behind it to show */
+      if (h.shell.userData.glazing) h.shell.userData.glazing(h.inside && h.inside.visible ? 1 : 0);
       /* the plaque marks a shut door from the street */
       if (h.sign) h.sign.visible = h !== active && door(h).angle < 0.05 &&
         !(RC.buildingDamage && RC.buildingDamage.fallen(h.shell));
