@@ -316,9 +316,19 @@ RC.worldParts.placement = function (W) {
         if (meshes[i].material !== first.material) meshes[i].material.dispose();
       }
     });
+    var homes = mergedMeshes.map(function (o) { return o.parent; });
     mergedMeshes.forEach(function (o) { if (o.parent) o.parent.remove(o); });
     shadowMeshes.forEach(function (o) { o.visible = false; });
     parts.forEach(function (part) { car.add(part); });
+    /* a knock needs the model's own meshes back, to fold and to lose panels */
+    car.userData.unmerge = function () {
+      delete car.userData.unmerge;
+      mergedMeshes.forEach(function (o, i) { homes[i].add(o); });
+      parts.forEach(function (part) {
+        car.remove(part);
+        part.geometry.dispose();
+      });
+    };
   }
 
   /* Keep the emissive mesh under its root for driving, and put a cloned
