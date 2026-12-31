@@ -15,6 +15,7 @@
   window.RC = window.RC || {};
   RC.models = RC.models || {};
 
+  var INSET = 0.1;             /* wall centre to plaster, as in interiors.js */
   var WIDE = 0.95, LANDING = 0.9, LOWEST = 2.7, LONGEST = 3.6;
 
   function layout(plan, m, kitchenWall, height) {
@@ -22,7 +23,7 @@
     var floors = Math.max(1, Math.round(height / 3));
     /* never lower than the ground floor ceiling, whatever the facade */
     var storey = Math.max(LOWEST, (height - plan.floorY) / floors);
-    var side = -m, wall = side * (W / 2 - 0.1), inner = wall - side * WIDE;
+    var side = -m, wall = side * (W / 2 - INSET), inner = wall - side * WIDE;
     var x0 = Math.min(wall, inner), x1 = Math.max(wall, inner);
     var zBottom = D / 2 - 0.1 - LANDING;
     var steps = Math.ceil(storey / 0.2);
@@ -94,14 +95,14 @@
     var f = stairs.flights[0], h = stairs.levels[1] - ceiling;
     var z = (f.zBottom + f.zTop) / 2, d = f.zBottom - f.zTop;
     var group = new THREE.Group();
-    /* The side of the house goes out to the facade and a little further down:
-       seen steeply from the stairs, the eye gets under the ceiling line. */
-    var low = 0.45, out = 0.093, left = stairs.side < 0;
-    /* where a window is, it stays above it, behind the glass */
-    if (beside(stairs, slots)) { low = 0; out = -0.005; }
-    [[f.x1 - f.x0, h, 0.02, (f.x0 + f.x1) / 2, ceiling, f.zTop - 0.02],
-      [0.01, h + (left ? low : 0), d, f.x0 - (left ? out : 0.02), ceiling - (left ? low : 0), z],
-      [0.01, h + (left ? 0 : low), d, f.x1 + (left ? 0.02 : out), ceiling - (left ? 0 : low), z]].forEach(function (p) {
+    /* The well ends on the wall centre line. The room below ends one
+       inset earlier, at the plaster. Cap the full return above the wall
+       without extending down across the windows beside the flight. */
+    var left = stairs.side < 0, mid = (f.x0 + f.x1) / 2;
+    [[f.x1 - f.x0, h - 0.04, 0.02, mid, ceiling, f.zTop - 0.01],
+      [f.x1 - f.x0, h - 0.04, 0.02, mid, ceiling, f.zBottom + 0.01],
+      [left ? INSET : 0.01, h, d, f.x0 + (left ? INSET / 2 : -0.005), ceiling, z],
+      [left ? 0.01 : INSET, h, d, f.x1 + (left ? 0.005 : -INSET / 2), ceiling, z]].forEach(function (p) {
       var mesh = new THREE.Mesh(new THREE.BoxGeometry(p[0], p[1], p[2]),
         new THREE.MeshBasicMaterial({ color: '#cfccc4' }));
       mesh.position.set(p[3], p[4] + p[1] / 2, p[5]);
