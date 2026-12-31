@@ -1063,6 +1063,7 @@ RC.hud = (function () {
     /* Never smaller on the screen than a person can see: the canvas is
        shown shrunk (most on phones), so the lower limits are in CSS px. */
     var shrink = mapContext.canvas.width / (mapContext.canvas.clientWidth || mapContext.canvas.width);
+    RC.policeRadar.draw(mapContext, project);
     RC.satnavUI.drawMini(mapContext, project, mapCanvas.width, mapCanvas.height);
     var markerR = Math.max(3 * shrink, Math.min(7, 26 * scale));
     var player = project(carState.pos);
@@ -1502,6 +1503,7 @@ RC.hud = (function () {
     gearEl.textContent = gear;
     setStars(!RC.police ? 0 : RC.lanPopulation && RC.lanPopulation.guest() ?
       RC.police.state.wanted : RC.police.stars());
+    if (starEls.length) starEls[0].parentNode.setAttribute('data-police', RC.policeRadar.phase());
     updateObjective();
     updateAmmo();
     updateMoney();
