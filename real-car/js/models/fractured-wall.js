@@ -307,8 +307,14 @@ RC.models.fracturedWall = (function () {
     p.rotation = new THREE.Euler();
     tint.copy(p.colour || material.color).multiplyScalar(0.48 + 0.08 * ((p.col + 3 * p.row) % 4));
     if (wall.body.userData.wallColour) tint.set(wall.body.userData.wallColour);
-    tint.lerp(new THREE.Color(wall.timber ? 0x704024 : 0x8c402a), 0.55);
-    tint.multiplyScalar(0.62 + 0.11 * ((p.col + p.row * 3) % 5));
+    if (wall.timber) {
+      /* a painted board, pale wood where it split */
+      tint.lerp(new THREE.Color(0xc9a575), 0.3);
+      tint.multiplyScalar(0.88 + 0.06 * ((p.col + p.row * 3) % 5));
+    } else {
+      tint.lerp(new THREE.Color(0x8c402a), 0.55);
+      tint.multiplyScalar(0.62 + 0.11 * ((p.col + p.row * 3) % 5));
+    }
     wall.batch.setColorAt(p.slot, tint);
     wall.batch.instanceColor.needsUpdate = true;
     place(wall, p);
