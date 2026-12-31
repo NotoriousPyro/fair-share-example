@@ -17,6 +17,7 @@ RC.lanCombat = (function () {
   var PISTOL = { interval: 250, mag: 12, reload: 1.2, damage: 12, range: 400, pellets: 1 };
   var WOUND = 2;                 /* health off a friend per point off a car */
   var RADIUS = 0.35, TALL = 1.8;
+  var SEDAN = { x: 1.9, z: 4.6, height: 1.45 };   /* a model that does not say */
 
   var clock = 0, mags = {}, dead = false, booms = {}, down = {};
 
@@ -58,8 +59,7 @@ RC.lanCombat = (function () {
 
   /* the same for the box of a vehicle */
   function box(o, d, mesh) {
-    var size = mesh.userData.size;
-    if (!size) return null;
+    var size = mesh.userData.size || SEDAN;
     var h = mesh.rotation.y, c = Math.cos(h), s = Math.sin(h), p = mesh.position;
     var from = [(o.x - p.x) * c - (o.z - p.z) * s, o.y - p.y, (o.x - p.x) * s + (o.z - p.z) * c];
     var to = [d.x * c - d.z * s, d.y, d.x * s + d.z * c];
@@ -77,6 +77,21 @@ RC.lanCombat = (function () {
     return t0 > 0 && t0 <= t1 ? t0 : null;
   }
 
+  /* friends' cars that have somebody at the wheel, [{ driver, mesh }] */
+  function occupied() { return RC.lanVehicles ? RC.lanVehicles.occupied() : []; }
+
+  /* A car is its driver's to break: his machine takes the damage. */
+  function dent(driver, amount) {
+    if (driver === RC.lan.id) dented(Math.round(amount));
+    else RC.lan.send('dent', Math.round(amount), driver);
+  }
+
+  function dented(amount) {
+    var ps = RC.player.state;
+    if (ps.mode !== 'driving' || !ps.car || RC.cheats && RC.cheats.invincible) return;
+    RC.car.health.damage(ps.car.mesh || RC.car.mesh, amount);
+  }
+
   /* The nearest thing on the way. The host's own trigger has already done
      with the town, so for him only friends count. */
   function aim(seat, o, d, range) {
@@ -87,6 +102,11 @@ RC.lanCombat = (function () {
     seats().forEach(function (other) {
       var w = other !== seat && there(other);
       if (w) offer(body(o, d, w), { seat: other });
+    });
+    occupied().forEach(function (c) {
+      if (c.driver !== seat && RC.lanVehicles.carOf(seat) !== c.driver) {
+        offer(box(o, d, c.mesh), { driver: c.driver });
+      }
     });
     if (seat !== RC.lan.id) {
       RC.pedestrians.walking().forEach(function (w) {
@@ -111,13 +131,15 @@ RC.lanCombat = (function () {
     if (!w || dirs.length > g.pellets || Math.hypot(from.x - w.x, from.z - w.z) > 8 || !load(seat, gun)) {
       return false;
     }
-    var wounds = {};
+    var wounds = {}, dents = {};
     dirs.forEach(function (d) {
       var hit = aim(seat, from, d, g.range);
       if (!hit) return;
       if (hit.seat) {
         var sum = wounds[hit.seat] || (wounds[hit.seat] = { amount: 0, x: d.x, z: d.z });
         sum.amount += g.damage * WOUND;
+      } else if (hit.driver) {
+        dents[hit.driver] = (dents[hit.driver] || 0) + g.damage;
       } else if (hit.walker) {
         RC.weapons.knock(hit.walker.root, d, hit.at);
       } else if (RC.car.health) {
@@ -128,6 +150,7 @@ RC.lanCombat = (function () {
       var s = wounds[key];
       wound(Number(key), s.amount, s.x, s.z);
     });
+    Object.keys(dents).forEach(function (key) { dent(Number(key), dents[key]); });
     bang(seat, from);
     return true;
   }
@@ -157,7 +180,7 @@ RC.lanCombat = (function () {
 
   /* One ring of an explosion on the host: the friends it reaches. The host
      and the one who set it off take theirs from their own blast. */
-  function blasted(at, radius, inner, outer, owner) {
+  function blasted(at, radius, inner, outer, owner, cars) {
     if (!host() || !RC.lan.id) return;
     RC.lan.peers.forEach(function (seat) {
       var w = seat !== owner && there(seat);
@@ -167,6 +190,13 @@ RC.lanCombat = (function () {
       if (far < inner || far >= outer || !RC.blast.clear(at, p)) return;
       var flat = Math.hypot(p.x - at.x, p.z - at.z) || 1;
       wound(seat, 110 * (1 - far / radius), (p.x - at.x) / flat, (p.z - at.z) / flat);
+    });
+    /* and their cars; the host's own, and the thrower's, their blast has done */
+    occupied().forEach(function (c) {
+      if (c.driver === RC.lan.id || c.driver === owner) return;
+      var p = { x: c.mesh.position.x, y: c.mesh.position.y + 0.8, z: c.mesh.position.z };
+      var far = Math.hypot(p.x - at.x, p.y - at.y, p.z - at.z);
+      if (far >= inner && far < outer && RC.blast.clear(at, p)) dent(c.driver, cars * (1 - far / radius));
     });
   }
 
@@ -188,7 +218,7 @@ RC.lanCombat = (function () {
     var k = BOOMS.indexOf(kind);
     if (!RC.lan.id || k < 0) return;
     var d = [k, Math.round(at.x * 10), Math.round(at.y * 10), Math.round(at.z * 10), owner || RC.lan.id];
-    RC.lan.send(host() ? 'seen' : 'boom', d);
+    RC.lan.send(host() ? 'seen' : 'bomb', d);
   }
 
   function point(d) { return { x: d[1] / 10, y: d[2] / 10, z: d[3] / 10 }; }
@@ -233,7 +263,7 @@ RC.lanCombat = (function () {
     lan.define('wound', { valid: function (d) { return whole(d, 3, 3) && d[0] >= 0 && d[0] <= 200 ? d : null; } });
     lan.define('bang', { valid: function (d) { return whole(d, 4, 4) ? d : null; } });
     function blastData(d) { return whole(d, 5, 5) && d[0] >= 0 && d[0] < BOOMS.length ? d : null; }
-    lan.define('boom', { valid: blastData });
+    lan.define('bomb', { valid: blastData });
     lan.define('seen', { valid: blastData });
     lan.define('died', { relay: true, valid: function (d) { return d === 0 || d === 1 ? d : null; } });
     lan.on('gun', function (d, from) {
@@ -246,11 +276,13 @@ RC.lanCombat = (function () {
       }
       judge(from, GUNS[d[0]], { x: d[1] / 100, y: d[2] / 100, z: d[3] / 100 }, dirs);
     });
+    lan.define('dent', { valid: function (d) { return Number.isInteger(d) && d > 0 && d <= 400 ? d : null; } });
     lan.on('wound', function (d) { if (guest()) feel(d); });
+    lan.on('dent', function (d) { if (guest()) dented(d); });
     lan.on('bang', function (d) { if (guest()) heard(d); });
     /* a friend's explosive: the host's town takes it, everybody sees it.
        His walls he has already asked for (state.js). */
-    lan.on('boom', function (d, from) {
+    lan.on('bomb', function (d, from) {
       if (!host() || d[0] > 2) return;     /* only the host can set off the warhead */
       var w = RC.lanMotion.player(from), at = point(d);
       if (!w || Math.hypot(at.x - w.x, at.z - w.z) > 700 || clock - (booms[from] || -1e9) < 0.5) return;

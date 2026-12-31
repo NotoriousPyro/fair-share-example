@@ -408,7 +408,7 @@ RC.blast = (function () {
     /* Walls and furniture take the blow as it fades over the whole reach:
        faded out at a stage's own edge it would spare what stands nearest. */
     if (RC.lanCombat && RC.lan && RC.lan.id) {
-      RC.lanCombat.blasted(at, kind.radius, inner, outer, e.remote);
+      RC.lanCombat.blasted(at, kind.radius, inner, outer, e.remote, kind.cars);
     }
     if (!e.remote && RC.buildingDamage && RC.buildingDamage.blast) {
       RC.buildingDamage.blast(at, kind.radius, kind.joules, function (body, near) {
@@ -435,6 +435,7 @@ RC.blast = (function () {
     if (!opts.remote && !opts.ghost && !own && RC.lanCombat && RC.lan && RC.lan.id) RC.lanCombat.boom(opts.kind, at);
     show(at, kind, own);
     if (kind.stages && RC.warheadEffects) RC.warheadEffects.start(at, kind.stages);
+    if (kind.stages && RC.warheadWave) RC.warheadWave.start(at);
     sensed(at, kind, own);
     var stages = kind.stages || [[0, kind.radius]], inner = 0;
     if (opts.ghost) return chain;
@@ -469,12 +470,14 @@ RC.blast = (function () {
     built.fire.step(dt);
     built.lumps.step(dt);
     if (RC.warheadEffects) RC.warheadEffects.update(dt);
+    if (RC.warheadWave) RC.warheadWave.update(dt);
   }
 
   function reset() {
     pending = [];
     walls = null;
     if (RC.warheadEffects) RC.warheadEffects.reset();
+    if (RC.warheadWave) RC.warheadWave.reset();
     if (!built) return;
     if (built.smoke) built.smoke.clear();
     built.fire.clear();

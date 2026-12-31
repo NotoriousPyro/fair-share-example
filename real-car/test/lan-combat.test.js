@@ -77,3 +77,24 @@ test('a dead friend takes no more, until he is back', () => {
   g.RC.lanCombat.judge(1, 'pistol', eye, ahead);
   assert.strictEqual(g.wounds().length, 1);
 });
+
+test('a friend at the wheel: a shot and a blast damage the car, on the machine that drives it', () => {
+  const g = load();
+  const mesh = { position: { x: 0, y: 0, z: 10 }, rotation: { y: 0 }, userData: {} };
+  g.at[2].m = 0;
+  g.RC.lanVehicles = { occupied: () => [{ driver: 2, mesh }], carOf: () => null };
+  g.RC.lanCombat.judge(1, 'pistol', { x: 0, y: 1, z: 0 }, ahead);
+  g.RC.lanCombat.blasted({ x: 0, y: 0.8, z: 13 }, 9, 0, 9, 0, 90);
+  assert.deepStrictEqual(g.sent.filter(m => m[0] === 'dent').map(m => [m[1], m[2]]), [[12, 2], [60, 2]]);
+});
+
+test('no two LAN modules give different messages the same new name', () => {
+  const dir = __dirname + '/../js/lan/', seen = {};
+  fs.readdirSync(dir).forEach(file => {
+    for (const m of fs.readFileSync(dir + file, 'utf8').matchAll(/\.define\('([a-z]+)'/g)) {
+      (seen[m[1]] = seen[m[1]] || []).push(file);
+    }
+  });
+  /* 'blow' was so before this: its own task */
+  assert.deepStrictEqual(Object.keys(seen).filter(k => seen[k].length > 1 && k !== 'blow'), []);
+});

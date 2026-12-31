@@ -56,7 +56,7 @@ RC.extraWeapons = (function () {
     if (!s.owned) {
       s.owned = true;
       s.mag = g.mag;
-      s.reserve = g.give;
+      s.reserve = Math.min(g.cap, s.reserve + g.give);
       return true;
     }
     if (s.reserve >= g.cap) return false;

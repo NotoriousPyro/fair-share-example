@@ -188,6 +188,7 @@ RC.car = (function () {
   var tyres = RC.tyreForces.create();
   var tyreCar = null, wheelbase, tyreRadius, mass, chassis;
   var brakeHeld = false, reversing = false;
+  var pedalIn = 0;               /* how far the engine has answered the throttle */
   var stopHeld = 0, shunted = false;    /* of the brake press going on */
   var latVel = 0;               /* lateral slide velocity, m/s, + = right */
   var canTip = false, sideGround = null;  /* js/vehicle-roll.js */
@@ -1373,7 +1374,8 @@ RC.car = (function () {
       latVel = me.vx * cosH - me.vz * sinH;
       turning = me.yawRate;
       var fromBehind = -(hit.nx * v.fx + hit.nz * v.fz) >= Math.SQRT1_2;
-      if (!crash.held) {
+      /* a cruiser turning into his quarter is braced for it and holds its line */
+      if (!crash.held && !(v.directMode === 'pit' && !v.skid)) {
         if (v.skid || v.loose || v.wreck || crash.closing > CRASH_MIN_IMPACT) setSkid(v, it);
         else v.speed = Math.max(0, it.vx * v.fx + it.vz * v.fz);
       }
@@ -1417,7 +1419,7 @@ RC.car = (function () {
      road and one who does not runs off it. Once per touch - police.js
      clears the latch when a new attempt starts. */
   function policeTouch(v, hit) {
-    if (v.policeHitDone || (v.directMode !== 'ram' && v.directMode !== 'pit')) return;
+    if (v.policeHitDone || v.directMode !== 'ram') return;   /* a PIT is left to the collision */
     v.policeHitDone = true;
     state.speed *= 1 - POLICE_HIT_SPEED_LOSS;
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
@@ -3311,7 +3313,11 @@ RC.car = (function () {
     var low = tuning.steerLowSpeed / DEFAULTS.steerLowSpeed;
     var high = tuning.steerHighSpeed / DEFAULTS.steerHighSpeed;
     var handling = low + (high - low) * clamp(Math.abs(v) / tuning.maxSpeed, 0, 1);
-    mu *= handling;
+    /* a compact, a sedan, a sports car and a van each drive their own way */
+    var kind = RC.vehicleHandling.of(mesh === root ? null : mesh);
+    var topSpeed = tuning.maxSpeed * kind.top;
+    mu *= handling * kind.grip;
+    pedalIn = throttle ? Math.min(1, pedalIn + dt / (kind.lag || dt || 1)) : 0;
     /* Down/S and the touch pedal share a latch. Pressed at rest it backs
        at once; held after braking to a stop, after a short pause. A crash
        during the press keeps the brakes on until it is pressed again. */
@@ -3333,7 +3339,7 @@ RC.car = (function () {
     var scale = Math.pow(Math.min(1, car.massKg / mass), 0.25);
     var drive = 0;
     if (!braking && !handbrake) {
-      if (throttle) drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale;
+      if (throttle) drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale * kind.accel * pedalIn;
       else if (reversing) drive = -back[1];
     }
 
@@ -3341,10 +3347,11 @@ RC.car = (function () {
     /* Led by its unsteered end a car turns ever sharper with speed, so
        the lock comes off early in reverse. Parking speed keeps it all. */
     var lockV = v < 0 ? absV + 0.5 * Math.max(0, absV - 3) : absV;
-    var target = steer * Math.min(rack.maxAngleDeg, handling * interpolate(rack.angleBySpeed, lockV));
+    var target = steer * Math.min(rack.maxAngleDeg,
+      handling * kind.steer * interpolate(rack.angleBySpeed, lockV));
     /* Unwind promptly on release or reversal. At highway speeds keep
        enough travel time for a tap to give only a fraction of lock. */
-    var rate = rack.maxRateDegPerSec * handling;
+    var rate = rack.maxRateDegPerSec * handling * kind.rate;
     rate *= 1 + 0.6 * clamp(1 - absV / 24, 0, 1);
     if (target * wheelAngle < 0 || Math.abs(target) < Math.abs(wheelAngle)) rate *= 1.9;
     var step = rate * dt;
@@ -3369,6 +3376,8 @@ RC.car = (function () {
       drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
       frontMu: hurt ? mu * hurt.muFront : null, rearMu: hurt ? mu * hurt.muRear : null,
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
+      frontBias: kind.bias, drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
+      yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn,
       brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel *
         (hurt ? hurt.brake : 1)
     });
@@ -3382,7 +3391,7 @@ RC.car = (function () {
     latVel = motion.lateral;
     /* The reverse limiter belongs to the gearbox. It must not erase
        momentum when a hit spins the car backwards at road speed. */
-    v = state.speed = clamp(motion.speed, reversing ? -back[2] : -tuning.maxSpeed, tuning.maxSpeed);
+    v = state.speed = clamp(motion.speed, reversing ? -back[2] : -topSpeed, topSpeed);
     var sinH = Math.sin(state.heading + yaw), cosH = Math.cos(state.heading + yaw);
     sliding = Math.abs(motion.rear.slipAngle) > 0.15 || Math.abs(motion.rear.slip) > 0.25;
 
@@ -3482,8 +3491,8 @@ RC.car = (function () {
     var gears = tuning.gears;
     var gear = state.gear;
     if (state.speed < -0.2) gear = 1;      /* one reverse gear */
-    else while (gear < gears.length && absV > gears[gear - 1].upAt) gear++;
-    while (gear > 1 && absV < gears[gear - 2].upAt - 2) gear--;
+    else while (gear < gears.length && absV > gears[gear - 1].upAt * kind.gear) gear++;
+    while (gear > 1 && absV < gears[gear - 2].upAt * kind.gear - 2) gear--;
     state.gear = gear;
 
     var ratio = gears[gear - 1].ratio;

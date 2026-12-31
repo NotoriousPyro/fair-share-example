@@ -170,6 +170,7 @@ RC.lanWorld = (function () {
     RC.lanVehicles.init();
     RC.lanFoot.init();
     RC.lanCombat.init();
+    RC.ammoCaches.init();
     lan.on('leave', remove);
     lan.on('end', function () {
       Object.keys(avatars).forEach(remove);
