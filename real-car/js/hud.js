@@ -407,19 +407,14 @@ RC.hud = (function () {
         Math.ceil(RC.data.tuning.car.maxSpeed * 3.6 / 20) * 20);
     }
     speedGauge = svgEl('svg', {
-      viewBox: '-15 0 190 145',
+      viewBox: '-18 -8 196 196',
       'class': 'speedo',
       role: 'img',
       'aria-label': 'Speedometer, 0 kilometers per hour'
     });
     var arcPath = 'M 28 120 A 60 60 0 1 1 132 120';
-    /* the face behind the figures; phones and the cockpit, which has its
-       own dials, show the small one with no scale around it */
-    speedGauge.appendChild(svgEl('ellipse', {
-      cx: 80, cy: 73, rx: 93, ry: 72, 'class': 'speedo-face full'
-    }));
     speedGauge.appendChild(svgEl('circle', {
-      cx: 80, cy: 93, r: 45, 'class': 'speedo-face compact'
+      cx: 80, cy: 90, r: 96, 'class': 'speedo-face'
     }));
     var scale = svgEl('g', { 'class': 'speedo-scale' });
     speedGauge.appendChild(scale);
@@ -443,17 +438,19 @@ RC.hud = (function () {
     for (var i = 0; i * (majorKmh / 2) <= gaugeMaxKmh; i++) {
       var degrees = -120 + (i * (majorKmh / 2) / gaugeMaxKmh) * 240;
       var angle = degrees * Math.PI / 180;
-      var inner = i % 2 === 0 ? 48 : 52;
+      var major = i % 2 === 0 || i * (majorKmh / 2) === gaugeMaxKmh;
+      var inner = major ? 48 : 52;
       scale.appendChild(svgEl('line', {
         x1: 80 + Math.sin(angle) * inner,
         y1: 90 - Math.cos(angle) * inner,
         x2: 80 + Math.sin(angle) * 58,
         y2: 90 - Math.cos(angle) * 58,
-        'class': i % 2 ? 'speedo-tick' : 'speedo-tick major'
+        'class': major ? 'speedo-tick major' : 'speedo-tick'
       }));
     }
     /* Place numbers outside the arc, clear of the figures inside it. */
-    for (var lv = 0; lv <= gaugeMaxKmh; lv += majorKmh) {
+    for (var lv = 0; lv <= gaugeMaxKmh; lv += majorKmh / 2) {
+      if (lv % majorKmh && lv !== gaugeMaxKmh) continue;
       var langle = (-120 + (lv / gaugeMaxKmh) * 240) * Math.PI / 180;
       var label = svgEl('text', {
         x: 80 + Math.sin(langle) * 77,
@@ -463,13 +460,13 @@ RC.hud = (function () {
       label.textContent = String(lv);
       scale.appendChild(label);
     }
-    speedEl = svgEl('text', { x: 80, y: 83, 'class': 'speed' });
+    speedEl = svgEl('text', { x: 80, y: 77, 'class': 'speed' });
     speedEl.textContent = '0';
     speedGauge.appendChild(speedEl);
-    var unit = svgEl('text', { x: 80, y: 109, 'class': 'unit' });
+    var unit = svgEl('text', { x: 80, y: 100, 'class': 'unit' });
     unit.textContent = 'km/h';
     speedGauge.appendChild(unit);
-    var gearRow = svgEl('text', { x: 80, y: 127, 'class': 'gear-main' });
+    var gearRow = svgEl('text', { x: 80, y: 119, 'class': 'gear-main' });
     var gearName = svgEl('tspan', { 'class': 'gear-label' });
     gearName.textContent = 'GEAR ';
     gearEl = svgEl('tspan', { 'class': 'gear' });
@@ -544,7 +541,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Steer', 'Left and Right buttons'));
     phoneSection.appendChild(controlRow('Drive', 'Gas pedal'));
     phoneSection.appendChild(controlRow('Brake / reverse', 'Brake pedal'));
-    phoneSection.appendChild(controlRow('Handbrake', 'Handbrake button'));
+    phoneSection.appendChild(controlRow('Handbrake', 'Hold the Handbrake button'));
     phoneSection.appendChild(controlRow('Horn', 'Horn button'));
     phoneSection.appendChild(controlRow('Get in / out', 'Enter / Exit button'));
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
@@ -565,14 +562,14 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Drive', 'W or Up arrow'));
     computerSection.appendChild(controlRow('Steer', 'A / D or Left / Right arrow'));
     computerSection.appendChild(controlRow('Brake / reverse', 'S or Down arrow'));
-    computerSection.appendChild(controlRow('Handbrake', 'Shift'));
+    computerSection.appendChild(controlRow('Handbrake', 'Hold Space (or Shift)'));
     computerSection.appendChild(controlRow('Horn', 'H'));
     computerSection.appendChild(controlRow('Get in / out', 'F, when stopped'));
     computerSection.appendChild(controlRow('Camera', 'C'));
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol on foot'));
-    computerSection.appendChild(controlRow('Punch / fire', 'Space or left click'));
+    computerSection.appendChild(controlRow('Punch / fire', 'Left click, or Space on foot'));
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
     computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));
     computerSection.appendChild(controlRow('Kick / reload', 'R with fists / pistol'));
@@ -1411,8 +1408,12 @@ RC.hud = (function () {
     var inCockpit = !onFoot && RC.camera &&
       typeof RC.camera.getMode === 'function' && RC.camera.getMode() === 'cockpit';
     var compact = inCockpit || document.body.classList.contains('touch-ui');
-    speedGauge.classList.toggle('compact', compact);
-    speedGauge.setAttribute('viewBox', compact ? '33 46 94 94' : '-15 0 190 145');
+    if (speedGauge.classList.contains('compact') !== compact) {
+      speedGauge.classList.toggle('compact', compact);
+      speedGauge.setAttribute('viewBox', compact ? '27 37 106 106' : '-18 -8 196 196');
+    }
+    var cluster = RC.models && RC.models.cockpit;
+    speedGauge.classList.toggle('in-cluster', !!(inCockpit && cluster && cluster.digitalSpeedVisible));
     var cockpit = inCockpit && isPhone();
     if (onFoot !== lastOnFoot || cockpit !== lastCockpit) {
       var footChanged = onFoot !== lastOnFoot;
