@@ -125,6 +125,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   white-space: nowrap;
 }
 .dealership-msg { z-index: 11; }
+.bag-msg { top: 62px; z-index: 11; max-width: 92vw; width: max-content; padding: 5px 12px; text-align: center; }
 .burglary-msg { top: 70%; z-index: 11; white-space: pre; text-align: center; line-height: 1.4; }
 .dealership-choice {
   position: absolute;
@@ -727,6 +728,10 @@ body.on-foot #btn-left,
 body.on-foot #btn-right,
 body.on-foot #btn-brake,
 body.on-foot #btn-gas { display: none; }
+/* a passenger in a friend's car has nothing to drive with */
+body.passenger :is(#btn-left, #btn-right, #btn-brake, #btn-gas, #btn-handbrake, #btn-horn) {
+  display: none !important;
+}
 .walk-stick {
   display: none;
   position: fixed;

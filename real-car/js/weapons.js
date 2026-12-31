@@ -1536,6 +1536,7 @@ RC.weapons = (function () {
     var poi = pois && pois[shop.poi || 'shop'];
     var pp = playerPos();
     if (!ammo || !poi || !pp) return false;
+    if (state.aiming) return false;    /* nobody sells to a man aiming at him */
     var dx = poi.x - pp.x, dz = poi.z - pp.z;
     if (dx * dx + dz * dz > poi.radius * poi.radius) return false;
     var qm = pois.questMarkers || {};

@@ -542,7 +542,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Brake / reverse', 'Brake pedal'));
     phoneSection.appendChild(controlRow('Handbrake', 'Hold the Handbrake button'));
     phoneSection.appendChild(controlRow('Horn', 'Horn button'));
-    phoneSection.appendChild(controlRow('Get in / out', 'Enter / Exit button'));
+    phoneSection.appendChild(controlRow('Get in / out', 'Enter / Exit button. Moving: tap Exit to jump out, hold it to stop and step out'));
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
@@ -564,7 +564,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Brake / reverse', 'S or Down arrow'));
     computerSection.appendChild(controlRow('Handbrake', 'Hold Space (or Shift)'));
     computerSection.appendChild(controlRow('Horn', 'H'));
-    computerSection.appendChild(controlRow('Get in / out', 'F, when stopped'));
+    computerSection.appendChild(controlRow('Get in / out', 'F. Moving: tap to jump out, hold to stop and step out'));
     computerSection.appendChild(controlRow('Camera', 'Z in a vehicle'));
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
@@ -1319,22 +1319,7 @@ RC.hud = (function () {
         togglePause();
       }
     });
-    /* Enter/exit while rolling is refused silently by player.js (exit
-       needs under ~4 km/h); say why on the attempt edge — for the key
-       and for the phone Exit button (delegated: player.js builds that
-       button lazily, so listen at the document). */
     var exitKeys = (RC.data.inputMap.keys && RC.data.inputMap.keys.enterExit) || ['KeyF'];
-    function rollingExit() {
-      var ps = RC.player && RC.player.state;
-      var car = RC.car && RC.car.state;
-      if (!ps || ps.mode !== 'driving' || !car || typeof car.speed !== 'number') return false;
-      /* mirrors player.js EXIT_MAX_SPEED (1.2 m/s), which is not exported */
-      return Math.abs(car.speed) > 1.2;
-    }
-    function hintRollingExit() {
-      if (!RC.app || RC.app.getState() !== 'play') return;
-      if (rollingExit()) flashShopMsg('Stop the car first');
-    }
     /* Only the marked homes have an entrance. Check their local wall
        boxes so a player beside a wing gets the same help as at a corner. */
     function frontDoorHint(pos) {
@@ -1373,12 +1358,10 @@ RC.hud = (function () {
     }
     window.addEventListener('keydown', function (event) {
       if (exitKeys.indexOf(event.code) === -1 || event.repeat) return;
-      hintRollingExit();
       hintEnterRange();
     });
     document.addEventListener('click', function (event) {
       if (!event.target || event.target.id !== 'player-enter-exit') return;
-      hintRollingExit();
       hintEnterRange();
     });
     /* A browser toolbar resize alone must not interrupt steering. */
@@ -1437,6 +1420,7 @@ RC.hud = (function () {
        stick bottom-left drives walking through the same touch flags. */
     var ps = RC.player && RC.player.state;
     var onFoot = !!(ps && ps.mode === 'foot');
+    document.body.classList.toggle('passenger', !!(ps && ps.mode === 'passenger'));
     document.body.classList.toggle('inside-home', !!(onFoot && RC.homes && RC.homes.active));
     /* Phone cockpit view: the 3D wheel and dials own the bottom of the
        screen, so the pedals move to one row at the bottom edge under the
@@ -1861,6 +1845,9 @@ RC.hud = (function () {
       RC.fenceShop.hint() : null;
     /* ...and takes the valuable in reach inside a house (burglary.js) */
     var take = RC.burglary ? RC.burglary.hint() : null;
+    /* ...and robs the bank or the till (bank-robbery.js) */
+    var rob = RC.bankRobbery ? RC.bankRobbery.hint() : null;
+    if (rob) { take = rob; inRange = false; }
     /* ...and picks up a passenger or ends the ride (jobs.js) */
     var job = RC.jobs ? RC.jobs.prompt() : null;
     if (job && !job.button) job = null;
@@ -1871,7 +1858,7 @@ RC.hud = (function () {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
           label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
-            (dealer ? 'Buy $' + dealer.price : (garage ? 'Garage' : (fence ? 'Sell all' : take ? 'Take' : job.button)));
+            (dealer ? 'Buy $' + dealer.price : (garage ? 'Garage' : (fence ? 'Sell all' : take ? take.label || 'Take' : job.button)));
         }
         if (!inRange) {
           var extra = dealer || garage || fence;

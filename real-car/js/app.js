@@ -444,6 +444,7 @@ RC.app = (function () {
     /* closes the shop's panel for an arrest and behind the menus */
     if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
     if (RC.burglary) RC.burglary.update(0);
+    if (RC.bankRobbery) RC.bankRobbery.update(0);
     var cam = RC.camera.camera;
     if (cam && s !== 'menu' && menuFovSaved && cam.fov !== menuFovSaved) {
       cam.fov = menuFovSaved;
@@ -481,6 +482,7 @@ RC.app = (function () {
     RC.tankDrive.reset();
     RC.armyResponse.reset();
     RC.models.bank.reset();
+    if (RC.bankRobbery) RC.bankRobbery.clear();
     RC.flight.reset();
     if (RC.minimap3d) RC.minimap3d.collapse();
     holdScene = false;
@@ -612,7 +614,8 @@ RC.app = (function () {
          the chase camera. The car still gets a zero-input update on
          foot so traffic collisions and the ground query keep resolving
          around the parked car — it just never takes the walk input. */
-      /* nor does the car take the pedals while he drives a tank */
+      /* a passenger drives nothing either, a car he is jumping from drives
+         itself no more than a parked one, and a tank takes the pedals for itself */
       var onFoot = !!(pstate && pstate.mode !== 'driving');
       /* dealership before the car: its display cars join the world group
          now, so car.js collects them as solid obstacles on this first
@@ -625,7 +628,8 @@ RC.app = (function () {
         var horn = bindings.horn || [];
         for (var i = 0; i < horn.length; i++) RC.core.input.keys[horn[i]] = false;
       }
-      RC.car.update(dt, onFoot || RC.vehicleEntry.active ? { steer: 0, throttle: 0, brake: 0 } : input);
+      RC.car.update(dt, onFoot || RC.vehicleEntry.active ? { steer: 0, throttle: 0, brake: 0 } :
+        RC.player.pilot(input));
       if (state === 'dead') return;
       if (!onFoot) RC.camera.update(dt, RC.car.state);
       RC.models.bank.update(dt);
@@ -650,6 +654,7 @@ RC.app = (function () {
       if (RC.garage && typeof RC.garage.update === 'function') RC.garage.update(dt);
       if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
       if (RC.burglary) RC.burglary.update(RC.arrest.active ? 0 : dt);
+      if (RC.bankRobbery) RC.bankRobbery.update(RC.arrest.active ? 0 : dt);
       /* Resolve the trigger before checking the last cuff frame. */
       RC.weapons.update(dt);
       if (RC.melee) RC.melee.update(dt);
@@ -666,7 +671,7 @@ RC.app = (function () {
       RC.gangConflicts.update(dt);
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
-      RC.hud.update(RC.tankDrive.dials(RC.car.state));
+      RC.hud.update(RC.tankDrive.dials(RC.lanVehicles.dials(RC.car.state)));
       RC.audio.engine(RC.car.state.rpm);
       warmNewcomers();
     } else if (state === 'intro') {

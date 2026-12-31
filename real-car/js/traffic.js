@@ -2273,7 +2273,8 @@ RC.traffic = (function () {
       var room = distToNode - Math.min(turnLead(v, endNode), poly.len / 2);
       if (room > 0) target = Math.min(target, Math.sqrt(36 + 2 * BRAKE * room));
     }
-    v.speed = RC.aiVehicleDamage.speed(v.mesh, v.speed, target, ACCEL, BRAKE, dt, tyres);
+    v.speed = RC.aiVehicleDamage.speed(v.mesh, v.speed, target,
+      ACCEL * RC.vehicleHandling.of(v.mesh).accel, BRAKE, dt, tyres);
     if (v.sirenStopSpeed != null) v.speed = Math.min(v.speed, v.sirenStopSpeed);
     if (v.passCap != null) v.speed = Math.max(Math.min(v.speed, v.passCap), v.speed - BRAKE * dt);
 
@@ -3330,6 +3331,7 @@ RC.traffic = (function () {
       if (!c) {
         var mesh = buildMesh(r.type, r.colour);
         if (scene) scene.add(mesh);
+        mesh.userData.net = r.id;
         c = { net: r.id, mesh: mesh, type: r.type, x: r.x, z: r.z, h: r.h, speed: 0, area: 'lan',
           emergency: r.type === 'ambulance' || r.type === 'firetruck', phase: 0.5,
           swerve: 0, swerveTarget: 0, age: 0, progress: 0, dead: false };
@@ -3368,6 +3370,7 @@ RC.traffic = (function () {
 
   return {
     mirror: mirror,
+    build: buildMesh,
     init: init,
     update: update,
     reset: reset,

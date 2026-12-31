@@ -5,7 +5,8 @@
  * yawRate (left), road wheel steer (right, radians), signed drive request
  * (m/s²), brake and handbrake (0..1), mu and grass. Optional massKg,
  * wheelbaseM, cgHeightM, frontShare, radiusM, brakeScale and yawInertia
- * override the family sedan. frontMu/rearMu allow a split surface.
+ * override the family sedan. frontMu/rearMu allow a split surface, and
+ * frontBias, drag (a factor) and recovery (of a rear slide) the car's kind.
  *
  * Returned speed, lateral and yawRate are ready for the next step. Move
  * heading by yaw radians. ax, ay are body accelerations from forces, not
@@ -61,6 +62,7 @@ RC.tyreForces = (function () {
       var wheelMass = 2 * 1.15 / (radius * radius);
       var stopForce = car.massKg * brakes.maxDecelMps2 *
         (input.brakeScale == null ? 1 : input.brakeScale);
+      var bias = input.frontBias || brakes.frontBias;
       var count = Math.max(1, Math.ceil(dt * 120)), h = dt / count;
       var yaw = 0, ax = 0, ay = 0;
       front.angle = rear.angle = 0;
@@ -108,7 +110,8 @@ RC.tyreForces = (function () {
         // Countersteering and a deliberate rear lock retain full bite.
         if (arm > 0 && demand * yawRate < 0 && !hand) {
           var drift = clamp((Math.abs(rear.slipAngle) - 0.065) / 0.28, 0, 1);
-          available *= 1 - 0.42 * drift * Math.min(1, rear.loadN / (weight * (1 - share)));
+          var help = 0.42 * (input.recovery || 1);
+          available *= 1 - help * drift * Math.min(1, rear.loadN / (weight * (1 - share)));
         }
         var y = available ? available * Math.tanh(demand / available) : 0;
         // A locked wheel slides against its actual path. Even a rear
@@ -133,13 +136,13 @@ RC.tyreForces = (function () {
         var braking = stopForce * pedal(brakes.pedalCurve, out.pressure);
         var load = clamp(weight * share + transfer, weight * 0.05, weight * 0.95);
         contact(front, a, load, input.frontMu == null ? mu : input.frontMu,
-          c, s, drive, braking * brakes.frontBias, 0);
+          c, s, drive, braking * bias, 0);
         contact(rear, -b, weight - load, input.rearMu == null ? mu : input.rearMu,
-          1, 0, 0, braking * (1 - brakes.frontBias), hand);
+          1, 0, 0, braking * (1 - bias), hand);
         fresh = false;
 
         var x = (front.fx + rear.fx) / mass, y = (front.fy + rear.fy) / mass;
-        var drag = 0.0009 * speed * speed + (drive ? 0.14 : 0.4);
+        var drag = 0.0009 * (input.drag || 1) * speed * speed + (drive ? 0.14 : 0.4);
         if (input.grass) drag += 0.55 + 0.025 * Math.abs(speed);
         var v = resist(speed + x * h, drag * h);
         if (!drive && v * speed < 0) v = 0;
