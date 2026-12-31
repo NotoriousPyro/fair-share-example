@@ -1628,7 +1628,7 @@ RC.weapons = (function () {
         var age = e.dur - e.t;
         e.mesh.material.opacity =
           0.9 * Math.max(0, Math.min(1, age / 0.5)) * Math.min(1, e.t / 4);
-      } else if (e.kind === 'fall') {
+      } else if (e.kind === 'fall' && !e.root.userData.limp) {
         e.angle = Math.min(FALL_ANGLE, e.angle + FALL_ANGLE * (dt / e.dur));
         var delta = e.angle - e.applied;
         if (delta > 0) {
