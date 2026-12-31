@@ -3298,6 +3298,7 @@ RC.police = (function () {
   function checkBusted(pp) {
     if (!state.wanted || playerSpeed() > 0.45 || RC.player.down ||
         RC.arrest.active || threatActive() || time < arrestHoldUntil) return;
+    if (!friend() && RC.player.state.mode === 'tank') return;   /* nobody drags him out of it */
     if (!onFoot() && containing && !contained(pp)) return;
     if (holding()) {
       cruisers.forEach(function (v) {
