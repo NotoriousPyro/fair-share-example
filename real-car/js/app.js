@@ -308,7 +308,10 @@ RC.app = (function () {
     }
 
     state = s;
-    if (s !== 'play' && RC.arrest.active) RC.arrest.clear();
+    if (RC.arrest.active) {
+      if (s === 'play' || s === 'pause') RC.arrest.setPaused(s === 'pause');
+      else RC.arrest.clear();
+    }
     /* the on-foot touch button follows the app state (it must not
        stick out behind the main menu) */
     if (RC.player && typeof RC.player.syncTouchButton === 'function') {

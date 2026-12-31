@@ -309,6 +309,7 @@ RC.arrest = (function () {
   }
 
   function key(e) {
+    if (RC.app.getState() !== 'play') return;
     if (run && !choices.hidden && /^(Key[WASD]|Arrow(Up|Left|Down|Right))$/.test(e.code)) {
       choose('resist');
       return;
@@ -448,8 +449,9 @@ RC.arrest = (function () {
     for (var i = 0; i < ends.length; i++) {
       var end = ends[i];
       if (walls.some(function (wall) { return wall.solid && outside(wall, end) < 0.25; })) continue;
-      if (into.length ? RC.weapons.policeCover(end.clone().setY(end.y + 1.05),
-        subject.clone().setY(subject.y + 1.05), cruiser) : freeWay(around, subject, end) < 1) continue;
+      if (!into.length && freeWay(around, subject, end) < 1) continue;
+      if (RC.weapons.policeCover(end.clone().setY(end.y + 1.05),
+        subject.clone().setY(subject.y + 1.05), cruiser)) continue;
       var path = approach(from, end, walls, cruiser, car.pos, car.heading, 0.92, length);
       if (!path) continue;
       if (into.length && end.distanceTo(subject) > ARM_REACH - 0.35) {
@@ -601,6 +603,13 @@ RC.arrest = (function () {
     var length = mesh && mesh.userData.size ? mesh.userData.size.z / 2 : 2.24;
     var path = start.equals(end) ? new THREE.LineCurve3(start, end) :
       approach(start, end, walls, cruiser, car.pos, car.heading, foot ? 0.92 : width, length);
+    /* His own car may stand between them there: come from another side. */
+    if (foot && !cover && RC.weapons.policeCover(end.clone().setY(target.y + 1.05),
+      target.clone().setY(target.y + 1.05), cruiser)) {
+      var other = reach(start, target, walls, cruiser);
+      path = other && other.path;
+      if (other) end = other.end;
+    }
     if (!path || (cover && !reach(end, target, walls, cruiser))) return false;
     prepare();
     officer.rotation.set(0, 0, 0);
@@ -827,5 +836,6 @@ RC.arrest = (function () {
   }
 
   return { warmUp: warmUp, start: start, update: update, clear: clear,
+    setPaused: function (paused) { panel.hidden = paused; },
     get active() { return !!run; } };
 })();
