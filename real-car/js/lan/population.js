@@ -61,11 +61,14 @@ RC.lanPopulation = (function () {
 
   function netId(o) { return o.net || (o.net = ++serial); }
 
+  /* one the warhead put over is sent where it stood, with the side */
   function carRow(v, burnt) {
-    var mesh = v.mesh;
+    var mesh = v.mesh, over = RC.vehicleRoll && RC.vehicleRoll.base(mesh);
+    var at = over || { x: mesh.position.x, z: mesh.position.z, h: mesh.rotation.y };
     return [netId(v), Math.max(0, TYPES.indexOf(v.type || 'cruiser')), mesh.userData.colour || 0,
-      dm(mesh.position.x), dm(mesh.position.z), mrad(mesh.rotation.y),
-      (mesh.userData.sirenActive ? 1 : 0) | (burnt ? 2 : 0)];
+      dm(at.x), dm(at.z), mrad(at.h),
+      (mesh.userData.sirenActive ? 1 : 0) | (burnt ? 2 : 0) |
+      (over ? (over.side > 0 ? 4 : 8) : 0)];
   }
 
   function near(x, z, at, far) { return Math.hypot(x - at.x, z - at.z) < far; }
@@ -123,7 +126,8 @@ RC.lanPopulation = (function () {
     if (++incoming.got !== d[2]) return;
     function car(r) {
       return { id: r[0], type: TYPES[r[1]] || 'sedan', colour: r[2], x: r[3] / 10, z: r[4] / 10,
-        h: r[5] / 1000, siren: !!(r[6] & 1), burnt: !!(r[6] & 2) };
+        h: r[5] / 1000, siren: !!(r[6] & 1), burnt: !!(r[6] & 2),
+        over: r[6] & 4 ? 1 : r[6] & 8 ? -1 : 0 };
     }
     town = { cars: incoming.rows[0].map(car), blocks: incoming.rows[1].map(car),
       people: incoming.rows[2].map(function (r) {

@@ -16,6 +16,7 @@ function machine(role, id, wire) {
   game.THREE = { Vector3: class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } } };
   game.RC = {
     core: { scene: { updateMatrixWorld() {}, traverse: (fn) => houses.forEach(fn) } },
+    warheadWave: { start: () => {}, reset: () => {} },
     lan: {
       role, id, peers: [],
       define: (t, spec) => { types[t] = spec; },
@@ -200,4 +201,23 @@ test('a friend drives through at once, and the host gets the same hole once', ()
   run();
   assert.deepStrictEqual(host.done, guest.done);
   assert.strictEqual(guest.done.length, 1);
+});
+
+test('a friend sees the warhead the host set off, also one who comes late, and harms nothing', () => {
+  const wire = [], seen = [];
+  let now = 1000;
+  const host = machine('host', 1, wire), guest = machine('guest', 2, wire);
+  for (const game of [host, guest]) {
+    game.performance = { now: () => now };
+    game.RC.lan.peers = game === host ? [2] : [];
+  }
+  guest.RC.blast = { witness: (at, age) => seen.push([at.x, at.z, age]) };
+  host.RC.warheadWave.start({ x: 5, y: 1, z: 7 });
+  now += 40000;
+  host.emit('join', 2);
+  host.RC.lanState.update(0.05);
+  wire.filter((m) => m.from === host && (m.t === 'op' || m.t === 'fresh'))
+    .forEach((m) => guest.take(m.t, m.d, 1));
+  assert.deepStrictEqual(seen, [[5, 7, 40]]);
+  assert.deepStrictEqual(guest.done, []);
 });

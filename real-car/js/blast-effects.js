@@ -441,6 +441,19 @@ RC.blast = (function () {
     return chain;
   }
 
+  /* A LAN guest's sight of the host's warhead: all that shows and sounds,
+     none of the harm, which the host deals. age: s since it went off. */
+  function witness(at, age) {
+    var kind = KINDS.warhead;
+    build();
+    if (age < 1) {
+      show(at, kind, false);
+      if (RC.warheadEffects) RC.warheadEffects.start(at, kind.stages);
+      sensed(at, kind, false);
+    }
+    if (RC.warheadWave) RC.warheadWave.start(at, true, age);
+  }
+
   function update(dt) {
     if (!built) return;
     /* one a frame: harm is the slow part */
@@ -483,5 +496,5 @@ RC.blast = (function () {
     built.scorches = [];
   }
 
-  return { detonate: detonate, clear: clear, update: update, reset: reset };
+  return { detonate: detonate, witness: witness, clear: clear, update: update, reset: reset };
 })();
