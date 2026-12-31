@@ -238,7 +238,7 @@ RC.app = (function () {
   }
 
   function buildMenu() {
-    menuEl = el('div', 'overlay menu');
+    menuEl = el('div', 'overlay menu preparing');
     menuEl.id = 'menu';
     var box = el('div', 'menu-box');
     box.appendChild(el('h1', 'title', 'Real Car'));
@@ -558,7 +558,10 @@ RC.app = (function () {
       }
       RC.traffic.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
-      if (shaderQueue && !shaderQueue.length) holdScene = false;
+      if (holdScene && shaderQueue && !shaderQueue.length) {
+        menuEl.classList.remove('preparing');
+        holdScene = false;
+      }
       return !holdScene;       /* false: the loop draws nothing this frame */
     } else if (state === 'passed' || state === 'busted') {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
