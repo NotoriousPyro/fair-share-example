@@ -805,6 +805,11 @@ RC.player = (function () {
     }
   }
 
+  function atFreeCruiser() {
+    var c = state.mode === 'foot' && !fall && nearestCar();
+    return !!(c && c.vehicle && RC.police && RC.police.free(c.vehicle));
+  }
+
   function enter() {
     ensureInit();
     if (state.mode !== 'foot') return false;
@@ -958,6 +963,8 @@ RC.player = (function () {
     var vh = (fx || fz) ? Math.atan2(-fx, -fz) : 0;
     /* a block car stands across the road */
     if (v.mesh && v.mesh.userData.roadblock) vh = v.mesh.rotation.y;
+    /* a police car is not his while its officer can stop him */
+    if (RC.police && RC.police.contest(v)) return false;
     preserveOwnCar();
     /* a police car: its officer does not flee, he comes after the player */
     var police = RC.police && RC.police.takeCruiser(v);
@@ -1781,6 +1788,7 @@ RC.player = (function () {
   return {
     init: init,
     enter: enter,
+    atFreeCruiser: atFreeCruiser,
     exit: exit,
     update: update,
     reset: reset,
