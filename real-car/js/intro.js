@@ -641,8 +641,8 @@
 
     /* DOM: card overlay + skip control */
     cardEl = makeEl('div', 'intro-card',
-      'position:fixed;left:50%;bottom:8%;transform:translateX(-50%);' +
-      'max-width:82%;background:rgba(10,12,16,0.72);color:#f2f2ee;' +
+      'position:fixed;left:0;right:0;bottom:2%;margin:0 auto;width:fit-content;' +
+      'box-sizing:border-box;max-width:calc(100% - 16px);background:rgba(10,12,16,0.72);color:#f2f2ee;' +
       'padding:14px 20px;border-radius:10px;text-align:center;z-index:40;' +
       'display:none;pointer-events:none');
     skipEl = makeEl('button', 'intro-skip',

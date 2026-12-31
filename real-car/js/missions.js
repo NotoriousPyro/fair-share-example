@@ -480,6 +480,9 @@ RC.missions = (function () {
     var el = RC.core && RC.core.renderer && RC.core.renderer.domElement;
     var tall = !!el && el.clientHeight > el.clientWidth;
     var park = tall ? at(9.5, -1.6) : at(9, -3);
+    /* from outside he sees a whole car, also if he drove from inside it */
+    st.cockpit = RC.camera.getMode() === 'cockpit';
+    if (st.cockpit) RC.car.setCockpitView(false);
     RC.car.reset({ x: park.x, y: 0, z: park.z }, Math.atan2(-side.x, -side.z));
 
     var bed = tall ? at(5, 3) : at(6, 4.5);
@@ -526,8 +529,8 @@ RC.missions = (function () {
     var c5 = cards && cards[4] ? cards[4] : { title: '', text: '' };
     var el = document.createElement('div');
     el.id = 'mission-card5';
-    el.style.cssText = 'position:fixed;left:50%;bottom:8%;' +
-      'transform:translateX(-50%);max-width:82%;' +
+    el.style.cssText = 'position:fixed;left:0;right:0;bottom:2%;margin:0 auto;' +
+      'width:fit-content;box-sizing:border-box;max-width:calc(100% - 16px);' +
       'background:rgba(10,12,16,0.72);color:#f2f2ee;padding:14px 20px;' +
       'border-radius:10px;text-align:center;z-index:40;pointer-events:none';
     var title = document.createElement('div');
@@ -581,6 +584,7 @@ RC.missions = (function () {
     st.crew.dispose();
     st.cot.dispose();
     if (RC.camera && st.savedCamera) RC.camera.camera = st.savedCamera;
+    if (st.cockpit) RC.car.setCockpitView(true);
   }
 
   function rewardText(text) {
