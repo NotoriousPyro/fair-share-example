@@ -2051,10 +2051,10 @@ RC.car = (function () {
     spot.map.minFilter = THREE.LinearFilter;
     spot.angle = BEAM_ANGLE;
     spot.distance = 130;
-    /* Gaining with the distance cancels the slant at which it meets the
-       road, so the picture above is what the road gets, and a car close
-       ahead is lit no more than need be. */
-    spot.decay = -1;
+    /* Even all the way, and nothing past the distance: the picture alone
+       fades the beam. The renderer keeps the limit only with a decay above
+       zero; without it everything farther off would glow. */
+    spot.decay = 0.01;
     spot.target.position.set(spot.position.x, h, spot.position.z - 18);
   }
 
