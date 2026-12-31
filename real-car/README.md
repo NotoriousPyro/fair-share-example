@@ -10,6 +10,6 @@ Double-click **index.html** — it opens in any browser, on a phone or a compute
 
     node --test real-car/test/*.test.js
 
-Run it from the top of the repository, with Node 22 or newer. The browser test needs Chrome or Chromium and is left out where there is none.
+Run it from the top of the repository, with Node 22 or newer. The browser test needs Chrome or Chromium and is left out where there is none. GitHub runs all of it on every pull request that changes the game.
 
 (The game is being built on this branch; this README is its home.)
