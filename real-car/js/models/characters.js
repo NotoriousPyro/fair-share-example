@@ -484,12 +484,57 @@ RC.models.characters = (function () {
     }
   }
 
+  var WRIST = 0.048;    /* m above the palm: the forearm is left as it is */
+  var SCALE = 1.08;     /* of the closed hand on the figure */
+
+  /* The outline of the forearm at the wrist, in the closed hand's own mm,
+     one point for each side of the palm's rings: the hand starts on it, so
+     the two meet in one even line. */
+  function wristRing(geo, onArm, h, side) {
+    var pos = geo.attributes.position, ix = geo.getIndex().array, y = h.y + WRIST, cut = [];
+    for (var t = 0; t < ix.length; t += 3) {
+      var a = ix[t], b = ix[t + 1], c = ix[t + 2];
+      if (!onArm[a] || pos.getX(a) * side <= 0) continue;
+      var hit = [];
+      [[a, b], [b, c], [c, a]].forEach(function (e) {
+        var y0 = pos.getY(e[0]), y1 = pos.getY(e[1]);
+        if ((y0 - y) * (y1 - y) > 0 || y0 === y1) return;
+        var k = (y - y0) / (y1 - y0);
+        hit.push([(pos.getX(e[0]) + (pos.getX(e[1]) - pos.getX(e[0])) * k - h.x) * side * 1000 / SCALE,
+          (pos.getZ(e[0]) + (pos.getZ(e[1]) - pos.getZ(e[0])) * k - h.z) * 1000 / SCALE]);
+      });
+      if (hit.length > 1) cut.push(hit);
+    }
+    if (cut.length < 3) return null;
+    var cx = 0, cz = 0;
+    cut.forEach(function (s) { cx += (s[0][0] + s[1][0]) / 2; cz += (s[0][1] + s[1][1]) / 2; });
+    cx /= cut.length; cz /= cut.length;
+    var ring = [], wide = [];
+    for (var i = 0; i < 16; i++) {
+      var angle = i * Math.PI / 8, dx = -Math.sin(angle), dz = Math.cos(angle), far = 0;
+      cut.forEach(function (s) {
+        var ex = s[1][0] - s[0][0], ez = s[1][1] - s[0][1], d = dx * ez - dz * ex;
+        if (Math.abs(d) < 1e-9) return;
+        var ox = s[0][0] - cx, oz = s[0][1] - cz;
+        var out = (ox * ez - oz * ex) / d, along = (ox * dz - oz * dx) / d;
+        if (along >= 0 && along <= 1 && out > far) far = out;
+      });
+      if (!far) return null;
+      ring.push([cx + dx * far * 1.003, cz + dz * far * 1.003]);
+      wide.push(far * SCALE / 1000);
+    }
+    /* where the forearm's middle is, from the palm, in the figure's m */
+    ring.wide = wide;
+    ring.middle = { x: cx * side * SCALE / 1000, z: cz * SCALE / 1000 };
+    return ring;
+  }
+
   /* One draw for a closed hand. Coordinates in mm from the palm, right
-     hand hanging at rest. The thumb crosses the outside of the fingers. */
-  function closedHand(name) {
-    var points = [], colors = [], triangles = [];
-    var skin = new THREE.Color(name === 'driver' ? 0xe2b39e :
-      name === 'pedestrian-0' ? 0xd49479 : 0xd6a080);
+     hand hanging at rest. The thumb crosses the outside of the fingers.
+     It is drawn as the figure's own skin is, with the patch of the colormap
+     at uv, so that every person keeps his tone under every light. */
+  function closedHand(figure, uv, ring) {
+    var points = [], colors = [], uvs = [], triangles = [];
 
     /* Sweep a rounded, tapered section along each finger. Keep the folds
        darker than the backs of the knuckles in flat outdoor light. */
@@ -519,7 +564,8 @@ RC.models.characters = (function () {
             .addScaledVector(span, radii[j] * (p.width || 1) * c);
           points.push(v.x / 1000, v.y / 1000, v.z / 1000);
           var k = shade * (1 - 0.25 * Math.pow(c, 6));
-          colors.push(skin.r * k, skin.g * k, skin.b * k);
+          colors.push(k, k, k);
+          uvs.push(uv.x, uv.y);
           var n = first + j * sides + i, next = first + j * sides + (i + 1) % sides;
           if (j) triangles.push(n - sides, next - sides, n, n, next - sides, next);
         }
@@ -531,9 +577,18 @@ RC.models.characters = (function () {
       return p;
     }
     var across = at(0, 0, 1);
-    sweep([at(0, 68, 0), at(0, 43, 0, 1.05), at(1, 20, 0, 1.28),
+    var top = WRIST * 1000 / SCALE;
+    sweep([at(0, top, 0), at(0, 34, 0, 1.08), at(1, 20, 0, 1.28),
       at(3, -8, 0, 1.4), at(4, -27, 1, 1.52), at(2, -34, 0)],
-      [0, 29, 33, 33, 28, 0], across, 1);
+      [ring ? 25 : 0, 29, 33, 33, 28, 0], across, 1);
+    /* the palm's first ring is the forearm's own, the next ones lead away */
+    for (var r = 0; ring && r < 3; r++) {
+      for (var n = 0; n < 16; n++) {
+        var v = (r * 16 + n) * 3, keep = 1 - r / 3;
+        points[v] += (ring[n][0] / 1000 - points[v]) * keep;
+        points[v + 2] += (ring[n][1] / 1000 - points[v + 2]) * keep;
+      }
+    }
     for (var i = 0; i < 4; i++) {
       var z = (i - 1.5) * 18.5, y = [-35, -37, -35, -31][i], w = 1.22;
       /* side by side, broad enough to touch: a groove between, no gap */
@@ -548,16 +603,20 @@ RC.models.characters = (function () {
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geo.setIndex(triangles);
     geo.computeVertexNormals();
-    return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    var material = figure.clone();
+    material.onBeforeCompile = figure.onBeforeCompile;
+    material.vertexColors = true;
+    return new THREE.Mesh(geo, material);
   }
 
   /* The original skin supplies the wrist throughout. Fold the open hand
      into the replacement palm and restore it exactly when the pose ends.
      The pistol uses its own fingers and keeps its two original grip weights. */
-  function handPoses(geo, body, name, elbowL, elbowR) {
-    var pos = geo.attributes.position, hands = [], tips;
+  function handPoses(skinned, body, name, elbowL, elbowR) {
+    var geo = skinned.geometry, pos = geo.attributes.position, hands = [], tips;
     var gripR = 0, gripL = 0, fistL = 0, fistR = 0;
     function init() {
       tips = [];
@@ -571,6 +630,14 @@ RC.models.characters = (function () {
         var x = pos.getX(i), y = pos.getY(i), h = hands[x > 0 ? 1 : 0];
         if (h.y - y > -0.055) tips.push({ i: i, x: x, y: y, z: pos.getZ(i), tip: h.y - y, hand: h });
       }
+      hands.forEach(function (h, j) { h.ring = wristRing(geo, body.onArm, h, j ? 1 : -1); });
+      /* the hand's own tone: from the corner nearest the middle of the palm */
+      tips.forEach(function (p) {
+        var h = p.hand, far = Math.hypot(p.x - h.x, p.tip, p.z - h.z);
+        if (h.uv && far >= h.far) return;
+        h.far = far;
+        h.uv = new THREE.Vector2().fromBufferAttribute(geo.attributes.uv, p.i);
+      });
     }
     function pose() {
       if (!tips) init();
@@ -578,7 +645,7 @@ RC.models.characters = (function () {
         var k = j ? fistR : fistL, side = j ? 1 : -1;
         /* the player's at once: his materials are fitted for lamp light when he is made */
         if ((k || name === 'driver') && !h.mesh) {
-          h.mesh = closedHand(name);
+          h.mesh = closedHand(skinned.material, h.uv, h.ring);
           h.mesh.name = j ? 'fist-r' : 'fist-l';
           h.mesh.position.set(h.x - side * h.arm.shoulder.x, h.y - h.arm.shoulder.y,
             h.z - h.arm.shoulder.z).sub(h.elbow.position);
@@ -586,17 +653,27 @@ RC.models.characters = (function () {
         }
         if (h.mesh) {
           h.mesh.visible = k > 0;
-          var size = k * 1.08;
+          var size = k * SCALE;
           h.mesh.scale.set(side * size, size, size);
         }
       });
       tips.forEach(function (p) {
         var h = p.hand, k = p.x > 0 ? fistR : fistL;
-        var fold = k * smoothstep(-0.05, 0, p.tip);
+        var fold = 0, x = p.x, y = p.y, z = p.z;
         if (p.x > 0) fold += gripR * smoothstep(-0.055, 0.005, p.tip);
+        /* all below the wrist goes just inside the closed hand's mouth */
+        if (k && h.ring && p.tip > -WRIST) {
+          var mx = h.x + h.ring.middle.x, mz = h.z + h.ring.middle.z, dx = p.x - mx, dz = p.z - mz;
+          var turn = Math.atan2(-dx * (p.x > 0 ? 1 : -1), dz) * 8 / Math.PI;
+          var n = Math.floor(turn + 16) % 16, u = turn + 16 - Math.floor(turn + 16);
+          var out = 0.995 * (h.ring.wide[n] * (1 - u) + h.ring.wide[(n + 1) % 16] * u) / (Math.hypot(dx, dz) || 1);
+          x += (mx + dx * out - x) * k;
+          y += (h.y + WRIST - 0.007 - y) * k;
+          z += (mz + dz * out - z) * k;
+        }
         var curl = p.x < 0 && !fistL ? Math.max(0, p.tip) * gripL : 0;
-        pos.setXYZ(p.i, p.x + (h.x - p.x) * fold + curl * 0.28,
-          p.y + p.tip * fold + curl * 0.4, p.z + (h.z - p.z) * fold);
+        pos.setXYZ(p.i, x + (h.x - x) * fold + curl * 0.28,
+          y + (h.y - y) * fold + curl * 0.4, z + (h.z - z) * fold);
       });
       pos.needsUpdate = true;
     }
@@ -691,7 +768,7 @@ RC.models.characters = (function () {
     pivot.add(spine, legL, legR, skinned);
     pivot.updateMatrixWorld(true);
     skinned.bind(new THREE.Skeleton([spine, legL, legR, armL, armR, kneeL, kneeR, elbowL, elbowR, footL, footR]));
-    var hands = handPoses(geo, body, name, elbowL, elbowR);
+    var hands = handPoses(skinned, body, name, elbowL, elbowR);
     var right = body.right, box = geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox);
     return {
       pivot: pivot, skinned: skinned, minY: body.minY,
