@@ -144,16 +144,21 @@ RC.models.wheelDamage = (function () {
     });
   }
 
+  function wheelHeight(wheel, effects) {
+    var cp = Math.cos(effects.pitch), sp = Math.sin(effects.pitch);
+    return (wheel.restY - sink(wheel) + effects.heave -
+      cp * Math.sin(effects.roll) * wheel.x + sp * wheel.z) / (cp * Math.cos(effects.roll));
+  }
+
   function pose(rig) {
     var s = stateOf(rig.car);
     if (!s || !rig.body) return;
     var fx = s.effects, body = rig.body;
     lower(body, fx.heave);
     body.rotation.set(fx.pitch, 0, fx.roll);
-    var cp = Math.cos(fx.pitch), sp = Math.sin(fx.pitch), cr = Math.cos(fx.roll), sr = Math.sin(fx.roll);
     s.wheels.forEach(function (w) {
       if (!w.node) return;
-      w.node.position.y = (w.restY - sink(w) + fx.heave - cp * sr * w.x + sp * w.z) / (cp * cr);
+      w.node.position.y = wheelHeight(w, fx);
       if (w.z < 0) w.node.rotation.y = 0;   /* parked: straight ahead */
     });
     visual(rig.car);
@@ -187,6 +192,6 @@ RC.models.wheelDamage = (function () {
     damaged.slice().forEach(repair);
   }
 
-  return { strike: strike, puncture: puncture, effects: effects, visual: visual, pose: pose, lower: lower, sink: sink,
+  return { strike: strike, puncture: puncture, effects: effects, visual: visual, pose: pose, lower: lower, sink: sink, wheelHeight: wheelHeight,
     repair: repair, clear: clear };
 })();
