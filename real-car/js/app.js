@@ -360,7 +360,9 @@ RC.app = (function () {
           ', but you had no cash') +
         '. You respawn nearby.';
     }
+    if (s === 'busted') RC.jobs.end('arrest');
     if (s === 'menu') {
+      RC.jobs.end('reset');
       RC.missions.stopRound();
       RC.audio.engine(0);
       refreshContinue();
@@ -383,11 +385,13 @@ RC.app = (function () {
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
     RC.satnav.stop();
+    RC.jobs.end('reset');
     RC.camera.setMode(save.cameraMode);
     RC.camera.snap(RC.car.state);
     if (!arrestWarmed) {
       arrestWarmed = true;
       RC.arrest.warmUp(RC.camera.camera);
+      RC.models.patientStretcher.warmUp(RC.camera.camera);
     }
     buildChaseShaders();
     RC.hud.update(RC.car.state);
@@ -491,6 +495,7 @@ RC.app = (function () {
       RC.arrest.update(dt);
       if (state === 'busted') return;
       RC.missions.update(dt, RC.car.state);
+      RC.jobs.update(dt);
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.car.state);
@@ -517,7 +522,10 @@ RC.app = (function () {
         }
       } else if (!arrestWarmed) {
         arrestWarmed = true;
-        warmUpPlayView(function (view) { RC.arrest.warmUp(view); });
+        warmUpPlayView(function (view) {
+          RC.arrest.warmUp(view);
+          RC.models.patientStretcher.warmUp(view);
+        });
       }
       var cam = RC.camera.camera;
       if (cam) {
