@@ -100,7 +100,7 @@ RC.player = (function () {
   var touchBtn = null;
   var walk = null;             /* his walk (gait.js), with the rig */
   var footY = 0;               /* eased ground height under his feet */
-  var faceYaw = null;           /* the aim line he turns onto, also after letting go */
+  var faceYaw = null;           /* the line he faces while aiming or guarding */
   var faced = false;            /* he is on it: his body follows it exactly */
   var fleers = [];
   var props = [];               /* static enterable cars he left standing */
@@ -1619,11 +1619,12 @@ RC.player = (function () {
     rig.spine.rotation.y += 0.12 * blend;
     rig.spine.rotation.x -= 0.05 * blend;
     var gun = rig.pistol;
+    gun.userData.sighted = aiming && raise === 1;
     gun.rotation.set(-Math.PI / 2, 0, 0);
     if (blend > 0) {
       var world = rig.spine.getWorldQuaternion(new THREE.Quaternion()).invert();
-      var view = aiming ? RC.camera.camera : figure;
-      var aim = world.multiply(view.getWorldQuaternion(new THREE.Quaternion()));
+      var aim = world.multiply(aiming ? RC.camera.aimRotation() :
+        figure.getWorldQuaternion(new THREE.Quaternion()));
       var center = new THREE.Vector3(0, rig.armR.position.y, 0);
       var grip = new THREE.Vector3(0.035, 0.135, -0.49 + kick * 0.045).applyQuaternion(aim).add(center);
       var support = new THREE.Vector3(-0.055, -0.028, 0.008).applyQuaternion(aim).add(grip);
@@ -1645,6 +1646,7 @@ RC.player = (function () {
     if (!scene || !state.pos) return;
     if (dt > 0.05) dt = 0.05;
 
+    if (fall || state.mode === 'driving') RC.guardFacing.reset();
     if (state.mode === 'driving') {
       /* mirror the car so consumers read one place; the shell drives */
       var car = RC.car && RC.car.state;
@@ -1697,15 +1699,21 @@ RC.player = (function () {
       RC.core.input.state() : { steer: 0, throttle: 0, brake: 0 };
     var keys = (RC.core && RC.core.input && RC.core.input.keys) || {};
     var walking = !!(keys.ShiftLeft || keys.ShiftRight);
-    var aiming = !!(RC.weapons && RC.weapons.state && RC.weapons.state.aiming);
+    var guarding = RC.combatInput.unarmed && RC.combatInput.guarding;
+    var aiming = !RC.combatInput.unarmed && RC.weapons.state.aiming;
+    var defensive = aiming || guarding;
     var fromX = state.pos.x, fromZ = state.pos.z;
     var target = 0;
     var stick = RC.core && RC.core.input && RC.core.input.touch &&
       RC.core.input.touch.stick;
     var camLook = RC.camera && typeof RC.camera.look === 'function' ?
       RC.camera.look() : null;
+    var attackers = guarding && RC.melee ? RC.melee.opponents.filter(function (o) {
+      return !o.who.down && !o.who.dead;
+    }).map(function (o) { return o.root; }) : null;
+    var assist = RC.guardFacing.update(dt, camLook && camLook.manual, attackers);
     var aimYaw = state.heading;
-    if (aiming) {
+    if (defensive) {
       /* Aimed: he faces the reticle line (the camera's aim yaw) and
          moves relative to it — W/S along the aim, A/D strafes, the
          stick walks where it points seen from the aim camera. */
@@ -1713,20 +1721,25 @@ RC.player = (function () {
       else if (inp.brake) target = -BACK_SPEED;
       state.running = !!inp.throttle && !walking;
       if (camLook && typeof camLook.worldYaw === 'number') aimYaw = camLook.worldYaw;
+      if (guarding && camLook && camLook.moveYaw !== null) aimYaw = camLook.moveYaw;
       if (faceYaw === null) faced = false;
+      if (faced) aimYaw += assist;
       faceYaw = aimYaw;
       if (stick) {
         target = walking || stick.len < 0.6 ? WALK_SPEED : RUN_SPEED;
         state.running = target === RUN_SPEED;
       }
     } else {
+      if (faceYaw !== null) {
+        faceYaw = null;
+        state.speed = 0;
+      }
       /* Free: he turns to the way pressed, seen from the camera, and
          walks there. A short push of the stick walks, a full one runs. */
       var ahead = stick ? stick.y : (inp.throttle ? 1 : 0) - (inp.brake ? 1 : 0);
       var right = stick ? stick.x : inp.steer || 0;
       state.running = false;
       if (ahead || right) {
-        faceYaw = null;
         var off = Math.atan2(-right, ahead);
         var basis = camLook && typeof camLook.moveYaw === 'number' ?
           camLook.moveYaw : state.heading;
@@ -1749,13 +1762,12 @@ RC.player = (function () {
         state.heading += clamp(turnA, -AIM_TURN * dt, AIM_TURN * dt);
         faced = Math.abs(turnA) <= AIM_TURN * dt;
       } else state.heading = faceYaw;
-      if (!aiming && faced) faceYaw = null;
     }
     var accel = FOOT_ACCEL * dt;
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
     else if (state.speed > target) state.speed = Math.max(target, state.speed - accel);
 
-    if (aiming) {
+    if (defensive) {
       /* movement relative to the aim line: forward speed along it,
          steer strafes, the stick overrides with its own direction */
       var afx = -Math.sin(aimYaw), afz = -Math.cos(aimYaw);
@@ -1814,16 +1826,15 @@ RC.player = (function () {
       contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
     }
 
-    /* chase camera on foot, through the merged camera module; aim asks
-       for the over-the-shoulder pose (camera.js) */
+    /* Pose the wrist before the camera reads the slide anchors. */
+    if (rig) poseGrip(dt);
     if (RC.camera && typeof RC.camera.update === 'function') {
       RC.camera.update(dt, {
         pos: state.pos, heading: faceYaw !== null ? faceYaw : state.heading,
-        speed: state.speed, aim: aiming
+        speed: state.speed, aim: aiming, guarding: guarding
       });
     }
 
-    if (rig) poseGrip(dt);
     updateFleers(dt);
     syncTouchButton(action());
   }
