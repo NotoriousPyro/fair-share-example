@@ -17,7 +17,7 @@ RC.airPursuit = (function () {
   var REPLACE = 60;      /* s after a crash before the next one */
 
   var mesh = null, unit = null, pose = null, clock = 0, wait = 0, fall = 0, heard = null;
-  var told = null;     /* on a guest: the host's latest row */
+  var told = null, toldRotor = null;  /* on a guest: the host's latest */
 
   function ground(x, z) { return RC.car.groundHeight(x, z); }
 
@@ -69,7 +69,7 @@ RC.airPursuit = (function () {
 
   function animate(dt, aim) {
     mesh.userData.update(dt, {
-      power: 1, aim: aim, night: RC.daycycle.isNight(),
+      power: 1, aim: aim, remote: !!unit.remote, night: RC.daycycle.isNight(),
       ground: ground(mesh.position.x, mesh.position.z), listener: RC.camera.camera.position
     });
   }
@@ -88,7 +88,23 @@ RC.airPursuit = (function () {
     return out;
   }
 
-  function mirror(said) { told = said.length ? said : null; }
+  /* the blades, once any are hurt: [lift, yaw, imbalance (thousandths), failed,
+     each blade's length (cm)], or null */
+  function rotor() {
+    var d = unit && mesh.userData.rotorDamage;
+    if (!d || !(d.failed || d.lift < 1 || d.yaw < 1)) return null;
+    var s = mesh.userData.rotorState();
+    function milli(v) { return Math.round(v * 1000); }
+    return [milli(s.lift), milli(s.yaw), milli(s.imbalance), s.failed ? 1 : 0]
+      .concat(s.blades.map(function (v) { return Math.round(v * 100); }));
+  }
+
+  function mirror(said) {
+    told = said.length ? said : null;
+    if (!told) toldRotor = null;
+  }
+
+  function mirrorRotor(said) { toldRotor = said; }
 
   /* a guest's: one step towards where the host has it */
   function follow(dt) {
@@ -111,6 +127,12 @@ RC.airPursuit = (function () {
       a.x += (told[6] / 10 - a.x) * k;
       a.z += (told[7] / 10 - a.z) * k;
       a.y = ground(a.x, a.z);
+    }
+    if (toldRotor && mesh.userData.applyRotorState) {
+      mesh.userData.applyRotorState({ lift: toldRotor[0] / 1000, yaw: toldRotor[1] / 1000,
+        imbalance: toldRotor[2] / 1000, failed: !!toldRotor[3],
+        blades: toldRotor.slice(4).map(function (v) { return v / 100; }) });
+      toldRotor = null;
     }
     animate(dt, lit ? unit.aim : null);
   }
@@ -156,11 +178,11 @@ RC.airPursuit = (function () {
   function reset() {
     leave();
     wait = fall = 0;
-    heard = told = null;
+    heard = told = toldRotor = null;
   }
 
   return {
-    update: update, reset: reset, sees: sees, row: row, mirror: mirror,
+    update: update, reset: reset, sees: sees, row: row, mirror: mirror, rotor: rotor, mirrorRotor: mirrorRotor,
     /* a guest's copy sees nothing: the host's word on that comes by radar */
     units: function () {
       return unit && !unit.remote && !fall && RC.police.response().air ? [unit] : [];

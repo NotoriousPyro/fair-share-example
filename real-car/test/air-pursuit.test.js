@@ -75,3 +75,21 @@ test('a LAN guest draws the host\'s helicopter, and it goes when the host\'s doe
   guest.air.update(1);
   assert.equal(guest.scene.size, 0);
 });
+
+test('a guest\'s copy strikes nothing of its own and shows the host\'s broken rotor', () => {
+  const host = load(), guest = load(true);
+  let drawn, shown = null;
+  guest.mesh.userData.update = (dt, state) => { drawn = state; };
+  guest.mesh.userData.applyRotorState = s => { shown = s; };
+  host.mesh.userData.rotorState = () => ({ blades: [3.5, 0.4], lift: 0.5, yaw: 1, imbalance: 0.25, failed: true });
+  host.response.air = true;
+  host.air.update(1);
+  assert.equal(host.air.rotor(), null, 'whole blades need no word');
+  host.mesh.userData.rotorDamage = { lift: 0.5, yaw: 1, failed: true };
+  guest.air.mirror(host.air.row());
+  guest.air.mirrorRotor(JSON.parse(JSON.stringify(host.air.rotor())));
+  guest.air.update(0.1);
+  assert.equal(drawn.remote, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(shown)),
+    { blades: [3.5, 0.4], lift: 0.5, yaw: 1, imbalance: 0.25, failed: true });
+});

@@ -99,6 +99,8 @@ RC.lanPopulation = (function () {
     var mood = Math.max(0, MOODS.indexOf(RC.police.mood(to)));
     var views = stars ? RC.policeRadar.share(at, NEAR_CARS, RC.police.response().seat === to) : [];
     RC.lan.send('heli', RC.airPursuit.row(), to);
+    var blades = RC.airPursuit.rotor();
+    if (blades) RC.lan.send('helirotor', blades, to);
     var parts = [];
     [cars, blocks, people, views].forEach(function (rows, kind) {
       for (var i = 0; i < rows.length; i += ROWS) parts.push([kind, rows.slice(i, i + ROWS)]);
@@ -188,6 +190,11 @@ RC.lanPopulation = (function () {
         d.every(function (v) { return Number.isInteger(v) && Math.abs(v) <= 1e6; }) ? d : null;
     } });
     lan.on('heli', function (d) { if (guest()) RC.airPursuit.mirror(d); });
+    lan.define('helirotor', { valid: function (d) {
+      return Array.isArray(d) && d.length > 4 && d.length <= 20 &&
+        d.every(function (v) { return Number.isInteger(v) && v >= 0 && v <= 1e4; }) ? d : null;
+    } });
+    lan.on('helirotor', function (d) { if (guest()) RC.airPursuit.mirrorRotor(d); });
     lan.define('busted', { valid: function (d) { return d === 1 ? d : null; } });
     lan.define('crime', { valid: function (d) {
       if (!Array.isArray(d) || d.length !== 2 || typeof d[0] !== 'string' || d[0].length > 20 ||
