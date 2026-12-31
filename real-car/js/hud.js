@@ -737,8 +737,11 @@ RC.hud = (function () {
     document.body.appendChild(bustedEl);
   }
 
-  function showBusted() {
+  function showBusted(dead) {
     if (!bustedEl) buildBusted();
+    bustedEl.classList.toggle('death', !!dead);
+    bustedEl.querySelector('.title').textContent = dead ? 'You died' : 'Busted';
+    bustedEl.querySelector('.subtitle').hidden = !!dead;
     bustedEl.style.display = 'flex';
   }
 
