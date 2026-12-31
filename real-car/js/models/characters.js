@@ -427,6 +427,41 @@ RC.models.characters = (function () {
     }
   }
 
+  /* The jacket and sleeves share a strip of cloth down to the elbows.
+     Tuck this strip up into the armpit before binding the driver. Keep
+     the original closed surface and texture coordinates. */
+  function tuckSleeves(geo) {
+    var pos = geo.attributes.position;
+    for (var i = 0; i < pos.count; i++) {
+      var x = Math.abs(pos.getX(i)), y = pos.getY(i), z = pos.getZ(i);
+      if (y < 0.10 || y >= 0.48) continue;
+      var tuck = smoothstep(0.065, 0.018, Math.abs(x - 0.20)) *
+        smoothstep(0.10, 0.14, y) * smoothstep(0.145, 0.095, Math.abs(z - 0.02));
+      pos.setY(i, y + (0.48 - y) * tuck * 0.96);
+    }
+  }
+
+  /* Keep the packed open hand for walking. Only update fingertip
+     vertices when the grip changes, without a separate skin shader. */
+  function driverHands(geo, body) {
+    var pos = geo.attributes.position, tips = [], lastR = 0, lastL = 0;
+    for (var i = 0; i < pos.count; i++) {
+      var x = pos.getX(i), y = pos.getY(i);
+      var tip = (x > 0 ? body.right : body.left).palmY - y;
+      if (body.onArm[i] && tip > 0) tips.push({ i: i, x: x, y: y, tip: tip });
+    }
+    return function (right, left) {
+      if (right === lastR && left === lastL) return;
+      lastR = right;
+      lastL = left;
+      tips.forEach(function (p) {
+        var curl = p.tip * (p.x > 0 ? right : left);
+        pos.setXY(p.i, p.x + curl * (p.x > 0 ? -0.18 : 0.28), p.y + curl * (p.x > 0 ? 0.62 : 0.4));
+      });
+      pos.needsUpdate = true;
+    };
+  }
+
   /* Skins a copy of a figure's mesh. Returns null for a body without free
    * arms, else { pivot, skinned, size, rig }: pivot takes the place of the
    * mesh, and rig holds the bones and palmR, the middle of the right palm
@@ -438,9 +473,10 @@ RC.models.characters = (function () {
     if (!body) {
       body = measure(geo);
       if (!body) return null;
+      if (name === 'driver') tuckSleeves(geo);
       weigh(geo, body);
       bodies[key] = body;
-    }
+    } else if (name === 'driver') tuckSleeves(geo);
     function bone(boneName, x, y, z, parent) {
       var b = new THREE.Bone();
       b.name = boneName;
@@ -481,6 +517,7 @@ RC.models.characters = (function () {
       size: { x: box.max.x - box.min.x, z: box.max.z - box.min.z, height: body.H },
       rig: { spine: spine, legL: legL, legR: legR, armL: armL, armR: armR,
         kneeL: kneeL, kneeR: kneeR, elbowL: elbowL, elbowR: elbowR, footL: footL, footR: footR, body: skinned,
+        grip: name === 'driver' ? driverHands(geo, body) : null,
         apart: body.apart, palmR: new THREE.Vector3(at(right, right.palmY, 'x') - right.shoulder.x,
           right.palmY - right.shoulder.y, at(right, right.palmY, 'z') - right.shoulder.z) }
     };
