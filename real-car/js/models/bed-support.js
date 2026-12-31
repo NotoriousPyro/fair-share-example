@@ -13,7 +13,10 @@ RC.models.bedSupport = (function () {
 
   function make(inside) {
     var beds = inside.userData.supports;
-    var fabric = inside.getObjectByName('home-fabric').geometry;
+    /* where a ram has cut the room open, the drawn mesh is a copy without an
+       index: press the whole one, and interior-damage.js cuts it again */
+    var mesh = inside.getObjectByName('home-fabric');
+    var fabric = mesh.userData.holed ? mesh.userData.holed.bare : mesh.geometry;
     var pos = fabric.attributes.position, index = fabric.index.array;
     var ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
     var a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
