@@ -477,8 +477,12 @@ RC.weapons = (function () {
     var solids = candidates || [];
     if (!candidates) {
       scene.updateMatrixWorld(true);
+      // A crowded aim camera can hide the skin. It cannot hide the
+      // player from a shot, or turn the pistol or shadow into a limb.
+      var body = includePeople && onFootState() && RC.player.body;
+      if (body) solids.push(body.rig.body);
       scene.traverseVisible(function (o) {
-        if (o.isMesh && !o.userData.weaponEffect && (includePeople || !underOwnPlayer(o)) &&
+        if (o.isMesh && !o.userData.weaponEffect && !underOwnPlayer(o) &&
             !underRoot(o, shooter) && !/^parked-car-/.test(o.name)) solids.push(o);
       });
     }
@@ -492,6 +496,40 @@ RC.weapons = (function () {
       var mat = Array.isArray(obj.material) ? obj.material[hit.face.materialIndex] : obj.material;
       return !(mat && mat.transparent && !mat.depthWrite);
     });
+  }
+
+  // Read the bone influences at the actual contact on the posed triangle.
+  // The head shares the spine bone, so locate the neck in spine space.
+  function playerShotHarm(origin, hit) {
+    var rig = RC.player.body.rig, mesh = rig.body, face = hit.face;
+    var attrs = mesh.geometry.attributes, scores = {}, region = 'torso';
+    var point = mesh.worldToLocal(hit.point.clone()), joint = rig.spine, strongest = 0;
+    var tri = new THREE.Triangle();
+    mesh.getVertexPosition(face.a, tri.a);
+    mesh.getVertexPosition(face.b, tri.b);
+    mesh.getVertexPosition(face.c, tri.c);
+    var weight = tri.getBarycoord(point, new THREE.Vector3());
+    [face.a, face.b, face.c].forEach(function (id, corner) {
+      for (var j = 0; j < 4; j++) {
+        var i = id * 4 + j, amount = attrs.skinWeight.array[i] * weight.getComponent(corner);
+        if (!amount) continue;
+        var bone = mesh.skeleton.bones[attrs.skinIndex.array[i]];
+        if (amount > strongest) { strongest = amount; joint = bone; }
+        var side = bone.name.endsWith('-l') ? 'L' : 'R';
+        var part = bone === rig.spine ? 'torso' : (/^(arm|elbow)/.test(bone.name) ? 'arm' : 'leg') + side;
+        scores[part] = (scores[part] || 0) + amount;
+      }
+    });
+    Object.keys(scores).forEach(function (part) {
+      if (scores[part] > (scores[region] || 0)) region = part;
+    });
+    if (region === 'torso' && rig.spine.worldToLocal(hit.point.clone()).y > rig.armL.position.y + 0.065) region = 'head';
+    var dir = hit.point.clone().sub(origin).normalize();
+    var normal = tri.getNormal(new THREE.Vector3()).transformDirection(mesh.matrixWorld);
+    var direct = Math.abs(normal.dot(dir));
+    var severity = Math.min(1, (0.18 + 0.82 * direct) * (region === 'head' ? 1.18 : 1));
+    var fall = RC.player.injure(region, dir.x, dir.z, severity);
+    applyPlayerHarm(severity, fall, hit.point, dir, joint);
   }
 
   /* Crew hold fire unless the first surface belongs to the selected hostile.
@@ -512,7 +550,7 @@ RC.weapons = (function () {
       spawnSpark(hit.point, normal);
       playImpact();
     } else if (player) {
-      playerShotHarm();
+      playerShotHarm(origin, hit);
     } else {
       var dir = hit.point.clone().sub(origin).normalize();
       if (startFall(target, dir)) spawnBlood(hit.point, target, dir);
@@ -529,16 +567,25 @@ RC.weapons = (function () {
     var side = new THREE.Vector3(aim.z - origin.z, 0, origin.x - aim.x);
     var spread = Math.max(0.39, side.length() * 0.12);
     var drift = (Math.random() * 2 - 1) * spread;
-    var stray = Math.abs(drift) > 0.26;
     var point = aim.clone().addScaledVector(side.normalize(), drift);
-    var hit = policeCover(origin, point, shooter, stray);
-    /* A narrow gap beside cover must not turn a near miss into a wound. */
-    if (!hit && !stray) hit = policeCover(origin, aim, shooter);
-    if (RC.crewThreats) {
-      if (!hit && stray) point.sub(origin).setLength(40).add(origin);
-      RC.crewThreats.record(shooter, origin, hit ? hit.point : point, !hit && !stray ? RC.player : null);
+    var foot = onFootState();
+    if (foot) {
+      // One line from the muzzle, including elevated rooms and low poses.
+      var body = RC.player.body;
+      if (body) point.y = body.rig.spine.getWorldPosition(new THREE.Vector3()).y + 0.24;
+      point.y += (Math.random() - 0.5) * 1.55;
     }
-    if (!hit) return !stray;
+    var hit = policeCover(origin, point, shooter, !!foot || Math.abs(drift) > 0.26, !!foot);
+    var struck = hit && underOwnPlayer(hit.object);
+    if (RC.crewThreats) {
+      if (!hit) point.sub(origin).setLength(40).add(origin);
+      RC.crewThreats.record(shooter, origin, hit ? hit.point : point, struck ? RC.player : null);
+    }
+    if (struck) {
+      playerShotHarm(origin, hit);
+      return true;
+    }
+    if (!hit) return false;
     var tag = tagOf(hit.object);
     if (tag && tag.kind === 'car') RC.car.health.damage(tag.root, SHOT_DAMAGE);
     var normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
@@ -700,32 +747,8 @@ RC.weapons = (function () {
      flash) and the crash voice always, plus blood at the wound when
      the player is on foot and his figure is visible; inside the car
      the edge and the voice carry it. */
-  var STAGGER_TIME = 2;          /* s the flinch holds before he recovers */
-  var staggerT = 0, staggerDeep = 0, staggerReach = 0, staggerPose = false;
-  function updateStagger(dt) {
-    var ps = RC.player && RC.player.state;
-    var live = ps && ps.mode === 'foot' && ps.pos &&
-      (!RC.app || !RC.app.getState || RC.app.getState() === 'play');
-    if (staggerT > 0 && live) {
-      staggerT = Math.max(0, staggerT - dt);
-      var gone = STAGGER_TIME - staggerT;
-      var k = Math.min(1, gone / 0.25, staggerT / 0.7);
-      k = k * k * (3 - 2 * k);
-      /* The flinch of a player hit by the police: knees buckle, arms fly
-         up, and he cannot walk meanwhile. */
-      RC.player.poseHit(ps.pos, ps.heading, k * staggerDeep, k * staggerReach);
-      staggerPose = k > 0;
-      return;
-    }
-    if (staggerPose && live) {
-      /* one clean standing call, so no leaned bone outlives the flinch */
-      RC.player.poseHit(ps.pos, ps.heading, 0, 0);
-      staggerPose = false;
-    }
-    staggerT = 0;
-  }
   /* thrown: where knockDown lays him, when a blast took him off his feet */
-  function applyPlayerHarm(intensity, thrown) {
+  function applyPlayerHarm(intensity, thrown, wound, direction, joint) {
     if (RC.carFirefx && typeof RC.carFirefx.playerBlastFlash === 'function') {
       RC.carFirefx.playerBlastFlash(intensity);
     }
@@ -740,17 +763,9 @@ RC.weapons = (function () {
       return RC.car && typeof RC.car.groundHeight === 'function' ?
         RC.car.groundHeight(x, z) : ps.pos.y;
     }
-    var gy = groundY(ps.pos.x, ps.pos.z);
-    if (RC.player.down) {   /* no flinch: it would stand him up */
-      staggerT = 0;
-      staggerPose = false;
-    } else {
-      staggerT = STAGGER_TIME;
-      staggerDeep = 0.45 + 0.25 * intensity;
-      staggerReach = 0.9 + 0.4 * intensity;
-    }
-    var at = new THREE.Vector3(ps.pos.x, gy + 1.27, ps.pos.z);
-    spawnBlood(at, null, new THREE.Vector3(0, 0, 1));
+    var at = wound || new THREE.Vector3(ps.pos.x, groundY(ps.pos.x, ps.pos.z) + 1.27, ps.pos.z);
+    spawnBlood(at, null, direction || new THREE.Vector3(0, 0, 1));
+    var root = joint || thrown && thrown.figure;
     if (RC.bloodSplat && typeof RC.bloodSplat.create === 'function') {
       var splat = RC.bloodSplat.create();
       splat.position.copy(at);
@@ -758,12 +773,11 @@ RC.weapons = (function () {
       scene.add(splat);
       effects.push({
         kind: 'bloodSplat', mesh: splat,
-        root: thrown && thrown.figure,
-        local: thrown && thrown.figure.worldToLocal(at.clone()),
+        root: root, local: root && root.worldToLocal(at.clone()),
         t: BLOOD_SPLAT_TIME, dur: BLOOD_SPLAT_TIME
       });
     }
-    if (RC.bloodPool && typeof RC.bloodPool.texture === 'function') {
+    if ((!wound || thrown) && RC.bloodPool && typeof RC.bloodPool.texture === 'function') {
       var poolAt = thrown || ps.pos;
       var pool = new THREE.Mesh(
         new THREE.CircleGeometry(0.55, 20),
@@ -795,13 +809,6 @@ RC.weapons = (function () {
       RC.player.state.pos.x - from.x, RC.player.state.pos.z - from.z, force));
   }
 
-
-  /* A police round that reaches the player hurts in the same language
-     as a blast at close range: the vignette edge and the voice always,
-     and on foot blood at the wound with the flinch. */
-  function playerShotHarm() {
-    applyPlayerHarm(0.75);
-  }
 
   function spawnBlood(point, root, dir) {
     if (!scene) return;
@@ -1577,7 +1584,6 @@ RC.weapons = (function () {
   }
 
   function update(dt) {
-    updateStagger(dt);
     if (!(dt > 0)) return;
     /* nothing pressed before or during custody may fire after it */
     var disarmed = !!(RC.arrest && RC.arrest.disarmed);
@@ -1774,7 +1780,6 @@ RC.weapons = (function () {
     canAct: canAct,
     cancelFire: cancelFire,
     playerBlastHarm: playerBlastHarm,
-    playerShotHarm: playerShotHarm,
     reportPersonHarm: reportPersonHarm
   };
 })();

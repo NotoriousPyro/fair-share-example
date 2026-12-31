@@ -1394,7 +1394,8 @@ RC.buildingDamage = (function () {
     group.position.copy(f.body.position);
     group.rotation.copy(f.body.rotation);
     f.inside.updateMatrixWorld(true);
-    f.inside.traverse(function (o) { if (o.isMesh) list.push(o); });
+    /* The simple upper rooms remain behind the surviving windows. */
+    f.inside.children[0].traverse(function (o) { if (o.isMesh) list.push(o); });
     f.cutting = { group: group, list: list, at: 0, boxes: boxes,
       back: new THREE.Matrix4().copy(f.inside.matrixWorld).invert() };
   }
