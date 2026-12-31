@@ -2853,7 +2853,9 @@ RC.car = (function () {
     var driving = appState === 'play';
     var handbrake = driving && keyDown('handbrake');
     state.handbrake = handbrake;
-    var hornNow = driving && keyDown('horn');
+    /* a press that worked the siren does not honk (input.js) */
+    if (!keyDown('horn')) RC.hornTaken = false;
+    var hornNow = driving && !RC.hornTaken && keyDown('horn');
     if (hornNow !== hornDown) {
       hornDown = hornNow;
       if (RC.audio && typeof RC.audio.horn === 'function') RC.audio.horn(hornDown);
