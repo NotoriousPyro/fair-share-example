@@ -59,6 +59,7 @@ RC.satnav = (function () {
   var SEARCH = 150;           /* m further than the nearest road he may join */
   var DRIVEWAY = 6;           /* m from the middle of a driveway counts as on it */
   var ARRIVED = 12;           /* m */
+  var BESIDE = 60;            /* m: the road this near serves a fenced-in place */
   var LOST_AFTER = 0.6;       /* s off the route before it is planned again */
   var WRONG_WAY = 1.5;        /* s against the route, likewise */
 
@@ -534,8 +535,17 @@ RC.satnav = (function () {
       if (!links) build();
       state.target = resolve(target);
       var here = me();
-      if (here && state.target) replan(here);
-      else {
+      if (here && state.target) {
+        replan(here);
+        /* a place picked behind a fence or a house: to the road beside it */
+        if (state.reason === 'no-access' && !state.target.id && !state.target.approach) {
+          var beside = RC.world.nearestRoad(state.target);
+          if (beside.dist <= BESIDE) {
+            state.target.approach = { x: beside.point.x, z: beside.point.z };
+            replan(here);
+          }
+        }
+      } else {
         state.status = 'unreachable';
         state.reason = state.target ? 'no-road' : 'unknown';
         state.route = state.next = null;
