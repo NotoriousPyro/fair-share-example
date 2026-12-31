@@ -86,6 +86,15 @@ RC.impactDebris = (function () {
     return group;
   }
 
+  // Register even the empty meshes before the menu collects shaders.
+  function init() {
+    if (batches.length) return;
+    Object.keys(types).forEach(function (kind) {
+      var type = types[kind];
+      type.groups = [batch(kind, type, 0), batch(kind, type, 1)];
+    });
+  }
+
   function write(group, p) {
     matrix.compose(p.pos, p.q, p.scale);
     group.mesh.setMatrixAt(p.index, matrix);
@@ -121,7 +130,7 @@ RC.impactDebris = (function () {
 
   function emit(kind, point, normal, speed, velocity) {
     var type = types[kind];
-    if (!type || !type.size || !(speed > 0) || !RC.core.scene) return 0;
+    if (!type || !type.groups || !(speed > 0) || !RC.core.scene) return 0;
     var n = new THREE.Vector3().copy(normal).normalize();
     if (!n.lengthSq()) return 0;
     var side = new THREE.Vector3(n.z, 0, -n.x);
@@ -131,9 +140,7 @@ RC.impactDebris = (function () {
     var strength = Math.min(1, speed / 20), made = 0;
     var amount = 3 + Math.round(8 * strength);
     for (var i = 0; i < amount; i++) {
-      var variant = i % 2;
-      if (!type.groups) type.groups = [];
-      var g = type.groups[variant] || (type.groups[variant] = batch(kind, type, variant));
+      var g = type.groups[i % 2];
       var scale = 0.56 + Math.random() * 0.87;
       var radius = (g.mesh.geometry.boundingSphere.radius + g.mesh.geometry.boundingSphere.center.length()) * scale;
       var pos = new THREE.Vector3(), sign = Math.random() < 0.5 ? -1 : 1;
@@ -237,5 +244,5 @@ RC.impactDebris = (function () {
     batches.forEach(function (g) { g.mesh.count = g.shade.count = g.next = 0; });
   }
 
-  return { emit: emit, update: update, clear: clear };
+  return { init: init, emit: emit, update: update, clear: clear };
 })();

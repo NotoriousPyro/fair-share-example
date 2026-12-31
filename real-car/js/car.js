@@ -2100,7 +2100,8 @@ RC.car = (function () {
     var name = obj && obj.name;
     var kind = 'metal';
     if (BUILDING_NAMES[name] || name === 'silo') kind = 'masonry';
-    if (name === 'fence' || name === 'barn' || /^tree_/.test(name)) kind = 'timber';
+    if ((name === 'home' && obj.userData.kind === 'cottage') ||
+        name === 'fence' || name === 'barn' || /^tree_/.test(name)) kind = 'timber';
     var point = { x: hit.x, y: groundHeight(hit.x, hit.z) + 0.55, z: hit.z };
     var normal = { x: hit.nx, y: 0, z: hit.nz };
     RC.impactDebris.emit(kind, point, normal, speed);

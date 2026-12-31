@@ -195,6 +195,7 @@ RC.app = (function () {
     if (RC.dealership && typeof RC.dealership.init === 'function') RC.dealership.init();
     RC.world.init(RC.core.scene);
     RC.car.init(RC.core.scene);
+    if (RC.impactDebris) RC.impactDebris.init();
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
     if (RC.player && typeof RC.player.init === 'function') RC.player.init();
