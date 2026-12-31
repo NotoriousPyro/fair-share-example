@@ -3529,7 +3529,7 @@ RC.police = (function () {
     var target = new THREE.Vector3(pp.x, RC.car.groundHeight(pp.x, pp.z) + 1.05, pp.z);
     if (onFoot() && RC.player.body) target.y = RC.player.body.rig.spine.getWorldPosition(new THREE.Vector3()).y + 0.24;
     weapon.update(dt, aim ? 'aim' : 'ready', aim ? target : null);
-    if (RC.policeSight.detected(f) && aim && pose.aimable && weapon.ready && time >= returnFireAt &&
+    if (RC.policeSight.visible && aim && pose.aimable && weapon.ready && time >= returnFireAt &&
         Math.abs(angleDirect(face - root.rotation.y)) < 0.15) {
       var origin = weapon.muzzle.getWorldPosition(new THREE.Vector3());
       var point = onFoot() && RC.weapons.exposed(origin, root);
