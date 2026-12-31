@@ -429,6 +429,7 @@ RC.pedestrians = (function () {
       t: atEnd ? 1 : 0,
       dir: 1,                 /* waypoint order = with the lane */
       officer: officer,
+      balance: rig ? createBalance(root) : null,
       gait: rig ? RC.gait.make(rig, root) : null,
       rig: rig,               /* limb bones of the walk rig, null when unrigged */
       down: false,
@@ -453,6 +454,7 @@ RC.pedestrians = (function () {
     /* The hit reaction: stop walking, ease the limbs into their resting
        pose and start a flee wave around the victim. */
     root.userData.onShot = function (info) {
+      stopBalance(walker);
       if (walker.threat) clearThreat(walker);
       dropHands(walker);
       walker.down = true;
@@ -1296,7 +1298,7 @@ RC.pedestrians = (function () {
         target = w;
       }
     }
-    if (!target || target.down || target.bailout || target.officer) return;
+    if (!target || target.down || target.bailout || target.officer || (target.balance && target.balance.owns)) return;
     var dx = eye.x - target.x, dz = eye.z - target.z;
     var yaw = target.root.rotation.y;
     if (dx * dir.x + dz * dir.z >= 0) return;
@@ -1430,10 +1432,212 @@ RC.pedestrians = (function () {
 
   /* The walk (gait.js) follows where he has gone and sets every bone. */
   function stepFeet(w, dt) {
-    if (w.gait) w.gait.step(dt, w.x, w.groundY, w.z, w.root.rotation.y, surfaceY);
+    if (w.gait) w.gait.step(dt, w.x, w.groundY, w.z, w.root.rotation.y, w.balancing ? floorAt : surfaceY);
   }
 
   function bob(w) { return w.gait ? 0 : Math.abs(Math.sin(w.phase)) * BOB_HEIGHT; }
+
+  /* Both patrols and sidewalk walkers use the same contact solver. Sample
+     actual displacement, including strafing and stopping against a wall. */
+  var foot = null;
+  function meetPlayer(from, to, dt) {
+    if (!(dt > 0)) return;
+    foot = { x: to.x, z: to.z, vx: (to.x - from.x) / dt, vz: (to.z - from.z) / dt };
+    // Keep the tangential step. Only remove motion into a standing
+    // person, never push the player backwards into a nearby wall.
+    function slide(w) {
+      if (w.dead || w.down || w.arresting || !w.balance || !w.root.visible) return;
+      if (w.balance.owns && /^(falling|down|rising)$/.test(w.balance.state.phase)) return;
+      var dx = w.x - from.x, dz = w.z - from.z, d = Math.hypot(dx, dz);
+      if (!d || d > 1) return;
+      var into = ((to.x - from.x) * dx + (to.z - from.z) * dz) / d;
+      var excess = into - Math.max(0, d - 0.43);
+      if (excess > 0) {
+        to.x -= dx * excess / d;
+        to.z -= dz * excess / d;
+      }
+    }
+    walkers.forEach(slide);
+    if (RC.police && RC.police.footOfficers) RC.police.footOfficers.forEach(slide);
+    foot.x = to.x;
+    foot.z = to.z;
+  }
+
+  function floorAt(x, z) {
+    return RC.car && RC.car.groundHeight ? RC.car.groundHeight(x, z) : surfaceY(x, z);
+  }
+
+  function createBalance(root) {
+    // Several solver substeps probe the same patch under a resting limb.
+    // Cache only the body's terrain samples, to within half a shoe width.
+    var heights;
+    return RC.activeBalance && RC.activeBalance.create(root, { ground: function (x, z) {
+      if (!heights || heights.size >= 1024) heights = new Map();
+      var key = Math.round(x * 25) * 100000 + Math.round(z * 25);
+      if (!heights.has(key)) heights.set(key, floorAt(x, z));
+      return heights.get(key);
+    } });
+  }
+
+  function stopBalance(w) {
+    if (w.balance) w.balance.stop();
+    w.touching = false;
+    w.returning = false;
+  }
+
+  /* Use the collision footprints, including individual posts in a batch.
+     Ground sampling handles low steps instead of treating them as walls. */
+  function nearby(w) {
+    if (!w.walls || dist2(w.x, w.z, w.scanX, w.scanZ) > 1 || time >= w.scanUntil) {
+      w.scanX = w.x;
+      w.scanZ = w.z;
+      w.scanUntil = time + 0.5;
+      w.walls = RC.car.solidsNear(w.x, w.z, 3).filter(function (wall) {
+        var size = wall.obj && wall.obj.userData.size;
+        return !size || !size.height || size.height > 0.28;
+      });
+    }
+    return w.walls;
+  }
+
+  function obstacles(w) {
+    var walls = nearby(w);
+    if (!walls.boxes) walls.boxes = walls.map(function (wall) {
+      var box = new THREE.Object3D();
+      box.position.set(wall.x, 0, wall.z);
+      // The recovery step uses local X to clear the side of a box.
+      var across = wall.hx > wall.hz;
+      box.rotation.y = Math.atan2(wall.sin, wall.cos) + (across ? Math.PI / 2 : 0);
+      var size = wall.obj && wall.obj.userData.size;
+      box.userData.size = { x: 2 * Math.min(wall.hx, wall.hz), z: 2 * Math.max(wall.hx, wall.hz),
+        height: size && size.height || 2 };
+      return box;
+    });
+    var list = walls.boxes.slice();
+    if (RC.car.mesh && RC.car.mesh.visible && RC.car.mesh.position.distanceToSquared(w.root.position) < 49) {
+      list.push(RC.car.mesh);
+    }
+    if (RC.traffic && RC.traffic.vehicles) RC.traffic.vehicles.forEach(function (v) {
+      if (!v.dead && v.mesh && dist2(w.x, w.z, v.x, v.z) < 49) list.push(v.mesh);
+    });
+    return list;
+  }
+
+  /* Return true while physics owns the root and the whole skeleton. */
+  function beforeWalk(w, dt) {
+    var body = w.balance;
+    if (!body) return false;
+    body.restore();
+    var d = foot && Math.hypot(w.x - foot.x, w.z - foot.z);
+    if (!foot || d > 0.68) w.touching = false;
+    else if (!body.owns && !w.touching && d < 0.5 && d > 0) {
+      var nx = (w.x - foot.x) / d, nz = (w.z - foot.z) / d;
+      var closing = (foot.vx - (w.vx || 0)) * nx + (foot.vz - (w.vz || 0)) * nz;
+      if (closing > 0.05) {
+        w.touching = true;
+        // Two people share momentum. A glancing shoulder transfers only
+        // the normal component; a head-on sprint can take both feet out.
+        body.contact({ x: nx, z: nz }, closing * 0.65, 1.22);
+      }
+    }
+    if (!body.owns) return false;
+    body.update(dt, obstacles(w));
+    w.x = w.root.position.x;
+    w.z = w.root.position.z;
+    w.groundY = w.root.position.y;
+    w.returning = true;
+    if (!body.owns && w.gait) {
+      // Replant at the new position before the recovery blend.
+      w.gait.rest();
+    }
+    return true;
+  }
+
+  function clearStride(w, dt) {
+    var at = w.root.position;
+    // The route cursor waits for a stumble. Walk back to it, never snap
+    // the hips straight to the next waypoint on the first recovery frame.
+    if (w.returning) {
+      var dx = w.x - at.x, dz = w.z - at.z, distance = Math.hypot(dx, dz);
+      var step = (time < w.fleeUntil ? RUN_SPEED + 1 : 2.1) * dt;
+      if (distance > step) {
+        w.x = at.x + dx * step / distance;
+        w.z = at.z + dz * step / distance;
+      } else w.returning = false;
+    }
+    // When someone stands across the route, pass on the side with
+    // shoulder room. Keep the choice until clear of the other person.
+    if (foot && w.route && dist2(at.x, at.z, foot.x, foot.z) < 1.1 &&
+        Math.hypot(foot.vx, foot.vz) < 0.4) {
+      var c = Math.cos(w.root.rotation.y), s = Math.sin(w.root.rotation.y);
+      var ahead = (at.x - foot.x) * s + (at.z - foot.z) * c;
+      var across = (at.x - foot.x) * c - (at.z - foot.z) * s;
+      if (ahead > 0 && Math.abs(across) < 0.49) {
+        if (!w.passSide) {
+          w.passSide = across < 0 ? -1 : 1;
+          nearby(w).forEach(function (wall) {
+            var x = foot.x + w.passSide * c * 0.53 - wall.x;
+            var z = foot.z - w.passSide * s * 0.53 - wall.z;
+            if (Math.abs(x * wall.cos - z * wall.sin) < wall.hx + 0.23 &&
+                Math.abs(x * wall.sin + z * wall.cos) < wall.hz + 0.23) w.passSide *= -1;
+          });
+        }
+        var stride = w.passSide * Math.min(0.53 - w.passSide * across, 1.6 * dt);
+        w.x = at.x + c * stride;
+        w.z = at.z - s * stride;
+        w.returning = true;
+      }
+    } else w.passSide = 0;
+    if (foot) {
+      var awayX = w.x - foot.x, awayZ = w.z - foot.z;
+      var room = Math.hypot(awayX, awayZ);
+      if (room > 0 && room < 0.43) {
+        w.x += awayX * (0.43 / room - 1);
+        w.z += awayZ * (0.43 / room - 1);
+        w.returning = true;
+      }
+    }
+    var closest = 0.52, point;
+    nearby(w).forEach(function (wall) {
+      var dx = w.x - wall.x, dz = w.z - wall.z;
+      var x = dx * wall.cos - dz * wall.sin, z = dx * wall.sin + dz * wall.cos;
+      var u = x - Math.max(-wall.hx, Math.min(wall.hx, x));
+      var v = z - Math.max(-wall.hz, Math.min(wall.hz, z));
+      var gap = Math.hypot(u, v);
+      if (!gap || gap >= 0.52) return;
+      var nx = (u * wall.cos + v * wall.sin) / gap;
+      var nz = (v * wall.cos - u * wall.sin) / gap;
+      if (gap < closest) {
+        closest = gap;
+        point = new THREE.Vector3(w.x - nx * gap, at.y + 1.13, w.z - nz * gap);
+      }
+      if (gap < 0.23) {
+        w.x += nx * (0.23 - gap);
+        w.z += nz * (0.23 - gap);
+        w.returning = true;
+      }
+    });
+    if (point) {
+      var side = w.root.worldToLocal(point.clone()).x;
+      w.balance.squeeze((side < 0 ? -1 : 1) * Math.min(1.1, (0.52 - closest) * 4));
+      w.balance.brace(point);
+    }
+  }
+
+  // Below a knockdown, a bumper or flank can move a standing person
+  // without handing them to the permanent crash pose.
+  function brush(w, x, z, speed) {
+    if (!w.balance || w.hands || w.threat || w.bailout || w.task || (!w.onFoot && speed >= 2.6)) return false;
+    if (!w.balance.owns && !(w.brushedUntil > time)) {
+      w.balance.contact({ x: x, z: z }, speed, 0.65);
+      w.brushedUntil = time + 0.45;
+    }
+    return true;
+  }
+
+  function afterWalk(w, dt) {
+    if (w.balance) w.balance.update(dt);
+  }
 
   /* ---- people with something to do (js/taxi-jobs.js) ----------------
      w.task: { pts, seg, off, wave, join }. Without pts he stands at the
@@ -1492,7 +1696,7 @@ RC.pedestrians = (function () {
   function hail(test) {
     var pp = playerPos(), best = null, near = Infinity;
     walkers.forEach(function (w) {
-      if (w.down || w.dead || w.officer || !w.rig || w.task || w.transition || w.exit || w.bailout ||
+      if (w.down || w.dead || (w.balance && w.balance.owns) || w.officer || !w.rig || w.task || w.transition || w.exit || w.bailout ||
           w.wary || w.threat || time < w.fleeUntil || surfaceY(w.x, w.z) < SIDEWALK_Y * 0.5 ||
           (w.route.class !== 'street' && w.route.class !== 'arterial') || !test(w.x, w.z)) return;
       var d = dist2(w.x, w.z, pp.x, pp.z);
@@ -1782,7 +1986,8 @@ RC.pedestrians = (function () {
     /* the walk bob rides on the surface under the walker — raised
        curb, road surface or ground — so crossings dip to the road
        between the kerbs and rise again, and nobody floats */
-    w.groundY = surfaceY(w.x, w.z);
+    if (w.balancing) clearStride(w, dt);
+    w.groundY = w.balancing ? floorAt(w.x, w.z) : surfaceY(w.x, w.z);
     w.phase += speed * dt * BOB_RATE;
     w.root.position.set(w.x, w.groundY + bob(w), w.z);
     stepFeet(w, dt);
@@ -1961,6 +2166,14 @@ RC.pedestrians = (function () {
       var c = Math.cos(yaw), s = Math.sin(yaw);
       contactMatrix.makeRotationY(yaw);
       for (var j = 0; j < 2; j++) {
+        if (w.balance && w.balance.owns) {
+          var points = w.balance.ragdoll.points;
+          var fallen = w.balance.state.phase === 'down';
+          var joint = fallen ? (j ? points.chest : points.hipL) : (j ? points.ankR : points.ankL);
+          contactMatrix.setPosition(joint.x, floorAt(joint.x, joint.z) + 0.015, joint.z);
+          contacts.setMatrixAt(i * 2 + j, contactMatrix);
+          continue;
+        }
         var foot = w.gait && !w.down && w.gait.feet[j];
         var x = j ? 0.1 : -0.1, z = -0.05;
         if (foot) contactMatrix.setPosition(foot.x - 0.05 * s, foot.y + 0.015, foot.z - 0.05 * c);
@@ -2095,6 +2308,7 @@ RC.pedestrians = (function () {
       var along = dx * -sinH + dz * -cosH;
       var across = dx * cosH + dz * -sinH;
       if (Math.abs(along) > half.along || Math.abs(across) > half.across) continue;
+      if (brush(w, dirX, dirZ, Math.abs(speed))) continue;
       w.root.userData.shotDown = true;
       /* Thrown ahead by the front, aside by a flank or a corner. */
       var deep = half.along - along * sign;
@@ -2183,6 +2397,7 @@ RC.pedestrians = (function () {
         var along = dx * fx + dz * fz;
         var across = dx * -fz + dz * fx;
         if (Math.abs(along) > half.along || Math.abs(across) > half.across) continue;
+        if (brush(w, dirX, dirZ, Math.abs(speed))) continue;
         w.root.userData.shotDown = true;
         /* Thrown ahead by the front, aside by a flank or a corner. */
         var deep = half.along - along * sign;
@@ -2383,7 +2598,7 @@ RC.pedestrians = (function () {
   function update(dt) {
     if (!(dt > 0)) return;
     var sc = scene();
-    var pp = playerPos();
+    var pp = dangerPos();
     if (!sc || !pp) return;
     time += dt;
     var px = pp.x, pz = pp.z;
@@ -2401,6 +2616,8 @@ RC.pedestrians = (function () {
       fleeWave(px, pz, true);
     }
     if (shots !== null) lastShots = shots;
+    if (!RC.player || RC.player.state.mode !== 'foot' || RC.player.down ||
+        (RC.homes && (RC.homes.active || RC.homes.busy))) foot = null;
     watchAim(weapons);
 
     /* move, then despawn beyond the live fog distance; at the cap,
@@ -2417,7 +2634,14 @@ RC.pedestrians = (function () {
     for (var i = walkers.length - 1; i >= 0; i--) {
       var w = walkers[i];
       var wasX = w.x, wasZ = w.z;
-      stepWalker(w, dt);
+      var active = w.balance && !w.down && !w.task && !w.bailout && !w.hands && !w.threat &&
+        (w.balance.owns || w.returning || w.brushedUntil > time || dist2(w.x, w.z, px, pz) < 400);
+      if (w.balancing && !active) stopBalance(w);
+      w.balancing = !!active;
+      if (!active || !beforeWalk(w, dt)) {
+        stepWalker(w, dt);
+        if (active) afterWalk(w, dt);
+      }
       if (w.hands && !w.threat && !w.down) lowerHands(w, dt);
       w.vx = (w.x - wasX) / dt;
       w.vz = (w.z - wasZ) / dt;
@@ -2468,14 +2692,18 @@ RC.pedestrians = (function () {
     if (contacts) contacts.count = 0;
     occupied = {};
     bailoutSerial = 0;
+    foot = null;
     lastShots = null;
     nextSight = 0;
     time = 0;
   }
 
   return { update: update, reset: reset, rigWalker: rigWalker,
+    meetPlayer: meetPlayer,
+    balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
+      after: afterWalk, stop: stopBalance, brush: brush },
     registerBody: registerBody, restPoses: REST_POSES, blast: blast,
     bailOut: bailOut, roomAhead: roomAhead, near: near, lyingOnRoad: lyingOnRoad, handsUp: handsUp,
     hail: hail, waiting: waiting, there: there, walkTo: walkTo, release: release,
-    board: board, alight: alight };
+    board: board, alight: alight, dress: dress };
 })();
