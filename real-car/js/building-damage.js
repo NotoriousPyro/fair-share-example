@@ -513,7 +513,7 @@ RC.buildingDamage = (function () {
 
   function settle(f) {
     shed(f);
-    if (f.wave) { f.wait = 0.2; return; }
+    if (f.wave || f.notching) { f.wait = 0.2; return; }
     var lost = [], lowest = f.storeys;
     f.bays.forEach(function (b) {
       for (var level = 0; level < b.top && level <= lowest; level++) {
@@ -854,6 +854,55 @@ RC.buildingDamage = (function () {
     work();
     f = frames.get(body);
     if (f) warp(f);
+  }
+
+  // Rotor cuts use the same triangle clipping and restoration records as
+  // collapsed bays. Limit each cut to the material around the actual strike.
+  function rotor(obj, point, normal, energy) {
+    var body = buildingOf(obj), f = frameOf(body);
+    var radius = Math.min(1.45, 0.12 + Math.sqrt(energy / 250000));
+    var at = body.worldToLocal(point.clone());
+    if (!f.notches) f.notches = [];
+    f.notches.push([at.x - radius, at.x + radius, at.y - radius * 0.55,
+      at.y + radius * 0.55, at.z - radius, at.z + radius]);
+    if (RC.impactDebris) RC.impactDebris.emit(TIMBER[body.userData.kind] ? 'timber' : 'masonry',
+      point, normal, Math.min(28, 6 + Math.sqrt(energy / 1000)));
+    straight(body, function () { blastFrame(body, point, radius + 1.6, energy); });
+    changes++;
+  }
+
+  function* notch(f, boxes) {
+    var body = f.body, meshes = [], inside = insideOf(body);
+    var inv = body.matrixWorld.clone().invert();
+    function collect(o) {
+      if (o.isMesh && !o.isInstancedMesh && !o.userData.ruin && o !== f.ruin) meshes.push(o);
+    }
+    body.traverse(collect);
+    if (inside) inside.traverse(collect);
+    for (var mesh of meshes) {
+      mesh.updateWorldMatrix(true, false);
+      var matrix = new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld);
+      var rec = f.kept.get(mesh);
+      var base = rec ? rec.base : mesh.geometry;
+      if (!base.boundingBox) base.computeBoundingBox();
+      var bound = base.boundingBox.clone().applyMatrix4(matrix);
+      if (!boxes.some(function (b) {
+        return bound.min.x < b[1] && bound.max.x > b[0] && bound.min.y < b[3] &&
+          bound.max.y > b[2] && bound.min.z < b[5] && bound.max.z > b[4];
+      })) continue;
+      var cut = yield* carve(base, matrix, boxes);
+      if (!cut) continue;
+      cut.took.dispose();
+      var saved = f.saved.find(function (s) { return s.mesh === mesh; });
+      drop(f, mesh);
+      if (!saved) f.saved.push(saved = { mesh: mesh, was: mesh.geometry });
+      else {
+        mesh.geometry.dispose();
+        if (saved.bare !== mesh.geometry) saved.bare.dispose();
+      }
+      saved.bare = cut.keep;
+      mesh.geometry = cut.keep;
+    }
   }
 
   /* The furniture of this home was moved: bent copies and the cut one of
@@ -1249,7 +1298,7 @@ RC.buildingDamage = (function () {
       drop(f, mesh);
       if (prev) {
         mesh.geometry.dispose();
-        prev.bare.dispose();
+        if (prev.bare !== mesh.geometry) prev.bare.dispose();
       } else f.saved.push(prev = { mesh: mesh, was: mesh.geometry });
       prev.bare = r.bare;
       mesh.geometry = r.geo;
@@ -1652,7 +1701,15 @@ RC.buildingDamage = (function () {
 
   function update(dt) {
     var until = performance.now() + SLICE;
+    RC.rotorStrike.update(dt);
     frames.forEach(function (f) {
+      if (!f.wave && f.notches && f.notches.length && !f.notching) {
+        f.notching = notch(f, f.notches.splice(0));
+      }
+      while (f.notching && performance.now() < until) {
+        if (f.notching.next().done) f.notching = null;
+      }
+      if (f.notching) return;
       if (f.wait > 0 && (f.wait -= dt) <= 0) straight(f.body, function () { settle(f); });
       if (f.creak > 0 && (f.creak -= dt) <= 0) straight(f.body, function () { give(f); });
       /* rooms finished, or made anew, since it was bent */
@@ -1718,7 +1775,7 @@ RC.buildingDamage = (function () {
       f.pieces.forEach(scrap);
       f.saved.forEach(function (s) {
         s.mesh.geometry.dispose();
-        s.bare.dispose();
+        if (s.bare !== s.mesh.geometry) s.bare.dispose();
         s.mesh.geometry = s.was;
       });
       if (f.ruin) remove(f.ruin);
@@ -1766,6 +1823,7 @@ RC.buildingDamage = (function () {
   }
 
   function clear() {
+    RC.rotorStrike.clear();
     rebuild();     /* first: a railing was taken before any of it fell */
     RC.models.fracturedWall.clear();
     panes.forEach(function (p) {
@@ -1780,7 +1838,7 @@ RC.buildingDamage = (function () {
     panes = [];
   }
 
-  return { prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, railingGone: railingGone, clear: clear,
+  return { rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, railingGone: railingGone, clear: clear,
     update: update, fallen: fallen, furnished: furnished, fallenAt: bayDown, footprint: footprint, holed: holed,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
 })();
