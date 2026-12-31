@@ -113,6 +113,7 @@ RC.homes = (function () {
       if (step.value) {
         var inside = home.inside = step.value;
         inside.visible = false;
+        inside.traverse(behindWalls);
         showValuables(home);
         inside.position.copy(home.shell.position);
         inside.rotation.copy(home.shell.rotation);
@@ -362,6 +363,52 @@ RC.homes = (function () {
     return x;
   }
 
+  /* Let opaque facades fill the depth buffer before shading furniture. */
+  function behindWalls(o) {
+    if (o.isMesh && !o.renderOrder) o.renderOrder = 1;
+  }
+
+  /* Furniture that projects entirely below the sill cannot be seen from
+     the street. Cache its bounds in floor coordinates before attaching
+     the group to the house. Leave hinged doors and partitions alone. */
+  function fittings(floor) {
+    floor.traverse(behindWalls);
+    var boxes = [];
+    floor.children.forEach(function (item) {
+      if (floor.userData.doors.some(function (d) { return d.object === item; })) return;
+      item.updateMatrixWorld(true);
+      item.traverse(function (mesh) {
+        if (!mesh.isMesh) return;
+        var geo = mesh.geometry;
+        if (!geo.boundingBox) geo.computeBoundingBox();
+        boxes.push({ item: mesh, box: geo.boundingBox.clone().applyMatrix4(mesh.matrixWorld) });
+      });
+    });
+    return boxes;
+  }
+
+  var streetEye = new THREE.Vector3();
+  function sightlines(home) {
+    var camera = RC.camera && RC.camera.camera;
+    if (!camera || !home.upper) return;
+    var eye = home.shell.worldToLocal(streetEye.copy(camera.position));
+    var plan = home.shell.userData.plan, x = plan.outline[1][0], z = plan.front.z;
+    var dx = Math.abs(eye.x) - x, dz = Math.abs(eye.z) - z;
+    home.upper.forEach(function (floor) {
+      if (!floor || !floor.visible) return;
+      var data = floor.userData, sill = data.windows[0][4] - 0.1;
+      var below = data.floorY + sill - eye.y;
+      var clear = home === active || below <= 0 || (dx <= 0 && dz <= 0);
+      floor.fittings.forEach(function (entry) {
+        var b = entry.box;
+        var over = b.max.y - sill;
+        entry.item.visible = clear ||
+          (dx > 0 && over * dx >= below * (x - (eye.x > 0 ? b.max.x : -b.min.x))) ||
+          (dz > 0 && over * dz >= below * (z - (eye.z > 0 ? b.max.z : -b.min.z)));
+      });
+    });
+  }
+
   /* Keep the simple upper floors until the whole stack is ready. Build
      one per frame from outside, immediately if the player takes the stairs. */
   function storeys(home) {
@@ -372,6 +419,7 @@ RC.homes = (function () {
     if (!home.upper) home.upper = [null];
     while (home.upper.length < st.levels.length) {
       var made = RC.models.upperRooms.build(home.shell.userData.plan, home.upper.length);
+      made.fittings = fittings(made);
       home.inside.add(made);
       made.updateMatrixWorld(true);
       home.upper.push(made);
@@ -758,6 +806,7 @@ RC.homes = (function () {
       var furnished = !down && !!h.inside &&
         (h === active || h.near || (door(h).angle > 0.001 && h.distance < 60));
       if (h.inside) h.inside.visible = furnished;
+      if (furnished) sightlines(h);
       if (h.shell.userData.rooms) h.shell.userData.rooms(
         down ? !RC.buildingDamage.furnished(h.shell) : !furnished,
         !(furnished && h.upper && h.upper[1] && h.upper[1].visible));
