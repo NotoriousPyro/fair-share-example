@@ -19,7 +19,9 @@ test('a captured tank stops at walls, lets its driver out on a free side and shr
   let input = { throttle: 1 }, stop = null;
   const RC = {
     car: { solidsNear: () => wall, groundHeight: () => 0, health: { state: () => 'ok', damage: (m, n) => harm.push(n) },
-      shoveVehicle: (v, dx, dz) => { shoves.push([dx, dz]); return !v.jammed; } },
+      shoveVehicle: (v, dx, dz) => { shoves.push([dx, dz]); return !v.jammed; },
+      shoveStanding: () => false },
+    knockdown: { hit() {}, update() {}, reset() {}, inHull: () => false },
     traffic, police: { roadblocks: [] },
     player: { state: { get mode() { return mode; }, pos: vec() }, touch: () => false,
       board() { mode = 'tank'; }, alight(at) { mode = 'foot'; calls.push(at); } },
@@ -66,4 +68,29 @@ test('a captured tank stops at walls, lets its driver out on a free side and shr
   assert.ok(drive.leave());
   assert.ok(calls[0].x > 0);
   assert.strictEqual(drive.reach({ x: 30, z: 0 }), null);
+});
+
+test('a tank knocks over what stands in its way and breaks timber walls', () => {
+  const box = (name, x, z, extra) => Object.assign({ x, z, cos: 1, sin: 0, hx: 0.25, hz: 0.25,
+    obj: { name, userData: {}, position: {}, quaternion: {} } }, extra);
+  const tipped = [], struck = [];
+  let rebuilt = 0;
+  const lamp = box('', 1.5, -3, {}), far = box('', 9, -3, {});
+  lamp.obj.userData.poles = far.obj.userData.poles = [];
+  const wall = box('home', 0, -3.5, { hx: 4, hz: 0.12 });
+  const RC = {
+    car: { solidsNear: () => [lamp, far, wall], refreshSolids: () => rebuilt++ },
+    world: { tipPole: (x, z) => { tipped.push([x, z]); return () => {}; } },
+    vehicleBreach: { strike: (obj, at, car, mass) => { struck.push({ obj, at, car, mass }); return 0.9; } }
+  };
+  const context = { window: { RC }, RC, THREE: { Vector3: function () { this.normalize = () => this; } } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/knockdown.js'), 'utf8'), context);
+  const hull = { x: 0, z: 0, heading: 0, hx: 1.75, hz: 3.45 };
+
+  assert.ok(context.window.RC.knockdown.hit(hull, 0.1));
+  assert.deepStrictEqual(tipped, [[1.5, -3]], 'the pole under the hull, not the far one');
+  assert.strictEqual(rebuilt, 1);
+  assert.strictEqual(struck[0].obj, wall.obj);
+  assert.ok(struck[0].car.vz < -4, 'breaks it even from a crawl');
+  assert.ok(Math.abs(struck[0].at.z + 3.38) < 0.01 && struck[0].mass > 30000);
 });

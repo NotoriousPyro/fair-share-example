@@ -351,6 +351,7 @@ RC.car = (function () {
     var we = new THREE.Euler();
     world.traverse(function (o) {
       var hx = 0, hz = 0;
+      if (o.userData && o.userData.down) return;       /* knockdown.js */
       if (o.userData && Array.isArray(o.userData.poles)) {
         /* Lamps and signs can share a mesh. Each pole record gives
            the world coordinates of one solid base. */
@@ -899,6 +900,7 @@ RC.car = (function () {
       var at = signalPosts.instanceMatrix.array;
       for (var i = 0; i < signalPosts.count; i++) {
         var x = at[i * 16 + 12], z = at[i * 16 + 14];
+        if (at[i * 16 + 5] < 0.99) continue;          /* knocked over */
         if (Math.abs(x - x0) > reach + POLE_HALF ||
             Math.abs(z - z0) > reach + POLE_HALF) continue;
         add({ x: x, z: z, cos: 1, sin: 0, hx: POLE_HALF, hz: POLE_HALF, key: x + ',' + z });
@@ -1090,6 +1092,24 @@ RC.car = (function () {
     v.swerve = old[1];
     if (v.turn) v.turn.u = old[2];
     return false;
+  }
+
+  /* A tank among the cars nobody drives: push(x, z, mesh) says how far one
+     of them is moved. True when one cannot be. */
+  function shoveStanding(push) {
+    var stuck = false;
+    roster.forEach(function (r) {
+      if (records.get(r.mesh) !== r || r.block || !r.mesh.parent ||
+          dynamicStatics.some(function (d) { return d.mesh === r.mesh; }) ||
+          (RC.traffic.wrecks || []).some(function (w) { return w.mesh === r.mesh; })) return;
+      var by = push(r.x, r.z, r.mesh);
+      if (!by) return;
+      if (r.parked && !(RC.player && RC.player.loosen(r.mesh))) { stuck = true; return; }
+      r.parked = false;
+      if (!shoveVehicle(r, by.x, by.z, 0)) stuck = true;
+      else r.mesh.position.y = groundHeight(r.x, r.z);
+    });
+    return stuck;
   }
 
   /* A hit gave a vehicle the motion of body b: it slides on by that. */
@@ -3601,6 +3621,8 @@ RC.car = (function () {
     /* a vehicle that still slides from a crash */
     sliding: function (mesh) { return skidding.some(function (v) { return v.mesh === mesh; }); },
     solidsNear: solidsNear,
+    refreshSolids: function () { if (obstacles) buildObstacles(); },
+    shoveStanding: shoveStanding,
     blast: blast,
     addDynamicStatic: addDynamicStatic,
     removeDynamicStatic: removeDynamicStatic,
