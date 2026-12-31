@@ -54,9 +54,13 @@ RC.melee = (function () {
     return player;
   }
 
+  function standing() {
+    return !!(RC.player && RC.player.state.mode === 'foot' && !RC.player.down && !RC.arrest.active);
+  }
+
+  /* fights stay out of doors */
   function onFoot() {
-    return !!(RC.player && RC.player.state.mode === 'foot' && !RC.player.down &&
-      !(RC.homes && (RC.homes.active || RC.homes.busy)) && !RC.arrest.active);
+    return standing() && !(RC.homes && (RC.homes.active || RC.homes.busy));
   }
 
   function attack(who, kind) {
@@ -311,9 +315,13 @@ RC.melee = (function () {
     var input = RC.combatInput.consume();
     if (!onFoot()) {
       me.challenge = null;
-      me.poses.stop();
       me.guardSince = null;
       while (opponents.length) release(opponents[0]);
+      /* indoors there is nobody to fight, but a held guard still shows */
+      if (standing() && input.guard) {
+        me.poses.guard(true);
+        me.poses.update(dt);
+      } else me.poses.stop();
       return;
     }
     /* Only a melee knockout drains balance to zero. Leave other falls
