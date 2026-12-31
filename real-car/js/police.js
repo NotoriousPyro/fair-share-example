@@ -1044,7 +1044,8 @@ RC.police = (function () {
         roadblocks.push(rb);
         return rb;
       },
-      unblock: removeRoadblock };
+      unblock: removeRoadblock,
+      unseen: function (rb) { return roadblockUnseen(rb, pp); } };
   }
 
   function removeRoadblock(rb) {
@@ -2327,6 +2328,8 @@ RC.police = (function () {
     } else if (v.directDetour) {
       v.directDetour = null;   /* only intercept mode detours */
     }
+    var miss = RC.stingers && RC.stingers.around(v);
+    if (miss) { targetX = miss.x; targetZ = miss.z; }
     var dx = targetX - v.x, dz = targetZ - v.z;
     var targetDistance = Math.sqrt(dx * dx + dz * dz);
     var current = Math.atan2(-v.fx, -v.fz);
@@ -2811,7 +2814,7 @@ RC.police = (function () {
           endPass(v);
           continue;
         }
-      } else if (v.turn || !inTheWay(v, pp)) {
+      } else if (v.turn || !inTheWay(v, pp) && !(RC.stingers && RC.stingers.ahead(v))) {
         endPass(v);
         continue;
       }
