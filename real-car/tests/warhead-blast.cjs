@@ -55,3 +55,27 @@ const floors = scene.children.filter(o => o.name === 'blast-puffs' && o.geometry
   .flatMap(o => Array.from({ length: o.geometry.instanceCount }, (_, i) => o.geometry.attributes.shape.getW(i)));
 assert.ok(floors.length && floors.every(floor => floor === 5), 'the puffs know the ground: ' + floors.slice(0, 4));
 console.log('Blast dust: thins out at the ground.');
+
+/* a LAN friend's own blast harms him and his car, and nothing else */
+RC.blast.reset();
+RC.car.groundHeight = () => 0;
+const hurt = [], dented = [];
+const mine = new THREE.Group();
+mine.position.set(0, 0, -40);
+RC.car.mesh = mine;
+RC.car.health = { damage: (mesh, amount) => dented.push([mesh === mine, Math.round(amount)]) };
+RC.car.blast = () => assert.fail('the other cars are the host\'s');
+RC.buildingDamage.blast = () => assert.fail('so are the walls');
+RC.camera = { shake() {} };
+RC.weapons = { playerBlastHarm: distance => hurt.push(Math.round(distance)) };
+RC.player = { state: { mode: 'foot', pos: new THREE.Vector3(30, 0, 0) }, props: [] };
+const friend = age => {
+  RC.blast.witness({ x: 0, y: 1, z: 0 }, age);
+  for (let frame = 0; frame < 300; frame++) RC.blast.update(1 / 60);
+};
+friend(0);
+assert.deepEqual(hurt, [30]);
+assert.deepEqual(dented, [[true, 137]]);
+friend(40);
+assert.equal(hurt.length + dented.length, 2, 'one who comes late is not harmed');
+console.log('Warhead for a LAN friend: harms him and his own car.');

@@ -9,6 +9,7 @@
  *   opts.owner  'player' when he set it off: the police hear of it once
  *   opts.chain  the chain of the blast that set this one off, if any
  *   opts.source a car that blows up: it has its own fireball and takes no harm
+ * RC.blast.witness(at, age) -> a LAN guest's share of the host's warhead
  * RC.blast.clear(from, to) -> true with no building between the two points
  * RC.blast.update(dt), RC.blast.reset() */
 window.RC = window.RC || {};
@@ -491,12 +492,39 @@ RC.blast = (function () {
     }
   }
 
+  function harmPlayer(at, kind, reached) {
+    var ps = RC.player && RC.player.state;
+    if (ps && RC.app.getState() !== 'dead' && RC.weapons && RC.weapons.playerBlastHarm) {
+      var p = playerAt();
+      if (reached(p)) RC.weapons.playerBlastHarm(apart(p, at), at, kind.radius);
+    }
+  }
+
+  /* his own car, one he stepped out of and one he has taken */
+  function harmCars(at, kind, reached) {
+    var ps = RC.player && RC.player.state, cars = [RC.car.mesh];
+    ((RC.player && RC.player.props) || []).forEach(function (p) { if (p.kind === 'own') cars.push(p.mesh); });
+    if (ps && ps.mode === 'driving' && ps.car) cars.push(ps.car.mesh);
+    cars.forEach(function (mesh, i) {
+      if (!mesh || !mesh.visible || cars.indexOf(mesh) !== i) return;
+      var p = mesh.position;
+      var middle = { x: p.x, y: RC.car.groundHeight(p.x, p.z) + 0.8, z: p.z };
+      if (reached(middle)) RC.car.health.damage(mesh, kind.cars * (1 - apart(middle, at) / kind.radius));
+    });
+  }
+
   /* The ring of the blast from inner to outer m. */
   function harm(e, inner, outer) {
     var at = e.at, kind = e.kind;
     function reached(p) {
       var d = apart(p, at);
       return d >= inner && d < outer && clear(at, p);
+    }
+    /* a guest's share: himself and his own car, the rest is the host's */
+    if (e.own) {
+      harmPlayer(at, kind, reached);
+      harmCars(at, kind, reached);
+      return;
     }
     var harmed = [];
     if (RC.pedestrians && RC.pedestrians.blast) {
@@ -506,11 +534,7 @@ RC.blast = (function () {
     if (RC.car.blast) {
       RC.car.blast(at, kind.radius, outer, kind.cars, kind.push, e.source, e.chain, reached);
     }
-    var ps = RC.player && RC.player.state;
-    if (ps && RC.app.getState() !== 'dead' && RC.weapons && RC.weapons.playerBlastHarm) {
-      var p = playerAt();
-      if (reached(p)) RC.weapons.playerBlastHarm(apart(p, at), at, kind.radius);
-    }
+    harmPlayer(at, kind, reached);
     /* Walls and furniture take the blow as it fades over the whole reach:
        faded out at a stage's own edge it would spare what stands nearest. */
     if (RC.buildingDamage && RC.buildingDamage.blast) {
@@ -539,13 +563,7 @@ RC.blast = (function () {
     if (kind.stages && RC.warheadEffects) RC.warheadEffects.start(at, kind.stages);
     if (kind.stages && RC.warheadWave) RC.warheadWave.start(at);
     sensed(at, kind, own);
-    var stages = kind.stages || [[0, kind.radius]], inner = 0;
-    stages.forEach(function (stage) {
-      pending.push({ at: at, kind: kind, chain: chain, source: opts.source || null,
-        inner: inner, outer: stage[1], wait: stage[0] });
-      inner = stage[1];
-    });
-    while (pending.length > MAX_PENDING) pending.shift();
+    stages(at, kind, { chain: chain, source: opts.source });
     return chain;
   }
 
@@ -558,8 +576,20 @@ RC.blast = (function () {
       show(at, kind, false);
       if (RC.warheadEffects) RC.warheadEffects.start(at, kind.stages);
       sensed(at, kind, false);
+      stages(at, kind, { own: true });
     }
     if (RC.warheadWave) RC.warheadWave.start(at, true, age);
+  }
+
+  /* The rings it goes out in, each in its own time. */
+  function stages(at, kind, e) {
+    var inner = 0;
+    (kind.stages || [[0, kind.radius]]).forEach(function (stage) {
+      pending.push({ at: at, kind: kind, chain: e.chain, source: e.source || null, own: e.own,
+        inner: inner, outer: stage[1], wait: stage[0] });
+      inner = stage[1];
+    });
+    while (pending.length > MAX_PENDING) pending.shift();
   }
 
   function update(dt) {
