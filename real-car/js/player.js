@@ -92,6 +92,8 @@ RC.player = (function () {
   var FLEE_SPEED = 3.6;        /* m/s, a jacked driver running away */
   var FLEE_TIME = 6;           /* s a fleeing driver stays visible */
   var EXIT_MAX_SPEED = 1.2;    /* m/s — step out only when nearly still */
+  var HOLD = 250;              /* ms: a longer press stops the car first */
+  var STOPPED = 0.2;           /* m/s */
   var FOOT_GROUND_LERP = 14;   /* 1/s — stand on the ground over a few frames */
 
   var scene = null;
@@ -694,14 +696,152 @@ RC.player = (function () {
       var st = (RC.app && typeof RC.app.getState === 'function') ?
         RC.app.getState() : 'play';
       if (st !== 'play') return;
-      act();
+      if (atWheel()) press();
+      else act();
     });
+    window.addEventListener('keyup', function (e) {
+      if (enterKeys().indexOf(e.code) !== -1) release();
+    });
+    window.addEventListener('blur', function () { pressed = 0; });
   }
+
+  /* ---- leaving a car: a tap jumps out, a hold stops it first ---- */
+
+  var pressed = 0;       /* when the key or button went down at the wheel */
+  var stopping = false;  /* a hold has been seen: braking to a halt */
+  var bail = null;       /* { run, mesh, side, out } while he jumps */
+
+  function atWheel() {
+    return state.mode === 'driving' && !(RC.flight && RC.flight.active()) && !RC.vehicleEntry.active;
+  }
+
+  function press() {
+    if (!stopping) pressed = performance.now();
+  }
+
+  function release() {
+    if (!pressed) return;
+    var held = performance.now() - pressed;
+    pressed = 0;
+    if (!atWheel() || RC.app.getState() !== 'play') return;
+    if (held >= HOLD) stopping = true;
+    else if (Math.abs(RC.car.state.speed) <= EXIT_MAX_SPEED) act();
+    else jump();
+  }
+
+  /* a hold is latched as soon as it is long enough */
+  function watchHold() {
+    if (pressed && performance.now() - pressed >= HOLD) {
+      pressed = 0;
+      stopping = true;
+    }
+    if (stopping && Math.abs(RC.car.state.speed) <= STOPPED) {
+      stopping = false;
+      act();
+    }
+  }
+
+  /* What the car gets from the pedals: his, or the brakes while stopping. */
+  function pilot(input) {
+    if (!stopping || state.mode !== 'driving') return input;
+    var back = RC.car.state.speed < -STOPPED;
+    return { steer: input.steer, throttle: back ? 1 : 0, brake: back ? 0 : 1 };
+  }
+
+  function carMesh() { return (state.car && state.car.mesh) || RC.car.mesh; }
+
+  function jump() {
+    if (RC.arrest.holding && !atFreeCruiser()) return;
+    var mesh = carMesh(), body = rig && figure ? { rig: rig, figure: figure } : null;
+    var h = RC.car.state.heading, v = RC.car.state.speed;
+    var velocity = new THREE.Vector3(-Math.sin(h) * v, 0, -Math.cos(h) * v);
+    var cockpit = RC.camera.getMode();
+    RC.camera.setMode('chase');
+    if (mesh !== RC.car.mesh) RC.car.mesh.visible = false;
+    mesh.visible = true;
+    mesh.position.copy(RC.car.state.pos);
+    mesh.rotation.y = h;
+    var run = body && !RC.vehicleRoll.lie(mesh) &&
+      RC.bailout.start(mesh, body, { side: -1, velocity: velocity });
+    if (!run) {   /* a bike has no door */
+      RC.camera.setMode(cockpit);
+      tell(isTouchDevice() ? 'Hold Exit to stop first' : 'Hold F to stop first');
+      return;
+    }
+    clearCrouch();
+    releaseGrip();
+    RC.weapons.cancelFire();
+    modeBeforeExit = cockpit;
+    state.mode = 'bail';
+    bail = { run: run, mesh: mesh, out: false, hurt: false };
+    syncTouchButton(false);
+  }
+
+  /* He is off the seat: the car is left, and rolls on by itself. */
+  function abandon(released) {
+    var h = RC.car.state.heading, v = RC.car.state.speed, mesh = bail.mesh;
+    var keep = modeBeforeExit;
+    bail.out = true;
+    state.mode = 'driving';
+    RC.car.state.speed = 0;
+    exit(released.side, { stand: { x: released.position.x, z: released.position.z }, out: 0 });
+    state.mode = 'bail';
+    modeBeforeExit = keep;
+    RC.car.coast(mesh, -Math.sin(h) * v, -Math.cos(h) * v);
+  }
+
+  function updateBail(dt) {
+    var driven = bail.mesh;
+    if (!bail.out && driven !== RC.car.mesh) {
+      driven.position.copy(RC.car.state.pos);
+      driven.rotation.y = RC.car.state.heading;
+    }
+    var now = bail.run.update(dt);
+    if (now.released && !bail.out) abandon(bail.run.release);
+    if (!bail.out) {
+      RC.camera.update(dt, RC.car.state);
+      return;
+    }
+    state.pos.set(now.x, 0, now.z);
+    state.heading = now.heading;
+    state.speed = now.speed;
+    footY = groundAt(now.x, now.z);
+    RC.camera.update(dt, { pos: state.pos, heading: now.heading, speed: now.speed });
+    /* what the road takes out of him, by how fast he meets it */
+    if (now.phase === 'roll' && !bail.hurt) {
+      bail.hurt = true;
+      if (!(RC.cheats && RC.cheats.invincible)) {
+        RC.satnavHealth.hurt(Math.max(0, now.speed - 4) * 3);
+      }
+    }
+    if (bail && now.phase === 'done') endBail();
+  }
+
+  function endBail() {
+    bail.run.stop();
+    var out = bail.out;
+    bail = null;
+    if (!out) { state.mode = 'driving'; return; }
+    state.mode = 'foot';
+    state.speed = 0;
+    showFigure(true);
+    figure.position.set(state.pos.x, footY, state.pos.z);
+    figure.rotation.set(0, state.heading, 0, 'XYZ');
+    poseLimbs(0, 0, 0, 0, 0);
+    syncTouchButton(false);
+  }
+
+  /* Blown up while he is still in his seat: he goes up with the car. */
+  window.addEventListener('rc:vehicle-destroyed', function (e) {
+    if (bail && !bail.out && e.detail.mesh === bail.mesh) endBail();
+  });
 
   /* What the enter key and the phone button do right now: { text, run },
      or null on foot with nothing in reach. A door comes before a car. */
   function action() {
     if (state.mode === 'driving') return { text: 'Exit', run: exit };
+    if (state.mode === 'passenger') return { text: 'Exit', run: RC.lanVehicles.leave };
+    if (state.mode === 'bail') return null;
     if (state.mode === 'tank') return { text: 'Exit', run: RC.tankDrive.leave };
     if (fall || !state.pos || (RC.flight && RC.flight.active())) return null;
     var bunker = RC.armyBunker.action(state.pos);
@@ -712,6 +852,8 @@ RC.player = (function () {
     }
     var steal = RC.tankEntry && RC.tankEntry.reach(state.pos);
     if (steal) return steal;
+    var ride = RC.lanVehicles && RC.lanVehicles.reach(state.pos);
+    if (ride) return ride;
     var armour = RC.tankDrive && RC.tankDrive.reach(state.pos);
     if (armour) return armour;
     return nearestCar() ? { text: 'Enter', run: enter } : null;
@@ -764,6 +906,30 @@ RC.player = (function () {
         modeBeforeExit = t.camera;
       }
     });
+    syncTouchButton(false);
+  }
+
+  /* Into and out of another player's car (lan/vehicles.js). */
+  function ride() {
+    clearCrouch();
+    releaseGrip();
+    RC.weapons.cancelFire();
+    state.mode = 'passenger';
+    state.car = null;
+    state.speed = 0;
+    showFigure(false);
+    syncTouchButton({ text: 'Exit' });
+  }
+
+  function unride(pos, heading) {
+    state.mode = 'foot';
+    place(pos, heading);
+    showFigure(true);
+    if (figure) {
+      figure.position.set(pos.x, footY, pos.z);
+      figure.rotation.set(0, heading, 0);
+    }
+    if (contactShadow) contactShadow.position.set(pos.x, footY + 0.015, pos.z);
     syncTouchButton(false);
   }
 
@@ -820,10 +986,21 @@ RC.player = (function () {
       (rect.y * 100) + '%;width:' + (rect.w * 100) + '%;height:' + (rect.h * 100) +
       '%;z-index:12;background:rgba(10,12,16,0.72);color:#f2f2ee;border:1px solid ' +
       'rgba(255,255,255,0.25);border-radius:10px;font:bold 16px sans-serif;' +
-      'touch-action:manipulation;';
+      'touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;';
+    /* at the wheel the button is held or tapped like the key; its click
+       is then already dealt with */
+    var fingered = false;
+    touchBtn.addEventListener('pointerdown', function () {
+      fingered = atWheel() && RC.app.getState() === 'play';
+      if (fingered) press();
+    });
+    touchBtn.addEventListener('pointerup', release);
+    touchBtn.addEventListener('pointercancel', function () { pressed = 0; });
+    touchBtn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     touchBtn.addEventListener('click', function () {
       var st = (RC.app && typeof RC.app.getState === 'function') ?
         RC.app.getState() : 'play';
+      if (fingered) { fingered = false; return; }
       if (st !== 'play') return;
       act();
     });
@@ -1375,6 +1552,9 @@ RC.player = (function () {
 
   function restoreRound() {
     RC.vehicleEntry.cancel();
+    if (bail) { bail.run.stop(); bail = null; }
+    pressed = 0;
+    stopping = false;
     endFall();
     if (RC.homes) RC.homes.clear();
     if (RC.burglary) RC.burglary.clear();
@@ -1970,6 +2150,15 @@ RC.player = (function () {
     if (RC.hospital) RC.hospital.update(scene, state, dt);
     restock(dt);
 
+    if (bail) {
+      updateBail(dt);
+      updateFleers(dt);
+      return;
+    }
+    /* before the trip below: a stop may open the door in this very frame */
+    if (state.mode === 'driving') watchHold();
+    else pressed = 0, stopping = false;
+
     if (RC.vehicleEntry.active) {
       if (fall || RC.vehicleEntry.blockedByArrest()) RC.vehicleEntry.cancel();
       else {
@@ -2002,7 +2191,7 @@ RC.player = (function () {
       }
       RC.tankEntry.hint();
     }
-    if (state.mode === 'tank') {
+    if (state.mode === 'passenger' || state.mode === 'tank') {
       updateFleers(dt);
       syncTouchButton({ text: 'Exit' });
       return;
@@ -2293,6 +2482,7 @@ RC.player = (function () {
     atFreeCruiser: atFreeCruiser,
     exit: exit,
     update: update,
+    pilot: pilot,
     reset: reset,
     syncTouchButton: syncTouchButton,
     poseArrest: poseArrest,
@@ -2320,6 +2510,8 @@ RC.player = (function () {
       return !!((RC.homes && RC.homes.active) || (RC.tankEntry && RC.tankEntry.active) || action());
     },
     place: place,
+    ride: ride,
+    unride: unride,
     board: board,
     alight: alight,
     loosen: loosen,
