@@ -739,6 +739,10 @@ RC.weapons = (function () {
       try { RC.audio.crash(0.4 + 0.6 * intensity); } catch (e) {}
     }
     var ps = RC.player && RC.player.state;
+    /* a wound is a shot, the rest a blast; a car's body takes most of one */
+    if (RC.satnavHealth) {
+      RC.satnavHealth.hurt(intensity * (wound ? 25 : ps && ps.mode === 'driving' ? 35 : 110));
+    }
     if (!ps || ps.mode !== 'foot' || !ps.pos || !scene) return;
     /* On foot the figure is visible: blood at the wound, spray and a
        ground pool, the same effect kinds person hits use. */

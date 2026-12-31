@@ -364,6 +364,7 @@ RC.player = (function () {
         var impact = (vx * px + vz * pz) / Math.hypot(px, pz);
         if (impact >= 2.6) {
           knockDown(vx, vz, Math.min(1, impact / 14));
+          if (RC.satnavHealth) RC.satnavHealth.hurt(impact * 4);
           return;
         }
       }

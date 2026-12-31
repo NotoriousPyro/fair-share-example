@@ -393,6 +393,7 @@ RC.melee = (function () {
           hit.point.z - me.root.position.z) > 0.4) return;
       var away = land(o, me, hit.kind);
       o.since = clock;
+      if (RC.satnavHealth) RC.satnavHealth.hurt(hit.kind === 'kick' ? 7 : 4);
       if (me.health <= 0) {
         me.guardSince = null;
         me.poses.stop();
