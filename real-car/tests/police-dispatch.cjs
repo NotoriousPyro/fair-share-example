@@ -37,4 +37,12 @@ assert.equal(dispatch.pending(), 0);
 dispatch.order(3, 2, 0);
 dispatch.trim(1);
 assert.equal(dispatch.pending(), 1);
+/* after somebody on foot: stay on the roads across town, leave them for a
+   straight run only from close by or from the road beside him */
+const walker = { x: -450, z: -450 }, road = { dist: 50, point: { x: -400, z: -450 } };
+const leaves = (car, on = road) => dispatch.leaveRoad(car, walker, on, 4, 40, 45);
+assert.equal(leaves({ x: -150, z: -450 }), false, 'not straight through town');
+assert.equal(leaves({ x: -400, z: -430 }), true, 'from the road beside him');
+assert.equal(leaves({ x: -450, z: -410 }), true, 'close by');
+assert.equal(leaves({ x: -400, z: -450 }, { dist: 2, point: road.point }), false, 'he is on the pavement, 50 m on');
 console.log('Patrols leave remote posts after a delay, sooner when it is serious.');

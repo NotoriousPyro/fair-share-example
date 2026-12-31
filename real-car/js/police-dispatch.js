@@ -4,7 +4,7 @@
  * cars; this only says when and from where.
  *
  * RC.policeDispatch = { order(count, stars, now), pending(), trim(count),
- *                       reset(), update(now, world) }
+ *                       reset(), update(now, world), leaveRoad(...) }
  * world: { graph, scene {x,z}, player {x,z}, seen(x, z), spawn(nodeId) }
 10 */
 window.RC = window.RC || {};
@@ -79,6 +79,17 @@ RC.policeDispatch = (function () {
     queue[0] = now + 1;                /* nobody can set out: ask again */
   }
 
-  return { order: order, trim: trim, reset: reset, update: update,
+  /* A car after somebody on foot keeps to the roads until it is close (near
+     m), or he is off the road and it is within commit m of him or of the
+     road beside him: a straight line from across town ends in a house.
+     road: { dist from him, point }, limit: m beyond which he is off it */
+  function leaveRoad(car, walker, road, limit, near, commit) {
+    var d = Math.hypot(car.x - walker.x, car.z - walker.z);
+    if (d < near) return true;
+    return road.dist > limit &&
+      (d < commit || Math.hypot(car.x - road.point.x, car.z - road.point.z) < commit);
+  }
+
+  return { leaveRoad: leaveRoad, order: order, trim: trim, reset: reset, update: update,
     pending: function () { return queue.length; } };
 })();

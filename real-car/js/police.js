@@ -1903,7 +1903,7 @@ RC.police = (function () {
       var off, farOffroad = false, visible = false, nearArrest = false;
       if (foot) {
         /* close to a walker the cruiser leaves its lane, on the road too */
-        off = nr.dist > limit || d2 < FOOT_DIRECT * FOOT_DIRECT;
+        off = RC.policeDispatch.leaveRoad(v, pp, nr, limit, FOOT_DIRECT, DRIVE_DIRECT);
       } else {
         /* Use a clear approach from the verge, out of a queue or
            from a wrong-way leg. Keep sight of the driver through
