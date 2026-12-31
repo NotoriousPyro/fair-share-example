@@ -676,12 +676,32 @@ RC.buildingDamage = (function () {
 
   function overloaded(w) { return live(w) && w.stress >= 1; }
 
+  /* A ground wall that fails under its load is no longer in anybody's way,
+     so it has to be seen to go: it is taken out of the house with a torn
+     edge, windows and all, and the lintel stays. */
+  function burst(f, w) {
+    var body = f.body, x = (w.ax + w.bx) / 2, z = (w.az + w.bz) / 2;
+    var gap = w.nx ? { x0: x - 0.5, x1: x + 0.5, z0: Math.min(w.az, w.bz), z1: Math.max(w.az, w.bz) } :
+      { x0: Math.min(w.ax, w.bx), x1: Math.max(w.ax, w.bx), z0: z - 0.5, z1: z + 0.5 };
+    (f.notches = f.notches || []).push.apply(f.notches, ragged(gap, !w.nx, body.userData.floorY || 0.3));
+    if (!RC.impactDebris) return;
+    var kind = body.name === 'home' && TIMBER[body.userData.kind] ? 'timber' : 'masonry';
+    var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld);
+    [0.25, 0.75].forEach(function (t) {
+      var at = body.localToWorld(new THREE.Vector3(w.ax + (w.bx - w.ax) * t, 0.8, w.az + (w.bz - w.az) * t));
+      RC.impactDebris.emit(kind, at, out, 14);
+    });
+  }
+
   function give(f) {
     var through = f.walls.filter(overloaded);
     through.forEach(function (w) {
       w.broken = true;
       breakThrough(f, w);
+      if (!w.level && !holds(f.body)) burst(f, w);
     });
+    /* rooms already open to view lose their side of it too */
+    if (f.ruin && through.some(function (w) { return !w.level; })) buildRuin(f);
     /* what is solid changed with it: the car and the walker look again */
     if (through.length) f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
     settle(f);
