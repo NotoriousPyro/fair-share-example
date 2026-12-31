@@ -139,10 +139,6 @@ RC.police = (function () {
   var ROADBLOCK_COOLDOWN = [20, 12]; /* s between attempts, by stars minus ROADBLOCK_STARS */
   var ROADBLOCK_CHANCE = [0.7, 0.98]; /* chance a due attempt places cars */
   var ROADBLOCK_CARS = [1, 2];  /* cars per attempt: player's half, then both halves */
-  var ROADBLOCK_LIFE = 40;    /* s a block stands before its cars leave */
-  var ROADBLOCK_PASS = 60;    /* m behind the player before its cars leave */
-  var ROADBLOCK_UNSEEN = 260; /* m from the player before its cars may leave ahead */
-  var ROADBLOCK_GONE = 450;   /* m from the player at which a block is dropped */
   var ROADBLOCK_OFFSET = 3;   /* m from the centerline a block car's center sits */
   var WHEELBASE = 2.7;        /* m between the axles of a cruiser */
   var REAR_AXLE = 1.35;       /* m from its middle back to the axle that does not steer */
@@ -364,7 +360,7 @@ RC.police = (function () {
   function onFoot() {
     if (friend()) return true;
     var ps = RC.player && RC.player.state;
-    return !!(ps && ps.mode === 'foot' && ps.pos);
+    return !!(ps && (ps.mode === 'foot' || ps.mode === 'tank') && ps.pos);
   }
 
   function playerPos() {
@@ -386,6 +382,7 @@ RC.police = (function () {
   function catchable() {
     if (!friend() && RC.homes && RC.homes.active) return false;   /* nobody follows him indoors */
     if (RC.armyBunker.inside(playerPos())) return false;
+    if (!friend() && RC.player.state.mode === 'tank') return false;   /* nobody drags him out of it */
     return onFoot() || playerSpeed() * 3.6 <= CATCH_KMH;
   }
 
@@ -651,7 +648,7 @@ RC.police = (function () {
     var remote = seat !== 1 && RC.lanPopulation && RC.lanPopulation.suspect(seat);
     if (seat !== 1 && !remote) return false;
     var ps = RC.player.state, foot = ps.mode === 'foot';
-    var pos = remote ? remote.pos : foot ? ps.pos : RC.car.state.pos;
+    var pos = remote ? remote.pos : ps.mode !== 'driving' ? ps.pos : RC.car.state.pos;
     if (!pos) return false;
     var x = Number.isFinite(d.x) ? d.x : pos.x;
     var z = Number.isFinite(d.z) ? d.z : pos.z;
@@ -880,12 +877,26 @@ RC.police = (function () {
       for (var i = 0; i < cruisers.length; i++) {
         var v = cruisers[i];
         if (state.wanted && !responding(v)) continue;
+        /* its officer is on foot and needs it to walk back to */
+        if (v.officerOut && v.officerOut.car === v) {
+          v.standDown = !state.wanted;
+          continue;
+        }
         var dx = pp ? v.x - pp.x : 0, dz = pp ? v.z - pp.z : 0;
         var d = dx * dx + dz * dz;
         if (d > worstD) { worstD = d; worst = v; }
       }
       if (!worst) break;
       removeCruiser(worst);
+    }
+  }
+
+  /* A car kept for its officer goes once he is in and nobody looks. */
+  function retireStoodDown() {
+    for (var i = cruisers.length - 1; i >= 0; i--) {
+      var v = cruisers[i];
+      if (state.wanted) v.standDown = false;
+      else if (v.standDown && !v.officerOut && !inView(v.x, v.z)) removeCruiser(v);
     }
   }
 
@@ -981,7 +992,7 @@ RC.police = (function () {
     var V = RC.models && RC.models.vehicles;
     if (!V || typeof V.cruiser !== 'function' || !scene) return false;
     var spot = roadblockSpot(pp);
-    if (!spot) return false;
+    if (!spot || !RC.roadblockLifetime.room(roadblocks, spot)) return false;
     var idx = Math.max(0, Math.min(ROADBLOCK_CARS.length - 1,
       state.wanted - ROADBLOCK_STARS));
     var cars = ROADBLOCK_CARS[idx];
@@ -1004,7 +1015,8 @@ RC.police = (function () {
       roadblocks.push({
         mesh: mesh, x: px, z: pz,
         fx: spot.fx, fz: spot.fz,
-        born: time, phase: rand()
+        born: time, phase: rand(),
+        aside: cars === 2 ? { x: rx * s, z: rz * s, gone: 0 } : null
       });
       placed++;
     }
@@ -1036,14 +1048,11 @@ RC.police = (function () {
     while (roadblocks.length) removeRoadblock(roadblocks[0]);
   }
 
-  /* True when the player cannot see the block car go: far off, or
-     behind the car. */
+  /* may its cars leave: see js/roadblock-lifetime.js */
   function roadblockUnseen(rb, pp) {
-    var dx = rb.x - pp.x, dz = rb.z - pp.z;
-    var d2 = dx * dx + dz * dz;
-    if (d2 > ROADBLOCK_UNSEEN * ROADBLOCK_UNSEEN) return true;
-    var f = playerForward();
-    return d2 > ROADBLOCK_PASS * ROADBLOCK_PASS && dx * f.x + dz * f.z < 0;
+    var others = RC.lanPopulation ? RC.lanPopulation.watchers() : [];
+    return RC.roadblockLifetime.removable(rb, [pp].concat(others), cruisers,
+      state.wanted >= ROADBLOCK_STARS);
   }
 
   /* Attempts while the stars are high enough: let old, passed or called
@@ -1053,20 +1062,12 @@ RC.police = (function () {
     var on = state.wanted >= ROADBLOCK_STARS;
     for (var i = roadblocks.length - 1; i >= 0; i--) {
       var rb = roadblocks[i];
-      var dx = pp.x - rb.x, dz = pp.z - rb.z;
-      var past = dx * rb.fx + dz * rb.fz > 0;
-      var done = !on || past || time - rb.born > ROADBLOCK_LIFE;
-      /* it stays while any player still has to get by it */
-      var others = RC.lanPopulation ? RC.lanPopulation.watchers() : [];
       if (rb.stinger) continue;   /* js/stingers.js takes its own away */
-      var waiting = others.some(function (w) { return Math.hypot(w.x - rb.x, w.z - rb.z) < 60; });
-      if (!waiting && (dx * dx + dz * dz > ROADBLOCK_GONE * ROADBLOCK_GONE ||
-          (done && roadblockUnseen(rb, pp)))) {
-        removeRoadblock(rb);
-      }
+      if (roadblockUnseen(rb, pp)) removeRoadblock(rb);
+      else RC.roadblockLifetime.open(rb, pp, cruisers, dt);
     }
     if (!on) { roadblockTimer = 0; return; }
-    if (roadblocks.length || (RC.stingers && RC.stingers.busy())) return;
+    if (!RC.roadblockLifetime.due(roadblocks, pp, time) || (RC.stingers && RC.stingers.busy())) return;
     roadblockTimer -= dt;
     if (roadblockTimer > 0) return;
     var idx = Math.max(0, Math.min(ROADBLOCK_COOLDOWN.length - 1,
@@ -3219,7 +3220,7 @@ RC.police = (function () {
         allFar = false;
       }
     }
-    if (footOfficers.some(function (f) { return !f.officerDown && footGap(f, pp) < FOOT_NEAR; })) allFar = false;
+    if (footOfficers.some(function (f) { return !f.officerDown && !f.leaving && footGap(f, pp) < FOOT_NEAR; })) allFar = false;
     /* Distance alone is not an escape: a cruiser must first have come
        within range, otherwise a distant spawn clears the star untouched.
        With no cruiser left, or none arriving in time, the star still
@@ -3796,7 +3797,7 @@ RC.police = (function () {
       var f = seat === 1 ? null : RC.lanPopulation && RC.lanPopulation.suspect(seat);
       if (seat !== 1 && !f) return;
       var ps = RC.player.state, foot = f ? f.foot : ps.mode === 'foot';
-      var pos = f ? f.pos : foot ? ps.pos : RC.car.state.pos;
+      var pos = f ? f.pos : ps.mode !== 'driving' ? ps.pos : RC.car.state.pos;
       var car = !f && !foot ? suspectCar() : null;
       var point = pos.clone();
       point.y += f && f.crouch ? 0.8 : foot ? 1.3 : 1;
@@ -4044,6 +4045,14 @@ RC.police = (function () {
     while (footOfficers.length) disposeOfficer(footOfficers.pop().root);
   }
 
+  /* where one stands to get back into the car, on the side he is on */
+  function doorOf(f) {
+    var v = f.car, h = v.mesh.rotation.y, size = v.mesh.userData.size;
+    var out = (size ? size.x / 2 : LEFT_CAR_X) + 0.6;
+    var side = (f.x - v.x) * Math.cos(h) - (f.z - v.z) * Math.sin(h) > 0 ? 1 : -1;
+    return { x: v.x + side * Math.cos(h) * out, z: v.z - side * Math.sin(h) * out };
+  }
+
   function footGap(f, pp) { return Math.hypot(f.x - pp.x, f.z - pp.z); }
 
   function placeFoot(f, dt) {
@@ -4217,8 +4226,13 @@ RC.police = (function () {
         f.arresting = false;
         f.root.visible = true;
       }
-      if (gap > FOOT_KEEP || (!state.wanted && gap > FOOT_NEAR) ||
-          (f.car && !threatActive() && (!state.wanted || gap > 35))) {
+      var lost = gap > FOOT_KEEP || (!state.wanted && gap > FOOT_NEAR);
+      /* done here: he walks back to his car. Turned, he is not turned again
+         by a suspect who hovers at the edge. */
+      f.leaving = !!f.car && !threatActive() && (!state.wanted || gap > (f.leaving ? 30 : 35));
+      var door = f.leaving && responding(f.car) ? doorOf(f) : null;
+      /* nobody vanishes while being watched: only at the car door, or unseen */
+      if ((lost || f.leaving) && (!inView(f.x, f.z) || (door && footGap(f, door) < 0.4))) {
         leaveCover(f);
         if (f.car) delete f.car.officerOut;
         leftWreck(f);
@@ -4268,13 +4282,16 @@ RC.police = (function () {
       var room = gap - (searching ? 0.45 : threatActive() || holding() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
       var covering = time < blockedUntil && !onFoot() && gap < COVER_STAND;
       if (covering) face = faceWreck(f);
-      if (state.wanted > 0 && room > 0 && !covering) {
+      if (f.leaving) {
+        var left = door ? footGap(f, door) : 0, way = left ? footWay(f, door) : null;
+        if (way !== null) { face = way; pace = Math.min(state.wanted ? 3.5 : 1.6, left * 3); }
+      } else if (state.wanted > 0 && room > 0 && !covering) {
         var yaw = footWay(f, pp);
         /* easing up near him, so running beside him stays smooth */
         if (yaw !== null) { face = yaw; pace = Math.min(FOOT_SPEED, playerSpeed() + room * 3); }
       }
       /* as near the spot as he gets with nobody in sight: he looks all round */
-      if (searching && f.car && (room < 0.5 || !pace)) {
+      if (searching && !f.leaving && f.car && (room < 0.5 || !pace)) {
         pace = 0;
         face = f.car.mesh.rotation.y + Math.PI * Math.sin(time * 0.9);
       }
@@ -4461,6 +4478,7 @@ RC.police = (function () {
     if (!pp) return;
     var away = !!friend();
     clearAbandoned(pp);
+    retireStoodDown();
     var actual = pp;
     pp = pursuitPoint(actual);
     yielding(dt, actual);

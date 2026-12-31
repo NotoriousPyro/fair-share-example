@@ -162,8 +162,7 @@ RC.stingers = (function () {
     var laid = !!now.strip.line();
     hold(laid || phase === 'walking' || phase === 'laying', chase.driving ? p : null);
     /* gone once nobody can see it go */
-    var behind = past > 90;
-    if ((phase === 'recovered' && (behind || far > 260 || far > 25 && chase.unseen(now.car))) || far > 450) {
+    if (phase === 'recovered' && chase.unseen(now.car)) {
       run = 0;
       remove(chase);
     }

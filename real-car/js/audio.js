@@ -801,6 +801,22 @@ RC.audio = (function () {
       filter: { type: 'bandpass', freq: 2600, q: 0.8 } });
   }
 
+  /* The warhead, heard when its sound gets here: a crack, then a long roll
+     off the city. Further away it is duller and fainter, never lost. */
+  function roar(distance) {
+    var s = synth();
+    if (!s || !contextReady(s)) return;
+    var d = Math.max(0, Number(distance) || 0);
+    var near = clamp(1 - d / 1500, 0.2, 1), t = audioCtx().currentTime;
+    s.oscVoice({ when: t, type: 'triangle', freq: 46, freqEnd: 18, dur: 5, peak: 0.6 * near, release: 4 });
+    s.noiseVoice({ when: t, dur: 2.5, peak: 0.6 * near, release: 2,
+      filter: { type: 'lowpass', freq: 300 + 1800 * near * near, freqEnd: 60, q: 0.7 } });
+    [1.1, 2.6, 4.4].forEach(function (later, i) {
+      s.noiseVoice({ when: t + later, dur: 3, peak: (0.36 - i * 0.09) * near, release: 2.4,
+        filter: { type: 'lowpass', freq: 240, freqEnd: 45, q: 0.7 } });
+    });
+  }
+
   /* The sounds of an arrest beside the car, by name:
    *   'doorOpen'  0.7 s — handle, latch, the door swings to its stop
    *   'doorClose' 0.4 s — the door swings shut, panel thump and latch
@@ -1192,6 +1208,7 @@ RC.audio = (function () {
     siren: siren,
     crash: crash,
     explosion: explosion,
+    roar: roar,
     crackle: crackle,
     click: click,
     arrest: arrest,
