@@ -280,7 +280,7 @@ RC.camera = (function () {
     return indoors() ? RC.homes.depth(RC.player.state.pos) : 0;
   }
   function roomHeight() {
-    return 2.05 - 0.1 * Math.min(1, Math.max(0, (curDist - 0.6) / 1.4));
+    return 2.35 - 0.4 * Math.min(1, Math.max(0, (curDist - 0.6) / 1.4));
   }
   /* Driving: the closer a wall pushes the camera over the car, the higher it
      goes, so that the car stays in view below it. */
@@ -637,10 +637,11 @@ RC.camera = (function () {
     var lead = LEAD * Math.max(0, Math.cos(lookYaw));
     /* Keep the route ahead visible even with a wall at his back. */
     var close = indoors() ? clamp((2.1 - curDist) / 1.5, 0, 1) : 0;
+    lead *= 1 - 0.5 * close;
     lead *= 1 - overCar;
     outLook.set(
       carState.pos.x - Math.sin(a) * lead,
-      carState.pos.y + 1.0 + close * 0.55 + lookPitch * 6,
+      carState.pos.y + 1.0 + lookPitch * 6,
       carState.pos.z - Math.cos(a) * lead
     );
   }
@@ -696,12 +697,25 @@ RC.camera = (function () {
     if (indoors()) curDist = Math.min(curDist, want);   /* never behind a wall */
     lookOverCars(carState.pos, dt);
     placeChase(carState, outPos);
+    /* Look past his shoulder when his head would hide the guard. */
+    if (indoors() && curDist < 0.8) {
+      var x = Math.cos(camAngle), z = -Math.sin(camAngle);
+      var side = 0.65 * (0.8 - curDist);
+      var room = RC.homes.cameraRoom(outPos, x, z, side + 0.2);
+      var shift = Math.max(0, room - 0.2);
+      outPos.x += x * shift;
+      outPos.z += z * shift;
+    }
   }
 
   /* On an upright phone the driver's view is so narrow that the traffic light
      across the junction is outside it: open it to COCKPIT_WIDTH there. */
   function fitView() {
     var fov = VIEW_FOV;
+    /* Widen the frame when there is no room to step back from his shoulders. */
+    if (onFoot() && indoors()) {
+      fov += (94 - VIEW_FOV) * clamp((1.1 - curDist) / 0.95, 0, 1) * (1 - aimBlend);
+    }
     if (mode === 'cockpit' && !aiming) {
       fov = Math.max(fov, 2 * Math.atan(Math.tan(COCKPIT_WIDTH / 2) / camera.aspect) * 180 / Math.PI);
     }
