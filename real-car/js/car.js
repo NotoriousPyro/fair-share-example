@@ -220,7 +220,7 @@ RC.car = (function () {
      are recycled ribbon pieces in a fixed ring; smoke is a fixed puff
      pool. Both share the module's painted maps — never dispose a map. */
   var skidScene = null, skidApi = null, skidNight = null;
-  var puffPool = [], puffNext = 0, puffWait = 0, warmMark = null;
+  var puffPool = [], puffNext = 0, puffWait = 0, puffThin = false, warmMark = null;
   var markPool = [], markNext = 0;
   var markPts = [[], [], [], []], markLen = [0, 0, 0, 0];
   var PUFF_COUNT = 64, PUFF_LIFE = 0.9, PUFF_OPACITY = 0.5;
@@ -1563,6 +1563,13 @@ RC.car = (function () {
     warmPuff.frustumCulled = false;
     warmPuff.position.y = -3;
     scene.add(warmPuff);
+    if (RC.effectsQuality) RC.effectsQuality.onChange(function (q) {
+      if (q.particles) return;
+      puffPool.forEach(function (puff) {
+        puff.visible = false;
+        puff.userData.life = 0;
+      });
+    });
   }
 
   function skidClear() {
@@ -1592,6 +1599,8 @@ RC.car = (function () {
   }
 
   function emitPuff(x, z) {
+    var fx = RC.effectsQuality;
+    if (fx && (!fx.particles || fx.particles < 2 && (puffThin = !puffThin))) return;
     var puff = puffPool[puffNext];
     puffNext = (puffNext + 1) % puffPool.length;
     puff.position.set(x, 0.12, z);
