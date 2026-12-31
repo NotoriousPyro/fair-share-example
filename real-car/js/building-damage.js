@@ -60,28 +60,40 @@ RC.buildingDamage = (function () {
 
   /* The railing is merged into the house: fold its triangles away, in a
      copy of the geometry, so that clear() can put the old one back. */
-  function takeRailing(home, seg, section) {
+  /* Fold away the triangles of a home that lie wholly in the box [x0, x1,
+     y0, y1, z0, z1] of its own frame; clear() puts them back. Returns null
+     if there were none, else { meshes: copies of what went from the near
+     model, as { geometry, material, bottom, top } in that frame }. */
+  function fold(home, section, box) {
     home.updateWorldMatrix(true, true);
-    var low = home.userData.floorY - 0.06, high = home.userData.floorY + 0.8;
     var toHome = new THREE.Matrix4().copy(home.matrixWorld).invert();
-    var v = new THREE.Vector3(), m = new THREE.Matrix4(), taken = false;
+    var near = home.isLOD && home.levels.length ? home.levels[0].object : home;
+    var v = new THREE.Vector3(), m = new THREE.Matrix4(), meshes = [], taken = false;
     home.traverse(function (o) {
-      if (!o.isMesh) return;
+      if (!o.isMesh || o.userData.weaponEffect) return;
       var pos = o.geometry.attributes.position, index = o.geometry.index;
       var count = index ? index.count : pos.count, inside = [], found = [];
       m.multiplyMatrices(toHome, o.matrixWorld);
       for (var i = 0; i < pos.count; i++) {
         v.fromBufferAttribute(pos, i).applyMatrix4(m);
-        /* floorY + 0.12 to + 0.93 is rails and bars; posts reach beyond */
-        inside[i] = v.y > low + 0.14 && v.y < high + 0.16 &&
-          v.x > Math.min(seg[0], seg[2]) - 0.05 && v.x < Math.max(seg[0], seg[2]) + 0.05 &&
-          v.z > Math.min(seg[1], seg[3]) - 0.05 && v.z < Math.max(seg[1], seg[3]) + 0.05;
+        inside[i] = v.x > box[0] && v.x < box[1] && v.y > box[2] && v.y < box[3] &&
+          v.z > box[4] && v.z < box[5];
       }
       function corner(k) { return index ? index.getX(k) : k; }
       for (var t = 0; t + 2 < count; t += 3) {
-        if (inside[corner(t)] && inside[corner(t + 1)] && inside[corner(t + 2)]) found.push(t);
+        var a = corner(t), b = corner(t + 1), c = corner(t + 2);
+        /* one folded before has no area left */
+        if (a !== b && inside[a] && inside[b] && inside[c]) found.push(t);
       }
       if (!found.length) return;
+      for (var p = o; p && p !== near; p = p.parent);
+      if (p) {
+        var groups = Array.isArray(o.material) ? o.geometry.groups : [null];
+        groups.forEach(function (g) {
+          var mine = found.filter(function (t) { return !g || t >= g.start && t < g.start + g.count; });
+          if (mine.length) meshes.push(copy(o, m, mine, corner, g ? o.material[g.materialIndex] : o.material));
+        });
+      }
       var geo = o.geometry.clone();
       found.forEach(function (t) {
         for (var k = 1; k < 3; k++) {
@@ -96,7 +108,35 @@ RC.buildingDamage = (function () {
       o.geometry = geo;
       taken = true;
     });
-    return taken;
+    return taken ? { meshes: meshes } : null;
+  }
+
+  function copy(o, matrix, found, corner, material) {
+    var geo = new THREE.BufferGeometry(), source = o.geometry.attributes;
+    Object.keys(source).forEach(function (name) {
+      var from = source[name], size = from.itemSize;
+      var out = new from.array.constructor(found.length * 3 * size), n = 0;
+      found.forEach(function (t) {
+        for (var k = 0; k < 3; k++) {
+          var at = corner(t + k);
+          for (var c = 0; c < size; c++) out[n++] = from.array[at * size + c];
+        }
+      });
+      geo.setAttribute(name, new THREE.BufferAttribute(out, size, from.normalized));
+    });
+    geo.applyMatrix4(matrix);
+    geo.computeBoundingBox();
+    return { geometry: geo, material: material,
+      bottom: geo.boundingBox.min.y, top: geo.boundingBox.max.y };
+  }
+
+  function takeRailing(home, seg, section) {
+    var floor = home.userData.floorY;
+    /* floorY + 0.12 to + 0.93 is rails and bars; posts reach beyond */
+    var got = fold(home, section, [Math.min(seg[0], seg[2]) - 0.05, Math.max(seg[0], seg[2]) + 0.05,
+      floor + 0.08, floor + 0.96, Math.min(seg[1], seg[3]) - 0.05, Math.max(seg[1], seg[3]) + 0.05]);
+    if (got) got.meshes.forEach(function (m) { m.geometry.dispose(); });
+    return !!got;
   }
 
   function railingGone(home, section) {
@@ -949,7 +989,12 @@ RC.buildingDamage = (function () {
       count++;
       if (near[0].name === 'garage-wall') {
         near.forEach(function (wall) { blastPiece(wall, point, radius); });
-      } else straight(body, function () { blastFrame(body, point, radius, joules); });
+      } else straight(body, function () {
+        /* the porch posts first: they stand out in front of the walls */
+        if (RC.structuralParts && !fallen(body) &&
+            RC.structuralParts.blast(body, point, radius, joules)) changes++;
+        blastFrame(body, point, radius, joules);
+      });
     });
     return count;
   }
@@ -1727,6 +1772,7 @@ RC.buildingDamage = (function () {
       if (f.todo.length) take(f, until);
     });
     RC.models.fracturedWall.update(dt);
+    if (RC.structuralParts) RC.structuralParts.update(dt);
     for (var i = falling.length - 1; i >= 0; i--) {
       var p = falling[i];
       var before = p.t / p.time;
@@ -1789,6 +1835,17 @@ RC.buildingDamage = (function () {
     changes++;
   }
 
+  /* A bumper on porch post i: the J it took to break it, or 0 if it holds. */
+  function post(home, i, joules, contact) {
+    if (!RC.structuralParts || fallen(home)) return 0;
+    var cost = 0;
+    straight(home, function () {
+      cost = RC.structuralParts.strike(home, i, joules, { x: -contact.nx, z: -contact.nz });
+    });
+    if (cost) changes++;
+    return cost;
+  }
+
   function hit(obj, contact, speed, wallSpot, painted, mass) {
     straight(buildingOf(obj), function () { blow(obj, contact, speed, wallSpot, painted, mass); });
   }
@@ -1825,6 +1882,7 @@ RC.buildingDamage = (function () {
   function clear() {
     RC.rotorStrike.clear();
     rebuild();     /* first: a railing was taken before any of it fell */
+    if (RC.structuralParts) RC.structuralParts.clear();
     RC.models.fracturedWall.clear();
     panes.forEach(function (p) {
       p.mesh.userData.dispose();
@@ -1838,7 +1896,7 @@ RC.buildingDamage = (function () {
     panes = [];
   }
 
-  return { rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, railingGone: railingGone, clear: clear,
+  return { rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, fallen: fallen, furnished: furnished, fallenAt: bayDown, footprint: footprint, holed: holed,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
 })();
