@@ -417,6 +417,25 @@ RC.camera = (function () {
     return here === Infinity ? best : side * here;
   }
 
+  /* An aircraft between him and the camera would press it down onto his
+     head: the nearest way round from which it is clear, or 0. */
+  var aircraftSpot = new THREE.Vector3(), aircraftFrom = new THREE.Vector3();
+  function besideAircraft(pos) {
+    if (!RC.aircraftHulls) return 0;
+    aircraftFrom.set(pos.x, pos.y + 1.22, pos.z);
+    function clear(a) {
+      aircraftSpot.set(pos.x + Math.sin(a) * FOOT_DIST, pos.y + FOOT_HEIGHT, pos.z + Math.cos(a) * FOOT_DIST);
+      return RC.aircraftHulls.cameraFraction(aircraftFrom, aircraftSpot) > 0.9;
+    }
+    if (clear(camAngle)) return 0;
+    var side = doorSwing < 0 ? -1 : 1;
+    for (var i = 1; i <= 24; i++) {
+      var off = (i % 2 ? side : -side) * Math.ceil(i / 2) * 0.26;
+      if (clear(camAngle + off)) return off;
+    }
+    return 0;
+  }
+
   function besideDoor(pos, dt) {
     var want = 0;
     if (indoors() && inDoorway() === 0) want = aiming ? 0 : besideFurniture(pos);
@@ -433,6 +452,7 @@ RC.camera = (function () {
         if (room >= DOOR_ROOM && away >= 0.8) { want = off; break; }
       }
     }
+    if (!want && !indoors() && !aiming) want = besideAircraft(pos);
     /* Ease back to the chase view without whipping round when the
        last post clears. Inside the jambs there is no room to lag. */
     var turn = (want - doorSwing) * (1 - Math.exp(-dt * 7));
