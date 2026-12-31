@@ -776,8 +776,55 @@ RC.pedestrians = (function () {
         }
       }
     }
-    surf = d;
-    return d;
+    surf = indexSurfaces(d);
+    return surf;
+  }
+
+  var SURFACE_CELL = 32, emptySurface = {
+    strips: [], curbs: [], roads: [], patches: [], shoulders: []
+  };
+
+  // Keep the surface tests and their ordering. Only shapes touching the
+  // sampled cell can contain the point under a walker's shoe.
+  function indexSurfaces(shapes) {
+    var cells = new Map();
+    Object.keys(emptySurface).forEach(function (kind) {
+      shapes[kind].forEach(function (shape) {
+        var x0, z0, x1, z1, padX, padZ;
+        if (kind === 'curbs' || kind === 'patches') {
+          x0 = x1 = shape.x;
+          z0 = z1 = shape.z;
+          padX = padZ = shape.outerR || shape.half;
+        } else {
+          var start = shape.t0 || 0;
+          var end = kind === 'roads' ? shape.len : shape.t1;
+          var offset = shape.off || 0;
+          var width = shape.halfW || shape.half || shape.outer;
+          x0 = shape.ax + start * shape.ux + offset * shape.nx;
+          z0 = shape.az + start * shape.uz + offset * shape.nz;
+          x1 = shape.ax + end * shape.ux + offset * shape.nx;
+          z1 = shape.az + end * shape.uz + offset * shape.nz;
+          padX = Math.abs(shape.nx) * width;
+          padZ = Math.abs(shape.nz) * width;
+        }
+        var left = Math.floor((Math.min(x0, x1) - padX - 1e-8) / SURFACE_CELL);
+        var right = Math.floor((Math.max(x0, x1) + padX + 1e-8) / SURFACE_CELL);
+        var front = Math.floor((Math.min(z0, z1) - padZ - 1e-8) / SURFACE_CELL);
+        var back = Math.floor((Math.max(z0, z1) + padZ + 1e-8) / SURFACE_CELL);
+        for (var x = left; x <= right; x++) {
+          for (var z = front; z <= back; z++) {
+            var key = x * 1048576 + z;
+            var cell = cells.get(key);
+            if (!cell) {
+              cell = { strips: [], curbs: [], roads: [], patches: [], shoulders: [] };
+              cells.set(key, cell);
+            }
+            cell[kind].push(shape);
+          }
+        }
+      });
+    });
+    return cells;
   }
 
   function surfaceY(x, z) {
@@ -785,7 +832,8 @@ RC.pedestrians = (function () {
        sidewalk strip or round corner curb, else the road surface on a
        roadway ribbon, junction patch or gravel shoulder, else the
        ground — so crossings dip to the road and rise at the kerb */
-    var d = surfData();
+    var key = Math.floor(x / SURFACE_CELL) * 1048576 + Math.floor(z / SURFACE_CELL);
+    var d = surfData().get(key) || emptySurface;
     var i, s;
     for (i = 0; i < d.strips.length; i++) {
       s = d.strips[i];
@@ -2616,11 +2664,14 @@ RC.pedestrians = (function () {
       var sign = speed < 0 ? -1 : 1;
       var dirX = fx * sign, dirZ = fz * sign;
       var half = trafficHalfSize(v);
+      // A walker outside the circle around the car cannot be in its box.
+      var reachSquared = half.along * half.along + half.across * half.across;
       var hitAny = false;
       for (var i = 0; i < people.length; i++) {
         var w = people[i];
         if (w.dead || w.down) continue;
         var dx = w.x - v.x, dz = w.z - v.z;
+        if (dx * dx + dz * dz > reachSquared) continue;
         var along = dx * fx + dz * fz;
         var across = dx * -fz + dz * fx;
         if (Math.abs(along) > half.along || Math.abs(across) > half.across) continue;
