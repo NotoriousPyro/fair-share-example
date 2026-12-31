@@ -2136,12 +2136,16 @@ RC.buildingDamage = (function () {
 
   /* The walls between the rooms of a broken house, less where one has been
      driven through, as [{ x0, x1, z0, z1 }] in the house's own frame. */
-  function partitions(f) {
+  function roomWalls(f) {
     var inside = f.inside || insideOf(f.body), size = f.body.userData.size;
-    var list = ((inside && inside.userData.colliders) || []).filter(function (c) {
+    return ((inside && inside.userData.colliders) || []).filter(function (c) {
       /* the outer walls answer for themselves */
       return c.wall && !(size && (Math.abs(c.x0 + c.x1) > size.x - 1 || Math.abs(c.z0 + c.z1) > size.z - 1));
     });
+  }
+
+  function partitions(f) {
+    var list = roomWalls(f);
     (f.gaps || []).forEach(function (g) {
       var left = [];
       list.forEach(function (c) {
@@ -2180,6 +2184,9 @@ RC.buildingDamage = (function () {
     var f = frames.get(body);
     if (!f || !openings(body)) return false;
     var at = body.worldToLocal(new THREE.Vector3(contact.x, 0, contact.z));
+    /* from outside it is the outer wall that takes it, also where one meets */
+    var size = body.userData.size;
+    if (size && (Math.abs(at.x) > size.x / 2 - 0.3 || Math.abs(at.z) > size.z / 2 - 0.3)) return false;
     var wall = partitions(f).filter(function (c) {
       return at.x > c.x0 - 0.3 && at.x < c.x1 + 0.3 && at.z > c.z0 - 0.3 && at.z < c.z1 + 0.3;
     })[0];
@@ -2192,7 +2199,7 @@ RC.buildingDamage = (function () {
     changes++;
     body.userData.damageStamp = (body.userData.damageStamp || 0) + 1;
     var floor = body.userData.floorY || 0.3;
-    RC.models.interiorDamage.gap(body, ragged(gap, alongX, floor), alongX);
+    RC.models.interiorDamage.gap(body, ragged(gap, alongX, floor), alongX, roomWalls(f));
     if (RC.impactDebris) {
       RC.impactDebris.emit('timber', { x: contact.x, y: RC.car.groundHeight(contact.x, contact.z) + 0.9,
         z: contact.z }, { x: contact.nx, y: 0, z: contact.nz }, Math.max(speed, 8));

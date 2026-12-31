@@ -50,3 +50,10 @@ test('a wall between rooms stops a slow car and gives way to a faster one', () =
   assert.ok(damage.openings(body).holes.some(h => h.x0 < 2 && h.x1 > 2 && h.z0 < 0 && h.z1 > 0), 'one can walk through');
   assert.ok(cuts.length, 'and it is seen');
 });
+
+test('from outside, where a room wall meets it, the outer wall takes the blow', () => {
+  const { damage, body, cuts } = town();
+  damage.blast({ x: 8, y: 1, z: 3 }, 3, 900000);
+  damage.hit(body, { x: -7.05, z: 0, nx: -1, nz: 0 }, 6);
+  assert.equal(cuts.length, 0);
+});

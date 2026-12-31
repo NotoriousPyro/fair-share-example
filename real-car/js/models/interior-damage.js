@@ -16,7 +16,7 @@ RC.models.interiorDamage = (function () {
 
   function house(body) {
     var h = houses.get(body);
-    if (!h) houses.set(body, h = { stamp: '', boxes: [], gaps: [], torn: [], key: '', marks: null, cut: new Set() });
+    if (!h) houses.set(body, h = { stamp: '', boxes: [], gaps: [], blows: [], torn: [], key: '', marks: null, cut: new Set() });
     return h;
   }
 
@@ -299,7 +299,7 @@ RC.models.interiorDamage = (function () {
 
   /* What is left round a hole through a wall between rooms: torn plasterboard
      on both faces, snapped studs, and the pieces on the floor. */
-  function torn(body, boxes, alongX) {
+  function torn(body, boxes, alongX, solid) {
     var pos = [], col = [], c = new THREE.Color(), floor = boxes[0][2], k = alongX ? 0 : 4;
     var across = alongX ? 4 : 0, near = boxes[0][across] + 0.05, far = boxes[0][across + 1] - 0.05;
     var seed = boxes[0][k] * 5.1 + near;
@@ -322,6 +322,7 @@ RC.models.interiorDamage = (function () {
       [[b[k], 1], [b[k + 1], -1]].forEach(function (end) {
         [near - 0.004, far + 0.004].forEach(function (d) {
           for (var i = 0; i < 2; i++) {
+            if (!solid(end[0], b[2] + i * 0.12 + 0.06)) continue;
             var y = b[2] + i * 0.12, u = end[0] - end[1] * 0.02;
             tri([u, y], [u, y + 0.12], [end[0] + end[1] * (0.03 + 0.13 * rnd()), y + 0.12 * rnd()], d,
               rnd() < 0.5 ? '#d9d4c8' : '#bdb5a5');
@@ -331,10 +332,13 @@ RC.models.interiorDamage = (function () {
     });
     var lo = boxes[0][k], hi = boxes[0][k + 1], mid = (near + far) / 2;
     var top = boxes[boxes.length - 1];
-    stick(lo + 0.04, floor, 0.14, 0.45 + 0.4 * rnd(), mid, '#c79c62');
-    stick(hi - 0.06, floor, -0.2, 0.3 + 0.3 * rnd(), mid, '#c79c62');
-    stick(top[k] + 0.25, top[3], 0.12, -0.55 - 0.3 * rnd(), mid, '#c79c62');
-    stick(top[k + 1] - 0.3, top[3], -0.06, -0.3 - 0.3 * rnd(), mid, '#c79c62');
+    [[lo + 0.04, floor, 0.14, 0.45 + 0.4 * rnd(), lo, floor + 0.1],
+      [hi - 0.06, floor, -0.2, 0.3 + 0.3 * rnd(), hi, floor + 0.1],
+      [top[k] + 0.25, top[3], 0.12, -0.55 - 0.3 * rnd(), top[k] + 0.25, top[3] - 0.1],
+      [top[k + 1] - 0.3, top[3], -0.06, -0.3 - 0.3 * rnd(), top[k + 1] - 0.3, top[3] - 0.1]
+    ].forEach(function (t) {
+      if (solid(t[4], t[5])) stick(t[0], t[1], t[2], t[3], mid, '#c79c62');
+    });
     for (var n = 0; n < 40; n++) {
       var u = lo + rnd() * (hi - lo), d = mid + (rnd() - 0.5) * 1.4, r = 0.03 + 0.09 * rnd();
       var css = ['#d9d4c8', '#bdb5a5', '#e6e2d8', '#a5824f'][n % 4];
@@ -365,17 +369,42 @@ RC.models.interiorDamage = (function () {
     return mesh;
   }
 
-  /* a wall between rooms driven through: boxes [x0, x1, y0, y1, z0, z1] */
-  function gap(body, boxes, alongX) {
+  function inPlan(box, x, z, by) {
+    return x > box.x0 + by && x < box.x1 - by && z > box.z0 - by && z < box.z1 + by;
+  }
+
+  /* a wall between rooms driven through: boxes [x0, x1, y0, y1, z0, z1];
+     walls are those that stood there, [{ x0, x1, z0, z1 }] */
+  function gap(body, boxes, alongX, walls) {
     var h = house(body);
     Array.prototype.push.apply(h.gaps, boxes);
-    h.torn.push(torn(body, boxes, alongX));
+    h.blows.push({ boxes: boxes, alongX: alongX, walls: walls });
+    h.torn.forEach(drop);
+    /* torn edges hang on wall only: not in a doorway, nor in another hole */
+    h.torn = h.blows.map(function (blow) {
+      var across = blow.alongX ? 4 : 0;
+      var mid = (blow.boxes[0][across] + blow.boxes[0][across + 1]) / 2;
+      return torn(body, blow.boxes, blow.alongX, function (u, y) {
+        var x = blow.alongX ? u : mid, z = blow.alongX ? mid : u;
+        var stood = blow.walls.some(function (w) {
+          return blow.alongX ? inPlan(w, x, z, 0.02) : inPlan({ x0: w.z0, x1: w.z1, z0: w.x0, z1: w.x1 }, z, x, 0.02);
+        });
+        return stood && !h.blows.some(function (other) {
+          return other !== blow && other.boxes.some(function (b) {
+            return x > b[0] + 0.02 && x < b[1] - 0.02 && y > b[2] - 0.01 && y < b[3] + 0.01 &&
+              z > b[4] + 0.02 && z < b[5] - 0.02;
+          });
+        });
+      });
+    });
   }
+
+  function drop(m) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); }
 
   function clear() {
     houses.forEach(function (h, body) {
       if (h.marks) { h.marks.removeFromParent(); h.marks.geometry.dispose(); }
-      h.torn.forEach(function (m) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); });
+      h.torn.forEach(drop);
       targets(body).forEach(function (mesh) {
         var done = mesh.userData.holed;
         if (!done) return;
