@@ -846,7 +846,6 @@ body.inside-home .hud > .shop-msg { top: 25%; }
 }
 .minimap button.minimap-title {
   display: block;
-  width: 100%;
   background: none;
   color: #bcf4ff;
   padding: 0;
