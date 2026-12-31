@@ -1526,6 +1526,12 @@
 
   var streetPlans = {};
 
+  /* How a street house is laid out, always the same for the same house:
+     0 the front door opens into the lounge, 1 into a hall with the lounge
+     off it, 2 into the kitchen, with a dining room behind and the lounge
+     beside it */
+  function layoutOf(variant) { return variant % 3; }
+
   function streetPlan(variant, w, d, height) {
     variant = Math.abs(variant | 0);
     var kind = ['street', variant, w, d, height].join(':');
@@ -1541,7 +1547,9 @@
     /* every other house is the mirror image: the bedroom on the left */
     var m = variant % 2 ? -1 : 1;
     function turned(list) { return list.map(function (f) { return { at: f.at * m, w: f.w }; }); }
-    var xs = clearest(1.3, hw - 3.1, hw - 3.7, turned(faces[0].concat(faces[1])));
+    var layout = layoutOf(variant), HALL = 1.0;
+    /* a hall keeps the middle of the house narrow */
+    var xs = clearest(1.3, layout === 1 ? 1.7 : hw - 3.1, layout === 1 ? 1.4 : hw - 3.7, turned(faces[0].concat(faces[1])));
     var inner = faces[m > 0 ? 3 : 2], outer = faces[m > 0 ? 2 : 3];
     var zk = clearest(-hd + 3.0, hd - 3.9, -hd * 0.1, inner);
     var study = d >= 12;
@@ -1551,8 +1559,9 @@
     function room(name, x0, z0, x1, z1) {
       return [name, Math.min(x0 * m, x1 * m), z0, Math.max(x0 * m, x1 * m), z1];
     }
-    var rooms = [room('living', -hw, zk, xs, hd), room('kitchen', -hw, -hd, xs, zk),
-      room('bedroom', xs, zs, hw, hd), room('bath', xs, -hd, hw, zb)];
+    var names = [['living', 'kitchen', 'bedroom'], ['living', 'kitchen', 'bedroom'], ['kitchen', 'dining', 'living']][layout];
+    var rooms = [room(names[0], -hw, zk, layout === 1 ? -HALL : xs, hd), room(names[1], -hw, -hd, xs, zk),
+      room(names[2], xs, zs, hw, hd), room('bath', xs, -hd, hw, zb)];
     if (study) rooms.push(room('study', xs, zb, hw, zs));
     /* a door in the wall x = xs, midway along what two rooms share */
     function beside(lo, hi, width) {
@@ -1565,6 +1574,12 @@
     if (study) {
       var up = Math.min(zs, hd) - Math.max(zb, zk), down = Math.min(zs, zk) - Math.max(zb, -hd);
       doors.push(up > down ? beside(Math.max(zb, zk), zs, 0.86) : beside(zb, Math.min(zs, zk), 0.86));
+    }
+    if (layout === 1) {
+      /* last in the list is first here: no leaf swings into the hall */
+      rooms.unshift(room('hall', -HALL, zk, xs, hd));
+      doors[0] = [Math.round((xs - HALL) / 2 * m * 100) / 100, zk, 0.9];
+      doors.push([-HALL * m, Math.round((zk + (hd - zk) * 0.4) * 100) / 100, 0.9]);
     }
     /* windows a partition would cross stay outside only */
     var stairs = RC.models.houseStairs.layout({ floorY: STREET_FLOOR,
@@ -1600,9 +1615,9 @@
     var cols = Math.ceil(W / GRID), rows = Math.ceil(D / GRID);
     var look = { items: items, wood: theme.wood };
     var walls = [], clear = [];
-    var names = ['living', 'kitchen', 'bedroom', 'bath', 'study'];
+    var tint = { living: 0, kitchen: 1, bedroom: 2, bath: 3, study: 4, dining: 2, hall: 3 };
     plan.rooms.forEach(function (r) {
-      var n = names.indexOf(r[0]), bath = r[0] === 'bath';
+      var n = tint[r[0]], bath = r[0] === 'bath';
       look[r[0]] = { wall: theme.wall[n], floor: floor(bath || r[0] === 'kitchen' ? TILEFLOOR : WOODFLOOR, bath || r[0] === 'kitchen' ? theme.tile : theme.wood) };
       if (bath) look[r[0]].tiled = '#eef2f0'; else if (r[0] !== 'kitchen') look[r[0]].drape = theme.drape;
       [[r[1], r[2], r[3], r[2]], [r[1], r[4], r[3], r[4]], [r[1], r[2], r[1], r[4]], [r[3], r[2], r[3], r[4]]].forEach(function (l) {
@@ -1651,14 +1666,18 @@
       return from;
     }
     function cell(x, z) { return Math.floor((z + D / 2) / GRID) * cols + Math.floor((x + W / 2) / GRID); }
-    /* a little way into each room from its door */
+    /* a little way into the rooms on both sides of every door */
     function goals() {
-      var foot = plan.stairs.flights[0];
-      return [['stairs', (foot.x0 + foot.x1) / 2, foot.zBottom + 0.45]].concat(plan.rooms.slice(1).map(function (r, k) {
-        var o = plan.doors[k], cx = (r[1] + r[3]) / 2, cz = (r[2] + r[4]) / 2;
-        var alongX = Math.abs(o[1] - r[2]) < 0.02 || Math.abs(o[1] - r[4]) < 0.02;
-        return alongX ? [r[0], o[0], o[1] + (cz > o[1] ? 0.6 : -0.6)] : [r[0], o[0] + (cx > o[0] ? 0.6 : -0.6), o[1]];
-      }));
+      var foot = plan.stairs.flights[0], list = [['stairs', (foot.x0 + foot.x1) / 2, foot.zBottom + 0.45]];
+      plan.doors.forEach(function (o) {
+        plan.rooms.forEach(function (r) {
+          if (o[0] < r[1] - 0.02 || o[0] > r[3] + 0.02 || o[1] < r[2] - 0.02 || o[1] > r[4] + 0.02) return;
+          var alongX = Math.abs(o[1] - r[2]) < 0.02 || Math.abs(o[1] - r[4]) < 0.02;
+          var cx = (r[1] + r[3]) / 2, cz = (r[2] + r[4]) / 2;
+          list.push(alongX ? [r[0], o[0], o[1] + (cz > o[1] ? 0.6 : -0.6)] : [r[0], o[0] + (cx > o[0] ? 0.6 : -0.6), o[1]]);
+        });
+      });
+      return list;
     }
     function open() {
       var from = walk();
@@ -1804,7 +1823,12 @@
     wall('living', 'shelf', [0, out, mid, 2], 1.0, 0.36, { w: 1.0, h: 1.95, css: theme.joinery }, { tall: true, want: 0.1 });
     wall('living', alt ? 'plant' : 'floorLamp', [2, out], 0.45, 0.45, alt ? { h: 1.2 } : {}, { want: 0 });
     wall('living', alt ? 'floorLamp' : 'plant', [out, 2], 0.45, 0.45, alt ? {} : { h: 1.1 }, { want: 1 });
-    wall('living', 'entry', [mid], 0.9, 0.34, { css: theme.joinery }, { want: 0.8 });
+    if (!roomOf('hall')) wall('living', 'entry', [mid], 0.9, 0.34, { css: theme.joinery }, { want: 0.8 });
+    else {
+      wall('hall', 'entry', [mid, 0], 0.9, 0.34, { css: theme.joinery }, { want: 0.6 });
+      wall('hall', 'plant', [mid, 0, 2], 0.45, 0.45, { h: 1.2 }, { want: 0 });
+      hang('hall', 'picture', [mid, 0, out], 0.6, { w: 0.55, h: 0.7, art: theme.art[1], css: OAK });
+    }
     hang('living', 'picture', [out, 0, mid], 1.0, { w: 0.95, h: 0.7, art: theme.art[0], css: OAK });
     [[-0.95, 'coats'], [-0.95, 'shoes'], [0.95, 'umbrellas']].forEach(function (c) {
       loose('living', c[1], c[0] * m, D / 2 - INSET - 0.02, 2, {});
@@ -1815,7 +1839,7 @@
     var runs = [long, ['fridge', 'door', 'sink', 'drawers', 'stove', 'door'], ['fridge', 'stove', 'sink', 'drawers'], ['fridge', 'sink', 'stove']];
     for (var i = 0; i < runs.length; i++) {
       var run = runs[i], total = run.reduce(function (t, p) { return t + (p === 'fridge' ? 0.74 : 0.6); }, 0);
-      var units = wall('kitchen', 'kitchen', [0, out, mid], total, 0.68, { run: run, css: theme.unit, pull: BRASS }, { want: 0.2 });
+      var units = wall('kitchen', 'kitchen', [0, out, mid, 2], total, 0.68, { run: run, css: theme.unit, pull: BRASS }, { want: 0.2 });
       if (!units) continue;
       /* the fridge stands clear of the glass, or the run does without */
       var glass = panes(units.side), sign = units.turn === 0 || units.turn === 3 ? 1 : -1;
@@ -1851,13 +1875,27 @@
       wall('kitchen', 'shelf', [mid, out, 2], 1.1, 0.36, { w: 1.1, h: 1.95, css: theme.joinery }, { tall: true });
       wall('kitchen', 'plant', [out, mid, 2], 0.45, 0.45, { h: 1.0 }, { want: 1 });
     }
-    var table2 = stand('kitchen', 'dining', 1.6, 1.7, 0, { w: 1.1, css: theme.joinery, seat: theme.sofa }, SPOTS);
-    if (table2) loose('kitchen', 'pendant', table2[0], table2[1], 0, { y: 1.5 });
+    var eats = roomOf('dining') ? 'dining' : 'kitchen';
+    var table2 = stand(eats, 'dining', 1.6, 1.7, 0, { w: 1.1, css: theme.joinery, seat: theme.sofa }, SPOTS);
+    if (table2) loose(eats, 'pendant', table2[0], table2[1], 0, { y: 1.5 });
+    if (eats === 'dining') {
+      if (table2) loose('dining', 'rug', table2[0], table2[1], 1, { w: 2.2, d: 1.8, art: theme.rug });
+      wall('dining', 'dresser', [out, 0, mid, 2], 1.25, 0.52, { w: 1.2, css: theme.joinery }, { tall: true });
+      wall('dining', 'shelf', [0, out, mid], 1.0, 0.36, { w: 1.0, h: 1.95, css: theme.joinery }, { tall: true, want: 0.9 });
+      wall('dining', 'plant', [out, 0, 2], 0.45, 0.45, { h: 1.1 }, { want: 0 });
+      hang('dining', 'picture', [out, 0, mid], 1.0, { w: 0.95, h: 0.7, art: theme.art[1], css: OAK });
+      /* a big kitchen is for living in: a table for breakfast, a dresser */
+      var snack = stand('kitchen', 'dining', 1.6, 1.7, 1, { w: 1.1, css: theme.joinery, seat: theme.sofa }, SPOTS);
+      if (snack) loose('kitchen', 'pendant', snack[0], snack[1], 0, { y: 1.5 });
+      wall('kitchen', 'dresser', [out, 0, mid, 2], 1.25, 0.52, { w: 1.2, css: theme.joinery }, { tall: true, want: 0.2 });
+      wall('kitchen', 'plant', [out, 2, mid], 0.45, 0.45, { h: 1.1 }, { want: 1 });
+      hang('kitchen', 'picture', [mid, out, 0], 1.0, { w: 0.95, h: 0.7, art: theme.art[0], css: OAK });
+    }
     hang('kitchen', 'clock', [mid, out, 0], 0.5);
 
-    /* bedroom */
+    /* bedroom, where it is not upstairs only */
     var bed = null, widths = [1.55, 1.4, 0.95];
-    for (var k = 0; !bed && k < widths.length; k++) {
+    for (var k = 0; !bed && roomOf('bedroom') && k < widths.length; k++) {
       bed = wall('bedroom', 'bed', [mid, 2, out, 0], widths[k] + 0.12, 2.16, { w: widths[k], css: theme.joinery, quilt: theme.quilt });
     }
     if (bed) {
@@ -1870,10 +1908,12 @@
         phone = true;
       });
     }
-    wall('bedroom', 'dresser', [out, 0, 2, mid], 1.15, 0.52, { w: 1.1, css: theme.joinery }, { tall: true });
-    wall('bedroom', 'wardrobe', [0, 2, out, mid], 0.95, 0.64, { w: 0.9, css: theme.joinery }, { tall: true, want: 0.9 });
-    hang('bedroom', 'picture', [0, out, 2], 0.6, { w: 0.55, h: 0.7, art: theme.art[1], css: OAK });
-    wall('bedroom', 'basket', [2, out, 0], 0.45, 0.45, {}, { want: 1 });
+    if (roomOf('bedroom')) {
+      wall('bedroom', 'dresser', [out, 0, 2, mid], 1.15, 0.52, { w: 1.1, css: theme.joinery }, { tall: true });
+      wall('bedroom', 'wardrobe', [0, 2, out, mid], 0.95, 0.64, { w: 0.9, css: theme.joinery }, { tall: true, want: 0.9 });
+      hang('bedroom', 'picture', [0, out, 2], 0.6, { w: 0.55, h: 0.7, art: theme.art[1], css: OAK });
+      wall('bedroom', 'basket', [2, out, 0], 0.45, 0.45, {}, { want: 1 });
+    }
 
     /* bath */
     var tubbed = wall('bath', 'tub', [0, mid, 2], 1.75, 0.8, { w: 1.7 }) || wall('bath', 'tub', [0, mid, 2], 1.45, 0.8, { w: 1.4 });
@@ -1889,7 +1929,7 @@
       hang('study', 'picture', [mid, 2, 0], 1.0, { w: 0.95, h: 0.65, art: 'view', y: 1.75 });
     } else {
       /* no study: the desk goes where there is room */
-      wall('bedroom', 'desk', [out, 2, 0], 1.15, 1.1, { w: 1.1, css: theme.joinery }) ||
+      roomOf('bedroom') && wall('bedroom', 'desk', [out, 2, 0], 1.15, 1.1, { w: 1.1, css: theme.joinery }) ||
         wall('living', 'desk', [0, mid, out], 1.15, 1.1, { w: 1.1, css: theme.joinery });
     }
     plan.rooms.forEach(function (r) { loose(r[0], 'ceilingLamp', (r[1] + r[3]) / 2, (r[2] + r[4]) / 2, 0, {}); });
@@ -1897,6 +1937,7 @@
     look.behind = taken;
     var from = walk();
     goals().forEach(function (g) {
+      if (route[g[0]]) return;
       var path = [], c = cell(g[1], g[2]);
       while (from[c] >= 0 && from[c] !== c) { path.push(c); c = from[c]; }
       path.push(c);
@@ -1964,7 +2005,10 @@
       rooms.push(room);
       field(s, [x0, 0, z1], [1, 0, 0], [0, 0, -1], w, d, [], st.floor, 0.17);
       /* the ceiling is open over the stairs */
-      var well = r[0] === 'living' && plan.stairs ? plan.stairs.openings.slice(0, 1).map(function (h) {
+      var well = plan.stairs ? plan.stairs.openings.slice(0, 1).filter(function (h) {
+        var x = (h.x0 + h.x1) / 2, z = (h.z0 + h.z1) / 2;
+        return x > r[1] && x < r[3] && z > r[2] && z < r[4];
+      }).map(function (h) {
         return [h.x0 - x0, h.x1 - x0, h.z0 - z0, h.z1 - z0];
       }) : [];
       field(s, [x0, CEIL, z0], [1, 0, 0], [0, 0, 1], w, d, well, { map: 'plaster', css: '#f5f3ee' }, 0.35);
