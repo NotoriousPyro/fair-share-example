@@ -70,7 +70,6 @@ RC.worldParts.hills = function (W) {
         var mesh = new THREE.InstancedMesh(from.geometry, from.material, n);
         mesh.name = 'backdrop-tree';
         mesh.castShadow = b < 2;   /* far starts off; the menu can enable it */
-        mesh.receiveShadow = b === 0;
         mesh.frustumCulled = true;   /* per-band sphere, recomputed on rebuild */
         mesh.visible = false;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

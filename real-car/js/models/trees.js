@@ -212,7 +212,7 @@ RC.models.trees = (function () {
         for (var t = 0; t < tiers; t++) {
           var f = t / (tiers - 1);
           if (near) f = 1 - Math.pow(1 - f, 1.25);
-          var boughs = Math.round((11 - f * (near ? 4 : 6)) * (thin ? 0.75 : 1));
+          var boughs = Math.round((11 - f * (near ? 4 : 6)) * (thin ? 0.85 : 1));
           var length = w * (1.12 * (1 - f) + 0.16), level0 = h * (0.17 + f * 0.76);
           for (var b = 0; b < boughs; b++) {
             var r1 = hash(x + t * 3.1, z + b * 1.7), r2 = hash(z + b * 2.3, x + t);
