@@ -15,6 +15,7 @@ function scene() {
     aiVehicleDamage: { mobile: () => true },
     wantedLevels: { clamp: n => n },
     policeDispatch: { trim() {} },
+    policeSearch: { reset() {} },
     pedestrians: { balance: { stop() {}, before: () => false, after() {}, brush() {}, clearStride() {} } }
   };
   const window = { RC };
