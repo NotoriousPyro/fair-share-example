@@ -427,7 +427,7 @@ RC.models.cockpit = (function () {
         var engaged = RC.car && RC.car.state && RC.car.state.handbrake;
         brakeLamp.color.setHex(engaged ? 0xff392e : 0x34383c);
       }
-      updateMirror();
+      if (mirrorSeen) updateMirror();
       backlight();
       var kmh = Math.abs(speedMps) * 3.6;
       if (g.parent && g.parent.visible && RC.car) {
@@ -648,42 +648,29 @@ RC.models.cockpit = (function () {
     return g;
   }
 
-  /* Rear-view mirror. The glass starts with a painted road behind the
-     car. On a real graphics card the view out of the rear window replaces
-     it: a tiny picture, drawn only while the glass is on screen and at
-     most MIRROR_HZ times a second. Software renderers keep the painting,
-     a second pass would cost them too much. */
-  var MIRROR_W = 256, MIRROR_H = 72, MIRROR_HZ = 15;
+  /* Use dark glass while disabled so a painted road cannot suggest a clear lane. */
+  var MIRROR_W = 256, MIRROR_H = 72;
+  var mirrorQuality = 'off', liveGlass = null, darkGlass = null;
   var mirrorSeen = null;      /* glass drawn since the last update */
   var mirrorCam = null, mirrorTex = null, mirrorMat = null, mirrorAt = 0;
 
+  function setMirrorQuality(level) {
+    if (level === mirrorQuality) return;
+    mirrorQuality = level;
+    mirrorSeen = null;
+    mirrorAt = -Infinity;
+    if (liveGlass) liveGlass.material = darkGlass;
+    liveGlass = darkGlass = null;
+    if (mirrorTex) mirrorTex.dispose();
+    if (mirrorMat) mirrorMat.dispose();
+    mirrorTex = mirrorMat = mirrorCam = null;
+  }
+
   function mirrorGlass(cabin) {
-    var painted = makeCanvas(MIRROR_W, MIRROR_H, function (ctx, w, h) {
-      var sky = ctx.createLinearGradient(0, 0, 0, h * 0.5);
-      sky.addColorStop(0, '#7f9db6');
-      sky.addColorStop(1, '#b4c4cf');
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = '#5d7350';
-      ctx.fillRect(0, h * 0.5, w, h * 0.5);
-      function strip(color, x0, x1) {      /* x at the bottom edge */
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.moveTo(w / 2, h * 0.48);
-        ctx.lineTo(w / 2 + x0, h);
-        ctx.lineTo(w / 2 + x1, h);
-        ctx.fill();
-      }
-      strip('#8d9092', -118, 118);
-      strip('#53575b', -96, 96);
-      strip('#c9ccca', -3, 3);
-    });
-    var glass = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.07),
-      painted ? new THREE.MeshLambertMaterial({ map: texFrom(painted) }) :
-        lambert(0x35404c));
+    var glass = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.07), lambert(0x35404c));
     glass.position.z = 0.0155;
     glass.userData.cabin = cabin;
-    glass.onBeforeRender = function () { mirrorSeen = glass; };
+    glass.onBeforeRender = function () { if (mirrorQuality !== 'off') mirrorSeen = glass; };
     return glass;
   }
 
@@ -693,15 +680,17 @@ RC.models.cockpit = (function () {
   function updateMirror() {
     var glass = mirrorSeen;
     var r = RC.core && RC.core.renderer, scene = RC.core && RC.core.scene;
-    if (!glass || !r || !scene || RC.core.weak !== false) return;
+    if (!glass || !r || !scene) return;
+    var low = mirrorQuality === 'low';
+    var width = low ? MIRROR_W / 2 : MIRROR_W, height = low ? MIRROR_H / 2 : MIRROR_H;
     var now = performance.now();
-    if (now - mirrorAt < 1000 / MIRROR_HZ) return;
+    if (now - mirrorAt < 1000 / (low ? 5 : 15)) return;
     mirrorAt = now;
     mirrorSeen = null;
     if (!mirrorCam) {
       mirrorCam = new THREE.PerspectiveCamera(11, MIRROR_W / MIRROR_H, 0.3, 260);
       mirrorTex = new THREE.FramebufferTexture(
-        MIRROR_W, MIRROR_H, THREE.RGBAFormat);
+        width, height, THREE.RGBAFormat);
       mirrorTex.minFilter = mirrorTex.magFilter = THREE.LinearFilter;
       /* the copy holds finished screen colors: show them as they are,
          left and right swapped */
@@ -731,8 +720,8 @@ RC.models.cockpit = (function () {
     var matrices = scene.matrixWorldAutoUpdate;
     shadows.autoUpdate = shadows.needsUpdate = false;
     scene.matrixWorldAutoUpdate = false;
-    r.setViewport(0, 0, MIRROR_W / px, MIRROR_H / px);
-    r.setScissor(0, 0, MIRROR_W / px, MIRROR_H / px);
+    r.setViewport(0, 0, width / px, height / px);
+    r.setScissor(0, 0, width / px, height / px);
     r.setScissorTest(true);
     r.render(scene, mirrorCam);
     r.copyFramebufferToTexture(new THREE.Vector2(0, 0), mirrorTex);
@@ -743,8 +732,9 @@ RC.models.cockpit = (function () {
     shadows.autoUpdate = auto;
     shadows.needsUpdate = due;
     if (glass.material !== mirrorMat) {
-      if (glass.material.map) glass.material.map.dispose();
-      glass.material.dispose();
+      if (liveGlass) liveGlass.material = darkGlass;
+      liveGlass = glass;
+      darkGlass = glass.material;
       glass.material = mirrorMat;
     }
   }
@@ -854,6 +844,7 @@ RC.models.cockpit = (function () {
 
   return {
     get digitalSpeedVisible() { return readable(); },
+    setMirrorQuality: setMirrorQuality,
     dashboard: dashboard,
     wheel: wheel,
     seat: seat,
