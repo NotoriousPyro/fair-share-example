@@ -3232,9 +3232,8 @@ RC.car = (function () {
         (hurt ? hurt.brake : 1)
     });
     if (hurt) {
-      /* what drags, drags hardest at speed: from rest the car can still crawl */
-      var resist = hurt.drag * Math.min(1, Math.abs(motion.speed) / 7) +
-        (Math.abs(motion.speed) > hurt.maxSpeed ? 4 : 0);
+      var resist = RC.models.wheelDamage.resistance(hurt, motion.speed,
+        motion.front.loadN, motion.rear.loadN);
       motion.speed -= Math.sign(motion.speed) * Math.min(Math.abs(motion.speed), resist * dt);
     }
     var yaw = motion.yaw;
