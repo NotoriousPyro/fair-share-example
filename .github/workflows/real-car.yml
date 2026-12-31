@@ -1,0 +1,21 @@
+name: Real Car
+
+on:
+  pull_request:
+    paths:
+      - 'real-car/**'
+      - '.github/workflows/real-car.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node --test real-car/test/*.test.js
