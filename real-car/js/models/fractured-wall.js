@@ -568,9 +568,30 @@ RC.models.fracturedWall = (function () {
      from the building. Its flat wall is taken out of there and comes down as
      separate bricks or boards, each from its own place; windows stay holes,
      and frames and trim fall as before. low is the height it breaks at. */
+  /* What a texture shows on average: most walls get their colour from the
+     picture on them, and the material alone is white. */
+  var means = new WeakMap();
+  function mean(map) {
+    var image = map && map.image;
+    if (!image || typeof document === 'undefined') return null;
+    if (!means.has(map)) {
+      var canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 16;
+      var g = canvas.getContext('2d', { willReadFrequently: true }), sum = [0, 0, 0];
+      g.drawImage(image, 0, 0, 16, 16);
+      var data = g.getImageData(0, 0, 16, 16).data;
+      for (var i = 0; i < data.length; i += 4) {
+        for (var k = 0; k < 3; k++) sum[k] += data[i + k] / 255 / 256;
+      }
+      means.set(map, new THREE.Color(sum[0], sum[1], sum[2]).convertSRGBToLinear());
+    }
+    return means.get(map);
+  }
+
   function shatter(body, group, low, timber) {
     register(body, timber);
     var wall = walls.get(body), faces = outline(body);
+    timber = wall.timber;         /* what the house says it is clad in */
     group.updateMatrixWorld(true);
     body.updateWorldMatrix(true, false);
     var toBody = body.matrixWorld.clone().invert(), found = [];
@@ -594,7 +615,8 @@ RC.models.fracturedWall = (function () {
         var flat = tri.map(function (p) { return [(p[face.axis] - face.start) * face.sign, p[1]]; });
         area += Math.abs((flat[1][0] - flat[0][0]) * (flat[2][1] - flat[0][1]) -
           (flat[2][0] - flat[0][0]) * (flat[1][1] - flat[0][1])) / 2;
-        var shade = material.color.clone();
+        var shade = material.color.clone(), picture = mean(material.map);
+        if (picture) shade.multiply(picture);
         if (colour) shade.multiply(new THREE.Color().fromBufferAttribute(colour, ids[0]));
         found.push({ face: face, flat: flat, colour: shade });
       }
