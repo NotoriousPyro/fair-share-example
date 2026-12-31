@@ -29,7 +29,7 @@ function chase(clear) {
     }
     return !until;
   };
-  return { pit, car, v, ends, run, world };
+  return { window, pit, car, v, ends, run, world };
 }
 
 test('it draws up beside a rear quarter, turns in, touches and lets go', () => {
@@ -64,4 +64,21 @@ test('he slows to a stop: the cruiser gives it up', () => {
   c.car.speed = 3;
   c.run(0.2);
   assert.deepStrictEqual(c.ends, [false]);
+});
+
+test('a cruiser too damaged to drive does not try, and gives up one begun', () => {
+  const c = chase();
+  let fit = false;
+  c.window.RC.aiVehicleDamage = { mobile: () => fit, speed: (mesh, v, want) => want };
+  c.window.RC.models = { wheelDamage: { effects: () => null } };
+  c.v.mesh = { position: { set() {} }, rotation: {} };
+  c.run(1);
+  assert.strictEqual(c.pit.phase, '');
+  fit = true;
+  c.run(1);
+  assert.strictEqual(c.pit.phase, 'line');
+  fit = false;
+  c.run(0.1);
+  assert.strictEqual(c.pit.phase, '');
+  assert.strictEqual(c.ends.length, 1);
 });

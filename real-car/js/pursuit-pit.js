@@ -25,6 +25,9 @@ RC.pursuitPit = (function () {
 
   function reset() { job = null; }
 
+  /* shot tyres, a dead engine or a burning car: that one cannot do this */
+  function fit(v) { return !RC.aiVehicleDamage || !v.mesh || RC.aiVehicleDamage.mobile(v.mesh); }
+
   /* where the cruiser is, seen from his car: along is ahead, out is towards
      the side it came up on */
   function seen(v, car, side) {
@@ -46,7 +49,7 @@ RC.pursuitPit = (function () {
   function pick(world) {
     var car = world.car, best = null, nearest = START;
     world.cruisers.forEach(function (v) {
-      if (v.dead || v.skid || v.officerOut || v.officerDown ||
+      if (v.dead || v.skid || v.officerOut || v.officerDown || !fit(v) ||
           (v.directPursuit && v.directMode !== 'intercept') ||
           (typeof v.ramUntil === 'number' && world.time < v.ramUntil)) return;
       var at = seen(v, car, 1), d = Math.hypot(v.x - car.pos.x, v.z - car.pos.z);
@@ -70,8 +73,9 @@ RC.pursuitPit = (function () {
   }
 
   function update(dt, world) {
-    if (job && (job.v.directMode !== 'pit' || job.v.dead || job.v.officerDown ||
+    if (job && (job.v.directMode !== 'pit' || job.v.dead ||
         world.cruisers.indexOf(job.v) < 0)) job = null;
+    if (job && (job.v.officerDown || !fit(job.v))) { job.world = world; finish(world, true); }
     if (!job) {
       if (!world.allowed || world.car.speed < SPEED) return false;
       var found = pick(world);
@@ -127,7 +131,11 @@ RC.pursuitPit = (function () {
       if (at.out < 1.9 && at.along < -BACK) want = Math.min(want, pace + Math.max(0, -at.along - 8));
     }
     want = Math.max(0, Math.min(TOP, want));
-    v.speed = toward(v.speed, want, (want > v.speed ? ACCEL : BRAKE) * dt);
+    /* a damaged one pulls and stops only as well as it still can */
+    v.speed = RC.aiVehicleDamage && v.mesh ?
+      RC.aiVehicleDamage.speed(v.mesh, v.speed, want, ACCEL, BRAKE, dt,
+        RC.models.wheelDamage.effects(v.mesh)) :
+      toward(v.speed, want, (want > v.speed ? ACCEL : BRAKE) * dt);
     /* his heading, and the lean that moves it sideways so fast */
     var lean = Math.asin(Math.max(-0.45, Math.min(0.45, sideways / Math.max(v.speed, 8))));
     var heading = Math.atan2(-v.fx, -v.fz);
