@@ -3295,6 +3295,13 @@ RC.car = (function () {
     shoveVehicle: shoveVehicle,
     standing: standing,
     sweepCruiser: sweepCruiser,
+    wheelNodes: function (mesh) { return mesh === root ? wheels : mesh.userData.wheels; },
+    puncture: function (mesh, index) {
+      var rig = wheelRig(mesh);
+      if (!RC.models.wheelDamage.puncture(rig, index)) return false;
+      if (mesh !== drivenRoot()) RC.models.wheelDamage.pose(rig);
+      return true;
+    },
     /* a vehicle that still slides from a crash */
     sliding: function (mesh) { return skidding.some(function (v) { return v.mesh === mesh; }); },
     solidsNear: solidsNear,
