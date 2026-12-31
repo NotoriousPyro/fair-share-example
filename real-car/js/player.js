@@ -522,7 +522,7 @@ RC.player = (function () {
     if (fall || !state.pos) return null;
     if (RC.homes) {
       var door = RC.homes.action(state.pos);
-      if (door || RC.homes.active || RC.homes.busy) return door;
+      if (door || RC.homes.active) return door;
     }
     return nearestCar() ? { text: 'Enter', run: enter } : null;
   }
@@ -1736,15 +1736,8 @@ RC.player = (function () {
       state.pos.z = clamp(state.pos.z + fz * state.speed * dt, -BOUNDS, BOUNDS);
     }
 
-    if (RC.homes) {
-      if (RC.homes.busy) {      /* passing a door: he stands still */
-        state.pos.x = fromX;
-        state.pos.z = fromZ;
-        state.speed = 0;
-      }
-    }
-    if (!RC.homes || !RC.homes.busy) stopAtWalls({ x: fromX, z: fromZ }, state.pos);
-    if (RC.pedestrians && !(RC.homes && (RC.homes.active || RC.homes.busy))) {
+    stopAtWalls({ x: fromX, z: fromZ }, state.pos);
+    if (RC.pedestrians && !(RC.homes && RC.homes.active)) {
       RC.pedestrians.meetPlayer({ x: fromX, z: fromZ }, state.pos, dt);
     }
     if (RC.homes) updateRoomLight();
@@ -1809,7 +1802,7 @@ RC.player = (function () {
        front door, and always inside a house. The phone
        Enter button hides itself out of range (syncTouchButton above);
        the desktop key has no such guard, so the HUD asks here. */
-    carInReach: function () { return !!((RC.homes && (RC.homes.active || RC.homes.busy)) || action()); },
+    carInReach: function () { return !!((RC.homes && RC.homes.active) || action()); },
     place: place,
     loosen: loosen,
     touch: isTouchDevice,
