@@ -1,7 +1,7 @@
 /* Real Car — character models (asset file, see plan.md addenda 2/3/5).
  *
  * RC.models.characters = { dad(), dadSeated(), pedestrian(variant),
- * kid(variant), addLimbHinges(), limbWeights() }
+ * kid(variant), driver(), officer(), skin(mesh, name) }
  *
  * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
  * factories build the packed Mint CC0 realistic-human models (see
@@ -9,11 +9,10 @@
  * each, already scaled to meters and facing -Z). Without models.js they
  * fall back to the primitive box figures below, so the game runs
  * identically until the index.html loads the packed scripts.
- * pedestrian(variant) cycles the packed pedestrian variants; the clothing
- * palettes of js/data/pedestrianPalettes.js are NOT applied yet (they were
- * pinned for the primitive flat-color materials — applying them to the
- * packed colormap models needs a recolor map, a decision for the module
- * that puts pedestrians on the sidewalks).
+ * pedestrian(variant) cycles the packed pedestrian variants; js/pedestrians.js
+ * gives them their clothes. driver() is the player, officer() the police.
+ * These four are prepared for close-ups (tools/prep-character.py): 9000 to
+ * 13000 triangles, the whole face kept, eyes and lips painted sharp.
  *
  * kid(variant, height?) cycles the packed child models (character-kid-a/b/c —
  * real CC0 children, 1.30/1.41/1.50 m by variant slot, see ASSETS.md) as
@@ -197,6 +196,21 @@ RC.models.characters = (function () {
 
   /* Ground-centers the figure, measures userData.size and enables
    * shadows. The packed models already face -Z with their feet at y = 0. */
+  /* The colormap holds many small patches side by side. In its smaller
+   * versions they run into each other, and white specks show along the
+   * seams of dark cloth a few metres away: so read a larger version. */
+  function crispMap(shader) {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',
+      THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D( map, vMapUv, -2.0 )'));
+  }
+
+  function crisp(group) {
+    group.traverse(function (object) {
+      if (object.isMesh && object.material) object.material.onBeforeCompile = crispMap;
+    });
+    return group;
+  }
+
   function packedFigure(modelName, outName) {
     var model = RC.assets.buildModel(modelName);
     var group = new THREE.Group();
@@ -237,31 +251,198 @@ RC.models.characters = (function () {
     return group;
   }
 
-  /* Append knee and elbow hinges without changing existing bone indices.
-   * Packed figures put the knees near one quarter of their height and
-   * the elbows 0.19 heights below the shoulders; the small local offsets
-   * center each hinge inside its limb. A carried folder follows the right
-   * forearm with its world transform preserved. */
-  function addLimbHinges(parts, minY, H, hipY, shoulderY) {
-    var kneeY = minY + 0.25 * H, elbowY = shoulderY - 0.19 * H;
-    function hinge(parent, name, side, y) {
-      var bone = new THREE.Bone();
-      bone.name = name;
-      bone.position.set(side * 0.02, y, 0.05);
-      parent.add(bone);
-      return bone;
+  /* ---- walk rig ----
+   * A packed figure is one mesh, so cutting it into limbs would tear it.
+   * It is skinned instead: bones at the hips, knees, shoulders and elbows,
+   * with weights that blend over a band around each joint. Where the arms
+   * are is measured on the body itself: level slices through the mesh show
+   * the gap between arm and trunk. All measures are cached per figure. */
+  var SLICE = 0.02;
+  var bodies = {};
+
+  function smoothstep(a, b, x) {
+    var t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  }
+
+  /* One side of the body: from the hand up to the armpit, where the arm
+   * parts from the trunk (split) and the middle of the arm (x, z). */
+  function measureArm(pos, ix, side, minY, H) {
+    var levels = [], first = Math.round((minY + 0.28 * H) / SLICE);
+    var last = Math.round((minY + 0.80 * H) / SLICE);
+    for (var n = first; n <= last; n++) levels[n] = [];
+    for (var t = 0; t < ix.length; t += 3) {
+      var a = ix[t], b = ix[t + 1], c = ix[t + 2];
+      var ya = pos.getY(a), yb = pos.getY(b), yc = pos.getY(c);
+      var from = Math.max(first, Math.ceil(Math.min(ya, yb, yc) / SLICE));
+      var to = Math.min(last, Math.floor(Math.max(ya, yb, yc) / SLICE));
+      for (n = from; n <= to; n++) {
+        var y = n * SLICE, cut = [];
+        [[a, b], [b, c], [c, a]].forEach(function (e) {
+          var y0 = pos.getY(e[0]), y1 = pos.getY(e[1]);
+          if ((y0 - y) * (y1 - y) > 0 || y0 === y1) return;
+          var k = (y - y0) / (y1 - y0);
+          cut.push([(pos.getX(e[0]) + (pos.getX(e[1]) - pos.getX(e[0])) * k) * side,
+            pos.getZ(e[0]) + (pos.getZ(e[1]) - pos.getZ(e[0])) * k]);
+        });
+        if (cut.length < 2) continue;
+        var lo = Math.min(cut[0][0], cut[1][0]), hi = Math.max(cut[0][0], cut[1][0]);
+        if (hi > 0.05) levels[n].push([lo, hi, (cut[0][1] + cut[1][1]) / 2]);
+      }
     }
-    var kneeL = hinge(parts.legL, 'knee-l', -1, kneeY - hipY);
-    var kneeR = hinge(parts.legR, 'knee-r', 1, kneeY - hipY);
-    var elbowL = hinge(parts.armL, 'elbow-l', -1, elbowY - shoulderY);
-    var elbowR = hinge(parts.armR, 'elbow-r', 1, elbowY - shoulderY);
-    if (parts.folder) {
-      parts.armR.updateWorldMatrix(true, true);
-      elbowR.attach(parts.folder);
+    var arm = [];
+    for (n = first; n <= last; n++) {
+      var spans = levels[n].sort(function (p, q) { return p[0] - q[0]; });
+      var reach = -Infinity, start = 0, split = null;
+      for (var i = 0; i < spans.length; i++) {
+        if (i && spans[i][0] > reach + 0.002 && reach > 0.06) {
+          split = (reach + spans[i][0]) / 2;
+          start = i;
+        }
+        reach = Math.max(reach, spans[i][1]);
+      }
+      if (split === null || reach - spans[start][0] > 0.2) continue;
+      var z = 0;
+      for (i = start; i < spans.length; i++) z += spans[i][2] / (spans.length - start);
+      arm.push({ y: n * SLICE, split: split, x: (spans[start][0] + reach) / 2, z: z });
     }
+    return arm;
+  }
+
+  /* Marks the corners of an arm below the armpit by following the surface
+   * down from there. False when it is grown together with the trunk. */
+  function followArm(pos, ix, side, pitY, mark) {
+    var root = [], same = {}, i;
+    function top(a) {
+      while (root[a] !== a) a = root[a] = root[root[a]];
+      return a;
+    }
+    for (i = 0; i < pos.count; i++) {
+      var key = pos.getX(i).toFixed(4) + ',' + pos.getY(i).toFixed(4) + ',' + pos.getZ(i).toFixed(4);
+      root[i] = same[key] === undefined ? (same[key] = i) : same[key];
+    }
+    for (var t = 0; t < ix.length; t += 3) {
+      if (Math.max(pos.getY(ix[t]), pos.getY(ix[t + 1]), pos.getY(ix[t + 2])) > pitY) continue;
+      root[top(ix[t + 1])] = top(ix[t]);
+      root[top(ix[t + 2])] = top(ix[t]);
+    }
+    var outer = -1, inner = 1;
+    for (i = 0; i < pos.count; i++) {
+      if (pos.getY(i) < pitY && (outer < 0 || pos.getX(i) * side > pos.getX(outer) * side)) outer = i;
+    }
+    for (i = 0; i < pos.count; i++) {
+      if (top(i) !== top(outer)) continue;
+      mark[i] = 1;
+      inner = Math.min(inner, pos.getX(i) * side);
+    }
+    return inner > 0.08;
+  }
+
+  function at(list, y, key) {
+    if (y <= list[0].y) return list[0][key];
+    for (var i = 1; i < list.length; i++) {
+      if (y > list[i].y) continue;
+      var a = list[i - 1], b = list[i];
+      return a[key] + (b[key] - a[key]) * (y - a.y) / (b.y - a.y);
+    }
+    return list[list.length - 1][key];
+  }
+
+  function measure(geo) {
+    geo.computeBoundingBox();
+    var pos = geo.getAttribute('position'), ix = geo.getIndex().array;
+    var minY = geo.boundingBox.min.y, H = geo.boundingBox.max.y - minY;
+    var body = { minY: minY, H: H, hipY: minY + 0.47 * H, kneeY: minY + 0.25 * H,
+      left: measureArm(pos, ix, -1, minY, H), right: measureArm(pos, ix, 1, minY, H) };
+    if (body.left.length < 5 || body.right.length < 5) return null;
+    body.onArm = new Uint8Array(pos.count);
+    body.apart = [body.left, body.right].every(function (arm, i) {
+      return followArm(pos, ix, i ? 1 : -1, arm[arm.length - 1].y - 0.01, body.onArm);
+    });
+    [body.left, body.right].forEach(function (arm) {
+      var pit = arm[arm.length - 1];
+      arm.shoulder = { x: pit.x, y: Math.max(pit.y + 0.05, minY + 0.80 * H), z: pit.z };
+      arm.elbowY = arm.shoulder.y - 0.17 * H;
+      arm.palmY = arm[0].y + 0.10;
+    });
+    return body;
+  }
+
+  /* The skin of the figure: which bones hold each corner, and how much. */
+  function weigh(geo, body) {
+    var pos = geo.getAttribute('position'), band = 0.05 * body.H;
+    var skinIndex = [], skinWeight = [], child = [-1, 5, 6, 7, 8];
+    for (var i = 0; i < pos.count; i++) {
+      var x = pos.getX(i), y = pos.getY(i), out = Math.abs(x);
+      var arm = x < 0 ? body.left : body.right, pit = arm[arm.length - 1];
+      var above = smoothstep(pit.y - 0.01, pit.y + 0.08, y);
+      var edge = at(arm, y, 'split') + 0.012 * above, soft = 0.004 + 0.034 * above;
+      var wArm = y < arm[0].y - 0.04 ? 0 : smoothstep(edge - soft, edge + soft, out);
+      if (body.apart && y < pit.y - 0.01) wArm = body.onArm[i];
+      var wLeg = smoothstep(body.hipY + band, body.hipY - band, y) * (1 - wArm);
+      var side = smoothstep(-0.04, 0.04, x);
+      var knee = smoothstep(body.kneeY + band, body.kneeY - band, y);
+      var elbow = smoothstep(arm.elbowY + 0.06, arm.elbowY - 0.06, y);
+      var mapped = limbWeights([1 - wArm - wLeg, wLeg * (1 - side), wLeg * side,
+        x < 0 ? wArm : 0, x >= 0 ? wArm : 0], [0, knee, knee, elbow, elbow], child);
+      for (var k = 0; k < 4; k++) {
+        skinIndex.push(mapped.si[k]);
+        skinWeight.push(mapped.sw[k]);
+      }
+    }
+    body.skinIndex = new Uint16Array(skinIndex);
+    body.skinWeight = new Float32Array(skinWeight);
+  }
+
+  /* Skins a copy of a figure's mesh. Returns null for a body without free
+   * arms, else { pivot, skinned, size, rig }: pivot takes the place of the
+   * mesh, and rig holds the bones and palmR, the middle of the right palm
+   * as seen from the right shoulder. */
+  function skin(src, name) {
+    var geo = src.geometry.clone();
+    var key = name + ':' + geo.getAttribute('position').count;
+    var body = bodies[key];
+    if (!body) {
+      body = measure(geo);
+      if (!body) return null;
+      weigh(geo, body);
+      bodies[key] = body;
+    }
+    function bone(boneName, x, y, z, parent) {
+      var b = new THREE.Bone();
+      b.name = boneName;
+      b.position.set(x, y, z);
+      if (parent) parent.add(b);
+      return b;
+    }
+    var spine = bone('spine', 0, body.hipY, 0);
+    var legL = bone('leg-l', -0.09, body.hipY, 0), legR = bone('leg-r', 0.09, body.hipY, 0);
+    function armBone(boneName, arm, side) {
+      return bone(boneName, side * arm.shoulder.x, arm.shoulder.y - body.hipY, arm.shoulder.z, spine);
+    }
+    function elbow(boneName, arm, side, parent) {
+      return bone(boneName, side * (at(arm, arm.elbowY, 'x') - arm.shoulder.x),
+        arm.elbowY - arm.shoulder.y, at(arm, arm.elbowY, 'z') - arm.shoulder.z, parent);
+    }
+    var armL = armBone('arm-l', body.left, -1), armR = armBone('arm-r', body.right, 1);
+    var kneeL = bone('knee-l', -0.02, body.kneeY - body.hipY, 0.03, legL);
+    var kneeR = bone('knee-r', 0.02, body.kneeY - body.hipY, 0.03, legR);
+    var elbowL = elbow('elbow-l', body.left, -1, armL), elbowR = elbow('elbow-r', body.right, 1, armR);
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(body.skinIndex, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(body.skinWeight, 4));
+    var skinned = new THREE.SkinnedMesh(geo, Array.isArray(src.material) ? src.material[0] : src.material);
+    var pivot = new THREE.Group();
+    pivot.add(spine, legL, legR, skinned);
+    pivot.updateMatrixWorld(true);
+    skinned.bind(new THREE.Skeleton([spine, legL, legR, armL, armR, kneeL, kneeR, elbowL, elbowR]));
+    var right = body.right, box = geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox);
     return {
-      kneeL: kneeL, kneeR: kneeR, elbowL: elbowL, elbowR: elbowR,
-      list: [kneeL, kneeR, elbowL, elbowR], kneeY: kneeY, elbowY: elbowY
+      pivot: pivot, skinned: skinned, minY: body.minY,
+      size: { x: box.max.x - box.min.x, z: box.max.z - box.min.z, height: body.H },
+      rig: { spine: spine, legL: legL, legR: legR, armL: armL, armR: armR,
+        kneeL: kneeL, kneeR: kneeR, elbowL: elbowL, elbowR: elbowR, body: skinned,
+        apart: body.apart, palmR: new THREE.Vector3(at(right, right.palmY, 'x') - right.shoulder.x,
+          right.palmY - right.shoulder.y, at(right, right.palmY, 'z') - right.shoulder.z) }
     };
   }
 
@@ -368,9 +549,19 @@ RC.models.characters = (function () {
   function pedestrian(variant) {
     if (packedAvailable()) {
       var i = Math.abs(Math.floor(variant || 0)) % PED_MODELS.length;
-      return packedFigure(PED_MODELS[i], 'pedestrian-' + i);
+      return crisp(packedFigure(PED_MODELS[i], 'pedestrian-' + i));
     }
     return primitiveDad();
+  }
+
+  /* The driver: a teenager in a college jacket. Null without the packed
+   * models, and so is the officer in uniform. */
+  function driver() {
+    return packedAvailable() ? crisp(packedFigure('character-driver', 'driver')) : null;
+  }
+
+  function officer() {
+    return packedAvailable() ? crisp(packedFigure('character-officer', 'pedestrian-officer')) : null;
   }
 
   function kid(variant, height) {
@@ -431,6 +622,6 @@ RC.models.characters = (function () {
 
   return {
     dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid,
-    addLimbHinges: addLimbHinges, limbWeights: limbWeights
+    driver: driver, officer: officer, skin: skin, crispMap: crispMap
   };
 })();

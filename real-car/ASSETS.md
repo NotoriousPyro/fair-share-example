@@ -37,8 +37,9 @@ Images are downscaled to 512 px and re-encoded as JPEG (quality 82) when
 Pillow is installed; sounds are packed unchanged; model colormaps are
 resized to 256 px raw RGBA (cars and characters now use 512 px JPEG), with
 repeat wrapping for atlases whose UVs leave the 0..1 range. Packed total:
-about **5 MB** (base64 included; the packer's soft warning triggers above
-5 MB), still a few MB so `file://` load stays fast.
+about **8.5 MB** (base64 included; the packer's soft warning triggers above
+5 MB; the four figures seen up close take 3 MB of it), still small enough
+that `file://` load stays fast.
 
 ## Textures (ambientCG — all CC0 1.0)
 
@@ -115,8 +116,10 @@ carried into the packed emissive fields (the cars' taillights).
 | `sedan`, the player's car only (Mint `1990s-family-sedan`: metallic green four-door sedan; prepped by tools/prep-mint-car.py — separable wheels, paint split for per-instance tint, ~9.8k tris, 512px JPEG colormap, scaled to 4.48 m) | https://mint.gg/free-3d-models/1990s-family-sedan | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page: https://creativecommons.org/publicdomain/zero/1.0/) | None required |
 | `character-dad` (Mint `realistic-human`: standing adult male, white long-sleeve shirt, dark navy trousers, black shoes; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap) | https://mint.gg/free-3d-models/realistic-human | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page: https://creativecommons.org/publicdomain/zero/1.0/) | None required |
 | `character-dad-seated` (Mint `man-sitting-on-chair`: seated adult male, green crew-neck sweater, faded blue jeans, brown shoes; no chair mesh; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap) | https://mint.gg/free-3d-models/man-sitting-on-chair | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
-| `character-ped-m` (Mint `man-in-casual-clothes`: standing adult male in casual clothes; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap) | https://mint.gg/free-3d-models/man-in-casual-clothes | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
-| `character-ped-f` (Mint `businesswoman-character`: standing adult female in business attire; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap) | https://mint.gg/free-3d-models/businesswoman-character | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `character-driver` (Mint `man-in-varsity-jacket`: the driver, a teenager in a red college jacket; prepared by tools/prep-character.py and tools/simplify-character.mjs to 13,000 tris, 2048px JPEG colormap) | https://mint.gg/free-3d-models/man-in-varsity-jacket | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `character-officer` (Mint `police-officer`: police officer in uniform with cap, badge and belt; prepared by tools/prep-character.py and tools/simplify-character.mjs to 13,000 tris, 2048px JPEG colormap) | https://mint.gg/free-3d-models/police-officer | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `character-ped-m` (Mint `man-in-casual-clothes`: standing adult male in casual clothes; prepared by tools/prep-character.py and tools/simplify-character.mjs to 9,000 tris, 1536px JPEG colormap) | https://mint.gg/free-3d-models/man-in-casual-clothes | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `character-ped-f` (Mint `woman-in-casual-clothes`: standing adult female in sweater and jeans; prepared by tools/prep-character.py and tools/simplify-character.mjs to 9,000 tris, 1536px JPEG colormap, sweater dyed green so that the game can colour it) | https://mint.gg/free-3d-models/woman-in-casual-clothes | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 | `character-kid-a` (Mint `kid-soccer-player`: standing child in play clothes holding a soccer ball at his side; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap, baked to 1.30 m) | https://mint.gg/free-3d-models/kid-soccer-player | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 | `character-kid-b` (Mint `realistic-kid`: standing child in a t-shirt, trousers and sneakers; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap, baked to 1.41 m) | https://mint.gg/free-3d-models/realistic-kid | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 | `character-kid-c` (Mint `kid-basketball-player`: standing child in play clothes holding a basketball in front; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap, baked to 1.50 m) | https://mint.gg/free-3d-models/kid-basketball-player | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
