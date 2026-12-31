@@ -310,7 +310,7 @@ RC.car = (function () {
   };
   var NATURE_NAMES = {
     barn: 1, silo: 1, fence: 1, rail_stop: 1, guardrail: 1,
-    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1, helicopter: 1,
+    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1,
     tree_round: 1, tree_conifer: 1, tree_fruit: 1
   };
 
@@ -865,6 +865,18 @@ RC.car = (function () {
         if (ruin) ruin.forEach(add);
         else add(o);
       }
+    });
+    if (RC.aircraftHulls) RC.aircraftHulls.meshes.forEach(function (mesh) {
+      if (!mesh.parent || !mesh.visible || Math.abs(mesh.position.x - x0) > reach + 9 ||
+          Math.abs(mesh.position.z - z0) > reach + 9) return;
+      var ground = groundHeight(x0, z0);
+      var driven = drivenRoot(), size = driven && driven.userData.size;
+      var roof = ground + (size && size.height || 1.65);
+      RC.aircraftHulls.volumes(mesh).forEach(function (b) {
+        if (!withParked && (b.minY >= roof || b.maxY <= ground)) return;
+        add({ x: b.x, z: b.z, cos: b.cos, sin: b.sin, hx: b.hx, hz: b.hz,
+          minY: b.minY, maxY: b.maxY, aircraft: mesh, key: b });
+      });
     });
     if (signalPosts) {
       var at = signalPosts.instanceMatrix.array;
