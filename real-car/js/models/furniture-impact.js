@@ -319,7 +319,9 @@ RC.furnitureImpact = (function () {
       if (!kind || s && s.broken) return;
       var hit = p.colliders.some(function (c) {
         var x = Math.max(c.x0, Math.min(c.x1, at.x)) - at.x, z = Math.max(c.z0, Math.min(c.z1, at.z)) - at.z;
-        return Math.abs(x * fx + z * fz) <= box.hz && Math.abs(x * fz - z * fx) <= box.hx;
+        if (Math.abs(x * fx + z * fz) > box.hz || Math.abs(x * fz - z * fx) > box.hx) return false;
+        /* only what he drives into: backing away from a piece costs nothing */
+        return ((c.x0 + c.x1) / 2 - at.x) * v.x + ((c.z0 + c.z1) / 2 - at.z) * v.z > 0;
       });
       if (!hit) return;
       /* what a car hits gets its speed: the two masses meet */
