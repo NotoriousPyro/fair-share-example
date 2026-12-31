@@ -739,6 +739,7 @@ RC.buildingDamage = (function () {
       tip: tip, turn: turn.clone(), dusted: false,
       at: body.localToWorld(new THREE.Vector3(mid.x, 0.9, mid.z)),
       out: out.clone().applyQuaternion(turn) });
+    f.eaves = eaves;
     buildRuin(f);
     tidy(f);
     body.userData.damageStamp = (body.userData.damageStamp || 0) + 1;
@@ -834,7 +835,7 @@ RC.buildingDamage = (function () {
     f.rooms = RC.models.exposedRoom.create({ bays: f.bays, brick: brick, real: !!planKind(body),
       base: body.userData.floorY || 0.3,
       next: function (bay, side) { return next(f, bay, side); },
-      roof: function (x, z) { return roofAt(f, x, z); } });
+      top: f.eaves });
     if (f.rooms) {
       f.rooms.userData.ruin = true;
       body.add(f.rooms);
@@ -845,8 +846,9 @@ RC.buildingDamage = (function () {
     if (f.inside) return;
     /* the one he has been in, or else it is furnished over the next frames */
     var home = RC.homes && RC.homes.list.filter(function (h) { return h.shell === body; })[0];
-    if (home && home.inside && !home.job) f.inside = home.inside;
-    else f.job = f.job || RC.models.interiors.prepare(planKind(body));
+    if (home && home.inside) f.inside = home.inside;
+    /* not there, or not lit to the end: furnish it for the ruin */
+    if (!home || !home.inside || home.job) f.job = f.job || RC.models.interiors.prepare(planKind(body));
   }
 
   /* A copy of the ground floor, less the bays that are down. */
@@ -875,17 +877,21 @@ RC.buildingDamage = (function () {
     f.real.updateMatrixWorld(true);
   }
 
-  /* A few milliseconds of furnishing a frame. */
+  /* A few milliseconds of furnishing a frame, more while there is nothing
+     to see. Cut as soon as there is a room, and again once it is lit. */
   function furnishInside(f) {
     if (f.job) {
-      var end = performance.now() + 3, step;
+      var end = performance.now() + (f.inside ? 3 : 12), step;
       do {
         step = f.job.next();
-        if (step.done) f.job = null;
-        else if (step.value && step.value !== true) f.inside = step.value;
-      } while (!step.done && step.value !== true && performance.now() < end);
-      if (f.job) return;
-      f.cut = true;                /* again, now that it is lit */
+        if (step.done) {
+          f.job = null;
+          f.cut = true;
+        } else if (step.value && step.value !== true) {
+          f.inside = step.value;
+          f.cut = true;
+        }
+      } while (!step.done && !step.value && performance.now() < end);
     }
     if (f.cut && f.inside) cutInside(f);
   }

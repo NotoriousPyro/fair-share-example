@@ -558,7 +558,8 @@ RC.homes = (function () {
         h.shell.position.distanceToSquared(ps.mode === 'foot' ? ps.pos : RC.car.state.pos) < 60 * 60);
       if (h.inside) throughDoor(h, h.inside.visible && h !== active);
       /* the plaque marks a shut door from the street */
-      if (h.sign) h.sign.visible = h !== active && door(h).angle < 0.05;
+      if (h.sign) h.sign.visible = h !== active && door(h).angle < 0.05 &&
+        !(RC.buildingDamage && RC.buildingDamage.fallen(h.shell));
     });
     var on = ps && ps.pos && ps.mode === 'foot' && !RC.player.down && !RC.player.touch() &&
       playing && !(RC.weapons && RC.weapons.state.aiming);
