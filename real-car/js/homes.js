@@ -81,9 +81,7 @@ RC.homes = (function () {
     }
     preparing = home;
     if (!home.job) home.job = RC.models.interiors.prepare(home.kind);
-    /* With software rendering, even one extra frame can cost hundreds of
-       milliseconds. Finish more work while the player waits at the door. */
-    var end = performance.now() + (entering ? (RC.core.weak ? 120 : 16) : 3);
+    var end = performance.now() + 3;
     do {
       var step = home.job.next();
       if (step.done) {
@@ -98,13 +96,23 @@ RC.homes = (function () {
         inside.rotation.copy(home.shell.rotation);
         home.shell.parent.add(inside);
         inside.updateMatrixWorld(true);
+        return;   /* open with basic lighting before starting the bake */
       }
     } while (performance.now() < end);
+  }
+
+  /* A software frame can take hundreds of milliseconds. Yield to input
+     between slices without requiring another render for every slice. */
+  function prepareEntry(home) {
+    if (entering !== home || home.inside || (RC.app && RC.app.getState() !== 'play')) return;
+    prepare(home);
+    if (!home.inside) setTimeout(prepareEntry, 0, home);
   }
 
   function enter(home) {
     if (!home.inside) {
       entering = home;
+      setTimeout(prepareEntry, 0, home);
       return;
     }
     pass(function () { goIn(home); });
@@ -253,7 +261,7 @@ RC.homes = (function () {
           if (d < distance) { distance = d; home = list[i]; }
         }
       }
-      if (home) prepare(home);
+      if (home && !(entering && home.inside)) prepare(home);
       if (entering && entering.inside) {
         entering = null;
         enter(home);
