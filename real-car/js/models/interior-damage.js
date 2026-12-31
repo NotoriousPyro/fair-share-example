@@ -12,6 +12,7 @@ RC.models.interiorDamage = (function () {
   'use strict';
 
   var REACH = 0.3;              /* m from the facade inwards that a hole goes */
+  var SLICE = 4;                /* ms a frame for cutting a room */
   var houses = new Map(), material = null;
 
   function house(body) {
@@ -242,7 +243,7 @@ RC.models.interiorDamage = (function () {
     return true;
   }
 
-  /* One mesh a frame, so a blow never stalls the drive. */
+  /* A little a frame, so a blow never stalls the drive. */
   function cut(body, h) {
     if (!h.boxes.length) return false;
     var list = targets(body), home = homeOf(body);
@@ -258,27 +259,40 @@ RC.models.interiorDamage = (function () {
         else RC.buildingDamage.straight(body, function () { followed = follow(done); });
         if (followed) continue;
       }
-      RC.buildingDamage.straight(body, function () {
+      var was = RC.buildingDamage.unbent(body, mesh);
+      var job = h.job;
+      if (!job || job.mesh !== mesh || job.key !== key || job.was !== was) {
         /* always from the whole geometry, which holds the newest light */
-        var was = mesh.geometry, bare = done && done.geo === was ? done.bare : was;
+        var bare = done && done.geo === was ? done.bare : was;
         var toBody = new THREE.Matrix4().copy(body.matrixWorld).invert();
         mesh.updateWorldMatrix(true, false);
-        var job = RC.buildingDamage.carve(bare, toBody.multiply(mesh.matrixWorld), h.boxes), step;
-        do { step = job.next(); } while (!step.done);
-        var geo = bare;
-        if (step.value) {
-          step.value.took.dispose();
-          geo = step.value.keep;
-        }
-        if (was !== bare && was !== geo) was.dispose();
-        mesh.geometry = geo;
-        mesh.userData.holed = done = { key: key, geo: geo, bare: bare,
+        job = h.job = { mesh: mesh, key: key, was: was, bare: bare,
           moved: bare.attributes.position.version,
-          at: bare.attributes.position.array.slice() };
-      });
+          at: bare.attributes.position.array.slice(),
+          cut: RC.buildingDamage.carve(bare, toBody.multiply(mesh.matrixWorld), h.boxes) };
+      }
+      /* a room of many thousand faces: a few ms of it a frame */
+      var until = performance.now() + SLICE, step;
+      do { step = job.cut.next(); } while (!step.done && performance.now() < until);
+      if (step.done) put(body, job, step.value);
       return true;
     }
     return false;
+  }
+
+  function put(body, job, cut) {
+    var mesh = job.mesh, bare = job.bare;
+    house(body).job = null;
+    RC.buildingDamage.straight(body, function () {
+      var was = mesh.geometry, geo = bare;
+      if (cut) {
+        cut.took.dispose();
+        geo = cut.keep;
+      }
+      if (was !== bare && was !== geo) was.dispose();
+      mesh.geometry = geo;
+      mesh.userData.holed = { key: job.key, geo: geo, bare: bare, moved: job.moved, at: job.at };
+    });
   }
 
   function update() {
