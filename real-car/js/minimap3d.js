@@ -507,7 +507,7 @@ RC.minimap3d = (function () {
     hospital: ['Hospital', 'hospital'], clinic: ['Clinic', 'medical'],
     station: ['Railway station', 'rail'],
     airport: ['Airport', 'airport'], shop: ['Corner shop', 'shop'],
-    cashAndCarry: ['Cash & carry', 'cash'], blueHouse: ['Blue house', 'house']
+    cashAndCarry: ['Cash & carry', 'cash'], bank: ['Bank', 'cash'], blueHouse: ['Blue house', 'house']
   };
 
   function entrance(obj, id) {

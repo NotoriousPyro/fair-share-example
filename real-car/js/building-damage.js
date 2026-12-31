@@ -39,11 +39,11 @@ window.RC = window.RC || {};
 RC.buildingDamage = (function () {
   'use strict';
 
-  var COVERED = { house: 1, home: 1, shop: 1, 'cash-and-carry': 1, 'garage-wall': 1,
+  var COVERED = { house: 1, home: 1, shop: 1, 'cash-and-carry': 1, 'garage-wall': 1, bank: 1,
     blueHouse: 1, station: 1, clinic: 1, hospital: 1, 'airport-terminal': 1, airportHangar: 1, 'control-tower': 1 };
   var TIMBER = { cottage: 1, bungalow: 1, farmhouse: 1 };
   /* brick and stone between the windows, not a glass front */
-  var SOLID = { home: 1, house: 1, blueHouse: 1, station: 1, clinic: 1, hospital: 1,
+  var SOLID = { bank: 1, home: 1, house: 1, blueHouse: 1, station: 1, clinic: 1, hospital: 1,
     'airport-terminal': 1, airportHangar: 1, 'control-tower': 1 };
   var PATCH_SPEED = 4;          /* m/s: below, the wall holds */
   var BRICK_REACH = 9;          /* m from a blast that its bricks still give */
@@ -224,6 +224,9 @@ RC.buildingDamage = (function () {
     } else if (obj.name === 'cash-and-carry') {
       add(-1.23, 1.74, 4.39, 0, 1, 5.9, 2.12, true);
       add(5.39, 1.74, -0.3, 1, 0, 4.9, 2.12, true);
+    } else if (obj.name === 'bank') {
+      add(-4.1, 2, 5.35, 0, 1, 3.8, 2.4, true);
+      add(4.1, 2, 5.35, 0, 1, 3.8, 2.4, true);
     } else if (obj.name === 'town-garage') {
       add(-8.4, 1.75, 4.88, 0, 1, 2.16, 1.86, true);
     } else if (obj.name === 'shop' && obj.userData.size.x === 30) {
