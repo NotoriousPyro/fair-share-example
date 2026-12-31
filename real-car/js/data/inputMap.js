@@ -29,6 +29,7 @@ RC.data.inputMap = {
     camera: ['KeyC'],
     lookAround: ['PointerDrag'],
     enterExit: ['KeyF'],
+    crouch: ['KeyZ'],
     fists: ['Digit1'],
     pistol: ['Digit2'],
     fire: ['Space', 'PointerClick'],
