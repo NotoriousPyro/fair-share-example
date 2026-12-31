@@ -14,6 +14,7 @@ RC.save = (function () {
     showFPS: true,
     fpsOnByDefault: true, /* saves without it are from when FPS was off by default */
     cameraMode: 'chase',
+    aimView: 'first',     /* on foot: 'first' person sights or over the 'shoulder' */
     introSeen: false,
     controlsSeen: false,
     wallet: 200,          /* starting cash; restocks and fines draw from it */
@@ -159,8 +160,9 @@ RC.save = (function () {
      reset - it resumes the stored session. */
   function reset() {
     load();
-    /* Sound, FPS and view are the player's settings, not progress. */
-    var keep = { muted: data.muted, showFPS: data.showFPS, cameraMode: data.cameraMode };
+    /* Sound, FPS and views are the player's settings, not progress. */
+    var keep = { muted: data.muted, showFPS: data.showFPS, cameraMode: data.cameraMode,
+      aimView: data.aimView };
     absorb(defaults);
     for (var k in keep) data[k] = keep[k];
     save();
