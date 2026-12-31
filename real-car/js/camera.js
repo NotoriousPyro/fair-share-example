@@ -1436,6 +1436,8 @@ RC.camera = (function () {
     var damage = RC.buildingDamage, pos = carState.pos, drop = 0;
     if (!indoors() && damage && damage.ceilingAt) {
       var ceiling = damage.ceilingAt(pos.x, pos.z);
+      /* just past it, the camera behind him can still be inside */
+      if (ceiling === null) ceiling = damage.ceilingAt(camera.position.x, camera.position.z);
       if (ceiling !== null && pos.y < ceiling) {
         drop = Math.max(0, camera.position.y - (ceiling - 0.35));
         /* and it stays on his side of the walls that stand */

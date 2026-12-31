@@ -1,0 +1,75 @@
+/* node --test real-car/test/ — an opened timber house: broken boards only at
+ * its outer walls, and rafters under the roof that still stands. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const THREE = require('../js/vendor/three.min.js');
+
+const read = file => fs.readFileSync(__dirname + '/../js/' + file, 'utf8');
+
+test('no columns of siding stand inside an opened house', () => {
+  const window = { RC: { models: {} } };
+  vm.runInNewContext(read('models/exposed-room.js'), { window, RC: window.RC, THREE });
+  /* two rooms side by side, both open to the fallen row in front */
+  const bay = (i, j, fallen) => ({ i, j, fallen, x0: i * 3, x1: i * 3 + 3, z0: j * 3, z1: j * 3 + 3 });
+  const bays = [bay(0, 0), bay(1, 0), bay(0, 1, true), bay(1, 1, true)];
+  const next = (b, side) => bays.find(o => o.i === b.i + side[1] && o.j === b.j + side[2]);
+  const paint = '#00ff00';
+  const mesh = window.RC.models.exposedRoom.create({ bays, next, top: 3, base: 0.3,
+    brick: '#aaaaaa', boards: paint, real: true });
+  const pos = mesh.geometry.attributes.position, col = mesh.geometry.attributes.color;
+  const painted = [];
+  for (let i = 0; i < pos.count; i++) {
+    if (col.getY(i) > 0.9 && col.getX(i) < 0.01) painted.push(pos.getX(i));
+  }
+  assert.ok(painted.some(x => x < 0.6) && painted.some(x => x > 5.4), 'torn at both outer walls');
+  assert.ok(painted.every(x => x < 0.6 || x > 5.4), 'none between the two rooms');
+});
+
+test('rafters follow a standing slope and stop where the roof is gone', () => {
+  const source = read('building-damage.js');
+  const from = source.indexOf('function rafters(');
+  const rafters = vm.runInNewContext('(' + source.slice(from, source.indexOf('/* (x, z) -> the lowest face', from)) + ')');
+  const blocks = [];
+  const roof = x => x > 0 ? null : 5 + x * 0.4;       /* only the west half stands */
+  rafters({ x: 11, z: 9 }, 3, x => roof(x), (...b) => blocks.push(b));
+  assert.ok(blocks.length > 20);
+  for (const [x, y, , , , , , , lean] of blocks) {
+    assert.ok(x < 0, 'under the standing half only');
+    assert.ok(y < roof(x) && y > roof(x) - 0.4, 'just under it');
+    assert.ok(Math.abs(Math.tan(lean) - 0.4) < 0.01, 'at its pitch');
+  }
+});
+
+test('rafters stay under the roof when it sags', () => {
+  const game = { console: { log() {}, warn() {}, error() {} }, performance };
+  game.window = game.self = game;
+  vm.createContext(game);
+  ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
+    'models/structural-parts', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
+    'models/roof-debris', 'rotor-strike', 'building-damage']
+    .forEach(name => vm.runInContext(read(name + '.js'), game));
+  const { THREE: T, RC } = game;
+  RC.models.brokenPane = { create: () => { const g = new T.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
+  const scene = new T.Scene(), house = RC.models.buildings.home('bungalow');
+  scene.add(house);
+  RC.core = { scene };
+  RC.car = { groundHeight: () => 0, state: { pos: new T.Vector3(500, 0, 500) } };
+  const size = house.userData.size;
+  for (let hit = 0; hit < 6 && !RC.buildingDamage.footprint(house); hit++) {
+    RC.buildingDamage.blast(new T.Vector3(size.x / 2, 1, size.z / 2), 6, 1500000, () => true);
+    for (let frame = 0; frame < 240; frame++) RC.buildingDamage.update(1 / 60);
+  }
+  const rafters = house.getObjectByName('rafters');
+  assert.ok(rafters, 'rafters under what stands');
+  const height = () => {
+    const box = new T.Box3().setFromBufferAttribute(rafters.geometry.attributes.position);
+    return box.min.y;
+  };
+  const bent = height();
+  let straight;
+  RC.buildingDamage.straight(house, () => { straight = height(); });
+  assert.ok(bent < straight - 0.05, 'bent down with the house: ' + bent + ' of ' + straight);
+});
