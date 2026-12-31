@@ -71,7 +71,9 @@ RC.jobs = (function () {
   function showLine() {
     var text = !playing() ? '' : saidFor > 0 ? said : '';
     if (shown && !(shown.quiet && RC.player.touch())) {
-      text = (!shown.button ? '' : RC.player.touch() ? 'Tap ' + shown.button + ': ' : 'Press E: ') + shown.text;
+      /* on a phone the button beside it already names the action */
+      text = !shown.button ? shown.text :
+        RC.player.touch() ? shown.text.charAt(0).toUpperCase() + shown.text.slice(1) : 'Press E: ' + shown.text;
     }
     if (!line) {
       if (!text) return;
