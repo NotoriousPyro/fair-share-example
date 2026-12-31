@@ -1252,14 +1252,14 @@ RC.models.roadCars = (function () {
     var s = car.skin, t = car.part.trim, line = car.part.paint, gap = o.gap, spec = s.spec, d = o.doors;
     seam(s, line, d[0], 0.29, o.doorTop, gap);
     seam(s, line, d[1], 0.29, o.doorTop, gap);
-    /* the rear door goes round the wheel arch */
+    /* the rear door goes round the wheel arch; a coupe has none */
     var z2 = spec.axles[1] - spec.arch - 0.03;
-    s.patch(line, function (v) { return s.beside(lerp(z2 - 0.013, d[2] - 0.008, Math.pow(v, 1.5))); },
+    if (!o.coupe) s.patch(line, function (v) { return s.beside(lerp(z2 - 0.013, d[2] - 0.008, Math.pow(v, 1.5))); },
       function (v) { return s.beside(lerp(z2 + 0.003, d[2] + 0.008, Math.pow(v, 1.5))); },
       0.29, o.doorTop, gap, { cols: 1, rows: 10, lift: 0.010 });
     if (o.sill !== false) s.patch(line, s.beside(d[0]), s.beside(z2), 0.28, 0.295, gap, { cols: 8, rows: 1, lift: 0.006 });
     handle(s, t, d[1] - 0.15, o.doorTop - 0.12, o.trimArt === 'paint' ? 'trim' : o.trimArt);
-    handle(s, t, d[2] - 0.17, o.doorTop - 0.11, o.trimArt === 'paint' ? 'trim' : o.trimArt);
+    if (!o.coupe) handle(s, t, d[2] - 0.17, o.doorTop - 0.11, o.trimArt === 'paint' ? 'trim' : o.trimArt);
     var b = car.cabin.spec.beltZ;
     var m = car.cabin.at(1.03, 0.12);
     mirrors(car.part, [m[0] + 0.02, m[1] + 0.02, m[2]], o.mirror);
@@ -1324,11 +1324,13 @@ RC.models.roadCars = (function () {
     group.userData.wheels = wheels;
     group.userData.headlights = [group.children[0]];
     ['bar', 'barHalf', 'beacon', 'width'].forEach(function (k) { group.userData[k] = g[k]; });
-    var paint = new THREE.Color(kind === 'sedan' ? color : SWATCH[{ van: 'navy', cruiser: 'black',
+    var paint = new THREE.Color(g.paint ? color : SWATCH[{ van: 'navy', cruiser: 'black',
       ambulance: 'white', firetruck: 'red' }[kind]][0]);
     group.userData.paint = [paint.r, paint.g, paint.b];
     return group;
   }
 
-  return { build: build };
+  /* the parts another body is made from (street-variants.js) */
+  return { build: build, kit: { KINDS: KINDS, saloon: saloon, finishCar: finishCar,
+    SEDAN_SKIN: SEDAN_SKIN, BOTH: BOTH } };
 })();

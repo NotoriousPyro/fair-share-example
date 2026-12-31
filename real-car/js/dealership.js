@@ -33,7 +33,13 @@ RC.dealership = (function () {
     { id: 'sedan-blue', model: 'vehicles.sedan', name: 'Blue sedan', variant: 0x4f86c6,
       price: 165, x: -274, z: -48, rotationY: Math.PI / 2, board: [-277.0, -46.0] },
     { id: 'sedan-green', model: 'vehicles.sedan', name: 'Green sedan', variant: 0x3f6b4f,
-      price: 170, x: -274, z: -84, rotationY: Math.PI / 2, board: [-277.0, -86.5] }
+      price: 170, x: -274, z: -84, rotationY: Math.PI / 2, board: [-277.0, -86.5] },
+    { id: 'hatch', model: 'vehicles.hatch', name: 'Hot hatch', variant: 0x8c3a3a,
+      price: 180, x: -274, z: -54, rotationY: Math.PI / 2, board: [-277.0, -52.0] },
+    { id: 'estate', model: 'vehicles.estate', name: 'Estate', variant: 0xb8bcc0,
+      price: 195, x: -274, z: -66, rotationY: Math.PI / 2, board: [-277.0, -64.0] },
+    { id: 'coupe', model: 'vehicles.coupe', name: 'Muscle coupe', variant: 0x2e3438,
+      price: 320, x: -274, z: -78, rotationY: Math.PI / 2, board: [-277.0, -76.0] }
   ];
 
   var initialized = false;
@@ -69,7 +75,7 @@ RC.dealership = (function () {
 
   function validRecord(r) {
     return !!(r && typeof r.id === 'string' && r.id &&
-      (r.model === 'vehicles.sedan' || r.model === 'vehicles.van') &&
+      /^vehicles\.(sedan|hatch|coupe|estate|van)$/.test(r.model) &&
       typeof r.x === 'number' && isFinite(r.x) &&
       typeof r.z === 'number' && isFinite(r.z) &&
       typeof r.rotationY === 'number' && isFinite(r.rotationY));
