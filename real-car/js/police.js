@@ -249,12 +249,14 @@ RC.police = (function () {
      the police or has shot at them within the last few seconds. No arrest
      attempt may start while the threat holds - resist means fight back. */
   var threatUntil = -Infinity, arrestHoldUntil = 0, returnFireAt = 0;
+  var blockedUntil = 0;       /* no way to his door or opening was found lately */
   /* One additional officer covers an arrest. Live firefights use the
      individual foot officers so each keeps his own shelter and weapon. */
   var fireOfficer = null, fireRig = null, fireGait = null, firePistol = null;
   var fireCruiser = null, fireSpot = null;
   var COVER_WALK = 2.2;       /* m/s round the car */
   var COVER_RANGE = 25;      /* m an officer covers an arrest from */
+  var COVER_STAND = 5;       /* m: this near a car he cannot get into, he holds still */
   var CONTEST_REACH = 3;     /* m: this near, an officer keeps him out of the car */
   var FIRE_STANDOFF = 9;     /* m officers on foot stay off while he shoots */
   var fallenOfficers = [];
@@ -3171,16 +3173,18 @@ RC.police = (function () {
         RC.pedestrians.balance.stop(f);
         f.arresting = true;
         f.root.visible = false;   /* the arrest scene shows him */
-      } else arrestHoldUntil = time + 1;
-      return;
+        return;
+      }
+      blocked();               /* another officer may have a way */
     }
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (!RC.policeSight.detected(v) || v.dead || v.officerDown || v.officerOut || Math.abs(v.speed) > 0.6) continue;
       var dx = v.x - pp.x, dz = v.z - pp.z;
       if (dx * dx + dz * dz <= CATCH_RADIUS * CATCH_RADIUS) {
-        if (!RC.arrest.start(v.mesh, v, releaseStop)) arrestHoldUntil = time + 1;
-        return;
+        if (RC.arrest.start(v.mesh, v, releaseStop)) return;
+        blocked();
+        stepOutToCover(v, pp);
       }
     }
     /* a player slow at a roadblock car is caught there too */
@@ -3189,9 +3193,34 @@ RC.police = (function () {
       if (!RC.policeSight.detected(rb) || rb.officerDown) continue;
       var rdx = rb.x - pp.x, rdz = rb.z - pp.z;
       if (rdx * rdx + rdz * rdz <= CATCH_RADIUS * CATCH_RADIUS) {
-        if (!RC.arrest.start(rb.mesh, rb, releaseStop)) arrestHoldUntil = time + 1;
-        return;
+        if (RC.arrest.start(rb.mesh, rb, releaseStop)) return;
+        blocked();
       }
+    }
+  }
+
+  /* Somebody cannot get at him: hold the others back a second, then try
+     again. Until then officers on foot keep their guns on the car. */
+  function blocked() {
+    arrestHoldUntil = time + 1;
+    if (!onFoot()) blockedUntil = time + 2;
+  }
+
+  /* An officer who cannot walk up from his seat gets out and comes round on
+     foot. The arrest is tried again from wherever he gets to. */
+  function stepOutToCover(v, pp) {
+    if (onFoot() || v.officerOut || (fireCruiser === v && fireOfficer.visible)) return;
+    var h = v.mesh.rotation.y;
+    var side = (v.x - pp.x) * Math.cos(h) - (v.z - pp.z) * Math.sin(h) > 0 ? 1 : -1;
+    for (var i = 0; i < 2; i++, side = -side) {
+      var at = { x: v.x + side * Math.cos(h) * 1.65, z: v.z - side * Math.sin(h) * 1.65 };
+      if (footBlocked(at.x, at.z)) continue;
+      var f = addFootOfficer(at, h);
+      if (f) {
+        f.car = v;
+        v.officerOut = f;
+      }
+      return;
     }
   }
 
@@ -3947,9 +3976,11 @@ RC.police = (function () {
         f.z -= s * aside;
       }
       var face = Math.atan2(f.x - pp.x, f.z - pp.z), pace = 0;
+      var covering = time < blockedUntil && !onFoot() && gap < COVER_STAND;
+      if (covering) face = faceWreck(f);
       /* under his fire they hold off instead of running up one by one */
       var room = gap - (searching ? 0.45 : threatActive() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
-      if (state.wanted > 0 && room > 0) {
+      if (state.wanted > 0 && room > 0 && !covering) {
         var yaw = footWay(f, pp);
         /* easing up near him, so running beside him stays smooth */
         if (yaw !== null) { face = yaw; pace = Math.min(FOOT_SPEED, playerSpeed() + room * 3); }
@@ -3964,8 +3995,26 @@ RC.police = (function () {
       f.vx = (f.x - previousX) / dt;
       f.vz = (f.z - previousZ) / dt;
       placeFoot(f, dt);
+      if (covering) takeAim(f.rig);
       balance.after(f, dt);
     }
+  }
+
+  /* At the body of the car: one on its side or roof shows beside the place
+     where it stands. */
+  function faceWreck(f) {
+    var car = RC.car.state, lie = RC.vehicleRoll.lie(RC.car.mesh), off = lie ? lie.off : 0;
+    return Math.atan2(f.x - car.pos.x - Math.cos(car.heading) * off,
+      f.z - car.pos.z + Math.sin(car.heading) * off);
+  }
+
+  /* arms out level, both hands at the gun */
+  function takeAim(rig) {
+    rig.elbowL.rotation.x = rig.elbowR.rotation.x = 0;
+    rig.armL.rotation.x = 1.52;
+    rig.armL.rotation.z = 0.48;
+    rig.armR.rotation.x = 1.62;
+    rig.armR.rotation.z = -0.21;
   }
 
   function nearestRespawn(pp) {
@@ -4078,7 +4127,7 @@ RC.police = (function () {
     takedownTimer = 0;
     leadCar = null;
     threatUntil = -Infinity;
-    arrestHoldUntil = 0;
+    arrestHoldUntil = blockedUntil = 0;
     returnFireAt = 0;
     hideFireOfficer();
     clearFallen();
