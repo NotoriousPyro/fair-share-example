@@ -440,19 +440,53 @@ RC.weapons = (function () {
 
   /* Arrest shots never enter the player's ammo or crime reporting path.
      Probe once as the officer approaches and again from the raised pistol. */
-  function policeCover(origin, aim, shooter, stray, includePeople) {
+  /* A cover decision casts several rays in one neighbourhood. Share
+     their broad phase, never the hit result. Include the entire corridor
+     between the threat and every possible step within reach. */
+  function coverCandidates(from, threat, reach) {
+    var solids = [], seen = new Set();
+    var x = (from.x + threat.x) / 2, z = (from.z + threat.z) / 2;
+    var radius = Math.hypot(from.x - x, from.z - z) + reach;
+    function add(root) {
+      if (!root || seen.has(root) || !root.visible || !root.parent) return;
+      seen.add(root);
+      root.updateWorldMatrix(true, true);
+      root.traverseVisible(function (o) {
+        if (o.isMesh && !o.userData.weaponEffect && !underOwnPlayer(o) &&
+            !/^parked-car-/.test(o.name)) solids.push(o);
+      });
+    }
+    function vehicle(v) {
+      if (!v.mesh) return;
+      var pos = v.mesh.position;
+      if (Math.hypot(pos.x - x, pos.z - z) <= radius + 7) add(v.mesh);
+    }
+    RC.car.solidsNear(x, z, radius).forEach(function (o) { add(o.obj); });
+    add(RC.car.mesh);
+    if (RC.player.state.car) add(RC.player.state.car.mesh);
+    RC.player.props.forEach(vehicle);
+    RC.traffic.vehicles.forEach(vehicle);
+    RC.traffic.wrecks.forEach(vehicle);
+    RC.police.roadblocks.forEach(vehicle);
+    return solids;
+  }
+
+  function policeCover(origin, aim, shooter, stray, includePeople, candidates) {
     var dir = aim.clone().sub(origin);
     var raycast = new THREE.Raycaster(origin, dir.clone().normalize(), 0, stray ? 40 : dir.length());
-    var solids = [];
-    scene.updateMatrixWorld(true);
-    scene.traverseVisible(function (o) {
-      if (o.isMesh && !o.userData.weaponEffect && (includePeople || !underOwnPlayer(o)) &&
-          !underRoot(o, shooter) && !/^parked-car-/.test(o.name)) solids.push(o);
-    });
+    var solids = candidates || [];
+    if (!candidates) {
+      scene.updateMatrixWorld(true);
+      scene.traverseVisible(function (o) {
+        if (o.isMesh && !o.userData.weaponEffect && (includePeople || !underOwnPlayer(o)) &&
+            !underRoot(o, shooter) && !/^parked-car-/.test(o.name)) solids.push(o);
+      });
+    }
     /* A passer-by or a mission light must not stop the officer's
        approach or produce an impact spark. Check only ray hits. */
     return raycast.intersectObjects(solids, false).find(function (hit) {
       var obj = hit.object, tag = tagOf(obj);
+      if (candidates && underRoot(obj, shooter)) return false;
       if (!includePeople && tag && tag.kind === 'person') return false;
       if (/^marker-/.test(obj.name)) return false;
       var mat = Array.isArray(obj.material) ? obj.material[hit.face.materialIndex] : obj.material;
@@ -1693,6 +1727,7 @@ RC.weapons = (function () {
     update: update,
     fire: fire,
     playGunshot: playGunshot,
+    coverCandidates: coverCandidates,
     policeCover: policeCover,
     policeShot: policeShot,
     crewShot: crewShot,
