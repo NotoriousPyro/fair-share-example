@@ -892,6 +892,8 @@ body.inside-home .hud > .shop-msg { top: 25%; }
   pointer-events: auto;
 }
 .combat-choice button {
+  -webkit-user-select: none;
+  user-select: none;
   min-height: 44px;
   padding: 0 8px;
   border: 1px solid #82909c;
@@ -1112,6 +1114,44 @@ body .hud .stars .star { flex: 0 0 17px; width: 17px; height: 17px; }
   #launcher-line { white-space: pre-line; top: auto; width: fit-content; left: 12px; transform: none; bottom: 70px; max-width: calc(100% - 232px); }
 }
 
+/* The weapon wheel, over the game while Q is held. */
+.weapon-wheel {
+  --ring: min(36vmin, 170px);
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  background: radial-gradient(circle, rgba(5, 9, 14, 0.72) 0 var(--ring), rgba(5, 9, 14, 0.35) 70%);
+  touch-action: none;
+}
+.weapon-wheel button, .weapon-wheel span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: white;
+  text-align: center;
+}
+.weapon-wheel button {
+  width: 104px;
+  min-height: 88px;
+  padding: 4px;
+  border: 2px solid #82909c;
+  border-radius: 14px;
+  background: #0b1525ed;
+}
+.weapon-wheel button img { display: block; width: 40px; height: 40px; margin: 0 auto; }
+.weapon-wheel button b, .weapon-wheel button small { display: block; }
+.weapon-wheel button small { font-size: 11px; color: #c3ccd5; }
+.weapon-wheel button.held { border-color: #ffffff; }
+.weapon-wheel button.unfound { border-style: dashed; }
+.weapon-wheel button.unfound img, .weapon-wheel button.unfound b { opacity: 0.35; }
+.weapon-wheel button.empty img { opacity: 0.35; }
+.weapon-wheel button.empty small { color: #ff9a8a; }
+.weapon-wheel button.pointed { background: #ffd54a; border-color: #fff2b4; color: #07131e; }
+.weapon-wheel button.pointed small { color: #07131e; }
+.weapon-wheel button.pointed img { filter: drop-shadow(0 0 3px #07131e); }
+.weapon-wheel span { left: 50%; top: 50%; padding: 12px 14px; border-radius: 50%; font-size: 13px; background: #0b1525cc; }
+.weapon-wheel span.pointed { background: #ffd54a; color: #07131e; }
+
 /* Round satnav inside the health ring */
 .minimap.panel { background: none; border: 0; box-shadow: none; backdrop-filter: none; }
 .minimap .minimap-title { text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 3px #000, 0 0 3px #000; opacity: 1; }
@@ -1127,3 +1167,4 @@ body:not(.map-open) .minimap .minimap-canvas + canvas { border-radius: 50% !impo
 body.map-open .health-ring { display: none; }
 body.map-open .health-value { left: 50% !important; top: 14px !important; z-index: 2; }
 @keyframes health-low { from { opacity: 0.35; } to { opacity: 1; } }
+#btn-weapon { touch-action: none; }  /* a held finger slides to a weapon */

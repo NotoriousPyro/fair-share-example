@@ -32,6 +32,7 @@ RC.data.inputMap = {
     crouch: ['KeyC'],
     fists: ['Digit1'],
     pistol: ['Digit2'],
+    wheel: ['KeyQ'],          /* held: the weapon wheel */
     fire: ['Space', 'PointerClick'],
     aim: ['PointerRight'],
     reload: ['KeyR'],
