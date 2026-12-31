@@ -1,11 +1,11 @@
-/* A short custody scene. The app suspends driving while this owns the
- * camera. Only a new input during the stop can count as resistance. */
+/* Arrest attempts run in live play. Only a completed, uninterrupted
+ * cuff animation ends the pursuit. */
 window.RC = window.RC || {};
 RC.arrest = (function () {
   'use strict';
-  var scene, officer, rig, pistol, shadow, panel, caption, choices;
-  var cruiserDoor, driverDoor, hit, burst, pool, edge, run;
-  var ARM_REACH = 1.8;        /* m: arm's distance for the arrest attempt */
+  var scene, officer, rig, cuffs, shadow, panel, caption, choices;
+  var cruiserDoor, driverDoor, run;
+  var ARM_REACH = 1.05;        /* m: arm's distance for the arrest attempt */
   var WALK_GAP = 0.4;         /* m: how near a wall the officer walks */
 
   function ease(t) {
@@ -71,30 +71,17 @@ RC.arrest = (function () {
     rig.spine.add(patch);
     part(rig.spine, 0xf7ca64, 0.064, 0.081, 0.02, -0.105, 0.47, -0.16);
     part(rig.spine, 0x0d131c, 0.38, 0.065, 0.31, 0, 0.14, 0);
-    pistol = RC.models.pistol(null, true);
-    pistol.position.set(0.30 - rig.armR.position.x,
-      -0.085 - rig.armR.position.y - rig.spine.position.y, -0.10);
-    pistol.rotation.x = -Math.PI / 2;
-    rig.armR.add(pistol);
+    officer.userData.victimType = 'officer';
+    officer.userData.onShot = function () {
+      if (run && run.source) run.source.officerDown = true;
+    };
+    cuffs = RC.models.handcuffs();
+    cuffs.scale.setScalar(1.2);
     shadow = new THREE.Mesh(new THREE.CircleGeometry(0.37, 24),
       new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.31, depthWrite: false }));
     shadow.rotation.x = -Math.PI / 2;
     shadow.scale.y = 0.62;
-    hit = RC.bloodSplat.create();
-    hit.material.depthWrite = false;
-    hit.renderOrder = 20;
-    /* The burst the bullet throws up, and the blood that runs down onto
-       the ground. The splat sprite brings its own darkening at night. */
-    burst = RC.bloodSplat.create();
-    burst.material.map = RC.bloodSpray.texture();
-    burst.material.depthWrite = false;
-    burst.renderOrder = 21;
-    pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({
-      map: RC.bloodPool.texture(), color: 0xaaaaaa, transparent: true, depthWrite: false,
-      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
-    pool.rotation.x = -Math.PI / 2;
-    pool.renderOrder = 1;
-    scene.add(officer, shadow, hit, burst, pool);
+    scene.add(officer, shadow, cuffs);
   }
 
   /* Packed cars have a single shell. Clip only the driver opening,
@@ -313,41 +300,45 @@ RC.arrest = (function () {
   }
 
   function choose(choice) {
-    if (!run || choices.hidden) return;
+    if (!run || choices.hidden || run.choice === 'resist') return;
     run.choice = choice;
-    choices.hidden = true;
+    if (choice === 'comply') {
+      caption.textContent = 'Stay still to surrender';
+      choices.firstChild.hidden = true;
+    }
   }
 
   function key(e) {
-    if (e.repeat || !run || choices.hidden) return;
-    if (e.code === 'KeyF') choose('comply');
-    else if (e.code === 'Space') choose('resist');
-    else if (e.code === 'KeyW' || e.code === 'ArrowUp') choose(run.foot ? 'resist' : 'flee');
-    else return;
+    if (RC.app.getState() !== 'play') return;
+    if (run && !choices.hidden && /^(Key[WASD]|Arrow(Up|Left|Down|Right))$/.test(e.code)) {
+      choose('resist');
+      return;
+    }
+    if (!run || choices.hidden || (e.code !== 'KeyF' && e.code !== 'KeyX')) return;
     e.preventDefault();
+    e.stopImmediatePropagation();  /* F must not also switch vehicles */
+    if (!e.repeat) choose(e.code === 'KeyF' ? 'comply' : 'resist');
   }
 
   function buildPanel() {
     panel = document.createElement('div');
     panel.id = 'arrest';
-    panel.style.cssText = 'position:fixed;z-index:35;inset:0;pointer-events:none;text-align:center;color:white';
-    /* The red edge of a hit lies under the caption, so that stays readable. */
-    edge = RC.damageVignette.texture().image;
-    edge.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;opacity:0';
-    panel.appendChild(edge);
+    panel.style.cssText = 'position:fixed;z-index:35;left:50%;transform:translateX(-50%);' +
+      'width:min(340px,54vw);pointer-events:none;text-align:center;color:white';
     caption = document.createElement('div');
-    caption.style.cssText = 'position:relative;margin:2vh auto;padding:8px 14px;width:fit-content;max-width:94%;' +
+    caption.style.cssText = 'position:relative;margin:0 auto;padding:6px;width:fit-content;max-width:100%;' +
       'background:#08121ded;border-radius:9px;font:600 clamp(14px,2.2vh,20px)/1.3 sans-serif';
     panel.appendChild(caption);
     choices = document.createElement('div');
-    choices.style.cssText = 'position:absolute;bottom:5%;width:100%';
+    choices.style.marginTop = '4px';
     ['comply', 'resist'].forEach(function (action, i) {
       var button = document.createElement('button');
       button.id = 'arrest-' + action;
-      button.textContent = i ? 'Resist · Space' : 'Comply · F';
+      button.className = 'hud-btn';  /* navigation arrow avoids the choices */
+      button.textContent = i ? 'Resist · X' : 'Comply · F';
       button.style.cssText = 'pointer-events:auto;touch-action:manipulation;border:1px solid #ffffff60;' +
-        'color:white;width:min(44%,190px);height:48px;margin:0 4px;border-radius:10px;' +
-        'font:600 15px sans-serif;background:' + (i ? '#96362b' : '#215db1');
+        'color:white;width:min(47%,145px);padding:0;height:40px;margin:0 2px;border-radius:10px;' +
+        'font:600 13px sans-serif;background:' + (i ? '#96362b' : '#215db1');
       button.onclick = function () { choose(action); };
       choices.appendChild(button);
     });
@@ -458,8 +449,9 @@ RC.arrest = (function () {
     for (var i = 0; i < ends.length; i++) {
       var end = ends[i];
       if (walls.some(function (wall) { return wall.solid && outside(wall, end) < 0.25; })) continue;
-      if (into.length ? RC.weapons.policeCover(end.clone().setY(end.y + 1.05),
-        subject.clone().setY(subject.y + 1.05), cruiser) : freeWay(around, subject, end) < 1) continue;
+      if (!into.length && freeWay(around, subject, end) < 1) continue;
+      if (RC.weapons.policeCover(end.clone().setY(end.y + 1.05),
+        subject.clone().setY(subject.y + 1.05), cruiser)) continue;
       var path = approach(from, end, walls, cruiser, car.pos, car.heading, 0.92, length);
       if (!path) continue;
       if (into.length && end.distanceTo(subject) > ARM_REACH - 0.35) {
@@ -493,13 +485,25 @@ RC.arrest = (function () {
     return best;
   }
 
+  function placePanel() {
+    var low = run.phase === 'cuffs';
+    var short = !low && window.innerHeight <= 500 && window.innerWidth > window.innerHeight;
+    panel.style.top = low ? 'auto' : short ? '14%' : '16%';
+    panel.style.bottom = low ? '2%' : 'auto';
+    panel.style.left = short ? '56.5%' : '50%';
+    panel.style.width = short ? '37%' : 'min(340px,54vw)';
+  }
+
   function beat(name, duration, line) {
     run.phase = name;
     run.view = null;
     run.elapsed = 0;
     run.duration = duration;
+    if (name === 'cuffs') choices.firstChild.hidden = true;
+    placePanel();
     var entry = RC.data.arrestDialogue.lines['arrest.' + line];
-    caption.textContent = entry.speaker + '  ·  ' + entry.text;
+    caption.textContent = name === 'cuffs' ? 'Cuffing…' :
+      run.choice === 'comply' ? 'Stay still to surrender' : entry.text;
   }
 
   function prepare() {
@@ -511,7 +515,7 @@ RC.arrest = (function () {
       driverDoor = door(false);
       buildPanel();
       panel.hidden = true;
-      officer.visible = shadow.visible = hit.visible = burst.visible = pool.visible = false;
+      officer.visible = shadow.visible = cuffs.visible = false;
       cruiserDoor.open(0);
       driverDoor.open(0);
     }
@@ -540,10 +544,8 @@ RC.arrest = (function () {
        faces here to warm their transparent front and back passes. */
     shadow.material.side = THREE.DoubleSide;
     shadow.position.copy(car.pos);
-    hit.position.copy(officer.position);
-    burst.position.copy(officer.position);
-    pool.position.copy(officer.position);
-    officer.visible = shadow.visible = hit.visible = burst.visible = pool.visible = true;
+    cuffs.position.copy(officer.position);
+    officer.visible = shadow.visible = cuffs.visible = true;
     if (player) {
       player.position.copy(car.pos);
       player.visible = true;
@@ -565,7 +567,7 @@ RC.arrest = (function () {
         if (o.geometry) o.geometry.dispose();
         [].concat(o.material || []).forEach(function (m) { m.dispose(); });
       });
-      officer.visible = shadow.visible = hit.visible = burst.visible = pool.visible = false;
+      officer.visible = shadow.visible = cuffs.visible = false;
       if (player) {
         player.position.copy(saved);
         player.visible = visible;
@@ -573,8 +575,8 @@ RC.arrest = (function () {
     }
   }
 
-  function start(cruiser) {
-    if (run) return;
+  function start(cruiser, source, release) {
+    if (run) return false;
     /* Fighting back always blocks the attempt: while the player is an
        active threat (police.js risk analysis) no arrest scene starts. */
     if (RC.police && typeof RC.police.threatActive === 'function' &&
@@ -589,8 +591,8 @@ RC.arrest = (function () {
     var h = cruiser.rotation.y;
     var walls = wallsNear(target);
     var start = outOfWalls(walls, cruiser.position.clone().add(offset(h, -1.48, 0.19)));
-    var end = foot ? target.clone().add(offset(heading, 0, -0.65)) :
-      outOfWalls(walls, target.clone().add(offset(heading, -width - 0.53, 0.43)));
+    var end = foot ? target.clone().add(offset(heading, 0, -0.78)) :
+      outOfWalls(walls, target.clone().add(offset(heading, -width - 0.53, 0.77)));
     /* Stop short of cover instead of walking around a hiding player. */
     var cover = foot && RC.weapons.policeCover(start.clone().setY(start.y + 1.05),
       target.clone().setY(target.y + 1.05), cruiser);
@@ -601,26 +603,35 @@ RC.arrest = (function () {
     var length = mesh && mesh.userData.size ? mesh.userData.size.z / 2 : 2.24;
     var path = start.equals(end) ? new THREE.LineCurve3(start, end) :
       approach(start, end, walls, cruiser, car.pos, car.heading, foot ? 0.92 : width, length);
-    /* Nobody gets to a player shut in by walls: no scene, he stays wanted. */
-    if (foot && (!path || cover && !reach(end, target, walls, cruiser))) return;
-    if (!path) path = new THREE.LineCurve3(start, end);
+    /* His own car may stand between them there: come from another side. */
+    if (foot && !cover && RC.weapons.policeCover(end.clone().setY(target.y + 1.05),
+      target.clone().setY(target.y + 1.05), cruiser)) {
+      var other = reach(start, target, walls, cruiser);
+      path = other && other.path;
+      if (other) end = other.end;
+    }
+    if (!path || (cover && !reach(end, target, walls, cruiser))) return false;
     prepare();
+    officer.rotation.set(0, 0, 0);
+    officer.userData.shotDown = false;
+    officer.userData.weaponTarget = 'person';
     var renderer = RC.core.renderer;
     var clipping = renderer.localClippingEnabled;
     renderer.localClippingEnabled = true;
-    run = { clipping: clipping, foot: foot, bike: bike, own: !mesh || mesh === RC.car.mesh, target: target, heading: heading, width: width,
-      covered: !!cover, path: path, start: start, end: end, cruiser: cruiser, mode: RC.camera.getMode(), choice: null };
+    run = { source: source, release: release, clipping: clipping, foot: foot, bike: bike,
+      target: target, heading: heading, width: width,
+      covered: !!cover, path: path, start: start, end: end, cruiser: cruiser, choice: null };
     /* A walker may be standing right beside their parked car. Film
        from the open side, away from its roof and windows. */
     var side = offset(heading, 1, 0);
     run.cameraSide = foot && side.dot(car.pos.clone().sub(target)) < 0 ? 1 : -1;
     run.nearCar = !foot || car.pos.distanceTo(target) < 4;
     run.walls = walls;
+    run.contact = target.clone();
+    var player = scene.getObjectByName('player-kid');
+    run.leftArm = player && player.getObjectByName('arm-l');
+    run.rightArm = player && player.getObjectByName('arm-r');
     if (!foot) {
-      car.speed = 0;
-      RC.car.setCockpitView(false);
-      RC.car.mesh.visible = mesh === RC.car.mesh;
-      if (mesh) mesh.visible = true;
       /* A torn-off door leaves its hidden hinge on the sedan. */
       var hinge = mesh && mesh.getObjectByName('doorLeft');
       run.missingDoor = hinge && !hinge.visible;
@@ -634,276 +645,197 @@ RC.arrest = (function () {
     cruiserDoor.place(cruiser, cruiser.position, h, 0.94);
     driverDoor.open(0);
     cruiserDoor.open(0);
-    officer.visible = shadow.visible = hit.visible = burst.visible = pool.visible = pistol.visible = false;
-    edge.style.opacity = 0;
-    pistol.userData.flash.visible = false;
+    officer.visible = shadow.visible = cuffs.visible = false;
+    choices.firstChild.hidden = false;
     panel.hidden = choices.hidden = false;
-    window.addEventListener('keydown', key);
-    RC.app.setState('arrest');
-    RC.audio.engine(0);
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('resize', placePanel);
     sound('doorOpen');
     beat('exit', 1.35, foot ? 'foot.1' : 'approach.1');
+    return true;
   }
 
-  function advance(r, subject) {
+  /* Check the outside of the driver's door, not the centre of the car.
+     After stepping out, check the actual player on every cuff frame. */
+  function inReach(r, subject) {
+    var hand = officer.position.clone();
+    var point = subject.clone();
+    hand.y = RC.car.groundHeight(hand.x, hand.z) + 1.05;
+    point.y = RC.car.groundHeight(point.x, point.z) + 1.05;
+    if (hand.distanceTo(point) > ARM_REACH) return false;
+    if (!officer.visible || officer.parent !== scene) return false;
+    if (r.walls.some(function (wall) {
+      if (!wall.solid) return false;
+      var from = hand.clone().applyMatrix4(wall.inverse);
+      return enters(wall, from, point.clone().applyMatrix4(wall.inverse).sub(from), 0) < 1;
+    })) return false;
+    return !RC.weapons.policeCover(hand, point, officer);
+  }
+
+  function breakAway(r) {
+    if (r.leftArm && r.rightArm) r.leftArm.rotation.z = r.rightArm.rotation.z = 0;
+    r.back = officer.position.clone();
+    r.step = offset(officer.rotation.y, 0, 0.75);
+    r.step.multiplyScalar(freeWay(r.walls, r.back, r.back.clone().add(r.step)));
+    driverDoor.open(0);
+    cruiserDoor.open(0);
+    cuffs.visible = false;
+    choices.hidden = true;
+    beat('release', 1, 'resist.1');
+    caption.textContent = 'Free of the officer · Get away!';
+  }
+
+  function advance(r) {
     switch (r.phase) {
       case 'exit':
         sound('doorClose');
-        beat('walk', Math.max(1.25, r.path.getLength() / 2.35),
-          r.foot ? 'foot.2' : 'approach.2');
+        beat('walk', Math.max(1, r.path.getLength() / 2.35), r.foot ? 'foot.2' : 'approach.2');
         break;
       case 'walk':
-        if (!r.foot && !r.bike && !r.missingDoor) sound('doorOpen');
+        if (r.covered) {
+          var way = reach(officer.position.clone(), r.target, r.walls, r.cruiser);
+          if (!way) return clear();
+          r.path = way.path;
+          r.end = way.end;
+          r.covered = false;
+          beat('walk', Math.max(1, r.path.getLength() / 2.35), 'foot.2');
+          return;
+        }
+        if (!inReach(r, r.contact)) return clear();
         beat('order', 1.55, r.foot ? 'foot.3' : 'orderOut.1');
         break;
       case 'order':
-        choices.hidden = true;
-        /* Fighting back: facing an active threat the officer returns
-           fire from cover and the arrest is off - no cuffs, back to
-           play. Only a threat draws his gun. */
-        if (RC.police && typeof RC.police.threatActive === 'function' &&
-            RC.police.threatActive()) {
-          beat('coverfire', 2.4, 'resist.3');
-          break;
+        if (!r.foot && !r.bike && !r.missingDoor) sound('doorOpen');
+        beat('grab', 1.2, r.foot ? 'foot.4' : 'orderOut.2');
+        break;
+      case 'grab':
+        if (!r.foot) {
+          if (!RC.player.exit()) return clear();
+          r.foot = true;
+          r.target.copy(RC.player.state.pos);
+          r.contact.copy(r.target);
+          driverDoor.open(0);
+          if (!inReach(r, r.contact)) return clear();
         }
-        /* No threat: stopped short by cover or out of reach, he walks
-           round to arm's reach instead of shooting. */
-        if (r.foot && (r.covered ||
-            officer.position.distanceTo(subject) > ARM_REACH)) {
-          startFlank(r, subject);
-          break;
-        }
-        beginPull(r);
-        break;
-      case 'pull':
-        if (r.choice === 'resist' || r.choice === 'flee') {
-          beat('resist', 1, 'resist.1');
-        } else {
-          sound('cuffs');
-          beat('cuffs', 1.55, 'busted.1');
-        }
-        break;
-      case 'resist':
-        beat('warn', 1.45, 'resist.3');
-        break;
-      case 'warn':
-        var muzzle = pistol.userData.flash.getWorldPosition(new THREE.Vector3());
-        r.playerHit = RC.weapons.policeShot(muzzle, subject, officer);
-        beat('shot', 0.95, 'shot.1');
-        break;
-      case 'shot':
-        sound('cuffs');
-        beat('cuffs', 1.55, 'shot.2');
+        r.facing = RC.player.state.heading;
+        r.away = face(officer.position, r.target);
+        beat('cuffs', 2, 'pullOut.4');
         break;
       case 'cuffs':
-        RC.app.setState('busted');
-        break;
-      case 'flank':
-        /* Round the cover to arm's reach: the arrest now proceeds. */
-        r.end.copy(r.flankEnd);
-        r.heading = face(r.flankEnd, subject);
-        r.covered = false;
-        beginPull(r);
-        break;
-      case 'coverfire':
-        /* The attempt was blocked (cover or threat): the officer returned
-           fire from cover and the arrest is off - back to play, wanted
-           stars kept. setState clears the scene. */
-        RC.app.setState('play');
+        if (r.clicked) RC.app.setState('busted');
         break;
     }
   }
 
-  /* The attempt proceeds once the officer is within arm's reach. */
-  function beginPull(r) {
-    if (!r.foot) {
-      RC.player.exit();
-      if (r.bike) RC.player.update(0);
-      if (r.choice !== 'comply') sound('pullOut');
+  function cuffPose(r, t) {
+    var turn = Math.atan2(Math.sin(r.away - r.facing), Math.cos(r.away - r.facing));
+    var pose = ease(t * 2.5);
+    RC.player.poseArrest(r.target, r.facing + turn * pose, 0, -0.55 * pose, 0);
+    if (r.leftArm && r.rightArm) {
+      r.leftArm.rotation.z = 0.32 * pose;
+      r.rightArm.rotation.z = -0.32 * pose;
     }
-    beat('pull', r.foot ? 0.85 : 1.35, r.foot ? (r.choice === 'resist' ? 'resist.2' : 'foot.4') :
-      (r.choice === 'comply' ? 'orderOut.3' : 'pullOut.1'));
-  }
-
-  /* No threat and stopped short: walk round the covering car or wall to
-     a spot within arm's reach of the player, then take him there. */
-  function startFlank(r, subject) {
-    var way = reach(officer.position.clone(), subject, r.walls, r.cruiser);
-    if (!way) { RC.app.setState('play'); return; }
-    r.flankPath = way.path;
-    r.flankEnd = way.end;
-    beat('flank', Math.max(1.1, way.path.getLength() / 2.35), 'foot.2');
-  }
-
-  /* Return fire from cover: the officer shoots from where he stands
-     instead of walking in to arrest. A round that reaches the player
-     hurts him like a blast. */
-  function coverShot(r, subject) {
-    if (!RC.weapons || typeof RC.weapons.policeShot !== 'function') return;
-    var muzzle = pistol.userData.flash.getWorldPosition(new THREE.Vector3());
-    if (RC.weapons.policeShot(muzzle, subject, officer) &&
-        typeof RC.weapons.playerShotHarm === 'function') {
-      RC.weapons.playerShotHarm();
+    var ground = RC.car.groundHeight(r.target.x, r.target.z);
+    var mid = r.target.clone().lerp(officer.position, 0.43);
+    mid.y = ground + 0.92;
+    var cam = RC.camera.camera;
+    var distance = Math.max(2.05, 1.65 / cam.aspect);
+    if (!r.view) r.view = chooseView(r.walls, [mid], r.heading, r.cameraSide, distance, r.nearCar);
+    var view = offset(r.heading, r.view[0] * distance, r.view[1] * distance);
+    cam.position.copy(mid).addScaledVector(view, freeWay(r.walls, mid, mid.clone().add(view)));
+    cam.position.y += 0.38;
+    cam.lookAt(mid);
+    cuffs.visible = t >= 0.36;
+    if (cuffs.visible) {
+      var close = ease((t - 0.36) / 0.36);
+      cuffs.rotation.set(1.25 * close, r.away, (1 - close) * 0.55, 'YXZ');
+      cuffs.position.copy(r.target).add(offset(r.away, 0, 0.26 + 0.17 * (1 - close)));
+      cuffs.position.y = ground + 0.91 + 0.13 * (1 - close);
+      if (close === 1 && !r.clicked) {
+        sound('cuffs');
+        r.clicked = true;
+      }
     }
   }
 
   function update(dt) {
     var r = run;
+    if (!r) return;
+    var ps = RC.player.state, input = RC.core.input;
+    var control = input.state();
+    if (!RC.police.state.wanted || RC.police.threatActive() || RC.player.down ||
+        !r.cruiser.parent || !r.cruiser.visible || officer.userData.shotDown ||
+        (r.source && (r.source.dead || r.source.officerDown))) return clear();
     r.elapsed += dt;
     var t = Math.min(1, r.elapsed / r.duration);
-    var exiting = r.phase === 'exit', walking = r.phase === 'walk';
-    var pulling = r.phase === 'pull', order = r.phase === 'order';
-    var coverfire = r.phase === 'coverfire';
-    var flanking = r.phase === 'flank';
-    var aiming = r.phase === 'warn' || r.phase === 'shot' || coverfire;
-    var shot = r.phase === 'shot', cuff = r.phase === 'cuffs';
-    var fought = r.choice === 'resist' || r.choice === 'flee';
-    var stepOut = exiting ? ease((t - 0.2) / 0.55) : 1;
-    var pull = pulling ? ease(t) : (order || coverfire || flanking || walking || exiting ? 0 : 1);
-    var retreat = r.phase === 'resist' ? ease(t) : aiming ? 1 :
-      (cuff && fought ? 1 - ease(t) : 0);
-    var aim = r.phase === 'warn' ? ease(t * 3) : shot || coverfire ? 1 : 0;
-    var grab = pulling && r.choice !== 'comply' ? Math.sin(t * Math.PI) : 0;
-    cruiserDoor.open(exiting ? ease(t * 3) * ease((1 - t) * 4) : 0);
-    /* Only the starter sedan's window fits the glass before the door
-       opens; a taken fire engine or van would show a hole. */
-    var seated = !r.foot && !r.bike &&
-      (order || coverfire || (r.own && (walking || exiting)));
-    if (!r.missingDoor) {
-      driverDoor.open(r.foot || r.bike || walking || exiting ? 0 : order ? ease(t * 1.6) : 1, seated);
+    if (r.phase === 'release') {
+      officer.position.copy(r.back).addScaledVector(r.step, ease(t));
+      shadow.position.set(officer.position.x, officer.position.y + 0.025, officer.position.z);
+      rig.spine.rotation.x = 0.28 * Math.sin(t * Math.PI);
+      rig.armL.rotation.x = rig.armR.rotation.x = 0.95 * (1 - t);
+      if (t >= 1) clear();
+      return;
     }
+    var actual = r.foot ? ps.pos : RC.car.state.pos;
+    if (r.phase !== 'exit' && (!officer.visible || officer.parent !== scene)) return clear();
+    if (r.phase === 'cuffs' && officer.position.distanceTo(actual) > ARM_REACH) return clear();
+    if (r.choice === 'resist' || r.foot !== (ps.mode === 'foot') ||
+        control.throttle || control.brake || (r.foot && (control.steer || (input.touch && input.touch.stick))) ||
+        Math.abs(ps.speed) > 0.5 || actual.distanceTo(r.target) > 0.25) return breakAway(r);
 
-    var subject = r.target.clone();
-    if (!r.foot) subject.add(offset(r.heading,
-      /* hands stay inside while the door is shut */
-      -r.width + (seated ? 0.46 - 0.14 * (order ? ease(t * 1.6) : 0) : 0.32) - 0.92 * pull, -0.27 + 0.54 * pull));
-    /* Without the temporary door and sill, sit back in the actual seat. */
-    if (r.missingDoor) subject.add(offset(r.heading, 0.09, 0.19).multiplyScalar(1 - pull));
+    if (r.foot) r.contact.copy(actual);
+    else r.contact.copy(actual).add(offset(RC.car.state.heading, -r.width - 0.12, 0.2));
+    var exiting = r.phase === 'exit', walking = r.phase === 'walk';
+    var grab = r.phase === 'grab', cuff = r.phase === 'cuffs';
+    var stepOut = exiting ? ease((t - 0.2) / 0.55) : 1;
+    cruiserDoor.open(exiting ? ease(t * 3) * ease((1 - t) * 4) : 0);
+    if (grab && !r.foot && !r.bike && !r.missingDoor) driverDoor.open(ease(t * 2));
     var pos = officer.position;
-    if (exiting) {
-      pos.copy(r.start).add(offset(r.cruiser.rotation.y, (1 - stepOut) * 0.89, 0));
-    } else if (walking || flanking) {
-      (flanking ? r.flankPath : r.path).getPoint(t, pos);
-    } else {
-      var back = r.covered ? 0 : r.foot ? -retreat : 0.53 * pull + retreat;
-      var step = offset(r.heading, 0, back);
-      /* no step back into a wall behind him */
-      if (back) step.multiplyScalar(freeWay(r.walls, r.end, r.end.clone().add(step)));
-      pos.copy(r.end).add(step);
+    if (exiting) pos.copy(r.start).add(offset(r.cruiser.rotation.y, (1 - stepOut) * 0.89, 0));
+    else if (walking) r.path.getPoint(t, pos);
+    else {
+      pos.copy(r.end);
+      if (cuff) pos.lerp(r.target, 0.14 * ease(t * 3));
     }
-    var faceTarget = (walking || flanking) && t < 0.96 ?
-      (flanking ? r.flankPath : r.path).getPoint(t + 0.04) : subject;
-    officer.rotation.y = face(pos, faceTarget);
-    var stride = (walking || flanking) ? Math.sin(t * Math.PI * Math.round(r.duration * 3.8)) : 0;
-    var reach = order && !r.missingDoor ? ease(t * 3) : pulling ? 1 : cuff ? 0.75 : 0;
+    var target = walking && t < 0.96 ? r.path.getPoint(t + 0.04) : r.contact;
+    officer.rotation.y = face(pos, target);
+    var stride = walking ? Math.sin(t * Math.PI * Math.round(r.duration * 3.8)) : 0;
+    var extend = grab ? ease(t * 2) : cuff ? 1 : 0;
+    var fasten = cuff ? ease(t * 2) : 0;
     var ground = RC.car.groundHeight(pos.x, pos.z);
     pos.y = ground - 0.065 * stride * stride - (1 - stepOut) * 0.32;
     officer.visible = shadow.visible = stepOut > 0.18;
     shadow.position.set(pos.x, ground + 0.025, pos.z);
-    if (walking || flanking) shadow.position.add(offset(officer.rotation.y, 0, Math.abs(stride) * 0.32));
+    if (walking) shadow.position.add(offset(officer.rotation.y, 0, Math.abs(stride) * 0.32));
     rig.legL.rotation.x = stride * 0.43;
     rig.legR.rotation.x = -stride * 0.43;
-    rig.spine.rotation.x = -0.23 * grab - 0.11 * reach;
-    rig.armL.rotation.x = -stride * 0.31 + reach * 0.85 + aim * 0.86;
-    rig.armL.rotation.z = aim * 0.48;
-    rig.armR.rotation.z = -aim * 0.21 + reach * 0.22;
-    rig.armR.rotation.x = stride * 0.31 + reach * 0.99 + aim * 0.94 +   /* at the chest, not over the head */
-      (shot ? 0.19 * (1 - ease(t * 4)) : 0);
-    pistol.rotation.x = -Math.PI / 2 + (r.covered ? 0.45 : 0);
-    pistol.visible = aiming;
-    pistol.userData.flash.visible = shot ? r.elapsed < 0.12 :
-      coverfire && r.elapsed < (r.coverFlashUntil || 0);
-    if (r.foot || seated || pulling || pull > 0) {
-      var bend = !r.playerHit ? 0 : shot ? ease(t * 4) : cuff && fought ? 1 - ease(t) : 0;
-      /* Duck behind cover before the shot and rise to surrender. */
-      var duck = r.covered && fought ? (r.phase === 'resist' ? ease(t) :
-        aiming ? 1 : cuff ? 1 - ease(t * 2) : 0) : 0;
-      var turn = cuff ? ease(t * 2) : 0;
-      var facing = r.foot ? r.heading : r.heading - Math.PI * pull;
-      RC.player.poseArrest(subject, facing + turn * Math.PI, Math.max(bend, duck * 1.35),
-        cuff ? -0.48 : fought ? 1.1 - 0.45 * duck : 0.45, r.foot ? 0 : 1 - pull);
-    }
-    /* Keep the officer and driver above the touch choices even in portrait. */
-    var cam = RC.camera.camera;
-    var moving = walking || flanking;
-    var way = flanking ? r.flankPath : r.path;
-    function focusAt(at, officerAt) {
-      var mid = subject.clone().lerp(officerAt, exiting ? 1 : moving ? 1 - ease(at) * 0.55 : 0.45);
-      /* a wall between the two: stay on the officer's side of it */
-      return officerAt.clone().lerp(mid, freeWay(r.walls, officerAt, mid));
-    }
-    var focus = focusAt(t, pos);
-    focus.y = ground + ((walking || flanking) ? 0.73 : 0.89);
-    var angle = exiting ? r.cruiser.rotation.y : r.heading;
-    var side = exiting ? -1 : r.cameraSide;
-    var distance = Math.max((walking || flanking) ? 3.85 : 3.25, 2.05 / cam.aspect);
-    if (r.covered && !exiting) distance = Math.max(distance, 4.7, subject.distanceTo(pos) * 1.45 / cam.aspect);
-    if (!r.view) {
-      r.view = chooseView(r.walls, moving ? [0, 0.25, 0.5, 0.75, 1].map(function (at) {
-        return focusAt(at, way.getPoint(at));
-      }) : [focus], angle, side, distance, exiting || r.nearCar);
-    }
-    var away = offset(angle, r.view[0] * distance, r.view[1] * distance);
-    cam.position.copy(focus).addScaledVector(away,
-      Math.max(0.2, freeWay(r.walls, focus, focus.clone().add(away))));
-    cam.position.y += (walking || flanking) ? 1.35 : 0.95;
-    cam.lookAt(focus);
-    /* The wound sits on the side of the chest the camera sees, clear of the
-       body, and stays until the scene ends. */
-    hit.visible = !!r.playerHit && (shot || cuff);
-    if (hit.visible) {
-      var hurt = shot ? ease(t * 4) : 1 - ease(t);
-      var toCam = cam.position.clone().sub(subject).setY(0).normalize();
-      var toGun = pos.clone().sub(subject).setY(0).normalize();
-      hit.position.copy(subject).addScaledVector(toCam, 0.27).addScaledVector(toGun, 0.07 + 0.13 * hurt);
-      hit.position.y = RC.car.groundHeight(subject.x, subject.z) + 1.27 - 0.15 * hurt;
-      hit.material.opacity = shot ? 1 : 0.9;
-      hit.scale.setScalar(shot ? 0.2 + 0.14 * ease(t * 3) : 0.34);
-      var since = r.elapsed + (shot ? 0 : 0.95);      /* s since the bullet hit */
-      if (!pool.visible) {
-        burst.material.rotation = Math.random() * 6.28;
-        pool.rotation.z = Math.random() * 6.28;
-        /* beside the feet, on the side the camera sees */
-        pool.position.copy(subject).addScaledVector(toCam, 0.2);
-        pool.position.y = RC.car.groundHeight(pool.position.x, pool.position.z) + 0.035;
-      }
-      burst.visible = since < 0.45;
-      burst.position.copy(hit.position).addScaledVector(toCam, 0.03);
-      burst.scale.setScalar(0.3 + 0.5 * ease(since / 0.3));
-      burst.material.opacity = 0.95 * (1 - ease(since / 0.45));
-      pool.visible = true;
-      pool.scale.setScalar(0.12 + 0.5 * ease((since - 0.25) / 1.9));
-      pool.material.opacity = 0.9 * ease((since - 0.25) / 0.4);
-      edge.style.opacity = 1 - 0.65 * ease(since / 0.9) - 0.35 * ease((since - 1.1) / 1.2);
-    }
-    /* Return fire from cover: two shots from where the officer stands. */
-    if (coverfire) {
-      if (!r.coverShot1 && t > 0.3) {
-        r.coverShot1 = true;
-        r.coverFlashUntil = r.elapsed + 0.12;
-        coverShot(r, subject);
-      }
-      if (!r.coverShot2 && t > 0.75) {
-        r.coverShot2 = true;
-        r.coverFlashUntil = r.elapsed + 0.12;
-        coverShot(r, subject);
-      }
-    }
-    if (t >= 1) advance(r, subject);
+    rig.spine.rotation.x = -0.18 * extend;
+    rig.armL.rotation.z = 0.24 * fasten;
+    rig.armR.rotation.z = -0.24 * fasten;
+    rig.armL.rotation.x = -stride * 0.31 + extend * 0.85 - fasten * 0.24;
+    rig.armR.rotation.x = stride * 0.31 + extend * 0.99 - fasten * 0.34 + 0.2 * Math.sin(t * Math.PI * 2) * fasten;
+    if (!exiting && !walking && !inReach(r, r.contact)) return clear();
+    if (cuff) cuffPose(r, t);
+    if (t >= 1) advance(r);
   }
 
   function clear() {
     if (!run) return;
-    window.removeEventListener('keydown', key);
+    window.removeEventListener('keydown', key, true);
+    window.removeEventListener('resize', placePanel);
     panel.hidden = true;
-    officer.visible = shadow.visible = hit.visible = burst.visible = pool.visible = false;
+    delete officer.userData.weaponTarget;
+    officer.visible = shadow.visible = cuffs.visible = false;
+    if (run.leftArm && run.rightArm) run.leftArm.rotation.z = run.rightArm.rotation.z = 0;
     driverDoor.open(0);
     cruiserDoor.open(0);
     run.cruiser.remove(bumper);
     RC.core.renderer.localClippingEnabled = run.clipping;
-    RC.camera.setMode(run.mode);
+    if (run.release) run.release();
     run = null;
   }
 
-  return { warmUp: warmUp, start: start, update: update, clear: clear };
+  return { warmUp: warmUp, start: start, update: update, clear: clear,
+    setPaused: function (paused) { panel.hidden = paused; },
+    get active() { return !!run; } };
 })();

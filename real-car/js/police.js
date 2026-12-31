@@ -13,8 +13,8 @@
  * while within siren range. Stars clear one at a time when every cruiser
  * stays beyond the data escape distance for the data escape time, once a
  * cruiser has come within that distance. With no cruiser left, or after
- * 90 s without one arriving, the star still clears. A cruiser within catch
- * range of a slow player ends the chase: the app
+ * 90 s without one arriving, the star still clears. A stopped cruiser in
+ * range starts an interruptible approach. Only completed cuffing
  * shows Busted, and respawn() clears the stars and places the car
  * stationary at the nearest respawn spot.
  *
@@ -104,7 +104,7 @@ RC.police = (function () {
   var CATCH_RADIUS = 6.5;     /* m: a cruiser this close means caught */
   var CATCH_KMH = 10;         /* ...while the player is slower than this */
   var THREAT_SECONDS = 4;     /* s without shooting before police approach */
-  var ARREST_HOLD = 14;       /* s before another arrest attempt may start */
+  var ARREST_HOLD = 5;        /* s before another arrest attempt may start */
   var RETURN_FIRE_EVERY = 2.2; /* s between the officers' return shots */
   var RETURN_FIRE_RANGE = 45;  /* m: cruisers this close return fire */
   var CRUISE_MIN = 6;         /* m/s: cruisers still close in on a slow player */
@@ -431,6 +431,7 @@ RC.police = (function () {
     if (!trig) return false;
     var th = trig.threshold || {};
     if (event === 'shooting') {
+      if (RC.arrest && RC.arrest.active) threatUntil = time + THREAT_SECONDS;
       /* The separate officer hit already awards its full penalty. */
       if (d.victim === 'officer') {
         threatUntil = time + THREAT_SECONDS;
@@ -2009,31 +2010,30 @@ RC.police = (function () {
      threat. No arrest attempt may start while this holds. */
   function threatActive() { return time < threatUntil; }
 
+  function releaseStop() {
+    arrestHoldUntil = time + ARREST_HOLD;
+    if (RC.app.getState() === 'busted') stopSiren();
+  }
+
   function checkBusted(pp) {
-    if (state.wanted <= 0) return;
-    if (!catchable()) return;
-    /* Fighting back blocks the attempt: no arrest while the player is an
-       active threat, and a hold before any new attempt after one. */
-    if (time < threatUntil || time < arrestHoldUntil) return;
+    if (!state.wanted || playerSpeed() > 0.45 || RC.player.down ||
+        RC.arrest.active || threatActive() || time < arrestHoldUntil) return;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
-      if (v.dead) continue;
+      if (v.dead || v.officerDown || Math.abs(v.speed) > 0.6) continue;
       var dx = v.x - pp.x, dz = v.z - pp.z;
       if (dx * dx + dz * dz <= CATCH_RADIUS * CATCH_RADIUS) {
-        stopSiren();
-        arrestHoldUntil = time + ARREST_HOLD;
-        RC.arrest.start(v.mesh);
+        if (!RC.arrest.start(v.mesh, v, releaseStop)) arrestHoldUntil = time + 1;
         return;
       }
     }
     /* a player slow at a roadblock car is caught there too */
     for (var k = 0; k < roadblocks.length && state.wanted >= ROADBLOCK_STARS; k++) {
       var rb = roadblocks[k];
+      if (rb.officerDown) continue;
       var rdx = rb.x - pp.x, rdz = rb.z - pp.z;
       if (rdx * rdx + rdz * rdz <= CATCH_RADIUS * CATCH_RADIUS) {
-        stopSiren();
-        arrestHoldUntil = time + ARREST_HOLD;
-        RC.arrest.start(rb.mesh);
+        if (!RC.arrest.start(rb.mesh, rb, releaseStop)) arrestHoldUntil = time + 1;
         return;
       }
     }
@@ -2393,6 +2393,7 @@ RC.police = (function () {
   }
 
   function reset() {
+    if (RC.arrest) RC.arrest.clear();
     clearCruisers();
     clearRoadblocks();
     state.wanted = 0;
