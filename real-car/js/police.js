@@ -3663,6 +3663,13 @@ RC.police = (function () {
     return (cruisers.indexOf(v) >= 0 || roadblocks.indexOf(v) >= 0) && !guarded(v);
   }
 
+  /* What to tell him who was refused this police car. */
+  function refusal(v) {
+    return v.officerOut || (fireCruiser === v && fireOfficer.visible) ||
+      (RC.arrest && RC.arrest.officerOf(v)) ?
+      'The officer will not let you take this car' : 'There is an officer in the car';
+  }
+
   /* He reaches for a police car. True when its officer will not have it: one
      still inside gets out to arrest him. */
   function contest(v) {
@@ -3953,7 +3960,11 @@ RC.police = (function () {
       if (gap > FOOT_KEEP || (!state.wanted && gap > FOOT_NEAR) ||
           (f.car && !threatActive() && (!state.wanted || gap > 35))) {
         leaveCover(f);
-        if (f.car) delete f.car.officerOut;
+        if (f.car) {
+          delete f.car.officerOut;
+          /* out of a wreck there is no getting back in: the seat stays empty */
+          if (f.car.driverOut) f.car.officerDown = true;
+        }
         disposeOfficer(f.root);
         footOfficers.splice(i, 1);
         continue;
@@ -4247,7 +4258,7 @@ RC.police = (function () {
     layDown: layDown,
     playerSiren: playerSiren, playerSirenSource: playerSirenSource,
     togglePlayerSiren: togglePlayerSiren,
-    takeCruiser: takeCruiser, contest: contest, free: free,
+    takeCruiser: takeCruiser, contest: contest, free: free, refusal: refusal,
     strikeOfficer: function (f, dx, dz) { tipFootOfficer(f, dx, dz, 0.8); },
     /* block cars stand outside the traffic list; the player can take them */
     get footOfficers() { return footOfficers; },
