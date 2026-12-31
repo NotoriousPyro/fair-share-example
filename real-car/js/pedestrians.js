@@ -1382,6 +1382,111 @@ RC.pedestrians = (function () {
     w.age += dt;
   }
 
+  /* ---- people with something to do (js/taxi-jobs.js) ----------------
+     w.task: { pts, seg, off, wave, join }. Without pts he stands at the
+     kerb, looks at the player's car and waves. Fear ends every task. */
+  var HURRY = 1.7;           /* m/s, to a car that waits */
+
+  function stepTask(w, dt) {
+    var k = w.task, to = k.pts && k.pts[k.seg];
+    if (!to) {
+      if (k.join) { w.task = null; switchTo(w, k.join); return; }
+      standStill(w, dt);
+      var car = playerPos();
+      if (car) easeYaw(w, w.root.rotation.y, Math.atan2(w.x - car.x, w.z - car.z), dt * 5);
+      if (!k.pts && w.rig) {
+        k.wave = Math.min(1, k.wave + dt * 2.5);
+        w.rig.armR.rotation.x = k.wave * (2.55 + 0.22 * Math.sin(time * 6));
+      }
+      return;
+    }
+    var dx = to.x - w.x, dz = to.z - w.z, d = Math.hypot(dx, dz), step = HURRY * dt;
+    if (d <= step) { w.x = to.x; w.z = to.z; k.seg++; } else { w.x += dx / d * step; w.z += dz / d * step; }
+    if (d > 0.01) easeYaw(w, w.root.rotation.y, Math.atan2(-dx, -dz), dt * 8);
+    w.groundY = surfaceY(w.x, w.z);
+    w.phase += step * BOB_RATE;
+    w.root.position.set(w.x, w.groundY + Math.abs(Math.sin(w.phase)) * BOB_HEIGHT, w.z);
+    var swing = Math.sin(w.phase) * 0.26;
+    w.rig.legL.rotation.x = swing;
+    w.rig.legR.rotation.x = -swing;
+    w.rig.armL.rotation.x = -swing * 0.7;
+    w.rig.armR.rotation.x += (swing * 0.7 - w.rig.armR.rotation.x) * Math.min(1, dt * 8);
+    w.age += dt;
+  }
+
+  /* the nearest place on a pavement: { entry, seg, t, x, z, d2 } */
+  function nearestPath(x, z) {
+    var best = null;
+    routeData().forEach(function (entry) {
+      var pts = entry.route.waypoints;
+      for (var i = 0; i + 1 < pts.length; i++) {
+        var a = pts[i], dx = pts[i + 1].x - a.x, dz = pts[i + 1].z - a.z;
+        var t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+        var d2 = dist2(x, z, a.x + dx * t, a.z + dz * t);
+        if (!best || d2 < best.d2) best = { entry: entry, seg: i, t: t, x: a.x + dx * t, z: a.z + dz * t, d2: d2 };
+      }
+    });
+    return best;
+  }
+
+  function switchTo(w, path) {
+    w.entry = path.entry;
+    w.route = path.entry.route;
+    w.seg = path.seg;
+    w.t = path.t;
+    w.dir = 1;
+    w.transition = w.exit = null;
+    w.easeUntil = time + 0.6;
+  }
+
+  /* somebody on the pavement who has time to wave down a car */
+  function hail(test) {
+    var pp = playerPos(), best = null, near = Infinity;
+    walkers.forEach(function (w) {
+      if (w.down || w.dead || w.officer || !w.rig || w.task || w.transition || w.exit || w.bailout ||
+          w.wary || w.threat || time < w.fleeUntil || surfaceY(w.x, w.z) < SIDEWALK_Y * 0.5 ||
+          (w.route.class !== 'street' && w.route.class !== 'arterial') || !test(w.x, w.z)) return;
+      var d = dist2(w.x, w.z, pp.x, pp.z);
+      if (d < near) { near = d; best = w; }
+    });
+    if (best) best.task = { wave: 0 };
+    return best;
+  }
+
+  /* still there, unharmed and not frightened away */
+  function waiting(w) { return !!w && !!w.task && !w.down && walkers.indexOf(w) >= 0; }
+  function there(w) { return waiting(w) && !!w.task.pts && w.task.seg >= w.task.pts.length; }
+  function walkTo(w, pts) { w.task = { pts: pts, seg: 0, off: true, wave: 0 }; }
+
+  /* back to an ordinary walk, over the nearest pavement */
+  function release(w) {
+    if (!waiting(w)) return;
+    if (!w.task.off) { w.task = null; w.easeUntil = time + 0.6; return; }
+    var path = nearestPath(w.x, w.z);
+    if (path && path.d2 < 625) w.task = { pts: [path], seg: 0, off: true, wave: 0, join: path };
+    else { w.task = null; w.fleeX = w.x + 1; w.fleeZ = w.z; fleeStraightAway(w); }
+  }
+
+  /* Off the street into a car. What it returns brings the same person back;
+     nobody else gets that look meanwhile. */
+  function board(w) {
+    removeWalker(walkers.indexOf(w));
+    occupied[w.id] = true;
+    return w.id;
+  }
+
+  function alight(id, x, z, yaw) {
+    var path = nearestPath(x, z);
+    var w = path && buildWalker(id, path.entry, 0, x, z, 'civilian');
+    if (!w) return null;
+    w.root.rotation.y = yaw;
+    w.task = { pts: [], seg: 0, off: true, wave: 0 };
+    walkers.push(w);
+    occupied[id] = true;
+    scene().add(w.root);
+    return w;
+  }
+
   function stepWalker(w, dt) {
     if (w.down) {
       /* Weapon hits tip the root in their own module; blast and car
@@ -1441,6 +1546,14 @@ RC.pedestrians = (function () {
       }
       w.age += dt;
       return;
+    }
+    if (w.task) {
+      if (!w.threat && !w.wary && time >= w.fleeUntil) { stepTask(w, dt); return; }
+      if (w.task.off) {           /* no pavement under him: straight away */
+        if (w.threat) { w.fleeX = w.threat.x; w.fleeZ = w.threat.z; }
+        fleeStraightAway(w);
+      }
+      w.task = null;
     }
     if (w.escapingAim && time >= w.fleeUntil) w.escapingAim = false;
     if (w.threat && reactToAim(w, dt)) return;
@@ -2231,7 +2344,7 @@ RC.pedestrians = (function () {
         removeWalker(i);
         continue;
       }
-      if (!w.bailout && walkers.length >= MAX_WALKERS && w.age > RECYCLE_AGE && !seen &&
+      if (!w.bailout && !w.task && walkers.length >= MAX_WALKERS && w.age > RECYCLE_AGE && !seen &&
           (d2 > RECYCLE_AFTER * RECYCLE_AFTER ||
            (!ahead && d2 > RECYCLE_BEHIND * RECYCLE_BEHIND))) {
         removeWalker(i);
@@ -2276,5 +2389,7 @@ RC.pedestrians = (function () {
 
   return { update: update, reset: reset, rigWalker: rigWalker,
     registerBody: registerBody, restPoses: REST_POSES, blast: blast,
-    bailOut: bailOut, roomAhead: roomAhead, lyingOnRoad: lyingOnRoad };
+    bailOut: bailOut, roomAhead: roomAhead, lyingOnRoad: lyingOnRoad,
+    hail: hail, waiting: waiting, there: there, walkTo: walkTo, release: release,
+    board: board, alight: alight };
 })();

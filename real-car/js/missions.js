@@ -282,7 +282,7 @@ RC.missions = (function () {
       return appState() === 'play' ? cardText(3) : '';
     }
     if (activeQuest) return pickedUp ? activeQuest.afterPickupText : activeQuest.objectiveText;
-    return '';
+    return RC.jobs ? RC.jobs.objective() : '';
   }
 
   /* The one target everything points at: the minimap dot, the HUD
@@ -306,6 +306,8 @@ RC.missions = (function () {
       var g = p[cardQuest.giver];
       return g ? { x: g.x, z: g.z } : null;
     }
+    var job = RC.jobs && RC.jobs.target();
+    if (job) return { x: job.x, z: job.z };
     if (onFoot()) return { x: p.shop.x, z: p.shop.z };
     /* givers: nearest to the car */
     var car = carPos();
@@ -998,6 +1000,10 @@ RC.missions = (function () {
     isActive: isActive,
     getMarker: getMarker,
     getObjective: getObjective,
+    /* for the optional jobs (js/jobs.js), which make way for a mission */
+    active: function () { return !!activeQuest; },
+    busy: function () { return !!(activeQuest || cardQuest || card5) || !introSeen(); },
+    makeMarker: makeMarkerGroup,
     restartActive: restartActive
   };
 })();
