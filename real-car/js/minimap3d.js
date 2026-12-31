@@ -507,7 +507,7 @@ RC.minimap3d = (function () {
     hospital: ['Hospital', 'hospital'], clinic: ['Clinic', 'medical'],
     station: ['Railway station', 'rail'],
     airport: ['Airport', 'airport'], shop: ['Corner shop', 'shop'],
-    cashAndCarry: ['Cash & carry', 'cash'], bank: ['Bank', 'cash'], blueHouse: ['Blue house', 'house']
+    cashAndCarry: ['Cash & carry', 'cash'], bank: ['Bank', 'bank'], blueHouse: ['Blue house', 'house']
   };
 
   function entrance(obj, id) {
@@ -591,6 +591,7 @@ RC.minimap3d = (function () {
     airport: ['#ceafff', 'M8 2V13M2 9L8 5L14 9M5 14L8 12L11 14'],
     shop: ['#ffbb84', 'M3 7V13H13V7M2 7L4 3H12L14 7ZM7 13V10H9V13'],
     cash: ['#ffbb84', 'M11 5H6Q3 5 5 8L10 8Q13 9 10 11H5M8 3V13'],
+    bank: ['#ffbb84', 'M2 6L8 2L14 6ZM4 8V11M8 8V11M12 8V11M2 14H14'],
     bunker: ['#c3cf8f', 'M2 13V9Q8 1 14 9V13ZM6 13V9H10V13'],
     launcher: ['#ffb02e', 'M2 6H12V10H2ZM12 4L14 6V10L12 12M5 10V13H7V10'],
     home: ['#abeb93', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13'],
