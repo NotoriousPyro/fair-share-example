@@ -1877,6 +1877,14 @@ RC.player = (function () {
         }
       }
     }
+    var stair = RC.homes && RC.homes.stairAt(fromX, fromZ);
+    /* One tread per weight transfer. Limit the approach too, including
+       a diagonal strafe or a run arriving at the foot of the stairs. */
+    var stairSpeed = stair && Math.min(0.76, stair.run / 0.34);
+    if (stair) {
+      target = clamp(target, -stairSpeed, stairSpeed);
+      state.running = false;
+    }
     /* he takes it slowly getting on and off a bed, and walking on one */
     if (RC.homes && RC.homes.active && target) {
       var on = groundAt(state.pos.x, state.pos.z), reach = 0.35 * (target < 0 ? -1 : 1);
@@ -1899,6 +1907,7 @@ RC.player = (function () {
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
     else if (state.speed > target) state.speed = Math.max(target, state.speed - accel);
 
+    if (stair) state.speed = clamp(state.speed, -stairSpeed, stairSpeed);
     if (defensive) {
       /* movement relative to the aim line: forward speed along it,
          steer strafes, the stick overrides with its own direction */
@@ -1914,9 +1923,10 @@ RC.player = (function () {
         mvZ = -Math.cos(sa) * state.speed;
       }
       var pace = Math.sqrt(mvX * mvX + mvZ * mvZ);
-      if (pace > RUN_SPEED) {   /* forward and sideways together is no faster */
-        mvX *= RUN_SPEED / pace;
-        mvZ *= RUN_SPEED / pace;
+      var limit = stairSpeed || RUN_SPEED;
+      if (pace > limit) {   /* forward and sideways together is no faster */
+        mvX *= limit / pace;
+        mvZ *= limit / pace;
       }
       state.pos.x = clamp(state.pos.x + mvX * dt, -BOUNDS, BOUNDS);
       state.pos.z = clamp(state.pos.z + mvZ * dt, -BOUNDS, BOUNDS);
@@ -1969,7 +1979,7 @@ RC.player = (function () {
       if (rig && twist > 0.01) rig.spine.rotation.y = twist;
       if (climb) {
         climb.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt,
-          RC.homes && RC.homes.clearHead);
+          RC.homes && RC.homes.clearHead, stair);
         if (RC.homes) RC.homes.press(dt, climb.active ? climb.feet : []);
       }
       /* state.crouch, .peek and .lean ask for it */

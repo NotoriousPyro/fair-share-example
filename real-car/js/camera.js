@@ -989,6 +989,7 @@ RC.camera = (function () {
 
   function update(dt, carState) {
     if (!camera || !carState || !carState.pos) return;
+    var previousEye = camera.position.y, previousLook = look.y;
     if (carState.guarding) footYaw = carState.heading;
     var wasAiming = aiming;
     aiming = !!carState.aim;
@@ -1058,7 +1059,18 @@ RC.camera = (function () {
     }
     /* rather no body in the picture than his own face from inside */
     if (RC.player && RC.player.hideBody) RC.player.hideBody(crowded && aimBlend > 0.5);
-    if (indoors() && !aiming && aimBlend === 0) upstairsView(carState);
+    if (indoors() && !aiming && aimBlend === 0) {
+      upstairsView(carState);
+      // The landing and the stairwell have different safe chase distances.
+      // Ease their vertical framing without moving sideways through a wall.
+      if (RC.homes.stairAt(carState.pos.x, carState.pos.z)) {
+        var follow = 1 - Math.exp(-14 * dt);
+        camera.position.y = previousEye + (camera.position.y - previousEye) * follow;
+        look.y = previousLook + (look.y - previousLook) * follow;
+        var ceiling = RC.homes.ceiling();
+        if (ceiling !== null) camera.position.y = Math.min(camera.position.y, ceiling - 0.15);
+      }
+    }
     fitView();
     camera.lookAt(look);
     if (jolt > 0.01) {
