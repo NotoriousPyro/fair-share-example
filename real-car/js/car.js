@@ -19,10 +19,10 @@
  *   linear interpolation); speed is capped at maxSpeed. 0-50 km/h in
  *   about 6 s per the curve.
  * - Service brakes build pressure and share tyre grip with steering.
- *   Holding brake at rest selects reverse. Coasting adds rolling and
- *   aerodynamic resistance.
- * - Road-wheel angle follows the rack rate and speed curve. Bicycle
- *   geometry gives the requested yaw, limited by axle loads and grip.
+ *   A fresh brake press at rest selects reverse. Holding a stop
+ *   keeps the brakes on, including after a collision.
+ * - The steering rack feeds the two axles in tyre-forces.js. Their
+ *   forces integrate forward, lateral and yaw velocity, including drag.
  * - Automatic 5-speed gearbox: upshift at each gear's upAt (m/s),
  *   downshift 2 m/s below the lower gear's upAt (hysteresis).
  *   rpm = 700 + |v| * ratio * 140, clamped to 700..6500 (redline),
@@ -33,27 +33,8 @@
  *   driven by longitudinal load — the nose dives under braking and
  *   lifts under hard acceleration with a small overshoot that reads
  *   as suspension bounce. The cabin moves with the body.
- * - Soft ground limits full gas to about 40 km/h. Resistance builds
- *   gradually in reverse so the car can back out of a field.
- * - Lateral slip + handbrake (the canon skid trigger):
- *   the velocity vector lags the heading — grip damps the lateral part
- *   quickly in normal driving; the handbrake (Shift) lets the rear
- *   slide on constant tyre friction (no lateral cap while sliding — a
- *   cap would swallow the speed as the car turns and stop it on the
- *   spot) and adds decel, GTA-style. Full throttle with big steering
- *   in the mid speed band eases the rear grip for a power slide, and
- *   throttle alone keeps a started slide alive while the driver
- *   countersteers. state.slip = max(|lateral m/s| / max(|speed|, 2),
- *   drive slip) capped at 1.5; state.wheelSlip is the drive slip
- *   alone; state.handbrake mirrors the key; state.groundSpeed = speed
- *   over the ground, slide included (forward speed alone collapses
- *   once the car is sideways). audio.js skidStateFromGame() reads
- *   slip, groundSpeed and handbrake every engine() call, so the canon
- *   skid loop sounds on its own once physics supplies them.
- * - Wheelspin: full throttle from rest or on loose ground spins the
- *   driven (front) wheels above road speed — state.wheelSlip, faster
- *   wheel rotation, a rev flare and a little lost drive — fading out
- *   with speed so normal driving is unaffected.
+ * - state.slip reports tyre slip and sideways motion to skid audio.
+ *   Wheel angles and engine speed follow the actual axle speeds.
  * - Tyre marks and smoke: while the player's own sedan is visibly
  *   driven on paved ground, sliding wheels leave recycled ribbon
  *   marks and a fixed pool of smoke puffs through RC.models.skid
@@ -139,23 +120,10 @@ RC.car = (function () {
 
   var REVERSE_ACCEL_FACTOR = 0.4;   /* of curve(0) */
   var MAX_REVERSE = 6;              /* m/s */
-  var ROLL_RESIST = 0.4;            /* m/s^2 coasting */
-  var DRAG_QUAD = 0.0009;           /* coasting quadratic drag */
-  var OFFROAD_DRAG_BASE = 0.8;     /* m/s^2 soft-ground drag at rest */
-  var OFFROAD_DRAG_SLOPE = 0.12;   /* extra m/s^2 per m/s on soft ground */
   var IDLE_RPM = 700;
   var REDLINE_RPM = 6500;
   var physics = RC.data.physicsTuning;
   var DEG = Math.PI / 180;
-  var HANDBRAKE_YAW = 1.1;          /* rear slides outward under lock */
-  var HANDBRAKE_STOP = 0.40;        /* share of rear friction used to slow */
-  var LAUNCH_SLIP_MAX = 0.75;      /* dry launch feel alone leaves no rubber */
-  var LAUNCH_SLIP_SPEED = 7;        /* m/s over which launch slip fades */
-  var LOOSE_SLIP_SPEED = 20;        /* m/s over which loose-surface slip fades */
-  var SLIP_REF_SPEED = 6;           /* road-speed equivalent of full drive slip */
-  var POWER_YAW_GAIN = 1.1;         /* extra yaw for a deliberate power slide */
-  var GRIP_LATERAL = 9;             /* 1/s lateral damping, normal grip */
-  var SLIDE_END = 1;                /* m/s of slide below which normal grip takes over */
   var SLIP_V_FLOOR = 2;             /* m/s denominator floor for the slip ratio */
   var SLIP_MAX = 1.5;               /* cap on the reported slip ratio */
   var CAR_RADIUS = 1.05;            /* collision circle radius, m */
@@ -183,7 +151,6 @@ RC.car = (function () {
   var HIT_BRAKE = 7;                /* m/s^2, a driver who was hit and sees the next car */
   var SLIDE_STEP = 0.25;            /* m a sliding car moves between two looks */
   var SLIDE_STEPS = 12;
-  var crashSpin = 0;                /* rad/s the car still turns from a crash, + = left */
   var turning = 0;                  /* rad/s the car turned in the last frame */
   /* Vehicles still skidding from a crash. Each carries v.skid =
      { vx, vz, yawRate }: traffic.js moves it by that instead of by its
@@ -207,10 +174,11 @@ RC.car = (function () {
   var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
   var cockpit = false;
   var wheelAngle = 0;           /* road wheel, degrees right */
-  var pressure = 0;             /* service brake, 0..1 */
+  var tyres = RC.tyreForces.create();
+  var tyreCar = null, wheelbase, tyreRadius, mass, chassis;
+  var brakeHeld = false, reversing = false;
   var latVel = 0;               /* lateral slide velocity, m/s, + = right */
-  var driveSlip = 0;            /* driven-wheel speed above road speed, ratio */
-  var sliding = false;          /* handbrake slide not caught yet */
+  var sliding = false;          /* rear tyres sliding */
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
   var parked = [];
@@ -241,13 +209,13 @@ RC.car = (function () {
   var contactShadow = null;     /* the model's blob, kept flat on the ground */
   var shadowOnHill = false;     /* shadow lies on the slope when the ground is ridge */
   var wheelRest = [];           /* per wheel: local x/z, rest y, radius, node */
+  var sedanRest;                /* own wheel positions before suspension travel */
   var wheelH = [];              /* ground height under each wheel */
   var wheelRidge = [];          /* per wheel: the winning ground was a hill ridge */
   var shadowQ = null, shadowQParent = null, shadowQWant = null, shadowE = null;
   var lastCrashReport = -1;
   var fixedContacts = new Set();
   var lastOdoPos = null;        /* previous frame pos, for the odometer */
-  var powerDrift = 0;           /* throttle-held rear slide, 0..1 */
   /* Tyre marks and wheelspin smoke (RC.models.skid when loaded). Marks
      are recycled ribbon pieces in a fixed ring; smoke is a fixed puff
      pool. Both share the module's painted maps — never dispose a map. */
@@ -672,6 +640,7 @@ RC.car = (function () {
     for (var j = 0; j < wheelRest.length; j++) wheelRest[j].ground = wheelH[j] - state.pos.y;
     RC.bodyAttitude.update(dt, snap, state, latVel, bodyTilt, wheelRest,
       terrainPitch, terrainRoll, tuning.bodyRoll, hitF, hitR);
+    if (chassis) chassis.quaternion.copy(bodyTilt.quaternion);
     if (interior) interior.quaternion.copy(bodyTilt.quaternion);
     if (contactShadow && exterior) {
       contactShadow.position.y = targetY - state.pos.y + 0.04;
@@ -1226,7 +1195,6 @@ RC.car = (function () {
       if (!crash) continue;
       state.speed = clamp(-me.vx * sinH - me.vz * cosH, -tuning.maxSpeed, tuning.maxSpeed);
       latVel = me.vx * cosH - me.vz * sinH;
-      crashSpin += me.yawRate - turning;
       turning = me.yawRate;
       var fromBehind = -(hit.nx * v.fx + hit.nz * v.fz) >= Math.SQRT1_2;
       if (!crash.held) {
@@ -1331,7 +1299,6 @@ RC.car = (function () {
       if (!crash) continue;
       state.speed = -sn * me.vx - cs * me.vz;
       latVel = cs * me.vx - sn * me.vz;
-      crashSpin += me.yawRate - turning;
       turning = me.yawRate;
       var impact = crash.closing;
       if (!fresh || impact <= CRASH_MIN_IMPACT) continue;
@@ -1380,12 +1347,6 @@ RC.car = (function () {
       }
     }
     return c[c.length - 1][1];
-  }
-
-  /* Remaining lateral acceleration at an axle after drive or braking,
-     expressed per kg of total vehicle mass. */
-  function lateralGrip(limit, used) {
-    return Math.sqrt(Math.max(0, limit * limit - used * used));
   }
 
   /* Match the concrete pads of models/town-garage.js and dealership.js. */
@@ -1537,8 +1498,8 @@ RC.car = (function () {
        nor white tyre smoke. A hidden root means he drives a foreign
        car whose wheels these are not. Front wheels mark under drive
        slip, rear wheels under a handbrake or power slide. */
-    var active = driving && root && root.visible && !groundGrass;
-    var frontOn = active && driveSlip > LAUNCH_SLIP_MAX;
+    var active = driving && tyreCar === root && !groundGrass;
+    var frontOn = active && state.wheelSlip > 0.2;
     var rearOn = active && ((state.handbrake && Math.abs(state.speed) > 1.5) ||
       (sliding && Math.abs(latVel) > 1.2));
     var wp = { x: 0, z: 0 };
@@ -2397,6 +2358,7 @@ RC.car = (function () {
     sync();
     syncLights();
     captureWheelRest();
+    sedanRest = wheelRest;
     skidInit(scene);
     buildDamageAssets();
 
@@ -2522,11 +2484,7 @@ RC.car = (function () {
     state.handbrake = false;
     state.contact = false;
     sideTurn = 0;
-    crashSpin = turning = 0;
-    wheelAngle = pressure = 0;
-    latVel = 0;
-    driveSlip = 0;
-    powerDrift = 0;
+    resetTyres(root);
     groundGrass = false;
     sliding = false;
     skidClear();
@@ -2783,6 +2741,41 @@ RC.car = (function () {
     }
   }
 
+  /* Keep pressure, wheel speeds and steering with the driven vehicle.
+     Road cars carry their wheel pivots under a single sprung model. */
+  function resetTyres(mesh) {
+    tyres.reset();
+    brakeHeld = reversing = false;
+    turning = latVel = wheelAngle = 0;
+    if (chassis) {
+      chassis.rotation.set(0, 0, 0);
+      wheelRest.forEach(function (w) { w.node.position.y = w.restY; });
+    }
+    chassis = null;
+    tyreCar = mesh;
+    wheelRest = sedanRest;
+    if (!mesh || mesh === root) {
+      mass = physics.vehicle.massKg;
+      wheelbase = physics.vehicle.wheelbaseM;
+      tyreRadius = wheelRest[0] && wheelRest[0].r || 0.33;
+      return;
+    }
+    mass = RC.vehicleImpact.massOf(mesh);
+    var list = mesh.userData.wheels || [];
+    tyreRadius = list.length && list[0].userData.radius || 0.33;
+    wheelbase = physics.vehicle.wheelbaseM;
+    if (list.length >= 2) {
+      var zs = list.map(function (w) { return w.position.z; });
+      wheelbase = Math.max.apply(null, zs) - Math.min.apply(null, zs) || wheelbase;
+    }
+    if (list.length === 4 && list[0].parent.userData.paint) {
+      chassis = list[0].parent;
+      wheelRest = list.map(function (w) {
+        return { x: w.position.x, z: w.position.z, node: w, restY: w.position.y, r: tyreRadius };
+      });
+    }
+  }
+
   function update(dt, input) {
     if (!root || !state.pos) return;
     var steer = clamp(input.steer || 0, -1, 1);
@@ -2805,6 +2798,11 @@ RC.car = (function () {
       if (RC.audio && typeof RC.audio.horn === 'function') RC.audio.horn(hornDown);
     }
 
+    var mesh = drivenRoot();
+    if (mesh !== tyreCar) {
+      resetTyres(mesh);
+      applyTerrain(0, true);
+    }
     var v = state.speed;
 
     var grip = physics.grip;
@@ -2822,116 +2820,54 @@ RC.car = (function () {
     }
     groundGrass = grass;
 
-    var car = physics.vehicle, loads = physics.weightTransfer, brakes = physics.brakes;
+    var car = physics.vehicle;
     /* Garage tiers and the motorbike change the shared tuning in place.
        Keep their relative gains over the stock sedan at each speed. */
     var low = tuning.steerLowSpeed / DEFAULTS.steerLowSpeed;
     var high = tuning.steerHighSpeed / DEFAULTS.steerHighSpeed;
     var handling = low + (high - low) * clamp(Math.abs(v) / tuning.maxSpeed, 0, 1);
     mu *= handling;
-    var front = loads.staticFrontLoadN / car.massKg;
-    var rear = loads.staticRearLoadN / car.massKg;
-    var transfer = loads.loadTransferNPerMps2 / car.massKg;
-    var bias = brakes.frontBias;
-    var drive = 0, stop = 0;
-    var braking = brake && (v > 0 || throttle);
-    pressure = braking ? Math.min(1, pressure + dt / brakes.applyLagS) : 0;
-    var spinTarget = 0;
-    if (throttle && !braking && !handbrake && v >= 0) {
-      var launch = 1 - clamp(v / LAUNCH_SLIP_SPEED, 0, 1);
-      var loose = clamp((grip.asphaltDry - mu) / 0.35, 0, 1) *
-        (1 - clamp(v / LOOSE_SLIP_SPEED, 0, 1));
-      spinTarget = Math.min(1.1, LAUNCH_SLIP_MAX * launch + 0.55 * loose);
+    /* Down/S and the touch pedal share a latch. A stop cannot roll
+       straight into reverse while the same press is still held. */
+    if (!brake || throttle || handbrake) reversing = false;
+    else if (!brakeHeld) reversing = Math.hypot(v, latVel) < 0.05;
+    brakeHeld = brake;
+    var braking = brake && !reversing;
+    /* Heavier vehicles have larger brakes and engines, but less force
+       per kg. The bike already supplies its own acceleration curve. */
+    var scale = Math.pow(Math.min(1, car.massKg / mass), 0.25);
+    var drive = 0;
+    if (!braking && !handbrake) {
+      if (throttle) drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale;
+      else if (reversing) drive = -tuning.accelCurve[0][1] * REVERSE_ACCEL_FACTOR;
     }
-    driveSlip += (spinTarget - driveSlip) *
-      (1 - Math.exp(-(spinTarget > driveSlip ? 8 : 6) * dt));
-    if (braking) {
-      /* Solve bias * decel <= mu * (front + transfer * decel)
-         and the corresponding rear constraint before applying force. */
-      /* ABS leaves some steering authority during a hard stop. */
-      var brakingMu = mu * (1 - 0.1 * Math.abs(steer));
-      var maxBrake = brakes.maxDecelMps2 * tuning.brakeDecel / DEFAULTS.brakeDecel;
-      stop = Math.min(maxBrake * interpolate(brakes.pedalCurve, pressure),
-        brakingMu * front / (bias - brakingMu * transfer),
-        brakingMu * rear / (1 - bias + brakingMu * transfer));
-    } else if (throttle) {
-      drive = Math.min(interpolate(tuning.accelCurve, v), mu * front / (1 + mu * transfer));
-    } else if (brake) {
-      drive = -tuning.accelCurve[0][1] * REVERSE_ACCEL_FACTOR;
-    }
-    if (handbrake && !braking) {
-      drive = 0;
-      bias = 0;
-      /* Locked tyres rub opposite the slide. Resolve the longitudinal
-         part first, leaving the rest of the rear friction circle for
-         lateral drag. Braking in reverse loads the rear axle. */
-      var along = v / (Math.sqrt(v * v + latVel * latVel) || 1);
-      stop = HANDBRAKE_STOP * mu * rear * Math.abs(along) / (1 + mu * along * transfer);
-    }
-    if (drive > 0) drive *= 1 - 0.12 * driveSlip;
-    var direction = Math.sign(v);
-    var accel = drive - direction * stop;
-    var shift = accel * transfer;
-    var frontGrip = lateralGrip(mu * (front - shift), drive - direction * stop * bias);
-    var rearGrip = lateralGrip(mu * (rear + shift), stop * (1 - bias));
-    var powerSpeed = clamp((Math.abs(v) - 11) / 4, 0, 1) *
-      (1 - clamp((Math.abs(v) - 20) / 6, 0, 1));
-    var powerSteer = clamp((Math.abs(steer) - 0.65) / 0.35, 0, 1);
-    /* Once the rear is already sliding, throttle alone keeps it loose,
-       so countersteering below the steer gate does not snap grip back. */
-    var powerSlide = clamp((Math.abs(latVel) - 1.5) / 2, 0, 1);
-    powerDrift = throttle && !braking && !handbrake ?
-      powerSpeed * Math.max(powerSteer, powerSlide) : 0;
-    if (handbrake) rearGrip *= 0.32;
-    else rearGrip *= 1 - 0.35 * powerDrift;
-    var share = car.staticFrontShare;
-    var corner = Math.min(frontGrip / share, rearGrip / (1 - share));
-
-    v += drive * dt;
-    var drag = throttle || brake || handbrake ? 0 : ROLL_RESIST + DRAG_QUAD * v * v;
-    if (grass) {
-      var resistance = v < 0 ? -v / MAX_REVERSE : 1;
-      drag += OFFROAD_DRAG_BASE * resistance + OFFROAD_DRAG_SLOPE * Math.abs(v);
-    }
-    v = Math.sign(v) * Math.max(0, Math.abs(v) - (stop + drag) * dt);
-    v = clamp(v, -MAX_REVERSE, tuning.maxSpeed);
 
     var absV = Math.abs(v), rack = physics.steering;
     var target = steer * Math.min(rack.maxAngleDeg, handling * interpolate(rack.angleBySpeed, absV));
     var step = rack.maxRateDegPerSec * handling * dt;
     wheelAngle += clamp(target - wheelAngle, -step, step);
     var steerVis = wheelAngle * DEG;
-    var rate = -v * Math.tan(steerVis) / car.wheelbaseM;
-    /* A locked rear cannot balance the front axle's turning moment.
-       Allow yaw ahead of the velocity vector until rear grip returns. */
-    var maxRate = corner / Math.max(absV, 0.1);
-    var yawRate = handbrake ? rate * HANDBRAKE_YAW :
-      clamp(rate, -maxRate, maxRate) * (1 + POWER_YAW_GAIN * powerDrift);
-    /* The tyres stop what a crash left of turning. */
-    var catchUp = RC.vehicleImpact.spinBrake(halfLength(drivenRoot()) * 2) * dt;
-    crashSpin = Math.abs(crashSpin) <= catchUp ? 0 : crashSpin - Math.sign(crashSpin) * catchUp;
-    turning = yawRate + crashSpin;
-    var yaw = turning * dt;
-
-    /* Rotate velocity into the new body axes. At zero yaw this keeps
-       a stopped car exactly at rest even with residual lateral slip. */
-    var c = Math.cos(yaw), sn = Math.sin(yaw);
-    var vLong = v * c - latVel * sn;
-    var vLat = latVel * c + v * sn;
-    state.heading += yaw;
-    var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
-    sliding = handbrake || powerDrift > 0.12 || (sliding && Math.abs(vLat) > SLIDE_END);
-    var available = frontGrip + rearGrip;
-    var damping = sliding ? 1 : 1 - Math.exp(-GRIP_LATERAL * dt);
-    latVel = vLat - clamp(vLat * damping, -available * dt, available * dt);
-    v = clamp(vLong, -MAX_REVERSE, tuning.maxSpeed);
-    state.speed = v;
+    /* Steer is positive right, yaw positive left. The solver returns
+       velocity already expressed in the final body axes. */
+    var motion = tyres.step(dt, {
+      speed: v, lateral: latVel, yawRate: turning, steer: steerVis,
+      drive: drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
+      massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
+      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel
+    });
+    var yaw = motion.yaw;
+    turning = motion.yawRate;
+    latVel = motion.lateral;
+    /* The reverse limiter belongs to the gearbox. It must not erase
+       momentum when a hit spins the car backwards at road speed. */
+    v = state.speed = clamp(motion.speed, reversing ? -MAX_REVERSE : -tuning.maxSpeed, tuning.maxSpeed);
+    var sinH = Math.sin(state.heading + yaw), cosH = Math.cos(state.heading + yaw);
+    sliding = Math.abs(motion.rear.slipAngle) > 0.15 || Math.abs(motion.rear.slip) > 0.25;
 
     /* Sweep translation and rotation together. Grip above was computed
        in the final axes, so carry that world velocity through each turn. */
     if (!obstacles) buildObstacles();
     collectRoster(dt);
-    var mesh = drivenRoot();
     var shape = mesh === root && sedanSize ? { name: 'sedan', userData: { size: sedanSize } } : mesh;
     var me = RC.vehicleImpact.body(shape, state.pos.x, state.pos.z, state.heading, 0, 0, turning);
     var radius = Math.hypot(me.hx, me.hz);
@@ -2947,12 +2883,14 @@ RC.car = (function () {
        successive contacts rotate the car during the sweep. */
     var beforeX = -sinH * v + cosH * latVel;
     var beforeZ = -cosH * v - sinH * latVel;
-    if (sweep) state.heading -= yaw;
+    /* Sweep the integrated angle, plus only the change of spin from
+       contacts during the remaining fraction of this frame. */
+    if (!sweep) state.heading += yaw;
     for (var s = 0; s < steps; s++) {
       var vx = -sinH * v + cosH * latVel;
       var vz = -cosH * v - sinH * latVel;
       if (sweep) {
-        state.heading += turning * sdt;
+        state.heading += yaw / steps + (turning - motion.yawRate) * sdt;
         sinH = Math.sin(state.heading);
         cosH = Math.cos(state.heading);
         state.speed = -sinH * vx - cosH * vz;
@@ -2995,9 +2933,10 @@ RC.car = (function () {
     /* speed over the ground, slide included — the skid audio reads this;
        forward speed alone collapses once the car is sideways */
     state.groundSpeed = Math.sqrt(state.speed * state.speed + latVel * latVel);
-    state.wheelSlip = driveSlip;
-    var lateralSlip = Math.abs(latVel) / Math.max(Math.abs(state.speed), SLIP_V_FLOOR);
-    state.slip = Math.min(SLIP_MAX, Math.max(lateralSlip, driveSlip));
+    state.wheelSlip = Math.min(SLIP_MAX, Math.abs(motion.front.slip));
+    var lateralSlip = Math.max(Math.abs(latVel) / Math.max(Math.abs(state.speed), SLIP_V_FLOOR),
+      Math.abs(motion.front.slipAngle), Math.abs(motion.rear.slipAngle));
+    state.slip = Math.min(SLIP_MAX, Math.max(lateralSlip, state.wheelSlip, Math.abs(motion.rear.slip)));
     absV = Math.abs(state.speed);
 
     /* automatic gearbox with hysteresis */
@@ -3008,7 +2947,7 @@ RC.car = (function () {
     state.gear = gear;
 
     var ratio = gears[gear - 1].ratio;
-    var rpmSpeed = absV + driveSlip * SLIP_REF_SPEED;
+    var rpmSpeed = Math.abs(motion.front.omega) * tyreRadius;
     state.rpm = clamp(IDLE_RPM + rpmSpeed * ratio * 140, IDLE_RPM, REDLINE_RPM);
 
     /* session odometer: distance actually moved this frame (pos delta,
@@ -3025,50 +2964,18 @@ RC.car = (function () {
 
     sync();
 
-    /* visuals */
-    for (var i = 0; i < wheels.length; i++) {
-      var w = wheels[i];
-      if (w.userData.steerable) w.rotation.y = -steerVis;
-      if (w.userData.spin) {
-        var r = w.userData.radius || 0.33;
-        var axle = w.userData.axle;
-        var wheelV = handbrake && axle === 'rear' ? 0 :
-          axle === 'front' ? v + driveSlip * SLIP_REF_SPEED : v;
-        w.userData.spin.rotation.x -= wheelV * dt / r;
+    /* Road car pivots combine steer and spin in YXZ. The own sedan
+       has a separate spin child under each steering pivot. */
+    var rolling = mesh === root ? wheels : mesh.userData.wheels || [];
+    for (var i = 0; i < rolling.length; i++) {
+      var w = rolling[i], data = w.userData;
+      var front = data.steerable || data.front || data.axle === 'front';
+      if (front) {
+        if (!data.spin && w.rotation.order !== 'YXZ') w.rotation.reorder('YXZ');
+        w.rotation.y = -steerVis;
       }
-    }
-    /* A taken car (stolen parked or jacked traffic) keeps its own mesh,
-       so his own sedan's loop above never touches its wheels. Drive them
-       here with the same pattern: spin with speed, front pivots steer
-       with the input and recenter on straights. Wheel builds differ —
-       the own sedan carries steerable pivots with spin child nodes,
-       the vehicles factory pivots carry a front flag and spin directly
-       — so handle both. A pivot that takes both steer and spin composes
-       them in YXZ, the order traffic uses; the switch keeps the pose a
-       jacked car froze mid-spin. Radius falls back to 0.33 like the own
-       sedan's loop (the theft swap measures the parked build's). */
-    var taken = RC.player && RC.player.state && RC.player.state.car;
-    if (taken && taken.kind !== 'own' && taken.mesh) {
-      var tWheels = (taken.mesh.userData && taken.mesh.userData.wheels) || [];
-      for (var ti = 0; ti < tWheels.length; ti++) {
-        var tw = tWheels[ti];
-        if (!tw) continue;
-        var tFront = !!(tw.userData && (tw.userData.steerable || tw.userData.front));
-        if (tFront) {
-          if (tw.rotation.order !== 'YXZ') {
-            var tq = tw.quaternion.clone();
-            tw.rotation.order = 'YXZ';
-            tw.quaternion.copy(tq);
-          }
-          tw.rotation.y = -steerVis;
-        }
-        var tNode = (tw.userData && tw.userData.spin) || tw;
-        var tR = (tw.userData && tw.userData.radius) || 0.33;
-        var tAxle = tw.userData && tw.userData.axle;
-        var tV = handbrake && (tAxle === 'rear' || (!tAxle && !tFront)) ? 0 :
-          tFront ? v + driveSlip * SLIP_REF_SPEED : v;
-        tNode.rotation.x -= tV * dt / tR;
-      }
+      var spin = data.spin || w;
+      spin.rotation.x -= front ? motion.front.angle : motion.rear.angle;
     }
     /* The spin group's +Z axis points at the driver, so a positive
        rotation.z turns the wheel counterclockwise from the seat (top
@@ -3079,7 +2986,7 @@ RC.car = (function () {
       exteriorWheel.visible = !panels.doorLeft.pivot.visible || !panels.doorRight.pivot.visible;
       exteriorWheel.userData.wheel.rotation.z = wheelSpin.rotation.z;
     }
-    /* The brake control doubles as reverse once stopped. */
+    /* Reverse drive does not light the brake lamps. */
     if (tailLamp) tailLamp.material.emissiveIntensity = braking ? tailBase * 3 : tailBase;
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
