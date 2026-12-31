@@ -3226,6 +3226,7 @@ RC.police = (function () {
       if (!f.arresting) continue;
       if (f.officerDown) {
         if (f.car) { delete f.car.officerOut; f.car.officerDown = true; }
+        leftWreck(f);
         /* The visible arrest rig is already falling. Discard only its
            hidden pursuit stand-in, not a second body at the same spot. */
         disposeOfficer(f.root);
@@ -3718,6 +3719,7 @@ RC.police = (function () {
         if (officer) {
           v.driverOut = true;
           v.officerOut = officer;
+          officer.wreck = v;      /* no getting back in: not his f.car */
           v.mesh.userData.sirenActive = false;
           if (state.wanted && !cruisers.some(responding)) callBackup();
           return;
@@ -3781,6 +3783,13 @@ RC.police = (function () {
     return (cruisers.indexOf(v) >= 0 || roadblocks.indexOf(v) >= 0) && !guarded(v);
   }
 
+  /* What to tell him who was refused this police car. */
+  function refusal(v) {
+    return v.officerOut || (fireCruiser === v && fireOfficer.visible) ||
+      (RC.arrest && RC.arrest.officerOf(v)) ?
+      'The officer will not let you take this car' : 'There is an officer in the car';
+  }
+
   /* He reaches for a police car. True when its officer will not have it: one
      still inside gets out to arrest him. */
   function contest(v) {
@@ -3827,7 +3836,7 @@ RC.police = (function () {
     releaseSignal();
     taken = v;
     if (v.officerOut && v.officerOut.onFoot) {
-      v.officerOut.car = null;
+      v.officerOut.car = v.officerOut.wreck = null;
       delete v.officerOut;
     } else if (!v.officerDown) {
       var h = v.mesh.rotation.y;
@@ -3865,6 +3874,13 @@ RC.police = (function () {
     return f;
   }
 
+  /* Its officer is gone for good: the wreck's seat is empty. */
+  function leftWreck(f) {
+    if (!f.wreck) return;
+    delete f.wreck.officerOut;
+    f.wreck.officerDown = true;
+  }
+
   function dropFootOfficer(f, info) {
     var i = footOfficers.indexOf(f);
     if (i < 0) return;
@@ -3872,6 +3888,7 @@ RC.police = (function () {
     RC.pedestrians.balance.stop(f);
     leaveCover(f);
     if (f.car) { delete f.car.officerOut; f.car.officerDown = true; }
+    leftWreck(f);
     f.officerDown = true;
     if (f.serviceWeapon) f.serviceWeapon.stop();
     f.root.remove(f.blob);
@@ -4072,6 +4089,7 @@ RC.police = (function () {
           (f.car && !threatActive() && (!state.wanted || gap > 35))) {
         leaveCover(f);
         if (f.car) delete f.car.officerOut;
+        leftWreck(f);
         disposeOfficer(f.root);
         footOfficers.splice(i, 1);
         continue;
@@ -4368,7 +4386,7 @@ RC.police = (function () {
     layDown: layDown,
     playerSiren: playerSiren, playerSirenSource: playerSirenSource,
     togglePlayerSiren: togglePlayerSiren,
-    takeCruiser: takeCruiser, contest: contest, free: free,
+    takeCruiser: takeCruiser, contest: contest, free: free, refusal: refusal,
     strikeOfficer: function (f, dx, dz) { tipFootOfficer(f, dx, dz, 0.8); },
     /* block cars stand outside the traffic list; the player can take them */
     get footOfficers() { return footOfficers; },

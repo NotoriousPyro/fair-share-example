@@ -68,10 +68,15 @@
           box(cx, y - 0.1, cz, w, 0.18, d, '#8d8578');
           box(cx, y + 0.005, cz, w, 0.03, d, level % 2 ? '#8b6540' : '#a27a4e');
           box(cx, y + high + 0.02, cz, w, 0.04, d, '#dcd8ce', 1.5);
-          if (!is.x0) box(x0 + 0.03, y + high / 2, cz, 0.06, high, d, css, 0.86);
-          if (!is.x1) box(x1 - 0.03, y + high / 2, cz, 0.06, high, d, css, 0.86);
-          if (!is.z0) box(cx, y + high / 2, z0 + 0.03, w, high, 0.06, css, 0.72);
-          if (!is.z1) box(cx, y + high / 2, z1 - 0.03, w, high, 0.06, css, 0.72);
+          /* no paper left standing where the wall itself has gone */
+          var lined = function (k) {
+            var wall = !level && bay.walls && bay.walls[k];
+            return !is[k] && !(wall && wall.broken);
+          };
+          if (lined('x0')) box(x0 + 0.03, y + high / 2, cz, 0.06, high, d, css, 0.86);
+          if (lined('x1')) box(x1 - 0.03, y + high / 2, cz, 0.06, high, d, css, 0.86);
+          if (lined('z0')) box(cx, y + high / 2, z0 + 0.03, w, high, 0.06, css, 0.72);
+          if (lined('z1')) box(cx, y + high / 2, z1 - 0.03, w, high, 0.06, css, 0.72);
         }
         open.forEach(function (side) { torn(side, y, high, own); });
         if (!own) furnish(open[0], y, level);

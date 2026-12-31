@@ -117,6 +117,7 @@ RC.homes = (function () {
     var broken = ruin(home);
     var boxes = !home.inside ? home.walls : data(home).colliders;
     boxes = boxes.concat(home.jambs);
+    if (RC.vehicleBreach) RC.vehicleBreach.gaps(home).forEach(function (gap) { boxes = cutOut(boxes, gap); });
     if (!broken) return boxes;
     broken.holes.concat(broken.gone).forEach(function (gap) { boxes = cutOut(boxes, gap); });
     return boxes.concat(broken.cores);
@@ -838,7 +839,11 @@ RC.homes = (function () {
          Furnishing a passing house can upload geometry on the chase frame.
          A player approaching on foot can still enter and prepare rooms. */
       var pursuing = ps.mode === 'driving' && RC.police.state.wanted > 0;
-      var home = waiting || (active ? (unfinished(active) && active) :
+      /* a car has come through the wall: its rooms are wanted now */
+      var entered = RC.vehicleBreach && nearby.find(function (h) {
+        return !h.inside && RC.vehicleBreach.breached(h.shell);
+      });
+      var home = waiting || entered || (active ? (unfinished(active) && active) :
         !pursuing && nearby.find(unfinished));
       if (home && !(waiting && home.inside)) {
         if (!home.inside || home.job) prepare(home);
