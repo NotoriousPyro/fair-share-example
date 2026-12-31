@@ -13,6 +13,7 @@ RC.combatInput = (function () {
   function available() {
     var controls = document.getElementById('controls-overlay');
     return RC.app.getState() === 'play' && !RC.player.down &&
+      !(RC.arrest && RC.arrest.disarmed) &&
       !(RC.struggleControls && RC.struggleControls.active) &&
       !(controls && controls.style.display !== 'none') && !document.querySelector('dialog[open]');
   }

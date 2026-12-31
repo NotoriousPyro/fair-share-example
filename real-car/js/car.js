@@ -310,7 +310,7 @@ RC.car = (function () {
   };
   var NATURE_NAMES = {
     barn: 1, silo: 1, fence: 1, rail_stop: 1, guardrail: 1,
-    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1,
+    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1, helicopter: 1,
     tree_round: 1, tree_conifer: 1, tree_fruit: 1
   };
 
@@ -426,6 +426,10 @@ RC.car = (function () {
       o.getWorldQuaternion(wq);
       we.setFromQuaternion(wq, 'YXZ');
       var rot = we.y;
+      if (o.userData.solidZ) {
+        wp.x += Math.sin(rot) * o.userData.solidZ;
+        wp.z += Math.cos(rot) * o.userData.solidZ;
+      }
       function solid(x, z, hx, hz, obj) {
         obstacles.push({
           x: x, z: z,
@@ -1409,7 +1413,7 @@ RC.car = (function () {
 
   /* Use the shallowest separating axis for each short step. A velocity
      bias here can pick the distant end of a rail during a shallow scrape. */
-  function resolveFixed(me, solids, contacts) {
+  function resolveFixed(me, solids, contacts, sdt) {
     var sn = Math.sin(state.heading), cs = Math.cos(state.heading);
     me.heading = state.heading;
     for (var pass = 0; pass < 3; pass++) {
@@ -1431,6 +1435,7 @@ RC.car = (function () {
       me.vx = -sn * state.speed + cs * latVel;
       me.vz = -cs * state.speed - sn * latVel;
       me.yawRate = turning;
+      var incomingX = me.vx, incomingZ = me.vz;
       var crash = RC.vehicleImpact.collide(me, wall, best);
       if (!crash) continue;
       state.speed = -sn * me.vx - cs * me.vz;
@@ -1445,6 +1450,9 @@ RC.car = (function () {
       var damage = RC.buildingDamage, broken = !!(damage && damage.covers(wall.obj));
       if (broken) {
         var touched = { x: best.x, z: best.z, nx: best.nx, nz: best.nz };
+        var end = (best.x - me.x) * sn + (best.z - me.z) * cs < 0 ? -me.hz : me.hz;
+        touched.bumper = { x: me.x + sn * end, z: me.z + cs * end, s: sn, c: cs, hx: me.hx,
+          vx: incomingX, vz: incomingZ, travel: Math.hypot(incomingX, incomingZ) * sdt };
         var building = wall.obj;
         damage.hit(building, touched, impact, function (sizes) {
           return root && root.parent && wallSpot(building, touched.x + touched.nx * CAR_RADIUS,
@@ -3217,7 +3225,7 @@ RC.car = (function () {
       state.pos.z += vz * sdt;
       if (obstacles) {
         resolveVehicles(dt);
-        if (sweep) resolveFixed(me, solids, contacts);
+        if (sweep) resolveFixed(me, solids, contacts, sdt);
         v = state.speed;
       }
     }
