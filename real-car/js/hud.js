@@ -548,6 +548,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
     phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch'));
+    phoneSection.appendChild(controlRow('Crouch', 'Tap to toggle. Aim to peek over cover'));
     phoneSection.appendChild(controlRow('Fists', 'Punch or Kick. Tap Guard to toggle'));
     phoneSection.appendChild(controlRow('Fire', 'Fire button'));
     phoneSection.appendChild(controlRow('Aim', 'Aim button (tap), on foot'));
@@ -568,6 +569,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Camera', 'C'));
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
+    computerSection.appendChild(controlRow('Crouch', 'Z on foot · aim to peek over cover'));
     computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol on foot'));
     computerSection.appendChild(controlRow('Punch / fire', 'Left click, or Space on foot'));
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
@@ -1468,7 +1470,8 @@ RC.hud = (function () {
     if (carState.speed < -0.2) gear = 'R';
     else if (kmh > 1) gear = String(carState.gear);
     gearEl.textContent = gear;
-    setStars(RC.police ? RC.police.state.wanted : 0);
+    setStars(!RC.police ? 0 : RC.lanPopulation && RC.lanPopulation.guest() ?
+      RC.police.state.wanted : RC.police.stars());
     updateObjective();
     updateAmmo();
     updateMoney();

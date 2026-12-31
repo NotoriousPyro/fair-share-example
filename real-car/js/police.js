@@ -291,31 +291,63 @@ RC.police = (function () {
     return typeof m === 'number' ? m : 3;
   }
 
+  /* Who the force is after: seat 1 is the player here, 2 to 4 friends in
+     a LAN game. record keeps the stars of those it is not after just now. */
+  var suspect = 1, record = {}, caught = 0;
+
+  function friend() {
+    return suspect === 1 || !RC.lanPopulation ? null : RC.lanPopulation.suspect(suspect);
+  }
+
+  function turnTo(seat) {
+    if (seat === suspect) return;
+    record[suspect] = state.wanted;
+    suspect = seat;
+    searching = false;
+    nextSight = 0;
+    if (playerPos()) lastSight.copy(playerPos());
+    state.wanted = record[seat] || 0;
+    escapeTimer = 0; escapeWait = 0; state.escapeSeenNear = false; caught = 0;
+  }
+
+  function wantedOf(seat) { return seat === suspect ? state.wanted : record[seat] || 0; }
+
+  function forget(seat) {
+    if (suspect === seat) { setWanted(0); turnTo(1); }
+    delete record[seat];
+  }
+
   function onFoot() {
+    if (friend()) return true;
     var ps = RC.player && RC.player.state;
     return !!(ps && ps.mode === 'foot' && ps.pos);
   }
 
   function playerPos() {
+    var f = friend();
+    if (f) return f.pos;
     /* on foot the police track the walker, not the parked car */
     if (onFoot()) return RC.player.state.pos;
     return (RC.car && RC.car.state && RC.car.state.pos) || null;
   }
 
   function playerSpeed() {
+    var f = friend();
+    if (f) return f.speed;
     if (onFoot()) return Math.abs(RC.player.state.speed || 0);
     return (RC.car && RC.car.state) ? Math.abs(RC.car.state.speed) : 0;
   }
 
   /* Nobody outruns a cruiser on foot: a runner can be caught too. */
   function catchable() {
-    if (RC.homes && RC.homes.active) return false;   /* nobody follows him indoors */
+    if (!friend() && RC.homes && RC.homes.active) return false;   /* nobody follows him indoors */
     if (RC.armyBunker.inside(playerPos())) return false;
     return onFoot() || playerSpeed() * 3.6 <= CATCH_KMH;
   }
 
   function playerForward() {
-    var h = onFoot() ? RC.player.state.heading :
+    var f = friend();
+    var h = f ? f.heading : onFoot() ? RC.player.state.heading :
       ((RC.car && RC.car.state) ? RC.car.state.heading : 0);
     return { x: -Math.sin(h), z: -Math.cos(h) };
   }
@@ -391,10 +423,11 @@ RC.police = (function () {
 
   function raiseStar(event) {
     var wait = event === 'speeding' ? SPEED_COOLDOWN : REPORT_COOLDOWN;
-    if (typeof cooldowns[event] === 'number' && time - cooldowns[event] < wait) {
+    var key = suspect === 1 ? event : event + suspect;
+    if (typeof cooldowns[key] === 'number' && time - cooldowns[key] < wait) {
       return false;
     }
-    cooldowns[event] = time;
+    cooldowns[key] = time;
     addStars(1);
     return true;
   }
@@ -495,6 +528,19 @@ RC.police = (function () {
      against the same radius at the shot origin. */
   function report(event, detail) {
     var d = detail || {};
+    if (RC.lanPopulation && RC.lanPopulation.guest()) {
+      RC.lan.send('crime', [event, d]);
+      return true;
+    }
+    var before = suspect;
+    turnTo(d.seat || 1);
+    var raised = judge(event, d);
+    /* nothing came of it: stay after whoever is already wanted */
+    if (!state.wanted) turnTo(before);
+    return raised;
+  }
+
+  function judge(event, d) {
     var trig = findTrigger(event);
     if (!trig) return false;
     var th = trig.threshold || {};
@@ -1020,8 +1066,11 @@ RC.police = (function () {
       var dx = pp.x - rb.x, dz = pp.z - rb.z;
       var past = dx * rb.fx + dz * rb.fz > 0;
       var done = !on || past || time - rb.born > ROADBLOCK_LIFE;
-      if (dx * dx + dz * dz > ROADBLOCK_GONE * ROADBLOCK_GONE ||
-          (done && roadblockUnseen(rb, pp))) {
+      /* it stays while any player still has to get by it */
+      var others = RC.lanPopulation ? RC.lanPopulation.watchers() : [];
+      var waiting = others.some(function (w) { return Math.hypot(w.x - rb.x, w.z - rb.z) < 60; });
+      if (!waiting && (dx * dx + dz * dz > ROADBLOCK_GONE * ROADBLOCK_GONE ||
+          (done && roadblockUnseen(rb, pp)))) {
         removeRoadblock(rb);
       }
     }
@@ -3078,7 +3127,7 @@ RC.police = (function () {
       escapeWait += dt;
       if (escapeWait < ESCAPE_ARRIVAL) { escapeTimer = 0; return; }
     }
-    if (!allFar) { escapeTimer = 0; return; }
+    if (!allFar && !searching) { escapeTimer = 0; return; }
     escapeTimer += dt;
     if (escapeTimer >= need) {
       escapeTimer = 0;
@@ -3111,6 +3160,18 @@ RC.police = (function () {
       placeFoot(f, 0);
     }
     if (RC.app.getState() === 'busted') stopSiren();
+  }
+
+  /* A friend has no arrest scene here: held at a standstill beside an
+     officer for a moment, he is taken on his own screen. */
+  function checkFriendBusted(dt, pp) {
+    var held = state.wanted && playerSpeed() < 0.45 && cruisers.concat(footOfficers).some(function (v) {
+      return !v.dead && !v.officerDown && Math.hypot(v.x - pp.x, v.z - pp.z) <= CATCH_RADIUS;
+    });
+    caught = held ? caught + dt : 0;
+    if (caught < 2) return;
+    RC.lanPopulation.busted(suspect);
+    setWanted(0);
   }
 
   function checkBusted(pp) {
@@ -3381,6 +3442,35 @@ RC.police = (function () {
      muzzle flash. policeShot probes cover, so a player behind solid
      cover sees the rounds spark off it; a round that reaches him hurts
      like a blast. */
+  // Dispatch shares a last sighting. A shot still needs a clear line
+  // from that particular officer's muzzle.
+  var lastSight = new THREE.Vector3(), searching = false, nextSight = 0;
+
+  function pursuitPoint(pp) {
+    if (!state.wanted || !onFoot() || RC.player.down || RC.arrest.active) {
+      searching = false;
+      nextSight = 0;
+      return lastSight.copy(pp);
+    }
+    if (time < nextSight) return lastSight;
+    nextSight = time + 0.16;
+    function sees(v) {
+      if (v.officerDown || Math.hypot(v.x - pp.x, v.z - pp.z) > 65) return false;
+      var root = v.onFoot ? v.root : v.mesh;
+      var eye = new THREE.Vector3(v.x, RC.car.groundHeight(v.x, v.z) + (v.onFoot ? 1.56 : 1.3), v.z);
+      if (v === fireCruiser && fireOfficer && fireOfficer.visible) {
+        eye.copy(fireOfficer.position);
+        eye.y += 1.56;
+      }
+      return !!RC.weapons.exposed(eye, root);
+    }
+    searching = !footOfficers.some(sees) && !cruisers.some(function (v) {
+      return responding(v) && sees(v);
+    });
+    if (!searching) lastSight.copy(pp);
+    return lastSight;
+  }
+
   function updateReturnFire(dt, pp) {
     var active = state.wanted > 0 && time < threatUntil;
     var best = null;
@@ -3407,14 +3497,14 @@ RC.police = (function () {
     var out = best && best.officerOut;
     var cover = active ? null : coverCruiser(pp);
     updateFireOfficer(cover || (walker || out ? null : best), pp, active || !!cover, dt);
-    updateFootOfficers(dt, pp, walker);
+    updateFootOfficers(dt, pp, searching ? null : walker);
     if (fireOfficer && firePistol) {
       firePistol.userData.flash.visible =
         fireOfficer.visible && time < fireFlashUntil;
     }
     if (walker && (walker.officerDown || (walker.balance && walker.balance.owns))) return;
     if (out && !out.pistol.visible) return;
-    if (!active || !best || time < returnFireAt) return;
+    if (searching || !active || !best || time < returnFireAt) return;
     if (!RC.weapons || typeof RC.weapons.policeShot !== 'function') return;
     returnFireAt = time + RETURN_FIRE_EVERY;
     var gh = RC.car && typeof RC.car.groundHeight === 'function';
@@ -3425,8 +3515,6 @@ RC.police = (function () {
     if (pistol) {
       /* from the visible muzzle */
       origin = pistol.userData.flash.getWorldPosition(new THREE.Vector3());
-      if (out) out.flash = 0.12;
-      else fireFlashUntil = time + 0.12;
     } else {
       var ddx = pp.x - best.x, ddz = pp.z - best.z;
       var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
@@ -3434,7 +3522,12 @@ RC.police = (function () {
         (gh ? RC.car.groundHeight(best.x, best.z) : 0) + 1.3,
         best.z + ddz / dl * 1.1);
     }
-    RC.weapons.policeShot(origin, subject, best.mesh || best.root);
+    var shooter = best.mesh || best.root;
+    var point = onFoot() && RC.weapons.exposed(origin, shooter);
+    if (onFoot() && !point) return;
+    if (out) out.flash = 0.12;
+    else if (pistol) fireFlashUntil = time + 0.12;
+    RC.weapons.policeShot(origin, subject, shooter, point);
   }
 
   /* ---------------- officers who lost their cruiser ---------------- */
@@ -3773,7 +3866,7 @@ RC.police = (function () {
       }
       var face = Math.atan2(f.x - pp.x, f.z - pp.z), pace = 0;
       /* under his fire they hold off instead of running up one by one */
-      var room = gap - (threatActive() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
+      var room = gap - (searching ? 0.45 : threatActive() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
       if (state.wanted > 0 && f !== shooter && room > 0) {
         var yaw = footWay(f, pp);
         /* easing up near him, so running beside him stays smooth */
@@ -3841,6 +3934,7 @@ RC.police = (function () {
     clearStreetShots();
     backupGoal = backupNext = backupUntil = 0;
     state.wanted = 0;
+    suspect = 1; record = {};
     state.escapeSeenNear = false; escapeWait = 0;
     escapeTimer = 0;
     speedTimer = 0;
@@ -3866,6 +3960,28 @@ RC.police = (function () {
 
   /* ---------------- module ---------------- */
 
+  /* A guest's road blocks: the host's, where it has them now. */
+  function mirrorRoadblocks(rows) {
+    var have = {};
+    roadblocks.forEach(function (rb) { if (rb.net) have[rb.net] = rb; });
+    rows.forEach(function (r) {
+      var rb = have[r.id];
+      if (!rb) {
+        var mesh = RC.models.vehicles.cruiser();
+        if (scene) scene.add(mesh);
+        rb = { net: r.id, mesh: mesh, born: time, phase: 0 };
+        roadblocks.push(rb);
+      }
+      delete have[r.id];
+      rb.x = r.x; rb.z = r.z; rb.fx = -Math.sin(r.h); rb.fz = -Math.cos(r.h);
+      rb.mesh.position.set(r.x, 0, r.z);
+      rb.mesh.rotation.y = r.h;
+    });
+    Object.keys(have).forEach(function (id) { removeRoadblock(have[id]); });
+    time += 1 / 60;
+    flashLights();
+  }
+
   function init(s) {
     scene = s || null;
     buildGraph();
@@ -3873,12 +3989,16 @@ RC.police = (function () {
   }
 
   function reset() {
+    searching = false;
+    nextSight = 0;
+    lastSight.copy(playerPos() || new THREE.Vector3());
     releaseSignal();
     if (RC.arrest) RC.arrest.clear();
     clearCruisers();
     clearRoadblocks();
     backupGoal = backupNext = backupUntil = 0;
     state.wanted = 0;
+    suspect = 1; record = {};
     state.escapeSeenNear = false; escapeWait = 0;
     escapeTimer = 0;
     speedTimer = 0;
@@ -3899,14 +4019,25 @@ RC.police = (function () {
 
   function update(dt) {
     if (dt <= 0) return;
+    if (RC.lanPopulation && RC.lanPopulation.guest()) return;
     time += dt;
     if (!graph) buildGraph();
     buildDirectGrid();
+    if (!state.wanted) {
+      Object.keys(record).some(function (seat) {
+        if (record[seat] > 0 && Number(seat) !== suspect) turnTo(Number(seat));
+        return state.wanted > 0;
+      });
+      if (!state.wanted) turnTo(1);
+    }
     var pp = playerPos();
     if (!pp) return;
+    var away = !!friend();
     clearAbandoned(pp);
+    var actual = pp;
+    if (!away) pp = pursuitPoint(actual);
     sendBackup();
-    checkSpeeding(dt);
+    if (!away) checkSpeeding(dt);
     leftCar = findLeftCar();
     var target = cruisers.length ? pursuitTarget() : 0;
     easeHandbacks(dt);
@@ -3919,11 +4050,14 @@ RC.police = (function () {
     checkLingering(dt, pp);
     updateRoadblocks(dt, pp);
     flashLights();
-    updateSiren(pp);
-    updateEscape(dt, pp);
-    checkBusted(pp);
-    watchStreetShots();
-    updateReturnFire(dt, pp);
+    updateSiren(actual);
+    updateEscape(dt, actual);
+    if (away) checkFriendBusted(dt, actual);
+    else {
+      if (!searching) checkBusted(actual);
+      watchStreetShots();
+      updateReturnFire(dt, pp);
+    }
     sweepDead();
   }
 
@@ -3937,6 +4071,8 @@ RC.police = (function () {
     report: report,
     respawn: respawn,
     respondToCrew: respondToCrew,
+    wantedOf: wantedOf, forget: forget, mirrorRoadblocks: mirrorRoadblocks,
+    stars: function () { return wantedOf(1); },
     threatActive: threatActive,
     layDown: layDown,
     playerSiren: playerSiren, playerSirenSource: playerSirenSource,

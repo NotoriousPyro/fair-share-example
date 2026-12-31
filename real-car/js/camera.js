@@ -882,6 +882,14 @@ RC.camera = (function () {
   }
 
   var sightOffset = new THREE.Vector3();
+  function eye(carState) {
+    var pose = onFoot() && RC.player.crouch();
+    if (pose && pose.active) return pose.head(new THREE.Vector3());
+    var point = carState.pos.clone();
+    point.y += 1.6;
+    return point;
+  }
+
   function aimTarget(carState, outPos, outLook) {
     var gun = RC.player && RC.player.heldPistol;
     var sights = gun && gun.userData.sights;
@@ -892,8 +900,11 @@ RC.camera = (function () {
     if (aiming && !aimSettings && RC.save) aimSettings = RC.save.load();
     if (!aiming) aimSettings = null;
     if (aiming && onFoot() && aimSettings && aimSettings.aimView === 'shoulder') {
-      sightOffset.set(0.54, 0.09, 1.42).applyQuaternion(rotation);
-      sightOffset.y += 1.6;
+      var offset = eye(carState).sub(carState.pos);
+      var left = offset.dot(new THREE.Vector3(1, 0, 0).applyQuaternion(rotation));
+      var shoulder = 0.54 + clamp(left * 2.8, -1.08, 0);
+      sightOffset.set(shoulder, 0.09, 1.42).applyQuaternion(rotation);
+      sightOffset.add(offset);
       var top = RC.homes && RC.homes.ceiling();
       if (top != null) sightOffset.y = Math.min(sightOffset.y, top - carState.pos.y - 0.18);
     } else if (aiming && sights && gun.userData.sighted) {
@@ -903,7 +914,7 @@ RC.camera = (function () {
       sightOffset.copy(outPos).sub(carState.pos).addScaledVector(direction, -0.27)
         .add(new THREE.Vector3(0, 0.018, 0).applyQuaternion(rotation));
     } else if (aiming) {
-      sightOffset.set(0, 1.6, 0).addScaledVector(direction, 0.22);
+      sightOffset.copy(eye(carState)).sub(carState.pos).addScaledVector(direction, 0.22);
     }
     outPos.copy(carState.pos).add(sightOffset);
     outLook.copy(outPos).addScaledVector(direction, 10);
@@ -911,8 +922,12 @@ RC.camera = (function () {
 
   /* Keep the eye on the player's side of nearby walls. */
   function aimCollide(carState, outPos, outLook) {
-    var from = carState.pos.clone();
-    from.y += 1.6;
+    var from = eye(carState);
+    // The hunched head itself can overhang a thin wall.
+    if (onFoot() && RC.player.crouch().active) {
+      from.x = carState.pos.x;
+      from.z = carState.pos.z;
+    }
     var ray = outPos.clone().sub(from);
     var len = ray.length();
     if (!len || !raycaster) return;
@@ -942,7 +957,7 @@ RC.camera = (function () {
       outLook.addScaledVector(ray, shift);
     }
     /* true: nose to a wall, the eye has been pushed back into his head */
-    return shift < 0 && len + shift < (len > 1 ? 0.48 : 0.12);
+    return shift < 0 && (onFoot() && RC.player.crouch().active || len + shift < (len > 1 ? 0.48 : 0.12));
   }
 
   /* Walking to one side, the view comes round after him by this much,

@@ -394,6 +394,7 @@ RC.app = (function () {
     if (RC.melee) RC.melee.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
     if (RC.blast) RC.blast.reset();
+    RC.flight.reset();
     if (RC.minimap3d) RC.minimap3d.collapse();
     holdScene = false;
     var pose = RC.world.startPose();
@@ -484,6 +485,26 @@ RC.app = (function () {
 
   function update(dt) {
     RC.lanWorld.update(dt);
+    if (state === 'play') RC.flight.ambient(dt);
+    else RC.flight.quiet();
+    if (state === 'play' && RC.flight.active()) {
+      /* aloft: the town goes on below; walking, weapons and the police wait */
+      RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
+      RC.flight.update(dt);
+      RC.traffic.update(dt);
+      if (RC.impactDebris) RC.impactDebris.update(dt);
+      if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.blast) RC.blast.update(dt);
+      if (RC.vehicleRoll.update) RC.vehicleRoll.update(dt);
+      if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
+      if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
+      if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
+      if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
+      RC.satnav.update(dt);
+      RC.satnavGuidance.update();
+      RC.hud.update(RC.car.state);
+      return;
+    }
     if (state === 'play') {
       var input = RC.core.input.state();
       var pstate = RC.player && RC.player.state;

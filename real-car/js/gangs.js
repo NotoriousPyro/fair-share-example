@@ -75,6 +75,7 @@ RC.gangs = (function () {
     var player = target === RC.player;
     if (player ? RC.player.down || RC.homes.active || RC.arrest.active :
         !target.parent || !target.visible || target.userData.shotDown) return null;
+    if (player && RC.player.state.mode === 'foot') return RC.player.crouch().chest(new THREE.Vector3());
     var p = player ? RC.player.state.pos.clone() : target.getWorldPosition(new THREE.Vector3());
     p.y += player && RC.player.state.mode === 'driving' ? 0.85 : 1.15;
     return p;
@@ -100,10 +101,13 @@ RC.gangs = (function () {
     if (last.shooter === group.target) return;
     group.idle.stop();
     group.target = last.shooter;
+    group.lastSeen = last.from.clone();
     group.returning = false;
     var defending = false;
     group.members.forEach(function (m) {
       if (m.root.userData.shotDown) return;
+      m.sightDelay = 0;
+      m.searching = false;
       var at = m.root.position;
       // Keep one defender in place even if the first hit felled a gunman.
       var flank = m.weapon && defending;
@@ -200,10 +204,30 @@ RC.gangs = (function () {
     var talking = !aim && !group.returning && live.length > 1;
     if (talking) group.idle.update(dt);
     live.forEach(function (m) {
-      var firing = !talking && move(m, dt, aim);
+      var point = aim;
+      if (aim && group.target === RC.player && RC.player.state.mode === 'foot') {
+        m.sightDelay -= dt;
+        if (m.sightDelay <= 0) {
+          var eye = m.root.position.clone();
+          eye.y += 1.55;
+          m.seen = RC.weapons.exposed(eye, m.root);
+          m.sightDelay = 0.16;
+          if (m.seen) group.lastSeen.copy(m.seen);
+          if (!m.seen && !m.searching && m.weapon && !m.refuge &&
+              RC.crewCover.reachable(m.root.position, group.lastSeen)) {
+            m.path = [group.lastSeen.clone()];
+            m.searching = true;
+          } else if (m.seen && m.searching) {
+            m.path.length = 0;
+            m.searching = false;
+          }
+        }
+        point = m.seen;
+      }
+      var firing = !talking && move(m, dt, point || (aim && group.lastSeen)) && !!point;
       if (m.weapon) {
-        m.weapon.update(dt, firing ? 'aim' : aim ? 'ready' : 'holster', firing ? aim : null);
-        RC.crewFire.update(dt, m.root, m.weapon, firing ? group.target : null, aim);
+        m.weapon.update(dt, firing ? 'aim' : aim ? 'ready' : 'holster', firing ? point : null);
+        RC.crewFire.update(dt, m.root, m.weapon, firing ? group.target : null, point);
       }
       updateShadow(m);
     });
