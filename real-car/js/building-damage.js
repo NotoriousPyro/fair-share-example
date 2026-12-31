@@ -1476,6 +1476,7 @@ RC.buildingDamage = (function () {
       else rest.dispose();
     }
     for (var panel of panels) {
+      if (panel.mesh.userData.undersideTint) RC.models.buildings.paintedColours(panel.geo);
       /* a sheet shows from below too while it turns over */
       var both = RC.roofDebris.backed(panel.geo);
       panel.geo.dispose();

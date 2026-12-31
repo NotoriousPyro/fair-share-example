@@ -69,4 +69,12 @@ assert.equal(RC.roofDebris.step(s, 3), true);
 assert.ok(g.position.y < 0.5);
 const flat = new THREE.Box3().setFromObject(g, true);
 assert.ok(flat.max.y - flat.min.y < 0.8, 'lies nearly flat, not squashed: ' + (flat.max.y - flat.min.y));
+/* what lies is not left in the pink that evens out the grass light on eaves */
+let pink = 0;
+left.forEach(g => g.traverse(o => {
+  const c = o.isMesh && o.geometry.attributes.color;
+  for (let i = 0; c && i < c.count; i++) if (c.getX(i) > 1.02 && c.getZ(i) > 1.02 && c.getY(i) < 0.6) pink++;
+}));
+assert.equal(pink, 0, 'fallen pieces keep their painted colour: ' + pink);
+
 console.log('Roofs: many pieces in turn, flat on the ground, batched.');
