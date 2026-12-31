@@ -673,10 +673,12 @@ RC.camera = (function () {
     /* Keep the route ahead visible even with a wall at his back. */
     var close = indoors() ? clamp((2.1 - curDist) / 1.5, 0, 1) : 0;
     lead *= 1 - 0.5 * close;
-    lead *= 1 - overCar;
+    lead *= (1 - overCar) * (1 - bayBlend);
+    /* On phones frame the ambulance above the call prompt and pedals. */
+    var drop = 4.8 * bayBlend * clamp((1 - camera.aspect) * 2, 0, 1);
     outLook.set(
       carState.pos.x - Math.sin(a) * lead,
-      carState.pos.y + 1.0 + (carState.lift || 0) + lookPitch * 6,
+      carState.pos.y + 1.0 + (carState.lift || 0) + lookPitch * 6 - drop,
       carState.pos.z - Math.cos(a) * lead
     );
   }
@@ -751,6 +753,11 @@ RC.camera = (function () {
     if (onFoot() && indoors()) {
       fov += (94 - VIEW_FOV) * clamp((1.1 - curDist) / 0.95, 0, 1) * (1 - aimBlend);
     }
+    if (bayBlend && mode === 'chase') {
+      /* Fit the length of the ambulance across a portrait screen. */
+      var wide = 2 * Math.atan(0.54 / camera.aspect) * 180 / Math.PI;
+      fov += (Math.min(104, Math.max(fov, wide)) - fov) * bayBlend;
+    }
     if (mode === 'cockpit' && !aiming) {
       fov = Math.max(fov, 2 * Math.atan(Math.tan(COCKPIT_WIDTH / 2) / camera.aspect) * 180 / Math.PI);
     }
@@ -769,6 +776,36 @@ RC.camera = (function () {
       .applyEuler(cabin).multiplyScalar(10).add(outPos);
   }
 
+  /* At the emergency entrance the canopy leaves too little room to
+     look over a tall ambulance. Slide along the facade instead. Keep
+     the chosen side until clear, even while crossing the door centre. */
+  var bayBlend = 0, baySide = 0;
+  function parkingView(pos, outPos) {
+    var ps = RC.player && RC.player.state;
+    var mesh = ps && ps.mode === 'driving' && ps.car && ps.car.mesh;
+    bayBlend = 0;
+    if (mesh && mesh.name === 'ambulance' &&
+        !(RC.ambulanceJobs && /^(unload|wheel)$/.test(RC.ambulanceJobs.state.phase))) {
+      var hospital = RC.data.pois.hospital.building;
+      var x = pos.x - hospital.x, gap = pos.z - (hospital.z + 25);
+      if (gap > 0 && gap < 8.5 && Math.abs(x) < 30) {
+        var t = clamp((8.5 - gap) / 5, 0, 1) * clamp((30 - Math.abs(x)) / 3, 0, 1) *
+          clamp((-Math.cos(camAngle) - 0.35) / 0.5, 0, 1);
+        bayBlend = t * t * (3 - 2 * t);
+        if (bayBlend) {
+          if (!baySide) baySide = x > 0 ? -1 : 1;
+          var arc = bayBlend * Math.PI / 2;
+          var reach = 7 + 1.5 * clamp((1 - camera.aspect) * 2, 0, 1);
+          outPos.x = pos.x + (outPos.x - pos.x) * Math.cos(arc) + baySide * reach * Math.sin(arc);
+          outPos.y += (pos.y + 4.8 - outPos.y) * bayBlend;
+          outPos.z = pos.z - Math.min(gap - 0.5, (pos.z - outPos.z) * Math.cos(arc) + 0.8 * bayBlend);
+          return;
+        }
+      }
+    }
+    baySide = 0;
+  }
+
   function placeChase(carState, outPos) {
     var d = curDist * (1 - OVER_CLOSER * overCar);
     outPos.set(
@@ -776,6 +813,7 @@ RC.camera = (function () {
       carState.pos.y + chaseHeight() + OVER_RISE * overCar,
       carState.pos.z + Math.cos(camAngle + doorSwing) * d
     );
+    parkingView(carState.pos, outPos);
   }
 
   /* Pose the arms from input, independent of the previous camera blend. */
