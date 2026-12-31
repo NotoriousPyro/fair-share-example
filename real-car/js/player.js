@@ -299,12 +299,22 @@ RC.player = (function () {
       if ((b.mesh.name === 'home' || b.mesh.userData.plan) &&
           (!(damage && damage.fallen(b.mesh)) || RC.homes && RC.homes.open(b.mesh))) return;
       /* the bunker counts its doors, a house its damage */
+      var ruined = b.mesh.userData.blocks;
       var stamp = b.mesh.userData.blockStamp || b.mesh.userData.damageStamp;
+      if (damage && !ruined) {
+        /* a wall breaks without the building coming down */
+        if (b.version !== damage.version()) {
+          b.version = damage.version();
+          var standing = damage.footprint(b.mesh);
+          if (standing || b.standing) b.lines = null;
+          b.standing = standing;
+        }
+        ruined = b.standing;
+      }
       if (b.stamp !== stamp) {
         b.stamp = stamp;
         b.lines = null;
       }
-      var ruined = b.mesh.userData.blocks || (damage && damage.footprint(b.mesh));
       b.lines = b.lines || (ruined ? boxWalls(b.mesh, ruined) : cutWalls(b.mesh));
       b.lines.forEach(function (l) {
         if (Math.min(l.ax, l.bx) < x + 1 && Math.max(l.ax, l.bx) > x - 1 &&

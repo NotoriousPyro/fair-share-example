@@ -771,20 +771,20 @@ RC.car = (function () {
       o.rail !== undefined && damage.railingGone(o.porch, o.rail);
   }
 
-  /* A building partly down is what still stands and its rubble. */
+  /* A building breached or partly down is what still stands and its rubble. */
   function ruinSolids(o) {
     var damage = RC.buildingDamage, level = !!(o.obj && o.obj.parent && o.obj.parent.isLOD);
     var body = level ? o.obj.parent : o.obj;
-    var stamp = body && body.userData.damageStamp;
-    if (!damage || !stamp || !damage.fallen(body)) return null;
-    if (level) return [];      /* the drawn levels share the building's own box */
-    if (o.ruinStamp !== stamp) {
-      o.ruinStamp = stamp;
-      o.ruin = damage.footprint(o.obj).map(function (b) {
+    if (!damage || !body) return null;
+    if (o.ruinStamp !== damage.version()) {
+      o.ruinStamp = damage.version();
+      var standing = damage.footprint(body);
+      /* the drawn levels share the building's own box */
+      o.ruin = standing && (level ? [] : standing.map(function (b) {
         var at = o.obj.localToWorld(new THREE.Vector3(b.x, 0, b.z));
         return { x: at.x, z: at.z, cos: o.cos, sin: o.sin, hx: b.hx, hz: b.hz,
           bound: Math.hypot(b.hx, b.hz) + CAR_AXLE + CAR_RADIUS + 1, obj: o.obj };
-      });
+      }));
     }
     return o.ruin;
   }

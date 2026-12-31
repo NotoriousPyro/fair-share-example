@@ -323,6 +323,7 @@ RC.buildingDamage = (function () {
   var BAY = 3.6;                /* m, about the width of one bay */
   var SHRUG = 30000;            /* J a wall takes without harm */
   var TIMBER_HOLDS = 170000, BRICK_HOLDS = 250000, LARGE_HOLDS = 330000;
+  var WALL = 0.2;               /* m, half the thickness of a standing wall */
   var SKIRT = 0.35;             /* m: ground slabs and drives stay */
   var frames = new Map();       /* building -> its bays and walls */
   var falling = [];
@@ -1769,18 +1770,22 @@ RC.buildingDamage = (function () {
 
   /* What is solid now: the bays that stand and the large rubble. Where a
      bay is down, the low rest can be driven and walked over. */
+  /* Once a ground wall is through, only the lengths still standing and the
+     large rubble are solid: a way leads through the gap and across what is
+     left of the rooms. */
   function footprint(obj) {
     var f = frames.get(obj);
-    if (!f || !f.down) return null;
+    if (!f || !f.down && !f.walls.some(function (w) { return w.broken && !w.level; })) return null;
     var list = [];
+    f.walls.forEach(function (w) {
+      if (w.level || !live(w)) return;
+      /* its outer face where the whole building's was */
+      list.push({ x: (w.ax + w.bx) / 2 - w.nx * WALL, z: (w.az + w.bz) / 2 - w.nz * WALL,
+        hx: w.nx ? WALL : Math.abs(w.bx - w.ax) / 2, hz: w.nz ? WALL : Math.abs(w.bz - w.az) / 2 });
+    });
     f.bays.forEach(function (b) {
-      if (b.fallen) {
-        var big = largeIn(b);
-        if (big && b.settled) list.push(Object.assign({}, big));
-      } else {
-        list.push({ x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2,
-          hx: (b.x1 - b.x0) / 2, hz: (b.z1 - b.z0) / 2 });
-      }
+      var big = b.fallen && b.settled && largeIn(b);
+      if (big) list.push(Object.assign({}, big));
     });
     return list;
   }
