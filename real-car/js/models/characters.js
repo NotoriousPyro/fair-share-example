@@ -445,18 +445,29 @@ RC.models.characters = (function () {
      vertices when the grip changes, without a separate skin shader. */
   function driverHands(geo, body) {
     var pos = geo.attributes.position, tips = [], lastR = 0, lastL = 0;
+    var palmX = at(body.right, body.right.palmY, 'x');
+    var palmZ = at(body.right, body.right.palmY, 'z');
     for (var i = 0; i < pos.count; i++) {
       var x = pos.getX(i), y = pos.getY(i);
       var tip = (x > 0 ? body.right : body.left).palmY - y;
-      if (body.onArm[i] && tip > 0) tips.push({ i: i, x: x, y: y, tip: tip });
+      if (body.onArm[i] && tip > (x > 0 ? -0.055 : 0)) {
+        tips.push({ i: i, x: x, y: y, z: pos.getZ(i), tip: tip });
+      }
     }
     return function (right, left) {
       if (right === lastR && left === lastL) return;
       lastR = right;
       lastL = left;
       tips.forEach(function (p) {
-        var curl = p.tip * (p.x > 0 ? right : left);
-        pos.setXY(p.i, p.x + curl * (p.x > 0 ? -0.18 : 0.28), p.y + curl * (p.x > 0 ? 0.62 : 0.4));
+        if (p.x < 0) {
+          pos.setXY(p.i, p.x + p.tip * left * 0.28, p.y + p.tip * left * 0.4);
+          return;
+        }
+        // Blend the open fingers into the heel of the closed hand.
+        // The sleeve and wrist keep their full cross section.
+        var fold = right * smoothstep(-0.055, 0.005, p.tip);
+        pos.setXYZ(p.i, p.x + (palmX - p.x) * fold,
+          p.y + p.tip * fold, p.z + (palmZ - p.z) * fold);
       });
       pos.needsUpdate = true;
     };
