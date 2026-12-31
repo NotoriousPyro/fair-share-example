@@ -22,7 +22,7 @@ RC.launcherGuide = (function () {
       : 'Launcher collected: press 3, or hold Q to choose it';
   }
 
-  function tag(stand) {
+  function tag(stand, text) {
     var c = document.createElement('canvas');
     c.width = 512;
     c.height = 128;
@@ -38,7 +38,7 @@ RC.launcherGuide = (function () {
     g.font = 'bold 46px sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText('ROCKET LAUNCHER', 256, 48);
+    g.fillText(text || 'ROCKET LAUNCHER', 256, 48);
     var map = new THREE.CanvasTexture(c);
     map.colorSpace = THREE.SRGBColorSpace;
     /* a sign, so neither haze nor exposure washes it out */
@@ -82,5 +82,5 @@ RC.launcherGuide = (function () {
     }));
   }
 
-  return { hint: hint, update: update, hide: function () { show(''); } };
+  return { hint: hint, tag: tag, update: update, hide: function () { show(''); } };
 })();

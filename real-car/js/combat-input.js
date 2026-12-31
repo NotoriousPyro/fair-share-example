@@ -6,8 +6,10 @@ RC.combatInput = (function () {
   'use strict';
 
   var fists = false, guard = false, pending = null;
-  var heavy = null;                /* 'launcher', 'grenade', 'tnt' or none */
-  var HEAVY = { launcher: ['Launcher', 'Digit3'], grenade: ['Grenade', 'Digit4'], tnt: ['TNT', 'Digit5'] };
+  var heavy = null;                /* what else than the pistol is in hand, or none */
+  var HEAVY = { launcher: ['Launcher', 'Digit3'], grenade: ['Grenade', 'Digit4'], tnt: ['TNT', 'Digit5'],
+    shotgun: ['Shotgun', 'Digit6'], smg: ['SMG', 'Digit7'], rifle: ['Rifle', 'Digit8'] };
+  var LONG = { shotgun: true, smg: true, rifle: true };   /* the HUD counts their rounds */
   var bar, stance, choice, revision = 0, attackedAt = -Infinity;
 
   function onFoot() { return RC.player.state.mode === 'foot'; }
@@ -113,7 +115,7 @@ RC.combatInput = (function () {
       stance.setAttribute('aria-pressed', String(low));
       stance.textContent = low ? 'Stand' : 'Crouch';
     }
-    var text = bare() ? 'Fists' : heavy ? HEAVY[heavy][0] + ' ' + RC.weapons.carried(heavy) : 'Pistol';
+    var text = bare() ? 'Fists' : heavy ? HEAVY[heavy][0] + (LONG[heavy] ? '' : ' ' + RC.weapons.carried(heavy)) : 'Pistol';
     if (choice.textContent === text + ' \u21c4') return;
     choice.textContent = text + ' \u21c4';
     choice.setAttribute('aria-label', text + ' in hand. Switch weapon');

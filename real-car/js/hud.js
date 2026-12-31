@@ -547,7 +547,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
-    phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch, hold it for the wheel. Pick up the launcher, grenades and TNT first: walk onto them by the road where you start (orange mark on the map)'));
+    phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch, hold it for the wheel. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold Fire for the SMG'));
     phoneSection.appendChild(controlRow('Crouch', 'Tap to toggle. Aim to peek over cover'));
     phoneSection.appendChild(controlRow('Fists', 'Punch or Kick. Tap Guard to toggle'));
     phoneSection.appendChild(controlRow('Fire', 'Fire button'));
@@ -570,7 +570,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Crouch', 'C on foot · aim to peek over cover'));
-    computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol · 3 Launcher · 4 Grenade · 5 TNT on foot. Pick up the launcher, grenades and TNT first: walk onto them by the road where you start (orange mark on the map)'));
+    computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol · 3 Launcher · 4 Grenade · 5 TNT · 6 Shotgun · 7 SMG · 8 Rifle on foot. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold fire for the SMG; aim the rifle to use its scope'));
     computerSection.appendChild(controlRow('Weapon wheel', 'Hold Q, move the mouse to one and let go. Middle or Esc: no change'));
     computerSection.appendChild(controlRow('Punch / fire', 'Left click, or Space on foot'));
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
@@ -1481,6 +1481,9 @@ RC.hud = (function () {
       lastAiming = aimingNow;
       document.body.classList.toggle('aiming', aimingNow);
     }
+    var held = aimingNow && RC.combatInput && RC.combatInput.heavy;
+    var scoped = !!(held && RC.extraWeapons && RC.extraWeapons.GUNS[held] && RC.extraWeapons.GUNS[held].scope);
+    if (document.body.classList.contains('scoped') !== scoped) document.body.classList.toggle('scoped', scoped);
     /* First play shows the controls once, never over the menu. */
     if (!controlsOffered && !RC.save.load().controlsSeen &&
         RC.app && RC.app.getState() === 'play') {
@@ -1527,7 +1530,10 @@ RC.hud = (function () {
     var value = a.mag + '/' + a.reserve;
     /* with a heavy one in his hands: how many of those are left */
     var heavy = RC.combatInput && RC.combatInput.heavy;
-    if (heavy) {
+    var long = heavy && RC.extraWeapons && RC.extraWeapons.GUNS[heavy];
+    if (long) {
+      if (!a.reloading) label = long.label;
+    } else if (heavy) {
       label = { launcher: 'Rockets', grenade: 'Grenades', tnt: 'TNT' }[heavy];
       value = String(w.carried(heavy));
     }
@@ -1786,7 +1792,7 @@ RC.hud = (function () {
     if (RC.police && RC.police.state && RC.police.state.wanted > 0) return 'Lose the stars';
     var d = (RC.data && RC.data.tuning && RC.data.tuning.weapons && RC.data.tuning.weapons.pistol) || {};
     var cap = typeof d.reserveCap === 'number' ? d.reserveCap : 60;
-    if (w.ammoState().reserve >= cap) return 'Ammo full';
+    if (w.ammoState('pistol').reserve >= cap) return 'Ammo full';
     var price = d.shop && typeof d.shop.price === 'number' ? d.shop.price : 50;
     var wallet = RC.save && typeof RC.save.wallet === 'function' ? RC.save.wallet() : 0;
     if (wallet < price) return 'Need $' + price;

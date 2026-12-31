@@ -10,8 +10,9 @@ window.RC = window.RC || {};
 RC.weaponWheel = (function () {
   'use strict';
 
-  var ITEMS = ['fists', 'pistol', 'launcher', 'grenade', 'tnt'];
-  var NAMES = { fists: 'Fists', pistol: 'Pistol', launcher: 'Launcher', grenade: 'Grenade', tnt: 'TNT' };
+  var ITEMS = ['fists', 'pistol', 'shotgun', 'smg', 'rifle', 'launcher', 'grenade', 'tnt'];
+  var NAMES = { fists: 'Fists', pistol: 'Pistol', shotgun: 'Shotgun', smg: 'SMG', rifle: 'Rifle',
+    launcher: 'Launcher', grenade: 'Grenade', tnt: 'TNT' };
   var DEAD = 40, REACH = 110;      /* px of mouse travel: the middle, the rim */
   var isOpen = false, touching = false, finger = null, box = null, cells = [], at = -1, x = 0, y = 0;
 
@@ -26,8 +27,14 @@ RC.weaponWheel = (function () {
     var w = RC.weapons, name = NAMES[id], endless = RC.cheats && RC.cheats.infiniteAmmo;
     if (id === 'fists') return { name: name, note: '', owned: true };
     if (id === 'pistol') {
-      var a = w.ammoState();
+      var a = w.ammoState('pistol');
       return { name: name, note: endless ? '\u221e' : a.mag + ' / ' + a.reserve, owned: true };
+    }
+    var long = RC.extraWeapons && RC.extraWeapons.GUNS[id];
+    if (long) {
+      if (!w.carried(id)) return { name: name, note: 'Not found: ' + long.where, owned: false };
+      var s = RC.extraWeapons.ammo(id);
+      return { name: name, note: endless ? '\u221e' : s.mag + ' / ' + s.reserve, owned: true };
     }
     var n = w.carried(id);
     if (n) return { name: name, note: endless ? '\u221e' : n + ' left', owned: true };
@@ -47,6 +54,8 @@ RC.weaponWheel = (function () {
           '<path d="M8 27q0-5 5-5h15q4 0 4 4t-4 4H14q-6 1-6-3z"/></g>' :
           '<path d="M6 14h36v9H25l-3 5h-4l-3 12H7l4-17H6z"/>') + '</svg>');
     }
+    var long = RC.models.extraWeapons;
+    if (long && long.kinds.indexOf(id) !== -1) return long.icon(id).src;
     return RC.models.heavyWeapons.icon(id).src;
   }
 

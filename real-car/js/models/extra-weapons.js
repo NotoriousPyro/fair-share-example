@@ -184,15 +184,20 @@ RC.models.extraWeapons = (function () {
     return (icons[kind] = { src: canvas.toDataURL('image/png') });
   }
 
-  function hold(body, prop, aiming, weight) {
+  /* aim: the raised gun's rotation as seen from the chest, up and down too */
+  function hold(body, prop, aiming, weight, aim) {
     var rig = body.rig, k = weight === undefined ? 1 : weight;
     if (prop.parent !== rig.spine) rig.spine.add(prop);
     var scale = 1 / body.figure.scale.x, grips = prop.userData.grips;
-    var right = new THREE.Vector3(aiming ? 0.14 : 0.19, aiming ? -0.025 : -0.28,
-      aiming ? -0.18 : -0.11).multiplyScalar(scale);
-    right.y += rig.armR.position.y;
+    var right = new THREE.Vector3(aiming ? 0.14 : 0.24, aiming ? -0.025 : -0.24,
+      aiming ? -0.18 : -0.15).multiplyScalar(scale);
     prop.scale.setScalar(scale);
-    prop.rotation.set(aiming ? 0 : -0.24, 0, aiming ? 0 : -0.12);
+    prop.rotation.set(aiming ? 0 : -0.3, aiming ? 0 : 0.8, aiming ? 0 : -0.12);
+    if (aim) {
+      prop.quaternion.copy(aim);
+      right.set(0.11, -0.05, -0.25).multiplyScalar(scale).applyQuaternion(aim);
+    }
+    right.y += rig.armR.position.y;
     prop.position.copy(right).sub(grips.right.clone().applyQuaternion(prop.quaternion).multiplyScalar(scale));
     var left = grips.left.clone().applyQuaternion(prop.quaternion).multiplyScalar(scale).add(prop.position);
     var palm = rig.palmR.clone();
