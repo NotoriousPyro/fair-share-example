@@ -9,6 +9,8 @@
  *   opts.owner  'player' when he set it off: the police hear of it once
  *   opts.chain  the chain of the blast that set this one off, if any
  *   opts.source a car that blows up: it has its own fireball and takes no harm
+ *   opts.ghost  only to be seen: a LAN host has judged it
+ *   opts.remote the seat of the friend who set it off
  * RC.blast.witness(at, age) -> a LAN guest's share of the host's warhead
  * RC.blast.clear(from, to) -> true with no building between the two points
  * RC.blast.update(dt), RC.blast.reset() */
@@ -537,14 +539,18 @@ RC.blast = (function () {
     harmPlayer(at, kind, reached);
     /* Walls and furniture take the blow as it fades over the whole reach:
        faded out at a stage's own edge it would spare what stands nearest. */
-    if (RC.buildingDamage && RC.buildingDamage.blast) {
+    /* the warhead's friends take their own share: witness() */
+    if (RC.lanCombat && RC.lan && RC.lan.id && !kind.stages) {
+      RC.lanCombat.blasted(at, kind.radius, inner, outer, e.remote, kind.cars);
+    }
+    if (!e.remote && RC.buildingDamage && RC.buildingDamage.blast) {
       RC.buildingDamage.blast(at, kind.radius, kind.joules, function (body, near) {
         var d = apart(near, at);
         return d >= inner && d < outer && clear(at, near, body);
       });
     }
     /* after the walls: it reaches in where they gave way */
-    if (RC.furnitureImpact && outer >= kind.radius) RC.furnitureImpact.blast(at, kind.radius, kind.joules);
+    if (!e.remote && RC.furnitureImpact && outer >= kind.radius) RC.furnitureImpact.blast(at, kind.radius, kind.joules);
   }
 
   function detonate(point, opts) {
@@ -559,11 +565,12 @@ RC.blast = (function () {
       RC.police.exceptional('warhead', at);
     }
     var own = !!opts.source;
+    if (!opts.remote && !opts.ghost && !own && !kind.stages && RC.lanCombat && RC.lan && RC.lan.id) RC.lanCombat.boom(opts.kind, at);
     show(at, kind, own);
     if (kind.stages && RC.warheadEffects) RC.warheadEffects.start(at, kind.stages);
     if (kind.stages && RC.warheadWave) RC.warheadWave.start(at);
     sensed(at, kind, own);
-    stages(at, kind, { chain: chain, source: opts.source });
+    if (!opts.ghost) stages(at, kind, { chain: chain, source: opts.source, remote: opts.remote });
     return chain;
   }
 
@@ -586,6 +593,7 @@ RC.blast = (function () {
     var inner = 0;
     (kind.stages || [[0, kind.radius]]).forEach(function (stage) {
       pending.push({ at: at, kind: kind, chain: e.chain, source: e.source || null, own: e.own,
+        remote: e.remote || 0,
         inner: inner, outer: stage[1], wait: stage[0] });
       inner = stage[1];
     });

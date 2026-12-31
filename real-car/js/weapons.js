@@ -728,6 +728,22 @@ RC.weapons = (function () {
     return true;
   }
 
+  /* What a LAN game does with a gun on this machine (lan/combat.js). */
+  function knock(root, dir, at) {
+    if (!scene) discover();
+    if (startFall(root, dir)) spawnBlood(new THREE.Vector3(at.x, at.y, at.z), root, dir);
+  }
+  function heard(at) {
+    var ps = RC.player.state, me = ps.mode === 'foot' ? ps.pos : RC.car.state.pos;
+    var far = Math.hypot(at.x - me.x, at.z - me.z);
+    if (far < 150) playGunshot(1, Math.max(0.1, 1 - far / 150));
+  }
+  function wounded(amount, dir) {
+    if (RC.cheats && RC.cheats.invincible) return;
+    if (!scene) discover();
+    applyPlayerHarm(Math.min(1, amount / 25), null, null, new THREE.Vector3(dir.x, 0, dir.z), null, amount);
+  }
+
   /* Graphical harm for a person hit, GTA-like: a small
    * burst at the impact point, a hit mark that lingers a moment, and a
    * pool on the walking surface under the victim. All three reuse the
@@ -741,7 +757,7 @@ RC.weapons = (function () {
      the player is on foot and his figure is visible; inside the car
      the edge and the voice carry it. */
   /* thrown: where knockDown lays him, when a blast took him off his feet */
-  function applyPlayerHarm(intensity, thrown, wound, direction, joint) {
+  function applyPlayerHarm(intensity, thrown, wound, direction, joint, amount) {
     if (RC.carFirefx && typeof RC.carFirefx.playerBlastFlash === 'function') {
       RC.carFirefx.playerBlastFlash(intensity);
     }
@@ -751,7 +767,7 @@ RC.weapons = (function () {
     var ps = RC.player && RC.player.state;
     /* a wound is a shot, the rest a blast; a car's body takes most of one */
     if (RC.satnavHealth) {
-      RC.satnavHealth.hurt(intensity * (wound ? 25 : ps && ps.mode === 'driving' ? 35 : 110));
+      RC.satnavHealth.hurt(amount || intensity * (wound ? 25 : ps && ps.mode === 'driving' ? 35 : 110));
     }
     if (!ps || ps.mode !== 'foot' || !ps.pos || !scene) return;
     /* On foot the figure is visible: blood at the wound, spray and a
@@ -1986,7 +2002,8 @@ RC.weapons = (function () {
       ray.ray.set(from, dir);
       var shot1 = trace(held, pose, range);
       shots.push(shot1);
-      if (!victimRoot && shot1.hit && shot1.hit.tag.kind === 'person') victimRoot = shot1.hit.tag.root;
+      if (!victimRoot && shot1.hit && shot1.hit.tag.kind === 'person' &&
+          !shot1.hit.tag.root.userData.lanSeat) victimRoot = shot1.hit.tag.root;
     }
     keepSolids = false;
     solidsKept = null;
@@ -2003,11 +2020,15 @@ RC.weapons = (function () {
       fired: true, reason: null, hit: null, effect: 'none',
       witnesses: shot.witnesses, star: shot.star
     };
+    if (RC.lan && RC.lan.id && RC.lanCombat) RC.lanCombat.fired(kind || 'pistol', shots);
     var struck = false;
     shots.forEach(function (s) {
       var hit = s.hit;
       if (!hit) return;
-      if (hit.tag.kind === 'person') {
+      if (hit.tag.kind === 'person' && hit.tag.root.userData.lanSeat) {
+        spawnBlood(hit.point, hit.tag.root, s.dir);
+        result.hit = 'person';
+      } else if (hit.tag.kind === 'person') {
         if (startFall(hit.tag.root, s.dir)) {
           state.lastHit = 'person';
           result.hit = 'person';
@@ -2301,6 +2322,9 @@ RC.weapons = (function () {
     playGunshot: playGunshot,
     coverCandidates: coverCandidates,
     policeCover: policeCover,
+    knock: knock,
+    heard: heard,
+    wounded: wounded,
     exposed: exposed,
     policeShot: policeShot,
     crewShot: crewShot,
