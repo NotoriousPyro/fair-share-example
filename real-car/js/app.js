@@ -1,4 +1,4 @@
-/* Real Car — app: the state machine (menu/intro/play/busted/passed) and the
+/* Real Car — app: the state machine (menu/intro/play/dead/busted/passed) and the
    glue between all parts. All of its DOM is created here, from JS.
    Menu camera: 45-degree lens on a 16 m orbit, aim raised so frame-edge
    verticals read upright (see the menu branch in update). */
@@ -328,6 +328,24 @@ RC.app = (function () {
     }
   }
 
+  /* Freeze the view at the point of death, even from a cockpit. */
+  function die(position) {
+    if (state !== 'play') return false;
+    if (RC.flight.active()) return RC.flight.destroy(RC.flight.craft);
+    var ps = RC.player.state, cam = RC.camera.camera;
+    ps.pos.copy(position);
+    ps.speed = 0;
+    RC.player.hideBody(true);
+    RC.audio.engine(0);
+    setState('dead');
+    cam.up.set(0, 1, 0);
+    var angle = ps.heading - 0.75;
+    cam.position.set(position.x + 12 * Math.sin(angle), position.y + 10,
+      position.z + 12 * Math.cos(angle));
+    cam.lookAt(position.x, position.y + 0.6, position.z);
+    return true;
+  }
+
   function setState(s) {
     if (s !== 'play') RC.emergencyLighting.clear();
     if (introActive && s !== 'intro' && s !== 'pause' &&
@@ -335,18 +353,18 @@ RC.app = (function () {
       introActive = false;
       RC.intro.stop();
     }
-    if (state === 'busted' && s !== 'busted' && RC.hud.hideBusted) {
+    var respawning = state === 'busted' || state === 'dead';
+    if (respawning && s !== state) {
       RC.hud.hideBusted();
-    }
-    if (state === 'busted' && s !== 'busted' && RC.player &&
-        typeof RC.player.init === 'function') {
-      /* leaving busted (respawn): police.respawn has already moved the
-         car to the respawn spot — put the player in the driver's seat
-         there instead of leaving him on foot where he was arrested */
+      if (state === 'dead') {
+        RC.flight.recover();
+        RC.player.hideBody(false);
+      }
+      /* police.respawn already moved the car to the nearby spawn. */
       RC.player.init();
+      if (s === 'play') RC.weapons.restock();
     }
-    if (s === 'busted' || s === 'menu') RC.gangConflicts.reset();
-    if (state === 'busted' && s === 'play') RC.weapons.restock();
+    if (s === 'busted' || s === 'dead' || s === 'menu') RC.gangConflicts.reset();
     var charge = s === 'busted' && state !== 'busted' ? RC.weapons.payFine() : null;
 
     state = s;
@@ -373,7 +391,8 @@ RC.app = (function () {
     if (menuEl) menuEl.style.display = s === 'menu' ? 'flex' : 'none';
     if (passedEl) passedEl.style.display = s === 'passed' ? 'flex' : 'none';
     RC.hud.show(s === 'play' || s === 'passed' || s === 'busted' || s === 'intro');
-    if (s === 'busted' && RC.hud.showBusted) RC.hud.showBusted();
+    if (s === 'busted' || s === 'dead') RC.hud.showBusted(s === 'dead');
+    if (s === 'dead') RC.jobs.end('death');
     if (charge) {
       document.querySelector('#busted-screen .subtitle').textContent = 'Fine: $' + charge.fine +
         (charge.paid === charge.fine ? '' : charge.paid ? ', you had only $' + charge.paid :
@@ -454,8 +473,7 @@ RC.app = (function () {
   }
 
   function toggleCamera() {
-    /* on foot there is no cockpit to sit in — C does nothing and the
-       chase camera stays (cockpit view exists only in a car) */
+    /* Walking keeps the chase view. Flight handles its own camera. */
     var ps = RC.player && RC.player.state;
     if (ps && ps.mode === 'foot') return;
     var next = RC.camera.getMode() === 'chase' ? 'cockpit' : 'chase';
@@ -476,7 +494,8 @@ RC.app = (function () {
   function bindKeys() {
     window.addEventListener('keydown', function (e) {
       if (e.repeat) return;
-      if (e.code === 'KeyC' && (state === 'play' || state === 'passed')) {
+      if (RC.data.inputMap.keys.camera.indexOf(e.code) !== -1 && !RC.flight.active() &&
+          (state === 'play' || state === 'passed')) {
         toggleCamera();
       }
       if (e.code === 'KeyM') toggleMute();
@@ -491,6 +510,7 @@ RC.app = (function () {
       /* aloft: the town goes on below; walking, weapons and the police wait */
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
       RC.flight.update(dt);
+      if (state === 'dead') return;
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
@@ -525,7 +545,8 @@ RC.app = (function () {
         var horn = bindings.horn || [];
         for (var i = 0; i < horn.length; i++) RC.core.input.keys[horn[i]] = false;
       }
-      RC.car.update(dt, onFoot ? { steer: 0, throttle: 0, brake: 0 } : input);
+      RC.car.update(dt, onFoot || RC.vehicleEntry.active ? { steer: 0, throttle: 0, brake: 0 } : input);
+      if (state === 'dead') return;
       if (!onFoot) RC.camera.update(dt, RC.car.state);
       if (RC.melee) RC.melee.restore();
       if (RC.arrest.unpose) RC.arrest.unpose();
@@ -619,6 +640,11 @@ RC.app = (function () {
         holdScene = false;
       }
       return !holdScene;       /* false: the loop draws nothing this frame */
+    } else if (state === 'dead') {
+      RC.carFirefx.update(dt);
+      if (RC.blast) RC.blast.update(dt);
+      if (RC.impactDebris) RC.impactDebris.update(dt);
+      if (RC.buildingDamage) RC.buildingDamage.update(dt);
     } else if (state === 'passed' || state === 'busted') {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
       RC.camera.update(dt, RC.car.state);
@@ -634,6 +660,7 @@ RC.app = (function () {
 
   var api = {
     init: init,
+    die: die,
     setState: setState,
     startRound: startRound,
     whenBuilt: whenBuilt,

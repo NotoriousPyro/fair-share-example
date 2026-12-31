@@ -566,10 +566,10 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Handbrake', 'Hold Space (or Shift)'));
     computerSection.appendChild(controlRow('Horn', 'H'));
     computerSection.appendChild(controlRow('Get in / out', 'F, when stopped'));
-    computerSection.appendChild(controlRow('Camera', 'C'));
+    computerSection.appendChild(controlRow('Camera', 'Z in a vehicle'));
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
-    computerSection.appendChild(controlRow('Crouch', 'Z on foot · aim to peek over cover'));
+    computerSection.appendChild(controlRow('Crouch', 'C on foot · aim to peek over cover'));
     computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol on foot'));
     computerSection.appendChild(controlRow('Punch / fire', 'Left click, or Space on foot'));
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
@@ -582,6 +582,27 @@ RC.hud = (function () {
       'Driving, look around works in chase view and recenters after release.'));
     scroll.appendChild(computerSection);
 
+    /* says that rows are still to come, and takes him there */
+    var more = button('btn-controls-more', 'More below \u25BC', 'controls-more', function () {
+      scroll.scrollTop += scroll.clientHeight * 0.8;
+    });
+    box.appendChild(more);
+    showMore = function () {
+      var rest = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+      more.style.visibility = rest > 4 ? 'visible' : 'hidden';
+    };
+    scroll.addEventListener('scroll', showMore);
+    window.addEventListener('resize', showMore);
+    /* core.js keeps the arrows from the page, so scroll by hand */
+    window.addEventListener('keydown', function (e) {
+      if (controlsEl.style.display === 'none') return;
+      var page = scroll.clientHeight * 0.8;
+      var by = { ArrowDown: 48, ArrowUp: -48, PageDown: page, PageUp: -page,
+        End: scroll.scrollHeight, Home: -scroll.scrollHeight }[e.code];
+      if (!by) return;
+      e.preventDefault();
+      scroll.scrollTop += by;
+    });
     box.appendChild(button('btn-controls-back', 'Back', 'big-btn', closeControls));
     controlsEl.appendChild(box);
     document.body.appendChild(controlsEl);
@@ -716,14 +737,19 @@ RC.hud = (function () {
     document.body.appendChild(bustedEl);
   }
 
-  function showBusted() {
+  function showBusted(dead) {
     if (!bustedEl) buildBusted();
+    bustedEl.classList.toggle('death', !!dead);
+    bustedEl.querySelector('.title').textContent = dead ? 'You died' : 'Busted';
+    bustedEl.querySelector('.subtitle').hidden = !!dead;
     bustedEl.style.display = 'flex';
   }
 
   function hideBusted() {
     if (bustedEl) bustedEl.style.display = 'none';
   }
+
+  var showMore = null;
 
   function syncDeviceSections() {
     if (!phoneSection || !computerSection) return;
@@ -738,10 +764,14 @@ RC.hud = (function () {
     if (!controlsEl) return;
     syncDeviceSections();
     controlsEl.style.display = 'flex';
+    document.body.classList.add('controls-open');
+    controlsEl.querySelector('.controls-scroll').scrollTop = 0;
+    showMore();
   }
 
   function closeControls() {
     if (controlsEl) controlsEl.style.display = 'none';
+    document.body.classList.remove('controls-open');
     firstRunControls = false;
     RC.save.markControlsSeen();
   }
