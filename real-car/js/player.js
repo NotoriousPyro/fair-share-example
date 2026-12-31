@@ -217,10 +217,7 @@ RC.player = (function () {
     var p = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
     var side = new THREE.Vector3(), edge = new THREE.Vector3();
     building.updateWorldMatrix(true, true);
-    var drawn = [building.isLOD ? building.levels[0].object : building];
-    var ruin = building.isLOD && building.getObjectByName('ruin');
-    if (ruin) drawn.push(ruin);
-    drawn.forEach(function (part) { part.traverse(function (o) {
+    (building.isLOD ? building.levels[0].object : building).traverse(function (o) {
       if (o.userData.lightOverlay || o.userData.slidingPane) return;
       if (!o.isMesh || !o.geometry.attributes.position) return;
       if (!o.isInstancedMesh) return cutMesh(o, o.matrixWorld);
@@ -229,7 +226,7 @@ RC.player = (function () {
         o.getMatrixAt(n, matrix);
         cutMesh(o, matrix.premultiply(o.matrixWorld));
       }
-    }); });
+    });
     function cutMesh(o, matrix) {
       var at = o.geometry.attributes.position, index = o.geometry.index;
       var count = index ? index.count : at.count;
@@ -264,6 +261,25 @@ RC.player = (function () {
     return lines;
   }
 
+  /* A damaged building stops him where it stops a car: at what stands and
+     at the large rubble. He climbs over the rest and in through the gap. */
+  function boxWalls(building, boxes) {
+    var lines = [];
+    building.updateWorldMatrix(true, false);
+    boxes.forEach(function (b) {
+      var c = [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(function (s) {
+        return building.localToWorld(new THREE.Vector3(b.x + s[0] * b.hx, 0, b.z + s[1] * b.hz));
+      });
+      var mid = building.localToWorld(new THREE.Vector3(b.x, 0, b.z));
+      c.forEach(function (a, i) {
+        var e = c[(i + 1) % 4];
+        var nx = (a.x + e.x) / 2 - mid.x, nz = (a.z + e.z) / 2 - mid.z, long = Math.hypot(nx, nz) || 1;
+        lines.push({ ax: a.x, az: a.z, bx: e.x, bz: e.z, nx: nx / long, nz: nz / long });
+      });
+    });
+    return lines;
+  }
+
   function wallsNear(x, z) {
     if (!buildings) {
       var world = scene && scene.getObjectByName('world');
@@ -285,7 +301,8 @@ RC.player = (function () {
         b.stamp = b.mesh.userData.damageStamp;
         b.lines = null;
       }
-      b.lines = b.lines || cutWalls(b.mesh);
+      var ruined = damage && damage.footprint(b.mesh);
+      b.lines = b.lines || (ruined ? boxWalls(b.mesh, ruined) : cutWalls(b.mesh));
       b.lines.forEach(function (l) {
         if (Math.min(l.ax, l.bx) < x + 1 && Math.max(l.ax, l.bx) > x - 1 &&
             Math.min(l.az, l.bz) < z + 1 && Math.max(l.az, l.bz) > z - 1) near.push(l);
