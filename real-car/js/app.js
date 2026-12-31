@@ -307,6 +307,7 @@ RC.app = (function () {
       RC.player.init();
     }
     if (state === 'busted' && s === 'play') RC.weapons.restock();
+    var charge = s === 'busted' && state !== 'busted' ? RC.weapons.payFine() : null;
 
     state = s;
     if (RC.arrest.active) {
@@ -333,6 +334,12 @@ RC.app = (function () {
     if (passedEl) passedEl.style.display = s === 'passed' ? 'flex' : 'none';
     RC.hud.show(s === 'play' || s === 'passed' || s === 'busted' || s === 'intro');
     if (s === 'busted' && RC.hud.showBusted) RC.hud.showBusted();
+    if (charge) {
+      document.querySelector('#busted-screen .subtitle').textContent = 'Fine: $' + charge.fine +
+        (charge.paid === charge.fine ? '' : charge.paid ? ', you had only $' + charge.paid :
+          ', but you had no cash') +
+        '. You respawn nearby.';
+    }
     if (s === 'menu') {
       RC.missions.stopRound();
       RC.audio.engine(0);
@@ -454,10 +461,7 @@ RC.app = (function () {
       /* Resolve the trigger before checking the last cuff frame. */
       RC.weapons.update(dt);
       RC.arrest.update(dt);
-      if (state === 'busted') {
-        RC.weapons.update(0);  /* let the wallet observe the fine once */
-        return;
-      }
+      if (state === 'busted') return;
       RC.missions.update(dt, RC.car.state);
       RC.hud.update(RC.car.state);
       RC.audio.engine(RC.car.state.rpm);
