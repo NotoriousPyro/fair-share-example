@@ -607,7 +607,8 @@ RC.app = (function () {
          the chase camera. The car still gets a zero-input update on
          foot so traffic collisions and the ground query keep resolving
          around the parked car — it just never takes the walk input. */
-      var onFoot = !!(pstate && pstate.mode === 'foot');
+      /* a passenger in a friend's car drives nothing either */
+      var onFoot = !!(pstate && pstate.mode !== 'driving');
       /* dealership before the car: its display cars join the world group
          now, so car.js collects them as solid obstacles on this first
          update (the static list is built lazily, once) */
@@ -658,7 +659,7 @@ RC.app = (function () {
       RC.gangConflicts.update(dt);
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
-      RC.hud.update(RC.car.state);
+      RC.hud.update(RC.lanVehicles.dials(RC.car.state));
       RC.audio.engine(RC.car.state.rpm);
       warmNewcomers();
     } else if (state === 'intro') {

@@ -126,6 +126,7 @@ RC.lanWorld = (function () {
     var state = RC.app.getState();
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
     if (state === 'play') RC.lanPopulation.update(dt);
+    if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt);
   }
@@ -135,6 +136,7 @@ RC.lanWorld = (function () {
     var ps = RC.player.state;
     if (ps.mode === 'driving') {
       RC.car.state.speed = 0;
+      RC.lanVehicles.park();
       RC.player.exit();
     }
     RC.player.place(d, d.h);
@@ -146,6 +148,7 @@ RC.lanWorld = (function () {
     RC.lanMotion.init(moved, arrive);
     RC.lanPopulation.init();
     RC.lanState.init();
+    RC.lanVehicles.init();
     lan.on('leave', remove);
     lan.on('end', function () {
       Object.keys(avatars).forEach(remove);
