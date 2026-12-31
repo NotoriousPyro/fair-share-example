@@ -1303,7 +1303,8 @@ RC.pedestrians = (function () {
   /* Where the player stands now: he may follow, or get into a car. */
   function dangerPos() {
     var player = RC.player && RC.player.state;
-    return player && player.mode === 'foot' && player.pos ? player.pos : playerPos();
+    return player && (player.mode === 'foot' || player.mode === 'tank') && player.pos ?
+      player.pos : playerPos();
   }
 
   /* Once a moment: walk on as usual, away along the path, or wait. */
@@ -2529,11 +2530,14 @@ RC.pedestrians = (function () {
      impact instead — but the walker goes down along the car's travel
      direction, exactly like a shot, and bystanders flee. */
   function carHits(people) {
-    var cst = RC.car && RC.car.state;
+    /* or the tank he drives */
+    var armour = RC.tankDrive && RC.tankDrive.active() ? RC.tankDrive.tank : null;
+    var cst = armour ? armour.state : RC.car && RC.car.state;
     if (!cst || typeof cst.heading !== 'number' || !cst.pos) return;
     var speed = cst.speed || 0;
     if (Math.abs(speed) < CAR_HIT_MIN_SPEED) return;
-    var half = carHalfSize();
+    var half = armour ? { along: armour.bounds.halfLength + 0.2, across: armour.bounds.halfWidth + 0.2 } :
+      carHalfSize();
     var sinH = Math.sin(cst.heading), cosH = Math.cos(cst.heading);
     /* heading convention: forward = (-sinH, -cosH), right = (cosH, -sinH) */
     var sign = speed < 0 ? -1 : 1;
@@ -2571,7 +2575,7 @@ RC.pedestrians = (function () {
         w.fall.room = throwRoom(w, w.fall.dx, w.fall.dz);
       }
       bloodMark(w, w.groundY + 1.0);
-      if (RC.car && typeof RC.car.personImpact === 'function') RC.car.personImpact();
+      if (!armour && RC.car && typeof RC.car.personImpact === 'function') RC.car.personImpact();
       reportCarHarm(w);
     }
   }

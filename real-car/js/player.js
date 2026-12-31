@@ -702,6 +702,7 @@ RC.player = (function () {
      or null on foot with nothing in reach. A door comes before a car. */
   function action() {
     if (state.mode === 'driving') return { text: 'Exit', run: exit };
+    if (state.mode === 'tank') return { text: 'Exit', run: RC.tankDrive.leave };
     if (fall || !state.pos || (RC.flight && RC.flight.active())) return null;
     var bunker = RC.armyBunker.action(state.pos);
     if (bunker) return bunker;
@@ -709,6 +710,8 @@ RC.player = (function () {
       var door = RC.homes.action(state.pos);
       if (door || RC.homes.active && !carIndoors()) return door;
     }
+    var armour = RC.tankDrive && RC.tankDrive.reach(state.pos);
+    if (armour) return armour;
     return nearestCar() ? { text: 'Enter', run: enter } : null;
   }
 
@@ -758,6 +761,33 @@ RC.player = (function () {
         modeBeforeExit = t.camera;
       }
     });
+    syncTouchButton(false);
+  }
+
+  /* Into and out of the tank (tank-drive.js). His own car, if he stepped
+     out of it, stays standing where it is. */
+  function board(mesh) {
+    if (state.mode === 'driving') exit();
+    clearCrouch();
+    releaseGrip();
+    RC.weapons.cancelFire();
+    state.mode = 'tank';
+    state.car = { kind: 'tank', mesh: mesh };
+    state.speed = 0;
+    showFigure(false);
+    syncTouchButton({ text: 'Exit' });
+  }
+
+  function alight(pos, heading) {
+    state.mode = 'foot';
+    state.car = null;
+    place(pos, heading);
+    showFigure(true);
+    if (figure) {
+      figure.position.set(pos.x, footY, pos.z);
+      figure.rotation.set(0, heading, 0);
+    }
+    if (contactShadow) contactShadow.position.set(pos.x, footY + 0.015, pos.z);
     syncTouchButton(false);
   }
 
@@ -1348,7 +1378,7 @@ RC.player = (function () {
     if (roomLight.value) roomLight.value.w = 0;
     /* taken cars go back: parked meshes return to the world group,
        jacked traffic meshes leave (the fleet respawns with the round) */
-    if (state.car && state.car.kind !== 'own' && state.car.mesh) {
+    if (state.car && state.car.kind !== 'own' && state.car.kind !== 'tank' && state.car.mesh) {
       restoreTaken(state.car.kind, state.car.mesh, state.car.entry);
     }
     for (var i = 0; i < props.length; i++) {
@@ -1950,6 +1980,11 @@ RC.player = (function () {
         return;
       }
     }
+    if (state.mode === 'tank') {
+      updateFleers(dt);
+      syncTouchButton({ text: 'Exit' });
+      return;
+    }
     if (fall || state.mode === 'driving') RC.guardFacing.reset();
     if (state.mode === 'driving') {
       /* mirror the car so consumers read one place; the shell drives */
@@ -2261,6 +2296,8 @@ RC.player = (function () {
        the desktop key has no such guard, so the HUD asks here. */
     carInReach: function () { return !!((RC.homes && RC.homes.active) || action()); },
     place: place,
+    board: board,
+    alight: alight,
     loosen: loosen,
     touch: isTouchDevice,
     syncPistolPose: function () {

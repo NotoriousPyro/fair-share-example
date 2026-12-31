@@ -2106,9 +2106,10 @@ RC.weapons = (function () {
        clears the hold on release; the poll is the safety for a missed
        keyup (window blur) */
     if (fireHoldUntilRelease && !down) fireHoldUntilRelease = false;
-    /* at the wheel Space is the handbrake: it is no shot, not even when
-       it is still held on getting out */
-    if (RC.player.state.mode === 'driving') {
+    /* at the wheel Space is the handbrake, in a tank it works the big gun
+       (tank-drive.js): neither is a shot, not even when still held on
+       getting out */
+    if (RC.player.state.mode === 'driving' || RC.player.state.mode === 'tank') {
       fireLatched = false;
       if (down) fireHoldUntilRelease = true;
     }

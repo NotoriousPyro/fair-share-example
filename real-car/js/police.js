@@ -339,7 +339,7 @@ RC.police = (function () {
   function onFoot() {
     if (friend()) return true;
     var ps = RC.player && RC.player.state;
-    return !!(ps && ps.mode === 'foot' && ps.pos);
+    return !!(ps && (ps.mode === 'foot' || ps.mode === 'tank') && ps.pos);
   }
 
   function playerPos() {
@@ -361,6 +361,7 @@ RC.police = (function () {
   function catchable() {
     if (!friend() && RC.homes && RC.homes.active) return false;   /* nobody follows him indoors */
     if (RC.armyBunker.inside(playerPos())) return false;
+    if (!friend() && RC.player.state.mode === 'tank') return false;   /* nobody drags him out of it */
     return onFoot() || playerSpeed() * 3.6 <= CATCH_KMH;
   }
 
@@ -626,7 +627,7 @@ RC.police = (function () {
     var remote = seat !== 1 && RC.lanPopulation && RC.lanPopulation.suspect(seat);
     if (seat !== 1 && !remote) return false;
     var ps = RC.player.state, foot = ps.mode === 'foot';
-    var pos = remote ? remote.pos : foot ? ps.pos : RC.car.state.pos;
+    var pos = remote ? remote.pos : ps.mode !== 'driving' ? ps.pos : RC.car.state.pos;
     if (!pos) return false;
     var x = Number.isFinite(d.x) ? d.x : pos.x;
     var z = Number.isFinite(d.z) ? d.z : pos.z;

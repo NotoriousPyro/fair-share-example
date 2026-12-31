@@ -420,7 +420,8 @@ RC.world = (function () {
     /* The cycle's direction when the module presents one, else the
        fixed daylight direction — the sun always follows the player. */
     var dir = cycleSunDir() || sunDir;
-    var p = (RC.car && RC.car.state && RC.car.state.pos) || W.startPos;
+    var p = RC.tankDrive && RC.tankDrive.active() ? RC.tankDrive.tank.state.pos :
+      (RC.car && RC.car.state && RC.car.state.pos) || W.startPos;
     sun.position.set(
       p.x + dir.x * SUN_DIST,
       p.y + dir.y * SUN_DIST,
