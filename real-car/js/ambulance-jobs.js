@@ -80,6 +80,24 @@ RC.ambulanceJobs = (function () {
     return { x: p.x, z: p.z };
   }
 
+  /* While they work behind the ambulance, the chase camera would have it in
+     the way: look on from the side instead, for as long as he stands. */
+  var watching = false;
+  function watch() {
+    var on = !!crew && driving() && pace() < ROLLED &&
+      /^(lift|toDoors|load|unload|wheel)$/.test(state.phase);
+    if (!on) {
+      if (watching && driving()) RC.camera.snap(RC.car.state);
+      watching = false;
+      return;
+    }
+    watching = true;
+    var from = around(5.5, amb.userData.size.z / 2 + 4.5), at = cot.root.position;
+    var view = RC.camera.camera;
+    view.position.set(from.x, at.y + 2.8, from.z);
+    view.lookAt(at.x, at.y + 0.8, at.z);
+  }
+
   function roll(dt) {
     if (way.length && crew.wheelTo(way[0].x, way[0].z, dt)) way.shift();
     return !way.length;
@@ -155,6 +173,7 @@ RC.ambulanceJobs = (function () {
     unguide();
     sendCrewAway();
     state.phase = 'none';
+    watch();
     state.call = amb = last = null;
     way = [];
     wait = PAUSE;
@@ -204,7 +223,7 @@ RC.ambulanceJobs = (function () {
     if (!keeps(dt)) return;
     standing = driving() && pace() < STOPPED ? standing + dt : 0;
     if (p === 'going') {
-      if (standing > 0.6 && pulledUp() === null) { state.phase = 'lift'; t = 0; }
+      if (standing > 0.6 && pulledUp() === null) { unguide(); state.phase = 'lift'; t = 0; }
     } else if (p === 'lift' || p === 'toDoors' || p === 'load' || p === 'unload') {
       if (driving() && pace() > ROLLED) return over('You drove off while they were busy with the patient');
       if (p === 'lift') {
@@ -288,6 +307,7 @@ RC.ambulanceJobs = (function () {
         if (roll(dt)) return pay();
       } else job(dt);
       if (crew) crew.update(dt);
+      watch();
     },
     prompt: function () {
       var p = state.phase;
