@@ -128,12 +128,23 @@ RC.pursuitRoute = (function () {
     // an open field. Never project onto the chord of a ramp or raised road.
     if (!best || stalled || best.seconds > distance(v, goal) / 14 + 1) {
       var joins = [];
-      graph.edges.forEach(function (e) {
-        if (e.class === 'ramp' || e.class === 'highway') return;
+      function closest(e, point) {
         var a = graph.nodes[e.a], b = graph.nodes[e.b], dx = b.x - a.x, dz = b.z - a.z;
-        var t = ((v.x - a.x) * dx + (v.z - a.z) * dz) / (dx * dx + dz * dz);
-        var p = interpolate(a, b, Math.max(0, Math.min(1, t))), d = distance(v, p);
-        if (d > 6 && d < 105 && clear(v, p)) {
+        var t = ((point.x - a.x) * dx + (point.z - a.z) * dz) / (dx * dx + dz * dz);
+        return interpolate(a, b, Math.max(0, Math.min(1, t)));
+      }
+      function onEdge(e, point) {
+        return distance(point, closest(e, point)) < 6;
+      }
+      // Adjacent edges share junctions. Driving along the current road
+      // to one of those junctions must not be priced as crossing grass.
+      var streets = graph.edges.filter(function (e) {
+        return e.class !== 'ramp' && e.class !== 'highway';
+      });
+      var under = streets.filter(function (e) { return onEdge(e, v); });
+      streets.forEach(function (e) {
+        var p = closest(e, v), d = distance(v, p);
+        if (d > 6 && d < 105 && !under.some(function (u) { return onEdge(u, p); }) && clear(v, p)) {
           joins.push({ point: p, cost: d / 14 + distance(p, goal) / 24 });
         }
       });
