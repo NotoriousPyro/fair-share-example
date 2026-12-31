@@ -1152,14 +1152,8 @@ RC.player = (function () {
   /* The parked car of the map at ex, ez now stands at x, z, or lies there on
      its side (side not 0): a blast in a LAN host's town threw it. */
   function lay(ex, ez, x, z, h, side) {
-    function there(e) { return e && Math.abs(e.x - ex) < 0.1 && Math.abs(e.z - ez) < 0.1; }
-    var prop = props.filter(function (p) { return there(p.entry); })[0];
-    if (!prop) {
-      var mesh = parkedMesh(((RC.data && RC.data.parkedCars) || []).filter(there)[0]);
-      if (!mesh || !loosen(mesh)) return;
-      prop = props[props.length - 1];
-    }
-    prop.laid = true;
+    var prop = hostsParked(ex, ez);
+    if (!prop) return;
     RC.vehicleRoll.forget(prop.mesh);
     prop.mesh.position.set(x, RC.car.groundHeight(x, z), z);
     prop.mesh.rotation.set(0, h, 0);
@@ -1167,11 +1161,31 @@ RC.player = (function () {
     RC.car.refreshObstacles();
   }
 
+  /* The parked car of the map at ex, ez burnt out in a LAN host's town. */
+  function burn(ex, ez) {
+    var prop = hostsParked(ex, ez);
+    if (prop) RC.car.health.char(prop.mesh);
+  }
+
+  /* that car, taken from the map so that it can be changed */
+  function hostsParked(ex, ez) {
+    function there(e) { return e && Math.abs(e.x - ex) < 0.1 && Math.abs(e.z - ez) < 0.1; }
+    var prop = props.filter(function (p) { return there(p.entry); })[0];
+    if (!prop) {
+      var mesh = parkedMesh(((RC.data && RC.data.parkedCars) || []).filter(there)[0]);
+      if (!mesh || !loosen(mesh)) return null;
+      prop = props[props.length - 1];
+    }
+    prop.laid = true;
+    return prop;
+  }
+
   /* those go back to their places: the host's town is new, or left */
   function standBack() {
     props = props.filter(function (p) {
       if (!p.laid) return true;
       RC.vehicleRoll.forget(p.mesh);
+      if (RC.car.health && RC.car.health.state(p.mesh) !== 'ok') RC.car.health.reset(p.mesh);
       restoreTaken(p.kind, p.mesh, p.entry);
       return false;
     });
@@ -2554,7 +2568,7 @@ RC.player = (function () {
     board: board,
     alight: alight,
     loosen: loosen,
-    lay: lay,
+    lay: lay, burn: burn,
     standBack: standBack,
     touch: isTouchDevice,
     syncPistolPose: function () {

@@ -18,7 +18,7 @@ RC.lanState = (function () {
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 8, furniture: 5, breach: 11, parked: 6 };
+  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 8, furniture: 5, breach: 11, parked: 6, burnt: 2 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
@@ -56,6 +56,10 @@ RC.lanState = (function () {
     }
     if (kind === 'parked') {
       RC.player.lay(d[0], d[1], d[2], d[3], d[4], d[5]);
+      return;
+    }
+    if (kind === 'burnt') {
+      RC.player.burn(d[0], d[1]);
       return;
     }
     if (kind === 'blast') {
@@ -203,6 +207,18 @@ RC.lanState = (function () {
     }
   }
 
+  /* A parked car of the map burnt out: friends are told by its spot there. */
+  function burnt(e) {
+    if (guest()) return;
+    var mesh = e.detail.mesh;
+    var prop = RC.player.props.filter(function (p) { return p.mesh === mesh && p.kind === 'parked'; })[0];
+    var entry = prop ? prop.entry : mesh.parent && mesh.parent.name === 'world' &&
+      ((RC.data && RC.data.parkedCars) || []).filter(function (p) {
+        return Math.abs(p.x - mesh.position.x) < 0.75 && Math.abs(p.z - mesh.position.z) < 0.75;
+      })[0];
+    if (entry) note('burnt', [entry.x, entry.z]);
+  }
+
   function follow(mesh) {
     if (moved.indexOf(mesh) < 0) moved.push(mesh);
   }
@@ -325,6 +341,7 @@ RC.lanState = (function () {
   }
 
   function init() {
+    window.addEventListener('rc:vehicle-destroyed', burnt);
     var lan = RC.lan;
     wrap();
     lan.define('op', { valid: validOp });
@@ -348,7 +365,7 @@ RC.lanState = (function () {
     lan.on('op', receive);
     lan.on('blow', function (m) {
       /* only the host sets one off */
-      if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'parked') return;
+      if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'parked' || m[0] === 'burnt') return;
       var d = m[1];
       if (m[0] === 'blast') {
         var at = { x: d[0], y: d[1], z: d[2] };

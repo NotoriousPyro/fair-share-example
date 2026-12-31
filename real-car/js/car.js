@@ -3192,6 +3192,23 @@ RC.car = (function () {
     warning.style.background = urgent ? 'rgba(185,28,12,0.94)' : 'rgba(10,16,24,0.82)';
   }
 
+  /* A car that burnt out on a LAN host's machine: black and smouldering here,
+     with no explosion of its own. */
+  function charHealth(root) {
+    var e = healthEntry(root, true);
+    if (!e || e.state === 'burnt') return;
+    var fx = window.RC && RC.carFirefx;
+    var scene = healthScene();
+    e.health = 0;
+    e.state = 'burnt';
+    if (fx && typeof fx.burnt === 'function' && scene) {
+      e.burnt = fx.burnt(root);
+      if (e.burnt && e.burnt.group) scene.add(e.burnt.group);
+      else e.burnt = null;
+    }
+    healthLightsOff(root);
+  }
+
   function resetHealth(onlyRoot) {
     var fx = window.RC && RC.carFirefx;
     if (!onlyRoot && fx && typeof fx.clear === 'function') fx.clear();
@@ -3595,6 +3612,7 @@ RC.car = (function () {
       max: HEALTH_MAX,
       of: healthOf,
       damage: damageHealth,
+      char: charHealth,
       reset: resetHealth,
       state: function (root) {
         var e = healthEntry(root, false);
