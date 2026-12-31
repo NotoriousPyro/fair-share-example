@@ -1229,6 +1229,7 @@ RC.car = (function () {
       var mine = crash.dvA * 2, its = crash.dvB * 2;
       crashDamage(mesh, mine);
       crashDamage(v.mesh, its);
+      scatterImpact(hit, crash.closing, null);
       crashVisuals(mine, hit.nx, hit.nz, hit.pen, hit.x + hit.nx * CAR_RADIUS,
         hit.z + hit.nz * CAR_RADIUS, v, null, fromBehind ? its : null, its);
       if (RC.audio && typeof RC.audio.crash === 'function') {
@@ -1325,6 +1326,7 @@ RC.car = (function () {
       if (now - lastCrashReport <= CRASH_REPORT_GAP) continue;
       lastCrashReport = now;
       crashDamage(drivenRoot(), impact);
+      scatterImpact(best, impact, wall.obj);
       crashVisuals(impact, best.nx, best.nz, best.pen,
         best.x + best.nx * CAR_RADIUS, best.z + best.nz * CAR_RADIUS, null, wall.obj, null);
       if (RC.audio && RC.audio.crash) RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
@@ -2091,6 +2093,19 @@ RC.car = (function () {
       if (center.distanceTo(hit) <= WHEEL_DENT_RADIUS) return true;
     }
     return false;
+  }
+
+  function scatterImpact(hit, speed, obj) {
+    if (!RC.impactDebris || speed < DETACH_IMPACT) return;
+    var name = obj && obj.name;
+    var kind = 'metal';
+    if (BUILDING_NAMES[name] || name === 'silo') kind = 'masonry';
+    if (name === 'fence' || name === 'barn' || /^tree_/.test(name)) kind = 'timber';
+    var point = { x: hit.x, y: groundHeight(hit.x, hit.z) + 0.55, z: hit.z };
+    var normal = { x: hit.nx, y: 0, z: hit.nz };
+    RC.impactDebris.emit(kind, point, normal, speed);
+    // Harder blows also scatter broken lamp glass at bumper height.
+    if (speed >= DETACH_IMPACT * 2) RC.impactDebris.emit('glass', point, normal, speed);
   }
 
   /* Visual damage for one reported impact: dents on both cars, a
