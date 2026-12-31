@@ -666,7 +666,7 @@ RC.emergency = (function () {
           }
         }
       } catch (err) { /* a broken observer never blocks the report */ }
-      return orig.call(this, event, detail);
+      return orig.apply(this, arguments);
     };
   }
 

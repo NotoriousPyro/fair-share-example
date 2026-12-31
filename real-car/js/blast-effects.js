@@ -374,7 +374,7 @@ RC.blast = (function () {
     } else if (!pending.some(function (p) { return p.chain === chain; })) {
       /* nobody struck by any ring: the noise alone */
       chain.told = true;
-      RC.police.report('shooting', { x: at.x, z: at.z, policeNear: false });
+      RC.police.report('shooting', { x: at.x, y: at.y, z: at.z, source: 'noise' });
     }
   }
 

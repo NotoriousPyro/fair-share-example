@@ -45,32 +45,10 @@
  * should sit at ground level so the fall pivots at the feet.
  *
  * Crimes: every shot and every confirmed person hit is reported to the
- * police module as an event — RC.police.report(event, payload) when that
- * exists (the police module then applies the star rules itself), with
- * payload { victim, witnessesNear, witnessCount, policeNear, x, z }.
- * The hit is resolved before the reports so the payload is honest:
- * victim is the hit person's userData.victimType (default 'pedestrian';
- * the join tags officers 'officer'; null when the shot hit no person),
- * witnessesNear / witnessCount count tagged persons within the shooting
- * trigger's witnessRadiusM of the shot origin EXCLUDING the victim root
- * (the victim never counts as their own witness), policeNear counts
- * tagged officers within the same radius, also excluding the victim,
- * x/z is the shot origin. Each shot arrives as its own 'shooting' event
- * so the police module can count continued shooting itself. Against the
- * merged skeleton without report(), the module falls back to one
- * RC.police.addStars(1) per event whose condition holds, applying the
- * wanted-level rules as far as a stateless fallback can: an officer
- * victim or police near is INSTANT wanted (a star at once, no
- * witnesses needed); otherwise a star only per the RC.data.police
- * trigger on the honest counts — a gun fired with witnesses near, or
- * harm to a person when someone other than the victim witnesses it. A
- * lone pedestrian victim (no other witnesses, no police near) raises
- * NO immediate star; wanted then rises only if the player lingers near
- * the area or keeps shooting, which a stateless fallback cannot track
- * — that escalation belongs to the police module's report(), not to
- * this fallback. Events are only reported when the trigger exists in
- * RC.data.police.triggers; without RC.data.police or RC.police loaded,
- * all reporting is a silent no-op. This module never edits the data.
+ * police module as an event. The shot describes the actual origin and
+ * whether it struck a person. Dispatch checks who could see the shooter.
+ * The separate personHarm event carries the victim type and nearby
+ * witness counts for the serious assault rules, excluding the victim.
  *
  * Sound: the gunshot is the packed sample RC.assets.sounds.gunshot
  * (base64, MIME in RC.assets.soundTypes), decoded on the AudioContext
@@ -351,47 +329,26 @@ RC.weapons = (function () {
       witnessCount: count,
       policeNear: officers > 0,
       x: Math.round(origin.x * 100) / 100,
+      y: origin.y,
       z: Math.round(origin.z * 100) / 100
     };
   }
 
-  /* Report one crime event. With RC.police.report present, the police
-     module applies the star rules itself and gets the full payload.
-     Against the merged skeleton without report(), the fallback raises
-     one star per event whose condition holds, with the wanted-level
-     rules applied as far as a stateless fallback can: an officer
-     victim or police near is instant wanted; otherwise the data
-     trigger decides on the honest (victim-excluded) counts, and harm
-     to a person stars only when someone other than the victim
-     witnesses it — a lone pedestrian victim raises nothing here. */
   function reportEvent(event, payload) {
     state.lastReport = { event: event, payload: payload };
-    if (RC.police && typeof RC.police.report === 'function') {
-      RC.police.report(event, payload);
-      return true;
-    }
-    var t = trigger(event);
-    if (!t) return false;
-    var th = t.threshold || {};
-    var instant = payload.victim === 'officer' || payload.policeNear;
-    var witnessed = payload.witnessCount > 0;
-    var ok = instant || (event === 'shooting'
-      ? !!(th.witnessesNear && witnessed)
-      : !!(event === 'personHarm' && th.confirmedHit && witnessed));
-    if (!ok) return false;
-    if (RC.police && typeof RC.police.addStars === 'function') {
-      RC.police.addStars(1);
-      return true;
-    }
-    return false;
+    return !!(RC.police && RC.police.report(event, payload));
   }
 
   function reportShooting(origin, victimRoot) {
     if (!trigger('shooting')) return { witnesses: 0, star: false };
-    var payload = contextPayload(origin, victimRoot || null);
-    state.lastWitnesses = payload.witnessCount;
-    var reported = reportEvent('shooting', payload);
-    return { witnesses: payload.witnessCount, star: reported };
+    var previous = RC.crimeReports.latest;
+    var reported = reportEvent('shooting', {
+      victim: victimRoot ? victimRoot.userData.victimType || 'pedestrian' : null,
+      x: origin.x, y: origin.y, z: origin.z
+    });
+    var evidence = RC.crimeReports.latest;
+    state.lastWitnesses = evidence && evidence !== previous && evidence.seat ? 1 : 0;
+    return { witnesses: state.lastWitnesses, star: reported };
   }
 
   function reportPersonHarm(root, origin) {
@@ -1832,7 +1789,10 @@ RC.weapons = (function () {
       var end = impact ? impact.point : ray.ray.at(2000, new THREE.Vector3());
       RC.crewThreats.record(RC.player, origin, end, victimRoot);
     }
-    var shot = reportShooting(origin, victimRoot);
+    var shooter = RC.player.state.pos;
+    var shotAt = held ? held.userData.muzzle.getWorldPosition(new THREE.Vector3()) :
+      new THREE.Vector3(shooter.x, shooter.y + 1.3 + RC.homes.height(), shooter.z);
+    var shot = reportShooting(shotAt, victimRoot);
     var result = {
       fired: true, reason: null, hit: null, effect: 'none',
       witnesses: shot.witnesses, star: shot.star
