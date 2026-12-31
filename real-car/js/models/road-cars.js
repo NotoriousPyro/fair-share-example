@@ -388,11 +388,25 @@ RC.models.roadCars = (function () {
   }
   function lampMaterial() {
     textures = textures || paintAtlas();
-    return new THREE.MeshStandardMaterial({
+    var m = new THREE.MeshStandardMaterial({
       map: textures.color, roughness: 0.2, metalness: 0,
       emissive: 0xffffff, emissiveMap: textures.color, emissiveIntensity: 0.55
     });
+    m.onBeforeCompile = redGlow;
+    m.customProgramCacheKey = redGlowKey;
+    /* parked cars and shared draws use copies: these keep the red glow */
+    m.clone = function () { return lampMaterial().copy(m); };
+    return m;
   }
+  /* Only the red lens glows, not the reversing and amber ones. Braking
+     triples the intensity: squared here, so that it stands out clearly from
+     the tail lamps. */
+  function redGlow(shader) {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n' +
+      'totalEmissiveRadiance *= emissive.r * 1.3 * step(emissiveColor.g * 5.0, emissiveColor.r);');
+  }
+  function redGlowKey() { return 'roadCarRedGlow'; }
 
   /* ---- mesh building ---- */
 
