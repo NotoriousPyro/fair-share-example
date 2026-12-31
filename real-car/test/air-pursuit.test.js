@@ -149,3 +149,15 @@ test('a guest cannot bring down his copy by himself', () => {
   guest.air.update(1);
   assert.equal(guest.scene.size, 1);
 });
+
+test('touching the far end of its thin tail boom brings it down', () => {
+  const t = load();
+  const boom = { x: 0, z: 0, hx: 0.16, hz: 1.65, cos: 1, sin: 0, minY: 0, maxY: 2 };
+  const nose = { x: 0.4, z: 1.5, hx: 0.4, hz: 0.2, cos: 1, sin: 0, minY: 0, maxY: 2 };
+  const craft = { mesh: { position: { distanceTo: () => 6 } } };
+  t.RC.flight.crafts = () => [craft];
+  t.RC.aircraftHulls = { meshes: [], register() {},
+    volumes: mesh => [mesh === craft.mesh ? nose : boom] };
+  up(t);
+  assert.ok(down(t));
+});

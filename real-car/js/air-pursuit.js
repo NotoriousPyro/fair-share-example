@@ -167,6 +167,21 @@ RC.airPursuit = (function () {
     damage(2 * cars * (1 - far / radius));
   }
 
+  /* two hull boxes as seen from above, each turned its own way */
+  function meet(a, b) {
+    var dx = b.x - a.x, dz = b.z - a.z;
+    return [a, b].every(function (of) {
+      var c = of.cos === undefined ? 1 : of.cos, s = of.sin || 0;
+      return [[c, -s], [s, c]].every(function (n) {
+        function span(v) {
+          var vc = v.cos === undefined ? 1 : v.cos, vs = v.sin || 0;
+          return v.hx * Math.abs(n[0] * vc - n[1] * vs) + v.hz * Math.abs(n[0] * vs + n[1] * vc);
+        }
+        return Math.abs(dx * n[0] + dz * n[1]) < span(a) + span(b) + 0.3;
+      });
+    });
+  }
+
   /* one of the aircraft he or a friend flies has run into it */
   function rammed() {
     if (!RC.flight.crafts || !RC.aircraftHulls) return false;
@@ -175,8 +190,7 @@ RC.airPursuit = (function () {
       if (c.mesh.position.distanceTo(mesh.position) > 12) return false;
       return RC.aircraftHulls.volumes(c.mesh).some(function (a) {
         return own.some(function (b) {
-          return a.minY < b.maxY + 0.3 && b.minY < a.maxY + 0.3 &&
-            Math.hypot(a.x - b.x, a.z - b.z) < Math.min(a.hx, a.hz) + Math.min(b.hx, b.hz) + 0.3;
+          return a.minY < b.maxY + 0.3 && b.minY < a.maxY + 0.3 && meet(a, b);
         });
       });
     });
