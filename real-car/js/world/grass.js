@@ -153,16 +153,7 @@ RC.worldParts.grass = function (W) {
     return geo;
   }
 
-  function build(scene) {
-    var weak = !!(RC.core && RC.core.weak);
-    if (weak) { radius = 10; ahead = 5; }
-    survey(scene);
-    var tile = RC.textures.grass();
-    uniforms = {
-      tile: { value: tile },
-      lawn: { value: W.lawnSurvey() },
-      disc: { value: new THREE.Vector3(0, 0, radius) }
-    };
+  function material() {
     var mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
     mat.onBeforeCompile = function (shader) {
       Object.assign(shader.uniforms, uniforms);
@@ -188,6 +179,28 @@ RC.worldParts.grass = function (W) {
           'diffuseColor.rgb *= mix(0.55, 1.7, bladeTip);'
         ].join('\n'));
     };
+    return mat;
+  }
+
+  /* One tuft that is never drawn: the menu builds its shader from it, so
+     that the first lawn on the road does not stop to do that. */
+  function sample() {
+    var one = new THREE.InstancedMesh(tuftGeometry(1), material(), 1);
+    one.receiveShadow = true;
+    return one;
+  }
+
+  function build(scene) {
+    var weak = !!(RC.core && RC.core.weak);
+    if (weak) { radius = 10; ahead = 5; }
+    survey(scene);
+    var tile = RC.textures.grass();
+    uniforms = {
+      tile: { value: tile },
+      lawn: { value: W.lawnSurvey() },
+      disc: { value: new THREE.Vector3(0, 0, radius) }
+    };
+    var mat = material();
     var room = Math.ceil(Math.PI * Math.pow(radius + CHUNK, 2) / (SPACING * SPACING) * 1.3);
     mesh = new THREE.InstancedMesh(tuftGeometry(weak ? 4 : 7), mat, room);
     mesh.name = 'lawn-blades';
@@ -236,5 +249,5 @@ RC.worldParts.grass = function (W) {
     mesh.instanceMatrix.needsUpdate = true;
   }
 
-  return { update: update };
+  return { update: update, sample: sample };
 };
