@@ -99,6 +99,7 @@ RC.player = (function () {
   var contactShadow = null;
   var touchBtn = null;
   var walk = null;             /* his walk (gait.js), with the rig */
+  var climb = null;            /* his legs on and off a bed (bed-step.js) */
   var footY = 0;               /* eased ground height under his feet */
   var faceYaw = null;           /* the aim line he turns onto, also after letting go */
   var faced = false;            /* he is on it: his body follows it exactly */
@@ -458,6 +459,8 @@ RC.player = (function () {
     rig = made.rig;
     finishFigure(g);
     walk = RC.gait.make(rig, g);      /* it needs his final size */
+    rig.gait = walk;
+    climb = RC.models.bedStep && RC.models.bedStep.make(rig, g);
     return g;
   }
 
@@ -1228,6 +1231,7 @@ RC.player = (function () {
     showFigure(false);
     releaseGrip();
     if (walk) walk.rest();
+    if (climb) climb.reset();
     if (rig) rig.armR.parent.rotation.x = 0;
     if (contactShadow) contactShadow.visible = false;
     syncTouchButton(true);
@@ -1239,6 +1243,7 @@ RC.player = (function () {
     endFall();
     releaseGrip();
     if (walk) walk.rest();
+    if (climb) climb.reset();
     showFigure(true);
     state.pos.copy(pos);
     state.heading = heading;
@@ -1449,6 +1454,7 @@ RC.player = (function () {
     figure.rotation.set(pose.tilt, yaw, 0, 'YXZ');
     if (rig) {
       if (walk) walk.fade(Math.exp(-9 * dt));
+      if (climb) climb.reset();
       BONES.forEach(function (n) { rig[n].rotation.x = pose[n]; });
       rig.armR.parent.rotation.x = pose.spine;
       rig.armL.rotation.z = -pose.spread;
@@ -1742,6 +1748,16 @@ RC.player = (function () {
         }
       }
     }
+    /* he takes it slowly getting on and off a bed, and walking on one */
+    if (RC.homes && RC.homes.active && target) {
+      var on = groundAt(state.pos.x, state.pos.z), reach = 0.35 * (target < 0 ? -1 : 1);
+      var next = groundAt(state.pos.x - Math.sin(state.heading) * reach,
+        state.pos.z - Math.cos(state.heading) * reach);
+      if (Math.abs(next - on) > 0.15 || on - RC.homes.active.shell.userData.floorY > 0.2) {
+        target = clamp(target, -BACK_SPEED, WALK_SPEED * 0.75);
+        state.running = false;
+      }
+    }
     if (faceYaw !== null) {
       var turnA = Math.atan2(Math.sin(faceYaw - state.heading),
         Math.cos(faceYaw - state.heading));
@@ -1808,6 +1824,10 @@ RC.player = (function () {
         walk.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt);
         state.steps = walk.landed;
       }
+      if (climb) {
+        climb.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt);
+        if (RC.homes) RC.homes.press(dt, climb.active ? climb.feet : []);
+      }
     }
     if (contactShadow) {
       contactShadow.visible = true;
@@ -1819,7 +1839,10 @@ RC.player = (function () {
     if (RC.camera && typeof RC.camera.update === 'function') {
       RC.camera.update(dt, {
         pos: state.pos, heading: faceYaw !== null ? faceYaw : state.heading,
-        speed: state.speed, aim: aiming
+        speed: state.speed, aim: aiming,
+        /* up on a bed: look that much higher, to keep his head in view */
+        lift: RC.homes && RC.homes.active ?
+          footY - RC.homes.active.shell.userData.floorY : 0
       });
     }
 

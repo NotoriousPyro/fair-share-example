@@ -252,12 +252,49 @@ RC.homes = (function () {
 
   /* ---- walls and floors ---- */
 
+  /* He turns a shoulder to get past furniture; walls keep him further off. */
+  var SIDEWAYS = 0.19;
+
+  /* how far the body reaches into a box: rounded, so he slides off corners */
+  function overlap(box, x, z) {
+    var b = box.head || box, r = b.top < 1.5 ? SIDEWAYS : BODY;
+    var nx = x - Math.max(b.x0, Math.min(b.x1, x)), nz = z - Math.max(b.z0, Math.min(b.z1, z));
+    var d = Math.hypot(nx, nz);
+    if (!d) return x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 ? { depth: r, x: 0, z: 0 } : null;
+    return d < r ? { depth: r - d, x: nx / d, z: nz / d } : null;
+  }
+
   function blocked(boxes, x, z) {
-    for (var i = 0; i < boxes.length; i++) {
-      var b = boxes[i];
-      if (x > b.x0 - BODY && x < b.x1 + BODY && z > b.z0 - BODY && z < b.z1 + BODY) return true;
-    }
+    for (var i = 0; i < boxes.length; i++) if (overlap(boxes[i], x, z)) return true;
     return false;
+  }
+
+  /* ---- beds: he can get up on them, only the headboard stays solid ---- */
+
+  function beds(home) {
+    if (!home.beds && home.inside && RC.models.bedSupport) {
+      home.beds = RC.models.bedSupport.make(home.inside);
+      home.beds.beds.forEach(function (bed) {
+        var c = bed.collider, alongX = c.x1 - c.x0 - (bed.x1 - bed.x0) < 0.095;
+        /* the head is at the end where the frame stands out more */
+        var k = alongX ? ['x0', 'x1'] : ['z0', 'z1'];
+        var low = bed[k[0]] - c[k[0]], high = c[k[1]] - bed[k[1]];
+        var head = { x0: c.x0, x1: c.x1, z0: c.z0, z1: c.z1, top: c.top };
+        if (low > high) head[k[1]] = bed[k[0]]; else head[k[0]] = bed[k[1]];
+        c.head = head;
+      });
+    }
+    return home.beds;
+  }
+
+  /* the feet that stand on a bed press into it: [{ x, z, load }] in the world */
+  function press(dt, feet) {
+    var b = active && beds(active);
+    if (!b) return;
+    b.update(dt, feet.map(function (f) {
+      var p = toHome(active, f.x, f.z);
+      return { x: p.x, z: p.z, load: f.load };
+    }));
   }
 
   /* Small steps, x and z one after the other, so he slides along a wall.
@@ -271,6 +308,7 @@ RC.homes = (function () {
     var n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / STEP));
     var dx = (b.x - a.x) / n, dz = (b.z - a.z) / n, x = a.x, z = a.z;
     var angle = door(home).angle;
+    beds(home);
     function free(nx, nz) {
       if (blocked(boxes, nx, nz)) return false;
       if (!home.inside) return true;
@@ -278,7 +316,7 @@ RC.homes = (function () {
       return near >= BODY || near >= leafDistance(home, angle, x, z);
     }
     for (var i = 0; i < n; i++) {
-      var stuck = blocked(boxes, x, z);
+      var stuck = blocked(boxes, x, z), x0 = x, z0 = z;
       if (stuck || free(x + dx, z)) x += dx;
       if (stuck || free(x, z + dz)) z += dz;
       else {
@@ -289,6 +327,19 @@ RC.homes = (function () {
           if (free(side, z)) x = side;
         }
       }
+      /* stopped dead on a corner: round it */
+      if (!stuck && x === x0 && z === z0) {
+        var round = push(x + dx, z + dz);
+        var step = Math.hypot(round.x - x, round.z - z);
+        if (step > 0.002 && step <= Math.hypot(dx, dz) * 1.5 && free(round.x, round.z)) { x = round.x; z = round.z; }
+      }
+    }
+    function push(px, pz) {
+      for (var j = 0; j < boxes.length; j++) {
+        var o = overlap(boxes[j], px, pz);
+        if (o) { px += o.x * (o.depth + 0.001); pz += o.z * (o.depth + 0.001); }
+      }
+      return { x: px, z: pz };
     }
     var p = toWorld(home, x, z);
     pos.x = p.x;
@@ -297,7 +348,11 @@ RC.homes = (function () {
   }
 
   function floorAt(x, z) {
-    if (active) return active.shell.userData.floorY;
+    if (active) {
+      var on = beds(active), at = on && toHome(active, x, z);
+      var bed = at && on.sample(at.x, at.z);
+      return active.shell.userData.floorY + (bed ? bed.height : 0);
+    }
     var home = nearest(x, z, 10);
     if (!home) return null;
     if (!ray) ray = new THREE.Raycaster();
@@ -405,7 +460,7 @@ RC.homes = (function () {
   }
 
   return {
-    add: add, list: list, action: action, move: move, floorAt: floorAt,
+    add: add, list: list, action: action, move: move, press: press, floorAt: floorAt,
     cameraRoom: cameraRoom, depth: depth, threshold: threshold, fromFront: fromFront, update: update, clear: clear,
     get active() { return active; }
   };

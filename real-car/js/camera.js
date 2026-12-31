@@ -599,7 +599,7 @@ RC.camera = (function () {
     lead *= 1 - overCar;
     outLook.set(
       carState.pos.x - Math.sin(a) * lead,
-      carState.pos.y + 1.0 + lookPitch * 6,
+      carState.pos.y + 1.0 + (carState.lift || 0) + lookPitch * 6,
       carState.pos.z - Math.cos(a) * lead
     );
   }
