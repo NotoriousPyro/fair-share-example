@@ -6,46 +6,64 @@ RC.gangs = (function () {
 
   var groups = new Map();
 
+  function makeMember(crew, look, at, yaw, armed, stopPose) {
+    var root = RC.models.characters.pedestrian(look.model);
+    RC.pedestrians.dress(root, look);
+    var rig = RC.pedestrians.rigWalker(root);
+    root.position.set(at.x, RC.car.groundHeight(at.x, at.z), at.z);
+    root.rotation.y = yaw;
+    root.userData.weaponTarget = 'person';
+    root.userData.crewId = crew.id;
+    var shadow = RC.player.makeContactShadow(0.95);
+    shadow.name = 'crew-contact-shadow';
+    RC.core.scene.add(root, shadow);
+    var m = { root: root, rig: rig, gait: RC.gait.make(rig, root),
+      weapon: armed ? RC.models.crewWeapon(root, rig) : null, shadow: shadow };
+    m.unregister = RC.pedestrians.registerActor(root, rig, m.gait, function () {
+      if (stopPose) stopPose();
+      if (m.weapon) m.weapon.stop();
+    });
+    return m;
+  }
+
+  function updateShadow(m) {
+    var feet = m.gait.feet, p = m.root.position;
+    if (m.root.userData.shotDown) {
+      m.shadow.position.set(p.x, RC.car.groundHeight(p.x, p.z) + 0.015, p.z);
+    } else {
+      m.shadow.position.set((feet[0].x + feet[1].x) / 2, p.y + 0.015,
+        (feet[0].z + feet[1].z) / 2);
+    }
+  }
+
+  function removeMember(m) {
+    m.unregister();
+    RC.pedestrians.disposeWalker(m.root);
+    RC.core.scene.remove(m.shadow);
+    m.shadow.geometry.dispose();
+    m.shadow.material.dispose();
+  }
+
   function spawn(crew, spot, index) {
     var members = [];
+    function stopPose() { group.idle.stop(); }
     for (var i = 0; i < 3; i++) {
       var look = crew.looks[(index * 3 + i) % crew.looks.length];
-      var root = RC.models.characters.pedestrian(look.model);
-      RC.pedestrians.dress(root, look);
-      var rig = RC.pedestrians.rigWalker(root);
       var yaw = spot.heading + i * 2 * Math.PI / 3;
-      var x = spot.x + Math.sin(yaw) * 1.25, z = spot.z + Math.cos(yaw) * 1.25;
-      root.position.set(x, RC.car.groundHeight(x, z), z);
-      root.rotation.y = yaw;
-      root.userData.weaponTarget = 'person';
-      root.userData.crewId = crew.id;
-      var shadow = RC.player.makeContactShadow(0.95);
-      shadow.name = 'crew-contact-shadow';
-      RC.core.scene.add(root, shadow);
-      members.push({ root: root, rig: rig, gait: RC.gait.make(rig, root),
-        weapon: i < 2 ? RC.models.crewWeapon(root, rig) : null, shadow: shadow,
-        home: root.position.clone(), path: [], refuge: null, timer: 0 });
+      var at = { x: spot.x + Math.sin(yaw) * 1.25, z: spot.z + Math.cos(yaw) * 1.25 };
+      var m = makeMember(crew, look, at, yaw, i < 2, stopPose);
+      m.home = m.root.position.clone();
+      m.path = [];
+      members.push(m);
     }
     var group = { crew: crew, members: members, idle: RC.crewIdle.make(members),
       cursor: RC.crewThreats.latest, target: null, quiet: 0, returning: false };
-    members.forEach(function (m) {
-      m.unregister = RC.pedestrians.registerActor(m.root, m.rig, m.gait, function () {
-        group.idle.stop();
-        if (m.weapon) m.weapon.stop();
-      });
-    });
     return group;
   }
 
   function remove(group) {
     group.idle.stop();
-    group.members.forEach(function (m) {
-      m.unregister();
-      RC.pedestrians.disposeWalker(m.root);
-      RC.core.scene.remove(m.shadow);
-      m.shadow.geometry.dispose();
-      m.shadow.material.dispose();
-    });
+    group.members.forEach(removeMember);
   }
 
   function reset() {
@@ -171,10 +189,7 @@ RC.gangs = (function () {
       if (!m.down && m.root.userData.shotDown) {
         m.down = changed = true;
       }
-      if (m.down) {
-        var p = m.root.position;
-        m.shadow.position.set(p.x, RC.car.groundHeight(p.x, p.z) + 0.015, p.z);
-      }
+      if (m.down) updateShadow(m);
     });
     var live = group.members.filter(function (m) { return !m.down; });
     if (group.returning && live.every(function (m) { return !m.path.length; })) {
@@ -190,9 +205,7 @@ RC.gangs = (function () {
         m.weapon.update(dt, firing ? 'aim' : aim ? 'ready' : 'holster', firing ? aim : null);
         RC.crewFire.update(dt, m.root, m.weapon, firing ? group.target : null, aim);
       }
-      var feet = m.gait.feet;
-      m.shadow.position.set((feet[0].x + feet[1].x) / 2, m.root.position.y + 0.015,
-        (feet[0].z + feet[1].z) / 2);
+      updateShadow(m);
     });
   }
 
@@ -213,5 +226,6 @@ RC.gangs = (function () {
     groups.forEach(function (group) { step(group, dt); });
   }
 
-  return { reset: reset, update: update };
+  return { reset: reset, update: update, makeMember: makeMember,
+    removeMember: removeMember, updateShadow: updateShadow };
 })();
