@@ -1590,6 +1590,12 @@ RC.weapons = (function () {
        clears the hold on release; the poll is the safety for a missed
        keyup (window blur) */
     if (fireHoldUntilRelease && !down) fireHoldUntilRelease = false;
+    /* at the wheel Space is the handbrake: it is no shot, not even when
+       it is still held on getting out */
+    if (RC.player.state.mode === 'driving') {
+      fireLatched = false;
+      if (down) fireHoldUntilRelease = true;
+    }
     if (!fireHoldUntilRelease && ((down && !prevFireDown) || fireLatched)) fireInput();
     prevFireDown = down;
     fireLatched = false;

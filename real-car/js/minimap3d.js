@@ -639,8 +639,9 @@ RC.minimap3d = (function () {
       var center = dart.position;
       function distance(p) { return Math.hypot(p.x - center.x, p.z - center.z); }
       destinations().slice().sort(function (a, b) { return distance(a) - distance(b); }).forEach(function (place) {
-        var row = document.createElement('div');
-        row.style.cssText = 'display:flex;align-items:center;gap:4px;padding:4px 3px;white-space:nowrap';
+        var row = document.createElement('button');
+        row.onclick = function () { choose(place); };
+        row.style.cssText = 'display:flex;align-items:center;gap:4px;padding:7px 3px;white-space:nowrap;background:none;border:none;color:white;font:inherit;cursor:pointer';
         var icon = document.createElement('canvas');
         icon.width = icon.height = 48;
         icon.style.width = icon.style.height = '18px';
@@ -743,7 +744,179 @@ RC.minimap3d = (function () {
       });
   }
 
-  function drawPlaces(center) {
+  var street, host, bar, caption, clearPin, hits = [];
+
+  function distanceLabel(p) {
+    var d = Math.hypot(p.x - dart.position.x, p.z - dart.position.z);
+    return d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km';
+  }
+
+  function mark(ctx, x, y, angle) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle || 0);
+    ctx.beginPath();
+    if (angle == null) ctx.arc(0, 0, 7, 0, Math.PI * 2);
+    else {
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-6, -6);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-6, 6);
+      ctx.closePath();
+    }
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#160c23';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.strokeStyle = 'white';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#ff1675';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function compactPin(center, heading) {
+    var t = RC.satnav.state.target;
+    var title = t ? '◆ ' + distanceLabel(t) : 'Map · N';
+    if (launcher && launcher.textContent !== title) {
+      launcher.textContent = title;
+      launcher.style.color = t ? '#ff99ca' : '';
+      launcher.style.fontSize = t ? '11px' : '';
+    }
+    if (!t) return;
+    var p = screenPoint(t), x = p && p.x, y = p && p.y, angle;
+    if (!p || x < 10 || y < 10 || x > lastW - 10 || y > lastH - 10 || !fits(x, y, 8, 8)) {
+      var dx = t.x - center.x, dz = t.z - center.z;
+      angle = Math.atan2(dz, dx) + heading;
+      var u = Math.cos(angle), v = Math.sin(angle);
+      var k = Math.min((lastW / 2 - 10) / Math.abs(u), (lastH / 2 - 10) / Math.abs(v));
+      x = lastW / 2 + k * u;
+      y = lastH / 2 + k * v;
+    }
+    occupied.push({ x: x, y: y, w: 10, h: 10 });
+    mark(ink, x, y, angle);
+  }
+
+  function drawStreet(ctx, view) {
+    var t = RC.satnav.state.target;
+    var title = t ? t.name + ' · ' + distanceLabel(t) : 'Tap to set a pin';
+    if (caption.textContent !== title) caption.textContent = title;
+    clearPin.hidden = !t;
+    var mission = missionMarker();
+    if (markerIsActive(mission)) {
+      var goal = view.project(mission);
+      ctx.beginPath();
+      ctx.arc(goal.x, goal.y, 13, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ffdb47';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    if (RC.satnav.state.status === 'driving') RC.satnavRoute.draw(ctx, view);
+    hits.length = 0;
+    var player = view.project(dart.position);
+    var boxes = [{ x: player.x, y: player.y, w: 13, h: 14 }];
+    function free(x, y, w, h) {
+      return x >= w && y >= h && x + w < view.width - 56 && y + h < view.height &&
+        !(x - w < 105 && y + h > view.height - 37) &&
+        !boxes.some(function (b) { return Math.abs(x - b.x) < w + b.w && Math.abs(y - b.y) < h + b.h; });
+    }
+    if (t) {
+      var pin = view.project(t);
+      if (Math.hypot(pin.x - player.x, pin.y - player.y) < 20) {
+        // The map draws the player last. Keep the pin visible around it.
+        ctx.beginPath();
+        ctx.arc(pin.x, pin.y, 18, 0, Math.PI * 2);
+        ctx.strokeStyle = 'white';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        ctx.strokeStyle = '#ff1675';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+      /* the route has its own flag there */
+      } else if (RC.satnav.state.status !== 'driving') mark(ctx, pin.x, pin.y);
+      boxes.push({ x: pin.x, y: pin.y, w: 11, h: 11 });
+    }
+    destinations().forEach(function (place) {
+      if (t && t.id === place.id) return;
+      var p = view.project(place);
+      if (!free(p.x, p.y, 11, 11)) return;
+      ctx.drawImage(badge(place.kind), p.x - 11, p.y - 11, 22, 22);
+      p.place = place;
+      p.w = p.h = 11;
+      boxes.push(p);
+      hits.push(p);
+    });
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    hits.forEach(function (p) {
+      var w = Math.ceil(ctx.measureText(p.place.name).width / 2) + 4;
+      [[w + 14, 0], [-w - 14, 0], [0, 25], [0, -25]].some(function (offset) {
+        var x = p.x + offset[0], y = p.y + offset[1];
+        if (!free(x, y, w, 9)) return false;
+        boxes.push({ x: x, y: y, w: w, h: 9 });
+        ctx.fillStyle = '#091629';
+        ctx.fillRect(x - w, y - 9, w * 2, 18);
+        ctx.fillStyle = 'white';
+        ctx.fillText(p.place.name, x, y);
+        p.label = { x: x, y: y, w: w };
+        return true;
+      });
+    });
+  }
+
+  function choose(place) {
+    if (place) RC.satnav.start(place);
+    else RC.satnav.stop();
+    if (!key.hidden) keyButton.onclick();
+    if (place) fitRoute(place);
+    else street.draw();
+  }
+
+  /* him, the place and the whole way there, which may go round by far */
+  function fitRoute(target) {
+    var route = RC.satnav.state.route;
+    street.fit([dart.position, target].concat(route ? route.points : []));
+  }
+
+  function tapStreet(point, pixel) {
+    var t = RC.satnav.state.target;
+    if (t) {
+      var pin = street.project(t);
+      if (Math.hypot(pin.x - pixel.x, pin.y - pixel.y) < 14) return choose(null);
+    }
+    var hit = hits.find(function (p) {
+      var dx = Math.abs(p.x - pixel.x);
+      return Math.hypot(dx, p.y - pixel.y) < 13 ||
+        (p.label && Math.abs(p.label.x - pixel.x) < p.label.w && Math.abs(p.label.y - pixel.y) < 9);
+    });
+    choose(hit ? hit.place : { x: point.x, z: point.z, name: 'Map pin' });
+  }
+
+  function buildStreet(panel) {
+    host = document.createElement('div');
+    host.style.cssText = 'position:absolute;pointer-events:auto';
+    panel.insertBefore(host, key);
+    bar = document.createElement('div');
+    bar.style.cssText = 'align-items:center;gap:6px;font:bold 12px sans-serif;color:white';
+    caption = document.createElement('span');
+    caption.style.cssText = 'flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    bar.appendChild(caption);
+    function control(text, action) {
+      var b = document.createElement('button');
+      b.style.cssText = 'pointer-events:auto;border:0;background:#254868;color:white;font:inherit;padding:10px;border-radius:6px';
+      b.textContent = text;
+      b.onclick = action;
+      bar.appendChild(b);
+      return b;
+    }
+    clearPin = control('Clear', function () { choose(null); });
+    control('Done', collapse);
+    panel.appendChild(bar);
+  }
+
+  function drawPlaces(center, heading) {
     ink.clearRect(0, 0, lastW, lastH);
     if (!key.hidden) {
       /* the buttons round it change when he gets out of the car */
@@ -766,6 +939,7 @@ RC.minimap3d = (function () {
       if (markerGroup.visible) reveal(markerGroup.position, 7);
       ink.restore();
     }
+    compactPin(center, heading);
     var small = lastH < 120;
     if (small) {      /* the Legend button's corner */
       occupied.push({ x: lastW - 28, y: 4, w: 32, h: 12 });
@@ -837,6 +1011,10 @@ RC.minimap3d = (function () {
     overlay.style.top = canvas.offsetTop + 'px';
     overlay.style.width = w + 'px';
     overlay.style.height = h + 'px';
+    host.style.left = overlay.style.left;
+    host.style.top = overlay.style.top;
+    host.style.width = overlay.style.width;
+    host.style.height = overlay.style.height;
     layoutKey();
     camera.aspect = w / Math.max(1, h);
     camera.updateProjectionMatrix();
@@ -871,6 +1049,7 @@ RC.minimap3d = (function () {
     projected = new THREE.Vector3();
     panel.appendChild(edgeDot);
     buildKey(panel);
+    buildStreet(panel);
     buildStatics();
     bindExpand(panel);
     window.addEventListener('resize', function () { fit(); resize(); });
@@ -888,21 +1067,25 @@ RC.minimap3d = (function () {
     var panel = canvas.parentNode, style = panel.style;
     var phone = window.innerWidth < 761 || window.innerHeight <= 500;
     var w = expanded ? Math.min(440, window.innerWidth - 32) : phone ? 100 : 176;
-    var h = expanded ? Math.min(300, Math.round(window.innerHeight * 0.37)) : phone ? 62 : 110;
+    var h = expanded ? Math.min(330, Math.max(150, window.innerHeight * 0.5)) : phone ? 62 : 110;
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
     style.boxSizing = 'border-box';
     style.width = w + (phone ? 10 : 18) + 'px';
     style.position = expanded ? 'fixed' : '';
     style.left = expanded ? Math.round((window.innerWidth - w) / 2 - 9) + 'px' : '';
-    style.top = expanded ? '6px' : '';
+    style.top = expanded ? Math.min(82, Math.max(4, window.innerHeight - h - 74)) + 'px' : '';
     style.right = style.bottom = expanded ? 'auto' : '';
     style.zIndex = expanded ? 30 : '';
     style.background = expanded ? '#0b1525' : '';
+    canvas.style.visibility = overlay.style.visibility = edgeDot.style.visibility = expanded ? 'hidden' : '';
+    host.hidden = !expanded;
+    bar.style.display = expanded ? 'flex' : 'none';
     keyButton.style.display = expanded ? 'flex' : 'none';
     /* the turn card stands aside while the map is open */
     document.body.classList.toggle('map-open', expanded);
     if (launcher) {
+      launcher.style.color = '';
       launcher.style.fontSize = expanded ? '13px' : '';
       launcher.textContent = expanded ? 'Plan a trip \u203a' : 'Map \u00b7 N';
       launcher.setAttribute('aria-label', expanded ? 'Plan a trip' : 'Enlarge the map');
@@ -911,9 +1094,19 @@ RC.minimap3d = (function () {
 
   function expand(on) {
     if (!on && !key.hidden) keyButton.onclick();
+    if (street) street.destroy();
+    street = null;
     expanded = on;
     fit();
     resize();
+    if (on) {
+      street = RC.satnavMap.mount(host, { draw: drawStreet, onTap: tapStreet });
+      var target = RC.satnav.state.target;
+      if (target) fitRoute(target);
+      else street.fit([dart.position].concat(destinations().filter(function (p) {
+        return p.kind !== 'airport';
+      })));
+    }
   }
 
   function collapse() {
@@ -988,6 +1181,12 @@ RC.minimap3d = (function () {
     var dt = Math.min(0.1, Math.max(0.001, (now - lastRender) / 1000));
     lastRender = now;
     if (canvas.clientWidth !== lastW || canvas.clientHeight !== lastH) resize();
+    if (street) {
+      dart.position.copy(st.pos);
+      if (key.hidden) street.draw();
+      else if (++keyAge > 20) layoutKey();
+      return true;
+    }
     if (!roadsBuilt) buildRoads();
     var heading = st.heading || 0;
     updateCamera(st.pos, heading, dt);
@@ -1009,7 +1208,7 @@ RC.minimap3d = (function () {
     else { markerGroup.visible = false; edgeDot.hidden = true; }
     renderer.render(scene, camera);
     reserve(st.pos, Math.max(10, lastH * 0.065));
-    drawPlaces(st.pos);
+    drawPlaces(st.pos, heading);
     return true;
   }
 
