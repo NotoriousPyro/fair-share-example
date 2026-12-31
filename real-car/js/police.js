@@ -3736,10 +3736,13 @@ RC.police = (function () {
   // from that particular officer's muzzle.
   var lastSight = new THREE.Vector3(), searching = false;
 
+  /* a car that is called off has stopped looking */
+  function looking(v) { return responding(v) && !v.standDown; }
+
   function pursuitPoint(pp) {
     var sight = RC.policeSight;
     if (sight.due(time)) {
-      sight.update(time, footOfficers.concat(cruisers.filter(responding), roadblocks,
+      sight.update(time, footOfficers.concat(cruisers.filter(looking), roadblocks,
         RC.airPursuit.units()),
         fireCruiser, fireOfficer, fireRig);
     }
