@@ -174,8 +174,8 @@ RC.data.introScenes = [
        lets corner sky through at the wide end of the band (the door
        cards close the cabin sides below the window line) */
     camera: {
-      pos: { x: -496.72, y: 1.1, z: -151.7 },
-      target: { x: -496.72, y: 0.7, z: -149.8 }
+      pos: { x: -496.72, y: 1.42, z: -151.7 },
+      target: { x: -496.72, y: 0.86, z: -149.8 }
     },
     /* wide screens: from the dashboard, inside the windshield frame, so
        the edges of the cutaway cockpit stay out of the picture */

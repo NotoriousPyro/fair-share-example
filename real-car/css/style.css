@@ -654,6 +654,20 @@ body.on-foot #btn-horn { display: none; }
   }
 }
 
+/* Short and upright, that leaves no width: under Handbrake and Horn, left
+   of Exit. */
+@media (max-height: 500px) and (max-width: 760px) and (orientation: portrait) {
+  body:not(.on-foot) #job-line {
+    left: 4px;
+    right: 80px;
+    top: calc(29vh + 125px);
+    bottom: auto;
+    padding: 2px 4px;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+}
+
 /* On foot the car pedals disappear and one movement stick takes over
    (hud.js builds it from the inputMap walkStick zone and drives the
    same touch flags the pedals drove). The stick lives in the .touch
