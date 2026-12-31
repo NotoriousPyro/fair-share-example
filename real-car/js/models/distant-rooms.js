@@ -117,7 +117,7 @@ RC.models.distantRooms = (function () {
   /* Light on the parts, and which rooms have a lamp on tonight. Heights are
      above the floor of the storey, which lies at y in the house. */
   function lit(parts, rooms, y, random) {
-    rooms.forEach(function (r) { r.on = random() < LIT; });
+    rooms.forEach(function (r) { r.on = !random || random() < LIT; });
     parts.forEach(function (p) {
       RC.models.interiors.light(p, rooms);
       for (var i = 0; i < p.pos.length; i += 3) {
@@ -149,7 +149,7 @@ RC.models.distantRooms = (function () {
   }
 
   /* One storey of a street house, from the parts of its real rooms. */
-  function storey(plan, k, random) {
+  function storey(plan, k) {
     var X = plan.outline[1][0], Z = plan.front.z, s = workshop();
     var up = RC.models.upperRooms.build(plan, k, function (x, y, z, w, h, d, css, round) {
       /* nobody sees the seams of the boards, or what lies in the facade */
@@ -175,7 +175,7 @@ RC.models.distantRooms = (function () {
       var side = Math.abs(w[0]) > X - 0.01, nx = side ? Math.sign(w[0]) : 0, nz = side ? 0 : Math.sign(w[1]);
       opening(RC.models.interiors.roomAt(rooms, w[0], w[1]), w[0], w[1], w[2] / 3, w[3], w[4], nx, nz);
     });
-    return lit(s.parts, rooms, data.floorY, random);
+    return lit(s.parts, rooms, data.floorY);
   }
 
   /* A room under the roof, or the garage: what the pane shows of it. */
@@ -232,13 +232,21 @@ RC.models.distantRooms = (function () {
       var g = m.geometry.parameters;
       s.put(cube(g.width, g.height, g.depth), m.position.x, m.position.y, m.position.z, { css: '#cfccc4', glow: 0.5 });
     });
-    var ground = lit(s.parts, rooms, plan.floorY, random);
-    for (var k = 1; plan.stairs && k < plan.stairs.levels.length; k++) upper = upper.concat(storey(plan, k, random));
-    (lofts || []).forEach(function (o) { upper = upper.concat(loft(o, random)); });
-    var geo = shape(ground.concat(upper)), count = 0;
-    ground.forEach(function (p) { count += p.idx.length; });
-    geo.addGroup(0, count, 0);
-    geo.addGroup(count, geo.index.count - count, 1);
+    /* Match the lamps in furnished rooms. Only garages and dormers have
+       their own lighting and no detailed replacement. Keep their indices
+       between the two floors so any combination is one draw range. */
+    var ground = lit(s.parts, rooms, plan.floorY), extra = [];
+    for (var k = 1; plan.stairs && k < plan.stairs.levels.length; k++) upper = upper.concat(storey(plan, k));
+    (lofts || []).forEach(function (o) { extra = extra.concat(loft(o, random)); });
+    var geo = shape(ground.concat(extra, upper)), count = 0;
+    function group(parts, index) {
+      var start = count;
+      parts.forEach(function (p) { count += p.idx.length; });
+      if (count > start) geo.addGroup(start, count - start, index);
+    }
+    group(ground, 0);
+    group(extra, 2);
+    group(upper, 1);
     return geo;
   }
 
@@ -266,7 +274,7 @@ RC.models.distantRooms = (function () {
       /* the groups stay right when a ruin cuts the shapes (building-damage.js) */
       var from = Infinity, to = 0;
       mesh.geometry.groups.forEach(function (g) {
-        if (!(g.materialIndex ? upper : ground)) return;
+        if ((g.materialIndex === 0 && !ground) || (g.materialIndex === 1 && !upper)) return;
         from = Math.min(from, g.start);
         to = Math.max(to, g.start + g.count);
       });
