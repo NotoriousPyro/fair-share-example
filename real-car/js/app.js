@@ -404,6 +404,7 @@ RC.app = (function () {
 
   function setState(s) {
     if (s !== 'play') RC.emergencyLighting.clear();
+    if (s !== 'play' && RC.car.hideFireWarning) RC.car.hideFireWarning();
     if (introActive && s !== 'intro' && s !== 'pause' &&
         RC.intro && typeof RC.intro.stop === 'function') {
       introActive = false;
