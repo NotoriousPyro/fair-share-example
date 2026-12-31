@@ -31,6 +31,9 @@ RC.satnavMap = (function () {
     var map = { canvas: canvas, project: project, unproject: unproject, fit: fit,
       recenter: recenter, draw: draw, destroy: destroy };
     var roads = RC.world.roadSegments, network = [];
+    var drives = (RC.data.serviceDrives || []).map(function (row) {
+      return { mouth: RC.models.serviceDrive.plan(row), end: row.lot };
+    });
     roads.forEach(function (s) {
       network.push({ x: s.ax, z: s.az }, { x: s.bx, z: s.bz });
     });
@@ -130,6 +133,16 @@ RC.satnavMap = (function () {
       ctx.lineCap = 'round';
       // Paint all borders first so they never cut across a joining ramp.
       [true, false].forEach(function (outline) {
+        drives.forEach(function (drive) {
+          if (!drive.mouth) return;
+          var a = project(drive.mouth), b = project(drive.end);
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle = outline ? '#081824' : colors.street;
+          ctx.lineWidth = Math.max(2, drive.mouth.width * map.scale) + (outline ? 2 : 0);
+          ctx.stroke();
+        });
         Object.keys(colors).forEach(function (kind) {
           ctx.beginPath();
           roads.forEach(function (s) {
