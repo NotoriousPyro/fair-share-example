@@ -771,6 +771,18 @@ body.inside-home .hud > .shop-msg { top: 25%; }
   }
 }
 
+/* Keep the weapon buttons in their usual place. Stack the pickup
+   confirmation above two lines of loot and alarm text, clear of Aim. */
+@media (max-width: 760px) and (orientation: portrait) {
+  body.inside-home .burglary-msg,
+  body.inside-home .hud > .shop-msg {
+    left: 25%; right: 25%;
+    max-width: 50%;
+  }
+  body.inside-home .burglary-msg { bottom: calc(26% + 8px); }
+  body.inside-home .hud > .shop-msg { bottom: calc(26% + 64px); }
+}
+
 /* Trip planner */
 .minimap button.minimap-title, .minimap-canvas {
   pointer-events: auto;

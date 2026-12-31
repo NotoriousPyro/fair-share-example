@@ -221,6 +221,7 @@ RC.homes = (function () {
       if (home.inside) home.inside.visible = false;
     });
     swing = active = waiting = null;
+    if (RC.interiorDoors) RC.interiorDoors.reset();
   }
 
   function action(pos) {
@@ -228,7 +229,9 @@ RC.homes = (function () {
     var home = active || nearest(pos.x, pos.z, 12);
     if (!home) return null;
     var at = toHome(home, pos.x, pos.z);
-    if (Math.abs(at.x - home.front.x) > 1.1 || Math.abs(at.z - home.front.z) > REACH) return null;
+    if (Math.abs(at.x - home.front.x) > 1.1 || Math.abs(at.z - home.front.z) > REACH) {
+      return active && RC.interiorDoors ? RC.interiorDoors.action(active, pos) : null;
+    }
     var open = swing && swing.home === home ? swing.to > 0 :
       home.stuck != null ? home.stuck > 0 : door(home).angle > door(home).maxAngle / 2;
     return {
@@ -362,6 +365,7 @@ RC.homes = (function () {
     if (playing) swingDoor();
     if (waiting && (!ps || ps.mode !== 'foot' || RC.player.down)) waiting = null;
     active = ps && ps.mode === 'foot' && ps.pos ? locate(ps.pos.x, ps.pos.z) : null;
+    if (RC.interiorDoors) RC.interiorDoors.update(active);
     if (ps && !RC.player.down && playing) {
       var pos = ps.mode === 'foot' ? ps.pos : RC.car.state.pos;
       var home = active || waiting;
