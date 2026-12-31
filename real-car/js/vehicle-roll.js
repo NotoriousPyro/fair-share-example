@@ -17,7 +17,8 @@
  * input.latVel and input.hit its sideways speed and contact change (m/s),
  * input.lean the sprung body roll (rad), input.rise the kerb height met
  * by the leading wheels (m). pose(mesh, pos, heading) places the mesh.
- * update(dt) settles the ones left behind. recover() turns the driven one
+ * update(dt) settles the ones left behind. lie(mesh) is what a tipped one
+ * covers. recover() turns the driven one
  * back; base(mesh) is where a tipped one stands {x, z, h};
  * move(from, to) hands the attitude to another mesh; clear() for a new
  * round. state.angle: rad about the edge, 0..π; state.side: +1 right,
@@ -28,7 +29,7 @@ RC.vehicleRoll = (function () {
 
   var G = 9.81, FLAT = Math.PI / 2;
   var bodies = [], cur = null;
-  var state = { offX: 0, offY: 0, angle: 0, side: 1, unload: 0, landed: 0, latKept: 1, rate: 0 };
+  var state = { mid: 0, offX: 0, offY: 0, angle: 0, side: 1, unload: 0, landed: 0, latKept: 1, rate: 0 };
 
   function find(mesh) {
     for (var i = 0; i < bodies.length; i++) if (bodies[i].mesh === mesh) return bodies[i];
@@ -91,6 +92,8 @@ RC.vehicleRoll = (function () {
     state.rate = b ? b.rate : 0;
     state.offX = b ? b.offX : 0;
     state.offY = b ? b.offY : 0;
+    /* the middle of the body, for the camera */
+    state.mid = b ? b.offX + b.side * b.tall / 2 * Math.sin(b.angle) : 0;
     if (!b) state.unload = state.landed = 0;
   }
 
@@ -134,6 +137,17 @@ RC.vehicleRoll = (function () {
   function base(mesh) {
     var b = find(mesh);
     return b && b.posed ? { x: b.x, z: b.z, h: b.h } : null;
+  }
+
+  /* How a vehicle that lies on its side or roof covers the road: off, the
+     middle of what shows, in metres to the right of where it stands, and
+     half its width there. Null while it is still on its wheels. */
+  function lie(mesh) {
+    var b = find(mesh);
+    if (!b || b.angle <= 0.8) return null;
+    var sin = Math.sin(b.angle), shift = b.side * b.tall / 2 * sin;
+    return { off: b.offX + shift, shift: shift,
+      half: (b.half - 0.1) * Math.abs(Math.cos(b.angle)) + b.tall / 2 * sin };
   }
 
   function recover() {
@@ -291,5 +305,5 @@ RC.vehicleRoll = (function () {
   }
 
   return { reset: reset, step: step, pose: pose, update: update, recover: recover,
-    base: base, move: move, clear: clear, state: state };
+    base: base, lie: lie, move: move, clear: clear, state: state };
 })();

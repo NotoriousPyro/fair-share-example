@@ -3304,7 +3304,7 @@ RC.car = (function () {
       }
     }
     var lying = canTip && driving && RC.vehicleRoll.state.angle > 0.8 && state.groundSpeed < 1 &&
-      !(RC.player && RC.player.state && RC.player.state.mode === 'foot');
+      !(RC.arrest && RC.arrest.active) && !(RC.player && RC.player.state && RC.player.state.mode === 'foot');
     offerRecovery(lying);
 
     /* Road car pivots combine steer and spin in YXZ. The own sedan

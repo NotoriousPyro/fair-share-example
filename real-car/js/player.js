@@ -375,9 +375,10 @@ RC.player = (function () {
       if (!mesh || !mesh.visible || !mesh.parent) return;
       var p = mesh.position, size = mesh.userData.size;
       if (Math.abs(p.x - pos.x) > 12 || Math.abs(p.z - pos.z) > 12) return;
-      var yaw = mesh.rotation.y;
-      slide(p.x, p.z, Math.cos(yaw), Math.sin(yaw), size ? size.x / 2 : 0.9,
-        size ? size.z / 2 : 2.25, car);
+      var yaw = mesh.rotation.y, lie = RC.vehicleRoll.lie(mesh);
+      var shift = lie ? lie.shift : 0;
+      slide(p.x + Math.cos(yaw) * shift, p.z - Math.sin(yaw) * shift, Math.cos(yaw), Math.sin(yaw),
+        lie ? lie.half : size ? size.x / 2 : 0.9, size ? size.z / 2 : 2.25, car);
     }
     function fleet(v) { vehicle(v.mesh, v); }
     /* The physics index includes parked cars and the mission ambulance.
@@ -1145,6 +1146,10 @@ RC.player = (function () {
     var cx = car && car.pos ? car.pos.x : state.pos.x;
     var cz = car && car.pos ? car.pos.z : state.pos.z;
     var h = car ? car.heading : state.heading;
+    /* out of a car that lies over: beside the body, not inside it */
+    var lie = RC.vehicleRoll.lie((state.car && state.car.mesh) || RC.car.mesh);
+    var out = lie ? lie.half + 0.6 : EXIT_SIDE;
+    var mid = lie ? lie.off : 0;
     if (car && car.pos && RC.car && typeof RC.car.reset === 'function') {
       /* leave the car parked cleanly where it stands: stopped, at
          idle, wheels straight, so the HUD reads zero beside it */
@@ -1180,7 +1185,8 @@ RC.player = (function () {
     if (!state.pos) state.pos = new THREE.Vector3();
     /* out on the driver's side, or on the other when a wall is there */
     var door = (side === 1 ? [1, -1] : [-1, 1]).map(function (s) {
-      var spot = { x: cx + s * Math.cos(h) * EXIT_SIDE, z: cz - s * Math.sin(h) * EXIT_SIDE };
+      var x = mid + s * out;
+      var spot = { x: cx + Math.cos(h) * x, z: cz - Math.sin(h) * x };
       var free = { x: spot.x, z: spot.z };
       stopAtWalls({ x: cx, z: cz }, free);
       free.off = Math.hypot(free.x - spot.x, free.z - spot.z);
