@@ -4,6 +4,7 @@
  * lets each go in turn and tumble, and batches them again once they lie.
  *
  * RC.roofDebris.cells(bounds)          boxes [x0,x1,y0,y1,z0,z1] to cut along
+ * RC.roofDebris.sheets(geo, place)     slopes and walls of a panel, apart
  * RC.roofDebris.timbers(bay, ys)       rafters and boards: [{ geo, flat }]
  * RC.roofDebris.wood()                 their material
  * RC.roofDebris.gather(parts, to)      which of them fall as one
@@ -15,6 +16,7 @@ RC.roofDebris = (function () {
   'use strict';
 
   var PANEL = 1.6, MOST = 64;      /* m across; panels of one roof surface */
+  var HAIR = 0.003;
   var BUSY = 90;                   /* pieces falling apart from each other */
   var BOUNCE = 0.28;               /* s a landed piece takes to settle */
   var timber = null, seed = 7;
@@ -28,18 +30,78 @@ RC.roofDebris = (function () {
     var w = bounds.max.x - bounds.min.x, d = bounds.max.z - bounds.min.z;
     var size = Math.max(PANEL, Math.sqrt(w * d / MOST));
     var nx = Math.max(1, Math.round(w / size)), nz = Math.max(1, Math.round(d / size));
-    if (nx * nz < 2) return [];
+    var h = bounds.max.y - bounds.min.y, ny = h > 2.6 ? Math.round(h / 2) : 1;
+    if (nx * nz * ny < 2) return [];
     var list = [];
     for (var i = 0; i < nx; i++) {
       for (var j = 0; j < nz; j++) {
         /* joints are not in one line: every other row is offset */
         var shift = j % 2 ? w / nx * 0.3 : 0;
+        /* reaching a hair past the joint: a face lying in it is in no box
+           otherwise, and all of those stay behind as one great frame */
         list.push([i ? bounds.min.x + w * i / nx + shift : -999,
-          i < nx - 1 ? bounds.min.x + w * (i + 1) / nx + shift : 999, -999, 999,
-          j ? bounds.min.z + d * j / nz : -999, j < nz - 1 ? bounds.min.z + d * (j + 1) / nz : 999]);
+          i < nx - 1 ? bounds.min.x + w * (i + 1) / nx + shift + HAIR : 999, -999, 999,
+          j ? bounds.min.z + d * j / nz : -999, j < nz - 1 ? bounds.min.z + d * (j + 1) / nz + HAIR : 999]);
+        /* a gable is high: it breaks across too */
+        var whole = list.pop();
+        for (var k = 0; k < ny; k++) {
+          var part = whole.slice();
+          if (k) part[2] = bounds.min.y + h * k / ny;
+          if (k < ny - 1) part[3] = bounds.min.y + h * (k + 1) / ny + HAIR;
+          list.push(part);
+        }
       }
     }
     return list;
+  }
+
+  var corners = null;
+  /* which way triangle t lies: 0 floor or slope, 1 a wall across x, 2 across z */
+  function lie(geo, t, place) {
+    corners = corners || [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    var p = geo.attributes.position, a = corners[0], b = corners[1], c = corners[2];
+    for (var k = 0; k < 3; k++) corners[k].fromBufferAttribute(p, t + k).applyMatrix4(place);
+    var n = b.sub(a).cross(c.sub(a));
+    if (Math.abs(n.y) >= n.length() * 0.5) return 0;
+    return Math.abs(n.x) >= Math.abs(n.z) ? 1 : 2;
+  }
+
+  /* A panel with a gable and the slope over it cannot lie down as one: give
+     each way it faces a sheet of its own. Small things stay whole.
+     place: the geometry in the building's own coordinates */
+  function sheets(geo, place) {
+    geo.computeBoundingBox();
+    var size = geo.boundingBox.getSize(new THREE.Vector3());
+    if (Math.max(size.x, size.y, size.z) < 1.2) return [geo];
+    var count = geo.attributes.position.count, sets = [[], [], []];
+    var groups = geo.groups.length ? geo.groups : [{ start: 0, count: count, materialIndex: 0 }];
+    groups.forEach(function (g) {
+      for (var t = g.start; t + 2 < Math.min(count, g.start + g.count); t += 3) {
+        sets[lie(geo, t, place)].push({ t: t, material: g.materialIndex });
+      }
+    });
+    sets = sets.filter(function (set) { return set.length; });
+    if (sets.length < 2) return [geo];
+    var out = sets.map(function (set) {
+      var part = new THREE.BufferGeometry();
+      Object.keys(geo.attributes).forEach(function (name) {
+        var a = geo.attributes[name], n = a.itemSize, array = new Float32Array(set.length * 3 * n);
+        set.forEach(function (tri, i) {
+          array.set(a.array.subarray(tri.t * n, (tri.t + 3) * n), i * 3 * n);
+        });
+        part.setAttribute(name, new THREE.BufferAttribute(array, n));
+      });
+      if (geo.groups.length) {
+        for (var from = 0, i = 1; i <= set.length; i++) {
+          if (i < set.length && set[i].material === set[from].material) continue;
+          part.addGroup(from * 3, (i - from) * 3, set[from].material);
+          from = i;
+        }
+      }
+      return part;
+    });
+    geo.dispose();
+    return out;
   }
 
   /* In the building's own coordinates: two rafters under the roof, and at
@@ -98,10 +160,17 @@ RC.roofDebris = (function () {
       p.geo.computeBoundingBox();
       return p.geo.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(p.mesh.matrixWorld).applyMatrix4(to);
     });
+    /* only like lies with like: a pile of floor and wall would stay standing */
+    var place = new THREE.Matrix4(), ways = parts.map(function (p) {
+      place.multiplyMatrices(to, p.mesh.matrixWorld);
+      var tally = [0, 0, 0];
+      for (var t = 0; t + 2 < p.geo.attributes.position.count; t += 3) tally[lie(p.geo, t, place)]++;
+      return tally.indexOf(Math.max.apply(null, tally));
+    });
     for (var size = PANEL; ; size *= 1.4) {
       var piles = new Map();
       at.forEach(function (c, i) {
-        var key = [Math.floor(c.x / size), Math.floor(c.y / 2.7), Math.floor(c.z / size)].join();
+        var key = [Math.floor(c.x / size), Math.floor(c.y / 2.7), Math.floor(c.z / size), ways[i]].join();
         if (!piles.has(key)) piles.set(key, []);
         piles.get(key).push(parts[i]);
       });
@@ -121,7 +190,8 @@ RC.roofDebris = (function () {
         b.fromBufferAttribute(p, t + 1).applyMatrix4(m.matrix);
         c.fromBufferAttribute(p, t + 2).applyMatrix4(m.matrix);
         var n = b.sub(a).cross(c.sub(a));
-        if (n.y < 0) n.negate();
+        /* both faces of an upright sheet count the same way, or they cancel */
+        if (Math.abs(n.y) > n.length() * 0.1 ? n.y < 0 : n.dot(sum) < 0) n.negate();
         area += n.length();
         sum.add(n);
       }
@@ -235,5 +305,5 @@ RC.roofDebris = (function () {
     });
   }
 
-  return { backed: backed, gather: gather, cells: cells, timbers: timbers, wood: wood, piece: piece, step: step, batch: batch };
+  return { sheets: sheets, backed: backed, gather: gather, cells: cells, timbers: timbers, wood: wood, piece: piece, step: step, batch: batch };
 })();

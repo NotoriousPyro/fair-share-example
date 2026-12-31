@@ -1506,6 +1506,13 @@ RC.buildingDamage = (function () {
       if (rest.attributes.position.count) panels.push({ mesh: roof.mesh, geo: rest });
       else rest.dispose();
     }
+    var flat = [];
+    for (var whole of panels) {
+      var lies = new THREE.Matrix4().multiplyMatrices(toBody, whole.mesh.matrixWorld);
+      for (var sheet of RC.roofDebris.sheets(whole.geo, lies)) flat.push({ mesh: whole.mesh, geo: sheet });
+      yield;
+    }
+    panels = flat;
     for (var panel of panels) {
       if (panel.mesh.userData.undersideTint) RC.models.buildings.paintedColours(panel.geo);
       /* a sheet shows from below too while it turns over */

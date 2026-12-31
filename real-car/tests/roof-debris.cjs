@@ -69,6 +69,30 @@ assert.equal(RC.roofDebris.step(s, 3), true);
 assert.ok(g.position.y < 0.5);
 const flat = new THREE.Box3().setFromObject(g, true);
 assert.ok(flat.max.y - flat.min.y < 0.8, 'lies nearly flat, not squashed: ' + (flat.max.y - flat.min.y));
+/* a face lying in a joint is cut off with a panel, not left behind */
+const joint = RC.roofDebris.cells(sheet)[0];
+assert.ok(joint[1] > 8 / 5 && joint[5] > 6 / 4, 'panels reach a hair past their joints');
+/* a high gable breaks across too */
+assert.ok(RC.roofDebris.cells(new THREE.Box3(sheet.min, new THREE.Vector3(8, 4, 1))).some(c => c[2] > 0));
+
+/* a gable and a slope in one panel part, and the upright one lies down */
+const gable = new THREE.PlaneGeometry(2, 3).toNonIndexed(), slope = new THREE.PlaneGeometry(2, 2).toNonIndexed();
+slope.rotateX(-0.9);
+const joined = new THREE.BufferGeometry();
+['position', 'normal', 'uv'].forEach(n => joined.setAttribute(n, new THREE.BufferAttribute(
+  Float32Array.from([...gable.attributes[n].array, ...slope.attributes[n].array]), gable.attributes[n].itemSize)));
+const apart = RC.roofDebris.sheets(joined, new THREE.Matrix4());
+assert.equal(apart.length, 2);
+apart.forEach(geo => {
+  const one = new THREE.Group();
+  one.add(new THREE.Mesh(RC.roofDebris.backed(geo)));
+  one.position.y = 5;
+  const fall = RC.roofDebris.piece(one, 0, 0);
+  RC.roofDebris.step(fall, 4);
+  const lies = new THREE.Box3().setFromObject(one, true);
+  assert.ok(lies.max.y - lies.min.y < 1, 'lies flat: ' + (lies.max.y - lies.min.y));
+});
+
 /* what lies is not left in the pink that evens out the grass light on eaves */
 let pink = 0;
 left.forEach(g => g.traverse(o => {
