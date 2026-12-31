@@ -53,8 +53,16 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   stroke: rgba(4, 10, 16, 0.85);
   stroke-width: 2.5px;
 }
-.speedo-needle { stroke: #ffd54a; stroke-width: 3; stroke-linecap: round; }
-.speedo-hub { fill: #ffd54a; }
+.speedo-face { fill: rgba(5, 12, 20, 0.62); }
+.speedo-face.compact, .speedo.compact .speedo-face.full, .speedo.compact .speedo-scale { display: none; }
+.speedo.compact .speedo-face.compact { display: inline; }
+.speedo .speed, .speedo .unit, .speedo .gear-main {
+  fill: white; text-anchor: middle; dominant-baseline: central;
+}
+.speedo .speed { font-size: 38px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.speedo .unit { font-size: 12px; fill: #b9cbd8; }
+.speedo .gear-label { font-size: 10px; fill: #b9cbd8; letter-spacing: 1px; }
+.speedo .gear { font-size: 19px; font-weight: 700; }
 /* Keep white lane markings from washing out the numbers without
    changing the measured dash size or moving the phone controls. */
 .readout {
@@ -67,16 +75,6 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   box-shadow: 0 0 0 4px var(--readout-bg);
   border-radius: 5px;
 }
-.speed-box { display: flex; align-items: baseline; gap: 5px; }
-.speed {
-  font-size: 32px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  min-width: 62px;
-  text-align: right;
-  line-height: 1;
-}
-.unit { font-size: 12px; opacity: 0.75; }
 .gear-box { display: flex; align-items: baseline; gap: 6px; }
 .gear-label {
   font-size: 11px;
@@ -405,8 +403,6 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
     .speedo { width: 138px; height: 108px; }
   }
   .readout { min-width: 58px; gap: 4px; }
-  .speed { font-size: 24px; min-width: 44px; }
-  .unit { font-size: 10px; }
   .gear-label { font-size: 9px; }
   .gear { font-size: 18px; }
   /* Phone cockpit view only: the DOM dash lives in the sky strip between
@@ -416,11 +412,8 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
      the dial and readout tighten up in this view only. Chase view,
      landscape and desktop keep their sizes. */
   body.cockpit-view .dash { gap: 4px; padding: 4px 6px; }
-  body.cockpit-view .speedo { width: 60px; height: 50px; }
+  body.cockpit-view .speedo { width: 68px; height: 68px; }
   body.cockpit-view .readout { min-width: 0; gap: 2px; }
-  body.cockpit-view .speed-box { gap: 3px; }
-  body.cockpit-view .speed { font-size: 19px; min-width: 34px; }
-  body.cockpit-view .unit { font-size: 9px; }
   body.cockpit-view .gear-box { gap: 4px; }
   body.cockpit-view .gear-label { font-size: 8px; }
   body.cockpit-view .gear { font-size: 15px; min-width: 16px; }
@@ -571,7 +564,6 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   /* compact readout: the four rows (speed, gear, ammo, cash) must stay
      clear of the Buy button above them on a 320px-high screen */
   .readout { gap: 2px; box-shadow: 0 0 0 2px var(--readout-bg); }
-  .speed { font-size: 20px; min-width: 38px; }
   .gear { font-size: 16px; }
   .gear-label { font-size: 8px; }
   .minimap {
@@ -620,9 +612,9 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
    driving instruments step aside — no speedo, speed or gear to read —
    and the phone Horn button hides (it drives nothing on foot; the
    Handbrake button relabels to Walk in hud.js). */
-body.on-foot .speedo,
-body.on-foot .speed-box,
-body.on-foot .gear-main { display: none; }
+body.on-foot .speedo { display: none; }
+/* no empty box when there is nothing to list beside the dial */
+.readout:not(:has(> .gear-box:not([style*="none"]))) { display: none; }
 body.on-foot #btn-horn { display: none; }
 /* Upright phones: ammo, cash and loot fit between Fire and the stick. */
 @media (max-width: 760px) and (min-height: 501px) {
@@ -979,7 +971,7 @@ body.touch-ui .hud .dash {
   transform: none !important; flex-direction: column; align-items: flex-start;
   gap: 2px; padding: 4px; max-width: calc(20vw / 0.75);
 }
-body.touch-ui .dash svg { display: none; }
+body.touch-ui .dash .speedo { width: 80px; height: 80px; flex: none; }
 @media (orientation: portrait) {
   body.touch-ui .hud .stars { left: 140px; right: 60px; padding: 3px 4px; gap: 1px; font-size: 10px; overflow: hidden; }
   body.touch-ui .hud .objective { top: 52px !important; left: 140px !important; right: 4px !important; bottom: auto; transform: none !important; max-width: none; font-size: 11px; padding: 4px 6px; }
