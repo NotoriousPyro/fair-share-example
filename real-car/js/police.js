@@ -299,6 +299,11 @@ RC.police = (function () {
   /* Who the force is after: seat 1 is the player here, 2 to 4 friends in
      a LAN game. record keeps the stars of those it is not after just now. */
   var suspect = 1, record = {}, assaults = {}, caught = 0;
+  /* per seat: what of a search waits while the force is after another, and
+     when each was last seen */
+  var files = {}, seenAt = {}, turnedAt = 0, othersIn = 0;
+  var SEEN_FRESH = 0.7;    /* s after the last sighting it still is one */
+  var LOST_FOR = 3;        /* s out of sight before the force turns to another in view */
 
   function friend() {
     return suspect === 1 || !RC.lanPopulation ? null : RC.lanPopulation.suspect(suspect);
@@ -307,12 +312,29 @@ RC.police = (function () {
   function turnTo(seat) {
     if (seat === suspect) return;
     record[suspect] = state.wanted;
+    files[suspect] = { at: lastSight.clone(), timer: escapeTimer, wait: escapeWait,
+      near: state.escapeSeenNear };
     suspect = seat;
     searching = false;
     RC.policeSight.reset();
-    if (playerPos()) lastSight.copy(playerPos());
+    RC.policeSearch.seat(seat);
+    var file = files[seat];
     state.wanted = record[seat] || 0;
-    escapeTimer = 0; escapeWait = 0; state.escapeSeenNear = false; caught = 0;
+    /* where he was last seen, not where he is now */
+    if (file && state.wanted) lastSight.copy(file.at);
+    else if (playerPos()) lastSight.copy(playerPos());
+    escapeTimer = file ? file.timer : 0;
+    escapeWait = file ? file.wait : 0;
+    state.escapeSeenNear = !!file && file.near;
+    caught = 0;
+    turnedAt = time;
+  }
+
+  /* '' not wanted, 'investigate' not yet seen, 'chase' in sight, 'search' lost */
+  function mood(seat) {
+    if (!wantedOf(seat)) return '';
+    if (seenAt[seat] === undefined) return 'investigate';
+    return time - seenAt[seat] < SEEN_FRESH ? 'chase' : 'search';
   }
 
   function wantedOf(seat) { return seat === suspect ? state.wanted : record[seat] || 0; }
@@ -321,6 +343,9 @@ RC.police = (function () {
     if (suspect === seat) { setWanted(0); turnTo(1); }
     delete record[seat];
     delete assaults[seat];
+    delete files[seat];
+    delete seenAt[seat];
+    RC.policeSearch.forget(seat);
   }
 
   function onFoot() {
@@ -423,9 +448,9 @@ RC.police = (function () {
     state.wanted = v;
     if (v <= 0) { escapeTimer = 0; state.escapeSeenNear = false; escapeWait = 0; wary = false; quiet = 0; }
     /* a chase nobody reported: whoever saw it saw him as he is */
+    if (v <= 0) { RC.policeSearch.reset(); delete seenAt[suspect]; delete files[suspect]; }
     if (!friend()) {
-      if (v <= 0) RC.policeSearch.reset();
-      else if (!old && !RC.policeSearch.described()) RC.policeSearch.report(suspectCar());
+      if (v > 0 && !old && !RC.policeSearch.described()) RC.policeSearch.report(suspectCar());
     }
     if (officerHit) callBackup();
     else if (v > old) {
@@ -3203,8 +3228,7 @@ RC.police = (function () {
       escapeWait += dt;
       if (escapeWait < ESCAPE_ARRIVAL) { escapeTimer = 0; return; }
     }
-    /* a friend's sight is not traced here: distance has to do for him */
-    if (friend() ? !allFar : !searching) { escapeTimer = 0; return; }
+    if (!searching) { escapeTimer = 0; return; }
     escapeTimer += dt;
     if (escapeTimer >= need) {
       escapeTimer = 0;
@@ -3735,9 +3759,10 @@ RC.police = (function () {
     if (sight.due(time)) {
       sight.update(time, footOfficers.concat(cruisers.filter(looking), roadblocks,
         RC.airPursuit.units()),
-        fireCruiser, fireOfficer, fireRig);
+        fireCruiser, fireOfficer, fireRig, friend());
     }
-    if (!state.wanted || RC.player.down || RC.arrest.active) {
+    var away = !!friend();
+    if (!state.wanted || !away && (RC.player.down || RC.arrest.active)) {
       searching = state.searching = false;
       /* whoever has him in hand knows his face and his car */
       if (state.wanted && RC.arrest.active) {
@@ -3747,13 +3772,70 @@ RC.police = (function () {
       return lastSight.copy(pp);
     }
     searching = state.searching = !(sight.visible && RC.policeSearch.observe({
-      time: time, car: suspectCar(), at: sight.lastSeen, obvious: threatActive(),
+      /* a friend's car is not drawn here: seen is known */
+      time: time, car: away ? null : suspectCar(), at: sight.lastSeen, obvious: away || threatActive(),
       faceSeen: playerSpeed() < 1 && sight.cones.some(function (c) {
         return c.visible && c.eye.distanceTo(c.lastSeen) < FACE_NEAR;
       })
     }));
-    if (!searching) lastSight.copy(sight.lastSeen);
+    if (!searching) {
+      lastSight.copy(sight.lastSeen);
+      seenAt[suspect] = time;
+    }
     return lastSight;
+  }
+
+  /* Those the force is not after just now: their stars go while no unit sees
+     them, and one in view is taken up when the one chased is lost. */
+  function watchOthers(dt) {
+    othersIn += dt;
+    if (othersIn < 0.2) return;
+    var step = othersIn, inView = 0, units = null;
+    othersIn = 0;
+    Object.keys(record).forEach(function (key) {
+      var seat = Number(key), stars = record[key];
+      if (seat === suspect || !stars) return;
+      var f = seat === 1 ? null : RC.lanPopulation && RC.lanPopulation.suspect(seat);
+      if (seat !== 1 && !f) return;
+      var ps = RC.player.state, foot = f ? f.foot : ps.mode === 'foot';
+      var pos = f ? f.pos : ps.mode !== 'driving' ? ps.pos : RC.car.state.pos;
+      var car = !f && !foot ? suspectCar() : null;
+      var point = pos.clone();
+      point.y += f && f.crouch ? 0.8 : foot ? 1.3 : 1;
+      units = units || footOfficers.concat(cruisers.filter(responding), roadblocks,
+        RC.airPursuit.units());
+      var seen = units.some(function (u) {
+        var root = u.onFoot ? u.root : u.mesh;
+        return !u.dead && !u.officerDown && !u.officerOut && !u.arresting &&
+          !(u.balance && u.balance.owns) && !!root && !!root.parent && root.visible &&
+          RC.policeSight.witness(u, point, f ? null : car || RC.car.mesh, 150);
+      });
+      var file = files[seat] || (files[seat] = { at: pos.clone(), timer: 0, wait: 0, near: false });
+      if (seen) {
+        RC.policeSearch.seat(seat);
+        seen = RC.policeSearch.observe({ time: time, car: car, at: pos, obvious: !!f, faceSeen: false });
+        RC.policeSearch.seat(suspect);
+      }
+      if (seen) {
+        seenAt[seat] = time;
+        file.at.copy(pos);
+        file.timer = 0;
+        inView = seat;
+        return;
+      }
+      file.timer += step;
+      var d = data();
+      if (file.timer < (d.response.escapeSeconds[stars - 1] || d.escapeTime || 15)) return;
+      file.timer = 0;
+      record[key] = stars - 1;
+      if (!record[key]) {
+        delete seenAt[seat];
+        delete files[seat];
+        RC.policeSearch.forget(seat);
+      }
+    });
+    if (inView && searching && !RC.arrest.active &&
+        time - Math.max(turnedAt, seenAt[suspect] || 0) > LOST_FOR) turnTo(inView);
   }
 
   function leaveDisabledCruisers() {
@@ -4273,6 +4355,7 @@ RC.police = (function () {
   }
 
   function respawn() {
+    turnTo(1);                /* he who was caught; friends stay wanted */
     releaseSignal();
     var pp = RC.app.getState() === 'dead' ? RC.player.state.pos : playerPos();
     var spot = nearestRespawn(pp);
@@ -4285,7 +4368,7 @@ RC.police = (function () {
     clearStreetShots();
     RC.policeDispatch.reset();
     state.wanted = 0;
-    suspect = 1; record = {}; assaults = {};
+    delete record[1]; delete assaults[1]; delete files[1]; delete seenAt[1];
     state.escapeSeenNear = false; escapeWait = 0;
     escapeTimer = 0;
     speedTimer = 0;
@@ -4346,7 +4429,7 @@ RC.police = (function () {
 
   function reset() {
     searching = state.searching = false;
-    RC.policeSearch.reset();
+    RC.policeSearch.clear();
     RC.policeSight.reset();
     lastSight.copy(playerPos() || new THREE.Vector3());
     releaseSignal();
@@ -4355,7 +4438,7 @@ RC.police = (function () {
     clearRoadblocks();
     RC.policeDispatch.reset();
     state.wanted = 0;
-    suspect = 1; record = {}; assaults = {};
+    suspect = 1; record = {}; assaults = {}; files = {}; seenAt = {}; turnedAt = 0;
     state.escapeSeenNear = false; escapeWait = 0;
     escapeTimer = 0;
     speedTimer = 0;
@@ -4400,7 +4483,7 @@ RC.police = (function () {
     clearAbandoned(pp);
     retireStoodDown();
     var actual = pp;
-    if (!away) pp = pursuitPoint(actual);
+    pp = pursuitPoint(actual);
     yielding(dt, actual);
     // A pause in firing is not an opening while the pistol is still raised.
     if (!friend() && lastMuzzle && state.wanted && !RC.player.down && RC.weapons.state.aiming) {
@@ -4428,8 +4511,12 @@ RC.police = (function () {
     flashLights();
     updateSiren(actual);
     updateEscape(dt, actual);
-    if (away) checkFriendBusted(dt, actual);
-    else {
+    watchOthers(dt);
+    if (away !== !!friend()) return sweepDead();   /* turned to another: from the next frame */
+    if (away) {
+      if (searching) caught = 0;
+      else checkFriendBusted(dt, actual);
+    } else {
       if (!searching) checkBusted(actual);
       watchStreetShots();
       updateReturnFire(dt, pp);
@@ -4450,7 +4537,7 @@ RC.police = (function () {
     respawn: respawn,
     respondToCrew: respondToCrew,
     leaveCover: leaveCover,
-    wantedOf: wantedOf, forget: forget, mirrorRoadblocks: mirrorRoadblocks,
+    wantedOf: wantedOf, mood: mood, forget: forget, mirrorRoadblocks: mirrorRoadblocks,
     stars: function () { return wantedOf(1); },
     threatActive: threatActive,
     armed: armed,

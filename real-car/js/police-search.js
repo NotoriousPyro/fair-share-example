@@ -2,7 +2,10 @@
  * he is out of sight.
  *
  * RC.policeSearch = { report(car), observe(sighting), known(car), described(),
- *                     next(unit, world), reset() }
+ *                     next(unit, world), reset(), seat(n), forget(n), clear() }
+ *
+ * In a LAN game each player has a file of his own: seat(n) takes out the one
+ * of seat n, and everything else is about the file that is out.
  *
  * A description is a car, a face, or both. car is the vehicle's mesh, or
  * null for somebody on foot. Only what was reported or seen goes in: a change
@@ -14,14 +17,37 @@ RC.policeSearch = (function () {
   var SWAP = 3, STEP = 8;      /* s and m: they watched him get out or in */
   var ARRIVED = 25;            /* m: a cruiser has looked at a place */
   var cars = new Set(), person = false, last = null, heading = null;
-  var visits = new WeakMap(), round = 0;
+  var visits = new WeakMap(), round = 0, rounds = 0;
+  var current = 1, shelf = {};   /* the files of the others */
 
   function reset() {
     cars = new Set();
     person = false;
     last = heading = null;
     visits = new WeakMap();
-    round++;
+    round = ++rounds;
+  }
+
+  function seat(n) {
+    if (n === current) return;
+    shelf[current] = { cars: cars, person: person, last: last, heading: heading,
+      visits: visits, round: round };
+    current = n;
+    var file = shelf[n];
+    if (!file) return reset();
+    cars = file.cars; person = file.person; last = file.last; heading = file.heading;
+    visits = file.visits; round = file.round;
+  }
+
+  function forget(n) {
+    if (n === current) reset();
+    delete shelf[n];
+  }
+
+  function clear() {
+    shelf = {};
+    current = 1;
+    reset();
   }
 
   function known(car) { return car ? cars.has(car) : person; }
@@ -81,6 +107,7 @@ RC.policeSearch = (function () {
 
   return {
     report: report, observe: observe, known: known, next: next, reset: reset,
+    seat: seat, forget: forget, clear: clear,
     described: function () { return person || cars.size > 0; }
   };
 })();

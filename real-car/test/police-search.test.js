@@ -70,3 +70,83 @@ test('a patrol right beside a hidden suspect does not keep the stars', () => {
   wait();
   assert.strictEqual(police.state.wanted, 0);
 });
+
+/* the host and a friend far apart, both with stars, one patrol car on the friend */
+function twoSuspects() {
+  const THREE = require('../js/vendor/three.min.js');
+  const here = new THREE.Vector3(0, 0, 0), there = new THREE.Vector3(500, 0, 0);
+  const seen = new Set();
+  const window = {};
+  const RC = window.RC = {
+    player: { state: { mode: 'foot', pos: here } },
+    car: { mesh: {}, state: { pos: here } },
+    arrest: { active: false },
+    policeDispatch: { pending: () => 0, trim() {}, order() {} },
+    wantedLevels: { clamp: n => n },
+    data: { police: { response: { escapeSeconds: [5, 5] } } },
+    lanPopulation: { suspect: () => ({ pos: there, speed: 0, heading: 0, foot: true }) },
+    policeSight: { reset() {}, witness: (unit, point) => seen.has(point.x) },
+    airPursuit: { units: () => [] }
+  };
+  load('police-search.js', { window, RC });
+  const source = fs.readFileSync(__dirname + '/../js/police.js', 'utf8').replace('get footOfficers()',
+    'others: watchOthers, turn: turnTo, cars: cruisers, get footOfficers()')
+    .replace('function despawnExtras() {', 'function despawnExtras() { return;');
+  vm.runInNewContext(source, { window, RC, THREE });
+  const police = RC.police;
+  RC.aiVehicleDamage = { mobile: () => true };
+  police.cars.push({ x: 500, z: 0, mesh: { parent: {}, visible: true, userData: {} } });
+  police.state.wanted = 1;
+  RC.policeSearch.report(null);   /* the host is known by his face */
+  police.turn(2);
+  police.state.wanted = 2;
+  return { police, RC, here, there, seen,
+    wait: s => { for (let i = 0; i < s * 4; i++) police.others(0.25); } };
+}
+
+test('one suspect hides and loses his stars; the one in view keeps his own', () => {
+  const t = twoSuspects();
+  t.wait(8);
+  assert.strictEqual(t.police.wantedOf(1), 0, 'the host was not seen');
+  assert.strictEqual(t.police.wantedOf(2), 2, 'the friend keeps two, not one of the host');
+});
+
+test('a suspect in view keeps his stars while another is chased', () => {
+  const t = twoSuspects();
+  t.seen.add(t.here.x);
+  t.wait(8);
+  assert.strictEqual(t.police.wantedOf(1), 1);
+  assert.strictEqual(t.police.mood(1), 'chase');
+});
+
+test('a friend gets the views the host cast, and whether he is the one in them', () => {
+  const RC = {
+    policeSight: { cones: [{ eye: { x: 1, z: 2 }, yaw: 0, visible: true }],
+      outline: () => [{ x: 10, z: 20 }, { x: 11, z: 21 }] },
+    police: { state: { wanted: 1 } }
+  };
+  const window = { RC };
+  load('police-radar.js', { window, RC, performance: { now: () => 1000 } });
+  const rows = RC.policeRadar.share({ x: 0, z: 0 }, 180, true);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(rows)), [[1, 10, 20, 100, 200, 110, 210]]);
+  RC.lanPopulation = { guest: () => true };
+  const drawn = [];
+  const add = (x, y) => drawn.push([x, y]);
+  RC.policeRadar.remote(rows, 'search');
+  RC.policeRadar.draw({ save() {}, restore() {}, beginPath() {}, closePath() {}, fill() {}, stroke() {},
+    moveTo: add, lineTo: add }, p => ({ x: p.x, y: p.z }));
+  assert.deepStrictEqual(drawn, [[1, 2], [10, 20], [11, 21]]);
+  assert.strictEqual(RC.policeRadar.phase(), 'search');
+});
+
+test('the host being caught does not clear a friend\'s stars', () => {
+  const t = twoSuspects(), RC = t.RC;
+  Object.assign(RC, { app: { getState: () => 'busted', setState() {} }, crimeReports: { clear() {} } });
+  Object.assign(RC.airPursuit, { reset() {} });
+  Object.assign(RC, { policeCover: { reset() {} }, crewThreats: { latest: 0 } });
+  RC.policeDispatch.reset = () => {};
+  t.police.cars.length = 0;
+  t.police.respawn();
+  assert.strictEqual(t.police.wantedOf(1), 0);
+  assert.strictEqual(t.police.wantedOf(2), 2);
+});

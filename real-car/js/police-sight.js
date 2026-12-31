@@ -101,10 +101,22 @@ RC.policeSight = (function () {
     return distance(c, point, ignore) >= len - 0.01;
   }
 
+  /* from above it looks all round, further than a man on the road */
+  function lookDown(c, root, crouched) {
+    c.eye.copy(root.position).y += 0.4;
+    c.source = root;
+    c.yaw = 0;
+    c.halfAngle = Math.PI;
+    c.range = (RC.daycycle.isNight() ? 90 : 150) * crouched;
+  }
+
   function witness(unit, point, ignore, range) {
     var cone = { unit: unit, eye: new THREE.Vector3() };
-    locate(cone, unit.root || unit.mesh, unit.rig, !!unit.root);
-    cone.range = Math.min(range, rangeAt(point));
+    if (unit.air) lookDown(cone, unit.mesh, 1);
+    else {
+      locate(cone, unit.root || unit.mesh, unit.rig, !!unit.root);
+      cone.range = Math.min(range, rangeAt(point));
+    }
     return sees(cone, point, ignore);
   }
 
@@ -138,18 +150,19 @@ RC.policeSight = (function () {
     return 38 + 22 * light;
   }
 
-  function update(time, units, fireCruiser, officer, fireRig) {
+  /* them: a friend in a LAN game, {pos, foot, crouch}, instead of the player */
+  function update(time, units, fireCruiser, officer, fireRig, them) {
     if (time < next) return;
     next = time + interval;
     cones.length = 0;
     visible = false;
     if (!units.length) return;
-    var ps = RC.player.state, foot = ps.mode === 'foot';
-    var pose = foot && RC.player.crouch();
-    var pos = ps.mode !== 'driving' ? ps.pos : RC.car.state.pos;
-    var car = !foot && (ps.car && ps.car.mesh || RC.car.mesh);
+    var ps = RC.player.state, foot = them ? them.foot : ps.mode === 'foot';
+    var pose = !them && foot && RC.player.crouch();
+    var pos = them ? them.pos : ps.mode !== 'driving' ? ps.pos : RC.car.state.pos;
+    var car = !them && !foot && (ps.car && ps.car.mesh || RC.car.mesh);
     var target = pose ? pose.chest(new THREE.Vector3()) : pos.clone();
-    if (!pose) target.y += foot ? 1.3 : 1;
+    if (!pose) target.y += them && them.crouch ? 0.8 : foot ? 1.3 : 1;
     var head = pose && pose.head(new THREE.Vector3());
     var range = rangeAt(pos) * (pose ? 1 - 0.35 * pose.amount : 1);
     units.forEach(function (v) {
@@ -163,12 +176,7 @@ RC.policeSight = (function () {
         memory.set(v, c);
       }
       if (v.air) {
-        /* from above it looks all round, further than a man on the road */
-        c.eye.copy(root.position).y += 0.4;
-        c.source = root;
-        c.yaw = 0;
-        c.halfAngle = Math.PI;
-        c.range = (RC.daycycle.isNight() ? 90 : 150) * (pose ? 1 - 0.35 * pose.amount : 1);
+        lookDown(c, root, pose ? 1 - 0.35 * pose.amount : 1);
       } else {
         locate(c, root, out ? fireRig : v.rig, out || v.onFoot);
         c.range = range;
