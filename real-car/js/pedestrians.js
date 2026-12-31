@@ -90,6 +90,11 @@
  *   origin and the progress becomes 1-t — so a turn never jumps. If neither
  *   sidewalk path stays clear, the walker runs straight away and despawns
  *   out of sight.
+ * - Somebody the player aimed at stays wary of him after the hands are
+ *   down or the run is over: he walks away from wherever the player is
+ *   now, turns off at a corner that leads away, stands still while
+ *   every way leads closer, and goes back to his walk once that keeps
+ *   him clear. He goes on avoiding him until the player drives off.
  * - The player's car is solid to walkers: running one down knocks the
  *   walker over through the same onShot hook a shot uses (fall, flee
  *   wave, shotDown guard), throws the body ahead of the front (aside
@@ -126,6 +131,9 @@ RC.pedestrians = (function () {
   var RUN_SPEED = 3.6;       /* m/s, fleeing */
   var FLEE_SECONDS = 6;      /* how long a flee wave lasts */
   var FLEE_RADIUS = 30;      /* m from the player or the victim */
+  var WARY_SPEED = 1.9;      /* m/s, walking away from somebody who aimed at him */
+  var WARY_CLEAR = 20;       /* m from him before the walk goes on as before, */
+  var WARY_PASS = 12;        /*   if the way does not lead this close to him */
   var FLEE_LEAN = 0.20;      /* rad, forward lean around the feet while running */
   var NEAR_TARGET = 20;      /* walkers wanted in view, near */
   var NEAR_WINDOW = 130;     /* m: the near window around the player */
@@ -1118,6 +1126,8 @@ RC.pedestrians = (function () {
       downAt: 0,
       fall: null,
       fleeUntil: 0,
+      easeUntil: 0,
+      wary: null,             /* of the player: { since, next, wait, chosen, calm } */
       fleeX: 0,
       fleeZ: 0,
       lean: 0,
@@ -1544,6 +1554,14 @@ RC.pedestrians = (function () {
         cands.push(list[i]);
       }
     }
+    if (w.wary && cands.length) {
+      cands = cands.filter(function (c) { return leadsAway(w, c); });
+      if (!cands.length) {
+        w.wary.calm = false;
+        w.wary.wait = true;
+        return;
+      }
+    }
     if (cands.length && node && entry.endFoot) {
       var pick = cands[Math.floor(hash01(w.id + '|corner|' + endNode + '|' + w.corners) *
         cands.length) % cands.length];
@@ -1879,6 +1897,85 @@ RC.pedestrians = (function () {
     setRouteDirection(w, chooseDirection(f, b, w.dir));
   }
 
+  /* The way w would take over this entry keeps clear of the danger. */
+  function leadsAway(w, entry) {
+    var pts = [{ x: w.x, z: w.z }].concat(entry.route.waypoints);
+    var d = Math.sqrt(dist2(w.x, w.z, w.fleeX, w.fleeZ));
+    if (measurePath(pts, w.fleeX, w.fleeZ, d + WARY_CLEAR, false).min <
+        Math.min(d - 1, WARY_PASS)) return false;
+    return w.wary.calm ||
+      measurePath(pts, w.fleeX, w.fleeZ, RUN_SPEED * FLEE_SECONDS, false).endD > d;
+  }
+
+  /* Where the player stands now: he may follow, or get into a car. */
+  function dangerPos() {
+    var player = RC.player && RC.player.state;
+    return player && player.mode === 'foot' && player.pos ? player.pos : playerPos();
+  }
+
+  /* Once a moment: walk on as usual, away along the path, or wait. */
+  function updateWary(w, running) {
+    var wary = w.wary, p = dangerPos();
+    if (!p || (RC.player && RC.player.down)) { w.wary = null; return; }
+    if (running) wary.calm = false;
+    if (time < wary.next) return;
+    wary.next = time + 0.4;
+    w.fleeX = p.x;
+    w.fleeZ = p.z;
+    var d = Math.sqrt(dist2(w.x, w.z, p.x, p.z));
+    if (wary.calm) {
+      if (RC.player && RC.player.state && RC.player.state.mode === 'driving') {
+        w.wary = null;
+        return;
+      }
+      if (w.exit || w.transition ||
+          scoreRoute(w, 1, d + WARY_CLEAR).min > WARY_PASS - 2) return;
+      wary.calm = wary.chosen = false;   /* he stands in the way again */
+      wary.since = time;
+    }
+    if (w.exit) {
+      wary.wait = false;
+      chooseFleeDirection(w);
+      return;
+    }
+    if (w.transition) {
+      /* never stands still on a crossing */
+      wary.wait = false;
+      setTransitionDirection(w, chooseDirection(scoreTransition(w, 1),
+        scoreTransition(w, -1), w.transition.dir));
+      return;
+    }
+    if (!running && d > WARY_CLEAR && scoreRoute(w, 1, d + WARY_CLEAR).min > WARY_PASS) {
+      wary.calm = true;
+      wary.wait = false;
+      w.easeUntil = time + 0.7;   /* turns round without a jerk */
+      return;
+    }
+    var reach = RUN_SPEED * FLEE_SECONDS;
+    var f = scoreRoute(w, 1, reach), b = scoreRoute(w, -1, reach);
+    /* a clear better way only, so he does not turn to and fro */
+    var dir = chooseDirection(f, b, w.dir);
+    if (wary.chosen && dir !== w.dir && Math.abs(f.min - b.min) < 0.3) dir = w.dir;
+    wary.chosen = true;
+    var best = dir > 0 ? f : b;
+    wary.wait = best.min < Math.min(d - 1, WARY_PASS);
+    if (!wary.wait && w.dir !== dir) turnRound(w);
+    if (!wary.wait && dir < 0 && w.seg === 0 && w.t === 0) turnOff(w);
+  }
+
+  /* Back at the start of his path: on along another one that leads away. */
+  function turnOff(w) {
+    var pick = null, near = Infinity;
+    (startsAt[w.entry.startNode] || []).forEach(function (c) {
+      var p = c.route.waypoints[0], d = dist2(p.x, p.z, w.x, w.z);
+      if (c.route.edgeId === w.route.edgeId || d >= near || !leadsAway(w, c)) return;
+      near = d;
+      pick = c;
+    });
+    if (pick) startTransition(w, [pick.route.waypoints[0]], pick);
+    else w.wary.wait = true;
+  }
+
   /* Aimed shots use the screen centre. Only probe while aiming, and
      limit expensive skin and cover raycasts independently of frame rate. */
   var aimRay, nextSight = 0;
@@ -1916,9 +2013,10 @@ RC.pedestrians = (function () {
       return;
     }
     if (!target.threat) {
-      target.threat = { start: time, heading: yaw, strength: 0,
+      target.threat = { start: time, strength: 0,
         run: !target.rig || hash01(target.id + '|run') < 0.45 };
     }
+    target.wary = { since: 0, next: 0, wait: false, chosen: false, calm: false };
     target.threat.until = time + 0.45;
     target.threat.x = eye.x;
     target.threat.z = eye.z;
@@ -1930,6 +2028,15 @@ RC.pedestrians = (function () {
       w.rig.elbowL.rotation.x = w.rig.elbowR.rotation.x = 0;
     }
     w.threat = null;
+  }
+
+  function easeYaw(w, from, to, k) {
+    var yaw = to - from;
+    w.root.rotation.y = from + Math.atan2(Math.sin(yaw), Math.cos(yaw)) * Math.min(1, k);
+  }
+
+  function faceDanger(w, x, z, k) {
+    easeYaw(w, w.root.rotation.y, Math.atan2(w.x - x, w.z - z), k);
   }
 
   /* Startle once. A shot takes priority even during the initial flinch. */
@@ -1950,9 +2057,7 @@ RC.pedestrians = (function () {
       }
       return false;
     }
-    var facing = holding ? Math.atan2(w.x - a.x, w.z - a.z) : a.heading;
-    var yaw = facing - w.root.rotation.y;
-    w.root.rotation.y += Math.atan2(Math.sin(yaw), Math.cos(yaw)) * Math.min(1, dt * 10);
+    faceDanger(w, a.x, a.z, dt * 10);
     w.root.rotation.x = 0.16 * Math.sin(Math.PI * Math.min(1, age / 0.32));
     if (rig) {
       rig.legL.rotation.x *= 1 - strength;
@@ -1963,6 +2068,20 @@ RC.pedestrians = (function () {
       rig.elbowL.rotation.x = rig.elbowR.rotation.x = 1.48 * strength;
     }
     return true;
+  }
+
+  function standStill(w, dt) {
+    var k = Math.max(0, 1 - dt * 8);
+    w.lean *= k;
+    w.root.rotation.x = -w.lean;
+    w.root.position.set(w.x,
+      w.root.position.y + (w.groundY - w.root.position.y) * (1 - k), w.z);
+    if (w.rig) {
+      ['legL', 'legR', 'armL', 'armR'].forEach(function (name) {
+        w.rig[name].rotation.x *= k;
+      });
+    }
+    w.age += dt;
   }
 
   function stepWalker(w, dt) {
@@ -2033,9 +2152,23 @@ RC.pedestrians = (function () {
     }
     if (w.escapingAim && time >= w.fleeUntil) w.escapingAim = false;
     if (w.threat && reactToAim(w, dt)) return;
-    var fleeing = time < w.fleeUntil;
-    var speed = fleeing ? RUN_SPEED : WALK_SPEED;
-    var leanTarget = fleeing ? FLEE_LEAN : 0;
+    var running = time < w.fleeUntil;
+    var yawBefore = w.root.rotation.y;
+    if (w.wary) {
+      if (!w.wary.since && !running) w.wary.since = time;
+      updateWary(w, running);
+    }
+    var wary = w.wary && !w.wary.calm ? w.wary : null;
+    if (wary && wary.wait) {
+      faceDanger(w, w.fleeX, w.fleeZ, dt * 5);
+      standStill(w, dt);
+      return;
+    }
+    /* away from a danger, against the lane if need be */
+    var fleeing = running || !!wary;
+    var speed = running ? RUN_SPEED : !wary ? WALK_SPEED :
+      WARY_SPEED * Math.min(1, (time - wary.since) / 0.6);
+    var leanTarget = running ? FLEE_LEAN : 0;
     w.lean += (leanTarget - w.lean) * Math.min(1, dt * 8);
     w.root.rotation.x = -w.lean;
 
@@ -2059,7 +2192,8 @@ RC.pedestrians = (function () {
           if (tr.dir < 0) {
             if (fleeing) {
               restoreFleeState(w, tr.from);
-              chooseFleeDirection(w);
+              if (wary) wary.next = 0;
+              else chooseFleeDirection(w);
             } else {
               tr.seg = 0;
               tr.t = 0;
@@ -2069,7 +2203,7 @@ RC.pedestrians = (function () {
             }
           } else {
             switchToEntry(w, tr.entry);
-            if (fleeing) chooseFleeDirection(w);
+            if (running && !wary) chooseFleeDirection(w);
           }
           break;
         }
@@ -2110,7 +2244,11 @@ RC.pedestrians = (function () {
           /* on an end waypoint: turn round on the spot (continuous at
              t = 0); this only happens to fleeing walkers */
           if (w.t === 0) {
-            if (fleeing) { chooseFleeDirection(w); remaining = 0; break; }
+            if (wary) {   /* a corner that leads away, or wait */
+              if (w.seg === 0) turnOff(w); else tryContinue(w);
+              break;
+            }
+            if (running) { chooseFleeDirection(w); remaining = 0; break; }
             w.dir = -w.dir; continue;
           }
           turnRound(w);
@@ -2129,12 +2267,12 @@ RC.pedestrians = (function () {
           if (w.seg < 0) {
             /* near end while fleeing backwards: turn on the spot */
             w.seg = 0;
-            if (fleeing) { w.dir = -1; chooseFleeDirection(w); }
-            else w.dir = 1;
+            if (running && !wary) { w.dir = -1; chooseFleeDirection(w); }
+            else if (!wary) w.dir = 1;
             remaining = 0;
           } else if (w.seg >= pts.length - 1) {
             w.seg = pts.length - 1;
-            if (fleeing) { w.dir = 1; chooseFleeDirection(w); }
+            if (running && !wary) { w.dir = 1; chooseFleeDirection(w); }
             else {
               remaining = 0;
               tryContinue(w);
@@ -2150,6 +2288,8 @@ RC.pedestrians = (function () {
       w.z = p0.z + (p1.z - p0.z) * w.t;
       faceAlong(w, dt);
     }
+    if (wary || time < w.easeUntil) easeYaw(w, yawBefore, w.root.rotation.y, dt * 6);
+    if (wary && wary.wait) { standStill(w, dt); return; }
 
     /* the walk bob rides on the surface under the walker — raised
        curb, road surface or ground — so crossings dip to the road
