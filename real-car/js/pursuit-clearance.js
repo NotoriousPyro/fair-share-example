@@ -148,6 +148,8 @@ RC.pursuitClearance = (function () {
     }
     var blocks = (RC.police && RC.police.roadblocks) || [];
     for (i = 0; i < blocks.length; i++) vehicle(blocks[i], blocks[i], blocks[i].mesh, blocks[i].mesh.rotation.y, 0);
+    var strip = RC.stingers && RC.stingers.obstacle();
+    if (strip) add('strip', 'roadside', strip.x, strip.z, strip.heading, strip.hx, strip.hz, 0, 0);
     var props = (P && P.props) || [];
     for (i = 0; i < props.length; i++) {
       vehicle(props[i], props[i].mesh.position, props[i].mesh, props[i].mesh.rotation.y, 0);
