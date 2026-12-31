@@ -44,7 +44,7 @@ RC.buildingDamage = (function () {
 
   /* The railing is merged into the house: fold its triangles away, in a
      copy of the geometry, so that clear() can put the old one back. */
-  function takeRailing(home, seg) {
+  function takeRailing(home, seg, section) {
     home.updateWorldMatrix(true, true);
     var low = home.userData.floorY - 0.06, high = home.userData.floorY + 0.8;
     var toHome = new THREE.Matrix4().copy(home.matrixWorld).invert();
@@ -76,11 +76,15 @@ RC.buildingDamage = (function () {
           }
         }
       });
-      rails.push({ mesh: o, was: o.geometry });
+      rails.push({ home: home, section: section, mesh: o, was: o.geometry });
       o.geometry = geo;
       taken = true;
     });
     return taken;
+  }
+
+  function railingGone(home, section) {
+    return rails.some(function (r) { return r.home === home && r.section === section; });
   }
 
   /* Break the railing sections the blow lands on; true if any went. */
@@ -89,11 +93,11 @@ RC.buildingDamage = (function () {
     home.updateWorldMatrix(true, false);
     var at = home.worldToLocal(new THREE.Vector3(contact.x, 0, contact.z));
     var broke = false;
-    railings(home).forEach(function (seg) {
+    railings(home).forEach(function (seg, section) {
       var dx = seg[2] - seg[0], dz = seg[3] - seg[1];
       var t = Math.max(0, Math.min(1, ((at.x - seg[0]) * dx + (at.z - seg[1]) * dz) / (dx * dx + dz * dz)));
       if (Math.hypot(at.x - seg[0] - dx * t, at.z - seg[1] - dz * t) > 1.2) return;
-      if (!takeRailing(home, seg)) return;    /* gone already */
+      if (railingGone(home, section) || !takeRailing(home, seg, section)) return;
       broke = true;
       if (RC.impactDebris) {
         var mid = home.localToWorld(new THREE.Vector3(seg[0] + dx * t, 0, seg[1] + dz * t));
@@ -351,5 +355,5 @@ RC.buildingDamage = (function () {
     panes = [];
   }
 
-  return { covers: covers, hit: hit, porch: porch, clear: clear };
+  return { covers: covers, hit: hit, porch: porch, railingGone: railingGone, clear: clear };
 })();
