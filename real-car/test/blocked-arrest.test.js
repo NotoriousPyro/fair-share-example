@@ -6,10 +6,10 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 /* The arrest check, with police cars round a driver who has stopped. */
-function check(ways) {
+function check(ways, mode) {
   const tried = [];
   const RC = {
-    app: { getState: () => 'play' }, player: { state: { mode: 'driving', speed: 0 } },
+    app: { getState: () => 'play' }, player: { state: { mode: mode || 'driving', speed: 0 } },
     car: { state: { speed: 0, heading: 0, pos: { x: 0, z: 0 } } },
     policeSight: { detected: () => true },
     arrest: { start: (mesh, v) => { tried.push(v.name); return ways.includes(v.name); } }
@@ -35,4 +35,8 @@ test('when the first officer has no way in, the next one tries', () => {
 
 test('the first officer with a way in is the only one who comes', () => {
   assert.deepStrictEqual(check(['near', 'far']), ['near']);
+});
+
+test('nobody arrests him in a tank standing still', () => {
+  assert.deepStrictEqual(check(['near'], 'tank'), []);
 });

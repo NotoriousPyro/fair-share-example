@@ -185,6 +185,14 @@ RC.carFirefx = (function () {
     ]);
   }
 
+  /* A blast's own parts take torn and billowing shapes where those are
+     loaded; a steady fire keeps its soft ones. */
+  function burstMap(kind, i) {
+    var shapes = RC.flameTexture;
+    if (!shapes) return kind === 'smoke' ? smokeTex : flameTex;
+    return kind === 'smoke' ? shapes.smoke(i) : shapes.flame(i);
+  }
+
   function quadMat(color, map, additive) {
     return new THREE.MeshBasicMaterial({
       map: map,
@@ -245,7 +253,8 @@ RC.carFirefx = (function () {
       return null;
     }
     if (!p.mesh) {
-      var mat = quadMat(p.color, p.kind === 'smoke' ? smokeTex : flameTex, !!p.additive);
+      var mat = quadMat(p.color, h.kind === 'burst' && p.kind !== 'ember' ? burstMap(p.kind, p.i) :
+        p.kind === 'smoke' ? smokeTex : flameTex, !!p.additive);
       if (p.bright) mat.toneMapped = false;
       h.mats.push(mat);
       p.mesh = effectMesh(p.name, mat);
@@ -448,7 +457,7 @@ RC.carFirefx = (function () {
     h.group.userData.weaponEffect = true;
     h.group.position.copy(pos);
 
-    var fmat = quadMat(0xffd27a, flameTex, true);
+    var fmat = quadMat(0xffe2a0, burstMap('flame', 0), true);
     var flash = effectMesh('car-explosion-flash', fmat);
     h.mats.push(fmat);
     h.group.add(flash);
@@ -467,18 +476,21 @@ RC.carFirefx = (function () {
         s0: 0.3 + rnd() * 0.4, life: 0.4 + rnd() * 0.5, spin: rnd() * TAU
       });
     }
-    /* fireball core: slow deep-orange quads that swell and fade, so the
-       burst reads as one explosion instead of scattered sparks */
-    var CORE_TINTS = [0xff7a2a, 0xff6a1a, 0xff9a3c];
-    for (i = 0; i < 8; i++) {
-      a = rnd() * TAU;
+    /* tongues of flame torn outward, each its own way; the first few burn
+       white for an instant */
+    var CORE_TINTS = [0xff9a2a, 0xff6a12, 0xe0480a];
+    for (i = 0; i < 12; i++) {
+      a = i / 12 * TAU + rnd() * 0.6;
       rad = 0.5 * Math.sqrt(rnd());
+      var bright = i < 4;
+      speed = bright ? 0.3 + rnd() * 0.5 : 0.8 + rnd() * 1.8;
       addPart(h, 'core', i, {
-        name: 'car-explosion-core', color: CORE_TINTS[i % CORE_TINTS.length],
+        name: 'car-explosion-core', color: bright ? 0xffc860 : CORE_TINTS[i % CORE_TINTS.length],
+        additive: bright,
         ox: Math.cos(a) * rad, oy: 0.3 + rnd() * 0.5, oz: Math.sin(a) * rad,
-        vx: Math.cos(a) * (0.3 + rnd() * 0.5), vy: 0.4 + rnd() * 0.5,
-        vz: Math.sin(a) * (0.3 + rnd() * 0.5),
-        s0: 0.8 + rnd() * 0.5, spin: rnd() * TAU
+        vx: Math.cos(a) * speed, vy: 0.3 + rnd() * 1.6, vz: Math.sin(a) * speed,
+        s0: bright ? 0.7 + rnd() * 0.3 : 0.5 + rnd() * 0.7, spin: rnd() * TAU,
+        life: bright ? 0.18 + rnd() * 0.12 : 0.55 + rnd() * 0.65
       });
     }
     for (i = 0; i < 16; i++) {
@@ -524,12 +536,13 @@ RC.carFirefx = (function () {
     h.flash.visible = fl > 0;
     var fs = (1.0 + (1 - fl) * 3.5) * BURST_SCALE;
     h.flash.scale.set(fs, fs, 1);
-    h.flash.material.opacity = 0.85 * fl;
+    h.flash.material.opacity = 0.55 * fl;
     if (camera) h.flash.quaternion.copy(camera.quaternion);
 
     for (var i = 0; i < h.parts.length; i++) {
       var p = h.parts[i];
-      var mesh = shown(h, p, few(p.kind === 'ember' ? 18 : p.kind === 'core' ? 8 : 16));
+      /* flame is not a particle: a blast keeps some with those off */
+      var mesh = shown(h, p, p.kind === 'core' ? Math.max(5, few(12)) : few(p.kind === 'ember' ? 18 : 16));
       if (!mesh) continue;
       if (p.kind === 'ember') {
         var u = Math.min(1, t / p.life);
@@ -545,14 +558,20 @@ RC.carFirefx = (function () {
           (0.75 + 0.25 * Math.sin(t * 20 + p.spin));
         if (camera) mesh.quaternion.copy(camera.quaternion);
       } else if (p.kind === 'core') {
-        var uc = Math.min(1, t / 1.3);
-        mesh.visible = t < 1.6;
-        mesh.position.set(p.ox + p.vx * t, p.oy + p.vy * t, p.oz + p.vz * t);
-        var cs = p.s0 * (1 + 2.2 * uc);
+        var uc = Math.min(1, t / p.life);
+        mesh.visible = t < p.life;
+        /* fast out of the blast, then the air stops it */
+        var go = (1 - Math.exp(-3 * t)) / 1.5;
+        mesh.position.set(p.ox + p.vx * go, p.oy + p.vy * go, p.oz + p.vz * go);
+        var cs = p.s0 * (1 + 1.6 * Math.sqrt(uc));
         mesh.scale.set(cs, cs, 1);
-        mesh.material.opacity = 0.85 * (1 - uc) *
-          (0.8 + 0.2 * Math.sin(t * 14 + p.spin));
-        if (camera) mesh.quaternion.copy(camera.quaternion);
+        mesh.material.opacity = (p.additive ? 0.5 : 0.95) * (1 - uc * uc);
+        /* orange flame darkens to soot as it burns out */
+        if (!p.additive) mesh.material.color.setHex(p.color).multiplyScalar(1 - 0.8 * uc * uc);
+        if (camera) {
+          mesh.quaternion.copy(camera.quaternion);
+          mesh.rotateZ(p.spin + t * (p.spin - Math.PI) * 0.7);
+        }
       } else {
         var t2 = t - p.delay;
         mesh.visible = t2 > 0;
@@ -562,7 +581,10 @@ RC.carFirefx = (function () {
         var ss = p.s0 * (0.6 + 2.2 * u2);
         mesh.scale.set(ss, ss, 1);
         mesh.material.opacity = 0.95 * Math.min(1, u2 * 6) * (1 - u2);
-        if (camera) mesh.quaternion.copy(camera.quaternion);
+        if (camera) {
+          mesh.quaternion.copy(camera.quaternion);
+          mesh.rotateZ(p.i * 2.4 + t2 * (p.i % 2 ? 0.5 : -0.5));       /* it rolls */
+        }
       }
     }
 

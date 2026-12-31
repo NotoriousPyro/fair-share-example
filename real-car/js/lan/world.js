@@ -146,6 +146,7 @@ RC.lanWorld = (function () {
     if (state === 'play') { RC.lanPopulation.update(dt); RC.lanFoot.update(dt); }
     if (state !== 'menu' && state !== 'intro') RC.lanCombat.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
+    if (state !== 'menu' && state !== 'intro') RC.lanAircraft.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt);
   }
@@ -170,6 +171,7 @@ RC.lanWorld = (function () {
     RC.lanVehicles.init();
     RC.lanFoot.init();
     RC.lanCombat.init();
+    RC.lanAircraft.init();
     RC.ammoCaches.init();
     lan.on('leave', remove);
     lan.on('end', function () {

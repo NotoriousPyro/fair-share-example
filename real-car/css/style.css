@@ -334,7 +334,8 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 .controls-box { overflow: hidden; background: #09111b; }
 .controls-box > .title, .controls-box > .big-btn { flex-shrink: 0; }
 /* the menu underneath would stick out beside the card */
-body.controls-open .overlay.menu .menu-box { visibility: hidden; }
+body.controls-open .overlay.menu .menu-box,
+body.controls-open #pause-menu { visibility: hidden; }
 .controls-more {
   flex: none; margin: -9px 0 -5px; padding: 5px; cursor: pointer;
   background: none; border: 0; border-top: 1px solid rgba(151, 176, 194, 0.45);
@@ -1263,3 +1264,9 @@ body.map-open :is(#launcher-line, #job-line, #garage-toast, .shop-msg,
 #tank-fire:disabled { opacity: 0.5; }
 body.in-tank #btn-fire, body.in-tank #btn-aim { display: none !important; }
 body.in-tank #btn-handbrake { display: none !important; }
+
+/* a phone held sideways: Paused in two columns, so that no button is cut off */
+@media (max-height: 440px) and (min-width: 500px) {
+  #pause-menu .menu-box { display: grid; grid-template-columns: 1fr 1fr; width: 440px; }
+  #pause-menu .title, #btn-resume { grid-column: 1 / -1; }
+}

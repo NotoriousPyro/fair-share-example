@@ -479,6 +479,7 @@ RC.app = (function () {
     if (RC.buildingDamage) RC.buildingDamage.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
     if (RC.blast) RC.blast.reset();
+    RC.tankEntry.reset();
     RC.tankDrive.reset();
     RC.armyResponse.reset();
     RC.models.bank.reset();
@@ -671,7 +672,7 @@ RC.app = (function () {
       RC.gangConflicts.update(dt);
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
-      RC.hud.update(RC.tankDrive.dials(RC.lanVehicles.dials(RC.car.state)));
+      RC.hud.update(RC.tankDrive.dials(RC.lanAircraft.dials(RC.lanVehicles.dials(RC.car.state))));
       RC.audio.engine(RC.car.state.rpm);
       warmNewcomers();
     } else if (state === 'intro') {

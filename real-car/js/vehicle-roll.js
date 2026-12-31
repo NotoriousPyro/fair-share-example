@@ -143,6 +143,15 @@ RC.vehicleRoll = (function () {
     show();
   }
 
+  /* back on its wheels and no longer kept: the car is put back elsewhere */
+  function forget(mesh) {
+    var b = find(mesh);
+    if (!b) return;
+    setDown(b);
+    bodies.splice(bodies.indexOf(b), 1);
+    if (cur === b) cur = null;
+  }
+
   function move(from, to) {
     var b = find(from), old = find(to);
     if (old) { setDown(old); bodies.splice(bodies.indexOf(old), 1); }
@@ -156,7 +165,7 @@ RC.vehicleRoll = (function () {
 
   function base(mesh) {
     var b = find(mesh);
-    return b && b.posed ? { x: b.x, z: b.z, h: b.h } : null;
+    return b && b.posed ? { x: b.x, z: b.z, h: b.h, side: b.side } : null;
   }
 
   /* How a vehicle that lies on its side or roof covers the road: off, the
@@ -331,5 +340,5 @@ RC.vehicleRoll = (function () {
   }
 
   return { reset: reset, step: step, pose: pose, update: update, recover: recover,
-    moving: moving, topple: topple, base: base, lie: lie, move: move, clear: clear, state: state };
+    moving: moving, topple: topple, base: base, lie: lie, move: move, forget: forget, clear: clear, state: state };
 })();

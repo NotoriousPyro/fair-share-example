@@ -616,6 +616,7 @@ RC.hud = (function () {
     var box = el('div', 'menu-box');
     box.appendChild(el('h1', 'title', 'Paused'));
     box.appendChild(button('btn-resume', 'Resume', 'big-btn', closePause));
+    box.appendChild(button('btn-pause-controls', 'Controls', 'big-btn secondary', openControls));
     box.appendChild(button('btn-restart', 'Restart', 'big-btn secondary', function () {
       /* Restart means the active quest when there is one: missions
          resets its own progress and play continues. Only a round with
@@ -808,6 +809,8 @@ RC.hud = (function () {
       return;
     }
     if (state !== 'play' && state !== 'intro') return;
+    /* one menu at a time: the first-run card would show through */
+    if (controlsEl && controlsEl.style.display !== 'none') closeControls();
     resumeState = state;
     clearMovement();  /* setState clears weapon actions, retaining held aim */
     RC.app.setState('pause');
@@ -823,7 +826,10 @@ RC.hud = (function () {
   }
 
   function togglePause() {
-    if (RC.app.getState() === 'pause') closePause();
+    var card = controlsEl && controlsEl.style.display !== 'none';
+    /* Escape over the list goes back to Paused, not out to the road */
+    if (RC.app.getState() === 'pause' && card) closeControls();
+    else if (RC.app.getState() === 'pause') closePause();
     else openPause();
   }
 
@@ -1488,6 +1494,7 @@ RC.hud = (function () {
     if (carState.speed < -0.2) gear = 'R';
     else if (kmh > 1) gear = String(carState.gear);
     gearEl.textContent = gear;
+    gearEl.parentNode.style.display = carState.aloft ? 'none' : '';
     setStars(!RC.police ? 0 : RC.lanPopulation && RC.lanPopulation.guest() ?
       RC.police.state.wanted : RC.police.stars());
     if (starEls.length) starEls[0].parentNode.setAttribute('data-police', RC.policeRadar.phase());

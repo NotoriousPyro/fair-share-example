@@ -8,7 +8,7 @@ game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
   'models/structural-parts', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
-  'models/roof-debris', 'rotor-strike', 'building-damage', 'blast-effects']
+  'models/roof-debris', 'rotor-strike', 'building-damage', 'flame-texture', 'blast-effects']
   .filter(name => fs.existsSync(path.join(__dirname, '../js', name + '.js')))
   .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
 const { THREE, RC } = game;
@@ -41,3 +41,59 @@ houses.forEach(h => assert.ok(RC.buildingDamage.footprint(h),
   'the house ' + Math.abs(h.position.x) + ' m off comes down'));
 assert.deepEqual(furniture, [70], 'the furniture is thrown once');
 console.log('Warhead blast: near and far houses come down.');
+
+/* what it throws is torn rubble, not toy blocks */
+assert.notEqual(scene.getObjectByName('blast-lumps').geometry.type, 'BoxGeometry');
+console.log('Blast rubble: jagged pieces.');
+
+/* dust thins out at the ground it stands on, which is not always at zero */
+RC.blast.reset();
+RC.car.groundHeight = () => 5;
+RC.blast.detonate({ x: 0, y: 6, z: 0 }, { kind: 'rocket' });
+RC.blast.update(0.1);
+const floors = scene.children.filter(o => o.name === 'blast-puffs' && o.geometry.instanceCount)
+  .flatMap(o => Array.from({ length: o.geometry.instanceCount }, (_, i) => o.geometry.attributes.shape.getW(i)));
+assert.ok(floors.length && floors.every(floor => floor === 5), 'the puffs know the ground: ' + floors.slice(0, 4));
+console.log('Blast dust: thins out at the ground.');
+
+/* a LAN friend's own blast harms him and his car, and nothing else */
+RC.blast.reset();
+RC.car.groundHeight = () => 0;
+const hurt = [], dented = [];
+const mine = new THREE.Group();
+mine.position.set(0, 0, -40);
+RC.car.mesh = mine;
+RC.car.health = { damage: (mesh, amount) => dented.push([mesh === mine, Math.round(amount)]) };
+RC.car.blast = () => assert.fail('the other cars are the host\'s');
+RC.buildingDamage.blast = () => assert.fail('so are the walls');
+RC.camera = { shake() {} };
+RC.weapons = { playerBlastHarm: distance => hurt.push(Math.round(distance)) };
+RC.player = { state: { mode: 'foot', pos: new THREE.Vector3(30, 0, 0) }, props: [] };
+const friend = age => {
+  RC.blast.witness({ x: 0, y: 1, z: 0 }, age);
+  for (let frame = 0; frame < 300; frame++) RC.blast.update(1 / 60);
+};
+friend(0);
+assert.deepEqual(hurt, [30]);
+assert.deepEqual(dented, [[true, 137]]);
+friend(40);
+assert.equal(hurt.length + dented.length, 2, 'one who comes late is not harmed');
+console.log('Warhead for a LAN friend: harms him and his own car.');
+
+/* a LAN host does not send or deal the warhead a second time: friends take
+   it through witness() */
+RC.blast.reset();
+const told = [];
+RC.lan = { id: 1 };
+RC.lanCombat = { boom: kind => told.push('boom ' + kind), blasted: () => told.push('blasted') };
+RC.car.blast = () => {};
+RC.buildingDamage.blast = () => {};
+const goOff = kind => {
+  told.length = 0;
+  RC.blast.detonate({ x: 0, y: 1, z: 0 }, { kind });
+  for (let frame = 0; frame < 300; frame++) RC.blast.update(1 / 60);
+  return told.slice();
+};
+assert.deepEqual(goOff('warhead'), []);
+assert.deepEqual(goOff('rocket'), ['boom rocket', 'blasted']);
+console.log('Warhead on a LAN host: friends get it once.');

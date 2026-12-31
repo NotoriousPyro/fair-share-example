@@ -18,9 +18,11 @@ RC.tankDrive = (function () {
   function yawTo(v) { return Math.atan2(-v.x, -v.z); }
 
   /* anything solid or any vehicle at p, other than the tank itself */
-  function occupied(p, margin) {
+  function occupied(p, margin, driving) {
     var own = tank.group.position;
     return RC.car.solidsNear(p.x, p.z, 7).some(function (o) {
+      /* it drives over porches and through what stands in a breached home */
+      if (driving && (o.porch || o.inner)) return false;
       if (Math.hypot(o.x - own.x, o.z - own.z) < 1.5) return false;
       var dx = p.x - o.x, dz = p.z - o.z;
       return Math.abs(dx * o.cos - dz * o.sin) < o.hx + margin &&
@@ -57,14 +59,41 @@ RC.tankDrive = (function () {
     return stuck;
   }
 
+  function hull() {
+    var s = tank.state;
+    return { x: s.pos.x, z: s.pos.z, heading: s.heading,
+      hx: tank.bounds.halfWidth, hz: tank.bounds.halfLength };
+  }
+
+  /* Cars left standing are pushed aside like those in traffic. */
+  function crushParked(dt) {
+    var s = tank.state, fx = -Math.sin(s.heading), fz = -Math.cos(s.heading), mine = hull();
+    return RC.car.shoveStanding(function (x, z, mesh) {
+      var size = mesh.userData.size || { x: 1.9, z: 4.4 }, h = mesh.rotation.y;
+      if (mesh === tank.group || !RC.knockdown.inHull(mine,
+          { x: x, z: z, cos: Math.cos(h), sin: Math.sin(h), hx: size.x / 2, hz: size.z / 2 })) return null;
+      var across = (z - s.pos.z) * fx - (x - s.pos.x) * fz;
+      var out = (across < 0 ? -1 : 1) * (Math.abs(s.speed) + 2) * dt, on = s.speed * dt;
+      RC.car.health.damage(mesh, Math.abs(s.speed) * dt * 12);
+      return { x: fx * on - fz * out, z: fz * on + fx * out };
+    });
+  }
+
   function drive(dt, input) {
     var s = tank.state, x = s.pos.x, z = s.pos.z, heading = s.heading;
     tank.drive(dt, {
       throttle: input.throttle ? 1 : input.brake ? -1 : 0,
       steer: input.steer || 0
     });
-    if (crush(dt) ||
-        [s.pos].concat(tank.corners()).some(function (p) { return occupied(p, 0); })) {
+    RC.knockdown.hit(hull(), s.speed);
+    var stuck = crush(dt);
+    stuck = crushParked(dt) || stuck;
+    if (RC.vehicleBreach) {
+      /* the furniture of a home it has broken into */
+      RC.vehicleBreach.drive(Object.assign(hull(), { vx: -Math.sin(s.heading) * s.speed,
+        vz: -Math.cos(s.heading) * s.speed }), 60000);
+    }
+    if (stuck || [s.pos].concat(tank.corners()).some(function (p) { return occupied(p, 0, true); })) {
       s.pos.x = x;
       s.pos.z = z;
       s.heading = heading;
@@ -208,8 +237,9 @@ RC.tankDrive = (function () {
   }
 
   function update(dt) {
-    if (!tank) return;
     dt = Math.min(dt, 0.05);
+    RC.knockdown.update(dt);
+    if (!tank) return;
     wait = Math.max(0, wait - dt);
     fly(dt);
     if (!aboard) return;
@@ -241,6 +271,7 @@ RC.tankDrive = (function () {
 
   function reset() {
     drop();
+    RC.knockdown.reset();
     if (tank) discard();
   }
 

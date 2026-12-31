@@ -55,7 +55,7 @@ RC.models.vehicleAccess = (function () {
 
   // Called once by sedanParts, before the damage system measures the panels.
   function fit(car, pivots) {
-    var kind = car.name, packed = kind === 'player_sedan', at = grips[kind];
+    var kind = car.name, packed = kind === 'player_sedan', at = car.userData.grip || grips[kind];
     if (!at) return;
     [-1, 1].forEach(function (side) {
       var pivot = side < 0 ? pivots.doorLeft : pivots.doorRight;

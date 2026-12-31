@@ -134,6 +134,8 @@ RC.traffic = (function () {
   var WRECK_FAR = 150;         /* m — dispose a retained wreck beyond this */
   var SIREN_RANGE = 70;
   var PALETTE = [0x4f86c6, 0xb8bcc0, 0x2e3438, 0x8c3a3a, 0x3f6b4f, 0xd9d4c7, 0x6a4f8c];
+  /* every other car is a sedan; MIX counts through BODIES */
+  var BODIES = ['sedan', 'hatch', 'coupe', 'estate'], MIX = [0, 1, 0, 2, 0, 3], spawned = 0;
 
   var scene = null;
   var vehicles = [];
@@ -388,8 +390,12 @@ RC.traffic = (function () {
       if (type === 'firetruck' && typeof V.firetruck === 'function') return V.firetruck();
       if (type === 'cruiser' && typeof V.cruiser === 'function') return V.cruiser();
       if (typeof V.sedan === 'function') {
-        if (colour == null) colour = Math.floor(rand() * PALETTE.length) % PALETTE.length;
-        var sedan = V.sedan(PALETTE[colour] || PALETTE[0]);
+        if (colour == null) {
+          colour = Math.floor(rand() * PALETTE.length) % PALETTE.length;
+          colour += PALETTE.length * MIX[spawned++ % MIX.length];
+        }
+        var make = V[BODIES[Math.floor(colour / PALETTE.length)]] || V.sedan;
+        var sedan = make(PALETTE[colour % PALETTE.length] || PALETTE[0]);
         sedan.userData.colour = colour;
         return sedan;
       }
@@ -3045,6 +3051,12 @@ RC.traffic = (function () {
     return null;
   }
 
+  /* a batch draws one shape: each body has its own */
+  function bodyKey(v) {
+    var body = v.mesh.userData.variant;
+    return body && body !== 'sedan' ? '|' + body : '';
+  }
+
   function registerVehicle(v, kindId) {
     var kind = BATCH_KINDS[kindId];
     var meshes = [];
@@ -3059,7 +3071,7 @@ RC.traffic = (function () {
         paint: meshes[i].name === 'body-paint' };
       e.parts.push(p);
       /* create the batch now so its program warms up behind the menu */
-      var key = kindId + '|' + kind.key(p);
+      var key = kindId + '|' + kind.key(p) + bodyKey(v);
       if (!vehicleBatches[key]) makeBatch(key, kindId, p.mesh);
     }
     vehicleEntries.push(e);
@@ -3159,7 +3171,7 @@ RC.traffic = (function () {
         if (!batchFrustum.intersectsSphere(batchSphere)) continue;
         /* the key is recomputed every frame: a braking car or an
            arrived colormap routes its paint to another batch */
-        key = e.kind + '|' + kind.key(p);
+        key = e.kind + '|' + kind.key(p) + bodyKey(e.v);
         b = vehicleBatches[key] || makeBatch(key, e.kind, p.mesh);
         if (b.mesh.count >= b.capacity) growBatch(b);
         b.mesh.setMatrixAt(b.mesh.count++, p.mesh.matrixWorld);
@@ -3338,6 +3350,7 @@ RC.traffic = (function () {
         vehicles.push(c);
       }
       delete have[r.id];
+      if (c.over) return;                /* lies where vehicle-roll.js has it */
       var jump = Math.hypot(r.x - c.x, r.z - c.z) > 8;
       var x = jump ? r.x : c.x + (r.x - c.x) * k, z = jump ? r.z : c.z + (r.z - c.z) * k;
       c.speed = jump ? 0 : Math.hypot(x - c.x, z - c.z) / dt;
@@ -3350,6 +3363,7 @@ RC.traffic = (function () {
       spinWheels(c, dt);
       flashLights(c);
       updateLights(c);
+      if (r.over && RC.vehicleRoll) c.over = RC.vehicleRoll.topple(c.mesh, r.over);
     });
     for (i = vehicles.length - 1; i >= 0; i--) {
       if (have[vehicles[i].net] === vehicles[i]) {

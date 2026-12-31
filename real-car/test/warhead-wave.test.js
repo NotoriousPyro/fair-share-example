@@ -62,3 +62,17 @@ test('a car side-on goes over away from the blast; end-on it stays', () => {
   RC.warheadWave.reset();
   assert.strictEqual(scene.getObjectByName('warhead-rubble').count, 0);
 });
+
+test('a LAN guest gets the rubble but strikes no building and tips no car', () => {
+  const { RC, scene, struck, at } = load();
+  at(100, 'house');
+  const side = at(60, 'sedan');
+  side.userData.size = { x: 1.8, z: 4.5, height: 1.4 };
+  RC.player = { state: { mode: 'foot' }, props: [{ mesh: side }] };
+  RC.warheadWave.start({ x: 0, y: 1, z: 0 }, true, 60);
+  for (let t = 0; t < 1; t += 0.05) RC.warheadWave.update(0.05);
+  assert.strictEqual(RC.warheadWave.state.left, 0, 'all of it lies there at once');
+  assert.ok(scene.getObjectByName('warhead-rubble').count > 140);
+  assert.deepStrictEqual(struck, []);
+  assert.strictEqual(RC.warheadWave.state.over, 0);
+});

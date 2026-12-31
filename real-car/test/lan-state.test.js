@@ -13,9 +13,16 @@ function machine(role, id, wire) {
   const houses = [house('home', 20), house('home', 10)];
   const game = { done, houses, held: false, time: 0, taken: [0, 0], guns: [0, 0, 0] };
   game.window = game;
+  game.addEventListener = (t, fn) => { game.on = game.on || {}; game.on[t] = fn; };
   game.THREE = { Vector3: class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } } };
   game.RC = {
     core: { scene: { updateMatrixWorld() {}, traverse: (fn) => houses.forEach(fn) } },
+    warheadWave: { start: () => {}, reset: () => {} },
+    vehicleRoll: { topple: () => true, moving: () => game.rolling,
+      base: () => ({ x: 12, z: 34, h: 1.5, side: -1 }) },
+    car: { blast: () => { game.sliding = true; }, sliding: () => !!game.sliding, state: { pos: { x: 0, y: 0, z: 0 } }, groundHeight: () => 0 },
+    player: { props: [], lay: (...pose) => done.push('lay ' + pose.join(' ')), standBack: () => done.push('stood'),
+      burn: (x, z) => done.push('burn ' + x + ' ' + z) },
     lan: {
       role, id, peers: [],
       define: (t, spec) => { types[t] = spec; },
@@ -200,4 +207,70 @@ test('a friend drives through at once, and the host gets the same hole once', ()
   run();
   assert.deepStrictEqual(host.done, guest.done);
   assert.strictEqual(guest.done.length, 1);
+});
+
+test('a friend sees the warhead the host set off, also one who comes late, and harms nothing', () => {
+  const wire = [], seen = [];
+  let now = 1000;
+  const host = machine('host', 1, wire), guest = machine('guest', 2, wire);
+  for (const game of [host, guest]) {
+    game.performance = { now: () => now };
+    game.RC.lan.peers = game === host ? [2] : [];
+  }
+  guest.RC.blast = { witness: (at, age) => seen.push([at.x, at.z, age]) };
+  host.RC.warheadWave.start({ x: 5, y: 1, z: 7 });
+  now += 40000;
+  host.emit('join', 2);
+  host.RC.lanState.update(0.05);
+  wire.filter((m) => m.from === host && (m.t === 'op' || m.t === 'fresh'))
+    .forEach((m) => guest.take(m.t, m.d, 1));
+  assert.deepStrictEqual(seen, [[5, 7, 40]]);
+  assert.deepStrictEqual(guest.done, []);
+});
+
+test('a parked car the host tips lies the same for a friend, once it has come to rest', () => {
+  const { host, guest, run, join } = pair();
+  join();
+  run();
+  guest.done.length = 0;
+  const mesh = {};
+  host.RC.player.props.push({ kind: 'parked', mesh, entry: { x: 10, z: 30 } });
+  host.rolling = true;
+  host.RC.vehicleRoll.topple(mesh, -1);
+  run();
+  assert.deepStrictEqual(guest.done, [], 'still falling');
+  host.rolling = false;
+  run();
+  assert.deepStrictEqual(guest.done, ['lay 10 30 12 34 1.5 -1']);
+});
+
+test('a parked car the host\'s blast only pushes is where the host has it for a friend', () => {
+  const { host, guest, run, join } = pair();
+  join();
+  run();
+  guest.done.length = 0;
+  const mesh = { position: { x: 10, z: 30 }, rotation: { y: 0.5 } };
+  host.RC.vehicleRoll.base = () => null;
+  host.RC.player.props.push({ kind: 'parked', mesh, entry: { x: 10, z: 30 } });
+  host.RC.car.blast();
+  run();
+  assert.deepStrictEqual(guest.done, [], 'still sliding');
+  mesh.position.x = 14;
+  host.sliding = false;
+  run();
+  assert.deepStrictEqual(guest.done, ['lay 10 30 14 30 0.5 0']);
+});
+
+test('a parked car that burns out in the host\'s town is burnt for a friend too', () => {
+  const { host, guest, run, join } = pair();
+  const world = { name: 'world' };
+  host.RC.data = { parkedCars: [{ x: 10, z: 30 }] };
+  const standing = { position: { x: 10, z: 30 }, parent: world };
+  const thrown = { position: { x: 70, z: 80 }, parent: {} };
+  host.RC.player.props.push({ kind: 'parked', mesh: thrown, entry: { x: 50, z: 60 } });
+  [standing, thrown, { position: { x: 0, z: 0 }, parent: world }].forEach((mesh) =>
+    host.on['rc:vehicle-destroyed']({ detail: { mesh } }));
+  join();
+  run();
+  assert.deepStrictEqual(guest.done.filter((d) => d !== 'stood'), ['burn 10 30', 'burn 50 60']);
 });
