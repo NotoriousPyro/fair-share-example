@@ -633,7 +633,7 @@ RC.minimap3d = (function () {
       keyButton.firstChild.textContent = key.hidden ? 'Legend' : 'Close ×';
       keyButton.setAttribute('aria-expanded', String(!key.hidden));
       keyButton.blur();
-      panel.style.zIndex = key.hidden ? '' : 1;    /* over the stars below it */
+      panel.style.zIndex = expanded ? 30 : key.hidden ? '' : 1;    /* over the stars below it */
       if (key.hidden) return layoutKey();
       keyList.textContent = '';
       var center = dart.position;
@@ -900,6 +900,8 @@ RC.minimap3d = (function () {
     style.zIndex = expanded ? 30 : '';
     style.background = expanded ? '#0b1525' : '';
     keyButton.style.display = expanded ? 'flex' : 'none';
+    /* the turn card stands aside while the map is open */
+    document.body.classList.toggle('map-open', expanded);
     if (launcher) {
       launcher.style.fontSize = expanded ? '13px' : '';
       launcher.textContent = expanded ? 'Plan a trip \u203a' : 'Map \u00b7 N';
@@ -912,6 +914,10 @@ RC.minimap3d = (function () {
     expanded = on;
     fit();
     resize();
+  }
+
+  function collapse() {
+    if (expanded) expand(false);
   }
 
   /* before the panel's own handler, which opens the trip planner */
@@ -1026,6 +1032,7 @@ RC.minimap3d = (function () {
     density: density,
     zoom: zoomLevel,
     destinations: destinations,
+    collapse: collapse,
     blips: vehicleBlips
   };
 })();
