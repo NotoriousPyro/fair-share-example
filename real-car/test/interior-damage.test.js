@@ -46,3 +46,15 @@ test('only the wall where a piece is gone is cut, upstairs too', function () {
   RC.models.interiorDamage.update();
   assert.strictEqual(cuts.length, 3);
 });
+
+test('a bed can still be trodden on in a room that was cut open', function () {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models/bed-support.js'), 'utf8'), context);
+  const geometry = new THREE.BoxGeometry(1, 0.2, 2);
+  const fabric = new THREE.Mesh(geometry.toNonIndexed());
+  fabric.name = 'home-fabric';
+  fabric.userData.holed = { bare: geometry };
+  const inside = new THREE.Group().add(fabric);
+  inside.userData = { supports: [{ x0: -0.5, x1: 0.5, z0: -1, z1: 1, top: 0.1,
+    first: 0, count: 24, start: 0, end: 36 }] };
+  assert.doesNotThrow(() => RC.models.bedSupport.make(inside).update(0.1, [{ x: 0, z: 0, load: 1 }]));
+});

@@ -3,7 +3,7 @@ window.RC = window.RC || {};
 RC.struggleControls = (function () {
   'use strict';
 
-  var panel, fill, count, effort, surrender, presses;
+  var panel, fill, count, effort, presses;
 
   function button(label, color, action) {
     var b = document.createElement('button');
@@ -14,6 +14,7 @@ RC.struggleControls = (function () {
     b.onclick = function () {
       if (RC.app.getState() === 'play') action();
     };
+    b.style.gridColumn = '1 / -1';
     panel.appendChild(b);
   }
 
@@ -36,7 +37,6 @@ RC.struggleControls = (function () {
     track.appendChild(fill);
     panel.appendChild(track);
     button('Struggle · Space', '#215db1', press);
-    button('Surrender · F', '#38495c', giveUp);
   }
 
   function press() {
@@ -44,19 +44,12 @@ RC.struggleControls = (function () {
     effort();
   }
 
-  function giveUp() {
-    var finish = surrender;
-    hide();
-    finish();
-  }
-
   function key(e) {
-    if (RC.app.getState() !== 'play' || (e.code !== 'Space' && e.code !== 'KeyF')) return;
+    if (RC.app.getState() !== 'play' || e.code !== 'Space') return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (e.repeat) return;
-    if (e.code === 'KeyF') giveUp();
-    else press();
+    press();
   }
 
   function pointer(e) {
@@ -66,10 +59,9 @@ RC.struggleControls = (function () {
     press();
   }
 
-  function show(onEffort, onSurrender) {
+  function show(onEffort) {
     if (!panel) build();
     effort = onEffort;
-    surrender = onSurrender;
     presses = 0;
     count.textContent = 'Tap or click to break free';
     update(0);
@@ -88,7 +80,7 @@ RC.struggleControls = (function () {
     window.removeEventListener('keydown', key, true);
     window.removeEventListener('pointerdown', pointer, true);
     panel.remove();
-    effort = surrender = null;
+    effort = null;
     RC.weapons.cancelFire();
   }
 

@@ -33,7 +33,13 @@ window.RC = window.RC || {};
 RC.data = RC.data || {};
 
 RC.data.police = {
-  maxStars: 3,
+  maxStars: 5,
+  ordinaryStars: 3,
+  response: {
+    tactical: 4, air: 4, military: 5,
+    assaults: 3, assaultWindow: 35,
+    escapeSeconds: [15, 15, 15, 22, 28]
+  },
   speedLimitsKmh: {
     street: 50,
     arterial: 50,
@@ -65,7 +71,7 @@ RC.data.police = {
     } }
   ],
   spawnDistance: 60,
-  pursuitOverLimitKmh: [0, 15, 30],
+  pursuitOverLimitKmh: [0, 15, 30, 35, 40],
   escapeDistance: 150,
   escapeTime: 15,
   bustedFine: 100,

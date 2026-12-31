@@ -12,15 +12,17 @@
 window.RC = window.RC || {};
 RC.arrest = (function () {
   'use strict';
-  var scene, officer, rig, cuffs, shadow, panel, caption, choices;
+  var scene, officer, rig, cuffs, shadow, panel, caption;
   var cruiserDoor, driverDoor, run, pistol;
   var body, grip;              /* the officer's live body, and what he holds */
   var PACE = 2.35;             /* m/s: the officer walks */
   var ORDER_TIME = 1.55;       /* s he waits for the driver to step out */
   var PULL_EASY = 1.5, PULL_TIME = 2.3, PULL_HARD = 5.5;
-                               /* s of steady pulling: he helps, sits still, resists */
+                               /* s of steady pulling: he helps, does nothing, resists */
   var HOLD_TIME = 1.2, CUFF_TIME = 2;
   var FIGHTS = 0.7;            /* s one tap counts as resisting */
+  var IDLE = 1.5;              /* s of doing nothing: he is giving up */
+  var FIRE_MEMORY = 4000;      /* ms a shot is still in the officer's ears */
   var GRIP = 2.6;              /* s of a sound hold before the cuffs come out */
   var PRESS = 0.14, EASE = 0.12;  /* what a press gets back, and a second loses */
   var LUNGE_FROM = 1;          /* m: he stops here on foot and goes for him */
@@ -330,25 +332,16 @@ RC.arrest = (function () {
     r.fought = r.tugAt = r.clock;
   }
 
-  function surrender() {
-    if (!run) return;
-    run.choice = 'comply';
-    run.escape = 0;
-    panel.hidden = choices.hidden = false;
-    choices.firstChild.hidden = true;
-    caption.textContent = 'Stay still to surrender';
-  }
-
-  /* While he is held the struggle prompt takes the place of the choices. */
+  /* While he is held: the struggle prompt. */
   function contest(on) {
     var controls = RC.struggleControls;
     if (!controls) return;
     if (on && !controls.active) {
-      panel.hidden = choices.hidden = true;
-      controls.show(struggle, surrender);
+      panel.hidden = true;
+      controls.show(struggle);
     } else if (!on && controls.active) {
       controls.hide();
-      panel.hidden = choices.hidden = false;
+      panel.hidden = false;
     }
     if (on) controls.update(run.escape);
   }
@@ -420,19 +413,29 @@ RC.arrest = (function () {
     r.handsShown = k > 0;
   }
 
-  function choose(choice) {
-    if (!run || choices.hidden) return;
-    if (choice === 'comply') {
-      run.choice = choice;
-      caption.textContent = 'Stay still to surrender';
-      choices.firstChild.hidden = true;
-      return;
-    }
-    fight(run);
-    if (run.clock - run.tugAt > 0.45) run.tugAt = run.clock;
+  /* What he is seen to do. Looking about, a stick that drifts and being
+     pushed are nothing. */
+  function action(r, control, input) {
+    var weapons = RC.weapons, stick = input.touch && input.touch.stick;
+    if (weapons.shotAgeMs < FIRE_MEMORY) return 'fire';
+    /* any raised gun ends it; only one on them is remembered as a threat */
+    if (weapons.state.aiming && !RC.combatInput.unarmed) return atPolice(r) ? 'aim' : 'raise';
+    if (RC.combatInput.attackAge < 1000) return 'strike';
+    if (control.throttle || control.brake ||
+        (r.foot && (control.steer || (stick && Math.hypot(stick.x, stick.y) > 0.35)))) return 'move';
+    return null;
   }
 
-  /* He resists: with the button, the pedals or his legs. */
+  /* Whether the gun points at the officer or their car. */
+  function atPolice(r) {
+    var cam = RC.camera.camera, look = cam.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
+    return [officer.position, r.cruiser.position].some(function (at) {
+      var to = at.clone().sub(RC.player.state.pos).setY(0);
+      return to.length() < 40 && to.normalize().dot(look) > 0.9;
+    });
+  }
+
+  /* He resists: with the pedals, his legs, his fists or his gun. */
   function fight(r) {
     if (r.choice !== 'resist' || r.clock - r.fought > FIGHTS) {
       r.shouted = -9;
@@ -444,25 +447,11 @@ RC.arrest = (function () {
     }
     r.choice = 'resist';
     r.fought = r.clock;
-    choices.firstChild.hidden = r.phase === 'cuffs';
+    r.idle = 0;
   }
 
   function say(line) {
     caption.textContent = RC.data.arrestDialogue.lines['arrest.' + line].text;
-  }
-
-  function key(e) {
-    if (RC.app.getState() !== 'play') return;
-    if (run && !choices.hidden && /^(Key[WASD]|Arrow(Up|Left|Down|Right))$/.test(e.code)) {
-      choose('resist');
-      return;
-    }
-    if (!run || choices.hidden || (e.code !== 'KeyF' && e.code !== 'KeyX')) return;
-    /* beside a police car he can take, F takes it */
-    if (e.code === 'KeyF' && RC.player.atFreeCruiser()) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();  /* F must not also switch vehicles */
-    if (!e.repeat) choose(e.code === 'KeyF' ? 'comply' : 'resist');
   }
 
   function buildPanel() {
@@ -474,20 +463,6 @@ RC.arrest = (function () {
     caption.style.cssText = 'position:relative;margin:0 auto;padding:6px;width:fit-content;max-width:100%;' +
       'background:#08121ded;border-radius:9px;font:600 clamp(14px,2.2vh,20px)/1.3 sans-serif';
     panel.appendChild(caption);
-    choices = document.createElement('div');
-    choices.style.marginTop = '4px';
-    ['comply', 'resist'].forEach(function (action, i) {
-      var button = document.createElement('button');
-      button.id = 'arrest-' + action;
-      button.className = 'hud-btn';  /* navigation arrow avoids the choices */
-      button.textContent = i ? 'Resist · X' : 'Comply · F';
-      button.style.cssText = 'pointer-events:auto;touch-action:manipulation;border:1px solid #ffffff60;' +
-        'color:white;width:min(47%,145px);padding:0;height:40px;margin:0 2px;border-radius:10px;' +
-        'font:600 13px sans-serif;background:' + (i ? '#96362b' : '#215db1');
-      button.onclick = function () { choose(action); };
-      choices.appendChild(button);
-    });
-    panel.appendChild(choices);
     document.body.appendChild(panel);
   }
 
@@ -644,7 +619,6 @@ RC.arrest = (function () {
     run.view = null;
     run.elapsed = 0;
     run.duration = duration;
-    if (name === 'cuffs') choices.firstChild.hidden = true;
     placePanel();
     if (name === 'cuffs') caption.textContent = 'Cuffing…';
     else if (run.choice === 'comply') caption.textContent = 'Stay still to surrender';
@@ -818,6 +792,8 @@ RC.arrest = (function () {
         RC.police.threatActive()) return;
     var ps = RC.player.state, car = RC.car.state;
     var foot = ps.mode === 'foot';
+    /* a wreck still turning over is not to be walked up to */
+    if (!foot && RC.vehicleRoll.moving((ps.car && ps.car.mesh) || RC.car.mesh)) return false;
     var mesh = ps.car && ps.car.mesh;
     var h = cruiser.rotation.y, walker = !!cruiser.userData.onFoot;
     /* on its side or roof there is no door to open and no seat to show */
@@ -827,7 +803,7 @@ RC.arrest = (function () {
       bike: mesh && mesh.name === 'motorbike',
       lying: !!lie, off: lie ? lie.off : 0,
       width: lie ? lie.half : mesh && mesh.userData.size ? mesh.userData.size.x / 2 : 0.92,
-      walls: wallsNear(actual), choice: null, side: -1, out: -1, most: 1,
+      walls: wallsNear(actual), choice: null, idle: 0, side: -1, out: -1, most: 1,
       clock: 0, fought: -9, tugAt: -9, fled: 0, planned: 0, steps: 0,
       escape: 0, pressed: -9, pulse: 0, cool: 0, hands: 0, cuffHands: 0, taken: 0,
       kept: retry && run.kept || { order: 0, door: 0, pull: 0, hold: 0, cuff: 0 } };
@@ -893,9 +869,7 @@ RC.arrest = (function () {
     cruiserDoor.open(0);
     officer.visible = shadow.visible = !!retry;
     cuffs.visible = false;
-    choices.firstChild.hidden = false;
-    panel.hidden = choices.hidden = false;
-    window.addEventListener('keydown', key, true);
+    panel.hidden = false;
     window.addEventListener('resize', placePanel);
     if (retry || walker) {
       officer.position.copy(from);
@@ -964,6 +938,7 @@ RC.arrest = (function () {
     rest();
     if (r.leftArm && r.rightArm) r.leftArm.rotation.z = r.rightArm.rotation.z = 0;
     r.choice = null;
+    r.idle = 0;
     r.still = 0;
     r.kept.getaways = (r.kept.getaways || 0) + 1;
     /* Out of his hands: his own weight carries him on, or down. */
@@ -975,7 +950,6 @@ RC.arrest = (function () {
     r.step.multiplyScalar(freeWay(r.walls, r.back, r.back.clone().add(r.step)));
     cruiserDoor.open(0);
     cuffs.visible = false;
-    choices.hidden = true;
     beat('release', 1, 'resist.1');
     caption.textContent = 'Free of the officer · Get away!';
   }
@@ -1216,7 +1190,7 @@ RC.arrest = (function () {
       moveBody(r, dt);
       if (!body.state.holding) return breakAway(r);
       if (!r.hold) { r.atDoor = true; takeInArms(r); }
-      contest(r.choice !== 'comply');
+      contest(true);
       if (r.escape >= 0.97) return slipFree(r);
     } else {
       officerAt(r, r.end, r.contact, 0, 1, 0, 0, dt);
@@ -1305,16 +1279,38 @@ RC.arrest = (function () {
       return returnWalk(r, t);
     }
     var danger = threat || RC.player.down;
-    var pressing = control.throttle || control.brake ||
-      (r.foot && (control.steer || (input.touch && input.touch.stick)));
-    if (pressing) {
+    var done = action(r, control, input);
+    if (done) {
       fight(r);
+      if (done === 'aim') RC.police.threaten();
       /* legs and pedals help a little against a hold */
-      if (RC.struggleControls && RC.struggleControls.active) r.escape = Math.min(1, r.escape + 0.2 * dt);
+      if (done === 'move' && RC.struggleControls && RC.struggleControls.active) {
+        r.escape = Math.min(1, r.escape + 0.2 * dt);
+      }
     }
     var fighting = r.clock - r.fought < FIGHTS;
     var speed = Math.abs(ps.speed);
     r.fled = speed > (r.foot ? RUN_OFF : DRIVE_OFF) ? r.fled + dt : 0;
+    /* stopped and left alone long enough, he is giving up */
+    r.idle = done || speed >= 1.2 || r.clock - r.fought < FIGHTS ? 0 : r.idle + dt;
+    if (r.idle >= IDLE && r.choice !== 'comply') {
+      r.choice = 'comply';
+      r.escape = 0;
+      caption.textContent = 'Stay still to surrender';
+    }
+    /* getting out quietly is no flight: the officer comes round to him */
+    if (!r.foot && ps.mode === 'foot' && !danger && r.phase !== 'grab') {
+      r.foot = true;
+      r.access = null;
+      r.lying = false;
+      r.kept.door = 0;
+      driverDoor.open(0);
+      r.contact.copy(ps.pos);
+      if (r.phase !== 'exit') return follow(r);
+      var round = plan(r, r.start);
+      if (!round) return breakAway(r);
+      Object.assign(r, round);
+    }
 
     var actual = r.foot ? ps.pos : carAt(r);
     if (r.foot) r.contact.copy(actual);
@@ -1377,7 +1373,7 @@ RC.arrest = (function () {
         break;
       case 'cuffs':
         /* until the cuffs are on he can still wrench himself free */
-        contest(!r.clicked && r.choice !== 'comply');
+        contest(!r.clicked);
         if (!r.clicked) {
           if (r.escape >= 0.97) return slipFree(r);
           if (fighting) r.elapsed -= dt * 0.6;
@@ -1413,7 +1409,7 @@ RC.arrest = (function () {
       ps.pos.copy(r.held);
       ps.speed = 0;
       r.target.copy(r.held);
-      contest(r.choice !== 'comply');
+      contest(true);
       if (r.escape >= 0.97) return slipFree(r);
       r.kept.hold += dt * (r.choice === 'comply' ? 2 : 1 - 0.5 * st.slip);
       if (r.kept.hold >= GRIP) {
@@ -1446,7 +1442,6 @@ RC.arrest = (function () {
   function clear(fallen) {
     if (!run) return;
     if (run.access) run.access.door.swing(0);
-    window.removeEventListener('keydown', key, true);
     window.removeEventListener('resize', placePanel);
     contest(false);
     if (run.hold) run.hold.stop();
@@ -1486,8 +1481,11 @@ RC.arrest = (function () {
        use. weapons.js and player.js both go by this. */
     get disarmed() {
       return !!run && run.foot && run.phase !== 'return' && run.phase !== 'board' &&
-        (!!run.hold || run.phase === 'cuffs' || run.hands > 0.05 ||
-          (run.choice === 'comply' && run.phase !== 'release'));
+        (!!run.hold || run.phase === 'cuffs');
+    },
+    /* The officer has him: no door of his own to open. */
+    get holding() {
+      return !!run && (!!run.hold || run.phase === 'grab' || run.phase === 'cuffs');
     },
     get source() { return run ? run.source : null; },
     get approachingOfficer() { return run && run.foot && run.phase === 'walk' ? officer : null; },

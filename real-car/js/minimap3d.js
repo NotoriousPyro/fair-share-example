@@ -560,7 +560,11 @@ RC.minimap3d = (function () {
   /* The bunker is no secret any more once he has been in it. */
   function secret() {
     var bunker = RC.armyBunker.place();
-    return bunker ? places.concat(bunker) : places;
+    var list = bunker ? places.concat(bunker) : places;
+    var at = RC.weapons && RC.weapons.stand('launcher');
+    if (!at || RC.weapons.carried('launcher')) return list;
+    return [{ id: 'launcher', name: 'Launcher', kind: 'launcher',
+      x: at.x, z: at.z }].concat(list);
   }
 
   /* Small line symbols in a 16-unit square, shared with the map key. */
@@ -574,6 +578,7 @@ RC.minimap3d = (function () {
     shop: ['#ffbb84', 'M3 7V13H13V7M2 7L4 3H12L14 7ZM7 13V10H9V13'],
     cash: ['#ffbb84', 'M11 5H6Q3 5 5 8L10 8Q13 9 10 11H5M8 3V13'],
     bunker: ['#c3cf8f', 'M2 13V9Q8 1 14 9V13ZM6 13V9H10V13'],
+    launcher: ['#ffb02e', 'M2 6H12V10H2ZM12 4L14 6V10L12 12M5 10V13H7V10'],
     home: ['#abeb93', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13'],
     house: ['#89bbff', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13']
   };
@@ -852,6 +857,8 @@ RC.minimap3d = (function () {
     destinations().forEach(function (place) {
       if (t && t.id === place.id) return;
       var p = view.project(place);
+      /* he starts right beside the launcher: not under his own arrow */
+      if (place.id === 'launcher' && !free(p.x, p.y, 11, 11)) p = { x: p.x + 24, y: p.y - 24 };
       if (!free(p.x, p.y, 11, 11)) return;
       ctx.drawImage(badge(place.kind), p.x - 11, p.y - 11, 22, 22);
       p.place = place;
@@ -1029,6 +1036,10 @@ RC.minimap3d = (function () {
     pins.sort(function (a, b) { return a.distance - b.distance; });
     var shown = [];
     pins.forEach(function (p) {
+      if (p.place.id === 'launcher' && !fits(p.x, p.y, radius, radius)) {
+        p.x += radius * 2.2;
+        p.y -= radius * 2.2;
+      }
       if (!fits(p.x, p.y, radius, radius)) return;
       occupied.push({ x: p.x, y: p.y, w: radius, h: radius });
       ink.drawImage(badge(p.place.kind), p.x - radius, p.y - radius, radius * 2, radius * 2);
