@@ -30,8 +30,7 @@ RC.data.missions = {
     contentRules: {
       crossfireOffScreen: true,
       distantPopsSynthesized: true,
-      neverShow: ["shooter", "weapon", "wound", "gore"],
-      noWoundDetail: true,
+      neverShow: ["shooter", "weapon", "gore"],
       noVoiceActing: true
     },
     cards: [
@@ -58,7 +57,7 @@ RC.data.missions = {
         number: 3,
         title: "Dad is hurt",
         text: "Dad was shot in the distant crossfire. He is in the passenger seat. Get in the car.",
-        scene: "Car interior; Dad seated. No wound detail.",
+        scene: "Car interior; Dad slumped, blood on his shirt.",
         advance: {"by":"input","inputs":["click","tap","Space","Enter"]},
       },
       {

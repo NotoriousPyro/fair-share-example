@@ -355,6 +355,49 @@
     return obj;
   }
 
+  /* Card 2: the friends duck, and shots light up far off behind the
+     yard. Who shoots is never seen. */
+  var flashes = [], flashTime = 0;
+  var SHOTS = [0.1, 0.34, 0.5, 1.3, 1.52, 2.6, 2.78, 2.95];
+
+  function takeCover(group) {
+    group.children.forEach(function (o) {
+      if (o.position.y !== 0 || Math.abs(o.position.x + 470) > 2.5 ||
+          o.position.z < -154 || new THREE.Box3().setFromObject(o).max.y < 0.8) return;
+      o.rotation.order = 'YXZ';
+      o.rotation.x = -0.2;
+      o.scale.y *= 0.82;
+    });
+    var map = canvasTexture(64, 64, function (g) {
+      var glow = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      glow.addColorStop(0, 'rgba(255,255,240,1)');
+      glow.addColorStop(0.25, 'rgba(255,190,70,0.95)');
+      glow.addColorStop(1, 'rgba(255,110,0,0)');
+      g.fillStyle = glow;
+      g.fillRect(0, 0, 64, 64);
+      /* the spikes of a muzzle flash, seen across a field */
+      g.strokeStyle = 'rgba(255,225,140,0.95)';
+      g.lineWidth = 2.5;
+      for (var n = 0; n < 7; n++) {
+        var a = n * 0.9 + 0.3, r = n % 2 ? 30 : 19;
+        g.beginPath();
+        g.moveTo(32, 32);
+        g.lineTo(32 + r * Math.cos(a), 32 + r * Math.sin(a));
+        g.stroke();
+      }
+    });
+    /* an upright screen shows less to the sides: there, over the roof */
+    (vigCamera.aspect < 1 ? [[-473.5, 8], [-466.8, 7]] : [[-482.5, 2.6], [-457, 2]]).forEach(function (at) {
+      var flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: map, depthWrite: false }));
+      flash.position.set(at[0], at[1], -167);
+      flash.scale.set(3.4, 3.4, 1);
+      flash.visible = false;
+      group.add(flash);
+      flashes.push(flash);
+    });
+    flashTime = 0;
+  }
+
   function showCard(i) {
     var d = cardData(i);
     if (!d || !scene) return;
@@ -417,6 +460,8 @@
         placed.push(sh);
       }
     }
+    flashes = [];
+    if (i === 1) takeCover(vigGroup);
     scene.add(vigGroup);
 
     /* vignette camera from the data; the wideCamera takes over above
@@ -596,8 +641,8 @@
 
     /* DOM: card overlay + skip control */
     cardEl = makeEl('div', 'intro-card',
-      'position:fixed;left:50%;bottom:8%;transform:translateX(-50%);' +
-      'max-width:82%;background:rgba(10,12,16,0.72);color:#f2f2ee;' +
+      'position:fixed;left:0;right:0;bottom:2%;margin:0 auto;width:fit-content;' +
+      'box-sizing:border-box;max-width:calc(100% - 16px);background:rgba(10,12,16,0.72);color:#f2f2ee;' +
       'padding:14px 20px;border-radius:10px;text-align:center;z-index:40;' +
       'display:none;pointer-events:none');
     skipEl = makeEl('button', 'intro-skip',
@@ -629,6 +674,15 @@
 
   function update(dt) {
     if (!active) return;
+    if (flashes.length) {
+      /* over again every few seconds while the card stays up */
+      flashTime = (flashTime + dt) % 4;
+      flashes.forEach(function (flash, side) {
+        flash.visible = SHOTS.some(function (at, n) {
+          return n % 2 === side && flashTime >= at && flashTime < at + 0.15;
+        });
+      });
+    }
     /* card 1: softening ball bounces while the yard card shows */
     if (cardIndex === 0) {
       bounceTimer -= dt;

@@ -993,6 +993,82 @@ RC.models.characters = (function () {
     return packedAvailable() ? packedFigure('character-dad', 'dad') : primitiveDad();
   }
 
+  /* He has been shot: slumped towards the window, chin on his chest, and
+     blood soaking through the side of his shirt. */
+  function hurt(group) {
+    var mesh = null;
+    group.traverse(function (o) { if (!mesh && o.isMesh) mesh = o; });
+    group.updateMatrixWorld(true);
+    var geo = mesh.geometry = mesh.geometry.clone();
+    var pos = geo.getAttribute('position'), back = mesh.matrixWorld.clone().invert();
+    var v = new THREE.Vector3(), hips = 0.62, neck = 1.14;
+    function ease(a, b, x) {
+      var t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    }
+    function turn(y0, z0, roll, pitch) {
+      var x = v.x - SEATED_X, y = v.y - y0, z = v.z - z0;
+      var x1 = x * Math.cos(roll) + y * Math.sin(roll), y1 = y * Math.cos(roll) - x * Math.sin(roll);
+      v.set(SEATED_X + x1, y0 + y1 * Math.cos(pitch) - z * Math.sin(pitch),
+        z0 + y1 * Math.sin(pitch) + z * Math.cos(pitch));
+    }
+    for (var i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      var head = ease(neck - 0.04, neck + 0.08, v.y), body = ease(hips, hips + 0.3, v.y);
+      if (head) turn(neck, 0.27, 0.3 * head, -0.4 * head);
+      if (body) turn(hips, 0.27, 0.17 * body, 0);
+      v.applyMatrix4(back);
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    geo.computeVertexNormals();
+    geo.boundingBox = geo.boundingSphere = null;
+    group.add(stain(mesh, SEATED_X - 0.03, 0.96, 0.13));
+  }
+
+  /* the triangles of the shirt round a point, drawn again with the blood */
+  function stain(mesh, cx, cy, reach) {
+    var pos = mesh.geometry.getAttribute('position'), ix = mesh.geometry.getIndex();
+    var points = [], uv = [], tri = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    var n = new THREE.Vector3(), e = new THREE.Vector3();
+    var count = ix ? ix.count : pos.count;
+    for (var t = 0; t < count; t += 3) {
+      for (var k = 0; k < 3; k++) {
+        tri[k].fromBufferAttribute(pos, ix ? ix.getX(t + k) : t + k).applyMatrix4(mesh.matrixWorld);
+      }
+      n.subVectors(tri[1], tri[0]).cross(e.subVectors(tri[2], tri[0])).normalize();
+      /* only what faces the front, near the point */
+      if (n.z > -0.2 || tri[0].z > 0.3 || Math.hypot(tri[0].x - cx, tri[0].y - cy) > reach * 1.5) continue;
+      tri.forEach(function (p) {
+        points.push(p.x + n.x * 0.003, p.y + n.y * 0.003, p.z + n.z * 0.003);
+        uv.push(0.5 + (p.x - cx) / (2 * reach), 0.5 + (p.y - cy) / (2 * reach));
+      });
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.computeVertexNormals();
+    var c = document.createElement('canvas');
+    c.width = c.height = 128;
+    var g = c.getContext('2d');
+    g.fillStyle = 'rgba(105,8,8,0.93)';
+    /* a soaked patch and what has run down from it */
+    [[64, 56, 22], [52, 66, 16], [76, 66, 13], [66, 78, 12], [60, 92, 7], [62, 104, 5], [80, 48, 8]].forEach(function (b) {
+      g.beginPath();
+      g.arc(b[0], b[1], b[2], 0, Math.PI * 2);
+      g.fill();
+    });
+    g.fillStyle = 'rgba(55,0,0,0.9)';
+    g.beginPath();
+    g.arc(62, 58, 9, 0, Math.PI * 2);
+    g.fill();
+    var map = new THREE.CanvasTexture(c);
+    map.colorSpace = THREE.SRGBColorSpace;
+    var out = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: map, transparent: true,
+      roughness: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+    out.name = 'blood';
+    return out;
+  }
+
   function dadSeated() {
     if (!packedAvailable()) return primitiveDadSeated();
     var model = RC.assets.buildModel('character-dad-seated');
@@ -1013,6 +1089,7 @@ RC.models.characters = (function () {
       SEATED_BACK_Z - bounds.max.z
     );
     group.add(model);
+    hurt(group);
     group.userData.size = { x: size.x, z: size.z, height: size.y };
     group.traverse(function (object) {
       if (object.isMesh) {

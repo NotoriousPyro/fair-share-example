@@ -121,7 +121,7 @@ RC.models.patientStretcher = (function () {
     /* the packed person, laid on the back with the arms along the sides */
     function patient(n) {
       var src = null, made = null;
-      var person = RC.models.characters.pedestrian(n);
+      var person = n === 'dad' ? RC.models.characters.dad() : RC.models.characters.pedestrian(n);
       person.traverse(function (o) { if (o.isMesh && !src) src = o; });
       if (src && src.geometry && src.geometry.getIndex()) made = RC.models.characters.skin(src, person.name);
       var lay = new THREE.Group();

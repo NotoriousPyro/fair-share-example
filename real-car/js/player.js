@@ -1586,6 +1586,45 @@ RC.player = (function () {
   var basePose = null;
 
   /* Restore the gait before another pose (including a fall) takes over. */
+  /* The hospital's standby ambulance: once it is wrecked or left far from
+     its place, and after a while, it stands there again, as soon as he can
+     see neither the wreck nor the place. */
+  var RESTOCK = 45, lostFor = 0;
+
+  function unseen(x, z) {
+    var far = Math.hypot(x - state.pos.x, z - state.pos.z);
+    var cam = RC.camera && RC.camera.camera;
+    if (far < 80 || !cam) return false;
+    var d = cam.getWorldDirection(new THREE.Vector3());
+    return far > 250 || (x - cam.position.x) * d.x + (z - cam.position.z) * d.z < -10;
+  }
+
+  function restock(dt) {
+    var list = (RC.data && RC.data.parkedCars) || [];
+    var e = list.find(function (p) { return p && p.standby; });
+    var rec = e && consumed[entryKey(e)];
+    var car = rec && (rec.dyn || rec.mesh);
+    var call = RC.ambulanceJobs && RC.ambulanceJobs.state.phase;
+    var lost = car && (!state.car || state.car.mesh !== car) &&
+      !/^(going|lift|toDoors|load|carrying|unload|wheel)$/.test(call) &&
+      (RC.car.health.state(car) !== 'ok' ||
+        Math.hypot(car.position.x - e.x, car.position.z - e.z) > 40);
+    lostFor = lost ? lostFor + dt : 0;
+    if (lostFor < RESTOCK || !unseen(e.x, e.z) || !unseen(car.position.x, car.position.z)) return;
+    /* never on top of whatever stands there now */
+    var others = props.map(function (p) { return p.mesh.position; })
+      .concat((RC.traffic && RC.traffic.vehicles) || [],
+        (RC.police && RC.police.roadblocks) || [],
+        ownStanding && RC.car.mesh ? [RC.car.mesh.position] : [],
+        state.car && state.mode === 'driving' ? [state.pos] : []);
+    if (others.some(function (o) { return Math.hypot(o.x - e.x, o.z - e.z) < 7; })) return;
+    props.filter(function (p) { return p.mesh === car; }).forEach(removeProp);
+    RC.car.health.reset(car);
+    restoreTaken('parked', car, e);
+    lostFor = 0;
+    if (RC.car.refreshObstacles) RC.car.refreshObstacles();
+  }
+
   function releaseGrip(keepHands) {
     if (!keepHands && rig && rig.grip) rig.grip(0, 0);
     if (!basePose) return;
@@ -1653,6 +1692,8 @@ RC.player = (function () {
     ensureInit();
     if (!scene || !state.pos) return;
     if (dt > 0.05) dt = 0.05;
+
+    restock(dt);
 
     if (fall || state.mode === 'driving') RC.guardFacing.reset();
     if (state.mode === 'driving') {
