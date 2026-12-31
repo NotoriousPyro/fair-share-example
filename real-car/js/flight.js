@@ -92,7 +92,9 @@ RC.flight = (function () {
       update(dt, { power: c.power, speed: c.speed, grounded: c.grounded, pitch: c.pitch,
         roll: c.roll, yaw: c.yaw, altitude: c.mesh.position.y });
     } else {
+      /* one a friend flies strikes on his machine, not on this one */
       c.spin = update(dt, { power: c.power, ground: ground(c.mesh.position), stopped: !c.power,
+        remote: !!c.remote,
         listener: RC.camera.camera.position }) || 0;
     }
   }
@@ -149,6 +151,7 @@ RC.flight = (function () {
     var closest = null, reach = 2.8;
     list.forEach(function (c) {
       if (c.burnt || !c.grounded || c.mesh.userData.aiPilot) return;
+      if (c.remote && !RC.lanAircraft.rideable(c)) return;
       var door = doorAt(c);
       var distance = Math.hypot(door.x - ps.pos.x, door.z - ps.pos.z);
       if (distance < reach && Math.abs(door.y - ground(ps.pos)) < 1.5) {
@@ -176,7 +179,7 @@ RC.flight = (function () {
         Math.hypot(door.x - ps.pos.x, door.z - ps.pos.z) < 60;
     });
     var c = playing && near();
-    var prompt = c ? 'Board the ' + name(c) + (byTouch() ? '' : ' \u00b7 E') : '';
+    var prompt = c ? (c.remote ? 'Ride in the ' : 'Board the ') + name(c) + (byTouch() ? '' : ' \u00b7 E') : '';
     if (prompt !== lastPrompt) {
       lastPrompt = prompt;
       ui.board.textContent = prompt;
@@ -190,6 +193,7 @@ RC.flight = (function () {
     }) : near();
     if (!c || !c.grounded || c.mesh.userData.aiPilot || flying || c.burnt ||
         RC.player.state.mode !== 'foot' || RC.app.getState() !== 'play') return false;
+    if (c.remote) return RC.lanAircraft.ride(c);
     build();
     still();
     RC.audio.engine(0);
@@ -409,15 +413,72 @@ RC.flight = (function () {
     return true;
   }
 
+  /* a friend's wreck stays until he is back (lan/aircraft.js) */
   function recover() {
     list.forEach(function (c) {
-      if (!c.burnt) return;
+      if (!c.burnt || c.remoteWreck) return;
       RC.carFirefx.remove(c.burnt);
       c.burnt = null;
       park(c);
     });
     if (wrecked) still();
     wrecked = null;
+  }
+
+  /* ---- one a friend flies (lan/aircraft.js) ---- */
+
+  function pose(c, s, dt) {
+    c.mesh.position.set(s.x, s.y, s.z);
+    c.mesh.rotation.set(s.pitch, s.yaw, s.roll);
+    c.yaw = s.yaw;
+    c.speed = s.speed;
+    c.grounded = s.grounded;
+    c.power = s.grounded && Math.abs(s.speed) < 1 ? 0.6 : 1;
+    animate(c, dt);
+  }
+
+  /* nobody flies it any more */
+  function idle(c) {
+    c.to = null;
+    c.power = c.speed = c.climb = 0;
+    animate(c, 0);
+    silence(c);
+  }
+
+  function wreck(c) {
+    idle(c);
+    c.remoteWreck = true;
+    c.burnt = RC.carFirefx.burnt(c.mesh);
+    RC.core.scene.add(c.burnt.group);
+    RC.audio.explosion(c.mesh.position.distanceTo(RC.player.state.pos));
+  }
+
+  function unwreck(c) {
+    if (c.burnt) RC.carFirefx.remove(c.burnt);
+    c.burnt = null;
+    c.remoteWreck = false;
+  }
+
+  /* back on its stand, whole */
+  function stand(c) {
+    unwreck(c);
+    silence(c);
+    park(c);
+  }
+
+  function watch(c) {
+    camAt = null;
+    view = 'chase';
+    list.forEach(function (x) { if (x.ring) x.ring.visible = false; });
+    if (ui) ui.board.hidden = true;
+    lastPrompt = null;
+    look(c, 0);
+  }
+
+  function kick() {
+    var c = flying;
+    if (!c) return;
+    leave(c);
   }
 
   /* ---- camera and instruments ---- */
@@ -566,6 +627,8 @@ RC.flight = (function () {
       if (flying) {
         if (e.code === 'KeyE') stepOut();
         if (RC.data.inputMap.keys.camera.indexOf(e.code) !== -1) view = view === 'chase' ? 'cockpit' : 'chase';
+      } else if (e.code === 'KeyE' && RC.lanAircraft && RC.lanAircraft.riding !== null) {
+        RC.lanAircraft.leave();
       } else if (e.code === 'KeyE' && near()) {
         board();
       }
@@ -610,6 +673,9 @@ RC.flight = (function () {
   }
 
   return {
+    crafts: function () { return list; },
+    pose: pose, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
+    kick: kick,
     active: function () { return !!flying; },
     update: update,
     ambient: ambient, destroy: crash, recover: recover, hurt: hurt,
