@@ -213,6 +213,11 @@ RC.models.townDealer = (function () {
     /* The central aisle continues across the narrow verge to the road. */
     box(edge - 1, 0.013, 0, 2, 0.026, 8, 0x858585);
     var px = edge + 3.5, pz = 11.5;
+    root.userData.poles = [
+      { x: lot.x + px, z: lot.z + pz },
+      { x: lot.x + 3.5, z: lot.z - 12 },
+      { x: lot.x + 3.5, z: lot.z + 12 }
+    ];
     box(px, 2.1, pz, 0.62, 4.2, 0.48, steel);
     box(px, 4.4, pz, 5.6, 1.4, 0.45, steel);
     box(px, 3.72, pz, 5.65, 0.1, 0.48, red, 1);

@@ -16,7 +16,7 @@ RC.dealership = (function () {
 
   var PRICE_SEDAN = 150;   /* wallet starts at 200 (RC.save defaults) */
   var PRICE_VAN = 180;
-  var BUY_RADIUS = 4.5;    /* m from the display car's center */
+  var BUY_RADIUS = 6;    /* m from the display car's center */
   var STOP_KMH = 5;        /* shop rule: stop inside the marker to buy */
   var TOAST_MS = 3500;
 

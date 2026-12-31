@@ -219,12 +219,20 @@ RC.player = (function () {
     building.updateWorldMatrix(true, true);
     (building.isLOD ? building.levels[0].object : building).traverse(function (o) {
       if (!o.isMesh || !o.geometry.attributes.position) return;
+      if (!o.isInstancedMesh) return cutMesh(o, o.matrixWorld);
+      var matrix = new THREE.Matrix4();
+      for (var n = 0; n < o.count; n++) {
+        o.getMatrixAt(n, matrix);
+        cutMesh(o, matrix.premultiply(o.matrixWorld));
+      }
+    });
+    function cutMesh(o, matrix) {
       var at = o.geometry.attributes.position, index = o.geometry.index;
       var count = index ? index.count : at.count;
       var both = o.material.side === THREE.DoubleSide;
       for (var i = 0; i + 2 < count; i += 3) {
         for (var k = 0; k < 3; k++) {
-          p[k].fromBufferAttribute(at, index ? index.getX(i + k) : i + k).applyMatrix4(o.matrixWorld);
+          p[k].fromBufferAttribute(at, index ? index.getX(i + k) : i + k).applyMatrix4(matrix);
         }
         side.subVectors(p[1], p[0]).cross(edge.subVectors(p[2], p[0]));
         var flat = Math.hypot(side.x, side.z);
@@ -247,7 +255,8 @@ RC.player = (function () {
           if (both) lines.push(Object.assign({}, cut, { nx: -cut.nx, nz: -cut.nz }));
         });
       }
-    });
+    }
+
     return lines;
   }
 
