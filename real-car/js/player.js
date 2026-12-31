@@ -85,7 +85,7 @@ RC.player = (function () {
   var WALL_CUTS = [0.5, 1, 1.5]; /* m above the ground where walls stop him */
   var WALLED = { hospital: 1, shop: 1, blueHouse: 1, station: 1, clinic: 1, house: 1,
     airportHangar: 1, 'airport-terminal': 1, 'control-tower': 1, 'cash-and-carry': 1,
-    'town-garage': 1, barn: 1, silo: 1 };
+    'town-garage': 1, barn: 1, silo: 1, helicopter: 1 };
   var EXIT_SIDE = 1.3;         /* m, step out to the driver (left) side */
   var KID_HEIGHT = 1.68;       /* m, casting: the player is a teen */
   var BOUNDS = 1150;           /* m, stay within the ground extents */
@@ -1324,6 +1324,13 @@ RC.player = (function () {
     }
   }
 
+  /* Knocked about by a hit: the body buckles, but a gun in hand stays
+     there and can still be used. */
+  function poseHit(pos, heading, crouch, reach) {
+    poseArrest(pos, heading, crouch, reach, 0);
+    if (rig) poseGrip(0);
+  }
+
   /* Astride a motorbike: the same figure that walks, hands on the grips and
      feet on the rests. z is how far back on the seat; splay and arms open
      the legs round the tank and close the hands to the bars. */
@@ -1694,7 +1701,8 @@ RC.player = (function () {
   }
 
   function poseGrip(dt) {
-    var armed = RC.weapons && RC.weapons.state.equipped && !RC.combatInput.unarmed;
+    var armed = RC.weapons && RC.weapons.state.equipped && !RC.combatInput.unarmed &&
+      !(RC.arrest && RC.arrest.disarmed);
     if (rig.pistol) rig.pistol.visible = !!armed;
     if (!armed || !RC.models.pistol) {
       rig.grip(0, 0);
@@ -2006,6 +2014,7 @@ RC.player = (function () {
     reset: reset,
     syncTouchButton: syncTouchButton,
     poseArrest: poseArrest,
+    poseHit: poseHit,
     poseRide: poseRide,
     posePulled: posePulled,
     knockDown: knockDown,
