@@ -428,6 +428,7 @@ RC.app = (function () {
     if (RC.impactDebris) RC.impactDebris.clear();
     if (RC.melee) RC.melee.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
+    if (RC.furnitureImpact) RC.furnitureImpact.clear();
     if (RC.blast) RC.blast.reset();
     RC.flight.reset();
     if (RC.minimap3d) RC.minimap3d.collapse();
@@ -530,6 +531,7 @@ RC.app = (function () {
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
       if (RC.blast) RC.blast.update(dt);
       if (RC.vehicleRoll.update) RC.vehicleRoll.update(dt);
       if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
@@ -570,6 +572,7 @@ RC.app = (function () {
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
       if (RC.blast) RC.blast.update(dt);
       RC.vehicleRoll.update(dt);
       if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
@@ -661,6 +664,7 @@ RC.app = (function () {
       if (RC.blast) RC.blast.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
     } else if (state === 'passed' || state === 'busted') {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
       if (state === 'dead') return;
@@ -668,6 +672,7 @@ RC.app = (function () {
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
       if (RC.blast) RC.blast.update(dt);
       RC.vehicleRoll.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);

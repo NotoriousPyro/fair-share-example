@@ -179,6 +179,11 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 .star { width: 20px; height: 20px; }
 .star polygon { fill: rgba(255, 255, 255, 0.08); stroke: #ffd54a; stroke-width: 1.6; }
 .star.on polygon { fill: #ffd54a; }
+/* Solid: in their sight. Slow pulse: not yet seen. Flashing: lost him. */
+.stars[data-police="investigate"] .star.on polygon { animation: star-pulse 1.8s ease-in-out infinite; }
+.stars[data-police="search"] .star.on polygon { animation: star-flash 0.7s steps(1) infinite; }
+@keyframes star-pulse { 50% { fill-opacity: 0.25; } }
+@keyframes star-flash { 50% { fill-opacity: 0.2; } }
 /* Keep the version and stars inside the space reserved beside the
    objective. The three star icons identify the compact wanted display. */
 @media (max-width: 1200px), (pointer: coarse) {
@@ -1101,3 +1106,6 @@ body .hud .stars .star { filter: drop-shadow(0 1px 1px #000); }
    sideways: it scrolls. */
 #menu .menu-box { max-height: calc(100% - 24px); overflow-y: auto; }
 #menu .menu-box > * { flex-shrink: 0; }
+@media (max-height:430px) {
+  #launcher-line { white-space: pre-line; top: auto; width: fit-content; left: 12px; transform: none; bottom: 70px; max-width: calc(100% - 232px); }
+}
