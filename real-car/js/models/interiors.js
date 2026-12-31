@@ -542,7 +542,7 @@
   function bake(event) {
     var data = event.data, buffers = [];
     var result = data.parts.map(function (part) {
-      lightPart(part, data.rooms, 0, 0, part.pos.length / 3);
+      lightPart(part, part.room == null ? data.rooms : [data.rooms[part.room]], 0, 0, part.pos.length / 3);
       buffers.push(part.day.buffer, part.lamp.buffer);
       return [part.day, part.lamp];
     });
@@ -563,7 +563,7 @@
         worker.onmessage = function (e) { result = e.data; };
         worker.onerror = function () { failed = true; };
         worker.postMessage({ rooms: rooms, parts: parts.map(function (p) {
-          return { pos: p.pos, nor: p.nor, css: p.css, glow: p.glow };
+          return { pos: p.pos, nor: p.nor, css: p.css, glow: p.glow, room: p.room };
         }) });
         while (!result && !failed) yield true;
       } catch (e) {
@@ -580,7 +580,7 @@
       } else {
         var count = parts[i].pos.length / 3;
         for (var j = 0; j < count; j += 128) {
-          lightPart(parts[i], rooms, 0, j, Math.min(count, j + 128));
+          lightPart(parts[i], parts[i].room == null ? rooms : [rooms[parts[i].room]], 0, j, Math.min(count, j + 128));
           yield;
         }
       }
@@ -1152,6 +1152,9 @@
       s.box(0.42, 0.58, 0.022, 0.02, 0.74, 0.096, cloth(o.css || '#b7685a', 0.01, 0.006)); s.box(0.42, 0.4, 0.018, 0.02, 0.92, 0.055, cloth(o.css || '#b7685a', 0.008));
     },
     /* hanging cloth with folds, w wide and h high from y up */
+    curtain: function (s, o) {
+      F.drape(s, 0, 0, 0, 0.34, 1, o.css, 0);
+    },
     drape: function (s, x, y, z, w, h, css, shiftZ) {
       var g = { pos: [], nor: [], uv: [], idx: [] }, n = Math.max(12, Math.round(w * 46)), rows = 6, i, j;
       for (j = 0; j <= rows; j++) for (i = 0; i <= n; i++) {
@@ -2141,6 +2144,54 @@
     for (var i = 0; i < 7; i++) s.ball(0.035, x + Math.cos(i * 2.4) * 0.03, y + 0.1 + (i % 3) * 0.022, z + Math.sin(i * 2.4) * 0.025, mix(paint(i % 2 ? '#547f45' : '#3f6b35', 0.1), { sy: 0.7 }));
   };
 
+  /* Store the geometry once, in the piece's own frame. The house keeps
+     its own transforms and walking boxes. Warm one piece per entry slice
+     after the front door is usable, then bake its self-shadow in the worker. */
+  var furniture = new Map();
+  function furnishing(item) {
+    var key = JSON.stringify(item);
+    if (!furniture.has(key)) {
+      var shop = new Shop(), group = new THREE.Group(), saved = seed;
+      shop.lamps = [];
+      seed = 99;
+      try { place(shop, [item[0], 0, 0, 0, item[1]]); }
+      finally { seed = saved; }
+      var job = merge(shop.parts, group);
+      while (!job.next().done) {}
+      furniture.set(key, { group: group, shop: shop });
+    }
+    return furniture.get(key);
+  }
+
+  function furnitureCopy(item) {
+    var group = furnishing(item).group.clone();
+    group.children.forEach(function (mesh) { mesh.onBeforeRender = followDay; });
+    return group;
+  }
+
+  function* shadeFurniture() {
+    var parts = [], rooms = [], pending = [];
+    for (var entry of furniture.values()) {
+      var s = entry.shop;
+      if (!s) continue;
+      pending.push(entry);
+      s.parts.forEach(function (p) { p.room = rooms.length; parts.push(p); });
+      rooms.push({ x0: -2, x1: 2, z0: 0, z1: 4, bright: 1.15, lit: 1,
+        blockers: s.blockers, lamps: s.lamps.concat([{ p: [0, 2.36, 1.6], power: 1.5 }]),
+        windows: [{ p: [[0, 1.5, 4]], n: [0, 0, -1], area: 2.5 }] });
+    }
+    if (!pending.length) return;
+    yield* lightRooms(parts, rooms, true);
+    parts.forEach(function (p) { p.sun.set(p.day); p.warm.set(p.lamp); });
+    for (var entry of pending) {
+      entry.group.children.forEach(function (mesh) {
+        mesh.geometry.attributes.color.needsUpdate = true;
+        mesh.geometry.attributes.lampTint.needsUpdate = true;
+      });
+      entry.shop = null;
+    }
+  }
+
   function planned(kind) {
     var plans = models.buildings.homePlans;
     if (String(kind).indexOf('street:') === 0) {
@@ -2163,6 +2214,16 @@
     s.blockers.forEach(function (b) { roomAt(rooms, (b[0] + b[3]) / 2, (b[2] + b[5]) / 2).blockers.push(b); });
     s.lamps.forEach(function (l) { roomAt(rooms, l.p[0], l.p[2]).lamps.push(l); });
     return rooms;
+  }
+
+  /* One piece of furniture made by a workshop, where m puts it. */
+  function piece(item, s, m) {
+    var was = seed;
+    seed = 99;
+    s.stack.push(m);
+    place(s, [item[0], 0, 0, 0, item[1]]);
+    s.stack.pop();
+    seed = was;
   }
 
   /* The same home made at once by another workshop (distant-rooms.js). A
@@ -2269,6 +2330,12 @@
     });
     if (reflection) warmMirror(renderer, g);
     if (background) yield g;
+    if (background && plan.stairs && models.upperRooms) {
+      for (var piece of models.upperRooms.items) {
+        furnishing(piece);
+        yield;
+      }
+    }
     yield* lightRooms(s.parts, rooms, background);
     s.parts.forEach(function (p) {
       p.sun.set(p.day);
@@ -2280,6 +2347,7 @@
       mesh.geometry.attributes.color.needsUpdate = true;
       mesh.geometry.attributes.lampTint.needsUpdate = true;
     });
+    if (background && plan.stairs) yield* shadeFurniture();
     return g;
   }
 
@@ -2292,12 +2360,19 @@
   }
 
   models.interiors = {
+    furniture: furnitureCopy,
+    finishRoom: function (geo, map) {
+      var mesh = new THREE.Mesh(geo, material(map));
+      mesh.onBeforeRender = followDay;
+      return mesh;
+    },
     home: home,
     prepare: function (kind) { return prepare(kind, true); },
     kinds: Object.keys(HOMES),
     streetPlan: streetPlan,
     Shop: Shop,
     sketch: sketch,
+    piece: piece,
     roomAt: roomAt,
     light: function (part, rooms) { lightPart(part, rooms, 0, 0, part.pos.length / 3); },
     night: night,

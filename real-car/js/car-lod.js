@@ -580,7 +580,10 @@ RC.carLod = (function () {
           p = e.nearParts[j];
           if (!p.batched) continue;
           mat = p.mesh.material;
-          if (p.mesh.damageBase || mat !== p.mat) { unbatchNearPart(p); continue; }
+          if (p.mesh.damageBase || mat !== p.mat || e.group.userData.damaged) {
+            unbatchNearPart(p);
+            continue;
+          }
           if (mat && mat.map !== p.mapAtReg) {
             /* the inpainted colormap arrived after enrolment: re-key */
             p.mapAtReg = mat.map;
@@ -728,7 +731,8 @@ RC.carLod = (function () {
       e.group.getWorldPosition(tmp);
       var dx = tmp.x - cx, dz = tmp.z - cz;
       var d2 = dx * dx + dz * dz;
-      var far = e.far ? d2 > NEAR * NEAR : d2 > FAR * FAR;
+      /* the far twin is whole: a damaged car keeps its own model */
+      var far = !e.group.userData.damaged && (e.far ? d2 > NEAR * NEAR : d2 > FAR * FAR);
       if (far === e.far) continue;
       e.far = far;
       e.full.visible = !far;

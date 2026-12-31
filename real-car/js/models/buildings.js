@@ -1268,7 +1268,7 @@
   };
 
   /* ---- glazing: every window is seen through, from any distance ----
-   * One mesh of glass a house, the same in all its levels. The rooms behind
+   * One mesh of glass a house, the same in its levels. The rooms behind
    * it (distant-rooms.js) stay whatever the level; lod.userData.rooms(ground,
    * upper) shows or hides them, for where the furnished ones are drawn. */
   var clearGlass = null;
@@ -1278,7 +1278,8 @@
   function glassSheen() {
     if (clearGlass) return clearGlass;
     var cv = makeCanvas(128, 128, function (g) {
-      g.fillStyle = 'rgba(170,200,214,0.10)';
+      /* a room is darker than the sunlit wall round its window */
+      g.fillStyle = 'rgba(44,62,74,0.36)';
       g.fillRect(0, 0, 128, 128);
       for (var i = 0; i < 4; i++) {
         var x = i % 2 * 64, y = (i >> 1) * 64;
@@ -1296,6 +1297,11 @@
     });
     clearGlass = new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false,
       roughness: 0.06, metalness: 0.25, side: THREE.DoubleSide });
+    /* from inside, hardly anything of it shows */
+    clearGlass.onBeforeCompile = function (shader) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',
+        '#include <map_fragment>\nif (!gl_FrontFacing) diffuseColor.a *= 0.3;');
+    };
     if (!cv) { clearGlass.opacity = 0.14; clearGlass.color.set('#9fc3cc'); return clearGlass; }
     var t = texFrom(cv);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -1307,22 +1313,21 @@
   function glaze(lod) {
     var panes = lod.userData.glass, geo = homeGeometry(panes.at, panes.uv);
     delete lod.userData.glass;
-    lod.levels.forEach(function (level) {
+    lod.levels.forEach(function (level, band) {
       delete level.object.userData.glass;
+      if (band > 1) return;      /* too far to see a shine */
       var glass = prep(new THREE.Mesh(geo, glassSheen()));
       glass.name = 'window-glass';
       glass.receiveShadow = false;
+      glass.castShadow = !band;
       level.object.add(glass);
     });
     if (!RC.models.distantRooms || !lod.userData.plan) return;
     var rooms = RC.models.distantRooms.create(lod.userData.plan.kind || lod.userData.kind,
       lod.userData.plan, lod.userData.lofts);
     delete lod.userData.lofts;
-    rooms.forEach(function (mesh) { lod.add(mesh); });
-    lod.userData.rooms = function (ground, upper) {
-      rooms[0].visible = ground;
-      if (rooms[1]) rooms[1].visible = upper;
-    };
+    lod.add(rooms);
+    lod.userData.rooms = rooms.userData.show;
   }
 
   /* Keep the existing junction colours. Neighbouring lots elsewhere use

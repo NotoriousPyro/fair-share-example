@@ -3,9 +3,10 @@
  * upper-rooms.js) are not drawn: the same plans, walls, stairs and furniture
  * in the same places and colours, in plain shapes and without small things.
  *
- * RC.models.distantRooms.create(kind, plan, lofts) -> [ground, upper]
- *   two meshes in the house's own coordinates, one draw call each; upper is
- *   missing where nothing lies above the ground floor
+ * RC.models.distantRooms.create(kind, plan, lofts) -> mesh, one draw call,
+ *   in the house's own coordinates
+ *   mesh.userData.show(ground, upper) draws all of it, or just the ground
+ *   floor, what lies above it, or nothing
  *   lofts   small rooms no plan has, behind a dormer or in the garage:
  *           [{ x, z, y, w, h, d, win: [w, h, sill], garage }], x, z on the wall
  * Every house of a kind shares the shapes. After dark some rooms are lit. */
@@ -120,6 +121,8 @@ RC.models.distantRooms = (function () {
     parts.forEach(function (p) {
       RC.models.interiors.light(p, rooms);
       for (var i = 0; i < p.pos.length; i += 3) {
+        /* never black: a curtain's back has the street's light on it */
+        for (var c = 0; c < 3; c++) p.day[i + c] = Math.max(p.day[i + c], p.css[c] * 0.2);
         var room = RC.models.interiors.roomAt(rooms, p.pos[i] + p.nor[i] * 0.05, p.pos[i + 2] + p.nor[i + 2] * 0.05);
         if (!room.on) {
           p.lamp[i] = p.css[0] * 0.011;
@@ -157,8 +160,11 @@ RC.models.distantRooms = (function () {
       if (round) return w * d > SMALL ? s.ball(0.5, x, y + h / 2, z, { sx: w, sy: h, sz: d, css: css }) : null;
       s.box(x1 - x0, h, z1 - z0, (x0 + x1) / 2, y, (z0 + z1) / 2, { css: css });
     });
+    up.children.forEach(function (o) {
+      o.updateMatrix();
+      if (o.userData.item) RC.models.interiors.piece(o.userData.item, s, o.matrix);
+    });
     var data = up.userData;
-    /* the inside of the outer walls: a wall in the plan ends at the glass */
     var rooms = data.rooms.map(function (r) {
       var out = room(r.x0, r.z0, r.x1, r.z1);
       out.bright = 0.45;          /* pale rooms: from outside they lie in the shade */
@@ -226,11 +232,14 @@ RC.models.distantRooms = (function () {
       var g = m.geometry.parameters;
       s.put(cube(g.width, g.height, g.depth), m.position.x, m.position.y, m.position.z, { css: '#cfccc4', glow: 0.5 });
     });
-    var out = [shape(lit(s.parts, rooms, plan.floorY, random))];
+    var ground = lit(s.parts, rooms, plan.floorY, random);
     for (var k = 1; plan.stairs && k < plan.stairs.levels.length; k++) upper = upper.concat(storey(plan, k, random));
     (lofts || []).forEach(function (o) { upper = upper.concat(loft(o, random)); });
-    if (upper.length) out.push(shape(upper));
-    return out;
+    var geo = shape(ground.concat(upper)), count = 0;
+    ground.forEach(function (p) { count += p.idx.length; });
+    geo.addGroup(0, count, 0);
+    geo.addGroup(count, geo.index.count - count, 1);
+    return geo;
   }
 
   function create(kind, plan, lofts) {
@@ -244,13 +253,27 @@ RC.models.distantRooms = (function () {
       };
     }
     made[kind] = made[kind] || shapes(kind, plan, lofts);
-    return made[kind].map(function (geo) {
-      var mesh = new THREE.Mesh(geo, material);
-      mesh.name = 'distant-rooms';
-      mesh.onBeforeRender = interiors.followDay;
-      mesh.raycast = function () {};      /* a wall stands before them */
-      return mesh;
-    });
+    /* the shapes are shared, what is drawn of them is each house's own */
+    var geo = new THREE.BufferGeometry(), of = made[kind];
+    Object.keys(of.attributes).forEach(function (name) { geo.setAttribute(name, of.attributes[name]); });
+    geo.setIndex(of.index);
+    of.groups.forEach(function (g) { geo.addGroup(g.start, g.count, g.materialIndex); });
+    var mesh = new THREE.Mesh(geo, material);
+    mesh.name = 'distant-rooms';
+    mesh.onBeforeRender = interiors.followDay;
+    mesh.raycast = function () {};      /* a wall stands before them */
+    mesh.userData.show = function (ground, upper) {
+      /* the groups stay right when a ruin cuts the shapes (building-damage.js) */
+      var from = Infinity, to = 0;
+      mesh.geometry.groups.forEach(function (g) {
+        if (!(g.materialIndex ? upper : ground)) return;
+        from = Math.min(from, g.start);
+        to = Math.max(to, g.start + g.count);
+      });
+      mesh.visible = to > from;
+      if (mesh.visible) mesh.geometry.setDrawRange(from, to - from);
+    };
+    return mesh;
   }
 
   return { create: create };
