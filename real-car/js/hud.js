@@ -808,6 +808,8 @@ RC.hud = (function () {
       return;
     }
     if (state !== 'play' && state !== 'intro') return;
+    /* one menu at a time: the first-run card would show through */
+    if (controlsEl && controlsEl.style.display !== 'none') closeControls();
     resumeState = state;
     clearMovement();  /* setState clears weapon actions, retaining held aim */
     RC.app.setState('pause');
