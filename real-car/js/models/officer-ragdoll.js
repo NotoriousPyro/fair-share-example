@@ -262,7 +262,8 @@ RC.officerRagdoll = (function () {
       /* back and hips hold the trunk over the legs; it leans into the pull */
       var lean = vec(0, 1, 0).add(flat(press.clone().sub(com)).multiplyScalar(-0.35)).normalize();
       var ahead = vec(-Math.sin(facing), 0, -Math.cos(facing));
-      if (hold) lean.addScaledVector(ahead, 0.16).normalize();
+      /* and bends down to a low place */
+      if (hold) lean.addScaledVector(ahead, 0.16 + clamp((mid(p.shL, p.shR).y - mid(hold.now.L, hold.now.R).y - 0.25) * 2.2, 0, 0.6) + hold.bend).normalize();
       var side = vec().crossVectors(ahead, lean).normalize();
       ahead.crossVectors(lean, side);
       var turn = new THREE.Matrix4().makeBasis(side, lean, ahead.clone().negate());
@@ -372,10 +373,13 @@ RC.officerRagdoll = (function () {
       }
       /* a body has some tone: hips and knees half bent, not loose */
       SIDES.forEach(function (s, i) {
-        var o = i ? 1 : -1, tone = 10 + 12 * awake;
+        var o = i ? 1 : -1, tone = 3 + 19 * awake;
         muscle('knee' + s, fromHips(o * 0.13, -0.36, 0.17), speedOf('hip' + s), 7, tone);
         muscle('ank' + s, fromHips(o * 0.15, -0.74, -0.02), speedOf('hip' + s), 6, tone);
       });
+      /* his own muscles bend him, they do not carry him over the ground */
+      var gain = motion(NAMES).sub(v);
+      NAMES.forEach(function (n) { old[n].addScaledVector(gain, STEP); });
       rest0 = v.length() < 0.25 ? rest0 + STEP : 0;
       if (rest0 > 0.45 || clock > 5) {
         state.phase = 'down';
@@ -811,7 +815,7 @@ RC.officerRagdoll = (function () {
       var now = holdPlaces(object, at);
       if (SIDES.some(function (s) { return now[s].distanceTo(p['sh' + s]) > armLength + 0.25; })) return false;
       hold = { object: object, at: at, from: { L: vec(), R: vec() }, to: { L: p.haL.clone(), R: p.haR.clone() },
-        now: { L: p.haL.clone(), R: p.haR.clone() }, force: { L: 0, R: 0 }, span: STEP, reach: 0, wait: 0 };
+        now: { L: p.haL.clone(), R: p.haR.clone() }, force: { L: 0, R: 0 }, span: STEP, reach: 0, wait: 0, bend: 0 };
       SIDES.forEach(function (s) { hold.off = hold.off || {}; hold.off[s] = p['ha' + s].clone().sub(now[s]); });
       fast = 0;
       state.holding = true;
@@ -840,6 +844,8 @@ RC.officerRagdoll = (function () {
         /* he steps up to it first when it is further than his arms */
         hold.reach = Math.min(near || hold.reach > 0.7 ? 1 : 0.6, hold.reach + dt * 3);
         hold.wait += dt;
+        /* and bends until his hands are there */
+        if (!near && hold.reach < 1 && hold.wait > 0.3) hold.bend = Math.min(0.8, hold.bend + dt);
         if (hold.reach < 1 && hold.wait > 2) body.release();
       }
       if (hold) {
@@ -851,8 +857,8 @@ RC.officerRagdoll = (function () {
         hold.span = steps * STEP;
       }
       boxes = (vehicles || []).map(function (mesh) {
-        var size = mesh.userData.size;
-        if (!size) return null;
+        /* the player's own car carries no size */
+        var size = mesh.userData.size || { x: 1.9, z: 4.4, height: 1.4 };
         mesh.updateWorldMatrix(true, false);
         var last = boxes.filter(function (b) { return b && b.mesh === mesh; })[0];
         return { mesh: mesh, x: size.x / 2, z: size.z / 2, height: size.height || 1.4, steps: steps,
