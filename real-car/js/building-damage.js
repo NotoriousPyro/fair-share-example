@@ -1306,6 +1306,8 @@ RC.buildingDamage = (function () {
         out.setAttribute(name, new THREE.BufferAttribute(array, size, false));
         at += size;
       }
+      /* which corner of `geo` each of these is, -1 for one made by cutting */
+      out.userData.from = Int32Array.from(part.data, function (d) { return typeof d === 'number' ? d : -1; });
       if (geo.groups.length) {
         part.groups.forEach(function (g) { if (g[1]) out.addGroup(g[0], g[1], g[2]); });
       }
