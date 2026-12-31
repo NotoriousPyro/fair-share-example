@@ -920,6 +920,53 @@ RC.camera = (function () {
     outLook.copy(outPos).addScaledVector(direction, 10);
   }
 
+  // Interiors batch a whole floor by material. Test short sight rays
+  // against local bounds for runs of nearby triangles in each batch.
+  var chunks = new WeakMap(), localRay = new THREE.Ray(), inverse = new THREE.Matrix4();
+  function bounds(g) {
+    var list = chunks.get(g);
+    if (list) return list;
+    var p = g.attributes.position, index = g.index, count = (index || p).count;
+    var v = new THREE.Vector3();
+    list = [];
+    for (var start = 0; start < count; start += 384) {
+      var box = new THREE.Box3(), end = Math.min(count, start + 384);
+      for (var i = start; i < end; i++) {
+        box.expandByPoint(v.fromBufferAttribute(p, index ? index.getX(i) : i));
+      }
+      list.push({ box: box, start: start, count: end - start });
+    }
+    chunks.set(g, list);
+    return list;
+  }
+
+  function stairHits(home) {
+    var hits = [];
+    function cast(o) {
+      if (!o.isMesh) return;
+      var g = o.geometry, range = g.drawRange;
+      if (g.attributes.position.count < 3000 || range.count !== Infinity ||
+          o.isSkinnedMesh || o.isInstancedMesh || Array.isArray(o.material)) {
+        raycaster.intersectObject(o, false, hits);
+        return;
+      }
+      inverse.copy(o.matrixWorld).invert();
+      localRay.copy(raycaster.ray).applyMatrix4(inverse);
+      var list = bounds(g);
+      // Limit the stock triangle test without changing the rendered mesh.
+      try {
+        for (var i = 0; i < list.length; i++) {
+          if (!localRay.intersectsBox(list[i].box)) continue;
+          g.drawRange = list[i];
+          o.raycast(raycaster, hits);
+        }
+      } finally { g.drawRange = range; }
+    }
+    home.shell.traverseVisible(cast);
+    if (home.inside) home.inside.traverseVisible(cast);
+    return hits;
+  }
+
   /* Keep the eye on the player's side of nearby walls. */
   function aimCollide(carState, outPos, outLook) {
     var from = eye(carState);
@@ -927,6 +974,15 @@ RC.camera = (function () {
     if (onFoot() && RC.player.crouch().active) {
       from.x = carState.pos.x;
       from.z = carState.pos.z;
+    }
+    var stair = indoors() && RC.homes.stairAt(carState.pos.x, carState.pos.z);
+    // Retract along the sights when the eye crowds a pane. Pulling back
+    // toward a fixed standing height leaves the raised hands above the eye.
+    var gun = RC.player && RC.player.heldPistol;
+    if (stair && aiming && gun && gun.userData.sighted && aimSettings && aimSettings.aimView === 'first') {
+      var axis = outLook.clone().sub(outPos).normalize();
+      var reach = outPos.clone().sub(from).dot(axis);
+      if (reach > 0) from.copy(outPos).addScaledVector(axis, -reach);
     }
     var ray = outPos.clone().sub(from);
     var len = ray.length();
@@ -938,12 +994,13 @@ RC.camera = (function () {
     raycaster.set(from, ray);
     raycaster.near = 0;
     raycaster.far = len + 0.15;
-    var hits = raycaster.intersectObjects(rayCandidates || [], false);
+    var hits = stair ? stairHits(RC.homes.active) :
+      raycaster.intersectObjects(rayCandidates || [], false);
     var extra = [];
     if (RC.car && RC.car.mesh && RC.car.mesh.visible) extra.push(RC.car.mesh);
     var ps = RC.player && RC.player.state;
     if (ps && ps.car && ps.car.mesh && ps.car.mesh.visible) extra.push(ps.car.mesh);
-    if (extra.length) hits = hits.concat(raycaster.intersectObjects(extra, true));
+    if (!stair && extra.length) hits = hits.concat(raycaster.intersectObjects(extra, true));
     for (var i = 0; i < hits.length; i++) {
       var own = false;
       for (var p = hits[i].object; p; p = p.parent) {
@@ -1082,6 +1139,9 @@ RC.camera = (function () {
     }
     /* rather no body in the picture than his own face from inside */
     if (RC.player && RC.player.hideBody) RC.player.hideBody(crowded && aimBlend > 0.5);
+    var pistol = RC.player && RC.player.heldPistol;
+    if (pistol && pistol.userData.showWrist) pistol.userData.showWrist(crowded && aimBlend > 0.5 &&
+      aimSettings && aimSettings.aimView === 'first');
     if (indoors() && !aiming && aimBlend === 0) {
       upstairsView(carState);
       // The landing and the stairwell have different safe chase distances.
