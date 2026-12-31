@@ -670,26 +670,18 @@
    * they throw on ceiling, wall and driveway, and the lit glass doors. */
   function canopyLight(g, faceZ, depth, ceiling) {
     [-8, 0, 8].forEach(function (x) {
-      var panel = box(3.2, 0.08, 1.2, lampMat(mat('#d8d6cc', 0.5), '#fff1d6', 1.6),
+      var panel = box(3.2, 0.08, 1.2, mat('#e6e9e8', 0.5),
         x, ceiling - 0.08, faceZ + depth / 2);
+      panel.material.emissive.set('#fff3de');
+      panel.material.emissiveIntensity = 1.2;
       panel.castShadow = false;
       g.add(panel);
     });
-    var doors = makeCanvas(256, 128, function (c, w, h) {
-      c.fillStyle = '#000';
-      c.fillRect(0, 0, w, h);
-      var light = c.createLinearGradient(0, 0, 0, h);
-      light.addColorStop(0, '#fff0d2');
-      light.addColorStop(1, '#a98f68');
-      c.fillStyle = light;
-      for (var i = 0; i < 4; i++) c.fillRect(i * 64 + 5, 7, 54, h - 13);
+    [-6, 0, 6].forEach(function (x) {
+      var strip = box(3.8, 0.08, 0.46, lampMat(mat('#fffbee'), '#fff2db', 1.5), x, 3.78, faceZ - 2.8);
+      strip.castShadow = false;
+      g.add(strip);
     });
-    if (doors) {
-      var glass = facePlane(6, 3.2, lampMat(mat('#5a6a7a', 0.5), '#ffffff', 0.8, texFrom(doors)),
-        0, 1.6, faceZ + 0.13);
-      glass.castShadow = false;
-      g.add(glass);
-    }
     var fall = makeCanvas(128, 128, function (c, w, h) {
       var grad = c.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
       for (var i = 0; i <= 8; i++) {
@@ -711,6 +703,7 @@
     roof.rotation.x = Math.PI / 2;
     /* brightest under the ceiling, so the wall takes the lower half */
     var wall = facePlane(30, ceiling, glow, 0, ceiling / 2, faceZ + 0.05);
+    wall.userData.lightOverlay = true;
     var uv = wall.geometry.attributes.uv;
     for (var i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * 0.5);
     [ground, roof, wall].forEach(function (m) {
@@ -719,12 +712,143 @@
     });
   }
 
+  /* Keep the opening on the original wall line. Only the ground storey
+     on +Z recedes, so the upper windows keep their scale and spacing. */
+  function emergencyEntrance(g, shell, width, face, depth) {
+    var pos = shell.geometry.attributes.position, uv = shell.geometry.attributes.uv;
+    for (var i = 0; i < pos.count; i++) {
+      if (shell.geometry.attributes.normal.getZ(i) > 0 && uv.getY(i) === 0) {
+        pos.setY(i, 4 - shell.position.y);
+        uv.setY(i, 4 / (2 * shell.position.y));
+      }
+    }
+    var outside = new THREE.Group(), lobby = new THREE.Group();
+    var pale = mat('#dfded7'), stone = mat('#8a9395'), dark = mat('#273842');
+    var red = mat('#a9202b'), steel = mat('#afbabb'), blue = mat('#246278');
+    var wood = mat('#b98153'), white = mat('#f3f3e9');
+    function part(w, h, d, material, x, y, z) {
+      outside.add(box(w, h, d, material, x, y, face + z));
+    }
+    function inside(w, h, d, material, x, y, z) {
+      lobby.add(box(w, h, d, material, x, y, face + z));
+    }
+    /* The waiting area and registration counter sit behind sliding panes.
+       Keep the centre aisle and the entire forecourt free for the cot. */
+    inside(18, 4, 0.2, pale, 0, 0, -5.8);
+    inside(18, 0.08, 5.85, stone, 0, -0.05, -2.9);
+    inside(17.6, 0.1, 5.7, white, 0, 3.9, -2.91);
+    inside(5.5, 3, 0.12, blue, -5.9, 0, -5.63);
+    inside(4.4, 1.04, 0.85, wood, -6.15, 0, -2.2);
+    inside(4.6, 0.09, 1, white, -6.15, 1.04, -2.2);
+    inside(4.4, 0.13, 0.04, dark, -6.15, 0, -1.76);
+    [-7.35, -5.15].forEach(function (x) {
+      inside(0.08, 0.34, 0.09, dark, x, 1.1, -2.33);
+      inside(0.57, 0.34, 0.06, dark, x, 1.26, -2.3);
+    });
+    for (var j = 0; j < 5; j++) {
+      var seat = 3.9 + j * 0.87;
+      inside(0.74, 0.11, 0.59, blue, seat, 0.44, -3.2);
+      inside(0.74, 0.58, 0.10, blue, seat, 0.52, -3.48);
+      inside(0.32, 0.44, 0.48, dark, seat, 0, -3.2);
+    }
+    inside(2.8, 2.9, 0.12, dark, 0, 0, -5.65);
+    [-1, 1].forEach(function (s) {
+      inside(1.28, 2.72, 0.12, stone, s * 0.675, 0, -5.57);
+      inside(0.35, 0.69, 0.06, dark, s * 0.35, 1.34, -5.47);
+      inside(0.2, 4, 5.7, pale, s * 8.9, 0, -2.95);
+      var wing = width / 2 - 8.8;
+      part(wing, 4, 0.25, pale, s * (8.8 + wing / 2), 0, -0.125);
+      part(wing + 0.08, 0.48, 0.2, stone, s * (8.84 + wing / 2), 0, -0.02);
+      part(0.16, 0.48, 6, stone, s * width / 2, 0, -3);
+      part(0.38, 4, 0.44, pale, s * 8.85, 0, -0.1);
+      for (var bay = 0; bay < 5; bay++) {
+        var x = s * (11 + bay * 4);
+        part(2.9, 2.3, 0.12, dark, x, 0.88, 0.01);
+        part(2.65, 2.06, 0.08, mat('#456377'), x, 1, 0.05);
+        part(0.065, 2.1, 0.08, steel, x, 1, 0.09);
+        part(2.98, 0.12, 0.28, stone, x, 0.81, 0.06);
+      }
+      /* Deep returns at the two sides of the entrance. */
+      part(0.58, 4.04, 1.4, pale, 3.62 * s, 0, -0.58);
+      part(0.62, 0.62, 1.45, stone, 3.62 * s, 0, -0.58);
+      part(4.96, 0.7, 0.5, stone, 6.36 * s, 0, -0.20);
+      part(4.96, 0.85, 0.5, dark, 6.36 * s, 3.15, -0.2);
+      for (var n = 0; n <= 3; n++) part(0.1, 2.45, 0.28, dark, (3.94 + n * 1.60) * s, 0.7, -0.14);
+      part(4.96, 0.08, 0.24, dark, 6.36 * s, 2.54, -0.14);
+    });
+    part(6.72, 1.02, 1.42, dark, 0, 3, -0.57);
+    part(26, 1.5, 0.14, dark, 0, 4, 0.075);
+    for (var mullion = -6; mullion <= 6; mullion++) {
+      part(0.06, 1.45, 0.12, stone, 2 * mullion, 4.05, 0.16);
+    }
+    part(26, 0.12, 0.5, steel, 0, 3.95, 0.03);
+    part(6.7, 0.16, 0.25, steel, 0, 2.84, -1.05);
+    part(0.41, 0.09, 0.14, dark, 0, 2.88, -0.89);
+    part(6.7, 0.09, 0.21, dark, 0, 2.36, -1.04);
+    [-3.3, -1.36, 0, 1.36, 3.3].forEach(function (x) {
+      part(0.085, 2.85, 0.14, dark, x, 0, -1.04);
+    });
+    part(6.7, 0.2, 0.14, steel, 0, 0, -1.04);
+    part(6.7, 0.11, 0.14, red, 0, 1.13, -1.04);
+    part(6.7, 0.035, 0.14, white, 0, 1.28, -1.04);
+    var glass = mat('#78b7ca', 0.2);
+    glass.transparent = true;
+    glass.opacity = 0.22;
+    glass.depthWrite = false;
+    var panes = new THREE.Group();
+    panes.add(facePlane(6.7, 2.87, glass, 0, 1.44, face - 1.06));
+    [-1, 1].forEach(function (s) {
+      panes.add(facePlane(4.96, 2.45, glass, s * 6.36, 1.925, face - 0.18));
+    });
+    mergeStaticParts(panes);
+    panes.children[0].castShadow = false;
+    g.add(panes);
+
+    part(26, 0.5, depth, stone, 0, 5.5, depth / 2);
+    part(26.1, 1.28, 0.26, red, 0, 5.47, depth - 0.12);
+    part(26.14, 0.09, 0.32, steel, 0, 6.75, depth - 0.12);
+    [-1, 1].forEach(function (s) {
+      part(0.17, 1.28, depth, red, s * 12.96, 5.47, depth / 2);
+      [1, depth - 1].forEach(function (z) {
+        outside.add(cyl(0.35, 5.5, pale, s * 11, 0, face + z, 12));
+        outside.add(cyl(0.36, 0.8, dark, s * 11, 0, face + z, 12));
+        outside.add(cyl(0.36, 0.18, red, s * 11, 1.06, face + z, 12));
+      });
+    });
+    /* Painted lane edges leave a clear crossing to the sliding doors. */
+    [-1, 1].forEach(function (s) {
+      part(8.5, 0.005, 0.12, white, 8.5 * s, 0.05, 2.35);
+      part(0.12, 0.005, 4.6, white, 9.7 * s, 0.05, 4.65);
+    });
+    for (var stripe = 0; stripe < 9; stripe++) {
+      part(4.4, 0.005, 0.34, white, 0, 0.05, 0.45 + stripe * 0.78);
+    }
+    mergeStaticParts(outside);
+    neutralUndersides(outside);
+    mergeStaticParts(lobby);
+    /* A constant diffuse contribution from the lobby's fluorescent lights. */
+    lobby.children[0].material.onBeforeCompile = function (shader) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <output_fragment>',
+        'outgoingLight += diffuseColor.rgb * vec3(0.55, 0.52, 0.45);\n#include <output_fragment>');
+    };
+    g.add(outside, lobby);
+    var sign = signMat('EMERGENCY', '#b21727', '#ffffff');
+    if (sign.map) lampMat(sign, '#ffffff', 0.95, sign.map);
+    var reception = signMat('RECEPTION', '#155468', '#ffffff');
+    if (reception.map) lampMat(reception, '#ffffff', 0.85, reception.map);
+    g.add(facePlane(8.1, 1.24, sign, 0, 6.11, face + depth + 0.03));
+    g.add(facePlane(5.6, 0.83, sign, 0, 3.51, face + 0.16));
+    g.add(facePlane(3.6, 0.63, reception, -6.36, 3.55, face + 0.07));
+    canopyLight(g, face, depth, 5.5);
+  }
+
   function hospitalLevel(band) {
     var g = new THREE.Group();
     g.name = 'hospital';
     var W = 60, D = 50, H = 24;
-    g.add(buildingBox(W, H, D, '#e8e4da', { bay: 4 }));
-    g.add(box(W + 0.16, 0.48, D + 0.16, mat('#ada99f', 0.85), 0, 0, 0));
+    var shell = buildingBox(W, H, D, '#e8e4da', { bay: 4 });
+    g.add(shell);
+    g.add(box(W + 0.16, 0.48, D - 5.92, mat('#ada99f', 0.85), 0, 0, -3));
     g.add(box(W + 0.6, 0.5, D + 0.6, mat('#b8b4a8', 0.8), 0, H, 0));
     /* red roof H on a dark helipad circle — full band only: the disc
      * faces up from the 24.5 m roof and no ground or intro camera (all
@@ -752,19 +876,24 @@
     }
     /* ER canopy, sign, doors and driveway apron on the +Z face (Main St side) */
     var cd = 9;
-    g.add(box(26, 0.5, cd, mat('#c8c4b8', 0.7), 0, 5.5, D / 2 + cd / 2));
-    [[-11, D / 2 + cd - 1], [11, D / 2 + cd - 1], [-11, D / 2 + 1], [11, D / 2 + 1]].forEach(function (p) {
-      g.add(cyl(0.35, 5.5, mat('#9a968c', 0.6), p[0], 0, p[1], 8));
-    });
-    var sign = signMat('EMERGENCY', '#d94f3d', '#ffffff');
-    if (sign.map) lampMat(sign, '#ffffff', 0.85, sign.map);
-    g.add(facePlane(12, 2.2, sign, 0, 7.4, D / 2 + 0.07));
-    g.add(door(6, 3.2, '#5a6a7a', '+z', W, D, 0));
-    canopyLight(g, D / 2, cd, 5.5);
-    g.add(groundPlane(26, cd + 8, mat('#4a4a4e', 0.95), 0, 0.02, D / 2 + (cd + 8) / 2));
+    emergencyEntrance(g, shell, W, D / 2, cd);
+    /* The shared driveway decal runs all the way to the building at
+       3 cm. Pave over it up to the sidewalk, below the light spill. */
+    var paving = mat('#62646a', 0.95);
+    if (RC.textures && RC.textures.asphalt && typeof document !== 'undefined') {
+      paving.map = RC.textures.asphalt();
+      if (paving.map) {
+        paving.map.repeat.set(3.25, 2.75);
+        paving.color.set('#d0d1d2');
+      }
+    }
+    g.add(groundPlane(26, 22, paving, 0, 0.045, D / 2 + 11));
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.canopy = { side: '+z', depth: cd };
+    /* At bumper height the jambs are 6.62 m apart. The front of the
+       sliding frame is 97 cm behind the wall, the plinth 8 cm proud. */
+    g.userData.recess = { halfWidth: 3.31, depth: 0.97, plinth: 0.08 };
     return g;
   }
 

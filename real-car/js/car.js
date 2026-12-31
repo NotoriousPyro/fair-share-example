@@ -422,6 +422,23 @@ RC.car = (function () {
           obj: obj
         });
       }
+      var recess = o.userData.recess;
+      if (recess) {
+        /* One footprint for the LOD, with two short returns beside the
+           doors. The rear step and the vehicle body see the same faces. */
+        if (o.parent && o.parent.isLOD) return;
+        var width = hx + recess.plinth, depth = hz + recess.plinth;
+        var cut = recess.depth + recess.plinth;
+        var wing = (width - recess.halfWidth) / 2;
+        function section(x, z, halfX, halfZ) {
+          var center = o.localToWorld(new THREE.Vector3(x, 0, z));
+          solid(center.x, center.z, halfX, halfZ, o);
+        }
+        section(0, -cut / 2, width, depth - cut / 2);
+        section(wing - width, depth - cut / 2, wing, cut / 2);
+        section(width - wing, depth - cut / 2, wing, cut / 2);
+        return;
+      }
       solid(wp.x, wp.z, hx, hz, o);
       if (o.userData.wheels !== undefined) parked.push(obstacles[obstacles.length - 1]);
       if (o.name === 'airport-terminal') {
@@ -1258,11 +1275,6 @@ RC.car = (function () {
   function fixedHit(me, wall) {
     if (missingRail(wall)) return null;
     if (!me.rearStep) return bodyHit(me, wall);
-    /* The hospital's concrete base projects 8 cm at bumper height.
-       Keep the original wall for the contact latch and damage. */
-    if (wall.obj && wall.obj.name === 'hospital') {
-      wall = Object.assign({}, wall, { hx: wall.hx + 0.08, hz: wall.hz + 0.08 });
-    }
     var hit = bodyHit(me, wall);
     var step = me.rearStep;
     step.heading = me.heading;
