@@ -330,6 +330,14 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 .big-btn:active { background: #255cb0; }
 .big-btn.secondary { background: #263746; border-color: #4a5b68; }
 .big-btn.secondary:active { background: #344b5e; }
+/* On short screens the settings scroll; Back stays in sight at the foot. */
+#settings-panel { overflow-y: auto; }
+#settings-panel > * { flex-shrink: 0; }
+#btn-settings-back { position: sticky; bottom: -14px; box-shadow: 0 0 0 8px #09111b; }
+#aim-view { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#aim-view > div { grid-column: 1 / -1; font-weight: 600; text-align: left; color: #ffffff; }
+#aim-view .big-btn { padding: 8px 6px; font-size: 15px; }
+#aim-view [aria-pressed="true"] { box-shadow: inset 0 0 0 2px #ffffff; }
 .controls-section {
   order: 0;
   padding: 11px 13px;
