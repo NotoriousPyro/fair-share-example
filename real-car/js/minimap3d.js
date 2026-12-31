@@ -807,7 +807,7 @@ RC.minimap3d = (function () {
   function compactTitle(place) {
     if (!launcher) return;
     var target = RC.satnav.state.target;
-    var title = target ? '◆ ' + distanceLabel(target) : 'Map · N';
+    var title = target ? '◆ ' + distanceLabel(target) : 'Map';      /* the N is on the rim: it is north */
     if (place) title += ' · ' + place;
     if (launcher.textContent !== title) launcher.textContent = title;
     launcher.style.color = target ? '#ff99ca' : '';
@@ -1183,7 +1183,7 @@ RC.minimap3d = (function () {
   function fit() {
     var panel = canvas.parentNode, style = panel.style;
     var phone = window.innerWidth < 761 || window.innerHeight <= 500;
-    var w = expanded ? Math.min(440, window.innerWidth - 32) : phone ? 86 : 150;
+    var w = expanded ? Math.min(440, window.innerWidth - 32) : phone ? (window.innerWidth < 360 ? 72 : 86) : 150;
     var h = expanded ? Math.min(330, Math.max(150, window.innerHeight * 0.5)) : w;
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
@@ -1204,7 +1204,7 @@ RC.minimap3d = (function () {
     if (launcher) {
       launcher.style.color = '';
       launcher.style.fontSize = expanded ? '13px' : '';
-      launcher.textContent = expanded ? 'Plan a trip \u203a' : 'Map \u00b7 N';
+      launcher.textContent = expanded ? 'Plan a trip \u203a' : 'Map';
       launcher.setAttribute('aria-label', expanded ? 'Plan a trip' : 'Enlarge the map');
     }
   }
