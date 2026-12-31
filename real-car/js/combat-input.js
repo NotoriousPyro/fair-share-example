@@ -6,8 +6,9 @@ RC.combatInput = (function () {
   'use strict';
 
   var fists = false, guard = false, pending = null;
-  var heavy = null;                /* 'launcher', 'grenade', 'tnt' or none */
-  var HEAVY = { launcher: ['Launcher', 'Digit3'], grenade: ['Grenade', 'Digit4'], tnt: ['TNT', 'Digit5'] };
+  var heavy = null;                /* 'launcher', 'grenade', 'tnt', 'warhead' or none */
+  var HEAVY = { launcher: ['Launcher', 'Digit3'], grenade: ['Grenade', 'Digit4'], tnt: ['TNT', 'Digit5'],
+    warhead: ['Warhead', 'Digit6'] };
   var bar, stance, choice, revision = 0, attackedAt = -Infinity;
 
   function onFoot() { return RC.player.state.mode === 'foot'; }
@@ -113,7 +114,7 @@ RC.combatInput = (function () {
   }
 
   return {
-    init: init, sync: sync, clear: clear, available: available, consume: consume,
+    init: init, select: select, sync: sync, clear: clear, available: available, consume: consume,
     attack: function (action) {
       if (!pending) pending = action;
       attackedAt = performance.now();

@@ -1527,7 +1527,7 @@ RC.hud = (function () {
     /* with a heavy one in his hands: how many of those are left */
     var heavy = RC.combatInput && RC.combatInput.heavy;
     if (heavy) {
-      label = { launcher: 'Rockets', grenade: 'Grenades', tnt: 'TNT' }[heavy];
+      label = { launcher: 'Rockets', grenade: 'Grenades', tnt: 'TNT', warhead: 'Warhead' }[heavy];
       value = String(w.carried(heavy));
     }
     if (RC.cheats && RC.cheats.infiniteAmmo) value = '\u221e';
