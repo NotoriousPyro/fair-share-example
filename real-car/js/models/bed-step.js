@@ -131,11 +131,11 @@ RC.models.bedStep = (function () {
         return Math.hypot(f.x - h.x, f.z - h.z) + Math.abs(wrap(yaw - f.yaw)) * 0.15;
       });
 
-      function lift(i, time) {
-        var f = feet[i], lead = stair ? duration * 0.95 : duration * 0.72;
+      /* where shoe i comes down, `lead` seconds further along his way */
+      function landing(i, lead) {
+        // At a run, no further ahead than a leg reaches.
+        if (!stair) lead = Math.min(lead, 0.3 / Math.max(speed, 0.1));
         var dest = footing(home(i, x, z, yaw, lead), yaw, surface);
-        if (f.t >= 1 && Math.hypot(dest.x - f.x, dest.z - f.z) < 0.045 &&
-            Math.abs(wrap(yaw - f.yaw)) < 0.3 && Math.abs(dest.y - f.y) < LEVEL) return false;
         // On a steep edge the horizontal search may pick the far lip.
         // Land closer instead of stretching the leg across the obstacle.
         if (!stair && Math.hypot(dest.x - x, dest.z - z) > 0.39) {
@@ -143,6 +143,14 @@ RC.models.bedStep = (function () {
           clear(dest, yaw);
           dest.y = rest(dest.x, dest.z, yaw, surface);
         }
+        return dest;
+      }
+
+      function lift(i, time) {
+        var f = feet[i], lead = stair ? duration * 0.95 : duration * 0.72;
+        var dest = landing(i, lead);
+        if (f.t >= 1 && Math.hypot(dest.x - f.x, dest.z - f.z) < 0.045 &&
+            Math.abs(wrap(yaw - f.yaw)) < 0.3 && Math.abs(dest.y - f.y) < LEVEL) return false;
         f.t = 0;
         f.duration = time;
         f.from = { x: f.x, y: f.y, z: f.z, yaw: f.yaw };
@@ -165,12 +173,18 @@ RC.models.bedStep = (function () {
           f.load = 1;
           return;
         }
-        // Release the old destination on a reversal. Start from the
-        // current shoe pose so no foot jumps back to its take-off tread.
-        var h = home(i, x, z, yaw, 0);
-        var dx = f.to.x - h.x, dz = f.to.z - h.z;
-        if (f.t > 0 && (dx * vx + dz * vz < -0.09 || Math.hypot(dx, dz) > 0.41 ||
-            Math.abs(wrap(yaw - f.from.yaw)) > 1.1)) lift(i, 0.18);
+        if (stair) {
+          // Release the old destination on a reversal. Start from the
+          // current shoe pose so no foot jumps back to its take-off tread.
+          var h = home(i, x, z, yaw, 0);
+          var dx = f.to.x - h.x, dz = f.to.z - h.z;
+          if (f.t > 0 && (dx * vx + dz * vz < -0.09 || Math.hypot(dx, dz) > 0.41 ||
+              Math.abs(wrap(yaw - f.from.yaw)) > 1.1)) lift(i, 0.18);
+        } else {
+          // The landing place goes along with him. Lifting the shoe afresh
+          // each time he ran past it would keep it in the air for good.
+          f.to = landing(i, duration * 0.72 * (1 - f.t));
+        }
         var support = far[1 - i];
         var rate = 1 + clamp((support - 0.22) * 8, 0, 1.5);
         f.t = Math.min(1, f.t + dt * rate / f.duration);
