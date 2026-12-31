@@ -1799,6 +1799,8 @@ RC.player = (function () {
     poseRide: poseRide,
     posePulled: posePulled,
     knockDown: knockDown,
+    /* his figure and its bones, for fist fights (melee.js) */
+    get body() { return rig && figure ? { rig: rig, figure: figure } : null; },
     /* true from the blast until he stands again */
     get down() { return !!fall; },
     state: state,

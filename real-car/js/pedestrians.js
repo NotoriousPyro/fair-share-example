@@ -1804,6 +1804,10 @@ RC.pedestrians = (function () {
       }
       return;
     }
+    if (w.melee) {             /* in a fight: melee.js moves him */
+      w.melee(w, dt);
+      return;
+    }
     if (w.bailout) {
       var bail = w.bailout;
       if (!bail.arrived) {
@@ -1992,6 +1996,54 @@ RC.pedestrians = (function () {
     w.root.position.set(w.x, w.groundY + bob(w), w.z);
     stepFeet(w, dt);
     w.age += dt;
+  }
+
+  /* ---- fist fights (melee.js) ---- */
+
+  function fighters(x, z, reach) {
+    return walkers.filter(function (w) {
+      return !w.down && !w.dead && !w.bailout && !w.task && w.rig && dist2(w.x, w.z, x, z) <= reach * reach;
+    });
+  }
+
+  function engage(w, step) {
+    stopBalance(w);
+    if (w.threat) clearThreat(w);
+    dropHands(w);
+    w.fleeUntil = 0;
+    w.melee = step;
+  }
+
+  function stand(w, x, z, yaw, dt) {
+    w.x = x;
+    w.z = z;
+    w.groundY = surfaceY(x, z);
+    w.root.rotation.set(0, yaw, 0);
+    w.root.position.set(x, w.groundY, z);
+    stepFeet(w, dt);
+  }
+
+  /* back to the nearest pavement and on with the walk */
+  function disengage(w) {
+    if (!w.melee) return;
+    w.melee = null;
+    if (w.down) return;
+    var path = nearestPath(w.x, w.z);
+    if (path && path.d2 < 625) w.task = { pts: [path], seg: 0, off: true, wave: 0, join: path };
+    else { w.fleeX = w.x + 1; w.fleeZ = w.z; fleeStraightAway(w); }
+  }
+
+  function knockOut(w, dx, dz) {
+    w.melee = null;
+    w.root.userData.shotDown = true;
+    w.root.userData.onShot({ x: dx, z: dz });
+    if (w.fall) {
+      w.fall.tipRoot = true;
+      w.fall.angle = 0;
+      w.fall.slide = 1.6;
+      w.fall.hop = 0;
+      w.fall.room = throwRoom(w, w.fall.dx, w.fall.dz);
+    }
   }
 
   function fleeWave(x, z, again) {
@@ -2634,7 +2686,7 @@ RC.pedestrians = (function () {
     for (var i = walkers.length - 1; i >= 0; i--) {
       var w = walkers[i];
       var wasX = w.x, wasZ = w.z;
-      var active = w.balance && !w.down && !w.task && !w.bailout && !w.hands && !w.threat &&
+      var active = w.balance && !w.down && !w.melee && !w.task && !w.bailout && !w.hands && !w.threat &&
         (w.balance.owns || w.returning || w.brushedUntil > time || dist2(w.x, w.z, px, pz) < 400);
       if (w.balancing && !active) stopBalance(w);
       w.balancing = !!active;
@@ -2704,6 +2756,7 @@ RC.pedestrians = (function () {
       after: afterWalk, stop: stopBalance, brush: brush },
     registerBody: registerBody, restPoses: REST_POSES, blast: blast,
     bailOut: bailOut, roomAhead: roomAhead, near: near, lyingOnRoad: lyingOnRoad, handsUp: handsUp,
-    hail: hail, waiting: waiting, there: there, walkTo: walkTo, release: release,
+    hail: hail, fighters: fighters, engage: engage, stand: stand, disengage: disengage,
+    knockOut: knockOut, scare: fleeWave, waiting: waiting, there: there, walkTo: walkTo, release: release,
     board: board, alight: alight, dress: dress };
 })();
