@@ -1153,6 +1153,70 @@
     return pool;
   }
 
+  /* Trace the packed shell once. The seams sit on the fixed panel edges
+   * just outside the detachable lid. Keep the surround out of the plate
+   * group so garage lettering only replaces the two plate faces. */
+  var rearTrimGeometry;
+  function rearTrim(model) {
+    if (rearTrimGeometry) return rearTrimGeometry;
+    var positions = [];
+    function append(geometry) {
+      var source = geometry.index ? geometry.toNonIndexed() : geometry;
+      var xyz = source.attributes.position.array;
+      for (var i = 0; i < xyz.length; i++) positions.push(xyz[i]);
+    }
+    function seam(points) {
+      var curve = new THREE.CatmullRomCurve3(points);
+      append(new THREE.TubeGeometry(curve, points.length * 2, 0.007, 6, false));
+    }
+    function rear(x, y) {
+      var hit = surfaceProbe(model, x, y, 3, -1);
+      return new THREE.Vector3(x, y, hit.z + 0.003);
+    }
+    var bumper = [], lid = [];
+    for (var i = -12; i <= 12; i++) {
+      bumper.push(rear(i * 0.06, 0.705));
+      lid.push(rear(i * 0.037, 0.785));
+    }
+    [-1, 1].forEach(function (side) {
+      var x = side * 0.48;
+      var edge = [rear(x, 0.81), rear(x, 0.94)];
+      x = side * 0.505;
+      edge.push(rear(x, 1.02));
+      for (var j = 0; j <= 9; j++) {
+        var ray = new THREE.Raycaster(new THREE.Vector3(x, 2, 2.095 - j * 0.05),
+          new THREE.Vector3(0, -1, 0));
+        var point = ray.intersectObject(model, true)[0].point;
+        point.y += 0.003;
+        edge.push(point);
+      }
+      lid = side < 0 ? edge.reverse().concat(lid) : lid.concat(edge);
+    });
+    seam(lid);
+    seam(bumper);
+
+    /* A bevelled lip stands proud of the lettering on the curved bumper. */
+    var rim = new THREE.Shape();
+    rim.moveTo(-0.31, -0.105);
+    rim.lineTo(0.31, -0.105);
+    rim.lineTo(0.34, 0.105);
+    rim.lineTo(-0.34, 0.105);
+    var well = new THREE.Path();
+    well.moveTo(-0.27, -0.085);
+    well.lineTo(-0.27, 0.085);
+    well.lineTo(0.27, 0.085);
+    well.lineTo(0.27, -0.085);
+    rim.holes.push(well);
+    var frame = new THREE.ExtrudeGeometry(rim, {
+      depth: 0.061, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 1
+    });
+    append(frame.translate(0, 0.545, 2.195));
+    rearTrimGeometry = new THREE.BufferGeometry();
+    rearTrimGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    rearTrimGeometry.computeVertexNormals();
+    return rearTrimGeometry;
+  }
+
   function packedSedan(options) {
     options = options || {};
     var color = options.color === undefined ? 0x9e2a2b : options.color;
@@ -1334,9 +1398,13 @@
     frontPlate.position.set(0, probe.plateY, probe.plateFrontZ - 0.01);
     frontPlate.rotation.y = Math.PI;
     plates.add(frontPlate);
-    var rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.28), plateMaterialForCar);
+    var trim = new THREE.Mesh(rearTrim(model), standard({ color: 0x30282a, roughness: 0.55 }));
+    trim.name = 'rear-panel-trim';
+    group.add(trim);
+    var rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.17),
+      plateMaterial(options.plate || 'RC 01', 0.54 / 0.17));
     rearPlate.name = 'license_plate_rear';
-    rearPlate.position.set(0, probe.plateY, probe.plateRearZ + 0.01);
+    rearPlate.position.set(0, 0.545, 2.244);
     plates.add(rearPlate);
     group.add(plates);
 
