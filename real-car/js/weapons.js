@@ -1617,6 +1617,7 @@ RC.weapons = (function () {
       s.mesh.visible = false;
       clickSound();
     });
+    if (stands.length && RC.launcherGuide) RC.launcherGuide.update(dt, stands[0].mesh, carried.launcher);
   }
 
   /* on the pavement right of where he starts, a few steps apart */
@@ -2032,6 +2033,11 @@ RC.weapons = (function () {
     syncButton: syncButton,
     canAct: canAct,
     carried: carriedOf,
+    /* where one of the heavy ones lies, once it is set out */
+    stand: function (kind) {
+      var s = stands.filter(function (o) { return o.kind === kind; })[0];
+      return s ? s.mesh.position : null;
+    },
     poseHeavy: poseHeavy,
     cancelFire: cancelFire,
     playerBlastHarm: playerBlastHarm,

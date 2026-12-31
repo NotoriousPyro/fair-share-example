@@ -1114,3 +1114,6 @@ body .hud .stars .star { flex: 0 0 17px; width: 17px; height: 17px; }
   body .hud .stars .star { flex-basis: 13px; width: 13px; height: 13px; }
   body .hud .stars #fps-counter { min-width: 0; }
 }
+@media (max-height:430px) {
+  #launcher-line { white-space: pre-line; top: auto; width: fit-content; left: 12px; transform: none; bottom: 70px; max-width: calc(100% - 232px); }
+}

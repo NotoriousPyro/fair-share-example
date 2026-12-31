@@ -32,6 +32,15 @@ RC.models.bedStep = (function () {
   }
   function wrap(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
 
+  function stairSpeed(flight, quick) {
+    return quick ? Math.min(1.16, flight.run / 0.245) : Math.min(0.76, flight.run / 0.34);
+  }
+
+  function stairSwing(flight, speed) {
+    var walk = stairSpeed(flight, false), run = stairSpeed(flight, true);
+    return mix(0.30, 0.215, smooth(walk, run, speed));
+  }
+
   function make(rig, root) {
     var walk = rig && (rig.gait || RC.gait.make(rig, root));
     if (!walk) return null;
@@ -115,7 +124,7 @@ RC.models.bedStep = (function () {
 
     function plan(dt, x, z, yaw, surface) {
       var speed = Math.hypot(vx, vz);
-      var duration = stair ? 0.30 : clamp(0.28 / Math.max(speed, 0.1), 0.19, SWING);
+      var duration = stair ? stairSwing(stair, speed) : clamp(0.28 / Math.max(speed, 0.1), 0.19, SWING);
       var swinging = feet[0].t < 1 || feet[1].t < 1;
       var far = feet.map(function (f, i) {
         var h = home(i, x, z, yaw, 0);
@@ -332,5 +341,5 @@ RC.models.bedStep = (function () {
     return api;
   }
 
-  return { make: make };
+  return { make: make, stairSpeed: stairSpeed, stairSwing: stairSwing };
 })();

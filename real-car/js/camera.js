@@ -733,6 +733,27 @@ RC.camera = (function () {
     }
   }
 
+  var aircraftFocus = new THREE.Vector3(), aircraftEye = new THREE.Vector3();
+  function clearAircraftView(carState, eye, target) {
+    if (!onFoot() || indoors() || !RC.aircraftHulls) return false;
+    aircraftFocus.copy(carState.pos);
+    aircraftFocus.y += 1.22 + (carState.lift || 0);
+    var fraction = RC.aircraftHulls.cameraFraction(aircraftFocus, eye);
+    if (fraction === 1) return false;
+    // Keep the full orbit bearing beneath a high wing if the wing is
+    // the only obstruction. This leaves room in frame for the walker.
+    aircraftEye.copy(eye);
+    aircraftEye.y = aircraftFocus.y + 0.55;
+    var low = RC.aircraftHulls.cameraFraction(aircraftFocus, aircraftEye);
+    if (low > fraction) {
+      eye.copy(aircraftEye);
+      fraction = low;
+    }
+    if (fraction < 1) eye.lerpVectors(aircraftFocus, eye, Math.max(0.02, fraction - 0.02));
+    target.copy(aircraftFocus);
+    return true;
+  }
+
   /* Chase position: exact tuning distance from the car (minus an
      obstacle pull-in), at the smoothed orbit angle. lookYaw > 0 (look
      right) swings the camera to the car's left-rear so the view
@@ -1070,6 +1091,7 @@ RC.camera = (function () {
       curDist = onFoot() ? obstacleLimitedDistance(carState, camAngle) : clearDistance(carState, camAngle);
       placeChase(carState, p);
       chaseLookTarget(carState, l);
+      clearAircraftView(carState, p, l);
     }
     camera.position.copy(p);
     look.copy(l);
@@ -1116,12 +1138,13 @@ RC.camera = (function () {
     } else {
       chasePosition(carState, dt, p);
       chaseLookTarget(carState, l);
+      var aircraftBlocked = clearAircraftView(carState, p, l);
       /* Ease the look OFFSET from the car, not the world-space point: a
          world-space ease trails a moving target by speed/LOOK_EASE metres,
          which aimed the camera lower the faster you drove. The offset has
          no speed term, so the aim holds at any speed and still smooths
          turns. */
-      var k2 = 1 - Math.exp(-dt * LOOK_EASE);
+      var k2 = aircraftBlocked ? 1 : 1 - Math.exp(-dt * LOOK_EASE);
       lookOff.x += ((l.x - carState.pos.x) - lookOff.x) * k2;
       lookOff.y += ((l.y - carState.pos.y) - lookOff.y) * k2;
       lookOff.z += ((l.z - carState.pos.z) - lookOff.z) * k2;
