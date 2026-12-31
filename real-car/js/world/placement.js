@@ -250,6 +250,7 @@ RC.worldParts.placement = function (W) {
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size });
       }
       W.root.add(obj);
+      if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
       if (p.model === 'buildings.home') {
         /* the front path ends at the door, not at the middle of the house */
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size,

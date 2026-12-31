@@ -1,321 +1,533 @@
-/* Real Car — js/models/fractured-wall.js: a brick wall that comes apart blow
- * by blow. Cracks run out from where it was struck and widen; the render
- * comes off the bricks around it; bricks are pushed out of their courses,
- * tip, and fall to the ground, leaving the inner wall to be seen.
- *
- * RC.models.fracturedWall.create(face) -> a group to add to the scene; it
- * shows nothing until struck.
- *   face.center   the middle of the solid piece of wall (world)
- *   face.normal   out of it (world, level)
- *   face.width, face.height   its size, m; nothing is drawn beyond it
- *   face.ground   the height of the ground before it (world)
- *   face.colour   of the wall's face, a CSS string or THREE.Color
- *
- * group.userData:
- *   strike(point, speed)  a blow at `point` (world), closing at speed m/s
- *   update(dt)            moves the falling bricks; true while any moves
- *   lost()                the share of the face's bricks that fell out, 0..1
- *   dispose()             frees the geometry
- *
- *   holes()               the rectangles [x0, x1, y0, y1] of the group's own
- *                         x and y where the face has come off
- *
- * The broken part lies behind the face: the caller cuts its wall there. */
+/* Ground courses of the actual facade. Split its triangles along the bed
+ * and head joints, interpolating UVs, colours and normals. While bonded,
+ * solids share the building's draw calls and internal faces are culled.
+ * Only pieces that move or expose a return need a separate instance. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 RC.models.fracturedWall = (function () {
   'use strict';
 
-  var BRICK_W = 0.215, BRICK_H = 0.065, JOINT = 0.012, DEEP = 0.034;
-  var PITCH = BRICK_W + JOINT, COURSE = BRICK_H + JOINT;
-  /* depths, from the face of the wall (0) inwards */
-  var INNER = -0.085, MORTAR = -0.052, FACE = -0.012;
-  /* damage at which the render is off, the brick is loose, and it falls */
-  var BARE = 0.16, LOOSE = 0.62, OUT = 1.3;
-  var BRICKS = ['#a85a44', '#b56a4c', '#9c5240', '#bc7a58', '#a46250'];
-  var skin = null, clay = null, unit = null;
+  var layouts = new Map(), walls = new WeakMap(), nearby = [], active = [];
+  var cube, material, depth = 0.14;
+  var pose = new THREE.Object3D(), tint = new THREE.Color();
+  var EPS = 0.0001;
 
-  function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
-
-  /* the same number every time for the same place */
-  function hash(a, b, c) {
-    var v = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
-    return v - Math.floor(v);
+  function register(body, timber) {
+    if (walls.has(body)) return;
+    var finish = body.userData.wallFinish;
+    if (finish) timber = finish === 'lap' || finish === 'batten';
+    var wall = { body: body, timber: timber, pieces: new Map(), meshes: [],
+      moving: [], settled: new Map() };
+    walls.set(body, wall);
+    nearby.push(wall);
   }
 
-  function create(face) {
-    var W = face.width, H = face.height;
-    var out = new THREE.Vector3(face.normal.x, 0, face.normal.z).normalize();
-    var up = new THREE.Vector3(0, 1, 0);
-    var along = new THREE.Vector3().crossVectors(up, out);
-    var seed = Math.round(face.center.x * 37 + face.center.y * 101 + face.center.z * 53) % 1000;
-    var floor = face.ground - face.center.y;
-    var render = new THREE.Color(face.colour || '#d8cfc0');
+  /* Use the same bond pattern for equal spans. Alternating courses run
+     right through the corner in one direction and butt up in the other. */
+  function courses(length, wall, alongX) {
+    var timber = wall.timber, data = wall.body.userData;
+    var batten = data.wallFinish === 'batten';
+    var pitch = batten ? 1 / 3 : timber ? 1.12 : 0.25;
+    var h = batten ? 0.82 : timber ? 1 / 7 : 1 / 12;
+    var base = 0;
+    if (wall.body.name === 'house') {
+      base = 0.28;
+      var height = data.size.height;
+      h = (height - base) / Math.max(1, Math.round(height / 3)) / (timber ? 16 : 32);
+    }
+    var key = [length, pitch, h, base, alongX].join('/');
+    if (layouts.has(key)) return layouts.get(key);
+    var rows = [];
+    for (var i = 0; base + i * h < 1.65; i++) {
+      var thru = (i % 2 === 0) === alongX;
+      var end = thru ? length : length - depth;
+      var edges = [0];
+      if (!thru) edges.push(depth);
+      for (var u = thru ? pitch : depth + pitch / 2; u < end - pitch / 3; u += pitch) edges.push(u);
+      edges.push(end);
+      if (!thru) edges.push(length);
+      rows.push({ y: base + i * h, top: base + (i + 1) * h, edges: edges, thru: thru });
+    }
+    layouts.set(key, rows);
+    return rows;
+  }
 
-    skin = skin || new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0,
-      side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    clay = clay || new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0 });
-    unit = unit || new THREE.BoxGeometry(1, 1, 1);
+  function outline(body) {
+    var s = body.userData.size, plan = body.userData.plan;
+    var x = s.x / 2, z = s.z / 2;
+    var points = body.name === 'home' && plan ? plan.outline : [[-x, z], [x, z], [x, -z], [-x, -z]];
+    return points.map(function (a, i) {
+      var b = points[(i + 1) % points.length], alongX = a[1] === b[1];
+      var axis = alongX ? 0 : 2, length = Math.abs(b[axis / 2] - a[axis / 2]);
+      var sign = Math.sign(b[axis / 2] - a[axis / 2]);
+      return { axis: axis, start: a[axis / 2], sign: sign, plane: a[1 - axis / 2],
+        nx: alongX ? 0 : -sign, nz: alongX ? sign : 0, length: length, i: i };
+    });
+  }
 
-    var group = new THREE.Group();
-    group.name = 'fractured-wall';
-    group.position.copy(face.center);
-    group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(along, up, out));
+  function clip(poly, axis, line, sign) {
+    var result = [], a = poly[poly.length - 1];
+    for (var i = 0; i < poly.length; i++) {
+      var b = poly[i], p = sign * (a[axis] - line), q = sign * (b[axis] - line);
+      if ((p < 0) !== (q < 0)) {
+        var t = p / (p - q), v = [];
+        for (var k = 0; k < a.length; k++) v.push(a[k] + (b[k] - a[k]) * t);
+        result.push(v);
+      }
+      if (q >= 0) result.push(b);
+      a = b;
+    }
+    return result;
+  }
 
-    /* the courses, laid from the foot of the piece, every other one half over;
-       the end bricks are cut to fit */
-    var cells = [], rows = Math.max(1, Math.floor(H / COURSE)), grid = [];
-    for (var r = 0; r < rows; r++) {
-      grid[r] = [];
-      for (var x = -W / 2 - (r % 2) * PITCH / 2; x < W / 2 - 0.05; x += PITCH) {
-        var a = Math.max(-W / 2, x), b = Math.min(W / 2, x + PITCH);
-        if (b - a < 0.06) continue;
-        var cell = { r: r, x0: a, x1: b, y0: -H / 2 + r * COURSE, y1: -H / 2 + (r + 1) * COURSE,
-          hurt: 0, state: 0, body: null, n: cells.length };
-        grid[r].push(cell);
-        cells.push(cell);
+  function piece(wall, face, row, col, poly, colour) {
+    var band = face.rows[row], edges = band.edges;
+    // The short exposed end is part of the brick on the other face.
+    if (!band.thru && (col === 0 || col === edges.length - 2)) {
+      var faces = wall.faces, first = col === 0;
+      face = faces[(face.i + (first ? faces.length - 1 : 1)) % faces.length];
+      col = first ? face.rows[row].edges.length - 2 : 0;
+    }
+    var key = face.i + '/' + row + '/' + col;
+    var p = wall.pieces.get(key);
+    if (!p) {
+      p = { id: key, face: face, row: row, col: col, spans: [], links: [], damage: 0,
+        lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], colour: colour };
+      wall.pieces.set(key, p);
+    }
+    for (var j = 0; j < poly.length; j++) {
+      for (var a = 0; a < 3; a++) {
+        p.lo[a] = Math.min(p.lo[a], poly[j][a]);
+        p.hi[a] = Math.max(p.hi[a], poly[j][a]);
       }
     }
-    var bricks = new THREE.InstancedMesh(unit, clay, cells.length);
-    bricks.count = 0;
-    bricks.receiveShadow = bricks.castShadow = true;
-    bricks.frustumCulled = false;
-    group.add(bricks);
+    return p;
+  }
 
-    var flat = null, blows = 0, worst = 0, struck = [], moving = [], shown = [];
-    var tmp = new THREE.Object3D(), paint = new THREE.Color();
-
-    function place(slot, cell) {
-      var p = cell.body;
-      tmp.position.set(p.x, p.y, p.z);
-      tmp.rotation.set(p.rx, p.ry, p.rz);
-      tmp.scale.set(cell.x1 - cell.x0 - JOINT, BRICK_H, DEEP);
-      tmp.updateMatrix();
-      bricks.setMatrixAt(slot, tmp.matrix);
-    }
-
-    function home(cell) {
-      return { x: (cell.x0 + cell.x1) / 2, y: (cell.y0 + cell.y1) / 2,
-        z: FACE - DEEP / 2 + (hash(cell.n, seed, 1) - 0.5) * 0.006, rx: 0, ry: 0, rz: 0 };
-    }
-
-    /* what a cell has come to; bricks only ever get worse */
-    function settle(cell) {
-      var state = cell.hurt >= OUT ? 3 : cell.hurt >= LOOSE ? 2 : cell.hurt >= BARE ? 1 : 0;
-      if (state === 3 && cell.state === 3) return;
-      if (!state) return;
-      var p = cell.body = cell.body || home(cell);
-      var a = hash(cell.n, seed, 2) - 0.5, b = hash(cell.n, seed, 3) - 0.5, c = hash(cell.n, seed, 4) - 0.5;
-      if (state === 2) {
-        /* further out and more askew the more it has taken */
-        var k = (cell.hurt - LOOSE) / (OUT - LOOSE), at = home(cell);
-        p.z = at.z + 0.012 + k * 0.03;
-        p.y = at.y - k * 0.012;
-        p.x = at.x + a * 0.03;
-        p.rx = b * 0.25 * (0.4 + k);
-        p.ry = a * 0.5 * (0.4 + k);
-        p.rz = c * 0.22 * (0.4 + k);
-      } else if (state === 3) {
-        cell.fall = { vx: a * 0.9, vy: 0.2 + c * 0.4, vz: 0.25 + (b + 0.5) * 0.6,
-          sx: b * 9, sy: a * 5, sz: c * 9, rest: floor + BRICK_H / 2 + hash(cell.n, seed, 5) * 0.09 };
-        moving.push(cell);
-      }
-      cell.state = state;
-    }
-
-    function redraw() {
-      var at = [], colour = [];
-      function tri(a, b, c, css, shade) {
-        paint.set(css).multiplyScalar(shade);
-        [a, b, c].forEach(function (p) {
-          at.push(clamp(p[0], -W / 2, W / 2), clamp(p[1], -H / 2, H / 2), p[2]);
-          colour.push(paint.r, paint.g, paint.b);
-        });
-      }
-      function quad(a, b, c, d, css, shade) {
-        tri(a, b, c, css, shade);
-        tri(a, c, d, css, shade);
-      }
-      /* a length of crack: it may run on a little past the piece that breaks */
-      function line(a, b, c, d) {
-        paint.set('#2e2824');
-        [a, b, c, a, c, d].forEach(function (p) {
-          at.push(p[0], p[1], 0.003);
-          colour.push(paint.r, paint.g, paint.b);
-        });
-      }
-      function bare(x, y) {
-        var row = grid[Math.floor((y + H / 2) / COURSE)];
-        return !!row && row.some(function (c) { return x >= c.x0 && x < c.x1 && c.state > 0; });
-      }
-      cells.forEach(function (c) {
-        if (!c.state) return;
-        /* the inner wall: blockwork, seen where bricks are out or askew */
-        var dark = 0.5 + 0.25 * hash(Math.floor(c.x0 / 0.45), Math.floor(c.r / 3), seed);
-        /* in shadow under the edge of what still stands */
-        if (!bare((c.x0 + c.x1) / 2, c.y1 + COURSE / 2)) dark *= 0.45;
-        quad([c.x0, c.y0, INNER], [c.x1, c.y0, INNER], [c.x1, c.y1, INNER], [c.x0, c.y1, INNER], '#8f8a82', dark);
-        if (c.r % 3 === 0) {
-          quad([c.x0, c.y0, INNER + 0.001], [c.x1, c.y0, INNER + 0.001], [c.x1, c.y0 + JOINT, INNER + 0.001],
-            [c.x0, c.y0 + JOINT, INNER + 0.001], '#c2bbb0', 0.7);
-        }
-        /* mortar still holding a sound brick, and its broken edges */
-        if (c.state === 1) {
-          quad([c.x0, c.y0, MORTAR], [c.x1, c.y0, MORTAR], [c.x1, c.y1, MORTAR], [c.x0, c.y1, MORTAR], '#b9ad9c', 1);
-        }
-        var mid = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2;
-        /* [from, to, the way out, a place beyond] for each side */
-        [[c.x0, c.y0, c.x1, c.y0, 0, -1, mid, c.y0 - COURSE / 2],
-          [c.x1, c.y0, c.x1, c.y1, 1, 0, c.x1 + 0.02, cy],
-          [c.x1, c.y1, c.x0, c.y1, 0, 1, mid, c.y1 + COURSE / 2],
-          [c.x0, c.y1, c.x0, c.y0, -1, 0, c.x0 - 0.02, cy]].forEach(function (s) {
-          if (bare(s[6], s[7])) return;
-          var A = [s[0], s[1]], B = [s[2], s[3]];
-          /* the side of the hole, through the thickness of the face */
-          quad([A[0], A[1], INNER], [B[0], B[1], INNER], [B[0], B[1], 0.002], [A[0], A[1], 0.002], render, 0.55);
-          /* and what is left of the face, torn, hanging a little into it */
-          var t = 0.25 + hash(A[0] + B[0], A[1] + B[1], seed) * 0.5;
-          var deep = 0.012 + hash(A[1] + B[1], A[0] + B[0], seed) * 0.03;
-          tri([A[0], A[1], 0.001], [B[0], B[1], 0.001],
-            [A[0] + (B[0] - A[0]) * t - s[4] * deep, A[1] + (B[1] - A[1]) * t - s[5] * deep, 0.001], render, 0.92);
-        });
+  function* partition(wall, mesh, inverse) {
+    var src = mesh.geometry, attrs = src.attributes, pos = attrs.position;
+    if (!pos || mesh.isInstancedMesh || mesh.isSkinnedMesh || mesh.material.transparent) return;
+    var mat = new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld);
+    var bounds = src.boundingBox;
+    if (!bounds) { src.computeBoundingBox(); bounds = src.boundingBox; }
+    var box = bounds.clone().applyMatrix4(mat);
+    if (box.min.y > 1.8 || box.max.y < 0.12 || box.max.y - box.min.y < 0.35) return;
+    var names = Object.keys(attrs), arrays = {}, groups = [], spans = [];
+    names.forEach(function (name) { arrays[name] = []; });
+    var v = new THREE.Vector3(), vertices = [];
+    function vertex(i) {
+      if (src.index) i = src.index.getX(i);
+      if (vertices[i]) return vertices[i];
+      var point = v.fromBufferAttribute(pos, i).applyMatrix4(mat).toArray();
+      names.forEach(function (name) {
+        var attr = attrs[name];
+        for (var j = 0; j < attr.itemSize; j++) point.push(attr.array[i * attr.itemSize + j]);
       });
+      return (vertices[i] = point);
+    }
+    function add(p) {
+      var k = 3;
+      for (var i = 0; i < names.length; i++) {
+        var name = names[i];
+        for (var j = 0; j < attrs[name].itemSize; j++) arrays[name].push(p[k++]);
+      }
+    }
+    function emit(poly, owner) {
+      var start = arrays.position.length / 3;
+      for (var i = 2; i < poly.length; i++) {
+        add(poly[0]); add(poly[i - 1]); add(poly[i]);
+      }
+      if (owner) spans.push({ owner: owner, start: start, end: arrays.position.length / 3 });
+    }
+    function* split(a, b, c, colour) {
+      var tri = [a, b, c], bottom = Math.min(a[1], b[1], c[1]), top = Math.max(a[1], b[1], c[1]);
+      if (bottom >= 1.8 || top <= 0 || top - bottom < 0.18) return emit(tri);
+      var face = wall.faces.find(function (f) {
+        var k = 2 - f.axis;
+        return Math.abs(a[k] - f.plane) < 0.025 && Math.abs(a[k] - b[k]) < EPS &&
+          Math.abs(a[k] - c[k]) < EPS && tri.every(function (p) {
+            var u = (p[f.axis] - f.start) * f.sign;
+            return u >= -EPS && u <= f.length + EPS;
+          });
+      });
+      if (!face) return emit(tri);
+      var axis = face.axis, s = face.sign, rows = face.rows;
+      emit(clip(tri, 1, rows[rows.length - 1].top, 1));
+      if (bottom < rows[0].y) emit(clip(tri, 1, rows[0].y, -1));
+      for (var r = 0; r < rows.length; r++) {
+        var band = rows[r];
+        if (top <= band.y || bottom >= band.top) continue;
+        yield;
+        var strip = clip(clip(tri, 1, band.y, 1), 1, band.top, -1);
+        var lo = Infinity, hi = -Infinity;
+        strip.forEach(function (p) {
+          var u = (p[axis] - face.start) * s;
+          lo = Math.min(lo, u); hi = Math.max(hi, u);
+        });
+        for (var j = 0; j < band.edges.length - 1; j++) {
+          var left = band.edges[j], right = band.edges[j + 1];
+          if (lo >= right - EPS || hi <= left + EPS) continue;
+          var poly = clip(clip(strip, axis, face.start + left * s, s), axis, face.start + right * s, -s);
+          if (poly.length >= 3) emit(poly, piece(wall, face, r, j, poly, colour));
+        }
+      }
+    }
+    var count = src.index ? src.index.count : pos.count;
+    var ranges = src.groups.length ? src.groups : [{ start: 0, count: count, materialIndex: 0 }];
+    for (var g of ranges) {
+      var start = arrays.position.length / 3;
+      var m = Array.isArray(mesh.material) ? mesh.material[g.materialIndex] : mesh.material;
+      for (var i = g.start; i < g.start + g.count; i += 3) {
+        if (i % 192 === 0) yield;
+        yield* split(vertex(i), vertex(i + 1), vertex(i + 2), m.color);
+      }
+      groups.push({ start: start, count: arrays.position.length / 3 - start, materialIndex: g.materialIndex });
+    }
+    if (!spans.length) return;
+    var geo = new THREE.BufferGeometry();
+    names.forEach(function (name) {
+      var a = attrs[name];
+      geo.setAttribute(name, new THREE.BufferAttribute(new a.array.constructor(arrays[name]), a.itemSize, a.normalized));
+    });
+    geo.groups = groups;
+    var index = new (arrays.position.length / 3 > 65535 ? Uint32Array : Uint16Array)(arrays.position.length / 3);
+    for (var i = 0; i < index.length; i++) index[i] = i;
+    geo.setIndex(new THREE.BufferAttribute(index, 1));
+    geo.boundingBox = bounds.clone();
+    if (!src.boundingSphere) src.computeBoundingSphere();
+    geo.boundingSphere = src.boundingSphere.clone();
+    spans.forEach(function (span) { span.geo = geo; span.owner.spans.push(span); });
+    wall.meshes.push({ mesh: mesh, src: src, geo: geo });
+    mesh.geometry = geo;
+  }
 
-      /* cracks: the same paths each time, run further and opened wider */
-      var low = Math.max(floor + 0.08, -H / 2 - 0.4);
-      struck.forEach(function (hit, s) {
-        var reach = Math.min(1.5, hit.force * 0.035 + blows * 0.16);
-        var open = 0.005 + 0.003 * Math.min(5, blows) + hit.force * 0.0001;
-        function run(x, y, way, length, width, key) {
-          var step = 0.085;
-          for (var i = 0; i * step < length; i++) {
-            way += (hash(key, i, seed) - 0.5) * 1.2;
-            var nx = x + Math.cos(way) * step, ny = y + Math.sin(way) * step;
-            /* turned back at the sill, the ground and the ends */
-            if (ny > H / 2 || ny < low) { way = -way; ny = y + Math.sin(way) * step; }
-            if (Math.abs(nx) > W / 2 + 0.45) { way = Math.PI - way; nx = x + Math.cos(way) * step; }
-            var w0 = width * (1 - i * step / length), w1 = width * Math.max(0, 1 - (i + 1) * step / length);
-            var sx = -Math.sin(way), sy = Math.cos(way);
-            if (!bare(nx, ny)) {
-              line([x - sx * w0, y - sy * w0], [nx - sx * w1, ny - sy * w1],
-                [nx + sx * w1, ny + sy * w1], [x + sx * w0, y + sy * w0]);
-            }
-            if (i === 3 && width > 0.004) run(nx, ny, way + (key % 2 ? 0.9 : -0.9), length * 0.45, w1 * 0.7, key + 31);
-            x = nx;
-            y = ny;
+  function join(a, b) {
+    if (!b || a === b || a.links.some(function (link) { return link.other === b; })) return;
+    for (var k = 0; k < 3; k++) if (a.hi[k] < b.lo[k] - EPS || b.hi[k] < a.lo[k] - EPS) return;
+    // Vary the strength of individual mortar joints. Both ends refer to
+    // the same bond, including returns onto the adjoining wall.
+    var joint = Math.sin(41 * a.row + 23 * a.col + 73 * b.row + 7 * b.col);
+    var bond = { strength: 1, resistance: 1 + joint * 0.36 };
+    a.links.push({ other: b, bond: bond });
+    b.links.push({ other: a, bond: bond });
+  }
+
+  function* prepare(wall) {
+    var body = wall.body;
+    wall.faces = outline(body);
+    wall.faces.forEach(function (f) { f.rows = courses(f.length, wall, !f.axis); });
+    body.updateWorldMatrix(true, true);
+    var inverse = body.matrixWorld.clone().invert();
+    var level = body.levels ? body.levels[0].object : body;
+    var meshes = [];
+    level.traverse(function (mesh) {
+      if (mesh.isMesh && !mesh.userData.ruin) meshes.push(mesh);
+    });
+    for (var mesh of meshes) yield* partition(wall, mesh, inverse);
+    var corners = [];
+    var steps = 0;
+    for (var p of wall.pieces.values()) {
+      if (++steps % 64 === 0) yield;
+      var f = p.face, k = 2 - f.axis, dir = f.nx || f.nz;
+      p.lo[k] = f.plane - (dir > 0 ? depth : 0);
+      p.hi[k] = p.lo[k] + depth;
+      p.center = new THREE.Vector3().fromArray(p.lo).lerp(new THREE.Vector3().fromArray(p.hi), 0.5);
+      p.size = new THREE.Vector3().fromArray(p.hi).sub(new THREE.Vector3().fromArray(p.lo));
+      if (p.col <= 1 || p.col >= f.rows[p.row].edges.length - 3) corners.push(p);
+    }
+    for (var p of wall.pieces.values()) {
+      if (++steps % 64 === 0) yield;
+      for (var j = -2; j <= 2; j++) {
+        join(p, wall.pieces.get(p.face.i + '/' + (p.row - 1) + '/' + (p.col + j)));
+      }
+      join(p, wall.pieces.get(p.face.i + '/' + p.row + '/' + (p.col - 1)));
+    }
+    corners.forEach(function (a, i) {
+      for (var j = 0; j < i; j++) if (a.face !== corners[j].face) join(a, corners[j]);
+    });
+  }
+
+  // Only nearby buildings need individual joints in their close LOD.
+  // Spread layout work across the approach, never defer an actual hit.
+  function advance(wall, until) {
+    if (!wall.job) wall.job = prepare(wall);
+    do {
+      if (wall.job.next().done) {
+        wall.job = null;
+        wall.ready = true;
+        break;
+      }
+    } while (performance.now() < until);
+  }
+
+  function restore(wall) {
+    wall.ready = false;
+    wall.job = null;
+    wall.meshes.forEach(function (m) {
+      if (m.mesh.geometry === m.geo) m.mesh.geometry = m.src;
+      m.geo.dispose();
+    });
+    if (wall.batch) {
+      wall.batch.removeFromParent();
+      wall.batch.dispose();
+      wall.batch = null;
+    }
+    wall.meshes.length = wall.moving.length = 0;
+    wall.settled.clear();
+    wall.pieces.clear();
+    wall.faces = null;
+  }
+
+  function expose(wall, p) {
+    if (p.removed || p.slot !== undefined) return;
+    if (!wall.batch || wall.batch.count === wall.batch.instanceMatrix.count) {
+      var old = wall.batch;
+      cube = cube || new THREE.BoxGeometry();
+      material = material || new THREE.MeshStandardMaterial({ roughness: 0.94 });
+      var batch = wall.batch = new THREE.InstancedMesh(cube, material, old ? old.count * 2 : 128);
+      batch.count = 0;
+      // Include the short flight of fragments beyond the footprint.
+      var size = wall.body.userData.size;
+      batch.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Math.hypot(size.x, size.z) / 2 + 6);
+      batch.receiveShadow = true;
+      batch.position.copy(wall.body.getWorldPosition(new THREE.Vector3()));
+      batch.quaternion.copy(wall.body.getWorldQuaternion(new THREE.Quaternion()));
+      RC.core.scene.add(batch);
+      if (old) {
+        batch.instanceMatrix.array.set(old.instanceMatrix.array);
+        batch.setColorAt(0, tint);
+        batch.instanceColor.array.set(old.instanceColor.array);
+        batch.count = old.count;
+        old.removeFromParent();
+        old.dispose();
+      } else active.push(wall);
+    }
+    p.slot = wall.batch.count++;
+    p.position = p.center.clone();
+    p.rotation = new THREE.Euler();
+    tint.copy(p.colour || material.color).multiplyScalar(0.48 + 0.08 * ((p.col + 3 * p.row) % 4));
+    if (wall.body.userData.wallColour) tint.set(wall.body.userData.wallColour);
+    tint.lerp(new THREE.Color(wall.timber ? 0x704024 : 0x8c402a), 0.55);
+    tint.multiplyScalar(0.62 + 0.11 * ((p.col + p.row * 3) % 5));
+    wall.batch.setColorAt(p.slot, tint);
+    wall.batch.instanceColor.needsUpdate = true;
+    place(wall, p);
+  }
+
+  function place(wall, p) {
+    pose.position.copy(p.position);
+    pose.rotation.copy(p.rotation);
+    pose.scale.copy(p.size).multiplyScalar(p.shifted ? 0.945 : 0.975);
+    pose.updateMatrix();
+    wall.batch.setMatrixAt(p.slot, pose.matrix);
+    wall.batch.instanceMatrix.needsUpdate = true;
+  }
+
+  function disturb(wall, p, impulse, speed) {
+    expose(wall, p);
+    if (!p.shifted) {
+      p.shifted = true;
+      p.spans.forEach(function (s) {
+        var index = s.geo.index;
+        for (var i = s.start; i < s.end; i++) index.setX(i, s.start);
+        index.needsUpdate = true;
+        s.geo.userData.loosened = true;
+      });
+      p.links.forEach(function (link) { expose(wall, link.other); });
+    }
+    var n = p.face, wobble = Math.sin(17 * p.col + 91 * p.row);
+    if (p.damage < 1) {
+      var amount = p.damage * (0.052 + wobble * 0.024);
+      p.position.copy(p.center);
+      p.position.x -= n.nx * amount;
+      p.position.z -= n.nz * amount;
+      p.rotation.y = wobble * amount * 3;
+      p.rotation.x = n.nz * wobble * amount * 4;
+      p.rotation.z = -n.nx * wobble * amount * 4;
+      place(wall, p);
+      return;
+    }
+    p.links.forEach(function (link) { link.bond.strength = 0; });
+    p.detached = true;
+    p.velocity = impulse.clone().multiplyScalar(Math.min(4, speed * 0.17));
+    // Some fragments rebound off the inner leaf, others travel into the room.
+    if (wobble > 0) {
+      var bounce = 1.45 * Math.min(0, p.velocity.x * n.nx + p.velocity.z * n.nz);
+      p.velocity.x -= n.nx * bounce;
+      p.velocity.z -= n.nz * bounce;
+    }
+    p.velocity.y = 0.45 + wobble * 0.7;
+    p.spin = new THREE.Vector3(n.nz * 5, wobble * 6, -n.nx * 5);
+    wall.moving.push(p);
+  }
+
+  function strike(body, contact, speed, timber) {
+    register(body, timber);
+    var wall = walls.get(body);
+    if (!wall.ready) advance(wall, Infinity);
+    timber = wall.timber;
+    var inv = body.matrixWorld.clone().invert();
+    var at = new THREE.Vector3(contact.x, RC.car.groundHeight(contact.x, contact.z) + 0.55, contact.z).applyMatrix4(inv);
+    var dir = new THREE.Vector3(-contact.nx, 0, -contact.nz).transformDirection(inv);
+    var hit = contact.bumper, tests = [at];
+    if (hit) {
+      dir.set(hit.vx, 0, hit.vz).transformDirection(inv);
+      for (var i = -4; i <= 4; i++) {
+        var u = i * hit.hx / 4;
+        var point = new THREE.Vector3(hit.x + hit.c * u, 0, hit.z - hit.s * u).applyMatrix4(inv);
+        point.y = at.y;
+        tests.push(point, point.clone().addScaledVector(dir, -hit.travel));
+      }
+    }
+    var radius = Math.min(0.86, 0.22 + speed * 0.024), touched = [];
+    wall.pieces.forEach(function (p) {
+      if (p.detached || p.removed || Math.abs(p.center.y - at.y) > radius + 0.12 ||
+          Math.abs(p.center.x - at.x) + Math.abs(p.center.z - at.z) > 4.5) return;
+      var d = Infinity;
+      tests.forEach(function (q) {
+        var dx = Math.max(0, p.lo[0] - q.x, q.x - p.hi[0]);
+        var dy = Math.max(0, p.lo[1] - q.y, q.y - p.hi[1]);
+        var dz = Math.max(0, p.lo[2] - q.z, q.z - p.hi[2]);
+        d = Math.min(d, Math.sqrt(dx * dx + 1.7 * dy * dy + dz * dz));
+      });
+      if (d >= radius) return;
+      var force = speed / (timber ? 7 : 9) * Math.pow(1 - d / radius, 1.45);
+      var hold = 0;
+      p.links.forEach(function (l) {
+        var bond = l.bond;
+        hold += bond.resistance * bond.strength;
+        bond.strength = Math.max(0, bond.strength - force * 0.52 / bond.resistance);
+      });
+      var hardness = 1 + 0.32 * Math.sin(51 * p.col + 17 * p.row + 31 * p.face.i);
+      p.damage += force / (hardness + 0.09 * hold);
+      if (p.damage > 0.22) touched.push(p);
+    });
+    // A loose header transmits a fraction of the blow around the corner.
+    var spread = new Map();
+    touched.forEach(function (p) {
+      p.links.forEach(function (l) {
+        var b = l.other;
+        if (b.detached || b.removed || b.damage > 0.22) return;
+        spread.set(b, Math.max(spread.get(b) || 0, 0.36 * (1 - l.bond.strength)));
+      });
+    });
+    spread.forEach(function (load, p) {
+      p.damage += load;
+      if (p.damage > 0.22) touched.push(p);
+    });
+    touched.forEach(function (p) { disturb(wall, p, dir, speed); });
+    wall.meshes.forEach(function (m) {
+      if (!m.geo.userData.loosened) return;
+      delete m.geo.userData.loosened;
+      RC.buildingDamage.wallChanged(body, m.mesh, m.geo);
+    });
+    return touched.length;
+  }
+
+  // Resting fragments form local supports. Moving pieces exchange normal
+  // momentum once per pair, independent of the total debris left in town.
+  function pile(wall, p, insert) {
+    var x = Math.floor(p.position.x * 2), z = Math.floor(p.position.z * 2);
+    var key = x * 4096 + z;
+    if (insert) {
+      if (!wall.settled.has(key)) wall.settled.set(key, []);
+      wall.settled.get(key).push(p);
+      return;
+    }
+    var floor = 0, reach = wall.timber ? 3 : 1;
+    for (var i = -reach; i <= reach; i++) {
+      for (var j = -reach; j <= reach; j++) {
+        var stack = wall.settled.get(key + i * 4096 + j);
+        if (!stack) continue;
+        for (var k = 0; k < stack.length; k++) {
+          var b = stack[k];
+          if (Math.abs(b.position.x - p.position.x) < (b.size.x + p.size.x) * 0.45 &&
+              Math.abs(b.position.z - p.position.z) < (b.size.z + p.size.z) * 0.45) {
+            floor = Math.max(floor, b.position.y + b.size.y / 2);
           }
         }
-        for (var k = 0; k < 7; k++) {
-          var way = (k + hash(k, s, seed) * 0.7) / 7 * Math.PI * 2;
-          /* starting outside what has come away */
-          var from = hit.radius * 0.35;
-          run(hit.u + Math.cos(way) * from, hit.v + Math.sin(way) * from * 0.7, way,
-            reach * (0.55 + hash(s, k, seed) * 0.6), open, s * 101 + k * 7 + 1);
-        }
-      });
-
-      var geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3));
-      geo.computeVertexNormals();    /* no shared corners: every break is sharp */
-      if (!flat) {
-        flat = new THREE.Mesh(geo, skin);
-        flat.receiveShadow = true;
-        group.add(flat);
-      } else {
-        flat.geometry.dispose();
-        flat.geometry = geo;
       }
-
-      shown = cells.filter(function (c) { return c.state > 0; });
-      shown.forEach(function (c, i) {
-        c.slot = i;
-        place(i, c);
-        paint.set(BRICKS[Math.floor(hash(c.n, seed, 6) * BRICKS.length)]).multiplyScalar(c.state === 1 ? 1 : 1.08);
-        bricks.setColorAt(i, paint);
-      });
-      bricks.count = shown.length;
-      bricks.instanceMatrix.needsUpdate = true;
-      if (bricks.instanceColor) bricks.instanceColor.needsUpdate = true;
     }
-
-    function strike(point, speed) {
-      var from = new THREE.Vector3().subVectors(point, face.center);
-      var u = clamp(from.dot(along), -W / 2 + 0.1, W / 2 - 0.1), v = clamp(from.y, -H / 2 + 0.1, H / 2 - 0.1);
-      blows++;
-      worst = Math.max(worst, speed);
-      var radius = clamp(0.14 + speed * 0.022, 0.2, 0.6) * (1 + 0.16 * Math.min(4, blows - 1));
-      var same = struck.filter(function (s) { return Math.hypot(s.u - u, s.v - v) < 0.3; })[0];
-      if (same) {
-        same.force = Math.max(same.force, speed);
-        same.radius = Math.max(same.radius, radius);
-      } else if (struck.length < 4) struck.push({ u: u, v: v, force: speed, radius: radius });
-      cells.forEach(function (c) {
-        if (c.state === 3) return;
-        var dx = ((c.x0 + c.x1) / 2 - u) / (radius * 1.25), dy = ((c.y0 + c.y1) / 2 - v) / radius;
-        var near = 1 - dx * dx - dy * dy;
-        if (near <= 0) return;
-        c.hurt += near * clamp(speed / 13, 0.25, 1.4) * (0.5 + hash(c.n, seed, 7 + blows) * 1.1);
-        settle(c);
-      });
-      redraw();
-    }
-
-    function update(dt) {
-      if (!moving.length) return false;
-      var step = Math.min(dt, 0.05);
-      moving = moving.filter(function (c) {
-        var p = c.body, f = c.fall;
-        f.vy -= 9.8 * step;
-        p.x += f.vx * step;
-        p.y += f.vy * step;
-        p.z = Math.max(FACE, p.z + f.vz * step);
-        p.rx += f.sx * step;
-        p.ry += f.sy * step;
-        p.rz += f.sz * step;
-        var down = p.y <= f.rest && f.vy < 0;
-        if (down) {
-          /* lands flat, any way round */
-          p.y = f.rest;
-          p.z = Math.max(p.z, 0.08 + hash(c.n, seed, 8) * 0.25);
-          p.rx = (hash(c.n, seed, 9) - 0.5) * 0.5;
-          p.rz = (hash(c.n, seed, 10) - 0.5) * 0.5;
-        }
-        place(c.slot, c);
-        return !down;
-      });
-      bricks.instanceMatrix.needsUpdate = true;
-      return moving.length > 0;
-    }
-
-    /* the bare cells, those side by side as one */
-    function holes() {
-      var out = [];
-      grid.forEach(function (row) {
-        var last = null;
-        row.forEach(function (c) {
-          if (!c.state) { last = null; return; }
-          if (last) last[1] = c.x1;
-          else out.push(last = [c.x0, c.x1, c.y0, c.y1]);
-        });
-      });
-      return out;
-    }
-
-    group.userData = {
-      strike: strike,
-      update: update,
-      holes: holes,
-      lost: function () {
-        return cells.filter(function (c) { return c.state === 3; }).length / cells.length;
-      },
-      dispose: function () {
-        if (flat) flat.geometry.dispose();
-        bricks.dispose();
-      }
-    };
-    return group;
+    return floor + p.size.y / 2;
   }
 
-  return { create: create };
+  var normal = new THREE.Vector3();
+  function collide(p, b) {
+    normal.subVectors(p.position, b.position);
+    var distance = normal.length();
+    if (!distance || distance > 0.13) return;
+    normal.divideScalar(distance);
+    var closing = b.velocity.dot(normal) - p.velocity.dot(normal);
+    if (closing <= 0) return;
+    p.velocity.addScaledVector(normal, 0.6 * closing);
+    b.velocity.addScaledVector(normal, -0.6 * closing);
+  }
+
+  function move(wall, dt) {
+    var count = Math.max(1, Math.ceil(dt * 90)), h = dt / count;
+    for (var j = 0; j < count; j++) {
+      for (var i = wall.moving.length - 1; i >= 0; i--) {
+        var p = wall.moving[i], v = p.velocity, r = p.rotation;
+        v.y -= 9.81 * h;
+        p.position.addScaledVector(v, h);
+        r.x += p.spin.x * h; r.y += p.spin.y * h; r.z += p.spin.z * h;
+        for (var k = i - 1; k >= 0; k--) collide(p, wall.moving[k]);
+        if (v.y < 0) {
+          var floor = pile(wall, p, false);
+          if (p.position.y < floor) {
+            p.position.y = floor;
+            v.y *= -0.23;
+            v.x *= 0.6; v.z *= 0.6;
+            p.spin.multiplyScalar(0.55);
+            if (v.lengthSq() < 0.08) {
+              r.x = r.z = 0;
+              v.set(0, 0, 0);
+              pile(wall, p, true);
+              wall.moving.splice(i, 1);
+            }
+          }
+        }
+        if (j === count - 1 || !v.lengthSq()) place(wall, p);
+      }
+    }
+  }
+
+  function update(dt) {
+    active.forEach(function (wall) { if (wall.moving.length) move(wall, dt); });
+    var pos = RC.car.state.pos, closest = 54, next;
+    nearby.forEach(function (wall) {
+      var body = wall.body;
+      if (wall.batch || !body.parent || !body.userData.size) return;
+      var d = Math.hypot(pos.x - body.position.x, pos.z - body.position.z);
+      if (!wall.ready && d < closest) { closest = d; next = wall; }
+      if (wall.faces && d > 70) restore(wall);
+    });
+    if (next) advance(next, performance.now() + 2);
+  }
+
+  // When a storey falls the collapse system takes its remaining skin.
+  // Keep loose rubble, but leave no floating cores inside the lost bay.
+  function collapse(body, down) {
+    var wall = walls.get(body);
+    if (!wall || !wall.batch) return;
+    wall.pieces.forEach(function (p) {
+      if (p.detached || p.removed || p.slot === undefined) return;
+      var at = body.localToWorld(p.center.clone());
+      if (!down(body, at.x, at.z)) return;
+      p.removed = true;
+      p.links.forEach(function (l) { l.bond.strength = 0; });
+      if (p.slot !== undefined) {
+        wall.batch.setMatrixAt(p.slot, new THREE.Matrix4().makeScale(0, 0, 0));
+        wall.batch.instanceMatrix.needsUpdate = true;
+      }
+    });
+  }
+
+  function clear() {
+    nearby.forEach(function (wall) { if (wall.faces) restore(wall); });
+    active.length = 0;
+  }
+
+  return { register: register, strike: strike, update: update, clear: clear, collapse: collapse,
+    pieces: function (body) { var wall = walls.get(body); return wall && wall.pieces; } };
 })();

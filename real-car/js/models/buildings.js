@@ -1485,6 +1485,8 @@
       function (w, h, d, material, x, y, z) { g.add(box(w, h, d, material, x, y, z)); });
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
+    g.userData.wallFinish = style.finish;
+    g.userData.wallColour = style.wall;
     g.userData.variant = variant;
     mergeStaticParts(g);
     neutralUndersides(g);
@@ -2187,6 +2189,8 @@
     g.userData.plan = plan;
     g.userData.floorY = HOME_FLOOR;
     g.userData.wallHeight = HOME_WALL;
+    g.userData.wallFinish = brickWall ? 'brick' : paint.batten ? 'batten' : 'lap';
+    g.userData.wallColour = paint.brick || paint.wall;
     g.userData.doorSize = HOME_DOOR;
     return g;
   }
