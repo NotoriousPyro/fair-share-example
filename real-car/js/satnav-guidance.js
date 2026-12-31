@@ -20,6 +20,8 @@ RC.satnavGuidance = (function () {
   var MESSAGE = 8000;       /* ms an arrival stays */
   var CHANGED = 4000;       /* ms it tells that the route is a new one */
   var EVERY = 100;          /* ms between two looks at the numbers */
+  var LOW = 64;             /* px, a strip of two lines and its gaps */
+  var TALL = 66;            /* px, a strip of three lines and a gap */
   var BESIDE_MAP = 563;     /* px of width a low screen needs for it beside the map */
   /* short enough for a 360 px phone */
   var ACTIONS = {
@@ -49,18 +51,24 @@ RC.satnavGuidance = (function () {
       '#satnav-strip .satnav-far{font-size:18px}' +
       '#satnav-strip .satnav-do{font-size:13px}' +
       '#satnav-strip .satnav-trip{font-size:11px;margin-top:1px}}' +
+    /* where it is tight: two lines instead of three */
+    '#satnav-strip.satnav-low .satnav-text{display:flex;flex-wrap:wrap;column-gap:6px;align-items:baseline}' +
+    '#satnav-strip.satnav-low .satnav-far{font-size:15px}' +
+    '#satnav-strip.satnav-low .satnav-do{font-size:12px}' +
+    '#satnav-strip.satnav-low .satnav-trip{width:100%;font-size:10px;margin:0}' +
+    '.objective.satnav-short{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;' +
+      '-webkit-line-clamp:var(--satnav-lines);' +
+      /* the edge hides what the padding would show of the next line */
+      'padding-bottom:0!important;border-bottom:6px solid transparent!important}' +
     /* the lot's car list needs that place on a phone */
     '@media (max-width:760px),(pointer:coarse){body.dealership-open #satnav-strip{display:none}}' +
     /* a phone held sideways: the road ahead is right below, so two lines */
     '@media (max-height:500px) and (max-width:760px),(max-height:500px) and (pointer:coarse){' +
       '#satnav-strip{left:220px;right:calc(24vw + 8px);width:auto;max-width:270px;margin-inline:auto;padding:0 0 0 6px}' +
-      '#satnav-strip .satnav-text{display:flex;flex-wrap:wrap;column-gap:6px;align-items:baseline}' +
-      '#satnav-strip .satnav-far{font-size:15px}' +
-      '#satnav-strip .satnav-do{font-size:12px}' +
-      '#satnav-strip .satnav-trip{width:100%;font-size:10px;margin:0}' +
       /* no room between the map and the buttons: over the whole width left of them */
       '#satnav-strip.satnav-wide{left:8px;max-width:none;margin:0}}';
 
+  var tight = false;        /* the buttons are right below it */
   var strip = null, icon, far, act, trip, cross, say;
   var seen = '';            /* the message he has had, or sent away */
   var since = 0, looked = -1e9, version = -1, target = null, changed = -1e9, edge = 0, spoken = '';
@@ -124,7 +132,8 @@ RC.satnavGuidance = (function () {
   function show(picture, distance, words, below, button) {
     var short = window.innerHeight <= 500 && (window.innerWidth <= 760 || matchMedia('(pointer: coarse)').matches);
     icon.style.display = picture ? '' : 'none';
-    RC.satnavIcons.show(icon, picture, short ? 32 : 44);
+    RC.satnavIcons.show(icon, picture, short || tight ? 32 : 44);
+    strip.classList.toggle('satnav-low', short || tight);
     put(far, distance);
     put(act, words);
     put(trip, below);
@@ -133,7 +142,9 @@ RC.satnavGuidance = (function () {
     if (spoken !== words) put(say, spoken = words);
     strip.hidden = false;
     /* the mission text above it can be one line or three, or none */
-    var pill = document.getElementById('objective'), box = pill && pill.getBoundingClientRect();
+    var pill = document.getElementById('objective');
+    if (pill) shorten(pill, short);
+    var box = pill && pill.getBoundingClientRect();
     var top = box && box.height ? Math.round(box.bottom + 6) : 0, left = '';
     var wide = short && window.innerWidth < BESIDE_MAP;
     strip.classList.toggle('satnav-wide', wide);
@@ -149,10 +160,28 @@ RC.satnavGuidance = (function () {
     }
     strip.style.left = left;
     strip.style.top = top ? top + 'px' : '';
+    if (!short) {
+      var hand = document.getElementById('btn-handbrake').getBoundingClientRect();
+      var was = tight;
+      tight = hand.height > 0 && top + TALL > hand.top;
+      if (tight !== was) return show(picture, distance, words, below, button);
+    }
     edge = strip.getBoundingClientRect().bottom;
   }
 
+  /* a long mission text would push the strip onto the buttons of a low
+     phone: while he is guided it keeps only the lines there is room for */
+  function shorten(pill, short) {
+    var hand = document.getElementById('btn-handbrake').getBoundingClientRect();
+    var room = hand.top - LOW - pill.getBoundingClientRect().top - 14;
+    var lines = !short && hand.height ? Math.max(1, Math.floor(room / 16.2)) : 9;
+    pill.classList.toggle('satnav-short', lines < 4);
+    pill.style.setProperty('--satnav-lines', lines);
+  }
+
   function hide() {
+    var pill = document.getElementById('objective');
+    if (pill) pill.classList.remove('satnav-short');
     if (!strip.hidden) strip.hidden = true;
     edge = 0;
     spoken = '';

@@ -1574,6 +1574,7 @@ RC.hud = (function () {
     var sizePx = short ? 44 : 64;
     var gap = short ? 48 : 76;
     var sideBySide = false;
+    var column = 0;           /* px from the left when they stand further right */
     var top = short ? 42 : Math.round(window.innerHeight * 0.34);
     /* on short portrait screens the mission pill (up to three lines)
        reaches into the 34% row: start the buttons below it */
@@ -1601,20 +1602,39 @@ RC.hud = (function () {
                Buy side by side in one row under the pill. */
             top = Math.round(pb + 10);
             sideBySide = true;
+            /* no room for that row either: beside the satnav's strip, or into
+               the free place of the right column, between Pause and Exit */
+            var pause = document.getElementById('btn-pause');
+            var box = pause && pause.getBoundingClientRect();
+            var free = box && touch.enterExitButton ?
+              touch.enterExitButton.y * window.innerHeight - box.bottom : 0;
+            var strip = document.getElementById('satnav-strip');
+            var beside = strip && !strip.hidden ? strip.getBoundingClientRect() : null;
+            if (top + sizePx <= hbTop - 2) {
+              /* it fits */
+            } else if (box && beside && beside.right + 2 * sizePx + 20 < box.left) {
+              top = Math.round(beside.top);
+              column = Math.round(beside.right + 8);
+            } else if (free >= 2 * sizePx + 6) {
+              sideBySide = false;
+              gap = sizePx + 2;
+              top = Math.round(box.bottom + (free - gap - sizePx) / 2);
+              column = Math.round(box.left + (box.width - sizePx) / 2);
+            }
           }
         }
       }
     }
     var size = sizePx + 'px';
     var key = window.innerWidth + 'x' + window.innerHeight + '|' + short + '|' + top + '|' + size +
-      '|' + gap + '|' + (sideBySide ? 1 : 0);
+      '|' + gap + '|' + (sideBySide ? 1 : 0) + '|' + column;
     if (key === lastPlaceKey) return;
     lastPlaceKey = key;
     reloadBtn.style.top = top + 'px';
     buyBtn.style.top = (sideBySide ? top : top + gap) + 'px';
     /* side by side the pair ends at 100px, left of the car list (28vw) */
-    reloadBtn.style.left = (sideBySide ? 8 : 14) + 'px';
-    buyBtn.style.left = (sideBySide ? 8 + sizePx + 4 : 14) + 'px';
+    reloadBtn.style.left = (column || (sideBySide ? 8 : 14)) + 'px';
+    buyBtn.style.left = (sideBySide ? (column || 8) + sizePx + 4 : column || 14) + 'px';
     var btns = [reloadBtn, buyBtn];
     for (var i = 0; i < btns.length; i++) {
       btns[i].style.width = size;
