@@ -489,7 +489,7 @@ RC.missions = (function () {
     st.cot = RC.models.patientStretcher.create('dad');
     st.cot.root.position.set(bed.x, RC.car.groundHeight(bed.x, bed.z), bed.z);
     st.cot.root.rotation.y = Math.atan2(out.x, out.z);     /* head first to the door */
-    st.crew = RC.models.ambulanceCrew.create(st.cot);
+    st.crew = RC.models.ambulanceCrew.create(st.cot, true);
     scene.add(st.cot.root, st.crew.root);
     st.cot.transfer(1);
     var inside = tall ? at(3, 0.5) : at(3.5, 1), i;
