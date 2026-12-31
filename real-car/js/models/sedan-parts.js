@@ -87,21 +87,22 @@ RC.models.sedanParts = (function () {
     return inside;
   }
 
-  function bake(source) {
+  function bake(source, defs) {
     var attrs = source.attributes, vertices = [], remaining = [], result = {};
     for (var i = 0; i < attrs.position.count; i++) {
       var v = new THREE.Vector3().fromBufferAttribute(attrs.position, i);
       var n = new THREE.Vector3().fromBufferAttribute(attrs.normal, i);
       vertices.push([v.x, v.y, v.z, n.x, n.y, n.z, attrs.uv.getX(i), attrs.uv.getY(i)]);
     }
-    var index = source.index.array;
-    for (var j = 0; j < index.length; j += 3) {
-      remaining.push([vertices[index[j]], vertices[index[j + 1]], vertices[index[j + 2]]]);
+    var index = source.index, count = index ? index.count : vertices.length;
+    function vertex(i) { return vertices[index ? index.getX(i) : i]; }
+    for (var j = 0; j < count; j += 3) {
+      remaining.push([vertex(j), vertex(j + 1), vertex(j + 2)]);
     }
     names.forEach(function (name) {
       var outside = [], panel = [];
       remaining.forEach(function (poly) {
-        var planes = panels[name].planes;
+        var planes = defs[name].planes;
         for (var k = 0; k < planes.length && poly.length >= 3; k++) {
           poly = cut(poly, planes[k], outside);
         }
@@ -193,7 +194,7 @@ RC.models.sedanParts = (function () {
 
   var fittings = interior();
   var baked = {};
-  skins(RC.models.sedan()).forEach(function (mesh) { baked[mesh.name] = bake(mesh.geometry); });
+  skins(RC.models.sedan()).forEach(function (mesh) { baked[mesh.name] = bake(mesh.geometry, panels); });
   var attached = new WeakMap();
 
   function attach(car) {
@@ -235,5 +236,94 @@ RC.models.sedanParts = (function () {
     return pivots;
   }
 
-  return { attach: attach };
+  /* Road cars have unindexed skins in metres above the road. Cut the
+     actual skins, keeping the atlas and the live lamp and paint materials.
+     Only the geometry is shared between cars of the same shape. */
+  var roadCuts = new WeakMap();
+  function roadPanels(car) {
+    var fire = car.name === 'fire-truck', ambulance = car.name === 'ambulance';
+    var van = car.name === 'van', cruiser = car.name === 'police-cruiser';
+    var cab = fire || ambulance;
+    var front = fire ? -2.98 : ambulance ? -1.20 : van ? -0.90 : cruiser ? -0.88 : -0.82;
+    var back = fire ? -2.12 : ambulance ? -0.55 : cruiser || van ? 0.21 : 0.24;
+    var belt = fire ? 1.42 : ambulance ? 1.1 : van ? 0.98 : 0.9;
+    var width = car.userData.size.x / 2;
+    function sideDoor(side) {
+      return { hinge: [side * width, belt, front], planes: [
+        function (p) { return side * p[0] - width * 0.68; },
+        function (p) { return p[1] - (fire ? 1 : 0.35); },
+        function (p) { return belt - p[1]; },
+        function (p) { return p[2] - front; },
+        function (p) { return back - p[2]; }
+      ] };
+    }
+    var nose = fire ? -3.13 : ambulance ? -2.12 : -1.86;
+    var cowl = fire ? -3.12 : ambulance ? -1.72 : -1.04;
+    var rear = fire ? 3.14 : ambulance ? 2.4 : van ? 2.12 : 1.64;
+    return {
+      doorLeft: sideDoor(-1), doorRight: sideDoor(1),
+      bumper: { hinge: [0, 0.48, nose], planes: [
+        function (p) { return nose - p[2]; },
+        function (p) { return (fire ? 0.69 : ambulance ? 0.57 : 0.54) - p[1]; }
+      ] },
+      hood: { hinge: [0, belt, cowl], planes: [
+        function (p) { return cowl - p[2]; },
+        function (p) { return p[1] - (fire ? 0.7 : ambulance ? 0.86 : van ? 0.8 : 0.69); },
+        function (p) { return belt + 0.14 - p[1]; },
+        function (p) { return 0.63 - p[0]; },
+        function (p) { return 0.63 + p[0]; }
+      ] },
+      trunk: { hinge: [0, cab ? 2 : van ? 1.5 : 1, rear], planes: [
+        function (p) { return p[2] - rear; },
+        function (p) { return p[1] - (cab || van ? 0.55 : 0.87); },
+        function (p) { return (cab ? 2.1 : 1.55) - p[1]; },
+        function (p) { return 0.64 - p[0]; },
+        function (p) { return 0.64 + p[0]; }
+      ] }
+    };
+  }
+
+  function attachRoad(car) {
+    if (attached.has(car)) return attached.get(car);
+    var body = car.getObjectByName('body');
+    if (!body || !body.parent.userData.paint || !car.userData.size) return null;
+    var model = body.parent, defs = roadPanels(car), pivots = {};
+    /* The saloons and van have the same cabin and axle spacing as the
+       player sedan, but their mesh origin is at road level. */
+    if (car.name !== 'ambulance' && car.name !== 'fire-truck') {
+      var cabin = fittings.clone();
+      cabin.position.y = 0.72;
+      cabin.scale.z = 1.06;
+      model.add(cabin);
+    }
+    skins(model).forEach(function (mesh) {
+      var parts = roadCuts.get(mesh.geometry);
+      if (!parts) {
+        parts = bake(mesh.geometry, defs);
+        roadCuts.set(mesh.geometry, parts);
+      }
+      names.forEach(function (name) {
+        if (!parts[name]) return;
+        var pivot = pivots[name];
+        if (!pivot) {
+          pivot = pivots[name] = new THREE.Group();
+          pivot.name = name;
+          pivot.position.fromArray(defs[name].hinge);
+          pivot.userData.paint = model.userData.paint;
+          model.add(pivot);
+        }
+        var panel = new THREE.Mesh(parts[name], mesh.material);
+        panel.name = mesh.name;
+        panel.position.copy(pivot.position).negate();
+        panel.castShadow = mesh.castShadow;
+        panel.receiveShadow = mesh.receiveShadow;
+        pivot.add(panel);
+      });
+      mesh.geometry = parts.shell;
+    });
+    attached.set(car, pivots);
+    return pivots;
+  }
+
+  return { attach: attach, attachRoad: attachRoad };
 })();
