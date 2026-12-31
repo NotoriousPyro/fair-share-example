@@ -41,6 +41,12 @@ RC.policeRadar = (function () {
     return now - lastSeenAt < LOST ? 'chase' : 'search';
   }
 
+  /* has the officer moved or turned away from the view last cast */
+  function outdated(c, view) {
+    var turn = Math.atan2(Math.sin(c.yaw - view.yaw), Math.cos(c.yaw - view.yaw));
+    return Math.abs(turn) > 0.2 || Math.hypot(c.eye.x - view.eye.x, c.eye.z - view.eye.z) > 2;
+  }
+
   /* Cast the view that has waited longest, one a call: the rays are the
      dear part, and a phone draws this map many times a second. */
   function refresh(cones, from, now) {
@@ -49,15 +55,15 @@ RC.policeRadar = (function () {
       var c = cones[i];
       if (Math.hypot(c.eye.x - from.x, c.eye.z - from.z) > NEAR) continue;
       var view = views.get(c);
-      var at = view ? view.at : -Infinity;
+      var at = !view ? -Infinity : outdated(c, view) ? view.at - REFRESH : view.at;
       if (at < oldest) { oldest = at; due = c; }
     }
     if (!due) return;
+    /* Eye and outline stay where they were cast: moved or turned with the
+       car, the wall's cut-off would move too and show sight through it. */
     views.set(due, {
-      at: now, yaw: due.yaw,
-      arc: RC.policeSight.outline(due).map(function (p) {
-        return [p.x - due.eye.x, p.z - due.eye.z];
-      })
+      at: now, yaw: due.yaw, eye: { x: due.eye.x, z: due.eye.z },
+      arc: RC.policeSight.outline(due).map(function (p) { return { x: p.x, z: p.z }; })
     });
   }
 
@@ -72,14 +78,12 @@ RC.policeRadar = (function () {
     ctx.lineWidth = 1;
     ctx.lineJoin = 'round';
     sight.cones.forEach(function (c) {
-      var view = views.get(c), eye = view && project(c.eye);
+      var view = views.get(c), eye = view && project(view.eye);
       if (!eye) return;
-      /* the eye and the heading of this moment, the clipping of the last cast */
-      var turn = c.yaw - view.yaw, cos = Math.cos(turn), sin = Math.sin(turn);
       ctx.beginPath();
       ctx.moveTo(eye.x, eye.y);
       view.arc.forEach(function (p) {
-        var q = project({ x: c.eye.x + p[0] * cos + p[1] * sin, z: c.eye.z - p[0] * sin + p[1] * cos });
+        var q = project(p);
         if (q) ctx.lineTo(q.x, q.y);
       });
       ctx.closePath();
