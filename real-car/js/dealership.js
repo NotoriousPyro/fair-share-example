@@ -1,5 +1,5 @@
-/* Real Car — dealership: a four-car lot on the country fringe (east of the
- * x=100 road at z=-200). Stock registers before world.init so the existing
+/* Real Car — dealership: a four-car lot just south of town (east of the
+ * road that carries on from Central Ave, at z=-66). Stock registers before world.init so the existing
  * parked-car batcher draws it; forsale entries cannot be entered until
  * bought. Ownership, model and last parked pose persist in RC.save. The
  * normal parked-car path then drives and re-enters the car without theft.
@@ -21,19 +21,19 @@ RC.dealership = (function () {
   var TOAST_MS = 3500;
 
   /* forecourt slab between the sales office (placements.js) and the road */
-  var LOT = { x: 125, z: -200, w: 38, d: 44 };
+  var LOT = { x: -271, z: -66, w: 38, d: 44 };
 
   /* Display stock faces west. ids are stable save keys; board is the
      price-board spot just off the car's nose on the road side. */
   var STOCK = [
     { id: 'sedan-red', model: 'vehicles.sedan', name: 'Sedan', variant: 0x8c3a3a,
-      price: PRICE_SEDAN, x: 122, z: -194, rotationY: Math.PI / 2, board: [119.0, -192.0] },
+      price: PRICE_SEDAN, x: -274, z: -60, rotationY: Math.PI / 2, board: [-277.0, -58.0] },
     { id: 'van', model: 'vehicles.van', name: 'Van', price: PRICE_VAN,
-      x: 122, z: -206, rotationY: Math.PI / 2, board: [119.0, -208.0] },
+      x: -274, z: -72, rotationY: Math.PI / 2, board: [-277.0, -74.0] },
     { id: 'sedan-blue', model: 'vehicles.sedan', name: 'Blue sedan', variant: 0x4f86c6,
-      price: 165, x: 122, z: -182, rotationY: Math.PI / 2, board: [119.0, -180.0] },
+      price: 165, x: -274, z: -48, rotationY: Math.PI / 2, board: [-277.0, -46.0] },
     { id: 'sedan-green', model: 'vehicles.sedan', name: 'Green sedan', variant: 0x3f6b4f,
-      price: 170, x: 122, z: -218, rotationY: Math.PI / 2, board: [119.0, -220.5] }
+      price: 170, x: -274, z: -84, rotationY: Math.PI / 2, board: [-277.0, -86.5] }
   ];
 
   var initialized = false;
@@ -137,7 +137,9 @@ RC.dealership = (function () {
       var relocated = false;
       if (stock && start) {
         var dx = x - start.x, dz = z - start.z;
-        if (dx * dx + dz * dz < 144) {
+        /* also one left on the lot where it used to be, now open country */
+        var oldLot = x > 106 && x < 144 && z > -222 && z < -178;
+        if (dx * dx + dz * dz < 144 || oldLot) {
           x = stock.x; z = stock.z; heading = stock.rotationY;
           relocated = true;
         }
