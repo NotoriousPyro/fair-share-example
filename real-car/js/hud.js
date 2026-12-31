@@ -577,7 +577,8 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Kick / reload', 'R with fists / pistol'));
     computerSection.appendChild(controlRow('Buy ammo', 'E, in shop range'));
     computerSection.appendChild(controlRow('Steal', 'E, inside a house'));
-    computerSection.appendChild(el('p', 'help', 'Look around works in chase view and recenters after release.'));
+    computerSection.appendChild(el('p', 'help', 'On foot you walk the way you press, and the view stays where you drag it. ' +
+      'Driving, look around works in chase view and recenters after release.'));
     scroll.appendChild(computerSection);
 
     box.appendChild(button('btn-controls-back', 'Back', 'big-btn', closeControls));

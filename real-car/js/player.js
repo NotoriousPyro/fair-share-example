@@ -75,11 +75,10 @@ RC.player = (function () {
 
   var WALK_SPEED = 1.6;        /* m/s with Shift held */
   var RUN_SPEED = 4.2;         /* m/s default gait */
-  var STICK_TURN = 10;         /* rad/s he turns to where the stick points */
-  var STICK_CAMERA = 1;        /* rad/s the camera swings after him at most */
+  var FREE_TURN = 10;          /* rad/s he turns to the way pressed */
+  var CAMERA_TRAIL = 0.6;       /* rad/s the camera swings after him at most */
   var BACK_SPEED = 1.2;        /* m/s walking backwards */
   var FOOT_ACCEL = 9;          /* m/s^2 toward the target gait */
-  var TURN_RATE = 2.6;         /* rad/s on foot */
   var AIM_TURN = 10;          /* rad/s he turns onto the aim line while aiming */
   var ENTER_RADIUS = 3;        /* m, nearest car enter range */
   var BODY_RADIUS = 0.3;       /* m he keeps from a wall */
@@ -101,7 +100,6 @@ RC.player = (function () {
   var touchBtn = null;
   var walk = null;             /* his walk (gait.js), with the rig */
   var footY = 0;               /* eased ground height under his feet */
-  var followYaw = null;         /* where the camera looks while the stick walks him */
   var faceYaw = null;           /* the aim line he turns onto, also after letting go */
   var faced = false;            /* he is on it: his body follows it exactly */
   var fleers = [];
@@ -537,7 +535,7 @@ RC.player = (function () {
     state.pos.set(pos.x, state.pos.y, pos.z);
     state.heading = heading;
     state.speed = 0;
-    followYaw = faceYaw = null;
+    faceYaw = null;
     footY = groundAt(pos.x, pos.z);
     if (RC.camera && typeof RC.camera.snap === 'function') {
       RC.camera.snap({ pos: state.pos, heading: heading, speed: 0 });
@@ -1049,7 +1047,7 @@ RC.player = (function () {
     });
     door = door[0].off > 0.3 && door[1].off < door[0].off ? door[1] : door[0];
     state.pos.set(door.x, 0, door.z);
-    followYaw = faceYaw = null;
+    faceYaw = null;
     /* stand on the ground where he steps out, no ease-in pop */
     footY = groundAt(state.pos.x, state.pos.z);
     showFigure(true);
@@ -1637,7 +1635,7 @@ RC.player = (function () {
       updateFall(dt);
       if (RC.camera && typeof RC.camera.update === 'function') {
         RC.camera.update(dt, {
-          pos: state.pos, heading: followYaw === null ? state.heading : followYaw,
+          pos: state.pos, heading: state.heading,
           speed: 0, aim: false
         });
       }
@@ -1654,22 +1652,18 @@ RC.player = (function () {
     var aiming = !!(RC.weapons && RC.weapons.state && RC.weapons.state.aiming);
     var fromX = state.pos.x, fromZ = state.pos.z;
     var target = 0;
-    if (inp.throttle) target = walking ? WALK_SPEED : RUN_SPEED;
-    else if (inp.brake) target = -BACK_SPEED;
-    state.running = !!inp.throttle && !walking;
-    /* Phone stick: he walks where it points, seen from the camera; a
-       short push walks, a full push runs. The camera swings after him
-       slowly, and not at all when he comes straight toward it. */
     var stick = RC.core && RC.core.input && RC.core.input.touch &&
       RC.core.input.touch.stick;
+    var camLook = RC.camera && typeof RC.camera.look === 'function' ?
+      RC.camera.look() : null;
     var aimYaw = state.heading;
     if (aiming) {
       /* Aimed: he faces the reticle line (the camera's aim yaw) and
          moves relative to it — W/S along the aim, A/D strafes, the
          stick walks where it points seen from the aim camera. */
-      followYaw = null;
-      var camLook = RC.camera && typeof RC.camera.look === 'function' ?
-        RC.camera.look() : null;
+      if (inp.throttle) target = walking ? WALK_SPEED : RUN_SPEED;
+      else if (inp.brake) target = -BACK_SPEED;
+      state.running = !!inp.throttle && !walking;
       if (camLook && typeof camLook.worldYaw === 'number') aimYaw = camLook.worldYaw;
       if (faceYaw === null) faced = false;
       faceYaw = aimYaw;
@@ -1677,21 +1671,29 @@ RC.player = (function () {
         target = walking || stick.len < 0.6 ? WALK_SPEED : RUN_SPEED;
         state.running = target === RUN_SPEED;
       }
-    } else if (stick) {
-      if (followYaw === null) followYaw = state.heading;
-      var look = RC.camera && typeof RC.camera.look === 'function' ?
-        RC.camera.look().yaw : 0;
-      var off = Math.atan2(-stick.x, stick.y);
-      var want = followYaw - look + off;
-      var turn = Math.atan2(Math.sin(want - state.heading), Math.cos(want - state.heading));
-      state.heading += clamp(turn, -STICK_TURN * dt, STICK_TURN * dt);
-      followYaw += Math.sin(off) * STICK_CAMERA * stick.len * dt;
-      target = walking || stick.len < 0.6 ? WALK_SPEED : RUN_SPEED;
-      state.running = target === RUN_SPEED;
-    } else if (inp.throttle || inp.brake || inp.steer) {
-      followYaw = null;           /* keys: the camera sits behind him again */
+    } else {
+      /* Free: he turns to the way pressed, seen from the camera, and
+         walks there. A short push of the stick walks, a full one runs. */
+      var ahead = stick ? stick.y : (inp.throttle ? 1 : 0) - (inp.brake ? 1 : 0);
+      var right = stick ? stick.x : inp.steer || 0;
+      state.running = false;
+      if (ahead || right) {
+        faceYaw = null;
+        var off = Math.atan2(-right, ahead);
+        var basis = camLook && typeof camLook.moveYaw === 'number' ?
+          camLook.moveYaw : state.heading;
+        var want = basis + off;
+        var turn = Math.atan2(Math.sin(want - state.heading), Math.cos(want - state.heading));
+        state.heading += clamp(turn, -FREE_TURN * dt, FREE_TURN * dt);
+        target = walking || (stick && stick.len < 0.6) ? WALK_SPEED : RUN_SPEED;
+        state.running = target === RUN_SPEED;
+        /* turning right round he pivots first and then sets off */
+        target *= Math.max(0.2, Math.cos(turn));
+        if (RC.camera && typeof RC.camera.trail === 'function') {
+          RC.camera.trail(Math.sin(off) * CAMERA_TRAIL * dt);
+        }
+      }
     }
-    if (!aiming && (stick || inp.steer)) faceYaw = null;
     if (faceYaw !== null) {
       var turnA = Math.atan2(Math.sin(faceYaw - state.heading),
         Math.cos(faceYaw - state.heading));
@@ -1727,10 +1729,6 @@ RC.player = (function () {
       state.pos.x = clamp(state.pos.x + mvX * dt, -BOUNDS, BOUNDS);
       state.pos.z = clamp(state.pos.z + mvZ * dt, -BOUNDS, BOUNDS);
     } else {
-      if (inp.steer) {
-        state.heading -= inp.steer * TURN_RATE * dt *
-          (state.speed < -0.1 ? -1 : 1);
-      }
       var fx = -Math.sin(state.heading), fz = -Math.cos(state.heading);
       state.pos.x = clamp(state.pos.x + fx * state.speed * dt, -BOUNDS, BOUNDS);
       state.pos.z = clamp(state.pos.z + fz * state.speed * dt, -BOUNDS, BOUNDS);
@@ -1770,8 +1768,7 @@ RC.player = (function () {
        for the over-the-shoulder pose (camera.js) */
     if (RC.camera && typeof RC.camera.update === 'function') {
       RC.camera.update(dt, {
-        pos: state.pos, heading: faceYaw !== null ? faceYaw :
-          followYaw === null ? state.heading : followYaw,
+        pos: state.pos, heading: faceYaw !== null ? faceYaw : state.heading,
         speed: state.speed, aim: aiming
       });
     }

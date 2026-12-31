@@ -19,6 +19,9 @@
  * around the vehicle's middle and the car stays centred. The look point
  * is eased as an offset from the car rather than in world space, so the
  * aim cannot trail behind at speed — the pitch holds at any speed.
+ * On foot the orbit is free: dragging turns it all the way round, it stays
+ * where it is left, and it only trails a little when he walks to a side.
+ *
  * Look-around: dragging on the canvas (mouse or touch) orbits the
  * camera around the car — drag right looks right — up to
  * lookAroundLimit radians per side and +/-0.55 rad pitch; when the drag
@@ -59,6 +62,8 @@ RC.camera = (function () {
   var LOCK_JUMP = 500;      /* px in one event of a captured mouse: not a hand */
   var LEAD = 2.5;           /* m forward lead of the chase look target */
   var POS_EASE = 4.5;       /* chase orbit-angle easing rate (was position) */
+  var FOOT_EASE = 14;       /* the same behind a walking player */
+  var FOOT_MIN_DIST = 0.8;  /* m, how close a wall may push it to him */
   var LOOK_EASE = 6;        /* chase look-offset easing rate (car-relative) */
   var MIN_DIST = 2.6;       /* m, never pull the camera inside the car body */
   var CLOSE_DIST = 0.3;     /* m, backed against a wall: up over the car instead */
@@ -93,6 +98,8 @@ RC.camera = (function () {
                                easing the offset (not the world point) keeps
                                the aim from trailing behind at speed */
   var camAngle = null;      /* smoothed chase orbit angle, world radians */
+  var footYaw = null;       /* on foot: the way the player left the view,
+                               whichever way the figure faces */
   var curDist = 0;          /* smoothed horizontal chase distance (pull-in) */
   var raycaster = null;
   var rayCandidates = null;
@@ -162,7 +169,8 @@ RC.camera = (function () {
         aimPitch = clamp(aimPitch - dy * PITCH_SENS, -PITCH_LIMIT, PITCH_LIMIT);
         return;
       }
-      lookYaw = clamp(lookYaw + dx * YAW_SENS, -tuning.lookAroundLimit, tuning.lookAroundLimit);
+      if (onFoot() && footYaw !== null) footYaw -= dx * YAW_SENS;   /* all the way round */
+      else lookYaw = clamp(lookYaw + dx * YAW_SENS, -tuning.lookAroundLimit, tuning.lookAroundLimit);
       lookPitch = clamp(lookPitch - dy * PITCH_SENS, -PITCH_LIMIT, PITCH_LIMIT);
     });
     window.addEventListener('pointerup', function () { dragging = false; });
@@ -179,7 +187,7 @@ RC.camera = (function () {
   function getMode() { return mode; }
 
   function recenter(dt) {
-    if (dragging) return;
+    if (dragging || onFoot()) return;   /* on foot it stays where it was left */
     var step = tuning.recenterSpeed * dt;
     if (Math.abs(lookYaw) <= step) lookYaw = 0;
     else lookYaw -= (lookYaw > 0 ? 1 : -1) * step;
@@ -383,7 +391,7 @@ RC.camera = (function () {
     if (vehicleDistance < hitDistance) hitDistance = vehicleDistance;
     if (hitDistance >= fullLen) return d;
     /* hit at ray distance r sits at horizontal distance r * d / fullLen */
-    return Math.max(MIN_DIST, hitDistance * d / fullLen - PULL_MARGIN);
+    return Math.max(onFoot() ? FOOT_MIN_DIST : MIN_DIST, hitDistance * d / fullLen - PULL_MARGIN);
   }
 
   /* Driving: the largest distance at this orbit angle from which nothing
@@ -485,12 +493,20 @@ RC.camera = (function () {
      direction turns right; only the angle is eased, never the distance,
      so turning cannot pump the camera forward and backward. */
   function chasePosition(carState, dt, outPos) {
-    var target = carState.heading - lookYaw;
+    if (!onFoot()) footYaw = null;
+    else if (footYaw === null) {
+      /* just out of the car: the view stays as it was */
+      footYaw = camAngle === null ? carState.heading : camAngle;
+      lookYaw = lookPitch = 0;
+    }
+    var target = footYaw === null ? carState.heading - lookYaw : footYaw;
     if (camAngle === null) {
       camAngle = target;
       curDist = chaseDistance();
     }
-    camAngle += angleDiff(target, camAngle) * (1 - Math.exp(-dt * POS_EASE));
+    /* on foot it answers the hand at once; a car is followed softly */
+    var follow = footYaw === null ? POS_EASE : FOOT_EASE;
+    camAngle += angleDiff(target, camAngle) * (1 - Math.exp(-dt * follow));
     refreshCandidates(carState.pos, dt);
     var driving = !onFoot();
     var clear = driving ? clearDistance(carState, camAngle) : 0;
@@ -616,10 +632,18 @@ RC.camera = (function () {
     }
   }
 
+  /* Walking to one side, the view comes round after him by this much,
+     unless the player is turning it themselves. */
+  function trail(angle) {
+    if (!dragging && footYaw !== null) footYaw += angle;
+  }
+
   function snap(carState) {
     if (!camera || !carState || !carState.pos) return;
     lookYaw = 0;
     lookPitch = 0;
+    footYaw = null;
+    camAngle = null;
     camera.up.set(0, 1, 0);
     var p = new THREE.Vector3();
     var l = new THREE.Vector3();
@@ -669,6 +693,7 @@ RC.camera = (function () {
       /* the chase view waits behind the aim: letting go does not swing the
          view, and aiming again starts where he looks */
       camAngle = aimYaw;
+      if (onFoot()) footYaw = aimYaw;
       lookYaw = 0;
       lookPitch = aimPitch;
     }
@@ -716,13 +741,15 @@ RC.camera = (function () {
 
   function look_() {
     return { yaw: lookYaw, pitch: lookPitch, dragging: dragging, mode: mode,
-      aiming: aiming, worldYaw: aiming ? aimYaw : camAngle };
+      aiming: aiming, worldYaw: aiming ? aimYaw : camAngle,
+      moveYaw: footYaw === null ? camAngle : footYaw };
   }
 
   var api = {
     init: init,
     update: update,
     snap: snap,
+    trail: trail,
     setMode: setMode,
     getMode: getMode,
     look: look_,
