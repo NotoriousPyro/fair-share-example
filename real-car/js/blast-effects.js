@@ -154,6 +154,7 @@ RC.blast = (function () {
         if (live.length > PUFFS) live.shift();
       },
       step: function (dt) {
+        if (!live.length && !mesh.visible) return;
         var n = 0;
         live = live.filter(function (p) { return (p.t += dt) < p.life; });
         live.forEach(function (p) {
@@ -231,6 +232,9 @@ RC.blast = (function () {
     if (built) return built;
     built = { smoke: puffs(false, 3), fire: puffs(true, 4), lumps: lumps(), scorches: [] };
     RC.core.scene.add(built.smoke.mesh, built.fire.mesh, built.lumps.mesh);
+    if (RC.effectsQuality) RC.effectsQuality.onChange(function (q) {
+      if (!q.particles) built.smoke.clear();
+    });
     return built;
   }
 
@@ -253,6 +257,11 @@ RC.blast = (function () {
     list.push(mesh);
   }
 
+  /* how many of n puffs the settings allow; flashes and lumps always show */
+  function few(n) {
+    return RC.effectsQuality ? RC.effectsQuality.count(n) : n;
+  }
+
   function between(a, b) { return a + Math.random() * (b - a); }
 
   function show(at, kind, own) {
@@ -273,15 +282,16 @@ RC.blast = (function () {
     puff(b.fire, { colour: [1, 0.55, 0.2], alpha: 0.55, size: 9 * wide, grow: 0.3, life: 0.45,
       y: ground + 0.08, flat: true });
     /* dust running out along the ground */
-    for (i = 0; i < 22; i++) {
-      a = i / 22 * 6.283 + Math.random() * 0.2;
+    var dust = few(22);
+    for (i = 0; i < dust; i++) {
+      a = i / dust * 6.283 + Math.random() * 0.2;
       speed = between(0.7, 1) * kind.radius * 1.7;
       puff(b.smoke, { colour: [0.55, 0.49, 0.41], alpha: 0.6, size: between(1, 1.7) * wide, grow: 2,
         life: between(1.6, 2.6) * Math.sqrt(size), y: ground + 0.4 * wide, drag: 2,
         vx: Math.cos(a) * speed, vz: Math.sin(a) * speed, lift: 0.25 });
     }
     /* the column of smoke, black at the foot of it and greying as it climbs */
-    var puffed = Math.min(60, Math.round(14 + size * 7));
+    var puffed = few(Math.min(60, Math.round(14 + size * 7)));
     for (i = 0; i < puffed; i++) {
       var up = i / puffed;
       puff(b.smoke, { colour: [0.09, 0.08, 0.07], to: [0.36, 0.34, 0.32], alpha: 0.72,
@@ -299,7 +309,8 @@ RC.blast = (function () {
     }
     /* the fireball, over the foot of the smoke: thick flame that turns to
        soot as it swells, with a glow inside */
-    for (i = 0; !own && i < 14 + size * 4; i++) {
+    var balls = own ? 0 : few(14 + size * 4);
+    for (i = 0; i < balls; i++) {
       a = Math.random() * 6.283;
       speed = between(0.5, 3.5) * wide;
       var life = between(0.6, 1.3) * Math.sqrt(size);
@@ -413,8 +424,8 @@ RC.blast = (function () {
     if (next >= 0) {
       var e = pending.splice(next, 1)[0];
       if (e.inner) {                       /* the further rings are seen arriving */
-        for (var i = 0; i < 18; i++) {
-          var a = i / 18 * 6.283, x = e.at.x + Math.cos(a) * e.outer * 0.8, z = e.at.z + Math.sin(a) * e.outer * 0.8;
+        for (var i = 0, ring = few(18); i < ring; i++) {
+          var a = i / ring * 6.283, x = e.at.x + Math.cos(a) * e.outer * 0.8, z = e.at.z + Math.sin(a) * e.outer * 0.8;
           built.smoke.add({ x: x, y: RC.car.groundHeight(x, z) + 1.5, z: z, vx: Math.cos(a) * 9, vy: 0,
             vz: Math.sin(a) * 9, drag: 1, colour: [0.55, 0.49, 0.41], alpha: 0.6, size: e.outer * 0.16,
             grow: 1.5, life: 3.5, lift: 0.7, rise: 0.3 });

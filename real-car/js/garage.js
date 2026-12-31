@@ -96,6 +96,7 @@ RC.garage = (function () {
   var smokeTex = null;
   var smoke = [];
   var smokeTimer = 0;
+  var smokeThin = false;
   var decals = [];
   var decalParent = null;
   var plateRoots = [];
@@ -389,9 +390,15 @@ RC.garage = (function () {
       scene.add(sp);
       smoke.push({ sprite: sp, life: 0 });
     }
+    if (RC.effectsQuality) RC.effectsQuality.onChange(function (q) {
+      if (q.particles) return;
+      smoke.forEach(function (s) { s.sprite.visible = false; s.life = 0; });
+    });
   }
 
   function spawnSmoke(st) {
+    var fx = RC.effectsQuality;
+    if (fx && (!fx.particles || fx.particles < 2 && (smokeThin = !smokeThin))) return;
     for (var i = 0; i < smoke.length; i++) {
       if (smoke[i].life > 0) continue;
       var h = st.heading || 0;

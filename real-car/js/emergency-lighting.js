@@ -2,7 +2,7 @@
    shader warm-up so a passing car never changes the light count. */
 RC.emergencyLighting = (function () {
   'use strict';
-  var beams = [], mounts = new WeakMap(), range = 19;
+  var beams = [], mounts = new WeakMap(), range = 19, budget = 2;
   var nearest, second, nearD, nextD;
   var forward = new THREE.Vector3(), side = new THREE.Vector3();
 
@@ -17,6 +17,20 @@ RC.emergencyLighting = (function () {
       scene.add(lamp, lamp.target);
       beams.push(lamp);
     }
+    /* A hidden lamp costs no lighting pass at all, but changing the number
+       of lamps rebuilds every lit material and freezes the frame. So it is
+       done at load and on the player's own choice; automatic quality only
+       darkens them in the middle of a drive. */
+    if (RC.effectsQuality) RC.effectsQuality.onChange(function (q) {
+      budget = q.spill === 2 ? beams.length : q.spill;
+      var auto = RC.graphicsQuality.effective.mode === 'auto' &&
+        RC.app && RC.app.getState() === 'play';
+      beams.forEach(function (lamp, n) {
+        if (!auto) lamp.visible = n < budget;
+        else if (n < budget) lamp.visible = true;
+        if (n >= budget) lamp.intensity = 0;
+      });
+    });
   }
 
   function clear() {
@@ -83,6 +97,7 @@ RC.emergencyLighting = (function () {
   }
 
   function update() {
+    if (!budget) return;
     clear();
     nearest = second = null;
     nearD = nextD = 46 * 46;
@@ -95,11 +110,12 @@ RC.emergencyLighting = (function () {
     var phase = RC.daycycle.phase;
     var dark = (phase.from === 'night' ? 1 - phase.blend : 0) +
       (phase.to === 'night' ? phase.blend : 0);
+    var two = beams.length > 1 && budget > 1;
     var split = second && nextD < nearD + 180;
-    var sign = beams.length === 2 && !split ? -1 :
+    var sign = two && !split ? -1 :
       emitter(nearest).name.indexOf('red') >= 0 ? -1 : 1;
     cast(beams[0], nearest, sign, dark);
-    if (beams.length > 1) {
+    if (two) {
       if (split) {
         cast(beams[1], second, emitter(second).name.indexOf('red') >= 0 ? -1 : 1, dark);
       } else cast(beams[1], nearest, -sign, dark);
