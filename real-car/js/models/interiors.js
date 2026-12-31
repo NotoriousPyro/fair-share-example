@@ -1616,8 +1616,6 @@
         s.box(w - 0.01, 2.03, 0.04, w / 2, 0.01, 0, paint('#efebe1', 0.35));
         [-1, 1].forEach(function (k) {
           [[0.14, 0.74], [1.02, 0.84]].forEach(function (r) { s.box(w - 0.26, r[1], 0.01, w / 2, r[0], k * 0.021, mix(paint('#e7e2d6', 0.3), { r: 0.004 })); });
-          s.box(0.11, 0.018, 0.02, w - 0.11, 1.0, k * 0.055, metal());
-          s.ball(0.024, w - 0.06, 1.008, k * 0.026, metal());
         });
         s.owner = null;
         s.solid(w, 0.05, 2.0, w / 2, 0);
@@ -1743,7 +1741,8 @@
       p.warm.set(p.lamp);
     });
     inner.traverse(function (mesh) {
-      if (!mesh.isMesh) return;
+      /* the door handles are not baked */
+      if (!mesh.isMesh || !mesh.geometry.attributes.lampTint) return;
       mesh.geometry.attributes.color.needsUpdate = true;
       mesh.geometry.attributes.lampTint.needsUpdate = true;
     });
