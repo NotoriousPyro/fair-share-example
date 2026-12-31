@@ -198,6 +198,62 @@ RC.world = (function () {
     W.root.add(skyDome);
   }
 
+  /* One mipmapped survey of the playable ground, in addition to the
+     fine grass tile. Paint in world metres, with north at the top. */
+  function lawnMap() {
+    var map = document.createElement('canvas');
+    map.width = map.height = 1024;
+    var ctx = map.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, 1024, 1024);
+    ctx.globalCompositeOperation = 'lighter';
+
+    /* Green: moisture variation at field, garden and patch scales. */
+    var layer = document.createElement('canvas');
+    [37, 149, 503].forEach(function (n) {
+      layer.width = layer.height = n;
+      var c = layer.getContext('2d'), pixels = c.createImageData(n, n);
+      for (var i = 0; i < n * n; i++) {
+        pixels.data[i * 4 + 1] = W.hash01(n * n + i) * 85;
+        pixels.data[i * 4 + 3] = 255;
+      }
+      c.putImageData(pixels, 0, 0);
+      ctx.drawImage(layer, 0, 0, 1024, 1024);
+    });
+
+    /* Red: worn turf just outside the pavement or gravel shoulder.
+       The ramp segments follow the actual curves. */
+    ctx.translate(512, 512);
+    ctx.scale(0.8, 0.8);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#f00';
+    W.roadSegments.forEach(function (s) {
+      var walk = s.cls === 'street' || s.cls === 'arterial';
+      var edge = walk ? 3 : s.cls === 'country' ? 1 : 0;
+      ctx.lineWidth = W.widthOf(s.cls) + 2 * (edge + 0.65);
+      ctx.beginPath();
+      ctx.moveTo(s.ax, s.az);
+      ctx.lineTo(s.bx, s.bz);
+      ctx.stroke();
+    });
+
+    /* Blue: soft contact shade beyond the walls, even without shadows. */
+    W.root.children.forEach(function (o) {
+      var size = o.userData.size;
+      if (!size || !(size.height > 3 && Math.min(size.x, size.z) > 5)) return;
+      ctx.save();
+      ctx.translate(o.position.x, o.position.z);
+      ctx.rotate(-o.rotation.y);
+      ctx.fillStyle = '#000054';
+      [0.3, 1, 2].forEach(function (pad) {
+        var w = size.x + 2 * pad, d = size.z + 2 * pad;
+        ctx.fillRect(-w / 2, -d / 2, w, d);
+      });
+      ctx.restore();
+    });
+    return new THREE.CanvasTexture(map);
+  }
+
   function buildGround() {
     var mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
     if (RC.textures && RC.textures.grass) {
@@ -210,13 +266,33 @@ RC.world = (function () {
     /* SwiftShader can draw grass over the road and dashboard when a
        grid vertex lies exactly in the eye plane (clip w = 0). Nudge
        only those vertices, still well behind the 0.1 m near plane. */
-    if (RC.core && RC.core.renderer && !RC.core.renderer.shadowMap.enabled) {
-      mat.onBeforeCompile = function (shader) {
+    var survey;
+    mat.onBeforeCompile = function (shader) {
+      if (RC.core && RC.core.renderer && !RC.core.renderer.shadowMap.enabled) {
         shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>',
           '#include <project_vertex>\n' +
           'if (abs(gl_Position.w) < 0.0001) gl_Position = projectionMatrix * vec4(mvPosition.xy, -0.001, 1.0);');
-      };
-    }
+      }
+      if (!mat.map) return;
+      /* First compile follows road and house placement. The plane spans
+         2400 m and the survey covers the central 1280 m. */
+      survey = survey || lawnMap();
+      shader.uniforms.lawn = { value: survey };
+      shader.vertexShader = 'varying vec2 lawnUV;\n' + shader.vertexShader.replace(
+        '#include <uv_vertex>', '#include <uv_vertex>\nlawnUV = (uv - 0.5) * 1.875 + 0.5;');
+      shader.fragmentShader = 'varying vec2 lawnUV; uniform sampler2D lawn;\n' +
+        shader.fragmentShader.replace('#include <map_fragment>', [
+          '#include <map_fragment>',
+          'vec3 turf = texture2D(lawn, lawnUV).rgb;',
+          /* Don't stretch the outermost texels across the backdrop. */
+          'vec2 border = abs(lawnUV - 0.5);',
+          'turf = mix(turf, vec3(0.0, 0.5, 0.0), smoothstep(0.46, 0.5, max(border.x, border.y)));',
+          'float dry = smoothstep(0.26, 0.75, turf.g);',
+          'float wear = turf.r * (0.28 + 0.55 * dry);',
+          'vec3 tint = mix(vec3(0.52,0.48,0.52), vec3(1.32,0.72,0.48), dry);',
+          'diffuseColor.rgb *= mix(tint, vec3(1.85,0.43,0.59), wear) * (1.0 - 0.52 * turf.b);'
+        ].join('\n'));
+    };
     var ground = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400, 64, 64), mat);
     /* Tessellated: a single 2-triangle quad interpolates depth across its
        whole span, which beats the road ribbons (y=0.02) at grazing
