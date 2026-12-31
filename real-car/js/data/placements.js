@@ -184,3 +184,7 @@ RC.data.placements = [
   { model: "nature.tree", x: 88.33, z: -203.28, rotationY: 0, variant: 1, seed: 9905 },
   { model: "nature.tree", x: 80.74, z: -208.98, rotationY: 0, variant: 0, seed: 9905 }
 ];
+
+/* Paved drives from a street to a forecourt, one row each:
+   { lot: { x, z }, width, lotY }, see models/service-drive.js. */
+RC.data.serviceDrives = [];
