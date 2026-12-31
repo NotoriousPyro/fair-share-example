@@ -204,13 +204,21 @@ RC.camera = (function () {
   /* In a room: close behind him, and higher the closer a wall pushes the
      camera, so that it looks over his head instead of into it. */
   var ROOM_DIST = 2.3;
+  /* 0 outdoors to 1 indoors, growing as he walks in from the threshold */
+  function roomShare() {
+    return indoors() ? RC.homes.depth(RC.player.state.pos) : 0;
+  }
   function roomHeight() {
     return 2.45 - 0.5 * Math.min(1, Math.max(0, (curDist - 0.6) / 1.4));
   }
   /* Driving: the closer a wall pushes the camera over the car, the higher it
      goes, so that the car stays in view below it. */
   function driveHeight(d) { return tuning.chaseHeight + Math.max(0, MIN_DIST - d) * 0.5; }
-  function chaseHeight() { return indoors() ? roomHeight() : onFoot() ? FOOT_HEIGHT : driveHeight(curDist); }
+  function chaseHeight() {
+    if (!onFoot()) return driveHeight(curDist);
+    var k = roomShare();
+    return FOOT_HEIGHT + ((indoors() ? roomHeight() : FOOT_HEIGHT) - FOOT_HEIGHT) * k;
+  }
 
   /* Meshes near the car that the obstacle ray may hit, rebuilt now and
      then: the world has thousands of meshes, so the per-frame ray only
@@ -326,7 +334,7 @@ RC.camera = (function () {
     if (RC.homes && onFoot()) {
       /* the walls of the homes are known as boxes: exact, and without a ray
          through all the furniture */
-      if (indoors()) d = ROOM_DIST;
+      if (indoors()) d += (ROOM_DIST - d) * roomShare();
       var clear = RC.homes.cameraRoom(carState.pos, Math.sin(camAngleNow),
         Math.cos(camAngleNow), d + 0.2) - 0.2;
       if (indoors() || clear < d) return Math.max(0.35, clear);
@@ -435,6 +443,8 @@ RC.camera = (function () {
        the vehicle's middle instead of swinging the car off centre. */
     var a = camAngle === null ? carState.heading : camAngle;
     var lead = LEAD * Math.max(0, Math.cos(lookYaw));
+    /* squeezed against a wall indoors: aim at him, not past him */
+    if (indoors()) lead *= clamp((curDist - 0.6) / 1.5, 0, 1);
     outLook.set(
       carState.pos.x - Math.sin(a) * lead,
       carState.pos.y + 1.0 + lookPitch * 6,

@@ -5,14 +5,17 @@
  *                    id is "x,z" of the place, the same after a reload
  *   list             [{ id, kind, shell, inside }], inside is null until
  *                    preparation finishes
- *   active           the one he is in, or null
- *   busy             true while passing through the door
- *   action(pos)      what the enter key does here: { text, hint, run } or null
- *   move(from, pos)  keeps a step out of walls and furniture; changes pos.
- *                    Walking out through the front door leaves the house
+ *   active           the one he is in, or null: decided by where he stands
+ *   action(pos)      what the enter key does at a front door: swing it open
+ *                    or shut, { text, hint, run } or null
+ *   move(from, pos)  keeps a step out of walls, furniture and the door leaf;
+ *                    changes pos. He walks through the doorway himself
+ *   depth(pos)       0 outside and on the threshold, 1 well inside: for the
+ *                    camera to change over without a jump
  *   floorAt(x, z)    height of a floor, porch or doorstep there, or null
  *   cameraRoom(pos, x, z, far)   clear metres from him towards x, z, at most
- *                    far, before a wall of the room or of a home beside him
+ *                    far, before a wall of the room or of a home beside him;
+ *                    an open doorway lets the view through
  *   update()         once a frame, for nearby rooms and the hint line
  *   clear()          back to nobody indoors, at every round start
  * }
@@ -25,19 +28,18 @@ window.RC = window.RC || {};
 RC.homes = (function () {
   'use strict';
 
-  var REACH = 1.2;         /* m before the door */
-  var AWAY = 1.9;          /* m from the door after passing it: room for the camera */
+  var REACH = 1.45;        /* m from the door, on either side */
+  var PLANE = 0.1;         /* m behind the house front: past it he is indoors */
+  var LEAF = 0.9;          /* m, width of the door leaf */
   var BODY = 0.22;         /* m, half his width */
   var STEP = 0.1;          /* m, no wall is thinner than two of these */
   var TALL = 1.9;          /* m, what is as high as this blocks the view */
-  var DARK_MS = 220;
   var SWING_MS = 650;      /* the front door opens or shuts */
 
   var list = [];
   var active = null;
-  var timer = 0;
-  var preparing = null, entering = null;
-  var curtain = null, hintEl = null;
+  var preparing = null, waiting = null;   /* a door asked for before its room is ready */
+  var hintEl = null;
   var swing = null;        /* the door on the move */
   var ray = null;
 
@@ -48,7 +50,9 @@ RC.homes = (function () {
     shell.updateMatrixWorld(true);
     list.push({ id: id, kind: kind, shell: shell, inside: null, front: plan.front, walls: walls });
     if (RC.models.houseMarker && shell.userData.door) {
-      shell.userData.door.add(RC.models.houseMarker());
+      var sign = RC.models.houseMarker();
+      shell.userData.door.add(sign);
+      list[list.length - 1].sign = sign;
     }
   }
 
@@ -111,113 +115,120 @@ RC.homes = (function () {
     if (!home.inside) setTimeout(prepareEntry, 0, home);
   }
 
-  function enter(home) {
-    if (!home.inside) {
-      entering = home;
-      setTimeout(prepareEntry, 0, home);
-      return;
-    }
-    if (swing || timer) return;
-    sound('doorOpen');
-    home.inside.visible = true;        /* the room shows through the doorway */
-    swingTo(home, door(home).maxAngle, function () {
-      pass(function () { goIn(home); }, true);
-    });
-  }
-
   function door(home) { return home.shell.userData.frontDoor; }
 
-  function swingTo(home, to, then) {
-    swing = { home: home, from: door(home).angle, to: to, at: performance.now(), then: then };
+  /* The inner face of the leaf, from the hinge, as it hangs at an angle. */
+  function leafDistance(home, angle, x, z) {
+    var o = door(home).opening;
+    var hx = o.x - LEAF / 2, hz = o.z - 0.08, ux = Math.cos(angle), uz = -Math.sin(angle);
+    var t = Math.max(0, Math.min(LEAF, (x - hx) * ux + (z - hz) * uz));
+    return Math.hypot(x - hx - ux * t, z - hz - uz * t);
   }
 
+  function toggle(home) {
+    if (!home.inside) {
+      waiting = home;
+      setTimeout(prepareWaiting, 0, home);
+      return;
+    }
+    var opening = swing && swing.home === home ? swing.to > 0 : door(home).angle > door(home).maxAngle / 2;
+    var to = opening ? 0 : door(home).maxAngle;
+    if (swing && swing.home !== home) door(swing.home).angle = swing.to;
+    if (to) {
+      var gone = RC.loot ? RC.loot.taken(home.id) : [];
+      home.inside.userData.valuables.forEach(function (v, i) { v.object.visible = gone.indexOf(i) < 0; });
+      home.inside.visible = true;
+      sound('doorOpen');
+    }
+    swing = { home: home, from: door(home).angle, to: to, at: performance.now() };
+  }
+
+  /* The leaf never pushes into him: it stops where it would touch, and the
+     next press swings it back. */
   function swingDoor() {
     if (!swing) return;
-    var t = Math.min(1, (performance.now() - swing.at) / SWING_MS), s = swing;
-    door(s.home).angle = s.from + (s.to - s.from) * t * t * (3 - 2 * t);
+    var s = swing, d = door(s.home), ps = RC.player && RC.player.state;
+    var t = Math.min(1, (performance.now() - s.at) / (SWING_MS * Math.abs(s.to - s.from) / d.maxAngle || 1));
+    var next = s.from + (s.to - s.from) * t * t * (3 - 2 * t);
+    if (ps && ps.mode === 'foot' && ps.pos) {
+      var at = toHome(s.home, ps.pos.x, ps.pos.z);
+      var near = leafDistance(s.home, next, at.x, at.z);
+      if (near < BODY && near < leafDistance(s.home, d.angle, at.x, at.z) - 1e-4) {
+        swing = null;
+        s.home.stuck = s.to;
+        return;
+      }
+    }
+    s.home.stuck = null;
+    d.angle = next;
     if (t < 1) return;
     swing = null;
-    s.then();
+    if (!s.to) sound('doorClose');
   }
 
-  /* Drop a door on the move and shut it: nobody is going through. */
-  function shut(home) {
-    swing = null;
-    if (!home) return;
-    door(home).angle = 0;
-    if (home !== active && home.inside) home.inside.visible = false;
+  /* A software frame can take hundreds of milliseconds. Yield to input
+     between slices without requiring another render for every slice. */
+  function prepareWaiting(home) {
+    if (waiting !== home || home.inside || (RC.app && RC.app.getState() !== 'play')) return;
+    prepare(home);
+    if (!home.inside) setTimeout(prepareWaiting, 0, home);
   }
 
-  function pass(run, quiet) {
-    if (timer) return;
-    if (!curtain) {
-      curtain = document.createElement('div');
-      curtain.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;z-index:9;' +
-        'pointer-events:none;transition:opacity ' + DARK_MS / 1000 + 's';
-      document.body.appendChild(curtain);
-    }
-    if (!quiet) sound('doorOpen');
-    curtain.style.opacity = 1;
-    timer = setTimeout(function () {
-      timer = 0;
-      var ps = RC.player.state;
-      if (ps.mode === 'foot' && !RC.player.down && (!RC.app || RC.app.getState() === 'play')) {
-        run();
-        if (!swing) sound('doorClose');
-      } else list.forEach(function (home) {
-        if (home !== active && door(home).angle) shut(home);
-      });
-      requestAnimationFrame(function () { curtain.style.opacity = 0; });
-    }, DARK_MS + 30);
-  }
-
-  function goIn(home) {
-    var gone = RC.loot ? RC.loot.taken(home.id) : [];
-    home.inside.userData.valuables.forEach(function (v, i) { v.object.visible = gone.indexOf(i) < 0; });
-    home.inside.visible = true;
-    active = home;
-    door(home).angle = 0;
-    RC.player.place(toWorld(home, home.front.x, home.front.z - AWAY), home.shell.rotation.y);
-  }
-
-  function goOut() {
-    var home = active;
-    clear();
-    RC.player.place(toWorld(home, home.front.x, home.front.z + AWAY), home.shell.rotation.y + Math.PI);
-    /* it falls shut behind him */
-    home.inside.visible = true;
-    door(home).angle = door(home).maxAngle;
-    swingTo(home, 0, function () {
-      home.inside.visible = false;
-      sound('doorClose');
+  function within(home, x, z) {
+    return home.walls.some(function (b) {
+      return x > b.x0 && x < b.x1 && z > b.z0 && z < (b.z1 === home.front.z ? b.z1 - PLANE : b.z1);
     });
+  }
+
+  /* who is indoors follows from where he stands */
+  function locate(x, z) {
+    var home = nearest(x, z, 12);
+    if (home && home.inside) {
+      var at = toHome(home, x, z);
+      if (within(home, at.x, at.z)) return home;
+    }
+    return null;
+  }
+
+  function depth(pos) {
+    if (!active) return 0;
+    var at = toHome(active, pos.x, pos.z);
+    function ease(v) { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); }
+    return Math.max(ease((active.front.z - PLANE - at.z) / 1.3),
+      ease((Math.abs(at.x - active.front.x) - 0.6) / 0.8));
   }
 
   function clear() {
     list.forEach(function (home) {
-      if (door(home).angle) { door(home).angle = 0; if (home.inside) home.inside.visible = false; }
+      door(home).angle = 0;
+      home.stuck = null;
+      if (home.inside) home.inside.visible = false;
     });
-    swing = null;
-    if (active) active.inside.visible = false;
-    active = entering = null;
-    if (timer) {
-      clearTimeout(timer);
-      timer = 0;
-      curtain.style.opacity = 0;
-    }
+    swing = active = waiting = null;
   }
 
   function action(pos) {
-    if (timer || entering || swing) return null;
+    if (waiting) return null;
     var home = active || nearest(pos.x, pos.z, 12);
     if (!home) return null;
-    var at = toHome(home, pos.x, pos.z), off = at.z - home.front.z;
-    if (Math.abs(at.x - home.front.x) > 0.9) return null;
-    if (active) {
-      return off > -REACH ? { text: 'Leave', hint: 'Press F to go out', run: function () { pass(goOut); } } : null;
-    }
-    return off > 0 && off < REACH + BODY ?
-      { text: 'Enter', hint: 'Press F to go in', run: function () { enter(home); } } : null;
+    var at = toHome(home, pos.x, pos.z);
+    if (Math.abs(at.x - home.front.x) > 1.1 || Math.abs(at.z - home.front.z) > REACH) return null;
+    var open = swing && swing.home === home ? swing.to > 0 :
+      home.stuck != null ? home.stuck > 0 : door(home).angle > door(home).maxAngle / 2;
+    return {
+      text: open ? 'Close' : 'Open',
+      hint: 'Press F to ' + (open ? 'close' : 'open') + ' the door',
+      run: function () {
+        /* stopped half way: the other way now */
+        if (home.stuck != null) {
+          var back = home.stuck ? 0 : door(home).maxAngle;
+          home.stuck = null;
+          swing = { home: home, from: door(home).angle, to: back, at: performance.now() };
+          return;
+        }
+        toggle(home);
+      }
+    };
   }
 
   /* ---- walls and floors ---- */
@@ -235,22 +246,35 @@ RC.homes = (function () {
   function move(from, pos) {
     var home = active || nearest(pos.x, pos.z, 12);
     if (!home) return;
-    var boxes = active ? active.inside.userData.colliders : home.walls;
+    /* the walls of the room have the doorway in them */
+    var boxes = home.inside ? home.inside.userData.colliders : home.walls;
     var a = toHome(home, from.x, from.z), b = toHome(home, pos.x, pos.z);
     var n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / STEP));
     var dx = (b.x - a.x) / n, dz = (b.z - a.z) / n, x = a.x, z = a.z;
+    var angle = door(home).angle;
+    function free(nx, nz) {
+      if (blocked(boxes, nx, nz)) return false;
+      if (!home.inside) return true;
+      var near = leafDistance(home, angle, nx, nz);
+      return near >= BODY || near >= leafDistance(home, angle, x, z);
+    }
     for (var i = 0; i < n; i++) {
       var stuck = blocked(boxes, x, z);
-      if (stuck || !blocked(boxes, x + dx, z)) x += dx;
-      if (stuck || !blocked(boxes, x, z + dz)) z += dz;
-    }
-    if (active && z > home.front.z - 0.3) {
-      z = home.front.z - 0.3;
-      pass(goOut);
+      if (stuck || free(x + dx, z)) x += dx;
+      if (stuck || free(x, z + dz)) z += dz;
+      else {
+        /* a shoulder on the post of an open door: he slips past it */
+        var off = home.front.x - x;
+        if (angle > 1.2 && Math.abs(off) < 0.55 && Math.abs(z - home.front.z) < 0.6) {
+          var side = x + (off < 0 ? -1 : 1) * Math.min(Math.abs(off), Math.abs(dz));
+          if (free(side, z)) x = side;
+        }
+      }
     }
     var p = toWorld(home, x, z);
     pos.x = p.x;
     pos.z = p.z;
+    active = locate(p.x, p.z);
   }
 
   function floorAt(x, z) {
@@ -269,14 +293,11 @@ RC.homes = (function () {
     if (!home) return far;
     var a = toHome(home, pos.x, pos.z), b = toHome(home, pos.x + x, pos.z + z);
     var ux = b.x - a.x, uz = b.z - a.z, len = Math.hypot(ux, uz) || 1;
-    var best = far, boxes = active ? active.inside.userData.colliders : home.walls;
-    /* the front door is a gap for him, not for the view */
-    if (active && uz > 0) best = Math.min(best, (active.front.z - 0.2 - a.z) / (uz / len));
-    for (var i = 0; i < boxes.length; i++) {
-      var c = boxes[i];
-      if (c.top < TALL) continue;
+    var best = far, open = home.inside && door(home).angle > 0.02;
+    var boxes = home.inside ? home.inside.userData.colliders : home.walls;
+    function hit(c, grow) {
       var t0 = 0, t1 = best;
-      [[a.x, ux / len, c.x0, c.x1], [a.z, uz / len, c.z0, c.z1]].forEach(function (s) {
+      [[a.x, ux / len, c.x0 - grow, c.x1 + grow], [a.z, uz / len, c.z0, c.z1]].forEach(function (s) {
         if (Math.abs(s[1]) < 1e-6) {
           if (s[0] < s[2] || s[0] > s[3]) t1 = -1;
           return;
@@ -287,6 +308,18 @@ RC.homes = (function () {
       });
       if (t0 <= t1) best = t0;
     }
+    for (var i = 0; i < boxes.length; i++) {
+      var c = boxes[i];
+      /* keep the picture clear of the door posts */
+      if (c.top >= TALL) hit(c, open && c.z1 === home.front.z ? 0.08 : 0);
+    }
+    if (home.inside) {
+      var shut = home.front, angle = door(home).angle;
+      for (var t = 0.1; t < best; t += 0.08) {
+        if (Math.abs(a.z + uz / len * t - shut.z) < 1.1 &&
+            leafDistance(home, angle, a.x + ux / len * t, a.z + uz / len * t) < 0.07) best = t;
+      }
+    }
     return Math.max(0, best);
   }
 
@@ -294,11 +327,13 @@ RC.homes = (function () {
 
   function update() {
     var ps = RC.player && RC.player.state;
-    swingDoor();
-    if (entering && (!ps || ps.mode !== 'foot' || RC.player.down)) entering = null;
-    if (ps && !RC.player.down && (!RC.app || RC.app.getState() === 'play')) {
+    var playing = !RC.app || RC.app.getState() === 'play';
+    if (playing) swingDoor();
+    if (waiting && (!ps || ps.mode !== 'foot' || RC.player.down)) waiting = null;
+    active = ps && ps.mode === 'foot' && ps.pos ? locate(ps.pos.x, ps.pos.z) : null;
+    if (ps && !RC.player.down && playing) {
       var pos = ps.mode === 'foot' ? ps.pos : RC.car.state.pos;
-      var home = active || entering;
+      var home = active || waiting;
       if (!home && pos) {
         var distance = 32 * 32;
         for (var i = 0; i < list.length; i++) {
@@ -306,14 +341,22 @@ RC.homes = (function () {
           if (d < distance) { distance = d; home = list[i]; }
         }
       }
-      if (home && !(entering && home.inside)) prepare(home);
-      if (entering && entering.inside) {
-        entering = null;
-        enter(home);
+      if (home && !(waiting && home.inside)) prepare(home);
+      if (waiting && waiting.inside) {
+        var asked = waiting;
+        waiting = null;
+        toggle(asked);
       }
     }
+    /* the room shows through an open doorway, from either side */
+    list.forEach(function (h) {
+      if (h.inside) h.inside.visible = h === active || (door(h).angle > 0.001 && !!ps && !!ps.pos &&
+        h.shell.position.distanceToSquared(ps.mode === 'foot' ? ps.pos : RC.car.state.pos) < 60 * 60);
+      /* the plaque marks a shut door from the street */
+      if (h.sign) h.sign.visible = h !== active && door(h).angle < 0.05;
+    });
     var on = ps && ps.pos && ps.mode === 'foot' && !RC.player.down && !RC.player.touch() &&
-      (!RC.app || RC.app.getState() === 'play') && !(RC.weapons && RC.weapons.state.aiming);
+      playing && !(RC.weapons && RC.weapons.state.aiming);
     var a = on ? action(ps.pos) : null;
     if (!hintEl) {
       if (!a) return;
@@ -328,8 +371,7 @@ RC.homes = (function () {
 
   return {
     add: add, list: list, action: action, move: move, floorAt: floorAt,
-    cameraRoom: cameraRoom, update: update, clear: clear,
-    get active() { return active; },
-    get busy() { return !!(timer || entering || (swing && !active)); }
+    cameraRoom: cameraRoom, depth: depth, update: update, clear: clear,
+    get active() { return active; }
   };
 })();
