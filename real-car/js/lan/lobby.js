@@ -138,7 +138,9 @@ RC.lanLobby = (function () {
       'Scan the host’s invite or paste it below.'), qr, scan, row);
   }
 
-  var playerName, receiving = false;
+  var receiving = false;
+
+  function playerName(id) { return RC.lanNames.of(id); }
 
   /* the list of the host program, in place of the swapping of codes */
   function local() { return !!RC.lanLocal && RC.lanLocal.served && !codes; }
@@ -204,7 +206,10 @@ RC.lanLobby = (function () {
         code ? 'Replace invite' : 'New invite', code ? 'secondary' : '', makeInvite));
     } else if (joining) {
       if (code) outgoing(true);
-      else if (!lan.role) incoming(false);
+      else if (!lan.role) {
+        nameBox();
+        incoming(false);
+      }
     } else {
       if (RC.lanLocal && !RC.lanLocal.served) box.append(element('p', 'help',
         'No codes needed if one computer runs the Real Car host program and everybody opens the address it shows.'));
@@ -212,6 +217,7 @@ RC.lanLobby = (function () {
         codes = false;
         draw();
       }));
+      nameBox();
       box.append(button('btn-lan-host', 'Host a game', '', makeInvite),
         button('btn-lan-guest', 'Join a game', 'secondary', function () {
           joining = true;
@@ -232,6 +238,17 @@ RC.lanLobby = (function () {
     }
     if (peers.length && !code && !busy) box.append(element('p', 'help', 'Close and resume to play together.'));
     head.lastChild.focus({ preventScroll: true });
+  }
+
+  /* for the codes; the host program's list has its own */
+  function nameBox() {
+    var label = element('label', 'lan-row lan-name', 'Your name'), own = element('input');
+    own.id = 'lan-name';
+    own.maxLength = 24;
+    own.value = RC.lanNames.mine();
+    own.addEventListener('input', function () { RC.lanNames.keep(own.value); });
+    label.appendChild(own);
+    box.append(label);
   }
 
   function drawLocal(peers) {
@@ -260,8 +277,7 @@ RC.lanLobby = (function () {
     if (text && panel.style.display === 'none') RC.hud.flash(text);
   }
 
-  function init(name) {
-    playerName = name;
+  function init() {
     panel = element('div', 'overlay lan-overlay');
     panel.id = 'lan-panel';
     panel.style.display = 'none';
@@ -291,10 +307,20 @@ RC.lanLobby = (function () {
     lan.on('inviteFailed', function (reason) {
       if (reason !== 'replaced') reset(reason);
     });
-    lan.on('join', function (id) { reset(name(id) + ' joined.'); });
-    lan.on('welcome', function () { reset('Connected as ' + name(lan.id) + '.'); });
+    lan.on('join', function (id) { reset(playerName(id) + ' joined.'); });
+    lan.on('welcome', function () { reset('Connected as ' + playerName(lan.id) + '.'); });
+    /* a name arrives just after its seat does: say it again with the name */
+    RC.lanNames.on(function (ids) {
+      var told = message;
+      ids.forEach(function (id) {
+        var seat = RC.lanNames.seat(id);
+        if (told === seat + ' joined.') reset(playerName(id) + ' joined.');
+        if (told === 'Connected as ' + seat + '.') reset('Connected as ' + playerName(id) + '.');
+      });
+      draw();
+    });
     lan.on('leave', function (id) {
-      message = name(id) + ' left.';
+      message = playerName(id) + ' left.';
       draw();
     });
     lan.on('end', function (reason) { reset(reason === 'You left the game' ? '' : reason); });

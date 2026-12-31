@@ -30,21 +30,32 @@ RC.lanWorld = (function () {
     return function () { body.material = original; mat.dispose(); };
   }
 
-  function name(id) { return id === 1 ? 'Host' : 'Player ' + id; }
+  /* the plate over a friend's head: the letters shrink for a long name, then are cut */
+  function paint(c, id) {
+    var g = c.getContext('2d');
+    var text = RC.lanNames.of(id), size = 32, room = 220;
+    function font() { g.font = 'bold ' + size + 'px sans-serif'; }
+    for (font(); size > 24 && g.measureText(text).width > room; size--) font();
+    for (var letters = Array.from(text); g.measureText(text).width > room; ) {
+      letters.pop();
+      text = letters.join('').trim() + '…';
+    }
+    var wide = Math.max(200, Math.ceil(g.measureText(text).width) + 36), left = 128 - wide / 2;
+    g.clearRect(0, 0, c.width, c.height);
+    g.fillStyle = 'rgba(9,17,27,0.75)';
+    g.fillRect(left, 8, wide, 48);
+    g.fillStyle = COLOURS[id];
+    g.fillRect(left, 8, 12, 48);
+    g.fillStyle = '#ffffff';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, 134, 33);
+  }
 
   function tag(id) {
     var c = document.createElement('canvas');
     c.width = 256; c.height = 64;
-    var g = c.getContext('2d');
-    g.fillStyle = 'rgba(9,17,27,0.75)';
-    g.fillRect(28, 8, 200, 48);
-    g.fillStyle = COLOURS[id];
-    g.fillRect(28, 8, 12, 48);
-    g.fillStyle = '#ffffff';
-    g.font = 'bold 32px sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(name(id), 134, 33);
+    paint(c, id);
     var map = new THREE.CanvasTexture(c);
     map.colorSpace = THREE.SRGBColorSpace;
     var s = new THREE.Sprite(new THREE.SpriteMaterial({ map: map, transparent: true, depthWrite: false }));
@@ -164,7 +175,16 @@ RC.lanWorld = (function () {
 
   function init() {
     var lan = RC.lan;
-    RC.lanLobby.init(name);
+    RC.lanLobby.init();
+    RC.lanNames.init();
+    RC.lanNames.on(function (ids) {
+      ids.forEach(function (id) {
+        var a = avatars[id];
+        if (!a) return;
+        paint(a.label.material.map.image, id);
+        a.label.material.map.needsUpdate = true;
+      });
+    });
     RC.lanMotion.init(moved, arrive);
     RC.lanPopulation.init();
     RC.lanState.init();

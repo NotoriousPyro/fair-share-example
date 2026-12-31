@@ -246,7 +246,8 @@ RC.lanVehicles = (function () {
       RC.player.ride();
       RC.camera.setMode('chase');
       RC.camera.snap(view());
-      RC.hud.flash(RC.player.touch() ? 'Riding along. Tap Exit to get out.' : 'Riding along. Press F to get out.');
+      var whose = 'Riding with ' + RC.lanNames.of(me[1]) + '. ';
+      RC.hud.flash(whose + (RC.player.touch() ? 'Tap Exit to get out.' : 'Press F to get out.'));
     } else if (!me && riding !== null) stepOut();
   }
 
