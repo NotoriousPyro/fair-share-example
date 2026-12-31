@@ -9,6 +9,7 @@ RC.roadblockLifetime = (function () {
   var SPACE = 40;      /* m between a new block and one already standing */
   var MOST = 4;        /* cars left standing before no more are sent */
   var GONE = 450;      /* m: a block he never reached is given up beyond this */
+  var ASIDE = 2.2;     /* m each car of a pair pulls aside */
   var LIFE = 40;       /* s he is given to reach a block before another is sent */
 
   function near(rb, list, range) {
@@ -39,5 +40,18 @@ RC.roadblockLifetime = (function () {
     return !near(spot, blocks, SPACE);
   }
 
-  return { removable: removable, due: due, room: room };
+  /* Two cars across leave the police no way by: once he is through and one
+     of theirs comes up, both pull to the sides (aside: the way each goes). */
+  function open(rb, pp, units, dt) {
+    var a = rb.aside;
+    if (!a || a.gone >= ASIDE || !a.gone && !(past(rb, pp) && near(rb, units, 30))) return;
+    var step = Math.min(ASIDE - a.gone, 2 * dt);
+    a.gone += step;
+    rb.x += a.x * step;
+    rb.z += a.z * step;
+    rb.mesh.position.x = rb.x;
+    rb.mesh.position.z = rb.z;
+  }
+
+  return { open: open, removable: removable, due: due, room: room };
 })();

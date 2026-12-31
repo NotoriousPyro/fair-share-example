@@ -990,7 +990,8 @@ RC.police = (function () {
       roadblocks.push({
         mesh: mesh, x: px, z: pz,
         fx: spot.fx, fz: spot.fz,
-        born: time, phase: rand()
+        born: time, phase: rand(),
+        aside: cars === 2 ? { x: rx * s, z: rz * s, gone: 0 } : null
       });
       placed++;
     }
@@ -1038,6 +1039,7 @@ RC.police = (function () {
       var rb = roadblocks[i];
       if (rb.stinger) continue;   /* js/stingers.js takes its own away */
       if (roadblockUnseen(rb, pp)) removeRoadblock(rb);
+      else RC.roadblockLifetime.open(rb, pp, cruisers, dt);
     }
     if (!on) { roadblockTimer = 0; return; }
     if (!RC.roadblockLifetime.due(roadblocks, pp, time) || (RC.stingers && RC.stingers.busy())) return;
