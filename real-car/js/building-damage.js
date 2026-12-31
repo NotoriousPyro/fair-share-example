@@ -42,6 +42,8 @@ RC.buildingDamage = (function () {
   var COVERED = { house: 1, home: 1, shop: 1, 'cash-and-carry': 1, 'garage-wall': 1,
     blueHouse: 1, station: 1, clinic: 1 };
   var TIMBER = { cottage: 1, bungalow: 1, farmhouse: 1 };
+  /* brick and stone between the windows, not a glass front */
+  var SOLID = { home: 1, house: 1, blueHouse: 1, station: 1, clinic: 1 };
   var PATCH_SPEED = 4;          /* m/s: below, the wall holds */
   var BRICK_REACH = 9;          /* m from a blast that its bricks still give */
   var panes = [], rails = [];
@@ -223,8 +225,125 @@ RC.buildingDamage = (function () {
       for (var i = -5; i <= 5; i++) if (i) add(i * 2.7, 2.43, 5.93, 0, 1, 2.6, 4.45, true);
     } else if (obj.name === 'shop') {
       add(-6.2, 2.1, -2.4, -1, 0, 5, 2.2);
+    } else if (obj.name === 'blueHouse') {
+      add(-4, 2.3, -6.2, 0, -1, 1.6, 1.4);
+      add(4, 2.3, -6.2, 0, -1, 1.6, 1.4);
+    }
+    /* a crash finds the painted windows of house and shop fronts by ray */
+    if (obj.name === 'blueHouse' || obj.name === 'station' || obj.name === 'clinic') {
+      return list.concat(pictured(obj));
     }
     return list;
+  }
+
+  var seen = new WeakMap();     /* building -> the windows its walls only picture */
+
+  /* Read off the whole building, so ask before anything of it is broken. A
+     house has its glass in one mesh, six corners to a pane; the others tile a
+     picture over a box, one window to each half of it either way. */
+  function pictured(body) {
+    var list = seen.get(body);
+    if (list) return list;
+    list = [];
+    var level = body.levels ? body.levels[0].object : body;
+    if (body.name === 'home' || !level.traverse) return list;   /* a home has a plan */
+    level.traverse(function (mesh) {
+      var glass = mesh.name === 'window-glass', many = Array.isArray(mesh.material);
+      if (!mesh.isMesh || !(glass || many)) return;
+      var to = new THREE.Matrix4();
+      for (var o = mesh; o !== level; o = o.parent) {
+        o.updateMatrix();
+        to.premultiply(o.matrix);
+      }
+      var geo = mesh.geometry, index = geo.index;
+      var total = index ? index.count : geo.attributes.position.count;
+      function corner(i) {
+        var n = index ? index.getX(i) : i;
+        return { at: new THREE.Vector3().fromBufferAttribute(geo.attributes.position, n).applyMatrix4(to),
+          u: geo.attributes.uv.getX(n), v: geo.attributes.uv.getY(n) };
+      }
+      function facing(c) {
+        return c[1].at.clone().sub(c[0].at).cross(c[2].at.clone().sub(c[0].at)).normalize();
+      }
+      function span(corners, n) {
+        var box = new THREE.Box3().setFromPoints(corners.map(function (c) { return c.at; }));
+        var mid = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+        return { x: mid.x, y: mid.y, z: mid.z, nx: Math.round(n.x), nz: Math.round(n.z),
+          w: Math.abs(n.x) > 0.5 ? size.z : size.x, h: size.y };
+      }
+      if (glass) {
+        for (var i = 0; i + 5 < total; i += 6) {
+          var six = [0, 1, 2, 3, 4, 5].map(function (k) { return corner(i + k); });
+          var out = facing(six);
+          if (Math.abs(out.y) < 0.5) list.push(span(six, out));
+        }
+        return;
+      }
+      geo.groups.forEach(function (group) {
+        var map = mesh.material[group.materialIndex].map;
+        if (!map || map.wrapS !== THREE.RepeatWrapping) return;
+        var faces = {};
+        for (var i = group.start; i < group.start + group.count; i += 3) {
+          var three = [corner(i), corner(i + 1), corner(i + 2)], out = facing(three);
+          var key = Math.round(out.x) + '/' + Math.round(out.z);
+          if (Math.abs(out.y) > 0.5) continue;
+          faces[key] = faces[key] || { out: out, corners: [] };
+          faces[key].corners.push.apply(faces[key].corners, three);
+        }
+        Object.keys(faces).forEach(function (key) {
+          var face = span(faces[key].corners, faces[key].out);
+          var across = Math.round(map.repeat.x * 2), up = Math.round(map.repeat.y * 2);
+          var wide = face.w / across, tall = face.h / up;
+          for (var i = 0; i < across; i++) {
+            for (var j = 0; j < up; j++) {
+              var along = (i + 0.5) * wide - face.w / 2;
+              list.push({ x: face.x + face.nz * along, y: face.y - face.h / 2 + (j + 0.53125) * tall,
+                z: face.z - face.nx * along, nx: face.nx, nz: face.nz, w: wide / 2, h: tall * 0.5625 });
+            }
+          }
+        });
+      });
+    });
+    seen.set(body, list);
+    return list;
+  }
+
+  /* The broken pane over the window at center, made at its first blow. */
+  function paneAt(body, center, normal, w, h, clear) {
+    var pane = panes.filter(function (p) {
+      return p.body === body && Math.hypot(p.at.x - center.x, p.at.z - center.z) < w / 2 &&
+        Math.abs(p.at.y - center.y) < h / 2;
+    })[0];
+    if (!pane) {
+      var mesh = RC.models.brokenPane.create({ center: center, normal: normal,
+        width: w, height: h, clear: clear });
+      RC.core.scene.add(mesh);
+      pane = { body: body, at: center, w: w, mesh: mesh, gone: 0,
+        along: new THREE.Vector3(normal.z, 0, -normal.x) };
+      panes.push(pane);
+    }
+    return pane;
+  }
+
+  /* An explosion takes the glass of every window that faces it within reach,
+     on any side and storey. */
+  function shatter(body, point, radius) {
+    body.updateWorldMatrix(true, false);
+    var turn = new THREE.Quaternion().setFromRotationMatrix(body.matrixWorld);
+    var list = windowsOf(body);
+    if (body.name === 'house' || body.name === 'shop') list = list.concat(pictured(body));
+    list.forEach(function (win) {
+      var center = body.localToWorld(new THREE.Vector3(win.x, win.y, win.z));
+      var normal = new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn);
+      var to = new THREE.Vector3(point.x, point.y, point.z).sub(center);
+      var d = to.length();
+      if (d >= radius || to.dot(normal) <= 0 || bayDown(body, center.x, center.z)) return;
+      var clear = !!win.clear || body.name === 'house' && !!body.userData.plan;
+      var pane = paneAt(body, center, normal, win.w, win.h, clear);
+      /* near, only teeth stay in the frame; far off, a hole */
+      pane.gone = pane.mesh.userData.hit(center, 20,
+        Math.min(win.w, win.h) * (d < radius * 0.6 ? 0.55 : 1 - d / radius));
+    });
   }
 
   /* Crack or break the windows the blow lands on. */
@@ -235,23 +354,15 @@ RC.buildingDamage = (function () {
     var at = body.worldToLocal(new THREE.Vector3(contact.x, 0, contact.z));
     var out = new THREE.Vector3(contact.nx, 0, contact.nz).applyQuaternion(turn.clone().invert());
     var struck = null;
-    windowsOf(body).forEach(function (win, i) {
+    windowsOf(body).forEach(function (win) {
       if (out.x * win.nx + out.z * win.nz < 0.7) return;
       var depth = (at.x - win.x) * win.nx + (at.z - win.z) * win.nz;
       var along = (at.x - win.x) * win.nz - (at.z - win.z) * win.nx;
       var low = win.y - win.h / 2;
       /* the car is wider than the one point of contact */
-      if (Math.abs(depth) > 1.3 || Math.abs(along) > win.w / 2 + 0.5 || low > 1.4) return;
-      var pane = panes.filter(function (p) { return p.body === body && p.index === i; })[0];
-      if (!pane) {
-        var center = body.localToWorld(new THREE.Vector3(win.x, win.y, win.z));
-        var normal = new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn);
-        var mesh = RC.models.brokenPane.create({ center: center, normal: normal,
-          width: win.w, height: win.h, clear: !!win.clear });
-        RC.core.scene.add(mesh);
-        pane = { body: body, index: i, mesh: mesh, gone: 0 };
-        panes.push(pane);
-      }
+      if (Math.abs(depth) > 1.3 || Math.abs(along) > win.w / 2 + 0.5 || low > 1.6) return;   /* up to a car's roof */
+      var pane = paneAt(body, body.localToWorld(new THREE.Vector3(win.x, win.y, win.z)),
+        new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn), win.w, win.h, !!win.clear);
       var u = Math.max(-win.w / 2 + 0.1, Math.min(win.w / 2 - 0.1, along));
       var point = body.localToWorld(new THREE.Vector3(win.x + win.nz * u,
         Math.max(low + 0.2, 0.85), win.z - win.nx * u));
@@ -273,18 +384,9 @@ RC.buildingDamage = (function () {
   /* A house front's windows are only painted: a pane goes where one is
      struck, and the wall under it is solid. */
   function strikePainted(obj, speed, found) {
-    var pane = panes.filter(function (p) {
-      return p.body === obj && Math.hypot(p.at.x - found.x, p.at.z - found.z) < found.w / 2;
-    })[0];
     var normal = new THREE.Vector3(found.nx, 0, found.nz);
-    if (!pane) {
-      var center = new THREE.Vector3(found.x + found.nx * 0.015, found.y, found.z + found.nz * 0.015);
-      var mesh = RC.models.brokenPane.create({ center: center, normal: normal,
-        width: found.w, height: found.h, clear: obj.name === 'house' && !!obj.userData.plan });
-      RC.core.scene.add(mesh);
-      pane = { body: obj, at: center, mesh: mesh, gone: 0 };
-      panes.push(pane);
-    }
+    var center = new THREE.Vector3(found.x + found.nx * 0.015, found.y, found.z + found.nz * 0.015);
+    var pane = paneAt(obj, center, normal, found.w, found.h, obj.name === 'house' && !!obj.userData.plan);
     var low = found.y - found.h / 2, floor = obj.getWorldPosition(new THREE.Vector3()).y;
     var point = new THREE.Vector3(found.x, low + 0.2, found.z);
     pane.gone = pane.mesh.userData.hit(point, speed);
@@ -1024,6 +1126,7 @@ RC.buildingDamage = (function () {
   }
 
   function blastFrame(body, point, radius, joules) {
+    shatter(body, point, radius);     /* before any wall gives */
     var f = frameOf(body), broke = false;
     var at = body.worldToLocal(new THREE.Vector3(point.x, point.y, point.z));
     var facing = {};    /* each side turned to the blast: its nearest ground wall */
@@ -1044,9 +1147,6 @@ RC.buildingDamage = (function () {
         breakThrough(f, w);
       }
       if (w.level) return;
-      var near = body.localToWorld(new THREE.Vector3(x, 0, z));
-      var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld);
-      strikeWindows(body, { x: near.x, z: near.z, nx: out.x, nz: out.z }, 20 * (1 - d / radius));
     });
     if (broke) settle(f); else shed(f);
     /* and the bricks facing it give, over a wider front than a bumper's */
@@ -1060,9 +1160,6 @@ RC.buildingDamage = (function () {
         done.push(t);
         var spot = body.localToWorld(new THREE.Vector3(w.ax + (w.bx - w.ax) * t, 0, w.az + (w.bz - w.az) * t));
         var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld);
-        var glass = (body.name === 'house' || body.name === 'shop') &&
-          RC.car.paintedWindow(body, spot.x, spot.z, out.x, out.z);
-        if (glass) strikePainted(body, speed, glass);
         breakWall(body, { x: spot.x, z: spot.z, nx: out.x, nz: out.z }, speed);
       });
     });
@@ -1673,9 +1770,21 @@ RC.buildingDamage = (function () {
     RC.models.fracturedWall.collapse(f.body, bayDown);
     panes = panes.filter(function (p) {
       if (p.body !== f.body) return true;
-      var at = p.at || f.body.localToWorld(new THREE.Vector3(windowsOf(f.body)[p.index].x, 0,
-        windowsOf(f.body)[p.index].z));
-      if (!bayDown(f.body, at.x, at.z)) return true;
+      /* each half by itself: one over a gap would hang in the air */
+      var halves = [-1, 1].filter(function (side) {
+        return !bayDown(f.body, p.at.x + p.along.x * side * p.w / 4, p.at.z + p.along.z * side * p.w / 4);
+      });
+      if (halves.length === 2) return true;
+      if (halves.length === 1) {
+        if (!p.cut) {
+          p.cut = true;
+          var shift = p.along.clone().multiplyScalar(halves[0] * p.w / 4);
+          p.mesh.scale.x = 0.5;
+          p.mesh.position.add(shift);
+          if (p.sagFrom) p.sagFrom.add(shift);
+        }
+        return true;
+      }
       p.mesh.userData.dispose();
       if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
       return false;
@@ -1942,6 +2051,7 @@ RC.buildingDamage = (function () {
   function blow(obj, contact, speed, wallSpot, painted, mass) {
     var body = buildingOf(obj);
     var timber = body.name === 'home' && !!TIMBER[body.userData.kind];
+    pictured(body);                   /* read while it is whole */
     var down = bayDown(body, contact.x, contact.z);
     var glass = down ? null : strikeWindows(obj, contact, speed);
     if (!fallen(body)) strikeRailings(body, contact, speed);
@@ -1951,7 +2061,7 @@ RC.buildingDamage = (function () {
       if (found) glass = strikePainted(body, speed, found);
     }
     /* a shop front is all window where one was struck: no wall to break */
-    if (!down && speed >= PATCH_SPEED && !(glass && body.name !== 'home' && body.name !== 'house')) {
+    if (!down && speed >= PATCH_SPEED && !(glass && !SOLID[body.name])) {
       spot = breakWall(obj, contact, speed);
     }
     if (obj.name !== 'garage-wall' && body.name !== 'town-garage') {
@@ -1965,7 +2075,7 @@ RC.buildingDamage = (function () {
       RC.impactDebris.emit('glass', glass.point, glass.normal, speed);
     } else if (timber && speed >= 14) RC.impactDebris.emit('glass', point, normal, speed);
     /* shop frames are metal; a house's are wood */
-    if (glass && speed >= 10 && body.name !== 'home' && body.name !== 'house') RC.impactDebris.emit('metal', glass.point, glass.normal, speed);
+    if (glass && speed >= 10 && !SOLID[body.name]) RC.impactDebris.emit('metal', glass.point, glass.normal, speed);
   }
 
   function clear() {
