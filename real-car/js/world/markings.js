@@ -227,33 +227,38 @@ RC.worldParts.markings = function (W) {
     for (var i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 1, 0);
   }
 
-  /* Country asphalt is browner than the rest. A ramp turns that colour
-     over its last stretch to the country road it joins, so the two run
-     into one another without a hard edge. */
-  var BLEND_FROM = 45, BLEND_TO = 12;   /* metres from the junction */
+  /* Country asphalt is browner than the rest. A ramp keeps that colour
+     for as long as any of it lies on a country road, and turns grey over
+     the next stretch, once it has a bed of its own. */
+  var BLEND = 12;   /* metres further out, sideways, until fully grey */
 
-  function rampJoins() {
-    var has = {};
+  function countryShare(x, z) {
+    var share = 0;
+    var full = (widthOf('country') + widthOf('ramp')) / 2;
     W.graph.edges.forEach(function (e) {
-      if (e['class'] !== 'ramp' && e['class'] !== 'country') return;
-      [e.a, e.b].forEach(function (id) { (has[id] = has[id] || {})[e['class']] = true; });
+      if (e['class'] !== 'country') return;
+      var a = W.graph.nodes[e.a], b = W.graph.nodes[e.b];
+      var dx = b.x - a.x, dz = b.z - a.z;
+      var t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+      var apart = Math.hypot(x - a.x - dx * t, z - a.z - dz * t);
+      share = Math.max(share, Math.min(1, (full + BLEND - apart) / BLEND));
     });
-    return Object.keys(has).filter(function (id) { return has[id].ramp && has[id].country; })
-      .map(function (id) { return W.graph.nodes[id]; });
+    return share;
   }
 
-  function tintRoad(mesh, cls, joins, country) {
+  function tintRoad(mesh, cls, country) {
     var pos = mesh.geometry.attributes.position;
     var colors = new Float32Array(pos.count * 3);
-    var v = new THREE.Vector3(), c = new THREE.Color();
+    var v = new THREE.Vector3(), other = new THREE.Vector3(), c = new THREE.Color();
     for (var i = 0; i < pos.count; i++) {
       var k = cls === 'country' ? 1 : 0;
       if (cls === 'ramp') {
-        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
-        joins.forEach(function (n) {
-          var t = (BLEND_FROM - Math.hypot(v.x - n.x, v.z - n.z)) / (BLEND_FROM - BLEND_TO);
-          k = Math.max(k, Math.min(1, t));
-        });
+        v.fromBufferAttribute(pos, i);
+        /* a curved ramp's corners come in pairs, one each side: take the
+           middle, so that the colour does not change across the ramp */
+        if (mesh.userData.arc) v.add(other.fromBufferAttribute(pos, i ^ 1)).multiplyScalar(0.5);
+        v.applyMatrix4(mesh.matrixWorld);
+        k = countryShare(v.x, v.z);
       }
       c.setRGB(1, 1, 1).lerp(country, k);
       colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
@@ -282,7 +287,7 @@ RC.worldParts.markings = function (W) {
       mats[key] = m;
       return m;
     }
-    var joins = rampJoins(), country = new THREE.Color('#e6ddcc');
+    var country = new THREE.Color('#e6ddcc');
     roadsGroup.traverse(function (o) {
       if (!o.isMesh) return;
       var ud = o.userData || {};
@@ -291,7 +296,7 @@ RC.worldParts.markings = function (W) {
         o.material.vertexColors = true;
         planarUV(o, 8);
         flatLit(o);
-        tintRoad(o, ud['class'], joins, country);
+        tintRoad(o, ud['class'], country);
       } else if (ud.kind === 'sidewalk') {
         o.material = roadMat('sidewalk', 'sidewalk', 3, '#ffffff');
         planarUV(o, 3);
