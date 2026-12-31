@@ -17,6 +17,8 @@ RC.ambulanceJobs = (function () {
   var BEHIND = 4.4;                      /* m, cot behind the stop */
   var STOPPED = 1.5 / 3.6, ROLLED = 1.5; /* m/s */
   var DOOR_REACH = 30;                   /* m from the entrance */
+  var BAY = 9;                           /* m out from the entrance to aim for */
+  var ROOM = 3.5;                        /* m behind the bumper for doors and cot */
   var LIFT = 3, LOAD = 3.5;              /* s */
   var BASE = 40, PER_M = 0.05, TIP = 0.25;  /* dollars */
   var GENTLE = 6;                        /* m/s^2 a patient does not mind */
@@ -42,10 +44,40 @@ RC.ambulanceJobs = (function () {
     return RC.minimap3d.destinations().filter(function (d) { return d.id === 'hospital'; })[0];
   }
 
+  /* which way the entrance faces: away from the middle of the building */
+  function outward(door) {
+    var b = RC.data.pois.hospital.building;
+    var x = door.x - b.x, z = door.z - b.z, far = Math.hypot(x, z) || 1;
+    return { x: x / far, z: z / far };
+  }
+
+  function bay() {
+    var door = hospital(), n = outward(door);
+    return { x: door.x + n.x * BAY, z: door.z + n.z * BAY };
+  }
+
+  function atDoor() {
+    var door = hospital(), c = RC.car.state.pos;
+    return Math.hypot(c.x - door.x, c.z - door.z) < DOOR_REACH;
+  }
+
+  /* false where the rear doors or the cot would be in the hospital wall */
+  function roomBehind() {
+    var door = hospital(), n = outward(door), rear = amb.userData.size.z / 2;
+    var half = RC.data.pois.hospital.building;
+    var wide = Math.abs((door.x - half.x) * n.x + (door.z - half.z) * n.z) + 6;
+    return [-1.1, 1.1].every(function (x) {
+      return [rear, rear + ROOM].every(function (z) {
+        var p = around(x, z), dx = p.x - door.x, dz = p.z - door.z;
+        return dx * n.x + dz * n.z > 0.1 || Math.abs(dz * n.x - dx * n.z) > wide;
+      });
+    });
+  }
+
   function guide(to, name) { RC.satnav.start({ x: to.x, z: to.z, name: name }); }
 
   function unguide() {
-    var s = RC.satnav.state, to = state.phase === 'going' ? state.call && state.call.stop : hospital();
+    var s = RC.satnav.state, to = state.phase === 'going' ? state.call && state.call.stop : bay();
     if (s.target && to && Math.hypot(s.target.x - to.x, s.target.z - to.z) < 1) RC.satnav.stop();
   }
 
@@ -93,7 +125,10 @@ RC.ambulanceJobs = (function () {
       meshes.push(o);
     });
     var ray = new THREE.Raycaster();
-    var spots = [[5.5, rear + 4.5], [-5.5, rear + 4.5], [3, rear + 6.5], [-3, rear + 6.5]];
+    /* the last two look from beside it: at the hospital the wall may be
+       close behind */
+    var spots = [[5.5, rear + 4.5], [-5.5, rear + 4.5], [3, rear + 6.5], [-3, rear + 6.5],
+      [7.5, rear], [-7.5, rear]];
     var clear = spots.filter(function (spot) {
       var p = around(spot[0], spot[1]), from = new THREE.Vector3(p.x, at.y + 2.8, p.z);
       return [around(0, rear + 0.2), around(0, rear + 2.2), at].every(function (to) {
@@ -207,7 +242,7 @@ RC.ambulanceJobs = (function () {
       },
       target: function () {
         return state.phase === 'going' ? state.call.stop :
-          state.phase === 'carrying' ? RC.data.pois.hospital : null;
+          state.phase === 'carrying' ? bay() : null;
       }
     });
   }
@@ -291,7 +326,7 @@ RC.ambulanceJobs = (function () {
           state.phase = 'carrying';
           health = RC.car.health.of(amb);
           last = null;
-          guide(hospital(), 'Hospital');
+          guide(bay(), 'Hospital');
         }
       } else {
         t += dt / LOAD;
@@ -301,8 +336,7 @@ RC.ambulanceJobs = (function () {
     } else if (p === 'carrying') {
       if (!driving()) { last = null; return; }
       feel(dt);
-      var door = hospital(), c = RC.car.state.pos;
-      if (standing > 0.6 && Math.hypot(c.x - door.x, c.z - door.z) < DOOR_REACH) {
+      if (standing > 0.6 && atDoor() && roomBehind()) {
         unguide();
         bringCrew();
         crew.dock(amb);
@@ -361,6 +395,9 @@ RC.ambulanceJobs = (function () {
       }
       if ((p !== 'going' && p !== 'carrying') || !driving()) return null;
       var hint = p === 'going' ? pulledUp() : '';
+      if (p === 'carrying' && pace() < ROLLED && atDoor() && !roomBehind()) {
+        hint = 'Pull forward: leave room for the stretcher';
+      }
       if (hint) return { text: hint };
       return standing > 2 ? { button: 'End call', text: 'hand the call to another crew', quiet: true } : null;
     },
