@@ -338,6 +338,7 @@ RC.worldParts.shared = function () {
   W.needsPatch = needsPatch;
   W.hash01 = hash01;
   W.nearestRoad = nearestRoad;
+  W.roadSegments = segs;
   W.cullables = cullables;
   W.LANE_OFFSET = LANE_OFFSET;
   W.computeStart = computeStart;
