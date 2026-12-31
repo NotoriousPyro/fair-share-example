@@ -199,8 +199,10 @@ RC.camera = (function () {
         /* aiming: the drag turns the aim itself (look right = yaw
            decreases, the cockpit convention) and it holds there — no
            recenter while aiming */
-        aimYaw -= dx * YAW_SENS;
-        aimPitch = clamp(aimPitch - dy * PITCH_SENS, -PITCH_LIMIT, PITCH_LIMIT);
+        /* magnified, the same drag turns less */
+        var fine = scope() ? scope() / VIEW_FOV : 1;
+        aimYaw -= dx * YAW_SENS * fine;
+        aimPitch = clamp(aimPitch - dy * PITCH_SENS * fine, -PITCH_LIMIT, PITCH_LIMIT);
         return;
       }
       if (onFoot() && footYaw !== null) footYaw -= dx * YAW_SENS;   /* all the way round */
@@ -834,6 +836,7 @@ RC.camera = (function () {
     if (mode === 'cockpit' && !aiming) {
       fov = Math.max(fov, 2 * Math.atan(Math.tan(COCKPIT_WIDTH / 2) / camera.aspect) * 180 / Math.PI);
     }
+    if (aiming && scope()) fov += (scope() - fov) * clamp((aimBlend - 0.7) / 0.3, 0, 1);
     if (Math.abs(camera.fov - fov) < 0.01) return;
     camera.fov = fov;
     camera.updateProjectionMatrix();
@@ -904,6 +907,17 @@ RC.camera = (function () {
       aiming ? aimPitch : lookPitch, aiming ? aimYaw : camAngle, 0, 'YXZ'));
   }
 
+  /* the field of view of the scope in his hands, or 0 */
+  function scope() {
+    var gun = longGun();
+    return gun && gun.scope || 0;
+  }
+
+  function longGun() {
+    var guns = RC.extraWeapons, held = RC.combatInput && RC.combatInput.heavy;
+    return guns && held && onFoot() && guns.GUNS[held] || null;
+  }
+
   var sightOffset = new THREE.Vector3();
   function eye(carState) {
     var pose = onFoot() && RC.player.crouch();
@@ -922,7 +936,10 @@ RC.camera = (function () {
        until release so resuming a held aim uses the new view. */
     if (aiming && !aimSettings && RC.save) aimSettings = RC.save.load();
     if (!aiming) aimSettings = null;
-    if (aiming && !closeView && onFoot() && aimSettings && aimSettings.aimView === 'shoulder') {
+    /* a scope is looked through, whatever view Settings asks for */
+    if (aiming && scope()) {
+      sightOffset.copy(eye(carState)).sub(carState.pos).addScaledVector(direction, 0.22);
+    } else if (aiming && !closeView && onFoot() && aimSettings && aimSettings.aimView === 'shoulder') {
       var offset = eye(carState).sub(carState.pos);
       var left = offset.dot(new THREE.Vector3(1, 0, 0).applyQuaternion(rotation));
       var shoulder = 0.54 + clamp(left * 2.8, -1.08, 0);
@@ -935,7 +952,7 @@ RC.camera = (function () {
       sights.front.getWorldPosition(direction).sub(outPos).normalize();
       /* Leave daylight between the front post and the centre pixel. */
       sightOffset.copy(outPos).sub(carState.pos).addScaledVector(direction, -0.27)
-        .add(new THREE.Vector3(0, 0.018, 0).applyQuaternion(rotation));
+        .add(new THREE.Vector3(0, longGun() ? 0.045 : 0.018, 0).applyQuaternion(rotation));
     } else if (aiming) {
       sightOffset.copy(eye(carState)).sub(carState.pos).addScaledVector(direction, 0.22);
     }
@@ -1249,11 +1266,15 @@ RC.camera = (function () {
     }
     /* rather no body in the picture than his own face from inside */
     var near = aimBlend > 0.5 && cut > nearPlane ? cut : nearPlane;
+    /* a long gun's stock is at his cheek: cut away what is that close */
+    if (aimBlend > 0.5 && longGun() && !scope() && aimSettings && aimSettings.aimView === 'first') {
+      near = Math.max(near, 0.34);
+    }
     if (camera.near !== near) {
       camera.near = near;
       camera.updateProjectionMatrix();
     }
-    if (RC.player && RC.player.hideBody) RC.player.hideBody(crowded && aimBlend > 0.5);
+    if (RC.player && RC.player.hideBody) RC.player.hideBody((crowded || aiming && scope()) && aimBlend > 0.5);
     var pistol = RC.player && RC.player.heldPistol;
     if (pistol && pistol.userData.showWrist) pistol.userData.showWrist(crowded && aimBlend > 0.5);
     if (indoors() && !aiming && aimBlend === 0) {

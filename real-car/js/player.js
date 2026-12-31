@@ -2239,8 +2239,12 @@ RC.player = (function () {
     hideBody: function (on) {
       if (figure) figure.traverse(function (o) { if (o.isSkinnedMesh) o.visible = !on; });
     },
+    /* the gun at his eye: the pistol, or the long one in his hands */
     get heldPistol() {
-      return state.mode === 'foot' && rig && rig.pistol && rig.pistol.visible ? rig.pistol : null;
+      if (state.mode !== 'foot' || !rig) return null;
+      if (rig.pistol && rig.pistol.visible) return rig.pistol;
+      var long = RC.weapons && RC.weapons.heldGun;
+      return long && long.parent === rig.spine && RC.combatInput.heavy ? long : null;
     },
     /* live getter: restoreRound reassigns the array on round reset */
     get props() { return props; }

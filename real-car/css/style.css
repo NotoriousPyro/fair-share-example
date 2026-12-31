@@ -782,6 +782,24 @@ body.on-foot .walk-stick { display: flex; }
   pointer-events: none;
 }
 body.aiming #reticle { display: block; }
+/* Through the rifle's scope: black all round, under the HUD (z 10). */
+body.scoped::before {
+  content: '';
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 82vmin;
+  height: 82vmin;
+  margin: -41vmin 0 0 -41vmin;
+  border-radius: 50%;
+  box-shadow: inset 0 0 6vmin rgba(0, 0, 0, 0.9), 0 0 0 200vmax rgba(2, 3, 4, 0.96);
+  background:
+    linear-gradient(#050505, #050505) center / 100% 1px no-repeat,
+    linear-gradient(#050505, #050505) center / 1px 100% no-repeat;
+  z-index: 9;
+  pointer-events: none;
+}
+body.scoped .ret-tick { display: none; }
 .ret-tick {
   position: absolute;
   background: rgba(255, 255, 255, 0.95);
@@ -1158,6 +1176,10 @@ body .hud .stars .star { flex: 0 0 17px; width: 17px; height: 17px; }
 .weapon-wheel button.pointed img { filter: drop-shadow(0 0 3px #07131e); }
 .weapon-wheel span { left: 50%; top: 50%; padding: 12px 14px; border-radius: 50%; font-size: 13px; background: #0b1525cc; }
 .weapon-wheel span.pointed { background: #ffd54a; color: #07131e; }
+@media (max-width: 600px), (max-height: 500px) {
+  .weapon-wheel button { width: 86px; min-height: 76px; }
+  .weapon-wheel button img { width: 32px; height: 32px; }
+}
 
 /* Round satnav inside the health ring */
 .minimap.panel { background: none; border: 0; box-shadow: none; backdrop-filter: none; }
