@@ -1517,6 +1517,8 @@ RC.buildingDamage = (function () {
       slabs.push({ g: g, from: g.position.y, drop: Math.max(0, g.position.y - rest) });
       return false;
     });
+    RC.models.fracturedWall.shatter(body, walls, low,
+      body.name === 'home' && !!TIMBER[body.userData.kind]);
     RC.core.scene.add(walls);
     var distance = slabs.reduce(function (most, p) { return Math.max(most, p.drop); }, 0);
     var tip = new THREE.Vector3(out.z, 0, -out.x).applyQuaternion(turn);
@@ -1599,7 +1601,8 @@ RC.buildingDamage = (function () {
 
   /* Rubble, broken stumps of wall, and the raw ends of what still stands. */
   function buildRuin(f) {
-    var body = f.body, timber = body.name === 'home' && TIMBER[body.userData.kind];
+    var body = f.body, finish = body.userData.wallFinish;
+    var timber = body.name === 'home' && TIMBER[body.userData.kind] || finish === 'lap' || finish === 'batten';
     var colours = timber ? ['#8a6a48', '#b9ae97', '#5a4a3a', '#cfc6b0'] :
       ['#9a5a46', '#8d877c', '#b7ad9d', '#6f4a3c'];
     var roofColour = body.userData.plan ? '#4d4845' : '#5b514a';
