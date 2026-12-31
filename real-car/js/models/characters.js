@@ -519,7 +519,8 @@ RC.models.characters = (function () {
       if (!tips) init();
       hands.forEach(function (h, j) {
         var k = j ? fistR : fistL, side = j ? 1 : -1;
-        if (k && !h.mesh) {
+        /* the player's at once: his materials are fitted for lamp light when he is made */
+        if ((k || name === 'driver') && !h.mesh) {
           h.mesh = closedHand(name);
           h.mesh.name = j ? 'fist-r' : 'fist-l';
           h.mesh.position.set(h.x - side * h.arm.shoulder.x, h.y - h.arm.shoulder.y,
@@ -542,6 +543,7 @@ RC.models.characters = (function () {
       });
       pos.needsUpdate = true;
     }
+    if (name === 'driver') pose();
     return {
       fists: function (left, right) {
         if (gripR || gripL || (left === fistL && right === fistR)) return;
