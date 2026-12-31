@@ -1047,7 +1047,7 @@ RC.player = (function () {
       figure.position.y = footY;
       figure.rotation.set(0, h, 0);
       poseLimbs(0, 0, 0, 0, 0);
-      if (rig) poseRightArm(0);
+      if (rig) poseGrip(0);
     }
     if (contactShadow) {
       contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
@@ -1238,6 +1238,7 @@ RC.player = (function () {
      his back or his face, whichever the blast makes of it, lies a moment
      and gets up. Returns where he comes to rest and his figure. */
   function knockDown(dx, dz, force) {
+    releaseGrip();
     if (state.mode !== 'foot' || !figure || !state.pos) return null;
     var len = Math.sqrt(dx * dx + dz * dz);
     if (len > 0.01) { dx /= len; dz /= len; }
@@ -1344,6 +1345,7 @@ RC.player = (function () {
   }
 
   function poseLimbs(hip, knee, shoulder, elbow, lean) {
+    releaseGrip();
     if (!rig) return;
     if (rig.pistol) rig.pistol.visible = false;
     rig.armR.parent.rotation.x = lean;
@@ -1365,6 +1367,9 @@ RC.player = (function () {
   }
 
   function reset() {
+    releaseGrip();
+    raise = 0;
+    hipShot = false;
     ensureInit();
     restoreRound();
     ownStanding = true;
@@ -1426,40 +1431,93 @@ RC.player = (function () {
 
   /* ---------- per-frame ---------- */
 
-  /* The packed figure has a shoulder bone but no wrist bone; rig.palmR is
-     where its right palm rests.
-     Rotate the grip back against the lifted arm and keep it life-size
-     under the child-scaled figure. */
-  function poseRightArm(swing) {
-    var armed = RC.weapons && RC.weapons.state && RC.weapons.state.equipped;
-    if (armed && !rig.pistol && RC.models.pistol) {
-      var gun = rig.pistol = RC.models.pistol(null, true);
-      var scale = 1 / figure.scale.x;
-      gun.scale.setScalar(scale);
-      gun.position.copy(rig.palmR);
-      gun.position.y += 0.015 * scale;
-      gun.position.z -= 0.075 * scale;
-      gun.rotation.x = -Math.PI / 2;
-      rig.armR.add(gun);
-    }
-    if (rig.pistol) rig.pistol.visible = !!armed;
-    if (!armed || !rig.pistol) {
-      rig.armR.rotation.x = swing;
+  var raise = 0, hipShot = false;
+  var upperBones = ['spine', 'armL', 'armR', 'elbowL', 'elbowR'];
+  var basePose = null;
+
+  /* Restore the gait before another pose (including a fall) takes over. */
+  function releaseGrip(keepHands) {
+    if (!keepHands && rig && rig.grip) rig.grip(0, 0);
+    if (!basePose) return;
+    upperBones.forEach(function (name) { rig[name].quaternion.copy(basePose[name]); });
+    basePose = null;
+  }
+
+  /* Solve in spine space. The elbow hangs below and slightly outside
+     the shoulder-to-palm line. Leave a little bend even at full reach. */
+  function reachGrip(arm, elbow, palm, target, side, weight) {
+    var upper = elbow.position, lower = palm.clone().sub(upper);
+    var axis = target.clone().sub(arm.position);
+    var a = upper.length(), b = lower.length();
+    var d = clamp(axis.length(), Math.abs(a - b) + 0.08, a + b - 0.015);
+    axis.normalize();
+    var along = (a * a + d * d - b * b) / (2 * d);
+    var bend = new THREE.Vector3(side * 0.36, -1, 0);
+    bend.addScaledVector(axis, -bend.dot(axis)).normalize();
+    var joint = bend.multiplyScalar(Math.sqrt(Math.max(0, a * a - along * along)))
+      .addScaledVector(axis, along);
+    var fore = axis.multiplyScalar(d).sub(joint);
+    var shoulder = new THREE.Quaternion().setFromUnitVectors(upper.clone().normalize(), joint.normalize());
+    var forearm = new THREE.Quaternion().setFromUnitVectors(lower.normalize(), fore.normalize());
+    arm.quaternion.slerp(shoulder, weight);
+    elbow.quaternion.slerp(shoulder.invert().multiply(forearm), weight);
+  }
+
+  function poseGrip(dt) {
+    if (rig.pistol) rig.pistol.visible = !!(RC.weapons && RC.weapons.state.equipped);
+    if (!RC.weapons || !RC.weapons.state.equipped || !RC.models.pistol) {
+      rig.grip(0, 0);
+      raise = 0;
+      hipShot = false;
       return;
     }
-    /* Keep the muzzle down while walking. Ease back to carry over the
-       last quarter second of the aiming window, or lower for reload.
-       While aiming (weapons.js state.aiming) the arm stays up. */
+    var scale = 1 / figure.scale.x;
+    if (!rig.pistol) {
+      rig.pistol = RC.models.pistol(null, true);
+      rig.pistol.scale.setScalar(scale);
+      rig.elbowR.add(rig.pistol);
+    }
+    basePose = {};
+    upperBones.forEach(function (name) { basePose[name] = rig[name].quaternion.clone(); });
     var age = RC.weapons.shotAgeMs;
-    var reloading = RC.weapons.ammoState().reloading;
-    var aiming = !!(RC.weapons.state && RC.weapons.state.aiming);
-    var aim = aiming ? (reloading ? 0 : 1) :
-      (age < 3000 && !reloading ? 1 - smoothstep(2750, 3000, age) : 0);
-    var carry = swing * 0.35;
-    rig.armR.rotation.x = carry + (Math.PI / 2 - figure.rotation.x - carry) * aim;
+    var aiming = RC.weapons.state.aiming, reload = RC.weapons.ammoState().reloading;
+    if (aiming || reload || age >= 2750) hipShot = false;
+    else if (!dt && age < 20) hipShot = true;
+    var up = !reload && (aiming || hipShot);
+    /* A quick shot between frames must already flash at the raised muzzle. */
+    if (!dt && age < 20 && up) raise = 1;
+    raise = clamp(raise + (up ? 5 : -4) * dt, 0, 1);
+    var blend = smoothstep(0, 1, raise);
+    rig.grip(1, blend);
+    var kick = blend * smoothstep(0, 32, age) * (1 - smoothstep(32, 190, age));
+
+    rig.armR.rotation.set(0.04 + rig.armR.rotation.x * 0.28, 0, 0.13);
+    rig.elbowR.rotation.set(0.32, 0, 0);
+    rig.spine.rotation.y += 0.12 * blend;
+    rig.spine.rotation.x -= 0.05 * blend;
+    var gun = rig.pistol;
+    gun.rotation.set(-Math.PI / 2, 0, 0);
+    if (blend > 0) {
+      var world = rig.spine.getWorldQuaternion(new THREE.Quaternion()).invert();
+      var view = aiming ? RC.camera.camera : figure;
+      var aim = world.multiply(view.getWorldQuaternion(new THREE.Quaternion()));
+      var center = new THREE.Vector3(0, rig.armR.position.y, 0);
+      var grip = new THREE.Vector3(0.035, 0.135, -0.49 + kick * 0.045).applyQuaternion(aim).add(center);
+      var support = new THREE.Vector3(-0.055, -0.028, 0.008).applyQuaternion(aim).add(grip);
+      var left = rig.palmR.clone();
+      left.x *= -1;
+      reachGrip(rig.armL, rig.elbowL, left, support, -1, blend);
+      reachGrip(rig.armR, rig.elbowR, rig.palmR, grip, 1, blend);
+      var wrist = rig.armR.quaternion.clone().multiply(rig.elbowR.quaternion).invert().multiply(aim);
+      gun.quaternion.slerp(wrist, blend);
+    }
+    /* Rotate about the grip, not the back of the slide. */
+    gun.position.set(0, 0.071, 0.008).multiplyScalar(scale).applyQuaternion(gun.quaternion)
+      .add(rig.palmR).sub(rig.elbowR.position);
   }
 
   function update(dt) {
+    releaseGrip(true);
     ensureInit();
     if (!scene || !state.pos) return;
     if (dt > 0.05) dt = 0.05;
@@ -1637,7 +1695,7 @@ RC.player = (function () {
         rig.legL.rotation.x = swing;
         rig.legR.rotation.x = -swing;
         rig.armL.rotation.x = -swing * 0.7;
-        poseRightArm(swing * 0.7);
+        rig.armR.rotation.x = swing * 0.7;
       }
     }
     if (contactShadow) {
@@ -1655,6 +1713,7 @@ RC.player = (function () {
       });
     }
 
+    if (rig) poseGrip(dt);
     updateFleers(dt);
     syncTouchButton(action());
   }
@@ -1680,7 +1739,7 @@ RC.player = (function () {
     place: place,
     touch: isTouchDevice,
     syncPistolPose: function () {
-      if (state.mode === 'foot' && rig) poseRightArm(0);
+      if (state.mode === 'foot' && rig && !fall) { releaseGrip(); poseGrip(0); }
     },
     get heldPistol() {
       return state.mode === 'foot' && rig && rig.pistol && rig.pistol.visible ? rig.pistol : null;
