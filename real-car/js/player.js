@@ -82,6 +82,11 @@ RC.player = (function () {
   var TURN_RATE = 2.6;         /* rad/s on foot */
   var AIM_TURN = 10;          /* rad/s he turns onto the aim line while aiming */
   var ENTER_RADIUS = 3;        /* m, nearest car enter range */
+  var BODY_RADIUS = 0.3;       /* m he keeps from a wall */
+  var WALL_CUTS = [0.5, 1, 1.5]; /* m above the ground where walls stop him */
+  var WALLED = { hospital: 1, shop: 1, blueHouse: 1, station: 1, clinic: 1, house: 1,
+    airportHangar: 1, 'airport-terminal': 1, 'control-tower': 1, 'cash-and-carry': 1,
+    barn: 1, silo: 1 };
   var EXIT_SIDE = 1.3;         /* m, step out to the driver (left) side */
   var KID_HEIGHT = 1.68;       /* m, casting: the player is a teen */
   var BOUNDS = 1150;           /* m, stay within the ground extents */
@@ -115,6 +120,8 @@ RC.player = (function () {
     running: false,
     car: null                  /* { kind, ... } while driving, else null */
   };
+
+  var buildings = null;        /* what stops him on foot, collected on the first step */
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
@@ -197,6 +204,123 @@ RC.player = (function () {
       }
     }
     return 0;
+  }
+
+  /* ---------- walls ---------- */
+
+  /* Buildings are cut at knee, waist and chest height the first time he
+     comes near one, so he stops at what stands there: walls, posts and
+     closed doors, not at the edge of a roof. Each cut is a line on the
+     ground { ax, az, bx, bz, nx, nz }, n pointing out of the wall. */
+  function cutWalls(building) {
+    var lines = [], seen = {};
+    var p = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    var side = new THREE.Vector3(), edge = new THREE.Vector3();
+    building.updateWorldMatrix(true, true);
+    (building.isLOD ? building.levels[0].object : building).traverse(function (o) {
+      if (!o.isMesh || !o.geometry.attributes.position) return;
+      var at = o.geometry.attributes.position, index = o.geometry.index;
+      var count = index ? index.count : at.count;
+      var both = o.material.side === THREE.DoubleSide;
+      for (var i = 0; i + 2 < count; i += 3) {
+        for (var k = 0; k < 3; k++) {
+          p[k].fromBufferAttribute(at, index ? index.getX(i + k) : i + k).applyMatrix4(o.matrixWorld);
+        }
+        side.subVectors(p[1], p[0]).cross(edge.subVectors(p[2], p[0]));
+        var flat = Math.hypot(side.x, side.z);
+        if (!(flat > 1e-9)) continue;
+        WALL_CUTS.forEach(function (y) {
+          var ends = [];
+          for (var k = 0; k < 3; k++) {
+            var a = p[k], b = p[(k + 1) % 3];
+            if ((a.y > y) === (b.y > y)) continue;
+            var t = (y - a.y) / (b.y - a.y);
+            ends.push(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
+          }
+          if (ends.length < 4) return;
+          var line = ends.concat(side.x / flat, side.z / flat);
+          var key = line.map(function (v) { return Math.round(v * 100); }).join();
+          if (seen[key]) return;
+          seen[key] = true;
+          var cut = { ax: line[0], az: line[1], bx: line[2], bz: line[3], nx: line[4], nz: line[5] };
+          lines.push(cut);
+          if (both) lines.push(Object.assign({}, cut, { nx: -cut.nx, nz: -cut.nz }));
+        });
+      }
+    });
+    return lines;
+  }
+
+  function wallsNear(x, z) {
+    if (!buildings) {
+      var world = scene && scene.getObjectByName('world');
+      if (!world) return [];
+      buildings = world.children.filter(function (o) {
+        return WALLED[o.name] && o.userData.size;
+      }).map(function (o) {
+        var size = o.userData.size;
+        return { mesh: o, reach: Math.hypot(size.x, size.z) / 2 + 3, lines: null };
+      });
+    }
+    var near = [];
+    buildings.forEach(function (b) {
+      if (Math.hypot(b.mesh.position.x - x, b.mesh.position.z - z) > b.reach) return;
+      b.lines = b.lines || cutWalls(b.mesh);
+      b.lines.forEach(function (l) {
+        if (Math.min(l.ax, l.bx) < x + 1 && Math.max(l.ax, l.bx) > x - 1 &&
+            Math.min(l.az, l.bz) < z + 1 && Math.max(l.az, l.bz) > z - 1) near.push(l);
+      });
+    });
+    return near;
+  }
+
+  /* Move (x, z) out to BODY_RADIUS from every wall whose outer side he
+     came from; whoever stands inside a building can walk out of it.
+     Returns how near the nearest of these walls still is. */
+  function pushOut(lines, from, to) {
+    var nearest = Infinity;
+    lines.forEach(function (l) {
+      if ((from.x - l.ax) * l.nx + (from.z - l.az) * l.nz < -1e-4) return;
+      var ex = l.bx - l.ax, ez = l.bz - l.az;
+      var t = clamp(((to.x - l.ax) * ex + (to.z - l.az) * ez) / (ex * ex + ez * ez || 1), 0, 1);
+      var dx = to.x - l.ax - ex * t, dz = to.z - l.az - ez * t, d = Math.hypot(dx, dz);
+      nearest = Math.min(nearest, d);
+      if (d >= BODY_RADIUS) return;
+      if (d < 1e-6) { dx = l.nx; dz = l.nz; }
+      var push = BODY_RADIUS / (d < 1e-6 ? 1 : d) - (d < 1e-6 ? 0 : 1);
+      to.x += dx * push;
+      to.z += dz * push;
+    });
+    return nearest;
+  }
+
+  /* One step from `from` to `pos` that ends at walls and slides along
+     them; changes pos. The four homes keep their own walls and doors. */
+  function stopAtWalls(from, pos) {
+    if (RC.homes) RC.homes.move(from, pos);
+    if (RC.homes && RC.homes.active) return;
+    var length = Math.hypot(pos.x - from.x, pos.z - from.z);
+    var n = Math.max(1, Math.ceil(length / 0.1));
+    var dx = (pos.x - from.x) / n, dz = (pos.z - from.z) / n;
+    var at = { x: from.x, z: from.z }, hit = false;
+    for (var i = 0; i < n; i++) {
+      var lines = wallsNear(at.x, at.z);
+      var to = { x: at.x + dx, z: at.z + dz };
+      if (lines.length) {
+        var before = pushOut(lines, at, { x: at.x, z: at.z }), room = 0;
+        for (var pass = 0; pass < 4 && room < BODY_RADIUS - 0.005; pass++) {
+          room = pushOut(lines, at, to);
+          if (room < BODY_RADIUS) hit = true;
+        }
+        /* a gap too narrow for him: stay, unless this step leads out */
+        if (room < BODY_RADIUS - 0.02 && room <= before) break;
+      }
+      at = to;
+    }
+    if (hit || i < n) {
+      pos.x = at.x;
+      pos.z = at.z;
+    }
   }
 
   function showFigure(on) {
@@ -938,7 +1062,16 @@ RC.player = (function () {
     state.speed = 0;
     state.heading = h;
     if (!state.pos) state.pos = new THREE.Vector3();
-    state.pos.set(cx - Math.cos(h) * EXIT_SIDE, 0, cz + Math.sin(h) * EXIT_SIDE);
+    /* out on the driver's side, or on the other when a wall is there */
+    var door = [-1, 1].map(function (s) {
+      var spot = { x: cx + s * Math.cos(h) * EXIT_SIDE, z: cz - s * Math.sin(h) * EXIT_SIDE };
+      var free = { x: spot.x, z: spot.z };
+      stopAtWalls({ x: cx, z: cz }, free);
+      free.off = Math.hypot(free.x - spot.x, free.z - spot.z);
+      return free;
+    });
+    door = door[0].off > 0.3 && door[1].off < door[0].off ? door[1] : door[0];
+    state.pos.set(door.x, 0, door.z);
     followYaw = faceYaw = null;
     /* stand on the ground where he steps out, no ease-in pop */
     footY = groundAt(state.pos.x, state.pos.z);
@@ -1507,8 +1640,13 @@ RC.player = (function () {
         state.pos.x = fromX;
         state.pos.z = fromZ;
         state.speed = pace = 0;
-      } else RC.homes.move({ x: fromX, z: fromZ }, state.pos);
+      }
     }
+    if (!RC.homes || !RC.homes.busy) stopAtWalls({ x: fromX, z: fromZ }, state.pos);
+    /* his legs go as fast as he gets on: still, face to a wall */
+    var gone = dt > 0 ? Math.hypot(state.pos.x - fromX, state.pos.z - fromZ) / dt : 0;
+    if (gone < 0.3) state.speed = clamp(state.speed, -gone, gone);
+    pace = Math.min(pace, gone);
 
     /* stand on the ground under his feet — pavement, kerbs — eased
        over a few frames so stepping on and off a kerb does not pop */
