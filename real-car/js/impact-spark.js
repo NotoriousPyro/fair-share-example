@@ -152,17 +152,22 @@ RC.impactSpark = (function () {
     group.position.copy(point).addScaledVector(normal, 0.05);
     group.userData.weaponEffect = true;
 
-    var positions = new Float32Array(PARTICLE_COUNT * 3);
-    var colors = new Float32Array(PARTICLE_COUNT * 4);
-    var geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4));
-    var points = new THREE.Points(geometry, pointsMaterial);
-    points.name = 'impact-spark-particles';
-    points.frustumCulled = false;
-    points.userData.weaponEffect = true;
-    points.raycast = function () {};
-    group.add(points);
+    /* the flash marks the hit; the flying sparks are the particles */
+    var count = RC.effectsQuality ? RC.effectsQuality.count(PARTICLE_COUNT) : PARTICLE_COUNT;
+    var points = null;
+    if (count) {
+      var positions = new Float32Array(count * 3);
+      var colors = new Float32Array(count * 4);
+      var geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4));
+      points = new THREE.Points(geometry, pointsMaterial);
+      points.name = 'impact-spark-particles';
+      points.frustumCulled = false;
+      points.userData.weaponEffect = true;
+      points.raycast = function () {};
+      group.add(points);
+    }
 
     var flash = new THREE.Mesh(flashGeometry(), flashMaterial);
     flash.name = 'impact-spark-flash';
@@ -179,7 +184,7 @@ RC.impactSpark = (function () {
     tangent.normalize();
     var bitangent = normal.clone().cross(tangent).normalize();
     var parts = [];
-    for (var i = 0; i < PARTICLE_COUNT; i++) {
+    for (var i = 0; i < count; i++) {
       var angle = rnd() * TAU;
       var radial = rnd() * 0.85;
       var direction = normal.clone().multiplyScalar(0.55 + rnd() * 0.45)
@@ -207,6 +212,11 @@ RC.impactSpark = (function () {
   }
 
   function stepBurst(burst, t) {
+    if (burst.points) stepPoints(burst, t);
+    stepFlash(burst, t);
+  }
+
+  function stepPoints(burst, t) {
     var positions = burst.points.geometry.attributes.position;
     var colors = burst.points.geometry.attributes.color;
     for (var i = 0; i < burst.parts.length; i++) {
@@ -226,7 +236,9 @@ RC.impactSpark = (function () {
     }
     positions.needsUpdate = true;
     colors.needsUpdate = true;
+  }
 
+  function stepFlash(burst, t) {
     var flashLeft = Math.max(0, 1 - t / FLASH_TIME);
     burst.flash.visible = flashLeft > 0;
     var flashColors = burst.flash.geometry.attributes.color;
@@ -238,7 +250,7 @@ RC.impactSpark = (function () {
 
   function disposeBurst(burst) {
     if (burst.group.parent) burst.group.parent.remove(burst.group);
-    burst.points.geometry.dispose();
+    if (burst.points) burst.points.geometry.dispose();
     burst.flash.geometry.dispose();
   }
 
