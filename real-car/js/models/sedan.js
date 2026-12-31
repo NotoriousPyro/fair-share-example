@@ -792,7 +792,7 @@
     '#endif',
     'vec3 road = horizon * vec3(0.11, 0.1, 0.09);',
     'vec3 sky = horizon * mix(vec3(1.55), vec3(0.19, 0.44, 0.86), smoothstep(0.0, 0.85, ray.y));',
-    'vec3 env = mix(road, sky, smoothstep(-0.06, 0.12, ray.y));'
+    'vec3 env = mix(road, sky, smoothstep(-0.06, 0.12, ray.y) * smoothstep(0.0, 0.12, dot(eye, normal)));'
   ].join('\n') + '\n';
 
   function playerPaint(shader) {
