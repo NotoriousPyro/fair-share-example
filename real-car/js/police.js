@@ -3543,6 +3543,12 @@ RC.police = (function () {
         RC.police.report('personHarm', { victim: 'officer', x: f.x, z: f.z });
         continue;
       }
+      if (f.melee) {             /* in a fight: melee.js moves him */
+        f.melee(f, dt);
+        f.pistol.userData.flash.visible = false;
+        placeFoot(f, dt);
+        continue;
+      }
       var balance = RC.pedestrians.balance;
       if (st && Math.abs(st.speed) > 0.5 && inPlayerCar(f.x, f.z, 0.2)) {
         var sign = st.speed < 0 ? 1 : -1;
@@ -3725,6 +3731,7 @@ RC.police = (function () {
     threatActive: threatActive,
     layDown: layDown,
     takeCruiser: takeCruiser, contest: contest, free: free,
+    strikeOfficer: function (f, dx, dz) { tipFootOfficer(f, dx, dz, 0.8); },
     /* block cars stand outside the traffic list; the player can take them */
     get footOfficers() { return footOfficers; },
     get roadblocks() { return roadblocks; },

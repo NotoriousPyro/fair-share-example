@@ -946,7 +946,8 @@ RC.weapons = (function () {
       return;
     }
     lockAsked = false;
-    if (mouseLocked()) {
+    /* on foot the view may hold the mouse for looking around: leave it */
+    if (mouseLocked() && !(RC.camera && RC.camera.keepsMouse && RC.camera.keepsMouse())) {
       lockLeaving = true;
       document.exitPointerLock();
     }
@@ -990,7 +991,8 @@ RC.weapons = (function () {
       if ((pressed & 2) && e.target === canvas) { aimHeld = true; downInfo = null; }
       if (released & 2) aimHeld = false;
       if ((pressed | released) & 2) syncAimLock();
-      if ((pressed & 1) && e.target === canvas) {
+      if ((pressed & 1) && e.target === canvas &&
+          !(RC.camera && RC.camera.takingPress && RC.camera.takingPress())) {
         downInfo = { id: e.pointerId, x: e.clientX, y: e.clientY, t: nowMs() };
       }
       if (released & 1) {
@@ -1006,6 +1008,8 @@ RC.weapons = (function () {
             nowMs() - d.t > CLICK_TIME_MS)) return;
         var r = canvas.getBoundingClientRect();
         if (!r.width || !r.height) return;
+        /* a captured mouse has no place on the screen: the middle of it */
+        if (mouseLocked()) { fireInput(0, 0); return; }
         fireInput(((e.clientX - r.left) / r.width) * 2 - 1,
                   -((e.clientY - r.top) / r.height) * 2 + 1);
       }
@@ -1707,6 +1711,7 @@ RC.weapons = (function () {
     canAct: canAct,
     cancelFire: cancelFire,
     playerBlastHarm: playerBlastHarm,
-    playerShotHarm: playerShotHarm
+    playerShotHarm: playerShotHarm,
+    reportPersonHarm: reportPersonHarm
   };
 })();
