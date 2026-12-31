@@ -2,7 +2,7 @@
    shader warm-up so a passing car never changes the light count. */
 RC.emergencyLighting = (function () {
   'use strict';
-  var beams = [], mounts = new WeakMap(), range = 19;
+  var beams = [], mounts = new WeakMap(), range = 19, budget = 2;
   var nearest, second, nearD, nextD;
   var forward = new THREE.Vector3(), side = new THREE.Vector3();
 
@@ -17,6 +17,40 @@ RC.emergencyLighting = (function () {
       scene.add(lamp, lamp.target);
       beams.push(lamp);
     }
+    /* A hidden lamp costs no lighting pass at all. app.js builds the
+       shaders for every number of lamps while loading (eachCount), so
+       changing it in play, by hand or by itself, only swaps programs. */
+    if (RC.effectsQuality) RC.effectsQuality.onChange(function (q) {
+      budget = q.spill === 2 ? beams.length : q.spill;
+      show(budget);
+    });
+  }
+
+  function show(count) {
+    beams.forEach(function (lamp, n) {
+      lamp.visible = n < count;
+      if (n >= count) lamp.intensity = 0;
+    });
+  }
+
+  /* Run work() with the scene lit as by each number of lamps that is not
+     the present one, for compiling its shaders. */
+  function eachCount(work) {
+    var was = beams.map(function (lamp) { return lamp.visible; });
+    var now = was.filter(Boolean).length;
+    for (var count = 0; count <= beams.length; count++) {
+      if (count === now) continue;
+      beams.forEach(function (lamp, n) { lamp.visible = n < count; });
+      work(count);
+    }
+    beams.forEach(function (lamp, n) { lamp.visible = was[n]; });
+  }
+
+  function withCount(count, work) {
+    var was = beams.map(function (lamp) { return lamp.visible; });
+    beams.forEach(function (lamp, n) { lamp.visible = n < count; });
+    work();
+    beams.forEach(function (lamp, n) { lamp.visible = was[n]; });
   }
 
   function clear() {
@@ -83,6 +117,7 @@ RC.emergencyLighting = (function () {
   }
 
   function update() {
+    if (!budget) return;
     clear();
     nearest = second = null;
     nearD = nextD = 46 * 46;
@@ -95,16 +130,18 @@ RC.emergencyLighting = (function () {
     var phase = RC.daycycle.phase;
     var dark = (phase.from === 'night' ? 1 - phase.blend : 0) +
       (phase.to === 'night' ? phase.blend : 0);
+    var two = beams.length > 1 && budget > 1;
     var split = second && nextD < nearD + 180;
-    var sign = beams.length === 2 && !split ? -1 :
+    var sign = two && !split ? -1 :
       emitter(nearest).name.indexOf('red') >= 0 ? -1 : 1;
     cast(beams[0], nearest, sign, dark);
-    if (beams.length > 1) {
+    if (two) {
       if (split) {
         cast(beams[1], second, emitter(second).name.indexOf('red') >= 0 ? -1 : 1, dark);
       } else cast(beams[1], nearest, -sign, dark);
     }
   }
 
-  return { init: init, clear: clear, update: update };
+  return { init: init, clear: clear, update: update, eachCount: eachCount, withCount: withCount,
+    get count() { return beams.length; } };
 })();
