@@ -35,7 +35,8 @@ while you play.
 Type the address into the web browser, on the host computer too. No app and no
 QR code needed.
 
-- Easiest to type: `http://realcar.local:8750/`
+- Easiest to type: the name the host window shows, usually
+  `http://realcar.local:8750/`
 - If that does not open, type the number address from the host window.
 - If the window shows another number after the last colon (such as `8751`),
   use that one.
@@ -48,6 +49,8 @@ QR code needed.
    the first player's name.
 3. **First player:** press **Let in**. If you are already driving, open
    **Pause** (on a phone: **More** first), then **Play with friends**.
+4. **Everybody:** press **Close**, then **Resume** if the pause menu shows, and
+   drive.
 
 ## Leaving
 
@@ -63,7 +66,9 @@ QR code needed.
 - **The window shows more than one address**, or one that nobody can open:
   close it and start it again with the address of your home network, for
   example `./real-car-host-linux-x64 --address 192.168.1.20`
-  (Windows: `real-car-host-win-x64.exe --address 192.168.1.20`).
+  On Windows, open the folder with the file, type `cmd` in the folder's
+  address bar, press Enter, then type
+  `real-car-host-win-x64.exe --address 192.168.1.20`.
 - **"Could not connect":** some guest, school and hotel networks stop devices
   from reaching each other. Use your home network.
 
