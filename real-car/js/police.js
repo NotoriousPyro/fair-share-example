@@ -2954,16 +2954,16 @@ RC.police = (function () {
      driver back into traffic. Parked cars may have no traffic record. */
   var taken = null;
 
-  function drivenCruiser() {
+  function drivenEmergency() {
     var ps = RC.player && RC.player.state;
     var mesh = ps && ps.mode === 'driving' && ps.car && ps.car.mesh;
-    if (!mesh || !mesh.parent || mesh.name !== 'police-cruiser' ||
+    if (!mesh || !mesh.parent || !(mesh.userData.lightbar || mesh.userData.beacons) ||
         (RC.car.health && RC.car.health.state(mesh) !== 'ok')) return null;
     return mesh;
   }
 
   function playerSirenSource() {
-    var mesh = drivenCruiser();
+    var mesh = drivenEmergency();
     if (!mesh || !mesh.userData.sirenActive) return null;
     return taken && taken.mesh === mesh ? taken : mesh;
   }
@@ -2971,12 +2971,12 @@ RC.police = (function () {
   function playerSiren() { return !!playerSirenSource(); }
 
   function signal(mesh, phase, active) {
-    var bar = mesh.userData.lightbar;
-    if (!bar || !bar.red || !bar.blue) return;
+    var bar = mesh.userData.lightbar, pair = mesh.userData.beacons;
+    if (!bar && !pair) return;
     var red = ((time * 3 + phase) % 1) < 0.5;
-    bar.red.emissiveIntensity = active && red ? 1.5 : 0.05;
-    bar.blue.emissiveIntensity = active && !red ? 1.5 : 0.05;
-    updatePoliceGlow(mesh, red, active);
+    (bar ? bar.red : pair[0]).emissiveIntensity = active && red ? 1.5 : 0.05;
+    (bar ? bar.blue : pair[1]).emissiveIntensity = active && !red ? 1.5 : 0.05;
+    if (mesh.name === 'police-cruiser') updatePoliceGlow(mesh, red, active);
   }
 
   function releaseSignal() {
@@ -2987,7 +2987,7 @@ RC.police = (function () {
   }
 
   function syncDriver() {
-    var mesh = drivenCruiser();
+    var mesh = drivenEmergency();
     if (taken && taken.mesh !== mesh) releaseSignal();
     if (mesh && !taken) taken = { mesh: mesh, phase: 0 };
     return mesh;
