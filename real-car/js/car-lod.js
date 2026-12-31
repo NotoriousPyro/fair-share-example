@@ -168,6 +168,7 @@ RC.carLod = (function () {
   /* The color the packed body renders with: its footprint texel
    * average times the material color (the tint, for painted cars). */
   function bodyColor(group) {
+    if (group.userData.paint) return group.userData.paint;   /* built in code */
     var best = largestTextured(group);
     if (!best) return null;
     var avg = footAverage(best);
@@ -600,8 +601,8 @@ RC.carLod = (function () {
           b.mesh.setMatrixAt(b.mesh.count++, p.mesh.matrixWorld);
           p.mesh.visible = false;
           b.shown = true;
-          /* mirror the car's own brake response onto the shared batch */
-          if (p.mesh.name === 'body-paint') b.mesh.material.emissiveIntensity = mat.emissiveIntensity;
+          /* mirror the car's own lamps onto the shared batch */
+          if (mat.emissive) b.mesh.material.emissiveIntensity = mat.emissiveIntensity;
         }
       }
     }
