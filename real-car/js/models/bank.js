@@ -331,8 +331,13 @@ RC.models.bank = (function () {
       /* the queue rope, the cabinets and the plant pots */
       block(2.3, 2.5, 0.26, 3.14), block(0.92, 3.28, back + T, back + T + 0.58),
       block(W / 2 - 1.06, W / 2 - 0.54, front - 1.16, front - 0.64),
-      block(-W / 2 + 0.54, -W / 2 + 1.06, front - 1.16, front - 0.64)
-    ];
+      block(-W / 2 + 0.54, -W / 2 + 1.06, front - 1.16, front - 0.64),
+      /* the manager's chair, the money shelves in the vault */
+      block(4.12, 4.68, -4.75, -4.65), block(-6.05, -3.95, back + T, back + T + 0.62)
+    ].concat(tellers.map(function (at) {
+      /* a teller's chair by its back only, so one still gets along the counter */
+      return block(at - 0.24, at + 0.24, COUNTER - 1.36, COUNTER - 1.2);
+    }));
     var shut = block(gap0, gap1, wall - 0.15, wall + 0.15);
 
     root.userData.size = { x: W, z: D, height: H + 0.5 };
