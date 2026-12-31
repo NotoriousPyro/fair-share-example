@@ -162,8 +162,17 @@ RC.policeSight = (function () {
         c = { unit: v, eye: new THREE.Vector3(), lastSeen: null, seenAt: -Infinity, glimpse: -Infinity };
         memory.set(v, c);
       }
-      locate(c, root, out ? fireRig : v.rig, out || v.onFoot);
-      c.range = range;
+      if (v.air) {
+        /* from above it looks all round, further than a man on the road */
+        c.eye.copy(root.position).y += 0.4;
+        c.source = root;
+        c.yaw = 0;
+        c.halfAngle = Math.PI;
+        c.range = (RC.daycycle.isNight() ? 90 : 150) * (pose ? 1 - 0.35 * pose.amount : 1);
+      } else {
+        locate(c, root, out ? fireRig : v.rig, out || v.onFoot);
+        c.range = range;
+      }
       var sample = target;
       c.ignore = car;
       c.arc = c.blocks = null;
