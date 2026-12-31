@@ -1752,7 +1752,22 @@ RC.car = (function () {
     var size = obj.userData.size;
     var wall = (facesZ ? size.z : size.x) / 2, end = (facesZ ? size.x : size.z) / 2;
     var mid = clamp(facesZ ? at.x : at.z, -end, end);
-    var seen = {};
+    var seen = {}, from = 3;
+    /* A home has a porch in front of its wall, and its walls need not stand
+       at the edge of its size: take the wall from the plan, and look from
+       inside the porch. A wall the car did not reach gets no mark. */
+    if (obj.userData.plan) {
+      var side0 = facesZ ? out.z : out.x, best = -Infinity;
+      obj.userData.plan.outline.forEach(function (c, i, all) {
+        var e = all[(i + 1) % all.length], k = facesZ ? 1 : 0, m = 1 - k;
+        if (c[k] === e[k] && mid >= Math.min(c[m], e[m]) && mid <= Math.max(c[m], e[m])) {
+          best = Math.max(best, c[k] * side0);
+        }
+      });
+      if (Math.abs(best - wall) > 0.5) return null;
+      wall = best;
+      from = 1;
+    }
 
     function place(along, y, off) {
       return new THREE.Vector3(facesZ ? along : out.x * (wall + off), y,
@@ -1761,12 +1776,12 @@ RC.car = (function () {
     function solid(along, y) {
       var key = Math.round(along * 100) + ',' + Math.round(y * 100);
       if (key in seen) return seen[key];
-      crashRay.set(place(along, y, 3),
+      crashRay.set(place(along, y, from),
         out.clone().negate().transformDirection(obj.matrixWorld));
       crashRay.near = 0;
-      crashRay.far = 3.04;
+      crashRay.far = from + 0.04;
       var h = crashRay.intersectObject(body, true)[0];
-      var ok = !!h && h.distance > 2.96;
+      var ok = !!h && h.distance > from - 0.04;
       if (ok) {
         var m = h.object.material;
         var map = (Array.isArray(m) ? m[h.face.materialIndex] : m).map;
