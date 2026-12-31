@@ -1,0 +1,111 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+/* the host's end of a game, with the town around it made of stand-ins */
+function game() {
+  const on = {}, types = {}, sent = [], placed = {}, feet = {}, listen = {};
+  const vec = (x = 0, y = 0, z = 0) => ({ x, y, z, set(a, b, c) { this.x = a; this.y = b; this.z = c; return this; },
+    clone() { return vec(this.x, this.y, this.z); }, copy(o) { return this.set(o.x, o.y, o.z); } });
+  const mesh = () => ({ name: 'traffic-sedan', userData: {}, position: vec(), rotation: { y: 0 } });
+  let time = 0, mode = 'foot', dead = null;
+  const player = { state: { get mode() { return mode; }, pos: vec(), heading: 0, car: null },
+    ride() { mode = 'passenger'; }, unride(at) { mode = 'foot'; this.state.pos.x = at.x; this.state.pos.z = at.z; },
+    stopAtWalls() {}, touch: () => false };
+  const RC = {
+    lan: { role: 'host', id: 1, on: (t, f) => { on[t] = f; }, define: (t, s) => { types[t] = s; },
+      send: (t, d, to) => sent.push([t, JSON.parse(JSON.stringify(d)), to]) },
+    player,
+    lanMotion: { player: id => feet[id], ride() {}, place: (id, x, z) => { placed[id] = { x, z }; } },
+    car: { mesh: mesh(), state: { pos: vec(), heading: 0 }, addDynamicStatic() {}, removeDynamicStatic() {}, reset() {} },
+    core: { scene: { add() {}, remove() {} } },
+    traffic: { vehicles: [], build: mesh, removeVehicle() {} },
+    camera: { setMode() {}, snap() {}, update() {} },
+    carFirefx: { explode: () => ({ group: {} }), remove() {} },
+    audio: { explosion() {} },
+    hud: { flash() {} },
+    app: { getState: () => 'play', die: at => { dead = at; } }
+  };
+  const context = { window: { RC, addEventListener: (t, f) => { listen[t] = f; } }, RC,
+    performance: { now: () => time }, THREE: { Vector3: function (x, y, z) { return vec(x, y, z); } } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/lan/vehicles.js'), 'utf8'), context);
+  RC.lanVehicles = context.window.RC.lanVehicles;
+  RC.lanVehicles.init();
+  const car = (x, driven = 1) => [0, 0, x * 100, 0, 0, 0, driven, 0, x * 100 + 160, 0];
+  return { RC, on, types, sent, placed, feet, listen, car, player,
+    drive(from, x, driven) { time += 100; on.car(car(x, driven), from); },
+    last: type => sent.filter(m => m[0] === type).pop(), dead: () => dead };
+}
+
+test('two guests asking for one car get different seats, and the host checks moves', () => {
+  const g = game();
+  g.feet[2] = { x: 10, z: 0 };
+  g.drive(2, 10);
+  g.feet[3] = { x: 12, z: 0 };
+  g.feet[4] = { x: 60, z: 0 };
+  g.on.ride([2, 1200, 0], 3);
+  g.on.ride([2, 6000, 0], 4);                         /* too far away */
+  g.player.state.pos.x = 11;
+  assert.ok(g.RC.lanVehicles.reach(g.player.state.pos));
+  g.RC.lanVehicles.reach(g.player.state.pos).run();
+  assert.deepStrictEqual(g.last('seats')[1], [[3, 2, 1], [1, 2, 2]]);
+  assert.strictEqual(g.player.state.mode, 'passenger');
+
+  g.drive(2, 500);                                    /* no car goes that far in 0.1 s */
+  assert.deepStrictEqual(g.last('fix'), ['fix', [1000, 0, 0], 2]);
+  g.drive(2, 13);
+  assert.strictEqual(g.last('drive')[1][3], 1300);
+
+  g.on.leave(3);                                      /* a passenger drops out */
+  assert.deepStrictEqual(g.last('seats')[1], [[1, 2, 2]]);
+  g.on.leave(2);                                      /* and then the driver */
+  assert.deepStrictEqual(g.last('seats')[1], []);
+  assert.strictEqual(g.player.state.mode, 'foot');
+});
+
+test('a car that blows up kills who sits in it, once', () => {
+  const g = game();
+  g.feet[2] = { x: 0, z: 0 };
+  g.drive(2, 0);
+  g.player.state.pos.x = 1;
+  g.RC.lanVehicles.reach(g.player.state.pos).run();
+  g.on.boom(3, 3);                                    /* not their car */
+  assert.strictEqual(g.dead(), null);
+  g.on.boom(2, 2);
+  assert.ok(g.dead());
+  assert.strictEqual(g.sent.filter(m => m[0] === 'boom').length, 1);
+  assert.deepStrictEqual(g.last('seats')[1], []);
+});
+
+test('only well formed messages are taken', () => {
+  const g = game();
+  assert.ok(g.types.car.valid(g.car(5)));
+  assert.strictEqual(g.types.car.valid([9, 0, 0, 0, 0, 0, 1, 0, 0, 0]), null);
+  assert.strictEqual(g.types.ride.valid([7, 0, 0]), null);
+  assert.strictEqual(g.types.seats.valid([[1, 2]]), null);
+});
+
+test('a car reported parked leaves its owner where he stands; stepping out puts him there', () => {
+  const g = game();
+  g.drive(2, 20, 0);
+  assert.strictEqual(g.placed[2], undefined);
+  g.feet[2] = { x: 20, z: 0 };
+  g.drive(2, 20);
+  g.drive(2, 20, 0);
+  assert.deepStrictEqual(g.placed[2], { x: 21.6, z: 0 });
+});
+
+test('a passenger is offered nothing that only a driver or walker can do', () => {
+  const read = file => require('node:fs').readFileSync(require.resolve('../' + file), 'utf8');
+  const context = { RC: {} };
+  context.window = context;
+  require('node:vm').runInNewContext(read('js/heavy-weapons.js'), context);
+  const near = { near: 1, carried: false, held: false, foot: false, since: 0, touch: false, enterKey: 'F' };
+  assert.match(context.RC.launcherGuide.hint(near), /press F/);
+  assert.strictEqual(context.RC.launcherGuide.hint({ ...near, passenger: true }), '');
+  assert.match(read('css/style.css'), /body\.passenger :is\([^)]*#btn-gas/);
+  assert.match(read('js/hud.js'), /toggle\('passenger'/);
+});

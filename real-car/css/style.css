@@ -728,6 +728,10 @@ body.on-foot #btn-left,
 body.on-foot #btn-right,
 body.on-foot #btn-brake,
 body.on-foot #btn-gas { display: none; }
+/* a passenger in a friend's car has nothing to drive with */
+body.passenger :is(#btn-left, #btn-right, #btn-brake, #btn-gas, #btn-handbrake, #btn-horn) {
+  display: none !important;
+}
 .walk-stick {
   display: none;
   position: fixed;

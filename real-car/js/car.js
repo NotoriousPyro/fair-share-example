@@ -2955,7 +2955,8 @@ RC.car = (function () {
   }
 
   function damageHealth(root, amount, chain) {
-    if (!(amount > 0) || !root) return;
+    /* another player's car: its own machine says when it breaks */
+    if (!(amount > 0) || !root || root.userData.lanGhost) return;
     amount *= root.userData.armour || 1;
     var e = healthEntry(root, true);
     if (!e || e.state !== 'ok') return;   /* burning and burnt cars take no more */
