@@ -51,7 +51,12 @@ RC.homes = (function () {
     /* the outer walls as boxes; the farmhouse has a wing beside its porch */
     var walls = o.length === 4 ? [box(o[3], o[1])] : [box(o[5], o[1]), box([o[2][0], o[4][1]], o[3])];
     shell.updateMatrixWorld(true);
-    list.push({ id: id, kind: kind, shell: shell, inside: null, front: plan.front, walls: walls });
+    /* posts and recess walls beside a front door, indoors or out */
+    var jambs = (shell.userData.jambs || []).map(function (j) {
+      return { x0: j.x0, z0: j.z0, x1: j.x1, z1: j.z1, top: 3 };
+    });
+    list.push({ id: id, kind: kind, shell: shell, inside: null, front: plan.front, walls: walls,
+      jambs: jambs });
     if (RC.models.houseMarker && shell.userData.door) {
       var sign = RC.models.houseMarker();
       shell.userData.door.add(sign);
@@ -491,8 +496,8 @@ RC.homes = (function () {
     /* the walls of the room have the doorway in them */
     if (walking && walking !== home) reset();
     function solids() {
-      return !home.inside ? home.walls :
-        data(home).colliders.filter(function (c) { return !c.stairs; });
+      return (!home.inside ? home.walls :
+        data(home).colliders.filter(function (c) { return !c.stairs; })).concat(home.jambs);
     }
     var boxes = solids();
     var a = toHome(home, from.x, from.z), b = toHome(home, pos.x, pos.z);

@@ -291,6 +291,12 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
               url('town.webp') center / cover no-repeat;
 }
 .controls-overlay { z-index: 30; }
+.lan-overlay { z-index: 45; }
+.lan-overlay .menu-box { overflow-y: auto; }
+.lan-overlay .menu-box > *, .lan-part > * { flex-shrink: 0; }
+.lan-part { display: flex; flex-direction: column; gap: 10px; }
+.lan-code { width: 100%; resize: none; font: 11px monospace; word-break: break-all; padding: 6px;
+  border-radius: 8px; border: 1px solid #4a5b68; background: #0d1823; color: #dfe8f0; -webkit-user-select: text; user-select: text; }
 .pause-overlay { z-index: 40; }
 .menu-box {
   background: rgba(9, 17, 27, 0.97);

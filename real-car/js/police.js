@@ -310,6 +310,7 @@ RC.police = (function () {
   /* Nobody outruns a cruiser on foot: a runner can be caught too. */
   function catchable() {
     if (RC.homes && RC.homes.active) return false;   /* nobody follows him indoors */
+    if (RC.armyBunker.inside(playerPos())) return false;
     return onFoot() || playerSpeed() * 3.6 <= CATCH_KMH;
   }
 
