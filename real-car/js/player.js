@@ -217,7 +217,10 @@ RC.player = (function () {
     var p = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
     var side = new THREE.Vector3(), edge = new THREE.Vector3();
     building.updateWorldMatrix(true, true);
-    (building.isLOD ? building.levels[0].object : building).traverse(function (o) {
+    var drawn = [building.isLOD ? building.levels[0].object : building];
+    var ruin = building.isLOD && building.getObjectByName('ruin');
+    if (ruin) drawn.push(ruin);
+    drawn.forEach(function (part) { part.traverse(function (o) {
       if (o.userData.lightOverlay) return;
       if (!o.isMesh || !o.geometry.attributes.position) return;
       if (!o.isInstancedMesh) return cutMesh(o, o.matrixWorld);
@@ -226,7 +229,7 @@ RC.player = (function () {
         o.getMatrixAt(n, matrix);
         cutMesh(o, matrix.premultiply(o.matrixWorld));
       }
-    });
+    }); });
     function cutMesh(o, matrix) {
       var at = o.geometry.attributes.position, index = o.geometry.index;
       var count = index ? index.count : at.count;
@@ -266,7 +269,7 @@ RC.player = (function () {
       var world = scene && scene.getObjectByName('world');
       if (!world) return [];
       buildings = world.children.filter(function (o) {
-        return WALLED[o.name] && o.userData.size;
+        return (WALLED[o.name] || o.name === 'home') && o.userData.size;
       }).map(function (o) {
         var size = o.userData.size;
         return { mesh: o, reach: Math.hypot(size.x, size.z) / 2 + 3, lines: null };
@@ -275,6 +278,13 @@ RC.player = (function () {
     var near = [];
     buildings.forEach(function (b) {
       if (Math.hypot(b.mesh.position.x - x, b.mesh.position.z - z) > b.reach) return;
+      var damage = RC.buildingDamage;
+      /* a whole home's walls are RC.homes' business */
+      if (b.mesh.name === 'home' && !(damage && damage.fallen(b.mesh))) return;
+      if (b.stamp !== b.mesh.userData.damageStamp) {
+        b.stamp = b.mesh.userData.damageStamp;
+        b.lines = null;
+      }
       b.lines = b.lines || cutWalls(b.mesh);
       b.lines.forEach(function (l) {
         if (Math.min(l.ax, l.bx) < x + 1 && Math.max(l.ax, l.bx) > x - 1 &&

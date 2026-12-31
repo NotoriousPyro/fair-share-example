@@ -488,6 +488,7 @@ RC.app = (function () {
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
+      if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
@@ -576,6 +577,7 @@ RC.app = (function () {
       RC.camera.update(dt, RC.car.state);
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
+      if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       RC.hud.update(RC.car.state);
     }

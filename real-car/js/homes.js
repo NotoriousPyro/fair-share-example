@@ -64,6 +64,8 @@ RC.homes = (function () {
 
   function nearest(x, z, far) {
     for (var i = 0; i < list.length; i++) {
+      /* a home that has partly come down has no door or rooms left to use */
+      if (RC.buildingDamage && RC.buildingDamage.fallen(list[i].shell)) continue;
       var p = list[i].shell.position;
       if (Math.abs(p.x - x) < far && Math.abs(p.z - z) < far) return list[i];
     }
