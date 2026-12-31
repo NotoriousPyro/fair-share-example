@@ -51,7 +51,7 @@
  *     from the centerline) and the base stays on the paved verge;
  *   - highway guardrails at x=400+/-8.5 except the west-side ramp merge
  *     zones (sec.5), overhead sign gantries at z=-150/+150 with the
- *     pinned texts (sec.5), median light poles every 60 m (sec.5),
+ *     pinned texts (sec.5), highway light poles every 60 m (sec.5),
  *     "road closed" barriers across the carriageway at z=+/-570 (sec.1);
  *   - parked cars in the street-class parking lanes: placed from
  *     RC.data.parkedCars when that data file is loaded (the police
