@@ -981,6 +981,9 @@ RC.weapons = (function () {
        not shoot. */
     var prevButtons = 0;
     function buttonEdges(e) {
+      /* A pedal or stick finger never releases a tap on the scene. */
+      if (e.pointerType === 'touch' && (e.target !== canvas ||
+          (downInfo && e.pointerId !== downInfo.id))) return;
       var buttons = e.buttons || 0;
       /* this event means that none was down before */
       if (e.type === 'pointerdown') prevButtons = 0;
@@ -1021,7 +1024,6 @@ RC.weapons = (function () {
     window.addEventListener('pointerup', buttonEdges);
     /* a lost window ends the aim hold; a button still held then does not
        start it again, only a new press does */
-    window.addEventListener('blur', cancelFire);
     canvas.addEventListener('pointercancel', cancelFire);
     document.addEventListener('pointerlockchange', onLockChange);
   }
@@ -1103,6 +1105,7 @@ RC.weapons = (function () {
   function tapAction(button, act) {
     var start;
     button.addEventListener('pointerdown', function () { start = combat.revision; });
+    button.addEventListener('pointercancel', function () { start = null; });
     button.addEventListener('click', function (e) {
       if (canAct() && (!e.detail || start === combat.revision)) act();
     });
