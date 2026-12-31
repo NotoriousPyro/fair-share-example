@@ -9,6 +9,8 @@
  *                  there (floor or bedding), measured like y. The caller
  *                  moves the figure; y may change as gently as it likes, the
  *                  hips follow the shoes, not the root
+ *                  keep(spot, dx, dz), optional, may move spot.x/z so that
+ *                  the shoe from spot-0.6d to spot+d stays clear of anything
  *   step.active    the legs are (still partly) posed here
  *   step.feet      two of { x, y, z, load } while active, under the soles;
  *                  load is 0 in the air (for bed-support.js update)
@@ -47,7 +49,7 @@ RC.models.bedStep = (function () {
       return { x: 0, y: 0, z: 0, yaw: 0, t: 1, from: null, to: null, pitch: 0, load: 0 };
     });
     var weight = 0, hipAt = 0, started = false, last = 1;
-    var px = 0, pz = 0, vx = 0, vz = 0;
+    var px = 0, pz = 0, vx = 0, vz = 0, keep = null;
     var api = { active: false, feet: feet, step: step, reset: reset };
 
     function reset() { weight = 0; started = false; api.active = false; }
@@ -61,6 +63,21 @@ RC.models.bedStep = (function () {
       };
     }
 
+    /* a sole rests on the highest of what is under it, but not on the bed
+       it only touches with a toe from the floor */
+    function rest(x, z, yaw, surface) {
+      var fx = -Math.sin(yaw) * SHOE, fz = -Math.cos(yaw) * SHOE;
+      var mid = surface(x, z), y = mid;
+      [surface(x + fx, z + fz), surface(x - fx * 0.6, z - fz * 0.6)].forEach(function (end) {
+        if (end - mid < 0.2) y = Math.max(y, end);
+      });
+      return y;
+    }
+
+    function clear(spot, yaw) {
+      if (keep) keep(spot, -Math.sin(yaw) * SHOE, -Math.cos(yaw) * SHOE);
+    }
+
     /* a whole sole on one level, not across the edge of the mattress */
     function footing(spot, yaw, surface) {
       var fx = -Math.sin(yaw), fz = -Math.cos(yaw);
@@ -72,7 +89,8 @@ RC.models.bedStep = (function () {
         spot.x += fx * way * 0.09;
         spot.z += fz * way * 0.09;
       }
-      spot.y = surface(spot.x, spot.z);
+      clear(spot, yaw);
+      spot.y = rest(spot.x, spot.z, yaw, surface);
       return spot;
     }
 
@@ -97,7 +115,7 @@ RC.models.bedStep = (function () {
       feet.forEach(function (f) {
         if (f.t >= 1) {
           /* the bedding gives under him */
-          f.y = surface(f.x, f.z);
+          f.y = rest(f.x, f.z, f.yaw, surface);
           f.load = 1;
           return;
         }
@@ -211,8 +229,9 @@ RC.models.bedStep = (function () {
       spine.position.y = mix(spineWas, spine.position.y, weight);
     }
 
-    function step(dt, x, y, z, yaw, surface) {
+    function step(dt, x, y, z, yaw, surface, clearOf) {
       if (!(dt > 0)) return;
+      keep = clearOf;
       if (Math.hypot(x - px, z - pz) > 1.5) { reset(); vx = vz = 0; px = x; pz = z; }
       var k = 1 - Math.exp(-12 * dt);
       vx += ((x - px) / dt - vx) * k;
@@ -235,7 +254,9 @@ RC.models.bedStep = (function () {
         /* take the shoes over from where the walk has them */
         legs.forEach(function (leg, i) {
           var f = feet[i];
-          f.x = leg.x; f.z = leg.z; f.yaw = leg.yaw; f.y = surface(leg.x, leg.z);
+          f.x = leg.x; f.z = leg.z; f.yaw = leg.yaw;
+          clear(f, f.yaw);
+          f.y = rest(f.x, f.z, f.yaw, surface);
           f.t = 1; f.pitch = 0;
         });
         hipAt = Math.min(feet[0].y, feet[1].y) + stand * 0.97;

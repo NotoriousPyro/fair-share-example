@@ -471,8 +471,8 @@ RC.models.characters = (function () {
   }
 
   /* The jacket and sleeves share a strip of cloth down to the elbows.
-     Tuck this strip up into the armpit before binding the driver. Keep
-     the original closed surface and texture coordinates. */
+     Bind the driver with this strip tucked into the armpit, but let it
+     hang at its original length when the arm comes down. */
   function tuckSleeves(geo) {
     var pos = geo.attributes.position;
     for (var i = 0; i < pos.count; i++) {
@@ -737,6 +737,18 @@ RC.models.characters = (function () {
       weigh(geo, body, shares);
       bodies[key] = body;
     } else if (name === 'driver') tuckSleeves(geo);
+    if (name === 'driver') {
+      var rest = src.geometry.attributes.position, tucked = geo.attributes.position;
+      var lifts = [new Float32Array(rest.count * 3), new Float32Array(rest.count * 3)];
+      for (var i = 0; i < rest.count; i++) {
+        lifts[rest.getX(i) < 0 ? 0 : 1][3 * i + 1] = tucked.getY(i) - rest.getY(i);
+        tucked.setY(i, rest.getY(i));
+      }
+      geo.morphTargetsRelative = true;
+      geo.morphAttributes.position = lifts.map(function (lift) {
+        return new THREE.BufferAttribute(lift, 3);
+      });
+    }
     function bone(boneName, x, y, z, parent) {
       var b = new THREE.Bone();
       b.name = boneName;
@@ -767,6 +779,18 @@ RC.models.characters = (function () {
     geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(body.skinIndex, 4));
     geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(body.skinWeight, 4));
     var skinned = new THREE.SkinnedMesh(geo, Array.isArray(src.material) ? src.material[0] : src.material);
+    if (name === 'driver') {
+      /* The shoulder's local down axis follows the upper arm. Measure
+         its lift independently of torso lean, elbow bend and wrist pose. */
+      function liftOf(arm) {
+        var q = arm.quaternion;
+        return smoothstep(0.03, 0.26, 2 * (q.x * q.x + q.z * q.z));
+      }
+      skinned.onBeforeRender = function () {
+        skinned.morphTargetInfluences[0] = liftOf(armL);
+        skinned.morphTargetInfluences[1] = liftOf(armR);
+      };
+    }
     var pivot = new THREE.Group();
     pivot.add(spine, legL, legR, skinned);
     pivot.updateMatrixWorld(true);
