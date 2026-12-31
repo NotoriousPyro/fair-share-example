@@ -174,6 +174,7 @@ RC.melee = (function () {
     });
     if (!best) return;
     RC.player.state.heading = player.root.rotation.y = yawTo(from, best.root.position);
+    return best;
   }
 
   /* the next number round that nobody in the fight holds */
@@ -185,17 +186,20 @@ RC.melee = (function () {
     return lastId;
   }
 
-  function provoke(o) {
-    if (opponents.indexOf(o) >= 0) return;
-    o.id = takeId();
-    opponents.push(o);
+  function provoke(o, event) {
+    if (opponents.indexOf(o) < 0) {
+      o.id = takeId();
+      opponents.push(o);
+      o.ready = clock + random(0.5, 0.9);
+      if (o.cop) o.who.melee = step;
+      else RC.pedestrians.engage(o.who, step);
+    }
     o.since = clock;
-    o.ready = clock + random(0.5, 0.9);
-    /* officers and two passers-by in five stand up to him; the rest run */
-    o.brave = o.officer || Math.random() < 0.4;
-    if (o.cop) o.who.melee = step;
-    else RC.pedestrians.engage(o.who, step);
-    RC.weapons.reportPersonHarm(o.root, o.root.position);
+    o.provocation = event;
+    if (event === 'hit' && !o.reported) {
+      RC.weapons.reportPersonHarm(o.root, o.root.position);
+      o.reported = true;
+    }
   }
 
   function release(o) {
@@ -230,7 +234,7 @@ RC.melee = (function () {
       var turn = angle(yawTo(at, me) - yaw);
       yaw += Math.max(-6 * dt, Math.min(6 * dt, turn));
       var near = o.poses.reach.punch;
-      if (o.brave && d > near && !o.poses.busy) {
+      if (o.officer && d > near && !o.poses.busy) {
         var pace = Math.min(1.6 * dt, d - near);
         var next = { x: x + (me.x - x) / d * pace, z: z + (me.z - z) / d * pace };
         if (!blocked({ x: x, z: z }, next)) { x = next.x; z = next.z; }
@@ -247,11 +251,19 @@ RC.melee = (function () {
   function think(o) {
     var me = RC.player.state.pos, at = o.root.position;
     var d = Math.hypot(me.x - at.x, me.z - at.z);
-    if (!o.brave) {                       /* reels, then runs for it */
-      if (o.stagger <= 0 && clock - o.since > 0.5) {
-        release(o);
-        RC.pedestrians.scare(me.x, me.z);
-      }
+    if (!o.officer) {
+      var facing = Math.abs(angle(yawTo(at, me) - o.root.rotation.y));
+      var ready = !o.poses.busy && !o.stagger && clock >= o.ready && facing < 0.5 &&
+        !opponents.some(function (other) { return other !== o && other.swingUntil > clock; });
+      var action = RC.pedestrians.defend(o.who, {
+        provocation: o.provocation, distance: d, reach: o.poses.reach.punch + 0.3,
+        visible: Math.abs(at.y - me.y) < 0.6 && !blocked(at, me) && RC.crewCover.reachable(at, me),
+        armed: !RC.combatInput.unarmed, ready: ready, reeling: o.stagger > 0
+      });
+      o.provocation = null;
+      if (action === 'disengage') { release(o); return; }
+      if (action === 'counter' && attack(o, 'punch')) o.swingUntil = clock + 1;
+      guard(o, action === 'guard' && !o.poses.busy && clock - o.since >= 0.2);
       return;
     }
     if (d > GIVE_UP || clock - o.since > SPENT) { release(o); return; }
@@ -277,6 +289,7 @@ RC.melee = (function () {
     if (!me) return;
     var input = RC.combatInput.consume();
     if (!onFoot()) {
+      me.challenge = null;
       me.poses.stop();
       me.guardSince = null;
       while (opponents.length) release(opponents[0]);
@@ -286,19 +299,26 @@ RC.melee = (function () {
     me.health = Math.min(me.max, me.health + 4 * dt);
     guard(me, input.guard);
     if ((input.punch || input.kick) && !input.guard) {
-      faceNearest();
-      attack(me, input.kick ? 'kick' : 'punch');
+      var nearest = faceNearest();
+      if (attack(me, input.kick ? 'kick' : 'punch')) me.challenge = nearest;
     }
     me.poses.update(dt);
     var blow = me.poses.contact;
     if (blow) {
       var target = struck(blow.kind);
       if (target) {
-        provoke(target);
+        provoke(target, 'hit');
         var push = land(me, target, blow.kind);
-        target.since = clock;
         if (target.health <= 0) knockOut(target, push);
+      } else if (me.challenge && !me.challenge.officer) {
+        var w = me.challenge.who, at = me.root.position;
+        if (!w.down && !w.dead && w.root.parent && !w.task &&
+            Math.hypot(w.x - at.x, w.z - at.z) <= 1.8 && !blocked(at, w) &&
+            Math.abs(angle(yawTo(w, at) - w.root.rotation.y)) < 1.5) {
+          provoke(me.challenge, 'challenge');
+        }
       }
+      me.challenge = null;
     }
     opponents.slice().forEach(function (o) {
       /* run down, shot or gone meanwhile */
@@ -316,6 +336,8 @@ RC.melee = (function () {
       o.poses.update(dt, me.root.position.clone().setY(me.root.position.y + 1));
       var hit = o.poses.contact;
       if (!hit || inReach(o, me, hit.kind) === null) return;
+      if (!o.officer && Math.hypot(hit.point.x - me.root.position.x,
+          hit.point.z - me.root.position.z) > 0.4) return;
       var away = land(o, me, hit.kind);
       o.since = clock;
       if (me.health <= 0) {
