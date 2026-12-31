@@ -372,7 +372,8 @@ RC.hud = (function () {
         var gap = colLeft - mapRight;
         var wide = dash.offsetWidth;
         var fit = gap > 16 && wide > gap - 8 ? (gap - 8) / wide : 1;
-        dash.style.top = '24px';
+        /* level with the map, so that all four rows end above the stars */
+        dash.style.top = '4px';
         dash.style.bottom = 'auto';
         dash.style.left = mid + 'px';
         dash.style.transform = 'translateX(-50%)' +
