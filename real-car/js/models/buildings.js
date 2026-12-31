@@ -2171,8 +2171,10 @@
       put(2 * W - 0.1, 0.04, 2 * D - 0.1, trimMat, 0, y - 0.16, 0);
       put(2 * r, 0.08, 0.22, mat(paint.roof, 0.9), 0, y + rise - 0.03, 0);
     }
+    var chimneys = [];         /* [x, z, w, d], for building-damage.js */
     function chimney(x, z, y1, w, d, yb) {
       yb = yb || 0;
+      chimneys.push([x, z, w, d]);
       add(flatBox(w, y1 - yb, d, x, yb, z), brickMat);
       put(w + 0.14, 0.14, d + 0.14, stone, x, y1, z);
       if (near) {
@@ -2388,6 +2390,7 @@
     g.userData.wallHeight = HOME_WALL;
     g.userData.wallFinish = brickWall ? 'brick' : paint.batten ? 'batten' : 'lap';
     g.userData.wallColour = paint.brick || paint.wall;
+    g.userData.chimneys = chimneys;
     g.userData.doorSize = HOME_DOOR;
     return g;
   }

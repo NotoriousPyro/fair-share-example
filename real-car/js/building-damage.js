@@ -1430,6 +1430,13 @@ RC.buildingDamage = (function () {
       Math.min(height, Math.min.apply(null, f.bays.map(function (b) { return b.roof; }))) - 0.35;
     var low = level ? level * f.storey : SKIRT;
     var boxes = bays.map(function (b) { return reachOf(b, low, 40); });
+    /* a chimney leans on the bays beside it: with one of them it goes whole */
+    (body.userData.chimneys || []).forEach(function (c) {
+      var x0 = c[0] - c[2] / 2, x1 = c[0] + c[2] / 2, z0 = c[1] - c[3] / 2, z1 = c[1] + c[3] / 2;
+      if (bays.some(function (b) {
+        return x0 < b.x1 + 0.6 && x1 > b.x0 - 0.6 && z0 < b.z1 + 0.6 && z1 > b.z0 - 0.6;
+      })) boxes.push([x0 - 0.1, x1 + 0.1, low, 40, z0 - 0.1, z1 + 0.1]);
+    });
     var toBody = new THREE.Matrix4().copy(body.matrixWorld).invert();
     var turn = new THREE.Quaternion().setFromRotationMatrix(body.matrixWorld);
     var mid = new THREE.Vector3(), out = new THREE.Vector3();
