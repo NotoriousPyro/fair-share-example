@@ -993,7 +993,7 @@
         if (w < 1.2 && a > 0) return;
         var x = w < 1.2 ? 0 : a * w / 4;
         s.add(roundBox(w < 1.2 ? w * 0.75 : w / 2 - 0.08, 0.15, 0.44, 0.06, 0.05), x, 0.62, 0.34, mix(cloth('#f6f4ee'), { rx: 0.3 }));
-        s.add(roundBox(w < 1.2 ? w * 0.6 : w / 2 - 0.2, 0.11, 0.34, 0.05, 0.05), x, 0.67, 0.53, mix(cloth(o.pillow || q), { rx: 0.75 }));
+        s.add(roundBox(w < 1.2 ? w * 0.6 : w / 2 - 0.2, 0.11, 0.34, 0.05, 0.05), x, 0.76, 0.365, mix(cloth(o.pillow || q), { rx: 0.35 }));
       });
       s.solid(w + 0.1, L + 0.1, 0.6, 0, L / 2 + 0.05);
       s.support(w, L - 0.04, 0.575, 0, 0.08 + L / 2);     /* the quilt */
