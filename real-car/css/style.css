@@ -286,6 +286,18 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   justify-content: center;
   background: rgba(5, 9, 14, 0.48);
 }
+.busted-overlay.death {
+  align-items: flex-end;
+  padding-bottom: 5vh;
+  background: linear-gradient(transparent 55%, rgba(5, 9, 14, 0.85));
+}
+.death .menu-box {
+  width: auto;
+  flex-direction: row;
+  align-items: center;
+  padding: 10px 16px;
+}
+.death .title { font-size: 24px; margin: 0; }
 .overlay.menu.preparing {
   background: linear-gradient(rgba(5, 9, 14, 0.48), rgba(5, 9, 14, 0.48)),
               url('town.webp') center / cover no-repeat;
@@ -358,6 +370,20 @@ body.controls-open .overlay.menu .menu-box { visibility: hidden; }
 #settings-panel { overflow-y: auto; }
 #settings-panel > * { flex-shrink: 0; }
 #btn-settings-back { position: sticky; bottom: -14px; box-shadow: 0 0 0 8px #09111b; }
+#graphics { z-index: 42; }
+#graphics .menu-box { overflow-y: auto; gap: 7px; padding: 16px 18px; }
+#graphics .menu-box > * { flex-shrink: 0; }
+#graphics-note { font-size: 13px; opacity: 0.8; }
+.graphics-row { display: grid; grid-template-columns: 1fr 1fr; align-items: center;
+  gap: 0 8px; text-align: left; font-size: 15px; }
+.graphics-row select, .graphics-row input { min-width: 0; width: 100%; min-height: 36px; font-size: 15px; }
+.graphics-row select { color-scheme: dark; background: #263746; color: #ffffff;
+  border: 1px solid #4a5b68; border-radius: 8px; padding: 0 8px; }
+.graphics-row input { accent-color: #2f6fd0; color-scheme: dark; }
+.graphics-row small { grid-column: 2; font-size: 12px; opacity: 0.75; }
+.graphics-row small:empty { display: none; }
+#graphics-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+  position: sticky; bottom: -16px; background: #09111b; padding: 6px 0; }
 #aim-view { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 #aim-view > div { grid-column: 1 / -1; font-weight: 600; text-align: left; color: #ffffff; }
 #aim-view .big-btn { padding: 8px 6px; font-size: 15px; }
@@ -1059,3 +1085,7 @@ body.more-open #hud { z-index: 13; }
   #lan-panel .menu-box:has(.lan-qr:not(:empty)) > :not(.lan-qr) { grid-column: 2; }
   #lan-panel .menu-box > .lan-qr:not(:empty) { grid-area: 1 / 1 / span 9; }
 }
+/* With Continue and Graphics the start menu is taller than a phone held
+   sideways: it scrolls. */
+#menu .menu-box { max-height: calc(100% - 24px); overflow-y: auto; }
+#menu .menu-box > * { flex-shrink: 0; }

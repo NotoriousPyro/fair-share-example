@@ -437,6 +437,7 @@
       state = state || {};
       var power = Math.max(0, Math.min(1, state.power || 0));
       /* about eight seconds to spin up, longer to run down */
+      if (state.stopped) speed = 0;
       speed += Math.max(-dt / 14, Math.min(dt / 8, power - speed));
       rotor.rotation.y += speed * FULL * dt;
       tailRotor.rotation.x += speed * FULL * 4.3 * dt;
@@ -476,7 +477,8 @@
       } else {
         head.rotation.set(0, 0, 0);
       }
-      noise(state.listener);
+      if (state.silent || state.stopped) stopSound();
+      else noise(state.listener);
       return speed;
     }
 

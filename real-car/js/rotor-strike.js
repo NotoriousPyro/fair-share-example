@@ -6,12 +6,16 @@ RC.rotorStrike = (function () {
   var V = THREE.Vector3, cells = null, cellSize = 24;
   var debris = [], ray = new THREE.Ray(), point = new V(), bounds = new THREE.Box3();
 
+  function handles(obj) {
+    return !!(obj && obj.userData.size && (RC.buildingDamage.covers(obj) ||
+      /^(airport-terminal|control-tower|airportHangar|hangar|barn|silo)$/.test(obj.name)));
+  }
+
   function index() {
     cells = new Map();
     RC.core.scene.traverse(function (o) {
       var size = o.userData.size;
-      if (!size || !(RC.buildingDamage.covers(o) ||
-          /^(airport-terminal|control-tower|hangar|barn|silo)$/.test(o.name))) return;
+      if (!handles(o)) return;
       if (o.parent && o.parent.isLOD) o = o.parent;
       var p = o.getWorldPosition(new V()), r = Math.hypot(size.x, size.z) / 2 + 3;
       for (var x = Math.floor((p.x - r) / cellSize); x <= (p.x + r) / cellSize; x++) {
@@ -31,7 +35,10 @@ RC.rotorStrike = (function () {
       for (var z = Math.floor((Math.min(a.z, b.z) - 7) / cellSize); z <= (Math.max(a.z, b.z) + 7) / cellSize; z++) {
         var cell = cells.get(x + ',' + z);
         if (cell) cell.forEach(function (o) {
-          if (o.parent && Math.min(a.y, b.y) < o.position.y + (o.userData.size.height || 6) + 8) list.add(o);
+          var size = o.userData.size;
+          // The hangar's driving bounds stop at the spring of the barrel roof.
+          var roof = o.name === 'airportHangar' ? size.x / 2 + 0.4 : 0;
+          if (o.parent && Math.min(a.y, b.y) < o.position.y + (size.height || 6) + roof + 8) list.add(o);
         });
       }
     }
@@ -258,5 +265,5 @@ RC.rotorStrike = (function () {
     }
   }
 
-  return { create: create, update: update, clear: function () { cells = null; update(5); } };
+  return { create: create, update: update, handles: handles, clear: function () { cells = null; update(5); } };
 })();

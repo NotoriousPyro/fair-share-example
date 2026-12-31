@@ -174,6 +174,7 @@ RC.worldParts.placement = function (W) {
             var tree = M.trees.tree(Math.floor(random() * 3), x, z);
             tree.position.set(x, 0, z);
             W.root.add(tree);
+            RC.sceneryQuality.add(tree, true);
             cullables.push({ obj: tree, x: x, z: z, reach: 6 });
           } else {
             /* as wide as the largest shrub the batch may pick */
@@ -253,6 +254,8 @@ RC.worldParts.placement = function (W) {
       }
       W.root.add(obj);
       if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
+      if (parts[0] === 'buildings') RC.sceneryQuality.add(obj, false);
+      if (p.model === 'nature.tree') RC.sceneryQuality.add(obj, true);
       if (p.model === 'buildings.home') {
         /* the front path ends at the door, not at the middle of the house */
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size,
@@ -527,6 +530,7 @@ RC.worldParts.placement = function (W) {
     var side = opposite || south ? -1 : 1;
     hedge(10, 2, side * 7.8, front - 5, Math.PI / 2);
     W.root.add(garden);
+    RC.sceneryQuality.add(garden, true);
     cullables.push({ obj: garden, x: x, z: z, reach: distance + 2 });
     return true;
   }
@@ -544,7 +548,6 @@ RC.worldParts.placement = function (W) {
         heli.rotation.y = Math.PI;
         W.root.add(heli);
         RC.aircraftHulls.register(heli);
-        cullables.push({ obj: heli, x: spot[0], z: 455, reach: 8 });
       });
     }
 
