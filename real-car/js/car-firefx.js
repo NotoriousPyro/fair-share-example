@@ -12,7 +12,9 @@
  * group to the scene root, not to the car mesh — update positions it
  * in world space every frame.
  *
- * ignite(target, options?) sets a car burning. target is the car's
+ * ignite(target, options?) sets a car burning. The handle's spread (0..1,
+ * options.spread) grows the flames: 0 is thick smoke alone. options.thin
+ * is the pale smoke of a damaged car that is not yet on fire. target is the car's
  * Object3D or a plain { x, y, z } pose; update re-reads a moving
  * target's world position every frame, so a burning car can still
  * drive. options may pass { size } in meters (default 2, clamped to the
@@ -263,7 +265,7 @@ RC.carFirefx = (function () {
 
   /* ---------- fire ---------- */
 
-  function makeFire(target, pose, size, seed) {
+  function makeFire(target, pose, size, seed, spread, thin) {
     ensureShared();
     var rnd = mulberry32(seed);
     /* Same recipe as the building fires in models/fire.js, at car size. */
@@ -273,7 +275,8 @@ RC.carFirefx = (function () {
     var h = {
       kind: 'fire', group: new THREE.Group(), target: target, pose: pose,
       time: 0, size: s, height: H, parts: [], mats: [], saved: [],
-      light: null, pool: null, x: pose.x, z: pose.z
+      light: null, pool: null, x: pose.x, z: pose.z,
+      spread: spread === undefined ? 1 : spread, thin: !!thin
     };
     h.group.name = 'car-fire';
     h.group.userData.weaponEffect = true;
@@ -362,7 +365,10 @@ RC.carFirefx = (function () {
       );
       var ss = p.s0 * (0.5 + 1.6 * u);
       mesh.scale.set(ss, ss, 1);
-      mesh.material.opacity = 0.40 * Math.sin(Math.PI * u) *
+      /* before the flames the smoke is all there is to see: thicker */
+      var thick = h.thin ? 0.3 : 0.4 + 0.35 * (1 - h.spread);
+      if (h.thin) mesh.scale.set(ss * 0.45, ss * 0.45, 1);
+      mesh.material.opacity = thick * Math.sin(Math.PI * u) *
         (0.85 + 0.15 * Math.sin(t * 1.7 + p.phase * TAU));
     }
     if (camera) mesh.quaternion.copy(camera.quaternion);
@@ -377,6 +383,7 @@ RC.carFirefx = (function () {
       h.light.visible = night;
       h.light.intensity = night ? (1.4 + h.size * 0.28) * fade * flick : 0;
     }
+    night = night && h.spread > 0;
     if (h.pool) {
       h.pool.visible = night;
       if (night) groundPool(h.pool, h.group.position, h.pose.y);
@@ -396,13 +403,30 @@ RC.carFirefx = (function () {
     } else if (h.pose) {
       h.group.position.copy(h.pose);
     }
-    /* With particles off a burning car still shows three still flames. */
+    /* With particles off a burning car still shows three still puffs of
+       smoke, and three still flames once it is alight. */
     var off = RC.effectsQuality && !RC.effectsQuality.particles;
     for (var i = 0; i < h.parts.length; i++) {
       var p = h.parts[i];
-      var mesh = shown(h, p, p.kind === 'smoke' ? few(12) : off ? 3 : few(h.flames));
+      var flame = p.kind === 'flame';
+      var n = off ? 3 : few(flame ? h.flames : 12);
+      if (flame) n = h.spread > 0 ? Math.max(3, Math.ceil(n * h.spread)) : 0;
+      var mesh = shown(h, p, n);
       if (!mesh) continue;
-      if (!off) { stepPart(h, p); continue; }
+      if (h.thin && !flame) mesh.material.color.setHex(0x9a9a9a);
+      if (!off) {
+        stepPart(h, p);
+        if (flame) mesh.scale.multiplyScalar(0.5 + 0.5 * h.spread);
+        continue;
+      }
+      if (!flame) {
+        mesh.position.set((p.i - 1) * 0.3, 0.9 + p.i * 0.7, 0);
+        var puff = (h.thin ? 0.5 : 1) * (0.9 + p.i * 0.35);
+        mesh.scale.set(puff, puff, 1);
+        mesh.material.opacity = h.thin ? 0.45 : 0.7;
+        if (camera) mesh.quaternion.copy(camera.quaternion);
+        continue;
+      }
       mesh.position.set((p.i - 1) * p.s0 * 0.4, p.s0 * 0.5, 0);
       mesh.scale.set(p.s0 * 0.72, p.s0 * 1.45, 1);
       mesh.material.opacity = p.core ? 0.95 : 0.7;
@@ -709,7 +733,7 @@ RC.carFirefx = (function () {
     discover();
     var t = targetInfo(target);
     if (!t) return null;
-    var h = makeFire(t.object, t.pose, options.size, nextSeed(t.key));
+    var h = makeFire(t.object, t.pose, options.size, nextSeed(t.key), options.spread, options.thin);
     handles.push(h);
     return h;
   }
