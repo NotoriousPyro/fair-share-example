@@ -326,7 +326,11 @@ RC.models.bank = (function () {
       block(side - 0.15, side + 0.15, back + T, wall + 0.15),
       block(left, gap0, wall - 0.15, wall + 0.15), block(gap1, side, wall - 0.15, wall + 0.15),
       block(W / 2 - 1.05, W / 2 - T, 1.5, 3.7), block(-W / 2 + T, -W / 2 + 1.05, 1.5, 3.7),
-      block(3.6, 5.2, -4.3, -3.5), block(-4.05, -2.75, 3.3, 3.9)
+      block(3.6, 5.2, -4.3, -3.5), block(-4.05, -2.75, 3.3, 3.9),
+      /* the queue rope, the cabinets and the plant pots */
+      block(2.3, 2.5, 0.26, 3.14), block(0.92, 3.28, back + T, back + T + 0.58),
+      block(W / 2 - 1.06, W / 2 - 0.54, front - 1.16, front - 0.64),
+      block(-W / 2 + 0.54, -W / 2 + 1.06, front - 1.16, front - 0.64)
     ];
     var shut = block(gap0, gap1, wall - 0.15, wall + 0.15);
 

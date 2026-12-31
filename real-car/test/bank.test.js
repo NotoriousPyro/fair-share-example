@@ -22,6 +22,12 @@ test('the door lets one in, the vault opens, cash goes once and a new round puts
   assert.ok(solidAt(4, 5.35) && solidAt(-4.9, -2.8), 'the front and the shut vault are not');
   assert.ok(!solidAt(5.6, -0.4), 'one can pass behind the counter');
 
+  /* the queue rope, the cabinets and the plants stop a walker too */
+  [0.4, 1.0, 2.35, 3.0].forEach(z => assert.ok(solidAt(2.4, z), 'rope at ' + z));
+  [1.0, 2.1, 3.2].forEach(x => assert.ok(solidAt(x, -5.0), 'cabinet at ' + x));
+  assert.ok(solidAt(6.2, 4.6) && solidAt(-6.2, 4.6), 'plants');
+  assert.ok(!solidAt(0, 2) && !solidAt(3.5, 2) && !solidAt(2.4, 3.8), 'the way round stays');
+
   ps.pos.set(-4.9, 0, -2);
   bank.vaultLocked = true;
   bank.update(1);
