@@ -608,12 +608,19 @@ RC.police = (function () {
     var len = edgeLen(e);
     var A = nodes[e.a], B = nodes[e.b];
     var ux = (B.x - A.x) / len, uz = (B.z - A.z) / len;
-    var f = playerForward();
+    /* On a two-way street the unseen approach may be in front of the
+       player when looking back. Follow the camera, not the body yaw. */
+    var view = backup && RC.camera && RC.camera.camera;
+    var f = view ? view.getWorldDirection(new THREE.Vector3()) : playerForward();
     var dir = (f.x * ux + f.z * uz) >= 0 ? 1 : -1;
+    if (backup && e.oneWay) dir = 1;
     var back = typeof data().spawnDistance === 'number' ? data().spawnDistance : 60;
     /* Start just outside the 25 m exclusion, on the nearest clear lane.
        A crowded lane still falls back to the ordinary road search. */
-    if (backup) back = 25.5;
+    if (backup) {
+      var forward = playerForward();
+      back = forward.x * f.x + forward.z * f.z < -0.5 ? 36 : 25.5;
+    }
     var fromA = nr.t * len;
     var prog = dir > 0 ? fromA - back : (len - fromA) - back;
     if (prog < 0) prog = 0;
@@ -673,6 +680,30 @@ RC.police = (function () {
 
   var backupGoal = 0, backupNext = 0, backupUntil = 0;
 
+  /* Retire only abandoned police cars. Keep the nearest four and
+     defer cleanup when the excess is close, in view or being taken. */
+  function clearAbandoned(pp) {
+    if (cruisers.length <= 4) return;
+    var view = RC.camera && RC.camera.camera;
+    if (!view) return;
+    var driven = RC.player.state.car;
+    var left = cruisers.filter(function (v) {
+      return v.officerDown && !v.dead && v.mesh && !v.skid &&
+        (!driven || driven.mesh !== v.mesh) && v !== (RC.arrest && RC.arrest.source);
+    });
+    if (left.length <= 4) return;
+    var facing = view.getWorldDirection(new THREE.Vector3());
+    var worst = null, far = 35;
+    left.forEach(function (v) {
+      var p = v.mesh.position, d = Math.hypot(p.x - pp.x, p.z - pp.z);
+      if (d <= far || (p.x - view.position.x) * facing.x +
+          (p.z - view.position.z) * facing.z > -5) return;
+      worst = v;
+      far = d;
+    });
+    if (worst) removeCruiser(worst);
+  }
+
   function callBackup() {
     var active = cruisers.filter(responding).length;
     /* Fill the missing seats. At full strength allow one extra patrol
@@ -714,7 +745,13 @@ RC.police = (function () {
       -84, 84, -98, 98, -112, 112];
 
     var view = backup && RC.camera && RC.camera.camera;
-    var facing = view && view.getWorldDirection(new THREE.Vector3());
+    var frustum, bounds;
+    if (view) {
+      view.updateWorldMatrix(true, false);
+      frustum = new THREE.Frustum().setFromProjectionMatrix(
+        new THREE.Matrix4().multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse));
+      bounds = new THREE.Sphere(new THREE.Vector3(), 3);
+    }
     var chosen = null, chosenSpot = null, tried = {};
     var fwd = playerForward();
     /* Two passes over the candidates: the wide view margin first, then the
@@ -742,12 +779,12 @@ RC.police = (function () {
           var dd = Math.sqrt(ddx * ddx + ddz * ddz);
           if (dd < 25) continue;
           if (view) {
-            var vx = probe.x - view.position.x, vz = probe.z - view.position.z;
-            if (vx * facing.x + vz * facing.z > 0) continue;
+            bounds.center.set(probe.x, 0.8, probe.z);
+            if (frustum.intersectsSphere(bounds)) continue;
           }
           /* Nor in his view: nothing may pop up on the road ahead within
              this pass's view margin. */
-          if (dd < viewMin && ddx * fwd.x + ddz * fwd.z > 0.5 * dd) continue;
+          if (!view && dd < viewMin && ddx * fwd.x + ddz * fwd.z > 0.5 * dd) continue;
           if (clearOfTraffic(probe.x, probe.z, 10)) { chosen = prog; chosenSpot = spot; break; }
         }
       }
@@ -3804,6 +3841,7 @@ RC.police = (function () {
     buildDirectGrid();
     var pp = playerPos();
     if (!pp) return;
+    clearAbandoned(pp);
     sendBackup();
     checkSpeeding(dt);
     leftCar = findLeftCar();
