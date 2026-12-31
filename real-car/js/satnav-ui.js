@@ -11,7 +11,7 @@ RC.satnavUI = (function () {
   function bind(panel, clearInput) {
     var launcher = document.createElement('button');
     launcher.className = 'minimap-title';
-    launcher.textContent = 'Map · N';
+    launcher.textContent = 'Map';
     launcher.setAttribute('aria-label', 'Plan a trip');
     panel.appendChild(launcher);
     panel.addEventListener('click', function (e) {

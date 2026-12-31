@@ -15,7 +15,7 @@
  * state for tests.
  *
  * The view is a satnav chase: a perspective camera behind the car at low
- * height looking forward along its heading, roads drawn as flat colored
+ * height looking the way the game's camera looks (heading(fallback)), roads drawn as flat colored
  * ribbons on a dark ground plane, a cyan dart on the car and a yellow
  * beacon on the active mission marker. On foot the view follows the
  * player instead of the car (RC.player.state mirrors the active mode).
@@ -323,6 +323,20 @@ RC.minimap3d = (function () {
     var qx = seg.a.x + t * dx;
     var qz = seg.a.z + t * dz;
     return Math.hypot(px - qx, pz - qz);
+  }
+
+  /* The map turns with the view he sees, not with the way he or the car
+     faces. Looking almost straight down or up says nothing about that, so
+     the last heading stays. */
+  var mapHeading = null, view = null;
+  function viewHeading(fallback) {
+    var cam = RC.camera && RC.camera.camera;
+    if (cam) {
+      view = view || new THREE.Vector3();
+      cam.getWorldDirection(view);
+      if (Math.hypot(view.x, view.z) > 0.2) mapHeading = Math.atan2(-view.x, -view.z);
+    }
+    return mapHeading === null ? fallback : mapHeading;
   }
 
   function updateCamera(pos, heading, dt) {
@@ -793,7 +807,7 @@ RC.minimap3d = (function () {
   function compactTitle(place) {
     if (!launcher) return;
     var target = RC.satnav.state.target;
-    var title = target ? '◆ ' + distanceLabel(target) : 'Map · N';
+    var title = target ? '◆ ' + distanceLabel(target) : 'Map';      /* the N is on the rim: it is north */
     if (place) title += ' · ' + place;
     if (launcher.textContent !== title) launcher.textContent = title;
     launcher.style.color = target ? '#ff99ca' : '';
@@ -995,6 +1009,24 @@ RC.minimap3d = (function () {
     });
   }
 
+  /* north on the rim, since the map turns with the view */
+  function northMark(heading) {
+    var r = lastW / 2 - 9;
+    var x = lastW / 2 + r * Math.sin(heading);
+    var y = lastH / 2 - r * Math.cos(heading);
+    ink.save();
+    ink.font = 'bold 11px sans-serif';
+    ink.textAlign = 'center';
+    ink.textBaseline = 'middle';
+    ink.lineWidth = 3;
+    ink.strokeStyle = '#06121a';
+    ink.strokeText('N', x, y);
+    ink.fillStyle = '#ffffff';
+    ink.fillText('N', x, y);
+    ink.restore();
+    occupied.push({ x: x, y: y, w: 6, h: 6 });
+  }
+
   function drawPlaces(center, heading) {
     ink.clearRect(0, 0, lastW, lastH);
     if (!key.hidden) {
@@ -1021,6 +1053,7 @@ RC.minimap3d = (function () {
     reveal(center, Math.max(7, lastH * 0.06));
     if (markerGroup.visible) reveal(markerGroup.position, 7);
     ink.restore();
+    northMark(heading);
     compactPin(center, heading);
     var small = lastH < 120;
     var radius = small ? 8 : 10, pins = [];
@@ -1150,7 +1183,7 @@ RC.minimap3d = (function () {
   function fit() {
     var panel = canvas.parentNode, style = panel.style;
     var phone = window.innerWidth < 761 || window.innerHeight <= 500;
-    var w = expanded ? Math.min(440, window.innerWidth - 32) : phone ? 86 : 150;
+    var w = expanded ? Math.min(440, window.innerWidth - 32) : phone ? (window.innerWidth < 360 ? 72 : 86) : 150;
     var h = expanded ? Math.min(330, Math.max(150, window.innerHeight * 0.5)) : w;
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
@@ -1171,7 +1204,7 @@ RC.minimap3d = (function () {
     if (launcher) {
       launcher.style.color = '';
       launcher.style.fontSize = expanded ? '13px' : '';
-      launcher.textContent = expanded ? 'Plan a trip \u203a' : 'Map \u00b7 N';
+      launcher.textContent = expanded ? 'Plan a trip \u203a' : 'Map';
       launcher.setAttribute('aria-label', expanded ? 'Plan a trip' : 'Enlarge the map');
     }
   }
@@ -1274,7 +1307,8 @@ RC.minimap3d = (function () {
     }
     if (!roadsBuilt) buildRoads();
     var heading = st.heading || 0;
-    updateCamera(st.pos, heading, dt);
+    var turn = viewHeading(heading);
+    updateCamera(st.pos, turn, dt);
     /* The dart is a map marker, not a scale model: keep it readable at
        both zooms (bigger when the camera is far). */
     var camDist = Math.hypot(FAR.dist + (NEAR.dist - FAR.dist) * zoom, FAR.height + (NEAR.height - FAR.height) * zoom);
@@ -1286,14 +1320,14 @@ RC.minimap3d = (function () {
     dartBack.rotation.y = heading;
     dartBack.scale.setScalar(dartScale);
     occupied.length = 0;
-    updateBlips(st.pos, dartScale * 0.55, heading);
+    updateBlips(st.pos, dartScale * 0.55, turn);
     var m = missionMarker();
     var show = m && markerIsActive(m);
-    if (show) placeMarker(m, st, heading);
+    if (show) placeMarker(m, st, turn);
     else { markerGroup.visible = false; edgeDot.hidden = true; }
     renderer.render(scene, camera);
     reserve(st.pos, Math.max(10, lastH * 0.065));
-    drawPlaces(st.pos, heading);
+    drawPlaces(st.pos, turn);
     return true;
   }
 
@@ -1317,6 +1351,7 @@ RC.minimap3d = (function () {
     zoom: zoomLevel,
     destinations: destinations,
     collapse: collapse,
-    blips: vehicleBlips
+    blips: vehicleBlips,
+    heading: viewHeading
   };
 })();

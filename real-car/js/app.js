@@ -411,6 +411,7 @@ RC.app = (function () {
       cam.updateProjectionMatrix();
     }
     if (s !== 'play' && RC.launcherGuide) RC.launcherGuide.hide();
+    if (s !== 'play' && RC.warhead) RC.warhead.hide();
     if (menuEl) menuEl.style.display = s === 'menu' ? 'flex' : 'none';
     if (passedEl) passedEl.style.display = s === 'passed' ? 'flex' : 'none';
     RC.hud.show(s === 'play' || s === 'passed' || s === 'busted' || s === 'intro');
@@ -454,6 +455,7 @@ RC.app = (function () {
     if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') RC.pedestrians.reset();
     RC.gangs.reset();
     RC.armyBunker.reset();
+    RC.warhead.reset();
     RC.gangConflicts.reset();
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
@@ -610,6 +612,7 @@ RC.app = (function () {
       var walker = RC.player.state;
       RC.satnavHealth.update(dt, walker.mode === 'foot' && RC.hospital.inLobby(walker.pos));
       RC.gangs.update(dt);
+      RC.warhead.update(dt);
       RC.armyBunker.update(dt);
       if (state === 'busted') return;
       RC.arrest.update(dt);

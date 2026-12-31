@@ -40,10 +40,11 @@ RC.buildingDamage = (function () {
   'use strict';
 
   var COVERED = { house: 1, home: 1, shop: 1, 'cash-and-carry': 1, 'garage-wall': 1,
-    blueHouse: 1, station: 1, clinic: 1 };
+    blueHouse: 1, station: 1, clinic: 1, hospital: 1, 'airport-terminal': 1, airportHangar: 1, 'control-tower': 1 };
   var TIMBER = { cottage: 1, bungalow: 1, farmhouse: 1 };
   /* brick and stone between the windows, not a glass front */
-  var SOLID = { home: 1, house: 1, blueHouse: 1, station: 1, clinic: 1 };
+  var SOLID = { home: 1, house: 1, blueHouse: 1, station: 1, clinic: 1, hospital: 1,
+    'airport-terminal': 1, airportHangar: 1, 'control-tower': 1 };
   var PATCH_SPEED = 4;          /* m/s: below, the wall holds */
   var BRICK_REACH = 9;          /* m from a blast that its bricks still give */
   var panes = [], rails = [];
@@ -184,6 +185,11 @@ RC.buildingDamage = (function () {
       { x: contact.nx, y: 0, z: contact.nz }, speed);
   }
 
+  /* a landmark that never comes down: 'facade', 'glass', or null */
+  function holds(body) {
+    return RC.models.landmarkDamage ? RC.models.landmarkDamage.holds(body.name) : null;
+  }
+
   /* Of the garage only its walls: its posts and benches are not. */
   function covers(obj) {
     if (!obj || !COVERED[obj.name]) return false;
@@ -230,8 +236,9 @@ RC.buildingDamage = (function () {
       add(4, 2.3, -6.2, 0, -1, 1.6, 1.4);
     }
     /* a crash finds the painted windows of house and shop fronts by ray */
-    if (obj.name === 'blueHouse' || obj.name === 'station' || obj.name === 'clinic') {
-      return list.concat(pictured(obj));
+    if (/^(blueHouse|station|clinic|hospital|airport-terminal|airportHangar|control-tower)$/.test(obj.name)) {
+      var made = RC.models.landmarkDamage;
+      return list.concat(made ? made.windows(obj.name) : [], pictured(obj));
     }
     return list;
   }
@@ -1005,8 +1012,14 @@ RC.buildingDamage = (function () {
   // Rotor cuts use the same triangle clipping and restoration records as
   // collapsed bays. Limit each cut to the material around the actual strike.
   function rotor(obj, point, normal, energy) {
-    var body = buildingOf(obj), f = frameOf(body);
+    var body = buildingOf(obj);
     var radius = Math.min(1.45, 0.12 + Math.sqrt(energy / 250000));
+    if (holds(body)) {               /* no notch: it is not cut open */
+      shatter(body, point, radius + 1.6);
+      if (holds(body) === 'facade') shed3(body, point, radius + 1.6);
+      return;
+    }
+    var f = frameOf(body);
     var at = body.worldToLocal(point.clone());
     if (!f.notches) f.notches = [];
     f.notches.push([at.x - radius, at.x + radius, at.y - radius * 0.55,
@@ -1095,6 +1108,12 @@ RC.buildingDamage = (function () {
       count++;
       if (near[0].name === 'garage-wall') {
         near.forEach(function (wall) { blastPiece(wall, point, radius); });
+      } else if (holds(body) === 'facade') {
+        shatter(body, point, radius);
+        shed3(body, point, radius);
+        if (RC.impactDebris) emitAt(body, point);
+      } else if (holds(body) === 'glass') {
+        shatter(body, point, radius);
       } else straight(body, function () {
         /* the porch posts first: they stand out in front of the walls */
         if (RC.structuralParts && !fallen(body) &&
@@ -1106,21 +1125,31 @@ RC.buildingDamage = (function () {
   }
 
   /* The garage has no frame: its walls and windows break where they face it. */
-  function blastPiece(obj, point, radius) {
+  function emitAt(body, point) {
+    var out = new THREE.Vector3(point.x, 0, point.z).sub(body.position).setY(0).normalize();
+    RC.impactDebris.emit('masonry', new THREE.Vector3(point.x, point.y, point.z), out, 18);
+  }
+
+  /* A landmark's wall sheds in three places side by side. */
+  function shed3(body, point, radius) {
+    [-1.3, 0, 1.3].forEach(function (along) { blastPiece(body, point, radius, along); });
+  }
+
+  function blastPiece(obj, point, radius, along) {
     var size = obj.userData.size;
     var at = obj.worldToLocal(new THREE.Vector3(point.x, point.y, point.z));
     var alongX = outside(at.z, -size.z / 2, size.z / 2) >= outside(at.x, -size.x / 2, size.x / 2);
     var n = alongX ? new THREE.Vector3(0, 0, at.z < 0 ? -1 : 1) : new THREE.Vector3(at.x < 0 ? -1 : 1, 0, 0);
     var half = (alongX ? size.x : size.z) / 2, w = Math.min(2.4, half * 2);
-    var u = Math.max(w / 2 - half, Math.min(half - w / 2, alongX ? at.x : at.z));
+    var u = Math.max(w / 2 - half, Math.min(half - w / 2, (alongX ? at.x : at.z) + (along || 0)));
     var face = obj.localToWorld(new THREE.Vector3(alongX ? u : n.x * size.x / 2, 0,
       alongX ? n.z * size.z / 2 : u));
     var d = Math.hypot(face.x - point.x, face.z - point.z, outside(point.y, face.y, face.y + size.height));
     if (d >= radius) return;
     n.transformDirection(obj.matrixWorld);
-    var speed = 20 * (1 - d / radius);
+    var speed = 20 * (1 - d / radius) + (along === undefined ? 0 : 8);
     var contact = { x: face.x, z: face.z, nx: n.x, nz: n.z };
-    var glass = strikeWindows(obj, contact, speed);
+    var glass = !holds(obj) && strikeWindows(obj, contact, speed);
     if (glass || speed < PATCH_SPEED) return;
     breakWall(obj, contact, speed);
   }
@@ -1277,6 +1306,8 @@ RC.buildingDamage = (function () {
         out.setAttribute(name, new THREE.BufferAttribute(array, size, false));
         at += size;
       }
+      /* which corner of `geo` each of these is, -1 for one made by cutting */
+      out.userData.from = Int32Array.from(part.data, function (d) { return typeof d === 'number' ? d : -1; });
       if (geo.groups.length) {
         part.groups.forEach(function (g) { if (g[1]) out.addGroup(g[0], g[1], g[2]); });
       }
@@ -1652,7 +1683,9 @@ RC.buildingDamage = (function () {
   /* Rubble, broken stumps of wall, and the raw ends of what still stands. */
   function buildRuin(f) {
     var body = f.body, finish = body.userData.wallFinish;
-    var timber = body.name === 'home' && TIMBER[body.userData.kind] || finish === 'lap' || finish === 'batten';
+    /* what the wall is clad in says what a break shows, whatever the house */
+    var timber = finish ? finish === 'lap' || finish === 'batten' :
+      body.name === 'home' && !!TIMBER[body.userData.kind];
     var colours = timber ? ['#8a6a48', '#b9ae97', '#5a4a3a', '#cfc6b0'] :
       ['#9a5a46', '#8d877c', '#b7ad9d', '#6f4a3c'];
     var roofColour = body.userData.plan ? '#4d4845' : '#5b514a';
@@ -1738,13 +1771,13 @@ RC.buildingDamage = (function () {
     f.ruin.castShadow = f.ruin.receiveShadow = true;
     body.add(f.ruin);
     f.ruin.updateWorldMatrix(false, false);
-    openRooms(f, colours[0]);
+    openRooms(f, colours[0], timber && (body.userData.wallColour || colours[1]));
   }
 
-  function openRooms(f, brick) {
+  function openRooms(f, brick, boards) {
     var body = f.body;
     if (f.rooms) remove(f.rooms);
-    f.rooms = RC.models.exposedRoom.create({ bays: f.bays, brick: brick, real: !!insideOf(body),
+    f.rooms = RC.models.exposedRoom.create({ bays: f.bays, brick: brick, boards: boards || null, real: !!insideOf(body),
       base: body.userData.floorY || 0.3,
       next: function (bay, side) { return next(f, bay, side); },
       top: f.eaves });
@@ -2120,10 +2153,10 @@ RC.buildingDamage = (function () {
       if (found) glass = strikePainted(body, speed, found);
     }
     /* a shop front is all window where one was struck: no wall to break */
-    if (!down && speed >= PATCH_SPEED && !(glass && !SOLID[body.name])) {
+    if (!down && speed >= PATCH_SPEED && !(glass && !SOLID[body.name]) && holds(body) !== 'glass') {
       spot = breakWall(obj, contact, speed);
     }
-    if (obj.name !== 'garage-wall' && body.name !== 'town-garage') {
+    if (obj.name !== 'garage-wall' && body.name !== 'town-garage' && !holds(body)) {
       strain(body, contact, 0.5 * (mass || 1400) * speed * speed);
     }
     if (!RC.impactDebris || speed < PATCH_SPEED) return;
