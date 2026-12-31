@@ -3,16 +3,10 @@
  * firetruck, cruiser, sedan(color), crashPart(kind, color)}. Needs js/vendor/three.min.js
  * (window.THREE); works standalone.
  *
- * Models: when js/assets/models.js is loaded (RC.assets.buildModel), the
- * factories build the packed models (CC0, see ASSETS.md; packed by
- * tools/pack-assets.py from tools/prep-mint-car.py output, already scaled
- * to meters and facing -Z). The packed sedan body paint is tinted per
- * instance through the prep-split body-paint material (material.color
- * multiplies its neutralized colormap texels); emergency vehicles get
- * emissive lightbar/beacon meshes whose materials userData exposes for
- * traffic.js flashLights. Without models.js the factories fall back to
- * the primitive box builders below, so the game runs identically until
- * index.html loads the packed scripts.
+ * Models: js/models/road-cars.js builds the bodies in code (original work,
+ * no scans); this file adds siren lamps, plate, contact shadow and size.
+ * The primitive box builders below are the far view of the same vehicles on
+ * weak machines (car-lod.js), and stand in when road-cars.js is missing.
  *
  * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
  * meters, +Y up, north = -Z; every vehicle faces -Z at rotation.y = 0
@@ -26,10 +20,9 @@
  * its beacons in userData.beacons.
  * doorSide is omitted: doors are on both sides (+X/-X) and vehicles
  * face -Z, so there is no single entrance side to declare.
- * Materials are created per call (the material()/palette() helpers
- * inside the factories), so a per-instance tint or dispose never leaks
- * into other instances; no module-level material caches. Packed-model
- * textures are cached inside js/assets/models.js.
+ * Materials are created per call, so a per-instance tint or dispose never
+ * leaks into other instances; no module-level material caches. Geometry and
+ * the picture atlas of the bodies are shared inside road-cars.js.
  * THREE is only touched inside function bodies, never at top level, so
  * script order never matters. No external images (file:// rule).
  */
@@ -38,10 +31,6 @@
 
   window.RC = window.RC || {};
   window.RC.models = window.RC.models || {};
-
-  function packedAvailable() {
-    return !!(RC.assets && typeof RC.assets.buildModel === 'function');
-  }
 
   function material(color, roughness, metalness, emissive, emissiveIntensity) {
     var options = {
@@ -340,11 +329,11 @@
     return finish(group, 'fire-truck', wheels);
   }
 
-  /* ---- packed models (js/assets/models.js) ---- */
+  /* ---- full models (js/models/road-cars.js) ---- */
 
-  /* Shared soft radial blob texture for the contact shadow under each
+  /* Shared soft box-shaped texture for the contact shadow under each
    * vehicle. Created lazily on first use; one texture serves every
-   * instance. Same recipe as the player sedan's contact shadow: the
+   * instance. The
    * sun shadow mostly hides under the body from the chase view, so
    * without this blob the vehicle reads as floating. */
   var contactShadowTex = null;
@@ -353,12 +342,11 @@
     var canvas = document.createElement('canvas');
     canvas.width = canvas.height = 128;
     var context = canvas.getContext('2d');
-    var gradient = context.createRadialGradient(64, 64, 8, 64, 64, 64);
-    gradient.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
-    gradient.addColorStop(0.6, 'rgba(0, 0, 0, 0.32)');
-    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    context.fillStyle = gradient;
-    context.fillRect(0, 0, 128, 128);
+    /* only the soft shadow of a box that stands outside the picture */
+    context.shadowColor = 'rgba(0, 0, 0, 0.72)';
+    context.shadowBlur = 20;
+    context.shadowOffsetX = 256;
+    context.fillRect(18 - 256, 14, 92, 100);
     contactShadowTex = new THREE.CanvasTexture(canvas);
     contactShadowTex.colorSpace = THREE.SRGBColorSpace;
     return contactShadowTex;
@@ -367,7 +355,7 @@
   /* Centers the built bounds on the origin, puts their bottom at Y=0,
    * measures userData.size, adds a soft contact shadow blob under the
    * body and enables shadows on every mesh except that blob. */
-  function packedFinish(group, name) {
+  function roadFinish(group, name) {
     group.name = name;
     group.updateMatrixWorld(true);
     var bounds = new THREE.Box3().setFromObject(group);
@@ -388,7 +376,7 @@
      * it wins the depth test against the road. Excluded from the
      * shadow-map pass below. */
     var shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(size.x * 1.25, size.z * 1.10),
+      new THREE.PlaneGeometry(group.children[0].userData.width * 1.42, size.z * 1.18),
       new THREE.MeshBasicMaterial({
         map: contactShadowTexture(), transparent: true, depthWrite: false,
         polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8
@@ -414,242 +402,65 @@
     });
   }
 
-  /* Height of the model's top surface under a point (roof contact for
-   * lightbars and beacons), found by raycasting straight down. */
-  function roofYAt(model, x, z) {
-    model.updateMatrixWorld(true);
-    var ray = new THREE.Raycaster(
-      new THREE.Vector3(x, 100, z), new THREE.Vector3(0, -1, 0), 0, 200
-    );
-    var hits = ray.intersectObject(model, true);
-    return hits.length ? hits[0].point.y : null;
-  }
-
-  /* The police scan bakes dents and ragged paint into the door texture.
-     Lay the livery out in the packed body's local metres so it stays
-     continuous across UV seams and the clipped arrest doorway. */
-  function cruiserPaint(shader) {
-    shader.vertexShader = 'varying vec3 cruiserPos;\n' + shader.vertexShader.replace(
-      '#include <begin_vertex>', '#include <begin_vertex>\n cruiserPos = position;');
-    shader.fragmentShader = 'varying vec3 cruiserPos;\n' + shader.fragmentShader.replace(
-      '#include <map_fragment>', `#include <map_fragment>
-      float side = abs(cruiserPos.x);
-      float along = cruiserPos.z;
-      float up = cruiserPos.y + 0.764;
-      if (side > 0.58 && along > -1.1 && along < 1.14 && up > 0.23 && up < 1.36) {
-        vec3 paint = vec3(0.022, 0.030, 0.042);
-        float front = along + 0.855;
-        float rear = along - 0.19;
-        float edge = min(front, -rear);
-        float sill = 0.924 + 0.015 * along;
-        if (up < sill) {
-          float panel = smoothstep(0.0, 0.014, edge) * smoothstep(0.29, 0.305, up);
-          paint = mix(paint, vec3(0.79, 0.84, 0.86), panel);
-          if (abs(up - 0.825) < 0.016 && (abs(along - 0.023) < 0.08 || abs(along - 0.827) < 0.08))
-            paint = vec3(0.012);
-          if (abs(up - 0.34) < 0.015) paint *= 0.5;
-        } else {
-          float glass = min(along + 0.87 - 1.21 * (up - sill), 1.055 - along - 0.64 * (up - sill));
-          glass = min(glass, min(1.295 - up, up - sill));
-          bool pillar = up > 1.295 || along > 1.045 - 0.64 * (up - sill);
-          vec3 frame = pillar ? vec3(0.82) : paint;
-          paint = mix(frame, vec3(0.016, 0.028, 0.044), smoothstep(0.0, 0.018, min(glass, abs(rear) - 0.055)));
-        }
-        float mask = smoothstep(0.58, 0.63, side) * smoothstep(0.0, 0.1, min(along + 1.1, 1.14 - along));
-        diffuseColor.rgb = mix(diffuseColor.rgb, paint, mask);
-      }
-      /* Carry each pillar around the rear glass to the window sill. */
-      if (along > 0.75 && along < 1.75 && up > 0.88) {
-        float inner = 0.58 - 0.25 * (up - 0.94);
-        float pillar = min(along - 1.055 + 0.64 * (up - 0.94), side - inner);
-        float roof = max(pillar, up - 1.295);
-        vec3 frame = mix(vec3(0.016, 0.028, 0.044), vec3(0.82), smoothstep(-0.008, 0.008, roof));
-        vec3 panel = mix(vec3(0.022, 0.030, 0.042), frame, smoothstep(0.94, 0.95, up));
-        float coverage = smoothstep(0.76, 0.84, along) * smoothstep(0.88, 0.93, up);
-        coverage *= 1.0 - smoothstep(1.42, 1.46, along);
-        diffuseColor.rgb = mix(diffuseColor.rgb, panel, coverage);
-      }
-      /* The scan splits the lights on triangle edges. A single rounded
-         lens across both meshes also clips brake-light emission. */
-      /* Project along the corner, away from the folded outer seam. */
-      float across = side + 0.42 * (2.23 - along);
-      vec2 q = abs(vec2(across - 0.58, up - 0.775)) - vec2(0.105, 0.074);
-      float d = max(length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.035, 1.95 - along);
-      float aa = max(fwidth(d), 0.002);
-      float lens = 1.0 - smoothstep(-aa, aa, d);
-      float trim = 1.0 - smoothstep(-aa, aa, d - 0.018);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.022, 0.030, 0.042), smoothstep(1.37, 1.91, along));
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.006), trim);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.22, 0.008, 0.012), lens);`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance *= lens;');
-  }
-
-  /* Roof light bar whose materials traffic.js flashLights alternates.
-   * The scanned models carry their own molded light bar, so the roof is
-   * scanned for a raised platform first and the boxes are set ON it; a
-   * single mid ray used to land on the windshield rake or the bar top,
-   * leaving the boxes floating over the curved roof. Without a molded
-   * bar the boxes sit on the roof under the bar line. */
-  function addPackedLightbar(group, model, police) {
-    group.updateMatrixWorld(true);
-    var bounds = new THREE.Box3().setFromObject(group);
-    var size = bounds.getSize(new THREE.Vector3());
-    var N = 28, z0 = -size.z * 0.35, z1 = size.z * 0.35;
-    var prof = [];
-    for (var i = 0; i <= N; i++) {
-      var z = z0 + (z1 - z0) * i / N;
-      prof.push({ z: z, y: roofYAt(model, 0, z) });
-    }
-    var ys = [];
-    for (i = 0; i < prof.length; i++) if (prof[i].y !== null) ys.push(prof[i].y);
-    var barZ = -size.z * 0.05, barTop = null, barDepth = 0.24;
-    var halfW = size.x * 0.42;
-    if (ys.length) {
-      var sorted = ys.slice().sort(function (a, b) { return a - b; });
-      var med = sorted[Math.floor(sorted.length / 2)];
-      var yMax = sorted[sorted.length - 1];
-      if (yMax - med >= 0.05) {
-        var peak = 0;
-        for (i = 1; i < prof.length; i++) {
-          if (prof[i].y !== null && (prof[peak].y === null || prof[i].y > prof[peak].y)) peak = i;
-        }
-        var lo = peak, hi = peak;
-        while (lo > 0 && prof[lo - 1].y !== null && prof[lo - 1].y >= yMax - 0.03) lo--;
-        while (hi < prof.length - 1 && prof[hi + 1].y !== null && prof[hi + 1].y >= yMax - 0.03) hi++;
-        barTop = yMax;
-        barZ = (prof[lo].z + prof[hi].z) / 2;
-        barDepth = Math.min(0.40, Math.max(0.15, prof[hi].z - prof[lo].z + (z1 - z0) / N));
-        /* width: rays across x at the bar's z, keeping hits near the top */
-        var hw = 0;
-        for (var xf = 0.05; xf <= 0.46; xf += 0.05) {
-          for (var s = -1; s <= 1; s += 2) {
-            var y = roofYAt(model, s * xf * size.x, barZ);
-            if (y !== null && y >= barTop - 0.04) hw = Math.max(hw, xf * size.x);
-          }
-        }
-        if (hw > 0) halfW = Math.min(size.x * 0.48, Math.max(size.x * 0.25, hw));
-      }
-    }
-    if (barTop === null) {
-      barTop = roofYAt(model, 0, barZ);
-    }
-    /* The moulded bar is highest at its centre and lower under the boxes,
-       which stand to the sides of that peak; measure the surface under
-       each box's middle and sit the bar on the lower one, sunk 2 cm, so
-       no box floats over the sloping bar top. The boxes' bottom edges
-       sit on the group origin, so bar.position.y is the box bottom. */
-    var barY = null;
-    if (barTop !== null) {
-      var boxX = halfW / 2 + 0.015;
-      var yL = roofYAt(model, -boxX, barZ);
-      var yR = roofYAt(model, boxX, barZ);
-      var under = (yL !== null && yR !== null) ? Math.min(yL, yR)
-        : (yL !== null ? yL : yR);
-      barY = (under !== null ? under : barTop) - 0.02;
-    }
-    if (barY === null) barY = bounds.max.y - 0.02;
+  /* Low roof bar on a dark base; traffic.js and police.js flash its lamps. */
+  function addRoofBar(model, y, z, half) {
     var bar = new THREE.Group();
     bar.name = 'lightbar';
-    var lensHeight = 0.10;
-    if (police) {
-      /* The scan flares past the ray samples at both ends. Enclose
-         the original lenses with a low, continuous mounting rail. */
-      halfW = Math.max(halfW, 0.55);
-      barDepth = Math.max(barDepth, 0.44);
-      barY -= 0.09;
-      lensHeight = 0.12;
-      box(bar, 2 * halfW + 0.025, 0.10, barDepth + 0.025,
-        material(0x222932, 0.58, 0.18), 0, -0.10, 0, 'siren-mount');
-    }
-    bar.position.set(0, barY, barZ);
+    bar.position.set(0, y, z);
     var red = emissive(0x3a0d0d, 0xff2a1a);
     var blue = emissive(0x0d1a3a, 0x2a5aff);
-    var boxW = Math.max(0.2, halfW - 0.03);
-    box(bar, boxW, lensHeight, barDepth, red, -(halfW / 2 + 0.015), 0, 0, 'lightbar-red');
-    box(bar, boxW, lensHeight, barDepth, blue, halfW / 2 + 0.015, 0, 0, 'lightbar-blue');
-    group.add(bar);
-    group.userData.lightbar = { red: red, blue: blue };
-    group.userData.lightbarGroup = bar;
+    var dark = material(0x15181b, 0.6, 0.1);
+    box(bar, 2 * half + 0.02, 0.045, 0.28, dark, 0, 0, 0, 'siren-mount');
+    [[red, -1, 'red'], [blue, 1, 'blue']].forEach(function (d) {
+      var lens = box(bar, half - 0.03, 0.10, 0.25, d[0], d[1] * (half + 0.03) / 2, 0.045, 0, 'lightbar-' + d[2]);
+      /* narrower at the top and swept back at the end */
+      var p = lens.geometry.attributes.position;
+      for (var i = 0; i < p.count; i++) {
+        if (p.getY(i) > 0) p.setZ(i, p.getZ(i) * 0.72);
+        if (p.getX(i) * d[1] > 0) p.setX(i, p.getX(i) - d[1] * (p.getY(i) > 0 ? 0.05 : 0));
+      }
+      lens.geometry.computeVertexNormals();
+    });
+    box(bar, 0.055, 0.075, 0.22, dark, 0, 0.045, 0, 'siren-speaker');
+    model.add(bar);
+    return { group: bar, red: red, blue: blue };
   }
 
-  /* Two roof beacons whose materials traffic.js flashLights alternates,
-   * each sitting on the roof surface under its own position. */
-  function addPackedBeacons(group, model) {
-    group.updateMatrixWorld(true);
-    var bounds = new THREE.Box3().setFromObject(group);
-    var size = bounds.getSize(new THREE.Vector3());
+  /* Two roof beacons whose materials traffic.js flashLights alternates. */
+  function addBeacons(model, y, z) {
     var red = emissive(0x3a0d0d, 0xff2a1a);
     var amber = emissive(0x3a2a08, 0xffa61a);
     [[-1, red, 'red-beacon'], [1, amber, 'amber-beacon']].forEach(function (d) {
-      var x = d[0] * size.x * 0.28;
-      var z = -size.z * 0.30;
-      var roofY = roofYAt(model, x, z);
-      if (roofY === null) roofY = size.y;
-      box(group, 0.22, 0.14, 0.22, d[1], x, roofY, z, d[2]);
+      var lamp = cylinder(model, 0.11, 0.17, d[1], d[0] * 0.72, y + 0.085, z, 14);
+      lamp.name = d[2];
     });
-    group.userData.beacons = [red, amber];
+    return [red, amber];
   }
 
-  /* Builds a packed vehicle; returns null when models.js is not loaded so
-   * the caller falls back to the primitive builder. */
-  function packedVehicle(modelName, outName, opts) {
-    if (!packedAvailable()) return null;
-    opts = opts || {};
-    var model = RC.assets.buildModel(modelName, {});
-    /* Per-instance paint: the prep-split body-paint mesh carries the body
-     * panels (colormap texels neutralized to gray at prep time), so the
-     * requested color multiplies them. Only the sedan takes a color;
-     * models without a body-paint node keep their packed livery.
-     * Materials are created per buildModel call, so the tint never leaks
-     * into other instances. */
-    if (opts.tint !== undefined) {
-      model.traverse(function (o) {
-        if (o.isMesh && o.name === 'body-paint') o.material.color.set(opts.tint);
-      });
-    }
+  /* Null when road-cars.js is missing: the caller takes the box model. */
+  function roadCar(kind, name, color) {
+    if (!RC.models.roadCars) return null;
+    var model = RC.models.roadCars.build(kind, color), data = model.userData;
     var group = new THREE.Group();
     group.add(model);
-    var wheels = [];
-    ['wheel-front-left', 'wheel-front-right', 'wheel-back-left', 'wheel-back-right']
-      .forEach(function (nodeName) {
-        var holder = model.getObjectByName(nodeName);
-        if (!holder) return;
-        holder.userData.front = nodeName.indexOf('front') >= 0;
-        wheels.push(holder);
-      });
-    group.userData.wheels = wheels;
-    if (opts.lightbar) {
-      if (modelName === 'police') {
-        var body, lamp;
-        model.traverse(function (o) {
-          if (o.isMesh && o.name === 'body') body = o;
-          if (o.isMesh && o.name === 'taillight') lamp = o;
-        });
-        if (body) {
-          body.material.onBeforeCompile = cruiserPaint;
-          if (lamp) {
-            body.material.emissive.copy(lamp.material.emissive);
-            body.material.emissiveIntensity = lamp.material.emissiveIntensity;
-            lamp.material.dispose();
-            lamp.material = body.material;
-          }
-        }
-      }
-      addPackedLightbar(group, model, modelName === 'police');
+    group.userData.wheels = data.wheels;
+    group.userData.headlights = data.headlights;
+    group.userData.paint = data.paint;
+    if (data.bar) {
+      var bar = addRoofBar(model, data.bar[0], data.bar[1], data.barHalf || 0.56);
+      group.userData.lightbar = { red: bar.red, blue: bar.blue };
+      group.userData.lightbarGroup = bar.group;
     }
-    if (opts.beacons) addPackedBeacons(group, model);
-    var finished = packedFinish(group, outName);
-    /* The player car's rear-lamp refinement (sedan.js), applied at build
-     * time so the world's parked-car merging carries it too. */
-    if (modelName === 'sedan' && RC.models.sedan &&
-        typeof RC.models.sedan.refineSharedLamps === 'function') {
-      RC.models.sedan.refineSharedLamps(finished, model);
-    }
-    return finished;
+    if (data.beacon) group.userData.beacons = addBeacons(model, data.beacon[0], data.beacon[1]);
+    if (kind === 'cruiser') addCruiserPlate(model);
+    roadFinish(group, name);
+    /* mirrors reach out over the body: they do not count for passing */
+    group.userData.size.x = data.width;
+    return group;
   }
 
   function van() {
-    var full = packedVehicle('van', 'van');
+    var full = roadCar('van', 'van');
     if (!full) return makeVan(0x6f8792, false);
     if (RC.carLod) {
       RC.carLod.attach(full, function (c) { return makeVan(c || 0x5a6f96, false); });
@@ -658,7 +469,7 @@
   }
 
   function ambulance() {
-    var full = packedVehicle('ambulance', 'ambulance', { lightbar: true });
+    var full = roadCar('ambulance', 'ambulance');
     if (!full) return makeVan(0xf1f3ee, true);
     if (RC.carLod) {
       RC.carLod.attach(full, function (c) { return makeVan(c || 0xf1f3ee, true); });
@@ -702,11 +513,10 @@
       map: cruiserPlateMap, roughness: 0.55,
       emissiveMap: cruiserPlateMap, emissive: 0xffffff, emissiveIntensity: 0.12
     });
-    /* Follow the slope above the bumper, bedding the rim in the scan.
+    /* In the dark panel between the tail lamps.
        Only the outward (+Z) face carries text. Sample the dark corner
        on the other faces so the trim and plate share one draw call. */
-    var plate = box(group, 0.55, 0.24, 0.09, mat, 0, 0.65, 2.199, 'license_plate_rear');
-    plate.rotation.x = -0.19;
+    var plate = box(group, 0.42, 0.184, 0.03, mat, 0, 0.65, 2.292, 'license_plate_rear');
     /* Canvas rows run top-down, UVs bottom-up. Only the geometry
        selects a number, so every cruiser shares the same texture. */
     var row = PLATE_COUNT - 1 - nextPlate;
@@ -719,9 +529,8 @@
   }
 
   function cruiser() {
-    var full = packedVehicle('police', 'police-cruiser', { lightbar: true });
+    var full = roadCar('cruiser', 'police-cruiser');
     if (!full) return makeSedan(0x20262d, true);
-    addCruiserPlate(full);
     if (RC.carLod) {
       RC.carLod.attach(full, function (c) { return makeSedan(c || 0x20262d, true); });
     }
@@ -729,7 +538,7 @@
   }
 
   function firetruck() {
-    var full = packedVehicle('firetruck', 'fire-truck', { beacons: true });
+    var full = roadCar('firetruck', 'fire-truck');
     if (!full) return primitiveFiretruck();
     if (RC.carLod) {
       RC.carLod.attach(full, function () { return primitiveFiretruck(); });
@@ -739,7 +548,7 @@
 
   function sedan(color) {
     var paint = color === undefined ? 0x4f86c6 : color;
-    var full = packedVehicle('sedan', 'traffic-sedan', { tint: paint });
+    var full = roadCar('sedan', 'traffic-sedan', paint);
     if (!full) return makeSedan(paint, false);
     if (RC.carLod) {
       RC.carLod.attach(full, function (c) { return makeSedan(c || paint, false); });
