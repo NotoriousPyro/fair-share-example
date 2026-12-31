@@ -310,6 +310,7 @@ RC.police = (function () {
   /* Nobody outruns a cruiser on foot: a runner can be caught too. */
   function catchable() {
     if (RC.homes && RC.homes.active) return false;   /* nobody follows him indoors */
+    if (RC.armyBunker.inside(playerPos())) return false;
     return onFoot() || playerSpeed() * 3.6 <= CATCH_KMH;
   }
 
@@ -2346,6 +2347,11 @@ RC.police = (function () {
         Math.sqrt(SIDE_GRIP * WHEELBASE / Math.max(0.01, Math.abs(Math.tan(move.steer)))));
       if (back) targetSpeed = Math.min(targetSpeed, BACK_SPEED);
     }
+    var tyres = RC.models.wheelDamage.effects(v.mesh);
+    if (tyres) {
+      targetSpeed = Math.min(targetSpeed, tyres.maxSpeed);
+      steer -= tyres.pull;    /* positive steering here turns left */
+    }
     var dv = targetSpeed - v.speed;
     v.speed += clampDirect(dv, -DIRECT_BRAKE * dt, DIRECT_ACCEL * dt);
     v.speed = Math.max(0, v.speed);
@@ -2836,6 +2842,8 @@ RC.police = (function () {
         t = Math.max(rolling, Math.min(t, v.passCap));
       }
       if (!(v.speed > 0)) { v.pursuitReal = 0; continue; }
+      var tyres = RC.models.wheelDamage.effects(v.mesh);
+      if (tyres) t = Math.min(t, tyres.maxSpeed);
       var excess = t - v.speed;
       if (excess === 0) { v.pursuitReal = v.speed; continue; }
       var adv = excess * dt;

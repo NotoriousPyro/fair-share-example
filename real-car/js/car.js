@@ -134,8 +134,6 @@ RC.car = (function () {
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
   var HEALTH_MAX = 100;             /* health points every car starts with */
   var BURN_TIME = 6;                /* s a zero-health car burns before it explodes */
-  var BLAST_RADIUS = 8;             /* m, explosion area damage reaches this far */
-  var BLAST_DAMAGE = HEALTH_MAX;    /* damage at the centre, falling linearly to zero */
   var COLLISION_DAMAGE_PER_MS = 1.5; /* health points per m/s of impact above CRASH_MIN_IMPACT */
   var COLLISION_DAMAGE_MAX = 20;    /* cap on one reported impact's health damage */
   var TRUNKS = { tree_round: 0.34, tree_conifer: 0.22, tree_fruit: 0.21 };
@@ -171,6 +169,7 @@ RC.car = (function () {
   var wheels = [];
   var updateLights = null;
   var tailLamp = null, tailBase = 1;
+  var shadowGround = 0;
   var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
   var cockpit = false;
   var wheelAngle = 0;           /* road wheel, degrees right */
@@ -178,6 +177,7 @@ RC.car = (function () {
   var tyreCar = null, wheelbase, tyreRadius, mass, chassis;
   var brakeHeld = false, reversing = false;
   var latVel = 0;               /* lateral slide velocity, m/s, + = right */
+  var canTip = false, sideGround = null;  /* js/vehicle-roll.js */
   var sliding = false;          /* rear tyres sliding */
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
@@ -310,7 +310,7 @@ RC.car = (function () {
   };
   var NATURE_NAMES = {
     barn: 1, silo: 1, fence: 1, rail_stop: 1, guardrail: 1,
-    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1,
+    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1, helicopter: 1,
     tree_round: 1, tree_conifer: 1, tree_fruit: 1
   };
 
@@ -387,6 +387,16 @@ RC.car = (function () {
         });
         return;
       }
+      if (o.userData.solids) {
+        /* it says itself what of it is solid, in its own coordinates */
+        var facing = we.setFromQuaternion(o.getWorldQuaternion(wq), 'YXZ').y;
+        o.userData.solids.concat(o.userData.leaves || []).forEach(function (b) {
+          var at = o.localToWorld(new THREE.Vector3(b.x, 0, b.z));
+          obstacles.push({ x: at.x, z: at.z, cos: Math.cos(facing), sin: Math.sin(facing), hx: b.hx, hz: b.hz,
+            bound: Math.hypot(b.hx, b.hz) + CAR_AXLE + CAR_RADIUS + 1, obj: null, door: b });
+        });
+        return;
+      }
       if (o.name === 'gantry') {
         /* Only the two concrete feet reach the road. */
         [-10, 10].forEach(function (x) {
@@ -416,6 +426,10 @@ RC.car = (function () {
       o.getWorldQuaternion(wq);
       we.setFromQuaternion(wq, 'YXZ');
       var rot = we.y;
+      if (o.userData.solidZ) {
+        wp.x += Math.sin(rot) * o.userData.solidZ;
+        wp.z += Math.cos(rot) * o.userData.solidZ;
+      }
       function solid(x, z, hx, hz, obj) {
         obstacles.push({
           x: x, z: z,
@@ -664,9 +678,18 @@ RC.car = (function () {
     state.pos.y += (targetY - state.pos.y) * k;
     terrainRoll += (targetRoll - terrainRoll) * k;
     terrainPitch += (targetPitch - terrainPitch) * k;
-    for (var j = 0; j < wheelRest.length; j++) wheelRest[j].ground = wheelH[j] - state.pos.y;
+    var hurt = tyreCar && RC.models.wheelDamage.effects(tyreCar);
+    var heave = hurt ? hurt.heave : 0;
+    for (var j = 0; j < wheelRest.length; j++) {
+      var hw = hurt && hurt.lost && tyreCar.userData.wheelDamage.wheels[j];
+      wheelRest[j].ground = wheelH[j] - state.pos.y + heave -
+        (hw && hw.node === wheelRest[j].node ? RC.models.wheelDamage.sink(hw) : 0);
+    }
     RC.bodyAttitude.update(dt, snap, state, latVel, bodyTilt, wheelRest,
-      terrainPitch, terrainRoll, tuning.bodyRoll, hitF, hitR);
+      terrainPitch + (hurt ? hurt.pitch : 0), terrainRoll + (hurt ? hurt.roll : 0), tuning.bodyRoll, hitF, hitR);
+    [bodyTilt, chassis, interior].forEach(function (part) {
+      if (part) RC.models.wheelDamage.lower(part, heave);
+    });
     if (chassis) chassis.quaternion.copy(bodyTilt.quaternion);
     if (interior) interior.quaternion.copy(bodyTilt.quaternion);
     if (contactShadow && exterior) {
@@ -676,6 +699,7 @@ RC.car = (function () {
       shadowOnHill = false;
       for (var s = 0; s < wheelRidge.length; s++) if (wheelRidge[s]) shadowOnHill = true;
       if (shadowOnHill) contactShadow.position.y += 0.06; // clear ridges between wheel samples
+      shadowGround = contactShadow.position.y;
       updateShadow();
     }
   }
@@ -813,6 +837,7 @@ RC.car = (function () {
       if (Math.abs(dx * o.cos - dz * o.sin) > reach + o.hx ||
           Math.abs(dx * o.sin + dz * o.cos) > reach + o.hz) return;
       if (missingRail(o) || (o.obj && !inWorld(o.obj))) return;
+      if (o.door && o.door.gone && o.door.gone()) return;   /* an open door */
       o.heading = Math.atan2(o.sin, o.cos);
       o.vx = o.vz = o.yawRate = o.invMass = o.invInertia = 0;
       list.push(o);
@@ -1388,7 +1413,7 @@ RC.car = (function () {
 
   /* Use the shallowest separating axis for each short step. A velocity
      bias here can pick the distant end of a rail during a shallow scrape. */
-  function resolveFixed(me, solids, contacts) {
+  function resolveFixed(me, solids, contacts, sdt) {
     var sn = Math.sin(state.heading), cs = Math.cos(state.heading);
     me.heading = state.heading;
     for (var pass = 0; pass < 3; pass++) {
@@ -1410,6 +1435,7 @@ RC.car = (function () {
       me.vx = -sn * state.speed + cs * latVel;
       me.vz = -cs * state.speed - sn * latVel;
       me.yawRate = turning;
+      var incomingX = me.vx, incomingZ = me.vz;
       var crash = RC.vehicleImpact.collide(me, wall, best);
       if (!crash) continue;
       state.speed = -sn * me.vx - cs * me.vz;
@@ -1424,6 +1450,9 @@ RC.car = (function () {
       var damage = RC.buildingDamage, broken = !!(damage && damage.covers(wall.obj));
       if (broken) {
         var touched = { x: best.x, z: best.z, nx: best.nx, nz: best.nz };
+        var end = (best.x - me.x) * sn + (best.z - me.z) * cs < 0 ? -me.hz : me.hz;
+        touched.bumper = { x: me.x + sn * end, z: me.z + cs * end, s: sn, c: cs, hx: me.hx,
+          vx: incomingX, vz: incomingZ, travel: Math.hypot(incomingX, incomingZ) * sdt };
         var building = wall.obj;
         damage.hit(building, touched, impact, function (sizes) {
           return root && root.parent && wallSpot(building, touched.x + touched.nx * CAR_RADIUS,
@@ -1931,38 +1960,46 @@ RC.car = (function () {
   /* Hides the wheel nearest the contact and sends a clone tumbling.
      Works on the player's sedan and on a rammed traffic car (their
      models expose the same wheel pivots). */
-  function detachWheel(carX, carZ, nx, nz, impact, veh, rearHit) {
-    if (!partModels || !partModels.wheel) return;
-    var list = null, lostMax = 0;
-    if (veh && veh.mesh && veh.mesh.userData && veh.mesh.userData.wheels) {
-      list = veh.mesh.userData.wheels;
-      lostMax = 1;
-    } else if (root && drivenRoot() === root) {
-      /* Only the visibly driven own sedan loses its wheels; while he
-         drives a foreign car root is hidden and these are not his. */
-      list = wheels;
-      lostMax = WHEELS_LOST_MAX;
-    }
-    if (!list || !list.length) return;
-    var already = 0;
-    for (var j = 0; j < lostPivots.length; j++) {
-      if (list.indexOf(lostPivots[j]) >= 0) already++;
-    }
-    if (already >= lostMax) return;
-    var best = -1, bestD = Infinity, bx = 0, bz = 0;
-    var wp = new THREE.Vector3();
-    for (var i = 0; i < list.length; i++) {
-      var w = list[i];
-      if (!w.visible) continue;
-      w.getWorldPosition(wp);
-      var d = (wp.x - carX) * (wp.x - carX) + (wp.z - carZ) * (wp.z - carZ);
-      if (d < bestD) { bestD = d; best = i; bx = wp.x; bz = wp.z; }
-    }
-    /* A bumper hit should not throw a wheel clear across the boot.
-       Only a rear corner crushed into the wheel can dislodge it. */
-    if (best < 0 || (rearHit && bestD > 0.65 * 0.65)) return;
+  /* A box model has no body of its own apart from the wheels: gather one,
+     so that it can sag over a damaged corner. */
+  function sprungOf(mesh, list) {
+    if (mesh.userData.sprung) return mesh.userData.sprung;
+    var body = new THREE.Group();
+    body.name = 'sprung';
+    mesh.children.slice().forEach(function (c) {
+      if (list.indexOf(c) < 0 && c.name !== 'contact-shadow') body.add(c);
+    });
+    mesh.add(body);
+    return (mesh.userData.sprung = body);
+  }
+
+  /* A car as models/wheel-damage.js takes it. */
+  function wheelRig(mesh) {
+    if (mesh === root) return { car: root, body: bodyTilt, wheels: sedanRest || [] };
+    var list = mesh.userData.wheels || [], hurt = mesh.userData.wheelDamage;
+    return { car: mesh, body: list[0] && list[0].parent.userData.paint ? list[0].parent : sprungOf(mesh, list),
+      wheels: list.map(function (w, i) {
+        var restY = hurt ? hurt.wheels[i].restY : mesh === tyreCar && chassis ? wheelRest[i].restY : w.position.y;
+        return { x: w.position.x, z: w.position.z, node: w, restY: restY };
+      }) };
+  }
+
+  /* The wheel nearest a hard blow is punctured, bent or torn off. */
+  function damageWheel(carX, carZ, nx, nz, impact, veh, rearHit) {
+    var car = veh && veh.mesh && veh.mesh.userData && veh.mesh.userData.wheels ? veh.mesh : drivenRoot();
+    if (!car) return;
+    var list = car === root ? wheels : car.userData.wheels;
+    if (!list || list.length < 2) return;
+    car.updateWorldMatrix(true, false);
+    var at = car.worldToLocal(new THREE.Vector3(carX, car.getWorldPosition(new THREE.Vector3()).y, carZ));
+    var rig = wheelRig(car);
+    var hit = RC.models.wheelDamage.strike(rig, at, impact, rearHit, car === root || !veh ? WHEELS_LOST_MAX : 1);
+    if (!hit) return;
+    if (car !== drivenRoot()) RC.models.wheelDamage.pose(rig);
+    if (!hit.lost || !partModels || !partModels.wheel) return;
+    var best = hit.index, wp = new THREE.Vector3();
     list[best].getWorldPosition(wp);
-    var car = list === wheels ? root : veh.mesh;
+    var bx = wp.x, bz = wp.z;
     dents = dents.filter(function (d) {
       var owner = d.parent;
       while (owner && owner !== car) owner = owner.parent;
@@ -2403,7 +2440,7 @@ RC.car = (function () {
     }
     var wheelImpact = rearSpeed == null ? impact : rearSpeed;
     if (wheelImpact >= DETACH_IMPACT) {
-      detachWheel(cx - nx * CAR_RADIUS, cz - nz * CAR_RADIUS, nx, nz, wheelImpact, veh, rearSpeed != null);
+      damageWheel(cx - nx * CAR_RADIUS, cz - nz * CAR_RADIUS, nx, nz, wheelImpact, veh, rearSpeed != null);
     }
   }
 
@@ -2435,6 +2472,7 @@ RC.car = (function () {
       return false;
     });
     closePanels(panelsFor(car));
+    RC.models.wheelDamage.repair(car);
   }
 
   function clearDamageVisuals() {
@@ -2453,6 +2491,7 @@ RC.car = (function () {
     parts.length = 0;
     for (i = 0; i < lostPivots.length; i++) lostPivots[i].visible = true;
     lostPivots.length = 0;
+    RC.models.wheelDamage.clear();
     closePanels(panels);
     takenPanels.forEach(closePanels);
     takenPanels.clear();
@@ -2525,6 +2564,28 @@ RC.car = (function () {
       exteriorWheel.visible = false;
       exterior.add(exteriorWheel);
     }
+  }
+
+  /* The wheels on the side he slides towards may meet a kerb. */
+  function rollOver(dt, mesh, ay, hit) {
+    var lead = latVel > 0 ? 1 : -1, sum = 0, n = 0;
+    for (var i = 0; i < wheelRest.length; i++) {
+      if (wheelRest[i].x * lead > 0) { sum += wheelH[i]; n++; }
+    }
+    var ground = n ? sum / n : 0;
+    var rise = sideGround && sideGround.lead === lead ? ground - sideGround.h : 0;
+    sideGround = { lead: lead, h: ground };
+    var tip = RC.vehicleRoll.step(dt, { ay: ay, latVel: latVel, hit: hit, rise: rise,
+      lean: state.bodyRoll - terrainRoll, speed: Math.hypot(state.speed, latVel) });
+    latVel *= tip.latKept;
+    if (tip.landed > 1) {
+      crashDamage(mesh, tip.landed * 3);
+      if (RC.audio && typeof RC.audio.crash === 'function') {
+        RC.audio.crash(clamp(tip.landed / 4, 0.15, 1));
+      }
+    }
+    state.bodyRoll -= tip.side * tip.angle;   /* the cockpit view rolls too */
+    state.rollOver = tip;
   }
 
   function sync() {
@@ -2758,27 +2819,23 @@ RC.car = (function () {
     }
   }
 
-  function damageHealth(root, amount) {
+  function damageHealth(root, amount, chain) {
     if (!(amount > 0) || !root) return;
     var e = healthEntry(root, true);
     if (!e || e.state !== 'ok') return;   /* burning and burnt cars take no more */
     e.health = Math.max(0, e.health - amount);
-    if (e.health <= 0) startBurn(e);
-  }
-
-  function playerBlastHook(distance) {
-    /* Player response stays separate from area damage so its rule can
-       change here alone; the harm itself lives in weapons.js. */
-    if (RC.weapons && typeof RC.weapons.playerBlastHarm === 'function') {
-      RC.weapons.playerBlastHarm(distance);
+    if (e.health <= 0) {
+      e.chain = chain || null;      /* who set it off, if a blast did */
+      startBurn(e);
     }
   }
 
-  function applyBlast(source) {
-    var at = source && typeof source.getWorldPosition === 'function' ?
-      source.getWorldPosition(new THREE.Vector3()) : source && source.position;
-    if (!at) return;
+  /* An explosion at (x, z) reaching outer m of its radius: the cars that
+     sees() lets it reach are hurt and shoved. chain: whose blast it is. */
+  function blast(at, radius, outer, damage, push, source, chain, sees) {
     var x = at.x, z = at.z;
+    /* a car's middle, wherever it stands */
+    function middle(p) { return { x: p.x, y: groundHeight(p.x, p.z) + 0.8, z: p.z }; }
     var targets = [];
     function add(target) {
       if (target && target !== source && targets.indexOf(target) < 0) {
@@ -2800,16 +2857,36 @@ RC.car = (function () {
       var p = typeof target.getWorldPosition === 'function' ?
         target.getWorldPosition(new THREE.Vector3()) : target.position;
       if (!p) continue;
-      var dx = p.x - x, dz = p.z - z;
-      var distance = Math.sqrt(dx * dx + dz * dz);
-      if (distance < BLAST_RADIUS) {
-        damageHealth(target, BLAST_DAMAGE * (1 - distance / BLAST_RADIUS));
+      var m = middle(p);
+      if (!sees(m)) continue;
+      var distance = Math.hypot(m.x - x, m.y - at.y, m.z - z);
+      if (distance < radius) {
+        damageHealth(target, damage * (1 - distance / radius), chain);
       }
     }
-    if (RC.pedestrians && typeof RC.pedestrians.blast === 'function') {
-      RC.pedestrians.blast(x, z, BLAST_RADIUS);
+    function thrown(px, pz) {
+      var m = middle({ x: px, z: pz }), len = Math.hypot(px - x, pz - z) || 1;
+      var d = Math.hypot(px - x, m.y - at.y, pz - z);
+      if (d >= radius * 1.5 || !sees(m)) return null;
+      var f = push * (1 - d / (radius * 1.5));
+      return { vx: (px - x) / len * f, vz: (pz - z) / len * f, yaw: (Math.random() - 0.5) * f * 0.3 };
     }
-    playerBlastHook(healthDistance(source));
+    /* the others as after a crash: they slide, and brakes hold a light push */
+    roster.forEach(function (v) {
+      if (v.mesh === source || !v.mesh.parent || (v.dead && !v.wreck)) return;
+      var t = thrown(v.x, v.z);
+      if (!t) return;
+      var b = vehicleBody(v);
+      b.vx += t.vx; b.vz += t.vz; b.yawRate += t.yaw;
+      if (!holds(v, b, 1 / 60)) setSkid(v, b);
+    });
+    var own = isDriving() && drivenRoot() !== source && thrown(state.pos.x, state.pos.z);
+    if (own) {
+      var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+      state.speed += -own.vx * sinH - own.vz * cosH;
+      latVel += own.vx * cosH - own.vz * sinH;
+      turning += own.yaw;
+    }
   }
 
   function explodeEntry(e) {
@@ -2845,7 +2922,11 @@ RC.car = (function () {
     if (e.root === root && lightsRig) {
       healthLightsOff(lightsRig);
     }
-    applyBlast(e.root);
+    if (RC.blast) {
+      RC.blast.detonate(e.root.getWorldPosition(new THREE.Vector3()),
+        { kind: 'car', source: e.root, chain: e.chain });
+      e.chain = null;
+    }
   }
 
   function updateHealth(dt) {
@@ -2901,6 +2982,7 @@ RC.car = (function () {
   /* Keep pressure, wheel speeds and steering with the driven vehicle.
      Road cars carry their wheel pivots under a single sprung model. */
   function resetTyres(mesh) {
+    var left = tyreCar;
     tyres.reset();
     brakeHeld = reversing = false;
     turning = latVel = wheelAngle = 0;
@@ -2910,6 +2992,19 @@ RC.car = (function () {
     }
     chassis = null;
     tyreCar = mesh;
+    /* the one he leaves stays the way it is damaged */
+    if (left && left !== mesh && RC.models.wheelDamage.effects(left)) {
+      RC.models.wheelDamage.pose(wheelRig(left));
+    }
+    var size = !mesh || mesh === root ? sedanSize : mesh.userData.size;
+    var list4 = !mesh || mesh === root ? sedanRest : mesh.userData.wheels || [];
+    /* two wheels lean, they do not tip */
+    canTip = !!size && list4.length >= 4;
+    RC.vehicleRoll.reset(canTip ? { height: size.height, halfTrack:
+      Math.max.apply(null, list4.map(function (w) {
+        return Math.abs(w.x !== undefined ? w.x : w.position.x);
+      })) || size.x * 0.42 } : null);
+    sideGround = null;
     wheelRest = sedanRest;
     if (!mesh || mesh === root) {
       mass = physics.vehicle.massKg;
@@ -2927,10 +3022,26 @@ RC.car = (function () {
     }
     if (list.length === 4 && list[0].parent.userData.paint) {
       chassis = list[0].parent;
-      wheelRest = list.map(function (w) {
-        return { x: w.position.x, z: w.position.z, node: w, restY: w.position.y, r: tyreRadius };
+      var hurt = mesh.userData.wheelDamage;
+      wheelRest = list.map(function (w, i) {
+        return { x: w.position.x, z: w.position.z, node: w, restY: hurt ? hurt.wheels[i].restY : w.position.y,
+          r: tyreRadius };
       });
     }
+  }
+
+  /* metal off a bare hub that is dragged along */
+  var scraped = 0;
+  function scrape(dt, hurt) {
+    scraped -= dt;
+    if (!hurt || !hurt.lost.length || Math.abs(state.speed) < 2.5 || scraped > 0 || !RC.impactDebris) return;
+    scraped = 0.22;
+    var sin = Math.sin(state.heading), cos = Math.cos(state.heading);
+    hurt.lost.forEach(function (w) {
+      var x = state.pos.x + w.x * cos + w.z * sin, z = state.pos.z - w.x * sin + w.z * cos;
+      RC.impactDebris.emit('metal', { x: x, y: groundHeight(x, z) + 0.05, z: z },
+        { x: sin, y: 0.3, z: cos }, 4);
+    });
   }
 
   function update(dt, input) {
@@ -3003,17 +3114,42 @@ RC.car = (function () {
 
     var absV = Math.abs(v), rack = physics.steering;
     var target = steer * Math.min(rack.maxAngleDeg, handling * interpolate(rack.angleBySpeed, absV));
-    var step = rack.maxRateDegPerSec * handling * dt;
+    /* Unwind promptly on release or reversal. At highway speeds keep
+       enough travel time for a tap to give only a fraction of lock. */
+    var rate = rack.maxRateDegPerSec * handling;
+    rate *= 1 + 0.6 * clamp(1 - absV / 24, 0, 1);
+    if (target * wheelAngle < 0 || Math.abs(target) < Math.abs(wheelAngle)) rate *= 1.9;
+    var step = rate * dt;
     wheelAngle += clamp(target - wheelAngle, -step, step);
     var steerVis = wheelAngle * DEG;
     /* Steer is positive right, yaw positive left. The solver returns
        velocity already expressed in the final body axes. */
+    var hurt = RC.models.wheelDamage.effects(mesh);
+    /* up on two wheels the engine is cut; on its side no tyre touches */
+    var tipped = canTip ? RC.vehicleRoll.state.angle : 0;
+    if (tipped > 0.35) drive = 0;
+    if (tipped > 0.8) {
+      mu = 0.001;
+      handbrake = false;
+      var slow = Math.max(0, 1 - 6 * dt / (Math.hypot(v, latVel) || 1));
+      v *= slow;
+      latVel *= slow;
+    }
     var motion = tyres.step(dt, {
-      speed: v, lateral: latVel, yawRate: turning, steer: steerVis,
-      drive: drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
+      speed: v, lateral: latVel, yawRate: turning,
+      steer: hurt ? steerVis * hurt.steer + hurt.pull : steerVis,
+      drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
+      frontMu: hurt ? mu * hurt.muFront : null, rearMu: hurt ? mu * hurt.muRear : null,
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
-      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel
+      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel *
+        (hurt ? hurt.brake : 1)
     });
+    if (hurt) {
+      /* what drags, drags hardest at speed: from rest the car can still crawl */
+      var resist = hurt.drag * Math.min(1, Math.abs(motion.speed) / 7) +
+        (Math.abs(motion.speed) > hurt.maxSpeed ? 4 : 0);
+      motion.speed -= Math.sign(motion.speed) * Math.min(Math.abs(motion.speed), resist * dt);
+    }
     var yaw = motion.yaw;
     turning = motion.yawRate;
     latVel = motion.lateral;
@@ -3064,7 +3200,7 @@ RC.car = (function () {
       state.pos.z += vz * sdt;
       if (obstacles) {
         resolveVehicles(dt);
-        if (sweep) resolveFixed(me, solids, contacts);
+        if (sweep) resolveFixed(me, solids, contacts, sdt);
         v = state.speed;
       }
     }
@@ -3093,6 +3229,7 @@ RC.car = (function () {
     var hitF = state.contact ? state.speed + beforeX * sinH + beforeZ * cosH : 0;
     var hitR = state.contact ? latVel - beforeX * cosH + beforeZ * sinH : 0;
     applyTerrain(dt, false, hitF, hitR);
+    if (canTip) rollOver(dt, mesh, motion.ay, hitR);
 
     /* speed over the ground, slide included — the skid audio reads this;
        forward speed alone collapses once the car is sideways */
@@ -3127,6 +3264,10 @@ RC.car = (function () {
     }
 
     sync();
+    if (canTip) {
+      RC.vehicleRoll.pose(mesh, state.pos, state.heading,
+        mesh === root && contactShadow ? shadowGround : null);
+    }
 
     /* Road car pivots combine steer and spin in YXZ. The own sedan
        has a separate spin child under each steering pivot. */
@@ -3141,6 +3282,10 @@ RC.car = (function () {
       var spin = data.spin || w;
       spin.rotation.x -= front ? motion.front.angle : motion.rear.angle;
     }
+    /* the springs above carry the sedan and road cars; a box model is posed */
+    if (hurt && mesh !== root && !chassis) RC.models.wheelDamage.pose(wheelRig(mesh));
+    else RC.models.wheelDamage.visual(mesh);
+    scrape(dt, hurt);
     /* The spin group's +Z axis points at the driver, so a positive
        rotation.z turns the wheel counterclockwise from the seat (top
        towards the left). Left steer gives a negative steerVis, hence
@@ -3192,9 +3337,17 @@ RC.car = (function () {
     shoveVehicle: shoveVehicle,
     standing: standing,
     sweepCruiser: sweepCruiser,
+    wheelNodes: function (mesh) { return mesh === root ? wheels : mesh.userData.wheels; },
+    puncture: function (mesh, index) {
+      var rig = wheelRig(mesh);
+      if (!RC.models.wheelDamage.puncture(rig, index)) return false;
+      if (mesh !== drivenRoot()) RC.models.wheelDamage.pose(rig);
+      return true;
+    },
     /* a vehicle that still slides from a crash */
     sliding: function (mesh) { return skidding.some(function (v) { return v.mesh === mesh; }); },
     solidsNear: solidsNear,
+    blast: blast,
     addDynamicStatic: addDynamicStatic,
     removeDynamicStatic: removeDynamicStatic,
     groundHeight: groundHeight,

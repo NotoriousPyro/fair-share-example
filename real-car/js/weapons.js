@@ -440,19 +440,53 @@ RC.weapons = (function () {
 
   /* Arrest shots never enter the player's ammo or crime reporting path.
      Probe once as the officer approaches and again from the raised pistol. */
-  function policeCover(origin, aim, shooter, stray, includePeople) {
+  /* A cover decision casts several rays in one neighbourhood. Share
+     their broad phase, never the hit result. Include the entire corridor
+     between the threat and every possible step within reach. */
+  function coverCandidates(from, threat, reach) {
+    var solids = [], seen = new Set();
+    var x = (from.x + threat.x) / 2, z = (from.z + threat.z) / 2;
+    var radius = Math.hypot(from.x - x, from.z - z) + reach;
+    function add(root) {
+      if (!root || seen.has(root) || !root.visible || !root.parent) return;
+      seen.add(root);
+      root.updateWorldMatrix(true, true);
+      root.traverseVisible(function (o) {
+        if (o.isMesh && !o.userData.weaponEffect && !underOwnPlayer(o) &&
+            !/^parked-car-/.test(o.name)) solids.push(o);
+      });
+    }
+    function vehicle(v) {
+      if (!v.mesh) return;
+      var pos = v.mesh.position;
+      if (Math.hypot(pos.x - x, pos.z - z) <= radius + 7) add(v.mesh);
+    }
+    RC.car.solidsNear(x, z, radius).forEach(function (o) { add(o.obj); });
+    add(RC.car.mesh);
+    if (RC.player.state.car) add(RC.player.state.car.mesh);
+    RC.player.props.forEach(vehicle);
+    RC.traffic.vehicles.forEach(vehicle);
+    RC.traffic.wrecks.forEach(vehicle);
+    RC.police.roadblocks.forEach(vehicle);
+    return solids;
+  }
+
+  function policeCover(origin, aim, shooter, stray, includePeople, candidates) {
     var dir = aim.clone().sub(origin);
     var raycast = new THREE.Raycaster(origin, dir.clone().normalize(), 0, stray ? 40 : dir.length());
-    var solids = [];
-    scene.updateMatrixWorld(true);
-    scene.traverseVisible(function (o) {
-      if (o.isMesh && !o.userData.weaponEffect && (includePeople || !underOwnPlayer(o)) &&
-          !underRoot(o, shooter) && !/^parked-car-/.test(o.name)) solids.push(o);
-    });
+    var solids = candidates || [];
+    if (!candidates) {
+      scene.updateMatrixWorld(true);
+      scene.traverseVisible(function (o) {
+        if (o.isMesh && !o.userData.weaponEffect && (includePeople || !underOwnPlayer(o)) &&
+            !underRoot(o, shooter) && !/^parked-car-/.test(o.name)) solids.push(o);
+      });
+    }
     /* A passer-by or a mission light must not stop the officer's
        approach or produce an impact spark. Check only ray hits. */
     return raycast.intersectObjects(solids, false).find(function (hit) {
       var obj = hit.object, tag = tagOf(obj);
+      if (candidates && underRoot(obj, shooter)) return false;
       if (!includePeople && tag && tag.kind === 'person') return false;
       if (/^marker-/.test(obj.name)) return false;
       var mat = Array.isArray(obj.material) ? obj.material[hit.face.materialIndex] : obj.material;
@@ -660,14 +694,12 @@ RC.weapons = (function () {
    * shared blood assets; visuals only - the fall, the flee wave and the
    * crime reports are unchanged. Every effect is scene-level and disposed
    * on expiry, so nothing leaks into the pedestrian module. */
-  /* Blast harm to the player, wired from car.js's playerBlastHook.
-     Same falloff applyBlast uses for cars: full harm at the blast
-     centre, none at or beyond the radius. The style follows the
+  /* Blast harm to the player (blast-effects.js): full at the blast
+     centre, none at or beyond its reach. The style follows the
      approved harm language — the damage vignette edge (car-firefx
      flash) and the crash voice always, plus blood at the wound when
      the player is on foot and his figure is visible; inside the car
      the edge and the voice carry it. */
-  var PLAYER_BLAST_RADIUS = 8;   /* m — matches car.js BLAST_RADIUS */
   var STAGGER_TIME = 2;          /* s the flinch holds before he recovers */
   var staggerT = 0, staggerDeep = 0, staggerReach = 0, staggerPose = false;
   function updateStagger(dt) {
@@ -681,14 +713,13 @@ RC.weapons = (function () {
       k = k * k * (3 - 2 * k);
       /* The flinch of a player hit by the police: knees buckle, arms fly
          up, and he cannot walk meanwhile. */
-      RC.player.poseArrest(ps.pos, ps.heading,
-        k * staggerDeep, k * staggerReach, 0);
+      RC.player.poseHit(ps.pos, ps.heading, k * staggerDeep, k * staggerReach);
       staggerPose = k > 0;
       return;
     }
     if (staggerPose && live) {
       /* one clean standing call, so no leaned bone outlives the flinch */
-      RC.player.poseArrest(ps.pos, ps.heading, 0, 0, 0);
+      RC.player.poseHit(ps.pos, ps.heading, 0, 0);
       staggerPose = false;
     }
     staggerT = 0;
@@ -756,26 +787,14 @@ RC.weapons = (function () {
     }
   }
 
-  function playerBlastHarm(distance) {
-    if (!(distance >= 0) || distance >= PLAYER_BLAST_RADIUS) return;
-    var force = 1 - distance / PLAYER_BLAST_RADIUS;
-    var from = onFootState() && blastCentre(distance);
+  function playerBlastHarm(distance, centre, reach) {
+    if (!(distance >= 0) || distance >= reach) return;
+    var force = 1 - distance / reach;
+    var from = onFootState() && centre;
     applyPlayerHarm(force, from && RC.player.knockDown(
       RC.player.state.pos.x - from.x, RC.player.state.pos.z - from.z, force));
   }
 
-  /* Only the distance of a blast is handed on: it came from the burnt-out
-     car that stands just that far from him. */
-  function blastCentre(distance) {
-    var pos = RC.player.state.pos, best = null, least = Infinity;
-    scene.traverse(function (o) {
-      if (o.userData.weaponTarget !== 'car' || RC.car.health.state(o) !== 'burnt') return;
-      var at = o.getWorldPosition(new THREE.Vector3());
-      var off = Math.abs(Math.hypot(at.x - pos.x, at.z - pos.z) - distance);
-      if (off < least) { least = off; best = at; }
-    });
-    return best;
-  }
 
   /* A police round that reaches the player hurts in the same language
      as a blast at close range: the vignette edge and the voice always,
@@ -902,11 +921,12 @@ RC.weapons = (function () {
     return RC.struggleControls && RC.struggleControls.active;
   }
 
-  var combat = RC.combatInput, lastFoot, lastAllowed;
+  var combat = RC.combatInput, lastFoot, lastAllowed, lastDisarmed = false;
   function canAct() { return combat.available() && !cardUp(); }
 
   // A press spanning either end of a grip must never become a shot.
-  function clearActions() {
+  var paused = false;
+  function clearActions(keepAim) {
     combat.clear();
     state.aiming = false;
     reloadLatched = false;
@@ -914,7 +934,7 @@ RC.weapons = (function () {
     downInfo = null;
     fireLatched = false;
     fireHoldUntilRelease = fireKeyDown();
-    aimHeld = aimToggle = false;
+    if (!keepAim) aimHeld = aimToggle = false;
   }
 
   function cancelFire() {
@@ -939,6 +959,8 @@ RC.weapons = (function () {
     if (aimHeld && canAim()) {
       if (lockAsked) return;
       lockAsked = true;
+      /* The camera may already have requested capture on pointerdown. */
+      if (mouseLocked() || (RC.camera && RC.camera.keepsMouse())) return;
       try {
         var asked = canvas.requestPointerLock();
         if (asked && asked.catch) asked.catch(function () {});
@@ -961,7 +983,7 @@ RC.weapons = (function () {
       lockAsked = false;         /* aimed again meanwhile: ask again */
       syncAimLock();
     } else {
-      aimHeld = false;           /* Escape: the player wants out */
+      if (!paused) aimHeld = false;  /* Escape: the player wants out */
       lockAsked = false;
     }
   }
@@ -1164,10 +1186,16 @@ RC.weapons = (function () {
      refreshed each update so a story card hides it again. */
   function syncButton() {
     var allowed = canAct(), onFoot = RC.player.state.mode === 'foot';
-    if (lastAllowed !== allowed || lastFoot !== onFoot) {
+    var pausing = RC.app.getState() === 'pause';
+    if (lastAllowed !== allowed || lastFoot !== onFoot || paused !== pausing) {
+      /* Pause gives the cursor back. A right-button release anywhere
+         in the menu still ends the hold before play resumes. */
+      var keepAim = onFoot && !combat.unarmed &&
+        ((pausing && state.aiming) || (paused && allowed));
+      paused = pausing;
       lastAllowed = allowed;
       lastFoot = onFoot;
-      clearActions();
+      clearActions(keepAim);
     }
     combat.sync(allowed && onFoot, aimHeld || aimToggle);
     syncAimLock();               /* a menu or a card gives the mouse back */
@@ -1419,6 +1447,14 @@ RC.weapons = (function () {
     return fire();
   }
 
+  function firstImpact(cast) {
+    return cast.intersectObjects(scene.children, true).find(function (hit) {
+      var obj = hit.object;
+      return !(obj.userData && obj.userData.weaponEffect) && !underOwnPlayer(obj) &&
+        !/^parked-car-/.test(obj.name || '');
+    });
+  }
+
   function fire(x, y) {
     if (!state.equipped || combat.unarmed || !canAct()) return { fired: false, reason: 'not-equipped' };
     if (cardUp()) return { fired: false, reason: 'card-up' };
@@ -1457,33 +1493,47 @@ RC.weapons = (function () {
 
     /* Resolve the hit before the crime reports: the victim root must
        be known so it can be excluded from the witness counts. */
-    var hits = ray.intersectObjects(scene.children, true);
-    var hit = null;
-    for (var i = 0; i < hits.length; i++) {
-      var obj = hits[i].object;
-      if (obj.userData && obj.userData.weaponEffect) continue;
-      /* his own figure and shadow never stop the bullet (the aim
-         camera looks through him) */
-      if (underOwnPlayer(obj)) continue;
-      /* the shared parked-car lamp and shadow batches sit in front of
-         the bodywork; the bullet passes through them to the car */
-      if (/^parked-car-/.test(obj.name || '')) continue;
-      var tag = tagOf(obj);
-      if (!tag) break;  /* untagged geometry stops the bullet */
-      var normal = new THREE.Vector3(0, 1, 0);
-      if (hits[i].face) {
-        normal.copy(hits[i].face.normal)
-          .transformDirection(obj.matrixWorld);
+    var impact = firstImpact(ray);
+    var held = state.aiming && RC.player.heldPistol;
+    if (held) {
+      /* The eye chooses the target. Check even the length of the arm:
+         the barrel may already protrude through a closed door. */
+      var target = impact ? impact.point : ray.ray.at(2000, new THREE.Vector3());
+      var muzzle = held.userData.muzzle.getWorldPosition(new THREE.Vector3());
+      var pos = RC.player.state.pos;
+      var chest = new THREE.Vector3(pos.x, 1.4 + (RC.homes ? RC.homes.height() : 0), pos.z);
+      var path = new THREE.Raycaster(chest, muzzle.clone().sub(chest).normalize(),
+        0, chest.distanceTo(muzzle));
+      path.camera = camera;  /* sprites face the viewing camera */
+      var block = firstImpact(path);
+      if (!block) {
+        path.set(muzzle, target.clone().sub(muzzle).normalize());
+        path.far = muzzle.distanceTo(target);
+        block = firstImpact(path);
       }
-      hit = { tag: tag, point: hits[i].point, normal: normal };
-      break;  /* the first tagged hit consumes the shot */
+      origin = path.ray.origin;
+      dir = path.ray.direction;
+      impact = block || impact;
+    }
+    var hit = null;
+    if (impact) {
+      var obj = impact.object;
+      var tag = tagOf(obj);
+      if (tag) {
+        var normal = new THREE.Vector3(0, 1, 0);
+        if (impact.face) {
+          normal.copy(impact.face.normal)
+            .transformDirection(obj.matrixWorld);
+        }
+        hit = { tag: tag, point: impact.point, normal: normal };
+      }
     }
 
     var victimRoot = hit && hit.tag.kind === 'person' ? hit.tag.root : null;
     if (RC.crewThreats) {
       /* Include an untagged stop (walls, terrain). Only a clear ray
          continues beyond the map. */
-      var end = i < hits.length ? hits[i].point : ray.ray.at(2000, new THREE.Vector3());
+      var end = impact ? impact.point : ray.ray.at(2000, new THREE.Vector3());
       RC.crewThreats.record(RC.player, origin, end, victimRoot);
     }
     var shot = reportShooting(origin, victimRoot);
@@ -1529,6 +1579,9 @@ RC.weapons = (function () {
   function update(dt) {
     updateStagger(dt);
     if (!(dt > 0)) return;
+    /* nothing pressed before or during custody may fire after it */
+    var disarmed = !!(RC.arrest && RC.arrest.disarmed);
+    if (disarmed !== lastDisarmed) { lastDisarmed = disarmed; clearActions(); }
     if (lastFoot !== (RC.player.state.mode === 'foot') || lastAllowed !== canAct()) syncButton();
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
 
@@ -1707,6 +1760,7 @@ RC.weapons = (function () {
     update: update,
     fire: fire,
     playGunshot: playGunshot,
+    coverCandidates: coverCandidates,
     policeCover: policeCover,
     policeShot: policeShot,
     crewShot: crewShot,

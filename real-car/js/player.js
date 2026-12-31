@@ -85,7 +85,7 @@ RC.player = (function () {
   var WALL_CUTS = [0.5, 1, 1.5]; /* m above the ground where walls stop him */
   var WALLED = { hospital: 1, shop: 1, blueHouse: 1, station: 1, clinic: 1, house: 1,
     airportHangar: 1, 'airport-terminal': 1, 'control-tower': 1, 'cash-and-carry': 1,
-    'town-garage': 1, barn: 1, silo: 1 };
+    'town-garage': 1, barn: 1, silo: 1, helicopter: 1 };
   var EXIT_SIDE = 1.3;         /* m, step out to the driver (left) side */
   var KID_HEIGHT = 1.68;       /* m, casting: the player is a teen */
   var BOUNDS = 1150;           /* m, stay within the ground extents */
@@ -285,7 +285,7 @@ RC.player = (function () {
       var world = scene && scene.getObjectByName('world');
       if (!world) return [];
       buildings = world.children.filter(function (o) {
-        return (WALLED[o.name] || o.name === 'home') && o.userData.size;
+        return (WALLED[o.name] || o.name === 'home' || o.userData.blocks) && o.userData.size;
       }).map(function (o) {
         var size = o.userData.size;
         return { mesh: o, reach: Math.hypot(size.x, size.z) / 2 + 3, lines: null };
@@ -297,11 +297,13 @@ RC.player = (function () {
       var damage = RC.buildingDamage;
       /* a whole house with a floor plan is RC.homes' business: it has a way in */
       if ((b.mesh.name === 'home' || b.mesh.userData.plan) && !(damage && damage.fallen(b.mesh))) return;
-      if (b.stamp !== b.mesh.userData.damageStamp) {
-        b.stamp = b.mesh.userData.damageStamp;
+      /* the bunker counts its doors, a house its damage */
+      var stamp = b.mesh.userData.blockStamp || b.mesh.userData.damageStamp;
+      if (b.stamp !== stamp) {
+        b.stamp = stamp;
         b.lines = null;
       }
-      var ruined = damage && damage.footprint(b.mesh);
+      var ruined = b.mesh.userData.blocks || (damage && damage.footprint(b.mesh));
       b.lines = b.lines || (ruined ? boxWalls(b.mesh, ruined) : cutWalls(b.mesh));
       b.lines.forEach(function (l) {
         if (Math.min(l.ax, l.bx) < x + 1 && Math.max(l.ax, l.bx) > x - 1 &&
@@ -516,6 +518,9 @@ RC.player = (function () {
     var phase = RC.daycycle && RC.daycycle.phase;
     var light = roomLight.value;
     light.w = 0;
+    /* no daylight gets into the bunker: its lamps count by day too */
+    var lamps = RC.armyBunker.lampsAt(state.pos);
+    if (lamps) return sumLamps(light, lamps, state.pos, 1);
     if (!home || !phase) return;
     var night = (phase.from === 'night' ? 1 - phase.blend : 0) +
       (phase.to === 'night' ? phase.blend : 0);
@@ -544,15 +549,35 @@ RC.player = (function () {
     light.w = night;
   }
 
-  function lightFigure(mesh) {
+  /* light gets the direction and strength of world lamps at the chest of
+     whoever stands at feet, and the share of it in w */
+  function sumLamps(light, lamps, feet, share) {
+    light.set(0, 0.22, 0, 0);
+    lamps.forEach(function (lamp) {
+      var x = lamp.p[0] - feet.x, y = lamp.p[1] - 1.15, z = lamp.p[2] - feet.z;
+      var d2 = x * x + y * y + z * z;
+      var scale = lamp.power / ((d2 + 0.6) * Math.sqrt(d2 + 0.01));
+      light.x += x * scale;
+      light.y += y * scale;
+      light.z += z * scale;
+    });
+    light.w = share;
+  }
+
+  /* Lights a figure by its own lamps: his, or those in light for somebody
+     else, whose materials then need a name for their shader. */
+  function lightFigure(mesh, light, shaderName) {
     if (!mesh.isMesh) return;
+    if (!shaderName) light = roomLight;
     var materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     materials.forEach(function (mat) {
       if (!mat.isMeshStandardMaterial && !mat.isMeshLambertMaterial) return;
+      if (mat.userData.lampLit) return;   /* two of his things share it */
+      mat.userData.lampLit = true;
       var before = mat.onBeforeCompile;   /* the figure's own, characters.js */
       mat.onBeforeCompile = function (shader) {
         before.call(mat, shader);
-        shader.uniforms.roomLight = roomLight;
+        shader.uniforms.roomLight = light;
         shader.fragmentShader = 'uniform vec4 roomLight;\n' + shader.fragmentShader.replace(
           '#include <output_fragment>',
           'vec3 incident = mat3(viewMatrix) * roomLight.xyz;\n' +
@@ -561,6 +586,7 @@ RC.player = (function () {
           'outgoingLight = mix(outgoingLight, lamp, roomLight.w);\n' +
           '#include <output_fragment>');
       };
+      if (shaderName) mat.customProgramCacheKey = function () { return shaderName + (mat.map ? '-map' : ''); };
     });
   }
 
@@ -571,7 +597,7 @@ RC.player = (function () {
     figure = buildFigure();
     roomLight.value = new THREE.Vector4(0, 0, 0, 0);
     localChest = new THREE.Vector3();
-    figure.traverse(lightFigure);
+    figure.traverse(function (o) { lightFigure(o); });
     /* the shot ray skips his own figure and shadow (weapons.js
        underOwnPlayer): the aim camera sits behind him, so the center
        ray passes through his body */
@@ -613,6 +639,8 @@ RC.player = (function () {
   function action() {
     if (state.mode === 'driving') return { text: 'Exit', run: exit };
     if (fall || !state.pos) return null;
+    var bunker = RC.armyBunker.action(state.pos);
+    if (bunker) return bunker;
     if (RC.homes) {
       var door = RC.homes.action(state.pos);
       if (door || RC.homes.active) return door;
@@ -1296,6 +1324,13 @@ RC.player = (function () {
     }
   }
 
+  /* Knocked about by a hit: the body buckles, but a gun in hand stays
+     there and can still be used. */
+  function poseHit(pos, heading, crouch, reach) {
+    poseArrest(pos, heading, crouch, reach, 0);
+    if (rig) poseGrip(0);
+  }
+
   /* Astride a motorbike: the same figure that walks, hands on the grips and
      feet on the rests. z is how far back on the seat; splay and arms open
      the legs round the tank and close the hands to the bars. */
@@ -1666,7 +1701,8 @@ RC.player = (function () {
   }
 
   function poseGrip(dt) {
-    var armed = RC.weapons && RC.weapons.state.equipped && !RC.combatInput.unarmed;
+    var armed = RC.weapons && RC.weapons.state.equipped && !RC.combatInput.unarmed &&
+      !(RC.arrest && RC.arrest.disarmed);
     if (rig.pistol) rig.pistol.visible = !!armed;
     if (!armed || !RC.models.pistol) {
       rig.grip(0, 0);
@@ -1697,7 +1733,7 @@ RC.player = (function () {
     rig.armR.rotation.set(0.04 + rig.armR.rotation.x * 0.28, 0, 0.13);
     /* down low the gun is held up off the ground */
     rig.elbowR.rotation.set(0.32 + 1.25 * (crouch ? crouch.amount : 0), 0, 0);
-    rig.spine.rotation.y += 0.12 * blend;
+    rig.spine.rotation.y += 0.025 * blend;
     rig.spine.rotation.x -= 0.05 * blend;
     var gun = rig.pistol;
     gun.userData.sighted = aiming && raise === 1;
@@ -1707,11 +1743,10 @@ RC.player = (function () {
       var aim = world.multiply(aiming ? RC.camera.aimRotation() :
         figure.getWorldQuaternion(new THREE.Quaternion()));
       var center = new THREE.Vector3(0, rig.armR.position.y, 0);
-      var grip = new THREE.Vector3(0.035, 0.135, -0.49 + kick * 0.045).applyQuaternion(aim).add(center);
-      var support = new THREE.Vector3(-0.055, -0.028, 0.008).applyQuaternion(aim).add(grip);
-      var left = rig.palmR.clone();
-      left.x *= -1;
-      RC.models.characters.reachGrip(rig.armL, rig.elbowL, left, support, -1, blend);
+      var grip = new THREE.Vector3(0.035, 0.135, -0.445 + kick * 0.045).applyQuaternion(aim).add(center);
+      /* Wrap the support fingers around the front of the firing hand. */
+      var support = new THREE.Vector3(-0.051, -0.051, -0.063).applyQuaternion(aim).add(grip);
+      RC.models.characters.reachGrip(rig.armL, rig.elbowL, rig.palmL, support, -1, blend, true);
       RC.models.characters.reachGrip(rig.armR, rig.elbowR, rig.palmR, grip, 1, blend);
       var wrist = rig.armR.quaternion.clone().multiply(rig.elbowR.quaternion).invert().multiply(aim);
       gun.quaternion.slerp(wrist, blend);
@@ -1745,6 +1780,7 @@ RC.player = (function () {
         if (state.car && state.car.kind !== 'own' && state.car.mesh) {
           state.car.mesh.position.set(car.pos.x, car.pos.y || 0, car.pos.z);
           state.car.mesh.rotation.y = car.heading;
+          RC.vehicleRoll.pose(state.car.mesh, car.pos, car.heading);
           /* Wheel spin and steer for a taken car are driven in car.js
              update (the same pattern as his own sedan), so nothing here. */
           /* cockpit in a taken car shows the own car's interior (its
@@ -1840,6 +1876,14 @@ RC.player = (function () {
         }
       }
     }
+    var stair = RC.homes && RC.homes.stairAt(fromX, fromZ);
+    /* One tread per weight transfer. Limit the approach too, including
+       a diagonal strafe or a run arriving at the foot of the stairs. */
+    var stairSpeed = stair && Math.min(0.76, stair.run / 0.34);
+    if (stair) {
+      target = clamp(target, -stairSpeed, stairSpeed);
+      state.running = false;
+    }
     /* he takes it slowly getting on and off a bed, and walking on one */
     if (RC.homes && RC.homes.active && target) {
       var on = groundAt(state.pos.x, state.pos.z), reach = 0.35 * (target < 0 ? -1 : 1);
@@ -1862,6 +1906,7 @@ RC.player = (function () {
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
     else if (state.speed > target) state.speed = Math.max(target, state.speed - accel);
 
+    if (stair) state.speed = clamp(state.speed, -stairSpeed, stairSpeed);
     if (defensive) {
       /* movement relative to the aim line: forward speed along it,
          steer strafes, the stick overrides with its own direction */
@@ -1877,9 +1922,10 @@ RC.player = (function () {
         mvZ = -Math.cos(sa) * state.speed;
       }
       var pace = Math.sqrt(mvX * mvX + mvZ * mvZ);
-      if (pace > RUN_SPEED) {   /* forward and sideways together is no faster */
-        mvX *= RUN_SPEED / pace;
-        mvZ *= RUN_SPEED / pace;
+      var limit = stairSpeed || RUN_SPEED;
+      if (pace > limit) {   /* forward and sideways together is no faster */
+        mvX *= limit / pace;
+        mvZ *= limit / pace;
       }
       state.pos.x = clamp(state.pos.x + mvX * dt, -BOUNDS, BOUNDS);
       state.pos.z = clamp(state.pos.z + mvZ * dt, -BOUNDS, BOUNDS);
@@ -1932,7 +1978,7 @@ RC.player = (function () {
       if (rig && twist > 0.01) rig.spine.rotation.y = twist;
       if (climb) {
         climb.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt,
-          RC.homes && RC.homes.clearHead);
+          RC.homes && RC.homes.clearHead, stair);
         if (RC.homes) RC.homes.press(dt, climb.active ? climb.feet : []);
       }
       /* state.crouch, .peek and .lean ask for it */
@@ -1952,7 +1998,7 @@ RC.player = (function () {
     if (RC.camera && typeof RC.camera.update === 'function') {
       var up = RC.homes ? RC.homes.height() : 0;
       RC.camera.update(dt, {
-        pos: up ? { x: state.pos.x, y: state.pos.y + up, z: state.pos.z } : state.pos,
+        pos: up ? new THREE.Vector3(state.pos.x, state.pos.y + up, state.pos.z) : state.pos,
         heading: faceYaw !== null ? faceYaw : state.heading,
         speed: state.speed, aim: aiming, guarding: guarding,
         /* up on a bed: look that much higher, to keep his head in view */
@@ -1967,7 +2013,11 @@ RC.player = (function () {
 
   return {
     init: init,
+    stopAtWalls: stopAtWalls,
+    runSpeed: RUN_SPEED,
     makeContactShadow: makeContactShadow,
+    lightFigure: lightFigure,
+    sumLamps: sumLamps,
     enter: enter,
     atFreeCruiser: atFreeCruiser,
     exit: exit,
@@ -1975,6 +2025,7 @@ RC.player = (function () {
     reset: reset,
     syncTouchButton: syncTouchButton,
     poseArrest: poseArrest,
+    poseHit: poseHit,
     poseRide: poseRide,
     posePulled: posePulled,
     knockDown: knockDown,
@@ -1995,6 +2046,9 @@ RC.player = (function () {
     touch: isTouchDevice,
     syncPistolPose: function () {
       if (state.mode === 'foot' && rig && !fall) { releaseGrip(); poseGrip(0); }
+    },
+    hideBody: function (on) {
+      if (figure) figure.traverse(function (o) { if (o.isSkinnedMesh) o.visible = !on; });
     },
     get heldPistol() {
       return state.mode === 'foot' && rig && rig.pistol && rig.pistol.visible ? rig.pistol : null;

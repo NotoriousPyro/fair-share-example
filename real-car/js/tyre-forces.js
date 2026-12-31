@@ -95,14 +95,21 @@ RC.tyreForces = (function () {
         // At combined slip, braking or wheelspin consumes cornering grip.
         // Rear tyres carry less weight per wheel and build lateral
         // force sooner, giving the sedan mild understeer.
-        var corner = normal * (arm > 0 ? 7.5 : 11);
+        var corner = normal * (arm > 0 ? 11 : 17);
         var lateralMassInv = 1 / mass + arm * arm / inertia;
         var demand = -corner * w.slipAngle / (1 + h * corner * lateralMassInv / reference);
         var available = Math.sqrt(Math.max(0, limit * limit - x * x));
         // The heavily loaded outside front tyre scrubs sooner. Let
         // force taper past peak slip instead of adding yaw indefinitely.
-        var scrub = clamp((Math.abs(w.slipAngle) - 0.11) / 0.17, 0, 1);
-        available *= 1 - (arm > 0 ? 0.19 : 0.07) * scrub;
+        var scrub = clamp((Math.abs(w.slipAngle) - 0.13) / 0.22, 0, 1);
+        available *= 1 - (arm > 0 ? 0.16 : 0.04) * scrub;
+        // As the rear breaks away, reserve more of the restoring
+        // moment for it. Only ease front force that feeds the spin.
+        // Countersteering and a deliberate rear lock retain full bite.
+        if (arm > 0 && demand * yawRate < 0 && !hand) {
+          var drift = clamp((Math.abs(rear.slipAngle) - 0.065) / 0.28, 0, 1);
+          available *= 1 - 0.42 * drift * Math.min(1, rear.loadN / (weight * (1 - share)));
+        }
         var y = available ? available * Math.tanh(demand / available) : 0;
         // A locked wheel slides against its actual path. Even a rear
         // skid still opposes sideways motion as the car rotates.

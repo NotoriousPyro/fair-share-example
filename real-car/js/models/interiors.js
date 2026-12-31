@@ -1526,6 +1526,12 @@
 
   var streetPlans = {};
 
+  /* How a street house is laid out, always the same for the same house:
+     0 the front door opens into the lounge, 1 into a hall with the lounge
+     off it, 2 into the kitchen, with a dining room behind and the lounge
+     beside it */
+  function layoutOf(variant) { return variant % 3; }
+
   function streetPlan(variant, w, d, height) {
     variant = Math.abs(variant | 0);
     var kind = ['street', variant, w, d, height].join(':');
@@ -1541,7 +1547,9 @@
     /* every other house is the mirror image: the bedroom on the left */
     var m = variant % 2 ? -1 : 1;
     function turned(list) { return list.map(function (f) { return { at: f.at * m, w: f.w }; }); }
-    var xs = clearest(1.3, hw - 3.1, hw - 3.7, turned(faces[0].concat(faces[1])));
+    var layout = layoutOf(variant), HALL = 1.0;
+    /* a hall keeps the middle of the house narrow */
+    var xs = clearest(1.3, layout === 1 ? 1.7 : hw - 3.1, layout === 1 ? 1.4 : hw - 3.7, turned(faces[0].concat(faces[1])));
     var inner = faces[m > 0 ? 3 : 2], outer = faces[m > 0 ? 2 : 3];
     var zk = clearest(-hd + 3.0, hd - 3.9, -hd * 0.1, inner);
     var study = d >= 12;
@@ -1551,8 +1559,9 @@
     function room(name, x0, z0, x1, z1) {
       return [name, Math.min(x0 * m, x1 * m), z0, Math.max(x0 * m, x1 * m), z1];
     }
-    var rooms = [room('living', -hw, zk, xs, hd), room('kitchen', -hw, -hd, xs, zk),
-      room('bedroom', xs, zs, hw, hd), room('bath', xs, -hd, hw, zb)];
+    var names = [['living', 'kitchen', 'bedroom'], ['living', 'kitchen', 'bedroom'], ['kitchen', 'dining', 'living']][layout];
+    var rooms = [room(names[0], -hw, zk, layout === 1 ? -HALL : xs, hd), room(names[1], -hw, -hd, xs, zk),
+      room(names[2], xs, zs, hw, hd), room('bath', xs, -hd, hw, zb)];
     if (study) rooms.push(room('study', xs, zb, hw, zs));
     /* a door in the wall x = xs, midway along what two rooms share */
     function beside(lo, hi, width) {
@@ -1566,12 +1575,20 @@
       var up = Math.min(zs, hd) - Math.max(zb, zk), down = Math.min(zs, zk) - Math.max(zb, -hd);
       doors.push(up > down ? beside(Math.max(zb, zk), zs, 0.86) : beside(zb, Math.min(zs, zk), 0.86));
     }
-    /* windows a partition would cross stay outside only */
+    if (layout === 1) {
+      /* last in the list is first here: no leaf swings into the hall */
+      rooms.unshift(room('hall', -HALL, zk, xs, hd));
+      doors[0] = [Math.round((xs - HALL) / 2 * m * 100) / 100, zk, 0.9];
+      doors.push([-HALL * m, Math.round((zk + (hd - zk) * 0.4) * 100) / 100, 0.9]);
+    }
+    /* A window that a partition or the stairs run across, and the light over
+       the front door, are openings without a frame inside. They are listed
+       apart from the windows, as [x, z, width, height, sill above the floor]. */
     var stairs = RC.models.houseStairs.layout({ floorY: STREET_FLOOR,
       outline: [[-w / 2, d / 2], [w / 2, d / 2]] }, m, zk, height);
     var flight = stairs.flights[0];
     var storey = (height - STREET_FLOOR) / Math.max(1, Math.round(height / 3));
-    var windows = [];
+    var windows = [], slots = [], posts = [];
     faces.forEach(function (list) {
       list.forEach(function (f) {
         var alongX = f.face < 2;
@@ -1581,12 +1598,36 @@
           return Math.abs(line - (alongX ? f.z : f.x) * 1) < INSET + 0.02 && f.at - f.w / 2 > a + INSET && f.at + f.w / 2 < b - INSET;
         });
         /* and so does one the stairs run across */
-        if (within && !(f.face === (m > 0 ? 3 : 2) && f.z + f.w / 2 > flight.zTop - 0.1 && f.z - f.w / 2 < flight.zBottom + 0.1)) windows.push([f.x, f.z, Math.round(f.w * 100) / 100, Math.round(storey * 0.5625 * 100) / 100, Math.round(storey * 0.25 * 100) / 100]);
+        var high = Math.round(storey * 0.5625 * 100) / 100, sill = Math.round(storey * 0.25 * 100) / 100;
+        var climbs = f.face === (m > 0 ? 3 : 2) && f.z + f.w / 2 > flight.zTop - 0.1 && f.z - f.w / 2 < flight.zBottom + 0.1;
+        if (within && !climbs) windows.push([f.x, f.z, Math.round(f.w * 100) / 100, high, sill]);
+        else crossed(f, alongX, high, sill);
       });
     });
+    function crossed(f, alongX, high, sill) {
+      var from = f.at - f.w / 2, to = f.at + f.w / 2, parts = [];
+      rooms.forEach(function (r) {
+        var line = alongX ? (f.z > 0 ? r[4] : r[2]) : (f.x > 0 ? r[3] : r[1]);
+        if (Math.abs(line - (alongX ? f.z : f.x)) >= INSET + 0.02) return;
+        var a = Math.max(from, (alongX ? r[1] : r[2]) + INSET), b = Math.min(to, (alongX ? r[3] : r[4]) - INSET);
+        if (b - a > 0.12) parts.push([a, b]);
+      });
+      parts.sort(function (p, q) { return p[0] - q[0]; });
+      function strip(list, a, b) {
+        if (b - a > 0.005) list.push(alongX ? [(a + b) / 2, f.z, b - a, high, sill] : [f.x, (a + b) / 2, b - a, high, sill]);
+      }
+      parts.forEach(function (p) {
+        strip(slots, p[0], p[1]);
+        strip(posts, from, p[0]);
+        from = p[1];
+      });
+      strip(posts, from, to);
+    }
+    if (storey > 2.6) slots.push([0, d / 2, 0.94, Math.round(Math.min(0.34, storey - 2.5) * 100) / 100, 2.24]);
     var plan = {
       kind: kind, floorY: STREET_FLOOR, outline: [[-w / 2, d / 2], [w / 2, d / 2], [w / 2, -d / 2], [-w / 2, -d / 2]],
-      rooms: rooms, front: { x: 0, z: d / 2 }, windows: windows, doors: doors, stairs: stairs
+      rooms: rooms, front: { x: 0, z: d / 2 }, windows: windows, doors: doors, stairs: stairs,
+      slots: slots, posts: posts       /* posts: the end of a partition behind the glass */
     };
     streetPlans[kind] = { plan: plan, look: furnish(plan, variant, m) };
     return plan;
@@ -1600,9 +1641,9 @@
     var cols = Math.ceil(W / GRID), rows = Math.ceil(D / GRID);
     var look = { items: items, wood: theme.wood };
     var walls = [], clear = [];
-    var names = ['living', 'kitchen', 'bedroom', 'bath', 'study'];
+    var tint = { living: 0, kitchen: 1, bedroom: 2, bath: 3, study: 4, dining: 2, hall: 3 };
     plan.rooms.forEach(function (r) {
-      var n = names.indexOf(r[0]), bath = r[0] === 'bath';
+      var n = tint[r[0]], bath = r[0] === 'bath';
       look[r[0]] = { wall: theme.wall[n], floor: floor(bath || r[0] === 'kitchen' ? TILEFLOOR : WOODFLOOR, bath || r[0] === 'kitchen' ? theme.tile : theme.wood) };
       if (bath) look[r[0]].tiled = '#eef2f0'; else if (r[0] !== 'kitchen') look[r[0]].drape = theme.drape;
       [[r[1], r[2], r[3], r[2]], [r[1], r[4], r[3], r[4]], [r[1], r[2], r[1], r[4]], [r[3], r[2], r[3], r[4]]].forEach(function (l) {
@@ -1651,14 +1692,18 @@
       return from;
     }
     function cell(x, z) { return Math.floor((z + D / 2) / GRID) * cols + Math.floor((x + W / 2) / GRID); }
-    /* a little way into each room from its door */
+    /* a little way into the rooms on both sides of every door */
     function goals() {
-      var foot = plan.stairs.flights[0];
-      return [['stairs', (foot.x0 + foot.x1) / 2, foot.zBottom + 0.45]].concat(plan.rooms.slice(1).map(function (r, k) {
-        var o = plan.doors[k], cx = (r[1] + r[3]) / 2, cz = (r[2] + r[4]) / 2;
-        var alongX = Math.abs(o[1] - r[2]) < 0.02 || Math.abs(o[1] - r[4]) < 0.02;
-        return alongX ? [r[0], o[0], o[1] + (cz > o[1] ? 0.6 : -0.6)] : [r[0], o[0] + (cx > o[0] ? 0.6 : -0.6), o[1]];
-      }));
+      var foot = plan.stairs.flights[0], list = [['stairs', (foot.x0 + foot.x1) / 2, foot.zBottom + 0.45]];
+      plan.doors.forEach(function (o) {
+        plan.rooms.forEach(function (r) {
+          if (o[0] < r[1] - 0.02 || o[0] > r[3] + 0.02 || o[1] < r[2] - 0.02 || o[1] > r[4] + 0.02) return;
+          var alongX = Math.abs(o[1] - r[2]) < 0.02 || Math.abs(o[1] - r[4]) < 0.02;
+          var cx = (r[1] + r[3]) / 2, cz = (r[2] + r[4]) / 2;
+          list.push(alongX ? [r[0], o[0], o[1] + (cz > o[1] ? 0.6 : -0.6)] : [r[0], o[0] + (cx > o[0] ? 0.6 : -0.6), o[1]]);
+        });
+      });
+      return list;
     }
     function open() {
       var from = walk();
@@ -1684,8 +1729,8 @@
         { a: z0, b: z1, at: function (u, out) { return [x1 - out, u]; }, line: x1, alongX: false };
     }
     function panes(s) {
-      return plan.windows.filter(function (w) {
-        return Math.abs((s.alongX ? w[1] : w[0]) - s.line) < 2 * INSET + 0.05 && (s.alongX ? w[0] : w[1]) > s.a && (s.alongX ? w[0] : w[1]) < s.b;
+      return plan.windows.concat(plan.slots).filter(function (w) {
+        return w[4] < 2 && Math.abs((s.alongX ? w[1] : w[0]) - s.line) < 2 * INSET + 0.05 && (s.alongX ? w[0] : w[1]) > s.a && (s.alongX ? w[0] : w[1]) < s.b;
       }).map(function (w) { return [(s.alongX ? w[0] : w[1]), w[2]]; });
     }
     /* o: wide, deep, tall (not before a window), want (0..1 along the wall) */
@@ -1804,7 +1849,12 @@
     wall('living', 'shelf', [0, out, mid, 2], 1.0, 0.36, { w: 1.0, h: 1.95, css: theme.joinery }, { tall: true, want: 0.1 });
     wall('living', alt ? 'plant' : 'floorLamp', [2, out], 0.45, 0.45, alt ? { h: 1.2 } : {}, { want: 0 });
     wall('living', alt ? 'floorLamp' : 'plant', [out, 2], 0.45, 0.45, alt ? {} : { h: 1.1 }, { want: 1 });
-    wall('living', 'entry', [mid], 0.9, 0.34, { css: theme.joinery }, { want: 0.8 });
+    if (!roomOf('hall')) wall('living', 'entry', [mid], 0.9, 0.34, { css: theme.joinery }, { want: 0.8 });
+    else {
+      wall('hall', 'entry', [mid, 0], 0.9, 0.34, { css: theme.joinery }, { want: 0.6 });
+      wall('hall', 'plant', [mid, 0, 2], 0.45, 0.45, { h: 1.2 }, { want: 0 });
+      hang('hall', 'picture', [mid, 0, out], 0.6, { w: 0.55, h: 0.7, art: theme.art[1], css: OAK });
+    }
     hang('living', 'picture', [out, 0, mid], 1.0, { w: 0.95, h: 0.7, art: theme.art[0], css: OAK });
     [[-0.95, 'coats'], [-0.95, 'shoes'], [0.95, 'umbrellas']].forEach(function (c) {
       loose('living', c[1], c[0] * m, D / 2 - INSET - 0.02, 2, {});
@@ -1815,7 +1865,7 @@
     var runs = [long, ['fridge', 'door', 'sink', 'drawers', 'stove', 'door'], ['fridge', 'stove', 'sink', 'drawers'], ['fridge', 'sink', 'stove']];
     for (var i = 0; i < runs.length; i++) {
       var run = runs[i], total = run.reduce(function (t, p) { return t + (p === 'fridge' ? 0.74 : 0.6); }, 0);
-      var units = wall('kitchen', 'kitchen', [0, out, mid], total, 0.68, { run: run, css: theme.unit, pull: BRASS }, { want: 0.2 });
+      var units = wall('kitchen', 'kitchen', [0, out, mid, 2], total, 0.68, { run: run, css: theme.unit, pull: BRASS }, { want: 0.2 });
       if (!units) continue;
       /* the fridge stands clear of the glass, or the run does without */
       var glass = panes(units.side), sign = units.turn === 0 || units.turn === 3 ? 1 : -1;
@@ -1851,13 +1901,27 @@
       wall('kitchen', 'shelf', [mid, out, 2], 1.1, 0.36, { w: 1.1, h: 1.95, css: theme.joinery }, { tall: true });
       wall('kitchen', 'plant', [out, mid, 2], 0.45, 0.45, { h: 1.0 }, { want: 1 });
     }
-    var table2 = stand('kitchen', 'dining', 1.6, 1.7, 0, { w: 1.1, css: theme.joinery, seat: theme.sofa }, SPOTS);
-    if (table2) loose('kitchen', 'pendant', table2[0], table2[1], 0, { y: 1.5 });
+    var eats = roomOf('dining') ? 'dining' : 'kitchen';
+    var table2 = stand(eats, 'dining', 1.6, 1.7, 0, { w: 1.1, css: theme.joinery, seat: theme.sofa }, SPOTS);
+    if (table2) loose(eats, 'pendant', table2[0], table2[1], 0, { y: 1.5 });
+    if (eats === 'dining') {
+      if (table2) loose('dining', 'rug', table2[0], table2[1], 1, { w: 2.2, d: 1.8, art: theme.rug });
+      wall('dining', 'dresser', [out, 0, mid, 2], 1.25, 0.52, { w: 1.2, css: theme.joinery }, { tall: true });
+      wall('dining', 'shelf', [0, out, mid], 1.0, 0.36, { w: 1.0, h: 1.95, css: theme.joinery }, { tall: true, want: 0.9 });
+      wall('dining', 'plant', [out, 0, 2], 0.45, 0.45, { h: 1.1 }, { want: 0 });
+      hang('dining', 'picture', [out, 0, mid], 1.0, { w: 0.95, h: 0.7, art: theme.art[1], css: OAK });
+      /* a big kitchen is for living in: a table for breakfast, a dresser */
+      var snack = stand('kitchen', 'dining', 1.6, 1.7, 1, { w: 1.1, css: theme.joinery, seat: theme.sofa }, SPOTS);
+      if (snack) loose('kitchen', 'pendant', snack[0], snack[1], 0, { y: 1.5 });
+      wall('kitchen', 'dresser', [out, 0, mid, 2], 1.25, 0.52, { w: 1.2, css: theme.joinery }, { tall: true, want: 0.2 });
+      wall('kitchen', 'plant', [out, 2, mid], 0.45, 0.45, { h: 1.1 }, { want: 1 });
+      hang('kitchen', 'picture', [mid, out, 0], 1.0, { w: 0.95, h: 0.7, art: theme.art[0], css: OAK });
+    }
     hang('kitchen', 'clock', [mid, out, 0], 0.5);
 
-    /* bedroom */
+    /* bedroom, where it is not upstairs only */
     var bed = null, widths = [1.55, 1.4, 0.95];
-    for (var k = 0; !bed && k < widths.length; k++) {
+    for (var k = 0; !bed && roomOf('bedroom') && k < widths.length; k++) {
       bed = wall('bedroom', 'bed', [mid, 2, out, 0], widths[k] + 0.12, 2.16, { w: widths[k], css: theme.joinery, quilt: theme.quilt });
     }
     if (bed) {
@@ -1870,10 +1934,12 @@
         phone = true;
       });
     }
-    wall('bedroom', 'dresser', [out, 0, 2, mid], 1.15, 0.52, { w: 1.1, css: theme.joinery }, { tall: true });
-    wall('bedroom', 'wardrobe', [0, 2, out, mid], 0.95, 0.64, { w: 0.9, css: theme.joinery }, { tall: true, want: 0.9 });
-    hang('bedroom', 'picture', [0, out, 2], 0.6, { w: 0.55, h: 0.7, art: theme.art[1], css: OAK });
-    wall('bedroom', 'basket', [2, out, 0], 0.45, 0.45, {}, { want: 1 });
+    if (roomOf('bedroom')) {
+      wall('bedroom', 'dresser', [out, 0, 2, mid], 1.15, 0.52, { w: 1.1, css: theme.joinery }, { tall: true });
+      wall('bedroom', 'wardrobe', [0, 2, out, mid], 0.95, 0.64, { w: 0.9, css: theme.joinery }, { tall: true, want: 0.9 });
+      hang('bedroom', 'picture', [0, out, 2], 0.6, { w: 0.55, h: 0.7, art: theme.art[1], css: OAK });
+      wall('bedroom', 'basket', [2, out, 0], 0.45, 0.45, {}, { want: 1 });
+    }
 
     /* bath */
     var tubbed = wall('bath', 'tub', [0, mid, 2], 1.75, 0.8, { w: 1.7 }) || wall('bath', 'tub', [0, mid, 2], 1.45, 0.8, { w: 1.4 });
@@ -1889,7 +1955,7 @@
       hang('study', 'picture', [mid, 2, 0], 1.0, { w: 0.95, h: 0.65, art: 'view', y: 1.75 });
     } else {
       /* no study: the desk goes where there is room */
-      wall('bedroom', 'desk', [out, 2, 0], 1.15, 1.1, { w: 1.1, css: theme.joinery }) ||
+      roomOf('bedroom') && wall('bedroom', 'desk', [out, 2, 0], 1.15, 1.1, { w: 1.1, css: theme.joinery }) ||
         wall('living', 'desk', [0, mid, out], 1.15, 1.1, { w: 1.1, css: theme.joinery });
     }
     plan.rooms.forEach(function (r) { loose(r[0], 'ceilingLamp', (r[1] + r[3]) / 2, (r[2] + r[4]) / 2, 0, {}); });
@@ -1897,6 +1963,7 @@
     look.behind = taken;
     var from = walk();
     goals().forEach(function (g) {
+      if (route[g[0]]) return;
       var path = [], c = cell(g[1], g[2]);
       while (from[c] >= 0 && from[c] !== c) { path.push(c); c = from[c]; }
       path.push(c);
@@ -1921,6 +1988,7 @@
   /* a flat field from p along u and v (unit vectors), with holes, cut fine
      enough to carry soft shadows */
   function field(s, p, u, v, lu, lv, holes, o, step) {
+    step = s.coarse || step;
     function cuts(L, a, b) {
       var list = [], n = Math.ceil(L / step), i;
       for (i = 0; i <= n; i++) list.push(i === n ? L : L * i / n);   /* exactly L, or the last strip is lost */
@@ -1948,7 +2016,8 @@
   function* buildRooms(s, plan, look, door) {
     var rooms = [], TRIM = paint('#f3f0e8', 0.3);
     var openings = [];                    /* x, z, width, from, to, type */
-    plan.windows.forEach(function (w) { openings.push({ x: w[0], z: w[1], w: w[2], y0: w[4], y1: w[4] + w[3], type: 'window' }); });
+    plan.windows.forEach(function (w) { openings.push({ x: w[0], z: w[1], w: w[2], y0: w[4], y1: Math.min(w[4] + w[3], CEIL - 0.03), top: w[4] + w[3], type: 'window' }); });
+    (plan.slots || []).forEach(function (w) { openings.push({ x: w[0], z: w[1], w: w[2], y0: w[4], y1: Math.min(w[4] + w[3], CEIL - 0.03), top: w[4] + w[3], type: 'slot' }); });
     plan.doors.forEach(function (d) { openings.push({ x: d[0], z: d[1], w: d[2], y0: 0, y1: d[2] > 1.1 ? 2.25 : 2.05, type: d[2] >= 1 ? 'arch' : 'door' }); });
     /* a leaf swings into the room that comes last in the plan: never into a hall */
     openings.forEach(function (o) {
@@ -1964,7 +2033,10 @@
       rooms.push(room);
       field(s, [x0, 0, z1], [1, 0, 0], [0, 0, -1], w, d, [], st.floor, 0.17);
       /* the ceiling is open over the stairs */
-      var well = r[0] === 'living' && plan.stairs ? plan.stairs.openings.slice(0, 1).map(function (h) {
+      var well = plan.stairs ? plan.stairs.openings.slice(0, 1).filter(function (h) {
+        var x = (h.x0 + h.x1) / 2, z = (h.z0 + h.z1) / 2;
+        return x > r[1] && x < r[3] && z > r[2] && z < r[4];
+      }).map(function (h) {
         return [h.x0 - x0, h.x1 - x0, h.z0 - z0, h.z1 - z0];
       }) : [];
       field(s, [x0, CEIL, z0], [1, 0, 0], [0, 0, 1], w, d, well, { map: 'plaster', css: '#f5f3ee' }, 0.35);
@@ -1985,7 +2057,7 @@
             });
           });
           s.at(ax, 0, az, turn, function () { frame(s, o, deep, st, room, TRIM, q, behind); });
-          var weight = o.type === 'window' ? 1 : o.type === 'arch' && o.w > 1.1 ? 0.3 : 0;
+          var weight = o.type === 'window' || o.type === 'slot' ? 1 : o.type === 'arch' && o.w > 1.1 ? 0.3 : 0;
           if (!weight) return;
           var area = o.w * (o.y1 - o.y0) * weight, pts = [];
           glass += area;
@@ -2039,6 +2111,11 @@
       room.bright = Math.max(0.55, Math.min(1.25, 0.5 + 5 * glass / (w * d)));
       yield;
     }
+    (plan.posts || []).forEach(function (p) {
+      var side = Math.abs(p[1]) < plan.front.z - 0.01, k = side ? Math.sign(p[0]) : Math.sign(p[1]);
+      s.box(side ? 0.02 : p[2] + 0.02, p[3] + 0.04, side ? p[2] + 0.02 : 0.02, side ? p[0] - k * 0.11 : p[0], p[4] - 0.02,
+        side ? p[1] : p[1] - k * 0.11, mix(TRIM, { noShadow: true }));
+    });
     return rooms;
   }
 
@@ -2046,12 +2123,19 @@
      into the room; the wall is deep thick behind z = 0 */
   function frame(s, o, deep, st, room, TRIM, q, behind) {
     var w = o.w, h = o.y1 - o.y0, t = 0.07, T = mix(TRIM, { noShadow: true });
+    var slot = o.type === 'slot';
+    /* a facade window can reach above the ceiling: the lintel behind it */
+    if (o.top > o.y1 + 0.001) s.box(w + 0.02, o.top - o.y1 + 0.02, 0.012, 0, o.y1, 0.006, T);
     [-1, 1].forEach(function (k) {
-      s.box(t, h + (o.y0 ? t : 0) + t, 0.02, k * (w / 2 + t / 2), o.y0 - (o.y0 ? t : 0), 0.01, T);
+      if (!slot) s.box(t, h + (o.y0 ? t : 0) + t, 0.02, k * (w / 2 + t / 2), o.y0 - (o.y0 ? t : 0), 0.01, T);
       s.box(0.012, h, deep + 0.021, k * (w / 2 - 0.002), o.y0, 0.0105 - deep / 2, T);
     });
-    s.box(w + 2 * t + 0.02, t, 0.024, 0, o.y1, 0.012, T);
+    if (!slot) s.box(w + 2 * t + 0.02, t, 0.024, 0, o.y1, 0.012, T);
     s.box(w, 0.012, deep + 0.025, 0, o.y1 - 0.01, 0.0125 - deep / 2, T);
+    if (slot) {
+      s.box(w, 0.012, deep + 0.025, 0, o.y0 - 0.002, 0.0125 - deep / 2, T);
+      return;
+    }
     if (o.type === 'window') {
       s.box(w + 0.2, 0.03, deep + 0.09, 0, o.y0 - 0.03, 0.045 - deep / 2, mix(T, { r: 0.008 }));
       if (o.w > 0.95 && o.y0 < 0.95 && !st.tiled && !behind) {      /* radiator */
@@ -2059,11 +2143,11 @@
         for (var i = 0, n = Math.floor(w * 0.85 / 0.055); i < n; i++) s.box(0.034, 0.44, 0.02, -w * 0.425 + (i + 0.5) * w * 0.85 / n, 0.15, 0.108, mix(paint('#f3f0e8', 0.4), { noShadow: true }));
       }
       if (st.drape && w > 0.95) {
-        var cw = Math.min(0.42, w * 0.27);
-        s.box(w + 0.7, 0.024, 0.024, 0, o.y1 + 0.17, 0.11, mix(metal('#54483c'), { noShadow: true }));
+        var cw = Math.min(0.42, w * 0.27), rail = Math.min(o.y1 + 0.17, CEIL - 0.08);
+        s.box(w + 0.7, 0.024, 0.024, 0, rail, 0.11, mix(metal('#54483c'), { noShadow: true }));
         [-1, 1].forEach(function (k) {
-          s.ball(0.026, k * (w / 2 + 0.36), o.y1 + 0.182, 0.11, metal('#54483c'));
-          F.drape(s, k * (w / 2 + 0.3 - cw / 2), 0.06, 0.11, cw, o.y1 + 0.12, st.drape);
+          s.ball(0.026, k * (w / 2 + 0.36), rail + 0.012, 0.11, metal('#54483c'));
+          F.drape(s, k * (w / 2 + 0.3 - cw / 2), 0.06, 0.11, cw, rail - 0.05, st.drape);
         });
       } else if (w > 0.6 && !st.tiled) {                 /* roller blind */
         s.box(w - 0.03, 0.05, 0.05, 0, o.y1 - 0.06, -0.06, mix(cloth('#e6dfce', 0.02), { noShadow: true }));
@@ -2152,17 +2236,54 @@
     }
   }
 
-  function* prepare(kind, background) {
-    var plans = models.buildings.homePlans, plan, look;
+  function planned(kind) {
+    var plans = models.buildings.homePlans;
     if (String(kind).indexOf('street:') === 0) {
-      var p = kind.split(':').map(Number);
-      plan = streetPlan(p[1], p[2], p[3], p[4]);
-      look = streetPlans[kind].look;
-    } else {
-      if (!plans[kind]) kind = 'cottage';
-      plan = plans[kind];
-      look = HOMES[kind];
+      var p = kind.split(':').map(Number), plan = streetPlan(p[1], p[2], p[3], p[4]);
+      return { kind: kind, plan: plan, look: streetPlans[kind].look };
     }
+    if (!plans[kind]) kind = 'cottage';
+    return { kind: kind, plan: plans[kind], look: HOMES[kind] };
+  }
+
+  /* Has a workshop make all of a home's parts; gives the rooms they light. */
+  function* assemble(s, plan, look) {
+    s.lamps = [];
+    var rooms = yield* buildRooms(s, plan, look, { w: 0.96, h: 2.08 });
+    if (plan.stairs) RC.models.houseStairs.build(s, plan.stairs, look, plan.slots);
+    for (var item of look.items) {
+      place(s, item);
+      yield;
+    }
+    s.blockers.forEach(function (b) { roomAt(rooms, (b[0] + b[3]) / 2, (b[2] + b[5]) / 2).blockers.push(b); });
+    s.lamps.forEach(function (l) { roomAt(rooms, l.p[0], l.p[2]).lamps.push(l); });
+    return rooms;
+  }
+
+  /* One piece of furniture made by a workshop, where m puts it. */
+  function piece(item, s, m) {
+    var was = seed;
+    seed = 99;
+    s.stack.push(m);
+    place(s, [item[0], 0, 0, 0, item[1]]);
+    s.stack.pop();
+    seed = was;
+  }
+
+  /* The same home made at once by another workshop (distant-rooms.js). A
+     home being furnished meanwhile keeps its row of random numbers. */
+  function sketch(kind, s) {
+    var home = planned(kind), was = seed, job, step;
+    seed = 99;
+    job = assemble(s, home.plan, home.look);
+    do { step = job.next(); } while (!step.done);
+    seed = was;
+    return step.value;
+  }
+
+  function* prepare(kind, background) {
+    var home = planned(kind), plan = home.plan, look = home.look;
+    kind = home.kind;
     if (!mapSteps) mapSteps = paintMaps();
     while (!mapSteps.next().done) yield;
     /* Spread first-use canvas uploads over the approach too. */
@@ -2177,16 +2298,7 @@
     }
     seed = 99;
     var s = new Shop();
-    s.lamps = [];
-    var rooms = yield* buildRooms(s, plan, look, { w: 0.96, h: 2.08 });
-    if (plan.stairs) RC.models.houseStairs.build(s, plan.stairs, look);
-    for (var item of look.items) {
-      place(s, item);
-      yield;
-    }
-
-    s.blockers.forEach(function (b) { roomAt(rooms, (b[0] + b[3]) / 2, (b[2] + b[5]) / 2).blockers.push(b); });
-    s.lamps.forEach(function (l) { roomAt(rooms, l.p[0], l.p[2]).lamps.push(l); });
+    var rooms = yield* assemble(s, plan, look);
 
     var g = new THREE.Group(), inner = new THREE.Group();
     g.name = 'home-inside-' + kind;
@@ -2229,8 +2341,7 @@
       delete d.into;
       inner.add(d.object);
     }
-    if (plan.stairs) inner.add(RC.models.houseStairs.shaft(plan.stairs, CEIL));
-    if (plan.stairs && plan.stairs.flights.length) inner.add(RC.models.houseStairs.band(plan.stairs, CEIL));
+    if (plan.stairs && plan.stairs.flights.length) inner.add(RC.models.houseStairs.band(plan.stairs, CEIL, plan.slots));
     /* walls as obstacles: every wall line, less its doorways */
     plan.rooms.forEach(function (r) {
       [[r[1], r[2], r[3], r[2]], [r[1], r[4], r[3], r[4]], [r[1], r[2], r[1], r[4]], [r[3], r[2], r[3], r[4]]].forEach(function (l) {
@@ -2303,6 +2414,13 @@
     prepare: function (kind) { return prepare(kind, true); },
     kinds: Object.keys(HOMES),
     streetPlan: streetPlan,
+    Shop: Shop,
+    sketch: sketch,
+    piece: piece,
+    roomAt: roomAt,
+    light: function (part, rooms) { lightPart(part, rooms, 0, 0, part.pos.length / 3); },
+    night: night,
+    followDay: followDay,
     setNight: function (k) { night.value = k; }
   };
 })();

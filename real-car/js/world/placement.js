@@ -133,6 +133,7 @@ RC.worldParts.placement = function (W) {
         (Math.abs(x - 250) < 9 && (Math.abs(z - 100) < 20 || Math.abs(z - 300) < 20)) ||
         (Math.abs(x + 150) < 9 && Math.abs(z - 300) < 20) ||
         (Math.abs(x) < 20 && z > 397) ||
+        (x < -300 && Math.abs(z - 250) < 9) ||               /* the old army track */
         (!!M.serviceDrive && M.serviceDrive.covers(x, z, 0.5));
     }
 
@@ -187,6 +188,7 @@ RC.worldParts.placement = function (W) {
         }
       });
     });
+    if (M.armyBunker) bushes = bushes.concat(M.armyBunker.scrub());
     vergeBatches.push(M.countryBush.batch(bushes));
     if (grass.length) vergeBatches.push(M.vergeGrass.batch(grass));
     vergeBatches.forEach(function (batch) { W.root.add(batch.group); });
@@ -250,6 +252,7 @@ RC.worldParts.placement = function (W) {
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size });
       }
       W.root.add(obj);
+      if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
       if (p.model === 'buildings.home') {
         /* the front path ends at the door, not at the middle of the house */
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size,
@@ -531,6 +534,17 @@ RC.worldParts.placement = function (W) {
   function buildGuardedExtras() {
     if (!RC.models) return;
     var M = RC.models;
+
+    if (M.helicopter) {
+      /* on the apron by the hangar, noses to the runway */
+      [[-26, false], [-44, true]].forEach(function (spot) {
+        var heli = M.helicopter.create({ police: spot[1] });
+        heli.position.set(spot[0], 0, 455);
+        heli.rotation.y = Math.PI;
+        W.root.add(heli);
+        cullables.push({ obj: heli, x: spot[0], z: 455, reach: 8 });
+      });
+    }
 
     if (M.airport) {
       if (M.airport.terminal) {
