@@ -178,9 +178,22 @@ RC.blast = (function () {
   }
 
   /* Lumps of the road and whatever stood there, thrown up to fall back. */
+  /* a torn lump: no two corners the same, so it does not read as a block */
+  function rough() {
+    var geo = new THREE.IcosahedronGeometry(0.65, 0), p = geo.attributes.position;
+    for (var i = 0; i < p.count; i++) {
+      var x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      /* by where the corner is, so the faces that share it stay joined */
+      var k = 0.45 + 1.1 * Math.abs(Math.sin(x * 12.9 + y * 78.2 + z * 37.7) * 43758.5 % 1);
+      p.setXYZ(i, x * k, y * k * 0.65, z * k * 0.8);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   function lumps() {
-    var mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.6, 0.8),
-      new THREE.MeshLambertMaterial(), LUMPS);
+    var mesh = new THREE.InstancedMesh(rough(),
+      new THREE.MeshLambertMaterial({ flatShading: true }), LUMPS);
     mesh.name = 'blast-lumps';
     mesh.frustumCulled = false;
     mesh.userData.weaponEffect = true;
