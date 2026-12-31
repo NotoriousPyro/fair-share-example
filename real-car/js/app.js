@@ -97,6 +97,7 @@ RC.app = (function () {
         RC.armyResponse.warmUp(view);
       });
       RC.models.interiors.warmPlayer(RC.core.renderer);
+      warmUpPlayView(RC.core.warmShadows);
     }
   }
 
@@ -466,6 +467,7 @@ RC.app = (function () {
       RC.models.patientStretcher.warmUp(RC.camera.camera);
       RC.armyResponse.warmUp(RC.camera.camera);
       RC.models.interiors.warmPlayer(RC.core.renderer);
+      RC.core.warmShadows(RC.camera.camera);
     }
     buildChaseShaders();
     RC.hud.update(RC.car.state);
