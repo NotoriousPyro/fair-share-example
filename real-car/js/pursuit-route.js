@@ -100,6 +100,7 @@ RC.pursuitRoute = (function () {
         var turnRadius = Math.max(5, Math.min(30, length / 2) / Math.max(0.2, angle));
         var entry = Math.min(speed, limit, Math.sqrt(grip * turnRadius));
         seconds += (speed - entry) / grip + angle * 5 / Math.max(4, entry);
+        if (!i && angle > 2) seconds += 5;   // turning round takes several moves
         speed = Math.min(limit, Math.sqrt(entry * entry + 2 * grip * length));
         var accelerating = (speed * speed - entry * entry) / (2 * grip);
         seconds += (speed - entry) / grip + (length - accelerating) / limit;
