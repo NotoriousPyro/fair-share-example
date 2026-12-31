@@ -376,7 +376,7 @@ RC.blast = (function () {
     } else if (!pending.some(function (p) { return p.chain === chain; })) {
       /* nobody struck by any ring: the noise alone */
       chain.told = true;
-      RC.police.report('shooting', { x: at.x, z: at.z, policeNear: false });
+      RC.police.report('shooting', { x: at.x, y: at.y, z: at.z, source: 'noise' });
     }
   }
 
@@ -406,6 +406,8 @@ RC.blast = (function () {
         return d >= inner && clear(at, near, body);
       });
     }
+    /* after the walls: it reaches in where they gave way */
+    if (RC.furnitureImpact) RC.furnitureImpact.blast(at, outer, kind.joules * outer / kind.radius);
   }
 
   function detonate(point, opts) {

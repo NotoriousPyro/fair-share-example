@@ -388,7 +388,7 @@ RC.emergency = (function () {
     var best = null, bestD = Infinity;
     for (var i = 0; i < vs.length; i++) {
       var v = vs[i];
-      if (v.dead || v.type !== need || isDispatched(v)) continue;
+      if (v.dead || v.type !== need || !RC.aiVehicleDamage.mobile(v.mesh) || isDispatched(v)) continue;
       var dx = v.x - e.x, dz = v.z - e.z;
       var d = dx * dx + dz * dz;
       if (d < bestD) { bestD = d; best = v; }
@@ -487,7 +487,7 @@ RC.emergency = (function () {
    * avoidance, placement — stays with the traffic module. */
   function steer(e) {
     var v = e.vehicle;
-    if (!v || v.dead || !v.mesh) {
+    if (!v || v.dead || !v.mesh || !RC.aiVehicleDamage.mobile(v.mesh)) {
       /* The unit was recycled mid-run. A fire that already burned out
        * stays out; otherwise re-queue — a fire keeps burning until an
        * engine actually arrives. */
@@ -666,7 +666,7 @@ RC.emergency = (function () {
           }
         }
       } catch (err) { /* a broken observer never blocks the report */ }
-      return orig.call(this, event, detail);
+      return orig.apply(this, arguments);
     };
   }
 

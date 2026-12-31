@@ -179,6 +179,11 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 .star { width: 20px; height: 20px; }
 .star polygon { fill: rgba(255, 255, 255, 0.08); stroke: #ffd54a; stroke-width: 1.6; }
 .star.on polygon { fill: #ffd54a; }
+/* Solid: in their sight. Slow pulse: not yet seen. Flashing: lost him. */
+.stars[data-police="investigate"] .star.on polygon { animation: star-pulse 1.8s ease-in-out infinite; }
+.stars[data-police="search"] .star.on polygon { animation: star-flash 0.7s steps(1) infinite; }
+@keyframes star-pulse { 50% { fill-opacity: 0.25; } }
+@keyframes star-flash { 50% { fill-opacity: 0.2; } }
 /* Keep the version and stars inside the space reserved beside the
    objective. The three star icons identify the compact wanted display. */
 @media (max-width: 1200px), (pointer: coarse) {
@@ -1085,7 +1090,22 @@ body.more-open #hud { z-index: 13; }
   #lan-panel .menu-box:has(.lan-qr:not(:empty)) > :not(.lan-qr) { grid-column: 2; }
   #lan-panel .menu-box > .lan-qr:not(:empty) { grid-area: 1 / 1 / span 9; }
 }
+
+/* Let aircraft stay visible through the corner status strip. Local
+   outlines keep the readout legible against bright clouds and dark roofs. */
+body .hud .stars {
+  min-height: 24px;
+  padding-block: 2px;
+  background: rgba(5, 12, 20, 0.28);
+  border-color: rgba(151, 176, 194, 0.35);
+  box-shadow: none;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+}
+body .hud .stars .star { filter: drop-shadow(0 1px 1px #000); }
 /* With Continue and Graphics the start menu is taller than a phone held
    sideways: it scrolls. */
 #menu .menu-box { max-height: calc(100% - 24px); overflow-y: auto; }
 #menu .menu-box > * { flex-shrink: 0; }
+@media (max-height:430px) {
+  #launcher-line { white-space: pre-line; top: auto; width: fit-content; left: 12px; transform: none; bottom: 70px; max-width: calc(100% - 232px); }
+}

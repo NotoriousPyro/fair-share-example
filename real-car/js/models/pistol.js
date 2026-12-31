@@ -123,7 +123,8 @@ RC.models.pistol = function (aspect, held, closedHand) {
       joint(warm, [-22, y, z + 8], [-21, y + 2, z + 26], 9, 9);
     }
   }
-  if (!held) {
+  var handCount = positions.length / 3;
+  if (!held || closedHand) {
     /* Bare wrist tapers into the palm and widens towards the elbow. */
     var profileArm = [
       new THREE.Vector2(51, -260), new THREE.Vector2(38, -120),
@@ -141,6 +142,14 @@ RC.models.pistol = function (aspect, held, closedHand) {
   if (held) root.userData.showHand = function (show) {
     geometry.setDrawRange(0, show ? Infinity : gunCount);
   };
+  // At close walls the camera hides the player's skin to avoid seeing
+  // inside his head. Continue the grip to the wrist in that view.
+  if (held && closedHand) {
+    root.userData.showWrist = function (show) {
+      geometry.setDrawRange(0, show ? Infinity : handCount);
+    };
+    root.userData.showWrist(false);
+  }
   var model = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }));
   model.name = 'pistol-in-hand';
   model.userData.weaponEffect = true;
