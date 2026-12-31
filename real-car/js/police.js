@@ -1142,7 +1142,9 @@ RC.police = (function () {
     (traffic.wrecks || []).forEach(function (o) {
       car(o.x, o.z, o.mesh ? o.mesh.rotation.y : Math.atan2(-(o.fx || 0), -(o.fz || -1)));
     });
-    roadblocks.forEach(function (o) { car(o.x, o.z, Math.atan2(-o.fx, -o.fz)); });
+    roadblocks.concat(RC.car && RC.car.standing ? RC.car.standing() : []).forEach(function (o) {
+      car(o.x, o.z, o.mesh.rotation.y);
+    });
     if (leftCar) cars.push(leftCar);
     var st = RC.car && RC.car.state;
     if (onFoot()) cars.push({ x: pp.x, z: pp.z, cos: 1, sin: 0, hx: 0.4, hz: 0.4 });
@@ -1775,6 +1777,7 @@ RC.police = (function () {
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;
+      if (v.skid) continue;          /* sliding from a crash: nobody steers it */
       /* No driver at the wheel. Keep traffic from advancing the car
          along its old lane while its officer is on the street. */
       if (v.officerOut || v.officerDown) {
@@ -2251,7 +2254,7 @@ RC.police = (function () {
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead || !v.directPursuit) continue;
-      if (!v.officerOut && !v.officerDown) driveDirect(v, dt, pp, target);
+      if (!v.officerOut && !v.officerDown && !v.skid) driveDirect(v, dt, pp, target);
       if (RC.traffic && typeof RC.traffic.finishDirectVehicle === 'function') {
         RC.traffic.finishDirectVehicle(v, dt);
       }
@@ -2353,7 +2356,7 @@ RC.police = (function () {
     if (!target) return;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
-      if (v.dead || v.directPursuit) continue;
+      if (v.dead || v.directPursuit || v.skid) continue;
       if (v.edge === v.myEdge) continue;
       var cameBy = v.myEdge;
       v.myEdge = v.edge;
@@ -2457,7 +2460,7 @@ RC.police = (function () {
     var slowPlayer = catchable();
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
-      if (v.dead || v.directPursuit) { v.pursuitReal = v.speed; continue; }
+      if (v.dead || v.directPursuit || v.skid) { v.pursuitReal = v.speed; continue; }
       /* no pursuit excess while the player is an active threat */
       if (time < threatUntil) { v.pursuitReal = v.speed; continue; }
       var t = target;
