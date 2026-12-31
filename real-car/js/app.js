@@ -478,6 +478,7 @@ RC.app = (function () {
     if (RC.buildingDamage) RC.buildingDamage.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
     if (RC.blast) RC.blast.reset();
+    RC.tankEntry.reset();
     RC.tankDrive.reset();
     RC.armyResponse.reset();
     RC.models.bank.reset();

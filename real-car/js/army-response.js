@@ -256,12 +256,26 @@ RC.armyResponse = (function () {
         new THREE.Vector3(him.x, RC.car.groundHeight(him.x, him.z) + 1, him.z));
       /* room to brake in: it is a heavy thing */
       var v = u.tank.state.speed;
-      drive(u, dt, to, !!u.aim || (clear && gap < STAND + v * v / 12));
+      /* a man at its side: they stop rather than roll over him */
+      var beside = ps.mode === 'foot' && flat(u.tank.state.pos, him) < 9;
+      drive(u, dt, to, beside || !!u.aim || (clear && gap < STAND + v * v / 12));
       if (spare_) { if (u.aim) stopAim(u); return; }
       gun(u, dt, him, clear && !r.searching);
       /* wedged somewhere unseen: another one sets out instead */
       if (u.stuck > 8 && !inView(u.tank.state.pos)) remove(u);
     });
+  }
+
+  /* Somebody is taking this one over: it is the army's no longer. */
+  function capture(u) {
+    if (u.aim) stopAim(u);
+    units.splice(units.indexOf(u), 1);
+    wait = Math.max(wait, NEXT);
+  }
+
+  function release(u) {
+    u.reload = RELOAD;
+    units.push(u);
   }
 
   function reset() {
@@ -274,6 +288,7 @@ RC.armyResponse = (function () {
   /* One tank drawn while the game loads, so that the first to arrive holds
      no frame up. */
   function warmUp(cam) {
+    if (RC.tankEntry) RC.tankEntry.warmUp(cam);
     if (spare || units.length || !RC.models.armyTank) return;
     spare = RC.models.armyTank.create({ pos: RC.car.state.pos });
     RC.core.scene.add(spare.group);
@@ -281,5 +296,6 @@ RC.armyResponse = (function () {
     RC.core.scene.remove(spare.group);
   }
 
-  return { update: update, reset: reset, warmUp: warmUp, units: units };
+  return { update: update, reset: reset, warmUp: warmUp, units: units,
+    capture: capture, release: release };
 })();

@@ -710,6 +710,8 @@ RC.player = (function () {
       var door = RC.homes.action(state.pos);
       if (door || RC.homes.active && !carIndoors()) return door;
     }
+    var steal = RC.tankEntry && RC.tankEntry.reach(state.pos);
+    if (steal) return steal;
     var armour = RC.tankDrive && RC.tankDrive.reach(state.pos);
     if (armour) return armour;
     return nearestCar() ? { text: 'Enter', run: enter } : null;
@@ -726,7 +728,8 @@ RC.player = (function () {
   }
 
   function act() {
-    if (RC.vehicleEntry.active || RC.arrest.holding && !atFreeCruiser()) return;
+    if (RC.vehicleEntry.active || RC.tankEntry && RC.tankEntry.active ||
+        RC.arrest.holding && !atFreeCruiser()) return;
     var a = action();
     if (!a) return;
     if (a.run !== enter && a.run !== exit) return a.run();
@@ -1467,7 +1470,7 @@ RC.player = (function () {
   }
 
   function otherPose() {
-    return RC.arrest.active || RC.combatInput.unarmed && RC.combatInput.guarding ||
+    return RC.tankEntry && RC.tankEntry.active || RC.arrest.active || RC.combatInput.unarmed && RC.combatInput.guarding ||
       climb && climb.active || RC.homes && RC.homes.stairAt(state.pos.x, state.pos.z);
   }
 
@@ -1980,6 +1983,25 @@ RC.player = (function () {
         return;
       }
     }
+    if (RC.tankEntry) {
+      RC.tankEntry.flee(dt);
+      if (RC.tankEntry.active) {
+        if (fall) RC.tankEntry.cancel();
+        else {
+          figure.visible = rig.body.visible = true;
+          if (rig.pistol) rig.pistol.visible = false;
+          if (contactShadow) contactShadow.visible = false;
+          state.speed = 0;
+          state.running = false;
+          walk.rest();
+          RC.tankEntry.update(dt, figure, rig, state);
+          updateFleers(dt);
+          syncTouchButton(false);
+          return;
+        }
+      }
+      RC.tankEntry.hint();
+    }
     if (state.mode === 'tank') {
       updateFleers(dt);
       syncTouchButton({ text: 'Exit' });
@@ -2294,7 +2316,9 @@ RC.player = (function () {
        front door, and always inside a house. The phone
        Enter button hides itself out of range (syncTouchButton above);
        the desktop key has no such guard, so the HUD asks here. */
-    carInReach: function () { return !!((RC.homes && RC.homes.active) || action()); },
+    carInReach: function () {
+      return !!((RC.homes && RC.homes.active) || (RC.tankEntry && RC.tankEntry.active) || action());
+    },
     place: place,
     board: board,
     alight: alight,
