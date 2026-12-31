@@ -170,7 +170,7 @@ RC.blast = (function () {
           var c = p.colour, to = p.to || c, mix = Math.min(1, k * 2);
           look.setXYZW(n, c[0] + (to[0] - c[0]) * mix, c[1] + (to[1] - c[1]) * mix, c[2] + (to[2] - c[2]) * mix,
             p.alpha * Math.min(1, p.t / (p.rise || 0.04)) * (1 - k * k));
-          shape.setXYZ(n, p.size * (1 + (p.grow || 0) * Math.sqrt(k)), p.seed, p.flat ? 1 : 0,
+          shape.setXYZW(n, p.size * (1 + (p.grow || 0) * Math.sqrt(k)), p.seed, p.flat ? 1 : 0,
             p.floor === undefined ? -1000 : p.floor);
           n++;
         });

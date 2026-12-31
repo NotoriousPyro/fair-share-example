@@ -45,3 +45,13 @@ console.log('Warhead blast: near and far houses come down.');
 /* what it throws is torn rubble, not toy blocks */
 assert.notEqual(scene.getObjectByName('blast-lumps').geometry.type, 'BoxGeometry');
 console.log('Blast rubble: jagged pieces.');
+
+/* dust thins out at the ground it stands on, which is not always at zero */
+RC.blast.reset();
+RC.car.groundHeight = () => 5;
+RC.blast.detonate({ x: 0, y: 6, z: 0 }, { kind: 'rocket' });
+RC.blast.update(0.1);
+const floors = scene.children.filter(o => o.name === 'blast-puffs' && o.geometry.instanceCount)
+  .flatMap(o => Array.from({ length: o.geometry.instanceCount }, (_, i) => o.geometry.attributes.shape.getW(i)));
+assert.ok(floors.length && floors.every(floor => floor === 5), 'the puffs know the ground: ' + floors.slice(0, 4));
+console.log('Blast dust: thins out at the ground.');
