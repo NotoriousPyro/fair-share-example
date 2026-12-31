@@ -17,7 +17,7 @@
  *                   RC.models.crewWeapon (weapon.muzzle.getWorldPosition)
  * cover.stop()      standing again at once
  *
- * Heads and chests (m above the ground): sheltered about 0.88 and 0.56,
+ * Heads and chests (m above the ground): sheltered about 0.78 and 0.50,
  * leaning out about 1.15 and 0.83, the head 0.4 to the side. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -83,9 +83,9 @@ RC.models.officerCover = function (figure, rig) {
     var m = unit();
     var floor = pivot.worldToLocal(figure.getWorldPosition(new THREE.Vector3())).y;
     var c = smooth(down), out = Math.abs(side), l = smooth(out) * (side < 0 ? -1 : 1);
-    /* sheltered the head is at 0.88 m; leaning out it comes up and over */
-    var pitch = mix(0.55, 0.32, Math.abs(l)), roll = -0.4 * l;
-    var head = mix(0.88, 1.15, Math.abs(l)) * m;
+    /* sheltered the head is at 0.78 m; leaning out it comes up and over */
+    var pitch = mix(0.78, 0.32, Math.abs(l)), roll = -0.4 * l;
+    var head = mix(0.78, 1.15, Math.abs(l)) * m;
     var kneeling = head - headUp(m) * Math.cos(pitch) * Math.cos(roll);
     var hipY = mix(rest[0].y - floor, kneeling, c);
     var hip = new THREE.Vector3(rest[0].x + 0.17 * m * l * c, floor + hipY, rest[0].z + 0.05 * m * c);

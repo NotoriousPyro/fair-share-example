@@ -6,7 +6,7 @@
  * reload (R) and interact (E) are keyboard actions of the ammo and shop
  * mechanics; they have no touch rects here — the HUD creates one button
  * per action it renders, so their phone buttons belong to that HUD.
- * handbrake (Shift) and horn (H) are polled straight from the raw key
+ * handbrake (Space or Shift) and horn (H) are polled straight from the raw key
  * map by the car module (js/car.js) — core.js input.state() only
  * produces steer/throttle/brake, so these never reach it. Their phone
  * buttons (handbrakeButton/hornButton below) press those same key codes
@@ -35,7 +35,7 @@ RC.data.inputMap = {
     aim: ['PointerRight'],
     reload: ['KeyR'],
     interact: ['KeyE'],
-    handbrake: ['ShiftLeft', 'ShiftRight'],
+    handbrake: ['ShiftLeft', 'ShiftRight', 'Space'],
     horn: ['KeyH'],
     pause: ['Escape'],
     mute: ['KeyM']
