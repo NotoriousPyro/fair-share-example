@@ -156,6 +156,7 @@ RC.models.cockpit = (function () {
   /* Fine leather grain and a double seam. Keep a little reflected cabin
      light even with the overhead sun blocked by the roof. */
   function upholstery(color, repeat, stitched) {
+    var weak = !!(RC.core && RC.core.weak);
     var canvas = makeCanvas(256, 128, function (ctx) {
       ctx.fillStyle = '#e2e2e2';
       ctx.fillRect(0, 0, 256, 128);
@@ -179,10 +180,12 @@ RC.models.cockpit = (function () {
     if (map) {
       map.wrapS = map.wrapT = THREE.RepeatWrapping;
       map.repeat.x = repeat;
+      /* The grain covers much of the view on small screens. */
+      if (weak) map.anisotropy = 1;
     }
     return new THREE.MeshStandardMaterial({
       color: color, roughness: 0.78, map: map,
-      emissive: color, emissiveMap: map, emissiveIntensity: 0.42
+      emissive: color, emissiveMap: weak ? null : map, emissiveIntensity: 0.42
     });
   }
 
