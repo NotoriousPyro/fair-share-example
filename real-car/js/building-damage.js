@@ -1824,6 +1824,22 @@ RC.buildingDamage = (function () {
     function random() { seed = seed * 16807 % 2147483647; return seed / 2147483647; }
     var unit = new THREE.BoxGeometry(1, 1, 1).toNonIndexed(), v = new THREE.Vector3();
     var m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    /* what has been blocked out so far, as one mesh in parent */
+    function debris(parent, name) {
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3));
+      geo.computeVertexNormals();
+      rubbleMaterial = rubbleMaterial || new THREE.MeshStandardMaterial({ vertexColors: true,
+        roughness: 0.96, metalness: 0 });
+      var mesh = new THREE.Mesh(geo, rubbleMaterial);
+      mesh.name = name;
+      mesh.userData.ruin = true;
+      mesh.castShadow = mesh.receiveShadow = true;
+      parent.add(mesh);
+      mesh.updateWorldMatrix(false, false);
+      return mesh;
+    }
     function block(x, y, z, w, h, d, rx, ry, rz, css) {
       paint.set(css).convertSRGBToLinear().multiplyScalar(0.8 + random() * 0.35);
       m.compose(new THREE.Vector3(x, y, z), q.setFromEuler(e.set(rx, ry, rz)), new THREE.Vector3(w, h, d));
@@ -1834,9 +1850,14 @@ RC.buildingDamage = (function () {
         colour.push(paint.r, paint.g, paint.b);
       }
     }
+    /* a mesh of their own in the house, so that they sag with the roof */
+    if (f.rafters) { drop(f, f.rafters); remove(f.rafters); f.rafters = null; }
     if (timber && body.userData.size && f.bays.some(function (b) { return b.fallen; })) {
-      rafters(body.userData.size, f.eaves,
-        underside(body.levels ? body.levels[0].object : body, body, f.eaves), block);
+      var shell = body.levels ? body.levels[0].object : body, rubble = [at, colour];
+      at = []; colour = [];
+      rafters(body.userData.size, f.eaves, underside(shell, body, f.eaves), block);
+      if (at.length) f.rafters = debris(shell, 'rafters');
+      at = rubble[0]; colour = rubble[1];
     }
     f.bays.forEach(function (b) {
       if (!b.fallen) return;
@@ -1893,19 +1914,9 @@ RC.buildingDamage = (function () {
         }
       });
     });
-    var geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3));
-    geo.computeVertexNormals();
     unit.dispose();
-    rubbleMaterial = rubbleMaterial || new THREE.MeshStandardMaterial({ vertexColors: true,
-      roughness: 0.96, metalness: 0 });
     if (f.ruin) remove(f.ruin);
-    f.ruin = new THREE.Mesh(geo, rubbleMaterial);
-    f.ruin.name = 'ruin';
-    f.ruin.castShadow = f.ruin.receiveShadow = true;
-    body.add(f.ruin);
-    f.ruin.updateWorldMatrix(false, false);
+    f.ruin = debris(body, 'ruin');
     openRooms(f, colours[0], timber && (body.userData.wallColour || colours[1]));
   }
 
@@ -2291,6 +2302,7 @@ RC.buildingDamage = (function () {
         s.mesh.geometry = s.was;
       });
       if (f.ruin) remove(f.ruin);
+      if (f.rafters) remove(f.rafters);
       if (f.rooms) remove(f.rooms);
       if (f.real) scrap(f.real);
       if (f.wave) f.wave.return();

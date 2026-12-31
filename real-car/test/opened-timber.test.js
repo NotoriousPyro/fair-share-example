@@ -42,3 +42,34 @@ test('rafters follow a standing slope and stop where the roof is gone', () => {
     assert.ok(Math.abs(Math.tan(lean) - 0.4) < 0.01, 'at its pitch');
   }
 });
+
+test('rafters stay under the roof when it sags', () => {
+  const game = { console: { log() {}, warn() {}, error() {} }, performance };
+  game.window = game.self = game;
+  vm.createContext(game);
+  ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
+    'models/structural-parts', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
+    'models/roof-debris', 'rotor-strike', 'building-damage']
+    .forEach(name => vm.runInContext(read(name + '.js'), game));
+  const { THREE: T, RC } = game;
+  RC.models.brokenPane = { create: () => { const g = new T.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
+  const scene = new T.Scene(), house = RC.models.buildings.home('bungalow');
+  scene.add(house);
+  RC.core = { scene };
+  RC.car = { groundHeight: () => 0, state: { pos: new T.Vector3(500, 0, 500) } };
+  const size = house.userData.size;
+  for (let hit = 0; hit < 6 && !RC.buildingDamage.footprint(house); hit++) {
+    RC.buildingDamage.blast(new T.Vector3(size.x / 2, 1, size.z / 2), 6, 1500000, () => true);
+    for (let frame = 0; frame < 240; frame++) RC.buildingDamage.update(1 / 60);
+  }
+  const rafters = house.getObjectByName('rafters');
+  assert.ok(rafters, 'rafters under what stands');
+  const height = () => {
+    const box = new T.Box3().setFromBufferAttribute(rafters.geometry.attributes.position);
+    return box.min.y;
+  };
+  const bent = height();
+  let straight;
+  RC.buildingDamage.straight(house, () => { straight = height(); });
+  assert.ok(bent < straight - 0.05, 'bent down with the house: ' + bent + ' of ' + straight);
+});
