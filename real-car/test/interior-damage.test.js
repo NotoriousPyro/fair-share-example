@@ -41,8 +41,16 @@ test('only the wall where a piece is gone is cut, upstairs too', function () {
   assert.strictEqual(cuts[0].length, 1);
   assert.deepStrictEqual(box.slice(0, 4), [1, 1.25, 0.5, 0.58]);
 
+  /* bedding pressed down a little: the holes stay as they are */
+  const corners = ground.geometry.attributes.position;
+  corners.setY(0, corners.getY(0) - 0.03);
+  corners.needsUpdate = true;
+  RC.models.interiorDamage.update();
+  assert.strictEqual(cuts.length, 2);
+
   /* furniture pushed about inside the same mesh: cut anew */
-  ground.geometry.attributes.position.needsUpdate = true;
+  corners.setX(0, corners.getX(0) + 1);
+  corners.needsUpdate = true;
   RC.models.interiorDamage.update();
   assert.strictEqual(cuts.length, 3);
 });
