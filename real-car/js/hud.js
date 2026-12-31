@@ -1781,14 +1781,17 @@ RC.hud = (function () {
       RC.fenceShop.hint() : null;
     /* ...and takes the valuable in reach inside a house (burglary.js) */
     var take = RC.burglary ? RC.burglary.hint() : null;
+    /* ...and picks up a passenger or ends the ride (jobs.js) */
+    var job = RC.jobs ? RC.jobs.prompt() : null;
+    if (job && !job.button) job = null;
     if (buyBtn) {
-      var showBuy = phone && (inRange || !!dealer || !!garage || !!fence || !!take);
+      var showBuy = phone && (inRange || !!dealer || !!garage || !!fence || !!take || !!job);
       buyBtn.style.display = showBuy ? '' : 'none';
       if (showBuy) {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
           label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
-            (dealer ? 'Buy $' + dealer.price : (garage ? 'Garage' : (fence ? 'Sell all' : 'Take')));
+            (dealer ? 'Buy $' + dealer.price : (garage ? 'Garage' : (fence ? 'Sell all' : take ? 'Take' : job.button)));
         }
         if (!inRange) {
           var extra = dealer || garage || fence;

@@ -629,6 +629,25 @@ body.on-foot #btn-horn { display: none; }
     padding: 8px 12px;
     white-space: pre-line;
   }
+  /* In the car: over the road, above Handbrake and Horn, left of Exit. */
+  body:not(.on-foot) #job-line {
+    left: 64px;
+    right: 96px;
+    bottom: calc(50% + 6px);
+    padding: 7px 10px;
+    font-size: 14px;
+  }
+}
+/* Low phones: between the cash and Fire, above the pedals. */
+@media (max-height: 500px) and (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  body:not(.on-foot) #job-line {
+    left: 250px;
+    right: 170px;
+    transform: translateY(-50%);
+    width: fit-content;
+    margin-inline: auto;
+    white-space: pre-line;
+  }
 }
 
 /* On foot the car pedals disappear and one movement stick takes over
