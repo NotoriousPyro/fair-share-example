@@ -35,12 +35,47 @@ RC.vehicleRoll = (function () {
     return null;
   }
 
+  /* What shows of a car's belly: the floor pan, both axles and the
+     exhaust. Added the first time it lies over, shared by all. */
+  var bellyParts = null;
+  function belly(b) {
+    var group = b.mesh.getObjectByName('underside');
+    if (group) return group;
+    if (!bellyParts) {
+      var box = new THREE.BoxGeometry(1, 1, 1);
+      var dark = new THREE.MeshLambertMaterial({ color: 0x17181a });
+      var steel = new THREE.MeshLambertMaterial({ color: 0x6d6a64 });
+      bellyParts = { box: box, dark: dark, steel: steel };
+    }
+    group = new THREE.Group();
+    group.name = 'underside';
+    var w = (b.half - 0.1) * 2;
+    function part(material, sx, sy, sz, x, y, z) {
+      var m = new THREE.Mesh(bellyParts.box, material);
+      m.scale.set(sx, sy, sz);
+      m.position.set(x, y, z);
+      m.raycast = function () {};
+      group.add(m);
+    }
+    part(bellyParts.dark, w * 0.66, 0.08, 2.2, 0, 0.23, 0);
+    [-1, 1].forEach(function (end) {
+      part(bellyParts.steel, w * 0.82, 0.07, 0.09, 0, 0.2, end * 1.38);
+    });
+    part(bellyParts.steel, 0.1, 0.07, 2.9, w * 0.17, 0.17, 0.35);   /* exhaust */
+    part(bellyParts.steel, 0.42, 0.12, 0.55, w * 0.17, 0.17, 1.0);  /* silencer */
+    part(bellyParts.dark, w * 0.36, 0.14, 0.7, -w * 0.06, 0.2, -1.0); /* sump */
+    b.mesh.add(group);
+    return group;
+  }
+
   function setDown(b) {
     var mesh = b.mesh;
     if (!b.posed || !mesh) return;
     b.posed = false;
     mesh.rotation.z = 0;
     mesh.position.set(b.x, b.y, b.z);
+    var under = mesh.getObjectByName('underside');
+    if (under) under.visible = false;
     b.last = null;
     var shadow = mesh.getObjectByName('contact-shadow');
     if (shadow && shadow.userData.base) {
@@ -216,6 +251,7 @@ RC.vehicleRoll = (function () {
     b.posed = a > 0;
     b.offX = x;
     b.offY = y;
+    if (a > 0.6 || mesh.getObjectByName('underside')) belly(b).visible = a > 0.6;
     var shadow = mesh.getObjectByName('contact-shadow');
     if (!shadow) return;
     var data = shadow.userData;

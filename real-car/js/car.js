@@ -2610,6 +2610,11 @@ RC.car = (function () {
         'font:bold 16px system-ui,sans-serif';
       recoverButton.addEventListener('click', function () { RC.vehicleRoll.recover(); });
       document.body.appendChild(recoverButton);
+      /* on the press itself: a tap can end between two frames */
+      window.addEventListener('keydown', function (e) {
+        var codes = RC.data.inputMap.keys.recover;
+        if (!recoverButton.hidden && codes.indexOf(e.code) !== -1) RC.vehicleRoll.recover();
+      });
     }
     recoverButton.hidden = !lying;
   }
@@ -3300,7 +3305,6 @@ RC.car = (function () {
     }
     var lying = canTip && driving && RC.vehicleRoll.state.angle > 0.8 && state.groundSpeed < 1 &&
       !(RC.player && RC.player.state && RC.player.state.mode === 'foot');
-    if (lying && keyDown('recover')) RC.vehicleRoll.recover();
     offerRecovery(lying);
 
     /* Road car pivots combine steer and spin in YXZ. The own sedan
