@@ -651,7 +651,8 @@ RC.player = (function () {
         }
       }
     }
-    var vehicles = (RC.traffic && RC.traffic.vehicles) || [];
+    var vehicles = ((RC.traffic && RC.traffic.vehicles) || [])
+      .concat((RC.police && RC.police.roadblocks) || []);
     for (var vi = 0; vi < vehicles.length; vi++) {
       var v = vehicles[vi];
       if (!v || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
@@ -948,9 +949,13 @@ RC.player = (function () {
     var v = c.vehicle;
     var fx = v.fx || 0, fz = v.fz || 0;
     var vh = (fx || fz) ? Math.atan2(-fx, -fz) : 0;
+    /* a block car stands across the road */
+    if (v.mesh && v.mesh.userData.roadblock) vh = v.mesh.rotation.y;
     preserveOwnCar();
+    /* a police car: its officer does not flee, he comes after the player */
+    var police = RC.police && RC.police.takeCruiser(v);
     report('carJacking', { movingCar: true, x: v.x, z: v.z });
-    spawnFleer(v.x - Math.cos(vh) * EXIT_SIDE, v.z + Math.sin(vh) * EXIT_SIDE, vh);
+    if (!police) spawnFleer(v.x - Math.cos(vh) * EXIT_SIDE, v.z + Math.sin(vh) * EXIT_SIDE, vh);
     if (v.mesh && scene && typeof scene.attach === 'function') {
       scene.attach(v.mesh);
       /* attach can express southward yaw with half-turns on X and Z.

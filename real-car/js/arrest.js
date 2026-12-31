@@ -211,7 +211,7 @@ RC.arrest = (function () {
       });
     }
     if (cruiser) {
-      car(cruiser.position, cruiser.rotation.y, 1.16, 2.55);
+      if (!cruiser.userData.onFoot) car(cruiser.position, cruiser.rotation.y, 1.16, 2.55);
       car(target, heading, width + 0.18, length + 0.18);
     }
     function clear(a, b) {
@@ -533,6 +533,8 @@ RC.arrest = (function () {
     }
   }
 
+  /* An officer without a cruiser passes his own figure for it, and walks up
+     from where he stands. */
   function start(cruiser, source, release) {
     if (run) return false;
     /* Fighting back always blocks the attempt: while the player is an
@@ -546,9 +548,10 @@ RC.arrest = (function () {
     var target = (foot ? ps.pos : car.pos).clone();
     var heading = foot ? face(target, cruiser.position) : car.heading;
     var width = mesh && mesh.userData.size ? mesh.userData.size.x / 2 : 0.92;
-    var h = cruiser.rotation.y;
+    var h = cruiser.rotation.y, walker = !!cruiser.userData.onFoot;
     var walls = wallsNear(target);
-    var start = outOfWalls(walls, cruiser.position.clone().add(offset(h, -1.48, 0.19)));
+    var start = outOfWalls(walls, walker ? cruiser.position.clone() :
+      cruiser.position.clone().add(offset(h, -1.48, 0.19)));
     var end = foot ? target.clone().add(offset(heading, 0, -0.78)) :
       outOfWalls(walls, target.clone().add(offset(heading, -width - 0.53, 0.77)));
     /* Stop short of cover instead of walking around a hiding player. */
@@ -578,7 +581,7 @@ RC.arrest = (function () {
     renderer.localClippingEnabled = true;
     run = { source: source, release: release, clipping: clipping, foot: foot, bike: bike,
       target: target, heading: heading, width: width,
-      covered: !!cover, path: path, start: start, end: end, cruiser: cruiser, choice: null };
+      covered: !!cover, path: path, start: start, end: end, cruiser: cruiser, walker: walker, choice: null };
     /* A walker may be standing right beside their parked car. Film
        from the open side, away from its roof and windows. */
     var side = offset(heading, 1, 0);
@@ -599,8 +602,10 @@ RC.arrest = (function () {
       });
       if (!run.missingDoor) driverDoor.place(mesh, target, heading, width, paint || new THREE.Color(0x343d48));
     }
-    cruiser.add(bumper);
-    cruiserDoor.place(cruiser, cruiser.position, h, 0.94);
+    if (!walker) {
+      cruiser.add(bumper);
+      cruiserDoor.place(cruiser, cruiser.position, h, 0.94);
+    }
     driverDoor.open(0);
     cruiserDoor.open(0);
     officer.visible = shadow.visible = cuffs.visible = false;
@@ -608,6 +613,12 @@ RC.arrest = (function () {
     panel.hidden = choices.hidden = false;
     window.addEventListener('keydown', key, true);
     window.addEventListener('resize', placePanel);
+    if (walker) {
+      officer.position.copy(start);
+      officer.visible = shadow.visible = true;
+      beat('walk', Math.max(1, path.getLength() / 2.35), foot ? 'foot.2' : 'approach.2');
+      return true;
+    }
     sound('doorOpen');
     beat('exit', 1.35, foot ? 'foot.1' : 'approach.1');
     return true;
@@ -722,7 +733,7 @@ RC.arrest = (function () {
     var ps = RC.player.state, input = RC.core.input;
     var control = input.state();
     if (!RC.police.state.wanted || RC.police.threatActive() || RC.player.down ||
-        !r.cruiser.parent || !r.cruiser.visible || officer.userData.shotDown ||
+        !r.cruiser.parent || (!r.walker && !r.cruiser.visible) || officer.userData.shotDown ||
         (r.source && (r.source.dead || r.source.officerDown))) return clear();
     r.elapsed += dt;
     var t = Math.min(1, r.elapsed / r.duration);
@@ -789,11 +800,20 @@ RC.arrest = (function () {
     cruiserDoor.open(0);
     run.cruiser.remove(bumper);
     RC.core.renderer.localClippingEnabled = run.clipping;
-    if (run.release) run.release();
+    if (run.release) run.release(officer.position, officer.rotation.y);
     run = null;
   }
 
-  return { warmUp: warmUp, start: start, update: update, clear: clear,
+  /* The player takes the cruiser of this arrest: it ends, and the answer is
+     where its officer stands, or null while he is still inside. */
+  function leave(source) {
+    if (!run || run.source !== source) return null;
+    var at = officer.visible ? officer.position.clone() : null;
+    clear();
+    return at;
+  }
+
+  return { warmUp: warmUp, start: start, update: update, clear: clear, leave: leave,
     setPaused: function (paused) { panel.hidden = paused; },
     get active() { return !!run; } };
 })();
