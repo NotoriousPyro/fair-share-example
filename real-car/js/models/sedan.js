@@ -342,7 +342,7 @@
    * The body hides the dark center from that angle, so the gradient stays
    * strong out to the silhouette edge (~0.7 of the radius) and only fades
    * in the rim that peeks out around the car. */
-  function contactShadowTexture() {
+  function contactShadowTexture(wheels, width, length) {
     var canvas = document.createElement('canvas');
     canvas.width = canvas.height = 128;
     var context = canvas.getContext('2d');
@@ -352,6 +352,20 @@
     gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
     context.fillStyle = gradient;
     context.fillRect(0, 0, 128, 128);
+    /* Concentrate occlusion at each tyre on the same ground plane. */
+    if (wheels) wheels.forEach(function (wheel) {
+      var center = wheel.getWorldPosition(new THREE.Vector3());
+      context.save();
+      context.translate(64 + 128 * center.x / width, 64 + 128 * center.z / length);
+      context.scale(128 * 0.24 / width, 128 * 0.39 / length);
+      var patch = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+      patch.addColorStop(0, 'rgba(0, 0, 0, 0.95)');
+      patch.addColorStop(0.35, 'rgba(0, 0, 0, 0.65)');
+      patch.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      context.fillStyle = patch;
+      context.fillRect(-1, -1, 2, 2);
+      context.restore();
+    });
     var texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     return texture;
@@ -1030,6 +1044,13 @@
         var front = pos.getZ(i) < 0;
         var axle = front ? -1.267 : 1.277, height = front ? -0.445 : -0.447;
         var x = Math.abs(pos.getX(i)), y = pos.getY(i) - height, z = pos.getZ(i) - axle;
+        /* Sweep the lower bumper corners up behind the rear wheels.
+           Keep the central plate recess and upper fascia fixed. */
+        if (!front && z > 0.32 && x > 0.3 && y < 0.35) {
+          var corner = THREE.MathUtils.smoothstep(x, 0.3, 0.67) *
+            THREE.MathUtils.smoothstep(z, 0.32, 0.76);
+          pos.setY(i, pos.getY(i) + corner * (0.35 - y) * 0.68);
+        }
         var radius = Math.sqrt(y * y + z * z), archVertex = false;
         if (x > 0.62 && y > 0.18 && radius > 0.32 && radius < 0.43) {
           archVertex = true;
@@ -1380,7 +1401,7 @@
     var shadow = new THREE.Mesh(
       new THREE.PlaneGeometry(size.x * 1.5, size.z * 1.45),
       new THREE.MeshBasicMaterial({
-        map: contactShadowTexture(), transparent: true, depthWrite: false,
+        map: contactShadowTexture(wheels, size.x * 1.5, size.z * 1.45), transparent: true, depthWrite: false,
         polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8
       })
     );
