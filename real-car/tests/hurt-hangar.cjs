@@ -8,7 +8,7 @@ const game = { console: { log: console.log, warn() {}, error() {} }, performance
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-  'models/fractured-wall', 'models/exposed-room', 'rotor-strike', 'building-damage', 'car']
+  'models/fractured-wall', 'models/exposed-room', 'models/interior-damage', 'rotor-strike', 'building-damage', 'car']
   .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
 const { THREE, RC } = game;
 
