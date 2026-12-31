@@ -19,6 +19,10 @@ Download mechanics that were verified working:
 
 ## Car pack — Mint (chosen 2026-12-30; replaces the Kenney Car Kit)
 
+Only `sedan`, the player's car, is still packed. The other vehicles are
+built in code now (`js/models/road-cars.js`): leave their GLBs out of the
+source folder when packing.
+
 The Kenney Car Kit 3.1 (CC0, https://kenney.nl/assets/car-kit, download
 endpoint `https://kenney.nl/download-link/6173736574732f6361722d6b6974`)
 was packed first, but its cars read as toys — short bodies, oversized

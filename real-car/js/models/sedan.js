@@ -131,21 +131,25 @@
   function plateMaterial(text, aspect) {
     aspect = aspect || 4;
     var canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = Math.round(256 / aspect);
+    canvas.width = 512;
+    canvas.height = Math.round(512 / aspect);
     var context = canvas.getContext('2d');
     var cw = canvas.width;
     var ch = canvas.height;
     context.fillStyle = '#f4f1e8';
     context.fillRect(0, 0, cw, ch);
     context.strokeStyle = '#222222';
-    context.lineWidth = 6;
-    context.strokeRect(3, 3, cw - 6, ch - 6);
+    context.lineWidth = 12;
+    context.strokeRect(6, 6, cw - 12, ch - 12);
     context.fillStyle = '#111111';
-    context.font = 'bold ' + Math.round(ch * 0.45) + 'px sans-serif';
+    /* As tall as the plate allows. A long text gets narrower letters
+       first, then smaller ones. */
+    var size = Math.min(ch * 0.95, cw * 0.3), room = cw - 52;
+    context.font = 'bold ' + size + 'px sans-serif';
+    size *= Math.min(1, room / context.measureText(text).width / 0.7);
+    context.font = 'bold ' + size + 'px sans-serif';
     context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.fillText(text, cw / 2, ch / 2 + ch * 0.03);
+    context.fillText(text, cw / 2, ch / 2 + size * 0.36, room);
     var texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     return standard({ map: texture, roughness: 0.55, metalness: 0.05 });
@@ -342,7 +346,7 @@
    * The body hides the dark center from that angle, so the gradient stays
    * strong out to the silhouette edge (~0.7 of the radius) and only fades
    * in the rim that peeks out around the car. */
-  function contactShadowTexture() {
+  function contactShadowTexture(wheels, width, length) {
     var canvas = document.createElement('canvas');
     canvas.width = canvas.height = 128;
     var context = canvas.getContext('2d');
@@ -352,6 +356,20 @@
     gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
     context.fillStyle = gradient;
     context.fillRect(0, 0, 128, 128);
+    /* Concentrate occlusion at each tyre on the same ground plane. */
+    if (wheels) wheels.forEach(function (wheel) {
+      var center = wheel.getWorldPosition(new THREE.Vector3());
+      context.save();
+      context.translate(64 + 128 * center.x / width, 64 + 128 * center.z / length);
+      context.scale(128 * 0.24 / width, 128 * 0.39 / length);
+      var patch = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+      patch.addColorStop(0, 'rgba(0, 0, 0, 0.95)');
+      patch.addColorStop(0.35, 'rgba(0, 0, 0, 0.65)');
+      patch.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      context.fillStyle = patch;
+      context.fillRect(-1, -1, 2, 2);
+      context.restore();
+    });
     var texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     return texture;
@@ -779,6 +797,70 @@
     });
   }
 
+  /* Reflect a soft road/horizon/sky gradient in the clear coat and glass.
+     The fog colour follows the day cycle. No scene capture. */
+  var reflection = [
+    'vec3 eye = normalize(vViewPosition);',
+    'vec3 ray = inverseTransformDirection(reflect(-eye, normal), viewMatrix);',
+    'float grazing = 1.0 - clamp(dot(eye, normal), 0.0, 1.0);',
+    'float coat = 0.032 + 0.26 * grazing * grazing * grazing;',
+    'vec3 horizon = vec3(0.68, 0.8, 0.93);',
+    '#ifdef USE_FOG',
+    '  horizon = fogColor;',
+    '#endif',
+    'vec3 road = horizon * vec3(0.11, 0.1, 0.09);',
+    'vec3 sky = horizon * mix(vec3(1.55), vec3(0.19, 0.44, 0.86), smoothstep(0.0, 0.85, ray.y));',
+    'vec3 env = mix(road, sky, smoothstep(-0.06, 0.12, ray.y) * smoothstep(0.0, 0.12, dot(eye, normal)));'
+  ].join('\n') + '\n';
+
+  function playerPaint(shader) {
+    lampShader(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <output_fragment>', reflection +
+        'float rim = 1.0 - smoothstep(0.0, 0.32, abs(ray.y - 0.16));\n' +
+        'outgoingLight = mix(outgoingLight * (0.60 + 0.34 * ray.y), env, coat + 0.052 * rim * smoothstep(-0.18, 0.12, vLampPos.y));\n' +
+        '#include <output_fragment>')
+      /* Filmic tone mapping washes bright reds toward white. Set the lens
+         colour after it, retaining the existing idle/brake emissive signal. */
+      .replace('#include <tonemapping_fragment>', [
+        '#include <tonemapping_fragment>',
+        'float brake = smoothstep(1.0, 3.0, emissive.r);',
+        'float inset = 1.0 - smoothstep(-0.045, 0.0, lampD);',
+        'float bar = 1.0 - smoothstep(0.012, 0.04, abs(vLampPos.y - 0.065));',
+        'vec3 lens = mix(vec3(0.22, 0.002, 0.005), vec3(1.0, 0.005, 0.002), brake);',
+        'lens *= 0.45 + 0.55 * inset;',
+        'lens += vec3(0.24, 0.044, 0.018) * bar * inset * (0.18 + brake);',
+        'gl_FragColor.rgb = mix(gl_FragColor.rgb, lens, lampLens);'
+      ].join('\n'));
+  }
+
+  function playerGlass(shader) {
+    shader.vertexShader = 'varying vec3 vBodyPos;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nvBodyPos = position;');
+    shader.fragmentShader = 'varying vec3 vBodyPos;\n' +
+      shader.fragmentShader.replace('#include <output_fragment>', reflection + [
+        'float glass = smoothstep(0.15, 0.24, vBodyPos.y);',
+        'vec3 tint = outgoingLight * vec3(0.12, 0.2, 0.26);',
+        'float rear = smoothstep(0.45, 0.75, vBodyPos.z);',
+        'float curve = vBodyPos.y + 0.18 * vBodyPos.x * vBodyPos.x;',
+        'float band = smoothstep(0.26, 0.59, curve);',
+        'float seal = 1.0 - smoothstep(0.54, 0.69, abs(vBodyPos.x));',
+        'vec3 pane = mix(tint, env, 0.06 + 1.45 * coat);',
+        'pane *= mix(vec3(1.0), vec3(1.25, 1.06, 0.87) * (0.22 + band) * (0.4 + 0.6 * seal), rear);',
+        'float wire = abs(fract(curve * 22.0) - 0.5);',
+        /* Fade heater wires before they alias in chase view. */
+        'float detail = 1.0 - smoothstep(0.01, 0.034, fwidth(curve));',
+        'pane *= 1.0 - 0.32 * rear * seal * detail * (1.0 - smoothstep(0.03, 0.13, wire));',
+        'float pillar = 1.0 - smoothstep(0.042, 0.055, abs(vBodyPos.z - 0.13));',
+        'float rearPost = abs(vBodyPos.z + 0.97 * vBodyPos.y - 1.23);',
+        'pillar = max(pillar, (1.0 - smoothstep(0.06, 0.085, rearPost)) * (1.0 - seal));',
+        'pane *= 1.0 - 0.88 * pillar;',
+        'outgoingLight = mix(outgoingLight, pane, glass);',
+        '#include <output_fragment>'
+      ].join('\n'));
+  }
+
   /* Waits for the async jpeg colormap, then gives the lamp meshes their
    * clean shape and swaps the whole car onto the inpainted colormap so the
    * footprint blend matches the surrounding paint. Keeps the stock lamps
@@ -788,7 +870,7 @@
     if (!parts) return;
     pollColormap(parts, function (origTex) {
       if (origTex.userData.lampFixCopy) return;   /* already refined */
-      shareLampPaint(parts, lampShader);
+      shareLampPaint(parts, playerPaint);
       swapToInpainted(group, parts, origTex);
       /* Player car only: the paint material takes the seam-cleaned copy.
          The lamps share that material (one skin), and the copy differs
@@ -966,6 +1048,13 @@
         var front = pos.getZ(i) < 0;
         var axle = front ? -1.267 : 1.277, height = front ? -0.445 : -0.447;
         var x = Math.abs(pos.getX(i)), y = pos.getY(i) - height, z = pos.getZ(i) - axle;
+        /* Sweep the lower bumper corners up behind the rear wheels.
+           Keep the central plate recess and upper fascia fixed. */
+        if (!front && z > 0.32 && x > 0.3 && y < 0.35) {
+          var corner = THREE.MathUtils.smoothstep(x, 0.3, 0.67) *
+            THREE.MathUtils.smoothstep(z, 0.32, 0.76);
+          pos.setY(i, pos.getY(i) + corner * (0.35 - y) * 0.68);
+        }
         var radius = Math.sqrt(y * y + z * z), archVertex = false;
         if (x > 0.62 && y > 0.18 && radius > 0.32 && radius < 0.43) {
           archVertex = true;
@@ -1089,6 +1178,84 @@
     return pool;
   }
 
+  /* Trace the packed shell once. The seams sit on the fixed panel edges
+   * just outside the detachable lid. Keep the surround out of the plate
+   * group so garage lettering only replaces the two plate faces. */
+  var rearTrimGeometry;
+  function rearTrim(model) {
+    if (rearTrimGeometry) return rearTrimGeometry;
+    var positions = [];
+    function append(geometry) {
+      var source = geometry.index ? geometry.toNonIndexed() : geometry;
+      var xyz = source.attributes.position.array;
+      for (var i = 0; i < xyz.length; i++) positions.push(xyz[i]);
+    }
+    function seam(points) {
+      var curve = new THREE.CatmullRomCurve3(points);
+      append(new THREE.TubeGeometry(curve, points.length * 2, 0.007, 6, false));
+    }
+    function rear(x, y) {
+      var hit = surfaceProbe(model, x, y, 3, -1);
+      return new THREE.Vector3(x, y, hit.z + 0.003);
+    }
+    var bumper = [], lid = [];
+    for (var i = -12; i <= 12; i++) {
+      bumper.push(rear(i * 0.06, 0.705));
+      lid.push(rear(i * 0.037, 0.785));
+    }
+    [-1, 1].forEach(function (side) {
+      var x = side * 0.48;
+      var edge = [rear(x, 0.81), rear(x, 0.94)];
+      x = side * 0.505;
+      edge.push(rear(x, 1.02));
+      for (var j = 0; j <= 9; j++) {
+        var ray = new THREE.Raycaster(new THREE.Vector3(x, 2, 2.095 - j * 0.05),
+          new THREE.Vector3(0, -1, 0));
+        var point = ray.intersectObject(model, true)[0].point;
+        point.y += 0.003;
+        edge.push(point);
+      }
+      lid = side < 0 ? edge.reverse().concat(lid) : lid.concat(edge);
+    });
+    seam(lid);
+    seam(bumper);
+
+    /* A bevelled lip stands proud of the lettering on the curved bumper. */
+    var rim = new THREE.Shape();
+    rim.moveTo(-0.31, -0.105);
+    rim.lineTo(0.31, -0.105);
+    rim.lineTo(0.34, 0.105);
+    rim.lineTo(-0.34, 0.105);
+    var well = new THREE.Path();
+    well.moveTo(-0.27, -0.085);
+    well.lineTo(-0.27, 0.085);
+    well.lineTo(0.27, 0.085);
+    well.lineTo(0.27, -0.085);
+    rim.holes.push(well);
+    var frame = new THREE.ExtrudeGeometry(rim, {
+      depth: 0.061, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 1
+    });
+    append(frame.translate(0, 0.545, 2.195));
+    rearTrimGeometry = new THREE.BufferGeometry();
+    rearTrimGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    rearTrimGeometry.computeVertexNormals();
+    return rearTrimGeometry;
+  }
+
+  /* Under the plate, a few corners of the rear bumper take their colour from
+   * a dark spot of the picture and look like a hole. Give them the plain
+   * paint of those around them. */
+  function mendBumper(paint) {
+    var p = paint.geometry.attributes.position, uv = paint.geometry.attributes.uv;
+    for (var i = 0; i < p.count; i++) {
+      if (p.getZ(i) > 2.19 && Math.abs(p.getX(i)) < 0.12 && p.getY(i) < -0.3 &&
+          uv.getX(i) < 0.05) {
+        uv.setXY(i, 0.8258, 0.3867);
+        uv.needsUpdate = true;
+      }
+    }
+  }
+
   function packedSedan(options) {
     options = options || {};
     var color = options.color === undefined ? 0x9e2a2b : options.color;
@@ -1100,7 +1267,11 @@
      * into other instances; a jpeg colormap still loading keeps the color
      * (the runtime builder only resets its own 0xcccccc sentinel). */
     model.traverse(function (o) {
-      if (o.isMesh && o.name === 'body-paint') o.material.color.set(color);
+      if (o.isMesh && o.name === 'body-paint') {
+        o.material.color.set(color);
+        mendBumper(o);
+      }
+      if (o.isMesh && o.name === 'body') o.material.onBeforeCompile = playerGlass;
     });
     /* The packed body carries taillight faces of its own (split out at
      * prep time so traffic brake lights work). They are part of the body
@@ -1251,7 +1422,7 @@
     var shadow = new THREE.Mesh(
       new THREE.PlaneGeometry(size.x * 1.5, size.z * 1.45),
       new THREE.MeshBasicMaterial({
-        map: contactShadowTexture(), transparent: true, depthWrite: false,
+        map: contactShadowTexture(wheels, size.x * 1.5, size.z * 1.45), transparent: true, depthWrite: false,
         polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8
       })
     );
@@ -1269,9 +1440,13 @@
     frontPlate.position.set(0, probe.plateY, probe.plateFrontZ - 0.01);
     frontPlate.rotation.y = Math.PI;
     plates.add(frontPlate);
-    var rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.28), plateMaterialForCar);
+    var trim = new THREE.Mesh(rearTrim(model), standard({ color: 0x30282a, roughness: 0.55 }));
+    trim.name = 'rear-panel-trim';
+    group.add(trim);
+    var rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.17),
+      plateMaterial(options.plate || 'RC 01', 0.54 / 0.17));
     rearPlate.name = 'license_plate_rear';
-    rearPlate.position.set(0, probe.plateY, probe.plateRearZ + 0.01);
+    rearPlate.position.set(0, 0.545, 2.244);
     plates.add(rearPlate);
     group.add(plates);
 
