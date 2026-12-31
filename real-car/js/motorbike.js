@@ -147,6 +147,12 @@ RC.motorbike = (function () {
     rider.visible = true;
   }
 
+  /* Somebody else shows the driver this frame (an officer pulling him off);
+     the next frame seats the rider again. */
+  function hideRider() {
+    if (rider) rider.visible = false;
+  }
+
   function updateVisuals(dt) {
     var mesh = riding() ? RC.player.state.car.mesh : null;
     if (mesh !== activeMesh) {
@@ -233,6 +239,7 @@ RC.motorbike = (function () {
     profile: PROFILE,
     isRiding: riding,
     updateVisuals: updateVisuals,
+    hideRider: hideRider,
     installed: function () { return installed; }
   };
 
