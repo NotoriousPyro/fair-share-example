@@ -24,3 +24,7 @@ jobs:
         with:
           node-version: 22
       - run: node --test real-car/test/*.test.js real-car/tests/*.cjs
+      - if: failure()
+        run: |
+          node --test --test-reporter=tap real-car/test/*.test.js real-car/tests/*.cjs > out.txt 2>&1 || true
+          echo "::error::$(grep -A14 '^ *not ok' out.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
