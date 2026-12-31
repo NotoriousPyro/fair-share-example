@@ -44,6 +44,8 @@ RC.blast = (function () {
     scene.updateMatrixWorld();
     scene.traverse(function (o) {
       if (!damage.covers(o) || !o.userData.size) return;
+      /* a house's levels of detail are the house, not others in its way */
+      for (var up = o.parent; up; up = up.parent) if (damage.covers(up)) return;
       var size = o.userData.size;
       var boxes = damage.footprint(o) || [{ x: 0, z: 0, hx: size.x / 2, hz: size.z / 2 }];
       var at = o.getWorldPosition(new THREE.Vector3());
