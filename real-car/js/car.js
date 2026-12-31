@@ -79,13 +79,8 @@
  *   footprints via userData.size under the world root, parked cars,
  *   plus the road-closed barriers) are collected once (a tree is solid at its trunk only,
  *   the car pushes through the leaves); moving traffic
- *   footprints are rebuilt each frame from RC.traffic.vehicles. Two
- *   collision circles along the heading test them each frame, push the
- *   car out, remove the into-obstacle velocity component (slide along)
- *   and report RC.audio.crash with an intensity from the impact speed.
- *   The frame move is split into substeps of at most SUBSTEP_MAX_DIST
- *   (under CAR_RADIUS) so a fast frame cannot carry a circle past a
- *   thin footprint between samples.
+ *   footprints are rebuilt each frame from RC.traffic.vehicles. Oriented bodies sweep against fixed
+ *   surfaces in short steps and share the vehicle impulse solver.
  *   A rammed traffic car reacts too: a hit from behind pushes it
  *   forward so it rolls on, a head-on hit costs it speed, and the
  *   sideways shove eases over 0.2 s with a little turn instead of
@@ -166,12 +161,9 @@ RC.car = (function () {
   var SLIP_MAX = 1.5;               /* cap on the reported slip ratio */
   var CAR_RADIUS = 1.05;            /* collision circle radius, m */
   var CAR_AXLE = 1.25;              /* circle offset from center along heading, m */
-  var BODY_HALF_W = 1.0;            /* outline of the car against porch posts, m */
+  var BODY_HALF_W = 1.0;            /* fallback outline against a blockade, m */
   var BODY_HALF_L = 2.25;
-  var SUBSTEP_MAX_DIST = 0.6;       /* m, longest single movement step in update:
-                                       under CAR_RADIUS, so no step can carry a
-                                       collision circle past a footprint between
-                                       samples (through a fence, out its far side) */
+  var SUBSTEP_MAX_DIST = 0.18;      /* m, limit travel of the outer corner */
   var CRASH_MIN_IMPACT = 1.2;       /* m/s into the wall before a sound */
   var CRASH_REPORT_GAP = 0.3;       /* s between crash reports in one contact */
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
@@ -181,21 +173,10 @@ RC.car = (function () {
   var BLAST_DAMAGE = HEALTH_MAX;    /* damage at the centre, falling linearly to zero */
   var COLLISION_DAMAGE_PER_MS = 1.5; /* health points per m/s of impact above CRASH_MIN_IMPACT */
   var COLLISION_DAMAGE_MAX = 20;    /* cap on one reported impact's health damage */
-  var TREE_TRUNK_HALF = 0.4;        /* m, solid half width of a tree: the trunk, not the crown */
+  var TRUNKS = { tree_round: 0.34, tree_conifer: 0.22, tree_fruit: 0.21 };
   var POLE_HALF = 0.25;             /* m, solid half width of a lamppost or traffic light: the base, not the arm */
   var TRAFFIC_REACH = 8;            /* m, broad-phase before a traffic footprint is built */
-  var RAM_SPEED_LOSS = 0.4;         /* m/s of speed a rammed car loses per m/s of impact */
-  var RAM_SPEED_MIN = 0.5;          /* m/s, smallest visible dip */
-  var RAM_SPEED_MAX = 6;            /* m/s, cap on one dip */
-  var RAM_SWERVE_PER_IMPACT = 0.08; /* m of sideways shove per m/s of impact */
-  var RAM_SWERVE_MIN = 0.15;        /* m, smallest visible shove */
-  var RAM_SWERVE_MAX = 0.7;         /* m, cap on one shove */
-  var RAM_PUSH_PER_IMPACT = 0.5;    /* m/s of forward push a rear hit gives per m/s of impact */
-  var RAM_PUSH_MIN = 1.5;           /* m/s, smallest visible roll-on */
-  var RAM_PUSH_MAX = 14;            /* m/s, cap on one push */
-  var RAM_PLAYER_CARRY = 0.5;       /* share of closing speed the player keeps in a car-to-car hit */
-  var SIDE_TURN_MAX = 0.22;         /* rad, player deflection at a crossing */
-  var SIDE_HOLD_SPEED = 4;          /* m/s, below it a shoved car keeps its new place */
+  var CRASH_GAP = 0.3;              /* s between crash reports with one vehicle */
   var SIDE_TURN_RATE = 0.9;         /* rad/s, the deflection eases in, not one frame */
   var sideTurn = 0;                 /* rad of deflection still to turn */
   var POLICE_HIT_TURN = 0.35;       /* rad the nose swings on a takedown's first touch */
@@ -203,16 +184,13 @@ RC.car = (function () {
   var POLICE_HIT_SOUND = 0.5;       /* crash intensity of the takedown hit */
   var RAM_FOLLOW_DIST = 5;          /* m, centre distance traffic.js keeps to the car ahead */
   var RAM_BRAKE = 10;               /* m/s^2, the decel traffic.js brakes by (its BRAKE) */
-  var KNOCK_TIME = 0.2;             /* s the sideways knock eases over, not one frame */
-  var SIDE_TIME = 2 * KNOCK_TIME;    /* s for a side shove to coast to rest */
-  var KNOCK_YAW_PER_M = 0.25;       /* rad of little turn per m of knock */
-  var KNOCK_YAW_MAX = 0.12;         /* rad, cap on the turn (~7 deg) */
-  var KNOCK_YAW_OUT = 0.4;          /* rad/s the turn eases back out after the knock */
-  /* Active ram knocks, eased here over KNOCK_TIME so the shove never
-     jumps in one frame. Entries write only public vehicle fields;
-     traffic.js owns the swerve recovery and reads v.knockYaw for the
-     little turn (placeVehicle adds it to the heading). */
-  var knocks = [];
+  var KNOCK_YAW_OUT = 1.6;          /* rad/s a driver straightens up again, once rolling */
+  var crashSpin = 0;                /* rad/s the car still turns from a crash, + = left */
+  var turning = 0;                  /* rad/s the car turned in the last frame */
+  /* Vehicles still skidding from a crash. Each carries v.skid =
+     { vx, vz, yawRate }: traffic.js moves it by that instead of by its
+     driver, and slideVehicles lets the tyres rub it off. */
+  var skidding = [];
   var GROUND_LERP = 10;             /* 1/s ride-height smoothing toward the ground below */
   var WHEEL_TRACK = 0.75;           /* half track, m: fallback ground-sample offset */
 
@@ -237,7 +215,8 @@ RC.car = (function () {
   var sliding = false;          /* handbrake slide not caught yet */
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
-  var signalPosts = null;       /* the instanced traffic lights, see signalPostHit */
+  var parked = [];
+  var signalPosts = null;       /* the instanced traffic lights, see nearbySolids */
   /* Movable solid props registered by other modules (the mission
      ambulance): tested per frame from their mesh's live pose, the same
      way the player's standing cars are. */
@@ -268,6 +247,7 @@ RC.car = (function () {
   var wheelRidge = [];          /* per wheel: the winning ground was a hill ridge */
   var shadowQ = null, shadowQParent = null, shadowQWant = null, shadowE = null;
   var lastCrashReport = -1;
+  var fixedContacts = new Set();
   var lastOdoPos = null;        /* previous frame pos, for the odometer */
   var powerDrift = 0;           /* throttle-held rear slide, 0..1 */
   /* Tyre marks and wheelspin smoke (RC.models.skid when loaded). Marks
@@ -350,15 +330,15 @@ RC.car = (function () {
      (any vehicle carries userData.wheels), the road-closed barriers,
      the backdrop hill ridges (from their world bounds) and the batched
      lampposts (from the pole records the batch keeps). Traffic lights
-     are tested per frame instead (signalPostHit). Excluded on
-     purpose: the backdrop treeline, the pond (water, not solid) and the
-     remaining street furniture — those stay drive-through as before. */
+     are tested per frame instead (nearbySolids). Excluded on
+     purpose: the backdrop treeline and the pond (water, not solid). */
   var BUILDING_NAMES = {
     hospital: 1, shop: 1, blueHouse: 1, station: 1,
-    airportHangar: 1, clinic: 1, house: 1, home: 1, 'cash-and-carry': 1
+    'airport-terminal': 1, 'control-tower': 1, airportHangar: 1, clinic: 1, house: 1, home: 1, 'cash-and-carry': 1
   };
   var NATURE_NAMES = {
-    barn: 1, silo: 1, fence: 1, rail_stop: 1,
+    barn: 1, silo: 1, fence: 1, rail_stop: 1, guardrail: 1,
+    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1,
     tree_round: 1, tree_conifer: 1, tree_fruit: 1
   };
 
@@ -374,6 +354,8 @@ RC.car = (function () {
     var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
     if (!world) return;                       /* world not built yet: retry */
     obstacles = [];
+    parked.length = 0;
+    signalPosts = null;
     scene.updateMatrixWorld(true);
     var wp = new THREE.Vector3();
     var wq = new THREE.Quaternion();
@@ -429,6 +411,15 @@ RC.car = (function () {
         });
         return;
       }
+      if (o.name === 'gantry') {
+        /* Only the two concrete feet reach the road. */
+        [-10, 10].forEach(function (x) {
+          var foot = o.localToWorld(new THREE.Vector3(x, 0, 0));
+          obstacles.push({ x: foot.x, z: foot.z, cos: 1, sin: 0, hx: 0.35, hz: 0.35,
+            bound: 4, obj: o });
+        });
+        return;
+      }
       if (o.name === 'road-closed-barrier') {
         hx = 7.7; hz = 0.35;
       } else if ((BUILDING_NAMES[o.name] || NATURE_NAMES[o.name]) &&
@@ -436,7 +427,8 @@ RC.car = (function () {
         hx = o.userData.size.x / 2;
         hz = o.userData.size.z / 2;
         /* a car pushes through leaves and stops at the trunk */
-        if (o.name.indexOf('tree_') === 0) hx = hz = TREE_TRUNK_HALF;
+        if (TRUNKS[o.name]) hx = hz = TRUNKS[o.name] * o.scale.x;
+        if (o.name === 'signPost') hx = hz = 0.095;
       } else if (o.userData && o.userData.wheels !== undefined && o.userData.size) {
         hx = o.userData.size.x / 2;
         hz = o.userData.size.z / 2;
@@ -454,11 +446,18 @@ RC.car = (function () {
           cos: Math.cos(rot), sin: Math.sin(rot),
           hx: hx, hz: hz,
           bound: Math.sqrt(hx * hx + hz * hz) + CAR_AXLE + CAR_RADIUS + 1,
-          obj: obj,
-          porch: !obj
+          round: obj && (TRUNKS[obj.name] || obj.name === 'silo' || obj.name === 'control-tower'),
+          obj: obj
         });
       }
       solid(wp.x, wp.z, hx, hz, o);
+      if (o.userData.wheels !== undefined) parked.push(obstacles[obstacles.length - 1]);
+      if (o.name === 'airport-terminal') {
+        [-2, 2].forEach(function (z) {
+          var post = o.localToWorld(new THREE.Vector3(-hx - o.userData.canopy.depth + 0.15, 0, z));
+          solid(post.x, post.z, 0.09, 0.09, null);
+        });
+      }
       if (o.name === 'home' && PORCHES[o.userData.kind]) {
         PORCHES[o.userData.kind].forEach(function (b) {
           var at = o.localToWorld(new THREE.Vector3(b[0], 0, o.userData.plan.front.z + b[1]));
@@ -777,9 +776,8 @@ RC.car = (function () {
     }
   }
 
-  /* The outline of the whole car vs one oriented footprint, for things as
-     narrow as a porch post: they fit between the two circles and past
-     the round ends, where the corners of the car are. Same answer as
+  /* The outline of the whole car vs one oriented footprint, for a blockade
+     outside the traffic fleet. Same answer as
      circleHit, plus the point (cx, cz) on the car's middle line that is
      nearest to the hit. */
   function bodyHit(o, sinH, cosH, size) {
@@ -815,18 +813,30 @@ RC.car = (function () {
   /* Traffic lights are one instanced mesh. World.js refills it for each
      picture, always with every post within 60 m of the camera, so the
      posts near the car are read from it as they stand. */
-  var postBox = { x: 0, z: 0, cos: 1, sin: 0, hx: POLE_HALF, hz: POLE_HALF,
-    bound: POLE_HALF * Math.SQRT2 + CAR_RADIUS };
-  function signalPostHit(cxp, czp) {
-    if (!signalPosts) return null;
-    var at = signalPosts.instanceMatrix.array, best = null;
-    for (var i = 0; i < signalPosts.count; i++) {
-      postBox.x = at[i * 16 + 12];
-      postBox.z = at[i * 16 + 14];
-      var hit = circleHit(cxp, czp, postBox);
-      if (hit && (!best || hit.pen > best.pen)) best = hit;
+  function nearbySolids(reach) {
+    var list = [];
+    function add(o) {
+      var dx = state.pos.x - o.x, dz = state.pos.z - o.z;
+      if (Math.abs(dx * o.cos - dz * o.sin) > reach + o.hx ||
+          Math.abs(dx * o.sin + dz * o.cos) > reach + o.hz) return;
+      if (o.obj && !inWorld(o.obj)) return;
+      o.heading = Math.atan2(o.sin, o.cos);
+      o.vx = o.vz = o.yawRate = o.invMass = o.invInertia = 0;
+      list.push(o);
     }
-    return best;
+    obstacles.forEach(function (o) {
+      if (!o.obj || o.obj.userData.wheels === undefined) add(o);
+    });
+    if (signalPosts) {
+      var at = signalPosts.instanceMatrix.array;
+      for (var i = 0; i < signalPosts.count; i++) {
+        var x = at[i * 16 + 12], z = at[i * 16 + 14];
+        if (Math.abs(x - state.pos.x) > reach + POLE_HALF ||
+            Math.abs(z - state.pos.z) > reach + POLE_HALF) continue;
+        add({ x: x, z: z, cos: 1, sin: 0, hx: POLE_HALF, hz: POLE_HALF, key: x + ',' + z });
+      }
+    }
+    return list;
   }
 
   /* One moving vehicle as an oriented footprint, rebuilt each frame
@@ -893,116 +903,261 @@ RC.car = (function () {
     return best === null ? null : best - RAM_FOLLOW_DIST;
   }
 
-  /* A rammed traffic car visibly reacts: a hit from behind pushes it
-     forward so it rolls on (capped by the room left to the car ahead,
-     so a ram into a queue never shoves it through the leader), a
-     head-on hit still costs it speed, and the sideways shove eases
-     over KNOCK_TIME with a little turn instead of jumping in one
-     frame. Writes go to the public vehicle object, not to traffic.js
-     — that module owns the recovery: it re-accelerates toward its
-     target speed, eases the swerve back into the lane at 2.5 m/s, and
-     adds v.knockYaw to the heading, so the car resumes its route on
-     its own. Called at most once per crash report (0.3 s apart); a
-     repeat report restarts the ease from the current swerve. (nx, nz)
-     is the contact normal, out of the hit car toward the player. */
-  function rammedVehicleReacts(v, impact, nx, nz) {
-    var rvx = -v.fz, rvz = v.fx;           /* its right, as placeVehicle uses */
-    var s = -(nx * rvx + nz * rvz);         /* the push is -n: away from the player */
-    /* A dead-centre hit has no lateral part, but the car still swerves:
-       toward its right, the road edge — the side its own avoidance
-       uses — and never weaker than half the shove. */
-    var side = (s < 0 ? -1 : 1) * Math.max(Math.abs(s), 0.5);
-    var mag = side *
-      clamp(impact * RAM_SWERVE_PER_IMPACT, RAM_SWERVE_MIN, RAM_SWERVE_MAX);
-    /* The push along its own forward: positive means the hit came from
-       behind and drives it forward. */
-    var fwd = -(nx * v.fx + nz * v.fz);
-    if (fwd > 0) {
-      v.speed = (v.speed || 0) + fwd *
-        clamp(impact * RAM_PUSH_PER_IMPACT, RAM_PUSH_MIN, RAM_PUSH_MAX);
-      /* Never shove it into the car ahead: cap the speed at what it
-         can still shed over the room left, on the same braking curve
-         traffic.js follows, so a ram into a queue rolls the car up
-         behind the leader instead of through it. An empty lane ahead
-         leaves the push untouched. */
-      var room = roomAhead(v);
-      if (room !== null) {
-        var cap = Math.sqrt(2 * RAM_BRAKE * Math.max(0, room));
-        if (v.speed > cap) v.speed = cap;
-      }
-    } else {
-      v.speed = Math.max(0, (v.speed || 0) -
-        clamp(impact * RAM_SPEED_LOSS, RAM_SPEED_MIN, RAM_SPEED_MAX));
-    }
-    /* Register (or restart) the eased knock: the shove spreads over
-       KNOCK_TIME and the little turn eases in with it, turning with
-       the shove (positive rotation.y is a left turn, so a shove to
-       its right turns the nose right, negative yaw). */
-    var k = null;
-    for (var i = 0; i < knocks.length; i++) if (knocks[i].v === v) k = knocks[i];
-    if (!k) { k = { v: v }; knocks.push(k); }
-    k.from = v.swerve || 0;
-    k.to = k.from + mag;
-    k.yawFrom = v.knockYaw || 0;
-    /* the turn stays little even under sustained contact: the target
-       is capped, not stacked */
-    k.yawTo = clamp(k.yawFrom - Math.sign(mag) *
-      Math.min(KNOCK_YAW_MAX, Math.abs(mag) * KNOCK_YAW_PER_M),
-      -KNOCK_YAW_MAX, KNOCK_YAW_MAX);
-    k.t = 0;
+  function halfLength(mesh) {
+    var size = mesh && mesh.userData && mesh.userData.size;
+    return (size ? size.z : 4.4) / 2;
   }
 
-  /* Ease the active knocks once per frame: the shove spreads over
-     KNOCK_TIME and the turn eases in with it, then the turn eases back
-     out while traffic.js recovers the swerve on its own. Mid-knock the
-     swerve target is pinned to the current swerve (the same hold
-     traffic.js uses for a pass lane) so its 2.5 m/s pull-back cannot
-     eat the shove while it is being applied. */
-  function easeKnocks(dt) {
-    for (var i = knocks.length - 1; i >= 0; i--) {
-      var k = knocks[i], v = k.v;
-      if (!v || v.dead) { knocks.splice(i, 1); continue; }
-      var duration = k.sideSpeed ? SIDE_TIME : KNOCK_TIME;
-      var pushing = k.t < duration;
-      k.t += dt;
-      if (k.sideSpeed ? pushing : k.t < duration) {
-        var p = Math.min(1, k.t / duration);
-        /* Linear loss of sideways speed under tyre friction. */
-        if (k.sideSpeed) p *= 2 - p;
-        if (k.sideSpeed && v.turn) v.turn.sideHit = true;
-        v.swerve = k.from + (k.to - k.from) * p;
-        v.swerveTarget = v.swerve;
-        v.knockYaw = k.yawFrom + (k.yawTo - k.yawFrom) * p;
-      } else if (k.sideSpeed && (v.speed || 0) < SIDE_HOLD_SPEED) {
-        /* a standing car cannot slide back sideways: it stays where it
-           was shoved until it drives on */
-        v.swerveTarget = v.swerve;
-      } else {
-        var y = v.knockYaw || 0;
-        if (y !== 0) {
-          var step = KNOCK_YAW_OUT * dt;
-          v.knockYaw = Math.abs(y) <= step ? 0 : y - Math.sign(y) * step;
+  function vehicleBody(v) {
+    var fx = v.fx || 0, fz = v.fz || 0, m = v.skid;
+    return RC.vehicleImpact.body(v.mesh, v.x, v.z, v.mesh.rotation.y,
+      m ? m.vx : fx * (v.speed || 0), m ? m.vz : fz * (v.speed || 0), m ? m.yawRate : 0);
+  }
+
+  /* How deep a vehicle stands in walls, posts or other vehicles: a
+     crash may not shove it any deeper. */
+  function crowding(v) {
+    var me = vehicleBody(v), deep = 0;
+    var ahead = Math.max(0, me.hz - CAR_RADIUS);
+    for (var c = -1; c <= 1; c++) {
+      var x = v.x - Math.sin(me.heading) * ahead * c;
+      var z = v.z - Math.cos(me.heading) * ahead * c;
+      for (var i = 0; obstacles && i < obstacles.length; i++) {
+        var hit = circleHit(x, z, obstacles[i]);
+        if (hit && hit.pen > deep) deep = hit.pen;
+      }
+    }
+    var others = RC.traffic.vehicles.concat(RC.traffic.wrecks || []);
+    for (var j = 0; j < others.length; j++) {
+      var o = others[j];
+      if (!o || o === v || (o.dead && !o.wreck) || !o.mesh ||
+          Math.abs(o.x - v.x) + Math.abs(o.z - v.z) > 16) continue;
+      var touch = RC.vehicleImpact.contact(me, vehicleBody(o));
+      if (touch && touch.pen > deep) deep = touch.pen;
+    }
+    return deep;
+  }
+
+  /* Move a vehicle by (dx, dz) and turn it, in the terms its own driving
+     uses: a cruiser off the road graph has a free place, all others a
+     distance along the lane or the corner and an offset to the right.
+     False, and nothing moved, when something stands in the way. */
+  function shoveVehicle(v, dx, dz, turn) {
+    var old = [v.x, v.z, v.progress, v.swerve, v.knockYaw, v.turn && v.turn.u, v.mesh.rotation.y];
+    var before = crowding(v);
+    var along = dx * v.fx + dz * v.fz, side = dx * -v.fz + dz * v.fx;
+    v.x += dx;
+    v.z += dz;
+    v.knockYaw = (v.knockYaw || 0) + turn;
+    v.mesh.position.x = v.x;
+    v.mesh.position.z = v.z;
+    v.mesh.rotation.y += turn;
+    if (!v.directPursuit) {
+      v.swerve = (v.swerve || 0) + side;
+      if (v.turn) {
+        v.turn.u = Math.max(0, v.turn.u + along / v.turn.len);
+        v.turn.sideHit = true;      /* the corner keeps the whole offset */
+      } else v.progress = Math.max(0, v.progress + along);
+    }
+    if (crowding(v) <= before + 0.01) return true;
+    v.x = old[0]; v.z = old[1]; v.progress = old[2]; v.swerve = old[3]; v.knockYaw = old[4];
+    if (v.turn) v.turn.u = old[5];
+    v.mesh.position.x = v.x;
+    v.mesh.position.z = v.z;
+    v.mesh.rotation.y = old[6];
+    return false;
+  }
+
+  /* Once per frame, before traffic.js drives: the vehicles hit in a
+     crash slide and turn on until their tyres have caught them. Then
+     the driver takes over at the speed that is left, and traffic.js
+     steers back to the lane from where the car came to stand. */
+  function slideVehicles(dt) {
+    for (var i = skidding.length - 1; i >= 0; i--) {
+      var v = skidding[i], m = v.skid;
+      if (v.dead || RC.traffic.vehicles.indexOf(v) < 0) { v.skid = null; skidding.splice(i, 1); continue; }
+      if (m) {
+        /* police.js itself drives a cruiser off the graph forward */
+        var own = v.directPursuit ? Math.max(0, m.vx * v.fx + m.vz * v.fz) : 0;
+        if (!shoveVehicle(v, (m.vx - v.fx * own) * dt, (m.vz - v.fz * own) * dt, m.yawRate * dt)) {
+          m.vx = m.vz = m.yawRate = 0;
         }
-        if (!v.knockYaw) knocks.splice(i, 1);
+        var on = RC.vehicleImpact.slide(m, v.mesh.rotation.y, halfLength(v.mesh) * 2, dt);
+        v.speed = Math.max(0, m.vx * v.fx + m.vz * v.fz);
+        if (on) continue;
+        v.skid = null;
+        if (!v.directPursuit) {
+          var off = (v.steerYaw || 0) - (v.knockYaw || 0);
+          v.steerYaw = Math.atan2(Math.sin(off), Math.cos(off));
+          v.knockYaw = 0;
+          v.steerBack = true;
+        }
+      }
+      var left = v.knockYaw || 0;
+      var step = KNOCK_YAW_OUT * Math.min(1, (v.speed || 0) / 4) * dt;
+      v.knockYaw = Math.abs(left) <= step ? 0 : left - Math.sign(left) * step;
+      if (!v.knockYaw) skidding.splice(i, 1);
+    }
+  }
+
+  /* The player's car against every vehicle on the road, each pair once
+     per step. RC.vehicleImpact shares out speed and turning by mass and
+     by where they touch; both are moved apart, the lighter one further. */
+  function resolveVehicles() {
+    var vs = (RC.traffic && RC.traffic.vehicles) || [];
+    var ps = RC.player && RC.player.state;
+    var driving = !ps || ps.mode === 'driving';
+    var mesh = drivenRoot();
+    var shape = mesh === root && sedanSize ?
+      { name: 'sedan', userData: { size: sedanSize } } : mesh;
+    for (var i = 0; i < vs.length; i++) {
+      var v = vs[i];
+      if (!v || v.dead || !v.mesh || v.mesh === mesh) continue;
+      var dx = v.x - state.pos.x, dz = v.z - state.pos.z;
+      if (dx * dx + dz * dz > 144) continue;
+      var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+      /* On foot this is the car he left: it stands on its brakes. */
+      var me = RC.vehicleImpact.body(shape, state.pos.x, state.pos.z, state.heading,
+        -sinH * state.speed + cosH * latVel, -cosH * state.speed - sinH * latVel,
+        turning, !driving);
+      var it = vehicleBody(v);
+      var hit = RC.vehicleImpact.contact(me, it);
+      if (!hit) continue;
+      if (driving) state.contact = true;
+      policeTouch(v, hit, driving);
+      me.vx = -sinH * state.speed + cosH * latVel;
+      me.vz = -cosH * state.speed - sinH * latVel;
+      var share = me.invMass / (me.invMass + it.invMass);
+      var give = hit.pen * (1 - share);
+      if (!shoveVehicle(v, -hit.nx * give, -hit.nz * give, 0) && driving) share = 1;
+      state.pos.x += hit.nx * hit.pen * share;
+      state.pos.z += hit.nz * hit.pen * share;
+      var fromBehind = -(hit.nx * v.fx + hit.nz * v.fz) >= Math.SQRT1_2;
+      var crash = RC.vehicleImpact.collide(me, it, hit);
+      if (!crash) continue;
+      if (driving) {
+        state.speed = clamp(-me.vx * sinH - me.vz * cosH, -tuning.maxSpeed, tuning.maxSpeed);
+        latVel = me.vx * cosH - me.vz * sinH;
+        crashSpin += me.yawRate - turning;
+        turning = me.yawRate;
+      }
+      /* Never shove it into the car ahead: it keeps only what it can
+         still brake off over the room left. */
+      var along = it.vx * v.fx + it.vz * v.fz, room = along > 0 ? roomAhead(v) : null;
+      if (room !== null) {
+        var over = along - Math.sqrt(2 * RAM_BRAKE * Math.max(0, room));
+        if (over > 0) { it.vx -= v.fx * over; it.vz -= v.fz * over; along -= over; }
+      }
+      v.speed = Math.max(0, along);
+      if (v.skid || crash.closing > CRASH_MIN_IMPACT) {
+        v.skid = { vx: it.vx, vz: it.vz, yawRate: it.yawRate };
+        if (skidding.indexOf(v) < 0) skidding.push(v);
+      }
+      var now = (window.performance && performance.now ? performance.now() : Date.now()) / 1000;
+      if (!driving || crash.closing <= CRASH_MIN_IMPACT || now - (v.crashAt || -1) < CRASH_GAP) continue;
+      v.crashAt = lastCrashReport = now;
+      /* Twice the change of speed: a hit on a standing car of the same
+         weight then counts as fast as the player came. */
+      var mine = crash.dvA * 2, its = crash.dvB * 2;
+      crashDamage(mesh, mine);
+      crashDamage(v.mesh, its);
+      crashVisuals(mine, hit.nx, hit.nz, hit.pen, hit.x + hit.nx * CAR_RADIUS,
+        hit.z + hit.nz * CAR_RADIUS, v, null, fromBehind ? its : null, its);
+      if (RC.audio && typeof RC.audio.crash === 'function') {
+        RC.audio.crash(clamp(crash.closing / CRASH_FULL_IMPACT, 0.12, 1));
       }
     }
   }
 
-  /* Two collision circles along the heading against the static
-     footprints and the moving traffic. Only the single deepest contact
-     is resolved per frame: accumulating both circles' pushes makes them
-     cancel when the car is deep inside a footprint (front pushes back,
-     rear pushes forward). The car is pushed out along the contact
-     normal, the into-obstacle velocity component is removed (it slides
-     along), and the impact is reported to the audio module with an
-     intensity from the impact speed. A rammed traffic car loses speed
-     and is shoved off its line; its own driving recovers it. Mutates
-     pos/speed/latVel and the hit vehicle's speed/swerve. */
+  function crashDamage(mesh, impact) {
+    var dmg = Math.min(COLLISION_DAMAGE_MAX,
+      Math.max(0, impact - CRASH_MIN_IMPACT) * COLLISION_DAMAGE_PER_MS);
+    if (dmg > 0) damageHealth(mesh, dmg);
+  }
+
+  /* A takedown cruiser's first touch must be felt, not just seen: the
+     nose swings toward the cruiser's side (the push lands on the rear)
+     and the car loses a share of its speed. The deflection eases in
+     through sideTurn, so a driver who steers against it stays on the
+     road and one who does not runs off it. Once per touch - police.js
+     clears the latch when a new attempt starts. */
+  function policeTouch(v, hit, driving) {
+    if (!driving || v.policeHitDone || (v.directMode !== 'ram' && v.directMode !== 'pit')) return;
+    v.policeHitDone = true;
+    state.speed *= 1 - POLICE_HIT_SPEED_LOSS;
+    var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+    var nRight = hit.nx * cosH - hit.nz * sinH;
+    var latOff = (v.x - state.pos.x) * cosH - (v.z - state.pos.z) * sinH;
+    var yawSign = Math.abs(nRight) > 0.15 ? (nRight > 0 ? 1 : -1)
+      : Math.abs(latOff) > 0.5 ? (latOff > 0 ? -1 : 1) : 1;
+    sideTurn += yawSign * POLICE_HIT_TURN;
+    if (RC.audio && typeof RC.audio.crash === 'function') {
+      try { RC.audio.crash(POLICE_HIT_SOUND); } catch (e) {}
+    }
+  }
+
+  /* For a round trunk or shaft, find the nearest point of the car in
+     its own axes. A square bounding box would snag the clear corners. */
+  function fixedHit(me, wall) {
+    if (!wall.round) return RC.vehicleImpact.contact(me, wall);
+    var c = Math.cos(me.heading), s = Math.sin(me.heading);
+    var dx = wall.x - me.x, dz = wall.z - me.z;
+    var x = clamp(c * dx - s * dz, -me.hx, me.hx);
+    var z = clamp(s * dx + c * dz, -me.hz, me.hz);
+    var px = me.x + x * c + z * s, pz = me.z - x * s + z * c;
+    var d = Math.hypot(px - wall.x, pz - wall.z);
+    if (d >= wall.hx) return null;
+    if (d < 1e-6) return RC.vehicleImpact.contact(me, wall);
+    return { x: px, z: pz, nx: (px - wall.x) / d, nz: (pz - wall.z) / d, pen: wall.hx - d };
+  }
+
+  /* Use the shallowest separating axis for each short step. A velocity
+     bias here can pick the distant end of a rail during a shallow scrape. */
+  function resolveFixed(me, solids, contacts) {
+    var sn = Math.sin(state.heading), cs = Math.cos(state.heading);
+    me.heading = state.heading;
+    for (var pass = 0; pass < 3; pass++) {
+      me.x = state.pos.x;
+      me.z = state.pos.z;
+      me.vx = me.vz = 0;
+      var best = null, wall;
+      for (var i = 0; i < solids.length; i++) {
+        var hit = fixedHit(me, solids[i]);
+        if (hit && (!best || hit.pen > best.pen)) { best = hit; wall = solids[i]; }
+      }
+      if (!best) break;
+      state.contact = true;
+      var key = wall.key || wall;
+      var fresh = !fixedContacts.has(key) && !contacts.has(key);
+      contacts.add(key);
+      state.pos.x += best.nx * (best.pen + 0.001);
+      state.pos.z += best.nz * (best.pen + 0.001);
+      me.vx = -sn * state.speed + cs * latVel;
+      me.vz = -cs * state.speed - sn * latVel;
+      me.yawRate = turning;
+      var crash = RC.vehicleImpact.collide(me, wall, best);
+      if (!crash) continue;
+      state.speed = -sn * me.vx - cs * me.vz;
+      latVel = cs * me.vx - sn * me.vz;
+      crashSpin += me.yawRate - turning;
+      turning = me.yawRate;
+      var impact = crash.closing;
+      if (!fresh || impact <= CRASH_MIN_IMPACT) continue;
+      var now = performance.now() / 1000;
+      if (now - lastCrashReport <= CRASH_REPORT_GAP) continue;
+      lastCrashReport = now;
+      crashDamage(drivenRoot(), impact);
+      crashVisuals(impact, best.nx, best.nz, best.pen,
+        best.x + best.nx * CAR_RADIUS, best.z + best.nz * CAR_RADIUS, null, wall.obj, null);
+      if (RC.audio && RC.audio.crash) RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
+    }
+  }
+
+  /* Separate fallback for vehicles outside the live traffic fleet. */
   function resolveImpacts() {
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
-    var bestPen = 0, bnx = 0, bnz = 0, bestVeh = null, bestObj = null;
+    var bestPen = 0, bnx = 0, bnz = 0, bestObj = null;
     var bestCx = 0, bestCz = 0;
-    var vs = (RC.traffic && RC.traffic.vehicles) || [];
     var wrecks = (RC.traffic && RC.traffic.wrecks) || [];
     /* On foot RC.car.state rests inside the car he just left: traffic
        brakes for that place, so nothing may push it out. */
@@ -1017,45 +1172,25 @@ RC.car = (function () {
         bestCx = block.cx; bestCz = block.cz;
       }
     }
-    for (var b = 0; b < obstacles.length; b++) {
-      var body = obstacles[b].porch && bodyHit(obstacles[b], sinH, cosH);
-      if (body && body.pen > bestPen) {
-        bestPen = body.pen; bnx = body.nx; bnz = body.nz;
-        bestCx = body.cx; bestCz = body.cz;
-      }
-    }
     for (var c = -1; c <= 1; c += 2) {
       var cxp = state.pos.x - sinH * CAR_AXLE * c;
       var czp = state.pos.z - cosH * CAR_AXLE * c;
-      for (var i = 0; i < obstacles.length; i++) {
-        if (obstacles[i].porch) continue;   /* done above */
-        var hit = circleHit(cxp, czp, obstacles[i]);
+      for (var i = 0; i < parked.length; i++) {
+        var hit = circleHit(cxp, czp, parked[i]);
         if (hit && hit.pen > bestPen) {
-          bestPen = hit.pen; bnx = hit.nx; bnz = hit.nz; bestVeh = null;
-          bestObj = obstacles[i].obj; bestCx = cxp; bestCz = czp;
+          bestPen = hit.pen; bnx = hit.nx; bnz = hit.nz;
+          bestObj = parked[i].obj; bestCx = cxp; bestCz = czp;
         }
       }
-      var post = signalPostHit(cxp, czp);
-      if (post && post.pen > bestPen) {
-        bestPen = post.pen; bnx = post.nx; bnz = post.nz; bestVeh = null;
-        bestObj = null; bestCx = cxp; bestCz = czp;
-      }
-      for (var j = 0; j < vs.length + wrecks.length; j++) {
-        var v = j < vs.length ? vs[j] : wrecks[j - vs.length];
-        if (!v || (v.dead && !v.wreck) || !v.mesh || v.mesh === driven) continue;
-        /* Test the complete outline once for a cruiser across the lane.
-           Keep its traffic record for the normal shove and damage. */
-        var cruiser = v.type === 'cruiser';
-        if (cruiser && c > 0) continue;
+      for (var j = 0; j < wrecks.length; j++) {
+        var v = wrecks[j];
+        if (!v || !v.mesh) continue;
         var vx = v.x - cxp, vz = v.z - czp;
         if (vx * vx + vz * vz > TRAFFIC_REACH * TRAFFIC_REACH) continue;
-        var vhit = cruiser ? bodyHit(trafficFootprint(v), sinH, cosH, size) :
-          circleHit(cxp, czp, trafficFootprint(v));
+        var vhit = circleHit(cxp, czp, trafficFootprint(v));
         if (vhit && vhit.pen > bestPen) {
           bestPen = vhit.pen; bnx = vhit.nx; bnz = vhit.nz;
-          bestVeh = v.wreck ? null : v;   /* a wreck answers as a static obstacle */
-          bestObj = null;
-          bestCx = cruiser ? vhit.cx : cxp; bestCz = cruiser ? vhit.cz : czp;
+          bestObj = null; bestCx = cxp; bestCz = czp;
         }
       }
       /* Cars the player left standing: solid where they stand now,
@@ -1068,7 +1203,7 @@ RC.car = (function () {
         if (px * px + pz * pz > TRAFFIC_REACH * TRAFFIC_REACH) continue;
         var phit = circleHit(cxp, czp, propFootprint(p.mesh));
         if (phit && phit.pen > bestPen) {
-          bestPen = phit.pen; bnx = phit.nx; bnz = phit.nz; bestVeh = null;
+          bestPen = phit.pen; bnx = phit.nx; bnz = phit.nz;
           bestObj = null; bestCx = cxp; bestCz = czp;
         }
       }
@@ -1081,7 +1216,7 @@ RC.car = (function () {
         if (sx * sx + sz * sz > TRAFFIC_REACH * TRAFFIC_REACH) continue;
         var shit = circleHit(cxp, czp, propFootprint(ds.mesh));
         if (shit && shit.pen > bestPen) {
-          bestPen = shit.pen; bnx = shit.nx; bnz = shit.nz; bestVeh = null;
+          bestPen = shit.pen; bnx = shit.nx; bnz = shit.nz;
           bestObj = null; bestCx = cxp; bestCz = czp;
         }
       }
@@ -1090,25 +1225,6 @@ RC.car = (function () {
     state.contact = true;
     state.pos.x += bnx * bestPen;
     state.pos.z += bnz * bestPen;
-    /* A takedown cruiser's first touch must be felt, not just seen: the
-       nose swings toward the cruiser's side (the push lands on the
-       rear) and the car loses a share of its speed. The deflection
-       eases in through sideTurn, so a driver who steers against it
-       stays on the road and one who does not runs off it. Once per
-       touch - police.js clears the latch when a new attempt starts. */
-    if (bestVeh && ps && ps.mode === 'driving' && !bestVeh.policeHitDone &&
-        (bestVeh.directMode === 'ram' || bestVeh.directMode === 'pit')) {
-      bestVeh.policeHitDone = true;
-      state.speed *= 1 - POLICE_HIT_SPEED_LOSS;
-      var nRight = bnx * cosH - bnz * sinH;
-      var latOff = (bestVeh.x - state.pos.x) * cosH - (bestVeh.z - state.pos.z) * sinH;
-      var yawSign = Math.abs(nRight) > 0.15 ? (nRight > 0 ? 1 : -1)
-        : Math.abs(latOff) > 0.5 ? (latOff > 0 ? -1 : 1) : 1;
-      sideTurn += yawSign * POLICE_HIT_TURN;
-      if (RC.audio && typeof RC.audio.crash === 'function') {
-        try { RC.audio.crash(POLICE_HIT_SOUND); } catch (e) {}
-      }
-    }
     /* Resolve contact in world space before projecting back onto the car. */
     var wvx = -sinH * state.speed + cosH * latVel;
     var wvz = -cosH * state.speed - sinH * latVel;
@@ -1117,90 +1233,14 @@ RC.car = (function () {
     var impact = -vn;
     var now = (window.performance && performance.now ? performance.now() : Date.now()) / 1000;
     var report = impact > CRASH_MIN_IMPACT && now - lastCrashReport > CRASH_REPORT_GAP;
-    var rearRam = false, sideHit = false;
-    var turn = 0;
-    var relativeVn = vn;
-    var tvx = 0, tvz = 0;
-    if (bestVeh && impact > CRASH_MIN_IMPACT) {
-      var fwd = -(bnx * bestVeh.fx + bnz * bestVeh.fz);
-      /* A corner can have a small forward component even on a broadside. */
-      sideHit = Math.abs(fwd) < Math.SQRT1_2;
-      if (!sideHit && fwd > 0) {
-        rearRam = true;
-        tvx = bestVeh.fx * (bestVeh.speed || 0);
-        tvz = bestVeh.fz * (bestVeh.speed || 0);
-        relativeVn = (wvx - tvx) * bnx + (wvz - tvz) * bnz;
-      }
-    }
-    var knock = null;
-    if (bestVeh && (sideHit || report)) {
-      for (var j = 0; j < knocks.length; j++) {
-        if (knocks[j].v === bestVeh) knock = knocks[j];
-      }
-      if (sideHit && knock && knock.sideSpeed && knock.t < SIDE_TIME) report = false;
-    }
-    if (report) {
-      if (knock) knock.sideSpeed = 0;
-      lastCrashReport = now;
-      if (bestVeh) rammedVehicleReacts(bestVeh, impact, bnx, bnz);
-    }
-    if (sideHit) {
-      /* Traffic advances only after all player substeps. While its knock
-         is in progress, slide against that moving side, not a fixed wall. */
-      var side = bnx * bestVeh.fz - bnz * bestVeh.fx;
-      if (report) {
-        /* rammedVehicleReacts reuses an active knock or appends one. */
-        knock = knock || knocks[knocks.length - 1];
-        var shared = Math.min(impact * RAM_PLAYER_CARRY, RAM_PUSH_MAX);
-        knock.sideSpeed = side * shared;
-        knock.to = knock.from + knock.sideSpeed * SIDE_TIME / 2;
-        /* Deflect along the slide, or with cross traffic on a square hit. */
-        var right = bnx * cosH - bnz * sinH;
-        var across = bestVeh.fx * cosH - bestVeh.fz * sinH;
-        var deflect = Math.abs(right) > 0.1 ? right : across;
-        turn = -Math.sign(state.speed * deflect) *
-          Math.min(SIDE_TURN_MAX, shared * 0.016);
-      }
-      var carry = knock && knock.sideSpeed && knock.t < SIDE_TIME ?
-        Math.max(0, knock.sideSpeed * side * (1 - knock.t / SIDE_TIME)) : 0;
-      var loss = Math.max(0, impact - carry);
-      wvx += bnx * loss;
-      wvz += bnz * loss;
-    } else if (rearRam && relativeVn < 0) {
-      /* Keep half of the closing speed, then do not leave the player
-         closing on the car after its existing push. This prevents a
-         second full impact on the next frame. */
-      wvx -= bnx * relativeVn * (1 - RAM_PLAYER_CARRY);
-      wvz -= bnz * relativeVn * (1 - RAM_PLAYER_CARRY);
-      var postTvx = bestVeh.fx * (bestVeh.speed || 0);
-      var postTvz = bestVeh.fz * (bestVeh.speed || 0);
-      var postRelative = (wvx - postTvx) * bnx + (wvz - postTvz) * bnz;
-      if (postRelative < 0) {
-        wvx -= bnx * postRelative;
-        wvz -= bnz * postRelative;
-      }
-    } else if (!rearRam) {
-      wvx -= bnx * vn;
-      wvz -= bnz * vn;
-    }
-    /* A rear-ram contact that is no longer closing relative to the car
-       (it pulled away or matches speed - typically the next movement
-       substep of the same frame, before traffic.js has moved the car)
-       keeps the player's speed: the push-out above already separated
-       them, and taking all speed here dead-stopped rear rams whenever
-       the frame was split into substeps. */
+    if (report) lastCrashReport = now;
+    wvx -= bnx * vn;
+    wvz -= bnz * vn;
     state.speed = wvx * -sinH + wvz * -cosH;
     latVel = wvx * cosH + wvz * -sinH;
-    if (turn) sideTurn = turn;
     if (report) {
-      var dmg = Math.min(COLLISION_DAMAGE_MAX,
-        Math.max(0, impact - CRASH_MIN_IMPACT) * COLLISION_DAMAGE_PER_MS);
-      if (dmg > 0) {
-        damageHealth(drivenRoot(), dmg);
-        if (bestVeh && bestVeh.mesh) damageHealth(bestVeh.mesh, dmg);
-      }
-      crashVisuals(impact, bnx, bnz, bestPen, bestCx, bestCz, bestVeh, bestObj,
-        rearRam ? -relativeVn : null);
+      crashDamage(drivenRoot(), impact);
+      crashVisuals(impact, bnx, bnz, bestPen, bestCx, bestCz, null, bestObj, null);
     }
     if (report && RC.audio && typeof RC.audio.crash === 'function') {
       RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
@@ -1973,14 +2013,14 @@ RC.car = (function () {
      masonry mark on a building, a panel loose or off the own car, a wheel
      off in a hard hit. Light bumps
      below the thresholds leave nothing. */
-  function crashVisuals(impact, nx, nz, pen, cx, cz, veh, obj, rearSpeed) {
+  function crashVisuals(impact, nx, nz, pen, cx, cz, veh, obj, rearSpeed, vehImpact) {
     if (!decalGeo && !partModels) return;
     damagePanels(nx, nz, impact, cx, cz);
     var seed = Math.round(Math.abs(cx * 31 + cz * 17 + impact * 13) * 100);
-    if (impact >= DENT_IMPACT && dentMats.length) {
+    if (Math.max(impact, vehImpact || 0) >= DENT_IMPACT && dentMats.length) {
       var self = drivenRoot();
       var target = self === root ? exterior : self;
-      if (target) {
+      if (target && impact >= DENT_IMPACT) {
         /* Normally offset the ray to miss the plate. With the bumper gone
            and hood up, only a narrow strip between the lamps remains. */
         var h = surfacePoint(cx - nx * 3 - nz * 0.5, 0.55, cz - nz * 3 + nx * 0.5, nx, nz, target);
@@ -2000,7 +2040,7 @@ RC.car = (function () {
             nose ? 0.16 : 0.9, seed, 'crashDent');
         }
       }
-      if (veh && veh.mesh && (rearSpeed == null || rearSpeed >= DENT_IMPACT)) {
+      if (veh && veh.mesh && vehImpact >= DENT_IMPACT) {
         /* A rear contact follows the collision normal through the axle
            circle centre. The old half-metre plate offset missed corners. */
         var offset = rearSpeed == null ? 0.5 : 0;
@@ -2255,6 +2295,7 @@ RC.car = (function () {
     state.handbrake = false;
     state.contact = false;
     sideTurn = 0;
+    crashSpin = turning = 0;
     wheelAngle = pressure = 0;
     latVel = 0;
     driveSlip = 0;
@@ -2263,6 +2304,7 @@ RC.car = (function () {
     sliding = false;
     skidClear();
     lastCrashReport = -1;
+    fixedContacts.clear();
     if (hornDown) {
       hornDown = false;
       if (RC.audio && typeof RC.audio.horn === 'function') RC.audio.horn(false);
@@ -2638,7 +2680,11 @@ RC.car = (function () {
     var maxRate = corner / Math.max(absV, 0.1);
     var yawRate = handbrake ? rate * HANDBRAKE_YAW :
       clamp(rate, -maxRate, maxRate) * (1 + POWER_YAW_GAIN * powerDrift);
-    var yaw = yawRate * dt;
+    /* The tyres stop what a crash left of turning. */
+    var catchUp = RC.vehicleImpact.spinBrake(halfLength(drivenRoot()) * 2) * dt;
+    crashSpin = Math.abs(crashSpin) <= catchUp ? 0 : crashSpin - Math.sign(crashSpin) * catchUp;
+    turning = yawRate + crashSpin;
+    var yaw = turning * dt;
 
     /* Rotate velocity into the new body axes. At zero yaw this keeps
        a stopped car exactly at rest even with residual lateral slip. */
@@ -2654,31 +2700,55 @@ RC.car = (function () {
     v = clamp(vLong, -MAX_REVERSE, tuning.maxSpeed);
     state.speed = v;
 
-    /* Integrate along the model's forward vector (-sin h, -cos h) plus
-       the lateral slide (right vector is (cos h, -sin h)), in substeps
-       of at most SUBSTEP_MAX_DIST. One long step can carry a collision
-       circle past a thin footprint (a fence is 0.18 m thick): at the
-       0.05 s frame clamp a fast car moves metres per frame, the circle
-       lands beyond the fence's mid plane, and the push-out ejects it
-       out the FAR side - through the fence. A substep under CAR_RADIUS
-       cannot jump the catch window of any footprint. Each substep
-       re-tests the impacts and adopts the speed they leave, so a car
-       stopped by a wall stays stopped for the rest of the frame. At
-       60 fps in normal driving this is one step, as before. */
+    /* Sweep translation and rotation together. Grip above was computed
+       in the final axes, so carry that world velocity through each turn. */
     if (!obstacles) buildObstacles();
     collectBlockade();
-    var frameDist = Math.sqrt(v * v + latVel * latVel) * dt;
-    var steps = Math.max(1, Math.ceil(frameDist / SUBSTEP_MAX_DIST));
+    var mesh = drivenRoot();
+    var shape = mesh === root && sedanSize ? { name: 'sedan', userData: { size: sedanSize } } : mesh;
+    var me = RC.vehicleImpact.body(shape, state.pos.x, state.pos.z, state.heading, 0, 0, turning);
+    var radius = Math.hypot(me.hx, me.hz);
+    var frameDist = Math.hypot(v, latVel) * dt;
+    var solids = obstacles && nearbySolids(radius + frameDist + 1);
+    var contacts = new Set();
+    var sweep = solids && solids.length;
+    var steps = Math.max(1, Math.ceil(sweep ?
+      (frameDist + radius * Math.abs(yaw)) / SUBSTEP_MAX_DIST : frameDist / 0.6));
     var sdt = dt / steps;
+    if (sweep) state.heading -= yaw;
     for (var s = 0; s < steps; s++) {
-      state.pos.x += (-sinH * v + cosH * latVel) * sdt;
-      state.pos.z += (-cosH * v - sinH * latVel) * sdt;
+      var vx = -sinH * v + cosH * latVel;
+      var vz = -cosH * v - sinH * latVel;
+      if (sweep) {
+        state.heading += turning * sdt;
+        sinH = Math.sin(state.heading);
+        cosH = Math.cos(state.heading);
+        state.speed = -sinH * vx - cosH * vz;
+        latVel = cosH * vx - sinH * vz;
+      }
+      state.pos.x += vx * sdt;
+      state.pos.z += vz * sdt;
       if (obstacles) {
+        resolveVehicles();
         resolveImpacts();
+        if (sweep) resolveFixed(me, solids, contacts);
         v = state.speed;
       }
     }
-    easeKnocks(dt);
+    /* A few millimetres of separation between successive corner hits
+       are still one scrape. Rearm damage only after clearing that surface. */
+    if (sweep && fixedContacts.size) {
+      me.x = state.pos.x;
+      me.z = state.pos.z;
+      me.hx += 0.15;
+      me.hz += 0.15;
+      solids.forEach(function (wall) {
+        var key = wall.key || wall;
+        if (fixedContacts.has(key) && fixedHit(me, wall)) contacts.add(key);
+      });
+    }
+    fixedContacts = contacts;
+    slideVehicles(dt);
     if (sideTurn) {
       var bend = clamp(sideTurn, -SIDE_TURN_RATE * dt, SIDE_TURN_RATE * dt);
       state.heading += bend;
@@ -2815,6 +2885,7 @@ RC.car = (function () {
     /* parked cars can stand somewhere else after a round reset:
        collect the solid things again on the next update */
     refreshObstacles: function () { obstacles = null; },
+    shoveVehicle: shoveVehicle,
     addDynamicStatic: addDynamicStatic,
     removeDynamicStatic: removeDynamicStatic,
     groundHeight: groundHeight,
