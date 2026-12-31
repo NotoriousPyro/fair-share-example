@@ -1,0 +1,60 @@
+/* Ram damage seen from the rooms. Run: node --test (from real-car/). */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const context = { console };
+context.window = context.self = context;
+vm.createContext(context);
+['js/vendor/three.min.js', 'js/models/interior-damage.js'].forEach(function (file) {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+});
+const { RC, THREE } = context;
+
+test('only the wall where a piece is gone is cut, upstairs too', function () {
+  const scene = new THREE.Scene(), body = new THREE.Group(), inside = new THREE.Group();
+  body.name = 'home';
+  body.userData = { floorY: 0.3 };
+  scene.add(body, inside);
+  const room = () => new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+  const ground = room(), upper = room(), upperRooms = new THREE.Group();
+  inside.add(new THREE.Group().add(ground));
+  upperRooms.add(upper);
+  const face = { i: 0, axis: 0, plane: 4, nx: 0, nz: 1 };
+  const gone = { detached: true, face, row: 2, col: 3, damage: 1, lo: [1, 0.5, 3.86], hi: [1.25, 0.58, 4],
+    center: new THREE.Vector3(1.12, 0.54, 3.93), size: new THREE.Vector3(0.25, 0.08, 0.14) };
+  const cuts = [];
+  RC.homes = { list: [{ shell: body, inside, upper: [null, upperRooms] }] };
+  RC.buildingDamage = {
+    straight: (b, work) => work(), indoors: () => null, unbent: (b, mesh) => mesh.geometry,
+    carve: function* (geo, matrix, boxes) { cuts.push(boxes); return null; }
+  };
+  RC.models.fracturedWall = { pieces: () => new Map([['a', gone]]) };
+  RC.models.interiorDamage.struck(body);
+  for (let i = 0; i < 4; i++) RC.models.interiorDamage.update();
+
+  assert.strictEqual(cuts.length, 2, 'ground floor and upper room, once each');
+  const box = Array.from(cuts[0][0]);
+  assert.strictEqual(cuts[0].length, 1);
+  assert.deepStrictEqual(box.slice(0, 4), [1, 1.25, 0.5, 0.58]);
+
+  /* furniture pushed about inside the same mesh: cut anew */
+  ground.geometry.attributes.position.needsUpdate = true;
+  RC.models.interiorDamage.update();
+  assert.strictEqual(cuts.length, 3);
+});
+
+test('a bed can still be trodden on in a room that was cut open', function () {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models/bed-support.js'), 'utf8'), context);
+  const geometry = new THREE.BoxGeometry(1, 0.2, 2);
+  const fabric = new THREE.Mesh(geometry.toNonIndexed());
+  fabric.name = 'home-fabric';
+  fabric.userData.holed = { bare: geometry };
+  const inside = new THREE.Group().add(fabric);
+  inside.userData = { supports: [{ x0: -0.5, x1: 0.5, z0: -1, z1: 1, top: 0.1,
+    first: 0, count: 24, start: 0, end: 36 }] };
+  assert.doesNotThrow(() => RC.models.bedSupport.make(inside).update(0.1, [{ x: 0, z: 0, load: 1 }]));
+});
