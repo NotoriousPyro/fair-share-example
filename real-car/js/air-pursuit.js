@@ -7,7 +7,8 @@
  * It flies the search (air-search-flight.js) round where the police last saw
  * him. What it sees, police-sight.js decides with the same rays as for any
  * officer, so a roof or a wall hides him. Its blades strike what they meet,
- * and without lift it comes down. */
+ * and without lift it comes down. So it does when shot, caught by a blast or
+ * flown into: the host (or the lone player) alone counts that. */
 window.RC = window.RC || {};
 RC.airPursuit = (function () {
   'use strict';
@@ -15,6 +16,9 @@ RC.airPursuit = (function () {
   var FROM = 170;        /* m off it comes into the search */
   var GONE = 220;        /* m off a called-off one is taken away */
   var REPLACE = 60;      /* s after a crash before the next one */
+  var HULL = 200;        /* what it takes: 17 pistol rounds, or one rocket */
+
+  var hull = HULL;
 
   var mesh = null, unit = null, pose = null, clock = 0, wait = 0, fall = 0, heard = null;
   var told = null, toldRotor = null;  /* on a guest: the host's latest */
@@ -27,6 +31,13 @@ RC.airPursuit = (function () {
       mesh.rotation.order = 'YXZ';
     }
     if (mesh.userData.resetRotors) mesh.userData.resetRotors();
+    mesh.userData.weaponTarget = 'aircraft';
+  }
+
+  /* solid to whatever else flies, while it is up */
+  function show() {
+    RC.core.scene.add(mesh);
+    if (RC.aircraftHulls) RC.aircraftHulls.register(mesh);
   }
 
   function come(at) {
@@ -35,7 +46,8 @@ RC.airPursuit = (function () {
     pose = { x: x, y: ground(x, z) + 45, z: z, heading: Math.atan2(x - at.x, 0) };
     mesh.position.set(pose.x, pose.y, pose.z);
     mesh.rotation.set(0, pose.heading, 0);
-    RC.core.scene.add(mesh);
+    show();
+    hull = HULL;
     unit = { air: true, mesh: mesh, aim: new THREE.Vector3(at.x, 0, at.z) };
     fall = 0;
   }
@@ -44,6 +56,8 @@ RC.airPursuit = (function () {
     if (!unit) return;
     mesh.userData.stopSound();
     RC.core.scene.remove(mesh);
+    var solid = RC.aircraftHulls ? RC.aircraftHulls.meshes.indexOf(mesh) : -1;
+    if (solid >= 0) RC.aircraftHulls.meshes.splice(solid, 1);
     unit = null;
   }
 
@@ -114,7 +128,7 @@ RC.airPursuit = (function () {
       build();
       mesh.position.set(x, y, z);
       mesh.rotation.set(told[4] / 1000, told[3] / 1000, told[5] / 1000);
-      RC.core.scene.add(mesh);
+      show();
       unit = { air: true, remote: true, mesh: mesh, aim: new THREE.Vector3(x, 0, z) };
     }
     var p = mesh.position, r = mesh.rotation;
@@ -137,6 +151,51 @@ RC.airPursuit = (function () {
     animate(dt, lit ? unit.aim : null);
   }
 
+  /* shots and blasts; a guest's copy takes none, the host is told of his */
+  function damage(amount) {
+    if (!unit || unit.remote || fall) return;
+    hull -= amount;
+    if (hull <= 0) fall = 0.01;
+  }
+
+  /* one ring of an explosion, as blast-effects.js deals it out */
+  function blast(at, radius, cars, reached) {
+    if (!unit) return;
+    var p = mesh.position, middle = { x: p.x, y: p.y + 1.5, z: p.z };
+    if (!reached(middle)) return;
+    var far = Math.hypot(middle.x - at.x, middle.y - at.y, middle.z - at.z);
+    damage(2 * cars * (1 - far / radius));
+  }
+
+  /* two hull boxes as seen from above, each turned its own way */
+  function meet(a, b) {
+    var dx = b.x - a.x, dz = b.z - a.z;
+    return [a, b].every(function (of) {
+      var c = of.cos === undefined ? 1 : of.cos, s = of.sin || 0;
+      return [[c, -s], [s, c]].every(function (n) {
+        function span(v) {
+          var vc = v.cos === undefined ? 1 : v.cos, vs = v.sin || 0;
+          return v.hx * Math.abs(n[0] * vc - n[1] * vs) + v.hz * Math.abs(n[0] * vs + n[1] * vc);
+        }
+        return Math.abs(dx * n[0] + dz * n[1]) < span(a) + span(b) + 0.3;
+      });
+    });
+  }
+
+  /* one of the aircraft he or a friend flies has run into it */
+  function rammed() {
+    if (!RC.flight.crafts || !RC.aircraftHulls) return false;
+    var own = RC.aircraftHulls.volumes(mesh);
+    return RC.flight.crafts().some(function (c) {
+      if (c.mesh.position.distanceTo(mesh.position) > 12) return false;
+      return RC.aircraftHulls.volumes(c.mesh).some(function (a) {
+        return own.some(function (b) {
+          return a.minY < b.maxY + 0.3 && b.minY < a.maxY + 0.3 && meet(a, b);
+        });
+      });
+    });
+  }
+
   function update(dt) {
     if (dt <= 0) return;
     if (RC.lanPopulation && RC.lanPopulation.guest()) return follow(dt);
@@ -149,8 +208,9 @@ RC.airPursuit = (function () {
     if (response.air && !unit && !wait) come(at);
     if (!unit) return;
 
-    var damage = mesh.userData.rotorDamage;
-    if (fall || (damage && damage.failed)) {
+    if (!fall && rammed()) damage(HULL);
+    var blades = mesh.userData.rotorDamage;
+    if (fall || (blades && blades.failed)) {
       fall += 9.81 * dt;
       mesh.position.y -= fall * dt;
       mesh.rotation.y += 3 * dt;
@@ -182,7 +242,7 @@ RC.airPursuit = (function () {
   }
 
   return {
-    update: update, reset: reset, sees: sees, row: row, mirror: mirror, rotor: rotor, mirrorRotor: mirrorRotor,
+    update: update, reset: reset, sees: sees, damage: damage, blast: blast, row: row, mirror: mirror, rotor: rotor, mirrorRotor: mirrorRotor,
     /* a guest's copy sees nothing: the host's word on that comes by radar */
     units: function () {
       return unit && !unit.remote && !fall && RC.police.response().air ? [unit] : [];
