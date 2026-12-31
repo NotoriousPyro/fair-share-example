@@ -45,7 +45,28 @@ RC.models.cockpit = (function () {
      geometry by this inside their group so the group origin stays the
      shared interior origin. */
   var DRIVER_X = -0.28;
-  var DIAL_R = 0.066;
+  var DIAL_R = 0.065;
+  var panel, steering, coveredUntil = 0;
+
+  /* Keep the HUD fallback for short displays, looking away and a spoke
+     passing between the driver's eye and the centre of the cluster. */
+  function readable() {
+    if (!panel || !panel.parent || !panel.parent.visible || !RC.camera || RC.camera.getMode() !== 'cockpit') return false;
+    var camera = RC.camera.camera;
+    if (!camera) return false;
+    var look = RC.camera.look();
+    if (look.aiming || Math.abs(look.yaw) > 0.25 || Math.abs(look.pitch) > 0.08) return false;
+    var pixels = window.innerHeight * camera.projectionMatrix.elements[5] / 2;
+    if (pixels * 0.104 / 0.672 < 60) return false;
+    if (steering) {
+      var angle = steering.rotation.z;
+      /* Keep the fallback steady as successive spokes go by. */
+      var now = performance.now();
+      if (Math.abs(Math.sin(angle)) > 0.72 || Math.cos(angle) < -0.72) coveredUntil = now + 400;
+      if (now < coveredUntil) return false;
+    }
+    return true;
+  }
 
   function lambert(color, emissive, emissiveIntensity) {
     var m = new THREE.MeshLambertMaterial({ color: color });
@@ -90,15 +111,19 @@ RC.models.cockpit = (function () {
      uses (2.3 rad at 0, clockwise to -2.3 at max). */
   function dialFace(radius, max, step, sub, unit, redFrom) {
     var tex = makeCanvas(256, 256, function (ctx) {
-      ctx.fillStyle = '#05070a';
+      var glow = ctx.createRadialGradient(128, 128, 36, 128, 128, 127);
+      glow.addColorStop(0, '#06111b');
+      glow.addColorStop(0.8, '#103858');
+      glow.addColorStop(1, '#081322');
+      ctx.fillStyle = glow;
       ctx.fillRect(0, 0, 256, 256);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      var n = Math.round(max / step) * sub;
+      var n = Math.round(max * sub / step);
       for (var i = 0; i <= n; i++) {
         var v = i * step / sub, a = 2.3 - v / max * 4.6;
         if (v > max) break;
-        var x = -Math.sin(a), y = -Math.cos(a), big = i % sub === 0;
+        var x = -Math.sin(a), y = -Math.cos(a), big = i % sub === 0 || v === max;
         ctx.strokeStyle = redFrom !== undefined && v >= redFrom ? '#ff4a3c' : '#e8eef4';
         ctx.lineWidth = big ? 5 : 2.5;
         ctx.beginPath();
@@ -106,20 +131,18 @@ RC.models.cockpit = (function () {
         ctx.lineTo(128 + x * (big ? 98 : 106), 128 + y * (big ? 98 : 106));
         ctx.stroke();
         if (big) {
-          ctx.fillStyle = '#e8eef4';
-          ctx.font = 'bold 24px sans-serif';
+          ctx.fillStyle = '#f6fdff';
+          ctx.font = 'bold 26px sans-serif';
           ctx.fillText(String(v), 128 + x * 77, 128 + y * 77);
         }
       }
-      ctx.fillStyle = '#9fb0c0';
+      ctx.fillStyle = '#b6e6ff';
       ctx.font = 'bold 18px sans-serif';
       ctx.fillText(unit, 128, 196);
     });
     if (!tex) return lambert(0x05070a);
     var t = texFrom(tex);
-    return new THREE.MeshLambertMaterial({
-      map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.6
-    });
+    return new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
   }
 
   /* One round gauge facing +Z (towards the driver): dark face, emissive
@@ -137,7 +160,7 @@ RC.models.cockpit = (function () {
     g.userData.face = face;
     var pivot = new THREE.Group();
     pivot.add(
-      box(radius * 0.07, radius * 0.8, 0.004, lambert(0x1a0d05, 0xff7a3c, 1.0), 0, radius * 0.36, 0.004)
+      box(radius * 0.065, radius * 0.9, 0.004, new THREE.MeshBasicMaterial({ color: 0xff682f }), 0, radius * 0.42, 0.004)
     );
     pivot.rotation.z = needleAngle;
     g.add(pivot);
@@ -230,7 +253,9 @@ RC.models.cockpit = (function () {
     surround.position.z = -0.81;
     cluster.add(surround);
     /* cluster face panel, slightly proud of the dash face */
-    cluster.add(box(0.38, 0.15, 0.045, lambert(0x0b0d11), 0, 0.951, -0.6975));
+    var fascia = lambert(0x0b0d11);
+    cluster.add(box(0.38, 0.15, 0.045, fascia, 0, 0.951, -0.6975));
+    cluster.add(box(0.134, 0.021, 0.045, fascia, 0, 1.0365, -0.6975));
 
     /* At least 220 km/h: with both engine tiers the car tops out near
        209 (tuning maxSpeed x1.16), and the cluster is built before any
@@ -244,17 +269,17 @@ RC.models.cockpit = (function () {
     }
     var speedo = gauge(DIAL_R, 2.3, 0x3fa9ff,
       dialFace(DIAL_R, maxKmh, maxKmh > 160 ? 40 : 20, 2, 'km/h'));
-    speedo.position.set(-0.097, 0.95, -0.674);
+    speedo.position.set(-0.116, 0.946, -0.674);
     cluster.add(speedo);
     var tach = gauge(DIAL_R, 1.84, 0x3fa9ff,
       dialFace(DIAL_R, 7, 1, 2, 'x1000', 6));
-    tach.position.set(0.097, 0.95, -0.674);
+    tach.position.set(0.116, 0.946, -0.674);
     cluster.add(tach);
 
     /* Instrument light that falls on the panel and the dash around the
-       dials after dark. It fades out below the top of the hood. */
+       dials. It fades out below the top of the hood. */
     var spill = null, spillFace = makeCanvas(128, 64, function (ctx) {
-      [40, 88].forEach(function (x) {
+      [35, 93].forEach(function (x) {
         var light = ctx.createRadialGradient(x, 32, 8, x, 32, 32);
         light.addColorStop(0, 'rgba(70,150,235,0.3)');
         light.addColorStop(0.45, 'rgba(50,120,205,0.13)');
@@ -273,29 +298,62 @@ RC.models.cockpit = (function () {
       cluster.add(spill);
     }
 
-    /* The backlight comes on with the night: by day the dials are read by
-       daylight, after dark the numbers and needles lead and the rings stay
-       behind them. */
+    /* The centre LCD sits between the needles, above the wheel hub.
+       Upload a fresh texture only when a digit changes. */
+    var screen = makeCanvas(256, 192, function () {});
+    var display = screen && new THREE.MeshBasicMaterial({ map: texFrom(screen), toneMapped: false });
+    var lastSpeed, lastGear;
+    if (display) {
+      var readout = new THREE.Mesh(new THREE.PlaneGeometry(0.104, 0.078), display);
+      readout.position.set(0, 0.965, -0.672);
+      cluster.add(readout);
+      panel = g;
+    }
+    function digits(speed, gear) {
+      if (!display || (lastSpeed === speed && lastGear === gear)) return;
+      lastSpeed = speed;
+      lastGear = gear;
+      var ctx = screen.getContext('2d');
+      ctx.fillStyle = '#05121d';
+      ctx.fillRect(0, 0, 256, 192);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#f1fcff';
+      ctx.shadowColor = '#38bcff';
+      ctx.shadowBlur = 9;
+      ctx.font = 'bold 123px sans-serif';
+      ctx.fillText(speed, 128, 63);
+      ctx.shadowBlur = 0;
+      ctx.font = 'bold 52px sans-serif';
+      ctx.fillStyle = '#a8e5ff';
+      ctx.fillText('km/h', 81, 153);
+      ctx.font = 'bold 72px sans-serif';
+      ctx.fillStyle = '#ffd269';
+      ctx.fillText(gear, 208, 153);
+      display.map.needsUpdate = true;
+    }
+
+    /* A shaded instrument face is backlit even in daylight. Ease the
+       brightness down at dusk as the surrounding trim picks up light. */
     var lit = -1;
+    function level(name) { return name === 'night' ? 1 : name === 'evening' ? 0.55 : 0; }
     function backlight() {
-      var phase = RC.daycycle && RC.daycycle.phase, night = 0;
-      if (phase) {
-        night = phase.from === phase.to ? +(phase.name === 'night') :
-          phase.to === 'night' ? phase.blend : phase.from === 'night' ? 1 - phase.blend : 0;
-      }
-      if (night === lit) return;
-      lit = night;
+      var phase = RC.daycycle && RC.daycycle.phase;
+      var dark = phase ? level(phase.from) + (level(phase.to) - level(phase.from)) * phase.blend : 0;
+      if (dark === lit) return;
+      lit = dark;
+      if (display) display.color.setScalar(1 - 0.24 * dark);
       [speedo, tach].forEach(function (dial) {
-        dial.userData.face.emissiveIntensity = 0.22 + 0.88 * night;
-        dial.userData.ring.emissiveIntensity = 0.06 + 0.44 * night;
+        dial.userData.face.color.setScalar(1 - 0.2 * dark);
+        dial.userData.ring.emissiveIntensity = 0.65 - 0.17 * dark;
       });
       if (spill) {
-        spill.visible = night > 0;
-        spill.material.opacity = night;
+        spill.visible = true;
+        spill.material.opacity = 0.25 + 0.65 * dark;
       }
     }
 
-    /* Parking brake: a circled P between two brake shoes. */
+    /* Parking brake below the speed display, just above the hub. */
     var brakeFace = makeCanvas(128, 128, function (ctx) {
       ctx.lineWidth = 8;
       ctx.strokeStyle = ctx.fillStyle = '#fff';
@@ -317,7 +375,7 @@ RC.models.cockpit = (function () {
         map: texFrom(brakeFace), transparent: true, color: 0x34383c
       });
       var symbol = new THREE.Mesh(new THREE.PlaneGeometry(0.036, 0.036), brakeLamp);
-      symbol.position.set(0, 0.948, -0.673);
+      symbol.position.set(0, 0.906, -0.673);
       cluster.add(symbol);
     }
 
@@ -352,7 +410,7 @@ RC.models.cockpit = (function () {
           emissiveIntensity: 0.55
         })
       );
-      odo.position.set(0, 1.0, -0.674);
+      odo.position.set(0, 1.022, -0.674);
       cluster.add(odo);
     }
 
@@ -372,6 +430,10 @@ RC.models.cockpit = (function () {
       updateMirror();
       backlight();
       var kmh = Math.abs(speedMps) * 3.6;
+      if (g.parent && g.parent.visible && RC.car) {
+        var speed = Math.round(kmh);
+        digits(speed, speedMps < -0.2 ? 'R' : speed > 1 ? RC.car.state.gear : 'N');
+      }
       speedoNeedle.rotation.z = 2.3 - Math.min(1, kmh / maxKmh) * 4.6;
       tachNeedle.rotation.z = 2.3 - Math.min(1, Math.max(0, rpm / 7000)) * 4.6;
       var kmInt = Math.floor(odometerM / 1000);
@@ -431,7 +493,7 @@ RC.models.cockpit = (function () {
     [-1, 1].forEach(function (side) {
       var pivot = new THREE.Group();
       var grip = new THREE.Group();
-      pivot.rotation.z = side * 0.38;
+      pivot.rotation.z = side * 0.2;
       pivot.add(grip);
       grip.position.x = side * 0.014;
       grip.scale.x = side;
@@ -521,7 +583,9 @@ RC.models.cockpit = (function () {
 
     var spokeMat = alloy();
     [-1, 1].forEach(function (s) {
-      spin.add(box(0.169, 0.028, 0.018, spokeMat, s * 0.119, -0.008, 0.004));
+      var spoke = box(0.169, 0.028, 0.018, spokeMat, s * 0.119, 0.014, 0.004);
+      spoke.rotation.z = s * 0.12;
+      spin.add(spoke);
     });
     spin.add(box(0.028, 0.169, 0.018, spokeMat, 0, -0.119, 0.004));
 
@@ -536,7 +600,10 @@ RC.models.cockpit = (function () {
 
     /* The exposed steering column of a wreck uses this factory too. */
     g.addEventListener('added', function addDriver() {
-      if (g.parent.name === 'car-interior') column.add(driverHands(spin));
+      if (g.parent.name === 'car-interior') {
+        steering = spin;
+        column.add(driverHands(spin));
+      }
       g.removeEventListener('added', addDriver);
     });
     g.userData.wheel = spin;
@@ -786,6 +853,7 @@ RC.models.cockpit = (function () {
   }
 
   return {
+    get digitalSpeedVisible() { return readable(); },
     dashboard: dashboard,
     wheel: wheel,
     seat: seat,

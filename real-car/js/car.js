@@ -171,6 +171,7 @@ RC.car = (function () {
   var wheels = [];
   var updateLights = null;
   var tailLamp = null, tailBase = 1;
+  var shadowGround = 0;
   var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
   var cockpit = false;
   var wheelAngle = 0;           /* road wheel, degrees right */
@@ -178,6 +179,7 @@ RC.car = (function () {
   var tyreCar = null, wheelbase, tyreRadius, mass, chassis;
   var brakeHeld = false, reversing = false;
   var latVel = 0;               /* lateral slide velocity, m/s, + = right */
+  var canTip = false, sideGround = null;  /* js/vehicle-roll.js */
   var sliding = false;          /* rear tyres sliding */
   var hornDown = false;
   var obstacles = null;         /* static footprints, built lazily */
@@ -685,6 +687,7 @@ RC.car = (function () {
       shadowOnHill = false;
       for (var s = 0; s < wheelRidge.length; s++) if (wheelRidge[s]) shadowOnHill = true;
       if (shadowOnHill) contactShadow.position.y += 0.06; // clear ridges between wheel samples
+      shadowGround = contactShadow.position.y;
       updateShadow();
     }
   }
@@ -1111,6 +1114,57 @@ RC.car = (function () {
     if (crash.closing <= CRASH_MIN_IMPACT) return;
     crashApart(a, crash.dvA * 2, hit, -1, false);
     crashApart(b, crash.dvB * 2, hit, 1, true);
+  }
+
+  /* A pursuit driver can follow a lane, cut across it or back out.
+     Sweep the actual change of pose, including the outside corners of
+     a turn, before handing a contact to the ordinary crash solver. */
+  function sweepCruiser(v, x, z, heading, dt, extraX, extraZ) {
+    if (v.dead || v.skid || !obstacles || !(dt > 0)) return;
+    if (extraX || extraZ) moveVehicle(v, extraX, extraZ, 0);
+    var dx = v.x - x, dz = v.z - z, travel = Math.hypot(dx, dz);
+    var yaw = v.mesh.rotation.y - heading;
+    yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+    if (!travel && !yaw) return;
+    var me = vehicleBody(v), radius = Math.hypot(me.hx, me.hz);
+    var steps = Math.ceil((travel + radius * Math.abs(yaw)) / SLIDE_STEP);
+    var solids = nearbySolids(radius + travel, x, z), cars = [];
+    for (var i = 0; i < roster.length; i++) {
+      var o = roster[i];
+      if (o !== v && (!o.dead || o.wreck) && Math.abs(o.x - x) < travel + 12 &&
+          Math.abs(o.z - z) < travel + 12) cars.push({ car: o, body: vehicleBody(o) });
+    }
+    /* Lane recovery can correct sideways position. Do not turn a
+       correction into an unbounded impact speed. */
+    var scale = 1 / Math.max(dt, travel / 55);
+    me.vx = dx * scale;
+    me.vz = dz * scale;
+    me.yawRate = clamp(yaw / dt, -3, 3);
+    for (var n = 1; n <= steps; n++) {
+      var t = n / steps;
+      me.x = x + dx * t;
+      me.z = z + dz * t;
+      me.heading = heading + yaw * t;
+      var wall = false, other = null;
+      for (i = 0; i < solids.length; i++) {
+        if (solids[i].obj !== v.mesh && fixedHit(me, solids[i])) { wall = true; break; }
+      }
+      if (!wall) {
+        for (i = 0; i < cars.length; i++) {
+          if (touch(me, cars[i].body, dt / steps)) { other = cars[i].car; break; }
+        }
+      }
+      if (!wall && !other) continue;
+      moveVehicle(v, me.x - v.x, me.z - v.z, yaw * (t - 1));
+      setSkid(v, me);
+      if (other) meetEachOther(v, other, dt / steps);
+      meetWalls(v, solids);
+      v.pass = v.pursuitDrive = v.move = v.turnPlan = null;
+      v.passCap = null;
+      v.planT = v.turnPlanT = 0;
+      v.pursuitReal = v.speed;
+      return;
+    }
   }
 
   /* A sliding vehicle against what stands fixed: walls, posts, trunks. */
@@ -2495,6 +2549,28 @@ RC.car = (function () {
     }
   }
 
+  /* The wheels on the side he slides towards may meet a kerb. */
+  function rollOver(dt, mesh, ay, hit) {
+    var lead = latVel > 0 ? 1 : -1, sum = 0, n = 0;
+    for (var i = 0; i < wheelRest.length; i++) {
+      if (wheelRest[i].x * lead > 0) { sum += wheelH[i]; n++; }
+    }
+    var ground = n ? sum / n : 0;
+    var rise = sideGround && sideGround.lead === lead ? ground - sideGround.h : 0;
+    sideGround = { lead: lead, h: ground };
+    var tip = RC.vehicleRoll.step(dt, { ay: ay, latVel: latVel, hit: hit, rise: rise,
+      lean: state.bodyRoll - terrainRoll, speed: Math.hypot(state.speed, latVel) });
+    latVel *= tip.latKept;
+    if (tip.landed > 1) {
+      crashDamage(mesh, tip.landed * 3);
+      if (RC.audio && typeof RC.audio.crash === 'function') {
+        RC.audio.crash(clamp(tip.landed / 4, 0.15, 1));
+      }
+    }
+    state.bodyRoll -= tip.side * tip.angle;   /* the cockpit view rolls too */
+    state.rollOver = tip;
+  }
+
   function sync() {
     if (!root) return;
     root.position.copy(state.pos);
@@ -2883,6 +2959,15 @@ RC.car = (function () {
     if (left && left !== mesh && RC.models.wheelDamage.effects(left)) {
       RC.models.wheelDamage.pose(wheelRig(left));
     }
+    var size = !mesh || mesh === root ? sedanSize : mesh.userData.size;
+    var list4 = !mesh || mesh === root ? sedanRest : mesh.userData.wheels || [];
+    /* two wheels lean, they do not tip */
+    canTip = !!size && list4.length >= 4;
+    RC.vehicleRoll.reset(canTip ? { height: size.height, halfTrack:
+      Math.max.apply(null, list4.map(function (w) {
+        return Math.abs(w.x !== undefined ? w.x : w.position.x);
+      })) || size.x * 0.42 } : null);
+    sideGround = null;
     wheelRest = sedanRest;
     if (!mesh || mesh === root) {
       mass = physics.vehicle.massKg;
@@ -2998,6 +3083,16 @@ RC.car = (function () {
     /* Steer is positive right, yaw positive left. The solver returns
        velocity already expressed in the final body axes. */
     var hurt = RC.models.wheelDamage.effects(mesh);
+    /* up on two wheels the engine is cut; on its side no tyre touches */
+    var tipped = canTip ? RC.vehicleRoll.state.angle : 0;
+    if (tipped > 0.35) drive = 0;
+    if (tipped > 0.8) {
+      mu = 0.001;
+      handbrake = false;
+      var slow = Math.max(0, 1 - 6 * dt / (Math.hypot(v, latVel) || 1));
+      v *= slow;
+      latVel *= slow;
+    }
     var motion = tyres.step(dt, {
       speed: v, lateral: latVel, yawRate: turning,
       steer: hurt ? steerVis * hurt.steer + hurt.pull : steerVis,
@@ -3092,6 +3187,7 @@ RC.car = (function () {
     var hitF = state.contact ? state.speed + beforeX * sinH + beforeZ * cosH : 0;
     var hitR = state.contact ? latVel - beforeX * cosH + beforeZ * sinH : 0;
     applyTerrain(dt, false, hitF, hitR);
+    if (canTip) rollOver(dt, mesh, motion.ay, hitR);
 
     /* speed over the ground, slide included — the skid audio reads this;
        forward speed alone collapses once the car is sideways */
@@ -3126,6 +3222,10 @@ RC.car = (function () {
     }
 
     sync();
+    if (canTip) {
+      RC.vehicleRoll.pose(mesh, state.pos, state.heading,
+        mesh === root && contactShadow ? shadowGround : null);
+    }
 
     /* Road car pivots combine steer and spin in YXZ. The own sedan
        has a separate spin child under each steering pivot. */
@@ -3194,6 +3294,7 @@ RC.car = (function () {
     refreshObstacles: function () { obstacles = null; },
     shoveVehicle: shoveVehicle,
     standing: standing,
+    sweepCruiser: sweepCruiser,
     /* a vehicle that still slides from a crash */
     sliding: function (mesh) { return skidding.some(function (v) { return v.mesh === mesh; }); },
     solidsNear: solidsNear,
