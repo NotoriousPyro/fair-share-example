@@ -3192,7 +3192,11 @@ RC.police = (function () {
   /* An officer who cannot walk up from his seat gets out and comes round on
      foot. The arrest is tried again from wherever he gets to. */
   function stepOutToCover(v, pp) {
-    if (onFoot() || v.officerOut || (fireCruiser === v && fireOfficer.visible)) return;
+    if (!onFoot()) getOut(v, pp);
+  }
+
+  function getOut(v, pp) {
+    if (v.officerOut || (fireCruiser === v && fireOfficer.visible)) return;
     var h = v.mesh.rotation.y;
     var side = (v.x - pp.x) * Math.cos(h) - (v.z - pp.z) * Math.sin(h) > 0 ? 1 : -1;
     for (var i = 0; i < 2; i++, side = -side) {
@@ -3630,6 +3634,11 @@ RC.police = (function () {
         }
       });
     }
+    if (state.wanted && onFoot() && !RC.player.down && !RC.arrest.active) {
+      cruisers.forEach(function (v) {
+        if (responding(v) && RC.policeDispatch.dismount(v, pp, dt)) getOut(v, pp);
+      });
+    }
     var cover = active ? null : coverCruiser(pp);
     updateFireOfficer(cover, pp, !!cover, dt);
     updateFootOfficers(dt, pp);
@@ -3987,14 +3996,19 @@ RC.police = (function () {
         f.z -= s * aside;
       }
       var face = Math.atan2(f.x - pp.x, f.z - pp.z), pace = 0;
-      var covering = time < blockedUntil && !onFoot() && gap < COVER_STAND;
-      if (covering) face = faceWreck(f);
       /* under his fire they hold off instead of running up one by one */
       var room = gap - (searching ? 0.45 : threatActive() || holding() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
+      var covering = time < blockedUntil && !onFoot() && gap < COVER_STAND;
+      if (covering) face = faceWreck(f);
       if (state.wanted > 0 && room > 0 && !covering) {
         var yaw = footWay(f, pp);
         /* easing up near him, so running beside him stays smooth */
         if (yaw !== null) { face = yaw; pace = Math.min(FOOT_SPEED, playerSpeed() + room * 3); }
+      }
+      /* as near the spot as he gets with nobody in sight: he looks all round */
+      if (searching && f.car && (room < 0.5 || !pace)) {
+        pace = 0;
+        face = f.car.mesh.rotation.y + Math.PI * Math.sin(time * 0.9);
       }
       f.v += clampDirect(pace - f.v, -12 * dt, 7 * dt);
       f.root.rotation.y += clampDirect(angleDirect(face - f.root.rotation.y), -9 * dt, 9 * dt);
