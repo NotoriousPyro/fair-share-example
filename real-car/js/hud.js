@@ -552,7 +552,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
-    phoneSection.appendChild(controlRow('Weapon', 'Tap Fists or Pistol on foot'));
+    phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch'));
     phoneSection.appendChild(controlRow('Fists', 'Punch or Kick. Tap Guard to toggle'));
     phoneSection.appendChild(controlRow('Fire', 'Fire button'));
     phoneSection.appendChild(controlRow('Aim', 'Aim button (tap), on foot'));
@@ -1659,11 +1659,12 @@ RC.hud = (function () {
     var size = sizePx + 'px';
     var key = window.innerWidth + 'x' + window.innerHeight + '|' + short + '|' + top + '|' + size +
       '|' + gap + '|' + (sideBySide ? 1 : 0) + '|' + column;
-    var kick = RC.combatInput.unarmed;
-    key += '|' + kick;
+    /* on foot Kick and Reload share one place, among the combat buttons */
+    var foot = !!(RC.player && RC.player.state && RC.player.state.mode === 'foot');
+    key += '|' + foot;
     if (key === lastPlaceKey) return;
     lastPlaceKey = key;
-    reloadBtn.style.borderRadius = kick ? '10px' : '';
+    reloadBtn.style.borderRadius = foot ? '10px' : '';
     reloadBtn.style.top = top + 'px';
     buyBtn.style.top = (sideBySide ? top : top + gap) + 'px';
     /* side by side the pair ends at 100px, left of the car list (28vw) */
@@ -1675,7 +1676,7 @@ RC.hud = (function () {
       btns[i].style.height = size;
       btns[i].style.fontSize = sizePx === 44 ? '11px' : '13px';
     }
-    if (kick) {
+    if (foot) {
       // Above Guard in portrait, below it when Punch fills that space.
       reloadBtn.style.left = '76%';
       reloadBtn.style.top = window.innerHeight > window.innerWidth ? '58%' : '86%';
@@ -1778,7 +1779,11 @@ RC.hud = (function () {
         reloadBtn.firstChild.textContent = action;
         reloadBtn.setAttribute('aria-label', action + ' (R)');
       }
-      reloadBtn.style.display = phone && armed && RC.weapons.canAct() ? '' : 'none';
+      /* Reload only when there is something to put in the pistol */
+      var ammo = RC.weapons && RC.weapons.ammoState();
+      var useful = RC.combatInput.unarmed ||
+        !!ammo && (ammo.reloading || ammo.reserve > 0 && ammo.mag < ammo.magSize);
+      reloadBtn.style.display = phone && armed && useful && RC.weapons.canAct() ? '' : 'none';
     }
     var inRange = false;
     var shop = RC.data && RC.data.pois && RC.data.pois.shop;
