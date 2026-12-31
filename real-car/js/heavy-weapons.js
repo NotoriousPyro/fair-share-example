@@ -10,7 +10,7 @@ RC.launcherGuide = (function () {
   /* s: near (metres), carried, held, foot, touch, since (seconds), enterKey */
   function hint(s) {
     /* a passenger: the key or button would only take him out of the car */
-    if (s.held || s.passenger) return '';
+    if (s.held || s.passenger || s.tank) return '';
     if (!s.carried) {
       if (s.near > NEAR) return '';
       if (s.foot) return 'Rocket launcher on the pavement: walk onto it';
@@ -78,6 +78,7 @@ RC.launcherGuide = (function () {
       near: Math.hypot(at.x - stand.position.x, (at.y || 0) - stand.position.y,
         at.z - stand.position.z),
       carried: carried, held: held, foot: foot, since: since, passenger: p.mode === 'passenger',
+      tank: p.mode === 'tank',
       touch: RC.player.touch() && !document.body.classList.contains('keys-play'),
       enterKey: RC.data.inputMap.keys.enterExit[0].replace('Key', '')
     }));

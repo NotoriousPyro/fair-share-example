@@ -703,6 +703,7 @@ RC.player = (function () {
   function action() {
     if (state.mode === 'driving') return { text: 'Exit', run: exit };
     if (state.mode === 'passenger') return { text: 'Exit', run: RC.lanVehicles.leave };
+    if (state.mode === 'tank') return { text: 'Exit', run: RC.tankDrive.leave };
     if (fall || !state.pos || (RC.flight && RC.flight.active())) return null;
     var bunker = RC.armyBunker.action(state.pos);
     if (bunker) return bunker;
@@ -712,6 +713,8 @@ RC.player = (function () {
     }
     var ride = RC.lanVehicles && RC.lanVehicles.reach(state.pos);
     if (ride) return ride;
+    var armour = RC.tankDrive && RC.tankDrive.reach(state.pos);
+    if (armour) return armour;
     return nearestCar() ? { text: 'Enter', run: enter } : null;
   }
 
@@ -778,6 +781,33 @@ RC.player = (function () {
 
   function unride(pos, heading) {
     state.mode = 'foot';
+    place(pos, heading);
+    showFigure(true);
+    if (figure) {
+      figure.position.set(pos.x, footY, pos.z);
+      figure.rotation.set(0, heading, 0);
+    }
+    if (contactShadow) contactShadow.position.set(pos.x, footY + 0.015, pos.z);
+    syncTouchButton(false);
+  }
+
+  /* Into and out of the tank (tank-drive.js). His own car, if he stepped
+     out of it, stays standing where it is. */
+  function board(mesh) {
+    if (state.mode === 'driving') exit();
+    clearCrouch();
+    releaseGrip();
+    RC.weapons.cancelFire();
+    state.mode = 'tank';
+    state.car = { kind: 'tank', mesh: mesh };
+    state.speed = 0;
+    showFigure(false);
+    syncTouchButton({ text: 'Exit' });
+  }
+
+  function alight(pos, heading) {
+    state.mode = 'foot';
+    state.car = null;
     place(pos, heading);
     showFigure(true);
     if (figure) {
@@ -1375,7 +1405,7 @@ RC.player = (function () {
     if (roomLight.value) roomLight.value.w = 0;
     /* taken cars go back: parked meshes return to the world group,
        jacked traffic meshes leave (the fleet respawns with the round) */
-    if (state.car && state.car.kind !== 'own' && state.car.mesh) {
+    if (state.car && state.car.kind !== 'own' && state.car.kind !== 'tank' && state.car.mesh) {
       restoreTaken(state.car.kind, state.car.mesh, state.car.entry);
     }
     for (var i = 0; i < props.length; i++) {
@@ -1601,9 +1631,6 @@ RC.player = (function () {
     var len = Math.sqrt(dx * dx + dz * dz);
     if (len > 0.01) { dx /= len; dz /= len; }
     else { dx = Math.sin(state.heading); dz = Math.cos(state.heading); }
-    var yaw = figure.rotation.y;
-    var front = dx * -Math.sin(yaw) + dz * -Math.cos(yaw) >= 0;
-    var along = Math.atan2(front ? -dx : dx, front ? -dz : dz);
     var from = { at: 0, tilt: fall ? fall.pose.tilt : 0, spine: 0, spread: 0 };
     if (rig) {
       from.spine = rig.armR.parent.rotation.x;
@@ -1612,15 +1639,27 @@ RC.player = (function () {
     }
     var go = Math.max(0, Math.min(0.7 + 2.3 * force, throwRoom(dx, dz)));
     clearCrouch();
-    fall = {
-      t: 0, keys: [from].concat(front ? FALL_FRONT : FALL_BACK), pose: from,
-      yaw: yaw, turn: turnTo(yaw, along), back: turnTo(along, state.heading),
-      x: state.pos.x, z: state.pos.z, dx: dx * go, dz: dz * go,
-      hop: from.tilt ? 0 : 0.15 + 0.3 * force
-    };
+    fall = fallFrom(dx, dz, figure.rotation.y, state.heading, from);
+    fall.x = state.pos.x;
+    fall.z = state.pos.z;
+    fall.dx = dx * go;
+    fall.dz = dz * go;
+    fall.hop = from.tilt ? 0 : 0.15 + 0.3 * force;
     state.speed = 0;
     state.running = false;
     return { x: fall.x + fall.dx, z: fall.z + fall.dz, figure: figure };
+  }
+
+  /* The fall of anybody with this rig, pushed along the unit (dx, dz) while
+     facing yaw: he lands on his back or face and gets up facing `heading`. */
+  function fallFrom(dx, dz, yaw, heading, from) {
+    var front = dx * -Math.sin(yaw) + dz * -Math.cos(yaw) >= 0;
+    var along = Math.atan2(front ? -dx : dx, front ? -dz : dz);
+    from = from || { at: 0, tilt: 0, spine: 0, spread: 0 };
+    return {
+      t: 0, keys: [from].concat(front ? FALL_FRONT : FALL_BACK), pose: from, hop: 0.24,
+      yaw: yaw, turn: turnTo(yaw, along), back: turnTo(along, heading === undefined ? yaw : heading)
+    };
   }
 
   /* Upright again at once: a new round, an arrest, or he has got up. */
@@ -1638,47 +1677,39 @@ RC.player = (function () {
     }
   }
 
-  function updateFall(dt) {
-    fall.t += dt;
-    var keys = fall.keys, i = 1;
-    while (i < keys.length && keys[i].at <= fall.t) i++;
-    if (i === keys.length) {
-      footY = groundAt(state.pos.x, state.pos.z);
-      RC.models.playerInjury.reset();
-      endFall();
-      return;
-    }
+  /* Moves a fall on by dt; false once he is up again. */
+  function fallOn(f, dt) {
+    f.t += dt;
+    var keys = f.keys, i = 1;
+    while (i < keys.length && keys[i].at <= f.t) i++;
+    if (i === keys.length) return false;
     /* a key without a pose holds the one before it */
     var a = keys[i - 1], b = keys[i];
-    var k = (fall.t - a.at) / (b.at - a.at);
+    var k = (f.t - a.at) / (b.at - a.at);
     if (i > 2) k = smoothstep(0, 1, k);
     if (a.tilt === undefined) a = keys[i - 2];
     if (b.tilt === undefined) b = a;
-    var pose = fall.pose = {};
+    var pose = f.pose = {};
     ['tilt', 'spine', 'spread'].concat(BONES).forEach(function (n) {
       pose[n] = (a[n] || 0) + ((b[n] || 0) - (a[n] || 0)) * k;
     });
+    return true;
+  }
 
-    var slid = 1 - Math.min(1, fall.t / THROW_TIME);
-    slid = 1 - slid * slid;
-    state.pos.x = clamp(fall.x + fall.dx * slid, -BOUNDS, BOUNDS);
-    state.pos.z = clamp(fall.z + fall.dz * slid, -BOUNDS, BOUNDS);
+  /* Lays the figure as the fall has it, its hips over (x, z) and its lowest
+     point on ground y, whatever the limbs do. */
+  function layFall(f, figure, rig, x, y, z) {
+    var pose = f.pose;
     /* in the air he turns in line with the throw, getting up he turns back */
-    var yaw = fall.yaw + fall.turn * smoothstep(0, 0.45, fall.t) +
-      fall.back * smoothstep(2.05, 3.2, fall.t);
+    var yaw = f.yaw + f.turn * smoothstep(0, 0.45, f.t) +
+      f.back * smoothstep(2.05, 3.2, f.t);
     figure.rotation.set(pose.tilt, yaw, 0, 'YXZ');
     if (rig) {
-      if (walk) walk.fade(Math.exp(-9 * dt));
-      if (climb) climb.reset();
       BONES.forEach(function (n) { rig[n].rotation.x = pose[n]; });
       rig.armR.parent.rotation.x = pose.spine;
       rig.armL.rotation.z = -pose.spread;
       rig.armR.rotation.z = pose.spread;
     }
-
-    /* His hips stay over state.pos and his lowest point on the ground,
-       whatever the limbs do. */
-    footY = groundAt(state.pos.x, state.pos.z);
     figure.position.set(0, 0, 0);
     figure.updateMatrixWorld(true);
     var hips = new THREE.Vector3(0, 0.85, 0), low = -0.12 * Math.abs(Math.sin(pose.tilt));
@@ -1694,15 +1725,33 @@ RC.player = (function () {
     } else {
       hips.applyQuaternion(figure.quaternion);
     }
-    var air = Math.min(1, fall.t / 0.55);
-    figure.position.set(state.pos.x - hips.x,
-      footY - low + fall.hop * 4 * air * (1 - air), state.pos.z - hips.z);
+    var air = Math.min(1, f.t / 0.55);
+    figure.position.set(x - hips.x, y - low + f.hop * 4 * air * (1 - air), z - hips.z);
+  }
+
+  function updateFall(dt) {
+    if (!fallOn(fall, dt)) {
+      footY = groundAt(state.pos.x, state.pos.z);
+      RC.models.playerInjury.reset();
+      endFall();
+      return;
+    }
+    var slid = 1 - Math.min(1, fall.t / THROW_TIME);
+    slid = 1 - slid * slid;
+    state.pos.x = clamp(fall.x + fall.dx * slid, -BOUNDS, BOUNDS);
+    state.pos.z = clamp(fall.z + fall.dz * slid, -BOUNDS, BOUNDS);
+    if (rig) {
+      if (walk) walk.fade(Math.exp(-9 * dt));
+      if (climb) climb.reset();
+    }
+    footY = groundAt(state.pos.x, state.pos.z);
+    layFall(fall, figure, rig, state.pos.x, footY, state.pos.z);
 
     if (contactShadow) {
       contactShadow.visible = true;
       contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
       contactShadow.rotation.y = figure.rotation.y;
-      contactShadow.scale.set(1, 1, 1 + Math.abs(Math.sin(pose.tilt)));
+      contactShadow.scale.set(1, 1, 1 + Math.abs(Math.sin(fall.pose.tilt)));
     }
   }
 
@@ -1958,7 +2007,7 @@ RC.player = (function () {
         return;
       }
     }
-    if (state.mode === 'passenger') {
+    if (state.mode === 'passenger' || state.mode === 'tank') {
       updateFleers(dt);
       syncTouchButton({ text: 'Exit' });
       return;
@@ -2256,6 +2305,7 @@ RC.player = (function () {
     poseRide: poseRide,
     posePulled: posePulled,
     knockDown: knockDown,
+    fallFrom: fallFrom, fallOn: fallOn, layFall: layFall,
     /* his figure and its bones, for fist fights (melee.js) */
     get body() { return rig && figure ? { rig: rig, figure: figure } : null; },
     get surrendering() { return !!surrender; },
@@ -2275,6 +2325,8 @@ RC.player = (function () {
     place: place,
     ride: ride,
     unride: unride,
+    board: board,
+    alight: alight,
     loosen: loosen,
     touch: isTouchDevice,
     syncPistolPose: function () {

@@ -2947,6 +2947,7 @@ RC.car = (function () {
   function damageHealth(root, amount, chain) {
     /* another player's car: its own machine says when it breaks */
     if (!(amount > 0) || !root || root.userData.lanGhost) return;
+    amount *= root.userData.armour || 1;
     var e = healthEntry(root, true);
     if (!e || e.state !== 'ok') return;   /* burning and burnt cars take no more */
     e.health = Math.max(0, e.health - amount);
@@ -3020,7 +3021,7 @@ RC.car = (function () {
   function explodeEntry(e) {
     var ps = RC.player && RC.player.state;
     var occupied = ps && ps.car && ps.car.mesh === e.root &&
-      (ps.mode === 'driving' || ps.mode === 'passenger');
+      (ps.mode === 'driving' || ps.mode === 'passenger' || ps.mode === 'tank');
     var position = e.root.getWorldPosition(new THREE.Vector3());
     e.state = 'burnt';
     window.dispatchEvent(new CustomEvent('rc:vehicle-destroyed', {
