@@ -366,6 +366,8 @@ RC.ambulanceJobs = (function () {
   api = {
     state: state,
     update: function (dt, free) {
+      /* on an upright phone its banner stands clear of the ambulance */
+      document.body.classList.toggle('ambulance-call', !/^(none|offer)$/.test(state.phase));
       if (state.phase === 'none' || state.phase === 'offer') {
         if (!free || !inAmbulance()) {
           state.phase = 'none';
