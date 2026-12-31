@@ -375,9 +375,10 @@ RC.player = (function () {
       if (!mesh || !mesh.visible || !mesh.parent) return;
       var p = mesh.position, size = mesh.userData.size;
       if (Math.abs(p.x - pos.x) > 12 || Math.abs(p.z - pos.z) > 12) return;
-      var yaw = mesh.rotation.y;
-      slide(p.x, p.z, Math.cos(yaw), Math.sin(yaw), size ? size.x / 2 : 0.9,
-        size ? size.z / 2 : 2.25, car);
+      var yaw = mesh.rotation.y, lie = RC.vehicleRoll.lie(mesh);
+      var shift = lie ? lie.shift : 0;
+      slide(p.x + Math.cos(yaw) * shift, p.z - Math.sin(yaw) * shift, Math.cos(yaw), Math.sin(yaw),
+        lie ? lie.half : size ? size.x / 2 : 0.9, size ? size.z / 2 : 2.25, car);
     }
     function fleet(v) { vehicle(v.mesh, v); }
     /* The physics index includes parked cars and the mission ambulance.
@@ -828,6 +829,12 @@ RC.player = (function () {
    * place while the real mesh hides (car.js keeps syncing the hidden
    * mesh to the driving state). The twin's lights stay off — it is a
    * parked car. */
+  /* a tipped vehicle's mesh is off to the side of where it stands */
+  function standsAt(mesh) {
+    var b = RC.vehicleRoll.base(mesh);
+    return { x: b ? b.x : mesh.position.x, y: 0, z: b ? b.z : mesh.position.z };
+  }
+
   function preserveOwnCar() {
     if (!ownStanding || !scene || !RC.car || !RC.car.mesh) return;
     if (!RC.models || typeof RC.models.sedan !== 'function') return;
@@ -835,8 +842,10 @@ RC.player = (function () {
     try { twin = RC.models.sedan({}); } catch (e) { twin = null; }
     if (!twin) return;
     twin.name = 'standing-car';
+    var stood = RC.vehicleRoll.base(RC.car.mesh);
     twin.position.copy(RC.car.mesh.position);
     twin.rotation.y = RC.car.mesh.rotation.y;
+    if (stood) twin.position.set(stood.x, 0, stood.z);
     twin.traverse(function (o) {
       if (o.isLight) { o.visible = false; o.intensity = 0; }
       if (o.isMesh && o.material && o.material.emissive &&
@@ -845,6 +854,7 @@ RC.player = (function () {
       }
     });
     scene.add(twin);
+    RC.vehicleRoll.move(RC.car.mesh, twin);      /* lying as he left it */
     props.push({ mesh: twin, kind: 'own' });
     ownStanding = false;
     RC.car.mesh.visible = false;
@@ -956,7 +966,10 @@ RC.player = (function () {
       /* re-entering his own car where he left it: the standing twin
          steps aside and the real mesh takes over at the same pose */
       var twin = c.prop.mesh;
-      var tx = twin.position.x, tz = twin.position.z, th = twin.rotation.y;
+      var stood = RC.vehicleRoll.base(twin);
+      var tx = stood ? stood.x : twin.position.x, tz = stood ? stood.z : twin.position.z;
+      var th = twin.rotation.y;
+      RC.vehicleRoll.move(twin, RC.car.mesh);
       removeProp(c.prop);
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: tx, y: 0, z: tz }, th);
@@ -1047,8 +1060,7 @@ RC.player = (function () {
       if (scene) scene.add(pmesh);   /* removeProp took it out of the scene */
       preserveOwnCar();
       if (RC.car && typeof RC.car.reset === 'function') {
-        RC.car.reset({ x: pmesh.position.x, y: 0, z: pmesh.position.z },
-          pmesh.rotation.y);
+        RC.car.reset(standsAt(pmesh), pmesh.rotation.y);
       }
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: pmesh, entry: pentry };
@@ -1067,8 +1079,7 @@ RC.player = (function () {
       if (scene) scene.add(tmesh);   /* removeProp took it out of the scene */
       preserveOwnCar();
       if (RC.car && typeof RC.car.reset === 'function') {
-        RC.car.reset({ x: tmesh.position.x, y: 0, z: tmesh.position.z },
-          tmesh.rotation.y);
+        RC.car.reset(standsAt(tmesh), tmesh.rotation.y);
       }
       state.mode = 'driving';
       state.car = { kind: 'traffic', mesh: tmesh };
@@ -1135,6 +1146,10 @@ RC.player = (function () {
     var cx = car && car.pos ? car.pos.x : state.pos.x;
     var cz = car && car.pos ? car.pos.z : state.pos.z;
     var h = car ? car.heading : state.heading;
+    /* out of a car that lies over: beside the body, not inside it */
+    var lie = RC.vehicleRoll.lie((state.car && state.car.mesh) || RC.car.mesh);
+    var out = lie ? lie.half + 0.6 : EXIT_SIDE;
+    var mid = lie ? lie.off : 0;
     if (car && car.pos && RC.car && typeof RC.car.reset === 'function') {
       /* leave the car parked cleanly where it stands: stopped, at
          idle, wheels straight, so the HUD reads zero beside it */
@@ -1170,7 +1185,8 @@ RC.player = (function () {
     if (!state.pos) state.pos = new THREE.Vector3();
     /* out on the driver's side, or on the other when a wall is there */
     var door = (side === 1 ? [1, -1] : [-1, 1]).map(function (s) {
-      var spot = { x: cx + s * Math.cos(h) * EXIT_SIDE, z: cz - s * Math.sin(h) * EXIT_SIDE };
+      var x = mid + s * out;
+      var spot = { x: cx + Math.cos(h) * x, z: cz - Math.sin(h) * x };
       var free = { x: spot.x, z: spot.z };
       stopAtWalls({ x: cx, z: cz }, free);
       free.off = Math.hypot(free.x - spot.x, free.z - spot.z);
