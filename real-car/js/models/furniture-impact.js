@@ -277,6 +277,14 @@ RC.furnitureImpact = (function () {
     return false;
   }
 
+  /* A blast higher than the ceiling: the floor above or the roof is in
+     the way, unless that part of the house has come down. */
+  function covered(home, inside, from, x, z) {
+    if (from.y <= inside.userData.floorY + inside.userData.height) return false;
+    var at = home.shell.localToWorld(new THREE.Vector3(x, 0, z));
+    return !(RC.buildingDamage && RC.buildingDamage.fallenAt(home.shell, at.x, at.z));
+  }
+
   function blast(point, radius, joules) {
     if (!RC.homes) return;
     RC.homes.list.forEach(function (home) {
@@ -290,9 +298,11 @@ RC.furnitureImpact = (function () {
         if (!KINDS[p.name]) return;
         var s = state(inside, i) || { dx: 0, dz: 0 };
         var x = rest(p).x + s.dx, z = rest(p).z + s.dz;
-        var dx = x - from.x, dz = z - from.z, d = Math.hypot(dx, dz);
-        if (d >= radius || shielded(home, list, from, { x: x, z: z })) return;
-        shove(home, inside, i, dx / (d || 1), dz / (d || 1), joules * (1 - d / radius) * TAKE);
+        var dx = x - from.x, dz = z - from.z, flat = Math.hypot(dx, dz);
+        var d = Math.hypot(flat, from.y - inside.userData.floorY - 0.5);
+        if (d >= radius || covered(home, inside, from, x, z) ||
+            shielded(home, list, from, { x: x, z: z })) return;
+        shove(home, inside, i, dx / (flat || 1), dz / (flat || 1), joules * (1 - d / radius) * TAKE);
       });
     });
   }
