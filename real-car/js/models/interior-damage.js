@@ -221,20 +221,19 @@ RC.models.interiorDamage = (function () {
      something has gone further and must be cut anew. */
   var SMALL = 0.08;
   function follow(done) {
-    var was = done.bare.attributes.position, b = was.array;
-    function far(a, o, v) {
-      var dx = b[v] - a[o], dy = b[v + 1] - a[o + 1], dz = b[v + 2] - a[o + 2];
+    var was = done.bare.attributes.position, b = was.array, at = done.at;
+    /* measured from where it was cut: many small shoves add up */
+    function far(v) {
+      var dx = b[v] - at[v], dy = b[v + 1] - at[v + 1], dz = b[v + 2] - at[v + 2];
       return dx * dx + dy * dy + dz * dz > SMALL * SMALL;
     }
-    if (done.geo === done.bare) {      /* nothing cut out of it: already drawn */
-      for (var k = 0; k < b.length; k += 3) if (far(done.at, k, k)) return false;
-    } else {
+    for (var k = 0; k < b.length; k += 3) if (far(k)) return false;
+    if (done.geo !== done.bare) {      /* else it is what is drawn already */
       var from = done.geo.userData.from, now = done.geo.attributes.position, a = now.array;
       if (!from) return false;
       for (var n = 0; n < from.length; n++) {
         var v = from[n] * 3, o = n * 3;
         if (v < 0) continue;
-        if (far(a, o, v)) return false;
         a[o] = b[v]; a[o + 1] = b[v + 1]; a[o + 2] = b[v + 2];
       }
       now.needsUpdate = true;
@@ -275,7 +274,7 @@ RC.models.interiorDamage = (function () {
         mesh.geometry = geo;
         mesh.userData.holed = done = { key: key, geo: geo, bare: bare,
           moved: bare.attributes.position.version,
-          at: geo === bare ? bare.attributes.position.array.slice() : null };
+          at: bare.attributes.position.array.slice() };
       });
       return true;
     }
