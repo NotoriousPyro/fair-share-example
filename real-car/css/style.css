@@ -209,10 +209,12 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 .hud-btn:active { background: #294b64; }
 
 /* Minimap */
+/* The satnav stands bottom right in every mode: this is the only rule
+   that places it. (Opened, minimap3d.js places it over the view.) */
 .minimap {
   position: absolute;
-  right: 12px;
-  bottom: 12px;
+  right: calc(env(safe-area-inset-right, 0px) + 8px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 4px);
   width: 300px;
   padding: 8px;
 }
@@ -526,10 +528,7 @@ body:has(#cheats-panel:not([hidden])) #launcher-line { display: none !important;
     font-size: 13px;
   }
   .dealership-choice-row { padding: 4px 2px; }
-  /* Keep the map out of the right-hand Camera/Mute/Pause/Enter/Fire
-     column. This compact top-left position ends above the stars and
-     mission pill, leaving the centered road and car visible. */
-  .minimap { left: 8px; right: auto; top: 4px; bottom: auto; width: 132px; padding: 4px; }
+  .minimap { width: 132px; padding: 4px; }
   .minimap-title { margin-bottom: 2px; font-size: 7px; }
   .minimap-canvas { width: 116px; height: 74px; }
   .touch { padding: 0; }
@@ -624,21 +623,7 @@ body:has(#cheats-panel:not([hidden])) #launcher-line { display: none !important;
   .readout { gap: 2px; box-shadow: 0 0 0 2px var(--readout-bg); }
   .gear { font-size: 16px; }
   .gear-label { font-size: 8px; }
-  .minimap {
-    /* short landscape: the right column is fully packed (Camera/Mute/
-       Pause/Enter/Fire buttons above the pedals) and the top center is
-       the road ahead, so the map sits top left - right of the Reload/
-       Buy buttons (hud.js placeActionButtons: left 14px, 44px wide,
-       tops 42 and 90) and below the stars; the hud root is
-       pointer-events:none, so it never blocks a drag */
-    left: 66px;
-    right: auto;
-    top: 44px;
-    bottom: auto;
-    transform: none;
-    width: 146px;
-    padding: 4px;
-  }
+  .minimap { width: 146px; padding: 4px; }
   .minimap-title { font-size: 7px; margin-bottom: 2px; }
   .minimap-canvas { width: 136px; height: 74px; }
   /* inputMap puts the Handbrake/Horn row at y 51-58%, but the dash is
@@ -759,13 +744,6 @@ body.on-foot .walk-stick { display: flex; }
   pointer-events: none;
 }
 
-/* On foot on desktop the map moves up clear of the car he just left
-   (it stood under the bottom-right map at 1280x720); coarse pointers
-   and short screens keep their own layout blocks above. */
-@media (min-width: 761px) and (min-height: 501px) and (pointer: fine) {
-  body.on-foot .minimap { top: 110px; bottom: auto; }
-}
-
 /* Aim reticle (hud.js builds #reticle and toggles body.aiming from
    RC.weapons.state.aiming): a small crosshair at the road-view center —
    the exact line fire() shoots down while aiming. pointer-events none:
@@ -782,6 +760,24 @@ body.on-foot .walk-stick { display: flex; }
   pointer-events: none;
 }
 body.aiming #reticle { display: block; }
+/* Through the rifle's scope: black all round, under the HUD (z 10). */
+body.scoped::before {
+  content: '';
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 82vmin;
+  height: 82vmin;
+  margin: -41vmin 0 0 -41vmin;
+  border-radius: 50%;
+  box-shadow: inset 0 0 6vmin rgba(0, 0, 0, 0.9), 0 0 0 200vmax rgba(2, 3, 4, 0.96);
+  background:
+    linear-gradient(#050505, #050505) center / 100% 1px no-repeat,
+    linear-gradient(#050505, #050505) center / 1px 100% no-repeat;
+  z-index: 9;
+  pointer-events: none;
+}
+body.scoped .ret-tick { display: none; }
 .ret-tick {
   position: absolute;
   background: rgba(255, 255, 255, 0.95);
@@ -812,15 +808,12 @@ body.aiming #reticle { display: block; }
 /* Leave the dresser and the player's hands clear while browsing a home.
    Phones already keep a small map in the upper left. */
 @media (min-width: 761px) and (pointer: fine) {
-  body.inside-home .minimap {
-    top: 12px; left: 12px; right: auto; bottom: auto;
-    width: 184px; padding: 6px;
-  }
+  body.inside-home .minimap { width: 184px; padding: 6px; }
   body.inside-home .minimap-canvas { width: 172px; height: 100px; }
 }
 body.inside-home .burglary-msg {
   top: auto;
-  left: auto; right: 12px; bottom: 12px;
+  left: auto; right: 212px; bottom: 12px;
   transform: none;
 }
 body.inside-home .hud > .shop-msg { top: 25%; }
@@ -1013,6 +1006,17 @@ body.touch-ui #btn-brake, body.touch-ui #btn-gas {
   top: auto !important; bottom: 4px !important;
   height: max(44px, calc(20vh - 8px)) !important;
 }
+/* the four share the width left of the satnav in the bottom right corner */
+body.touch-ui { --pedal: calc((100vw - 140px - env(safe-area-inset-right, 0px)) / 4); }
+@media (max-width: 359px) {
+  body.touch-ui { --pedal: calc((100vw - 126px - env(safe-area-inset-right, 0px)) / 4); }
+}
+body.touch-ui #btn-left, body.touch-ui #btn-right,
+body.touch-ui #btn-brake, body.touch-ui #btn-gas { width: var(--pedal) !important; }
+body.touch-ui #btn-left { left: 4px !important; }
+body.touch-ui #btn-right { left: calc(8px + var(--pedal)) !important; }
+body.touch-ui #btn-brake { left: calc(16px + 2 * var(--pedal)) !important; }
+body.touch-ui #btn-gas { left: calc(20px + 3 * var(--pedal)) !important; }
 body.touch-ui #walk-stick {
   top: auto !important; bottom: 2px !important; left: 4px !important;
   width: calc(20vh - 4px) !important; height: calc(20vh - 4px) !important;
@@ -1026,13 +1030,12 @@ body.touch-ui:not(.dealership-open):not(.cockpit-view) #btn-handbrake {
    pedals: the right thumb slides up to it in the middle of a turn. */
 body.touch-ui:not(.on-foot) #hud #btn-handbrake,
 body.touch-ui:not(.on-foot):not(.dealership-open):not(.cockpit-view) #btn-handbrake {
-  left: auto !important; right: calc(25% - 38px) !important;
+  left: calc(18px + 3 * var(--pedal) - 52px) !important; right: auto !important;
   width: 104px !important; height: 52px !important;
 }
 /* readouts */
-body.touch-ui .hud .minimap { left: 4px; top: 4px; right: auto; bottom: auto; width: 132px; padding: 4px; }
+body.touch-ui .hud .minimap { width: 132px; padding: 4px; }
 body.touch-ui .hud .minimap-canvas { width: 116px; height: 56px; }
-body.touch-ui.on-foot .hud .minimap { top: 4px; bottom: auto; }
 body.touch-ui .hud .dash {
   zoom: 0.75; left: 5px !important; top: calc((20vh + 4px) / 0.75) !important; bottom: auto !important;
   transform: none !important; flex-direction: column; align-items: flex-start;
@@ -1040,24 +1043,34 @@ body.touch-ui .hud .dash {
 }
 body.touch-ui .dash .speedo { width: 80px; height: 80px; flex: none; }
 @media (orientation: portrait) {
-  body.touch-ui .hud .stars { left: 140px; right: 60px; padding: 3px 4px; gap: 1px; font-size: 10px; overflow: hidden; }
-  body.touch-ui .hud .objective { top: 52px !important; left: 140px !important; right: 4px !important; bottom: auto; transform: none !important; max-width: none; font-size: 11px; padding: 4px 6px; }
+  body.touch-ui .hud .stars { left: 4px; right: 60px; padding: 3px 4px; gap: 1px; font-size: 10px; overflow: hidden; }
+  body.touch-ui .hud .objective { top: 52px !important; left: 4px !important; right: 4px !important; bottom: auto; transform: none !important; max-width: none; font-size: 11px; padding: 4px 6px; }
 }
 /* a phone held sideways is too low for map and readouts one under the
    other: the readouts make a row beside the map, the mission under them */
 @media (orientation: landscape) {
   body.touch-ui .hud .dash {
-    left: calc(142px / 0.75) !important; top: calc(4px / 0.75) !important;
+    left: calc(5px / 0.75) !important; top: calc(4px / 0.75) !important;
     flex-direction: row; align-items: center; gap: 8px; max-width: none;
   }
   body.touch-ui .hud .stars { right: 62px; padding: 3px 4px; gap: 1px; font-size: 10px; max-width: 150px; }
-  body.touch-ui .hud .objective { top: 72px !important; left: 142px !important; right: 62px !important; bottom: auto; transform: none !important; max-width: none; font-size: 11px; padding: 3px 6px; }
+  body.touch-ui .hud .objective { top: 72px !important; left: 4px !important; right: 62px !important; bottom: auto; transform: none !important; max-width: none; font-size: 11px; padding: 3px 6px; }
+}
+/* a low phone held sideways: the side column would reach down to the
+   satnav, so Fire and Buy stand beside Aim and Exit */
+@media (orientation: landscape) and (max-height: 500px) {
+  body.touch-ui #btn-fire, body.touch-ui.on-foot #btn-fire { top: calc(20vh + 4px) !important; right: 64px !important; }
+  body.touch-ui #btn-buy, body.touch-ui.on-foot #btn-buy { top: calc(20vh + 62px) !important; right: 64px !important; }
 }
 /* narrower still the row folds into a column: the mission starts under it */
 @media (orientation: landscape) and (max-width: 600px) {
   body.touch-ui .hud .objective { top: 82px !important; }
 }
-body.touch-ui .combat-choice { position: fixed; zoom: 1.34; left: auto; right: 3px; bottom: 3px; top: auto; }
+body.touch-ui .combat-choice { position: fixed; zoom: 1.34; left: auto; right: 3px; bottom: calc(170px / 1.34); top: auto; }
+/* held sideways there is room beside the satnav, under the side column */
+@media (orientation: landscape) {
+  body.touch-ui .combat-choice { right: calc(120px / 1.34); bottom: 3px; }
+}
 body.more-open #hud { z-index: 13; }
 
 /* Local invitations stay in the paused game. */
@@ -1158,8 +1171,17 @@ body .hud .stars .star { flex: 0 0 17px; width: 17px; height: 17px; }
 .weapon-wheel button.pointed img { filter: drop-shadow(0 0 3px #07131e); }
 .weapon-wheel span { left: 50%; top: 50%; padding: 12px 14px; border-radius: 50%; font-size: 13px; background: #0b1525cc; }
 .weapon-wheel span.pointed { background: #ffd54a; color: #07131e; }
+@media (max-width: 600px), (max-height: 500px) {
+  .weapon-wheel button { width: 86px; min-height: 76px; }
+  .weapon-wheel button img { width: 32px; height: 32px; }
+}
 
-/* Round satnav inside the health ring */
+/* Round satnav inside the health ring. Its caption stands on top of it and
+   wraps upwards, so a long place name moves nothing and is read whole. */
+body:not(.map-open) .minimap.panel button.minimap-title {
+  position: absolute; right: 2px; bottom: 100%; margin: 0;
+  width: max-content; max-width: 112px; white-space: normal; text-align: right; line-height: 1.3;
+}
 .minimap.panel { background: none; border: 0; box-shadow: none; backdrop-filter: none; }
 .minimap .minimap-title { text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 3px #000, 0 0 3px #000; opacity: 1; }
 body:not(.map-open) .minimap .minimap-canvas { border-radius: 50%; margin: 9px auto 10px; }
@@ -1175,3 +1197,12 @@ body.map-open .health-ring { display: none; }
 body.map-open .health-value { left: 50% !important; top: 14px !important; z-index: 2; }
 @keyframes health-low { from { opacity: 0.35; } to { opacity: 1; } }
 #btn-weapon { touch-action: none; }  /* a held finger slides to a weapon */
+
+/* low phone: the launcher hint stands over the Handbrake, not on it */
+@media (max-height: 430px) {
+  body.touch-ui:not(.on-foot) #launcher-line { bottom: calc(20vh + 60px); max-width: calc(100% - 140px); }
+}
+
+/* The opened map has the screen: no hint or side button lies over it. */
+body.map-open :is(#launcher-line, #job-line, #garage-toast, .shop-msg,
+  #player-enter-exit, #btn-fire, #btn-aim, #btn-buy, #btn-reload, #btn-handbrake) { visibility: hidden !important; }
