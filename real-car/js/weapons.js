@@ -1639,6 +1639,7 @@ RC.weapons = (function () {
       }
       var k = HEAVY[s.kind];
       if (ps.mode !== 'foot' || RC.player.down || carried[s.kind] >= k.cap ||
+          Math.abs(ps.pos.y - s.mesh.position.y) > 1.5 ||
           Math.hypot(ps.pos.x - s.mesh.position.x, ps.pos.z - s.mesh.position.z) > 1.3) return;
       carried[s.kind] = Math.min(k.cap, carried[s.kind] + k.give);
       s.wait = 60;
