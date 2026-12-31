@@ -95,6 +95,7 @@ RC.app = (function () {
         RC.arrest.warmUp(view);
         RC.models.patientStretcher.warmUp(view);
       });
+      warmUpPlayView(RC.core.warmShadows);
     }
   }
 
@@ -456,6 +457,7 @@ RC.app = (function () {
       arrestWarmed = true;
       RC.arrest.warmUp(RC.camera.camera);
       RC.models.patientStretcher.warmUp(RC.camera.camera);
+      RC.core.warmShadows(RC.camera.camera);
     }
     buildChaseShaders();
     RC.hud.update(RC.car.state);
