@@ -780,7 +780,8 @@ RC.car = (function () {
     if (level) return [];      /* the drawn levels share the building's own box */
     if (o.ruinStamp !== stamp) {
       o.ruinStamp = stamp;
-      o.ruin = damage.footprint(o.obj).map(function (b) {
+      var stands = damage.footprint(o.obj);    /* null: hurt, no bay down yet */
+      o.ruin = stands && stands.map(function (b) {
         var at = o.obj.localToWorld(new THREE.Vector3(b.x, 0, b.z));
         return { x: at.x, z: at.z, cos: o.cos, sin: o.sin, hx: b.hx, hz: b.hz,
           bound: Math.hypot(b.hx, b.hz) + CAR_AXLE + CAR_RADIUS + 1, obj: o.obj };
