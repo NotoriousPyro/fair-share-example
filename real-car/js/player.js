@@ -968,8 +968,9 @@ RC.player = (function () {
         RC.car.reset({ x: at.x, y: 0, z: at.z }, at.h);
       }
       /* a bought car is legal property — only a stolen parked car
-         reports the theft (dealership.js flags its entries owned) */
-      if (!e.owned) report('carTheft', { parkedCar: true, x: at.x, z: at.z });
+         reports the theft (dealership.js flags its entries owned; the
+         hospital's standby ambulance is there to be taken) */
+      if (!e.owned && !e.standby) report('carTheft', { parkedCar: true, x: at.x, z: at.z });
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: dyn || mesh, entry: e };
       showFigure(false);
