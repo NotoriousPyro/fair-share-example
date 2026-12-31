@@ -595,6 +595,12 @@
       var day = new Float32Array(n * 3), lamp = new Float32Array(n * 3), pol = new Float32Array(n);
       var idx = new Uint32Array(m), v = 0, e = 0;
       sets[name].forEach(function (p) {
+        if (p.bedding) {
+          var bed = p.bedding;
+          if (bed.first === undefined) { bed.first = v; bed.start = e; }
+          bed.count = v + p.pos.length / 3 - bed.first;
+          bed.end = e + p.idx.length;
+        }
         pos.set(p.pos, v * 3); nor.set(p.nor, v * 3); uv.set(p.uv, v * 2);
         /* Make the room usable before the light bake finishes. These
            views let us fill in the final colours without rebuilding it. */
@@ -974,19 +980,26 @@
       if (o.soft) s.box(w + 0.02, 0.5, 0.08, 0, 0.5, 0.09, cloth(o.soft, 0.035, 0.012));
       s.box(w + 0.06, 0.16, L, 0, 0.14, 0.06 + L / 2, wood(css));
       [-1, 1].forEach(function (a) { [0.15, L - 0.05].forEach(function (z) { s.box(0.07, 0.14, 0.07, a * (w / 2 - 0.06), 0, z, wood(css)); }); });
-      s.box(w, 0.24, L - 0.04, 0, 0.3, 0.08 + L / 2, cloth('#f1eee7', 0.06));
+      /* A footprint needs several vertices across it. Keep the bedding
+         together in the fabric batch, separate from the headboard. */
+      var first = s.parts.length;
+      function bedding(css, r, puff) { return mix(cloth(css, r, puff), { seg: 0.09 }); }
+      s.box(w, 0.24, L - 0.04, 0, 0.3, 0.08 + L / 2, bedding('#f1eee7', 0.06));
       /* the quilt hangs over the sides and foot */
-      s.box(w + 0.09, 0.2, L * 0.66, 0, 0.375, 0.13 + L * 0.665, cloth(q, 0.07, 0.03));
-      s.box(w + 0.1, 0.035, 0.26, 0, 0.555, 0.13 + L * 0.36, cloth('#f4f1ea', 0.015, 0.012));
-      s.box(w + 0.11, 0.03, 0.5, 0, 0.575, L * 0.83, cloth(o.throw || '#c9a26a', 0.012, 0.012));
+      s.box(w + 0.09, 0.2, L * 0.66, 0, 0.375, 0.13 + L * 0.665, bedding(q, 0.07, 0.03));
+      s.box(w + 0.1, 0.035, 0.26, 0, 0.555, 0.13 + L * 0.36, bedding('#f4f1ea', 0.015, 0.012));
+      s.box(w + 0.11, 0.03, 0.5, 0, 0.575, L * 0.83, bedding(o.throw || '#c9a26a', 0.012, 0.012));
       [-1, 1].forEach(function (a) {
         if (w < 1.2 && a > 0) return;
         var x = w < 1.2 ? 0 : a * w / 4;
         s.add(roundBox(w < 1.2 ? w * 0.75 : w / 2 - 0.08, 0.15, 0.44, 0.06, 0.05), x, 0.62, 0.34, mix(cloth('#f6f4ee'), { rx: 0.3 }));
-        s.add(roundBox(w < 1.2 ? w * 0.6 : w / 2 - 0.2, 0.11, 0.34, 0.05, 0.05), x, 0.67, 0.53, mix(cloth(o.pillow || q), { rx: 0.75 }));
+        s.add(roundBox(w < 1.2 ? w * 0.6 : w / 2 - 0.2, 0.11, 0.34, 0.05, 0.05), x, 0.76, 0.365, mix(cloth(o.pillow || q), { rx: 0.35 }));
       });
       s.solid(w + 0.1, L + 0.1, 0.6, 0, L / 2 + 0.05);
       s.support(w, L - 0.04, 0.575, 0, 0.08 + L / 2);     /* the quilt */
+      var bed = s.supports[s.supports.length - 1];
+      bed.collider = s.colliders[s.colliders.length - 1];
+      for (var i = first; i < s.parts.length; i++) s.parts[i].bedding = bed;
     },
     nightstand: function (s, o) {
       var css = o.css || WALNUT;
@@ -1354,6 +1367,107 @@
   };
   F.mirrorWall = function (s, o) { F.mirror(s, 0, 1.6, 0.02, 0.6, 0.8, o.css); };
 
+  /* All homes share one reflection buffer. Keep the painted glass behind
+     it for views through a doorway and for cameras outside the bedroom. */
+  var reflection, lastGlass, reflectedAt;
+  function borrowRoom(view, scene, home) {
+    view.background = scene.background;
+    view.children.push(home);
+    scene.children.forEach(function (o) {
+      if (o.isLight || o.userData.ownPlayer) view.children.push(o);
+    });
+  }
+
+  /* Prepare the offscreen shader variants with the first furnished home,
+     before the player can reach its bedroom. */
+  function warmMirror(renderer, home) {
+    if (reflection.ready || !renderer || !RC.core.scene) return;
+    var view = reflection.scene, target = renderer.getRenderTarget();
+    borrowRoom(view, RC.core.scene, home);
+    try {
+      renderer.setRenderTarget(reflection.target);
+      renderer.compile(view, reflection.camera);
+      reflection.ready = true;
+    } finally {
+      renderer.setRenderTarget(target);
+      view.children.length = 0;
+    }
+  }
+
+  function dresserGlass(home, item) {
+    if (!reflection) {
+      var scale = RC.core && RC.core.weak ? 1 : 2;
+      reflection = {
+        target: new THREE.WebGLRenderTarget(156 * scale, 192 * scale),
+        camera: new THREE.PerspectiveCamera(),
+        scene: new THREE.Scene()
+      };
+      reflection.scene.matrixWorldAutoUpdate = false;
+      reflection.target.texture.repeat.x = -1;
+      reflection.target.texture.offset.x = 1;
+    }
+    var w = 0.78, h = 0.96;
+    var mat = new THREE.MeshBasicMaterial({ color: 0xe5edef, map: reflection.target.texture,
+      transparent: true, depthWrite: false });
+    var glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    glass.name = 'dresser-glass';
+    glass.rotation.y = item[3] * PI / 2;
+    glass.position.set(item[1], home.userData.floorY + 1.42, item[2]);
+    glass.translateZ(0.036);
+    home.add(glass);
+    var eye = new THREE.Vector3(), rooms = home.userData.rooms;
+    var room = roomAt(rooms, item[1], item[2]);
+
+    glass.onBeforeRender = function (renderer, scene, camera) {
+      mat.opacity = 0;
+      var active = RC.homes && RC.homes.active;
+      if (!active || active.inside !== home || camera !== RC.camera.camera) return;
+      home.worldToLocal(eye.copy(RC.player.state.pos));
+      if (roomAt(rooms, eye.x, eye.z) !== room) return;
+      glass.worldToLocal(camera.getWorldPosition(eye));
+      if (eye.z < 0.02) return;
+      mat.opacity = 1;
+      var now = performance.now(), weak = RC.core.weak;
+      if (glass === lastGlass && now - reflectedAt < 1000 / (weak ? 10 : 30)) return;
+      /* The four edges of the glass define an off-centre near plane.
+         Looking back into the room reverses the camera's horizontal axis. */
+      var cam = reflection.camera, view = reflection.scene;
+      cam.position.copy(eye);
+      cam.position.z *= -1;
+      glass.localToWorld(cam.position);
+      glass.getWorldQuaternion(cam.quaternion);
+      cam.rotateY(PI);
+      cam.near = eye.z;
+      cam.far = eye.z + 18;
+      cam.projectionMatrix.makePerspective(eye.x - w / 2, eye.x + w / 2,
+        h / 2 - eye.y, -h / 2 - eye.y, cam.near, cam.far);
+      cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+
+      /* Borrow the already positioned objects without reparenting them.
+         No street, traffic, shadow pass or recursive mirror. */
+      borrowRoom(view, scene, home);
+      var target = renderer.getRenderTarget(), shadows = renderer.shadowMap;
+      var auto = shadows.autoUpdate, due = shadows.needsUpdate;
+      glass.visible = false;
+      shadows.autoUpdate = shadows.needsUpdate = false;
+      try {
+        renderer.setRenderTarget(reflection.target);
+        /* glass writes no depth: without this the old depth is not cleared */
+        renderer.state.buffers.depth.setMask(true);
+        renderer.clear();
+        renderer.render(view, cam);
+        lastGlass = glass;
+        reflectedAt = now;
+      } finally {
+        renderer.setRenderTarget(target);
+        shadows.autoUpdate = auto;
+        shadows.needsUpdate = due;
+        glass.visible = true;
+        view.children.length = 0;
+      }
+    };
+  }
+
   /* pieces that lie on a worktop are called with a height, not options */
   function place(s, item) {
     var name = item[0], o = item[4] || {};
@@ -1616,6 +1730,10 @@
       doors: s.doors,
       supports: s.supports
     };
+    look.items.forEach(function (item) {
+      if (item[0] === 'dresser') dresserGlass(g, item);
+    });
+    if (reflection) warmMirror(renderer, g);
     if (background) yield g;
     yield* lightRooms(s.parts, rooms, background);
     s.parts.forEach(function (p) {

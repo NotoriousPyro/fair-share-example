@@ -458,6 +458,8 @@ RC.arrest = (function () {
       return;
     }
     if (!run || choices.hidden || (e.code !== 'KeyF' && e.code !== 'KeyX')) return;
+    /* beside a police car he can take, F takes it */
+    if (e.code === 'KeyF' && RC.player.atFreeCruiser()) return;
     e.preventDefault();
     e.stopImmediatePropagation();  /* F must not also switch vehicles */
     if (!e.repeat) choose(e.code === 'KeyF' ? 'comply' : 'resist');
@@ -946,6 +948,7 @@ RC.arrest = (function () {
     if (r.leftArm && r.rightArm) r.leftArm.rotation.z = r.rightArm.rotation.z = 0;
     r.choice = null;
     r.still = 0;
+    r.kept.getaways = (r.kept.getaways || 0) + 1;
     /* Out of his hands: his own weight carries him on, or down. */
     r.loose = live();
     if (r.loose) body.release();
@@ -985,7 +988,8 @@ RC.arrest = (function () {
       return;
     }
     if (target.distanceTo(pos) > GOT_AWAY) {
-      r.kept = { order: 0, door: r.kept.door, side: r.kept.side, pull: 0, hold: 0, cuff: 0 };
+      r.kept = { order: 0, door: r.kept.door, side: r.kept.side, pull: 0, hold: 0, cuff: 0,
+        getaways: r.kept.getaways };
     }
     if (r.loose) {
       moveBody(r, dt);
@@ -1020,7 +1024,9 @@ RC.arrest = (function () {
     if (threat || RC.player.down) return;
     /* Only after a getaway, walk back to the parked patrol car. */
     if (r.walker && target.distanceTo(pos) > 6.5) return clear();
-    if (!r.walker && target.distanceTo(r.cruiser.position) > 20) {
+    /* twice shaken off, he does not leave his car for a third try */
+    var leash = r.kept.getaways > 1 ? 8 : 20;
+    if (!r.walker && target.distanceTo(r.cruiser.position) > leash) {
       var door = r.cruiser.position.clone().add(offset(r.cruiser.rotation.y, r.out * 1.48, 0.19));
       r.path = approach(pos.clone(), door, r.walls, r.cruiser, car.pos, car.heading, 0.92, 2.24);
       if (r.path) {
@@ -1437,6 +1443,11 @@ RC.arrest = (function () {
 
   /* The player takes the cruiser of this arrest: it ends, and the answer is
      where its officer stands, or null while he is still inside. */
+  /* Where the officer of this arrest stands, if he is that car's and is out. */
+  function officerOf(source) {
+    return run && run.source === source && officer.visible ? officer.position : null;
+  }
+
   function leave(source) {
     if (!run || run.source !== source) return null;
     var at = officer.visible ? officer.position.clone() : null;
@@ -1445,6 +1456,9 @@ RC.arrest = (function () {
   }
 
   return { warmUp: warmUp, start: start, unpose: unpose, update: update, clear: clear, leave: leave,
+    officerOf: officerOf,
+    get source() { return run ? run.source : null; },
+    get approachingOfficer() { return run && run.foot && run.phase === 'walk' ? officer : null; },
     setPaused: function (paused) {
       panel.hidden = paused || !!(RC.struggleControls && RC.struggleControls.active) ||
         run.phase === 'return' || run.phase === 'board' ||

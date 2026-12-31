@@ -125,6 +125,7 @@ RC.fightPoses = (function () {
     };
     f.stop = function () {
       f.restore();
+      if (rig.fists) rig.fists(0, 0);
       move = null; cut = 0; up = false; raise = 0; recoil = 1; joltBack = joltOver = 0;
       f.busy = false; f.contact = null;
     };
@@ -182,7 +183,10 @@ RC.fightPoses = (function () {
       joltOver += (over * jolt - joltOver) * follow;
       jolt = Math.hypot(joltBack, joltOver);
       if (jolt < 0.002) jolt = 0;
-      if (!m && raise <= 0 && !jolt) return;
+      if (!m && raise <= 0 && !jolt) {
+        if (rig.fists) rig.fists(0, 0);
+        return;
+      }
 
       held.forEach(function (h) { h.p.copy(h.b.position); h.q.copy(h.b.quaternion); });
       holding = true;
@@ -194,6 +198,7 @@ RC.fightPoses = (function () {
       }
 
       var ready = Math.max(raise, m ? weight : 0);
+      if (rig.fists) rig.fists(ready, ready);   /* only a change moves the skin */
       if (ready > 0) {
         [-1, 1].forEach(function (s) { arm(s, GUARD, ready); });
         rig.spine.rotation.x -= 0.1 * ready;          /* chin down behind the hands */

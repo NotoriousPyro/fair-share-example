@@ -389,12 +389,20 @@ RC.models.patientStretcher = (function () {
       owned.forEach(function (o) { o.dispose(); });
     }
 
+    /* where things are now, in the cot's own frame: the middle of the
+       board and its underside, the frame, and how far the cot has slid in */
+    function where() {
+      return { board: bed.position.x, under: bed.position.y, frame: height,
+        travel: sled.position.z, shown: sled.visible, bumper: -BEHIND };
+    }
+
     transfer(1);
     return {
       root: root,
       transfer: transfer,
       dock: dock,
       load: load,
+      where: where,
       handover: function (t) { load(1 - clamp01(t)); },
       dispose: dispose
     };

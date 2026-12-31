@@ -238,7 +238,7 @@ RC.app = (function () {
   }
 
   function buildMenu() {
-    menuEl = el('div', 'overlay menu');
+    menuEl = el('div', 'overlay menu preparing');
     menuEl.id = 'menu';
     var box = el('div', 'menu-box');
     box.appendChild(el('h1', 'title', 'Real Car'));
@@ -326,6 +326,7 @@ RC.app = (function () {
          there instead of leaving him on foot where he was arrested */
       RC.player.init();
     }
+    if (s === 'busted' || s === 'menu') RC.gangConflicts.reset();
     if (state === 'busted' && s === 'play') RC.weapons.restock();
     var charge = s === 'busted' && state !== 'busted' ? RC.weapons.payFine() : null;
 
@@ -371,6 +372,7 @@ RC.app = (function () {
 
   function startRound() {
     if (RC.impactDebris) RC.impactDebris.clear();
+    if (RC.buildingDamage) RC.buildingDamage.clear();
     holdScene = false;
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
@@ -382,6 +384,8 @@ RC.app = (function () {
     RC.traffic.reset();
     RC.police.reset();
     if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') RC.pedestrians.reset();
+    RC.gangs.reset();
+    RC.gangConflicts.reset();
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
     RC.satnav.stop();
@@ -492,10 +496,12 @@ RC.app = (function () {
       if (RC.burglary) RC.burglary.update(RC.arrest.active ? 0 : dt);
       /* Resolve the trigger before checking the last cuff frame. */
       RC.weapons.update(dt);
+      RC.gangs.update(dt);
       RC.arrest.update(dt);
       if (state === 'busted') return;
       RC.missions.update(dt, RC.car.state);
       RC.jobs.update(dt);
+      RC.gangConflicts.update(dt);
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.car.state);
@@ -557,7 +563,10 @@ RC.app = (function () {
       }
       RC.traffic.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
-      if (shaderQueue && !shaderQueue.length) holdScene = false;
+      if (holdScene && shaderQueue && !shaderQueue.length) {
+        menuEl.classList.remove('preparing');
+        holdScene = false;
+      }
       return !holdScene;       /* false: the loop draws nothing this frame */
     } else if (state === 'passed' || state === 'busted') {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
