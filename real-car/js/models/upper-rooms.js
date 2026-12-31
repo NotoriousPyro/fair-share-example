@@ -38,7 +38,9 @@
     return { part: part, mesh: mesh };
   }
 
-  function build(plan, k) {
+  /* With draw(x, y, z, w, h, d, css, round) nothing is made: draw gets every
+     part instead, standing on y, and the group carries only its data. */
+  function build(plan, k, draw) {
     var stairs = plan.stairs;
     if (!stairs || k < 1 || k >= stairs.levels.length) return null;
     var variant = Number(plan.kind.split(':')[1]), m = variant % 2 ? -1 : 1;
@@ -51,7 +53,7 @@
     /* The eaves have a solid 16 cm soffit across the whole footprint. */
     var H = (next ? next - 0.055 : height - plan.floorY - 0.17) - y;
     var sill = k * pitch - y + pitch / 4, head = sill + pitch * 0.5625;
-    var g = new THREE.Group(), fixed = batch();
+    var g = new THREE.Group(), fixed = draw ? { part: draw } : batch();
     g.name = 'upper-' + plan.kind + '-' + k;
     g.position.y = plan.floorY + y;
     var data = g.userData = {
@@ -160,6 +162,9 @@
       [hinge, hinge + dir * width].forEach(function (z) {
         box(split, 0, z, 0.19, top, 0.045, white);
       });
+      if (draw) {
+        return box(split, 0.015, hinge + dir * width / 2, 0.045, top - 0.03, width - 0.035, white);
+      }
       var panel = batch(), door = new THREE.Group();
       panel.part(m * width / 2, 0.015, 0, width - 0.035, top - 0.03, 0.045, white);
       [0.15, 1.05].forEach(function (y0) {
@@ -282,7 +287,7 @@
         box(desk - 0.56, 0, along + s * 0.2, 0.4, 0.41, 0.05, walnut);
       });
     }
-    g.add(fixed.mesh());
+    if (!draw) g.add(fixed.mesh());
     return g;
   }
 

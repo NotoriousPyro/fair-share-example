@@ -1563,12 +1563,14 @@
       var up = Math.min(zs, hd) - Math.max(zb, zk), down = Math.min(zs, zk) - Math.max(zb, -hd);
       doors.push(up > down ? beside(Math.max(zb, zk), zs, 0.86) : beside(zb, Math.min(zs, zk), 0.86));
     }
-    /* windows a partition would cross stay outside only */
+    /* A window that a partition or the stairs run across, and the light over
+       the front door, are openings without a frame inside. They are listed
+       apart from the windows, as [x, z, width, height, sill above the floor]. */
     var stairs = RC.models.houseStairs.layout({ floorY: STREET_FLOOR,
       outline: [[-w / 2, d / 2], [w / 2, d / 2]] }, m, zk, height);
     var flight = stairs.flights[0];
     var storey = (height - STREET_FLOOR) / Math.max(1, Math.round(height / 3));
-    var windows = [];
+    var windows = [], slots = [], posts = [];
     faces.forEach(function (list) {
       list.forEach(function (f) {
         var alongX = f.face < 2;
@@ -1578,12 +1580,36 @@
           return Math.abs(line - (alongX ? f.z : f.x) * 1) < INSET + 0.02 && f.at - f.w / 2 > a + INSET && f.at + f.w / 2 < b - INSET;
         });
         /* and so does one the stairs run across */
-        if (within && !(f.face === (m > 0 ? 3 : 2) && f.z + f.w / 2 > flight.zTop - 0.1 && f.z - f.w / 2 < flight.zBottom + 0.1)) windows.push([f.x, f.z, Math.round(f.w * 100) / 100, Math.round(storey * 0.5625 * 100) / 100, Math.round(storey * 0.25 * 100) / 100]);
+        var high = Math.round(storey * 0.5625 * 100) / 100, sill = Math.round(storey * 0.25 * 100) / 100;
+        var climbs = f.face === (m > 0 ? 3 : 2) && f.z + f.w / 2 > flight.zTop - 0.1 && f.z - f.w / 2 < flight.zBottom + 0.1;
+        if (within && !climbs) windows.push([f.x, f.z, Math.round(f.w * 100) / 100, high, sill]);
+        else crossed(f, alongX, high, sill);
       });
     });
+    function crossed(f, alongX, high, sill) {
+      var from = f.at - f.w / 2, to = f.at + f.w / 2, parts = [];
+      rooms.forEach(function (r) {
+        var line = alongX ? (f.z > 0 ? r[4] : r[2]) : (f.x > 0 ? r[3] : r[1]);
+        if (Math.abs(line - (alongX ? f.z : f.x)) >= INSET + 0.02) return;
+        var a = Math.max(from, (alongX ? r[1] : r[2]) + INSET), b = Math.min(to, (alongX ? r[3] : r[4]) - INSET);
+        if (b - a > 0.12) parts.push([a, b]);
+      });
+      parts.sort(function (p, q) { return p[0] - q[0]; });
+      function strip(list, a, b) {
+        if (b - a > 0.005) list.push(alongX ? [(a + b) / 2, f.z, b - a, high, sill] : [f.x, (a + b) / 2, b - a, high, sill]);
+      }
+      parts.forEach(function (p) {
+        strip(slots, p[0], p[1]);
+        strip(posts, from, p[0]);
+        from = p[1];
+      });
+      strip(posts, from, to);
+    }
+    if (storey > 2.6) slots.push([0, d / 2, 0.94, Math.round(Math.min(0.34, storey - 2.5) * 100) / 100, 2.24]);
     var plan = {
       kind: kind, floorY: STREET_FLOOR, outline: [[-w / 2, d / 2], [w / 2, d / 2], [w / 2, -d / 2], [-w / 2, -d / 2]],
-      rooms: rooms, front: { x: 0, z: d / 2 }, windows: windows, doors: doors, stairs: stairs
+      rooms: rooms, front: { x: 0, z: d / 2 }, windows: windows, doors: doors, stairs: stairs,
+      slots: slots, posts: posts       /* posts: the end of a partition behind the glass */
     };
     streetPlans[kind] = { plan: plan, look: furnish(plan, variant, m) };
     return plan;
@@ -1681,8 +1707,8 @@
         { a: z0, b: z1, at: function (u, out) { return [x1 - out, u]; }, line: x1, alongX: false };
     }
     function panes(s) {
-      return plan.windows.filter(function (w) {
-        return Math.abs((s.alongX ? w[1] : w[0]) - s.line) < 2 * INSET + 0.05 && (s.alongX ? w[0] : w[1]) > s.a && (s.alongX ? w[0] : w[1]) < s.b;
+      return plan.windows.concat(plan.slots).filter(function (w) {
+        return w[4] < 2 && Math.abs((s.alongX ? w[1] : w[0]) - s.line) < 2 * INSET + 0.05 && (s.alongX ? w[0] : w[1]) > s.a && (s.alongX ? w[0] : w[1]) < s.b;
       }).map(function (w) { return [(s.alongX ? w[0] : w[1]), w[2]]; });
     }
     /* o: wide, deep, tall (not before a window), want (0..1 along the wall) */
@@ -1918,6 +1944,7 @@
   /* a flat field from p along u and v (unit vectors), with holes, cut fine
      enough to carry soft shadows */
   function field(s, p, u, v, lu, lv, holes, o, step) {
+    step = s.coarse || step;
     function cuts(L, a, b) {
       var list = [], n = Math.ceil(L / step), i;
       for (i = 0; i <= n; i++) list.push(i === n ? L : L * i / n);   /* exactly L, or the last strip is lost */
@@ -1945,7 +1972,8 @@
   function* buildRooms(s, plan, look, door) {
     var rooms = [], TRIM = paint('#f3f0e8', 0.3);
     var openings = [];                    /* x, z, width, from, to, type */
-    plan.windows.forEach(function (w) { openings.push({ x: w[0], z: w[1], w: w[2], y0: w[4], y1: w[4] + w[3], type: 'window' }); });
+    plan.windows.forEach(function (w) { openings.push({ x: w[0], z: w[1], w: w[2], y0: w[4], y1: Math.min(w[4] + w[3], CEIL - 0.03), top: w[4] + w[3], type: 'window' }); });
+    (plan.slots || []).forEach(function (w) { openings.push({ x: w[0], z: w[1], w: w[2], y0: w[4], y1: Math.min(w[4] + w[3], CEIL - 0.03), top: w[4] + w[3], type: 'slot' }); });
     plan.doors.forEach(function (d) { openings.push({ x: d[0], z: d[1], w: d[2], y0: 0, y1: d[2] > 1.1 ? 2.25 : 2.05, type: d[2] >= 1 ? 'arch' : 'door' }); });
     /* a leaf swings into the room that comes last in the plan: never into a hall */
     openings.forEach(function (o) {
@@ -1982,7 +2010,7 @@
             });
           });
           s.at(ax, 0, az, turn, function () { frame(s, o, deep, st, room, TRIM, q, behind); });
-          var weight = o.type === 'window' ? 1 : o.type === 'arch' && o.w > 1.1 ? 0.3 : 0;
+          var weight = o.type === 'window' || o.type === 'slot' ? 1 : o.type === 'arch' && o.w > 1.1 ? 0.3 : 0;
           if (!weight) return;
           var area = o.w * (o.y1 - o.y0) * weight, pts = [];
           glass += area;
@@ -2036,6 +2064,11 @@
       room.bright = Math.max(0.55, Math.min(1.25, 0.5 + 5 * glass / (w * d)));
       yield;
     }
+    (plan.posts || []).forEach(function (p) {
+      var side = Math.abs(p[1]) < plan.front.z - 0.01, k = side ? Math.sign(p[0]) : Math.sign(p[1]);
+      s.box(side ? 0.02 : p[2] + 0.02, p[3] + 0.04, side ? p[2] + 0.02 : 0.02, side ? p[0] - k * 0.11 : p[0], p[4] - 0.02,
+        side ? p[1] : p[1] - k * 0.11, mix(TRIM, { noShadow: true }));
+    });
     return rooms;
   }
 
@@ -2043,12 +2076,19 @@
      into the room; the wall is deep thick behind z = 0 */
   function frame(s, o, deep, st, room, TRIM, q, behind) {
     var w = o.w, h = o.y1 - o.y0, t = 0.07, T = mix(TRIM, { noShadow: true });
+    var slot = o.type === 'slot';
+    /* a facade window can reach above the ceiling: the lintel behind it */
+    if (o.top > o.y1 + 0.001) s.box(w + 0.02, o.top - o.y1 + 0.02, 0.012, 0, o.y1, 0.006, T);
     [-1, 1].forEach(function (k) {
-      s.box(t, h + (o.y0 ? t : 0) + t, 0.02, k * (w / 2 + t / 2), o.y0 - (o.y0 ? t : 0), 0.01, T);
+      if (!slot) s.box(t, h + (o.y0 ? t : 0) + t, 0.02, k * (w / 2 + t / 2), o.y0 - (o.y0 ? t : 0), 0.01, T);
       s.box(0.012, h, deep + 0.021, k * (w / 2 - 0.002), o.y0, 0.0105 - deep / 2, T);
     });
-    s.box(w + 2 * t + 0.02, t, 0.024, 0, o.y1, 0.012, T);
+    if (!slot) s.box(w + 2 * t + 0.02, t, 0.024, 0, o.y1, 0.012, T);
     s.box(w, 0.012, deep + 0.025, 0, o.y1 - 0.01, 0.0125 - deep / 2, T);
+    if (slot) {
+      s.box(w, 0.012, deep + 0.025, 0, o.y0 - 0.002, 0.0125 - deep / 2, T);
+      return;
+    }
     if (o.type === 'window') {
       s.box(w + 0.2, 0.03, deep + 0.09, 0, o.y0 - 0.03, 0.045 - deep / 2, mix(T, { r: 0.008 }));
       if (o.w > 0.95 && o.y0 < 0.95 && !st.tiled && !behind) {      /* radiator */
@@ -2056,11 +2096,11 @@
         for (var i = 0, n = Math.floor(w * 0.85 / 0.055); i < n; i++) s.box(0.034, 0.44, 0.02, -w * 0.425 + (i + 0.5) * w * 0.85 / n, 0.15, 0.108, mix(paint('#f3f0e8', 0.4), { noShadow: true }));
       }
       if (st.drape && w > 0.95) {
-        var cw = Math.min(0.42, w * 0.27);
-        s.box(w + 0.7, 0.024, 0.024, 0, o.y1 + 0.17, 0.11, mix(metal('#54483c'), { noShadow: true }));
+        var cw = Math.min(0.42, w * 0.27), rail = Math.min(o.y1 + 0.17, CEIL - 0.08);
+        s.box(w + 0.7, 0.024, 0.024, 0, rail, 0.11, mix(metal('#54483c'), { noShadow: true }));
         [-1, 1].forEach(function (k) {
-          s.ball(0.026, k * (w / 2 + 0.36), o.y1 + 0.182, 0.11, metal('#54483c'));
-          F.drape(s, k * (w / 2 + 0.3 - cw / 2), 0.06, 0.11, cw, o.y1 + 0.12, st.drape);
+          s.ball(0.026, k * (w / 2 + 0.36), rail + 0.012, 0.11, metal('#54483c'));
+          F.drape(s, k * (w / 2 + 0.3 - cw / 2), 0.06, 0.11, cw, rail - 0.05, st.drape);
         });
       } else if (w > 0.6 && !st.tiled) {                 /* roller blind */
         s.box(w - 0.03, 0.05, 0.05, 0, o.y1 - 0.06, -0.06, mix(cloth('#e6dfce', 0.02), { noShadow: true }));
@@ -2101,17 +2141,44 @@
     for (var i = 0; i < 7; i++) s.ball(0.035, x + Math.cos(i * 2.4) * 0.03, y + 0.1 + (i % 3) * 0.022, z + Math.sin(i * 2.4) * 0.025, mix(paint(i % 2 ? '#547f45' : '#3f6b35', 0.1), { sy: 0.7 }));
   };
 
-  function* prepare(kind, background) {
-    var plans = models.buildings.homePlans, plan, look;
+  function planned(kind) {
+    var plans = models.buildings.homePlans;
     if (String(kind).indexOf('street:') === 0) {
-      var p = kind.split(':').map(Number);
-      plan = streetPlan(p[1], p[2], p[3], p[4]);
-      look = streetPlans[kind].look;
-    } else {
-      if (!plans[kind]) kind = 'cottage';
-      plan = plans[kind];
-      look = HOMES[kind];
+      var p = kind.split(':').map(Number), plan = streetPlan(p[1], p[2], p[3], p[4]);
+      return { kind: kind, plan: plan, look: streetPlans[kind].look };
     }
+    if (!plans[kind]) kind = 'cottage';
+    return { kind: kind, plan: plans[kind], look: HOMES[kind] };
+  }
+
+  /* Has a workshop make all of a home's parts; gives the rooms they light. */
+  function* assemble(s, plan, look) {
+    s.lamps = [];
+    var rooms = yield* buildRooms(s, plan, look, { w: 0.96, h: 2.08 });
+    if (plan.stairs) RC.models.houseStairs.build(s, plan.stairs, look, plan.slots);
+    for (var item of look.items) {
+      place(s, item);
+      yield;
+    }
+    s.blockers.forEach(function (b) { roomAt(rooms, (b[0] + b[3]) / 2, (b[2] + b[5]) / 2).blockers.push(b); });
+    s.lamps.forEach(function (l) { roomAt(rooms, l.p[0], l.p[2]).lamps.push(l); });
+    return rooms;
+  }
+
+  /* The same home made at once by another workshop (distant-rooms.js). A
+     home being furnished meanwhile keeps its row of random numbers. */
+  function sketch(kind, s) {
+    var home = planned(kind), was = seed, job, step;
+    seed = 99;
+    job = assemble(s, home.plan, home.look);
+    do { step = job.next(); } while (!step.done);
+    seed = was;
+    return step.value;
+  }
+
+  function* prepare(kind, background) {
+    var home = planned(kind), plan = home.plan, look = home.look;
+    kind = home.kind;
     if (!mapSteps) mapSteps = paintMaps();
     while (!mapSteps.next().done) yield;
     /* Spread first-use canvas uploads over the approach too. */
@@ -2126,16 +2193,7 @@
     }
     seed = 99;
     var s = new Shop();
-    s.lamps = [];
-    var rooms = yield* buildRooms(s, plan, look, { w: 0.96, h: 2.08 });
-    if (plan.stairs) RC.models.houseStairs.build(s, plan.stairs, look);
-    for (var item of look.items) {
-      place(s, item);
-      yield;
-    }
-
-    s.blockers.forEach(function (b) { roomAt(rooms, (b[0] + b[3]) / 2, (b[2] + b[5]) / 2).blockers.push(b); });
-    s.lamps.forEach(function (l) { roomAt(rooms, l.p[0], l.p[2]).lamps.push(l); });
+    var rooms = yield* assemble(s, plan, look);
 
     var g = new THREE.Group(), inner = new THREE.Group();
     g.name = 'home-inside-' + kind;
@@ -2178,8 +2236,7 @@
       delete d.into;
       inner.add(d.object);
     }
-    if (plan.stairs) inner.add(RC.models.houseStairs.shaft(plan.stairs, CEIL));
-    if (plan.stairs && plan.stairs.flights.length) inner.add(RC.models.houseStairs.band(plan.stairs, CEIL));
+    if (plan.stairs && plan.stairs.flights.length) inner.add(RC.models.houseStairs.band(plan.stairs, CEIL, plan.slots));
     /* walls as obstacles: every wall line, less its doorways */
     plan.rooms.forEach(function (r) {
       [[r[1], r[2], r[3], r[2]], [r[1], r[4], r[3], r[4]], [r[1], r[2], r[1], r[4]], [r[3], r[2], r[3], r[4]]].forEach(function (l) {
@@ -2239,6 +2296,12 @@
     prepare: function (kind) { return prepare(kind, true); },
     kinds: Object.keys(HOMES),
     streetPlan: streetPlan,
+    Shop: Shop,
+    sketch: sketch,
+    roomAt: roomAt,
+    light: function (part, rooms) { lightPart(part, rooms, 0, 0, part.pos.length / 3); },
+    night: night,
+    followDay: followDay,
     setNight: function (k) { night.value = k; }
   };
 })();
