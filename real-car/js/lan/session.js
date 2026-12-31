@@ -11,7 +11,7 @@
  *   send(type, data, to) reliable and in order, to everybody (guest: to the
  *                    host) or only to the player `to`
  *   on(type, fn)     fn(data, fromId); only data that passed valid()
- *   motion(data)     unreliable and numbered; newest wins; 'motion' event
+ *   motion(data)     unreliable numbered input to host or snapshot to guests
  *   role             null, 'host' or 'guest'
  *   id               1 for the host, 2 to 4 for guests (the host gives it)
  *   seed             number the host drew, the same for everybody
@@ -45,10 +45,13 @@ RC.lan = (function () {
 
   function number(v, limit) { return typeof v === 'number' && isFinite(v) && Math.abs(v) <= limit; }
 
-  /* x, y, z in metres, h heading in radians, m 1 on foot and 0 driving */
-  function cleanMotion(d) {
-    if (!d || !number(d.x, 1500) || !number(d.y, 100) || !number(d.z, 1500) || !number(d.h, 1e4)) return null;
-    return { x: d.x, y: d.y, z: d.z, h: d.h, m: d.m === 1 ? 1 : 0 };
+  /* Bind snapshot seats to the reliable roster even when the unordered
+     channel delivers an old frame after a guest has been replaced. */
+  function generation(seat) {
+    if (seat === 1) return 0;
+    if (role !== 'host') return mates[seat];
+    var l = links.find(function (link) { return link.id === seat && link.open; });
+    return l && l.g;
   }
 
   /* ---- connections ---- */
@@ -80,10 +83,11 @@ RC.lan = (function () {
   function opened(link) {
     if (link.open || links.indexOf(link) < 0) return;
     link.open = true;
+    if (role === 'host') clearTimeout(link.timer);
     if (role !== 'host') return;
     if (pending === link) pending = null;
-    post(link.ev, { t: 'welcome', id: link.id, seed: seed });
     link.g = ++joinings;
+    post(link.ev, { t: 'welcome', id: link.id, seed: seed, g: link.g });
     links.forEach(function (o) {
       if (o === link || !o.open) return;
       post(o.ev, { t: 'join', id: link.id, g: link.g });
@@ -92,18 +96,19 @@ RC.lan = (function () {
     emit('join', link.id);
   }
 
-  function drop(link) {
+  function drop(link, reason) {
     var at = links.indexOf(link);
     if (at < 0) return;
+    clearTimeout(link.timer);
     links.splice(at, 1);
     if (pending === link) pending = null;
     link.pc.close();
     if (role === 'host') {
-      if (!link.open) return;
+      if (!link.open) return emit('inviteFailed', reason || ISOLATED);
       links.forEach(function (o) { if (o.open) post(o.ev, { t: 'leave', id: link.id }); });
       emit('leave', link.id);
     } else if (role === 'guest') {
-      end(link.open ? 'The host has left the game' : 'Could not connect');
+      end(reason || (id ? 'The host has left the game' : ISOLATED));
     }
   }
 
@@ -115,7 +120,7 @@ RC.lan = (function () {
     links = [];
     mates = {};
     pending = null;
-    old.forEach(function (l) { l.pc.close(); });
+    old.forEach(function (l) { clearTimeout(l.timer); l.pc.close(); });
     if (was) emit('end', reason);
   }
 
@@ -124,6 +129,7 @@ RC.lan = (function () {
     var old = links.slice();
     /* closing at once could lose the goodbye */
     setTimeout(function () { old.forEach(function (l) { l.pc.close(); }); }, 200);
+    old.forEach(function (l) { clearTimeout(l.timer); });
     links = [];
     end('You left the game');
   }
@@ -146,7 +152,7 @@ RC.lan = (function () {
   function motion(data) {
     if (!role) return;
     seq++;
-    others().forEach(function (l) { post(l.mv, { t: 'm', n: seq, id: id, d: data }); });
+    others().forEach(function (l) { if (l.mv.bufferedAmount < 2048) post(l.mv, { t: 'm', n: seq, d: data }); });
   }
 
   function receive(link, label, text) {
@@ -163,26 +169,24 @@ RC.lan = (function () {
     var known = from === 1 || from === 2 || from === 3 || from === 4;
 
     if (label === 'mv') {
-      var d = m.t === 'm' && known && from !== id && cleanMotion(m.d);
-      if (!d || !number(m.n, 1e12)) return;
-      /* another guest: only the one who has that id now */
-      if (!host && from !== 1 && m.g !== mates[from]) return;
-      link.seen = link.seen || {};
-      if (m.n <= (link.seen[from] || 0)) return;   /* overtaken on the way */
-      link.seen[from] = m.n;
-      if (host) others(link).forEach(function (o) { post(o.mv, { t: 'm', n: m.n, id: from, g: link.g, d: d }); });
-      emit('motion', d, from);
+      /* Only the host publishes positions. Never relay a guest's input. */
+      if (!id || m.t !== 'm' || !Number.isSafeInteger(m.n) || m.n <= (link.lastMotion || 0)) return;
+      var d = RC.lanMotion.clean(m.d, host);
+      if (!d) return;
+      link.lastMotion = m.n;
+      emit('motion', d, host ? link.id : 1);
       return;
     }
     if (m.t === 'bye') return drop(link);
     if (!host && m.t === 'welcome' && !id && known && m.id > 1 && number(m.seed, 4294967296)) {
+      clearTimeout(link.timer);
       id = m.id;
       seed = m.seed;
+      mates[id] = m.g;
       return emit('welcome');
     }
     if (!host && (m.t === 'join' || m.t === 'leave') && known && m.id > 1 && m.id !== id) {
       if (m.t === 'join') mates[m.id] = m.g; else delete mates[m.id];
-      if (link.seen) delete link.seen[m.id];   /* a newcomer counts from the start */
       return emit(m.t, m.id);
     }
     var spec = Object.prototype.hasOwnProperty.call(types, m.t) && types[m.t];
@@ -195,20 +199,32 @@ RC.lan = (function () {
 
   /* ---- the codes ---- */
 
-  function encode(pc) {
-    return btoa(JSON.stringify({ game: 'real-car', type: pc.localDescription.type, sdp: pc.localDescription.sdp }));
+  /* Each seat has its own exchange. A late answer must never be
+     applied to another peer's connection, even when a seat is reused. */
+  var EXPIRED = 'Invite expired. Ask the host for a new invite.';
+  var ISOLATED = 'Could not connect. Use the same Wi-Fi without guest isolation, then try a new invite.';
+
+  function deadline(link, ms, reason) {
+    clearTimeout(link.timer);
+    link.timer = setTimeout(function () { drop(link, reason); }, ms);
+  }
+
+  function encode(pc, ticket) {
+    return btoa(JSON.stringify({ game: 'real-car', ticket: ticket, type: pc.localDescription.type, sdp: pc.localDescription.sdp }));
   }
 
   function decode(code, type) {
     var o = null;
     try {
       code = String(code).replace(/\s+/g, '');
-      if (code.length < 9000) o = JSON.parse(atob(code));
+      if (code.length <= 131072) o = JSON.parse(atob(code));
     } catch (e) { /* not a code */ }
     if (!o || o.game !== 'real-car' || o.type !== type || typeof o.sdp !== 'string') {
       throw new Error(type === 'offer' ? 'That is not an invite code' : 'That is not a reply code');
     }
-    return { type: o.type, sdp: o.sdp };
+    if (!o.ticket || typeof o.ticket.id !== 'string' || o.ticket.id.length > 64 ||
+        !number(o.ticket.until, 1e14) || o.ticket.until <= Date.now()) throw new Error(EXPIRED);
+    return o;
   }
 
   /* all addresses in the code, so that one paste each way is enough */
@@ -241,7 +257,7 @@ RC.lan = (function () {
   function invite() {
     return new Promise(function (done) { done(supported()); }).then(function () {
       if (role === 'guest') throw new Error('Only the host can invite');
-      if (pending) drop(pending);
+      if (pending) drop(pending, 'replaced');
       var free = freeId();
       if (!free) throw new Error('The game is full: four players');
       if (!role) {
@@ -252,8 +268,10 @@ RC.lan = (function () {
       var link = pending = { id: free, open: false, since: 0, count: 0 };
       links.push(link);
       var pc = connection(link);
+      link.ticket = { id: crypto.getRandomValues(new Uint32Array(4)).join('-'), until: Date.now() + 300000 };
+      deadline(link, 300000, 'Invite expired. Make a new invite.');
       return pc.createOffer().then(function (o) { return pc.setLocalDescription(o); })
-        .then(function () { return gathered(pc); }).then(function () { return encode(pc); })
+        .then(function () { return gathered(pc); }).then(function () { return encode(pc, link.ticket); })
         .catch(function (e) { drop(link); throw e; });
     });
   }
@@ -263,7 +281,13 @@ RC.lan = (function () {
       if (role !== 'host' || !pending || pending.pc.signalingState !== 'have-local-offer') {
         throw new Error('Make an invite code first');
       }
-      return pending.pc.setRemoteDescription(answer);
+      if (answer.ticket.id !== pending.ticket.id) {
+        throw new Error('That reply belongs to a different invite. Scan or paste the current reply.');
+      }
+      var link = pending;
+      return link.pc.setRemoteDescription(answer).then(function () {
+        if (pending === link) deadline(link, 20000, ISOLATED);
+      });
     });
   }
 
@@ -274,22 +298,28 @@ RC.lan = (function () {
       var link = { id: 1, open: false, since: 0, count: 0 };
       links.push(link);
       var pc = connection(link);
+      deadline(link, Math.min(300000, offer.ticket.until - Date.now()) + 20000, ISOLATED);
+      link.ticket = offer.ticket;
       return pc.setRemoteDescription(offer).then(function () { return pc.createAnswer(); })
         .then(function (a) { return pc.setLocalDescription(a); })
-        .then(function () { return gathered(pc); }).then(function () { return encode(pc); })
+        .then(function () { return gathered(pc); }).then(function () { return encode(pc, offer.ticket); })
         .catch(function (e) { drop(link); throw e; });
     });
   }
 
   return {
     invite: invite, accept: accept, join: join, leave: leave, define: define, send: send, on: on,
-    motion: motion,
+    motion: motion, generation: generation,
+    get expires() {
+      var link = role === 'host' ? pending : links[0];
+      return link && link.ticket ? link.ticket.until : 0;
+    },
     get role() { return role; },
     get id() { return id; },
     get seed() { return seed; },
     get peers() {
       if (role === 'host') return others().map(function (l) { return l.id; });
-      return role === 'guest' && id ? [1].concat(Object.keys(mates).map(Number)) : [];
+      return role === 'guest' && id ? [1].concat(Object.keys(mates).map(Number).filter(function (seat) { return seat !== id; })) : [];
     }
   };
 })();

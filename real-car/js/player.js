@@ -1324,11 +1324,15 @@ RC.player = (function () {
     }
   }
 
-  /* Knocked about by a hit: the body buckles, but a gun in hand stays
-     there and can still be used. */
-  function poseHit(pos, heading, crouch, reach) {
-    poseArrest(pos, heading, crouch, reach, 0);
-    if (rig) poseGrip(0);
+  function otherPose() {
+    return RC.arrest.active || RC.combatInput.unarmed && RC.combatInput.guarding ||
+      climb && climb.active || RC.homes && RC.homes.stairAt(state.pos.x, state.pos.z);
+  }
+
+  function injure(part, dx, dz, severity) {
+    if (state.mode !== 'foot' || fall) return null;
+    var unstable = RC.models.playerInjury.hit(part, dx, dz, severity);
+    return unstable && !otherPose() ? knockDown(dx, dz, 0.1) : null;
   }
 
   /* Astride a motorbike: the same figure that walks, hands on the grips and
@@ -1465,7 +1469,7 @@ RC.player = (function () {
       from.spread = rig.armR.rotation.z;
       BONES.forEach(function (b) { from[b] = rig[b].rotation.x; });
     }
-    var go = Math.min(0.7 + 2.3 * force, throwRoom(dx, dz));
+    var go = Math.max(0, Math.min(0.7 + 2.3 * force, throwRoom(dx, dz)));
     fall = {
       t: 0, keys: [from].concat(front ? FALL_FRONT : FALL_BACK), pose: from,
       yaw: yaw, turn: turnTo(yaw, along), back: turnTo(along, state.heading),
@@ -1498,6 +1502,7 @@ RC.player = (function () {
     while (i < keys.length && keys[i].at <= fall.t) i++;
     if (i === keys.length) {
       footY = groundAt(state.pos.x, state.pos.z);
+      RC.models.playerInjury.reset();
       endFall();
       return;
     }
@@ -1733,7 +1738,7 @@ RC.player = (function () {
     rig.armR.rotation.set(0.04 + rig.armR.rotation.x * 0.28, 0, 0.13);
     /* down low the gun is held up off the ground */
     rig.elbowR.rotation.set(0.32 + 1.25 * (crouch ? crouch.amount : 0), 0, 0);
-    rig.spine.rotation.y += 0.12 * blend;
+    rig.spine.rotation.y += 0.025 * blend;
     rig.spine.rotation.x -= 0.05 * blend;
     var gun = rig.pistol;
     gun.userData.sighted = aiming && raise === 1;
@@ -1742,12 +1747,18 @@ RC.player = (function () {
       var world = rig.spine.getWorldQuaternion(new THREE.Quaternion()).invert();
       var aim = world.multiply(aiming ? RC.camera.aimRotation() :
         figure.getWorldQuaternion(new THREE.Quaternion()));
+      // Let the sights and the shot follow the same recovering wrist.
+      var error = RC.models.playerInjury.aim;
+      if (error && !otherPose()) {
+        var sway = Math.sin(performance.now() * 0.014);
+        aim.multiply(new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(-0.048 * error, 0.034 * error * sway, 0)));
+      }
       var center = new THREE.Vector3(0, rig.armR.position.y, 0);
-      var grip = new THREE.Vector3(0.035, 0.135, -0.49 + kick * 0.045).applyQuaternion(aim).add(center);
-      var support = new THREE.Vector3(-0.055, -0.028, 0.008).applyQuaternion(aim).add(grip);
-      var left = rig.palmR.clone();
-      left.x *= -1;
-      RC.models.characters.reachGrip(rig.armL, rig.elbowL, left, support, -1, blend);
+      var grip = new THREE.Vector3(0.035, 0.135, -0.445 + kick * 0.045).applyQuaternion(aim).add(center);
+      /* Wrap the support fingers around the front of the firing hand. */
+      var support = new THREE.Vector3(-0.051, -0.051, -0.063).applyQuaternion(aim).add(grip);
+      RC.models.characters.reachGrip(rig.armL, rig.elbowL, rig.palmL, support, -1, blend, true);
       RC.models.characters.reachGrip(rig.armR, rig.elbowR, rig.palmR, grip, 1, blend);
       var wrist = rig.armR.quaternion.clone().multiply(rig.elbowR.quaternion).invert().multiply(aim);
       gun.quaternion.slerp(wrist, blend);
@@ -1763,7 +1774,8 @@ RC.player = (function () {
     if (!scene || !state.pos) return;
     if (dt > 0.05) dt = 0.05;
 
-    var injury = RC.models.playerInjury.update(dt, state.heading);
+    var injuryYaw = state.heading;
+    var injury = RC.models.playerInjury.update(dt, injuryYaw);
     if (RC.hospital) RC.hospital.update(scene, state, dt);
     restock(dt);
 
@@ -1877,6 +1889,14 @@ RC.player = (function () {
         }
       }
     }
+    var stair = RC.homes && RC.homes.stairAt(fromX, fromZ);
+    /* One tread per weight transfer. Limit the approach too, including
+       a diagonal strafe or a run arriving at the foot of the stairs. */
+    var stairSpeed = stair && Math.min(0.76, stair.run / 0.34);
+    if (stair) {
+      target = clamp(target, -stairSpeed, stairSpeed);
+      state.running = false;
+    }
     /* he takes it slowly getting on and off a bed, and walking on one */
     if (RC.homes && RC.homes.active && target) {
       var on = groundAt(state.pos.x, state.pos.z), reach = 0.35 * (target < 0 ? -1 : 1);
@@ -1899,6 +1919,7 @@ RC.player = (function () {
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
     else if (state.speed > target) state.speed = Math.max(target, state.speed - accel);
 
+    if (stair) state.speed = clamp(state.speed, -stairSpeed, stairSpeed);
     if (defensive) {
       /* movement relative to the aim line: forward speed along it,
          steer strafes, the stick overrides with its own direction */
@@ -1914,9 +1935,10 @@ RC.player = (function () {
         mvZ = -Math.cos(sa) * state.speed;
       }
       var pace = Math.sqrt(mvX * mvX + mvZ * mvZ);
-      if (pace > RUN_SPEED) {   /* forward and sideways together is no faster */
-        mvX *= RUN_SPEED / pace;
-        mvZ *= RUN_SPEED / pace;
+      var limit = stairSpeed || RUN_SPEED;
+      if (pace > limit) {   /* forward and sideways together is no faster */
+        mvX *= limit / pace;
+        mvZ *= limit / pace;
       }
       state.pos.x = clamp(state.pos.x + mvX * dt, -BOUNDS, BOUNDS);
       state.pos.z = clamp(state.pos.z + mvZ * dt, -BOUNDS, BOUNDS);
@@ -1924,6 +1946,19 @@ RC.player = (function () {
       var fx = -Math.sin(state.heading), fz = -Math.cos(state.heading);
       state.pos.x = clamp(state.pos.x + fx * state.speed * dt, -BOUNDS, BOUNDS);
       state.pos.z = clamp(state.pos.z + fz * state.speed * dt, -BOUNDS, BOUNDS);
+    }
+
+    if (injury && !RC.arrest.active) {
+      // Shorten the loaded stride more than the unloaded one. Scale
+      // the combined input so strafing and the touch stick cannot bypass it.
+      var loaded = walk && walk.feet.some(function (foot) { return foot.down && foot.side === injury.side; });
+      var paceScale = (1 - injury.limp * (loaded ? 0.55 : 0.31)) * (1 - 0.76 * injury.stagger);
+      var shove = stair || guarding || climb && climb.active ? 0 : dt * 0.52;
+      var sin = Math.sin(injuryYaw), cos = Math.cos(injuryYaw);
+      state.pos.x = clamp(fromX + (state.pos.x - fromX) * paceScale +
+        shove * (cos * injury.across - sin * injury.forward), -BOUNDS, BOUNDS);
+      state.pos.z = clamp(fromZ + (state.pos.z - fromZ) * paceScale +
+        shove * (-sin * injury.across - cos * injury.forward), -BOUNDS, BOUNDS);
     }
 
     /* nobody runs doubled up */
@@ -1958,8 +1993,8 @@ RC.player = (function () {
       /* The walk sets every bone from the way he really went (still, face
          to a wall); poseGrip lays the pistol arms over it afterwards. */
       if (crouch) crouch.restore();
+      if (injury && otherPose()) injury = null;
       if (walk) {
-        if (climb && climb.active || guarding || RC.arrest.active) injury = null;
         walk.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt, injury);
         state.steps = walk.landed;
       }
@@ -1969,7 +2004,7 @@ RC.player = (function () {
       if (rig && twist > 0.01) rig.spine.rotation.y = twist;
       if (climb) {
         climb.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt,
-          RC.homes && RC.homes.clearHead);
+          RC.homes && RC.homes.clearHead, stair);
         if (RC.homes) RC.homes.press(dt, climb.active ? climb.feet : []);
       }
       /* state.crouch, .peek and .lean ask for it */
@@ -1981,6 +2016,13 @@ RC.player = (function () {
     if (contactShadow) {
       contactShadow.visible = true;
       contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
+      // As the weight shifts, keep the contact patch under the supporting foot.
+      if (injury && walk && walk.feet[0].down !== walk.feet[1].down) {
+        var planted = walk.feet[0].down ? walk.feet[0] : walk.feet[1];
+        var load = 0.6 * Math.max(injury.limp, injury.stagger);
+        contactShadow.position.x += (planted.x - state.pos.x) * load;
+        contactShadow.position.z += (planted.z - state.pos.z) * load;
+      }
     }
 
     /* Pose the wrist before the camera reads the slide anchors. */
@@ -2004,6 +2046,8 @@ RC.player = (function () {
 
   return {
     init: init,
+    stopAtWalls: stopAtWalls,
+    runSpeed: RUN_SPEED,
     makeContactShadow: makeContactShadow,
     lightFigure: lightFigure,
     sumLamps: sumLamps,
@@ -2014,7 +2058,7 @@ RC.player = (function () {
     reset: reset,
     syncTouchButton: syncTouchButton,
     poseArrest: poseArrest,
-    poseHit: poseHit,
+    injure: injure,
     poseRide: poseRide,
     posePulled: posePulled,
     knockDown: knockDown,
@@ -2034,7 +2078,11 @@ RC.player = (function () {
     loosen: loosen,
     touch: isTouchDevice,
     syncPistolPose: function () {
-      if (state.mode === 'foot' && rig && !fall) { releaseGrip(); poseGrip(0); }
+      if (state.mode === 'foot' && rig && !fall) {
+        releaseGrip();
+        poseGrip(0);
+        if (basePose && !otherPose()) RC.models.playerInjury.pose(rig);
+      }
     },
     hideBody: function (on) {
       if (figure) figure.traverse(function (o) { if (o.isSkinnedMesh) o.visible = !on; });
