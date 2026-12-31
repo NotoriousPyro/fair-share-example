@@ -231,7 +231,7 @@ RC.satnav = (function () {
   }
 
   /* Where p meets the road: straight across, or along its driveway. */
-  function access(p) {
+  function access(p, useDrive) {
     var list = near(p), best = null;
     for (var i = 0; i < list.length && list[i].dist <= list[0].dist + SEARCH; i++) {
       if (clear(p, list[i])) { best = list[i]; break; }
@@ -243,7 +243,7 @@ RC.satnav = (function () {
       var gap = Math.hypot(p.x - on.x, p.z - on.z);
       if (s > 1 && gap <= off) { off = gap; drive = { road: d, on: on, gap: gap }; }
     });
-    if (drive && (!best || best.dist > 12)) {
+    if (drive && (useDrive || !best || best.dist > 12)) {
       var foot = near(drive.road)[0];
       return { link: foot.link, s: foot.s, gap: drive.gap, clear: true,
         lane: [{ x: drive.road.x, z: drive.road.z }, drive.on] };
@@ -361,12 +361,17 @@ RC.satnav = (function () {
       radius: (poi && poi.radius) || t.radius || 0, approach: t.approach || null };
   }
 
+  // The short service drives end within the ordinary road arrival radius.
+  function service(target) {
+    return target.id === 'garage' || target.id === 'dealership';
+  }
+
   function plan(start, target) {
     if (!links && !build()) return { ok: false, reason: 'no-road' };
     var goalAt = resolve(target);
     if (!goalAt) return { ok: false, reason: 'unknown' };
     if (Math.abs(goalAt.x) > EDGE || Math.abs(goalAt.z) > EDGE) return { ok: false, reason: 'outside' };
-    var a = access(start), b = access(goalAt.approach || goalAt);
+    var a = access(start), b = access(goalAt.approach || goalAt, service(goalAt));
     if (!a || !b) return { ok: false, reason: 'no-road' };
     if (!b.clear) return { ok: false, reason: 'no-access' };
     var onDrive = a.lane.length > 0;
@@ -510,8 +515,9 @@ RC.satnav = (function () {
     if (!here) return;
     planned.t += dt;
     var onRoad = follow(here, dt), end = state.route.points[state.route.points.length - 1], t = state.target;
-    if (Math.hypot(here.x - end.x, here.z - end.z) < ARRIVED ||
-        Math.hypot(here.x - t.x, here.z - t.z) < Math.max(t.radius, 6)) {
+    var atEnd = Math.hypot(here.x - end.x, here.z - end.z);
+    var atTarget = Math.hypot(here.x - t.x, here.z - t.z);
+    if (service(t) ? atEnd < 4 : atEnd < ARRIVED || atTarget < Math.max(t.radius, 6)) {
       state.status = 'arrived';
       state.remaining = 0;
       state.next = null;
