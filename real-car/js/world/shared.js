@@ -287,6 +287,7 @@ RC.worldParts.shared = function () {
     var positions = new Float32Array(vTotal * 3);
     var normals = new Float32Array(vTotal * 3);
     var uvs = new Float32Array(vTotal * 2);
+    var colors = items.length && items[0].geo.attributes.color ? new Float32Array(vTotal * 3) : null;
     var indices = new (vTotal > 65535 ? Uint32Array : Uint16Array)(iTotal);
     var ranges = [];
     var v = new THREE.Vector3();
@@ -306,6 +307,7 @@ RC.worldParts.shared = function () {
         v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
         normals[o3] = v.x; normals[o3 + 1] = v.y; normals[o3 + 2] = v.z;
         uvs[o2] = uv.getX(i); uvs[o2 + 1] = uv.getY(i);
+        if (colors) v.fromBufferAttribute(geo.attributes.color, i).toArray(colors, o3);
       }
       var rangeStart = iOff;
       for (var k = 0; k < iCount; k++) {
@@ -323,6 +325,7 @@ RC.worldParts.shared = function () {
     out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    if (colors) out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     out.setIndex(new THREE.BufferAttribute(indices, 1));
     if (ranges.length) out.userData.parkedRanges = ranges;
     return out;

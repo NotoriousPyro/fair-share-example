@@ -227,6 +227,40 @@ RC.worldParts.markings = function (W) {
     for (var i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 1, 0);
   }
 
+  /* Country asphalt is browner than the rest. A ramp turns that colour
+     over its last stretch to the country road it joins, so the two run
+     into one another without a hard edge. */
+  var BLEND_FROM = 45, BLEND_TO = 12;   /* metres from the junction */
+
+  function rampJoins() {
+    var has = {};
+    W.graph.edges.forEach(function (e) {
+      if (e['class'] !== 'ramp' && e['class'] !== 'country') return;
+      [e.a, e.b].forEach(function (id) { (has[id] = has[id] || {})[e['class']] = true; });
+    });
+    return Object.keys(has).filter(function (id) { return has[id].ramp && has[id].country; })
+      .map(function (id) { return W.graph.nodes[id]; });
+  }
+
+  function tintRoad(mesh, cls, joins, country) {
+    var pos = mesh.geometry.attributes.position;
+    var colors = new Float32Array(pos.count * 3);
+    var v = new THREE.Vector3(), c = new THREE.Color();
+    for (var i = 0; i < pos.count; i++) {
+      var k = cls === 'country' ? 1 : 0;
+      if (cls === 'ramp') {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        joins.forEach(function (n) {
+          var t = (BLEND_FROM - Math.hypot(v.x - n.x, v.z - n.z)) / (BLEND_FROM - BLEND_TO);
+          k = Math.max(k, Math.min(1, t));
+        });
+      }
+      c.setRGB(1, 1, 1).lerp(country, k);
+      colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+    }
+    mesh.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
+
   function textureRoads(roadsGroup) {
     var mats = {};
     function roadMat(key, texName, tile, css) {
@@ -248,15 +282,16 @@ RC.worldParts.markings = function (W) {
       mats[key] = m;
       return m;
     }
-    var tints = { street: '#ffffff', country: '#e6ddcc' };
+    var joins = rampJoins(), country = new THREE.Color('#e6ddcc');
     roadsGroup.traverse(function (o) {
       if (!o.isMesh) return;
       var ud = o.userData || {};
       if (ud.kind === 'surface' || ud.kind === 'intersection') {
-        var cls = ud['class'] === 'country' ? 'country' : 'street';
-        o.material = roadMat('road-' + cls, 'asphalt', 8, tints[cls]);
+        o.material = roadMat('road', 'asphalt', 8, '#ffffff');
+        o.material.vertexColors = true;
         planarUV(o, 8);
         flatLit(o);
+        tintRoad(o, ud['class'], joins, country);
       } else if (ud.kind === 'sidewalk') {
         o.material = roadMat('sidewalk', 'sidewalk', 3, '#ffffff');
         planarUV(o, 3);
