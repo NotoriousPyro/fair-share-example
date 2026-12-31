@@ -611,6 +611,18 @@ body.on-foot #btn-horn { display: none; }
 @media (max-width: 760px) and (min-height: 501px) {
   body.on-foot .readout { gap: 1px; }
   body.on-foot .gear { font-size: 14px; line-height: 1.15; }
+  /* What he can take: right of Fire and the ammo, above Aim. */
+  .burglary-msg {
+    left: 94px;
+    right: 8px;
+    top: auto;
+    bottom: 33%;
+    transform: none;
+    width: fit-content;
+    margin-inline: auto;
+    padding: 8px 12px;
+    white-space: pre-line;
+  }
 }
 
 /* On foot the car pedals disappear and one movement stick takes over
