@@ -23,7 +23,8 @@
  * RC.buildingDamage.fallenAt(obj, x, z)  has the bay at (or next to) there
  * RC.buildingDamage.footprint(obj) null while whole, else what still stands
  *   and the large rubble, as [{ x, z, hx, hz }] in the building's own frame
- * RC.buildingDamage.clear() puts everything back. */
+ * RC.buildingDamage.clear() puts everything back.
+ * RC.buildingDamage.version()      changes whenever a footprint does */
 window.RC = window.RC || {};
 RC.buildingDamage = (function () {
   'use strict';
@@ -336,6 +337,7 @@ RC.buildingDamage = (function () {
   var SKIRT = 0.35;             /* m: ground slabs and drives stay */
   var frames = new Map();       /* building -> its bays and walls */
   var falling = [];
+  var changes = 0;              /* counts collapses and repairs */
   var rubbleMaterial = null;
   var ROOMS = ['#c9bca4', '#a9b3a6', '#c2ab9c'];
   var SIDES = [['x0', -1, 0], ['x1', 1, 0], ['z0', 0, -1], ['z1', 0, 1]];
@@ -708,6 +710,7 @@ RC.buildingDamage = (function () {
     buildRuin(f);
     tidy(f);
     body.userData.damageStamp = (body.userData.damageStamp || 0) + 1;
+    changes++;
   }
 
   /* Rubble, broken stumps of wall, and the raw ends of what still stands. */
@@ -929,6 +932,7 @@ RC.buildingDamage = (function () {
       if (f.down) f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
     });
     frames.clear();
+    changes++;
   }
 
   function hit(obj, contact, speed, wallSpot, painted, mass) {
@@ -977,5 +981,6 @@ RC.buildingDamage = (function () {
   }
 
   return { covers: covers, hit: hit, porch: porch, railingGone: railingGone, clear: clear,
-    update: update, fallen: fallen, fallenAt: bayDown, footprint: footprint };
+    update: update, fallen: fallen, fallenAt: bayDown, footprint: footprint,
+    version: function () { return changes; } };
 })();
