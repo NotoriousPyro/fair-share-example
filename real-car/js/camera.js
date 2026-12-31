@@ -819,6 +819,8 @@ RC.camera = (function () {
       outPos.x += Math.cos(carState.heading) * tip.offX;
       outPos.y += tip.offY;
       outPos.z -= Math.sin(carState.heading) * tip.offX;
+      /* lying on the road, the eye still stays clear of it */
+      outPos.y = Math.max(outPos.y, RC.car.groundHeight(outPos.x, outPos.z) + 0.35);
     }
     camera.up.applyEuler(cabin);
     var cp = Math.cos(lookPitch);
