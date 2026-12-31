@@ -331,8 +331,9 @@ RC.pedestrians = (function () {
       o.material.onBeforeCompile = function (shader) {
         shader.uniforms.coatColor = coat;
         shader.uniforms.trouserColor = trousers;
+        RC.models.characters.crispMap(shader);
         shader.fragmentShader = 'uniform vec3 coatColor;\nuniform vec3 trouserColor;\n' +
-          shader.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n' +
+          shader.fragmentShader.replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\n' +
             '#ifdef USE_MAP\n' +
             'vec3 worn = pow(diffuseColor.rgb, vec3(1.0 / 2.2));\n' +
             'float cloth = smoothstep(1.06, 1.18, max(worn.g, worn.b) / max(worn.r, 0.004));\n' +

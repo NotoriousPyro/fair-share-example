@@ -116,15 +116,23 @@ the diffuse (first image) as the colormap and decimates the geometry.
 | `character-dad` | `realistic-human` | https://mint.gg/free-3d-models/realistic-human | 13,488 / 19,602 | 1,327,104 B |
 | `character-dad-seated` | `man-sitting-on-chair` | https://mint.gg/free-3d-models/man-sitting-on-chair | 13,769 / 19,926 | 1,644,208 B |
 | `character-ped-m` | `man-in-casual-clothes` | https://mint.gg/free-3d-models/man-in-casual-clothes | 12,787 / 19,330 | 1,556,244 B |
-| `character-ped-f` | `businesswoman-character` | https://mint.gg/free-3d-models/businesswoman-character | 14,112 / 19,368 | 1,361,328 B |
+| `character-ped-f` | `woman-in-casual-clothes` | https://mint.gg/free-3d-models/woman-in-casual-clothes | 12,500 / 18,646 | 1,565,460 B |
+| `character-driver` | `man-in-varsity-jacket` | https://mint.gg/free-3d-models/man-in-varsity-jacket | 13,245 / 18,928 | 1,469,480 B |
+| `character-officer` | `police-officer` | https://mint.gg/free-3d-models/police-officer | 14,762 / 18,860 | 1,341,560 B |
 
-All four face +Z in glTF convention (toes and face toward +Z), so the pack
+All of them face +Z in glTF convention (toes and face toward +Z), so the pack
 pipeline's standard 180° Y flip emits them facing -Z. The sitting model
 contains no chair mesh — the page description confirms "No chair is
 visible"; it is a seated-pose figure only. Source models are ~1.9 units
 tall centered at Y=0; packed at scale 0.95 (~1.8 m) with vertex-clustering
 decimation to ~2500 triangles and 128px colormaps to stay within the size
 budget.
+
+The driver, the officer and the two walkers are seen from arm's length, so
+they keep more: `tools/prep-character.py` repairs mouth and eyes and paints
+them, `tools/simplify-character.mjs` (meshoptimizer) then reduces the mesh and
+leaves the face alone. Pack the results with `tools/pack-assets.py --append
+--replace`.
 
 ## Backup texture candidates (all CC0, licences checked on source pages)
 
@@ -142,7 +150,7 @@ HTTP 200 on 2026-12-27.
 
 ## Size budget note
 
-The packed total is ~7.0 MB (see ASSETS.md) against the packer's ~5 MB
+The packed total is ~10.6 MB (see ASSETS.md) against the packer's ~5 MB
 soft warning — the warning was already exceeded before the car
 replacement (6.0 MB with the toy kit); the realistic scans add ~1.0 MB
 net. Trimming levers if the budget ever matters: lower the prep

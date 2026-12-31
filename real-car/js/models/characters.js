@@ -196,6 +196,21 @@ RC.models.characters = (function () {
 
   /* Ground-centers the figure, measures userData.size and enables
    * shadows. The packed models already face -Z with their feet at y = 0. */
+  /* The colormap holds many small patches side by side. In its smaller
+   * versions they run into each other, and white specks show along the
+   * seams of dark cloth a few metres away: so read a larger version. */
+  function crispMap(shader) {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',
+      THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D( map, vMapUv, -2.0 )'));
+  }
+
+  function crisp(group) {
+    group.traverse(function (object) {
+      if (object.isMesh && object.material) object.material.onBeforeCompile = crispMap;
+    });
+    return group;
+  }
+
   function packedFigure(modelName, outName) {
     var model = RC.assets.buildModel(modelName);
     var group = new THREE.Group();
@@ -534,7 +549,7 @@ RC.models.characters = (function () {
   function pedestrian(variant) {
     if (packedAvailable()) {
       var i = Math.abs(Math.floor(variant || 0)) % PED_MODELS.length;
-      return packedFigure(PED_MODELS[i], 'pedestrian-' + i);
+      return crisp(packedFigure(PED_MODELS[i], 'pedestrian-' + i));
     }
     return primitiveDad();
   }
@@ -542,11 +557,11 @@ RC.models.characters = (function () {
   /* The driver: a teenager in a college jacket. Null without the packed
    * models, and so is the officer in uniform. */
   function driver() {
-    return packedAvailable() ? packedFigure('character-driver', 'driver') : null;
+    return packedAvailable() ? crisp(packedFigure('character-driver', 'driver')) : null;
   }
 
   function officer() {
-    return packedAvailable() ? packedFigure('character-officer', 'pedestrian-officer') : null;
+    return packedAvailable() ? crisp(packedFigure('character-officer', 'pedestrian-officer')) : null;
   }
 
   function kid(variant, height) {
@@ -607,6 +622,6 @@ RC.models.characters = (function () {
 
   return {
     dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid,
-    driver: driver, officer: officer, skin: skin
+    driver: driver, officer: officer, skin: skin, crispMap: crispMap
   };
 })();
