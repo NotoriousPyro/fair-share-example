@@ -215,7 +215,9 @@ RC.fire = (function () {
     var i = p.i, H = fire.height;
     if (p.kind === 'flame') {
       var tall = H * (i % 2 ? 0.75 : 1.05);
-      p.mesh.position.set((i - (STILL - 1) / 2) * fire.radius, tall * 0.5, i % 2 * 0.2);
+      /* in a ring: in a row they hide behind each other from its end */
+      var at = i / STILL * Math.PI * 2;
+      p.mesh.position.set(Math.cos(at) * fire.radius * 1.8, tall * 0.5, Math.sin(at) * fire.radius * 1.8);
       p.mesh.scale.set(p.s0 * 1.4, tall, 1);
       var m = p.mesh.material;
       m.map = tongue();

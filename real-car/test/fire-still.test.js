@@ -27,5 +27,9 @@ test('with particles off a house fire still has tall flames and smoke above it',
   const smoke = shown.filter(m => m.material.map.image.height !== 128);
   assert.ok(Math.max(...flames.map(top)) > 3, 'flames taller than a man');
   assert.ok(Math.max(...smoke.map(top)) > 10, 'smoke above the roof');
+  for (const axis of ['x', 'z']) {
+    const at = flames.map(m => m.position[axis]);
+    assert.ok(Math.max(...at) - Math.min(...at) > 2, 'wide seen along ' + axis);
+  }
   assert.ok(flames.length + smoke.length <= 12, 'and still cheap');
 });
