@@ -86,7 +86,7 @@ RC.player = (function () {
   var WALL_CUTS = [0.5, 1, 1.5]; /* m above the ground where walls stop him */
   var WALLED = { hospital: 1, shop: 1, blueHouse: 1, station: 1, clinic: 1, house: 1,
     airportHangar: 1, 'airport-terminal': 1, 'control-tower': 1, 'cash-and-carry': 1,
-    barn: 1, silo: 1 };
+    'town-garage': 1, barn: 1, silo: 1 };
   var EXIT_SIDE = 1.3;         /* m, step out to the driver (left) side */
   var KID_HEIGHT = 1.68;       /* m, casting: the player is a teen */
   var BOUNDS = 1150;           /* m, stay within the ground extents */

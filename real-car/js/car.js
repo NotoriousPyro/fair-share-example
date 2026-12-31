@@ -354,7 +354,8 @@ RC.car = (function () {
      remaining street furniture — those stay drive-through as before. */
   var BUILDING_NAMES = {
     hospital: 1, shop: 1, blueHouse: 1, station: 1,
-    airportHangar: 1, clinic: 1, house: 1, home: 1, 'cash-and-carry': 1
+    airportHangar: 1, clinic: 1, house: 1, home: 1, 'cash-and-carry': 1,
+    'garage-wall': 1
   };
   var NATURE_NAMES = {
     barn: 1, silo: 1, fence: 1, rail_stop: 1,
@@ -1202,10 +1203,10 @@ RC.car = (function () {
     return Math.sqrt(Math.max(0, limit * limit - used * used));
   }
 
-  /* Match the concrete pads built by garage.js and dealership.js. */
+  /* Match the concrete pads of models/town-garage.js and dealership.js. */
   function onForecourt(pos) {
     var garage = RC.data.pois && RC.data.pois.garage;
-    return (garage && Math.abs(pos.x - garage.x - 3) <= 3 && Math.abs(pos.z - garage.z) <= 8) ||
+    return (garage && Math.abs(pos.x - garage.x - 3) <= 3 && Math.abs(pos.z - garage.z) <= 10) ||
       (Math.abs(pos.x - 125) <= 19 && Math.abs(pos.z + 200) <= 22);
   }
 

@@ -105,8 +105,8 @@
       radius: 10,
       road: 'x=100',
       side: 'east',
-      building: { x: 114, z: -156 },
-      notes: 'x=100 road east edge; garage at (114,-156), next to the dealership lot at z=-200'
+      building: { x: 115, z: -156 },
+      notes: 'x=100 road east edge; garage at (115,-156), next to the dealership lot at z=-200'
     },
 
     cashAndCarry: {
