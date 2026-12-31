@@ -2477,5 +2477,5 @@ RC.pedestrians = (function () {
     registerBody: registerBody, restPoses: REST_POSES, blast: blast,
     bailOut: bailOut, roomAhead: roomAhead, near: near, lyingOnRoad: lyingOnRoad, handsUp: handsUp,
     hail: hail, waiting: waiting, there: there, walkTo: walkTo, release: release,
-    board: board, alight: alight };
+    board: board, alight: alight, dress: dress };
 })();
