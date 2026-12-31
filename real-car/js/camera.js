@@ -217,7 +217,33 @@ RC.camera = (function () {
   function chaseHeight() {
     if (!onFoot()) return driveHeight(curDist);
     var k = roomShare();
-    return FOOT_HEIGHT + ((indoors() ? roomHeight() : FOOT_HEIGHT) - FOOT_HEIGHT) * k;
+    var height = FOOT_HEIGHT + ((indoors() ? roomHeight() : FOOT_HEIGHT) - FOOT_HEIGHT) * k;
+    /* in a doorway the camera stays under the lintel */
+    return height - Math.max(0, height - DOOR_HEIGHT) * inDoorway();
+  }
+
+  var DOOR_HEIGHT = 1.9, DOOR_ROOM = 1.5, DOOR_DIST = 2;
+  var doorSwing = 0;       /* rad the orbit stands aside from the door posts */
+  function inDoorway() {
+    return onFoot() && RC.homes ? RC.homes.threshold(RC.player.state.pos) : 0;
+  }
+  /* Across a doorway the posts would press the camera into his neck: swing
+     it to the nearest side that has room, the one it is on first. */
+  function besideDoor(pos, dt) {
+    var want = 0;
+    if (inDoorway() > 0) {
+      var side = doorSwing < 0 ? -1 : 1, best = 0;
+      for (var i = 0; i <= 24; i++) {
+        var off = (i % 2 ? side : -side) * Math.ceil(i / 2) * 0.13;
+        var room = RC.homes.cameraRoom(pos, Math.sin(camAngle + off), Math.cos(camAngle + off), DOOR_ROOM + 0.4);
+        var away = RC.homes.fromFront(pos.x + Math.sin(camAngle + off) * DOOR_ROOM,
+          pos.z + Math.cos(camAngle + off) * DOOR_ROOM);
+        var score = Math.min(room, DOOR_ROOM) + Math.min(away, 0.8);
+        if (score > best) { best = score; want = off; }
+        if (room >= DOOR_ROOM && away >= 0.8) { want = off; break; }
+      }
+    }
+    doorSwing += (want - doorSwing) * (1 - Math.exp(-dt * 7));
   }
 
   /* Meshes near the car that the obstacle ray may hit, rebuilt now and
@@ -335,6 +361,7 @@ RC.camera = (function () {
       /* the walls of the homes are known as boxes: exact, and without a ray
          through all the furniture */
       if (indoors()) d += (ROOM_DIST - d) * roomShare();
+      d -= Math.max(0, d - DOOR_DIST) * inDoorway();
       var clear = RC.homes.cameraRoom(carState.pos, Math.sin(camAngleNow),
         Math.cos(camAngleNow), d + 0.2) - 0.2;
       if (indoors() || clear < d) return Math.max(0.35, clear);
@@ -441,7 +468,7 @@ RC.camera = (function () {
     /* Lead along the ORBIT angle, not the car heading: the look point then
        stays on the camera-to-car ray, so dragging orbits the view around
        the vehicle's middle instead of swinging the car off centre. */
-    var a = camAngle === null ? carState.heading : camAngle;
+    var a = camAngle === null ? carState.heading : camAngle + doorSwing;
     var lead = LEAD * Math.max(0, Math.cos(lookYaw));
     /* squeezed against a wall indoors: aim at him, not past him */
     if (indoors()) lead *= clamp((curDist - 0.6) / 1.5, 0, 1);
@@ -468,7 +495,9 @@ RC.camera = (function () {
     var driving = !onFoot();
     var clear = driving ? clearDistance(carState, camAngle) : 0;
     var inHouse = driving && houseBlocks;
-    var want = driving ? clear : obstacleLimitedDistance(carState, camAngle);
+    if (driving) doorSwing = 0;
+    else besideDoor(carState.pos, dt);
+    var want = driving ? clear : obstacleLimitedDistance(carState, camAngle + doorSwing);
     if (driving && houseCandidates.length) {
       /* start to come in before the camera is there: for a wall it swings
          towards, and for one the car backs up to */
@@ -514,9 +543,9 @@ RC.camera = (function () {
 
   function placeChase(carState, outPos) {
     outPos.set(
-      carState.pos.x + Math.sin(camAngle) * curDist,
+      carState.pos.x + Math.sin(camAngle + doorSwing) * curDist,
       carState.pos.y + chaseHeight(),
-      carState.pos.z + Math.cos(camAngle) * curDist
+      carState.pos.z + Math.cos(camAngle + doorSwing) * curDist
     );
   }
 

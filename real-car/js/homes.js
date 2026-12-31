@@ -12,6 +12,7 @@
  *                    changes pos. He walks through the doorway himself
  *   depth(pos)       0 outside and on the threshold, 1 well inside: for the
  *                    camera to change over without a jump
+ *   threshold(pos)   1 in an open doorway, 0 away from it
  *   floorAt(x, z)    height of a floor, porch or doorstep there, or null
  *   cameraRoom(pos, x, z, far)   clear metres from him towards x, z, at most
  *                    far, before a wall of the room or of a home beside him;
@@ -198,6 +199,21 @@ RC.homes = (function () {
       ease((Math.abs(at.x - active.front.x) - 0.6) / 0.8));
   }
 
+  /* 1 in an open doorway, 0 a step away from it */
+  function threshold(pos) {
+    var home = active || nearest(pos.x, pos.z, 12);
+    if (!home || door(home).angle < 0.3) return 0;
+    var at = toHome(home, pos.x, pos.z);
+    if (Math.abs(at.x - home.front.x) > 0.7) return 0;
+    return Math.max(0, Math.min(1, (1 - Math.abs(at.z - home.front.z)) / 0.4));
+  }
+
+  /* m from the house front, where a camera would look along the wall */
+  function fromFront(x, z) {
+    var home = active || nearest(x, z, 12);
+    return home ? Math.abs(toHome(home, x, z).z - home.front.z) : Infinity;
+  }
+
   function clear() {
     list.forEach(function (home) {
       door(home).angle = 0;
@@ -371,7 +387,7 @@ RC.homes = (function () {
 
   return {
     add: add, list: list, action: action, move: move, floorAt: floorAt,
-    cameraRoom: cameraRoom, depth: depth, update: update, clear: clear,
+    cameraRoom: cameraRoom, depth: depth, threshold: threshold, fromFront: fromFront, update: update, clear: clear,
     get active() { return active; }
   };
 })();
