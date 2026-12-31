@@ -3434,10 +3434,7 @@ RC.police = (function () {
         (gh ? RC.car.groundHeight(best.x, best.z) : 0) + 1.3,
         best.z + ddz / dl * 1.1);
     }
-    if (RC.weapons.policeShot(origin, subject, best.mesh || best.root) &&
-        typeof RC.weapons.playerShotHarm === 'function') {
-      RC.weapons.playerShotHarm();
-    }
+    RC.weapons.policeShot(origin, subject, best.mesh || best.root);
   }
 
   /* ---------------- officers who lost their cruiser ---------------- */

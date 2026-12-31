@@ -75,7 +75,15 @@ RC.models.playerInjury = (function () {
   /* Applied once after the walk and pistol grip have set the arms. */
   function pose(rig) {
     var spine = rig.spine.rotation;
-    spine.x -= 0.29 * api.forward + (region === 'torso' ? 0.23 : 0.09) * api.stagger;
+    // Follow the blow first, then fold as he catches his weight.
+    var chest = region === 'torso';
+    var brace = Math.min(1, age / 0.36) * api.stagger;
+    spine.x -= (chest ? 0.43 : 0.29) * api.forward + (chest ? 0.23 : 0.09) * brace;
+    if (chest) {
+      rig.armL.rotation.z -= 0.24 * api.stagger;
+      rig.armR.rotation.z += 0.24 * api.stagger;
+      rig.elbowL.rotation.x += 0.36 * brace;
+    }
     spine.z += 0.13 * api.side * api.limp - 0.22 * api.across;
     spine.y += 0.27 * api.across + (region === 'torso' ? 0.18 * api.forward : 0) +
       armSide * (0.34 * api.forward - 0.2 * api.stagger);
