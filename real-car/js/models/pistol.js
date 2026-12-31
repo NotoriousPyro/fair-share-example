@@ -2,11 +2,11 @@
  * with the camera's orientation (-Z forward). Call userData.setAspect
  * on resize. userData.muzzle is the barrel tip; show userData.flash
  * only during the shot. Pass held=true for the bare pistol at the
- * rig attachment point, without a second hand or camera offsets. */
+ * rig attachment point. Set closedHand for a fully wrapped player grip. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 
-RC.models.pistol = function (aspect, held) {
+RC.models.pistol = function (aspect, held, closedHand) {
   'use strict';
 
   var root = new THREE.Group();
@@ -100,7 +100,7 @@ RC.models.pistol = function (aspect, held) {
   box(steel, 17, 7, 56, 0, -60, -66);
   box(0x87919e, 9, 22, 6, 0, -40, -66, -0.3);
 
-  if (held) {
+  if (held && !closedHand) {
     /* The rig supplies the palm. Close the fingers around the grip. */
     for (var n = 0; n < 3; n++) {
       oval(skin, 26 - n, 10, 17, -5, -68 - n * 18, -28 + n * 4);
@@ -109,13 +109,14 @@ RC.models.pistol = function (aspect, held) {
   } else {
     /* Right palm behind the grip, thumb down its left face, index
        extended along the frame and three fingers curled round the front. */
-    oval(skin, 32, 49, 31, 13, -77, 11, -0.25, 0, 0.18);
+    // Extend the heel into the skinned wrist in third person.
+    oval(skin, 32, 49, closedHand ? 42 : 31, 13, -77, 11, -0.25, 0, 0.18);
     oval(warm, 23, 42, 25, -9, -72, 11, -0.21, 0, -0.24);
     joint(warm, [-9, -67, 14], [-21, -42, -6], 18, 13);
     joint(warm, [-21, -42, -6], [-22, -28, -33], 13, 10);
     oval(0xe9b8a8, 1.6, 6, 9, -31, -28, -30, -0.19);
     joint(skin, [22, -59, 5], [24, -26, -38], 18, 11);
-    joint(warm, [24, -26, -38], [20, -23, -99], 11, 8);
+    joint(warm, [24, -26, -38], [20, -23, closedHand ? -88 : -99], 11, 8);
     for (var finger = 0; finger < 3; finger++) {
       var y = -70 - finger * 18, z = -32 + finger * 4;
       joint(skin, [22, y, 5], [21, y, z - 9], 14, 10);
@@ -123,6 +124,8 @@ RC.models.pistol = function (aspect, held) {
       joint(warm, [-15, y, z - 13], [-22, y, z + 8], 10, 9);
       joint(warm, [-22, y, z + 8], [-21, y + 2, z + 26], 9, 9);
     }
+  }
+  if (!held) {
     /* Bare wrist tapers into the palm and widens towards the elbow. */
     var profileArm = [
       new THREE.Vector2(51, -260), new THREE.Vector2(38, -120),
