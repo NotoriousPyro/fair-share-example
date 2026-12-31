@@ -306,6 +306,7 @@ RC.app = (function () {
          there instead of leaving him on foot where he was arrested */
       RC.player.init();
     }
+    if (state === 'busted' && s === 'play') RC.weapons.restock();
 
     state = s;
     if (RC.arrest.active) {

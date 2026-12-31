@@ -128,7 +128,8 @@ RC.worldParts.signals = function (W) {
         var record = {
           head: head, light: light,
           x: head.position.x, z: head.position.z,
-          staticMesh: head.children[0], lampMeshes: {}
+          staticMesh: head.children[0], lampMeshes: {},
+          node: id, ux: ux, uz: uz
         };
         head.children.forEach(function (mesh) {
           ['red', 'yellow', 'green'].forEach(function (color) {
@@ -140,17 +141,55 @@ RC.worldParts.signals = function (W) {
         records.push(record);
       }
     }
-    trafficLightBatch = makeTrafficLightBatch(records);
+    trafficLightBatch = makeTrafficLightBatch(records, farHeads(records));
     if (trafficLightBatch) W.root.add(trafficLightBatch.group);
     updateLamps();
   }
 
-  /* One static draw plus on/off draws per lens color. Factory heads stay
+  var FAR_HEIGHT = 4.5;     /* m, middle of the low head beyond the junction */
+
+  /* At the stop line the head over the lane is above the windshield. So
+     every approach has a second one, low on a pole across the junction: on
+     the right where a pole stands there, else on the left. */
+  function farHeads(records) {
+    var heads = [];
+    if (!RC.models.farSignal) return heads;
+    records.forEach(function (approach) {
+      var nd = W.graph.nodes[approach.node], pole = null, side = 0;
+      records.forEach(function (r) {
+        if (r.node !== approach.node) return;
+        var x = r.x - nd.x, z = r.z - nd.z;
+        if (x * approach.ux + z * approach.uz < 2) return;
+        var right = x * -approach.uz + z * approach.ux;
+        if (pole && right < side) return;
+        pole = r;
+        side = right;
+      });
+      if (!pole) return;
+      var head = RC.models.farSignal(null);
+      head.position.set(pole.x, FAR_HEIGHT, pole.z);
+      head.rotation.y = Math.atan2(-approach.ux, -approach.uz);
+      head.updateMatrixWorld(true);
+      heads.push({
+        head: head, light: approach.light, x: pole.x, z: pole.z, far: true,
+        staticMesh: head.children[0],
+        lampMeshes: {
+          red: head.getObjectByName('signal-red'),
+          yellow: head.getObjectByName('signal-yellow'),
+          green: head.getObjectByName('signal-green')
+        }
+      });
+    });
+    return heads;
+  }
+
+  /* One static draw for the masts and one for the low heads plus on/off draws per lens color. Factory heads stay
      detached as matrix and state records; visible instances are packed
      per part so distance and frustum culling keep their old behavior. */
-  function makeTrafficLightBatch(records) {
+  function makeTrafficLightBatch(records, farRecords) {
     if (!records.length) return null;
     var first = records[0];
+    records = records.concat(farRecords);
     var group = new THREE.Group();
     group.name = 'trafficLight-batches';
     var all = [];
@@ -172,6 +211,9 @@ RC.worldParts.signals = function (W) {
       return mesh;
     }
     var staticBatch = add('trafficLight-static', first.staticMesh, first.staticMesh.material);
+    /* car.js takes 'trafficLight-static' for the posts it can hit */
+    var farBatch = farRecords.length ?
+      add('farSignal-static', farRecords[0].staticMesh, farRecords[0].staticMesh.material) : null;
     var lamps = {};
     ['red', 'yellow', 'green'].forEach(function (color) {
       var template = first.lampMeshes[color];
@@ -185,7 +227,7 @@ RC.worldParts.signals = function (W) {
       };
     });
     return {
-      group: group, records: records, static: staticBatch, lamps: lamps, all: all,
+      group: group, records: records, static: staticBatch, farStatic: farBatch, lamps: lamps, all: all,
       colors: ['red', 'yellow', 'green'],
       frustum: new THREE.Frustum(), projection: new THREE.Matrix4(),
       worldMatrix: new THREE.Matrix4(), sphere: new THREE.Sphere()
@@ -217,6 +259,8 @@ RC.worldParts.signals = function (W) {
     batch.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     batch.frustum.setFromProjectionMatrix(batch.projection);
     for (var i = 0; i < batch.all.length; i++) batch.all[i].userData.next = 0;
+    /* m; a low head is for the driver at its own junction */
+    var farReach = RC.core && RC.core.weak ? 80 : 200;
     var far = W.scene && W.scene.fog ? W.scene.fog.far : 0;
     for (var r = 0; r < batch.records.length; r++) {
       var record = batch.records[r];
@@ -227,8 +271,10 @@ RC.worldParts.signals = function (W) {
         var limit = far + 20;
         if (dx * dx + dz * dz >= limit * limit) continue;
       }
-      if (near || trafficPartVisible(batch, batch.static, record.staticMesh.matrixWorld)) {
-        pushTrafficInstance(batch.static, record.staticMesh.matrixWorld);
+      if (record.far && dx * dx + dz * dz > farReach * farReach) continue;
+      var body = record.far ? batch.farStatic : batch.static;
+      if (near || trafficPartVisible(batch, body, record.staticMesh.matrixWorld)) {
+        pushTrafficInstance(body, record.staticMesh.matrixWorld);
       }
       for (var c = 0; c < 3; c++) {
         var color = batch.colors[c];

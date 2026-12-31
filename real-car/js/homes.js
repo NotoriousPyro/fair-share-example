@@ -3,24 +3,24 @@
  * RC.homes = {
  *   add(id, kind, shell)   placement.js hands in each house it has set down;
  *                    id is "x,z" of the place, the same after a reload
- *   list             [{ id, kind, shell, inside }], inside is null until the
- *                    first visit
+ *   list             [{ id, kind, shell, inside }], inside is null until
+ *                    preparation finishes
  *   active           the one he is in, or null
- *   busy             true while the picture is dark between street and room
+ *   busy             true while passing through the door
  *   action(pos)      what the enter key does here: { text, hint, run } or null
  *   move(from, pos)  keeps a step out of walls and furniture; changes pos.
  *                    Walking out through the front door leaves the house
  *   floorAt(x, z)    height of a floor, porch or doorstep there, or null
  *   cameraRoom(pos, x, z, far)   clear metres from him towards x, z, at most
  *                    far, before a wall of the room or of a home beside him
- *   update()         once a frame, for the hint line
+ *   update()         once a frame, for nearby rooms and the hint line
  *   clear()          back to nobody indoors, at every round start
  * }
  *
  * The house stays standing while he is inside: its walls and panes face
  * outward only, so from a room one sees the street through the windows. The
- * furnished inside (models/interiors.js) is built on the first visit and
- * kept. player.js asks all of this; burglary.js lets him take things. */
+ * furnished inside (models/interiors.js) is prepared on approach and
+ * kept. player.js asks all of this and burglary.js lets him take things. */
 window.RC = window.RC || {};
 RC.homes = (function () {
   'use strict';
@@ -35,6 +35,7 @@ RC.homes = (function () {
   var list = [];
   var active = null;
   var timer = 0;
+  var preparing = null, entering = null;
   var curtain = null, hintEl = null;
   var ray = null;
 
@@ -70,8 +71,53 @@ RC.homes = (function () {
     } catch (e) { /* a broken sound never blocks a door */ }
   }
 
-  /* The picture goes dark while he passes the door; the first visit also
-     builds the rooms in that time. */
+  /* Advance one nearby house per frame. Discard unfinished geometry only
+     when switching houses. Completed rooms keep their lighting jobs. */
+  function prepare(home) {
+    if (!home.job && home.inside) return;
+    if (preparing && preparing !== home && !preparing.inside) {
+      preparing.job.return();
+      preparing.job = null;
+    }
+    preparing = home;
+    if (!home.job) home.job = RC.models.interiors.prepare(home.kind);
+    var end = performance.now() + 3;
+    do {
+      var step = home.job.next();
+      if (step.done) {
+        preparing = home.job = null;
+        return;
+      }
+      if (step.value === true) return;  /* waiting on the lighting worker */
+      if (step.value) {
+        var inside = home.inside = step.value;
+        inside.visible = false;
+        inside.position.copy(home.shell.position);
+        inside.rotation.copy(home.shell.rotation);
+        home.shell.parent.add(inside);
+        inside.updateMatrixWorld(true);
+        return;   /* open with basic lighting before starting the bake */
+      }
+    } while (performance.now() < end);
+  }
+
+  /* A software frame can take hundreds of milliseconds. Yield to input
+     between slices without requiring another render for every slice. */
+  function prepareEntry(home) {
+    if (entering !== home || home.inside || (RC.app && RC.app.getState() !== 'play')) return;
+    prepare(home);
+    if (!home.inside) setTimeout(prepareEntry, 0, home);
+  }
+
+  function enter(home) {
+    if (!home.inside) {
+      entering = home;
+      setTimeout(prepareEntry, 0, home);
+      return;
+    }
+    pass(function () { goIn(home); });
+  }
+
   function pass(run) {
     if (timer) return;
     if (!curtain) {
@@ -94,13 +140,6 @@ RC.homes = (function () {
   }
 
   function goIn(home) {
-    if (!home.inside) {
-      home.inside = RC.models.interiors.home(home.kind);
-      home.inside.position.copy(home.shell.position);
-      home.inside.rotation.copy(home.shell.rotation);
-      home.shell.parent.add(home.inside);
-      home.inside.updateMatrixWorld(true);
-    }
     var gone = RC.loot ? RC.loot.taken(home.id) : [];
     home.inside.userData.valuables.forEach(function (v, i) { v.object.visible = gone.indexOf(i) < 0; });
     home.inside.visible = true;
@@ -116,7 +155,7 @@ RC.homes = (function () {
 
   function clear() {
     if (active) active.inside.visible = false;
-    active = null;
+    active = entering = null;
     if (timer) {
       clearTimeout(timer);
       timer = 0;
@@ -125,7 +164,7 @@ RC.homes = (function () {
   }
 
   function action(pos) {
-    if (timer) return null;
+    if (timer || entering) return null;
     var home = active || nearest(pos.x, pos.z, 12);
     if (!home) return null;
     var at = toHome(home, pos.x, pos.z), off = at.z - home.front.z;
@@ -134,7 +173,7 @@ RC.homes = (function () {
       return off > -REACH ? { text: 'Leave', hint: 'Press F to go out', run: function () { pass(goOut); } } : null;
     }
     return off > 0 && off < REACH + BODY ?
-      { text: 'Enter', hint: 'Press F to go in', run: function () { pass(function () { goIn(home); }); } } : null;
+      { text: 'Enter', hint: 'Press F to go in', run: function () { enter(home); } } : null;
   }
 
   /* ---- walls and floors ---- */
@@ -211,6 +250,23 @@ RC.homes = (function () {
 
   function update() {
     var ps = RC.player && RC.player.state;
+    if (entering && (!ps || ps.mode !== 'foot' || RC.player.down)) entering = null;
+    if (ps && !RC.player.down && (!RC.app || RC.app.getState() === 'play')) {
+      var pos = ps.mode === 'foot' ? ps.pos : RC.car.state.pos;
+      var home = active || entering;
+      if (!home && pos) {
+        var distance = 32 * 32;
+        for (var i = 0; i < list.length; i++) {
+          var d = list[i].shell.position.distanceToSquared(pos);
+          if (d < distance) { distance = d; home = list[i]; }
+        }
+      }
+      if (home && !(entering && home.inside)) prepare(home);
+      if (entering && entering.inside) {
+        entering = null;
+        enter(home);
+      }
+    }
     var on = ps && ps.pos && ps.mode === 'foot' && !RC.player.down && !RC.player.touch() &&
       (!RC.app || RC.app.getState() === 'play') && !(RC.weapons && RC.weapons.state.aiming);
     var a = on ? action(ps.pos) : null;
@@ -229,6 +285,6 @@ RC.homes = (function () {
     add: add, list: list, action: action, move: move, floorAt: floorAt,
     cameraRoom: cameraRoom, update: update, clear: clear,
     get active() { return active; },
-    get busy() { return !!timer; }
+    get busy() { return !!(timer || entering); }
   };
 })();
