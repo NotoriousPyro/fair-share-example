@@ -384,7 +384,7 @@ RC.blast = (function () {
       RC.car.blast(at, kind.radius, outer, kind.cars, kind.push, e.source, e.chain, reached);
     }
     var ps = RC.player && RC.player.state;
-    if (ps && RC.weapons && RC.weapons.playerBlastHarm) {
+    if (ps && RC.app.getState() !== 'dead' && RC.weapons && RC.weapons.playerBlastHarm) {
       var p = playerAt();
       if (reached(p)) RC.weapons.playerBlastHarm(apart(p, at), at, kind.radius);
     }

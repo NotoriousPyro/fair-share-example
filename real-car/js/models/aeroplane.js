@@ -57,7 +57,15 @@
     var gain, motor, blades;
     return function (power) {
       var master = RC.synth && RC.synth.outputNode();
-      if (!master || (!power && !gain)) return;
+      if (!power || !master) {
+        if (gain) {
+          motor.stop();
+          blades.stop();
+          gain.disconnect();
+          gain = motor = blades = null;
+        }
+        return;
+      }
       var ctx = master.context, now = ctx.currentTime;
       if (!gain) {
         gain = ctx.createGain();
@@ -75,12 +83,7 @@
       var hz = 15 + power * 30;
       motor.frequency.setTargetAtTime(hz * 2, now, 0.15);
       blades.frequency.setTargetAtTime(hz * 3, now, 0.15);
-      gain.gain.setTargetAtTime(power ? 0.025 + power * 0.055 : 0, now, 0.04);
-      if (!power) {
-        motor.stop(now + 0.2);
-        blades.stop(now + 0.2);
-        gain = null;
-      }
+      gain.gain.setTargetAtTime(0.025 + power * 0.055, now, 0.04);
     };
   }
 
@@ -199,6 +202,7 @@
       size: { x: 11, z: 7.2, height: 2.9 },
       doorSide: '-x', mount: new V(-1.48, 0, -0.62), cockpit: new V(-0.29, 2.11, -0.14),
       prop: prop,
+      stopSound: function () { audio(0); },
       update: function (dt, state) {
         var power = state.power || 0, speed = state.speed || 0;
         if (power) prop.rotation.z -= dt * (15 + power * 30) * 2 * pi;
@@ -215,7 +219,7 @@
         needles[0].rotation.z = 2.5 - Math.min(5, Math.abs(speed) / 14);
         needles[1].rotation.z = 2.5 - Math.min(5, (state.altitude || 0) / 60);
         needles[2].rotation.z = 2.5 - power * 5;
-        audio(power);
+        audio(state.silent ? 0 : power);
       }
     };
     plane.userData.update(0, {});
