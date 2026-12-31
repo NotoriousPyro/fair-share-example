@@ -1449,8 +1449,47 @@ RC.pedestrians = (function () {
       var d = dist2(w.x, w.z, pp.x, pp.z);
       if (d < near) { near = d; best = w; }
     });
+    if (!best) best = newcomer(test, pp);
     if (best) best.task = { wave: 0 };
     return best;
+  }
+
+  /* Nobody there: one more person on such a place, as far off or as well
+     hidden as everybody who appears. When the town is full, the farthest
+     one out of sight makes room. */
+  function newcomer(test, pp) {
+    var pick = null, near = Infinity;
+    updateFrustum(camera());
+    routeData().forEach(function (entry) {
+      var route = entry.route;
+      if (route.class !== 'street' && route.class !== 'arterial') return;
+      entry.slots.forEach(function (slot, i) {
+        var p = route.waypoints[i], d = dist2(p.x, p.z, pp.x, pp.z);
+        var least = inView(p.x, 1, p.z) ? FAR_SPAWN_MIN : SPAWN_MIN;
+        if (occupied[slot] || d >= near || d < least * least || !test(p.x, p.z) ||
+            surfaceY(p.x, p.z) < SIDEWALK_Y * 0.5) return;
+        near = d;
+        pick = { slot: slot, entry: entry, i: i, x: p.x, z: p.z };
+      });
+    });
+    if (!pick) return null;
+    if (walkers.length >= MAX_WALKERS) {
+      var out = -1, far = 0;
+      walkers.forEach(function (w, i) {
+        var d = dist2(w.x, w.z, pp.x, pp.z);
+        if (w.task || w.bailout || w.down || d <= far || inView(w.x, 1, w.z)) return;
+        far = d;
+        out = i;
+      });
+      if (out < 0) return null;
+      removeWalker(out);
+    }
+    var w = buildWalker(pick.slot, pick.entry, pick.i, pick.x, pick.z, 'passenger');
+    if (!w) return null;
+    walkers.push(w);
+    occupied[pick.slot] = true;
+    scene().add(w.root);
+    return w;
   }
 
   /* still there, unharmed and not frightened away */

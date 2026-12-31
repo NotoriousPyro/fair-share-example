@@ -17,7 +17,9 @@ RC.taxi = (function () {
   'use strict';
 
   var FIRST = 12, PAUSE = 30;            /* s before the first offer, between two */
-  var NEAR = 45, FAR = 130, LOST = 170;  /* m from him to the one who waits */
+  var NEAR = 45, FAR = 190, LOST = 230;  /* m from him to the one who waits */
+  var KERB = 12;                        /* m to his right at most: his side of the street */
+  var CLOSE = 60;                       /* m from the goal, where he only needs to stop better */
   var REACH = 11;                       /* m, near enough to get in */
   var STOPPED = 5 / 3.6;                 /* m/s */
   var ARRIVE = 14;                       /* m from the end of the road */
@@ -133,14 +135,15 @@ RC.taxi = (function () {
     var c = RC.car.state, fx = -Math.sin(c.heading), fz = -Math.cos(c.heading);
     var person = RC.pedestrians.hail(function (x, z) {
       var dx = x - c.pos.x, dz = z - c.pos.z, d = Math.hypot(dx, dz);
-      /* ahead, and away from places where a story mission starts */
-      return d > NEAR && d < FAR && dx * fx + dz * fz > d * 0.88 &&
+      var right = dz * fx - dx * fz;
+      /* ahead at his own kerb, and away from places where a story mission starts */
+      return d > NEAR && d < FAR && dx * fx + dz * fz > d * 0.88 && right > 0 && right < KERB &&
         ['shop', 'station', 'hospital'].every(function (id) {
           var p = RC.data.pois[id];
           return Math.hypot(p.x - x, p.z - z) > 30;
         }) && RC.world.nearestRoad({ x: x, z: z }).dist < 12;
     });
-    if (!person) { wait = 2; return; }
+    if (!person) { wait = 0.5; return; }
     var place = choosePlace({ x: person.x, z: person.z });
     if (!place) { RC.pedestrians.release(person); wait = 10; return; }
     state.phase = 'offer';
@@ -310,6 +313,8 @@ RC.taxi = (function () {
         return { button: 'Pick up', text: 'take ' + state.name + ' to ' + state.place.name + ', $' + state.fare };
       }
       if (state.phase === 'riding' && driving() && moved && standing > 2 && state.comfort > 0) {
+        var c = RC.car.state.pos;
+        if (Math.hypot(c.x - state.place.x, c.z - state.place.z) < CLOSE) return { text: 'Stop at the green light' };
         return { button: 'End ride', text: 'end the ride without pay', quiet: true };
       }
       if (state.phase === 'riding' && !state.comfort) return { text: state.name + ': \u201cStop! Let me out!\u201d' };
