@@ -563,7 +563,7 @@ RC.minimap3d = (function () {
     var list = bunker ? places.concat(bunker) : places;
     var at = RC.weapons && RC.weapons.stand('launcher');
     if (!at || RC.weapons.carried('launcher')) return list;
-    return [{ id: 'launcher', name: 'Rocket launcher', kind: 'launcher',
+    return [{ id: 'launcher', name: 'Launcher', kind: 'launcher',
       x: at.x, z: at.z }].concat(list);
   }
 
