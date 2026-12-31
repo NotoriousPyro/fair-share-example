@@ -307,6 +307,10 @@ RC.worldParts.placement = function (W) {
       var first = meshes[0];
       var part = new THREE.Mesh(mergeStaticGeos(items), first.material);
       part.name = 'parked-static-' + parts.length;
+      part.userData.atlas = meshes.some(function (o) {
+        return o.name === 'body' && !!o.parent.userData.paint;
+      });
+      part.userData.skin = meshes.some(function (o) { return o.name === 'body-paint'; });
       part.castShadow = first.castShadow;
       part.receiveShadow = first.receiveShadow;
       part.renderOrder = first.renderOrder;

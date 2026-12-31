@@ -1926,9 +1926,10 @@ RC.car = (function () {
 
   /* Loosens or tears off the panel that took the hit. The next one on
      that side only comes loose: a car falls apart crash by crash. */
-  function damagePanels(set, nx, nz, impact, cx, cz) {
+  /* car, heading and speed: of the car the panels are on, his or another */
+  function damagePanels(set, car, heading, speed, nx, nz, impact, cx, cz) {
     if (!set || impact < DENT_IMPACT) return;
-    var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+    var sinH = Math.sin(heading), cosH = Math.cos(heading);
     var ahead = nx * sinH + nz * cosH, right = -nx * cosH + nz * sinH;
     var side = Math.abs(ahead) >= Math.abs(right) ? (ahead > 0 ? 'front' : 'rear') :
       (right > 0 ? 'right' : 'left');
@@ -1943,7 +1944,7 @@ RC.car = (function () {
       first.hangs = true;
       return;
     }
-    dropPanel(first, nx, nz, impact, cx, cz);
+    dropPanel(first, car, heading, speed, nx, nz, impact, cx, cz);
     /* Only a single severe hit can also pop the latch behind it. */
     if (left.length > 1 && load >= MOUNT_BREAK) {
       var next = set[left[1]];
@@ -1952,8 +1953,8 @@ RC.car = (function () {
     }
   }
 
-  function dropPanel(p, nx, nz, impact, cx, cz) {
-    var scene = root.parent, car = drivenRoot();
+  function dropPanel(p, car, heading, speed, nx, nz, impact, cx, cz) {
+    var scene = root.parent;
     freshChain(p.pivot);
     var at = p.pivot.localToWorld(p.center.clone());
     /* no dent may float where the panel was, or fall with it */
@@ -1977,14 +1978,14 @@ RC.car = (function () {
     scene.add(g);
     /* off to one side along the obstacle, clear of the car */
     var toss = (Math.random() < 0.5 ? -1 : 1) * (2 + Math.random() * 1.2);
-    var carry = state.speed * 0.35;
+    var carry = speed * 0.35;
     addPart({
       /* the face of the obstacle: the panel stays on this side of it */
       wall: { nx: nx, nz: nz, x: cx - nx * CAR_RADIUS, z: cz - nz * CAR_RADIUS, reach: p.reach },
       mesh: g, lie: p.lie, half: p.half * g.scale.y,
-      vx: -Math.sin(state.heading) * carry + nx * 0.6 - nz * toss,
+      vx: -Math.sin(heading) * carry + nx * 0.6 - nz * toss,
       vy: 1.6 + impact * 0.1,
-      vz: -Math.cos(state.heading) * carry + nz * 0.6 + nx * toss,
+      vz: -Math.cos(heading) * carry + nz * 0.6 + nx * toss,
       ax: (Math.random() - 0.5) * 7, ay: (Math.random() - 0.5) * 5, az: (Math.random() - 0.5) * 7,
       bounces: 0, rest: false, settle: 0, flat: null
     });
@@ -1992,10 +1993,21 @@ RC.car = (function () {
 
   /* A loose panel hangs open and rattles with the speed. */
   function updatePanels(dt) {
-    var set = panelsFor(drivenRoot());
-    if (!set) return;
     swingT += dt;
-    var shake = Math.min(1, Math.abs(state.speed) / 20) * 0.05;
+    var driven = drivenRoot();
+    rattle(panelsFor(driven), state.speed, dt);
+    takenPanels.forEach(function (set, car) {
+      if (!car.parent) return void takenPanels.delete(car);   /* despawned */
+      if (car === driven || !set) return;
+      var v = roster.find(function (r) { return r.mesh === car; });
+      rattle(set, v && v.speed || 0, dt);
+    });
+    if (driven !== root) rattle(panels, 0, dt);
+  }
+
+  function rattle(set, speed, dt) {
+    if (!set) return;
+    var shake = Math.min(1, Math.abs(speed) / 20) * 0.05;
     for (var name in set) {
       var p = set[name];
       if (!p.hangs) continue;
@@ -2247,21 +2259,41 @@ RC.car = (function () {
      masonry mark on a building, a panel loose or off the own car, a wheel
      off in a hard hit. Light bumps
      below the thresholds leave nothing. */
+  /* The mounts of a car that is not his own sedan, made at its first knock. */
+  function mountsOf(car) {
+    if (car === root) return panels;
+    if (!takenPanels.has(car)) {
+      var pivots = RC.models.sedanParts.attachRoad(car);
+      takenPanels.set(car, pivots && mounts(pivots, false));
+    }
+    return takenPanels.get(car);
+  }
+
+  /* The other car in a crash: its bodywork folds and breaks like his. The
+     blow goes into it against the way it pushes him. True if the skin gave. */
+  function damageOther(v, nx, nz, impact, x, z) {
+    if (!RC.vehicleDamage || impact < SCUFF_IMPACT) return false;
+    var car = v.mesh, set = mountsOf(car);
+    var bent = RC.vehicleDamage.hit(car, { x: x, y: groundHeight(x, z) + 0.6, z: z },
+      { x: -nx, z: -nz }, impact);
+    damagePanels(set, car, Math.atan2(-v.fx, -v.fz), v.speed || 0, -nx, -nz, impact,
+      x - nx * CAR_RADIUS, z - nz * CAR_RADIUS);
+    return bent > 0;
+  }
+
   function crashVisuals(impact, nx, nz, pen, cx, cz, veh, obj, rearSpeed, vehImpact) {
     if (!decalGeo && !partModels) return;
     /* the skin folds before anything moves off its mount */
-    var bent = 0, self = drivenRoot(), set = panelsFor(self);
-    if (impact >= SCUFF_IMPACT && self !== root && !takenPanels.has(self)) {
-      var pivots = RC.models.sedanParts.attachRoad(self);
-      set = pivots && mounts(pivots, false);
-      takenPanels.set(self, set);
-    }
+    var bent = 0, self = drivenRoot();
+    var set = impact >= SCUFF_IMPACT ? mountsOf(self) : panelsFor(self);
     if (RC.vehicleDamage && impact >= SCUFF_IMPACT) {
       var sx = cx - nx * CAR_RADIUS, sz = cz - nz * CAR_RADIUS;
       bent = RC.vehicleDamage.hit(self, { x: sx, y: groundHeight(sx, sz) + 0.6, z: sz },
         { x: nx, z: nz }, impact);
     }
-    damagePanels(set, nx, nz, impact, cx, cz);
+    damagePanels(set, self, state.heading, state.speed, nx, nz, impact, cx, cz);
+    var folded = !!(veh && veh.mesh) && damageOther(veh, nx, nz, vehImpact,
+      cx - nx * CAR_RADIUS, cz - nz * CAR_RADIUS);
     var seed = Math.round(Math.abs(cx * 31 + cz * 17 + impact * 13) * 100);
     if ((impact >= SCUFF_IMPACT || vehImpact >= DENT_IMPACT) && dentMats.length) {
       var target = self === root ? exterior : self;
@@ -2286,7 +2318,8 @@ RC.car = (function () {
             nose ? 0.16 : impact < DENT_IMPACT ? 0.28 : 0.9, seed, 'crashDent');
         }
       }
-      if (veh && veh.mesh && vehImpact >= DENT_IMPACT) {
+      /* painted and pressed marks only where its skin could not fold */
+      if (veh && veh.mesh && !folded && vehImpact >= DENT_IMPACT) {
         /* A rear contact follows the collision normal through the axle
            circle centre. The old half-metre plate offset missed corners. */
         var offset = rearSpeed == null ? 0.5 : 0;

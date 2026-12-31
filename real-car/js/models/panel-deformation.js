@@ -43,9 +43,10 @@ RC.panelDeformation = (function () {
       if (!mesh.isMesh) return;
       // The packed sedan has separate glass in 'body'. Its detachable
       // panel meshes retain the body-paint suffix under their own pivots.
-      var atlas = mesh.name === 'body' && mesh.parent.userData.paint;
+      // Parked cars are merged by material (placement.js), which tags them.
+      var atlas = mesh.userData.atlas || mesh.name === 'body' && mesh.parent.userData.paint;
       // Packed rear lamps are triangles cut from the continuous painted skin.
-      if (!atlas && !/(^|-)body-paint$|^taillight_[LR]+$/.test(mesh.name)) return;
+      if (!atlas && !mesh.userData.skin && !/(^|-)body-paint$|^taillight_[LR]+$/.test(mesh.name)) return;
       if (!mesh.parent.visible && /^(doorLeft|doorRight|hood|trunk|bumper)$/.test(mesh.parent.name)) return;
       var geometry = mesh.geometry, attrs = geometry.attributes;
       var local = new THREE.Matrix4().multiplyMatrices(worldToCar, mesh.matrixWorld);

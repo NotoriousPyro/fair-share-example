@@ -207,6 +207,8 @@ RC.vehicleDamage = (function () {
     var glass = 0;
     glass += breakLamps(vehicle, local, speed);
     if (speed >= GLASS_SPEED && crackGlass(vehicle, at, inward)) glass++;
+    /* a damaged car draws its own meshes: no shared batch or far twin */
+    if (depth > 0 || glass) vehicle.userData.damaged = true;
     if (glass && RC.impactDebris) {
       RC.impactDebris.emit('glass', point, { x: -inward.x, y: 0, z: -inward.z }, speed);
     }
@@ -215,6 +217,7 @@ RC.vehicleDamage = (function () {
 
   function repair(vehicle) {
     if (RC.panelDeformation) RC.panelDeformation.repair(vehicle);
+    delete vehicle.userData.damaged;
     for (var i = cars.length - 1; i >= 0; i--) {
       if (cars[i].car !== vehicle) continue;
       cars[i].lamps.concat(cars[i].cracks).forEach(function (c) {
