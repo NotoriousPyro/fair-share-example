@@ -10,7 +10,11 @@
  * body.grab(object, point, across)
  *                           both hands close on a place of the object: point
  *                           and across (from the left hand to the right, 0.12 m
- *                           long when left out) are in the object's own frame.
+ *                           long along z when left out) are in the object's own
+ *                           frame. Left out, it follows the side he stands on;
+ *                           given, it is his left to his right: along a car
+ *                           that is +z on its left side, -z on its right, or
+ *                           his hands cross.
  *                           Starts the body when needed. False when the place
  *                           is out of his arms' reach
  * body.release()            opens the hands; he keeps the speed he has
@@ -224,7 +228,7 @@ RC.officerRagdoll = (function () {
           facing = Math.atan2(-off.x, -off.z);
           var drop = mid(p.shL, p.shR).y - grip.y;
           var reach = Math.sqrt(Math.max(0.06, Math.pow(armLength * 0.88, 2) - drop * drop));
-          going.addScaledVector(off, clamp((far - reach) * 1.8, -0.6, 0.6) / far);
+          going.addScaledVector(off, clamp((far - reach + hold.bend * 0.6) * 1.8, -0.6, 0.6) / far);
         }
         fast = wanted().length() > LET_GO ? fast + STEP : 0;
         if (fast > REACTION) body.release();
@@ -282,7 +286,7 @@ RC.officerRagdoll = (function () {
       });
 
       step(com, v, going, omega, standing, side);
-      state.phase = lead.length() > 0.07 || v.length() > 0.35 ? 'stumbling' : 'standing';
+      state.phase = standing.length < 2 || v.length() > 0.25 ? 'stumbling' : 'standing';
     }
 
     function step(com, v, going, omega, standing, side) {
@@ -811,6 +815,11 @@ RC.officerRagdoll = (function () {
       if (state.phase === 'idle') body.start();
       if (!feet) return false;
       var half = (across || vec(0, 0, 0.12)).clone().multiplyScalar(0.5);
+      if (!across) {
+        object.updateWorldMatrix(true, false);
+        axes();
+        if (half.clone().transformDirection(object.matrixWorld).dot(right) < 0) half.negate();
+      }
       var at = { L: point.clone().sub(half), R: point.clone().add(half) };
       var now = holdPlaces(object, at);
       if (SIDES.some(function (s) { return now[s].distanceTo(p['sh' + s]) > armLength + 0.25; })) return false;
