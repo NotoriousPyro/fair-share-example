@@ -825,12 +825,26 @@ RC.police = (function () {
       for (var i = 0; i < cruisers.length; i++) {
         var v = cruisers[i];
         if (state.wanted && !responding(v)) continue;
+        /* its officer is on foot and needs it to walk back to */
+        if (v.officerOut && v.officerOut.car === v) {
+          v.standDown = !state.wanted;
+          continue;
+        }
         var dx = pp ? v.x - pp.x : 0, dz = pp ? v.z - pp.z : 0;
         var d = dx * dx + dz * dz;
         if (d > worstD) { worstD = d; worst = v; }
       }
       if (!worst) break;
       removeCruiser(worst);
+    }
+  }
+
+  /* A car kept for its officer goes once he is in and nobody looks. */
+  function retireStoodDown() {
+    for (var i = cruisers.length - 1; i >= 0; i--) {
+      var v = cruisers[i];
+      if (state.wanted) v.standDown = false;
+      else if (v.standDown && !v.officerOut && !inView(v.x, v.z)) removeCruiser(v);
     }
   }
 
@@ -4203,6 +4217,7 @@ RC.police = (function () {
     if (!pp) return;
     var away = !!friend();
     clearAbandoned(pp);
+    retireStoodDown();
     var actual = pp;
     if (!away) pp = pursuitPoint(actual);
     yielding(dt, actual);

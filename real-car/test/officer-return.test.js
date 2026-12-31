@@ -13,12 +13,14 @@ function scene() {
     car: { state: { speed: 0, heading: 0, pos: { x: 500, z: 500 } } },
     camera: { camera: { position: view, getWorldDirection: () => ({ x: 0, z: -1 }) } },
     aiVehicleDamage: { mobile: () => true },
+    wantedLevels: { clamp: n => n },
+    policeDispatch: { trim() {} },
     pedestrians: { balance: { stop() {}, before: () => false, after() {}, brush() {}, clearStride() {} } }
   };
   const window = { RC };
   const THREE = { Vector3: function () {} };
   const source = fs.readFileSync(__dirname + '/../js/police.js', 'utf8').replace('get footOfficers()',
-    'walk: updateFootOfficers, get footOfficers()');
+    'walk: updateFootOfficers, cars: cruisers, get footOfficers()');
   vm.runInNewContext(source, { window, RC, THREE, document: { hasFocus: () => true } });
   const police = RC.police;
   const car = { x: 0, z: -10, mesh: { parent: {}, rotation: { y: 0 }, userData: { size: { x: 2, z: 4.5 } } } };
@@ -45,5 +47,15 @@ test('unseen, he is gone at once', () => {
   const { police, view, run } = scene();
   view.z = -40;                          /* everything is behind the camera */
   run(0.05);
+  assert.strictEqual(police.footOfficers.length, 0);
+});
+
+test('the stars gone, his car stays for him to get into', () => {
+  const { police, car, run } = scene();
+  police.cars.push(car);
+  police.state.wanted = 1;
+  police.setWanted(0);
+  assert.strictEqual(police.cars.length, 1);
+  run(7);
   assert.strictEqual(police.footOfficers.length, 0);
 });
