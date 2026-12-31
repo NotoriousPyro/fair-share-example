@@ -148,6 +148,7 @@ RC.police = (function () {
   var DIRECT_ACCEL = 6;       /* m/s2 while cutting across open ground */
   var DIRECT_BRAKE = 10;      /* m/s2 for an obstacle or arrest stop */
   var DIRECT_RADIUS = 1.8;    /* m: cruiser clearance in the look-ahead */
+  var FIRE_WALL_GAP = 0.25;   /* m: officer on foot beside a wall */
   var DIRECT_CELL = 20;       /* m: static footprint grid cell */
   var DIRECT_REJOIN = 0.5;    /* m outside the lane before graph handback */
   var DIRECT_ALIGN = 0.9;     /* heading dot road tangent required to rejoin */
@@ -1022,7 +1023,8 @@ RC.police = (function () {
      and other small props stay reactive — the per-frame scan already
      slides around them, and planning around every trunk would flood
      the detour graph. */
-  function directBigHit(x, z) {
+  function directBigHit(x, z, radius) {
+    radius = radius || DIRECT_RADIUS;
     if (!directGrid) return false;
     var key = Math.floor(x / DIRECT_CELL) + ',' + Math.floor(z / DIRECT_CELL);
     var list = directGrid[key];
@@ -1038,7 +1040,7 @@ RC.police = (function () {
       var qx = clampDirect(lx, -o.hx, o.hx);
       var qz = clampDirect(lz, -o.hz, o.hz);
       var ddx = lx - qx, ddz = lz - qz;
-      if (ddx * ddx + ddz * ddz < DIRECT_RADIUS * DIRECT_RADIUS) return true;
+      if (ddx * ddx + ddz * ddz < radius * radius) return true;
     }
     return false;
   }
@@ -2204,6 +2206,21 @@ RC.police = (function () {
     return { x: -out.x, z: out.z - (at - 2 * out.x) };
   }
 
+  function outlineWorld(v, at, out) {
+    var spot = outlinePoint(at, out), h = v.mesh.rotation.y;
+    return { x: v.x + spot.x * Math.cos(h) + spot.z * Math.sin(h),
+      z: v.z - spot.x * Math.sin(h) + spot.z * Math.cos(h) };
+  }
+
+  /* Is the outline free of walls all the way from one place to another? */
+  function outlineFree(v, from, way, out, round) {
+    for (var n = Math.ceil(Math.abs(way) / 0.3), i = 0; i <= n; i++) {
+      var p = outlineWorld(v, (from + way * i / (n || 1) + 2 * round) % round, out);
+      if (directBigHit(p.x, p.z, FIRE_WALL_GAP)) return false;
+    }
+    return true;
+  }
+
   /* Stand the officer in cover behind the firing cruiser with the pistol
      up, facing the player. When the player moves he walks round the car to
      keep it between them, slowly enough to be flanked up close. */
@@ -2222,17 +2239,26 @@ RC.police = (function () {
     var out = { x: size.x / 2 + 0.4, z: size.z / 2 + 0.4 };
     var round = 4 * (out.x + out.z);
     var want = coverSpot(best, pp, out);
+    /* a wall beside the car: the nearest place along it that is free */
+    buildDirectGrid();
+    for (var off = 0; !outlineFree(best, want + off, 0, out, round);) {
+      off = off > 0 ? -off : 0.3 - off;
+      if (off > round / 2) { hideFireOfficer(); return; }   /* he cannot get out */
+    }
+    want = (want + off + round) % round;
     if (fireSpot === null) fireSpot = want;
     var way = want - fireSpot;
     way -= round * Math.round(way / round);   /* the short way round */
+    if (!outlineFree(best, fireSpot, way, out, round)) {
+      way -= round * (way > 0 ? 1 : -1);      /* walled off: the long way */
+      if (!outlineFree(best, fireSpot, way, out, round)) way = 0;
+    }
     var step = clampDirect(way, -COVER_WALK * dt, COVER_WALK * dt);
     fireSpot = (fireSpot + step + round) % round;
     fireWalk = Math.abs(way) > 0.05 ? fireWalk + Math.abs(step) * 4.5 : 0;
-    var spot = outlinePoint(fireSpot, out);
+    var spot = outlineWorld(best, fireSpot, out);
     if (fireOfficer.parent !== scene) scene.add(fireOfficer);
-    var h = best.mesh.rotation.y;
-    var wx = best.x + spot.x * Math.cos(h) + spot.z * Math.sin(h);
-    var wz = best.z - spot.x * Math.sin(h) + spot.z * Math.cos(h);
+    var wx = spot.x, wz = spot.z;
     fireOfficer.position.set(wx, RC.car && typeof RC.car.groundHeight === 'function' ?
       RC.car.groundHeight(wx, wz) : 0, wz);
     fireOfficer.rotation.y = Math.atan2(wx - pp.x, wz - pp.z);
