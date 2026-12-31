@@ -1326,7 +1326,17 @@ RC.car = (function () {
       if (now - lastCrashReport <= CRASH_REPORT_GAP) continue;
       lastCrashReport = now;
       crashDamage(drivenRoot(), impact);
-      scatterImpact(best, impact, wall.obj);
+      var damage = RC.buildingDamage, broken = !!(damage && damage.covers(wall.obj));
+      if (broken) {
+        var touched = { x: best.x, z: best.z, nx: best.nx, nz: best.nz };
+        var building = wall.obj;
+        damage.hit(building, touched, impact, function (sizes) {
+          return root && root.parent && wallSpot(building, touched.x + touched.nx * CAR_RADIUS,
+            touched.z + touched.nz * CAR_RADIUS, touched.nx, touched.nz, sizes);
+        }, function () {
+          return paintedWindow(building, touched.x, touched.z, touched.nx, touched.nz);
+        });
+      } else scatterImpact(best, impact, wall.obj);
       crashVisuals(impact, best.nx, best.nz, best.pen,
         best.x + best.nx * CAR_RADIUS, best.z + best.nz * CAR_RADIUS, null, wall.obj, null);
       if (RC.audio && RC.audio.crash) RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
@@ -1999,7 +2009,8 @@ RC.car = (function () {
      only painted in the repeating facade picture (buildings.js
      facadeMat): two by two in each, frame included at 11 to 53 of 64
      across and 11 to 57 up. */
-  function wallSpot(obj, cx, cz, nx, nz) {
+  function wallSpot(obj, cx, cz, nx, nz, sizes) {
+    sizes = sizes || MARK_SIZES;
     if (!crashRay) crashRay = new THREE.Raycaster();
     freshChain(obj);
     obj.updateMatrixWorld(true);
@@ -2065,21 +2076,74 @@ RC.car = (function () {
       }
       return true;
     }
-    for (var s = 0; s < MARK_SIZES.length; s++) {
-      var w = MARK_SIZES[s];
+    for (var s = 0; s < sizes.length; s++) {
+      /* a size is a width (half as high), or [width, height] */
+      var w = sizes[s][0] || sizes[s], h = sizes[s][1] || w / 2;
       for (var d = 0; d <= MARK_REACH; d += 0.05) {
         for (var side = 1; side >= (d ? -1 : 1); side -= 2) {
           for (var l = 0; l < MARK_LOWS.length; l++) {
             var low = MARK_LOWS[l];
-            if (!clear(mid + side * d, low, w, w / 2)) continue;
-            var p = place(mid + side * d, low + w / 4, 0.03);
+            if (!clear(mid + side * d, low, w, h)) continue;
+            var p = place(mid + side * d, low + h / 2, 0.03);
             var n = out.transformDirection(obj.matrixWorld);
-            return { x: p.x, y: p.y, z: p.z, nx: n.x, ny: n.y, nz: n.z, w: w };
+            return { x: p.x, y: p.y, z: p.z, nx: n.x, ny: n.y, nz: n.z, w: w, h: h };
           }
         }
       }
     }
     return null;
+  }
+
+  /* The ground-floor window painted on a facade where the car struck, or
+     beside it: { x, y, z, nx, nz, w, h } in the world, or null. */
+  function paintedWindow(obj, cx, cz, nx, nz) {
+    if (!crashRay) crashRay = new THREE.Raycaster();
+    freshChain(obj);
+    obj.updateMatrixWorld(true);
+    var body = obj.levels ? obj.levels[0].object : obj;
+    var out = new THREE.Vector3(nx, 0, nz).normalize();
+    var along = new THREE.Vector3(out.z, 0, -out.x);
+    var base = obj.getWorldPosition(new THREE.Vector3()).y;
+    /* how far into the window cell of the picture a ray lands, 0 to 64 */
+    function look(a) {
+      crashRay.set(new THREE.Vector3(cx + along.x * a + out.x * 2, base + 1.4,
+        cz + along.z * a + out.z * 2), out.clone().negate());
+      crashRay.near = 0;
+      crashRay.far = 4;
+      var h = crashRay.intersectObject(body, true)[0];
+      if (!h) return null;
+      var m = h.object.material;
+      var map = (Array.isArray(m) ? m[h.face.materialIndex] : m).map;
+      if (!map || map.wrapS !== THREE.RepeatWrapping || map.image.width !== 128) return null;
+      var u = h.uv.x * map.repeat.x * 2, v = h.uv.y * map.repeat.y * 2;
+      return { u: (u - Math.floor(u)) * 64, v: (v - Math.floor(v)) * 64, rawU: u, rawV: v,
+        point: h.point };
+    }
+    var a, first = null;
+    for (var i = 0; i < 12 && !first; i++) {
+      a = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.25;
+      var seen = look(a);
+      if (seen && seen.u > 12 && seen.u < 52 && seen.v > 12 && seen.v < 56) first = seen;
+    }
+    if (!first) return null;
+    var next = look(a + 0.05) || look(a - 0.05);
+    if (!next) return null;
+    var cell = 64 * 0.05 / (Math.abs(next.rawU - first.rawU) * 64);   /* m */
+    var sign = (next.rawU - first.rawU) * (look(a + 0.05) ? 1 : -1) > 0 ? 1 : -1;
+    var shift = sign * (32 - first.u) / 64 * cell;
+    crashRay.set(new THREE.Vector3(first.point.x, base + 2.4, first.point.z).addScaledVector(out, 2),
+      out.clone().negate());
+    var above = crashRay.intersectObject(body, true)[0];
+    if (!above) return null;
+    var map = (Array.isArray(above.object.material) ?
+      above.object.material[above.face.materialIndex] : above.object.material).map;
+    if (!map) return null;
+    var rise = Math.abs(above.uv.y * map.repeat.y * 2 - first.rawV) / 1;   /* cells per metre */
+    if (rise < 0.01) return null;
+    var cellUp = 1 / rise;
+    return { x: first.point.x + along.x * shift, y: first.point.y + (34 - first.v) / 64 * cellUp,
+      z: first.point.z + along.z * shift, nx: out.x, nz: out.z,
+      w: cell * 37 / 64, h: cellUp * 41 / 64 };
   }
 
   /* A later hit can land on the lip of an empty arch. The flat decal
@@ -2161,6 +2225,7 @@ RC.car = (function () {
       }
     }
     if (impact >= MARK_IMPACT && impactMats.length && obj && obj.name &&
+        !(RC.buildingDamage && RC.buildingDamage.covers(obj)) &&
         (BUILDING_NAMES[obj.name] || obj.name === 'barn' || obj.name === 'silo') &&
         root && root.parent) {
       var h3 = wallSpot(obj, cx, cz, nx, nz);
