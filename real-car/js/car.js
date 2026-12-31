@@ -1149,7 +1149,8 @@ RC.car = (function () {
         damageHealth(drivenRoot(), dmg);
         if (bestVeh && bestVeh.mesh) damageHealth(bestVeh.mesh, dmg);
       }
-      crashVisuals(impact, bnx, bnz, bestPen, bestCx, bestCz, bestVeh, bestObj);
+      crashVisuals(impact, bnx, bnz, bestPen, bestCx, bestCz, bestVeh, bestObj,
+        rearRam ? -relativeVn : null);
     }
     if (report && RC.audio && typeof RC.audio.crash === 'function') {
       RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
@@ -1639,7 +1640,7 @@ RC.car = (function () {
   /* Hides the wheel nearest the contact and sends a clone tumbling.
      Works on the player's sedan and on a rammed traffic car (their
      models expose the same wheel pivots). */
-  function detachWheel(carX, carZ, nx, nz, impact, veh) {
+  function detachWheel(carX, carZ, nx, nz, impact, veh, rearHit) {
     if (!partModels || !partModels.wheel) return;
     var list = null, lostMax = 0;
     if (veh && veh.mesh && veh.mesh.userData && veh.mesh.userData.wheels) {
@@ -1666,7 +1667,9 @@ RC.car = (function () {
       var d = (wp.x - carX) * (wp.x - carX) + (wp.z - carZ) * (wp.z - carZ);
       if (d < bestD) { bestD = d; best = i; bx = wp.x; bz = wp.z; }
     }
-    if (best < 0) return;
+    /* A bumper hit should not throw a wheel clear across the boot.
+       Only a rear corner crushed into the wheel can dislodge it. */
+    if (best < 0 || (rearHit && bestD > 0.65 * 0.65)) return;
     list[best].getWorldPosition(wp);
     var car = list === wheels ? root : veh.mesh;
     dents = dents.filter(function (d) {
@@ -1920,7 +1923,7 @@ RC.car = (function () {
      masonry mark on a building, a panel loose or off the own car, a wheel
      off in a hard hit. Light bumps
      below the thresholds leave nothing. */
-  function crashVisuals(impact, nx, nz, pen, cx, cz, veh, obj) {
+  function crashVisuals(impact, nx, nz, pen, cx, cz, veh, obj, rearSpeed) {
     if (!decalGeo && !partModels) return;
     damagePanels(nx, nz, impact, cx, cz);
     var seed = Math.round(Math.abs(cx * 31 + cz * 17 + impact * 13) * 100);
@@ -1947,11 +1950,23 @@ RC.car = (function () {
             nose ? 0.16 : 0.9, seed, 'crashDent');
         }
       }
-      if (veh && veh.mesh) {
-        var h2 = surfacePoint(cx + nx * 3 - nz * 0.5, 0.55, cz + nz * 3 + nx * 0.5, -nx, -nz, veh.mesh);
+      if (veh && veh.mesh && (rearSpeed == null || rearSpeed >= DENT_IMPACT)) {
+        /* A rear contact follows the collision normal through the axle
+           circle centre. The old half-metre plate offset missed corners. */
+        var offset = rearSpeed == null ? 0.5 : 0;
+        var ox = cx + nx * 3 - nz * offset, oz = cz + nz * 3 + nx * offset;
+        var h2 = surfacePoint(ox, 0.55, oz, -nx, -nz, veh.mesh);
+        var size = 0.9;
+        if (h2 && rearSpeed != null && RC.traffic.dentRear) {
+          var severity = clamp((rearSpeed - DENT_IMPACT) / 16, 0, 1);
+          RC.traffic.dentRear(veh, h2, severity);
+          h2 = surfacePoint(ox, 0.55, oz, -nx, -nz, veh.mesh);
+          size = 0.35 + severity * 0.42;
+        }
         if (h2 && !nearMissingWheel(veh.mesh, h2)) {
-          addDecal(dents, DENT_MAX, dentMats, veh.mesh,
-            h2.x + h2.nx * 0.02, h2.y, h2.z + h2.nz * 0.02, h2.nx, h2.ny, h2.nz, 0.9, seed + 1, 'crashDent');
+          var marks = veh.mesh.children.filter(function (o) { return o.name === 'crashDent'; });
+          addDecal(marks, DENT_MAX, dentMats, veh.mesh,
+            h2.x + h2.nx * 0.02, h2.y, h2.z + h2.nz * 0.02, h2.nx, h2.ny, h2.nz, size, seed + 1, 'crashDent');
         }
       }
     }
@@ -1964,8 +1979,9 @@ RC.car = (function () {
           h3.x, h3.y, h3.z, h3.nx, h3.ny, h3.nz, h3.w, seed, 'wallMark', h3.w / 2);
       }
     }
-    if (impact >= DETACH_IMPACT) {
-      detachWheel(cx - nx * CAR_RADIUS, cz - nz * CAR_RADIUS, nx, nz, impact, veh);
+    var wheelImpact = rearSpeed == null ? impact : rearSpeed;
+    if (wheelImpact >= DETACH_IMPACT) {
+      detachWheel(cx - nx * CAR_RADIUS, cz - nz * CAR_RADIUS, nx, nz, wheelImpact, veh, rearSpeed != null);
     }
   }
 
@@ -1976,6 +1992,15 @@ RC.car = (function () {
       while (o && o !== car) o = o.parent;
       return !!o;
     }
+    car.children.slice().forEach(function (o) {
+      if (o.name === 'crashDent') car.remove(o);
+    });
+    car.traverse(function (o) {
+      if (!o.damageBase) return;
+      o.geometry.dispose();
+      o.geometry = o.damageBase;
+      delete o.damageBase;
+    });
     dents = dents.filter(function (d) {
       if (!ofCar(d)) return true;
       d.parent.remove(d);
