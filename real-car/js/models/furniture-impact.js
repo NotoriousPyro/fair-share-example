@@ -151,6 +151,56 @@ RC.furnitureImpact = (function () {
     });
   }
 
+  /* The bake left the piece's shadow on floor and wall. Where it stood,
+     dark points get the light of the same surface just around. */
+  function unshade(inside, p) {
+    var r = rest(p), own = new Map(), box = new THREE.Box3(), v = new THREE.Vector3();
+    inside.userData.pieces.forEach(function (o) {
+      o.parts.forEach(function (part) {
+        var list = own.get(part.geo) || [];
+        list.push(part);
+        own.set(part.geo, list);
+      });
+    });
+    p.parts.forEach(function (part) {
+      for (var i = 0; i < part.pos.length; i += 3) box.expandByPoint(v.fromArray(part.pos, i));
+    });
+    var near = box.clone().expandByScalar(0.3), ring = box.clone().expandByScalar(0.8);
+    var sums = {}, dark = [];
+    inside.children[0].children.forEach(function (mesh) {
+      var geo = mesh.isMesh && mesh.geometry, a = geo && geo.attributes;
+      if (!a || !a.lampTint) return;
+      var taken = new Uint8Array(a.position.count);
+      (own.get(geo) || []).forEach(function (part) { taken.fill(1, part.first, part.first + part.count); });
+      for (var i = 0; i < a.position.count; i++) {
+        v.fromBufferAttribute(a.position, i);
+        if (taken[i] || !ring.containsPoint(v)) continue;
+        var nx = Math.round(a.normal.getX(i)), ny = Math.round(a.normal.getY(i)), nz = Math.round(a.normal.getZ(i));
+        /* the same face: floor boards and wall paint each by their colour */
+        var key = mesh.name + nx + ny + nz;
+        if (near.containsPoint(v)) { dark.push({ geo: geo, i: i, key: key }); continue; }
+        var s = sums[key] || (sums[key] = [0, 0, 0, 0, 0, 0, 0]);
+        s[0] += a.color.getX(i); s[1] += a.color.getY(i); s[2] += a.color.getZ(i);
+        s[3] += a.lampTint.getX(i); s[4] += a.lampTint.getY(i); s[5] += a.lampTint.getZ(i);
+        s[6]++;
+      }
+    });
+    var shaded = inside.userData.shaded || (inside.userData.shaded = new Map());
+    dark.forEach(function (d) {
+      var s = sums[d.key], a = d.geo.attributes;
+      if (!s) return;
+      if (!shaded.has(d.geo)) shaded.set(d.geo, [a.color.array.slice(), a.lampTint.array.slice()]);
+      [a.color, a.lampTint].forEach(function (attr, n) {
+        var now = attr.getX(d.i) + attr.getY(d.i) + attr.getZ(d.i);
+        var want = (s[n * 3] + s[n * 3 + 1] + s[n * 3 + 2]) / s[6] * 0.85;
+        if (now < want && now > 0) {
+          attr.setXYZ(d.i, attr.getX(d.i) * want / now, attr.getY(d.i) * want / now, attr.getZ(d.i) * want / now);
+        }
+        attr.needsUpdate = true;
+      });
+    });
+  }
+
   /* boxes to where the piece ends up, then the meshes follow */
   function set(inside, p, s) {
     var all = inside.userData.colliders;
@@ -183,6 +233,7 @@ RC.furnitureImpact = (function () {
     var spin = (index % 2 ? 1 : -1) * Math.min(0.9, far * 0.6);
     if (clear1(inside, p, { dx: s.dx, dz: s.dz, turn: was.turn + spin })) s.turn = was.turn + spin;
     if (RC.buildingDamage) RC.buildingDamage.refresh(home.shell, false);
+    unshade(inside, p);
     set(inside, p, s);
     inside.userData.state[index] = s;
     (saved[home.id] = saved[home.id] || {})[index] = s;
@@ -205,6 +256,7 @@ RC.furnitureImpact = (function () {
       Object.keys(old).forEach(function (i) {
         var p = inside.userData.pieces[i], s = old[i];
         rest(p);
+        unshade(inside, p);
         set(inside, p, s);
         pose(p, s, s, 1, s.broken);
         done(p);
@@ -294,6 +346,12 @@ RC.furnitureImpact = (function () {
         done(p);
       });
       inside.userData.state = {};
+      (inside.userData.shaded || []).forEach(function (was, geo) {
+        [geo.attributes.color, geo.attributes.lampTint].forEach(function (attr, n) {
+          attr.array.set(was[n]);
+          attr.needsUpdate = true;
+        });
+      });
     });
   }
 
