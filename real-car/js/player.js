@@ -1540,8 +1540,9 @@ RC.player = (function () {
   }
 
   function poseGrip(dt) {
-    if (rig.pistol) rig.pistol.visible = !!(RC.weapons && RC.weapons.state.equipped);
-    if (!RC.weapons || !RC.weapons.state.equipped || !RC.models.pistol) {
+    var armed = RC.weapons && RC.weapons.state.equipped && !RC.combatInput.unarmed;
+    if (rig.pistol) rig.pistol.visible = !!armed;
+    if (!armed || !RC.models.pistol) {
       rig.grip(0, 0);
       raise = 0;
       hipShot = false;
