@@ -234,7 +234,7 @@ RC.car = (function () {
   var dentMats = [], impactMats = [], decalGeo = null, partModels = null;
   var WHEEL_DENT_RADIUS = 1.1;   /* m around a missing wheel */
   var dents = [], wallMarks = [], parts = [], lostPivots = [];
-  var DENT_IMPACT = 3, MARK_IMPACT = 4, DETACH_IMPACT = 7;   /* m/s into the obstacle */
+  var SCUFF_IMPACT = 2, DENT_IMPACT = 3, MARK_IMPACT = 4, DETACH_IMPACT = 7;   /* m/s into the obstacle */
   var DENT_MAX = 6, MARK_MAX = 10, PART_MAX = 8;
   /* Wall marks, m: wide and half as high, the bigger one where it fits;
      lower edge above the plinth, about where the bumper hits; how far
@@ -245,7 +245,11 @@ RC.car = (function () {
      A hit loosens the panel on its side of the car, a harder one tears it
      off. open: how a loose one hangs, about its hinge; lie: the turn about
      Z that puts it on the ground with the painted side up. */
-  var LOOSEN_IMPACT = 5;        /* m/s into the obstacle */
+  /* Only the energy above a parking knock works on the fasteners.
+     Keep it local to the struck panel, independent of debris and wheels. */
+  var MOUNT_YIELD = 4 * 4;
+  var MOUNT_LOOSE = 13 * 13 - MOUNT_YIELD;
+  var MOUNT_BREAK = 21 * 21 - MOUNT_YIELD;
   var PANELS = {
     bumper: { axis: 'z', open: 0.13, lie: 0 },
     hood: { axis: 'x', open: 0.32, lie: 0 },
@@ -1724,7 +1728,7 @@ RC.car = (function () {
       var size = box.getSize(new THREE.Vector3());
       var ground = flattest(pivot, center, PANELS[name].lie);
       set[name] = { pivot: pivot, center: center, lie: ground.turn,
-        half: ground.half, hangs: false,
+        half: ground.half, hangs: false, work: 0,
         reach: Math.max(size.x * (PANELS[name].lie ? 0 : 1), size.z) / 2 + 0.05 };
     });
     return set;
@@ -1930,15 +1934,22 @@ RC.car = (function () {
       (right > 0 ? 'right' : 'left');
     var left = PANELS_AT[side].filter(function (name) { return set[name] && set[name].pivot.visible; });
     if (!left.length) return;
-    /* blows add up: a mount that one of them leaves alone gives way to a few */
+    var load = impact * impact - MOUNT_YIELD;
+    if (load <= 0) return;
     var first = set[left[0]];
-    first.work = (first.work || 0) + impact * impact;
-    if (impact < LOOSEN_IMPACT && first.work < LOOSEN_IMPACT * LOOSEN_IMPACT * 1.5) return;
-    if (first.hangs || impact >= DETACH_IMPACT) {
-      dropPanel(set[left.shift()], nx, nz, impact, cx, cz);
-      if (!left.length || impact < DETACH_IMPACT) return;
+    first.work += load;
+    if (first.work < MOUNT_LOOSE) return;
+    if (first.work < MOUNT_BREAK) {
+      first.hangs = true;
+      return;
     }
-    set[left[0]].hangs = true;
+    dropPanel(first, nx, nz, impact, cx, cz);
+    /* Only a single severe hit can also pop the latch behind it. */
+    if (left.length > 1 && load >= MOUNT_BREAK) {
+      var next = set[left[1]];
+      next.work = MOUNT_LOOSE;
+      next.hangs = true;
+    }
   }
 
   function dropPanel(p, nx, nz, impact, cx, cz) {
@@ -2240,22 +2251,22 @@ RC.car = (function () {
     if (!decalGeo && !partModels) return;
     /* the skin folds before anything moves off its mount */
     var bent = 0, self = drivenRoot(), set = panelsFor(self);
-    if (impact >= DENT_IMPACT && self !== root && !takenPanels.has(self)) {
+    if (impact >= SCUFF_IMPACT && self !== root && !takenPanels.has(self)) {
       var pivots = RC.models.sedanParts.attachRoad(self);
       set = pivots && mounts(pivots, false);
       takenPanels.set(self, set);
     }
-    if (RC.vehicleDamage && impact >= DENT_IMPACT) {
+    if (RC.vehicleDamage && impact >= SCUFF_IMPACT) {
       var sx = cx - nx * CAR_RADIUS, sz = cz - nz * CAR_RADIUS;
       bent = RC.vehicleDamage.hit(self, { x: sx, y: groundHeight(sx, sz) + 0.6, z: sz },
         { x: nx, z: nz }, impact);
     }
     damagePanels(set, nx, nz, impact, cx, cz);
     var seed = Math.round(Math.abs(cx * 31 + cz * 17 + impact * 13) * 100);
-    if (Math.max(impact, vehImpact || 0) >= DENT_IMPACT && dentMats.length) {
+    if ((impact >= SCUFF_IMPACT || vehImpact >= DENT_IMPACT) && dentMats.length) {
       var target = self === root ? exterior : self;
       /* a painted-on dent only where the skin could not fold */
-      if (target && impact >= DENT_IMPACT && !bent) {
+      if (target && impact >= SCUFF_IMPACT && !bent) {
         /* Normally offset the ray to miss the plate. With the bumper gone
            and hood up, only a narrow strip between the lamps remains. */
         var h = surfacePoint(cx - nx * 3 - nz * 0.5, 0.55, cz - nz * 3 + nx * 0.5, nx, nz, target);
@@ -2272,7 +2283,7 @@ RC.car = (function () {
         if (h && h.object.name !== 'sedan-interior' && !nearMissingWheel(self, h)) {
           addDecal(dents, DENT_MAX, dentMats, h.panel || (self === root && bodyTilt ? bodyTilt : self),
             h.x + h.nx * 0.02, h.y, h.z + h.nz * 0.02, h.nx, h.ny, h.nz,
-            nose ? 0.16 : 0.9, seed, 'crashDent');
+            nose ? 0.16 : impact < DENT_IMPACT ? 0.28 : 0.9, seed, 'crashDent');
         }
       }
       if (veh && veh.mesh && vehImpact >= DENT_IMPACT) {
