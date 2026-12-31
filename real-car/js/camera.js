@@ -1136,15 +1136,31 @@ RC.camera = (function () {
     var other = Math.min(0.42, wide, Math.max(0, free(right.clone().negate(), 0) - 0.1));
     var tries = [[1.3, side], [1, side], [1.3, 0.4 * side], [1, 0.4 * side],
       [1.3, -other], [1, -other], [0.75, side], [0.75, 0.4 * side], [0.75, -other]];
-    for (var i = 0; i < tries.length; i++) {
-      var at = from.clone().addScaledVector(right, tries[i][1])
-        .addScaledVector(direction, -tries[i][0]);
-      at.y += rise;
-      var to = at.clone().addScaledVector(direction, 10);
-      var near = nearCut(from.clone().sub(at).dot(direction), room);
-      if (enclosed(at, to, near, STAIR_ACROSS, STAIR_UP)) return { key: key, at: at, near: near };
+    /* metres the sight line runs from a point before something stops it */
+    function sight(point, skip) {
+      raycaster.set(point.clone().addScaledVector(direction, skip), direction);
+      raycaster.near = 0;
+      raycaster.far = 8 - skip;
+      var hits = stairHits(RC.homes.active);
+      return hits.length ? hits[0].distance + skip : 8;
     }
-    return { key: key, at: null };
+    var seen = sight(from, 0), blind = null;
+    /* lower down where, from higher up, the floor overhead would hang across
+       the crosshair */
+    var rises = [rise, rise / 2, 0];
+    for (var r = 0; r < rises.length; r++) {
+      for (var i = 0; i < tries.length; i++) {
+        var at = from.clone().addScaledVector(right, tries[i][1])
+          .addScaledVector(direction, -tries[i][0]);
+        at.y += rises[r];
+        var to = at.clone().addScaledVector(direction, 10);
+        var near = nearCut(from.clone().sub(at).dot(direction), room);
+        if (!enclosed(at, to, near, STAIR_ACROSS, STAIR_UP)) continue;
+        if (sight(at, near) - tries[i][0] >= seen - 0.4) return { key: key, at: at, near: near };
+        blind = blind || { key: key, at: at, near: near };
+      }
+    }
+    return blind || { key: key, at: null };
   }
 
   /* Indoors with a wall close behind, the shoulder view keeps its place
