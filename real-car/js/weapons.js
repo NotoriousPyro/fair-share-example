@@ -474,6 +474,10 @@ RC.weapons = (function () {
     var hit = policeCover(origin, point, shooter, stray);
     /* A narrow gap beside cover must not turn a near miss into a wound. */
     if (!hit && !stray) hit = policeCover(origin, aim, shooter);
+    if (RC.crewThreats) {
+      if (!hit && stray) point.sub(origin).setLength(40).add(origin);
+      RC.crewThreats.record(shooter, origin, hit ? hit.point : point, !hit && !stray ? RC.player : null);
+    }
     if (!hit) return !stray;
     var tag = tagOf(hit.object);
     if (tag && tag.kind === 'car') RC.car.health.damage(tag.root, SHOT_DAMAGE);
@@ -1443,6 +1447,12 @@ RC.weapons = (function () {
     }
 
     var victimRoot = hit && hit.tag.kind === 'person' ? hit.tag.root : null;
+    if (RC.crewThreats) {
+      /* Include an untagged stop (walls, terrain). Only a clear ray
+         continues beyond the map. */
+      var end = i < hits.length ? hits[i].point : ray.ray.at(2000, new THREE.Vector3());
+      RC.crewThreats.record(RC.player, origin, end, victimRoot);
+    }
     var shot = reportShooting(origin, victimRoot);
     var result = {
       fired: true, reason: null, hit: null, effect: 'none',
@@ -1618,6 +1628,7 @@ RC.weapons = (function () {
 
   function equip(options) {
     discover(options);
+    if (RC.crewThreats) RC.crewThreats.clear();
     /* Fixed pool at init: the muzzle flash lamp joins the scene here,
        at intensity 0, never on the first shot. Adding a light at runtime
        rebuilds every lit shader (~30 programs, a visible freeze), so the
