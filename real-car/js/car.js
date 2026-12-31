@@ -2813,7 +2813,10 @@ RC.car = (function () {
 
   /* An explosion at (x, z) reaching outer m of its radius: the cars that
      sees() lets it reach are hurt and shoved. chain: whose blast it is. */
-  function blast(x, z, radius, outer, damage, push, source, chain, sees) {
+  function blast(at, radius, outer, damage, push, source, chain, sees) {
+    var x = at.x, z = at.z;
+    /* a car's middle, wherever it stands */
+    function middle(p) { return { x: p.x, y: groundHeight(p.x, p.z) + 0.8, z: p.z }; }
     var targets = [];
     function add(target) {
       if (target && target !== source && targets.indexOf(target) < 0) {
@@ -2834,17 +2837,19 @@ RC.car = (function () {
       if (!target.parent) continue;
       var p = typeof target.getWorldPosition === 'function' ?
         target.getWorldPosition(new THREE.Vector3()) : target.position;
-      if (!p || !sees(p)) continue;
-      var dx = p.x - x, dz = p.z - z;
-      var distance = Math.sqrt(dx * dx + dz * dz);
+      if (!p) continue;
+      var m = middle(p);
+      if (!sees(m)) continue;
+      var distance = Math.hypot(m.x - x, m.y - at.y, m.z - z);
       if (distance < radius) {
         damageHealth(target, damage * (1 - distance / radius), chain);
       }
     }
     function thrown(px, pz) {
-      var d = Math.hypot(px - x, pz - z);
-      if (d >= radius * 1.5 || !sees({ x: px, y: 1, z: pz })) return null;
-      var f = push * (1 - d / (radius * 1.5)), len = d || 1;
+      var m = middle({ x: px, z: pz }), len = Math.hypot(px - x, pz - z) || 1;
+      var d = Math.hypot(px - x, m.y - at.y, pz - z);
+      if (d >= radius * 1.5 || !sees(m)) return null;
+      var f = push * (1 - d / (radius * 1.5));
       return { vx: (px - x) / len * f, vz: (pz - z) / len * f, yaw: (Math.random() - 0.5) * f * 0.3 };
     }
     /* the others as after a crash: they slide, and brakes hold a light push */
@@ -3308,6 +3313,13 @@ RC.car = (function () {
     shoveVehicle: shoveVehicle,
     standing: standing,
     sweepCruiser: sweepCruiser,
+    wheelNodes: function (mesh) { return mesh === root ? wheels : mesh.userData.wheels; },
+    puncture: function (mesh, index) {
+      var rig = wheelRig(mesh);
+      if (!RC.models.wheelDamage.puncture(rig, index)) return false;
+      if (mesh !== drivenRoot()) RC.models.wheelDamage.pose(rig);
+      return true;
+    },
     /* a vehicle that still slides from a crash */
     sliding: function (mesh) { return skidding.some(function (v) { return v.mesh === mesh; }); },
     solidsNear: solidsNear,

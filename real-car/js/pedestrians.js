@@ -2242,7 +2242,7 @@ RC.pedestrians = (function () {
       if (w.dead || w.down) continue;
       var dx = w.x - x, dz = w.z - z;
       var d2 = dx * dx + dz * dz;
-      if (d2 > r2 || (sees && !sees({ x: w.x, y: 1, z: w.z }))) continue;
+      if (d2 > r2 || (sees && !sees({ x: w.x, y: w.root.position.y + 1, z: w.z }))) continue;
       var len = Math.sqrt(d2) || 1;
       struck.push(w);
       w.root.userData.shotDown = true;

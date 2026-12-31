@@ -49,10 +49,12 @@ RC.blast = (function () {
       var at = o.getWorldPosition(new THREE.Vector3());
       var turn = new THREE.Euler().setFromQuaternion(o.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y;
       var cos = Math.cos(turn), sin = Math.sin(turn);
-      boxes.forEach(function (b) {
-        walls.push({ body: o, x: at.x + b.x * cos + b.z * sin, z: at.z - b.x * sin + b.z * cos,
-          cos: cos, sin: sin, hx: b.hx, hz: b.hz, top: at.y + (size.height || 5) });
+      var parts = boxes.map(function (b) {
+        return { body: o, x: at.x + b.x * cos + b.z * sin, z: at.z - b.x * sin + b.z * cos,
+          ox: b.x, oz: b.z, cos: cos, sin: sin, hx: b.hx, hz: b.hz,
+          base: at.y, tall: size.height || 5 };
       });
+      parts.forEach(function (part) { part.parts = parts; walls.push(part); });
     });
     return walls;
   }
@@ -62,14 +64,12 @@ RC.blast = (function () {
     return [dx * box.cos - dz * box.sin, dx * box.sin + dz * box.cos];
   }
 
-  function within(box, p) {
-    var u = local(box, p);
-    return Math.abs(u[0]) < box.hx && Math.abs(u[1]) < box.hz;
-  }
-
+  /* Does a wall or the roof of this box stand on the way? An end indoors
+     is behind the walls around it like anything else; a broken wall, and
+     the line where one part of a building meets the next, let through. */
   function crosses(box, from, to) {
     var a = local(box, from), b = local(box, to), t0 = 0, t1 = 1;
-    var half = [box.hx - 0.2, box.hz - 0.2];
+    var half = [box.hx, box.hz];
     for (var k = 0; k < 2; k++) {
       var d = b[k] - a[k];
       if (Math.abs(d) < 1e-6) {
@@ -81,14 +81,27 @@ RC.blast = (function () {
       t1 = Math.min(t1, Math.max(p, q));
       if (t0 > t1) return false;
     }
-    return true;
+    function height(t) { return from.y + (to.y - from.y) * t; }
+    function wall(t, outward) {
+      var y = height(t) - box.base;
+      if (y >= box.tall || y < 0) return false;
+      var x = a[0] + (b[0] - a[0]) * t + box.ox, z = a[1] + (b[1] - a[1]) * t + box.oz;
+      var step = outward * 0.05 / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1);
+      var nx = x + (b[0] - a[0]) * step, nz = z + (b[1] - a[1]) * step;
+      if (box.parts.some(function (o) {
+        return o !== box && Math.abs(nx - o.ox) <= o.hx && Math.abs(nz - o.oz) <= o.hz;
+      })) return false;
+      return !(RC.buildingDamage.holed && RC.buildingDamage.holed(box.body, x, y, z));
+    }
+    var roof = box.base + box.tall;
+    return (height(t0) - roof) * (height(t1) - roof) < 0 ||
+      (t0 > 0 && wall(t0, -1)) || (t1 < 1 && wall(t1, 1));
   }
 
-  /* skip: the building being asked about. A building that either end is in
-     does not count: a blast indoors reaches the room. */
+  /* skip: the building being asked about, which does not cover itself. */
   function clear(from, to, skip) {
     return !buildings().some(function (box) {
-      return box.body !== skip && !within(box, from) && !within(box, to) && crosses(box, from, to);
+      return box.body !== skip && crosses(box, from, to);
     });
   }
 
@@ -281,7 +294,7 @@ RC.blast = (function () {
     for (i = 0; i < Math.min(70, 18 + size * 8); i++) {
       a = Math.random() * 6.283;
       speed = between(2, 8) * Math.sqrt(size);
-      b.lumps.add({ x: at.x, y: ground + 0.3, z: at.z, vx: Math.cos(a) * speed, vz: Math.sin(a) * speed,
+      b.lumps.add({ x: at.x, y: at.y - 0.5, z: at.z, vx: Math.cos(a) * speed, vz: Math.sin(a) * speed,
         vy: between(3, 10) * Math.sqrt(size), size: between(0.08, 0.3), turn: a, spin: between(-12, 12) });
     }
     /* the fireball, over the foot of the smoke: thick flame that turns to
@@ -298,15 +311,21 @@ RC.blast = (function () {
       if (i % 3 === 0) puff(b.fire, Object.assign({}, burst, { colour: [1, 0.6, 0.15],
         to: [0.5, 0.1, 0], alpha: 0.6, life: life * 0.6 }));
     }
-    scorch(at.x, at.z, 4.5 * wide);
+    if (at.y - ground < 3) scorch(at.x, at.z, 4.5 * wide);
   }
 
   /* How far the one who listens and watches is. */
-  function away(at) {
+  /* where the player's middle is, on whatever floor */
+  function playerAt() {
     var ps = RC.player && RC.player.state;
     var p = ps && ps.mode === 'foot' && ps.pos ? ps.pos : RC.car.state.pos;
-    return Math.hypot(p.x - at.x, p.z - at.z);
+    var y = p === RC.car.state.pos ? RC.car.groundHeight(p.x, p.z) : p.y || 0;
+    return { x: p.x, y: y + 0.9, z: p.z };
   }
+
+  function apart(a, b) { return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
+
+  function away(at) { return apart(playerAt(), at); }
 
   function sensed(at, kind, own) {
     var d = away(at);
@@ -329,8 +348,9 @@ RC.blast = (function () {
         return w.root.userData.victimType === 'officer';
       })[0] || harmed[0];
       RC.pedestrians.reportHarm(worst);
-    } else if (!chain.heard) {
-      chain.heard = true;
+    } else if (!pending.some(function (p) { return p.chain === chain; })) {
+      /* nobody struck by any ring: the noise alone */
+      chain.told = true;
       RC.police.report('shooting', { x: at.x, z: at.z, policeNear: false });
     }
   }
@@ -339,7 +359,7 @@ RC.blast = (function () {
   function harm(e, inner, outer) {
     var at = e.at, kind = e.kind;
     function reached(p) {
-      var d = Math.hypot(p.x - at.x, p.z - at.z);
+      var d = apart(p, at);
       return d >= inner && d < outer && clear(at, p);
     }
     var harmed = [];
@@ -348,16 +368,16 @@ RC.blast = (function () {
     }
     attribute(e.chain, at, harmed);
     if (RC.car.blast) {
-      RC.car.blast(at.x, at.z, kind.radius, outer, kind.cars, kind.push, e.source, e.chain, reached);
+      RC.car.blast(at, kind.radius, outer, kind.cars, kind.push, e.source, e.chain, reached);
     }
     var ps = RC.player && RC.player.state;
     if (ps && RC.weapons && RC.weapons.playerBlastHarm) {
-      var p = ps.mode === 'foot' && ps.pos ? ps.pos : RC.car.state.pos;
-      if (reached(p)) RC.weapons.playerBlastHarm(Math.hypot(p.x - at.x, p.z - at.z), at, kind.radius);
+      var p = playerAt();
+      if (reached(p)) RC.weapons.playerBlastHarm(apart(p, at), at, kind.radius);
     }
     if (RC.buildingDamage && RC.buildingDamage.blast) {
       RC.buildingDamage.blast(at, outer, kind.joules * outer / kind.radius, function (body, near) {
-        var d = Math.hypot(near.x - at.x, near.z - at.z);
+        var d = apart(near, at);
         return d >= inner && clear(at, near, body);
       });
     }
