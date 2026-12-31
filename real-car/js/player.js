@@ -1878,10 +1878,13 @@ RC.player = (function () {
   var surrender = null;
 
   function poseSurrender(dt) {
-    var active = RC.arrest.surrendering;
+    var yields = !!RC.police && RC.police.surrendering;
+    var active = RC.arrest.surrendering || yields;
     if (!surrender) {
-      if (!active || !rig.pistol || !rig.pistol.visible) return;
-      surrender = RC.models.surrenderPose.create({ rig: rig }, rig.pistol);
+      var gun = rig.pistol && rig.pistol.visible ? rig.pistol : null;
+      /* told to by officers in cover, he raises empty hands too */
+      if (!active || !gun && !yields) return;
+      surrender = RC.models.surrenderPose.create({ rig: rig }, gun);
     }
     var drop = surrender.update(dt, active);
     if (drop) {

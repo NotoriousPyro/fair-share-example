@@ -1303,6 +1303,8 @@ RC.arrest = (function () {
     r.cool = Math.max(0, r.cool - dt);
     r.escape = Math.max(0, r.escape - EASE * dt);
     var t = Math.min(1, r.elapsed / r.duration);
+    /* a weapon in his hand again, and they back off */
+    if (RC.police.wary && !r.hold && r.phase !== 'cuffs' && RC.police.armed()) RC.police.threaten();
     var threat = RC.police.threatActive();
     if (r.phase === 'release') return recover(r, dt, t, threat);
     if (r.phase === 'board') return boardCruiser(r, t);
