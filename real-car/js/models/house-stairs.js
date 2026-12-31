@@ -86,11 +86,15 @@
     var f = stairs.flights[0], h = stairs.levels[1] - ceiling;
     var z = (f.zBottom + f.zTop) / 2, d = f.zBottom - f.zTop;
     var group = new THREE.Group();
-    [[f.x1 - f.x0, h, 0.02, (f.x0 + f.x1) / 2, f.zTop - 0.02],
-      [0.02, h, d, f.x0 - 0.02, z], [0.02, h, d, f.x1 + 0.02, z]].forEach(function (p) {
+    /* The side of the house goes out to the facade and a little further down:
+       seen steeply from the stairs, the eye gets under the ceiling line. */
+    var low = 0.45, left = stairs.side < 0;
+    [[f.x1 - f.x0, h, 0.02, (f.x0 + f.x1) / 2, ceiling, f.zTop - 0.02],
+      [0.01, h + (left ? low : 0), d, f.x0 - (left ? 0.093 : 0.02), ceiling - (left ? low : 0), z],
+      [0.01, h + (left ? 0 : low), d, f.x1 + (left ? 0.02 : 0.093), ceiling - (left ? 0 : low), z]].forEach(function (p) {
       var mesh = new THREE.Mesh(new THREE.BoxGeometry(p[0], p[1], p[2]),
         new THREE.MeshBasicMaterial({ color: '#cfccc4' }));
-      mesh.position.set(p[3], ceiling + h / 2, p[4]);
+      mesh.position.set(p[3], p[4] + p[1] / 2, p[5]);
       group.add(mesh);
     });
     return group;
