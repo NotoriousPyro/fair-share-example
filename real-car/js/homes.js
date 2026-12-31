@@ -363,8 +363,6 @@ RC.homes = (function () {
     if (!home.upper) return;
     home.upper.forEach(function (g, k) { if (g) g.visible = on && Math.abs(k - here) <= 1; });
     home.inside.children[0].visible = !on || here <= 1;
-    var shaft = home.inside.getObjectByName('stairwell-shaft');
-    if (shaft) shaft.visible = !on;
   }
 
   /* On the stairs the camera stays in the well, a little behind him. */
@@ -706,15 +704,18 @@ RC.homes = (function () {
     /* the room shows through an open doorway, from either side */
     list.forEach(function (h) {
       /* a house partly down shows its cut-open copy (building-damage.js) */
-      if (h.inside && RC.buildingDamage && RC.buildingDamage.fallen(h.shell)) h.inside.visible = false;
+      var down = !!RC.buildingDamage && RC.buildingDamage.fallen(h.shell);
+      if (h.inside && down) h.inside.visible = false;
       else if (h.inside) h.inside.visible = h === active || (door(h).angle > 0.001 && !!ps && !!ps.pos &&
         h.shell.position.distanceToSquared(ps.mode === 'foot' ? ps.pos : RC.car.state.pos) < 60 * 60);
       if (h.inside) throughDoor(h, h.inside.visible && h !== active);
-      /* glass clears only with a room behind it to show */
-      if (h.shell.userData.glazing) h.shell.userData.glazing(h.inside && h.inside.visible ? 1 : 0);
+      /* behind the glass there are always rooms: simple ones wherever the
+         furnished ones are not drawn */
+      if (h.shell.userData.rooms) h.shell.userData.rooms(
+        down ? !RC.buildingDamage.furnished(h.shell) : !(h.inside && h.inside.visible),
+        !(h.inside && h.inside.visible && h.upper && h.upper.some(function (g) { return g && g.visible; })));
       /* the plaque marks a shut door from the street */
-      if (h.sign) h.sign.visible = h !== active && door(h).angle < 0.05 &&
-        !(RC.buildingDamage && RC.buildingDamage.fallen(h.shell));
+      if (h.sign) h.sign.visible = h !== active && door(h).angle < 0.05 && !down;
     });
     var on = ps && ps.pos && ps.mode === 'foot' && !RC.player.down && !RC.player.touch() &&
       playing && !(RC.weapons && RC.weapons.state.aiming);

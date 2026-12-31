@@ -24,6 +24,7 @@
  *   less the further off; returns how many buildings it reached
  * RC.buildingDamage.update(dt)     what is falling
  * RC.buildingDamage.fallen(obj)    true once any of it has come down
+ * RC.buildingDamage.furnished(obj) true once such a ruin shows its real rooms
  * RC.buildingDamage.fallenAt(obj, x, z)  has the bay at (or next to) there
  * RC.buildingDamage.footprint(obj) null while whole, else what still stands
  *   and the large rubble, as [{ x, z, hx, hz }] in the building's own frame
@@ -170,7 +171,7 @@ RC.buildingDamage = (function () {
           return c[0] === win[0] && e[0] === win[0];
         });
         var nx = side ? Math.sign(win[0]) : 0, nz = side ? 0 : Math.sign(win[1]);
-        add(win[0] - nx * 0.05, floor + win[4] + win[3] / 2, win[1] - nz * 0.05, nx, nz, win[2], win[3]);
+        add(win[0] - nx * 0.05, floor + win[4] + win[3] / 2, win[1] - nz * 0.05, nx, nz, win[2], win[3], true);
       });
     } else if (obj.name === 'cash-and-carry') {
       add(-1.23, 1.74, 4.39, 0, 1, 5.9, 2.12, true);
@@ -239,7 +240,7 @@ RC.buildingDamage = (function () {
     if (!pane) {
       var center = new THREE.Vector3(found.x + found.nx * 0.015, found.y, found.z + found.nz * 0.015);
       var mesh = RC.models.brokenPane.create({ center: center, normal: normal,
-        width: found.w, height: found.h });
+        width: found.w, height: found.h, clear: obj.name === 'house' && !!obj.userData.plan });
       RC.core.scene.add(mesh);
       pane = { body: obj, at: center, mesh: mesh, gone: 0 };
       panes.push(pane);
@@ -356,7 +357,7 @@ RC.buildingDamage = (function () {
     });
     function visit(o) {
       /* the rooms inside stay whole */
-      if (/^(home-inside|upper-)/.test(o.name) || o.userData.ruin || o.name === 'ruin') return;
+      if (/^(home-inside|upper-|distant-rooms)/.test(o.name) || o.userData.ruin || o.name === 'ruin') return;
       if (o.isMesh && !o.isInstancedMesh) {
         var was = cuts.get(o) || o.geometry;
         var cut = carve(was, new THREE.Matrix4().multiplyMatrices(toBody, o.matrixWorld), boxes);
@@ -1126,13 +1127,19 @@ RC.buildingDamage = (function () {
       m.castShadow = true;
       group.add(m);
     }
-    var level = body.levels ? body.getCurrentLevel() : 0;
+    /* of the simple rooms go those next to the gap too: they are built anew */
+    var open = boxes.concat(f.bays.filter(function (b) {
+      return !b.fallen && SIDES.some(function (side) {
+        var other = next(f, b, side);
+        return other && other.fallen;
+      });
+    }).map(function (b) { return reachOf(b, SKIRT, 40); }));
     body.traverse(function (o) {
       if (!o.isMesh || o.isInstancedMesh || o === f.ruin || o.userData.ruin) return;
       var matrix = new THREE.Matrix4().multiplyMatrices(toBody, o.matrixWorld);
       var saved = f.saved.filter(function (s) { return s.mesh === o; })[0];
       /* cut from the copy without the linings, or each wave doubles them */
-      var cut = carve(saved ? saved.bare : o.geometry, matrix, boxes);
+      var cut = carve(saved ? saved.bare : o.geometry, matrix, o.name === 'distant-rooms' ? open : boxes);
       if (!cut) return;
       if (saved) {
         o.geometry.dispose();
@@ -1355,6 +1362,12 @@ RC.buildingDamage = (function () {
     if (home && home.inside) f.inside = home.inside;
     /* not there, or not lit to the end: furnish it for the ruin */
     if (!home || !home.inside || home.job) f.job = f.job || RC.models.interiors.prepare(planKind(body));
+  }
+
+  /* its furnished ground floor stands open to be seen */
+  function furnished(body) {
+    var f = frames.get(body);
+    return !!f && !!f.real;
   }
 
   /* A copy of the ground floor, less the bays that are down. */
@@ -1587,6 +1600,6 @@ RC.buildingDamage = (function () {
   }
 
   return { covers: covers, hit: hit, blast: blast, porch: porch, railingGone: railingGone, clear: clear,
-    update: update, fallen: fallen, fallenAt: bayDown, footprint: footprint,
+    update: update, fallen: fallen, furnished: furnished, fallenAt: bayDown, footprint: footprint,
     surface: surface, version: function () { return changes; } };
 })();
