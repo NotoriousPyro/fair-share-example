@@ -1745,6 +1745,7 @@ RC.player = (function () {
         if (state.car && state.car.kind !== 'own' && state.car.mesh) {
           state.car.mesh.position.set(car.pos.x, car.pos.y || 0, car.pos.z);
           state.car.mesh.rotation.y = car.heading;
+          RC.vehicleRoll.pose(state.car.mesh, car.pos, car.heading);
           /* Wheel spin and steer for a taken car are driven in car.js
              update (the same pattern as his own sedan), so nothing here. */
           /* cockpit in a taken car shows the own car's interior (its
@@ -1952,7 +1953,7 @@ RC.player = (function () {
     if (RC.camera && typeof RC.camera.update === 'function') {
       var up = RC.homes ? RC.homes.height() : 0;
       RC.camera.update(dt, {
-        pos: up ? { x: state.pos.x, y: state.pos.y + up, z: state.pos.z } : state.pos,
+        pos: up ? new THREE.Vector3(state.pos.x, state.pos.y + up, state.pos.z) : state.pos,
         heading: faceYaw !== null ? faceYaw : state.heading,
         speed: state.speed, aim: aiming, guarding: guarding,
         /* up on a bed: look that much higher, to keep his head in view */
@@ -1995,6 +1996,9 @@ RC.player = (function () {
     touch: isTouchDevice,
     syncPistolPose: function () {
       if (state.mode === 'foot' && rig && !fall) { releaseGrip(); poseGrip(0); }
+    },
+    hideBody: function (on) {
+      if (figure) figure.traverse(function (o) { if (o.isSkinnedMesh) o.visible = !on; });
     },
     get heldPistol() {
       return state.mode === 'foot' && rig && rig.pistol && rig.pistol.visible ? rig.pistol : null;

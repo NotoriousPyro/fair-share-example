@@ -212,6 +212,10 @@ RC.lanWorld = (function () {
     var box = element('div', 'menu-box');
     box.appendChild(element('h1', 'title', 'Play with friends'));
     box.appendChild(element('p', 'help', 'Up to four players on the same Wi-Fi. No account, no server.'));
+    /* what to do next, above the codes: on a small screen it stays in sight */
+    ui.status = element('p', 'subtitle');
+    ui.status.id = 'lan-status';
+    box.appendChild(ui.status);
 
     ui.start = element('div', 'lan-part');
     ui.start.appendChild(button('btn-lan-host', 'Host: invite a friend', '', makeInvite));
@@ -250,10 +254,8 @@ RC.lanWorld = (function () {
     ui.guest.appendChild(ui.answer);
     ui.guest.appendChild(button('btn-lan-copy-reply', 'Copy code', 'secondary', function (b) { copy(ui.answer, b); }));
 
-    ui.status = element('p', 'subtitle');
-    ui.status.id = 'lan-status';
     ui.leave = button('btn-lan-leave', 'Leave the game', 'secondary', function () { RC.lan.leave(); });
-    [ui.start, ui.host, ui.guest, ui.status, ui.leave, button('btn-lan-close', 'Close', 'secondary', close)]
+    [ui.start, ui.host, ui.guest, ui.leave, button('btn-lan-close', 'Close', 'secondary', close)]
       .forEach(function (e) { box.appendChild(e); });
     panel.appendChild(box);
     document.body.appendChild(panel);
@@ -311,9 +313,9 @@ RC.lanWorld = (function () {
         { x: d.x, z: d.z, h: d.h } : null;
     } });
     lan.on('here', function (d, from) { if (lan.role === 'guest' && from === 1) arrive(d); });
-    lan.on('join', function () {
+    lan.on('join', function (newcomer) {
       var ps = RC.player.state;
-      if (lan.role === 'host') lan.send('here', { x: ps.pos.x, z: ps.pos.z, h: ps.heading });
+      if (lan.role === 'host') lan.send('here', { x: ps.pos.x, z: ps.pos.z, h: ps.heading }, newcomer);
     });
 
     /* in the pause menu */

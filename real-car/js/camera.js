@@ -809,6 +809,13 @@ RC.camera = (function () {
     var eye = tuning.cockpitEye;
     var cabin = new THREE.Euler(carState.bodyPitch || 0, carState.heading, carState.bodyRoll || 0, 'YXZ');
     outPos.set(eye.x, eye.y, eye.z).applyEuler(cabin).add(carState.pos);
+    /* a vehicle that tips turns about its outer tyres, the cabin with it */
+    var tip = RC.vehicleRoll && RC.vehicleRoll.state;
+    if (tip && tip.angle) {
+      outPos.x += Math.cos(carState.heading) * tip.offX;
+      outPos.y += tip.offY;
+      outPos.z -= Math.sin(carState.heading) * tip.offX;
+    }
     camera.up.applyEuler(cabin);
     var cp = Math.cos(lookPitch);
     outLook.set(Math.sin(lookYaw) * cp, Math.sin(lookPitch), -Math.cos(lookYaw) * cp)
@@ -912,6 +919,8 @@ RC.camera = (function () {
       outPos.addScaledVector(ray, shift);
       outLook.addScaledVector(ray, shift);
     }
+    /* true: nose to a wall, the eye has been pushed back into his head */
+    return shift < 0 && len + shift < 0.12;
   }
 
   /* Walking to one side, the view comes round after him by this much,
@@ -1016,11 +1025,12 @@ RC.camera = (function () {
         camera.position.copy(p);   /* absolute pose: fixed distance, smoothed angle */
       }
     }
+    var crowded = false;
     if (aiming || aimBlend > 0) {
       /* glide between the chase pose and the sight view
          so entering and leaving aim never cuts */
       aimTarget(carState, aimP, aimL);
-      aimCollide(carState, aimP, aimL);
+      crowded = aimCollide(carState, aimP, aimL) && onFoot();
       aimBlend = clamp(aimBlend + (aiming ? 1 : -1) * dt * AIM_BLEND_RATE, 0, 1);
       var blend = aimBlend * aimBlend * (3 - 2 * aimBlend);
       camera.position.lerpVectors(p, aimP, blend);
@@ -1032,6 +1042,8 @@ RC.camera = (function () {
       camera.position.y += rise;
       look.y += rise;
     }
+    /* rather no body in the picture than his own face from inside */
+    if (RC.player && RC.player.hideBody) RC.player.hideBody(crowded && aimBlend > 0.5);
     if (indoors() && !aiming && aimBlend === 0) upstairsView(carState);
     fitView();
     camera.lookAt(look);

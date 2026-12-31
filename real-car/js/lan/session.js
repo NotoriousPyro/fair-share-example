@@ -8,7 +8,8 @@
  *   join(invite)     guest: Promise of the reply code to give the host
  *   leave()          end it, back to playing alone
  *   define(type, { valid(data) -> clean data or null, relay: bool })
- *   send(type, data) reliable and in order, to everybody (guest: to the host)
+ *   send(type, data, to) reliable and in order, to everybody (guest: to the
+ *                    host) or only to the player `to`
  *   on(type, fn)     fn(data, fromId); only data that passed valid()
  *   motion(data)     unreliable and numbered; newest wins; 'motion' event
  *   role             null, 'host' or 'guest'
@@ -35,7 +36,8 @@ RC.lan = (function () {
   var links = [];              /* { pc, ev, mv, id, open, seen, count, since } */
   var pending = null;          /* the invite still waiting for its reply */
   var types = {}, listeners = {};
-  var mates = {};              /* guest: the other guests, by id */
+  var mates = {};              /* guest: the other guests, by id: which joining of that id */
+  var joinings = 0;            /* host: counts them, so a late packet of one who left is known */
 
   function on(type, fn) { (listeners[type] = listeners[type] || []).push(fn); }
   function emit(type, a, b) { (listeners[type] || []).forEach(function (fn) { fn(a, b); }); }
@@ -81,10 +83,11 @@ RC.lan = (function () {
     if (role !== 'host') return;
     if (pending === link) pending = null;
     post(link.ev, { t: 'welcome', id: link.id, seed: seed });
+    link.g = ++joinings;
     links.forEach(function (o) {
       if (o === link || !o.open) return;
-      post(o.ev, { t: 'join', id: link.id });
-      post(link.ev, { t: 'join', id: o.id });
+      post(o.ev, { t: 'join', id: link.id, g: link.g });
+      post(link.ev, { t: 'join', id: o.id, g: o.g });
     });
     emit('join', link.id);
   }
@@ -136,8 +139,8 @@ RC.lan = (function () {
     return links.filter(function (l) { return l.open && l !== except; });
   }
 
-  function send(type, data) {
-    others().forEach(function (l) { post(l.ev, { t: type, d: data }); });
+  function send(type, data, to) {
+    others().forEach(function (l) { if (!to || l.id === to) post(l.ev, { t: type, d: data }); });
   }
 
   function motion(data) {
@@ -162,10 +165,12 @@ RC.lan = (function () {
     if (label === 'mv') {
       var d = m.t === 'm' && known && from !== id && cleanMotion(m.d);
       if (!d || !number(m.n, 1e12)) return;
+      /* another guest: only the one who has that id now */
+      if (!host && from !== 1 && m.g !== mates[from]) return;
       link.seen = link.seen || {};
       if (m.n <= (link.seen[from] || 0)) return;   /* overtaken on the way */
       link.seen[from] = m.n;
-      if (host) others(link).forEach(function (o) { post(o.mv, { t: 'm', n: m.n, id: from, d: d }); });
+      if (host) others(link).forEach(function (o) { post(o.mv, { t: 'm', n: m.n, id: from, g: link.g, d: d }); });
       emit('motion', d, from);
       return;
     }
@@ -176,7 +181,8 @@ RC.lan = (function () {
       return emit('welcome');
     }
     if (!host && (m.t === 'join' || m.t === 'leave') && known && m.id > 1 && m.id !== id) {
-      if (m.t === 'join') mates[m.id] = true; else delete mates[m.id];
+      if (m.t === 'join') mates[m.id] = m.g; else delete mates[m.id];
+      if (link.seen) delete link.seen[m.id];   /* a newcomer counts from the start */
       return emit(m.t, m.id);
     }
     var spec = Object.prototype.hasOwnProperty.call(types, m.t) && types[m.t];
@@ -207,9 +213,12 @@ RC.lan = (function () {
 
   /* all addresses in the code, so that one paste each way is enough */
   function gathered(pc) {
-    return new Promise(function (done) {
+    return new Promise(function (done, failed) {
       if (pc.iceGatheringState === 'complete') return done();
-      var timer = setTimeout(done, GATHER);
+      /* half a code would look fine and then not connect */
+      var timer = setTimeout(function () {
+        failed(new Error('Making the code took too long. Please try again.'));
+      }, GATHER);
       pc.addEventListener('icegatheringstatechange', function () {
         if (pc.iceGatheringState !== 'complete') return;
         clearTimeout(timer);
@@ -244,7 +253,8 @@ RC.lan = (function () {
       links.push(link);
       var pc = connection(link);
       return pc.createOffer().then(function (o) { return pc.setLocalDescription(o); })
-        .then(function () { return gathered(pc); }).then(function () { return encode(pc); });
+        .then(function () { return gathered(pc); }).then(function () { return encode(pc); })
+        .catch(function (e) { drop(link); throw e; });
     });
   }
 
@@ -266,7 +276,8 @@ RC.lan = (function () {
       var pc = connection(link);
       return pc.setRemoteDescription(offer).then(function () { return pc.createAnswer(); })
         .then(function (a) { return pc.setLocalDescription(a); })
-        .then(function () { return gathered(pc); }).then(function () { return encode(pc); });
+        .then(function () { return gathered(pc); }).then(function () { return encode(pc); })
+        .catch(function (e) { drop(link); throw e; });
     });
   }
 

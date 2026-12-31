@@ -1537,6 +1537,9 @@ RC.traffic = (function () {
       return;
     }
     var swTarget = v.swerveTarget || 0;
+    var tyres = RC.models.wheelDamage.effects(v.mesh);
+    /* A lane driver corrects the pull, but runs off centre at speed. */
+    if (tyres && !swTarget) swTarget = tyres.pull * Math.min(14, v.speed);
     if (v.steerBack && !v.steerYaw && Math.abs(v.swerve - swTarget) < 0.02) v.steerBack = false;
     var swRate = 2.5 * dt;
     if (sirenResponse(v) || v.steerYaw || v.steerBack) steerSwerve(v, swTarget, dt);
@@ -2244,6 +2247,7 @@ RC.traffic = (function () {
       var room = distToNode - Math.min(turnLead(v, endNode), poly.len / 2);
       if (room > 0) target = Math.min(target, Math.sqrt(36 + 2 * BRAKE * room));
     }
+    if (tyres) target = Math.min(target, tyres.maxSpeed);
     if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
     else v.speed = Math.max(target, v.speed - BRAKE * dt);
     if (v.sirenStopSpeed != null) v.speed = Math.min(v.speed, v.sirenStopSpeed);
@@ -3237,8 +3241,10 @@ RC.traffic = (function () {
     standing = RC.car && RC.car.standing ? RC.car.standing() : [];
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
-        updateVehicle(vehicles[i], dt);
         var v = vehicles[i];
+        var sweep = v.type === 'cruiser' && !v.skid && RC.police && RC.police.driveCruiser;
+        if (sweep) sweep(v, dt, updateVehicle);
+        else updateVehicle(v, dt);
         if (!v.dead && v.burning && !v.driverOut && Math.abs(v.speed) < 0.05 &&
             RC.pedestrians && typeof RC.pedestrians.bailOut === 'function') {
           v.driverOut = true;
