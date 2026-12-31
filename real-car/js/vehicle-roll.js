@@ -150,6 +150,12 @@ RC.vehicleRoll = (function () {
       half: (b.half - 0.1) * Math.abs(Math.cos(b.angle)) + b.tall / 2 * sin };
   }
 
+  /* true while it is still turning over, or being set back up */
+  function moving(mesh) {
+    var b = find(mesh);
+    return !!b && (b.righting || Math.abs(b.rate) > 0.05);
+  }
+
   function recover() {
     if (cur && cur.angle > 0.8) { cur.righting = true; cur.rate = 0; }
   }
@@ -305,5 +311,5 @@ RC.vehicleRoll = (function () {
   }
 
   return { reset: reset, step: step, pose: pose, update: update, recover: recover,
-    base: base, lie: lie, move: move, clear: clear, state: state };
+    moving: moving, base: base, lie: lie, move: move, clear: clear, state: state };
 })();
