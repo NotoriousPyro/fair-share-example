@@ -835,14 +835,15 @@ RC.models.characters = (function () {
 
   /* Solve in spine space. The elbow hangs below and slightly outside
      the shoulder-to-palm line. Leave a little bend even at full reach. */
-  function reachGrip(arm, elbow, palm, target, side, weight) {
+  function reachGrip(arm, elbow, palm, target, side, weight, tuck) {
     var upper = elbow.position, lower = palm.clone().sub(upper);
     var axis = target.clone().sub(arm.position);
     var a = upper.length(), b = lower.length();
     var d = Math.min(a + b - 0.015, Math.max(axis.length(), Math.abs(a - b) + 0.08));
     axis.normalize();
     var along = (a * a + d * d - b * b) / (2 * d);
-    var bend = new THREE.Vector3(side * 0.36, -1, 0);
+    /* Keep the supporting elbow beneath the grip, inside the shoulder. */
+    var bend = new THREE.Vector3(side * (tuck ? -0.32 : 0.36), -1, 0);
     bend.addScaledVector(axis, -bend.dot(axis)).normalize();
     var joint = bend.multiplyScalar(Math.sqrt(Math.max(0, a * a - along * along)))
       .addScaledVector(axis, along);
@@ -926,15 +927,18 @@ RC.models.characters = (function () {
       skinned.material.onBeforeCompile = jacketMap;
       skinned.material.customProgramCacheKey = function () { return 'driver-jacket:' + this.onBeforeCompile; };
     }
-    var right = body.right, box = geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox);
+    function palm(arm, side) {
+      return new THREE.Vector3(side * (at(arm, arm.palmY, 'x') - arm.shoulder.x),
+        arm.palmY - arm.shoulder.y, at(arm, arm.palmY, 'z') - arm.shoulder.z);
+    }
+    var box = geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox);
     return {
       pivot: pivot, skinned: skinned, minY: body.minY,
       size: { x: box.max.x - box.min.x, z: box.max.z - box.min.z, height: body.H },
       rig: { spine: spine, legL: legL, legR: legR, armL: armL, armR: armR,
         kneeL: kneeL, kneeR: kneeR, elbowL: elbowL, elbowR: elbowR, footL: footL, footR: footR, body: skinned,
         grip: hands.grip, fists: hands.fists,
-        apart: body.apart, palmR: new THREE.Vector3(at(right, right.palmY, 'x') - right.shoulder.x,
-          right.palmY - right.shoulder.y, at(right, right.palmY, 'z') - right.shoulder.z) }
+        apart: body.apart, palmL: palm(body.left, -1), palmR: palm(body.right, 1) }
     };
   }
 
