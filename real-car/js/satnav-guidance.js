@@ -22,7 +22,6 @@ RC.satnavGuidance = (function () {
   var EVERY = 100;          /* ms between two looks at the numbers */
   var LOW = 64;             /* px, a strip of two lines and its gaps */
   var TALL = 66;            /* px, a strip of three lines and a gap */
-  var BESIDE_MAP = 563;     /* px of width a low screen needs for it beside the map */
   /* short enough for a 360 px phone */
   var ACTIONS = {
     left: 'Turn left', right: 'Turn right', straight: 'Straight on',
@@ -64,9 +63,7 @@ RC.satnavGuidance = (function () {
     '@media (max-width:760px),(pointer:coarse){body.dealership-open #satnav-strip{display:none}}' +
     /* a phone held sideways: the road ahead is right below, so two lines */
     '@media (max-height:500px) and (max-width:760px),(max-height:500px) and (pointer:coarse){' +
-      '#satnav-strip{left:220px;right:calc(24vw + 8px);width:auto;max-width:270px;margin-inline:auto;padding:0 0 0 6px}' +
-      /* no room between the map and the buttons: over the whole width left of them */
-      '#satnav-strip.satnav-wide{left:8px;max-width:none;margin:0}}';
+      '#satnav-strip{left:8px;right:calc(24vw + 8px);width:auto;max-width:270px;margin-inline:auto;padding:0 0 0 6px}}';
 
   var tight = false;        /* the buttons are right below it */
   var strip = null, icon, far, act, trip, cross, say;
@@ -146,34 +143,19 @@ RC.satnavGuidance = (function () {
     var pill = document.getElementById('objective');
     if (pill) shorten(pill, short);
     var box = pill && pill.getBoundingClientRect();
-    var top = box && box.height ? Math.round(box.bottom + 6) : 0, left = '';
-    // The mission pill can disappear. Reserve the phone map and the
-    // wanted/build row independently of the mission text.
+    var top = box && box.height ? Math.round(box.bottom + 6) : 0;
+    // The mission pill can disappear. Reserve the wanted/build row
+    // independently of the mission text.
     if (!short && matchMedia('(max-width:760px),(pointer:coarse)').matches) {
-      var mini = document.querySelector('.minimap');
       var stars = document.querySelector('.stars');
-      top = Math.max(top, Math.ceil(mini.getBoundingClientRect().bottom + 6),
-        Math.ceil(stars.getBoundingClientRect().bottom + 6));
+      top = Math.max(top, Math.ceil(stars.getBoundingClientRect().bottom + 6));
     }
-    var wide = short && window.innerWidth < BESIDE_MAP;
-    strip.classList.toggle('satnav-wide', wide);
-    if (wide) {
-      var map = document.querySelector('.minimap').getBoundingClientRect();
-      var row = document.getElementById('btn-handbrake').getBoundingClientRect();
-      /* under the mission text too, where that stands below the map */
-      top = Math.round(Math.max(map.bottom, box ? box.bottom : 0) + 4);
-      /* the lowest screens: over the far end of the map */
-      if (row.height && top + strip.offsetHeight > row.top) {
-        top = Math.round(Math.max(map.top, box ? box.bottom + 4 : 0));
-        left = Math.round(map.right + 6) + 'px';
-      }
-    }
-    /* speed and gear stand under the map on some phones */
+    /* speed and gear stand under the mission on some phones */
     var dash = document.querySelector('.dash').getBoundingClientRect();
     var own = strip.getBoundingClientRect();
     if (top && dash.height && dash.left < own.right && dash.right > own.left &&
         dash.top < top + own.height && dash.bottom > top) top = Math.ceil(dash.bottom + 6);
-    strip.style.left = left;
+    strip.style.left = '';
     strip.style.top = top ? top + 'px' : '';
     if (!short) {
       var hand = document.getElementById('btn-handbrake').getBoundingClientRect();

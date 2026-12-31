@@ -26,21 +26,33 @@ const whole = boxes(solids());
 assert.equal(whole.length, 1);
 
 /* rotor blows along the roof, frame by frame, until a bay is gone */
+const bayDown = () => (RC.buildingDamage.snapshot(hangar) || { bays: [] }).bays
+  .some(bay => bay.top === 0);
 let hurtOnly = false;
 for (let z = 444; z >= 426; z -= 3) for (let x = -66; x <= -44; x += 2) {
-  if (RC.buildingDamage.footprint(hangar)) break;
+  if (bayDown()) break;
   RC.buildingDamage.rotor(hangar, new THREE.Vector3(x, 10, z), new THREE.Vector3(0, 0, 1), 90000);
   for (let frame = 0; frame < 30; frame++) {
     RC.buildingDamage.update(0.1);
     const list = solids();
-    if (RC.buildingDamage.fallen(hangar) && !RC.buildingDamage.footprint(hangar)) {
+    if (RC.buildingDamage.fallen(hangar) && !bayDown()) {
       hurtOnly = true;
-      assert.deepEqual(boxes(list), whole, 'still as solid as before');
+      /* whole, or breached: then the lengths of wall that stand */
+      if (!RC.buildingDamage.footprint(hangar)) assert.deepEqual(boxes(list), whole, 'still as solid as before');
+      else assert.ok(boxes(list).length > 1, 'the standing walls are solid');
     }
   }
 }
 assert.ok(hurtOnly, 'the hangar was hurt before any bay came down');
-const stands = RC.buildingDamage.footprint(hangar);
-assert.ok(stands, 'and then a bay came down');
-assert.ok(boxes(solids()).length > 1, 'what still stands is solid, bay by bay');
+assert.ok(bayDown(), 'and then a bay came down');
+assert.ok(boxes(solids()).length > 1, 'what still stands is solid');
+
+/* a car inside is under the first floor, which the camera goes by */
+assert.ok(RC.buildingDamage.ceilingAt(-55, 435) > 2, 'a ceiling over the middle of the ruin');
+assert.equal(RC.buildingDamage.ceilingAt(0, 0), null, 'none out in the open');
+/* and a look from inside stops at a wall that stands, somewhere round him */
+const looks = [[-95, 435], [-15, 435], [-55, 475], [-55, 395]]
+  .map(([x, z]) => RC.buildingDamage.sightAt(-55, 435, x, z));
+assert.ok(looks.some(t => t < 1), 'a standing wall stops the look');
+assert.equal(RC.buildingDamage.sightAt(0, 0, 5, 5), 1, 'clear in the open');
 console.log('Hurt hangar: stays solid, then only what stands.');

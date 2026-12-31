@@ -41,10 +41,61 @@ test('only the wall where a piece is gone is cut, upstairs too', function () {
   assert.strictEqual(cuts[0].length, 1);
   assert.deepStrictEqual(box.slice(0, 4), [1, 1.25, 0.5, 0.58]);
 
+  /* bedding pressed down a little: the holes stay as they are */
+  const corners = ground.geometry.attributes.position;
+  corners.setY(0, corners.getY(0) - 0.03);
+  corners.needsUpdate = true;
+  RC.models.interiorDamage.update();
+  assert.strictEqual(cuts.length, 2);
+
   /* furniture pushed about inside the same mesh: cut anew */
-  ground.geometry.attributes.position.needsUpdate = true;
+  corners.setX(0, corners.getX(0) + 1);
+  corners.needsUpdate = true;
   RC.models.interiorDamage.update();
   assert.strictEqual(cuts.length, 3);
+
+  /* shoved along a little at a time, it has gone far all the same */
+  for (let i = 0; i < 6; i++) {
+    corners.setX(0, corners.getX(0) + 0.05);
+    corners.needsUpdate = true;
+    RC.models.interiorDamage.update();
+  }
+  assert.ok(cuts.length > 3, 'measured from where it was cut, not from the last frame');
+});
+
+test('a piece with a hole in it, shoved slowly, is cut anew', function () {
+  const body = new THREE.Group(), inside = new THREE.Group();
+  body.name = 'home';
+  body.userData = { floorY: 0.3 };
+  new THREE.Scene().add(body, inside);
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+  inside.add(new THREE.Group().add(mesh));
+  const face = { i: 0, axis: 0, plane: 4, nx: 0, nz: 1 };
+  const gone = { detached: true, face, row: 2, col: 3, damage: 1, lo: [1, 0.5, 3.86], hi: [1.25, 0.58, 4],
+    center: new THREE.Vector3(1.12, 0.54, 3.93), size: new THREE.Vector3(0.25, 0.08, 0.14) };
+  let cuts = 0;
+  RC.models.interiorDamage.clear();
+  RC.homes = { list: [{ shell: body, inside, upper: [] }] };
+  RC.buildingDamage = {
+    straight: (b, work) => work(), indoors: () => null, unbent: (b, m) => m.userData.holed ? m.userData.holed.geo : m.geometry,
+    carve: function* (geo) {
+      cuts++;
+      const out = geo.clone();
+      out.userData.from = Int32Array.from({ length: geo.attributes.position.count }, (v, i) => i);
+      return { keep: out, took: geo.clone() };
+    }
+  };
+  RC.models.fracturedWall = { pieces: () => new Map([['a', gone]]) };
+  RC.models.interiorDamage.struck(body);
+  for (let i = 0; i < 3; i++) RC.models.interiorDamage.update();
+  assert.strictEqual(cuts, 1);
+  const corners = mesh.userData.holed.bare.attributes.position;
+  for (let i = 0; i < 6; i++) {
+    corners.setX(0, corners.getX(0) + 0.05);
+    corners.needsUpdate = true;
+    RC.models.interiorDamage.update();
+  }
+  assert.ok(cuts > 1);
 });
 
 test('a bed can still be trodden on in a room that was cut open', function () {
