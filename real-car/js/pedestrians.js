@@ -48,23 +48,11 @@
  *   (pedestrian(variant): the packed pedestrian models when
  *   js/assets/models.js is loaded, the primitive box figure otherwise).
  * - Clothing: every walker draws a deterministic palette through
- *   RC.data.pedestrianPalettes.assignPalette(id). The runtime builder
- *   does not support recolor on the packed JPEG colormaps (cars keep
- *   raw RGBA for recolor; characters do not), so packed figures keep
- *   their baked clothing and the palette is applied to the primitive
- *   flat-color figures by part name (torso and arms take the coat,
- *   legs the trousers, head and neck the skin).
+ *   RC.data.pedestrianPalettes.assignPalette(id). The shader dyes the
+ *   green and blue cloth of the packed figures (dress()); the box figure
+ *   is painted by part name.
  * - Officers: a seeded minority (about 1 in 12) of walkers are police
- *   officers on foot patrol. They walk as the realistic packed figure
- *   in a dark uniform: the packed colormap is repainted once into a
- *   shared canvas texture (green and blue cloth pixels become dark
- *   navy with their luminance kept, skin and shoes stay), because the
- *   asset pipeline cannot recolour the packed JPEG colormaps; one
- *   shared texture serves all officers. A round navy cap (cylinder
- *   crown and round visor) sits on the head. Without the packed
- *   models the primitive figure takes the dark uniform palette
- *   instead, so police read as police at a glance in every wiring
- *   (leader ruling).
+ *   officers on foot patrol, the packed officer in uniform.
  *   Their root carries
  *   userData.victimType = 'officer' (everyone else 'pedestrian') so
  *   the weapons module reports the victim type and the police module
@@ -90,6 +78,11 @@
  *   origin and the progress becomes 1-t — so a turn never jumps. If neither
  *   sidewalk path stays clear, the walker runs straight away and despawns
  *   out of sight.
+ * - Somebody the player aimed at stays wary of him after the hands are
+ *   down or the run is over: he walks away from wherever the player is
+ *   now, turns off at a corner that leads away, stands still while
+ *   every way leads closer, and goes back to his walk once that keeps
+ *   him clear. He goes on avoiding him until the player drives off.
  * - The player's car is solid to walkers: running one down knocks the
  *   walker over through the same onShot hook a shot uses (fall, flee
  *   wave, shotDown guard), throws the body ahead of the front (aside
@@ -126,6 +119,9 @@ RC.pedestrians = (function () {
   var RUN_SPEED = 3.6;       /* m/s, fleeing */
   var FLEE_SECONDS = 6;      /* how long a flee wave lasts */
   var FLEE_RADIUS = 30;      /* m from the player or the victim */
+  var WARY_SPEED = 1.9;      /* m/s, walking away from somebody who aimed at him */
+  var WARY_CLEAR = 20;       /* m from him before the walk goes on as before, */
+  var WARY_PASS = 12;        /*   if the way does not lead this close to him */
   var FLEE_LEAN = 0.20;      /* rad, forward lean around the feet while running */
   var NEAR_TARGET = 20;      /* walkers wanted in view, near */
   var NEAR_WINDOW = 130;     /* m: the near window around the player */
@@ -156,421 +152,14 @@ RC.pedestrians = (function () {
       '-1': { spine: 0.09, legs: -0.10, arms: -0.24, lift: 0.2249 }
     },
     'pedestrian-1': {
-      /* folderRX/folderRY turn the carried folder flat through its own
-         bone; the arm itself keeps the plain arms hinge like every
-         other figure. folderRX = the old armRX - arms, so the folder's
-         final placement is unchanged. */
-      '1': { spine: -0.12, legs: 0.12, arms: 0.22, folderRX: -0.05, folderRY: -1.6703, lift: 0.2200 },
-      '-1': { spine: 0.07, legs: -0.12, arms: -0.23, folderRX: 0.06, folderRY: 1.4213, lift: 0.2056 }
+      '1': { spine: -0.12, legs: 0.12, arms: 0.22, lift: 0.2740 },
+      '-1': { spine: 0.07, legs: -0.12, arms: -0.23, lift: 0.2280 }
+    },
+    'pedestrian-officer': {
+      '1': { spine: -0.05, legs: 0, arms: 0.16, lift: 0.2060 },
+      '-1': { spine: 0.09, legs: -0.10, arms: -0.24, lift: 0.2320 }
     }
   };
-
-  /* Packed vertex ranges for the folder carried on the right arm. */
-  var FOLDER_VERTEX_RANGES =
-    '5-62,159-200,202-271,275-280,282-295,3400-3513,3734-3736,3738-3741,3743-3748,3778-3784,' +
-    '3788-3790,3794-3807,3821-3839,3883-3893,3957-3976,4016-4025,4027-4030,4092,4097-4103,' +
-    '4265-4272,4318-4324,4389,4391-4397,4418-4426,4428-4430,4434-4436,4439,4444-4446,' +
-    '4449-4456,4459-4468,4470-4472,4476-4496,4498,4500-4501,4503-4504,4521,4526-4532,4649,' +
-    '4653-4720,4722,4775-4807,4810-4811,4814-4816,4821-4823,4825,4867-4875,4877-4880,' +
-    '4882-4883,4978-5039,5041,5043,5055,5058-5061,5063,5068-5128,5131-5132,5137-5140,5142,' +
-    '5144-5146,5148,5159-5164,5170,5172,5176,5219,5221,5235-5237,5258-5264,5277-5280,' +
-    '5282-5285,5288,5308-5322,5341-5350,5352-5355,5361-5363,5365,5368,5383,5393,' +
-    /* loose folder corners */
-    '272-274,3737,3742,3785-3787,3791-3793,3808-3809,4876,5040,5042,5056-5057,5129-5130,5281';
-  var folderVertices = {};
-  var maxFolderVertex = 0;
-  FOLDER_VERTEX_RANGES.split(',').forEach(function (range) {
-    var ends = range.split('-');
-    var first = Number(ends[0]), last = Number(ends[1] || ends[0]);
-    for (var i = first; i <= last; i++) folderVertices[i] = true;
-    if (last > maxFolderVertex) maxFolderVertex = last;
-  });
-
-  /* ---- carried-folder surgery (pedestrian-1 only) -------------------
-   * The packed folder carrier is ONE skin: the jacket surface ends at a
-   * rim on her right side and the folder surface continues from that
-   * same rim through position-duplicate vertices and a handful of
-   * mixed folder/body triangles. Binding the folder to a bone of its
-   * own therefore tears the body open unless the seam is rebuilt:
-   * - the mixed triangles are dropped, so no triangle spans the folder
-   *   bone and the body any more and nothing can streak;
-   * - the opening the folder leaves behind is closed from the body rim:
-   *   position-welded boundary cycles are filled with ear-clipped triangles,
-   *   with a center fan only for a concave leftover. Cap vertices keep the
-   *   rim's skin weights and wear the coat navy; their normals are averaged
-   *   from the cap faces so the closed opening reads as coat, not a hole.
-   * The result is identical for every walker of the model, so it is
-   * computed once per model and applied to each cloned geometry. */
-  var folderSurgeryCache = {};
-
-  function folderSurgery(name, geo, skinIndex, skinWeight) {
-    var pos = geo.getAttribute('position');
-    var nrm = geo.getAttribute('normal');
-    var uv = geo.getAttribute('uv');
-    var index = geo.getIndex();
-    if (!pos || !nrm || !uv || !index) return;
-    var v0 = pos.count, t0 = index.count / 3;
-    var key = name + ':' + v0;
-    var cached = folderSurgeryCache[key];
-    if (!cached) {
-      cached = computeFolderSurgery(pos, nrm, index, v0, t0,
-        skinIndex, skinWeight);
-      if (!cached) return;               /* unexpected mesh: leave it */
-      folderSurgeryCache[key] = cached;
-    }
-    /* apply: rebuilt index plus the appended vertices */
-    var P = [], N = [], U = [];
-    for (var i = 0; i < v0; i++) {
-      P.push(pos.getX(i), pos.getY(i), pos.getZ(i));
-      N.push(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
-      U.push(uv.getX(i), uv.getY(i));
-    }
-    var add = cached.add;
-    for (var j = 0; j < add.length; j++) {
-      P.push(add[j].p[0], add[j].p[1], add[j].p[2]);
-      N.push(add[j].n[0], add[j].n[1], add[j].n[2]);
-      U.push(add[j].u[0], add[j].u[1]);
-      for (var k = 0; k < 4; k++) {
-        skinIndex.push(add[j].si[k]);
-        skinWeight.push(add[j].sw[k]);
-      }
-    }
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
-    geo.setIndex(new THREE.Uint16BufferAttribute(cached.index, 1));
-  }
-
-  function computeFolderSurgery(pos, nrm, index, v0, t0,
-      skinIndex, skinWeight) {
-    var isFolder = function (i) { return folderVertices[i] === true; };
-    if (v0 <= maxFolderVertex || v0 + 1024 >= 65536) return null;
-    var ix = index.array;
-    var cls = new Array(t0);
-    for (var t = 0; t < t0; t++) {
-      var n = (isFolder(ix[t * 3]) ? 1 : 0) + (isFolder(ix[t * 3 + 1]) ? 1 : 0) +
-        (isFolder(ix[t * 3 + 2]) ? 1 : 0);
-      cls[t] = n === 3 ? 'F' : n === 0 ? 'B' : 'M';
-    }
-    var canon = {}, rep = new Array(v0);
-    var pkey = function (i) {
-      return pos.getX(i).toFixed(4) + ',' + pos.getY(i).toFixed(4) + ',' +
-        pos.getZ(i).toFixed(4);
-    };
-    for (var i = 0; i < v0; i++) {
-      var k = pkey(i);
-      if (!(k in canon) || (isFolder(canon[k]) && !isFolder(i))) canon[k] = i;
-    }
-    for (var i2 = 0; i2 < v0; i2++) rep[i2] = canon[pkey(i2)];
-    var fmin = [1e9, 1e9, 1e9], fmax = [-1e9, -1e9, -1e9];
-    for (var f = 0; f < v0; f++) {
-      if (!isFolder(f)) continue;
-      var fp = [pos.getX(f), pos.getY(f), pos.getZ(f)];
-      for (var fc = 0; fc < 3; fc++) {
-        if (fp[fc] < fmin[fc]) fmin[fc] = fp[fc];
-        if (fp[fc] > fmax[fc]) fmax[fc] = fp[fc];
-      }
-    }
-    var edgeKey = function (a, b) { return a < b ? a + '_' + b : b + '_' + a; };
-    var directed = {};
-    for (var e0 = 0; e0 < t0; e0++) {
-      if (cls[e0] !== 'B') continue;
-      for (var e1 = 0; e1 < 3; e1++) {
-        var ea = rep[ix[e0 * 3 + e1]], eb = rep[ix[e0 * 3 + (e1 + 1) % 3]];
-        if (ea === eb) continue;
-        if (directed[eb + '_' + ea]) delete directed[eb + '_' + ea];
-        else directed[ea + '_' + eb] = [ea, eb];
-      }
-    }
-    var adj = {}, unused = {}, bodyDir = {};
-    Object.keys(directed).forEach(function (key) {
-      var e = directed[key], a = e[0], b = e[1], k = edgeKey(a, b);
-      unused[k] = true; bodyDir[k] = e;
-      (adj[a] = adj[a] || []).push({ to: b, key: k });
-      (adj[b] = adj[b] || []).push({ to: a, key: k });
-    });
-    var walks = [];
-    for (var walkGuard = 0; walkGuard < 100; walkGuard++) {
-      var firstKey = null;
-      for (var uk in unused) { firstKey = uk; break; }
-      if (!firstKey) break;
-      var start = Number(firstKey.split('_')[0]), at = start;
-      var walk = [], closed = false;
-      for (var step = 0; step < 1000; step++) {
-        var options = adj[at] || [], chosen = null;
-        for (var o = 0; o < options.length; o++) {
-          if (unused[options[o].key]) { chosen = options[o]; break; }
-        }
-        if (!chosen) break;
-        delete unused[chosen.key];
-        walk.push(at); at = chosen.to;
-        if (at === start) { closed = true; break; }
-      }
-      if (!closed) return null;
-      walks.push(walk);
-    }
-    function splitWalk(input) {
-      var walk = input.slice(), out = [];
-      for (var guard = 0; guard < 100; guard++) {
-        var first = {}, split = null;
-        for (var j = 0; j < walk.length; j++) {
-          var v = walk[j];
-          if (first[v] !== undefined) {
-            if (j - first[v] >= 3) { split = [first[v], j]; break; }
-          } else first[v] = j;
-        }
-        if (!split) break;
-        var si = split[0], sj = split[1];
-        out.push(walk.slice(si, sj));
-        walk.splice(si + 1, sj - si);
-      }
-      if (walk.length >= 3) out.push(walk);
-      return out;
-    }
-    var cycles = [], margin = 0.1;
-    walks.forEach(function (walk) {
-      splitWalk(walk).forEach(function (cycle) {
-        var inside = true;
-        cycle.forEach(function (v) {
-          var p = [pos.getX(v), pos.getY(v), pos.getZ(v)];
-          for (var c = 0; c < 3; c++) {
-            if (p[c] < fmin[c] - margin || p[c] > fmax[c] + margin) inside = false;
-          }
-        });
-        if (!inside || cycle.length < 3) return;
-        var agree = 0;
-        for (var ci = 0; ci < cycle.length; ci++) {
-          var a = cycle[ci], b = cycle[(ci + 1) % cycle.length];
-          var d = bodyDir[edgeKey(a, b)];
-          if (d && d[0] === a && d[1] === b) agree++;
-        }
-        if (agree * 2 > cycle.length) cycle.reverse();
-        cycles.push(cycle);
-      });
-    });
-    if (!cycles.length) return null;
-    var NAVY_U = 0.4424, NAVY_V = 0.4463;
-    var add = [], capIndex = [];
-    function copiedWeights(v) {
-      var si = [], sw = [];
-      for (var k = 0; k < 4; k++) {
-        si.push(skinIndex[v * 4 + k]); sw.push(skinWeight[v * 4 + k]);
-      }
-      return { si: si, sw: sw };
-    }
-    function blendedWeights(cycle, p) {
-      var sums = [];
-      cycle.forEach(function (v) {
-        var dx = pos.getX(v) - p[0], dy = pos.getY(v) - p[1], dz = pos.getZ(v) - p[2];
-        var w = 1 / (dx * dx + dy * dy + dz * dz + 1e-5);
-        for (var k = 0; k < 4; k++) {
-          var bone = skinIndex[v * 4 + k];
-          sums[bone] = (sums[bone] || 0) + skinWeight[v * 4 + k] * w;
-        }
-      });
-      var order = Object.keys(sums).map(function (key) { return Number(key); });
-      order.sort(function (a, b) { return sums[b] - sums[a]; });
-      var sum = sums[order[0]] + sums[order[1]] + sums[order[2]] + sums[order[3]];
-      if (!(sum > 0)) return copiedWeights(cycle[0]);
-      var si = [], sw = [];
-      for (var k = 0; k < 4; k++) {
-        si.push(order[k]); sw.push(sums[order[k]] / sum);
-      }
-      return { si: si, sw: sw };
-    }
-    function addVertex(p, weights) {
-      var ni = v0 + add.length;
-      add.push({ p: p, n: [0, 0, 0], u: [NAVY_U, NAVY_V], si: weights.si, sw: weights.sw });
-      return ni;
-    }
-    function centroid(cycle) {
-      var c = [0, 0, 0];
-      cycle.forEach(function (v) {
-        c[0] += pos.getX(v) / cycle.length;
-        c[1] += pos.getY(v) / cycle.length;
-        c[2] += pos.getZ(v) / cycle.length;
-      });
-      return c;
-    }
-    function eigenSym(matrix) {
-      var a = matrix.map(function (row) { return row.slice(); });
-      var v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-      for (var iteration = 0; iteration < 100; iteration++) {
-        var p = 0, q = 1, largest = Math.abs(a[0][1]);
-        if (Math.abs(a[0][2]) > largest) { p = 0; q = 2; largest = Math.abs(a[0][2]); }
-        if (Math.abs(a[1][2]) > largest) { p = 1; q = 2; largest = Math.abs(a[1][2]); }
-        if (largest < 1e-12) break;
-        var theta = 0.5 * Math.atan2(2 * a[p][q], a[q][q] - a[p][p]);
-        var c = Math.cos(theta), s = Math.sin(theta);
-        var app = a[p][p], aqq = a[q][q], apq = a[p][q];
-        for (var k = 0; k < 3; k++) {
-          if (k === p || k === q) continue;
-          var akp = a[k][p], akq = a[k][q];
-          a[k][p] = a[p][k] = c * akp - s * akq;
-          a[k][q] = a[q][k] = s * akp + c * akq;
-        }
-        a[p][p] = c * c * app - 2 * s * c * apq + s * s * aqq;
-        a[q][q] = s * s * app + 2 * s * c * apq + c * c * aqq;
-        a[p][q] = a[q][p] = 0;
-        for (var row = 0; row < 3; row++) {
-          var vkp = v[row][p], vkq = v[row][q];
-          v[row][p] = c * vkp - s * vkq;
-          v[row][q] = s * vkp + c * vkq;
-        }
-      }
-      var order = [0, 1, 2].sort(function (i, j) { return a[i][i] - a[j][j]; });
-      return order.map(function (i) {
-        return { value: a[i][i], vector: [v[0][i], v[1][i], v[2][i]] };
-      });
-    }
-    function dot3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-    function makeFrame(cycle) {
-      var center = centroid(cycle), cov = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
-      cycle.forEach(function (v) {
-        var d = [pos.getX(v) - center[0], pos.getY(v) - center[1], pos.getZ(v) - center[2]];
-        for (var i = 0; i < 3; i++) for (var j = 0; j < 3; j++) {
-          cov[i][j] += d[i] * d[j] / cycle.length;
-        }
-      });
-      var eig = eigenSym(cov), normal = eig[0].vector, u = eig[1].vector, v = eig[2].vector;
-      if (cycle.length === 57 || cycle.length === 64) {
-        /* These views keep the packed rim simple, so ear clipping needs no
-           center fan across the curved coat or sleeve opening. */
-        normal = cycle.length === 57 ?
-          [0.8217085768917409, -0.28194444444444455, 0.4952800671432914] :
-          [0.2640920264704561, 0.757486588731577, 0.5970506422796366];
-        var ref = Math.abs(normal[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-        u = [normal[1] * ref[2] - normal[2] * ref[1],
-          normal[2] * ref[0] - normal[0] * ref[2],
-          normal[0] * ref[1] - normal[1] * ref[0]];
-        var ul = Math.sqrt(dot3(u, u)) || 1;
-        u = [u[0] / ul, u[1] / ul, u[2] / ul];
-        v = [normal[1] * u[2] - normal[2] * u[1],
-          normal[2] * u[0] - normal[0] * u[2],
-          normal[0] * u[1] - normal[1] * u[0]];
-      } else if (normal[0] < 0) normal = [-normal[0], -normal[1], -normal[2]];
-      var proj = cycle.map(function (vert) {
-        var d = [pos.getX(vert) - center[0], pos.getY(vert) - center[1], pos.getZ(vert) - center[2]];
-        return [dot3(d, u), dot3(d, v)];
-      });
-      var area = 0;
-      for (var i = 0; i < proj.length; i++) {
-        var a = proj[i], b = proj[(i + 1) % proj.length];
-        area += a[0] * b[1] - b[0] * a[1];
-      }
-      return { center: center, u: u, v: v, proj: proj, area: area / 2, normal: normal };
-    }
-    function orient2(a, b, c) {
-      return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    }
-    function insideTriangle(p, a, b, c) {
-      return orient2(a, b, p) >= -1e-10 && orient2(b, c, p) >= -1e-10 &&
-        orient2(c, a, p) >= -1e-10;
-    }
-    function earClip(proj, work) {
-      var triangles = [];
-      while (work.length > 3) {
-        var clipped = false;
-        for (var k = 0; k < work.length; k++) {
-          var ia = work[(k + work.length - 1) % work.length], ib = work[k];
-          var ic = work[(k + 1) % work.length];
-          var a = proj[ia], b = proj[ib], c = proj[ic];
-          if (orient2(a, b, c) <= 1e-10) continue;
-          var contains = false;
-          for (var q = 0; q < work.length; q++) {
-            var iq = work[q];
-            if (iq === ia || iq === ib || iq === ic) continue;
-            if (insideTriangle(proj[iq], a, b, c)) { contains = true; break; }
-          }
-          if (contains) continue;
-          triangles.push([ia, ib, ic]); work.splice(k, 1); clipped = true; break;
-        }
-        if (!clipped) break;
-      }
-      return triangles;
-    }
-    cycles.forEach(function (cycle) {
-      var rim = cycle.map(function (v) {
-        return addVertex([pos.getX(v), pos.getY(v), pos.getZ(v)], copiedWeights(v));
-      });
-      var frame = makeFrame(cycle);
-      rim.forEach(function (index, i) {
-        var source = cycle[i], e = add[index - v0];
-        e.n[0] = nrm.getX(source); e.n[1] = nrm.getY(source); e.n[2] = nrm.getZ(source);
-      });
-      if (cycle.length === 3) {
-        capIndex.push(rim[0], rim[1], rim[2]);
-        return;
-      }
-      var work = cycle.map(function (v, i) { return i; });
-      if (frame.area < 0) work.reverse();
-      var triangles = Math.abs(frame.area) > 1e-12 ? earClip(frame.proj, work) : [];
-      var mid = -1, centerLocal = -1;
-      if (work.length === 3) {
-        triangles.push(work.slice());
-      } else if (work.length > 3) {
-        var remaining = work.map(function (i) { return cycle[i]; });
-        var center = centroid(remaining);
-        mid = addVertex(center, blendedWeights(remaining, center));
-        var cn = [0, 0, 0];
-        rim.forEach(function (index) {
-          var e = add[index - v0];
-          cn[0] += e.n[0]; cn[1] += e.n[1]; cn[2] += e.n[2];
-        });
-        var cl = Math.sqrt(cn[0] * cn[0] + cn[1] * cn[1] + cn[2] * cn[2]);
-        if (cl > 1e-8) { cn[0] /= cl; cn[1] /= cl; cn[2] /= cl; } else cn = frame.normal;
-        var ce = add[mid - v0]; ce.n[0] = cn[0]; ce.n[1] = cn[1]; ce.n[2] = cn[2];
-        centerLocal = frame.proj.length;
-        var d = [center[0] - frame.center[0], center[1] - frame.center[1], center[2] - frame.center[2]];
-        frame.proj.push([dot3(d, frame.u), dot3(d, frame.v)]);
-        for (var i = 0; i < work.length; i++) {
-          triangles.push([work[i], work[(i + 1) % work.length], centerLocal]);
-        }
-      }
-      var desired = frame.area < 0 ? -1 : 1;
-      triangles.forEach(function (tri) {
-        var turn = orient2(frame.proj[tri[0]], frame.proj[tri[1]], frame.proj[tri[2]]);
-        if (turn * desired < 0) { var swap = tri[1]; tri[1] = tri[2]; tri[2] = swap; }
-        capIndex.push(tri[0] === centerLocal ? mid : rim[tri[0]],
-          tri[1] === centerLocal ? mid : rim[tri[1]],
-          tri[2] === centerLocal ? mid : rim[tri[2]]);
-      });
-    });
-    /* Average the cap's own face normals. The rim normals above are only
-       a direction reference: using them unchanged makes the large triangles
-       read as dark folds when the carrier is lying down. */
-    var capSums = {};
-    for (var ct = 0; ct < capIndex.length; ct += 3) {
-      var ca = capIndex[ct], cb = capIndex[ct + 1], cc = capIndex[ct + 2];
-      if (ca < v0 || cb < v0 || cc < v0) continue;
-      var ea = add[ca - v0], eb = add[cb - v0], ec = add[cc - v0];
-      var ux = eb.p[0] - ea.p[0], uy = eb.p[1] - ea.p[1], uz = eb.p[2] - ea.p[2];
-      var vx = ec.p[0] - ea.p[0], vy = ec.p[1] - ea.p[1], vz = ec.p[2] - ea.p[2];
-      var fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
-      var fl = Math.sqrt(fx * fx + fy * fy + fz * fz);
-      if (!(fl > 1e-12)) continue;
-      fx /= fl; fy /= fl; fz /= fl;
-      var rx = ea.n[0] + eb.n[0] + ec.n[0];
-      var ry = ea.n[1] + eb.n[1] + ec.n[1];
-      var rz = ea.n[2] + eb.n[2] + ec.n[2];
-      if (fx * rx + fy * ry + fz * rz < 0) { fx = -fx; fy = -fy; fz = -fz; }
-      [ca, cb, cc].forEach(function (vi) {
-        var sum = capSums[vi] || (capSums[vi] = [0, 0, 0]);
-        sum[0] += fx; sum[1] += fy; sum[2] += fz;
-      });
-    }
-    Object.keys(capSums).forEach(function (key) {
-      var e = add[key - v0], sum = capSums[key];
-      var l = Math.sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
-      if (l > 1e-12) { e.n[0] = sum[0] / l; e.n[1] = sum[1] / l; e.n[2] = sum[2] / l; }
-    });
-    var newIndex = capIndex.slice();
-    for (var t5 = 0; t5 < t0; t5++) {
-      if (cls[t5] === 'M') continue;
-      newIndex.push(ix[t5 * 3], ix[t5 * 3 + 1], ix[t5 * 3 + 2]);
-    }
-    return { index: newIndex, add: add };
-  }
 
   /* Spawn probability per slot, by road class: city busy, country
    * visibly fewer (proportionally random per road type). */
@@ -736,316 +325,58 @@ RC.pedestrians = (function () {
     root.add(cap);
   }
 
-  /* One shared dark-uniform texture for all officers, repainted once
-   * from the packed colormap: cloth pixels (green or blue dominant)
-   * become dark navy with their luminance kept, skin and shoes stay.
-   * The asset pipeline cannot recolour the packed JPEG colormaps, so
-   * the loaded image is repainted into a canvas here; the shared
-   * source texture is never mutated. */
-  var officerTex = null;
-  var officerTexSrc = null;
-  function officerTexture(srcTex) {
-    if (officerTex && officerTexSrc === srcTex.image) return officerTex;
-    var im = srcTex.image;
-    if (!im || !im.width) return null;
-    var c = document.createElement('canvas');
-    c.width = im.width;
-    c.height = im.height;
-    var q = c.getContext('2d');
-    q.drawImage(im, 0, 0);
-    var d = q.getImageData(0, 0, c.width, c.height), a = d.data;
-    for (var i = 0; i < a.length; i += 4) {
-      var r = a[i], g = a[i + 1], b = a[i + 2];
-      if (g > r * 1.12 || b > r * 1.12) {
-        var l = (r + g + b) / 3 / 255;
-        var k = (0.55 + l * 0.9) * 1.2;
-        a[i] = 26 * k;
-        a[i + 1] = 34 * k;
-        a[i + 2] = 58 * k;
-      }
+  /* A packed figure in the clothes of a palette. The cloth of its colormap
+   * is green (top) or blue (trousers); the shader gives it the palette's
+   * colours and keeps its light and folds. Skin, hair and shoes are red or
+   * grey and stay. One shader for everybody, no texture per outfit. */
+  function dress(root, palette) {
+    function color(hex) {
+      return new THREE.Vector3((hex >> 16 & 255) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255);
     }
-    q.putImageData(d, 0, 0);
-    var t = new THREE.CanvasTexture(c);
-    t.flipY = srcTex.flipY;
-    if (THREE.SRGBColorSpace) t.colorSpace = srcTex.colorSpace;
-    t.wrapS = srcTex.wrapS;
-    t.wrapT = srcTex.wrapT;
-    t.magFilter = srcTex.magFilter;
-    t.minFilter = srcTex.minFilter;
-    t.generateMipmaps = srcTex.generateMipmaps;
-    t.needsUpdate = true;
-    officerTex = t;
-    officerTexSrc = im;
-    return t;
-  }
-
-  /* Dark uniform on an officer. Packed figure: swap in the shared
-   * recoloured texture once the colormap has loaded (the asset
-   * pipeline assigns it asynchronously, so this is retried from
-   * update until it takes). Primitive fallback wiring: the uniform
-   * palette by part name. Returns true when the uniform is on. */
-  function paintOfficer(root) {
-    if (root.name && root.name.indexOf('pedestrian-') === 0) {
-      var done = true;
-      root.traverse(function (o) {
-        if (!o.isMesh || !o.material) return;
-        if (o.material.map && o.material.map.image) {
-          var t = officerTexture(o.material.map);
-          if (t) {
-            o.material.map = t;
-            o.material.color.set(0xffffff);
-            o.material.needsUpdate = true;
-          } else {
-            done = false;
-          }
-        } else if (!o.material.map) {
-          done = false; /* colormap still loading: retry next update */
-        }
-      });
-      return done;
-    }
-    applyPalette(root, UNIFORM);
-    return true;
-  }
-
-  /* One shared repainted colormap per (source image, palette index).
-   * Cloth pixels — green or blue dominant, the same test the officer
-   * uniform uses — take the palette coat (green-dominant) or trousers
-   * (blue-dominant) with their luminance kept, so folds and shading
-   * survive; skin, hair, shoes and accessories are red-dominant or
-   * neutral and stay untouched. Weak mode (no shadow map, the flag
-   * diagnostics.js reads) keeps the baked clothing: it must not pay
-   * for the extra textures. */
-  var paletteTexCache = [];   /* [{ img, texs: [texture per palette index] }] */
-  function paletteTexture(srcTex, idx, palette) {
-    var im = srcTex.image;
-    if (!im || !im.width) return null;
-    var entry = null;
-    for (var i = 0; i < paletteTexCache.length; i++) {
-      if (paletteTexCache[i].img === im) { entry = paletteTexCache[i]; break; }
-    }
-    if (!entry) { entry = { img: im, texs: [] }; paletteTexCache.push(entry); }
-    if (entry.texs[idx]) return entry.texs[idx];
-    var c = document.createElement('canvas');
-    c.width = im.width;
-    c.height = im.height;
-    var q = c.getContext('2d');
-    q.drawImage(im, 0, 0);
-    var d = q.getImageData(0, 0, c.width, c.height), a = d.data;
-    var coat = [(palette.coat >> 16) & 255, (palette.coat >> 8) & 255, palette.coat & 255];
-    var trs = [(palette.trousers >> 16) & 255, (palette.trousers >> 8) & 255, palette.trousers & 255];
-    for (var p = 0; p < a.length; p += 4) {
-      var r = a[p], g = a[p + 1], b = a[p + 2];
-      if (g > r * 1.12 || b > r * 1.12) {
-        var col = g >= b ? coat : trs;
-        var l = (r + g + b) / 3 / 255;
-        var k = (0.55 + l * 0.9) * 1.2;
-        a[p] = Math.min(255, col[0] * k);
-        a[p + 1] = Math.min(255, col[1] * k);
-        a[p + 2] = Math.min(255, col[2] * k);
-      }
-    }
-    q.putImageData(d, 0, 0);
-    var t = new THREE.CanvasTexture(c);
-    t.flipY = srcTex.flipY;
-    if (THREE.SRGBColorSpace) t.colorSpace = srcTex.colorSpace;
-    t.wrapS = srcTex.wrapS;
-    t.wrapT = srcTex.wrapT;
-    t.magFilter = srcTex.magFilter;
-    t.minFilter = srcTex.minFilter;
-    t.generateMipmaps = srcTex.generateMipmaps;
-    t.needsUpdate = true;
-    entry.texs[idx] = t;
-    return t;
-  }
-
-  /* Packed figure in a palette outfit: swap in the shared repainted
-   * colormap once it has loaded (retried from update until it takes),
-   * the same pattern as paintOfficer. Primitive figures keep the
-   * applyPalette path and never reach here. Returns true when the
-   * outfit is on (or nothing is to do, in weak mode). */
-  function paintPackedPalette(root, idx, palette) {
-    var r = RC.core && RC.core.renderer;
-    if (r && !r.shadowMap.enabled) return true; /* weak mode: baked clothing */
-    if (!(root.name && root.name.indexOf('pedestrian-') === 0)) return true;
-    var done = true;
+    var coat = { value: color(palette.coat) }, trousers = { value: color(palette.trousers) };
     root.traverse(function (o) {
       if (!o.isMesh || !o.material) return;
-      if (o.material.map && o.material.map.image) {
-        var t = paletteTexture(o.material.map, idx, palette);
-        if (t) {
-          o.material.map = t;
-          o.material.color.set(0xffffff);
-          o.material.needsUpdate = true;
-        } else {
-          done = false;
-        }
-      } else if (!o.material.map) {
-        done = false; /* colormap still loading: retry next update */
-      }
+      o.material.onBeforeCompile = function (shader) {
+        shader.uniforms.coatColor = coat;
+        shader.uniforms.trouserColor = trousers;
+        RC.models.characters.crispMap(shader);
+        shader.fragmentShader = 'uniform vec3 coatColor;\nuniform vec3 trouserColor;\n' +
+          shader.fragmentShader.replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\n' +
+            '#ifdef USE_MAP\n' +
+            'vec3 worn = pow(diffuseColor.rgb, vec3(1.0 / 2.2));\n' +
+            'float cloth = smoothstep(1.06, 1.18, max(worn.g, worn.b) / max(worn.r, 0.004));\n' +
+            'vec3 dyed = (worn.g >= worn.b ? coatColor : trouserColor) *\n' +
+            '  (0.66 + 0.36 * (worn.r + worn.g + worn.b));\n' +
+            'diffuseColor.rgb = pow(mix(worn, min(dyed, 1.0), cloth), vec3(2.2));\n' +
+            '#endif');
+      };
+      o.material.customProgramCacheKey = function () { return 'pedestrian-outfit'; };
+      o.material.needsUpdate = true;
     });
-    return done;
   }
 
-  /* ---- walk rig ------------------------------------------------------
-     The packed figure is one merged mesh welded at every hinge, so
-     cutting it into parts would tear the welds open when a limb
-     swings. The walk swings the whole mesh instead: a skinned copy
-     with bones at the hips, knees, shoulders and elbows and weights
-     that blend smoothly over a band around each hinge - the same approach as the
-     on-foot player figure. Weights are a pure function of the vertex
-     position, so welded vertices always get the same weights and move
-     together; the packed geometry, material and face stay untouched
-     (the skin attributes go on a clone). */
-
-  function smoothstep(a, b, x) {
-    var t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-    return t * t * (3 - 2 * t);
-  }
-
-  function findNeckY(mesh) {
-    /* narrowest slice between chest and head - the neck */
-    var pos = mesh.geometry.getAttribute('position');
-    var bestY = 0.55, bestW = 1e9;
-    for (var y = 0.25; y <= 0.70; y += 0.01) {
-      var w = 0;
-      for (var i = 0; i < pos.count; i++) {
-        if (Math.abs(pos.getY(i) - y) < 0.015) {
-          var ax = Math.abs(pos.getX(i));
-          if (ax > w) w = ax;
-        }
-      }
-      if (w > 0.02 && w < bestW) { bestW = w; bestY = y; }
-    }
-    return bestW < 0.16 ? bestY : 0.55;
-  }
-
+  /* The walk rig of a packed figure (js/models/characters.js skin()): one
+     mesh bent by bones, so no seam can open at full stride. */
   function rigWalker(root) {
     var src = null;
     root.traverse(function (o) { if (o.isMesh && !src) src = o; });
-    if (!src || !src.geometry) return null;
-    var geo = src.geometry.clone();
-    geo.computeBoundingBox();
-    var bb = geo.boundingBox;
-    var minY = bb.min.y, maxY = bb.max.y;
-    var H = maxY - minY;
-    if (!(H > 0.5)) return null;
-    var neckY = findNeckY(src);
-    var hipY = minY + 0.47 * H;
-    var shoulderY = neckY - 0.06 * H;
-    var hipX = 0.09, shoulderX = 0.20;
-    /* bones: the spine at the pelvis, one per leg at the hip and knee,
-       one per arm at the shoulder and elbow; the head rides the spine */
-    var spine = new THREE.Bone();
-    spine.name = 'spine';
-    spine.position.set(0, hipY, 0);
-    var legL = new THREE.Bone();
-    legL.name = 'leg-l';
-    legL.position.set(-hipX, hipY, 0);
-    var legR = new THREE.Bone();
-    legR.name = 'leg-r';
-    legR.position.set(hipX, hipY, 0);
-    var armL = new THREE.Bone();
-    armL.name = 'arm-l';
-    armL.position.set(-shoulderX, shoulderY - hipY, 0);
-    spine.add(armL);
-    var armR = new THREE.Bone();
-    armR.name = 'arm-r';
-    armR.position.set(shoulderX, shoulderY - hipY, 0);
-    spine.add(armR);
-    /* Folder stays at bone index 5. It starts under armR, then follows
-       the new elbow with its world transform preserved, so existing fall
-       poses keep their placement and the body seam stays closed. */
-    var folderBone = null;
-    if (root.name === 'pedestrian-1') {
-      folderBone = new THREE.Bone();
-      folderBone.name = 'folder';
-      armR.add(folderBone);
-    }
-    var hinges = RC.models.characters.addLimbHinges(
-      { legL: legL, legR: legR, armL: armL, armR: armR, folder: folderBone },
-      minY, H, hipY, shoulderY);
-    var bones = (folderBone ?
-      [spine, legL, legR, armL, armR, folderBone] :
-      [spine, legL, legR, armL, armR]).concat(hinges.list);
-    var folderBoneIndex = folderBone ? 5 : -1;
-    var firstHinge = bones.length - 4;
-    var childBones = [-1, firstHinge, firstHinge + 1,
-      firstHinge + 2, firstHinge + 3];
-    /* weights, the same bands as the player figure: legs blend in
-       over a 0.1 H band around the hip and split left/right smoothly
-       across the middle; arms blend in by distance from the middle,
-       gated above the shoes so the feet stay with the legs (the hands
-       hang at |x| 0.22-0.34, clear of the thighs at 0.20); everything
-       else rides the spine, except the carried folder on its own bone */
-    var pos = geo.getAttribute('position');
-    var band = 0.05 * H;
-    var skinIndex = [], skinWeight = [];
-    /* the weight bands as a function of position, so welded vertices
-       always receive the same influences */
-    function weightsAt(x, y) {
-      var wArm = smoothstep(-0.30, -0.22, y) *
-        smoothstep(0.20, 0.24, Math.abs(x));
-      var wLeg = smoothstep(hipY + band, hipY - band, y) * (1 - wArm);
-      var side = smoothstep(-0.04, 0.04, x);
-      var w = [1 - wArm - wLeg, wLeg * (1 - side), wLeg * side,
-        x < 0 ? wArm : 0, x > 0 ? wArm : 0];
-      var knee = smoothstep(hinges.kneeY + band, hinges.kneeY - band, y);
-      var elbow = smoothstep(hinges.elbowY + band, hinges.elbowY - band, y);
-      return RC.models.characters.limbWeights(w,
-        [0, knee, knee, elbow, elbow], childBones);
-    }
-    for (var i = 0; i < pos.count; i++) {
-      var x = pos.getX(i), y = pos.getY(i);
-      if (folderBone && folderVertices[i]) {
-        /* The carried folder follows its own bone so the fall can turn
-           it flat without rolling the arm. */
-        skinIndex.push(folderBoneIndex, 0, 0, 0);
-        skinWeight.push(1, 0, 0, 0);
-        continue;
-      }
-      var wv = weightsAt(x, y);
-      for (var wk = 0; wk < 4; wk++) {
-        skinIndex.push(wv.si[wk]);
-        skinWeight.push(wv.sw[wk]);
-      }
-    }
-    /* rebuild the folder seam (mixed triangles dropped, body opening
-       capped) before the skin attributes are set */
-    if (folderBone) folderSurgery(root.name, geo, skinIndex, skinWeight);
-    geo.setAttribute('skinIndex',
-      new THREE.Uint16BufferAttribute(skinIndex, 4));
-    geo.setAttribute('skinWeight',
-      new THREE.Float32BufferAttribute(skinWeight, 4));
-    var mat = Array.isArray(src.material) ? src.material[0] : src.material;
-    var skinned = new THREE.SkinnedMesh(geo, mat);
-    skinned.name = src.name;
-    skinned.castShadow = true;
-    skinned.receiveShadow = true;
+    if (!src || !src.geometry || !src.geometry.getIndex()) return null;
+    var made = RC.models.characters.skin(src, root.name);
+    if (!made) return null;
+    made.skinned.name = src.name;
+    made.skinned.castShadow = true;
+    made.skinned.receiveShadow = true;
     /* the pivot carries the original mesh's own transform, so the
        bones and the skin share the geometry's space exactly */
-    var pivot = new THREE.Group();
-    pivot.position.copy(src.position);
-    pivot.quaternion.copy(src.quaternion);
-    pivot.scale.copy(src.scale);
-    pivot.add(spine);
-    pivot.add(legL);
-    pivot.add(legR);
-    pivot.add(skinned);
-    var parent = src.parent;
-    parent.add(pivot);
-    parent.remove(src);
+    made.pivot.position.copy(src.position);
+    made.pivot.quaternion.copy(src.quaternion);
+    made.pivot.scale.copy(src.scale);
+    src.parent.add(made.pivot);
+    src.parent.remove(src);
     src.geometry.dispose();   /* built per call; the clone lives on */
     root.updateMatrixWorld(true);
-    skinned.bind(new THREE.Skeleton(bones));
-    /* the skirted variant shears its skirt tube when the legs split
-       wide, so its swing caps lower; the trousered variant takes the
-       full player-figure swing */
-    return { spine: spine, legL: legL, legR: legR, armL: armL, armR: armR,
-      folder: folderBone,
-      kneeL: hinges.kneeL, kneeR: hinges.kneeR,
-      elbowL: hinges.elbowL, elbowR: hinges.elbowR,
-      maxSwing: root.name === 'pedestrian-1' ? 0.32 : 0.55 };
+    made.rig.maxSwing = 0.55;
+    return made.rig;
   }
 
   function buildWalker(slotId, entry, wpIndex, x, z, role) {
@@ -1056,14 +387,8 @@ RC.pedestrians = (function () {
     }
     var officer = role ? role === 'officer' :
       hash01(slotId + '|officer') < OFFICER_SHARE;
-    /* Officers walk as the realistic packed figure in a dark uniform:
-       the packed colormap is repainted once into a shared dark-navy
-       texture (green and blue cloth pixels become navy, skin stays),
-       so police read as police at a glance next to the packed
-       pedestrians (leader ruling). Without the packed models the
-       primitive figure takes the uniform palette instead. */
-    var root = characters.pedestrian(officer ? 0 :
-      (hash01(slotId + '|variant') < 0.5 ? 0 : 1));
+    var root = officer ? characters.officer() || characters.pedestrian(0) :
+      characters.pedestrian(hash01(slotId + '|variant') < 0.5 ? 0 : 1);
     if (!root) return null;
     root.rotation.order = 'YXZ'; /* keep the run lean local to the facing direction */
 
@@ -1075,23 +400,19 @@ RC.pedestrians = (function () {
       try { rig = rigWalker(root); } catch (e) { rig = null; }
     }
 
-    var uniformOk = true;
-    var paletteOk = true;
-    var paletteIdx = -1;
-    var palette = UNIFORM;
+    var packed = root.name.indexOf('pedestrian-') === 0;
     if (officer) {
-      uniformOk = paintOfficer(root);
-      addOfficerCap(root);
+      if (!packed) {              /* the box figure: uniform colours and a cap */
+        applyPalette(root, UNIFORM);
+        addOfficerCap(root);
+      }
     } else {
       var palettes = RC.data && RC.data.pedestrianPalettes;
       if (palettes && typeof palettes.assignPalette === 'function' &&
           palettes.length) {
-        paletteIdx = palettes.assignPalette(slotId);
-        palette = palettes[paletteIdx] || UNIFORM;
-      }
-      applyPalette(root, palette); /* primitive figures only; no-op packed */
-      if (paletteIdx >= 0 && palette !== UNIFORM) {
-        paletteOk = paintPackedPalette(root, paletteIdx, palette);
+        var palette = palettes[palettes.assignPalette(slotId)] || UNIFORM;
+        if (packed) dress(root, palette);
+        else applyPalette(root, palette);
       }
     }
 
@@ -1109,15 +430,13 @@ RC.pedestrians = (function () {
       t: atEnd ? 1 : 0,
       dir: 1,                 /* waypoint order = with the lane */
       officer: officer,
-      uniformOk: uniformOk,   /* officer uniform texture applied (retry if not) */
-      paletteOk: paletteOk,   /* packed outfit texture applied (retry if not) */
-      paletteIdx: paletteIdx,
-      palette: palette,
       rig: rig,               /* limb bones of the walk rig, null when unrigged */
       down: false,
       downAt: 0,
       fall: null,
       fleeUntil: 0,
+      easeUntil: 0,
+      wary: null,             /* of the player: { since, next, wait, chosen, calm } */
       fleeX: 0,
       fleeZ: 0,
       lean: 0,
@@ -1149,14 +468,10 @@ RC.pedestrians = (function () {
       var pose = poses && poses[side] ||
         { spine: 0, legs: 0, arms: 0, lift: FALL_LIFT };
       var from = {};
-      ['spine', 'legL', 'legR', 'armL', 'armR', 'folder'].forEach(function (name) {
+      ['spine', 'legL', 'legR', 'armL', 'armR'].forEach(function (name) {
         from[name] = walker.rig && walker.rig[name] ? walker.rig[name].rotation.x : 0;
       });
-      var fromY = {
-        armR: walker.rig && walker.rig.armR ? walker.rig.armR.rotation.y : 0,
-        folder: walker.rig && walker.rig.folder ? walker.rig.folder.rotation.y : 0
-      };
-      walker.fall = { dx: dx, dz: dz, pose: pose, from: from, fromY: fromY };
+      walker.fall = { dx: dx, dz: dz, pose: pose, from: from };
       fleeWave(walker.x, walker.z);
     };
 
@@ -1544,6 +859,14 @@ RC.pedestrians = (function () {
         cands.push(list[i]);
       }
     }
+    if (w.wary && cands.length) {
+      cands = cands.filter(function (c) { return leadsAway(w, c); });
+      if (!cands.length) {
+        w.wary.calm = false;
+        w.wary.wait = true;
+        return;
+      }
+    }
     if (cands.length && node && entry.endFoot) {
       var pick = cands[Math.floor(hash01(w.id + '|corner|' + endNode + '|' + w.corners) *
         cands.length) % cands.length];
@@ -1603,13 +926,6 @@ RC.pedestrians = (function () {
     if (!bone || !w.fall) return;
     var from = w.fall.from[name] || 0;
     bone.rotation.x = from + (target - from) * k;
-  }
-
-  function restBoneY(w, name, target, k) {
-    var bone = w.rig && w.rig[name];
-    if (!bone || !w.fall) return;
-    var from = w.fall.fromY && w.fall.fromY[name] || 0;
-    bone.rotation.y = from + (target - from) * k;
   }
 
   function tipBlastFall(w, k) {
@@ -1879,6 +1195,85 @@ RC.pedestrians = (function () {
     setRouteDirection(w, chooseDirection(f, b, w.dir));
   }
 
+  /* The way w would take over this entry keeps clear of the danger. */
+  function leadsAway(w, entry) {
+    var pts = [{ x: w.x, z: w.z }].concat(entry.route.waypoints);
+    var d = Math.sqrt(dist2(w.x, w.z, w.fleeX, w.fleeZ));
+    if (measurePath(pts, w.fleeX, w.fleeZ, d + WARY_CLEAR, false).min <
+        Math.min(d - 1, WARY_PASS)) return false;
+    return w.wary.calm ||
+      measurePath(pts, w.fleeX, w.fleeZ, RUN_SPEED * FLEE_SECONDS, false).endD > d;
+  }
+
+  /* Where the player stands now: he may follow, or get into a car. */
+  function dangerPos() {
+    var player = RC.player && RC.player.state;
+    return player && player.mode === 'foot' && player.pos ? player.pos : playerPos();
+  }
+
+  /* Once a moment: walk on as usual, away along the path, or wait. */
+  function updateWary(w, running) {
+    var wary = w.wary, p = dangerPos();
+    if (!p || (RC.player && RC.player.down)) { w.wary = null; return; }
+    if (running) wary.calm = false;
+    if (time < wary.next) return;
+    wary.next = time + 0.4;
+    w.fleeX = p.x;
+    w.fleeZ = p.z;
+    var d = Math.sqrt(dist2(w.x, w.z, p.x, p.z));
+    if (wary.calm) {
+      if (RC.player && RC.player.state && RC.player.state.mode === 'driving') {
+        w.wary = null;
+        return;
+      }
+      if (w.exit || w.transition ||
+          scoreRoute(w, 1, d + WARY_CLEAR).min > WARY_PASS - 2) return;
+      wary.calm = wary.chosen = false;   /* he stands in the way again */
+      wary.since = time;
+    }
+    if (w.exit) {
+      wary.wait = false;
+      chooseFleeDirection(w);
+      return;
+    }
+    if (w.transition) {
+      /* never stands still on a crossing */
+      wary.wait = false;
+      setTransitionDirection(w, chooseDirection(scoreTransition(w, 1),
+        scoreTransition(w, -1), w.transition.dir));
+      return;
+    }
+    if (!running && d > WARY_CLEAR && scoreRoute(w, 1, d + WARY_CLEAR).min > WARY_PASS) {
+      wary.calm = true;
+      wary.wait = false;
+      w.easeUntil = time + 0.7;   /* turns round without a jerk */
+      return;
+    }
+    var reach = RUN_SPEED * FLEE_SECONDS;
+    var f = scoreRoute(w, 1, reach), b = scoreRoute(w, -1, reach);
+    /* a clear better way only, so he does not turn to and fro */
+    var dir = chooseDirection(f, b, w.dir);
+    if (wary.chosen && dir !== w.dir && Math.abs(f.min - b.min) < 0.3) dir = w.dir;
+    wary.chosen = true;
+    var best = dir > 0 ? f : b;
+    wary.wait = best.min < Math.min(d - 1, WARY_PASS);
+    if (!wary.wait && w.dir !== dir) turnRound(w);
+    if (!wary.wait && dir < 0 && w.seg === 0 && w.t === 0) turnOff(w);
+  }
+
+  /* Back at the start of his path: on along another one that leads away. */
+  function turnOff(w) {
+    var pick = null, near = Infinity;
+    (startsAt[w.entry.startNode] || []).forEach(function (c) {
+      var p = c.route.waypoints[0], d = dist2(p.x, p.z, w.x, w.z);
+      if (c.route.edgeId === w.route.edgeId || d >= near || !leadsAway(w, c)) return;
+      near = d;
+      pick = c;
+    });
+    if (pick) startTransition(w, [pick.route.waypoints[0]], pick);
+    else w.wary.wait = true;
+  }
+
   /* Aimed shots use the screen centre. Only probe while aiming, and
      limit expensive skin and cover raycasts independently of frame rate. */
   var aimRay, nextSight = 0;
@@ -1916,9 +1311,10 @@ RC.pedestrians = (function () {
       return;
     }
     if (!target.threat) {
-      target.threat = { start: time, heading: yaw, strength: 0,
+      target.threat = { start: time, strength: 0,
         run: !target.rig || hash01(target.id + '|run') < 0.45 };
     }
+    target.wary = { since: 0, next: 0, wait: false, chosen: false, calm: false };
     target.threat.until = time + 0.45;
     target.threat.x = eye.x;
     target.threat.z = eye.z;
@@ -1930,6 +1326,15 @@ RC.pedestrians = (function () {
       w.rig.elbowL.rotation.x = w.rig.elbowR.rotation.x = 0;
     }
     w.threat = null;
+  }
+
+  function easeYaw(w, from, to, k) {
+    var yaw = to - from;
+    w.root.rotation.y = from + Math.atan2(Math.sin(yaw), Math.cos(yaw)) * Math.min(1, k);
+  }
+
+  function faceDanger(w, x, z, k) {
+    easeYaw(w, w.root.rotation.y, Math.atan2(w.x - x, w.z - z), k);
   }
 
   /* Startle once. A shot takes priority even during the initial flinch. */
@@ -1950,9 +1355,7 @@ RC.pedestrians = (function () {
       }
       return false;
     }
-    var facing = holding ? Math.atan2(w.x - a.x, w.z - a.z) : a.heading;
-    var yaw = facing - w.root.rotation.y;
-    w.root.rotation.y += Math.atan2(Math.sin(yaw), Math.cos(yaw)) * Math.min(1, dt * 10);
+    faceDanger(w, a.x, a.z, dt * 10);
     w.root.rotation.x = 0.16 * Math.sin(Math.PI * Math.min(1, age / 0.32));
     if (rig) {
       rig.legL.rotation.x *= 1 - strength;
@@ -1963,6 +1366,20 @@ RC.pedestrians = (function () {
       rig.elbowL.rotation.x = rig.elbowR.rotation.x = 1.48 * strength;
     }
     return true;
+  }
+
+  function standStill(w, dt) {
+    var k = Math.max(0, 1 - dt * 8);
+    w.lean *= k;
+    w.root.rotation.x = -w.lean;
+    w.root.position.set(w.x,
+      w.root.position.y + (w.groundY - w.root.position.y) * (1 - k), w.z);
+    if (w.rig) {
+      ['legL', 'legR', 'armL', 'armR'].forEach(function (name) {
+        w.rig[name].rotation.x *= k;
+      });
+    }
+    w.age += dt;
   }
 
   function stepWalker(w, dt) {
@@ -1981,12 +1398,6 @@ RC.pedestrians = (function () {
         restBone(w, 'legR', pose.legs, k);
         restBone(w, 'armL', pose.arms, k);
         restBone(w, 'armR', pose.arms, k);
-        if (pose.folderRX !== undefined) {
-          /* the folder turns flat through its own bone; the arm keeps
-             the plain hinge so the body is not torn open */
-          restBone(w, 'folder', pose.folderRX, k);
-          restBoneY(w, 'folder', pose.folderRY || 0, k);
-        }
         w.root.position.y = w.groundY + liftK * pose.lift +
           (w.fall.hop || 0) * 4 * k * (1 - k);
       } else {
@@ -2033,9 +1444,23 @@ RC.pedestrians = (function () {
     }
     if (w.escapingAim && time >= w.fleeUntil) w.escapingAim = false;
     if (w.threat && reactToAim(w, dt)) return;
-    var fleeing = time < w.fleeUntil;
-    var speed = fleeing ? RUN_SPEED : WALK_SPEED;
-    var leanTarget = fleeing ? FLEE_LEAN : 0;
+    var running = time < w.fleeUntil;
+    var yawBefore = w.root.rotation.y;
+    if (w.wary) {
+      if (!w.wary.since && !running) w.wary.since = time;
+      updateWary(w, running);
+    }
+    var wary = w.wary && !w.wary.calm ? w.wary : null;
+    if (wary && wary.wait) {
+      faceDanger(w, w.fleeX, w.fleeZ, dt * 5);
+      standStill(w, dt);
+      return;
+    }
+    /* away from a danger, against the lane if need be */
+    var fleeing = running || !!wary;
+    var speed = running ? RUN_SPEED : !wary ? WALK_SPEED :
+      WARY_SPEED * Math.min(1, (time - wary.since) / 0.6);
+    var leanTarget = running ? FLEE_LEAN : 0;
     w.lean += (leanTarget - w.lean) * Math.min(1, dt * 8);
     w.root.rotation.x = -w.lean;
 
@@ -2059,7 +1484,8 @@ RC.pedestrians = (function () {
           if (tr.dir < 0) {
             if (fleeing) {
               restoreFleeState(w, tr.from);
-              chooseFleeDirection(w);
+              if (wary) wary.next = 0;
+              else chooseFleeDirection(w);
             } else {
               tr.seg = 0;
               tr.t = 0;
@@ -2069,7 +1495,7 @@ RC.pedestrians = (function () {
             }
           } else {
             switchToEntry(w, tr.entry);
-            if (fleeing) chooseFleeDirection(w);
+            if (running && !wary) chooseFleeDirection(w);
           }
           break;
         }
@@ -2110,7 +1536,11 @@ RC.pedestrians = (function () {
           /* on an end waypoint: turn round on the spot (continuous at
              t = 0); this only happens to fleeing walkers */
           if (w.t === 0) {
-            if (fleeing) { chooseFleeDirection(w); remaining = 0; break; }
+            if (wary) {   /* a corner that leads away, or wait */
+              if (w.seg === 0) turnOff(w); else tryContinue(w);
+              break;
+            }
+            if (running) { chooseFleeDirection(w); remaining = 0; break; }
             w.dir = -w.dir; continue;
           }
           turnRound(w);
@@ -2129,12 +1559,12 @@ RC.pedestrians = (function () {
           if (w.seg < 0) {
             /* near end while fleeing backwards: turn on the spot */
             w.seg = 0;
-            if (fleeing) { w.dir = -1; chooseFleeDirection(w); }
-            else w.dir = 1;
+            if (running && !wary) { w.dir = -1; chooseFleeDirection(w); }
+            else if (!wary) w.dir = 1;
             remaining = 0;
           } else if (w.seg >= pts.length - 1) {
             w.seg = pts.length - 1;
-            if (fleeing) { w.dir = 1; chooseFleeDirection(w); }
+            if (running && !wary) { w.dir = 1; chooseFleeDirection(w); }
             else {
               remaining = 0;
               tryContinue(w);
@@ -2150,6 +1580,8 @@ RC.pedestrians = (function () {
       w.z = p0.z + (p1.z - p0.z) * w.t;
       faceAlong(w, dt);
     }
+    if (wary || time < w.easeUntil) easeYaw(w, yawBefore, w.root.rotation.y, dt * 6);
+    if (wary && wary.wait) { standStill(w, dt); return; }
 
     /* the walk bob rides on the surface under the walker — raised
        curb, road surface or ground — so crossings dip to the road
@@ -2791,8 +2223,6 @@ RC.pedestrians = (function () {
       var w = walkers[i];
       stepWalker(w, dt);
       if (w.dead) { removeWalker(i); continue; }
-      if (w.officer && !w.uniformOk) w.uniformOk = paintOfficer(w.root);
-      if (!w.officer && !w.paletteOk) w.paletteOk = paintPackedPalette(w.root, w.paletteIdx, w.palette);
       var d2 = dist2(w.x, w.z, px, pz);
       var ahead = (w.x - px) * fx + (w.z - pz) * fz > 0;
       var seen = inView(w.x, 1, w.z);

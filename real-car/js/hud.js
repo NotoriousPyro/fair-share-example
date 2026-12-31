@@ -1291,16 +1291,40 @@ RC.hud = (function () {
       if (!RC.app || RC.app.getState() !== 'play') return;
       if (rollingExit()) flashShopMsg('Stop the car first');
     }
-    /* Enter with no car in reach is likewise refused silently by
-       player.js (ENTER_RADIUS 3 m, not exported); say why on the attempt
-       edge. The phone Enter button hides itself out of range
-       (player.js syncTouchButton), so this mainly serves the desktop key. */
+    /* Only the marked homes have an entrance. Check their local wall
+       boxes so a player beside a wing gets the same help as at a corner. */
+    function frontDoorHint(pos) {
+      var homes = RC.homes && RC.homes.list;
+      for (var i = 0; homes && i < homes.length; i++) {
+        var home = homes[i];
+        var at = home.shell.worldToLocal(pos.clone());
+        var near = home.walls.some(function (wall) {
+          var dx = Math.max(wall.x0 - at.x, 0, at.x - wall.x1);
+          var dz = Math.max(wall.z0 - at.z, 0, at.z - wall.z1);
+          return dx * dx + dz * dz <= 3 * 3;
+        });
+        if (!near) continue;
+
+        var around = at.z < home.front.z;
+        var door = home.shell.localToWorld(at.set(home.front.x, 0, home.front.z));
+        var x = door.x - pos.x, z = door.z - pos.z;
+        var distance = Math.hypot(x, z);
+        var camera = RC.camera.camera.matrixWorld.elements;
+        /* Camera right and back projected onto the ground. */
+        var side = x * camera[0] + z * camera[2];
+        var direction = Math.abs(side) > distance * 0.5 ? (side < 0 ? 'left' : 'right') :
+          (x * camera[8] + z * camera[10] > 0 ? 'behind you' : 'ahead');
+        return 'Front door · ' + Math.ceil(distance) + ' m ' + direction + (around ? ' · Street side' : '');
+      }
+      return null;
+    }
+
     function hintEnterRange() {
       if (!RC.app || RC.app.getState() !== 'play') return;
       var ps = RC.player && RC.player.state;
       if (!ps || ps.mode !== 'foot') return;
       if (RC.player.carInReach && !RC.player.carInReach()) {
-        flashShopMsg('Walk closer to a car');
+        flashShopMsg(frontDoorHint(ps.pos) || 'Walk closer to a car');
       }
     }
     window.addEventListener('keydown', function (event) {

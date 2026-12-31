@@ -26,6 +26,7 @@ RC.models.countryBush = (function () {
 
   var REACH = 2.7;              /* m */
   var FAR = [0, 35, 90];        /* m at which each level of detail starts */
+  var WEAK_FAR = 140;       /* m: no bushes further off without a graphics card */
   var STEP = 2;                 /* m the camera moves between two updates */
   /* The shrubs of a cluster: x, z, radius, height, amount of shoots. */
   var SHRUBS = [
@@ -254,6 +255,7 @@ RC.models.countryBush = (function () {
       }
     }
     var lastX = Infinity, lastZ = Infinity;
+    var weak = !!(RC.core && RC.core.weak);
     function update(camera) {
       var cx = camera.position.x, cz = camera.position.z;
       if (Math.abs(cx - lastX) < STEP && Math.abs(cz - lastZ) < STEP) return;
@@ -262,6 +264,7 @@ RC.models.countryBush = (function () {
       meshes.forEach(function (m) { m.count = 0; });
       bushes.forEach(function (b) {
         var d = Math.hypot(b.x - cx, b.z - cz);
+        if (weak && d > WEAK_FAR) return;
         var m = meshes[b.variant * 3 + (d < FAR[1] ? 0 : d < FAR[2] ? 1 : 2)];
         m.setMatrixAt(m.count, b.matrix);
         m.setColorAt(m.count, b.color);

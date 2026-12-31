@@ -26,51 +26,9 @@ RC.arrest = (function () {
   }
 
   function buildOfficer() {
-    officer = RC.models.characters.pedestrian(0);
+    officer = RC.models.characters.officer() || RC.models.characters.pedestrian(0);
     rig = RC.pedestrians.rigWalker(officer);
     officer.name = 'arrest-officer';
-    var uniform = 0x162438;
-    /* Preserve the packed face and hands, tint clothing on this skin only. */
-    officer.traverse(function (m) {
-      if (!m.isSkinnedMesh) return;
-      var pos = m.geometry.attributes.position;
-      var colors = [];
-      for (var i = 0; i < pos.count; i++) {
-        var y = pos.getY(i), x = Math.abs(pos.getX(i));
-        /* The neckline rises toward the back (+Z) under the hair. */
-        var collar = 0.63 + Math.max(-0.03, Math.min(0.05, pos.getZ(i) * 0.48));
-        if (y > collar || (x > 0.22 && y < 0.16)) colors.push(1, 1, 1);
-        else if (y > -0.12 && (x < 0.22 || y > 0.32)) colors.push(0.035, 0.013, 0.12);
-        else colors.push(0.06, 0.075, 0.19);
-      }
-      m.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-      m.material = m.material.clone();
-      m.material.vertexColors = true;
-    });
-    var cap = new THREE.Mesh(new THREE.CylinderGeometry(0.134, 0.121, 0.096, 20),
-      new THREE.MeshStandardMaterial({ color: uniform }));
-    cap.position.y = officer.userData.size.height - 0.025;
-    officer.add(cap);
-    part(cap, 0x101928, 0.21, 0.015, 0.13, 0, -0.044, -0.11);
-    part(cap, 0xe7bb57, 0.05, 0.06, 0.012, 0, 0, -0.13);
-    rig.spine.attach(cap);            /* it leans with the head */
-
-    var label = document.createElement('canvas');
-    label.width = 256;
-    label.height = 64;
-    var ink = label.getContext('2d');
-    ink.fillStyle = '#0c1725';
-    ink.fillRect(0, 0, 256, 64);
-    ink.fillStyle = 'white';
-    ink.font = 'bold 57px sans-serif';
-    ink.textAlign = 'center';
-    ink.fillText('POLICE', 128, 54);
-    var patch = new THREE.Mesh(new THREE.PlaneGeometry(0.33, 0.09),
-      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(label) }));
-    patch.position.set(0, 0.45, 0.204);
-    rig.spine.add(patch);
-    part(rig.spine, 0xf7ca64, 0.064, 0.081, 0.02, -0.105, 0.47, -0.16);
-    part(rig.spine, 0x0d131c, 0.38, 0.065, 0.31, 0, 0.14, 0);
     officer.userData.victimType = 'officer';
     officer.userData.onShot = function () {
       if (run && run.source) run.source.officerDown = true;
@@ -253,7 +211,7 @@ RC.arrest = (function () {
       });
     }
     if (cruiser) {
-      car(cruiser.position, cruiser.rotation.y, 1.16, 2.55);
+      if (!cruiser.userData.onFoot) car(cruiser.position, cruiser.rotation.y, 1.16, 2.55);
       car(target, heading, width + 0.18, length + 0.18);
     }
     function clear(a, b) {
@@ -575,6 +533,8 @@ RC.arrest = (function () {
     }
   }
 
+  /* An officer without a cruiser passes his own figure for it, and walks up
+     from where he stands. */
   function start(cruiser, source, release) {
     if (run) return false;
     /* Fighting back always blocks the attempt: while the player is an
@@ -588,9 +548,10 @@ RC.arrest = (function () {
     var target = (foot ? ps.pos : car.pos).clone();
     var heading = foot ? face(target, cruiser.position) : car.heading;
     var width = mesh && mesh.userData.size ? mesh.userData.size.x / 2 : 0.92;
-    var h = cruiser.rotation.y;
+    var h = cruiser.rotation.y, walker = !!cruiser.userData.onFoot;
     var walls = wallsNear(target);
-    var start = outOfWalls(walls, cruiser.position.clone().add(offset(h, -1.48, 0.19)));
+    var start = outOfWalls(walls, walker ? cruiser.position.clone() :
+      cruiser.position.clone().add(offset(h, -1.48, 0.19)));
     var end = foot ? target.clone().add(offset(heading, 0, -0.78)) :
       outOfWalls(walls, target.clone().add(offset(heading, -width - 0.53, 0.77)));
     /* Stop short of cover instead of walking around a hiding player. */
@@ -620,7 +581,7 @@ RC.arrest = (function () {
     renderer.localClippingEnabled = true;
     run = { source: source, release: release, clipping: clipping, foot: foot, bike: bike,
       target: target, heading: heading, width: width,
-      covered: !!cover, path: path, start: start, end: end, cruiser: cruiser, choice: null };
+      covered: !!cover, path: path, start: start, end: end, cruiser: cruiser, walker: walker, choice: null };
     /* A walker may be standing right beside their parked car. Film
        from the open side, away from its roof and windows. */
     var side = offset(heading, 1, 0);
@@ -641,8 +602,10 @@ RC.arrest = (function () {
       });
       if (!run.missingDoor) driverDoor.place(mesh, target, heading, width, paint || new THREE.Color(0x343d48));
     }
-    cruiser.add(bumper);
-    cruiserDoor.place(cruiser, cruiser.position, h, 0.94);
+    if (!walker) {
+      cruiser.add(bumper);
+      cruiserDoor.place(cruiser, cruiser.position, h, 0.94);
+    }
     driverDoor.open(0);
     cruiserDoor.open(0);
     officer.visible = shadow.visible = cuffs.visible = false;
@@ -650,6 +613,12 @@ RC.arrest = (function () {
     panel.hidden = choices.hidden = false;
     window.addEventListener('keydown', key, true);
     window.addEventListener('resize', placePanel);
+    if (walker) {
+      officer.position.copy(start);
+      officer.visible = shadow.visible = true;
+      beat('walk', Math.max(1, path.getLength() / 2.35), foot ? 'foot.2' : 'approach.2');
+      return true;
+    }
     sound('doorOpen');
     beat('exit', 1.35, foot ? 'foot.1' : 'approach.1');
     return true;
@@ -764,7 +733,7 @@ RC.arrest = (function () {
     var ps = RC.player.state, input = RC.core.input;
     var control = input.state();
     if (!RC.police.state.wanted || RC.police.threatActive() || RC.player.down ||
-        !r.cruiser.parent || !r.cruiser.visible || officer.userData.shotDown ||
+        !r.cruiser.parent || (!r.walker && !r.cruiser.visible) || officer.userData.shotDown ||
         (r.source && (r.source.dead || r.source.officerDown))) return clear();
     r.elapsed += dt;
     var t = Math.min(1, r.elapsed / r.duration);
@@ -831,11 +800,20 @@ RC.arrest = (function () {
     cruiserDoor.open(0);
     run.cruiser.remove(bumper);
     RC.core.renderer.localClippingEnabled = run.clipping;
-    if (run.release) run.release();
+    if (run.release) run.release(officer.position, officer.rotation.y);
     run = null;
   }
 
-  return { warmUp: warmUp, start: start, update: update, clear: clear,
+  /* The player takes the cruiser of this arrest: it ends, and the answer is
+     where its officer stands, or null while he is still inside. */
+  function leave(source) {
+    if (!run || run.source !== source) return null;
+    var at = officer.visible ? officer.position.clone() : null;
+    clear();
+    return at;
+  }
+
+  return { warmUp: warmUp, start: start, update: update, clear: clear, leave: leave,
     setPaused: function (paused) { panel.hidden = paused; },
     get active() { return !!run; } };
 })();

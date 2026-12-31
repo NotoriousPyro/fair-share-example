@@ -329,14 +329,8 @@ RC.player = (function () {
   }
 
   /* ---------- figure ----------
-   The packed pedestrian is one merged mesh welded at every hinge, so
-   cutting it into parts tears the welds open when a limb swings. The
-   player figure keeps the mesh whole and bends it instead: a skinned
-   mesh with bones at the hips, knees, shoulders and elbows and weights
-   that blend smoothly over a band around each hinge. A welded vertex is
-   a single vertex, so it moves once and no seam can open; the packed
-   geometry,
-   material and face are untouched. Background pedestrians stay packed. */
+   The driver of js/models/characters.js, skinned there: one mesh with bones
+   at the hips, knees, shoulders and elbows, so no seam can open. */
 
   var rig = null;   /* limb bones of the skinned player figure */
 
@@ -344,23 +338,6 @@ RC.player = (function () {
     var found = null;
     group.traverse(function (o) { if (o.isMesh && !found) found = o; });
     return found;
-  }
-
-  function findNeckY(mesh) {
-    /* narrowest slice between chest and head — the neck */
-    var pos = mesh.geometry.getAttribute('position');
-    var bestY = 0.55, bestW = 1e9;
-    for (var y = 0.25; y <= 0.70; y += 0.01) {
-      var w = 0;
-      for (var i = 0; i < pos.count; i++) {
-        if (Math.abs(pos.getY(i) - y) < 0.015) {
-          var ax = Math.abs(pos.getX(i));
-          if (ax > w) w = ax;
-        }
-      }
-      if (w > 0.02 && w < bestW) { bestW = w; bestY = y; }
-    }
-    return bestW < 0.16 ? bestY : 0.55;
   }
 
   function smoothstep(a, b, x) {
@@ -372,7 +349,7 @@ RC.player = (function () {
     var packed = null;
     if (RC.models && RC.models.characters &&
         typeof RC.models.characters.pedestrian === 'function') {
-      try { packed = RC.models.characters.pedestrian(0); } catch (e) { packed = null; }
+      try { packed = RC.models.characters.driver() || RC.models.characters.pedestrian(0); } catch (e) { packed = null; }
     }
     if (packed) {
       var src = meshOf(packed);
@@ -401,101 +378,16 @@ RC.player = (function () {
   }
 
   function buildRigged(src) {
-    /* the mesh stays whole; the skin attributes go on a copy */
-    var geo = src.geometry.clone();
-    geo.computeBoundingBox();
-    var bb = geo.boundingBox;
-    var minY = bb.min.y, maxY = bb.max.y;
-    var H = maxY - minY;
-    var neckY = findNeckY(src);
-    var hipY = minY + 0.47 * H;
-    var shoulderY = neckY - 0.06 * H;
-    var hipX = 0.09, shoulderX = 0.20;
-    var mat = Array.isArray(src.material) ? src.material[0] : src.material;
-    /* bones: the spine at the pelvis, one per leg at the hip and knee,
-       one per arm at the shoulder and elbow; the head rides the spine */
-    var spine = new THREE.Bone();
-    spine.name = 'spine';
-    spine.position.set(0, hipY, 0);
-    var legL = new THREE.Bone();
-    legL.name = 'leg-l';
-    legL.position.set(-hipX, hipY, 0);
-    var legR = new THREE.Bone();
-    legR.name = 'leg-r';
-    legR.position.set(hipX, hipY, 0);
-    var armL = new THREE.Bone();
-    armL.name = 'arm-l';
-    armL.position.set(-shoulderX, shoulderY - hipY, 0);
-    spine.add(armL);
-    var armR = new THREE.Bone();
-    armR.name = 'arm-r';
-    armR.position.set(shoulderX, shoulderY - hipY, 0);
-    spine.add(armR);
-    var hinges = RC.models.characters.addLimbHinges(
-      { legL: legL, legR: legR, armL: armL, armR: armR },
-      minY, H, hipY, shoulderY);
-    var bones = [spine, legL, legR, armL, armR].concat(hinges.list);
-    var childBones = [-1, 5, 6, 7, 8];
-    /* Weights are a pure function of the vertex position, so welded
-       vertices always get the same weights and move together. Legs
-       blend in over a 0.1 H band around the hip and split left/right
-       smoothly across the middle; arms blend in by distance from the
-       middle, gated above the shoes so the feet stay with the legs
-       (the hands hang at |x| 0.22-0.34, clear of the thighs at 0.20);
-       everything else rides the spine. */
-    var pos = geo.getAttribute('position');
-    var band = 0.05 * H;
-    var skinIndex = [], skinWeight = [];
-    for (var i = 0; i < pos.count; i++) {
-      var x = pos.getX(i), y = pos.getY(i);
-      var wArm = smoothstep(-0.30, -0.22, y) *
-        smoothstep(0.20, 0.24, Math.abs(x));
-      /* The inside of the right sleeve narrows towards the shoulder.
-         Keep the elbow with the arm when it lifts into the aiming pose. */
-      if (x > 0 && y > 0.14) {
-        var inset = smoothstep(0.14, 0.24, y) * 0.035;
-        wArm = smoothstep(0.20 - inset, 0.24 - inset, x);
-      }
-      var wLeg = smoothstep(hipY + band, hipY - band, y) * (1 - wArm);
-      var side = smoothstep(-0.04, 0.04, x);
-      var w = [1 - wArm - wLeg, wLeg * (1 - side), wLeg * side,
-        x < 0 ? wArm : 0, x > 0 ? wArm : 0];
-      var knee = smoothstep(hinges.kneeY + band, hinges.kneeY - band, y);
-      var elbow = smoothstep(hinges.elbowY + band, hinges.elbowY - band, y);
-      var mapped = RC.models.characters.limbWeights(w,
-        [0, knee, knee, elbow, elbow], childBones);
-      for (var k = 0; k < 4; k++) {
-        skinIndex.push(mapped.si[k]);
-        skinWeight.push(mapped.sw[k]);
-      }
-    }
-    geo.setAttribute('skinIndex',
-      new THREE.Uint16BufferAttribute(skinIndex, 4));
-    geo.setAttribute('skinWeight',
-      new THREE.Float32BufferAttribute(skinWeight, 4));
-    var skinned = new THREE.SkinnedMesh(geo, mat);
-    skinned.name = 'player-body';
-    skinned.frustumCulled = false;
-    var inner = new THREE.Group();
-    inner.position.y = -minY;   /* packed mesh space is centred */
-    inner.add(spine);
-    inner.add(legL);
-    inner.add(legR);
-    inner.add(skinned);
+    var made = RC.models.characters.skin(src, 'driver');
+    if (!made) return null;
+    made.skinned.name = 'player-body';
+    made.skinned.frustumCulled = false;
+    made.pivot.position.y = -made.minY;   /* packed mesh space is centred */
     var g = new THREE.Group();
     g.name = 'player-kid';
-    g.add(inner);
-    g.userData.size = { x: bb.max.x - bb.min.x, z: bb.max.z - bb.min.z,
-      height: H };
-    g.scale.setScalar(KID_HEIGHT / H);
-    g.updateMatrixWorld(true);
-    skinned.bind(new THREE.Skeleton(bones));
-    rig = {
-      legL: legL, legR: legR, armL: armL, armR: armR,
-      kneeL: hinges.kneeL, kneeR: hinges.kneeR,
-      elbowL: hinges.elbowL, elbowR: hinges.elbowR,
-      body: skinned
-    };
+    g.add(made.pivot);
+    g.userData.size = made.size;
+    rig = made.rig;
     finishFigure(g);
     return g;
   }
@@ -554,7 +446,9 @@ RC.player = (function () {
     var materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     materials.forEach(function (mat) {
       if (!mat.isMeshStandardMaterial && !mat.isMeshLambertMaterial) return;
+      var before = mat.onBeforeCompile;   /* the figure's own, characters.js */
       mat.onBeforeCompile = function (shader) {
+        before.call(mat, shader);
         shader.uniforms.roomLight = roomLight;
         shader.fragmentShader = 'uniform vec4 roomLight;\n' + shader.fragmentShader.replace(
           '#include <output_fragment>',
@@ -748,7 +642,8 @@ RC.player = (function () {
         }
       }
     }
-    var vehicles = (RC.traffic && RC.traffic.vehicles) || [];
+    var vehicles = ((RC.traffic && RC.traffic.vehicles) || [])
+      .concat((RC.police && RC.police.roadblocks) || []);
     for (var vi = 0; vi < vehicles.length; vi++) {
       var v = vehicles[vi];
       if (!v || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
@@ -863,12 +758,10 @@ RC.player = (function () {
         var swing = stride * f.rig.maxSwing;
         f.rig.legL.rotation.x = swing;
         f.rig.legR.rotation.x = -swing;
-        /* Lower the hips on extension. Keep the folder carrier's
-           shorter walker swing so the sleeve and folder stay together. */
+        /* Lower the hips on extension. */
         f.mesh.position.y = 0.035 - 0.25 * swing * swing;
-        var carrying = f.rig.maxSwing < 0.4;
-        var lift = carrying ? 0 : 0.5;
-        var reach = (carrying ? swing : stride) * 0.7;
+        var lift = 0.5;
+        var reach = stride * 0.7;
         f.rig.armL.rotation.x = lift - reach;
         f.rig.armR.rotation.x = lift + reach;
       }
@@ -1047,9 +940,13 @@ RC.player = (function () {
     var v = c.vehicle;
     var fx = v.fx || 0, fz = v.fz || 0;
     var vh = (fx || fz) ? Math.atan2(-fx, -fz) : 0;
+    /* a block car stands across the road */
+    if (v.mesh && v.mesh.userData.roadblock) vh = v.mesh.rotation.y;
     preserveOwnCar();
+    /* a police car: its officer does not flee, he comes after the player */
+    var police = RC.police && RC.police.takeCruiser(v);
     report('carJacking', { movingCar: true, x: v.x, z: v.z });
-    spawnFleer(v.x - Math.cos(vh) * EXIT_SIDE, v.z + Math.sin(vh) * EXIT_SIDE, vh);
+    if (!police) spawnFleer(v.x - Math.cos(vh) * EXIT_SIDE, v.z + Math.sin(vh) * EXIT_SIDE, vh);
     if (v.mesh && scene && typeof scene.attach === 'function') {
       scene.attach(v.mesh);
       /* attach can express southward yaw with half-turns on X and Z.
@@ -1520,8 +1417,8 @@ RC.player = (function () {
 
   /* ---------- per-frame ---------- */
 
-  /* The packed figure has a shoulder bone but no wrist bone. Its
-     right palm rests at (0.30, -0.10, -0.025) in packed mesh space.
+  /* The packed figure has a shoulder bone but no wrist bone; rig.palmR is
+     where its right palm rests.
      Rotate the grip back against the lifted arm and keep it life-size
      under the child-scaled figure. */
   function poseRightArm(swing) {
@@ -1530,9 +1427,9 @@ RC.player = (function () {
       var gun = rig.pistol = RC.models.pistol(null, true);
       var scale = 1 / figure.scale.x;
       gun.scale.setScalar(scale);
-      gun.position.set(0.30 - rig.armR.position.x,
-        -0.10 - rig.armR.position.y - rig.armR.parent.position.y + 0.015 * scale,
-        -0.025 - 0.075 * scale);
+      gun.position.copy(rig.palmR);
+      gun.position.y += 0.015 * scale;
+      gun.position.z -= 0.075 * scale;
       gun.rotation.x = -Math.PI / 2;
       rig.armR.add(gun);
     }

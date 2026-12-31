@@ -107,14 +107,10 @@
  * stops inside it (below the quest-marker stop speed) and presses the
  * interact key (RC.data.inputMap.keys.interact) — never with an active
  * wanted level, never when the reserve is full, never when the wallet
- * cannot pay. The wallet lives in RC.save; a Busted deducts
- * RC.data.police.bustedFine from it (takes what the wallet holds),
- * watched here in update(dt) because the police and HUD files are
- * outside this module. Join requirement for that watch: call update(dt)
- * once per frame in every app state (simplest), or in the play state
- * after RC.police.update(dt) — the fine is deducted when the transition
- * into 'busted' is observed, and a join that never calls update between
- * the catch and the respawn would miss it. RC.weapons.ammoState() exposes { mag, magSize,
+ * cannot pay. The wallet lives in RC.save; RC.weapons.payFine()
+ * deducts RC.data.police.bustedFine from it, or what it holds if that is
+ * less, and returns { fine, paid }; app.js calls it once when an arrest
+ * is complete. RC.weapons.ammoState() exposes { mag, magSize,
  * reserve, reserveCap, reloading, reloadRemaining } for the HUD, and
  * RC.weapons.addReserve(n) is the documented hook for dropped ammo
  * from armed people when the pedestrian module lands (fixed world
@@ -184,7 +180,6 @@ RC.weapons = (function () {
   var prevInteractDown = false;
   var reloadLatched = false;
   var interactLatched = false;
-  var prevAppState = null;
 
   function nowMs() {
     return (typeof performance !== 'undefined' && performance.now)
@@ -1159,6 +1154,13 @@ RC.weapons = (function () {
     };
   }
 
+  /* The fine of an arrest: takes no more than the wallet holds. */
+  function payFine() {
+    var fine = RC.data.police.bustedFine;
+    var paid = Math.min(RC.save.wallet(), fine);
+    return { fine: fine, paid: RC.save.spendWallet(paid) ? paid : 0 };
+  }
+
   /* A respawn: a loaded pistol and at least the starting reserve. More
      than that stays his, and nothing adds up over several respawns. */
   function restock() {
@@ -1506,18 +1508,6 @@ RC.weapons = (function () {
 
     updatePickups(dt, playerPos());
 
-    /* the wallet pays the busted fine (amount from RC.data.police) */
-    var appState = RC.app && typeof RC.app.getState === 'function' ? RC.app.getState() : null;
-    if (appState === 'busted' && prevAppState !== 'busted') {
-      var fine = RC.data && RC.data.police && typeof RC.data.police.bustedFine === 'number'
-        ? RC.data.police.bustedFine : 0;
-      if (fine > 0 && RC.save && typeof RC.save.wallet === 'function' &&
-          typeof RC.save.spendWallet === 'function') {
-        RC.save.spendWallet(Math.min(RC.save.wallet(), fine));
-      }
-    }
-    prevAppState = appState;
-
     if (flash && flash.t > 0) {
       flash.t -= dt;
       var k = Math.max(0, flash.t / FLASH_TIME);
@@ -1633,6 +1623,7 @@ RC.weapons = (function () {
     get shotAgeMs() { return nowMs() - lastFireAt; },
     addReserve: addReserve,
     restock: restock,
+    payFine: payFine,
     syncButton: syncButton,
     playerBlastHarm: playerBlastHarm,
     playerShotHarm: playerShotHarm
