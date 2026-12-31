@@ -1830,7 +1830,8 @@ RC.player = (function () {
       twist += ((tight ? 1.15 : 0) - twist) * Math.min(1, 10 * dt);
       if (rig && twist > 0.01) rig.spine.rotation.y = twist;
       if (climb) {
-        climb.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt);
+        climb.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt,
+          RC.homes && RC.homes.clearHead);
         if (RC.homes) RC.homes.press(dt, climb.active ? climb.feet : []);
       }
     }

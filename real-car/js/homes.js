@@ -283,9 +283,32 @@ RC.homes = (function () {
         var head = { x0: c.x0, x1: c.x1, z0: c.z0, z1: c.z1, top: c.top };
         if (low > high) head[k[1]] = bed[k[0]]; else head[k[0]] = bed[k[1]];
         c.head = head;
+        bed.headEnd = { axis: alongX ? 'x' : 'z', way: low > high ? -1 : 1,
+          at: low > high ? bed[k[0]] : bed[k[1]] };
       });
     }
     return home.beds;
+  }
+
+  /* A shoe at spot, its toe (dx, dz) ahead, is drawn back off the
+     headboard: past the mattress there it would drop to the floor. */
+  function clearHead(spot, dx, dz) {
+    var on = active && beds(active);
+    if (!on) return;
+    var p = toHome(active, spot.x, spot.z);
+    var ends = [p, toHome(active, spot.x + dx, spot.z + dz),
+      toHome(active, spot.x - dx * 0.6, spot.z - dz * 0.6)];
+    on.beds.forEach(function (bed) {
+      var c = bed.collider, h = bed.headEnd;
+      if (p.x < c.x0 || p.x > c.x1 || p.z < c.z0 || p.z > c.z1) return;
+      var over = Math.max.apply(null, ends.map(function (q) { return (q[h.axis] - h.at) * h.way; }));
+      if (over <= 0) return;
+      var back = p.clone();
+      back[h.axis] -= over * h.way;
+      active.shell.localToWorld(back);
+      spot.x = back.x;
+      spot.z = back.z;
+    });
   }
 
   /* something close on both sides of him, as he faces: too narrow to walk
@@ -477,7 +500,7 @@ RC.homes = (function () {
   }
 
   return {
-    add: add, list: list, action: action, move: move, press: press, narrow: narrow, floorAt: floorAt,
+    add: add, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
     cameraRoom: cameraRoom, depth: depth, threshold: threshold, fromFront: fromFront, update: update, clear: clear,
     get active() { return active; }
   };
