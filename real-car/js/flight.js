@@ -313,10 +313,11 @@ RC.flight = (function () {
     function hits(local, tip) {
       var at = c.mesh.localToWorld(local.clone());
       return solids.some(function (s) {
+        if (s.aircraft && (s.aircraft === c.mesh || at.y < s.minY || at.y > s.maxY)) return false;
         if (tip && RC.rotorStrike.handles(s.obj)) return false;
         var size = s.obj && s.obj.userData && s.obj.userData.size;
         var top = size && size.height ? size.height : s.obj ? 4 : 0;
-        if (at.y - ground(at) > top) return false;
+        if (!s.aircraft && at.y - ground(at) > top) return false;
         var dx = at.x - s.x, dz = at.z - s.z;
         return Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
       });

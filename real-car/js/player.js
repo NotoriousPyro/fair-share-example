@@ -296,7 +296,8 @@ RC.player = (function () {
       if (Math.hypot(b.mesh.position.x - x, b.mesh.position.z - z) > b.reach) return;
       var damage = RC.buildingDamage;
       /* a whole house with a floor plan is RC.homes' business: it has a way in */
-      if ((b.mesh.name === 'home' || b.mesh.userData.plan) && !(damage && damage.fallen(b.mesh))) return;
+      if ((b.mesh.name === 'home' || b.mesh.userData.plan) &&
+          (!(damage && damage.fallen(b.mesh)) || RC.homes && RC.homes.open(b.mesh))) return;
       /* the bunker counts its doors, a house its damage */
       var stamp = b.mesh.userData.blockStamp || b.mesh.userData.damageStamp;
       if (b.stamp !== stamp) {
@@ -711,7 +712,7 @@ RC.player = (function () {
   }
 
   function act() {
-    if (RC.vehicleEntry.active || RC.arrest.active && !atFreeCruiser()) return;
+    if (RC.vehicleEntry.active || RC.arrest.holding && !atFreeCruiser()) return;
     var a = action();
     if (!a) return;
     if (a.run !== enter && a.run !== exit) return a.run();
@@ -2008,13 +2009,14 @@ RC.player = (function () {
     var stair = RC.homes && RC.homes.stairAt(fromX, fromZ);
     /* One tread per weight transfer. Limit the approach too, including
        a diagonal strafe or a run arriving at the foot of the stairs. */
-    var stairSpeed = stair && Math.min(0.76, stair.run / 0.34);
+    var quickStair = state.running && !defensive && !state.crouch && !injury;
+    var stairSpeed = stair && RC.models.bedStep.stairSpeed(stair, quickStair);
     if (stair) {
       target = clamp(target, -stairSpeed, stairSpeed);
       state.running = false;
     }
     /* he takes it slowly getting on and off a bed, and walking on one */
-    if (RC.homes && RC.homes.active && target) {
+    if (!stair && RC.homes && RC.homes.active && target) {
       var on = groundAt(state.pos.x, state.pos.z), reach = 0.35 * (target < 0 ? -1 : 1);
       var next = groundAt(state.pos.x - Math.sin(state.heading) * reach,
         state.pos.z - Math.cos(state.heading) * reach);

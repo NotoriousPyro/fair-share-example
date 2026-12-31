@@ -101,5 +101,32 @@ RC.aircraftHulls = (function () {
     }
   }
 
-  return { register: register, meshes: meshes, volumes: volumes, walk: walk };
+  // Clip a camera segment against the actual vertical span of each
+  // part. The wing can block the camera even when feet pass below it.
+  function cameraFraction(from, to) {
+    var dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+    var answer = 1, margin = 0.14;
+    meshes.forEach(function (mesh) {
+      if (!mesh.parent || !mesh.visible || mesh.userData.playerPilot ||
+          Math.abs(from.x - mesh.position.x) > Math.abs(dx) + 8 ||
+          Math.abs(from.z - mesh.position.z) > Math.abs(dz) + 8) return;
+      volumes(mesh).forEach(function (b) {
+        var x = from.x - b.x, z = from.z - b.z;
+        var enter = 0, exit = answer;
+        function clip(pos, step, lo, hi) {
+          if (Math.abs(step) < 1e-7) return pos >= lo && pos <= hi;
+          var a = (lo - pos) / step, c = (hi - pos) / step;
+          enter = Math.max(enter, Math.min(a, c));
+          exit = Math.min(exit, Math.max(a, c));
+          return enter <= exit;
+        }
+        if (clip(x * b.cos - z * b.sin, dx * b.cos - dz * b.sin, -b.hx - margin, b.hx + margin) &&
+            clip(x * b.sin + z * b.cos, dx * b.sin + dz * b.cos, -b.hz - margin, b.hz + margin) &&
+            clip(from.y, dy, b.minY - margin, b.maxY + margin)) answer = enter;
+      });
+    });
+    return answer;
+  }
+
+  return { register: register, meshes: meshes, volumes: volumes, walk: walk, cameraFraction: cameraFraction };
 })();
