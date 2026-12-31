@@ -3088,7 +3088,12 @@ RC.car = (function () {
 
     var absV = Math.abs(v), rack = physics.steering;
     var target = steer * Math.min(rack.maxAngleDeg, handling * interpolate(rack.angleBySpeed, absV));
-    var step = rack.maxRateDegPerSec * handling * dt;
+    /* Unwind promptly on release or reversal. At highway speeds keep
+       enough travel time for a tap to give only a fraction of lock. */
+    var rate = rack.maxRateDegPerSec * handling;
+    rate *= 1 + 0.6 * clamp(1 - absV / 24, 0, 1);
+    if (target * wheelAngle < 0 || Math.abs(target) < Math.abs(wheelAngle)) rate *= 1.9;
+    var step = rate * dt;
     wheelAngle += clamp(target - wheelAngle, -step, step);
     var steerVis = wheelAngle * DEG;
     /* Steer is positive right, yaw positive left. The solver returns
