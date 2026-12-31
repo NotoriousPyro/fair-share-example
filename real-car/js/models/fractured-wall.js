@@ -17,8 +17,10 @@
  *   lost()                the share of the face's bricks that fell out, 0..1
  *   dispose()             frees the geometry
  *
- * The wall behind is not cut: the broken part stands a few centimetres proud
- * of it, the sound bricks most, so that a gap reads as a hole. */
+ *   holes()               the rectangles [x0, x1, y0, y1] of the group's own
+ *                         x and y where the face has come off
+ *
+ * The broken part lies behind the face: the caller cuts its wall there. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
 RC.models.fracturedWall = (function () {
@@ -26,7 +28,8 @@ RC.models.fracturedWall = (function () {
 
   var BRICK_W = 0.215, BRICK_H = 0.065, JOINT = 0.012, DEEP = 0.034;
   var PITCH = BRICK_W + JOINT, COURSE = BRICK_H + JOINT;
-  var INNER = 0.004, MORTAR = 0.034, FACE = 0.046, LIP = 0.054;
+  /* depths, from the face of the wall (0) inwards */
+  var INNER = -0.085, MORTAR = -0.052, FACE = -0.012;
   /* damage at which the render is off, the brick is loose, and it falls */
   var BARE = 0.16, LOOSE = 0.62, OUT = 1.3;
   var BRICKS = ['#a85a44', '#b56a4c', '#9c5240', '#bc7a58', '#a46250'];
@@ -145,11 +148,6 @@ RC.models.fracturedWall = (function () {
         var row = grid[Math.floor((y + H / 2) / COURSE)];
         return !!row && row.some(function (c) { return x >= c.x0 && x < c.x1 && c.state > 0; });
       }
-      /* a corner of the torn outline, shared by the cells that meet there */
-      function corner(x, y, z) {
-        return [x + (hash(x, y, seed) - 0.5) * 0.07, y + (hash(y, x, seed) - 0.5) * 0.035, z];
-      }
-
       cells.forEach(function (c) {
         if (!c.state) return;
         /* the inner wall: blockwork, seen where bricks are out or askew */
@@ -172,13 +170,14 @@ RC.models.fracturedWall = (function () {
           [c.x1, c.y1, c.x0, c.y1, 0, 1, mid, c.y1 + COURSE / 2],
           [c.x0, c.y1, c.x0, c.y0, -1, 0, c.x0 - 0.02, cy]].forEach(function (s) {
           if (bare(s[6], s[7])) return;
-          var lipA = corner(s[0], s[1], LIP), lipB = corner(s[2], s[3], LIP);
-          var wide = 0.025 + hash(s[0], s[3], seed) * 0.03;
-          var tailA = [lipA[0] + s[4] * wide, lipA[1] + s[5] * wide, 0.002];
-          var tailB = [lipB[0] + s[4] * wide, lipB[1] + s[5] * wide, 0.002];
-          /* the torn face of the render, and it thinning into the wall */
-          quad([lipA[0], lipA[1], INNER], [lipB[0], lipB[1], INNER], lipB, lipA, '#a89a8a', 0.6);
-          quad(lipA, lipB, tailB, tailA, render, 0.92);
+          var A = [s[0], s[1]], B = [s[2], s[3]];
+          /* the side of the hole, through the thickness of the face */
+          quad([A[0], A[1], INNER], [B[0], B[1], INNER], [B[0], B[1], 0.002], [A[0], A[1], 0.002], render, 0.55);
+          /* and what is left of the face, torn, hanging a little into it */
+          var t = 0.25 + hash(A[0] + B[0], A[1] + B[1], seed) * 0.5;
+          var deep = 0.012 + hash(A[1] + B[1], A[0] + B[0], seed) * 0.03;
+          tri([A[0], A[1], 0.001], [B[0], B[1], 0.001],
+            [A[0] + (B[0] - A[0]) * t - s[4] * deep, A[1] + (B[1] - A[1]) * t - s[5] * deep, 0.001], render, 0.92);
         });
       });
 
@@ -289,9 +288,24 @@ RC.models.fracturedWall = (function () {
       return moving.length > 0;
     }
 
+    /* the bare cells, those side by side as one */
+    function holes() {
+      var out = [];
+      grid.forEach(function (row) {
+        var last = null;
+        row.forEach(function (c) {
+          if (!c.state) { last = null; return; }
+          if (last) last[1] = c.x1;
+          else out.push(last = [c.x0, c.x1, c.y0, c.y1]);
+        });
+      });
+      return out;
+    }
+
     group.userData = {
       strike: strike,
       update: update,
+      holes: holes,
       lost: function () {
         return cells.filter(function (c) { return c.state === 3; }).length / cells.length;
       },
