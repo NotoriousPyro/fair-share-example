@@ -609,9 +609,16 @@
            views let us fill in the final colours without rebuilding it. */
         p.sun = day.subarray(v * 3, v * 3 + p.pos.length);
         p.warm = lamp.subarray(v * 3, v * 3 + p.pos.length);
-        for (var k = 0; k < p.pos.length; k++) {
-          p.sun[k] = p.css[k % 3] * (p.glow || 0.42);
-          p.warm[k] = p.css[k % 3] * (p.glow || 0.22);
+        for (var k = 0; k < p.pos.length; k += 3) {
+          /* until then each face is shaded by the way it looks, so that
+             treads, walls and furniture stand apart from the first sight */
+          var up = p.nor[k + 1], shade = up > 0.5 ? 1.4 : up < -0.5 ? 0.85 :
+            (0.85 + 0.25 * p.nor[k] + 0.12 * p.nor[k + 2]) *
+            (0.72 + 0.28 * Math.min(1, Math.max(0, p.pos[k + 1]) / 1.4));
+          for (var c = 0; c < 3; c++) {
+            p.sun[k + c] = p.css[c] * (p.glow || 0.42 * shade);
+            p.warm[k + c] = p.css[c] * (p.glow || 0.22 * shade);
+          }
         }
         for (var i = 0; i < p.pos.length / 3; i++) pol[v + i] = p.gloss;
         for (i = 0; i < p.idx.length; i++) idx[e++] = p.idx[i] + v;

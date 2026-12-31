@@ -712,8 +712,30 @@ RC.car = (function () {
     return false;
   }
 
+  /* A porch post or railing that is no longer there. */
   function missingRail(o) {
-    return o.rail !== undefined && RC.buildingDamage && RC.buildingDamage.railingGone(o.porch, o.rail);
+    var damage = RC.buildingDamage;
+    if (!o.porch || !damage) return false;
+    return damage.fallenAt(o.porch, o.x, o.z) ||
+      o.rail !== undefined && damage.railingGone(o.porch, o.rail);
+  }
+
+  /* A building partly down is what still stands and its rubble. */
+  function ruinSolids(o) {
+    var damage = RC.buildingDamage, level = !!(o.obj && o.obj.parent && o.obj.parent.isLOD);
+    var body = level ? o.obj.parent : o.obj;
+    var stamp = body && body.userData.damageStamp;
+    if (!damage || !stamp || !damage.fallen(body)) return null;
+    if (level) return [];      /* the drawn levels share the building's own box */
+    if (o.ruinStamp !== stamp) {
+      o.ruinStamp = stamp;
+      o.ruin = damage.footprint(o.obj).map(function (b) {
+        var at = o.obj.localToWorld(new THREE.Vector3(b.x, 0, b.z));
+        return { x: at.x, z: at.z, cos: o.cos, sin: o.sin, hx: b.hx, hz: b.hz,
+          bound: Math.hypot(b.hx, b.hz) + CAR_AXLE + CAR_RADIUS + 1, obj: o.obj };
+      });
+    }
+    return o.ruin;
   }
 
   /* Circle vs one oriented footprint: the deepest penetration of the
@@ -786,7 +808,11 @@ RC.car = (function () {
       list.push(o);
     }
     obstacles.forEach(function (o) {
-      if (withParked || !o.obj || o.obj.userData.wheels === undefined) add(o);
+      if (withParked || !o.obj || o.obj.userData.wheels === undefined) {
+        var ruin = ruinSolids(o);
+        if (ruin) ruin.forEach(add);
+        else add(o);
+      }
     });
     if (signalPosts) {
       var at = signalPosts.instanceMatrix.array;
@@ -1343,9 +1369,10 @@ RC.car = (function () {
             touched.z + touched.nz * CAR_RADIUS, touched.nx, touched.nz, sizes);
         }, function () {
           return paintedWindow(building, touched.x, touched.z, touched.nx, touched.nz);
-        });
+        }, 1 / me.invMass);
       } else if (damage && wall.porch) {
-        damage.porch(wall.porch, { x: best.x, z: best.z, nx: best.nx, nz: best.nz }, impact);
+        damage.porch(wall.porch, { x: best.x, z: best.z, nx: best.nx, nz: best.nz }, impact,
+          1 / me.invMass);
       } else scatterImpact(best, impact, wall.obj);
       crashVisuals(impact, best.nx, best.nz, best.pen,
         best.x + best.nx * CAR_RADIUS, best.z + best.nz * CAR_RADIUS, null, wall.obj, null);

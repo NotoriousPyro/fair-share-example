@@ -261,13 +261,31 @@ RC.player = (function () {
     return lines;
   }
 
+  /* A damaged building stops him where it stops a car: at what stands and
+     at the large rubble. He climbs over the rest and in through the gap. */
+  function boxWalls(building, boxes) {
+    var lines = [];
+    building.updateWorldMatrix(true, false);
+    boxes.forEach(function (b) {
+      var c = [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(function (s) {
+        return building.localToWorld(new THREE.Vector3(b.x + s[0] * b.hx, 0, b.z + s[1] * b.hz));
+      });
+      var mid = building.localToWorld(new THREE.Vector3(b.x, 0, b.z));
+      c.forEach(function (a, i) {
+        var e = c[(i + 1) % 4];
+        var nx = (a.x + e.x) / 2 - mid.x, nz = (a.z + e.z) / 2 - mid.z, long = Math.hypot(nx, nz) || 1;
+        lines.push({ ax: a.x, az: a.z, bx: e.x, bz: e.z, nx: nx / long, nz: nz / long });
+      });
+    });
+    return lines;
+  }
+
   function wallsNear(x, z) {
     if (!buildings) {
       var world = scene && scene.getObjectByName('world');
       if (!world) return [];
       buildings = world.children.filter(function (o) {
-        /* a house with a floor plan is homes.js's: it has a way in */
-        return WALLED[o.name] && o.userData.size && !o.userData.plan;
+        return (WALLED[o.name] || o.name === 'home') && o.userData.size;
       }).map(function (o) {
         var size = o.userData.size;
         return { mesh: o, reach: Math.hypot(size.x, size.z) / 2 + 3, lines: null };
@@ -276,7 +294,15 @@ RC.player = (function () {
     var near = [];
     buildings.forEach(function (b) {
       if (Math.hypot(b.mesh.position.x - x, b.mesh.position.z - z) > b.reach) return;
-      b.lines = b.lines || cutWalls(b.mesh);
+      var damage = RC.buildingDamage;
+      /* a whole house with a floor plan is RC.homes' business: it has a way in */
+      if ((b.mesh.name === 'home' || b.mesh.userData.plan) && !(damage && damage.fallen(b.mesh))) return;
+      if (b.stamp !== b.mesh.userData.damageStamp) {
+        b.stamp = b.mesh.userData.damageStamp;
+        b.lines = null;
+      }
+      var ruined = damage && damage.footprint(b.mesh);
+      b.lines = b.lines || (ruined ? boxWalls(b.mesh, ruined) : cutWalls(b.mesh));
       b.lines.forEach(function (l) {
         if (Math.min(l.ax, l.bx) < x + 1 && Math.max(l.ax, l.bx) > x - 1 &&
             Math.min(l.az, l.bz) < z + 1 && Math.max(l.az, l.bz) > z - 1) near.push(l);
