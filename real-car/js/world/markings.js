@@ -255,8 +255,8 @@ RC.worldParts.markings = function (W) {
         o.material = roadMat('sidewalk', 'sidewalk', 3, '#ffffff');
         planarUV(o, 3);
       } else if (ud.kind === 'shoulder') {
-        o.material = roadMat('shoulder', 'dirt', 4, '#ffffff');
         planarUV(o, 4);
+        RC.models.vergeSurface(o);
       }
       o.castShadow = false;
       o.receiveShadow = true;

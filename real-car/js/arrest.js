@@ -41,7 +41,7 @@ RC.arrest = (function () {
       if (run.source) run.source.officerDown = true;
       /* Weapons owns the tipping motion. Transfer this very rig to the
          fallen list and allocate a fresh one only on the next stop. */
-      RC.police.fallOfficer(officer, rig, info);
+      RC.police.layDown(officer, rig, pistol, info);
       clear(true);
       officer = rig = pistol = null;
     };
@@ -228,7 +228,7 @@ RC.arrest = (function () {
       });
     }
     if (cruiser) {
-      car(cruiser.position, cruiser.rotation.y, 1.16, 2.55);
+      if (!cruiser.userData.onFoot) car(cruiser.position, cruiser.rotation.y, 1.16, 2.55);
       car(target, heading, width + 0.18, length + 0.18);
     }
     function clear(a, b) {
@@ -564,9 +564,10 @@ RC.arrest = (function () {
     var target = (foot ? ps.pos : car.pos).clone();
     var heading = foot ? face(target, cruiser.position) : car.heading;
     var width = mesh && mesh.userData.size ? mesh.userData.size.x / 2 : 0.92;
-    var h = cruiser.rotation.y;
+    var h = cruiser.rotation.y, walker = !!cruiser.userData.onFoot;
     var walls = wallsNear(target);
-    var start = retry ? officer.position.clone() : outOfWalls(walls, cruiser.position.clone().add(offset(h, -1.48, 0.19)));
+    var start = retry ? officer.position.clone() : outOfWalls(walls, walker ? cruiser.position.clone() :
+      cruiser.position.clone().add(offset(h, -1.48, 0.19)));
     var end = foot ? target.clone().add(offset(heading, 0, -0.78)) :
       outOfWalls(walls, target.clone().add(offset(heading, -width - 0.53, 0.77)));
     /* Stop short of cover instead of walking around a hiding player. */
@@ -597,7 +598,7 @@ RC.arrest = (function () {
     renderer.localClippingEnabled = true;
     run = { source: source, release: release, clipping: clipping, foot: foot, bike: bike,
       target: target, heading: heading, width: width,
-      covered: !!cover, path: path, start: start, end: end, cruiser: cruiser, choice: null };
+      covered: !!cover, path: path, start: start, end: end, cruiser: cruiser, walker: walker, choice: null };
     /* A walker may be standing right beside their parked car. Film
        from the open side, away from its roof and windows. */
     var side = offset(heading, 1, 0);
@@ -618,8 +619,10 @@ RC.arrest = (function () {
       });
       if (!run.missingDoor) driverDoor.place(mesh, target, heading, width, paint || new THREE.Color(0x343d48));
     }
-    cruiser.add(bumper);
-    cruiserDoor.place(cruiser, cruiser.position, h, 0.94);
+    if (!walker) {
+      cruiser.add(bumper);
+      cruiserDoor.place(cruiser, cruiser.position, h, 0.94);
+    }
     driverDoor.open(0);
     cruiserDoor.open(0);
     officer.visible = shadow.visible = !!retry;
@@ -628,7 +631,9 @@ RC.arrest = (function () {
     panel.hidden = choices.hidden = false;
     window.addEventListener('keydown', key, true);
     window.addEventListener('resize', placePanel);
-    if (retry) {
+    if (retry || walker) {
+      officer.position.copy(start);
+      officer.visible = shadow.visible = true;
       beat('walk', Math.max(0.45, path.getLength() / 2.35), foot ? 'foot.2' : 'approach.2');
     } else {
       sound('doorOpen');
@@ -690,7 +695,8 @@ RC.arrest = (function () {
     panel.hidden = true;
     if (threat || RC.player.down) return;
     /* Only after a getaway, walk back to the parked patrol car. */
-    if (target.distanceTo(r.cruiser.position) > 20) {
+    if (r.walker && target.distanceTo(pos) > 6.5) return clear();
+    if (!r.walker && target.distanceTo(r.cruiser.position) > 20) {
       var door = r.cruiser.position.clone().add(offset(r.cruiser.rotation.y, -1.48, 0.19));
       r.path = approach(pos.clone(), door, r.walls, r.cruiser, car.pos, car.heading, 0.92, 2.24);
       if (r.path) {
@@ -798,7 +804,7 @@ RC.arrest = (function () {
     if (!r) return;
     var ps = RC.player.state, input = RC.core.input;
     var control = input.state();
-    if (!RC.police.state.wanted || !r.cruiser.parent || !r.cruiser.visible ||
+    if (!RC.police.state.wanted || !r.cruiser.parent || (!r.walker && !r.cruiser.visible) ||
         (r.source && (r.source.dead || r.source.officerDown))) return clear();
     r.elapsed += dt;
     var t = Math.min(1, r.elapsed / r.duration);
@@ -809,7 +815,7 @@ RC.arrest = (function () {
       return returnWalk(r, t);
     }
     /* A shot before he clears the door must not strand him inside. */
-    if (r.phase === 'exit' && t < 1) {
+    if (r.phase === 'exit') {
       if (threat || RC.player.down || control.throttle || control.brake) r.choice = 'resist';
     } else if (threat || RC.player.down || r.choice === 'resist') return breakAway(r);
     var actual = r.foot ? ps.pos : RC.car.state.pos;
@@ -852,6 +858,7 @@ RC.arrest = (function () {
     rig.armR.rotation.x = stride * 0.31 + extend * 0.99 - fasten * 0.34 + 0.2 * Math.sin(t * Math.PI * 2) * fasten;
     if (!exiting && !walking && !inReach(r, r.contact)) return breakAway(r);
     if (cuff) cuffPose(r, t);
+    if (t >= 1 && exiting && r.choice === 'resist') return breakAway(r);
     if (t >= 1) advance(r);
   }
 
@@ -869,11 +876,20 @@ RC.arrest = (function () {
     cruiserDoor.open(0);
     run.cruiser.remove(bumper);
     RC.core.renderer.localClippingEnabled = run.clipping;
-    if (run.release) run.release();
+    if (run.release) run.release(officer.position, officer.rotation.y);
     run = null;
   }
 
-  return { warmUp: warmUp, start: start, update: update, clear: clear,
+  /* The player takes the cruiser of this arrest: it ends, and the answer is
+     where its officer stands, or null while he is still inside. */
+  function leave(source) {
+    if (!run || run.source !== source) return null;
+    var at = officer.visible ? officer.position.clone() : null;
+    clear();
+    return at;
+  }
+
+  return { warmUp: warmUp, start: start, update: update, clear: clear, leave: leave,
     setPaused: function (paused) { panel.hidden = paused || run.phase === 'return' || (run.phase === 'release' && run.elapsed >= 1); },
     get active() { return !!run; } };
 })();
