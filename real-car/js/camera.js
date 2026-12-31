@@ -33,8 +33,8 @@
  * setMode also swaps the car's exterior/interior visibility via
  * RC.car.setCockpitView when present.
  * Aim (on foot with the pistol aimed — weapons.js state.aiming reaches
- * update as carState.aim): an over-the-shoulder pose behind his right
- * shoulder looking along the aim direction, so the screen center (the
+ * update as carState.aim): a view from behind the rear sight
+ * looking along the slide, so the screen center (the
  * reticle) is exactly the line fire() shoots down. Dragging turns the
  * aim itself and it holds (no recenter while aiming); the pose glides
  * in and out against the chase pose (aimBlend). The driving modes and
@@ -78,10 +78,7 @@ RC.camera = (function () {
   var FOOT_HEIGHT = 2.6;    /* m, than a car; high enough to clear a car roof */
   var CANDIDATE_RADIUS = 20;   /* m, obstacle-ray pre-filter around the car */
   var CANDIDATE_INTERVAL = 0.5; /* s between candidate-list rebuilds */
-  var AIM_DIST = 2.6;         /* m behind the player while aiming */
-  var AIM_HEIGHT = 1.55;      /* m, over-the-shoulder eye height */
-  var AIM_SIDE = 0.5;         /* m to his right (the pistol arm side) */
-  var AIM_BLEND_RATE = 10;    /* 1/s, glide between chase and aim pose */
+  var AIM_BLEND_RATE = 3;     /* 1/s, glide between chase and aim pose */
 
   var COCKPIT_WIDTH = 0.8;    /* rad across at least, in the driver's view */
 
@@ -114,10 +111,10 @@ RC.camera = (function () {
   var vehicleInverse = null;
   var vehicleBox = null;
   var vehicleHit = null;
-  var aiming = false;       /* over-the-shoulder aim pose requested */
+  var aiming = false;       /* sight view requested */
   var aimYaw = 0;           /* aim direction, heading convention */
   var aimPitch = 0;
-  var aimBlend = 0;         /* 0 = chase pose .. 1 = aim pose (eased) */
+  var aimBlend = 0;         /* 0 = chase pose .. 1 = aim pose */
   var aimP = null;          /* scratch aim pose for the blend */
   var aimL = null;
 
@@ -283,7 +280,7 @@ RC.camera = (function () {
     return indoors() ? RC.homes.depth(RC.player.state.pos) : 0;
   }
   function roomHeight() {
-    return 2.45 - 0.5 * Math.min(1, Math.max(0, (curDist - 0.6) / 1.4));
+    return 2.35 - 0.4 * Math.min(1, Math.max(0, (curDist - 0.6) / 1.4));
   }
   /* Driving: the closer a wall pushes the camera over the car, the higher it
      goes, so that the car stays in view below it. */
@@ -301,11 +298,85 @@ RC.camera = (function () {
   function inDoorway() {
     return onFoot() && RC.homes ? RC.homes.threshold(RC.player.state.pos) : 0;
   }
-  /* Across a doorway the posts would press the camera into his neck: swing
-     it to the nearest side that has room, the one it is on first. */
+  /* Out of doors with a house wall close behind him, the camera would be
+     squeezed onto the ledge over the door: it stands aside to where there is
+     room, the side it is on unless the other is much nearer. He walks on the
+     way the view was left, and once clear of the wall it is behind him again. */
+  var WALL_ROOM = 2.2;
+  /* The ranch posts are only half a metre out from the wall. Keep
+     the sightline on their street side, even at the foot of the door. */
+  function atRanch(pos) {
+    return RC.homes.list.some(function (h) {
+      if (h.kind !== 'ranch') return false;
+      var p = h.shell.worldToLocal(pos.clone());
+      return Math.abs(p.x - h.front.x) < 1.2 && Math.abs(p.z - h.front.z) < 2;
+    });
+  }
+
+  function besideWall(pos) {
+    if (indoors() || !RC.homes) return 0;
+    /* at a front door: the doorway is a gap in the walls, and the trim juts
+       out, so it also has to stay well in front of the house */
+    var front = RC.homes.action(pos) ? RC.homes.fromFront(pos.x, pos.z) : null;
+    var ranch = front !== null && atRanch(pos);
+    function room(off) {
+      var x = Math.sin(camAngle + off), z = Math.cos(camAngle + off);
+      if (front !== null) {
+        var out = (RC.homes.fromFront(pos.x + x * 0.05, pos.z + z * 0.05) - front) / 0.05;
+        if (ranch && front + out * 0.9 < 1) return 0;
+        if (front + out * WALL_ROOM < 0.8) return 0;
+      }
+      return RC.homes.cameraRoom(pos, x, z, WALL_ROOM);
+    }
+    if (room(0) >= WALL_ROOM) return 0;
+    function nearest(side) {
+      for (var off = 0.1; off <= Math.PI; off += 0.1) {
+        if (room(side * off) >= WALL_ROOM) return off;
+      }
+      return Infinity;
+    }
+    var side = doorSwing < 0 ? -1 : 1, here = nearest(side), there = nearest(-side);
+    if (there < here - 0.5) { side = -side; here = there; }
+    return here === Infinity ? 0 : side * here;
+  }
+  /* How far out the camera may stand in a room, on the bearing `angle`:
+     short of the walls, and of tall furniture as seen from over him. */
+  function roomClear(pos, angle, d) {
+    var x = Math.sin(angle), z = Math.cos(angle);
+    var clear = RC.homes.cameraRoom(pos, x, z, d + 0.2) - 0.2;
+    if (!RC.interiorView) return clear;
+    var head = new THREE.Vector3(pos.x, (RC.homes.floorAt(pos.x, pos.z) || 0) + HEAD, pos.z);
+    var to = new THREE.Vector3(pos.x + x * d, pos.y + chaseHeight(), pos.z + z * d);
+    return Math.min(clear, RC.interiorView.clear(head, to));
+  }
+
+  var HEAD = 1.5, VIEW_ROOM = 1.1;
+  /* With a cupboard or a door close behind him the camera stands aside to
+     the nearest bearing with room, staying on the side it is on unless the
+     other is much nearer; with none, to the one with the most room. */
+  function besideFurniture(pos) {
+    var d = chaseDistance() + (ROOM_DIST - chaseDistance()) * roomShare();
+    var most = roomClear(pos, camAngle, d), best = 0;
+    if (most >= VIEW_ROOM) return 0;
+    var side = doorSwing < 0 ? -1 : 1, here = Infinity, there = Infinity;
+    for (var off = 0.15; off <= Math.PI && here === Infinity; off += 0.15) {
+      [side, -side].forEach(function (s) {
+        var room = roomClear(pos, camAngle + s * off, d);
+        if (room >= VIEW_ROOM) {
+          if (s === side) here = Math.min(here, off);
+          else there = Math.min(there, off);
+        } else if (room > most + 0.1) { most = room; best = s * off; }
+      });
+    }
+    if (there < here - 0.5) return -side * there;
+    return here === Infinity ? best : side * here;
+  }
+
   function besideDoor(pos, dt) {
     var want = 0;
-    if (inDoorway() > 0) {
+    if (indoors() && inDoorway() === 0) want = aiming ? 0 : besideFurniture(pos);
+    else if (inDoorway() === 0 || (!indoors() && atRanch(pos))) want = besideWall(pos);
+    else {
       var side = doorSwing < 0 ? -1 : 1, best = 0;
       for (var i = 0; i <= 24; i++) {
         var off = (i % 2 ? side : -side) * Math.ceil(i / 2) * 0.13;
@@ -317,7 +388,11 @@ RC.camera = (function () {
         if (room >= DOOR_ROOM && away >= 0.8) { want = off; break; }
       }
     }
-    doorSwing += (want - doorSwing) * (1 - Math.exp(-dt * 7));
+    /* Ease back to the chase view without whipping round when the
+       last post clears. Inside the jambs there is no room to lag. */
+    var turn = (want - doorSwing) * (1 - Math.exp(-dt * 7));
+    var most = indoors() && inDoorway() > 0 ? Infinity : 2.2 * dt;
+    doorSwing += clamp(turn, -most, most);
   }
 
   /* Meshes near the car that the obstacle ray may hit, rebuilt now and
@@ -448,9 +523,10 @@ RC.camera = (function () {
          through all the furniture */
       if (indoors()) d += (ROOM_DIST - d) * roomShare();
       d -= Math.max(0, d - DOOR_DIST) * inDoorway();
-      var clear = RC.homes.cameraRoom(carState.pos, Math.sin(camAngleNow),
-        Math.cos(camAngleNow), d + 0.2) - 0.2;
-      if (indoors() || clear < d) return Math.max(0.35, clear);
+      var clear = indoors() ? roomClear(carState.pos, camAngleNow, d) :
+        RC.homes.cameraRoom(carState.pos, Math.sin(camAngleNow),
+          Math.cos(camAngleNow), d + 0.2) - 0.2;
+      if (indoors() || clear < d) return Math.max(indoors() ? 0.08 : 0.35, clear);
     }
     if (!raycaster || !rayCandidates || !rayCandidates.length) return d;
     /* Start at the visible body line: a lower ray can begin inside a ridge. */
@@ -594,12 +670,13 @@ RC.camera = (function () {
        the vehicle's middle instead of swinging the car off centre. */
     var a = camAngle === null ? carState.heading : camAngle + doorSwing;
     var lead = LEAD * Math.max(0, Math.cos(lookYaw));
-    /* squeezed against a wall indoors: aim at him, not past him */
-    if (indoors()) lead *= clamp((curDist - 0.6) / 1.5, 0, 1);
+    /* Keep the route ahead visible even with a wall at his back. */
+    var close = indoors() ? clamp((2.1 - curDist) / 1.5, 0, 1) : 0;
+    lead *= 1 - 0.5 * close;
     lead *= 1 - overCar;
     outLook.set(
       carState.pos.x - Math.sin(a) * lead,
-      carState.pos.y + 1.0 + lookPitch * 6,
+      carState.pos.y + 1.0 + (carState.lift || 0) + lookPitch * 6,
       carState.pos.z - Math.cos(a) * lead
     );
   }
@@ -648,15 +725,32 @@ RC.camera = (function () {
     /* out of a house without delay, but gliding, however fast the view turns */
     if (inHouse) curDist = Math.min(curDist, clear + PULL_MARGIN * 0.6);
     if (driving) curDist = Math.max(curDist, from - PULL_IN_SPEED * dt);
+    else if (!indoors() && RC.homes && RC.homes.fromFront(carState.pos.x, carState.pos.z) < FOOT_DIST) {
+      /* A post entering the view ray must not snap the camera forward. */
+      curDist = Math.max(curDist, from - 6 * dt);
+    }
     if (indoors()) curDist = Math.min(curDist, want);   /* never behind a wall */
     lookOverCars(carState.pos, dt);
     placeChase(carState, outPos);
+    /* Look past his shoulder when his head would hide the guard. */
+    if (indoors() && curDist < 0.8) {
+      var x = Math.cos(camAngle), z = -Math.sin(camAngle);
+      var side = 0.65 * (0.8 - curDist);
+      var room = RC.homes.cameraRoom(outPos, x, z, side + 0.2);
+      var shift = Math.max(0, room - 0.2);
+      outPos.x += x * shift;
+      outPos.z += z * shift;
+    }
   }
 
   /* On an upright phone the driver's view is so narrow that the traffic light
      across the junction is outside it: open it to COCKPIT_WIDTH there. */
   function fitView() {
     var fov = VIEW_FOV;
+    /* Widen the frame when there is no room to step back from his shoulders. */
+    if (onFoot() && indoors()) {
+      fov += (94 - VIEW_FOV) * clamp((1.1 - curDist) / 0.95, 0, 1) * (1 - aimBlend);
+    }
     if (mode === 'cockpit' && !aiming) {
       fov = Math.max(fov, 2 * Math.atan(Math.tan(COCKPIT_WIDTH / 2) / camera.aspect) * 180 / Math.PI);
     }
@@ -684,70 +778,62 @@ RC.camera = (function () {
     );
   }
 
-  /* Over-the-shoulder aim pose (on foot, pistol aimed): the camera sits
-     behind and to the right of the player at shoulder height and looks
-     along the aim direction, so the screen center — the reticle — is
-     exactly the line fire() shoots down. aimYaw follows the heading
-     convention (forward = (-sin h, -cos h)). The shoulder offset shrinks
-     on narrow portrait screens, where the full offset would push him
-     off the edge of the frame. */
-  function aimTarget(carState, outPos, outLook) {
-    var fx = -Math.sin(aimYaw), fz = -Math.cos(aimYaw);
-    var aspect = camera ? camera.aspect : 1.6;
-    var side = AIM_SIDE * Math.min(1, Math.max(0.4, aspect / 1.5));
-    var rx = Math.cos(aimYaw), rz = -Math.sin(aimYaw);
-    outPos.set(
-      carState.pos.x - fx * AIM_DIST + rx * side,
-      carState.pos.y + AIM_HEIGHT,
-      carState.pos.z - fz * AIM_DIST + rz * side
-    );
-    var cp = Math.cos(aimPitch);
-    outLook.set(
-      outPos.x + fx * cp * 10,
-      outPos.y + Math.sin(aimPitch) * 10,
-      outPos.z + fz * cp * 10
-    );
+  /* Pose the arms from input, independent of the previous camera blend. */
+  function aimRotation() {
+    return new THREE.Quaternion().setFromEuler(new THREE.Euler(
+      aiming ? aimPitch : lookPitch, aiming ? aimYaw : camAngle, 0, 'YXZ'));
   }
 
-  /* Pull the aim pose in front of anything between his head and the
-     camera — a wall, or his own car when he stands beside it (the own
-     car is excluded from the chase candidate list, so test it here
-     explicitly). His own figure and shadow never pull it in. The look
-     direction is kept, so the reticle line stays the aim line. */
+  var sightOffset = new THREE.Vector3();
+  function aimTarget(carState, outPos, outLook) {
+    var gun = RC.player && RC.player.heldPistol;
+    var sights = gun && gun.userData.sights;
+    var rotation = aimRotation();
+    var direction = new THREE.Vector3(0, 0, -1).applyQuaternion(rotation);
+    if (aiming && sights && gun.userData.sighted) {
+      sights.rear.getWorldPosition(outPos);
+      sights.front.getWorldPosition(direction).sub(outPos).normalize();
+      /* Leave daylight between the front post and the centre pixel. */
+      sightOffset.copy(outPos).sub(carState.pos).addScaledVector(direction, -0.27)
+        .add(new THREE.Vector3(0, 0.018, 0).applyQuaternion(rotation));
+    } else if (aiming) {
+      sightOffset.set(0, 1.6, 0).addScaledVector(direction, 0.22);
+    }
+    outPos.copy(carState.pos).add(sightOffset);
+    outLook.copy(outPos).addScaledVector(direction, 10);
+  }
+
+  /* Keep the eye on the player's side of nearby walls. */
   function aimCollide(carState, outPos, outLook) {
-    var fromX = carState.pos.x, fromY = carState.pos.y + 1.2, fromZ = carState.pos.z;
-    var dx = outPos.x - fromX, dy = outPos.y - fromY, dz = outPos.z - fromZ;
-    var len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (!(len > 0.001) || !raycaster) return;
-    var ux = dx / len, uy = dy / len, uz = dz / len;
-    raycaster.set(new THREE.Vector3(fromX, fromY, fromZ),
-      new THREE.Vector3(ux, uy, uz));
+    var from = carState.pos.clone();
+    from.y += 1.6;
+    var ray = outPos.clone().sub(from);
+    var len = ray.length();
+    if (!len || !raycaster) return;
+    ray.normalize();
+    var plane = Math.hypot(ray.x, ray.z);
+    var best = RC.homes && plane ? RC.homes.cameraRoom(from, ray.x, ray.z,
+      len * plane + 0.15) / plane : Infinity;
+    raycaster.set(from, ray);
     raycaster.near = 0;
-    raycaster.far = len + 0.2;
+    raycaster.far = len + 0.15;
     var hits = raycaster.intersectObjects(rayCandidates || [], false);
     var extra = [];
     if (RC.car && RC.car.mesh && RC.car.mesh.visible) extra.push(RC.car.mesh);
     var ps = RC.player && RC.player.state;
     if (ps && ps.car && ps.car.mesh && ps.car.mesh.visible) extra.push(ps.car.mesh);
     if (extra.length) hits = hits.concat(raycaster.intersectObjects(extra, true));
-    var best = Infinity;
     for (var i = 0; i < hits.length; i++) {
       var own = false;
       for (var p = hits[i].object; p; p = p.parent) {
         if (p.userData && p.userData.ownPlayer) { own = true; break; }
       }
-      if (!own && hits[i].distance < best) best = hits[i].distance;
+      if (!own) best = Math.min(best, hits[i].distance);
     }
-    if (best < len) {
-      var d = Math.max(0.7, best - 0.25);
-      outPos.set(fromX + ux * d, fromY + uy * d, fromZ + uz * d);
-      var fx = -Math.sin(aimYaw), fz = -Math.cos(aimYaw);
-      var cp = Math.cos(aimPitch);
-      outLook.set(
-        outPos.x + fx * cp * 10,
-        outPos.y + Math.sin(aimPitch) * 10,
-        outPos.z + fz * cp * 10
-      );
+    var shift = Math.max(0, best - 0.15) - len;
+    if (shift < 0) {
+      outPos.addScaledVector(ray, shift);
+      outLook.addScaledVector(ray, shift);
     }
   }
 
@@ -802,11 +888,17 @@ RC.camera = (function () {
 
   function update(dt, carState) {
     if (!camera || !carState || !carState.pos) return;
+    if (carState.guarding) footYaw = carState.heading;
     var wasAiming = aiming;
     aiming = !!carState.aim;
     if (aiming && !wasAiming) {
       /* entering aim: the aim starts along the current view direction */
       aimYaw = camAngle === null ? carState.heading : camAngle;
+      /* also where the camera has stood aside from a cupboard */
+      if (onFoot() && indoors()) {
+        aimYaw += doorSwing;
+        doorSwing = 0;
+      }
       aimPitch = lookPitch;
     }
     /* no recenter while aiming: the drag turns the aim and it holds */
@@ -847,15 +939,20 @@ RC.camera = (function () {
       }
     }
     if (aiming || aimBlend > 0) {
-      /* glide between the chase pose and the over-the-shoulder aim pose
+      /* glide between the chase pose and the sight view
          so entering and leaving aim never cuts */
       aimTarget(carState, aimP, aimL);
       aimCollide(carState, aimP, aimL);
-      aimBlend += ((aiming ? 1 : 0) - aimBlend) * (1 - Math.exp(-dt * AIM_BLEND_RATE));
-      if (aiming && aimBlend > 0.995) aimBlend = 1;
-      if (!aiming && aimBlend < 0.005) aimBlend = 0;
-      camera.position.lerpVectors(p, aimP, aimBlend);
-      look.lerpVectors(l, aimL, aimBlend);
+      aimBlend = clamp(aimBlend + (aiming ? 1 : -1) * dt * AIM_BLEND_RATE, 0, 1);
+      var blend = aimBlend * aimBlend * (3 - 2 * aimBlend);
+      camera.position.lerpVectors(p, aimP, blend);
+      look.lerp(aimL, blend);
+      /* Pass above the head during the last metre of the glide. */
+      var remaining = camera.position.distanceTo(aimP);
+      var lift = clamp(remaining / 0.32, 0, 1) * clamp((1.3 - remaining) / 0.9, 0, 1);
+      var rise = Math.max(0, carState.pos.y + 1.98 - camera.position.y) * lift * Math.min(1, blend * 3);
+      camera.position.y += rise;
+      look.y += rise;
     }
     fitView();
     camera.lookAt(look);
@@ -863,6 +960,7 @@ RC.camera = (function () {
 
   function look_() {
     return { yaw: lookYaw, pitch: lookPitch, dragging: dragging, mode: mode,
+      manual: dragging || performance.now() - lookedAt < 80,
       aiming: aiming, worldYaw: aiming ? aimYaw : camAngle,
       moveYaw: footYaw === null ? camAngle : footYaw };
   }
@@ -877,6 +975,7 @@ RC.camera = (function () {
     setMode: setMode,
     getMode: getMode,
     look: look_,
+    aimRotation: aimRotation,
     camera: null
   };
   return api;

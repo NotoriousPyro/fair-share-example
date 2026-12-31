@@ -110,6 +110,19 @@ RC.worldParts.placement = function (W) {
 
   var vergeBatches = [];
 
+  /* True where something reaching this far from (x, z) hangs over a
+     ramp. The verges follow the country roads, and a ramp curves away
+     across them; the road nearest to such a spot is still the country one. */
+  function overRamp(x, z, reach) {
+    var clear = ((RC.roads && RC.roads.widths && RC.roads.widths.ramp) || 6) / 2 + reach;
+    return W.roadSegments.some(function (s) {
+      if (s.cls !== 'ramp') return false;
+      var dx = s.bx - s.ax, dz = s.bz - s.az;
+      var t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)));
+      return Math.hypot(x - s.ax - dx * t, z - s.az - dz * t) < clear;
+    });
+  }
+
   function buildVerge() {
     var M = RC.models, bushes = [], grass = [];
     /* Leave room to turn into the clinic, garage, dealer, farms and airport. */
@@ -143,7 +156,7 @@ RC.worldParts.placement = function (W) {
         if (!RC.core.weak) {
           M.vergeGrass.along(a.x + dx * 9 + nx * 5.6, a.z + dz * 9 + nz * 5.6,
             b.x - dx * 9 + nx * 5.6, b.z - dz * 9 + nz * 5.6).forEach(function (p) {
-            if (!access(p.x, p.z)) grass.push(p);
+            if (!access(p.x, p.z) && !overRamp(p.x, p.z, 0.6)) grass.push(p);
           });
         }
         for (var t = 18 + random() * 12; t < len - 17; t += 8 + random() * 24) {
@@ -155,17 +168,21 @@ RC.worldParts.placement = function (W) {
           /* The eastern farm fence is only ten metres from the centreline. */
           if (x > 106 && x < 120 && z < -375 && z > -485) continue;
           if (treeSite && t - lastTree > 16 && Math.abs(x - 105.5) > 7 &&
-              !treeOnPaved(x, z) && !nearGrove(x, z)) {
+              !treeOnPaved(x, z) && !overRamp(x, z, 2.5) && !nearGrove(x, z)) {
             lastTree = t;
             var tree = M.trees.tree(Math.floor(random() * 3), x, z);
             tree.position.set(x, 0, z);
             W.root.add(tree);
             cullables.push({ obj: tree, x: x, z: z, reach: 6 });
           } else {
-            bushes.push({ x: x, z: z });
+            /* as wide as the largest shrub the batch may pick */
+            var spread = M.countryBush.REACH * 1.3;
+            if (!overRamp(x, z, spread)) bushes.push({ x: x, z: z });
             var stagger = 3 * edgeHash(seed + 713);
             var next = { x: x + dx * 3 + nx * stagger, z: z + dz * 3 + nz * stagger };
-            if (random() < 0.4 && !access(next.x, next.z)) bushes.push(next);
+            if (random() < 0.4 && !access(next.x, next.z) && !overRamp(next.x, next.z, spread)) {
+              bushes.push(next);
+            }
           }
         }
       });
