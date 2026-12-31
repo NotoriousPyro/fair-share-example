@@ -790,7 +790,12 @@ RC.homes = (function () {
     var nearby = streetRooms(pos);
     if (ps && !RC.player.down && playing) {
       /* Do not build the neighbours while exploring a house. */
-      var home = waiting || (active ? (unfinished(active) && active) : nearby.find(unfinished));
+      /* Keep the basic rooms behind the glass during a road pursuit.
+         Furnishing a passing house can upload geometry on the chase frame.
+         A player approaching on foot can still enter and prepare rooms. */
+      var pursuing = ps.mode === 'driving' && RC.police.state.wanted > 0;
+      var home = waiting || (active ? (unfinished(active) && active) :
+        !pursuing && nearby.find(unfinished));
       if (home && !(waiting && home.inside)) {
         if (!home.inside || home.job) prepare(home);
         else storeys(home);

@@ -201,7 +201,7 @@ RC.garage = (function () {
 
   function repairCurrentCar() {
     var d = drivenCar();
-    if (!d) return;
+    if (!d || !g) return;
     if (RC.car && RC.car.health && typeof RC.car.health.reset === 'function') {
       RC.car.health.reset(d.mesh);
     }
