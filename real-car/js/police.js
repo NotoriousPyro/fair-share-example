@@ -4020,7 +4020,7 @@ RC.police = (function () {
 
   function respawn() {
     releaseSignal();
-    var pp = playerPos();
+    var pp = RC.app.getState() === 'dead' ? RC.player.state.pos : playerPos();
     var spot = nearestRespawn(pp);
     var heading = spot ? respawnHeading(spot) : 0;
     clearCruisers();

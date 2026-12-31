@@ -41,6 +41,7 @@ RC.flight = (function () {
   }
 
   function park(c) {
+    c.taken = false;
     c.mesh.position.copy(c.home);
     c.mesh.rotation.set(0, c.homeYaw, 0);
     c.mesh.visible = true;
@@ -61,21 +62,14 @@ RC.flight = (function () {
       scene.attach(plane);
       add('plane', plane);
     }
-    /* the civilian helicopter on the apron is swapped for one of our own:
-       the world hides what is its own by distance */
-    var old = null;
-    world.traverse(function (o) {
-      if (o.name === 'helicopter' && Math.abs(o.position.x + 26) < 1) old = o;
+    /* The apron craft keep their own livery and registered walking hull.
+       Police patrol helicopters are created separately from these. */
+    RC.aircraftHulls.meshes.forEach(function (mesh) {
+      if (mesh.parent !== world || mesh.name !== 'helicopter') return;
+      scene.attach(mesh);
+      mesh.visible = true;
+      add('heli', mesh);
     });
-    if (old && RC.models.helicopter) {
-      var heli = RC.models.helicopter.create({});
-      heli.position.copy(old.position);
-      heli.rotation.y = old.rotation.y;
-      old.parent.remove(old);
-      scene.add(heli);
-      add('heli', heli);
-      RC.aircraftHulls.register(heli);
-    }
     if (RC.models.aeroplane) sky.push({ mesh: RC.models.aeroplane.create(), x: -250, z: -200, r: 170, y: 75, v: 34 });
     if (RC.models.helicopter) sky.push({ mesh: RC.models.helicopter.create({}), x: -300, z: -300, r: 90, y: 45, v: 18 });
     sky.forEach(function (s) {
@@ -145,13 +139,23 @@ RC.flight = (function () {
   function near() {
     var ps = RC.player && RC.player.state;
     if (!ps || ps.mode !== 'foot' || !ps.pos || wrecked) return null;
-    return list.filter(function (c) {
+    var closest = null, reach = 2.8;
+    list.forEach(function (c) {
+      if (!c.grounded || c.mesh.userData.aiPilot) return;
       var door = doorAt(c);
-      return Math.hypot(door.x - ps.pos.x, door.z - ps.pos.z) < 2.8;
-    })[0] || null;
+      var distance = Math.hypot(door.x - ps.pos.x, door.z - ps.pos.z);
+      if (distance < reach && Math.abs(door.y - ground(ps.pos)) < 1.5) {
+        closest = c;
+        reach = distance;
+      }
+    });
+    return closest;
   }
 
-  function name(c) { return c.kind === 'plane' ? 'aeroplane' : 'helicopter'; }
+  function name(c) {
+    if (c.kind === 'plane') return 'aeroplane';
+    return c.mesh.userData.police ? 'police helicopter' : 'helicopter';
+  }
 
   /* the ring at the door, and the offer to get in */
   function walkUp() {
@@ -174,12 +178,24 @@ RC.flight = (function () {
   }
 
   function board(kind) {
-    var c = kind ? list.filter(function (x) { return x.kind === kind; })[0] : near();
-    if (!c || flying || wrecked || RC.app.getState() !== 'play') return false;
+    var c = kind ? list.find(function (x) {
+      return kind === 'police' ? x.mesh.userData.police : x.kind === kind && !x.mesh.userData.police;
+    }) : near();
+    if (!c || !c.grounded || c.mesh.userData.aiPilot || flying || wrecked ||
+        RC.player.state.mode !== 'foot' || RC.app.getState() !== 'play') return false;
     build();
     still();
     RC.audio.engine(0);
     flying = c;
+    c.mesh.userData.playerPilot = true;
+    if (c.mesh.userData.police && !c.taken) {
+      c.taken = true;
+      var at = doorAt(c), witnesses = RC.weapons.crimeWitnesses(at);
+      if (witnesses.witnessesNear || witnesses.policeNear) {
+        witnesses.parkedCar = true;
+        RC.police.report('carTheft', witnesses);
+      }
+    }
     camAt = null;
     view = 'chase';
     RC.player.hideBody(true);
@@ -192,6 +208,7 @@ RC.flight = (function () {
   }
 
   function release(c) {
+    c.mesh.userData.playerPilot = false;
     flying = camAt = null;
     c.power = c.speed = c.climb = 0;
     animate(c, 0);
@@ -333,8 +350,11 @@ RC.flight = (function () {
       cam.up.set(0, 1, 0).applyQuaternion(c.mesh.quaternion);
       cam.lookAt(c.mesh.localToWorld(v3(eye.x, eye.y - 0.2, eye.z - 8)));
     } else {
-      var back = c.kind === 'plane' ? 15 : 14;
+      var police = c.mesh.userData.police;
+      var back = c.kind === 'plane' ? 15 : police ? 9 : 14;
       var want = p.clone().addScaledVector(fwd, -back);
+      /* Keep the apron hangar behind the camera at the police pad. */
+      if (police) want.addScaledVector(v3(fwd.z, 0, -fwd.x), 6);
       want.y += 5.5;
       if (!camAt) camAt = want.clone();
       camAt.lerp(want, 1 - Math.exp(-dt * 8));
@@ -398,7 +418,7 @@ RC.flight = (function () {
       '#fly-read small { display:block; font-weight:normal; margin-top:3px }' +
       '.fly-pad { position:fixed; bottom:10px; display:grid; grid-template-columns:1fr 1fr; gap:8px }' +
       '@media (hover:hover) and (pointer:fine) { .fly-pad { display:none } }' +
-      '@media (max-width:760px) { #fly-read { bottom:128px; max-width:92vw; width:max-content } }';
+      '@media (max-width:760px) and (pointer:coarse) { #fly-read { bottom:128px; max-width:92vw; width:max-content } }';
     document.head.appendChild(style);
     function el(tag, id, parent, text) {
       var e = document.createElement(tag);
