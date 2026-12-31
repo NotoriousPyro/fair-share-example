@@ -282,6 +282,7 @@ RC.car = (function () {
      and the model's own materials, so a loose wheel costs one draw
      call per material instead of twenty. */
   var dentMats = [], impactMats = [], decalGeo = null, partModels = null;
+  var WHEEL_DENT_RADIUS = 1.1;   /* m around a missing wheel */
   var dents = [], wallMarks = [], parts = [], lostPivots = [];
   var DENT_IMPACT = 3, MARK_IMPACT = 4, DETACH_IMPACT = 7;   /* m/s into the obstacle */
   var DENT_MAX = 6, MARK_MAX = 10, PART_MAX = 8;
@@ -1590,7 +1591,7 @@ RC.car = (function () {
     dents = dents.filter(function (d) {
       var owner = d.parent;
       while (owner && owner !== car) owner = owner.parent;
-      if (!owner || d.getWorldPosition(new THREE.Vector3()).distanceTo(wp) > 1.1) return true;
+      if (!owner || d.getWorldPosition(new THREE.Vector3()).distanceTo(wp) > WHEEL_DENT_RADIUS) return true;
       d.parent.remove(d);
       return false;
     });
@@ -1806,6 +1807,19 @@ RC.car = (function () {
     return null;
   }
 
+  /* A later hit can land on the lip of an empty arch. The flat decal
+     would span the gap even though the ray missed the detached wheel. */
+  function nearMissingWheel(car, hit) {
+    var list = car === root ? wheels : car.userData.wheels;
+    if (!list || !lostPivots.length) return false;
+    for (var i = 0; i < list.length; i++) {
+      if (lostPivots.indexOf(list[i]) < 0) continue;
+      var center = list[i].getWorldPosition(new THREE.Vector3());
+      if (center.distanceTo(hit) <= WHEEL_DENT_RADIUS) return true;
+    }
+    return false;
+  }
+
   /* Visual damage for one reported impact: dents on both cars, a
      masonry mark on a building, a panel loose or off the own car, a wheel
      off in a hard hit. Light bumps
@@ -1828,7 +1842,7 @@ RC.car = (function () {
         var h = surfacePoint(cx - dx * 3 - dz * offset, nose ? 0.63 : 0.55,
           cz - dz * 3 + dx * offset, dx, dz, target);
         /* an open hole shows the damage: no dent on the seats or engine */
-        if (h && h.object.name !== 'sedan-interior') {
+        if (h && h.object.name !== 'sedan-interior' && !nearMissingWheel(self, h)) {
           addDecal(dents, DENT_MAX, dentMats, h.panel || (self === root && bodyTilt ? bodyTilt : self),
             h.x + h.nx * 0.02, h.y, h.z + h.nz * 0.02, h.nx, h.ny, h.nz,
             nose ? 0.16 : 0.9, seed, 'crashDent');
@@ -1836,7 +1850,7 @@ RC.car = (function () {
       }
       if (veh && veh.mesh) {
         var h2 = surfacePoint(cx + nx * 3 - nz * 0.5, 0.55, cz + nz * 3 + nx * 0.5, -nx, -nz, veh.mesh);
-        if (h2) {
+        if (h2 && !nearMissingWheel(veh.mesh, h2)) {
           addDecal(dents, DENT_MAX, dentMats, veh.mesh,
             h2.x + h2.nx * 0.02, h2.y, h2.z + h2.nz * 0.02, h2.nx, h2.ny, h2.nz, 0.9, seed + 1, 'crashDent');
         }
