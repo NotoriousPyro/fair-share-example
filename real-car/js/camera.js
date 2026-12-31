@@ -62,6 +62,7 @@ RC.camera = (function () {
   var LOCK_JUMP = 500;      /* px in one event of a captured mouse: not a hand */
   var LEAD = 2.5;           /* m forward lead of the chase look target */
   var POS_EASE = 4.5;       /* chase orbit-angle easing rate (was position) */
+  var TRAIL_WAIT = 600;     /* ms the view rests before it trails again */
   var FOOT_EASE = 14;       /* the same behind a walking player */
   var FOOT_MIN_DIST = 0.8;  /* m, how close a wall may push it to him */
   var LOOK_EASE = 6;        /* chase look-offset easing rate (car-relative) */
@@ -143,6 +144,24 @@ RC.camera = (function () {
     var canvas = RC.core.renderer ? RC.core.renderer.domElement : null;
     if (canvas) {
       canvas.style.touchAction = 'none';
+      /* before anybody else hears of the press: the one that takes the
+         mouse is not also a punch or a shot */
+      window.addEventListener('pointerdown', function (e) {
+        takingPress = false;
+        if (e.target === canvas && e.pointerType === 'mouse' &&
+            (e.button === 0 || e.button === 2)) takeMouse(canvas, e.button === 0);
+      }, true);
+      window.addEventListener('blur', releaseMouse);
+      document.addEventListener('pointerlockchange', function () {
+        if (document.pointerLockElement === canvas) {
+          lockRefused = false;
+          watchMouse(canvas);
+        } else mouseKept = false;
+      });
+      document.addEventListener('pointerlockerror', function () {
+        lockRefused = true;
+        mouseKept = false;
+      });
       canvas.addEventListener('pointerdown', function (e) {
         dragging = true;
         lastX = e.clientX;
@@ -160,7 +179,9 @@ RC.camera = (function () {
       var dy = locked ? e.movementY : e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      if (locked && (!aiming || Math.abs(dx) > LOCK_JUMP || Math.abs(dy) > LOCK_JUMP)) return;
+      if (locked && ((!aiming && !onFoot()) ||
+          Math.abs(dx) > LOCK_JUMP || Math.abs(dy) > LOCK_JUMP)) return;
+      if (dx || dy) lookedAt = performance.now();
       if (aiming) {
         /* aiming: the drag turns the aim itself (look right = yaw
            decreases, the cockpit convention) and it holds there — no
@@ -177,6 +198,49 @@ RC.camera = (function () {
     window.addEventListener('pointercancel', function () { dragging = false; });
 
     api.camera = camera;
+  }
+
+  /* On foot a click in the view takes the mouse: it then looks around
+     without a button held. Escape, a menu or panel, the car and a lost
+     window give it back; where the browser refuses, dragging still looks. */
+  var mouseKept = false, takingPress = false, lockRefused = false, watching = false;
+  var lookedAt = 0;        /* when the mouse or a finger last turned the view */
+  var PANELS = '.overlay, .dealership-choice, #garage-panel, dialog[open]';
+
+  function mayHoldMouse() {
+    if (!onFoot() || !RC.app || RC.app.getState() !== 'play') return false;
+    var panels = document.querySelectorAll(PANELS);
+    for (var i = 0; i < panels.length; i++) {
+      if (panels[i].getClientRects().length &&
+          getComputedStyle(panels[i]).visibility !== 'hidden') return false;
+    }
+    return true;
+  }
+
+  function takeMouse(canvas, primary) {
+    if (!canvas.requestPointerLock || document.pointerLockElement === canvas ||
+        !mayHoldMouse()) return;
+    mouseKept = true;
+    takingPress = primary && !lockRefused;
+    try {
+      var asked = canvas.requestPointerLock();
+      if (asked && asked.catch) asked.catch(function () {});
+    } catch (e) { mouseKept = false; lockRefused = true; }
+  }
+
+  function releaseMouse() {
+    mouseKept = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  function watchMouse(canvas) {
+    if (watching) return;
+    watching = true;
+    (function watch() {
+      if (document.pointerLockElement !== canvas) { watching = false; return; }
+      if (!mayHoldMouse()) releaseMouse();
+      requestAnimationFrame(watch);
+    })();
   }
 
   function setMode(m) {
@@ -635,7 +699,9 @@ RC.camera = (function () {
   /* Walking to one side, the view comes round after him by this much,
      unless the player is turning it themselves. */
   function trail(angle) {
-    if (!dragging && footYaw !== null) footYaw += angle;
+    if (!dragging && footYaw !== null && performance.now() - lookedAt > TRAIL_WAIT) {
+      footYaw += angle;
+    }
   }
 
   function snap(carState) {
@@ -750,6 +816,8 @@ RC.camera = (function () {
     update: update,
     snap: snap,
     trail: trail,
+    keepsMouse: function () { return mouseKept; },
+    takingPress: function () { return takingPress; },
     setMode: setMode,
     getMode: getMode,
     look: look_,
