@@ -1863,6 +1863,7 @@ RC.buildingDamage = (function () {
       if (f.todo.length) take(f, until);
     });
     RC.models.fracturedWall.update(dt);
+    RC.models.interiorDamage.update();
     if (RC.structuralParts) RC.structuralParts.update(dt);
     for (var i = falling.length - 1; i >= 0; i--) {
       var p = falling[i];
@@ -1921,6 +1922,7 @@ RC.buildingDamage = (function () {
       if (f.wave) f.wave.return();
       if (f.hurt) f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
     });
+    RC.models.interiorDamage.clear();
     frames.clear();
     ruins = [];
     changes++;
@@ -1987,7 +1989,14 @@ RC.buildingDamage = (function () {
     panes = [];
   }
 
-  return { rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
+  /* for models/interior-damage.js: cut without the sag, then bend again */
+  var indoorsOf = function (body) { var f = frames.get(body); return f && f.real; };
+  function unbent(body, mesh) {
+    var f = frames.get(body), rec = f && f.kept.get(mesh);
+    return rec && mesh.geometry === rec.geo ? rec.base : mesh.geometry;
+  }
+
+  return { carve: carve, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, fallen: fallen, furnished: furnished, fallenAt: bayDown, footprint: footprint,
     openings: openings, follow: follow, holed: holed,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };

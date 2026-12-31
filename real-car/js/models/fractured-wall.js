@@ -318,6 +318,12 @@ RC.models.fracturedWall = (function () {
     pose.position.copy(p.position);
     pose.rotation.copy(p.rotation);
     pose.scale.copy(p.size).multiplyScalar(p.shifted ? 0.945 : 0.975);
+    /* a brick still in the wall ends before the plaster of the room */
+    if (!p.detached) {
+      var out = p.face.nx || p.face.nz, axis = p.face.nx ? 'x' : 'z';
+      pose.scale[axis] *= 0.65;
+      pose.position[axis] += out * p.size[axis] * 0.175;
+    }
     pose.updateMatrix();
     wall.batch.setMatrixAt(p.slot, pose.matrix);
     wall.batch.instanceMatrix.needsUpdate = true;
@@ -416,6 +422,7 @@ RC.models.fracturedWall = (function () {
       if (p.damage > 0.22) touched.push(p);
     });
     touched.forEach(function (p) { disturb(wall, p, dir, speed); });
+    if (touched.length && RC.models.interiorDamage) RC.models.interiorDamage.struck(body);
     wall.meshes.forEach(function (m) {
       if (!m.geo.userData.loosened) return;
       delete m.geo.userData.loosened;
@@ -434,7 +441,11 @@ RC.models.fracturedWall = (function () {
       wall.settled.get(key).push(p);
       return;
     }
-    var floor = 0, reach = wall.timber ? 3 : 1;
+    /* indoors it comes to rest on the floor of the room */
+    var size = wall.body.userData.size;
+    var indoors = Math.abs(p.position.x) < size.x / 2 && Math.abs(p.position.z) < size.z / 2;
+    var data = wall.body.userData;
+    var floor = indoors ? data.floorY || data.plan && data.plan.floorY || 0 : 0, reach = wall.timber ? 3 : 1;
     for (var i = -reach; i <= reach; i++) {
       for (var j = -reach; j <= reach; j++) {
         var stack = wall.settled.get(key + i * 4096 + j);
