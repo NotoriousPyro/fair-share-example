@@ -1926,7 +1926,8 @@ RC.weapons = (function () {
     if (keepSolids && solidsKept) return cast.intersectObjects(solidsKept, false)[0];
     var solids = [];
     (function gather(o) {
-      if (o.userData.ownPlayer) return;
+      /* nor does a light: the helicopter's beam and its pool */
+      if (o.userData.ownPlayer || o.userData.lightOverlay) return;
       if (!o.userData.weaponEffect && !NO_STOP.test(o.name) && !outOfReach(o, cast)) solids.push(o);
       for (var i = 0; i < o.children.length; i++) gather(o.children[i]);
     })(scene);
@@ -2039,6 +2040,13 @@ RC.weapons = (function () {
           result.hit = 'person';
           result.effect = 'already-down';
         }
+      } else if (hit.tag.kind === 'aircraft') {
+        spawnSpark(hit.point, hit.normal);
+        if (!struck) playImpact();
+        struck = true;
+        RC.airPursuit.damage(long ? long.damage : SHOT_DAMAGE);
+        state.lastHit = 'aircraft';
+        if (result.hit !== 'person') { result.hit = 'aircraft'; result.effect = 'spark'; }
       } else if (hit.tag.kind === 'car' || hit.tag.kind === 'prop') {
         /* The ballistic burst replaces the round glow on car hits, never
            stacks on it; the decal stays the fallback when the spark module

@@ -97,3 +97,18 @@ test('no two LAN modules give different messages the same new name', () => {
   });
   assert.deepStrictEqual(Object.keys(seen).filter(k => seen[k].length > 1), []);
 });
+
+test('a friend\'s shots count against the police helicopter, and a miss does not', () => {
+  const g = load();
+  let taken = 0;
+  const craft = { position: { x: 30, y: 20, z: 10 }, rotation: { y: 0 },
+    userData: { size: { x: 2.2, z: 8.6, height: 3.1 } } };
+  g.RC.airPursuit = { craft, damage: n => { taken += n; } };
+  const from = { x: 0, y: 1.4, z: 10 };
+  const long = Math.hypot(30, 20);
+  g.RC.lanCombat.judge(2, 'rifle', from, [{ x: -30 / long, y: 20 / long, z: 0 }]);
+  assert.strictEqual(taken, 0, 'the other way');
+  g.RC.lanCombat.update(1.5);
+  g.RC.lanCombat.judge(2, 'rifle', from, [{ x: 30 / long, y: 20 / long, z: 0 }]);
+  assert.strictEqual(taken, 45);
+});

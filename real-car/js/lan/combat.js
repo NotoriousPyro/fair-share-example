@@ -115,6 +115,8 @@ RC.lanCombat = (function () {
       [RC.traffic.vehicles, RC.traffic.wrecks].forEach(function (list) {
         list.forEach(function (v) { if (v.mesh) offer(box(o, d, v.mesh), { car: v.mesh }); });
       });
+      var heli = RC.airPursuit && RC.airPursuit.craft;
+      if (heli) offer(box(o, d, heli), { aircraft: true });
     }
     if (!best) return null;
     var at = { x: o.x + d.x * near, y: o.y + d.y * near, z: o.z + d.z * near };
@@ -142,6 +144,8 @@ RC.lanCombat = (function () {
         dents[hit.driver] = (dents[hit.driver] || 0) + g.damage;
       } else if (hit.walker) {
         RC.weapons.knock(hit.walker.root, d, hit.at);
+      } else if (hit.aircraft) {
+        RC.airPursuit.damage(g.damage);
       } else if (RC.car.health) {
         RC.car.health.damage(hit.car, g.damage);
       }
