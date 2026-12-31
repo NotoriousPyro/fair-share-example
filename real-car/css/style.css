@@ -702,8 +702,8 @@ body.aiming #reticle { display: block; }
 /* Phone aim button while the aim is on (weapons.js syncButton toggles
    .held from state.aiming) */
 #btn-aim.held {
-  background: rgba(90, 30, 30, 0.85);
-  border-color: rgba(255, 130, 130, 0.65);
+  box-shadow: inset 0 0 0 3px #ffd54a;
+  color: #ffd54a !important;
 }
 
 /* Leave the dresser and the player's hands clear while browsing a home.
@@ -793,3 +793,35 @@ body.inside-home .hud > .shop-msg { top: 25%; }
 }
 #trip > header strong { min-width: 0; overflow-wrap: anywhere; }
 #trip > header button { flex: none; }
+
+/* On foot the weapon selector sits beside the cash and ammo readout. */
+.combat-choice:not([hidden]) {
+  display: flex;
+  gap: 3px;
+  pointer-events: auto;
+}
+.combat-choice button {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid #82909c;
+  border-radius: 8px;
+  background: #0b1525ed;
+  color: white;
+  font: 700 14px system-ui, sans-serif;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+.combat-choice button[aria-pressed="true"] {
+  color: #07131e;
+  background: #ffd54a;
+  border-color: #fff2b4;
+}
+@media (orientation: portrait) and (max-width: 760px) {
+  /* Below Guard, opposite the walking stick and clear of the player's legs. */
+  .combat-choice { position: fixed; bottom: 3%; right: 4%; }
+  .combat-choice button { padding: 0 6px; font-size: 13px; }
+}
+@media (orientation: landscape) and (max-width: 760px), (orientation: landscape) and (pointer: coarse) {
+  .combat-choice { position: fixed; bottom: 3%; left: 42%; }
+  .combat-choice button { padding: 0 6px; font-size: 13px; }
+}
