@@ -2036,15 +2036,7 @@ RC.car = (function () {
       (sedan.userData.headlightSpots || []).forEach(function (spot) {
         lightsRig.attach(spot);
         lightsRig.attach(spot.target);
-        /* Low beams, not high: pull the aim in from 18 m to 6 m ahead.
-           The cone's upper edge then climbs only ~0.05 m per metre and
-           stays below the signal heads hanging over the road (lenses at
-           3.8-5.3 m) out to the 45 m cutoff. Aimed at 18 m it climbs
-           ~0.12 m per metre and washes the lower lenses and housing
-           cream at 35-45 m, so a dark lens reads as lit and green reads
-           white. */
-        spot.target.position.y = 0;
-        spot.target.position.z = spot.position.z - 6;
+        shapeLowBeam(spot);
       });
       if (sedan.userData.headlightPool) {
         lightsRig.attach(sedan.userData.headlightPool);
@@ -2084,6 +2076,46 @@ RC.car = (function () {
     if (!root) return;
     root.position.copy(state.pos);
     root.rotation.y = state.heading;
+  }
+
+  /* The low beam of the driven car, painted in metres on the road: it
+     widens and fades with the distance and has no edge. Nothing shines
+     above the lamps, so the signal heads over the road stay dark and a
+     dark lens never reads as lit. */
+  var BEAM_ANGLE = 0.55;            /* rad, half its width */
+  var BEAM_FADE = 34;               /* m over which it fades to a third */
+  function shapeLowBeam(spot) {
+    var h = spot.position.y, tan = Math.tan(BEAM_ANGLE);
+    var W = 256, H = 512;
+    var canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    var g = canvas.getContext('2d');
+    var img = g.createImageData(W, H);
+    for (var py = 0; py < H; py++) {
+      var down = ((py + 0.5) / H * 2 - 1) * tan;
+      var z = down > 0 ? h / down : Infinity;   /* where this row meets the road */
+      for (var px = 0; px < W; px++) {
+        var across = ((px + 0.5) / W * 2 - 1) * tan * z / (1.3 + 0.13 * z);
+        var lit = down > 0 ?
+          Math.exp(-z / BEAM_FADE - across * across) * Math.min(1, z / 7) : 0;
+        var at = (py * W + px) * 4;
+        img.data[at] = img.data[at + 1] = img.data[at + 2] = 255 * Math.pow(lit, 1 / 2.2);
+        img.data[at + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    spot.map = new THREE.CanvasTexture(canvas);
+    spot.map.colorSpace = THREE.SRGBColorSpace;
+    spot.map.generateMipmaps = false;
+    spot.map.minFilter = THREE.LinearFilter;
+    spot.angle = BEAM_ANGLE;
+    spot.distance = 130;
+    /* Even all the way, and nothing past the distance: the picture alone
+       fades the beam. The renderer keeps the limit only with a decay above
+       zero; without it everything farther off would glow. */
+    spot.decay = 0.01;
+    spot.target.position.set(spot.position.x, h, spot.position.z - 18);
   }
 
   /* Mirror root's position and heading onto the lights rig, so the
