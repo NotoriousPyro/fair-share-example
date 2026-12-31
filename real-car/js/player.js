@@ -1801,7 +1801,14 @@ RC.player = (function () {
   function poseGrip(dt) {
     var armed = RC.weapons && RC.weapons.state.equipped && !RC.combatInput.unarmed &&
       !(RC.arrest && RC.arrest.disarmed);
+    var heavy = armed && RC.combatInput.heavy;
+    if (heavy) armed = false;
     if (rig.pistol) rig.pistol.visible = !!armed;
+    if (heavy) {
+      basePose = {};
+      upperBones.forEach(function (name) { basePose[name] = rig[name].quaternion.clone(); });
+    }
+    if (RC.weapons && RC.weapons.poseHeavy && RC.weapons.poseHeavy(heavy ? { rig: rig, figure: figure } : null)) return;
     if (!armed || !RC.models.pistol) {
       rig.grip(0, 0);
       raise = 0;
