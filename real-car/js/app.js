@@ -610,7 +610,8 @@ RC.app = (function () {
          the chase camera. The car still gets a zero-input update on
          foot so traffic collisions and the ground query keep resolving
          around the parked car — it just never takes the walk input. */
-      var onFoot = !!(pstate && pstate.mode === 'foot');
+      /* a car he is jumping from drives itself no more than a parked one */
+      var onFoot = !!(pstate && pstate.mode !== 'driving');
       /* dealership before the car: its display cars join the world group
          now, so car.js collects them as solid obstacles on this first
          update (the static list is built lazily, once) */
@@ -622,7 +623,8 @@ RC.app = (function () {
         var horn = bindings.horn || [];
         for (var i = 0; i < horn.length; i++) RC.core.input.keys[horn[i]] = false;
       }
-      RC.car.update(dt, onFoot || RC.vehicleEntry.active ? { steer: 0, throttle: 0, brake: 0 } : input);
+      RC.car.update(dt, onFoot || RC.vehicleEntry.active ? { steer: 0, throttle: 0, brake: 0 } :
+        RC.player.pilot(input));
       if (state === 'dead') return;
       if (!onFoot) RC.camera.update(dt, RC.car.state);
       if (RC.melee) RC.melee.restore();
