@@ -1373,7 +1373,8 @@ RC.car = (function () {
       latVel = me.vx * cosH - me.vz * sinH;
       turning = me.yawRate;
       var fromBehind = -(hit.nx * v.fx + hit.nz * v.fz) >= Math.SQRT1_2;
-      if (!crash.held) {
+      /* a cruiser turning into his quarter is braced for it and holds its line */
+      if (!crash.held && !(v.directMode === 'pit' && !v.skid)) {
         if (v.skid || v.loose || v.wreck || crash.closing > CRASH_MIN_IMPACT) setSkid(v, it);
         else v.speed = Math.max(0, it.vx * v.fx + it.vz * v.fz);
       }
@@ -1417,7 +1418,7 @@ RC.car = (function () {
      road and one who does not runs off it. Once per touch - police.js
      clears the latch when a new attempt starts. */
   function policeTouch(v, hit) {
-    if (v.policeHitDone || (v.directMode !== 'ram' && v.directMode !== 'pit')) return;
+    if (v.policeHitDone || v.directMode !== 'ram') return;   /* a PIT is left to the collision */
     v.policeHitDone = true;
     state.speed *= 1 - POLICE_HIT_SPEED_LOSS;
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
