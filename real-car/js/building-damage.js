@@ -1162,7 +1162,7 @@ RC.buildingDamage = (function () {
         shatter(body, point, radius);
       } else straight(body, function () {
         /* the porch posts first: they stand out in front of the walls */
-        if (RC.structuralParts && !fallen(body) &&
+        if (RC.structuralParts && joules > SHRUG && !fallen(body) &&
             RC.structuralParts.blast(body, point, radius, joules)) changes++;
         blastFrame(body, point, radius, joules);
       });
@@ -1202,6 +1202,7 @@ RC.buildingDamage = (function () {
 
   function blastFrame(body, point, radius, joules) {
     shatter(body, point, radius);     /* before any wall gives */
+    if (joules <= SHRUG) return;      /* a pressure that only bursts glass */
     var f = frameOf(body), broke = false;
     var at = body.worldToLocal(new THREE.Vector3(point.x, point.y, point.z));
     var facing = {};    /* each side turned to the blast: its nearest ground wall */
@@ -2218,8 +2219,24 @@ RC.buildingDamage = (function () {
     if (++warmed > 2) warm.visible = false;
   }
 
+  /* A blast breaks hundreds of windows, each a few draw calls of its own:
+     those far from the eye show less, the farthest nothing, until it is
+     nearer again. */
+  var PANE_FINE = 60, PANE_SEEN = 140;
+
+  function thin() {
+    var eye = RC.camera && RC.camera.camera && RC.camera.camera.position;
+    if (!eye) return;
+    panes.forEach(function (p) {
+      var d = Math.hypot(eye.x - p.at.x, eye.z - p.at.z);
+      p.mesh.visible = d < PANE_SEEN;
+      if (p.mesh.userData.far) p.mesh.userData.far(d > PANE_FINE);
+    });
+  }
+
   function update(dt) {
     warmUp();
+    thin();
     var until = performance.now() + SLICE;
     RC.rotorStrike.update(dt);
     frames.forEach(function (f) {
