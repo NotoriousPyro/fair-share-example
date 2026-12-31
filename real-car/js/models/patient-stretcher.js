@@ -135,6 +135,8 @@ RC.models.patientStretcher = (function () {
         src.geometry.dispose();
         made.rig.armL.rotation.z = 0.04;
         made.rig.armR.rotation.z = -0.04;
+        /* lying down, the feet point: the toes do not stand straight up */
+        [made.rig.footL, made.rig.footR].forEach(function (f) { if (f) f.rotation.x = -0.95; });
       }
       lay.add(person);
       var turn = new THREE.Group();
@@ -167,22 +169,28 @@ RC.models.patientStretcher = (function () {
     /* A blanket from the chest to the feet, draped over what lies under it,
        and two straps over the blanket. */
     function cover(skin) {
-      var NX = 17, NZ = 29, z0 = -0.36, z1 = 0.99, half = 0.37;
+      var NX = 17, NZ = 31, z0 = -0.36, z1 = 1.04, half = 0.37;
       var high = [], i, j;
       for (i = 0; i < NX * NZ; i++) high[i] = 0.05;
+      var need;
+      /* half the width of the blanket along row j: narrower towards the feet */
+      function wide(j) { return half * (1 - 0.18 * smooth((j / (NZ - 1) - 0.45) / 0.55)); }
       points(skin, function (v) {
-        var a = Math.round((v.x / half + 1) / 2 * (NX - 1));
         var c = Math.round((v.z - z0) / (z1 - z0) * (NZ - 1));
+        var a = Math.round((v.x / wide(c) + 1) / 2 * (NX - 1));
+        a = Math.max(1, Math.min(NX - 2, a));      /* the hem itself lies low */
         for (var da = -1; da <= 1; da++) {
           for (var dc = -1; dc <= 1; dc++) {
             var x = a + da, z = c + dc;
             if (x < 0 || x >= NX || z < 0 || z >= NZ) continue;
-            high[z * NX + x] = Math.max(high[z * NX + x], v.y + 0.028);
+            high[z * NX + x] = Math.max(high[z * NX + x], v.y + 0.042);
           }
         }
       });
-      /* cloth spans the hollows: between the feet, between arm and side */
-      for (j = 0; j < NZ; j++) {
+      need = high.slice();
+      /* cloth spans the hollows: between arm and side, between the legs;
+         towards the toes each foot shows for itself */
+      for (j = 0; j < NZ * 0.65; j++) {
         var row = high.slice(j * NX, (j + 1) * NX);
         for (i = 1; i < NX - 1; i++) {
           high[j * NX + i] = Math.max(row[i],
@@ -198,12 +206,27 @@ RC.models.patientStretcher = (function () {
           }
         }
       }
-      /* and runs down from the toes in a slope, not in a step */
+      /* and falls away from what it lies on, to the sides and past the
+         toes, in a slope and not as a wall */
+      function fall(k, from, step) { high[k] = Math.max(high[k], high[from] - step); }
+      for (j = 0; j < NZ; j++) {
+        for (i = 1; i < NX; i++) fall(j * NX + i, j * NX + i - 1, 0.045);
+        for (i = NX - 2; i >= 0; i--) fall(j * NX + i, j * NX + i + 1, 0.045);
+      }
       for (j = 1; j < NZ; j++) {
-        for (i = 0; i < NX; i++) high[j * NX + i] = Math.max(high[j * NX + i], high[(j - 1) * NX + i] - 0.012);
+        for (i = 0; i < NX; i++) fall(j * NX + i, (j - 1) * NX + i, 0.075);
       }
       for (j = NZ - 2; j >= 0; j--) {
-        for (i = 0; i < NX; i++) high[j * NX + i] = Math.max(high[j * NX + i], high[(j + 1) * NX + i] - 0.022);
+        for (i = 0; i < NX; i++) fall(j * NX + i, (j + 1) * NX + i, 0.035);
+      }
+      /* round over the sides and the end, never into what lies under it */
+      for (j = 0; j < NZ; j++) {
+        for (i = 0; i < NX; i++) {
+          var k2 = j * NX + i;
+          var cap = Math.min(0.055 + (1 - Math.abs(i / (NX - 1) * 2 - 1)) * 0.5,
+            0.04 + (NZ - 1 - j) * 0.032);
+          high[k2] = Math.max(need[k2], Math.min(high[k2], cap));
+        }
       }
       function at(i, j) {
         /* tucked in at the sides and at the foot */
@@ -214,8 +237,7 @@ RC.models.patientStretcher = (function () {
         var pos = [], index = [], rows = j1 - j0 + 1;
         for (var j = j0; j <= j1; j++) {
           for (var i = 0; i < NX; i++) {
-            /* narrower towards the feet */
-            pos.push((i / (NX - 1) * 2 - 1) * half * (1 - 0.22 * smooth((j / (NZ - 1) - 0.45) / 0.55)), at(i, j) + lift, z0 + (z1 - z0) * j / (NZ - 1));
+            pos.push((i / (NX - 1) * 2 - 1) * wide(j), at(i, j) + lift, z0 + (z1 - z0) * j / (NZ - 1));
           }
         }
         for (var r = 0; r < rows - 1; r++) {
@@ -378,5 +400,24 @@ RC.models.patientStretcher = (function () {
     };
   }
 
-  return { create: create };
+  /* Draws a doorway once, cut and all, so that the first dock() in a round
+     does not stall on new shaders. What it built is kept: disposing of it
+     would throw the shaders away again. */
+  var warm = null;
+  function warmUp(cam) {
+    if (warm || !RC.models.vehicles) return;
+    var scene = RC.core.scene, car = RC.car.state;
+    var ambulance = RC.models.vehicles.ambulance(), cot = create(0);
+    ambulance.position.copy(car.pos);
+    ambulance.rotation.y = car.heading;
+    scene.add(ambulance, cot.root);
+    cot.dock(ambulance);
+    cot.load(0.3);
+    RC.core.renderer.render(scene, cam);
+    cot.load(1);
+    scene.remove(ambulance, cot.root);
+    warm = [ambulance, cot];
+  }
+
+  return { create: create, warmUp: warmUp };
 })();

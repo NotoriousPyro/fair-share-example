@@ -388,6 +388,7 @@ RC.app = (function () {
     if (!arrestWarmed) {
       arrestWarmed = true;
       RC.arrest.warmUp(RC.camera.camera);
+      RC.models.patientStretcher.warmUp(RC.camera.camera);
     }
     buildChaseShaders();
     RC.hud.update(RC.car.state);
@@ -517,7 +518,10 @@ RC.app = (function () {
         }
       } else if (!arrestWarmed) {
         arrestWarmed = true;
-        warmUpPlayView(function (view) { RC.arrest.warmUp(view); });
+        warmUpPlayView(function (view) {
+          RC.arrest.warmUp(view);
+          RC.models.patientStretcher.warmUp(view);
+        });
       }
       var cam = RC.camera.camera;
       if (cam) {
