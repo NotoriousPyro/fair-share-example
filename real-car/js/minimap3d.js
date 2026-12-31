@@ -566,7 +566,9 @@ RC.minimap3d = (function () {
     home: ['#abeb93', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13'],
     house: ['#89bbff', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13']
   };
-  var ink, overlay, key, keyButton, badges = {};
+  var ink, overlay, key, keyTitle, keyList, keyMore, keyButton, badges = {};
+  var TAP = 44;               /* px: smallest height of the Legend button on a phone */
+  var keyAge = 0;             /* map draws since the open key was laid out */
   var occupied = [];
 
   function badge(kind) {
@@ -596,41 +598,126 @@ RC.minimap3d = (function () {
     key = document.createElement('div');
     key.id = 'minimap-key';
     key.hidden = true;
-    key.style.cssText = 'position:absolute;overflow:auto;overscroll-behavior:contain;background:#101f2e;color:white;' +
+    key.style.cssText = 'position:absolute;background:#101f2e;color:white;box-sizing:border-box;' +
       'border-radius:6px;pointer-events:auto;touch-action:pan-y;font:600 12px sans-serif';
+    keyTitle = document.createElement('div');
+    keyTitle.style.cssText = 'position:absolute;left:8px;top:0;font-size:14px;line-height:' + TAP + 'px';
+    keyTitle.textContent = 'Places, nearest first';
+    key.appendChild(keyTitle);
+    keyList = document.createElement('div');
+    keyList.style.cssText = 'height:100%;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;' +
+      'display:grid;align-content:start';
+    keyList.addEventListener('scroll', showMore);
+    key.appendChild(keyList);
+    keyMore = document.createElement('div');
+    keyMore.style.cssText = 'position:absolute;left:0;right:0;bottom:0;padding:14px 0 4px;text-align:center;' +
+      'color:#bdeaff;pointer-events:none;border-radius:0 0 6px 6px;' +
+      'background:linear-gradient(#101f2e00,#101f2e 55%)';
+    key.appendChild(keyMore);
     panel.appendChild(key);
     keyButton = document.createElement('button');
     keyButton.id = 'minimap-key-button';
     keyButton.style.cssText = 'position:absolute;right:3px;top:0;border:0;background:none;' +
-      'color:#bdeaff;pointer-events:auto;font:bold 11px sans-serif;padding:0 6px;height:19px';
-    keyButton.textContent = 'Legend';
+      'color:#bdeaff;pointer-events:auto;font:bold 11px sans-serif;padding:0 6px;display:flex';
+    keyButton.appendChild(document.createElement('span'));
+    keyButton.firstChild.textContent = 'Legend';
     keyButton.setAttribute('aria-label', 'Map key');
     keyButton.setAttribute('aria-controls', key.id);
     keyButton.setAttribute('aria-expanded', 'false');
     keyButton.onclick = function () {
       key.hidden = !key.hidden;
-      keyButton.textContent = key.hidden ? 'Legend' : 'Close ×';
+      keyButton.firstChild.textContent = key.hidden ? 'Legend' : 'Close ×';
       keyButton.setAttribute('aria-expanded', String(!key.hidden));
       keyButton.blur();
-      if (key.hidden) return;
-      key.textContent = '';
+      panel.style.zIndex = key.hidden ? '' : 1;    /* over the stars below it */
+      if (key.hidden) return layoutKey();
+      keyList.textContent = '';
       var center = dart.position;
       function distance(p) { return Math.hypot(p.x - center.x, p.z - center.z); }
       destinations().slice().sort(function (a, b) { return distance(a) - distance(b); }).forEach(function (place) {
         var row = document.createElement('div');
-        row.style.cssText = 'display:inline-flex;vertical-align:top;align-items:center;' +
-          'width:100%;max-width:138px;gap:4px;padding:4px 3px;box-sizing:border-box';
+        row.style.cssText = 'display:flex;align-items:center;gap:4px;padding:4px 3px;white-space:nowrap';
         var icon = document.createElement('canvas');
         icon.width = icon.height = 48;
         icon.style.width = icon.style.height = '18px';
         icon.getContext('2d').drawImage(badge(place.kind), 0, 0);
         row.appendChild(icon);
         row.appendChild(document.createTextNode(place.name));
-        key.appendChild(row);
+        keyList.appendChild(row);
       });
-      key.scrollTop = 0;
+      layoutKey();
+      keyList.scrollTop = 0;
+      showMore();
     };
     panel.appendChild(keyButton);
+  }
+
+  /* How many places are still below, while there are any. */
+  function showMore() {
+    var end = keyList.offsetTop + keyList.scrollTop + keyList.clientHeight;
+    var rows = [].slice.call(keyList.children);
+    function under(y) {
+      return rows.filter(function (row) { return row.offsetTop + row.offsetHeight - 6 > y; }).length;
+    }
+    var below = under(end) && under(end - 26);     /* the line itself hides some too */
+    keyMore.hidden = !below;
+    keyMore.textContent = '▼ ' + below + ' more';
+  }
+
+  /* The Legend button and the open key. On a large map the key covers the
+     map. A phone's map is too small for it: there the key takes the room as
+     far as the next buttons, with Close above it, or beside it when the
+     screen is low. */
+  function layoutKey() {
+    var panel = key.parentNode, open = !key.hidden, small = lastH < 120;
+    var touch = small || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    var strip = Math.max(19, canvas.offsetTop);
+    var label = keyButton.firstChild.style, button = keyButton.style;
+    button.right = '3px';
+    button.left = 'auto';
+    button.top = '0';
+    button.width = 'auto';
+    button.height = (touch ? TAP : strip) + 'px';
+    button.alignItems = touch ? 'flex-start' : 'center';
+    button.justifyContent = 'center';
+    label.cssText = small ? 'background:#1d4058;border-radius:6px;padding:4px 8px;margin-top:2px;font-size:12px' : '';
+    if (small) button.padding = '0 0 0 12px';
+    var x = canvas.offsetLeft, y = canvas.offsetTop, w = lastW, h = lastH, head = 0, side = 0;
+    if (touch && !small) head = TAP - y;
+    if (small && open) {
+      var box = panel.getBoundingClientRect();
+      var right = window.innerWidth - 8, bottom = window.innerHeight - 8;
+      var others = [].slice.call(document.querySelectorAll('button')).filter(function (b) {
+        return b !== keyButton;
+      }).map(function (b) { return b.getBoundingClientRect(); }).filter(function (r) { return r.width > 0; });
+      others.forEach(function (r) {
+        if (r.left >= box.right && r.top < box.bottom + TAP) right = Math.min(right, r.left - 8);
+      });
+      others.forEach(function (r) {
+        if (r.top >= box.bottom && r.left < right && r.right > box.left) bottom = Math.min(bottom, r.top - 8);
+      });
+      if (window.innerHeight > window.innerWidth) head = TAP; else side = 64;
+      x = y = 0;
+      w = Math.max(box.width, Math.min(right - box.left, 3 * 130 + side));
+      h = Math.max(box.height, Math.min(bottom - box.top,
+        head + 28 * Math.ceil(keyList.children.length / Math.floor((w - side) / 122)) + 8));
+      button.right = 'auto';
+      button.left = w - 72 + 'px';
+      button.width = '72px';
+      button.padding = '0';
+      button.alignItems = 'center';
+      label.margin = '0';
+    }
+    key.style.left = x + 'px';
+    key.style.top = y + 'px';
+    key.style.width = w + 'px';
+    key.style.height = h + 'px';
+    key.style.padding = head + 'px ' + side + 'px 0 0';
+    keyList.style.gridTemplateColumns = 'repeat(' + Math.max(1, Math.floor((w - side) / 122)) + ',1fr)';
+    keyMore.style.right = side + 'px';
+    keyTitle.hidden = head < TAP;
+    keyAge = 0;
+    showMore();
   }
 
   function screenPoint(pos) {
@@ -654,9 +741,16 @@ RC.minimap3d = (function () {
 
   function drawPlaces(center) {
     ink.clearRect(0, 0, lastW, lastH);
-    if (!key.hidden) return;
-    var small = lastH < 120, radius = small ? 8 : 10;
-    var pins = [];
+    if (!key.hidden) {
+      /* the buttons round it change when he gets out of the car */
+      if (++keyAge > 20) layoutKey();
+      return;
+    }
+    var small = lastH < 120;
+    if (small) {      /* the Legend button's corner */
+      occupied.push({ x: lastW - 28, y: 4, w: 32, h: 12 });
+    }
+    var radius = small ? 8 : 10, pins = [];
     destinations().forEach(function (p) {
       var point = screenPoint(p);
       if (!point || point.x < 0 || point.y < 0 || point.x > lastW || point.y > lastH) return;
@@ -715,16 +809,14 @@ RC.minimap3d = (function () {
     lastH = canvas.clientHeight;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h, false);
-    keyButton.style.height = Math.max(19, canvas.offsetTop) + 'px';
     overlay.width = w * 2;
     overlay.height = h * 2;
     ink.scale(2, 2);
-    [overlay, key].forEach(function (layer) {
-      layer.style.left = canvas.offsetLeft + 'px';
-      layer.style.top = canvas.offsetTop + 'px';
-      layer.style.width = w + 'px';
-      layer.style.height = h + 'px';
-    });
+    overlay.style.left = canvas.offsetLeft + 'px';
+    overlay.style.top = canvas.offsetTop + 'px';
+    overlay.style.width = w + 'px';
+    overlay.style.height = h + 'px';
+    layoutKey();
     camera.aspect = w / Math.max(1, h);
     camera.updateProjectionMatrix();
   }

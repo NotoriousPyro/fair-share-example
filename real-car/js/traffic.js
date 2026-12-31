@@ -1435,6 +1435,33 @@ RC.traffic = (function () {
     return true;
   }
 
+  /* A crash left this car across the road: drive it round on a 5 m
+     circle until its nose is near the lane again. It waits while the
+     player stands before it. With no room to drive it shuffles round. */
+  function turnBack(v, dt) {
+    var pp = playerPos();
+    var fx = -Math.sin(v.mesh.rotation.y), fz = -Math.cos(v.mesh.rotation.y);
+    var reach = halfLength(v) + 4;
+    if (pp && (v.backWait = (v.backWait || 0) + dt) < 6) {
+      var px = pp.x - v.x, pz = pp.z - v.z, ahead = px * fx + pz * fz;
+      if (ahead > 0 && ahead < reach && Math.abs(px * fz - pz * fx) < 2.2) {
+        v.speed = 0;
+        return;
+      }
+    }
+    var pace = Math.min(4, (v.nosePace || 0) + ACCEL / 2 * dt);
+    var yaw = v.steerYaw, step = Math.min(Math.abs(yaw), pace / 5 * dt);
+    var turn = Math.sign(yaw) * step;            /* + = left, back to the lane */
+    if (!RC.car.shoveVehicle(v, fx * pace * dt, fz * pace * dt, turn)) {
+      pace = 0;
+      turn = Math.sign(yaw) * Math.min(Math.abs(yaw), 0.5 * dt);
+      v.mesh.rotation.y += turn;
+    } else v.knockYaw -= turn;
+    v.steerYaw = yaw - turn;
+    v.nosePace = pace;
+    v.speed = Math.max(0, pace * Math.cos(v.steerYaw));
+  }
+
   function updateVehicle(v, dt) {
     var key = edgeKey(v.edge.a, v.edge.b);
     var poly = polylines[key];
@@ -1442,9 +1469,22 @@ RC.traffic = (function () {
     var endNode = v.dir > 0 ? v.edge.b : v.edge.a;
     /* ease the avoidance swerve toward this frame's target (re-decided
        below every frame, so it returns to the lane when clear) */
-    var swTarget = v.swerveTarget || 0;
+    /* A car skidding after a crash is moved by RC.car: nobody drives it
+       until its tyres have caught it, and then it steers back. */
+    var across = !v.skid && v.steerBack && Math.abs(v.steerYaw || 0) > 0.42;
+    if ((v.skid || across) && !(v.turn ? v.turn.u >= 1 :
+      v.progress >= poly.len - Math.min(turnLead(v, endNode), poly.len / 2))) {
+      v.swerveTarget = 0;
+      if (across) turnBack(v, dt);
+      else v.nosePace = v.backWait = 0;
+      if (!placeVehicle(v)) v.dead = true;
+      spinWheels(v, dt);
+      return;
+    }
+    var swTarget = v.skid ? v.swerve : v.swerveTarget || 0;
+    if (v.steerBack && !v.steerYaw && Math.abs(v.swerve - swTarget) < 0.02) v.steerBack = false;
     var swRate = 2.5 * dt;
-    if (sirenResponse(v) || v.steerYaw) steerSwerve(v, swTarget, dt);
+    if (sirenResponse(v) || v.steerYaw || (v.steerBack && !v.skid)) steerSwerve(v, swTarget, dt);
     else if (v.swerve < swTarget) v.swerve = Math.min(swTarget, v.swerve + swRate);
     else if (v.swerve > swTarget) v.swerve = Math.max(swTarget, v.swerve - swRate);
     v.swerveTarget = 0;
