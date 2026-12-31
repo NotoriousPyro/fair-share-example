@@ -1,6 +1,6 @@
 /* Real Car — police tuning data.
  *
- * RC.data.police = { maxStars, triggers, spawnDistance, pursuitOverLimitKmh,
+ * RC.data.police = { maxStars, triggers, pursuitOverLimitKmh,
  *   escapeDistance, escapeTime, bustedFine, respawnPolicy }
  *
  * Pure data, classic script, self-registers on window.RC. No THREE, no DOM.
@@ -11,8 +11,6 @@
  * visual evidence. Gunfire heard without a sighting records a scene only.
  * Serious assaults keep their separate response thresholds.
  *
- * spawnDistance: police cars spawn this far behind the player, on the
- * road graph, when the wanted level rises.
  * pursuitOverLimitKmh: cruiser target speed = the road class limit plus
  * this many km/h, an array indexed by stars minus one, so pursuit is
  * proportionate to the wanted level: at 1 star the margin is 0
@@ -70,7 +68,6 @@ RC.data.police = {
       continuedShots: 3, continuedSeconds: 12
     } }
   ],
-  spawnDistance: 60,
   pursuitOverLimitKmh: [0, 15, 30, 35, 40],
   escapeDistance: 150,
   escapeTime: 15,
