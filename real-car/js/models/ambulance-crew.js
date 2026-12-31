@@ -208,6 +208,10 @@ RC.models.ambulanceCrew = (function () {
       var go = Math.min(far, ROLL * step * Math.max(0, Math.cos(turn)));
       p.x += dx / far * go;
       p.z += dz / far * go;
+      /* up and down kerbs, as the crew does */
+      if (RC.car && RC.car.groundHeight) {
+        p.y += clamp(RC.car.groundHeight(p.x, p.z) - p.y, -0.6 * step, 0.6 * step);
+      }
       return false;
     }
 
