@@ -9,14 +9,13 @@
  *   openings  [{ level, x0, z0, x1, z1 }] the holes in the upper floors
  *   landings  [{ level, x0, z0, x1, z1 }] floor to keep clear
  * walkY(flight, z) is the walking surface of a flight.
- *
- * The part of the well above the ground floor ceiling is closed in by the
- * mesh named 'stairwell-shaft': hide it once there are rooms up there. */
+ * band(stairs, ceiling, slots) closes the well in between the two floors. */
 (function () {
   'use strict';
   window.RC = window.RC || {};
   RC.models = RC.models || {};
 
+  var INSET = 0.1;             /* wall centre to plaster, as in interiors.js */
   var WIDE = 0.95, LANDING = 0.9, LOWEST = 2.7, LONGEST = 3.6;
 
   function layout(plan, m, kitchenWall, height) {
@@ -24,7 +23,7 @@
     var floors = Math.max(1, Math.round(height / 3));
     /* never lower than the ground floor ceiling, whatever the facade */
     var storey = Math.max(LOWEST, (height - plan.floorY) / floors);
-    var side = -m, wall = side * (W / 2 - 0.1), inner = wall - side * WIDE;
+    var side = -m, wall = side * (W / 2 - INSET), inner = wall - side * WIDE;
     var x0 = Math.min(wall, inner), x1 = Math.max(wall, inner);
     var zBottom = D / 2 - 0.1 - LANDING;
     var steps = Math.ceil(storey / 0.2);
@@ -46,18 +45,28 @@
     return f.from + (f.to - f.from) * Math.max(0, Math.min(1, (f.zBottom - z) / (f.zBottom - f.zTop)));
   }
 
+  /* whether the lowest flight runs across one of the plan's slots */
+  function beside(stairs, slots) {
+    var f = stairs.flights[0];
+    return (slots || []).some(function (w) {
+      return w[4] < 2 && w[1] + w[2] / 2 > f.zTop && w[1] - w[2] / 2 < f.zBottom &&
+        Math.abs(w[0] - (stairs.side > 0 ? f.x1 : f.x0)) < 0.15;
+    });
+  }
+
   /* s is the workshop of interiors.js, whose parts are lit with the room */
-  function build(s, stairs, look) {
+  function build(s, stairs, look, slots) {
     /* the steps throw no shadow, or each would blotch the one beside it */
     var wood = { css: look.wood, r: 0.004, noShadow: true }, white = { css: '#f3f0e8', r: 0.004, noShadow: true };
+    /* closed underneath on the ground, but not in front of a window */
+    var windowed = beside(stairs, slots);
     stairs.flights.forEach(function (f, k) {
       var rise = (f.to - f.from) / f.steps, tread = (f.zBottom - f.zTop) / f.steps;
       var mid = (f.x0 + f.x1) / 2, edge = stairs.side > 0 ? f.x0 + 0.04 : f.x1 - 0.04;
       var slope = Math.atan2(rise, tread), length = Math.hypot(f.zBottom - f.zTop, f.to - f.from);
       for (var i = 0; i < f.steps; i++) {
         var z = f.zBottom - (i + 0.5) * tread, top = f.from + (i + 1) * rise;
-        /* the lowest flight is closed underneath, the others are open */
-        var foot = k ? top - rise - 0.1 : 0;
+        var foot = k || windowed ? Math.max(0, top - rise - 0.1) : 0;
         s.box(f.x1 - f.x0, top - foot - 0.04, tread, mid, foot, z, white);
         s.box(f.x1 - f.x0, 0.04, tread + 0.025, mid, top - 0.04, z + 0.012, wood);
         if (i % 2 === 0) s.box(0.035, 0.9, 0.035, edge, top, z, white);
@@ -82,16 +91,18 @@
 
   /* The walls of the well between the ground floor ceiling and the floor
      above, which stay when the rooms up there are drawn. */
-  function band(stairs, ceiling) {
+  function band(stairs, ceiling, slots) {
     var f = stairs.flights[0], h = stairs.levels[1] - ceiling;
     var z = (f.zBottom + f.zTop) / 2, d = f.zBottom - f.zTop;
     var group = new THREE.Group();
-    /* The side of the house goes out to the facade and a little further down:
-       seen steeply from the stairs, the eye gets under the ceiling line. */
-    var low = 0.45, left = stairs.side < 0;
-    [[f.x1 - f.x0, h, 0.02, (f.x0 + f.x1) / 2, ceiling, f.zTop - 0.02],
-      [0.01, h + (left ? low : 0), d, f.x0 - (left ? 0.093 : 0.02), ceiling - (left ? low : 0), z],
-      [0.01, h + (left ? 0 : low), d, f.x1 + (left ? 0.02 : 0.093), ceiling - (left ? 0 : low), z]].forEach(function (p) {
+    /* The well ends on the wall centre line. The room below ends one
+       inset earlier, at the plaster. Cap the full return above the wall
+       without extending down across the windows beside the flight. */
+    var left = stairs.side < 0, mid = (f.x0 + f.x1) / 2;
+    [[f.x1 - f.x0, h - 0.04, 0.02, mid, ceiling, f.zTop - 0.01],
+      [f.x1 - f.x0, h - 0.04, 0.02, mid, ceiling, f.zBottom + 0.01],
+      [left ? INSET : 0.01, h, d, f.x0 + (left ? INSET / 2 : -0.005), ceiling, z],
+      [left ? 0.01 : INSET, h, d, f.x1 + (left ? 0.005 : -INSET / 2), ceiling, z]].forEach(function (p) {
       var mesh = new THREE.Mesh(new THREE.BoxGeometry(p[0], p[1], p[2]),
         new THREE.MeshBasicMaterial({ color: '#cfccc4' }));
       mesh.position.set(p[3], p[4] + p[1] / 2, p[5]);
@@ -100,23 +111,5 @@
     return group;
   }
 
-  function shaft(stairs, ceiling) {
-    var f = stairs.flights[0], top = stairs.levels[stairs.levels.length - 1] + 2;
-    var w = f.x1 - f.x0, d = f.zBottom - f.zTop, h = top - ceiling;
-    var mid = (f.x0 + f.x1) / 2, z = (f.zBottom + f.zTop) / 2;
-    var group = new THREE.Group();
-    group.name = 'stairwell-shaft';
-    [[w, h, 0.02, mid, f.zTop - 0.01, '#c9c6be'], [w, h, 0.02, mid, f.zBottom + 0.01, '#d6d3cb'],
-      [0.02, h, d, f.x0 - 0.01, z, '#cfccc4'], [0.02, h, d, f.x1 + 0.01, z, '#cfccc4']].forEach(function (p) {
-      var mesh = new THREE.Mesh(new THREE.BoxGeometry(p[0], p[1], p[2]), new THREE.MeshBasicMaterial({ color: p[5] }));
-      mesh.position.set(p[3], ceiling + h / 2, p[4]);
-      group.add(mesh);
-    });
-    var lid = new THREE.Mesh(new THREE.BoxGeometry(w, 0.02, d), new THREE.MeshBasicMaterial({ color: '#dedbd4' }));
-    lid.position.set(mid, top, z);
-    group.add(lid);
-    return group;
-  }
-
-  RC.models.houseStairs = { layout: layout, walkY: walkY, build: build, shaft: shaft, band: band };
+  RC.models.houseStairs = { layout: layout, walkY: walkY, build: build, band: band };
 })();

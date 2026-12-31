@@ -115,6 +115,7 @@ RC.camera = (function () {
   var vehicleBox = null;
   var vehicleHit = null;
   var aiming = false;       /* sight view requested */
+  var aimSettings = null;
   var aimYaw = 0;           /* aim direction, heading convention */
   var aimPitch = 0;
   var aimBlend = 0;         /* 0 = chase pose .. 1 = aim pose */
@@ -308,7 +309,11 @@ RC.camera = (function () {
 
   function chaseDistance() { return onFoot() ? FOOT_DIST : tuning.chaseDistance; }
   function indoors() { return !!(RC.homes && RC.homes.active); }
-  function inReception() { return onFoot() && RC.hospital && RC.hospital.inLobby(RC.player.state.pos); }
+  /* the hospital lobby and the army bunker: a low ceiling, walls close by */
+  function inReception() {
+    var pos = onFoot() && RC.player.state.pos;
+    return !!pos && ((RC.hospital && RC.hospital.inLobby(pos)) || RC.armyBunker.inside(pos));
+  }
   /* In a room: close behind him, and higher the closer a wall pushes the
      camera, so that it looks over his head instead of into it. */
   var ROOM_DIST = 2.3;
@@ -809,6 +814,13 @@ RC.camera = (function () {
     var eye = tuning.cockpitEye;
     var cabin = new THREE.Euler(carState.bodyPitch || 0, carState.heading, carState.bodyRoll || 0, 'YXZ');
     outPos.set(eye.x, eye.y, eye.z).applyEuler(cabin).add(carState.pos);
+    /* a vehicle that tips turns about its outer tyres, the cabin with it */
+    var tip = RC.vehicleRoll && RC.vehicleRoll.state;
+    if (tip && tip.angle) {
+      outPos.x += Math.cos(carState.heading) * tip.offX;
+      outPos.y += tip.offY;
+      outPos.z -= Math.sin(carState.heading) * tip.offX;
+    }
     camera.up.applyEuler(cabin);
     var cp = Math.cos(lookPitch);
     outLook.set(Math.sin(lookYaw) * cp, Math.sin(lookPitch), -Math.cos(lookYaw) * cp)
@@ -867,7 +879,16 @@ RC.camera = (function () {
     var sights = gun && gun.userData.sights;
     var rotation = aimRotation();
     var direction = new THREE.Vector3(0, 0, -1).applyQuaternion(rotation);
-    if (aiming && sights && gun.userData.sighted) {
+    /* Settings edits the same object while paused. Keep the reference
+       until release so resuming a held aim uses the new view. */
+    if (aiming && !aimSettings && RC.save) aimSettings = RC.save.load();
+    if (!aiming) aimSettings = null;
+    if (aiming && onFoot() && aimSettings && aimSettings.aimView === 'shoulder') {
+      sightOffset.set(0.54, 0.09, 1.42).applyQuaternion(rotation);
+      sightOffset.y += 1.6;
+      var top = RC.homes && RC.homes.ceiling();
+      if (top != null) sightOffset.y = Math.min(sightOffset.y, top - carState.pos.y - 0.18);
+    } else if (aiming && sights && gun.userData.sighted) {
       sights.rear.getWorldPosition(outPos);
       sights.front.getWorldPosition(direction).sub(outPos).normalize();
       /* Leave daylight between the front post and the centre pixel. */
@@ -912,6 +933,8 @@ RC.camera = (function () {
       outPos.addScaledVector(ray, shift);
       outLook.addScaledVector(ray, shift);
     }
+    /* true: nose to a wall, the eye has been pushed back into his head */
+    return shift < 0 && len + shift < (len > 1 ? 0.48 : 0.12);
   }
 
   /* Walking to one side, the view comes round after him by this much,
@@ -966,6 +989,7 @@ RC.camera = (function () {
 
   function update(dt, carState) {
     if (!camera || !carState || !carState.pos) return;
+    var previousEye = camera.position.y, previousLook = look.y;
     if (carState.guarding) footYaw = carState.heading;
     var wasAiming = aiming;
     aiming = !!carState.aim;
@@ -1016,11 +1040,12 @@ RC.camera = (function () {
         camera.position.copy(p);   /* absolute pose: fixed distance, smoothed angle */
       }
     }
+    var crowded = false;
     if (aiming || aimBlend > 0) {
       /* glide between the chase pose and the sight view
          so entering and leaving aim never cuts */
       aimTarget(carState, aimP, aimL);
-      aimCollide(carState, aimP, aimL);
+      crowded = aimCollide(carState, aimP, aimL) && onFoot();
       aimBlend = clamp(aimBlend + (aiming ? 1 : -1) * dt * AIM_BLEND_RATE, 0, 1);
       var blend = aimBlend * aimBlend * (3 - 2 * aimBlend);
       camera.position.lerpVectors(p, aimP, blend);
@@ -1032,10 +1057,34 @@ RC.camera = (function () {
       camera.position.y += rise;
       look.y += rise;
     }
-    if (indoors() && !aiming && aimBlend === 0) upstairsView(carState);
+    /* rather no body in the picture than his own face from inside */
+    if (RC.player && RC.player.hideBody) RC.player.hideBody(crowded && aimBlend > 0.5);
+    if (indoors() && !aiming && aimBlend === 0) {
+      upstairsView(carState);
+      // The landing and the stairwell have different safe chase distances.
+      // Ease their vertical framing without moving sideways through a wall.
+      if (RC.homes.stairAt(carState.pos.x, carState.pos.z)) {
+        var follow = 1 - Math.exp(-14 * dt);
+        camera.position.y = previousEye + (camera.position.y - previousEye) * follow;
+        look.y = previousLook + (look.y - previousLook) * follow;
+        var ceiling = RC.homes.ceiling();
+        if (ceiling !== null) camera.position.y = Math.min(camera.position.y, ceiling - 0.15);
+      }
+    }
     fitView();
     camera.lookAt(look);
+    if (jolt > 0.01) {
+      jolt *= Math.exp(-3.2 * dt);
+      var t = performance.now() / 1000;
+      camera.rotateZ(0.03 * jolt * Math.sin(t * 37));
+      camera.rotateX(0.022 * jolt * Math.sin(t * 53 + 1));
+      camera.rotateY(0.018 * jolt * Math.sin(t * 29 + 2));
+    }
   }
+
+  /* 0..1: a blow to the view, as of an explosion; it dies away */
+  var jolt = 0;
+  function shake(k) { jolt = Math.min(1, Math.max(jolt, k || 0)); }
 
   /* never through a floor: in the stair well on a flight, and under the
      ceiling of an upper room */
@@ -1061,6 +1110,7 @@ RC.camera = (function () {
   var api = {
     init: init,
     update: update,
+    shake: shake,
     snap: snap,
     trail: trail,
     cancelDrag: cancelDrag,

@@ -161,13 +161,26 @@ RC.models.sedanParts = (function () {
     }
     var dark = 0x191e24, fabric = 0x343942, metal = 0x798089;
     box(0, -0.44, 0, 1.51, 0.06, 1.75, dark);
-    box(0, -0.06, -0.78, 1.46, 0.32, 0.26, fabric);
+    box(0, -0.04, -0.88, 1.38, 0.23, 0.23, dark);
+    box(0, 0.065, -0.86, 1.43, 0.07, 0.29, fabric);
+    box(0, 0.015, -0.759, 1.31, 0.012, 0.024, metal);
     box(0, -0.30, -0.04, 0.22, 0.24, 1.2, dark);
     box(0, -0.02, 0.84, 1.42, 0.48, 0.16, fabric);
     [-0.4, 0.4].forEach(function (x) {
-      box(x, -0.29, -0.18, 0.5, 0.21, 0.52, fabric);
-      box(x, 0, 0.08, 0.49, 0.6, 0.14, fabric, 0.18);
-      box(x, 0.36, 0.15, 0.28, 0.17, 0.12, dark);
+      // Recessed rails, cushion and bolsters. The centre of the
+      // cushion stays at the original seated height.
+      var cloth = 0x59606b;
+      box(x, -0.345, -0.16, 0.36, 0.14, 0.39, dark);
+      box(x, -0.235, -0.18, 0.46, 0.10, 0.48, cloth);
+      box(x, -0.225, -0.415, 0.43, 0.07, 0.06, fabric, -0.32);
+      box(x, 0.03, 0.04, 0.44, 0.55, 0.115, fabric, 0.18);
+      box(x, 0.04, -0.016, 0.32, 0.47, 0.035, cloth, 0.18);
+      [-1, 1].forEach(function (side) {
+        box(x + side * 0.21, -0.20, -0.17, 0.075, 0.095, 0.43, fabric, 0.07);
+        box(x + side * 0.19, 0.025, 0.005, 0.07, 0.50, 0.15, fabric, 0.18);
+        box(x + side * 0.07, 0.325, 0.10, 0.016, 0.075, 0.016, metal);
+      });
+      box(x, 0.415, 0.108, 0.27, 0.14, 0.12, cloth, 0.13);
     });
     /* Engine cover, intake, battery and front crash bar. */
     box(0, -0.26, -1.44, 1.02, 0.32, 0.94, dark);
@@ -232,6 +245,7 @@ RC.models.sedanParts = (function () {
       plates.attach(front);
       model.userData.licensePlate = plates;
     }
+    if (RC.models.vehicleAccess) RC.models.vehicleAccess.fit(car, pivots);
     attached.set(car, pivots);
     return pivots;
   }
@@ -247,12 +261,17 @@ RC.models.sedanParts = (function () {
     var front = fire ? -2.98 : ambulance ? -1.20 : van ? -0.90 : cruiser ? -0.88 : -0.82;
     var back = fire ? -2.12 : ambulance ? -0.55 : cruiser || van ? 0.21 : 0.24;
     var belt = fire ? 1.42 : ambulance ? 1.1 : van ? 0.98 : 0.9;
+    /* Take the side glass with the door, leaving the sloping A pillar,
+       windscreen and roof on the body. */
+    var header = fire ? 2.28 : ambulance ? 1.86 : van ? 1.57 : cruiser ? 1.36 : 1.34;
+    var rake = fire ? 0.12 : ambulance ? 0.42 : van ? 1.04 : 1.42;
     var width = car.userData.size.x / 2;
     function sideDoor(side) {
       return { hinge: [side * width, belt, front], planes: [
-        function (p) { return side * p[0] - width * 0.68; },
+        function (p) { return side * p[0] - width * 0.59; },
         function (p) { return p[1] - (fire ? 1 : 0.35); },
-        function (p) { return belt - p[1]; },
+        function (p) { return header - p[1]; },
+        function (p) { return p[2] - front - rake * (p[1] - belt - 0.05); },
         function (p) { return p[2] - front; },
         function (p) { return back - p[2]; }
       ] };
@@ -297,6 +316,10 @@ RC.models.sedanParts = (function () {
       model.add(cabin);
     }
     skins(model).forEach(function (mesh) {
+      // The atlas is single skinned. The back of a window is visible
+      // through an open doorway and on the swinging door itself.
+      mesh.material.side = THREE.DoubleSide;
+      mesh.material.needsUpdate = true;
       var parts = roadCuts.get(mesh.geometry);
       if (!parts) {
         parts = bake(mesh.geometry, defs);
@@ -321,6 +344,7 @@ RC.models.sedanParts = (function () {
       });
       mesh.geometry = parts.shell;
     });
+    if (RC.models.vehicleAccess) RC.models.vehicleAccess.fit(car, pivots);
     attached.set(car, pivots);
     return pivots;
   }
