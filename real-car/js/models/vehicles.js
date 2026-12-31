@@ -166,10 +166,16 @@
     box(group, 0.04, 0.16, 0.58, m.red, x, y - 0.08, z, side + '-cross-horizontal');
   }
 
-  function makeSedan(color, police) {
+  /* the far stand-in of each street body: overall length, the cabin's
+     length and middle (z) and how much lower its roof sits */
+  var FAR = { sedan: [4.5, 1.90, 0.05, 0], hatch: [3.9, 2.20, 0.40, -0.03],
+    coupe: [4.75, 1.60, 0.35, 0.14], estate: [4.75, 2.80, 0.62, 0] };
+
+  function makeSedan(color, police, body) {
     var m = palette(police ? 0x20262d : color);
     var group = new THREE.Group();
-    var length = police ? 4.75 : 4.5;
+    var shape = FAR[body] || FAR.sedan, long = shape[1], mid = shape[2], low = shape[3];
+    var length = police ? 4.75 : shape[0];
     var width = police ? 1.86 : 1.8;
     var wheels = wheelSet(
       group, m, police ? 0.88 : 0.86, -1.35, 1.35, 0.34, police ? 0.20 : 0.18
@@ -179,16 +185,18 @@
     box(group, width, 0.46, length - 0.32, m.body, 0, 0.38, 0, 'body');
     box(group, width, 0.46, 0.30, m.body, 0, 0.38, -length / 2 + 0.10, 'front-fascia');
     box(group, width, 0.46, 0.30, m.body, 0, 0.38, length / 2 - 0.10, 'rear-fascia');
-    box(group, width - 0.08, 0.14, 1.05, m.body, 0, 0.84, -1.50, 'hood');
-    box(group, width - 0.08, 0.12, 0.82, m.body, 0, 0.84, 1.57, 'trunk');
-    box(group, width - 0.26, 0.50, 1.90, m.body, 0, 0.80, 0.05, 'cabin');
-    box(group, width - 0.40, 0.10, 1.55, m.body, 0, 1.30, 0.05, 'roof');
-    box(group, width - 0.46, 0.38, 0.06, m.glass, 0, 0.87, -0.94, 'windshield');
-    box(group, width - 0.46, 0.34, 0.06, m.glass, 0, 0.88, 1.00, 'rear-window');
-    box(group, 0.045, 0.34, 1.35, m.glass, -width / 2 + 0.14, 0.88, 0.05, 'left-window');
-    box(group, 0.045, 0.34, 1.35, m.glass, width / 2 - 0.14, 0.88, 0.05, 'right-window');
-    box(group, 0.045, 0.34, 0.42, m.glass, -width / 2 + 0.14, 0.88, 0.78, 'left-rear-quarter-window');
-    box(group, 0.045, 0.34, 0.42, m.glass, width / 2 - 0.14, 0.88, 0.78, 'right-rear-quarter-window');
+    box(group, width - 0.08, 0.14, 1.05, m.body, 0, 0.84, -length / 2 + 0.75, 'hood');
+    var back = mid + long / 2, deck = length / 2 - 0.1 - back;
+    if (deck > 0.2) box(group, width - 0.08, 0.12, deck, m.body, 0, 0.84, back + deck / 2, 'trunk');
+    box(group, width - 0.26, 0.50 - low, long, m.body, 0, 0.80, mid, 'cabin');
+    box(group, width - 0.40, 0.10, long - 0.35, m.body, 0, 1.30 - low, mid, 'roof');
+    box(group, width - 0.46, 0.38 - low, 0.06, m.glass, 0, 0.87, mid - long / 2 - 0.04, 'windshield');
+    box(group, width - 0.46, 0.34 - low, 0.06, m.glass, 0, 0.88, back, 'rear-window');
+    [-1, 1].forEach(function (side) {
+      var name = side < 0 ? 'left' : 'right', x = side * (width / 2 - 0.14);
+      box(group, 0.045, 0.34 - low, long - 0.55, m.glass, x, 0.88, mid, name + '-window');
+      box(group, 0.045, 0.34 - low, 0.42, m.glass, x, 0.88, back - 0.22, name + '-rear-quarter-window');
+    });
     addLights(group, m, -length / 2 - 0.03, length / 2 + 0.03, width, 0.64);
 
     if (police) {
@@ -546,15 +554,31 @@
     return full;
   }
 
-  function sedan(color) {
+  /* The street cars share the sedan's name, so doors, damage, traffic and
+     LAN treat them alike. userData.colour says which body and paint:
+     7 * body + paint, as traffic.js and lan send it. */
+  var PAINTS = [0x4f86c6, 0xb8bcc0, 0x2e3438, 0x8c3a3a, 0x3f6b4f, 0xd9d4c7, 0x6a4f8c];
+  var BODIES = ['sedan', 'hatch', 'coupe', 'estate'];
+
+  function street(body, color) {
     var paint = color === undefined ? 0x4f86c6 : color;
-    var full = roadCar('sedan', 'traffic-sedan', paint);
-    if (!full) return makeSedan(paint, false);
+    var full = roadCar(body, 'traffic-sedan', paint);
+    if (!full) return makeSedan(paint, false, body);
+    var own = RC.models.streetVariants && RC.models.streetVariants[body];
+    if (own) {
+      Object.assign(full.userData, own, { variant: body,
+        colour: PAINTS.length * BODIES.indexOf(body) + Math.max(0, PAINTS.indexOf(paint)) });
+    }
     if (RC.carLod) {
-      RC.carLod.attach(full, function (c) { return makeSedan(c || paint, false); });
+      RC.carLod.attach(full, function (c) { return makeSedan(c || paint, false, body); });
     }
     return full;
   }
+
+  function sedan(color) { return street('sedan', color); }
+  function hatch(color) { return street('hatch', color); }
+  function coupe(color) { return street('coupe', color); }
+  function estate(color) { return street('estate', color); }
 
   /* Loose panels in vehicle coordinates. Door and trunk rest on their base;
      the other parts pivot around a fastener or axle. */
@@ -728,6 +752,6 @@
     ambulance: ambulance,
     firetruck: firetruck,
     cruiser: cruiser,
-    sedan: sedan
+    sedan: sedan, hatch: hatch, coupe: coupe, estate: estate
   };
 }());

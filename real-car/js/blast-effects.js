@@ -122,23 +122,27 @@ RC.blast = (function () {
       geo.setAttribute(name, a);
       return a;
     }
-    var at = per('at', 3), look = per('look', 4), shape = per('shape', 3);
+    var at = per('at', 3), look = per('look', 4), shape = per('shape', 4);
     var material = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-      vertexShader: 'attribute vec3 at; attribute vec4 look; attribute vec3 shape;\n' +
-        'varying vec2 vUv; varying vec4 vLook; varying float vSeed;\n' +
+      vertexShader: 'attribute vec3 at; attribute vec4 look; attribute vec4 shape;\n' +
+        'varying vec2 vUv; varying vec4 vLook; varying float vSeed, vHigh, vSoft;\n' +
         'void main() { vUv = uv * 2.0 - 1.0; vLook = look; vSeed = shape.y;\n' +
         'vec2 p = position.xy * shape.x; vec4 eye;\n' +
         'if (shape.z > 0.5) eye = viewMatrix * vec4(at + vec3(p.x, 0.0, -p.y), 1.0);\n' +
         'else { eye = viewMatrix * vec4(at, 1.0); eye.xy += p; }\n' +
+        /* height of this corner over the ground: a puff thins out where it
+           meets it, else the ground cuts it off in a hard straight line */
+        'vHigh = shape.z > 0.5 ? 1.0 : at.y + p.y * viewMatrix[1][1] - shape.w;\n' +
+        'vSoft = shape.z > 0.5 ? 1.0 : min(shape.x * 0.25, 1.5);\n' +
         'gl_Position = projectionMatrix * eye; }',
-      fragmentShader: 'varying vec2 vUv; varying vec4 vLook; varying float vSeed;\n' +
+      fragmentShader: 'varying vec2 vUv; varying vec4 vLook; varying float vSeed, vHigh, vSoft;\n' +
         'void main() { float a = atan(vUv.y, vUv.x);\n' +
         'float ragged = 0.13 * sin(a * 3.0 + vSeed) + 0.08 * sin(a * 7.0 - vSeed * 2.0);\n' +
         'float r = length(vUv) + ragged;\n' +
         'float lump = 0.82 + 0.18 * sin(vUv.x * 7.0 + vSeed) * sin(vUv.y * 6.0 - vSeed);\n' +
-        'gl_FragColor = vec4(vLook.rgb * lump, vLook.a * smoothstep(1.0, 0.25, r)); }'
+        'gl_FragColor = vec4(vLook.rgb * lump, vLook.a * smoothstep(1.0, 0.25, r) * smoothstep(0.0, vSoft, vHigh)); }'
     });
     var mesh = new THREE.Mesh(geo, material);
     mesh.name = 'blast-puffs';
@@ -166,7 +170,8 @@ RC.blast = (function () {
           var c = p.colour, to = p.to || c, mix = Math.min(1, k * 2);
           look.setXYZW(n, c[0] + (to[0] - c[0]) * mix, c[1] + (to[1] - c[1]) * mix, c[2] + (to[2] - c[2]) * mix,
             p.alpha * Math.min(1, p.t / (p.rise || 0.04)) * (1 - k * k));
-          shape.setXYZ(n, p.size * (1 + (p.grow || 0) * Math.sqrt(k)), p.seed, p.flat ? 1 : 0);
+          shape.setXYZW(n, p.size * (1 + (p.grow || 0) * Math.sqrt(k)), p.seed, p.flat ? 1 : 0,
+            p.floor === undefined ? -1000 : p.floor);
           n++;
         });
         geo.instanceCount = n;
@@ -178,9 +183,22 @@ RC.blast = (function () {
   }
 
   /* Lumps of the road and whatever stood there, thrown up to fall back. */
+  /* a torn lump: no two corners the same, so it does not read as a block */
+  function rough() {
+    var geo = new THREE.IcosahedronGeometry(0.65, 0), p = geo.attributes.position;
+    for (var i = 0; i < p.count; i++) {
+      var x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      /* by where the corner is, so the faces that share it stay joined */
+      var k = 0.45 + 1.1 * Math.abs(Math.sin(x * 12.9 + y * 78.2 + z * 37.7) * 43758.5 % 1);
+      p.setXYZ(i, x * k, y * k * 0.65, z * k * 0.8);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   function lumps() {
-    var mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.6, 0.8),
-      new THREE.MeshLambertMaterial(), LUMPS);
+    var mesh = new THREE.InstancedMesh(rough(),
+      new THREE.MeshLambertMaterial({ flatShading: true }), LUMPS);
     mesh.name = 'blast-lumps';
     mesh.frustumCulled = false;
     mesh.userData.weaponEffect = true;
@@ -285,6 +303,7 @@ RC.blast = (function () {
       o.z = o.z === undefined ? at.z : o.z;
       o.vx = o.vx || 0; o.vy = o.vy || 0; o.vz = o.vz || 0;
       o.drag = o.drag || 2;
+      o.floor = ground;
       batch.add(o);
     }
     /* the flash, and the light it throws on the ground */
@@ -429,6 +448,7 @@ RC.blast = (function () {
     var own = !!opts.source;
     show(at, kind, own);
     if (kind.stages && RC.warheadEffects) RC.warheadEffects.start(at, kind.stages);
+    if (kind.stages && RC.warheadWave) RC.warheadWave.start(at);
     sensed(at, kind, own);
     var stages = kind.stages || [[0, kind.radius]], inner = 0;
     stages.forEach(function (stage) {
@@ -450,7 +470,8 @@ RC.blast = (function () {
       if (e.inner) {                       /* the further rings are seen arriving */
         for (var i = 0, ring = few(18); i < ring; i++) {
           var a = i / ring * 6.283, x = e.at.x + Math.cos(a) * e.outer * 0.8, z = e.at.z + Math.sin(a) * e.outer * 0.8;
-          smoke().add({ x: x, y: RC.car.groundHeight(x, z) + 1.5, z: z, vx: Math.cos(a) * 9, vy: 0,
+          var floor = RC.car.groundHeight(x, z);
+          smoke().add({ x: x, y: floor + 1.5, z: z, floor: floor, vx: Math.cos(a) * 9, vy: 0,
             vz: Math.sin(a) * 9, drag: 1, colour: [0.55, 0.49, 0.41], alpha: 0.6, size: e.outer * 0.16,
             grow: 1.5, life: 3.5, lift: 0.7, rise: 0.3 });
         }
@@ -462,12 +483,14 @@ RC.blast = (function () {
     built.fire.step(dt);
     built.lumps.step(dt);
     if (RC.warheadEffects) RC.warheadEffects.update(dt);
+    if (RC.warheadWave) RC.warheadWave.update(dt);
   }
 
   function reset() {
     pending = [];
     walls = null;
     if (RC.warheadEffects) RC.warheadEffects.reset();
+    if (RC.warheadWave) RC.warheadWave.reset();
     if (!built) return;
     if (built.smoke) built.smoke.clear();
     built.fire.clear();

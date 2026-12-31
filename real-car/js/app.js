@@ -444,6 +444,7 @@ RC.app = (function () {
     /* closes the shop's panel for an arrest and behind the menus */
     if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
     if (RC.burglary) RC.burglary.update(0);
+    if (RC.bankRobbery) RC.bankRobbery.update(0);
     var cam = RC.camera.camera;
     if (cam && s !== 'menu' && menuFovSaved && cam.fov !== menuFovSaved) {
       cam.fov = menuFovSaved;
@@ -481,6 +482,7 @@ RC.app = (function () {
     RC.tankDrive.reset();
     RC.armyResponse.reset();
     RC.models.bank.reset();
+    if (RC.bankRobbery) RC.bankRobbery.clear();
     RC.flight.reset();
     if (RC.minimap3d) RC.minimap3d.collapse();
     holdScene = false;
@@ -652,6 +654,7 @@ RC.app = (function () {
       if (RC.garage && typeof RC.garage.update === 'function') RC.garage.update(dt);
       if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
       if (RC.burglary) RC.burglary.update(RC.arrest.active ? 0 : dt);
+      if (RC.bankRobbery) RC.bankRobbery.update(RC.arrest.active ? 0 : dt);
       /* Resolve the trigger before checking the last cuff frame. */
       RC.weapons.update(dt);
       if (RC.melee) RC.melee.update(dt);

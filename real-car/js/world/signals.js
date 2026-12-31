@@ -282,7 +282,7 @@ RC.worldParts.signals = function (W) {
         if (!mesh || !pair) continue;
         var state = record.light && record.light.last;
         if (!state && record.light) state = stateFor(record.light.node, record.light.axis);
-        var target = state === color ? pair.on : pair.off;
+        var target = state === color && !record.down ? pair.on : pair.off;   /* broken: dark */
         if (trafficPartVisible(batch, target, mesh.matrixWorld)) {
           pushTrafficInstance(target, mesh.matrixWorld);
         }
@@ -309,7 +309,37 @@ RC.worldParts.signals = function (W) {
     }
   }
 
+  /* knockdown.js: the signal pole at x, z goes over with every head on it */
+  var tipped = [];
+  function tipPole(x, z) {
+    var heads = (trafficLightBatch ? trafficLightBatch.records : []).filter(function (r) {
+      return !r.down && Math.hypot(r.x - x, r.z - z) < 0.6;
+    });
+    if (!heads.length) return null;
+    var base = new THREE.Vector3(heads[0].x, 0, heads[0].z);
+    var poses = heads.map(function (r) {
+      var head = r.head, at = head.position.clone(), turned = head.quaternion.clone();
+      r.down = true;
+      function pose(q) {
+        head.position.copy(at).sub(base).applyQuaternion(q).add(base);
+        head.quaternion.copy(q).multiply(turned);
+        head.updateMatrixWorld(true);
+      }
+      tipped.push(function () { r.down = false; pose(new THREE.Quaternion()); });
+      return pose;
+    });
+    function turnIt(q) { poses.forEach(function (pose) { pose(q); }); }
+    turnIt.arm = heads[0].head.rotation.y;          /* the near head comes first */
+    return turnIt;
+  }
+
+  function standPoles() {
+    while (tipped.length) tipped.pop()();
+  }
+
   return {
+    tipPole: tipPole,
+    standPoles: standPoles,
     updateLamps: updateLamps,
     buildTrafficLights: buildTrafficLights,
     updateTrafficLightBatches: updateTrafficLightBatches,

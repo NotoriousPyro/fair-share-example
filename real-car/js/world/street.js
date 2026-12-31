@@ -129,7 +129,7 @@ RC.worldParts.street = function (W) {
       var base = new THREE.Matrix4().makeRotationY(prot);
       base.setPosition(px, 0, pz);
       records.push({
-        x: px, z: pz,
+        x: px, z: pz, arm: prot,
         static: base.clone().multiply(parts['streetlight-static'].matrix),
         lamp: base.clone().multiply(parts['streetlight-lamp'].matrix),
         pool: base.clone().multiply(parts['lampPool'].matrix)
@@ -254,7 +254,7 @@ RC.worldParts.street = function (W) {
         pushStreetInstance(batch.static, record.static);
         pushStreetInstance(batch.lamp, record.lamp);
       }
-      if (streetPartVisible(batch, batch.pool, record.pool)) {
+      if (!record.down && streetPartVisible(batch, batch.pool, record.pool)) {
         pushStreetInstance(batch.pool, record.pool);
       }
     }
@@ -271,6 +271,7 @@ RC.worldParts.street = function (W) {
     var light = 0;
     var records = streetlightBatch.records;
     for (var i = 0; i < records.length; i++) {
+      if (records[i].down) continue;
       // The ground pool's local X and Y axes span its 26 by 44 m ellipse.
       var m = records[i].pool.elements;
       var dx = x - m[12], dz = z - m[14];
@@ -282,7 +283,48 @@ RC.worldParts.street = function (W) {
     return light;
   }
 
+  /* knockdown.js: the pole standing at x, z goes over. Returns how to turn
+     it about its base, or null. */
+  function tipPole(x, z) {
+    var batch = streetlightBatch;
+    var r = batch && batch.records.find(function (p) {
+      return !p.down && Math.hypot(p.x - x, p.z - z) < 0.6;
+    });
+    if (!r) return null;
+    r.down = { static: r.static.clone(), lamp: r.lamp.clone() };
+    standingPoles();
+    var base = new THREE.Vector3(r.x, 0, r.z);
+    function turnIt(q) {
+      var m = new THREE.Matrix4().makeTranslation(base.x, 0, base.z)
+        .multiply(new THREE.Matrix4().makeRotationFromQuaternion(q))
+        .multiply(new THREE.Matrix4().makeTranslation(-base.x, 0, -base.z));
+      r.static.copy(m).multiply(r.down.static);
+      r.lamp.copy(m).multiply(r.down.lamp);
+    }
+    turnIt.arm = r.arm;
+    return turnIt;
+  }
+
+  function standingPoles() {
+    streetlightBatch.group.userData.poles = streetlightBatch.records.filter(function (r) {
+      return !r.down;
+    }).map(function (r) { return { x: r.x, z: r.z }; });
+  }
+
+  function standPoles() {
+    if (!streetlightBatch) return;
+    streetlightBatch.records.forEach(function (r) {
+      if (!r.down) return;
+      r.static.copy(r.down.static);
+      r.lamp.copy(r.down.lamp);
+      r.down = null;
+    });
+    standingPoles();
+  }
+
   return {
+    tipPole: tipPole,
+    standPoles: standPoles,
     lampExposure: lampExposure,
     buildGuardrails: buildGuardrails,
     buildGantries: buildGantries,

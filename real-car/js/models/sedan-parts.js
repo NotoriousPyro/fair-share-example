@@ -277,6 +277,10 @@ RC.models.sedanParts = (function () {
        windscreen and roof on the body. */
     var header = fire ? 2.28 : ambulance ? 1.86 : van ? 1.57 : cruiser ? 1.36 : 1.34;
     var rake = fire ? 0.12 : ambulance ? 0.42 : van ? 1.04 : 1.42;
+    var own = car.userData.panels;       /* a body with its own shape */
+    if (own) {
+      front = own.front; back = own.back; belt = own.belt; header = own.header; rake = own.rake;
+    }
     var width = car.userData.size.x / 2;
     function sideDoor(side) {
       return { hinge: [side * width, belt, front], planes: [
@@ -291,6 +295,8 @@ RC.models.sedanParts = (function () {
     var nose = fire ? -3.13 : ambulance ? -2.12 : -1.86;
     var cowl = fire ? -3.12 : ambulance ? -1.72 : -1.04;
     var rear = fire ? 3.14 : ambulance ? 2.4 : van ? 2.12 : 1.64;
+    var deck = cab || van ? 0.55 : 0.87;
+    if (own) { nose = own.nose; cowl = own.cowl; rear = own.rear; deck = own.deck; }
     return {
       doorLeft: sideDoor(-1), doorRight: sideDoor(1),
       bumper: { hinge: [0, 0.48, nose], planes: [
@@ -306,7 +312,7 @@ RC.models.sedanParts = (function () {
       ] },
       trunk: { hinge: [0, cab ? 2 : van ? 1.5 : 1, rear], planes: [
         function (p) { return p[2] - rear; },
-        function (p) { return p[1] - (cab || van ? 0.55 : 0.87); },
+        function (p) { return p[1] - deck; },
         function (p) { return (cab ? 2.1 : 1.55) - p[1]; },
         function (p) { return 0.64 - p[0]; },
         function (p) { return 0.64 + p[0]; }
@@ -324,7 +330,8 @@ RC.models.sedanParts = (function () {
     if (car.name !== 'ambulance' && car.name !== 'fire-truck') {
       var cabin = fittings.clone();
       cabin.position.y = 0.72;
-      cabin.scale.z = 1.06;
+      cabin.scale.z = car.userData.cabinZ || 1.06;
+      cabin.scale.y = car.userData.roof || 1;
       model.add(cabin);
     }
     skins(model).forEach(function (mesh) {

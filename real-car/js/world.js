@@ -537,6 +537,8 @@ RC.world = (function () {
     pointAt: pointAt,
     lightState: signals.lightState,
     lampExposure: street.lampExposure,
+    tipPole: function (x, z) { return street.tipPole(x, z) || signals.tipPole(x, z); },
+    standPoles: function () { street.standPoles(); signals.standPoles(); },
     stopLineDist: markings.stopLineDist,
     /* Re-runs the distance culling from the current camera. Exported so
        the app's play-view warm-up can cull from the play pose before it
