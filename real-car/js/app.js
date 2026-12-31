@@ -360,6 +360,7 @@ RC.app = (function () {
     if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') RC.pedestrians.reset();
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
+    RC.satnav.stop();
     RC.camera.setMode(save.cameraMode);
     RC.camera.snap(RC.car.state);
     if (!playViewWarmed) RC.arrest.warmUp(RC.camera.camera);
@@ -463,6 +464,7 @@ RC.app = (function () {
       RC.arrest.update(dt);
       if (state === 'busted') return;
       RC.missions.update(dt, RC.car.state);
+      RC.satnav.update(dt);
       RC.hud.update(RC.car.state);
       RC.audio.engine(RC.car.state.rpm);
     } else if (state === 'intro') {
