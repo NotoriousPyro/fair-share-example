@@ -163,11 +163,46 @@ RC.fire = (function () {
     return sun.intensity <= duskIntensity;
   }
 
-  function addParticle(fire, kind, mesh, p) {
+  function addParticle(fire, kind, i, p) {
     p.kind = kind;
-    p.mesh = mesh;
+    p.i = i;
+    p.mesh = null;
     fire.parts.push(p);
-    fire.group.add(mesh);
+  }
+
+  /* made on first use, so a lower setting allocates none it does not show */
+  function particleMesh(fire, p) {
+    var mat = new THREE.MeshBasicMaterial({
+      map: p.kind === 'flame' ? flameTex : smokeTex,
+      color: p.color,
+      transparent: true,
+      depthWrite: false,
+      blending: p.kind === 'flame' ? THREE.AdditiveBlending : THREE.NormalBlending,
+      side: THREE.DoubleSide
+    });
+    p.mesh = new THREE.Mesh(geo, mat);
+    fire.group.add(p.mesh);
+  }
+
+  /* With particles off a burning place still shows three still flames. */
+  function stepParts(fire) {
+    var q = RC.effectsQuality, off = q && !q.particles;
+    var flames = off ? 3 : q ? q.count(fire.flames) : fire.flames;
+    var smoke = q ? q.count(24) : 24;
+    for (var n = 0; n < fire.parts.length; n++) {
+      var p = fire.parts[n];
+      if (p.i >= (p.kind === 'flame' ? flames : smoke)) {
+        if (p.mesh) p.mesh.visible = false;
+        continue;
+      }
+      if (!p.mesh) particleMesh(fire, p);
+      p.mesh.visible = true;
+      if (!off) { stepParticle(fire, p); continue; }
+      p.mesh.position.set((p.i - 1) * p.s0 * 0.3, p.s0 * 0.5, 0);
+      p.mesh.scale.set(p.s0, p.s0 * 1.3, 1);
+      p.mesh.material.opacity = 0.7;
+      if (camera) p.mesh.quaternion.copy(camera.quaternion);
+    }
   }
 
   function makeFire(x, z, size) {
@@ -183,21 +218,13 @@ RC.fire = (function () {
     };
     fire.group.position.set(x, 0, z);
 
-    var flameCount = 44 + Math.min(16, Math.round(s * 2));
+    var flameCount = fire.flames = 44 + Math.min(16, Math.round(s * 2));
     for (var i = 0; i < flameCount; i++) {
       var a = rnd() * TAU;
       var rad = R * Math.sqrt(rnd());
-      var mat = new THREE.MeshBasicMaterial({
-        map: flameTex,
-        color: FLAME_TINTS[Math.floor(rnd() * FLAME_TINTS.length)],
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide
-      });
-      var mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(Math.cos(a) * rad, 0.35, Math.sin(a) * rad);
-      addParticle(fire, 'flame', mesh, {
+      var color = FLAME_TINTS[Math.floor(rnd() * FLAME_TINTS.length)];
+      addParticle(fire, 'flame', i, {
+        color: color,
         ox: Math.cos(a) * rad,
         oz: Math.sin(a) * rad,
         phase: Math.pow(rnd(), 1.4),
@@ -210,15 +237,9 @@ RC.fire = (function () {
     for (var j = 0; j < 24; j++) {
       var sa = rnd() * TAU;
       var srad = R * 0.6 * Math.sqrt(rnd());
-      var smat = new THREE.MeshBasicMaterial({
-        map: smokeTex,
-        color: SMOKE_TINTS[Math.floor(rnd() * SMOKE_TINTS.length)],
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide
-      });
-      var smesh = new THREE.Mesh(geo, smat);
-      addParticle(fire, 'smoke', smesh, {
+      var tint = SMOKE_TINTS[Math.floor(rnd() * SMOKE_TINTS.length)];
+      addParticle(fire, 'smoke', j, {
+        color: tint,
         ox: Math.cos(sa) * srad,
         oz: Math.sin(sa) * srad,
         phase: rnd(),
@@ -331,7 +352,7 @@ RC.fire = (function () {
     for (var f = 0; f < fires.length; f++) {
       var fire = fires[f];
       fire.time += dt;
-      for (var p = 0; p < fire.parts.length; p++) stepParticle(fire, fire.parts[p]);
+      stepParts(fire);
       stepLight(fire);
     }
     for (var k = fading.length - 1; k >= 0; k--) {
@@ -386,7 +407,7 @@ RC.fire = (function () {
   function disposeFire(fire) {
     if (scene) scene.remove(fire.group);
     for (var p = 0; p < fire.parts.length; p++) {
-      fire.parts[p].mesh.material.dispose();
+      if (fire.parts[p].mesh) fire.parts[p].mesh.material.dispose();
     }
   }
 
