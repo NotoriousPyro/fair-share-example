@@ -1,6 +1,6 @@
 /* Real Car — js/models/landmark-damage.js: how the hospital and the airport
- * take a blow. The terminal is an ordinary small building. The others are
- * too big, or too round, to come down like a house: they keep standing.
+ * take a blow. They are too big, or too round, to come down like a house,
+ * and a house's furnished rooms do not belong in them: they keep standing.
  *
  * RC.models.landmarkDamage.holds(name)    'facade': glass breaks and the
  *     wall sheds where struck; 'glass': only glass breaks; null otherwise
@@ -11,7 +11,8 @@ RC.models = RC.models || {};
 RC.models.landmarkDamage = (function () {
   'use strict';
 
-  var HOLDS = { hospital: 'facade', airportHangar: 'facade', 'control-tower': 'glass' };
+  var HOLDS = { hospital: 'facade', airportHangar: 'facade', 'airport-terminal': 'facade',
+    'control-tower': 'glass' };
 
   function pane(x, y, z, nx, nz, w, h) {
     return { x: x, y: y, z: z, nx: nx, nz: nz, w: w, h: h, clear: false };

@@ -1,5 +1,5 @@
 /* node --test real-car/test/*.test.js — the hospital and the airport break
- * where struck; only the small terminal comes down like a house. */
+ * where struck, and keep standing. */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
@@ -45,10 +45,12 @@ for (const [name, make, at] of [
   });
 }
 
-test('the terminal takes a blast as other buildings do', () => {
+test('the terminal breaks where struck and never comes down into bedrooms', () => {
   const t = town(), body = t.RC.models.airport.terminal();
   t.scene.add(body);
   assert.ok(t.RC.buildingDamage.covers(body));
-  t.RC.buildingDamage.blast({ x: -13, y: 1, z: -5 }, 8, 1000);
+  t.RC.buildingDamage.blast({ x: -13, y: 1, z: -5 }, 8, 400000);
   assert.ok(t.glass() > 0);
+  assert.ok(!t.RC.buildingDamage.fallen(body));
+  assert.strictEqual(t.RC.buildingDamage.footprint(body), null);
 });
