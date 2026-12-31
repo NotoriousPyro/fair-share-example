@@ -339,9 +339,43 @@ RC.camera = (function () {
     if (there < here - 0.5) { side = -side; here = there; }
     return here === Infinity ? 0 : side * here;
   }
+  /* How far out the camera may stand in a room, on the bearing `angle`:
+     short of the walls, and of tall furniture as seen from over him. */
+  function roomClear(pos, angle, d) {
+    var x = Math.sin(angle), z = Math.cos(angle);
+    var clear = RC.homes.cameraRoom(pos, x, z, d + 0.2) - 0.2;
+    if (!RC.interiorView) return clear;
+    var head = new THREE.Vector3(pos.x, (RC.homes.floorAt(pos.x, pos.z) || 0) + HEAD, pos.z);
+    var to = new THREE.Vector3(pos.x + x * d, pos.y + chaseHeight(), pos.z + z * d);
+    return Math.min(clear, RC.interiorView.clear(head, to));
+  }
+
+  var HEAD = 1.5, VIEW_ROOM = 1.1;
+  /* With a cupboard or a door close behind him the camera stands aside to
+     the nearest bearing with room, staying on the side it is on unless the
+     other is much nearer; with none, to the one with the most room. */
+  function besideFurniture(pos) {
+    var d = chaseDistance() + (ROOM_DIST - chaseDistance()) * roomShare();
+    var most = roomClear(pos, camAngle, d), best = 0;
+    if (most >= VIEW_ROOM) return 0;
+    var side = doorSwing < 0 ? -1 : 1, here = Infinity, there = Infinity;
+    for (var off = 0.15; off <= Math.PI && here === Infinity; off += 0.15) {
+      [side, -side].forEach(function (s) {
+        var room = roomClear(pos, camAngle + s * off, d);
+        if (room >= VIEW_ROOM) {
+          if (s === side) here = Math.min(here, off);
+          else there = Math.min(there, off);
+        } else if (room > most + 0.1) { most = room; best = s * off; }
+      });
+    }
+    if (there < here - 0.5) return -side * there;
+    return here === Infinity ? best : side * here;
+  }
+
   function besideDoor(pos, dt) {
     var want = 0;
-    if (inDoorway() === 0 || (!indoors() && atRanch(pos))) want = besideWall(pos);
+    if (indoors() && inDoorway() === 0) want = aiming ? 0 : besideFurniture(pos);
+    else if (inDoorway() === 0 || (!indoors() && atRanch(pos))) want = besideWall(pos);
     else {
       var side = doorSwing < 0 ? -1 : 1, best = 0;
       for (var i = 0; i <= 24; i++) {
@@ -489,8 +523,9 @@ RC.camera = (function () {
          through all the furniture */
       if (indoors()) d += (ROOM_DIST - d) * roomShare();
       d -= Math.max(0, d - DOOR_DIST) * inDoorway();
-      var clear = RC.homes.cameraRoom(carState.pos, Math.sin(camAngleNow),
-        Math.cos(camAngleNow), d + 0.2) - 0.2;
+      var clear = indoors() ? roomClear(carState.pos, camAngleNow, d) :
+        RC.homes.cameraRoom(carState.pos, Math.sin(camAngleNow),
+          Math.cos(camAngleNow), d + 0.2) - 0.2;
       if (indoors() || clear < d) return Math.max(indoors() ? 0.08 : 0.35, clear);
     }
     if (!raycaster || !rayCandidates || !rayCandidates.length) return d;
@@ -859,6 +894,11 @@ RC.camera = (function () {
     if (aiming && !wasAiming) {
       /* entering aim: the aim starts along the current view direction */
       aimYaw = camAngle === null ? carState.heading : camAngle;
+      /* also where the camera has stood aside from a cupboard */
+      if (onFoot() && indoors()) {
+        aimYaw += doorSwing;
+        doorSwing = 0;
+      }
       aimPitch = lookPitch;
     }
     /* no recenter while aiming: the drag turns the aim and it holds */
