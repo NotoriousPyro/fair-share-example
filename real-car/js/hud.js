@@ -542,7 +542,7 @@ RC.hud = (function () {
 
     phoneSection = el('section', 'controls-section');
     phoneSection.appendChild(el('h2', '', 'Phone'));
-    phoneSection.appendChild(controlRow('Navigation', 'Tap the minimap'));
+    phoneSection.appendChild(controlRow('Navigation', 'Tap the map to enlarge it, then Plan a trip'));
     phoneSection.appendChild(controlRow('Steer', 'Left and Right buttons'));
     phoneSection.appendChild(controlRow('Drive', 'Gas pedal'));
     phoneSection.appendChild(controlRow('Brake / reverse', 'Brake pedal'));
@@ -563,7 +563,7 @@ RC.hud = (function () {
 
     computerSection = el('section', 'controls-section');
     computerSection.appendChild(el('h2', '', 'Computer'));
-    computerSection.appendChild(controlRow('Navigation', 'N or click the minimap'));
+    computerSection.appendChild(controlRow('Navigation', 'N, or click the map to enlarge it'));
     computerSection.appendChild(controlRow('Drive', 'W or Up arrow'));
     computerSection.appendChild(controlRow('Steer', 'A / D or Left / Right arrow'));
     computerSection.appendChild(controlRow('Brake / reverse', 'S or Down arrow'));
@@ -1281,6 +1281,7 @@ RC.hud = (function () {
       var pauseKeys = RC.data.inputMap.keys.pause;
       if (pauseKeys.indexOf(event.code) === -1 || event.repeat) return;
       var state = RC.app.getState();
+      if (event.code === 'Escape' && state === 'play' && RC.camera.freesMouse()) return;
       if (state === 'play' || state === 'intro' || state === 'pause') {
         event.preventDefault();
         togglePause();
@@ -1678,8 +1679,10 @@ RC.hud = (function () {
     }
     if (foot) {
       // Above Guard in portrait, below it when Punch fills that space.
-      reloadBtn.style.left = '76%';
-      reloadBtn.style.top = window.innerHeight > window.innerWidth ? '58%' : '86%';
+      var tall = window.innerHeight > window.innerWidth;
+      /* lying on its side, clear of the Fists / Pistol switch in the corner */
+      reloadBtn.style.left = tall ? '76%' : '64%';
+      reloadBtn.style.top = tall ? '58%' : '86%';
       reloadBtn.style.width = '20%';
       reloadBtn.style.height = '12%';
       reloadBtn.style.fontSize = '16px';

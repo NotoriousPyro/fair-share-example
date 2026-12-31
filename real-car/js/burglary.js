@@ -183,7 +183,8 @@ RC.burglary = (function () {
     if (!home) return '';
     var alarm = alarms[home.id], t = target();
     if (alarm) lines.push(alarm.ringing ? 'Alarm! Get out' : 'Alarm rings in ' + Math.ceil(alarm.left) + ' s');
-    if (t) lines.push((RC.player.touch() ? 'Tap Take: ' : 'Press E to take: ') + t.valuable.name);
+    if (t) lines.push((RC.player.touch() && !document.body.classList.contains('keys-play') ?
+      '' : 'Press E to take: ') + t.valuable.name);
     return lines.join('\n');
   }
 

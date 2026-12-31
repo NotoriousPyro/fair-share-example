@@ -32,6 +32,7 @@ window.addEventListener('DOMContentLoaded', function () {
   var open = button('btn-settings', 'Settings', function () {
     menu.style.display = 'none';
     panel.style.display = 'flex';
+    syncAim();                 /* New game or another tab may have written */
     toggle.focus();
   });
   menu.classList.add('controls-box');
@@ -64,6 +65,35 @@ window.addEventListener('DOMContentLoaded', function () {
   toggle.style.textAlign = 'left';
   toggle.appendChild(status);
   panel.appendChild(toggle);
+
+  /* How he aims on foot; the camera reads RC.save.load().aimView. */
+  var aim = document.createElement('div');
+  aim.id = 'aim-view';
+  aim.setAttribute('role', 'group');
+  aim.setAttribute('aria-labelledby', 'aim-view-label');
+  var label = document.createElement('div');
+  label.id = 'aim-view-label';
+  label.textContent = 'Aim view';
+  aim.appendChild(label);
+  var views = [['first', 'First person'], ['shoulder', 'Over shoulder']].map(function (v) {
+    var b = button('btn-aim-' + v[0], v[1], function () {
+      save.aimView = v[0];
+      RC.save.save();
+      syncAim();
+    });
+    aim.appendChild(b);
+    return { value: v[0], button: b };
+  });
+  panel.appendChild(aim);
+
+  function syncAim() {
+    var chosen = save.aimView === 'shoulder' ? 'shoulder' : 'first';
+    views.forEach(function (v) {
+      var on = v.value === chosen;
+      v.button.setAttribute('aria-pressed', String(on));
+      v.button.classList.toggle('secondary', !on);
+    });
+  }
   var close = button('btn-settings-back', 'Back', back);
   close.className = 'big-btn';
   panel.appendChild(close);

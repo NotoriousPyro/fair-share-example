@@ -396,8 +396,23 @@ RC.models.characters = (function () {
     x = n ? x / n : side * 0.1;
     z = n ? z / n : 0.03;
     if (!(heel > toe)) { toe = z - 0.16; heel = z + 0.06; }
+    /* The shoes have rigid toes. Rolling around the ball alone drives
+       the toe through the street. Sample the supporting edge once per
+       mesh, then integrate the rolling radius for no-slip travel. */
+    var roll = [0], lift = [0], step = 0.075, h = H * 0.05;
+    for (var j = 1; j <= 16; j++) {
+      var angle = j * step, c = Math.cos(angle), s = Math.sin(angle);
+      var radius = 0;
+      for (var k = 0; k < pos.count; k++) {
+        var dy = pos.getY(k) - minY;
+        if (dy > 0.075 * H || pos.getX(k) * side <= 0) continue;
+        radius = Math.max(radius, (h - dy) * c - (pos.getZ(k) - z) * s);
+      }
+      lift.push(radius - h);
+      roll.push(roll[j - 1] - step * (h + (lift[j] + lift[j - 1]) / 2));
+    }
     return { x: x, y: minY + 0.05 * H, z: z,
-      sole: { height: 0.05 * H, heel: heel - z, ball: toe + 0.28 * (heel - toe) - z } };
+      sole: { step: step, lift: lift, roll: roll, height: h, heel: heel - z, ball: toe + 0.28 * (heel - toe) - z } };
   }
 
   /* How much of each corner the arm holds. */

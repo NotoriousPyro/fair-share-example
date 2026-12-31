@@ -141,6 +141,7 @@ RC.satnavGuidance = (function () {
     cross.title = button;
     if (spoken !== words) put(say, spoken = words);
     strip.hidden = false;
+    strip.style.visibility = document.body.classList.contains('map-open') ? 'hidden' : '';
     /* the mission text above it can be one line or three, or none */
     var pill = document.getElementById('objective');
     if (pill) shorten(pill, short);
@@ -164,9 +165,14 @@ RC.satnavGuidance = (function () {
       /* the lowest screens: over the far end of the map */
       if (row.height && top + strip.offsetHeight > row.top) {
         top = Math.round(Math.max(map.top, box ? box.bottom + 4 : 0));
-        left = Math.round(map.left) + 'px';
+        left = Math.round(map.right + 6) + 'px';
       }
     }
+    /* speed and gear stand under the map on some phones */
+    var dash = document.querySelector('.dash').getBoundingClientRect();
+    var own = strip.getBoundingClientRect();
+    if (top && dash.height && dash.left < own.right && dash.right > own.left &&
+        dash.top < top + own.height && dash.bottom > top) top = Math.ceil(dash.bottom + 6);
     strip.style.left = left;
     strip.style.top = top ? top + 'px' : '';
     if (!short) {
