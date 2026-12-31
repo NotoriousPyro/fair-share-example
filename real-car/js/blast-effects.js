@@ -44,6 +44,8 @@ RC.blast = (function () {
     scene.updateMatrixWorld();
     scene.traverse(function (o) {
       if (!damage.covers(o) || !o.userData.size) return;
+      /* a house's levels of detail are the house, not others in its way */
+      for (var up = o.parent; up; up = up.parent) if (damage.covers(up)) return;
       var size = o.userData.size;
       var boxes = damage.footprint(o) || [{ x: 0, z: 0, hx: size.x / 2, hz: size.z / 2 }];
       var at = o.getWorldPosition(new THREE.Vector3());
@@ -415,6 +417,10 @@ RC.blast = (function () {
     if (!(point.y > -1e9)) at.y = RC.car.groundHeight(at.x, at.z);
     at.y = Math.max(at.y, RC.car.groundHeight(at.x, at.z) + 0.8);
     var chain = opts.chain || { owner: opts.owner || null };
+    if (opts.kind === 'warhead' && chain.owner === 'player' && !chain.escalated && RC.police) {
+      chain.escalated = true;
+      RC.police.exceptional('warhead', at);
+    }
     var own = !!opts.source;
     show(at, kind, own);
     sensed(at, kind, own);

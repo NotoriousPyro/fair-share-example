@@ -2985,7 +2985,12 @@ RC.car = (function () {
       RC.camera.setMode('chase');
       e.root.visible = true;
       RC.vehicleEntry.cancel();
-      RC.app.die(position);
+      if (RC.cheats && RC.cheats.invincible) {
+        var clear = RC.cheats.escape(position, state.heading, halfLength(e.root) + 1);
+        if (RC.arrest.active) RC.arrest.clear();
+        RC.player.exit(1, null, clear);
+        RC.audio.engine(0);
+      } else RC.app.die(position);
       RC.audio.horn(false);
       RC.audio.siren();
     }
@@ -3404,6 +3409,7 @@ RC.car = (function () {
   }
 
   var api = {
+    paintedWindow: paintedWindow,
     init: init,
     reset: reset,
     update: update,
