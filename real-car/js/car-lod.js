@@ -691,6 +691,7 @@ RC.carLod = (function () {
       }
     }
     addSirenLamps(entry.group, full, mesh);
+    if (RC.emergency && RC.emergency.addTwinLights) RC.emergency.addTwinLights(entry.group, mesh);
     entry.full = full;
     entry.twin = mesh;
     entry.far = false;
