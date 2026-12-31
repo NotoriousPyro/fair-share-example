@@ -1676,10 +1676,15 @@ RC.pedestrians = (function () {
      kerb, looks at the player's car and waves. Fear ends every task. */
   var HURRY = 1.7;           /* m/s, to a car that waits */
 
-  function stepTask(w, dt) {
-    var k = w.task, to = k.pts && k.pts[k.seg];
+  function stepTask(w, dt, escape) {
+    var k = escape || w.task, to = k.pts && k.pts[k.seg];
     if (!to) {
-      if (k.join) { w.task = null; switchTo(w, k.join); return; }
+      if (k.join) {
+        if (escape) w.escape = null;
+        else w.task = null;
+        switchTo(w, k.join);
+        return;
+      }
       standStill(w, dt);
       var car = playerPos();
       if (car) easeYaw(w, w.root.rotation.y, Math.atan2(w.x - car.x, w.z - car.z), dt * 5);
@@ -1689,7 +1694,7 @@ RC.pedestrians = (function () {
       }
       return;
     }
-    var dx = to.x - w.x, dz = to.z - w.z, d = Math.hypot(dx, dz), step = HURRY * dt;
+    var dx = to.x - w.x, dz = to.z - w.z, d = Math.hypot(dx, dz), step = (escape ? RUN_SPEED : HURRY) * dt;
     if (d <= step) { w.x = to.x; w.z = to.z; k.seg++; } else { w.x += dx / d * step; w.z += dz / d * step; }
     if (d > 0.01) easeYaw(w, w.root.rotation.y, Math.atan2(-dx, -dz), dt * 8);
     w.groundY = surfaceY(w.x, w.z);
@@ -1728,7 +1733,7 @@ RC.pedestrians = (function () {
   function hail(test) {
     var pp = playerPos(), best = null, near = Infinity;
     walkers.forEach(function (w) {
-      if (w.down || w.dead || (w.balance && w.balance.owns) || w.officer || !w.rig || w.task || w.transition || w.exit || w.bailout ||
+      if (w.down || w.dead || (w.balance && w.balance.owns) || w.officer || !w.rig || w.task || w.escape || w.transition || w.exit || w.bailout ||
           w.wary || w.threat || time < w.fleeUntil || surfaceY(w.x, w.z) < SIDEWALK_Y * 0.5 ||
           (w.route.class !== 'street' && w.route.class !== 'arterial') || !test(w.x, w.z)) return;
       var d = dist2(w.x, w.z, pp.x, pp.z);
@@ -1864,6 +1869,11 @@ RC.pedestrians = (function () {
         w.groundY + bob(w) * settle, w.z);
       stepFeet(w, dt);
       w.age += dt;
+      return;
+    }
+    if (w.escape) {
+      if (w.escape.wait) standStill(w, dt);
+      else stepTask(w, dt, w.escape);
       return;
     }
     if (w.task) {
@@ -2655,6 +2665,7 @@ RC.pedestrians = (function () {
     if (!RC.player || RC.player.state.mode !== 'foot' || RC.player.down ||
         (RC.homes && RC.homes.active)) foot = null;
     watchAim(weapons);
+    RC.crewEscape.update(dt, walkers, nearestPath);
 
     /* move, then despawn beyond the live fog distance; at the cap,
      * recycle those far behind first, then the farthest, only while
@@ -2719,6 +2730,7 @@ RC.pedestrians = (function () {
   }
 
   function reset() {
+    RC.crewEscape.stop();
     for (var i = walkers.length - 1; i >= 0; i--) {
       removeWalker(i);
     }

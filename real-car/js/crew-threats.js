@@ -50,5 +50,6 @@ RC.crewThreats = (function () {
   }
 
   return { record: record, query: query, get latest() { return latest; },
+    since: function (id) { return shots.filter(function (shot) { return shot.id > id; }); },
     clear: function () { shots.length = 0; } };
 })();
