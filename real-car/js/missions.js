@@ -448,51 +448,18 @@ RC.missions = (function () {
     refreshMarkers();
   }
 
-  /* ---------- card 5: standalone vignette ---------- */
+  /* ---------- card 5: the arrival ---------- */
 
-  function vignetteData() {
-    var scenes = RC.data && RC.data.introScenes;
-    return scenes && scenes[4] ? scenes[4] : null;
-  }
-
-  function buildVignetteProp(p) {
-    var parts = String(p.model).split('.');
-    var coll = RC.models && RC.models[parts[0]];
-    var fn = coll && coll[parts[1]];
-    if (typeof fn !== 'function') return null;
-    var obj = p.variant !== undefined ? fn(p.variant) : fn();
-    if (!obj) return null;
-    obj.position.set(p.x, 0, p.z);
-    obj.rotation.y = p.rotationY || 0;
-    return obj;
-  }
-
-  /* The sky of the current time of day: the sun and ambient light on card
-     5 are the live ones, so a daylight sky would not fit after dark. */
-  function currentSky() {
-    var atmo = RC.data && RC.data.atmosphere;
-    var dc = RC.daycycle;
-    if (!atmo || !dc || typeof dc.stateAt !== 'function' ||
-        typeof dc.time !== 'function') return null;
-    var name = dc.stateAt(dc.time()).name;
-    var preset = name === 'night' ? atmo.night : name === 'evening' ? atmo.dusk : atmo;
-    return (preset && preset.sky) || null;
-  }
-
-  /* Card 5 shows as its own isolated scene: every non-light child of
-     the core scene is hidden, a vignette camera built from the data
-     looks at the hospital prop on the vignette's own ground, and the
-     app is put in the intro state so nothing in the live world updates
-     underneath. Dismissed by input (click, tap, Space, Enter). */
+  /* Card 5 shows the arrival where it happens: his car at the entrance in
+     the town, and Dad carried in by two paramedics. The app is put in the
+     intro state so nothing in the live world updates underneath.
+     Dismissed by input (click, tap, Space, Enter). */
   function showCard5() {
     if (card5 || !scene || typeof THREE === 'undefined' ||
         typeof document === 'undefined') return;
-    var d = vignetteData();
-    if (!d || !d.camera || !d.camera.pos || !d.camera.target) return;
-    var st = {
-      vigGroup: null, vigCamera: null, savedCamera: null,
-      hidden: [], cardEl: null, listeners: []
-    };
+    var door = RC.minimap3d.destinations().filter(function (d) { return d.id === 'hospital'; })[0];
+    if (!door) return;
+    var st = { cot: null, crew: null, vigCamera: null, savedCamera: null, cardEl: null, listeners: [] };
     card5 = st;
 
     if (RC.app && typeof RC.app.setState === 'function') {
@@ -501,62 +468,57 @@ RC.missions = (function () {
     if (RC.hud && typeof RC.hud.show === 'function') RC.hud.show(false);
     refreshMarkers();
 
-    var kids = scene.children.slice();
-    for (var i = 0; i < kids.length; i++) {
-      var c = kids[i];
-      if (c.isLight) continue;
-      st.hidden.push({ obj: c, visible: c.visible });
-      c.visible = false;
+    /* out from the entrance, and along the front */
+    var b = RC.data.pois.hospital.building;
+    var far = Math.hypot(door.x - b.x, door.z - b.z) || 1;
+    var out = { x: (door.x - b.x) / far, z: (door.z - b.z) / far };
+    var side = { x: out.z, z: -out.x };
+    function at(o, s) {
+      return { x: door.x + out.x * o + side.x * s, z: door.z + out.z * o + side.z * s };
     }
+    /* a tall screen is narrow: there the car is in front, the cot behind */
+    var el = RC.core && RC.core.renderer && RC.core.renderer.domElement;
+    var tall = !!el && el.clientHeight > el.clientWidth;
+    var park = tall ? at(9.5, -1.6) : at(9, -3);
+    RC.car.reset({ x: park.x, y: 0, z: park.z }, Math.atan2(-side.x, -side.z));
 
-    var g = new THREE.Group();
-    g.name = 'mission-vignette';
-    var t = d.camera.target;
-    /* Sky + ground from intro.js builders (T-221): one source of
-       truth for the vignette look, so card 5 matches cards 1-4.
-       cardIndex 4 selects the asphalt hospital driveway. missions.js
-       loads before intro.js, so guard and fall back to the old flat
-       ground when the builders are not there (order-independent seam,
-       same pattern as the RC.daycycle checks in world.js). */
-    if (RC.intro && typeof RC.intro.buildSkyDome === 'function' &&
-        typeof RC.intro.buildGround === 'function') {
-      var cp = d.camera.pos;
-      g.add(RC.intro.buildSkyDome(cp.x, cp.y, cp.z, currentSky()));
-      g.add(RC.intro.buildGround(t.x, t.z, 4));
-    } else {
-      var ground = new THREE.Mesh(
-        new THREE.PlaneGeometry(400, 400),
-        new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 1 })
-      );
-      ground.rotation.x = -Math.PI / 2;
-      ground.position.set(t.x, 0, t.z);
-      ground.receiveShadow = true;
-      g.add(ground);
+    var bed = tall ? at(5, 3) : at(6, 4.5);
+    st.cot = RC.models.patientStretcher.create('dad');
+    st.cot.root.position.set(bed.x, RC.car.groundHeight(bed.x, bed.z), bed.z);
+    st.cot.root.rotation.y = Math.atan2(out.x, out.z);     /* head first to the door */
+    st.crew = RC.models.ambulanceCrew.create(st.cot);
+    scene.add(st.cot.root, st.crew.root);
+    st.cot.transfer(1);
+    var inside = tall ? at(3, 0.5) : at(3.5, 1), i;
+    /* they take hold and set off, then hold the picture */
+    for (i = 0; i < 235; i++) {
+      st.crew.wheelTo(i < 200 ? bed.x : inside.x, i < 200 ? bed.z : inside.z, 1 / 30);
+      st.crew.update(1 / 30);
     }
-    var props = d.props || [];
-    for (var k = 0; k < props.length; k++) {
-      var obj = buildVignetteProp(props[k]);
-      if (obj) g.add(obj);
-    }
-    scene.add(g);
-    st.vigGroup = g;
 
     var renderer = RC.core && RC.core.renderer;
-    var w = renderer && renderer.domElement ? renderer.domElement.clientWidth : window.innerWidth;
-    var h = renderer && renderer.domElement ? renderer.domElement.clientHeight : window.innerHeight;
-    st.vigCamera = new THREE.PerspectiveCamera(62, (w || 1) / (h || 1), 0.1, 700);
-    st.vigCamera.position.set(d.camera.pos.x, d.camera.pos.y, d.camera.pos.z);
-    st.vigCamera.lookAt(t.x, t.y, t.z);
+    function aspect() {
+      var el = renderer && renderer.domElement;
+      return ((el && el.clientWidth) || window.innerWidth || 1) /
+        ((el && el.clientHeight) || window.innerHeight || 1);
+    }
+    st.vigCamera = new THREE.PerspectiveCamera(50, aspect(), 0.1, 700);
+    function frame() {
+      /* further back on a tall screen, so that car and cot both fit */
+      var narrow = st.vigCamera.aspect < 1;
+      var look = narrow ? at(6, 0) : at(5.5, -0.1), from = narrow ? at(21, 2) : at(14, 3.2);
+      st.vigCamera.position.set(from.x, narrow ? 4.6 : 3.4, from.z);
+      st.vigCamera.lookAt(look.x, narrow ? 0.4 : 1, look.z);
+      st.vigCamera.updateProjectionMatrix();
+    }
+    frame();
     st.savedCamera = RC.camera ? RC.camera.camera : null;
     if (RC.camera) RC.camera.camera = st.vigCamera;
     if (RC.core && typeof RC.core.onResize === 'function') {
       RC.core.onResize(function () {
         if (!card5 || !card5.vigCamera) return;
-        var r = RC.core.renderer;
-        var cw = r && r.domElement ? r.domElement.clientWidth : window.innerWidth;
-        var ch = r && r.domElement ? r.domElement.clientHeight : window.innerHeight;
-        card5.vigCamera.aspect = (cw || 1) / (ch || 1);
-        card5.vigCamera.updateProjectionMatrix();
+        card5.vigCamera.aspect = aspect();
+        frame();
       });
     }
 
@@ -616,19 +578,8 @@ RC.missions = (function () {
     if (st.cardEl && st.cardEl.parentNode) {
       st.cardEl.parentNode.removeChild(st.cardEl);
     }
-    if (st.vigGroup) {
-      st.vigGroup.traverse(function (o) {
-        if (o.geometry && o.geometry.dispose) o.geometry.dispose();
-        if (o.material) {
-          var mats = Array.isArray(o.material) ? o.material : [o.material];
-          mats.forEach(function (m) { if (m && m.dispose) m.dispose(); });
-        }
-      });
-      if (st.vigGroup.parent) st.vigGroup.parent.remove(st.vigGroup);
-    }
-    for (var j = 0; j < st.hidden.length; j++) {
-      st.hidden[j].obj.visible = st.hidden[j].visible;
-    }
+    st.crew.dispose();
+    st.cot.dispose();
     if (RC.camera && st.savedCamera) RC.camera.camera = st.savedCamera;
   }
 
