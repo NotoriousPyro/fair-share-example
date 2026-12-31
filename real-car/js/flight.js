@@ -2,7 +2,10 @@
  * airport, and the two that pass over the town.
  *
  * RC.flight = { active(), update(dt), ambient(dt), quiet(), reset(),
- *               board(kind), destroy(craft), recover(), craft }
+ *               board(kind), destroy(craft), recover(), craft,
+ *               hurt(craft, rotorDamage, dt) }
+ * A destroyed craft is announced once as window 'rc:vehicle-destroyed'
+ * {mesh, position, cause: 'rotor' | 'crash'}.
  *
  * On foot, walk to the marked door and press E (or tap the button). Aboard,
  * one set of controls serves both: W/S power or forward and back, A/D turn,
@@ -50,6 +53,8 @@ RC.flight = (function () {
     c.yaw = c.homeYaw;
     c.speed = c.climb = c.power = c.pitch = c.roll = c.spin = 0;
     c.grounded = true;
+    c.seen = null;
+    c.lean = c.nod = c.yawRate = c.driftX = c.driftZ = 0;
     animate(c, 0);
   }
 
@@ -228,10 +233,47 @@ RC.flight = (function () {
   function stepOut() {
     var c = flying;
     if (!c || !c.grounded || Math.abs(c.speed) > 1) return false;
-    var damage = c.mesh.userData.rotorDamage;
+    /* a broken rotor stays broken, where he left it */
     leave(c);
-    if (damage && (damage.lift < 1 || damage.yaw < 1)) park(c);
     return true;
+  }
+
+  /* ---- a broken rotor ---- */
+
+  /* The blow itself, once for each: away from what was struck, the speed
+     into it gone, the airframe wrenched round and left heavy on that side. */
+  function jolt(c, d) {
+    var hit = d.last;
+    c.seen = hit;
+    var n = hit.normal, hard = Math.sqrt(hit.energy);
+    var kick = Math.min(7, hard / 60);
+    var into = (Math.sin(c.yaw) * n.x + Math.cos(c.yaw) * n.z) * c.speed;
+    if (into > 0) c.speed -= c.speed * Math.min(1, into / Math.abs(c.speed)) * Math.min(1, hard / 300);
+    c.driftX += n.x * kick;
+    c.driftZ += n.z * kick;
+    c.climb += n.y * kick;
+    var dx = hit.point.x - c.mesh.position.x, dz = hit.point.z - c.mesh.position.z;
+    var side = dx * Math.cos(c.yaw) - dz * Math.sin(c.yaw);
+    var back = dx * Math.sin(c.yaw) + dz * Math.cos(c.yaw);
+    var reach = Math.hypot(side, back) || 1;
+    c.lean = -side / reach * d.imbalance * 0.25;
+    c.nod = back / reach * d.imbalance * 0.18;
+    c.yawRate += clamp((dz * n.x - dx * n.z) / reach, -1, 1) * Math.min(1.5, hard / 250);
+  }
+
+  /* Spin, sideways slide and, with too little rotor left, the fall. */
+  function hurt(c, d, dt) {
+    if (d.last && d.last !== c.seen) jolt(c, d);
+    if (c.grounded) {
+      c.yawRate = c.driftX = c.driftZ = 0;
+      return;
+    }
+    /* without the tail rotor nothing holds the body against the engine */
+    c.yawRate = toward(c.yawRate, (1 - d.yaw) * c.spin * 2.5, 1.2 * dt);
+    c.yaw += c.yawRate * dt;
+    /* the lift leans with the airframe and drags it that way */
+    c.driftX = (c.driftX - G * c.lean * Math.cos(c.yaw) * dt) * Math.exp(-0.35 * dt);
+    c.driftZ = (c.driftZ + G * c.lean * Math.sin(c.yaw) * dt) * Math.exp(-0.35 * dt);
   }
 
   /* ---- flight ---- */
@@ -264,22 +306,25 @@ RC.flight = (function () {
       c.power = 1;
       var previousClimb = c.climb, damage = c.mesh.userData.rotorDamage;
       var up = c.spin > 0.9 && (!damage || damage.lift > 0.75);
+      if (damage) hurt(c, damage, dt);
+      var failed = damage && damage.failed;
       c.climb = toward(c.climb, up && k.up && p.y < CEILING ? 6 * (damage ? damage.lift : 1) : k.down ? -3.5 : up ? 0 : -2, 7 * dt);
       if (c.grounded && c.climb > 0.5) c.grounded = false;
       if (c.grounded) {
         c.climb = Math.max(0, c.climb);
         c.speed = c.pitch = c.roll = 0;
+      } else if (failed) {
+        /* no control left: it keeps its way, rolls over and drops */
+        c.climb = Math.max(-32, previousClimb - G * dt);
+        c.pitch = toward(c.pitch, -0.55, 0.5 * dt);
+        c.roll = toward(c.roll, c.lean > 0 ? 1.2 : -1.2, 0.8 * dt);
+        vy = c.climb;
       } else {
         var go = k.more ? 30 : k.less ? -8 : 0;
         c.speed = toward(c.speed, go, (go ? 6 : 8) * dt);
         c.yaw -= turn * 0.9 * dt;
-        if (damage) {
-          c.yaw += (1 - damage.yaw) * c.spin * 2 * dt;
-          if (damage.failed) c.climb = Math.max(-32, previousClimb - G * dt);
-        }
-        c.pitch = toward(c.pitch, k.more ? -0.16 : k.less ? 0.13 : 0, 0.3 * dt);
-        c.roll = toward(c.roll, -turn * 0.18 * Math.min(1, Math.abs(c.speed) / 12), 0.5 * dt);
-        if (damage) c.roll += damage.imbalance * 1.2 * dt * Math.sin(skyTime * 39);
+        c.pitch = toward(c.pitch, (k.more ? -0.16 : k.less ? 0.13 : 0) + c.nod, 0.3 * dt);
+        c.roll = toward(c.roll, c.lean - turn * 0.18 * Math.min(1, Math.abs(c.speed) / 12), 0.5 * dt);
         vy = c.climb;
       }
     }
@@ -288,6 +333,8 @@ RC.flight = (function () {
     p.x += -Math.sin(c.yaw) * flat * dt;
     p.z += -Math.cos(c.yaw) * flat * dt;
     p.y += vy * dt;
+    p.x += c.driftX * dt;
+    p.z += c.driftZ * dt;
     floor = ground(p);
     if (c.grounded) p.y = floor;
     else if (p.y <= floor && vy >= 0) p.y = floor;       /* just lifting off */
@@ -298,10 +345,18 @@ RC.flight = (function () {
       p.y = floor;
       if (hard) return crash(c);
       c.grounded = true;
+      c.yawRate = c.driftX = c.driftZ = 0;
       c.pitch = c.roll = c.climb = 0;
     }
-    c.mesh.rotation.set(c.pitch, c.yaw, c.roll);
+    var shake = shaking(c);
+    c.mesh.rotation.set(c.pitch + shake * 0.5, c.yaw, c.roll + shake);
     if (strikes(c)) crash(c);
+  }
+
+  /* unequal blades beat the whole airframe */
+  function shaking(c) {
+    var d = c.mesh.userData.rotorDamage;
+    return d ? d.imbalance * 0.035 * c.spin * Math.sin(skyTime * 39) : 0;
   }
 
   /* A wing, nose or tail inside something that stands. */
@@ -324,14 +379,20 @@ RC.flight = (function () {
     }
     if (c.points.some(function (point) { return hits(point, false); })) return true;
     var damage = c.mesh.userData.rotorDamage;
+    /* a falling helicopter comes down on a roof belly first */
+    if (damage && damage.failed && hits(v3(0, 0.3, 0), false)) return true;
     return (!damage || damage.lift === 1) &&
       c.rotorTips.some(function (point) { return hits(point, true); });
   }
 
   function crash(c) {
     if (!c || c !== flying || RC.app.getState() !== 'play') return false;
-    var at = c.mesh.position;
+    var at = c.mesh.position, d = c.mesh.userData.rotorDamage;
     wrecked = c;
+    /* said once, while the pilot's seat is still taken */
+    window.dispatchEvent(new CustomEvent('rc:vehicle-destroyed', { detail: {
+      mesh: c.mesh, position: c.mesh.getWorldPosition(v3()),
+      cause: d && (d.lift < 1 || d.yaw < 1) ? 'rotor' : 'crash' } }));
     release(c);
     c.mesh.rotation.set(-0.16, c.yaw, c.roll < 0 ? -0.38 : 0.38);
     c.burnt = RC.carFirefx.burnt(c.mesh);
@@ -380,6 +441,7 @@ RC.flight = (function () {
       if (camAt.distanceTo(want) > 4) camAt.sub(want).setLength(4).add(want);
       camAt.y = Math.max(camAt.y, ground(camAt) + 1);
       cam.position.copy(camAt);
+      cam.position.y += shaking(c) * 2;
       cam.up.set(0, 1, 0);
       cam.lookAt(p.x + fwd.x * 4, p.y + 1.8, p.z + fwd.z * 4);
     }
@@ -400,6 +462,8 @@ RC.flight = (function () {
         return 'Rotor broken · ' + (t ? 'step out' : 'E to step out');
       }
       if (damage && damage.failed) return 'Rotor broken · losing lift';
+      if (damage && !c.grounded && damage.yaw < 1) return 'Tail rotor damaged · spinning \u00b7 get down gently';
+      if (damage && !c.grounded && damage.lift < 1) return 'Rotor damaged · land gently';
       if (c.spin <= 0.9 && c.grounded) return 'Rotor spinning up\u2026';
       if (c.grounded) return t ? 'Hold Up to lift off \u00b7 or step out' : 'Hold Space to lift off \u00b7 E to step out';
       return (t ? 'Up and Down' : 'Space up \u00b7 Shift down') + ' gently to land \u00b7 let go to hover';
@@ -542,7 +606,7 @@ RC.flight = (function () {
   return {
     active: function () { return !!flying; },
     update: update,
-    ambient: ambient, destroy: crash, recover: recover,
+    ambient: ambient, destroy: crash, recover: recover, hurt: hurt,
     quiet: quiet, reset: reset, board: board,
     get craft() { return flying; }
   };
