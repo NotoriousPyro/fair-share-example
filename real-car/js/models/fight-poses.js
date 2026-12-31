@@ -120,6 +120,7 @@ RC.fightPoses = (function () {
     };
     f.restore = function () {
       if (!holding) return;
+      if (rig.fists) rig.fists(0, 0);
       held.forEach(function (h) { h.b.position.copy(h.p); h.b.quaternion.copy(h.q); });
       holding = false;
     };
@@ -195,6 +196,7 @@ RC.fightPoses = (function () {
 
       var ready = Math.max(raise, m ? weight : 0);
       if (ready > 0) {
+        if (rig.fists) rig.fists(ready, ready);
         [-1, 1].forEach(function (s) { arm(s, GUARD, ready); });
         rig.spine.rotation.x -= 0.1 * ready;          /* chin down behind the hands */
       }
