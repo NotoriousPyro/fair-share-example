@@ -118,6 +118,8 @@ RC.camera = (function () {
   var aimSettings = null;
   var aimYaw = 0;           /* aim direction, heading convention */
   var aimPitch = 0;
+  var cut = 0;              /* near plane that opens a wall behind him, or 0 */
+  var nearPlane = 0.1;
   var aimBlend = 0;         /* 0 = chase pose .. 1 = aim pose */
   var aimP = null;          /* scratch aim pose for the blend */
   var aimL = null;
@@ -1041,8 +1043,46 @@ RC.camera = (function () {
   // When the wall leaves no space behind the player, line up with
   // the sights before hiding the body. A shoulder eye pushed straight
   // into the head can otherwise end up below the raised pistol.
+  /* Indoors with a wall close behind, the shoulder view keeps its place
+     and sees through that wall: everything nearer than the space he
+     stands in is left out of the picture, and he stays whole. */
+  function cutaway(carState, outPos, outLook) {
+    var forward = outLook.clone().sub(outPos).normalize();
+    var from = eye(carState);
+    var depth = from.clone().sub(outPos).dot(forward);
+    var back = forward.clone().setY(0).normalize().negate();
+    var room = RC.homes.cameraRoom(from, back.x, back.z, 1);
+    var stair = RC.homes.stairAt(carState.pos.x, carState.pos.z);
+    /* at the eye and over the head: a beam there would hide his face */
+    [0, 0.22].forEach(function (up) {
+      raycaster.set(from.clone().setY(from.y + up), back);
+      raycaster.near = 0;
+      raycaster.far = 1;
+      var hits = stair ? stairHits(RC.homes.active) :
+        raycaster.intersectObjects(rayCandidates || [], false);
+      hits.forEach(function (hit) { room = Math.min(room, hit.distance); });
+    });
+    return nearCut(depth, room);
+  }
+
+  /* depth: eye ahead of the camera; room: free space behind the eye. His
+     back is within 0.3 m of the eye and must stay in the picture. */
+  function nearCut(depth, room) {
+    return Math.max(0, depth - clamp(room - 0.04, 0.3, 0.6));
+  }
+
   function placeAim(carState, outPos, outLook) {
+    cut = 0;
     aimTarget(carState, outPos, outLook);
+    if (aiming && onFoot() && indoors() && !RC.player.crouch().active &&
+        aimSettings && aimSettings.aimView === 'shoulder') {
+      var far = outPos.clone(), farLook = outLook.clone();
+      if (!aimCollide(carState, outPos, outLook)) return false;
+      outPos.copy(far);
+      outLook.copy(farLook);
+      cut = cutaway(carState, outPos, outLook);
+      return false;
+    }
     var crowded = aimCollide(carState, outPos, outLook) && onFoot();
     if (crowded && aimSettings && aimSettings.aimView === 'shoulder') {
       aimTarget(carState, outPos, outLook, true);
@@ -1172,6 +1212,11 @@ RC.camera = (function () {
       look.y += rise;
     }
     /* rather no body in the picture than his own face from inside */
+    var near = aimBlend > 0.5 && cut > nearPlane ? cut : nearPlane;
+    if (camera.near !== near) {
+      camera.near = near;
+      camera.updateProjectionMatrix();
+    }
     if (RC.player && RC.player.hideBody) RC.player.hideBody(crowded && aimBlend > 0.5);
     var pistol = RC.player && RC.player.heldPistol;
     if (pistol && pistol.userData.showWrist) pistol.userData.showWrist(crowded && aimBlend > 0.5);
@@ -1229,6 +1274,7 @@ RC.camera = (function () {
     shake: shake,
     snap: snap,
     trail: trail,
+    nearCut: nearCut,
     cancelDrag: cancelDrag,
     freesMouse: freesMouse,
     keepsMouse: function () { return mouseKept; },
