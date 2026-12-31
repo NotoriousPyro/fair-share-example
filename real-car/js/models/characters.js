@@ -404,7 +404,7 @@ RC.models.characters = (function () {
      the arm or wholly to the trunk, so a punching arm folded the uniform
      shirt into the flank. Even the shares out over the surface there,
      corners at the same place counting as one. */
-  function easeShoulders(geo, body, shares) {
+  function easeShoulders(geo, body, shares, passes) {
     var pos = geo.getAttribute('position'), ix = geo.getIndex().array;
     var same = {}, weld = [], near = [], sum = [], n = [], value = [], i, t, k;
     for (i = 0; i < pos.count; i++) {
@@ -418,7 +418,7 @@ RC.models.characters = (function () {
       }
       weld.push(same[key]);
     }
-    for (var pass = 0; pass < 12; pass++) {
+    for (var pass = 0; pass < passes; pass++) {
       for (i = 0; i < value.length; i++) sum[i] = n[i] = 0;
       for (t = 0; t < ix.length; t += 3) {
         for (k = 0; k < 3; k++) {
@@ -730,7 +730,10 @@ RC.models.characters = (function () {
       if (!body) return null;
       if (name === 'driver') tuckSleeves(geo);
       var shares = armShares(geo.getAttribute('position'), body);
-      if (name === 'pedestrian-officer') easeShoulders(geo, body, shares);
+      if (name === 'pedestrian-officer') easeShoulders(geo, body, shares, 12);
+      /* the player's sleeves are another colour than his jacket, so a ragged
+         edge shows: even it out further */
+      if (name === 'driver') easeShoulders(geo, body, shares, 60);
       weigh(geo, body, shares);
       bodies[key] = body;
     } else if (name === 'driver') tuckSleeves(geo);
