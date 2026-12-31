@@ -76,6 +76,12 @@ test('a crash kills whoever rides along, once, and a lost pilot sets him down', 
   g.on.air([2, ...g.row(0, 0, PILOTED | GROUNDED)], 1);
   g.on.aircrew([[3, 0]], 1);
   assert.strictEqual(g.player.state.mode, 'passenger');
+  assert.strictEqual(g.RC.lanAircraft.dials({ gear: 1 }).aloft, true, 'no car gear on the dial');
+  const said = [];
+  g.RC.hud.flash = text => said.push(text);
+  g.on.air([2, ...g.row(0, 30, PILOTED)], 1);
+  assert.ok(!g.RC.lanAircraft.leave(), 'not up in the air');
+  assert.deepStrictEqual(said, ['Wait until it has landed.']);
   g.on.air([2, ...g.row(30, 0, GROUNDED | BURNT)], 1);
   g.on.air([2, ...g.row(30, 0, GROUNDED | BURNT)], 1);
   assert.strictEqual(g.died(), 1);

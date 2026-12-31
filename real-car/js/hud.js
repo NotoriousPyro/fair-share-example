@@ -1488,6 +1488,7 @@ RC.hud = (function () {
     if (carState.speed < -0.2) gear = 'R';
     else if (kmh > 1) gear = String(carState.gear);
     gearEl.textContent = gear;
+    gearEl.parentNode.style.display = carState.aloft ? 'none' : '';
     setStars(!RC.police ? 0 : RC.lanPopulation && RC.lanPopulation.guest() ?
       RC.police.state.wanted : RC.police.stars());
     if (starEls.length) starEls[0].parentNode.setAttribute('data-police', RC.policeRadar.phase());

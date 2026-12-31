@@ -241,7 +241,11 @@ RC.lanAircraft = (function () {
   }
 
   function leave() {
-    if (riding === null || !still(riding)) return false;
+    if (riding === null) return false;
+    if (!still(riding)) {
+      RC.hud.flash('Wait until it has landed.');
+      return false;
+    }
     request(-1);
     return true;
   }
@@ -404,6 +408,7 @@ RC.lanAircraft = (function () {
     dials: function (own) {
       if (riding === null) return own;
       var c = crafts()[riding];
-      return Object.assign({}, own, { pos: c.mesh.position, heading: c.yaw, speed: c.speed });
+      return Object.assign({}, own, { pos: c.mesh.position, heading: c.yaw, speed: c.speed,
+        aloft: true });            /* an aircraft has no gear to show */
     } };
 })();
