@@ -1733,7 +1733,7 @@ RC.player = (function () {
     rig.armR.rotation.set(0.04 + rig.armR.rotation.x * 0.28, 0, 0.13);
     /* down low the gun is held up off the ground */
     rig.elbowR.rotation.set(0.32 + 1.25 * (crouch ? crouch.amount : 0), 0, 0);
-    rig.spine.rotation.y -= 0.12 * blend;
+    rig.spine.rotation.y += 0.025 * blend;
     rig.spine.rotation.x -= 0.05 * blend;
     var gun = rig.pistol;
     gun.userData.sighted = aiming && raise === 1;

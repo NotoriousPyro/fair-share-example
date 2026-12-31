@@ -835,15 +835,15 @@ RC.models.characters = (function () {
 
   /* Solve in spine space. The elbow hangs below and slightly outside
      the shoulder-to-palm line. Leave a little bend even at full reach. */
-  function reachGrip(arm, elbow, palm, target, side, weight, tuck) {
+  function reachGrip(arm, elbow, palm, target, side, weight, support) {
     var upper = elbow.position, lower = palm.clone().sub(upper);
     var axis = target.clone().sub(arm.position);
     var a = upper.length(), b = lower.length();
     var d = Math.min(a + b - 0.015, Math.max(axis.length(), Math.abs(a - b) + 0.08));
     axis.normalize();
     var along = (a * a + d * d - b * b) / (2 * d);
-    /* Keep the supporting elbow beneath the grip, inside the shoulder. */
-    var bend = new THREE.Vector3(side * (tuck ? -0.32 : 0.36), -1, 0);
+    /* Keep the two forearms distinct when looking down the sights. */
+    var bend = new THREE.Vector3(side * (support ? 1.15 : 0.36), -1, 0);
     bend.addScaledVector(axis, -bend.dot(axis)).normalize();
     var joint = bend.multiplyScalar(Math.sqrt(Math.max(0, a * a - along * along)))
       .addScaledVector(axis, along);
