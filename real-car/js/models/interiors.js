@@ -1476,12 +1476,24 @@
     }
   }
 
+  function mirrorGlass() {
+    if (glassMaterial) return;
+    glassMaterial = new THREE.MeshBasicMaterial({ color: 0xe5edef,
+      transparent: true, depthWrite: false, visible: reflectionQuality !== 'off' });
+    if (glassMaterial.visible) prepareReflection();
+  }
+
+  /* His own shaders in the mirror, built while the game loads: built with
+     the first house that has one, each held a frame for a tenth of a second. */
+  function warmPlayer(renderer) {
+    mirrorGlass();
+    if (!reflection) return;
+    var job = warmShaders(renderer, new THREE.Group());
+    while (!job.next().done);
+  }
+
   function dresserGlass(home, item) {
-    if (!glassMaterial) {
-      glassMaterial = new THREE.MeshBasicMaterial({ color: 0xe5edef,
-        transparent: true, depthWrite: false, visible: reflectionQuality !== 'off' });
-      if (glassMaterial.visible) prepareReflection();
-    }
+    mirrorGlass();
     var w = 0.78, h = 0.96, mat = glassMaterial;
     var glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
     glass.name = 'dresser-glass';
@@ -2484,6 +2496,7 @@
 
   models.interiors = {
     setReflectionQuality: setReflectionQuality,
+    warmPlayer: warmPlayer,
     furniture: furnitureCopy,
     finishRoom: function (geo, map) {
       var mesh = new THREE.Mesh(geo, material(map));

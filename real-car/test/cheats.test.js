@@ -1,0 +1,54 @@
+'use strict';
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+function open(role) {
+  const sent = [], listeners = {};
+  let grants = 0;
+  const lan = {
+    role,
+    on(type, fn) { listeners[type] = fn; },
+    define(type, spec) { this.spec = spec; },
+    send(type, data, peer) { sent.push([type, [...data], peer]); }
+  };
+  const RC = { lan, weapons: { grantAll() { grants++; } } };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/cheats.js', 'utf8'), {
+    window: { RC }, RC
+  });
+  return { cheats: RC.cheats, lan, listeners, sent, get grants() { return grants; } };
+}
+
+test('host publishes both toggles, includes late arrivals and can grant weapons', () => {
+  const g = open('host');
+  assert.equal(g.cheats.invincible, false);
+  assert.equal(g.cheats.infiniteAmmo, false);
+  g.cheats.set('infiniteAmmo', true);
+  g.listeners.join(3);
+  assert.deepEqual(g.sent.at(-1), ['cheats', [false, true, false], 3]);
+  g.listeners.cheats([true, false, true], 3);
+  assert.equal(g.cheats.invincible, false);
+  assert.equal(g.grants, 0);
+  g.cheats.grant();
+  assert.equal(g.grants, 1);
+  assert.deepEqual(g.sent.at(-1), ['cheats', [false, true, true], undefined]);
+});
+
+test('guests can only receive cheats and grants from the host', () => {
+  const g = open('guest');
+  g.cheats.set('invincible', true);
+  g.cheats.grant();
+  g.listeners.cheats([true, true, true], 3);
+  assert.equal(g.cheats.invincible, false);
+  assert.equal(g.grants, 0);
+  assert.equal(g.sent.length, 0);
+  assert.equal(g.lan.spec.valid([true, 1, false]), null);
+  g.listeners.cheats([true, true, true], 1);
+  assert.equal(g.cheats.invincible, true);
+  assert.equal(g.cheats.infiniteAmmo, true);
+  assert.equal(g.grants, 1);
+  g.listeners.end();
+  assert.equal(g.cheats.invincible, false);
+  assert.equal(g.cheats.infiniteAmmo, false);
+});
