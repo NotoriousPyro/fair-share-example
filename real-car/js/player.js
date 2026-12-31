@@ -97,6 +97,8 @@ RC.player = (function () {
   var bobPhase = 0;
   var footY = 0;               /* eased ground height under his feet */
   var followYaw = null;         /* where the camera looks while the stick walks him */
+  var faceYaw = null;           /* the aim line he turns onto, also after letting go */
+  var faced = false;            /* he is on it: his body follows it exactly */
   var fleers = [];
   var props = [];               /* static enterable cars he left standing */
   var consumed = {};            /* parked entry key -> { mesh, entry } */
@@ -384,11 +386,71 @@ RC.player = (function () {
     rig = rig && g.name === 'player-kid' ? rig : null;
   }
 
+  /* Home lamps are baked into the furnishings. Sum their directions at
+     chest height for the moving player, using the same falloff and tint
+     as interiors.js without adding scene lights or recompiling at doors. */
+  var roomLight = { value: null };
+  var localChest;
+
+  function updateRoomLight() {
+    var home = RC.homes && RC.homes.active;
+    var phase = RC.daycycle && RC.daycycle.phase;
+    var light = roomLight.value;
+    light.w = 0;
+    if (!home || !phase) return;
+    var night = (phase.from === 'night' ? 1 - phase.blend : 0) +
+      (phase.to === 'night' ? phase.blend : 0);
+    if (!night) return;
+
+    var inside = home.inside;
+    var p = inside.worldToLocal(localChest.copy(state.pos));
+    p.y = 1.15;  /* lamps and chest both relative to the finished floor */
+    var rooms = inside.userData.rooms, room, nearest = Infinity;
+    for (var i = 0; i < rooms.length; i++) {
+      var r = rooms[i];
+      var d = Math.max(r.x0 - p.x, p.x - r.x1, 0) + Math.max(r.z0 - p.z, p.z - r.z1, 0);
+      if (d < nearest) { room = r; nearest = d; }
+    }
+    light.set(0, 0.22, 0, 0);
+    if (room && room.lamps) room.lamps.forEach(function (lamp) {
+      var x = lamp.p[0] - p.x, y = lamp.p[1] - p.y, z = lamp.p[2] - p.z;
+      var d2 = x * x + y * y + z * z;
+      var scale = lamp.power / ((d2 + 0.6) * Math.sqrt(d2 + 0.01));
+      light.x += x * scale;
+      light.y += y * scale;
+      light.z += z * scale;
+    });
+    /* Rotate the direction into world space before packing the blend in w. */
+    light.applyMatrix4(inside.matrixWorld);
+    light.w = night;
+  }
+
+  function lightFigure(mesh) {
+    if (!mesh.isMesh) return;
+    var materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    materials.forEach(function (mat) {
+      if (!mat.isMeshStandardMaterial && !mat.isMeshLambertMaterial) return;
+      mat.onBeforeCompile = function (shader) {
+        shader.uniforms.roomLight = roomLight;
+        shader.fragmentShader = 'uniform vec4 roomLight;\n' + shader.fragmentShader.replace(
+          '#include <output_fragment>',
+          'vec3 incident = mat3(viewMatrix) * roomLight.xyz;\n' +
+          'float lampFacing = clamp(dot(normal, incident), -0.20, 0.80);\n' +
+          'vec3 lamp = diffuseColor.rgb * vec3(1.12, 0.86, 0.58) * (0.33 + 0.80 * lampFacing);\n' +
+          'outgoingLight = mix(outgoingLight, lamp, roomLight.w);\n' +
+          '#include <output_fragment>');
+      };
+    });
+  }
+
   function ensureInit() {
     if (scene) return;
     scene = (RC.core && RC.core.scene) || null;
     if (!scene || typeof THREE === 'undefined') return;
     figure = buildFigure();
+    roomLight.value = new THREE.Vector4(0, 0, 0, 0);
+    localChest = new THREE.Vector3();
+    figure.traverse(lightFigure);
     /* the shot ray skips his own figure and shadow (weapons.js
        underOwnPlayer): the aim camera sits behind him, so the center
        ray passes through his body */
@@ -447,7 +509,7 @@ RC.player = (function () {
     state.pos.set(pos.x, state.pos.y, pos.z);
     state.heading = heading;
     state.speed = 0;
-    followYaw = null;
+    followYaw = faceYaw = null;
     footY = groundAt(pos.x, pos.z);
     if (RC.camera && typeof RC.camera.snap === 'function') {
       RC.camera.snap({ pos: state.pos, heading: heading, speed: 0 });
@@ -937,7 +999,7 @@ RC.player = (function () {
     state.heading = h;
     if (!state.pos) state.pos = new THREE.Vector3();
     state.pos.set(cx - Math.cos(h) * EXIT_SIDE, 0, cz + Math.sin(h) * EXIT_SIDE);
-    followYaw = null;
+    followYaw = faceYaw = null;
     /* stand on the ground where he steps out, no ease-in pop */
     footY = groundAt(state.pos.x, state.pos.z);
     showFigure(true);
@@ -991,6 +1053,7 @@ RC.player = (function () {
   function restoreRound() {
     endFall();
     if (RC.homes) RC.homes.clear();
+    if (roomLight.value) roomLight.value.w = 0;
     /* taken cars go back: parked meshes return to the world group,
        jacked traffic meshes leave (the fleet respawns with the round) */
     if (state.car && state.car.kind !== 'own' && state.car.mesh) {
@@ -1395,6 +1458,7 @@ RC.player = (function () {
     }
 
     if (fall) {
+      faceYaw = null;
       updateFall(dt);
       if (RC.camera && typeof RC.camera.update === 'function') {
         RC.camera.update(dt, {
@@ -1432,9 +1496,8 @@ RC.player = (function () {
       var camLook = RC.camera && typeof RC.camera.look === 'function' ?
         RC.camera.look() : null;
       if (camLook && typeof camLook.worldYaw === 'number') aimYaw = camLook.worldYaw;
-      var turnA = Math.atan2(Math.sin(aimYaw - state.heading),
-        Math.cos(aimYaw - state.heading));
-      state.heading += clamp(turnA, -AIM_TURN * dt, AIM_TURN * dt);
+      if (faceYaw === null) faced = false;
+      faceYaw = aimYaw;
       if (stick) {
         target = walking || stick.len < 0.6 ? WALK_SPEED : RUN_SPEED;
         state.running = target === RUN_SPEED;
@@ -1452,6 +1515,16 @@ RC.player = (function () {
       state.running = target === RUN_SPEED;
     } else if (inp.throttle || inp.brake || inp.steer) {
       followYaw = null;           /* keys: the camera sits behind him again */
+    }
+    if (!aiming && (stick || inp.steer)) faceYaw = null;
+    if (faceYaw !== null) {
+      var turnA = Math.atan2(Math.sin(faceYaw - state.heading),
+        Math.cos(faceYaw - state.heading));
+      if (!faced) {
+        state.heading += clamp(turnA, -AIM_TURN * dt, AIM_TURN * dt);
+        faced = Math.abs(turnA) <= AIM_TURN * dt;
+      } else state.heading = faceYaw;
+      if (!aiming && faced) faceYaw = null;
     }
     var accel = FOOT_ACCEL * dt;
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
@@ -1496,6 +1569,7 @@ RC.player = (function () {
         state.pos.z = fromZ;
         state.speed = pace = 0;
       } else RC.homes.move({ x: fromX, z: fromZ }, state.pos);
+      updateRoomLight();
     }
 
     /* stand on the ground under his feet — pavement, kerbs — eased
@@ -1530,7 +1604,8 @@ RC.player = (function () {
        for the over-the-shoulder pose (camera.js) */
     if (RC.camera && typeof RC.camera.update === 'function') {
       RC.camera.update(dt, {
-        pos: state.pos, heading: followYaw === null ? state.heading : followYaw,
+        pos: state.pos, heading: faceYaw !== null ? faceYaw :
+          followYaw === null ? state.heading : followYaw,
         speed: state.speed, aim: aiming
       });
     }

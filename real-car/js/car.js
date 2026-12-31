@@ -166,6 +166,8 @@ RC.car = (function () {
   var SLIP_MAX = 1.5;               /* cap on the reported slip ratio */
   var CAR_RADIUS = 1.05;            /* collision circle radius, m */
   var CAR_AXLE = 1.25;              /* circle offset from center along heading, m */
+  var BODY_HALF_W = 1.0;            /* outline of the car against porch posts, m */
+  var BODY_HALF_L = 2.25;
   var SUBSTEP_MAX_DIST = 0.6;       /* m, longest single movement step in update:
                                        under CAR_RADIUS, so no step can carry a
                                        collision circle past a footprint between
@@ -359,6 +361,13 @@ RC.car = (function () {
     tree_round: 1, tree_conifer: 1, tree_fruit: 1
   };
 
+  /* What stands on the porch of a home, in front of the wall, as boxes in
+     the frame of the house: [middle x, from the front wall, half x, half z].
+     The bungalow: a post, a railing and a post on each side of the steps. */
+  var PORCHES = {
+    bungalow: [[-3.6, 1.65, 1.87, 0.37], [3.6, 1.65, 1.87, 0.37]]
+  };
+
   function buildObstacles() {
     var scene = root && root.parent;
     var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
@@ -423,13 +432,24 @@ RC.car = (function () {
       o.getWorldQuaternion(wq);
       we.setFromQuaternion(wq, 'YXZ');
       var rot = we.y;
-      obstacles.push({
-        x: wp.x, z: wp.z,
-        cos: Math.cos(rot), sin: Math.sin(rot),
-        hx: hx, hz: hz,
-        bound: Math.sqrt(hx * hx + hz * hz) + CAR_AXLE + CAR_RADIUS + 1,
-        obj: o
-      });
+      function solid(x, z, hx, hz, obj) {
+        obstacles.push({
+          x: x, z: z,
+          cos: Math.cos(rot), sin: Math.sin(rot),
+          hx: hx, hz: hz,
+          bound: Math.sqrt(hx * hx + hz * hz) + CAR_AXLE + CAR_RADIUS + 1,
+          obj: obj,
+          porch: !obj
+        });
+      }
+      solid(wp.x, wp.z, hx, hz, o);
+      if (o.name === 'home' && PORCHES[o.userData.kind]) {
+        PORCHES[o.userData.kind].forEach(function (b) {
+          var at = o.localToWorld(new THREE.Vector3(b[0], 0, o.userData.plan.front.z + b[1]));
+          /* no obj: a hit here leaves no mark on the wall behind */
+          solid(at.x, at.z, b[2], b[3], null);
+        });
+      }
     });
   }
 
@@ -724,6 +744,38 @@ RC.car = (function () {
     };
   }
 
+  /* The outline of the whole car vs one oriented footprint, for things as
+     narrow as a porch post: they fit between the two circles and past
+     the round ends, where the corners of the car are. Same answer as
+     circleHit, plus the point (cx, cz) on the car's middle line that is
+     nearest to the hit. */
+  function bodyHit(o, sinH, cosH) {
+    var dx = state.pos.x - o.x, dz = state.pos.z - o.z;
+    if (dx * dx + dz * dz > o.bound * o.bound) return null;
+    /* sideways and lengthways: of the footprint, then of the car */
+    var axes = [[o.cos, -o.sin], [o.sin, o.cos], [cosH, -sinH], [sinH, cosH]];
+    var best = null;
+    for (var i = 0; i < 4; i++) {
+      var ax = axes[i][0], az = axes[i][1];
+      var gap = dx * ax + dz * az;
+      var pen = o.hx * Math.abs(ax * o.cos - az * o.sin) +
+        o.hz * Math.abs(ax * o.sin + az * o.cos) +
+        BODY_HALF_W * Math.abs(ax * cosH - az * sinH) +
+        BODY_HALF_L * Math.abs(ax * sinH + az * cosH) - Math.abs(gap);
+      if (pen <= 0) return null;
+      if (!best || pen < best.pen) {
+        best = { pen: pen, nx: gap < 0 ? -ax : ax, nz: gap < 0 ? -az : az };
+      }
+    }
+    var qx = clamp(dx * o.cos - dz * o.sin, -o.hx, o.hx);
+    var qz = clamp(dx * o.sin + dz * o.cos, -o.hz, o.hz);
+    var along = clamp((qx * o.cos + qz * o.sin - dx) * sinH +
+      (qz * o.cos - qx * o.sin - dz) * cosH, -CAR_AXLE, CAR_AXLE);
+    best.cx = state.pos.x + sinH * along;
+    best.cz = state.pos.z + cosH * along;
+    return best;
+  }
+
   /* Traffic lights are one instanced mesh. World.js refills it for each
      picture, always with every post within 60 m of the camera, so the
      posts near the car are read from it as they stand. */
@@ -921,10 +973,18 @@ RC.car = (function () {
        brakes for that place, so nothing may push it out. */
     var ps = RC.player && RC.player.state;
     var props = (ps && ps.mode === 'driving' && RC.player.props) || [];
+    for (var b = 0; b < obstacles.length; b++) {
+      var body = obstacles[b].porch && bodyHit(obstacles[b], sinH, cosH);
+      if (body && body.pen > bestPen) {
+        bestPen = body.pen; bnx = body.nx; bnz = body.nz;
+        bestCx = body.cx; bestCz = body.cz;
+      }
+    }
     for (var c = -1; c <= 1; c += 2) {
       var cxp = state.pos.x - sinH * CAR_AXLE * c;
       var czp = state.pos.z - cosH * CAR_AXLE * c;
       for (var i = 0; i < obstacles.length; i++) {
+        if (obstacles[i].porch) continue;   /* done above */
         var hit = circleHit(cxp, czp, obstacles[i]);
         if (hit && hit.pen > bestPen) {
           bestPen = hit.pen; bnx = hit.nx; bnz = hit.nz; bestVeh = null;
@@ -1976,15 +2036,7 @@ RC.car = (function () {
       (sedan.userData.headlightSpots || []).forEach(function (spot) {
         lightsRig.attach(spot);
         lightsRig.attach(spot.target);
-        /* Low beams, not high: pull the aim in from 18 m to 6 m ahead.
-           The cone's upper edge then climbs only ~0.05 m per metre and
-           stays below the signal heads hanging over the road (lenses at
-           3.8-5.3 m) out to the 45 m cutoff. Aimed at 18 m it climbs
-           ~0.12 m per metre and washes the lower lenses and housing
-           cream at 35-45 m, so a dark lens reads as lit and green reads
-           white. */
-        spot.target.position.y = 0;
-        spot.target.position.z = spot.position.z - 6;
+        shapeLowBeam(spot);
       });
       if (sedan.userData.headlightPool) {
         lightsRig.attach(sedan.userData.headlightPool);
@@ -2024,6 +2076,46 @@ RC.car = (function () {
     if (!root) return;
     root.position.copy(state.pos);
     root.rotation.y = state.heading;
+  }
+
+  /* The low beam of the driven car, painted in metres on the road: it
+     widens and fades with the distance and has no edge. Nothing shines
+     above the lamps, so the signal heads over the road stay dark and a
+     dark lens never reads as lit. */
+  var BEAM_ANGLE = 0.55;            /* rad, half its width */
+  var BEAM_FADE = 34;               /* m over which it fades to a third */
+  function shapeLowBeam(spot) {
+    var h = spot.position.y, tan = Math.tan(BEAM_ANGLE);
+    var W = 256, H = 512;
+    var canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    var g = canvas.getContext('2d');
+    var img = g.createImageData(W, H);
+    for (var py = 0; py < H; py++) {
+      var down = ((py + 0.5) / H * 2 - 1) * tan;
+      var z = down > 0 ? h / down : Infinity;   /* where this row meets the road */
+      for (var px = 0; px < W; px++) {
+        var across = ((px + 0.5) / W * 2 - 1) * tan * z / (1.3 + 0.13 * z);
+        var lit = down > 0 ?
+          Math.exp(-z / BEAM_FADE - across * across) * Math.min(1, z / 7) : 0;
+        var at = (py * W + px) * 4;
+        img.data[at] = img.data[at + 1] = img.data[at + 2] = 255 * Math.pow(lit, 1 / 2.2);
+        img.data[at + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    spot.map = new THREE.CanvasTexture(canvas);
+    spot.map.colorSpace = THREE.SRGBColorSpace;
+    spot.map.generateMipmaps = false;
+    spot.map.minFilter = THREE.LinearFilter;
+    spot.angle = BEAM_ANGLE;
+    spot.distance = 130;
+    /* Even all the way, and nothing past the distance: the picture alone
+       fades the beam. The renderer keeps the limit only with a decay above
+       zero; without it everything farther off would glow. */
+    spot.decay = 0.01;
+    spot.target.position.set(spot.position.x, h, spot.position.z - 18);
   }
 
   /* Mirror root's position and heading onto the lights rig, so the
