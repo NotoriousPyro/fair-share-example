@@ -498,6 +498,7 @@ RC.pedestrians = (function () {
         if (o.isBone) pose0.push([o, o.position.clone(), o.quaternion.clone()]);
       });
       var place = root.position.clone(), lean = root.quaternion.clone();
+      if (walker.defence) RC.police.leaveCover(walker);
       if (walker.serviceWeapon) walker.serviceWeapon.stop();
       stopBalance(walker);
       walker.balancing = false;
@@ -1901,6 +1902,7 @@ RC.pedestrians = (function () {
       }
       return;
     }
+    if (w.melee && w.defence) RC.police.leaveCover(w);
     if (w.melee) {             /* in a fight: melee.js moves him */
       w.melee(w, dt);
       return;
@@ -2261,6 +2263,7 @@ RC.pedestrians = (function () {
 
   function removeWalker(i) {
     var w = walkers[i];
+    if (w.defence) RC.police.leaveCover(w);
     disposeWalker(w.root);
     delete occupied[w.id];
     walkers.splice(i, 1);
