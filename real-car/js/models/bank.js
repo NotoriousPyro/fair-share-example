@@ -8,6 +8,7 @@
  * RC.models.bank.loot()      the cash there is to take: [{ id, kind:
  *                            'drawer' | 'vault', position (world), taken }]
  * RC.models.bank.take(id)    true once: that cash leaves the shelf
+ * RC.models.bank.vaultDoor() where one stands at the vault door, or null
  * RC.models.bank.reset()     all of it back, doors shut
  * RC.models.bank.vaultLocked whoever runs the robbery may keep it shut */
 window.RC = window.RC || {};
@@ -427,7 +428,15 @@ RC.models.bank = (function () {
     walls(true);
   }
 
+  /* where one stands to work at the vault door */
+  function vaultDoor() {
+    if (!bank || bank.ruined) return null;
+    bank.root.updateMatrixWorld(true);
+    return bank.root.localToWorld(new THREE.Vector3(bank.shut.x, 1, VAULT.z + 0.6));
+  }
+
   var api = { create: create, update: update, loot: loot, take: take, reset: reset, inside: inside,
+    vaultDoor: vaultDoor,
     vaultLocked: false };
   return api;
 })();

@@ -1844,6 +1844,9 @@ RC.hud = (function () {
       RC.fenceShop.hint() : null;
     /* ...and takes the valuable in reach inside a house (burglary.js) */
     var take = RC.burglary ? RC.burglary.hint() : null;
+    /* ...and robs the bank or the till (bank-robbery.js) */
+    var rob = RC.bankRobbery ? RC.bankRobbery.hint() : null;
+    if (rob) { take = rob; inRange = false; }
     /* ...and picks up a passenger or ends the ride (jobs.js) */
     var job = RC.jobs ? RC.jobs.prompt() : null;
     if (job && !job.button) job = null;
@@ -1854,7 +1857,7 @@ RC.hud = (function () {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
           label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
-            (dealer ? 'Buy $' + dealer.price : (garage ? 'Garage' : (fence ? 'Sell all' : take ? 'Take' : job.button)));
+            (dealer ? 'Buy $' + dealer.price : (garage ? 'Garage' : (fence ? 'Sell all' : take ? take.label || 'Take' : job.button)));
         }
         if (!inRange) {
           var extra = dealer || garage || fence;

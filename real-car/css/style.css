@@ -125,6 +125,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   white-space: nowrap;
 }
 .dealership-msg { z-index: 11; }
+.bag-msg { top: 62px; z-index: 11; white-space: nowrap; }
 .burglary-msg { top: 70%; z-index: 11; white-space: pre; text-align: center; line-height: 1.4; }
 .dealership-choice {
   position: absolute;
