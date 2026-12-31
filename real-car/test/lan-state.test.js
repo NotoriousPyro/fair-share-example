@@ -24,13 +24,23 @@ function machine(role, id, wire) {
     },
     buildingDamage: {
       covers: () => true,
-      clear: () => { done.length = 0; },
+      clear: () => { done.length = 0; game.RC.vehicleBreach.clear(); },   /* as the real one does */
       blast: (p, r) => done.push('blast ' + p.x + ' ' + r),
       hit: (o, c, speed) => done.push('hit ' + o.name + ' ' + houses.indexOf(o) + ' ' + speed),
       porch: () => done.push('porch'),
       post: (h, i) => { done.push('post ' + i); return 5; },
       rotor: () => done.push('rotor')
     },
+    vehicleBreach: (() => {
+      const holes = new Set();
+      return { clear: () => holes.clear(), open: (shell, d) => {
+        const key = houses.indexOf(shell) + ' ' + d.join();
+        if (holes.has(key)) return false;
+        holes.add(key);
+        done.push('hole ' + houses.indexOf(shell) + ' ' + d[1] + ' ' + d[2]);
+        return true;
+      } };
+    })(),
     save: { hold: () => { game.held = true; }, release: () => { game.held = false; }, held: () => game.held },
     daycycle: { time: () => game.time, setTime: (t) => { game.time = t; } },
     extraWeapons: { spots: () => game.guns, takeSpots: (l) => l.forEach((v, i) => { if (v) game.guns[i] = v; }) },
@@ -167,4 +177,27 @@ test('a long gun one of them takes is gone for the other', () => {
   guest.guns[2] = 12.5;
   run();
   assert.strictEqual(host.guns[2], 13);
+});
+
+const hole = [1, -1.5, 1.5, 5, 1, 2, 0, 1, 0, -12];
+
+test('a hole a car breaks is there for a friend already in and one who comes late', () => {
+  const { host, guest, run, join } = pair();
+  host.RC.vehicleBreach.open(host.houses[0], hole);
+  join();
+  run();
+  host.RC.vehicleBreach.open(host.houses[1], hole);
+  run();
+  assert.deepStrictEqual(guest.done, ['hole 0 -1.5 1.5', 'hole 1 -1.5 1.5']);
+});
+
+test('a friend drives through at once, and the host gets the same hole once', () => {
+  const { host, guest, run, join } = pair();
+  join();
+  run();
+  guest.RC.vehicleBreach.open(guest.houses[1], hole);
+  assert.deepStrictEqual(guest.done, ['hole 1 -1.5 1.5'], 'he is not stopped by it meanwhile');
+  run();
+  assert.deepStrictEqual(host.done, guest.done);
+  assert.strictEqual(guest.done.length, 1);
 });
