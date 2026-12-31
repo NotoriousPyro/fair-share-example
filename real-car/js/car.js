@@ -389,6 +389,16 @@ RC.car = (function () {
         });
         return;
       }
+      if (o.userData.solids) {
+        /* it says itself what of it is solid, in its own coordinates */
+        var facing = we.setFromQuaternion(o.getWorldQuaternion(wq), 'YXZ').y;
+        o.userData.solids.concat(o.userData.leaves || []).forEach(function (b) {
+          var at = o.localToWorld(new THREE.Vector3(b.x, 0, b.z));
+          obstacles.push({ x: at.x, z: at.z, cos: Math.cos(facing), sin: Math.sin(facing), hx: b.hx, hz: b.hz,
+            bound: Math.hypot(b.hx, b.hz) + CAR_AXLE + CAR_RADIUS + 1, obj: null, door: b });
+        });
+        return;
+      }
       if (o.name === 'gantry') {
         /* Only the two concrete feet reach the road. */
         [-10, 10].forEach(function (x) {
@@ -825,6 +835,7 @@ RC.car = (function () {
       if (Math.abs(dx * o.cos - dz * o.sin) > reach + o.hx ||
           Math.abs(dx * o.sin + dz * o.cos) > reach + o.hz) return;
       if (missingRail(o) || (o.obj && !inWorld(o.obj))) return;
+      if (o.door && o.door.gone && o.door.gone()) return;   /* an open door */
       o.heading = Math.atan2(o.sin, o.cos);
       o.vx = o.vz = o.yawRate = o.invMass = o.invInertia = 0;
       list.push(o);
@@ -3300,6 +3311,13 @@ RC.car = (function () {
     shoveVehicle: shoveVehicle,
     standing: standing,
     sweepCruiser: sweepCruiser,
+    wheelNodes: function (mesh) { return mesh === root ? wheels : mesh.userData.wheels; },
+    puncture: function (mesh, index) {
+      var rig = wheelRig(mesh);
+      if (!RC.models.wheelDamage.puncture(rig, index)) return false;
+      if (mesh !== drivenRoot()) RC.models.wheelDamage.pose(rig);
+      return true;
+    },
     /* a vehicle that still slides from a crash */
     sliding: function (mesh) { return skidding.some(function (v) { return v.mesh === mesh; }); },
     solidsNear: solidsNear,

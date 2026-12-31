@@ -133,6 +133,7 @@ RC.worldParts.placement = function (W) {
         (Math.abs(x - 250) < 9 && (Math.abs(z - 100) < 20 || Math.abs(z - 300) < 20)) ||
         (Math.abs(x + 150) < 9 && Math.abs(z - 300) < 20) ||
         (Math.abs(x) < 20 && z > 397) ||
+        (x < -300 && Math.abs(z - 250) < 9) ||               /* the old army track */
         (!!M.serviceDrive && M.serviceDrive.covers(x, z, 0.5));
     }
 
@@ -187,6 +188,7 @@ RC.worldParts.placement = function (W) {
         }
       });
     });
+    if (M.armyBunker) bushes = bushes.concat(M.armyBunker.scrub());
     vergeBatches.push(M.countryBush.batch(bushes));
     if (grass.length) vergeBatches.push(M.vergeGrass.batch(grass));
     vergeBatches.forEach(function (batch) { W.root.add(batch.group); });

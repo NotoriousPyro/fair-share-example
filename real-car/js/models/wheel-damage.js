@@ -16,6 +16,7 @@
  *   drive, brake, drag, maxSpeed, pitch, roll, heave, lost: [wheels], can }
  * .visual(car)   leans the damaged wheels; call after steering them
  * .pose(rig)     sits a car that is not being driven the way it now stands
+ * .puncture(rig, index)  true only for a newly pierced tyre
  * .repair(car), .clear() */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -88,6 +89,17 @@ RC.models.wheelDamage = (function () {
       fx.drag += 3;
     }
     return fx;
+  }
+
+  /* A hollow spike releases air without bending an axle or tearing
+     the wheel loose. Preserve any earlier suspension damage. */
+  function puncture(rig, index) {
+    if (!rig.wheels[index]) return false;
+    var s = ensure(rig), w = s.wheels[index];
+    if (!w || w.lost || w.flat) return false;
+    w.flat = true;
+    s.effects = work(s);
+    return true;
   }
 
   function strike(rig, at, speed, rear, most) {
@@ -175,6 +187,6 @@ RC.models.wheelDamage = (function () {
     damaged.slice().forEach(repair);
   }
 
-  return { strike: strike, effects: effects, visual: visual, pose: pose, lower: lower, sink: sink,
+  return { strike: strike, puncture: puncture, effects: effects, visual: visual, pose: pose, lower: lower, sink: sink,
     repair: repair, clear: clear };
 })();
