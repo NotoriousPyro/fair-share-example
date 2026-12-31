@@ -1569,7 +1569,8 @@ RC.hud = (function () {
         if (r.height > 0) pillBottomCache = r.bottom;
       }
     }
-    return pillBottomCache;
+    /* the satnav's strip hangs under the pill while it guides him */
+    return Math.max(pillBottomCache, RC.satnavGuidance ? RC.satnavGuidance.bottom() : 0);
   }
 
   function placeActionButtons() {
