@@ -382,6 +382,12 @@ RC.models.patientStretcher = (function () {
       doors.open(1 - smooth((t - 0.83) / 0.17));
     }
 
+    /* the ambulance is whole again, as before dock() */
+    function shut() {
+      if (doors) doors.remove();
+      doors = null;
+    }
+
     function dispose() {
       if (root.parent) root.parent.remove(root);
       if (doors) doors.remove();
@@ -403,6 +409,7 @@ RC.models.patientStretcher = (function () {
       dock: dock,
       load: load,
       where: where,
+      shut: shut,
       handover: function (t) { load(1 - clamp01(t)); },
       dispose: dispose
     };
