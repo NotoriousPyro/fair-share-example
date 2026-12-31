@@ -1128,11 +1128,13 @@
    *   windows   [x, z, width, height, sill above the floor], on a wall
    *   front     the front door: x, z
    *   doors     [x, z, width], openings inside; wider than 1.1 has no leaf
-   * userData.door is the hinge of the front door (rotation.y opens it),
+   * userData.frontDoor moves the front door and tells where it is (see
+   * doorControl); userData.door is its hinge in the closest view,
    * userData.floorY the floor height, userData.plan the plan. */
   var HOME_FLOOR = 0.16;
   var HOME_WALL = 2.9;       /* floor to eaves */
   var HOME_DOOR = { w: 0.96, h: 2.08 };
+  var DOOR_LEAF = 0.922;
   var HOMES = {
     cottage: {
       outline: [[-4.7, 4], [4.7, 4], [4.7, -4], [-4.7, -4]],
@@ -1332,6 +1334,114 @@
     });
   }
 
+  /* Paint that has stood out in the weather: brush grain, rain runs and
+     the grime that splashes up from the doorstep. */
+  function weathered(css, rough) {
+    var m = mat(css, rough);
+    var cv = makeCanvas(128, 256, function (g, w, h) {
+      var seed = 11;
+      function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+      g.fillStyle = '#f4f4f4';
+      g.fillRect(0, 0, w, h);
+      for (var i = 0; i < 700; i++) {
+        g.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.35)';
+        g.fillRect(rnd() * w, rnd() * h, 1, 4 + rnd() * 22);
+      }
+      var low = g.createLinearGradient(0, h * 0.7, 0, h);
+      low.addColorStop(0, 'rgba(90,72,50,0)');
+      low.addColorStop(1, 'rgba(90,72,50,0.45)');
+      g.fillStyle = low;
+      g.fillRect(0, h * 0.7, w, h * 0.3);
+      for (i = 0; i < 90; i++) {                 /* scuffs and flaked paint */
+        g.fillStyle = 'rgba(70,55,40,' + (0.15 + rnd() * 0.3) + ')';
+        g.fillRect(rnd() * w, h - rnd() * rnd() * h * 0.45, 1 + rnd() * 2.5, 1 + rnd() * 1.5);
+      }
+    });
+    if (cv) m.map = texFrom(cv);
+    return m;
+  }
+
+  /* The front door in its doorway: jamb, stop, sill, hinges and strike plate
+     stay with the house; the leaf, its handles and latch hang on the hinge
+     that is returned. It opens inward, by a positive rotation.y. */
+  function frontDoor(plan, paint, trimMat, band, put) {
+    var fx = plan.front.x, fz = plan.front.z, F = HOME_FLOOR;
+    var W = HOME_DOOR.w, H = HOME_DOOR.h, dw = DOOR_LEAF, dh = H - 0.045;
+    var brass = mat('#c9a960', 0.3), steel = mat('#8d8a82', 0.35);
+    var jamb = weathered(paint.trim, 0.55);
+    var near = band !== 'far';
+    [-1, 1].forEach(function (s) {
+      put(0.03, H, 0.15, jamb, fx + s * (W / 2), F, fz - 0.075);
+      if (near) put(0.012, H - 0.03, 0.02, jamb, fx + s * (W / 2 - 0.02), F, fz - 0.045);
+    });
+    put(W, 0.03, 0.15, jamb, fx, F + H - 0.028, fz - 0.075);
+    if (near) put(W - 0.04, 0.012, 0.02, jamb, fx, F + H - 0.038, fz - 0.045);
+    put(W + 0.02, 0.026, 0.22, mat('#6e6255', 0.6), fx, F - 0.01, fz - 0.06);
+    if (near) {
+      put(W - 0.06, 0.005, 0.05, steel, fx, F + 0.016, fz - 0.04);
+      put(0.006, 0.11, 0.028, brass, fx + W / 2 - 0.017, F + 0.95, fz - 0.082);
+      [0.22, 1.0, 1.78].forEach(function (y) {
+        put(0.008, 0.11, 0.03, steel, fx - W / 2 + 0.017, F + y, fz - 0.092);
+        put(0.016, 0.11, 0.016, steel, fx - W / 2 + 0.018, F + y, fz - 0.108);
+      });
+    }
+
+    var hinge = new THREE.Group();
+    hinge.name = 'front-door';
+    hinge.position.set(fx - dw / 2, F, fz - 0.08);
+    var leaf = weathered(paint.door, 0.45), sunk = weathered(paint.door, 0.6);
+    sunk.color.multiplyScalar(0.72);
+    function part(w, h, d, material, x, y, z) { hinge.add(box(w, h, d, material, x, y, z)); }
+    part(dw, dh, 0.045, leaf, dw / 2, 0.02, 0);
+    [1, -1].forEach(function (s) {
+      [[0.27, 0.2, 0.62], [0.65, 0.2, 0.62], [0.27, 0.95, 0.5], [0.65, 0.95, 0.5]].forEach(function (r) {
+        part(0.28, r[2], 0.012, sunk, r[0], r[1], s * 0.024);
+      });
+      part(0.68, 0.3, 0.012, mat('#5c7284', 0.15), dw / 2, 1.62, s * 0.024);
+      part(0.045, 0.17, 0.008, brass, dw - 0.07, 0.93, s * 0.028);      /* backplate */
+      part(0.02, 0.02, 0.04, brass, dw - 0.07, 1.01, s * 0.045);        /* spindle */
+      part(0.12, 0.022, 0.018, brass, dw - 0.115, 1.009, s * 0.068);    /* lever */
+      part(0.04, 0.04, 0.012, brass, dw - 0.07, 1.17, s * 0.03);        /* deadbolt */
+    });
+    part(0.004, 0.16, 0.026, steel, dw, 0.93, 0);
+    part(0.012, 0.022, 0.014, brass, dw + 0.004, 1.0, 0);               /* latch bolt */
+    if (near) part(dw - 0.08, 0.2, 0.004, steel, dw / 2, 0.035, 0.0245); /* kick plate */
+    mergeStaticParts(hinge);
+    return hinge;
+  }
+
+  /* What homes.js needs of the door, in the house's own coordinates.
+     angle: radians, 0 shut, up to maxAngle open. All levels of detail
+     swing together. opening: the clear way through, between the jambs.
+     bounds(): the footprint of the leaf as it stands, like a collider. */
+  function doorControl(lod, plan) {
+    var hinges = [];
+    lod.traverse(function (o) { if (o.name === 'front-door') hinges.push(o); });
+    var door = {
+      maxAngle: 1.65,
+      opening: { x: plan.front.x, z: plan.front.z, width: HOME_DOOR.w - 0.03, height: HOME_DOOR.h - 0.028,
+        floorY: HOME_FLOOR, depth: 0.15 },
+      get angle() { return hinges[0].rotation.y; },
+      set angle(a) {
+        a = Math.max(0, Math.min(door.maxAngle, a));
+        hinges.forEach(function (h) { h.rotation.y = a; h.updateMatrixWorld(true); });
+      },
+      bounds: function () {
+        var h = hinges[0], c = Math.cos(h.rotation.y), s = Math.sin(h.rotation.y);
+        var xs = [], zs = [];
+        [0, DOOR_LEAF].forEach(function (x) {
+          [-0.0225, 0.0225].forEach(function (z) {
+            xs.push(h.position.x + x * c + z * s);
+            zs.push(h.position.z - x * s + z * c);
+          });
+        });
+        return { x0: Math.min.apply(null, xs), x1: Math.max.apply(null, xs),
+          z0: Math.min.apply(null, zs), z1: Math.max.apply(null, zs), top: HOME_FLOOR + HOME_DOOR.h };
+      }
+    };
+    return door;
+  }
+
   function home(kind, paintIndex) {
     var plan = HOMES[kind] || HOMES.cottage;
     var paint = plan.paints[(paintIndex || 0) % plan.paints.length];
@@ -1341,6 +1451,7 @@
     });
     /* the panes light up with the evening, as in the other houses */
     neutralUndersides(lod);
+    lod.userData.frontDoor = doorControl(lod, plan);
     lod.traverse(function (o) {
       if (!o.isMesh || !o.material.map || o.material.map !== maps.glass) return;
       var m = o.material;
@@ -1688,23 +1799,7 @@
       });
     }
 
-    /* the leaf hangs on its own hinge, left of the opening */
-    var hinge = new THREE.Group();
-    hinge.name = 'front-door';
-    hinge.position.set(fx - HOME_DOOR.w / 2, F, fz - 0.08);
-    var leaf = mat(paint.door, 0.45), sunk = mat(paint.door, 0.6);
-    sunk.color.multiplyScalar(0.72);
-    var dw = HOME_DOOR.w, dh = HOME_DOOR.h;
-    hinge.add(box(dw - 0.01, dh - 0.01, 0.045, leaf, dw / 2, 0.005, 0));
-    [1, -1].forEach(function (s) {
-      [[0.28, 0.2, 0.62], [0.68, 0.2, 0.62], [0.28, 0.95, 0.5], [0.68, 0.95, 0.5]].forEach(function (r) {
-        hinge.add(box(0.3, r[2], 0.012, sunk, r[0], r[1], s * 0.024));
-      });
-      hinge.add(box(0.7, 0.3, 0.012, mat('#5c7284', 0.15), dw / 2, 1.62, s * 0.024));
-      hinge.add(box(0.035, 0.18, 0.02, mat('#c9a960', 0.3), dw - 0.075, 0.93, s * 0.03));
-      hinge.add(box(0.12, 0.022, 0.022, mat('#c9a960', 0.3), dw - 0.11, 1.02, s * 0.06));
-    });
-    mergeStaticParts(hinge);
+    var hinge = frontDoor(plan, paint, trimMat, band, put);
     if (band === 'full') g.userData.door = hinge;
 
     mergeStaticParts(g);
