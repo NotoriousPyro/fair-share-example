@@ -175,19 +175,30 @@ RC.models.trees = (function () {
           append(blob, shade.clone().lerp(light, hash(index + x, z + 12) * 0.6 + treeTint));
         });
       } else if (conifer) {
-        var tiers = 17;
+        /* Close by, more boughs, closer together towards the top, at uneven
+           heights and rolled about their own axis: seen from the ground, flat
+           ones show only their edge and leave the stem bare. */
+        var near = band === 0, tiers = near ? 28 : 17;
         for (var t = 0; t < tiers; t++) {
-          var f = t / (tiers - 1), boughs = Math.round(11 - f * 6);
+          var f = t / (tiers - 1);
+          if (near) f = 1 - Math.pow(1 - f, 1.25);
+          var boughs = Math.round(11 - f * (near ? 4 : 6));
           var length = w * (1.12 * (1 - f) + 0.16), level0 = h * (0.17 + f * 0.76);
           for (var b = 0; b < boughs; b++) {
             var r1 = hash(x + t * 3.1, z + b * 1.7), r2 = hash(z + b * 2.3, x + t);
             var turn = (b + r1 * 0.7) / boughs * Math.PI * 2 + t * 1.3;
             var half = length * (0.42 + r2 * 0.13);
             var droop = 0.3 - f * 0.5 + (r1 - 0.5) * 0.2;
+            var roll = 0.7 + f * 1.5, broad = 0.62 + f * (near ? 0.2 : 0.5), shift = 0;
+            if (near) {
+              half *= 0.82 + hash(x + b * 4.7, z + t * 2.9) * 0.36;
+              shift = (hash(z + t * 1.3, x + b * 5.1) - 0.5) * 0.42 * (1 - f * 0.6);
+              droop += (r2 - 0.5) * 0.35;
+            }
             up.set(Math.cos(turn), -droop, Math.sin(turn)).normalize().multiplyScalar(half);
-            right.set(-Math.sin(turn), (r2 - 0.5) * 0.7, Math.cos(turn))
-              .normalize().multiplyScalar(half * 0.62);
-            center.set(lean * level0 / h + up.x, level0 + up.y, up.z);
+            right.set(-Math.sin(turn), (r2 - 0.5) * roll, Math.cos(turn))
+              .normalize().multiplyScalar(half * broad);
+            center.set(lean * level0 / h + up.x, level0 + shift + up.y, up.z);
             out.set(up.x, half * 0.9, up.z).normalize();
             card(center, right, up, out,
               shade.clone().lerp(light, r1 * 0.6 + treeTint), 0.5);

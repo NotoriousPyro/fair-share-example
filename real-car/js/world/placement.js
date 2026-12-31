@@ -121,7 +121,7 @@ RC.worldParts.placement = function (W) {
       if (p.model === 'nature.tree' && treeOnPaved(p.x, p.z)) continue;
       var obj;
       if (p.model === 'nature.fence') obj = fn(p.variant);       /* variant = length */
-      else if (p.model === 'nature.tree') obj = fn(p.variant);
+      else if (p.model === 'nature.tree') obj = fn(p.variant, p.x, p.z);
       else if (p.model === 'buildings.house') obj = fn(p.variant, p.height);
       else if (p.model === 'buildings.home') obj = fn(p.variant, p.paint);
       else obj = fn();
