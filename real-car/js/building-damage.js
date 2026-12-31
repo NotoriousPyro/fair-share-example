@@ -1162,7 +1162,7 @@ RC.buildingDamage = (function () {
         shatter(body, point, radius);
       } else straight(body, function () {
         /* the porch posts first: they stand out in front of the walls */
-        if (RC.structuralParts && !fallen(body) &&
+        if (RC.structuralParts && joules > SHRUG && !fallen(body) &&
             RC.structuralParts.blast(body, point, radius, joules)) changes++;
         blastFrame(body, point, radius, joules);
       });
@@ -1202,6 +1202,7 @@ RC.buildingDamage = (function () {
 
   function blastFrame(body, point, radius, joules) {
     shatter(body, point, radius);     /* before any wall gives */
+    if (joules <= SHRUG) return;      /* a pressure that only bursts glass */
     var f = frameOf(body), broke = false;
     var at = body.worldToLocal(new THREE.Vector3(point.x, point.y, point.z));
     var facing = {};    /* each side turned to the blast: its nearest ground wall */

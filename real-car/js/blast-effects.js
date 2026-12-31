@@ -429,6 +429,7 @@ RC.blast = (function () {
     var own = !!opts.source;
     show(at, kind, own);
     if (kind.stages && RC.warheadEffects) RC.warheadEffects.start(at, kind.stages);
+    if (kind.stages && RC.warheadWave) RC.warheadWave.start(at);
     sensed(at, kind, own);
     var stages = kind.stages || [[0, kind.radius]], inner = 0;
     stages.forEach(function (stage) {
@@ -462,12 +463,14 @@ RC.blast = (function () {
     built.fire.step(dt);
     built.lumps.step(dt);
     if (RC.warheadEffects) RC.warheadEffects.update(dt);
+    if (RC.warheadWave) RC.warheadWave.update(dt);
   }
 
   function reset() {
     pending = [];
     walls = null;
     if (RC.warheadEffects) RC.warheadEffects.reset();
+    if (RC.warheadWave) RC.warheadWave.reset();
     if (!built) return;
     if (built.smoke) built.smoke.clear();
     built.fire.clear();
