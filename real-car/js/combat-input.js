@@ -6,7 +6,7 @@ RC.combatInput = (function () {
   'use strict';
 
   var fists = false, guard = false, pending = null;
-  var bar, hand, gun, revision = 0;
+  var bar, choice, revision = 0;
 
   function onFoot() { return RC.player.state.mode === 'foot'; }
 
@@ -30,24 +30,19 @@ RC.combatInput = (function () {
     RC.weapons.cancelFire();
   }
 
-  function button(label, value) {
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.id = value ? 'btn-fists' : 'btn-pistol';
-    b.textContent = label;
-    b.addEventListener('click', function () { select(value); });
-    bar.appendChild(b);
-    return b;
-  }
-
   function init() {
     if (bar) return;
     bar = document.createElement('div');
     bar.className = 'combat-choice';
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', 'Weapon');
-    hand = button('1 Fists', true);
-    gun = button('2 Pistol', false);
+    /* one button: it names what is in hand, a tap takes the other */
+    choice = document.createElement('button');
+    choice.type = 'button';
+    choice.id = 'btn-weapon';
+    choice.addEventListener('click', function () { select(!fists); });
+    bar.appendChild(choice);
+    name();
     document.querySelector('.dash').appendChild(bar);
     window.addEventListener('keydown', function (e) {
       if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.target.isContentEditable ||
@@ -63,10 +58,14 @@ RC.combatInput = (function () {
     if (!show) pending = null;
     if (!bar) return;
     if (bar.hidden === show) bar.hidden = !show;
-    if (show && hand.getAttribute('aria-pressed') !== String(fists)) {
-      hand.setAttribute('aria-pressed', String(fists));
-      gun.setAttribute('aria-pressed', String(!fists));
-    }
+    if (show) name();
+  }
+
+  function name() {
+    var held = fists ? 'Fists' : 'Pistol';
+    if (choice.textContent === held + ' \u21c4') return;
+    choice.textContent = held + ' \u21c4';
+    choice.setAttribute('aria-label', held + ' in hand. Switch to ' + (fists ? 'pistol' : 'fists'));
   }
 
   function consume() {
