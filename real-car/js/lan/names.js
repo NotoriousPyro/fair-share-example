@@ -34,7 +34,8 @@ RC.lanNames = (function () {
   function settle(id, text) {
     var wanted = clean(text), name = wanted;
     delete names[id];
-    if (!wanted) return;
+    /* 'Host' and 'Player 3' belong to the seats */
+    if (!wanted || /^(host|player [1-4])$/i.test(wanted)) return;
     var taken = [1].concat(RC.lan.peers).filter(function (other) { return other !== id; })
       .map(function (other) { return of(other).toLowerCase(); });
     for (var n = 2; taken.indexOf(name.toLowerCase()) >= 0; n++) name = wanted + ' ' + n;

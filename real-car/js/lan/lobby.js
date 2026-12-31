@@ -206,7 +206,10 @@ RC.lanLobby = (function () {
         code ? 'Replace invite' : 'New invite', code ? 'secondary' : '', makeInvite));
     } else if (joining) {
       if (code) outgoing(true);
-      else if (!lan.role) incoming(false);
+      else if (!lan.role) {
+        nameBox();
+        incoming(false);
+      }
     } else {
       if (RC.lanLocal && !RC.lanLocal.served) box.append(element('p', 'help',
         'No codes needed if one computer runs the Real Car host program and everybody opens the address it shows.'));
@@ -214,13 +217,7 @@ RC.lanLobby = (function () {
         codes = false;
         draw();
       }));
-      var label = element('label', 'lan-row lan-name', 'Your name'), own = element('input');
-      own.id = 'lan-name';
-      own.maxLength = 24;
-      own.value = RC.lanNames.mine();
-      own.addEventListener('input', function () { RC.lanNames.keep(own.value); });
-      label.appendChild(own);
-      box.append(label);
+      nameBox();
       box.append(button('btn-lan-host', 'Host a game', '', makeInvite),
         button('btn-lan-guest', 'Join a game', 'secondary', function () {
           joining = true;
@@ -241,6 +238,17 @@ RC.lanLobby = (function () {
     }
     if (peers.length && !code && !busy) box.append(element('p', 'help', 'Close and resume to play together.'));
     head.lastChild.focus({ preventScroll: true });
+  }
+
+  /* for the codes; the host program's list has its own */
+  function nameBox() {
+    var label = element('label', 'lan-row lan-name', 'Your name'), own = element('input');
+    own.id = 'lan-name';
+    own.maxLength = 24;
+    own.value = RC.lanNames.mine();
+    own.addEventListener('input', function () { RC.lanNames.keep(own.value); });
+    label.appendChild(own);
+    box.append(label);
   }
 
   function drawLocal(peers) {
