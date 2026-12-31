@@ -108,9 +108,10 @@ RC.worldParts.hills = function (W) {
     var fog = W.scene && W.scene.fog;
     var far = fog && typeof fog.far === 'number' && fog.far > 0 ? fog.far : 0;
     var limit = far > 0 ? far + 20 : Infinity;   /* the cullables rule */
+    limit = Math.min(limit, RC.sceneryQuality.decoration * Math.max(1, camera.zoom || 1));
     var cp = camera.position;
     var zoom = camera.zoom || 1;
-    var sig = far + '|' + cp.x.toFixed(2) + '|' + cp.y.toFixed(2) + '|' +
+    var sig = limit + '|' + cp.x.toFixed(2) + '|' + cp.y.toFixed(2) + '|' +
       cp.z.toFixed(2) + '|' + zoom;
     if (sig === backdropSig) return;
     backdropSig = sig;
