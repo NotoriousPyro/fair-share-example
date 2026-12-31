@@ -15,6 +15,7 @@
  *   (0..1). point is the contact (world), speed in m/s; radius (m) sets the
  *   size of the hole outright, 0 only cracks. A slow touch (under 2.5 m/s)
  *   only cracks. Every further hit widens what is broken.
+ * group.userData.far(yes) leaves out the fine parts, for a pane far off.
  * group.userData.dispose() frees it; take it out of the scene yourself. */
 window.RC = window.RC || {};
 RC.models = RC.models || {};
@@ -227,6 +228,14 @@ RC.models.brokenPane = (function () {
       /* also a crack made by a light touch after the hole */
       if (pane.clear && gone) cracks.forEach(cut);
       return gone / shards.length;
+    };
+
+    /* from a way off the cracks and the teeth of glass are too fine to see:
+       only the hole, or the milky glass, is drawn */
+    group.userData.far = function (far) {
+      edgeMesh.visible = !far && edgeMesh.geometry.getAttribute('position') !== undefined &&
+        edgeMesh.geometry.getAttribute('position').count > 0;
+      cracks.forEach(function (m) { m.visible = !far; });
     };
 
     group.userData.dispose = function () {

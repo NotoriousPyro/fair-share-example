@@ -218,15 +218,6 @@ RC.police = (function () {
   var RAM_DEEP_PD = 2.2;      /* m: overlap this deep ends the attempt at once */
   var RAM_PUSH_TIME = 0.6;    /* s of sustained contact that ends a ram attempt */
   var RAM_TIME = 5;           /* s a ram attempt runs before it is broken off */
-  var PIT_BEHIND_MAX = 8;     /* m behind the player an alongside cruiser may start a PIT from */
-  var PIT_LAT_MIN = 1.8;      /* m sideways: outside this a cruiser is alongside, not behind */
-  var PIT_LAT_MAX = 5;        /* m sideways: beyond this he is too far out to steer in */
-  var PIT_CLOSING = 4;        /* m/s over the player's speed a PIT car may drive */
-  var PIT_STOP = 1;           /* m short of the aim point a PIT car's step is capped at */
-  var PIT_AIM_BACK = 0.8;     /* m behind the player center the PIT aim point sits */
-  var PIT_AIM_LAT = 1;        /* m to the side the PIT aim point sits */
-  var PIT_PUSH_TIME = 0.3;    /* s of sustained contact that ends a PIT attempt */
-  var PIT_TIME = 4;           /* s a PIT attempt runs before it is broken off */
   var TAKEDOWN_GAP = 8;       /* s between takedown attempts, one at a time */
   var TAKEDOWN_COOLDOWN = 12; /* s a cruiser sits out after its attempt */
   var TAKEDOWN_RETURN_MAX = 4; /* s the eased handback may take before it is forced */
@@ -2147,22 +2138,20 @@ RC.police = (function () {
     var busy = false;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
-      if (v.dead || v.skid || (v.directMode !== 'ram' && v.directMode !== 'pit')) continue;
+      if (v.dead || v.skid || v.directMode !== 'ram') continue;
       busy = true;
       var rx = v.x - pp.x, rz = v.z - pp.z;
       var pd = Math.sqrt(rx * rx + rz * rz);
       v.takedownT = (v.takedownT || 0) + dt;
-      var limit = v.directMode === 'ram' ? RAM_TIME : PIT_TIME;
-      /* the hit counts once the cars are actually touching: the player
+            /* the hit counts once the cars are actually touching: the player
          car's contact flag with the cruiser this close, sustained for
          the push time — a center distance alone never reaches, the
          contact push-out holds the cars apart */
       var touching = !!(RC.car && RC.car.state && RC.car.state.contact) && pd <= RAM_CONTACT_PD;
       v.ramContactT = touching ? (v.ramContactT || 0) + dt : 0;
-      var pushTime = v.directMode === 'ram' ? RAM_PUSH_TIME : PIT_PUSH_TIME;
       if (!onRoad || slow) endTakedown(v, 'return');
-      else if (v.ramContactT >= pushTime || pd <= RAM_DEEP_PD) endTakedown(v, 'return');
-      else if (v.takedownT >= limit) endTakedown(v, 'return');
+      else if (v.ramContactT >= RAM_PUSH_TIME || pd <= RAM_DEEP_PD) endTakedown(v, 'return');
+      else if (v.takedownT >= RAM_TIME) endTakedown(v, 'return');
       else if (pd > RAM_RANGE * 1.6) endTakedown(v, 'return');
     }
     /* A cruiser whose attempt ended eases back to the graph in return
@@ -2188,12 +2177,25 @@ RC.police = (function () {
       if (detachDirect(r, rnr, rdir)) r.takedownEnd = null;
       else r.takedownEnd = time;   /* no eligible edge here: try again later */
     }
+    /* The one hook of pursuit-pit.js: it chooses, judges and drives its own. */
+    if (!busy && RC.pursuitPit && RC.pursuitPit.update(dt, {
+      time: time, car: RC.car.state, cruisers: cruisers,
+      allowed: onRoad && !containing && (RC.pursuitPit.phase !== '' || takedownTimer <= 0),
+      clear: function (x, z, v) {
+        return !directStaticHit(x, z) && !directMovingHit(x, z, v) && !(RC.stingers && RC.stingers.around(v));
+      },
+      begin: function (v) { attachDirect(v); v.takedownEnd = null; },
+      end: function (v, struck) {
+        endTakedown(v, 'return');
+        /* a miss is tried again soon, by whoever is best placed */
+        if (!struck) { v.ramUntil = time + 3; takedownTimer = 2; }
+      }
+    })) return;
     /* no bumper attacks on a driver who is slowing down */
     if (busy || !onRoad || slow || containing || takedownTimer > 0) return;
     if (playerSpeed() < TAKEDOWN_MIN_SPEED) return;
-    /* the closest eligible cruiser goes in: alongside means a PIT at
-       the rear quarter, directly behind means a straight ram */
-    var best = null, bestD = Infinity, bestMode = 'ram';
+    /* the closest cruiser behind him goes in for a straight ram */
+    var best = null, bestD = Infinity;
     for (var k = 0; k < cruisers.length; k++) {
       var c = cruisers[k];
       if (c.dead || c.skid || c.officerOut || c.officerDown || (c.directPursuit && c.directMode !== 'intercept')) continue;
@@ -2204,16 +2206,12 @@ RC.police = (function () {
       var behind = -(dx * pf.x + dz * pf.z);
       var lat = dx * -pf.z + dz * pf.x;
       if (c.fx * pf.x + c.fz * pf.z <= 0.3) continue;
-      var mode = null;
-      if (behind >= -1 && behind <= PIT_BEHIND_MAX &&
-          Math.abs(lat) >= PIT_LAT_MIN && Math.abs(lat) <= PIT_LAT_MAX) mode = 'pit';
-      else if (behind > 2 && behind <= RAM_RANGE && Math.abs(lat) <= RAM_LAT) mode = 'ram';
-      if (!mode) continue;
-      if (d < bestD) { bestD = d; best = c; bestMode = mode; }
+      if (behind <= 2 || behind > RAM_RANGE || Math.abs(lat) > RAM_LAT) continue;
+      if (d < bestD) { bestD = d; best = c; }
     }
     if (!best) return;
     attachDirect(best);
-    best.directMode = bestMode;
+    best.directMode = 'ram';
     best.takedownT = 0;
     best.policeHitDone = false;   /* the car module latches the first-touch hit */
     best.takedownEnd = null;
@@ -2312,6 +2310,7 @@ RC.police = (function () {
   }
 
   function driveDirect(v, dt, pp, target) {
+    if (v.directMode === 'pit' && RC.pursuitPit) return RC.pursuitPit.drive(v, dt);
     var nr = RC.world && typeof RC.world.nearestRoad === 'function' ?
       RC.world.nearestRoad(v) : null;
     if (v.backOn && (time > v.backOn.until || v.directMode !== 'return')) v.backOn = null;
@@ -2345,13 +2344,6 @@ RC.police = (function () {
       if (fallback) { targetX = fallback.x; targetZ = fallback.z; }
       v.directRejoinDir = 0;
       v.directRejoinEdge = '';
-    }
-    if (v.directMode === 'pit') {
-      /* aim at the rear quarter on the cruiser's own side */
-      var pf = playerForward();
-      var side = ((v.x - pp.x) * -pf.z + (v.z - pp.z) * pf.x) >= 0 ? 1 : -1;
-      targetX = pp.x - pf.x * PIT_AIM_BACK - pf.z * side * PIT_AIM_LAT;
-      targetZ = pp.z - pf.z * PIT_AIM_BACK + pf.x * side * PIT_AIM_LAT;
     }
     var following = v.directMode === 'intercept' && v.onRoute && v.route;
     var place = v.directMode === 'intercept' && v.role ? containPlace(v, pp) : null;
@@ -2400,13 +2392,10 @@ RC.police = (function () {
     if (time >= (v.planT || 0)) {
       v.planT = time + PLAN_EVERY;
       v.move = time < (v.shuffleRest || 0) ? null : chooseMove(v, pp, targetX, targetZ,
-        v.directMode === 'ram' ? RAM_STOP : v.directMode === 'pit' ? PIT_STOP :
-          v.directMode === 'return' ? 0.5 : place ? 0.6 : toWaypoint || following ? 3 : stopGap);
+        v.directMode === 'ram' ? RAM_STOP : v.directMode === 'return' ? 0.5 : place ? 0.6 : toWaypoint || following ? 3 : stopGap);
     }
     var move = v.move, free = moveLeft(v);
-    var takedown = v.directMode === 'ram' || v.directMode === 'pit';
-    var targetSpeed = takedown ?
-      Math.min(target, playerSpeed() + (v.directMode === 'ram' ? RAM_CLOSING : PIT_CLOSING)) :
+    var targetSpeed = v.directMode === 'ram' ? Math.min(target, playerSpeed() + RAM_CLOSING) :
       v.directMode === 'return' || onFoot() || v.directDetour ? Math.min(target, 12) :
         Math.min(target * CATCH_UP, 22);
     if (!move) targetSpeed = 0;
@@ -2427,6 +2416,8 @@ RC.police = (function () {
       if (time < threatUntil) stopGap = Math.max(stopGap, v.inbound ? 16 : playerDistance);
       /* a driver who is pulling away leaves that much more room */
       var away = 0;
+      /* the others leave the one at his quarter room, and close in after */
+      if (RC.pursuitPit && RC.pursuitPit.phase) stopGap = Math.max(stopGap, 14);
       if (!onFoot() && playerDistance > 0.1) {
         var pv = playerForward();
         away = Math.max(0, (RC.car.state.speed < 0 ? -1 : 1) * playerSpeed() *
@@ -2493,8 +2484,6 @@ RC.police = (function () {
     if (v.directMode === 'ram') {
       var pdRam = Math.sqrt((pp.x - v.x) * (pp.x - v.x) + (pp.z - v.z) * (pp.z - v.z));
       step = Math.min(step, Math.max(0, pdRam - RAM_STOP));
-    } else if (v.directMode === 'pit') {
-      step = Math.min(step, Math.max(0, targetDistance - PIT_STOP));
     } else if (v.directMode === 'intercept') {
       var pd = Math.sqrt((pp.x - v.x) * (pp.x - v.x) +
         (pp.z - v.z) * (pp.z - v.z));
@@ -4299,6 +4288,7 @@ RC.police = (function () {
     escapeTimer = 0;
     speedTimer = 0;
     takedownTimer = 0;
+    if (RC.pursuitPit) RC.pursuitPit.reset();
     RC.policeSearch.reset();
     state.searching = false;
     cooldowns = {};
@@ -4368,6 +4358,7 @@ RC.police = (function () {
     escapeTimer = 0;
     speedTimer = 0;
     takedownTimer = 0;
+    if (RC.pursuitPit) RC.pursuitPit.reset();
     leadCar = null;
     threatUntil = -Infinity;
     wary = false;

@@ -2279,7 +2279,8 @@ RC.traffic = (function () {
       var room = distToNode - Math.min(turnLead(v, endNode), poly.len / 2);
       if (room > 0) target = Math.min(target, Math.sqrt(36 + 2 * BRAKE * room));
     }
-    v.speed = RC.aiVehicleDamage.speed(v.mesh, v.speed, target, ACCEL, BRAKE, dt, tyres);
+    v.speed = RC.aiVehicleDamage.speed(v.mesh, v.speed, target,
+      ACCEL * RC.vehicleHandling.of(v.mesh).accel, BRAKE, dt, tyres);
     if (v.sirenStopSpeed != null) v.speed = Math.min(v.speed, v.sirenStopSpeed);
     if (v.passCap != null) v.speed = Math.max(Math.min(v.speed, v.passCap), v.speed - BRAKE * dt);
 
