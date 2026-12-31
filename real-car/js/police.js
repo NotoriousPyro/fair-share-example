@@ -144,7 +144,31 @@ RC.police = (function () {
   var ROADBLOCK_UNSEEN = 260; /* m from the player before its cars may leave ahead */
   var ROADBLOCK_GONE = 450;   /* m from the player at which a block is dropped */
   var ROADBLOCK_OFFSET = 3;   /* m from the centerline a block car's center sits */
-  var DIRECT_TURN = 1.8;      /* rad/s: eased off-road steering, not a snap */
+  var WHEELBASE = 2.7;        /* m between the axles of a cruiser */
+  var REAR_AXLE = 1.35;       /* m from its middle back to the axle that does not steer */
+  var STEER_MAX = 0.55;       /* rad at the front wheels: turns in a circle of 9 m, */
+  var STEER_RATE = 1.8;       /* rad/s they are turned at */
+  var TURN_RADIUS = WHEELBASE / Math.tan(STEER_MAX);
+  var SIDE_GRIP = 11;          /* m/s2 the tires hold in a bend */
+  var CATCH_UP = 1.25;        /* times the pursuit speed off its lane: bends cost it time */
+  var LEAD_TIME = 1.2;        /* s at most that it aims ahead of a moving car */
+  var STEERS = [-1, -0.5, -0.2, 0, 0.2, 0.5, 1]; /* shares of the lock a plan tries, */
+  var STEERS_BACK = [-1, -0.5, 0, 0.5, 1];
+  var PLAN_EVERY = 0.12;      /* s between two plans */
+  var PLAN_STEP = 0.6;        /* m between two poses of a plan */
+  var PLAN_MIN = 0.6;         /* m: a shorter move is not worth starting */
+  var BACK_COST = 2.5;        /* a metre in reverse counts as this many, */
+  var BACK_COST_LOW = 1.2;    /*    and where it cannot turn round at all */
+  var GEAR_COST = 2;          /* m that a change of direction counts as */
+  var BODY_ROUND = 1.3;       /* m: two circles stand for the body against walls, */
+  var BODY_ROUND_AT = 1.25;   /*    this far before and behind the middle */
+  var BODY_GAP = 0.35;        /* m kept from other cars */
+  var ROUTE_STEP = 1;         /* m between two poses of a turn in a tight spot */
+  var ROUTE_MOST = 3500;      /* poses looked at for one such turn, */
+  var ROUTE_EVERY = 1.5;      /* s between two searches, */
+  var ROUTE_OFF = 1;          /* rad: for a target farther to the side than this */
+  var SHUFFLE_MAX = 12;       /* changes of direction on one spot before a rest */
+  var SHUFFLE_REST = 5;       /* s */
   var DIRECT_ACCEL = 6;       /* m/s2 while cutting across open ground */
   var DIRECT_BRAKE = 10;      /* m/s2 for an obstacle or arrest stop */
   var DIRECT_RADIUS = 1.8;    /* m: cruiser clearance in the look-ahead */
@@ -154,12 +178,13 @@ RC.police = (function () {
   var LEFT_CAR_ROOM = 0.4;    /* m a cruiser keeps from the empty car */
   var PASS_ON_ROAD = 5;       /* m from the middle of the road a cruiser still passes it on, */
   var OFF_LANE_COST = 12;     /*    and the way round it takes to stay there */
-  var BACK_ROOM = 3;          /* m it backs up when too close to turn out, */
-  var BACK_SPEED = 2;         /* m/s */
+  var BACK_SPEED = 2.5;       /* m/s in reverse */
   var DIRECT_CELL = 20;       /* m: static footprint grid cell */
   var DIRECT_REJOIN = 0.5;    /* m outside the lane before graph handback */
   var DIRECT_ALIGN = 0.9;     /* heading dot road tangent required to rejoin */
-  var DIRECT_CREEP = 1;       /* m/s while returning to an eligible road */
+  var RETURN_SPEED = 5;       /* m/s at least while returning to an eligible road */
+  var RETURN_FACING = 0.6;    /* rad off the road's direction at a forced handback */
+  var RETURN_GIVE_UP = 20;    /* s after which it is handed back however it stands */
   var DIRECT_DETOUR_PUSH = 3;   /* m a detour corner node clears its box per axis */
   var DIRECT_DETOUR_CELL = 100; /* m around cruiser and player to gather detour boxes */
   var DIRECT_DETOUR_RANGE = 150;/* m: beyond this the line check waits for the approach */
@@ -1040,22 +1065,23 @@ RC.police = (function () {
       minX: st.pos.x - ex, maxX: st.pos.x + ex, minZ: st.pos.z - ez, maxZ: st.pos.z + ez };
   }
 
-  /* Metres between the outlines of that car and of a cruiser standing at
+  /* Metres between the outlines of the box o and of a cruiser standing at
      (x, z) with this heading; below 0 they overlap. */
-  function leftCarGap(x, z, heading) {
-    var o = leftCar;
-    if (!o) return Infinity;
+  function carGap(o, x, z, heading) {
     var dx = x - o.x, dz = z - o.z;
     if (dx * dx + dz * dz > 100) return Infinity;
     var c = Math.cos(heading), s = Math.sin(heading), gap = -Infinity;
-    var axes = [[o.cos, -o.sin], [o.sin, o.cos], [c, -s], [s, c]];
     for (var i = 0; i < 4; i++) {
-      var ax = axes[i][0], az = axes[i][1];
+      var ax = i === 0 ? o.cos : i === 1 ? o.sin : i === 2 ? c : s;
+      var az = i === 0 ? -o.sin : i === 1 ? o.cos : i === 2 ? -s : c;
       gap = Math.max(gap, Math.abs(dx * ax + dz * az) -
         o.hx * Math.abs(ax * o.cos - az * o.sin) - o.hz * Math.abs(ax * o.sin + az * o.cos) -
         LEFT_CAR_X * Math.abs(ax * c - az * s) - LEFT_CAR_Z * Math.abs(ax * s + az * c));
     }
     return gap;
+  }
+  function leftCarGap(x, z, heading) {
+    return leftCar ? carGap(leftCar, x, z, heading) : Infinity;
   }
 
   function directPathClear(v, heading, distance) {
@@ -1068,24 +1094,233 @@ RC.police = (function () {
     return true;
   }
 
-  /* Too close behind the empty car to turn out: back up a little first,
-     if there is room. Says whether the cruiser is doing that. */
-  function backOff(v, dt) {
-    if (!(v.backOff > 0)) return false;
-    var heading = Math.atan2(-v.fx, -v.fz), step = Math.min(v.backOff, BACK_SPEED * dt);
-    var x = v.x - v.fx * step, z = v.z - v.fz * step;
-    var tailX = v.x - v.fx * 2.5, tailZ = v.z - v.fz * 2.5;
-    if (directStaticHit(tailX, tailZ) || directMovingHit(tailX, tailZ, v) ||
-        leftCarGap(x, z, heading) < Math.min(0, leftCarGap(v.x, v.z, heading))) {
-      v.backOff = 0;
-      return false;
+  /* ---- driving on wheels: a cruiser turns only by rolling ---- */
+
+  /* Everything it could touch within reach: walls and posts as boxes for
+     the circles of its body, cars as boxes for its outline. */
+  function gatherAround(v, pp, reach) {
+    var solids = [], cars = [];
+    if (directGrid) {
+      for (var ix = Math.floor((v.x - reach) / DIRECT_CELL); ix <= Math.floor((v.x + reach) / DIRECT_CELL); ix++) {
+        for (var iz = Math.floor((v.z - reach) / DIRECT_CELL); iz <= Math.floor((v.z + reach) / DIRECT_CELL); iz++) {
+          (directGrid[ix + ',' + iz] || []).forEach(function (o) {
+            if (solids.indexOf(o) < 0 && o.maxX > v.x - reach && o.minX < v.x + reach &&
+                o.maxZ > v.z - reach && o.minZ < v.z + reach && directInWorld(o.obj)) solids.push(o);
+          });
+        }
+      }
     }
-    v.backOff -= step;
-    v.speed = 0;
-    v.x = x;
-    v.z = z;
-    if (v.mesh) v.mesh.position.set(x, 0, z);
-    return true;
+    function car(x, z, heading, back, o) {
+      if (Math.abs(x - v.x) > reach + 3 || Math.abs(z - v.z) > reach + 3) return;
+      cars.push({ x: x, z: z, cos: Math.cos(heading), sin: Math.sin(heading),
+        hx: LEFT_CAR_X, hz: LEFT_CAR_Z, back: back,
+        vx: o && o.speed > 1 ? o.fx * o.speed : 0, vz: o && o.speed > 1 ? o.fz * o.speed : 0 });
+    }
+    var traffic = RC.traffic || {};
+    (traffic.vehicles || []).forEach(function (o) {
+      if (o !== v && !o.dead) car(o.x, o.z, o.mesh ? o.mesh.rotation.y : Math.atan2(-o.fx, -o.fz), false, o);
+    });
+    (traffic.wrecks || []).forEach(function (o) {
+      car(o.x, o.z, o.mesh ? o.mesh.rotation.y : Math.atan2(-(o.fx || 0), -(o.fz || -1)));
+    });
+    roadblocks.forEach(function (o) { car(o.x, o.z, Math.atan2(-o.fx, -o.fz)); });
+    if (leftCar) cars.push(leftCar);
+    var st = RC.car && RC.car.state;
+    if (onFoot()) cars.push({ x: pp.x, z: pp.z, cos: 1, sin: 0, hx: 0.4, hz: 0.4 });
+    else if (st && st.pos) car(st.pos.x, st.pos.z, st.heading, true);   /* forward it may touch him */
+    return { solids: solids, cars: cars };
+  }
+
+  /* Room left around the cruiser in one pose; below 0 it is too close.
+     ahead: seconds from now, for cars that drive on meanwhile. */
+  function poseRoom(around, x, z, heading, back, ahead) {
+    var room = Infinity, i;
+    for (var end = -1; end <= 1; end += 2) {
+      var cx = x - Math.sin(heading) * BODY_ROUND_AT * end;
+      var cz = z - Math.cos(heading) * BODY_ROUND_AT * end;
+      for (i = 0; i < around.solids.length; i++) {
+        var o = around.solids[i], dx = cx - o.x, dz = cz - o.z;
+        var ox = Math.max(0, Math.abs(dx * o.cos - dz * o.sin) - o.hx);
+        var oz = Math.max(0, Math.abs(dx * o.sin + dz * o.cos) - o.hz);
+        room = Math.min(room, Math.sqrt(ox * ox + oz * oz) - BODY_ROUND);
+      }
+    }
+    for (i = 0; i < around.cars.length; i++) {
+      var other = around.cars[i];
+      if (other.back && !back) continue;
+      var on = other.vx || other.vz ? ahead || 0 : 0;
+      room = Math.min(room, carGap(other, x - (on && other.vx * on), z - (on && other.vz * on), heading) - BODY_GAP);
+    }
+    return room;
+  }
+
+  /* Roll d metres (below 0 in reverse) with the front wheels at steer: the
+     rear axle follows the car, and the nose swings round it. */
+  function roll(pose, d, steer) {
+    var x = pose.x + Math.sin(pose.h) * REAR_AXLE, z = pose.z + Math.cos(pose.h) * REAR_AXLE;
+    var turn = d * Math.tan(steer) / WHEELBASE, mid = pose.h + turn / 2;
+    x -= Math.sin(mid) * d;
+    z -= Math.cos(mid) * d;
+    var h = pose.h + turn;
+    return { x: x - Math.sin(h) * REAR_AXLE, z: z - Math.cos(h) * REAR_AXLE, h: h };
+  }
+
+  /* What is still to drive from a pose to within stop of the target. */
+  function wayLeft(pose, tx, tz, stop) {
+    var dx = tx - pose.x, dz = tz - pose.z, far = Math.sqrt(dx * dx + dz * dz);
+    if (far <= stop) return 0;
+    var off = Math.abs(angleDirect(Math.atan2(-dx, -dz) - pose.h));
+    /* inside its turning circle it could only drive round the target */
+    var fwd = far * Math.cos(off) + REAR_AXLE, side = far * Math.sin(off) - TURN_RADIUS;
+    var circling = Math.sqrt(fwd * fwd + side * side) < TURN_RADIUS - stop;
+    return far - stop + 1.8 * TURN_RADIUS * off + (circling ? 2 * TURN_RADIUS : 0);
+  }
+
+  /* Choose the gear and the wheel angle: try each along its arc and take
+     the one that brings the cruiser nearest to facing and reaching the
+     target. Where it cannot turn in one go this gives short moves back and
+     forth. free is the clear way along the choice; null when boxed in. */
+  function planMove(v, pp, tx, tz, stop) {
+    var reach = clampDirect(4 + v.speed * v.speed / 12, 8, 32);
+    var start = { x: v.x, z: v.z, h: Math.atan2(-v.fx, -v.fz) };
+    var around = v.around = gatherAround(v, pp, reach + 4);
+    var lock = Math.min(STEER_MAX, Math.atan(WHEELBASE * SIDE_GRIP / Math.max(1, v.speed * v.speed)));
+    var dx = tx - v.x, dz = tz - v.z, far = Math.max(1, Math.sqrt(dx * dx + dz * dz));
+    var off = clampDirect(angleDirect(Math.atan2(-dx, -dz) - start.h), -1.5, 1.5);
+    var aim = clampDirect(Math.atan(2 * WHEELBASE * Math.sin(off) / far), -lock, lock);
+    var best = null, bestCost = Infinity;
+    [1, -1].forEach(function (gear) {
+      var back = gear < 0, first = poseRoom(around, v.x, v.z, start.h, back);
+      if (back && v.speed > 4) return;
+      var steers = (back ? STEERS_BACK : STEERS).map(function (k) { return k * lock; });
+      if (!back) steers.push(aim);
+      steers.forEach(function (steer) {
+        var pose = start, free = 0, cost = Infinity;
+        while (free < (back ? 7 : reach)) {
+          pose = roll(pose, gear * PLAN_STEP, steer);
+          var next = poseRoom(around, pose.x, pose.z, pose.h, back,
+            (free + PLAN_STEP) / Math.max(3, v.speed));
+          /* already touching something: any move that does not press on */
+          if (next < Math.min(0, first) - 0.002) break;
+          free += PLAN_STEP;
+          if (free < PLAN_MIN) continue;
+          cost = Math.min(cost, free * (back ? BACK_COST : 1) + wayLeft(pose, tx, tz, stop));
+        }
+        if (gear !== (v.gear || 1)) cost += GEAR_COST;
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = { gear: gear, steer: steer, free: free };
+        }
+      });
+    });
+    return best;
+  }
+
+  /* The whole turn in a tight spot, when the target lies behind: the
+     cheapest row of arcs, forward and in reverse, after which the cruiser
+     faces the target with a clear way ahead. Gives the arcs as
+     [{ gear, steer, free }], or null when there is no such turn nearby. */
+  function planTurn(v, pp, tx, tz, stop, backCost, step, slack) {
+    var around = gatherAround(v, pp, 18);
+    var open = [], seen = {}, tried = 0;
+    function left(p) {
+      var dx = tx - p.x, dz = tz - p.z, far = Math.sqrt(dx * dx + dz * dz);
+      p.off = far <= stop ? 0 : Math.abs(angleDirect(Math.atan2(-dx, -dz) - p.h));
+      return Math.max(0, far - stop) + TURN_RADIUS * p.off;
+    }
+    function done(p) {
+      if (!p.from || p.off > 0.4) return false;
+      for (var q = p, d = 0; d < 5; d++) {
+        q = roll(q, 1, 0);
+        if (poseRoom(around, q.x, q.z, q.h, false) < -slack) return false;
+      }
+      return true;
+    }
+    var first = { x: v.x, z: v.z, h: Math.atan2(-v.fx, -v.fz), cost: 0, gear: v.gear || 1, steer: 0 };
+    first.room = poseRoom(around, first.x, first.z, first.h, true);
+    slack = Math.max(slack, 0.002 - first.room);
+    first.sum = left(first);
+    open.push(first);
+    while (open.length && tried++ < ROUTE_MOST) {
+      var at = 0;
+      for (var i = 1; i < open.length; i++) if (open[i].sum < open[at].sum) at = i;
+      var p = open[at];
+      open[at] = open[open.length - 1];
+      open.pop();
+      if (done(p)) {
+        var arcs = [];
+        for (; p.from; p = p.from) {
+          var next = arcs[0];
+          if (next && next.gear === p.gear && next.steer === p.steer) next.free += step;
+          else arcs.unshift({ gear: p.gear, steer: p.steer, free: step });
+        }
+        return arcs;
+      }
+      for (var k = 0; k < 6; k++) {
+        var gear = k < 3 ? 1 : -1, steer = (k % 3 - 1) * STEER_MAX * 0.95;
+        var q = roll(p, gear * step, steer);
+        q.room = poseRoom(around, q.x, q.z, q.h, gear < 0);
+        if (q.room < -slack) continue;
+        q.cost = p.cost + step * (gear < 0 ? backCost : 1) + (gear !== p.gear ? GEAR_COST : 0) +
+          (steer !== p.steer ? 0.2 : 0);
+        var turns = Math.round(angleDirect(q.h) / (0.13 * step));
+        var key = gear + ',' + Math.round(q.x * 2 / step) + ',' + Math.round(q.z * 2 / step) + ',' + turns;
+        if (seen[key] <= q.cost) continue;
+        seen[key] = q.cost;
+        q.gear = gear;
+        q.steer = steer;
+        q.from = p;
+        q.sum = q.cost + left(q);
+        open.push(q);
+      }
+    }
+    return null;
+  }
+
+  /* The move to make now: the next arc of a turn that is under way, a new
+     turn when the target is far to the side, else the best single arc. */
+  function chooseMove(v, pp, tx, tz, stop) {
+    var turn = v.turnPlan;
+    if (turn) {
+      var mx = tx - turn.x, mz = tz - turn.z;
+      if (time > turn.until || mx * mx + mz * mz > 100) turn = v.turnPlan = null;
+      else {
+        v.around = gatherAround(v, pp, 8);
+        if (moveLeft(v) > 0.02) return v.move;
+        if (turn.arcs.length) return turn.arcs.shift();
+        turn = v.turnPlan = null;
+      }
+    }
+    var dx = tx - v.x, dz = tz - v.z;
+    var off = Math.abs(angleDirect(Math.atan2(-dx, -dz) - Math.atan2(-v.fx, -v.fz)));
+    if (v.speed < 3 && off > ROUTE_OFF && dx * dx + dz * dz > stop * stop &&
+        time >= (v.turnPlanT || 0)) {
+      v.turnPlanT = time + ROUTE_EVERY;
+      /* round, else all the way in reverse, else round with a hand's
+         breadth to spare */
+      var arcs = planTurn(v, pp, tx, tz, stop, BACK_COST, ROUTE_STEP, 0) ||
+        planTurn(v, pp, tx, tz, stop, BACK_COST_LOW, ROUTE_STEP, 0);
+      if (!arcs) arcs = planTurn(v, pp, tx, tz, stop, BACK_COST, ROUTE_STEP / 2, 0.5 * BODY_GAP);
+      if (arcs) {
+        v.around = gatherAround(v, pp, 8);
+        v.turnPlan = { arcs: arcs, x: tx, z: tz, until: time + 25 };
+        return arcs.shift();
+      }
+    }
+    return planMove(v, pp, tx, tz, stop);
+  }
+
+  /* Metres of the present move still to roll. */
+  function moveLeft(v) {
+    return v.move ? Math.max(0, v.move.free - (v.move.rolled || 0)) : 0;
+  }
+
+  /* Turning on the spot where nothing is gained: rest now and then. */
+  function countShuffle(v) {
+    var dx = v.x - (v.shuffleX || 0), dz = v.z - (v.shuffleZ || 0);
+    if (dx * dx + dz * dz > 64) { v.shuffleX = v.x; v.shuffleZ = v.z; v.shuffles = 0; }
+    v.shuffles = (v.shuffles || 0) + 1;
+    if (v.shuffles > SHUFFLE_MAX) { v.shuffles = 0; v.shuffleRest = time + SHUFFLE_REST; }
   }
 
   /* Large statics only: fences, buildings, barriers, parked cars. Trees
@@ -1286,7 +1521,24 @@ RC.police = (function () {
     v.directCheckT = 0;
     v.directPlanT = 0;
     v.directRouteT = 0;
-    v.backOff = v.backTries = 0;
+    v.gear = 1;
+    v.wheelAngle = 0;
+    v.move = null;
+    v.planT = 0;
+    v.turnPlan = null;
+    v.turnPlanT = 0;
+    v.backOn = null;
+    v.shuffles = 0;
+    v.shuffleRest = 0;
+    /* go on from where the nose points now, not along the lane */
+    if (v.mesh) {
+      if (v.handbackYaw) v.knockYaw = 0;
+      v.handbackYaw = false;
+      var nose = v.mesh.rotation.y - (v.knockYaw || 0);
+      v.fx = -Math.sin(nose);
+      v.fz = -Math.cos(nose);
+    }
+    v.steerYaw = 0;
     v.swerve = 0;
     v.swerveTarget = 0;
     v.myEdge = v.edge;
@@ -1443,7 +1695,11 @@ RC.police = (function () {
         RC.world.nearestRoad(r) : null;
       var rdir = 1;
       if (rnr && rnr.tangent) {
-        rdir = (r.fx * rnr.tangent.x + r.fz * rnr.tangent.z) >= 0 ? 1 : -1;
+        var facing = r.fx * rnr.tangent.x + r.fz * rnr.tangent.z;
+        rdir = facing >= 0 ? 1 : -1;
+        /* still turning towards the road: let it finish on its wheels */
+        if (Math.abs(facing) < Math.cos(RETURN_FACING) &&
+            time - r.takedownEnd < RETURN_GIVE_UP) continue;
       }
       if (detachDirect(r, rnr, rdir)) r.takedownEnd = null;
       else r.takedownEnd = time;   /* no eligible edge here: try again later */
@@ -1541,6 +1797,8 @@ RC.police = (function () {
     v.steerYaw = clampDirect(nose, -0.42, 0.42);
     v.knockYaw = v.steerYaw - nose;
     v.handbackYaw = v.knockYaw !== 0;
+    v.gear = 1;
+    v.wheelAngle = 0;
     v.directPursuit = false;
     v.directRejoinDir = 0;
     v.directRejoinEdge = '';
@@ -1561,7 +1819,7 @@ RC.police = (function () {
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (!v.handbackYaw) continue;
-      var step = 1.6 * Math.min(1, (v.speed || 0) / 4) * dt;
+      var step = (v.speed || 0) * dt / TURN_RADIUS;
       var y = v.knockYaw || 0;
       v.knockYaw = Math.abs(y) <= step ? 0 : y - Math.sign(y) * step;
       v.handbackYaw = v.knockYaw !== 0;
@@ -1571,6 +1829,8 @@ RC.police = (function () {
   function driveDirect(v, dt, pp, target) {
     var nr = RC.world && typeof RC.world.nearestRoad === 'function' ?
       RC.world.nearestRoad(v) : null;
+    if (v.backOn && (time > v.backOn.until || v.directMode !== 'return')) v.backOn = null;
+    if (v.backOn) nr = placeOn(v.backOn.edge, v);
     v.directRoadDist = nr ? nr.dist : 0;
     v.directRoadClass = nr && nr['class'] ? nr['class'] : v.edge.class;
     var targetX = pp.x, targetZ = pp.z, dir = 1, align = 0, signed = 0;
@@ -1580,10 +1840,11 @@ RC.police = (function () {
       var edgeId = nr.edge[0] + '|' + nr.edge[1];
       if (v.directRejoinEdge !== edgeId || !v.directRejoinDir) {
         v.directRejoinEdge = edgeId;
-        v.directRejoinDir = (v.fx * tangent.x + v.fz * tangent.z) >= 0 ? 1 : -1;
+        v.directRejoinDir = v.backOn ? v.backOn.dir :
+          (v.fx * tangent.x + v.fz * tangent.z) >= 0 ? 1 : -1;
       }
       /* Past the end of the road the aim point would lie farther out: turn round, or the car stops there for good. */
-      if (v.directRejoinDir > 0 ? nr.t >= 0.999 : nr.t <= 0.001) {
+      if (v.backOn) { /* it goes the way it was sent */ } else if (v.directRejoinDir > 0 ? nr.t >= 0.999 : nr.t <= 0.001) {
         v.directRejoinDir = -v.directRejoinDir;
       }
       dir = v.directRejoinDir;
@@ -1615,6 +1876,13 @@ RC.police = (function () {
         var wdx = wp.x - v.x, wdz = wp.z - v.z;
         if (wdx * wdx + wdz * wdz < 16) { dpts.shift(); wp = dpts[0]; }
         if (wp) { targetX = wp.x; targetZ = wp.z; }
+      } else if (!onFoot() && playerSpeed() > 3) {
+        /* cut him off instead of running after him */
+        var lead = playerSpeed() * Math.min(LEAD_TIME,
+          Math.sqrt((pp.x - v.x) * (pp.x - v.x) + (pp.z - v.z) * (pp.z - v.z)) / 25);
+        var ahead = playerForward();
+        targetX += ahead.x * lead;
+        targetZ += ahead.z * lead;
       }
     } else if (v.directDetour) {
       v.directDetour = null;   /* only intercept mode detours */
@@ -1623,58 +1891,26 @@ RC.police = (function () {
     var targetDistance = Math.sqrt(dx * dx + dz * dz);
     var current = Math.atan2(-v.fx, -v.fz);
     var desired = targetDistance > 0.01 ? Math.atan2(-dx, -dz) : current;
-    var maxTurn = DIRECT_TURN * dt;
-    var look = Math.min(10, 3 + v.speed * 0.45);
-    var best = null, bestScore = Infinity;
-    var offsets = [clampDirect(angleDirect(desired - current), -1.2, 1.2), -1.2, -0.6, -0.3, 0, 0.3, 0.6, 1.2];
-    for (var k = 0; k < offsets.length; k++) {
-      /* Look wide for a way around, then ease toward it at DIRECT_TURN.
-         Only scanning the next frame's small arc deadlocks at a wall. */
-      var heading = current + offsets[k];
-      if (!directPathClear(v, heading, look)) continue;
-      var score = Math.abs(angleDirect(desired - heading)) + Math.abs(offsets[k]) * 0.08;
-      if (score < bestScore) {
-        bestScore = score;
-        best = { heading: heading, turn: offsets[k] };
-      }
+    var fi = Math.max(0, Math.min(FOLLOW_GAP.length - 1, state.wanted - 1));
+    /* Stop just inside catch range; stopping on the boundary itself
+       would leave checkBusted waiting forever. */
+    var stopGap = v.directMode !== 'intercept' ? 0 :
+      catchable() ? Math.max(0, CATCH_RADIUS - 1) : FOLLOW_GAP[fi];
+    var toWaypoint = !!(v.directDetour && v.directDetour.pts.length);
+    if (time >= (v.planT || 0)) {
+      v.planT = time + PLAN_EVERY;
+      v.move = time < (v.shuffleRest || 0) ? null : chooseMove(v, pp, targetX, targetZ,
+        v.directMode === 'ram' ? RAM_STOP : v.directMode === 'pit' ? PIT_STOP :
+          v.directMode === 'return' ? 0.5 : toWaypoint ? 3 : stopGap);
     }
-    var blocked = !best;
-    if (blocked) {
-      best = { heading: current, turn: 0 };
-    } else {
-      best.turn = clampDirect(angleDirect(best.heading - current), -maxTurn, maxTurn);
-      best.heading = current + best.turn;
-    }
-    var advanceClear = directPathClear(v, best.heading, 1.5);
-    if (leftCar) {
-      /* the corners swing out as it turns: never closer than it is */
-      var next = Math.max(v.speed * dt, 0.05);
-      var gap = leftCarGap(v.x - Math.sin(best.heading) * next,
-        v.z - Math.cos(best.heading) * next, best.heading);
-      if (gap < 0.15 && gap < leftCarGap(v.x, v.z, current)) advanceClear = false;
-      if (backOff(v, dt)) return;
-      var here = leftCarGap(v.x, v.z, current);
-      if (here > 6) v.backTries = 0;
-      if ((blocked || !advanceClear) && v.speed < 0.5 && !(time < threatUntil) &&
-          (v.backTries || 0) < 3 && here < (v.directStuckT > 1 ? 3 : 1.5) &&
-          (pp.x - v.x) * (pp.x - v.x) + (pp.z - v.z) * (pp.z - v.z) > CATCH_RADIUS * CATCH_RADIUS) {
-        v.backOff = BACK_ROOM;
-        v.backTries = (v.backTries || 0) + 1;
-        v.directPlanT = 0;
-      }
-    }
+    var move = v.move, free = moveLeft(v);
     var takedown = v.directMode === 'ram' || v.directMode === 'pit';
     var targetSpeed = takedown ?
       Math.min(target, playerSpeed() + (v.directMode === 'ram' ? RAM_CLOSING : PIT_CLOSING)) :
-      Math.min(target, v.directMode === 'return' ? 12 : onFoot() || v.directDetour ? 12 : 18);
-    if (blocked || !advanceClear) targetSpeed = 0;
-    var stopGap = 0;
+      v.directMode === 'return' || onFoot() || v.directDetour ? Math.min(target, 12) :
+        Math.min(target * CATCH_UP, 22);
+    if (!move) targetSpeed = 0;
     if (v.directMode === 'intercept') {
-      var fi = Math.max(0, Math.min(FOLLOW_GAP.length - 1, state.wanted - 1));
-      var slowPlayer = catchable();
-      /* Stop just inside catch range; stopping on the boundary itself
-         would leave checkBusted waiting forever. */
-      stopGap = slowPlayer ? Math.max(0, CATCH_RADIUS - 1) : FOLLOW_GAP[fi];
       var playerDistance = Math.sqrt((pp.x - v.x) * (pp.x - v.x) +
         (pp.z - v.z) * (pp.z - v.z));
       /* holding under fire: stop at the current distance, not catch range */
@@ -1689,7 +1925,7 @@ RC.police = (function () {
       }
     } else if (rejoinEdge) {
       targetSpeed = Math.min(targetSpeed, Math.abs(LANE - signed) * 1.5 + 1);
-      if (!blocked && advanceClear) targetSpeed = Math.max(targetSpeed, DIRECT_CREEP);
+      if (move) targetSpeed = Math.max(targetSpeed, RETURN_SPEED);
     }
     /* a detour turn has to fit through gate mouths: slow for sharp ones */
     if (v.directDetour && v.directDetour.pts.length &&
@@ -1699,6 +1935,31 @@ RC.police = (function () {
     /* Return fire from cover: while the player is an active threat the
        cruisers hold where they are - no approach, no takedown. */
     if (time < threatUntil) targetSpeed = 0;
+    var steer = v.wheelAngle || 0, back = (v.gear || 1) < 0;
+    if (move) {
+      /* stop first, then change direction; turn the wheel meanwhile */
+      if (targetSpeed > 0 && move.gear !== (v.gear || 1)) {
+        if (v.speed < 0.1) {
+          v.gear = move.gear;
+          back = v.gear < 0;
+          countShuffle(v);
+        } else targetSpeed = 0;
+      }
+      if (targetSpeed > 0) {
+        steer += clampDirect(move.steer - steer, -STEER_RATE * dt, STEER_RATE * dt);
+        v.wheelAngle = steer;
+        /* in a tight turn the wheels are set before it rolls */
+        if (v.turnPlan && Math.abs(move.steer - steer) > 0.02 && v.speed < 0.5) targetSpeed = 0;
+      }
+      /* slow enough for the bend that leads through the target */
+      var side = Math.abs(angleDirect(desired - current));
+      var bend = side > 1.4 ? 1.3 * TURN_RADIUS :
+        Math.max(1.3 * TURN_RADIUS, targetDistance / (2 * Math.sin(Math.max(0.01, side))));
+      targetSpeed = Math.min(targetSpeed, Math.sqrt(SIDE_GRIP * bend),
+        Math.sqrt(1.8 * DIRECT_BRAKE * free) + 0.1,
+        Math.sqrt(SIDE_GRIP * WHEELBASE / Math.max(0.01, Math.abs(Math.tan(move.steer)))));
+      if (back) targetSpeed = Math.min(targetSpeed, BACK_SPEED);
+    }
     var dv = targetSpeed - v.speed;
     v.speed += clampDirect(dv, -DIRECT_BRAKE * dt, DIRECT_ACCEL * dt);
     v.speed = Math.max(0, v.speed);
@@ -1711,23 +1972,34 @@ RC.police = (function () {
     } else if (v.directMode === 'intercept') {
       var pd = Math.sqrt((pp.x - v.x) * (pp.x - v.x) +
         (pp.z - v.z) * (pp.z - v.z));
-      step = Math.min(step, Math.max(0, pd - stopGap));
+      if (!back) step = Math.min(step, Math.max(0, pd - stopGap));
     } else if (rejoinEdge && targetDistance > 0.5) {
       step = Math.min(step, Math.max(0, targetDistance - 0.5));
     }
-    if (blocked || !advanceClear) step = 0;
-    if (step < v.speed * dt) v.speed = step / dt;
-    if (step > 0 || (!advanceClear && leftCarGap(v.x, v.z, best.heading) > 3) ||
-        v.directMode === 'return') {
-      v.fx = -Math.sin(best.heading);
-      v.fz = -Math.cos(best.heading);
-      if (step > 0) {
-        v.x += v.fx * step;
-        v.z += v.fz * step;
-        if (v.mesh) v.mesh.position.set(v.x, 0, v.z);
+    if (move) step = Math.min(step, free);
+    if (step > 0) {
+      var from = { x: v.x, z: v.z, h: current };
+      var to = roll(from, back ? -step : step, steer);
+      var room = v.around ? poseRoom(v.around, to.x, to.z, to.h, back) : 0;
+      /* plans keep BODY_GAP; the wheels stray a little from them */
+      if (room < -0.7 * BODY_GAP && room < poseRoom(v.around, v.x, v.z, current, back) - 0.0005) {
+        step = 0;                    /* the wheels are not round yet, or something came */
+        v.planT = 0;
+        v.turnPlan = null;
+        v.turnPlanT = Math.min(v.turnPlanT || 0, time + 0.3);
+      } else {
+        v.x = to.x;
+        v.z = to.z;
+        if (move) move.rolled = (move.rolled || 0) + step;
+        v.fx = -Math.sin(to.h);
+        v.fz = -Math.cos(to.h);
+        if (v.mesh) {
+          v.mesh.position.set(v.x, 0, v.z);
+          v.mesh.rotation.y = to.h + (v.knockYaw || 0);
+        }
       }
-      if (v.mesh) v.mesh.rotation.y = best.heading + (v.knockYaw || 0);
     }
+    if (step < v.speed * dt) v.speed = step / dt;
     if (v.directMode === 'return' && rejoinEdge && nr.dist <= LANE + DIRECT_REJOIN &&
         signed > LANE - DIRECT_REJOIN && align > DIRECT_ALIGN) {
       if (directPathClear(v, Math.atan2(-v.fx, -v.fz), 3)) {
@@ -1799,6 +2071,28 @@ RC.police = (function () {
     return { edge: step.edge, dir: step.dir };
   }
 
+  /* Back along the road it came by: turn round on the wheels, in as many
+     moves as the street needs, and then follow the lane again. */
+  function turnBack(v, edge, dir) {
+    if (v.mesh && typeof v.arriveH === 'number') v.mesh.rotation.y = v.arriveH - (v.steerYaw || 0);
+    v.handbackYaw = false;
+    attachDirect(v);
+    v.edge = v.myEdge = edge;
+    v.directMode = 'return';
+    v.takedownEnd = time;
+    v.backOn = { edge: edge, dir: dir, until: time + RETURN_GIVE_UP };
+  }
+
+  /* The place on one road beside a point, as nearestRoad gives it. */
+  function placeOn(e, p) {
+    var A = nodes[e.a], B = nodes[e.b], len = edgeLen(e);
+    var tx = (B.x - A.x) / len, tz = (B.z - A.z) / len;
+    var t = clampDirect(((p.x - A.x) * tx + (p.z - A.z) * tz) / len, 0, 1);
+    var x = A.x + tx * t * len, z = A.z + tz * t * len;
+    return { edge: [e.a, e.b], 'class': e['class'], t: t, point: { x: x, z: z },
+      tangent: { x: tx, z: tz }, dist: Math.sqrt((p.x - x) * (p.x - x) + (p.z - z) * (p.z - z)) };
+  }
+
   /* Traffic moves the cruisers and picks a random edge at each node;
      after each arrival we re-point them along the shortest path to the
      player, so the chase follows the road graph toward them. The
@@ -1822,12 +2116,17 @@ RC.police = (function () {
       var v = cruisers[i];
       if (v.dead || v.directPursuit) continue;
       if (v.edge === v.myEdge) continue;
+      var cameBy = v.myEdge;
       v.myEdge = v.edge;
       var atNode = v.dir > 0 ? v.edge.a : v.edge.b;
       var next = null;
       if (beside && atNode === beside.a) next = { edge: beside, dir: 1 };
       else if (beside && atNode === beside.b && !beside.oneWay) next = { edge: beside, dir: -1 };
       else next = nextEdgeToward(atNode, target, pp);
+      if (next && next.edge === cameBy && directEdgeEligible(cameBy)) {
+        turnBack(v, cameBy, next.dir);
+        continue;
+      }
       if (next) {
         if (next.edge.a === v.edge.a && next.edge.b === v.edge.b &&
             next.dir === v.dir) {

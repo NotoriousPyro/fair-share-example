@@ -49,8 +49,8 @@
  *                   poll, opacity 0 in bright day. userData.size covers
  *                   the pole, arm and head; the pool is a light effect
  *                   on the ground, not part of the physical size.
- *                   Placement — every 60 m along the arterials and the
- *                   highway median, alternating sides — is the world's;
+ *                   Placement — every 60 m along the arterials, alternating
+ *                   sides, and behind both highway guardrails — is the world's;
  *                   the pole, arm and head style here is the maker's
  *                   choice.
  *   guardrail(length) W-beam guardrail segment running along X, centered
@@ -407,6 +407,18 @@
     });
   }
 
+  /* A pole far away is thinner than a pixel and drops out of the picture,
+   * while its bright head stays. Its sides move out with the distance, so
+   * it is never thinner than about one. */
+  function keepVisible(shader) {
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\n' +
+      '#ifdef USE_INSTANCING\n' +
+      '  float poleFar = -(modelViewMatrix * instanceMatrix * vec4(transformed, 1.0)).z;\n' +
+      '  transformed += objectNormal * max(0.0, poleFar * 0.0011 - 0.12);\n' +
+      '#endif\n');
+  }
+
   /* ---- the factories ---- */
 
   function trafficLight() {
@@ -501,7 +513,11 @@
         color: '#3a3f46', roughness: 0.5, metalness: 0.4 }
     ];
     var staticMat = new THREE.MeshStandardMaterial({ vertexColors: true });
-    staticMat.onBeforeCompile = lightGloss;
+    staticMat.onBeforeCompile = function (shader) {
+      lightGloss(shader);
+      keepVisible(shader);
+    };
+    staticMat.customProgramCacheKey = function () { return 'streetlight-pole'; };
     /* part names let world.js lift the pieces into its instanced batch */
     var staticMesh = prep(new THREE.Mesh(mergeGeos(statics), staticMat));
     staticMesh.name = 'streetlight-static';
