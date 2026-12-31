@@ -1520,6 +1520,13 @@ RC.traffic = (function () {
       spinWheels(v, dt);
       return;
     }
+    /* a pursuing cruiser on its way round something drives its own line */
+    if (v.pursuitDrive && v.pursuitDrive(v, dt)) {
+      v.swerveTarget = 0;
+      v.overtake = v.sirenStopSpeed = null;
+      spinWheels(v, dt);
+      return;
+    }
     var across = v.steerBack && Math.abs(v.steerYaw || 0) > 0.42;
     if (across && !(v.turn ? v.turn.u >= 1 :
       v.progress >= poly.len - Math.min(turnLead(v, endNode), poly.len / 2))) {
@@ -2033,7 +2040,7 @@ RC.traffic = (function () {
     /* emergency overtake: pass a slow vehicle or a stopped player ahead
        in the lane when the adjacent lane is free (helper above); the
        swerve eases back once the blocker is behind */
-    var ovTarget = overtakeSwerve(v, f, pp);
+    var ovTarget = v.passCap != null ? (v.overtake = 0) : overtakeSwerve(v, f, pp);
     if (ovTarget) {
       v.swerveTarget = Math.min(v.swerveTarget || 0, ovTarget);
     }
@@ -2240,6 +2247,7 @@ RC.traffic = (function () {
     if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
     else v.speed = Math.max(target, v.speed - BRAKE * dt);
     if (v.sirenStopSpeed != null) v.speed = Math.min(v.speed, v.sirenStopSpeed);
+    if (v.passCap != null) v.speed = Math.max(Math.min(v.speed, v.passCap), v.speed - BRAKE * dt);
 
     /* arriveH lives for one frame only: the arrival block below sets it
        fresh, and emergency steer (which runs after this update) may read

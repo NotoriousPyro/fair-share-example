@@ -20,7 +20,10 @@ RC.app = (function () {
   var menuFovSaved = 0;    /* play fov captured before the menu narrows it */
   var introActive = false;   /* intro.js is running; survives the pause detour */
   var playViewWarmed = false; /* one warm-up render done while the menu is up */
+  var arrestWarmed = false;   /* and the arrest's, a frame later */
   var playViewWarmedIntro = false; /* and one on the first intro frame */
+  var holdScene = true;       /* nothing is drawn until the menu has built the shaders */
+  var waiting = null;         /* what New game or Continue will do once they are built */
   var warmCam = null;
   var shaderQueue = null;    /* meshes whose shaders the menu still has to build */
   var chaseParts = null;     /* a police car and smoke, never drawn, see below */
@@ -54,7 +57,8 @@ RC.app = (function () {
     return found ? ready : true;
   }
 
-  function warmUpPlayView() {
+  /* One warm-up render from the play view; draw(cam) does the drawing. */
+  function warmUpPlayView(draw) {
     var cam = RC.camera && RC.camera.camera;
     if (!cam || !RC.core.renderer || !RC.core.scene || !RC.car || !RC.car.state) return;
     var savedPos = cam.position.clone();
@@ -68,8 +72,7 @@ RC.app = (function () {
     if (RC.world && typeof RC.world.cullDistantProps === 'function') {
       RC.world.cullDistantProps();
     }
-    RC.core.renderer.render(RC.core.scene, cam);
-    RC.arrest.warmUp(cam);
+    draw(cam);
     cam.position.copy(savedPos);
     cam.quaternion.copy(savedQuat);
     if (cam.fov !== savedFov) {
@@ -114,10 +117,10 @@ RC.app = (function () {
     RC.core.renderer.compile(part, RC.camera.camera);
   }
 
-  /* The warm-up renders only cover what the start view shows. A shop or
-     the airport coming into view on the first turn would build its shaders
-     right then, about 0.08 s each. So the menu builds the rest too: one
-     program a frame, which keeps the buttons responsive. */
+  /* Each shader program takes about 0.05 s to build, and a town has some
+     hundred. Built by the first frame that draws them, the page would hang
+     for seconds and ignore its buttons. So the menu builds them one a
+     frame, all that the game has, and only then draws the town. */
   function buildNextShader() {
     var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
     if (!shaderQueue) {
@@ -220,6 +223,19 @@ RC.app = (function () {
     setState('menu');
   }
 
+  /* A round started now would build the shaders that are left in one go and
+     hang the page, so the button says so and the menu goes on with them. */
+  function whenBuilt(button, start) {
+    if (shaderQueue && !shaderQueue.length) { start(); return; }
+    if (waiting) return;
+    var label = button.textContent;
+    button.textContent = 'Loading\u2026';
+    waiting = function () {
+      button.textContent = label;
+      start();
+    };
+  }
+
   function buildMenu() {
     menuEl = el('div', 'overlay menu');
     menuEl.id = 'menu';
@@ -232,6 +248,9 @@ RC.app = (function () {
     newBtn.addEventListener('click', function () {
       RC.audio.init();
       RC.audio.click();
+      whenBuilt(newBtn, newGame);
+    });
+    function newGame() {
       if (!RC.save.load().introSeen && RC.intro && typeof RC.intro.start === 'function') {
         /* Defer past this click: intro.js binds its advance listener on
            window during start(), and this same click is still bubbling
@@ -246,7 +265,7 @@ RC.app = (function () {
       } else {
         startRound();
       }
-    });
+    }
     box.appendChild(newBtn);
 
     continueBtn = el('button', 'big-btn', 'Continue');
@@ -255,7 +274,7 @@ RC.app = (function () {
     continueBtn.addEventListener('click', function () {
       RC.audio.init();
       RC.audio.click();
-      startRound();
+      whenBuilt(continueBtn, startRound);
     });
     box.appendChild(continueBtn);
 
@@ -349,6 +368,7 @@ RC.app = (function () {
 
   function startRound() {
     if (RC.impactDebris) RC.impactDebris.clear();
+    holdScene = false;
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
     if (RC.dealership && RC.dealership.clearStart) RC.dealership.clearStart();
@@ -364,7 +384,10 @@ RC.app = (function () {
     RC.satnav.stop();
     RC.camera.setMode(save.cameraMode);
     RC.camera.snap(RC.car.state);
-    if (!playViewWarmed) RC.arrest.warmUp(RC.camera.camera);
+    if (!arrestWarmed) {
+      arrestWarmed = true;
+      RC.arrest.warmUp(RC.camera.camera);
+    }
     buildChaseShaders();
     RC.hud.update(RC.car.state);
     setState('play');
@@ -478,11 +501,21 @@ RC.app = (function () {
       if (RC.intro && typeof RC.intro.update === 'function') RC.intro.update(dt);
     } else if (state === 'menu') {
       menuAngle += dt * 0.06;
-      if (!playViewWarmed && carPaintDecoded()) {
-        playViewWarmed = true;
-        warmUpPlayView();
-      } else if (playViewWarmed) {
+      if (!shaderQueue || shaderQueue.length) {
         buildNextShader();
+      } else if (waiting) {
+        var start = waiting;
+        waiting = null;
+        start();
+        return true;
+      } else if (!playViewWarmed) {
+        if (carPaintDecoded()) {
+          playViewWarmed = true;
+          warmUpPlayView(function (view) { RC.core.renderer.render(RC.core.scene, view); });
+        }
+      } else if (!arrestWarmed) {
+        arrestWarmed = true;
+        warmUpPlayView(function (view) { RC.arrest.warmUp(view); });
       }
       var cam = RC.camera.camera;
       if (cam) {
@@ -514,6 +547,8 @@ RC.app = (function () {
       }
       RC.traffic.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
+      if (shaderQueue && !shaderQueue.length) holdScene = false;
+      return !holdScene;       /* false: the loop draws nothing this frame */
     } else if (state === 'passed' || state === 'busted') {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
       RC.camera.update(dt, RC.car.state);

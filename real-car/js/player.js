@@ -99,7 +99,7 @@ RC.player = (function () {
   var figure = null;
   var contactShadow = null;
   var touchBtn = null;
-  var bobPhase = 0;
+  var walk = null;             /* his walk (gait.js), with the rig */
   var footY = 0;               /* eased ground height under his feet */
   var followYaw = null;         /* where the camera looks while the stick walks him */
   var faceYaw = null;           /* the aim line he turns onto, also after letting go */
@@ -398,6 +398,7 @@ RC.player = (function () {
     g.userData.size = made.size;
     rig = made.rig;
     finishFigure(g);
+    walk = RC.gait.make(rig, g);      /* it needs his final size */
     return g;
   }
 
@@ -753,7 +754,6 @@ RC.player = (function () {
       ? RC.pedestrians.rigWalker(g) : null;
     g.position.set(x, 0, z);
     g.rotation.y = heading + Math.PI / 2;
-    if (runner) g.getObjectByName('spine').rotation.x = -0.24;
     scene.add(g);
     var blob = makeContactShadow(1.2);
     if (blob) {
@@ -764,7 +764,7 @@ RC.player = (function () {
     var fx = -Math.sin(heading), fz = -Math.cos(heading);
     fleers.push({
       mesh: g,
-      rig: runner,
+      walk: RC.gait.make(runner, g),
       blob: blob,
       dx: fz, dz: -fx,          /* left of the car's facing */
       t: FLEE_TIME
@@ -777,18 +777,8 @@ RC.player = (function () {
       f.t -= dt;
       f.mesh.position.x += f.dx * FLEE_SPEED * dt;
       f.mesh.position.z += f.dz * FLEE_SPEED * dt;
-      /* Counter-swing the arms at the player's running cadence. */
-      var stride = Math.sin((FLEE_TIME - f.t) * FLEE_SPEED * 2.4);
-      if (f.rig) {
-        var swing = stride * f.rig.maxSwing;
-        f.rig.legL.rotation.x = swing;
-        f.rig.legR.rotation.x = -swing;
-        /* Lower the hips on extension. */
-        f.mesh.position.y = 0.035 - 0.25 * swing * swing;
-        var lift = 0.5;
-        var reach = stride * 0.7;
-        f.rig.armL.rotation.x = lift - reach;
-        f.rig.armR.rotation.x = lift + reach;
+      if (f.walk) {
+        f.walk.step(dt, f.mesh.position.x, f.mesh.position.y, f.mesh.position.z, f.mesh.rotation.y);
       }
       if (f.blob) {
         f.blob.position.set(f.mesh.position.x, 0.03, f.mesh.position.z);
@@ -1001,7 +991,9 @@ RC.player = (function () {
     return true;
   }
 
-  function exit() {
+  /* side: -1 out on the driver's side, 1 on the other; left out, the
+     driver's side. A wall there still sends him to the other one. */
+  function exit(side) {
     ensureInit();
     if (state.mode !== 'driving') return false;
     var car = RC.car && RC.car.state;
@@ -1048,7 +1040,7 @@ RC.player = (function () {
     state.heading = h;
     if (!state.pos) state.pos = new THREE.Vector3();
     /* out on the driver's side, or on the other when a wall is there */
-    var door = [-1, 1].map(function (s) {
+    var door = (side === 1 ? [1, -1] : [-1, 1]).map(function (s) {
       var spot = { x: cx + s * Math.cos(h) * EXIT_SIDE, z: cz - s * Math.sin(h) * EXIT_SIDE };
       var free = { x: spot.x, z: spot.z };
       stopAtWalls({ x: cx, z: cz }, free);
@@ -1161,7 +1153,6 @@ RC.player = (function () {
     state.car = (RC.car && RC.car.mesh) ? { kind: 'own', mesh: RC.car.mesh } : null;
     state.speed = 0;
     state.running = false;
-    bobPhase = 0;
     var car = RC.car && RC.car.state;
     if (car && car.pos) {
       if (!state.pos) state.pos = new THREE.Vector3();
@@ -1169,6 +1160,8 @@ RC.player = (function () {
       state.heading = car.heading || 0;
     }
     showFigure(false);
+    releaseGrip();
+    if (walk) walk.rest();
     if (rig) rig.armR.parent.rotation.x = 0;
     if (contactShadow) contactShadow.visible = false;
     syncTouchButton(true);
@@ -1178,6 +1171,8 @@ RC.player = (function () {
      without advancing walking input or taking over its camera. */
   function poseArrest(pos, heading, crouch, reach, seated) {
     endFall();
+    releaseGrip();
+    if (walk) walk.rest();
     showFigure(true);
     state.pos.copy(pos);
     state.heading = heading;
@@ -1195,6 +1190,33 @@ RC.player = (function () {
       contactShadow.visible = seated < 0.4;
       contactShadow.position.set(pos.x, ground + 0.03, pos.z);
     }
+  }
+
+  /* The driver on his way out of the seat, pulled by somebody at the door:
+     k 0 seated to 1 standing where exit(side) puts him; tug 0..1 is how
+     hard he holds himself back. The body stays with the moving car. */
+  function posePulled(k, side, tug, bike) {
+    var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit';
+    if (state.mode !== 'driving' || !figure || inside) return showFigure(false);
+    showFigure(true);
+    if (bike && RC.motorbike) RC.motorbike.hideRider();
+    var car = RC.car.state;
+    function part(a, b) {
+      var t = clamp((k - a) / (b - a), 0, 1);
+      return t * t * (3 - 2 * t);
+    }
+    var out = part(0, 0.85), seat = 1 - part(0.45, 1), turn = Math.sin(Math.PI * part(0, 1));
+    var from = bike ? 0 : -0.4;
+    var x = from + (side * EXIT_SIDE - from) * out - side * 0.09 * tug;
+    var z = -0.09 * (1 - out);
+    var c = Math.cos(car.heading), s = Math.sin(car.heading);
+    figure.position.set(car.pos.x + x * c + z * s, 0, car.pos.z - x * s + z * c);
+    figure.position.y = car.pos.y * seat + groundAt(figure.position.x, figure.position.z) * (1 - seat) -
+      (bike ? 0.1 : 0.34) * seat;
+    figure.rotation.set(0, car.heading - side * 1.2 * turn, 0);
+    poseLimbs(1.88 * seat, -0.8 * seat - 0.7 * turn * seat, 0.85 * seat + 0.35 * turn,
+      1.05 * seat, -0.3 * turn);
+    if (contactShadow) contactShadow.visible = false;
   }
 
   /* ---------- thrown down by an explosion ---------- */
@@ -1327,6 +1349,7 @@ RC.player = (function () {
       fall.back * smoothstep(2.05, 3.2, fall.t);
     figure.rotation.set(pose.tilt, yaw, 0, 'YXZ');
     if (rig) {
+      if (walk) walk.fade(Math.exp(-9 * dt));
       BONES.forEach(function (n) { rig[n].rotation.x = pose[n]; });
       rig.armR.parent.rotation.x = pose.spine;
       rig.armL.rotation.z = -pose.spread;
@@ -1396,7 +1419,6 @@ RC.player = (function () {
     state.car = null;
     state.speed = 0;
     state.running = false;
-    bobPhase = 0;
     var car = RC.car && RC.car.state;
     var cx = car && car.pos ? car.pos.x : 0;
     var cz = car && car.pos ? car.pos.z : 0;
@@ -1647,7 +1669,6 @@ RC.player = (function () {
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
     else if (state.speed > target) state.speed = Math.max(target, state.speed - accel);
 
-    var pace = Math.abs(state.speed);     /* how fast his legs go */
     if (aiming) {
       /* movement relative to the aim line: forward speed along it,
          steer strafes, the stick overrides with its own direction */
@@ -1662,11 +1683,10 @@ RC.player = (function () {
         mvX = -Math.sin(sa) * state.speed;
         mvZ = -Math.cos(sa) * state.speed;
       }
-      pace = Math.sqrt(mvX * mvX + mvZ * mvZ);
+      var pace = Math.sqrt(mvX * mvX + mvZ * mvZ);
       if (pace > RUN_SPEED) {   /* forward and sideways together is no faster */
         mvX *= RUN_SPEED / pace;
         mvZ *= RUN_SPEED / pace;
-        pace = RUN_SPEED;
       }
       state.pos.x = clamp(state.pos.x + mvX * dt, -BOUNDS, BOUNDS);
       state.pos.z = clamp(state.pos.z + mvZ * dt, -BOUNDS, BOUNDS);
@@ -1684,15 +1704,13 @@ RC.player = (function () {
       if (RC.homes.busy) {      /* passing a door: he stands still */
         state.pos.x = fromX;
         state.pos.z = fromZ;
-        state.speed = pace = 0;
+        state.speed = 0;
       }
     }
     if (!RC.homes || !RC.homes.busy) stopAtWalls({ x: fromX, z: fromZ }, state.pos);
     if (RC.homes) updateRoomLight();
-    /* his legs go as fast as he gets on: still, face to a wall */
     var gone = dt > 0 ? Math.hypot(state.pos.x - fromX, state.pos.z - fromZ) / dt : 0;
     if (gone < 0.3) state.speed = clamp(state.speed, -gone, gone);
-    pace = Math.min(pace, gone);
 
     /* stand on the ground under his feet — pavement, kerbs — eased
        over a few frames so stepping on and off a kerb does not pop */
@@ -1702,19 +1720,13 @@ RC.player = (function () {
     if (figure) {
       figure.position.copy(state.pos);
       figure.rotation.y = state.heading;
-      /* gait: bob, lean and limb swing that scale with speed */
-      var gait = Math.min(1, pace / RUN_SPEED);
-      bobPhase += pace * dt * 2.4;
-      figure.position.y = footY + Math.abs(Math.sin(bobPhase)) * 0.035 * gait;
-      figure.rotation.x = -gait * 0.07;
-      if (rig) {
-        var swing = Math.sin(bobPhase) * 0.55 * gait;
-        rig.kneeL.rotation.x = rig.kneeR.rotation.x = 0;
-        rig.elbowL.rotation.x = rig.elbowR.rotation.x = 0;
-        rig.legL.rotation.x = swing;
-        rig.legR.rotation.x = -swing;
-        rig.armL.rotation.x = -swing * 0.7;
-        rig.armR.rotation.x = swing * 0.7;
+      figure.position.y = footY;
+      figure.rotation.x = 0;
+      /* The walk sets every bone from the way he really went (still, face
+         to a wall); poseGrip lays the pistol arms over it afterwards. */
+      if (walk) {
+        walk.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt);
+        state.steps = walk.landed;
       }
     }
     if (contactShadow) {
@@ -1745,6 +1757,7 @@ RC.player = (function () {
     reset: reset,
     syncTouchButton: syncTouchButton,
     poseArrest: poseArrest,
+    posePulled: posePulled,
     knockDown: knockDown,
     /* true from the blast until he stands again */
     get down() { return !!fall; },

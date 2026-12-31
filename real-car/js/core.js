@@ -196,8 +196,8 @@ RC.core = (function () {
     last = now;
     if (dt > 0.05) dt = 0.05;
     if (dt < 0) dt = 0;
-    if (updateFn) updateFn(dt);
-    if (renderer && scene && RC.camera && RC.camera.camera) {
+    var draw = updateFn ? updateFn(dt) : true;
+    if (draw !== false && renderer && scene && RC.camera && RC.camera.camera) {
       renderer.render(scene, RC.camera.camera);
     }
     requestAnimationFrame(frame);

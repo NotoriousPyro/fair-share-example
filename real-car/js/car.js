@@ -1367,7 +1367,7 @@ RC.car = (function () {
   function onForecourt(pos) {
     var garage = RC.data.pois && RC.data.pois.garage;
     return (garage && Math.abs(pos.x - garage.x - 3) <= 3 && Math.abs(pos.z - garage.z) <= 10) ||
-      (Math.abs(pos.x - 125) <= 19 && Math.abs(pos.z + 200) <= 22);
+      (Math.abs(pos.x + 271) <= 19 && Math.abs(pos.z + 66) <= 22);
   }
 
   function buildInterior() {

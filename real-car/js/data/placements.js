@@ -75,9 +75,9 @@ RC.data.placements = [
   { model: "buildings.blueHouse", poi: "blueHouse", x: -150, z: -450, rotationY: 0 },
   { model: "buildings.station", poi: "station", x: -535, z: -450, rotationY: 0 },
   { model: "buildings.clinic", poi: "clinic", x: 60, z: -450, rotationY: 0 },
-  { model: "buildings.townGarage", poi: "garage", x: 115, z: -156, rotationY: -1.570796 },
+  { model: "buildings.townGarage", poi: "garage", x: -279, z: -22, rotationY: -1.570796 },
   { model: "buildings.airportHangar", poi: "airport", x: -55, z: 435, rotationY: 0 },
-  { model: "townDealer.showroom", poi: "dealership", x: 140, z: -200, rotationY: -1.570796 },
+  { model: "townDealer.showroom", poi: "dealership", x: -256, z: -66, rotationY: -1.570796 },
   { model: "shops.cashAndCarry", poi: "cashAndCarry", x: -317, z: -150, rotationY: 1.570796 },
   { model: "buildings.house", x: -475.5, z: -475.5, rotationY: -1.570796, variant: 0, seed: 0 },
   { model: "buildings.house", x: -426.5, z: -474.5, rotationY: 1.570796, variant: 1, seed: 1 },
@@ -187,4 +187,7 @@ RC.data.placements = [
 
 /* Paved drives from a street to a forecourt, one row each:
    { lot: { x, z }, width, lotY }, see models/service-drive.js. */
-RC.data.serviceDrives = [];
+RC.data.serviceDrives = [
+  { lot: { x: -290, z: -66 }, width: 7, lotY: 0.04 },   /* dealership */
+  { lot: { x: -290, z: -22 }, width: 7, lotY: 0.03 }    /* garage */
+];
