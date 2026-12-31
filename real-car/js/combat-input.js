@@ -8,7 +8,7 @@ RC.combatInput = (function () {
   var fists = false, guard = false, pending = null;
   var heavy = null;                /* 'launcher', 'grenade', 'tnt' or none */
   var HEAVY = { launcher: ['Launcher', 'Digit3'], grenade: ['Grenade', 'Digit4'], tnt: ['TNT', 'Digit5'] };
-  var bar, stance, choice, revision = 0;
+  var bar, stance, choice, revision = 0, attackedAt = -Infinity;
 
   function onFoot() { return RC.player.state.mode === 'foot'; }
 
@@ -120,7 +120,11 @@ RC.combatInput = (function () {
 
   return {
     init: init, sync: sync, clear: clear, select: select, available: available, consume: consume,
-    attack: function (action) { if (!pending) pending = action; },
+    attack: function (action) {
+      if (!pending) pending = action;
+      attackedAt = performance.now();
+    },
+    get attackAge() { return performance.now() - attackedAt; },
     get unarmed() { return fists && onFoot(); },
     get heavy() { return onFoot() ? heavy : null; },
     /* the last one is gone, or a new start: back to the pistol */

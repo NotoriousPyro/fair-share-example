@@ -39,6 +39,7 @@ window.addEventListener('DOMContentLoaded', function () {
   document.getElementById('btn-resume').after(open);
 
   function back() {
+    cheatPanel.hidden = true;
     panel.style.display = 'none';
     menu.style.display = '';
     open.focus();
@@ -169,12 +170,74 @@ window.addEventListener('DOMContentLoaded', function () {
     panel.appendChild(paused);
   })();
 
+  var cheatPanel = document.createElement('div');
+  cheatPanel.style.display = 'none';
+  cheatPanel.id = 'cheats-panel';
+  cheatPanel.className = 'menu-box controls-box';
+  cheatPanel.hidden = true;
+  cheatPanel.setAttribute('role', 'dialog');
+  cheatPanel.setAttribute('aria-labelledby', 'cheats-title');
+  var cheatTitle = document.createElement('h2');
+  cheatTitle.id = 'cheats-title';
+  cheatTitle.className = 'title';
+  cheatTitle.textContent = 'Cheats';
+  cheatPanel.appendChild(cheatTitle);
+  var cheatNote = document.createElement('p');
+  cheatPanel.appendChild(cheatNote);
+  var choices = [['invincible', 'Invincibility'], ['infiniteAmmo', 'Infinite ammo']].map(function (choice) {
+    var key = choice[0], text = choice[1];
+    var control = button('cheat-' + key, text, function () {
+      RC.cheats.set(key, !RC.cheats[key]);
+      syncCheats();
+    });
+    control.setAttribute('role', 'switch');
+    control.setAttribute('aria-label', text);
+    cheatPanel.appendChild(control);
+    return { key: key, label: text, control: control };
+  });
+  var grantWeapons = button('cheat-grant', 'Grant all weapons', function () {
+    RC.cheats.grant();
+    cheatNote.textContent = 'Weapons added for this round.';
+  });
+  cheatPanel.appendChild(grantWeapons);
+  var cheatBack = button('btn-cheats-back', 'Back', closeCheats);
+  cheatPanel.appendChild(cheatBack);
+  pause.appendChild(cheatPanel);
+  var cheats = button('btn-settings-cheats', 'Cheats', function () {
+    panel.style.display = 'none';
+    cheatPanel.hidden = false;
+    cheatPanel.style.display = 'flex';
+    syncCheats();
+    (RC.cheats.editable() ? choices[0].control : cheatBack).focus();
+  });
+  panel.appendChild(cheats);
+
+  function syncCheats() {
+    var editable = RC.cheats.editable();
+    choices.forEach(function (choice) {
+      var on = RC.cheats[choice.key];
+      choice.control.disabled = !editable;
+      choice.control.setAttribute('aria-checked', String(on));
+      choice.control.textContent = choice.label + ' · ' + (on ? 'On' : 'Off');
+    });
+    grantWeapons.disabled = !editable;
+    cheatNote.textContent = editable ? 'Applies to this session.' : 'Only the LAN host can change cheats.';
+  }
+
+  function closeCheats() {
+    cheatPanel.hidden = true;
+    cheatPanel.style.display = 'none';
+    panel.style.display = 'flex';
+    cheats.focus();
+  }
+
   /* Escape returns one level before the HUD can resume driving. */
   window.addEventListener('keydown', function (event) {
-    if (event.code !== 'Escape' || panel.style.display === 'none') return;
+    if (event.code !== 'Escape' || (panel.style.display === 'none' && cheatPanel.hidden)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    back();
+    if (!cheatPanel.hidden) closeCheats();
+    else back();
   }, true);
 
   var save = RC.save.load();

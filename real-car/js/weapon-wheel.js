@@ -23,14 +23,14 @@ RC.weaponWheel = (function () {
   }
 
   function describe(id) {
-    var w = RC.weapons, name = NAMES[id];
+    var w = RC.weapons, name = NAMES[id], endless = RC.cheats && RC.cheats.infiniteAmmo;
     if (id === 'fists') return { name: name, note: '', owned: true };
     if (id === 'pistol') {
       var a = w.ammoState();
-      return { name: name, note: a.mag + ' / ' + a.reserve, owned: true };
+      return { name: name, note: endless ? '\u221e' : a.mag + ' / ' + a.reserve, owned: true };
     }
     var n = w.carried(id);
-    if (n) return { name: name, note: n + ' left', owned: true };
+    if (n) return { name: name, note: endless ? '\u221e' : n + ' left', owned: true };
     if (w.found(id)) return { name: name, note: 'Empty: more by the start', owned: false, empty: true };
     return { name: name, note: 'Not found: by the road at the start', owned: false };
   }
@@ -111,7 +111,7 @@ RC.weaponWheel = (function () {
 
   function open(touch) {
     if (isOpen || !may()) return false;
-    RC.weapons.cancelFire();
+    RC.weapons.cancelFire(true);
     if (!box) build();
     isOpen = true;
     touching = !!touch;
@@ -155,6 +155,8 @@ RC.weaponWheel = (function () {
         e.stopImmediatePropagation();    /* it closes the wheel, not the game */
         return close(false);
       }
+      /* a number would change the weapon behind the wheel's back */
+      if (isOpen && /^(Digit|Numpad)\d$/.test(e.code)) return e.stopImmediatePropagation();
       if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.target.isContentEditable ||
           /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
       if (RC.data.inputMap.keys.wheel.indexOf(e.code) !== -1) open(false);

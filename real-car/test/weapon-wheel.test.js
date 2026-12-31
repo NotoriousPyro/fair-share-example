@@ -27,3 +27,32 @@ test('never found and used up are told apart', () => {
   assert.match(w.describe('launcher').note, /^Not found/);
   assert.ok(!w.describe('tnt').owned && !w.describe('launcher').owned);
 });
+
+test('open, it takes the number keys for itself and leaves a held aim alone', () => {
+  const listeners = [], kept = [];
+  const element = () => ({ style: {}, children: [], setAttribute() {}, addEventListener() {},
+    appendChild(c) { this.children.push(c); this.lastChild = c; } });
+  const window = { addEventListener: (type, fn) => type === 'keydown' && listeners.push(fn) };
+  const document = { createElement: element, body: element(), addEventListener() {} };
+  const RC = window.RC = {
+    player: { state: { mode: 'foot' } }, combatInput: { unarmed: false, heavy: null },
+    data: { inputMap: { keys: { wheel: ['KeyQ'] } } },
+    models: { heavyWeapons: { icon: () => ({ src: '' }) } },
+    weapons: { state: { equipped: true }, canAct: () => true, cancelFire: keep => kept.push(keep === true),
+      ammoState: () => ({ mag: 7, reserve: 24 }), carried: () => 0, found: () => false }
+  };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/weapon-wheel.js', 'utf8'),
+    { window, RC, document, requestAnimationFrame() {} });
+  const press = code => {
+    let stopped = false;
+    listeners.forEach(fn => fn({ code, target: { tagName: 'BODY' }, preventDefault() {},
+      stopImmediatePropagation() { stopped = true; } }));
+    return stopped;
+  };
+  assert.ok(!press('Digit1'));
+  RC.weaponWheel.open(false);
+  assert.ok(press('Digit1') && press('Digit3'));
+  RC.weaponWheel.close(false);
+  assert.ok(!press('Digit1'));
+  assert.deepStrictEqual(kept, [true, false]);
+});

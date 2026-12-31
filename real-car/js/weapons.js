@@ -467,6 +467,7 @@ RC.weapons = (function () {
   // Read the bone influences at the actual contact on the posed triangle.
   // The head shares the spine bone, so locate the neck in spine space.
   function playerShotHarm(origin, hit) {
+    if (RC.cheats && RC.cheats.invincible) return;
     var rig = RC.player.body.rig, mesh = rig.body, face = hit.face;
     var attrs = mesh.geometry.attributes, scores = {}, region = 'torso';
     var point = mesh.worldToLocal(hit.point.clone()), joint = rig.spine, strongest = 0;
@@ -785,6 +786,7 @@ RC.weapons = (function () {
   }
 
   function playerBlastHarm(distance, centre, reach) {
+    if (RC.cheats && RC.cheats.invincible) return;
     if (!(distance >= 0) || distance >= reach) return;
     var force = 1 - distance / reach;
     var from = onFootState() && centre;
@@ -927,8 +929,9 @@ RC.weapons = (function () {
     if (!keepAim) aimHeld = aimToggle = false;
   }
 
-  function cancelFire() {
-    clearActions();
+  /* keepAim: the wheel opens over a held aim, which keeps the mouse */
+  function cancelFire(keepAim) {
+    clearActions(keepAim === true);
     syncButton();
   }
 
@@ -1437,6 +1440,32 @@ RC.weapons = (function () {
   var carried = { launcher: 0, grenade: 0, tnt: 0 };
   var flying = [], trail = [], stands = [], held = {}, heavyAt = -1e9, trailLook = null;
 
+  /* Inventory modules register their actual stock/refill operation here. */
+  var inventoryGrants = Object.create(null);
+
+  function registerInventoryItem(id, grant) {
+    inventoryGrants[id] = grant;
+  }
+
+  registerInventoryItem('pistol', function () {
+    initAmmo();
+    var data = ammoData() || {};
+    ammo.mag = typeof data.magSize === 'number' ? data.magSize : 12;
+    ammo.reserve = typeof data.reserveCap === 'number' ? data.reserveCap : 60;
+    ammo.reloading = false;
+    ammo.reloadT = 0;
+    state.equipped = true;
+  });
+
+  Object.keys(HEAVY).forEach(function (kind) {
+    registerInventoryItem(kind, function () { carried[kind] = HEAVY[kind].cap; found[kind] = true; });
+  });
+
+  function grantAll() {
+    Object.keys(inventoryGrants).forEach(function (id) { inventoryGrants[id](); });
+    syncButton();
+  }
+
   function carriedOf(kind) { return carried[kind] || 0; }
   var found = {};                  /* picked up at least once this time */
 
@@ -1521,7 +1550,7 @@ RC.weapons = (function () {
     var speed = dir.multiplyScalar(k.speed);
     speed.y += k.up;
     flying.push({ kind: kind, mesh: mesh, v: speed, t: k.fuse, dot: 0, beep: 0 });
-    carried[kind]--;
+    if (!(RC.cheats && RC.cheats.infiniteAmmo)) carried[kind]--;
     heavyAt = lastFireAt = t;
     if (kind === 'launcher') noise(0.7, 5000, 250, 0.7);
     else noise(0.22, 900, 2600, 0.25);
@@ -1713,7 +1742,7 @@ RC.weapons = (function () {
     if (ammo && ammo.reloading) {
       return { fired: false, reason: 'reloading' };
     }
-    if (ammo && ammo.mag <= 0) {
+    if (ammo && ammo.mag <= 0 && !(RC.cheats && RC.cheats.infiniteAmmo)) {
       clickSound();  /* empty magazine: click, no shot */
       return { fired: false, reason: 'empty' };
     }
@@ -1724,7 +1753,7 @@ RC.weapons = (function () {
        before triggerFlash reads its world position. */
     if (RC.player && RC.player.syncPistolPose) RC.player.syncPistolPose();
     state.shotsFired++;
-    if (ammo) ammo.mag--;
+    if (ammo && !(RC.cheats && RC.cheats.infiniteAmmo)) ammo.mag--;
 
     camera.updateMatrixWorld();
     if (!ray) ray = new THREE.Raycaster();
@@ -2037,6 +2066,8 @@ RC.weapons = (function () {
     canAct: canAct,
     carried: carriedOf,
     found: function (kind) { return !!found[kind]; },
+    grantAll: grantAll,
+    registerInventoryItem: registerInventoryItem,
     /* where one of the heavy ones lies, once it is set out */
     stand: function (kind) {
       var s = stands.filter(function (o) { return o.kind === kind; })[0];
