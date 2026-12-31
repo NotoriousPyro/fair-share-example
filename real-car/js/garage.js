@@ -462,21 +462,25 @@ RC.garage = (function () {
    * bold centered text on a canvas texture. */
   function drawPlate(text, aspect) {
     var canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = Math.round(256 / (aspect || 4));
+    canvas.width = 512;
+    canvas.height = Math.round(512 / (aspect || 4));
     var ctx = canvas.getContext('2d');
     var cw = canvas.width;
     var ch = canvas.height;
     ctx.fillStyle = '#f4f1e8';
     ctx.fillRect(0, 0, cw, ch);
     ctx.strokeStyle = '#222222';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(3, 3, cw - 6, ch - 6);
+    ctx.lineWidth = 12;
+    ctx.strokeRect(6, 6, cw - 12, ch - 12);
     ctx.fillStyle = '#111111';
-    ctx.font = 'bold ' + Math.round(ch * 0.45) + 'px sans-serif';
+    /* As tall as the plate allows. A long text gets narrower letters
+       first, then smaller ones. */
+    var size = Math.min(ch * 0.95, cw * 0.3), room = cw - 52;
+    ctx.font = 'bold ' + size + 'px sans-serif';
+    size *= Math.min(1, room / ctx.measureText(text).width / 0.7);
+    ctx.font = 'bold ' + size + 'px sans-serif';
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, cw / 2, ch / 2 + ch * 0.03);
+    ctx.fillText(text, cw / 2, ch / 2 + size * 0.36, room);
     var texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     return new THREE.MeshStandardMaterial({
