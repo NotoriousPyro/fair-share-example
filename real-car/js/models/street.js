@@ -346,9 +346,12 @@
   function poolMat() {
     var cv = makeCanvas(128, 128, function (g, w, h) {
       var grad = g.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
-      grad.addColorStop(0, 'rgba(255, 236, 190, 0.95)');
-      grad.addColorStop(0.5, 'rgba(255, 224, 160, 0.5)');
-      grad.addColorStop(1, 'rgba(255, 214, 140, 0)');
+      /* the falloff of a lamp 9 m up, brought to nothing at the rim */
+      for (var i = 0; i <= 16; i++) {
+        var far = i / 16;
+        var lit = Math.pow(1 + 2 * far * far, -1.5) * (1 - far * far);
+        grad.addColorStop(far, 'rgba(255, 224, 165, ' + (0.7 * lit).toFixed(3) + ')');
+      }
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
     });
@@ -476,7 +479,7 @@
     };
     g.add(lamp);
     /* Warm pool of light on the road under the head: additive ground
-     * disc, 12 m across the road and 18 m along it, centered a little
+     * disc, 26 m across the road and 44 m along it, centered a little
      * roadward of the head (local x 4) so the visible pool reads on the
      * road — the head itself hangs at the road edge, and a disc centered
      * exactly under it would half-hide behind the curb. A real light per
@@ -485,12 +488,12 @@
      * rendered frame — opacity 0 (invisible) in bright day. Built
      * without prep() so it casts and receives no shadows, and kept
      * visible so the poll keeps firing; only the opacity switches.
-     * y 0.05 sits above the road paint (0.03) and below the sidewalk
-     * top (0.15), so the curb occludes the disc there. */
+     * y 0.17 clears the sidewalk top (0.15), so the light runs over the
+     * curb instead of ending at it. */
     var poolMaterial = poolMat();
-    var pool = new THREE.Mesh(new THREE.PlaneGeometry(12, 18), poolMaterial);
+    var pool = new THREE.Mesh(new THREE.PlaneGeometry(26, 44), poolMaterial);
     pool.rotation.x = -Math.PI / 2;
-    pool.position.set(4, 0.05, 0);
+    pool.position.set(4, 0.17, 0);
     pool.name = 'lampPool';
     poolMaterial.opacity = lampsNight() ? 0.55 : 0;
     pool.onBeforeRender = function () {
