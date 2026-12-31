@@ -266,7 +266,24 @@ RC.worldParts.street = function (W) {
     }
   }
 
+  function lampExposure(x, z) {
+    if (!streetlightBatch) return 0;
+    var light = 0;
+    var records = streetlightBatch.records;
+    for (var i = 0; i < records.length; i++) {
+      // The ground pool's local X and Y axes span its 26 by 44 m ellipse.
+      var m = records[i].pool.elements;
+      var dx = x - m[12], dz = z - m[14];
+      if (dx * dx + dz * dz >= 22 * 22) continue;
+      var u = (dx * m[0] + dz * m[2]) / 13;
+      var v = (dx * m[4] + dz * m[6]) / 22;
+      light = Math.max(light, 1 - u * u - v * v);
+    }
+    return light;
+  }
+
   return {
+    lampExposure: lampExposure,
     buildGuardrails: buildGuardrails,
     buildGantries: buildGantries,
     buildBarriers: buildBarriers,
