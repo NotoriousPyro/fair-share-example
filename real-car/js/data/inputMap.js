@@ -38,6 +38,7 @@ RC.data.inputMap = {
     interact: ['KeyE'],
     handbrake: ['ShiftLeft', 'ShiftRight', 'Space'],
     horn: ['KeyH'],
+    recover: ['KeyT'],
     pause: ['Escape'],
     mute: ['KeyM']
   },
