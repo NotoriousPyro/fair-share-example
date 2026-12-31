@@ -371,36 +371,68 @@ RC.buildingDamage = (function () {
     });
   }
 
-  /* Wear down the walls the blow lands on. */
-  function strain(body, contact, energy) {
-    var load = energy - SHRUG;
-    if (load <= 0 || !body.userData.size) return;
-    var f = frameOf(body);
-    body.updateWorldMatrix(true, false);
-    var at = body.worldToLocal(new THREE.Vector3(contact.x, 0, contact.z));
-    var near = f.walls.filter(function (w) { return live(w) && !w.level; }).map(function (w) {
-      var dx = w.bx - w.ax, dz = w.bz - w.az;
-      var t = Math.max(0, Math.min(1, ((at.x - w.ax) * dx + (at.z - w.az) * dz) / (dx * dx + dz * dz)));
-      return { wall: w, d: Math.hypot(at.x - w.ax - dx * t, at.z - w.az - dz * t) };
-    }).sort(function (a, b) { return a.d - b.d; });
-    if (!near.length) return;
-    var broke = false;
-    near.forEach(function (n, i) {
-      var share = n.d < 0.9 ? 1 : n.d < 1.8 ? 0.45 : 0;
-      /* through the gap, or over the rubble: the next wall in reach */
-      if (!i && !share && n.d < 5) share = 0.7;
-      var w = n.wall;
-      w.taken += load * share;
-      if (w.taken >= w.holds) {
-        w.broken = broke = true;
-        breakThrough(f, w);
-      }
+  /* Follow the joints from the foundation up. A spanning piece can bear
+     on either end, including the end embedded in the next face. Measure
+     the weakest course under each pier, not the area of a damage decal. */
+  function bearings(f) {
+    var pieces = RC.models.fracturedWall.pieces(f.body);
+    if (!pieces || !pieces.size) return;
+    var rows = [], ground = f.walls.filter(function (w) { return !w.level; });
+    ground.forEach(function (w) { w.courses = []; w.bearing = 1; });
+    pieces.forEach(function (p) {
+      if (p.center) (rows[p.row] || (rows[p.row] = [])).push(p);
     });
-    if (broke) settle(f);
+    rows.forEach(function (row) {
+      row.forEach(function (p) {
+        var support = p.row ? 0 : 1, below = false;
+        p.links.forEach(function (link) {
+          var o = link.other;
+          if (o.row >= p.row) return;
+          below = true;
+          support = Math.max(support, Math.min(o.support || 0, link.bond.strength));
+        });
+        // A jamb may start on a continuous sill above the foundation.
+        if (!below) support = 1;
+        p.support = p.detached || p.removed ? 0 : Math.min(support, Math.max(0, 1 - p.damage));
+        var at = p.center;
+        ground.forEach(function (w) {
+          if (Math.abs(at.x - (w.ax + w.bx) / 2) > Math.abs(w.ax - w.bx) / 2 + 0.16 ||
+              Math.abs(at.z - (w.az + w.bz) / 2) > Math.abs(w.az - w.bz) / 2 + 0.16) return;
+          var course = w.courses[p.row] || (w.courses[p.row] = { total: 0, held: 0 });
+          var width = w.nx ? p.size.z : p.size.x;
+          course.total += width;
+          course.held += width * p.support;
+        });
+      });
+    });
+    ground.forEach(function (w) {
+      w.courses.forEach(function (c) {
+        if (c.total > 0.25) w.bearing = Math.min(w.bearing, c.held / c.total);
+      });
+    });
+  }
+
+  function strain(body, contact, energy) {
+    if (!body.userData.size || energy <= SHRUG && !RC.models.fracturedWall.pieces(body)) return;
+    var f = frameOf(body);
+    bearings(f);
+    var at = body.worldToLocal(new THREE.Vector3(contact.x, 0, contact.z));
+    var load = Math.max(0, energy - SHRUG);
+    f.walls.forEach(function (w) {
+      if (!live(w) || w.level) return;
+      var d = Math.hypot(outside(at.x, Math.min(w.ax,w.bx), Math.max(w.ax,w.bx)),
+        outside(at.z, Math.min(w.az,w.bz), Math.max(w.az,w.bz)));
+      var loss = 1 - (w.bearing == null ? 1 : w.bearing);
+      // Most of the impulse crushes the car and the outer leaf. The
+      // remaining joint area determines what reaches the pier behind it.
+      w.taken += load * Math.max(0, 1 - d / 1.65) * (0.21 + 0.42 * loss);
+    });
+    shed(f);
   }
 
   /* A wall gone, though the bay behind may still be spanned. */
   function breakThrough(f, w) {
+    changes++;
     if (!RC.impactDebris) return;
     var at = f.body.localToWorld(new THREE.Vector3((w.ax + w.bx) / 2, 1.2 + w.level * f.storey, (w.az + w.bz) / 2));
     var turn = f.body.getWorldQuaternion(new THREE.Quaternion());
@@ -409,23 +441,53 @@ RC.buildingDamage = (function () {
       'timber' : 'masonry', at, out, 16);
   }
 
-  /* What a broken wall carried goes to the walls beside it, which may be
-     too much for one already worn: it creaks, and gives a moment later. */
+  /* Tributary areas in square metres. Pass roof and floor dead loads
+     down the piers. A lintel over a gap can share reaction with both
+     jambs. A missing beam end cannot carry half a floor on its own. */
   function shed(f) {
-    f.walls.forEach(function (w) {
-      if (!w.broken || w.shed) return;
-      w.shed = true;
-      var beside = f.walls.filter(function (o) {
-        var apart = Math.abs(o.bay.i - w.bay.i) + Math.abs(o.bay.j - w.bay.j);
-        /* sideways on its own storey, and straight up and down */
-        return live(o) && (o.level === w.level ? apart <= 1 : !apart && Math.abs(o.level - w.level) === 1);
+    f.walls.forEach(function (w) { w.force = 0; });
+    for (var level = f.storeys - 1; level >= 0; level--) {
+      f.bays.forEach(function (b) {
+        if (b.top <= level) return;
+        var area = (b.x1 - b.x0) * (b.z1 - b.z0);
+        var weight = area * (level === b.top - 1 ? 135 : 315) * 9.81;
+        var below = wallsAt(b, level), above = wallsAt(b, level + 1);
+        var piers = Object.values(below).filter(live);
+        var transfer = weight;
+        Object.values(above).forEach(function (upper) {
+          if (!live(upper)) return;
+          var lower = below[upper.side];
+          if (lower && live(lower)) lower.force += upper.force;
+          else transfer += upper.force;
+        });
+        if (!piers.length) {
+          SIDES.forEach(function (side) {
+            var other = next(f, b, side);
+            if (other) piers.push.apply(piers, Object.values(wallsAt(other, level)).filter(live));
+          });
+        }
+        piers.forEach(function (w) { w.force += transfer / piers.length; });
+        Object.values(below).forEach(function (w) {
+          if (!live(w)) return;
+          var span = Math.hypot(w.bx - w.ax, w.bz - w.az);
+          w.force += 9.81 * span * f.storey * 145;
+          // The upper courses bend where a lower pier has lost contact.
+          var base = b.walls[w.side];
+          var bearing = base.bearing == null ? 1 : base.bearing;
+          w.section = level ? 1 - (1 - bearing) / (level + 1) : bearing;
+        });
       });
-      beside.forEach(function (o) { o.taken += w.holds * 0.5 / beside.length; });
+    }
+    f.walls.forEach(function (w) {
+      if (!live(w)) return;
+      var span = Math.hypot(w.bx - w.ax, w.bz - w.az);
+      var capacity = span * 105000 * Math.max(0.025, w.section);
+      w.stress = w.force / capacity + w.taken / (w.holds * Math.max(0.15, w.section));
     });
-    if (!(f.creak > 0) && f.walls.some(overloaded)) f.creak = 0.9;
+    if (!(f.creak > 0) && f.walls.some(overloaded)) f.creak = 0.32;
   }
 
-  function overloaded(w) { return live(w) && w.taken >= w.holds; }
+  function overloaded(w) { return live(w) && w.stress >= 1; }
 
   function give(f) {
     f.walls.filter(overloaded).forEach(function (w) {
@@ -435,46 +497,27 @@ RC.buildingDamage = (function () {
     settle(f);
   }
 
-  /* Bring down whatever is no longer held; more may follow a moment later. */
   function settle(f) {
     shed(f);
-    var ground = f.walls.filter(function (w) { return !w.level; });
-    /* most of its walls gone: the rest cannot carry the roof */
-    var all = ground.filter(live).length < ground.length * 0.45;
-    var lost = [];
+    if (f.wave) { f.wait = 0.2; return; }
+    var lost = [], lowest = f.storeys;
     f.bays.forEach(function (b) {
-      for (var level = 0; level < b.top; level++) {
-        if (all || !held(f, b, level)) { lost.push({ bay: b, level: level }); return; }
+      for (var level = 0; level < b.top && level <= lowest; level++) {
+        if (held(f, b, level)) continue;
+        if (level < lowest) { lowest = level; lost.length = 0; }
+        lost.push(b);
+        break;
       }
     });
-    if (!lost.length) return;
-    if (all && lost.length > 3) lost = lost.slice(0, 3);     /* a wave, not at once */
-    for (var level = 0; level < f.storeys; level++) {
-      var bays = lost.filter(function (l) { return l.level === level; }).map(function (l) { return l.bay; });
-      if (bays.length) collapse(f, bays, level);
-    }
-    f.wait = 0.45;
-    /* the walls beside the gap take up its load, and those under what has
-       landed on a lower floor take the blow of it */
-    f.walls.forEach(function (w) {
-      if (!live(w)) return;
-      lost.forEach(function (l) {
-        var apart = Math.abs(l.bay.i - w.bay.i) + Math.abs(l.bay.j - w.bay.j);
-        if (apart === 1) w.taken += w.holds * 0.15;
-        else if (!apart && w.level < l.level) w.taken += w.holds * 0.3;
-      });
-    });
-    shed(f);
+    if (lost.length) f.wave = collapse(f, lost, lowest);
   }
-
-  /* ---- buckling: what stands on worn walls sags and leans ---- */
 
   var SAG = 0.55, LEAN = 0.22;   /* m at the eaves, at the most */
   var FINE = 1.2;                /* m, longer edges are split so they can bend */
 
   /* How far each bay has given way, 0 to 1. */
   function sagOf(f) {
-    function worn(w) { return w.broken ? 1 : Math.min(1, w.taken / w.holds); }
+    function worn(w) { return w.broken ? 1 : Math.min(1, Math.max(w.taken / w.holds, (w.stress || 0) - 0.32, 1 - (w.section == null ? 1 : w.section))); }
     var own = f.bays.map(function (b) {
       var walls = [];
       [b.walls].concat(b.upper).forEach(function (side) {
@@ -628,21 +671,8 @@ RC.buildingDamage = (function () {
     return out;
   }
 
-  /* Put the building's own shape back, before anything cuts it. */
-  function unwarp(f) {
-    if (!f.bent) return;
-    f.bent.forEach(function (b) {
-      if (b.mesh.geometry === b.geo) b.mesh.geometry = b.base;
-      b.geo.dispose();
-    });
-    f.bent = null;
-    panes.forEach(function (p) {
-      if (p.sagFrom && buildingOf(p.obj || p.body) === f.body) p.mesh.position.copy(p.sagFrom);
-    });
-  }
-
   var fines = new WeakMap();    /* a shape -> it in small triangles */
-  var SLICE = 6;                /* ms a frame for bending and cutting rooms */
+  var SLICE = 4;                /* ms a frame for bending and cutting rooms */
 
   /* Put the building's own shape back, before anything cuts it. The bent
      copies are kept: most are shown again as they were. */
@@ -653,6 +683,7 @@ RC.buildingDamage = (function () {
     });
     f.bent = null;
     f.todo = [];
+    f.bending = null;
     panes.forEach(function (p) {
       if (p.sagFrom && buildingOf(p.obj || p.body) === f.body) p.mesh.position.copy(p.sagFrom);
     });
@@ -667,33 +698,40 @@ RC.buildingDamage = (function () {
   }
 
   /* Move one mesh toward the shape for the present sag. */
-  function bend(f, o) {
+  function* bend(f, o) {
     var rec = f.kept.get(o), q = new THREE.Vector3(), i, n;
     if (!rec) {
       o.updateWorldMatrix(true, false);
       var matrix = new THREE.Matrix4().copy(f.body.matrixWorld).invert().multiply(o.matrixWorld);
       /* splitting is the slow part: done once for each shape */
       var split = fines.get(o.geometry);
-      if (!split) fines.set(o.geometry, split = fine(o.geometry));
+      if (!split) {
+        // Dense masonry and furniture already have short edges.
+        split = o.geometry.attributes.position.count > 3000 ? o.geometry : fine(o.geometry);
+        fines.set(o.geometry, split);
+      }
       var geo = split.clone(), pos = geo.attributes.position, p = new THREE.Vector3();
       var rest = new Float32Array(pos.count * 3), own = new Float32Array(pos.count * 3);
       for (i = 0; i < pos.count; i++) {
+        if (i % 1024 === 0) yield;
         p.fromBufferAttribute(pos, i).toArray(own, i * 3);
         p.applyMatrix4(matrix).toArray(rest, i * 3);
       }
       geo.setAttribute('position', new THREE.BufferAttribute(own.slice(), 3));
       geo.computeBoundingSphere();
       geo.computeBoundingBox();
+      geo.boundingBox.expandByScalar(1);
+      geo.boundingSphere.radius += 1;
       rec = { base: o.geometry, geo: geo, back: matrix.invert(), rest: rest, own: own,
         from: own.slice(), to: own.slice(), sag: null, moving: false };
       f.kept.set(o, rec);
     }
-    o.geometry = rec.geo;
     var sag = f.sag;
     if (rec.sag === sag) return rec;
     var to = rec.to, moves = false;
     rec.from.set(rec.geo.attributes.position.array);
     for (i = 0, n = to.length; i < n; i += 3) {
+      if (i % 1536 === 0) yield;
       var x = rec.rest[i], y = rec.rest[i + 1], z = rec.rest[i + 2];
       moved(f, sag, x, y, z, q);
       if (Math.abs(q.x - x) + Math.abs(q.y - y) + Math.abs(q.z - z) > 0.003) {
@@ -714,15 +752,19 @@ RC.buildingDamage = (function () {
     var a = rec.geo.attributes.position.array;
     for (var i = 0; i < a.length; i++) a[i] = rec.from[i] + (rec.to[i] - rec.from[i]) * k;
     rec.geo.attributes.position.needsUpdate = true;
-    if (k >= 1) {
-      rec.geo.computeBoundingSphere();
-      rec.geo.computeBoundingBox();
-    }
   }
 
-  function take(f, o) {
-    var rec = bend(f, o);
-    if (f.bent.indexOf(rec) < 0) f.bent.push(rec);
+  function take(f, until) {
+    while (f.todo.length && performance.now() < until) {
+      var mesh = f.todo[f.todo.length - 1];
+      if (!f.bending) f.bending = bend(f, mesh);
+      var step = f.bending.next();
+      if (!step.done) continue;
+      f.todo.pop();
+      f.bending = null;
+      mesh.geometry = step.value.geo;
+      if (f.bent.indexOf(step.value) < 0) f.bent.push(step.value);
+    }
   }
 
   /* Bend it to how worn it is now, springing there from how it was. Walls
@@ -740,30 +782,20 @@ RC.buildingDamage = (function () {
       f.kept.forEach(function (rec) { rec.moving = false; });
     }
     f.bent = [];
-    var body = f.body, later = [], first = !f.kept.size;
+    var body = f.body, later = [];
     body.updateWorldMatrix(true, true);
-    function visit(now) {
-      return function (o) {
-        if (!o.isMesh || o.isInstancedMesh || o === f.ruin) return;
-        var rec = f.kept.get(o);
-        if (rec && rec.base !== o.geometry) drop(f, o);      /* cut since */
-        rec = f.kept.get(o);
-        if (now || (rec && rec.sag === f.sag)) take(f, o);
-        else {
-          /* as it was bent until its turn comes */
-          if (rec) { o.geometry = rec.geo; f.bent.push(rec); }
-          later.push(o);
-        }
-      };
+    function visit(o) {
+      if (!o.isMesh || o.isInstancedMesh || o === f.ruin) return;
+      var rec = f.kept.get(o);
+      if (rec && rec.base !== o.geometry) { drop(f, o); rec = null; }
+      if (rec) { o.geometry = rec.geo; f.bent.push(rec); }
+      if (!rec || rec.sag !== f.sag) later.push(o);
     }
-    /* the first time there is no old shape to fall back to and nothing to
-       miss: the walls can take their turn too, after the blow's own frame */
-    body.traverse(visit(!first));
-    /* the furnished rooms lean with the walls round them */
+    body.traverse(visit);
     f.rooted = insideOf(body);
-    if (f.rooted) f.rooted.traverse(visit(false));
-    if (f.real) f.real.traverse(visit(false));
-    f.todo = later;
+    if (f.rooted && !f.hurt) f.rooted.traverse(visit);
+    if (f.real) f.real.traverse(visit);
+    f.todo = later.reverse();
     if (f.spring < 1) flex(f, 0);
     /* what hangs on the wall goes down with it */
     var q = new THREE.Vector3();
@@ -881,7 +913,7 @@ RC.buildingDamage = (function () {
       var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld);
       strikeWindows(body, { x: near.x, z: near.z, nx: out.x, nz: out.z }, 20 * (1 - d / radius));
     });
-    if (broke) settle(f);
+    if (broke) settle(f); else shed(f);
   }
 
   /* ---- cutting the fallen part out of the drawn building ---- */
@@ -905,13 +937,16 @@ RC.buildingDamage = (function () {
 
   /* Geometry without what lies in the boxes [x0, x1, y0, y1, z0, z1], and
      what was taken; null if nothing was. */
-  function carve(geo, matrix, boxes) {
+  function* carve(geo, matrix, boxes) {
     var names = Object.keys(geo.attributes), index = geo.index, pos = geo.attributes.position;
     var count = index ? index.count : pos.count;
     var groups = geo.groups.length ? geo.groups : [{ start: 0, count: count, materialIndex: 0 }];
     var keep = { data: [], groups: [] }, took = { data: [], groups: [] }, any = false;
     var v = new THREE.Vector3(), placed = new Float32Array(pos.count * 3);
-    for (var p = 0; p < pos.count; p++) v.fromBufferAttribute(pos, p).applyMatrix4(matrix).toArray(placed, p * 3);
+    for (var p = 0; p < pos.count; p++) {
+      if (p % 2048 === 0) yield;
+      v.fromBufferAttribute(pos, p).applyMatrix4(matrix).toArray(placed, p * 3);
+    }
     function corner(n) { return index ? index.getX(n) : n; }
     /* whether the triangle reaches into any of the boxes */
     function meets(i, j, k) {
@@ -940,10 +975,12 @@ RC.buildingDamage = (function () {
     function put(to, poly) {
       for (var i = 1; i + 1 < poly.length; i++) to.data.push(poly[0], poly[i], poly[i + 1]);
     }
-    groups.forEach(function (group) {
+    for (var group of groups) {
       var from = keep.data.length, gone = took.data.length;
       for (var t = group.start; t + 2 < Math.min(count, group.start + group.count); t += 3) {
         var i = corner(t), j = corner(t + 1), k = corner(t + 2);
+        if (t % 384 === 0) yield;
+        if (i === j || j === k || k === i) continue;
         /* untouched: by number, not copied out */
         if (!meets(i, j, k)) { keep.data.push(i, j, k); continue; }
         var polys = [[vertex(i), vertex(j), vertex(k)]];
@@ -969,14 +1006,15 @@ RC.buildingDamage = (function () {
       }
       keep.groups.push([from, keep.data.length - from, group.materialIndex]);
       took.groups.push([gone, took.data.length - gone, group.materialIndex]);
-    });
+    }
     if (!any) return null;
-    function build(part) {
+    function* build(part) {
       var out = new THREE.BufferGeometry(), at = 3;
-      names.forEach(function (name) {
+      for (var name of names) {
         var was = geo.attributes[name], size = was.itemSize;
         var array = new Float32Array(part.data.length * size);
         for (var n = 0; n < part.data.length; n++) {
+          if (n % 2048 === 0) yield;
           var d = part.data[n], o = n * size;
           if (typeof d !== 'number') {
             for (var c = 0; c < size; c++) array[o + c] = d[at + c];
@@ -989,40 +1027,43 @@ RC.buildingDamage = (function () {
         }
         out.setAttribute(name, new THREE.BufferAttribute(array, size, false));
         at += size;
-      });
+      }
       if (geo.groups.length) {
         part.groups.forEach(function (g) { if (g[1]) out.addGroup(g[0], g[1], g[2]); });
       }
       return out;
     }
-    return { keep: build(keep), took: build(took) };
+    return { keep: yield* build(keep), took: yield* build(took) };
   }
 
   /* A roof is drawn from outside only. Opened up, it needs its underside, lit as
      the sky lights it and not as the grass does:
      the triangles above `above` once more, facing the other way. */
-  function lined(geo, matrix, above) {
+  function* lined(geo, matrix, above) {
     var names = Object.keys(geo.attributes), pos = geo.attributes.position, v = new THREE.Vector3();
     var groups = geo.groups.length ? geo.groups : [{ start: 0, count: pos.count, materialIndex: 0 }];
     var order = [], ranges = [];
-    groups.forEach(function (g) {
+    for (var g of groups) {
       var from = order.length;
       for (var t = g.start; t + 2 < g.start + g.count; t += 3) {
+        if (t % 1536 === 0) yield;
         var y = 0;
         for (var k = 0; k < 3; k++) y += v.fromBufferAttribute(pos, t + k).applyMatrix4(matrix).y / 3;
         order.push([t, 1], [t + 1, 1], [t + 2, 1]);
         if (y > above) order.push([t, -1], [t + 2, -1], [t + 1, -1]);
       }
       ranges.push([from, order.length - from, g.materialIndex]);
-    });
+    }
     var out = new THREE.BufferGeometry();
-    names.forEach(function (name) {
+    for (var name of names) {
       var a = geo.attributes[name], size = a.itemSize, array = new Float32Array(order.length * size);
-      order.forEach(function (o, n) {
+      for (var n = 0; n < order.length; n++) {
+        if (n % 2048 === 0) yield;
+        var o = order[n];
         for (var c = 0; c < size; c++) array[n * size + c] = o[1] < 0 && name === 'normal' ? (c === 1 ? 1 : 0) : a.array[o[0] * size + c];
-      });
+      }
       out.setAttribute(name, new THREE.BufferAttribute(array, size));
-    });
+    }
     if (geo.groups.length) ranges.forEach(function (r) { if (r[1]) out.addGroup(r[0], r[1], r[2]); });
     return out;
   }
@@ -1090,28 +1131,21 @@ RC.buildingDamage = (function () {
   }
 
   /* The storeys from `level` up come down in these bays. */
-  function collapse(f, bays, level) {
+  function* collapse(f, bays, level) {
     var body = f.body, full = body.levels ? body.levels[0].object : body;
     body.updateWorldMatrix(true, true);
-    if (f.bays[0].roof === null) {
-      f.bays.forEach(function (b) {
-        b.roof = roofAt(f, (b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2);
-      });
+    for (var bay of f.bays) {
+      if (body.userData.wallHeight) break;
+      if (bay.roof === null) {
+        bay.roof = roofAt(f, (bay.x0 + bay.x1) / 2, (bay.z0 + bay.z1) / 2);
+        yield;
+      }
     }
     var height = body.userData.size.height || 5;
     var eaves = body.userData.wallHeight ? body.userData.floorY + body.userData.wallHeight - 0.15 :
       Math.min(height, Math.min.apply(null, f.bays.map(function (b) { return b.roof; }))) - 0.35;
-    /* rooms furnished for a visit go with the building */
-    if (RC.homes) RC.homes.list.forEach(function (home) {
-      if (home.shell === body && home.inside) home.inside.visible = false;
-    });
     var low = level ? level * f.storey : SKIRT;
-    var boxes = bays.map(function (b) {
-      b.top = level;
-      if (!level) { b.fallen = true; f.down++; }
-      return reachOf(b, low, 40);
-    });
-    f.hurt = true;
+    var boxes = bays.map(function (b) { return reachOf(b, low, 40); });
     var toBody = new THREE.Matrix4().copy(body.matrixWorld).invert();
     var turn = new THREE.Quaternion().setFromRotationMatrix(body.matrixWorld);
     var mid = new THREE.Vector3(), out = new THREE.Vector3();
@@ -1143,36 +1177,67 @@ RC.buildingDamage = (function () {
     var open = boxes.concat(f.bays.filter(function (b) {
       return !b.fallen && SIDES.some(function (side) {
         var other = next(f, b, side);
-        return other && other.fallen;
+        return other && (other.fallen || bays.indexOf(other) >= 0);
       });
     }).map(function (b) { return reachOf(b, SKIRT, 40); }));
+    // Prepare all replacements off scene. Commit the break together
+    // so an intact floor is never left hanging over a half-cut shell.
+    var meshes = [], replacements = [];
     body.traverse(function (o) {
-      if (!o.isMesh || o.isInstancedMesh || o === f.ruin || o.userData.ruin) return;
+      if (o.isMesh && !o.isInstancedMesh && o !== f.ruin && !o.userData.ruin) meshes.push(o);
+    });
+    for (var o of meshes) {
+      yield;
       var matrix = new THREE.Matrix4().multiplyMatrices(toBody, o.matrixWorld);
       var saved = f.saved.filter(function (s) { return s.mesh === o; })[0];
       /* cut from the copy without the linings, or each wave doubles them */
-      var cut = carve(saved ? saved.bare : o.geometry, matrix, o.name === 'distant-rooms' ? open : boxes);
-      if (!cut) return;
-      if (saved) {
-        o.geometry.dispose();
-        saved.bare.dispose();
-      } else f.saved.push(saved = { mesh: o, was: o.geometry });
-      saved.bare = cut.keep;
-      o.geometry = lined(cut.keep, matrix, eaves);
+      var rec = f.kept.get(o);
+      var base = saved ? saved.bare : rec ? rec.base : o.geometry;
+      var cut = yield* carve(base, matrix, o.name === 'distant-rooms' ? open : boxes);
+      if (!cut) continue;
+      replacements.push({ mesh: o, saved: saved, bare: cut.keep, geo: yield* lined(cut.keep, matrix, eaves) });
       var p = o, drawn = false;
       while (p) { drawn = drawn || p === full; p = p.parent; }
       if (drawn) {
-        var parts = carve(cut.took, matrix, [[-99, 99, eaves, 99, -99, 99]]);
+        var parts = yield* carve(cut.took, matrix, [[-99, 99, eaves, 99, -99, 99]]);
         if (parts) {
           show(walls, wallInverse, o, parts.keep);
           loose(parts.took).forEach(function (geo) { roofs.push({ mesh: o, geo: geo }); });
           parts.took.dispose();
           cut.took.dispose();
-          return;
+          continue;
         }
         show(walls, wallInverse, o, cut.took);
       } else cut.took.dispose();
+    }
+    unwarp(f);
+    replacements.forEach(function (r) {
+      var mesh = r.mesh, prev = r.saved;
+      drop(f, mesh);
+      if (prev) {
+        mesh.geometry.dispose();
+        prev.bare.dispose();
+      } else f.saved.push(prev = { mesh: mesh, was: mesh.geometry });
+      prev.bare = r.bare;
+      mesh.geometry = r.geo;
     });
+    bays.forEach(function (b) {
+      b.drop = (b.top - level) * f.storey;
+      b.top = level;
+      if (!level) {
+        b.fallen = true;
+        f.down++;
+        // A pier retains a solid core in proportion to the bonded section.
+        var core = Object.values(b.walls).reduce(function (best, w) {
+          return Math.max(best, (w.bearing == null ? 1 : w.bearing) * Math.min(1, w.holds / Math.max(1, w.taken)));
+        }, 0);
+        if (core > 0.25) b.core = {
+          x: (b.x0 + b.x1) / 2 + out.x * 0.4, z: (b.z0 + b.z1) / 2 + out.z * 0.4,
+          hx: 0.38 + core * 0.38, hz: 0.32 + core * 0.3, height: 1.13
+        };
+      }
+    });
+    f.hurt = true;
     /* each loose piece drops until its own lowest point lies on the heap */
     var ground = body.localToWorld(new THREE.Vector3()).y, box = new THREE.Box3();
     var slabs = roofs.map(function (part, n) {
@@ -1188,14 +1253,26 @@ RC.buildingDamage = (function () {
       var rest = ground + (level ? low : body.userData.floorY || 0) + 0.04 + (n % 5) * 0.03;
       g.userData.high = level > 0;    /* lying upstairs: not stepped on */
       var mid = body.worldToLocal(g.position.clone());
+      g.supportBay = bays.find(function (b) {
+        return mid.x >= b.x0 && mid.x <= b.x1 && mid.z >= b.z0 && mid.z <= b.z1;
+      }) || bays[0];
       var from = box.min.y + moved(f, f.sag, mid.x, mid.y, mid.z, new THREE.Vector3()).y - mid.y;
       g.position.y = from;
       return { g: g, from: from, drop: Math.max(0, from - rest) };
     });
+    // A slab left on a floor in an earlier wave loses that perch too.
+    f.pieces = f.pieces.filter(function (g) {
+      if (!g.userData.high || !bays.includes(g.supportBay)) return true;
+      var rest = ground + (level ? low : body.userData.floorY || 0) + 0.1;
+      g.userData.high = level > 0;
+      slabs.push({ g: g, from: g.position.y, drop: Math.max(0, g.position.y - rest) });
+      return false;
+    });
     RC.core.scene.add(walls);
-    var drop = slabs.reduce(function (most, p) { return Math.max(most, p.drop); }, 0);
+    var distance = slabs.reduce(function (most, p) { return Math.max(most, p.drop); }, 0);
     var tip = new THREE.Vector3(out.z, 0, -out.x).applyQuaternion(turn);
-    falling.push({ f: f, slabs: slabs, walls: walls, t: 0, time: 0.35 + Math.sqrt(drop / 4.9),
+    falling.push({ f: f, slabs: slabs, walls: walls, t: 0, bays: bays, level: level,
+      time: Math.sqrt(Math.max(distance, f.storey) / 4.905),
       tip: tip, turn: turn.clone(), dusted: false,
       at: body.localToWorld(new THREE.Vector3(mid.x, 0.9, mid.z)),
       out: out.clone().applyQuaternion(turn) });
@@ -1296,24 +1373,38 @@ RC.buildingDamage = (function () {
       seed = 11 + b.i * 97 + b.j * 1009;
       var cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, w = b.x1 - b.x0, d = b.z1 - b.z0;
       var i;
+      // Expose the perimeter beams of the adjoining rooms.
+      SIDES.forEach(function (side) {
+        var other = next(f, b, side);
+        if (!other || !other.top) return;
+        var x = cx + side[1] * w / 2, z = cz + side[2] * d / 2;
+        // Match the slab positions used by exposedRoom.create.
+        for (var floor = 1; floor < other.top; floor++) {
+          var y = (body.userData.floorY || 0.3) + floor * 2.7;
+          if (y + 1.4 >= f.eaves) break;
+          block(x, y - 0.12, z, side[1] ? 0.24 : w, 0.24,
+            side[2] ? 0.24 : d, 0, 0, 0, '#795641');
+        }
+      });
       /* the heap, highest in the middle of the bay */
-      for (i = 0; i < 46; i++) {
+      var base = body.userData.floorY || SKIRT;
+      for (i = 0; i < 85; i++) {
         var u = random() + random() - 1, s = random() + random() - 1;
         var high = (1 - Math.abs(u)) * (1 - Math.abs(s));
         var size = 0.16 + random() * random() * 0.7;
-        block(cx + u * w * 0.56, 0.08 + high * random() * 0.4, cz + s * d * 0.56,
+        block(cx + u * w * 0.73, base + high * random() * 0.91, cz + s * d * 0.73,
           size, size * (0.3 + random() * 0.5), size * (0.5 + random()),
           (random() - 0.5) * 1.1, random() * 6.3, (random() - 0.5) * 1.1, colours[i % 4]);
       }
       /* broken joists and pieces of roof */
       for (i = 0; i < 4; i++) {
-        block(cx + (random() - 0.5) * w * 0.7, 0.3 + random() * 0.25, cz + (random() - 0.5) * d * 0.7,
+        block(cx + (random() - 0.5) * w * 0.7, base + 0.4 + random() * 0.35, cz + (random() - 0.5) * d * 0.7,
           1.4 + random() * 1.4, 0.09, 0.14, 0, random() * 6.3, (random() - 0.5) * 0.7, '#6b4d33');
-        if (i < 2) block(cx + (random() - 0.5) * w * 0.5, 0.25 + random() * 0.2,
+        if (i < 2) block(cx + (random() - 0.5) * w * 0.5, base + 0.34 + random() * 0.32,
           cz + (random() - 0.5) * d * 0.5, 1 + random(), 0.08, 0.8 + random(),
           (random() - 0.5) * 0.7, random() * 6.3, (random() - 0.5) * 0.7, roofColour);
       }
-      /* in every other bay, a length of wall that came down whole */
+      /* The larger wall cores also obstruct vehicles. */
       if (largeIn(b)) {
         var big = largeIn(b);
         block(big.x, 0.45, big.z, big.hx * 2, 0.9, big.hz * 2, 0, 0, 0, colours[0]);
@@ -1348,16 +1439,10 @@ RC.buildingDamage = (function () {
     openRooms(f, colours[0]);
   }
 
-  /* The furnished inside of a house with a floor plan, or '' */
-  function planKind(body) {
-    var plan = body.userData.plan;
-    return !plan || !RC.models.interiors ? '' : plan.kind || (body.name === 'home' ? body.userData.kind : '');
-  }
-
   function openRooms(f, brick) {
     var body = f.body;
     if (f.rooms) remove(f.rooms);
-    f.rooms = RC.models.exposedRoom.create({ bays: f.bays, brick: brick, real: !!planKind(body),
+    f.rooms = RC.models.exposedRoom.create({ bays: f.bays, brick: brick, real: !!insideOf(body),
       base: body.userData.floorY || 0.3,
       next: function (bay, side) { return next(f, bay, side); },
       top: f.eaves });
@@ -1366,14 +1451,10 @@ RC.buildingDamage = (function () {
       body.add(f.rooms);
       f.rooms.updateWorldMatrix(false, false);
     }
-    if (!planKind(body)) return;
-    f.cut = true;
-    if (f.inside) return;
-    /* the one he has been in, or else it is furnished over the next frames */
-    var home = RC.homes && RC.homes.list.filter(function (h) { return h.shell === body; })[0];
-    if (home && home.inside) f.inside = home.inside;
-    /* not there, or not lit to the end: furnish it for the ruin */
-    if (!home || !home.inside || home.job) f.job = f.job || RC.models.interiors.prepare(planKind(body));
+    // Use the actual furnished rooms if already available. Otherwise
+    // exposedRoom supplies the furnishings without baking a new house.
+    f.inside = f.inside || insideOf(body);
+    f.cut = !!f.inside;
   }
 
   /* its furnished ground floor stands open to be seen */
@@ -1402,10 +1483,18 @@ RC.buildingDamage = (function () {
   function cutSome(f, until) {
     var c = f.cutting;
     while (c.at < c.list.length) {
-      var o = c.list[c.at++], rec = f.kept.get(o);
+      var o = c.list[c.at], rec = f.kept.get(o);
       var geo = rec ? rec.base : o.geometry;     /* as built, not as bent */
       var matrix = new THREE.Matrix4().multiplyMatrices(c.back, o.matrixWorld);
-      var cut = carve(geo, matrix, c.boxes);
+      if (!c.job) c.job = carve(geo, matrix, c.boxes);
+      var step = c.job.next();
+      if (!step.done) {
+        if (performance.now() >= until) return;
+        continue;
+      }
+      c.job = null;
+      c.at++;
+      var cut = step.value;
       if (cut) cut.took.dispose();
       var mesh = new THREE.Mesh(cut ? cut.keep : geo.clone(), o.material);
       mesh.matrixAutoUpdate = false;
@@ -1423,25 +1512,6 @@ RC.buildingDamage = (function () {
       f.body.parent.add(f.real);
       f.real.updateMatrixWorld(true);
     });
-  }
-
-  /* A few milliseconds of furnishing a frame, more while there is nothing
-     to see. Cut as soon as there is a room, and again once it is lit. */
-  function furnishInside(f) {
-    if (f.job) {
-      var end = performance.now() + (f.inside ? 3 : 12), step;
-      do {
-        step = f.job.next();
-        if (step.done) {
-          f.job = null;
-          f.cut = true;
-        } else if (step.value && step.value !== true) {
-          f.inside = step.value;
-          f.cut = true;
-        }
-      } while (!step.done && !step.value && performance.now() < end);
-    }
-    if (f.cut && f.inside) cutInside(f);
   }
 
   /* Broken faces and windows that went down with their bay. */
@@ -1477,9 +1547,21 @@ RC.buildingDamage = (function () {
   }
 
   /* The one piece of a fallen bay too big to climb or drive over. */
-  function largeIn(b) {
-    if ((b.i + b.j) % 2) return null;
-    return { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2, hx: 0.7, hz: 0.55 };
+  function largeIn(b) { return b.core; }
+
+  // Plain local coordinates, safe to serialize without scene references.
+  function snapshot(body) {
+    var f = frames.get(body);
+    if (!f || !f.hurt && !f.walls.some(function (w) { return w.broken || w.taken || w.bearing < 1; })) return null;
+    return { version: changes, storey: f.storey,
+      bays: f.bays.map(function (b) {
+        return { x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1, top: b.top };
+      }),
+      walls: f.walls.filter(live).map(function (w) {
+        return { ax: w.ax, az: w.az, bx: w.bx, bz: w.bz, level: w.level };
+      }),
+      rubble: f.bays.filter(function (b) { return b.settled && b.core; })
+        .map(function (b) { return Object.assign({}, b.core); }) };
   }
 
   /* Is there a broken wall at this place (in the building's own frame)? */
@@ -1501,7 +1583,7 @@ RC.buildingDamage = (function () {
     f.bays.forEach(function (b) {
       if (b.fallen) {
         var big = largeIn(b);
-        if (big) list.push(big);
+        if (big && b.settled) list.push(Object.assign({}, big));
       } else {
         list.push({ x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2,
           hx: (b.x1 - b.x0) / 2, hz: (b.z1 - b.z0) / 2 });
@@ -1515,17 +1597,43 @@ RC.buildingDamage = (function () {
     piece.children.forEach(function (m) { m.geometry.dispose(); });
   }
 
+  function land(p) {
+    p.bays.forEach(function (b) {
+      if (!p.level) b.settled = true;
+      var area = (b.x1 - b.x0) * (b.z1 - b.z0);
+      var energy = area * (b.drop / p.f.storey) * 210 * 9.81 * b.drop;
+      function strike(bay, level, fraction) {
+        var supports = Object.values(wallsAt(bay, level)).filter(live);
+        supports.forEach(function (w) { w.taken += energy * fraction / supports.length; });
+      }
+      if (p.level) strike(b, p.level - 1, 0.4);
+      SIDES.forEach(function (side) {
+        var neighbour = next(p.f, b, side);
+        if (neighbour && !p.bays.includes(neighbour)) strike(neighbour, p.level, 0.06);
+      });
+    });
+    shed(p.f);
+    changes++;
+  }
+
   function update(dt) {
+    var until = performance.now() + SLICE;
     frames.forEach(function (f) {
       if (f.wait > 0 && (f.wait -= dt) <= 0) straight(f.body, function () { settle(f); });
       if (f.creak > 0 && (f.creak -= dt) <= 0) straight(f.body, function () { give(f); });
       /* rooms finished, or made anew, since it was bent */
       if (f.bent && insideOf(f.body) !== f.rooted) straight(f.body, function () {});
       flex(f, dt);
-      furnishInside(f);
-      var until = performance.now() + SLICE;
-      while (f.todo.length && performance.now() < until) take(f, f.todo.shift());
-      if (f.cutting) cutSome(f, until);
+      while (f.wave && performance.now() < until) {
+        if (f.wave.next().done) {
+          f.wave = null;
+          f.wait = 0.35;
+          warp(f);
+        }
+      }
+      if (f.cut && f.inside) cutInside(f);
+      if (f.cutting && performance.now() < until) cutSome(f, until);
+      if (f.todo.length) take(f, until);
     });
     RC.models.fracturedWall.update(dt);
     for (var i = falling.length - 1; i >= 0; i--) {
@@ -1533,10 +1641,12 @@ RC.buildingDamage = (function () {
       p.t = Math.min(p.time, p.t + dt);
       var k = p.t / p.time, fall = k * k;
       p.slabs.forEach(function (s) {
-        s.g.position.y = s.from - s.drop * fall;
+        var travel = Math.min(s.drop, 4.905 * p.t * p.t);
+        s.g.position.y = s.from - travel;
         s.g.quaternion.setFromAxisAngle(p.tip, -0.1 * fall).multiply(p.turn);
-        s.g.scale.y = 1 - 0.9 * fall;       /* it breaks its back */
+        s.g.scale.y = 1 - 0.8 * Math.max(0, (fall - 0.8) * 5);
       });
+      p.walls.quaternion.setFromAxisAngle(p.tip, -0.22 * fall).multiply(p.turn);
       p.walls.scale.y = Math.max(0.04, 1 - fall);
       if (k > 0.55 && !p.dusted) {
         p.dusted = true;
@@ -1549,6 +1659,7 @@ RC.buildingDamage = (function () {
       }
       if (k < 1) continue;
       /* the walls are rubble now; the flattened roof lies on the heap */
+      land(p);
       scrap(p.walls);
       p.slabs.forEach(function (s) { p.f.pieces.push(s.g); });
       p.f.heights = null;       /* more to stand on */
@@ -1575,7 +1686,7 @@ RC.buildingDamage = (function () {
       if (f.ruin) remove(f.ruin);
       if (f.rooms) remove(f.rooms);
       if (f.real) scrap(f.real);
-      if (f.job) f.job.return();
+      if (f.wave) f.wave.return();
       if (f.hurt) f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
     });
     frames.clear();
@@ -1633,5 +1744,5 @@ RC.buildingDamage = (function () {
 
   return { prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, railingGone: railingGone, clear: clear,
     update: update, fallen: fallen, furnished: furnished, fallenAt: bayDown, footprint: footprint, holed: holed,
-    surface: surface, version: function () { return changes; } };
+    snapshot: snapshot, surface: surface, version: function () { return changes; } };
 })();
