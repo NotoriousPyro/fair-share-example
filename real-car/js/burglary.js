@@ -138,7 +138,12 @@ RC.burglary = (function () {
     v.object.visible = false;
     sound('lootPickup', v.kind);
     var witness = seen(home, pos);
-    if (ringing || witness) RC.police.addStars(1);
+    if (ringing && !alarm.reported) {
+      alarm.reported = true;
+      RC.police.report('alarm', { x: pos.x, z: pos.z });
+    } else if (!ringing) {
+      RC.police.report('burglary', { x: pos.x, z: pos.z });
+    }
     if (ALARMED[home.kind] && !alarm) alarms[home.id] = { home: home, left: DELAY, ringing: false, sound: null };
     var got = v.kind === 'cash' ? '+$' + (RC.save.wallet() - before) : v.name + ' taken';
     RC.hud.flash(got + (witness ? ' - somebody saw you!' : ''));
@@ -162,7 +167,8 @@ RC.burglary = (function () {
         a.left = RINGS;
         a.sound = sound('houseAlarm', away);
         if (RC.homes.active === a.home) {
-          RC.police.addStars(1);
+          a.reported = true;
+          RC.police.report('alarm', { x: p.x, z: p.z });
           RC.hud.flash('The alarm called the police!');
         }
       } else if (a.sound) a.sound.setDistance(away);

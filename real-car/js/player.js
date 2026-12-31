@@ -961,9 +961,9 @@ RC.player = (function () {
     if (prop.mesh && prop.mesh.parent) prop.mesh.parent.remove(prop.mesh);
   }
 
-  function report(event, detail) {
+  function report(event, detail, vehicle) {
     if (RC.police && typeof RC.police.report === 'function') {
-      try { RC.police.report(event, detail); } catch (e) {}
+      try { RC.police.report(event, detail, vehicle); } catch (e) {}
     }
   }
 
@@ -1109,7 +1109,7 @@ RC.player = (function () {
       /* a bought car is legal property — only a stolen parked car
          reports the theft (dealership.js flags its entries owned; the
          hospital's standby ambulance is there to be taken) */
-      if (!e.owned && !e.standby) report('carTheft', { parkedCar: true, x: at.x, z: at.z });
+      if (!e.owned && !e.standby) report('carTheft', { parkedCar: true, x: at.x, z: at.z }, mesh);
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: mesh, entry: e };
       showFigure(false);
@@ -1171,7 +1171,7 @@ RC.player = (function () {
     preserveOwnCar();
     /* a police car: its officer does not flee, he comes after the player */
     var police = RC.police && RC.police.takeCruiser(v);
-    report('carJacking', { movingCar: true, x: v.x, z: v.z });
+    report('carJacking', { movingCar: true, x: v.x, z: v.z }, v.mesh);
     if (!police && !v.driverOut) {
       var atDoor = trip && trip.stand;
       spawnFleer(atDoor ? atDoor.x : v.x - Math.cos(vh) * EXIT_SIDE,
