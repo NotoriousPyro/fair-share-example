@@ -168,6 +168,11 @@ RC.satnavGuidance = (function () {
         left = Math.round(map.right + 6) + 'px';
       }
     }
+    /* speed and gear stand under the map on some phones */
+    var dash = document.querySelector('.dash').getBoundingClientRect();
+    var own = strip.getBoundingClientRect();
+    if (top && dash.height && dash.left < own.right && dash.right > own.left &&
+        dash.top < top + own.height && dash.bottom > top) top = Math.ceil(dash.bottom + 6);
     strip.style.left = left;
     strip.style.top = top ? top + 'px' : '';
     if (!short) {

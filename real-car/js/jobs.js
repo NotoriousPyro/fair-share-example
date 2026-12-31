@@ -70,8 +70,12 @@ RC.jobs = (function () {
 
   function showLine() {
     var text = !playing() ? '' : saidFor > 0 ? said : '';
-    if (shown && !(shown.quiet && RC.player.touch())) {
-      text = (!shown.button ? '' : RC.player.touch() ? 'Tap ' + shown.button + ': ' : 'Press E: ') + shown.text;
+    /* a touch screen played with the keyboard shows no buttons (keys-play) */
+    var buttons = RC.player.touch() && !document.body.classList.contains('keys-play');
+    if (shown && !(shown.quiet && buttons)) {
+      /* on a phone the button beside it already names the action */
+      text = !shown.button ? shown.text :
+        buttons ? shown.text.charAt(0).toUpperCase() + shown.text.slice(1) : 'Press E: ' + shown.text;
     }
     if (!line) {
       if (!text) return;

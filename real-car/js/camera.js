@@ -157,11 +157,18 @@ RC.camera = (function () {
       document.addEventListener('pointerlockchange', function () {
         if (document.pointerLockElement === canvas) {
           lockRefused = false;
+          held = true;
           watchMouse(canvas);
-        } else mouseKept = false;
+          sayHowToFree();
+        } else {
+          /* not given back by us: that was Escape, or a lost window */
+          if (held) escapedAt = performance.now();
+          held = mouseKept = false;
+        }
       });
       document.addEventListener('pointerlockerror', function () {
-        lockRefused = true;
+        /* straight after Escape the browser refuses for a moment only */
+        if (performance.now() - escapedAt > 2000) lockRefused = true;
         mouseKept = false;
       });
       canvas.addEventListener('pointerdown', function (e) {
@@ -208,11 +215,15 @@ RC.camera = (function () {
      without a button held. Escape, a menu or panel, the car and a lost
      window give it back; where the browser refuses, dragging still looks. */
   var mouseKept = false, takingPress = false, lockRefused = false, watching = false;
+  var held = false, escapedAt = -1e9, told = false;
+  var ESCAPE_MS = 200;
   var lookedAt = 0;        /* when the mouse or a finger last turned the view */
   var PANELS = '.overlay, .dealership-choice, #garage-panel, dialog[open]';
 
   function mayHoldMouse() {
     if (!onFoot() || !RC.app || RC.app.getState() !== 'play') return false;
+    /* the open map and the More menu are there to be clicked */
+    if (document.body.matches('.map-open, .more-open')) return false;
     var panels = document.querySelectorAll(PANELS);
     for (var i = 0; i < panels.length; i++) {
       if (panels[i].getClientRects().length &&
@@ -233,8 +244,28 @@ RC.camera = (function () {
   }
 
   function releaseMouse() {
-    mouseKept = false;
+    mouseKept = held = false;
     if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  /* True when this Escape press is the one that frees the mouse, so that
+     it does not pause as well. Not every browser keeps it to itself. */
+  function freesMouse() {
+    if (document.pointerLockElement) { releaseMouse(); return true; }
+    var just = performance.now() - escapedAt < ESCAPE_MS;
+    escapedAt = -1e9;
+    return just;
+  }
+
+  function sayHowToFree() {
+    if (told) return;
+    told = true;
+    var line = document.createElement('div');
+    line.className = 'shop-msg';
+    line.setAttribute('role', 'status');
+    line.textContent = 'Press Esc to free the mouse';
+    document.body.appendChild(line);
+    setTimeout(function () { line.remove(); }, 3000);
   }
 
   function watchMouse(canvas) {
@@ -1018,6 +1049,7 @@ RC.camera = (function () {
     snap: snap,
     trail: trail,
     cancelDrag: cancelDrag,
+    freesMouse: freesMouse,
     keepsMouse: function () { return mouseKept; },
     takingPress: function () { return takingPress; },
     setMode: setMode,
