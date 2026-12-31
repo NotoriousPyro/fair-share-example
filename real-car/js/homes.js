@@ -376,14 +376,18 @@ RC.homes = (function () {
     var x = (f.x0 + f.x1) / 2, up = ahead.z < 0;
     /* going up under another flight, that one hangs low behind him: stay close */
     var under = up && flight + 1 < st.flights.length;
-    var back = (under ? 1 : 1.5) * (up ? 1 : -1);
+    var back = (under ? 0.7 : 1.5) * (up ? 1 : -1);
     var z = Math.max(f.zTop - 0.6, Math.min(f.zBottom + 0.6, climbZ + back));
     var floor = active.shell.userData.floorY - active.shell.position.y;
-    var walk = RC.models.houseStairs.walkY;
+    var walk = RC.models.houseStairs.walkY, floor0 = active.shell.userData.plan.floorY;
     var eye = walk(f, climbZ) + (under ? 1.95 : 2.15);
     /* over a landing it stays under that floor's ceiling */
     if (z > f.zBottom) eye = Math.min(eye, f.from + 2.4);
     if (z < f.zTop) eye = Math.min(eye, f.to + 2.4);
+    /* and nowhere through the ceiling over the well, or the steps overhead */
+    var above = active.upper && active.upper[flight + 1];
+    if (above) eye = Math.min(eye, above.userData.floorY + above.userData.height - floor0 - 0.2);
+    if (flight + 1 < st.flights.length) eye = Math.min(eye, walk(st.flights[flight + 1], z) - 0.3);
     return {
       eye: active.shell.localToWorld(new THREE.Vector3(x, floor + eye, z)),
       look: active.shell.localToWorld(new THREE.Vector3(x, floor + walk(f, climbZ - back * 0.5) + 1, climbZ - back * 0.5))

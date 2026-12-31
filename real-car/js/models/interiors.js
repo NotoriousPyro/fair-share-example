@@ -2179,6 +2179,7 @@
       inner.add(d.object);
     }
     if (plan.stairs) inner.add(RC.models.houseStairs.shaft(plan.stairs, CEIL));
+    if (plan.stairs && plan.stairs.flights.length) inner.add(RC.models.houseStairs.band(plan.stairs, CEIL));
     /* walls as obstacles: every wall line, less its doorways */
     plan.rooms.forEach(function (r) {
       [[r[1], r[2], r[3], r[2]], [r[1], r[4], r[3], r[4]], [r[1], r[2], r[1], r[4]], [r[3], r[2], r[3], r[4]]].forEach(function (l) {

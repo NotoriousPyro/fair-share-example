@@ -80,6 +80,22 @@
     s.colliders.push({ x0: first.x0, z0: first.zTop, x1: first.x1, z1: first.zBottom, top: 1.2, stairs: true });
   }
 
+  /* The walls of the well between the ground floor ceiling and the floor
+     above, which stay when the rooms up there are drawn. */
+  function band(stairs, ceiling) {
+    var f = stairs.flights[0], h = stairs.levels[1] - ceiling;
+    var z = (f.zBottom + f.zTop) / 2, d = f.zBottom - f.zTop;
+    var group = new THREE.Group();
+    [[f.x1 - f.x0, h, 0.02, (f.x0 + f.x1) / 2, f.zTop - 0.02],
+      [0.02, h, d, f.x0 - 0.02, z], [0.02, h, d, f.x1 + 0.02, z]].forEach(function (p) {
+      var mesh = new THREE.Mesh(new THREE.BoxGeometry(p[0], p[1], p[2]),
+        new THREE.MeshBasicMaterial({ color: '#cfccc4' }));
+      mesh.position.set(p[3], ceiling + h / 2, p[4]);
+      group.add(mesh);
+    });
+    return group;
+  }
+
   function shaft(stairs, ceiling) {
     var f = stairs.flights[0], top = stairs.levels[stairs.levels.length - 1] + 2;
     var w = f.x1 - f.x0, d = f.zBottom - f.zTop, h = top - ceiling;
@@ -98,5 +114,5 @@
     return group;
   }
 
-  RC.models.houseStairs = { layout: layout, walkY: walkY, build: build, shaft: shaft };
+  RC.models.houseStairs = { layout: layout, walkY: walkY, build: build, shaft: shaft, band: band };
 })();
