@@ -9,17 +9,11 @@ RC.emergencyLighting = (function () {
   function init(scene) {
     var count = RC.core.weak ? 1 : 2;
     for (var i = 0; i < count; i++) {
-      var lamp = new THREE.SpotLight(0xffffff, 0, range, 1.34, 0.95, 1.4);
+      var lamp = new THREE.SpotLight(0xffffff, 0, range, 1.34, 0.95, 1.55);
       lamp.name = 'emergency-spill';
-      lamp.castShadow = RC.core.renderer.shadowMap.enabled;
-      lamp.shadow.mapSize.set(256, 256);
-      lamp.shadow.camera.near = 0.16;
-      lamp.shadow.bias = -0.0003;
-      lamp.shadow.normalBias = 0.025;
-      lamp.shadow.autoUpdate = false;
-      lamp.shadow.needsUpdate = true;
-      lamp.userData.lastShadow = new THREE.Vector3();
-      lamp.userData.shadowAt = 0;
+      // Bound the beams against nearby solids without rendering the
+      // city again for every moving light.
+      lamp.castShadow = false;
       scene.add(lamp, lamp.target);
       beams.push(lamp);
     }
@@ -55,8 +49,7 @@ RC.emergencyLighting = (function () {
     }
   }
 
-  /* On low-end renderers shadow maps are off. Stop the cone at the
-     nearest solid facade on that side, including surviving rubble. */
+  /* Stop the cone at the nearest solid facade on that side. */
   function reach(lamp, mesh, sign) {
     var p = lamp.position, dist = range;
     var solids = RC.car.solidsNear(p.x, p.z, range);
@@ -83,20 +76,10 @@ RC.emergencyLighting = (function () {
     lamp.position.addScaledVector(side, sign * (size.x * 0.5 + 0.03) -
       side.dot(lamp.position) + side.dot(mesh.position));
     lamp.target.position.copy(lamp.position).addScaledVector(side, sign * 5).addScaledVector(forward, -1.05);
-    lamp.target.position.y -= 1.6;
+    lamp.target.position.y -= 2.8;
     lamp.color.copy(lens.material.emissive);
-    lamp.distance = lamp.castShadow ? range : reach(lamp, mesh, sign);
+    lamp.distance = reach(lamp, mesh, sign);
     lamp.intensity = (3 + 13 * dark) * lens.material.emissiveIntensity;
-    /* Alternating colour alone never needs another depth pass. Refresh
-       immediately on a turn or a move, and periodically for passing cars. */
-    if (lamp.castShadow) {
-      var cache = lamp.userData, now = performance.now();
-      if (now >= cache.shadowAt || cache.lastShadow.distanceToSquared(lamp.target.position) > 0.36) {
-        lamp.shadow.needsUpdate = true;
-        cache.lastShadow.copy(lamp.target.position);
-        cache.shadowAt = now + 75;
-      }
-    }
   }
 
   function update() {
