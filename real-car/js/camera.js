@@ -272,6 +272,7 @@ RC.camera = (function () {
 
   function chaseDistance() { return onFoot() ? FOOT_DIST : tuning.chaseDistance; }
   function indoors() { return !!(RC.homes && RC.homes.active); }
+  function inReception() { return onFoot() && RC.hospital && RC.hospital.inLobby(RC.player.state.pos); }
   /* In a room: close behind him, and higher the closer a wall pushes the
      camera, so that it looks over his head instead of into it. */
   var ROOM_DIST = 2.3;
@@ -287,6 +288,7 @@ RC.camera = (function () {
   function driveHeight(d) { return tuning.chaseHeight + Math.max(0, MIN_DIST - d) * 0.5; }
   function chaseHeight() {
     if (!onFoot()) return driveHeight(curDist);
+    if (inReception()) return 2.05;
     var k = roomShare();
     var height = FOOT_HEIGHT + ((indoors() ? roomHeight() : FOOT_HEIGHT) - FOOT_HEIGHT) * k;
     /* in a doorway the camera stays under the lintel */
@@ -545,7 +547,8 @@ RC.camera = (function () {
     if (vehicleDistance < hitDistance) hitDistance = vehicleDistance;
     if (hitDistance >= fullLen) return d;
     /* hit at ray distance r sits at horizontal distance r * d / fullLen */
-    return Math.max(onFoot() ? FOOT_MIN_DIST : MIN_DIST, hitDistance * d / fullLen - PULL_MARGIN);
+    var minimum = inReception() ? 0.08 : FOOT_MIN_DIST;
+    return Math.max(onFoot() ? minimum : MIN_DIST, hitDistance * d / fullLen - PULL_MARGIN);
   }
 
   /* Driving: the largest distance at this orbit angle from which nothing
@@ -731,7 +734,7 @@ RC.camera = (function () {
       /* A post entering the view ray must not snap the camera forward. */
       curDist = Math.max(curDist, from - 6 * dt);
     }
-    if (indoors()) curDist = Math.min(curDist, want);   /* never behind a wall */
+    if (indoors() || inReception()) curDist = Math.min(curDist, want);   /* never behind a wall */
     lookOverCars(carState.pos, dt);
     placeChase(carState, outPos);
     /* Look past his shoulder when his head would hide the guard. */
@@ -750,7 +753,7 @@ RC.camera = (function () {
   function fitView() {
     var fov = VIEW_FOV;
     /* Widen the frame when there is no room to step back from his shoulders. */
-    if (onFoot() && indoors()) {
+    if ((onFoot() && indoors()) || inReception()) {
       fov += (94 - VIEW_FOV) * clamp((1.1 - curDist) / 0.95, 0, 1) * (1 - aimBlend);
     }
     if (bayBlend && mode === 'chase') {
