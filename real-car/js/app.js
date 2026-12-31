@@ -372,6 +372,7 @@ RC.app = (function () {
   function startRound() {
     if (RC.impactDebris) RC.impactDebris.clear();
     if (RC.melee) RC.melee.reset();
+    if (RC.buildingDamage) RC.buildingDamage.clear();
     holdScene = false;
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
