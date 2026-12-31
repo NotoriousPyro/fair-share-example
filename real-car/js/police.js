@@ -139,10 +139,6 @@ RC.police = (function () {
   var ROADBLOCK_COOLDOWN = [20, 12]; /* s between attempts, by stars minus ROADBLOCK_STARS */
   var ROADBLOCK_CHANCE = [0.7, 0.98]; /* chance a due attempt places cars */
   var ROADBLOCK_CARS = [1, 2];  /* cars per attempt: player's half, then both halves */
-  var ROADBLOCK_LIFE = 40;    /* s a block stands before its cars leave */
-  var ROADBLOCK_PASS = 60;    /* m behind the player before its cars leave */
-  var ROADBLOCK_UNSEEN = 260; /* m from the player before its cars may leave ahead */
-  var ROADBLOCK_GONE = 450;   /* m from the player at which a block is dropped */
   var ROADBLOCK_OFFSET = 3;   /* m from the centerline a block car's center sits */
   var WHEELBASE = 2.7;        /* m between the axles of a cruiser */
   var REAR_AXLE = 1.35;       /* m from its middle back to the axle that does not steer */
@@ -972,7 +968,7 @@ RC.police = (function () {
     var V = RC.models && RC.models.vehicles;
     if (!V || typeof V.cruiser !== 'function' || !scene) return false;
     var spot = roadblockSpot(pp);
-    if (!spot) return false;
+    if (!spot || !RC.roadblockLifetime.room(roadblocks, spot)) return false;
     var idx = Math.max(0, Math.min(ROADBLOCK_CARS.length - 1,
       state.wanted - ROADBLOCK_STARS));
     var cars = ROADBLOCK_CARS[idx];
@@ -995,7 +991,8 @@ RC.police = (function () {
       roadblocks.push({
         mesh: mesh, x: px, z: pz,
         fx: spot.fx, fz: spot.fz,
-        born: time, phase: rand()
+        born: time, phase: rand(),
+        aside: cars === 2 ? { x: rx * s, z: rz * s, gone: 0 } : null
       });
       placed++;
     }
@@ -1027,14 +1024,11 @@ RC.police = (function () {
     while (roadblocks.length) removeRoadblock(roadblocks[0]);
   }
 
-  /* True when the player cannot see the block car go: far off, or
-     behind the car. */
+  /* may its cars leave: see js/roadblock-lifetime.js */
   function roadblockUnseen(rb, pp) {
-    var dx = rb.x - pp.x, dz = rb.z - pp.z;
-    var d2 = dx * dx + dz * dz;
-    if (d2 > ROADBLOCK_UNSEEN * ROADBLOCK_UNSEEN) return true;
-    var f = playerForward();
-    return d2 > ROADBLOCK_PASS * ROADBLOCK_PASS && dx * f.x + dz * f.z < 0;
+    var others = RC.lanPopulation ? RC.lanPopulation.watchers() : [];
+    return RC.roadblockLifetime.removable(rb, [pp].concat(others), cruisers,
+      state.wanted >= ROADBLOCK_STARS);
   }
 
   /* Attempts while the stars are high enough: let old, passed or called
@@ -1044,20 +1038,12 @@ RC.police = (function () {
     var on = state.wanted >= ROADBLOCK_STARS;
     for (var i = roadblocks.length - 1; i >= 0; i--) {
       var rb = roadblocks[i];
-      var dx = pp.x - rb.x, dz = pp.z - rb.z;
-      var past = dx * rb.fx + dz * rb.fz > 0;
-      var done = !on || past || time - rb.born > ROADBLOCK_LIFE;
-      /* it stays while any player still has to get by it */
-      var others = RC.lanPopulation ? RC.lanPopulation.watchers() : [];
       if (rb.stinger) continue;   /* js/stingers.js takes its own away */
-      var waiting = others.some(function (w) { return Math.hypot(w.x - rb.x, w.z - rb.z) < 60; });
-      if (!waiting && (dx * dx + dz * dz > ROADBLOCK_GONE * ROADBLOCK_GONE ||
-          (done && roadblockUnseen(rb, pp)))) {
-        removeRoadblock(rb);
-      }
+      if (roadblockUnseen(rb, pp)) removeRoadblock(rb);
+      else RC.roadblockLifetime.open(rb, pp, cruisers, dt);
     }
     if (!on) { roadblockTimer = 0; return; }
-    if (roadblocks.length || (RC.stingers && RC.stingers.busy())) return;
+    if (!RC.roadblockLifetime.due(roadblocks, pp, time) || (RC.stingers && RC.stingers.busy())) return;
     roadblockTimer -= dt;
     if (roadblockTimer > 0) return;
     var idx = Math.max(0, Math.min(ROADBLOCK_COOLDOWN.length - 1,

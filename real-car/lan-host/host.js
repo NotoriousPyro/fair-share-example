@@ -19,23 +19,43 @@ function addresses(interfaces = os.networkInterfaces()) {
     .sort((a, b) => rank(a) - rank(b));
 }
 
+const PORTS = 'from 1 to 65535';
+
 function options(argv) {
   const out = { port: 8750, mdns: true, name: os.hostname().split('.')[0] || 'Real Car' };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--no-mdns') out.mdns = false;
-    else if (argv[i] === '--address') out.address = argv[++i];
-    else if (argv[i] === '--port') out.port = Number(argv[++i]);
-    else if (argv[i] === '--name') out.name = argv[++i];
-    else throw new Error('Unknown option ' + argv[i]);
+    const option = argv[i];
+    if (option === '--no-mdns') { out.mdns = false; continue; }
+    if (!['--address', '--port', '--name'].includes(option)) {
+      throw new Error('Unknown option ' + option + '. Known: --address, --port, --name, --no-mdns.');
+    }
+    const value = argv[++i];
+    if (value === undefined || value.startsWith('--')) throw new Error(option + ' needs a value after it.');
+    if (option === '--port') {
+      out.port = Number(value);
+      if (!/^\d+$/.test(value) || out.port < 1 || out.port > 65535) {
+        throw new Error('--port needs a number ' + PORTS + ', not ' + value + '.');
+      }
+    } else out[option.slice(2)] = value;
   }
   return out;
+}
+
+/* one plain line; on Windows a double-clicked window stays up to be read */
+function fail(message) {
+  console.error(message);
+  process.exitCode = 1;
+  if (process.platform === 'win32') setTimeout(() => {}, 30000);
 }
 
 function main(read) {
   const opts = options(process.argv.slice(2));
   const found = addresses();
   const address = opts.address || (found[0] && found[0].address);
-  if (!address || !web.local(address)) {
+  if (opts.address && !web.local(address)) {
+    throw new Error('--address needs a private address of this computer, such as 192.168.1.20, not ' + address + '.');
+  }
+  if (!address) {
     throw new Error('No local network found. Join your Wi-Fi first, or give --address with a private address.');
   }
   let port = opts.port, names = null;
@@ -47,8 +67,7 @@ function main(read) {
   const server = web.create({ read, hosts, neighbours: () => names ? names.others() : [] });
   server.on('error', error => {
     if (error.code === 'EADDRINUSE' && port < opts.port + 20) return server.listen(++port, address);
-    console.error('Cannot start: ' + error.message);
-    process.exitCode = 1;
+    fail('Cannot start: ' + error.message);
   });
   server.on('listening', () => {
     console.log('\nReal Car is ready. On each computer or phone on this network, open:\n');
@@ -71,5 +90,10 @@ function main(read) {
   return server;
 }
 
-module.exports = { main, addresses, options };
-if (require.main === module) main(web.fromFolder(path.join(__dirname, '..')));
+function start(read) {
+  try { main(read); }
+  catch (error) { fail(error.message); }
+}
+
+module.exports = { start, addresses, options };
+if (require.main === module) start(web.fromFolder(path.join(__dirname, '..')));
