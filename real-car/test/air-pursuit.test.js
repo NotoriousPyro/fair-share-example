@@ -3,15 +3,16 @@ const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
 
-function load() {
+function load(guest) {
   const scene = new Set(), blasts = [];
   const mesh = {
-    rotation: { set() {}, y: 0 },
+    rotation: { x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(this, { x, y, z }); } },
     position: { x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(this, { x, y, z }); } },
     userData: { rotorDamage: { failed: false }, update() {}, stopSound() {} }
   };
   const response = { air: false, lastSeen: { x: 0, z: 0 } };
   const RC = {
+    lanPopulation: { guest: () => !!guest },
     models: { helicopter: { create: () => mesh } },
     core: { scene: { add: m => scene.add(m), remove: m => scene.delete(m) } },
     car: { groundHeight: () => 0 },
@@ -57,4 +58,20 @@ test('without its rotor it falls, blows up and is not replaced at once', () => {
   assert.equal(t.scene.size, 0);
   t.air.update(1);
   assert.equal(t.scene.size, 0);
+});
+
+test('a LAN guest draws the host\'s helicopter, and it goes when the host\'s does', () => {
+  const host = load(), guest = load(true);
+  host.response.air = true;
+  host.air.update(1);
+  guest.air.mirror(JSON.parse(JSON.stringify(host.air.row())));
+  guest.response.air = true;
+  guest.air.update(1);
+  assert.equal(guest.scene.size, 1);
+  assert.ok(Math.abs(guest.mesh.position.x - host.mesh.position.x) < 0.2);
+  assert.equal(guest.air.units().length, 0, 'the copy is not an officer');
+  host.air.reset();
+  guest.air.mirror(host.air.row());
+  guest.air.update(1);
+  assert.equal(guest.scene.size, 0);
 });
