@@ -453,7 +453,9 @@ RC.models.characters = (function () {
       /* nearer the middle the same cream is shirt and pocket trim; 2 is
          cream on the jacket's side, which the sleeve used to hide */
       var x = Math.abs(pos.getX(i));
-      sleeve[i] = r > 170 && g > 160 && b > 140 && r - b < 60 && x > 0.11 ? (x > 0.2 ? 1 : 2) : 0;
+      var cream = r > 170 && g > 160 && b > 140 && r - b < 60;
+      /* 2 also takes the shaded cream, anything that is not the red */
+      sleeve[i] = cream && x > 0.2 ? 1 : x > 0.11 && g > 0.62 * r && r > 90 ? 2 : 0;
     }
     return sleeve;
   }
@@ -526,13 +528,15 @@ RC.models.characters = (function () {
       /* and nothing may join an arm to the jacket */
       if (!onSleeve && (held3 === 0 || held3 === 3)) {
         /* jacket with a corner in the old sleeve's cream: painted red */
-        if (pale && !held3 && y > cuffY(arm) && y < pit.y && Math.abs(x) > 0.1) red.push(keep.length);
+        /* all of the jacket's sides and shoulders, whatever was painted
+           there: no old sleeve cream is left hanging beside the new one */
+        if (pale && !held3 && y > cuffY(arm) && y < arm.shoulder.y + 0.03 && Math.abs(x) > 0.1) red.push(keep.length);
         if (!held3 && y > cuffY(arm)) {
           /* trim the side of the jacket to a clean line */
           for (k = 0; k < 3; k++) {
             var v = ix[t + k], vy = pos.getY(v), vx = pos.getX(v);
             if (onArm[v] || vy <= cuffY(arm) || vy > arm.shoulder.y + 0.02) continue;
-            var most = vy < pit.y ? at(arm, vy, 'split') - 0.012 : pit.x + 0.008;
+            var most = vy < pit.y ? at(arm, vy, 'split') - 0.022 : pit.x - 0.028;
             if (Math.abs(vx) > most) pos.setX(v, vx < 0 ? -most : most);
           }
         }
@@ -575,23 +579,28 @@ RC.models.characters = (function () {
         var down = smoothstep(arm.elbowY + 0.04, end, y);
         /* towards the shoulder it slopes in and slims under the jacket */
         var up = smoothstep(pit.y - 0.02, top, y);
-        rings.push({ y: y, x: at(arm, y, 'x') - 0.062 * up, z: at(arm, y, 'z'),
-          rx: (full.x + (wrist.x - full.x) * down) * (1 - 0.5 * up),
-          rz: (full.z + (wrist.z - full.z) * down) * (1 - 0.35 * up) });
+        rings.push({ y: y, x: at(arm, y, 'x') - 0.048 * up, z: at(arm, y, 'z'),
+          rx: (full.x + (wrist.x - full.x) * down) * (1 - 0.42 * up),
+          rz: (full.z + (wrist.z - full.z) * down) * (1 - 0.25 * up) });
       }
       var head = rings[0];
       for (n = 1; n <= 5; n++) {
         var a = n / 5 * Math.PI / 2, c = Math.max(0.03, Math.cos(a));
         rings.unshift({ y: top + head.rx * 0.8 * Math.sin(a), x: head.x, z: head.z, rx: head.rx * c, rz: head.rz * c, lift: a });
+        /* and on inward, into the jacket, which holds the end */
+        rings[0].x = head.x - 0.08 * n / 5;
+        rings[0].root = n / 5;
       }
       var first = pos.count + repainted.length + added.length;
       rings.forEach(function (r) {
         var fore = smoothstep(arm.elbowY + 0.08, arm.elbowY - 0.08, r.y);
+        var root = r.root || 0;
         for (var j = 0; j < AROUND; j++) {
           var turn = j / AROUND * Math.PI * 2, cos = Math.cos(turn), sin = Math.sin(turn);
           var up = Math.sin(r.lift || 0), out = Math.cos(r.lift || 0);
           added.push({ p: [dir * (r.x + r.rx * cos), r.y, r.z + r.rz * sin],
-            n: [dir * cos * out, up, sin * out], bones: [3 + s, 7 + s], w: [1 - fore, fore] });
+            n: [dir * cos * out, up, sin * out], bones: [3 + s, 7 + s, 0],
+            w: [(1 - fore) * (1 - root), fore * (1 - root), root] });
         }
       });
       for (n = 0; n + 1 < rings.length; n++) {
@@ -629,8 +638,8 @@ RC.models.characters = (function () {
       }
     });
     added.forEach(function (v) {
-      held.index.push(v.bones[0], v.bones[1], 0, 0);
-      held.weight.push(v.w[0], v.w[1], 0, 0);
+      held.index.push(v.bones[0], v.bones[1], v.bones[2], 0);
+      held.weight.push(v.w[0], v.w[1], v.w[2], 0);
     });
     geo.setIndex(keep);
     geo.boundingBox = geo.boundingSphere = null;
