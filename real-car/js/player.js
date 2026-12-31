@@ -285,7 +285,7 @@ RC.player = (function () {
       var world = scene && scene.getObjectByName('world');
       if (!world) return [];
       buildings = world.children.filter(function (o) {
-        return (WALLED[o.name] || o.name === 'home') && o.userData.size;
+        return (WALLED[o.name] || o.name === 'home' || o.userData.blocks) && o.userData.size;
       }).map(function (o) {
         var size = o.userData.size;
         return { mesh: o, reach: Math.hypot(size.x, size.z) / 2 + 3, lines: null };
@@ -297,11 +297,13 @@ RC.player = (function () {
       var damage = RC.buildingDamage;
       /* a whole house with a floor plan is RC.homes' business: it has a way in */
       if ((b.mesh.name === 'home' || b.mesh.userData.plan) && !(damage && damage.fallen(b.mesh))) return;
-      if (b.stamp !== b.mesh.userData.damageStamp) {
-        b.stamp = b.mesh.userData.damageStamp;
+      /* the bunker counts its doors, a house its damage */
+      var stamp = b.mesh.userData.blockStamp || b.mesh.userData.damageStamp;
+      if (b.stamp !== stamp) {
+        b.stamp = stamp;
         b.lines = null;
       }
-      var ruined = damage && damage.footprint(b.mesh);
+      var ruined = b.mesh.userData.blocks || (damage && damage.footprint(b.mesh));
       b.lines = b.lines || (ruined ? boxWalls(b.mesh, ruined) : cutWalls(b.mesh));
       b.lines.forEach(function (l) {
         if (Math.min(l.ax, l.bx) < x + 1 && Math.max(l.ax, l.bx) > x - 1 &&
@@ -516,6 +518,9 @@ RC.player = (function () {
     var phase = RC.daycycle && RC.daycycle.phase;
     var light = roomLight.value;
     light.w = 0;
+    /* no daylight gets into the bunker: its lamps count by day too */
+    var lamps = RC.armyBunker.lampsAt(state.pos);
+    if (lamps) return sumLamps(light, lamps, state.pos, 1);
     if (!home || !phase) return;
     var night = (phase.from === 'night' ? 1 - phase.blend : 0) +
       (phase.to === 'night' ? phase.blend : 0);
@@ -544,15 +549,35 @@ RC.player = (function () {
     light.w = night;
   }
 
-  function lightFigure(mesh) {
+  /* light gets the direction and strength of world lamps at the chest of
+     whoever stands at feet, and the share of it in w */
+  function sumLamps(light, lamps, feet, share) {
+    light.set(0, 0.22, 0, 0);
+    lamps.forEach(function (lamp) {
+      var x = lamp.p[0] - feet.x, y = lamp.p[1] - 1.15, z = lamp.p[2] - feet.z;
+      var d2 = x * x + y * y + z * z;
+      var scale = lamp.power / ((d2 + 0.6) * Math.sqrt(d2 + 0.01));
+      light.x += x * scale;
+      light.y += y * scale;
+      light.z += z * scale;
+    });
+    light.w = share;
+  }
+
+  /* Lights a figure by its own lamps: his, or those in light for somebody
+     else, whose materials then need a name for their shader. */
+  function lightFigure(mesh, light, shaderName) {
     if (!mesh.isMesh) return;
+    if (!shaderName) light = roomLight;
     var materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     materials.forEach(function (mat) {
       if (!mat.isMeshStandardMaterial && !mat.isMeshLambertMaterial) return;
+      if (mat.userData.lampLit) return;   /* two of his things share it */
+      mat.userData.lampLit = true;
       var before = mat.onBeforeCompile;   /* the figure's own, characters.js */
       mat.onBeforeCompile = function (shader) {
         before.call(mat, shader);
-        shader.uniforms.roomLight = roomLight;
+        shader.uniforms.roomLight = light;
         shader.fragmentShader = 'uniform vec4 roomLight;\n' + shader.fragmentShader.replace(
           '#include <output_fragment>',
           'vec3 incident = mat3(viewMatrix) * roomLight.xyz;\n' +
@@ -561,6 +586,7 @@ RC.player = (function () {
           'outgoingLight = mix(outgoingLight, lamp, roomLight.w);\n' +
           '#include <output_fragment>');
       };
+      if (shaderName) mat.customProgramCacheKey = function () { return shaderName + (mat.map ? '-map' : ''); };
     });
   }
 
@@ -571,7 +597,7 @@ RC.player = (function () {
     figure = buildFigure();
     roomLight.value = new THREE.Vector4(0, 0, 0, 0);
     localChest = new THREE.Vector3();
-    figure.traverse(lightFigure);
+    figure.traverse(function (o) { lightFigure(o); });
     /* the shot ray skips his own figure and shadow (weapons.js
        underOwnPlayer): the aim camera sits behind him, so the center
        ray passes through his body */
@@ -613,6 +639,8 @@ RC.player = (function () {
   function action() {
     if (state.mode === 'driving') return { text: 'Exit', run: exit };
     if (fall || !state.pos) return null;
+    var bunker = RC.armyBunker.action(state.pos);
+    if (bunker) return bunker;
     if (RC.homes) {
       var door = RC.homes.action(state.pos);
       if (door || RC.homes.active) return door;
@@ -1969,6 +1997,8 @@ RC.player = (function () {
   return {
     init: init,
     makeContactShadow: makeContactShadow,
+    lightFigure: lightFigure,
+    sumLamps: sumLamps,
     enter: enter,
     atFreeCruiser: atFreeCruiser,
     exit: exit,

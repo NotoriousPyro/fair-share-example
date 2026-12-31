@@ -220,6 +220,7 @@ RC.app = (function () {
     if (RC.emergency && typeof RC.emergency.init === 'function') RC.emergency.init();
     if (RC.fire && typeof RC.fire.init === 'function') RC.fire.init();
     RC.missions.init(RC.core.scene);
+    RC.armyBunker.init(RC.core.scene);
     RC.hud.init();
 
     RC.audio.setMuted(!!save.muted);
@@ -229,6 +230,7 @@ RC.app = (function () {
     buildMenu();
     buildPassed();
     bindKeys();
+    RC.lanWorld.init();
 
     /* The muzzle flash lamp joins before the first rendered frame, so no
        runtime light-count change ever rebuilds shaders mid-session. */
@@ -389,6 +391,7 @@ RC.app = (function () {
     if (RC.impactDebris) RC.impactDebris.clear();
     if (RC.melee) RC.melee.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
+    if (RC.blast) RC.blast.reset();
     if (RC.minimap3d) RC.minimap3d.collapse();
     holdScene = false;
     var pose = RC.world.startPose();
@@ -402,6 +405,7 @@ RC.app = (function () {
     RC.police.reset();
     if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') RC.pedestrians.reset();
     RC.gangs.reset();
+    RC.armyBunker.reset();
     RC.gangConflicts.reset();
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
@@ -477,6 +481,7 @@ RC.app = (function () {
   }
 
   function update(dt) {
+    RC.lanWorld.update(dt);
     if (state === 'play') {
       var input = RC.core.input.state();
       var pstate = RC.player && RC.player.state;
@@ -505,6 +510,7 @@ RC.app = (function () {
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.blast) RC.blast.update(dt);
       if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
@@ -517,6 +523,8 @@ RC.app = (function () {
       RC.weapons.update(dt);
       if (RC.melee) RC.melee.update(dt);
       RC.gangs.update(dt);
+      RC.armyBunker.update(dt);
+      if (state === 'busted') return;
       RC.arrest.update(dt);
       if (state === 'busted') return;
       RC.missions.update(dt, RC.car.state);
@@ -592,6 +600,7 @@ RC.app = (function () {
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.blast) RC.blast.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       RC.hud.update(RC.car.state);
     }
@@ -601,6 +610,7 @@ RC.app = (function () {
     init: init,
     setState: setState,
     startRound: startRound,
+    whenBuilt: whenBuilt,
     onRoundComplete: onRoundComplete,
     showPassed: showPassed,
     toggleCamera: toggleCamera,
