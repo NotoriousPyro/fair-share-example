@@ -3229,6 +3229,10 @@ RC.police = (function () {
       Math.hypot(at.x - v.x, at.z - v.z) < CONTEST_REACH;
   }
 
+  function free(v) {
+    return (cruisers.indexOf(v) >= 0 || roadblocks.indexOf(v) >= 0) && !guarded(v);
+  }
+
   /* He reaches for a police car. True when its officer will not have it: one
      still inside gets out to arrest him. */
   function contest(v) {
@@ -3588,11 +3592,10 @@ RC.police = (function () {
     respawn: respawn,
     threatActive: threatActive,
     layDown: layDown,
-    takeCruiser: takeCruiser, contest: contest,
+    takeCruiser: takeCruiser, contest: contest, free: free,
     /* block cars stand outside the traffic list; the player can take them */
     get footOfficers() { return footOfficers; },
     get roadblocks() { return roadblocks; },
-    get _c() { return cruisers; },
     state: state
   };
 })();

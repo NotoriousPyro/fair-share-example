@@ -807,6 +807,11 @@ RC.player = (function () {
     }
   }
 
+  function atFreeCruiser() {
+    var c = state.mode === 'foot' && !fall && nearestCar();
+    return !!(c && c.vehicle && RC.police && RC.police.free(c.vehicle));
+  }
+
   function enter() {
     ensureInit();
     if (state.mode !== 'foot') return false;
@@ -1793,6 +1798,7 @@ RC.player = (function () {
   return {
     init: init,
     enter: enter,
+    atFreeCruiser: atFreeCruiser,
     exit: exit,
     update: update,
     reset: reset,

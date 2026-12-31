@@ -458,6 +458,8 @@ RC.arrest = (function () {
       return;
     }
     if (!run || choices.hidden || (e.code !== 'KeyF' && e.code !== 'KeyX')) return;
+    /* beside a police car he can take, F takes it */
+    if (e.code === 'KeyF' && RC.player.atFreeCruiser()) return;
     e.preventDefault();
     e.stopImmediatePropagation();  /* F must not also switch vehicles */
     if (!e.repeat) choose(e.code === 'KeyF' ? 'comply' : 'resist');
