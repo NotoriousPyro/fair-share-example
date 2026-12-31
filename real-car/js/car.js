@@ -576,6 +576,12 @@ RC.car = (function () {
         }
       }
     }
+    /* fallen roofs and floors are ground too */
+    var debris = RC.buildingDamage && RC.buildingDamage.surface(x, z);
+    if (debris !== null && debris !== undefined && debris > height) {
+      height = debris;
+      groundRidge = true;       /* the shadow lies on the slope */
+    }
     return height;
   }
 

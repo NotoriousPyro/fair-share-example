@@ -24,7 +24,9 @@
  * RC.buildingDamage.footprint(obj) null while whole, else what still stands
  *   and the large rubble, as [{ x, z, hx, hz }] in the building's own frame
  * RC.buildingDamage.clear() puts everything back.
- * RC.buildingDamage.version()      changes whenever a footprint does */
+ * RC.buildingDamage.version()      changes whenever a footprint does
+ * RC.buildingDamage.surface(x, z)  the height of what one can stand on there
+ *   among a ruin's settled roof and floors, or null */
 window.RC = window.RC || {};
 RC.buildingDamage = (function () {
   'use strict';
@@ -338,6 +340,9 @@ RC.buildingDamage = (function () {
   var frames = new Map();       /* building -> its bays and walls */
   var falling = [];
   var changes = 0;              /* counts collapses and repairs */
+  var ruins = [];               /* frames with something down */
+  var CLIMB = 0.65;             /* m: what stands higher is not walked on */
+  var CELL = 0.2;               /* m, fineness of the ground over a ruin */
   var rubbleMaterial = null;
   var SIDES = [['x0', -1, 0], ['x1', 1, 0], ['z0', 0, -1], ['z1', 0, 1]];
 
@@ -730,7 +735,8 @@ RC.buildingDamage = (function () {
       g.updateMatrixWorld(true);
       show(g, new THREE.Matrix4().copy(g.matrixWorld).invert(), part.mesh, part.geo);
       RC.core.scene.add(g);
-      return { g: g, from: box.min.y, drop: Math.max(0, box.min.y - ground - 0.25 - (n % 5) * 0.07) };
+      var rest = ground + (body.userData.floorY || 0) + 0.04 + (n % 5) * 0.03;
+      return { g: g, from: box.min.y, drop: Math.max(0, box.min.y - rest) };
     });
     RC.core.scene.add(walls);
     var drop = slabs.reduce(function (most, p) { return Math.max(most, p.drop); }, 0);
@@ -744,6 +750,70 @@ RC.buildingDamage = (function () {
     tidy(f);
     body.userData.damageStamp = (body.userData.damageStamp || 0) + 1;
     changes++;
+    f.heights = null;
+    if (ruins.indexOf(f) < 0) ruins.push(f);
+  }
+
+  /* The highest climbable surface over each cell of the ground, from the
+     meshes' triangles. A roof slab's higher parts are stepped up to CLIMB. */
+  function survey(f) {
+    var body = f.body, cells = new Map();
+    var ground = body.localToWorld(new THREE.Vector3()).y, top = ground + CLIMB;
+    var a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    function add(mesh, slab) {
+      var pos = mesh.geometry.attributes.position, index = mesh.geometry.index;
+      var count = index ? index.count : pos.count;
+      for (var t = 0; t + 2 < count; t += 3) {
+        [a, b, c].forEach(function (v, k) {
+          v.fromBufferAttribute(pos, index ? index.getX(t + k) : t + k).applyMatrix4(mesh.matrixWorld);
+        });
+        if (!slab && Math.min(a.y, b.y, c.y) > top) continue;
+        var area = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+        if (Math.abs(area) < 1e-6) continue;      /* upright: nothing to stand on */
+        var x1 = Math.floor(Math.max(a.x, b.x, c.x) / CELL), z1 = Math.floor(Math.max(a.z, b.z, c.z) / CELL);
+        for (var i = Math.floor(Math.min(a.x, b.x, c.x) / CELL); i <= x1; i++) {
+          for (var j = Math.floor(Math.min(a.z, b.z, c.z) / CELL); j <= z1; j++) {
+            var x = (i + 0.5) * CELL, z = (j + 0.5) * CELL;
+            var u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / area;
+            var v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / area;
+            if (u < -0.01 || v < -0.01 || u + v > 1.01) continue;
+            var y = u * a.y + v * b.y + (1 - u - v) * c.y;
+            if (y > top) {
+              if (!slab) continue;
+              y = top;
+            }
+            var key = i + ',' + j;
+            if (!(cells.get(key) >= y)) cells.set(key, y);
+          }
+        }
+      }
+    }
+    f.pieces.forEach(function (g) {
+      g.updateMatrixWorld(true);
+      g.children.forEach(function (m) {
+        m.matrixWorld.multiplyMatrices(g.matrixWorld, m.matrix);
+        add(m, true);
+      });
+    });
+    /* the floors and foundations left in the building, and the low rubble */
+    (body.levels ? body.levels[0].object : body).traverse(function (o) {
+      if (o.isMesh && !o.isInstancedMesh && !o.userData.lightOverlay) add(o, false);
+    });
+    if (f.ruin) add(f.ruin, false);
+    return cells;
+  }
+
+  function surface(x, z) {
+    var best = null;
+    for (var i = 0; i < ruins.length; i++) {
+      var f = ruins[i], at = f.body.position, size = f.body.userData.size;
+      var reach = (size.x + size.z) / 2 + 3;
+      if (Math.abs(x - at.x) > reach || Math.abs(z - at.z) > reach) continue;
+      f.heights = f.heights || survey(f);
+      var y = f.heights.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL));
+      if (y !== undefined && !(best >= y)) best = y;
+    }
+    return best;
   }
 
   /* Rubble, broken stumps of wall, and the raw ends of what still stands. */
@@ -973,7 +1043,7 @@ RC.buildingDamage = (function () {
       p.slabs.forEach(function (s) {
         s.g.position.y = s.from - s.drop * fall;
         s.g.quaternion.setFromAxisAngle(p.tip, -0.1 * fall).multiply(p.turn);
-        s.g.scale.y = 1 - 0.85 * fall;       /* it breaks its back */
+        s.g.scale.y = 1 - 0.9 * fall;       /* it breaks its back */
       });
       p.walls.scale.y = Math.max(0.04, 1 - fall);
       if (k > 0.55 && !p.dusted) {
@@ -989,6 +1059,7 @@ RC.buildingDamage = (function () {
       /* the walls are rubble now; the flattened roof lies on the heap */
       scrap(p.walls);
       p.slabs.forEach(function (s) { p.f.pieces.push(s.g); });
+      p.f.heights = null;       /* more to stand on */
       falling.splice(i, 1);
     }
   }
@@ -1013,6 +1084,7 @@ RC.buildingDamage = (function () {
       if (f.down) f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
     });
     frames.clear();
+    ruins = [];
     changes++;
   }
 
@@ -1063,5 +1135,5 @@ RC.buildingDamage = (function () {
 
   return { covers: covers, hit: hit, porch: porch, railingGone: railingGone, clear: clear,
     update: update, fallen: fallen, fallenAt: bayDown, footprint: footprint,
-    version: function () { return changes; } };
+    surface: surface, version: function () { return changes; } };
 })();
