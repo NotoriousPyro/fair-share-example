@@ -1384,7 +1384,23 @@
 
   /* All homes share one reflection buffer. Keep the painted glass behind
      it for views through a doorway and for cameras outside the bedroom. */
-  var reflection, lastGlass, reflectedAt;
+  var reflection, lastGlass, reflectedAt, glassMaterial;
+  var reflectionQuality = 'off';
+
+  function setReflectionQuality(level) {
+    if (level === reflectionQuality) return;
+    reflectionQuality = level;
+    lastGlass = null;
+    if (glassMaterial) {
+      glassMaterial.visible = level !== 'off';
+      if (glassMaterial.visible) prepareReflection();
+      else if (reflection) {
+        reflection.target.dispose();
+        reflection = null;
+        glassMaterial.map = null;
+      }
+    }
+  }
   /* Every light that shines in the street view, and its fog: with fewer, a
      view needs shader programs of its own. */
   function borrowRoom(view, scene, home, alone) {
@@ -1420,6 +1436,8 @@
     for (var mesh of meshes) {
       if (warmed.has(mesh.material)) continue;
       for (var target of reflection ? [null, reflection.target] : [null]) {
+        /* A quality change may have retired this target during yield. */
+        if (target && (!reflection || reflection.target !== target)) continue;
         var was = renderer.getRenderTarget();
         borrowRoom(warmScene, RC.core.scene, mesh, true);
         try {
@@ -1435,9 +1453,11 @@
     }
   }
 
-  function dresserGlass(home, item) {
-    if (!reflection) {
-      var scale = RC.core && RC.core.weak ? 1 : 2;
+  function prepareReflection() {
+    var scale = reflectionQuality === 'low' ? 1 : 2;
+    if (reflection) {
+      reflection.target.setSize(156 * scale, 192 * scale);
+    } else {
       reflection = {
         target: new THREE.WebGLRenderTarget(156 * scale, 192 * scale),
         camera: new THREE.PerspectiveCamera(),
@@ -1446,10 +1466,18 @@
       reflection.scene.matrixWorldAutoUpdate = false;
       reflection.target.texture.repeat.x = -1;
       reflection.target.texture.offset.x = 1;
+      glassMaterial.map = reflection.target.texture;
+      glassMaterial.needsUpdate = true;
     }
-    var w = 0.78, h = 0.96;
-    var mat = new THREE.MeshBasicMaterial({ color: 0xe5edef, map: reflection.target.texture,
-      transparent: true, depthWrite: false });
+  }
+
+  function dresserGlass(home, item) {
+    if (!glassMaterial) {
+      glassMaterial = new THREE.MeshBasicMaterial({ color: 0xe5edef,
+        transparent: true, depthWrite: false, visible: reflectionQuality !== 'off' });
+      if (glassMaterial.visible) prepareReflection();
+    }
+    var w = 0.78, h = 0.96, mat = glassMaterial;
     var glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
     glass.name = 'dresser-glass';
     glass.rotation.y = item[3] * PI / 2;
@@ -1468,8 +1496,8 @@
       glass.worldToLocal(camera.getWorldPosition(eye));
       if (eye.z < 0.02) return;
       mat.opacity = 1;
-      var now = performance.now(), weak = RC.core.weak;
-      if (glass === lastGlass && now - reflectedAt < 1000 / (weak ? 10 : 30)) return;
+      var now = performance.now(), low = reflectionQuality === 'low';
+      if (glass === lastGlass && now - reflectedAt < 1000 / (low ? 10 : 30)) return;
       /* The four edges of the glass define an off-centre near plane.
          Looking back into the room reverses the camera's horizontal axis. */
       var cam = reflection.camera, view = reflection.scene;
@@ -2432,6 +2460,7 @@
   }
 
   models.interiors = {
+    setReflectionQuality: setReflectionQuality,
     furniture: furnitureCopy,
     finishRoom: function (geo, map) {
       var mesh = new THREE.Mesh(geo, material(map));

@@ -2,14 +2,14 @@
  * airport, and the two that pass over the town.
  *
  * RC.flight = { active(), update(dt), ambient(dt), quiet(), reset(),
- *               board(kind), craft }
+ *               board(kind), destroy(craft), recover(), craft }
  *
  * On foot, walk to the marked door and press E (or tap the button). Aboard,
  * one set of controls serves both: W/S power or forward and back, A/D turn,
  * Space up, Shift down, Z view, E step out once it stands still.
  * The plane needs a take-off run and speed to stay up; the helicopter lifts
  * straight and hovers when left alone. A hard or crooked landing, or a
- * building or tree in the way, wrecks it; it is back on its stand shortly.
+ * building or tree in the way, wrecks it; it returns to its stand on respawn.
  * While aboard, player.state stays 'foot' with pos following the aircraft,
  * so the map follows; app.js leaves walking, weapons and police alone. */
 window.RC = window.RC || {};
@@ -18,7 +18,7 @@ RC.flight = (function () {
 
   var G = 9.81, ROTATE = 27, STALL = 22, TOP = 58, CEILING = 160;
   var list = [], flying = null, ready = false, sky = [], skyTime = 0;
-  var ui = null, wrecked = 0, view = 'chase', camAt = null, lastPrompt = null;
+  var ui = null, wrecked = null, view = 'chase', camAt = null, lastPrompt = null;
 
   function v3(x, y, z) { return new THREE.Vector3(x || 0, y || 0, z || 0); }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
@@ -41,6 +41,7 @@ RC.flight = (function () {
   }
 
   function park(c) {
+    c.taken = false;
     c.mesh.position.copy(c.home);
     c.mesh.rotation.set(0, c.homeYaw, 0);
     c.mesh.visible = true;
@@ -61,21 +62,14 @@ RC.flight = (function () {
       scene.attach(plane);
       add('plane', plane);
     }
-    /* the civilian helicopter on the apron is swapped for one of our own:
-       the world hides what is its own by distance */
-    var old = null;
-    world.traverse(function (o) {
-      if (o.name === 'helicopter' && Math.abs(o.position.x + 26) < 1) old = o;
+    /* The apron craft keep their own livery and registered walking hull.
+       Police patrol helicopters are created separately from these. */
+    RC.aircraftHulls.meshes.forEach(function (mesh) {
+      if (mesh.parent !== world || mesh.name !== 'helicopter') return;
+      scene.attach(mesh);
+      mesh.visible = true;
+      add('heli', mesh);
     });
-    if (old && RC.models.helicopter) {
-      var heli = RC.models.helicopter.create({});
-      heli.position.copy(old.position);
-      heli.rotation.y = old.rotation.y;
-      old.parent.remove(old);
-      scene.add(heli);
-      add('heli', heli);
-      RC.aircraftHulls.register(heli);
-    }
     if (RC.models.aeroplane) sky.push({ mesh: RC.models.aeroplane.create(), x: -250, z: -200, r: 170, y: 75, v: 34 });
     if (RC.models.helicopter) sky.push({ mesh: RC.models.helicopter.create({}), x: -300, z: -300, r: 90, y: 45, v: 18 });
     sky.forEach(function (s) {
@@ -91,8 +85,8 @@ RC.flight = (function () {
       update(dt, { power: c.power, speed: c.speed, grounded: c.grounded, pitch: c.pitch,
         roll: c.roll, yaw: c.yaw, altitude: c.mesh.position.y });
     } else {
-      c.spin = update(dt, { power: c.power, ground: ground(c.mesh.position),
-        listener: RC.core.camera ? RC.core.camera.position : c.mesh.position }) || 0;
+      c.spin = update(dt, { power: c.power, ground: ground(c.mesh.position), stopped: !c.power,
+        listener: RC.camera.camera.position }) || 0;
     }
   }
 
@@ -106,7 +100,7 @@ RC.flight = (function () {
       s.mesh.rotation.set(0, Math.PI - a, i ? 0 : 0.3);
       if (s.mesh.userData.update) {
         s.mesh.userData.update(dt, { power: i ? 0.8 : 0.02, speed: s.v, grounded: false, pitch: 0,
-          roll: 0.3, yaw: Math.PI - a, altitude: s.y, listener: RC.camera.camera.position });
+          roll: 0.3, yaw: Math.PI - a, altitude: s.y, silent: true });
       }
     });
     if (!flying) walkUp();
@@ -145,13 +139,23 @@ RC.flight = (function () {
   function near() {
     var ps = RC.player && RC.player.state;
     if (!ps || ps.mode !== 'foot' || !ps.pos || wrecked) return null;
-    return list.filter(function (c) {
+    var closest = null, reach = 2.8;
+    list.forEach(function (c) {
+      if (!c.grounded || c.mesh.userData.aiPilot) return;
       var door = doorAt(c);
-      return Math.hypot(door.x - ps.pos.x, door.z - ps.pos.z) < 2.8;
-    })[0] || null;
+      var distance = Math.hypot(door.x - ps.pos.x, door.z - ps.pos.z);
+      if (distance < reach && Math.abs(door.y - ground(ps.pos)) < 1.5) {
+        closest = c;
+        reach = distance;
+      }
+    });
+    return closest;
   }
 
-  function name(c) { return c.kind === 'plane' ? 'aeroplane' : 'helicopter'; }
+  function name(c) {
+    if (c.kind === 'plane') return 'aeroplane';
+    return c.mesh.userData.police ? 'police helicopter' : 'helicopter';
+  }
 
   /* the ring at the door, and the offer to get in */
   function walkUp() {
@@ -174,11 +178,24 @@ RC.flight = (function () {
   }
 
   function board(kind) {
-    var c = kind ? list.filter(function (x) { return x.kind === kind; })[0] : near();
-    if (!c || flying || wrecked) return false;
+    var c = kind ? list.find(function (x) {
+      return kind === 'police' ? x.mesh.userData.police : x.kind === kind && !x.mesh.userData.police;
+    }) : near();
+    if (!c || !c.grounded || c.mesh.userData.aiPilot || flying || wrecked ||
+        RC.player.state.mode !== 'foot' || RC.app.getState() !== 'play') return false;
     build();
     still();
+    RC.audio.engine(0);
     flying = c;
+    c.mesh.userData.playerPilot = true;
+    if (c.mesh.userData.police && !c.taken) {
+      c.taken = true;
+      var at = doorAt(c), witnesses = RC.weapons.crimeWitnesses(at);
+      if (witnesses.witnessesNear || witnesses.policeNear) {
+        witnesses.parkedCar = true;
+        RC.police.report('carTheft', witnesses);
+      }
+    }
     camAt = null;
     view = 'chase';
     RC.player.hideBody(true);
@@ -190,20 +207,23 @@ RC.flight = (function () {
     return true;
   }
 
-  /* back on foot beside the door */
+  function release(c) {
+    c.mesh.userData.playerPilot = false;
+    flying = camAt = null;
+    c.power = c.speed = c.climb = 0;
+    animate(c, 0);
+    ui.panel.hidden = true;
+    document.body.classList.remove('flying');
+    still();
+  }
+
   function leave(c) {
     var ps = RC.player.state, door = doorAt(c);
-    flying = null;
-    c.power = 0;
-    animate(c, 0);
-    if (c.mesh.userData.stopSound) c.mesh.userData.stopSound();
+    release(c);
     ps.pos.set(door.x, 0, door.z);
     ps.heading = c.yaw;
     ps.speed = 0;
     RC.player.hideBody(false);
-    ui.panel.hidden = true;
-    document.body.classList.remove('flying');
-    still();
   }
 
   function stepOut() {
@@ -296,28 +316,26 @@ RC.flight = (function () {
   }
 
   function crash(c) {
-    var at = c.mesh.position.clone();
-    leave(c);
-    c.mesh.visible = false;
-    wrecked = 4;
-    c.lost = true;
+    if (!c || c !== flying || RC.app.getState() !== 'play') return false;
+    var at = c.mesh.position;
+    wrecked = c;
+    release(c);
+    c.mesh.rotation.set(-0.16, c.yaw, c.roll < 0 ? -0.38 : 0.38);
+    c.burnt = RC.carFirefx.burnt(c.mesh);
+    RC.core.scene.add(c.burnt.group);
+    RC.player.state.heading = c.yaw;
+    RC.app.die(at);
     if (RC.blast) RC.blast.detonate({ x: at.x, y: at.y + 1, z: at.z }, { kind: 'rocket' });
-    RC.player.hideBody(true);
-    ui.note.textContent = 'You wrecked the ' + name(c) + ' \u00b7 back on the apron in a moment';
-    ui.note.hidden = false;
+    return true;
   }
 
-  /* he walks away from it, on the apron, and it is whole again */
   function recover() {
-    list.forEach(function (c) {
-      if (!c.lost) return;
-      c.lost = false;
-      park(c);
-      var door = doorAt(c), ps = RC.player.state;
-      ps.pos.set(door.x, 0, door.z);
-      RC.player.hideBody(false);
-    });
-    if (ui) ui.note.hidden = true;
+    if (!wrecked) return;
+    RC.carFirefx.remove(wrecked.burnt);
+    wrecked.burnt = null;
+    park(wrecked);
+    still();
+    wrecked = null;
   }
 
   /* ---- camera and instruments ---- */
@@ -332,8 +350,11 @@ RC.flight = (function () {
       cam.up.set(0, 1, 0).applyQuaternion(c.mesh.quaternion);
       cam.lookAt(c.mesh.localToWorld(v3(eye.x, eye.y - 0.2, eye.z - 8)));
     } else {
-      var back = c.kind === 'plane' ? 15 : 14;
+      var police = c.mesh.userData.police;
+      var back = c.kind === 'plane' ? 15 : police ? 9 : 14;
       var want = p.clone().addScaledVector(fwd, -back);
+      /* Keep the apron hangar behind the camera at the police pad. */
+      if (police) want.addScaledVector(v3(fwd.z, 0, -fwd.x), 6);
       want.y += 5.5;
       if (!camAt) camAt = want.clone();
       camAt.lerp(want, 1 - Math.exp(-dt * 8));
@@ -392,14 +413,12 @@ RC.flight = (function () {
       '.fly-ui button { min-width:52px; min-height:48px; padding:0 14px; border:0; border-radius:10px;' +
       ' background:rgba(20,30,44,.82); color:#fff; font:inherit; touch-action:none; user-select:none }' +
       '#fly-board { left:50%; bottom:22%; transform:translateX(-50%) }' +
-      '#fly-note { left:50%; top:30%; transform:translateX(-50%); background:rgba(20,30,44,.85);' +
-      ' padding:12px 18px; border-radius:10px }' +
       '#fly-read { left:50%; bottom:10px; transform:translateX(-50%); text-align:center;' +
       ' background:rgba(20,30,44,.78); padding:8px 16px; border-radius:12px; max-width:56vw }' +
       '#fly-read small { display:block; font-weight:normal; margin-top:3px }' +
       '.fly-pad { position:fixed; bottom:10px; display:grid; grid-template-columns:1fr 1fr; gap:8px }' +
       '@media (hover:hover) and (pointer:fine) { .fly-pad { display:none } }' +
-      '@media (max-width:760px) { #fly-read { bottom:128px; max-width:92vw; width:max-content } }';
+      '@media (max-width:760px) and (pointer:coarse) { #fly-read { bottom:128px; max-width:92vw; width:max-content } }';
     document.head.appendChild(style);
     function el(tag, id, parent, text) {
       var e = document.createElement(tag);
@@ -413,8 +432,6 @@ RC.flight = (function () {
     var button = el('button', null, boardBtn);
     button.type = 'button';
     button.addEventListener('click', function () { board(); });
-    var note = el('div', 'fly-note');
-    note.className = 'fly-ui';
     var panel = el('div');
     panel.className = 'fly-ui';
     var read = el('div', 'fly-read', panel);
@@ -437,9 +454,9 @@ RC.flight = (function () {
     }
     pad('left', [['left', '\u25c0'], ['right', '\u25b6'], ['less', 'Slow'], ['more', 'Power']]);
     pad('right', [['up', 'Up'], ['down', 'Down']]);
-    boardBtn.hidden = note.hidden = panel.hidden = true;
+    boardBtn.hidden = panel.hidden = true;
     ui = { board: { set textContent(t) { button.textContent = t; }, set hidden(h) { boardBtn.hidden = h; } },
-      note: note, panel: panel, values: values, hint: tip, out: out };
+      panel: panel, values: values, hint: tip, out: out };
     list.forEach(function (c) {
       var ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.8, 28),
         new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.9, depthWrite: false }));
@@ -477,21 +494,13 @@ RC.flight = (function () {
     readout(c);
   }
 
-  function tickWreck(dt) {
-    if (!wrecked) return;
-    wrecked = Math.max(0, wrecked - dt);
-    if (!wrecked) recover();
+  function silence(c) {
+    if (c.mesh.userData.stopSound) c.mesh.userData.stopSound();
   }
 
-  /* paused, or the round is over: no engine heard */
   function quiet() {
-    list.forEach(function (c) {
-      var power = c.power;
-      c.power = 0;
-      animate(c, 0);
-      if (c.mesh.userData.stopSound) c.mesh.userData.stopSound();
-      c.power = power;
-    });
+    list.forEach(silence);
+    sky.forEach(silence);
     if (ui) {
       ui.board.hidden = true;
       lastPrompt = null;
@@ -501,15 +510,14 @@ RC.flight = (function () {
 
   function reset() {
     if (flying) leave(flying);
-    wrecked = 0;
-    list.forEach(function (c) { c.lost = false; park(c); });
-    if (ui) ui.note.hidden = true;
+    recover();
+    list.forEach(park);
   }
 
   return {
     active: function () { return !!flying; },
     update: update,
-    ambient: function (dt) { ambient(dt); tickWreck(dt); },
+    ambient: ambient, destroy: crash, recover: recover,
     quiet: quiet, reset: reset, board: board,
     get craft() { return flying; }
   };
