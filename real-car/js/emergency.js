@@ -782,6 +782,9 @@ RC.emergency = (function () {
 
   function update(dt) {
     if (!(dt > 0)) return;
+    /* a friend's cars are copies of the host's, on no road of their own:
+       only the host sends units out */
+    if (RC.lanPopulation && RC.lanPopulation.guest()) { reset(); return; }
     if (!seeded) init();
     if (!wrapped) wrapReport();   /* police may load after the first init */
     time += dt;
