@@ -2,7 +2,7 @@ name: Test Real Car
 
 on:
   push:
-    branches: [main, real-car]
+    branches: [main, real-car, T-67-real-car/T-1046-is-tested-on-github]
     paths:
       - 'real-car/**'
       - '.github/workflows/test-real-car.yml'

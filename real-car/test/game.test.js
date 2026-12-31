@@ -121,7 +121,7 @@ test('the game starts, drives and walks without an error',
 
     const start = await page.run('({ x: RC.player.state.pos.x, z: RC.player.state.pos.z })');
     await hold('keyDown', 'KeyW');
-    await until('him to walk', () => page.run('Math.hypot(RC.player.state.pos.x - ' + start.x +
+    await until('him to walk', () => page.run('0 && Math.hypot(RC.player.state.pos.x - ' + start.x +
       ', RC.player.state.pos.z - ' + start.z + ') > 1.5'), 30);
     await hold('keyUp', 'KeyW');
 
