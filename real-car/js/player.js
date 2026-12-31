@@ -1296,6 +1296,13 @@ RC.player = (function () {
     }
   }
 
+  /* Knocked about by a hit: the body buckles, but a gun in hand stays
+     there and can still be used. */
+  function poseHit(pos, heading, crouch, reach) {
+    poseArrest(pos, heading, crouch, reach, 0);
+    if (rig) poseGrip(0);
+  }
+
   /* Astride a motorbike: the same figure that walks, hands on the grips and
      feet on the rests. z is how far back on the seat; splay and arms open
      the legs round the tank and close the hands to the bars. */
@@ -1666,7 +1673,8 @@ RC.player = (function () {
   }
 
   function poseGrip(dt) {
-    var armed = RC.weapons && RC.weapons.state.equipped && !RC.combatInput.unarmed;
+    var armed = RC.weapons && RC.weapons.state.equipped && !RC.combatInput.unarmed &&
+      !(RC.arrest && RC.arrest.disarmed);
     if (rig.pistol) rig.pistol.visible = !!armed;
     if (!armed || !RC.models.pistol) {
       rig.grip(0, 0);
@@ -1976,6 +1984,7 @@ RC.player = (function () {
     reset: reset,
     syncTouchButton: syncTouchButton,
     poseArrest: poseArrest,
+    poseHit: poseHit,
     poseRide: poseRide,
     posePulled: posePulled,
     knockDown: knockDown,
