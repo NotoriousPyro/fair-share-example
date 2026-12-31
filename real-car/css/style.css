@@ -286,6 +286,18 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   justify-content: center;
   background: rgba(5, 9, 14, 0.48);
 }
+.busted-overlay.death {
+  align-items: flex-end;
+  padding-bottom: 5vh;
+  background: linear-gradient(transparent 55%, rgba(5, 9, 14, 0.85));
+}
+.death .menu-box {
+  width: auto;
+  flex-direction: row;
+  align-items: center;
+  padding: 10px 16px;
+}
+.death .title { font-size: 24px; margin: 0; }
 .overlay.menu.preparing {
   background: linear-gradient(rgba(5, 9, 14, 0.48), rgba(5, 9, 14, 0.48)),
               url('town.webp') center / cover no-repeat;
