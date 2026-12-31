@@ -2797,31 +2797,70 @@ RC.police = (function () {
     });
   }
 
+  /* Keep the vehicle identity for the audio mixer, without putting the
+     driver back into traffic. Parked cars may have no traffic record. */
+  var taken = null;
+
+  function drivenCruiser() {
+    var ps = RC.player && RC.player.state;
+    var mesh = ps && ps.mode === 'driving' && ps.car && ps.car.mesh;
+    if (!mesh || !mesh.parent || mesh.name !== 'police-cruiser' ||
+        (RC.car.health && RC.car.health.state(mesh) !== 'ok')) return null;
+    return mesh;
+  }
+
+  function playerSirenSource() {
+    var mesh = drivenCruiser();
+    if (!mesh || !mesh.userData.sirenActive) return null;
+    return taken && taken.mesh === mesh ? taken : mesh;
+  }
+
+  function playerSiren() { return !!playerSirenSource(); }
+
+  function signal(mesh, phase, active) {
+    var bar = mesh.userData.lightbar;
+    if (!bar || !bar.red || !bar.blue) return;
+    var red = ((time * 3 + phase) % 1) < 0.5;
+    bar.red.emissiveIntensity = active && red ? 1.5 : 0.05;
+    bar.blue.emissiveIntensity = active && !red ? 1.5 : 0.05;
+    updatePoliceGlow(mesh, red, active);
+  }
+
+  function releaseSignal() {
+    if (!taken) return;
+    taken.mesh.userData.sirenActive = false;
+    signal(taken.mesh, 0, false);
+    taken = null;
+  }
+
+  function syncDriver() {
+    var mesh = drivenCruiser();
+    if (taken && taken.mesh !== mesh) releaseSignal();
+    if (mesh && !taken) taken = { mesh: mesh, phase: 0 };
+    return mesh;
+  }
+
+  function togglePlayerSiren() {
+    var mesh = syncDriver();
+    if (!mesh) return false;
+    mesh.userData.sirenActive = !mesh.userData.sirenActive;
+    signal(mesh, taken.phase, mesh.userData.sirenActive);
+    return true;
+  }
+
   function flashLights() {
+    var driver = syncDriver();
+    if (driver) signal(driver, taken.phase, driver.userData.sirenActive);
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead || !v.mesh || !v.mesh.userData) continue;
-      var bar = v.mesh.userData.lightbar;
-      if (!bar || !bar.red || !bar.blue) continue;
-      var on = ((time * 3 + v.phase) % 1) < 0.5;
-      bar.red.emissiveIntensity = on ? 1.5 : 0.05;
-      bar.blue.emissiveIntensity = on ? 0.05 : 1.5;
-      updatePoliceGlow(v.mesh, on, true);
+      signal(v.mesh, v.phase, true);
     }
     for (var k = 0; k < roadblocks.length; k++) {
       var rb = roadblocks[k];
       if (!rb.mesh || !rb.mesh.userData) continue;
-      var rbar = rb.mesh.userData.lightbar;
-      if (!rbar || !rbar.red || !rbar.blue) continue;
-      if (state.wanted < ROADBLOCK_STARS) {
-        rbar.red.emissiveIntensity = rbar.blue.emissiveIntensity = 0.05;
-        updatePoliceGlow(rb.mesh, false, false);
-        continue;
-      }
-      var ron = ((time * 3 + rb.phase) % 1) < 0.5;
-      rbar.red.emissiveIntensity = ron ? 1.5 : 0.05;
-      rbar.blue.emissiveIntensity = ron ? 0.05 : 1.5;
-      updatePoliceGlow(rb.mesh, ron, true);
+      rb.mesh.userData.sirenActive = state.wanted >= ROADBLOCK_STARS;
+      signal(rb.mesh, rb.phase, rb.mesh.userData.sirenActive);
     }
   }
 
@@ -2849,7 +2888,7 @@ RC.police = (function () {
       var rdx = rb.x - pp.x, rdz = rb.z - pp.z;
       if (rdx * rdx + rdz * rdz < SIREN_RANGE * SIREN_RANGE) near = true;
     }
-    var want = near && state.wanted > 0;
+    var want = playerSiren() || (near && state.wanted > 0);
     if (want) {
       sirenOn = true;
       try { RC.audio.siren('police'); } catch (e) {}
@@ -3294,7 +3333,7 @@ RC.police = (function () {
   }
 
   /* The player takes this police car: from here on it is his alone. It
-     leaves the police without being disposed, its lights and siren go off,
+     leaves the police without being disposed, keeping its signal and phase,
      and its officer comes after him on foot, from where he stands if he was
      out already. True when the car was a police car. */
   function takeCruiser(v) {
@@ -3309,11 +3348,8 @@ RC.police = (function () {
     else roadblocks.splice(k, 1);
     var ud = v.mesh.userData;
     delete ud.roadblock;
-    ud.sirenActive = false;
-    if (ud.lightbar && ud.lightbar.red && ud.lightbar.blue) {
-      ud.lightbar.red.emissiveIntensity = ud.lightbar.blue.emissiveIntensity = 0.05;
-    }
-    updatePoliceGlow(v.mesh, false, false);
+    releaseSignal();
+    taken = v;
     if (!v.officerDown) {
       var h = v.mesh.rotation.y;
       addFootOfficer(out || { x: v.x - Math.cos(h) * 1.48, z: v.z + Math.sin(h) * 1.48 }, h);
@@ -3639,6 +3675,7 @@ RC.police = (function () {
   }
 
   function respawn() {
+    releaseSignal();
     var pp = playerPos();
     var spot = nearestRespawn(pp);
     var heading = spot ? respawnHeading(spot) : 0;
@@ -3681,6 +3718,7 @@ RC.police = (function () {
   }
 
   function reset() {
+    releaseSignal();
     if (RC.arrest) RC.arrest.clear();
     clearCruisers();
     clearRoadblocks();
@@ -3742,6 +3780,8 @@ RC.police = (function () {
     respondToCrew: respondToCrew,
     threatActive: threatActive,
     layDown: layDown,
+    playerSiren: playerSiren, playerSirenSource: playerSirenSource,
+    togglePlayerSiren: togglePlayerSiren,
     takeCruiser: takeCruiser, contest: contest, free: free,
     strikeOfficer: function (f, dx, dz) { tipFootOfficer(f, dx, dz, 0.8); },
     /* block cars stand outside the traffic list; the player can take them */
