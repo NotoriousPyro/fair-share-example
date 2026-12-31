@@ -1744,6 +1744,9 @@ RC.player = (function () {
       }
     }
     if (!RC.homes || !RC.homes.busy) stopAtWalls({ x: fromX, z: fromZ }, state.pos);
+    if (RC.pedestrians && !(RC.homes && (RC.homes.active || RC.homes.busy))) {
+      RC.pedestrians.meetPlayer({ x: fromX, z: fromZ }, state.pos, dt);
+    }
     if (RC.homes) updateRoomLight();
     var gone = dt > 0 ? Math.hypot(state.pos.x - fromX, state.pos.z - fromZ) / dt : 0;
     if (gone < 0.3) state.speed = clamp(state.speed, -gone, gone);
