@@ -317,12 +317,10 @@ RC.car = (function () {
   /* What stands on the porch of a home, in front of the wall, as boxes in
      the frame of the house: [middle x, from the front wall, half x, half z,
      optional section index in buildingDamage’s railings].
-     The bungalow: a post, a railing and a post on each side of the steps. */
+     The bungalow: a railing on each side of the steps. The posts of all
+     homes come from js/models/structural-parts.js. */
   var PORCHES = {
-    bungalow: [
-      [-5.1, 1.65, 0.37, 0.37], [-3.6, 1.65, 1.1, 0.03, 0], [-2.1, 1.65, 0.37, 0.37],
-      [2.1, 1.65, 0.37, 0.37], [3.6, 1.65, 1.1, 0.03, 1], [5.1, 1.65, 0.37, 0.37]
-    ]
+    bungalow: [[-3.6, 1.65, 1.1, 0.03, 0], [3.6, 1.65, 1.1, 0.03, 1]]
   };
 
   function buildObstacles() {
@@ -473,6 +471,15 @@ RC.car = (function () {
           var piece = obstacles[obstacles.length - 1];
           piece.porch = o;
           piece.rail = b[4];
+        });
+      }
+      if (o.name === 'home' && RC.structuralParts) {
+        RC.structuralParts.posts(o).forEach(function (p, i) {
+          var at = o.localToWorld(new THREE.Vector3(p.x, 0, p.z));
+          solid(at.x, at.z, p.r, p.r, null);
+          var piece = obstacles[obstacles.length - 1];
+          piece.porch = o;
+          piece.post = i;
         });
       }
     });
@@ -751,6 +758,7 @@ RC.car = (function () {
     var damage = RC.buildingDamage;
     if (!o.porch || !damage) return false;
     return damage.fallenAt(o.porch, o.x, o.z) ||
+      o.post !== undefined && !!RC.structuralParts && RC.structuralParts.gone(o.porch, o.post) ||
       o.rail !== undefined && damage.railingGone(o.porch, o.rail);
   }
 
@@ -1429,6 +1437,21 @@ RC.car = (function () {
       state.contact = true;
       var key = wall.key || wall;
       var fresh = !fixedContacts.has(key) && !contacts.has(key);
+      /* A porch post that gives way costs its strength in speed and no more. */
+      if (wall.post !== undefined && RC.buildingDamage) {
+        var into = -((-sn * state.speed + cs * latVel) * best.nx + (-cs * state.speed - sn * latVel) * best.nz);
+        var mass = 1 / me.invMass, energy = into > 0 ? 0.5 * mass * into * into : 0;
+        var cost = energy && RC.buildingDamage.post(wall.porch, wall.post, energy,
+          { nx: best.nx, nz: best.nz });
+        if (cost) {
+          var kept = Math.sqrt(Math.max(0, 1 - cost / energy));
+          state.speed *= kept;
+          latVel *= kept;
+          crashDamage(drivenRoot(), into * (1 - kept));
+          if (RC.audio && RC.audio.crash) RC.audio.crash(clamp(into / CRASH_FULL_IMPACT, 0.2, 1));
+          continue;
+        }
+      }
       contacts.add(key);
       state.pos.x += best.nx * (best.pen + 0.001);
       state.pos.z += best.nz * (best.pen + 0.001);
