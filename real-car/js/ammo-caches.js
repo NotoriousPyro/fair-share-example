@@ -67,13 +67,20 @@ RC.ammoCaches = (function () {
   var shared = [];                   /* a LAN game: ids taken in it */
   var asked = 0, fullOf = null;
 
+  /* The places are saved with the game. What was emptied lasts only as long
+     as the rounds out of it do: a game opened again finds both as they were. */
+  var emptied = [], emptiedOf = null;
   function solo() {
     var data = RC.save.load();
     if (!data.ammoCaches) {
-      data.ammoCaches = { seed: 1 + Math.floor(Math.random() * 4294967294), taken: [] };
+      data.ammoCaches = { seed: 1 + Math.floor(Math.random() * 4294967294) };
       RC.save.save();
     }
-    return data.ammoCaches;
+    if (emptiedOf !== data.ammoCaches) {
+      emptiedOf = data.ammoCaches;
+      emptied = [];
+    }
+    return { seed: data.ammoCaches.seed, taken: emptied };
   }
 
   function taken(id) {
@@ -163,12 +170,17 @@ RC.ammoCaches = (function () {
 
   /* ---- taking one ---- */
 
+  /* in the middle of a sentence; SMG and TNT keep their capitals */
+  function plain(name) {
+    return /^[A-Z][a-z]/.test(name) ? name.charAt(0).toLowerCase() + name.slice(1) : name;
+  }
+
   function note(text) { if (RC.hud) RC.hud.flash(text); }
 
   function give(c) {
     var got = RC.weapons.addAmmo(c.kind, KINDS[c.kind].count);
     if (RC.audio && RC.audio.click) RC.audio.click();
-    note('Found ' + KINDS[c.kind].name.toLowerCase() + ': +' + got);
+    note('Found ' + plain(KINDS[c.kind].name) + ': +' + got);
   }
 
   /* the host's word, or a game of one's own: `who` has this one */
@@ -176,10 +188,7 @@ RC.ammoCaches = (function () {
     if (taken(id)) return;
     var c = caches.filter(function (o) { return o.id === id; })[0];
     if (RC.lan && RC.lan.id) shared.push(id);
-    else {
-      solo().taken.push(id);
-      RC.save.save();
-    }
+    else solo().taken.push(id);
     if (c && who === (RC.lan && RC.lan.id || 0)) give(c);
   }
 
@@ -191,7 +200,7 @@ RC.ammoCaches = (function () {
 
   function take(c) {
     if (!(RC.weapons.ammoRoom(c.kind) > 0)) {
-      if (fullOf !== c) note('No room for more ' + KINDS[c.kind].name.toLowerCase());
+      if (fullOf !== c) note('No room for more ' + plain(KINDS[c.kind].name));
       fullOf = c;
     } else if (!RC.lan || !RC.lan.id) claim(c.id, 0);
     else if (RC.lan.role === 'host') claim(c.id, RC.lan.id);

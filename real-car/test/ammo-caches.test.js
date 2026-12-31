@@ -8,8 +8,8 @@ const vm = require('node:vm');
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
 /* one machine of a game, with the real three.js and module */
-function machine(id, role, wire) {
-  const on = {}, got = [], save = {};
+function machine(id, role, wire, save = {}) {
+  const on = {}, got = [];
   const at = { x: 0, y: 0, z: 0 };
   const context = vm.createContext({
     performance: { now: () => 5000 },
@@ -49,7 +49,7 @@ test('each game hides them elsewhere, friends see the same ones', () => {
   }
 });
 
-test('walking onto one takes it for good, until a new game', () => {
+test('walking onto one empties it, until a new game or the page is opened again', () => {
   const one = machine(0, null, []);
   one.frame();
   const c = one.caches.list()[0];
@@ -57,7 +57,15 @@ test('walking onto one takes it for good, until a new game', () => {
   one.frame();
   one.frame();
   assert.deepStrictEqual(one.got, [[c.kind, one.caches.KINDS[c.kind].count]]);
-  assert.deepStrictEqual(Array.from(one.save.ammoCaches.taken), [c.id]);
+  assert.strictEqual(one.caches.list()[0].taken, true);
+  /* the rounds are not saved, so the next visit finds the can full again */
+  const later = machine(0, null, [], one.save);
+  later.frame();
+  assert.strictEqual(JSON.stringify(later.caches.list()[0]), JSON.stringify({ ...c, taken: false }));
+  delete one.save.ammoCaches;                       /* New game */
+  Object.assign(one.at, { x: 0, z: 0 });
+  one.frame();
+  assert.ok(one.caches.list().every(o => !o.taken));
 });
 
 test('in a LAN game the host gives each cache to one player only', () => {
