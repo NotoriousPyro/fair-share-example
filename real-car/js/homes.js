@@ -113,6 +113,7 @@ RC.homes = (function () {
         inside.rotation.copy(home.shell.rotation);
         home.shell.parent.add(inside);
         inside.updateMatrixWorld(true);
+        if (RC.lanMotion) RC.lanMotion.restore(home, 0, inside);
         return;   /* open with basic lighting before starting the bake */
       }
     } while (performance.now() < end);
@@ -133,7 +134,7 @@ RC.homes = (function () {
      is open; far off, an open door shuts behind him. */
   function release(next) {
     var held = list.filter(function (h) {
-      return h.inside && !h.job && h !== next && h !== active && h !== waiting &&
+      return h.inside && !h.job && !(RC.lanMotion && RC.lanMotion.occupied(h)) && h !== next && h !== active && h !== waiting &&
         (door(h).angle < 0.001 || h.shell.position.distanceTo(next.shell.position) > 40);
     });
     var at = next.shell.position;
@@ -192,6 +193,7 @@ RC.homes = (function () {
     }
     s.home.stuck = null;
     d.angle = next;
+    if (RC.lanMotion) RC.lanMotion.door(s.home, null, next / d.maxAngle);
     if (t < 1) return;
     swing = null;
     if (!s.to) sound('doorClose');
@@ -365,6 +367,7 @@ RC.homes = (function () {
         home.inside.add(made);
         made.updateMatrixWorld(true);
         home.upper.push(made);
+      if (RC.lanMotion) RC.lanMotion.restore(home, home.upper.length - 1, made);
       }
     }
     if (!home.upper) return;
@@ -559,6 +562,33 @@ RC.homes = (function () {
     if (!active) reset();
   }
 
+  /* Share the same collision and stair rules with a remote walker. The
+     local player's current room and flight must survive every guest step. */
+  function remoteStep(w, from, pos) {
+    var near = nearest(from.x, from.z, 12);
+    if (near && !near.inside && (!preparing || preparing === near || preparing.inside)) prepare(near);
+    var saved = [active, walking, flight, storey, climbZ];
+    try {
+      active = locate(from.x, from.z);
+      walking = active && active === w.room ? active : null;
+      flight = walking ? w.flight : -1;
+      storey = walking ? w.storey : 0;
+      climbZ = walking ? w.climbZ : 0;
+      RC.player.stopAtWalls(from, pos);
+      var remote = walking;
+      w.room = active;
+      w.flight = flight;
+      w.storey = storey;
+      w.climbZ = climbZ;
+      var floor = floorAt(pos.x, pos.z);
+      return floor === null ? RC.car.groundHeight(pos.x, pos.z) : floor;
+    } finally {
+      active = saved[0]; walking = saved[1]; flight = saved[2]; storey = saved[3]; climbZ = saved[4];
+      if (remote && remote !== walking) storeys(remote);
+      if (walking) storeys(walking);
+    }
+  }
+
   function floorAt(x, z) {
     if (active) {
       if (upstairs(active)) {
@@ -742,6 +772,7 @@ RC.homes = (function () {
   }
 
   return {
+    remoteStep: remoteStep,
     add: add, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
     data: data, height: height, ceiling: ceiling, stairView: stairView,
     upstairs: function () { return !!active && upstairs(active); },

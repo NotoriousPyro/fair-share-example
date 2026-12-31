@@ -2004,6 +2004,8 @@ RC.player = (function () {
 
   return {
     init: init,
+    stopAtWalls: stopAtWalls,
+    runSpeed: RUN_SPEED,
     makeContactShadow: makeContactShadow,
     lightFigure: lightFigure,
     sumLamps: sumLamps,
