@@ -3136,6 +3136,8 @@ RC.police = (function () {
   /* Risk analysis read-out: true while the player counts as an active
      threat. No arrest attempt may start while this holds. */
   function threatActive() { return time < threatUntil; }
+  /* a gun seen pointed at them is remembered like a shot */
+  function threaten() { threatUntil = time + THREAT_SECONDS; }
 
   function releaseStop(officerPos, officerYaw) {
     arrestHoldUntil = time + ARREST_HOLD;
@@ -4177,6 +4179,7 @@ RC.police = (function () {
     wantedOf: wantedOf, forget: forget, mirrorRoadblocks: mirrorRoadblocks,
     stars: function () { return wantedOf(1); },
     threatActive: threatActive,
+    threaten: threaten,
     layDown: layDown,
     playerSiren: playerSiren, playerSirenSource: playerSirenSource,
     togglePlayerSiren: togglePlayerSiren,

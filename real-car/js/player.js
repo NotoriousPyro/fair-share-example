@@ -711,7 +711,7 @@ RC.player = (function () {
   }
 
   function act() {
-    if (RC.vehicleEntry.active || RC.arrest.active && !atFreeCruiser()) return;
+    if (RC.vehicleEntry.active || RC.arrest.holding && !atFreeCruiser()) return;
     var a = action();
     if (!a) return;
     if (a.run !== enter && a.run !== exit) return a.run();

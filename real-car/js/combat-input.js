@@ -6,7 +6,7 @@ RC.combatInput = (function () {
   'use strict';
 
   var fists = false, guard = false, pending = null;
-  var bar, stance, choice, revision = 0;
+  var bar, stance, choice, revision = 0, attackedAt = -Infinity;
 
   function onFoot() { return RC.player.state.mode === 'foot'; }
 
@@ -93,7 +93,11 @@ RC.combatInput = (function () {
 
   return {
     init: init, sync: sync, clear: clear, available: available, consume: consume,
-    attack: function (action) { if (!pending) pending = action; },
+    attack: function (action) {
+      if (!pending) pending = action;
+      attackedAt = performance.now();
+    },
+    get attackAge() { return performance.now() - attackedAt; },
     get unarmed() { return fists && onFoot(); },
     get guarding() { return guard; },
     get revision() { return revision; }
