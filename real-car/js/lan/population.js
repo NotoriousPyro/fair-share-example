@@ -14,6 +14,7 @@ RC.lanPopulation = (function () {
 
   var PERIOD = 0.1, ROWS = 9, NEAR_CARS = 180, NEAR_PEOPLE = 110;
   var TYPES = ['sedan', 'van', 'ambulance', 'firetruck', 'cruiser'];
+  var MOODS = ['', 'investigate', 'chase', 'search'], VIEW = 53;
   var elapsed = 0, tick = 0, serial = 0, incoming = null, town = null, trail = {};
   var walkersSeen = {};
 
@@ -49,7 +50,7 @@ RC.lanPopulation = (function () {
       t.x = w.x; t.z = w.z; t.at = now;
     }
     t.pos.set(w.x, w.y, w.z);
-    return { pos: t.pos, speed: t.speed, heading: w.h };
+    return { pos: t.pos, speed: t.speed, heading: w.h, foot: !!w.m, crouch: !!(w.pose & 2) };
   }
 
   function busted(seat) { RC.lan.send('busted', 1, seat); }
@@ -93,25 +94,29 @@ RC.lanPopulation = (function () {
           (w.down ? 1 : 0) | (w.officer ? 2 : 0)]);
       }
     });
+    var stars = RC.police.wantedOf(to);
+    var mood = Math.max(0, MOODS.indexOf(RC.police.mood(to)));
+    var views = stars ? RC.policeRadar.share(at, NEAR_CARS, RC.police.response().seat === to) : [];
     var parts = [];
-    [cars, blocks, people].forEach(function (rows, kind) {
+    [cars, blocks, people, views].forEach(function (rows, kind) {
       for (var i = 0; i < rows.length; i += ROWS) parts.push([kind, rows.slice(i, i + ROWS)]);
     });
-    var stars = RC.police.wantedOf(to);
     if (!parts.length) parts.push([0, []]);
     parts.forEach(function (p, i) {
-      RC.lan.send('town', [tick, i, parts.length, stars, p[0], p[1]], to);
+      RC.lan.send('town', [tick, i, parts.length, stars, p[0], p[1], mood], to);
     });
   }
 
   /* ---- guest ---- */
 
   function valid(d) {
-    var ok = Array.isArray(d) && d.length === 6 && [0, 1, 2, 3, 4].every(function (i) {
+    var ok = Array.isArray(d) && d.length === 7 && [0, 1, 2, 3, 4, 6].every(function (i) {
       return Number.isSafeInteger(d[i]) && d[i] >= 0;
-    }) && d[2] <= 40 && d[1] < d[2] && d[4] <= 2 && Array.isArray(d[5]) && d[5].length <= ROWS &&
+    }) && d[2] <= 40 && d[1] < d[2] && d[4] <= 3 && d[6] < MOODS.length && Array.isArray(d[5]) && d[5].length <= ROWS &&
       d[5].every(function (r) {
-        return Array.isArray(r) && r.length === (d[4] === 2 ? 6 : 7) && r.every(function (v, i) {
+        var long = d[4] === 3 ? Array.isArray(r) && r.length >= 3 && r.length <= VIEW && r.length % 2 === 1 :
+          Array.isArray(r) && r.length === (d[4] === 2 ? 6 : 7);
+        return long && r.every(function (v, i) {
           if (d[4] === 2 && i === 1) return typeof v === 'string' && v.length <= 24;
           return Number.isInteger(v) && Math.abs(v) <= 1e9;
         });
@@ -121,7 +126,7 @@ RC.lanPopulation = (function () {
 
   function receive(d) {
     if (!guest()) return;
-    if (!incoming || incoming.tick !== d[0]) incoming = { tick: d[0], got: 0, rows: [[], [], []] };
+    if (!incoming || incoming.tick !== d[0]) incoming = { tick: d[0], got: 0, rows: [[], [], [], []] };
     incoming.rows[d[4]] = incoming.rows[d[4]].concat(d[5]);
     if (++incoming.got !== d[2]) return;
     function car(r) {
@@ -135,6 +140,7 @@ RC.lanPopulation = (function () {
           down: !!(r[5] & 1), officer: !!(r[5] & 2) };
       }) };
     RC.police.state.wanted = RC.wantedLevels.clamp(d[3]);
+    RC.policeRadar.remote(incoming.rows[3], MOODS[d[6]]);
   }
 
   /* one step of the drawn town towards what the host last said */
@@ -166,6 +172,7 @@ RC.lanPopulation = (function () {
   function clear() {
     incoming = town = null;
     trail = {};
+    RC.policeRadar.remote([], '');
     RC.traffic.reset();
     RC.pedestrians.reset();
     RC.police.reset();

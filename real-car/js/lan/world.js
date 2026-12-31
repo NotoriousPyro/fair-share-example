@@ -71,6 +71,7 @@ RC.lanWorld = (function () {
     var f = figure(), root = f.root, rig = f.rig;
     /* the camera looks past him, a bullet stops at him */
     root.userData.weaponTarget = 'person';
+    root.userData.lanSeat = id;          /* the host judges what hits him */
     var label = tag(id), shadow = RC.player.makeContactShadow(0.9);
     root.visible = label.visible = shadow.visible = false;
     RC.core.scene.add(root, label, shadow);
@@ -108,7 +109,8 @@ RC.lanWorld = (function () {
     if (!p.m) return;
     a.fight.restore();
     if (a.fall) {
-      if (RC.player.fallOn(a.fall, dt)) {
+      /* the dead stay down: stop short of getting up */
+      if (RC.player.fallOn(a.fall, a.dead ? Math.min(dt, Math.max(0, 1.3 - a.fall.t)) : dt)) {
         var floor = RC.car.groundHeight(p.x, p.z);
         a.crouch.restore();
         RC.player.layFall(a.fall, a.root, a.rig, p.x, floor, p.z);
@@ -142,6 +144,7 @@ RC.lanWorld = (function () {
     var state = RC.app.getState();
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
     if (state === 'play') { RC.lanPopulation.update(dt); RC.lanFoot.update(dt); }
+    if (state !== 'menu' && state !== 'intro') RC.lanCombat.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanAircraft.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
@@ -167,6 +170,7 @@ RC.lanWorld = (function () {
     RC.lanState.init();
     RC.lanVehicles.init();
     RC.lanFoot.init();
+    RC.lanCombat.init();
     RC.lanAircraft.init();
     RC.ammoCaches.init();
     lan.on('leave', remove);

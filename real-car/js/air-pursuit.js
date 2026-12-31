@@ -71,7 +71,9 @@ RC.airPursuit = (function () {
     if (dt <= 0 || (RC.lanPopulation && RC.lanPopulation.guest())) return;
     clock += dt;
     wait = Math.max(0, wait - dt);
-    var response = RC.police.response(), aloft = RC.flight.active();
+    var response = RC.police.response();
+    /* its own pilot's flying says nothing about a friend on the run */
+    var aloft = RC.flight.active() && !(response.seat > 1);
     var at = aloft ? RC.player.state.pos : response.lastSeen;
     if (response.air && !unit && !wait) come(at);
     if (!unit) return;

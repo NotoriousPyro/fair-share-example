@@ -16,6 +16,7 @@ RC.policeRadar = (function () {
   var LOST = 700;        /* ms out of every view before it counts as lost */
   var NEAR = 320;        /* m: no view further off is cast */
   var views = new WeakMap(), seen = false, lastSeenAt = -Infinity;
+  var told = { mood: '', views: [] };   /* what a guest has from the host */
 
   /* fill, edge: looking for him; sees him; not yet seen */
   var COLOURS = {
@@ -24,6 +25,8 @@ RC.policeRadar = (function () {
     investigate: ['rgba(90,170,255,0.26)', 'rgba(140,200,255,0.85)']
   };
 
+  function guest() { return !!(RC.lanPopulation && RC.lanPopulation.guest()); }
+
   function phase() {
     var police = RC.police;
     if (!police || !police.state.wanted) {
@@ -31,7 +34,11 @@ RC.policeRadar = (function () {
       return '';
     }
     /* a guest has the host's stars but casts no rays of its own */
-    if (RC.lanPopulation && RC.lanPopulation.guest()) return 'chase';
+    if (guest()) return told.mood || 'investigate';
+    /* with friends, the force may be after one of them */
+    if (RC.lan && RC.lan.role === 'host') {
+      return RC.arrest && RC.arrest.active ? 'chase' : police.mood(1);
+    }
     var now = performance.now();
     if ((RC.policeSight.visible && !police.state.searching) || (RC.arrest && RC.arrest.active)) {
       seen = true;
@@ -80,7 +87,72 @@ RC.policeRadar = (function () {
     ctx.stroke();
   }
 
+  function distanceTo(at, x, z) { return Math.hypot(x - at.x, z - at.z); }
+
+  /* The host: the views round a friend, for his maps. Rows of decimetres,
+     [flags, eye x, eye z, outline x, z, ...]; flags 1 sees him, 2 the
+     helicopter's light, which has only its place. */
+  function share(at, far, chased) {
+    var sight = RC.policeSight, rows = [];
+    refresh(sight.cones, at, performance.now());
+    function dm(v) { return Math.round(v * 10); }
+    sight.cones.forEach(function (c) {
+      var flags = chased && c.visible ? 1 : 0;
+      if (c.unit && c.unit.air) {
+        if (c.unit.aim) rows.push([flags | 2, dm(c.unit.aim.x), dm(c.unit.aim.z)]);
+        return;
+      }
+      var view = views.get(c);
+      if (!view || distanceTo(at, view.eye.x, view.eye.z) > far) return;
+      var row = [flags, dm(view.eye.x), dm(view.eye.z)];
+      view.arc.forEach(function (p, i) {
+        if (i % 3 === 0 || i === view.arc.length - 1) row.push(dm(p.x), dm(p.z));
+      });
+      rows.push(row);
+    });
+    return rows;
+  }
+
+  /* a guest: what the host last sent */
+  function remote(rows, mood) {
+    told = { mood: mood, views: rows.map(function (r) {
+      var arc = [];
+      for (var i = 3; i + 1 < r.length; i += 2) arc.push({ x: r[i] / 10, z: r[i + 1] / 10 });
+      return { visible: !!(r[0] & 1), air: !!(r[0] & 2), eye: { x: r[1] / 10, z: r[2] / 10 }, arc: arc };
+    }) };
+  }
+
+  function paint(ctx, project, view, visible, mood) {
+    var eye = view && project(view.eye);
+    if (!eye) return;
+    ctx.beginPath();
+    ctx.moveTo(eye.x, eye.y);
+    view.arc.forEach(function (p) {
+      var q = project(p);
+      if (q) ctx.lineTo(q.x, q.y);
+    });
+    ctx.closePath();
+    var colours = COLOURS[visible ? 'chase' : mood === 'chase' ? 'search' : mood];
+    ctx.fillStyle = colours[0];
+    ctx.strokeStyle = colours[1];
+    ctx.fill();
+    ctx.stroke();
+  }
+
   function draw(ctx, project) {
+    if (guest()) {
+      if (!told.views.length) return;
+      var theirs = phase() || 'investigate';
+      ctx.save();
+      ctx.lineWidth = 1;
+      ctx.lineJoin = 'round';
+      told.views.forEach(function (v) {
+        if (v.air) return spot(ctx, project(v.eye), v.visible, theirs);
+        paint(ctx, project, v, v.visible, theirs);
+      });
+      ctx.restore();
+      return;
+    }
     var sight = RC.policeSight;
     if (!sight || !sight.cones.length) return;
     var ps = RC.player && RC.player.state;
@@ -90,25 +162,15 @@ RC.policeRadar = (function () {
     ctx.save();
     ctx.lineWidth = 1;
     ctx.lineJoin = 'round';
+    /* with friends the one in view may be a friend, not the player here */
+    var mine = !(RC.lan && RC.lan.role === 'host' && RC.police.response().seat > 1);
     sight.cones.forEach(function (c) {
-      if (c.unit && c.unit.air) return spot(ctx, project(c.unit.aim), c.visible, mood);
-      var view = views.get(c), eye = view && project(view.eye);
-      if (!eye) return;
-      ctx.beginPath();
-      ctx.moveTo(eye.x, eye.y);
-      view.arc.forEach(function (p) {
-        var q = project(p);
-        if (q) ctx.lineTo(q.x, q.y);
-      });
-      ctx.closePath();
-      var colours = COLOURS[c.visible ? 'chase' : mood === 'chase' ? 'search' : mood];
-      ctx.fillStyle = colours[0];
-      ctx.strokeStyle = colours[1];
-      ctx.fill();
-      ctx.stroke();
+      var visible = mine && c.visible;
+      if (c.unit && c.unit.air) return spot(ctx, project(c.unit.aim), visible, mood);
+      paint(ctx, project, views.get(c), visible, mood);
     });
     ctx.restore();
   }
 
-  return { phase: phase, draw: draw };
+  return { phase: phase, draw: draw, share: share, remote: remote };
 })();
