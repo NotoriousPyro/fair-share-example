@@ -27,6 +27,7 @@ function game() {
     carFirefx: { explode: () => ({ group: {} }), remove() {} },
     audio: { explosion() {} },
     hud: { flash() {} },
+    lanNames: { of: id => 'Player ' + id },
     app: { getState: () => 'play', die: at => { dead = at; } }
   };
   const context = { window: { RC, addEventListener: (t, f) => { listen[t] = f; } }, RC,
