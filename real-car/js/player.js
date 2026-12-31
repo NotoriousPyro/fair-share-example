@@ -1526,26 +1526,6 @@ RC.player = (function () {
     basePose = null;
   }
 
-  /* Solve in spine space. The elbow hangs below and slightly outside
-     the shoulder-to-palm line. Leave a little bend even at full reach. */
-  function reachGrip(arm, elbow, palm, target, side, weight) {
-    var upper = elbow.position, lower = palm.clone().sub(upper);
-    var axis = target.clone().sub(arm.position);
-    var a = upper.length(), b = lower.length();
-    var d = clamp(axis.length(), Math.abs(a - b) + 0.08, a + b - 0.015);
-    axis.normalize();
-    var along = (a * a + d * d - b * b) / (2 * d);
-    var bend = new THREE.Vector3(side * 0.36, -1, 0);
-    bend.addScaledVector(axis, -bend.dot(axis)).normalize();
-    var joint = bend.multiplyScalar(Math.sqrt(Math.max(0, a * a - along * along)))
-      .addScaledVector(axis, along);
-    var fore = axis.multiplyScalar(d).sub(joint);
-    var shoulder = new THREE.Quaternion().setFromUnitVectors(upper.clone().normalize(), joint.normalize());
-    var forearm = new THREE.Quaternion().setFromUnitVectors(lower.normalize(), fore.normalize());
-    arm.quaternion.slerp(shoulder, weight);
-    elbow.quaternion.slerp(shoulder.invert().multiply(forearm), weight);
-  }
-
   function poseGrip(dt) {
     var armed = RC.weapons && RC.weapons.state.equipped && !RC.combatInput.unarmed;
     if (rig.pistol) rig.pistol.visible = !!armed;
@@ -1590,8 +1570,8 @@ RC.player = (function () {
       var support = new THREE.Vector3(-0.055, -0.028, 0.008).applyQuaternion(aim).add(grip);
       var left = rig.palmR.clone();
       left.x *= -1;
-      reachGrip(rig.armL, rig.elbowL, left, support, -1, blend);
-      reachGrip(rig.armR, rig.elbowR, rig.palmR, grip, 1, blend);
+      RC.models.characters.reachGrip(rig.armL, rig.elbowL, left, support, -1, blend);
+      RC.models.characters.reachGrip(rig.armR, rig.elbowR, rig.palmR, grip, 1, blend);
       var wrist = rig.armR.quaternion.clone().multiply(rig.elbowR.quaternion).invert().multiply(aim);
       gun.quaternion.slerp(wrist, blend);
     }
