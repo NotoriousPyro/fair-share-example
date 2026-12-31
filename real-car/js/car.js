@@ -118,8 +118,16 @@ RC.car = (function () {
     bodyRoll: 4
   };
 
-  var REVERSE_ACCEL_FACTOR = 0.4;   /* of curve(0) */
-  var MAX_REVERSE = 6;              /* m/s */
+  /* Reverse gear by weight: [up to kg, pull m/s^2, top m/s]. A motorbike
+     has none and is only paddled back. */
+  var REVERSE = [
+    [500, 0.8, 1.5],                /* motorbike */
+    [1800, 2.4, 9],                 /* cars */
+    [3500, 1.9, 7.5],               /* police cruiser, van */
+    [8000, 1.5, 6],                 /* ambulance */
+    [Infinity, 1.1, 4.5]            /* fire engine */
+  ];
+  var REVERSE_PAUSE = 0.35;         /* s held at a stop until it selects R */
   var IDLE_RPM = 700;
   var REDLINE_RPM = 6500;
   var physics = RC.data.physicsTuning;
@@ -180,6 +188,7 @@ RC.car = (function () {
   var tyres = RC.tyreForces.create();
   var tyreCar = null, wheelbase, tyreRadius, mass, chassis;
   var brakeHeld = false, reversing = false;
+  var stopHeld = 0, shunted = false;    /* of the brake press going on */
   var latVel = 0;               /* lateral slide velocity, m/s, + = right */
   var canTip = false, sideGround = null;  /* js/vehicle-roll.js */
   var sliding = false;          /* rear tyres sliding */
@@ -3185,7 +3194,8 @@ RC.car = (function () {
   function resetTyres(mesh) {
     var left = tyreCar;
     tyres.reset();
-    brakeHeld = reversing = false;
+    brakeHeld = reversing = shunted = false;
+    stopHeld = 0;
     turning = latVel = wheelAngle = 0;
     if (chassis) {
       chassis.rotation.set(0, 0, 0);
@@ -3252,6 +3262,7 @@ RC.car = (function () {
     var brake = input.brake ? 1 : 0;
     state.steer = steer;
     state.throttle = throttle;
+    var hitLast = state.contact;
     state.contact = false;
 
     /* Controls core.js input.state() does not produce are polled from
@@ -3298,11 +3309,21 @@ RC.car = (function () {
     var high = tuning.steerHighSpeed / DEFAULTS.steerHighSpeed;
     var handling = low + (high - low) * clamp(Math.abs(v) / tuning.maxSpeed, 0, 1);
     mu *= handling;
-    /* Down/S and the touch pedal share a latch. A stop cannot roll
-       straight into reverse while the same press is still held. */
-    if (!brake || throttle || handbrake) reversing = false;
-    else if (!brakeHeld) reversing = Math.hypot(v, latVel) < 0.05;
+    /* Down/S and the touch pedal share a latch. Pressed at rest it backs
+       at once; held after braking to a stop, after a short pause. A crash
+       during the press keeps the brakes on until it is pressed again. */
+    var still = Math.hypot(v, latVel) < 0.05;
+    if (!brake || throttle || handbrake) {
+      reversing = shunted = false;
+      stopHeld = 0;
+    } else if (!brakeHeld) reversing = still;
+    else if (!reversing) {
+      shunted = shunted || hitLast;
+      stopHeld = still && !shunted ? stopHeld + dt : 0;
+      reversing = stopHeld >= REVERSE_PAUSE;
+    }
     brakeHeld = brake;
+    var back = REVERSE.find(function (r) { return mass <= r[0]; });
     var braking = brake && !reversing;
     /* Heavier vehicles have larger brakes and engines, but less force
        per kg. The bike already supplies its own acceleration curve. */
@@ -3310,11 +3331,14 @@ RC.car = (function () {
     var drive = 0;
     if (!braking && !handbrake) {
       if (throttle) drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale;
-      else if (reversing) drive = -tuning.accelCurve[0][1] * REVERSE_ACCEL_FACTOR;
+      else if (reversing) drive = -back[1];
     }
 
     var absV = Math.abs(v), rack = physics.steering;
-    var target = steer * Math.min(rack.maxAngleDeg, handling * interpolate(rack.angleBySpeed, absV));
+    /* Led by its unsteered end a car turns ever sharper with speed, so
+       the lock comes off early in reverse. Parking speed keeps it all. */
+    var lockV = v < 0 ? absV + 0.5 * Math.max(0, absV - 3) : absV;
+    var target = steer * Math.min(rack.maxAngleDeg, handling * interpolate(rack.angleBySpeed, lockV));
     /* Unwind promptly on release or reversal. At highway speeds keep
        enough travel time for a tap to give only a fraction of lock. */
     var rate = rack.maxRateDegPerSec * handling;
@@ -3355,7 +3379,7 @@ RC.car = (function () {
     latVel = motion.lateral;
     /* The reverse limiter belongs to the gearbox. It must not erase
        momentum when a hit spins the car backwards at road speed. */
-    v = state.speed = clamp(motion.speed, reversing ? -MAX_REVERSE : -tuning.maxSpeed, tuning.maxSpeed);
+    v = state.speed = clamp(motion.speed, reversing ? -back[2] : -tuning.maxSpeed, tuning.maxSpeed);
     var sinH = Math.sin(state.heading + yaw), cosH = Math.cos(state.heading + yaw);
     sliding = Math.abs(motion.rear.slipAngle) > 0.15 || Math.abs(motion.rear.slip) > 0.25;
 
@@ -3454,7 +3478,8 @@ RC.car = (function () {
     /* automatic gearbox with hysteresis */
     var gears = tuning.gears;
     var gear = state.gear;
-    while (gear < gears.length && absV > gears[gear - 1].upAt) gear++;
+    if (state.speed < -0.2) gear = 1;      /* one reverse gear */
+    else while (gear < gears.length && absV > gears[gear - 1].upAt) gear++;
     while (gear > 1 && absV < gears[gear - 2].upAt - 2) gear--;
     state.gear = gear;
 
