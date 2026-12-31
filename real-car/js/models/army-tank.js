@@ -485,6 +485,8 @@ RC.models.armyTank = (function () {
       var yaw = Math.atan2(-mark.x, -mark.z);
       var off = Math.atan2(Math.sin(yaw - turret.rotation.y), Math.cos(yaw - turret.rotation.y));
       turret.rotation.y += clamp(off, -0.7 * dt, 0.7 * dt);
+      /* kept within half a turn: after a full one it still knows which way is aft */
+      turret.rotation.y = Math.atan2(Math.sin(turret.rotation.y), Math.cos(turret.rotation.y));
       var rise = Math.atan2(mark.y - barrel.position.y, Math.max(0.1, Math.hypot(mark.x, mark.z) + barrel.position.z));
       /* low over the engine deck the gun cannot go */
       var floor = Math.abs(turret.rotation.y) > 2.2 ? 0.02 : -0.14;
