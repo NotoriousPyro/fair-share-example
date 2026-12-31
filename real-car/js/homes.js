@@ -72,10 +72,10 @@ RC.homes = (function () {
 
   function nearest(x, z, far) {
     for (var i = 0; i < list.length; i++) {
-      var home = list[i], p = home.shell.position;
-      if (Math.abs(p.x - x) >= far || Math.abs(p.z - z) >= far) continue;
       /* a home that has partly come down has no door or rooms left to use */
-      if (!RC.buildingDamage || !RC.buildingDamage.fallen(home.shell)) return home;
+      if (RC.buildingDamage && RC.buildingDamage.fallen(list[i].shell)) continue;
+      var p = list[i].shell.position;
+      if (Math.abs(p.x - x) < far && Math.abs(p.z - z) < far) return list[i];
     }
     return null;
   }
@@ -760,13 +760,11 @@ RC.homes = (function () {
   function streetRooms(pos) {
     var nearby = [];
     list.forEach(function (h) {
-      var limit = h.near ? 42 : 38;
-      var d2 = pos ? h.shell.position.distanceToSquared(pos) : Infinity;
-      h.distanceSquared = d2;
+      var d = pos ? h.shell.position.distanceTo(pos) : Infinity;
+      h.distance = d;
+      h.priority = d - (h.near ? 4 : 0);
       h.near = false;
-      if (d2 >= limit * limit || (RC.buildingDamage && RC.buildingDamage.fallen(h.shell))) return;
-      h.priority = Math.sqrt(d2) - (limit - 38);
-      nearby.push(h);
+      if (h.priority < 38 && !(RC.buildingDamage && RC.buildingDamage.fallen(h.shell))) nearby.push(h);
     });
     nearby.sort(function (a, b) { return a.priority - b.priority; });
     nearby.length = Math.min(nearby.length, STREET);
@@ -806,7 +804,7 @@ RC.homes = (function () {
     list.forEach(function (h) {
       var down = !!RC.buildingDamage && RC.buildingDamage.fallen(h.shell);
       var furnished = !down && !!h.inside &&
-        (h === active || h.near || (door(h).angle > 0.001 && h.distanceSquared < 60 * 60));
+        (h === active || h.near || (door(h).angle > 0.001 && h.distance < 60));
       if (h.inside) h.inside.visible = furnished;
       if (furnished) sightlines(h);
       if (h.shell.userData.rooms) h.shell.userData.rooms(
