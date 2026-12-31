@@ -169,11 +169,15 @@ RC.traffic = (function () {
   var VAN_PART_NAME = /^(body|contact-shadow|wheel-(front|back)-(left|right))$/;
   var SEDAN_PART_NAME = /^(body|body-paint|contact-shadow|wheel-(front|back)-(left|right))$/;
 
-  /* Physical road checks see active vehicles and retained wrecks. Dead
+  /* Physical road checks see active vehicles, retained wrecks and cars
+     without a driver. Dead
      AI entries are ignored; a wreck stays solid after its AI is retired. */
-  function roadCount() { return vehicles.length + wrecks.length; }
+  var standing = [];           /* cars without a driver, refreshed each update */
+  function roadCount() { return vehicles.length + wrecks.length + standing.length; }
   function roadAt(i) {
-    return i < vehicles.length ? vehicles[i] : wrecks[i - vehicles.length];
+    if (i < vehicles.length) return vehicles[i];
+    i -= vehicles.length;
+    return i < wrecks.length ? wrecks[i] : standing[i - wrecks.length];
   }
   /* People lying on the road, seen as something to drive round. */
   function lying() {
@@ -669,7 +673,7 @@ RC.traffic = (function () {
     var mesh = v.mesh;
     var cls = v.directPursuit && v.directRoadClass ? v.directRoadClass : v.edge.class;
     var halfWidth = widthOf(cls) / 2;
-    var near = v.directPursuit ?
+    var near = v.skid ? true : v.directPursuit ?
       (typeof v.directRoadDist === 'number' &&
        v.directRoadDist > halfWidth - 2.5 && v.directRoadDist < halfWidth + 2.5) :
       ((cls === 'street' || cls === 'arterial') &&
@@ -1435,6 +1439,46 @@ RC.traffic = (function () {
     return true;
   }
 
+  /* The tyres have caught a car after a crash. Its driver goes on from
+     where it came to stand, along the road that lies nearest to its nose:
+     the place, the offset and the turned nose all stay as they are. */
+  function recover(v) {
+    var h = v.mesh.rotation.y, best = null;
+    edges.forEach(function (e) {
+      var poly = polylines[edgeKey(e.a, e.b)];
+      if (!poly) return;
+      for (var dir = 1; dir >= (e.oneWay ? 1 : -1); dir -= 2) {
+        var at = projectOnPoly(poly, v.x, v.z, dir);
+        if (at.dist > 40) return;
+        var s = samplePoly(poly, dir > 0 ? at.d : poly.len - at.d);
+        var road = Math.atan2(-s.fx * dir, -s.fz * dir), yaw = angDiff(road - h);
+        var same = e === v.edge && dir === v.dir;
+        var cost = Math.max(0, at.dist - widthOf(e.class) / 2) + Math.abs(yaw) * 2 +
+          (same ? 0 : dispatched(v) ? 6 : 1.5) + (e.class === 'ramp' && !same ? 4 : 0) +
+          /* past the end of this road */
+          Math.abs((v.x - s.x) * s.fx + (v.z - s.z) * s.fz) * 6 +
+          (poly.len - at.d < TURN_LEAD + 3 ? 4 : 0);
+        if (!best || cost < best.cost) {
+          best = { cost: cost, edge: e, dir: dir, d: at.d, yaw: yaw, circle: poly.circle,
+            side: (v.x - s.x) * -s.fz * dir + (v.z - s.z) * s.fx * dir };
+        }
+      }
+    });
+    if (!best) { v.dead = true; return; }
+    v.edge = best.edge;
+    v.dir = best.dir;
+    v.progress = best.d;
+    v.turn = null;
+    v.swerve = best.side - (best.circle ? 0 : LANE);
+    v.swerveTarget = 0;
+    v.overtake = v.wreckPass = null;
+    v.wreckReturn = false;
+    v.knockYaw = 0;
+    v.steerYaw = best.yaw;
+    v.steerBack = true;
+    placeVehicle(v);
+  }
+
   /* A crash left this car across the road: drive it round on a 5 m
      circle until its nose is near the lane again. It waits while the
      player stands before it. With no room to drive it shuffles round. */
@@ -1471,20 +1515,24 @@ RC.traffic = (function () {
        below every frame, so it returns to the lane when clear) */
     /* A car skidding after a crash is moved by RC.car: nobody drives it
        until its tyres have caught it, and then it steers back. */
-    var across = !v.skid && v.steerBack && Math.abs(v.steerYaw || 0) > 0.42;
-    if ((v.skid || across) && !(v.turn ? v.turn.u >= 1 :
+    if (v.skid) {
+      v.swerveTarget = v.nosePace = v.backWait = 0;
+      spinWheels(v, dt);
+      return;
+    }
+    var across = v.steerBack && Math.abs(v.steerYaw || 0) > 0.42;
+    if (across && !(v.turn ? v.turn.u >= 1 :
       v.progress >= poly.len - Math.min(turnLead(v, endNode), poly.len / 2))) {
       v.swerveTarget = 0;
-      if (across) turnBack(v, dt);
-      else v.nosePace = v.backWait = 0;
+      turnBack(v, dt);
       if (!placeVehicle(v)) v.dead = true;
       spinWheels(v, dt);
       return;
     }
-    var swTarget = v.skid ? v.swerve : v.swerveTarget || 0;
+    var swTarget = v.swerveTarget || 0;
     if (v.steerBack && !v.steerYaw && Math.abs(v.swerve - swTarget) < 0.02) v.steerBack = false;
     var swRate = 2.5 * dt;
-    if (sirenResponse(v) || v.steerYaw || (v.steerBack && !v.skid)) steerSwerve(v, swTarget, dt);
+    if (sirenResponse(v) || v.steerYaw || v.steerBack) steerSwerve(v, swTarget, dt);
     else if (v.swerve < swTarget) v.swerve = Math.min(swTarget, v.swerve + swRate);
     else if (v.swerve > swTarget) v.swerve = Math.max(swTarget, v.swerve - swRate);
     v.swerveTarget = 0;
@@ -3177,6 +3225,7 @@ RC.traffic = (function () {
     if (!graph) buildGraphData();
     if (!graph) return;
     var i;
+    standing = RC.car && RC.car.standing ? RC.car.standing() : [];
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
         updateVehicle(vehicles[i], dt);
@@ -3223,6 +3272,7 @@ RC.traffic = (function () {
     spawnEmergency: spawnEmergency,
     finishDirectVehicle: finishDirectVehicle,
     redirectTurn: redirectTurn,
+    recover: recover,
     dentRear: dentRear,
     removeVehicle: removeVehicle
   };
