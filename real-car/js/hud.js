@@ -505,7 +505,7 @@ RC.hud = (function () {
 
   function buildMinimap() {
     var panel = el('div', 'panel minimap');
-    panel.appendChild(el('div', 'minimap-title', 'Map'));
+    RC.satnavUI.bind(panel, clearInput);
     root.appendChild(panel);
     /* The 3D satnav module owns the panel when it is loaded and WebGL
        works; the 2D canvas below stays as the fallback. */
@@ -539,6 +539,7 @@ RC.hud = (function () {
 
     phoneSection = el('section', 'controls-section');
     phoneSection.appendChild(el('h2', '', 'Phone'));
+    phoneSection.appendChild(controlRow('Navigation', 'Tap the minimap'));
     phoneSection.appendChild(controlRow('Steer', 'Left and Right buttons'));
     phoneSection.appendChild(controlRow('Drive', 'Gas pedal'));
     phoneSection.appendChild(controlRow('Brake / reverse', 'Brake pedal'));
@@ -557,6 +558,7 @@ RC.hud = (function () {
 
     computerSection = el('section', 'controls-section');
     computerSection.appendChild(el('h2', '', 'Computer'));
+    computerSection.appendChild(controlRow('Navigation', 'N or click the minimap'));
     computerSection.appendChild(controlRow('Drive', 'W or Up arrow'));
     computerSection.appendChild(controlRow('Steer', 'A / D or Left / Right arrow'));
     computerSection.appendChild(controlRow('Brake / reverse', 'S or Down arrow'));
@@ -1017,6 +1019,7 @@ RC.hud = (function () {
     /* Never smaller on the screen than a person can see: the canvas is
        shown shrunk (most on phones), so the lower limits are in CSS px. */
     var shrink = mapContext.canvas.width / (mapContext.canvas.clientWidth || mapContext.canvas.width);
+    RC.satnavUI.drawMini(mapContext, project, mapCanvas.width, mapCanvas.height);
     var markerR = Math.max(3 * shrink, Math.min(7, 26 * scale));
     var player = project(carState.pos);
     /* Vehicle shadows sit below the mission marker and player dart. Only

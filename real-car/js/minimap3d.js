@@ -540,7 +540,8 @@ RC.minimap3d = (function () {
     Object.keys(services).forEach(function (id) {
       var poi = RC.data.pois[id];
       if (!poi) return;
-      var p = doors[id] || poi.building || poi;
+      // Drivers use the paved forecourt, not the building centre.
+      var p = id === 'garage' || id === 'dealership' ? poi : doors[id] || poi.building || poi;
       places.push({ id: id, name: services[id][0], kind: services[id][1],
         x: p.x, z: p.z, approach: { x: poi.x, z: poi.z } });
     });
@@ -746,12 +747,29 @@ RC.minimap3d = (function () {
       if (++keyAge > 20) layoutKey();
       return;
     }
+    if (RC.satnav.state.status === 'driving') {
+      RC.satnavUI.drawMini(ink, screenPoint, lastW, lastH);
+      // The player dart and mission beacon are in the WebGL layer below.
+      ink.save();
+      ink.globalCompositeOperation = 'destination-out';
+      function reveal(pos, radius) {
+        var at = screenPoint(pos);
+        if (!at) return;
+        ink.beginPath();
+        ink.arc(at.x, at.y, radius, 0, Math.PI * 2);
+        ink.fill();
+      }
+      reveal(center, Math.max(7, lastH * 0.06));
+      if (markerGroup.visible) reveal(markerGroup.position, 7);
+      ink.restore();
+    }
     var small = lastH < 120;
     if (small) {      /* the Legend button's corner */
       occupied.push({ x: lastW - 28, y: 4, w: 32, h: 12 });
     }
     var radius = small ? 8 : 10, pins = [];
     destinations().forEach(function (p) {
+      if (RC.satnav.state.status === 'driving' && RC.satnav.state.target.id === p.id) return;
       var point = screenPoint(p);
       if (!point || point.x < 0 || point.y < 0 || point.x > lastW || point.y > lastH) return;
       point.place = p;
