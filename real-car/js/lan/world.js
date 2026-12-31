@@ -126,6 +126,7 @@ RC.lanWorld = (function () {
     var state = RC.app.getState();
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
     if (state === 'play') RC.lanPopulation.update(dt);
+    if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt);
   }
 
@@ -144,6 +145,7 @@ RC.lanWorld = (function () {
     RC.lanLobby.init(name);
     RC.lanMotion.init(moved, arrive);
     RC.lanPopulation.init();
+    RC.lanState.init();
     lan.on('leave', remove);
     lan.on('end', function () {
       Object.keys(avatars).forEach(remove);
