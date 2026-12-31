@@ -713,8 +713,9 @@ RC.officerRagdoll = (function () {
         var safe = hips.y - ground(hips.x, hips.z) < 0.45 && flat(motion(TRUNK)).length() < 0.3 &&
           !traffic(hips);
         calmed = safe ? calmed + STEP : 0;
-        if (clock > 0.8 && calmed > 0.5) return getUp();
-        var under = clock > 0.8 && carUnder();
+        /* one who is knocked out (options.stays) does not */
+        if (clock > 0.8 && calmed > 0.5 && !(options && options.stays)) return getUp();
+        var under = clock > 0.8 && !(options && options.stays) && carUnder();
         if (under && pace(under) < 0.3) slideOff(under);
       }
       if (hold) {
@@ -955,6 +956,22 @@ RC.officerRagdoll = (function () {
       drifting.addScaledVector(push, high || 1);
       /* knocked off his feet: no step would be quick enough */
       if (off && feet) fall();
+    };
+
+    /* A blow that takes him off his feet: velocity (m/s, with what goes up)
+       is what the part of him at that height (m above the ground) is given.
+       Parts further off get less and follow by the joints, and the side it
+       comes from more than the far one, which turns him. */
+    body.strike = function (velocity, height) {
+      if (state.phase === 'idle') return;
+      if (feet) fall();
+      var com = center(NAMES, p), way = flat(velocity.clone()).normalize();
+      var at = ground(com.x, com.z) + height;
+      NAMES.forEach(function (n) {
+        var near = Math.max(0.15, 1 - Math.abs(p[n].y - at) / 0.8);
+        var facingIt = clamp(-d.subVectors(p[n], com).dot(way) / 0.25, -1, 1);
+        old[n].addScaledVector(velocity, -STEP * near * (1 + 0.45 * facingIt));
+      });
     };
 
     body.home = home;

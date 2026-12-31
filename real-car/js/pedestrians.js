@@ -457,20 +457,62 @@ RC.pedestrians = (function () {
     return walker;
   }
 
+  /* How a knockdown lands, by what hit: m/s given at the struck height (m),
+     and upward. info may carry any of the three. */
+  var BLOW = { speed: 1.8, height: 1.3, up: 0 };
+
+  /* Hands him to the jointed body, from the pose and pace he has. False for
+     a figure without a skeleton, which tips over as a whole. */
+  function goLimp(walker, info, dx, dz) {
+    var root = walker.root;
+    if (!RC.pedestrianRagdoll) return false;
+    var bones = [];
+    root.traverse(function (o) {
+      if (o.isBone) bones.push([o, o.position.clone(), o.quaternion.clone()]);
+    });
+    var at = root.position.clone(), turned = root.quaternion.clone();
+    var body = walker.limp || (walker.limp = RC.pedestrianRagdoll.create(root, surfaceY));
+    if (!body) return false;
+    /* a stumble in progress put its bones back when it was stopped */
+    bones.forEach(function (b) {
+      b[0].position.copy(b[1]);
+      b[0].quaternion.copy(b[2]);
+    });
+    root.position.copy(at);
+    root.quaternion.copy(turned);
+    var speed = info && info.speed || BLOW.speed;
+    var height = info && info.height !== undefined ? info.height : BLOW.height;
+    root.userData.limp = true;        /* weapons.js then leaves the root alone */
+    body.knock(new THREE.Vector3(walker.vx || 0, 0, walker.vz || 0),
+      new THREE.Vector3(dx * speed, info && info.up || 0, dz * speed), height);
+    return true;
+  }
+
   function bindFall(walker) {
     var root = walker.root;
     /* The hit reaction: stop walking, ease the limbs into their resting
        pose and start a flee wave around the victim. */
     root.userData.onShot = function (info) {
+      var pose0 = [];
+      root.traverse(function (o) {
+        if (o.isBone) pose0.push([o, o.position.clone(), o.quaternion.clone()]);
+      });
+      var place = root.position.clone(), lean = root.quaternion.clone();
       if (walker.serviceWeapon) walker.serviceWeapon.stop();
       stopBalance(walker);
+      walker.balancing = false;
       if (walker.threat) clearThreat(walker);
       dropHands(walker);
+      /* the fall starts from the pose he was struck in */
+      pose0.forEach(function (b) {
+        b[0].position.copy(b[1]);
+        b[0].quaternion.copy(b[2]);
+      });
+      root.position.copy(place);
+      root.quaternion.copy(lean);
       walker.down = true;
       walker.downAt = time;
       walker.lean = 0;
-      root.rotation.x = 0; /* do not carry the run lean into the measured fall */
-      root.position.y = walker.groundY; /* the fall starts from the surface */
       var dx = info && info.x || 0, dz = info && info.z || 0;
       var len = Math.sqrt(dx * dx + dz * dz) || 1;
       dx /= len; dz /= len;
@@ -484,6 +526,11 @@ RC.pedestrians = (function () {
         from[name] = walker.rig && walker.rig[name] ? walker.rig[name].rotation.x : 0;
       });
       walker.fall = { dx: dx, dz: dz, pose: pose, from: from };
+      if (goLimp(walker, info, dx, dz)) walker.fall.body = walker.limp;
+      else {
+        root.rotation.x = 0; /* do not carry the run lean into the measured fall */
+        root.position.y = walker.groundY; /* the fall starts from the surface */
+      }
       fleeWave(walker.x, walker.z);
     };
 
@@ -505,6 +552,7 @@ RC.pedestrians = (function () {
     return function () {
       var index = actors.indexOf(actor);
       if (index >= 0) actors.splice(index, 1);
+      if (actor.limp) actor.limp.stop();
       delete root.userData.onShot;
     };
   }
@@ -1825,6 +1873,17 @@ RC.pedestrians = (function () {
          measured resting pose. */
       var k = Math.min(1, (time - w.downAt) / FALL_SECONDS);
       var liftK = Math.sin(k * Math.PI / 2);
+      if (w.fall && w.fall.body) {
+        var limp = w.fall.body;
+        if (limp.update(dt, obstacles(w))) {
+          w.x = limp.lie.x;
+          w.z = limp.lie.z;
+          w.groundY = surfaceY(w.x, w.z);
+          w.fall.dx = limp.lie.dx;
+          w.fall.dz = limp.lie.dz;
+        }
+        return;
+      }
       if (w.fall) {
         if (w.fall.tipRoot) tipBlastFall(w, k);
         if (w.fall.slide) slideBody(w, dt);
@@ -2131,10 +2190,16 @@ RC.pedestrians = (function () {
     else { w.fleeX = w.x + 1; w.fleeZ = w.z; fleeStraightAway(w); }
   }
 
+  /* A bumper takes the legs from under him, a flank shoves his side. */
+  function carBlow(x, z, pace, flank) {
+    return { x: x, z: z, speed: flank ? 2.5 : Math.min(14, Math.max(3, pace * 0.9)),
+      height: flank ? 0.9 : 0.5, up: flank ? 0.3 : Math.min(3, pace * 0.14) };
+  }
+
   function knockOut(w, dx, dz) {
     w.melee = null;
     w.root.userData.shotDown = true;
-    w.root.userData.onShot({ x: dx, z: dz });
+    w.root.userData.onShot({ x: dx, z: dz, speed: 2.4, height: 1.55 });
     if (w.fall) {
       w.fall.tipRoot = true;
       w.fall.angle = 0;
@@ -2178,7 +2243,7 @@ RC.pedestrians = (function () {
       if (d2 > r2) continue;
       var len = Math.sqrt(d2) || 1;
       w.root.userData.shotDown = true;
-      w.root.userData.onShot({ x: dx / len, z: dz / len });
+      w.root.userData.onShot({ x: dx / len, z: dz / len, speed: 6, height: 1.1, up: 2.5 });
       if (w.fall) {
         w.fall.tipRoot = true;   /* this module tips the root (below) */
         w.fall.angle = 0;
@@ -2435,9 +2500,10 @@ RC.pedestrians = (function () {
     sprite.scale.setScalar(0.34);
     sc.add(sprite);
     w.root.updateMatrixWorld();
+    var host = w.fall && w.fall.body && w.rig && w.rig.spine || w.root;
     if (!bloodScratch) bloodScratch = new THREE.Vector3();
-    var local = w.root.worldToLocal(bloodScratch.set(w.x, y, w.z)).clone();
-    carBlood.push({ sprite: sprite, root: w.root, local: local,
+    var local = host.worldToLocal(bloodScratch.set(w.x, y, w.z)).clone();
+    carBlood.push({ sprite: sprite, root: host, figure: w.root, local: local,
       until: time + BLOOD_MARK_SECONDS });
   }
 
@@ -2476,7 +2542,7 @@ RC.pedestrians = (function () {
       var push = across / half.across * (flank ? 2 : 0.5);
       var hitX = dirX * (flank ? 0.4 : 1) + cosH * push;
       var hitZ = dirZ * (flank ? 0.4 : 1) - sinH * push;
-      w.root.userData.onShot({ x: hitX, z: hitZ });
+      w.root.userData.onShot(carBlow(hitX, hitZ, Math.abs(speed), flank));
       if (w.fall) {
         /* the root tipping is driven here in stepWalker, as for blasts —
            the weapons module only tips the roots of its own shot falls */
@@ -2565,7 +2631,7 @@ RC.pedestrians = (function () {
         var push = across / half.across * (flank ? 2 : 0.5);
         var hitX = dirX * (flank ? 0.4 : 1) - fz * push;
         var hitZ = dirZ * (flank ? 0.4 : 1) + fx * push;
-        w.root.userData.onShot({ x: hitX, z: hitZ });
+        w.root.userData.onShot(carBlow(hitX, hitZ, Math.abs(speed), flank));
         if (w.fall) {
           /* the root tipping is driven here in stepWalker, as for blasts —
              the weapons module only tips the roots of its own shot falls */
@@ -2631,7 +2697,7 @@ RC.pedestrians = (function () {
   function updateCarBlood() {
     for (var i = carBlood.length - 1; i >= 0; i--) {
       var m = carBlood[i];
-      if (time >= m.until || !m.root.parent) {
+      if (time >= m.until || !m.figure.parent) {
         if (m.sprite.parent) m.sprite.parent.remove(m.sprite);
         if (m.sprite.material && m.sprite.material.dispose) m.sprite.material.dispose();
         carBlood.splice(i, 1);
@@ -2689,6 +2755,11 @@ RC.pedestrians = (function () {
       var push = 0, aside = 0;
       if (deep < 1 + speed * 0.06) push = deep;   /* met by the front */
       else aside = Math.min(0.3, beside);         /* under the flank */
+      if (w.fall.body) {
+        /* its contacts with the car move it; the car only feels it once */
+        if (push && w.fall.body.asleep) met = true;
+        continue;
+      }
       w.x += dirX * push - dirZ * out * aside;
       w.z += dirZ * push + dirX * out * aside;
       w.root.position.x = w.x;
