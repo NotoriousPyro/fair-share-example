@@ -566,10 +566,10 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Handbrake', 'Hold Space (or Shift)'));
     computerSection.appendChild(controlRow('Horn', 'H'));
     computerSection.appendChild(controlRow('Get in / out', 'F, when stopped'));
-    computerSection.appendChild(controlRow('Camera', 'C'));
+    computerSection.appendChild(controlRow('Camera', 'Z in a vehicle'));
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
-    computerSection.appendChild(controlRow('Crouch', 'Z on foot · aim to peek over cover'));
+    computerSection.appendChild(controlRow('Crouch', 'C on foot · aim to peek over cover'));
     computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol on foot'));
     computerSection.appendChild(controlRow('Punch / fire', 'Left click, or Space on foot'));
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
