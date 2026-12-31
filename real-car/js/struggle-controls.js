@@ -21,7 +21,7 @@ RC.struggleControls = (function () {
     panel = document.createElement('div');
     panel.id = 'struggle';
     var style = document.createElement('style');
-    style.textContent = '#hud > :not(.top-right):not(#struggle), #hud .stars, #btn-camera, #btn-mute { display:none !important }';
+    style.textContent = '#hud > :not(.top-right):not(#struggle), #hud .stars, #btn-camera, #btn-mute, #player-enter-exit { display:none !important }';
     panel.appendChild(style);
     panel.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:max(3%,env(safe-area-inset-bottom));z-index:35;' +
       'width:min(340px,94vw);box-sizing:border-box;display:grid;grid-template-columns:3fr 2fr;' +
