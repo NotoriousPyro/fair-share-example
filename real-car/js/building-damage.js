@@ -121,7 +121,8 @@ RC.buildingDamage = (function () {
 
   /* A blow on the porch, short of the wall: the railing, or the brick of
      the pier it stands between. */
-  function porch(home, contact, speed) {
+  function porch(home, contact, speed, mass) {
+    strain(home, contact, 0.5 * (mass || 1400) * speed * speed);
     if (strikeRailings(home, contact, speed) || !RC.impactDebris || speed < PATCH_SPEED) return;
     var point = { x: contact.x, y: RC.car.groundHeight(contact.x, contact.z) + 0.55, z: contact.z };
     RC.impactDebris.emit(home.userData.kind === 'bungalow' ? 'masonry' : 'timber', point,
@@ -554,6 +555,53 @@ RC.buildingDamage = (function () {
     return { keep: build(keep), took: build(took) };
   }
 
+  /* The separate pieces of a geometry: those sharing no corner. */
+  function loose(geo) {
+    var pos = geo.attributes.position, seen = {}, parent = [];
+    function root(i) {
+      while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+      return i;
+    }
+    for (var t = 0; t * 3 < pos.count; t++) {
+      parent[t] = t;
+      for (var k = 0; k < 3; k++) {
+        var i = t * 3 + k;
+        var key = Math.round(pos.getX(i) * 50) + ',' + Math.round(pos.getY(i) * 50) + ',' +
+          Math.round(pos.getZ(i) * 50);
+        if (key in seen) parent[root(t)] = root(seen[key]);
+        else seen[key] = t;
+      }
+    }
+    var sets = new Map();
+    for (var n = 0; n < parent.length; n++) {
+      var r = root(n);
+      if (!sets.has(r)) sets.set(r, []);
+      sets.get(r).push(n);
+    }
+    return Array.from(sets.values()).map(function (triangles) {
+      var out = new THREE.BufferGeometry();
+      Object.keys(geo.attributes).forEach(function (name) {
+        var a = geo.attributes[name], size = a.itemSize;
+        var array = new Float32Array(triangles.length * 3 * size), at = 0;
+        triangles.forEach(function (t) {
+          for (var j = t * 3 * size; j < (t + 1) * 3 * size; j++) array[at++] = a.array[j];
+        });
+        out.setAttribute(name, new THREE.BufferAttribute(array, size));
+      });
+      /* a piece keeps the material of the group it was cut from */
+      geo.groups.forEach(function (g) {
+        var from = -1, count = 0;
+        triangles.forEach(function (t, m) {
+          if (t * 3 < g.start || t * 3 >= g.start + g.count) return;
+          if (from < 0) from = m * 3;
+          count += 3;
+        });
+        if (count) out.addGroup(from, count, g.materialIndex);
+      });
+      return out;
+    });
+  }
+
   /* The reach of a bay: past an outer wall it takes eaves and signs too. */
   function reachOf(bay, low, high) {
     function out(k, d) { return bay.walls[k] ? bay[k] + d * 3 : bay[k]; }
@@ -598,8 +646,7 @@ RC.buildingDamage = (function () {
       g.updateMatrixWorld(true);
       return g;
     }
-    var roof = piece(eaves), walls = piece(0);
-    var roofInverse = new THREE.Matrix4().copy(roof.matrixWorld).invert();
+    var walls = piece(0), roofs = [];
     var wallInverse = new THREE.Matrix4().copy(walls.matrixWorld).invert();
     function show(group, inverse, mesh, geo) {
       if (!geo.attributes.position.count) { geo.dispose(); return; }
@@ -625,18 +672,33 @@ RC.buildingDamage = (function () {
         var parts = carve(cut.took, matrix, [[-99, 99, eaves, 99, -99, 99]]);
         if (parts) {
           show(walls, wallInverse, o, parts.keep);
-          show(roof, roofInverse, o, parts.took);
+          loose(parts.took).forEach(function (geo) { roofs.push({ mesh: o, geo: geo }); });
+          parts.took.dispose();
           cut.took.dispose();
           return;
         }
         show(walls, wallInverse, o, cut.took);
       } else cut.took.dispose();
     });
-    RC.core.scene.add(roof, walls);
-    var drop = Math.max(0, eaves - 0.75);
+    /* each loose piece drops until its own lowest point lies on the heap */
+    var ground = body.localToWorld(new THREE.Vector3()).y, box = new THREE.Box3();
+    var slabs = roofs.map(function (part, n) {
+      var matrix = part.mesh.matrixWorld;
+      part.geo.computeBoundingBox();
+      box.copy(part.geo.boundingBox).applyMatrix4(matrix);
+      var g = new THREE.Group();
+      g.position.set((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2);
+      g.quaternion.copy(turn);
+      g.updateMatrixWorld(true);
+      show(g, new THREE.Matrix4().copy(g.matrixWorld).invert(), part.mesh, part.geo);
+      RC.core.scene.add(g);
+      return { g: g, from: box.min.y, drop: Math.max(0, box.min.y - ground - 0.25 - (n % 5) * 0.07) };
+    });
+    RC.core.scene.add(walls);
+    var drop = slabs.reduce(function (most, p) { return Math.max(most, p.drop); }, 0);
     var tip = new THREE.Vector3(out.z, 0, -out.x).applyQuaternion(turn);
-    falling.push({ f: f, roof: roof, walls: walls, t: 0, time: 0.35 + Math.sqrt(drop / 4.9),
-      from: roof.position.y, drop: drop, tip: tip, turn: turn.clone(), dusted: false,
+    falling.push({ f: f, slabs: slabs, walls: walls, t: 0, time: 0.35 + Math.sqrt(drop / 4.9),
+      tip: tip, turn: turn.clone(), dusted: false,
       at: body.localToWorld(new THREE.Vector3(mid.x, 0.9, mid.z)),
       out: out.clone().applyQuaternion(turn) });
     buildRuin(f);
@@ -707,7 +769,10 @@ RC.buildingDamage = (function () {
         for (var j = 0; j < n; j++) {
           var a = from + (to - from) * (j + 0.5) / n, step = (to - from) / n + 0.005;
           /* up to the roof of the bay that stands, under its slope */
-          var high = roofAt(f, alongZ ? line + side[1] * 0.02 : a, alongZ ? a : line + side[2] * 0.02) - 0.06;
+          var high = Math.min.apply(null, [-0.5, 0, 0.5].map(function (end) {
+            var u = a + step * end * 0.98;
+            return roofAt(f, alongZ ? line + side[1] * 0.02 : u, alongZ ? u : line + side[2] * 0.02);
+          })) - 0.3;
           function slab(y0, y1, thick, out, css) {
             if (y1 <= y0) return;
             block(alongZ ? line + side[1] * out : a, (y0 + y1) / 2, alongZ ? a : line + side[2] * out,
@@ -717,6 +782,12 @@ RC.buildingDamage = (function () {
           for (var y = 0; y < high; y += 2.7) {
             slab(y, Math.min(high, y + 2.7), 0.06, -0.04, ROOMS[Math.round(y / 2.7 + b.i + b.j) % 3]);
             if (y) slab(y - 0.11, y + 0.11, 0.12 + random() * 0.3, 0.08, '#8a7152');
+            /* plaster off the brick or lath, and the skirting */
+            if (random() < 0.45) {
+              var low = y + 0.3 + random() * 1.6;
+              slab(low, Math.min(high, low + 0.2 + random() * 0.7), 0.08, -0.03, colours[random() < 0.5 ? 0 : 3]);
+            }
+            slab(y + 0.12, Math.min(high, y + 0.26), 0.1, 0.01, '#e4ddcc');
           }
         }
       });
@@ -800,9 +871,11 @@ RC.buildingDamage = (function () {
       var p = falling[i];
       p.t = Math.min(p.time, p.t + dt);
       var k = p.t / p.time, fall = k * k;
-      p.roof.position.y = p.from - p.drop * fall;
-      p.roof.quaternion.setFromAxisAngle(p.tip, -0.2 * fall).multiply(p.turn);
-      p.roof.scale.y = 1 - 0.45 * fall;     /* it breaks its back */
+      p.slabs.forEach(function (s) {
+        s.g.position.y = s.from - s.drop * fall;
+        s.g.quaternion.setFromAxisAngle(p.tip, -0.1 * fall).multiply(p.turn);
+        s.g.scale.y = 1 - 0.7 * fall;       /* it breaks its back */
+      });
       p.walls.scale.y = Math.max(0.04, 1 - fall);
       if (k > 0.55 && !p.dusted) {
         p.dusted = true;
@@ -816,13 +889,16 @@ RC.buildingDamage = (function () {
       if (k < 1) continue;
       /* the walls are rubble now; the flattened roof lies on the heap */
       scrap(p.walls);
-      p.f.pieces.push(p.roof);
+      p.slabs.forEach(function (s) { p.f.pieces.push(s.g); });
       falling.splice(i, 1);
     }
   }
 
   function rebuild() {
-    falling.forEach(function (p) { scrap(p.roof); scrap(p.walls); });
+    falling.forEach(function (p) {
+      p.slabs.forEach(function (s) { scrap(s.g); });
+      scrap(p.walls);
+    });
     falling = [];
     frames.forEach(function (f) {
       f.pieces.forEach(scrap);

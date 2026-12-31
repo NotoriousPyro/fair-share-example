@@ -1371,7 +1371,8 @@ RC.car = (function () {
           return paintedWindow(building, touched.x, touched.z, touched.nx, touched.nz);
         }, 1 / me.invMass);
       } else if (damage && wall.porch) {
-        damage.porch(wall.porch, { x: best.x, z: best.z, nx: best.nx, nz: best.nz }, impact);
+        damage.porch(wall.porch, { x: best.x, z: best.z, nx: best.nx, nz: best.nz }, impact,
+          1 / me.invMass);
       } else scatterImpact(best, impact, wall.obj);
       crashVisuals(impact, best.nx, best.nz, best.pen,
         best.x + best.nx * CAR_RADIUS, best.z + best.nz * CAR_RADIUS, null, wall.obj, null);
