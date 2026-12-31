@@ -4,6 +4,8 @@
  * elevation is above the horizon. The angles are the rounded equivalent of
  * the daylight direction (70, 110, 45). Distances are meters and colors are
  * CSS hex values. Horizon and fog share a color so they join cleanly.
+ * sky.clouds holds the sunny and the shaded side of the clouds and how solid
+ * they are, 0 to 1 (js/clouds.js).
  *
  * The flat keys (sun, fog, ambient, sky) are the daylight preset, read as
  * they are by world.js (applyAtmosphere, buildSky). .dusk is a second
@@ -54,7 +56,8 @@ RC.data.atmosphere = {
   },
   sky: {
     topColor: '#72a7d8',
-    horizonColor: '#9ec4e4'
+    horizonColor: '#9ec4e4',
+    clouds: { light: '#ffffff', shade: '#b4c6da', amount: 0.95 }
   }
 };
 
@@ -91,7 +94,8 @@ RC.data.atmosphere.dusk = {
   },
   sky: {
     topColor: '#2c3e63',
-    horizonColor: '#7d6a86'
+    horizonColor: '#7d6a86',
+    clouds: { light: '#f0a982', shade: '#5d4f72', amount: 0.9 }
   }
 };
 
@@ -164,7 +168,8 @@ RC.data.atmosphere.night = {
   },
   sky: {
     topColor: '#050a18',
-    horizonColor: '#0e1626'
+    horizonColor: '#0e1626',
+    clouds: { light: '#2a3550', shade: '#141c30', amount: 0.8 }
   }
 };
 

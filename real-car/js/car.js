@@ -155,6 +155,7 @@ RC.car = (function () {
   var DEG = Math.PI / 180;
   var HANDBRAKE_YAW = 1.1;          /* rear slides outward under lock */
   var HANDBRAKE_STOP = 0.40;        /* share of rear friction used to slow */
+  var LAUNCH_SLIP_MAX = 0.75;      /* dry launch feel alone leaves no rubber */
   var LAUNCH_SLIP_SPEED = 7;        /* m/s over which launch slip fades */
   var LOOSE_SLIP_SPEED = 20;        /* m/s over which loose-surface slip fades */
   var SLIP_REF_SPEED = 6;           /* road-speed equivalent of full drive slip */
@@ -282,6 +283,7 @@ RC.car = (function () {
      and the model's own materials, so a loose wheel costs one draw
      call per material instead of twenty. */
   var dentMats = [], impactMats = [], decalGeo = null, partModels = null;
+  var WHEEL_DENT_RADIUS = 1.1;   /* m around a missing wheel */
   var dents = [], wallMarks = [], parts = [], lostPivots = [];
   var DENT_IMPACT = 3, MARK_IMPACT = 4, DETACH_IMPACT = 7;   /* m/s into the obstacle */
   var DENT_MAX = 6, MARK_MAX = 10, PART_MAX = 8;
@@ -350,7 +352,7 @@ RC.car = (function () {
      remaining street furniture — those stay drive-through as before. */
   var BUILDING_NAMES = {
     hospital: 1, shop: 1, blueHouse: 1, station: 1,
-    airportHangar: 1, clinic: 1, house: 1, 'cash-and-carry': 1
+    airportHangar: 1, clinic: 1, house: 1, home: 1, 'cash-and-carry': 1
   };
   var NATURE_NAMES = {
     barn: 1, silo: 1, fence: 1, rail_stop: 1,
@@ -433,10 +435,27 @@ RC.car = (function () {
 
   /* Raised ground meshes collected once from the world subtree: kerb
      strips and corner arcs (RC.roads.build tags them userData.kind
-     'sidewalk') and the backdrop hill ridges (LOD groups named
-     'hill-ridge'). Every other driveable surface (road ribbons,
+     'sidewalk'), porches, steps and platforms of the buildings and the
+     backdrop hill ridges (LOD groups named 'hill-ridge'). Every other driveable surface (road ribbons,
      junction patches, gravel shoulders, grass) sits within 2.5 cm of
      y=0, so only these change the height the car rides at. */
+  var STEP_MAX = 0.35;          /* m: flat building parts up to here are ground */
+
+  /* The building this mesh belongs to, or null. Of a building with bands
+     only the near one counts, whichever the camera shows. */
+  function buildingOf(o, world) {
+    for (var part = o, p = o.parent; p && p !== world; part = p, p = p.parent) {
+      if (BUILDING_NAMES[p.name] || p.userData.floorY !== undefined) {
+        if (!p.isLOD) {
+          if (p.parent && p.parent.isLOD) continue;
+          return p;
+        }
+        return part === p.levels[0].object ? p : null;
+      }
+    }
+    return null;
+  }
+
   function buildKerbGrid() {
     var scene = root && root.parent;
     var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
@@ -451,7 +470,8 @@ RC.car = (function () {
     world.traverse(function (o) {
       if (!o.isMesh) return;
       var grid = kerbGrid;
-      if (o.userData.kind !== 'sidewalk') {
+      var building = o.userData.kind !== 'sidewalk' && buildingOf(o, world);
+      if (o.userData.kind !== 'sidewalk' && !building) {
         /* Hill ridges: skip the LOD bands the camera is not showing
            (every band carries the same geometry). They index into their
            own grid so the shadow can tell hill ground from road/kerb. */
@@ -482,6 +502,8 @@ RC.car = (function () {
         var b = vertices[index ? index.getX(j + 1) : j + 1];
         var c = vertices[index ? index.getX(j + 2) : j + 2];
         if ((b.z - a.z) * (c.x - a.x) <= (b.x - a.x) * (c.z - a.z)) continue;
+        if (building && (Math.max(a.y, b.y, c.y) > STEP_MAX ||
+            Math.max(a.y, b.y, c.y) - Math.min(a.y, b.y, c.y) > 0.01)) continue;
         var minX = Math.floor(Math.min(a.x, b.x, c.x) / KERB_CELL);
         var maxX = Math.floor(Math.max(a.x, b.x, c.x) / KERB_CELL);
         var minZ = Math.floor(Math.min(a.z, b.z, c.z) / KERB_CELL);
@@ -1254,7 +1276,7 @@ RC.car = (function () {
        car whose wheels these are not. Front wheels mark under drive
        slip, rear wheels under a handbrake or power slide. */
     var active = driving && root && root.visible && !groundGrass;
-    var frontOn = active && driveSlip > 0.2;
+    var frontOn = active && driveSlip > LAUNCH_SLIP_MAX;
     var rearOn = active && ((state.handbrake && Math.abs(state.speed) > 1.5) ||
       (sliding && Math.abs(latVel) > 1.2));
     var wp = { x: 0, z: 0 };
@@ -1281,7 +1303,7 @@ RC.car = (function () {
         }
         pts.push([wp.x, wp.z]);
         if (pts.length > 240) pts.shift();
-        if (puffNow && (!front || driveSlip > 0.35)) {
+        if (puffNow) {
           /* behind and just outside the tyre, or the body hides it */
           var out = wheelRest[i].x < 0 ? -0.45 : 0.45;
           emitPuff(wp.x + backX * 0.35 + backZ * out,
@@ -1590,7 +1612,7 @@ RC.car = (function () {
     dents = dents.filter(function (d) {
       var owner = d.parent;
       while (owner && owner !== car) owner = owner.parent;
-      if (!owner || d.getWorldPosition(new THREE.Vector3()).distanceTo(wp) > 1.1) return true;
+      if (!owner || d.getWorldPosition(new THREE.Vector3()).distanceTo(wp) > WHEEL_DENT_RADIUS) return true;
       d.parent.remove(d);
       return false;
     });
@@ -1751,7 +1773,22 @@ RC.car = (function () {
     var size = obj.userData.size;
     var wall = (facesZ ? size.z : size.x) / 2, end = (facesZ ? size.x : size.z) / 2;
     var mid = clamp(facesZ ? at.x : at.z, -end, end);
-    var seen = {};
+    var seen = {}, from = 3;
+    /* A home has a porch in front of its wall, and its walls need not stand
+       at the edge of its size: take the wall from the plan, and look from
+       inside the porch. A wall the car did not reach gets no mark. */
+    if (obj.userData.plan) {
+      var side0 = facesZ ? out.z : out.x, best = -Infinity;
+      obj.userData.plan.outline.forEach(function (c, i, all) {
+        var e = all[(i + 1) % all.length], k = facesZ ? 1 : 0, m = 1 - k;
+        if (c[k] === e[k] && mid >= Math.min(c[m], e[m]) && mid <= Math.max(c[m], e[m])) {
+          best = Math.max(best, c[k] * side0);
+        }
+      });
+      if (Math.abs(best - wall) > 0.5) return null;
+      wall = best;
+      from = 1;
+    }
 
     function place(along, y, off) {
       return new THREE.Vector3(facesZ ? along : out.x * (wall + off), y,
@@ -1760,12 +1797,12 @@ RC.car = (function () {
     function solid(along, y) {
       var key = Math.round(along * 100) + ',' + Math.round(y * 100);
       if (key in seen) return seen[key];
-      crashRay.set(place(along, y, 3),
+      crashRay.set(place(along, y, from),
         out.clone().negate().transformDirection(obj.matrixWorld));
       crashRay.near = 0;
-      crashRay.far = 3.04;
+      crashRay.far = from + 0.04;
       var h = crashRay.intersectObject(body, true)[0];
-      var ok = !!h && h.distance > 2.96;
+      var ok = !!h && h.distance > from - 0.04;
       if (ok) {
         var m = h.object.material;
         var map = (Array.isArray(m) ? m[h.face.materialIndex] : m).map;
@@ -1806,6 +1843,19 @@ RC.car = (function () {
     return null;
   }
 
+  /* A later hit can land on the lip of an empty arch. The flat decal
+     would span the gap even though the ray missed the detached wheel. */
+  function nearMissingWheel(car, hit) {
+    var list = car === root ? wheels : car.userData.wheels;
+    if (!list || !lostPivots.length) return false;
+    for (var i = 0; i < list.length; i++) {
+      if (lostPivots.indexOf(list[i]) < 0) continue;
+      var center = list[i].getWorldPosition(new THREE.Vector3());
+      if (center.distanceTo(hit) <= WHEEL_DENT_RADIUS) return true;
+    }
+    return false;
+  }
+
   /* Visual damage for one reported impact: dents on both cars, a
      masonry mark on a building, a panel loose or off the own car, a wheel
      off in a hard hit. Light bumps
@@ -1820,15 +1870,18 @@ RC.car = (function () {
       if (target) {
         /* Normally offset the ray to miss the plate. With the bumper gone
            and hood up, only a narrow strip between the lamps remains. */
-        var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
-        var nose = self === root && panels && (panels.hood.hangs || !panels.hood.pivot.visible) &&
-          nx * sinH + nz * cosH >= Math.SQRT1_2;
-        var dx = nose ? sinH : nx, dz = nose ? cosH : nz;
-        var offset = nose ? 0 : 0.5;
-        var h = surfacePoint(cx - dx * 3 - dz * offset, nose ? 0.63 : 0.55,
-          cz - dz * 3 + dx * offset, dx, dz, target);
+        var h = surfacePoint(cx - nx * 3 - nz * 0.5, 0.55, cz - nz * 3 + nx * 0.5, nx, nz, target);
+        var nose = false;
+        if (self === root && panels && (panels.hood.hangs || !panels.hood.pivot.visible)) {
+          var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+          /* A glancing blow can hit the nose even when the wall normal
+             points mostly sideways. Check the actual hit against the bumper. */
+          nose = nx * sinH + nz * cosH >= Math.SQRT1_2 ||
+            !!(h && exterior.worldToLocal(new THREE.Vector3(h.x, h.y, h.z)).z < -1.75);
+          if (nose) h = surfacePoint(cx - sinH * 3, 0.63, cz - cosH * 3, sinH, cosH, target);
+        }
         /* an open hole shows the damage: no dent on the seats or engine */
-        if (h && h.object.name !== 'sedan-interior') {
+        if (h && h.object.name !== 'sedan-interior' && !nearMissingWheel(self, h)) {
           addDecal(dents, DENT_MAX, dentMats, h.panel || (self === root && bodyTilt ? bodyTilt : self),
             h.x + h.nx * 0.02, h.y, h.z + h.nz * 0.02, h.nx, h.ny, h.nz,
             nose ? 0.16 : 0.9, seed, 'crashDent');
@@ -1836,7 +1889,7 @@ RC.car = (function () {
       }
       if (veh && veh.mesh) {
         var h2 = surfacePoint(cx + nx * 3 - nz * 0.5, 0.55, cz + nz * 3 + nx * 0.5, -nx, -nz, veh.mesh);
-        if (h2) {
+        if (h2 && !nearMissingWheel(veh.mesh, h2)) {
           addDecal(dents, DENT_MAX, dentMats, veh.mesh,
             h2.x + h2.nx * 0.02, h2.y, h2.z + h2.nz * 0.02, h2.nx, h2.ny, h2.nz, 0.9, seed + 1, 'crashDent');
         }
@@ -2383,7 +2436,7 @@ RC.car = (function () {
       var launch = 1 - clamp(v / LAUNCH_SLIP_SPEED, 0, 1);
       var loose = clamp((grip.asphaltDry - mu) / 0.35, 0, 1) *
         (1 - clamp(v / LOOSE_SLIP_SPEED, 0, 1));
-      spinTarget = Math.min(1.1, 0.75 * launch + 0.55 * loose);
+      spinTarget = Math.min(1.1, LAUNCH_SLIP_MAX * launch + 0.55 * loose);
     }
     driveSlip += (spinTarget - driveSlip) *
       (1 - Math.exp(-(spinTarget > driveSlip ? 8 : 6) * dt));

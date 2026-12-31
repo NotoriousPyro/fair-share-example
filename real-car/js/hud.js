@@ -372,7 +372,8 @@ RC.hud = (function () {
         var gap = colLeft - mapRight;
         var wide = dash.offsetWidth;
         var fit = gap > 16 && wide > gap - 8 ? (gap - 8) / wide : 1;
-        dash.style.top = '24px';
+        /* level with the map, so that all four rows end above the stars */
+        dash.style.top = '4px';
         dash.style.bottom = 'auto';
         dash.style.left = mid + 'px';
         dash.style.transform = 'translateX(-50%)' +
@@ -1349,8 +1350,10 @@ RC.hud = (function () {
        screen, so the pedals move to one row at the bottom edge under the
        dials and the DOM dash moves to the top-center sky strip
        (applyDriveRects). Chase view and desktop keep their layout. */
-    var cockpit = !onFoot && isPhone() && RC.camera &&
+    var inCockpit = !onFoot && RC.camera &&
       typeof RC.camera.getMode === 'function' && RC.camera.getMode() === 'cockpit';
+    speedGauge.style.display = inCockpit ? 'none' : '';
+    var cockpit = inCockpit && isPhone();
     if (onFoot !== lastOnFoot || cockpit !== lastCockpit) {
       var footChanged = onFoot !== lastOnFoot;
       lastOnFoot = onFoot;
