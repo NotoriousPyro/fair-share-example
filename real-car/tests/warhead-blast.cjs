@@ -41,3 +41,7 @@ houses.forEach(h => assert.ok(RC.buildingDamage.footprint(h),
   'the house ' + Math.abs(h.position.x) + ' m off comes down'));
 assert.deepEqual(furniture, [70], 'the furniture is thrown once');
 console.log('Warhead blast: near and far houses come down.');
+
+/* what it throws is torn rubble, not toy blocks */
+assert.notEqual(scene.getObjectByName('blast-lumps').geometry.type, 'BoxGeometry');
+console.log('Blast rubble: jagged pieces.');
