@@ -254,7 +254,9 @@
   /* One material per map. Vertex colour is paint times daylight, lampTint
      the same under the lamps. Polished things mirror the bright room a
      little, most at a flat angle. */
-  function material(name, extra) {
+  var materials = {};        /* shared by every home: one shader, built once */
+  function material(name) {
+    if (materials[name]) return materials[name];
     var m = new THREE.MeshBasicMaterial({ map: maps[name], vertexColors: true });
     m.onBeforeCompile = function (shader) {
       shader.uniforms.nightMix = night;
@@ -275,8 +277,7 @@
           'diffuseColor.rgb += shine * room * lum * mix(vec3(0.95, 1.0, 1.05), vec3(0.8, 0.6, 0.4), nightMix);');
     };
     m.name = 'home-' + name;
-    for (var k in extra || {}) m[k] = extra[k];
-    return m;
+    return (materials[name] = m);
   }
 
   function linear(css) { var c = new THREE.Color(css); return [c.r, c.g, c.b]; }
