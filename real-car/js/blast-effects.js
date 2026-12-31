@@ -415,6 +415,10 @@ RC.blast = (function () {
     if (!(point.y > -1e9)) at.y = RC.car.groundHeight(at.x, at.z);
     at.y = Math.max(at.y, RC.car.groundHeight(at.x, at.z) + 0.8);
     var chain = opts.chain || { owner: opts.owner || null };
+    if (opts.kind === 'warhead' && chain.owner === 'player' && !chain.escalated && RC.police) {
+      chain.escalated = true;
+      RC.police.exceptional('warhead', at);
+    }
     var own = !!opts.source;
     show(at, kind, own);
     sensed(at, kind, own);

@@ -1,4 +1,4 @@
-/* Real Car — police: wanted level 0-3, cruiser pursuit, Busted.
+/* Real Car — police: wanted level 0–5, cruiser pursuit, Busted.
  *
  * RC.police = { init(scene), update(dt), reset(), setWanted(n),
  *   addStars(n), report(event, detail), respawn(), state: { wanted } }
@@ -291,7 +291,7 @@ RC.police = (function () {
 
   /* Who the force is after: seat 1 is the player here, 2 to 4 friends in
      a LAN game. record keeps the stars of those it is not after just now. */
-  var suspect = 1, record = {}, caught = 0;
+  var suspect = 1, record = {}, assaults = {}, caught = 0;
 
   function friend() {
     return suspect === 1 || !RC.lanPopulation ? null : RC.lanPopulation.suspect(suspect);
@@ -313,6 +313,7 @@ RC.police = (function () {
   function forget(seat) {
     if (suspect === seat) { setWanted(0); turnTo(1); }
     delete record[seat];
+    delete assaults[seat];
   }
 
   function onFoot() {
@@ -401,9 +402,7 @@ RC.police = (function () {
   /* ---------------- wanted level ---------------- */
 
   function setWanted(n, officerHit, reportedAt) {
-    var v = Math.floor(n);
-    if (isNaN(v)) v = 0;
-    v = Math.max(0, Math.min(maxStars(), v));
+    var v = RC.wantedLevels.clamp(n);
     var old = state.wanted;
     state.wanted = v;
     if (v <= 0) { escapeTimer = 0; state.escapeSeenNear = false; escapeWait = 0; }
@@ -417,7 +416,43 @@ RC.police = (function () {
     if (v >= TAKEDOWN_STARS && old < TAKEDOWN_STARS) takedownTimer = TAKEDOWN_GAP;
   }
 
-  function addStars(n, reportedAt) { setWanted(state.wanted + n, false, reportedAt); }
+  function addStars(n, reportedAt) {
+    setWanted(RC.wantedLevels.ordinary(state.wanted, n), false, reportedAt);
+  }
+
+  function exceptional(event, at) {
+    if (event !== 'warhead' || RC.lanPopulation && RC.lanPopulation.guest()) return false;
+    turnTo(1);
+    var level = RC.wantedLevels.exceptional(event, state.wanted, 0);
+    if (level === state.wanted) return false;
+    if (at) lastSight.copy(at);
+    setWanted(level, false, at);
+    return true;
+  }
+
+  function officerAssault(penalty) {
+    var settings = data().response;
+    var recent = (assaults[suspect] || []).filter(function (at) {
+      return time - at <= settings.assaultWindow;
+    });
+    recent.push(time);
+    var ordinary = RC.wantedLevels.ordinary(state.wanted, penalty);
+    var level = RC.wantedLevels.exceptional('officerAssault', ordinary, recent.length);
+    // A completed escalation must earn fresh evidence after pursuit decays.
+    assaults[suspect] = level > ordinary ? [] : recent.slice(-settings.assaults);
+    setWanted(level, true);
+  }
+
+  function response() {
+    var level = state.wanted, rules = data().response;
+    return {
+      level: level, seat: suspect, searching: searching,
+      lastSeen: level ? lastSight.clone() : null,
+      tactical: level >= rules.tactical,
+      air: level >= rules.air,
+      military: level >= rules.military
+    };
+  }
 
   function raiseStar(event, reportedAt) {
     var wait = event === 'speeding' ? SPEED_COOLDOWN : REPORT_COOLDOWN;
@@ -589,7 +624,7 @@ RC.police = (function () {
       /* Only the attributed harm event dispatches. The accompanying
          shooting report and NPC damage hooks must not send another wave. */
       var penalty = typeof th.officerVictimStars === 'number' ? th.officerVictimStars : 2;
-      setWanted(state.wanted + penalty, true);
+      officerAssault(penalty);
       return true;
     }
     if (d.policeNear && th.policeNearInstant) {
@@ -3119,7 +3154,7 @@ RC.police = (function () {
     if (state.wanted <= 0) { escapeTimer = 0; state.escapeSeenNear = false; escapeWait = 0; return; }
     var d = data();
     var far = typeof d.escapeDistance === 'number' ? d.escapeDistance : 150;
-    var need = typeof d.escapeTime === 'number' ? d.escapeTime : 15;
+    var need = d.response.escapeSeconds[state.wanted - 1] || d.escapeTime || 15;
     var allFar = true, alive = false;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
@@ -3624,8 +3659,11 @@ RC.police = (function () {
     updateFallen(pp);
     if (!threatActive()) lastMuzzle = null;
     var active = state.wanted && threatActive();
-    if (active && lastMuzzle && !RC.player.down) {
+    var tactical = state.wanted >= data().response.tactical && !searching;
+    var team = tactical ? footOfficers.filter(function (f) { return f.tactical && !f.officerDown; }).length : 0;
+    if ((active && lastMuzzle || tactical) && !RC.player.down) {
       cruisers.forEach(function (v) {
+        if (tactical && team >= 2) return;
         if (v.inbound || !responding(v) || v.officerOut || Math.abs(v.speed) > 0.5 ||
             footGap(v, pp) > RETURN_FIRE_RANGE) return;
         var h = v.mesh.rotation.y;
@@ -3635,6 +3673,8 @@ RC.police = (function () {
         var f = addFootOfficer(at, h);
         if (f) {
           f.car = v;
+          f.tactical = tactical;
+          if (tactical) team++;
           v.officerOut = f;
         }
       });
@@ -4058,7 +4098,7 @@ RC.police = (function () {
     clearStreetShots();
     backupGoal = backupNext = backupUntil = 0;
     state.wanted = 0;
-    suspect = 1; record = {};
+    suspect = 1; record = {}; assaults = {};
     state.escapeSeenNear = false; escapeWait = 0;
     escapeTimer = 0;
     speedTimer = 0;
@@ -4123,7 +4163,7 @@ RC.police = (function () {
     clearRoadblocks();
     backupGoal = backupNext = backupUntil = 0;
     state.wanted = 0;
-    suspect = 1; record = {};
+    suspect = 1; record = {}; assaults = {};
     state.escapeSeenNear = false; escapeWait = 0;
     escapeTimer = 0;
     speedTimer = 0;
@@ -4196,6 +4236,7 @@ RC.police = (function () {
   }
 
   return {
+    response: response, exceptional: exceptional,
     ownsCruiser: function (v) { return cruisers.indexOf(v) >= 0; },
     init: init,
     update: update,

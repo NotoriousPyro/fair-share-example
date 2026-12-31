@@ -1,0 +1,20 @@
+const assert = require('node:assert/strict');
+global.window = global;
+require('../js/data/police.js');
+require('../js/wanted-levels.js');
+
+const wanted = RC.wantedLevels;
+let stars = 0;
+for (let n = 0; n < 40; n++) stars = wanted.ordinary(stars, 1);
+assert.equal(stars, 3);
+assert.equal(wanted.ordinary(2, 2), 3);
+assert.equal(wanted.ordinary(4, 1), 4);
+assert.equal(wanted.exceptional('collision', 3, 99), 3);
+assert.equal(wanted.exceptional('officerAssault', 3, 2), 3);
+assert.equal(wanted.exceptional('officerAssault', 3, 3), 4);
+assert.equal(wanted.exceptional('officerAssault', 4, 99), 4);
+assert.equal(wanted.exceptional('warhead', 0, 0), 5);
+assert.equal(wanted.clamp(9), 5);
+assert.equal(wanted.clamp(undefined), 0);
+assert.equal(wanted.clamp(-1), 0);
+console.log('Ordinary reports cap at three. Exceptional events unlock four and five.');
