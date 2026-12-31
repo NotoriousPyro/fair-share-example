@@ -1018,6 +1018,8 @@ RC.missions = (function () {
     isActive: isActive,
     getMarker: getMarker,
     getObjective: getObjective,
+    /* for a job that stops at a giver: its card waits until he has left */
+    passBy: function (id) { dismissedPoi = id; },
     /* for the optional jobs (js/jobs.js), which make way for a mission */
     active: function () { return !!activeQuest; },
     busy: function () { return !!(activeQuest || cardQuest || card5) || !introSeen(); },
