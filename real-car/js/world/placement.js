@@ -108,7 +108,100 @@ RC.worldParts.placement = function (W) {
     return false;
   }
 
+  var vergeBatches = [];
+
+  function buildVerge() {
+    var M = RC.models, bushes = [], grass = [];
+    /* Leave room to turn into the clinic, garage, dealer, farms and airport. */
+    function access(x, z) {
+      return (Math.abs(x - 100) < 20 && (Math.abs(z + 450) < 9 ||
+        Math.abs(z + 430) < 9 || Math.abs(z + 156) < 14 ||
+        (x > 100 && Math.abs(z + 200) < 27) || (x < 100 && Math.abs(z + 468) < 12))) ||
+        (Math.abs(x - 250) < 9 && (Math.abs(z - 100) < 20 || Math.abs(z - 300) < 20)) ||
+        (Math.abs(x + 150) < 9 && Math.abs(z - 300) < 20) ||
+        (Math.abs(x) < 20 && z > 397) ||
+        (!!M.serviceDrive && M.serviceDrive.covers(x, z, 0.5));
+    }
+
+    function nearGrove(x, z) {
+      return RC.data.placements.some(function (p) {
+        return p.model === 'nature.tree' && Math.hypot(p.x - x, p.z - z) < 10;
+      });
+    }
+
+    /* Follow each bank independently. Leave the sight triangles at
+       junctions open and let patches of scrub alternate with open meadow. */
+    W.graph.edges.forEach(function (e, index) {
+      if (e.class !== 'country') return;
+      var a = W.graph.nodes[e.a], b = W.graph.nodes[e.b];
+      var len = Math.hypot(b.x - a.x, b.z - a.z);
+      var dx = (b.x - a.x) / len, dz = (b.z - a.z) / len;
+      [-1, 1].forEach(function (side) {
+        var seed = index * 2000 + side * 500, lastTree = -Infinity;
+        function random() { return edgeHash(seed++); }
+        var nx = -dz * side, nz = dx * side;
+        if (!RC.core.weak) {
+          M.vergeGrass.along(a.x + dx * 9 + nx * 5.6, a.z + dz * 9 + nz * 5.6,
+            b.x - dx * 9 + nx * 5.6, b.z - dz * 9 + nz * 5.6).forEach(function (p) {
+            if (!access(p.x, p.z)) grass.push(p);
+          });
+        }
+        for (var t = 18 + random() * 12; t < len - 17; t += 8 + random() * 24) {
+          var treeSite = random() < 0.16;
+          var offset = (treeSite ? 10 : 8) + random() * 7;
+          var x = a.x + dx * t + nx * offset, z = a.z + dz * t + nz * offset;
+          if (access(x, z) || Math.abs(x + 306) < 5 && Math.abs(z - 262) < 5 ||
+              Math.abs(x + 262) < 5 && Math.abs(z - 306) < 5) continue;
+          /* The eastern farm fence is only ten metres from the centreline. */
+          if (x > 106 && x < 120 && z < -375 && z > -485) continue;
+          if (treeSite && t - lastTree > 16 && Math.abs(x - 105.5) > 7 &&
+              !treeOnPaved(x, z) && !nearGrove(x, z)) {
+            lastTree = t;
+            var tree = M.trees.tree(Math.floor(random() * 3), x, z);
+            tree.position.set(x, 0, z);
+            W.root.add(tree);
+            cullables.push({ obj: tree, x: x, z: z, reach: 6 });
+          } else {
+            bushes.push({ x: x, z: z });
+            var stagger = 3 * edgeHash(seed + 713);
+            var next = { x: x + dx * 3 + nx * stagger, z: z + dz * 3 + nz * stagger };
+            if (random() < 0.4 && !access(next.x, next.z)) bushes.push(next);
+          }
+        }
+      });
+    });
+    vergeBatches.push(M.countryBush.batch(bushes));
+    if (grass.length) vergeBatches.push(M.vergeGrass.batch(grass));
+    vergeBatches.forEach(function (batch) { W.root.add(batch.group); });
+
+    /* Carry the north-south line beyond both ends of the road. Stagger
+       the spans past the farm gate and garage entrance. */
+    var pole = M.countryPole(), run = [];
+    for (var z = -590; z <= 610; z += 40) {
+      var shift = z === -430 ? 10 : z === -470 || z === -390 ? 5 : 0;
+      if (z === -190) shift = -5;
+      run.push(new THREE.Matrix4().makeTranslation(105.5, 0, z + shift));
+    }
+    var poles = new THREE.InstancedMesh(pole.geometry, pole.material, run.length);
+    /* Reuse the streetlight batch footprint format for car collisions. */
+    poles.name = 'streetlight-batches';
+    poles.userData.poles = run.map(function (matrix, i) {
+      poles.setMatrixAt(i, matrix);
+      return { x: matrix.elements[12], z: matrix.elements[14] };
+    });
+    poles.castShadow = poles.receiveShadow = true;
+    W.root.add(poles, M.countryWires(run));
+
+    /* Both approaches to the unbranched southwest bend. */
+    var left = M.bendSign('left'), right = M.bendSign('right');
+    left.position.set(-306, 0, 262);
+    right.position.set(-262, 0, 306);
+    right.rotation.y = -Math.PI / 2;
+    W.root.add(left, right);
+  }
+
   function buildPlacements() {
+    if (W.graph) buildVerge();
     var list = (RC.data && RC.data.placements) || [];
     if (!RC.models) return;
     for (var i = 0; i < list.length; i++) {
@@ -257,7 +350,10 @@ RC.worldParts.placement = function (W) {
     });
   }
 
+  /* The world tick refreshes placement batches here before rendering. */
   function updateParkedBatchParts() {
+    var camera = RC.camera && RC.camera.camera;
+    if (camera) vergeBatches.forEach(function (batch) { batch.update(camera); });
     for (var i = 0; i < parkedBatchParts.length; i++) {
       var part = parkedBatchParts[i];
       var inWorld = part.car.parent === W.root;
@@ -483,6 +579,11 @@ RC.worldParts.placement = function (W) {
       drivewayZ(250, 66, 96);      /* B: z=100 road -> barn south face */
       drivewayZ(-150, 266, 296);   /* C: z=300 road -> barn south face */
       drivewayZ(250, 304, 444);    /* D: z=300 road -> barn north face */
+      /* paved drives to the forecourts of the businesses */
+      (RC.data.serviceDrives || []).forEach(function (row) {
+        var drive = RC.models.serviceDrive && RC.models.serviceDrive(row);
+        if (drive) W.root.add(drive);
+      });
       /* crop fields over the sec.8 field rects, rows along the long axis */
       decal(D.cropField, [100, 120], 170, -430, Math.PI / 2);  /* A 120x100 */
       decal(D.cropField, [100, 150], 215, -10, Math.PI / 2);    /* B 150x100 */

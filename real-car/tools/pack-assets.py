@@ -932,6 +932,27 @@ BUILDER_JS = r'''
     return (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
   }
 
+  /* Draws a JPEG on a canvas and hands that to done(canvas). A busy
+   * graphics card can leave the canvas empty, and everything painted with
+   * it black, so an empty one is loaded again. The canvas stays in main
+   * memory, where the card cannot lose it. */
+  function loadColormap(src, tries, done) {
+    var img = new Image();
+    img.onload = function () {
+      var canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      var ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0);
+      var row = ctx.getImageData(0, img.height >> 1, img.width, 1).data;
+      for (var i = 0; i < row.length; i++) {
+        if (i % 4 < 3 && row[i]) return done(canvas);
+      }
+      if (tries > 0) setTimeout(function () { loadColormap(src, tries - 1, done); }, 100);
+    };
+    img.src = src;
+  }
+
   /* Pre-load JPEG colormaps at script parse time so they are ready by
    * the time any model is built. Raw RGBA colormaps need no loading. */
   function preloadJpegTextures() {
@@ -940,13 +961,7 @@ BUILDER_JS = r'''
       var entry = textures[name];
       if (entry.format !== 'jpeg') return;
       jpegPending[name] = true;
-      var img = new Image();
-      img.onload = function () {
-        var canvas = document.createElement('canvas');
-        canvas.width = img.width;
-        canvas.height = img.height;
-        var ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0);
+      loadColormap(entry.data, 20, function (canvas) {
         var tex = new THREE.CanvasTexture(canvas);
         tex.flipY = false;
         tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
@@ -965,8 +980,7 @@ BUILDER_JS = r'''
           mat.needsUpdate = true;
         });
         delete jpegWaiters[name];
-      };
-      img.src = entry.data;
+      });
     });
   }
 

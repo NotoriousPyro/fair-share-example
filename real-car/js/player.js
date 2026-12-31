@@ -219,12 +219,20 @@ RC.player = (function () {
     building.updateWorldMatrix(true, true);
     (building.isLOD ? building.levels[0].object : building).traverse(function (o) {
       if (!o.isMesh || !o.geometry.attributes.position) return;
+      if (!o.isInstancedMesh) return cutMesh(o, o.matrixWorld);
+      var matrix = new THREE.Matrix4();
+      for (var n = 0; n < o.count; n++) {
+        o.getMatrixAt(n, matrix);
+        cutMesh(o, matrix.premultiply(o.matrixWorld));
+      }
+    });
+    function cutMesh(o, matrix) {
       var at = o.geometry.attributes.position, index = o.geometry.index;
       var count = index ? index.count : at.count;
       var both = o.material.side === THREE.DoubleSide;
       for (var i = 0; i + 2 < count; i += 3) {
         for (var k = 0; k < 3; k++) {
-          p[k].fromBufferAttribute(at, index ? index.getX(i + k) : i + k).applyMatrix4(o.matrixWorld);
+          p[k].fromBufferAttribute(at, index ? index.getX(i + k) : i + k).applyMatrix4(matrix);
         }
         side.subVectors(p[1], p[0]).cross(edge.subVectors(p[2], p[0]));
         var flat = Math.hypot(side.x, side.z);
@@ -247,7 +255,8 @@ RC.player = (function () {
           if (both) lines.push(Object.assign({}, cut, { nx: -cut.nx, nz: -cut.nz }));
         });
       }
-    });
+    }
+
     return lines;
   }
 
@@ -642,7 +651,8 @@ RC.player = (function () {
         }
       }
     }
-    var vehicles = (RC.traffic && RC.traffic.vehicles) || [];
+    var vehicles = ((RC.traffic && RC.traffic.vehicles) || [])
+      .concat((RC.police && RC.police.roadblocks) || []);
     for (var vi = 0; vi < vehicles.length; vi++) {
       var v = vehicles[vi];
       if (!v || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
@@ -939,9 +949,13 @@ RC.player = (function () {
     var v = c.vehicle;
     var fx = v.fx || 0, fz = v.fz || 0;
     var vh = (fx || fz) ? Math.atan2(-fx, -fz) : 0;
+    /* a block car stands across the road */
+    if (v.mesh && v.mesh.userData.roadblock) vh = v.mesh.rotation.y;
     preserveOwnCar();
+    /* a police car: its officer does not flee, he comes after the player */
+    var police = RC.police && RC.police.takeCruiser(v);
     report('carJacking', { movingCar: true, x: v.x, z: v.z });
-    spawnFleer(v.x - Math.cos(vh) * EXIT_SIDE, v.z + Math.sin(vh) * EXIT_SIDE, vh);
+    if (!police) spawnFleer(v.x - Math.cos(vh) * EXIT_SIDE, v.z + Math.sin(vh) * EXIT_SIDE, vh);
     if (v.mesh && scene && typeof scene.attach === 'function') {
       scene.attach(v.mesh);
       /* attach can express southward yaw with half-turns on X and Z.
