@@ -32,6 +32,17 @@
       notes: 'Main St NORTH edge at the hospital driveway (x=-250); building at (-250,-355) NORTH of Main St, canopy on the Main St side'
     },
 
+    bank: {
+      id: 'bank',
+      x: -195,
+      z: -126,
+      radius: 8,
+      road: 'x=-200',
+      side: 'east',
+      building: { x: -182, z: -126 },
+      notes: 'town bank; its door faces west, to the road'
+    },
+
     shop: {
       id: 'shop',
       x: -394,

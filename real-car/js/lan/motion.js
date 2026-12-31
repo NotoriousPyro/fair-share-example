@@ -53,6 +53,12 @@ RC.lanMotion = (function () {
     return players[id];
   }
 
+  /* he sits in a car: the town still needs to know where */
+  function ride(id, x, z, h) {
+    var w = place(id, x, z, h);
+    w.pose = w.m = 0;
+  }
+
   function accept(d, id) {
     var w = players[id];
     if (!w || d[0] <= w.ack || (w.input && w.input[0] >= d[0])) return;
@@ -310,6 +316,6 @@ RC.lanMotion = (function () {
     });
   }
 
-  return { restore: restore, occupied: occupied, init: init, update: update, sample: sample, clean: clean, door: door, place: place,
+  return { restore: restore, occupied: occupied, init: init, update: update, sample: sample, clean: clean, door: door, place: place, ride: ride,
     player: function (id) { return id === RC.lan.id ? local() : players[id] || null; } };
 })();

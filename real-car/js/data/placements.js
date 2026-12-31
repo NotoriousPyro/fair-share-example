@@ -78,6 +78,7 @@ RC.data.placements = [
   { model: "buildings.townGarage", poi: "garage", x: -279, z: -22, rotationY: -1.570796 },
   { model: "buildings.airportHangar", poi: "airport", x: -55, z: 435, rotationY: 0 },
   { model: "townDealer.showroom", poi: "dealership", x: -256, z: -66, rotationY: -1.570796 },
+  { model: "bank.create", poi: "bank", x: -182, z: -126, rotationY: -1.570796 },
   { model: "shops.cashAndCarry", poi: "cashAndCarry", x: -317, z: -150, rotationY: 1.570796 },
   { model: "buildings.house", x: -475.5, z: -475.5, rotationY: -1.570796, variant: 0, seed: 0 },
   { model: "buildings.house", x: -426.5, z: -474.5, rotationY: 1.570796, variant: 1, seed: 1 },
