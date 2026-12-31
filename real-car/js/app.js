@@ -493,7 +493,7 @@ RC.app = (function () {
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.blast) RC.blast.update(dt);
-      RC.vehicleRoll.update(dt);
+      if (RC.vehicleRoll.update) RC.vehicleRoll.update(dt);
       if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);

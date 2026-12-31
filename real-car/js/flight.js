@@ -164,7 +164,7 @@ RC.flight = (function () {
         Math.hypot(door.x - ps.pos.x, door.z - ps.pos.z) < 60;
     });
     var c = playing && near();
-    var prompt = c ? 'Board the ' + name(c) + ' \u00b7 E' : '';
+    var prompt = c ? 'Board the ' + name(c) + (byTouch() ? '' : ' \u00b7 E') : '';
     if (prompt !== lastPrompt) {
       lastPrompt = prompt;
       ui.board.textContent = prompt;
@@ -349,18 +349,22 @@ RC.flight = (function () {
     }
   }
 
+  /* a screen without a mouse has the pads, so name those */
+  function byTouch() { return !window.matchMedia('(hover:hover) and (pointer:fine)').matches; }
+
   function hint(c) {
+    var t = byTouch();
     if (c.kind === 'heli') {
       if (c.spin <= 0.9 && c.grounded) return 'Rotor spinning up\u2026';
-      if (c.grounded) return 'Hold Space to lift off \u00b7 E to step out';
-      return 'Space up \u00b7 Shift down gently to land \u00b7 let go to hover';
+      if (c.grounded) return t ? 'Hold Up to lift off \u00b7 or step out' : 'Hold Space to lift off \u00b7 E to step out';
+      return (t ? 'Up and Down' : 'Space up \u00b7 Shift down') + ' gently to land \u00b7 let go to hover';
     }
-    if (c.grounded && c.speed < 1) return 'W for power \u00b7 taxi with A and D \u00b7 E to step out';
+    if (c.grounded && c.speed < 1) return t ? 'Power to go \u00b7 taxi with \u25c0 and \u25b6' : 'W for power \u00b7 taxi with A and D \u00b7 E to step out';
     if (c.grounded && c.speed < ROTATE - 3) return c.power > 0.9 ? 'Keep straight, gaining speed' :
       'Taxi south, turn left onto the runway, then full power';
-    if (c.grounded) return 'Hold Space to take off (or S to cut power and brake)';
-    if (c.speed < STALL) return 'STALL \u00b7 push the nose down with Shift and add power';
-    return 'Land: ease power, Shift down gently, wings level';
+    if (c.grounded) return t ? 'Hold Up to take off (or Slow to brake)' : 'Hold Space to take off (or S to cut power and brake)';
+    if (c.speed < STALL) return 'STALL \u00b7 push the nose down with ' + (t ? 'Down' : 'Shift') + ' and add power';
+    return 'Land: ease power, ' + (t ? 'Down' : 'Shift down') + ' gently, wings level';
   }
 
   function readout(c) {
@@ -379,7 +383,8 @@ RC.flight = (function () {
     if (ui) return;
     var style = document.createElement('style');
     style.textContent =
-      'body.flying #hud > :not(.top-right), body.flying #player-enter-exit, body.flying .combat-choice' +
+      'body.flying #hud > :not(.top-right), body.flying #player-enter-exit, body.flying .combat-choice,' +
+      ' body.flying #btn-fire, body.flying #btn-aim' +
       ' { display:none !important }' +
       '.fly-ui { position:fixed; z-index:20; font:bold 15px system-ui,sans-serif; color:#fff }' +
       '.fly-ui[hidden], .fly-ui [hidden] { display:none !important }' +
@@ -414,7 +419,7 @@ RC.flight = (function () {
     var read = el('div', 'fly-read', panel);
     read.className = 'fly-ui';
     var values = el('div', null, read), tip = el('small', null, read);
-    var out = el('button', 'fly-out', read, 'Step out \u00b7 E');
+    var out = el('button', 'fly-out', read, byTouch() ? 'Step out' : 'Step out \u00b7 E');
     out.type = 'button';
     out.addEventListener('click', stepOut);
     function pad(side, names) {
