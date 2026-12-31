@@ -448,6 +448,8 @@ RC.models.fracturedWall = (function () {
         }
       }
     }
+    /* broken wall slumps: a heap stays low however much lands on it */
+    if (p.shard) floor = Math.min(floor, p.rest);
     return floor + p.size.y / 2;
   }
 
@@ -468,10 +470,14 @@ RC.models.fracturedWall = (function () {
     for (var j = 0; j < count; j++) {
       for (var i = wall.moving.length - 1; i >= 0; i--) {
         var p = wall.moving[i], v = p.velocity, r = p.rotation;
+        if (p.wait > 0) { p.wait -= h; continue; }   /* what is under it goes first */
         v.y -= 9.81 * h;
         p.position.addScaledVector(v, h);
         r.x += p.spin.x * h; r.y += p.spin.y * h; r.z += p.spin.z * h;
-        for (var k = i - 1; k >= 0; k--) collide(p, wall.moving[k]);
+        /* a falling wall is too many to try against one another */
+        if (!p.shard) {
+          for (var k = i - 1; k >= 0; k--) if (!wall.moving[k].shard) collide(p, wall.moving[k]);
+        }
         if (v.y < 0) {
           var floor = pile(wall, p, false);
           if (p.position.y < floor) {
@@ -481,6 +487,8 @@ RC.models.fracturedWall = (function () {
             p.spin.multiplyScalar(0.55);
             if (v.lengthSq() < 0.08) {
               r.x = r.z = 0;
+              /* rubble lies every way, not stacked */
+              if (p.shard) { r.x = p.tilt; r.z = -p.tilt * 0.6; }
               v.set(0, 0, 0);
               pile(wall, p, true);
               wall.moving.splice(i, 1);
@@ -505,29 +513,134 @@ RC.models.fracturedWall = (function () {
     if (next) advance(next, performance.now() + 2);
   }
 
-  // When a storey falls the collapse system takes its remaining skin.
-  // Keep loose rubble, but leave no floating cores inside the lost bay.
+  /* A piece let go by its falling wall: it starts where it was. */
+  function release(wall, p, low) {
+    var n = p.face, odd = Math.sin(12.9 * p.col + 78.2 * p.row + 3.1 * p.face.i);
+    var out = 0.3 + Math.abs(odd) * 2.6;
+    var other = Math.sin(39.3 * p.col + 11.7 * p.row);
+    p.rest = Math.abs(other) * 0.45;          /* m, how high in the heap it may lie */
+    p.tilt = other * 0.5;
+    p.detached = p.shard = true;
+    p.velocity = new THREE.Vector3(n.nx * out + n.nz * odd * 0.5, odd * 0.4,
+      n.nz * out + n.nx * odd * 0.5);
+    p.spin = new THREE.Vector3(n.nz * 3 * odd, odd * 2, -n.nx * 3 * odd);
+    p.wait = Math.max(0, p.center.y - low) * 0.09 + Math.abs(odd) * 0.12;
+    wall.moving.push(p);
+  }
+
+  // When a storey falls the collapse system takes its remaining skin: the
+  // loose pieces of the lost bay come down with it.
   function collapse(body, down) {
     var wall = walls.get(body);
-    if (!wall || !wall.batch) return;
+    if (!wall) return;
     wall.pieces.forEach(function (p) {
-      if (p.detached || p.removed || p.slot === undefined) return;
+      if (p.detached || p.removed) return;
       var at = body.localToWorld(p.center.clone());
       if (!down(body, at.x, at.z)) return;
-      p.removed = true;
+      expose(wall, p);
       p.links.forEach(function (l) { l.bond.strength = 0; });
-      if (p.slot !== undefined) {
-        wall.batch.setMatrixAt(p.slot, new THREE.Matrix4().makeScale(0, 0, 0));
-        wall.batch.instanceMatrix.needsUpdate = true;
-      }
+      release(wall, p, 0);
+      p.removed = true;
     });
   }
 
+  var MOST = 700;               /* pieces of wall one fall may let go */
+
+  /* Is (u, y) inside the triangle of three [u, y] corners? */
+  function within(u, y, a, b, c) {
+    function side(p, q) { return (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (u - p[0]); }
+    var x = side(a, b), z = side(b, c), w = side(c, a);
+    return (x >= 0 && z >= 0 && w >= 0) || (x <= 0 && z <= 0 && w <= 0);
+  }
+
+  /* The outer wall of a falling storey, broken up: group holds what was cut
+     from the building. Its flat wall is taken out of there and comes down as
+     separate bricks or boards, each from its own place; windows stay holes,
+     and frames and trim fall as before. low is the height it breaks at. */
+  function shatter(body, group, low, timber) {
+    register(body, timber);
+    var wall = walls.get(body), faces = outline(body);
+    group.updateMatrixWorld(true);
+    body.updateWorldMatrix(true, false);
+    var toBody = body.matrixWorld.clone().invert(), found = [];
+    var v = new THREE.Vector3(), area = 0;
+    group.children.forEach(function (mesh) {
+      var geo = mesh.geometry, pos = geo.attributes.position, colour = geo.attributes.color;
+      var material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      if (!pos || material.transparent) return;
+      var to = toBody.clone().multiply(mesh.matrixWorld), index = geo.index, kept = [];
+      var count = index ? index.count : pos.count;
+      for (var i = 0; i < count; i += 3) {
+        var ids = [0, 1, 2].map(function (k) { return index ? index.getX(i + k) : i + k; });
+        var tri = ids.map(function (n) { return v.fromBufferAttribute(pos, n).applyMatrix4(to).toArray(); });
+        var face = faces.find(function (f) {
+          return tri.every(function (p) {
+            var u = (p[f.axis] - f.start) * f.sign;
+            return Math.abs(p[2 - f.axis] - f.plane) < 0.05 && u > -0.05 && u < f.length + 0.05;
+          });
+        });
+        if (!face) { kept.push(ids[0], ids[1], ids[2]); continue; }
+        var flat = tri.map(function (p) { return [(p[face.axis] - face.start) * face.sign, p[1]]; });
+        area += Math.abs((flat[1][0] - flat[0][0]) * (flat[2][1] - flat[0][1]) -
+          (flat[2][0] - flat[0][0]) * (flat[1][1] - flat[0][1])) / 2;
+        var shade = material.color.clone();
+        if (colour) shade.multiply(new THREE.Color().fromBufferAttribute(colour, ids[0]));
+        found.push({ face: face, flat: flat, colour: shade });
+      }
+      if (!count || kept.length === count) return;
+      geo.setIndex(kept);
+      geo.clearGroups();
+      if (Array.isArray(mesh.material)) mesh.material = material;
+    });
+    var wide = timber ? 1.1 : 0.5, high = timber ? 0.2 : 0.25;
+    var grow = Math.max(1, Math.sqrt(area / (MOST * wide * high)));
+    wide *= grow;
+    high *= grow;
+    var cells = new Map();
+    found.forEach(function (t) {
+      var us = t.flat.map(function (p) { return p[0]; }), ys = t.flat.map(function (p) { return p[1]; });
+      var last = Math.floor(Math.max.apply(null, ys) / high);
+      for (var row = Math.floor(Math.min.apply(null, ys) / high); row <= last; row++) {
+        var y = (row + 0.5) * high, shift = row % 2 ? wide / 2 : 0;
+        /* the loose ground courses are pieces already */
+        if (y < low || (wall.pieces.size && y < 1.65)) continue;
+        var end = Math.floor((Math.max.apply(null, us) + shift) / wide);
+        for (var col = Math.floor((Math.min.apply(null, us) + shift) / wide); col <= end; col++) {
+          var u = (col + 0.5) * wide - shift, key = t.face.i + '/' + row + '/' + col;
+          if (cells.has(key) || !within(u, y, t.flat[0], t.flat[1], t.flat[2])) continue;
+          cells.set(key, { face: t.face, u: u, y: y, row: row, col: col, colour: t.colour });
+        }
+      }
+    });
+    var made = 0;
+    cells.forEach(function (c) {
+      if (made >= MOST) return;
+      var f = c.face, out = f.nx || f.nz, along = f.start + c.u * f.sign;
+      var across = f.plane - out * depth / 2;
+      var p = { id: 'fall/' + c.row + '/' + c.col, face: f, row: c.row, col: c.col, links: [], spans: [],
+        damage: 1, center: new THREE.Vector3(f.axis ? across : along, c.y, f.axis ? along : across),
+        size: new THREE.Vector3(f.axis ? depth : wide, high, f.axis ? wide : depth), colour: c.colour };
+      expose(wall, p);
+      tint.copy(c.colour).multiplyScalar(0.7 + 0.04 * (Math.abs(c.col * 3 + c.row) % 5));
+      var turn = Math.abs(c.col * 5 + c.row * 3) % 7;
+      /* a third of the chunks show the brick under the paint or render */
+      if (!timber && turn < 2) tint.lerp(new THREE.Color(0x8c402a), 0.75);
+      wall.batch.setColorAt(p.slot, tint);
+      release(wall, p, low);
+      /* and they break unevenly */
+      p.size.y *= 0.8 + turn * 0.03;
+      p.size[f.axis ? 'z' : 'x'] *= 0.62 + turn * 0.063;
+      made++;
+    });
+    return made;
+  }
+
   function clear() {
-    nearby.forEach(function (wall) { if (wall.faces) restore(wall); });
+    nearby.forEach(function (wall) { if (wall.faces || wall.batch) restore(wall); });
     active.length = 0;
   }
 
   return { register: register, strike: strike, update: update, clear: clear, collapse: collapse,
+    shatter: shatter,
     pieces: function (body) { var wall = walls.get(body); return wall && wall.pieces; } };
 })();
