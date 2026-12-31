@@ -713,14 +713,13 @@ RC.weapons = (function () {
       k = k * k * (3 - 2 * k);
       /* The flinch of a player hit by the police: knees buckle, arms fly
          up, and he cannot walk meanwhile. */
-      RC.player.poseArrest(ps.pos, ps.heading,
-        k * staggerDeep, k * staggerReach, 0);
+      RC.player.poseHit(ps.pos, ps.heading, k * staggerDeep, k * staggerReach);
       staggerPose = k > 0;
       return;
     }
     if (staggerPose && live) {
       /* one clean standing call, so no leaned bone outlives the flinch */
-      RC.player.poseArrest(ps.pos, ps.heading, 0, 0, 0);
+      RC.player.poseHit(ps.pos, ps.heading, 0, 0);
       staggerPose = false;
     }
     staggerT = 0;
@@ -922,7 +921,7 @@ RC.weapons = (function () {
     return RC.struggleControls && RC.struggleControls.active;
   }
 
-  var combat = RC.combatInput, lastFoot, lastAllowed;
+  var combat = RC.combatInput, lastFoot, lastAllowed, lastDisarmed = false;
   function canAct() { return combat.available() && !cardUp(); }
 
   // A press spanning either end of a grip must never become a shot.
@@ -1549,6 +1548,9 @@ RC.weapons = (function () {
   function update(dt) {
     updateStagger(dt);
     if (!(dt > 0)) return;
+    /* nothing pressed before or during custody may fire after it */
+    var disarmed = !!(RC.arrest && RC.arrest.disarmed);
+    if (disarmed !== lastDisarmed) { lastDisarmed = disarmed; clearActions(); }
     if (lastFoot !== (RC.player.state.mode === 'foot') || lastAllowed !== canAct()) syncButton();
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
 
