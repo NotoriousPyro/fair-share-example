@@ -1741,7 +1741,8 @@
       p.warm.set(p.lamp);
     });
     inner.traverse(function (mesh) {
-      if (!mesh.isMesh) return;
+      /* the door handles are not baked */
+      if (!mesh.isMesh || !mesh.geometry.attributes.lampTint) return;
       mesh.geometry.attributes.color.needsUpdate = true;
       mesh.geometry.attributes.lampTint.needsUpdate = true;
     });
