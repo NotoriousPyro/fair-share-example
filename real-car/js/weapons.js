@@ -575,22 +575,14 @@ RC.weapons = (function () {
     return false;
   }
 
-  /* rate and loud: the other guns speak the same sample higher or lower */
-  function playGunshot(rate, loud) {
+  function playGunshot() {
     var out = audioOut();
     if (!out) return;
     if (!gunBuffer || gunContext !== out.ctx) { decodeGunshot(); return; }
     if (out.ctx.state === 'suspended' && out.ctx.resume) out.ctx.resume();
     var src = out.ctx.createBufferSource();
     src.buffer = gunBuffer;
-    var to = out.master;      /* through the synth master: mute applies */
-    if (rate) {
-      src.playbackRate.value = rate;
-      to = out.ctx.createGain();
-      to.gain.value = loud;
-      to.connect(out.master);
-    }
-    src.connect(to);
+    src.connect(out.master);  /* through the synth master: mute applies */
     src.start(0);
   }
 
@@ -1445,29 +1437,8 @@ RC.weapons = (function () {
     }
   }
 
-  /* the shotgun, SMG or rifle in his hands, or none */
-  function longGun() {
-    var G = RC.extraWeapons;
-    return (G && G.GUNS[combat.heavy]) || null;
-  }
-
-  function longSound(id) {
-    if (id === 'smg') { playGunshot(1.55, 0.6); return; }
-    if (id === 'shotgun') {
-      playGunshot(0.62, 1.2);
-      noise(0.45, 2200, 120, 0.8);
-      setTimeout(function () { noise(0.07, 1500, 900, 0.35); }, 330);    /* the pump */
-      setTimeout(function () { noise(0.07, 1100, 2000, 0.35); }, 500);
-      return;
-    }
-    playGunshot(0.8, 1.2);
-    noise(0.9, 6000, 250, 0.45);
-    setTimeout(function () { noise(0.06, 2500, 2500, 0.3); }, 700);      /* the bolt */
-  }
-
   function startReload() {
-    if (longGun()) return RC.extraWeapons.reload(combat.heavy);
-    if (combat.heavy || state.dropped) return false;
+    if (state.dropped) return false;
     var d = ammoData() || {};
     if (!ammo || ammo.reloading) return false;
     var size = typeof d.magSize === 'number' ? d.magSize : 12;
@@ -1823,19 +1794,15 @@ RC.weapons = (function () {
     /* it lies on the road: nothing to shoot with from a car either */
     if (state.dropped && !combat.heavy) return { fired: false, reason: 'dropped' };
     if (RC.player && RC.player.down) return { fired: false, reason: 'down' };
-    var long = longGun(), kind = long ? combat.heavy : null;
-    if (combat.heavy && !long) return launch(x, y);
-    var rounds = long ? RC.extraWeapons.ammo(kind) : ammo;
+    if (combat.heavy) return launch(x, y);
     var t = nowMs();
-    if (t - lastFireAt < (long ? long.interval : FIRE_INTERVAL_MS)) {
+    if (t - lastFireAt < FIRE_INTERVAL_MS) {
       return { fired: false, reason: 'cooldown' };
     }
-    /* shells go in one by one: what is in can be fired at once */
-    if (long && long.shells && rounds.mag > 0) rounds.reloading = false;
-    if (rounds && rounds.reloading) {
+    if (ammo && ammo.reloading) {
       return { fired: false, reason: 'reloading' };
     }
-    if (rounds && rounds.mag <= 0 && !(RC.cheats && RC.cheats.infiniteAmmo)) {
+    if (ammo && ammo.mag <= 0 && !(RC.cheats && RC.cheats.infiniteAmmo)) {
       clickSound();  /* empty magazine: click, no shot */
       return { fired: false, reason: 'empty' };
     }
@@ -1846,7 +1813,7 @@ RC.weapons = (function () {
        before triggerFlash reads its world position. */
     if (RC.player && RC.player.syncPistolPose) RC.player.syncPistolPose();
     state.shotsFired++;
-    if (rounds && !(RC.cheats && RC.cheats.infiniteAmmo)) rounds.mag--;
+    if (ammo && !(RC.cheats && RC.cheats.infiniteAmmo)) ammo.mag--;
 
     camera.updateMatrixWorld();
     if (!ray) ray = new THREE.Raycaster();
@@ -1858,96 +1825,13 @@ RC.weapons = (function () {
     var dir = ray.ray.direction;
 
     triggerFlash();
-    if (long) longSound(kind);
-    else playGunshot();
+    playGunshot();
 
-    var pose = onFootState() && RC.player.crouch();
-    var held = (state.aiming || long || pose && pose.active) && RC.player.heldPistol;
-    var from = ray.ray.origin.clone(), aim = ray.ray.direction.clone();
-    var right = new THREE.Vector3().crossVectors(aim, camera.up).normalize();
-    var up = new THREE.Vector3().crossVectors(right, aim);
-    var cone = long ? (state.aiming ? long.aimed : long.hip) : 0;
-    var reach = long ? long.range : Infinity;
-    var shooter = RC.player.state.pos;
-    var shotAt = held ? held.userData.muzzle.getWorldPosition(new THREE.Vector3()) :
-      new THREE.Vector3(shooter.x, shooter.y + 1.3 + RC.homes.height(), shooter.z);
-
-    /* each pellet flies by itself; the pistol and the rest have one */
-    var shots = [], victimRoot = null, pellets = long ? long.pellets : 1;
-    if (pellets > 1) solidsKept = null, keepSolids = true;
-    for (var n = 0; n < pellets; n++) {
-      var dir = aim.clone();
-      if (cone) {
-        var off = cone * Math.sqrt(Math.random()), turn = Math.random() * 2 * Math.PI;
-        dir.addScaledVector(right, off * Math.cos(turn)).addScaledVector(up, off * Math.sin(turn)).normalize();
-      }
-      ray.ray.set(from, dir);
-      var shot1 = trace(held, pose, reach);
-      shots.push(shot1);
-      if (!victimRoot && shot1.hit && shot1.hit.tag.kind === 'person') victimRoot = shot1.hit.tag.root;
-    }
-    keepSolids = false;
-    solidsKept = null;
-
-    if (RC.crewThreats) {
-      /* Include an untagged stop (walls, terrain). Only a clear ray
-         continues beyond the map. */
-      var first = shots[0];
-      RC.crewThreats.record(RC.player, first.origin,
-        first.impact ? first.impact.point : first.ray.at(2000, new THREE.Vector3()), victimRoot);
-    }
-    var shot = reportShooting(shotAt, victimRoot);
-    var result = {
-      fired: true, reason: null, hit: null, effect: 'none',
-      witnesses: shot.witnesses, star: shot.star
-    };
-    var struck = false;
-    shots.forEach(function (s) {
-      var hit = s.hit;
-      if (!hit) return;
-      if (hit.tag.kind === 'person') {
-        if (startFall(hit.tag.root, s.dir)) {
-          state.lastHit = 'person';
-          result.hit = 'person';
-          result.effect = 'fall';
-          spawnBlood(hit.point, hit.tag.root, s.dir);
-          if (reportPersonHarm(hit.tag.root, s.origin)) result.star = true;
-        } else if (result.effect !== 'fall') {
-          result.hit = 'person';
-          result.effect = 'already-down';
-        }
-      } else if (hit.tag.kind === 'car' || hit.tag.kind === 'prop') {
-        /* The ballistic burst replaces the round glow on car hits, never
-           stacks on it; the decal stays the fallback when the spark module
-           is absent and the only effect for props. */
-        if (hit.tag.kind === 'car' && RC.impactSpark &&
-            typeof RC.impactSpark.spawn === 'function') {
-          RC.impactSpark.spawn(hit.point, hit.normal);
-        } else {
-          spawnSpark(hit.point, hit.normal);
-        }
-        if (!struck) playImpact();
-        struck = true;
-        if (hit.tag.kind === 'car' && RC.car && RC.car.health &&
-            typeof RC.car.health.damage === 'function') {
-          RC.car.health.damage(hit.tag.root, long ? long.damage : SHOT_DAMAGE);
-        }
-        state.lastHit = hit.tag.kind;
-        if (result.hit !== 'person') {
-          result.hit = hit.tag.kind;
-          result.effect = 'spark';
-        }
-      }
-    });
-    return result;
-  }
-
-  /* Where one bullet along the shared ray stops, and what that is. */
-  function trace(held, pose, range) {
-    var origin = ray.ray.origin.clone();
-    var dir = ray.ray.direction.clone();
+    /* Resolve the hit before the crime reports: the victim root must
+       be known so it can be excluded from the witness counts. */
     var impact = firstImpact(ray);
-    if (impact && impact.point.distanceTo(origin) > range) impact = null;
+    var pose = onFootState() && RC.player.crouch();
+    var held = (state.aiming || pose && pose.active) && RC.player.heldPistol;
     if (held) {
       /* The eye chooses the target. Check even the length of the arm:
          the barrel may already protrude through a closed door. */
@@ -1991,7 +1875,54 @@ RC.weapons = (function () {
       }
     }
 
-    return { origin: origin, dir: dir, impact: impact, hit: hit, ray: new THREE.Ray(origin, dir) };
+    var victimRoot = hit && hit.tag.kind === 'person' ? hit.tag.root : null;
+    if (RC.crewThreats) {
+      /* Include an untagged stop (walls, terrain). Only a clear ray
+         continues beyond the map. */
+      var end = impact ? impact.point : ray.ray.at(2000, new THREE.Vector3());
+      RC.crewThreats.record(RC.player, origin, end, victimRoot);
+    }
+    var shooter = RC.player.state.pos;
+    var shotAt = held ? held.userData.muzzle.getWorldPosition(new THREE.Vector3()) :
+      new THREE.Vector3(shooter.x, shooter.y + 1.3 + RC.homes.height(), shooter.z);
+    var shot = reportShooting(shotAt, victimRoot);
+    var result = {
+      fired: true, reason: null, hit: null, effect: 'none',
+      witnesses: shot.witnesses, star: shot.star
+    };
+    if (hit) {
+      if (hit.tag.kind === 'person') {
+        if (startFall(hit.tag.root, dir)) {
+          state.lastHit = 'person';
+          result.hit = 'person';
+          result.effect = 'fall';
+          spawnBlood(hit.point, hit.tag.root, dir);
+          if (reportPersonHarm(hit.tag.root, origin)) result.star = true;
+        } else {
+          result.hit = 'person';
+          result.effect = 'already-down';
+        }
+      } else if (hit.tag.kind === 'car' || hit.tag.kind === 'prop') {
+        /* The ballistic burst replaces the round glow on car hits, never
+           stacks on it; the decal stays the fallback when the spark module
+           is absent and the only effect for props. */
+        if (hit.tag.kind === 'car' && RC.impactSpark &&
+            typeof RC.impactSpark.spawn === 'function') {
+          RC.impactSpark.spawn(hit.point, hit.normal);
+        } else {
+          spawnSpark(hit.point, hit.normal);
+        }
+        playImpact();
+        if (hit.tag.kind === 'car' && RC.car && RC.car.health &&
+            typeof RC.car.health.damage === 'function') {
+          RC.car.health.damage(hit.tag.root, SHOT_DAMAGE);
+        }
+        state.lastHit = hit.tag.kind;
+        result.hit = hit.tag.kind;
+        result.effect = 'spark';
+      }
+    }
+    return result;
   }
 
   function update(dt) {
