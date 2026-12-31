@@ -462,6 +462,7 @@ RC.car = (function () {
           var at = o.localToWorld(new THREE.Vector3(b[0], 0, o.userData.plan.front.z + b[1]));
           /* no obj: a hit here leaves no mark on the wall behind */
           solid(at.x, at.z, b[2], b[3], null);
+          obstacles[obstacles.length - 1].porch = o;
         });
       }
     });
@@ -1336,6 +1337,8 @@ RC.car = (function () {
         }, function () {
           return paintedWindow(building, touched.x, touched.z, touched.nx, touched.nz);
         });
+      } else if (damage && wall.porch) {
+        damage.porch(wall.porch, { x: best.x, z: best.z, nx: best.nx, nz: best.nz }, impact);
       } else scatterImpact(best, impact, wall.obj);
       crashVisuals(impact, best.nx, best.nz, best.pen,
         best.x + best.nx * CAR_RADIUS, best.z + best.nz * CAR_RADIUS, null, wall.obj, null);

@@ -12,6 +12,7 @@
  *   speed     closing speed, m/s
  *   wallSpot  (sizes) -> the solid piece of wall there, or null
  *   painted   () -> the window painted on a house front there, or null
+ * RC.buildingDamage.porch(home, contact, speed) the same for a porch
  * RC.buildingDamage.clear() puts everything back. */
 window.RC = window.RC || {};
 RC.buildingDamage = (function () {
@@ -22,7 +23,95 @@ RC.buildingDamage = (function () {
   var PATCH_SPEED = 4;          /* m/s: below, the wall holds */
   /* solid wall to look for: wide low pieces, else the tall one between windows */
   var SIZES = [[2.4, 1.3], [1.7, 1.2], [1.2, 1.5], [0.9, 1.5], [1.4, 0.7], [0.7, 1.4], [0.6, 1.1], [1, 0.5], [0.7, 0.35]];
-  var patches = [], panes = [];
+  var patches = [], panes = [], rails = [];
+  var boardMaterial = null;
+  var RAIL_SPEED = 5;           /* m/s: below, a porch railing holds */
+
+  /* The porch railings of js/models/buildings.js, a section from post to
+     post: [x0, z0, x1, z1] in the house's own frame. */
+  function railings(home) {
+    var plan = home.userData.plan, x = plan.front.x, z = plan.front.z;
+    switch (home.userData.kind) {
+      case 'cottage':
+        return [[x - 1.2, z + 0.1, x - 1.2, z + 1.4], [x + 1.2, z + 0.1, x + 1.2, z + 1.4]];
+      case 'bungalow':
+        return [[-4.7, z + 1.65, -2.5, z + 1.65], [2.5, z + 1.65, 4.7, z + 1.65]];
+      case 'farmhouse':
+        return [[1.6, 3.95, 3.6, 3.95], [3.8, 3.95, 5.9, 3.95], [5.95, 2.2, 5.95, 3.85]];
+    }
+    return [];
+  }
+
+  /* The railing is merged into the house: fold its triangles away, in a
+     copy of the geometry, so that clear() can put the old one back. */
+  function takeRailing(home, seg) {
+    home.updateWorldMatrix(true, true);
+    var low = home.userData.floorY - 0.06, high = home.userData.floorY + 0.8;
+    var toHome = new THREE.Matrix4().copy(home.matrixWorld).invert();
+    var v = new THREE.Vector3(), m = new THREE.Matrix4(), taken = false;
+    home.traverse(function (o) {
+      if (!o.isMesh) return;
+      var pos = o.geometry.attributes.position, index = o.geometry.index;
+      var count = index ? index.count : pos.count, inside = [], found = [];
+      m.multiplyMatrices(toHome, o.matrixWorld);
+      for (var i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(m);
+        /* floorY + 0.12 to + 0.93 is rails and bars; posts reach beyond */
+        inside[i] = v.y > low + 0.14 && v.y < high + 0.16 &&
+          v.x > Math.min(seg[0], seg[2]) - 0.05 && v.x < Math.max(seg[0], seg[2]) + 0.05 &&
+          v.z > Math.min(seg[1], seg[3]) - 0.05 && v.z < Math.max(seg[1], seg[3]) + 0.05;
+      }
+      function corner(k) { return index ? index.getX(k) : k; }
+      for (var t = 0; t + 2 < count; t += 3) {
+        if (inside[corner(t)] && inside[corner(t + 1)] && inside[corner(t + 2)]) found.push(t);
+      }
+      if (!found.length) return;
+      var geo = o.geometry.clone();
+      found.forEach(function (t) {
+        for (var k = 1; k < 3; k++) {
+          if (index) geo.index.setX(t + k, geo.index.getX(t));
+          else {
+            geo.attributes.position.setXYZ(t + k, geo.attributes.position.getX(t),
+              geo.attributes.position.getY(t), geo.attributes.position.getZ(t));
+          }
+        }
+      });
+      rails.push({ mesh: o, was: o.geometry });
+      o.geometry = geo;
+      taken = true;
+    });
+    return taken;
+  }
+
+  /* Break the railing sections the blow lands on; true if any went. */
+  function strikeRailings(home, contact, speed) {
+    if (home.name !== 'home' || !home.userData.plan || speed < RAIL_SPEED) return false;
+    home.updateWorldMatrix(true, false);
+    var at = home.worldToLocal(new THREE.Vector3(contact.x, 0, contact.z));
+    var broke = false;
+    railings(home).forEach(function (seg) {
+      var dx = seg[2] - seg[0], dz = seg[3] - seg[1];
+      var t = Math.max(0, Math.min(1, ((at.x - seg[0]) * dx + (at.z - seg[1]) * dz) / (dx * dx + dz * dz)));
+      if (Math.hypot(at.x - seg[0] - dx * t, at.z - seg[1] - dz * t) > 1.2) return;
+      if (!takeRailing(home, seg)) return;    /* gone already */
+      broke = true;
+      if (RC.impactDebris) {
+        var mid = home.localToWorld(new THREE.Vector3(seg[0] + dx * t, 0, seg[1] + dz * t));
+        mid.y = RC.car.groundHeight(mid.x, mid.z) + 0.6;
+        RC.impactDebris.emit('timber', mid, { x: contact.nx, y: 0, z: contact.nz }, speed);
+      }
+    });
+    return broke;
+  }
+
+  /* A blow on the porch, short of the wall: the railing, or the brick of
+     the pier it stands between. */
+  function porch(home, contact, speed) {
+    if (strikeRailings(home, contact, speed) || !RC.impactDebris || speed < PATCH_SPEED) return;
+    var point = { x: contact.x, y: RC.car.groundHeight(contact.x, contact.z) + 0.55, z: contact.z };
+    RC.impactDebris.emit(home.userData.kind === 'bungalow' ? 'masonry' : 'timber', point,
+      { x: contact.nx, y: 0, z: contact.nz }, speed);
+  }
 
   /* Of the garage only its walls: its posts and benches are not. */
   function covers(obj) {
@@ -173,8 +262,10 @@ RC.buildingDamage = (function () {
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3));
-    var mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true,
-      side: THREE.DoubleSide }));
+    geo.computeVertexNormals();     /* lit like the wall, dark at night */
+    boardMaterial = boardMaterial || new THREE.MeshStandardMaterial({ vertexColors: true,
+      roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
+    var mesh = new THREE.Mesh(geo, boardMaterial);
     mesh.position.set(spot.x, spot.y, spot.z);
     mesh.lookAt(spot.x + spot.nx, spot.y, spot.z + spot.nz);
     return mesh;
@@ -222,8 +313,9 @@ RC.buildingDamage = (function () {
     var body = buildingOf(obj);
     var timber = body.name === 'home' && !!TIMBER[body.userData.kind];
     var glass = strikeWindows(obj, contact, speed);
+    strikeRailings(body, contact, speed);
     var spot = null;
-    if (body.name === 'house' && painted) {
+    if ((body.name === 'house' || body.name === 'shop') && painted && !glass) {
       var found = painted();
       if (found) glass = strikePainted(body, speed, found);
     }
@@ -238,7 +330,8 @@ RC.buildingDamage = (function () {
     if (glass && glass.gone > 0) {
       RC.impactDebris.emit('glass', glass.point, glass.normal, speed);
     } else if (timber && speed >= 14) RC.impactDebris.emit('glass', point, normal, speed);
-    if (glass && speed >= 10) RC.impactDebris.emit('metal', glass.point, glass.normal, speed);
+    /* shop frames are metal; a house's are wood */
+    if (glass && speed >= 10 && body.name !== 'home' && body.name !== 'house') RC.impactDebris.emit('metal', glass.point, glass.normal, speed);
   }
 
   function clear() {
@@ -248,8 +341,13 @@ RC.buildingDamage = (function () {
       if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
     });
     patches = [];
+    for (var i = rails.length - 1; i >= 0; i--) {
+      rails[i].mesh.geometry.dispose();
+      rails[i].mesh.geometry = rails[i].was;
+    }
+    rails = [];
     panes = [];
   }
 
-  return { covers: covers, hit: hit, clear: clear };
+  return { covers: covers, hit: hit, porch: porch, clear: clear };
 })();
