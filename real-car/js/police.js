@@ -250,6 +250,12 @@ RC.police = (function () {
      attempt may start while the threat holds - resist means fight back. */
   var threatUntil = -Infinity, arrestHoldUntil = 0, returnFireAt = 0;
   var blockedUntil = 0;       /* no way to his door or opening was found lately */
+  /* Once there has been gunfire or an attack on them they remember it, for
+     as long as he is wanted: they keep their distance until they see him
+     empty-handed with his hands up. quiet: s he has stood giving up. */
+  var wary = false, quiet = 0, orderAt = 0;
+  var YIELD_WAIT = 2;         /* s of standing still before the gun goes down */
+  var YIELD_SEEN = 40;        /* m: an officer this near sees what he does */
   /* One additional officer covers an arrest. Live firefights use the
      individual foot officers so each keeps his own shelter and weapon. */
   var fireOfficer = null, fireRig = null, fireGait = null, firePistol = null;
@@ -407,7 +413,7 @@ RC.police = (function () {
     var v = RC.wantedLevels.clamp(n);
     var old = state.wanted;
     state.wanted = v;
-    if (v <= 0) { escapeTimer = 0; state.escapeSeenNear = false; escapeWait = 0; }
+    if (v <= 0) { escapeTimer = 0; state.escapeSeenNear = false; escapeWait = 0; wary = false; quiet = 0; }
     if (officerHit) callBackup();
     else if (v > old) spawnCruisers(v - old, reportedAt);
     else if (v < old) {
@@ -584,7 +590,7 @@ RC.police = (function () {
     }
     if (event === 'shooting') {
       if (d.victim === 'officer' || RC.arrest && RC.arrest.active) {
-        threatUntil = time + THREAT_SECONDS;
+        threaten();
       }
       // The associated assault report owns the penalty for a hit.
       if (d.victim) return false;
@@ -602,7 +608,7 @@ RC.police = (function () {
     var y = Number.isFinite(d.y) ? d.y : pos.y + (foot ? 1.3 + RC.homes.height() : 1.1);
     var entry = RC.crimeReports.consider(event, seat, new THREE.Vector3(x, y, z), vehicle, time, d.source, event === 'burglary' && seat === 1 ? eyewitness : null);
     if (entry) {
-      if (event === 'shooting') threatUntil = time + THREAT_SECONDS;
+      if (event === 'shooting') threaten();
       return dispatchReport(entry);
     }
     return false;
@@ -621,7 +627,7 @@ RC.police = (function () {
 
   function judgeHarm(d, th) {
     var victim = d.victim || 'pedestrian';
-    if (victim === 'officer') threatUntil = time + THREAT_SECONDS;
+    if (victim === 'officer') threaten();
     if (victim === 'officer' && th.officerVictimInstant) {
       /* Only the attributed harm event dispatches. The accompanying
          shooting report and NPC damage hooks must not send another wave. */
@@ -3190,7 +3196,43 @@ RC.police = (function () {
      threat. No arrest attempt may start while this holds. */
   function threatActive() { return time < threatUntil; }
   /* a gun seen pointed at them is remembered like a shot */
-  function threaten() { threatUntil = time + THREAT_SECONDS; }
+  function threaten() {
+    threatUntil = time + THREAT_SECONDS;
+    wary = true;
+    quiet = 0;
+  }
+
+  /* They are still holding off: a friend has his own rules. */
+  function holding() {
+    return wary && state.wanted > 0 && !friend() && !RC.player.handsUp && !(RC.arrest && RC.arrest.active);
+  }
+
+  /* What he holds that they can see. Fists and a dropped pistol are not it. */
+  function armed() {
+    var w = RC.weapons && RC.weapons.state, c = RC.combatInput;
+    return !!c && !!c.heavy || !!w && w.equipped && !w.dropped && !(c && c.unarmed);
+  }
+
+  function officerSees(pp) {
+    return footOfficers.concat(cruisers, roadblocks).some(function (v) {
+      return !v.dead && !v.officerDown && Math.hypot(v.x - pp.x, v.z - pp.z) < YIELD_SEEN &&
+        RC.policeSight.detected(v);
+    });
+  }
+
+  /* Standing still, not aiming, striking or holding anything heavy, with an
+     officer to see it: the pistol goes down and the hands go up. */
+  function yielding(dt, pp) {
+    var ps = RC.player.state, w = RC.weapons, c = RC.combatInput;
+    var still = wary && state.wanted > 0 && !friend() && !threatActive() && ps.mode === 'foot' &&
+      !RC.player.down && Math.abs(ps.speed) < 0.45 && !w.state.aiming && !c.heavy && c.attackAge >= 1000 &&
+      !w.ammoState().reloading && !(RC.vehicleEntry && RC.vehicleEntry.active) && document.hasFocus();
+    quiet = still && (quiet > 0 || officerSees(pp)) ? quiet + dt : 0;
+    if (!holding() || quiet >= YIELD_WAIT || time < orderAt || !officerSees(pp)) return;
+    orderAt = time + 6;
+    RC.hud.flash(ps.mode !== 'foot' ? 'Police: get out with your hands up!' :
+      c.heavy ? 'Police: put that weapon away! Stand still' : 'Police: drop your weapon! Stand still');
+  }
 
   function releaseStop(officerPos, officerYaw) {
     arrestHoldUntil = time + ARREST_HOLD;
@@ -3231,6 +3273,13 @@ RC.police = (function () {
   function checkBusted(pp) {
     if (!state.wanted || playerSpeed() > 0.45 || RC.player.down ||
         RC.arrest.active || threatActive() || time < arrestHoldUntil) return;
+    if (holding()) {
+      cruisers.forEach(function (v) {
+        if (!v.dead && !v.officerDown && Math.abs(v.speed) <= 0.6 && RC.policeSight.detected(v) &&
+            Math.hypot(v.x - pp.x, v.z - pp.z) <= CATCH_RADIUS) stepOutToCover(v, pp);
+      });
+      return;
+    }
     for (var j = 0; j < footOfficers.length; j++) {
       var f = footOfficers[j];
       if (!RC.policeSight.detected(f) || f.officerDown || (f.balance && f.balance.owns) || footGap(f, pp) > CATCH_RADIUS) continue;
@@ -3533,7 +3582,7 @@ RC.police = (function () {
   }
 
   function defend(f, dt, pp) {
-    if (!f.rig || !f.gait || friend() || !state.wanted || !threatActive() || RC.player.down ||
+    if (!f.rig || !f.gait || friend() || !state.wanted || !(threatActive() || holding()) || RC.player.down ||
         footGap(f, pp) > RETURN_FIRE_RANGE || !lastMuzzle) {
       leaveCover(f);
       return false;
@@ -3626,7 +3675,7 @@ RC.police = (function () {
     var target = new THREE.Vector3(pp.x, RC.car.groundHeight(pp.x, pp.z) + 1.05, pp.z);
     if (onFoot() && RC.player.body) target.y = RC.player.body.rig.spine.getWorldPosition(new THREE.Vector3()).y + 0.24;
     weapon.update(dt, aim ? 'aim' : 'ready', aim ? target : null);
-    if (RC.policeSight.visible && aim && pose.aimable && weapon.ready && time >= returnFireAt &&
+    if (threatActive() && RC.policeSight.visible && aim && pose.aimable && weapon.ready && time >= returnFireAt &&
         Math.abs(angleDirect(face - root.rotation.y)) < 0.15) {
       var origin = weapon.muzzle.getWorldPosition(new THREE.Vector3());
       var point = onFoot() && RC.weapons.exposed(origin, root);
@@ -3688,8 +3737,9 @@ RC.police = (function () {
   function updateReturnFire(dt, pp) {
     searched = checked = false;
     updateFallen(pp);
-    if (!threatActive()) lastMuzzle = null;
-    var active = state.wanted && threatActive();
+    var active = state.wanted && (threatActive() || holding());
+    if (!active) lastMuzzle = null;
+    else if (!threatActive() || !lastMuzzle) lastMuzzle = new THREE.Vector3(pp.x, RC.car.groundHeight(pp.x, pp.z) + 1.3, pp.z);
     var tactical = state.wanted >= data().response.tactical && !searching;
     var team = tactical ? footOfficers.filter(function (f) { return f.tactical && !f.officerDown; }).length : 0;
     if ((active && lastMuzzle || tactical) && !RC.player.down) {
@@ -3738,7 +3788,7 @@ RC.police = (function () {
      still inside gets out to arrest him. */
   function contest(v) {
     if (!guarded(v)) return false;
-    if (!v.officerOut && state.wanted && !RC.arrest.active && !RC.player.down && !threatActive()) {
+    if (!v.officerOut && state.wanted && !RC.arrest.active && !RC.player.down && !threatActive() && !holding()) {
       RC.arrest.start(v.mesh, v, releaseStop);
     }
     return true;
@@ -3940,7 +3990,7 @@ RC.police = (function () {
   }
 
   function respondToCrew(f, dt) {
-    if ((f.defence || threatActive()) && defend(f, dt, searching ? lastSight : playerPos())) return true;
+    if ((f.defence || threatActive() || holding()) && defend(f, dt, searching ? lastSight : playerPos())) return true;
     if (!f.rig || !f.gait || (!streetShots.size && !f.response)) return false;
     var target = null, range = RETURN_FIRE_RANGE;
     // An officer already pursuing the player stays on that assignment.
@@ -4072,7 +4122,7 @@ RC.police = (function () {
       var covering = time < blockedUntil && !onFoot() && gap < COVER_STAND;
       if (covering) face = faceWreck(f);
       /* under his fire they hold off instead of running up one by one */
-      var room = gap - (searching ? 0.45 : threatActive() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
+      var room = gap - (searching ? 0.45 : threatActive() || holding() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
       if (state.wanted > 0 && room > 0 && !covering) {
         var yaw = footWay(f, pp);
         /* easing up near him, so running beside him stays smooth */
@@ -4221,6 +4271,8 @@ RC.police = (function () {
     takedownTimer = 0;
     leadCar = null;
     threatUntil = -Infinity;
+    wary = false;
+    quiet = orderAt = 0;
     arrestHoldUntil = blockedUntil = 0;
     returnFireAt = 0;
     hideFireOfficer();
@@ -4253,9 +4305,11 @@ RC.police = (function () {
     clearAbandoned(pp);
     var actual = pp;
     if (!away) pp = pursuitPoint(actual);
+    yielding(dt, actual);
     // A pause in firing is not an opening while the pistol is still raised.
     if (!friend() && lastMuzzle && state.wanted && !RC.player.down && RC.weapons.state.aiming) {
       threatUntil = Math.max(threatUntil, time + 0.25);
+      wary = true;
       var pistol = RC.player.heldPistol;
       if (!searching && pistol) lastMuzzle = pistol.userData.muzzle.getWorldPosition(new THREE.Vector3());
     }
@@ -4302,6 +4356,9 @@ RC.police = (function () {
     wantedOf: wantedOf, forget: forget, mirrorRoadblocks: mirrorRoadblocks,
     stars: function () { return wantedOf(1); },
     threatActive: threatActive,
+    armed: armed,
+    get wary() { return wary; },
+    get surrendering() { return quiet >= YIELD_WAIT; },
     threaten: threaten,
     layDown: layDown,
     playerSiren: playerSiren, playerSirenSource: playerSirenSource,
