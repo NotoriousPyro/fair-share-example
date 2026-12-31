@@ -20,6 +20,7 @@ RC.satnavGuidance = (function () {
   var MESSAGE = 8000;       /* ms an arrival stays */
   var CHANGED = 4000;       /* ms it tells that the route is a new one */
   var EVERY = 100;          /* ms between two looks at the numbers */
+  var BESIDE_MAP = 563;     /* px of width a low screen needs for it beside the map */
   /* short enough for a 360 px phone */
   var ACTIONS = {
     left: 'Turn left', right: 'Turn right', straight: 'Straight on',
@@ -56,7 +57,9 @@ RC.satnavGuidance = (function () {
       '#satnav-strip .satnav-text{display:flex;flex-wrap:wrap;column-gap:6px;align-items:baseline}' +
       '#satnav-strip .satnav-far{font-size:15px}' +
       '#satnav-strip .satnav-do{font-size:12px}' +
-      '#satnav-strip .satnav-trip{width:100%;font-size:10px;margin:0}}';
+      '#satnav-strip .satnav-trip{width:100%;font-size:10px;margin:0}' +
+      /* no room between the map and the buttons: over the whole width left of them */
+      '#satnav-strip.satnav-wide{left:8px;max-width:none;margin:0}}';
 
   var strip = null, icon, far, act, trip, cross, say;
   var seen = '';            /* the message he has had, or sent away */
@@ -131,7 +134,21 @@ RC.satnavGuidance = (function () {
     strip.hidden = false;
     /* the mission text above it can be one line or three, or none */
     var pill = document.getElementById('objective'), box = pill && pill.getBoundingClientRect();
-    strip.style.top = box && box.height ? Math.round(box.bottom + 6) + 'px' : '';
+    var top = box && box.height ? Math.round(box.bottom + 6) : 0, left = '';
+    var wide = short && window.innerWidth < BESIDE_MAP;
+    strip.classList.toggle('satnav-wide', wide);
+    if (wide) {
+      var map = document.querySelector('.minimap').getBoundingClientRect();
+      var row = document.getElementById('btn-handbrake').getBoundingClientRect();
+      top = Math.round(map.bottom + 4);
+      /* the lowest screens: over the far end of the map */
+      if (row.height && top + strip.offsetHeight > row.top) {
+        top = Math.round(Math.max(map.top, box ? box.bottom + 4 : 0));
+        left = Math.round(map.left) + 'px';
+      }
+    }
+    strip.style.left = left;
+    strip.style.top = top ? top + 'px' : '';
     edge = strip.getBoundingClientRect().bottom;
   }
 
