@@ -274,7 +274,7 @@ RC.police = (function () {
   var cooldowns = {};
   var sirenOn = false;
   var rngState = 20261227;
-  var directGrid = null;
+  var directGrid = null, directVersion = 0;
 
   function rand() {
     rngState |= 0;
@@ -977,10 +977,13 @@ RC.police = (function () {
   }
 
   function buildDirectGrid() {
-    if (directGrid) return;
+    /* again once a building has come down, or been put back */
+    var damage = RC.buildingDamage, version = damage ? damage.version() : 0;
+    if (directGrid && version === directVersion) return;
     var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
     if (!world) return;
     directGrid = {};
+    directVersion = version;
     scene.updateMatrixWorld(true);
     var wp = new THREE.Vector3();
     var wq = new THREE.Quaternion();
@@ -1007,19 +1010,27 @@ RC.police = (function () {
       o.getWorldQuaternion(wq);
       we.setFromQuaternion(wq, 'YXZ');
       var rot = we.y, cos = Math.cos(rot), sin = Math.sin(rot);
-      var ex = Math.abs(cos) * hx + Math.abs(sin) * hz + DIRECT_RADIUS;
-      var ez = Math.abs(sin) * hx + Math.abs(cos) * hz + DIRECT_RADIUS;
-      var ob = { x: wp.x, z: wp.z, cos: cos, sin: sin, hx: hx, hz: hz, obj: o,
-        big: hx > 1 || hz > 1,
-        minX: wp.x - ex, maxX: wp.x + ex, minZ: wp.z - ez, maxZ: wp.z + ez };
-      var ix0 = Math.floor(ob.minX / DIRECT_CELL), ix1 = Math.floor(ob.maxX / DIRECT_CELL);
-      var iz0 = Math.floor(ob.minZ / DIRECT_CELL), iz1 = Math.floor(ob.maxZ / DIRECT_CELL);
-      for (var ix = ix0; ix <= ix1; ix++) {
-        for (var iz = iz0; iz <= iz1; iz++) {
-          var key = ix + ',' + iz;
-          (directGrid[key] = directGrid[key] || []).push(ob);
+      function add(x, z, hx, hz, big) {
+        var ex = Math.abs(cos) * hx + Math.abs(sin) * hz + DIRECT_RADIUS;
+        var ez = Math.abs(sin) * hx + Math.abs(cos) * hz + DIRECT_RADIUS;
+        var ob = { x: x, z: z, cos: cos, sin: sin, hx: hx, hz: hz, obj: o, big: big,
+          minX: x - ex, maxX: x + ex, minZ: z - ez, maxZ: z + ez };
+        var ix0 = Math.floor(ob.minX / DIRECT_CELL), ix1 = Math.floor(ob.maxX / DIRECT_CELL);
+        var iz0 = Math.floor(ob.minZ / DIRECT_CELL), iz1 = Math.floor(ob.maxZ / DIRECT_CELL);
+        for (var ix = ix0; ix <= ix1; ix++) {
+          for (var iz = iz0; iz <= iz1; iz++) {
+            var key = ix + ',' + iz;
+            (directGrid[key] = directGrid[key] || []).push(ob);
+          }
         }
       }
+      /* a damaged building is what still stands and its large rubble */
+      var ruin = damage && damage.footprint(o);
+      if (!ruin) return add(wp.x, wp.z, hx, hz, hx > 1 || hz > 1);
+      ruin.forEach(function (b) {
+        var at = o.localToWorld(new THREE.Vector3(b.x, 0, b.z));
+        add(at.x, at.z, b.hx, b.hz, true);
+      });
     });
   }
 
@@ -3696,6 +3707,7 @@ RC.police = (function () {
     if (dt <= 0) return;
     time += dt;
     if (!graph) buildGraph();
+    buildDirectGrid();
     var pp = playerPos();
     if (!pp) return;
     checkSpeeding(dt);
