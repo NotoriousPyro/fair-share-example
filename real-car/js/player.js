@@ -707,9 +707,14 @@ RC.player = (function () {
     if (bunker) return bunker;
     if (RC.homes) {
       var door = RC.homes.action(state.pos);
-      if (door || RC.homes.active) return door;
+      if (door || RC.homes.active && !carIndoors()) return door;
     }
     return nearestCar() ? { text: 'Enter', run: enter } : null;
+  }
+
+  /* His car broke into the room: it can be got into there. */
+  function carIndoors() {
+    return !!(RC.vehicleBreach && RC.car.mesh && RC.vehicleBreach.room(RC.car.mesh.position, 0, 0, 0));
   }
 
   function act() {
@@ -1043,7 +1048,7 @@ RC.player = (function () {
   function enter(candidate, trip) {
     ensureInit();
     if (state.mode !== 'foot') return false;
-    if (fall || (RC.homes && RC.homes.active) || (RC.flight && RC.flight.active())) return false;
+    if (fall || (RC.homes && RC.homes.active && !carIndoors()) || (RC.flight && RC.flight.active())) return false;
     var c = candidate || nearestCar();
     if (!c) return false;
     if (c.kind === 'own' && !c.prop) {
