@@ -6,7 +6,7 @@
  * a time, then each new blow as it lands. A friend's own blows go to the
  * host and come back in their place in the list.
  *
- * Also shared: which weapons lie taken, and the time of day. What a friend
+ * Also shared: which buildings burn, which weapons lie taken, and the time of day. What a friend
  * earns in another's town is not written to his own save.
  *
  * RC.lanState = { init(), update(dt) } */
@@ -24,7 +24,7 @@ RC.lanState = (function () {
   var log = [], epoch = 1, sent = {};
   var seen = { epoch: 0, next: 0, asked: false };
   var moved = [];                    /* parked cars still sliding or going over */
-  var bodies = null, taken = '', guns = '', elapsed = 0, since = 0;
+  var bodies = null, taken = '', guns = '', burning = '', shown = [], elapsed = 0, since = 0;
 
   function guest() { return RC.lan.role === 'guest' && !!RC.lan.id; }
 
@@ -140,6 +140,7 @@ RC.lanState = (function () {
       if (guest()) {
         seen.epoch = seen.next = 0;
         seen.asked = false;
+        show([]);   /* the host says again what burns */
         RC.lan.send('again', 1);
       } else {
         log = [];
@@ -220,8 +221,28 @@ RC.lanState = (function () {
     });
   }
 
+  /* the host's building fires, shown on a guest: [x, z, size] each */
+  function show(list) {
+    if (!RC.fire) return;
+    var key = JSON.stringify;
+    var now = list.map(key), had = shown.map(key);
+    shown.forEach(function (f) { if (now.indexOf(key(f)) < 0) RC.fire.extinguish(f[0], f[1]); });
+    list.forEach(function (f) { if (had.indexOf(key(f)) < 0) RC.fire.ignite(f[0], f[1], f[2]); });
+    shown = list;
+  }
+
+  function fires() {
+    var list = RC.emergency ? RC.emergency.fires() : [];
+    var key = JSON.stringify(list);
+    if (key !== burning) {
+      burning = key;
+      RC.lan.send('fires', list);
+    }
+  }
+
   /* a guest's town as new */
   function wipe() {
+    show([]);
     if (RC.player && RC.player.standBack) RC.player.standBack();
     own.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
@@ -307,6 +328,7 @@ RC.lanState = (function () {
     pickups();
     longGuns();
     if (RC.lan.role !== 'host') return;
+    fires();
     RC.lan.peers.forEach(function (id) {
       var n = sent[id] || 0, end = Math.min(log.length, n + BATCH);
       for (; n < end; n++) {
@@ -345,6 +367,11 @@ RC.lanState = (function () {
       return Array.isArray(d) && d.length <= 10 && numbers(d, d.length) ? d : null;
     } });
     lan.on('guns', function (left) { if (RC.extraWeapons) RC.extraWeapons.takeSpots(left); });
+    lan.define('fires', { valid: function (d) {
+      return Array.isArray(d) && d.length <= 20 &&
+        d.every(function (f) { return numbers(f, 3) && f[2] > 0 && f[2] <= 20; }) ? d : null;
+    } });
+    lan.on('fires', function (list) { if (guest()) show(list); });
     lan.on('op', receive);
     lan.on('blow', function (m) {
       /* only the host sets one off */
@@ -362,11 +389,15 @@ RC.lanState = (function () {
       }
     });
     /* he started over: the whole list again, unless he then names a place */
-    lan.on('again', function (d, from) { if (lan.role === 'host') sent[from] = 0; });
+    lan.on('again', function (d, from) {
+      if (lan.role !== 'host') return;
+      sent[from] = 0;
+      burning = '';
+    });
     lan.on('from', function (n, from) { if (lan.role === 'host') sent[from] = Math.min(n, log.length); });
     lan.on('clock', function (t) { if (guest() && RC.daycycle) RC.daycycle.setTime(t); });
     lan.on('spots', function (left) { if (RC.weapons && RC.weapons.takeSpots) RC.weapons.takeSpots(left); });
-    lan.on('join', function (id) { sent[id] = 0; taken = guns = ''; });
+    lan.on('join', function (id) { sent[id] = 0; taken = guns = burning = ''; });
     lan.on('leave', function (id) { delete sent[id]; });
     lan.on('welcome', function () {
       RC.save.hold();
@@ -376,7 +407,7 @@ RC.lanState = (function () {
     });
     lan.on('end', function () {
       sent = {};
-      taken = guns = '';
+      taken = guns = burning = '';
       if (!seen.epoch && !RC.save.held()) return;
       /* his own town and his own purse again */
       seen = { epoch: 0, next: 0, asked: false };
