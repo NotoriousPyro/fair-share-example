@@ -101,3 +101,24 @@ test('another host computer is listed under its whole name', () => {
   const read = mdns.parse(mdns.packet(0x8400, [], [mdns.record(name, 16, 120, Buffer.from([0]))]));
   assert.strictEqual(mdns.titleOf(read.records[0].name), 'Den PC');
 });
+
+test('a typed mistake is answered in one plain line', () => {
+  for (const [args, said] of [[['--port', 'abc'], /--port needs a number/], [['--port', '70000'], /--port/],
+    [['--name'], /--name needs a value/], [['--prot', '1'], /Unknown option --prot/]]) {
+    assert.throws(() => host.options(args), said, args.join(' '));
+  }
+  assert.strictEqual(host.options(['--port', '9000', '--no-mdns']).port, 9000);
+  const { execFileSync } = require('node:child_process');
+  assert.throws(() => execFileSync(process.execPath, [require.resolve('../lan-host/host.js'), '--port', 'abc'],
+    { stdio: 'pipe', timeout: 20000 }), error => String(error.stderr).trim().split('\n').length === 1);
+});
+
+test('the packaged game says which build it is', t => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-stamp-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const context = {};
+  context.window = context;
+  vm.runInNewContext(fs.readFileSync(pack.stamp(pack.assets(), folder)['js/build.js'], 'utf8'), context);
+  assert.match(context.RC.build, /^[0-9a-f]{7,}$/);
+});
