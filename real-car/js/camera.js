@@ -813,6 +813,13 @@ RC.camera = (function () {
     var eye = tuning.cockpitEye;
     var cabin = new THREE.Euler(carState.bodyPitch || 0, carState.heading, carState.bodyRoll || 0, 'YXZ');
     outPos.set(eye.x, eye.y, eye.z).applyEuler(cabin).add(carState.pos);
+    /* a vehicle that tips turns about its outer tyres, the cabin with it */
+    var tip = RC.vehicleRoll && RC.vehicleRoll.state;
+    if (tip && tip.angle) {
+      outPos.x += Math.cos(carState.heading) * tip.offX;
+      outPos.y += tip.offY;
+      outPos.z -= Math.sin(carState.heading) * tip.offX;
+    }
     camera.up.applyEuler(cabin);
     var cp = Math.cos(lookPitch);
     outLook.set(Math.sin(lookYaw) * cp, Math.sin(lookPitch), -Math.cos(lookYaw) * cp)

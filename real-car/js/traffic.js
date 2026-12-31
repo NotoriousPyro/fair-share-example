@@ -3067,7 +3067,8 @@ RC.traffic = (function () {
          their own draws from then on */
       for (j = 0; j < e.parts.length; j++) {
         p = e.parts[j];
-        if (p.batched && (p.mesh.damageBase || p.mesh.material !== p.mat)) {
+        if (p.batched && (p.mesh.damageBase || p.mesh.material !== p.mat ||
+            e.v.mesh.userData.damaged)) {
           p.mesh.visible = p.visible;
           p.batched = false;
         }
@@ -3075,7 +3076,7 @@ RC.traffic = (function () {
     }
     for (i = 0; i < vehicles.length; i++) {
       v = vehicles[i];
-      if (v.dead || !v.mesh || !v.mesh.parent || entryFor(v)) continue;
+      if (v.dead || !v.mesh || !v.mesh.parent || entryFor(v) || v.mesh.userData.damaged) continue;
       kindId = v.type === 'van' ? 'van' : v.type === 'sedan' ? 'sedan' : null;
       if (kindId) registerVehicle(v, kindId);
     }
@@ -3236,8 +3237,10 @@ RC.traffic = (function () {
     standing = RC.car && RC.car.standing ? RC.car.standing() : [];
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
-        updateVehicle(vehicles[i], dt);
         var v = vehicles[i];
+        var sweep = v.type === 'cruiser' && !v.skid && RC.police && RC.police.driveCruiser;
+        if (sweep) sweep(v, dt, updateVehicle);
+        else updateVehicle(v, dt);
         if (!v.dead && v.burning && !v.driverOut && Math.abs(v.speed) < 0.05 &&
             RC.pedestrians && typeof RC.pedestrians.bailOut === 'function') {
           v.driverOut = true;

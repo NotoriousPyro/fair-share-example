@@ -125,10 +125,10 @@ RC.hud = RC.hud || {};
     var width = window.innerWidth;
     var height = window.innerHeight;
     var phone = width <= 760;
-    /* Phone cockpit view: the 3D wheel and dials own the bottom ~43% of
-       the screen, so the arrow's box stops above them - 0.52 of height
-       keeps the 48px arrow clear of the dash top at ~57%. */
-    var cockpit = phone && RC.camera && typeof RC.camera.getMode === 'function' &&
+    /* In cockpit view the 3D wheel, hands and dials own the bottom of the
+       screen at every size; a hand rides up to about 0.63 of the height in
+       a turn. The arrow's box stops above that. */
+    var cockpit = RC.camera && typeof RC.camera.getMode === 'function' &&
       RC.camera.getMode() === 'cockpit';
     var box = phone ? {
       left: 30,
@@ -140,13 +140,13 @@ RC.hud = RC.hud || {};
       left: 36,
       right: width - 36,
       top: 90,
-      bottom: height - 36,
+      bottom: cockpit ? height * 0.55 : height - 36,
       size: 52
     };
     /* A phone held sideways leaves less than that box needs between the
        buttons and the dash. The free place is the windscreen between the
        map (ends at x 212) and the button column (starts at 76%). */
-    var low = cockpit && width > height && box.bottom - box.top < 80;
+    var low = phone && cockpit && width > height && box.bottom - box.top < 80;
     if (low) {
       box.left = 240;
       box.right = width * 0.76 - 28;
@@ -156,6 +156,7 @@ RC.hud = RC.hud || {};
     box.cx = (box.left + box.right) / 2;
     box.cy = (box.top + box.bottom) / 2;
     box.phone = phone;
+    box.cockpit = cockpit;
     if (box.right - box.left < 80 || box.bottom - box.top < (low ? 24 : 80)) return null;
     return box;
   }
@@ -240,7 +241,8 @@ RC.hud = RC.hud || {};
       ));
       var score = difference;
       var side = point.x <= box.left + 0.5 || point.x >= box.right - 0.5;
-      if (box.phone && !keepMiddleClear && dirY > 0.35 && point.y > box.cy && !side) score += 1.5;
+      /* behind him: at a side, not over the road ahead */
+      if ((box.phone || box.cockpit) && !keepMiddleClear && dirY > 0.35 && point.y > box.cy && !side) score += 1.5;
       if (score < bestScore) {
         bestScore = score;
         best = point;

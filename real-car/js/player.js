@@ -433,6 +433,7 @@ RC.player = (function () {
    at the hips, knees, shoulders and elbows, so no seam can open. */
 
   var rig = null;   /* limb bones of the skinned player figure */
+  var crouch = null;   /* models/player-crouch.js, over the walk */
 
   function meshOf(group) {
     var found = null;
@@ -492,6 +493,7 @@ RC.player = (function () {
     walk = RC.gait.make(rig, g);      /* it needs his final size */
     rig.gait = walk;
     climb = RC.models.bedStep && RC.models.bedStep.make(rig, g);
+    crouch = RC.models.playerCrouch && RC.models.playerCrouch(rig, g);
     return g;
   }
 
@@ -1274,6 +1276,7 @@ RC.player = (function () {
      the shell's car-update gate read the right state from frame one. */
   function init() {
     ensureInit();
+    RC.models.playerInjury.reset();
     restoreRound();
     ownStanding = false;
     state.mode = 'driving';
@@ -1551,6 +1554,7 @@ RC.player = (function () {
 
   function poseLimbs(hip, knee, shoulder, elbow, lean, keepHands) {
     releaseGrip(keepHands);
+    if (crouch) crouch.stop();
     if (!rig) return;
     if (rig.pistol) rig.pistol.visible = false;
     rig.armR.parent.rotation.x = lean;
@@ -1578,6 +1582,7 @@ RC.player = (function () {
     raise = 0;
     hipShot = false;
     ensureInit();
+    RC.models.playerInjury.reset();
     restoreRound();
     ownStanding = true;
     state.mode = 'foot';
@@ -1718,7 +1723,8 @@ RC.player = (function () {
     var kick = blend * smoothstep(0, 32, age) * (1 - smoothstep(32, 190, age));
 
     rig.armR.rotation.set(0.04 + rig.armR.rotation.x * 0.28, 0, 0.13);
-    rig.elbowR.rotation.set(0.32, 0, 0);
+    /* down low the gun is held up off the ground */
+    rig.elbowR.rotation.set(0.32 + 1.25 * (crouch ? crouch.amount : 0), 0, 0);
     rig.spine.rotation.y += 0.12 * blend;
     rig.spine.rotation.x -= 0.05 * blend;
     var gun = rig.pistol;
@@ -1749,6 +1755,7 @@ RC.player = (function () {
     if (!scene || !state.pos) return;
     if (dt > 0.05) dt = 0.05;
 
+    var injury = RC.models.playerInjury.update(dt, state.heading);
     if (RC.hospital) RC.hospital.update(scene, state, dt);
     restock(dt);
 
@@ -1766,6 +1773,7 @@ RC.player = (function () {
         if (state.car && state.car.kind !== 'own' && state.car.mesh) {
           state.car.mesh.position.set(car.pos.x, car.pos.y || 0, car.pos.z);
           state.car.mesh.rotation.y = car.heading;
+          RC.vehicleRoll.pose(state.car.mesh, car.pos, car.heading);
           /* Wheel spin and steer for a taken car are driven in car.js
              update (the same pattern as his own sedan), so nothing here. */
           /* cockpit in a taken car shows the own car's interior (its
@@ -1910,6 +1918,15 @@ RC.player = (function () {
       state.pos.z = clamp(state.pos.z + fz * state.speed * dt, -BOUNDS, BOUNDS);
     }
 
+    /* nobody runs doubled up */
+    if (crouch && state.crouch) {
+      var far = Math.hypot(state.pos.x - fromX, state.pos.z - fromZ);
+      var most = RC.models.playerCrouch.SPEED * dt;
+      if (far > most) {
+        state.pos.x = fromX + (state.pos.x - fromX) * most / far;
+        state.pos.z = fromZ + (state.pos.z - fromZ) * most / far;
+      }
+    }
     stopAtWalls({ x: fromX, z: fromZ }, state.pos);
     if (RC.pedestrians && !(RC.homes && RC.homes.active)) {
       RC.pedestrians.meetPlayer({ x: fromX, z: fromZ }, state.pos, dt);
@@ -1932,8 +1949,10 @@ RC.player = (function () {
       figure.rotation.x = 0;
       /* The walk sets every bone from the way he really went (still, face
          to a wall); poseGrip lays the pistol arms over it afterwards. */
+      if (crouch) crouch.restore();
       if (walk) {
-        walk.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt);
+        if (climb && climb.active || guarding || RC.arrest.active) injury = null;
+        walk.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt, injury);
         state.steps = walk.landed;
       }
       /* shoulders first through a tight gap; aiming keeps them square */
@@ -1945,6 +1964,11 @@ RC.player = (function () {
           RC.homes && RC.homes.clearHead);
         if (RC.homes) RC.homes.press(dt, climb.active ? climb.feet : []);
       }
+      /* state.crouch, .peek and .lean ask for it */
+      if (crouch) {
+        crouch.update(dt, { down: state.crouch && !(climb && climb.active), peek: state.peek,
+          lean: state.lean, speed: gone });
+      }
     }
     if (contactShadow) {
       contactShadow.visible = true;
@@ -1953,6 +1977,7 @@ RC.player = (function () {
 
     /* Pose the wrist before the camera reads the slide anchors. */
     if (rig) poseGrip(dt);
+    if (rig && injury && !(climb && climb.active)) injury.pose(rig);
     if (RC.camera && typeof RC.camera.update === 'function') {
       var up = RC.homes ? RC.homes.height() : 0;
       RC.camera.update(dt, {
@@ -1989,6 +2014,7 @@ RC.player = (function () {
     /* true from the blast until he stands again */
     get down() { return !!fall; },
     state: state,
+    crouch: function () { return crouch; },
     /* Read-only diagnostic for the HUD's out-of-range enter hint: true
        when any enterable car is within ENTER_RADIUS right now, or a
        front door, and always inside a house. The phone
