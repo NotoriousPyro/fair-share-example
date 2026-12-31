@@ -45,7 +45,7 @@ RC.interiorDoors = (function () {
 
   function fit(home, door) {
     if (door.fitted) return door.fitted;
-    var colliders = home.inside.userData.colliders, o = door.object;
+    var colliders = RC.homes.data(home).colliders, o = door.object;
     var x = o.position.x, z = o.position.z;
     var sx = (door.shut.x0 + door.shut.x1) / 2 - x, sz = (door.shut.z0 + door.shut.z1) / 2 - z;
     var len = Math.hypot(sx, sz);
@@ -86,7 +86,7 @@ RC.interiorDoors = (function () {
     if (!home || !home.inside || !RC.models.interiorLatch) return null;
     var at = home.shell.worldToLocal(new THREE.Vector3(pos.x, 0, pos.z));
     var best = null, near = REACH;
-    home.inside.userData.doors.forEach(function (door) {
+    RC.homes.data(home).doors.forEach(function (door) {
       var it = fit(home, door), angle = door.object.rotation.y;
       var d = dirAt(it, angle), w = door.width - 0.1;
       var far = Math.min(Math.hypot(at.x - it.x - d.x * w, at.z - it.z - d.z * w),
@@ -138,7 +138,7 @@ RC.interiorDoors = (function () {
     last = now;
     if (!home || !home.inside || !RC.models.interiorLatch) return;
     if (RC.app && RC.app.getState() !== 'play') return;
-    home.inside.userData.doors.forEach(function (door) {
+    RC.homes.data(home).doors.forEach(function (door) {
       var it = fit(home, door);
       move(it, dt);
       it.latch.update(dt, door.object.rotation.y - door.closed);

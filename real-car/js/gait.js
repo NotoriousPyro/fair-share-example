@@ -109,7 +109,7 @@ RC.gait = (function () {
        the toes at the end; backward it comes down on the toes */
     function roll(q) {
       var f = Math.max(0, ahead) * go, b = Math.max(0, -ahead) * go, s = go - f - b;
-      return f * (mix(0.3, 0.06, run) * (1 - smooth(0, 0.2, q)) - mix(0.85, 0.95, run) * smooth(0.45, 1, q)) +
+      return f * (mix(0.24, 0.06, run) * (1 - smooth(0, 0.19, q)) - mix(0.67, 0.88, run) * smooth(0.52, 1, q)) +
         b * (0.18 * smooth(0.7, 1, q) - 0.38 * (1 - smooth(0, 0.3, q))) -
         s * 0.25 * smooth(0.6, 1, q);
     }
@@ -120,6 +120,7 @@ RC.gait = (function () {
       if (!(dt > 0)) return;
       if (!ready || Math.hypot(x - px, z - pz) > JUMP) stand(x, y, z, yaw);
       var k = 1 - Math.exp(-14 * dt), wasAhead = -vx * Math.sin(yaw) - vz * Math.cos(yaw);
+      var travel = Math.hypot(x - px, z - pz);
       vx += ((x - px) / dt - vx) * k;
       vz += ((z - pz) / dt - vz) * k;
       spin += (clamp(wrap(yaw - pyaw) / dt, -12, 12) - spin) * k;
@@ -144,9 +145,12 @@ RC.gait = (function () {
       hipYaw += (side - hipYaw) * (1 - Math.exp(-9 * dt));
 
       /* one cycle is two steps */
-      var stride = 1.04 * Math.sqrt(pace * legLength * size / 0.8) * (1 - 0.22 * (1 - ahead * ahead) - (ahead < 0 ? 0.2 : 0));
-      var rate = moving ? Math.max(pace / Math.max(stride, 0.1), 0.9) : active ? 1.7 : 0;
-      var duty = 1 - Math.min(mix(0.44, 0.68, run), 0.52 * Math.max(rate, 0.9));
+      var stride = mix(0.99, 1.04, run) * Math.sqrt(pace * legLength * size / 0.8) * (1 - 0.22 * (1 - ahead * ahead) - (ahead < 0 ? 0.2 : 0));
+      /* Advance by actual travel, including the arc of a pivot. Keep a
+         minimum cadence for short shuffles and finish a step on stopping. */
+      var distance = Math.hypot(travel, spin * dt * 0.25);
+      var rate = moving ? clamp(distance / (dt * Math.max(stride, 0.1)), 0.8, 2.7) : active ? 1.55 : 0;
+      var duty = mix(0.57, 0.32, run);
       if (moving && !active) {
         /* the foot on the side he goes or turns to starts */
         var first = Math.abs(vr) > Math.abs(vf) ? vr > 0 : Math.abs(spin * 0.25) > speed ? spin < 0 : legs[1].p0 < legs[0].p0;
@@ -179,7 +183,7 @@ RC.gait = (function () {
           var u = Math.min(1, leg.t), left = (1 - u) * (1 - leg.p0) / Math.max(rate, 0.1);
           /* where the body will be when it lands, and rather less than half
              a step ahead of that: behind him the lifted heel makes the leg longer */
-          var on = left + mix(0.35, 0.42, run) * duty / Math.max(rate, 0.1), far = speed * (on - left);
+          var on = left + mix(0.43, 0.42, run) * duty / Math.max(rate, 0.1), far = speed * (on - left);
           if (far > 0.5 * legLength * size) on = left + 0.5 * legLength * size / speed;
           var toYaw = yaw + clamp(spin * on, -0.6, 0.6) + hipYaw;
           home(leg, x + vx * on, z + vz * on, toYaw, narrow, spot);
@@ -189,8 +193,13 @@ RC.gait = (function () {
           var toY = ground ? ground(spot.x, spot.z) : y;
           leg.y = mix(f.y, toY, smooth(0.1, 0.7, u));
           leg.yaw = f.yaw + wrap(toYaw - f.yaw) * e;
-          leg.pitch = mix(f.pitch, roll(0), smooth(0.05, 0.85, u)) - 0.45 * run * Math.max(0, ahead) * Math.sin(Math.PI * Math.min(1, u * 1.4));
-          leg.lift = (mix(0.045, 0.2, run * Math.max(0, ahead)) + 0.03 * go) * Math.sin(Math.PI * Math.pow(u, 0.8));
+          /* Fold the shin first. Bring the shoe level as it passes the
+             other foot, then let the heel lead the last few centimetres. */
+          var forward = Math.max(0, ahead) * go;
+          var fold = Math.sin(Math.PI * Math.min(1, u / 0.64));
+          leg.pitch = mix(f.pitch, roll(0), smooth(0.12, 0.86, u)) -
+            mix(0.16, 0.47, run) * forward * fold;
+          leg.lift = (0.032 + 0.03 * go + 0.16 * run * forward) * Math.sin(Math.PI * Math.pow(u, 0.74));
           if (u >= 1) {
             leg.down = true;
             leg.lift = 0;
@@ -206,10 +215,14 @@ RC.gait = (function () {
 
       /* ---- the body over the feet ---- */
       var beat = Math.PI * 2 * (phase - duty / 2);         /* 0: the left foot is under him */
-      var sway = -Math.cos(beat) * mix(0.022, 0.008, run) * go;
-      var twist = Math.sin(beat) * mix(0.09, 0.14, run) * go * ahead;     /* the hip of the swinging leg goes along */
-      var list = Math.cos(beat) * mix(0.012, 0.008, run) * go;
-      var want = mix(-0.004, -0.03, run) * go - 0.008 + Math.cos(2 * beat) * mix(0.008, -0.028, run) * go;
+      var support = Math.cos(beat + 0.16) * go;
+      var sway = -support * mix(0.035, 0.012, run);
+      var twist = Math.sin(beat + 0.12) * mix(0.14, 0.17, run) * go * ahead;     /* the hip of the swinging leg goes along */
+      var list = support * mix(0.009, 0.006, run);
+      /* Compress under the new load and rise over a planted foot.
+         At a run the high point moves to the flight between steps. */
+      var bob = Math.cos(2 * beat - 0.4);
+      var want = -0.008 + go * (mix(-0.024, -0.04, run) + bob * mix(0.022, -0.032, run));
       var limit = Infinity;
       var turn = hipYaw + twist, tc = Math.cos(turn), ts = Math.sin(turn);
       legs.forEach(function (leg) {
@@ -238,6 +251,11 @@ RC.gait = (function () {
         var h = leg.sole.height, at = pitch < 0 ? leg.sole.ball : leg.sole.heel;
         var pc = Math.cos(pitch), ps = Math.sin(pitch);
         var up = -h + h * pc + at * ps, back = at + h * ps - at * pc;
+        if (pitch < 0 && leg.sole.roll) {
+          var t = Math.min(-pitch / leg.sole.step, leg.sole.roll.length - 1.001), i = Math.floor(t);
+          up = mix(leg.sole.lift[i], leg.sole.lift[i + 1], t - i);
+          back = mix(leg.sole.roll[i], leg.sole.roll[i + 1], t - i);
+        }
         var fy = leg.yaw;
         var wx = leg.x - x + back * Math.sin(fy) * size, wz = leg.z - z + back * Math.cos(fy) * size;
         leg.ax = (wx * cos - wz * sin - midX) / size;
@@ -255,15 +273,17 @@ RC.gait = (function () {
       });
       spine.position.set(sway, hipY + drop, 0);
       var lean = 0.018 * vf + 0.012 * clamp(push, -6, 6);
-      spine.rotation.set(-lean, -twist * 0.8, clamp(vf * spin * 0.02, -0.12, 0.12) -
-        clamp(vr * 0.018, -0.07, 0.07) - list * 1.5);
+      spine.rotation.set(-lean, -twist * 0.82, clamp(vf * spin * 0.02, -0.12, 0.12) -
+        clamp(vr * 0.018, -0.07, 0.07) + support * mix(0.019, 0.009, run));
 
       /* arms against the legs, from the shoulder, bent when he runs */
-      var swing = Math.sin(beat) * mix(0.36, 0.55, run) * go * (ahead < 0 ? ahead * 0.6 : ahead);
+      var swing = Math.sin(beat - 0.18) * mix(0.4, 0.58, run) * go * (ahead < 0 ? ahead * 0.6 : ahead);
       legs.forEach(function (leg) {
         var s = swing * leg.side * -1;
-        leg.arm.rotation.set(s + lean * 0.8 - 0.15 * run, 0, leg.side * (0.03 * go + 0.05 * run));
-        leg.elbow.rotation.set(mix(0.1 + 0.12 * go, 1.15, run) + Math.max(0, s) * mix(0.45, 0.3, run), 0, 0);
+        var reach = -leg.side * Math.sin(beat - 0.48) * go * ahead;
+        leg.arm.rotation.set(s + lean * 0.8 - 0.14 * go, 0,
+          leg.side * go * (0.06 + 0.04 * run - 0.025 * reach));
+        leg.elbow.rotation.set(mix(0.1 + 0.19 * go, 1.15, run) + reach * mix(0.15, 0.21, run), 0, 0);
       });
     };
 
