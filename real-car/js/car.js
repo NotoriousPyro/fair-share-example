@@ -2263,6 +2263,7 @@ RC.car = (function () {
   function mountsOf(car) {
     if (car === root) return panels;
     if (!takenPanels.has(car)) {
+      if (car.userData.unmerge) car.userData.unmerge();
       var pivots = RC.models.sedanParts.attachRoad(car);
       takenPanels.set(car, pivots && mounts(pivots, false));
     }
