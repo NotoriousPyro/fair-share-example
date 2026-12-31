@@ -308,7 +308,11 @@ RC.camera = (function () {
 
   function chaseDistance() { return onFoot() ? FOOT_DIST : tuning.chaseDistance; }
   function indoors() { return !!(RC.homes && RC.homes.active); }
-  function inReception() { return onFoot() && RC.hospital && RC.hospital.inLobby(RC.player.state.pos); }
+  /* the hospital lobby and the army bunker: a low ceiling, walls close by */
+  function inReception() {
+    var pos = onFoot() && RC.player.state.pos;
+    return !!pos && ((RC.hospital && RC.hospital.inLobby(pos)) || RC.armyBunker.inside(pos));
+  }
   /* In a room: close behind him, and higher the closer a wall pushes the
      camera, so that it looks over his head instead of into it. */
   var ROOM_DIST = 2.3;
@@ -919,6 +923,8 @@ RC.camera = (function () {
       outPos.addScaledVector(ray, shift);
       outLook.addScaledVector(ray, shift);
     }
+    /* true: nose to a wall, the eye has been pushed back into his head */
+    return shift < 0 && len + shift < 0.12;
   }
 
   /* Walking to one side, the view comes round after him by this much,
@@ -1023,11 +1029,12 @@ RC.camera = (function () {
         camera.position.copy(p);   /* absolute pose: fixed distance, smoothed angle */
       }
     }
+    var crowded = false;
     if (aiming || aimBlend > 0) {
       /* glide between the chase pose and the sight view
          so entering and leaving aim never cuts */
       aimTarget(carState, aimP, aimL);
-      aimCollide(carState, aimP, aimL);
+      crowded = aimCollide(carState, aimP, aimL) && onFoot();
       aimBlend = clamp(aimBlend + (aiming ? 1 : -1) * dt * AIM_BLEND_RATE, 0, 1);
       var blend = aimBlend * aimBlend * (3 - 2 * aimBlend);
       camera.position.lerpVectors(p, aimP, blend);
@@ -1039,10 +1046,23 @@ RC.camera = (function () {
       camera.position.y += rise;
       look.y += rise;
     }
+    /* rather no body in the picture than his own face from inside */
+    if (RC.player && RC.player.hideBody) RC.player.hideBody(crowded && aimBlend > 0.5);
     if (indoors() && !aiming && aimBlend === 0) upstairsView(carState);
     fitView();
     camera.lookAt(look);
+    if (jolt > 0.01) {
+      jolt *= Math.exp(-3.2 * dt);
+      var t = performance.now() / 1000;
+      camera.rotateZ(0.03 * jolt * Math.sin(t * 37));
+      camera.rotateX(0.022 * jolt * Math.sin(t * 53 + 1));
+      camera.rotateY(0.018 * jolt * Math.sin(t * 29 + 2));
+    }
   }
+
+  /* 0..1: a blow to the view, as of an explosion; it dies away */
+  var jolt = 0;
+  function shake(k) { jolt = Math.min(1, Math.max(jolt, k || 0)); }
 
   /* never through a floor: in the stair well on a flight, and under the
      ceiling of an upper room */
@@ -1068,6 +1088,7 @@ RC.camera = (function () {
   var api = {
     init: init,
     update: update,
+    shake: shake,
     snap: snap,
     trail: trail,
     cancelDrag: cancelDrag,

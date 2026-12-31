@@ -80,6 +80,11 @@ RC.models.stinger = (function () {
     ]);
     paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.35 });
     shine = new THREE.MeshBasicMaterial({ vertexColors: true });
+    /* Match the depth bias of the road markings on the links and reflectors.
+       Keep depth testing against cars and the physical contact plane. */
+    paint.polygonOffset = shine.polygonOffset = true;
+    paint.polygonOffsetFactor = shine.polygonOffsetFactor = -4;
+    paint.polygonOffsetUnits = shine.polygonOffsetUnits = -4;
     lampMat = new THREE.MeshBasicMaterial({ color: 0xffa21f });
     cordMat = new THREE.MeshStandardMaterial({ color: 0xc8341f, roughness: 0.8 });
     var c = document.createElement('canvas');

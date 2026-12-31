@@ -20,7 +20,8 @@
  * RC.buildingDamage.porch(home, contact, speed) the same for a porch
  * RC.buildingDamage.blast(point, radius, joules) an explosion at a world
  *   point wears every wall within radius (measured in all three directions),
- *   less the further off; returns how many buildings it reached
+ *   less the further off; returns how many buildings it reached.
+ *   sees(building, nearestPoint) may leave one out: blast-effects.js
  * RC.buildingDamage.update(dt)     what is falling
  * RC.buildingDamage.fallen(obj)    true once any of it has come down
  * RC.buildingDamage.furnished(obj) true once such a ruin shows its real rooms
@@ -806,7 +807,7 @@ RC.buildingDamage = (function () {
   /* How far `value` lies outside low..high. */
   function outside(value, low, high) { return Math.max(0, low - value, value - high); }
 
-  function blast(point, radius, joules) {
+  function blast(point, radius, joules, sees) {
     var reached = new Map();      /* building -> the covered solids of it */
     RC.core.scene.traverse(function (o) {
       if (!covers(o) || !o.userData.size) return;
@@ -821,6 +822,14 @@ RC.buildingDamage = (function () {
         var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
         return Math.hypot(outside(at.x, -size.x / 2, size.x / 2), outside(at.z, -size.z / 2, size.z / 2),
           outside(at.y, 0, size.height || 5)) < radius;
+      });
+      /* not what another building stands in front of */
+      if (sees) near = near.filter(function (o) {
+        var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
+        at.set(Math.max(-size.x / 2, Math.min(size.x / 2, at.x)),
+          Math.max(0.5, Math.min((size.height || 5) - 0.1, at.y)),
+          Math.max(-size.z / 2, Math.min(size.z / 2, at.z)));
+        return sees(body, o.localToWorld(at));
       });
       if (!near.length) return;
       count++;
@@ -1473,6 +1482,16 @@ RC.buildingDamage = (function () {
     return { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2, hx: 0.7, hz: 0.55 };
   }
 
+  /* Is there a broken wall at this place (in the building's own frame)? */
+  function holed(obj, x, y, z) {
+    var f = frames.get(obj);
+    return !!f && f.walls.some(function (w) {
+      return w.broken && y >= w.level * f.storey && y < (w.level + 1) * f.storey &&
+        x > Math.min(w.ax, w.bx) - 0.15 && x < Math.max(w.ax, w.bx) + 0.15 &&
+        z > Math.min(w.az, w.bz) - 0.15 && z < Math.max(w.az, w.bz) + 0.15;
+    });
+  }
+
   /* What is solid now: the bays that stand and the large rubble. Where a
      bay is down, the low rest can be driven and walked over. */
   function footprint(obj) {
@@ -1613,6 +1632,6 @@ RC.buildingDamage = (function () {
   }
 
   return { prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, railingGone: railingGone, clear: clear,
-    update: update, fallen: fallen, furnished: furnished, fallenAt: bayDown, footprint: footprint,
+    update: update, fallen: fallen, furnished: furnished, fallenAt: bayDown, footprint: footprint, holed: holed,
     surface: surface, version: function () { return changes; } };
 })();

@@ -1176,6 +1176,7 @@
       lod.userData.plan = plan;
       lod.userData.floorY = plan.floorY;
       lod.userData.frontDoor = doorControl(lod, plan);
+      lod.userData.jambs = lod.levels[0].object.userData.jambs;
       lod.userData.door = lod.levels[0].object.getObjectByName('front-door');
     }
     glaze(lod);
@@ -1190,7 +1191,7 @@
     var facade = facadeMat(3, h, wall, style);
     var floors = Math.max(1, Math.round(h / 3)), storey = (h - base) / floors;
     var points = [], uv = [], faces = [], glass = g.userData.glass = { at: [], uv: [] },
-      trim = mat(style.frameCss, 0.74);
+      trim = mat(style.frameCss, 0.74), shutter = mat(style.door, 0.7);
     function face(nx, nz, width, depth) {
       function bayWindow(col, row, x, bay) {
         var bottom = base + row * storey;
@@ -1237,6 +1238,26 @@
           bottom + storey * 0.235 - 0.085, nz * (depth / 2 + 0.042) - nx * mid);
         sill.rotation.y = Math.atan2(nx, nz);
         g.add(sill);
+        var turn = Math.atan2(nx, nz);
+        function beside(u, v, wide, tall, out, material) {
+          var along = x + u * bay / 64;
+          var piece = box(wide, tall, 0.07, material, nx * (depth / 2 + out) + nz * along,
+            bottom + v * storey / 64, nz * (depth / 2 + out) - nx * along);
+          piece.rotation.y = turn;
+          g.add(piece);
+        }
+        if (style.trim === 'shutters') {
+          [8.5, 55.5].forEach(function (u) {
+            beside(u, 13, bay * 0.095, storey * 0.66, 0.045, shutter);
+            for (var v = 17; v < 52; v += 6) beside(u, v, bay * 0.07, storey * 0.025, 0.085, shutter);
+          });
+        } else if (style.trim === 'sill') {
+          beside(32, 56, bay * 0.7, storey * 0.09, 0.075, trim);
+          beside(32, 61.6, bay * 0.1, storey * 0.045, 0.085, trim);
+        } else if (style.trim === 'sash') {
+          beside(32, 56.5, bay * 0.66, storey * 0.045, 0.08, trim);
+          beside(32, 59.3, bay * 0.74, storey * 0.035, 0.11, trim);
+        }
       }
       for (var j = 0; j < floors; j++) {
         /* Reserve a full doorway between the two banks of windows. */
@@ -1331,76 +1352,255 @@
   }
 
   /* Keep the existing junction colours. Neighbouring lots elsewhere use
-     their placement numbers directly, since most are single digits.
-     Columns are wall, roof, trim, door, cladding, glazing, roof form and pitch. */
+     their placement numbers directly, since most are single digits, so the
+     houses beside and across from each other differ in outline and entrance.
+     Columns are wall, roof, trim, door, cladding, glazing, roof form, pitch,
+     what stands on the roof and how the entrance is sheltered. */
   var houseStyles = [
-    ['#c8bca1', '#4b5054', '#f5ebd3', '#36524d', 'lap', 'sash', 'hip', 0.43],
-    ['#995747', '#453e3b', '#e7d9bd', '#263948', 'brick', 'casement', 'front', 0.57],
-    ['#85999b', '#3f454b', '#f2efe1', '#8d4130', 'lap', 'shutters', 'side', 0.53],
-    ['#e0ceac', '#854a37', '#685045', '#643326', 'stucco', 'sill', 'side', 0.4],
-    ['#a1a895', '#554841', '#ebe6d6', '#3a4441', 'lap', 'casement', 'hip', 0.55],
-    ['#d9cbb6', '#6e4035', '#614d41', '#4a6965', 'stucco', 'sash', 'front', 0.39],
-    ['#884a37', '#4a4b4e', '#eee2cd', '#233d46', 'brick', 'sill', 'front', 0.69],
-    ['#a2aeb8', '#424550', '#efe6d3', '#633b30', 'lap', 'shutters', 'side', 0.67],
-    ['#98a99e', '#49494a', '#faf1dc', '#435649', 'lap', 'casement', 'hip', 0.35],
-    ['#d7b584', '#794536', '#593f33', '#70412b', 'stucco', 'sill', 'hip', 0.61],
-    ['#ae6550', '#454652', '#f5dfbb', '#333c47', 'brick', 'sash', 'side', 0.46],
-    ['#e5d6b6', '#88513d', '#fff5da', '#315050', 'stucco', 'shutters', 'front', 0.51]
+    ['#c8bca1', '#4b5054', '#f5ebd3', '#36524d', 'lap', 'sash', 'hip', 0.43, 'dormers', 'portico'],
+    ['#995747', '#453e3b', '#e7d9bd', '#263948', 'brick', 'casement', 'front', 0.57, '', 'deep'],
+    ['#85999b', '#3f454b', '#f2efe1', '#8d4130', 'lap', 'shutters', 'side', 0.53, 'gable', 'veranda'],
+    ['#e0ceac', '#854a37', '#685045', '#643326', 'stucco', 'sill', 'gambrel', 0.62, '', 'canopy'],
+    ['#a1a895', '#554841', '#ebe6d6', '#3a4441', 'lap', 'casement', 'hip', 0.55, 'gable', 'veranda'],
+    ['#d9cbb6', '#6e4035', '#614d41', '#4a6965', 'stucco', 'sash', 'parapet', 0, '', 'portico'],
+    ['#884a37', '#4a4b4e', '#eee2cd', '#233d46', 'brick', 'sill', 'front', 0.69, '', 'canopy'],
+    ['#a2aeb8', '#424550', '#efe6d3', '#633b30', 'lap', 'shutters', 'side', 0.67, 'dormers', 'canopy'],
+    ['#98a99e', '#49494a', '#faf1dc', '#435649', 'lap', 'casement', 'mansard', 0, 'dormers', 'deep'],
+    ['#d7b584', '#794536', '#593f33', '#70412b', 'stucco', 'sill', 'hip', 0.61, '', 'veranda'],
+    ['#ae6550', '#454652', '#f5dfbb', '#333c47', 'brick', 'sash', 'side', 0.46, 'dormers', 'deep'],
+    ['#e5d6b6', '#88513d', '#fff5da', '#315050', 'stucco', 'shutters', 'gambrel', 0.58, '', 'portico']
   ];
 
   /* Pull in the ridge ends to make hips. The fascia closes the overhang
-     on all four sides, including the underside seen from the doorstep. */
+     on all four sides, including the underside seen from the doorstep.
+     Every form sits on the same rectangle of walls. */
   function houseRoof(g, w, d, h, style, variant) {
-    var hip = style.form === 'hip', across = hip ? w >= d : style.form === 'side';
+    var form = style.form, hip = form === 'hip', flatTop = form === 'parapet', mansard = form === 'mansard';
+    var across = hip ? w >= d : form === 'side' || form === 'gambrel';
     var length = (across ? w : d) / 2, span = (across ? d : w) / 2;
     var l = length + 0.35, e = span + 0.4;
-    var rise = e * style.pitch;
+    var rise = flatTop ? 0.7 : mansard ? 1.7 : e * style.pitch;
     var ridge = hip ? Math.max(0.35, l - e) : l;
-    var roof = mat(style.roof, 0.88), edge = mat(style.frameCss, 0.76);
+    var roof = mat(style.roof, 0.88), edge = mat(style.frameCss, 0.76), wall = mat(style.wall, 0.85);
+    var front = d / 2, inset = 0.9;
     function point(x, y, z) {
       return across ? new THREE.Vector3(x, h + y, z) : new THREE.Vector3(z, h + y, -x);
     }
+    function at(x, y, z) { return new THREE.Vector3(x, h + y, z); }
     function panel(corners, material) {
       g.add(prep(new THREE.Mesh(flat(corners, 1), material)));
     }
     g.add(box(2 * (across ? l : e), 0.16, 2 * (across ? e : l), edge, 0, h - 0.16, 0));
-    [-1, 1].forEach(function (s) {
-      var a = point(-l * s, 0, e * s), b = point(l * s, 0, e * s);
-      var c = point(ridge * s, rise, 0), f = point(-ridge * s, rise, 0);
-      panel([a, b, c, f], roof);
-      if (hip) {
-        panel([b, point(l * s, 0, -e * s), c], roof);
-      } else {
+    /* half the outline across the ridge: [out from the middle, up] */
+    var profile = form === 'gambrel' ? [[e, 0], [e * 0.66, rise * 0.68], [0, rise]] : [[e, 0], [0, rise]];
+    if (flatTop) {
+      g.add(box(w, 0.08, d, roof, 0, h, 0));
+      [-1, 1].forEach(function (s) {
+        g.add(box(w + 0.16, rise, 0.24, wall, 0, h, s * (d / 2 - 0.04)));
+        g.add(box(w + 0.4, 0.14, 0.42, edge, 0, h + rise, s * (d / 2 - 0.02)));
+        g.add(box(0.24, rise, d, wall, s * (w / 2 - 0.04), h, 0));
+        g.add(box(0.42, 0.14, d + 0.4, edge, s * (w / 2 - 0.02), h + rise, 0));
+        g.add(box(w + 0.3, 0.12, 0.32, edge, 0, h - 0.3, s * (d / 2 + 0.02)));
+        /* brackets under the cornice */
+        for (var x = -w / 2 + 0.35; x <= w / 2; x += (w - 0.7) / 6) {
+          g.add(box(0.14, 0.34, 0.3, edge, x, h - 0.5, s * (d / 2 + 0.08)));
+        }
+      });
+    } else if (mansard) {
+      var bx = w / 2 + 0.35, bz = d / 2 + 0.4, tx = bx - inset, tz = bz - inset;
+      var low = [at(-bx, 0, bz), at(bx, 0, bz), at(bx, 0, -bz), at(-bx, 0, -bz)];
+      var high = [at(-tx, rise, tz), at(tx, rise, tz), at(tx, rise, -tz), at(-tx, rise, -tz)];
+      for (var k = 0; k < 4; k++) panel([low[k], low[(k + 1) % 4], high[(k + 1) % 4], high[k]], roof);
+      g.add(box(2 * tx + 0.2, 0.14, 2 * tz + 0.2, edge, 0, h + rise - 0.05, 0));
+      g.add(box(2 * tx - 0.6, 0.18, 2 * tz - 0.6, roof, 0, h + rise + 0.09, 0));
+    } else {
+      [-1, 1].forEach(function (s) {
+        if (hip) {
+          var a = point(-l * s, 0, e * s), b = point(l * s, 0, e * s);
+          var c = point(ridge * s, rise, 0), f = point(-ridge * s, rise, 0);
+          panel([a, b, c, f], roof);
+          panel([b, point(l * s, 0, -e * s), c], roof);
+          return;
+        }
+        for (var i = 0; i + 1 < profile.length; i++) {
+          var o0 = profile[i][0], y0 = profile[i][1], o1 = profile[i + 1][0], y1 = profile[i + 1][1];
+          panel([point(-l * s, y0, o0 * s), point(l * s, y0, o0 * s),
+            point(l * s, y1, o1 * s), point(-l * s, y1, o1 * s)], roof);
+        }
         var u = length * s;
-        panel([point(u, 0, e * s), point(u, 0, -e * s), point(u, rise, 0)], mat(style.wall, 0.85));
+        var end = [point(u, 0, span), point(u, 0, -span)];
+        for (var j = 1; j + 1 < profile.length; j++) end.push(point(u, profile[j][1], -profile[j][0]));
+        end.push(point(u, rise, 0));
+        for (var n = profile.length - 2; n > 0; n--) end.push(point(u, profile[n][1], profile[n][0]));
+        if (s < 0) end.reverse();
+        panel(end, wall);
+        panel(end.slice().reverse(), wall);
+        /* the joints of its boards or bricks, and a belt along its foot */
+        var joint = mat('#' + new THREE.Color(style.wall).multiplyScalar(0.72).getHexString(), 0.9);
+        var step = style.finish === 'brick' ? 0.2 : 0.3;
+        for (var y = step; y < rise - 0.25 && style.finish !== 'stucco'; y += step) {
+          var reach = 2 * Math.min(span, Math.max(0, heightAt(0) === 0 ? 0 : reaches(y)));
+          var line = point(u + s * 0.012, y, 0);
+          if (reach > 0.3) g.add(box(across ? 0.02 : reach, 0.022, across ? reach : 0.02, joint, line.x, line.y, line.z));
+        }
+        var belt = point(u + s * 0.06, -0.06, 0);
+        g.add(box(across ? 0.14 : 2 * span + 0.2, 0.16, across ? 2 * span + 0.2 : 0.14, edge, belt.x, belt.y, belt.z));
         [-1, 1].forEach(function (side) {
-          var p = point(l * s, 0, side * e);
-          /* Close the underside between the rake and the gable wall. */
-          var soffit = [p, c, point(u, rise, 0), point(u, 0, side * e)];
-          if (side === s) soffit.reverse();
-          panel(soffit, edge);
-          var rake = box(0.12, 0.16, Math.hypot(e, rise), edge);
-          rake.position.lerpVectors(p, c, 0.5);
-          rake.position.y -= 0.06;
-          rake.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), c.clone().sub(p).normalize());
-          g.add(rake);
+          for (var i = 0; i + 1 < profile.length; i++) {
+            var p = point(l * s, profile[i][1], side * profile[i][0]);
+            var q = point(l * s, profile[i + 1][1], side * profile[i + 1][0]);
+            /* Close the underside between the rake and the gable wall. */
+            var soffit = [p, q, point(u, profile[i + 1][1], side * profile[i + 1][0]),
+              point(u, profile[i][1], side * profile[i][0])];
+            if (side === s) soffit.reverse();
+            panel(soffit, edge);
+            var rake = box(0.12, 0.16, p.distanceTo(q), edge);
+            rake.position.lerpVectors(p, q, 0.5);
+            rake.position.y -= 0.06;
+            rake.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), q.clone().sub(p).normalize());
+            g.add(rake);
+            var course = box(0.3, 0.09, p.distanceTo(q) + 0.06, roof);
+            course.position.lerpVectors(p, q, 0.5);
+            course.position.y += 0.02;
+            course.quaternion.copy(rake.quaternion);
+            g.add(course);
+          }
         });
         var vent = point(u + s * 0.04, rise * 0.39, 0);
         var grille = box(across ? 0.1 : 0.74, 0.54, across ? 0.74 : 0.1, edge, vent.x, vent.y, vent.z);
         g.add(grille);
-        for (var i = 0; i < 4; i++) {
-          var slat = point(u + s * 0.095, rise * 0.39 + 0.08 + i * 0.105, 0);
+        for (var m = 0; m < 4; m++) {
+          var slat = point(u + s * 0.095, rise * 0.39 + 0.08 + m * 0.105, 0);
           g.add(box(across ? 0.035 : 0.56, 0.065, across ? 0.56 : 0.035, roof, slat.x, slat.y, slat.z));
         }
+      });
+      g.add(box(across ? 2 * ridge : 0.2, 0.10, across ? 0.2 : 2 * ridge, roof, 0, h + rise - 0.07, 0));
+    }
+
+    /* how high the roof is over a place on its front half */
+    function heightAt(z) {
+      if (mansard) return rise * Math.min(1, Math.max(0, d / 2 + 0.4 - z) / inset);
+      if (hip && !across) return rise * Math.min(1, Math.max(0, l - z) / (l - ridge));
+      for (var i = 0; i + 1 < profile.length; i++) {
+        var a = profile[i], b = profile[i + 1];
+        if (z >= b[0]) return a[1] + (b[1] - a[1]) * Math.max(0, a[0] - z) / (a[0] - b[0]);
       }
-    });
-    g.add(box(across ? 2 * ridge : 0.2, 0.10, across ? 0.2 : 2 * ridge, roof, 0, h + rise - 0.07, 0));
+      return rise;
+    }
+    /* where, going back, the roof has reached that height */
+    function reaches(y) {
+      var z = front + 0.4;
+      while (z > 0 && heightAt(z) < y) z -= 0.1;
+      return z;
+    }
+    function gableOver(x, half, base, peak, from, to) {
+      var f0 = at(x - half, base, from), f1 = at(x + half, base, from), top = at(x, peak, from);
+      var b0 = at(x - half, base, to), b1 = at(x + half, base, to), back = at(x, peak, to);
+      panel([f0, top, back, b0], roof);
+      panel([b1, back, top, f1], roof);
+      [[f0, top], [top, f1]].forEach(function (pair) {
+        var rake = box(0.1, 0.12, pair[0].distanceTo(pair[1]), edge);
+        rake.position.lerpVectors(pair[0], pair[1], 0.5);
+        rake.position.y -= 0.05;
+        rake.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), pair[1].clone().sub(pair[0]).normalize());
+        g.add(rake);
+      });
+    }
+    if (style.crown === 'gable') {
+      /* a second gable facing the street, over the middle of the front */
+      var half = 1.9, peak = Math.min(1.7, rise * 0.85), face = front + 0.03;
+      panel([at(-half + 0.25, 0, face), at(half - 0.25, 0, face), at(0, peak - 0.18, face)], wall);
+      gableOver(0, half, 0, peak, front + 0.42, reaches(peak) - 0.2);
+      g.add(box(0.6, 0.45, 0.08, edge, 0, h + peak * 0.22, face + 0.02));
+      for (var v = 0; v < 3; v++) g.add(box(0.46, 0.06, 0.04, roof, 0, h + peak * 0.22 + 0.08 + v * 0.12, face + 0.07));
+    } else if (style.crown === 'dormers') {
+      /* attic windows: real glass with the dark of the roof space behind */
+      [-1, 1].forEach(function (s) {
+        var x = s * w * 0.23, z = mansard ? front + 0.22 : front - (hip && !across ? 1.3 : 0.75);
+        var y = h + (mansard ? 0.22 : heightAt(z) - 0.02), back = mansard ? front - inset : reaches(y - h + 1.05) - 0.2;
+        var deep = z - back, mid = z - deep / 2;
+        [-1, 1].forEach(function (side) {
+          g.add(box(0.22, 1.0, 0.1, edge, x + side * 0.51, y, z - 0.05));
+          g.add(box(0.1, 1.0, deep, wall, x + side * 0.57, y, mid));
+        });
+        g.add(box(0.8, 0.18, 0.14, edge, x, y, z - 0.05));
+        g.add(box(0.8, 0.16, 0.1, edge, x, y + 0.84, z - 0.05));
+        g.add(box(0.8, 0.66, 0.04, mat('#15171a', 1), x, y + 0.18, z - 0.3));
+        g.add(box(0.035, 0.66, 0.035, edge, x, y + 0.18, z - 0.08));
+        pane(g.userData.glass, 0.8, 0.66, { x: x, z: z, nx: 0, nz: 1 }, y + 0.18, 0.05);
+        panel([at(x - 0.62, y - h + 1.0, z - 0.02), at(x + 0.62, y - h + 1.0, z - 0.02), at(x, y - h + 1.45, z - 0.02)], wall);
+        gableOver(x, 0.78, y - h + 0.98, y - h + 1.55, z + 0.16, back);
+      });
+    }
     if (variant % 4 !== 1) {
       var top = h + rise * 0.72 + 0.98;
-      var x = (variant % 2 ? -1 : 1) * w * 0.22, z = -d * 0.19;
-      g.add(box(0.79, top - h, 0.62, mat('#885343', 0.88), x, h, z));
-      g.add(box(0.94, 0.13, 0.76, mat('#69635f', 0.8), x, top, z));
-      g.add(box(0.5, 0.18, 0.36, roof, x, top + 0.13, z));
+      var cx = (variant % 2 ? -1 : 1) * w * (style.crown === 'dormers' ? 0.38 : 0.22), cz = -d * 0.19;
+      g.add(box(0.79, top - h, 0.62, mat('#885343', 0.88), cx, h, cz));
+      g.add(box(0.94, 0.13, 0.76, mat('#69635f', 0.8), cx, top, cz));
+      g.add(box(0.5, 0.18, 0.36, roof, cx, top + 0.13, cz));
+    }
+  }
+
+  /* What shelters the front door. Nothing stands further out than the step,
+     and what reaches the ground hugs the wall. */
+  function houseEntry(g, w, front, style, base, floorH, fan) {
+    var trim = mat(style.frameCss, 0.72), roof = mat(style.roof, 0.82), wall = mat(style.wall, 0.8);
+    var head = base + HOME_DOOR.h + 0.15, clear = (fan ? 2.52 + fan + 0.1 : head + 0.05);
+    /* what stands on the ground either side of the door is solid */
+    function jambs(near, far, out) {
+      g.userData.jambs = [
+        { x0: -far, x1: -near, z0: front, z1: front + out },
+        { x0: near, x1: far, z0: front, z1: front + out }];
+    }
+    function brace(x, y, long) {
+      var b = box(0.085, 0.09, long, trim, x, y, front + long * 0.5);
+      b.rotation.x = -0.68;
+      g.add(b);
+    }
+    if (style.entry === 'veranda') {
+      /* a porch roof with its own gutter board, on deep brackets */
+      var y = Math.max(clear, base + floorH - 0.12), wide = 3.9;
+      var slope = box(wide, 0.16, 1.36, roof, 0, y + 0.1, front + 0.62);
+      slope.rotation.x = 0.24;
+      g.add(slope);
+      g.add(box(wide, 0.22, 0.1, trim, 0, y - 0.16, front + 1.25));
+      g.add(box(wide - 0.1, 0.05, 1.2, trim, 0, y - 0.05, front + 0.62));
+      [-1, 1].forEach(function (s) {
+        g.add(box(0.1, 0.22, 1.24, trim, s * (wide / 2 - 0.05), y - 0.16, front + 0.62));
+        [0.98, wide / 2 - 0.1].forEach(function (x) {
+          brace(s * x, y - 0.42, 1.05);
+          g.add(box(0.11, 0.8, 0.09, trim, s * x, y - 0.86, front + 0.045));
+        });
+      });
+    } else if (style.entry === 'portico') {
+      [-1, 1].forEach(function (s) {
+        g.add(box(0.26, clear, 0.22, trim, s * 0.98, 0, front + 0.11));
+        g.add(box(0.36, 0.22, 0.3, trim, s * 0.98, 0, front + 0.15));
+      });
+      g.add(box(2.5, 0.26, 0.66, trim, 0, clear, front + 0.33));
+      var pediment = gableRoof(2.6, 0.7, 0.55, roof, false);
+      pediment.position.set(0, clear + 0.26, front + 0.34);
+      g.add(pediment);
+      jambs(0.8, 1.16, 0.3);
+      g.add(prep(new THREE.Mesh(flat([new THREE.Vector3(-1.15, clear + 0.26, front + 0.67),
+        new THREE.Vector3(1.15, clear + 0.26, front + 0.67),
+        new THREE.Vector3(0, clear + 0.75, front + 0.67)], 1), trim)));
+    } else if (style.entry === 'deep') {
+      /* cheeks and a slab: the door stands back in their shadow */
+      [-1, 1].forEach(function (s) {
+        g.add(box(0.3, clear, 0.62, wall, s * 1.02, 0, front + 0.31));
+        g.add(box(0.36, 0.14, 0.7, trim, s * 1.02, 0, front + 0.33));
+        g.add(box(0.06, clear, 0.66, trim, s * 0.86, 0, front + 0.33));
+      });
+      g.add(box(2.5, 0.34, 0.8, wall, 0, clear, front + 0.4));
+      g.add(box(2.66, 0.1, 0.9, trim, 0, clear + 0.34, front + 0.43));
+      jambs(0.83, 1.2, 0.68);
+    } else {
+      var lift = (fan ? fan + 0.16 : 0) + 0.18;
+      var hood = box(1.7, 0.12, 0.74, roof, 0, 2.31 + lift, front + 0.35);
+      hood.rotation.x = 0.14;
+      g.add(hood);
+      [-1, 1].forEach(function (s) { brace(s * 0.61, 2.03 + lift, 0.69); });
     }
   }
 
@@ -1415,7 +1615,8 @@
     var number = typeof variant === 'number' ? variant >>> 0 : hsh;
     var colors = houseStyles[number % houseStyles.length];
     var style = { wall: colors[0], roof: colors[1], frameCss: colors[2], door: colors[3],
-      finish: colors[4], trim: colors[5], form: colors[6], pitch: colors[7], bay: 3 };
+      finish: colors[4], trim: colors[5], form: colors[6], pitch: colors[7], crown: colors[8],
+      entry: colors[9], bay: 3 };
     var g = new THREE.Group();
     g.name = 'house';
     var base = 0.28, trim = mat(style.frameCss, 0.72);
@@ -1451,28 +1652,7 @@
         g.add(box(0.08, fan, 0.12, trim, s * 0.515, 2.52, front + 0.05));
       });
     }
-    /* The canopy clears the fanlight, including the edge of its frame. */
-    var lift = (fan ? fan + 0.16 : 0) + 0.18;
-    if (number % 3 === 1 && floorH > 3.1) {
-      var porch = gableRoof(1.28, 0.31, 0.46, mat(style.roof, 0.82), false);
-      porch.position.set(0, 2.5 + lift, front + 0.41);
-      g.add(porch);
-      g.add(box(1.88, 0.12, 0.88, trim, 0, 2.39 + lift, front + 0.43));
-      [-1, 1].forEach(function (s) {
-        var support = box(0.11, 0.105, 0.87, trim, s * 0.62, 2.09 + lift, front + 0.42);
-        support.rotation.x = -0.59;
-        g.add(support);
-      });
-    } else if (number % 3 !== 1 && floorH > 2.19) {
-      var hood = box(1.7, 0.12, 0.74, mat(style.roof, 0.75), 0, 2.31 + lift, front + 0.35);
-      hood.rotation.x = 0.14;
-      g.add(hood);
-      [-1, 1].forEach(function (s) {
-        var brace = box(0.085, 0.09, 0.69, trim, s * 0.61, 2.075 + lift, front + 0.36);
-        brace.rotation.x = -0.68;
-        g.add(brace);
-      });
-    }
+    houseEntry(g, W, front, style, base, floorH, fan);
     /* threshold plate in front of the door slab (which ends at
        D/2+0.12): low and shallow so the door reads on the ground
        line — the old 1 m deep step hid the door's bottom 0.2 m and
