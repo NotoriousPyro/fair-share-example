@@ -332,7 +332,11 @@ RC.camera = (function () {
      goes, so that the car stays in view below it. */
   function driveHeight(d) { return tuning.chaseHeight + Math.max(0, MIN_DIST - d) * 0.5; }
   function chaseHeight() {
-    if (!onFoot()) return driveHeight(curDist);
+    if (!onFoot()) {
+      var at = RC.car && RC.car.state.pos, den = at && denRoom(at, 0);
+      /* in a living room the eye stays under the ceiling */
+      return den ? den.ceiling - 0.25 - at.y : driveHeight(curDist);
+    }
     if (inReception()) return 2.05;
     var k = roomShare();
     var height = FOOT_HEIGHT + ((indoors() ? roomHeight() : FOOT_HEIGHT) - FOOT_HEIGHT) * k;
@@ -340,6 +344,12 @@ RC.camera = (function () {
     return height - Math.max(0, height - DOOR_HEIGHT) * inDoorway();
   }
 
+  /* The car has broken into a house (vehicle-breach.js), or null. */
+  function denRoom(pos, angle) {
+    return RC.vehicleBreach ? RC.vehicleBreach.room(pos, Math.sin(angle), Math.cos(angle), DEN_DIST) : null;
+  }
+
+  var DEN_DIST = 3.4, DEN_MIN = 1.2;
   var DOOR_HEIGHT = 1.9, DOOR_ROOM = 1.5, DOOR_DIST = 2;
   var doorSwing = 0;       /* rad the orbit stands aside from the door posts */
   function inDoorway() {
@@ -801,11 +811,14 @@ RC.camera = (function () {
     refreshCandidates(carState.pos, dt);
     var driving = !onFoot();
     var clear = driving ? clearDistance(carState, camAngle) : 0;
-    var inHouse = driving && houseBlocks;
+    var den = driving && denRoom(carState.pos, camAngle);
+    /* indoors it rides over the car, inside the room's outer walls */
+    if (den) clear = Math.max(DEN_MIN, den.clear);
+    var inHouse = driving && houseBlocks && !den;
     if (driving) doorSwing = 0;
     else besideDoor(carState.pos, dt);
     var want = driving ? clear : obstacleLimitedDistance(carState, camAngle + doorSwing);
-    if (driving && houseCandidates.length) {
+    if (driving && !den && houseCandidates.length) {
       /* start to come in before the camera is there: for a wall it swings
          towards, and for one the car backs up to */
       var ahead = angleDiff(target, camAngle);
@@ -822,12 +835,14 @@ RC.camera = (function () {
     /* out of a house without delay, but gliding, however fast the view turns */
     if (inHouse) curDist = Math.min(curDist, clear + PULL_MARGIN * 0.6);
     if (driving) curDist = Math.max(curDist, from - PULL_IN_SPEED * dt);
+    if (den) curDist = Math.min(curDist, clear);
     else if (!indoors() && RC.homes && RC.homes.fromFront(carState.pos.x, carState.pos.z) < FOOT_DIST) {
       /* A post entering the view ray must not snap the camera forward. */
       curDist = Math.max(curDist, from - 6 * dt);
     }
     if (indoors() || inReception()) curDist = Math.min(curDist, want);   /* never behind a wall */
-    lookOverCars(carState.pos, dt);
+    if (den) overCar = 0;
+    else lookOverCars(carState.pos, dt);
     placeChase(carState, outPos);
     /* Look past his shoulder when his head would hide the guard. */
     if (indoors() && curDist < 0.8) {
@@ -847,6 +862,8 @@ RC.camera = (function () {
     /* Widen the frame when there is no room to step back from his shoulders. */
     if ((onFoot() && indoors()) || inReception()) {
       fov += (94 - VIEW_FOV) * clamp((1.1 - curDist) / 0.95, 0, 1) * (1 - aimBlend);
+    } else if (!onFoot() && mode === 'chase' && RC.car && denRoom(RC.car.state.pos, 0)) {
+      fov = Math.max(fov, 84);
     }
     if (bayBlend && mode === 'chase') {
       /* Fit the length of the ambulance across a portrait screen. */
@@ -918,7 +935,7 @@ RC.camera = (function () {
       carState.pos.y + chaseHeight() + OVER_RISE * overCar,
       carState.pos.z + Math.cos(camAngle + doorSwing) * d
     );
-    parkingView(carState.pos, outPos);
+    if (!(!onFoot() && denRoom(carState.pos, 0))) parkingView(carState.pos, outPos);
   }
 
   /* Pose the arms from input, independent of the previous camera blend. */
@@ -1419,6 +1436,8 @@ RC.camera = (function () {
     var damage = RC.buildingDamage, pos = carState.pos, drop = 0;
     if (!indoors() && damage && damage.ceilingAt) {
       var ceiling = damage.ceilingAt(pos.x, pos.z);
+      /* just past it, the camera behind him can still be inside */
+      if (ceiling === null) ceiling = damage.ceilingAt(camera.position.x, camera.position.z);
       if (ceiling !== null && pos.y < ceiling) {
         drop = Math.max(0, camera.position.y - (ceiling - 0.35));
         /* and it stays on his side of the walls that stand */

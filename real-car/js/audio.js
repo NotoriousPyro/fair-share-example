@@ -769,6 +769,19 @@ RC.audio = (function () {
    * itself stays untouched. Same master and mute as every other sound. */
   /* size: 1 a car. A bigger one carries further, lasts longer and rumbles;
      from far off it arrives late. */
+  /* One snap of a burning car; the caller repeats it while it burns. */
+  function crackle(distance) {
+    var s = synth();
+    if (!s) return;
+    var att = Math.pow(clamp(1 - (Math.max(0, Number(distance) || 0) - 3) / 37, 0, 1), 2);
+    if (att <= 0 || !contextReady(s)) return;
+    var t = audioCtx().currentTime;
+    s.noiseVoice({ when: t, dur: 0.03 + Math.random() * 0.05, peak: (0.08 + Math.random() * 0.2) * att,
+      release: 0.03, filter: { type: 'bandpass', freq: 1200 + Math.random() * 3000, q: 1.5 } });
+    s.noiseVoice({ when: t, dur: 0.25, peak: 0.07 * att, release: 0.15,
+      filter: { type: 'lowpass', freq: 500, q: 0.7 } });
+  }
+
   function explosion(distance, size) {
     var s = synth();
     if (!s) return;
@@ -1179,6 +1192,7 @@ RC.audio = (function () {
     siren: siren,
     crash: crash,
     explosion: explosion,
+    crackle: crackle,
     click: click,
     arrest: arrest,
     updateSkid: updateSkid,

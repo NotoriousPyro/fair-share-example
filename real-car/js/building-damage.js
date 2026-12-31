@@ -427,6 +427,23 @@ RC.buildingDamage = (function () {
     return RC.models.fracturedWall.strike(body, contact, speed, body.name === 'home' && !!TIMBER[body.userData.kind]);
   }
 
+  function isTimber(body) { return body.name === 'home' && !!TIMBER[body.userData.kind]; }
+
+  /* vehicle-breach.js: a car takes a stretch of a timber wall with it. rect
+     and velocity: the hole in the house's frame, the car's in the world. */
+  function breach(body, rect, contact, velocity) {
+    var speed = Math.hypot(velocity.x, velocity.z);
+    pictured(body);
+    var glass = strikeWindows(body, contact, speed);
+    strikeRailings(body, contact, speed);
+    RC.models.fracturedWall.punch(body, rect, velocity, speed);
+    if (!RC.impactDebris) return;
+    var point = { x: contact.x, y: RC.car.groundHeight(contact.x, contact.z) + 0.55, z: contact.z };
+    var normal = { x: contact.nx, y: 0, z: contact.nz };
+    RC.impactDebris.emit('timber', point, normal, speed);
+    if (glass && glass.gone > 0) RC.impactDebris.emit('glass', glass.point, glass.normal, speed);
+  }
+
   /* ---- what holds it up ---- */
 
   var BAY = 3.6;                /* m, about the width of one bay */
@@ -659,12 +676,32 @@ RC.buildingDamage = (function () {
 
   function overloaded(w) { return live(w) && w.stress >= 1; }
 
+  /* A ground wall that fails under its load is no longer in anybody's way,
+     so it has to be seen to go: it is taken out of the house with a torn
+     edge, windows and all, and the lintel stays. */
+  function burst(f, w) {
+    var body = f.body, x = (w.ax + w.bx) / 2, z = (w.az + w.bz) / 2;
+    var gap = w.nx ? { x0: x - 0.5, x1: x + 0.5, z0: Math.min(w.az, w.bz), z1: Math.max(w.az, w.bz) } :
+      { x0: Math.min(w.ax, w.bx), x1: Math.max(w.ax, w.bx), z0: z - 0.5, z1: z + 0.5 };
+    (f.notches = f.notches || []).push.apply(f.notches, ragged(gap, !w.nx, body.userData.floorY || 0.3));
+    if (!RC.impactDebris) return;
+    var kind = body.name === 'home' && TIMBER[body.userData.kind] ? 'timber' : 'masonry';
+    var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld);
+    [0.25, 0.75].forEach(function (t) {
+      var at = body.localToWorld(new THREE.Vector3(w.ax + (w.bx - w.ax) * t, 0.8, w.az + (w.bz - w.az) * t));
+      RC.impactDebris.emit(kind, at, out, 14);
+    });
+  }
+
   function give(f) {
     var through = f.walls.filter(overloaded);
     through.forEach(function (w) {
       w.broken = true;
       breakThrough(f, w);
+      if (!w.level && !holds(f.body)) burst(f, w);
     });
+    /* rooms already open to view lose their side of it too */
+    if (f.ruin && through.some(function (w) { return !w.level; })) buildRuin(f);
     /* what is solid changed with it: the car and the walker look again */
     if (through.length) f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
     settle(f);
@@ -1325,7 +1362,7 @@ RC.buildingDamage = (function () {
   /* A roof is drawn from outside only. Opened up, it needs its underside, lit as
      the sky lights it and not as the grass does:
      the triangles above `above` once more, facing the other way. */
-  function* lined(geo, matrix, above) {
+  function* lined(geo, matrix, above, tinted) {
     var names = Object.keys(geo.attributes), pos = geo.attributes.position, v = new THREE.Vector3();
     var groups = geo.groups.length ? geo.groups : [{ start: 0, count: pos.count, materialIndex: 0 }];
     var order = [], ranges = [];
@@ -1340,13 +1377,19 @@ RC.buildingDamage = (function () {
       }
       ranges.push([from, order.length - from, g.materialIndex]);
     }
-    var out = new THREE.BufferGeometry();
+    var out = new THREE.BufferGeometry(), normal = geo.attributes.normal;
     for (var name of names) {
       var a = geo.attributes[name], size = a.itemSize, array = new Float32Array(order.length * size);
       for (var n = 0; n < order.length; n++) {
         if (n % 2048 === 0) yield;
         var o = order[n];
         for (var c = 0; c < size; c++) array[n * size + c] = o[1] < 0 && name === 'normal' ? (c === 1 ? 1 : 0) : a.array[o[0] * size + c];
+        /* turned up, it loses what kept a white underside from looking green:
+           under the sky that is pink */
+        if (tinted && o[1] < 0 && name === 'color') {
+          var tint = RC.models.buildings.undersideTint(normal.getY(o[0]));
+          for (var i = 0; i < 3; i++) array[n * size + i] /= tint[i];
+        }
       }
       out.setAttribute(name, new THREE.BufferAttribute(array, size));
     }
@@ -1488,7 +1531,7 @@ RC.buildingDamage = (function () {
       var base = saved ? saved.bare : rec ? rec.base : o.geometry;
       var cut = yield* carve(base, matrix, o.name === 'distant-rooms' ? open : boxes);
       if (!cut) continue;
-      replacements.push({ mesh: o, saved: saved, bare: cut.keep, geo: yield* lined(cut.keep, matrix, eaves) });
+      replacements.push({ mesh: o, saved: saved, bare: cut.keep, geo: yield* lined(cut.keep, matrix, eaves, o.userData.undersideTint) });
       var p = o, drawn = false;
       while (p) { drawn = drawn || p === full; p = p.parent; }
       if (drawn) {
@@ -2248,7 +2291,7 @@ RC.buildingDamage = (function () {
 
   /* The car against a wall between two rooms: studs and plaster give way at
      walking pace and more. True when the blow was on such a wall. */
-  function breach(body, contact, speed) {
+  function studBlow(body, contact, speed) {
     var f = frames.get(body);
     if (!f || !openings(body)) return false;
     var at = body.worldToLocal(new THREE.Vector3(contact.x, 0, contact.z));
@@ -2277,7 +2320,7 @@ RC.buildingDamage = (function () {
 
   function blow(obj, contact, speed, wallSpot, painted, mass) {
     var body = buildingOf(obj);
-    if (breach(body, contact, speed)) return;
+    if (studBlow(body, contact, speed)) return;
     var timber = body.name === 'home' && !!TIMBER[body.userData.kind];
     pictured(body);                   /* read while it is whole */
     var down = bayDown(body, contact.x, contact.z);
@@ -2311,6 +2354,7 @@ RC.buildingDamage = (function () {
     rebuild();     /* first: a railing was taken before any of it fell */
     if (RC.structuralParts) RC.structuralParts.clear();
     RC.models.fracturedWall.clear();
+    if (RC.vehicleBreach) RC.vehicleBreach.clear();
     panes.forEach(function (p) {
       p.mesh.userData.dispose();
       if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
@@ -2332,6 +2376,6 @@ RC.buildingDamage = (function () {
 
   return { carve: carve, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, furnished: furnished, fallenAt: bayDown, footprint: footprint,
-    openings: openings, follow: follow, holed: holed,
+    openings: openings, follow: follow, holed: holed, timber: isTimber, breach: breach,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
 })();

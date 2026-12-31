@@ -18,7 +18,7 @@ RC.lanState = (function () {
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
   /* numbers in each kind of blow */
-  var SIZE = { blast: 5, hit: 7, porch: 6, post: 5, rotor: 8, furniture: 5 };
+  var SIZE = { blast: 5, hit: 7, porch: 6, post: 5, rotor: 8, furniture: 5, breach: 11 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
@@ -61,6 +61,10 @@ RC.lanState = (function () {
     }
     var body = all()[d[0]];
     if (!body) return;
+    if (kind === 'breach') {
+      if (own.open) own.open(body, d.slice(1));
+      return;
+    }
     if (kind === 'hit') own.hit(body, { x: d[1], z: d[2], nx: d[3], nz: d[4] }, d[5], null, null, d[6] || undefined);
     else if (kind === 'porch') own.porch(body, { x: d[1], z: d[2], nx: d[3], nz: d[4] }, d[5]);
     else if (kind === 'post') own.post(body, d[1], d[2], { nx: d[3], nz: d[4] });
@@ -92,8 +96,9 @@ RC.lanState = (function () {
       return count;
     };
     damage.hit = function (obj, c, speed, spot, painted, mass) {
-      /* below this a wall holds: scraping along one is not news */
-      var d = speed >= 4 ? [all().indexOf(obj), c.x, c.z, c.nx, c.nz, speed, mass || 0] : null;
+      /* below this every wall holds, those between rooms too: scraping
+         along one is not news */
+      var d = speed >= 2.5 ? [all().indexOf(obj), c.x, c.z, c.nx, c.nz, speed, mass || 0] : null;
       if (d && d[0] >= 0 && forward('hit', d)) return;
       own.hit(obj, c, speed, spot, painted, mass);
       if (d && d[0] >= 0) note('hit', d);
@@ -134,6 +139,18 @@ RC.lanState = (function () {
         RC.lan.send('fresh', epoch);
       }
     };
+    /* A car through a timber wall. A guest has the hole at once, for he is
+       driving into it; the list brings it back and it is already there. */
+    var breach = RC.vehicleBreach;
+    if (breach) {
+      own.open = breach.open;
+      breach.open = function (shell, d) {
+        if (!own.open(shell, d)) return false;
+        var full = [all().indexOf(shell)].concat(d);
+        if (full[0] >= 0 && !forward('breach', full)) note('breach', full);
+        return true;
+      };
+    }
     if (furniture) {
       own.furniture = furniture.blast;
       furniture.blast = function (p, radius, joules) {
@@ -156,7 +173,9 @@ RC.lanState = (function () {
   function blow(kind, d) {
     return Object.prototype.hasOwnProperty.call(SIZE, kind) && numbers(d, SIZE[kind]) &&
       /* no bigger than the biggest bomb */
-      !((kind === 'blast' || kind === 'furniture') && (d[3] > 70 || d[4] > 2200000));
+      !((kind === 'blast' || kind === 'furniture') && (d[3] > 70 || d[4] > 2200000)) &&
+      /* no wider than a long car sideways */
+      !(kind === 'breach' && !(d[3] - d[2] > 0 && d[3] - d[2] < 8));
   }
 
   function validOp(m) {

@@ -109,6 +109,9 @@ RC.app = (function () {
   function makeChaseParts() {
     if (chaseParts) return;
     chaseParts = RC.models.vehicles.cruiser();
+    if (RC.world.grassSample) chaseParts.add(RC.world.grassSample());
+    var walker = RC.pedestrians && RC.pedestrians.sample && RC.pedestrians.sample();
+    if (walker) chaseParts.add(walker);
     [RC.policeGlowRed, RC.policeGlowBlue].forEach(function (asset) {
       if (!asset) return;
       chaseParts.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
@@ -404,6 +407,7 @@ RC.app = (function () {
 
   function setState(s) {
     if (s !== 'play') RC.emergencyLighting.clear();
+    if (s !== 'play' && RC.car.hideFireWarning) RC.car.hideFireWarning();
     if (introActive && s !== 'intro' && s !== 'pause' &&
         RC.intro && typeof RC.intro.stop === 'function') {
       introActive = false;

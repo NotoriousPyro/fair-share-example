@@ -2049,10 +2049,12 @@
 
   /* pieces that lie on a worktop are called with a height, not options */
   function place(s, item) {
-    var name = item[0], o = item[4] || {};
+    var name = item[0], o = item[4] || {}, first = name === 'fireplace' && s.colliders.length;
     s.at(item[1], 0, item[2], (item[3] || 0) * PI / 2, function () {
       if (name === 'microwave') F.microwave(s, 0, o.y, 0); else F[name](s, o);
     });
+    /* brick: a car does not push through it */
+    if (name === 'fireplace') s.colliders.slice(first).forEach(function (c) { c.solid = true; });
   }
 
   /* ---- rooms ---- */
@@ -2324,10 +2326,7 @@
     var rooms = yield* buildRooms(s, plan, look, { w: 0.96, h: 2.08 });
     if (plan.stairs) RC.models.houseStairs.build(s, plan.stairs, look, plan.slots);
     for (var item of look.items) {
-      var living = s.pieces && RC.furnitureImpact && RC.furnitureImpact.movable(item[0]) && plan.rooms.some(function (r) {
-        return r[0] === 'living' && item[1] > r[1] && item[1] < r[3] && item[2] > r[2] && item[2] < r[4];
-      });
-      if (living) loosePiece(s, item);
+      if (s.pieces && RC.furnitureImpact && RC.furnitureImpact.movable(item[0])) loosePiece(s, item);
       else place(s, item);
       yield;
     }
