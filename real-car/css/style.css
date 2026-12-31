@@ -293,8 +293,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 .controls-overlay { z-index: 30; }
 .lan-overlay { z-index: 45; }
 .lan-overlay .menu-box { overflow-y: auto; }
-.lan-overlay .menu-box > *, .lan-part > * { flex-shrink: 0; }
-.lan-part { display: flex; flex-direction: column; gap: 10px; }
+.lan-overlay .menu-box > * { flex-shrink: 0; }
 .lan-code { width: 100%; resize: none; font: 11px monospace; word-break: break-all; padding: 6px;
   border-radius: 8px; border: 1px solid #4a5b68; background: #0d1823; color: #dfe8f0; -webkit-user-select: text; user-select: text; }
 .pause-overlay { z-index: 40; }
@@ -1012,3 +1011,37 @@ body.touch-ui .dash .speedo { width: 80px; height: 80px; flex: none; }
 }
 body.touch-ui .combat-choice { position: fixed; zoom: 1.34; left: auto; right: 3px; bottom: 3px; top: auto; }
 body.more-open #hud { z-index: 13; }
+
+/* Local invitations stay in the paused game. */
+#lan-panel .menu-box {
+  width: min(94vw, 400px);
+  max-width: none;
+  max-height: 94dvh;
+  padding: 14px;
+  gap: 9px;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+#lan-panel .title { font-size: 22px; }
+#lan-panel .big-btn { font-size: 15px; min-height: 42px; padding: 9px 12px; }
+#lan-panel .help { opacity: .85; }
+.lan-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lan-row button { flex: none; }
+.lan-row textarea { min-width: 0; font-size: 16px; line-height: 19px; height: 52px; }
+.lan-row textarea:read-only { white-space: pre; overflow: hidden; height: 42px; padding: 10px; }
+.lan-status { font-size: 14px; color: #ffdc93; }
+.lan-qr { font-size: 13px; color: #bbd9ff; }
+.lan-qr:empty { display: none; }
+.lan-qr canvas, .lan-qr video { border-radius: 6px; }
+
+@media (max-height: 580px) and (min-width: 560px) {
+  #lan-panel .menu-box:has(.lan-qr:not(:empty)) {
+    width: min(96vw, 710px);
+    display: grid;
+    grid-template-columns: minmax(200px, 1fr) minmax(280px, 1.15fr);
+    align-items: center;
+    gap: 6px 14px;
+  }
+  #lan-panel .menu-box:has(.lan-qr:not(:empty)) > :not(.lan-qr) { grid-column: 2; }
+  #lan-panel .menu-box > .lan-qr:not(:empty) { grid-area: 1 / 1 / span 9; }
+}

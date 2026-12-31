@@ -43,9 +43,9 @@ RC.interiorDoors = (function () {
     });
   }
 
-  function fit(home, door) {
+  function fit(home, door, floor) {
     if (door.fitted) return door.fitted;
-    var colliders = RC.homes.data(home).colliders, o = door.object;
+    var colliders = (floor || RC.homes.data(home)).colliders, o = door.object;
     var x = o.position.x, z = o.position.z;
     var sx = (door.shut.x0 + door.shut.x1) / 2 - x, sz = (door.shut.z0 + door.shut.z1) / 2 - z;
     var len = Math.hypot(sx, sz);
@@ -128,6 +128,7 @@ RC.interiorDoors = (function () {
     }
     s.t = t;
     o.rotation.y = next;
+    if (RC.lanMotion) RC.lanMotion.door(it.home, it.door, next / it.door.closed);
     solid(it);
     if (RC.interiorDoorSound) RC.interiorDoorSound.update(it.door, prev);
     if (t === 1) it.swing = null;
@@ -155,5 +156,12 @@ RC.interiorDoors = (function () {
     });
   }
 
-  return { action: action, update: update, reset: reset };
+  function setRemote(home, floor, door, fraction) {
+    var it = fit(home, door, floor);
+    it.swing = null;
+    door.object.rotation.y = fraction * door.closed;
+    solid(it);
+  }
+
+  return { setRemote: setRemote, action: action, update: update, reset: reset };
 })();

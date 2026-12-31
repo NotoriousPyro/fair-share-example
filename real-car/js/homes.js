@@ -118,6 +118,7 @@ RC.homes = (function () {
         inside.rotation.copy(home.shell.rotation);
         home.shell.parent.add(inside);
         inside.updateMatrixWorld(true);
+        if (RC.lanMotion) RC.lanMotion.restore(home, 0, inside);
         return;   /* open with basic lighting before starting the bake */
       }
     } while (performance.now() < end);
@@ -140,7 +141,7 @@ RC.homes = (function () {
     var held = list.filter(function (h) { return h.inside; });
     if (held.length < KEPT) return;
     held.filter(function (h) {
-      return !h.near && h !== active && h !== waiting;
+      return !h.near && h !== active && h !== waiting && !(RC.lanMotion && RC.lanMotion.occupied(h));
     }).sort(function (a, b) {
       return b.shell.position.distanceToSquared(at) - a.shell.position.distanceToSquared(at);
     }).slice(0, held.length - KEPT + 1).forEach(function (h) {
@@ -201,6 +202,7 @@ RC.homes = (function () {
     }
     s.home.stuck = null;
     d.angle = next;
+    if (RC.lanMotion) RC.lanMotion.door(s.home, null, next / d.maxAngle);
     if (t < 1) return;
     swing = null;
     if (!s.to) sound('doorClose');
@@ -373,10 +375,39 @@ RC.homes = (function () {
       home.inside.add(made);
       made.updateMatrixWorld(true);
       home.upper.push(made);
+      if (RC.lanMotion) RC.lanMotion.restore(home, home.upper.length - 1, made);
       if (!on) break;
     }
     var ready = home.upper.length === st.levels.length;
     home.upper.forEach(function (g) { if (g) g.visible = ready; });
+  }
+
+  /* The body and camera follow walkY's continuous grade. Only shoe
+     placement needs the actual treads, including the first and last step
+     while the body is still on the landing. */
+  function stairAt(x, z, remoteY) {
+    var remote = remoteY !== undefined;
+    var home = remote ? nearest(x, z, 12) : active;
+    var st = stairsOf(home);
+    if (!st || (!remote && !home.inside)) return null;
+    var at = toHome(home, x, z), first = st.flights[0];
+    if (!ends(first, at.x) || at.z < first.zTop - 0.48 || at.z > first.zBottom + 0.48) return null;
+    var index = flight >= 0 ? flight : at.z >= first.zBottom ? storey : storey - 1;
+    var f = st.flights[index];
+    if (remote) {
+      /* The flights overlap in plan. Use the interpolated foot height,
+         never the viewer's current flight, to pick the right treads. */
+      f = st.flights.find(function (candidate) {
+        var y = home.shell.userData.floorY + RC.models.houseStairs.walkY(candidate, at.z);
+        return Math.abs(y - remoteY) < 0.35;
+      });
+    }
+    if (!f || (!remote && flight < 0 && at.z > f.zTop && at.z < f.zBottom)) return null;
+    var origin = toWorld(home, (f.x0 + f.x1) / 2, f.zBottom);
+    var m = home.shell.matrixWorld.elements;
+    return { x: origin.x, z: origin.z, dx: -m[8], dz: -m[10],
+      base: home.shell.userData.floorY + f.from, rise: (f.to - f.from) / f.steps,
+      run: (f.zBottom - f.zTop) / f.steps, steps: f.steps, half: (f.x1 - f.x0) / 2 };
   }
 
   /* On the stairs the camera stays in the well, a little behind him. */
@@ -392,7 +423,7 @@ RC.homes = (function () {
     var z = Math.max(f.zTop - 0.6, Math.min(f.zBottom + 0.6, climbZ + back));
     var floor = active.shell.userData.floorY - active.shell.position.y;
     var walk = RC.models.houseStairs.walkY, floor0 = active.shell.userData.plan.floorY;
-    var eye = walk(f, climbZ) + (under ? 1.95 : 2.15);
+    var eye = walk(f, climbZ) + (up ? 1.92 : 2.15);
     /* over a landing it stays under that floor's ceiling */
     if (z > f.zBottom) eye = Math.min(eye, f.from + 2.4);
     if (z < f.zTop) eye = Math.min(eye, f.to + 2.4);
@@ -402,7 +433,7 @@ RC.homes = (function () {
     if (flight + 1 < st.flights.length) eye = Math.min(eye, walk(st.flights[flight + 1], z) - 0.3);
     return {
       eye: active.shell.localToWorld(new THREE.Vector3(x, floor + eye, z)),
-      look: active.shell.localToWorld(new THREE.Vector3(x, floor + walk(f, climbZ - back * 0.5) + 1, climbZ - back * 0.5))
+      look: active.shell.localToWorld(new THREE.Vector3(x, floor + walk(f, climbZ) + 1.12, climbZ - back * 0.14))
     };
   }
 
@@ -566,6 +597,42 @@ RC.homes = (function () {
     if (!active) reset();
   }
 
+  /* Share the same collision and stair rules with a remote walker. The
+     local player's current room and flight must survive every guest step. */
+  function remoteStep(w, from, pos, ms) {
+    var near = nearest(from.x, from.z, 12);
+    if (near && !near.inside && (!preparing || preparing === near || preparing.inside)) prepare(near);
+    var saved = [active, walking, flight, storey, climbZ];
+    try {
+      active = locate(from.x, from.z);
+      walking = active && active === w.room ? active : null;
+      flight = walking ? w.flight : -1;
+      storey = walking ? w.storey : 0;
+      climbZ = walking ? w.climbZ : 0;
+      var stair = stairAt(from.x, from.z);
+      if (stair) {
+        var distance = Math.hypot(pos.x - from.x, pos.z - from.z);
+        var limit = Math.min(0.76, stair.run / 0.34) * ms / 1000;
+        if (distance > limit) {
+          pos.x = from.x + (pos.x - from.x) * limit / distance;
+          pos.z = from.z + (pos.z - from.z) * limit / distance;
+        }
+      }
+      RC.player.stopAtWalls(from, pos);
+      var remote = walking;
+      w.room = active;
+      w.flight = flight;
+      w.storey = storey;
+      w.climbZ = climbZ;
+      var floor = floorAt(pos.x, pos.z);
+      return floor === null ? RC.car.groundHeight(pos.x, pos.z) : floor;
+    } finally {
+      active = saved[0]; walking = saved[1]; flight = saved[2]; storey = saved[3]; climbZ = saved[4];
+      if (remote && remote !== walking) storeys(remote);
+      if (walking) storeys(walking);
+    }
+  }
+
   function floorAt(x, z) {
     if (active) {
       if (upstairs(active)) {
@@ -712,8 +779,9 @@ RC.homes = (function () {
   }
 
   return {
+    remoteStep: remoteStep,
     add: add, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
-    data: data, height: height, ceiling: ceiling, stairView: stairView,
+    data: data, height: height, ceiling: ceiling, stairView: stairView, stairAt: stairAt,
     upstairs: function () { return !!active && upstairs(active); },
     cameraRoom: cameraRoom, depth: depth, threshold: threshold, fromFront: fromFront, update: update, clear: clear,
     get active() { return active; }
