@@ -936,14 +936,14 @@ RC.police = (function () {
      many edges as it takes, on the straightest continuing road. Where the
      road ends sooner, the furthest spot on it, if that still leaves room.
      Null when the player is off the graph or no spot fits. */
-  function roadblockSpot(pp) {
+  function roadblockSpot(pp, ahead, nearest) {
     if (!RC.world || typeof RC.world.nearestRoad !== 'function') return null;
     var nr = RC.world.nearestRoad(pp);
     if (!nr || !nr.edge || nr.dist > OFF_ROAD + 4) return null;
     var e = findEdge(nr.edge[0], nr.edge[1]);
     if (!e || e.class === 'ramp' || !nodes[e.a] || !nodes[e.b]) return null;
-    var want = roadblockDistance();
-    var least = Math.max(ROADBLOCK_MIN,
+    var want = ahead || roadblockDistance();
+    var least = nearest || Math.max(ROADBLOCK_MIN,
       want - (ROADBLOCK_AHEAD - ROADBLOCK_MIN));
     var len = edgeLen(e);
     var f = playerForward();
@@ -1034,6 +1034,19 @@ RC.police = (function () {
     return placed > 0;
   }
 
+  /* What js/stingers.js needs of a chase; its cruiser stands among the
+     block cars, so it is solid and a standstill beside it is an arrest. */
+  function stingerChase(pp) {
+    return { wanted: state.wanted, driving: !friend() && !onFoot(), speed: playerSpeed(), pos: pp,
+      place: function (want, least) { return roadblockSpot(pp, want, least); },
+      block: function (mesh, x, z, fx, fz) {
+        var rb = { mesh: mesh, x: x, z: z, fx: fx, fz: fz, born: time, phase: rand(), stinger: true };
+        roadblocks.push(rb);
+        return rb;
+      },
+      unblock: removeRoadblock };
+  }
+
   function removeRoadblock(rb) {
     disposeCarMesh(rb.mesh);
     var i = roadblocks.indexOf(rb);
@@ -1041,6 +1054,7 @@ RC.police = (function () {
   }
 
   function clearRoadblocks() {
+    if (RC.stingers) RC.stingers.reset(stingerChase(null));
     while (roadblocks.length) removeRoadblock(roadblocks[0]);
   }
 
@@ -1066,6 +1080,7 @@ RC.police = (function () {
       var done = !on || past || time - rb.born > ROADBLOCK_LIFE;
       /* it stays while any player still has to get by it */
       var others = RC.lanPopulation ? RC.lanPopulation.watchers() : [];
+      if (rb.stinger) continue;   /* js/stingers.js takes its own away */
       var waiting = others.some(function (w) { return Math.hypot(w.x - rb.x, w.z - rb.z) < 60; });
       if (!waiting && (dx * dx + dz * dz > ROADBLOCK_GONE * ROADBLOCK_GONE ||
           (done && roadblockUnseen(rb, pp)))) {
@@ -1073,7 +1088,7 @@ RC.police = (function () {
       }
     }
     if (!on) { roadblockTimer = 0; return; }
-    if (roadblocks.length) return;
+    if (roadblocks.length || (RC.stingers && RC.stingers.busy())) return;
     roadblockTimer -= dt;
     if (roadblockTimer > 0) return;
     var idx = Math.max(0, Math.min(ROADBLOCK_COOLDOWN.length - 1,
@@ -4151,6 +4166,7 @@ RC.police = (function () {
     driveDirectCruisers(dt, pp, target);
     checkLingering(dt, pp);
     updateRoadblocks(dt, pp);
+    if (RC.stingers) RC.stingers.update(dt, stingerChase(pp));
     flashLights();
     updateSiren(actual);
     updateEscape(dt, actual);
