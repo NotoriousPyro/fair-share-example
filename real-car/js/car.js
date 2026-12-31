@@ -666,7 +666,11 @@ RC.car = (function () {
     terrainPitch += (targetPitch - terrainPitch) * k;
     var hurt = tyreCar && RC.models.wheelDamage.effects(tyreCar);
     var heave = hurt ? hurt.heave : 0;
-    for (var j = 0; j < wheelRest.length; j++) wheelRest[j].ground = wheelH[j] - state.pos.y + heave;
+    for (var j = 0; j < wheelRest.length; j++) {
+      var hw = hurt && hurt.lost && tyreCar.userData.wheelDamage.wheels[j];
+      wheelRest[j].ground = wheelH[j] - state.pos.y + heave -
+        (hw && hw.node === wheelRest[j].node ? RC.models.wheelDamage.sink(hw) : 0);
+    }
     RC.bodyAttitude.update(dt, snap, state, latVel, bodyTilt, wheelRest,
       terrainPitch + (hurt ? hurt.pitch : 0), terrainRoll + (hurt ? hurt.roll : 0), tuning.bodyRoll, hitF, hitR);
     [bodyTilt, chassis, interior].forEach(function (part) {
@@ -1885,11 +1889,24 @@ RC.car = (function () {
   /* Hides the wheel nearest the contact and sends a clone tumbling.
      Works on the player's sedan and on a rammed traffic car (their
      models expose the same wheel pivots). */
+  /* A box model has no body of its own apart from the wheels: gather one,
+     so that it can sag over a damaged corner. */
+  function sprungOf(mesh, list) {
+    if (mesh.userData.sprung) return mesh.userData.sprung;
+    var body = new THREE.Group();
+    body.name = 'sprung';
+    mesh.children.slice().forEach(function (c) {
+      if (list.indexOf(c) < 0 && c.name !== 'contact-shadow') body.add(c);
+    });
+    mesh.add(body);
+    return (mesh.userData.sprung = body);
+  }
+
   /* A car as models/wheel-damage.js takes it. */
   function wheelRig(mesh) {
     if (mesh === root) return { car: root, body: bodyTilt, wheels: sedanRest || [] };
     var list = mesh.userData.wheels || [], hurt = mesh.userData.wheelDamage;
-    return { car: mesh, body: list[0] && list[0].parent.userData.paint ? list[0].parent : null,
+    return { car: mesh, body: list[0] && list[0].parent.userData.paint ? list[0].parent : sprungOf(mesh, list),
       wheels: list.map(function (w, i) {
         var restY = hurt ? hurt.wheels[i].restY : mesh === tyreCar && chassis ? wheelRest[i].restY : w.position.y;
         return { x: w.position.x, z: w.position.z, node: w, restY: restY };
@@ -1901,7 +1918,7 @@ RC.car = (function () {
     var car = veh && veh.mesh && veh.mesh.userData && veh.mesh.userData.wheels ? veh.mesh : drivenRoot();
     if (!car) return;
     var list = car === root ? wheels : car.userData.wheels;
-    if (!list || list.length !== 4) return;
+    if (!list || list.length < 2) return;
     car.updateWorldMatrix(true, false);
     var at = car.worldToLocal(new THREE.Vector3(carX, car.getWorldPosition(new THREE.Vector3()).y, carZ));
     var rig = wheelRig(car);
@@ -3123,7 +3140,9 @@ RC.car = (function () {
       var spin = data.spin || w;
       spin.rotation.x -= front ? motion.front.angle : motion.rear.angle;
     }
-    RC.models.wheelDamage.visual(mesh);
+    /* the springs above carry the sedan and road cars; a box model is posed */
+    if (hurt && mesh !== root && !chassis) RC.models.wheelDamage.pose(wheelRig(mesh));
+    else RC.models.wheelDamage.visual(mesh);
     scrape(dt, hurt);
     /* The spin group's +Z axis points at the driver, so a positive
        rotation.z turns the wheel counterclockwise from the seat (top

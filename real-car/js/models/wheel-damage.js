@@ -5,7 +5,8 @@
  *
  * A car is described as { car, body, wheels: [{ x, z, restY, node }] }: the
  * object that carries the state, the sprung part that leans (or null) and the
- * four wheels in the car's own frame (x right, z back).
+ * wheels in the car's own frame (x right, z back). A flat tyre keeps its rim
+ * round: the hub comes down by .sink(wheel) and the road hides the flattening.
  *
  * RC.models.wheelDamage.strike(rig, at, speed, rear, most)
  *   a blow at `at` {x, z} (car frame), closing at speed m/s; `rear` for a
@@ -22,7 +23,9 @@ RC.models.wheelDamage = (function () {
   'use strict';
 
   var FELT = 7, PUNCTURE = 11, TEAR = 15;   /* m/s */
-  var FLAT_DROP = 0.08, LOST_DROP = 0.24;
+  var FLAT_DROP = 0.08, LOST_DROP = 0.24, FLAT_SINK = 0.05;
+
+  function sink(w) { return w && w.flat && !w.lost ? FLAT_SINK : 0; }
   var damaged = [];
 
   function stateOf(car) { return car && car.userData && car.userData.wheelDamage; }
@@ -30,7 +33,7 @@ RC.models.wheelDamage = (function () {
   function ensure(rig) {
     var s = stateOf(rig.car);
     if (s) return s;
-    s = rig.car.userData.wheelDamage = { rig: null, wheels: rig.wheels.map(function (w) {
+    s = rig.car.userData.wheelDamage = { body: rig.body, wheels: rig.wheels.map(function (w) {
       return { x: w.x, z: w.z, restY: w.restY, node: w.node, flat: false, bend: 0, lost: false };
     }), effects: null };
     damaged.push(rig.car);
@@ -41,14 +44,16 @@ RC.models.wheelDamage = (function () {
     var fx = { pull: 0, steer: 1, muFront: 1, muRear: 1, drive: 1, brake: 1, drag: 0,
       maxSpeed: Infinity, pitch: 0, roll: 0, heave: 0, lost: [], can: true };
     var drop = { left: 0, right: 0, front: 0, back: 0 }, xs = 0, zs = 0, frontLost = 0;
+    var n = s.wheels.length, half = n / 2;
     s.wheels.forEach(function (w) {
-      var front = w.z < 0, side = w.x < 0 ? -1 : 1;
+      /* a bike's wheels are on the centre line */
+      var front = w.z < 0, side = Math.abs(w.x) < 0.1 ? 0 : w.x < 0 ? -1 : 1;
       var sag = w.lost ? LOST_DROP : w.flat ? FLAT_DROP : 0;
-      drop[side < 0 ? 'left' : 'right'] += sag / 2;
-      drop[front ? 'front' : 'back'] += sag / 2;
-      fx.heave += sag / 4;
-      xs += Math.abs(w.x) / 2;
-      zs += Math.abs(w.z) / 2;
+      if (side) drop[side < 0 ? 'left' : 'right'] += sag / half;
+      drop[front ? 'front' : 'back'] += sag / half;
+      fx.heave += sag / n;
+      xs += Math.abs(w.x) / half;
+      zs += Math.abs(w.z) / half;
       var mu = 1;
       if (w.lost) {
         /* the hub drags on the road */
@@ -77,7 +82,7 @@ RC.models.wheelDamage = (function () {
     });
     fx.pitch = Math.atan2(drop.back - drop.front, zs * 2 || 2.7);
     fx.roll = Math.atan2(drop.left - drop.right, xs * 2 || 1.5);
-    if (fx.lost.length >= 2 || frontLost >= 2) {
+    if (fx.lost.length >= Math.min(2, half) || frontLost >= 2) {
       fx.can = false;
       fx.drive = 0;
       fx.drag += 3;
@@ -86,7 +91,7 @@ RC.models.wheelDamage = (function () {
   }
 
   function strike(rig, at, speed, rear, most) {
-    if (speed < FELT || !rig || !rig.car || rig.wheels.length !== 4) return null;
+    if (speed < FELT || !rig || !rig.car || rig.wheels.length < 2) return null;
     var list = stateOf(rig.car) ? stateOf(rig.car).wheels : rig.wheels;
     var index = -1, near = 2.1, lost = 0;
     list.forEach(function (w, i) {
@@ -124,8 +129,6 @@ RC.models.wheelDamage = (function () {
       node.rotation.z = side * w.bend * 0.2;
       if (w.z >= 0) node.rotation.y = -side * w.bend * 0.1;
       else node.rotation.y += -side * w.bend * 0.1;
-      /* only a wheel that turns inside its node can be squashed */
-      if (node.userData.spin) node.scale.y = w.flat ? 0.86 : 1;
     });
   }
 
@@ -137,7 +140,9 @@ RC.models.wheelDamage = (function () {
     body.rotation.set(fx.pitch, 0, fx.roll);
     var cp = Math.cos(fx.pitch), sp = Math.sin(fx.pitch), cr = Math.cos(fx.roll), sr = Math.sin(fx.roll);
     s.wheels.forEach(function (w) {
-      if (w.node) w.node.position.y = (w.restY + fx.heave - cp * sr * w.x + sp * w.z) / (cp * cr);
+      if (!w.node) return;
+      w.node.position.y = (w.restY - sink(w) + fx.heave - cp * sr * w.x + sp * w.z) / (cp * cr);
+      if (w.z < 0) w.node.rotation.y = 0;   /* parked: straight ahead */
     });
     visual(rig.car);
   }
@@ -155,9 +160,13 @@ RC.models.wheelDamage = (function () {
       var node = w.node;
       if (!node) return;
       node.rotation.set(node.rotation.x, 0, 0);
-      node.scale.y = 1;
       node.position.y = w.restY;
     });
+    /* the body stands as it was built again, parked or not */
+    if (s.body) {
+      if (s.body.userData.builtAt !== undefined) s.body.position.y = s.body.userData.builtAt;
+      s.body.rotation.set(0, 0, 0);
+    }
     delete car.userData.wheelDamage;
     damaged.splice(damaged.indexOf(car), 1);
   }
@@ -166,6 +175,6 @@ RC.models.wheelDamage = (function () {
     damaged.slice().forEach(repair);
   }
 
-  return { strike: strike, effects: effects, visual: visual, pose: pose, lower: lower,
+  return { strike: strike, effects: effects, visual: visual, pose: pose, lower: lower, sink: sink,
     repair: repair, clear: clear };
 })();
