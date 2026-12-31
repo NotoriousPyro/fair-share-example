@@ -639,7 +639,7 @@ RC.player = (function () {
      or null on foot with nothing in reach. A door comes before a car. */
   function action() {
     if (state.mode === 'driving') return { text: 'Exit', run: exit };
-    if (fall || !state.pos) return null;
+    if (fall || !state.pos || (RC.flight && RC.flight.active())) return null;
     var bunker = RC.armyBunker.action(state.pos);
     if (bunker) return bunker;
     if (RC.homes) {
@@ -946,7 +946,7 @@ RC.player = (function () {
   function enter() {
     ensureInit();
     if (state.mode !== 'foot') return false;
-    if (fall || (RC.homes && RC.homes.active)) return false;
+    if (fall || (RC.homes && RC.homes.active) || (RC.flight && RC.flight.active())) return false;
     var c = nearestCar();
     if (!c) return false;
     if (c.kind === 'own' && !c.prop) {
