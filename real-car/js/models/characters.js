@@ -404,7 +404,7 @@ RC.models.characters = (function () {
      the arm or wholly to the trunk, so a punching arm folded the uniform
      shirt into the flank. Even the shares out over the surface there,
      corners at the same place counting as one. */
-  function easeShoulders(geo, body, shares, passes) {
+  function easeShoulders(geo, body, shares, passes, sleeve) {
     var pos = geo.getAttribute('position'), ix = geo.getIndex().array;
     var same = {}, weld = [], near = [], sum = [], n = [], value = [], i, t, k;
     for (i = 0; i < pos.count; i++) {
@@ -415,6 +415,13 @@ RC.models.characters = (function () {
         var arm = pos.getX(i) < 0 ? body.left : body.right, pit = arm[arm.length - 1];
         near.push(pos.getY(i) > pit.y - 0.14 && pos.getY(i) < arm.shoulder.y + 0.1 &&
           Math.abs(Math.abs(pos.getX(i)) - arm.shoulder.x) < 0.11);
+      }
+      /* sleeve cloth goes wholly with the arm, and what is eased around
+         it stretches from there, as from a sewn seam */
+      var side = pos.getX(i) < 0 ? body.left : body.right;
+      if (sleeve && sleeve[i] && pos.getY(i) > side.elbowY && pos.getY(i) < side.shoulder.y - 0.04) {
+        value[same[key]] = 1;
+        near[same[key]] = false;
       }
       weld.push(same[key]);
     }
@@ -430,6 +437,30 @@ RC.models.characters = (function () {
       for (i = 0; i < value.length; i++) if (near[i] && n[i]) value[i] = sum[i] / n[i];
     }
     for (i = 0; i < pos.count; i++) shares[i] = value[weld[i]];
+  }
+
+  /* The player's sleeves are cream on a red jacket: which corners are
+     sleeve, read from the paint. Null while the paint is not there yet. */
+  function sleeveCorners(pos, uv, material) {
+    var image = material && material.map && material.map.image;
+    if (!uv || !image || !image.width) return null;
+    var canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    var context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    var paint = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    var sleeve = new Uint8Array(pos.count);
+    for (var i = 0; i < pos.count; i++) {
+      var u = uv.getX(i) - Math.floor(uv.getX(i)), v = uv.getY(i) - Math.floor(uv.getY(i));
+      if (material.map.flipY) v = 1 - v;
+      var k = 4 * (Math.floor(v * (canvas.height - 1)) * canvas.width + Math.floor(u * (canvas.width - 1)));
+      if (!paint[k + 3]) return null;
+      var r = paint[k], g = paint[k + 1], b = paint[k + 2];
+      /* nearer the middle the same cream is shirt and pocket trim */
+      sleeve[i] = r > 170 && g > 160 && b > 140 && r - b < 60 && Math.abs(pos.getX(i)) > 0.2 ? 1 : 0;
+    }
+    return sleeve;
   }
 
   /* The skin of the figure: which bones hold each corner, and how much. */
@@ -733,9 +764,15 @@ RC.models.characters = (function () {
       if (name === 'pedestrian-officer') easeShoulders(geo, body, shares, 12);
       /* the player's sleeves are another colour than his jacket, so a ragged
          edge shows: even it out further */
-      if (name === 'driver') easeShoulders(geo, body, shares, 60);
+      var sleeve = null;
+      if (name === 'driver') {
+        sleeve = sleeveCorners(src.geometry.getAttribute('position'), geo.getAttribute('uv'),
+          Array.isArray(src.material) ? src.material[0] : src.material);
+        easeShoulders(geo, body, shares, 60, sleeve);
+      }
       weigh(geo, body, shares);
-      bodies[key] = body;
+      /* measure him again next time if his paint was still loading */
+      if (name !== 'driver' || sleeve) bodies[key] = body;
     } else if (name === 'driver') tuckSleeves(geo);
     if (name === 'driver') {
       var rest = src.geometry.attributes.position, tucked = geo.attributes.position;
