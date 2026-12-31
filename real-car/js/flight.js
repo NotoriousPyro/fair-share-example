@@ -6,7 +6,7 @@
  *
  * On foot, walk to the marked door and press E (or tap the button). Aboard,
  * one set of controls serves both: W/S power or forward and back, A/D turn,
- * Space up, Shift down, C view, E step out once it stands still.
+ * Space up, Shift down, Z view, E step out once it stands still.
  * The plane needs a take-off run and speed to stay up; the helicopter lifts
  * straight and hovers when left alone. A hard or crooked landing, or a
  * building or tree in the way, wrecks it; it is back on its stand shortly.
@@ -74,6 +74,7 @@ RC.flight = (function () {
       old.parent.remove(old);
       scene.add(heli);
       add('heli', heli);
+      RC.aircraftHulls.register(heli);
     }
     if (RC.models.aeroplane) sky.push({ mesh: RC.models.aeroplane.create(), x: -250, z: -200, r: 170, y: 75, v: 34 });
     if (RC.models.helicopter) sky.push({ mesh: RC.models.helicopter.create({}), x: -300, z: -300, r: 90, y: 45, v: 18 });

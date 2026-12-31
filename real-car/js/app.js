@@ -454,8 +454,7 @@ RC.app = (function () {
   }
 
   function toggleCamera() {
-    /* on foot there is no cockpit to sit in — C does nothing and the
-       chase camera stays (cockpit view exists only in a car) */
+    /* Walking keeps the chase view. Flight handles its own camera. */
     var ps = RC.player && RC.player.state;
     if (ps && ps.mode === 'foot') return;
     var next = RC.camera.getMode() === 'chase' ? 'cockpit' : 'chase';
@@ -476,7 +475,8 @@ RC.app = (function () {
   function bindKeys() {
     window.addEventListener('keydown', function (e) {
       if (e.repeat) return;
-      if (e.code === 'KeyC' && (state === 'play' || state === 'passed')) {
+      if (RC.data.inputMap.keys.camera.indexOf(e.code) !== -1 && !RC.flight.active() &&
+          (state === 'play' || state === 'passed')) {
         toggleCamera();
       }
       if (e.code === 'KeyM') toggleMute();

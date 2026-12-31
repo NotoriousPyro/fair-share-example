@@ -85,8 +85,10 @@ RC.vehicleDamage = (function () {
       o.geometry.dispose();
     });
     r.lamps = [];
+    // Each triangle has its own vertices and face normal. Use the common
+    // car shader instead of compiling a flat-shaded variant on impact.
     brokenLamp = brokenLamp || new THREE.MeshStandardMaterial({ color: 0x16181a, roughness: 0.35,
-      metalness: 0.6, flatShading: true, side: THREE.DoubleSide, polygonOffset: true,
+      metalness: 0.6, side: THREE.DoubleSide, polygonOffset: true,
       polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
     Object.keys(r.broken).forEach(function (name) {
       if (!lamps[name]) return;

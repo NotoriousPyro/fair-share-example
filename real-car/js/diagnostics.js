@@ -31,11 +31,15 @@ window.addEventListener('DOMContentLoaded', function () {
   // Keep the complete ANGLE driver string in the copied report.
   var displayName = /swiftshader/i.test(gpu) ? 'SwiftShader' : gpu.replace(/^ANGLE \([^,]+, (.+), [^,]+\)$/, '$1')
     .replace(/\s+\(0x[\da-f]+\).*|\s+Direct3D.*/i, '');
-  graphics.textContent = 'Quality: ' + quality + '\nGPU: ' + displayName +
-    '\nOverride in URL: ?quality=low or ?quality=high';
-  if (RC.core && RC.core.softwareRenderer(gpu)) {
-    graphics.textContent += '\nSoftware rendering detected. Check hardware acceleration in your browser settings.';
+  function showQuality() {
+    quality = RC.core.quality;
+    graphics.textContent = 'Quality: ' + quality + '\nGPU: ' + displayName +
+      '\nOverride in URL: ?quality=low or ?quality=high';
+    if (RC.core && RC.core.softwareRenderer(gpu)) {
+      graphics.textContent += '\nSoftware rendering detected. Check hardware acceleration in your browser settings.';
+    }
   }
+  RC.graphicsQuality.onChange(showQuality);
   block.appendChild(graphics);
 
   var button = document.createElement('button');
@@ -183,9 +187,7 @@ window.addEventListener('DOMContentLoaded', function () {
       'materials: ' + countMaterials(),
       'gpu: ' + gpu,
       'quality: ' + quality,
-      /* core.js init sets shadowMap.enabled = !weak, so the live
-         renderer state is the weak-mode flag actually in effect */
-      'weak mode: ' + (renderer ? (renderer.shadowMap.enabled ? 'no' : 'yes') : 'n/a'),
+      'weak mode: ' + (RC.core.weak ? 'yes' : 'no'),
       'viewport: ' + window.innerWidth + 'x' + window.innerHeight +
         ' @' + (window.devicePixelRatio || 1),
       'protocol: ' + window.location.protocol,
