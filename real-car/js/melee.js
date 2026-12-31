@@ -120,6 +120,27 @@ RC.melee = (function () {
     return blocked(from, to) ? null : d;
   }
 
+  /* A blow from another player, as the host of a LAN game judged it. */
+  function suffer(d) {
+    var me = playerFighter();
+    if (!me || (RC.cheats && RC.cheats.invincible)) return;
+    var limit = me.max * UNSTEADY, steady = me.health > limit;
+    me.health = d.health;
+    me.lastHit = clock;
+    me.stagger = d.stagger;
+    if (d.health <= limit) guard(me, false);
+    if (RC.satnavHealth) RC.satnavHealth.hurt(d.kind === 'kick' ? 7 : 4);
+    if (d.down) {
+      me.health = 0;
+      me.guardSince = null;
+      me.poses.stop();
+      RC.player.knockDown(d.push.x, d.push.z, 0.3);
+      return;
+    }
+    me.poses.hit(d.push, d.recoil);
+    if (d.health <= limit && steady) RC.hud.flash('Losing balance — step back');
+  }
+
   /* One blow that has landed on b. */
   function land(a, b, kind) {
     var from = a.root.position, to = b.root.position;
@@ -187,7 +208,7 @@ RC.melee = (function () {
   /* He turns to whoever stands before him as the blow starts. */
   function faceNearest() {
     var from = player.root.position, best = null, bestD = 1.8;
-    candidates(from).forEach(function (o) {
+    candidates(from).concat(RC.lanFoot ? RC.lanFoot.friends() : []).forEach(function (o) {
       var to = o.root.position, d = Math.hypot(to.x - from.x, to.z - from.z);
       if (d < bestD && Math.abs(angle(yawTo(from, to) - player.root.rotation.y)) < 1.2 &&
           !blocked(from, to)) { best = o; bestD = d; }
@@ -319,6 +340,7 @@ RC.melee = (function () {
       me.guardSince = null;
       while (opponents.length) release(opponents[0]);
       /* indoors there is nobody to fight, but a held guard still shows */
+      if (RC.lanFoot) RC.lanFoot.guard(false);
       if (standing() && input.guard) {
         me.poses.guard(true);
         me.poses.update(dt);
@@ -343,9 +365,14 @@ RC.melee = (function () {
     }
     me.stagger = Math.max(0, me.stagger - dt);
     guard(me, input.guard);
+    if (RC.lanFoot) RC.lanFoot.guard(me.guardSince !== null);
     if ((input.punch || input.kick) && !input.guard) {
       var nearest = faceNearest();
-      if (attack(me, input.kick ? 'kick' : 'punch')) me.challenge = nearest;
+      var kind = input.kick ? 'kick' : 'punch';
+      if (attack(me, kind)) {
+        me.challenge = nearest && nearest.who ? nearest : null;
+        if (RC.lanFoot) RC.lanFoot.swung(kind);
+      }
     }
     me.poses.update(dt);
     if (me.winded > 0) {
@@ -417,6 +444,9 @@ RC.melee = (function () {
 
   return {
     restore: restore, update: update, reset: reset, attack: attack, guard: guard,
+    inReach: inReach, suffer: suffer,
+    sound: function (event, root, kind, id) { sound(event, { root: root, id: id }, kind); },
+    rules: { damage: DAMAGE, hurts: HURTS, guarded: GUARDED, stagger: STAGGER, cooldown: COOLDOWN },
     get player() { return player; },
     get opponents() { return opponents; }
   };
