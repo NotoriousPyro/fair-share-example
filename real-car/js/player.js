@@ -296,7 +296,8 @@ RC.player = (function () {
       if (Math.hypot(b.mesh.position.x - x, b.mesh.position.z - z) > b.reach) return;
       var damage = RC.buildingDamage;
       /* a whole house with a floor plan is RC.homes' business: it has a way in */
-      if ((b.mesh.name === 'home' || b.mesh.userData.plan) && !(damage && damage.fallen(b.mesh))) return;
+      if ((b.mesh.name === 'home' || b.mesh.userData.plan) &&
+          (!(damage && damage.fallen(b.mesh)) || RC.homes && RC.homes.open(b.mesh))) return;
       /* the bunker counts its doors, a house its damage */
       var stamp = b.mesh.userData.blockStamp || b.mesh.userData.damageStamp;
       if (b.stamp !== stamp) {
