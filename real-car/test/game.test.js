@@ -25,15 +25,23 @@ async function until(what, check, seconds) {
   throw new Error('gave up waiting for ' + what);
 }
 
+/* the browser and its helpers, gone before their folder is deleted */
+async function quit(browser) {
+  const gone = browser.exitCode !== null || browser.signalCode !== null ||
+    new Promise(r => browser.once('exit', r));
+  try { process.kill(-browser.pid, 'SIGKILL'); } catch (e) { browser.kill('SIGKILL'); }
+  await gone;
+}
+
 /* one page of a headless browser: send(), run(expression), errors */
 async function open(dir) {
   const browser = spawn(chrome, ['--headless=new', '--no-sandbox', '--use-angle=swiftshader',
     '--enable-unsafe-swiftshader', '--window-size=480,320', '--remote-debugging-port=0',
-    '--user-data-dir=' + dir, 'about:blank'], { stdio: 'ignore' });
+    '--user-data-dir=' + dir, 'about:blank'], { stdio: 'ignore', detached: true });
   try {
     return await connect(browser, dir);
   } catch (e) {
-    browser.kill('SIGKILL');   /* or the test run never ends */
+    await quit(browser);   /* or the test run never ends */
     throw e;
   }
 }
@@ -69,7 +77,7 @@ async function connect(browser, dir) {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception.description);
     return r.result.value;
   }
-  return { send, run, errors, close: () => { socket.close(); browser.kill(); } };
+  return { send, run, errors, close: () => { socket.close(); return quit(browser); } };
 }
 
 test('the game starts, drives and walks without an error',
@@ -78,9 +86,10 @@ test('the game starts, drives and walks without an error',
     /* at home: a Chromium from snap has a /tmp of its own */
     const dir = fs.mkdtempSync(path.join(os.homedir(), 'real-car-test-'));
     let page;
-    t.after(() => {
-      if (page) page.close();
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    t.after(async () => {
+      if (page) await page.close();
+      /* a helper may still be writing: a folder left behind is no fault of the game */
+      try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { t.diagnostic(e.message); }
     });
     page = await open(dir);
     const hold = (type, code) => page.send('Input.dispatchKeyEvent',
