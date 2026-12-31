@@ -129,8 +129,8 @@ RC.blast = (function () {
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       uniforms: { first: { value: shapeOf(0) }, second: { value: shapeOf(1) } },
       vertexShader: 'attribute vec3 at; attribute vec4 look; attribute vec4 shape; attribute float age;\n' +
-        'varying vec2 vUv; varying vec4 vLook; varying float vPick, vAge, vHigh, vSoft;\n' +
-        'void main() { vLook = look; vAge = age; vPick = fract(shape.y);\n' +
+        'varying vec2 vUv; varying vec4 vLook; varying float vPick, vAge, vHigh, vSoft, vFlat;\n' +
+        'void main() { vFlat = shape.z; vLook = look; vAge = age; vPick = fract(shape.y);\n' +
         /* each turns its own way as it lives, which rolls the billows */
         'float turn = shape.y * 6.0 + age * (fract(shape.y * 7.0) - 0.5) * 2.4;\n' +
         'vec2 c = uv - 0.5; vUv = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * c + 0.5;\n' +
@@ -143,11 +143,14 @@ RC.blast = (function () {
         'vSoft = shape.z > 0.5 ? 1.0 : min(shape.x * 0.25, 1.5);\n' +
         'gl_Position = projectionMatrix * eye; }',
       fragmentShader: 'uniform sampler2D first, second;\n' +
-        'varying vec2 vUv; varying vec4 vLook; varying float vPick, vAge, vHigh, vSoft;\n' +
+        'varying vec2 vUv; varying vec4 vLook; varying float vPick, vAge, vHigh, vSoft, vFlat;\n' +
         'void main() { vec4 t = vPick < 0.5 ? texture2D(first, vUv) : texture2D(second, vUv);\n' +
         /* eaten from the thin places inward as it ages: it tears apart */
         'float a = smoothstep(vAge * 0.75, vAge * 0.75 + 0.25, t.a);\n' +
-        'gl_FragColor = vec4(vLook.rgb * (0.35 + 0.95 * t.r), vLook.a * a * smoothstep(0.0, vSoft, vHigh)); }'
+        'float light = 0.35 + 0.95 * t.r;\n' +
+        /* the glow on the road is light, with no edge and no shape of its own */
+        'if (vFlat > 0.5) { a = smoothstep(0.5, 0.05, length(vUv - 0.5)); light = 1.0; }\n' +
+        'gl_FragColor = vec4(vLook.rgb * light, vLook.a * a * smoothstep(0.0, vSoft, vHigh)); }'
     });
     var mesh = new THREE.Mesh(geo, material);
     mesh.name = 'blast-puffs';
