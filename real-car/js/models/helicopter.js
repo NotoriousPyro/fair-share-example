@@ -536,6 +536,8 @@
     g.userData.camera = { distance: 13, height: 4.2, lookHeight: 1.8 };
     if (strike) {
       g.userData.rotorDamage = strike.damage;
+      g.userData.rotorState = strike.state;
+      g.userData.applyRotorState = strike.apply;
       g.userData.resetRotors = function () { speed = 0; strike.reset(); };
     }
     g.userData.update = update;
