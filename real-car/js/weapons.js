@@ -1373,6 +1373,28 @@ RC.weapons = (function () {
 
   /* Documented hook for dropped ammo from armed people when the
      pedestrian module lands; world pickups use it too. */
+  /* spare rounds for any of them, up to what can be carried (ammo-caches.js) */
+  function ammoRoom(kind) {
+    if (kind === 'pistol') {
+      var d = ammoData() || {};
+      return ammo ? (typeof d.reserveCap === 'number' ? d.reserveCap : 60) - ammo.reserve : 0;
+    }
+    var long = RC.extraWeapons && RC.extraWeapons.GUNS[kind];
+    if (long) return long.cap - RC.extraWeapons.ammo(kind).reserve;
+    return HEAVY[kind] ? HEAVY[kind].cap - carried[kind] : 0;
+  }
+
+  /* returns how many fitted in */
+  function addAmmo(kind, n) {
+    var fits = Math.max(0, Math.min(n, ammoRoom(kind)));
+    if (!fits) return 0;
+    if (kind === 'pistol') addReserve(fits);
+    else if (RC.extraWeapons && RC.extraWeapons.GUNS[kind]) RC.extraWeapons.ammo(kind).reserve += fits;
+    else carried[kind] += fits;
+    syncButton();
+    return fits;
+  }
+
   function addReserve(n) {
     if (!ammo || !(n > 0)) return ammo ? ammo.reserve : 0;
     var d = ammoData() || {};
@@ -2150,6 +2172,7 @@ RC.weapons = (function () {
     prevInteractDown = interactDown;
     interactLatched = false;
 
+    if (RC.ammoCaches) RC.ammoCaches.update(dt, scene);
     var guns = RC.extraWeapons;
     if (guns) {
       guns.update(dt, combat.heavy);
@@ -2286,6 +2309,8 @@ RC.weapons = (function () {
     get heldGun() { return gunInHand; },
     get shotAgeMs() { return nowMs() - lastFireAt; },
     addReserve: addReserve,
+    addAmmo: addAmmo,
+    ammoRoom: ammoRoom,
     restock: restock,
     payFine: payFine,
     drop: drop,

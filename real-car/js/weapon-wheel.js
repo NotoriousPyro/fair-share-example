@@ -32,7 +32,12 @@ RC.weaponWheel = (function () {
     }
     var long = RC.extraWeapons && RC.extraWeapons.GUNS[id];
     if (long) {
-      if (!w.carried(id)) return { name: name, note: 'Not found: ' + long.where, owned: false };
+      if (!w.carried(id)) {
+        /* rounds found in a cache wait for the gun: say so */
+        var spare = w.ammo(id).reserve;
+        return { name: name, note: 'Not found: ' + long.where +
+          (spare ? ' (' + spare + ' rounds kept)' : ''), owned: false };
+      }
       var s = RC.extraWeapons.ammo(id);
       return { name: name, note: endless ? '\u221e' : s.mag + ' / ' + s.reserve, owned: true };
     }
