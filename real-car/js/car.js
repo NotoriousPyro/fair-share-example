@@ -32,7 +32,7 @@
  *   (4) towards the outside of a turn, and a damped pitch spring
  *   driven by longitudinal load — the nose dives under braking and
  *   lifts under hard acceleration with a small overshoot that reads
- *   as suspension bounce. Applied to the exterior model only.
+ *   as suspension bounce. The cabin moves with the body.
  * - Soft ground limits full gas to about 40 km/h. Resistance builds
  *   gradually in reverse so the car can back out of a field.
  * - Lateral slip + handbrake (the canon skid trigger):
@@ -638,7 +638,7 @@ RC.car = (function () {
      so no wheel ever floats or sinks, even mid-climb or with one
      wheel on the kerb. The contact shadow stays flat on the ground
      at the plane height. snap=true jumps straight to the targets. */
-  function applyTerrain(dt, snap) {
+  function applyTerrain(dt, snap, hitF, hitR) {
     if (!wheelRest.length) return;
     sampleGround();
     var sum = 0, hL = 0, hR = 0, hF = 0, hB = 0;
@@ -661,13 +661,10 @@ RC.car = (function () {
     state.pos.y += (targetY - state.pos.y) * k;
     terrainRoll += (targetRoll - terrainRoll) * k;
     terrainPitch += (targetPitch - terrainPitch) * k;
-    for (var j = 0; j < wheelRest.length; j++) {
-      var ww = wheelRest[j];
-      if (!ww.node) continue;
-      var plane = state.pos.y + terrainRoll * ww.x - terrainPitch * ww.z;
-      ww.node.position.y = ww.restY + (wheelH[j] - plane);
-    }
-    RC.bodyAttitude.update(dt, snap, state, latVel, bodyTilt, wheelRest, terrainPitch, terrainRoll, tuning.bodyRoll);
+    for (var j = 0; j < wheelRest.length; j++) wheelRest[j].ground = wheelH[j] - state.pos.y;
+    RC.bodyAttitude.update(dt, snap, state, latVel, bodyTilt, wheelRest,
+      terrainPitch, terrainRoll, tuning.bodyRoll, hitF, hitR);
+    if (interior) interior.quaternion.copy(bodyTilt.quaternion);
     if (contactShadow && exterior) {
       contactShadow.position.y = targetY - state.pos.y + 0.04;
       /* on a hill the shadow lies on the slope; road and kerb keep the
@@ -2240,6 +2237,7 @@ RC.car = (function () {
         lightsRig.attach(spot);
         lightsRig.attach(spot.target);
         shapeLowBeam(spot);
+        spot.userData.mount = spot.position.clone();
       });
       if (sedan.userData.headlightPool) {
         lightsRig.attach(sedan.userData.headlightPool);
@@ -2344,6 +2342,12 @@ RC.car = (function () {
        rebuilds every shader and freezes the game. */
     var lit = root.visible || foreignDriven;
     lightsRig.children.forEach(function (o) {
+      if (o.isSpotLight && o.userData.mount) {
+        /* Move the emitter with its lens but keep the low beam level. */
+        o.position.copy(o.userData.mount).applyQuaternion(bodyTilt.quaternion);
+        o.target.position.copy(o.position);
+        o.target.position.z -= 18;
+      }
       if (o.isLight) return;
       /* Targets follow the rig; the pool also needs night and an unburnt car. */
       o.visible = lit && (!o.userData.headlightPool ||
@@ -2802,6 +2806,11 @@ RC.car = (function () {
     var steps = Math.max(1, Math.ceil(sweep ?
       (frameDist + radius * Math.abs(yaw)) / SUBSTEP_MAX_DIST : frameDist / 0.6));
     var sdt = dt / steps;
+    /* Capture velocity just after tyre forces, before any contacts.
+       Differencing in world space counts every impulse once, even if
+       successive contacts rotate the car during the sweep. */
+    var beforeX = -sinH * v + cosH * latVel;
+    var beforeZ = -cosH * v - sinH * latVel;
     if (sweep) state.heading -= yaw;
     for (var s = 0; s < steps; s++) {
       var vx = -sinH * v + cosH * latVel;
@@ -2843,7 +2852,9 @@ RC.car = (function () {
 
     /* ride at the ground below: body plane through the wheel samples,
        per-wheel residuals, flat contact shadow */
-    applyTerrain(dt, false);
+    var hitF = state.contact ? state.speed + beforeX * sinH + beforeZ * cosH : 0;
+    var hitR = state.contact ? latVel - beforeX * cosH + beforeZ * sinH : 0;
+    applyTerrain(dt, false, hitF, hitR);
 
     /* speed over the ground, slide included — the skid audio reads this;
        forward speed alone collapses once the car is sideways */
