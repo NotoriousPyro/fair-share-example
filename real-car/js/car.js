@@ -771,7 +771,7 @@ RC.car = (function () {
       o.rail !== undefined && damage.railingGone(o.porch, o.rail);
   }
 
-  /* A building partly down is what still stands and its rubble. */
+  /* A building breached or partly down is what still stands and its rubble. */
   function ruinSolids(o) {
     var damage = RC.buildingDamage, level = !!(o.obj && o.obj.parent && o.obj.parent.isLOD);
     var body = level ? o.obj.parent : o.obj;
