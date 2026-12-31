@@ -1530,6 +1530,7 @@ RC.hud = (function () {
       label = { launcher: 'Rockets', grenade: 'Grenades', tnt: 'TNT' }[heavy];
       value = String(w.carried(heavy));
     }
+    if (RC.cheats && RC.cheats.infiniteAmmo) value = '\u221e';
     if (label + value !== lastAmmo) {
       lastAmmo = label + value;
       ammoLabelEl.textContent = label;

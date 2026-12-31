@@ -125,6 +125,7 @@ RC.melee = (function () {
     var from = a.root.position, to = b.root.position;
     var d = Math.hypot(to.x - from.x, to.z - from.z) || 1;
     var push = { x: (to.x - from.x) / d, z: (to.z - from.z) / d };
+    if (b === player && RC.cheats && RC.cheats.invincible) return push;
     var guarded = b.guardSince !== null && clock - b.guardSince >= 0.12 &&
       Math.abs(angle(yawTo(to, from) - b.root.rotation.y)) < 1.1;
     var harm = DAMAGE[kind] * random(0.75, 1.25) * (guarded ? GUARDED : 1) *

@@ -372,8 +372,9 @@ body.controls-open .overlay.menu .menu-box { visibility: hidden; }
 .big-btn.secondary { background: #263746; border-color: #4a5b68; }
 .big-btn.secondary:active { background: #344b5e; }
 /* On short screens the settings scroll; Back stays in sight at the foot. */
-#settings-panel { overflow-y: auto; }
-#settings-panel > * { flex-shrink: 0; }
+#settings-panel, #cheats-panel { overflow-y: auto; }
+#settings-panel > *, #cheats-panel > * { flex-shrink: 0; }
+body:has(#cheats-panel:not([hidden])) #launcher-line { display: none !important; }
 #btn-settings-back { position: sticky; bottom: -14px; box-shadow: 0 0 0 8px #09111b; }
 #graphics { z-index: 42; }
 #graphics .menu-box { overflow-y: auto; gap: 7px; padding: 16px 18px; }
