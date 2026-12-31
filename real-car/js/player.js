@@ -1733,7 +1733,7 @@ RC.player = (function () {
     rig.armR.rotation.set(0.04 + rig.armR.rotation.x * 0.28, 0, 0.13);
     /* down low the gun is held up off the ground */
     rig.elbowR.rotation.set(0.32 + 1.25 * (crouch ? crouch.amount : 0), 0, 0);
-    rig.spine.rotation.y += 0.12 * blend;
+    rig.spine.rotation.y += 0.025 * blend;
     rig.spine.rotation.x -= 0.05 * blend;
     var gun = rig.pistol;
     gun.userData.sighted = aiming && raise === 1;
@@ -1743,11 +1743,10 @@ RC.player = (function () {
       var aim = world.multiply(aiming ? RC.camera.aimRotation() :
         figure.getWorldQuaternion(new THREE.Quaternion()));
       var center = new THREE.Vector3(0, rig.armR.position.y, 0);
-      var grip = new THREE.Vector3(0.035, 0.135, -0.49 + kick * 0.045).applyQuaternion(aim).add(center);
-      var support = new THREE.Vector3(-0.055, -0.028, 0.008).applyQuaternion(aim).add(grip);
-      var left = rig.palmR.clone();
-      left.x *= -1;
-      RC.models.characters.reachGrip(rig.armL, rig.elbowL, left, support, -1, blend);
+      var grip = new THREE.Vector3(0.035, 0.135, -0.445 + kick * 0.045).applyQuaternion(aim).add(center);
+      /* Wrap the support fingers around the front of the firing hand. */
+      var support = new THREE.Vector3(-0.051, -0.051, -0.063).applyQuaternion(aim).add(grip);
+      RC.models.characters.reachGrip(rig.armL, rig.elbowL, rig.palmL, support, -1, blend, true);
       RC.models.characters.reachGrip(rig.armR, rig.elbowR, rig.palmR, grip, 1, blend);
       var wrist = rig.armR.quaternion.clone().multiply(rig.elbowR.quaternion).invert().multiply(aim);
       gun.quaternion.slerp(wrist, blend);
