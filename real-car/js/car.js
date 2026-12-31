@@ -1255,10 +1255,26 @@ RC.car = (function () {
     }
   }
 
-  /* For a round trunk or shaft, find the nearest point of the car in
-     its own axes. A square bounding box would snag the clear corners. */
   function fixedHit(me, wall) {
     if (missingRail(wall)) return null;
+    if (!me.rearStep) return bodyHit(me, wall);
+    /* The hospital's concrete base projects 8 cm at bumper height.
+       Keep the original wall for the contact latch and damage. */
+    if (wall.obj && wall.obj.name === 'hospital') {
+      wall = Object.assign({}, wall, { hx: wall.hx + 0.08, hz: wall.hz + 0.08 });
+    }
+    var hit = bodyHit(me, wall);
+    var step = me.rearStep;
+    step.heading = me.heading;
+    step.x = me.x + 2.56 * Math.sin(me.heading);
+    step.z = me.z + 2.56 * Math.cos(me.heading);
+    var rear = bodyHit(step, wall);
+    return rear && (!hit || rear.pen > hit.pen) ? rear : hit;
+  }
+
+  /* For a round trunk or shaft, find the nearest point of the car in
+     its own axes. A square bounding box would snag the clear corners. */
+  function bodyHit(me, wall) {
     if (!wall.round) return RC.vehicleImpact.contact(me, wall);
     var c = Math.cos(me.heading), s = Math.sin(me.heading);
     var dx = wall.x - me.x, dz = wall.z - me.z;
@@ -2873,6 +2889,11 @@ RC.car = (function () {
     var radius = Math.hypot(me.hx, me.hz);
     var frameDist = Math.hypot(v, latVel) * dt;
     var solids = obstacles && nearbySolids(radius + frameDist + 1);
+    /* The ambulance's steel step is narrower than the box and extends
+       past half the measured length (road-cars.js). Keep the nose as is. */
+    if (solids && solids.length && mesh && mesh.name === 'ambulance') {
+      me.rearStep = { hx: 0.98, hz: 0.11, vx: 0, vz: 0 };
+    }
     var contacts = new Set();
     var sweep = solids && solids.length;
     var steps = Math.max(1, Math.ceil(sweep ?
