@@ -857,6 +857,8 @@ RC.arrest = (function () {
     r.clipping = retry ? run.clipping : renderer.localClippingEnabled;
     renderer.localClippingEnabled = true;
     run = Object.assign(r, to);
+    // The grip targets standing shoulders, including on a second approach.
+    if (foot) RC.player.clearCrouch();
     r.start = from;
     /* A walker may be standing right beside their parked car. Film
        from the open side, away from its roof and windows. */

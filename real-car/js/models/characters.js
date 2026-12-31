@@ -753,6 +753,7 @@ RC.models.characters = (function () {
      The pistol uses its own fingers and keeps its two original grip weights. */
   function handPoses(skinned, body, name, elbowL, elbowR) {
     var geo = skinned.geometry, pos = geo.attributes.position, hands = [], tips;
+    var nrm = geo.attributes.normal;
     var gripR = 0, gripL = 0, fistL = 0, fistR = 0;
     function init() {
       tips = [];
@@ -764,7 +765,8 @@ RC.models.characters = (function () {
       for (var i = 0; i < pos.count; i++) {
         if (!body.onArm[i]) continue;
         var x = pos.getX(i), y = pos.getY(i), h = hands[x > 0 ? 1 : 0];
-        if (h.y - y > -0.055) tips.push({ i: i, x: x, y: y, z: pos.getZ(i), tip: h.y - y, hand: h });
+        if (h.y - y > -0.055) tips.push({ i: i, x: x, y: y, z: pos.getZ(i), tip: h.y - y, hand: h,
+          n: new THREE.Vector3().fromBufferAttribute(nrm, i) });
       }
       hands.forEach(function (h, j) { h.ring = wristRing(geo, body.onArm, h, j ? 1 : -1); });
       /* the hand's own tone: from the corner nearest the middle of the palm */
@@ -796,7 +798,25 @@ RC.models.characters = (function () {
       tips.forEach(function (p) {
         var h = p.hand, k = p.x > 0 ? fistR : fistL;
         var fold = 0, x = p.x, y = p.y, z = p.z;
-        if (p.x > 0) fold += gripR * smoothstep(-0.055, 0.005, p.tip);
+        var nx = p.n.x, ny = p.n.y, nz = p.n.z;
+        /* Under the pistol's palm the wrist runs on, round, to the middle
+           of that palm: folded to a point it was pinched and showed an edge. */
+        if (p.x > 0 && gripR && h.ring && p.tip > -WRIST) {
+          var cx = h.x + h.ring.middle.x, cz = h.z + h.ring.middle.z;
+          var ex = p.x - cx, ez = p.z - cz, far = Math.hypot(ex, ez) || 1;
+          var at16 = Math.atan2(-ex, ez) * 8 / Math.PI + 16, k0 = Math.floor(at16) % 16, f = at16 % 1;
+          var along = Math.min(1, (p.tip + WRIST) / WRIST);
+          var wide = (h.ring.wide[k0] * (1 - f) + h.ring.wide[(k0 + 1) % 16] * f) *
+            (1 - 0.2 * along) * (1 - smoothstep(0, 0.03, p.tip));
+          var toPalm = smoothstep(0, 1, along);
+          x += (cx + (h.x - cx) * toPalm + ex / far * wide - x) * gripR;
+          y += (h.y + WRIST * (1 - along) - y) * gripR;
+          z += (cz + (h.z - cz) * toPalm + ez / far * wide - z) * gripR;
+          nx += (ex / far - nx) * gripR;
+          ny -= ny * gripR;
+          nz += (ez / far - nz) * gripR;
+        } else if (p.x > 0) fold += gripR * smoothstep(-0.055, 0.005, p.tip);
+        nrm.setXYZ(p.i, nx, ny, nz);
         /* all below the wrist goes just inside the closed hand's mouth */
         if (k && h.ring && p.tip > -WRIST) {
           var mx = h.x + h.ring.middle.x, mz = h.z + h.ring.middle.z, dx = p.x - mx, dz = p.z - mz;
@@ -811,7 +831,7 @@ RC.models.characters = (function () {
         pos.setXYZ(p.i, x + (h.x - x) * fold + curl * 0.28,
           y + (h.y - y) * fold + curl * 0.4, z + (h.z - z) * fold);
       });
-      pos.needsUpdate = true;
+      pos.needsUpdate = nrm.needsUpdate = true;
     }
     if (name === 'driver') pose();
     return {
