@@ -1602,7 +1602,9 @@ RC.buildingDamage = (function () {
   /* Rubble, broken stumps of wall, and the raw ends of what still stands. */
   function buildRuin(f) {
     var body = f.body, finish = body.userData.wallFinish;
-    var timber = body.name === 'home' && TIMBER[body.userData.kind] || finish === 'lap' || finish === 'batten';
+    /* what the wall is clad in says what a break shows, whatever the house */
+    var timber = finish ? finish === 'lap' || finish === 'batten' :
+      body.name === 'home' && !!TIMBER[body.userData.kind];
     var colours = timber ? ['#8a6a48', '#b9ae97', '#5a4a3a', '#cfc6b0'] :
       ['#9a5a46', '#8d877c', '#b7ad9d', '#6f4a3c'];
     var roofColour = body.userData.plan ? '#4d4845' : '#5b514a';
@@ -1688,13 +1690,13 @@ RC.buildingDamage = (function () {
     f.ruin.castShadow = f.ruin.receiveShadow = true;
     body.add(f.ruin);
     f.ruin.updateWorldMatrix(false, false);
-    openRooms(f, colours[0]);
+    openRooms(f, colours[0], timber && (body.userData.wallColour || colours[1]));
   }
 
-  function openRooms(f, brick) {
+  function openRooms(f, brick, boards) {
     var body = f.body;
     if (f.rooms) remove(f.rooms);
-    f.rooms = RC.models.exposedRoom.create({ bays: f.bays, brick: brick, real: !!insideOf(body),
+    f.rooms = RC.models.exposedRoom.create({ bays: f.bays, brick: brick, boards: boards || null, real: !!insideOf(body),
       base: body.userData.floorY || 0.3,
       next: function (bay, side) { return next(f, bay, side); },
       top: f.eaves });
