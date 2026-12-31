@@ -53,7 +53,18 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 }
 .speedo-needle { stroke: #ffd54a; stroke-width: 3; stroke-linecap: round; }
 .speedo-hub { fill: #ffd54a; }
-.readout { display: flex; flex-direction: column; gap: 5px; min-width: 76px; }
+/* Keep white lane markings from washing out the numbers without
+   changing the measured dash size or moving the phone controls. */
+.readout {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 76px;
+  --readout-bg: rgba(8, 18, 30, 0.72);
+  background: var(--readout-bg);
+  box-shadow: 0 0 0 4px var(--readout-bg);
+  border-radius: 5px;
+}
 .speed-box { display: flex; align-items: baseline; gap: 5px; }
 .speed {
   font-size: 32px;
@@ -541,7 +552,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   .dash { bottom: calc(22% + 4px); }
   /* compact readout: the four rows (speed, gear, ammo, cash) must stay
      clear of the Buy button above them on a 320px-high screen */
-  .readout { gap: 2px; }
+  .readout { gap: 2px; box-shadow: 0 0 0 2px var(--readout-bg); }
   .speed { font-size: 20px; min-width: 38px; }
   .gear { font-size: 16px; }
   .gear-label { font-size: 8px; }

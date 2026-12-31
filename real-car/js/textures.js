@@ -165,21 +165,30 @@
     return texture;
   }
 
+  /* Drawn for 8 m tiles: 1.6 cm a pixel, so a stone is one or two pixels.
+     Whatever is larger shows as a pattern that repeats down the road, so
+     the broad tone stays faint. Each call lays its stones differently. */
+  var asphaltSeed = 100;
+
   function asphalt() {
-    var size = 256;
+    var size = 512;
     var canvas = makeCanvas(size);
     var context = canvas.getContext('2d');
-    var random = randomSource(100);
-    noiseImage(context, size, [82, 86, 88], 26, 11);
-    for (var i = 0; i < 24; i++) {
-      wrappedEllipse(context, size, random() * size, random() * size,
-        8 + random() * 22, 3 + random() * 10, 'rgba(25,30,32,0.08)', random() * Math.PI);
+    var random = randomSource(asphaltSeed);
+    var image = context.createImageData(size, size);
+    var data = image.data;
+    for (var i = 0; i < data.length; i += 4) {
+      var x = i / 4 % size;
+      var y = Math.floor(i / 4 / size);
+      var tone = (noise(x / 64, y / 64, 8, asphaltSeed) - 0.5) * 5 +
+        (noise(x / 2, y / 2, 256, asphaltSeed + 17) - 0.5) * 20 + (random() - 0.5) * 26;
+      data[i] = 79 + tone;
+      data[i + 1] = 83 + tone;
+      data[i + 2] = 85 + tone;
+      data[i + 3] = 255;
     }
-    for (var j = 0; j < 700; j++) {
-      var light = random() > 0.48;
-      wrappedCircle(context, size, random() * size, random() * size, 0.50 + random() * 1.80,
-        light ? 'rgba(140,145,140,0.20)' : 'rgba(18,23,25,0.32)');
-    }
+    context.putImageData(image, 0, 0);
+    asphaltSeed++;
     return finish(canvas, 'asphalt');
   }
 
