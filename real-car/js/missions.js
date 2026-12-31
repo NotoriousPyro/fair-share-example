@@ -492,6 +492,7 @@ RC.missions = (function () {
     st.crew = RC.models.ambulanceCrew.create(st.cot, true);
     scene.add(st.cot.root, st.crew.root);
     st.cot.transfer(1);
+    if (RC.hospital) RC.hospital.handover(scene);
     var inside = tall ? at(3, 0.5) : at(3.5, 1), i;
     /* they take hold and set off, then hold the picture */
     for (i = 0; i < 235; i++) {
