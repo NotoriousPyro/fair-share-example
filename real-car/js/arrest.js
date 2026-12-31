@@ -590,7 +590,7 @@ RC.arrest = (function () {
     if (!path || (cover && !reach(end, target, walls, cruiser))) return false;
     prepare();
     if (!retry) officer.rotation.set(0, 0, 0);
-    if (source) source.officerOut = { root: officer, rig: rig, pistol: pistol };
+    if (source) source.officerOut = { pistol: pistol, flash: 0 };
     officer.userData.shotDown = false;
     officer.userData.weaponTarget = 'person';
     var renderer = RC.core.renderer;
@@ -688,6 +688,9 @@ RC.arrest = (function () {
     rig.legL.rotation.x = -0.38 * Math.sin(t * Math.PI);
     rig.legR.rotation.x = -rig.legL.rotation.x;
     pistol.visible = threat && t > 0.45;
+    var out = r.source && r.source.officerOut;
+    pistol.userData.flash.visible = !!(out && out.flash > 0 && pistol.visible);
+    if (out) out.flash = Math.max(0, out.flash - dt);
     rig.armL.rotation.x = rig.armR.rotation.x = pistol.visible ? 1.55 : 0.95 * (1 - t);
     rig.armL.rotation.z = pistol.visible ? 0.48 : 0;
     rig.armR.rotation.z = pistol.visible ? -0.21 : 0;
@@ -723,7 +726,27 @@ RC.arrest = (function () {
     var stride = Math.sin(r.elapsed * 13);
     rig.legL.rotation.x = rig.armR.rotation.x = stride * 0.4;
     rig.legR.rotation.x = rig.armL.rotation.x = -stride * 0.4;
-    if (t >= 1) clear();
+    if (t < 1) return;
+    r.phase = 'board';
+    r.elapsed = 0;
+    r.duration = 1.35;
+    cruiserDoor.place(r.cruiser, r.cruiser.position, r.cruiser.rotation.y, 0.94);
+    sound('doorOpen');
+  }
+
+  function boardCruiser(r, t) {
+    var h = r.cruiser.rotation.y, seated = ease((t - 0.25) / 0.55);
+    cruiserDoor.open(ease(t * 4) * ease((1 - t) * 3));
+    officer.position.copy(r.cruiser.position).add(offset(h, -1.48 + seated * 0.89, 0.19));
+    officer.position.y -= seated * 0.32;
+    officer.rotation.y = h - Math.PI / 2;
+    officer.visible = shadow.visible = seated < 0.82;
+    shadow.position.x = officer.position.x;
+    shadow.position.z = officer.position.z;
+    if (t >= 1) {
+      sound('doorClose');
+      clear();
+    }
   }
 
   function advance(r) {
@@ -810,6 +833,7 @@ RC.arrest = (function () {
     var t = Math.min(1, r.elapsed / r.duration);
     var threat = RC.police.threatActive();
     if (r.phase === 'release') return recover(r, dt, t, threat);
+    if (r.phase === 'board') return boardCruiser(r, t);
     if (r.phase === 'return') {
       if (threat) return breakAway(r);
       return returnWalk(r, t);
@@ -890,6 +914,9 @@ RC.arrest = (function () {
   }
 
   return { warmUp: warmUp, start: start, update: update, clear: clear, leave: leave,
-    setPaused: function (paused) { panel.hidden = paused || run.phase === 'return' || (run.phase === 'release' && run.elapsed >= 1); },
+    setPaused: function (paused) {
+      panel.hidden = paused || run.phase === 'return' || run.phase === 'board' ||
+        (run.phase === 'release' && run.elapsed >= 1);
+    },
     get active() { return !!run; } };
 })();
