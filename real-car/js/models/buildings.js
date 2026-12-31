@@ -316,6 +316,20 @@
           g.fillRect(ox + 16, oy + 12, 32, 18);
           g.fillStyle = 'rgba(255,255,255,0.30)';
           g.fillRect(ox + 16, oy + 12, 32, 6);
+          if (opts.trim) {
+            /* Keep the pane footprint aligned with the night lights. */
+            g.fillStyle = frame;
+            if (opts.trim === 'casement') g.fillRect(ox + 30, oy + 12, 4, 36);
+            if (opts.trim === 'sash') g.fillRect(ox + 16, oy + 28, 32, 4);
+            if (opts.trim === 'shutters') {
+              g.fillStyle = '#315050';
+              g.fillRect(ox + 3, oy + 8, 7, 44);
+              g.fillRect(ox + 54, oy + 8, 7, 44);
+            }
+            g.fillRect(ox + 8, oy + 52, 48, 3);
+            g.fillStyle = 'rgba(0,0,0,0.24)';
+            g.fillRect(ox + 8, oy + 55, 48, 2);
+          }
           if (shade > 0) {
             g.fillStyle = 'rgba(255,255,255,' + (shade * 1.5).toFixed(2) + ')';
             g.fillRect(ox + 16, oy + 12, 32, 36);
@@ -932,9 +946,10 @@
    * share one window tile. Bake their horizontal bay counts into UVs
    * and leave the common vertical repeat on the texture. The plain top
    * and bottom can then join the other plain parts in mergeStaticParts. */
-  function addHouseWalls(g, w, h, d, wall, base) {
+  function addHouseWalls(g, w, h, d, wall, base, style) {
     var bay = 3;
-    var facade = facadeMat(bay, h, wall, { bay: bay });
+    var facade = facadeMat(bay, h, wall, { bay: bay, frameCss: style && style.frameCss,
+      glassCss: style && style.glassCss, trim: style && style.trim });
     var geo = new THREE.BoxGeometry(w, h - base, d);
     geo.clearGroups();
     var plain = geo.clone();
@@ -952,6 +967,15 @@
     g.add(prep(new THREE.Mesh(plain, mat(wall, 0.8))));
   }
 
+  /* Block 8 at the first junction. Elsewhere the same variant numbers
+     are reused without the starting neighbourhood's explicit heights. */
+  var junctionHouses = {
+    8: { wall: '#98a99e', roof: '#49494a', frameCss: '#faf1dc', glassCss: '#263d46', trim: 'casement' },
+    9: { wall: '#d7b584', roof: '#794536', frameCss: '#593f33', glassCss: '#3c5964', trim: 'sill' },
+    10: { wall: '#ae6550', roof: '#454652', frameCss: '#f5dfbb', glassCss: '#2a3944', trim: 'sash' },
+    11: { wall: '#e5d6b6', roof: '#88513d', frameCss: '#fff5da', glassCss: '#476272', trim: 'shutters' }
+  };
+
   function houseLevel(variant, heightM, band) {
     var hsh = hashVariant(variant);
     var W = 10 + (hsh % 3) * 2;
@@ -960,8 +984,9 @@
        sec.7 start-area override, low houses 6-10 m); default keeps the
        deterministic 5-7 m range. */
     var H = heightM || 5 + ((hsh >> 6) % 3);
-    var wall = HOUSE_WALLS[(hsh >> 9) % HOUSE_WALLS.length];
-    var roofC = HOUSE_ROOFS[(hsh >> 12) % HOUSE_ROOFS.length];
+    var style = heightM && junctionHouses[variant];
+    var wall = style ? style.wall : HOUSE_WALLS[(hsh >> 9) % HOUSE_WALLS.length];
+    var roofC = style ? style.roof : HOUSE_ROOFS[(hsh >> 12) % HOUSE_ROOFS.length];
     var alongX = ((hsh >> 15) % 2) === 0;
     var g = new THREE.Group();
     g.name = 'house';
@@ -969,7 +994,7 @@
        lawn without raising the threshold or changing the roof height. */
     var base = 0.28;
     g.add(box(W + 0.1, base, D + 0.1, mat('#ada99f', 0.85), 0, 0, 0));
-    addHouseWalls(g, W, H, D, wall, base);
+    addHouseWalls(g, W, H, D, wall, base, style);
     var rise = 2.2 + ((hsh >> 17) % 2) * 0.8;
     var roof = gableRoof(W, D, rise, mat(roofC, 0.7), alongX);
     /* Wall-coloured gable ends leave a narrow fascia under the tiles. */

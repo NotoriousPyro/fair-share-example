@@ -246,6 +246,7 @@ RC.police = (function () {
 
   /* Nobody outruns a cruiser on foot: a runner can be caught too. */
   function catchable() {
+    if (RC.homes && RC.homes.active) return false;   /* nobody follows him indoors */
     return onFoot() || playerSpeed() * 3.6 <= CATCH_KMH;
   }
 
@@ -896,7 +897,7 @@ RC.police = (function () {
      world also removes it from the pursuit look-ahead. */
   var DIRECT_BUILDING_NAMES = {
     hospital: 1, shop: 1, blueHouse: 1, station: 1,
-    airportHangar: 1, clinic: 1, house: 1,
+    airportHangar: 1, clinic: 1, house: 1, home: 1,
     'cash-and-carry': 1
   };
   var DIRECT_NATURE_NAMES = {

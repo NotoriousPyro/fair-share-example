@@ -97,6 +97,8 @@ RC.player = (function () {
   var bobPhase = 0;
   var footY = 0;               /* eased ground height under his feet */
   var followYaw = null;         /* where the camera looks while the stick walks him */
+  var faceYaw = null;           /* the aim line he turns onto, also after letting go */
+  var faced = false;            /* he is on it: his body follows it exactly */
   var fleers = [];
   var props = [];               /* static enterable cars he left standing */
   var consumed = {};            /* parked entry key -> { mesh, entry } */
@@ -184,6 +186,9 @@ RC.player = (function () {
   /* Ground height under a point, reusing the car's kerb query
      (RC.car.groundHeight) instead of duplicating the raycast. */
   function groundAt(x, z) {
+    /* floors, porches and doorsteps of the homes */
+    var floor = RC.homes ? RC.homes.floorAt(x, z) : null;
+    if (floor !== null) return floor;
     if (RC.car && typeof RC.car.groundHeight === 'function') {
       try {
         return RC.car.groundHeight(x, z) || 0;
@@ -418,9 +423,37 @@ RC.player = (function () {
       var st = (RC.app && typeof RC.app.getState === 'function') ?
         RC.app.getState() : 'play';
       if (st !== 'play') return;
-      if (state.mode === 'foot') enter();
-      else exit();
+      act();
     });
+  }
+
+  /* What the enter key and the phone button do right now: { text, run },
+     or null on foot with nothing in reach. A door comes before a car. */
+  function action() {
+    if (state.mode === 'driving') return { text: 'Exit', run: exit };
+    if (fall || !state.pos) return null;
+    if (RC.homes) {
+      var door = RC.homes.action(state.pos);
+      if (door || RC.homes.active || RC.homes.busy) return door;
+    }
+    return nearestCar() ? { text: 'Enter', run: enter } : null;
+  }
+
+  function act() {
+    var a = action();
+    if (a) a.run();
+  }
+
+  /* Puts him down somewhere at once, the camera behind him. */
+  function place(pos, heading) {
+    state.pos.set(pos.x, state.pos.y, pos.z);
+    state.heading = heading;
+    state.speed = 0;
+    followYaw = faceYaw = null;
+    footY = groundAt(pos.x, pos.z);
+    if (RC.camera && typeof RC.camera.snap === 'function') {
+      RC.camera.snap({ pos: state.pos, heading: heading, speed: 0 });
+    }
   }
 
   /* ---------- touch button (inputMap enterExitButton rect) ---------- */
@@ -442,13 +475,13 @@ RC.player = (function () {
       var st = (RC.app && typeof RC.app.getState === 'function') ?
         RC.app.getState() : 'play';
       if (st !== 'play') return;
-      if (state.mode === 'driving') exit();
-      else enter();
+      act();
     });
     document.body.appendChild(touchBtn);
   }
 
-  function syncTouchButton(nearCar) {
+  function syncTouchButton(act) {
+    if (RC.homes) RC.homes.update();
     if (!touchBtn) return;
     /* the HUD shows its touch controls only on phone/coarse pointers
        (css media query); this button follows the same rule, and only
@@ -456,9 +489,9 @@ RC.player = (function () {
     var st = (RC.app && typeof RC.app.getState === 'function') ?
       RC.app.getState() : 'play';
     var show = st === 'play' && isTouchDevice() &&
-      (state.mode === 'driving' || nearCar);
+      (state.mode === 'driving' || act);
     touchBtn.style.display = show ? 'block' : 'none';
-    touchBtn.textContent = state.mode === 'driving' ? 'Exit' : 'Enter';
+    touchBtn.textContent = state.mode === 'driving' ? 'Exit' : (act && act.text) || 'Enter';
   }
 
   var coarseMql = null;
@@ -685,7 +718,7 @@ RC.player = (function () {
   function enter() {
     ensureInit();
     if (state.mode !== 'foot') return false;
-    if (fall) return false;
+    if (fall || (RC.homes && RC.homes.active)) return false;
     var c = nearestCar();
     if (!c) return false;
     if (c.kind === 'own' && !c.prop) {
@@ -906,7 +939,7 @@ RC.player = (function () {
     state.heading = h;
     if (!state.pos) state.pos = new THREE.Vector3();
     state.pos.set(cx - Math.cos(h) * EXIT_SIDE, 0, cz + Math.sin(h) * EXIT_SIDE);
-    followYaw = null;
+    followYaw = faceYaw = null;
     /* stand on the ground where he steps out, no ease-in pop */
     footY = groundAt(state.pos.x, state.pos.z);
     showFigure(true);
@@ -959,6 +992,7 @@ RC.player = (function () {
 
   function restoreRound() {
     endFall();
+    if (RC.homes) RC.homes.clear();
     /* taken cars go back: parked meshes return to the world group,
        jacked traffic meshes leave (the fleet respawns with the round) */
     if (state.car && state.car.kind !== 'own' && state.car.mesh) {
@@ -1363,6 +1397,7 @@ RC.player = (function () {
     }
 
     if (fall) {
+      faceYaw = null;
       updateFall(dt);
       if (RC.camera && typeof RC.camera.update === 'function') {
         RC.camera.update(dt, {
@@ -1381,6 +1416,7 @@ RC.player = (function () {
     var keys = (RC.core && RC.core.input && RC.core.input.keys) || {};
     var walking = !!(keys.ShiftLeft || keys.ShiftRight);
     var aiming = !!(RC.weapons && RC.weapons.state && RC.weapons.state.aiming);
+    var fromX = state.pos.x, fromZ = state.pos.z;
     var target = 0;
     if (inp.throttle) target = walking ? WALK_SPEED : RUN_SPEED;
     else if (inp.brake) target = -BACK_SPEED;
@@ -1399,9 +1435,8 @@ RC.player = (function () {
       var camLook = RC.camera && typeof RC.camera.look === 'function' ?
         RC.camera.look() : null;
       if (camLook && typeof camLook.worldYaw === 'number') aimYaw = camLook.worldYaw;
-      var turnA = Math.atan2(Math.sin(aimYaw - state.heading),
-        Math.cos(aimYaw - state.heading));
-      state.heading += clamp(turnA, -AIM_TURN * dt, AIM_TURN * dt);
+      if (faceYaw === null) faced = false;
+      faceYaw = aimYaw;
       if (stick) {
         target = walking || stick.len < 0.6 ? WALK_SPEED : RUN_SPEED;
         state.running = target === RUN_SPEED;
@@ -1419,6 +1454,16 @@ RC.player = (function () {
       state.running = target === RUN_SPEED;
     } else if (inp.throttle || inp.brake || inp.steer) {
       followYaw = null;           /* keys: the camera sits behind him again */
+    }
+    if (!aiming && (stick || inp.steer)) faceYaw = null;
+    if (faceYaw !== null) {
+      var turnA = Math.atan2(Math.sin(faceYaw - state.heading),
+        Math.cos(faceYaw - state.heading));
+      if (!faced) {
+        state.heading += clamp(turnA, -AIM_TURN * dt, AIM_TURN * dt);
+        faced = Math.abs(turnA) <= AIM_TURN * dt;
+      } else state.heading = faceYaw;
+      if (!aiming && faced) faceYaw = null;
     }
     var accel = FOOT_ACCEL * dt;
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
@@ -1457,6 +1502,14 @@ RC.player = (function () {
       state.pos.z = clamp(state.pos.z + fz * state.speed * dt, -BOUNDS, BOUNDS);
     }
 
+    if (RC.homes) {
+      if (RC.homes.busy) {      /* passing a door: he stands still */
+        state.pos.x = fromX;
+        state.pos.z = fromZ;
+        state.speed = pace = 0;
+      } else RC.homes.move({ x: fromX, z: fromZ }, state.pos);
+    }
+
     /* stand on the ground under his feet — pavement, kerbs — eased
        over a few frames so stepping on and off a kerb does not pop */
     footY += (groundAt(state.pos.x, state.pos.z) - footY) *
@@ -1489,13 +1542,14 @@ RC.player = (function () {
        for the over-the-shoulder pose (camera.js) */
     if (RC.camera && typeof RC.camera.update === 'function') {
       RC.camera.update(dt, {
-        pos: state.pos, heading: followYaw === null ? state.heading : followYaw,
+        pos: state.pos, heading: faceYaw !== null ? faceYaw :
+          followYaw === null ? state.heading : followYaw,
         speed: state.speed, aim: aiming
       });
     }
 
     updateFleers(dt);
-    syncTouchButton(!!nearestCar());
+    syncTouchButton(action());
   }
 
   return {
@@ -1511,10 +1565,13 @@ RC.player = (function () {
     get down() { return !!fall; },
     state: state,
     /* Read-only diagnostic for the HUD's out-of-range enter hint: true
-       when any enterable car is within ENTER_RADIUS right now. The phone
+       when any enterable car is within ENTER_RADIUS right now, or a
+       front door, and always inside a house. The phone
        Enter button hides itself out of range (syncTouchButton above);
        the desktop key has no such guard, so the HUD asks here. */
-    carInReach: function () { return !!nearestCar(); },
+    carInReach: function () { return !!((RC.homes && (RC.homes.active || RC.homes.busy)) || action()); },
+    place: place,
+    touch: isTouchDevice,
     syncPistolPose: function () {
       if (state.mode === 'foot' && rig) poseRightArm(0);
     },

@@ -155,6 +155,7 @@ RC.car = (function () {
   var DEG = Math.PI / 180;
   var HANDBRAKE_YAW = 1.1;          /* rear slides outward under lock */
   var HANDBRAKE_STOP = 0.40;        /* share of rear friction used to slow */
+  var LAUNCH_SLIP_MAX = 0.75;      /* dry launch feel alone leaves no rubber */
   var LAUNCH_SLIP_SPEED = 7;        /* m/s over which launch slip fades */
   var LOOSE_SLIP_SPEED = 20;        /* m/s over which loose-surface slip fades */
   var SLIP_REF_SPEED = 6;           /* road-speed equivalent of full drive slip */
@@ -351,7 +352,7 @@ RC.car = (function () {
      remaining street furniture — those stay drive-through as before. */
   var BUILDING_NAMES = {
     hospital: 1, shop: 1, blueHouse: 1, station: 1,
-    airportHangar: 1, clinic: 1, house: 1, 'cash-and-carry': 1
+    airportHangar: 1, clinic: 1, house: 1, home: 1, 'cash-and-carry': 1
   };
   var NATURE_NAMES = {
     barn: 1, silo: 1, fence: 1, rail_stop: 1,
@@ -1275,7 +1276,7 @@ RC.car = (function () {
        car whose wheels these are not. Front wheels mark under drive
        slip, rear wheels under a handbrake or power slide. */
     var active = driving && root && root.visible && !groundGrass;
-    var frontOn = active && driveSlip > 0.2;
+    var frontOn = active && driveSlip > LAUNCH_SLIP_MAX;
     var rearOn = active && ((state.handbrake && Math.abs(state.speed) > 1.5) ||
       (sliding && Math.abs(latVel) > 1.2));
     var wp = { x: 0, z: 0 };
@@ -1302,7 +1303,7 @@ RC.car = (function () {
         }
         pts.push([wp.x, wp.z]);
         if (pts.length > 240) pts.shift();
-        if (puffNow && (!front || driveSlip > 0.35)) {
+        if (puffNow) {
           /* behind and just outside the tyre, or the body hides it */
           var out = wheelRest[i].x < 0 ? -0.45 : 0.45;
           emitPuff(wp.x + backX * 0.35 + backZ * out,
@@ -1772,7 +1773,22 @@ RC.car = (function () {
     var size = obj.userData.size;
     var wall = (facesZ ? size.z : size.x) / 2, end = (facesZ ? size.x : size.z) / 2;
     var mid = clamp(facesZ ? at.x : at.z, -end, end);
-    var seen = {};
+    var seen = {}, from = 3;
+    /* A home has a porch in front of its wall, and its walls need not stand
+       at the edge of its size: take the wall from the plan, and look from
+       inside the porch. A wall the car did not reach gets no mark. */
+    if (obj.userData.plan) {
+      var side0 = facesZ ? out.z : out.x, best = -Infinity;
+      obj.userData.plan.outline.forEach(function (c, i, all) {
+        var e = all[(i + 1) % all.length], k = facesZ ? 1 : 0, m = 1 - k;
+        if (c[k] === e[k] && mid >= Math.min(c[m], e[m]) && mid <= Math.max(c[m], e[m])) {
+          best = Math.max(best, c[k] * side0);
+        }
+      });
+      if (Math.abs(best - wall) > 0.5) return null;
+      wall = best;
+      from = 1;
+    }
 
     function place(along, y, off) {
       return new THREE.Vector3(facesZ ? along : out.x * (wall + off), y,
@@ -1781,12 +1797,12 @@ RC.car = (function () {
     function solid(along, y) {
       var key = Math.round(along * 100) + ',' + Math.round(y * 100);
       if (key in seen) return seen[key];
-      crashRay.set(place(along, y, 3),
+      crashRay.set(place(along, y, from),
         out.clone().negate().transformDirection(obj.matrixWorld));
       crashRay.near = 0;
-      crashRay.far = 3.04;
+      crashRay.far = from + 0.04;
       var h = crashRay.intersectObject(body, true)[0];
-      var ok = !!h && h.distance > 2.96;
+      var ok = !!h && h.distance > from - 0.04;
       if (ok) {
         var m = h.object.material;
         var map = (Array.isArray(m) ? m[h.face.materialIndex] : m).map;
@@ -1854,13 +1870,16 @@ RC.car = (function () {
       if (target) {
         /* Normally offset the ray to miss the plate. With the bumper gone
            and hood up, only a narrow strip between the lamps remains. */
-        var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
-        var nose = self === root && panels && (panels.hood.hangs || !panels.hood.pivot.visible) &&
-          nx * sinH + nz * cosH >= Math.SQRT1_2;
-        var dx = nose ? sinH : nx, dz = nose ? cosH : nz;
-        var offset = nose ? 0 : 0.5;
-        var h = surfacePoint(cx - dx * 3 - dz * offset, nose ? 0.63 : 0.55,
-          cz - dz * 3 + dx * offset, dx, dz, target);
+        var h = surfacePoint(cx - nx * 3 - nz * 0.5, 0.55, cz - nz * 3 + nx * 0.5, nx, nz, target);
+        var nose = false;
+        if (self === root && panels && (panels.hood.hangs || !panels.hood.pivot.visible)) {
+          var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+          /* A glancing blow can hit the nose even when the wall normal
+             points mostly sideways. Check the actual hit against the bumper. */
+          nose = nx * sinH + nz * cosH >= Math.SQRT1_2 ||
+            !!(h && exterior.worldToLocal(new THREE.Vector3(h.x, h.y, h.z)).z < -1.75);
+          if (nose) h = surfacePoint(cx - sinH * 3, 0.63, cz - cosH * 3, sinH, cosH, target);
+        }
         /* an open hole shows the damage: no dent on the seats or engine */
         if (h && h.object.name !== 'sedan-interior' && !nearMissingWheel(self, h)) {
           addDecal(dents, DENT_MAX, dentMats, h.panel || (self === root && bodyTilt ? bodyTilt : self),
@@ -1957,15 +1976,7 @@ RC.car = (function () {
       (sedan.userData.headlightSpots || []).forEach(function (spot) {
         lightsRig.attach(spot);
         lightsRig.attach(spot.target);
-        /* Low beams, not high: pull the aim in from 18 m to 6 m ahead.
-           The cone's upper edge then climbs only ~0.05 m per metre and
-           stays below the signal heads hanging over the road (lenses at
-           3.8-5.3 m) out to the 45 m cutoff. Aimed at 18 m it climbs
-           ~0.12 m per metre and washes the lower lenses and housing
-           cream at 35-45 m, so a dark lens reads as lit and green reads
-           white. */
-        spot.target.position.y = 0;
-        spot.target.position.z = spot.position.z - 6;
+        shapeLowBeam(spot);
       });
       if (sedan.userData.headlightPool) {
         lightsRig.attach(sedan.userData.headlightPool);
@@ -2005,6 +2016,46 @@ RC.car = (function () {
     if (!root) return;
     root.position.copy(state.pos);
     root.rotation.y = state.heading;
+  }
+
+  /* The low beam of the driven car, painted in metres on the road: it
+     widens and fades with the distance and has no edge. Nothing shines
+     above the lamps, so the signal heads over the road stay dark and a
+     dark lens never reads as lit. */
+  var BEAM_ANGLE = 0.55;            /* rad, half its width */
+  var BEAM_FADE = 34;               /* m over which it fades to a third */
+  function shapeLowBeam(spot) {
+    var h = spot.position.y, tan = Math.tan(BEAM_ANGLE);
+    var W = 256, H = 512;
+    var canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    var g = canvas.getContext('2d');
+    var img = g.createImageData(W, H);
+    for (var py = 0; py < H; py++) {
+      var down = ((py + 0.5) / H * 2 - 1) * tan;
+      var z = down > 0 ? h / down : Infinity;   /* where this row meets the road */
+      for (var px = 0; px < W; px++) {
+        var across = ((px + 0.5) / W * 2 - 1) * tan * z / (1.3 + 0.13 * z);
+        var lit = down > 0 ?
+          Math.exp(-z / BEAM_FADE - across * across) * Math.min(1, z / 7) : 0;
+        var at = (py * W + px) * 4;
+        img.data[at] = img.data[at + 1] = img.data[at + 2] = 255 * Math.pow(lit, 1 / 2.2);
+        img.data[at + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    spot.map = new THREE.CanvasTexture(canvas);
+    spot.map.colorSpace = THREE.SRGBColorSpace;
+    spot.map.generateMipmaps = false;
+    spot.map.minFilter = THREE.LinearFilter;
+    spot.angle = BEAM_ANGLE;
+    spot.distance = 130;
+    /* Even all the way, and nothing past the distance: the picture alone
+       fades the beam. The renderer keeps the limit only with a decay above
+       zero; without it everything farther off would glow. */
+    spot.decay = 0.01;
+    spot.target.position.set(spot.position.x, h, spot.position.z - 18);
   }
 
   /* Mirror root's position and heading onto the lights rig, so the
@@ -2385,7 +2436,7 @@ RC.car = (function () {
       var launch = 1 - clamp(v / LAUNCH_SLIP_SPEED, 0, 1);
       var loose = clamp((grip.asphaltDry - mu) / 0.35, 0, 1) *
         (1 - clamp(v / LOOSE_SLIP_SPEED, 0, 1));
-      spinTarget = Math.min(1.1, 0.75 * launch + 0.55 * loose);
+      spinTarget = Math.min(1.1, LAUNCH_SLIP_MAX * launch + 0.55 * loose);
     }
     driveSlip += (spinTarget - driveSlip) *
       (1 - Math.exp(-(spinTarget > driveSlip ? 8 : 6) * dt));
