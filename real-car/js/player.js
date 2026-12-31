@@ -1981,7 +1981,7 @@ RC.player = (function () {
     if (RC.camera && typeof RC.camera.update === 'function') {
       var up = RC.homes ? RC.homes.height() : 0;
       RC.camera.update(dt, {
-        pos: up ? { x: state.pos.x, y: state.pos.y + up, z: state.pos.z } : state.pos,
+        pos: up ? new THREE.Vector3(state.pos.x, state.pos.y + up, state.pos.z) : state.pos,
         heading: faceYaw !== null ? faceYaw : state.heading,
         speed: state.speed, aim: aiming, guarding: guarding,
         /* up on a bed: look that much higher, to keep his head in view */
@@ -2026,6 +2026,9 @@ RC.player = (function () {
     touch: isTouchDevice,
     syncPistolPose: function () {
       if (state.mode === 'foot' && rig && !fall) { releaseGrip(); poseGrip(0); }
+    },
+    hideBody: function (on) {
+      if (figure) figure.traverse(function (o) { if (o.isSkinnedMesh) o.visible = !on; });
     },
     get heldPistol() {
       return state.mode === 'foot' && rig && rig.pistol && rig.pistol.visible ? rig.pistol : null;
