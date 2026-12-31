@@ -991,6 +991,7 @@ RC.player = (function () {
   function restoreRound() {
     endFall();
     if (RC.homes) RC.homes.clear();
+    if (RC.burglary) RC.burglary.clear();
     /* taken cars go back: parked meshes return to the world group,
        jacked traffic meshes leave (the fleet respawns with the round) */
     if (state.car && state.car.kind !== 'own' && state.car.mesh) {

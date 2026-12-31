@@ -366,7 +366,8 @@
     }
     this.parts.push({ pos: pos, nor: nor, uv: uv, idx: geo.idx, map: map, css: linear(o.css || '#ffffff'),
       gloss: o.gloss || 0, glow: o.glow || 0, owner: this.owner, back: !!o.back });
-    if (!o.noShadow && !o.glow && Math.max(hi[0] - lo[0], hi[2] - lo[2], hi[1] - lo[1]) > 0.12) {
+    /* what can be taken leaves no shadow behind on the wall */
+    if (!o.noShadow && !o.glow && !this.owner && Math.max(hi[0] - lo[0], hi[2] - lo[2], hi[1] - lo[1]) > 0.12) {
       this.blockers.push([lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]]);
     }
   };
