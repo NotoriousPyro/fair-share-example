@@ -465,6 +465,7 @@ RC.app = (function () {
       if (state === 'busted') return;
       RC.missions.update(dt, RC.car.state);
       RC.satnav.update(dt);
+      RC.satnavGuidance.update();
       RC.hud.update(RC.car.state);
       RC.audio.engine(RC.car.state.rpm);
     } else if (state === 'intro') {

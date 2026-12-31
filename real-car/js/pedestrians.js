@@ -454,6 +454,7 @@ RC.pedestrians = (function () {
        pose and start a flee wave around the victim. */
     root.userData.onShot = function (info) {
       if (walker.threat) clearThreat(walker);
+      dropHands(walker);
       walker.down = true;
       walker.downAt = time;
       walker.lean = 0;
@@ -1320,12 +1321,48 @@ RC.pedestrians = (function () {
     target.threat.z = eye.z;
   }
 
-  function clearThreat(w) {
-    if (w.rig) {
-      w.rig.armL.rotation.z = w.rig.armR.rotation.z = 0;
-      w.rig.elbowL.rotation.x = w.rig.elbowR.rotation.x = 0;
+  function clearThreat(w) { w.threat = null; }
+
+  /* Hands up, shared with whoever else surrenders. rig: a walk rig; left
+     and right: how far that arm is raised, 0..1. Call it after the pose
+     of the frame: it blends the arms from where they are, and once more
+     with 0, 0 leaves the rig as it was. The elbows stay out and low, the
+     forearms go up, the weight rests on one leg. */
+  function handsUp(rig, left, right) {
+    function mix(bone, axis, to, k) { bone.rotation[axis] += (to - bone.rotation[axis]) * k; }
+    [[rig.armL, rig.elbowL, -1, left, 1], [rig.armR, rig.elbowR, 1, right, 0.88]].forEach(function (a) {
+      var arm = a[0], elbow = a[1], side = a[2], k = a[3], high = a[4];
+      mix(arm, 'x', 0.6 * high, k);
+      arm.rotation.z = side * 0.6 * high * k;
+      var bend = Math.min(1, k * 1.6);      /* the elbow leads the shoulder */
+      elbow.rotation.x = 2.2 * bend;
+      elbow.rotation.z = side * (0.5 - 0.1 * (1 - high)) * bend;
+    });
+    var both = (left + right) / 2;
+    if (rig.spine) {
+      rig.spine.rotation.x = -0.05 * both;
+      rig.spine.rotation.z = 0.035 * both;
     }
-    w.threat = null;
+    if (rig.kneeR) rig.kneeR.rotation.x = -0.13 * both;
+    mix(rig.legR, 'x', 0.065, both);
+  }
+
+  function towards(v, to, step) { return v < to ? Math.min(to, v + step) : Math.max(to, v - step); }
+
+  function dropHands(w) {
+    if (!w.hands) return;
+    if (w.rig) handsUp(w.rig, 0, 0);
+    w.hands = null;
+  }
+
+  /* The arms come down one after the other while he moves off. */
+  function lowerHands(w, dt) {
+    var h = w.hands, quick = w.fleeUntil > time ? 1.7 : 1;
+    h.l = towards(h.l, 0, 1.5 * quick * dt);
+    h.r = towards(h.r, 0, 1.05 * quick * dt);
+    var soft = function (v) { return v * v * (3 - 2 * v); };
+    handsUp(w.rig, soft(h.l), soft(h.r));
+    if (!h.l && !h.r) w.hands = null;
   }
 
   function easeYaw(w, from, to, k) {
@@ -1357,13 +1394,21 @@ RC.pedestrians = (function () {
     }
     faceDanger(w, a.x, a.z, dt * 10);
     w.root.rotation.x = 0.16 * Math.sin(Math.PI * Math.min(1, age / 0.32));
+    /* the walk bob ends on the ground */
+    w.root.position.y += (w.groundY - w.root.position.y) * Math.min(1, dt * 12);
     if (rig) {
-      rig.legL.rotation.x *= 1 - strength;
-      rig.legR.rotation.x *= 1 - strength;
-      rig.armL.rotation.x = rig.armR.rotation.x = (a.run ? 0.65 : 1.28) * strength;
-      rig.armL.rotation.z = -0.48 * strength;
-      rig.armR.rotation.z = 0.48 * strength;
-      rig.elbowL.rotation.x = rig.elbowR.rotation.x = 1.48 * strength;
+      var still = Math.max(0, 1 - dt * 8);
+      ['legL', 'legR', 'armL', 'armR'].forEach(function (name) { rig[name].rotation.x *= still; });
+      var h = w.hands || (w.hands = { l: 0, r: 0 });
+      /* one hand is quicker than the other; somebody about to run gets
+         them only half way */
+      var lead = hash01(w.id + '|hand') < 0.5;
+      var high = a.run ? 0.6 : 1;
+      var first = holding ? high : 0, second = holding && age > 0.12 ? high : 0;
+      h.l = towards(h.l, lead ? first : second, (lead ? 3 : 2.3) * dt);
+      h.r = towards(h.r, lead ? second : first, (lead ? 2.3 : 3) * dt);
+      var sway = 0.02 * Math.sin(age * 2.3 + w.phase);
+      handsUp(rig, h.l * h.l * (3 - 2 * h.l) * (1 + sway), h.r * h.r * (3 - 2 * h.r) * (1 - sway));
     }
     return true;
   }
@@ -1957,6 +2002,18 @@ RC.pedestrians = (function () {
     return room;
   }
 
+  /* Everybody on their feet within reach of a point, on the pavement too:
+     { x, z, vx, vz }, the last two in m/s. */
+  function near(x, z, reach) {
+    var list = [];
+    for (var i = 0; i < walkers.length; i++) {
+      var w = walkers[i];
+      if (w.dead || w.down || dist2(w.x, w.z, x, z) > reach * reach) continue;
+      list.push({ x: w.x, z: w.z, vx: w.vx || 0, vz: w.vz || 0 });
+    }
+    return list;
+  }
+
   /* Once per frame: does a moving traffic car overlap a standing walker?
      The same shared onShot hook and fall as the player's car, but no
      crime report and no player-car impact — those belong to the car the
@@ -2221,7 +2278,11 @@ RC.pedestrians = (function () {
     var near = 0;
     for (var i = walkers.length - 1; i >= 0; i--) {
       var w = walkers[i];
+      var wasX = w.x, wasZ = w.z;
       stepWalker(w, dt);
+      if (w.hands && !w.threat && !w.down) lowerHands(w, dt);
+      w.vx = (w.x - wasX) / dt;
+      w.vz = (w.z - wasZ) / dt;
       if (w.dead) { removeWalker(i); continue; }
       var d2 = dist2(w.x, w.z, px, pz);
       var ahead = (w.x - px) * fx + (w.z - pz) * fz > 0;
@@ -2276,5 +2337,5 @@ RC.pedestrians = (function () {
 
   return { update: update, reset: reset, rigWalker: rigWalker,
     registerBody: registerBody, restPoses: REST_POSES, blast: blast,
-    bailOut: bailOut, roomAhead: roomAhead, lyingOnRoad: lyingOnRoad };
+    bailOut: bailOut, roomAhead: roomAhead, near: near, lyingOnRoad: lyingOnRoad, handsUp: handsUp };
 })();
