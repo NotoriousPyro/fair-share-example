@@ -267,6 +267,17 @@ RC.core = (function () {
     requestAnimationFrame(frame);
   }
 
+  /* Three.js drops a shader when the last material using it is disposed, and
+     the next one like it builds it again, a tenth of a second or more in the
+     middle of a drive. Hold on to each one: there are only so many kinds. */
+  function keepShaders(programs) {
+    for (var i = 0; programs && i < programs.length; i++) {
+      if (programs[i].kept) continue;
+      programs[i].kept = true;
+      programs[i].usedTimes++;
+    }
+  }
+
   var shadowFrame = 0;
   function frame(now) {
     var dt = (now - last) / 1000;
@@ -280,12 +291,14 @@ RC.core = (function () {
       if (RC.graphicsQuality.effective.shadows === 'low' && ++shadowFrame % 3 === 0) sun.shadow.needsUpdate = true;
       renderer.render(scene, RC.camera.camera);
     }
+    if (renderer) keepShaders(renderer.info.programs);
     requestAnimationFrame(frame);
   }
 
   var api = {
     init: init,
     warmShadows: warmShadows,
+    keepShaders: keepShaders,
     shadowSamples: shadowSamples,
     softwareRenderer: softwareRenderer,
     start: start,
