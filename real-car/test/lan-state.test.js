@@ -13,6 +13,7 @@ function machine(role, id, wire) {
   const houses = [house('home', 20), house('home', 10)];
   const game = { done, houses, held: false, time: 0, taken: [0, 0], guns: [0, 0, 0] };
   game.window = game;
+  game.addEventListener = (t, fn) => { game.on = game.on || {}; game.on[t] = fn; };
   game.THREE = { Vector3: class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } } };
   game.RC = {
     core: { scene: { updateMatrixWorld() {}, traverse: (fn) => houses.forEach(fn) } },
@@ -20,7 +21,8 @@ function machine(role, id, wire) {
     vehicleRoll: { topple: () => true, moving: () => game.rolling,
       base: () => ({ x: 12, z: 34, h: 1.5, side: -1 }) },
     car: { blast: () => { game.sliding = true; }, sliding: () => !!game.sliding, state: { pos: { x: 0, y: 0, z: 0 } }, groundHeight: () => 0 },
-    player: { props: [], lay: (...pose) => done.push('lay ' + pose.join(' ')), standBack: () => done.push('stood') },
+    player: { props: [], lay: (...pose) => done.push('lay ' + pose.join(' ')), standBack: () => done.push('stood'),
+      burn: (x, z) => done.push('burn ' + x + ' ' + z) },
     lan: {
       role, id, peers: [],
       define: (t, spec) => { types[t] = spec; },
@@ -280,4 +282,18 @@ test('a friend sees the buildings that burn in the host\'s town, and no longer',
   assert.deepStrictEqual([...lit], ['30 40']);
   guest.emit('end');
   assert.deepStrictEqual([...lit], []);
+});
+
+test('a parked car that burns out in the host\'s town is burnt for a friend too', () => {
+  const { host, guest, run, join } = pair();
+  const world = { name: 'world' };
+  host.RC.data = { parkedCars: [{ x: 10, z: 30 }] };
+  const standing = { position: { x: 10, z: 30 }, parent: world };
+  const thrown = { position: { x: 70, z: 80 }, parent: {} };
+  host.RC.player.props.push({ kind: 'parked', mesh: thrown, entry: { x: 50, z: 60 } });
+  [standing, thrown, { position: { x: 0, z: 0 }, parent: world }].forEach((mesh) =>
+    host.on['rc:vehicle-destroyed']({ detail: { mesh } }));
+  join();
+  run();
+  assert.deepStrictEqual(guest.done.filter((d) => d !== 'stood'), ['burn 10 30', 'burn 50 60']);
 });
