@@ -402,7 +402,7 @@ RC.arrest = (function () {
     if (r.hold) {
       var st = r.hold.update(dt, r.atDoor ? { body: body, seated: 1 - r.kept.pull, effort: r.pulse } :
         { effort: r.pulse });
-      var ground = RC.car.groundHeight(officer.position.x, officer.position.z);
+      var ground = floorUnder(officer.position);
       if (!r.atDoor) officer.position.y = ground;
       shadow.position.set(officer.position.x, ground + 0.025, officer.position.z);
       if (st.done) r.hold = null;
@@ -414,7 +414,12 @@ RC.arrest = (function () {
     var own = RC.player.surrendering && !r.hold && r.phase !== 'cuffs';
     if (!own && (k > 0 || r.handsShown)) handsUp(k);
     var order = 'Police: drop your weapon! Stay still';
-    if (awaitsGun(r) && r.choice === 'comply' && r.phase !== 'exit') {
+    var down = 'Police! Come downstairs with your hands up';
+    if (houseOf(r) && RC.homes.upstairs() && r.choice !== 'resist' && r.phase !== 'exit') {
+      if (caption.textContent !== down) caption.textContent = down;
+    } else if (caption.textContent === down) {
+      caption.textContent = 'Stay still to surrender';
+    } else if (awaitsGun(r) && r.choice === 'comply' && r.phase !== 'exit') {
       if (caption.textContent !== order) caption.textContent = order;
     } else if (caption.textContent === order && r.choice !== 'resist') {
       caption.textContent = 'Stay still to surrender';
@@ -759,7 +764,61 @@ RC.arrest = (function () {
     return r.off ? car.pos.clone().add(offset(car.heading, r.off, 0)) : car.pos;
   }
 
+  /* The house the player is in. Its box stands for its outer walls and is
+     no wall between two people who are both inside it. */
+  function houseOf(r) { return r.foot && RC.homes && RC.homes.active || null; }
+
+  function indoors(home, point) {
+    var size = home.shell.userData.size;
+    var at = home.shell.worldToLocal(point.clone());
+    return Math.abs(at.x) < size.x / 2 && Math.abs(at.z) < size.z / 2;
+  }
+
+  /* What can stand between two people when one of them is in the house, or
+     null when the other is still out of it. */
+  function wallsBetween(home, walls, from, subject) {
+    if (!indoors(home, from)) return null;
+    return walls.filter(function (wall) { return outside(wall, subject) > 0; });
+  }
+
+  /* The floor under an officer: the room's, once he is in the house. */
+  function floorUnder(pos) {
+    var home = RC.homes && RC.homes.active;
+    return home && indoors(home, pos) ? home.shell.userData.floorY :
+      RC.car.groundHeight(pos.x, pos.z);
+  }
+
+  /* He comes in by the front door, never through a wall. With the player
+     upstairs he gets as far as the hall and calls from there. */
+  function planIndoors(r, home, from) {
+    var size = home.shell.userData.size, front = home.front;
+    var target = RC.player.state.pos.clone();
+    function spot(z) {
+      return home.shell.localToWorld(new THREE.Vector3(front.x, 0, z)).setY(from.y);
+    }
+    var porch = spot(Math.max(front.z + 0.9, size.z / 2 + 0.4)), hall = spot(front.z - 0.9);
+    var inside = indoors(home, from), start = inside ? from : hall;
+    var end = hall;
+    if (!RC.homes.upstairs()) {
+      var back = start.clone().sub(target).setY(0);
+      if (back.length() < 0.1) back.set(0, 0, 1);
+      end = target.clone().add(back.setLength(Math.min(0.78, back.length()))).setY(from.y);
+    }
+    var path = new THREE.CurvePath();
+    if (!inside) {
+      var way = approach(from, porch, r.walls, r.cruiser, carAt(r), RC.car.state.heading, 0.92, 2.24);
+      if (!way) return null;
+      way.curves.forEach(function (c) { path.add(c); });
+      path.add(new THREE.LineCurve3(porch, hall));
+    }
+    path.add(new THREE.LineCurve3(start, end));
+    return { path: path, end: end, target: target, heading: face(target, start), covered: false,
+      porch: porch };
+  }
+
   function plan(r, from) {
+    var home = houseOf(r);
+    if (home) return planIndoors(r, home, from);
     var car = RC.car.state;
     var target = (r.foot ? RC.player.state.pos : carAt(r)).clone();
     var heading = r.foot ? face(target, from) : car.heading;
@@ -912,11 +971,17 @@ RC.arrest = (function () {
   function inReach(r, subject) {
     var hand = officer.position.clone();
     var point = subject.clone();
-    hand.y = RC.car.groundHeight(hand.x, hand.z) + 1.05;
-    point.y = RC.car.groundHeight(point.x, point.z) + 1.05;
+    hand.y = floorUnder(hand) + 1.05;
+    point.y = floorUnder(point) + 1.05;
+    var home = houseOf(r), walls = r.walls;
+    if (home) {
+      if (RC.homes.upstairs()) return false;
+      walls = wallsBetween(home, walls, officer.position, subject);
+      if (!walls) return false;
+    }
     if (hand.distanceTo(point) > ARM_REACH) return false;
     if (!officer.visible || officer.parent !== scene) return false;
-    if (r.walls.some(function (wall) {
+    if (walls.some(function (wall) {
       if (!wall.solid) return false;
       var from = hand.clone().applyMatrix4(wall.inverse);
       return enters(wall, from, point.clone().applyMatrix4(wall.inverse).sub(from), 0) < 1;
@@ -1051,7 +1116,9 @@ RC.arrest = (function () {
     officer.rotation.y = face(pos, r.path.getPoint(Math.min(1, t + 0.05)));
     pos.y = RC.car.groundHeight(pos.x, pos.z);
     shadow.position.set(pos.x, pos.y + 0.025, pos.z);
-    if (walk) walk.step(r.dt, pos.x, pos.y, pos.z, officer.rotation.y, RC.car.groundHeight);
+    if (walk) walk.step(r.dt, pos.x, pos.y, pos.z, officer.rotation.y, function (x, z) {
+          return floorUnder(new THREE.Vector3(x, 0, z));
+        });
     else {
       var stride = Math.sin(r.elapsed * 13);
       rig.legL.rotation.x = rig.armR.rotation.x = stride * 0.4;
@@ -1096,6 +1163,10 @@ RC.arrest = (function () {
           r.covered = false;
           beat('walk', Math.max(0.05, r.path.getLength() / PACE), 'foot.2');
           return;
+        }
+        if (houseOf(r) && RC.homes.upstairs()) {
+          beat('order', ORDER_TIME);     /* he calls up from the hall */
+          break;
         }
         if (!inReach(r, r.contact)) {
           /* a step short, because the player moved: go on, but not for ever */
@@ -1240,7 +1311,7 @@ RC.arrest = (function () {
     var pos = officer.position;
     pos.copy(at);
     turnTo(face(pos, look), dt);
-    var ground = RC.car.groundHeight(pos.x, pos.z);
+    var ground = floorUnder(pos);
     pos.y = ground - 0.065 * stride * stride;
     shadow.position.set(pos.x, ground + 0.025, pos.z);
     if (stride) shadow.position.add(offset(officer.rotation.y, 0, Math.abs(stride) * 0.32));
@@ -1364,6 +1435,10 @@ RC.arrest = (function () {
     var pos = officer.position;
     switch (r.phase) {
       case 'walk':
+        if (houseOf(r) && r.porch && pos.distanceTo(r.porch) < 1.3) {
+          var door = RC.homes.action(r.porch);
+          if (door && door.text === 'Open') door.run();
+        }
         if (moved > 0.25 && r.clock - r.planned > 0.3) {
           follow(r);
           if (r.phase !== 'walk') return;
@@ -1373,7 +1448,9 @@ RC.arrest = (function () {
         var stride = Math.sin(r.steps) * Math.min(1, (1 - t) * r.duration * 5);
         var at = r.path.getPoint(t), ahead = t < 0.96 ? r.path.getPoint(t + 0.04) : r.contact;
         officerAt(r, at, ahead, walk ? 0 : stride, 0, 0, 0, dt);
-        if (walk) walk.step(dt, at.x, officer.position.y, at.z, officer.rotation.y, RC.car.groundHeight);
+        if (walk) walk.step(dt, at.x, officer.position.y, at.z, officer.rotation.y, function (x, z) {
+          return floorUnder(new THREE.Vector3(x, 0, z));
+        });
         /* walking along with somebody on foot he takes hold all the same */
         if (r.foot && r.kept.order >= ORDER_TIME && !awaitsGun(r) && inReach(r, r.contact)) {
           r.kept.hold += dt;
@@ -1511,7 +1588,7 @@ RC.arrest = (function () {
 
   return { warmUp: warmUp, start: start, unpose: unpose, update: update, clear: clear, leave: leave,
     officerOf: officerOf,
-    waitOut: waitOut, givingUp: givingUp,
+    waitOut: waitOut, givingUp: givingUp, planIndoors: planIndoors, wallsBetween: wallsBetween,
     /* In his hands, giving up or being cuffed, on foot: the gun is out of
        use. weapons.js and player.js both go by this. */
     get disarmed() {
