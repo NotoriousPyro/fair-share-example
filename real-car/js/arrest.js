@@ -4,9 +4,11 @@
  * The officer walks to the door, orders the driver out, opens it and takes
  * hold of him. From there js/models/officer-ragdoll.js alone moves the
  * officer: the driver is out when the officer has pulled him out, and free
- * when the car pulls him out of the officer's hands. Tapping the pedals or
- * Resist makes it slower. It takes nothing back: run.kept goes on from one
- * attempt to the next until the player has really got away. */
+ * when the car pulls him out of the officer's hands. Once he has hold, on
+ * foot (js/models/grapple.js) or at the door, the player breaks free only by
+ * enough fresh presses in time (js/struggle-controls.js). It takes nothing
+ * back: run.kept goes on from one attempt to the next until the player has
+ * really got away. */
 window.RC = window.RC || {};
 RC.arrest = (function () {
   'use strict';
@@ -19,7 +21,9 @@ RC.arrest = (function () {
                                /* s of steady pulling: he helps, sits still, resists */
   var HOLD_TIME = 1.2, CUFF_TIME = 2;
   var FIGHTS = 0.7;            /* s one tap counts as resisting */
-  var TWIST = 0.9;             /* s of steady pushing out of the hands on foot */
+  var GRIP = 2.6;              /* s of a sound hold before the cuffs come out */
+  var PRESS = 0.14, EASE = 0.12;  /* what a press gets back, and a second loses */
+  var LUNGE_FROM = 1;          /* m: he stops here on foot and goes for him */
   var DRIVE_OFF = 2, RUN_OFF = 2.5;   /* m/s: leaving him behind, by car and on foot */
   var GOT_AWAY = 6;            /* m: the next attempt starts from the beginning */
   var STAND = 0.53, DOOR_ROOM = 0.8;  /* m beside the car: he stands, and needs */
@@ -43,9 +47,12 @@ RC.arrest = (function () {
     return mesh;
   }
 
+  var walk;                    /* the officer's feet, js/gait.js */
+
   function buildOfficer() {
     officer = RC.models.characters.officer() || RC.models.characters.pedestrian(0);
     rig = RC.pedestrians.rigWalker(officer);
+    walk = RC.gait && RC.gait.make(rig, officer);
     officer.name = 'arrest-officer';
     officer.userData.victimType = 'officer';
     pistol = RC.models.pistol(null, true);
@@ -303,6 +310,116 @@ RC.arrest = (function () {
     return path;
   }
 
+  /* ---- the struggle ---- */
+
+  function playerFigure() { return scene.getObjectByName('player-kid'); }
+
+  /* Fresh effort against the hold. From behind he has less to push against,
+     and a press hard on the last has had no time to gather strength. */
+  function struggle() {
+    var r = run;
+    if (!r || r.phase === 'release' || r.clicked) return;
+    var yaw = RC.player.state.heading, to = officer.position.clone().sub(RC.player.state.pos);
+    var front = !r.foot || -Math.sin(yaw) * to.x - Math.cos(yaw) * to.z > 0;
+    var gathered = Math.max(0.3, Math.min(1, (r.clock - r.pressed) / 0.3));
+    var slip = r.hold ? r.hold.state.slip : 0;
+    r.pressed = r.clock;
+    r.pulse = 1;
+    r.escape = Math.min(1, r.escape + PRESS * (front ? 1 : 0.75) * gathered * (1 + 0.5 * slip));
+    r.choice = 'resist';
+    r.fought = r.tugAt = r.clock;
+  }
+
+  function surrender() {
+    if (!run) return;
+    run.choice = 'comply';
+    run.escape = 0;
+    panel.hidden = choices.hidden = false;
+    choices.firstChild.hidden = true;
+    caption.textContent = 'Stay still to surrender';
+  }
+
+  /* While he is held the struggle prompt takes the place of the choices. */
+  function contest(on) {
+    var controls = RC.struggleControls;
+    if (!controls) return;
+    if (on && !controls.active) {
+      panel.hidden = choices.hidden = true;
+      controls.show(struggle, surrender);
+    } else if (!on && controls.active) {
+      controls.hide();
+      panel.hidden = choices.hidden = false;
+    }
+    if (on) controls.update(run.escape);
+  }
+
+  /* Out of the hands: no new hold until he has found his feet again. */
+  function slipFree(r) {
+    r.cool = 2.5;
+    r.kept.hold = r.kept.cuff = 0;
+    if (r.hold) r.hold.release();
+    breakAway(r);
+  }
+
+  /* Both hands up, k from 0 to 1, the gun out of sight. player.js poses him
+     anew each frame, except for the sideways turn of the arms. */
+  function handsUp(k) {
+    var figure = playerFigure(), rig = {};
+    if (!figure) return;
+    var names = { spine: 'spine', armL: 'arm-l', armR: 'arm-r', elbowL: 'elbow-l', elbowR: 'elbow-r',
+      legR: 'leg-r', kneeR: 'knee-r' };
+    for (var key in names) rig[key] = figure.getObjectByName(names[key]);
+    if (!rig.armL) return;
+    if (k > 0) {
+      var gun = figure.getObjectByName('held-pistol');
+      if (gun) gun.visible = false;
+      [rig.armL, rig.armR, rig.elbowL, rig.elbowR].forEach(function (b) { b.rotation.y = 0; });
+      RC.pedestrians.handsUp(rig, k, k);
+    } else {
+      [rig.armL, rig.armR, rig.elbowL, rig.elbowR, rig.spine].forEach(function (b) { b.rotation.z = 0; });
+    }
+  }
+
+  /* The officer's bones as built, for the grapple or a pose to start from. */
+  function rest() {
+    if (walk) walk.rest();
+    [rig.spine, rig.legL, rig.legR, rig.kneeL, rig.kneeR, rig.armL, rig.armR,
+      rig.elbowL, rig.elbowR].forEach(function (b) { if (b) b.rotation.set(0, 0, 0); });
+  }
+
+  function takeInArms(r) {
+    var figure = playerFigure();
+    if (!RC.grapple || !figure || r.hold) return;
+    rest();
+    r.hold = RC.grapple.create(officer, figure);
+    r.held = false;
+  }
+
+  /* Before the player and the officer are posed for this frame. */
+  function unpose() {
+    if (run && run.hold) run.hold.restore();
+  }
+
+  /* After it: the grapple's arms over both, and the raised hands. */
+  function pose(dt) {
+    var r = run;
+    if (!r) return;
+    r.pulse = Math.max(0, r.pulse - dt * 4);
+    if (r.hold) {
+      var st = r.hold.update(dt, r.atDoor ? { body: body, seated: 1 - r.kept.pull, effort: r.pulse } :
+        { effort: r.pulse });
+      var ground = RC.car.groundHeight(officer.position.x, officer.position.z);
+      if (!r.atDoor) officer.position.y = ground;
+      shadow.position.set(officer.position.x, ground + 0.025, officer.position.z);
+      if (st.done) r.hold = null;
+    }
+    var up = r.foot && r.choice === 'comply' && r.phase !== 'release' && r.phase !== 'cuffs';
+    r.hands = Math.max(0, Math.min(1, r.hands + (up ? 2.5 : -4) * dt));
+    var k = r.phase === 'cuffs' ? r.cuffHands * (1 - ease(r.taken * 1.4)) : ease(r.hands);
+    if (k > 0 || r.handsShown) handsUp(k);
+    r.handsShown = k > 0;
+  }
+
   function choose(choice) {
     if (!run || choices.hidden) return;
     if (choice === 'comply') {
@@ -468,8 +585,8 @@ RC.arrest = (function () {
     } else {
       [0, 1, -1, 2, -2, 3, -3, 4].forEach(function (turn) {
         var angle = first + turn * Math.PI / 4;
-        ends.push(new THREE.Vector3(subject.x + Math.sin(angle) * (ARM_REACH - 0.35), from.y,
-          subject.z + Math.cos(angle) * (ARM_REACH - 0.35)));
+        ends.push(new THREE.Vector3(subject.x + Math.sin(angle) * (LUNGE_FROM - 0.02), from.y,
+          subject.z + Math.cos(angle) * (LUNGE_FROM - 0.02)));
       });
     }
     for (var i = 0; i < ends.length; i++) {
@@ -480,8 +597,8 @@ RC.arrest = (function () {
         subject.clone().setY(subject.y + 1.05), cruiser)) continue;
       var path = approach(from, end, walls, cruiser, car.pos, car.heading, 0.92, length);
       if (!path) continue;
-      if (into.length && end.distanceTo(subject) > ARM_REACH - 0.35) {
-        var near = end.clone().sub(subject).setY(0).setLength(ARM_REACH - 0.35).add(subject).setY(from.y);
+      if (into.length && end.distanceTo(subject) > LUNGE_FROM - 0.02) {
+        var near = end.clone().sub(subject).setY(0).setLength(LUNGE_FROM - 0.02).add(subject).setY(from.y);
         path.add(new THREE.LineCurve3(end, near));
         end = near;
       }
@@ -659,7 +776,7 @@ RC.arrest = (function () {
     if (r.foot) {
       heading = face(target, r.cruiser.position.distanceTo(target) > 0.1 && !r.kept.order ?
         r.cruiser.position : from);
-      end = target.clone().add(offset(heading, 0, -0.78));
+      end = target.clone().add(offset(heading, 0, r.choice === 'comply' ? -0.78 : -LUNGE_FROM));
       /* Stop short of cover instead of walking around a hiding player. */
       cover = RC.weapons.policeCover(from.clone().setY(from.y + 1.05),
         target.clone().setY(target.y + 1.05), r.cruiser);
@@ -699,7 +816,8 @@ RC.arrest = (function () {
       bike: mesh && mesh.name === 'motorbike',
       width: mesh && mesh.userData.size ? mesh.userData.size.x / 2 : 0.92,
       walls: wallsNear(actual), choice: null, side: -1, out: -1, most: 1,
-      clock: 0, fought: -9, tugAt: -9, fled: 0, twist: 0, planned: 0, steps: 0,
+      clock: 0, fought: -9, tugAt: -9, fled: 0, planned: 0, steps: 0,
+      escape: 0, pressed: -9, pulse: 0, cool: 0, hands: 0, cuffHands: 0, taken: 0,
       kept: retry && run.kept || { order: 0, door: 0, pull: 0, hold: 0, cuff: 0 } };
     if (!foot) {
       var things = r.walls.concat(carsNear(actual, mesh || RC.car.mesh));
@@ -821,6 +939,10 @@ RC.arrest = (function () {
   }
 
   function breakAway(r) {
+    contest(false);
+    if (r.hold) r.hold.release();
+    r.escape = 0;
+    rest();
     if (r.leftArm && r.rightArm) r.leftArm.rotation.z = r.rightArm.rotation.z = 0;
     r.choice = null;
     r.still = 0;
@@ -858,6 +980,10 @@ RC.arrest = (function () {
       r.kept.door = 0;
       driverDoor.open(0);
     }
+    if (r.hold) {                /* still letting go */
+      r.elapsed = 0;
+      return;
+    }
     if (target.distanceTo(pos) > GOT_AWAY) {
       r.kept = { order: 0, door: r.kept.door, side: r.kept.side, pull: 0, hold: 0, cuff: 0 };
     }
@@ -872,6 +998,7 @@ RC.arrest = (function () {
       r.back.copy(pos);
       r.step.set(0, 0, 0);
       r.elapsed = r.duration;
+      rest();
       return;
     }
     pos.copy(r.back).addScaledVector(r.step, ease(t));
@@ -906,7 +1033,7 @@ RC.arrest = (function () {
     var speed = foot ? ps.speed : car.speed;
     /* rolling a little counts as standing, and a tap does not start it over */
     r.still = Math.abs(speed) < 1.2 ? r.still + dt : Math.max(0, r.still - dt);
-    if (r.still >= 0.65) {
+    if (r.still >= 0.65 && !r.cool) {
       r.still = 0;
       start(r.cruiser, r.source, r.release, true);
     }
@@ -918,9 +1045,12 @@ RC.arrest = (function () {
     officer.rotation.y = face(pos, r.path.getPoint(Math.min(1, t + 0.05)));
     pos.y = RC.car.groundHeight(pos.x, pos.z);
     shadow.position.set(pos.x, pos.y + 0.025, pos.z);
-    var stride = Math.sin(r.elapsed * 13);
-    rig.legL.rotation.x = rig.armR.rotation.x = stride * 0.4;
-    rig.legR.rotation.x = rig.armL.rotation.x = -stride * 0.4;
+    if (walk) walk.step(r.dt, pos.x, pos.y, pos.z, officer.rotation.y, RC.car.groundHeight);
+    else {
+      var stride = Math.sin(r.elapsed * 13);
+      rig.legL.rotation.x = rig.armR.rotation.x = stride * 0.4;
+      rig.legR.rotation.x = rig.armL.rotation.x = -stride * 0.4;
+    }
     if (t < 1) return;
     r.phase = 'board';
     r.elapsed = 0;
@@ -976,9 +1106,11 @@ RC.arrest = (function () {
         takeHold(r);
         break;
       case 'grab':
+        if (r.hold) { r.hold.stop(); r.hold = null; }
         if (!r.foot) {
           if (!RC.player.exit(r.side)) return;    /* still rolling: he holds on */
           if (body) body.stop();
+          r.atDoor = false;
           r.foot = true;
           r.kept.hold = HOLD_TIME;
           r.kept.door = 0;
@@ -995,6 +1127,9 @@ RC.arrest = (function () {
         r.facing = RC.player.state.heading;
         r.away = face(officer.position, r.target);
         r.from = officer.position.clone();
+        contest(false);
+        rest();
+        r.cuffHands = ease(r.hands);
         beat('cuffs', CUFF_TIME, 'pullOut.4');
         r.elapsed = r.kept.cuff;
         r.taken = 0;
@@ -1057,8 +1192,9 @@ RC.arrest = (function () {
       }
       moveBody(r, dt);
       if (!body.state.holding) return breakAway(r);
-      /* no strength to pull with while his own feet run after the car */
-      pull = body.state.phase === 'falling' ? 0 : Math.max(0, Math.min(1, 1.6 - body.state.speed * 1.5));
+      if (!r.hold) { r.atDoor = true; takeInArms(r); }
+      contest(r.choice !== 'comply');
+      if (r.escape >= 0.97) return slipFree(r);
     } else {
       officerAt(r, r.end, r.contact, 0, 1, 0, 0, dt);
       if (!inReach(r, r.contact)) return breakAway(r);
@@ -1079,6 +1215,7 @@ RC.arrest = (function () {
     pos.y = ground - 0.065 * stride * stride;
     shadow.position.set(pos.x, ground + 0.025, pos.z);
     if (stride) shadow.position.add(offset(officer.rotation.y, 0, Math.abs(stride) * 0.32));
+    if (walk) walk.rest();
     rig.legL.rotation.x = stride * 0.43;
     rig.legR.rotation.x = -stride * 0.43;
     rig.spine.rotation.x = -0.18 * extend;
@@ -1120,14 +1257,22 @@ RC.arrest = (function () {
   }
 
   function update(dt) {
+    if (!run) return;
+    advanceRun(dt);
+    pose(dt);
+  }
+
+  function advanceRun(dt) {
     var r = run;
-    if (!r) return;
     var ps = RC.player.state, input = RC.core.input;
     var control = input.state();
     if (!RC.police.state.wanted || !r.cruiser.parent || (!r.walker && !r.cruiser.visible) ||
         (r.source && (r.source.dead || r.source.officerDown))) return clear();
     r.elapsed += dt;
     r.clock += dt;
+    r.dt = dt;
+    r.cool = Math.max(0, r.cool - dt);
+    r.escape = Math.max(0, r.escape - EASE * dt);
     var t = Math.min(1, r.elapsed / r.duration);
     var threat = RC.police.threatActive();
     if (r.phase === 'release') return recover(r, dt, t, threat);
@@ -1139,7 +1284,11 @@ RC.arrest = (function () {
     var danger = threat || RC.player.down;
     var pressing = control.throttle || control.brake ||
       (r.foot && (control.steer || (input.touch && input.touch.stick)));
-    if (pressing) fight(r);
+    if (pressing) {
+      fight(r);
+      /* legs and pedals help a little against a hold */
+      if (RC.struggleControls && RC.struggleControls.active) r.escape = Math.min(1, r.escape + 0.2 * dt);
+    }
     var fighting = r.clock - r.fought < FIGHTS;
     var speed = Math.abs(ps.speed);
     r.fled = speed > (r.foot ? RUN_OFF : DRIVE_OFF) ? r.fled + dt : 0;
@@ -1168,8 +1317,9 @@ RC.arrest = (function () {
         }
         r.steps += dt * 11.9;
         var stride = Math.sin(r.steps) * Math.min(1, (1 - t) * r.duration * 5);
-        var at = r.path.getPoint(t);
-        officerAt(r, at, t < 0.96 ? r.path.getPoint(t + 0.04) : r.contact, stride, 0, 0, 0, dt);
+        var at = r.path.getPoint(t), ahead = t < 0.96 ? r.path.getPoint(t + 0.04) : r.contact;
+        officerAt(r, at, ahead, walk ? 0 : stride, 0, 0, 0, dt);
+        if (walk) walk.step(dt, at.x, officer.position.y, at.z, officer.rotation.y, RC.car.groundHeight);
         /* walking along with somebody on foot he takes hold all the same */
         if (r.foot && r.kept.order >= ORDER_TIME && inReach(r, r.contact)) {
           r.kept.hold += dt;
@@ -1187,17 +1337,19 @@ RC.arrest = (function () {
           if (!live() && (moved > 0.3 || !inReach(r, r.contact))) return follow(r);
           return extract(r, dt, speed, fighting);
         }
+        if (r.hold || (RC.grapple && r.choice !== 'comply' && r.kept.hold < GRIP)) {
+          return holdOnFoot(r, dt);
+        }
         if (fighting) r.elapsed -= dt * 0.6;
         r.kept.hold = r.elapsed;
         officerAt(r, r.end, r.contact, 0, ease(t * 2), 0, 0, dt);
         if (moved > 0.35 || !inReach(r, r.contact)) return follow(r);
         break;
       case 'cuffs':
-        /* Somebody who keeps pushing twists out of his hands until the
-           cuffs are on; a tap only holds him up. */
-        r.twist = pressing ? r.twist + dt : Math.max(0, r.twist - dt * 2);
+        /* until the cuffs are on he can still wrench himself free */
+        contest(!r.clicked && r.choice !== 'comply');
         if (!r.clicked) {
-          if (r.twist > TWIST) return breakAway(r);
+          if (r.escape >= 0.97) return slipFree(r);
           if (fighting) r.elapsed -= dt * 0.6;
           r.kept.cuff = r.elapsed;
         }
@@ -1206,10 +1358,43 @@ RC.arrest = (function () {
         pos = r.from.clone().lerp(r.end.clone().lerp(r.target, 0.14), ease(r.taken));
         officerAt(r, pos, r.contact, 0, 1, ease(r.taken), t, dt);
         if (!r.clicked && !inReach(r, r.contact)) return breakAway(r);
+        if (r.clicked) contest(false);
         cuffPose(r, t, r.taken);
         break;
     }
     if (r.elapsed >= r.duration) advance(r);
+  }
+
+  /* He lunges; a step aside beats it. Once he has hold, the player stays
+     where he is until the officer is ready for the cuffs, or wins free. */
+  function holdOnFoot(r, dt) {
+    var ps = RC.player.state;
+    r.elapsed = 0;
+    if (!r.hold) {
+      if (r.cool || !inReach(r, r.contact)) return follow(r);
+      turnTo(face(officer.position, r.contact), 1);
+      takeInArms(r);
+      if (!r.hold) r.kept.hold = GRIP;
+      return;
+    }
+    var st = r.hold.state;
+    if (st.holding) {
+      if (!r.held) r.held = ps.pos.clone();
+      ps.pos.copy(r.held);
+      ps.speed = 0;
+      r.target.copy(r.held);
+      contest(r.choice !== 'comply');
+      if (r.escape >= 0.97) return slipFree(r);
+      r.kept.hold += dt * (r.choice === 'comply' ? 2 : 1 - 0.5 * st.slip);
+      if (r.kept.hold >= GRIP) {
+        r.hands = 0;
+        advance(r);
+      }
+    } else if (st.phase === 'release' || st.phase === 'stagger') {
+      /* missed, or torn from his hands */
+      r.cool = 1.5;
+      breakAway(r);
+    }
   }
 
   /* Out of the cruiser. A shot before he clears the door must not strand
@@ -1232,6 +1417,9 @@ RC.arrest = (function () {
     if (!run) return;
     window.removeEventListener('keydown', key, true);
     window.removeEventListener('resize', placePanel);
+    contest(false);
+    if (run.hold) run.hold.stop();
+    if (run.handsShown) handsUp(0);
     panel.hidden = true;
     if (body) body.stop();
     delete officer.userData.weaponTarget;
@@ -1256,9 +1444,10 @@ RC.arrest = (function () {
     return at;
   }
 
-  return { warmUp: warmUp, start: start, update: update, clear: clear, leave: leave,
+  return { warmUp: warmUp, start: start, unpose: unpose, update: update, clear: clear, leave: leave,
     setPaused: function (paused) {
-      panel.hidden = paused || run.phase === 'return' || run.phase === 'board' ||
+      panel.hidden = paused || !!(RC.struggleControls && RC.struggleControls.active) ||
+        run.phase === 'return' || run.phase === 'board' ||
         (run.phase === 'release' && run.elapsed >= 1);
     },
     get active() { return !!run; } };

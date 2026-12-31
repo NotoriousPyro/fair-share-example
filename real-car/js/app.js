@@ -472,6 +472,7 @@ RC.app = (function () {
       }
       RC.car.update(dt, onFoot ? { steer: 0, throttle: 0, brake: 0 } : input);
       if (!onFoot) RC.camera.update(dt, RC.car.state);
+      if (RC.arrest.unpose) RC.arrest.unpose();
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
       if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
