@@ -1549,7 +1549,7 @@ RC.player = (function () {
     }
     var scale = 1 / figure.scale.x;
     if (!rig.pistol) {
-      rig.pistol = RC.models.pistol(null, true);
+      rig.pistol = RC.models.pistol(null, true, true);
       rig.pistol.scale.setScalar(scale);
       rig.elbowR.add(rig.pistol);
     }
@@ -1587,8 +1587,8 @@ RC.player = (function () {
       var wrist = rig.armR.quaternion.clone().multiply(rig.elbowR.quaternion).invert().multiply(aim);
       gun.quaternion.slerp(wrist, blend);
     }
-    /* Rotate about the grip, not the back of the slide. */
-    gun.position.set(0, 0.071, 0.008).multiplyScalar(scale).applyQuaternion(gun.quaternion)
+    /* Anchor the heel of the closed hand inside the skinned palm. */
+    gun.position.set(-0.013, 0.077, -0.011).multiplyScalar(scale).applyQuaternion(gun.quaternion)
       .add(rig.palmR).sub(rig.elbowR.position);
   }
 
