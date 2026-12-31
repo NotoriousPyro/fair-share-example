@@ -1104,6 +1104,57 @@ RC.car = (function () {
     crashApart(b, crash.dvB * 2, hit, 1, true);
   }
 
+  /* A pursuit driver can follow a lane, cut across it or back out.
+     Sweep the actual change of pose, including the outside corners of
+     a turn, before handing a contact to the ordinary crash solver. */
+  function sweepCruiser(v, x, z, heading, dt, extraX, extraZ) {
+    if (v.dead || v.skid || !obstacles || !(dt > 0)) return;
+    if (extraX || extraZ) moveVehicle(v, extraX, extraZ, 0);
+    var dx = v.x - x, dz = v.z - z, travel = Math.hypot(dx, dz);
+    var yaw = v.mesh.rotation.y - heading;
+    yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+    if (!travel && !yaw) return;
+    var me = vehicleBody(v), radius = Math.hypot(me.hx, me.hz);
+    var steps = Math.ceil((travel + radius * Math.abs(yaw)) / SLIDE_STEP);
+    var solids = nearbySolids(radius + travel, x, z), cars = [];
+    for (var i = 0; i < roster.length; i++) {
+      var o = roster[i];
+      if (o !== v && (!o.dead || o.wreck) && Math.abs(o.x - x) < travel + 12 &&
+          Math.abs(o.z - z) < travel + 12) cars.push({ car: o, body: vehicleBody(o) });
+    }
+    /* Lane recovery can correct sideways position. Do not turn a
+       correction into an unbounded impact speed. */
+    var scale = 1 / Math.max(dt, travel / 55);
+    me.vx = dx * scale;
+    me.vz = dz * scale;
+    me.yawRate = clamp(yaw / dt, -3, 3);
+    for (var n = 1; n <= steps; n++) {
+      var t = n / steps;
+      me.x = x + dx * t;
+      me.z = z + dz * t;
+      me.heading = heading + yaw * t;
+      var wall = false, other = null;
+      for (i = 0; i < solids.length; i++) {
+        if (solids[i].obj !== v.mesh && fixedHit(me, solids[i])) { wall = true; break; }
+      }
+      if (!wall) {
+        for (i = 0; i < cars.length; i++) {
+          if (touch(me, cars[i].body, dt / steps)) { other = cars[i].car; break; }
+        }
+      }
+      if (!wall && !other) continue;
+      moveVehicle(v, me.x - v.x, me.z - v.z, yaw * (t - 1));
+      setSkid(v, me);
+      if (other) meetEachOther(v, other, dt / steps);
+      meetWalls(v, solids);
+      v.pass = v.pursuitDrive = v.move = v.turnPlan = null;
+      v.passCap = null;
+      v.planT = v.turnPlanT = 0;
+      v.pursuitReal = v.speed;
+      return;
+    }
+  }
+
   /* A sliding vehicle against what stands fixed: walls, posts, trunks. */
   function meetWalls(v, solids) {
     for (var pass = 0; pass < 2; pass++) {
@@ -3140,6 +3191,7 @@ RC.car = (function () {
     refreshObstacles: function () { obstacles = null; },
     shoveVehicle: shoveVehicle,
     standing: standing,
+    sweepCruiser: sweepCruiser,
     /* a vehicle that still slides from a crash */
     sliding: function (mesh) { return skidding.some(function (v) { return v.mesh === mesh; }); },
     solidsNear: solidsNear,

@@ -833,7 +833,8 @@ RC.minimap3d = (function () {
         ctx.strokeStyle = '#ff1675';
         ctx.lineWidth = 4;
         ctx.stroke();
-      } else mark(ctx, pin.x, pin.y);
+      /* the route has its own flag there */
+      } else if (RC.satnav.state.status !== 'driving') mark(ctx, pin.x, pin.y);
       boxes.push({ x: pin.x, y: pin.y, w: 11, h: 11 });
     }
     destinations().forEach(function (place) {
@@ -869,8 +870,14 @@ RC.minimap3d = (function () {
     if (place) RC.satnav.start(place);
     else RC.satnav.stop();
     if (!key.hidden) keyButton.onclick();
-    if (place && place.id) street.fit([dart.position, place]);
+    if (place) fitRoute(place);
     else street.draw();
+  }
+
+  /* him, the place and the whole way there, which may go round by far */
+  function fitRoute(target) {
+    var route = RC.satnav.state.route;
+    street.fit([dart.position, target].concat(route ? route.points : []));
   }
 
   function tapStreet(point, pixel) {
@@ -1095,7 +1102,8 @@ RC.minimap3d = (function () {
     if (on) {
       street = RC.satnavMap.mount(host, { draw: drawStreet, onTap: tapStreet });
       var target = RC.satnav.state.target;
-      street.fit(target ? [dart.position, target] : [dart.position].concat(destinations().filter(function (p) {
+      if (target) fitRoute(target);
+      else street.fit([dart.position].concat(destinations().filter(function (p) {
         return p.kind !== 'airport';
       })));
     }
