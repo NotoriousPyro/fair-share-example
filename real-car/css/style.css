@@ -962,6 +962,13 @@ body.touch-ui:not(.dealership-open):not(.cockpit-view) #btn-handbrake {
   top: auto !important; left: 4px !important; bottom: calc(20vh + 2px) !important;
   width: 60px !important; height: 46px !important; padding: 0 !important; font-size: 11px !important;
 }
+/* At the wheel the left thumb steers, so the handbrake sits over the
+   pedals: the right thumb slides up to it in the middle of a turn. */
+body.touch-ui:not(.on-foot) #hud #btn-handbrake,
+body.touch-ui:not(.on-foot):not(.dealership-open):not(.cockpit-view) #btn-handbrake {
+  left: auto !important; right: calc(25% - 38px) !important;
+  width: 104px !important; height: 52px !important;
+}
 /* readouts */
 body.touch-ui .hud .minimap { left: 4px; top: 4px; right: auto; bottom: auto; width: 132px; padding: 4px; }
 body.touch-ui .hud .minimap-canvas { width: 116px; height: 56px; }
