@@ -69,14 +69,33 @@ RC.models.ambulanceCrew = (function () {
     arm.elbow.quaternion.slerp(bend, k);
   }
 
+  var KNEE = 1.35, LEAN = 1.2;     /* rad at a full crouch */
+
+  /* How deep to go so that the arms, hanging nearly straight, get down to
+     hands this far above the ground. */
+  function depthFor(m, y) {
+    var r = m.rig;
+    var leg = Math.abs(r.kneeL.position.y) + Math.abs(r.footL.position.y);
+    var trunk = m.arms[0].shoulder.position.y;
+    var hips = (leg + 0.08) * m.scale;      /* above the soles */
+    var arm = (m.arms[0].upper.length() + m.arms[0].fore.length()) * m.scale;
+    var lo = 0, hi = 1;
+    for (var i = 0; i < 12; i++) {
+      var k = (lo + hi) / 2;
+      var shoulder = hips - leg * m.scale * (1 - Math.cos(KNEE * k)) + trunk * m.scale * Math.cos(LEAN * k);
+      if (shoulder > y + arm * 0.9) lo = k; else hi = k;
+    }
+    return hi;
+  }
+
   /* Knees forward, seat down and back bent, the soles where the walk has them. */
   function stoop(m, k) {
     if (k < 0.001) return;
-    var r = m.rig, knee = 1.05 * k;
+    var r = m.rig, knee = KNEE * k;
     var leg = Math.abs(r.kneeL.position.y) + Math.abs(r.footL.position.y);
     var drop = leg * (1 - Math.cos(knee));
     r.spine.position.y -= drop;
-    r.spine.rotation.x -= 0.55 * k;
+    r.spine.rotation.x -= LEAN * k;
     [['legL', 'kneeL', 'footL'], ['legR', 'kneeR', 'footR']].forEach(function (n) {
       r[n[0]].position.y -= drop;
       r[n[0]].rotation.x += knee;
@@ -90,7 +109,12 @@ RC.models.ambulanceCrew = (function () {
     root.name = 'ambulance-crew';
     var lead = person(0), push = person(1);
     var crew = [lead, push];
-    crew.forEach(function (m) { root.add(m.figure); });
+    crew.forEach(function (m) {
+      root.add(m.figure);
+      if (!m.walk) return;
+      m.figure.updateMatrixWorld(true);
+      m.scale = m.rig.spine.parent.getWorldScale(new THREE.Vector3()).y;
+    });
     var mode = 'lift';
 
     /* a place in the cot's own frame, in the world */
@@ -103,10 +127,11 @@ RC.models.ambulanceCrew = (function () {
     function plan() {
       var w = cot.where(), head = cot.root.rotation.y;
       if (mode === 'lift') {
-        var low = clamp((0.75 - w.under) / 0.7, 0, 1);
-        return [-1, 1].map(function (end) {
-          return { x: w.board, z: end * 1.25, yaw: head + (end < 0 ? Math.PI : 0), crouch: low,
-            hands: [-0.19, 0.19].map(function (x) { return [w.board + x, w.under + 0.03, end * 0.9]; }) };
+        return [-1, 1].map(function (end, i) {
+          var m = crew[i], low = m.walk ? depthFor(m, w.under + 0.03) : 0;
+          /* bent low he stands further off: the knees stay clear of the board */
+          return { x: w.board, z: end * (1.16 + 0.36 * low), yaw: head + (end < 0 ? Math.PI : 0), crouch: low,
+            hands: [-end * 0.19, end * 0.19].map(function (x) { return [w.board + x, w.under + 0.03, end * 0.9]; }) };
         });
       }
       var y = w.frame + 0.02, z = w.travel;
