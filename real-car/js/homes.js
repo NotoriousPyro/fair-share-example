@@ -450,7 +450,7 @@ RC.homes = (function () {
     for (var i = 0; i < boxes.length; i++) {
       var c = boxes[i];
       /* keep the picture clear of the door posts */
-      if (c.top >= TALL) hit(c, open && c.z1 === home.front.z ? 0.08 : 0);
+      if (c.top >= TALL || c.stairs) hit(c, open && c.z1 === home.front.z ? 0.08 : 0);
     }
     /* The cottage's two 17 cm porch posts sit outside the wall boxes.
        Ease in over the shoulder of the sightline before a post crosses
