@@ -18,9 +18,9 @@
  * followed but not closed on, and a speeder opens the escape distance),
  * at higher stars the margin grows so cruisers close on a legal-limit
  * driver; driving faster than limit plus margin still escapes.
- * escapeDistance / escapeTime: wanted stars clear when every pursuing
- * police car is farther than escapeDistance away for escapeTime seconds
- * continuously ("losing them clears the stars").
+ * response.escapeSeconds: one star goes after this long with nobody
+ * recognising the player, by stars, however near the patrols are.
+ * escapeDistance: how near a cruiser counts as having reached the scene.
  * bustedFine: in-game dollars charged when the player is Busted.
  * Busted = fine + respawn, non-graphic.
  * respawnPolicy: on Busted, place the car at the nearest respawn spot
@@ -36,7 +36,7 @@ RC.data.police = {
   response: {
     tactical: 4, air: 4, military: 5,
     assaults: 3, assaultWindow: 35,
-    escapeSeconds: [15, 15, 15, 22, 28]
+    escapeSeconds: [15, 25, 35, 50, 65]
   },
   speedLimitsKmh: {
     street: 50,

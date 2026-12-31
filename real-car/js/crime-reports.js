@@ -68,6 +68,7 @@ RC.crimeReports = (function () {
       if (vehicle) {
         var paint = vehicle.userData.paint;
         entry.vehicle = { color: Array.isArray(paint) ? paint.slice(0, 3) : null };
+        entry.car = vehicle;
       } else if (seat === 1) {
         entry.person = 'on foot';
       }

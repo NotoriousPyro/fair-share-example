@@ -1,0 +1,36 @@
+name: Build Real Car host
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'real-car/**'
+      - '.github/workflows/build-real-car-host.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            targets: linux-x64 linux-arm64 win-x64
+            name: windows-linux
+          - os: macos-latest
+            targets: darwin-arm64 darwin-x64
+            name: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node real-car/lan-host/package.js ${{ matrix.targets }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-car-host-${{ matrix.name }}
+          path: real-car/lan-host/dist/real-car-host-*
