@@ -104,7 +104,9 @@ RC.models.ambulanceCrew = (function () {
     });
   }
 
-  function create(cot) {
+  /* escort: for the story arrival, one at each end with both hands on the
+     handles, facing along the cot and staying put to it as it turns. */
+  function create(cot, escort) {
     var root = new THREE.Group();
     root.name = 'ambulance-crew';
     var lead = person(0), push = person(1);
@@ -137,13 +139,19 @@ RC.models.ambulanceCrew = (function () {
       var y = w.frame + 0.02, z = w.travel;
       var foot = Math.max(1.3 + z, w.bumper + 0.55);
       var holds = w.shown && foot - (0.98 + z) < 0.55;
+      var rear = { x: 0, z: foot, yaw: head, crouch: 0,
+        hands: holds ? [[-0.24, y, 0.96 + z], [0.24, y, 0.96 + z]] : null };
+      if (escort && mode === 'roll') {
+        /* the one at the head walks backwards and faces the patient */
+        return [{ x: 0, z: -foot, yaw: head + Math.PI, crouch: 0,
+          hands: [[0.24, y, -0.96 + z], [-0.24, y, -0.96 + z]] }, rear];
+      }
       var rail = mode === 'load' ? [-0.31, y + 0.16, clamp(-0.5 + z, -0.5, 0.3)] : [-0.31, y + 0.16, -0.45];
       return [
         /* beside the front half, a hand on the rail while it is there */
         { x: -0.62, z: -0.55, yaw: head - (mode === 'load' ? Math.PI / 2 : 0), crouch: 0,
           hands: mode === 'load' && (z < -0.6 || !w.shown) ? null : [null, rail] },
-        { x: 0, z: foot, yaw: head, crouch: 0,
-          hands: holds ? [[-0.24, y, 0.96 + z], [0.24, y, 0.96 + z]] : null }
+        rear
       ];
     }
 
@@ -155,7 +163,9 @@ RC.models.ambulanceCrew = (function () {
       crew.forEach(function (m, i) {
         var w = want[i], p = m.figure.position;
         var goal = at(w.x, 0, w.z);
-        if (!m.placed) {
+        var held = escort && mode === 'roll';
+        if (held) m.reach = 1;
+        if (!m.placed || held) {
           p.copy(goal);
           m.yaw = w.yaw;
           m.placed = true;
@@ -163,7 +173,7 @@ RC.models.ambulanceCrew = (function () {
         /* round the end of the cot, not through it */
         cot.root.updateMatrixWorld(true);
         var now = cot.root.worldToLocal(p.clone());
-        if (mode !== 'lift' && i === 0 && now.x > -0.5 && Math.abs(now.z) > 0.9) goal = at(-0.66, 0, now.z);
+        if (mode !== 'lift' && !held && i === 0 && now.x > -0.5 && Math.abs(now.z) > 0.9) goal = at(-0.66, 0, now.z);
         var dx = goal.x - p.x, dz = goal.z - p.z, far = Math.hypot(dx, dz);
         var step = Math.min(far, (mode === 'lift' ? PACE : PACE * 1.2) * dt);
         if (far > 1e-4) {
@@ -199,7 +209,7 @@ RC.models.ambulanceCrew = (function () {
       var p = cot.root.position, dx = x - p.x, dz = z - p.z, far = Math.hypot(dx, dz);
       if (far < 0.02) return true;
       /* they take hold first */
-      if (!crew[0].there || !crew[1].there) return false;
+      if (!escort && !crew[0].there || !crew[1].there) return false;
       var now = performance.now();
       var step = dt !== undefined ? dt : Math.min(0.05, (now - moved) / 1000);
       moved = now;
