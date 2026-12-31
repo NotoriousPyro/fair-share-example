@@ -12,8 +12,6 @@ RC.models.interiorDamage = (function () {
   'use strict';
 
   var REACH = 0.3;              /* m from the facade inwards that a hole goes */
-  var SHOVE = 0.75;             /* and into what stands against the wall */
-  var FACE = 0.104;             /* m from the facade to just before the plaster */
   var houses = new Map(), material = null;
 
   function house(body) {
@@ -28,8 +26,8 @@ RC.models.interiorDamage = (function () {
   }
 
   /* the gone pieces as boxes [x0, x1, y0, y1, z0, z1], neighbours in a course as
-     one: through wall, trim and floor edge, and above the floor into fittings */
-  function holes(pieces, floor) {
+     one: the wall they made, with the trim and floor edge right behind it */
+  function holes(pieces) {
     var rows = new Map();
     pieces.forEach(function (p) {
       var f = p.face, k = 2 - f.axis, inward = -(f.nx || f.nz);
@@ -38,31 +36,82 @@ RC.models.interiorDamage = (function () {
       box[k * 2 + 1] = Math.max(f.plane - inward * 0.02, f.plane + inward * REACH);
       var key = f.i + '/' + p.row;
       if (!rows.has(key)) rows.set(key, []);
-      rows.get(key).push({ axis: f.axis, depth: k, inward: inward, box: box });
+      rows.get(key).push({ axis: f.axis, box: box });
     });
-    var out = [], deeper = [];
+    var out = [];
     rows.forEach(function (row) {
       var a = row[0].axis * 2, last = null;
       row.sort(function (x, y) { return x.box[a] - y.box[a]; }).forEach(function (r) {
         if (last && r.box[a] <= last[a + 1] + 0.01) last[a + 1] = Math.max(last[a + 1], r.box[a + 1]);
-        else { out.push(last = r.box); deeper.push({ box: last, at: r.depth * 2 + (r.inward > 0 ? 1 : 0), by: r.inward * (SHOVE - REACH) }); }
+        else out.push(last = r.box);
       });
-    });
-    deeper.forEach(function (d) {
-      if (d.box[3] <= floor + 0.03) return;
-      var box = d.box.slice();
-      box[d.at] += d.by;
-      box[2] = Math.max(box[2], floor + 0.03);
-      /* with what stands on it, or a lamp would be left in the air */
-      box[3] = Math.max(box[3], floor + 1.3);
-      out.push(box);
     });
     return out;
   }
 
+  /* m from a facade to just before the plaster of the rooms behind it: the
+     street houses have thicker walls than the family homes */
+  function face(f, rooms) {
+    var lo = f.axis ? 'x' : 'z', far = (f.nx || f.nz) > 0, inset = Infinity;
+    (rooms || []).forEach(function (r) {
+      inset = Math.min(inset, far ? f.plane - r[lo + '1'] : r[lo + '0'] - f.plane);
+    });
+    return (inset < 0.3 ? Math.max(0, inset) : 0) + 0.104;
+  }
+
   /* Cracks, fallen plaster and the broken rim, flat on the wall. */
-  function marks(body, pieces) {
-    var pos = [], col = [], c = new THREE.Color();
+  function marks(body, pieces, gone, rooms) {
+    var pos = [], col = [], c = new THREE.Color(), floor = floorOf(body);
+    function missing(face, u, y) {
+      return gone.some(function (q) {
+        return q.face.i === face.i && u > q.lo[face.axis] && u < q.hi[face.axis] && y > q.lo[1] && y < q.hi[1];
+      });
+    }
+    /* plaster and brick left jagged round a hole, and crumbs on the floor under it */
+    gone.forEach(function (p) {
+      if (doorway(body, p)) return;
+      var f = p.face, along = f.axis, inward = -(f.nx || f.nz);
+      var u0 = p.lo[along], u1 = p.hi[along], y0 = p.lo[1], y1 = p.hi[1];
+      var seed = 19 * p.col + 43 * p.row + 11 * f.i;
+      function rnd() { seed++; var s = Math.sin(seed * 12.9898) * 43758.5453; return s - Math.floor(s); }
+      function point(a, y, depth, css) {
+        var v = [0, y, 0];
+        v[along] = a;
+        v[2 - along] = f.plane + inward * depth;
+        pos.push(v[0], v[1], v[2]);
+        c.set(css);
+        col.push(c.r, c.g, c.b);
+      }
+      function teeth(a, b, into, out) {
+        if (out) return;
+        for (var i = 0; i < 4; i++) {
+          var from = i / 4, to = (i + 1) / 4, tip = from + rnd() * 0.25, deep = 0.015 + 0.05 * rnd();
+          var css = rnd() < 0.5 ? '#c9bba5' : '#8a4632';
+          [from, to, tip].forEach(function (t, k) {
+            var q = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            if (k === 2) { q[0] += into[0] * deep; q[1] += into[1] * deep; }
+            point(q[0], Math.max(floor, q[1]), face(f, rooms), css);
+          });
+        }
+      }
+      var um = (u0 + u1) / 2, ym = (y0 + y1) / 2;
+      if (y1 > floor) {
+        teeth([u0, y1], [u1, y1], [0, -1], missing(f, um, y1 + 0.03));
+        teeth([u0, y0], [u0, y1], [1, 0], missing(f, u0 - 0.04, ym));
+        teeth([u1, y0], [u1, y1], [-1, 0], missing(f, u1 + 0.04, ym));
+      }
+      for (var n = 0; n < 3; n++) {
+        var u = u0 + rnd() * (u1 - u0), d = 0.16 + 0.45 * rnd() * rnd(), r = 0.025 + 0.04 * rnd();
+        var css = ['#8a4632', '#9b5a41', '#c9bba5', '#d8d0c2'][Math.floor(rnd() * 4)];
+        var tip = [u, floor + r, d];
+        var base = [[u - r, floor, d - r * 0.6], [u + r, floor, d - r * 0.3], [u + r * 0.2, floor, d + r]];
+        for (var k = 0; k < 3; k++) {
+          c.set(css).multiplyScalar(1 - k * 0.16);
+          var shade = '#' + c.getHexString();
+          [base[k], base[(k + 1) % 3], tip].forEach(function (q) { point(q[0], q[1], q[2], shade); });
+        }
+      }
+    });
     pieces.forEach(function (p) {
       if (p.detached || p.removed || doorway(body, p)) return;
       var f = p.face, along = f.axis, inward = -(f.nx || f.nz);
@@ -73,7 +122,7 @@ RC.models.interiorDamage = (function () {
       function point(a, b, lift, css) {
         var v = [0, b, 0];
         v[along] = a;
-        v[2 - along] = f.plane + inward * (FACE + lift);
+        v[2 - along] = f.plane + inward * (face(f, rooms) + lift);
         pos.push(v[0], v[1], v[2]);
         c.set(css);
         col.push(c.r, c.g, c.b);
@@ -94,10 +143,10 @@ RC.models.interiorDamage = (function () {
         patch(w * 1.05, h * 1.6, 0, '#c9bba5');
         patch(w * 0.8, h * 1.05, 0.002, rnd() < 0.5 ? '#8a4632' : '#9b5a41');
       }
-      var reach = Math.min(1, 0.45 + p.damage * 0.6);
+      var reach = Math.min(1.3, 0.8 + p.damage * 0.6);
       for (var k = 0; k < 3; k++) {
         var x0 = u + (rnd() - 0.5) * w, y0 = y + (rnd() - 0.5) * h;
-        var angle = rnd() * Math.PI * 2, thick = 0.004 + 0.004 * Math.min(1, p.damage);
+        var angle = rnd() * Math.PI * 2, thick = 0.007 + 0.005 * Math.min(1, p.damage);
         for (var step = 0; step < 4; step++) {
           angle += (rnd() - 0.5) * 1.3;
           var x1 = x0 + Math.cos(angle) * 0.11 * reach, y1 = Math.max(0.29, y0 + Math.sin(angle) * 0.09 * reach);
@@ -132,16 +181,17 @@ RC.models.interiorDamage = (function () {
       if (p.detached || p.removed) gone.push(p);
       else if (p.damage > 0.22) { hurt.push(p); total += p.damage; }
     });
-    var stamp = gone.length + '/' + hurt.length + '/' + total.toFixed(2);
+    var home = homeOf(body), rooms = home && home.inside && home.inside.userData.rooms;
+    var stamp = gone.length + '/' + hurt.length + '/' + total.toFixed(2) + (rooms ? '' : ' empty');
     if (stamp === h.stamp || (!gone.length && !hurt.length)) return;
     h.stamp = stamp;
     if (gone.length) {
       gone.forEach(function (p) { h.cut.add(p); });
-      h.boxes = holes(Array.from(h.cut).filter(function (p) { return !doorway(body, p); }), body.userData.floorY || 0.3);
+      h.boxes = holes(Array.from(h.cut).filter(function (p) { return !doorway(body, p); }));
       h.key = JSON.stringify(h.boxes);
     }
     if (h.marks) { h.marks.removeFromParent(); h.marks.geometry.dispose(); }
-    h.marks = marks(body, hurt);
+    h.marks = marks(body, hurt, Array.from(h.cut), rooms);
     if (h.marks) {
       h.marks.position.copy(body.position);
       h.marks.quaternion.copy(body.quaternion);
@@ -159,6 +209,7 @@ RC.models.interiorDamage = (function () {
     function take(o) { if (o.isMesh && !o.isInstancedMesh) list.push(o); }
     var home = homeOf(body);
     if (home && home.inside) home.inside.children[0].children.forEach(take);
+    if (home && home.upper) home.upper.forEach(function (room) { if (room) room.traverse(take); });
     var real = RC.buildingDamage.indoors(body);
     if (real) real.children.forEach(take);
     body.children.forEach(function (o) { if (o.name === 'distant-rooms') take(o); });
@@ -173,7 +224,9 @@ RC.models.interiorDamage = (function () {
     var key = h.key + (home && home.job ? 'unlit' : '');
     for (var i = 0; i < list.length; i++) {
       var mesh = list[i], done = mesh.userData.holed;
-      if (done && done.key === key && done.geo === RC.buildingDamage.unbent(body, mesh)) continue;
+      /* furniture moves inside the whole geometry: cut that again */
+      if (done && done.key === key && done.geo === RC.buildingDamage.unbent(body, mesh) &&
+          done.moved === done.bare.attributes.position.version) continue;
       RC.buildingDamage.straight(body, function () {
         /* always from the whole geometry, which holds the newest light */
         var was = mesh.geometry, bare = done && done.geo === was ? done.bare : was;
@@ -188,7 +241,8 @@ RC.models.interiorDamage = (function () {
         }
         if (was !== bare && was !== geo) was.dispose();
         mesh.geometry = geo;
-        mesh.userData.holed = done = { key: key, geo: geo, bare: bare };
+        mesh.userData.holed = done = { key: key, geo: geo, bare: bare,
+          moved: bare.attributes.position.version };
       });
       return true;
     }
@@ -203,8 +257,12 @@ RC.models.interiorDamage = (function () {
     });
   }
 
-  /* A blow to this house; only homes have rooms. */
-  function struck(body) { if (body.name === 'home') house(body); }
+  function floorOf(body) {
+    return body.userData.floorY || body.userData.plan && body.userData.plan.floorY || 0.3;
+  }
+
+  /* A blow to this house; only those one can walk into have rooms. */
+  function struck(body) { if (homeOf(body)) house(body); }
 
   function clear() {
     houses.forEach(function (h, body) {

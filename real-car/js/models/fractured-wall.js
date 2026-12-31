@@ -444,7 +444,8 @@ RC.models.fracturedWall = (function () {
     /* indoors it comes to rest on the floor of the room */
     var size = wall.body.userData.size;
     var indoors = Math.abs(p.position.x) < size.x / 2 && Math.abs(p.position.z) < size.z / 2;
-    var floor = indoors && wall.body.name === 'home' ? wall.body.userData.floorY || 0 : 0, reach = wall.timber ? 3 : 1;
+    var data = wall.body.userData;
+    var floor = indoors ? data.floorY || data.plan && data.plan.floorY || 0 : 0, reach = wall.timber ? 3 : 1;
     for (var i = -reach; i <= reach; i++) {
       for (var j = -reach; j <= reach; j++) {
         var stack = wall.settled.get(key + i * 4096 + j);

@@ -220,7 +220,7 @@ RC.car = (function () {
      are recycled ribbon pieces in a fixed ring; smoke is a fixed puff
      pool. Both share the module's painted maps — never dispose a map. */
   var skidScene = null, skidApi = null, skidNight = null;
-  var puffPool = [], puffNext = 0, puffWait = 0, warmMark = null;
+  var puffPool = [], puffNext = 0, puffWait = 0, puffThin = false, warmMark = null;
   var markPool = [], markNext = 0;
   var markPts = [[], [], [], []], markLen = [0, 0, 0, 0];
   var PUFF_COUNT = 64, PUFF_LIFE = 0.9, PUFF_OPACITY = 0.5;
@@ -317,12 +317,12 @@ RC.car = (function () {
   /* What stands on the porch of a home, in front of the wall, as boxes in
      the frame of the house: [middle x, from the front wall, half x, half z,
      optional section index in buildingDamage’s railings].
-     The bungalow: a post, a railing and a post on each side of the steps. */
+     The bungalow has a railing on each side of the steps, the farmhouse
+     two along its porch and one at the end. The posts of all homes come
+     from js/models/structural-parts.js. */
   var PORCHES = {
-    bungalow: [
-      [-5.1, 1.65, 0.37, 0.37], [-3.6, 1.65, 1.1, 0.03, 0], [-2.1, 1.65, 0.37, 0.37],
-      [2.1, 1.65, 0.37, 0.37], [3.6, 1.65, 1.1, 0.03, 1], [5.1, 1.65, 0.37, 0.37]
-    ]
+    bungalow: [[-3.6, 1.65, 1.1, 0.03, 0], [3.6, 1.65, 1.1, 0.03, 1]],
+    farmhouse: [[2.6, 1.85, 1.0, 0.03, 0], [4.85, 1.85, 1.05, 0.03, 1], [5.95, 0.93, 0.03, 0.83, 2]]
   };
 
   function buildObstacles() {
@@ -440,6 +440,13 @@ RC.car = (function () {
           obj: obj
         });
       }
+      var walls = o.name === 'home' && RC.structuralParts ? RC.structuralParts.walls(o) : null;
+      if (walls) {
+        walls.forEach(function (b) {
+          var middle = o.localToWorld(new THREE.Vector3(b.x, 0, b.z));
+          solid(middle.x, middle.z, b.hx, b.hz, o);
+        });
+      }
       var recess = o.userData.recess;
       if (recess) {
         /* One footprint for the LOD, with two short returns beside the
@@ -457,7 +464,7 @@ RC.car = (function () {
         section(width - wing, depth - cut / 2, wing, cut / 2);
         return;
       }
-      solid(wp.x, wp.z, hx, hz, o);
+      if (!walls) solid(wp.x, wp.z, hx, hz, o);
       if (o.userData.wheels !== undefined) parked.push(obstacles[obstacles.length - 1]);
       if (o.name === 'airport-terminal') {
         [-2, 2].forEach(function (z) {
@@ -473,6 +480,15 @@ RC.car = (function () {
           var piece = obstacles[obstacles.length - 1];
           piece.porch = o;
           piece.rail = b[4];
+        });
+      }
+      if (o.name === 'home' && RC.structuralParts) {
+        RC.structuralParts.posts(o).forEach(function (p, i) {
+          var at = o.localToWorld(new THREE.Vector3(p.x, 0, p.z));
+          solid(at.x, at.z, p.r, p.r, null);
+          var piece = obstacles[obstacles.length - 1];
+          piece.porch = o;
+          piece.post = i;
         });
       }
     });
@@ -751,6 +767,7 @@ RC.car = (function () {
     var damage = RC.buildingDamage;
     if (!o.porch || !damage) return false;
     return damage.fallenAt(o.porch, o.x, o.z) ||
+      o.post !== undefined && !!RC.structuralParts && RC.structuralParts.gone(o.porch, o.post) ||
       o.rail !== undefined && damage.railingGone(o.porch, o.rail);
   }
 
@@ -1429,6 +1446,21 @@ RC.car = (function () {
       state.contact = true;
       var key = wall.key || wall;
       var fresh = !fixedContacts.has(key) && !contacts.has(key);
+      /* A porch post that gives way costs its strength in speed and no more. */
+      if (wall.post !== undefined && RC.buildingDamage) {
+        var into = -((-sn * state.speed + cs * latVel) * best.nx + (-cs * state.speed - sn * latVel) * best.nz);
+        var mass = 1 / me.invMass, energy = into > 0 ? 0.5 * mass * into * into : 0;
+        var cost = energy && RC.buildingDamage.post(wall.porch, wall.post, energy,
+          { nx: best.nx, nz: best.nz });
+        if (cost) {
+          var kept = Math.sqrt(Math.max(0, 1 - cost / energy));
+          state.speed *= kept;
+          latVel *= kept;
+          crashDamage(drivenRoot(), into * (1 - kept));
+          if (RC.audio && RC.audio.crash) RC.audio.crash(clamp(into / CRASH_FULL_IMPACT, 0.2, 1));
+          continue;
+        }
+      }
       contacts.add(key);
       state.pos.x += best.nx * (best.pen + 0.001);
       state.pos.z += best.nz * (best.pen + 0.001);
@@ -1563,6 +1595,13 @@ RC.car = (function () {
     warmPuff.frustumCulled = false;
     warmPuff.position.y = -3;
     scene.add(warmPuff);
+    if (RC.effectsQuality) RC.effectsQuality.onChange(function (q) {
+      if (q.particles) return;
+      puffPool.forEach(function (puff) {
+        puff.visible = false;
+        puff.userData.life = 0;
+      });
+    });
   }
 
   function skidClear() {
@@ -1592,6 +1631,8 @@ RC.car = (function () {
   }
 
   function emitPuff(x, z) {
+    var fx = RC.effectsQuality;
+    if (fx && (!fx.particles || fx.particles < 2 && (puffThin = !puffThin))) return;
     var puff = puffPool[puffNext];
     puffNext = (puffNext + 1) % puffPool.length;
     puff.position.set(x, 0.12, z);
@@ -2706,10 +2747,10 @@ RC.car = (function () {
     try {
       appSt = (RC.app && typeof RC.app.getState === 'function') ? RC.app.getState() : null;
     } catch (e) {}
-    if (appSt === 'busted' || appSt === 'menu' || appSt === 'intro' || appSt === 'pause') {
+    if (appSt === 'dead' || appSt === 'busted' || appSt === 'menu' || appSt === 'intro' || appSt === 'pause') {
       resetHealth(null);
       clearDamageVisuals();
-      if (appSt === 'busted' && RC.garage && typeof RC.garage.resetDamage === 'function') {
+      if ((appSt === 'dead' || appSt === 'busted') && RC.garage && typeof RC.garage.resetDamage === 'function') {
         RC.garage.resetDamage();
       }
     }
@@ -2727,7 +2768,7 @@ RC.car = (function () {
     state.handbrake = false;
     state.contact = false;
     sideTurn = 0;
-    if (appSt === 'busted' || appSt === 'menu' || appSt === 'intro' || appSt === 'pause') {
+    if (appSt === 'dead' || appSt === 'busted' || appSt === 'menu' || appSt === 'intro' || appSt === 'pause') {
       RC.vehicleRoll.clear();
       offerRecovery(false);
       tyreCar = null;
@@ -2771,10 +2812,8 @@ RC.car = (function () {
    * collisions (the crash report below). At zero health the car catches
    * fire through RC.carFirefx, burns BURN_TIME seconds, then explodes:
    * a burst plus a sound, and a burnt-out wreck that stays where it
-   * stood. Traffic wrecks stay solid until the player is far away. The driver
-   * rule: no driver visuals exist, and if his own car would explode
-   * while he is inside, he is forced out beside it first (the exit is
-   * refused only while the car still moves, and it is stopped here). */
+   * stood. Traffic wrecks stay solid until the player is far away.
+   * A player still in the vehicle dies at the wreck. */
   var healthEntries = [];   /* { root, health, state, burnT, fire, burnt, vehicle } */
 
   function drivenRoot() {
@@ -2920,6 +2959,24 @@ RC.car = (function () {
   }
 
   function explodeEntry(e) {
+    var ps = RC.player && RC.player.state;
+    var occupied = ps && ps.car && ps.car.mesh === e.root &&
+      (ps.mode === 'driving' || ps.mode === 'passenger');
+    var position = e.root.getWorldPosition(new THREE.Vector3());
+    e.state = 'burnt';
+    window.dispatchEvent(new CustomEvent('rc:vehicle-destroyed', {
+      detail: { mesh: e.root, position: position.clone(), cause: 'explosion' }
+    }));
+    if (occupied) {
+      state.speed = 0;
+      ps.heading = state.heading;
+      RC.camera.setMode('chase');
+      e.root.visible = true;
+      RC.vehicleEntry.cancel();
+      RC.app.die(position);
+      RC.audio.horn(false);
+      RC.audio.siren();
+    }
     var fx = window.RC && RC.carFirefx;
     var scene = healthScene();
     if (e.fire && fx && typeof fx.remove === 'function') { fx.remove(e.fire); e.fire = null; }
@@ -2934,7 +2991,6 @@ RC.car = (function () {
     if (RC.audio && typeof RC.audio.explosion === 'function') {
       RC.audio.explosion(healthDistance(e.root));
     }
-    e.state = 'burnt';
     if (e.vehicle) {
       /* retire the AI but keep its mesh as a solid wreck */
       if (RC.traffic && typeof RC.traffic.removeVehicle === 'function') {
@@ -2953,15 +3009,13 @@ RC.car = (function () {
       healthLightsOff(lightsRig);
     }
     if (RC.blast) {
-      RC.blast.detonate(e.root.getWorldPosition(new THREE.Vector3()),
+      RC.blast.detonate(position,
         { kind: 'car', source: e.root, chain: e.chain });
       e.chain = null;
     }
   }
 
   function updateHealth(dt) {
-    var ps = RC.player && RC.player.state;
-    var driven = drivenRoot();
     var fx = window.RC && RC.carFirefx;
     for (var i = healthEntries.length - 1; i >= 0; i--) {
       var e = healthEntries[i];
@@ -2975,15 +3029,6 @@ RC.car = (function () {
       if (e.state === 'burning') {
         e.burnT -= dt;
         if (e.burnT > 0) continue;
-        if (e.root === driven && ps && ps.mode === 'driving') {
-          /* occupied: stop the car and force him out before the boom */
-          state.speed = 0;
-          var out = true;
-          if (RC.player && typeof RC.player.exit === 'function') {
-            try { out = RC.player.exit(); } catch (err) { out = false; }
-          }
-          if (out === false) { e.burnT = 0.5; continue; }
-        }
         explodeEntry(e);
       }
     }

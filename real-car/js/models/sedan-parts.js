@@ -182,6 +182,18 @@ RC.models.sedanParts = (function () {
       });
       box(x, 0.415, 0.108, 0.27, 0.14, 0.12, cloth, 0.13);
     });
+    // Steering rim and column share the cabin draw call.
+    var rim = new THREE.TorusGeometry(0.15, 0.016, 6, 24).toNonIndexed();
+    rim.rotateX(-0.28);
+    rim.translate(-0.4, 0.165, -0.6);
+    var ring = rim.attributes.position, rubber = new THREE.Color(dark);
+    for (var v = 0; v < ring.count; v++) {
+      positions.push(ring.getX(v), ring.getY(v), ring.getZ(v));
+      colors.push(rubber.r, rubber.g, rubber.b);
+    }
+    rim.dispose();
+    box(-0.4, 0.165, -0.6, 0.3, 0.034, 0.028, dark);
+    box(-0.4, 0.096, -0.69, 0.068, 0.072, 0.245, dark, -0.64);
     /* Engine cover, intake, battery and front crash bar. */
     box(0, -0.26, -1.44, 1.02, 0.32, 0.94, dark);
     box(0, -0.36, -1.97, 1.12, 0.12, 0.09, metal);

@@ -45,32 +45,10 @@
  * should sit at ground level so the fall pivots at the feet.
  *
  * Crimes: every shot and every confirmed person hit is reported to the
- * police module as an event — RC.police.report(event, payload) when that
- * exists (the police module then applies the star rules itself), with
- * payload { victim, witnessesNear, witnessCount, policeNear, x, z }.
- * The hit is resolved before the reports so the payload is honest:
- * victim is the hit person's userData.victimType (default 'pedestrian';
- * the join tags officers 'officer'; null when the shot hit no person),
- * witnessesNear / witnessCount count tagged persons within the shooting
- * trigger's witnessRadiusM of the shot origin EXCLUDING the victim root
- * (the victim never counts as their own witness), policeNear counts
- * tagged officers within the same radius, also excluding the victim,
- * x/z is the shot origin. Each shot arrives as its own 'shooting' event
- * so the police module can count continued shooting itself. Against the
- * merged skeleton without report(), the module falls back to one
- * RC.police.addStars(1) per event whose condition holds, applying the
- * wanted-level rules as far as a stateless fallback can: an officer
- * victim or police near is INSTANT wanted (a star at once, no
- * witnesses needed); otherwise a star only per the RC.data.police
- * trigger on the honest counts — a gun fired with witnesses near, or
- * harm to a person when someone other than the victim witnesses it. A
- * lone pedestrian victim (no other witnesses, no police near) raises
- * NO immediate star; wanted then rises only if the player lingers near
- * the area or keeps shooting, which a stateless fallback cannot track
- * — that escalation belongs to the police module's report(), not to
- * this fallback. Events are only reported when the trigger exists in
- * RC.data.police.triggers; without RC.data.police or RC.police loaded,
- * all reporting is a silent no-op. This module never edits the data.
+ * police module as an event. The shot describes the actual origin and
+ * whether it struck a person. Dispatch checks who could see the shooter.
+ * The separate personHarm event carries the victim type and nearby
+ * witness counts for the serious assault rules, excluding the victim.
  *
  * Sound: the gunshot is the packed sample RC.assets.sounds.gunshot
  * (base64, MIME in RC.assets.soundTypes), decoded on the AudioContext
@@ -351,47 +329,26 @@ RC.weapons = (function () {
       witnessCount: count,
       policeNear: officers > 0,
       x: Math.round(origin.x * 100) / 100,
+      y: origin.y,
       z: Math.round(origin.z * 100) / 100
     };
   }
 
-  /* Report one crime event. With RC.police.report present, the police
-     module applies the star rules itself and gets the full payload.
-     Against the merged skeleton without report(), the fallback raises
-     one star per event whose condition holds, with the wanted-level
-     rules applied as far as a stateless fallback can: an officer
-     victim or police near is instant wanted; otherwise the data
-     trigger decides on the honest (victim-excluded) counts, and harm
-     to a person stars only when someone other than the victim
-     witnesses it — a lone pedestrian victim raises nothing here. */
   function reportEvent(event, payload) {
     state.lastReport = { event: event, payload: payload };
-    if (RC.police && typeof RC.police.report === 'function') {
-      RC.police.report(event, payload);
-      return true;
-    }
-    var t = trigger(event);
-    if (!t) return false;
-    var th = t.threshold || {};
-    var instant = payload.victim === 'officer' || payload.policeNear;
-    var witnessed = payload.witnessCount > 0;
-    var ok = instant || (event === 'shooting'
-      ? !!(th.witnessesNear && witnessed)
-      : !!(event === 'personHarm' && th.confirmedHit && witnessed));
-    if (!ok) return false;
-    if (RC.police && typeof RC.police.addStars === 'function') {
-      RC.police.addStars(1);
-      return true;
-    }
-    return false;
+    return !!(RC.police && RC.police.report(event, payload));
   }
 
   function reportShooting(origin, victimRoot) {
     if (!trigger('shooting')) return { witnesses: 0, star: false };
-    var payload = contextPayload(origin, victimRoot || null);
-    state.lastWitnesses = payload.witnessCount;
-    var reported = reportEvent('shooting', payload);
-    return { witnesses: payload.witnessCount, star: reported };
+    var previous = RC.crimeReports.latest;
+    var reported = reportEvent('shooting', {
+      victim: victimRoot ? victimRoot.userData.victimType || 'pedestrian' : null,
+      x: origin.x, y: origin.y, z: origin.z
+    });
+    var evidence = RC.crimeReports.latest;
+    state.lastWitnesses = evidence && evidence !== previous && evidence.seat ? 1 : 0;
+    return { witnesses: state.lastWitnesses, star: reported };
   }
 
   function reportPersonHarm(root, origin) {
@@ -1246,7 +1203,7 @@ RC.weapons = (function () {
       fireBtn.style.height = (r.h * 100) + '%';
     }
     var show = allowed && state.equipped && isTouchDevice();
-    var label = combat.unarmed ? 'Punch' : 'Fire';
+    var label = combat.unarmed ? 'Punch' : combat.heavy ? HEAVY[combat.heavy].verb : 'Fire';
     if (fireBtn.textContent !== label) fireBtn.textContent = label;
     fireBtn.style.display = show ? 'block' : 'none';
     /* Aim button: phone, on foot only (aim exists on foot), same play
@@ -1297,6 +1254,7 @@ RC.weapons = (function () {
      than that stays his, and nothing adds up over several respawns. */
   function restock() {
     var kept = ammo ? ammo.reserve : 0;
+    emptyHeavy();                /* the police keep the heavy things */
     ammo = null;                 /* drops a reload cut short by the arrest */
     initAmmo();
     ammo.reserve = Math.max(ammo.reserve, kept);
@@ -1468,6 +1426,236 @@ RC.weapons = (function () {
     return !!(card && card.style.display !== 'none');
   }
 
+  /* ---- launcher, grenades, TNT ----
+   * Found lying by the road where he starts; each goes off through RC.blast.
+   * speed m/s as it leaves him, up m/s added to a throw, fuse s, wait ms. */
+  var HEAVY = {
+    launcher: { blast: 'rocket', give: 2, cap: 6, speed: 45, up: 0, fuse: 3, wait: 1500, verb: 'Launch' },
+    grenade: { blast: 'grenade', give: 3, cap: 8, speed: 15, up: 3.5, fuse: 2.5, wait: 900, verb: 'Throw' },
+    tnt: { blast: 'tnt', give: 1, cap: 4, speed: 7, up: 2.5, fuse: 5, wait: 1200, verb: 'Throw' }
+  };
+  var carried = { launcher: 0, grenade: 0, tnt: 0 };
+  var flying = [], trail = [], stands = [], held = {}, heavyAt = -1e9, trailLook = null;
+
+  function carriedOf(kind) { return carried[kind] || 0; }
+
+  /* a burst of filtered noise, or a beep, on the game's own output */
+  function noise(seconds, from, to, loud) {
+    var out = audioOut();
+    if (!out) return;
+    var c = out.ctx, data = c.createBuffer(1, Math.ceil(c.sampleRate * seconds), c.sampleRate);
+    var d = data.getChannelData(0);
+    for (var i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+    var src = c.createBufferSource(), low = c.createBiquadFilter(), gain = c.createGain();
+    src.buffer = data;
+    low.type = 'lowpass';
+    low.frequency.setValueAtTime(from, c.currentTime);
+    low.frequency.exponentialRampToValueAtTime(to, c.currentTime + seconds);
+    gain.gain.value = loud;
+    src.connect(low).connect(gain).connect(out.master);
+    src.start();
+  }
+  function beep() {
+    var out = audioOut();
+    if (!out) return;
+    var c = out.ctx, osc = c.createOscillator(), gain = c.createGain();
+    osc.frequency.value = 1900;
+    gain.gain.setValueAtTime(0.12, c.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.09);
+    osc.connect(gain).connect(out.master);
+    osc.start();
+    osc.stop(c.currentTime + 0.1);
+  }
+
+  function puff(at, size, life, grey) {
+    if (!trailLook) trailLook = sparkTexture();
+    var s = new THREE.Sprite(new THREE.SpriteMaterial({ map: trailLook, color: grey,
+      transparent: true, depthWrite: false }));
+    s.position.copy(at);
+    s.scale.setScalar(size);
+    s.userData.weaponEffect = true;
+    scene.add(s);
+    trail.push({ mesh: s, t: life, life: life, size: size });
+  }
+
+  function rocketMesh() {
+    var group = new THREE.Group();
+    var body = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.42, 10),
+      new THREE.MeshStandardMaterial({ color: 0x56603a, roughness: 0.6 }));
+    body.rotation.x = -Math.PI / 2;
+    var head = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.18, 10),
+      new THREE.MeshStandardMaterial({ color: 0x373f27, roughness: 0.6 }));
+    head.rotation.x = -Math.PI / 2;
+    head.position.z = -0.3;
+    group.add(body, head);
+    return group;
+  }
+
+  function launch(x, y) {
+    var kind = combat.heavy, k = HEAVY[kind];
+    if (!carried[kind]) return { fired: false, reason: 'empty' };
+    var t = nowMs();
+    if (t - heavyAt < k.wait) return { fired: false, reason: 'cooldown' };
+    if (!camera || !scene) discover();
+    if (!camera || !scene) return { fired: false, reason: 'no-camera-or-scene' };
+    var gun = gunPose(), from = gun.pos.clone(), dir = gun.dir.clone().normalize();
+    var ps = RC.player.state;
+    from.set(ps.pos.x, from.y + (kind === 'launcher' ? 0.15 : 0.35), ps.pos.z).addScaledVector(dir, 0.55);
+    /* aimed, or clicked on: it goes for what is under the sights */
+    if (state.aiming || typeof x === 'number') {
+      camera.updateMatrixWorld();
+      if (!ray) ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(x || 0, y || 0), camera);
+      ray.far = 120;
+      var hit = firstImpact(ray);
+      var at = hit ? hit.point.clone() : ray.ray.at(60, new THREE.Vector3());
+      ray.far = Infinity;
+      dir = at.sub(from).normalize();
+    }
+    var mesh = kind === 'launcher' ? rocketMesh() : RC.models.heavyWeapons.make(kind);
+    mesh.position.copy(from);
+    mesh.lookAt(from.clone().sub(dir));
+    mesh.traverse(function (o) { o.userData.weaponEffect = true; });
+    scene.add(mesh);
+    var speed = dir.multiplyScalar(k.speed);
+    speed.y += k.up;
+    flying.push({ kind: kind, mesh: mesh, v: speed, t: k.fuse, dot: 0, beep: 0 });
+    carried[kind]--;
+    heavyAt = lastFireAt = t;
+    if (kind === 'launcher') noise(0.7, 5000, 250, 0.7);
+    else noise(0.22, 900, 2600, 0.25);
+    var report = reportShooting(from, null);
+    if (!carried[kind]) combat.holster();
+    syncButton();
+    return { fired: true, reason: 'ok', witnesses: report.witnesses, star: report.star };
+  }
+
+  /* One short step of a thing in the air: what it meets on the way. */
+  function meets(from, step) {
+    var length = step.length();
+    if (length < 1e-4) return null;
+    ray.set(from, step.clone().divideScalar(length));
+    ray.camera = camera;
+    ray.far = length + 0.05;
+    var hit = firstImpact(ray);
+    ray.far = Infinity;
+    return hit || null;
+  }
+
+  function burst(f, at) {
+    scene.remove(f.mesh);
+    if (RC.blast) RC.blast.detonate(at, { kind: HEAVY[f.kind].blast, owner: 'player' });
+  }
+
+  function updateHeavy(dt) {
+    if (!ray) ray = new THREE.Raycaster();
+    for (var i = flying.length - 1; i >= 0; i--) {
+      var f = flying[i], p = f.mesh.position, rocket = f.kind === 'launcher';
+      var time = Math.min(dt, 0.1), over = false;
+      if (!rocket) f.v.y -= 9.81 * time;
+      var step = f.v.clone().multiplyScalar(time);
+      var hit = step.lengthSq() > 1e-5 && meets(p, step);
+      var ground = RC.car.groundHeight(p.x + step.x, p.z + step.z) + (f.kind === 'tnt' ? 0.05 : 0.06);
+      if (rocket) {
+        if (hit) { p.copy(hit.point).addScaledVector(f.v, -0.2 / HEAVY.launcher.speed); over = true; }
+        else { p.add(step); over = p.y < ground; }
+      } else {
+        if (hit && hit.face) {
+          /* it comes off the wall with little left */
+          var n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+          if (n.dot(f.v) > 0) n.negate();
+          f.v.reflect(n).multiplyScalar(0.35);
+        } else p.add(step);
+        if (p.y < ground) {
+          p.y = ground;
+          f.v.y = f.v.y < -1.5 ? -f.v.y * 0.3 : 0;
+          var drag = Math.max(0, 1 - 6 * time);
+          f.v.x *= drag;
+          f.v.z *= drag;
+        }
+        if (f.v.lengthSq() > 1) f.mesh.rotation.x += 9 * time;
+        else f.mesh.rotation.x = 0;
+      }
+      f.dot -= dt;
+      if (f.dot <= 0 && f.v.lengthSq() > 4) {
+        f.dot = rocket ? 0.015 : 0.05;
+        puff(p, rocket ? 0.45 : 0.09, rocket ? 0.8 : 0.35, rocket ? 0xc9c6c0 : 0xe8e4d8);
+      }
+      if (f.kind === 'tnt') {
+        f.beep -= dt;
+        if (f.beep <= 0) { beep(); f.beep = Math.max(0.15, f.t / 6); puff(p.clone().setY(p.y + 0.22), 0.22, 0.1, 0xff4a2a); }
+      }
+      f.t -= dt;
+      if (over || f.t <= 0) {
+        flying.splice(i, 1);
+        burst(f, p);
+      }
+    }
+    for (var j = trail.length - 1; j >= 0; j--) {
+      var s = trail[j];
+      s.t -= dt;
+      s.mesh.material.opacity = 0.8 * Math.max(0, s.t / s.life);
+      s.mesh.scale.setScalar(s.size * (2 - s.t / s.life));
+      if (s.t <= 0) {
+        scene.remove(s.mesh);
+        s.mesh.material.dispose();
+        trail.splice(j, 1);
+      }
+    }
+    var ps = RC.player.state;
+    stands.forEach(function (s) {
+      if (s.wait > 0) {
+        s.wait -= dt;
+        if (s.wait <= 0) s.mesh.visible = true;
+        return;
+      }
+      var k = HEAVY[s.kind];
+      if (ps.mode !== 'foot' || RC.player.down || carried[s.kind] >= k.cap ||
+          Math.hypot(ps.pos.x - s.mesh.position.x, ps.pos.z - s.mesh.position.z) > 1.3) return;
+      carried[s.kind] = Math.min(k.cap, carried[s.kind] + k.give);
+      s.wait = 60;
+      s.mesh.visible = false;
+      clickSound();
+    });
+  }
+
+  /* on the pavement right of where he starts, a few steps apart */
+  function buildStands() {
+    if (stands.length || !scene || !RC.models.heavyWeapons) return;
+    var car = RC.car.state, fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
+    ['launcher', 'grenade', 'tnt'].forEach(function (kind, i) {
+      var mesh = RC.models.heavyWeapons.pickup(kind);
+      var x = car.pos.x - fz * 6 + fx * (3 + i * 3), z = car.pos.z + fx * 6 + fz * (3 + i * 3);
+      mesh.position.set(x, RC.car.groundHeight(x, z), z);
+      scene.add(mesh);
+      stands.push({ kind: kind, mesh: mesh, wait: 0 });
+    });
+  }
+
+  function emptyHeavy() {
+    flying.forEach(function (f) { scene.remove(f.mesh); });
+    flying = [];
+    trail.forEach(function (s) { scene.remove(s.mesh); s.mesh.material.dispose(); });
+    trail = [];
+    carried = { launcher: 0, grenade: 0, tnt: 0 };
+    stands.forEach(function (s) { s.wait = 0; s.mesh.visible = true; });
+    heavyAt = -1e9;
+    combat.holster();
+  }
+
+  /* player.js, after the walk: the thing in his hands, or nothing */
+  function poseHeavy(body) {
+    var kind = body && combat.heavy, age = nowMs() - heavyAt;
+    Object.keys(held).forEach(function (k) { held[k].visible = false; });
+    if (!kind || !RC.models.heavyWeapons) return false;
+    var prop = held[kind] || (held[kind] = RC.models.heavyWeapons.make(kind));
+    prop.userData.ownPlayer = true;
+    /* a thrown one has left the hand for a moment */
+    prop.visible = kind === 'launcher' || age > 500;
+    RC.models.heavyWeapons.hold(body, prop, kind === 'launcher' || state.aiming || age < 450, 1);
+    return true;
+  }
+
   /* Trigger routing: while aiming, every trigger (fire key, click,
      phone Fire button) shoots through the reticle at the screen
      center; outside aim the old routes stay — the gun line for keys,
@@ -1475,6 +1663,7 @@ RC.weapons = (function () {
   function fireInput(x, y) {
     if (!canAct()) return false;
     if (combat.unarmed) return combat.attack('punch');
+    if (combat.heavy) return launch(state.aiming ? 0 : x, state.aiming ? 0 : y);
     if (state.aiming) return fire(0, 0);
     if (typeof x === 'number') return fire(x, y);
     return fire();
@@ -1512,6 +1701,7 @@ RC.weapons = (function () {
     if (!state.equipped || combat.unarmed || !canAct()) return { fired: false, reason: 'not-equipped' };
     if (cardUp()) return { fired: false, reason: 'card-up' };
     if (RC.player && RC.player.down) return { fired: false, reason: 'down' };
+    if (combat.heavy) return launch(x, y);
     var t = nowMs();
     if (t - lastFireAt < FIRE_INTERVAL_MS) {
       return { fired: false, reason: 'cooldown' };
@@ -1599,7 +1789,10 @@ RC.weapons = (function () {
       var end = impact ? impact.point : ray.ray.at(2000, new THREE.Vector3());
       RC.crewThreats.record(RC.player, origin, end, victimRoot);
     }
-    var shot = reportShooting(origin, victimRoot);
+    var shooter = RC.player.state.pos;
+    var shotAt = held ? held.userData.muzzle.getWorldPosition(new THREE.Vector3()) :
+      new THREE.Vector3(shooter.x, shooter.y + 1.3 + RC.homes.height(), shooter.z);
+    var shot = reportShooting(shotAt, victimRoot);
     var result = {
       fired: true, reason: null, hit: null, effect: 'none',
       witnesses: shot.witnesses, star: shot.star
@@ -1711,6 +1904,8 @@ RC.weapons = (function () {
     interactLatched = false;
 
     updatePickups(dt, playerPos());
+    buildStands();
+    updateHeavy(dt);
 
     if (flash && flash.t > 0) {
       flash.t -= dt;
@@ -1788,6 +1983,7 @@ RC.weapons = (function () {
        rebuilds every lit shader (~30 programs, a visible freeze), so the
        light count must never change mid-game. ensureFlash is idempotent. */
     ensureFlash();
+    emptyHeavy();
     tagMovingCars();
     worldTagT = 0;  /* the first update frame scans the world group */
     initAmmo();
@@ -1835,8 +2031,11 @@ RC.weapons = (function () {
     payFine: payFine,
     syncButton: syncButton,
     canAct: canAct,
+    carried: carriedOf,
+    poseHeavy: poseHeavy,
     cancelFire: cancelFire,
     playerBlastHarm: playerBlastHarm,
+    crimeWitnesses: contextPayload,
     reportPersonHarm: reportPersonHarm
   };
 })();

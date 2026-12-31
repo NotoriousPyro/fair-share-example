@@ -1,4 +1,4 @@
-/* Real Car — app: the state machine (menu/intro/play/busted/passed) and the
+/* Real Car — app: the state machine (menu/intro/play/dead/busted/passed) and the
    glue between all parts. All of its DOM is created here, from JS.
    Menu camera: 45-degree lens on a 16 m orbit, aim raised so frame-edge
    verticals read upright (see the menu branch in update). */
@@ -26,6 +26,7 @@ RC.app = (function () {
   var waiting = null;         /* what New game or Continue will do once they are built */
   var warmCam = null;
   var shaderQueue = null;    /* meshes whose shaders the menu still has to build */
+  var shaderList = null, lampCount = 0, lampCounts = [];   /* once per number of emergency lamps */
   var chaseParts = null;     /* a police car and smoke, never drawn, see below */
   var chaseBuilt = false;
 
@@ -129,7 +130,9 @@ RC.app = (function () {
     makeChaseParts();
     var part = Object.create(RC.core.scene);
     part.traverse = function (visit) { chaseParts.traverse(visit); };
-    RC.core.renderer.compile(part, RC.camera.camera);
+    var compile = function () { RC.core.renderer.compile(part, RC.camera.camera); };
+    compile();
+    RC.emergencyLighting.eachCount(compile);
   }
 
   /* Each shader program takes about 0.05 s to build, and a town has some
@@ -138,6 +141,11 @@ RC.app = (function () {
      frame, all that the game has, and only then draws the town. */
   function buildNextShader() {
     var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
+    if (shaderQueue && !shaderQueue.length && lampCounts.length) {
+      /* all built for one number of emergency lamps: now for the next */
+      lampCount = lampCounts.shift();
+      shaderQueue = shaderList.slice();
+    }
     if (!shaderQueue) {
       /* one mesh for each material and way of drawing it */
       var seen = {};
@@ -152,6 +160,9 @@ RC.app = (function () {
           shaderQueue.push(o);
         });
       }); });
+      shaderList = shaderQueue.slice();
+      for (var n = 0; n <= RC.emergencyLighting.count; n++) lampCounts.push(n);
+      lampCount = lampCounts.shift();
     }
     if (!shaderQueue.length) return;
     /* compile() takes lights and fog from the scene it is given, but builds
@@ -163,7 +174,7 @@ RC.app = (function () {
       while (shaderQueue.length && renderer.info.programs.length === built &&
              performance.now() < until) visit(shaderQueue.pop());
     };
-    renderer.compile(part, cam);
+    RC.emergencyLighting.withCount(lampCount, function () { renderer.compile(part, cam); });
   }
 
   /* Second warm-up pass, on the first intro frame: startRound has just
@@ -198,6 +209,7 @@ RC.app = (function () {
     }
     /* what the menu had no time for, or what has been added since */
     renderer.compile(scene, warmCam);
+    RC.emergencyLighting.eachCount(function () { renderer.compile(scene, warmCam); });
     renderer.render(scene, warmCam);
     if (RC.camera) RC.camera.camera = prevCam;
     vis.forEach(function (p) { p[0].visible = p[1]; });
@@ -242,10 +254,14 @@ RC.app = (function () {
     setState('menu');
   }
 
+  function shadersBuilt() {
+    return !!shaderQueue && !shaderQueue.length && !lampCounts.length;
+  }
+
   /* A round started now would build the shaders that are left in one go and
      hang the page, so the button says so and the menu goes on with them. */
   function whenBuilt(button, start) {
-    if (shaderQueue && !shaderQueue.length) { start(); return; }
+    if (shadersBuilt()) { start(); return; }
     if (waiting) return;
     var label = button.textContent;
     button.textContent = 'Loading\u2026';
@@ -328,6 +344,24 @@ RC.app = (function () {
     }
   }
 
+  /* Freeze the view at the point of death, even from a cockpit. */
+  function die(position) {
+    if (state !== 'play' && state !== 'busted') return false;
+    if (RC.flight.active()) return RC.flight.destroy(RC.flight.craft);
+    var ps = RC.player.state, cam = RC.camera.camera;
+    ps.pos.copy(position);
+    ps.speed = 0;
+    RC.player.hideBody(true);
+    RC.audio.engine(0);
+    setState('dead');
+    cam.up.set(0, 1, 0);
+    var angle = ps.heading - 0.75;
+    cam.position.set(position.x + 12 * Math.sin(angle), position.y + 10,
+      position.z + 12 * Math.cos(angle));
+    cam.lookAt(position.x, position.y + 0.6, position.z);
+    return true;
+  }
+
   function setState(s) {
     if (s !== 'play') RC.emergencyLighting.clear();
     if (introActive && s !== 'intro' && s !== 'pause' &&
@@ -335,18 +369,18 @@ RC.app = (function () {
       introActive = false;
       RC.intro.stop();
     }
-    if (state === 'busted' && s !== 'busted' && RC.hud.hideBusted) {
+    var respawning = state === 'busted' || state === 'dead';
+    if (respawning && s !== state && s !== 'dead') {
       RC.hud.hideBusted();
-    }
-    if (state === 'busted' && s !== 'busted' && RC.player &&
-        typeof RC.player.init === 'function') {
-      /* leaving busted (respawn): police.respawn has already moved the
-         car to the respawn spot — put the player in the driver's seat
-         there instead of leaving him on foot where he was arrested */
+      if (state === 'dead') {
+        RC.flight.recover();
+        RC.player.hideBody(false);
+      }
+      /* police.respawn already moved the car to the nearby spawn. */
       RC.player.init();
+      if (s === 'play') RC.weapons.restock();
     }
-    if (s === 'busted' || s === 'menu') RC.gangConflicts.reset();
-    if (state === 'busted' && s === 'play') RC.weapons.restock();
+    if (s === 'busted' || s === 'dead' || s === 'menu') RC.gangConflicts.reset();
     var charge = s === 'busted' && state !== 'busted' ? RC.weapons.payFine() : null;
 
     state = s;
@@ -373,7 +407,8 @@ RC.app = (function () {
     if (menuEl) menuEl.style.display = s === 'menu' ? 'flex' : 'none';
     if (passedEl) passedEl.style.display = s === 'passed' ? 'flex' : 'none';
     RC.hud.show(s === 'play' || s === 'passed' || s === 'busted' || s === 'intro');
-    if (s === 'busted' && RC.hud.showBusted) RC.hud.showBusted();
+    if (s === 'busted' || s === 'dead') RC.hud.showBusted(s === 'dead');
+    if (s === 'dead') RC.jobs.end('death');
     if (charge) {
       document.querySelector('#busted-screen .subtitle').textContent = 'Fine: $' + charge.fine +
         (charge.paid === charge.fine ? '' : charge.paid ? ', you had only $' + charge.paid :
@@ -393,6 +428,7 @@ RC.app = (function () {
     if (RC.impactDebris) RC.impactDebris.clear();
     if (RC.melee) RC.melee.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
+    if (RC.furnitureImpact) RC.furnitureImpact.clear();
     if (RC.blast) RC.blast.reset();
     RC.flight.reset();
     if (RC.minimap3d) RC.minimap3d.collapse();
@@ -491,9 +527,11 @@ RC.app = (function () {
       /* aloft: the town goes on below; walking, weapons and the police wait */
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
       RC.flight.update(dt);
+      if (state === 'dead') return;
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
       if (RC.blast) RC.blast.update(dt);
       if (RC.vehicleRoll.update) RC.vehicleRoll.update(dt);
       if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
@@ -525,7 +563,8 @@ RC.app = (function () {
         var horn = bindings.horn || [];
         for (var i = 0; i < horn.length; i++) RC.core.input.keys[horn[i]] = false;
       }
-      RC.car.update(dt, onFoot ? { steer: 0, throttle: 0, brake: 0 } : input);
+      RC.car.update(dt, onFoot || RC.vehicleEntry.active ? { steer: 0, throttle: 0, brake: 0 } : input);
+      if (state === 'dead') return;
       if (!onFoot) RC.camera.update(dt, RC.car.state);
       if (RC.melee) RC.melee.restore();
       if (RC.arrest.unpose) RC.arrest.unpose();
@@ -533,6 +572,7 @@ RC.app = (function () {
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
       if (RC.blast) RC.blast.update(dt);
       RC.vehicleRoll.update(dt);
       if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
@@ -567,7 +607,7 @@ RC.app = (function () {
       if (RC.intro && typeof RC.intro.update === 'function') RC.intro.update(dt);
     } else if (state === 'menu') {
       menuAngle += dt * 0.06;
-      if (!shaderQueue || shaderQueue.length) {
+      if (!shadersBuilt()) {
         buildNextShader();
       } else if (waiting) {
         var start = waiting;
@@ -610,7 +650,7 @@ RC.app = (function () {
       /* The first drawings of the town and of the play view send all their
          shapes and pictures to the graphics card, about a second each.
          Do them before the town shows, not while it is already turning. */
-      if (holdScene && shaderQueue && !shaderQueue.length && carPaintDecoded()) {
+      if (holdScene && shadersBuilt() && carPaintDecoded()) {
         if (!waiting) {
           RC.core.renderer.render(RC.core.scene, cam);
           warmPlayViews();
@@ -619,12 +659,20 @@ RC.app = (function () {
         holdScene = false;
       }
       return !holdScene;       /* false: the loop draws nothing this frame */
+    } else if (state === 'dead') {
+      RC.carFirefx.update(dt);
+      if (RC.blast) RC.blast.update(dt);
+      if (RC.impactDebris) RC.impactDebris.update(dt);
+      if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
     } else if (state === 'passed' || state === 'busted') {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
+      if (state === 'dead') return;
       RC.camera.update(dt, RC.car.state);
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
       if (RC.blast) RC.blast.update(dt);
       RC.vehicleRoll.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
@@ -634,6 +682,7 @@ RC.app = (function () {
 
   var api = {
     init: init,
+    die: die,
     setState: setState,
     startRound: startRound,
     whenBuilt: whenBuilt,

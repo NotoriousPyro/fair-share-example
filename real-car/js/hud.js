@@ -547,7 +547,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
-    phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch'));
+    phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch. Heavy ones lie by the road where you start'));
     phoneSection.appendChild(controlRow('Crouch', 'Tap to toggle. Aim to peek over cover'));
     phoneSection.appendChild(controlRow('Fists', 'Punch or Kick. Tap Guard to toggle'));
     phoneSection.appendChild(controlRow('Fire', 'Fire button'));
@@ -570,7 +570,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Crouch', 'C on foot · aim to peek over cover'));
-    computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol on foot'));
+    computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol · 3 Launcher · 4 Grenade · 5 TNT on foot. Heavy ones lie by the road where you start'));
     computerSection.appendChild(controlRow('Punch / fire', 'Left click, or Space on foot'));
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
     computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));
@@ -582,6 +582,27 @@ RC.hud = (function () {
       'Driving, look around works in chase view and recenters after release.'));
     scroll.appendChild(computerSection);
 
+    /* says that rows are still to come, and takes him there */
+    var more = button('btn-controls-more', 'More below \u25BC', 'controls-more', function () {
+      scroll.scrollTop += scroll.clientHeight * 0.8;
+    });
+    box.appendChild(more);
+    showMore = function () {
+      var rest = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+      more.style.visibility = rest > 4 ? 'visible' : 'hidden';
+    };
+    scroll.addEventListener('scroll', showMore);
+    window.addEventListener('resize', showMore);
+    /* core.js keeps the arrows from the page, so scroll by hand */
+    window.addEventListener('keydown', function (e) {
+      if (controlsEl.style.display === 'none') return;
+      var page = scroll.clientHeight * 0.8;
+      var by = { ArrowDown: 48, ArrowUp: -48, PageDown: page, PageUp: -page,
+        End: scroll.scrollHeight, Home: -scroll.scrollHeight }[e.code];
+      if (!by) return;
+      e.preventDefault();
+      scroll.scrollTop += by;
+    });
     box.appendChild(button('btn-controls-back', 'Back', 'big-btn', closeControls));
     controlsEl.appendChild(box);
     document.body.appendChild(controlsEl);
@@ -716,14 +737,19 @@ RC.hud = (function () {
     document.body.appendChild(bustedEl);
   }
 
-  function showBusted() {
+  function showBusted(dead) {
     if (!bustedEl) buildBusted();
+    bustedEl.classList.toggle('death', !!dead);
+    bustedEl.querySelector('.title').textContent = dead ? 'You died' : 'Busted';
+    bustedEl.querySelector('.subtitle').hidden = !!dead;
     bustedEl.style.display = 'flex';
   }
 
   function hideBusted() {
     if (bustedEl) bustedEl.style.display = 'none';
   }
+
+  var showMore = null;
 
   function syncDeviceSections() {
     if (!phoneSection || !computerSection) return;
@@ -738,10 +764,14 @@ RC.hud = (function () {
     if (!controlsEl) return;
     syncDeviceSections();
     controlsEl.style.display = 'flex';
+    document.body.classList.add('controls-open');
+    controlsEl.querySelector('.controls-scroll').scrollTop = 0;
+    showMore();
   }
 
   function closeControls() {
     if (controlsEl) controlsEl.style.display = 'none';
+    document.body.classList.remove('controls-open');
     firstRunControls = false;
     RC.save.markControlsSeen();
   }
@@ -1033,6 +1063,7 @@ RC.hud = (function () {
     /* Never smaller on the screen than a person can see: the canvas is
        shown shrunk (most on phones), so the lower limits are in CSS px. */
     var shrink = mapContext.canvas.width / (mapContext.canvas.clientWidth || mapContext.canvas.width);
+    RC.policeRadar.draw(mapContext, project);
     RC.satnavUI.drawMini(mapContext, project, mapCanvas.width, mapCanvas.height);
     var markerR = Math.max(3 * shrink, Math.min(7, 26 * scale));
     var player = project(carState.pos);
@@ -1472,6 +1503,7 @@ RC.hud = (function () {
     gearEl.textContent = gear;
     setStars(!RC.police ? 0 : RC.lanPopulation && RC.lanPopulation.guest() ?
       RC.police.state.wanted : RC.police.stars());
+    if (starEls.length) starEls[0].parentNode.setAttribute('data-police', RC.policeRadar.phase());
     updateObjective();
     updateAmmo();
     updateMoney();
@@ -1492,6 +1524,12 @@ RC.hud = (function () {
     var a = w.ammoState();
     var label = a.reloading ? 'Reloading' : 'Ammo';
     var value = a.mag + '/' + a.reserve;
+    /* with a heavy one in his hands: how many of those are left */
+    var heavy = RC.combatInput && RC.combatInput.heavy;
+    if (heavy) {
+      label = { launcher: 'Rockets', grenade: 'Grenades', tnt: 'TNT' }[heavy];
+      value = String(w.carried(heavy));
+    }
     if (label + value !== lastAmmo) {
       lastAmmo = label + value;
       ammoLabelEl.textContent = label;
