@@ -1085,3 +1085,7 @@ body.more-open #hud { z-index: 13; }
   #lan-panel .menu-box:has(.lan-qr:not(:empty)) > :not(.lan-qr) { grid-column: 2; }
   #lan-panel .menu-box > .lan-qr:not(:empty) { grid-area: 1 / 1 / span 9; }
 }
+/* With Continue and Graphics the start menu is taller than a phone held
+   sideways: it scrolls. */
+#menu .menu-box { max-height: calc(100% - 24px); overflow-y: auto; }
+#menu .menu-box > * { flex-shrink: 0; }
