@@ -440,14 +440,11 @@ RC.car = (function () {
           obj: obj
         });
       }
-      /* One box round an L-shaped house would cover its porch and stop a car
-         short of the posts: the wing and the main house each get their own. */
-      if (o.name === 'home' && o.userData.kind === 'farmhouse') {
-        var line = o.userData.plan.outline;
-        [[line[0], line[1], line[5]], [line[2], line[3], line[4]]].forEach(function (c) {
-          var x0 = c[0][0], x1 = c[1][0], z0 = c[2][1], z1 = c[0][1];
-          var middle = o.localToWorld(new THREE.Vector3((x0 + x1) / 2, 0, (z0 + z1) / 2));
-          solid(middle.x, middle.z, (x1 - x0) / 2, (z1 - z0) / 2, o);
+      var walls = o.name === 'home' && RC.structuralParts ? RC.structuralParts.walls(o) : null;
+      if (walls) {
+        walls.forEach(function (b) {
+          var middle = o.localToWorld(new THREE.Vector3(b.x, 0, b.z));
+          solid(middle.x, middle.z, b.hx, b.hz, o);
         });
       }
       var recess = o.userData.recess;
@@ -467,7 +464,7 @@ RC.car = (function () {
         section(width - wing, depth - cut / 2, wing, cut / 2);
         return;
       }
-      if (!(o.name === 'home' && o.userData.kind === 'farmhouse')) solid(wp.x, wp.z, hx, hz, o);
+      if (!walls) solid(wp.x, wp.z, hx, hz, o);
       if (o.userData.wheels !== undefined) parked.push(obstacles[obstacles.length - 1]);
       if (o.name === 'airport-terminal') {
         [-2, 2].forEach(function (z) {

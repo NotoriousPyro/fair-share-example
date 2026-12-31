@@ -7,6 +7,7 @@
  *
  * RC.structuralParts.posts(home) -> [{ x, z, r, joules, gone }] in the
  *   house's own frame: what stands, for whatever collides with it
+ * .walls(home)            what stops a car there, if not one box, or null
  * .gone(home, i)          true once post i is broken
  * .resist(home, i)        J needed to break it now
  * .strike(home, i, joules, dir)  breaks it if joules is enough; returns
@@ -47,6 +48,18 @@ RC.structuralParts = (function () {
         return { posts: row([x - 1.05, x + 1.05], z + 0.5, 0.12, top - 0.12), roof: null };
     }
     return { posts: [], roof: null };
+  }
+
+  /* What stops a car at a house whose outline one box would not fit, as
+     [{ x, z, hx, hz }] in its own frame, or null. The farmhouse is an L: a
+     box round all of it would cover its porch and posts. */
+  function walls(home) {
+    if (!usable(home) || home.userData.kind !== 'farmhouse') return null;
+    var line = home.userData.plan.outline;
+    return [[line[0], line[1], line[5]], [line[2], line[3], line[4]]].map(function (c) {
+      var x0 = c[0][0], x1 = c[1][0], z0 = c[2][1], z1 = c[0][1];
+      return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hz: (z1 - z0) / 2 };
+    });
   }
 
   function stateOf(home) {
@@ -281,6 +294,7 @@ RC.structuralParts = (function () {
         return { x: p.x, z: p.z, r: p.r, joules: resist(home, i), gone: !!s.gone[i] };
       });
     },
+    walls: walls,
     gone: function (home, i) { var s = homes.get(home); return !!(s && s.gone[i]); },
     resist: resist, strike: strike, blast: blast, update: update, clear: clear
   };
