@@ -296,7 +296,8 @@ RC.player = (function () {
       if (Math.hypot(b.mesh.position.x - x, b.mesh.position.z - z) > b.reach) return;
       var damage = RC.buildingDamage;
       /* a whole house with a floor plan is RC.homes' business: it has a way in */
-      if ((b.mesh.name === 'home' || b.mesh.userData.plan) && !(damage && damage.fallen(b.mesh))) return;
+      if ((b.mesh.name === 'home' || b.mesh.userData.plan) &&
+          (!(damage && damage.fallen(b.mesh)) || RC.homes && RC.homes.open(b.mesh))) return;
       /* the bunker counts its doors, a house its damage */
       var stamp = b.mesh.userData.blockStamp || b.mesh.userData.damageStamp;
       if (b.stamp !== stamp) {
@@ -364,6 +365,7 @@ RC.player = (function () {
         var impact = (vx * px + vz * pz) / Math.hypot(px, pz);
         if (impact >= 2.6) {
           knockDown(vx, vz, Math.min(1, impact / 14));
+          if (RC.satnavHealth) RC.satnavHealth.hurt(impact * 4);
           return;
         }
       }
@@ -705,13 +707,23 @@ RC.player = (function () {
     if (bunker) return bunker;
     if (RC.homes) {
       var door = RC.homes.action(state.pos);
-      if (door || RC.homes.active) return door;
+      if (door || RC.homes.active && !carIndoors()) return door;
     }
     return nearestCar() ? { text: 'Enter', run: enter } : null;
   }
 
+  /* why the door did not open: a key that does nothing reads as broken */
+  function tell(why) {
+    if (RC.hud && RC.hud.flash) RC.hud.flash(why);
+  }
+
+  /* His car broke into the room: it can be got into there. */
+  function carIndoors() {
+    return !!(RC.vehicleBreach && RC.car.mesh && RC.vehicleBreach.room(RC.car.mesh.position, 0, 0, 0));
+  }
+
   function act() {
-    if (RC.vehicleEntry.active || RC.arrest.active && !atFreeCruiser()) return;
+    if (RC.vehicleEntry.active || RC.arrest.holding && !atFreeCruiser()) return;
     var a = action();
     if (!a) return;
     if (a.run !== enter && a.run !== exit) return a.run();
@@ -719,13 +731,14 @@ RC.player = (function () {
     var c = taking ? nearestCar() : state.car;
     if (!c || !taking && Math.abs(RC.car.state.speed) > EXIT_MAX_SPEED) return;
     var vehicle = c.vehicle;
-    if (vehicle && (RC.police.contest(vehicle) || Math.abs(vehicle.speed) > 2)) return;
+    if (vehicle && RC.police.contest(vehicle)) return tell(RC.police.refusal(vehicle));
+    if (vehicle && Math.abs(vehicle.speed) > 2) return tell('Wait for it to stop');
     var mesh = c.mesh || (c.prop ? c.prop.mesh : vehicle ? vehicle.mesh :
       c.entry ? parkedMesh(c.entry) : RC.car.mesh);
     if (!mesh || RC.car.sliding(mesh)) return;
     var path = RC.vehicleEntry.opening(mesh, -1, taking ? state.pos : null);
     if (path === null || !rig) return a.run();  // bikes have no door
-    if (!path) return;
+    if (!path) return tell('No room to open the door');
     clearCrouch();
     releaseGrip();
     RC.weapons.cancelFire();
@@ -961,9 +974,9 @@ RC.player = (function () {
     if (prop.mesh && prop.mesh.parent) prop.mesh.parent.remove(prop.mesh);
   }
 
-  function report(event, detail) {
+  function report(event, detail, vehicle) {
     if (RC.police && typeof RC.police.report === 'function') {
-      try { RC.police.report(event, detail); } catch (e) {}
+      try { RC.police.report(event, detail, vehicle); } catch (e) {}
     }
   }
 
@@ -1041,7 +1054,7 @@ RC.player = (function () {
   function enter(candidate, trip) {
     ensureInit();
     if (state.mode !== 'foot') return false;
-    if (fall || (RC.homes && RC.homes.active) || (RC.flight && RC.flight.active())) return false;
+    if (fall || (RC.homes && RC.homes.active && !carIndoors()) || (RC.flight && RC.flight.active())) return false;
     var c = candidate || nearestCar();
     if (!c) return false;
     if (c.kind === 'own' && !c.prop) {
@@ -1109,7 +1122,7 @@ RC.player = (function () {
       /* a bought car is legal property — only a stolen parked car
          reports the theft (dealership.js flags its entries owned; the
          hospital's standby ambulance is there to be taken) */
-      if (!e.owned && !e.standby) report('carTheft', { parkedCar: true, x: at.x, z: at.z });
+      if (!e.owned && !e.standby) report('carTheft', { parkedCar: true, x: at.x, z: at.z }, mesh);
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: mesh, entry: e };
       showFigure(false);
@@ -1167,11 +1180,11 @@ RC.player = (function () {
     /* a block car stands across the road */
     if (v.mesh && v.mesh.userData.roadblock) vh = v.mesh.rotation.y;
     /* a police car is not his while its officer can stop him */
-    if (RC.police && RC.police.contest(v)) return false;
+    if (RC.police && RC.police.contest(v)) { tell(RC.police.refusal(v)); return false; }
     preserveOwnCar();
     /* a police car: its officer does not flee, he comes after the player */
     var police = RC.police && RC.police.takeCruiser(v);
-    report('carJacking', { movingCar: true, x: v.x, z: v.z });
+    report('carJacking', { movingCar: true, x: v.x, z: v.z }, v.mesh);
     if (!police && !v.driverOut) {
       var atDoor = trip && trip.stand;
       spawnFleer(atDoor ? atDoor.x : v.x - Math.cos(vh) * EXIT_SIDE,
@@ -1205,9 +1218,9 @@ RC.player = (function () {
 
   /* side: -1 out on the driver's side, 1 on the other; left out, the
      driver's side. A wall there still sends him to the other one. */
-  function exit(side, trip) {
+  function exit(side, trip, escape) {
     ensureInit();
-    if (state.mode !== 'driving') return false;
+    if (state.mode !== 'driving' && !(escape && state.mode === 'passenger')) return false;
     var car = RC.car && RC.car.state;
     /* step out only when the car is nearly still — no jumping out at
        speed; the car keeps driving until it slows */
@@ -1221,7 +1234,7 @@ RC.player = (function () {
     /* out of a car that lies over: beside the body, not inside it */
     var lie = RC.vehicleRoll.lie((state.car && state.car.mesh) || RC.car.mesh);
     if (RC.vehicleEntry.active) RC.vehicleEntry.cancel();
-    if (lie && !trip) {
+    if (lie && !trip && !escape) {
       trip = RC.vehicleEntry.opening(state.car.mesh, side || -1);
       if (trip === false) return false;
     }
@@ -1275,7 +1288,7 @@ RC.player = (function () {
       door = trip.stand;
       state.heading = h + trip.out * 1.05;
     }
-    state.pos.set(door.x, 0, door.z);
+    state.pos.set(escape ? escape.x : door.x, 0, escape ? escape.z : door.z);
     faceYaw = null;
     /* stand on the ground where he steps out, no ease-in pop */
     footY = groundAt(state.pos.x, state.pos.z);
@@ -1429,6 +1442,7 @@ RC.player = (function () {
   }
 
   function injure(part, dx, dz, severity) {
+    if (RC.cheats && RC.cheats.invincible) return false;
     if (state.mode !== 'foot' || fall) return null;
     var unstable = RC.models.playerInjury.hit(part, dx, dz, severity);
     return unstable && !otherPose() ? knockDown(dx, dz, 0.1) : null;
@@ -1554,6 +1568,7 @@ RC.player = (function () {
      his back or his face, whichever the blast makes of it, lies a moment
      and gets up. Returns where he comes to rest and his figure. */
   function knockDown(dx, dz, force) {
+    if (RC.cheats && RC.cheats.invincible) return null;
     releaseGrip();
     if (state.mode !== 'foot' || !figure || !state.pos) return null;
     var len = Math.sqrt(dx * dx + dz * dz);
@@ -1691,6 +1706,7 @@ RC.player = (function () {
 
   function reset() {
     clearCrouch();
+    surrender = null;
     releaseGrip();
     raise = 0;
     hipShot = false;
@@ -1801,7 +1817,14 @@ RC.player = (function () {
   function poseGrip(dt) {
     var armed = RC.weapons && RC.weapons.state.equipped && !RC.combatInput.unarmed &&
       !(RC.arrest && RC.arrest.disarmed);
+    var heavy = armed && RC.combatInput.heavy;
+    if (heavy) armed = false;
     if (rig.pistol) rig.pistol.visible = !!armed;
+    if (heavy) {
+      basePose = {};
+      upperBones.forEach(function (name) { basePose[name] = rig[name].quaternion.clone(); });
+    }
+    if (RC.weapons && RC.weapons.poseHeavy && RC.weapons.poseHeavy(heavy ? { rig: rig, figure: figure } : null)) return;
     if (!armed || !RC.models.pistol) {
       rig.grip(0, 0);
       raise = 0;
@@ -1861,7 +1884,30 @@ RC.player = (function () {
       .add(rig.palmR).sub(rig.elbowR.position);
   }
 
+  /* Giving up with the pistol in his hand: down it goes, then both empty
+     hands up. Laid over the walk and the grip, and taken off first. */
+  var surrender = null;
+
+  function poseSurrender(dt) {
+    var yields = !!RC.police && RC.police.surrendering;
+    var active = RC.arrest.surrendering || yields;
+    if (!surrender) {
+      var gun = rig.pistol && rig.pistol.visible ? rig.pistol : null;
+      /* told to by officers in cover, he raises empty hands too */
+      if (!active || !gun && !yields) return;
+      surrender = RC.models.surrenderPose.create({ rig: rig }, gun);
+    }
+    var drop = surrender.update(dt, active);
+    if (drop) {
+      rig.pistol.visible = false;
+      RC.weapons.drop(drop.position, drop.quaternion, footY);
+    }
+    if (!active && surrender.weight === 0) surrender = null;
+  }
+
   function update(dt) {
+    if (surrender) surrender.restore();
+    if (fall || state.mode !== 'foot') surrender = null;
     releaseGrip(true);
     ensureInit();
     if (!scene || !state.pos) return;
@@ -1999,13 +2045,14 @@ RC.player = (function () {
     var stair = RC.homes && RC.homes.stairAt(fromX, fromZ);
     /* One tread per weight transfer. Limit the approach too, including
        a diagonal strafe or a run arriving at the foot of the stairs. */
-    var stairSpeed = stair && Math.min(0.76, stair.run / 0.34);
+    var quickStair = state.running && !defensive && !state.crouch && !injury;
+    var stairSpeed = stair && RC.models.bedStep.stairSpeed(stair, quickStair);
     if (stair) {
       target = clamp(target, -stairSpeed, stairSpeed);
       state.running = false;
     }
     /* he takes it slowly getting on and off a bed, and walking on one */
-    if (RC.homes && RC.homes.active && target) {
+    if (!stair && RC.homes && RC.homes.active && target) {
       var on = groundAt(state.pos.x, state.pos.z), reach = 0.35 * (target < 0 ? -1 : 1);
       var next = groundAt(state.pos.x - Math.sin(state.heading) * reach,
         state.pos.z - Math.cos(state.heading) * reach);
@@ -2141,6 +2188,7 @@ RC.player = (function () {
     /* Pose the wrist before the camera reads the slide anchors. */
     if (rig) poseGrip(dt);
     if (rig && injury && !(climb && climb.active)) injury.pose(rig);
+    if (rig) poseSurrender(dt);
     if (RC.camera && typeof RC.camera.update === 'function') {
       var up = RC.homes ? RC.homes.height() : 0;
       RC.camera.update(dt, {
@@ -2178,6 +2226,8 @@ RC.player = (function () {
     knockDown: knockDown,
     /* his figure and its bones, for fist fights (melee.js) */
     get body() { return rig && figure ? { rig: rig, figure: figure } : null; },
+    get surrendering() { return !!surrender; },
+    get handsUp() { return !!surrender && surrender.handsUp; },
     /* true from the blast until he stands again */
     get down() { return !!fall; },
     state: state,
@@ -2203,8 +2253,12 @@ RC.player = (function () {
     hideBody: function (on) {
       if (figure) figure.traverse(function (o) { if (o.isSkinnedMesh) o.visible = !on; });
     },
+    /* the gun at his eye: the pistol, or the long one in his hands */
     get heldPistol() {
-      return state.mode === 'foot' && rig && rig.pistol && rig.pistol.visible ? rig.pistol : null;
+      if (state.mode !== 'foot' || !rig) return null;
+      if (rig.pistol && rig.pistol.visible) return rig.pistol;
+      var long = RC.weapons && RC.weapons.heldGun;
+      return long && long.parent === rig.spine && RC.combatInput.heavy ? long : null;
     },
     /* live getter: restoreRound reassigns the array on round reset */
     get props() { return props; }

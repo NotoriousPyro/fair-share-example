@@ -39,17 +39,205 @@ window.addEventListener('DOMContentLoaded', function () {
   document.getElementById('btn-resume').after(open);
 
   function back() {
+    cheatPanel.hidden = true;
     panel.style.display = 'none';
     menu.style.display = '';
     open.focus();
   }
 
+  /* Graphics, reached from the start menu and from pause settings. */
+  (function () {
+    var graphics = RC.graphicsQuality;
+    var overlay = document.createElement('div');
+    overlay.className = 'overlay';
+    overlay.id = 'graphics';
+    overlay.style.display = 'none';
+    var box = document.createElement('div');
+    box.className = 'menu-box';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-labelledby', 'graphics-title');
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+
+    function add(tag, id, text, parent) {
+      var e = document.createElement(tag);
+      if (id) e.id = id;
+      if (text) e.textContent = text;
+      (parent || box).appendChild(e);
+      return e;
+    }
+    add('h2', 'graphics-title', 'Graphics');
+    var rate = add('div', 'graphics-fps');
+    var note = add('p', 'graphics-note');
+
+    function row(name, text, control) {
+      var label = add('label', null, null);
+      label.className = 'graphics-row';
+      add('span', null, text, label);
+      control.id = 'graphics-' + name;
+      label.appendChild(control);
+      var now = add('small', 'graphics-now-' + name, '', label);
+      return { name: name, control: control, now: now };
+    }
+    function select(options) {
+      var control = document.createElement('select');
+      options.forEach(function (o) { add('option', null, o[1], control).value = o[0]; });
+      return control;
+    }
+    function title(value) { return value.charAt(0).toUpperCase() + value.slice(1); }
+    function percent(value) { return Math.round(value * 100) + '%'; }
+
+    var mode = row('mode', 'Quality', select([['auto', 'Auto'], ['manual', 'Manual (fixed)']]));
+    var range = document.createElement('input');
+    range.type = 'range';
+    range.min = 50;
+    range.max = 100;
+    range.step = 5;
+    var scale = row('scale', 'Render scale', range);
+    var effects = [['shadows', 'Shadows'], ['mirrors', 'Mirrors'], ['reflections', 'Reflections'],
+      ['spill', 'Light spill'], ['particles', 'Particles'], ['scenery', 'Scenery detail']].map(function (e) {
+      return row(e[0], e[1], select([['off', 'Off'], ['low', 'Low'], ['high', 'High']]));
+    });
+
+    function patch(name, value) {
+      var p = {};
+      p[name] = value;
+      graphics.set(p);
+    }
+    [mode].concat(effects).forEach(function (r) {
+      r.control.addEventListener('change', function () { patch(r.name, r.control.value); });
+    });
+    range.addEventListener('input', function () { scale.now.textContent = percent(range.value / 100); });
+    range.addEventListener('change', function () { patch('scale', range.value / 100); });
+
+    var foot = add('div', 'graphics-foot');
+    foot.appendChild(button('btn-graphics-reset', 'Reset to Auto', function () { graphics.reset(); }));
+    var done = button('btn-graphics-back', 'Back', close);
+    done.className = 'big-btn';
+    foot.appendChild(done);
+
+    function sync() {
+      var saved = graphics.settings, live = graphics.effective;
+      var auto = saved.mode === 'auto';
+      mode.control.value = saved.mode;
+      range.value = Math.round(saved.scale * 100);
+      scale.now.textContent = percent(saved.scale) +
+        (live.scale < saved.scale ? ' · Auto uses ' + percent(live.scale) : '');
+      effects.forEach(function (r) {
+        r.control.value = saved[r.name];
+        r.now.textContent = live[r.name] === saved[r.name] ? '' : 'Auto uses ' + title(live[r.name]);
+      });
+      var fps = graphics.fps;
+      rate.textContent = fps === null ? 'Frame rate: measuring…' :
+        (RC.app.getState() === 'play' ? 'Frame rate: ' : 'Last gameplay: ') + Math.round(fps) + ' FPS';
+      note.textContent = graphics.preset ? 'Set by the page address for this visit.' :
+        !auto ? 'These settings stay as chosen.' :
+        graphics.atFloor && fps !== null && fps < 45 ? 'Below 45 FPS even at the lowest detail.' :
+        'Auto lowers detail below your choices to keep 45 FPS.';
+    }
+    graphics.onChange(function () { if (overlay.style.display !== 'none') sync(); });
+
+    var from, behind, timer;
+    function show(opener) {
+      from = opener;
+      behind = opener.closest('.overlay');
+      behind.style.visibility = 'hidden';
+      overlay.style.display = 'flex';
+      sync();
+      timer = setInterval(sync, 500);
+      mode.control.focus();
+    }
+    function close() {
+      clearInterval(timer);
+      overlay.style.display = 'none';
+      behind.style.visibility = '';
+      from.focus();
+    }
+    /* Keys meant for the panel never reach the game, and Escape only
+       closes the panel. */
+    window.addEventListener('keydown', function (event) {
+      if (overlay.style.display === 'none') return;
+      event.stopImmediatePropagation();
+      if (event.code !== 'Escape') return;
+      event.preventDefault();
+      close();
+    }, true);
+
+    var start = button('btn-graphics', 'Graphics', function () { show(start); });
+    var mainMenu = document.querySelector('#menu .menu-box');
+    if (mainMenu) mainMenu.appendChild(start);
+    var paused = button('btn-settings-graphics', 'Graphics', function () { show(paused); });
+    panel.appendChild(paused);
+  })();
+
+  var cheatPanel = document.createElement('div');
+  cheatPanel.style.display = 'none';
+  cheatPanel.id = 'cheats-panel';
+  cheatPanel.className = 'menu-box controls-box';
+  cheatPanel.hidden = true;
+  cheatPanel.setAttribute('role', 'dialog');
+  cheatPanel.setAttribute('aria-labelledby', 'cheats-title');
+  var cheatTitle = document.createElement('h2');
+  cheatTitle.id = 'cheats-title';
+  cheatTitle.className = 'title';
+  cheatTitle.textContent = 'Cheats';
+  cheatPanel.appendChild(cheatTitle);
+  var cheatNote = document.createElement('p');
+  cheatPanel.appendChild(cheatNote);
+  var choices = [['invincible', 'Invincibility'], ['infiniteAmmo', 'Infinite ammo']].map(function (choice) {
+    var key = choice[0], text = choice[1];
+    var control = button('cheat-' + key, text, function () {
+      RC.cheats.set(key, !RC.cheats[key]);
+      syncCheats();
+    });
+    control.setAttribute('role', 'switch');
+    control.setAttribute('aria-label', text);
+    cheatPanel.appendChild(control);
+    return { key: key, label: text, control: control };
+  });
+  var grantWeapons = button('cheat-grant', 'Grant all weapons', function () {
+    RC.cheats.grant();
+    cheatNote.textContent = 'Weapons added for this round.';
+  });
+  cheatPanel.appendChild(grantWeapons);
+  var cheatBack = button('btn-cheats-back', 'Back', closeCheats);
+  cheatPanel.appendChild(cheatBack);
+  pause.appendChild(cheatPanel);
+  var cheats = button('btn-settings-cheats', 'Cheats', function () {
+    panel.style.display = 'none';
+    cheatPanel.hidden = false;
+    cheatPanel.style.display = 'flex';
+    syncCheats();
+    (RC.cheats.editable() ? choices[0].control : cheatBack).focus();
+  });
+  panel.appendChild(cheats);
+
+  function syncCheats() {
+    var editable = RC.cheats.editable();
+    choices.forEach(function (choice) {
+      var on = RC.cheats[choice.key];
+      choice.control.disabled = !editable;
+      choice.control.setAttribute('aria-checked', String(on));
+      choice.control.textContent = choice.label + ' · ' + (on ? 'On' : 'Off');
+    });
+    grantWeapons.disabled = !editable;
+    cheatNote.textContent = editable ? 'Applies to this session.' : 'Only the LAN host can change cheats.';
+  }
+
+  function closeCheats() {
+    cheatPanel.hidden = true;
+    cheatPanel.style.display = 'none';
+    panel.style.display = 'flex';
+    cheats.focus();
+  }
+
   /* Escape returns one level before the HUD can resume driving. */
   window.addEventListener('keydown', function (event) {
-    if (event.code !== 'Escape' || panel.style.display === 'none') return;
+    if (event.code !== 'Escape' || (panel.style.display === 'none' && cheatPanel.hidden)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    back();
+    if (!cheatPanel.hidden) closeCheats();
+    else back();
   }, true);
 
   var save = RC.save.load();

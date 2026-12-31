@@ -254,7 +254,9 @@
   /* One material per map. Vertex colour is paint times daylight, lampTint
      the same under the lamps. Polished things mirror the bright room a
      little, most at a flat angle. */
-  function material(name, extra) {
+  var materials = {};        /* shared by every home: one shader, built once */
+  function material(name) {
+    if (materials[name]) return materials[name];
     var m = new THREE.MeshBasicMaterial({ map: maps[name], vertexColors: true });
     m.onBeforeCompile = function (shader) {
       shader.uniforms.nightMix = night;
@@ -275,8 +277,7 @@
           'diffuseColor.rgb += shine * room * lum * mix(vec3(0.95, 1.0, 1.05), vec3(0.8, 0.6, 0.4), nightMix);');
     };
     m.name = 'home-' + name;
-    for (var k in extra || {}) m[k] = extra[k];
-    return m;
+    return (materials[name] = m);
   }
 
   function linear(css) { var c = new THREE.Color(css); return [c.r, c.g, c.b]; }
@@ -386,7 +387,7 @@
     this.parts.push({ pos: pos, nor: nor, uv: uv, idx: geo.idx, map: map, css: linear(o.css || '#ffffff'),
       gloss: o.gloss || 0, glow: o.glow || 0, owner: this.owner, back: !!o.back });
     /* what can be taken leaves no shadow behind on the wall */
-    if (!o.noShadow && !o.glow && !this.owner && Math.max(hi[0] - lo[0], hi[2] - lo[2], hi[1] - lo[1]) > 0.12) {
+    if (!o.noShadow && !o.glow && (!this.owner || this.owner.parts) && Math.max(hi[0] - lo[0], hi[2] - lo[2], hi[1] - lo[1]) > 0.12) {
       this.blockers.push([lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]]);
     }
   };
@@ -429,9 +430,10 @@
   P.valuable = function (kind, name, body) {
     var v = { kind: kind, name: name };
     this.valuables.push(v);
+    var held = this.owner;
     this.owner = v;
     body.call(this);
-    this.owner = null;
+    this.owner = held;
   };
 
   /* ---- light ---- */
@@ -604,6 +606,7 @@
           bed.count = v + p.pos.length / 3 - bed.first;
           bed.end = e + p.idx.length;
         }
+        if (p.owner && p.owner.parts) p.owner.parts.push({ first: v, count: p.pos.length / 3, map: name });
         pos.set(p.pos, v * 3); nor.set(p.nor, v * 3); uv.set(p.uv, v * 2);
         /* Make the room usable before the light bake finishes. These
            views let us fill in the final colours without rebuilding it. */
@@ -632,6 +635,9 @@
       geo.setAttribute('lampTint', new THREE.BufferAttribute(lamp, 3));
       geo.setAttribute('polish', new THREE.BufferAttribute(pol, 1));
       geo.setIndex(new THREE.BufferAttribute(idx, 1));
+      sets[name].forEach(function (p) {
+        if (p.owner && p.owner.parts) p.owner.parts.forEach(function (r) { if (r.map === name && !r.geo) r.geo = geo; });
+      });
       var mesh = new THREE.Mesh(geo, material(name));
       mesh.name = 'home-' + name;
       mesh.onBeforeRender = followDay;
@@ -1384,7 +1390,23 @@
 
   /* All homes share one reflection buffer. Keep the painted glass behind
      it for views through a doorway and for cameras outside the bedroom. */
-  var reflection, lastGlass, reflectedAt;
+  var reflection, lastGlass, reflectedAt, glassMaterial;
+  var reflectionQuality = 'off';
+
+  function setReflectionQuality(level) {
+    if (level === reflectionQuality) return;
+    reflectionQuality = level;
+    lastGlass = null;
+    if (glassMaterial) {
+      glassMaterial.visible = level !== 'off';
+      if (glassMaterial.visible) prepareReflection();
+      else if (reflection) {
+        reflection.target.dispose();
+        reflection = null;
+        glassMaterial.map = null;
+      }
+    }
+  }
   /* Every light that shines in the street view, and its fog: with fewer, a
      view needs shader programs of its own. */
   function borrowRoom(view, scene, home, alone) {
@@ -1420,6 +1442,8 @@
     for (var mesh of meshes) {
       if (warmed.has(mesh.material)) continue;
       for (var target of reflection ? [null, reflection.target] : [null]) {
+        /* A quality change may have retired this target during yield. */
+        if (target && (!reflection || reflection.target !== target)) continue;
         var was = renderer.getRenderTarget();
         borrowRoom(warmScene, RC.core.scene, mesh, true);
         try {
@@ -1435,9 +1459,11 @@
     }
   }
 
-  function dresserGlass(home, item) {
-    if (!reflection) {
-      var scale = RC.core && RC.core.weak ? 1 : 2;
+  function prepareReflection() {
+    var scale = reflectionQuality === 'low' ? 1 : 2;
+    if (reflection) {
+      reflection.target.setSize(156 * scale, 192 * scale);
+    } else {
       reflection = {
         target: new THREE.WebGLRenderTarget(156 * scale, 192 * scale),
         camera: new THREE.PerspectiveCamera(),
@@ -1446,10 +1472,30 @@
       reflection.scene.matrixWorldAutoUpdate = false;
       reflection.target.texture.repeat.x = -1;
       reflection.target.texture.offset.x = 1;
+      glassMaterial.map = reflection.target.texture;
+      glassMaterial.needsUpdate = true;
     }
-    var w = 0.78, h = 0.96;
-    var mat = new THREE.MeshBasicMaterial({ color: 0xe5edef, map: reflection.target.texture,
-      transparent: true, depthWrite: false });
+  }
+
+  function mirrorGlass() {
+    if (glassMaterial) return;
+    glassMaterial = new THREE.MeshBasicMaterial({ color: 0xe5edef,
+      transparent: true, depthWrite: false, visible: reflectionQuality !== 'off' });
+    if (glassMaterial.visible) prepareReflection();
+  }
+
+  /* His own shaders in the mirror, built while the game loads: built with
+     the first house that has one, each held a frame for a tenth of a second. */
+  function warmPlayer(renderer) {
+    mirrorGlass();
+    if (!reflection) return;
+    var job = warmShaders(renderer, new THREE.Group());
+    while (!job.next().done);
+  }
+
+  function dresserGlass(home, item) {
+    mirrorGlass();
+    var w = 0.78, h = 0.96, mat = glassMaterial;
     var glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
     glass.name = 'dresser-glass';
     glass.rotation.y = item[3] * PI / 2;
@@ -1468,8 +1514,8 @@
       glass.worldToLocal(camera.getWorldPosition(eye));
       if (eye.z < 0.02) return;
       mat.opacity = 1;
-      var now = performance.now(), weak = RC.core.weak;
-      if (glass === lastGlass && now - reflectedAt < 1000 / (weak ? 10 : 30)) return;
+      var now = performance.now(), low = reflectionQuality === 'low';
+      if (glass === lastGlass && now - reflectedAt < 1000 / (low ? 10 : 30)) return;
       /* The four edges of the glass define an off-centre near plane.
          Looking back into the room reverses the camera's horizontal axis. */
       var cam = reflection.camera, view = reflection.scene;
@@ -2003,10 +2049,12 @@
 
   /* pieces that lie on a worktop are called with a height, not options */
   function place(s, item) {
-    var name = item[0], o = item[4] || {};
+    var name = item[0], o = item[4] || {}, first = name === 'fireplace' && s.colliders.length;
     s.at(item[1], 0, item[2], (item[3] || 0) * PI / 2, function () {
       if (name === 'microwave') F.microwave(s, 0, o.y, 0); else F[name](s, o);
     });
+    /* brick: a car does not push through it */
+    if (name === 'fireplace') s.colliders.slice(first).forEach(function (c) { c.solid = true; });
   }
 
   /* ---- rooms ---- */
@@ -2278,12 +2326,25 @@
     var rooms = yield* buildRooms(s, plan, look, { w: 0.96, h: 2.08 });
     if (plan.stairs) RC.models.houseStairs.build(s, plan.stairs, look, plan.slots);
     for (var item of look.items) {
-      place(s, item);
+      if (s.pieces && RC.furnitureImpact && RC.furnitureImpact.movable(item[0])) loosePiece(s, item);
+      else place(s, item);
       yield;
     }
     s.blockers.forEach(function (b) { roomAt(rooms, (b[0] + b[3]) / 2, (b[2] + b[5]) / 2).blockers.push(b); });
     s.lamps.forEach(function (l) { roomAt(rooms, l.p[0], l.p[2]).lamps.push(l); });
     return rooms;
+  }
+
+  /* A piece that can be knocked about keeps track of what is its own. */
+  function loosePiece(s, item) {
+    var p = { name: item[0], parts: [] }, c = s.colliders.length, v = s.valuables.length;
+    s.owner = p;
+    place(s, item);
+    s.owner = null;
+    p.colliders = s.colliders.slice(c);
+    p.valuables = s.valuables.slice(v);
+    if (p.colliders.length) s.pieces.push(p);
+    else s.parts.forEach(function (part) { if (part.owner === p) part.owner = null; });
   }
 
   /* One piece of furniture made by a workshop, where m puts it. */
@@ -2324,13 +2385,14 @@
     }
     seed = 99;
     var s = new Shop();
+    s.pieces = [];
     var rooms = yield* assemble(s, plan, look);
 
     var g = new THREE.Group(), inner = new THREE.Group();
     g.name = 'home-inside-' + kind;
     inner.position.y = plan.floorY;
     g.add(inner);
-    yield* merge(s.parts.filter(function (p) { return !p.owner; }), inner);
+    yield* merge(s.parts.filter(function (p) { return !p.owner || p.owner.parts; }), inner);
     for (var v of s.valuables) {
       v.object = new THREE.Group();
       v.object.name = 'valuable-' + v.kind;
@@ -2379,8 +2441,8 @@
         cuts.concat([{ at: b + INSET, w: 0 }]).forEach(function (c) {
           var to = c.at - c.w / 2;
           if (to - from > 0.02) {
-            s.colliders.push(alongX ? { x0: from, x1: to, z0: line - INSET, z1: line + INSET, top: CEIL } :
-              { x0: line - INSET, x1: line + INSET, z0: from, z1: to, top: CEIL });
+            s.colliders.push(alongX ? { x0: from, x1: to, z0: line - INSET, z1: line + INSET, top: CEIL, wall: true } :
+              { x0: line - INSET, x1: line + INSET, z0: from, z1: to, top: CEIL, wall: true });
           }
           from = c.at + c.w / 2;
         });
@@ -2393,7 +2455,8 @@
       colliders: s.colliders,
       valuables: s.valuables,
       doors: s.doors,
-      supports: s.supports
+      supports: s.supports,
+      pieces: s.pieces
     };
     look.items.forEach(function (item) {
       if (item[0] === 'dresser') dresserGlass(g, item);
@@ -2432,6 +2495,8 @@
   }
 
   models.interiors = {
+    setReflectionQuality: setReflectionQuality,
+    warmPlayer: warmPlayer,
     furniture: furnitureCopy,
     finishRoom: function (geo, map) {
       var mesh = new THREE.Mesh(geo, material(map));

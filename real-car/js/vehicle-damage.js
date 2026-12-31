@@ -205,7 +205,10 @@ RC.vehicleDamage = (function () {
     var absorbed = Math.max(0, 1 - speed / 10);
     var depth = RC.panelDeformation.hit(vehicle, local, way,
       0.5 * MASS * speed * speed * (1 - absorbed * absorbed));
-    if (depth > 0) recordOf(vehicle);
+    if (depth > 0) {
+      recordOf(vehicle);
+      vehicle.userData.panelDrag = Math.min(0.35, (vehicle.userData.panelDrag || 0) + depth);
+    }
     var glass = 0;
     glass += breakLamps(vehicle, local, speed);
     if (speed >= GLASS_SPEED && crackGlass(vehicle, at, inward)) glass++;
@@ -220,6 +223,7 @@ RC.vehicleDamage = (function () {
   function repair(vehicle) {
     if (RC.panelDeformation) RC.panelDeformation.repair(vehicle);
     delete vehicle.userData.damaged;
+    delete vehicle.userData.panelDrag;
     for (var i = cars.length - 1; i >= 0; i--) {
       if (cars[i].car !== vehicle) continue;
       cars[i].lamps.concat(cars[i].cracks).forEach(function (c) {
@@ -300,6 +304,7 @@ RC.vehicleDamage = (function () {
       shell.updateWorldMatrix(true, false);
       var list = posts(shell);
       for (var j = 0; j < list.length; j++) {
+        if (RC.structuralParts && RC.structuralParts.gone(shell, j)) continue;
         var post = shell.localToWorld(new THREE.Vector3(list[j][0], 0, list[j][1]));
         post.y = Math.max(post.y + 0.1, m.position.y);
         var r = list[j][2], inv = m.quaternion.clone().invert();

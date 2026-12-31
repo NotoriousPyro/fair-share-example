@@ -26,6 +26,9 @@ RC.app = (function () {
   var waiting = null;         /* what New game or Continue will do once they are built */
   var warmCam = null;
   var shaderQueue = null;    /* meshes whose shaders the menu still has to build */
+  var shaderList = null, lampCount = 0, lampCounts = [];   /* once per number of emergency lamps */
+  var shaderSeen = {};       /* materials and ways of drawing them already queued */
+  var lateQueue = [], lateWait = 0;   /* added to the town since */
   var chaseParts = null;     /* a police car and smoke, never drawn, see below */
   var chaseBuilt = false;
 
@@ -93,7 +96,10 @@ RC.app = (function () {
       warmUpPlayView(function (view) {
         RC.arrest.warmUp(view);
         RC.models.patientStretcher.warmUp(view);
+        RC.armyResponse.warmUp(view);
       });
+      RC.models.interiors.warmPlayer(RC.core.renderer);
+      warmUpPlayView(RC.core.warmShadows);
     }
   }
 
@@ -129,7 +135,50 @@ RC.app = (function () {
     makeChaseParts();
     var part = Object.create(RC.core.scene);
     part.traverse = function (visit) { chaseParts.traverse(visit); };
-    RC.core.renderer.compile(part, RC.camera.camera);
+    var compile = function () { RC.core.renderer.compile(part, RC.camera.camera); };
+    compile();
+    RC.emergencyLighting.eachCount(compile);
+  }
+
+  /* one mesh for each material and way of drawing it */
+  function queueUnseen(root, queue) {
+    root.traverse(function (o) {
+      [].concat(o.material || []).forEach(function (m) {
+        var key = [m.uuid, o.receiveShadow, !!o.isInstancedMesh, !!o.instanceColor,
+          !!o.isSkinnedMesh].join();
+        if (shaderSeen[key]) return;
+        shaderSeen[key] = true;
+        queue.push(o);
+      });
+    });
+  }
+
+  /* Grass, the near faces of houses and new people join the town after the
+     menu. Drawn first, they get a shader for the lamps lit at that moment
+     only, and when a lamp then goes out or comes on they are all built in
+     one frame. So look for newcomers every second and a half, and build
+     theirs for each number of lamps: what 3 ms allow each frame, and after
+     a mesh that needed a new shader no more until the next. */
+  function warmNewcomers() {
+    var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
+    if (!lateQueue.length) {
+      if (++lateWait >= 90) {
+        lateWait = 0;
+        queueUnseen(scene, lateQueue);
+      }
+      return;
+    }
+    var next, built = renderer.info.programs.length;
+    var until = performance.now() + 3;
+    var part = Object.create(scene);
+    part.traverse = function (visit) { visit(next); };
+    var compile = function () { renderer.compile(part, cam); };
+    do {
+      next = lateQueue.pop();
+      compile();
+      RC.emergencyLighting.eachCount(compile);
+    } while (lateQueue.length && renderer.info.programs.length === built &&
+             performance.now() < until);
   }
 
   /* Each shader program takes about 0.05 s to build, and a town has some
@@ -138,20 +187,20 @@ RC.app = (function () {
      frame, all that the game has, and only then draws the town. */
   function buildNextShader() {
     var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
+    if (shaderQueue && !shaderQueue.length && lampCounts.length) {
+      /* all built for one number of emergency lamps: now for the next */
+      lampCount = lampCounts.shift();
+      shaderQueue = shaderList.slice();
+    }
     if (!shaderQueue) {
       /* one mesh for each material and way of drawing it */
-      var seen = {};
       shaderQueue = [];
       makeChaseParts();
-      [scene, chaseParts].forEach(function (root) { root.traverse(function (o) {
-        [].concat(o.material || []).forEach(function (m) {
-          var key = [m.uuid, o.receiveShadow, !!o.isInstancedMesh, !!o.instanceColor,
-            !!o.isSkinnedMesh].join();
-          if (seen[key]) return;
-          seen[key] = true;
-          shaderQueue.push(o);
-        });
-      }); });
+      queueUnseen(scene, shaderQueue);
+      queueUnseen(chaseParts, shaderQueue);
+      shaderList = shaderQueue.slice();
+      for (var n = 0; n <= RC.emergencyLighting.count; n++) lampCounts.push(n);
+      lampCount = lampCounts.shift();
     }
     if (!shaderQueue.length) return;
     /* compile() takes lights and fog from the scene it is given, but builds
@@ -163,7 +212,7 @@ RC.app = (function () {
       while (shaderQueue.length && renderer.info.programs.length === built &&
              performance.now() < until) visit(shaderQueue.pop());
     };
-    renderer.compile(part, cam);
+    RC.emergencyLighting.withCount(lampCount, function () { renderer.compile(part, cam); });
   }
 
   /* Second warm-up pass, on the first intro frame: startRound has just
@@ -198,6 +247,7 @@ RC.app = (function () {
     }
     /* what the menu had no time for, or what has been added since */
     renderer.compile(scene, warmCam);
+    RC.emergencyLighting.eachCount(function () { renderer.compile(scene, warmCam); });
     renderer.render(scene, warmCam);
     if (RC.camera) RC.camera.camera = prevCam;
     vis.forEach(function (p) { p[0].visible = p[1]; });
@@ -242,10 +292,14 @@ RC.app = (function () {
     setState('menu');
   }
 
+  function shadersBuilt() {
+    return !!shaderQueue && !shaderQueue.length && !lampCounts.length;
+  }
+
   /* A round started now would build the shaders that are left in one go and
      hang the page, so the button says so and the menu goes on with them. */
   function whenBuilt(button, start) {
-    if (shaderQueue && !shaderQueue.length) { start(); return; }
+    if (shadersBuilt()) { start(); return; }
     if (waiting) return;
     var label = button.textContent;
     button.textContent = 'Loading\u2026';
@@ -330,14 +384,16 @@ RC.app = (function () {
 
   /* Freeze the view at the point of death, even from a cockpit. */
   function die(position) {
-    if (state !== 'play') return false;
+    if (state !== 'play' && state !== 'busted') return false;
     if (RC.flight.active()) return RC.flight.destroy(RC.flight.craft);
+    if (RC.cheats && RC.cheats.invincible) return false;
     var ps = RC.player.state, cam = RC.camera.camera;
     ps.pos.copy(position);
     ps.speed = 0;
     RC.player.hideBody(true);
     RC.audio.engine(0);
     setState('dead');
+    RC.satnavHealth.empty();
     cam.up.set(0, 1, 0);
     var angle = ps.heading - 0.75;
     cam.position.set(position.x + 12 * Math.sin(angle), position.y + 10,
@@ -348,13 +404,14 @@ RC.app = (function () {
 
   function setState(s) {
     if (s !== 'play') RC.emergencyLighting.clear();
+    if (s !== 'play' && RC.car.hideFireWarning) RC.car.hideFireWarning();
     if (introActive && s !== 'intro' && s !== 'pause' &&
         RC.intro && typeof RC.intro.stop === 'function') {
       introActive = false;
       RC.intro.stop();
     }
     var respawning = state === 'busted' || state === 'dead';
-    if (respawning && s !== state) {
+    if (respawning && s !== state && s !== 'dead') {
       RC.hud.hideBusted();
       if (state === 'dead') {
         RC.flight.recover();
@@ -362,6 +419,7 @@ RC.app = (function () {
       }
       /* police.respawn already moved the car to the nearby spawn. */
       RC.player.init();
+      RC.satnavHealth.reset();
       if (s === 'play') RC.weapons.restock();
     }
     if (s === 'busted' || s === 'dead' || s === 'menu') RC.gangConflicts.reset();
@@ -388,6 +446,8 @@ RC.app = (function () {
       cam.fov = menuFovSaved;
       cam.updateProjectionMatrix();
     }
+    if (s !== 'play' && RC.launcherGuide) RC.launcherGuide.hide();
+    if (s !== 'play' && RC.warhead) RC.warhead.hide();
     if (menuEl) menuEl.style.display = s === 'menu' ? 'flex' : 'none';
     if (passedEl) passedEl.style.display = s === 'passed' ? 'flex' : 'none';
     RC.hud.show(s === 'play' || s === 'passed' || s === 'busted' || s === 'intro');
@@ -411,8 +471,11 @@ RC.app = (function () {
   function startRound() {
     if (RC.impactDebris) RC.impactDebris.clear();
     if (RC.melee) RC.melee.reset();
+    RC.satnavHealth.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
+    if (RC.furnitureImpact) RC.furnitureImpact.clear();
     if (RC.blast) RC.blast.reset();
+    RC.armyResponse.reset();
     RC.flight.reset();
     if (RC.minimap3d) RC.minimap3d.collapse();
     holdScene = false;
@@ -428,6 +491,7 @@ RC.app = (function () {
     if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') RC.pedestrians.reset();
     RC.gangs.reset();
     RC.armyBunker.reset();
+    RC.warhead.reset();
     RC.gangConflicts.reset();
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
@@ -439,6 +503,9 @@ RC.app = (function () {
       arrestWarmed = true;
       RC.arrest.warmUp(RC.camera.camera);
       RC.models.patientStretcher.warmUp(RC.camera.camera);
+      RC.armyResponse.warmUp(RC.camera.camera);
+      RC.models.interiors.warmPlayer(RC.core.renderer);
+      RC.core.warmShadows(RC.camera.camera);
     }
     buildChaseShaders();
     RC.hud.update(RC.car.state);
@@ -505,15 +572,22 @@ RC.app = (function () {
   function update(dt) {
     RC.lanWorld.update(dt);
     if (state === 'play') RC.flight.ambient(dt);
-    else RC.flight.quiet();
+    else {
+      RC.flight.quiet();
+      RC.airPursuit.quiet();
+    }
+    /* the weapons, which keep its line up to date, stand still then */
+    if (state !== 'play' || RC.flight.active()) RC.launcherGuide.hide();
     if (state === 'play' && RC.flight.active()) {
       /* aloft: the town goes on below; walking, weapons and the police wait */
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
       RC.flight.update(dt);
       if (state === 'dead') return;
+      RC.airPursuit.update(dt);
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
       if (RC.blast) RC.blast.update(dt);
       if (RC.vehicleRoll.update) RC.vehicleRoll.update(dt);
       if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
@@ -554,6 +628,7 @@ RC.app = (function () {
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
       if (RC.blast) RC.blast.update(dt);
       RC.vehicleRoll.update(dt);
       if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
@@ -561,6 +636,8 @@ RC.app = (function () {
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
       RC.police.update(dt);
+      RC.airPursuit.update(dt);
+      RC.armyResponse.update(dt);
       RC.emergencyLighting.update();
       if (RC.garage && typeof RC.garage.update === 'function') RC.garage.update(dt);
       if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
@@ -568,7 +645,10 @@ RC.app = (function () {
       /* Resolve the trigger before checking the last cuff frame. */
       RC.weapons.update(dt);
       if (RC.melee) RC.melee.update(dt);
+      var walker = RC.player.state;
+      RC.satnavHealth.update(dt, walker.mode === 'foot' && RC.hospital.inLobby(walker.pos));
       RC.gangs.update(dt);
+      RC.warhead.update(dt);
       RC.armyBunker.update(dt);
       if (state === 'busted') return;
       RC.arrest.update(dt);
@@ -580,6 +660,7 @@ RC.app = (function () {
       RC.satnavGuidance.update();
       RC.hud.update(RC.car.state);
       RC.audio.engine(RC.car.state.rpm);
+      warmNewcomers();
     } else if (state === 'intro') {
       if (!playViewWarmedIntro) {
         playViewWarmedIntro = true;
@@ -588,7 +669,7 @@ RC.app = (function () {
       if (RC.intro && typeof RC.intro.update === 'function') RC.intro.update(dt);
     } else if (state === 'menu') {
       menuAngle += dt * 0.06;
-      if (!shaderQueue || shaderQueue.length) {
+      if (!shadersBuilt()) {
         buildNextShader();
       } else if (waiting) {
         var start = waiting;
@@ -631,7 +712,7 @@ RC.app = (function () {
       /* The first drawings of the town and of the play view send all their
          shapes and pictures to the graphics card, about a second each.
          Do them before the town shows, not while it is already turning. */
-      if (holdScene && shaderQueue && !shaderQueue.length && carPaintDecoded()) {
+      if (holdScene && shadersBuilt() && carPaintDecoded()) {
         if (!waiting) {
           RC.core.renderer.render(RC.core.scene, cam);
           warmPlayViews();
@@ -645,12 +726,15 @@ RC.app = (function () {
       if (RC.blast) RC.blast.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
     } else if (state === 'passed' || state === 'busted') {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
+      if (state === 'dead') return;
       RC.camera.update(dt, RC.car.state);
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
       if (RC.blast) RC.blast.update(dt);
       RC.vehicleRoll.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
@@ -668,6 +752,7 @@ RC.app = (function () {
     showPassed: showPassed,
     toggleCamera: toggleCamera,
     toggleMute: toggleMute,
+    warmNewcomers: warmNewcomers,
     getState: function () {
       return state;
     }

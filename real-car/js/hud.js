@@ -338,9 +338,8 @@ RC.hud = (function () {
     if (!dash) return;
     var pill = document.getElementById('objective');
     if (cockpit) {
-      var map = document.querySelector('.minimap');
       var cam = document.getElementById('btn-camera');
-      var mapRight = map ? map.getBoundingClientRect().right : 0;
+      var mapRight = 0;      /* the satnav is bottom right, not in this strip */
       var colLeft = cam ? cam.getBoundingClientRect().left : window.innerWidth;
       if (window.matchMedia('(max-height: 500px)').matches) {
         /* Short landscape: the top band belongs to the mission pill (any
@@ -547,7 +546,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
-    phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch'));
+    phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch, hold it for the wheel. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold Fire for the SMG'));
     phoneSection.appendChild(controlRow('Crouch', 'Tap to toggle. Aim to peek over cover'));
     phoneSection.appendChild(controlRow('Fists', 'Punch or Kick. Tap Guard to toggle'));
     phoneSection.appendChild(controlRow('Fire', 'Fire button'));
@@ -570,7 +569,8 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Crouch', 'C on foot · aim to peek over cover'));
-    computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol on foot'));
+    computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol · 3 Launcher · 4 Grenade · 5 TNT · 6 Shotgun · 7 SMG · 8 Rifle on foot. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold fire for the SMG; aim the rifle to use its scope'));
+    computerSection.appendChild(controlRow('Weapon wheel', 'Hold Q, move the mouse to one and let go. Middle or Esc: no change'));
     computerSection.appendChild(controlRow('Punch / fire', 'Left click, or Space on foot'));
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
     computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));
@@ -1063,6 +1063,7 @@ RC.hud = (function () {
     /* Never smaller on the screen than a person can see: the canvas is
        shown shrunk (most on phones), so the lower limits are in CSS px. */
     var shrink = mapContext.canvas.width / (mapContext.canvas.clientWidth || mapContext.canvas.width);
+    RC.policeRadar.draw(mapContext, project);
     RC.satnavUI.drawMini(mapContext, project, mapCanvas.width, mapCanvas.height);
     var markerR = Math.max(3 * shrink, Math.min(7, 26 * scale));
     var player = project(carState.pos);
@@ -1224,7 +1225,7 @@ RC.hud = (function () {
     var topRight = el('div', 'top-right');
     var stars = el('div', 'panel stars');
     stars.appendChild(el('span', 'stars-label', 'Wanted'));
-    for (var i = 0; i < 3; i++) {
+    for (var i = 0; i < RC.data.police.maxStars; i++) {
       var star = starSvg();
       starEls.push(star);
       stars.appendChild(star);
@@ -1479,6 +1480,9 @@ RC.hud = (function () {
       lastAiming = aimingNow;
       document.body.classList.toggle('aiming', aimingNow);
     }
+    var held = aimingNow && RC.combatInput && RC.combatInput.heavy;
+    var scoped = !!(held && RC.extraWeapons && RC.extraWeapons.GUNS[held] && RC.extraWeapons.GUNS[held].scope);
+    if (document.body.classList.contains('scoped') !== scoped) document.body.classList.toggle('scoped', scoped);
     /* First play shows the controls once, never over the menu. */
     if (!controlsOffered && !RC.save.load().controlsSeen &&
         RC.app && RC.app.getState() === 'play') {
@@ -1502,6 +1506,7 @@ RC.hud = (function () {
     gearEl.textContent = gear;
     setStars(!RC.police ? 0 : RC.lanPopulation && RC.lanPopulation.guest() ?
       RC.police.state.wanted : RC.police.stars());
+    if (starEls.length) starEls[0].parentNode.setAttribute('data-police', RC.policeRadar.phase());
     updateObjective();
     updateAmmo();
     updateMoney();
@@ -1522,6 +1527,16 @@ RC.hud = (function () {
     var a = w.ammoState();
     var label = a.reloading ? 'Reloading' : 'Ammo';
     var value = a.mag + '/' + a.reserve;
+    /* with a heavy one in his hands: how many of those are left */
+    var heavy = RC.combatInput && RC.combatInput.heavy;
+    var long = heavy && RC.extraWeapons && RC.extraWeapons.GUNS[heavy];
+    if (long) {
+      if (!a.reloading) label = long.label;
+    } else if (heavy) {
+      label = { launcher: 'Rockets', grenade: 'Grenades', tnt: 'TNT', warhead: 'Warhead' }[heavy];
+      value = String(w.carried(heavy));
+    }
+    if (RC.cheats && RC.cheats.infiniteAmmo) value = '\u221e';
     if (label + value !== lastAmmo) {
       lastAmmo = label + value;
       ammoLabelEl.textContent = label;
@@ -1714,14 +1729,11 @@ RC.hud = (function () {
       btns[i].style.height = size;
       btns[i].style.fontSize = sizePx === 44 ? '11px' : '13px';
     }
+    reloadBtn.classList.toggle('foot-row', foot);
     if (foot) {
-      // Above Guard in portrait, below it when Punch fills that space.
-      var tall = window.innerHeight > window.innerWidth;
-      /* lying on its side, clear of the Fists / Pistol switch in the corner */
-      reloadBtn.style.left = tall ? '76%' : '64%';
-      reloadBtn.style.top = tall ? '58%' : '86%';
-      reloadBtn.style.width = '20%';
-      reloadBtn.style.height = '12%';
+      /* css gives it a row of its own above Crouch and the weapon button */
+      reloadBtn.style.left = reloadBtn.style.top = '';
+      reloadBtn.style.width = reloadBtn.style.height = '';
       reloadBtn.style.fontSize = '16px';
     }
   }
@@ -1776,7 +1788,7 @@ RC.hud = (function () {
     if (RC.police && RC.police.state && RC.police.state.wanted > 0) return 'Lose the stars';
     var d = (RC.data && RC.data.tuning && RC.data.tuning.weapons && RC.data.tuning.weapons.pistol) || {};
     var cap = typeof d.reserveCap === 'number' ? d.reserveCap : 60;
-    if (w.ammoState().reserve >= cap) return 'Ammo full';
+    if (w.ammoState('pistol').reserve >= cap) return 'Ammo full';
     var price = d.shop && typeof d.shop.price === 'number' ? d.shop.price : 50;
     var wallet = RC.save && typeof RC.save.wallet === 'function' ? RC.save.wallet() : 0;
     if (wallet < price) return 'Need $' + price;
@@ -1887,6 +1899,7 @@ RC.hud = (function () {
   }
 
   function setStars(n) {
+    n = RC.wantedLevels.clamp(n);
     for (var i = 0; i < starEls.length; i++) {
       starEls[i].setAttribute('class', i < n ? 'star on' : 'star');
     }

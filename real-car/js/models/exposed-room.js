@@ -7,6 +7,8 @@
  *   opts.next   (bay, side) -> the bay beyond that side, if any
  *   opts.top    the eaves: the top ceiling, the same in every room
  *   opts.brick  '#..' what the walls are made of
+ *   opts.boards '#..' the paint of a wall clad in boards: the break then shows
+ *               board ends and splintered wood, no brick
  *   opts.base   the height of the ground floor
  *   opts.real   true where the ground floor is the house's own furnished one */
 (function () {
@@ -25,6 +27,7 @@
     function random() { seed = seed * 16807 % 2147483647; return seed / 2147483647; }
     var unit = new THREE.BoxGeometry(1, 1, 1).toNonIndexed(), v = new THREE.Vector3();
     var m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    var outside = null;        /* set for paint that faces the street */
     function box(x, y, z, w, h, d, css, shade, rx, ry, rz) {
       paint.set(css).convertSRGBToLinear().multiplyScalar(shade || 1);
       m.compose(new THREE.Vector3(x, y, z), q.setFromEuler(e.set(rx || 0, ry || 0, rz || 0)),
@@ -33,11 +36,14 @@
       for (var i = 0; i < pos.count; i++) {
         /* shaded here by the way the face looks: indoors no grass lights
            a ceiling green from below */
-        var face = nor.getY(i) > 0.5 ? 1 : nor.getY(i) < -0.5 ? 0.6 : Math.abs(nor.getX(i)) > 0.5 ? 0.75 : 0.85;
+        var face = outside ? 1 :
+          nor.getY(i) > 0.5 ? 1 : nor.getY(i) < -0.5 ? 0.6 : Math.abs(nor.getX(i)) > 0.5 ? 0.75 : 0.85;
         v.fromBufferAttribute(pos, i).applyMatrix4(m);
         at.push(v.x, v.y, v.z);
         colour.push(paint.r * face, paint.g * face, paint.b * face);
-        up.push(0, 1, 0);
+        /* lit as the wall it was part of, or as indoors: from above */
+        if (outside) up.push(outside[0], 0, outside[1]);
+        else up.push(0, 1, 0);
       }
     }
 
@@ -62,10 +68,15 @@
           box(cx, y - 0.1, cz, w, 0.18, d, '#8d8578');
           box(cx, y + 0.005, cz, w, 0.03, d, level % 2 ? '#8b6540' : '#a27a4e');
           box(cx, y + high + 0.02, cz, w, 0.04, d, '#dcd8ce', 1.5);
-          if (!is.x0) box(x0 + 0.03, y + high / 2, cz, 0.06, high, d, css, 0.86);
-          if (!is.x1) box(x1 - 0.03, y + high / 2, cz, 0.06, high, d, css, 0.86);
-          if (!is.z0) box(cx, y + high / 2, z0 + 0.03, w, high, 0.06, css, 0.72);
-          if (!is.z1) box(cx, y + high / 2, z1 - 0.03, w, high, 0.06, css, 0.72);
+          /* no paper left standing where the wall itself has gone */
+          var lined = function (k) {
+            var wall = !level && bay.walls && bay.walls[k];
+            return !is[k] && !(wall && wall.broken);
+          };
+          if (lined('x0')) box(x0 + 0.03, y + high / 2, cz, 0.06, high, d, css, 0.86);
+          if (lined('x1')) box(x1 - 0.03, y + high / 2, cz, 0.06, high, d, css, 0.86);
+          if (lined('z0')) box(cx, y + high / 2, z0 + 0.03, w, high, 0.06, css, 0.72);
+          if (lined('z1')) box(cx, y + high / 2, z1 - 0.03, w, high, 0.06, css, 0.72);
         }
         open.forEach(function (side) { torn(side, y, high, own); });
         if (!own) furnish(open[0], y, level);
@@ -84,7 +95,7 @@
         for (var a = from; a < to - 0.05;) {
           var long = Math.min(to - a, 0.18 + random() * 0.45);
           piece(a + long / 2, y + high + 0.11 - random() * 0.05, 0.14 + random() * random() * 0.34, long,
-            0.14 + random() * 0.12, random() < 0.6 ? '#8d8578' : opts.brick, 0.8 + random() * 0.3,
+            0.14 + random() * 0.12, opts.boards ? '#b48c5c' : random() < 0.6 ? '#8d8578' : opts.brick, 0.8 + random() * 0.3,
             (random() - 0.5) * 0.12);
           a += long;
         }
@@ -97,13 +108,45 @@
             '#8a6a45', 0.7 + random() * 0.4, alongZ ? 0 : out * hang, 0, alongZ ? -out * hang : 0);
         }
         /* brick by brick up the two jambs, thicker low down */
-        [[from, 1], [to, -1]].forEach(function (end) {
+        [[from, 1], [to, -1]].forEach(function (end, k) {
+          /* between two real rooms the house's own doorway may be here */
+          if (own && opts.next(bay, SIDES[(alongZ ? 2 : 0) + k])) return;
+          if (opts.boards) return boards(end[0], end[1]);
           for (var py = y; py < y + high; py += 0.15) {
             var wide = 0.06 + random() * random() * 0.3 * (1.3 - (py - y) / high);
             piece(end[0] + end[1] * wide / 2, py + 0.07, 0.12 + random() * 0.12, wide,
               Math.min(0.14, y + high - py), random() < 0.75 ? opts.brick : '#d8d0c0', 0.75 + random() * 0.35, 0);
           }
         });
+
+        /* A broken timber wall in section: each painted board snapped off at
+           its own length, its pale end behind the paint, long splinters, and
+           the plaster lath of the room. `dir` points into the opening. */
+        function boards(edge, dir) {
+          function layer(a, py, inset, deep, long, tall, css, shade, tilt) {
+            var off = line - out * (inset + deep / 2 - 0.06);
+            box(alongZ ? off : a, py, alongZ ? a : off, alongZ ? deep : long, tall, alongZ ? long : deep,
+              css, shade, alongZ ? tilt : 0, 0, alongZ ? 0 : tilt);
+          }
+          for (var py = y; py < y + high - 0.01; py += 0.145) {
+            var tall = Math.min(0.132, y + high - py), mid = py + tall / 2;
+            var board = 0.05 + random() * random() * 0.5;
+            outside = alongZ ? [out, 0] : [0, out];
+            layer(edge + dir * board / 2, mid, -0.012, 0.035, board, tall, opts.boards, 1, 0);
+            outside = null;
+            /* the wood where it snapped, and behind the paint */
+            var end = 0.03 + random() * 0.05;
+            layer(edge + dir * (board + end / 2), mid - tall * 0.18, -0.008, 0.028, end, tall * 0.55,
+              '#d3ae78', 0.85 + random() * 0.3, dir * (random() - 0.5) * 0.3);
+            layer(edge + dir * 0.045, mid, 0.025, 0.09, 0.09, tall + 0.015, '#a98256', 0.75 + random() * 0.35, 0);
+            if (random() < 0.45) {
+              var sliver = 0.14 + random() * 0.3;
+              layer(edge + dir * (board + sliver * 0.4), mid + (random() - 0.5) * 0.08, 0.005, 0.02, sliver,
+                0.012 + random() * 0.022, '#e0c08c', 0.8 + random() * 0.35, (random() - 0.5) * 0.7);
+            }
+            layer(edge + dir * 0.06, mid, 0.14, 0.025, 0.09 + random() * 0.1, tall, '#d8d0c0', 1, 0);
+          }
+        }
       }
 
       /* a few things against the wall furthest from the break */

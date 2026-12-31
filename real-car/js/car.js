@@ -133,7 +133,11 @@ RC.car = (function () {
   var CRASH_REPORT_GAP = 0.3;       /* s between crash reports in one contact */
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
   var HEALTH_MAX = 100;             /* health points every car starts with */
-  var BURN_TIME = 6;                /* s a zero-health car burns before it explodes */
+  var BURN_TIME = 12;               /* s from catching fire to the explosion */
+  var SMOKE_TIME = 3.5;             /* s of thick smoke before the first flames */
+  var SPREAD_TIME = 5;              /* s the flames then take to their full size */
+  var SMOKING_AT = 35;              /* health below which a car visibly smokes */
+  var NEAR_FIRE = 8;                /* m a man on foot is told to get clear: the blast */
   var COLLISION_DAMAGE_PER_MS = 1.5; /* health points per m/s of impact above CRASH_MIN_IMPACT */
   var COLLISION_DAMAGE_MAX = 20;    /* cap on one reported impact's health damage */
   var TRUNKS = { tree_round: 0.34, tree_conifer: 0.22, tree_fruit: 0.21 };
@@ -220,7 +224,7 @@ RC.car = (function () {
      are recycled ribbon pieces in a fixed ring; smoke is a fixed puff
      pool. Both share the module's painted maps — never dispose a map. */
   var skidScene = null, skidApi = null, skidNight = null;
-  var puffPool = [], puffNext = 0, puffWait = 0, warmMark = null;
+  var puffPool = [], puffNext = 0, puffWait = 0, puffThin = false, warmMark = null;
   var markPool = [], markNext = 0;
   var markPts = [[], [], [], []], markLen = [0, 0, 0, 0];
   var PUFF_COUNT = 64, PUFF_LIFE = 0.9, PUFF_OPACITY = 0.5;
@@ -310,19 +314,19 @@ RC.car = (function () {
   };
   var NATURE_NAMES = {
     barn: 1, silo: 1, fence: 1, rail_stop: 1, guardrail: 1,
-    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1, helicopter: 1,
+    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1,
     tree_round: 1, tree_conifer: 1, tree_fruit: 1
   };
 
   /* What stands on the porch of a home, in front of the wall, as boxes in
      the frame of the house: [middle x, from the front wall, half x, half z,
      optional section index in buildingDamage’s railings].
-     The bungalow: a post, a railing and a post on each side of the steps. */
+     The bungalow has a railing on each side of the steps, the farmhouse
+     two along its porch and one at the end. The posts of all homes come
+     from js/models/structural-parts.js. */
   var PORCHES = {
-    bungalow: [
-      [-5.1, 1.65, 0.37, 0.37], [-3.6, 1.65, 1.1, 0.03, 0], [-2.1, 1.65, 0.37, 0.37],
-      [2.1, 1.65, 0.37, 0.37], [3.6, 1.65, 1.1, 0.03, 1], [5.1, 1.65, 0.37, 0.37]
-    ]
+    bungalow: [[-3.6, 1.65, 1.1, 0.03, 0], [3.6, 1.65, 1.1, 0.03, 1]],
+    farmhouse: [[2.6, 1.85, 1.0, 0.03, 0], [4.85, 1.85, 1.05, 0.03, 1], [5.95, 0.93, 0.03, 0.83, 2]]
   };
 
   function buildObstacles() {
@@ -440,6 +444,14 @@ RC.car = (function () {
           obj: obj
         });
       }
+      if (o.name === 'home') o.userData.breachFirst = null;    /* see vehicle-breach.js */
+      var walls = o.name === 'home' && RC.structuralParts ? RC.structuralParts.walls(o) : null;
+      if (walls) {
+        walls.forEach(function (b) {
+          var middle = o.localToWorld(new THREE.Vector3(b.x, 0, b.z));
+          solid(middle.x, middle.z, b.hx, b.hz, o);
+        });
+      }
       var recess = o.userData.recess;
       if (recess) {
         /* One footprint for the LOD, with two short returns beside the
@@ -457,7 +469,7 @@ RC.car = (function () {
         section(width - wing, depth - cut / 2, wing, cut / 2);
         return;
       }
-      solid(wp.x, wp.z, hx, hz, o);
+      if (!walls) solid(wp.x, wp.z, hx, hz, o);
       if (o.userData.wheels !== undefined) parked.push(obstacles[obstacles.length - 1]);
       if (o.name === 'airport-terminal') {
         [-2, 2].forEach(function (z) {
@@ -473,6 +485,15 @@ RC.car = (function () {
           var piece = obstacles[obstacles.length - 1];
           piece.porch = o;
           piece.rail = b[4];
+        });
+      }
+      if (o.name === 'home' && RC.structuralParts) {
+        RC.structuralParts.posts(o).forEach(function (p, i) {
+          var at = o.localToWorld(new THREE.Vector3(p.x, 0, p.z));
+          solid(at.x, at.z, p.r, p.r, null);
+          var piece = obstacles[obstacles.length - 1];
+          piece.porch = o;
+          piece.post = i;
         });
       }
     });
@@ -583,6 +604,8 @@ RC.car = (function () {
         }
       }
     }
+    var floor = RC.vehicleBreach && RC.vehicleBreach.floorAt(x, z);
+    if (floor > height) height = floor;
     /* hill ridges live in their own grid so the shadow can tell them
        from road and kerb (which keep the flat shadow) */
     var rcolumn = ridgeGrid && ridgeGrid[Math.floor(x / KERB_CELL)];
@@ -751,10 +774,11 @@ RC.car = (function () {
     var damage = RC.buildingDamage;
     if (!o.porch || !damage) return false;
     return damage.fallenAt(o.porch, o.x, o.z) ||
+      o.post !== undefined && !!RC.structuralParts && RC.structuralParts.gone(o.porch, o.post) ||
       o.rail !== undefined && damage.railingGone(o.porch, o.rail);
   }
 
-  /* A building partly down is what still stands and its rubble. */
+  /* A building breached or partly down is what still stands and its rubble. */
   function ruinSolids(o) {
     var damage = RC.buildingDamage, level = !!(o.obj && o.obj.parent && o.obj.parent.isLOD);
     var body = level ? o.obj.parent : o.obj;
@@ -763,7 +787,8 @@ RC.car = (function () {
     if (level) return [];      /* the drawn levels share the building's own box */
     if (o.ruinStamp !== stamp) {
       o.ruinStamp = stamp;
-      o.ruin = damage.footprint(o.obj).map(function (b) {
+      var stands = damage.footprint(o.obj);    /* null: hurt, no bay down yet */
+      o.ruin = stands && stands.map(function (b) {
         var at = o.obj.localToWorld(new THREE.Vector3(b.x, 0, b.z));
         return { x: at.x, z: at.z, cos: o.cos, sin: o.sin, hx: b.hx, hz: b.hz,
           bound: Math.hypot(b.hx, b.hz) + CAR_AXLE + CAR_RADIUS + 1, obj: o.obj };
@@ -844,10 +869,22 @@ RC.car = (function () {
     }
     obstacles.forEach(function (o) {
       if (withParked || !o.obj || o.obj.userData.wheels === undefined) {
-        var ruin = ruinSolids(o);
+        var ruin = ruinSolids(o) || RC.vehicleBreach && RC.vehicleBreach.solids(o);
         if (ruin) ruin.forEach(add);
         else add(o);
       }
+    });
+    if (RC.aircraftHulls) RC.aircraftHulls.meshes.forEach(function (mesh) {
+      if (!mesh.parent || !mesh.visible || Math.abs(mesh.position.x - x0) > reach + 9 ||
+          Math.abs(mesh.position.z - z0) > reach + 9) return;
+      var ground = groundHeight(x0, z0);
+      var driven = drivenRoot(), size = driven && driven.userData.size;
+      var roof = ground + (size && size.height || 1.65);
+      RC.aircraftHulls.volumes(mesh).forEach(function (b) {
+        if (!withParked && (b.minY >= roof || b.maxY <= ground)) return;
+        add({ x: b.x, z: b.z, cos: b.cos, sin: b.sin, hx: b.hx, hz: b.hz,
+          minY: b.minY, maxY: b.maxY, aircraft: mesh, key: b });
+      });
     });
     if (signalPosts) {
       var at = signalPosts.instanceMatrix.array;
@@ -1427,8 +1464,46 @@ RC.car = (function () {
       }
       if (!best) break;
       state.contact = true;
+      /* A timber wall the car can break costs what it holds, and no stop. */
+      if (wall.obj && !wall.inner && RC.vehicleBreach) {
+        var vx = -sn * state.speed + cs * latVel, vz = -cs * state.speed - sn * latVel;
+        me.vx = vx;
+        me.vz = vz;
+        var on = RC.vehicleBreach.strike(wall.obj, best, me, 1 / me.invMass);
+        if (on !== null) {
+          state.speed *= on;
+          latVel *= on;
+          var lost = Math.hypot(vx, vz) * (1 - on);
+          crashDamage(drivenRoot(), lost + CRASH_MIN_IMPACT);
+          crashVisuals(lost + CRASH_MIN_IMPACT, best.nx, best.nz, best.pen,
+            best.x + best.nx * CAR_RADIUS, best.z + best.nz * CAR_RADIUS, null, wall.obj, null);
+          if (RC.audio && RC.audio.crash) RC.audio.crash(clamp(lost / CRASH_FULL_IMPACT, 0.4, 1));
+          /* the same step goes on against what is left standing */
+          var others = solids.filter(function (o) { return o.obj !== wall.obj; });
+          solids.length = 0;
+          Array.prototype.push.apply(solids, others.concat(nearbySolids(Math.hypot(me.hx, me.hz) + 2)
+            .filter(function (o) { return o.obj === wall.obj; })));
+          continue;
+        }
+        me.vx = me.vz = 0;
+      }
       var key = wall.key || wall;
       var fresh = !fixedContacts.has(key) && !contacts.has(key);
+      /* A porch post that gives way costs its strength in speed and no more. */
+      if (wall.post !== undefined && RC.buildingDamage) {
+        var into = -((-sn * state.speed + cs * latVel) * best.nx + (-cs * state.speed - sn * latVel) * best.nz);
+        var mass = 1 / me.invMass, energy = into > 0 ? 0.5 * mass * into * into : 0;
+        var cost = energy && RC.buildingDamage.post(wall.porch, wall.post, energy,
+          { nx: best.nx, nz: best.nz });
+        if (cost) {
+          var kept = Math.sqrt(Math.max(0, 1 - cost / energy));
+          state.speed *= kept;
+          latVel *= kept;
+          crashDamage(drivenRoot(), into * (1 - kept));
+          if (RC.audio && RC.audio.crash) RC.audio.crash(clamp(into / CRASH_FULL_IMPACT, 0.2, 1));
+          continue;
+        }
+      }
       contacts.add(key);
       state.pos.x += best.nx * (best.pen + 0.001);
       state.pos.z += best.nz * (best.pen + 0.001);
@@ -1447,7 +1522,7 @@ RC.car = (function () {
       if (now - lastCrashReport <= CRASH_REPORT_GAP) continue;
       lastCrashReport = now;
       crashDamage(drivenRoot(), impact);
-      var damage = RC.buildingDamage, broken = !!(damage && damage.covers(wall.obj));
+      var damage = RC.buildingDamage, broken = !!(damage && !wall.inner && damage.covers(wall.obj));
       if (broken) {
         var touched = { x: best.x, z: best.z, nx: best.nx, nz: best.nz };
         var end = (best.x - me.x) * sn + (best.z - me.z) * cs < 0 ? -me.hz : me.hz;
@@ -1563,6 +1638,13 @@ RC.car = (function () {
     warmPuff.frustumCulled = false;
     warmPuff.position.y = -3;
     scene.add(warmPuff);
+    if (RC.effectsQuality) RC.effectsQuality.onChange(function (q) {
+      if (q.particles) return;
+      puffPool.forEach(function (puff) {
+        puff.visible = false;
+        puff.userData.life = 0;
+      });
+    });
   }
 
   function skidClear() {
@@ -1592,6 +1674,8 @@ RC.car = (function () {
   }
 
   function emitPuff(x, z) {
+    var fx = RC.effectsQuality;
+    if (fx && (!fx.particles || fx.particles < 2 && (puffThin = !puffThin))) return;
     var puff = puffPool[puffNext];
     puffNext = (puffNext + 1) % puffPool.length;
     puff.position.set(x, 0.12, z);
@@ -2706,10 +2790,10 @@ RC.car = (function () {
     try {
       appSt = (RC.app && typeof RC.app.getState === 'function') ? RC.app.getState() : null;
     } catch (e) {}
-    if (appSt === 'busted' || appSt === 'menu' || appSt === 'intro' || appSt === 'pause') {
+    if (appSt === 'dead' || appSt === 'busted' || appSt === 'menu' || appSt === 'intro' || appSt === 'pause') {
       resetHealth(null);
       clearDamageVisuals();
-      if (appSt === 'busted' && RC.garage && typeof RC.garage.resetDamage === 'function') {
+      if ((appSt === 'dead' || appSt === 'busted') && RC.garage && typeof RC.garage.resetDamage === 'function') {
         RC.garage.resetDamage();
       }
     }
@@ -2727,7 +2811,7 @@ RC.car = (function () {
     state.handbrake = false;
     state.contact = false;
     sideTurn = 0;
-    if (appSt === 'busted' || appSt === 'menu' || appSt === 'intro' || appSt === 'pause') {
+    if (appSt === 'dead' || appSt === 'busted' || appSt === 'menu' || appSt === 'intro' || appSt === 'pause') {
       RC.vehicleRoll.clear();
       offerRecovery(false);
       tyreCar = null;
@@ -2768,14 +2852,14 @@ RC.car = (function () {
    * One registry keyed by the car's root Object3D, so own, parked,
    * standing, roadblock and traffic cars all share one rule. Damage
    * comes from gunshot hits (weapons.js calls damage) and from hard
-   * collisions (the crash report below). At zero health the car catches
-   * fire through RC.carFirefx, burns BURN_TIME seconds, then explodes:
+   * collisions (the crash report below). A badly damaged car smokes. At
+   * zero health it catches fire through RC.carFirefx: thick smoke, then
+   * spreading flames, and after BURN_TIME seconds in all it explodes:
    * a burst plus a sound, and a burnt-out wreck that stays where it
-   * stood. Traffic wrecks stay solid until the player is far away. The driver
-   * rule: no driver visuals exist, and if his own car would explode
-   * while he is inside, he is forced out beside it first (the exit is
-   * refused only while the car still moves, and it is stopped here). */
-  var healthEntries = [];   /* { root, health, state, burnT, fire, burnt, vehicle } */
+   * stood. Traffic wrecks stay solid until the player is far away.
+   * A player still in the vehicle dies at the wreck. */
+  var healthEntries = [];   /* { root, health, state, burnT, fire, burnt, vehicle, smoke } */
+  var crackleT = 0, warning = null;
 
   function drivenRoot() {
     var ps = RC.player && RC.player.state;
@@ -2789,7 +2873,7 @@ RC.car = (function () {
     }
     if (!create || !root) return null;
     var e = { root: root, health: HEALTH_MAX, state: 'ok', burnT: 0,
-              fire: null, burnt: null, vehicle: null };
+              fire: null, burnt: null, vehicle: null, smoke: null };
     var vs = (RC.traffic && RC.traffic.vehicles) || [];
     for (var j = 0; j < vs.length; j++) {
       if (vs[j] && vs[j].mesh === root) { e.vehicle = vs[j]; break; }
@@ -2836,17 +2920,28 @@ RC.car = (function () {
     });
   }
 
+  /* a car-sized effect on e, or null where there are none to show */
+  function fireEffect(e, options) {
+    var fx = window.RC && RC.carFirefx;
+    var scene = healthScene();
+    if (!fx || typeof fx.ignite !== 'function' || !scene) return null;
+    var h = fx.ignite(e.root, options);
+    if (!h || !h.group) return null;
+    scene.add(h.group);
+    return h;
+  }
+
+  function stopSmoke(e) {
+    if (e.smoke && RC.carFirefx && RC.carFirefx.remove) RC.carFirefx.remove(e.smoke);
+    e.smoke = null;
+  }
+
   function startBurn(e) {
     e.state = 'burning';
     e.burnT = BURN_TIME;
     if (e.vehicle) e.vehicle.burning = true;
-    var fx = window.RC && RC.carFirefx;
-    var scene = healthScene();
-    if (fx && typeof fx.ignite === 'function' && scene) {
-      e.fire = fx.ignite(e.root, { size: 2 });
-      if (e.fire && e.fire.group) scene.add(e.fire.group);
-      else e.fire = null;
-    }
+    stopSmoke(e);
+    e.fire = fireEffect(e, { size: 2, spread: 0 });
   }
 
   function damageHealth(root, amount, chain) {
@@ -2857,6 +2952,8 @@ RC.car = (function () {
     if (e.health <= 0) {
       e.chain = chain || null;      /* who set it off, if a blast did */
       startBurn(e);
+    } else if (e.health <= SMOKING_AT && !e.smoke) {
+      e.smoke = fireEffect(e, { size: 2, spread: 0, thin: true });
     }
   }
 
@@ -2920,6 +3017,29 @@ RC.car = (function () {
   }
 
   function explodeEntry(e) {
+    var ps = RC.player && RC.player.state;
+    var occupied = ps && ps.car && ps.car.mesh === e.root &&
+      (ps.mode === 'driving' || ps.mode === 'passenger');
+    var position = e.root.getWorldPosition(new THREE.Vector3());
+    e.state = 'burnt';
+    window.dispatchEvent(new CustomEvent('rc:vehicle-destroyed', {
+      detail: { mesh: e.root, position: position.clone(), cause: 'explosion' }
+    }));
+    if (occupied) {
+      state.speed = 0;
+      ps.heading = state.heading;
+      RC.camera.setMode('chase');
+      e.root.visible = true;
+      RC.vehicleEntry.cancel();
+      if (RC.cheats && RC.cheats.invincible) {
+        var clear = RC.cheats.escape(position, state.heading, halfLength(e.root) + 1);
+        if (RC.arrest.active) RC.arrest.clear();
+        RC.player.exit(1, null, clear);
+        RC.audio.engine(0);
+      } else RC.app.die(position);
+      RC.audio.horn(false);
+      RC.audio.siren();
+    }
     var fx = window.RC && RC.carFirefx;
     var scene = healthScene();
     if (e.fire && fx && typeof fx.remove === 'function') { fx.remove(e.fire); e.fire = null; }
@@ -2934,7 +3054,6 @@ RC.car = (function () {
     if (RC.audio && typeof RC.audio.explosion === 'function') {
       RC.audio.explosion(healthDistance(e.root));
     }
-    e.state = 'burnt';
     if (e.vehicle) {
       /* retire the AI but keep its mesh as a solid wreck */
       if (RC.traffic && typeof RC.traffic.removeVehicle === 'function') {
@@ -2953,15 +3072,13 @@ RC.car = (function () {
       healthLightsOff(lightsRig);
     }
     if (RC.blast) {
-      RC.blast.detonate(e.root.getWorldPosition(new THREE.Vector3()),
+      RC.blast.detonate(position,
         { kind: 'car', source: e.root, chain: e.chain });
       e.chain = null;
     }
   }
 
   function updateHealth(dt) {
-    var ps = RC.player && RC.player.state;
-    var driven = drivenRoot();
     var fx = window.RC && RC.carFirefx;
     for (var i = healthEntries.length - 1; i >= 0; i--) {
       var e = healthEntries[i];
@@ -2969,24 +3086,76 @@ RC.car = (function () {
         /* a removed mesh must not boom or leave its effect behind */
         if (e.fire && fx && typeof fx.remove === 'function') fx.remove(e.fire);
         if (e.burnt && fx && typeof fx.remove === 'function') fx.remove(e.burnt);
+        stopSmoke(e);
         healthEntries.splice(i, 1);
         continue;
       }
       if (e.state === 'burning') {
         e.burnT -= dt;
-        if (e.burnT > 0) continue;
-        if (e.root === driven && ps && ps.mode === 'driving') {
-          /* occupied: stop the car and force him out before the boom */
-          state.speed = 0;
-          var out = true;
-          if (RC.player && typeof RC.player.exit === 'function') {
-            try { out = RC.player.exit(); } catch (err) { out = false; }
-          }
-          if (out === false) { e.burnT = 0.5; continue; }
+        if (e.burnT > 0) {
+          if (e.fire) e.fire.spread = flameSpread(e.burnT);
+          continue;
         }
         explodeEntry(e);
       }
     }
+    warnOfFire(dt);
+  }
+
+  function flameSpread(burnT) {
+    var alight = BURN_TIME - SMOKE_TIME - burnT;
+    return alight <= 0 ? 0 : Math.min(1, 0.2 + 0.8 * alight / SPREAD_TIME);
+  }
+
+  /* The words for him: in the car or beside it. They are no effect, so no
+     setting takes them away, and no view hides them. */
+  function warnOfFire(dt) {
+    var ps = RC.player && RC.player.state;
+    var playing = ps && RC.app && RC.app.getState && RC.app.getState() === 'play';
+    var inCar = playing && (ps.mode === 'driving' || ps.mode === 'passenger');
+    var own = inCar ? healthEntry(drivenRoot(), false) : null;
+    var text = '', urgent = false, nearest = null, far = Infinity;
+    healthEntries.forEach(function (e) {
+      if (e.state !== 'burning') return;
+      var d = healthDistance(e.root);
+      if (d < far) { far = d; nearest = e; }
+    });
+    if (own && own.state === 'burning') {
+      var touch = document.body && document.body.classList.contains('touch-ui');
+      text = (own.fire && own.fire.spread ? 'CAR ON FIRE' : 'SMOKE — THE CAR IS CATCHING FIRE') +
+        ' · GET OUT (' + (touch ? 'Exit' : 'F') + ')';
+      urgent = true;
+    } else if (playing && !inCar && far < NEAR_FIRE) {
+      text = 'GET CLEAR — IT WILL EXPLODE';
+      urgent = true;
+    } else if (own && own.state === 'ok' && own.health <= SMOKING_AT) {
+      text = 'Engine smoking — badly damaged';
+    }
+    showWarning(text, urgent);
+    crackleT -= dt;
+    if (crackleT > 0 || !playing || !nearest || !(nearest.fire && nearest.fire.spread)) return;
+    crackleT = (0.05 + Math.random() * 0.25) / nearest.fire.spread;
+    if (RC.audio && RC.audio.crackle) RC.audio.crackle(far);
+  }
+
+  function showWarning(text, urgent) {
+    if (!warning) {
+      if (!text || typeof document === 'undefined' || !document.body) return;
+      warning = document.createElement('div');
+      warning.id = 'car-fire-warning';
+      warning.setAttribute('role', 'alert');
+      warning.style.cssText = 'position:fixed;left:50%;top:24%;transform:translateX(-50%);' +
+        'z-index:12;pointer-events:none;box-sizing:border-box;width:max-content;max-width:62vw;' +
+        'padding:8px 14px;border-radius:10px;text-align:center;font:800 17px/1.25 system-ui,sans-serif;color:#fff';
+      document.body.appendChild(warning);
+    }
+    if (warning.textContent !== text) warning.textContent = text;
+    /* lower on an upright phone, under the speedometer and ammo */
+    var tall = window.innerHeight > window.innerWidth;
+    warning.style.top = tall ? '34%' : '24%';
+    warning.style.maxWidth = tall ? '66vw' : '62vw';
+    warning.style.display = text ? 'block' : 'none';
+    warning.style.background = urgent ? 'rgba(185,28,12,0.94)' : 'rgba(10,16,24,0.82)';
   }
 
   function resetHealth(onlyRoot) {
@@ -2998,6 +3167,7 @@ RC.car = (function () {
       if (onlyRoot && e.root !== onlyRoot) continue;
       if (e.fire && fx && typeof fx.remove === 'function') fx.remove(e.fire);
       if (e.burnt && fx && typeof fx.remove === 'function') fx.remove(e.burnt);
+      stopSmoke(e);
       e.fire = null;
       e.burnt = null;
       e.health = HEALTH_MAX;
@@ -3007,6 +3177,7 @@ RC.car = (function () {
       if (!onlyRoot && e.root !== root && !e.root.parent) healthEntries.splice(i, 1);
       if (onlyRoot) return;
     }
+    if (!onlyRoot) showWarning('', false);
   }
 
   /* Keep pressure, wheel speeds and steering with the driven vehicle.
@@ -3175,9 +3346,8 @@ RC.car = (function () {
         (hurt ? hurt.brake : 1)
     });
     if (hurt) {
-      /* what drags, drags hardest at speed: from rest the car can still crawl */
-      var resist = hurt.drag * Math.min(1, Math.abs(motion.speed) / 7) +
-        (Math.abs(motion.speed) > hurt.maxSpeed ? 4 : 0);
+      var resist = RC.models.wheelDamage.resistance(hurt, motion.speed,
+        motion.front.loadN, motion.rear.loadN);
       motion.speed -= Math.sign(motion.speed) * Math.min(Math.abs(motion.speed), resist * dt);
     }
     var yaw = motion.yaw;
@@ -3231,6 +3401,17 @@ RC.car = (function () {
       if (obstacles) {
         resolveVehicles(dt);
         if (sweep) resolveFixed(me, solids, contacts, sdt);
+        if (RC.vehicleBreach) {
+          me.x = state.pos.x;
+          me.z = state.pos.z;
+          me.heading = state.heading;
+          me.vx = -sinH * state.speed + cosH * latVel;
+          me.vz = -cosH * state.speed - sinH * latVel;
+          var past = RC.vehicleBreach.drive(me, 1 / me.invMass);
+          state.speed *= past;
+          latVel *= past;
+          me.vx = me.vz = 0;
+        }
         v = state.speed;
       }
     }
@@ -3348,9 +3529,11 @@ RC.car = (function () {
   }
 
   var api = {
+    paintedWindow: paintedWindow,
     init: init,
     reset: reset,
     update: update,
+    hideFireWarning: function () { showWarning('', false); },
     health: {
       max: HEALTH_MAX,
       of: healthOf,

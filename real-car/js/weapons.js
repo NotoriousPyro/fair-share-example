@@ -45,32 +45,10 @@
  * should sit at ground level so the fall pivots at the feet.
  *
  * Crimes: every shot and every confirmed person hit is reported to the
- * police module as an event — RC.police.report(event, payload) when that
- * exists (the police module then applies the star rules itself), with
- * payload { victim, witnessesNear, witnessCount, policeNear, x, z }.
- * The hit is resolved before the reports so the payload is honest:
- * victim is the hit person's userData.victimType (default 'pedestrian';
- * the join tags officers 'officer'; null when the shot hit no person),
- * witnessesNear / witnessCount count tagged persons within the shooting
- * trigger's witnessRadiusM of the shot origin EXCLUDING the victim root
- * (the victim never counts as their own witness), policeNear counts
- * tagged officers within the same radius, also excluding the victim,
- * x/z is the shot origin. Each shot arrives as its own 'shooting' event
- * so the police module can count continued shooting itself. Against the
- * merged skeleton without report(), the module falls back to one
- * RC.police.addStars(1) per event whose condition holds, applying the
- * wanted-level rules as far as a stateless fallback can: an officer
- * victim or police near is INSTANT wanted (a star at once, no
- * witnesses needed); otherwise a star only per the RC.data.police
- * trigger on the honest counts — a gun fired with witnesses near, or
- * harm to a person when someone other than the victim witnesses it. A
- * lone pedestrian victim (no other witnesses, no police near) raises
- * NO immediate star; wanted then rises only if the player lingers near
- * the area or keeps shooting, which a stateless fallback cannot track
- * — that escalation belongs to the police module's report(), not to
- * this fallback. Events are only reported when the trigger exists in
- * RC.data.police.triggers; without RC.data.police or RC.police loaded,
- * all reporting is a silent no-op. This module never edits the data.
+ * police module as an event. The shot describes the actual origin and
+ * whether it struck a person. Dispatch checks who could see the shooter.
+ * The separate personHarm event carries the victim type and nearby
+ * witness counts for the serious assault rules, excluding the victim.
  *
  * Sound: the gunshot is the packed sample RC.assets.sounds.gunshot
  * (base64, MIME in RC.assets.soundTypes), decoded on the AudioContext
@@ -158,6 +136,7 @@ RC.weapons = (function () {
   var lastFireAt = -1e9;
   var prevFireDown = false;
   var fireLatched = false;    /* keydown latch: presses between frames */
+  var triggerAt = null;       /* automatic fire: a held mouse or Fire button */
   var fireHoldUntilRelease = false; /* a press that closed a card is not a shot */
   var downInfo = null;
   var aimHeld = false;      /* desktop: right mouse held on the road view */
@@ -351,47 +330,26 @@ RC.weapons = (function () {
       witnessCount: count,
       policeNear: officers > 0,
       x: Math.round(origin.x * 100) / 100,
+      y: origin.y,
       z: Math.round(origin.z * 100) / 100
     };
   }
 
-  /* Report one crime event. With RC.police.report present, the police
-     module applies the star rules itself and gets the full payload.
-     Against the merged skeleton without report(), the fallback raises
-     one star per event whose condition holds, with the wanted-level
-     rules applied as far as a stateless fallback can: an officer
-     victim or police near is instant wanted; otherwise the data
-     trigger decides on the honest (victim-excluded) counts, and harm
-     to a person stars only when someone other than the victim
-     witnesses it — a lone pedestrian victim raises nothing here. */
   function reportEvent(event, payload) {
     state.lastReport = { event: event, payload: payload };
-    if (RC.police && typeof RC.police.report === 'function') {
-      RC.police.report(event, payload);
-      return true;
-    }
-    var t = trigger(event);
-    if (!t) return false;
-    var th = t.threshold || {};
-    var instant = payload.victim === 'officer' || payload.policeNear;
-    var witnessed = payload.witnessCount > 0;
-    var ok = instant || (event === 'shooting'
-      ? !!(th.witnessesNear && witnessed)
-      : !!(event === 'personHarm' && th.confirmedHit && witnessed));
-    if (!ok) return false;
-    if (RC.police && typeof RC.police.addStars === 'function') {
-      RC.police.addStars(1);
-      return true;
-    }
-    return false;
+    return !!(RC.police && RC.police.report(event, payload));
   }
 
   function reportShooting(origin, victimRoot) {
     if (!trigger('shooting')) return { witnesses: 0, star: false };
-    var payload = contextPayload(origin, victimRoot || null);
-    state.lastWitnesses = payload.witnessCount;
-    var reported = reportEvent('shooting', payload);
-    return { witnesses: payload.witnessCount, star: reported };
+    var previous = RC.crimeReports.latest;
+    var reported = reportEvent('shooting', {
+      victim: victimRoot ? victimRoot.userData.victimType || 'pedestrian' : null,
+      x: origin.x, y: origin.y, z: origin.z
+    });
+    var evidence = RC.crimeReports.latest;
+    state.lastWitnesses = evidence && evidence !== previous && evidence.seat ? 1 : 0;
+    return { witnesses: state.lastWitnesses, star: reported };
   }
 
   function reportPersonHarm(root, origin) {
@@ -510,6 +468,7 @@ RC.weapons = (function () {
   // Read the bone influences at the actual contact on the posed triangle.
   // The head shares the spine bone, so locate the neck in spine space.
   function playerShotHarm(origin, hit) {
+    if (RC.cheats && RC.cheats.invincible) return;
     var rig = RC.player.body.rig, mesh = rig.body, face = hit.face;
     var attrs = mesh.geometry.attributes, scores = {}, region = 'torso';
     var point = mesh.worldToLocal(hit.point.clone()), joint = rig.spine, strongest = 0;
@@ -617,14 +576,22 @@ RC.weapons = (function () {
     return false;
   }
 
-  function playGunshot() {
+  /* rate and loud: the other guns speak the same sample higher or lower */
+  function playGunshot(rate, loud) {
     var out = audioOut();
     if (!out) return;
     if (!gunBuffer || gunContext !== out.ctx) { decodeGunshot(); return; }
     if (out.ctx.state === 'suspended' && out.ctx.resume) out.ctx.resume();
     var src = out.ctx.createBufferSource();
     src.buffer = gunBuffer;
-    src.connect(out.master);  /* through the synth master: mute applies */
+    var to = out.master;      /* through the synth master: mute applies */
+    if (rate) {
+      src.playbackRate.value = rate;
+      to = out.ctx.createGain();
+      to.gain.value = loud;
+      to.connect(out.master);
+    }
+    src.connect(to);
     src.start(0);
   }
 
@@ -782,6 +749,10 @@ RC.weapons = (function () {
       try { RC.audio.crash(0.4 + 0.6 * intensity); } catch (e) {}
     }
     var ps = RC.player && RC.player.state;
+    /* a wound is a shot, the rest a blast; a car's body takes most of one */
+    if (RC.satnavHealth) {
+      RC.satnavHealth.hurt(intensity * (wound ? 25 : ps && ps.mode === 'driving' ? 35 : 110));
+    }
     if (!ps || ps.mode !== 'foot' || !ps.pos || !scene) return;
     /* On foot the figure is visible: blood at the wound, spray and a
        ground pool, the same effect kinds person hits use. */
@@ -828,6 +799,7 @@ RC.weapons = (function () {
   }
 
   function playerBlastHarm(distance, centre, reach) {
+    if (RC.cheats && RC.cheats.invincible) return;
     if (!(distance >= 0) || distance >= reach) return;
     var force = 1 - distance / reach;
     var from = onFootState() && centre;
@@ -965,13 +937,15 @@ RC.weapons = (function () {
     reloadLatched = false;
     prevReloadDown = actionDown('reload');
     downInfo = null;
+    triggerAt = null;
     fireLatched = false;
     fireHoldUntilRelease = fireKeyDown();
     if (!keepAim) aimHeld = aimToggle = false;
   }
 
-  function cancelFire() {
-    clearActions();
+  /* keepAim: the wheel opens over a held aim, which keeps the mouse */
+  function cancelFire(keepAim) {
+    clearActions(keepAim === true);
     syncButton();
   }
 
@@ -1052,8 +1026,18 @@ RC.weapons = (function () {
       if ((pressed & 1) && e.target === canvas &&
           !(RC.camera && RC.camera.takingPress && RC.camera.takingPress())) {
         downInfo = { id: e.pointerId, x: e.clientX, y: e.clientY, t: nowMs() };
+        /* automatic fire goes while the mouse button is down, not on release */
+        var long = longGun(), box = canvas.getBoundingClientRect();
+        if (long && long.auto && e.pointerType === 'mouse' && box.width && !cardUp()) {
+          downInfo = null;
+          triggerAt = mouseLocked() ? { x: 0, y: 0 } : {
+            x: (e.clientX - box.left) / box.width * 2 - 1,
+            y: -((e.clientY - box.top) / box.height) * 2 + 1 };
+          fireInput(triggerAt.x, triggerAt.y);
+        }
       }
       if (released & 1) {
+        triggerAt = null;
         var d = downInfo;
         downInfo = null;
         if (!d || d.id !== e.pointerId || e.target !== canvas) return;
@@ -1189,7 +1173,16 @@ RC.weapons = (function () {
       '%;z-index:12;background:rgba(10,12,16,0.72);color:#f2f2ee;border:1px solid ' +
       'rgba(255,255,255,0.25);border-radius:10px;font:bold 16px sans-serif;' +
       'touch-action:manipulation;display:none;';
-    tapAction(fireBtn, function () { fireInput(); });
+    var held = false;
+    fireBtn.addEventListener('pointerdown', function () {
+      var long = longGun();
+      held = !!(long && long.auto && canAct());
+      if (held) { triggerAt = {}; fireInput(); }
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (type) {
+      fireBtn.addEventListener(type, function () { triggerAt = null; });
+    });
+    tapAction(fireBtn, function () { if (!held) fireInput(); held = false; });
     document.body.appendChild(fireBtn);
   }
 
@@ -1246,7 +1239,7 @@ RC.weapons = (function () {
       fireBtn.style.height = (r.h * 100) + '%';
     }
     var show = allowed && state.equipped && isTouchDevice();
-    var label = combat.unarmed ? 'Punch' : 'Fire';
+    var label = combat.unarmed ? 'Punch' : HEAVY[combat.heavy] ? HEAVY[combat.heavy].verb : 'Fire';
     if (fireBtn.textContent !== label) fireBtn.textContent = label;
     fireBtn.style.display = show ? 'block' : 'none';
     /* Aim button: phone, on foot only (aim exists on foot), same play
@@ -1286,8 +1279,59 @@ RC.weapons = (function () {
     };
   }
 
+  /* ---- the pistol on the ground, after he has given up ---- */
+
+  var PICKUP_REACH = 1.3, fallen = null;
+
+  /* from where his hand let go of it, to lie flat at `floor` */
+  function drop(at, quaternion, floor) {
+    undrop();
+    var mesh = RC.models.pistol(null, true);
+    mesh.name = 'dropped-pistol';
+    mesh.userData.showHand(false);
+    mesh.traverse(function (o) { o.userData.weaponEffect = true; });
+    mesh.position.copy(at);
+    mesh.quaternion.copy(quaternion);
+    RC.core.scene.add(mesh);
+    fallen = { mesh: mesh, floor: floor + 0.025, fall: 0,
+      flat: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, RC.player.state.heading, Math.PI / 2, 'YXZ')) };
+    state.dropped = true;
+    cancelFire();
+    RC.jobs.say('Pistol on the ground \u00b7 to pick it up, stand by it and ' +
+      (isTouchDevice() ? 'tap the weapon button' : 'press 2'));
+  }
+
+  function settle(dt) {
+    if (!fallen) return;
+    var p = fallen.mesh.position;
+    if (p.y <= fallen.floor) return;
+    fallen.fall += 9.81 * dt;
+    p.y = Math.max(fallen.floor, p.y - fallen.fall * dt);
+    fallen.mesh.quaternion.rotateTowards(fallen.flat, 9 * dt);
+    if (p.y === fallen.floor) fallen.mesh.quaternion.copy(fallen.flat);
+  }
+
+  function inReach() {
+    var ps = RC.player.state;
+    return !!fallen && ps.mode === 'foot' && !RC.arrest.active &&
+      Math.hypot(fallen.mesh.position.x - ps.pos.x, fallen.mesh.position.z - ps.pos.z) < PICKUP_REACH;
+  }
+
+  function undrop() {
+    if (fallen && fallen.mesh.parent) fallen.mesh.parent.remove(fallen.mesh);
+    fallen = null;
+    state.dropped = false;
+  }
+
+  function pickUp() {
+    if (!inReach()) return false;
+    undrop();
+    return true;
+  }
+
   /* The fine of an arrest: takes no more than the wallet holds. */
   function payFine() {
+    undrop();                    /* taken in, and handed back with the rest */
     var fine = RC.data.police.bustedFine;
     var paid = Math.min(RC.save.wallet(), fine);
     return { fine: fine, paid: RC.save.spendWallet(paid) ? paid : 0 };
@@ -1296,7 +1340,10 @@ RC.weapons = (function () {
   /* A respawn: a loaded pistol and at least the starting reserve. More
      than that stays his, and nothing adds up over several respawns. */
   function restock() {
+    undrop();
     var kept = ammo ? ammo.reserve : 0;
+    emptyHeavy();                /* the police keep the heavy things */
+    if (RC.warhead) RC.warhead.recover();
     ammo = null;                 /* drops a reload cut short by the arrest */
     initAmmo();
     ammo.reserve = Math.max(ammo.reserve, kept);
@@ -1305,7 +1352,14 @@ RC.weapons = (function () {
     syncButton();
   }
 
-  function ammoState() {
+  /* of the gun in his hands; 'pistol' asks for that one whatever he holds */
+  function ammoState(of) {
+    var long = of !== 'pistol' && longGun();
+    if (long) {
+      var s = RC.extraWeapons.ammo(combat.heavy);
+      return { mag: s.mag, magSize: s.magSize, reserve: s.reserve, reserveCap: s.reserveCap,
+        reloading: s.reloading, reloadRemaining: s.reloading ? Math.max(0, s.t) : 0 };
+    }
     var d = ammoData() || {};
     return {
       mag: ammo ? ammo.mag : 0,
@@ -1420,7 +1474,29 @@ RC.weapons = (function () {
     }
   }
 
+  /* the shotgun, SMG or rifle in his hands, or none */
+  function longGun() {
+    var G = RC.extraWeapons;
+    return (G && G.GUNS[combat.heavy]) || null;
+  }
+
+  function longSound(id) {
+    if (id === 'smg') { playGunshot(1.55, 0.6); return; }
+    if (id === 'shotgun') {
+      playGunshot(0.62, 1.2);
+      noise(0.45, 2200, 120, 0.8);
+      setTimeout(function () { noise(0.07, 1500, 900, 0.35); }, 330);    /* the pump */
+      setTimeout(function () { noise(0.07, 1100, 2000, 0.35); }, 500);
+      return;
+    }
+    playGunshot(0.8, 1.2);
+    noise(0.9, 6000, 250, 0.45);
+    setTimeout(function () { noise(0.06, 2500, 2500, 0.3); }, 700);      /* the bolt */
+  }
+
   function startReload() {
+    if (longGun()) return RC.extraWeapons.reload(combat.heavy);
+    if (combat.heavy || state.dropped) return false;
     var d = ammoData() || {};
     if (!ammo || ammo.reloading) return false;
     var size = typeof d.magSize === 'number' ? d.magSize : 12;
@@ -1468,13 +1544,319 @@ RC.weapons = (function () {
     return !!(card && card.style.display !== 'none');
   }
 
+  /* ---- launcher, grenades, TNT ----
+   * Found lying by the road where he starts; each goes off through RC.blast.
+   * speed m/s as it leaves him, up m/s added to a throw, fuse s, wait ms. */
+  var HEAVY = {
+    launcher: { blast: 'rocket', give: 2, cap: 6, speed: 45, up: 0, fuse: 3, wait: 1500, verb: 'Launch' },
+    grenade: { blast: 'grenade', give: 3, cap: 8, speed: 15, up: 3.5, fuse: 2.5, wait: 900, verb: 'Throw' },
+    tnt: { blast: 'tnt', give: 1, cap: 4, speed: 7, up: 2.5, fuse: 5, wait: 1200, verb: 'Throw' },
+    /* only from the bunker vault, and not thrown: js/warhead.js */
+    warhead: { verb: 'Arm' }
+  };
+  var carried = { launcher: 0, grenade: 0, tnt: 0 };
+  var flying = [], trail = [], stands = [], held = {}, heavyAt = -1e9, trailLook = null;
+
+  /* Inventory modules register their actual stock/refill operation here. */
+  var inventoryGrants = Object.create(null);
+
+  function registerInventoryItem(id, grant) {
+    inventoryGrants[id] = grant;
+  }
+
+  registerInventoryItem('pistol', function () {
+    initAmmo();
+    var data = ammoData() || {};
+    ammo.mag = typeof data.magSize === 'number' ? data.magSize : 12;
+    ammo.reserve = typeof data.reserveCap === 'number' ? data.reserveCap : 60;
+    ammo.reloading = false;
+    ammo.reloadT = 0;
+    state.equipped = true;
+  });
+
+  Object.keys(HEAVY).forEach(function (kind) {
+    if (kind === 'warhead') return;
+    registerInventoryItem(kind, function () { carried[kind] = HEAVY[kind].cap; found[kind] = true; });
+  });
+
+  function grantAll() {
+    Object.keys(inventoryGrants).forEach(function (id) { inventoryGrants[id](); });
+    syncButton();
+  }
+
+  function carriedOf(kind) {
+    if (RC.extraWeapons && RC.extraWeapons.GUNS[kind]) return RC.extraWeapons.owned(kind) ? 1 : 0;
+    return carried[kind] || 0;
+  }
+  var found = {};                  /* picked up at least once this time */
+
+  /* a burst of filtered noise, or a beep, on the game's own output */
+  function noise(seconds, from, to, loud) {
+    var out = audioOut();
+    if (!out) return;
+    var c = out.ctx, data = c.createBuffer(1, Math.ceil(c.sampleRate * seconds), c.sampleRate);
+    var d = data.getChannelData(0);
+    for (var i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+    var src = c.createBufferSource(), low = c.createBiquadFilter(), gain = c.createGain();
+    src.buffer = data;
+    low.type = 'lowpass';
+    low.frequency.setValueAtTime(from, c.currentTime);
+    low.frequency.exponentialRampToValueAtTime(to, c.currentTime + seconds);
+    gain.gain.value = loud;
+    src.connect(low).connect(gain).connect(out.master);
+    src.start();
+  }
+  function beep() {
+    var out = audioOut();
+    if (!out) return;
+    var c = out.ctx, osc = c.createOscillator(), gain = c.createGain();
+    osc.frequency.value = 1900;
+    gain.gain.setValueAtTime(0.12, c.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.09);
+    osc.connect(gain).connect(out.master);
+    osc.start();
+    osc.stop(c.currentTime + 0.1);
+  }
+
+  function puff(at, size, life, grey) {
+    if (!trailLook) trailLook = sparkTexture();
+    var s = new THREE.Sprite(new THREE.SpriteMaterial({ map: trailLook, color: grey,
+      transparent: true, depthWrite: false }));
+    s.position.copy(at);
+    s.scale.setScalar(size);
+    s.userData.weaponEffect = true;
+    scene.add(s);
+    trail.push({ mesh: s, t: life, life: life, size: size });
+  }
+
+  function rocketMesh() {
+    var group = new THREE.Group();
+    var body = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.42, 10),
+      new THREE.MeshStandardMaterial({ color: 0x56603a, roughness: 0.6 }));
+    body.rotation.x = -Math.PI / 2;
+    var head = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.18, 10),
+      new THREE.MeshStandardMaterial({ color: 0x373f27, roughness: 0.6 }));
+    head.rotation.x = -Math.PI / 2;
+    head.position.z = -0.3;
+    group.add(body, head);
+    return group;
+  }
+
+  /* what the picture leaves out behind him stops no shot */
+  function pastCut(camera) {
+    if (camera.near > 0.1) ray.ray.origin.addScaledVector(ray.ray.direction, camera.near);
+  }
+
+  function giveWarhead() {
+    carried.warhead = 1;
+    combat.select('warhead');
+    syncButton();
+  }
+
+  function takeWarhead() {
+    carried.warhead = 0;
+    if (combat.heavy === 'warhead') combat.holster();
+    syncButton();
+  }
+
+  function launch(x, y) {
+    var kind = combat.heavy, k = HEAVY[kind];
+    if (kind === 'warhead') return RC.warhead.use();
+    if (!carried[kind]) return { fired: false, reason: 'empty' };
+    var t = nowMs();
+    if (t - heavyAt < k.wait) return { fired: false, reason: 'cooldown' };
+    if (!camera || !scene) discover();
+    if (!camera || !scene) return { fired: false, reason: 'no-camera-or-scene' };
+    var gun = gunPose(), from = gun.pos.clone(), dir = gun.dir.clone().normalize();
+    var ps = RC.player.state;
+    from.set(ps.pos.x, from.y + (kind === 'launcher' ? 0.15 : 0.35), ps.pos.z).addScaledVector(dir, 0.55);
+    /* aimed, or clicked on: it goes for what is under the sights */
+    if (state.aiming || typeof x === 'number') {
+      camera.updateMatrixWorld();
+      if (!ray) ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(x || 0, y || 0), camera);
+      pastCut(camera);
+      ray.far = 120;
+      var hit = firstImpact(ray);
+      var at = hit ? hit.point.clone() : ray.ray.at(60, new THREE.Vector3());
+      ray.far = Infinity;
+      dir = at.sub(from).normalize();
+    }
+    var mesh = kind === 'launcher' ? rocketMesh() : RC.models.heavyWeapons.make(kind);
+    mesh.position.copy(from);
+    mesh.lookAt(from.clone().sub(dir));
+    mesh.traverse(function (o) { o.userData.weaponEffect = true; });
+    scene.add(mesh);
+    var speed = dir.multiplyScalar(k.speed);
+    speed.y += k.up;
+    flying.push({ kind: kind, mesh: mesh, v: speed, t: k.fuse, dot: 0, beep: 0 });
+    if (!(RC.cheats && RC.cheats.infiniteAmmo)) carried[kind]--;
+    heavyAt = lastFireAt = t;
+    if (kind === 'launcher') noise(0.7, 5000, 250, 0.7);
+    else noise(0.22, 900, 2600, 0.25);
+    var report = reportShooting(from, null);
+    if (!carried[kind]) combat.holster();
+    syncButton();
+    return { fired: true, reason: 'ok', witnesses: report.witnesses, star: report.star };
+  }
+
+  /* One short step of a thing in the air: what it meets on the way. */
+  function meets(from, step) {
+    var length = step.length();
+    if (length < 1e-4) return null;
+    ray.set(from, step.clone().divideScalar(length));
+    ray.camera = camera;
+    ray.far = length + 0.05;
+    var hit = firstImpact(ray);
+    ray.far = Infinity;
+    return hit || null;
+  }
+
+  function burst(f, at) {
+    scene.remove(f.mesh);
+    if (RC.blast) RC.blast.detonate(at, { kind: HEAVY[f.kind].blast, owner: 'player' });
+  }
+
+  function updateHeavy(dt) {
+    if (!ray) ray = new THREE.Raycaster();
+    for (var i = flying.length - 1; i >= 0; i--) {
+      var f = flying[i], p = f.mesh.position, rocket = f.kind === 'launcher';
+      var time = Math.min(dt, 0.1), over = false;
+      if (!rocket) f.v.y -= 9.81 * time;
+      var step = f.v.clone().multiplyScalar(time);
+      var hit = step.lengthSq() > 1e-5 && meets(p, step);
+      var ground = RC.car.groundHeight(p.x + step.x, p.z + step.z) + (f.kind === 'tnt' ? 0.05 : 0.06);
+      if (rocket) {
+        if (hit) { p.copy(hit.point).addScaledVector(f.v, -0.2 / HEAVY.launcher.speed); over = true; }
+        else { p.add(step); over = p.y < ground; }
+      } else {
+        if (hit && hit.face) {
+          /* it comes off the wall with little left */
+          var n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+          if (n.dot(f.v) > 0) n.negate();
+          f.v.reflect(n).multiplyScalar(0.35);
+        } else p.add(step);
+        if (p.y < ground) {
+          p.y = ground;
+          f.v.y = f.v.y < -1.5 ? -f.v.y * 0.3 : 0;
+          var drag = Math.max(0, 1 - 6 * time);
+          f.v.x *= drag;
+          f.v.z *= drag;
+        }
+        if (f.v.lengthSq() > 1) f.mesh.rotation.x += 9 * time;
+        else f.mesh.rotation.x = 0;
+      }
+      f.dot -= dt;
+      if (f.dot <= 0 && f.v.lengthSq() > 4) {
+        f.dot = rocket ? 0.015 : 0.05;
+        puff(p, rocket ? 0.45 : 0.09, rocket ? 0.8 : 0.35, rocket ? 0xc9c6c0 : 0xe8e4d8);
+      }
+      if (f.kind === 'tnt') {
+        f.beep -= dt;
+        if (f.beep <= 0) { beep(); f.beep = Math.max(0.15, f.t / 6); puff(p.clone().setY(p.y + 0.22), 0.22, 0.1, 0xff4a2a); }
+      }
+      f.t -= dt;
+      if (over || f.t <= 0) {
+        flying.splice(i, 1);
+        burst(f, p);
+      }
+    }
+    for (var j = trail.length - 1; j >= 0; j--) {
+      var s = trail[j];
+      s.t -= dt;
+      s.mesh.material.opacity = 0.8 * Math.max(0, s.t / s.life);
+      s.mesh.scale.setScalar(s.size * (2 - s.t / s.life));
+      if (s.t <= 0) {
+        scene.remove(s.mesh);
+        s.mesh.material.dispose();
+        trail.splice(j, 1);
+      }
+    }
+    var ps = RC.player.state;
+    stands.forEach(function (s) {
+      if (s.wait > 0) {
+        s.wait -= dt;
+        if (s.wait <= 0) s.mesh.visible = true;
+        return;
+      }
+      var k = HEAVY[s.kind];
+      if (ps.mode !== 'foot' || RC.player.down || carried[s.kind] >= k.cap ||
+          Math.abs(ps.pos.y - s.mesh.position.y) > 1.5 ||
+          Math.hypot(ps.pos.x - s.mesh.position.x, ps.pos.z - s.mesh.position.z) > 1.3) return;
+      carried[s.kind] = Math.min(k.cap, carried[s.kind] + k.give);
+      found[s.kind] = true;
+      s.wait = 60;
+      s.mesh.visible = false;
+      clickSound();
+    });
+    if (stands.length && RC.launcherGuide) RC.launcherGuide.update(dt, stands[0].mesh, carried.launcher);
+  }
+
+  /* on the pavement right of where he starts, a few steps apart */
+  function buildStands() {
+    if (stands.length || !scene || !RC.models.heavyWeapons) return;
+    var car = RC.car.state, fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
+    ['launcher', 'grenade', 'tnt'].forEach(function (kind, i) {
+      var mesh = RC.models.heavyWeapons.pickup(kind);
+      var x = car.pos.x - fz * 6 + fx * (3 + i * 3), z = car.pos.z + fx * 6 + fz * (3 + i * 3);
+      mesh.position.set(x, RC.car.groundHeight(x, z), z);
+      scene.add(mesh);
+      stands.push({ kind: kind, mesh: mesh, wait: 0 });
+    });
+  }
+
+  function emptyHeavy() {
+    if (RC.extraWeapons) RC.extraWeapons.empty();
+    flying.forEach(function (f) { scene.remove(f.mesh); });
+    flying = [];
+    trail.forEach(function (s) { scene.remove(s.mesh); s.mesh.material.dispose(); });
+    trail = [];
+    carried = { launcher: 0, grenade: 0, tnt: 0 };
+    found = {};
+    stands.forEach(function (s) { s.wait = 0; s.mesh.visible = true; });
+    heavyAt = -1e9;
+    combat.holster();
+  }
+
+  /* player.js, after the walk: the thing in his hands, or nothing */
+  function poseHeavy(body) {
+    var kind = body && combat.heavy, age = nowMs() - heavyAt;
+    Object.keys(held).forEach(function (k) { held[k].visible = false; });
+    gunInHand = null;
+    var G = RC.extraWeapons;
+    if (G) G.pose(null, null);
+    if (kind && longGun()) { poseLong(body, kind); return true; }
+    if (!kind || !RC.models.heavyWeapons) return false;
+    var prop = held[kind] || (held[kind] = RC.models.heavyWeapons.make(kind));
+    prop.userData.ownPlayer = true;
+    /* a thrown one has left the hand for a moment */
+    prop.visible = kind === 'launcher' || age > 500;
+    RC.models.heavyWeapons.hold(body, prop, kind === 'launcher' || state.aiming || age < 450, 1);
+    return true;
+  }
+
+  /* Up to the shoulder to aim and to shoot, low while reloading. */
+  var gunInHand = null;
+  function poseLong(body, id) {
+    var age = nowMs() - lastFireAt, aim = null;
+    if (!RC.extraWeapons.ammo(id).reloading && (state.aiming || age < 700)) {
+      aim = state.aiming ? RC.camera.aimRotation() : body.figure.getWorldQuaternion(new THREE.Quaternion());
+      var kick = Math.max(0, 1 - Math.abs(age - 40) / 140) * (id === 'smg' ? 0.025 : 0.09);
+      aim.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), kick));
+    }
+    gunInHand = RC.extraWeapons.pose(body, id, aim);
+    /* through the scope he sees the road, not his own rifle */
+    if (state.aiming && RC.extraWeapons.GUNS[id].scope) gunInHand.visible = false;
+  }
+
   /* Trigger routing: while aiming, every trigger (fire key, click,
      phone Fire button) shoots through the reticle at the screen
      center; outside aim the old routes stay — the gun line for keys,
      the tapped point for pointer shots. */
   function fireInput(x, y) {
-    if (!canAct()) return false;
+    if (!canAct() || RC.weaponWheel && RC.weaponWheel.isOpen) return false;
     if (combat.unarmed) return combat.attack('punch');
+    if (combat.heavy && !longGun()) return launch(state.aiming ? 0 : x, state.aiming ? 0 : y);
     if (state.aiming) return fire(0, 0);
     if (typeof x === 'number') return fire(x, y);
     return fire();
@@ -1495,31 +1877,43 @@ RC.weapons = (function () {
     return reach.center.distanceTo(cast.ray.origin) - reach.radius > cast.far;
   }
 
+  var keepSolids = false, solidsKept = null;
+
   /* Everything a shot can meet is chosen before the ray is cast: testing
      his own skin and the road paint, only to drop the hit, cost most of
      the frame. */
   function firstImpact(cast) {
+    /* the pellets of one shot share what the first one gathered */
+    if (keepSolids && solidsKept) return cast.intersectObjects(solidsKept, false)[0];
     var solids = [];
     (function gather(o) {
       if (o.userData.ownPlayer) return;
       if (!o.userData.weaponEffect && !NO_STOP.test(o.name) && !outOfReach(o, cast)) solids.push(o);
       for (var i = 0; i < o.children.length; i++) gather(o.children[i]);
     })(scene);
+    if (keepSolids) solidsKept = solids;
     return cast.intersectObjects(solids, false)[0];
   }
 
   function fire(x, y) {
     if (!state.equipped || combat.unarmed || !canAct()) return { fired: false, reason: 'not-equipped' };
     if (cardUp()) return { fired: false, reason: 'card-up' };
+    /* it lies on the road: nothing to shoot with from a car either */
+    if (state.dropped && !combat.heavy) return { fired: false, reason: 'dropped' };
     if (RC.player && RC.player.down) return { fired: false, reason: 'down' };
+    var long = longGun(), kind = long ? combat.heavy : null;
+    if (combat.heavy && !long) return launch(x, y);
+    var rounds = long ? RC.extraWeapons.ammo(kind) : ammo;
     var t = nowMs();
-    if (t - lastFireAt < FIRE_INTERVAL_MS) {
+    if (t - lastFireAt < (long ? long.interval : FIRE_INTERVAL_MS)) {
       return { fired: false, reason: 'cooldown' };
     }
-    if (ammo && ammo.reloading) {
+    /* shells go in one by one: what is in can be fired at once */
+    if (long && long.shells && rounds.mag > 0) rounds.reloading = false;
+    if (rounds && rounds.reloading) {
       return { fired: false, reason: 'reloading' };
     }
-    if (ammo && ammo.mag <= 0) {
+    if (rounds && rounds.mag <= 0 && !(RC.cheats && RC.cheats.infiniteAmmo)) {
       clickSound();  /* empty magazine: click, no shot */
       return { fired: false, reason: 'empty' };
     }
@@ -1530,11 +1924,12 @@ RC.weapons = (function () {
        before triggerFlash reads its world position. */
     if (RC.player && RC.player.syncPistolPose) RC.player.syncPistolPose();
     state.shotsFired++;
-    if (ammo) ammo.mag--;
+    if (rounds && !(RC.cheats && RC.cheats.infiniteAmmo)) rounds.mag--;
 
     camera.updateMatrixWorld();
     if (!ray) ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(x || 0, y || 0), camera);
+    pastCut(camera);
     var gun = typeof x === 'number' ? null : gunPose();
     /* no aim assist: the shot flies straight along the aim line */
     if (gun) ray.ray.set(gun.pos, gun.dir);
@@ -1542,13 +1937,96 @@ RC.weapons = (function () {
     var dir = ray.ray.direction;
 
     triggerFlash();
-    playGunshot();
+    if (long) longSound(kind);
+    else playGunshot();
 
-    /* Resolve the hit before the crime reports: the victim root must
-       be known so it can be excluded from the witness counts. */
-    var impact = firstImpact(ray);
     var pose = onFootState() && RC.player.crouch();
-    var held = (state.aiming || pose && pose.active) && RC.player.heldPistol;
+    var held = (state.aiming || long || pose && pose.active) && RC.player.heldPistol;
+    var from = ray.ray.origin.clone(), aim = ray.ray.direction.clone();
+    var right = new THREE.Vector3().crossVectors(aim, camera.up).normalize();
+    var up = new THREE.Vector3().crossVectors(right, aim);
+    var cone = long ? (state.aiming ? long.aimed : long.hip) : 0;
+    var range = long ? long.range : Infinity;
+    var shooter = RC.player.state.pos;
+    var shotAt = held ? held.userData.muzzle.getWorldPosition(new THREE.Vector3()) :
+      new THREE.Vector3(shooter.x, shooter.y + 1.3 + RC.homes.height(), shooter.z);
+
+    /* each pellet flies by itself; the pistol and the rest have one */
+    var shots = [], victimRoot = null, pellets = long ? long.pellets : 1;
+    if (pellets > 1) solidsKept = null, keepSolids = true;
+    for (var n = 0; n < pellets; n++) {
+      var dir = aim.clone();
+      if (cone) {
+        var off = cone * Math.sqrt(Math.random()), turn = Math.random() * 2 * Math.PI;
+        dir.addScaledVector(right, off * Math.cos(turn)).addScaledVector(up, off * Math.sin(turn)).normalize();
+      }
+      ray.ray.set(from, dir);
+      var shot1 = trace(held, pose, range);
+      shots.push(shot1);
+      if (!victimRoot && shot1.hit && shot1.hit.tag.kind === 'person') victimRoot = shot1.hit.tag.root;
+    }
+    keepSolids = false;
+    solidsKept = null;
+
+    if (RC.crewThreats) {
+      /* Include an untagged stop (walls, terrain). Only a clear ray
+         continues beyond the map. */
+      var first = shots[0];
+      RC.crewThreats.record(RC.player, first.origin,
+        first.impact ? first.impact.point : first.ray.at(2000, new THREE.Vector3()), victimRoot);
+    }
+    var shot = reportShooting(shotAt, victimRoot);
+    var result = {
+      fired: true, reason: null, hit: null, effect: 'none',
+      witnesses: shot.witnesses, star: shot.star
+    };
+    var struck = false;
+    shots.forEach(function (s) {
+      var hit = s.hit;
+      if (!hit) return;
+      if (hit.tag.kind === 'person') {
+        if (startFall(hit.tag.root, s.dir)) {
+          state.lastHit = 'person';
+          result.hit = 'person';
+          result.effect = 'fall';
+          spawnBlood(hit.point, hit.tag.root, s.dir);
+          if (reportPersonHarm(hit.tag.root, s.origin)) result.star = true;
+        } else if (result.effect !== 'fall') {
+          result.hit = 'person';
+          result.effect = 'already-down';
+        }
+      } else if (hit.tag.kind === 'car' || hit.tag.kind === 'prop') {
+        /* The ballistic burst replaces the round glow on car hits, never
+           stacks on it; the decal stays the fallback when the spark module
+           is absent and the only effect for props. */
+        if (hit.tag.kind === 'car' && RC.impactSpark &&
+            typeof RC.impactSpark.spawn === 'function') {
+          RC.impactSpark.spawn(hit.point, hit.normal);
+        } else {
+          spawnSpark(hit.point, hit.normal);
+        }
+        if (!struck) playImpact();
+        struck = true;
+        if (hit.tag.kind === 'car' && RC.car && RC.car.health &&
+            typeof RC.car.health.damage === 'function') {
+          RC.car.health.damage(hit.tag.root, long ? long.damage : SHOT_DAMAGE);
+        }
+        state.lastHit = hit.tag.kind;
+        if (result.hit !== 'person') {
+          result.hit = hit.tag.kind;
+          result.effect = 'spark';
+        }
+      }
+    });
+    return result;
+  }
+
+  /* Where one bullet along the shared ray stops, and what that is. */
+  function trace(held, pose, range) {
+    var origin = ray.ray.origin.clone();
+    var dir = ray.ray.direction.clone();
+    var impact = firstImpact(ray);
+    if (impact && impact.point.distanceTo(origin) > range) impact = null;
     if (held) {
       /* The eye chooses the target. Check even the length of the arm:
          the barrel may already protrude through a closed door. */
@@ -1592,51 +2070,7 @@ RC.weapons = (function () {
       }
     }
 
-    var victimRoot = hit && hit.tag.kind === 'person' ? hit.tag.root : null;
-    if (RC.crewThreats) {
-      /* Include an untagged stop (walls, terrain). Only a clear ray
-         continues beyond the map. */
-      var end = impact ? impact.point : ray.ray.at(2000, new THREE.Vector3());
-      RC.crewThreats.record(RC.player, origin, end, victimRoot);
-    }
-    var shot = reportShooting(origin, victimRoot);
-    var result = {
-      fired: true, reason: null, hit: null, effect: 'none',
-      witnesses: shot.witnesses, star: shot.star
-    };
-    if (hit) {
-      if (hit.tag.kind === 'person') {
-        if (startFall(hit.tag.root, dir)) {
-          state.lastHit = 'person';
-          result.hit = 'person';
-          result.effect = 'fall';
-          spawnBlood(hit.point, hit.tag.root, dir);
-          if (reportPersonHarm(hit.tag.root, origin)) result.star = true;
-        } else {
-          result.hit = 'person';
-          result.effect = 'already-down';
-        }
-      } else if (hit.tag.kind === 'car' || hit.tag.kind === 'prop') {
-        /* The ballistic burst replaces the round glow on car hits, never
-           stacks on it; the decal stays the fallback when the spark module
-           is absent and the only effect for props. */
-        if (hit.tag.kind === 'car' && RC.impactSpark &&
-            typeof RC.impactSpark.spawn === 'function') {
-          RC.impactSpark.spawn(hit.point, hit.normal);
-        } else {
-          spawnSpark(hit.point, hit.normal);
-        }
-        playImpact();
-        if (hit.tag.kind === 'car' && RC.car && RC.car.health &&
-            typeof RC.car.health.damage === 'function') {
-          RC.car.health.damage(hit.tag.root, SHOT_DAMAGE);
-        }
-        state.lastHit = hit.tag.kind;
-        result.hit = hit.tag.kind;
-        result.effect = 'spark';
-      }
-    }
-    return result;
+    return { origin: origin, dir: dir, impact: impact, hit: hit, ray: new THREE.Ray(origin, dir) };
   }
 
   function update(dt) {
@@ -1645,6 +2079,7 @@ RC.weapons = (function () {
     var disarmed = !!(RC.arrest && RC.arrest.disarmed);
     if (disarmed !== lastDisarmed) { lastDisarmed = disarmed; clearActions(); }
     if (lastFoot !== (RC.player.state.mode === 'foot') || lastAllowed !== canAct()) syncButton();
+    settle(dt);
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
 
     /* Aim state, recomputed every frame so it cannot stick: on foot,
@@ -1677,7 +2112,10 @@ RC.weapons = (function () {
       fireLatched = false;
       if (down) fireHoldUntilRelease = true;
     }
-    if (!fireHoldUntilRelease && ((down && !prevFireDown) || fireLatched)) fireInput();
+    var long = longGun(), auto = long && long.auto;
+    if (!auto) triggerAt = null;
+    if (!fireHoldUntilRelease && ((down && (auto || !prevFireDown)) || fireLatched)) fireInput();
+    else if (triggerAt) fireInput(triggerAt.x, triggerAt.y);      /* mouse or button held */
     prevFireDown = down;
     fireLatched = false;
 
@@ -1710,7 +2148,19 @@ RC.weapons = (function () {
     prevInteractDown = interactDown;
     interactLatched = false;
 
+    var guns = RC.extraWeapons;
+    if (guns) {
+      guns.update(dt, combat.heavy);
+      var found = guns.pickups(dt, scene, RC.player.state);
+      if (found) {
+        clickSound();
+        syncButton();
+        if (RC.hud) RC.hud.flash(guns.collected(found));
+      }
+    }
     updatePickups(dt, playerPos());
+    buildStands();
+    updateHeavy(dt);
 
     if (flash && flash.t > 0) {
       flash.t -= dt;
@@ -1788,6 +2238,8 @@ RC.weapons = (function () {
        rebuilds every lit shader (~30 programs, a visible freeze), so the
        light count must never change mid-game. ensureFlash is idempotent. */
     ensureFlash();
+    emptyHeavy();
+    undrop();
     tagMovingCars();
     worldTagT = 0;  /* the first update frame scans the world group */
     initAmmo();
@@ -1829,14 +2281,51 @@ RC.weapons = (function () {
     crewShot: crewShot,
     state: state,
     ammoState: ammoState,
+    get heldGun() { return gunInHand; },
     get shotAgeMs() { return nowMs() - lastFireAt; },
     addReserve: addReserve,
     restock: restock,
     payFine: payFine,
+    drop: drop,
+    pickUp: pickUp,
+    get pickupInReach() { return inReach(); },
     syncButton: syncButton,
     canAct: canAct,
+    carried: carriedOf,
+    giveWarhead: giveWarhead,
+    takeWarhead: takeWarhead,
+    found: function (kind) { return !!found[kind]; },
+    grantAll: grantAll,
+    registerInventoryItem: registerInventoryItem,
+    /* for a LAN game (lan/state.js): seconds each spot stays taken */
+    spots: function () {
+      if (!pickupsBuilt || !stands.length) return [];
+      return pickups.map(function (p) { return p.active ? 0 : p.timer; })
+        .concat(stands.map(function (s) { return Math.max(0, s.wait || 0); }));
+    },
+    takeSpots: function (left) {
+      if (!pickupsBuilt || !stands.length || left.length !== pickups.length + stands.length) return;
+      left.forEach(function (wait, i) {
+        var p = pickups[i], s = stands[i - pickups.length];
+        if (wait <= 0) return;
+        if (p && p.active) {
+          p.active = p.mesh.visible = false;
+          p.timer = wait;
+        } else if (s && !(s.wait > 0)) {
+          s.wait = wait;
+          s.mesh.visible = false;
+        }
+      });
+    },
+    /* where one of the heavy ones lies, once it is set out */
+    stand: function (kind) {
+      var s = stands.filter(function (o) { return o.kind === kind; })[0];
+      return s ? s.mesh.position : null;
+    },
+    poseHeavy: poseHeavy,
     cancelFire: cancelFire,
     playerBlastHarm: playerBlastHarm,
+    crimeWitnesses: contextPayload,
     reportPersonHarm: reportPersonHarm
   };
 })();

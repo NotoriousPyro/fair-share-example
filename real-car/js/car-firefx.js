@@ -12,7 +12,9 @@
  * group to the scene root, not to the car mesh — update positions it
  * in world space every frame.
  *
- * ignite(target, options?) sets a car burning. target is the car's
+ * ignite(target, options?) sets a car burning. The handle's spread (0..1,
+ * options.spread) grows the flames: 0 is thick smoke alone. options.thin
+ * is the pale smoke of a damaged car that is not yet on fire. target is the car's
  * Object3D or a plain { x, y, z } pose; update re-reads a moving
  * target's world position every frame, so a burning car can still
  * drive. options may pass { size } in meters (default 2, clamped to the
@@ -194,16 +196,6 @@ RC.carFirefx = (function () {
     });
   }
 
-  function smokeMat(rnd) {
-    return new THREE.MeshBasicMaterial({
-      map: smokeTex,
-      color: SMOKE_TINTS[Math.floor(rnd() * SMOKE_TINTS.length)],
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    });
-  }
-
   /* Additive ground disc in the street-lamp convention: radial canvas
      gradient, polygon-offset like the road paint so it never z-fights. */
   function poolMat() {
@@ -238,16 +230,42 @@ RC.carFirefx = (function () {
     return mesh;
   }
 
-  function addPart(h, kind, mesh, p) {
+  function addPart(h, kind, i, p) {
     p.kind = kind;
-    p.mesh = mesh;
+    p.i = i;
+    p.mesh = null;
     h.parts.push(p);
-    h.group.add(mesh);
+  }
+
+  /* The mesh of a part the settings ask for, made on first use; null, and
+     hidden, for one they leave out. */
+  function shown(h, p, n) {
+    if (p.i >= n) {
+      if (p.mesh) p.mesh.visible = false;
+      return null;
+    }
+    if (!p.mesh) {
+      var mat = quadMat(p.color, p.kind === 'smoke' ? smokeTex : flameTex, !!p.additive);
+      if (p.bright) mat.toneMapped = false;
+      h.mats.push(mat);
+      p.mesh = effectMesh(p.name, mat);
+      h.group.add(p.mesh);
+    }
+    p.mesh.visible = true;
+    return p.mesh;
+  }
+
+  function few(n) {
+    return RC.effectsQuality ? RC.effectsQuality.count(n) : n;
+  }
+
+  function tint(list, rnd) {
+    return list[Math.floor(rnd() * list.length)];
   }
 
   /* ---------- fire ---------- */
 
-  function makeFire(target, pose, size, seed) {
+  function makeFire(target, pose, size, seed, spread, thin) {
     ensureShared();
     var rnd = mulberry32(seed);
     /* Same recipe as the building fires in models/fire.js, at car size. */
@@ -257,28 +275,27 @@ RC.carFirefx = (function () {
     var h = {
       kind: 'fire', group: new THREE.Group(), target: target, pose: pose,
       time: 0, size: s, height: H, parts: [], mats: [], saved: [],
-      light: null, pool: null, x: pose.x, z: pose.z
+      light: null, pool: null, x: pose.x, z: pose.z,
+      spread: spread === undefined ? 1 : spread, thin: !!thin
     };
     h.group.name = 'car-fire';
     h.group.userData.weaponEffect = true;
 
     var flameCount = 44 + Math.min(16, Math.round(s * 2));
-    var i, a, rad, mat, mesh;
+    var i, a, rad;
+    h.flames = flameCount;
     for (i = 0; i < flameCount; i++) {
       a = rnd() * TAU;
       rad = R * Math.sqrt(rnd());
-      mat = quadMat(FLAME_TINTS[Math.floor(rnd() * FLAME_TINTS.length)], flameTex, false);
+      var color = tint(FLAME_TINTS, rnd);
       /* Keep a bright, low core at the bonnet as the taller wisps rise.
          Reuse a third of the existing quads rather than adding lights. */
       var core = i % 3 === 0;
-      if (core) {
-        mat.blending = THREE.AdditiveBlending;
-        mat.color.setHex(0xff821a);
-        mat.toneMapped = false;
-      }
-      mesh = effectMesh('car-fire-flame', mat);
-      h.mats.push(mat);
-      addPart(h, 'flame', mesh, {
+      addPart(h, 'flame', i, {
+        name: 'car-fire-flame',
+        color: core ? 0xff821a : color,
+        additive: core,
+        bright: core,
         core: core,
         ox: Math.cos(a) * rad,
         oz: Math.sin(a) * rad,
@@ -291,10 +308,9 @@ RC.carFirefx = (function () {
     for (i = 0; i < 12; i++) {
       a = rnd() * TAU;
       rad = R * 0.6 * Math.sqrt(rnd());
-      mat = smokeMat(rnd);
-      mesh = effectMesh('car-fire-smoke', mat);
-      h.mats.push(mat);
-      addPart(h, 'smoke', mesh, {
+      addPart(h, 'smoke', i, {
+        name: 'car-fire-smoke',
+        color: tint(SMOKE_TINTS, rnd),
         ox: Math.cos(a) * rad,
         oz: Math.sin(a) * rad,
         phase: rnd(),
@@ -349,7 +365,10 @@ RC.carFirefx = (function () {
       );
       var ss = p.s0 * (0.5 + 1.6 * u);
       mesh.scale.set(ss, ss, 1);
-      mesh.material.opacity = 0.40 * Math.sin(Math.PI * u) *
+      /* before the flames the smoke is all there is to see: thicker */
+      var thick = h.thin ? 0.3 : 0.4 + 0.35 * (1 - h.spread);
+      if (h.thin) mesh.scale.set(ss * 0.45, ss * 0.45, 1);
+      mesh.material.opacity = thick * Math.sin(Math.PI * u) *
         (0.85 + 0.15 * Math.sin(t * 1.7 + p.phase * TAU));
     }
     if (camera) mesh.quaternion.copy(camera.quaternion);
@@ -364,6 +383,7 @@ RC.carFirefx = (function () {
       h.light.visible = night;
       h.light.intensity = night ? (1.4 + h.size * 0.28) * fade * flick : 0;
     }
+    night = night && h.spread > 0;
     if (h.pool) {
       h.pool.visible = night;
       if (night) groundPool(h.pool, h.group.position, h.pose.y);
@@ -383,7 +403,35 @@ RC.carFirefx = (function () {
     } else if (h.pose) {
       h.group.position.copy(h.pose);
     }
-    for (var i = 0; i < h.parts.length; i++) stepPart(h, h.parts[i]);
+    /* With particles off a burning car still shows three still puffs of
+       smoke, and three still flames once it is alight. */
+    var off = RC.effectsQuality && !RC.effectsQuality.particles;
+    for (var i = 0; i < h.parts.length; i++) {
+      var p = h.parts[i];
+      var flame = p.kind === 'flame';
+      var n = off ? 3 : few(flame ? h.flames : 12);
+      if (flame) n = h.spread > 0 ? Math.max(3, Math.ceil(n * h.spread)) : 0;
+      var mesh = shown(h, p, n);
+      if (!mesh) continue;
+      if (h.thin && !flame) mesh.material.color.setHex(0x9a9a9a);
+      if (!off) {
+        stepPart(h, p);
+        if (flame) mesh.scale.multiplyScalar(0.5 + 0.5 * h.spread);
+        continue;
+      }
+      if (!flame) {
+        mesh.position.set((p.i - 1) * 0.3, 0.9 + p.i * 0.7, 0);
+        var puff = (h.thin ? 0.5 : 1) * (0.9 + p.i * 0.35);
+        mesh.scale.set(puff, puff, 1);
+        mesh.material.opacity = h.thin ? 0.45 : 0.7;
+        if (camera) mesh.quaternion.copy(camera.quaternion);
+        continue;
+      }
+      mesh.position.set((p.i - 1) * p.s0 * 0.4, p.s0 * 0.5, 0);
+      mesh.scale.set(p.s0 * 0.72, p.s0 * 1.45, 1);
+      mesh.material.opacity = p.core ? 0.95 : 0.7;
+      if (camera) mesh.quaternion.copy(camera.quaternion);
+    }
     stepLight(h);
   }
 
@@ -406,22 +454,18 @@ RC.carFirefx = (function () {
     h.group.add(flash);
     h.flash = flash;
 
-    var i, a, up, rad, speed, mat, mesh;
+    var i, a, up, rad, speed;
     for (i = 0; i < 18; i++) {
       a = rnd() * TAU;
       up = 0.25 + rnd() * 0.75;
       rad = Math.sqrt(Math.max(0, 1 - up * up));
       speed = 2 + rnd() * 3;
-      mat = quadMat(FLAME_TINTS[Math.floor(rnd() * FLAME_TINTS.length)], flameTex, false);
-      mesh = effectMesh('car-explosion-ember', mat);
-      h.mats.push(mat);
-      h.parts.push({
-        kind: 'ember', mesh: mesh,
+      addPart(h, 'ember', i, {
+        name: 'car-explosion-ember', color: tint(FLAME_TINTS, rnd),
         ox: (rnd() - 0.5) * 0.3, oy: 0.4 + rnd() * 0.5, oz: (rnd() - 0.5) * 0.3,
         vx: Math.cos(a) * rad * speed, vy: up * speed, vz: Math.sin(a) * rad * speed,
         s0: 0.3 + rnd() * 0.4, life: 0.4 + rnd() * 0.5, spin: rnd() * TAU
       });
-      h.group.add(mesh);
     }
     /* fireball core: slow deep-orange quads that swell and fade, so the
        burst reads as one explosion instead of scattered sparks */
@@ -429,32 +473,24 @@ RC.carFirefx = (function () {
     for (i = 0; i < 8; i++) {
       a = rnd() * TAU;
       rad = 0.5 * Math.sqrt(rnd());
-      mat = quadMat(CORE_TINTS[i % CORE_TINTS.length], flameTex, false);
-      mesh = effectMesh('car-explosion-core', mat);
-      h.mats.push(mat);
-      h.parts.push({
-        kind: 'core', mesh: mesh,
+      addPart(h, 'core', i, {
+        name: 'car-explosion-core', color: CORE_TINTS[i % CORE_TINTS.length],
         ox: Math.cos(a) * rad, oy: 0.3 + rnd() * 0.5, oz: Math.sin(a) * rad,
         vx: Math.cos(a) * (0.3 + rnd() * 0.5), vy: 0.4 + rnd() * 0.5,
         vz: Math.sin(a) * (0.3 + rnd() * 0.5),
         s0: 0.8 + rnd() * 0.5, spin: rnd() * TAU
       });
-      h.group.add(mesh);
     }
     for (i = 0; i < 16; i++) {
       a = rnd() * TAU;
       rad = 0.55 * Math.sqrt(rnd());
-      mat = smokeMat(rnd);
-      mesh = effectMesh('car-explosion-smoke', mat);
-      h.mats.push(mat);
-      h.parts.push({
-        kind: 'smoke', mesh: mesh,
+      addPart(h, 'smoke', i, {
+        name: 'car-explosion-smoke', color: tint(SMOKE_TINTS, rnd),
         ox: Math.cos(a) * rad, oy: 0.5 + rnd() * 0.4, oz: Math.sin(a) * rad,
         vx: Math.cos(a) * (0.3 + rnd() * 0.8), vy: 0.5 + rnd() * 0.6,
         vz: Math.sin(a) * (0.3 + rnd() * 0.8),
         s0: 0.7 + rnd() * 0.5, delay: 0.3 + rnd() * 0.3
       });
-      h.group.add(mesh);
     }
 
     /* Scale the parts, not the group: the ground pool keeps its own
@@ -493,7 +529,8 @@ RC.carFirefx = (function () {
 
     for (var i = 0; i < h.parts.length; i++) {
       var p = h.parts[i];
-      var mesh = p.mesh;
+      var mesh = shown(h, p, few(p.kind === 'ember' ? 18 : p.kind === 'core' ? 8 : 16));
+      if (!mesh) continue;
       if (p.kind === 'ember') {
         var u = Math.min(1, t / p.life);
         mesh.visible = t < p.life;
@@ -537,7 +574,8 @@ RC.carFirefx = (function () {
       tmpVec.setLength(pull);
       h.flash.position.set(tmpVec.x, 0.8 + tmpVec.y, tmpVec.z);
       for (var j = 0; j < h.parts.length; j++) {
-        if (h.parts[j].kind !== 'ember') h.parts[j].mesh.position.add(tmpVec);
+        var q = h.parts[j];
+        if (q.kind !== 'ember' && q.mesh) q.mesh.position.add(tmpVec);
       }
     }
 
@@ -586,14 +624,12 @@ RC.carFirefx = (function () {
       });
     }
 
-    var i, a, rad, mat, mesh;
+    var i, a, rad;
     for (i = 0; i < 4; i++) {
       a = rnd() * TAU;
       rad = 0.5 * Math.sqrt(rnd());
-      mat = smokeMat(rnd);
-      mesh = effectMesh('car-burnt-smoke', mat);
-      h.mats.push(mat);
-      addPart(h, 'smoke', mesh, {
+      addPart(h, 'smoke', i, {
+        name: 'car-burnt-smoke', color: tint(SMOKE_TINTS, rnd),
         ox: Math.cos(a) * rad,
         oz: Math.sin(a) * rad,
         phase: rnd(),
@@ -605,10 +641,8 @@ RC.carFirefx = (function () {
     for (i = 0; i < 2; i++) {
       a = rnd() * TAU;
       rad = 0.3 * Math.sqrt(rnd());
-      mat = quadMat(0xff7a2a, flameTex, true);
-      mesh = effectMesh('car-burnt-ember', mat);
-      h.mats.push(mat);
-      addPart(h, 'ember', mesh, {
+      addPart(h, 'ember', i, {
+        name: 'car-burnt-ember', color: 0xff7a2a, additive: true,
         ox: Math.cos(a) * rad,
         oz: Math.sin(a) * rad,
         phase: rnd(),
@@ -631,7 +665,8 @@ RC.carFirefx = (function () {
     }
     for (var i = 0; i < h.parts.length; i++) {
       var p = h.parts[i];
-      var mesh = p.mesh;
+      var mesh = shown(h, p, few(p.kind === 'smoke' ? 4 : 2));
+      if (!mesh) continue;
       var u = (t * p.speed + p.phase) % 1;
       if (p.kind === 'smoke') {
         var drift = u * 1.4;
@@ -698,7 +733,7 @@ RC.carFirefx = (function () {
     discover();
     var t = targetInfo(target);
     if (!t) return null;
-    var h = makeFire(t.object, t.pose, options.size, nextSeed(t.key));
+    var h = makeFire(t.object, t.pose, options.size, nextSeed(t.key), options.spread, options.thin);
     handles.push(h);
     return h;
   }

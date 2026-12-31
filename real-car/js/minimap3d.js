@@ -15,7 +15,7 @@
  * state for tests.
  *
  * The view is a satnav chase: a perspective camera behind the car at low
- * height looking forward along its heading, roads drawn as flat colored
+ * height looking the way the game's camera looks (heading(fallback)), roads drawn as flat colored
  * ribbons on a dark ground plane, a cyan dart on the car and a yellow
  * beacon on the active mission marker. On foot the view follows the
  * player instead of the car (RC.player.state mirrors the active mode).
@@ -325,6 +325,20 @@ RC.minimap3d = (function () {
     return Math.hypot(px - qx, pz - qz);
   }
 
+  /* The map turns with the view he sees, not with the way he or the car
+     faces. Looking almost straight down or up says nothing about that, so
+     the last heading stays. */
+  var mapHeading = null, view = null;
+  function viewHeading(fallback) {
+    var cam = RC.camera && RC.camera.camera;
+    if (cam) {
+      view = view || new THREE.Vector3();
+      cam.getWorldDirection(view);
+      if (Math.hypot(view.x, view.z) > 0.2) mapHeading = Math.atan2(-view.x, -view.z);
+    }
+    return mapHeading === null ? fallback : mapHeading;
+  }
+
   function updateCamera(pos, heading, dt) {
     var density = 0;
     for (var i = 0; i < segments.length; i++) {
@@ -437,7 +451,7 @@ RC.minimap3d = (function () {
       projected.set(center.x + dx * k, 0.24, center.z + dz * k).applyMatrix4(camera.matrixWorldInverse);
       if (projected.z > -camera.near) return false;
       projected.applyMatrix4(camera.projectionMatrix);
-      return Math.abs(projected.x) < 0.94 && Math.abs(projected.y) < 0.9;
+      return Math.hypot(projected.x, projected.y) < 0.9;
     }
     if (seen(1)) return;
     var lo = 0, hi = 1;
@@ -560,7 +574,11 @@ RC.minimap3d = (function () {
   /* The bunker is no secret any more once he has been in it. */
   function secret() {
     var bunker = RC.armyBunker.place();
-    return bunker ? places.concat(bunker) : places;
+    var list = bunker ? places.concat(bunker) : places;
+    var at = RC.weapons && RC.weapons.stand('launcher');
+    if (!at || RC.weapons.carried('launcher')) return list;
+    return [{ id: 'launcher', name: 'Launcher', kind: 'launcher',
+      x: at.x, z: at.z }].concat(list);
   }
 
   /* Small line symbols in a 16-unit square, shared with the map key. */
@@ -574,6 +592,7 @@ RC.minimap3d = (function () {
     shop: ['#ffbb84', 'M3 7V13H13V7M2 7L4 3H12L14 7ZM7 13V10H9V13'],
     cash: ['#ffbb84', 'M11 5H6Q3 5 5 8L10 8Q13 9 10 11H5M8 3V13'],
     bunker: ['#c3cf8f', 'M2 13V9Q8 1 14 9V13ZM6 13V9H10V13'],
+    launcher: ['#ffb02e', 'M2 6H12V10H2ZM12 4L14 6V10L12 12M5 10V13H7V10'],
     home: ['#abeb93', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13'],
     house: ['#89bbff', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13']
   };
@@ -746,6 +765,8 @@ RC.minimap3d = (function () {
 
   function fits(x, y, w, h) {
     return x >= w && y >= h && x + w <= lastW && y + h <= lastH &&
+      /* the little map is round */
+      (expanded || Math.hypot(x - lastW / 2, y - lastH / 2) + Math.min(w, h) <= lastW / 2) &&
       !occupied.some(function (r) {
         return Math.abs(x - r.x) < w + r.w && Math.abs(y - r.y) < h + r.h;
       });
@@ -783,21 +804,25 @@ RC.minimap3d = (function () {
     ctx.restore();
   }
 
+  function compactTitle(place) {
+    if (!launcher) return;
+    var target = RC.satnav.state.target;
+    var title = target ? '◆ ' + distanceLabel(target) : 'Map';      /* the N is on the rim: it is north */
+    if (place) title += ' · ' + place;
+    if (launcher.textContent !== title) launcher.textContent = title;
+    launcher.style.color = target ? '#ff99ca' : '';
+    launcher.style.fontSize = target || place ? '11px' : '';
+  }
+
   function compactPin(center, heading) {
     var t = RC.satnav.state.target;
-    var title = t ? '◆ ' + distanceLabel(t) : 'Map · N';
-    if (launcher && launcher.textContent !== title) {
-      launcher.textContent = title;
-      launcher.style.color = t ? '#ff99ca' : '';
-      launcher.style.fontSize = t ? '11px' : '';
-    }
     if (!t) return;
     var p = screenPoint(t), x = p && p.x, y = p && p.y, angle;
-    if (!p || x < 10 || y < 10 || x > lastW - 10 || y > lastH - 10 || !fits(x, y, 8, 8)) {
+    if (!p || Math.hypot(x - lastW / 2, y - lastH / 2) > lastW / 2 - 10 || !fits(x, y, 8, 8)) {
       var dx = t.x - center.x, dz = t.z - center.z;
       angle = Math.atan2(dz, dx) + heading;
       var u = Math.cos(angle), v = Math.sin(angle);
-      var k = Math.min((lastW / 2 - 10) / Math.abs(u), (lastH / 2 - 10) / Math.abs(v));
+      var k = lastW / 2 - 10;
       x = lastW / 2 + k * u;
       y = lastH / 2 + k * v;
     }
@@ -806,6 +831,7 @@ RC.minimap3d = (function () {
   }
 
   function drawStreet(ctx, view) {
+    RC.policeRadar.draw(ctx, view.project);
     var t = RC.satnav.state.target;
     var title = t ? t.name + ' · ' + distanceLabel(t) : 'Tap to set a pin';
     if (caption.textContent !== title) caption.textContent = title;
@@ -847,6 +873,8 @@ RC.minimap3d = (function () {
     destinations().forEach(function (place) {
       if (t && t.id === place.id) return;
       var p = view.project(place);
+      /* he starts right beside the launcher: not under his own arrow */
+      if (place.id === 'launcher' && !free(p.x, p.y, 11, 11)) p = { x: p.x + 24, y: p.y - 24 };
       if (!free(p.x, p.y, 11, 11)) return;
       ctx.drawImage(badge(place.kind), p.x - 11, p.y - 11, 22, 22);
       p.place = place;
@@ -923,34 +951,111 @@ RC.minimap3d = (function () {
     panel.appendChild(bar);
   }
 
+  // Project the same road width used by the map meshes. Cache the visible
+  // polygons for this draw so every candidate label shares the work.
+  function labelSurfaces(center) {
+    var surfaces = [];
+    segments.forEach(function (seg) {
+      var reach = 520;
+      if (Math.min(seg.a.x, seg.b.x) > center.x + reach ||
+          Math.max(seg.a.x, seg.b.x) < center.x - reach ||
+          Math.min(seg.a.z, seg.b.z) > center.z + reach ||
+          Math.max(seg.a.z, seg.b.z) < center.z - reach) return;
+      (seg.arc ? arcChords(seg) : [seg]).forEach(function (ch) {
+        var a = ch.a, b = ch.b;
+        var dx = b.x - a.x, dz = b.z - a.z;
+        var width = (ROAD_W[seg.kind] || 5) / (2 * (Math.hypot(dx, dz) || 1));
+        var nx = -dz * width, nz = dx * width;
+        var quad = [
+          screenPoint({ x: a.x + nx, z: a.z + nz }),
+          screenPoint({ x: a.x - nx, z: a.z - nz }),
+          screenPoint({ x: b.x - nx, z: b.z - nz }),
+          screenPoint({ x: b.x + nx, z: b.z + nz })
+        ];
+        if (quad.every(Boolean)) surfaces.push({ points: quad, pad: 1 });
+      });
+    });
+    var nav = RC.satnav.state;
+    if (nav.status === 'driving' && nav.route) {
+      var prev = null;
+      nav.route.points.forEach(function (point) {
+        var next = screenPoint(point);
+        if (prev && next) surfaces.push({ points: [prev, next], pad: 8 });
+        prev = next;
+      });
+      var goal = nav.target && screenPoint(nav.target);
+      if (goal && prev && nav.route.gap > 1) {
+        surfaces.push({ points: [prev, goal], pad: 8 });
+      }
+    }
+    return surfaces;
+  }
+
+  function coversLabel(surface, x, y, w, h) {
+    var points = surface.points;
+    w += surface.pad;
+    h += surface.pad;
+    function separated(nx, ny) {
+      var extent = Math.abs(nx) * w + Math.abs(ny) * h;
+      return points.every(function (p) {
+        return (p.x - x) * nx + (p.y - y) * ny > extent;
+      }) || points.every(function (p) {
+        return (p.x - x) * nx + (p.y - y) * ny < -extent;
+      });
+    }
+    return !separated(1, 0) && !separated(0, 1) && !points.some(function (p, i) {
+      var q = points[(i + 1) % points.length];
+      return separated(q.y - p.y, p.x - q.x);
+    });
+  }
+
+  /* north on the rim, since the map turns with the view */
+  function northMark(heading) {
+    var r = lastW / 2 - 9;
+    var x = lastW / 2 + r * Math.sin(heading);
+    var y = lastH / 2 - r * Math.cos(heading);
+    ink.save();
+    ink.font = 'bold 11px sans-serif';
+    ink.textAlign = 'center';
+    ink.textBaseline = 'middle';
+    ink.lineWidth = 3;
+    ink.strokeStyle = '#06121a';
+    ink.strokeText('N', x, y);
+    ink.fillStyle = '#ffffff';
+    ink.fillText('N', x, y);
+    ink.restore();
+    occupied.push({ x: x, y: y, w: 6, h: 6 });
+  }
+
   function drawPlaces(center, heading) {
     ink.clearRect(0, 0, lastW, lastH);
     if (!key.hidden) {
+      compactTitle(null);
       /* the buttons round it change when he gets out of the car */
       if (++keyAge > 20) layoutKey();
       return;
     }
+    /* under the route and the pins */
+    RC.policeRadar.draw(ink, screenPoint);
     if (RC.satnav.state.status === 'driving') {
       RC.satnavUI.drawMini(ink, screenPoint, lastW, lastH);
-      // The player dart and mission beacon are in the WebGL layer below.
-      ink.save();
-      ink.globalCompositeOperation = 'destination-out';
-      function reveal(pos, radius) {
-        var at = screenPoint(pos);
-        if (!at) return;
-        ink.beginPath();
-        ink.arc(at.x, at.y, radius, 0, Math.PI * 2);
-        ink.fill();
-      }
-      reveal(center, Math.max(7, lastH * 0.06));
-      if (markerGroup.visible) reveal(markerGroup.position, 7);
-      ink.restore();
     }
+    // The player dart and mission beacon are in the WebGL layer below.
+    ink.save();
+    ink.globalCompositeOperation = 'destination-out';
+    function reveal(pos, radius) {
+      var at = screenPoint(pos);
+      if (!at) return;
+      ink.beginPath();
+      ink.arc(at.x, at.y, radius, 0, Math.PI * 2);
+      ink.fill();
+    }
+    reveal(center, Math.max(7, lastH * 0.06));
+    if (markerGroup.visible) reveal(markerGroup.position, 7);
+    ink.restore();
+    northMark(heading);
     compactPin(center, heading);
     var small = lastH < 120;
-    if (small) {      /* the Legend button's corner */
-      occupied.push({ x: lastW - 28, y: 4, w: 32, h: 12 });
-    }
     var radius = small ? 8 : 10, pins = [];
     destinations().forEach(function (p) {
       if (RC.satnav.state.status === 'driving' && RC.satnav.state.target.id === p.id) return;
@@ -963,34 +1068,35 @@ RC.minimap3d = (function () {
     pins.sort(function (a, b) { return a.distance - b.distance; });
     var shown = [];
     pins.forEach(function (p) {
-      var x = Math.max(radius, Math.min(lastW - radius, p.x));
-      var y = Math.max(radius, Math.min(lastH - radius, p.y));
-      var step = radius * 2;
-      var candidates = [[x, y], [x, y - step], [x + step, y], [x - step, y], [x, y + step]];
-      candidates.some(function (xy) {
-        if (!fits(xy[0], xy[1], radius, radius)) return false;
-        p.x = xy[0]; p.y = xy[1];
-        occupied.push({ x: p.x, y: p.y, w: radius, h: radius });
-        ink.drawImage(badge(p.place.kind), p.x - radius, p.y - radius, step, step);
-        shown.push(p);
-        return true;
-      });
+      if (p.place.id === 'launcher' && !fits(p.x, p.y, radius, radius)) {
+        p.x += radius * 2.2;
+        p.y -= radius * 2.2;
+      }
+      if (!fits(p.x, p.y, radius, radius)) return;
+      occupied.push({ x: p.x, y: p.y, w: radius, h: radius });
+      ink.drawImage(badge(p.place.kind), p.x - radius, p.y - radius, radius * 2, radius * 2);
+      shown.push(p);
     });
+    var surfaces = shown.length ? labelSurfaces(center) : [];
     ink.font = 'bold ' + (small ? 10 : 12) + 'px sans-serif';
     ink.textBaseline = 'middle';
     ink.textAlign = 'center';
+    var callout = null;
     shown.slice(0, expanded ? 8 : small ? 1 : 3).forEach(function (p) {
       var name = p.place.name;
       var w = Math.ceil(ink.measureText(name).width / 2) + 4;
-      var dx = w + radius, dy = radius + 8;
+      var dx = w + radius + 3, dy = radius + 10;
       /* If the pin is close to an edge, slide the label along that
          edge before dropping it. Leave the mission and car markings clear. */
       var slide = Math.max(w, Math.min(lastW - w, p.x)) - p.x;
-      var choices = [[dx, 0], [-dx, 0], [slide, -dy], [slide, dy]];
+      var choices = [[dx, 0], [-dx, 0], [slide, -dy], [slide, dy],
+        [dx, -dy], [-dx, -dy], [dx, dy], [-dx, dy]];
       if (small) choices.push([w - p.x, -dy], [lastW - w - p.x, -dy]);
-      choices.some(function (offset) {
+      var placed = choices.some(function (offset) {
         var x = p.x + offset[0], y = p.y + offset[1];
-        if (Math.abs(offset[0]) > dx || !fits(x, y, w, 8)) return false;
+        if (!fits(x, y, w, 8) || surfaces.some(function (surface) {
+          return coversLabel(surface, x, y, w, 8);
+        })) return false;
         occupied.push({ x: x, y: y, w: w, h: 8 });
         ink.fillStyle = '#081521ed';
         ink.fillRect(x - w, y - 8, 2 * w, 16);
@@ -998,7 +1104,11 @@ RC.minimap3d = (function () {
         ink.fillText(name, x, y);
         return true;
       });
+      if (!placed && !callout) callout = name;
     });
+    // The title is outside the map canvas. It can name the nearest
+    // unlabelled pin without covering a road or displacing the pin.
+    compactTitle(callout);
   }
 
   /* ---------- public API ---------- */
@@ -1073,12 +1183,12 @@ RC.minimap3d = (function () {
   function fit() {
     var panel = canvas.parentNode, style = panel.style;
     var phone = window.innerWidth < 761 || window.innerHeight <= 500;
-    var w = expanded ? Math.min(440, window.innerWidth - 32) : phone ? 100 : 176;
-    var h = expanded ? Math.min(330, Math.max(150, window.innerHeight * 0.5)) : phone ? 62 : 110;
+    var w = expanded ? Math.min(440, window.innerWidth - 32) : phone ? (window.innerWidth < 360 ? 72 : 86) : 150;
+    var h = expanded ? Math.min(330, Math.max(150, window.innerHeight * 0.5)) : w;
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
     style.boxSizing = 'border-box';
-    style.width = w + (phone ? 10 : 18) + 'px';
+    style.width = w + (expanded ? (phone ? 10 : 18) : phone ? 22 : 34) + 'px';
     style.position = expanded ? 'fixed' : '';
     style.left = expanded ? Math.round((window.innerWidth - w) / 2 - 9) + 'px' : '';
     style.top = expanded ? Math.min(82, Math.max(4, window.innerHeight - h - 74)) + 'px' : '';
@@ -1094,7 +1204,7 @@ RC.minimap3d = (function () {
     if (launcher) {
       launcher.style.color = '';
       launcher.style.fontSize = expanded ? '13px' : '';
-      launcher.textContent = expanded ? 'Plan a trip \u203a' : 'Map \u00b7 N';
+      launcher.textContent = expanded ? 'Plan a trip \u203a' : 'Map';
       launcher.setAttribute('aria-label', expanded ? 'Plan a trip' : 'Enlarge the map');
     }
   }
@@ -1151,7 +1261,8 @@ RC.minimap3d = (function () {
     var tx = (projected.x + 1) / 2 * w;
     var ty = (1 - projected.y) / 2 * h;
     var pad = 8;
-    var seen = ahead && tx > pad && tx < w - pad && ty > pad && ty < h - pad;
+    var rim = w / 2 - pad;
+    var seen = ahead && Math.hypot(tx - w / 2, ty - h / 2) < rim;
     markerGroup.visible = seen;
     edgeDot.hidden = seen;
     if (seen) {
@@ -1169,10 +1280,10 @@ RC.minimap3d = (function () {
       dx = ox * Math.cos(heading) - oz * Math.sin(heading);
       dy = ox * Math.sin(heading) + oz * Math.cos(heading);
     }
-    var kx = dx > 0 ? (w - pad - cx) / dx : dx < 0 ? (pad - cx) / dx : Infinity;
-    var ky = dy > 0 ? (h - pad - cy) / dy : dy < 0 ? (pad - cy) / dy : Infinity;
-    var k = Math.min(kx, ky);
-    if (!isFinite(k)) k = 0;
+    /* out from him to the round edge */
+    var ox0 = cx - w / 2, oy0 = cy - h / 2, far = dx * dx + dy * dy;
+    var along = ox0 * dx + oy0 * dy;
+    var k = far ? (Math.sqrt(Math.max(0, along * along - far * (ox0 * ox0 + oy0 * oy0 - rim * rim))) - along) / far : 0;
     occupied.push({ x: cx + dx * k, y: cy + dy * k, w: 8, h: 8 });
     edgeDot.style.left = (canvas.offsetLeft + cx + dx * k) + 'px';
     edgeDot.style.top = (canvas.offsetTop + cy + dy * k) + 'px';
@@ -1196,7 +1307,8 @@ RC.minimap3d = (function () {
     }
     if (!roadsBuilt) buildRoads();
     var heading = st.heading || 0;
-    updateCamera(st.pos, heading, dt);
+    var turn = viewHeading(heading);
+    updateCamera(st.pos, turn, dt);
     /* The dart is a map marker, not a scale model: keep it readable at
        both zooms (bigger when the camera is far). */
     var camDist = Math.hypot(FAR.dist + (NEAR.dist - FAR.dist) * zoom, FAR.height + (NEAR.height - FAR.height) * zoom);
@@ -1208,14 +1320,14 @@ RC.minimap3d = (function () {
     dartBack.rotation.y = heading;
     dartBack.scale.setScalar(dartScale);
     occupied.length = 0;
-    updateBlips(st.pos, dartScale * 0.55, heading);
+    updateBlips(st.pos, dartScale * 0.55, turn);
     var m = missionMarker();
     var show = m && markerIsActive(m);
-    if (show) placeMarker(m, st, heading);
+    if (show) placeMarker(m, st, turn);
     else { markerGroup.visible = false; edgeDot.hidden = true; }
     renderer.render(scene, camera);
     reserve(st.pos, Math.max(10, lastH * 0.065));
-    drawPlaces(st.pos, heading);
+    drawPlaces(st.pos, turn);
     return true;
   }
 
@@ -1239,6 +1351,7 @@ RC.minimap3d = (function () {
     zoom: zoomLevel,
     destinations: destinations,
     collapse: collapse,
-    blips: vehicleBlips
+    blips: vehicleBlips,
+    heading: viewHeading
   };
 })();

@@ -72,12 +72,55 @@ RC.homes = (function () {
 
   function nearest(x, z, far) {
     for (var i = 0; i < list.length; i++) {
-      /* a home that has partly come down has no door or rooms left to use */
-      if (RC.buildingDamage && RC.buildingDamage.fallen(list[i].shell)) continue;
+      /* a ruin with no real rooms left to show is solid: player.js's business */
+      if (shut(list[i])) continue;
       var p = list[i].shell.position;
       if (Math.abs(p.x - x) < far && Math.abs(p.z - z) < far) return list[i];
     }
     return null;
+  }
+
+  /* ---- ruins ---- */
+
+  function shut(home) {
+    var damage = RC.buildingDamage;
+    return !!damage && damage.fallen(home.shell) && !damage.furnished(home.shell);
+  }
+
+  function ruin(home) {
+    return home.inside && RC.buildingDamage ? RC.buildingDamage.openings(home.shell) : null;
+  }
+
+  function inAny(rects, x, z) {
+    return rects.some(function (r) { return x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1; });
+  }
+
+  /* the boxes less the gap: up to four pieces of each that reaches into it */
+  function cutOut(boxes, g) {
+    var out = [];
+    boxes.forEach(function (b) {
+      if (b.x1 <= g.x0 || b.x0 >= g.x1 || b.z1 <= g.z0 || b.z0 >= g.z1) return out.push(b);
+      function keep(x0, x1, z0, z1) {
+        if (x1 - x0 > 0.001 && z1 - z0 > 0.001) out.push({ x0: x0, x1: x1, z0: z0, z1: z1, top: b.top });
+      }
+      keep(b.x0, g.x0, b.z0, b.z1);
+      keep(g.x1, b.x1, b.z0, b.z1);
+      keep(Math.max(b.x0, g.x0), Math.min(b.x1, g.x1), b.z0, g.z0);
+      keep(Math.max(b.x0, g.x0), Math.min(b.x1, g.x1), g.z1, b.z1);
+    });
+    return out;
+  }
+
+  /* what stands in the way, or in the way of the camera, on his floor. Once
+     a floor is missing the stairs lead nowhere and stand as they are. */
+  function obstacles(home) {
+    var broken = ruin(home);
+    var boxes = !home.inside ? home.walls : data(home).colliders;
+    boxes = boxes.concat(home.jambs);
+    if (RC.vehicleBreach) RC.vehicleBreach.gaps(home).forEach(function (gap) { boxes = cutOut(boxes, gap); });
+    if (!broken) return boxes;
+    broken.holes.concat(broken.gone).forEach(function (gap) { boxes = cutOut(boxes, gap); });
+    return boxes.concat(broken.cores);
   }
 
   /* ---- in and out ---- */
@@ -228,7 +271,8 @@ RC.homes = (function () {
     var home = nearest(x, z, 12);
     if (home && home.inside) {
       var at = toHome(home, x, z);
-      if (within(home, at.x, at.z)) return home;
+      var broken = ruin(home);
+      if (within(home, at.x, at.z) && !(broken && inAny(broken.gone, at.x, at.z))) return home;
     }
     return null;
   }
@@ -581,9 +625,10 @@ RC.homes = (function () {
     if (!home) return;
     /* the walls of the room have the doorway in them */
     if (walking && walking !== home) reset();
+    var broken = ruin(home), standing = !broken || broken.whole;
+    if (!standing && walking === home) reset();
     function solids() {
-      return (!home.inside ? home.walls :
-        data(home).colliders.filter(function (c) { return !c.stairs; })).concat(home.jambs);
+      return obstacles(home).filter(function (c) { return !standing || !c.stairs; });
     }
     var boxes = solids();
     var a = toHome(home, from.x, from.z), b = toHome(home, pos.x, pos.z);
@@ -606,8 +651,8 @@ RC.homes = (function () {
         continue;
       }
       var stuck = blocked(boxes, x, z), x0 = x, z0 = z;
-      if ((stuck || free(x + dx, z)) && ontoStairs(home, x, z, x + dx, z)) x += dx;
-      if (flight < 0 && (stuck || free(x, z + dz)) && ontoStairs(home, x, z, x, z + dz)) z += dz;
+      if ((stuck || free(x + dx, z)) && (!standing || ontoStairs(home, x, z, x + dx, z))) x += dx;
+      if (flight < 0 && (stuck || free(x, z + dz)) && (!standing || ontoStairs(home, x, z, x, z + dz))) z += dz;
       else if (flight < 0) {
         /* a shoulder on the post of an open door: he slips past it */
         var off = home.front.x - x;
@@ -628,7 +673,7 @@ RC.homes = (function () {
         var round = push(x + dx, z + dz);
         var step = Math.hypot(round.x - x, round.z - z);
         if (step > 0.002 && step <= Math.hypot(dx, dz) * 1.5 && free(round.x, round.z) &&
-            ontoStairs(home, x, z, round.x, round.z)) { x = round.x; z = round.z; }
+            (!standing || ontoStairs(home, x, z, round.x, round.z))) { x = round.x; z = round.z; }
       }
     }
     function push(px, pz) {
@@ -660,7 +705,7 @@ RC.homes = (function () {
       var stair = stairAt(from.x, from.z);
       if (stair) {
         var distance = Math.hypot(pos.x - from.x, pos.z - from.z);
-        var limit = Math.min(0.76, stair.run / 0.34) * ms / 1000;
+        var limit = RC.models.bedStep.stairSpeed(stair, !(w.pose & 2)) * ms / 1000;
         if (distance > limit) {
           pos.x = from.x + (pos.x - from.x) * limit / distance;
           pos.z = from.z + (pos.z - from.z) * limit / distance;
@@ -707,7 +752,7 @@ RC.homes = (function () {
     var a = toHome(home, pos.x, pos.z), b = toHome(home, pos.x + x, pos.z + z);
     var ux = b.x - a.x, uz = b.z - a.z, len = Math.hypot(ux, uz) || 1;
     var best = far, open = home.inside && door(home).angle > 0.02;
-    var boxes = home.inside ? data(home).colliders : home.walls;
+    var boxes = obstacles(home);
     function hit(c, grow) {
       var t0 = 0, t1 = best;
       [[a.x, ux / len, c.x0 - grow, c.x1 + grow], [a.z, uz / len, c.z0, c.z1]].forEach(function (s) {
@@ -790,7 +835,16 @@ RC.homes = (function () {
     var nearby = streetRooms(pos);
     if (ps && !RC.player.down && playing) {
       /* Do not build the neighbours while exploring a house. */
-      var home = waiting || (active ? (unfinished(active) && active) : nearby.find(unfinished));
+      /* Keep the basic rooms behind the glass during a road pursuit.
+         Furnishing a passing house can upload geometry on the chase frame.
+         A player approaching on foot can still enter and prepare rooms. */
+      var pursuing = ps.mode === 'driving' && RC.police.state.wanted > 0;
+      /* a car has come through the wall: its rooms are wanted now */
+      var entered = RC.vehicleBreach && nearby.find(function (h) {
+        return !h.inside && RC.vehicleBreach.breached(h.shell);
+      });
+      var home = waiting || entered || (active ? (unfinished(active) && active) :
+        !pursuing && nearby.find(unfinished));
       if (home && !(waiting && home.inside)) {
         if (!home.inside || home.job) prepare(home);
         else storeys(home);
@@ -807,6 +861,9 @@ RC.homes = (function () {
         (h === active || h.near || (door(h).angle > 0.001 && h.distance < 60));
       if (h.inside) h.inside.visible = furnished;
       if (furnished) sightlines(h);
+      if (down && h === active) data(h).doors.forEach(function (d) {
+        RC.buildingDamage.follow(h.shell, d.object);
+      });
       if (h.shell.userData.rooms) h.shell.userData.rooms(
         down ? !RC.buildingDamage.furnished(h.shell) : !furnished,
         !(furnished && h.upper && h.upper[1] && h.upper[1].visible));
@@ -828,6 +885,8 @@ RC.homes = (function () {
   }
 
   return {
+    /* does move() look after this house, or is it just a solid ruin? */
+    open: function (shell) { return list.some(function (h) { return h.shell === shell && !shut(h); }); },
     remoteStep: remoteStep,
     add: add, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
     data: data, height: height, ceiling: ceiling, stairView: stairView, stairAt: stairAt,

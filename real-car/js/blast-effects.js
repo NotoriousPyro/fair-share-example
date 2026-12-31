@@ -44,6 +44,8 @@ RC.blast = (function () {
     scene.updateMatrixWorld();
     scene.traverse(function (o) {
       if (!damage.covers(o) || !o.userData.size) return;
+      /* a house's levels of detail are the house, not others in its way */
+      for (var up = o.parent; up; up = up.parent) if (damage.covers(up)) return;
       var size = o.userData.size;
       var boxes = damage.footprint(o) || [{ x: 0, z: 0, hx: size.x / 2, hz: size.z / 2 }];
       var at = o.getWorldPosition(new THREE.Vector3());
@@ -154,6 +156,7 @@ RC.blast = (function () {
         if (live.length > PUFFS) live.shift();
       },
       step: function (dt) {
+        if (!live.length && !mesh.visible) return;
         var n = 0;
         live = live.filter(function (p) { return (p.t += dt) < p.life; });
         live.forEach(function (p) {
@@ -229,9 +232,22 @@ RC.blast = (function () {
 
   function build() {
     if (built) return built;
-    built = { smoke: puffs(false, 3), fire: puffs(true, 4), lumps: lumps(), scorches: [] };
-    RC.core.scene.add(built.smoke.mesh, built.fire.mesh, built.lumps.mesh);
+    built = { smoke: null, fire: puffs(true, 4), lumps: lumps(), scorches: [] };
+    RC.core.scene.add(built.fire.mesh, built.lumps.mesh);
+    if (RC.effectsQuality) RC.effectsQuality.onChange(function (q) {
+      if (!q.particles && built.smoke) built.smoke.clear();
+    });
     return built;
+  }
+
+  /* made for the first puff of smoke: with particles off there is none */
+  function smoke() {
+    var b = build();
+    if (!b.smoke) {
+      b.smoke = puffs(false, 3);
+      RC.core.scene.add(b.smoke.mesh);
+    }
+    return b.smoke;
   }
 
   function scorch(x, z, size) {
@@ -251,6 +267,11 @@ RC.blast = (function () {
     mesh.position.set(x, RC.car.groundHeight(x, z) + 0.04, z);
     mesh.scale.set(size, size, 1);
     list.push(mesh);
+  }
+
+  /* how many of n puffs the settings allow; flashes and lumps always show */
+  function few(n) {
+    return RC.effectsQuality ? RC.effectsQuality.count(n) : n;
   }
 
   function between(a, b) { return a + Math.random() * (b - a); }
@@ -273,18 +294,19 @@ RC.blast = (function () {
     puff(b.fire, { colour: [1, 0.55, 0.2], alpha: 0.55, size: 9 * wide, grow: 0.3, life: 0.45,
       y: ground + 0.08, flat: true });
     /* dust running out along the ground */
-    for (i = 0; i < 22; i++) {
-      a = i / 22 * 6.283 + Math.random() * 0.2;
+    var dust = few(22);
+    for (i = 0; i < dust; i++) {
+      a = i / dust * 6.283 + Math.random() * 0.2;
       speed = between(0.7, 1) * kind.radius * 1.7;
-      puff(b.smoke, { colour: [0.55, 0.49, 0.41], alpha: 0.6, size: between(1, 1.7) * wide, grow: 2,
+      puff(smoke(), { colour: [0.55, 0.49, 0.41], alpha: 0.6, size: between(1, 1.7) * wide, grow: 2,
         life: between(1.6, 2.6) * Math.sqrt(size), y: ground + 0.4 * wide, drag: 2,
         vx: Math.cos(a) * speed, vz: Math.sin(a) * speed, lift: 0.25 });
     }
     /* the column of smoke, black at the foot of it and greying as it climbs */
-    var puffed = Math.min(60, Math.round(14 + size * 7));
+    var puffed = few(Math.min(60, Math.round(14 + size * 7)));
     for (i = 0; i < puffed; i++) {
       var up = i / puffed;
-      puff(b.smoke, { colour: [0.09, 0.08, 0.07], to: [0.36, 0.34, 0.32], alpha: 0.72,
+      puff(smoke(), { colour: [0.09, 0.08, 0.07], to: [0.36, 0.34, 0.32], alpha: 0.72,
         size: between(1.1, 2) * wide * (1 + (size > 3 ? up * up * 2 : 0)), grow: 1.6,
         life: between(3, 5) * Math.sqrt(size), delay: up * 0.7 * Math.sqrt(size), rise: 0.25,
         x: at.x + between(-0.8, 0.8) * wide, z: at.z + between(-0.8, 0.8) * wide,
@@ -299,14 +321,15 @@ RC.blast = (function () {
     }
     /* the fireball, over the foot of the smoke: thick flame that turns to
        soot as it swells, with a glow inside */
-    for (i = 0; !own && i < 14 + size * 4; i++) {
+    var balls = own ? 0 : few(14 + size * 4);
+    for (i = 0; i < balls; i++) {
       a = Math.random() * 6.283;
       speed = between(0.5, 3.5) * wide;
       var life = between(0.6, 1.3) * Math.sqrt(size);
       var burst = { size: between(0.8, 1.7) * wide, grow: 1.3, life: life,
         x: at.x + between(-0.7, 0.7) * wide, z: at.z + between(-0.7, 0.7) * wide,
         vx: Math.cos(a) * speed, vz: Math.sin(a) * speed, vy: between(0.8, 4.5) * wide };
-      puff(b.smoke, Object.assign({ colour: i % 3 ? [1, 0.45, 0.05] : [1, 0.8, 0.3],
+      puff(smoke(), Object.assign({ colour: i % 3 ? [1, 0.45, 0.05] : [1, 0.8, 0.3],
         to: [0.13, 0.08, 0.05], alpha: 0.95 }, burst));
       if (i % 3 === 0) puff(b.fire, Object.assign({}, burst, { colour: [1, 0.6, 0.15],
         to: [0.5, 0.1, 0], alpha: 0.6, life: life * 0.6 }));
@@ -353,7 +376,7 @@ RC.blast = (function () {
     } else if (!pending.some(function (p) { return p.chain === chain; })) {
       /* nobody struck by any ring: the noise alone */
       chain.told = true;
-      RC.police.report('shooting', { x: at.x, z: at.z, policeNear: false });
+      RC.police.report('shooting', { x: at.x, y: at.y, z: at.z, source: 'noise' });
     }
   }
 
@@ -377,12 +400,16 @@ RC.blast = (function () {
       var p = playerAt();
       if (reached(p)) RC.weapons.playerBlastHarm(apart(p, at), at, kind.radius);
     }
+    /* Walls and furniture take the blow as it fades over the whole reach:
+       faded out at a stage's own edge it would spare what stands nearest. */
     if (RC.buildingDamage && RC.buildingDamage.blast) {
-      RC.buildingDamage.blast(at, outer, kind.joules * outer / kind.radius, function (body, near) {
+      RC.buildingDamage.blast(at, kind.radius, kind.joules, function (body, near) {
         var d = apart(near, at);
-        return d >= inner && clear(at, near, body);
+        return d >= inner && d < outer && clear(at, near, body);
       });
     }
+    /* after the walls: it reaches in where they gave way */
+    if (RC.furnitureImpact && outer >= kind.radius) RC.furnitureImpact.blast(at, kind.radius, kind.joules);
   }
 
   function detonate(point, opts) {
@@ -392,6 +419,10 @@ RC.blast = (function () {
     if (!(point.y > -1e9)) at.y = RC.car.groundHeight(at.x, at.z);
     at.y = Math.max(at.y, RC.car.groundHeight(at.x, at.z) + 0.8);
     var chain = opts.chain || { owner: opts.owner || null };
+    if (opts.kind === 'warhead' && chain.owner === 'player' && !chain.escalated && RC.police) {
+      chain.escalated = true;
+      RC.police.exceptional('warhead', at);
+    }
     var own = !!opts.source;
     show(at, kind, own);
     sensed(at, kind, own);
@@ -413,9 +444,9 @@ RC.blast = (function () {
     if (next >= 0) {
       var e = pending.splice(next, 1)[0];
       if (e.inner) {                       /* the further rings are seen arriving */
-        for (var i = 0; i < 18; i++) {
-          var a = i / 18 * 6.283, x = e.at.x + Math.cos(a) * e.outer * 0.8, z = e.at.z + Math.sin(a) * e.outer * 0.8;
-          built.smoke.add({ x: x, y: RC.car.groundHeight(x, z) + 1.5, z: z, vx: Math.cos(a) * 9, vy: 0,
+        for (var i = 0, ring = few(18); i < ring; i++) {
+          var a = i / ring * 6.283, x = e.at.x + Math.cos(a) * e.outer * 0.8, z = e.at.z + Math.sin(a) * e.outer * 0.8;
+          smoke().add({ x: x, y: RC.car.groundHeight(x, z) + 1.5, z: z, vx: Math.cos(a) * 9, vy: 0,
             vz: Math.sin(a) * 9, drag: 1, colour: [0.55, 0.49, 0.41], alpha: 0.6, size: e.outer * 0.16,
             grow: 1.5, life: 3.5, lift: 0.7, rise: 0.3 });
         }
@@ -423,7 +454,7 @@ RC.blast = (function () {
       }
       harm(e, e.inner, e.outer);
     }
-    built.smoke.step(dt);
+    if (built.smoke && (!RC.effectsQuality || RC.effectsQuality.particles)) built.smoke.step(dt);
     built.fire.step(dt);
     built.lumps.step(dt);
   }
@@ -432,7 +463,7 @@ RC.blast = (function () {
     pending = [];
     walls = null;
     if (!built) return;
-    built.smoke.clear();
+    if (built.smoke) built.smoke.clear();
     built.fire.clear();
     built.lumps.clear();
     built.scorches.forEach(function (m) {
