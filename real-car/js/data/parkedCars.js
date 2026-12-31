@@ -144,7 +144,13 @@ RC.data.parkedCars = [
   { edgeId: "C35-C45", t: 0.7406, side: 1, offset: 4.75, x: -104.75, z: -225.94, rotationY: -3.141593, model: "vehicles.sedan", variant: 0x2e3438 },
   { edgeId: "C35-C45", t: 0.5001, side: -1, offset: 4.75, x: -95.25, z: -249.99, rotationY: 0, model: "vehicles.sedan", variant: 0x2e3438 },
   { edgeId: "C45-C55", t: 0.7198, side: 1, offset: 4.75, x: -104.75, z: -128.02, rotationY: -3.141593, model: "vehicles.van" },
-  { edgeId: "C45-C55", t: 0.3893, side: -1, offset: 4.75, x: -95.25, z: -161.07, rotationY: 0, model: "vehicles.van" }
+  { edgeId: "C45-C55", t: 0.3893, side: -1, offset: 4.75, x: -95.25, z: -161.07, rotationY: 0, model: "vehicles.van" },
+  /* Off the streets: the hospital keeps one ambulance standing on its
+     forecourt, west of the walk to the door, so a rescue call never waits
+     for one to drive by. He may take it: no theft. It faces west, so the
+     camera behind it is clear of the canopy, and stands outside the job
+     marker's 14 m, so entering it raises no card. */
+  { x: -261.5, z: -317, rotationY: 1.570796, model: "vehicles.ambulance", standby: true }
 ];
 
 /* Nearest-entry helper and the pinned near-START shortlist, added on top
