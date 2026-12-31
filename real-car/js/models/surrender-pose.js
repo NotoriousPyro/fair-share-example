@@ -89,6 +89,8 @@ RC.models.surrenderPose = (function () {
     }
 
     return { restore: restore, update: update,
+      /* 0 once a broken-off surrender has blended all the way back */
+      get weight() { return elapsed ? weight : 0; },
       get released() { return released; },
       get handsUp() { return elapsed >= duration && weight === 1; } };
   }

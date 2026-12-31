@@ -1695,6 +1695,7 @@ RC.player = (function () {
 
   function reset() {
     clearCrouch();
+    surrender = null;
     releaseGrip();
     raise = 0;
     hipShot = false;
@@ -1872,7 +1873,27 @@ RC.player = (function () {
       .add(rig.palmR).sub(rig.elbowR.position);
   }
 
+  /* Giving up with the pistol in his hand: down it goes, then both empty
+     hands up. Laid over the walk and the grip, and taken off first. */
+  var surrender = null;
+
+  function poseSurrender(dt) {
+    var active = RC.arrest.surrendering;
+    if (!surrender) {
+      if (!active || !rig.pistol || !rig.pistol.visible) return;
+      surrender = RC.models.surrenderPose.create({ rig: rig }, rig.pistol);
+    }
+    var drop = surrender.update(dt, active);
+    if (drop) {
+      rig.pistol.visible = false;
+      RC.weapons.drop(drop.position, drop.quaternion, footY);
+    }
+    if (!active && surrender.weight === 0) surrender = null;
+  }
+
   function update(dt) {
+    if (surrender) surrender.restore();
+    if (fall || state.mode !== 'foot') surrender = null;
     releaseGrip(true);
     ensureInit();
     if (!scene || !state.pos) return;
@@ -2153,6 +2174,7 @@ RC.player = (function () {
     /* Pose the wrist before the camera reads the slide anchors. */
     if (rig) poseGrip(dt);
     if (rig && injury && !(climb && climb.active)) injury.pose(rig);
+    if (rig) poseSurrender(dt);
     if (RC.camera && typeof RC.camera.update === 'function') {
       var up = RC.homes ? RC.homes.height() : 0;
       RC.camera.update(dt, {
@@ -2190,6 +2212,8 @@ RC.player = (function () {
     knockDown: knockDown,
     /* his figure and its bones, for fist fights (melee.js) */
     get body() { return rig && figure ? { rig: rig, figure: figure } : null; },
+    get surrendering() { return !!surrender; },
+    get handsUp() { return !!surrender && surrender.handsUp; },
     /* true from the blast until he stands again */
     get down() { return !!fall; },
     state: state,
