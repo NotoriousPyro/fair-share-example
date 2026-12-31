@@ -1859,6 +1859,13 @@
   /* The scene lights undersides with a strong grass green. White eaves
      would shine like green paint, so their colour takes the green out: as
      much as that slope gets from the ground light, or steep ones turn lilac. */
+  function undersideTint(ny) {
+    var down = Math.max(0, -ny), w = 0.5 - 0.5 * down;     /* share of sky */
+    var red = 0.069 + 0.554 * w, green = 0.202 + 0.574 * w, blue = 0.042 + 0.958 * w;
+    var less = down < 0.01 ? 1 : Math.max(0.42, Math.min(1, 0.575 * (red + blue) / green));
+    return [1 + 0.1 * down, less, 1 + 0.15 * down];
+  }
+
   function neutralUndersides(root) {
     var done = [];
     root.traverse(function (o) {
@@ -1867,17 +1874,27 @@
         done.push(o.geometry);
         var n = o.geometry.attributes.normal, c = new Float32Array(n.count * 3), old = o.geometry.attributes.color;
         for (var i = 0; i < n.count; i++) {
-          var down = Math.max(0, -n.getY(i)), w = 0.5 - 0.5 * down;     /* share of sky */
-          var red = 0.069 + 0.554 * w, green = 0.202 + 0.574 * w, blue = 0.042 + 0.958 * w;
-          var less = down < 0.01 ? 1 : Math.max(0.42, Math.min(1, 0.575 * (red + blue) / green));
-          c[i * 3] = (old ? old.getX(i) : 1) * (1 + 0.1 * down);
-          c[i * 3 + 1] = (old ? old.getY(i) : 1) * less;
-          c[i * 3 + 2] = (old ? old.getZ(i) : 1) * (1 + 0.15 * down);
+          var tint = undersideTint(n.getY(i));
+          c[i * 3] = (old ? old.getX(i) : 1) * tint[0];
+          c[i * 3 + 1] = (old ? old.getY(i) : 1) * tint[1];
+          c[i * 3 + 2] = (old ? old.getZ(i) : 1) * tint[2];
         }
         o.geometry.setAttribute('color', new THREE.BufferAttribute(c, 3));
       }
+      o.userData.undersideTint = true;
       o.material.vertexColors = true;
     });
+  }
+
+  /* For a piece cut from such a mesh that no longer faces down once it has
+     fallen: the colours as painted, or it lies there pink. */
+  function paintedColours(geo) {
+    var n = geo.attributes.normal, c = geo.attributes.color;
+    if (!n || !c) return;
+    for (var i = 0; i < n.count; i++) {
+      var tint = undersideTint(n.getY(i));
+      c.setXYZ(i, c.getX(i) / tint[0], c.getY(i) / tint[1], c.getZ(i) / tint[2]);
+    }
   }
 
   /* Paint that has stood out in the weather: brush grain, rain runs and
@@ -2384,6 +2401,7 @@
     clinic: clinic,
     house: house,
     home: home,
+    paintedColours: paintedColours,
     homePlans: HOMES,
     tintPaleBuilding: tintPaleBuilding,
     setNight: setNight

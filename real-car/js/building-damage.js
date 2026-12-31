@@ -1494,6 +1494,48 @@ RC.buildingDamage = (function () {
         show(walls, wallInverse, o, cut.took);
       } else cut.took.dispose();
     }
+    /* broad surfaces part along their joints, a panel at a time */
+    var panels = [];
+    for (var roof of roofs) {
+      var place = new THREE.Matrix4().multiplyMatrices(toBody, roof.mesh.matrixWorld);
+      roof.geo.computeBoundingBox();
+      var rest = roof.geo;
+      for (var cell of RC.roofDebris.cells(roof.geo.boundingBox.clone().applyMatrix4(place))) {
+        var part = yield* carve(rest, place, [cell]);
+        if (!part) continue;
+        rest.dispose();
+        rest = part.keep;
+        panels.push({ mesh: roof.mesh, geo: part.took });
+      }
+      if (rest.attributes.position.count) panels.push({ mesh: roof.mesh, geo: rest });
+      else rest.dispose();
+    }
+    var flat = [];
+    for (var whole of panels) {
+      var lies = new THREE.Matrix4().multiplyMatrices(toBody, whole.mesh.matrixWorld);
+      for (var sheet of RC.roofDebris.sheets(whole.geo, lies)) flat.push({ mesh: whole.mesh, geo: sheet });
+      yield;
+    }
+    panels = flat;
+    for (var panel of panels) {
+      if (panel.mesh.userData.undersideTint) RC.models.buildings.paintedColours(panel.geo);
+      /* a sheet shows from below too while it turns over */
+      var both = RC.roofDebris.backed(panel.geo);
+      panel.geo.dispose();
+      panel.geo = both;
+      yield;
+    }
+    roofs = panels;
+    /* under them the rafters, and the boards of the floors */
+    var base = body.userData.floorY || 0.3;
+    var wooden = { matrixWorld: body.matrixWorld, material: RC.roofDebris.wood() };
+    bays.forEach(function (b) {
+      var floors = [eaves];
+      for (var n = 1; n < b.top; n++) {
+        if (n >= level && base + n * 2.7 + 1.4 < eaves) floors.push(base + n * 2.7);
+      }
+      RC.roofDebris.timbers(b, floors).forEach(function (geo) { roofs.push({ mesh: wooden, geo: geo }); });
+    });
     unwarp(f);
     replacements.forEach(function (r) {
       var mesh = r.mesh, prev = r.saved;
@@ -1524,41 +1566,56 @@ RC.buildingDamage = (function () {
     f.hurt = true;
     /* each loose piece drops until its own lowest point lies on the heap */
     var ground = body.localToWorld(new THREE.Vector3()).y, box = new THREE.Box3();
-    var slabs = roofs.map(function (part, n) {
-      var matrix = part.mesh.matrixWorld;
-      part.geo.computeBoundingBox();
-      box.copy(part.geo.boundingBox).applyMatrix4(matrix);
+    /* the side that lost its support goes first, the break running inwards */
+    var lead = bays.reduce(function (most, b) {
+      return Math.max(most, (b.x1 - mid.x) * out.x, (b.x0 - mid.x) * out.x);
+    }, 0) + bays.reduce(function (most, b) {
+      return Math.max(most, (b.z1 - mid.z) * out.z, (b.z0 - mid.z) * out.z);
+    }, 0);
+    var floor = ground + (level ? low : body.userData.floorY || 0);
+    var drift = out.clone().applyQuaternion(turn);
+    var slabs = RC.roofDebris.gather(roofs, toBody).map(function (parts) {
+      box.makeEmpty();
+      parts.forEach(function (part) {
+        part.geo.computeBoundingBox();
+        box.union(part.geo.boundingBox.clone().applyMatrix4(part.mesh.matrixWorld));
+      });
       var g = new THREE.Group();
-      g.position.set((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2);
+      box.getCenter(g.position);
       g.quaternion.copy(turn);
       g.updateMatrixWorld(true);
-      show(g, new THREE.Matrix4().copy(g.matrixWorld).invert(), part.mesh, part.geo);
+      var inverse = new THREE.Matrix4().copy(g.matrixWorld).invert();
+      parts.forEach(function (part) { show(g, inverse, part.mesh, part.geo); });
       RC.core.scene.add(g);
-      var rest = ground + (level ? low : body.userData.floorY || 0) + 0.04 + (n % 5) * 0.03;
       g.userData.high = level > 0;    /* lying upstairs: not stepped on */
-      var mid = body.worldToLocal(g.position.clone());
+      var at = body.worldToLocal(g.position.clone());
       g.supportBay = bays.find(function (b) {
-        return mid.x >= b.x0 && mid.x <= b.x1 && mid.z >= b.z0 && mid.z <= b.z1;
+        return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1;
       }) || bays[0];
-      var from = box.min.y + moved(f, f.sag, mid.x, mid.y, mid.z, new THREE.Vector3()).y - mid.y;
-      g.position.y = from;
-      return { g: g, from: from, drop: Math.max(0, from - rest) };
+      g.position.y += moved(f, f.sag, at.x, at.y, at.z, new THREE.Vector3()).y - at.y;
+      var behind = Math.max(0, lead - (at.x - mid.x) * out.x - (at.z - mid.z) * out.z);
+      var s = RC.roofDebris.piece(g, floor, Math.min(1.1, behind * 0.09) + Math.abs(at.x * 7.3 + at.z * 3.1) % 0.12);
+      s.drift = drift;
+      return s;
     });
     // A slab left on a floor in an earlier wave loses that perch too.
     f.pieces = f.pieces.filter(function (g) {
       if (!g.userData.high || !bays.includes(g.supportBay)) return true;
-      var rest = ground + (level ? low : body.userData.floorY || 0) + 0.1;
       g.userData.high = level > 0;
-      slabs.push({ g: g, from: g.position.y, drop: Math.max(0, g.position.y - rest) });
+      var heap = RC.roofDebris.piece(g, floor, 0.2);
+      heap.tumble = 0;              /* what lies together falls as it lies */
+      heap.end.copy(heap.start);
+      slabs.push(heap);
       return false;
     });
     RC.models.fracturedWall.shatter(body, walls, low,
       body.name === 'home' && !!TIMBER[body.userData.kind]);
     RC.core.scene.add(walls);
     var distance = slabs.reduce(function (most, p) { return Math.max(most, p.drop); }, 0);
+    var crumple = Math.sqrt(Math.max(distance, f.storey) / 4.905);
     var tip = new THREE.Vector3(out.z, 0, -out.x).applyQuaternion(turn);
     falling.push({ f: f, slabs: slabs, walls: walls, t: 0, bays: bays, level: level,
-      time: Math.sqrt(Math.max(distance, f.storey) / 4.905),
+      crumple: crumple, time: slabs.reduce(function (most, p) { return Math.max(most, p.over); }, crumple),
       tip: tip, turn: turn.clone(), dusted: false,
       at: body.localToWorld(new THREE.Vector3(mid.x, 0.9, mid.z)),
       out: out.clone().applyQuaternion(turn) });
@@ -2053,18 +2110,19 @@ RC.buildingDamage = (function () {
     if (RC.structuralParts) RC.structuralParts.update(dt);
     for (var i = falling.length - 1; i >= 0; i--) {
       var p = falling[i];
-      var before = p.t / p.time;
+      var before = p.t;
       p.t = Math.min(p.time, p.t + dt);
-      var k = p.t / p.time, fall = k * k;
+      var k = Math.min(1, p.t / p.crumple), fall = k * k;
+      var thud = null;
       p.slabs.forEach(function (s) {
-        // A tipping slab clears the exposed edge of the neighbouring room.
-        var drift = Math.min(0.42, s.drop * 0.12) * (fall - before * before);
-        s.g.position.addScaledVector(p.out, drift);
-        var travel = Math.min(s.drop, 4.905 * p.t * p.t);
-        s.g.position.y = s.from - travel;
-        s.g.quaternion.setFromAxisAngle(p.tip, -0.1 * fall).multiply(p.turn);
-        s.g.scale.y = 1 - 0.8 * Math.max(0, (fall - 0.8) * 5);
+        RC.roofDebris.step(s, p.t);
+        /* the big ones are heard and seen striking, one after another */
+        if (s.drop > 1.5 && before < s.lands && p.t >= s.lands) thud = s;
       });
+      if (thud && RC.impactDebris && !(p.thudded > p.t - 0.25)) {
+        p.thudded = p.t;
+        RC.impactDebris.emit('masonry', thud.g.position, new THREE.Vector3(0, 1, 0), 9);
+      }
       p.walls.quaternion.setFromAxisAngle(p.tip, -0.22 * fall).multiply(p.turn);
       p.walls.scale.y = Math.max(0.04, 1 - fall);
       if (k > 0.55 && !p.dusted) {
@@ -2076,11 +2134,14 @@ RC.buildingDamage = (function () {
         }
         if (RC.audio && RC.audio.crash) RC.audio.crash(0.8);
       }
-      if (k < 1) continue;
+      if (p.t < p.time) continue;
       /* the walls are rubble now; the flattened roof lies on the heap */
       land(p);
       scrap(p.walls);
-      p.slabs.forEach(function (s) { p.f.pieces.push(s.g); });
+      RC.roofDebris.batch(p.slabs.map(function (s) { return s.g; })).forEach(function (g) {
+        RC.core.scene.add(g);
+        p.f.pieces.push(g);
+      });
       p.f.heights = null;       /* more to stand on */
       falling.splice(i, 1);
     }
