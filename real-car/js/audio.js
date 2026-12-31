@@ -480,13 +480,17 @@ RC.audio = (function () {
     var pf = playerFrame();
     if (!pf) return out;
     var vs = (RC.traffic && RC.traffic.vehicles) || [];
+    /* The driven cruiser left traffic. Keep its existing voice and phase
+       through the handoff, even when the pursuit ends. */
+    var driven = RC.police && RC.police.playerSirenSource && RC.police.playerSirenSource();
+    if (driven) out.push({ v: driven, type: 'police', d: 0, relX: 0, police: true });
     var wanted = 0;
     try {
       wanted = (RC.police && RC.police.state && RC.police.state.wanted) || 0;
     } catch (e) {}
     for (var i = 0; i < vs.length; i++) {
       var v = vs[i];
-      if (!v || v.dead || !v.mesh) continue;
+      if (!v || v === driven || v.dead || !v.mesh) continue;
       var type = null;
       if (v.type === 'cruiser') {
         if (wanted > 0) type = 'police';
