@@ -308,7 +308,11 @@ RC.camera = (function () {
 
   function chaseDistance() { return onFoot() ? FOOT_DIST : tuning.chaseDistance; }
   function indoors() { return !!(RC.homes && RC.homes.active); }
-  function inReception() { return onFoot() && RC.hospital && RC.hospital.inLobby(RC.player.state.pos); }
+  /* the hospital lobby and the army bunker: a low ceiling, walls close by */
+  function inReception() {
+    var pos = onFoot() && RC.player.state.pos;
+    return !!pos && ((RC.hospital && RC.hospital.inLobby(pos)) || RC.armyBunker.inside(pos));
+  }
   /* In a room: close behind him, and higher the closer a wall pushes the
      camera, so that it looks over his head instead of into it. */
   var ROOM_DIST = 2.3;

@@ -526,7 +526,7 @@ RC.minimap3d = (function () {
 
   var places;
   function destinations() {
-    if (places) return places;
+    if (places) return secret();
     var world = RC.core && RC.core.scene && RC.core.scene.getObjectByName('world');
     if (!world || !RC.data.pois) return [];
     var doors = {}, roads = segments.length ? segments : readSegments();
@@ -554,7 +554,13 @@ RC.minimap3d = (function () {
         name: home.kind.charAt(0).toUpperCase() + home.kind.slice(1),
         x: p.x, z: p.z, approach: homeStop(home, p, roads) });
     });
-    return places;
+    return secret();
+  }
+
+  /* The bunker is no secret any more once he has been in it. */
+  function secret() {
+    var bunker = RC.armyBunker.place();
+    return bunker ? places.concat(bunker) : places;
   }
 
   /* Small line symbols in a 16-unit square, shared with the map key. */
@@ -567,6 +573,7 @@ RC.minimap3d = (function () {
     airport: ['#ceafff', 'M8 2V13M2 9L8 5L14 9M5 14L8 12L11 14'],
     shop: ['#ffbb84', 'M3 7V13H13V7M2 7L4 3H12L14 7ZM7 13V10H9V13'],
     cash: ['#ffbb84', 'M11 5H6Q3 5 5 8L10 8Q13 9 10 11H5M8 3V13'],
+    bunker: ['#c3cf8f', 'M2 13V9Q8 1 14 9V13ZM6 13V9H10V13'],
     home: ['#abeb93', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13'],
     house: ['#89bbff', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13']
   };

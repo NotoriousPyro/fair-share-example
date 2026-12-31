@@ -383,6 +383,16 @@ RC.car = (function () {
         });
         return;
       }
+      if (o.userData.solids) {
+        /* it says itself what of it is solid, in its own coordinates */
+        var facing = we.setFromQuaternion(o.getWorldQuaternion(wq), 'YXZ').y;
+        o.userData.solids.forEach(function (b) {
+          var at = o.localToWorld(new THREE.Vector3(b.x, 0, b.z));
+          obstacles.push({ x: at.x, z: at.z, cos: Math.cos(facing), sin: Math.sin(facing), hx: b.hx, hz: b.hz,
+            bound: Math.hypot(b.hx, b.hz) + CAR_AXLE + CAR_RADIUS + 1, obj: null });
+        });
+        return;
+      }
       if (o.name === 'gantry') {
         /* Only the two concrete feet reach the road. */
         [-10, 10].forEach(function (x) {
