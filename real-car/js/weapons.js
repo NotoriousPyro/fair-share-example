@@ -440,24 +440,50 @@ RC.weapons = (function () {
 
   /* Arrest shots never enter the player's ammo or crime reporting path.
      Probe once as the officer approaches and again from the raised pistol. */
-  function policeCover(origin, aim, shooter, stray) {
+  function policeCover(origin, aim, shooter, stray, includePeople) {
     var dir = aim.clone().sub(origin);
     var raycast = new THREE.Raycaster(origin, dir.clone().normalize(), 0, stray ? 40 : dir.length());
     var solids = [];
     scene.updateMatrixWorld(true);
     scene.traverseVisible(function (o) {
-      if (o.isMesh && !o.userData.weaponEffect && !underOwnPlayer(o) &&
+      if (o.isMesh && !o.userData.weaponEffect && (includePeople || !underOwnPlayer(o)) &&
           !underRoot(o, shooter) && !/^parked-car-/.test(o.name)) solids.push(o);
     });
     /* A passer-by or a mission light must not stop the officer's
        approach or produce an impact spark. Check only ray hits. */
     return raycast.intersectObjects(solids, false).find(function (hit) {
       var obj = hit.object, tag = tagOf(obj);
-      if (tag && tag.kind === 'person') return false;
+      if (!includePeople && tag && tag.kind === 'person') return false;
       if (/^marker-/.test(obj.name)) return false;
       var mat = Array.isArray(obj.material) ? obj.material[hit.face.materialIndex] : obj.material;
       return !(mat && mat.transparent && !mat.depthWrite);
     });
+  }
+
+  /* Crew hold fire unless the first surface belongs to the selected hostile.
+     Keep NPC hits out of the player's trigger and crime reporting paths. */
+  function crewShot(origin, aim, shooter, target) {
+    var hit = policeCover(origin, aim, shooter, false, true);
+    if (!hit) return false;
+    var player = target === RC.player;
+    var car = player && RC.player.state.mode === 'driving' && RC.player.state.car;
+    if (car ? !underRoot(hit.object, car.mesh) :
+        player ? !underOwnPlayer(hit.object) : !underRoot(hit.object, target)) return false;
+
+    playGunshot();
+    RC.crewThreats.record(shooter, origin, hit.point, car ? null : target);
+    if (car) {
+      RC.car.health.damage(car.mesh, SHOT_DAMAGE);
+      var normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+      spawnSpark(hit.point, normal);
+      playImpact();
+    } else if (player) {
+      playerShotHarm();
+    } else {
+      var dir = hit.point.clone().sub(origin).normalize();
+      if (startFall(target, dir)) spawnBlood(hit.point, target, dir);
+    }
+    return true;
   }
 
   function policeShot(origin, subject, shooter) {
@@ -1670,6 +1696,7 @@ RC.weapons = (function () {
     playGunshot: playGunshot,
     policeCover: policeCover,
     policeShot: policeShot,
+    crewShot: crewShot,
     state: state,
     ammoState: ammoState,
     get shotAgeMs() { return nowMs() - lastFireAt; },
