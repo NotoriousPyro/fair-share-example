@@ -1396,6 +1396,7 @@ RC.camera = (function () {
         if (ceiling !== null) camera.position.y = Math.min(camera.position.y, ceiling - 0.15);
       }
     }
+    if (mode !== 'cockpit' && !aiming && aimBlend === 0) underFloor(carState, dt);
     fitView();
     camera.lookAt(look);
     if (jolt > 0.01) {
@@ -1410,6 +1411,31 @@ RC.camera = (function () {
   /* 0..1: a blow to the view, as of an explosion; it dies away */
   var jolt = 0;
   function shake(k) { jolt = Math.min(1, Math.max(jolt, k || 0)); }
+
+  /* Driven or walked into a broken house, the eye comes down under its
+     upper floor, or it sees nothing but that floor. */
+  var lowered = 0;           /* m taken off the eye's height */
+  function underFloor(carState, dt) {
+    var damage = RC.buildingDamage, pos = carState.pos, drop = 0;
+    if (!indoors() && damage && damage.ceilingAt) {
+      var ceiling = damage.ceilingAt(pos.x, pos.z);
+      if (ceiling !== null && pos.y < ceiling) {
+        drop = Math.max(0, camera.position.y - (ceiling - 0.35));
+        /* and it stays on his side of the walls that stand */
+        var eye = camera.position, dx = eye.x - pos.x, dz = eye.z - pos.z;
+        var length = Math.hypot(dx, dz), t = damage.sightAt(pos.x, pos.z, eye.x, eye.z);
+        if (t < 1 && length) {
+          /* a hand short of the wall */
+          var keep = Math.max(0.05, t - 0.25 / length);
+          eye.x = pos.x + dx * keep;
+          eye.z = pos.z + dz * keep;
+        }
+      }
+    }
+    /* down at once, so no frame shows the floor; back up gently */
+    lowered = drop >= lowered ? drop : lowered + (drop - lowered) * (1 - Math.exp(-4 * dt));
+    camera.position.y -= lowered;
+  }
 
   /* never through a floor: in the stair well on a flight, and under the
      ceiling of an upper room */
