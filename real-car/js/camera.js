@@ -77,6 +77,9 @@ RC.camera = (function () {
   var AIM_SIDE = 0.5;         /* m to his right (the pistol arm side) */
   var AIM_BLEND_RATE = 10;    /* 1/s, glide between chase and aim pose */
 
+  var COCKPIT_WIDTH = 0.8;    /* rad across at least, in the driver's view */
+
+  var VIEW_FOV = 62;          /* degrees up and down */
   var tuning = DEFAULTS;
   var camera = null;
   var mode = 'chase';
@@ -120,7 +123,7 @@ RC.camera = (function () {
       tuning = RC.data.tuning.camera;
     }
     camera = new THREE.PerspectiveCamera(
-      62,
+      VIEW_FOV,
       window.innerWidth / window.innerHeight,
       0.1,
       700
@@ -487,6 +490,18 @@ RC.camera = (function () {
     placeChase(carState, outPos);
   }
 
+  /* On an upright phone the driver's view is so narrow that the traffic light
+     across the junction is outside it: open it to COCKPIT_WIDTH there. */
+  function fitView() {
+    var fov = VIEW_FOV;
+    if (mode === 'cockpit' && !aiming) {
+      fov = Math.max(fov, 2 * Math.atan(Math.tan(COCKPIT_WIDTH / 2) / camera.aspect) * 180 / Math.PI);
+    }
+    if (Math.abs(camera.fov - fov) < 0.01) return;
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
+
   function cockpitTarget(carState, outPos, outLook) {
     var h = carState.heading;
     var eye = tuning.cockpitEye;
@@ -609,6 +624,7 @@ RC.camera = (function () {
     camera.position.copy(p);
     look.copy(l);
     lookOff.set(l.x - carState.pos.x, l.y - carState.pos.y, l.z - carState.pos.z);
+    fitView();
     camera.lookAt(look);
   }
 
@@ -667,6 +683,7 @@ RC.camera = (function () {
       camera.position.lerpVectors(p, aimP, aimBlend);
       look.lerpVectors(l, aimL, aimBlend);
     }
+    fitView();
     camera.lookAt(look);
   }
 
