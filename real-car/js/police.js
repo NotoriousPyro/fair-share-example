@@ -3705,18 +3705,19 @@ RC.police = (function () {
     if (!pose.active) f.gait.step(dt, f.x, f.groundY, f.z, root.rotation.y, RC.car.groundHeight);
     pose.update(dt, !goal && (!aim || !!lean), lean);
     var target = new THREE.Vector3(pp.x, RC.car.groundHeight(pp.x, pp.z) + 1.05, pp.z);
-    if (onFoot() && RC.player.body) target.y = RC.player.body.rig.spine.getWorldPosition(new THREE.Vector3()).y + 0.24;
+    if (!friend() && onFoot() && RC.player.body) target.y = RC.player.body.rig.spine.getWorldPosition(new THREE.Vector3()).y + 0.24;
     weapon.update(dt, aim ? 'aim' : 'ready', aim ? target : null);
     if (threatActive() && RC.policeSight.visible && aim && pose.aimable && weapon.ready && time >= returnFireAt &&
         Math.abs(angleDirect(face - root.rotation.y)) < 0.15) {
       var origin = weapon.muzzle.getWorldPosition(new THREE.Vector3());
-      var point = onFoot() && RC.weapons.exposed(origin, root);
+      var point = !friend() && onFoot() && RC.weapons.exposed(origin, root);
       var nearby = RC.weapons.coverCandidates(origin, target, 4 + target.distanceTo(lastMuzzle));
-      if ((!onFoot() || point) && RC.crewCover.clear(origin, lastMuzzle, root, nearby) &&
+      if ((friend() || !onFoot() || point) && RC.crewCover.clear(origin, lastMuzzle, root, nearby) &&
           RC.crewCover.clear(origin, point || target, root, nearby)) {
         weapon.fire();
         returnFireAt = time + RETURN_FIRE_EVERY;
-        RC.weapons.policeShot(origin, target.clone().setY(target.y - 1.05), root, point);
+        if (friend()) RC.lanCombat.officer(suspect, origin, target);
+        else RC.weapons.policeShot(origin, target.clone().setY(target.y - 1.05), root, point);
         d.out = false;
         d.hold = returnFireAt + 0.25;
       } else if (lean) d.step = true;

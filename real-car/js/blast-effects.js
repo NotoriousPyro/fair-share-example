@@ -9,6 +9,8 @@
  *   opts.owner  'player' when he set it off: the police hear of it once
  *   opts.chain  the chain of the blast that set this one off, if any
  *   opts.source a car that blows up: it has its own fireball and takes no harm
+ *   opts.ghost  only to be seen: a LAN host has judged it
+ *   opts.remote the seat of the friend who set it off
  * RC.blast.clear(from, to) -> true with no building between the two points
  * RC.blast.update(dt), RC.blast.reset() */
 window.RC = window.RC || {};
@@ -405,14 +407,17 @@ RC.blast = (function () {
     }
     /* Walls and furniture take the blow as it fades over the whole reach:
        faded out at a stage's own edge it would spare what stands nearest. */
-    if (RC.buildingDamage && RC.buildingDamage.blast) {
+    if (RC.lanCombat && RC.lan && RC.lan.id) {
+      RC.lanCombat.blasted(at, kind.radius, inner, outer, e.remote);
+    }
+    if (!e.remote && RC.buildingDamage && RC.buildingDamage.blast) {
       RC.buildingDamage.blast(at, kind.radius, kind.joules, function (body, near) {
         var d = apart(near, at);
         return d >= inner && d < outer && clear(at, near, body);
       });
     }
     /* after the walls: it reaches in where they gave way */
-    if (RC.furnitureImpact && outer >= kind.radius) RC.furnitureImpact.blast(at, kind.radius, kind.joules);
+    if (!e.remote && RC.furnitureImpact && outer >= kind.radius) RC.furnitureImpact.blast(at, kind.radius, kind.joules);
   }
 
   function detonate(point, opts) {
@@ -427,12 +432,14 @@ RC.blast = (function () {
       RC.police.exceptional('warhead', at);
     }
     var own = !!opts.source;
+    if (!opts.remote && !opts.ghost && !own && RC.lanCombat && RC.lan && RC.lan.id) RC.lanCombat.boom(opts.kind, at);
     show(at, kind, own);
     if (kind.stages && RC.warheadEffects) RC.warheadEffects.start(at, kind.stages);
     sensed(at, kind, own);
     var stages = kind.stages || [[0, kind.radius]], inner = 0;
+    if (opts.ghost) return chain;
     stages.forEach(function (stage) {
-      pending.push({ at: at, kind: kind, chain: chain, source: opts.source || null,
+      pending.push({ at: at, kind: kind, chain: chain, source: opts.source || null, remote: opts.remote || 0,
         inner: inner, outer: stage[1], wait: stage[0] });
       inner = stage[1];
     });
