@@ -740,6 +740,10 @@ RC.weapons = (function () {
       try { RC.audio.crash(0.4 + 0.6 * intensity); } catch (e) {}
     }
     var ps = RC.player && RC.player.state;
+    /* a wound is a shot, the rest a blast; a car's body takes most of one */
+    if (RC.satnavHealth) {
+      RC.satnavHealth.hurt(intensity * (wound ? 25 : ps && ps.mode === 'driving' ? 35 : 110));
+    }
     if (!ps || ps.mode !== 'foot' || !ps.pos || !scene) return;
     /* On foot the figure is visible: blood at the wound, spray and a
        ground pool, the same effect kinds person hits use. */
@@ -1245,8 +1249,59 @@ RC.weapons = (function () {
     };
   }
 
+  /* ---- the pistol on the ground, after he has given up ---- */
+
+  var PICKUP_REACH = 1.3, fallen = null;
+
+  /* from where his hand let go of it, to lie flat at `floor` */
+  function drop(at, quaternion, floor) {
+    undrop();
+    var mesh = RC.models.pistol(null, true);
+    mesh.name = 'dropped-pistol';
+    mesh.userData.showHand(false);
+    mesh.traverse(function (o) { o.userData.weaponEffect = true; });
+    mesh.position.copy(at);
+    mesh.quaternion.copy(quaternion);
+    RC.core.scene.add(mesh);
+    fallen = { mesh: mesh, floor: floor + 0.025, fall: 0,
+      flat: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, RC.player.state.heading, Math.PI / 2, 'YXZ')) };
+    state.dropped = true;
+    cancelFire();
+    RC.jobs.say('Pistol on the ground \u00b7 to pick it up, stand by it and ' +
+      (isTouchDevice() ? 'tap the weapon button' : 'press 2'));
+  }
+
+  function settle(dt) {
+    if (!fallen) return;
+    var p = fallen.mesh.position;
+    if (p.y <= fallen.floor) return;
+    fallen.fall += 9.81 * dt;
+    p.y = Math.max(fallen.floor, p.y - fallen.fall * dt);
+    fallen.mesh.quaternion.rotateTowards(fallen.flat, 9 * dt);
+    if (p.y === fallen.floor) fallen.mesh.quaternion.copy(fallen.flat);
+  }
+
+  function inReach() {
+    var ps = RC.player.state;
+    return !!fallen && ps.mode === 'foot' && !RC.arrest.active &&
+      Math.hypot(fallen.mesh.position.x - ps.pos.x, fallen.mesh.position.z - ps.pos.z) < PICKUP_REACH;
+  }
+
+  function undrop() {
+    if (fallen && fallen.mesh.parent) fallen.mesh.parent.remove(fallen.mesh);
+    fallen = null;
+    state.dropped = false;
+  }
+
+  function pickUp() {
+    if (!inReach()) return false;
+    undrop();
+    return true;
+  }
+
   /* The fine of an arrest: takes no more than the wallet holds. */
   function payFine() {
+    undrop();                    /* taken in, and handed back with the rest */
     var fine = RC.data.police.bustedFine;
     var paid = Math.min(RC.save.wallet(), fine);
     return { fine: fine, paid: RC.save.spendWallet(paid) ? paid : 0 };
@@ -1255,6 +1310,7 @@ RC.weapons = (function () {
   /* A respawn: a loaded pistol and at least the starting reserve. More
      than that stays his, and nothing adds up over several respawns. */
   function restock() {
+    undrop();
     var kept = ammo ? ammo.reserve : 0;
     emptyHeavy();                /* the police keep the heavy things */
     ammo = null;                 /* drops a reload cut short by the arrest */
@@ -1381,6 +1437,7 @@ RC.weapons = (function () {
   }
 
   function startReload() {
+    if (state.dropped) return false;
     var d = ammoData() || {};
     if (!ammo || ammo.reloading) return false;
     var size = typeof d.magSize === 'number' ? d.magSize : 12;
@@ -1730,6 +1787,8 @@ RC.weapons = (function () {
   function fire(x, y) {
     if (!state.equipped || combat.unarmed || !canAct()) return { fired: false, reason: 'not-equipped' };
     if (cardUp()) return { fired: false, reason: 'card-up' };
+    /* it lies on the road: nothing to shoot with from a car either */
+    if (state.dropped && !combat.heavy) return { fired: false, reason: 'dropped' };
     if (RC.player && RC.player.down) return { fired: false, reason: 'down' };
     if (combat.heavy) return launch(x, y);
     var t = nowMs();
@@ -1868,6 +1927,7 @@ RC.weapons = (function () {
     var disarmed = !!(RC.arrest && RC.arrest.disarmed);
     if (disarmed !== lastDisarmed) { lastDisarmed = disarmed; clearActions(); }
     if (lastFoot !== (RC.player.state.mode === 'foot') || lastAllowed !== canAct()) syncButton();
+    settle(dt);
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
 
     /* Aim state, recomputed every frame so it cannot stick: on foot,
@@ -2014,6 +2074,7 @@ RC.weapons = (function () {
        light count must never change mid-game. ensureFlash is idempotent. */
     ensureFlash();
     emptyHeavy();
+    undrop();
     tagMovingCars();
     worldTagT = 0;  /* the first update frame scans the world group */
     initAmmo();
@@ -2059,6 +2120,9 @@ RC.weapons = (function () {
     addReserve: addReserve,
     restock: restock,
     payFine: payFine,
+    drop: drop,
+    pickUp: pickUp,
+    get pickupInReach() { return inReach(); },
     syncButton: syncButton,
     canAct: canAct,
     carried: carriedOf,

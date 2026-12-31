@@ -437,7 +437,7 @@ RC.minimap3d = (function () {
       projected.set(center.x + dx * k, 0.24, center.z + dz * k).applyMatrix4(camera.matrixWorldInverse);
       if (projected.z > -camera.near) return false;
       projected.applyMatrix4(camera.projectionMatrix);
-      return Math.abs(projected.x) < 0.94 && Math.abs(projected.y) < 0.9;
+      return Math.hypot(projected.x, projected.y) < 0.9;
     }
     if (seen(1)) return;
     var lo = 0, hi = 1;
@@ -751,6 +751,8 @@ RC.minimap3d = (function () {
 
   function fits(x, y, w, h) {
     return x >= w && y >= h && x + w <= lastW && y + h <= lastH &&
+      /* the little map is round */
+      (expanded || Math.hypot(x - lastW / 2, y - lastH / 2) + Math.min(w, h) <= lastW / 2) &&
       !occupied.some(function (r) {
         return Math.abs(x - r.x) < w + r.w && Math.abs(y - r.y) < h + r.h;
       });
@@ -802,11 +804,11 @@ RC.minimap3d = (function () {
     var t = RC.satnav.state.target;
     if (!t) return;
     var p = screenPoint(t), x = p && p.x, y = p && p.y, angle;
-    if (!p || x < 10 || y < 10 || x > lastW - 10 || y > lastH - 10 || !fits(x, y, 8, 8)) {
+    if (!p || Math.hypot(x - lastW / 2, y - lastH / 2) > lastW / 2 - 10 || !fits(x, y, 8, 8)) {
       var dx = t.x - center.x, dz = t.z - center.z;
       angle = Math.atan2(dz, dx) + heading;
       var u = Math.cos(angle), v = Math.sin(angle);
-      var k = Math.min((lastW / 2 - 10) / Math.abs(u), (lastH / 2 - 10) / Math.abs(v));
+      var k = lastW / 2 - 10;
       x = lastW / 2 + k * u;
       y = lastH / 2 + k * v;
     }
@@ -1021,9 +1023,6 @@ RC.minimap3d = (function () {
     ink.restore();
     compactPin(center, heading);
     var small = lastH < 120;
-    if (small) {      /* the Legend button's corner */
-      occupied.push({ x: lastW - 28, y: 4, w: 32, h: 12 });
-    }
     var radius = small ? 8 : 10, pins = [];
     destinations().forEach(function (p) {
       if (RC.satnav.state.status === 'driving' && RC.satnav.state.target.id === p.id) return;
@@ -1151,12 +1150,12 @@ RC.minimap3d = (function () {
   function fit() {
     var panel = canvas.parentNode, style = panel.style;
     var phone = window.innerWidth < 761 || window.innerHeight <= 500;
-    var w = expanded ? Math.min(440, window.innerWidth - 32) : phone ? 100 : 176;
-    var h = expanded ? Math.min(330, Math.max(150, window.innerHeight * 0.5)) : phone ? 62 : 110;
+    var w = expanded ? Math.min(440, window.innerWidth - 32) : phone ? 86 : 150;
+    var h = expanded ? Math.min(330, Math.max(150, window.innerHeight * 0.5)) : w;
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
     style.boxSizing = 'border-box';
-    style.width = w + (phone ? 10 : 18) + 'px';
+    style.width = w + (expanded ? (phone ? 10 : 18) : phone ? 22 : 34) + 'px';
     style.position = expanded ? 'fixed' : '';
     style.left = expanded ? Math.round((window.innerWidth - w) / 2 - 9) + 'px' : '';
     style.top = expanded ? Math.min(82, Math.max(4, window.innerHeight - h - 74)) + 'px' : '';
@@ -1229,7 +1228,8 @@ RC.minimap3d = (function () {
     var tx = (projected.x + 1) / 2 * w;
     var ty = (1 - projected.y) / 2 * h;
     var pad = 8;
-    var seen = ahead && tx > pad && tx < w - pad && ty > pad && ty < h - pad;
+    var rim = w / 2 - pad;
+    var seen = ahead && Math.hypot(tx - w / 2, ty - h / 2) < rim;
     markerGroup.visible = seen;
     edgeDot.hidden = seen;
     if (seen) {
@@ -1247,10 +1247,10 @@ RC.minimap3d = (function () {
       dx = ox * Math.cos(heading) - oz * Math.sin(heading);
       dy = ox * Math.sin(heading) + oz * Math.cos(heading);
     }
-    var kx = dx > 0 ? (w - pad - cx) / dx : dx < 0 ? (pad - cx) / dx : Infinity;
-    var ky = dy > 0 ? (h - pad - cy) / dy : dy < 0 ? (pad - cy) / dy : Infinity;
-    var k = Math.min(kx, ky);
-    if (!isFinite(k)) k = 0;
+    /* out from him to the round edge */
+    var ox0 = cx - w / 2, oy0 = cy - h / 2, far = dx * dx + dy * dy;
+    var along = ox0 * dx + oy0 * dy;
+    var k = far ? (Math.sqrt(Math.max(0, along * along - far * (ox0 * ox0 + oy0 * oy0 - rim * rim))) - along) / far : 0;
     occupied.push({ x: cx + dx * k, y: cy + dy * k, w: 8, h: 8 });
     edgeDot.style.left = (canvas.offsetLeft + cx + dx * k) + 'px';
     edgeDot.style.top = (canvas.offsetTop + cy + dy * k) + 'px';
