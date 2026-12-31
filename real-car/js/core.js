@@ -76,7 +76,9 @@ RC.core = (function () {
     // Changing the number of shadow lights recompiles every lit material.
     // Once a map exists, skip its pass and project outside the map so the
     // previous frame cannot leave stale shadows behind the moving camera.
-    var parked = !enabled && !!sun.shadow.map && detail.mode === 'auto';
+    // Manual Off can happen after the same programs have warmed. Keep
+    // those programs too, with no shadow pass and no stale map samples.
+    var parked = !enabled && !!sun.shadow.map;
     sun.castShadow = renderer.shadowMap.enabled = enabled || parked;
     renderer.shadowMap.autoUpdate = !parked;
     sun.shadow.autoUpdate = detail.shadows === 'high';
