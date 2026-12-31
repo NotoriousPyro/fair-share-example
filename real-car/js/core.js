@@ -188,6 +188,8 @@ RC.core = (function () {
 
   function onResize() {
     if (!renderer) return;
+    // Timing windows at different viewport sizes are not comparable.
+    RC.graphicsQuality.sample(0, false);
     var ratio = pixelRatio();
     if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
     renderer.setSize(window.innerWidth, window.innerHeight);
