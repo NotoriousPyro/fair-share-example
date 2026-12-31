@@ -1010,17 +1010,19 @@
         [0.05, 0.4].forEach(function (z) { s.box(0.05, 0.1, 0.05, a * (w / 2 - 0.05), 0, z, wood(css)); });
       });
       F.mirror(s, 0, 1.42, 0.02, 0.78, 0.96, css);
+      /* The ranch bed leaves the right end of the dresser accessible. */
+      var side = o.boxRight ? -1 : 1, boxX = -side * w / 4;
       s.valuable('jewellery', 'Jewellery box', function () {
-        s.box(0.24, 0.08, 0.16, -w / 4, 0.81, 0.24, mix(wood('#7a2f2c', 0.8), { r: 0.008 }));
-        s.box(0.22, 0.012, 0.14, -w / 4, 0.878, 0.24, cloth('#5a1f33', 0.003));
-        s.add(roundBox(0.24, 0.03, 0.16, 0.008), -w / 4, 0.955, 0.155, mix(wood('#7a2f2c', 0.8), { rx: 1.25 }));
-        [0, 1, 2, 3].forEach(function (i) { s.add(fromThree(new THREE.TorusGeometry(0.011 + i * 0.002, 0.0025, 6, 14)), -w / 4 - 0.07 + i * 0.047, 0.897, 0.23 + (i % 2) * 0.03, mix(metal(i % 2 ? '#e0e4ea' : '#e2b23f'), { rx: PI / 2 - 0.3 })); });
-        for (i = 0; i < 13; i++) s.ball(0.0075, -w / 4 - 0.09 + i * 0.015, 0.893, 0.285 + Math.sin(i * 0.52) * 0.012, paint('#f5efe4', 0.9));
+        s.box(0.24, 0.08, 0.16, boxX, 0.81, 0.24, mix(wood('#7a2f2c', 0.8), { r: 0.008 }));
+        s.box(0.22, 0.012, 0.14, boxX, 0.878, 0.24, cloth('#5a1f33', 0.003));
+        s.add(roundBox(0.24, 0.03, 0.16, 0.008), boxX, 0.955, 0.155, mix(wood('#7a2f2c', 0.8), { rx: 1.25 }));
+        [0, 1, 2, 3].forEach(function (i) { s.add(fromThree(new THREE.TorusGeometry(0.011 + i * 0.002, 0.0025, 6, 14)), boxX - 0.07 + i * 0.047, 0.897, 0.23 + (i % 2) * 0.03, mix(metal(i % 2 ? '#e0e4ea' : '#e2b23f'), { rx: PI / 2 - 0.3 })); });
+        for (i = 0; i < 13; i++) s.ball(0.0075, boxX - 0.09 + i * 0.015, 0.893, 0.285 + Math.sin(i * 0.52) * 0.012, paint('#f5efe4', 0.9));
         var i;
       });
-      F.photo(s, w / 4, 0.81, 0.2, 0.2);
-      F.vase(s, w / 4 + 0.2, 0.81, 0.24, '#c9d3cf', 0.7);
-      [0, 1].forEach(function (i) { s.cyl(0.022, 0.018, 0.08 + i * 0.03, 0.02 + i * 0.07, 0.81, 0.3, paint(i ? '#c58f7d' : '#8fb0b8', 0.9)); });
+      F.photo(s, -boxX, 0.81, 0.2, 0.2);
+      F.vase(s, -boxX + side * 0.2, 0.81, 0.24, '#c9d3cf', 0.7);
+      [0, 1].forEach(function (i) { s.cyl(0.022, 0.018, 0.08 + i * 0.03, side * (0.02 + i * 0.07), 0.81, 0.3, paint(i ? '#c58f7d' : '#8fb0b8', 0.9)); });
       s.solid(w, 0.48, 0.82, 0, 0.24);
     },
     mirror: function (s, x, y, z, w, h, css) {
@@ -1205,7 +1207,7 @@
     cottage: {
       living: { wall: '#e4dcc8', floor: floor(WOODFLOOR, '#b27f4e'), drape: '#8f5a4a' },
       kitchen: { wall: '#dfe3d6', floor: floor(TILEFLOOR, '#c9b79c') },
-      bedroom: { wall: '#cdd6da', floor: floor(WOODFLOOR, '#b27f4e'), drape: '#e9e2d3' },
+      bedroom: { hingeRight: true, wall: '#cdd6da', floor: floor(WOODFLOOR, '#b27f4e'), drape: '#e9e2d3' },
       bath: { wall: '#e7ece9', floor: floor(TILEFLOOR, '#7f9298'), tiled: '#eef2f0' },
       items: [
         ['rug', -2.55, 1.7, 0, { w: 2.7, d: 1.9, art: 'rugA' }],
@@ -1318,7 +1320,7 @@
         ['rug', -2.25, -0.2, 1, { w: 3.6, d: 0.7, art: 'rugC' }], ['picture', -2.78, 0.75, 1, { w: 0.42, h: 0.52, art: 'photo' }], ['ceilingLamp', -2.25, 0, 0, {}],
         ['bed', -7.08, 2.3, 1, { w: 1.6, css: '#8b5a34', soft: '#39536b', quilt: '#9fb3c2', throw: '#c7893f' }],
         ['nightstand', -7.08, 1.06, 1, { css: '#8b5a34', item: 'phone' }], ['nightstand', -7.08, 3.48, 1, { css: '#8b5a34' }],
-        ['dresser', -5.0, 0.82, 0, { w: 1.2, css: '#8b5a34' }], ['wardrobe', -3.02, 3.0, 3, { w: 1.25, css: '#8b5a34' }],
+        ['dresser', -5.0, 0.82, 0, { boxRight: true, w: 1.2, css: '#8b5a34' }], ['wardrobe', -3.02, 3.0, 3, { w: 1.25, css: '#8b5a34' }],
         ['rug', -4.9, 2.4, 1, { w: 2.0, d: 1.4, art: 'rugB' }], ['ceilingLamp', -4.9, 2.2, 0, {}],
         ['tub', -7.08, -0.3, 1, { w: 1.75, curtain: '#e8d9b8' }], ['toilet', -5.6, -1.18, 0, {}], ['vanity', -4.4, -1.18, 0, { w: 1.0, css: '#b9803f' }],
         ['towels', -4.6, 0.58, 2, { css: '#6d9a92' }], ['rug', -4.5, -0.2, 0, { w: 0.95, d: 0.6, art: 'rugB' }], ['ceilingLamp', -4.7, -0.3, 0, {}],
@@ -1462,7 +1464,9 @@
         s.box(w - 0.05, 0.2, 0.006, 0, o.y1 - 0.24, -0.06, mix(cloth('#e6dfce', 0.002), { noShadow: true }));
       } else if (o.y1 < 2.25) F.plantPot(s, 0, o.y0, 0.0);
     } else if (o.type === 'door' && o.into === room.name) {   /* the leaf stands open */
-      s.at(-w / 2, 0, 0.02, -1.5, function () {
+      /* In the cottage the other jamb keeps the foot of the bed clear.
+         The leaf and its walking collider share this hinge transform. */
+      s.at(st.hingeRight ? w / 2 : -w / 2, 0, 0.02, st.hingeRight ? 1.5 - PI : -1.5, function () {
         s.box(w - 0.01, 2.03, 0.04, w / 2, 0.01, 0, paint('#efebe1', 0.35));
         [-1, 1].forEach(function (k) {
           [[0.14, 0.74], [1.02, 0.84]].forEach(function (r) { s.box(w - 0.26, r[1], 0.01, w / 2, r[0], k * 0.021, mix(paint('#e7e2d6', 0.3), { r: 0.004 })); });

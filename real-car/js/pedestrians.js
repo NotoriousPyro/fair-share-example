@@ -2070,6 +2070,18 @@ RC.pedestrians = (function () {
     return room;
   }
 
+  /* Everybody on their feet within reach of a point, on the pavement too:
+     { x, z, vx, vz }, the last two in m/s. */
+  function near(x, z, reach) {
+    var list = [];
+    for (var i = 0; i < walkers.length; i++) {
+      var w = walkers[i];
+      if (w.dead || w.down || dist2(w.x, w.z, x, z) > reach * reach) continue;
+      list.push({ x: w.x, z: w.z, vx: w.vx || 0, vz: w.vz || 0 });
+    }
+    return list;
+  }
+
   /* Once per frame: does a moving traffic car overlap a standing walker?
      The same shared onShot hook and fall as the player's car, but no
      crime report and no player-car impact — those belong to the car the
@@ -2334,7 +2346,10 @@ RC.pedestrians = (function () {
     var near = 0;
     for (var i = walkers.length - 1; i >= 0; i--) {
       var w = walkers[i];
+      var wasX = w.x, wasZ = w.z;
       stepWalker(w, dt);
+      w.vx = (w.x - wasX) / dt;
+      w.vz = (w.z - wasZ) / dt;
       if (w.dead) { removeWalker(i); continue; }
       var d2 = dist2(w.x, w.z, px, pz);
       var ahead = (w.x - px) * fx + (w.z - pz) * fz > 0;
@@ -2389,7 +2404,7 @@ RC.pedestrians = (function () {
 
   return { update: update, reset: reset, rigWalker: rigWalker,
     registerBody: registerBody, restPoses: REST_POSES, blast: blast,
-    bailOut: bailOut, roomAhead: roomAhead, lyingOnRoad: lyingOnRoad,
+    bailOut: bailOut, roomAhead: roomAhead, near: near, lyingOnRoad: lyingOnRoad,
     hail: hail, waiting: waiting, there: there, walkTo: walkTo, release: release,
     board: board, alight: alight };
 })();
