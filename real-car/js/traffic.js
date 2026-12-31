@@ -2406,11 +2406,14 @@ RC.traffic = (function () {
     var radius = 0.48 + severity * 0.48;
     var depth = 0.04 + severity * 0.24;
     var point = new THREE.Vector3();
+    var normal = new THREE.Vector3(), slope = new THREE.Vector3();
     var inverse = v.mesh.matrixWorld.clone().invert();
     v.mesh.traverse(function (o) {
       if (!o.isMesh || !/^(body|body-paint|taillight)$/.test(o.name)) return;
       var toCar = new THREE.Matrix4().multiplyMatrices(inverse, o.matrixWorld);
       var back = toCar.clone().invert();
+      var toNormal = new THREE.Matrix3().getNormalMatrix(toCar);
+      var fromNormal = new THREE.Matrix3().getNormalMatrix(back);
       var pos = o.geometry.attributes.position;
       var changed = false;
       for (var i = 0; i < pos.count; i++) {
@@ -2422,6 +2425,14 @@ RC.traffic = (function () {
           o.geometry = o.geometry.clone();
           pos = o.geometry.attributes.position;
         }
+        /* Apply the inverse transpose of the local bend to the authored
+           normal. Rebuilding face normals would flatten the entire van. */
+        var normals = o.geometry.attributes.normal;
+        normal.fromBufferAttribute(normals, i).applyMatrix3(toNormal);
+        slope.subVectors(point, centre).multiplyScalar(4 * depth * weight / (radius * radius));
+        normal.addScaledVector(slope, -normal.z / (1 + slope.z));
+        normal.applyMatrix3(fromNormal).normalize();
+        normals.setXYZ(i, normal.x, normal.y, normal.z);
         point.z -= depth * weight * weight;
         point.applyMatrix4(back);
         pos.setXYZ(i, point.x, point.y, point.z);
@@ -2429,7 +2440,7 @@ RC.traffic = (function () {
       }
       if (!changed) return;
       pos.needsUpdate = true;
-      o.geometry.computeVertexNormals();
+      o.geometry.attributes.normal.needsUpdate = true;
       o.geometry.computeBoundingSphere();
       o.geometry.computeBoundingBox();
     });
