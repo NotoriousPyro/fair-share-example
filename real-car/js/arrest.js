@@ -26,54 +26,11 @@ RC.arrest = (function () {
   }
 
   function buildOfficer() {
-    officer = RC.models.characters.pedestrian(0);
+    officer = RC.models.characters.officer() || RC.models.characters.pedestrian(0);
     rig = RC.pedestrians.rigWalker(officer);
     officer.name = 'arrest-officer';
-    var uniform = 0x162438;
-    /* Preserve the packed face and hands, tint clothing on this skin only. */
-    officer.traverse(function (m) {
-      if (!m.isSkinnedMesh) return;
-      var pos = m.geometry.attributes.position;
-      var colors = [];
-      for (var i = 0; i < pos.count; i++) {
-        var y = pos.getY(i), x = Math.abs(pos.getX(i));
-        /* The neckline rises toward the back (+Z) under the hair. */
-        var collar = 0.63 + Math.max(-0.03, Math.min(0.05, pos.getZ(i) * 0.48));
-        if (y > collar || (x > 0.22 && y < 0.16)) colors.push(1, 1, 1);
-        else if (y > -0.12 && (x < 0.22 || y > 0.32)) colors.push(0.035, 0.013, 0.12);
-        else colors.push(0.06, 0.075, 0.19);
-      }
-      m.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-      m.material = m.material.clone();
-      m.material.vertexColors = true;
-    });
-    var cap = new THREE.Mesh(new THREE.CylinderGeometry(0.134, 0.121, 0.096, 20),
-      new THREE.MeshStandardMaterial({ color: uniform }));
-    cap.position.y = officer.userData.size.height - 0.025;
-    officer.add(cap);
-    part(cap, 0x101928, 0.21, 0.015, 0.13, 0, -0.044, -0.11);
-    part(cap, 0xe7bb57, 0.05, 0.06, 0.012, 0, 0, -0.13);
-    rig.spine.attach(cap);            /* it leans with the head */
-
-    var label = document.createElement('canvas');
-    label.width = 256;
-    label.height = 64;
-    var ink = label.getContext('2d');
-    ink.fillStyle = '#0c1725';
-    ink.fillRect(0, 0, 256, 64);
-    ink.fillStyle = 'white';
-    ink.font = 'bold 57px sans-serif';
-    ink.textAlign = 'center';
-    ink.fillText('POLICE', 128, 54);
-    var patch = new THREE.Mesh(new THREE.PlaneGeometry(0.33, 0.09),
-      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(label) }));
-    patch.position.set(0, 0.45, 0.204);
-    rig.spine.add(patch);
-    part(rig.spine, 0xf7ca64, 0.064, 0.081, 0.02, -0.105, 0.47, -0.16);
-    part(rig.spine, 0x0d131c, 0.38, 0.065, 0.31, 0, 0.14, 0);
     pistol = RC.models.pistol(null, true);
-    pistol.position.set(0.30 - rig.armR.position.x,
-      -0.085 - rig.armR.position.y - rig.spine.position.y, -0.10);
+    pistol.position.copy(rig.palmR).add(new THREE.Vector3(0, 0.015, -0.075));
     pistol.rotation.x = -Math.PI / 2;
     rig.armR.add(pistol);
     shadow = new THREE.Mesh(new THREE.CircleGeometry(0.37, 24),
