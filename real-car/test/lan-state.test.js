@@ -19,7 +19,7 @@ function machine(role, id, wire) {
     warheadWave: { start: () => {}, reset: () => {} },
     vehicleRoll: { topple: () => true, moving: () => game.rolling,
       base: () => ({ x: 12, z: 34, h: 1.5, side: -1 }) },
-    car: { sliding: () => false, state: { pos: { x: 0, y: 0, z: 0 } }, groundHeight: () => 0 },
+    car: { blast: () => { game.sliding = true; }, sliding: () => !!game.sliding, state: { pos: { x: 0, y: 0, z: 0 } }, groundHeight: () => 0 },
     player: { props: [], lay: (...pose) => done.push('lay ' + pose.join(' ')), standBack: () => done.push('stood') },
     lan: {
       role, id, peers: [],
@@ -240,4 +240,21 @@ test('a parked car the host tips lies the same for a friend, once it has come to
   host.rolling = false;
   run();
   assert.deepStrictEqual(guest.done, ['lay 10 30 12 34 1.5 -1']);
+});
+
+test('a parked car the host\'s blast only pushes is where the host has it for a friend', () => {
+  const { host, guest, run, join } = pair();
+  join();
+  run();
+  guest.done.length = 0;
+  const mesh = { position: { x: 10, z: 30 }, rotation: { y: 0.5 } };
+  host.RC.vehicleRoll.base = () => null;
+  host.RC.player.props.push({ kind: 'parked', mesh, entry: { x: 10, z: 30 } });
+  host.RC.car.blast();
+  run();
+  assert.deepStrictEqual(guest.done, [], 'still sliding');
+  mesh.position.x = 14;
+  host.sliding = false;
+  run();
+  assert.deepStrictEqual(guest.done, ['lay 10 30 14 30 0.5 0']);
 });

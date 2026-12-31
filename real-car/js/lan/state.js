@@ -23,7 +23,7 @@ RC.lanState = (function () {
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
   var seen = { epoch: 0, next: 0, asked: false };
-  var tipped = [];                   /* parked cars still going over */
+  var moved = [];                    /* parked cars still sliding or going over */
   var bodies = null, taken = '', guns = '', elapsed = 0, since = 0;
 
   function guest() { return RC.lan.role === 'guest' && !!RC.lan.id; }
@@ -136,7 +136,7 @@ RC.lanState = (function () {
     damage.clear = function () {
       own.clear();
       bodies = null;
-      tipped = [];
+      moved = [];
       if (guest()) {
         seen.epoch = seen.next = 0;
         seen.asked = false;
@@ -171,15 +171,25 @@ RC.lanState = (function () {
         if (!looks && !guest()) note('warhead', [at.x, at.y, at.z, performance.now()]);
       };
     }
-    /* A parked car put on its side. Friends have it where the map does, so
-       they are told by that spot where it has ended up. */
+    /* A parked car put on its side or thrown aside by a blast. Friends have
+       it where the map does, so they are told by that spot where it ended up. */
     var roll = RC.vehicleRoll;
     if (roll) {
       var topple = roll.topple;
       roll.topple = function (mesh, side) {
         var over = topple(mesh, side);
-        if (over && !guest()) tipped.push(mesh);
+        if (over && !guest()) follow(mesh);
         return over;
+      };
+    }
+    if (RC.car && RC.car.blast) {
+      var thrown = RC.car.blast;
+      RC.car.blast = function () {
+        thrown.apply(this, arguments);
+        if (guest()) return;
+        RC.player.props.forEach(function (p) {
+          if (p.kind === 'parked' && RC.car.sliding(p.mesh)) follow(p.mesh);
+        });
       };
     }
     if (furniture) {
@@ -193,14 +203,19 @@ RC.lanState = (function () {
     }
   }
 
+  function follow(mesh) {
+    if (moved.indexOf(mesh) < 0) moved.push(mesh);
+  }
+
   /* told once it lies still */
   function parked() {
-    tipped = tipped.filter(function (mesh) {
+    moved = moved.filter(function (mesh) {
       var prop = RC.player.props.filter(function (p) { return p.mesh === mesh && p.kind === 'parked'; })[0];
       if (!prop) return false;
       if (RC.car.sliding(mesh) || RC.vehicleRoll.moving(mesh)) return true;
       var at = RC.vehicleRoll.base(mesh);
-      if (at) note('parked', [prop.entry.x, prop.entry.z, at.x, at.z, at.h, at.side]);
+      note('parked', [prop.entry.x, prop.entry.z].concat(at ? [at.x, at.z, at.h, at.side] :
+        [mesh.position.x, mesh.position.z, mesh.rotation.y, 0]));
       return false;
     });
   }
@@ -283,7 +298,7 @@ RC.lanState = (function () {
   }
 
   function update(dt) {
-    if (tipped.length) parked();
+    if (moved.length) parked();
     if (!RC.lan.id) return;
     elapsed += dt;
     if (elapsed < PERIOD) return;

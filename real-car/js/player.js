@@ -1149,8 +1149,8 @@ RC.player = (function () {
    * place while the real mesh hides (car.js keeps syncing the hidden
    * mesh to the driving state). The twin's lights stay off — it is a
    * parked car. */
-  /* The parked car of the map at ex, ez lies on its side at x, z: a LAN
-     host's warhead put it there. */
+  /* The parked car of the map at ex, ez now stands at x, z, or lies there on
+     its side (side not 0): a blast in a LAN host's town threw it. */
   function lay(ex, ez, x, z, h, side) {
     function there(e) { return e && Math.abs(e.x - ex) < 0.1 && Math.abs(e.z - ez) < 0.1; }
     var prop = props.filter(function (p) { return there(p.entry); })[0];
@@ -1160,9 +1160,10 @@ RC.player = (function () {
       prop = props[props.length - 1];
     }
     prop.laid = true;
+    RC.vehicleRoll.forget(prop.mesh);
     prop.mesh.position.set(x, RC.car.groundHeight(x, z), z);
     prop.mesh.rotation.set(0, h, 0);
-    RC.vehicleRoll.topple(prop.mesh, side);
+    if (side) RC.vehicleRoll.topple(prop.mesh, side);
     RC.car.refreshObstacles();
   }
 
