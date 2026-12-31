@@ -70,7 +70,7 @@
  * (the player's own pos/heading on foot, the car's while driving)
  * about 10 times per second. The canon
  * cap of four simultaneous sirens is applied here, preferring an
- * active police pursuit and then the nearest vehicles; excess voices
+ * active pursuit and a responding ambulance, then the nearest vehicles; excess voices
  * and voices beyond 150 m fade out through handle.stop(). All voices
  * stop when the game leaves the play state (pause, busted, menu),
  * matching the engine. sirenInfo() returns a per-voice snapshot
@@ -130,6 +130,7 @@ RC.audio = (function () {
 
   /* siren manager state (canon section 2) */
   var SIREN_CAP = 4;          /* simultaneous sirens, the canon cap */
+  var SIREN_MARGIN = 4;       /* m advantage for a voice already playing */
   var SIREN_FAR = 150;        /* m — the canon attenuation is silent here */
   /* On foot the engine is heard from where the player stands: full
      level beside the car, silent beyond ENGINE_FAR — the canon
@@ -483,7 +484,7 @@ RC.audio = (function () {
     /* The driven cruiser left traffic. Keep its existing voice and phase
        through the handoff, even when the pursuit ends. */
     var driven = RC.police && RC.police.playerSirenSource && RC.police.playerSirenSource();
-    if (driven) out.push({ v: driven, type: 'police', d: 0, relX: 0, police: true });
+    if (driven) out.push({ v: driven, type: 'police', d: 0, relX: 0, driven: true });
     var wanted = 0;
     try {
       wanted = (RC.police && RC.police.state && RC.police.state.wanted) || 0;
@@ -506,7 +507,7 @@ RC.audio = (function () {
       /* relative X to the right of the player; heading convention:
          forward (-sin h, -cos h), so right is (cos h, -sin h) */
       var relX = dx * Math.cos(pf.h) - dz * Math.sin(pf.h);
-      out.push({ v: v, type: type, d: d, relX: relX, police: type === 'police' });
+      out.push({ v: v, type: type, d: d, relX: relX });
     }
     return out;
   }
@@ -530,17 +531,38 @@ RC.audio = (function () {
     sirenVoices = [];
   }
 
-  /* One manager pass: discover, apply the canon cap (four simultaneous
-     sirens, preferring an active police pursuit and then the nearest
-     vehicles; excess fade out), and feed each kept handle its distance
-     and pan. Runs about 10 times per second and on every wrapper call. */
+  /* Reserve one voice per priority service in a crowded mix. Otherwise
+     four distant cruisers can silence an ambulance right beside the player.
+     Move only the nearest of each to the front, keeping distance order
+     for the remaining slots. A driven cruiser has distance zero. */
+  function preferNearest(list, type) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].type !== type) continue;
+      if (i) list.unshift(list.splice(i, 1)[0]);
+      return;
+    }
+  }
+
   function sirenPass() {
     if (appState() !== 'play') { stopAllSirens(); return; }
     var list = activeSirenList();
-    list.sort(function (a, b) {
-      if (a.police !== b.police) return a.police ? -1 : 1;
-      return a.d - b.d;
-    });
+    if (list.length > SIREN_CAP) {
+      /* Keep the current mix through close overtakes. Bias only selection,
+         never the distance used for attenuation, pan or Doppler. */
+      for (var k = 0; k < list.length; k++) {
+        var candidate = list[k];
+        candidate.rank = candidate.driven ? -Infinity : candidate.d;
+        for (var m = 0; m < sirenVoices.length; m++) {
+          if (sirenVoices[m].id === vehicleId(candidate.v)) {
+            candidate.rank -= SIREN_MARGIN;
+            break;
+          }
+        }
+      }
+      list.sort(function (a, b) { return a.rank - b.rank; });
+      preferNearest(list, 'police');
+      preferNearest(list, 'ambulance');
+    }
     var keep = {};
     var i, it, id;
     for (i = 0; i < list.length && i < SIREN_CAP; i++) {
@@ -741,17 +763,22 @@ RC.audio = (function () {
    * thump, body noise sweeping down, and a short debris crackle, all
    * composed from the synth's one-shot voices so the synth module
    * itself stays untouched. Same master and mute as every other sound. */
-  function explosion(distance) {
+  /* size: 1 a car. A bigger one carries further, lasts longer and rumbles;
+     from far off it arrives late. */
+  function explosion(distance, size) {
     var s = synth();
     if (!s) return;
     var d = Math.max(0, Number(distance) || 0);
-    var far = 300;
+    size = size || 1;
+    var far = 300 * Math.sqrt(size), long = Math.sqrt(size);
     var att = Math.pow(clamp(1 - (d - 5) / (far - 5), 0, 1), 2);
     if (att <= 0 || !contextReady(s)) return;
-    var t = audioCtx().currentTime;
-    s.oscVoice({ when: t, type: 'triangle', freq: 90, freqEnd: 28,
-      dur: 0.9, peak: 0.5 * att, release: 0.7 });
-    s.noiseVoice({ when: t, dur: 1.4, peak: 0.45 * att, release: 1.0,
+    var t = audioCtx().currentTime + Math.min(1.5, Math.max(0, d - 20) / 340);
+    s.oscVoice({ when: t, type: 'triangle', freq: 90 / long, freqEnd: 28 / long,
+      dur: 0.9 * long, peak: 0.5 * att, release: 0.7 * long });
+    if (size > 1.5) s.noiseVoice({ when: t + 0.3, dur: 1.6 * long, peak: 0.3 * att, release: 1.2 * long,
+      filter: { type: 'lowpass', freq: 220, freqEnd: 45, q: 0.7 } });
+    s.noiseVoice({ when: t, dur: 1.4 * long, peak: 0.45 * att, release: 1.0 * long,
       filter: { type: 'lowpass', freq: 1400, freqEnd: 60, q: 0.7 } });
     s.noiseVoice({ when: t + 0.12, dur: 0.5, peak: 0.12 * att, release: 0.4,
       filter: { type: 'bandpass', freq: 2600, q: 0.8 } });
