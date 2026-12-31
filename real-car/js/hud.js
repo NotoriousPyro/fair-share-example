@@ -1678,8 +1678,10 @@ RC.hud = (function () {
     }
     if (foot) {
       // Above Guard in portrait, below it when Punch fills that space.
-      reloadBtn.style.left = '76%';
-      reloadBtn.style.top = window.innerHeight > window.innerWidth ? '58%' : '86%';
+      var tall = window.innerHeight > window.innerWidth;
+      /* lying on its side, clear of the Fists / Pistol switch in the corner */
+      reloadBtn.style.left = tall ? '76%' : '64%';
+      reloadBtn.style.top = tall ? '58%' : '86%';
       reloadBtn.style.width = '20%';
       reloadBtn.style.height = '12%';
       reloadBtn.style.fontSize = '16px';

@@ -26,7 +26,16 @@
     if (!menu || !horn || !reload) return void requestAnimationFrame(mount);
     menu.id = 'more-menu';
     menu.appendChild(horn);
-    menu.appendChild(reload);
+    /* driving, Reload waits behind More; on foot the same button is Kick or
+       Reload among the combat buttons, where it came from */
+    var strip = reload.parentNode, after = reload.nextSibling;
+    (function share() {
+      var p = window.RC && RC.player && RC.player.state;
+      if (p && p.mode === 'foot') {
+        if (reload.parentNode === menu) strip.insertBefore(reload, after);
+      } else if (reload.parentNode !== menu) menu.appendChild(reload);
+      requestAnimationFrame(share);
+    })();
     more = document.createElement('button');
     more.id = 'btn-more';
     more.type = 'button';
