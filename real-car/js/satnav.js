@@ -370,7 +370,30 @@ RC.satnav = (function () {
     if (!a || !b) return { ok: false, reason: 'no-road' };
     if (!b.clear) return { ok: false, reason: 'no-access' };
     var onDrive = a.lane.length > 0;
-    var steps = search(a, b, onDrive || a.gap > 12 ? undefined : start.heading);
+    var heading = onDrive || a.gap > 12 ? undefined : start.heading;
+    var steps = search(a, b, heading);
+
+    /* At the ramp mouth the nearest lane can be one-way toward the
+       junction. Compare the drive plus the final walk from each adjoining
+       street within 5 m. Keep the actual ramp and all origins directional. */
+    if (!goalAt.approach && b.link.cls === 'ramp' && b.gap <= 5 &&
+        Math.min(b.s, b.link.len - b.s) <= 5) {
+      var node = b.s < b.link.len / 2 ? b.link.a : b.link.b;
+      function distance(path, gap) {
+        return path ? path.reduce(function (sum, step) {
+          return sum + Math.abs(step.s1 - step.s0);
+        }, gap) : Infinity;
+      }
+      near(goalAt).forEach(function (p) {
+        if (p.dist > 5 || p.link.cls === 'ramp' || p.link.cls === 'highway' ||
+            (p.link.a !== node && p.link.b !== node) || !clear(goalAt, p)) return;
+        var candidate = search(a, p, heading);
+        if (distance(candidate, p.dist) < distance(steps, b.gap)) {
+          b = { link: p.link, s: p.s, gap: p.dist, clear: true, lane: [] };
+          steps = candidate;
+        }
+      });
+    }
     if (!steps) return { ok: false, reason: 'no-road' };
 
     var points = [], manoeuvres = [];
