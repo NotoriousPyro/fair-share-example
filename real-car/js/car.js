@@ -1834,13 +1834,16 @@ RC.car = (function () {
       if (target) {
         /* Normally offset the ray to miss the plate. With the bumper gone
            and hood up, only a narrow strip between the lamps remains. */
-        var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
-        var nose = self === root && panels && (panels.hood.hangs || !panels.hood.pivot.visible) &&
-          nx * sinH + nz * cosH >= Math.SQRT1_2;
-        var dx = nose ? sinH : nx, dz = nose ? cosH : nz;
-        var offset = nose ? 0 : 0.5;
-        var h = surfacePoint(cx - dx * 3 - dz * offset, nose ? 0.63 : 0.55,
-          cz - dz * 3 + dx * offset, dx, dz, target);
+        var h = surfacePoint(cx - nx * 3 - nz * 0.5, 0.55, cz - nz * 3 + nx * 0.5, nx, nz, target);
+        var nose = false;
+        if (self === root && panels && (panels.hood.hangs || !panels.hood.pivot.visible)) {
+          var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+          /* A glancing blow can hit the nose even when the wall normal
+             points mostly sideways. Check the actual hit against the bumper. */
+          nose = nx * sinH + nz * cosH >= Math.SQRT1_2 ||
+            !!(h && exterior.worldToLocal(new THREE.Vector3(h.x, h.y, h.z)).z < -1.75);
+          if (nose) h = surfacePoint(cx - sinH * 3, 0.63, cz - cosH * 3, sinH, cosH, target);
+        }
         /* an open hole shows the damage: no dent on the seats or engine */
         if (h && h.object.name !== 'sedan-interior' && !nearMissingWheel(self, h)) {
           addDecal(dents, DENT_MAX, dentMats, h.panel || (self === root && bodyTilt ? bodyTilt : self),
