@@ -541,7 +541,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Steer', 'Left and Right buttons'));
     phoneSection.appendChild(controlRow('Drive', 'Gas pedal'));
     phoneSection.appendChild(controlRow('Brake / reverse', 'Brake pedal'));
-    phoneSection.appendChild(controlRow('Handbrake', 'Handbrake button'));
+    phoneSection.appendChild(controlRow('Handbrake', 'Hold the Handbrake button'));
     phoneSection.appendChild(controlRow('Horn', 'Horn button'));
     phoneSection.appendChild(controlRow('Get in / out', 'Enter / Exit button'));
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
@@ -562,14 +562,14 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Drive', 'W or Up arrow'));
     computerSection.appendChild(controlRow('Steer', 'A / D or Left / Right arrow'));
     computerSection.appendChild(controlRow('Brake / reverse', 'S or Down arrow'));
-    computerSection.appendChild(controlRow('Handbrake', 'Shift'));
+    computerSection.appendChild(controlRow('Handbrake', 'Hold Space (or Shift)'));
     computerSection.appendChild(controlRow('Horn', 'H'));
     computerSection.appendChild(controlRow('Get in / out', 'F, when stopped'));
     computerSection.appendChild(controlRow('Camera', 'C'));
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol on foot'));
-    computerSection.appendChild(controlRow('Punch / fire', 'Space or left click'));
+    computerSection.appendChild(controlRow('Punch / fire', 'Left click, or Space on foot'));
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
     computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));
     computerSection.appendChild(controlRow('Kick / reload', 'R with fists / pistol'));
