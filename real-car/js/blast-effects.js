@@ -533,6 +533,7 @@ RC.blast = (function () {
       harmed = RC.pedestrians.blast(at.x, at.z, outer, reached) || [];
     }
     attribute(e.chain, at, harmed);
+    if (RC.airPursuit && RC.airPursuit.blast) RC.airPursuit.blast(at, kind.radius, kind.cars, reached);
     if (RC.car.blast) {
       RC.car.blast(at, kind.radius, outer, kind.cars, kind.push, e.source, e.chain, reached);
     }

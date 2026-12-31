@@ -28,7 +28,7 @@ function load(guest) {
   const THREE = { Vector3: function (x, y, z) { Object.assign(this, { x, y, z }); } };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/air-pursuit.js', 'utf8'),
     { window: { RC }, RC, THREE });
-  return { air: RC.airPursuit, response, mesh, scene, blasts };
+  return { air: RC.airPursuit, RC, response, mesh, scene, blasts };
 }
 
 test('it comes at the air level, leaves when called off and is gone on reset', () => {
@@ -92,4 +92,60 @@ test('a guest\'s copy strikes nothing of its own and shows the host\'s broken ro
   assert.equal(drawn.remote, true);
   assert.deepEqual(JSON.parse(JSON.stringify(shown)),
     { blades: [3.5, 0.4], lift: 0.5, yaw: 1, imbalance: 0.25, failed: true });
+});
+
+function up(t) {
+  t.response.air = true;
+  t.air.update(1);
+}
+
+function down(t) {
+  for (let i = 0; i < 200 && t.scene.size; i++) t.air.update(0.1);
+  return t.scene.size === 0;
+}
+
+test('enough shots bring it down, and it blows up once', () => {
+  const t = load();
+  up(t);
+  for (let i = 0; i < 16; i++) t.air.damage(12);
+  t.air.update(0.1);
+  assert.equal(t.air.units().length, 1, 'still flying');
+  t.air.damage(12);
+  t.air.damage(12);
+  assert.ok(down(t));
+  assert.equal(t.blasts.length, 1);
+});
+
+test('a rocket beside it brings it down, one far off leaves it be', () => {
+  const t = load();
+  up(t);
+  const p = t.mesh.position;
+  t.air.blast({ x: p.x + 20, y: p.y, z: p.z }, 9, 140, () => false);
+  t.air.update(0.1);
+  assert.equal(t.air.units().length, 1);
+  t.air.blast({ x: p.x + 1, y: p.y + 1.5, z: p.z }, 9, 140, () => true);
+  assert.ok(down(t));
+});
+
+test('flying into it brings it down, passing by does not', () => {
+  const t = load();
+  const craft = { mesh: { position: { distanceTo: () => 3 }, apart: 5 } };
+  t.RC.flight.crafts = () => [craft];
+  t.RC.aircraftHulls = { meshes: [], register() {}, volumes: mesh =>
+    [{ x: mesh.apart || 0, z: 0, hx: 1, hz: 1, minY: 0, maxY: 2 }] };
+  up(t);
+  t.air.update(0.1);
+  assert.equal(t.air.units().length, 1, 'five metres off');
+  craft.mesh.apart = 1;
+  assert.ok(down(t));
+});
+
+test('a guest cannot bring down his copy by himself', () => {
+  const host = load(), guest = load(true);
+  up(host);
+  guest.air.mirror(host.air.row());
+  guest.air.update(1);
+  guest.air.damage(1000);
+  guest.air.update(1);
+  assert.equal(guest.scene.size, 1);
 });
