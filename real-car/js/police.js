@@ -3283,7 +3283,9 @@ RC.police = (function () {
       var v = cruisers[i];
       if (!RC.policeSight.detected(v) || v.dead || v.officerDown || v.officerOut || Math.abs(v.speed) > 0.6) continue;
       var dx = v.x - pp.x, dz = v.z - pp.z;
-      if (dx * dx + dz * dz <= CATCH_RADIUS * CATCH_RADIUS) {
+      /* a car in the rolling roadblock settles further off than that */
+      var reach = v.role ? BOXED : CATCH_RADIUS;
+      if (dx * dx + dz * dz <= reach * reach) {
         if (RC.arrest.start(v.mesh, v, releaseStop)) return;
         blocked();
         stepOutToCover(v, pp);

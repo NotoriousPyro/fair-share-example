@@ -77,3 +77,12 @@ test('boxed in, he is arrested at once', () => {
   police.check(pp);
   assert.strictEqual(tried.length, 1);
 });
+
+test('a car of the roadblock that settles a little further off still arrests him', () => {
+  const { RC, police, pp, tried, step } = chase([[0, 7.1]]);
+  RC.car.state.speed = 0;
+  step(0.1);
+  step(2.1);
+  police.check(pp);
+  assert.strictEqual(tried.length, 1);
+});
