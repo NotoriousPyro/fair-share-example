@@ -4,7 +4,8 @@
  * cars; this only says when and from where.
  *
  * RC.policeDispatch = { order(count, stars, now), pending(), trim(count),
- *                       reset(), update(now, world), leaveRoad(...) }
+ *                       reset(), update(now, world), dismount(car, spot, dt),
+ *                       leaveRoad(...) }
  * world: { graph, scene {x,z}, player {x,z}, seen(x, z), spawn(nodeId) }
 10 */
 window.RC = window.RC || {};
@@ -67,6 +68,17 @@ RC.policeDispatch = (function () {
     }).sort(function (a, b) { return far[a] - far[b]; });
   }
 
+  var SCENE = 16, WAIT = 1.5;          /* m, s */
+
+  /* True once a car has stood by the spot long enough for its officer to
+     get out and look: nobody sees much to the side from the wheel. */
+  function dismount(car, spot, dt) {
+    var waiting = !car.inbound && !car.officerOut && !car.officerDown &&
+      Math.abs(car.speed) <= 0.5 && Math.hypot(car.x - spot.x, car.z - spot.z) <= SCENE;
+    car.waited = waiting ? (car.waited || 0) + dt : 0;
+    return car.waited >= WAIT;
+  }
+
   function update(now, world) {
     if (!queue.length || queue[0] > now) return;
     var list = posts(world, now);
@@ -90,6 +102,6 @@ RC.policeDispatch = (function () {
       (d < commit || Math.hypot(car.x - road.point.x, car.z - road.point.z) < commit);
   }
 
-  return { leaveRoad: leaveRoad, order: order, trim: trim, reset: reset, update: update,
+  return { dismount: dismount, leaveRoad: leaveRoad, order: order, trim: trim, reset: reset, update: update,
     pending: function () { return queue.length; } };
 })();
