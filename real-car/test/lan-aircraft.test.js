@@ -1,0 +1,92 @@
+/* node --test real-car/test/*.test.js — aircraft in a LAN game: one pilot,
+ * seats beside him, and one end of it for everyone aboard. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+/* one end of a game, with one helicopter at (0, 0) */
+function game(role, id) {
+  const on = {}, sent = [], feet = {};
+  let time = 0, mode = 'foot', died = 0;
+  const vec = () => ({ x: 0, y: 0, z: 0, clone() { return Object.assign(vec(), this); } });
+  const craft = { door: { x: -1.6, z: 0 }, yaw: 0, speed: 0, grounded: true,
+    mesh: { position: vec(), rotation: { x: 0, y: 0, z: 0 }, userData: {} } };
+  const flight = { craft: null, crafts: () => [craft], watch() {}, look() {}, kick() { flight.craft = null; },
+    pose(c, s) { Object.assign(c.mesh.position, { x: s.x, y: s.y, z: s.z }); c.grounded = s.grounded; },
+    still() {}, stand(c) { c.burnt = c.remoteWreck = null; }, wreck(c) { c.burnt = c.remoteWreck = true; } };
+  const player = { state: { get mode() { return mode; }, pos: vec() }, touch: () => false,
+    ride() { mode = 'passenger'; }, unride(at) { mode = 'foot'; this.state.pos.x = at.x; this.state.pos.z = at.z; } };
+  const RC = { player, flight, camera: {}, hud: { flash() {} },
+    car: { groundHeight: () => 0 },
+    app: { getState: () => 'play', die() { died++; } },
+    lan: { role, id, on: (t, f) => { on[t] = f; }, define() {},
+      send: (t, d, to) => sent.push([t, JSON.parse(JSON.stringify(d)), to]) },
+    lanMotion: { player: i => feet[i], ride() {}, place() {} } };
+  const context = { window: { RC }, RC, performance: { now: () => time } };
+  for (const file of ['lan/vehicles.js', 'lan/aircraft.js']) {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context);
+    Object.assign(RC, context.window.RC);
+  }
+  RC.lanAircraft.init();
+  /* craft 0 at x, y metres */
+  const row = (x, y, flags) => [0, x * 100, y * 100, 0, 0, 0, 0, 0, flags];
+  return { RC, on, sent, feet, craft, player, row,
+    move(from, x, y, flags) { time += 100; on.airmove(row(x, y, flags), from); },
+    last: type => sent.filter(m => m[0] === type).pop(), died: () => died };
+}
+
+const PILOTED = 1, GROUNDED = 2, BURNT = 4;
+
+test('the host gives a craft to one pilot who walked up to it, and checks his moves', () => {
+  const g = game('host', 1);
+  g.feet[2] = { x: 50, z: 0 };
+  g.move(2, 0, 0, PILOTED | GROUNDED);
+  assert.deepStrictEqual(g.last('airfix'), ['airfix', 0, 2], 'too far to board');
+  g.feet[2] = { x: 2, z: 0 };
+  g.feet[3] = { x: 2, z: 1 };
+  g.move(2, 0, 0, PILOTED | GROUNDED);
+  assert.strictEqual(g.craft.remote, 2);
+  g.move(3, 0, 0, PILOTED | GROUNDED);
+  assert.strictEqual(g.last('airfix')[2], 3, 'taken');
+  const before = g.sent.filter(m => m[0] === 'air').length;
+  g.move(2, 500, 40, PILOTED);
+  assert.strictEqual(g.sent.filter(m => m[0] === 'air').length, before, 'no aircraft jumps 500 m');
+  g.move(2, 5, 3, PILOTED);
+  assert.strictEqual(g.last('air')[1][0], 2);
+});
+
+test('friends get the seats beside him, and get out only once it stands', () => {
+  const g = game('host', 1);
+  g.feet[2] = g.feet[3] = { x: -1.6, z: 0 };
+  g.move(2, 0, 0, PILOTED | GROUNDED);
+  g.on.airride([0, -160, 0], 3);
+  assert.deepStrictEqual(g.last('aircrew')[1], [[3, 0]]);
+  g.move(2, 0, 9, PILOTED);
+  g.on.airride([-1, 0, 0], 3);
+  assert.deepStrictEqual(g.last('aircrew')[1], [[3, 0]], 'not up in the air');
+  g.move(2, 0, 0, GROUNDED);                              /* the pilot steps out */
+  assert.deepStrictEqual(g.last('aircrew')[1], []);
+});
+
+test('a crash kills whoever rides along, once, and a lost pilot sets him down', () => {
+  const g = game('guest', 3);
+  g.on.air([2, ...g.row(0, 0, PILOTED | GROUNDED)], 1);
+  g.on.aircrew([[3, 0]], 1);
+  assert.strictEqual(g.player.state.mode, 'passenger');
+  g.on.air([2, ...g.row(30, 0, GROUNDED | BURNT)], 1);
+  g.on.air([2, ...g.row(30, 0, GROUNDED | BURNT)], 1);
+  assert.strictEqual(g.died(), 1);
+  assert.ok(g.craft.burnt);
+
+  g.on.air([2, ...g.row(0, 0, PILOTED | GROUNDED)], 1);
+  g.on.aircrew([[3, 0]], 1);
+  g.on.air([2, ...g.row(0, 40, PILOTED)], 1);
+  g.player.state.pos.y = 40;
+  g.on.leave(2);
+  assert.strictEqual(g.player.state.mode, 'foot');
+  assert.strictEqual(g.player.state.pos.y, 0);
+  assert.ok(!g.craft.remote);
+});

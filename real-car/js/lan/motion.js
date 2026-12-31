@@ -38,7 +38,9 @@ RC.lanMotion = (function () {
   }
 
   function local() {
-    var ps = RC.player.state, foot = ps.mode === 'foot', body = foot && RC.player.body;
+    /* a pilot is not seen walking: his aircraft is */
+    var ps = RC.player.state, foot = ps.mode === 'foot' && !(RC.flight && RC.flight.active());
+    var body = foot && RC.player.body;
     /* The foot controller already includes the stair height. */
     var pose = foot ? 1 | (ps.crouch ? 2 : 0) | (ps.peek ? 4 : 0) |
       (ps.lean < 0 ? 8 : ps.lean > 0 ? 16 : 0) : 0;
