@@ -138,7 +138,7 @@ RC.homes = (function () {
     held.slice(0, Math.max(0, held.length - KEPT + 1)).forEach(function (h) {
       h.inside.parent.remove(h.inside);
       h.inside.traverse(function (o) { if (o.isMesh) o.geometry.dispose(); });
-      h.inside = h.beds = null;
+      h.inside = h.beds = h.upper = null;
       door(h).angle = 0;
     });
   }
@@ -218,6 +218,7 @@ RC.homes = (function () {
 
   function depth(pos) {
     if (!active) return 0;
+    if (upstairs(active)) return 1;
     var at = toHome(active, pos.x, pos.z);
     function ease(v) { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); }
     return Math.max(ease((active.front.z - PLANE - at.z) / 1.3),
@@ -227,7 +228,7 @@ RC.homes = (function () {
   /* 1 in an open doorway, 0 a step away from it */
   function threshold(pos) {
     var home = active || nearest(pos.x, pos.z, 12);
-    if (!home || door(home).angle < 0.3) return 0;
+    if (!home || upstairs(home) || door(home).angle < 0.3) return 0;
     var at = toHome(home, pos.x, pos.z);
     if (Math.abs(at.x - home.front.x) > 0.7) return 0;
     return Math.max(0, Math.min(1, (1 - Math.abs(at.z - home.front.z)) / 0.4));
@@ -246,6 +247,7 @@ RC.homes = (function () {
       if (home.inside) home.inside.visible = false;
     });
     swing = active = waiting = null;
+    list.forEach(function (home) { reset(); storeys(home); });
     if (RC.interiorDoors) RC.interiorDoors.reset();
   }
 
@@ -254,7 +256,7 @@ RC.homes = (function () {
     var home = active || nearest(pos.x, pos.z, 12);
     if (!home) return null;
     var at = toHome(home, pos.x, pos.z);
-    if (Math.abs(at.x - home.front.x) > 1.1 || Math.abs(at.z - home.front.z) > REACH) {
+    if (upstairs(home) || Math.abs(at.x - home.front.x) > 1.1 || Math.abs(at.z - home.front.z) > REACH) {
       return active && RC.interiorDoors ? RC.interiorDoors.action(active, pos) : null;
     }
     var open = swing && swing.home === home ? swing.to > 0 :
@@ -272,6 +274,123 @@ RC.homes = (function () {
         }
         toggle(home);
       }
+    };
+  }
+
+  /* ---- storeys ----
+   *
+   * The flights stand one above the other, so where he is on the plan does
+   * not say which floor he is on: that is followed step by step. */
+
+  var storey = 0;          /* the floor he is on, or the flight's foot */
+  var flight = -1;         /* the flight he is on, or -1 */
+  var walking = null;      /* the home those two belong to */
+  var climbZ = 0;          /* where on the flight he is, in the plan */
+
+  function stairsOf(home) {
+    var plan = home && home.shell.userData.plan;
+    return plan && plan.stairs && plan.stairs.flights.length ? plan.stairs : null;
+  }
+
+  function reset() { storey = 0; flight = -1; walking = null; }
+
+  function upstairs(home) { return home === walking && (storey > 0 || flight >= 0); }
+
+  /* the rooms of the floor he is on: walls, furniture and doors */
+  function data(home) {
+    var up = home === walking && storey > 0 && home.upper && home.upper[storey];
+    return up ? up.userData : home.inside.userData;
+  }
+
+  /* above the ground floor of the house */
+  function height() {
+    if (!active || active !== walking) return 0;
+    var st = stairsOf(active);
+    if (flight >= 0) return RC.models.houseStairs.walkY(st.flights[flight], climbZ);
+    return st ? st.levels[storey] : 0;
+  }
+
+  /* the ceiling over an upper floor, in the world; null elsewhere */
+  function ceiling() {
+    if (!active || active !== walking || flight >= 0 || !storey) return null;
+    var up = data(active);
+    return up.floorY + up.height;
+  }
+
+  function ends(f, x) { return x > f.x0 + 0.1 && x < f.x1 - 0.1; }
+
+  /* One small step over the floor: false where the stairs or the well are in
+     the way; steps onto a flight from its foot or its head. */
+  function ontoStairs(home, x, z, nx, nz) {
+    var st = stairsOf(home);
+    if (!st) return true;
+    var f = st.flights[0];
+    if (!(nx > f.x0 - BODY && nx < f.x1 + BODY && nz > f.zTop && nz < f.zBottom)) return true;
+    var up = z >= f.zBottom && storey < st.flights.length, down = z <= f.zTop && storey > 0;
+    if ((!up && !down) || !ends(f, x) || !ends(f, nx) || !home.inside) return false;
+    flight = up ? storey : storey - 1;
+    walking = home;
+    climbZ = nz;
+    return true;
+  }
+
+  /* Walks him along the flight he is on, between its wall and its rail. */
+  function climb(st, x, z) {
+    var f = st.flights[flight];
+    x = Math.max(f.x0 + 0.22, Math.min(f.x1 - 0.22, x));
+    climbZ = z;
+    if (z > f.zBottom) { storey = flight; flight = -1; }
+    else if (z < f.zTop) { storey = flight + 1; flight = -1; }
+    return x;
+  }
+
+  /* The floors above are made when he first takes the stairs; only the one
+     he is on and its neighbours are drawn. */
+  function storeys(home) {
+    var st = stairsOf(home);
+    if (!st || !home.inside) return;
+    var here = home === walking ? (flight >= 0 ? flight : storey) : 0;
+    var on = home === walking && (flight >= 0 || storey > 0);
+    if (on && !home.upper) {
+      home.upper = [null];
+      for (var k = 1; k < st.levels.length; k++) {
+        var made = RC.models.upperRooms.build(home.shell.userData.plan, k);
+        home.inside.add(made);
+        made.updateMatrixWorld(true);
+        home.upper.push(made);
+      }
+    }
+    if (!home.upper) return;
+    home.upper.forEach(function (g, k) { if (g) g.visible = on && Math.abs(k - here) <= 1; });
+    home.inside.children[0].visible = !on || here <= 1;
+    var shaft = home.inside.getObjectByName('stairwell-shaft');
+    if (shaft) shaft.visible = !on;
+  }
+
+  /* On the stairs the camera stays in the well, a little behind him. */
+  function stairView(heading) {
+    if (!active || active !== walking || flight < 0) return null;
+    var st = stairsOf(active), f = st.flights[flight];
+    var q = active.shell.getWorldQuaternion(new THREE.Quaternion()).invert();
+    var ahead = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading)).applyQuaternion(q);
+    var x = (f.x0 + f.x1) / 2, up = ahead.z < 0;
+    /* going up under another flight, that one hangs low behind him: stay close */
+    var under = up && flight + 1 < st.flights.length;
+    var back = (under ? 0.7 : 1.5) * (up ? 1 : -1);
+    var z = Math.max(f.zTop - 0.6, Math.min(f.zBottom + 0.6, climbZ + back));
+    var floor = active.shell.userData.floorY - active.shell.position.y;
+    var walk = RC.models.houseStairs.walkY, floor0 = active.shell.userData.plan.floorY;
+    var eye = walk(f, climbZ) + (under ? 1.95 : 2.15);
+    /* over a landing it stays under that floor's ceiling */
+    if (z > f.zBottom) eye = Math.min(eye, f.from + 2.4);
+    if (z < f.zTop) eye = Math.min(eye, f.to + 2.4);
+    /* and nowhere through the ceiling over the well, or the steps overhead */
+    var above = active.upper && active.upper[flight + 1];
+    if (above) eye = Math.min(eye, above.userData.floorY + above.userData.height - floor0 - 0.2);
+    if (flight + 1 < st.flights.length) eye = Math.min(eye, walk(st.flights[flight + 1], z) - 0.3);
+    return {
+      eye: active.shell.localToWorld(new THREE.Vector3(x, floor + eye, z)),
+      look: active.shell.localToWorld(new THREE.Vector3(x, floor + walk(f, climbZ - back * 0.5) + 1, climbZ - back * 0.5))
     };
   }
 
@@ -297,6 +416,7 @@ RC.homes = (function () {
   /* ---- beds: he can get up on them, only the headboard stays solid ---- */
 
   function beds(home) {
+    if (upstairs(home)) return null;
     if (!home.beds && home.inside && RC.models.bedSupport) {
       home.beds = RC.models.bedSupport.make(home.inside);
       home.beds.beds.forEach(function (bed) {
@@ -340,7 +460,8 @@ RC.homes = (function () {
      through square on */
   function narrow(pos, heading) {
     if (!active || !active.inside) return false;
-    var boxes = active.inside.userData.colliders;
+    if (flight >= 0) return false;
+    var boxes = data(active).colliders;
     return [1, -1].every(function (side) {
       return [0.25, 0.33, 0.4].some(function (far) {
         var p = toHome(active, pos.x + Math.cos(heading) * far * side, pos.z - Math.sin(heading) * far * side);
@@ -368,7 +489,12 @@ RC.homes = (function () {
     var home = active || nearest(pos.x, pos.z, 12);
     if (!home) return;
     /* the walls of the room have the doorway in them */
-    var boxes = home.inside ? home.inside.userData.colliders : home.walls;
+    if (walking && walking !== home) reset();
+    function solids() {
+      return !home.inside ? home.walls :
+        data(home).colliders.filter(function (c) { return !c.stairs; });
+    }
+    var boxes = solids();
     var a = toHome(home, from.x, from.z), b = toHome(home, pos.x, pos.z);
     var n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / STEP));
     var dx = (b.x - a.x) / n, dz = (b.z - a.z) / n, x = a.x, z = a.z;
@@ -376,15 +502,22 @@ RC.homes = (function () {
     beds(home);
     function free(nx, nz) {
       if (blocked(boxes, nx, nz)) return false;
-      if (!home.inside) return true;
+      if (!home.inside || upstairs(home)) return true;
       var near = leafDistance(home, angle, nx, nz);
       return near >= BODY || near >= leafDistance(home, angle, x, z);
     }
     for (var i = 0; i < n; i++) {
+      if (flight >= 0 && walking === home) {
+        var was = storey;
+        x = climb(stairsOf(home), x + dx, z + dz);
+        z += dz;
+        if (flight < 0) { storey !== was && storeys(home); boxes = solids(); }
+        continue;
+      }
       var stuck = blocked(boxes, x, z), x0 = x, z0 = z;
-      if (stuck || free(x + dx, z)) x += dx;
-      if (stuck || free(x, z + dz)) z += dz;
-      else {
+      if ((stuck || free(x + dx, z)) && ontoStairs(home, x, z, x + dx, z)) x += dx;
+      if (flight < 0 && (stuck || free(x, z + dz)) && ontoStairs(home, x, z, x, z + dz)) z += dz;
+      else if (flight < 0) {
         /* a shoulder on the post of an open door: he slips past it */
         var off = home.front.x - x;
         if (angle > 1.2 && Math.abs(off) < 0.55 && Math.abs(z - home.front.z) < 0.6) {
@@ -392,11 +525,19 @@ RC.homes = (function () {
           if (free(side, z)) x = side;
         }
       }
+      /* at an end of the flight, a little to one side of it: line him up */
+      var st = stairsOf(home), f = st && st.flights[0];
+      if (f && flight < 0 && z === z0 && dz && x > f.x0 - 0.25 && x < f.x1 + 0.25 && !ends(f, x) &&
+          (dz < 0 ? z >= f.zBottom && z + dz < f.zBottom : z <= f.zTop && z + dz > f.zTop)) {
+        var line = x + Math.max(-Math.abs(dz), Math.min(Math.abs(dz), (f.x0 + f.x1) / 2 - x));
+        if (free(line, z)) x = line;
+      }
       /* stopped dead on a corner: round it */
       if (!stuck && x === x0 && z === z0) {
         var round = push(x + dx, z + dz);
         var step = Math.hypot(round.x - x, round.z - z);
-        if (step > 0.002 && step <= Math.hypot(dx, dz) * 1.5 && free(round.x, round.z)) { x = round.x; z = round.z; }
+        if (step > 0.002 && step <= Math.hypot(dx, dz) * 1.5 && free(round.x, round.z) &&
+            ontoStairs(home, x, z, round.x, round.z)) { x = round.x; z = round.z; }
       }
     }
     function push(px, pz) {
@@ -410,10 +551,16 @@ RC.homes = (function () {
     pos.x = p.x;
     pos.z = p.z;
     active = locate(p.x, p.z);
+    if (!active) reset();
   }
 
   function floorAt(x, z) {
     if (active) {
+      if (upstairs(active)) {
+        var st = stairsOf(active), f = flight >= 0 && st.flights[flight];
+        return active.shell.userData.floorY + (f ?
+          RC.models.houseStairs.walkY(f, toHome(active, x, z).z) : st.levels[storey]);
+      }
       var on = beds(active), at = on && toHome(active, x, z);
       var bed = at && on.sample(at.x, at.z);
       return active.shell.userData.floorY + (bed ? bed.height : 0);
@@ -433,7 +580,7 @@ RC.homes = (function () {
     var a = toHome(home, pos.x, pos.z), b = toHome(home, pos.x + x, pos.z + z);
     var ux = b.x - a.x, uz = b.z - a.z, len = Math.hypot(ux, uz) || 1;
     var best = far, open = home.inside && door(home).angle > 0.02;
-    var boxes = home.inside ? home.inside.userData.colliders : home.walls;
+    var boxes = home.inside ? data(home).colliders : home.walls;
     function hit(c, grow) {
       var t0 = 0, t1 = best;
       [[a.x, ux / len, c.x0 - grow, c.x1 + grow], [a.z, uz / len, c.z0, c.z1]].forEach(function (s) {
@@ -467,7 +614,7 @@ RC.homes = (function () {
         best += (along - 0.22 - best) * (1 - k * k * (3 - 2 * k));
       }
     }
-    if (home.inside) {
+    if (home.inside && !upstairs(home)) {
       var shut = home.front, angle = door(home).angle;
       for (var t = 0.1; t < best; t += 0.08) {
         if (Math.abs(a.z + uz / len * t - shut.z) < 1.1 &&
@@ -532,6 +679,12 @@ RC.homes = (function () {
     if (playing) swingDoor();
     if (waiting && (!ps || ps.mode !== 'foot' || RC.player.down)) waiting = null;
     active = ps && ps.mode === 'foot' && ps.pos ? locate(ps.pos.x, ps.pos.z) : null;
+    if (walking && active !== walking) {
+      var left = walking;
+      reset();
+      storeys(left);
+    }
+    if (active) storeys(active);
     if (RC.interiorDoors) RC.interiorDoors.update(active);
     if (ps && !RC.player.down && playing) {
       var pos = ps.mode === 'foot' ? ps.pos : RC.car.state.pos;
@@ -577,6 +730,8 @@ RC.homes = (function () {
 
   return {
     add: add, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
+    data: data, height: height, ceiling: ceiling, stairView: stairView,
+    upstairs: function () { return !!active && upstairs(active); },
     cameraRoom: cameraRoom, depth: depth, threshold: threshold, fromFront: fromFront, update: update, clear: clear,
     get active() { return active; }
   };
