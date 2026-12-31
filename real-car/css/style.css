@@ -896,3 +896,69 @@ body.inside-home .hud > .shop-msg { top: 25%; }
     padding: 3px 5px; font-size: 11px; line-height: 1.2;
   }
 }
+
+/* The driving view: the middle of the screen (60% of it each way) is for
+   the road and the car. Controls and readouts stay in the four edges;
+   occasional commands are behind More (js/input.js). */
+#btn-more {
+  position: fixed; top: 4px; right: 4px; z-index: 13; pointer-events: auto;
+  min-width: 52px; min-height: 44px; padding: 0 8px; border-radius: 10px;
+  border: 1px solid rgba(255,255,255,0.18); background: rgba(10,12,16,0.78);
+  color: #f2f2ee; font: 600 13px system-ui; cursor: pointer; touch-action: manipulation;
+}
+body .hud .hud-buttons#more-menu { display: none; }
+body.more-open .hud .hud-buttons#more-menu {
+  display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important;
+  align-items: stretch; gap: 6px !important; position: fixed !important;
+  top: 52px !important; right: 4px !important; left: auto !important; bottom: auto !important;
+  width: auto !important; height: auto !important; z-index: 14; pointer-events: auto;
+}
+#more-menu button { position: static !important; margin: 0 !important; min-width: 96px !important; min-height: 44px; height: 44px !important; }
+#more-menu #btn-horn, #more-menu #btn-reload {
+  position: static !important; width: auto !important; border-radius: 10px;
+}
+body .hud .stars { position: fixed; top: 4px; right: 62px; left: auto; }
+body.keys-play #touch-controls, body.keys-play #player-enter-exit,
+body.keys-play #btn-fire, body.keys-play #btn-aim, body.keys-play #btn-buy { display: none !important; }
+
+/* side column: what belongs to the moment, one under the other */
+body.touch-ui #btn-aim, body.touch-ui #player-enter-exit,
+body.touch-ui #btn-fire, body.touch-ui #btn-buy {
+  left: auto !important; right: 4px !important; bottom: auto !important;
+  width: 56px !important; height: 52px !important; padding: 0 !important; font-size: 13px !important;
+}
+body.touch-ui #btn-aim { top: calc(20vh + 4px) !important; }
+body.touch-ui #player-enter-exit { top: calc(20vh + 62px) !important; }
+body.touch-ui #btn-fire { top: calc(20vh + 120px) !important; }
+body.touch-ui #btn-buy { top: calc(20vh + 178px) !important; }
+/* bottom strip: steering and pedals */
+body.touch-ui #btn-left, body.touch-ui #btn-right,
+body.touch-ui #btn-brake, body.touch-ui #btn-gas {
+  top: auto !important; bottom: 4px !important;
+  height: max(44px, calc(20vh - 8px)) !important;
+}
+body.touch-ui #walk-stick {
+  top: auto !important; bottom: 2px !important; left: 4px !important;
+  width: calc(20vh - 4px) !important; height: calc(20vh - 4px) !important;
+}
+body.touch-ui #btn-handbrake, body.touch-ui.dealership-open #btn-handbrake,
+body.touch-ui:not(.dealership-open):not(.cockpit-view) #btn-handbrake {
+  top: auto !important; left: 4px !important; bottom: calc(20vh + 2px) !important;
+  width: 60px !important; height: 46px !important; padding: 0 !important; font-size: 11px !important;
+}
+/* readouts */
+body.touch-ui .hud .minimap { left: 4px; top: 4px; right: auto; bottom: auto; width: 132px; padding: 4px; }
+body.touch-ui .hud .minimap-canvas { width: 116px; height: 56px; }
+body.touch-ui.on-foot .hud .minimap { top: 4px; bottom: auto; }
+body.touch-ui .hud .dash {
+  zoom: 0.75; left: 5px !important; top: calc((20vh + 4px) / 0.75) !important; bottom: auto !important;
+  transform: none !important; flex-direction: column; align-items: flex-start;
+  gap: 2px; padding: 4px; max-width: calc(20vw / 0.75);
+}
+body.touch-ui .dash svg { display: none; }
+@media (orientation: portrait) {
+  body.touch-ui .hud .stars { left: 140px; right: 60px; padding: 3px 4px; gap: 1px; font-size: 10px; overflow: hidden; }
+  body.touch-ui .hud .objective { top: 52px; left: 140px; right: 4px; bottom: auto; transform: none; max-width: none; font-size: 11px; padding: 4px 6px; }
+}
+body.touch-ui .combat-choice { position: fixed; zoom: 1.34; left: auto; right: 3px; bottom: 3px; top: auto; }
+body.more-open #hud { z-index: 13; }
