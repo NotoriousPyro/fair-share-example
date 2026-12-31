@@ -15,7 +15,7 @@ RC.lanPopulation = (function () {
   var PERIOD = 0.1, ROWS = 9, NEAR_CARS = 180, NEAR_PEOPLE = 110;
   var TYPES = ['sedan', 'van', 'ambulance', 'firetruck', 'cruiser'];
   var elapsed = 0, tick = 0, serial = 0, incoming = null, town = null, trail = {};
-  var walkersSeen = {};
+  var walkersSeen = {}, mine = 0;
 
   function guest() { return !!(RC.lan && RC.lan.role === 'guest' && RC.lan.id); }
   function host() { return !!(RC.lan && RC.lan.role === 'host'); }
@@ -81,6 +81,11 @@ RC.lanPopulation = (function () {
     }
     RC.traffic.vehicles.forEach(car(cars));
     RC.traffic.wrecks.forEach(car(cars, true));
+    /* the host's own car, once it has left the kerb where a friend's stands */
+    var start = RC.world.startPose().pos;
+    if (!near(RC.car.mesh.position.x, RC.car.mesh.position.z, start, 6)) {
+      car(cars)({ net: mine || (mine = ++serial), type: 'sedan', mesh: RC.car.mesh });
+    }
     /* road blocks are few and stand far ahead: all of them */
     RC.police.roadblocks.forEach(function (rb) { blocks.push(carRow(rb)); });
     RC.pedestrians.walking().forEach(function (w) {

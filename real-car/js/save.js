@@ -145,8 +145,17 @@ RC.save = (function () {
     return data;
   }
 
+  /* A guest in another's town: nothing he does there is kept. */
+  var held = false;
+  function release() {
+    if (!held) return;
+    held = false;
+    try { absorb(JSON.parse(window.localStorage.getItem(KEY)) || defaults); }
+    catch (e) { absorb(defaults); }
+  }
+
   function save() {
-    if (!data) return;
+    if (!data || held) return;
     try {
       window.localStorage.setItem(KEY, JSON.stringify(data));
     } catch (e) {
@@ -287,6 +296,9 @@ RC.save = (function () {
     defaults: defaults,
     load: load,
     save: save,
+    hold: function () { load(); save(); held = true; },
+    release: release,
+    held: function () { return held; },
     hasProgress: hasProgress,
     missionReward: missionReward,
     markIntroSeen: markIntroSeen,
