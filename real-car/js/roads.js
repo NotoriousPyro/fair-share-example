@@ -38,6 +38,11 @@
  *   otherwise it runs to the node center to meet the continuing strip.
  *   The old unconditional trim left 26 outer-ring ends dead-ending on
  *   grass because the patch never reaches the strip offset;
+ * - dropped kerbs: where a zebra crossing (models/decals.js) meets a
+ *   strip, the kerb falls to road level and the pavement slopes up from
+ *   there, with a slanted side to the left and right and a yellow
+ *   dimpled panel for blind people. sidewalkTop(x, z) gives the
+ *   height of the pavement;
  * - corner curbs (map-layout sec.4 "corner radius ~8 m curbs,
  *   visual only"): where two untrimmed perpendicular strip ends meet
  *   at a node, a raised quarter-annulus of sidewalk centered on the
@@ -85,6 +90,16 @@ RC.roads = (function () {
   var SIDEWALK_W = 3;     // sidewalk width (map road-class table)
   var SIDEWALK_H = 0.15;  // raised sidewalk / curb height
   var SHOULDER_W = 1;     // country gravel shoulder width
+  var DROP_Y = 0.026;     // dropped kerb at a zebra, just above the road
+  var DROP_HALF = 0.85;   // half the level part, along the kerb
+  var DROP_FLARE = 0.8;   // slanted side, along the kerb
+  /* The pavement of the crossing street reaches 0.5 m into the zebra at
+     inner corners. The drop starts beyond it and ends with the zebra, so
+     its middle lies this far from the zebra's, away from the junction. */
+  var DROP_SHIFT = 0.65;
+  var DROP_DEPTH = 1.4;   // slope, from the kerb into the pavement
+
+  var drops = [];         // dropped kerbs of the last build
 
   var WIDTHS = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
   var COLORS = {
@@ -157,6 +172,134 @@ RC.roads = (function () {
     if (rotY) mesh.rotation.y = rotY;
     mesh.receiveShadow = true;
     return mesh;
+  }
+
+  /* A sidewalk strip like boxAt, with its kerb dropped at the given
+     distances from the middle of the strip. Local axes are the box's: z
+     along the strip; roadX (+1 or -1) is the side the road is on. */
+  function droppedStrip(d, at, roadX, material, x, z, rotY) {
+    var pos = [], nor = [], uv = [], index = [];
+    var H = SIDEWALK_H, L = DROP_Y, W = SIDEWALK_W, reach = DROP_HALF + DROP_FLARE;
+    var A = new THREE.Vector3(), B = new THREE.Vector3(), N = new THREE.Vector3();
+    /* flat convex polygon of [in from the kerb, height, along], turned so
+       that it faces (fx, fy, fz) */
+    function face(points, fx, fy, fz) {
+      var v = points.map(function (q) {
+        return new THREE.Vector3(roadX * (W / 2 - q[0]), q[1], q[2]);
+      });
+      N.crossVectors(A.subVectors(v[1], v[0]), B.subVectors(v[2], v[0])).normalize();
+      if (N.x * fx + N.y * fy + N.z * fz < 0) { v.reverse(); N.negate(); }
+      var first = pos.length / 3;
+      for (var i = 0; i < v.length; i++) {
+        pos.push(v[i].x, v[i].y, v[i].z);
+        nor.push(N.x, N.y, N.z);
+        uv.push(0, 0);           /* the world sets them with the texture */
+        if (i > 1) index.push(first, first + i - 1, first + i);
+      }
+    }
+    function top(points) { face(points, 0, 1, 0); }
+    function kerb(z0, h0, z1, h1) {
+      face([[0, 0, z0], [0, 0, z1], [0, h1, z1], [0, h0, z0]], roadX, 0, 0);
+    }
+    function level(z0, z1) {
+      top([[0, H, z0], [0, H, z1], [W, H, z1], [W, H, z0]]);
+      kerb(z0, H, z1, H);
+    }
+    var from = -d / 2;
+    at.slice().sort(function (p, q) { return p - q; }).forEach(function (c) {
+      var z0 = c - reach, z1 = c - DROP_HALF, z2 = c + DROP_HALF, z3 = c + reach, D = DROP_DEPTH;
+      level(from, z0);
+      top([[0, L, z1], [0, L, z2], [D, H, z3], [D, H, z0]]);
+      top([[0, H, z0], [0, L, z1], [D, H, z0]]);
+      top([[0, H, z3], [0, L, z2], [D, H, z3]]);
+      top([[D, H, z0], [D, H, z3], [W, H, z3], [W, H, z0]]);
+      kerb(z0, H, z1, L);
+      kerb(z1, L, z2, L);
+      kerb(z2, L, z3, H);
+      from = z3;
+    });
+    level(from, d / 2);
+    face([[W, 0, -d / 2], [W, 0, d / 2], [W, H, d / 2], [W, H, -d / 2]], -roadX, 0, 0);
+    [-1, 1].forEach(function (e) {
+      face([[0, 0, e * d / 2], [W, 0, e * d / 2], [W, H, e * d / 2], [0, H, e * d / 2]], 0, 0, e);
+    });
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(index);
+    var mesh = new THREE.Mesh(geo, material);
+    mesh.position.set(x, 0, z);
+    mesh.rotation.y = rotY;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  /* The yellow dimpled panels on the slopes of all dropped kerbs, as one
+     mesh: 0.6 m deep, over the whole level part. */
+  function tactilePanels(material) {
+    var pos = [], nor = [], uv = [], index = [];
+    var rise = (SIDEWALK_H - DROP_Y) / DROP_DEPTH, len = Math.sqrt(1 + rise * rise);
+    drops.forEach(function (d) {
+      var first = pos.length / 3;
+      [[0.12, -1], [0.12, 1], [0.72, 1], [0.72, -1]].forEach(function (q) {
+        var t = q[1] * DROP_HALF;
+        pos.push(d.x + d.inX * q[0] + d.inZ * t, DROP_Y + rise * q[0] + 0.006,
+          d.z + d.inZ * q[0] - d.inX * t);
+        nor.push(-d.inX * rise / len, 1 / len, -d.inZ * rise / len);
+        uv.push(t / 0.3, q[0] / 0.3);
+      });
+      index.push(first, first + 2, first + 1, first, first + 3, first + 2);
+    });
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(index);
+    var mesh = new THREE.Mesh(geo, material);
+    mesh.userData = { kind: 'tactile' };
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  /* 0.3 m of panel: 5 x 5 domes, light on one side and dark on the other */
+  function tactileMaterial() {
+    var mat = new THREE.MeshStandardMaterial({ color: '#c99a1e', roughness: 0.9, metalness: 0,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    if (typeof document === 'undefined') return mat;
+    var c = document.createElement('canvas');
+    c.width = c.height = 128;
+    var g = c.getContext('2d'), step = 128 / 5;
+    g.fillStyle = '#c99a1e';
+    g.fillRect(0, 0, 128, 128);
+    for (var i = 0; i < 25; i++) {
+      var cx = (i % 5 + 0.5) * step, cy = (Math.floor(i / 5) + 0.5) * step;
+      [['#80600f', 1.5], ['#e8bd45', -1], ['#d3a428', 0]].forEach(function (k, n) {
+        g.fillStyle = k[0];
+        g.beginPath();
+        g.arc(cx + k[1], cy + k[1], n === 2 ? 6 : 7, 0, Math.PI * 2);
+        g.fill();
+      });
+    }
+    mat.map = new THREE.CanvasTexture(c);
+    mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
+    if (THREE.SRGBColorSpace) mat.map.colorSpace = THREE.SRGBColorSpace;
+    mat.map.anisotropy = 4;
+    mat.color.set('#ffffff');
+    return mat;
+  }
+
+  /* Height of the pavement's top at a point on a sidewalk strip. */
+  function sidewalkTop(x, z) {
+    for (var i = 0; i < drops.length; i++) {
+      var d = drops[i], rx = x - d.x, rz = z - d.z;
+      var inward = rx * d.inX + rz * d.inZ;
+      var along = Math.abs(rx * d.inZ - rz * d.inX);
+      if (along > DROP_HALF + DROP_FLARE || inward < 0 || inward > DROP_DEPTH) continue;
+      return DROP_Y + (SIDEWALK_H - DROP_Y) *
+        Math.max(inward / DROP_DEPTH, (along - DROP_HALF) / DROP_FLARE);
+    }
+    return SIDEWALK_H;
   }
 
   /* Circle through three points; null when they are collinear. */
@@ -394,6 +537,12 @@ RC.roads = (function () {
       return hasCountry;
     }
 
+    /* zebra crossings, from the module that paints them */
+    drops = [];
+    var decals = RC.models && RC.models.decals;
+    var zebras = decals && decals.intersectionMarkings ?
+      decals.intersectionMarkings().filter(function (m) { return m.make === 'crosswalk'; }) : [];
+
     var counts = { surfaces: 0, patches: 0, sidewalks: 0, shoulders: 0, rampArcs: 0, corners: 0 };
 
     /* surfaces, sidewalks, shoulders — non-ramp edges (ramps are
@@ -452,8 +601,22 @@ RC.roads = (function () {
             var midT = trimA + stripLen / 2;
             var mx = a.x + ux * midT;
             var mz = a.z + uz * midT;
-            var sw = boxAt(SIDEWALK_W, SIDEWALK_H, stripLen, sidewalkMat,
-              mx + nx * off, SIDEWALK_H / 2, mz + nz * off, rotY);
+            /* the zebras of this road, measured from the strip's middle */
+            var at = [];
+            for (var zi = 0; zi < zebras.length; zi++) {
+              var zx = zebras[zi].x - mx, zz = zebras[zi].z - mz;
+              var away = Math.sin(zebras[zi].rotY) * ux + Math.cos(zebras[zi].rotY) * uz;
+              var zt = zx * ux + zz * uz + (away > 0 ? 1 : -1) * DROP_SHIFT;
+              if (Math.abs(zx * nx + zz * nz) > 0.1 ||
+                  Math.abs(zt) + DROP_HALF + DROP_FLARE > stripLen / 2) continue;
+              at.push(zt);
+              drops.push({ x: mx + ux * zt + sdx * w / 2, z: mz + uz * zt + sdz * w / 2,
+                inX: sdx, inZ: sdz });
+            }
+            var sw = at.length ?
+              droppedStrip(stripLen, at, s, sidewalkMat, mx + nx * off, mz + nz * off, rotY) :
+              boxAt(SIDEWALK_W, SIDEWALK_H, stripLen, sidewalkMat,
+                mx + nx * off, SIDEWALK_H / 2, mz + nz * off, rotY);
             sw.userData = { kind: 'sidewalk', edge: [e.a, e.b], side: s, class: cls };
             group.add(sw);
             counts.sidewalks++;
@@ -704,6 +867,8 @@ RC.roads = (function () {
       if (o.isMesh) applyZFix(o);
     });
 
+    if (drops.length) group.add(tactilePanels(tactileMaterial()));
+
     group.userData = { counts: counts, edgeCount: edges.length, nodeCount: Object.keys(nodes).length };
     return group;
   }
@@ -714,6 +879,7 @@ RC.roads = (function () {
     sampleRamp: sampleRamp,
     widths: WIDTHS,
     surfaceY: SURFACE_Y,
-    sidewalkHeight: SIDEWALK_H
+    sidewalkHeight: SIDEWALK_H,
+    sidewalkTop: sidewalkTop
   };
 })();

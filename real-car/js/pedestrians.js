@@ -1392,7 +1392,9 @@ RC.pedestrians = (function () {
       var proj = rx * s.ux + rz * s.uz;
       if (proj < s.t0 || proj > s.t1) continue;
       var perp = rx * s.nx + rz * s.nz;
-      if (Math.abs(perp - s.off) <= s.halfW + 1e-9) return SIDEWALK_Y;
+      if (Math.abs(perp - s.off) <= s.halfW + 1e-9) {
+        return RC.roads && RC.roads.sidewalkTop ? RC.roads.sidewalkTop(x, z) : SIDEWALK_Y;
+      }
     }
     for (i = 0; i < d.curbs.length; i++) {
       var c = d.curbs[i];
