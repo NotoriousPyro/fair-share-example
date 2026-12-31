@@ -1,0 +1,284 @@
+/* Real Car — a LAN game without any server: the host connects to up to
+ * three friends over WebRTC data channels; the two sides swap an invite
+ * code and a reply code by copy and paste. A star: guests talk to the host.
+ *
+ * RC.lan = {
+ *   invite()         host: Promise of an invite code for one more friend
+ *   accept(reply)    host: Promise; takes that friend's reply code
+ *   join(invite)     guest: Promise of the reply code to give the host
+ *   leave()          end it, back to playing alone
+ *   define(type, { valid(data) -> clean data or null, relay: bool })
+ *   send(type, data) reliable and in order, to everybody (guest: to the host)
+ *   on(type, fn)     fn(data, fromId); only data that passed valid()
+ *   motion(data)     unreliable and numbered; newest wins; 'motion' event
+ *   role             null, 'host' or 'guest'
+ *   id               1 for the host, 2 to 4 for guests (the host gives it)
+ *   seed             number the host drew, the same for everybody
+ *   peers            ids of the others now in the game
+ * }
+ * Events besides defined types: 'welcome' (guest is in), 'join' (id),
+ * 'leave' (id), 'end' (reason, guest only), 'motion' (data, id).
+ *
+ * Whatever comes in is untrusted: text only, short, known types, checked
+ * fields, a limit per second. A guest never says who it is; the host knows
+ * that from the connection. */
+window.RC = window.RC || {};
+RC.lan = (function () {
+  'use strict';
+
+  var MAX = 4;                 /* players, the host among them */
+  var LIMIT = 600;             /* characters in one message */
+  var PER_SECOND = 200;        /* messages taken from one connection */
+  var GATHER = 4000;           /* ms at most for the addresses */
+
+  var role = null, id = 0, seed = 0, seq = 0;
+  var links = [];              /* { pc, ev, mv, id, open, seen, count, since } */
+  var pending = null;          /* the invite still waiting for its reply */
+  var types = {}, listeners = {};
+  var mates = {};              /* guest: the other guests, by id */
+
+  function on(type, fn) { (listeners[type] = listeners[type] || []).push(fn); }
+  function emit(type, a, b) { (listeners[type] || []).forEach(function (fn) { fn(a, b); }); }
+  function define(type, spec) { types[type] = spec; }
+
+  function number(v, limit) { return typeof v === 'number' && isFinite(v) && Math.abs(v) <= limit; }
+
+  /* x, y, z in metres, h heading in radians, m 1 on foot and 0 driving */
+  function cleanMotion(d) {
+    if (!d || !number(d.x, 1500) || !number(d.y, 100) || !number(d.z, 1500) || !number(d.h, 1e4)) return null;
+    return { x: d.x, y: d.y, z: d.z, h: d.h, m: d.m === 1 ? 1 : 0 };
+  }
+
+  /* ---- connections ---- */
+
+  function connection(link) {
+    var pc = link.pc = new RTCPeerConnection({ iceServers: [] });
+    pc.onconnectionstatechange = function () {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') drop(link);
+      if (pc.connectionState === 'disconnected') {
+        setTimeout(function () { if (pc.connectionState !== 'connected') drop(link); }, 5000);
+      }
+    };
+    function channel(label, number_, options) {
+      options.negotiated = true;
+      options.id = number_;
+      var c = pc.createDataChannel(label, options);
+      c.onmessage = function (e) { receive(link, label, e.data); };
+      c.onclose = function () { drop(link); };
+      c.onopen = function () {
+        if (link.ev.readyState === 'open' && link.mv.readyState === 'open') opened(link);
+      };
+      return c;
+    }
+    link.ev = channel('ev', 0, {});
+    link.mv = channel('mv', 1, { ordered: false, maxRetransmits: 0 });
+    return pc;
+  }
+
+  function opened(link) {
+    if (link.open || links.indexOf(link) < 0) return;
+    link.open = true;
+    if (role !== 'host') return;
+    if (pending === link) pending = null;
+    post(link.ev, { t: 'welcome', id: link.id, seed: seed });
+    links.forEach(function (o) {
+      if (o === link || !o.open) return;
+      post(o.ev, { t: 'join', id: link.id });
+      post(link.ev, { t: 'join', id: o.id });
+    });
+    emit('join', link.id);
+  }
+
+  function drop(link) {
+    var at = links.indexOf(link);
+    if (at < 0) return;
+    links.splice(at, 1);
+    if (pending === link) pending = null;
+    link.pc.close();
+    if (role === 'host') {
+      if (!link.open) return;
+      links.forEach(function (o) { if (o.open) post(o.ev, { t: 'leave', id: link.id }); });
+      emit('leave', link.id);
+    } else if (role === 'guest') {
+      end(link.open ? 'The host has left the game' : 'Could not connect');
+    }
+  }
+
+  function end(reason) {
+    var was = role;
+    role = null;
+    id = 0;
+    var old = links;
+    links = [];
+    mates = {};
+    pending = null;
+    old.forEach(function (l) { l.pc.close(); });
+    if (was) emit('end', reason);
+  }
+
+  function leave() {
+    links.forEach(function (l) { if (l.open) post(l.ev, { t: 'bye' }); });
+    var old = links.slice();
+    /* closing at once could lose the goodbye */
+    setTimeout(function () { old.forEach(function (l) { l.pc.close(); }); }, 200);
+    links = [];
+    end('You left the game');
+  }
+
+  /* ---- messages ---- */
+
+  function post(channel, message) {
+    if (channel.readyState !== 'open' || channel.bufferedAmount > 65536) return;
+    channel.send(JSON.stringify(message));
+  }
+
+  function others(except) {
+    return links.filter(function (l) { return l.open && l !== except; });
+  }
+
+  function send(type, data) {
+    others().forEach(function (l) { post(l.ev, { t: type, d: data }); });
+  }
+
+  function motion(data) {
+    if (!role) return;
+    seq++;
+    others().forEach(function (l) { post(l.mv, { t: 'm', n: seq, id: id, d: data }); });
+  }
+
+  function receive(link, label, text) {
+    if (typeof text !== 'string' || text.length > LIMIT || links.indexOf(link) < 0) return;
+    var now = performance.now();
+    if (now - link.since > 1000) { link.since = now; link.count = 0; }
+    if (++link.count > PER_SECOND) return;
+    var m;
+    try { m = JSON.parse(text); } catch (e) { return; }
+    if (!m || typeof m !== 'object') return;
+    var host = role === 'host';
+    /* who sent it: the host knows its connection, a guest trusts the host */
+    var from = host ? link.id : m.id;
+    var known = from === 1 || from === 2 || from === 3 || from === 4;
+
+    if (label === 'mv') {
+      var d = m.t === 'm' && known && from !== id && cleanMotion(m.d);
+      if (!d || !number(m.n, 1e12)) return;
+      link.seen = link.seen || {};
+      if (m.n <= (link.seen[from] || 0)) return;   /* overtaken on the way */
+      link.seen[from] = m.n;
+      if (host) others(link).forEach(function (o) { post(o.mv, { t: 'm', n: m.n, id: from, d: d }); });
+      emit('motion', d, from);
+      return;
+    }
+    if (m.t === 'bye') return drop(link);
+    if (!host && m.t === 'welcome' && !id && known && m.id > 1 && number(m.seed, 4294967296)) {
+      id = m.id;
+      seed = m.seed;
+      return emit('welcome');
+    }
+    if (!host && (m.t === 'join' || m.t === 'leave') && known && m.id > 1 && m.id !== id) {
+      if (m.t === 'join') mates[m.id] = true; else delete mates[m.id];
+      return emit(m.t, m.id);
+    }
+    var spec = Object.prototype.hasOwnProperty.call(types, m.t) && types[m.t];
+    if (!spec) return;
+    var clean = spec.valid(m.d), who = host ? link.id : (known ? m.id : 1);
+    if (clean === null || clean === undefined) return;
+    if (host && spec.relay) others(link).forEach(function (o) { post(o.ev, { t: m.t, id: who, d: clean }); });
+    emit(m.t, clean, who);
+  }
+
+  /* ---- the codes ---- */
+
+  function encode(pc) {
+    return btoa(JSON.stringify({ game: 'real-car', type: pc.localDescription.type, sdp: pc.localDescription.sdp }));
+  }
+
+  function decode(code, type) {
+    var o = null;
+    try {
+      code = String(code).replace(/\s+/g, '');
+      if (code.length < 9000) o = JSON.parse(atob(code));
+    } catch (e) { /* not a code */ }
+    if (!o || o.game !== 'real-car' || o.type !== type || typeof o.sdp !== 'string') {
+      throw new Error(type === 'offer' ? 'That is not an invite code' : 'That is not a reply code');
+    }
+    return { type: o.type, sdp: o.sdp };
+  }
+
+  /* all addresses in the code, so that one paste each way is enough */
+  function gathered(pc) {
+    return new Promise(function (done) {
+      if (pc.iceGatheringState === 'complete') return done();
+      var timer = setTimeout(done, GATHER);
+      pc.addEventListener('icegatheringstatechange', function () {
+        if (pc.iceGatheringState !== 'complete') return;
+        clearTimeout(timer);
+        done();
+      });
+    });
+  }
+
+  function supported() {
+    if (typeof RTCPeerConnection !== 'function') throw new Error('This browser cannot connect to friends');
+  }
+
+  function freeId() {
+    for (var i = 2; i <= MAX; i++) {
+      if (!links.some(function (l) { return l.id === i; })) return i;
+    }
+    return 0;
+  }
+
+  function invite() {
+    return new Promise(function (done) { done(supported()); }).then(function () {
+      if (role === 'guest') throw new Error('Only the host can invite');
+      if (pending) drop(pending);
+      var free = freeId();
+      if (!free) throw new Error('The game is full: four players');
+      if (!role) {
+        role = 'host';
+        id = 1;
+        seed = Math.floor(Math.random() * 4294967296);
+      }
+      var link = pending = { id: free, open: false, since: 0, count: 0 };
+      links.push(link);
+      var pc = connection(link);
+      return pc.createOffer().then(function (o) { return pc.setLocalDescription(o); })
+        .then(function () { return gathered(pc); }).then(function () { return encode(pc); });
+    });
+  }
+
+  function accept(reply) {
+    return new Promise(function (done) { done(decode(reply, 'answer')); }).then(function (answer) {
+      if (role !== 'host' || !pending || pending.pc.signalingState !== 'have-local-offer') {
+        throw new Error('Make an invite code first');
+      }
+      return pending.pc.setRemoteDescription(answer);
+    });
+  }
+
+  function join(code) {
+    return new Promise(function (done) { supported(); done(decode(code, 'offer')); }).then(function (offer) {
+      if (role) leave();
+      role = 'guest';
+      var link = { id: 1, open: false, since: 0, count: 0 };
+      links.push(link);
+      var pc = connection(link);
+      return pc.setRemoteDescription(offer).then(function () { return pc.createAnswer(); })
+        .then(function (a) { return pc.setLocalDescription(a); })
+        .then(function () { return gathered(pc); }).then(function () { return encode(pc); });
+    });
+  }
+
+  return {
+    invite: invite, accept: accept, join: join, leave: leave, define: define, send: send, on: on,
+    motion: motion,
+    get role() { return role; },
+    get id() { return id; },
+    get seed() { return seed; },
+    get peers() {
+      if (role === 'host') return others().map(function (l) { return l.id; });
+      return role === 'guest' && id ? [1].concat(Object.keys(mates).map(Number)) : [];
+    }
+  };
+})();
