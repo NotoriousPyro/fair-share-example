@@ -526,10 +526,10 @@ RC.worldParts.placement = function (W) {
       /* on the apron by the hangar, noses to the runway */
       [[-26, false], [-44, true]].forEach(function (spot) {
         var heli = M.helicopter.create({ police: spot[1] });
-        heli.position.set(spot[0], 0, 460);
+        heli.position.set(spot[0], 0, 455);
         heli.rotation.y = Math.PI;
         W.root.add(heli);
-        cullables.push({ obj: heli, x: spot[0], z: 460, reach: 8 });
+        cullables.push({ obj: heli, x: spot[0], z: 455, reach: 8 });
       });
     }
 
