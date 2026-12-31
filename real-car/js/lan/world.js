@@ -2,17 +2,33 @@
  *
  * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null }
  *
- * Every player runs the own town; only where each one walks is shared. */
+ * The host resolves on-foot movement. Motion owns the wire format and timing. */
 window.RC = window.RC || {};
 RC.lanWorld = (function () {
   'use strict';
 
-  var SEND = 0.05;             /* s between two reports of where he is */
-  var LATE = 120;              /* ms he is shown behind, to glide between them */
   var COLOURS = { 1: '#2f6fd0', 2: '#d0452f', 3: '#2f9e55', 4: '#c9a11c' };   /* of the name tags */
 
   var avatars = {};            /* id -> what is drawn of a friend */
-  var since = 0;
+  var localJacket = null;
+
+  /* All four seats use the same driver model. Recolour only the red
+     fabric, never the shared driver material used outside this session. */
+  function jacket(body, id) {
+    var original = body.material, mat = original.clone();
+    var colour = new THREE.Color(COLOURS[id]);
+    mat.onBeforeCompile = function (shader) {
+      original.onBeforeCompile.call(mat, shader);
+      shader.uniforms.teamJacket = { value: colour };
+      shader.fragmentShader = 'uniform vec3 teamJacket;\n' + shader.fragmentShader.replace(
+        '#include <color_fragment>', '#include <color_fragment>\n' +
+        'if (diffuseColor.r > 2.4 * diffuseColor.g && diffuseColor.b > diffuseColor.g && diffuseColor.r > 0.035)' +
+        ' diffuseColor.rgb = teamJacket * (diffuseColor.r * 2.0);');
+    };
+    mat.customProgramCacheKey = function () { return 'lan-jacket'; };
+    body.material = mat;
+    return function () { body.material = original; mat.dispose(); };
+  }
 
   function name(id) { return id === 1 ? 'Host' : 'Player ' + id; }
 
@@ -58,15 +74,19 @@ RC.lanWorld = (function () {
     var label = tag(id), shadow = RC.player.makeContactShadow(0.9);
     root.visible = label.visible = shadow.visible = false;
     RC.core.scene.add(root, label, shadow);
-    return { root: root, gait: RC.gait.make(rig, root), label: label, shadow: shadow, trail: [], mode: 1 };
+    rig.gait = RC.gait.make(rig, root);
+    return { root: root, gait: rig.gait, climb: RC.models.bedStep.make(rig, root),
+      crouch: RC.models.playerCrouch(rig, root),
+      restore: jacket(rig.body, id), label: label, shadow: shadow, trail: [], mode: 1 };
   }
 
   function remove(id) {
     var a = avatars[id];
     if (!a) return;
     delete avatars[id];
+    a.restore();
     RC.core.scene.remove(a.root);
-    a.root.traverse(function (o) { if (o.isSkinnedMesh) o.skeleton.dispose(); });
+    a.root.traverse(function (o) { if (o.isSkinnedMesh) { o.skeleton.dispose(); o.geometry.dispose(); } });
     RC.core.scene.remove(a.label, a.shadow);
     a.label.material.map.dispose();
     a.label.material.dispose();
@@ -82,39 +102,29 @@ RC.lanWorld = (function () {
   }
 
   function show(a, dt) {
-    var t = performance.now() - LATE, trail = a.trail;
-    while (trail.length > 1 && trail[1].at <= t) trail.shift();
-    var p = trail[0], q = trail[1] || p;
-    var k = q === p ? 0 : Math.max(0, Math.min(1, (t - p.at) / (q.at - p.at)));
-    var x = p.x + (q.x - p.x) * k, y = p.y + (q.y - p.y) * k, z = p.z + (q.z - p.z) * k;
-    var h = p.h + Math.atan2(Math.sin(q.h - p.h), Math.cos(q.h - p.h)) * k;
-    a.mode = q.m;
-    a.root.visible = a.label.visible = a.shadow.visible = q.m === 1;
-    a.root.position.set(x, y, z);
-    a.root.rotation.y = h;
-    a.label.position.set(x, y + 2.05, z);
-    a.shadow.position.set(x, y + 0.015, z);
-    if (a.gait) a.gait.step(dt, x, y, z, h, RC.car.groundHeight);
-  }
-
-  /* where he is, for the others */
-  function report() {
-    var ps = RC.player.state;
-    if (!ps.pos) return;
-    var foot = ps.mode === 'foot', body = foot && RC.player.body;
-    var y = body ? body.figure.position.y + (RC.homes.height() || 0) : 0;
-    var round = function (v) { return Math.round(v * 100) / 100; };
-    RC.lan.motion({ x: round(ps.pos.x), y: round(y), z: round(ps.pos.z), h: round(ps.heading), m: foot ? 1 : 0 });
+    var p = RC.lanMotion.sample(a.trail);
+    a.mode = p.m;
+    a.root.visible = a.label.visible = a.shadow.visible = p.m === 1;
+    if (!p.m) return;
+    var speed = Math.hypot(p.x - a.root.position.x, p.z - a.root.position.z) / Math.max(dt, 0.001);
+    a.root.position.set(p.x, p.y, p.z);
+    a.root.rotation.y = p.h;
+    a.shadow.position.set(p.x, p.y + 0.015, p.z);
+    a.crouch.restore();
+    var ground = function () { return p.y; };
+    a.gait.step(dt, p.x, p.y, p.z, p.h, ground);
+    var stair = RC.homes.stairAt(p.x, p.z, p.y);
+    if (stair || a.climb.active) a.climb.step(dt, p.x, p.y, p.z, p.h, ground, null, stair);
+    a.crouch.update(dt, { down: !!(p.pose & 2), peek: !!(p.pose & 4),
+      lean: p.pose & 8 ? -1 : p.pose & 16 ? 1 : 0, speed: speed });
+    a.label.position.set(p.x, p.y + 2.05 - 0.5 * a.crouch.amount, p.z);
   }
 
   function update(dt) {
-    if (!RC.lan.role) return;
+    if (!RC.lan.id) return;
+    if (!localJacket && RC.player.body) localJacket = jacket(RC.player.body.rig.body, RC.lan.id);
     var state = RC.app.getState();
-    since += dt;
-    if (since >= SEND && state !== 'menu' && state !== 'intro') {
-      since = 0;
-      report();
-    }
+    if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt);
   }
 
@@ -125,27 +135,23 @@ RC.lanWorld = (function () {
       RC.car.state.speed = 0;
       RC.player.exit();
     }
-    /* behind him: beside him stands the car he got out of */
-    var back = 1.3 * (RC.lan.id - 1);
-    RC.player.place({ x: d.x + Math.sin(d.h) * back, z: d.z + Math.cos(d.h) * back }, d.h);
+    RC.player.place(d, d.h);
   }
 
   function init() {
     var lan = RC.lan;
     RC.lanLobby.init(name);
-    lan.on('motion', moved);
+    RC.lanMotion.init(moved, arrive);
     lan.on('leave', remove);
-    lan.on('end', function () { Object.keys(avatars).forEach(remove); });
-    /* the host tells a newcomer where to appear */
+    lan.on('end', function () {
+      Object.keys(avatars).forEach(remove);
+      if (localJacket) localJacket();
+      localJacket = null;
+    });
     lan.define('here', { valid: function (d) {
       return d && [d.x, d.z, d.h].every(function (v) { return typeof v === 'number' && Math.abs(v) <= 1500; }) ?
         { x: d.x, z: d.z, h: d.h } : null;
     } });
-    lan.on('here', function (d, from) { if (lan.role === 'guest' && from === 1) arrive(d); });
-    lan.on('join', function (newcomer) {
-      var ps = RC.player.state;
-      if (lan.role === 'host') lan.send('here', { x: ps.pos.x, z: ps.pos.z, h: ps.heading }, newcomer);
-    });
   }
 
   return { init: init, update: update, avatar: function (id) { return avatars[id] || null; } };

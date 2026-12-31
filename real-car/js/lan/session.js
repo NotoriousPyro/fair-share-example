@@ -11,7 +11,7 @@
  *   send(type, data, to) reliable and in order, to everybody (guest: to the
  *                    host) or only to the player `to`
  *   on(type, fn)     fn(data, fromId); only data that passed valid()
- *   motion(data)     unreliable and numbered; newest wins; 'motion' event
+ *   motion(data)     unreliable numbered input to host or snapshot to guests
  *   role             null, 'host' or 'guest'
  *   id               1 for the host, 2 to 4 for guests (the host gives it)
  *   seed             number the host drew, the same for everybody
@@ -45,10 +45,13 @@ RC.lan = (function () {
 
   function number(v, limit) { return typeof v === 'number' && isFinite(v) && Math.abs(v) <= limit; }
 
-  /* x, y, z in metres, h heading in radians, m 1 on foot and 0 driving */
-  function cleanMotion(d) {
-    if (!d || !number(d.x, 1500) || !number(d.y, 100) || !number(d.z, 1500) || !number(d.h, 1e4)) return null;
-    return { x: d.x, y: d.y, z: d.z, h: d.h, m: d.m === 1 ? 1 : 0 };
+  /* Bind snapshot seats to the reliable roster even when the unordered
+     channel delivers an old frame after a guest has been replaced. */
+  function generation(seat) {
+    if (seat === 1) return 0;
+    if (role !== 'host') return mates[seat];
+    var l = links.find(function (link) { return link.id === seat && link.open; });
+    return l && l.g;
   }
 
   /* ---- connections ---- */
@@ -83,8 +86,8 @@ RC.lan = (function () {
     if (role === 'host') clearTimeout(link.timer);
     if (role !== 'host') return;
     if (pending === link) pending = null;
-    post(link.ev, { t: 'welcome', id: link.id, seed: seed });
     link.g = ++joinings;
+    post(link.ev, { t: 'welcome', id: link.id, seed: seed, g: link.g });
     links.forEach(function (o) {
       if (o === link || !o.open) return;
       post(o.ev, { t: 'join', id: link.id, g: link.g });
@@ -149,7 +152,7 @@ RC.lan = (function () {
   function motion(data) {
     if (!role) return;
     seq++;
-    others().forEach(function (l) { post(l.mv, { t: 'm', n: seq, id: id, d: data }); });
+    others().forEach(function (l) { if (l.mv.bufferedAmount < 2048) post(l.mv, { t: 'm', n: seq, d: data }); });
   }
 
   function receive(link, label, text) {
@@ -166,15 +169,12 @@ RC.lan = (function () {
     var known = from === 1 || from === 2 || from === 3 || from === 4;
 
     if (label === 'mv') {
-      var d = m.t === 'm' && known && from !== id && cleanMotion(m.d);
-      if (!d || !number(m.n, 1e12)) return;
-      /* another guest: only the one who has that id now */
-      if (!host && from !== 1 && m.g !== mates[from]) return;
-      link.seen = link.seen || {};
-      if (m.n <= (link.seen[from] || 0)) return;   /* overtaken on the way */
-      link.seen[from] = m.n;
-      if (host) others(link).forEach(function (o) { post(o.mv, { t: 'm', n: m.n, id: from, g: link.g, d: d }); });
-      emit('motion', d, from);
+      /* Only the host publishes positions. Never relay a guest's input. */
+      if (!id || m.t !== 'm' || !Number.isSafeInteger(m.n) || m.n <= (link.lastMotion || 0)) return;
+      var d = RC.lanMotion.clean(m.d, host);
+      if (!d) return;
+      link.lastMotion = m.n;
+      emit('motion', d, host ? link.id : 1);
       return;
     }
     if (m.t === 'bye') return drop(link);
@@ -182,11 +182,11 @@ RC.lan = (function () {
       clearTimeout(link.timer);
       id = m.id;
       seed = m.seed;
+      mates[id] = m.g;
       return emit('welcome');
     }
     if (!host && (m.t === 'join' || m.t === 'leave') && known && m.id > 1 && m.id !== id) {
       if (m.t === 'join') mates[m.id] = m.g; else delete mates[m.id];
-      if (link.seen) delete link.seen[m.id];   /* a newcomer counts from the start */
       return emit(m.t, m.id);
     }
     var spec = Object.prototype.hasOwnProperty.call(types, m.t) && types[m.t];
@@ -309,7 +309,7 @@ RC.lan = (function () {
 
   return {
     invite: invite, accept: accept, join: join, leave: leave, define: define, send: send, on: on,
-    motion: motion,
+    motion: motion, generation: generation,
     get expires() {
       var link = role === 'host' ? pending : links[0];
       return link && link.ticket ? link.ticket.until : 0;
@@ -319,7 +319,7 @@ RC.lan = (function () {
     get seed() { return seed; },
     get peers() {
       if (role === 'host') return others().map(function (l) { return l.id; });
-      return role === 'guest' && id ? [1].concat(Object.keys(mates).map(Number)) : [];
+      return role === 'guest' && id ? [1].concat(Object.keys(mates).map(Number).filter(function (seat) { return seat !== id; })) : [];
     }
   };
 })();
