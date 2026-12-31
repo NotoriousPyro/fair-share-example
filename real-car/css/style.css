@@ -1106,3 +1106,6 @@ body .hud .stars .star { filter: drop-shadow(0 1px 1px #000); }
    sideways: it scrolls. */
 #menu .menu-box { max-height: calc(100% - 24px); overflow-y: auto; }
 #menu .menu-box > * { flex-shrink: 0; }
+@media (max-height:430px) {
+  #launcher-line { white-space: pre-line; top: auto; width: fit-content; left: 12px; transform: none; bottom: 70px; max-width: calc(100% - 232px); }
+}
