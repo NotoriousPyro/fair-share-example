@@ -1057,6 +1057,9 @@ RC.buildingDamage = (function () {
         done.push(t);
         var spot = body.localToWorld(new THREE.Vector3(w.ax + (w.bx - w.ax) * t, 0, w.az + (w.bz - w.az) * t));
         var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld);
+        var glass = (body.name === 'house' || body.name === 'shop') &&
+          RC.car.paintedWindow(body, spot.x, spot.z, out.x, out.z);
+        if (glass) strikePainted(body, speed, glass);
         breakWall(body, { x: spot.x, z: spot.z, nx: out.x, nz: out.z }, speed);
       });
     });

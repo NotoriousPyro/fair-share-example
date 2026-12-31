@@ -3393,6 +3393,7 @@ RC.car = (function () {
   }
 
   var api = {
+    paintedWindow: paintedWindow,
     init: init,
     reset: reset,
     update: update,
