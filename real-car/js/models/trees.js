@@ -60,7 +60,21 @@ RC.models.trees = (function () {
     return foliage;
   }
 
-  function tree(variant, x, z) {
+  /* Pushes each corner of a plain shape in or out, the same way for the
+   * copies of a corner that neighbouring faces own, so it stays closed. */
+  function ragged(geo, amount) {
+    var p = geo.attributes.position;
+    for (var i = 0; i < p.count; i++) {
+      var px = p.getX(i), py = p.getY(i), pz = p.getZ(i);
+      var k = hash(Math.round(px * 50) + Math.round(py * 50) * 0.37,
+        Math.round(pz * 50) - Math.round(py * 50) * 0.21) - 0.5;
+      p.setXYZ(i, px * (1 + k * amount), py + k * amount * 0.6, pz * (1 + k * amount));
+    }
+    return geo;
+  }
+
+  /* sparse: fewer, larger leaf cards at the far level, for the tree line */
+  function tree(variant, x, z, sparse) {
     variant = Math.abs(Math.floor(Number(variant) || 0)) % names.length;
     if (!Number.isFinite(x) || !Number.isFinite(z)) { x = ++treeCount; z = 23.9; }
     var size = 0.92 + hash(x, z) * 0.16;
@@ -159,18 +173,33 @@ RC.models.trees = (function () {
       var out = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
       var center = new THREE.Vector3(), dark = shade.clone().multiplyScalar(0.55);
       if (plain && conifer) {
-        for (var q = 0; q < 6; q++) {
-          var up6 = q / 5, high = h * 0.26;
-          var skirt = new THREE.ConeGeometry(w * (1.25 - up6 * 0.95), high, 7, 1, true);
+        for (var q = 0; q < 7; q++) {
+          var up6 = q / 6, high = h * 0.2;
+          var reach = w * (1.25 - up6 * 0.95) * (0.75 + hash(x + q * 1.7, z) * 0.5);
+          var skirt = new THREE.ConeGeometry(reach, high, 10, 1, true);
+          /* every other point of the rim is drawn in, so the tier is a
+             ring of uneven boughs, some hanging lower than others */
+          var rim = skirt.attributes.position;
+          for (var v = 0; v < rim.count; v++) {
+            if (rim.getY(v) > 0) continue;
+            var n10 = Math.round((Math.atan2(rim.getX(v), rim.getZ(v)) / (Math.PI * 2) + 1) * 10) % 10;
+            var r = hash(x + n10 * 3.3, z + q * 2.1);
+            var out = n10 % 2 ? 0.38 + r * 0.25 : 0.8 + r * 0.55;
+            rim.setXYZ(v, rim.getX(v) * out, rim.getY(v) + (r - 0.45) * high * 0.7, rim.getZ(v) * out);
+          }
           skirt.rotateY(q * 1.3);
-          skirt.translate(lean * (0.2 + up6 * 0.7), h * (0.17 + up6 * 0.57) + high / 2, 0);
+          skirt.translate(lean * (0.2 + up6 * 0.7) + (hash(x + q, z) - 0.5) * 0.45 * (1 - up6),
+            h * (0.17 + up6 * 0.63) + high / 2 + (hash(z + q, x) - 0.5) * h * 0.05,
+            (hash(z + q * 2.3, x) - 0.5) * 0.45 * (1 - up6));
           append(skirt, shade.clone().lerp(light, up6 * 0.35 + treeTint));
         }
       } else if (plain) {
         clusters.forEach(function (c, index) {
           var blob = new THREE.IcosahedronGeometry(1, 0);
           blob.rotateY(index * 2.1);
-          blob.scale(c.rx * 1.08, c.ry * 1.08, c.rz * 1.08);
+          ragged(blob, 0.6);
+          var grow = 0.8 + hash(x + index * 2.9, z) * 0.45;
+          blob.scale(c.rx * grow, c.ry * grow, c.rz * grow);
           blob.translate(c.x, c.y, c.z);
           append(blob, shade.clone().lerp(light, hash(index + x, z + 12) * 0.6 + treeTint));
         });
@@ -178,16 +207,17 @@ RC.models.trees = (function () {
         /* Close by, more boughs, closer together towards the top, at uneven
            heights and rolled about their own axis: seen from the ground, flat
            ones show only their edge and leave the stem bare. */
-        var near = band === 0, tiers = near ? 28 : 17;
+        var thin = sparse && band === 2;
+        var near = band === 0, tiers = near ? 28 : thin ? 11 : 17;
         for (var t = 0; t < tiers; t++) {
           var f = t / (tiers - 1);
           if (near) f = 1 - Math.pow(1 - f, 1.25);
-          var boughs = Math.round(11 - f * (near ? 4 : 6));
+          var boughs = Math.round((11 - f * (near ? 4 : 6)) * (thin ? 0.65 : 1));
           var length = w * (1.12 * (1 - f) + 0.16), level0 = h * (0.17 + f * 0.76);
           for (var b = 0; b < boughs; b++) {
             var r1 = hash(x + t * 3.1, z + b * 1.7), r2 = hash(z + b * 2.3, x + t);
             var turn = (b + r1 * 0.7) / boughs * Math.PI * 2 + t * 1.3;
-            var half = length * (0.42 + r2 * 0.13);
+            var half = length * (0.42 + r2 * 0.13) * (thin ? 1.2 : 1);
             var droop = 0.3 - f * 0.5 + (r1 - 0.5) * 0.2;
             var roll = 0.7 + f * 1.5, broad = 0.62 + f * (near ? 0.2 : 0.5), shift = 0;
             if (near) {
@@ -218,9 +248,10 @@ RC.models.trees = (function () {
           core.scale(c.rx * 0.6, c.ry * 0.6, c.rz * 0.6);
           core.translate(c.x, c.y, c.z);
           append(core, dark);
-          for (var l = 0; l < 30; l++) {
+          var leaves = sparse && band === 2 ? 11 : 30;
+          for (var l = 0; l < leaves; l++) {
             var r1 = hash(x + index * 5.3, z + l * 1.9), r2 = hash(z + l * 3.7, x + index);
-            var cy = 1 - 2 * (l + 0.5) / 30, ring = Math.sqrt(1 - cy * cy);
+            var cy = 1 - 2 * (l + 0.5) / leaves, ring = Math.sqrt(1 - cy * cy);
             var turn = l * 2.39996 + r1;
             out.set(Math.cos(turn) * ring, cy, Math.sin(turn) * ring);
             var depth = 0.72 + r2 * 0.26;
@@ -229,7 +260,7 @@ RC.models.trees = (function () {
             up.set(r1 - 0.5, r2 - 0.5, hash(l, index + x) - 0.5).normalize();
             right.crossVectors(up, out).normalize();
             up.crossVectors(out, right).addScaledVector(out, r1 - 0.5).normalize();
-            var half = w * (0.17 + r2 * 0.06);
+            var half = w * (0.17 + r2 * 0.06) * (leaves < 30 ? 1.55 : 1);
             right.multiplyScalar(half); up.multiplyScalar(half);
             var tone = 0.3 + cy * 0.3 + (r1 - 0.5) * 0.4 + treeTint;
             out.y += 0.35; out.normalize();
