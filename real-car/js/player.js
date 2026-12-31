@@ -2138,6 +2138,11 @@ RC.player = (function () {
         state.speed = 0;
         state.running = false;
         RC.vehicleEntry.update(dt, figure, rig, state, walk);
+        /* broken off on the way out: he is in his seat again */
+        if (!RC.vehicleEntry.active && state.mode === 'driving') {
+          showFigure(false);
+          syncTouchButton(false);
+        }
         updateFleers(dt);
         return;
       }

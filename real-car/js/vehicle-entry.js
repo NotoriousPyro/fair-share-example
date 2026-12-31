@@ -268,7 +268,16 @@ RC.vehicleEntry = (function () {
       }
       return;
     }
-    if (!t.car.parent || t.car.position.distanceToSquared(t.origin) > 0.16 ||
+    var shoved = t.car.position.distanceToSquared(t.origin) > 0.16;
+    /* Getting out of a car stopped in broken walls: they ease it out a
+       little each frame. He goes with it; only a knock ends the trip. */
+    if (!t.path && !shoved) {
+      var moved = t.car.position.clone().sub(t.origin);
+      t.stand.add(moved);
+      t.middle.add(moved);
+      t.origin.copy(t.car.position);
+    }
+    if (!t.car.parent || shoved ||
         t.rotation.angleTo(t.car.quaternion) > 0.24 ||
         t.path && RC.car.health.state(t.car) !== 'ok' || t.vehicle && (t.vehicle.dead || t.vehicle.skid) || blockedByArrest()) {
       cancel();
