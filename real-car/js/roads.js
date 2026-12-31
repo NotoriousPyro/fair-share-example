@@ -43,6 +43,8 @@
  *   there, with a slanted side to the left and right and a yellow
  *   dimpled panel for blind people. sidewalkTop(x, z) gives the
  *   height of the pavement;
+ * - the same dropped kerb, as wide as the drive and without the panel,
+ *   where a drive to a forecourt (models/service-drive.js) crosses it;
  * - corner curbs (map-layout sec.4 "corner radius ~8 m curbs,
  *   visual only"): where two untrimmed perpendicular strip ends meet
  *   at a node, a raised quarter-annulus of sidewalk centered on the
@@ -175,11 +177,11 @@ RC.roads = (function () {
   }
 
   /* A sidewalk strip like boxAt, with its kerb dropped at the given
-     distances from the middle of the strip. Local axes are the box's: z
+     places: t from the middle of the strip, half the level part. Local axes are the box's: z
      along the strip; roadX (+1 or -1) is the side the road is on. */
   function droppedStrip(d, at, roadX, material, x, z, rotY) {
     var pos = [], nor = [], uv = [], index = [];
-    var H = SIDEWALK_H, L = DROP_Y, W = SIDEWALK_W, reach = DROP_HALF + DROP_FLARE;
+    var H = SIDEWALK_H, L = DROP_Y, W = SIDEWALK_W;
     var A = new THREE.Vector3(), B = new THREE.Vector3(), N = new THREE.Vector3();
     /* flat convex polygon of [in from the kerb, height, along], turned so
        that it faces (fx, fy, fz) */
@@ -206,8 +208,8 @@ RC.roads = (function () {
       kerb(z0, H, z1, H);
     }
     var from = -d / 2;
-    at.slice().sort(function (p, q) { return p - q; }).forEach(function (c) {
-      var z0 = c - reach, z1 = c - DROP_HALF, z2 = c + DROP_HALF, z3 = c + reach, D = DROP_DEPTH;
+    at.slice().sort(function (p, q) { return p.t - q.t; }).forEach(function (c) {
+      var z1 = c.t - c.half, z2 = c.t + c.half, z0 = z1 - DROP_FLARE, z3 = z2 + DROP_FLARE, D = DROP_DEPTH;
       level(from, z0);
       top([[0, L, z1], [0, L, z2], [D, H, z3], [D, H, z0]]);
       top([[0, H, z0], [0, L, z1], [D, H, z0]]);
@@ -241,6 +243,7 @@ RC.roads = (function () {
     var pos = [], nor = [], uv = [], index = [];
     var rise = (SIDEWALK_H - DROP_Y) / DROP_DEPTH, len = Math.sqrt(1 + rise * rise);
     drops.forEach(function (d) {
+      if (d.drive) return;
       var first = pos.length / 3;
       [[0.12, -1], [0.12, 1], [0.72, 1], [0.72, -1]].forEach(function (q) {
         var t = q[1] * DROP_HALF;
@@ -295,9 +298,9 @@ RC.roads = (function () {
       var d = drops[i], rx = x - d.x, rz = z - d.z;
       var inward = rx * d.inX + rz * d.inZ;
       var along = Math.abs(rx * d.inZ - rz * d.inX);
-      if (along > DROP_HALF + DROP_FLARE || inward < 0 || inward > DROP_DEPTH) continue;
+      if (along > d.half + DROP_FLARE || inward < 0 || inward > DROP_DEPTH) continue;
       return DROP_Y + (SIDEWALK_H - DROP_Y) *
-        Math.max(inward / DROP_DEPTH, (along - DROP_HALF) / DROP_FLARE);
+        Math.max(inward / DROP_DEPTH, (along - d.half) / DROP_FLARE);
     }
     return SIDEWALK_H;
   }
@@ -543,6 +546,10 @@ RC.roads = (function () {
     var zebras = decals && decals.intersectionMarkings ?
       decals.intersectionMarkings().filter(function (m) { return m.make === 'crosswalk'; }) : [];
 
+    var drives = RC.models && RC.models.serviceDrive ?
+      ((RC.data && RC.data.serviceDrives) || []).map(RC.models.serviceDrive.plan)
+        .filter(function (p) { return p && p.kerb; }) : [];
+
     var counts = { surfaces: 0, patches: 0, sidewalks: 0, shoulders: 0, rampArcs: 0, corners: 0 };
 
     /* surfaces, sidewalks, shoulders — non-ramp edges (ramps are
@@ -609,9 +616,21 @@ RC.roads = (function () {
               var zt = zx * ux + zz * uz + (away > 0 ? 1 : -1) * DROP_SHIFT;
               if (Math.abs(zx * nx + zz * nz) > 0.1 ||
                   Math.abs(zt) + DROP_HALF + DROP_FLARE > stripLen / 2) continue;
-              at.push(zt);
+              at.push({ t: zt, half: DROP_HALF });
               drops.push({ x: mx + ux * zt + sdx * w / 2, z: mz + uz * zt + sdz * w / 2,
-                inX: sdx, inZ: sdz });
+                inX: sdx, inZ: sdz, half: DROP_HALF });
+            }
+            /* and the drives that cross this strip */
+            for (var di = 0; di < drives.length; di++) {
+              var drive = drives[di], half = drive.width / 2;
+              var kx = drive.x - mx, kz = drive.z - mz, t = kx * ux + kz * uz;
+              if (Math.abs(kx * sdx + kz * sdz - w / 2) > 0.1 ||
+                  Math.abs(t) + half + DROP_FLARE > stripLen / 2 ||
+                  at.some(function (o) {
+                    return Math.abs(o.t - t) < o.half + half + 2 * DROP_FLARE;
+                  })) continue;
+              at.push({ t: t, half: half });
+              drops.push({ x: drive.x, z: drive.z, inX: sdx, inZ: sdz, half: half, drive: true });
             }
             var sw = at.length ?
               droppedStrip(stripLen, at, s, sidewalkMat, mx + nx * off, mz + nz * off, rotY) :

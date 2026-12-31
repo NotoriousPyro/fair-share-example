@@ -1305,6 +1305,13 @@ RC.police = (function () {
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;
+      /* No driver at the wheel. Keep traffic from advancing the car
+         along its old lane while its officer is on the street. */
+      if (v.officerOut || v.officerDown) {
+        if (!v.directPursuit) attachDirect(v);
+        v.speed = 0;
+        continue;
+      }
       /* a takedown attempt owns its cruiser's mode until it ends */
       if (v.directMode === 'ram' || v.directMode === 'pit') continue;
       var wx = v.x - pp.x, wz = v.z - pp.z;
@@ -1448,7 +1455,7 @@ RC.police = (function () {
     var best = null, bestD = Infinity, bestMode = 'ram';
     for (var k = 0; k < cruisers.length; k++) {
       var c = cruisers[k];
-      if (c.dead || (c.directPursuit && c.directMode !== 'intercept')) continue;
+      if (c.dead || c.officerOut || c.officerDown || (c.directPursuit && c.directMode !== 'intercept')) continue;
       if (typeof c.ramUntil === 'number' && time < c.ramUntil) continue;
       var dx = c.x - pp.x, dz = c.z - pp.z;
       var d = Math.sqrt(dx * dx + dz * dz);
@@ -1733,7 +1740,7 @@ RC.police = (function () {
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead || !v.directPursuit) continue;
-      driveDirect(v, dt, pp, target);
+      if (!v.officerOut && !v.officerDown) driveDirect(v, dt, pp, target);
       if (RC.traffic && typeof RC.traffic.finishDirectVehicle === 'function') {
         RC.traffic.finishDirectVehicle(v, dt);
       }
@@ -2116,6 +2123,13 @@ RC.police = (function () {
     for (var i = 0; i < footOfficers.length; i++) {
       var f = footOfficers[i];
       if (!f.arresting) continue;
+      if (f.officerDown) {
+        /* The visible arrest rig is already falling. Discard only its
+           hidden pursuit stand-in, not a second body at the same spot. */
+        disposeOfficer(f.root);
+        footOfficers.splice(i, 1);
+        break;
+      }
       /* the chase goes on from where the arrest left him */
       f.arresting = false;
       f.x = officerPos.x;
@@ -2123,11 +2137,6 @@ RC.police = (function () {
       f.root.rotation.y = officerYaw;
       f.root.visible = true;
       placeFoot(f);
-      if (f.officerDown) {      /* shot while he made the arrest */
-        var pp = playerPos();
-        tipFootOfficer(f, f.x - pp.x, f.z - pp.z, 0);
-        return;
-      }
     }
     if (RC.app.getState() === 'busted') stopSiren();
   }
@@ -2420,24 +2429,27 @@ RC.police = (function () {
     }
     updateFallen(pp);
     var walker = best && best.onFoot ? best : null;
-    updateFireOfficer(walker ? null : best, pp, active, dt);
+    var out = best && best.officerOut;
+    updateFireOfficer(walker || out ? null : best, pp, active, dt);
     updateFootOfficers(dt, pp, walker);
     if (fireOfficer && firePistol) {
       firePistol.userData.flash.visible =
         fireOfficer.visible && time < fireFlashUntil;
     }
+    if (out && !out.pistol.visible) return;
     if (!active || !best || time < returnFireAt) return;
     if (!RC.weapons || typeof RC.weapons.policeShot !== 'function') return;
     returnFireAt = time + RETURN_FIRE_EVERY;
     var gh = RC.car && typeof RC.car.groundHeight === 'function';
     var subject = new THREE.Vector3(pp.x, gh ? RC.car.groundHeight(pp.x, pp.z) : 0, pp.z);
     var origin;
-    var pistol = walker ? walker.pistol :
+    var pistol = out ? out.pistol : walker ? walker.pistol :
       fireOfficer && fireOfficer.visible ? firePistol : null;
     if (pistol) {
       /* from the visible muzzle */
       origin = pistol.userData.flash.getWorldPosition(new THREE.Vector3());
-      fireFlashUntil = time + 0.12;
+      if (out) out.flash = 0.12;
+      else fireFlashUntil = time + 0.12;
     } else {
       var ddx = pp.x - best.x, ddz = pp.z - best.z;
       var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
@@ -2773,6 +2785,7 @@ RC.police = (function () {
     report: report,
     respawn: respawn,
     threatActive: threatActive,
+    layDown: layDown,
     takeCruiser: takeCruiser,
     /* block cars stand outside the traffic list; the player can take them */
     get roadblocks() { return roadblocks; },
