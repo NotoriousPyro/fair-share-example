@@ -890,7 +890,7 @@ RC.camera = (function () {
     return point;
   }
 
-  function aimTarget(carState, outPos, outLook) {
+  function aimTarget(carState, outPos, outLook, closeView) {
     var gun = RC.player && RC.player.heldPistol;
     var sights = gun && gun.userData.sights;
     var rotation = aimRotation();
@@ -899,7 +899,7 @@ RC.camera = (function () {
        until release so resuming a held aim uses the new view. */
     if (aiming && !aimSettings && RC.save) aimSettings = RC.save.load();
     if (!aiming) aimSettings = null;
-    if (aiming && onFoot() && aimSettings && aimSettings.aimView === 'shoulder') {
+    if (aiming && !closeView && onFoot() && aimSettings && aimSettings.aimView === 'shoulder') {
       var offset = eye(carState).sub(carState.pos);
       var left = offset.dot(new THREE.Vector3(1, 0, 0).applyQuaternion(rotation));
       var shoulder = 0.54 + clamp(left * 2.8, -1.08, 0);
@@ -968,7 +968,7 @@ RC.camera = (function () {
   }
 
   /* Keep the eye on the player's side of nearby walls. */
-  function aimCollide(carState, outPos, outLook) {
+  function aimCollide(carState, outPos, outLook, closeView) {
     var from = eye(carState);
     // The hunched head itself can overhang a thin wall.
     if (onFoot() && RC.player.crouch().active) {
@@ -979,7 +979,7 @@ RC.camera = (function () {
     // Retract along the sights when the eye crowds a pane. Pulling back
     // toward a fixed standing height leaves the raised hands above the eye.
     var gun = RC.player && RC.player.heldPistol;
-    if (stair && aiming && gun && gun.userData.sighted && aimSettings && aimSettings.aimView === 'first') {
+    if (stair && aiming && gun && gun.userData.sighted && (closeView || aimSettings && aimSettings.aimView === 'first')) {
       var axis = outLook.clone().sub(outPos).normalize();
       var reach = outPos.clone().sub(from).dot(axis);
       if (reach > 0) from.copy(outPos).addScaledVector(axis, -reach);
@@ -1017,6 +1017,19 @@ RC.camera = (function () {
     return shift < 0 && (onFoot() && RC.player.crouch().active || len + shift < (len > 1 ? 0.48 : 0.12));
   }
 
+  // When the wall leaves no space behind the player, line up with
+  // the sights before hiding the body. A shoulder eye pushed straight
+  // into the head can otherwise end up below the raised pistol.
+  function placeAim(carState, outPos, outLook) {
+    aimTarget(carState, outPos, outLook);
+    var crowded = aimCollide(carState, outPos, outLook) && onFoot();
+    if (crowded && aimSettings && aimSettings.aimView === 'shoulder') {
+      aimTarget(carState, outPos, outLook, true);
+      aimCollide(carState, outPos, outLook, true);
+    }
+    return crowded;
+  }
+
   /* Walking to one side, the view comes round after him by this much,
      unless the player is turning it themselves. */
   function trail(angle) {
@@ -1041,8 +1054,7 @@ RC.camera = (function () {
       aimYaw = carState.heading;
       aimPitch = 0;
       aimBlend = 1;
-      aimTarget(carState, p, l);
-      aimCollide(carState, p, l);
+      placeAim(carState, p, l);
       camera.position.copy(p);
       look.copy(l);
       camera.lookAt(look);
@@ -1124,8 +1136,7 @@ RC.camera = (function () {
     if (aiming || aimBlend > 0) {
       /* glide between the chase pose and the sight view
          so entering and leaving aim never cuts */
-      aimTarget(carState, aimP, aimL);
-      crowded = aimCollide(carState, aimP, aimL) && onFoot();
+      crowded = placeAim(carState, aimP, aimL);
       aimBlend = clamp(aimBlend + (aiming ? 1 : -1) * dt * AIM_BLEND_RATE, 0, 1);
       var blend = aimBlend * aimBlend * (3 - 2 * aimBlend);
       camera.position.lerpVectors(p, aimP, blend);
@@ -1140,8 +1151,7 @@ RC.camera = (function () {
     /* rather no body in the picture than his own face from inside */
     if (RC.player && RC.player.hideBody) RC.player.hideBody(crowded && aimBlend > 0.5);
     var pistol = RC.player && RC.player.heldPistol;
-    if (pistol && pistol.userData.showWrist) pistol.userData.showWrist(crowded && aimBlend > 0.5 &&
-      aimSettings && aimSettings.aimView === 'first');
+    if (pistol && pistol.userData.showWrist) pistol.userData.showWrist(crowded && aimBlend > 0.5);
     if (indoors() && !aiming && aimBlend === 0) {
       upstairsView(carState);
       // The landing and the stairwell have different safe chase distances.
