@@ -20,7 +20,13 @@
  * body.release()            opens the hands; he keeps the speed he has
  * body.update(dt, vehicles) once a frame; vehicles are the meshes he bumps
  *                           into, with userData.size. Returns body.state
+ * body.shove(velocity, high, off)
+ *                           adds a push (m/s) to a started body; high above 1
+ *                           hits the trunk harder than the legs; off takes
+ *                           him off his feet
  * body.stop()               gives the bones back in their rest pose
+ * body.home                 the rest positions of the bones, in the order
+ *                           spine, legs, knees, arms, elbows
  * body.state = { phase, holding, pull, speed }
  *   phase: 'idle', 'standing', 'stumbling', 'falling', 'down', 'rising'
  *   pull: N on his hands; speed: m/s over the ground
@@ -70,7 +76,7 @@ RC.officerRagdoll = (function () {
   function flat(v) { v.y = 0; return v; }
   function limit(v, most) { return v.length() > most ? v.setLength(most) : v; }
 
-  function create(officer) {
+  function create(officer, options) {
     var bone = {}, skin = null;
     officer.traverse(function (o) {
       if (o.isBone) bone[o.name] = o;
@@ -153,6 +159,7 @@ RC.officerRagdoll = (function () {
 
     function mid(a, b, out) { return (out || vec()).copy(a).add(b).multiplyScalar(0.5); }
     function ground(x, z) {
+      if (options && options.ground) return options.ground(x, z);
       return RC.car && RC.car.groundHeight ? RC.car.groundHeight(x, z) : 0;
     }
 
@@ -882,6 +889,20 @@ RC.officerRagdoll = (function () {
       return state;
     };
 
+    body.shove = function (velocity, high, off) {
+      if (state.phase === 'idle') return;
+      var push = flat(velocity.clone());
+      NAMES.forEach(function (n) {
+        /* planted feet stay; the higher the blow, the more the top goes first */
+        if (feet && /ank|toe/.test(n)) return;
+        old[n].addScaledVector(push, -STEP * (TRUNK.indexOf(n) >= 0 ? high || 1 : 1));
+      });
+      drifting.addScaledVector(push, high || 1);
+      /* knocked off his feet: no step would be quick enough */
+      if (off && feet) fall();
+    };
+
+    body.home = home;
     body.stop = function () {
       if (state.phase === 'idle') return;
       body.release();
