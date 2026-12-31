@@ -547,7 +547,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
-    phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch. Pick up the launcher, grenades and TNT first: walk onto them by the road where you start (orange mark on the map)'));
+    phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch, hold it for the wheel. Pick up the launcher, grenades and TNT first: walk onto them by the road where you start (orange mark on the map)'));
     phoneSection.appendChild(controlRow('Crouch', 'Tap to toggle. Aim to peek over cover'));
     phoneSection.appendChild(controlRow('Fists', 'Punch or Kick. Tap Guard to toggle'));
     phoneSection.appendChild(controlRow('Fire', 'Fire button'));
@@ -571,6 +571,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Crouch', 'C on foot · aim to peek over cover'));
     computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol · 3 Launcher · 4 Grenade · 5 TNT on foot. Pick up the launcher, grenades and TNT first: walk onto them by the road where you start (orange mark on the map)'));
+    computerSection.appendChild(controlRow('Weapon wheel', 'Hold Q, move the mouse to one and let go. Middle or Esc: no change'));
     computerSection.appendChild(controlRow('Punch / fire', 'Left click, or Space on foot'));
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
     computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));

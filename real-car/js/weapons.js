@@ -1438,6 +1438,7 @@ RC.weapons = (function () {
   var flying = [], trail = [], stands = [], held = {}, heavyAt = -1e9, trailLook = null;
 
   function carriedOf(kind) { return carried[kind] || 0; }
+  var found = {};                  /* picked up at least once this time */
 
   /* a burst of filtered noise, or a beep, on the game's own output */
   function noise(seconds, from, to, loud) {
@@ -1613,6 +1614,7 @@ RC.weapons = (function () {
       if (ps.mode !== 'foot' || RC.player.down || carried[s.kind] >= k.cap ||
           Math.hypot(ps.pos.x - s.mesh.position.x, ps.pos.z - s.mesh.position.z) > 1.3) return;
       carried[s.kind] = Math.min(k.cap, carried[s.kind] + k.give);
+      found[s.kind] = true;
       s.wait = 60;
       s.mesh.visible = false;
       clickSound();
@@ -1639,6 +1641,7 @@ RC.weapons = (function () {
     trail.forEach(function (s) { scene.remove(s.mesh); s.mesh.material.dispose(); });
     trail = [];
     carried = { launcher: 0, grenade: 0, tnt: 0 };
+    found = {};
     stands.forEach(function (s) { s.wait = 0; s.mesh.visible = true; });
     heavyAt = -1e9;
     combat.holster();
@@ -1662,7 +1665,7 @@ RC.weapons = (function () {
      center; outside aim the old routes stay — the gun line for keys,
      the tapped point for pointer shots. */
   function fireInput(x, y) {
-    if (!canAct()) return false;
+    if (!canAct() || RC.weaponWheel && RC.weaponWheel.isOpen) return false;
     if (combat.unarmed) return combat.attack('punch');
     if (combat.heavy) return launch(state.aiming ? 0 : x, state.aiming ? 0 : y);
     if (state.aiming) return fire(0, 0);
@@ -2033,6 +2036,7 @@ RC.weapons = (function () {
     syncButton: syncButton,
     canAct: canAct,
     carried: carriedOf,
+    found: function (kind) { return !!found[kind]; },
     /* where one of the heavy ones lies, once it is set out */
     stand: function (kind) {
       var s = stands.filter(function (o) { return o.kind === kind; })[0];

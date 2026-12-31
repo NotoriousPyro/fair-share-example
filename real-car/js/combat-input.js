@@ -58,7 +58,20 @@ RC.combatInput = (function () {
     choice = document.createElement('button');
     choice.type = 'button';
     choice.id = 'btn-weapon';
-    choice.addEventListener('click', next);
+    /* a tap goes round; held, the button opens the wheel */
+    var timer = 0, wheeled = false;
+    choice.addEventListener('pointerdown', function () {
+      wheeled = false;
+      timer = setTimeout(function () { wheeled = !!RC.weaponWheel && RC.weaponWheel.open(true); }, 400);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (type) {
+      choice.addEventListener(type, function () { clearTimeout(timer); });
+    });
+    choice.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    choice.addEventListener('click', function () {
+      if (!wheeled) next();
+      wheeled = false;
+    });
     bar.appendChild(choice);
     name();
     document.querySelector('.dash').appendChild(bar);
@@ -106,7 +119,7 @@ RC.combatInput = (function () {
   }
 
   return {
-    init: init, sync: sync, clear: clear, available: available, consume: consume,
+    init: init, sync: sync, clear: clear, select: select, available: available, consume: consume,
     attack: function (action) { if (!pending) pending = action; },
     get unarmed() { return fists && onFoot(); },
     get heavy() { return onFoot() ? heavy : null; },
