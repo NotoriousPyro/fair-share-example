@@ -156,6 +156,7 @@ RC.world = (function () {
   var signals = RC.worldParts.signals(W), hills = RC.worldParts.hills(W);
   var placement = RC.worldParts.placement(W), markings = RC.worldParts.markings(W);
   var street = RC.worldParts.street(W);
+  var grass = RC.worldParts.grass(W);
   var LANE_OFFSET = W.LANE_OFFSET, buildSegments = W.buildSegments,
     buildWalk = W.buildWalk, canvasTexture = W.canvasTexture,
     computeStart = W.computeStart, cullables = W.cullables,
@@ -267,6 +268,7 @@ RC.world = (function () {
        grid vertex lies exactly in the eye plane (clip w = 0). Nudge
        only those vertices, still well behind the 0.1 m near plane. */
     var survey;
+    W.lawnSurvey = function () { return survey || (survey = lawnMap()); };
     mat.onBeforeCompile = function (shader) {
       if (RC.core && RC.core.renderer && !RC.core.renderer.shadowMap.enabled) {
         shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>',
@@ -276,8 +278,7 @@ RC.world = (function () {
       if (!mat.map) return;
       /* First compile follows road and house placement. The plane spans
          2400 m and the survey covers the central 1280 m. */
-      survey = survey || lawnMap();
-      shader.uniforms.lawn = { value: survey };
+      shader.uniforms.lawn = { value: W.lawnSurvey() };
       shader.vertexShader = 'varying vec2 lawnUV;\n' + shader.vertexShader.replace(
         '#include <uv_vertex>', '#include <uv_vertex>\nlawnUV = (uv - 0.5) * 1.875 + 0.5;');
       shader.fragmentShader = 'varying vec2 lawnUV; uniform sampler2D lawn;\n' +
@@ -516,6 +517,7 @@ RC.world = (function () {
       W.scene.onBeforeRender = function (renderer, sc, camera) {
         hills.updateBackdropBatch(camera);
         hills.updateMenuNature(camera);
+        grass.update(sc, camera);
         signals.updateTrafficLightBatches(camera);
         street.updateStreetlightBatch(camera);
       };
