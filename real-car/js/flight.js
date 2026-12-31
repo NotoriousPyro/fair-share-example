@@ -32,15 +32,17 @@ RC.flight = (function () {
     mesh.rotation.reorder('YXZ');        /* so that y is the heading */
     var craft = { kind: kind, mesh: mesh, home: mesh.position.clone(), homeYaw: mesh.rotation.y,
       door: v3().copy(kind === 'plane' ? d.mount : d.mount.door),
-      /* what touches things: nose, tail, wing or rotor tips */
+      /* what touches things: nose, tail or wing tips */
       points: kind === 'plane' ? [v3(0, 1, -3.2), v3(0, 1.5, 3.8), v3(-5.4, 2.2, 0), v3(5.4, 2.2, 0)] :
-        [v3(0, 1, -2.4), v3(0, 1.5, 5.8), v3(-5, 2.9, 0), v3(5, 2.9, 0)] };
+        [v3(0, 1, -2.4), v3(0, 1.5, 5.8)],
+      rotorTips: kind === 'heli' ? [v3(-5, 2.9, 0), v3(5, 2.9, 0)] : [] };
     park(craft);
     list.push(craft);
     return craft;
   }
 
   function park(c) {
+    if (c.mesh.userData.resetRotors) c.mesh.userData.resetRotors();
     c.taken = false;
     c.mesh.position.copy(c.home);
     c.mesh.rotation.set(0, c.homeYaw, 0);
@@ -226,7 +228,9 @@ RC.flight = (function () {
   function stepOut() {
     var c = flying;
     if (!c || !c.grounded || Math.abs(c.speed) > 1) return false;
+    var damage = c.mesh.userData.rotorDamage;
     leave(c);
+    if (damage && (damage.lift < 1 || damage.yaw < 1)) park(c);
     return true;
   }
 
@@ -258,8 +262,9 @@ RC.flight = (function () {
       }
     } else {
       c.power = 1;
-      var up = c.spin > 0.9;                  /* the rotor takes a while */
-      c.climb = toward(c.climb, up && k.up && p.y < CEILING ? 6 : k.down ? -3.5 : up ? 0 : -2, 7 * dt);
+      var previousClimb = c.climb, damage = c.mesh.userData.rotorDamage;
+      var up = c.spin > 0.9 && (!damage || damage.lift > 0.75);
+      c.climb = toward(c.climb, up && k.up && p.y < CEILING ? 6 * (damage ? damage.lift : 1) : k.down ? -3.5 : up ? 0 : -2, 7 * dt);
       if (c.grounded && c.climb > 0.5) c.grounded = false;
       if (c.grounded) {
         c.climb = Math.max(0, c.climb);
@@ -268,8 +273,13 @@ RC.flight = (function () {
         var go = k.more ? 30 : k.less ? -8 : 0;
         c.speed = toward(c.speed, go, (go ? 6 : 8) * dt);
         c.yaw -= turn * 0.9 * dt;
+        if (damage) {
+          c.yaw += (1 - damage.yaw) * c.spin * 2 * dt;
+          if (damage.failed) c.climb = Math.max(-32, previousClimb - G * dt);
+        }
         c.pitch = toward(c.pitch, k.more ? -0.16 : k.less ? 0.13 : 0, 0.3 * dt);
         c.roll = toward(c.roll, -turn * 0.18 * Math.min(1, Math.abs(c.speed) / 12), 0.5 * dt);
+        if (damage) c.roll += damage.imbalance * 1.2 * dt * Math.sin(skyTime * 39);
         vy = c.climb;
       }
     }
@@ -294,22 +304,27 @@ RC.flight = (function () {
     if (strikes(c)) crash(c);
   }
 
-  /* A wing, nose, tail or rotor tip inside something that stands. */
+  /* A wing, nose or tail inside something that stands. */
   function strikes(c) {
     var p = c.mesh.position;
     if (!RC.car.solidsNear || (c.grounded && Math.abs(c.speed) < 1)) return false;
     var solids = RC.car.solidsNear(p.x, p.z, 10);
     c.mesh.updateMatrixWorld();
-    return c.points.some(function (local) {
+    function hits(local, tip) {
       var at = c.mesh.localToWorld(local.clone());
       return solids.some(function (s) {
+        if (tip && RC.rotorStrike.handles(s.obj)) return false;
         var size = s.obj && s.obj.userData && s.obj.userData.size;
         var top = size && size.height ? size.height : s.obj ? 4 : 0;
         if (at.y - ground(at) > top) return false;
         var dx = at.x - s.x, dz = at.z - s.z;
         return Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
       });
-    });
+    }
+    if (c.points.some(function (point) { return hits(point, false); })) return true;
+    var damage = c.mesh.userData.rotorDamage;
+    return (!damage || damage.lift === 1) &&
+      c.rotorTips.some(function (point) { return hits(point, true); });
   }
 
   function crash(c) {
@@ -374,6 +389,11 @@ RC.flight = (function () {
   function hint(c) {
     var t = byTouch();
     if (c.kind === 'heli') {
+      var damage = c.mesh.userData.rotorDamage;
+      if (damage && c.grounded && damage.lift <= 0.75) {
+        return 'Rotor broken · ' + (t ? 'step out' : 'E to step out');
+      }
+      if (damage && damage.failed) return 'Rotor broken · losing lift';
       if (c.spin <= 0.9 && c.grounded) return 'Rotor spinning up\u2026';
       if (c.grounded) return t ? 'Hold Up to lift off \u00b7 or step out' : 'Hold Space to lift off \u00b7 E to step out';
       return (t ? 'Up and Down' : 'Space up \u00b7 Shift down') + ' gently to land \u00b7 let go to hover';
