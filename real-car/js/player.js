@@ -1248,6 +1248,7 @@ RC.player = (function () {
      the shell's car-update gate read the right state from frame one. */
   function init() {
     ensureInit();
+    RC.models.playerInjury.reset();
     restoreRound();
     ownStanding = false;
     state.mode = 'driving';
@@ -1553,6 +1554,7 @@ RC.player = (function () {
     raise = 0;
     hipShot = false;
     ensureInit();
+    RC.models.playerInjury.reset();
     restoreRound();
     ownStanding = true;
     state.mode = 'foot';
@@ -1725,6 +1727,7 @@ RC.player = (function () {
     if (!scene || !state.pos) return;
     if (dt > 0.05) dt = 0.05;
 
+    var injury = RC.models.playerInjury.update(dt, state.heading);
     if (RC.hospital) RC.hospital.update(scene, state, dt);
     restock(dt);
 
@@ -1919,7 +1922,8 @@ RC.player = (function () {
          to a wall); poseGrip lays the pistol arms over it afterwards. */
       if (crouch) crouch.restore();
       if (walk) {
-        walk.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt);
+        if (climb && climb.active || guarding || RC.arrest.active) injury = null;
+        walk.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt, injury);
         state.steps = walk.landed;
       }
       /* shoulders first through a tight gap; aiming keeps them square */
@@ -1944,6 +1948,7 @@ RC.player = (function () {
 
     /* Pose the wrist before the camera reads the slide anchors. */
     if (rig) poseGrip(dt);
+    if (rig && injury && !(climb && climb.active)) injury.pose(rig);
     if (RC.camera && typeof RC.camera.update === 'function') {
       var up = RC.homes ? RC.homes.height() : 0;
       RC.camera.update(dt, {
