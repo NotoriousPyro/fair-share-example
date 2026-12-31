@@ -962,6 +962,8 @@ RC.traffic = (function () {
   }
 
   function playerPos() {
+    /* in a tank he has left the car behind */
+    if (RC.tankDrive && RC.tankDrive.active()) return RC.tankDrive.tank.state.pos;
     return (RC.car && RC.car.state && RC.car.state.pos) || null;
   }
 

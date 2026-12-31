@@ -146,7 +146,7 @@ RC.policeSight = (function () {
     if (!units.length) return;
     var ps = RC.player.state, foot = ps.mode === 'foot';
     var pose = foot && RC.player.crouch();
-    var pos = foot ? ps.pos : RC.car.state.pos;
+    var pos = ps.mode !== 'driving' ? ps.pos : RC.car.state.pos;
     var car = !foot && (ps.car && ps.car.mesh || RC.car.mesh);
     var target = pose ? pose.chest(new THREE.Vector3()) : pos.clone();
     if (!pose) target.y += foot ? 1.3 : 1;

@@ -84,7 +84,7 @@ RC.policeRadar = (function () {
     var sight = RC.policeSight;
     if (!sight || !sight.cones.length) return;
     var ps = RC.player && RC.player.state;
-    var from = ps && ps.mode === 'foot' && ps.pos ? ps.pos : RC.car.state.pos;
+    var from = ps && ps.mode !== 'driving' && ps.pos ? ps.pos : RC.car.state.pos;
     refresh(sight.cones, from, performance.now());
     var mood = phase() || 'investigate';
     ctx.save();
