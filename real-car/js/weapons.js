@@ -868,7 +868,21 @@ RC.weapons = (function () {
   }
 
   /* May he aim now: on foot and up, pistol in hand, playing, no card up. */
+  function struggling() {
+    return RC.struggleControls && RC.struggleControls.active;
+  }
+
+  // A press spanning either end of a grip must never become a shot.
+  function cancelFire() {
+    downInfo = null;
+    fireLatched = false;
+    fireHoldUntilRelease = fireKeyDown();
+    aimHeld = aimToggle = false;
+    syncButton();
+  }
+
   function canAim() {
+    if (struggling()) return false;
     var ps = RC.player && RC.player.state;
     return !!(state.equipped && ps && ps.mode === 'foot' && !RC.player.down &&
       (!RC.app || typeof RC.app.getState !== 'function' || RC.app.getState() === 'play') &&
@@ -989,7 +1003,7 @@ RC.weapons = (function () {
          the panel stops these keys in the bubble phase, but this
          listener runs in the capture phase, before the panel */
       if (e.target && e.target.tagName === 'INPUT') return;
-      if (e.repeat) return;
+      if (e.repeat || struggling()) return;
       /* the card check comes first: the hospital card shows in the
          intro state, and its closing press must not become a shot on
          the first play frame after dismissal */
@@ -1121,7 +1135,7 @@ RC.weapons = (function () {
       fireBtn.style.width = (r.w * 100) + '%';
       fireBtn.style.height = (r.h * 100) + '%';
     }
-    var show = st === 'play' && state.equipped && isTouchDevice() && !cardUp();
+    var show = !struggling() && st === 'play' && state.equipped && isTouchDevice() && !cardUp();
     fireBtn.style.display = show ? 'block' : 'none';
     /* Aim button: phone, on foot only (aim exists on foot), same play
        rules as Fire; .held mirrors the aim state (style.css) */
@@ -1341,6 +1355,7 @@ RC.weapons = (function () {
      center; outside aim the old routes stay — the gun line for keys,
      the tapped point for pointer shots. */
   function fireInput(x, y) {
+    if (struggling()) return false;
     if (state.aiming) return fire(0, 0);
     if (typeof x === 'number') return fire(x, y);
     return fire();
@@ -1625,6 +1640,7 @@ RC.weapons = (function () {
     restock: restock,
     payFine: payFine,
     syncButton: syncButton,
+    cancelFire: cancelFire,
     playerBlastHarm: playerBlastHarm,
     playerShotHarm: playerShotHarm
   };
