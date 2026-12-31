@@ -518,7 +518,7 @@ RC.carLod = (function () {
     if (!veh) return;
     var parts = [];
     entry.full.traverse(function (o) {
-      if (!o.isMesh || !NEAR_PART_NAME.test(o.name || '')) return;
+      if (!o.isMesh || o.damageBase || !NEAR_PART_NAME.test(o.name || '')) return;
       parts.push({ mesh: o, key: nearPartKey(o), mat: o.material,
         mapAtReg: o.material ? o.material.map : null, geo: null,
         visible: o.visible, batched: true });
@@ -580,7 +580,7 @@ RC.carLod = (function () {
           p = e.nearParts[j];
           if (!p.batched) continue;
           mat = p.mesh.material;
-          if (mat !== p.mat) { unbatchNearPart(p); continue; }  /* burnt-out car */
+          if (p.mesh.damageBase || mat !== p.mat) { unbatchNearPart(p); continue; }
           if (mat && mat.map !== p.mapAtReg) {
             /* the inpainted colormap arrived after enrolment: re-key */
             p.mapAtReg = mat.map;
