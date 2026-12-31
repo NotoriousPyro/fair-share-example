@@ -711,8 +711,41 @@ RC.player = (function () {
   }
 
   function act() {
+    if (RC.vehicleEntry.active || RC.arrest.active && !atFreeCruiser()) return;
     var a = action();
-    if (a) a.run();
+    if (!a) return;
+    if (a.run !== enter && a.run !== exit) return a.run();
+    var taking = a.run === enter;
+    var c = taking ? nearestCar() : state.car;
+    if (!c || !taking && Math.abs(RC.car.state.speed) > EXIT_MAX_SPEED) return;
+    var vehicle = c.vehicle;
+    if (vehicle && (RC.police.contest(vehicle) || Math.abs(vehicle.speed) > 2)) return;
+    var mesh = c.mesh || (c.prop ? c.prop.mesh : vehicle ? vehicle.mesh :
+      c.entry ? parkedMesh(c.entry) : RC.car.mesh);
+    if (!mesh || RC.car.sliding(mesh)) return;
+    var path = RC.vehicleEntry.opening(mesh, -1, taking ? state.pos : null);
+    if (path === null || !rig) return a.run();  // bikes have no door
+    if (!path) return;
+    clearCrouch();
+    releaseGrip();
+    RC.weapons.cancelFire();
+    if (!taking) {
+      RC.car.state.speed = 0;
+      path.camera = RC.camera.getMode();
+      RC.camera.setMode('chase');
+      if (mesh !== RC.car.mesh) RC.car.mesh.visible = false;
+      mesh.visible = true;
+    }
+    RC.vehicleEntry.begin(path, vehicle, function (t) {
+      if (taking) {
+        footY = t.stand.y;
+        enter(c, t);
+      } else {
+        exit(t.side, t);
+        modeBeforeExit = t.camera;
+      }
+    });
+    syncTouchButton(false);
   }
 
   /* Puts him down somewhere at once, the camera behind him. */
@@ -759,7 +792,7 @@ RC.player = (function () {
        while playing — it must not stick out behind the main menu */
     var st = (RC.app && typeof RC.app.getState === 'function') ?
       RC.app.getState() : 'play';
-    var show = st === 'play' && isTouchDevice() &&
+    var show = !RC.vehicleEntry.active && st === 'play' && isTouchDevice() &&
       (state.mode === 'driving' || act);
     touchBtn.style.display = show ? 'block' : 'none';
     touchBtn.textContent = state.mode === 'driving' ? 'Exit' : (act && act.text) || 'Enter';
@@ -902,6 +935,7 @@ RC.player = (function () {
     var twin = null;
     try { twin = RC.models.sedan({}); } catch (e) { twin = null; }
     if (!twin) return;
+    RC.models.sedanParts.attach(twin);
     twin.name = 'standing-car';
     var stood = RC.vehicleRoll.base(RC.car.mesh);
     twin.position.copy(RC.car.mesh.position);
@@ -1004,11 +1038,11 @@ RC.player = (function () {
     return !!(c && c.vehicle && RC.police && RC.police.free(c.vehicle));
   }
 
-  function enter() {
+  function enter(candidate, trip) {
     ensureInit();
     if (state.mode !== 'foot') return false;
     if (fall || (RC.homes && RC.homes.active) || (RC.flight && RC.flight.active())) return false;
-    var c = nearestCar();
+    var c = candidate || nearestCar();
     if (!c) return false;
     if (c.kind === 'own' && !c.prop) {
       /* his own car, standing as RC.car.mesh */
@@ -1060,42 +1094,15 @@ RC.player = (function () {
         mesh.rotation.set(0, at.h, 0);  /* pure yaw before the wheel model copies it */
       }
       consumed[entryKey(e)] = { mesh: mesh, entry: e };
-      /* The parked mesh is merged static geometry (its wheel holders are
-         empty), so its wheels cannot turn. Build a fresh car from the same
-         factory and variant — identical look, real wheel pivots — and drive
-         that instead. The merged original stays hidden as the batch and
-         restore bookkeeping object (restoreTaken puts it back on round
-         reset). One car at a time, so the draw cost is negligible and the
-         unstolen fleet keeps its merged meshes. */
-      var dyn = null;
-      try {
-        var mParts = String((e && e.model) || 'vehicles.sedan').split('.');
-        var mColl = RC.models && RC.models[mParts[0]];
-        var mFn = mColl && mColl[mParts[1]];
-        if (typeof mFn === 'function') {
-          dyn = e && e.variant !== undefined ? mFn(e.variant) : mFn();
+      // Restore the original moving meshes, including any punctured
+      // tyres, torn panels and damaged paint. Health is keyed by mesh.
+      if (mesh.userData.unmerge) mesh.userData.unmerge();
+      (mesh.userData.wheels || []).forEach(function (wheel) {
+        if (!wheel.userData.radius) {
+          var box = new THREE.Box3().setFromObject(wheel);
+          wheel.userData.radius = Math.max(0.05, (box.max.y - box.min.y) / 2);
         }
-      } catch (err) { dyn = null; }
-      if (dyn && mesh && scene) {
-        dyn.position.copy(mesh.position);
-        dyn.rotation.copy(mesh.rotation);
-        scene.add(dyn);
-        dyn.updateMatrixWorld(true);
-        /* Spin radius per wheel (packed holders carry none): half the
-           wheel's bounding-box height, measured once at the swap. */
-        var dWheels = dyn.userData && dyn.userData.wheels;
-        if (dWheels) {
-          for (var wi = 0; wi < dWheels.length; wi++) {
-            var ww = dWheels[wi];
-            if (ww.userData && !ww.userData.radius) {
-              var wb = new THREE.Box3().setFromObject(ww);
-              ww.userData.radius = Math.max(0.05, wb.getSize(new THREE.Vector3()).y / 2);
-            }
-          }
-        }
-        mesh.visible = false;
-        consumed[entryKey(e)].dyn = dyn;
-      }
+      });
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: at.x, y: 0, z: at.z }, at.h);
       }
@@ -1104,7 +1111,7 @@ RC.player = (function () {
          hospital's standby ambulance is there to be taken) */
       if (!e.owned && !e.standby) report('carTheft', { parkedCar: true, x: at.x, z: at.z });
       state.mode = 'driving';
-      state.car = { kind: 'parked', mesh: dyn || mesh, entry: e };
+      state.car = { kind: 'parked', mesh: mesh, entry: e };
       showFigure(false);
       restoreDriveCamera();
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
@@ -1165,7 +1172,11 @@ RC.player = (function () {
     /* a police car: its officer does not flee, he comes after the player */
     var police = RC.police && RC.police.takeCruiser(v);
     report('carJacking', { movingCar: true, x: v.x, z: v.z });
-    if (!police) spawnFleer(v.x - Math.cos(vh) * EXIT_SIDE, v.z + Math.sin(vh) * EXIT_SIDE, vh);
+    if (!police && !v.driverOut) {
+      var atDoor = trip && trip.stand;
+      spawnFleer(atDoor ? atDoor.x : v.x - Math.cos(vh) * EXIT_SIDE,
+        atDoor ? atDoor.z : v.z + Math.sin(vh) * EXIT_SIDE, vh);
+    }
     if (v.mesh && scene && typeof scene.attach === 'function') {
       scene.attach(v.mesh);
       /* attach can express southward yaw with half-turns on X and Z.
@@ -1194,7 +1205,7 @@ RC.player = (function () {
 
   /* side: -1 out on the driver's side, 1 on the other; left out, the
      driver's side. A wall there still sends him to the other one. */
-  function exit(side) {
+  function exit(side, trip) {
     ensureInit();
     if (state.mode !== 'driving') return false;
     var car = RC.car && RC.car.state;
@@ -1209,12 +1220,18 @@ RC.player = (function () {
     var h = car ? car.heading : state.heading;
     /* out of a car that lies over: beside the body, not inside it */
     var lie = RC.vehicleRoll.lie((state.car && state.car.mesh) || RC.car.mesh);
+    if (RC.vehicleEntry.active) RC.vehicleEntry.cancel();
+    if (lie && !trip) {
+      trip = RC.vehicleEntry.opening(state.car.mesh, side || -1);
+      if (trip === false) return false;
+    }
     var out = lie ? lie.half + 0.6 : EXIT_SIDE;
     var mid = lie ? lie.off : 0;
     if (car && car.pos && RC.car && typeof RC.car.reset === 'function') {
       /* leave the car parked cleanly where it stands: stopped, at
          idle, wheels straight, so the HUD reads zero beside it */
-      RC.car.reset({ x: cx, y: car.pos.y || 0, z: cz }, h);
+      if (!lie) RC.car.reset({ x: cx, y: car.pos.y || 0, z: cz }, h);
+      else car.speed = 0;  // reset would briefly put the wreck back on its tyres
     }
     if (state.car && state.car.kind !== 'own' && state.car.mesh) {
       /* the taken car stays standing where he left it, enterable again */
@@ -1254,6 +1271,10 @@ RC.player = (function () {
       return free;
     });
     door = door[0].off > 0.3 && door[1].off < door[0].off ? door[1] : door[0];
+    if (trip) {
+      door = trip.stand;
+      state.heading = h + trip.out * 1.05;
+    }
     state.pos.set(door.x, 0, door.z);
     faceYaw = null;
     /* stand on the ground where he steps out, no ease-in pop */
@@ -1262,7 +1283,7 @@ RC.player = (function () {
     if (figure) {
       figure.position.copy(state.pos);
       figure.position.y = footY;
-      figure.rotation.set(0, h, 0);
+      figure.rotation.set(0, state.heading, 0);
       poseLimbs(0, 0, 0, 0, 0);
       if (rig) poseGrip(0);
     }
@@ -1270,7 +1291,7 @@ RC.player = (function () {
       contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
     }
     if (RC.camera && typeof RC.camera.snap === 'function') {
-      RC.camera.snap({ pos: state.pos, heading: h, speed: 0 });
+      RC.camera.snap({ pos: state.pos, heading: state.heading, speed: 0 });
     }
     syncTouchButton(false);
     return true;
@@ -1307,6 +1328,7 @@ RC.player = (function () {
   }
 
   function restoreRound() {
+    RC.vehicleEntry.cancel();
     endFall();
     if (RC.homes) RC.homes.clear();
     if (RC.burglary) RC.burglary.clear();
@@ -1704,14 +1726,6 @@ RC.player = (function () {
   function restoreTaken(kind, mesh, entry) {
     if (!mesh) return;
     if (kind === 'parked' && entry) {
-      /* A theft may have swapped in a dynamic wheel-pivot build (see
-         enter): discard that variant and put the merged original back. */
-      var rec = consumed[entryKey(entry)] || null;
-      if (rec && rec.dyn) {
-        if (rec.dyn.parent) rec.dyn.parent.remove(rec.dyn);
-        disposeTree(rec.dyn);
-        if (rec.mesh) mesh = rec.mesh;
-      }
       var world = scene && scene.getObjectByName('world');
       if (world && typeof world.attach === 'function') {
         world.attach(mesh);
@@ -1755,7 +1769,7 @@ RC.player = (function () {
     var list = (RC.data && RC.data.parkedCars) || [];
     var e = list.find(function (p) { return p && p.standby; });
     var rec = e && consumed[entryKey(e)];
-    var car = rec && (rec.dyn || rec.mesh);
+    var car = rec && rec.mesh;
     var call = RC.ambulanceJobs && RC.ambulanceJobs.state.phase;
     var lost = car && (!state.car || state.car.mesh !== car) &&
       !/^(going|lift|toDoors|load|carrying|unload|wheel)$/.test(call) &&
@@ -1858,6 +1872,19 @@ RC.player = (function () {
     if (RC.hospital) RC.hospital.update(scene, state, dt);
     restock(dt);
 
+    if (RC.vehicleEntry.active) {
+      if (fall || RC.vehicleEntry.blockedByArrest()) RC.vehicleEntry.cancel();
+      else {
+        figure.visible = rig.body.visible = true;
+        if (rig.pistol) rig.pistol.visible = false;
+        if (contactShadow) contactShadow.visible = false;
+        state.speed = 0;
+        state.running = false;
+        RC.vehicleEntry.update(dt, figure, rig, state, walk);
+        updateFleers(dt);
+        return;
+      }
+    }
     if (fall || state.mode === 'driving') RC.guardFacing.reset();
     if (state.mode === 'driving') {
       /* mirror the car so consumers read one place; the shell drives */
@@ -1887,6 +1914,7 @@ RC.player = (function () {
         }
       }
       showDriver();
+      RC.vehicleEntry.update(dt);
       updateFleers(dt);
       if (contactShadow) contactShadow.visible = false;
       syncTouchButton(true);
@@ -2125,6 +2153,7 @@ RC.player = (function () {
       });
     }
 
+    RC.vehicleEntry.update(dt);
     updateFleers(dt);
     syncTouchButton(action());
   }
