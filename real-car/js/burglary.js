@@ -52,7 +52,7 @@ RC.burglary = (function () {
   /* the nearest thing left in his room */
   function target() {
     var home = RC.homes && RC.homes.active, ps = RC.player && RC.player.state;
-    if (!home || RC.homes.busy || !playing() || ps.mode !== 'foot' || RC.player.down ||
+    if (!home || !playing() || ps.mode !== 'foot' || RC.player.down ||
         (RC.arrest && RC.arrest.active) || (RC.weapons && RC.weapons.state.aiming)) return null;
     var at = toHome(home, ps.pos), room = roomOf(home, at.x, at.z), best = null, near = REACH;
     home.inside.userData.valuables.forEach(function (v, i) {
@@ -83,9 +83,9 @@ RC.burglary = (function () {
   function clearSight(home, a, b) {
     var plan = home.shell.userData.plan;
     var dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
-    /* the front door shuts behind him, and is no obstacle to walk through */
+    /* a shut front door hides what is behind it */
     var t = (plan.front.z - a.z) / dz;
-    if (t > 0 && t < 1 && Math.abs(a.x + dx * t - plan.front.x) < 0.5) return false;
+    if (home.shell.userData.frontDoor.angle < 0.8 && t > 0 && t < 1 && Math.abs(a.x + dx * t - plan.front.x) < 0.5) return false;
     return !home.inside.userData.colliders.some(function (c) {
       var t0 = 0, t1 = 1;
       [[a.x, dx, c.x0, c.x1], [a.z, dz, c.z0, c.z1]].forEach(function (s) {
@@ -179,7 +179,7 @@ RC.burglary = (function () {
 
   function hintText() {
     var home = playing() && RC.homes && RC.homes.active, lines = [];
-    if (!home || RC.homes.busy) return '';
+    if (!home) return '';
     var alarm = alarms[home.id], t = target();
     if (alarm) lines.push(alarm.ringing ? 'Alarm! Get out' : 'Alarm rings in ' + Math.ceil(alarm.left) + ' s');
     if (t) lines.push((RC.player.touch() ? 'Tap Take: ' : 'Press E to take: ') + t.valuable.name);
