@@ -200,8 +200,9 @@ RC.ambulanceJobs = (function () {
       objective: function () {
         var p = state.phase;
         return p === 'going' ? 'Patient down on ' + state.call.place + ': pull up just past them' :
-          p === 'lift' || p === 'toDoors' || p === 'load' ? 'Wait while the paramedics load the patient' :
+          p === 'lift' || p === 'toDoors' || p === 'load' ? 'Brake held until the paramedics have loaded the patient' :
           p === 'carrying' ? 'Drive the patient to the hospital, gently \u00b7 $' + state.fare :
+          p === 'unload' ? 'Brake held until the patient is unloaded' :
           'Wait while the patient is taken in';
       },
       target: function () {
