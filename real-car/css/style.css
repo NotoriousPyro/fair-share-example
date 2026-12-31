@@ -372,8 +372,9 @@ body.controls-open .overlay.menu .menu-box { visibility: hidden; }
 .big-btn.secondary { background: #263746; border-color: #4a5b68; }
 .big-btn.secondary:active { background: #344b5e; }
 /* On short screens the settings scroll; Back stays in sight at the foot. */
-#settings-panel { overflow-y: auto; }
-#settings-panel > * { flex-shrink: 0; }
+#settings-panel, #cheats-panel { overflow-y: auto; }
+#settings-panel > *, #cheats-panel > * { flex-shrink: 0; }
+body:has(#cheats-panel:not([hidden])) #launcher-line { display: none !important; }
 #btn-settings-back { position: sticky; bottom: -14px; box-shadow: 0 0 0 8px #09111b; }
 #graphics { z-index: 42; }
 #graphics .menu-box { overflow-y: auto; gap: 7px; padding: 16px 18px; }
@@ -1117,3 +1118,19 @@ body .hud .stars .star { flex: 0 0 17px; width: 17px; height: 17px; }
 @media (max-height:430px) {
   #launcher-line { white-space: pre-line; top: auto; width: fit-content; left: 12px; transform: none; bottom: 70px; max-width: calc(100% - 232px); }
 }
+
+/* Round satnav inside the health ring */
+.minimap.panel { background: none; border: 0; box-shadow: none; backdrop-filter: none; }
+.minimap .minimap-title { text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 3px #000, 0 0 3px #000; opacity: 1; }
+body:not(.map-open) .minimap .minimap-canvas { border-radius: 50%; margin: 9px auto 10px; }
+body:not(.map-open) .minimap .minimap-canvas + canvas { border-radius: 50% !important; }
+.health-ring { position: absolute; transform: rotate(-90deg); pointer-events: none; }
+.health-track { stroke: #06121acc; stroke-width: 8; }
+.health-arc { stroke: #4ade80; stroke-width: 5.5; transition: stroke-dasharray 0.25s; }
+.health-ring.hurt .health-arc { stroke: #ffc53d; }
+.health-ring.low .health-arc { stroke: #ff4d5e; animation: health-low 0.7s ease-in-out infinite alternate; }
+.health-value { position: absolute; transform: translate(-50%, -50%); padding: 0 6px; border-radius: 8px; background: #06121a; color: #fff; font: bold 11px/15px sans-serif; white-space: nowrap; pointer-events: none; }
+.health-value.low { background: #c81e32; }
+body.map-open .health-ring { display: none; }
+body.map-open .health-value { left: 50% !important; top: 14px !important; z-index: 2; }
+@keyframes health-low { from { opacity: 0.35; } to { opacity: 1; } }

@@ -74,7 +74,8 @@ RC.launcherGuide = (function () {
     var busy = !RC.combatInput.available() || card && card.style.display !== 'none' ||
       other && other.style.display !== 'none';
     show(busy || used ? '' : hint({
-      near: Math.hypot(at.x - stand.position.x, at.z - stand.position.z),
+      near: Math.hypot(at.x - stand.position.x, (at.y || 0) - stand.position.y,
+        at.z - stand.position.z),
       carried: carried, held: held, foot: foot, since: since,
       touch: RC.player.touch() && !document.body.classList.contains('keys-play'),
       enterKey: RC.data.inputMap.keys.enterExit[0].replace('Key', '')
