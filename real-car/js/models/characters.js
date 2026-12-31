@@ -494,7 +494,20 @@ RC.models.characters = (function () {
     /* Sweep a rounded, tapered section along each finger. Keep the folds
        darker than the backs of the knuckles in flat outdoor light. */
     function sweep(path, radii, across, shade) {
-      var first = points.length / 3, sides = 12;
+      var first = points.length / 3, sides = 16, FINE = 3;
+      /* a curve through the points, so no joint shows as a corner */
+      var curve = new THREE.CatmullRomCurve3(path), fine = [], wide = [];
+      for (var f = 0, last = (path.length - 1) * FINE; f <= last; f++) {
+        var n0 = Math.min(path.length - 2, Math.floor(f / FINE)), u = f / FINE - n0;
+        var q = curve.getPoint(f / last);
+        q.width = (path[n0].width || 1) * (1 - u) + (path[n0 + 1].width || 1) * u;
+        fine.push(q);
+        /* round the two ends off; elsewhere the radius just runs on */
+        var a0 = radii[n0], a1 = radii[n0 + 1];
+        wide.push(!a0 ? a1 * Math.sqrt(u * (2 - u)) : !a1 ? a0 * Math.sqrt(1 - u * u) : a0 + (a1 - a0) * u);
+      }
+      path = fine;
+      radii = wide;
       path.forEach(function (p, j) {
         var a = path[j ? j - 1 : j], b = path[j + 1] || p;
         var tangent = new THREE.Vector3().subVectors(b, a).normalize();
@@ -522,11 +535,12 @@ RC.models.characters = (function () {
       at(3, -8, 0, 1.4), at(4, -27, 1, 1.52), at(2, -34, 0)],
       [0, 29, 33, 33, 28, 0], across, 1);
     for (var i = 0; i < 4; i++) {
-      var z = (i - 1.5) * 21, y = [-36, -39, -35, -28][i];
-      sweep([at(15, 5, z), at(18, -13, z), at(19, y + 7, z), at(14, y, z),
-        at(0, y - 2, z), at(-14, y + 2, z), at(-21, y + 7, z),
-        at(-21, y + 21, z), at(-16, y + 29, z), at(-11, y + 32, z)],
-        [0, 12, 13, 13, 11, 12, 11, 10, 8, 0], across, 0.98);
+      var z = (i - 1.5) * 18.5, y = [-35, -37, -35, -31][i], w = 1.22;
+      /* side by side, broad enough to touch: a groove between, no gap */
+      sweep([at(15, 5, z, w), at(17, -13, z, w), at(17, y + 7, z, w), at(12, y, z, w),
+        at(0, y - 1, z, w), at(-12, y + 2, z, w), at(-18, y + 8, z, w),
+        at(-18, y + 20, z, w), at(-15, y + 28, z, w), at(-10, y + 31, z, w)],
+        [0, 11, 11.5, 11.5, 11, 11, 10.5, 9.5, 8, 0], across, 0.98);
     }
     sweep([at(-6, 32, -8), at(-16, 15, -23), at(-21, -3, -36),
       at(-31, -20, -30), at(-35, -25, -13), at(-34, -27, 2), at(-29, -25, 11)],
