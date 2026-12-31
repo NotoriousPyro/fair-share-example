@@ -118,6 +118,8 @@ RC.camera = (function () {
   var aimSettings = null;
   var aimYaw = 0;           /* aim direction, heading convention */
   var aimPitch = 0;
+  var cut = 0;              /* near plane that opens a wall behind him, or 0 */
+  var nearPlane = 0.1;
   var aimBlend = 0;         /* 0 = chase pose .. 1 = aim pose */
   var aimP = null;          /* scratch aim pose for the blend */
   var aimL = null;
@@ -1041,8 +1043,82 @@ RC.camera = (function () {
   // When the wall leaves no space behind the player, line up with
   // the sights before hiding the body. A shoulder eye pushed straight
   // into the head can otherwise end up below the raised pistol.
+  /* Indoors with a wall close behind, the shoulder view keeps its place
+     and sees through that wall: everything nearer than the space he
+     stands in is left out of the picture, and he stays whole. */
+  function cutaway(carState, outPos, outLook) {
+    var forward = outLook.clone().sub(outPos).normalize();
+    var from = eye(carState);
+    var depth = from.clone().sub(outPos).dot(forward);
+    var back = forward.clone().setY(0).normalize().negate();
+    var right = new THREE.Vector3(back.z, 0, -back.x);
+    var shoulder = outPos.clone().sub(from).dot(right);
+    var stair = RC.homes.stairAt(carState.pos.x, carState.pos.z);
+    function free(dir, up) {
+      var at = from.clone().setY(from.y + up);
+      var room = RC.homes.cameraRoom(at, dir.x, dir.z, 2);
+      raycaster.set(at, dir);
+      raycaster.near = 0;
+      raycaster.far = 2;
+      var hits = stair ? stairHits(RC.homes.active) :
+        raycaster.intersectObjects(rayCandidates || [], false);
+      hits.forEach(function (hit) { room = Math.min(room, hit.distance); });
+      return room;
+    }
+    /* Seeing through the back wall also takes the near ends of the side
+       walls out of the picture, and the outdoors would show there. */
+    if (!wideEnough(shoulder, free(right, 0), free(right.clone().negate(), 0))) return 0;
+    /* at the eye and over the head: a beam there would hide his face */
+    var near = nearCut(depth, Math.min(free(back, 0), free(back, 0.22)));
+    return enclosed(outPos, outLook, near) ? near : 0;
+  }
+
+  /* Looking out through the cut, every side of the picture must still end
+     on the house: one sight line that leaves it would show the outdoors. */
+  var probe = null;
+  function enclosed(pos, target, near) {
+    if (!probe) probe = camera.clone();
+    probe.position.copy(pos);
+    probe.lookAt(target);
+    probe.updateMatrixWorld();
+    return [-0.95, -0.6, 0.6, 0.95].every(function (x) {
+      return [0, 0.4].every(function (y) {
+        raycaster.setFromCamera({ x: x, y: y }, probe);
+        raycaster.near = near;
+        raycaster.far = 30;
+        return stairHits(RC.homes.active).length > 0;
+      });
+    });
+  }
+
+  /* shoulder: the camera's offset to his right; right, left: free beside him */
+  function wideEnough(shoulder, right, left) {
+    var toward = shoulder < 0 ? left : right, away = shoulder < 0 ? right : left;
+    var off = Math.abs(shoulder);
+    return toward - off >= 0.7 && away + off >= 1;
+  }
+
+  /* depth: eye ahead of the camera; room: free space behind the eye. His
+     back is within 0.3 m of the eye and must stay in the picture. */
+  function nearCut(depth, room) {
+    return Math.max(0, depth - clamp(room - 0.04, 0.3, 0.6));
+  }
+
   function placeAim(carState, outPos, outLook) {
+    cut = 0;
     aimTarget(carState, outPos, outLook);
+    if (aiming && onFoot() && indoors() && !RC.player.crouch().active &&
+        aimSettings && aimSettings.aimView === 'shoulder') {
+      var far = outPos.clone(), farLook = outLook.clone();
+      if (!aimCollide(carState, outPos, outLook)) return false;
+      cut = cutaway(carState, far, farLook);
+      if (cut) {
+        outPos.copy(far);
+        outLook.copy(farLook);
+        return false;
+      }
+      aimTarget(carState, outPos, outLook);
+    }
     var crowded = aimCollide(carState, outPos, outLook) && onFoot();
     if (crowded && aimSettings && aimSettings.aimView === 'shoulder') {
       aimTarget(carState, outPos, outLook, true);
@@ -1172,6 +1248,11 @@ RC.camera = (function () {
       look.y += rise;
     }
     /* rather no body in the picture than his own face from inside */
+    var near = aimBlend > 0.5 && cut > nearPlane ? cut : nearPlane;
+    if (camera.near !== near) {
+      camera.near = near;
+      camera.updateProjectionMatrix();
+    }
     if (RC.player && RC.player.hideBody) RC.player.hideBody(crowded && aimBlend > 0.5);
     var pistol = RC.player && RC.player.heldPistol;
     if (pistol && pistol.userData.showWrist) pistol.userData.showWrist(crowded && aimBlend > 0.5);
@@ -1229,6 +1310,8 @@ RC.camera = (function () {
     shake: shake,
     snap: snap,
     trail: trail,
+    nearCut: nearCut,
+    wideEnough: wideEnough,
     cancelDrag: cancelDrag,
     freesMouse: freesMouse,
     keepsMouse: function () { return mouseKept; },
