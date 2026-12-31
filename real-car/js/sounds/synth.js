@@ -202,10 +202,11 @@
     } catch (e) {}
   }
 
-  /* Tab-switch rule: small gesture listeners stay bound for the life of
-     the context and only act while it is suspended — they never create
-     a context and never make sound on their own — so the next direct
-     gesture after a tab switch resumes audio. */
+  /* Tab-switch rule: the game is silent while it is out of sight, and
+     sounds again on return. Where a browser refuses that without a touch
+     (a phone after a call, say), the gesture listeners, bound for the life
+     of the context, resume it on the next one. They never create a
+     context. */
   function bindResume(ac) {
     if (resumeBound === ac || typeof ac.resume !== 'function' || !root.addEventListener) return;
     resumeBound = ac;
@@ -213,9 +214,18 @@
       if (ctx !== ac || ac.state === 'running' || ac.state === 'closed') return;
       try { ac.resume(); } catch (e) {}
     }
-    ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(function (name) {
+    /* phones count the lift of a finger as the gesture, not the touch */
+    ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown'].forEach(function (name) {
       root.addEventListener(name, onGesture, { passive: true });
     });
+    var doc = root.document;
+    if (!doc || !doc.addEventListener) return;
+    doc.addEventListener('visibilitychange', function () {
+      if (ctx !== ac || ac.state === 'closed') return;
+      if (doc.hidden) { if (ac.suspend) ac.suspend(); } else onGesture();
+    });
+    root.addEventListener('pageshow', onGesture);
+    root.addEventListener('focus', onGesture);
   }
 
   /* Lifecycle foundation for a live context, idempotent per context:
@@ -970,9 +980,18 @@
         if (typeof onUnlock === 'function') onUnlock();
       });
     }
-    ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(function (name) {
+    /* phones count the lift of a finger as the gesture, not the touch */
+    ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown'].forEach(function (name) {
       root.addEventListener(name, onGesture, { passive: true });
     });
+    var doc = root.document;
+    if (!doc || !doc.addEventListener) return;
+    doc.addEventListener('visibilitychange', function () {
+      if (ctx !== ac || ac.state === 'closed') return;
+      if (doc.hidden) { if (ac.suspend) ac.suspend(); } else onGesture();
+    });
+    root.addEventListener('pageshow', onGesture);
+    root.addEventListener('focus', onGesture);
   }
 
   function setMuted(m) {
