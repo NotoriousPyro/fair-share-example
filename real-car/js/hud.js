@@ -542,7 +542,7 @@ RC.hud = (function () {
 
     phoneSection = el('section', 'controls-section');
     phoneSection.appendChild(el('h2', '', 'Phone'));
-    phoneSection.appendChild(controlRow('Navigation', 'Tap the minimap'));
+    phoneSection.appendChild(controlRow('Navigation', 'Tap the map to enlarge it, then Plan a trip'));
     phoneSection.appendChild(controlRow('Steer', 'Left and Right buttons'));
     phoneSection.appendChild(controlRow('Drive', 'Gas pedal'));
     phoneSection.appendChild(controlRow('Brake / reverse', 'Brake pedal'));
@@ -563,7 +563,7 @@ RC.hud = (function () {
 
     computerSection = el('section', 'controls-section');
     computerSection.appendChild(el('h2', '', 'Computer'));
-    computerSection.appendChild(controlRow('Navigation', 'N or click the minimap'));
+    computerSection.appendChild(controlRow('Navigation', 'N, or click the map to enlarge it'));
     computerSection.appendChild(controlRow('Drive', 'W or Up arrow'));
     computerSection.appendChild(controlRow('Steer', 'A / D or Left / Right arrow'));
     computerSection.appendChild(controlRow('Brake / reverse', 'S or Down arrow'));
