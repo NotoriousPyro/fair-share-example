@@ -133,6 +133,8 @@ RC.models.cockpit = (function () {
     );
     ring.position.z = 0.002;
     g.add(ring);
+    g.userData.ring = ring.material;
+    g.userData.face = face;
     var pivot = new THREE.Group();
     pivot.add(
       box(radius * 0.07, radius * 0.8, 0.004, lambert(0x1a0d05, 0xff7a3c, 1.0), 0, radius * 0.36, 0.004)
@@ -249,6 +251,50 @@ RC.models.cockpit = (function () {
     tach.position.set(0.097, 0.95, -0.674);
     cluster.add(tach);
 
+    /* Instrument light that falls on the panel and the dash around the
+       dials after dark. It fades out below the top of the hood. */
+    var spill = null, spillFace = makeCanvas(128, 64, function (ctx) {
+      [40, 88].forEach(function (x) {
+        var light = ctx.createRadialGradient(x, 32, 8, x, 32, 32);
+        light.addColorStop(0, 'rgba(70,150,235,0.3)');
+        light.addColorStop(0.45, 'rgba(50,120,205,0.13)');
+        light.addColorStop(1, 'rgba(30,80,160,0)');
+        ctx.fillStyle = light;
+        ctx.fillRect(0, 0, 128, 64);
+      });
+    });
+    if (spillFace) {
+      spill = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.26), new THREE.MeshBasicMaterial({
+        map: texFrom(spillFace), transparent: true, depthWrite: false, fog: false,
+        blending: THREE.AdditiveBlending
+      }));
+      spill.position.set(0, 0.945, -0.6745);
+      spill.visible = false;
+      cluster.add(spill);
+    }
+
+    /* The backlight comes on with the night: by day the dials are read by
+       daylight, after dark the numbers and needles lead and the rings stay
+       behind them. */
+    var lit = -1;
+    function backlight() {
+      var phase = RC.daycycle && RC.daycycle.phase, night = 0;
+      if (phase) {
+        night = phase.from === phase.to ? +(phase.name === 'night') :
+          phase.to === 'night' ? phase.blend : phase.from === 'night' ? 1 - phase.blend : 0;
+      }
+      if (night === lit) return;
+      lit = night;
+      [speedo, tach].forEach(function (dial) {
+        dial.userData.face.emissiveIntensity = 0.22 + 0.88 * night;
+        dial.userData.ring.emissiveIntensity = 0.06 + 0.44 * night;
+      });
+      if (spill) {
+        spill.visible = night > 0;
+        spill.material.opacity = night;
+      }
+    }
+
     /* Parking brake: a circled P between two brake shoes. */
     var brakeFace = makeCanvas(128, 128, function (ctx) {
       ctx.lineWidth = 8;
@@ -324,6 +370,7 @@ RC.models.cockpit = (function () {
         brakeLamp.color.setHex(engaged ? 0xff392e : 0x34383c);
       }
       updateMirror();
+      backlight();
       var kmh = Math.abs(speedMps) * 3.6;
       speedoNeedle.rotation.z = 2.3 - Math.min(1, kmh / maxKmh) * 4.6;
       tachNeedle.rotation.z = 2.3 - Math.min(1, Math.max(0, rpm / 7000)) * 4.6;

@@ -16,12 +16,12 @@
  *                         layers), setBraking(bool) (load cues).
  *                         start() fades in over 0.25 s, stop() out over
  *                         0.20 s; oscillators are never recreated per frame.
- *   siren(type, id?)    -> handle { stop(), setPosition(d, relX) } for
+ *   siren(type, id?)    -> handle { stop(), setPosition(d, relX, junction?) } for
  *                         'police' (four id-selected slow wails, 480-1240 Hz,
  *                         4.8-6.4 s cycles; staggered occasional horn one-shots),
  *                         'ambulance' (two-tone 950/650 Hz, 1.0 s cycle),
- *                         'fire' (fast yelp 1050-1750 Hz with a 0.2 s
- *                         silence, 0.7 s cycle). Patterns are scheduled on
+ *                         'fire' (mechanical wail 330-855 Hz, 7.1 s
+ *                         cycle, paired air horns at junctions). Patterns are scheduled on
  *                         the absolute audio clock ~10 minutes ahead with
  *                         a fixed phase offset from id, so each voice starts
  *                         mid-cycle inside the pattern; fade-in 0.08 s to the
@@ -391,24 +391,36 @@
     },
     ambulance: {
       wave: 'square', lp: 2400, near: 0.085, cycle: 1.0,
-      schedule: function (freq, t0) {
-        freq.setValueAtTime(950, t0);
-        freq.linearRampToValueAtTime(950, t0 + 0.485);
-        freq.linearRampToValueAtTime(650, t0 + 0.5);
-        freq.linearRampToValueAtTime(650, t0 + 0.985);
-        freq.linearRampToValueAtTime(950, t0 + 1.0);
+      schedule: function (freq, t0, gate) {
+        /* A short dip at each change separates the two notes. */
+        for (var i = 0; i < 2; i++) {
+          var t = t0 + i * 0.5;
+          freq.setValueAtTime(i ? 650 : 950, t);
+          freq.setValueAtTime(i ? 650 : 950, t + 0.485);
+          freq.linearRampToValueAtTime(i ? 950 : 650, t + 0.5);
+          gate.setValueAtTime(0.65, t);
+          gate.linearRampToValueAtTime(1, t + 0.03);
+          gate.setValueAtTime(1, t + 0.47);
+          gate.linearRampToValueAtTime(0.65, t + 0.5);
+        }
       }
     },
     fire: {
-      wave: 'sawtooth', lp: 2600, near: 0.080, cycle: 0.7,
+      wave: 'sawtooth', lp: 2200, near: 0.105, cycle: 7.1,
       schedule: function (freq, t0, gate) {
-        freq.setValueAtTime(1050, t0);
-        freq.linearRampToValueAtTime(1750, t0 + 0.25);
-        freq.linearRampToValueAtTime(1050, t0 + 0.5);
-        gate.setValueAtTime(1, t0 + 0.5);
-        gate.linearRampToValueAtTime(0.0001, t0 + 0.52);
-        gate.setValueAtTime(0.0001, t0 + 0.68);
-        gate.linearRampToValueAtTime(1, t0 + 0.7);
+        /* The rotor winds up under power, then coasts down more slowly. */
+        freq.setValueAtTime(330, t0);
+        freq.linearRampToValueAtTime(640, t0 + 0.85);
+        freq.linearRampToValueAtTime(810, t0 + 1.8);
+        freq.linearRampToValueAtTime(855, t0 + 2.5);
+        freq.linearRampToValueAtTime(820, t0 + 3.2);
+        freq.linearRampToValueAtTime(600, t0 + 4.8);
+        freq.linearRampToValueAtTime(400, t0 + 6.4);
+        freq.linearRampToValueAtTime(330, t0 + 7.1);
+        gate.setValueAtTime(0.55, t0);
+        gate.linearRampToValueAtTime(1, t0 + 1.8);
+        gate.setValueAtTime(1, t0 + 3.2);
+        gate.linearRampToValueAtTime(0.55, t0 + 7.1);
       }
     }
   };
@@ -507,12 +519,31 @@
       return h.n;
     }
 
+    function airHorn(n, t) {
+      /* Share the siren's distance filter, pan and stand-down fade. */
+      var env = ctx.createGain();
+      env.gain.setValueAtTime(0, t);
+      env.gain.linearRampToValueAtTime(0.65, t + 0.025);
+      env.gain.setValueAtTime(0.6, t + 0.4);
+      env.gain.linearRampToValueAtTime(0, t + 0.48);
+      env.connect(n.srcLp);
+      [170, 226].forEach(function (hz) {
+        var bell = ctx.createOscillator();
+        bell.type = 'sawtooth';
+        bell.frequency.value = hz;
+        bell.detune.value = n.osc.detune.value;
+        bell.connect(env);
+        bell.start(t);
+        bell.stop(t + 0.49);
+      });
+    }
+
     var handle = {
       type: type,
       id: id || 0,
       level: pat.near,
       stopped: false,
-      setPosition: function (d, relX) {
+      setPosition: function (d, relX, junction) {
         /* level first: build() fades in to handle.level, so a handle built
            on this call starts at the level for its distance, not at full */
         var att = Math.pow(clamp(1 - (d - 5) / 145, 0, 1), 2);
@@ -523,6 +554,22 @@
         n.gain.gain.setTargetAtTime(Math.max(handle.level, 0.0001), t, 0.05);
         n.distLp.frequency.setTargetAtTime(8000 + (1200 - 8000) * clamp((d - 5) / 145, 0, 1), t, 0.05);
         if (n.pan) n.pan.pan.setTargetAtTime(clamp((relX || 0) / 30, -1, 1) * 0.8, t, 0.05);
+        /* Sample range over several frames. Ignore jumps and stale samples. */
+        var dt = t - h.sampleTime;
+        if (h.sampleTime === undefined || dt >= 0.08) {
+          var radial = dt <= 0.5 ? (d - h.distance) / dt : 0;
+          if (Math.abs(radial) > 85) radial = 0;
+          n.osc.detune.setTargetAtTime(-1200 * Math.log2(1 + radial / 343), t, 0.075);
+          h.sampleTime = t;
+          h.distance = d;
+        }
+        if (type === 'fire' && junction !== h.junction) {
+          h.junction = junction;
+          if (junction != null && t >= h.nextHorn) {
+            airHorn(n, t);
+            h.nextHorn = t + 9;
+          }
+        }
         if (type === 'police') {
           if (h.nextHorn === null) h.nextHorn = t + 6 + (numericId % 4) * 2;
           /* One blast per interval, never a catch-up burst after a stall. */

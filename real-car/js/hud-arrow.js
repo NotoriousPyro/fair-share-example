@@ -180,7 +180,7 @@ RC.hud = RC.hud || {};
        the class selectors below, which would miss them - the arrow used to
        land underneath Fire */
     var nodes = document.querySelectorAll(
-      '.dash, .objective, .top-right, .minimap, .touch, .hud-btn, .ctrl, #player-enter-exit, #dealership-choice, #btn-fire, #btn-aim'
+      '.dash, .objective, .top-right, .minimap, .touch, .hud-btn, .ctrl, #player-enter-exit, #dealership-choice, #fence-shop, #btn-fire, #btn-aim'
     );
     /* The counter beside the stars comes back a moment after a pause and
        pushes them aside, maybe after the arrow has its place for this frame.

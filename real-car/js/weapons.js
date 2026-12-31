@@ -120,8 +120,10 @@
  * from armed people when the pedestrian module lands (fixed world
  * spots until then). On-foot collection reuses the same distance check
  * against the walking player's position when that module lands; today
- * the car position is the player position. Ammo persists across
- * respawns; a page reload restarts from startReserve.
+ * the car position is the player position. After an arrest
+ * RC.weapons.restock() loads the pistol and brings the reserve back up
+ * to startReserve; a restart in the same session keeps the ammo as it
+ * is, and a page reload restarts from startReserve.
  */
 window.RC = window.RC || {};
 RC.weapons = (function () {
@@ -1157,6 +1159,18 @@ RC.weapons = (function () {
     };
   }
 
+  /* A respawn: a loaded pistol and at least the starting reserve. More
+     than that stays his, and nothing adds up over several respawns. */
+  function restock() {
+    var kept = ammo ? ammo.reserve : 0;
+    ammo = null;                 /* drops a reload cut short by the arrest */
+    initAmmo();
+    ammo.reserve = Math.max(ammo.reserve, kept);
+    reloadLatched = fireLatched = false;
+    state.equipped = true;
+    syncButton();
+  }
+
   function ammoState() {
     var d = ammoData() || {};
     return {
@@ -1618,6 +1632,7 @@ RC.weapons = (function () {
     ammoState: ammoState,
     get shotAgeMs() { return nowMs() - lastFireAt; },
     addReserve: addReserve,
+    restock: restock,
     syncButton: syncButton,
     playerBlastHarm: playerBlastHarm,
     playerShotHarm: playerShotHarm
