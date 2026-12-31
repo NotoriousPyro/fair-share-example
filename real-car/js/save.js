@@ -145,7 +145,9 @@ RC.save = (function () {
     return data;
   }
 
-  /* A guest in another's town: nothing he does there is kept. */
+  /* A guest in another's town: nothing he does there is kept, but how he
+     likes the game set is his own wherever he plays. */
+  var SETTINGS = ['muted', 'showFPS', 'fpsOnByDefault', 'cameraMode', 'aimView', 'controlsSeen'];
   var held = false;
   function release() {
     if (!held) return;
@@ -155,9 +157,14 @@ RC.save = (function () {
   }
 
   function save() {
-    if (!data || held) return;
+    if (!data) return;
     try {
-      window.localStorage.setItem(KEY, JSON.stringify(data));
+      var out = data;
+      if (held) {
+        out = JSON.parse(window.localStorage.getItem(KEY)) || {};
+        SETTINGS.forEach(function (k) { out[k] = data[k]; });
+      }
+      window.localStorage.setItem(KEY, JSON.stringify(out));
     } catch (e) {
       /* ignore */
     }

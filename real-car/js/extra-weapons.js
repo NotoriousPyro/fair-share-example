@@ -169,6 +169,16 @@ RC.extraWeapons = (function () {
     GUNS: GUNS, IDS: IDS, ammo: ammo, grant: grant, collect: collect, empty: empty,
     reload: reload, update: update, pickups: pickups, collected: collected, pose: pose, prop: prop,
     owned: function (id) { return !!(stock[id] && stock[id].owned); },
+    /* for a LAN game (lan/state.js): seconds each one stays taken */
+    spots: function () { return stands.map(function (s) { return Math.max(0, s.wait); }); },
+    takeSpots: function (left) {
+      if (left.length !== stands.length) return;
+      stands.forEach(function (s, i) {
+        if (left[i] <= 0 || s.wait > 0) return;
+        s.wait = left[i];
+        s.mesh.visible = false;
+      });
+    },
     stand: function (id) {
       var s = stands.filter(function (o) { return o.id === id; })[0];
       return s ? s.mesh.position : null;

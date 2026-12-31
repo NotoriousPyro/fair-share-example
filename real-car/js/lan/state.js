@@ -23,7 +23,7 @@ RC.lanState = (function () {
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
   var seen = { epoch: 0, next: 0, asked: false };
-  var bodies = null, taken = '', elapsed = 0, since = 0;
+  var bodies = null, taken = '', guns = '', elapsed = 0, since = 0;
 
   function guest() { return RC.lan.role === 'guest' && !!RC.lan.id; }
 
@@ -130,6 +130,8 @@ RC.lanState = (function () {
         log = [];
         sent = {};
         epoch++;
+        /* at once: the next blow may be long in coming */
+        RC.lan.send('fresh', epoch);
       }
     };
     if (furniture) {
@@ -200,6 +202,16 @@ RC.lanState = (function () {
     }
   }
 
+  /* the shotgun, SMG and rifle keep their own places */
+  function longGuns() {
+    var left = RC.extraWeapons ? RC.extraWeapons.spots() : [];
+    var key = left.map(function (s) { return s > 0 ? 1 : 0; }).join('');
+    if (key !== guns) {
+      guns = key;
+      RC.lan.send('guns', left.map(Math.ceil));
+    }
+  }
+
   function update(dt) {
     if (!RC.lan.id) return;
     elapsed += dt;
@@ -207,6 +219,7 @@ RC.lanState = (function () {
     since += elapsed;
     elapsed = 0;
     pickups();
+    longGuns();
     if (RC.lan.role !== 'host') return;
     RC.lan.peers.forEach(function (id) {
       var n = sent[id] || 0, end = Math.min(log.length, n + BATCH);
@@ -230,6 +243,17 @@ RC.lanState = (function () {
     lan.define('spots', { relay: true, valid: function (d) {
       return Array.isArray(d) && d.length <= 60 && numbers(d, d.length) ? d : null;
     } });
+    lan.define('fresh', { valid: function (e) { return Number.isSafeInteger(e) && e > 0 ? e : null; } });
+    lan.on('fresh', function (e) {
+      if (!guest() || e === seen.epoch) return;
+      own.clear();
+      if (RC.furnitureImpact) RC.furnitureImpact.clear();
+      seen = { epoch: e, next: 0, asked: false };
+    });
+    lan.define('guns', { relay: true, valid: function (d) {
+      return Array.isArray(d) && d.length <= 10 && numbers(d, d.length) ? d : null;
+    } });
+    lan.on('guns', function (left) { if (RC.extraWeapons) RC.extraWeapons.takeSpots(left); });
     lan.on('op', receive);
     lan.on('blow', function (m) {
       if (lan.role !== 'host') return;
@@ -250,18 +274,18 @@ RC.lanState = (function () {
     lan.on('from', function (n, from) { if (lan.role === 'host') sent[from] = Math.min(n, log.length); });
     lan.on('clock', function (t) { if (guest() && RC.daycycle) RC.daycycle.setTime(t); });
     lan.on('spots', function (left) { if (RC.weapons && RC.weapons.takeSpots) RC.weapons.takeSpots(left); });
-    lan.on('join', function (id) { sent[id] = 0; taken = ''; });
+    lan.on('join', function (id) { sent[id] = 0; taken = guns = ''; });
     lan.on('leave', function (id) { delete sent[id]; });
     lan.on('welcome', function () {
       RC.save.hold();
       own.clear();
       if (RC.furnitureImpact) RC.furnitureImpact.clear();
       seen = { epoch: 0, next: 0, asked: false };
-      taken = '';
+      taken = guns = '';
     });
     lan.on('end', function () {
       sent = {};
-      taken = '';
+      taken = guns = '';
       if (!seen.epoch && !RC.save.held()) return;
       /* his own town and his own purse again */
       seen = { epoch: 0, next: 0, asked: false };

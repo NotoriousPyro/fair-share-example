@@ -11,7 +11,7 @@ function machine(role, id, wire) {
   const done = [];
   const house = (name, x) => ({ name, getWorldPosition: (v) => Object.assign(v, { x, y: 0, z: 0 }) });
   const houses = [house('home', 20), house('home', 10)];
-  const game = { done, houses, held: false, time: 0, taken: [0, 0] };
+  const game = { done, houses, held: false, time: 0, taken: [0, 0], guns: [0, 0, 0] };
   game.window = game;
   game.THREE = { Vector3: class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } } };
   game.RC = {
@@ -33,6 +33,7 @@ function machine(role, id, wire) {
     },
     save: { hold: () => { game.held = true; }, release: () => { game.held = false; }, held: () => game.held },
     daycycle: { time: () => game.time, setTime: (t) => { game.time = t; } },
+    extraWeapons: { spots: () => game.guns, takeSpots: (l) => l.forEach((v, i) => { if (v) game.guns[i] = v; }) },
     weapons: { spots: () => game.taken, takeSpots: (l) => l.forEach((v, i) => { if (v) game.taken[i] = v; }) }
   };
   vm.createContext(game);
@@ -124,4 +125,46 @@ test('time and taken weapons are shared; leaving gives back his own game', () =>
   guest.emit('end');
   assert.strictEqual(guest.held, false);
   assert.deepStrictEqual(guest.done, []);
+});
+
+test('a setting a guest changes stays his after he leaves, the money does not', () => {
+  const store = {};
+  const RC = {};
+  const window = { RC, localStorage: { getItem: k => k in store ? store[k] : null, setItem: (k, v) => { store[k] = v; } } };
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(__dirname + '/../js/save.js', 'utf8'), { window, RC });
+  const save = window.RC.save;
+  save.load().wallet = 300;
+  save.hold();
+  save.load().cameraMode = 'cockpit';
+  save.load().wallet = 900;
+  save.save();
+  save.release();
+  assert.strictEqual(save.load().cameraMode, 'cockpit');
+  assert.strictEqual(save.load().wallet, 300);
+});
+
+test('when the host starts over, the friend gets a whole town at once', () => {
+  const { host, guest, run, join } = pair();
+  guest.RC.buildingDamage.clear();
+  join();
+  host.RC.buildingDamage.blast({ x: 7, y: 1, z: 0 }, 9, 320000);
+  run();
+  assert.strictEqual(guest.done.length, 1);
+  host.RC.buildingDamage.clear();
+  run();
+  assert.deepStrictEqual(guest.done, []);
+  host.RC.buildingDamage.blast({ x: 8, y: 1, z: 0 }, 7, 100);
+  run();
+  assert.deepStrictEqual(guest.done, host.done);
+});
+
+test('a long gun one of them takes is gone for the other', () => {
+  const { host, guest, run, join } = pair();
+  join();
+  host.guns[1] = 40;
+  run();
+  assert.deepStrictEqual(guest.guns, [0, 40, 0]);
+  guest.guns[2] = 12.5;
+  run();
+  assert.strictEqual(host.guns[2], 13);
 });
