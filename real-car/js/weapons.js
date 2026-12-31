@@ -1711,6 +1711,7 @@ RC.weapons = (function () {
     canAct: canAct,
     cancelFire: cancelFire,
     playerBlastHarm: playerBlastHarm,
-    playerShotHarm: playerShotHarm
+    playerShotHarm: playerShotHarm,
+    reportPersonHarm: reportPersonHarm
   };
 })();
