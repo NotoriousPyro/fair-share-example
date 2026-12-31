@@ -2285,7 +2285,7 @@ RC.buildingDamage = (function () {
 
   /* The car against a wall between two rooms: studs and plaster give way at
      walking pace and more. True when the blow was on such a wall. */
-  function breach(body, contact, speed) {
+  function studBlow(body, contact, speed) {
     var f = frames.get(body);
     if (!f || !openings(body)) return false;
     var at = body.worldToLocal(new THREE.Vector3(contact.x, 0, contact.z));
@@ -2314,7 +2314,7 @@ RC.buildingDamage = (function () {
 
   function blow(obj, contact, speed, wallSpot, painted, mass) {
     var body = buildingOf(obj);
-    if (breach(body, contact, speed)) return;
+    if (studBlow(body, contact, speed)) return;
     var timber = body.name === 'home' && !!TIMBER[body.userData.kind];
     pictured(body);                   /* read while it is whole */
     var down = bayDown(body, contact.x, contact.z);
