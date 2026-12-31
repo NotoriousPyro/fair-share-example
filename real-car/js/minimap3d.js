@@ -332,7 +332,8 @@ RC.minimap3d = (function () {
     }
     lastDensity = density;
     var target = Math.max(0, Math.min(1, (density - SPARSE_AT) / (DENSE_AT - SPARSE_AT)));
-    zoom += (target - zoom) * Math.min(1, dt * 1.5);
+    if (expanded) target = 0;       /* opened: show the roads further round */
+    zoom += (target - zoom) * Math.min(1, dt * (expanded ? 6 : 1.5));
     var dist = FAR.dist + (NEAR.dist - FAR.dist) * zoom;
     var height = FAR.height + (NEAR.height - FAR.height) * zoom;
     var ahead = FAR.ahead + (NEAR.ahead - FAR.ahead) * zoom;
@@ -632,7 +633,7 @@ RC.minimap3d = (function () {
       keyButton.firstChild.textContent = key.hidden ? 'Legend' : 'Close ×';
       keyButton.setAttribute('aria-expanded', String(!key.hidden));
       keyButton.blur();
-      panel.style.zIndex = key.hidden ? '' : 1;    /* over the stars below it */
+      panel.style.zIndex = expanded ? 30 : key.hidden ? '' : 1;    /* over the stars below it */
       if (key.hidden) return layoutKey();
       keyList.textContent = '';
       var center = dart.position;
@@ -776,7 +777,7 @@ RC.minimap3d = (function () {
       if (!point || point.x < 0 || point.y < 0 || point.x > lastW || point.y > lastH) return;
       point.place = p;
       point.distance = Math.hypot(p.x - center.x, p.z - center.z);
-      if (point.distance <= (small ? 150 : 250)) pins.push(point);
+      if (point.distance <= (expanded ? 600 : small ? 150 : 250)) pins.push(point);
     });
     pins.sort(function (a, b) { return a.distance - b.distance; });
     var shown = [];
@@ -797,7 +798,7 @@ RC.minimap3d = (function () {
     ink.font = 'bold ' + (small ? 10 : 12) + 'px sans-serif';
     ink.textBaseline = 'middle';
     ink.textAlign = 'center';
-    shown.slice(0, small ? 1 : 3).forEach(function (p) {
+    shown.slice(0, expanded ? 8 : small ? 1 : 3).forEach(function (p) {
       var name = p.place.name;
       var w = Math.ceil(ink.measureText(name).width / 2) + 4;
       var dx = w + radius, dy = radius + 8;
@@ -871,9 +872,68 @@ RC.minimap3d = (function () {
     panel.appendChild(edgeDot);
     buildKey(panel);
     buildStatics();
-    window.addEventListener('resize', resize);
+    bindExpand(panel);
+    window.addEventListener('resize', function () { fit(); resize(); });
+    fit();
     resize();
     return true;
+  }
+
+  /* A small map in its corner while he drives; a tap opens it over the top
+     of the view with more road and the places round him, and a tap on the
+     road closes it. The key and the trip planner are offered there only. */
+  var expanded = false, launcher = null;
+
+  function fit() {
+    var panel = canvas.parentNode, style = panel.style;
+    var phone = window.innerWidth < 761 || window.innerHeight <= 500;
+    var w = expanded ? Math.min(440, window.innerWidth - 32) : phone ? 100 : 176;
+    var h = expanded ? Math.min(300, Math.round(window.innerHeight * 0.37)) : phone ? 62 : 110;
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    style.boxSizing = 'border-box';
+    style.width = w + (phone ? 10 : 18) + 'px';
+    style.position = expanded ? 'fixed' : '';
+    style.left = expanded ? Math.round((window.innerWidth - w) / 2 - 9) + 'px' : '';
+    style.top = expanded ? '6px' : '';
+    style.right = style.bottom = expanded ? 'auto' : '';
+    style.zIndex = expanded ? 30 : '';
+    style.background = expanded ? '#0b1525' : '';
+    keyButton.style.display = expanded ? 'flex' : 'none';
+    /* the turn card stands aside while the map is open */
+    document.body.classList.toggle('map-open', expanded);
+    if (launcher) {
+      launcher.style.fontSize = expanded ? '13px' : '';
+      launcher.textContent = expanded ? 'Plan a trip \u203a' : 'Map \u00b7 N';
+      launcher.setAttribute('aria-label', expanded ? 'Plan a trip' : 'Enlarge the map');
+    }
+  }
+
+  function expand(on) {
+    if (!on && !key.hidden) keyButton.onclick();
+    expanded = on;
+    fit();
+    resize();
+  }
+
+  function collapse() {
+    if (expanded) expand(false);
+  }
+
+  /* before the panel's own handler, which opens the trip planner */
+  function bindExpand(panel) {
+    launcher = panel.querySelector('.minimap-title');
+    canvas.addEventListener('click', function (e) {
+      e.stopPropagation();
+      expand(!expanded);
+    });
+    if (!launcher) return;
+    launcher.addEventListener('click', function (e) {
+      if (expanded) return expand(false);       /* on to the planner */
+      e.stopPropagation();
+      launcher.blur();
+      expand(true);
+    });
   }
 
   /* The target always shows: as the beacon while it is in view, else as a
@@ -972,6 +1032,7 @@ RC.minimap3d = (function () {
     density: density,
     zoom: zoomLevel,
     destinations: destinations,
+    collapse: collapse,
     blips: vehicleBlips
   };
 })();

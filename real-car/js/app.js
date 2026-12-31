@@ -374,6 +374,7 @@ RC.app = (function () {
     if (RC.impactDebris) RC.impactDebris.clear();
     if (RC.melee) RC.melee.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
+    if (RC.minimap3d) RC.minimap3d.collapse();
     holdScene = false;
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
