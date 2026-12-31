@@ -404,7 +404,7 @@ RC.models.characters = (function () {
      the arm or wholly to the trunk, so a punching arm folded the uniform
      shirt into the flank. Even the shares out over the surface there,
      corners at the same place counting as one. */
-  function easeShoulders(geo, body, shares, passes, sleeve) {
+  function easeShoulders(geo, body, shares, passes) {
     var pos = geo.getAttribute('position'), ix = geo.getIndex().array;
     var same = {}, weld = [], near = [], sum = [], n = [], value = [], i, t, k;
     for (i = 0; i < pos.count; i++) {
@@ -415,13 +415,6 @@ RC.models.characters = (function () {
         var arm = pos.getX(i) < 0 ? body.left : body.right, pit = arm[arm.length - 1];
         near.push(pos.getY(i) > pit.y - 0.14 && pos.getY(i) < arm.shoulder.y + 0.1 &&
           Math.abs(Math.abs(pos.getX(i)) - arm.shoulder.x) < 0.11);
-      }
-      /* sleeve cloth goes wholly with the arm, and what is eased around
-         it stretches from there, as from a sewn seam */
-      var side = pos.getX(i) < 0 ? body.left : body.right;
-      if (sleeve && sleeve[i] && pos.getY(i) > side.elbowY && pos.getY(i) < side.shoulder.y - 0.04) {
-        value[same[key]] = 1;
-        near[same[key]] = false;
       }
       weld.push(same[key]);
     }
@@ -457,8 +450,10 @@ RC.models.characters = (function () {
       var k = 4 * (Math.floor(v * (canvas.height - 1)) * canvas.width + Math.floor(u * (canvas.width - 1)));
       if (!paint[k + 3]) return null;
       var r = paint[k], g = paint[k + 1], b = paint[k + 2];
-      /* nearer the middle the same cream is shirt and pocket trim */
-      sleeve[i] = r > 170 && g > 160 && b > 140 && r - b < 60 && Math.abs(pos.getX(i)) > 0.2 ? 1 : 0;
+      /* nearer the middle the same cream is shirt and pocket trim; 2 is
+         cream on the jacket's side, which the sleeve used to hide */
+      var x = Math.abs(pos.getX(i));
+      sleeve[i] = r > 170 && g > 160 && b > 140 && r - b < 60 && x > 0.11 ? (x > 0.2 ? 1 : 2) : 0;
     }
     return sleeve;
   }
@@ -467,11 +462,9 @@ RC.models.characters = (function () {
      elbow as that folds, to half its distance at a right angle and more: the
      sleeve flattens to a blade with ragged points. Push it out beforehand by
      what it will lose, front to back, the way the elbow turns. */
-  function elbowFill(rest, body, side) {
+  function elbowFill(rest, body, held, side) {
     var arm = side ? body.right : body.left, ez = at(arm, arm.elbowY, 'z');
     var upper = 3 + side, fore = 7 + side, fill = new Float32Array(rest.count * 3);
-    /* by the weights he wears while it is bent */
-    var held = body.sewn || { index: body.skinIndex, weight: body.skinWeight };
     for (var i = 0; i < rest.count; i++) {
       var u = 0, f = 0;
       for (var k = 4 * i; k < 4 * i + 4; k++) {
@@ -485,6 +478,163 @@ RC.models.characters = (function () {
       fill[3 * i + 2] = (rest.getZ(i) - ez) * (Math.min(1.7, 1 / left) - 1);
     }
     return fill;
+  }
+
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  var AROUND = 20;      /* corners round a sleeve */
+
+  /* The packed player's jacket and arms are one coarse surface: it cannot
+     bend at the elbow or lift at the shoulder without folding through
+     itself. So his sleeves are cut off it and made anew: a smooth tube down
+     each arm, as thick as the one it replaces, rounded off inside the
+     shoulder. The jacket stays on his trunk, the cuffs on his wrists. */
+  function newSleeves(geo, body, sleeve) {
+    var pos = geo.attributes.position, ix = geo.getIndex().array, i, k;
+    var held = { index: Array.from(body.skinIndex), weight: Array.from(body.skinWeight) };
+    var keep = [], pattern = -1, jacket = -1, red = [];
+    function cuffY(arm) { return arm.palmY + WRIST + 0.035; }
+    /* what stays on the arms is hand and cuff; the rest is jacket, which
+       they let go of */
+    var onArm = new Uint8Array(pos.count);
+    for (i = 0; i < pos.count; i++) {
+      var side = pos.getX(i) < 0 ? body.left : body.right, high = pos.getY(i);
+      onArm[i] = high <= cuffY(side) && (body.onArm[i] ||
+        (high > side[0].y - 0.04 && Math.abs(pos.getX(i)) > at(side, high, 'split'))) ? 1 : 0;
+      if (onArm[i]) continue;
+      for (k = 4 * i; k < 4 * i + 4; k++) {
+        var b = held.index[k];
+        if (b === 3 || b === 4 || b === 7 || b === 8) held.index[k] = 0;
+      }
+    }
+    for (var t = 0; t < ix.length; t += 3) {
+      var x = 0, y = 0, cream = 0, pale = 0, held3 = 0;
+      for (k = 0; k < 3; k++) {
+        x += pos.getX(ix[t + k]) / 3;
+        y += pos.getY(ix[t + k]) / 3;
+        cream += sleeve[ix[t + k]] === 1 ? 1 : 0;
+        pale += sleeve[ix[t + k]] ? 1 : 0;
+        held3 += onArm[ix[t + k]];
+      }
+      var arm = x < 0 ? body.left : body.right, pit = arm[arm.length - 1];
+      /* the shoulder of the jacket stays; below the armpit the old sleeve
+         goes, but not a triangle that reaches back to the trunk */
+      var beyond = 0;
+      for (k = 0; k < 3; k++) {
+        if (Math.abs(pos.getX(ix[t + k])) > at(arm, pos.getY(ix[t + k]), 'split') + 0.008) beyond++;
+      }
+      var onSleeve = y > cuffY(arm) && y < pit.y && cream >= 2 && beyond >= 2;
+      /* and nothing may join an arm to the jacket */
+      if (!onSleeve && (held3 === 0 || held3 === 3)) {
+        /* jacket with a corner in the old sleeve's cream: painted red */
+        if (pale && !held3 && y > cuffY(arm) && y < pit.y && Math.abs(x) > 0.1) red.push(keep.length);
+        if (!held3 && y > cuffY(arm)) {
+          /* trim the side of the jacket to a clean line */
+          for (k = 0; k < 3; k++) {
+            var v = ix[t + k], vy = pos.getY(v), vx = pos.getX(v);
+            if (onArm[v] || vy <= cuffY(arm) || vy > arm.shoulder.y + 0.02) continue;
+            var most = vy < pit.y ? at(arm, vy, 'split') - 0.012 : pit.x + 0.008;
+            if (Math.abs(vx) > most) pos.setX(v, vx < 0 ? -most : most);
+          }
+        }
+        keep.push(ix[t], ix[t + 1], ix[t + 2]);
+      }
+      if (!pale && jacket < 0 && Math.abs(x) > 0.1 && Math.abs(x) < 0.15 &&
+          y < pit.y - 0.03 && y > pit.y - 0.15) jacket = ix[t];
+      if (cream === 3 && pattern < 0 && y > cuffY(arm) + 0.05 && y < pit.y - 0.03) pattern = ix[t];
+    }
+    if (pattern < 0) return null;
+
+    var added = [];                         /* x, y, z, normal, bone weights */
+    var repainted = [];
+    if (jacket >= 0) {
+      red.forEach(function (at3) {
+        for (var k = at3; k < at3 + 3; k++) {
+          repainted.push(keep[k]);
+          keep[k] = pos.count + repainted.length - 1;
+        }
+      });
+    }
+    [body.left, body.right].forEach(function (arm, s) {
+      var dir = s ? 1 : -1, top = arm.shoulder.y - 0.045, end = cuffY(arm) - 0.02, rings = [];
+      /* half the width and depth of the old sleeve at a height */
+      function girth(y) {
+        var x0 = 9, x1 = -9, z0 = 9, z1 = -9;
+        for (var i = 0; i < pos.count; i++) {
+          var x = pos.getX(i) * dir;
+          if (Math.abs(pos.getY(i) - y) > 0.035 || x < at(arm, y, 'split') + 0.008) continue;
+          x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+          z0 = Math.min(z0, pos.getZ(i)); z1 = Math.max(z1, pos.getZ(i));
+        }
+        return { x: clamp((x1 - x0) / 2, 0.028, 0.055), z: clamp((z1 - z0) / 2, 0.028, 0.058) };
+      }
+      var full = girth(arm[arm.length - 1].y - 0.05), wrist = girth(end + 0.02);
+      var pit = arm[arm.length - 1];
+      var steps = Math.ceil((top - end) / 0.018);
+      for (var n = 0; n <= steps; n++) {
+        var y = top + (end - top) * n / steps;
+        var down = smoothstep(arm.elbowY + 0.04, end, y);
+        /* towards the shoulder it slopes in and slims under the jacket */
+        var up = smoothstep(pit.y - 0.02, top, y);
+        rings.push({ y: y, x: at(arm, y, 'x') - 0.062 * up, z: at(arm, y, 'z'),
+          rx: (full.x + (wrist.x - full.x) * down) * (1 - 0.5 * up),
+          rz: (full.z + (wrist.z - full.z) * down) * (1 - 0.35 * up) });
+      }
+      var head = rings[0];
+      for (n = 1; n <= 5; n++) {
+        var a = n / 5 * Math.PI / 2, c = Math.max(0.03, Math.cos(a));
+        rings.unshift({ y: top + head.rx * 0.8 * Math.sin(a), x: head.x, z: head.z, rx: head.rx * c, rz: head.rz * c, lift: a });
+      }
+      var first = pos.count + repainted.length + added.length;
+      rings.forEach(function (r) {
+        var fore = smoothstep(arm.elbowY + 0.08, arm.elbowY - 0.08, r.y);
+        for (var j = 0; j < AROUND; j++) {
+          var turn = j / AROUND * Math.PI * 2, cos = Math.cos(turn), sin = Math.sin(turn);
+          var up = Math.sin(r.lift || 0), out = Math.cos(r.lift || 0);
+          added.push({ p: [dir * (r.x + r.rx * cos), r.y, r.z + r.rz * sin],
+            n: [dir * cos * out, up, sin * out], bones: [3 + s, 7 + s], w: [1 - fore, fore] });
+        }
+      });
+      for (n = 0; n + 1 < rings.length; n++) {
+        for (var j = 0; j < AROUND; j++) {
+          var p = first + n * AROUND + j, q = first + n * AROUND + (j + 1) % AROUND;
+          if (s) keep.push(p, q, p + AROUND, q, q + AROUND, p + AROUND);
+          else keep.push(p, p + AROUND, q, q, p + AROUND, q + AROUND);
+        }
+      }
+    });
+
+    function grown(name) {
+      var from = geo.attributes[name], size = from.itemSize, old = from.count;
+      var data = new from.array.constructor((old + repainted.length + added.length) * size);
+      data.set(from.array.subarray(0, old * size));
+      var full = name === 'normal' && from.normalized ? (from.array instanceof Int8Array ? 127 : 32767) : 1;
+      var v, c, to = old * size;
+      for (v = 0; v < repainted.length; v++) {
+        var source = name === 'uv' ? jacket : repainted[v];
+        for (c = 0; c < size; c++) data[to++] = from.array[source * size + c];
+      }
+      for (v = 0; v < added.length; v++) {
+        for (c = 0; c < size; c++) {
+          data[to++] = name === 'position' ? added[v].p[c] : name === 'normal' ? added[v].n[c] * full :
+            from.array[pattern * size + c];
+        }
+      }
+      return new THREE.BufferAttribute(data, size, from.normalized);
+    }
+    Object.keys(geo.attributes).forEach(function (name) { geo.setAttribute(name, grown(name)); });
+    repainted.forEach(function (v) {
+      for (var k = 4 * v; k < 4 * v + 4; k++) {
+        held.index.push(held.index[k]);
+        held.weight.push(held.weight[k]);
+      }
+    });
+    added.forEach(function (v) {
+      held.index.push(v.bones[0], v.bones[1], 0, 0);
+      held.weight.push(v.w[0], v.w[1], 0, 0);
+    });
+    geo.setIndex(keep);
+    geo.boundingBox = geo.boundingSphere = null;
+    return { index: new Uint16Array(held.index), weight: new Float32Array(held.weight) };
   }
 
   /* The skin of the figure: which bones hold each corner, and how much. */
@@ -786,29 +936,21 @@ RC.models.characters = (function () {
       if (name === 'driver') tuckSleeves(geo);
       var shares = armShares(geo.getAttribute('position'), body);
       if (name === 'pedestrian-officer') easeShoulders(geo, body, shares, 12);
-      /* the player's sleeves are another colour than his jacket, so a ragged
-         edge shows: even it out further. With the elbows bent, as on guard,
-         the sleeves hold together better sewn wholly to the arms; a straight
-         arm would tear that seam, so he carries both */
       var sleeve = null;
       if (name === 'driver') {
         /* his jacket turns the elbow over a longer stretch than a shirt, or
            the cloth creases to a ragged point */
         body.bend = 0.12;
-        sleeve = sleeveCorners(src.geometry.getAttribute('position'), geo.getAttribute('uv'),
+        /* which corners are sleeve, read from his paint */
+        body.sleeve = sleeve = sleeveCorners(src.geometry.getAttribute('position'), geo.getAttribute('uv'),
           Array.isArray(src.material) ? src.material[0] : src.material);
-        if (sleeve) {
-          var sewn = shares.slice();
-          easeShoulders(geo, body, sewn, 60, sleeve);
-          weigh(geo, body, sewn);
-          body.sewn = { index: body.skinIndex, weight: body.skinWeight };
-        }
         easeShoulders(geo, body, shares, 60);
       }
       weigh(geo, body, shares);
       /* measure him again next time if his paint was still loading */
       if (name !== 'driver' || sleeve) bodies[key] = body;
     } else if (name === 'driver') tuckSleeves(geo);
+    var held = { index: body.skinIndex, weight: body.skinWeight };
     if (name === 'driver') {
       var rest = src.geometry.attributes.position, tucked = geo.attributes.position;
       var lifts = [new Float32Array(rest.count * 3), new Float32Array(rest.count * 3)];
@@ -816,9 +958,17 @@ RC.models.characters = (function () {
         lifts[rest.getX(i) < 0 ? 0 : 1][3 * i + 1] = tucked.getY(i) - rest.getY(i);
         tucked.setY(i, rest.getY(i));
       }
+      var made = body.sleeve && newSleeves(geo, body, body.sleeve);
+      if (made) {
+        /* the armholes show the jacket's inside */
+        (Array.isArray(src.material) ? src.material[0] : src.material).side = THREE.DoubleSide;
+        held = made;
+        /* with the arms off the jacket there is nothing to tuck away */
+        lifts = lifts.map(function () { return new Float32Array(geo.attributes.position.count * 3); });
+      }
       geo.morphTargetsRelative = true;
       /* and two that hold each elbow round as it folds */
-      lifts.push(elbowFill(rest, body, 0), elbowFill(rest, body, 1));
+      lifts.push(elbowFill(geo.attributes.position, body, held, 0), elbowFill(geo.attributes.position, body, held, 1));
       geo.morphAttributes.position = lifts.map(function (lift) {
         return new THREE.BufferAttribute(lift, 3);
       });
@@ -850,8 +1000,8 @@ RC.models.characters = (function () {
     }
     var footL = footBone('foot-l', body.feet[0], legL, kneeL), footR = footBone('foot-r', body.feet[1], legR, kneeR);
     var elbowL = elbow('elbow-l', body.left, -1, armL), elbowR = elbow('elbow-r', body.right, 1, armR);
-    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(body.skinIndex, 4));
-    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(body.skinWeight, 4));
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(held.index, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(held.weight, 4));
     var skinned = new THREE.SkinnedMesh(geo, Array.isArray(src.material) ? src.material[0] : src.material);
     if (name === 'driver') {
       /* The shoulder's local down axis follows the upper arm. Measure
@@ -859,23 +1009,6 @@ RC.models.characters = (function () {
       function liftOf(arm) {
         var q = arm.quaternion;
         return smoothstep(0.03, 0.26, 2 * (q.x * q.x + q.z * q.z));
-      }
-      var bent = [false, false];
-      /* one side's corners take the other set of weights as its elbow folds */
-      function sew(side, elbow) {
-        var fold = Math.abs(elbow.quaternion.w) < 0.77; /* past 80 degrees */
-        if (!body.sewn || fold === bent[side]) return;
-        bent[side] = fold;
-        var from = fold ? body.sewn : { index: body.skinIndex, weight: body.skinWeight };
-        var at = geo.attributes.position, index = geo.attributes.skinIndex, weight = geo.attributes.skinWeight;
-        for (var i = 0; i < at.count; i++) {
-          if ((at.getX(i) < 0 ? 0 : 1) !== side) continue;
-          for (var k = 4 * i; k < 4 * i + 4; k++) {
-            index.array[k] = from.index[k];
-            weight.array[k] = from.weight[k];
-          }
-        }
-        index.needsUpdate = weight.needsUpdate = true;
       }
       function foldOf(elbow) {
         var angle = 2 * Math.acos(Math.min(1, Math.abs(elbow.quaternion.w)));
@@ -886,8 +1019,6 @@ RC.models.characters = (function () {
         skinned.morphTargetInfluences[3] = foldOf(elbowR);
         skinned.morphTargetInfluences[0] = liftOf(armL);
         skinned.morphTargetInfluences[1] = liftOf(armR);
-        sew(0, elbowL);
-        sew(1, elbowR);
       };
     }
     var pivot = new THREE.Group();
