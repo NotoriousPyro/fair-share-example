@@ -11,6 +11,11 @@ RC.impactDebris = (function () {
     timber:  { face: 0x92512b, edge: 0xf3bc79, size: [0.27, 0.035, 0.054], bounce: 0.18 },
     metal:   { face: 0x526373, edge: 0xd4dbe3, size: [0.145, 0.018, 0.09], bounce: 0.41 }
   };
+  var shadeGeo = new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2);
+  var shadeMat = new THREE.MeshBasicMaterial({
+    color: 0x151015, transparent: true, opacity: 0.32, depthWrite: false
+  });
+  var shadowPos = new THREE.Vector3(), shadowSize = new THREE.Vector3();
   var batches = [], capacity = 12;
   var up = new THREE.Vector3(0, 1, 0), corner = new THREE.Vector3();
   var matrix = new THREE.Matrix4(), flat = new THREE.Quaternion();
@@ -20,6 +25,7 @@ RC.impactDebris = (function () {
   function batch(kind, type, variant) {
     var verts = [], colors = [], corners = [];
     var count = (kind === 'glass' ? 3 : 5) + variant;
+    if (kind === 'masonry') count += 4;
     var face = new THREE.Color(type.face), edge = new THREE.Color(type.edge);
     function tri(a, b, c, color) {
       [a, b, c].forEach(function (p) {
@@ -30,19 +36,29 @@ RC.impactDebris = (function () {
     for (var i = 0; i < count; i++) {
       var angle = (i + 0.16 * Math.sin(i * 11)) * 2 * Math.PI / count;
       var x = Math.cos(angle) * type.size[0] / 2, z = Math.sin(angle) * type.size[2] / 2;
+      if (kind === 'masonry' && i % 2) {
+        x *= 0.64;
+        z *= 0.79;
+      }
+      if (kind === 'timber') {
+        // Long fibres with a split at the end.
+        x = [0.41, 0.19, 0.54, -0.46, -0.31, -0.55][i] * type.size[0];
+        z = [-0.48, -0.12, 0.39, 0.51, 0.04, -0.43][i] * type.size[2];
+      }
       var y = type.size[1] / 2;
       corners.push(new THREE.Vector3(x, -y, z),
         new THREE.Vector3(x * 0.88, y * (1 + 0.28 * Math.sin(i * 4)), z * 0.94));
     }
+    var bottom = new THREE.Vector3(0, -type.size[1] / 2, 0);
+    var top = new THREE.Vector3(0, type.size[1] / 2, 0);
     for (var j = 0; j < corners.length; j += 2) {
       var k = (j + 2) % corners.length;
       var a = corners[j], b = corners[j + 1], c = corners[k], d = corners[k + 1];
       tri(a, b, c, edge);
       tri(c, b, d, edge);
-      if (j && k) {
-        tri(corners[0], a, c, face);
-        tri(corners[1], d, b, face);
-      }
+      var tint = face.clone().multiplyScalar(j % 4 ? 0.72 : 1.08);
+      tri(bottom, a, c, tint);
+      tri(top, d, b, tint);
     }
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
@@ -52,7 +68,7 @@ RC.impactDebris = (function () {
     var glass = kind === 'glass';
     var mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: glass ? 0.13 : kind === 'metal' ? 0.36 : 0.86,
-      metalness: kind === 'metal' ? 0.65 : 0, transparent: glass, opacity: glass ? 0.72 : 1
+      metalness: kind === 'metal' ? 0.65 : 0, transparent: glass, opacity: glass ? 0.47 : 1
     }), capacity);
     mesh.name = 'impact-' + kind;
     mesh.raycast = function () {};
@@ -60,7 +76,12 @@ RC.impactDebris = (function () {
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;
     RC.core.scene.add(mesh);
-    var group = { mesh: mesh, corners: corners, pieces: [], next: 0, type: type };
+    var shade = new THREE.InstancedMesh(shadeGeo, shadeMat, capacity);
+    shade.count = 0;
+    shade.frustumCulled = false;
+    shade.raycast = mesh.raycast;
+    RC.core.scene.add(shade);
+    var group = { mesh: mesh, shade: shade, corners: corners, pieces: [], next: 0, type: type };
     batches.push(group);
     return group;
   }
@@ -69,6 +90,13 @@ RC.impactDebris = (function () {
     matrix.compose(p.pos, p.q, p.scale);
     group.mesh.setMatrixAt(p.index, matrix);
     group.mesh.instanceMatrix.needsUpdate = true;
+    group.shade.count = group.mesh.count;
+    shadowPos.copy(p.pos);
+    shadowPos.y = p.floor + 0.002;
+    shadowSize.fromArray(group.type.size).multiplyScalar(p.rest ? p.scale.x * 0.54 : 0);
+    matrix.compose(shadowPos, flat.setFromAxisAngle(up, p.yaw), shadowSize);
+    group.shade.setMatrixAt(p.index, matrix);
+    group.shade.instanceMatrix.needsUpdate = true;
   }
 
   /* Use the same footprints as the crash solver, including parked cars
@@ -139,6 +167,7 @@ RC.impactDebris = (function () {
       p.v.addScaledVector(n, Math.max(0, 0.25 - p.v.dot(n)));
       p.v.y += 0.6 + Math.random() * 2.2 * strength;
       p.v.clampLength(0, 4.5);
+      p.floor = p.yaw = 0;
       p.patch = null;
       p.rest = false;
       p.sleep = false;
@@ -174,6 +203,7 @@ RC.impactDebris = (function () {
       }
       if (p.paved) floor = RC.roads.surfaceY;
     }
+    p.floor = floor;
     floor -= low * p.scale.x;
     if (p.rest || p.pos.y < floor) {
       p.pos.y = floor;
@@ -204,7 +234,7 @@ RC.impactDebris = (function () {
   }
 
   function clear() {
-    batches.forEach(function (g) { g.mesh.count = g.next = 0; });
+    batches.forEach(function (g) { g.mesh.count = g.shade.count = g.next = 0; });
   }
 
   return { emit: emit, update: update, clear: clear };
