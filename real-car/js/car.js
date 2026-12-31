@@ -3145,7 +3145,7 @@ RC.car = (function () {
       warning.id = 'car-fire-warning';
       warning.setAttribute('role', 'alert');
       warning.style.cssText = 'position:fixed;left:50%;top:24%;transform:translateX(-50%);' +
-        'z-index:12;pointer-events:none;box-sizing:border-box;width:max-content;max-width:74vw;' +
+        'z-index:12;pointer-events:none;box-sizing:border-box;width:max-content;max-width:62vw;' +
         'padding:8px 14px;border-radius:10px;text-align:center;font:800 17px/1.25 system-ui,sans-serif;color:#fff';
       document.body.appendChild(warning);
     }
@@ -3153,7 +3153,7 @@ RC.car = (function () {
     /* lower on an upright phone, under the speedometer and ammo */
     var tall = window.innerHeight > window.innerWidth;
     warning.style.top = tall ? '34%' : '24%';
-    warning.style.maxWidth = tall ? '66vw' : '74vw';
+    warning.style.maxWidth = tall ? '66vw' : '62vw';
     warning.style.display = text ? 'block' : 'none';
     warning.style.background = urgent ? 'rgba(185,28,12,0.94)' : 'rgba(10,16,24,0.82)';
   }
