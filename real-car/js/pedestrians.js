@@ -2830,6 +2830,9 @@ RC.pedestrians = (function () {
     var pp = dangerPos();
     if (!sc || !pp) return;
     time += dt;
+    if (RC.lanPopulation && RC.lanPopulation.guest()) return;   /* mirror() */
+    var friends = RC.lanPopulation ? RC.lanPopulation.watchers() : [];
+    var cap = MAX_WALKERS * (1 + (friends.length ? RC.lanPopulation.groups() : 0));
     var px = pp.x, pz = pp.z;
 
     updateFrustum(camera());
@@ -2880,7 +2883,9 @@ RC.pedestrians = (function () {
       var ahead = (w.x - px) * fx + (w.z - pz) * fz > 0;
       var seen = inView(w.x, 1, w.z);
       if (d2 < NEAR_WINDOW * NEAR_WINDOW && seen) near++;
-      if (d2 > (far + 20) * (far + 20)) {
+      if (d2 > (far + 20) * (far + 20) && friends.every(function (f) {
+        return dist2(w.x, w.z, f.x, f.z) > (far + 20) * (far + 20);
+      })) {
         removeWalker(i);
         continue;
       }
@@ -2897,6 +2902,14 @@ RC.pedestrians = (function () {
         if (!trySpawn(sc, px, pz)) break;
       }
     }
+    /* and round each friend who is somewhere else */
+    friends.forEach(function (f) {
+      var around = 0;
+      walkers.forEach(function (w) {
+        if (dist2(w.x, w.z, f.x, f.z) < NEAR_WINDOW * NEAR_WINDOW) around++;
+      });
+      if (around < NEAR_TARGET && walkers.length < cap) trySpawn(sc, f.x, f.z);
+    });
     actors.forEach(function (actor) {
       if (actor.down) stepWalker(actor, dt);
       else syncActor(actor);
@@ -2934,7 +2947,45 @@ RC.pedestrians = (function () {
     time = 0;
   }
 
-  return { update: update, reset: reset, rigWalker: rigWalker, disposeWalker: disposeWalker,
+  /* A guest's passers-by: the host's, drawn where it has them. */
+  function mirror(rows, dt) {
+    var sc = scene(), list = routeData(), have = {}, i;
+    if (!sc || !list.length) return;
+    for (i = walkers.length - 1; i >= 0; i--) {
+      if (walkers[i].net) have[walkers[i].net] = walkers[i];
+      else removeWalker(i);
+    }
+    var k = Math.min(1, dt * 12), built = 0;
+    rows.forEach(function (r) {
+      var w = have[r.id];
+      if (!w) {
+        if (built >= SPAWN_PER_FRAME) return;
+        var entry = list.filter(function (e) { return e.slots.indexOf(r.slot) >= 0; })[0] || list[0];
+        w = buildWalker(r.slot, entry, Math.max(0, entry.slots.indexOf(r.slot)), r.x, r.z,
+          r.officer ? 'officer' : 'passenger');
+        if (!w) return;
+        built++;
+        w.net = r.id;
+        w.id = 'lan' + r.id;
+        walkers.push(w);
+        sc.add(w.root);
+      }
+      delete have[r.id];
+      var jump = Math.hypot(r.x - w.x, r.z - w.z) > 5;
+      w.x = jump ? r.x : w.x + (r.x - w.x) * k;
+      w.z = jump ? r.z : w.z + (r.z - w.z) * k;
+      w.down = r.down;
+      w.groundY = surfaceY(w.x, w.z);
+      w.root.position.set(w.x, w.groundY + (r.down ? 0.2 : 0), w.z);
+      w.root.rotation.set(r.down ? -Math.PI / 2 : 0, r.h, 0);
+      if (w.gait && !r.down) w.gait.step(dt, w.x, w.groundY, w.z, r.h, surfaceY);
+    });
+    for (i = walkers.length - 1; i >= 0; i--) {
+      if (have[walkers[i].net] === walkers[i]) removeWalker(i);
+    }
+  }
+
+  return { update: update, reset: reset, mirror: mirror, walking: function () { return walkers; }, rigWalker: rigWalker, disposeWalker: disposeWalker,
     meetPlayer: meetPlayer,
     balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
       after: afterWalk, stop: stopBalance, brush: brush },
