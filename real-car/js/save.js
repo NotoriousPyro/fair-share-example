@@ -14,6 +14,7 @@ RC.save = (function () {
     showFPS: true,
     fpsOnByDefault: true, /* saves without it are from when FPS was off by default */
     cameraMode: 'chase',
+    ammoCaches: null,     /* { seed } of js/ammo-caches.js */
     aimView: 'first',     /* on foot: 'first' person sights or over the 'shoulder' */
     introSeen: false,
     controlsSeen: false,
@@ -23,6 +24,7 @@ RC.save = (function () {
     robbed: {},           /* by house, the indexes of its things that are gone - js/loot.js */
     bunkerFound: false,   /* he has been in the army bunker - js/army-bunker.js */
     fenced: [],           /* records of sold loot - used by js/fence.js */
+    heist: 0,             /* stolen cash not yet got away with - js/bank-robbery.js */
     garage: null,         /* garage state (damage, upgrades, plate) - owned by js/garage.js */
     quests: {}
   };

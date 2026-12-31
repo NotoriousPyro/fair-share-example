@@ -49,7 +49,7 @@ function create(now = Date.now) {
     },
     ask(body) {
       if (!games.has(body.game)) return { error: 'That game has ended' };
-      if ([...asks.values()].filter(a => a.game === body.game).length >= MOST_ASKS) {
+      if ([...asks.values()].filter(a => a.game === body.game && a.state !== 'refused').length >= MOST_ASKS) {
         return { error: 'Too many people are waiting for that game' };
       }
       const id = secret();

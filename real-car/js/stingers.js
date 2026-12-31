@@ -1,7 +1,7 @@
 /* Real Car — tyre strips in a chase. At three stars, once he has been
  * driving from them for a few seconds, a cruiser waits on the verge far up
- * his road and its officer lays a strip across his lane. The other lane
- * stays open. They take it in as soon as he is past, or the chase ends.
+ * his road and its officer lays a strip across the whole road, both
+ * directions, so only braking, turning off or the pavement gets by. They take it in as soon as he is past, or the chase ends.
  *
  * RC.stingers = { update(dt, chase), busy(), reset(), deployment,
  *   around(v) where a police car off the lanes should aim to miss it,
@@ -20,8 +20,7 @@ RC.stingers = (function () {
      still near enough to lay it and far enough to steer round it */
   var AHEAD = [210, 170, 135, 105], SPAN = 30;
   var AGAIN = 30;         /* s from one gone to the next */
-  var LANE_OUT = 3.9;     /* m from the middle of the road the strip starts */
-  var OPEN = -1.75;       /* m from the middle of the road: the lane left open */
+  var EDGE = 0.1;         /* m of asphalt left bare at either edge */
   var run = 0, wait = 0, look = 0, now = null, due = false;
 
   /* is there room for a car or a man there */
@@ -36,11 +35,11 @@ RC.stingers = (function () {
     if (!spot || !RC.models.stinger || !RC.models.vehicles) return false;
     var f = { x: spot.fx, z: spot.fz }, r = { x: -spot.fz, z: spot.fx };
     var half = ((RC.roads && RC.roads.widths && RC.roads.widths[spot.cls]) || 12) / 2;
-    var kerb = Math.min(half, LANE_OUT);
+    var kerb = half - EDGE;
     function at(out, on) {
       return { x: spot.x + r.x * out + f.x * on, z: spot.z + r.z * out + f.z * on };
     }
-    var park = at(half + 1.3, 9), stand = at(kerb + 0.8, 0), from = at(half + 0.6, 1.5);
+    var park = at(half + 1.7, 9), stand = at(half + 0.7, 0), from = at(half + 0.6, 1.5);
     if (!free(park.x, park.z, 1.4) || !free(stand.x, stand.z, 0.4)) return false;
     var scene = RC.core.scene;
     var mesh = RC.models.vehicles.cruiser();
@@ -51,7 +50,7 @@ RC.stingers = (function () {
     scene.add(mesh);
     var kerbEnd = at(kerb, 0);
     var strip = RC.models.stinger.create(scene, { x: kerbEnd.x, z: kerbEnd.z,
-      dx: -r.x, dz: -r.z, length: kerb - 0.3, from: from });
+      dx: -r.x, dz: -r.z, length: kerb * 2, from: from });
     strip.deploy();
     now = { x: spot.x, z: spot.z, f: f, r: r, kerb: kerb, strip: strip,
       contacts: RC.stingerContact.create(strip), age: 0, punctures: 0,
@@ -65,64 +64,44 @@ RC.stingers = (function () {
       out: (x - now.x) * now.r.x + (z - now.z) * now.r.z };
   }
 
-  /* is the other lane free of anyone coming, and of him coming up behind */
-  function openLane(list, player) {
-    if (player) {
-      var he = place(player.x, player.z);
-      if (he.on > -70 && he.on < 10) return false;
-    }
-    return !list.some(function (o) {
-      if (o.dead && !o.wreck) return false;
-      var q = place(o.x, o.z);
-      return (o.fx * now.f.x + o.fz * now.f.z < -0.3) && q.out < 0.5 && q.out > -4 && q.on > -30 && q.on < 70;
-    });
-  }
-
-  /* The others in its lane go round by the other one; while that is not
-     free they brake short of it. Police on their way steer themselves. */
-  function hold(on, player) {
+  /* No lane is left, so everybody on the road brakes short of it, from
+     either side. Police on their way steer themselves. */
+  function hold(on) {
     var list = (RC.traffic && RC.traffic.vehicles) || [];
     for (var i = 0; i < list.length; i++) {
       var v = list[i];
-      var q = place(v.x, v.z);
-      var mine = on && !v.dead && !(v.type === 'cruiser' && v.mesh.userData.sirenActive) &&
-        v.fx * now.f.x + v.fz * now.f.z > 0.7 &&
-        q.on > -45 && q.on < 6 && q.out < now.kerb + 1 && (v.stingerRound || q.out > -0.5);
-      if (mine && !v.stingerRound && q.on < -8) v.stingerRound = openLane(list, player);
-      if (mine && v.stingerRound) {
-        /* a lane driver's swerve is measured from the middle of its own lane */
-        v.swerveTarget = OPEN * 2;
-        v.passCap = 6;
-        v.stingerHeld = true;
-      } else if (mine && q.on < 0) {
-        v.passCap = Math.sqrt(2 * 5 * Math.max(0, -q.on - 8));
+      var q = place(v.x, v.z), way = v.fx * now.f.x + v.fz * now.f.z;
+      var gap = way > 0 ? -q.on : q.on;       /* m it still has to the strip */
+      if (on && !v.dead && !(v.type === 'cruiser' && v.mesh.userData.sirenActive) &&
+          Math.abs(way) > 0.7 && gap > 0 && gap < 45 && Math.abs(q.out) < now.kerb + 1) {
+        v.passCap = Math.sqrt(2 * 5 * Math.max(0, gap - 8));
         v.stingerHeld = true;
       } else if (v.stingerHeld) {
         v.passCap = null;
-        v.stingerHeld = v.stingerRound = false;
+        v.stingerHeld = false;
       }
     }
   }
 
+  /* police off the lanes go by on the pavement across from the officer */
   function around(v) {
     if (!now || !now.strip.line()) return null;
     var q = place(v.x, v.z);
-    if (q.on < -60 || q.on > 3 || q.out < -3 || q.out > now.kerb + 2) return null;
-    var on = Math.max(-6, Math.min(4, q.on + 16));
-    return { x: now.x + now.r.x * OPEN + now.f.x * on, z: now.z + now.r.z * OPEN + now.f.z * on };
+    if (q.on < -60 || q.on > 3 || Math.abs(q.out) > now.kerb + 3) return null;
+    var on = Math.max(-6, Math.min(4, q.on + 16)), out = -(now.kerb + 1.8);
+    return { x: now.x + now.r.x * out + now.f.x * on, z: now.z + now.r.z * out + now.f.z * on };
   }
 
   function obstacle() {
     if (!now || !now.strip.line()) return null;
-    var mid = now.kerb / 2 + 0.15;
-    return { x: now.x + now.r.x * mid, z: now.z + now.r.z * mid,
-      heading: Math.atan2(-now.f.x, -now.f.z), hx: now.kerb / 2, hz: 0.4 };
+    return { x: now.x, z: now.z,
+      heading: Math.atan2(-now.f.x, -now.f.z), hx: now.kerb, hz: 0.4 };
   }
 
   function ahead(v) {
     if (!now || !now.strip.line() || v.fx * now.f.x + v.fz * now.f.z < 0.7) return false;
     var q = place(v.x, v.z);
-    return q.on < 0 && q.on > -55 && q.out > -0.5 && q.out < now.kerb + 1;
+    return q.on < 0 && q.on > -55 && Math.abs(q.out) < now.kerb + 1;
   }
 
   function remove(chase) {
@@ -160,7 +139,7 @@ RC.stingers = (function () {
       now.strip.retrieve();
     }
     var laid = !!now.strip.line();
-    hold(laid || phase === 'walking' || phase === 'laying', chase.driving ? p : null);
+    hold(laid || phase === 'walking' || phase === 'laying');
     /* gone once nobody can see it go */
     if (phase === 'recovered' && chase.unseen(now.car)) {
       run = 0;
