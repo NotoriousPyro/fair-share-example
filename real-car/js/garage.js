@@ -1,10 +1,10 @@
 /* Real Car — garage: repairs, upgrades and custom license plate text.
  *
  * RC.garage adds one service point on the x=100 country road (east edge,
- * z=-156), next to the dealership lot at z=-200: a house-variant building
- * placed through RC.data.placements, plus a forecourt pad and a GARAGE
- * sign built here so no world-file edit is needed. The player stops inside
- * the POI radius (below 5 km/h, the quest-marker stop speed) and presses
+ * z=-156), next to the dealership lot at z=-200: the workshop of
+ * js/models/town-garage.js with its yard, placed through
+ * RC.data.placements. The player stops inside the POI radius or in the
+ * open bay (below 5 km/h, the quest-marker stop speed) and presses
  * the interact key (RC.data.inputMap.keys.interact) to open the panel, on
  * foot or driving; a persistent hint line names the key, and the HUD's one
  * phone action button shows here too (labeled Garage), driving the same
@@ -100,7 +100,6 @@ RC.garage = (function () {
   var decalParent = null;
   var plateRoots = [];
   var plateMats = [];
-  var forecourtDone = false;
   var hintEl = null;         /* the persistent hint line, .shop-msg style */
 
   /* Local spots on the car body (front is -z), ordered so the first
@@ -550,60 +549,6 @@ RC.garage = (function () {
     }
   }
 
-  /* ---- forecourt pad and sign (built here, no world-file edit) ---- */
-
-  function buildForecourt() {
-    if (forecourtDone) return;
-    forecourtDone = true;
-    var scene = RC.core && RC.core.scene;
-    if (!scene || !poi) return;
-    var building = null;
-    scene.traverse(function (o) {
-      if (!building && o.userData && o.userData.poi === POI_ID) building = o;
-    });
-    var bx = poi.building ? poi.building.x : 114;
-    var bz = poi.building ? poi.building.z : -156;
-
-    var pad = new THREE.Mesh(
-      new THREE.PlaneGeometry(6, 16),
-      new THREE.MeshStandardMaterial({ color: 0x8f8f88, roughness: 0.95, metalness: 0.0 })
-    );
-    pad.rotation.x = -Math.PI / 2;
-    pad.position.set(poi.x + 3, 0.025, bz);
-    pad.name = 'garage-forecourt';
-    scene.add(pad);
-
-    var faceX = bx - 5;
-    if (building) {
-      var box = new THREE.Box3().setFromObject(building);
-      if (isFinite(box.min.x)) faceX = box.min.x;
-    }
-    var canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 64;
-    var ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#1d2733';
-    ctx.fillRect(0, 0, 256, 64);
-    ctx.strokeStyle = '#e8e8e8';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(2, 2, 252, 60);
-    ctx.fillStyle = '#f4f1e8';
-    ctx.font = 'bold 34px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('GARAGE', 128, 34);
-    var tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    var sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.0, 0.75),
-      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0.1 })
-    );
-    sign.position.set(faceX - 0.06, 2.6, bz);
-    sign.rotation.y = -Math.PI / 2;
-    sign.name = 'garage-sign';
-    scene.add(sign);
-  }
-
   /* ---- panel UI (inline styles, class overlay so clicks count as UI) ---- */
 
   function makeButton(id, label, secondary) {
@@ -849,6 +794,14 @@ RC.garage = (function () {
     return (keys && keys.interact && keys.interact[0]) || 'KeyE';
   }
 
+  /* The service point, or anywhere in the workshop behind it. */
+  function atGarage(pos) {
+    var dx = poi.x - pos.x, dz = poi.z - pos.z, r = poi.radius || 10;
+    if (dx * dx + dz * dz <= r * r) return true;
+    var b = poi.building;
+    return Math.abs(pos.x - b.x) <= 5 && Math.abs(pos.z - b.z) <= 10;
+  }
+
   /* Public hint for the HUD's phone button and the hint line, the same
      shape the dealership exposes: null when the garage is not in reach
      or the panel is already open, else the name and why opening would
@@ -859,10 +812,7 @@ RC.garage = (function () {
     if (!inited || !poi || open) return null;
     var pp = playerPos();
     if (!pp) return null;
-    var dx = poi.x - pp.pos.x;
-    var dz = poi.z - pp.pos.z;
-    var r = poi.radius || 10;
-    if (dx * dx + dz * dz > r * r) return null;
+    if (!atGarage(pp.pos)) return null;
     var reason = null;
     var wanted = RC.police && RC.police.state ? RC.police.state.wanted : 0;
     if (wanted > 0) reason = 'lose the police first';
@@ -902,10 +852,7 @@ RC.garage = (function () {
     if (!poi) return;
     var pp = playerPos();
     if (!pp) return;
-    var dx = poi.x - pp.pos.x;
-    var dz = poi.z - pp.pos.z;
-    var r = poi.radius || 10;
-    var inside = dx * dx + dz * dz <= r * r;
+    var inside = atGarage(pp.pos);
     var kmh = pp.onFoot ? 0 : pp.speed * 3.6;
     var input = RC.core && RC.core.input;
     var down = !!(input && input.keys && input.keys[interactCode()]);
@@ -933,7 +880,6 @@ RC.garage = (function () {
     base = captureBase();
     applyUpgrades();
     buildPanel();
-    buildForecourt();
     initSmoke();
     /* event-based edge on top of the per-frame key map: a quick tap
        between two frames (low fps) still opens the panel */

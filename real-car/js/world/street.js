@@ -109,6 +109,7 @@ RC.worldParts.street = function (W) {
      way). Pole positions stay in group.userData.poles for measurement
      harnesses, since the poles are no longer scene objects. */
   var streetlightBatch = null;
+  var VERGE = 9.8;   /* m from the highway's centre line to a pole; the rail is at 8.5 */
 
   function buildStreetlights() {
     if (!RC.models || !RC.models.street || !RC.models.street.streetlight) return;
@@ -134,7 +135,8 @@ RC.worldParts.street = function (W) {
         pool: base.clone().multiply(parts['lampPool'].matrix)
       });
     }
-    /* highway median poles every 60 m (sec.5), double armed; skip the
+    /* highway: a pair of poles every 60 m, each behind its guardrail with
+       the arm over the road, so the centre lines stay clear; skip the
        interchange nodes (z=-300/+300, where the ramp arcs merge) and
        the barriers (z=+/-570) */
     for (var z = -540; z <= 540; z += 60) {
@@ -143,7 +145,7 @@ RC.worldParts.street = function (W) {
          visually pierces the signs */
       if (Math.abs(z + 150) < 35 || Math.abs(z - 150) < 35) continue;
       for (var s = 0; s < 2; s++) {
-        addPole(400, z, s === 0 ? 0 : Math.PI); /* arms east / west */
+        addPole(s === 0 ? 400 - VERGE : 400 + VERGE, z, s === 0 ? 0 : Math.PI);
       }
     }
     /* city arterials: every 60 m, alternating sides, arm over the road */
@@ -246,10 +248,10 @@ RC.worldParts.street = function (W) {
         var limit = far + 20;
         if (dx * dx + dz * dz >= limit * limit) continue;
       }
-      if (near || streetPartVisible(batch, batch.static, record.static)) {
+      /* the lens goes with its pole: a head never hangs there alone */
+      if (near || streetPartVisible(batch, batch.static, record.static) ||
+          streetPartVisible(batch, batch.lamp, record.lamp)) {
         pushStreetInstance(batch.static, record.static);
-      }
-      if (streetPartVisible(batch, batch.lamp, record.lamp)) {
         pushStreetInstance(batch.lamp, record.lamp);
       }
       if (streetPartVisible(batch, batch.pool, record.pool)) {

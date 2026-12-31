@@ -180,6 +180,7 @@ RC.worldParts.placement = function (W) {
     for (var z = -590; z <= 610; z += 40) {
       var shift = z === -430 ? 10 : z === -470 || z === -390 ? 5 : 0;
       if (z === -190) shift = -5;
+      if (z === -150) shift = 6;
       run.push(new THREE.Matrix4().makeTranslation(105.5, 0, z + shift));
     }
     var poles = new THREE.InstancedMesh(pole.geometry, pole.material, run.length);
