@@ -301,11 +301,51 @@ RC.camera = (function () {
   function inDoorway() {
     return onFoot() && RC.homes ? RC.homes.threshold(RC.player.state.pos) : 0;
   }
-  /* Across a doorway the posts would press the camera into his neck: swing
-     it to the nearest side that has room, the one it is on first. */
+  /* Out of doors with a house wall close behind him, the camera would be
+     squeezed onto the ledge over the door: it stands aside to where there is
+     room, the side it is on unless the other is much nearer. He walks on the
+     way the view was left, and once clear of the wall it is behind him again. */
+  var WALL_ROOM = 2.2;
+  /* The ranch posts are only half a metre out from the wall. Keep
+     the sightline on their street side, even at the foot of the door. */
+  function atRanch(pos) {
+    return RC.homes.list.some(function (h) {
+      if (h.kind !== 'ranch') return false;
+      var p = h.shell.worldToLocal(pos.clone());
+      return Math.abs(p.x - h.front.x) < 1.2 && Math.abs(p.z - h.front.z) < 2;
+    });
+  }
+
+  function besideWall(pos) {
+    if (indoors() || !RC.homes) return 0;
+    /* at a front door: the doorway is a gap in the walls, and the trim juts
+       out, so it also has to stay well in front of the house */
+    var front = RC.homes.action(pos) ? RC.homes.fromFront(pos.x, pos.z) : null;
+    var ranch = front !== null && atRanch(pos);
+    function room(off) {
+      var x = Math.sin(camAngle + off), z = Math.cos(camAngle + off);
+      if (front !== null) {
+        var out = (RC.homes.fromFront(pos.x + x * 0.05, pos.z + z * 0.05) - front) / 0.05;
+        if (ranch && front + out * 0.9 < 1) return 0;
+        if (front + out * WALL_ROOM < 0.8) return 0;
+      }
+      return RC.homes.cameraRoom(pos, x, z, WALL_ROOM);
+    }
+    if (room(0) >= WALL_ROOM) return 0;
+    function nearest(side) {
+      for (var off = 0.1; off <= Math.PI; off += 0.1) {
+        if (room(side * off) >= WALL_ROOM) return off;
+      }
+      return Infinity;
+    }
+    var side = doorSwing < 0 ? -1 : 1, here = nearest(side), there = nearest(-side);
+    if (there < here - 0.5) { side = -side; here = there; }
+    return here === Infinity ? 0 : side * here;
+  }
   function besideDoor(pos, dt) {
     var want = 0;
-    if (inDoorway() > 0) {
+    if (inDoorway() === 0 || (!indoors() && atRanch(pos))) want = besideWall(pos);
+    else {
       var side = doorSwing < 0 ? -1 : 1, best = 0;
       for (var i = 0; i <= 24; i++) {
         var off = (i % 2 ? side : -side) * Math.ceil(i / 2) * 0.13;
@@ -317,7 +357,11 @@ RC.camera = (function () {
         if (room >= DOOR_ROOM && away >= 0.8) { want = off; break; }
       }
     }
-    doorSwing += (want - doorSwing) * (1 - Math.exp(-dt * 7));
+    /* Ease back to the chase view without whipping round when the
+       last post clears. Inside the jambs there is no room to lag. */
+    var turn = (want - doorSwing) * (1 - Math.exp(-dt * 7));
+    var most = indoors() && inDoorway() > 0 ? Infinity : 2.2 * dt;
+    doorSwing += clamp(turn, -most, most);
   }
 
   /* Meshes near the car that the obstacle ray may hit, rebuilt now and
@@ -648,6 +692,10 @@ RC.camera = (function () {
     /* out of a house without delay, but gliding, however fast the view turns */
     if (inHouse) curDist = Math.min(curDist, clear + PULL_MARGIN * 0.6);
     if (driving) curDist = Math.max(curDist, from - PULL_IN_SPEED * dt);
+    else if (!indoors() && RC.homes && RC.homes.fromFront(carState.pos.x, carState.pos.z) < FOOT_DIST) {
+      /* A post entering the view ray must not snap the camera forward. */
+      curDist = Math.max(curDist, from - 6 * dt);
+    }
     if (indoors()) curDist = Math.min(curDist, want);   /* never behind a wall */
     lookOverCars(carState.pos, dt);
     placeChase(carState, outPos);
