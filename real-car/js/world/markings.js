@@ -219,6 +219,14 @@ RC.worldParts.markings = function (W) {
     return m;
   }
 
+  /* Roads are thin slabs laid over one another where they meet. Lit as a
+     side face, the few millimetres of edge that stand proud draw a dark
+     seam across the junction; lit as the top they cannot be told apart. */
+  function flatLit(mesh) {
+    var normal = mesh.geometry.attributes.normal;
+    for (var i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 1, 0);
+  }
+
   function textureRoads(roadsGroup) {
     var mats = {};
     function roadMat(key, texName, tile, css) {
@@ -240,17 +248,15 @@ RC.worldParts.markings = function (W) {
       mats[key] = m;
       return m;
     }
-    var tints = {
-      street: '#ffffff', arterial: '#f2f2f2', country: '#e6ddcc',
-      highway: '#ececec', ramp: '#f0f0f0'
-    };
+    var tints = { street: '#ffffff', country: '#e6ddcc' };
     roadsGroup.traverse(function (o) {
       if (!o.isMesh) return;
       var ud = o.userData || {};
       if (ud.kind === 'surface' || ud.kind === 'intersection') {
-        var cls = ud['class'] || 'street';
-        o.material = roadMat('road-' + cls, 'asphalt', 8, tints[cls] || '#ffffff');
+        var cls = ud['class'] === 'country' ? 'country' : 'street';
+        o.material = roadMat('road-' + cls, 'asphalt', 8, tints[cls]);
         planarUV(o, 8);
+        flatLit(o);
       } else if (ud.kind === 'sidewalk') {
         o.material = roadMat('sidewalk', 'sidewalk', 3, '#ffffff');
         planarUV(o, 3);

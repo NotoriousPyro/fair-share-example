@@ -144,7 +144,9 @@ RC.roads = (function () {
     mesh.onBeforeRender = function (renderer, scene, camera, geometry, material) {
       if (material && !material.polygonOffset) {
         material.polygonOffset = true;
-        material.polygonOffsetFactor = -2;
+        /* no offset by slope: it pulled the hidden upright edges of the
+           slabs through what lies over them, as dashed lines */
+        material.polygonOffsetFactor = 0;
         material.polygonOffsetUnits = -4;
         material.needsUpdate = true;
       }
