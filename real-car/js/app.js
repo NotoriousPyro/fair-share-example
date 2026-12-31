@@ -220,6 +220,7 @@ RC.app = (function () {
     if (RC.emergency && typeof RC.emergency.init === 'function') RC.emergency.init();
     if (RC.fire && typeof RC.fire.init === 'function') RC.fire.init();
     RC.missions.init(RC.core.scene);
+    RC.armyBunker.init(RC.core.scene);
     RC.hud.init();
 
     RC.audio.setMuted(!!save.muted);
@@ -403,6 +404,7 @@ RC.app = (function () {
     RC.police.reset();
     if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') RC.pedestrians.reset();
     RC.gangs.reset();
+    RC.armyBunker.reset();
     RC.gangConflicts.reset();
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
@@ -519,6 +521,8 @@ RC.app = (function () {
       RC.weapons.update(dt);
       if (RC.melee) RC.melee.update(dt);
       RC.gangs.update(dt);
+      RC.armyBunker.update(dt);
+      if (state === 'busted') return;
       RC.arrest.update(dt);
       if (state === 'busted') return;
       RC.missions.update(dt, RC.car.state);
