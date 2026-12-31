@@ -417,6 +417,25 @@ RC.camera = (function () {
     return here === Infinity ? best : side * here;
   }
 
+  /* An aircraft between him and the camera would press it down onto his
+     head: the nearest way round from which it is clear, or 0. */
+  var aircraftSpot = new THREE.Vector3(), aircraftFrom = new THREE.Vector3();
+  function besideAircraft(pos) {
+    if (!RC.aircraftHulls) return 0;
+    aircraftFrom.set(pos.x, pos.y + 1.22, pos.z);
+    function clear(a) {
+      aircraftSpot.set(pos.x + Math.sin(a) * FOOT_DIST, pos.y + FOOT_HEIGHT, pos.z + Math.cos(a) * FOOT_DIST);
+      return RC.aircraftHulls.cameraFraction(aircraftFrom, aircraftSpot) > 0.9;
+    }
+    if (clear(camAngle)) return 0;
+    var side = doorSwing < 0 ? -1 : 1;
+    for (var i = 1; i <= 24; i++) {
+      var off = (i % 2 ? side : -side) * Math.ceil(i / 2) * 0.26;
+      if (clear(camAngle + off)) return off;
+    }
+    return 0;
+  }
+
   function besideDoor(pos, dt) {
     var want = 0;
     if (indoors() && inDoorway() === 0) want = aiming ? 0 : besideFurniture(pos);
@@ -433,6 +452,7 @@ RC.camera = (function () {
         if (room >= DOOR_ROOM && away >= 0.8) { want = off; break; }
       }
     }
+    if (!want && !indoors() && !aiming) want = besideAircraft(pos);
     /* Ease back to the chase view without whipping round when the
        last post clears. Inside the jambs there is no room to lag. */
     var turn = (want - doorSwing) * (1 - Math.exp(-dt * 7));
@@ -584,7 +604,7 @@ RC.camera = (function () {
     );
     raycaster.near = 0;
     raycaster.far = fullLen + 0.3;
-    var hits = raycaster.intersectObjects(rayCandidates, false);
+    var hits = meshHits(rayCandidates);
     var hitDistance = hits.length ? hits[0].distance : Infinity;
     var vehicleDistance = vehicleRayDistance(carState.pos, fullLen + 0.3);
     if (vehicleDistance < hitDistance) hitDistance = vehicleDistance;
@@ -616,7 +636,7 @@ RC.camera = (function () {
       raycaster.set(eye, way.divideScalar(len));
       raycaster.near = 0;
       raycaster.far = len + 0.3;
-      var hits = raycaster.intersectObjects(list, false);
+      var hits = meshHits(list);
       var hit = hits.length ? hits[0].distance : Infinity;
       if (list === rayCandidates) {
         var vehicle = vehicleRayDistance(carState.pos, len + 0.3);
@@ -636,7 +656,7 @@ RC.camera = (function () {
         eye.z + cos * NEAR_END), way.divideScalar(len));
       raycaster.near = 0;
       raycaster.far = len;
-      var hits = raycaster.intersectObjects(houseCandidates, false);
+      var hits = meshHits(houseCandidates);
       return hits.length ? (NEAR_END + (d - NEAR_END) * hits[0].distance / len) / d : Infinity;
     }
     /* Under a porch roof it would have to go through that roof as the car
@@ -647,7 +667,7 @@ RC.camera = (function () {
       way.set(eye.x + sin * d, carState.pos.y + driveHeight(d), eye.z + cos * d);
       raycaster.set(way, up);
       raycaster.far = 2.5;
-      return raycaster.intersectObjects(houseCandidates, false).length > 0;
+      return meshHits(houseCandidates).length > 0;
     }
     for (var i = 0; i < 16; i++) {
       var part = free(rayCandidates, 0, 0);
@@ -943,15 +963,16 @@ RC.camera = (function () {
     outLook.copy(outPos).addScaledVector(direction, 10);
   }
 
-  // Interiors batch a whole floor by material. Test short sight rays
-  // against local bounds for runs of nearby triangles in each batch.
+  // Interiors batch a whole floor by material, and a broken house keeps
+  // thousands of triangles in one mesh. Test sight rays against local bounds
+  // for runs of nearby triangles in each.
   var chunks = new WeakMap(), localRay = new THREE.Ray(), inverse = new THREE.Matrix4();
   function bounds(g) {
-    var list = chunks.get(g);
-    if (list) return list;
-    var p = g.attributes.position, index = g.index, count = (index || p).count;
-    var v = new THREE.Vector3();
-    list = [];
+    var p = g.attributes.position, known = chunks.get(g);
+    /* measured again once its corners have moved */
+    var index = g.index, count = (index || p).count, edit = p.version + (index ? index.version : 0);
+    if (known && known.p === p && known.index === index && known.edit === edit) return known.list;
+    var v = new THREE.Vector3(), list = [];
     for (var start = 0; start < count; start += 384) {
       var box = new THREE.Box3(), end = Math.min(count, start + 384);
       for (var i = start; i < end; i++) {
@@ -959,32 +980,41 @@ RC.camera = (function () {
       }
       list.push({ box: box, start: start, count: end - start });
     }
-    chunks.set(g, list);
+    chunks.set(g, { p: p, index: index, edit: edit, list: list });
     return list;
+  }
+
+  function castNear(o, hits) {
+    if (!o.isMesh) return;
+    var g = o.geometry, range = g.drawRange;
+    if (g.attributes.position.count < 3000 || range.count !== Infinity ||
+        o.isSkinnedMesh || o.isInstancedMesh || Array.isArray(o.material)) {
+      raycaster.intersectObject(o, false, hits);
+      return;
+    }
+    var list = bounds(g);
+    inverse.copy(o.matrixWorld).invert();
+    localRay.copy(raycaster.ray).applyMatrix4(inverse);
+    // Limit the stock triangle test without changing the rendered mesh.
+    try {
+      for (var i = 0; i < list.length; i++) {
+        if (!localRay.intersectsBox(list[i].box)) continue;
+        g.drawRange = list[i];
+        o.raycast(raycaster, hits);
+      }
+    } finally { g.drawRange = range; }
+  }
+
+  /* as raycaster.intersectObjects(list, false), nearest first */
+  function meshHits(list) {
+    var hits = [];
+    for (var i = 0; i < list.length; i++) castNear(list[i], hits);
+    return hits.sort(function (a, b) { return a.distance - b.distance; });
   }
 
   function stairHits(home) {
     var hits = [];
-    function cast(o) {
-      if (!o.isMesh) return;
-      var g = o.geometry, range = g.drawRange;
-      if (g.attributes.position.count < 3000 || range.count !== Infinity ||
-          o.isSkinnedMesh || o.isInstancedMesh || Array.isArray(o.material)) {
-        raycaster.intersectObject(o, false, hits);
-        return;
-      }
-      inverse.copy(o.matrixWorld).invert();
-      localRay.copy(raycaster.ray).applyMatrix4(inverse);
-      var list = bounds(g);
-      // Limit the stock triangle test without changing the rendered mesh.
-      try {
-        for (var i = 0; i < list.length; i++) {
-          if (!localRay.intersectsBox(list[i].box)) continue;
-          g.drawRange = list[i];
-          o.raycast(raycaster, hits);
-        }
-      } finally { g.drawRange = range; }
-    }
+    function cast(o) { castNear(o, hits); }
     home.shell.traverseVisible(cast);
     if (home.inside) home.inside.traverseVisible(cast);
     return hits;
@@ -1018,7 +1048,7 @@ RC.camera = (function () {
     raycaster.near = 0;
     raycaster.far = len + 0.15;
     var hits = stair ? stairHits(RC.homes.active) :
-      raycaster.intersectObjects(rayCandidates || [], false);
+      meshHits(rayCandidates || []);
     var extra = [];
     if (RC.car && RC.car.mesh && RC.car.mesh.visible) extra.push(RC.car.mesh);
     var ps = RC.player && RC.player.state;
@@ -1061,7 +1091,7 @@ RC.camera = (function () {
       raycaster.near = 0;
       raycaster.far = 2;
       var hits = stair ? stairHits(RC.homes.active) :
-        raycaster.intersectObjects(rayCandidates || [], false);
+        meshHits(rayCandidates || []);
       hits.forEach(function (hit) { room = Math.min(room, hit.distance); });
       return room;
     }

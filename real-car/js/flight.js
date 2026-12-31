@@ -228,6 +228,9 @@ RC.flight = (function () {
     ps.heading = c.yaw;
     ps.speed = 0;
     RC.player.hideBody(false);
+    /* behind him along the flank: the view from before boarding can look
+       through the aircraft, which leaves the camera over his head */
+    if (RC.camera.snap) RC.camera.snap({ pos: ps.pos, heading: ps.heading, speed: 0 });
   }
 
   function stepOut() {
