@@ -1023,7 +1023,7 @@
         [0.05, 0.4].forEach(function (z) { s.box(0.05, 0.1, 0.05, a * (w / 2 - 0.05), 0, z, wood(css)); });
       });
       F.mirror(s, 0, 1.42, 0.02, 0.78, 0.96, css);
-      /* The ranch bed leaves the right end of the dresser accessible. */
+      /* boxRight puts the box at the other end */
       var side = o.boxRight ? -1 : 1, boxX = -side * w / 4;
       s.valuable('jewellery', 'Jewellery box', function () {
         s.box(0.24, 0.08, 0.16, boxX, 0.81, 0.24, mix(wood('#7a2f2c', 0.8), { r: 0.008 }));
@@ -1280,9 +1280,9 @@
         ['clock', -5.28, -1.4, 1, {}], ['microwave', -0.3, -4.0, 0, { y: 0.895 }],
         ['picture', 1.68, -3.5, 3, { w: 0.5, h: 0.62, art: 'photo' }], ['picture', 0.52, -1.5, 1, { w: 0.8, h: 0.6, art: 'landscape', css: OAK }],
         ['rug', 1.1, -1.9, 1, { w: 2.6, d: 0.7, art: 'rugA' }], ['ceilingLamp', 1.1, -1.7, 0, {}],
-        ['bed', 5.28, 2.7, 3, { w: 1.65, css: '#6b4629', quilt: '#d9d3c1', throw: '#8b4f3a', pillow: '#8b4f3a' }],
-        ['nightstand', 5.28, 1.42, 3, { css: '#6b4629', item: 'phone' }], ['nightstand', 5.28, 3.98, 3, { css: '#6b4629' }],
-        ['dresser', 0.52, 2.95, 1, { w: 1.25, css: '#6b4629' }], ['wardrobe', 2.65, 1.12, 0, { w: 1.45, css: '#6b4629' }],
+        ['bed', 5.28, 2.77, 3, { w: 1.65, css: '#6b4629', quilt: '#d9d3c1', throw: '#8b4f3a', pillow: '#8b4f3a' }],
+        ['nightstand', 5.28, 1.49, 3, { css: '#6b4629', item: 'phone' }], ['nightstand', 5.28, 3.98, 3, { css: '#6b4629' }],
+        ['dresser', 0.52, 2.95, 1, { w: 1.25, css: '#6b4629' }], ['wardrobe', 1.95, 1.12, 0, { w: 0.9, css: '#6b4629' }],
         ['rug', 3.0, 2.7, 1, { w: 2.3, d: 1.5, art: 'rugB' }], ['ceilingLamp', 2.5, 2.7, 0, {}],
         ['tub', 5.28, -0.34, 3, { w: 1.9 }], ['toilet', 3.8, 0.88, 2, {}], ['vanity', 3.0, -1.28, 0, { w: 1.0, css: '#6b4629' }],
         ['towels', 2.55, 0.88, 2, { css: '#7d8c68' }], ['rug', 3.2, -0.2, 0, { w: 0.9, d: 0.6, art: 'rugB' }], ['ceilingLamp', 3.4, -0.2, 0, {}],
@@ -1312,9 +1312,9 @@
         ['dining', 0.5, -2.15, 1, { w: 1.7, css: '#a97c4e', chair: '#e9e5db', flower: '#c98aa0' }], ['pendant', 0.5, -2.15, 0, { y: 1.5, css: BLACK }],
         ['entry', 2.08, -0.35, 3, { css: '#a97c4e' }], ['mirrorWall', 2.08, -0.35, 3, { css: OAK }], ['coats', 1.5, 1.88, 2, {}], ['shoes', 1.5, 1.88, 2, {}], ['umbrellas', -0.42, 2.0, 2, {}],
         ['rug', 0.4, 0.75, 1, { w: 1.7, d: 1.1, art: 'rugC' }], ['ceilingLamp', 0.5, 0.6, 0, {}],
-        ['bed', 5.88, 0.3, 3, { w: 1.65, css: '#a97c4e', soft: '#cfc6b6', quilt: '#f0ece3', throw: '#5b6a72', pillow: '#5b6a72' }],
-        ['nightstand', 5.88, -0.95, 3, { css: '#a97c4e', item: 'phone' }], ['nightstand', 5.88, 1.56, 3, { css: '#a97c4e' }],
-        ['dresser', 3.9, -1.28, 0, { w: 1.15, css: '#a97c4e' }], ['wardrobe', 2.32, -0.35, 1, { w: 1.0, css: '#e6e1d5' }],
+        ['bed', 5.88, 0.38, 3, { w: 1.65, css: '#a97c4e', soft: '#cfc6b6', quilt: '#f0ece3', throw: '#5b6a72', pillow: '#5b6a72' }],
+        ['nightstand', 5.88, -0.87, 3, { css: '#a97c4e', item: 'phone' }], ['nightstand', 5.88, 1.56, 3, { css: '#a97c4e' }],
+        ['dresser', 2.32, -0.8, 1, { w: 1.0, css: '#a97c4e' }], ['wardrobe', 2.32, 0.08, 1, { w: 0.75, css: '#e6e1d5' }],
         ['rug', 3.95, 0.45, 1, { w: 1.6, d: 1.3, art: 'rugB' }], ['ceilingLamp', 3.8, 0.4, 0, {}],
         ['tub', 5.04, -3.88, 0, { w: 1.7, flip: true }], ['vanity', 3.2, -3.88, 0, { w: 1.1, css: '#51646c' }], ['toilet', 5.88, -1.95, 3, {}],
         ['towels', 4.2, -1.52, 2, { css: '#51646c' }], ['rug', 4.0, -2.5, 0, { w: 1.0, d: 0.65, art: 'rugB' }], ['ceilingLamp', 4.1, -2.6, 0, {}]
@@ -1324,7 +1324,7 @@
       living: { wall: '#ddd6c6', floor: floor(WOODFLOOR, '#a97346'), drape: '#c7893f' },
       kitchen: { wall: '#e8e2d0', floor: floor(TILEFLOOR, '#b98f6b') },
       hall: { wall: '#e4ddcd', floor: floor(WOODFLOOR, '#a97346') },
-      bedroom: { wall: '#c4cdd6', floor: floor(WOODFLOOR, '#a97346'), drape: '#39536b' },
+      bedroom: { hingeRight: true, wall: '#c4cdd6', floor: floor(WOODFLOOR, '#a97346'), drape: '#39536b' },
       bath: { wall: '#ece6da', floor: floor(TILEFLOOR, '#c8b9a2'), tiled: '#bcd3cf' },
       study: { wall: '#c9b79b', floor: floor(WOODFLOOR, '#a97346'), drape: '#6a4a35' },
       items: [
@@ -1340,9 +1340,9 @@
         ['dining', 2.75, -1.75, 0, { w: 1.3, css: '#8b5a34', seat: '#6d9a92', flower: '#e6e0ea' }], ['pendant', 2.75, -1.75, 0, { y: 1.5, css: '#c7893f' }],
         ['entry', -1.48, -1.6, 1, { css: '#8b5a34' }], ['clock', 3.68, -1.7, 3, {}], ['ceilingLamp', 0.5, -2.2, 0, {}],
         ['rug', -2.25, -0.2, 1, { w: 3.6, d: 0.7, art: 'rugC' }], ['picture', -2.78, 0.75, 1, { w: 0.42, h: 0.52, art: 'photo' }], ['ceilingLamp', -2.25, 0, 0, {}],
-        ['bed', -7.08, 2.3, 1, { w: 1.6, css: '#8b5a34', soft: '#39536b', quilt: '#9fb3c2', throw: '#c7893f' }],
-        ['nightstand', -7.08, 1.06, 1, { css: '#8b5a34', item: 'phone' }], ['nightstand', -7.08, 3.48, 1, { css: '#8b5a34' }],
-        ['dresser', -5.0, 0.82, 0, { boxRight: true, w: 1.2, css: '#8b5a34' }], ['wardrobe', -3.02, 3.0, 3, { w: 1.25, css: '#8b5a34' }],
+        ['bed', -7.08, 2.4, 1, { w: 1.6, css: '#8b5a34', soft: '#39536b', quilt: '#9fb3c2', throw: '#c7893f' }],
+        ['nightstand', -7.08, 1.16, 1, { css: '#8b5a34', item: 'phone' }], ['nightstand', -7.08, 3.48, 1, { css: '#8b5a34' }],
+        ['dresser', -3.7, 0.82, 0, { boxRight: true, w: 1.1, css: '#8b5a34' }], ['wardrobe', -3.02, 3.0, 3, { w: 1.25, css: '#8b5a34' }],
         ['rug', -4.9, 2.4, 1, { w: 2.0, d: 1.4, art: 'rugB' }], ['ceilingLamp', -4.9, 2.2, 0, {}],
         ['tub', -7.08, -0.3, 1, { w: 1.75, curtain: '#e8d9b8' }], ['toilet', -5.6, -1.18, 0, {}], ['vanity', -4.4, -1.18, 0, { w: 1.0, css: '#b9803f' }],
         ['towels', -4.6, 0.58, 2, { css: '#6d9a92' }], ['rug', -4.5, -0.2, 0, { w: 0.95, d: 0.6, art: 'rugB' }], ['ceilingLamp', -4.7, -0.3, 0, {}],
