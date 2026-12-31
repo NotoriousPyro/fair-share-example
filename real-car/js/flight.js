@@ -428,7 +428,7 @@ RC.flight = (function () {
     if (ui) return;
     var style = document.createElement('style');
     style.textContent =
-      'body.flying #hud > :not(.top-right), body.flying #player-enter-exit, body.flying .combat-choice,' +
+      'body.flying #hud > :not(.top-right):not(.minimap), body.flying #player-enter-exit, body.flying .combat-choice,' +
       ' body.flying #btn-fire, body.flying #btn-aim' +
       ' { display:none !important }' +
       '.fly-ui { position:fixed; z-index:20; font:bold 15px system-ui,sans-serif; color:#fff }' +
@@ -441,7 +441,9 @@ RC.flight = (function () {
       '#fly-read small { display:block; font-weight:normal; margin-top:3px }' +
       '.fly-pad { position:fixed; bottom:10px; display:grid; grid-template-columns:1fr 1fr; gap:8px }' +
       '@media (hover:hover) and (pointer:fine) { .fly-pad { display:none } }' +
-      '@media (max-width:760px) and (pointer:coarse) { #fly-read { bottom:128px; max-width:92vw; width:max-content } }';
+      /* the satnav keeps the bottom right corner */
+      '.fly-pad + .fly-pad { right:124px !important; grid-template-columns:1fr }' +
+      '@media (max-width:760px) { #fly-read { bottom:128px; max-width:92vw; width:max-content } }';
     document.head.appendChild(style);
     function el(tag, id, parent, text) {
       var e = document.createElement(tag);

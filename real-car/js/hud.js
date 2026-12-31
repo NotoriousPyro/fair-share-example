@@ -338,9 +338,8 @@ RC.hud = (function () {
     if (!dash) return;
     var pill = document.getElementById('objective');
     if (cockpit) {
-      var map = document.querySelector('.minimap');
       var cam = document.getElementById('btn-camera');
-      var mapRight = map ? map.getBoundingClientRect().right : 0;
+      var mapRight = 0;      /* the satnav is bottom right, not in this strip */
       var colLeft = cam ? cam.getBoundingClientRect().left : window.innerWidth;
       if (window.matchMedia('(max-height: 500px)').matches) {
         /* Short landscape: the top band belongs to the mission pill (any
