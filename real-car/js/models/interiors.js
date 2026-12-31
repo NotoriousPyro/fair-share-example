@@ -2441,8 +2441,8 @@
         cuts.concat([{ at: b + INSET, w: 0 }]).forEach(function (c) {
           var to = c.at - c.w / 2;
           if (to - from > 0.02) {
-            s.colliders.push(alongX ? { x0: from, x1: to, z0: line - INSET, z1: line + INSET, top: CEIL } :
-              { x0: line - INSET, x1: line + INSET, z0: from, z1: to, top: CEIL });
+            s.colliders.push(alongX ? { x0: from, x1: to, z0: line - INSET, z1: line + INSET, top: CEIL, wall: true } :
+              { x0: line - INSET, x1: line + INSET, z0: from, z1: to, top: CEIL, wall: true });
           }
           from = c.at + c.w / 2;
         });

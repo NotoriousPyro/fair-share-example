@@ -16,7 +16,7 @@ RC.models.interiorDamage = (function () {
 
   function house(body) {
     var h = houses.get(body);
-    if (!h) houses.set(body, h = { stamp: '', boxes: [], key: '', marks: null, cut: new Set() });
+    if (!h) houses.set(body, h = { stamp: '', boxes: [], gaps: [], torn: [], key: '', marks: null, cut: new Set() });
     return h;
   }
 
@@ -244,10 +244,11 @@ RC.models.interiorDamage = (function () {
 
   /* One mesh a frame, so a blow never stalls the drive. */
   function cut(body, h) {
-    if (!h.boxes.length) return false;
+    var boxes = h.boxes.concat(h.gaps);
+    if (!boxes.length) return false;
     var list = targets(body), home = homeOf(body);
     /* the light of a room is baked after it appears: cut again then */
-    var key = h.key + (home && home.job ? 'unlit' : '');
+    var key = h.key + '/' + h.gaps.length + (home && home.job ? 'unlit' : '');
     for (var i = 0; i < list.length; i++) {
       var mesh = list[i], done = mesh.userData.holed;
       /* furniture moves inside the whole geometry: cut that again */
@@ -263,7 +264,7 @@ RC.models.interiorDamage = (function () {
         var was = mesh.geometry, bare = done && done.geo === was ? done.bare : was;
         var toBody = new THREE.Matrix4().copy(body.matrixWorld).invert();
         mesh.updateWorldMatrix(true, false);
-        var job = RC.buildingDamage.carve(bare, toBody.multiply(mesh.matrixWorld), h.boxes), step;
+        var job = RC.buildingDamage.carve(bare, toBody.multiply(mesh.matrixWorld), boxes), step;
         do { step = job.next(); } while (!step.done);
         var geo = bare;
         if (step.value) {
@@ -296,9 +297,85 @@ RC.models.interiorDamage = (function () {
   /* A blow to this house; only those one can walk into have rooms. */
   function struck(body) { if (homeOf(body)) house(body); }
 
+  /* What is left round a hole through a wall between rooms: torn plasterboard
+     on both faces, snapped studs, and the pieces on the floor. */
+  function torn(body, boxes, alongX) {
+    var pos = [], col = [], c = new THREE.Color(), floor = boxes[0][2], k = alongX ? 0 : 4;
+    var across = alongX ? 4 : 0, near = boxes[0][across] + 0.05, far = boxes[0][across + 1] - 0.05;
+    var seed = boxes[0][k] * 5.1 + near;
+    function rnd() { seed += 1.3; var s = Math.sin(seed * 12.9898) * 43758.5453; return s - Math.floor(s); }
+    function point(u, y, d, css) {
+      pos.push(alongX ? u : d, y, alongX ? d : u);
+      c.set(css).convertSRGBToLinear();
+      col.push(c.r, c.g, c.b);
+    }
+    function tri(a, b, t, d, css) { [a, b, t].forEach(function (q) { point(q[0], q[1], d, css); }); }
+    /* a stick from (u, y) leaning to (u + du, y + dy) */
+    function stick(u, y, du, dy, d, css) {
+      var len = Math.hypot(du, dy), w = -dy / len * 0.03, h = du / len * 0.03;
+      [d - 0.025, d + 0.025].forEach(function (face) {
+        tri([u - w, y - h], [u + w, y + h], [u + du + w, y + dy + h], face, css);
+        tri([u - w, y - h], [u + du + w, y + dy + h], [u + du, y + dy], face, '#8a6a42');
+      });
+    }
+    boxes.forEach(function (b) {
+      [[b[k], 1], [b[k + 1], -1]].forEach(function (end) {
+        [near - 0.004, far + 0.004].forEach(function (d) {
+          for (var i = 0; i < 2; i++) {
+            var y = b[2] + i * 0.12, u = end[0] - end[1] * 0.02;
+            tri([u, y], [u, y + 0.12], [end[0] + end[1] * (0.03 + 0.13 * rnd()), y + 0.12 * rnd()], d,
+              rnd() < 0.5 ? '#d9d4c8' : '#bdb5a5');
+          }
+        });
+      });
+    });
+    var lo = boxes[0][k], hi = boxes[0][k + 1], mid = (near + far) / 2;
+    var top = boxes[boxes.length - 1];
+    stick(lo + 0.04, floor, 0.14, 0.45 + 0.4 * rnd(), mid, '#c79c62');
+    stick(hi - 0.06, floor, -0.2, 0.3 + 0.3 * rnd(), mid, '#c79c62');
+    stick(top[k] + 0.25, top[3], 0.12, -0.55 - 0.3 * rnd(), mid, '#c79c62');
+    stick(top[k + 1] - 0.3, top[3], -0.06, -0.3 - 0.3 * rnd(), mid, '#c79c62');
+    for (var n = 0; n < 40; n++) {
+      var u = lo + rnd() * (hi - lo), d = mid + (rnd() - 0.5) * 1.4, r = 0.03 + 0.09 * rnd();
+      var css = ['#d9d4c8', '#bdb5a5', '#e6e2d8', '#a5824f'][n % 4];
+      var a = [u - r, floor + 0.005, d - r], b = [u + r, floor + 0.005, d - r * 0.3],
+        e = [u - r * 0.2, floor + 0.005, d + r], tip = [u, floor + r * 0.7, d];
+      [[a, b], [b, e], [e, a]].forEach(function (side, i) {
+        c.set(css).convertSRGBToLinear().multiplyScalar(1 - i * 0.18);
+        [side[0], side[1], tip].forEach(function (q) {
+          pos.push(alongX ? q[0] : q[2], q[1], alongX ? q[2] : q[0]);
+          col.push(c.r, c.g, c.b);
+        });
+      });
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    var mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    mesh.name = 'torn-wall';
+    mesh.userData.ruin = true;
+    mesh.raycast = function () {};
+    mesh.onBeforeRender = function () {
+      mesh.material.color.setScalar(1 - 0.6 * RC.models.interiors.night.value);
+    };
+    mesh.position.copy(body.position);
+    mesh.quaternion.copy(body.quaternion);
+    body.parent.add(mesh);
+    mesh.updateMatrixWorld(true);
+    return mesh;
+  }
+
+  /* a wall between rooms driven through: boxes [x0, x1, y0, y1, z0, z1] */
+  function gap(body, boxes, alongX) {
+    var h = house(body);
+    Array.prototype.push.apply(h.gaps, boxes);
+    h.torn.push(torn(body, boxes, alongX));
+  }
+
   function clear() {
     houses.forEach(function (h, body) {
       if (h.marks) { h.marks.removeFromParent(); h.marks.geometry.dispose(); }
+      h.torn.forEach(function (m) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); });
       targets(body).forEach(function (mesh) {
         var done = mesh.userData.holed;
         if (!done) return;
@@ -309,5 +386,5 @@ RC.models.interiorDamage = (function () {
     houses.clear();
   }
 
-  return { struck: struck, update: update, clear: clear };
+  return { struck: struck, gap: gap, update: update, clear: clear };
 })();
