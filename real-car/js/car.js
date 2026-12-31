@@ -805,6 +805,21 @@ RC.car = (function () {
     return list;
   }
 
+  /* Read-only: footprints { x, z, cos, sin, hx, hz } of all that stands
+     fixed within reach of a point, parked cars and the mission ambulance
+     included. */
+  function solidsNear(x, z, reach) {
+    if (!obstacles) buildObstacles();
+    var list = obstacles ? nearbySolids(reach, x, z, true) : [];
+    dynamicStatics.forEach(function (d) {
+      var at = d.mesh.position;
+      if (Math.hypot(at.x - x, at.z - z) >= reach + 5) return;
+      var size = (d.mesh.userData && d.mesh.userData.size) || { x: 1.9, z: 4.4 }, rot = d.mesh.rotation.y;
+      list.push({ x: at.x, z: at.z, cos: Math.cos(rot), sin: Math.sin(rot), hx: size.x / 2, hz: size.z / 2 });
+    });
+    return list;
+  }
+
   /* ---- vehicles in a crash ---- */
 
   /* Traffic, burnt wrecks, block cars, cars the player left, parked cars
@@ -2960,6 +2975,7 @@ RC.car = (function () {
     standing: standing,
     /* a vehicle that still slides from a crash */
     sliding: function (mesh) { return skidding.some(function (v) { return v.mesh === mesh; }); },
+    solidsNear: solidsNear,
     addDynamicStatic: addDynamicStatic,
     removeDynamicStatic: removeDynamicStatic,
     groundHeight: groundHeight,
