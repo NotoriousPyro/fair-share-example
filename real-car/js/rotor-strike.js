@@ -105,15 +105,86 @@ RC.rotorStrike = (function () {
     }
   }
 
+  /* The broken-off span `from`..`to` (metres from the hub) as one to four
+     pieces of blade: its section, the painted tip where the span reaches
+     it, and ragged ends showing the pale core. Each mesh lies along its own
+     x, with `mid` its place on the blade. */
+  var core = null;
+
+  function pieces(b, from, to) {
+    var half = (b.tail ? 0.13 : 0.24) / 2, thick = (b.tail ? 0.02 : 0.03) / 2;
+    var paint = b.full - (b.tail ? 0.13 : 0.3);
+    var count = Math.min(4, Math.ceil((to - from) / 1.2));
+    var cuts = [from];
+    for (var i = 1; i < count; i++) cuts.push(from + (to - from) * (i + (Math.random() - 0.5) * 0.5) / count);
+    cuts.push(to);
+    if (!core) core = new THREE.MeshStandardMaterial({ color: '#c9b98f', roughness: 0.95, side: THREE.DoubleSide });
+    /* thick near the front edge, running out thin behind */
+    var section = [[-1, 0], [-0.5, 1], [0.1, 0.8], [1, 0.12], [1, -0.12], [0.1, -0.8], [-0.5, -1]];
+    var list = [];
+    for (var n = 0; n < count; n++) list.push(piece(cuts[n], cuts[n + 1]));
+    return list;
+
+    function piece(a, z) {
+      var mid = (a + z) / 2, bite = Math.min((z - a) * 0.3, half * 2.4);
+      function ring(r, ragged) {
+        return section.map(function (s) {
+          return [r - mid + (ragged ? (Math.random() - 0.5) * 2 * bite : 0), s[1] * thick, s[0] * half];
+        });
+      }
+      var whole = z >= b.full - 1e-3;
+      var rings = [ring(a, true)], at = [a];
+      if (paint > a + bite && paint < z - bite) { rings.push(ring(paint, false)); at.push(paint); }
+      rings.push(ring(z, !whole));
+      at.push(z);
+      var position = [], faces = [[], [], []];      /* skin, paint, core */
+      function triangle(kind, p, q, r) { faces[kind].push(p, q, r); }
+      for (var k = 0; k + 1 < rings.length; k++) {
+        var kind = (at[k] + at[k + 1]) / 2 > paint ? 1 : 0;
+        for (var j = 0; j < section.length; j++) {
+          var next = (j + 1) % section.length;
+          triangle(kind, rings[k][j], rings[k + 1][j], rings[k + 1][next]);
+          triangle(kind, rings[k][j], rings[k + 1][next], rings[k][next]);
+        }
+      }
+      [0, rings.length - 1].forEach(function (end) {
+        var broken = end === 0 || !whole, edge = rings[end];
+        var centre = [edge.reduce(function (sum, p) { return sum + p[0]; }, 0) / edge.length, 0, 0];
+        for (var j = 0; j < edge.length; j++) {
+          triangle(broken ? 2 : 1, centre, edge[j], edge[(j + 1) % edge.length]);
+        }
+      });
+      var geometry = new THREE.BufferGeometry(), start = 0;
+      faces.forEach(function (corners, kind) {
+        if (!corners.length) return;
+        corners.forEach(function (p) { position.push(p[0], p[1], p[2]); });
+        geometry.addGroup(start, corners.length, kind);
+        start += corners.length;
+      });
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+      geometry.computeVertexNormals();
+      var mesh = new THREE.Mesh(geometry, [b.panel.material, b.tip.material, core]);
+      mesh.castShadow = true;
+      return { mesh: mesh, mid: mid };
+    }
+  }
+
   function shorten(b, radius, hit, velocity) {
-    var length = b.radius - radius;
-    if (length <= 0) return;
+    if (b.radius - radius <= 0) return;
     if (hit && debris.length < 24) {
-      var piece = new THREE.Mesh(new THREE.BoxGeometry(length, 0.035, b.tail ? 0.13 : 0.24), b.panel.material);
-      piece.position.copy(hit.point);
-      piece.quaternion.setFromUnitVectors(new V(1, 0, 0), hit.radial);
-      RC.core.scene.add(piece);
-      debris.push({ mesh: piece, v: velocity.clone().clampLength(0, 13).addScaledVector(hit.normal, 4), age: 0 });
+      var side = new V().crossVectors(hit.radial, hit.axis);
+      var basis = new THREE.Matrix4().makeBasis(hit.radial, hit.axis, side);
+      pieces(b, radius, b.radius).forEach(function (part) {
+        if (debris.length >= 24) { part.mesh.geometry.dispose(); return; }
+        part.mesh.position.copy(hit.hub).addScaledVector(hit.radial, part.mid);
+        part.mesh.quaternion.setFromRotationMatrix(basis);
+        part.mesh.rotateY((Math.random() - 0.5) * 0.9);    /* knocked askew */
+        RC.core.scene.add(part.mesh);
+        /* the outer pieces leave faster */
+        var v = velocity.clone().clampLength(0, 13).multiplyScalar(0.6 + 0.4 * part.mid / b.radius)
+          .addScaledVector(hit.normal, 3 + 2 * Math.random());
+        debris.push({ mesh: part.mesh, v: v, age: 0 });
+      });
     }
     b.radius = radius;
     fit(b);
@@ -141,6 +212,8 @@ RC.rotorStrike = (function () {
     function strike(b, hit, hub, direction, rate, dt) {
       var radius = Math.min(b.radius, hit.point.distanceTo(hub));
       hit.radial = direction.clone();
+      hit.axis = b.axis;
+      hit.hub = hub.clone();
       var velocity = current.clone().sub(previous).divideScalar(dt)
         .addScaledVector(new V().crossVectors(b.axis, direction), rate * radius);
       if (hit.normal.dot(velocity) > 0) hit.normal.negate();
@@ -153,9 +226,8 @@ RC.rotorStrike = (function () {
       if (failed) blades.forEach(function (other) {
         if (other === b || other.tail || other.radius <= other.start) return;
         var radial = direction.clone().applyAxisAngle(b.axis, other.angle - b.angle);
-        var centre = hub.clone().addScaledVector(radial, (other.radius + other.start) / 2);
         var tangent = new V().crossVectors(b.axis, radial).multiplyScalar(rate);
-        shorten(other, other.start, { point: centre, radial: radial, normal: hit.normal }, tangent);
+        shorten(other, other.start, { hub: hit.hub, axis: b.axis, radial: radial, normal: hit.normal }, tangent);
       });
       var lift = 0, yaw = 0, bias = new V();
       blades.forEach(function (part) {
@@ -271,9 +343,12 @@ RC.rotorStrike = (function () {
         p.mesh.rotation.z += dt * 9;
         p.mesh.rotation.x += dt * 6;
         p.mesh.position.y = Math.max(0.08, p.mesh.position.y);
+        if (p.mesh.position.y === 0.08) {       /* and lies flat */
+          p.mesh.rotation.x = p.mesh.rotation.z = 0;
+        }
       }
     }
   }
 
-  return { create: create, update: update, handles: handles, clear: function () { cells = null; update(5); } };
+  return { create: create, update: update, pieces: pieces, handles: handles, clear: function () { cells = null; update(5); } };
 })();
