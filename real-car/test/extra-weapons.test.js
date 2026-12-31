@@ -48,15 +48,27 @@ function start() {
   run('cheats.js');
   run('weapons.js');
   run('extra-weapons.js');
+  const said = [], tags = [];
+  RC.hud = { flash: text => said.push(text) };
+  RC.player.touch = () => false;
+  document.body.classList = { contains: () => false };
+  RC.launcherGuide = { tag: (stand, text) => tags.push(text) };
   RC.weapons.equip();
   const step = s => { for (let t = 0; t < s - 1e-9; t += 0.02) { now += 20; RC.weapons.update(0.02); } };
   step(0.1);
   return {
-    weapons: RC.weapons, guns: RC.extraWeapons, cheats: RC.cheats, damage, reports, keys, step,
+    said, tags, weapons: RC.weapons, guns: RC.extraWeapons, cheats: RC.cheats, damage, reports, keys, step,
     hold(id) { heavy = id; RC.weapons.cancelFire(); },
     walkTo(id) { player.pos.copy(RC.extraWeapons.stand(id)); step(0.05); player.pos.set(0, 0, 0); }
   };
 }
+
+test('each one wears a name tag and says which key takes it', () => {
+  const g = start();
+  assert.deepStrictEqual(g.tags, ['SHOTGUN', 'SMG', 'RIFLE']);
+  g.walkTo('smg');
+  assert.deepStrictEqual(g.said, ['SMG collected: press 7, or hold Q to choose it']);
+});
 
 test('walking onto one takes it loaded, and it lies there again later', () => {
   const g = start();

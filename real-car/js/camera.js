@@ -1266,9 +1266,9 @@ RC.camera = (function () {
     }
     /* rather no body in the picture than his own face from inside */
     var near = aimBlend > 0.5 && cut > nearPlane ? cut : nearPlane;
-    /* a long gun's stock is at his cheek: cut away what is that close */
+    /* a long gun's stock is at his cheek: cut away what is that close, without slicing the sleeve */
     if (aimBlend > 0.5 && longGun() && !scope() && aimSettings && aimSettings.aimView === 'first') {
-      near = Math.max(near, 0.34);
+      near = Math.max(near, 0.25);
     }
     if (camera.near !== near) {
       camera.near = near;

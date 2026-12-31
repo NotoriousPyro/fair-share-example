@@ -2127,7 +2127,12 @@ RC.weapons = (function () {
     var guns = RC.extraWeapons;
     if (guns) {
       guns.update(dt, combat.heavy);
-      if (guns.pickups(dt, scene, RC.player.state)) { clickSound(); syncButton(); }
+      var found = guns.pickups(dt, scene, RC.player.state);
+      if (found) {
+        clickSound();
+        syncButton();
+        if (RC.hud) RC.hud.flash(guns.collected(found));
+      }
     }
     updatePickups(dt, playerPos());
     buildStands();

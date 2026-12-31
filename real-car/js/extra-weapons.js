@@ -26,7 +26,7 @@ RC.extraWeapons = (function () {
   };
   var IDS = Object.keys(GUNS);
   /* on the pavement, across town from one another */
-  var SPOTS = { shotgun: [-393, -131], smg: [-491, -196], rifle: [-158, -491] };
+  var SPOTS = { shotgun: [-393, -131], smg: [-487, -192], rifle: [-158, -491] };
   var RETURN = 60;                   /* s until a taken one lies there again */
 
   var stock = {}, stands = [], props = {};
@@ -102,6 +102,7 @@ RC.extraWeapons = (function () {
         var mesh = models.pickup(id), x = SPOTS[id][0], z = SPOTS[id][1];
         mesh.position.set(x, RC.car.groundHeight(x, z), z);
         scene.add(mesh);
+        if (RC.launcherGuide) RC.launcherGuide.tag(mesh, GUNS[id].name.toUpperCase());
         stands.push({ id: id, mesh: mesh, wait: 0 });
       });
     }
@@ -120,6 +121,14 @@ RC.extraWeapons = (function () {
       taken = s.id;
     });
     return taken;
+  }
+
+  /* what to do with the one just picked up */
+  function collected(id) {
+    var g = GUNS[id];
+    return g.name + ' collected: ' + (RC.player.touch() && !document.body.classList.contains('keys-play')
+      ? 'hold the weapon button to choose it'
+      : 'press ' + g.key.replace('Digit', '') + ', or hold Q to choose it');
   }
 
   /* ---- in his hands ---- */
@@ -158,7 +167,7 @@ RC.extraWeapons = (function () {
 
   return {
     GUNS: GUNS, IDS: IDS, ammo: ammo, grant: grant, collect: collect, empty: empty,
-    reload: reload, update: update, pickups: pickups, pose: pose, prop: prop,
+    reload: reload, update: update, pickups: pickups, collected: collected, pose: pose, prop: prop,
     owned: function (id) { return !!(stock[id] && stock[id].owned); },
     stand: function (id) {
       var s = stands.filter(function (o) { return o.id === id; })[0];
