@@ -704,7 +704,7 @@ RC.homes = (function () {
       var stair = stairAt(from.x, from.z);
       if (stair) {
         var distance = Math.hypot(pos.x - from.x, pos.z - from.z);
-        var limit = Math.min(0.76, stair.run / 0.34) * ms / 1000;
+        var limit = RC.models.bedStep.stairSpeed(stair, !(w.pose & 2)) * ms / 1000;
         if (distance > limit) {
           pos.x = from.x + (pos.x - from.x) * limit / distance;
           pos.z = from.z + (pos.z - from.z) * limit / distance;
