@@ -1739,10 +1739,14 @@
       windowOn({ x: 0, z: 0.9 + 5.4 + 0.02, nx: 0, nz: 1 }, 1.7, 0.75, top + 0.6, 'plain');
       if (near) {                          /* knee braces under the eaves */
         [-4.4, -2.2, 2.2, 4.4].forEach(function (x) {
-          var h = top + 2.45 * (1 - Math.abs(x) / 5.5);
-          put(0.12, 0.12, 0.62, mat(paint.shutter, 0.7), x, h - 0.28, 0.9 + 5.4 + 0.28);
-          var br = put(0.1, 0.1, 0.62, mat(paint.shutter, 0.7), x, h - 0.6, 0.9 + 5.4 + 0.2);
-          br.rotation.x = -0.75;
+          /* on the gable wall (z 6.3): a cleat, a lookout touching the roof
+             boards above, and a straight strut let into both */
+          var under = top + 2.45 * (1 - Math.abs(x) / 5.5), wood = mat(paint.shutter, 0.7);
+          put(0.12, 0.62, 0.08, wood, x, under - 0.62, 6.34);
+          put(0.12, 0.12, 0.34, wood, x, under - 0.095, 6.47);
+          var dz = 0.2, dy = 0.45;
+          var strut = put(0.09, 0.09, Math.hypot(dz, dy), wood, x, under - 0.3 - 0.045, 6.36 + dz / 2);
+          strut.rotation.x = -Math.atan2(dy, dz);
         });
       }
       size.x = 11; size.z = 9;

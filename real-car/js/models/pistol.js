@@ -82,11 +82,8 @@ RC.models.pistol = function (aspect, held, closedHand) {
     for (var i = 0; i < 7; i++) {
       box(dark, 1, 21, 2, side * 16, -3, -10 - i * 4, 0.21);
     }
-    box(dark, 9, 7, 12, side * 8, 18, -10);
-    oval(0xe3ecd9, 1.6, 1.6, 1, side * 8, 18, -3.8);
   }
-  box(dark, 5, 6, 10, 0, 18, -164);
-  box(0xf48542, 3, 4, 1, 0, 19, -158.5);
+  root.userData.sights = RC.models.pistolSights(pose, box, part, dark);
   box(dark, 17, 1, 34, 2, 15, -68);
   box(0x818a94, 14, 1, 29, 2, 15.5, -68);
   part(new THREE.CylinderGeometry(9, 9, 8, 16), dark, 0, 0, -177, Math.PI / 2);
@@ -100,6 +97,7 @@ RC.models.pistol = function (aspect, held, closedHand) {
   box(steel, 17, 7, 56, 0, -60, -66);
   box(0x87919e, 9, 22, 6, 0, -40, -66, -0.3);
 
+  var gunCount = positions.length / 3;
   if (held && !closedHand) {
     /* The rig supplies the palm. Close the fingers around the grip. */
     for (var n = 0; n < 3; n++) {
@@ -139,6 +137,10 @@ RC.models.pistol = function (aspect, held, closedHand) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  /* The same weapon can rest in its holster without the gripping hand. */
+  if (held) root.userData.showHand = function (show) {
+    geometry.setDrawRange(0, show ? Infinity : gunCount);
+  };
   var model = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }));
   model.name = 'pistol-in-hand';
   model.userData.weaponEffect = true;
