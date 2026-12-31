@@ -21,7 +21,7 @@ function scene() {
   const window = { RC };
   const THREE = { Vector3: function () {} };
   const source = fs.readFileSync(__dirname + '/../js/police.js', 'utf8').replace('get footOfficers()',
-    'walk: updateFootOfficers, cars: cruisers, get footOfficers()');
+    'walk: updateFootOfficers, retire: retireStoodDown, cars: cruisers, get footOfficers()');
   vm.runInNewContext(source, { window, RC, THREE, document: { hasFocus: () => true } });
   const police = RC.police;
   const car = { x: 0, z: -10, mesh: { parent: {}, rotation: { y: 0 }, userData: { size: { x: 2, z: 4.5 } } } };
@@ -59,4 +59,22 @@ test('the stars gone, his car stays for him to get into', () => {
   assert.strictEqual(police.cars.length, 1);
   run(7);
   assert.strictEqual(police.footOfficers.length, 0);
+});
+
+test('the stars gone, a watched car stays, called off, until nobody looks', () => {
+  const { police, view, car } = scene();
+  police.footOfficers.length = 0;
+  delete car.officerOut;
+  car.mesh.parent = { remove() {} };
+  car.mesh.traverse = () => {};
+  police.cars.push(car);
+  police.state.wanted = 1;
+  police.setWanted(0);
+  assert.strictEqual(police.cars.length, 1, 'still there, in plain view');
+  assert.ok(car.standDown);
+  police.retire();
+  assert.strictEqual(police.cars.length, 1);
+  view.z = -40;                          /* everything is behind the camera */
+  police.retire();
+  assert.strictEqual(police.cars.length, 0);
 });

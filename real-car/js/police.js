@@ -856,8 +856,9 @@ RC.police = (function () {
       for (var i = 0; i < cruisers.length; i++) {
         var v = cruisers[i];
         if (state.wanted && !responding(v)) continue;
-        /* its officer is on foot and needs it to walk back to */
-        if (v.officerOut && v.officerOut.car === v) {
+        /* its officer is on foot and needs it to walk back to; and with
+           the stars gone, none vanishes while being watched */
+        if (v.officerOut && v.officerOut.car === v || !state.wanted && inView(v.x, v.z)) {
           v.standDown = !state.wanted;
           continue;
         }
@@ -870,7 +871,7 @@ RC.police = (function () {
     }
   }
 
-  /* A car kept for its officer goes once he is in and nobody looks. */
+  /* A car called off goes once nobody sits outside it and nobody looks. */
   function retireStoodDown() {
     for (var i = cruisers.length - 1; i >= 0; i--) {
       var v = cruisers[i];
@@ -2035,6 +2036,12 @@ RC.police = (function () {
         v.directDetour = null;
         continue;
       }
+      /* called off: back to its lane, or it pulls up where it is */
+      if (v.standDown) {
+        if (v.pass) endPass(v);
+        if (v.directPursuit && !detachDirect(v, RC.world.nearestRoad(v), v.dir)) v.speed = 0;
+        continue;
+      }
       if (v.pass) continue;          /* on its way round something */
       /* a takedown attempt owns its cruiser's mode until it ends */
       if (v.directMode === 'ram' || v.directMode === 'pit') continue;
@@ -2578,7 +2585,7 @@ RC.police = (function () {
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead || !v.directPursuit) continue;
-      if (!v.officerOut && !v.officerDown && !v.skid) {
+      if (!v.officerOut && !v.officerDown && !v.skid && !v.standDown) {
         driveCruiser(v, dt, driveDirect, pp, target);
       }
       if (RC.traffic && typeof RC.traffic.finishDirectVehicle === 'function') {
@@ -2981,7 +2988,7 @@ RC.police = (function () {
     var slowPlayer = catchable();
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
-      if (v.dead || v.directPursuit || v.skid || v.pass) { v.pursuitReal = v.speed; continue; }
+      if (v.dead || v.directPursuit || v.skid || v.pass || v.standDown) { v.pursuitReal = v.speed; continue; }
       /* no pursuit excess while the player is an active threat */
       if (time < threatUntil) { v.pursuitReal = v.speed; continue; }
       var t = target;
@@ -3148,7 +3155,7 @@ RC.police = (function () {
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead || !v.mesh || !v.mesh.userData) continue;
-      signal(v.mesh, v.phase, true);
+      signal(v.mesh, v.phase, !v.standDown);
     }
     for (var k = 0; k < roadblocks.length; k++) {
       var rb = roadblocks[k];
