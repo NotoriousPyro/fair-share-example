@@ -1086,16 +1086,17 @@ RC.police = (function () {
 
   /* Metres between the outlines of the box o and of a cruiser standing at
      (x, z) with this heading; below 0 they overlap. */
-  function carGap(o, x, z, heading) {
+  function carGap(o, x, z, heading, size) {
     var dx = x - o.x, dz = z - o.z;
     if (dx * dx + dz * dz > 100) return Infinity;
+    var hx = size ? size.x / 2 : LEFT_CAR_X, hz = size ? size.z / 2 : LEFT_CAR_Z;
     var c = Math.cos(heading), s = Math.sin(heading), gap = -Infinity;
     for (var i = 0; i < 4; i++) {
       var ax = i === 0 ? o.cos : i === 1 ? o.sin : i === 2 ? c : s;
       var az = i === 0 ? -o.sin : i === 1 ? o.cos : i === 2 ? -s : c;
       gap = Math.max(gap, Math.abs(dx * ax + dz * az) -
         o.hx * Math.abs(ax * o.cos - az * o.sin) - o.hz * Math.abs(ax * o.sin + az * o.cos) -
-        LEFT_CAR_X * Math.abs(ax * c - az * s) - LEFT_CAR_Z * Math.abs(ax * s + az * c));
+        hx * Math.abs(ax * c - az * s) - hz * Math.abs(ax * s + az * c));
     }
     return gap;
   }
@@ -2396,6 +2397,7 @@ RC.police = (function () {
 
   /* ---- round what stands in the way ---- */
 
+  var PASS_BRAKE = 8;        /* m/s² when the way past closes */
   var PASS_EVERY = 0.25;     /* s between looks at a way past */
   var PASS_SEE = 45;         /* m ahead that a slow vehicle is noticed */
   var PASS_SLOW = 4;         /* m/s: slower than this is in the way */
@@ -2435,6 +2437,35 @@ RC.police = (function () {
     v.passStood = 0;
   }
 
+  /* A van can pull onto the planned line between looks. Check the
+     braking distance every frame, including the bend back into lane.
+     Stop short of the first unsafe segment even under full braking. */
+  function passRoom(v, pass, reach) {
+    var pts = pass.plan.points, size = v.mesh.userData.size;
+    var list = RC.traffic.vehicles, room = Infinity;
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (o === v || o.dead || !o.mesh || Math.abs(o.speed) >= PASS_SLOW ||
+          Math.hypot(o.x - v.x, o.z - v.z) > reach + 7) continue;
+      var yaw = o.mesh.rotation.y, dim = o.mesh.userData.size;
+      var box = { x: o.x, z: o.z, cos: Math.cos(yaw), sin: Math.sin(yaw),
+        hx: dim ? dim.x / 2 : LEFT_CAR_X, hz: dim ? dim.z / 2 : LEFT_CAR_Z };
+      var prev = v, dist = 0;
+      var gap = carGap(box, v.x, v.z, v.mesh.rotation.y, size);
+      for (var j = pass.i; j < pts.length && dist < reach && dist < room; j++) {
+        var pt = pts[j], next = carGap(box, pt.x, pt.z, pt.heading, size);
+        if (next < 0.08 && next < gap) {
+          room = dist;
+          break;
+        }
+        dist += Math.hypot(pt.x - prev.x, pt.z - prev.z);
+        prev = pt;
+        gap = next;
+      }
+    }
+    return room;
+  }
+
   /* One frame along the plan: the same line until it is done, slowing on it
      while somebody has come into it. Called by traffic in place of its own
      driving. */
@@ -2445,7 +2476,18 @@ RC.police = (function () {
     var p = pts[pass.i];
     var want = pass.blocked ? 0 : Math.max(p.speed, 1);
     v.speed = v.speed < want ? Math.min(want, v.speed + 5 * dt)
-      : Math.max(want, v.speed - 8 * dt);
+      : Math.max(want, v.speed - PASS_BRAKE * dt);
+    var room = passRoom(v, pass, v.speed * dt + v.speed * v.speed / (2 * PASS_BRAKE) + 2);
+    if (room < Infinity) {
+      /* Leave room for this step plus the stopping distance. */
+      var dv = PASS_BRAKE * dt;
+      v.speed = Math.min(v.speed, Math.sqrt(2 * PASS_BRAKE * room + dv * dv) - dv);
+      if (!room) {
+        v.speed = 0;
+        pass.blocked = true;
+        return true;
+      }
+    }
     var go = v.speed * dt;
     while (go > 0 && pass.i < pts.length - 1) {
       var q = pts[pass.i];

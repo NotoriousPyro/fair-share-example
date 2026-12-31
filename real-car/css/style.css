@@ -629,6 +629,25 @@ body.on-foot #btn-horn { display: none; }
     padding: 8px 12px;
     white-space: pre-line;
   }
+  /* In the car: over the road, above Handbrake and Horn, left of Exit. */
+  body:not(.on-foot) #job-line {
+    left: 64px;
+    right: 96px;
+    bottom: calc(50% + 6px);
+    padding: 7px 10px;
+    font-size: 14px;
+  }
+}
+/* Low phones: between the cash and Fire, above the pedals. */
+@media (max-height: 500px) and (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  body:not(.on-foot) #job-line {
+    left: 250px;
+    right: 170px;
+    transform: translateY(-50%);
+    width: fit-content;
+    margin-inline: auto;
+    white-space: pre-line;
+  }
 }
 
 /* On foot the car pedals disappear and one movement stick takes over
@@ -747,3 +766,49 @@ body.inside-home .hud > .shop-msg { top: 25%; }
     max-width: 36%;
   }
 }
+
+/* Trip planner */
+.minimap button.minimap-title, .minimap-canvas {
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.minimap button.minimap-title {
+  display: block;
+  background: none;
+  color: #bcf4ff;
+  padding: 0;
+  border: none;
+}
+#trip {
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  padding: 0; border: none; margin: 0;
+  background: #101d2c; color: white;
+  font: 16px system-ui, sans-serif;
+  grid-template: auto minmax(0,1fr) / clamp(246px,30vw,360px) minmax(0,1fr);
+}
+#trip[open] { display: grid; }
+#trip > header {
+  grid-column: 1/-1; display: flex; align-items: center;
+  gap: 6px; padding: 6px 10px; border-bottom: 1px solid #395164;
+}
+#trip > header strong { margin-right: auto; }
+#trip > header button {
+  background: #24374a; color: white; border: 0; border-radius: 9px;
+  font: 600 14px system-ui; cursor: pointer; padding: 0 12px; min-height: 44px;
+}
+#trip-pane, #trip-search { min-height: 0; height: 100%; overflow: auto; }
+#trip-search .satnav-search { max-height: 100%; }
+#trip-map { position: relative; min-height: 0; }
+#trip-map > span {
+  position: absolute; z-index: 1; left: 52px; top: 6px;
+  background: #08131ce6; padding: 7px 10px; border-radius: 8px;
+  pointer-events: none; font-size: 13px;
+}
+@media (max-width: 560px), (orientation: portrait) {
+  #trip { grid-template: auto minmax(0,1fr) min(35%,280px) / 100%; }
+  #trip-map { grid-row: 2; }
+  #trip > header button { padding: 0 8px; }
+}
+#trip > header strong { min-width: 0; overflow-wrap: anywhere; }
+#trip > header button { flex: none; }
