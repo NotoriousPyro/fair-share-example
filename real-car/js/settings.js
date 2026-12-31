@@ -3,6 +3,7 @@ window.addEventListener('DOMContentLoaded', function () {
   'use strict';
 
   var pause = document.getElementById('pause-menu');
+  if (!pause) return;   /* no 3D graphics, so no menus */
   var menu = pause.querySelector('.menu-box');
   var panel = document.createElement('div');
   panel.className = 'menu-box';

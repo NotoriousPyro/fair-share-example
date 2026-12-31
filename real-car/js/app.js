@@ -191,7 +191,7 @@ RC.app = (function () {
   function init() {
     save = RC.save.load();
 
-    RC.core.init(document.body);
+    if (RC.core.init(document.body) === false) return;
     if (RC.dealership && typeof RC.dealership.init === 'function') RC.dealership.init();
     RC.world.init(RC.core.scene);
     RC.car.init(RC.core.scene);
