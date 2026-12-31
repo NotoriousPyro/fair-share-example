@@ -121,6 +121,16 @@ RC.policeSight = (function () {
     return c.arc;
   }
 
+  function rangeAt(pos) {
+    if (!RC.daycycle.isNight()) return 65;
+    var light = RC.world.lampExposure(pos.x, pos.z);
+    var shop = RC.data.pois.shop.building;
+    // The shop's illuminated display window faces west, onto 2nd Ave.
+    var depth = shop.x - 6 - pos.x, across = pos.z - (shop.z - 2.4);
+    if (depth >= 0) light = Math.max(light, 1 - (depth / 16) ** 2 - (across / 8) ** 2);
+    return 38 + 22 * light;
+  }
+
   function update(time, units, fireCruiser, officer, fireRig) {
     if (time < next) return;
     next = time + interval;
@@ -134,7 +144,7 @@ RC.policeSight = (function () {
     var target = pose ? pose.chest(new THREE.Vector3()) : pos.clone();
     if (!pose) target.y += foot ? 1.3 : 1;
     var head = pose && pose.head(new THREE.Vector3());
-    var range = (RC.daycycle.isNight() ? 38 : 65) * (pose ? 1 - 0.35 * pose.amount : 1);
+    var range = rangeAt(pos) * (pose ? 1 - 0.35 * pose.amount : 1);
     units.forEach(function (v) {
       var out = v === fireCruiser && officer && officer.visible;
       var root = out ? officer : v.onFoot ? v.root : v.mesh;
