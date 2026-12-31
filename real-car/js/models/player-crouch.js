@@ -59,7 +59,7 @@ RC.models.playerCrouch = function (rig, figure) {
     axis.normalize();
     var along = (a * a + d * d - b * b) / (2 * d);
     var out = Math.sqrt(Math.max(0, a * a - along * along));
-    var knee, aim = new THREE.Vector3(i ? 0.18 : -0.18, 0, -1);
+    var knee, aim = new THREE.Vector3(i ? 0.09 : -0.09, 0.12, -1);
     /* never through the ground */
     for (var n = 0; n < 12; n++) {
       var bend = aim.clone().addScaledVector(axis, -aim.dot(axis)).normalize();
@@ -105,8 +105,8 @@ RC.models.playerCrouch = function (rig, figure) {
     var stance = still * c;
     [0, 1].forEach(function (i) {
       var at = feet[i].at;
-      at.x += (i ? 0.06 : -0.06) * m * stance;
-      at.z += (i ? 0.2 : -0.17) * m * stance;
+      at.x += (i ? 0.025 : -0.025) * m * stance;
+      at.z += (i ? 0.15 : -0.12) * m * stance;
       /* lifted on the way there, not slid */
       at.y += Math.sin(Math.PI * stance) * 0.05 * m;
       leg(i, legs[i][0].position.clone().add(shift), at, feet[i].sole, floor + 0.09 * m);

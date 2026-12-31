@@ -249,12 +249,10 @@ RC.police = (function () {
      the police or has shot at them within the last few seconds. No arrest
      attempt may start while the threat holds - resist means fight back. */
   var threatUntil = -Infinity, arrestHoldUntil = 0, returnFireAt = 0;
-  /* The officer who returns fire: one figure behind the firing cruiser.
-     He leaves the scene while hidden, so no bullet meets an unseen man.
-     A hit brings him down: he moves to fallenOfficers, his cruiser sends
-     no second one, and another cruiser's officer is a new figure. */
+  /* One additional officer covers an arrest. Live firefights use the
+     individual foot officers so each keeps his own shelter and weapon. */
   var fireOfficer = null, fireRig = null, fireGait = null, firePistol = null;
-  var fireCruiser = null, fireSpot = null, fireFlashUntil = 0;
+  var fireCruiser = null, fireSpot = null;
   var COVER_WALK = 2.2;       /* m/s round the car */
   var COVER_RANGE = 25;      /* m an officer covers an arrest from */
   var CONTEST_REACH = 3;     /* m: this near, an officer keeps him out of the car */
@@ -303,6 +301,9 @@ RC.police = (function () {
     if (seat === suspect) return;
     record[suspect] = state.wanted;
     suspect = seat;
+    searching = false;
+    nextSight = 0;
+    if (playerPos()) lastSight.copy(playerPos());
     state.wanted = record[seat] || 0;
     escapeTimer = 0; escapeWait = 0; state.escapeSeenNear = false; caught = 0;
   }
@@ -3124,7 +3125,7 @@ RC.police = (function () {
       escapeWait += dt;
       if (escapeWait < ESCAPE_ARRIVAL) { escapeTimer = 0; return; }
     }
-    if (!allFar) { escapeTimer = 0; return; }
+    if (!allFar && !searching) { escapeTimer = 0; return; }
     escapeTimer += dt;
     if (escapeTimer >= need) {
       escapeTimer = 0;
@@ -3142,6 +3143,7 @@ RC.police = (function () {
       var f = footOfficers[i];
       if (!f.arresting) continue;
       if (f.officerDown) {
+        if (f.car) { delete f.car.officerOut; f.car.officerDown = true; }
         /* The visible arrest rig is already falling. Discard only its
            hidden pursuit stand-in, not a second body at the same spot. */
         disposeOfficer(f.root);
@@ -3177,6 +3179,7 @@ RC.police = (function () {
     for (var j = 0; j < footOfficers.length; j++) {
       var f = footOfficers[j];
       if (f.officerDown || (f.balance && f.balance.owns) || footGap(f, pp) > CATCH_RADIUS) continue;
+      leaveCover(f);
       if (RC.arrest.start(f.root, f, releaseStop)) {
         RC.pedestrians.balance.stop(f);
         f.arresting = true;
@@ -3186,7 +3189,7 @@ RC.police = (function () {
     }
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
-      if (v.dead || v.officerDown || Math.abs(v.speed) > 0.6) continue;
+      if (v.dead || v.officerDown || v.officerOut || Math.abs(v.speed) > 0.6) continue;
       var dx = v.x - pp.x, dz = v.z - pp.z;
       if (dx * dx + dz * dz <= CATCH_RADIUS * CATCH_RADIUS) {
         if (!RC.arrest.start(v.mesh, v, releaseStop)) arrestHoldUntil = time + 1;
@@ -3434,65 +3437,184 @@ RC.police = (function () {
     }
   }
 
-  /* Return fire from cover: while the player is an active threat the
-     nearest cruiser's officer shoots back, visible at the car with his
-     muzzle flash. policeShot probes cover, so a player behind solid
-     cover sees the rounds spark off it; a round that reaches him hurts
-     like a blast. */
+  // One search and one scheduled recheck per frame, shared by patrols.
+  var searched, checked, lastMuzzle, hurtUntil = 0, peekAt = 0;
+
+  function leaveCover(f) {
+    if (!f.defence) return;
+    RC.policeCover.release(f.root);
+    f.serviceWeapon.stop();
+    f.serviceWeapon.restore();
+    f.pose.stop();
+    if (f.pistol) f.pistol.visible = !f.response;
+    f.defence = null;
+  }
+
+  function defend(f, dt, pp) {
+    if (!f.rig || !f.gait || friend() || !state.wanted || !threatActive() || RC.player.down ||
+        footGap(f, pp) > RETURN_FIRE_RANGE || !lastMuzzle) {
+      leaveCover(f);
+      return false;
+    }
+    var root = f.root, search = RC.policeCover;
+    if (!f.pose) f.pose = RC.models.officerCover(root, f.rig);
+    if (!f.serviceWeapon) f.serviceWeapon = RC.models.crewWeapon(root, f.rig);
+    var pose = f.pose, weapon = f.serviceWeapon;
+    if (!pose || !weapon) return false;
+    if (f.pistol) f.pistol.visible = false;
+    if (!f.defence) f.defence = { next: 0, cursor: streetCursor };
+    var d = f.defence;
+    if (d.cursor < RC.crewThreats.latest) {
+      if (RC.crewThreats.since(d.cursor).some(function (s) { return s.shooter === RC.player; }) &&
+          RC.crewThreats.query(root, d.cursor).some(function (s) { return s.shooter === RC.player; })) {
+        d.hold = time + 0.7;
+        d.out = false;
+      }
+      d.cursor = RC.crewThreats.latest;
+    }
+    if (time < hurtUntil) d.out = false;
+    function abandon() {
+      search.release(root);
+      d.spot = null;
+      d.out = false;
+      d.next = time + 0.15;
+    }
+    // Check the posed body before restoring its bones for this frame.
+    if (d.spot && !checked && (time >= d.check || d.from.distanceTo(lastMuzzle) > 2)) {
+      checked = true;
+      d.check = time + 0.5;
+      d.from = lastMuzzle;
+      if (!search.valid(root, lastMuzzle, pose.sheltered && d.arrived ? pose : null)) abandon();
+    }
+    weapon.restore();
+    pose.restore();
+    if (!d.spot && !searched && time >= d.next) {
+      searched = true;
+      d.spot = search.choose(root, lastMuzzle);
+      d.next = time + 1;
+      d.from = lastMuzzle;
+      d.check = time + 0.5;
+      d.arrived = false;
+    }
+    // Try leaning first. Only leave the crouch if the muzzle is blocked.
+    var r = d.spot, goal, lean = 0, aim = false;
+    var face = Math.atan2(f.x - pp.x, f.z - pp.z);
+    if (r) {
+      if (r.path.length && footGap(f, r.path[0]) < 0.04) r.path.shift();
+      if (!r.path.length && !d.out && footGap(f, r.cover) < 0.04) {
+        if (!d.arrived) {
+          d.arrived = true;
+          // Give the nearest patrol the first opportunity to respond.
+          d.hold = time + 0.75 + footGap(f, pp) * 0.018;
+        }
+        if (pose.sheltered && time >= Math.max(peekAt, d.hold, hurtUntil, returnFireAt - 0.25)) {
+          peekAt = time + 0.65;
+          d.out = true;
+          d.end = time + 1.7;
+          d.step = false;
+        }
+      }
+      if (d.out && (time >= d.end || time < returnFireAt - 0.25)) d.out = false;
+      if (d.out && !d.step) {
+        lean = (r.peek.x - f.x) * Math.cos(face) - (r.peek.z - f.z) * Math.sin(face) > 0 ? 1 : -1;
+      }
+      goal = r.path[0] || (d.out && d.step ? r.peek : r.cover);
+      if (footGap(f, goal) < 0.04) goal = null;
+      aim = d.out && !goal;
+    }
+    var x = f.x, z = f.z;
+    if (goal && !pose.active) {
+      if (!search.reachable(root.position, goal)) abandon();
+      else {
+        var part = Math.min(1, FOOT_SPEED * dt / footGap(f, goal));
+        f.x += (goal.x - f.x) * part;
+        f.z += (goal.z - f.z) * part;
+        face = Math.atan2(x - goal.x, z - goal.z);
+        d.arrived = false;
+      }
+    }
+    f.vx = (f.x - x) / dt;
+    f.vz = (f.z - z) / dt;
+    f.v = Math.hypot(f.vx, f.vz);
+    root.rotation.y += clampDirect(angleDirect(face - root.rotation.y), -12 * dt, 12 * dt);
+    f.groundY = RC.car.groundHeight(f.x, f.z);
+    root.position.set(f.x, f.groundY, f.z);
+    if (!pose.active) f.gait.step(dt, f.x, f.groundY, f.z, root.rotation.y, RC.car.groundHeight);
+    pose.update(dt, !goal && (!aim || !!lean), lean);
+    var target = new THREE.Vector3(pp.x, RC.car.groundHeight(pp.x, pp.z) + 1.05, pp.z);
+    if (onFoot() && RC.player.body) target.y = RC.player.body.rig.spine.getWorldPosition(new THREE.Vector3()).y + 0.24;
+    weapon.update(dt, aim ? 'aim' : 'ready', aim ? target : null);
+    if (!searching && aim && pose.aimable && weapon.ready && time >= returnFireAt &&
+        Math.abs(angleDirect(face - root.rotation.y)) < 0.15) {
+      var origin = weapon.muzzle.getWorldPosition(new THREE.Vector3());
+      var point = onFoot() && RC.weapons.exposed(origin, root);
+      var nearby = RC.weapons.coverCandidates(origin, target, 4 + target.distanceTo(lastMuzzle));
+      if ((!onFoot() || point) && RC.crewCover.clear(origin, lastMuzzle, root, nearby) &&
+          RC.crewCover.clear(origin, point || target, root, nearby)) {
+        weapon.fire();
+        returnFireAt = time + RETURN_FIRE_EVERY;
+        RC.weapons.policeShot(origin, target.clone().setY(target.y - 1.05), root, point);
+        d.out = false;
+        d.hold = returnFireAt + 0.25;
+      } else if (lean) d.step = true;
+      else d.out = false;
+    }
+    return true;
+  }
+
+  // Dispatch shares a last sighting. A shot still needs a clear line
+  // from that particular officer's muzzle.
+  var lastSight = new THREE.Vector3(), searching = false, nextSight = 0;
+
+  function pursuitPoint(pp) {
+    if (!state.wanted || !onFoot() || RC.player.down || RC.arrest.active) {
+      searching = false;
+      nextSight = 0;
+      return lastSight.copy(pp);
+    }
+    if (time < nextSight) return lastSight;
+    nextSight = time + 0.16;
+    function sees(v) {
+      if (v.officerDown || Math.hypot(v.x - pp.x, v.z - pp.z) > 65) return false;
+      var root = v.onFoot ? v.root : v.mesh;
+      var eye = new THREE.Vector3(v.x, RC.car.groundHeight(v.x, v.z) + (v.onFoot ? 1.56 : 1.3), v.z);
+      if (v.pose && v.pose.active) v.pose.head(eye);
+      if (v === fireCruiser && fireOfficer && fireOfficer.visible) {
+        eye.copy(fireOfficer.position);
+        eye.y += 1.56;
+      }
+      return !!RC.weapons.exposed(eye, root);
+    }
+    searching = !footOfficers.some(sees) && !cruisers.some(function (v) {
+      return responding(v) && !(v.officerOut && v.officerOut.onFoot) && sees(v);
+    });
+    if (!searching) lastSight.copy(pp);
+    return lastSight;
+  }
+
   function updateReturnFire(dt, pp) {
-    var active = state.wanted > 0 && time < threatUntil;
-    var best = null;
-    if (active) {
-      var bestD = RETURN_FIRE_RANGE * RETURN_FIRE_RANGE;
-      for (var i = 0; i < cruisers.length; i++) {
-        var v = cruisers[i];
-        if (v.inbound || !responding(v)) continue;
-        /* nobody gets out of a car that still rolls */
-        if (v !== fireCruiser && Math.abs(v.speed) > 0.5) continue;
-        var dx = v.x - pp.x, dz = v.z - pp.z, d2 = dx * dx + dz * dz;
-        /* the officer already out keeps shooting unless another car is
-           clearly nearer */
-        if (v === fireCruiser) d2 *= 0.6;
-        if (d2 < bestD) { bestD = d2; best = v; }
-      }
-      for (var k = 0; k < footOfficers.length; k++) {
-        var f = footOfficers[k], gap = footGap(f, pp);
-        if (!f.officerDown && !f.arresting && !(f.balance && f.balance.owns) && gap * gap < bestD) { bestD = gap * gap; best = f; }
-      }
-    }
+    searched = checked = false;
     updateFallen(pp);
-    var walker = best && best.onFoot ? best : null;
-    var out = best && best.officerOut;
+    if (!threatActive()) lastMuzzle = null;
+    var active = state.wanted && threatActive();
+    if (active && lastMuzzle && !RC.player.down) {
+      cruisers.forEach(function (v) {
+        if (v.inbound || !responding(v) || v.officerOut || Math.abs(v.speed) > 0.5 ||
+            footGap(v, pp) > RETURN_FIRE_RANGE) return;
+        var h = v.mesh.rotation.y;
+        var side = (v.x - pp.x) * Math.cos(h) - (v.z - pp.z) * Math.sin(h) > 0 ? 1 : -1;
+        var at = { x: v.x + side * Math.cos(h) * 1.65, z: v.z - side * Math.sin(h) * 1.65 };
+        if (footBlocked(at.x, at.z)) return;
+        var f = addFootOfficer(at, h);
+        if (f) {
+          f.car = v;
+          v.officerOut = f;
+        }
+      });
+    }
     var cover = active ? null : coverCruiser(pp);
-    updateFireOfficer(cover || (walker || out ? null : best), pp, active || !!cover, dt);
-    updateFootOfficers(dt, pp, walker);
-    if (fireOfficer && firePistol) {
-      firePistol.userData.flash.visible =
-        fireOfficer.visible && time < fireFlashUntil;
-    }
-    if (walker && (walker.officerDown || (walker.balance && walker.balance.owns))) return;
-    if (out && !out.pistol.visible) return;
-    if (!active || !best || time < returnFireAt) return;
-    if (!RC.weapons || typeof RC.weapons.policeShot !== 'function') return;
-    returnFireAt = time + RETURN_FIRE_EVERY;
-    var gh = RC.car && typeof RC.car.groundHeight === 'function';
-    var subject = new THREE.Vector3(pp.x, gh ? RC.car.groundHeight(pp.x, pp.z) : 0, pp.z);
-    var origin;
-    var pistol = out ? out.pistol : walker ? walker.pistol :
-      fireOfficer && fireOfficer.visible ? firePistol : null;
-    if (pistol) {
-      /* from the visible muzzle */
-      origin = pistol.userData.flash.getWorldPosition(new THREE.Vector3());
-      if (out) out.flash = 0.12;
-      else fireFlashUntil = time + 0.12;
-    } else {
-      var ddx = pp.x - best.x, ddz = pp.z - best.z;
-      var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
-      origin = new THREE.Vector3(best.x + ddx / dl * 1.1,
-        (gh ? RC.car.groundHeight(best.x, best.z) : 0) + 1.3,
-        best.z + ddz / dl * 1.1);
-    }
-    RC.weapons.policeShot(origin, subject, best.mesh || best.root);
+    updateFireOfficer(cover, pp, !!cover, dt);
+    updateFootOfficers(dt, pp);
   }
 
   /* ---------------- officers who lost their cruiser ---------------- */
@@ -3502,6 +3624,7 @@ RC.police = (function () {
   function guarded(v) {
     if (v.officerDown || (cruisers.indexOf(v) < 0 && roadblocks.indexOf(v) < 0)) return false;
     var at = RC.arrest ? RC.arrest.officerOf(v) : null;
+    if (!at && v.officerOut && v.officerOut.onFoot) at = v.officerOut.root.position;
     if (!at && fireCruiser === v && fireOfficer.visible) at = fireOfficer.position;
     if (!at) return true;                       /* he is at the wheel */
     var pp = playerPos();
@@ -3517,7 +3640,7 @@ RC.police = (function () {
      still inside gets out to arrest him. */
   function contest(v) {
     if (!guarded(v)) return false;
-    if (state.wanted && !RC.arrest.active && !RC.player.down && !threatActive()) {
+    if (!v.officerOut && state.wanted && !RC.arrest.active && !RC.player.down && !threatActive()) {
       RC.arrest.start(v.mesh, v, releaseStop);
     }
     return true;
@@ -3558,7 +3681,10 @@ RC.police = (function () {
     delete ud.roadblock;
     releaseSignal();
     taken = v;
-    if (!v.officerDown) {
+    if (v.officerOut && v.officerOut.onFoot) {
+      v.officerOut.car = null;
+      delete v.officerOut;
+    } else if (!v.officerDown) {
       var h = v.mesh.rotation.y;
       addFootOfficer(out || { x: v.x - Math.cos(h) * 1.48, z: v.z + Math.sin(h) * 1.48 }, h);
     }
@@ -3593,6 +3719,7 @@ RC.police = (function () {
     scene.add(f.root);
     placeFoot(f, 0);
     footOfficers.push(f);
+    return f;
   }
 
   function dropFootOfficer(f, info) {
@@ -3600,6 +3727,8 @@ RC.police = (function () {
     if (i < 0) return;
     footOfficers.splice(i, 1);
     RC.pedestrians.balance.stop(f);
+    leaveCover(f);
+    if (f.car) { delete f.car.officerOut; f.car.officerDown = true; }
     f.officerDown = true;
     if (f.serviceWeapon) f.serviceWeapon.stop();
     f.root.remove(f.blob);
@@ -3684,6 +3813,9 @@ RC.police = (function () {
 
   function clearStreetShots() {
     streetShots.clear();
+    RC.policeCover.reset();
+    lastMuzzle = null;
+    hurtUntil = peekAt = 0;
     streetCursor = RC.crewThreats.latest;
   }
 
@@ -3692,6 +3824,10 @@ RC.police = (function () {
     if (streetCursor !== records.latest) {
       records.since(streetCursor).forEach(function (shot) {
         var root = shot.shooter;
+        if (root === RC.player) {
+          lastMuzzle = shot.from;
+          if (shot.victim && shot.victim.userData && shot.victim.userData.victimType === 'officer') hurtUntil = time + 1;
+        }
         if (root && root.userData && root.userData.crewId) {
           streetShots.set(root, { at: shot.from, until: time + 6 });
         }
@@ -3706,6 +3842,7 @@ RC.police = (function () {
   }
 
   function respondToCrew(f, dt) {
+    if ((f.defence || threatActive()) && defend(f, dt, searching ? lastSight : playerPos())) return true;
     if (!f.rig || !f.gait || (!streetShots.size && !f.response)) return false;
     var target = null, range = RETURN_FIRE_RANGE;
     // An officer already pursuing the player stays on that assignment.
@@ -3779,8 +3916,7 @@ RC.police = (function () {
     return true;
   }
 
-  function updateFootOfficers(dt, pp, shooter) {
-    if (footOfficers.length) buildDirectGrid();
+  function updateFootOfficers(dt, pp) {
     var st = RC.car && RC.car.state;
     for (var i = footOfficers.length - 1; i >= 0; i--) {
       var f = footOfficers[i], gap = footGap(f, pp);
@@ -3789,7 +3925,10 @@ RC.police = (function () {
         f.arresting = false;
         f.root.visible = true;
       }
-      if (gap > FOOT_KEEP || (!state.wanted && gap > FOOT_NEAR)) {
+      if (gap > FOOT_KEEP || (!state.wanted && gap > FOOT_NEAR) ||
+          (f.car && !threatActive() && (!state.wanted || gap > 35))) {
+        leaveCover(f);
+        if (f.car) delete f.car.officerOut;
         disposeOfficer(f.root);
         footOfficers.splice(i, 1);
         continue;
@@ -3802,7 +3941,8 @@ RC.police = (function () {
         RC.police.report('personHarm', { victim: 'officer', x: f.x, z: f.z });
         continue;
       }
-      if (f.melee) {             /* in a fight: melee.js moves him */
+      if (f.melee) {
+        leaveCover(f);             /* in a fight: melee.js moves him */
         f.melee(f, dt);
         f.pistol.userData.flash.visible = false;
         placeFoot(f, dt);
@@ -3814,6 +3954,7 @@ RC.police = (function () {
         balance.brush(f, sign * Math.sin(st.heading), sign * Math.cos(st.heading), Math.abs(st.speed));
       }
       if (balance.before(f, dt)) {
+        leaveCover(f);
         f.v = f.vx = f.vz = 0;
         f.pistol.userData.flash.visible = false;
         continue;
@@ -3831,8 +3972,8 @@ RC.police = (function () {
       }
       var face = Math.atan2(f.x - pp.x, f.z - pp.z), pace = 0;
       /* under his fire they hold off instead of running up one by one */
-      var room = gap - (threatActive() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
-      if (state.wanted > 0 && f !== shooter && room > 0) {
+      var room = gap - (searching ? 0.45 : threatActive() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
+      if (state.wanted > 0 && room > 0) {
         var yaw = footWay(f, pp);
         /* easing up near him, so running beside him stays smooth */
         if (yaw !== null) { face = yaw; pace = Math.min(FOOT_SPEED, playerSpeed() + room * 3); }
@@ -3847,16 +3988,7 @@ RC.police = (function () {
       f.vx = (f.x - previousX) / dt;
       f.vz = (f.z - previousZ) / dt;
       placeFoot(f, dt);
-      if (f === shooter && f.rig) {
-        f.rig.elbowL.rotation.x = f.rig.elbowR.rotation.x = 0;
-        f.rig.spine.rotation.x = -0.11;
-        f.rig.armL.rotation.x = 1.52;
-        f.rig.armL.rotation.z = 0.48;
-        f.rig.armR.rotation.x = 1.62;
-        f.rig.armR.rotation.z = -0.21;
-      }
       balance.after(f, dt);
-      f.pistol.userData.flash.visible = f === shooter && time < fireFlashUntil;
     }
   }
 
@@ -3954,6 +4086,9 @@ RC.police = (function () {
   }
 
   function reset() {
+    searching = false;
+    nextSight = 0;
+    lastSight.copy(playerPos() || new THREE.Vector3());
     releaseSignal();
     if (RC.arrest) RC.arrest.clear();
     clearCruisers();
@@ -3969,7 +4104,6 @@ RC.police = (function () {
     threatUntil = -Infinity;
     arrestHoldUntil = 0;
     returnFireAt = 0;
-    fireFlashUntil = 0;
     hideFireOfficer();
     clearFallen();
     clearFootOfficers();
@@ -3994,8 +4128,16 @@ RC.police = (function () {
     }
     var pp = playerPos();
     if (!pp) return;
+    // A pause in firing is not an opening while the pistol is still raised.
+    if (!friend() && lastMuzzle && state.wanted && !RC.player.down && RC.weapons.state.aiming) {
+      threatUntil = Math.max(threatUntil, time + 0.25);
+      var pistol = RC.player.heldPistol;
+      if (!searching && pistol) lastMuzzle = pistol.userData.muzzle.getWorldPosition(new THREE.Vector3());
+    }
     var away = !!friend();
     clearAbandoned(pp);
+    var actual = pp;
+    if (!away) pp = pursuitPoint(actual);
     sendBackup();
     if (!away) checkSpeeding(dt);
     leftCar = findLeftCar();
@@ -4010,11 +4152,11 @@ RC.police = (function () {
     checkLingering(dt, pp);
     updateRoadblocks(dt, pp);
     flashLights();
-    updateSiren(pp);
-    updateEscape(dt, pp);
-    if (away) checkFriendBusted(dt, pp);
+    updateSiren(actual);
+    updateEscape(dt, actual);
+    if (away) checkFriendBusted(dt, actual);
     else {
-      checkBusted(pp);
+      if (!searching) checkBusted(actual);
       watchStreetShots();
       updateReturnFire(dt, pp);
     }
@@ -4031,6 +4173,7 @@ RC.police = (function () {
     report: report,
     respawn: respawn,
     respondToCrew: respondToCrew,
+    leaveCover: leaveCover,
     wantedOf: wantedOf, forget: forget, mirrorRoadblocks: mirrorRoadblocks,
     stars: function () { return wantedOf(1); },
     threatActive: threatActive,
