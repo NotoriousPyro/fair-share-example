@@ -330,7 +330,7 @@ RC.app = (function () {
 
   /* Freeze the view at the point of death, even from a cockpit. */
   function die(position) {
-    if (state !== 'play') return false;
+    if (state !== 'play' && state !== 'busted') return false;
     if (RC.flight.active()) return RC.flight.destroy(RC.flight.craft);
     var ps = RC.player.state, cam = RC.camera.camera;
     ps.pos.copy(position);
@@ -354,7 +354,7 @@ RC.app = (function () {
       RC.intro.stop();
     }
     var respawning = state === 'busted' || state === 'dead';
-    if (respawning && s !== state) {
+    if (respawning && s !== state && s !== 'dead') {
       RC.hud.hideBusted();
       if (state === 'dead') {
         RC.flight.recover();
@@ -647,6 +647,7 @@ RC.app = (function () {
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
     } else if (state === 'passed' || state === 'busted') {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
+      if (state === 'dead') return;
       RC.camera.update(dt, RC.car.state);
       RC.traffic.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
