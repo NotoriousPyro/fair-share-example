@@ -2297,6 +2297,26 @@ RC.weapons = (function () {
     found: function (kind) { return !!found[kind]; },
     grantAll: grantAll,
     registerInventoryItem: registerInventoryItem,
+    /* for a LAN game (lan/state.js): seconds each spot stays taken */
+    spots: function () {
+      if (!pickupsBuilt || !stands.length) return [];
+      return pickups.map(function (p) { return p.active ? 0 : p.timer; })
+        .concat(stands.map(function (s) { return Math.max(0, s.wait || 0); }));
+    },
+    takeSpots: function (left) {
+      if (!pickupsBuilt || !stands.length || left.length !== pickups.length + stands.length) return;
+      left.forEach(function (wait, i) {
+        var p = pickups[i], s = stands[i - pickups.length];
+        if (wait <= 0) return;
+        if (p && p.active) {
+          p.active = p.mesh.visible = false;
+          p.timer = wait;
+        } else if (s && !(s.wait > 0)) {
+          s.wait = wait;
+          s.mesh.visible = false;
+        }
+      });
+    },
     /* where one of the heavy ones lies, once it is set out */
     stand: function (kind) {
       var s = stands.filter(function (o) { return o.kind === kind; })[0];

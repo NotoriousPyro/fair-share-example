@@ -145,10 +145,26 @@ RC.save = (function () {
     return data;
   }
 
+  /* A guest in another's town: nothing he does there is kept, but how he
+     likes the game set is his own wherever he plays. */
+  var SETTINGS = ['muted', 'showFPS', 'fpsOnByDefault', 'cameraMode', 'aimView', 'controlsSeen'];
+  var held = false;
+  function release() {
+    if (!held) return;
+    held = false;
+    try { absorb(JSON.parse(window.localStorage.getItem(KEY)) || defaults); }
+    catch (e) { absorb(defaults); }
+  }
+
   function save() {
     if (!data) return;
     try {
-      window.localStorage.setItem(KEY, JSON.stringify(data));
+      var out = data;
+      if (held) {
+        out = JSON.parse(window.localStorage.getItem(KEY)) || {};
+        SETTINGS.forEach(function (k) { out[k] = data[k]; });
+      }
+      window.localStorage.setItem(KEY, JSON.stringify(out));
     } catch (e) {
       /* ignore */
     }
@@ -287,6 +303,9 @@ RC.save = (function () {
     defaults: defaults,
     load: load,
     save: save,
+    hold: function () { load(); save(); held = true; },
+    release: release,
+    held: function () { return held; },
     hasProgress: hasProgress,
     missionReward: missionReward,
     markIntroSeen: markIntroSeen,
