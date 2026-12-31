@@ -303,9 +303,39 @@ RC.camera = (function () {
   }
   /* Across a doorway the posts would press the camera into his neck: swing
      it to the nearest side that has room, the one it is on first. */
+  /* Out of doors with a house wall close behind him, the camera would be
+     squeezed onto the ledge over the door: it stands aside to where there is
+     room, the side it is on unless the other is much nearer. He walks on the
+     way the view was left, and once clear of the wall it is behind him again. */
+  var WALL_ROOM = 2.2;
+  function besideWall(pos) {
+    if (indoors() || !RC.homes) return 0;
+    /* at a front door: the doorway is a gap in the walls, and the trim juts
+       out, so it also has to stay well in front of the house */
+    var front = RC.homes.action(pos) ? RC.homes.fromFront(pos.x, pos.z) : null;
+    function room(off) {
+      var x = Math.sin(camAngle + off), z = Math.cos(camAngle + off);
+      if (front !== null) {
+        var out = (RC.homes.fromFront(pos.x + x * 0.05, pos.z + z * 0.05) - front) / 0.05;
+        if (front + out * WALL_ROOM < 0.8) return 0;
+      }
+      return RC.homes.cameraRoom(pos, x, z, WALL_ROOM);
+    }
+    if (room(0) >= WALL_ROOM) return 0;
+    function nearest(side) {
+      for (var off = 0.1; off <= Math.PI; off += 0.1) {
+        if (room(side * off) >= WALL_ROOM) return off;
+      }
+      return Infinity;
+    }
+    var side = doorSwing < 0 ? -1 : 1, here = nearest(side), there = nearest(-side);
+    if (there < here - 0.5) { side = -side; here = there; }
+    return here === Infinity ? 0 : side * here;
+  }
   function besideDoor(pos, dt) {
     var want = 0;
-    if (inDoorway() > 0) {
+    if (inDoorway() === 0) want = besideWall(pos);
+    else {
       var side = doorSwing < 0 ? -1 : 1, best = 0;
       for (var i = 0; i <= 24; i++) {
         var off = (i % 2 ? side : -side) * Math.ceil(i / 2) * 0.13;
