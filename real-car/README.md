@@ -6,4 +6,10 @@ A browser car game that looks as realistic as you can get it, like a real car on
 
 Double-click **index.html** — it opens in any browser, on a phone or a computer. No login, no server, nothing to install. Your progress is saved in the browser on this device.
 
+## Test it
+
+    node --test real-car/test/*.test.js
+
+Run it from the top of the repository, with Node 22 or newer. The browser test needs Chrome or Chromium and is left out where there is none.
+
 (The game is being built on this branch; this README is its home.)
