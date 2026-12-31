@@ -187,16 +187,6 @@ RC.camera = (function () {
     else lookPitch -= (lookPitch > 0 ? 1 : -1) * step;
   }
 
-  /* world-space offset of a car-local point (x, y, z) at heading h */
-  function localToWorld(px, py, pz, h, out) {
-    out.x = px * Math.cos(h) + pz * Math.sin(h);
-    out.y = py;
-    out.z = -px * Math.sin(h) + pz * Math.cos(h);
-    return out;
-  }
-
-  var tmp = { x: 0, y: 0, z: 0 };
-
   function angleDiff(a, b) {
     var d = a - b;
     while (d > Math.PI) d -= 2 * Math.PI;
@@ -503,17 +493,13 @@ RC.camera = (function () {
   }
 
   function cockpitTarget(carState, outPos, outLook) {
-    var h = carState.heading;
     var eye = tuning.cockpitEye;
-    localToWorld(eye.x, eye.y, eye.z, h, tmp);
-    outPos.set(carState.pos.x + tmp.x, carState.pos.y + tmp.y, carState.pos.z + tmp.z);
-    var yaw = h - lookYaw;                 /* look right = heading decreases */
+    var cabin = new THREE.Euler(carState.bodyPitch || 0, carState.heading, carState.bodyRoll || 0, 'YXZ');
+    outPos.set(eye.x, eye.y, eye.z).applyEuler(cabin).add(carState.pos);
+    camera.up.applyEuler(cabin);
     var cp = Math.cos(lookPitch);
-    outLook.set(
-      outPos.x - Math.sin(yaw) * cp * 10,
-      outPos.y + Math.sin(lookPitch) * 10,
-      outPos.z - Math.cos(yaw) * cp * 10
-    );
+    outLook.set(Math.sin(lookYaw) * cp, Math.sin(lookPitch), -Math.cos(lookYaw) * cp)
+      .applyEuler(cabin).multiplyScalar(10).add(outPos);
   }
 
   function placeChase(carState, outPos) {
@@ -595,6 +581,7 @@ RC.camera = (function () {
     if (!camera || !carState || !carState.pos) return;
     lookYaw = 0;
     lookPitch = 0;
+    camera.up.set(0, 1, 0);
     var p = new THREE.Vector3();
     var l = new THREE.Vector3();
     if (carState.aim) {
@@ -646,6 +633,7 @@ RC.camera = (function () {
       lookYaw = 0;
       lookPitch = aimPitch;
     }
+    camera.up.set(0, 1, 0);
     var p = new THREE.Vector3();
     var l = new THREE.Vector3();
     if (mode === 'cockpit' && !aiming) {
