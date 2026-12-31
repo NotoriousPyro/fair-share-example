@@ -318,7 +318,7 @@
     tube(g, [[0, 1.4, 5.3], [0, 0.95, 5.85], [0, 0.98, 6.05]], 0.025, metal);   /* tail guard */
 
     /* main rotor */
-    var rotor = new THREE.Group();
+    var blades = [], rotor = new THREE.Group();
     rotor.position.set(0, 2.98, 0);
     g.add(rotor);
     var blade = mat('#23262b', 0.5, 0.35);
@@ -330,16 +330,20 @@
       arm.rotation.y = i * Math.PI * 2 / 3 + 0.5;
       rotor.add(arm);
       box(arm, 0.5, 0.06, 0.12, metal, 0.36, 0, 0);
-      box(arm, ROTOR - 0.9, 0.03, 0.24, blade, 0.6 + (ROTOR - 0.9) / 2, 0, 0).rotation.x = 0.07;
-      box(arm, 0.3, 0.032, 0.242, tip, ROTOR - 0.15, 0, 0).rotation.x = 0.07;
+      var panel = box(arm, ROTOR - 0.9, 0.03, 0.24, blade, 0.6 + (ROTOR - 0.9) / 2, 0, 0);
+      var cap = box(arm, 0.3, 0.032, 0.242, tip, ROTOR - 0.15, 0, 0);
+      panel.rotation.x = cap.rotation.x = 0.07;
+      blades.push({ panel: panel, tip: cap, angle: arm.rotation.y, sign: 1,
+        tail: false, start: 0.6, end: ROTOR - 0.3, full: ROTOR });
     }
     var tailRotor = new THREE.Group();
     tailRotor.position.set(-0.22, 1.58, 5.6);
     g.add(tailRotor);
     mesh(tailRotor, new THREE.CylinderGeometry(0.07, 0.07, 0.14, 12), metal).rotation.z = Math.PI / 2;
     [-1, 1].forEach(function (s) {
-      box(tailRotor, 0.02, 0.85, 0.13, blade, 0, s * 0.46, 0);
-      box(tailRotor, 0.022, 0.13, 0.132, tip, 0, s * 0.83, 0);
+      blades.push({ panel: box(tailRotor, 0.02, 0.85, 0.13, blade, 0, s * 0.46, 0),
+        tip: box(tailRotor, 0.022, 0.13, 0.132, tip, 0, s * 0.83, 0),
+        angle: s < 0 ? Math.PI : 0, sign: s, tail: true, start: 0.035, end: 0.885, full: 0.895 });
     });
     box(g, 0.2, 0.09, 0.09, metal, -0.13, 1.58, 5.6);
 
@@ -405,8 +409,11 @@
       g.add(pool);                            /* placed in world terms below */
     }
 
-    weld(rotor, []);
-    weld(tailRotor, []);
+    var moving = [];
+    blades.forEach(function (b) { moving.push(b.panel, b.tip); });
+    weld(rotor, moving);
+    weld(tailRotor, moving);
+    var strike = RC.rotorStrike && RC.rotorStrike.create(g, blades, rotor, tailRotor);
     weld(g, [g.children[0], blur, tailBlur].concat(beam ? [pool] : [])
       .concat(meshesIn(rotor), meshesIn(tailRotor), meshesIn(head)));
 
@@ -433,9 +440,15 @@
       speed += Math.max(-dt / 14, Math.min(dt / 8, power - speed));
       rotor.rotation.y += speed * FULL * dt;
       tailRotor.rotation.x += speed * FULL * 4.3 * dt;
+      if (strike) strike.update(dt, speed * FULL);
       /* the eye loses the blades: a faint disc takes over */
       var smear = Math.max(0, Math.min(1, (speed - 0.35) / 0.45));
-      blur.visible = tailBlur.visible = smear > 0;
+      blur.visible = smear > 0 && (!strike || strike.damage.lift > 0);
+      tailBlur.visible = smear > 0 && (!strike || strike.damage.yaw > 0);
+      if (strike) {
+        blur.scale.setScalar(Math.sqrt(strike.damage.lift));
+        tailBlur.scale.setScalar(Math.sqrt(strike.damage.yaw));
+      }
       blur.material.opacity = 0.16 * smear;
       tailBlur.material.opacity = 0.22 * smear;
       var night = !!state.night;
@@ -519,6 +532,10 @@
     g.userData.mount = { door: { x: -1.6, y: 0, z: -0.8 }, seat: seat };
     g.userData.cockpit = { eye: { x: seat.x, y: 1.74, z: -0.85 }, look: { x: seat.x, y: 1.45, z: -6 } };
     g.userData.camera = { distance: 13, height: 4.2, lookHeight: 1.8 };
+    if (strike) {
+      g.userData.rotorDamage = strike.damage;
+      g.userData.resetRotors = function () { speed = 0; strike.reset(); };
+    }
     g.userData.update = update;
     g.userData.stopSound = stopSound;
     return g;
