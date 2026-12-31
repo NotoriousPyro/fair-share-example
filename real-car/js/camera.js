@@ -19,6 +19,9 @@
  * around the vehicle's middle and the car stays centred. The look point
  * is eased as an offset from the car rather than in world space, so the
  * aim cannot trail behind at speed — the pitch holds at any speed.
+ * On foot the orbit is free: dragging turns it all the way round, it stays
+ * where it is left, and it only trails a little when he walks to a side.
+ *
  * Look-around: dragging on the canvas (mouse or touch) orbits the
  * camera around the car — drag right looks right — up to
  * lookAroundLimit radians per side and +/-0.55 rad pitch; when the drag
@@ -59,6 +62,9 @@ RC.camera = (function () {
   var LOCK_JUMP = 500;      /* px in one event of a captured mouse: not a hand */
   var LEAD = 2.5;           /* m forward lead of the chase look target */
   var POS_EASE = 4.5;       /* chase orbit-angle easing rate (was position) */
+  var TRAIL_WAIT = 600;     /* ms the view rests before it trails again */
+  var FOOT_EASE = 14;       /* the same behind a walking player */
+  var FOOT_MIN_DIST = 0.8;  /* m, how close a wall may push it to him */
   var LOOK_EASE = 6;        /* chase look-offset easing rate (car-relative) */
   var MIN_DIST = 2.6;       /* m, never pull the camera inside the car body */
   var CLOSE_DIST = 0.3;     /* m, backed against a wall: up over the car instead */
@@ -93,11 +99,15 @@ RC.camera = (function () {
                                easing the offset (not the world point) keeps
                                the aim from trailing behind at speed */
   var camAngle = null;      /* smoothed chase orbit angle, world radians */
+  var footYaw = null;       /* on foot: the way the player left the view,
+                               whichever way the figure faces */
   var curDist = 0;          /* smoothed horizontal chase distance (pull-in) */
   var raycaster = null;
   var rayCandidates = null;
   var houseCandidates = null; /* those of them that belong to a building */
   var houseMaterials = null;
+  var nearVehicles = [];    /* cars around a walking player */
+  var overCar = 0;          /* 0..1: how far the view is up over a car in the way */
   var houseBlocks = false;  /* a house, and nothing else, limits the last clearDistance */
   var candidateTimer = 0;
   var vehicleRay = null;
@@ -136,6 +146,24 @@ RC.camera = (function () {
     var canvas = RC.core.renderer ? RC.core.renderer.domElement : null;
     if (canvas) {
       canvas.style.touchAction = 'none';
+      /* before anybody else hears of the press: the one that takes the
+         mouse is not also a punch or a shot */
+      window.addEventListener('pointerdown', function (e) {
+        takingPress = false;
+        if (e.target === canvas && e.pointerType === 'mouse' &&
+            (e.button === 0 || e.button === 2)) takeMouse(canvas, e.button === 0);
+      }, true);
+      window.addEventListener('blur', releaseMouse);
+      document.addEventListener('pointerlockchange', function () {
+        if (document.pointerLockElement === canvas) {
+          lockRefused = false;
+          watchMouse(canvas);
+        } else mouseKept = false;
+      });
+      document.addEventListener('pointerlockerror', function () {
+        lockRefused = true;
+        mouseKept = false;
+      });
       canvas.addEventListener('pointerdown', function (e) {
         dragging = true;
         lastX = e.clientX;
@@ -153,7 +181,9 @@ RC.camera = (function () {
       var dy = locked ? e.movementY : e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      if (locked && (!aiming || Math.abs(dx) > LOCK_JUMP || Math.abs(dy) > LOCK_JUMP)) return;
+      if (locked && ((!aiming && !onFoot()) ||
+          Math.abs(dx) > LOCK_JUMP || Math.abs(dy) > LOCK_JUMP)) return;
+      if (dx || dy) lookedAt = performance.now();
       if (aiming) {
         /* aiming: the drag turns the aim itself (look right = yaw
            decreases, the cockpit convention) and it holds there — no
@@ -162,13 +192,57 @@ RC.camera = (function () {
         aimPitch = clamp(aimPitch - dy * PITCH_SENS, -PITCH_LIMIT, PITCH_LIMIT);
         return;
       }
-      lookYaw = clamp(lookYaw + dx * YAW_SENS, -tuning.lookAroundLimit, tuning.lookAroundLimit);
+      if (onFoot() && footYaw !== null) footYaw -= dx * YAW_SENS;   /* all the way round */
+      else lookYaw = clamp(lookYaw + dx * YAW_SENS, -tuning.lookAroundLimit, tuning.lookAroundLimit);
       lookPitch = clamp(lookPitch - dy * PITCH_SENS, -PITCH_LIMIT, PITCH_LIMIT);
     });
     window.addEventListener('pointerup', function () { dragging = false; });
     window.addEventListener('pointercancel', function () { dragging = false; });
 
     api.camera = camera;
+  }
+
+  /* On foot a click in the view takes the mouse: it then looks around
+     without a button held. Escape, a menu or panel, the car and a lost
+     window give it back; where the browser refuses, dragging still looks. */
+  var mouseKept = false, takingPress = false, lockRefused = false, watching = false;
+  var lookedAt = 0;        /* when the mouse or a finger last turned the view */
+  var PANELS = '.overlay, .dealership-choice, #garage-panel, dialog[open]';
+
+  function mayHoldMouse() {
+    if (!onFoot() || !RC.app || RC.app.getState() !== 'play') return false;
+    var panels = document.querySelectorAll(PANELS);
+    for (var i = 0; i < panels.length; i++) {
+      if (panels[i].getClientRects().length &&
+          getComputedStyle(panels[i]).visibility !== 'hidden') return false;
+    }
+    return true;
+  }
+
+  function takeMouse(canvas, primary) {
+    if (!canvas.requestPointerLock || document.pointerLockElement === canvas ||
+        !mayHoldMouse()) return;
+    mouseKept = true;
+    takingPress = primary && !lockRefused;
+    try {
+      var asked = canvas.requestPointerLock();
+      if (asked && asked.catch) asked.catch(function () {});
+    } catch (e) { mouseKept = false; lockRefused = true; }
+  }
+
+  function releaseMouse() {
+    mouseKept = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  function watchMouse(canvas) {
+    if (watching) return;
+    watching = true;
+    (function watch() {
+      if (document.pointerLockElement !== canvas) { watching = false; return; }
+      if (!mayHoldMouse()) releaseMouse();
+      requestAnimationFrame(watch);
+    })();
   }
 
   function setMode(m) {
@@ -179,7 +253,7 @@ RC.camera = (function () {
   function getMode() { return mode; }
 
   function recenter(dt) {
-    if (dragging) return;
+    if (dragging || onFoot()) return;   /* on foot it stays where it was left */
     var step = tuning.recenterSpeed * dt;
     if (Math.abs(lookYaw) <= step) lookYaw = 0;
     else lookYaw -= (lookYaw > 0 ? 1 : -1) * step;
@@ -258,6 +332,7 @@ RC.camera = (function () {
     rayCandidates = [];
     houseCandidates = [];
     houseMaterials = [];
+    nearVehicles = [];
     var scene = RC.core && RC.core.scene;
     if (!scene) return;
     var carMesh = RC.car && RC.car.mesh;
@@ -265,6 +340,8 @@ RC.camera = (function () {
     var ps = RC.player && RC.player.state;
     var ridden = ps && ps.mode === 'driving' && ps.car && ps.car.mesh;
     var foot = onFoot();
+    /* his own car carries no measured size */
+    if (foot && carMesh && carMesh.visible) nearVehicles.push(carMesh);
     /* Taken parked cars leave a hidden static copy at the curb. */
     scene.traverseVisible(function (o) {
       if (!o.isMesh) return;
@@ -299,6 +376,15 @@ RC.camera = (function () {
         }
       }
       if (dx * dx + dz * dz > reach * reach) return;
+      if (foot) {
+        for (var v = o; v && v !== carMesh; v = v.parent) {
+          var s = v.userData.size;
+          if (s && s.x > 1.4 && s.x < 3 && s.z >= 3 && s.height > 0.9 && s.height < 3.2) {
+            if (nearVehicles.indexOf(v) < 0) nearVehicles.push(v);
+            break;
+          }
+        }
+      }
       for (var p = o; p; p = p.parent) {
         if (p === carMesh || p === ridden || p.userData.ownPlayer) return;
         if (foot && p.userData.weaponTarget === 'person') return;
@@ -383,7 +469,7 @@ RC.camera = (function () {
     if (vehicleDistance < hitDistance) hitDistance = vehicleDistance;
     if (hitDistance >= fullLen) return d;
     /* hit at ray distance r sits at horizontal distance r * d / fullLen */
-    return Math.max(MIN_DIST, hitDistance * d / fullLen - PULL_MARGIN);
+    return Math.max(onFoot() ? FOOT_MIN_DIST : MIN_DIST, hitDistance * d / fullLen - PULL_MARGIN);
   }
 
   /* Driving: the largest distance at this orbit angle from which nothing
@@ -464,6 +550,44 @@ RC.camera = (function () {
     return d;
   }
 
+  /* A car between a walking player and the camera would hide him up to the
+     head: then the view goes up and closer, until it looks over the roof
+     at his legs. */
+  var OVER_RISE = 3.4, OVER_CLOSER = 0.55;
+
+  function carInSight(pos, t) {
+    if (!vehicleRay) {
+      vehicleRay = new THREE.Ray();
+      vehicleInverse = new THREE.Matrix4();
+      vehicleBox = new THREE.Box3();
+      vehicleHit = new THREE.Vector3();
+    }
+    var a = camAngle + doorSwing, d = curDist * (1 - OVER_CLOSER * t);
+    var from = new THREE.Vector3(pos.x, pos.y + 0.55, pos.z);
+    var way = new THREE.Vector3(Math.sin(a) * d, chaseHeight() + OVER_RISE * t - 0.55, Math.cos(a) * d);
+    var len = way.length();
+    way.divideScalar(len);
+    return nearVehicles.some(function (v) {
+      var size = v.userData.size || { x: 1.8, z: 4.5, height: 1.45 };
+      vehicleInverse.copy(v.matrixWorld).invert();
+      vehicleRay.origin.copy(from);
+      vehicleRay.direction.copy(way);
+      vehicleRay.applyMatrix4(vehicleInverse);
+      /* the body narrows towards the roof, and the ends are low */
+      vehicleBox.min.set(-size.x * 0.45, 0, -size.z * 0.42);
+      vehicleBox.max.set(size.x * 0.45, size.height, size.z * 0.42);
+      var hit = vehicleRay.intersectBox(vehicleBox, vehicleHit);
+      return !!hit && hit.applyMatrix4(v.matrixWorld).distanceTo(from) < len;
+    });
+  }
+
+  function lookOverCars(pos, dt) {
+    var want = 0;
+    if (!onFoot() || indoors()) { overCar = 0; return; }
+    while (want < 1 && carInSight(pos, want)) want += 0.125;
+    overCar += (want - overCar) * (1 - Math.exp(-dt * (want > overCar ? 8 : 3)));
+  }
+
   function chaseLookTarget(carState, outLook) {
     /* Lead along the ORBIT angle, not the car heading: the look point then
        stays on the camera-to-car ray, so dragging orbits the view around
@@ -472,6 +596,7 @@ RC.camera = (function () {
     var lead = LEAD * Math.max(0, Math.cos(lookYaw));
     /* squeezed against a wall indoors: aim at him, not past him */
     if (indoors()) lead *= clamp((curDist - 0.6) / 1.5, 0, 1);
+    lead *= 1 - overCar;
     outLook.set(
       carState.pos.x - Math.sin(a) * lead,
       carState.pos.y + 1.0 + lookPitch * 6,
@@ -485,12 +610,20 @@ RC.camera = (function () {
      direction turns right; only the angle is eased, never the distance,
      so turning cannot pump the camera forward and backward. */
   function chasePosition(carState, dt, outPos) {
-    var target = carState.heading - lookYaw;
+    if (!onFoot()) footYaw = null;
+    else if (footYaw === null) {
+      /* just out of the car: the view stays as it was */
+      footYaw = camAngle === null ? carState.heading : camAngle;
+      lookYaw = lookPitch = 0;
+    }
+    var target = footYaw === null ? carState.heading - lookYaw : footYaw;
     if (camAngle === null) {
       camAngle = target;
       curDist = chaseDistance();
     }
-    camAngle += angleDiff(target, camAngle) * (1 - Math.exp(-dt * POS_EASE));
+    /* on foot it answers the hand at once; a car is followed softly */
+    var follow = footYaw === null ? POS_EASE : FOOT_EASE;
+    camAngle += angleDiff(target, camAngle) * (1 - Math.exp(-dt * follow));
     refreshCandidates(carState.pos, dt);
     var driving = !onFoot();
     var clear = driving ? clearDistance(carState, camAngle) : 0;
@@ -516,6 +649,7 @@ RC.camera = (function () {
     if (inHouse) curDist = Math.min(curDist, clear + PULL_MARGIN * 0.6);
     if (driving) curDist = Math.max(curDist, from - PULL_IN_SPEED * dt);
     if (indoors()) curDist = Math.min(curDist, want);   /* never behind a wall */
+    lookOverCars(carState.pos, dt);
     placeChase(carState, outPos);
   }
 
@@ -542,10 +676,11 @@ RC.camera = (function () {
   }
 
   function placeChase(carState, outPos) {
+    var d = curDist * (1 - OVER_CLOSER * overCar);
     outPos.set(
-      carState.pos.x + Math.sin(camAngle + doorSwing) * curDist,
-      carState.pos.y + chaseHeight(),
-      carState.pos.z + Math.cos(camAngle + doorSwing) * curDist
+      carState.pos.x + Math.sin(camAngle + doorSwing) * d,
+      carState.pos.y + chaseHeight() + OVER_RISE * overCar,
+      carState.pos.z + Math.cos(camAngle + doorSwing) * d
     );
   }
 
@@ -616,10 +751,21 @@ RC.camera = (function () {
     }
   }
 
+  /* Walking to one side, the view comes round after him by this much,
+     unless the player is turning it themselves. */
+  function trail(angle) {
+    if (!dragging && footYaw !== null && performance.now() - lookedAt > TRAIL_WAIT) {
+      footYaw += angle;
+    }
+  }
+
   function snap(carState) {
     if (!camera || !carState || !carState.pos) return;
     lookYaw = 0;
     lookPitch = 0;
+    footYaw = null;
+    camAngle = null;
+    overCar = 0;
     camera.up.set(0, 1, 0);
     var p = new THREE.Vector3();
     var l = new THREE.Vector3();
@@ -669,6 +815,7 @@ RC.camera = (function () {
       /* the chase view waits behind the aim: letting go does not swing the
          view, and aiming again starts where he looks */
       camAngle = aimYaw;
+      if (onFoot()) footYaw = aimYaw;
       lookYaw = 0;
       lookPitch = aimPitch;
     }
@@ -716,13 +863,17 @@ RC.camera = (function () {
 
   function look_() {
     return { yaw: lookYaw, pitch: lookPitch, dragging: dragging, mode: mode,
-      aiming: aiming, worldYaw: aiming ? aimYaw : camAngle };
+      aiming: aiming, worldYaw: aiming ? aimYaw : camAngle,
+      moveYaw: footYaw === null ? camAngle : footYaw };
   }
 
   var api = {
     init: init,
     update: update,
     snap: snap,
+    trail: trail,
+    keepsMouse: function () { return mouseKept; },
+    takingPress: function () { return takingPress; },
     setMode: setMode,
     getMode: getMode,
     look: look_,

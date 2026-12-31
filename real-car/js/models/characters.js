@@ -385,10 +385,9 @@ RC.models.characters = (function () {
       sole: { height: 0.05 * H, heel: heel - z, ball: toe + 0.28 * (heel - toe) - z } };
   }
 
-  /* The skin of the figure: which bones hold each corner, and how much. */
-  function weigh(geo, body) {
-    var pos = geo.getAttribute('position'), band = 0.05 * body.H;
-    var skinIndex = [], skinWeight = [], child = [-1, 5, 6, 7, 8];
+  /* How much of each corner the arm holds. */
+  function armShares(pos, body) {
+    var shares = new Float32Array(pos.count);
     for (var i = 0; i < pos.count; i++) {
       var x = pos.getX(i), y = pos.getY(i), out = Math.abs(x);
       var arm = x < 0 ? body.left : body.right, pit = arm[arm.length - 1];
@@ -396,6 +395,50 @@ RC.models.characters = (function () {
       var edge = at(arm, y, 'split') + 0.012 * above, soft = 0.004 + 0.034 * above;
       var wArm = y < arm[0].y - 0.04 ? 0 : smoothstep(edge - soft, edge + soft, out);
       if (body.apart && y < pit.y - 0.01) wArm = body.onArm[i];
+      shares[i] = wArm;
+    }
+    return shares;
+  }
+
+  /* Round the shoulder and under the arm neighbouring corners go wholly to
+     the arm or wholly to the trunk, so a punching arm folded the uniform
+     shirt into the flank. Even the shares out over the surface there,
+     corners at the same place counting as one. */
+  function easeShoulders(geo, body, shares) {
+    var pos = geo.getAttribute('position'), ix = geo.getIndex().array;
+    var same = {}, weld = [], near = [], sum = [], n = [], value = [], i, t, k;
+    for (i = 0; i < pos.count; i++) {
+      var key = pos.getX(i).toFixed(4) + ',' + pos.getY(i).toFixed(4) + ',' + pos.getZ(i).toFixed(4);
+      if (same[key] === undefined) {
+        same[key] = value.length;
+        value.push(shares[i]);
+        var arm = pos.getX(i) < 0 ? body.left : body.right, pit = arm[arm.length - 1];
+        near.push(pos.getY(i) > pit.y - 0.14 && pos.getY(i) < arm.shoulder.y + 0.1 &&
+          Math.abs(Math.abs(pos.getX(i)) - arm.shoulder.x) < 0.11);
+      }
+      weld.push(same[key]);
+    }
+    for (var pass = 0; pass < 12; pass++) {
+      for (i = 0; i < value.length; i++) sum[i] = n[i] = 0;
+      for (t = 0; t < ix.length; t += 3) {
+        for (k = 0; k < 3; k++) {
+          var a = weld[ix[t + k]], b = weld[ix[t + (k + 1) % 3]];
+          sum[a] += value[b]; n[a]++;
+          sum[b] += value[a]; n[b]++;
+        }
+      }
+      for (i = 0; i < value.length; i++) if (near[i] && n[i]) value[i] = sum[i] / n[i];
+    }
+    for (i = 0; i < pos.count; i++) shares[i] = value[weld[i]];
+  }
+
+  /* The skin of the figure: which bones hold each corner, and how much. */
+  function weigh(geo, body, shares) {
+    var pos = geo.getAttribute('position'), band = 0.05 * body.H;
+    var skinIndex = [], skinWeight = [], child = [-1, 5, 6, 7, 8];
+    for (var i = 0; i < pos.count; i++) {
+      var x = pos.getX(i), y = pos.getY(i);
+      var arm = x < 0 ? body.left : body.right, wArm = shares[i];
       var wLeg = smoothstep(body.hipY + band, body.hipY - band, y) * (1 - wArm);
       var side = smoothstep(-0.04, 0.04, x);
       var knee = smoothstep(body.kneeY + band, body.kneeY - band, y);
@@ -595,7 +638,9 @@ RC.models.characters = (function () {
       body = measure(geo);
       if (!body) return null;
       if (name === 'driver') tuckSleeves(geo);
-      weigh(geo, body);
+      var shares = armShares(geo.getAttribute('position'), body);
+      if (name === 'pedestrian-officer') easeShoulders(geo, body, shares);
+      weigh(geo, body, shares);
       bodies[key] = body;
     } else if (name === 'driver') tuckSleeves(geo);
     function bone(boneName, x, y, z, parent) {
