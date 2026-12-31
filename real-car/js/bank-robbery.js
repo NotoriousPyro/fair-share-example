@@ -268,6 +268,12 @@ RC.bankRobbery = (function () {
     hintEl = say(hintEl, 'burglary-msg', doing.join('\n'));
     bagEl = say(bagEl, 'bag-msg', amount ?
       'Bag: $' + amount + (RC.police.state.wanted ? ' - lose the police to keep it' : '') : '');
+    /* under the mission line, wherever this screen has that */
+    var line = amount && document.querySelector && document.querySelector('.objective');
+    if (line && bagEl) {
+      var box = line.getBoundingClientRect();
+      bagEl.style.top = box.height ? Math.round(box.bottom + 6 + bagEl.offsetHeight / 2) + 'px' : '';
+    }
   }
 
   function update(dt) {
