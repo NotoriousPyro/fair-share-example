@@ -253,7 +253,7 @@ RC.models.characters = (function () {
 
   /* ---- walk rig ----
    * A packed figure is one mesh, so cutting it into limbs would tear it.
-   * It is skinned instead: bones at the hips, knees, shoulders and elbows,
+   * It is skinned instead: bones at the hips, knees, ankles, shoulders and elbows,
    * with weights that blend over a band around each joint. Where the arms
    * are is measured on the body itself: level slices through the mesh show
    * the gap between arm and trunk. All measures are cached per figure. */
@@ -365,7 +365,24 @@ RC.models.characters = (function () {
       arm.elbowY = arm.shoulder.y - 0.17 * H;
       arm.palmY = arm[0].y + 0.10;
     });
+    body.feet = [measureFoot(pos, -1, minY, H), measureFoot(pos, 1, minY, H)];
     return body;
+  }
+
+  /* The ankle (x, y, z), and heel and ball of the sole seen from there. */
+  function measureFoot(pos, side, minY, H) {
+    var x = 0, z = 0, n = 0, toe = Infinity, heel = -Infinity;
+    for (var i = 0; i < pos.count; i++) {
+      var up = (pos.getY(i) - minY) / H;
+      if (pos.getX(i) * side <= 0 || up > 0.075) continue;
+      if (up > 0.045) { x += pos.getX(i); z += pos.getZ(i); n++; }
+      if (up < 0.03) { toe = Math.min(toe, pos.getZ(i)); heel = Math.max(heel, pos.getZ(i)); }
+    }
+    x = n ? x / n : side * 0.1;
+    z = n ? z / n : 0.03;
+    if (!(heel > toe)) { toe = z - 0.16; heel = z + 0.06; }
+    return { x: x, y: minY + 0.05 * H, z: z,
+      sole: { height: 0.05 * H, heel: heel - z, ball: toe + 0.28 * (heel - toe) - z } };
   }
 
   /* The skin of the figure: which bones hold each corner, and how much. */
@@ -385,6 +402,7 @@ RC.models.characters = (function () {
       var elbow = smoothstep(arm.elbowY + 0.06, arm.elbowY - 0.06, y);
       var mapped = limbWeights([1 - wArm - wLeg, wLeg * (1 - side), wLeg * side,
         x < 0 ? wArm : 0, x >= 0 ? wArm : 0], [0, knee, knee, elbow, elbow], child);
+      ankleWeights(mapped, smoothstep(body.feet[0].y + 0.02 * body.H, body.feet[0].y - 0.015 * body.H, y));
       for (var k = 0; k < 4; k++) {
         skinIndex.push(mapped.si[k]);
         skinWeight.push(mapped.sw[k]);
@@ -392,6 +410,21 @@ RC.models.characters = (function () {
     }
     body.skinIndex = new Uint16Array(skinIndex);
     body.skinWeight = new Float32Array(skinWeight);
+  }
+
+  /* What the shin holds goes over to the foot (bones 9 and 10) at the ankle. */
+  function ankleWeights(mapped, foot) {
+    if (!foot) return;
+    for (var k = 0; k < 4; k++) {
+      var w = mapped.sw[k], bone = mapped.si[k];
+      if (!w || (bone !== 5 && bone !== 6)) continue;
+      var free = foot < 1 ? mapped.sw.indexOf(0) : -1;
+      if (free >= 0) {
+        mapped.si[free] = bone + 4;
+        mapped.sw[free] = w * foot;
+        mapped.sw[k] = w * (1 - foot);
+      } else if (foot > 0.5) mapped.si[k] = bone + 4;
+    }
   }
 
   /* Skins a copy of a figure's mesh. Returns null for a body without free
@@ -427,6 +460,13 @@ RC.models.characters = (function () {
     var armL = armBone('arm-l', body.left, -1), armR = armBone('arm-r', body.right, 1);
     var kneeL = bone('knee-l', -0.02, body.kneeY - body.hipY, 0.03, legL);
     var kneeR = bone('knee-r', 0.02, body.kneeY - body.hipY, 0.03, legR);
+    function footBone(boneName, foot, leg, knee) {
+      var b = bone(boneName, foot.x - leg.position.x - knee.position.x, foot.y - body.kneeY,
+        foot.z - knee.position.z, knee);
+      b.userData.sole = foot.sole;
+      return b;
+    }
+    var footL = footBone('foot-l', body.feet[0], legL, kneeL), footR = footBone('foot-r', body.feet[1], legR, kneeR);
     var elbowL = elbow('elbow-l', body.left, -1, armL), elbowR = elbow('elbow-r', body.right, 1, armR);
     geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(body.skinIndex, 4));
     geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(body.skinWeight, 4));
@@ -434,13 +474,13 @@ RC.models.characters = (function () {
     var pivot = new THREE.Group();
     pivot.add(spine, legL, legR, skinned);
     pivot.updateMatrixWorld(true);
-    skinned.bind(new THREE.Skeleton([spine, legL, legR, armL, armR, kneeL, kneeR, elbowL, elbowR]));
+    skinned.bind(new THREE.Skeleton([spine, legL, legR, armL, armR, kneeL, kneeR, elbowL, elbowR, footL, footR]));
     var right = body.right, box = geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox);
     return {
       pivot: pivot, skinned: skinned, minY: body.minY,
       size: { x: box.max.x - box.min.x, z: box.max.z - box.min.z, height: body.H },
       rig: { spine: spine, legL: legL, legR: legR, armL: armL, armR: armR,
-        kneeL: kneeL, kneeR: kneeR, elbowL: elbowL, elbowR: elbowR, body: skinned,
+        kneeL: kneeL, kneeR: kneeR, elbowL: elbowL, elbowR: elbowR, footL: footL, footR: footR, body: skinned,
         apart: body.apart, palmR: new THREE.Vector3(at(right, right.palmY, 'x') - right.shoulder.x,
           right.palmY - right.shoulder.y, at(right, right.palmY, 'z') - right.shoulder.z) }
     };
