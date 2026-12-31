@@ -2617,7 +2617,7 @@ RC.pedestrians = (function () {
     }
     if (shots !== null) lastShots = shots;
     if (!RC.player || RC.player.state.mode !== 'foot' || RC.player.down ||
-        (RC.homes && (RC.homes.active || RC.homes.busy))) foot = null;
+        (RC.homes && RC.homes.active)) foot = null;
     watchAim(weapons);
 
     /* move, then despawn beyond the live fog distance; at the cap,
