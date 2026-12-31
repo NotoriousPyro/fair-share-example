@@ -101,6 +101,13 @@ RC.policeSight = (function () {
     return distance(c, point, ignore) >= len - 0.01;
   }
 
+  function witness(unit, point, ignore, range) {
+    var cone = { unit: unit, eye: new THREE.Vector3() };
+    locate(cone, unit.root || unit.mesh, unit.rig, !!unit.root);
+    cone.range = Math.min(range, rangeAt(point));
+    return sees(cone, point, ignore);
+  }
+
   /* World-space arc, ordered from yaw - halfAngle to yaw + halfAngle.
      Include the exact bearing to the target between regular samples. */
   function outline(c) {
@@ -184,7 +191,7 @@ RC.policeSight = (function () {
   return {
     due: function (time) { return time >= next; },
     detected: function (unit) { return cones.some(function (c) { return c.unit === unit && c.visible; }); },
-    update: update, reset: reset, cones: cones, sees: sees, outline: outline,
+    update: update, reset: reset, cones: cones, sees: sees, witness: witness, outline: outline,
     get visible() { return visible; },
     get lastSeen() { return lastSeen; }
   };

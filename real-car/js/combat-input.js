@@ -6,6 +6,8 @@ RC.combatInput = (function () {
   'use strict';
 
   var fists = false, guard = false, pending = null;
+  var heavy = null;                /* 'launcher', 'grenade', 'tnt' or none */
+  var HEAVY = { launcher: ['Launcher', 'Digit3'], grenade: ['Grenade', 'Digit4'], tnt: ['TNT', 'Digit5'] };
   var bar, stance, choice, revision = 0;
 
   function onFoot() { return RC.player.state.mode === 'foot'; }
@@ -24,11 +26,22 @@ RC.combatInput = (function () {
     revision++;
   }
 
+  /* value: 'fists', 'pistol' or a heavy one he carries */
   function select(value) {
-    if (!onFoot() || !RC.weapons.canAct() || value === fists) return;
-    if (!value && !RC.weapons.state.equipped) return;
-    fists = value;
+    if (!onFoot() || !RC.weapons.canAct() || value === held()) return;
+    if (value !== 'fists' && !RC.weapons.state.equipped) return;
+    if (HEAVY[value] && !RC.weapons.carried(value)) return;
+    fists = value === 'fists';
+    heavy = HEAVY[value] ? value : null;
     RC.weapons.cancelFire();
+  }
+
+  function held() { return fists ? 'fists' : heavy || 'pistol'; }
+
+  /* the one button goes round what he has */
+  function next() {
+    var all = ['fists', 'pistol'].concat(Object.keys(HEAVY).filter(RC.weapons.carried));
+    select(all[(all.indexOf(held()) + 1) % all.length]);
   }
 
   function init() {
@@ -45,7 +58,7 @@ RC.combatInput = (function () {
     choice = document.createElement('button');
     choice.type = 'button';
     choice.id = 'btn-weapon';
-    choice.addEventListener('click', function () { select(!fists); });
+    choice.addEventListener('click', next);
     bar.appendChild(choice);
     name();
     document.querySelector('.dash').appendChild(bar);
@@ -54,8 +67,9 @@ RC.combatInput = (function () {
           /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
       var keys = RC.data.inputMap.keys;
       if (keys.crouch.indexOf(e.code) !== -1) toggle();
-      if (keys.fists.indexOf(e.code) !== -1) select(true);
-      if (keys.pistol.indexOf(e.code) !== -1) select(false);
+      if (keys.fists.indexOf(e.code) !== -1) select('fists');
+      if (keys.pistol.indexOf(e.code) !== -1) select('pistol');
+      Object.keys(HEAVY).forEach(function (k) { if (e.code === HEAVY[k][1]) select(k); });
     });
   }
 
@@ -78,10 +92,10 @@ RC.combatInput = (function () {
       stance.setAttribute('aria-pressed', String(low));
       stance.textContent = low ? 'Stand' : 'Crouch';
     }
-    var held = fists ? 'Fists' : 'Pistol';
-    if (choice.textContent === held + ' \u21c4') return;
-    choice.textContent = held + ' \u21c4';
-    choice.setAttribute('aria-label', held + ' in hand. Switch to ' + (fists ? 'pistol' : 'fists'));
+    var text = fists ? 'Fists' : heavy ? HEAVY[heavy][0] + ' ' + RC.weapons.carried(heavy) : 'Pistol';
+    if (choice.textContent === text + ' \u21c4') return;
+    choice.textContent = text + ' \u21c4';
+    choice.setAttribute('aria-label', text + ' in hand. Switch weapon');
   }
 
   function consume() {
@@ -95,6 +109,9 @@ RC.combatInput = (function () {
     init: init, sync: sync, clear: clear, available: available, consume: consume,
     attack: function (action) { if (!pending) pending = action; },
     get unarmed() { return fists && onFoot(); },
+    get heavy() { return onFoot() ? heavy : null; },
+    /* the last one is gone, or a new start: back to the pistol */
+    holster: function () { heavy = null; },
     get guarding() { return guard; },
     get revision() { return revision; }
   };
