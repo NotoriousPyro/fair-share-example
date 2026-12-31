@@ -434,6 +434,8 @@ RC.buildingDamage = (function () {
   var TIMBER_HOLDS = 170000, BRICK_HOLDS = 250000, LARGE_HOLDS = 330000;
   var WALL = 0.2;               /* m, half the thickness of a standing wall */
   var SKIRT = 0.35;             /* m: ground slabs and drives stay */
+  var STUDS = 2.5;              /* m/s: below, a wall between rooms holds */
+  var GAP = 1.2;                /* m each way from the blow that it gives */
   var frames = new Map();       /* building -> its bays and walls */
   var falling = [];
   var changes = 0;              /* counts collapses and repairs */
@@ -1987,7 +1989,7 @@ RC.buildingDamage = (function () {
       var x = w.nx ? 0.45 : -0.15, z = w.nz ? 0.45 : -0.15;
       return { x0: Math.min(w.ax, w.bx) - x, x1: Math.max(w.ax, w.bx) + x,
         z0: Math.min(w.az, w.bz) - z, z1: Math.max(w.az, w.bz) + z };
-    });
+    }).concat(f.gaps || []);
     var gone = f.bays.filter(function (b) { return b.fallen; }).map(function (b) {
       var r = reachOf(b, 0, 0);
       return { x0: r[0], x1: r[1], z0: r[4], z1: r[5] };
@@ -2029,6 +2031,9 @@ RC.buildingDamage = (function () {
       /* its outer face where the whole building's was */
       list.push({ x: (w.ax + w.bx) / 2 - w.nx * WALL, z: (w.az + w.bz) / 2 - w.nz * WALL,
         hx: w.nx ? WALL : Math.abs(w.bx - w.ax) / 2, hz: w.nz ? WALL : Math.abs(w.bz - w.az) / 2 });
+    });
+    partitions(f).forEach(function (c) {
+      list.push({ x: (c.x0 + c.x1) / 2, z: (c.z0 + c.z1) / 2, hx: (c.x1 - c.x0) / 2, hz: (c.z1 - c.z0) / 2 });
     });
     f.bays.forEach(function (b) {
       var big = b.fallen && b.settled && largeIn(b);
@@ -2197,8 +2202,82 @@ RC.buildingDamage = (function () {
     straight(buildingOf(obj), function () { blow(obj, contact, speed, wallSpot, painted, mass); });
   }
 
+  /* The walls between the rooms of a broken house, less where one has been
+     driven through, as [{ x0, x1, z0, z1 }] in the house's own frame. */
+  function roomWalls(f) {
+    var inside = f.inside || insideOf(f.body), size = f.body.userData.size;
+    return ((inside && inside.userData.colliders) || []).filter(function (c) {
+      /* the outer walls answer for themselves */
+      return c.wall && !(size && (Math.abs(c.x0 + c.x1) > size.x - 1 || Math.abs(c.z0 + c.z1) > size.z - 1));
+    });
+  }
+
+  function partitions(f) {
+    var list = roomWalls(f);
+    (f.gaps || []).forEach(function (g) {
+      var left = [];
+      list.forEach(function (c) {
+        if (c.x1 <= g.x0 || c.x0 >= g.x1 || c.z1 <= g.z0 || c.z0 >= g.z1) return left.push(c);
+        var axis = c.x1 - c.x0 > c.z1 - c.z0 ? 'x' : 'z';
+        [[c[axis + '0'], g[axis + '0']], [g[axis + '1'], c[axis + '1']]].forEach(function (end) {
+          if (end[1] - end[0] < 0.05) return;
+          var part = Object.assign({}, c);
+          part[axis + '0'] = end[0];
+          part[axis + '1'] = end[1];
+          left.push(part);
+        });
+      });
+      list = left;
+    });
+    return list;
+  }
+
+  /* The hole broken through it, course by course, so its edges are torn. */
+  function ragged(gap, alongX, floor) {
+    var boxes = [], seed = gap.x0 * 7.3 + gap.z0 * 3.1;
+    function jag() { seed += 1.7; var s = Math.sin(seed * 12.9898) * 43758.5453; return s - Math.floor(s); }
+    for (var i = 0; i < 9; i++) {
+      var from = (alongX ? gap.x0 : gap.z0) + 0.05 + (jag() - 0.5) * 0.35;
+      var to = (alongX ? gap.x1 : gap.z1) - 0.05 + (jag() - 0.5) * 0.35;
+      if (i === 8) { from += 0.3; to -= 0.5; }
+      boxes.push(alongX ? [from, to, floor + i * 0.24, floor + (i + 1) * 0.24, gap.z0, gap.z1] :
+        [gap.x0, gap.x1, floor + i * 0.24, floor + (i + 1) * 0.24, from, to]);
+    }
+    return boxes;
+  }
+
+  /* The car against a wall between two rooms: studs and plaster give way at
+     walking pace and more. True when the blow was on such a wall. */
+  function breach(body, contact, speed) {
+    var f = frames.get(body);
+    if (!f || !openings(body)) return false;
+    var at = body.worldToLocal(new THREE.Vector3(contact.x, 0, contact.z));
+    /* from outside it is the outer wall that takes it, also where one meets */
+    var size = body.userData.size;
+    if (size && (Math.abs(at.x) > size.x / 2 - 0.3 || Math.abs(at.z) > size.z / 2 - 0.3)) return false;
+    var wall = partitions(f).filter(function (c) {
+      return at.x > c.x0 - 0.3 && at.x < c.x1 + 0.3 && at.z > c.z0 - 0.3 && at.z < c.z1 + 0.3;
+    })[0];
+    if (!wall) return false;
+    if (speed < STUDS) return true;
+    var alongX = wall.x1 - wall.x0 > wall.z1 - wall.z0;
+    var gap = alongX ? { x0: at.x - GAP, x1: at.x + GAP, z0: wall.z0 - 0.05, z1: wall.z1 + 0.05 } :
+      { x0: wall.x0 - 0.05, x1: wall.x1 + 0.05, z0: at.z - GAP, z1: at.z + GAP };
+    (f.gaps = f.gaps || []).push(gap);
+    changes++;
+    body.userData.damageStamp = (body.userData.damageStamp || 0) + 1;
+    var floor = body.userData.floorY || 0.3;
+    RC.models.interiorDamage.gap(body, ragged(gap, alongX, floor), alongX, roomWalls(f));
+    if (RC.impactDebris) {
+      RC.impactDebris.emit('timber', { x: contact.x, y: RC.car.groundHeight(contact.x, contact.z) + 0.9,
+        z: contact.z }, { x: contact.nx, y: 0, z: contact.nz }, Math.max(speed, 8));
+    }
+    return true;
+  }
+
   function blow(obj, contact, speed, wallSpot, painted, mass) {
     var body = buildingOf(obj);
+    if (breach(body, contact, speed)) return;
     var timber = body.name === 'home' && !!TIMBER[body.userData.kind];
     pictured(body);                   /* read while it is whole */
     var down = bayDown(body, contact.x, contact.z);
