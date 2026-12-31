@@ -864,6 +864,6 @@ body.inside-home .hud > .shop-msg { top: 25%; }
 /* On an upright phone the ambulance stands high in the frame under the
    hospital canopy: the call banner goes up between the map and the
    buttons, and the satnav's card follows it up. */
-@media (max-width: 760px) and (orientation: portrait) {
+@media (min-width: 360px) and (max-width: 760px) and (orientation: portrait) {
   body.ambulance-call .objective { top: 4px; left: 146px; right: 100px; }
 }
