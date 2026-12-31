@@ -3178,7 +3178,7 @@ RC.police = (function () {
       escapeWait += dt;
       if (escapeWait < ESCAPE_ARRIVAL) { escapeTimer = 0; return; }
     }
-    if (!allFar && !searching) { escapeTimer = 0; return; }
+    if (RC.airPursuit.sees() || (!allFar && !searching)) { escapeTimer = 0; return; }
     escapeTimer += dt;
     if (escapeTimer >= need) {
       escapeTimer = 0;
@@ -3651,7 +3651,8 @@ RC.police = (function () {
   function pursuitPoint(pp) {
     var sight = RC.policeSight;
     if (sight.due(time)) {
-      sight.update(time, footOfficers.concat(cruisers.filter(responding), roadblocks),
+      sight.update(time, footOfficers.concat(cruisers.filter(responding), roadblocks,
+        RC.airPursuit.units()),
         fireCruiser, fireOfficer, fireRig);
     }
     if (!state.wanted || RC.player.down || RC.arrest.active) {
@@ -4158,6 +4159,7 @@ RC.police = (function () {
     incidents = [];
     RC.crimeReports.clear();
     stopSiren();
+    RC.airPursuit.reset();
     if (spot && RC.car && typeof RC.car.reset === 'function') {
       RC.car.reset({ x: spot.x, y: 0, z: spot.z }, heading);
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
@@ -4231,6 +4233,7 @@ RC.police = (function () {
     incidents = [];
     RC.crimeReports.clear();
     stopSiren();
+    RC.airPursuit.reset();
   }
 
   function update(dt) {
