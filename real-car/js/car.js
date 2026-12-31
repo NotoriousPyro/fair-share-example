@@ -999,7 +999,8 @@ RC.car = (function () {
 
   function isDriving() {
     var ps = RC.player && RC.player.state;
-    return !ps || ps.mode === 'driving';
+    /* one who is jumping out is at the wheel until he has left his seat */
+    return !ps || ps.mode === 'driving' || ps.mode === 'bail' && !!ps.car;
   }
 
   function halfLength(mesh) {
@@ -3029,7 +3030,7 @@ RC.car = (function () {
   function explodeEntry(e) {
     var ps = RC.player && RC.player.state;
     var occupied = ps && ps.car && ps.car.mesh === e.root &&
-      (ps.mode === 'driving' || ps.mode === 'passenger' || ps.mode === 'tank');
+      (ps.mode === 'driving' || ps.mode === 'passenger' || ps.mode === 'tank' || ps.mode === 'bail');
     var position = e.root.getWorldPosition(new THREE.Vector3());
     e.state = 'burnt';
     window.dispatchEvent(new CustomEvent('rc:vehicle-destroyed', {
@@ -3590,6 +3591,10 @@ RC.car = (function () {
       if (!RC.models.wheelDamage.puncture(rig, index)) return false;
       if (mesh !== drivenRoot()) RC.models.wheelDamage.pose(rig);
       return true;
+    },
+    /* a car left at speed rolls on by itself until it stands or hits */
+    coast: function (mesh, vx, vz) {
+      setSkid(atMesh(mesh), { vx: vx, vz: vz, yawRate: 0 });
     },
     /* a vehicle that still slides from a crash */
     sliding: function (mesh) { return skidding.some(function (v) { return v.mesh === mesh; }); },
