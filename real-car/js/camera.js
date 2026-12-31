@@ -5,7 +5,7 @@
  * Interface (plan.md): RC.camera = { init(), update(dt, carState),
  * snap(carState), setMode(mode), getMode(), camera } plus look() for
  * diagnostics. mode is 'chase' or 'cockpit'; app.js switches with the
- * C key and the HUD camera button and calls snap() after switching.
+ * camera key and the HUD camera button and calls snap() after switching.
  * core.js renders the scene through RC.camera.camera.
  *
  * Chase: the camera sits exactly chaseDistance behind and chaseHeight
@@ -38,7 +38,7 @@
  * reticle) is exactly the line fire() shoots down. Dragging turns the
  * aim itself and it holds (no recenter while aiming); the pose glides
  * in and out against the chase pose (aimBlend). The driving modes and
- * the C switch are untouched.
+ * the camera switch are untouched.
  *
  * Heading convention matches RC.car: forward = (-sin h, -cos h).
  *

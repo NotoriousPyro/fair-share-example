@@ -311,7 +311,21 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   gap: 13px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.38);
 }
-.controls-box { overflow: hidden; }
+.controls-box { overflow: hidden; background: #09111b; }
+.controls-box > .title, .controls-box > .big-btn { flex-shrink: 0; }
+/* the menu underneath would stick out beside the card */
+body.controls-open .overlay.menu .menu-box { visibility: hidden; }
+.controls-more {
+  flex: none; margin: -9px 0 -5px; padding: 5px; cursor: pointer;
+  background: none; border: 0; border-top: 1px solid rgba(151, 176, 194, 0.45);
+  color: #b9e4ff; font-size: 13px; font-weight: 700;
+}
+@media (max-height: 500px) {
+  .controls-box { padding: 10px 14px; gap: 8px; }
+  .controls-box > .title { font-size: 20px; }
+  .controls-box > .big-btn { min-height: 40px; padding: 8px; }
+  .controls-more { margin: -5px 0; padding: 3px; }
+}
 /* Sections scroll between the fixed title and the fixed Back footer
    (hud.js buildControls), so no row ever hides under the Back button. */
 .controls-scroll {
