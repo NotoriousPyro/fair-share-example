@@ -37,6 +37,7 @@ RC.gangConflicts = (function () {
         m.crew = crew;
         m.path = path;
         m.index = 1;
+        m.blocked = 0;
         m.lead = i === lead;
         m.delay = crew.id === first ? 0 : 0.55;
         var length = 0;
@@ -49,12 +50,38 @@ RC.gangConflicts = (function () {
 
   function alive(m) { return !m.root.userData.shotDown; }
 
+  // Join a reachable outward leg from where the actor actually stopped.
+  // If a vehicle cuts off the exit, reverse the already walked approach.
+  function escapePath(m) {
+    var p = m.root.position, path = m.lane.retreat;
+    for (var i = 0; i < path.length; i++) {
+      if (distance(p, path[i]) > 0.2 &&
+          distance(path[i], layout.boundary) >= distance(p, layout.boundary) &&
+          RC.crewCover.reachable(p, path[i])) return path.slice(i);
+    }
+    return m.lane.approach.slice(0, m.index).reverse().filter(function (q) {
+      return distance(p, q) > 0.2;
+    });
+  }
+
+  function inView() {
+    var camera = RC.camera.camera;
+    camera.updateMatrixWorld();
+    var matrix = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    var view = new THREE.Frustum().setFromProjectionMatrix(matrix);
+    return members.some(function (m) {
+      // Include the full standing or fallen body at the edge of the view.
+      return view.intersectsSphere(new THREE.Sphere(m.root.position, 2));
+    });
+  }
+
   function withdraw() {
     RC.crewEscape.stop();
     phase = 'retreat';
     elapsed = 0;
     members.forEach(function (m) {
-      m.path = m.lane.retreat;
+      m.path = m.index < m.path.length ? escapePath(m) : m.lane.retreat;
+      m.blocked = 0;
       m.index = 0;
       m.speed = 3.9;
     });
@@ -76,7 +103,18 @@ RC.gangConflicts = (function () {
       delta = Math.atan2(Math.sin(delta), Math.cos(delta));
       root.rotation.y += Math.max(-7 * dt, Math.min(7 * dt, delta));
     }
-    if (goal && Math.abs(delta) < 0.65 && RC.crewCover.reachable(p, goal)) {
+    if (goal && !RC.crewCover.reachable(p, goal)) {
+      m.blocked += dt;
+      if (phase === 'retreat' && m.blocked > 0.5) {
+        // A passing vehicle may block just the first turn.
+        var next = m.path.findIndex(function (q, i) {
+          return i > m.index && RC.crewCover.reachable(p, q);
+        });
+        if (next >= 0) m.index = next;
+        m.blocked = 0;
+      }
+    } else if (goal && Math.abs(delta) < 0.65) {
+      m.blocked = 0;
       var d = distance(p, goal), step = m.speed * dt;
       var t = Math.min(1, step / Math.max(0.001, d));
       p.x += (goal.x - p.x) * t;
@@ -123,10 +161,13 @@ RC.gangConflicts = (function () {
       if (members.every(function (m) { return !alive(m) || m.index === m.path.length; })) {
         phase = 'engage';
         elapsed = 0;
-      } else if (elapsed > 15) finish();
+      } else if (elapsed > 15 || members.some(function (m) {
+        return alive(m) && m.blocked > 1.2;
+      })) withdraw();
     } else if (phase === 'engage') {
       if (elapsed > 4 || members.filter(function (m) { return m.fired; }).length >= 2) withdraw();
-    } else if (elapsed > 15 || (elapsed > 6 && distance(pos, layout.boundary) > 45)) finish();
+    } else if ((elapsed > 15 || (elapsed > 6 && distance(pos, layout.boundary) > 45)) &&
+        !inView()) finish();
   }
 
   return { update: update, reset: reset };
