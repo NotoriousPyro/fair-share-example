@@ -2,7 +2,9 @@
  * blast-effects.js: windows burst and walls give along distant streets, cars
  * go over, people are thrown down, rubble and fires stay behind.
  *
- * RC.warheadWave = { start(at), update(dt), reset(), state }
+ * RC.warheadWave = { start(at, looks, age), update(dt), reset(), state }
+ * looks: a LAN guest's share, what only shows; the harm comes from the host.
+ * age: s since the blast, for a friend who joined after it.
  * It keeps the time of RC.warheadEffects.arrival, and does one building a
  * frame, so no frame has to break a whole town. */
 window.RC = window.RC || {};
@@ -84,7 +86,9 @@ RC.warheadWave = (function () {
      lies in the street between it and the blast. */
   function strike(b) {
     var at = live.at;
-    RC.buildingDamage.blast(at, REACH, b.d < WALLS ? JOULES : 0, function (body) { return body === b.o; });
+    if (!live.looks) {
+      RC.buildingDamage.blast(at, REACH, b.d < WALLS ? JOULES : 0, function (body) { return body === b.o; });
+    }
     var ux = (at.x - b.x) / b.d, uz = (at.z - b.z) / b.d;
     for (var i = Math.round(16 * (1 - b.d / REACH)) + 5; i > 0; i--) {
       var out = 0.4 + random() * random() * 8, along = (random() - 0.5) * 9;
@@ -113,10 +117,10 @@ RC.warheadWave = (function () {
     });
   }
 
-  function start(at) {
+  function start(at, looks, age) {
     reset();
     build();
-    live = { at: { x: at.x, y: at.y, z: at.z }, t: 0, front: 0, seed: 11, struck: 0, over: 0,
+    live = { at: { x: at.x, y: at.y, z: at.z }, looks: !!looks, t: age || 0, front: 0, seed: 11, struck: 0, over: 0,
       most: RC.effectsQuality ? Math.max(RUBBLE / 2, RC.effectsQuality.count(RUBBLE)) : RUBBLE,
       queue: streets(at) };
     if (RC.scorchMark) {
@@ -141,7 +145,7 @@ RC.warheadWave = (function () {
     var effects = RC.warheadEffects;
     live.t += dt;
     var front = effects.frontAt(live.t), from = live.front;
-    if (from < REACH && front - from >= 6) {
+    if (!live.looks && from < REACH && front - from >= 6) {
       live.front = front;
       if (from < CARS[1]) cars(Math.max(from, CARS[0]), Math.min(front, CARS[1]));
       /* blast-effects.js throws down those inside its rings */

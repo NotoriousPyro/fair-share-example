@@ -349,6 +349,7 @@ RC.police = (function () {
     if (!friend() && RC.homes && RC.homes.active) return false;   /* nobody follows him indoors */
     if (RC.armyBunker.inside(playerPos())) return false;
     if (!friend() && RC.player.state.mode === 'tank') return false;   /* nobody drags him out of it */
+    if (!friend() && RC.tankEntry && RC.tankEntry.active) return false;   /* nor off its turret */
     return onFoot() || playerSpeed() * 3.6 <= CATCH_KMH;
   }
 
@@ -3293,6 +3294,7 @@ RC.police = (function () {
   function checkBusted(pp) {
     if (!state.wanted || playerSpeed() > 0.45 || RC.player.down ||
         RC.arrest.active || threatActive() || time < arrestHoldUntil) return;
+    if (!friend() && RC.player.state.mode === 'tank') return;   /* nobody drags him out of it */
     if (!onFoot() && containing && !contained(pp)) return;
     if (holding()) {
       cruisers.forEach(function (v) {

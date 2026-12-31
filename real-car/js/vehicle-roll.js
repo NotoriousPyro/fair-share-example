@@ -156,7 +156,7 @@ RC.vehicleRoll = (function () {
 
   function base(mesh) {
     var b = find(mesh);
-    return b && b.posed ? { x: b.x, z: b.z, h: b.h } : null;
+    return b && b.posed ? { x: b.x, z: b.z, h: b.h, side: b.side } : null;
   }
 
   /* How a vehicle that lies on its side or roof covers the road: off, the

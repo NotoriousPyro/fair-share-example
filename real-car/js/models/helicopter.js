@@ -441,7 +441,7 @@
       speed += Math.max(-dt / 14, Math.min(dt / 8, power - speed));
       rotor.rotation.y += speed * FULL * dt;
       tailRotor.rotation.x += speed * FULL * 4.3 * dt;
-      if (strike) strike.update(dt, speed * FULL);
+      if (strike) strike.update(state.remote ? 0 : dt, speed * FULL);
       /* the eye loses the blades: a faint disc takes over */
       var smear = Math.max(0, Math.min(1, (speed - 0.35) / 0.45));
       blur.visible = smear > 0 && (!strike || strike.damage.lift > 0);
