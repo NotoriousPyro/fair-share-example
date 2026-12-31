@@ -60,8 +60,8 @@
  * emergency run; RC.emergency.active() reports how many). Each active
  * vehicle gets one RC.synth.siren(type, id) handle — the synth owns the
  * canon patterns (police wail 700-1400 Hz over a 4.8 s cycle,
- * ambulance two-tone 950/650 Hz over 1.0 s, fire yelp 1050-1750 Hz with
- * a 0.2 s silence over 0.7 s), the absolute audio-clock scheduling, the
+ * ambulance two-tone 950/650 Hz over 1.0 s, fire wail 330-855 Hz over
+ * 7.1 s with an occasional junction horn), the absolute audio-clock scheduling, the
  * fixed phase offset derived from the vehicle id, the 0.08 s fade-in
  * and 0.25 s fade-out, the distance attenuation (full level at 5 m,
  * silent at 150 m), the 8000->1200 Hz distance low-pass and the pan
@@ -507,6 +507,18 @@ RC.audio = (function () {
     return out;
   }
 
+  function fireApproach(v) {
+    var w = RC.world;
+    if (!v.edge || v.turn || v.speed < 2 || !w || !w.graph || !w.stopLineDist) return null;
+    var ahead = v.dir > 0 ? v.edge.b : v.edge.a;
+    var node = w.graph.nodes[ahead];
+    if (!node) return null;
+    var distance = Math.hypot(node.x - v.x, node.z - v.z);
+    if (distance > 40) return null;
+    var line = w.stopLineDist(ahead, v.dir > 0 ? v.edge.a : v.edge.b);
+    return line != null && distance > line && distance <= line + 22 ? ahead : null;
+  }
+
   function stopAllSirens() {
     for (var i = 0; i < sirenVoices.length; i++) {
       try { sirenVoices[i].handle.stop(); } catch (e) {}
@@ -551,7 +563,7 @@ RC.audio = (function () {
       }
       sv.d = it.d;
       sv.relX = it.relX;
-      try { sv.handle.setPosition(it.d, it.relX); } catch (e) {}
+      try { sv.handle.setPosition(it.d, it.relX, it.type === 'fire' ? fireApproach(it.v) : null); } catch (e) {}
     }
   }
 
