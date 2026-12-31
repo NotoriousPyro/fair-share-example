@@ -549,6 +549,8 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
+    phoneSection.appendChild(controlRow('Weapon', 'Tap Fists or Pistol on foot'));
+    phoneSection.appendChild(controlRow('Fists', 'Punch or Kick. Tap Guard to toggle'));
     phoneSection.appendChild(controlRow('Fire', 'Fire button'));
     phoneSection.appendChild(controlRow('Aim', 'Aim button (tap), on foot'));
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
@@ -568,9 +570,11 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Camera', 'C'));
     computerSection.appendChild(controlRow('Look around', 'Drag with the mouse'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
-    computerSection.appendChild(controlRow('Fire', 'Space or click'));
+    computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol on foot'));
+    computerSection.appendChild(controlRow('Punch / fire', 'Space or left click'));
+    computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
     computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));
-    computerSection.appendChild(controlRow('Reload', 'R'));
+    computerSection.appendChild(controlRow('Kick / reload', 'R with fists / pistol'));
     computerSection.appendChild(controlRow('Buy ammo', 'E, in shop range'));
     computerSection.appendChild(controlRow('Steal', 'E, inside a house'));
     computerSection.appendChild(el('p', 'help', 'Look around works in chase view and recenters after release.'));
@@ -1452,7 +1456,7 @@ RC.hud = (function () {
     if (!ammoEl) return;
     var w = RC.weapons;
     var on = !!(w && w.state && w.state.equipped && typeof w.ammoState === 'function');
-    ammoEl.style.display = on ? '' : 'none';
+    ammoEl.style.display = on && !RC.combatInput.unarmed ? '' : 'none';
     if (!on) return;
     var a = w.ammoState();
     var label = a.reloading ? 'Reloading' : 'Ammo';
@@ -1632,8 +1636,11 @@ RC.hud = (function () {
     var size = sizePx + 'px';
     var key = window.innerWidth + 'x' + window.innerHeight + '|' + short + '|' + top + '|' + size +
       '|' + gap + '|' + (sideBySide ? 1 : 0) + '|' + column;
+    var kick = RC.combatInput.unarmed;
+    key += '|' + kick;
     if (key === lastPlaceKey) return;
     lastPlaceKey = key;
+    reloadBtn.style.borderRadius = kick ? '10px' : '';
     reloadBtn.style.top = top + 'px';
     buyBtn.style.top = (sideBySide ? top : top + gap) + 'px';
     /* side by side the pair ends at 100px, left of the car list (28vw) */
@@ -1644,6 +1651,14 @@ RC.hud = (function () {
       btns[i].style.width = size;
       btns[i].style.height = size;
       btns[i].style.fontSize = sizePx === 44 ? '11px' : '13px';
+    }
+    if (kick) {
+      // Above Guard in portrait, below it when Punch fills that space.
+      reloadBtn.style.left = '76%';
+      reloadBtn.style.top = window.innerHeight > window.innerWidth ? '58%' : '86%';
+      reloadBtn.style.width = '20%';
+      reloadBtn.style.height = '12%';
+      reloadBtn.style.fontSize = '16px';
     }
   }
 
@@ -1734,7 +1749,14 @@ RC.hud = (function () {
     var card = document.getElementById('quest-card');
     var phone = isPhone() && !(card && card.style.display !== 'none');
     var armed = !!(RC.weapons && RC.weapons.state && RC.weapons.state.equipped);
-    if (reloadBtn) reloadBtn.style.display = phone && armed ? '' : 'none';
+    if (reloadBtn) {
+      var action = RC.combatInput.unarmed ? 'Kick' : 'Reload';
+      if (reloadBtn.firstChild.textContent !== action) {
+        reloadBtn.firstChild.textContent = action;
+        reloadBtn.setAttribute('aria-label', action + ' (R)');
+      }
+      reloadBtn.style.display = phone && armed && RC.weapons.canAct() ? '' : 'none';
+    }
     var inRange = false;
     var shop = RC.data && RC.data.pois && RC.data.pois.shop;
     var ps = RC.player && RC.player.state;

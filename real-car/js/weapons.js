@@ -872,21 +872,28 @@ RC.weapons = (function () {
     return RC.struggleControls && RC.struggleControls.active;
   }
 
+  var combat = RC.combatInput, lastFoot, lastAllowed;
+  function canAct() { return combat.available() && !cardUp(); }
+
   // A press spanning either end of a grip must never become a shot.
-  function cancelFire() {
+  function clearActions() {
+    combat.clear();
+    state.aiming = false;
+    reloadLatched = false;
+    prevReloadDown = actionDown('reload');
     downInfo = null;
     fireLatched = false;
     fireHoldUntilRelease = fireKeyDown();
     aimHeld = aimToggle = false;
+  }
+
+  function cancelFire() {
+    clearActions();
     syncButton();
   }
 
   function canAim() {
-    if (struggling()) return false;
-    var ps = RC.player && RC.player.state;
-    return !!(state.equipped && ps && ps.mode === 'foot' && !RC.player.down &&
-      (!RC.app || typeof RC.app.getState !== 'function' || RC.app.getState() === 'play') &&
-      !cardUp());
+    return state.equipped && !combat.unarmed && RC.player.state.mode === 'foot' && canAct();
   }
 
   /* The held aim captures the mouse, so that no screen edge stops the
@@ -949,6 +956,7 @@ RC.weapons = (function () {
       var pressed = buttons & ~prevButtons;
       var released = prevButtons & ~buttons;
       prevButtons = buttons;
+      if (!canAct() || (e.type === 'pointermove' && pressed === buttons)) pressed = 0;
       if ((pressed & 2) && e.target === canvas) { aimHeld = true; downInfo = null; }
       if (released & 2) aimHeld = false;
       if ((pressed | released) & 2) syncAimLock();
@@ -958,7 +966,7 @@ RC.weapons = (function () {
       if (released & 1) {
         var d = downInfo;
         downInfo = null;
-        if (!d || d.id !== e.pointerId) return;
+        if (!d || d.id !== e.pointerId || e.target !== canvas) return;
         /* the tap that turns a story card is not a shot */
         var st = (RC.app && RC.app.getState) ? RC.app.getState() : 'play';
         if (st !== 'play' || cardUp()) return;
@@ -979,10 +987,8 @@ RC.weapons = (function () {
     window.addEventListener('pointerup', buttonEdges);
     /* a lost window ends the aim hold; a button still held then does not
        start it again, only a new press does */
-    window.addEventListener('blur', function () {
-      aimHeld = false;
-      syncAimLock();
-    });
+    window.addEventListener('blur', cancelFire);
+    canvas.addEventListener('pointercancel', cancelFire);
     document.addEventListener('pointerlockchange', onLockChange);
   }
 
@@ -1004,6 +1010,10 @@ RC.weapons = (function () {
          listener runs in the capture phase, before the panel */
       if (e.target && e.target.tagName === 'INPUT') return;
       if (e.repeat || struggling()) return;
+      if (!canAct() && actionCodes('reload').indexOf(e.code) !== -1) {
+        prevReloadDown = true;
+        return;
+      }
       /* the card check comes first: the hospital card shows in the
          intro state, and its closing press must not become a shot on
          the first play frame after dismissal */
@@ -1016,7 +1026,7 @@ RC.weapons = (function () {
       }
       var st = (RC.app && typeof RC.app.getState === 'function') ?
         RC.app.getState() : 'play';
-      if (st !== 'play') {
+      if (st !== 'play' || !canAct()) {
         /* a fire key pressed outside play (intro cards, menu, pause)
            must not become a shot on the first play frame while the key
            is still held down */
@@ -1055,6 +1065,15 @@ RC.weapons = (function () {
     return false;
   }
 
+  // A touch held across a weapon switch or a grab belongs to the old action.
+  function tapAction(button, act) {
+    var start;
+    button.addEventListener('pointerdown', function () { start = combat.revision; });
+    button.addEventListener('click', function (e) {
+      if (canAct() && (!e.detail || start === combat.revision)) act();
+    });
+  }
+
   function buildFireButton() {
     if (fireBtn || typeof document === 'undefined') return;
     var touch = (RC.data && RC.data.inputMap && RC.data.inputMap.touch) || {};
@@ -1078,12 +1097,7 @@ RC.weapons = (function () {
       '%;z-index:12;background:rgba(10,12,16,0.72);color:#f2f2ee;border:1px solid ' +
       'rgba(255,255,255,0.25);border-radius:10px;font:bold 16px sans-serif;' +
       'touch-action:manipulation;display:none;';
-    fireBtn.addEventListener('click', function () {
-      var st = (RC.app && typeof RC.app.getState === 'function') ?
-        RC.app.getState() : 'play';
-      if (st !== 'play') return;
-      fireInput();
-    });
+    tapAction(fireBtn, function () { fireInput(); });
     document.body.appendChild(fireBtn);
   }
 
@@ -1104,12 +1118,7 @@ RC.weapons = (function () {
       '%;z-index:12;background:rgba(10,12,16,0.72);color:#f2f2ee;border:1px solid ' +
       'rgba(255,255,255,0.25);border-radius:10px;font:bold 16px sans-serif;' +
       'touch-action:manipulation;display:none;';
-    aimBtn.addEventListener('click', function () {
-      var st = (RC.app && typeof RC.app.getState === 'function') ?
-        RC.app.getState() : 'play';
-      if (st !== 'play') return;
-      aimToggle = !aimToggle;
-    });
+    tapAction(aimBtn, function () { aimToggle = !aimToggle; });
     document.body.appendChild(aimBtn);
   }
 
@@ -1117,12 +1126,15 @@ RC.weapons = (function () {
      state change, like the walking player's touch button) and is
      refreshed each update so a story card hides it again. */
   function syncButton() {
+    var allowed = canAct(), onFoot = RC.player.state.mode === 'foot';
+    if (lastAllowed !== allowed || lastFoot !== onFoot) {
+      lastAllowed = allowed;
+      lastFoot = onFoot;
+      clearActions();
+    }
+    combat.sync(allowed && onFoot, aimHeld || aimToggle);
     syncAimLock();               /* a menu or a card gives the mouse back */
     if (!fireBtn) return;
-    var st = (RC.app && typeof RC.app.getState === 'function') ?
-      RC.app.getState() : 'play';
-    var ps = RC.player && RC.player.state;
-    var onFoot = !!(ps && ps.mode === 'foot');
     var tall = window.innerHeight > window.innerWidth;
     /* Below 800px tall the full foot rect reaches the dash; the short
        rect moves the top down slightly and trims the height. */
@@ -1135,7 +1147,9 @@ RC.weapons = (function () {
       fireBtn.style.width = (r.w * 100) + '%';
       fireBtn.style.height = (r.h * 100) + '%';
     }
-    var show = !struggling() && st === 'play' && state.equipped && isTouchDevice() && !cardUp();
+    var show = allowed && state.equipped && isTouchDevice();
+    var label = combat.unarmed ? 'Punch' : 'Fire';
+    if (fireBtn.textContent !== label) fireBtn.textContent = label;
     fireBtn.style.display = show ? 'block' : 'none';
     /* Aim button: phone, on foot only (aim exists on foot), same play
        rules as Fire; .held mirrors the aim state (style.css) */
@@ -1146,7 +1160,13 @@ RC.weapons = (function () {
       aimBtn.style.width = (ar.w * 100) + '%';
       aimBtn.style.height = (ar.h * 100) + '%';
       aimBtn.style.display = (show && onFoot) ? 'block' : 'none';
-      aimBtn.classList.toggle('held', !!state.aiming);
+      label = combat.unarmed ? 'Guard' : 'Aim';
+      if (aimBtn.textContent !== label) aimBtn.textContent = label;
+      var held = combat.guarding || state.aiming;
+      if (aimBtn.getAttribute('aria-pressed') !== String(held)) {
+        aimBtn.classList.toggle('held', held);
+        aimBtn.setAttribute('aria-pressed', String(held));
+      }
     }
   }
 
@@ -1355,14 +1375,15 @@ RC.weapons = (function () {
      center; outside aim the old routes stay — the gun line for keys,
      the tapped point for pointer shots. */
   function fireInput(x, y) {
-    if (struggling()) return false;
+    if (!canAct()) return false;
+    if (combat.unarmed) return combat.attack('punch');
     if (state.aiming) return fire(0, 0);
     if (typeof x === 'number') return fire(x, y);
     return fire();
   }
 
   function fire(x, y) {
-    if (!state.equipped) return { fired: false, reason: 'not-equipped' };
+    if (!state.equipped || combat.unarmed || !canAct()) return { fired: false, reason: 'not-equipped' };
     if (cardUp()) return { fired: false, reason: 'card-up' };
     if (RC.player && RC.player.down) return { fired: false, reason: 'down' };
     var t = nowMs();
@@ -1465,6 +1486,7 @@ RC.weapons = (function () {
   function update(dt) {
     updateStagger(dt);
     if (!(dt > 0)) return;
+    if (lastFoot !== (RC.player.state.mode === 'foot') || lastAllowed !== canAct()) syncButton();
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
 
     /* Aim state, recomputed every frame so it cannot stick: on foot,
@@ -1498,7 +1520,10 @@ RC.weapons = (function () {
     /* reload on R: polled edge plus the keydown latch, so a quick tap
        between two frames is not lost at low frame rates */
     var reloadDown = actionDown('reload');
-    if ((reloadDown && !prevReloadDown) || reloadLatched) startReload();
+    if (canAct() && ((reloadDown && !prevReloadDown) || reloadLatched)) {
+      if (combat.unarmed) combat.attack('kick');
+      else startReload();
+    }
     prevReloadDown = reloadDown;
     reloadLatched = false;
 
@@ -1607,6 +1632,7 @@ RC.weapons = (function () {
       if (/^blood/.test(effects[i].kind)) effects[i].t = 0;
     }
     state.equipped = true;
+    combat.init();
     bindPointer();
     bindKeyLatch();
     buildFireButton();
@@ -1640,6 +1666,7 @@ RC.weapons = (function () {
     restock: restock,
     payFine: payFine,
     syncButton: syncButton,
+    canAct: canAct,
     cancelFire: cancelFire,
     playerBlastHarm: playerBlastHarm,
     playerShotHarm: playerShotHarm
