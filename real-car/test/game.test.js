@@ -30,6 +30,15 @@ async function open(dir) {
   const browser = spawn(chrome, ['--headless=new', '--no-sandbox', '--use-angle=swiftshader',
     '--enable-unsafe-swiftshader', '--window-size=480,320', '--remote-debugging-port=0',
     '--user-data-dir=' + dir, 'about:blank'], { stdio: 'ignore' });
+  try {
+    return await connect(browser, dir);
+  } catch (e) {
+    browser.kill('SIGKILL');   /* or the test run never ends */
+    throw e;
+  }
+}
+
+async function connect(browser, dir) {
   const port = await until('the browser', () => {
     try { return fs.readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch (e) { return null; }
   }, 30);
@@ -66,9 +75,14 @@ async function open(dir) {
 test('the game starts, drives and walks without an error',
   { timeout: 150000, skip: !chrome && !process.env.CI && 'no Chrome on this machine' }, async t => {
     assert.ok(chrome, 'Chrome is needed');
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'real-car-'));
-    const page = await open(dir);
-    t.after(() => { page.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
+    /* at home: a Chromium from snap has a /tmp of its own */
+    const dir = fs.mkdtempSync(path.join(os.homedir(), 'real-car-test-'));
+    let page;
+    t.after(() => {
+      if (page) page.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    });
+    page = await open(dir);
     const hold = (type, code) => page.send('Input.dispatchKeyEvent',
       { type, code, key: code.replace('Key', '').toLowerCase() });
     await page.send('Runtime.enable');

@@ -1,0 +1,28 @@
+name: Test Real Car
+
+# Runs after merging, not for pull requests. Pull requests are merged into
+# main; real-car is the name the board was given.
+on:
+  push:
+    branches: [real-car, main, T-67-real-car/T-1046-is-tested-on-github]
+    paths:
+      - 'real-car/**'
+      - '.github/workflows/test-real-car.yml'
+
+concurrency:
+  group: test-real-car.yml
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node --test real-car/test/*.test.js real-car/tests/*.cjs
