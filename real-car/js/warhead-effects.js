@@ -149,9 +149,23 @@ RC.warheadEffects = (function () {
     };
   }
 
+  /* a torn piece of the town: no two corners the same, so it reads as rubble
+     and not as a brick */
+  function shard() {
+    var geo = new THREE.IcosahedronGeometry(0.6, 0), p = geo.attributes.position;
+    for (var i = 0; i < p.count; i++) {
+      var x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      /* by where the corner is, so the faces that share it stay joined */
+      var k = 0.45 + 1.1 * Math.abs(Math.sin(x * 12.9 + y * 78.2 + z * 37.7) * 43758.5 % 1);
+      p.setXYZ(i, x * k, y * k * 0.45, z * k * 0.75);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   function debris(most) {
-    var mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.35, 0.6),
-      new THREE.MeshLambertMaterial({ color: 0x4a3f36 }), most);
+    var mesh = new THREE.InstancedMesh(shard(),
+      new THREE.MeshLambertMaterial({ color: 0x4a3f36, flatShading: true }), most);
     mesh.name = 'warhead-debris';
     mesh.frustumCulled = false;
     mesh.raycast = function () {};
