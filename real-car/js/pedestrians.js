@@ -375,7 +375,6 @@ RC.pedestrians = (function () {
     src.parent.remove(src);
     src.geometry.dispose();   /* built per call; the clone lives on */
     root.updateMatrixWorld(true);
-    made.rig.maxSwing = 0.55;
     return made.rig;
   }
 
@@ -430,6 +429,7 @@ RC.pedestrians = (function () {
       t: atEnd ? 1 : 0,
       dir: 1,                 /* waypoint order = with the lane */
       officer: officer,
+      gait: rig ? RC.gait.make(rig, root) : null,
       rig: rig,               /* limb bones of the walk rig, null when unrigged */
       down: false,
       downAt: 0,
@@ -1330,19 +1330,25 @@ RC.pedestrians = (function () {
      forearms go up, the weight rests on one leg. */
   function handsUp(rig, left, right) {
     function mix(bone, axis, to, k) { bone.rotation[axis] += (to - bone.rotation[axis]) * k; }
+    /* over the walk, which sets every bone anew, the pose blends in; a rig
+       without one gets it as a part of the whole pose, 0 at rest */
+    function put(bone, axis, to, k) {
+      if (rig.gait) mix(bone, axis, to, Math.min(1, k)); else bone.rotation[axis] = to * k;
+    }
     [[rig.armL, rig.elbowL, -1, left, 1], [rig.armR, rig.elbowR, 1, right, 0.88]].forEach(function (a) {
       var arm = a[0], elbow = a[1], side = a[2], k = a[3], high = a[4];
       mix(arm, 'x', 0.6 * high, k);
-      arm.rotation.z = side * 0.6 * high * k;
+      put(arm, 'z', side * 0.6 * high, k);
       var bend = Math.min(1, k * 1.6);      /* the elbow leads the shoulder */
-      elbow.rotation.x = 2.2 * bend;
-      elbow.rotation.z = side * (0.5 - 0.1 * (1 - high)) * bend;
+      put(elbow, 'x', 2.2, bend);
+      put(elbow, 'z', side * (0.5 - 0.1 * (1 - high)), bend);
     });
     var both = (left + right) / 2;
     if (rig.spine) {
-      rig.spine.rotation.x = -0.05 * both;
-      rig.spine.rotation.z = 0.035 * both;
+      put(rig.spine, 'x', -0.05, both);
+      put(rig.spine, 'z', 0.035, both);
     }
+    if (rig.gait) return;      /* the walk keeps the feet on the ground */
     if (rig.kneeR) rig.kneeR.rotation.x = -0.13 * both;
     mix(rig.legR, 'x', 0.065, both);
   }
@@ -1397,8 +1403,7 @@ RC.pedestrians = (function () {
     /* the walk bob ends on the ground */
     w.root.position.y += (w.groundY - w.root.position.y) * Math.min(1, dt * 12);
     if (rig) {
-      var still = Math.max(0, 1 - dt * 8);
-      ['legL', 'legR', 'armL', 'armR'].forEach(function (name) { rig[name].rotation.x *= still; });
+      stepFeet(w, dt);
       var h = w.hands || (w.hands = { l: 0, r: 0 });
       /* one hand is quicker than the other; somebody about to run gets
          them only half way */
@@ -1416,16 +1421,19 @@ RC.pedestrians = (function () {
   function standStill(w, dt) {
     var k = Math.max(0, 1 - dt * 8);
     w.lean *= k;
-    w.root.rotation.x = -w.lean;
+    w.root.rotation.x = w.gait ? 0 : -w.lean;
     w.root.position.set(w.x,
       w.root.position.y + (w.groundY - w.root.position.y) * (1 - k), w.z);
-    if (w.rig) {
-      ['legL', 'legR', 'armL', 'armR'].forEach(function (name) {
-        w.rig[name].rotation.x *= k;
-      });
-    }
+    stepFeet(w, dt);
     w.age += dt;
   }
+
+  /* The walk (gait.js) follows where he has gone and sets every bone. */
+  function stepFeet(w, dt) {
+    if (w.gait) w.gait.step(dt, w.x, w.groundY, w.z, w.root.rotation.y, surfaceY);
+  }
+
+  function bob(w) { return w.gait ? 0 : Math.abs(Math.sin(w.phase)) * BOB_HEIGHT; }
 
   /* ---- people with something to do (js/taxi-jobs.js) ----------------
      w.task: { pts, seg, off, wave, join }. Without pts he stands at the
@@ -1439,7 +1447,7 @@ RC.pedestrians = (function () {
       standStill(w, dt);
       var car = playerPos();
       if (car) easeYaw(w, w.root.rotation.y, Math.atan2(w.x - car.x, w.z - car.z), dt * 5);
-      if (!k.pts && w.rig) {
+      if ((!k.pts || k.hail) && w.rig) {
         k.wave = Math.min(1, k.wave + dt * 2.5);
         w.rig.armR.rotation.x = k.wave * (2.55 + 0.22 * Math.sin(time * 6));
       }
@@ -1450,12 +1458,8 @@ RC.pedestrians = (function () {
     if (d > 0.01) easeYaw(w, w.root.rotation.y, Math.atan2(-dx, -dz), dt * 8);
     w.groundY = surfaceY(w.x, w.z);
     w.phase += step * BOB_RATE;
-    w.root.position.set(w.x, w.groundY + Math.abs(Math.sin(w.phase)) * BOB_HEIGHT, w.z);
-    var swing = Math.sin(w.phase) * 0.26;
-    w.rig.legL.rotation.x = swing;
-    w.rig.legR.rotation.x = -swing;
-    w.rig.armL.rotation.x = -swing * 0.7;
-    w.rig.armR.rotation.x += (swing * 0.7 - w.rig.armR.rotation.x) * Math.min(1, dt * 8);
+    w.root.position.set(w.x, w.groundY + bob(w), w.z);
+    stepFeet(w, dt);      /* it sets every bone, so the arm is straight again */
     w.age += dt;
   }
 
@@ -1540,7 +1544,8 @@ RC.pedestrians = (function () {
   /* still there, unharmed and not frightened away */
   function waiting(w) { return !!w && !!w.task && !w.down && walkers.indexOf(w) >= 0; }
   function there(w) { return waiting(w) && !!w.task.pts && w.task.seg >= w.task.pts.length; }
-  function walkTo(w, pts) { w.task = { pts: pts, seg: 0, off: true, wave: 0 }; }
+  /* hail: he goes on waving when he gets there */
+  function walkTo(w, pts, hail) { w.task = { pts: pts, seg: 0, off: true, wave: 0, hail: hail }; }
 
   /* back to an ordinary walk, over the nearest pavement */
   function release(w) {
@@ -1582,6 +1587,7 @@ RC.pedestrians = (function () {
         if (w.fall.tipRoot) tipBlastFall(w, k);
         if (w.fall.slide) slideBody(w, dt);
         var pose = w.fall.pose;
+        if (w.gait) w.gait.fade(Math.exp(-9 * dt));
         restBone(w, 'spine', pose.spine, k);
         restBone(w, 'legL', pose.legs, k);
         restBone(w, 'legR', pose.legs, k);
@@ -1619,15 +1625,8 @@ RC.pedestrians = (function () {
       var settle = bail.arrived ? 1 - bail.stop : 1;
       w.groundY = surfaceY(w.x, w.z);
       w.root.position.set(w.x,
-        w.groundY + Math.abs(Math.sin(w.phase)) * BOB_HEIGHT * settle, w.z);
-      if (w.rig) {
-        var bSwing = Math.sin(w.phase) *
-          Math.min(0.55, w.rig.maxSwing || 0.55) * settle;
-        w.rig.legL.rotation.x = bSwing;
-        w.rig.legR.rotation.x = -bSwing;
-        w.rig.armL.rotation.x = -bSwing * 0.7;
-        w.rig.armR.rotation.x = bSwing * 0.7;
-      }
+        w.groundY + bob(w) * settle, w.z);
+      stepFeet(w, dt);
       w.age += dt;
       return;
     }
@@ -1659,7 +1658,7 @@ RC.pedestrians = (function () {
       WARY_SPEED * Math.min(1, (time - wary.since) / 0.6);
     var leanTarget = running ? FLEE_LEAN : 0;
     w.lean += (leanTarget - w.lean) * Math.min(1, dt * 8);
-    w.root.rotation.x = -w.lean;
+    w.root.rotation.x = w.gait ? 0 : -w.lean;
 
     if (!fleeing && w.dir === -1 && !w.transition && !w.exit) {
       turnRound(w); /* the flee is over: back with the lane */
@@ -1777,7 +1776,7 @@ RC.pedestrians = (function () {
       w.z = p0.z + (p1.z - p0.z) * w.t;
       faceAlong(w, dt);
     }
-    if (wary || time < w.easeUntil) easeYaw(w, yawBefore, w.root.rotation.y, dt * 6);
+    easeYaw(w, yawBefore, w.root.rotation.y, dt * 6);   /* nobody turns in one frame */
     if (wary && wary.wait) { standStill(w, dt); return; }
 
     /* the walk bob rides on the surface under the walker — raised
@@ -1785,19 +1784,8 @@ RC.pedestrians = (function () {
        between the kerbs and rise again, and nobody floats */
     w.groundY = surfaceY(w.x, w.z);
     w.phase += speed * dt * BOB_RATE;
-    w.root.position.set(w.x, w.groundY + Math.abs(Math.sin(w.phase)) * BOB_HEIGHT, w.z);
-    /* limb swing on the walk rig, scaled by speed like the on-foot
-       player figure: legs opposite, arms counter-swinging, all on the
-       same phase as the bob so the gait stays in step */
-    if (w.rig) {
-      var gait = Math.min(1, speed / RUN_SPEED);
-      var amp = Math.min(0.55 * gait, w.rig.maxSwing || 0.55);
-      var swing = Math.sin(w.phase) * amp;
-      w.rig.legL.rotation.x = swing;
-      w.rig.legR.rotation.x = -swing;
-      w.rig.armL.rotation.x = -swing * 0.7;
-      w.rig.armR.rotation.x = swing * 0.7;
-    }
+    w.root.position.set(w.x, w.groundY + bob(w), w.z);
+    stepFeet(w, dt);
     w.age += dt;
   }
 
@@ -1968,17 +1956,15 @@ RC.pedestrians = (function () {
         }
         continue;
       }
-      /* Project both shoes onto the ground. The legs swing about
-         the hips at 47% of the figure height, facing local -Z. */
+      /* Under both shoes, on the ground. */
       var yaw = w.root.rotation.y;
       var c = Math.cos(yaw), s = Math.sin(yaw);
       contactMatrix.makeRotationY(yaw);
       for (var j = 0; j < 2; j++) {
-        var leg = w.rig && (j ? w.rig.legR : w.rig.legL);
-        var x = leg ? leg.position.x : (j ? 0.1 : -0.1);
-        var z = -0.05;
-        if (leg && !w.down) z -= Math.sin(leg.rotation.x) * w.root.userData.size.height * 0.47;
-        contactMatrix.setPosition(w.x + c * x + s * z, w.groundY + 0.015, w.z - s * x + c * z);
+        var foot = w.gait && !w.down && w.gait.feet[j];
+        var x = j ? 0.1 : -0.1, z = -0.05;
+        if (foot) contactMatrix.setPosition(foot.x - 0.05 * s, foot.y + 0.015, foot.z - 0.05 * c);
+        else contactMatrix.setPosition(w.x + c * x + s * z, w.groundY + 0.015, w.z - s * x + c * z);
         contacts.setMatrixAt(i * 2 + j, contactMatrix);
       }
     }

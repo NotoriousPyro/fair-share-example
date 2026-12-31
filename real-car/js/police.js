@@ -193,6 +193,24 @@ RC.police = (function () {
   var DIRECT_DETOUR_LEG = 230;  /* m: longest leg the detour planner will test */
   var DIRECT_DETOUR_KEEP = 15;  /* s after a plan before distance ends the chase */
   var DIRECT_DETOUR_BOXES = 40; /* most boxes one detour plan considers */
+  var SHARE_EVERY = 0.5;      /* s between two looks at who goes where */
+  var LEAD_KEEP = 15;         /* m another must be nearer to take over the lead */
+  var CUT_MIN_SPEED = 6;      /* m/s: a slower player is not cut off but closed in on */
+  var CUT_PACE = 15;          /* m/s a cruiser makes over a few streets */
+  var CUT_LATE = 2;           /* s after him that still count as in time */
+  var CUT_TURN = 9;           /* s to turn round in the street first */
+  var CUT_NEAR = 30;          /* m: this close it stays with him */
+  var CUT_LEAVE = 40;         /* m: he comes this close, it goes for him */
+  var CUT_WAIT = 25;          /* m from the junction it stops driving with the traffic */
+  var CUT_STOP = 8;           /* m from the middle of the junction where it waits */
+  var FLANK_SIDE = 3.5;       /* m beside him for the second and third one */
+  var ROUTE_LOOK = 0.25;      /* s between two looks at the way */
+  var HELD_MAX = 1.5;         /* s in a queue before it drives round it */
+  var TURN_SURE = 1.5;        /* s the way back must stay the better one */
+  var TURN_AGAIN = 20;        /* s before it may turn round in a street again */
+  var JOIN_ROOM = 14;         /* m left to the junction to go back into the traffic */
+  var JOIN_SIDE = 1.2;        /* m beside the lane, */
+  var JOIN_ALIGN = 0.95;      /*    and nose along it, that traffic eases out */
   var BARRIER_Z = 566;        /* closed highway ends in traffic.js */
   var TAKEDOWN_STARS = 3;     /* stars at which cruisers attempt ram/PIT takedowns */
   var TAKEDOWN_MIN_SPEED = 8; /* m/s: only a driver moving at least this fast is rammed */
@@ -226,6 +244,7 @@ RC.police = (function () {
   var roadblockTimer = 0;
   var takedownTimer = 0;
   var time = 0, escapeTimer = 0, speedTimer = 0;
+  var leadCar = null, shareT = 0, routedAt = -1;   /* the cruiser that stays on the player */
   /* Risk analysis: the player is an active threat while he is shooting at
      the police or has shot at them within the last few seconds. No arrest
      attempt may start while the threat holds - resist means fight back. */
@@ -234,8 +253,8 @@ RC.police = (function () {
      He leaves the scene while hidden, so no bullet meets an unseen man.
      A hit brings him down: he moves to fallenOfficers, his cruiser sends
      no second one, and another cruiser's officer is a new figure. */
-  var fireOfficer = null, fireRig = null, firePistol = null;
-  var fireCruiser = null, fireSpot = null, fireWalk = 0, fireFlashUntil = 0;
+  var fireOfficer = null, fireRig = null, fireGait = null, firePistol = null;
+  var fireCruiser = null, fireSpot = null, fireFlashUntil = 0;
   var COVER_WALK = 2.2;       /* m/s round the car */
   var fallenOfficers = [];
   var FALLEN_SECONDS = 0.5;   /* s: matches the weapons module's fall */
@@ -1547,6 +1566,205 @@ RC.police = (function () {
     v.turn = null;   /* direct mode owns the car — no frozen curve */
   }
 
+  /* ---- who goes where ---- */
+
+  /* Sort the cruisers after a driving player: the nearest one stays on him.
+     Each of the others takes a junction ahead of him that it can reach
+     about as soon as he does, no two the same one. One that can reach none
+     comes up on a side of him that is still free. */
+  function shareOut(pp) {
+    if (time < shareT) return;
+    shareT = time + SHARE_EVERY;
+    var units = cruisers.filter(function (v) {
+      return !v.dead && !v.officerOut && !v.officerDown;
+    });
+    function far(v) {
+      return Math.sqrt((v.x - pp.x) * (v.x - pp.x) + (v.z - pp.z) * (v.z - pp.z)) - (v === leadCar ? LEAD_KEEP : 0);
+    }
+    units.sort(function (a, b) { return far(a) - far(b); });
+    leadCar = units[0] || null;
+    var ahead = onFoot() || playerSpeed() < CUT_MIN_SPEED ? [] : junctionsAhead(pp);
+    var side = 1;
+    units.forEach(function (v) {
+      var had = v.cut;
+      v.cut = null;
+      v.flank = 0;
+      if (v === leadCar) return;
+      var best = null, bestCost = Infinity;
+      ahead.forEach(function (j) {
+        if (j.taken) return;
+        var jx = j.x - v.x, jz = j.z - v.z, gap = Math.sqrt(jx * jx + jz * jz);
+        var same = had && had.id === j.id;
+        /* turning round first takes its time */
+        var way = gap * 1.2 / CUT_PACE +
+          (!same && gap > CUT_STOP && jx * v.fx + jz * v.fz < 0 ? CUT_TURN : 0);
+        var late = way - j.seconds;
+        if (late > CUT_LATE + (same ? 2 : 0)) return;
+        var cost = way + j.bend * 3 + Math.max(0, late) * 3 - (same ? 5 : 0);
+        if (cost < bestCost) { bestCost = cost; best = j; }
+      });
+      if (best && far(v) > CUT_NEAR) {
+        best.taken = true;
+        v.cut = best;
+      } else {
+        v.flank = side;
+        side = -side;
+      }
+    });
+  }
+
+  /* The junction the player drives towards and those straight on after it,
+     with the seconds until he can be there. A side street is a bet that
+     mostly leaves the cruiser on the wrong side of him. */
+  function junctionsAhead(pp) {
+    var nr = RC.world.nearestRoad(pp), list = [];
+    var e = nr && nr.edge && nr.dist <= OFF_ROAD ? findEdge(nr.edge[0], nr.edge[1]) : null;
+    if (!e || !nr.tangent) return list;
+    var f = playerForward(), toB = f.x * nr.tangent.x + f.z * nr.tangent.z;
+    if (Math.abs(toB) < 0.5) return list;
+    var pace = Math.max(CUT_MIN_SPEED, playerSpeed());
+    var first = toB > 0 ? e.b : e.a, dist = edgeLen(e) * (toB > 0 ? 1 - nr.t : nr.t);
+    function add(id, d, bend) {
+      list.push({ id: id, x: nodes[id].x, z: nodes[id].z, seconds: d / pace, bend: bend });
+    }
+    add(first, dist, 0);
+    (incident[first] || []).forEach(function (i) {
+      var on = edges[i];
+      if (on === e || !directEdgeEligible(on)) return;
+      var to = on.a === first ? on.b : on.a;
+      if (on.oneWay && to === on.a) return;
+      /* he goes straight on more often than he turns off */
+      var x = nodes[to].x - nodes[first].x, z = nodes[to].z - nodes[first].z;
+      var bend = 1 - (x * f.x + z * f.z) / Math.sqrt(x * x + z * z);
+      if (bend < 0.6) add(to, dist + edgeLen(on), bend);
+    });
+    return list;
+  }
+
+  /* The way there: over roads, across open ground or through a gap. */
+  function findRoute(v, pp) {
+    /* one search a frame, they take a few milliseconds */
+    if (time < (v.routeT || 0) || routedAt === time) return;
+    routedAt = time;
+    v.routeT = time + ROUTE_LOOK;
+    if (onFoot() || !RC.pursuitRoute) { v.route = null; return; }
+    buildDirectGrid();
+    /* another goal: how long the last one took says nothing about it */
+    var goal = v.cut ? v.cut.id : '';
+    if (v.routeGoal !== goal) { v.routeGoal = goal; RC.pursuitRoute.reset(v); }
+    var to = v.cut || { x: pp.x, z: pp.z, speed: playerSpeed(),
+      heading: RC.car.state.heading };
+    var way = RC.pursuitRoute.select(v, to, time, { blocked: directStaticHit });
+    /* Two ways of like length: do not turn round for the other one before
+       it has stayed the better one for a while. */
+    if (!way || !v.route || way === v.route || !isBehind(v, way.aim) || isBehind(v, v.route.aim)) {
+      v.behindT = time;
+    } else if (time - v.behindT < TURN_SURE) return;
+    v.route = way;
+  }
+
+  function isBehind(v, p) {
+    var x = p.x - v.x, z = p.z - v.z;
+    return x * v.fx + z * v.fz < -0.5 * Math.sqrt(x * x + z * z);
+  }
+
+  /* The side of the road to drive on: its lane, or beside a queue the
+     nearest strip with nothing standing or coming in it. */
+  function freeSide(v, road, dir) {
+    var t = road.tangent, half = RC.roads.widths[road['class']] / 2 - 1.3;
+    var list = RC.traffic.vehicles.concat(RC.traffic.wrecks || []);
+    function free(side) {
+      return list.every(function (o) {
+        if (o === v || (o.dead && !o.wreck)) return true;
+        var on = ((o.x - v.x) * t.x + (o.z - v.z) * t.z) * dir;
+        var pace = ((o.fx || 0) * t.x + (o.fz || 0) * t.z) * dir * (o.speed || 0);
+        if (on < 1 || on > (pace < -2 ? 45 : 22) || pace > v.speed - 1 && pace > 3) return true;
+        return Math.abs((-(o.x - road.point.x) * t.z + (o.z - road.point.z) * t.x) * dir - side) > 2.2;
+      });
+    }
+    var sides = [LANE, -LANE, 4.4, -4.4];
+    for (var i = 0; i < sides.length; i++) {
+      if (Math.abs(sides[i]) <= half && free(sides[i])) return sides[i];
+    }
+    return LANE;
+  }
+
+  /* Off the graph, but its way leads along a road: where to steer, in the
+     lane; elsewhere straight at the next point. */
+  function routeAim(v) {
+    /* half way through turning round it keeps to what it set out for */
+    if (v.turnPlan) return { x: v.turnPlan.x, z: v.turnPlan.z };
+    var aim = v.route.aim, then = v.route.points[1];
+    if (aim.terrain && then && !then.terrain) {
+      /* onto the road at a slant, the way it goes on from there */
+      var tx = then.x - aim.x, tz = then.z - aim.z, tl = Math.sqrt(tx * tx + tz * tz);
+      var slant = Math.min(12, tl) / Math.max(tl, 0.01);
+      var p = { x: aim.x + tx * slant, z: aim.z + tz * slant };
+      if (directSegClear(v.x, v.z, p.x, p.z)) return p;
+    }
+    var road = aim.terrain ? null : RC.world.nearestRoad(v);
+    if (!road || !road.tangent || road.dist > RC.roads.widths[road['class']] / 2) return aim;
+    var t = road.tangent, on = (aim.x - road.point.x) * t.x + (aim.z - road.point.z) * t.z;
+    var dir = on < 0 ? -1 : 1, look = Math.max(9, v.speed);
+    if (Math.abs(on) < look + 4) return aim;
+    var side = freeSide(v, road, dir);
+    return { x: road.point.x + t.x * dir * look - t.z * dir * side,
+      z: road.point.z + t.z * dir * look + t.x * dir * side };
+  }
+
+  /* Rolling along the road its way leads over, in lane: traffic can take it
+     on from here at the speed it has. */
+  function joinRoad(v) {
+    if (v.route.aim.terrain || v.route.mode === 'direct' || v.speed < 3 || (v.gear || 1) < 0) return false;
+    var road = RC.world.nearestRoad(v), t = road && road.tangent;
+    if (!t || !road.edge) return false;
+    var aim = v.route.aim;
+    var dir = (aim.x - v.x) * t.x + (aim.z - v.z) * t.z < 0 ? -1 : 1;
+    var side = (-(v.x - road.point.x) * t.z + (v.z - road.point.z) * t.x) * dir;
+    var e = findEdge(road.edge[0], road.edge[1]);
+    if (!e || edgeLen(e) * (dir > 0 ? 1 - road.t : road.t) < JOIN_ROOM) return false;
+    return Math.abs(side - LANE) < JOIN_SIDE && (v.fx * t.x + v.fz * t.z) * dir > JOIN_ALIGN &&
+      freeSide(v, road, dir) === LANE &&
+      directPathClear(v, Math.atan2(-v.fx, -v.fz), 6) && detachDirect(v, road, dir);
+  }
+
+  /* Without the player in reach a cruiser follows its route. True when that
+     decided what it does. */
+  function followRoute(v, pp) {
+    var route = v.route;
+    v.onRoute = false;
+    if (!route || !route.aim) return false;
+    if (!v.directPursuit) {
+      var ax = route.aim.x - v.x, az = route.aim.z - v.z, far = Math.sqrt(ax * ax + az * az);
+      var across = route.mode === 'direct' || route.aim.terrain;
+      var wait = v.cut && (v.cut.x - v.x) * (v.cut.x - v.x) + (v.cut.z - v.z) * (v.cut.z - v.z) < CUT_WAIT * CUT_WAIT;
+      /* held up behind others */
+      /* one waiting for its gap (steerAround) is not held */
+      if (v.speed >= 3 || v.turn || v.passCap != null) v.heldT = time;
+      if (across || wait || time - (v.heldT || 0) > HELD_MAX) {
+        v.heldT = time;
+        attachDirect(v);
+      } else {
+        /* driving away from him: turn round here, not at the next junction */
+        if (far > 12 && ax * v.fx + az * v.fz < -0.7 * far && !v.turn && time > (v.turnedT || 0) &&
+            directEdgeEligible(v.edge) && v.edge['class'] !== 'highway' &&
+            v.progress > JOIN_ROOM && edgeLen(v.edge) - v.progress > JOIN_ROOM) {
+          v.turnedT = time + TURN_AGAIN;
+          turnBack(v, v.edge, -v.dir);
+        }
+        return true;
+      }
+    }
+    if (v.backOn) return true;
+    if (!v.cut && joinRoad(v)) return true;
+    v.directMode = 'intercept';
+    v.directRejoinDir = 0;
+    v.directRejoinEdge = '';
+    v.takedownEnd = null;
+    v.onRoute = true;
+    return true;
+  }
+
   /* Off-road entry has a 2 m hysteresis band. Once direct, a cruiser
      stays in that mode until it has eased back onto a validated edge. */
   function updateDirectModes(pp) {
@@ -1556,6 +1774,7 @@ RC.police = (function () {
     if (!nr) return;
     var limit = onFoot() ? OFF_ROAD_FOOT : OFF_ROAD;
     var foot = onFoot();
+    shareOut(pp);
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
       if (v.dead) continue;
@@ -1567,11 +1786,13 @@ RC.police = (function () {
         v.speed = 0;
         continue;
       }
+      if (v.pass) continue;          /* on its way round something */
       /* a takedown attempt owns its cruiser's mode until it ends */
       if (v.directMode === 'ram' || v.directMode === 'pit') continue;
+      findRoute(v, pp);
       var wx = v.x - pp.x, wz = v.z - pp.z;
       var d2 = wx * wx + wz * wz;
-      var off, farOffroad = false;
+      var off, farOffroad = false, visible = false, nearArrest = false;
       if (foot) {
         /* close to a walker the cruiser leaves its lane, on the road too */
         off = nr.dist > limit || d2 < FOOT_DIRECT * FOOT_DIRECT;
@@ -1580,11 +1801,12 @@ RC.police = (function () {
            from a wrong-way leg. Keep sight of the driver through
            the pass instead of turning back to the nearest street. */
         var wrongWay = wx * v.fx + wz * v.fz > 5;
-        var queued = v.speed < 3 && (v.overtake || v.sirenStopSpeed != null);
+        var queued = v.speed < 3 && v.passCap == null && !v.pass &&
+          (v.overtake || v.sirenStopSpeed != null);
         var bypass = !v.directPursuit && d2 > 144 && (wrongWay || queued);
         var pursuing = v.directPursuit && v.directMode === 'intercept';
         var closedEnd = v.edge !== v.myEdge && nr.edge && (nr.edge[0] === 'H1' || nr.edge[1] === 'H5');
-        var visible = (nr.dist > VERGE_RD || bypass || pursuing || closedEnd) &&
+        visible = (nr.dist > VERGE_RD || bypass || pursuing || closedEnd) &&
           d2 < DIRECT_DETOUR_RANGE * DIRECT_DETOUR_RANGE &&
           directSegClear(v.x, v.z, pp.x, pp.z);
         /* also from the piece of road beside him: a player who waits deep
@@ -1601,7 +1823,7 @@ RC.police = (function () {
           d2 < vergeRange * vergeRange;
         /* Graph following can stall outside catch range. A slow player
            on the road also gets the direct final arrest approach. */
-        var nearArrest = catchable() && d2 < ARREST_DIRECT * ARREST_DIRECT;
+        nearArrest = catchable() && d2 < ARREST_DIRECT * ARREST_DIRECT;
         off = nearOffroad || nearVerge || nearArrest || visible;
         /* Hand back only once travelling in the correct lane on the
            player's road, with room to resume normal pursuit. */
@@ -1624,6 +1846,12 @@ RC.police = (function () {
         farOffroad = nr.dist > limit && d2 > keep * keep &&
           !(time < (v.directRouteT || 0));
       }
+      /* on its way to cut him off, until he comes close; and round by its
+         route where something stands between them */
+      if (v.cut && d2 > CUT_LEAVE * CUT_LEAVE) off = false;
+      else if (v.route && !visible && !nearArrest) off = false;
+      if (!off && followRoute(v, pp)) continue;
+      v.onRoute = false;
       if (!v.directPursuit) {
         if (off) attachDirect(v);
       } else if (off) {
@@ -1871,7 +2099,13 @@ RC.police = (function () {
       targetX = pp.x - pf.x * PIT_AIM_BACK - pf.z * side * PIT_AIM_LAT;
       targetZ = pp.z - pf.z * PIT_AIM_BACK + pf.x * side * PIT_AIM_LAT;
     }
-    if (v.directMode === 'intercept') {
+    var following = v.directMode === 'intercept' && v.onRoute && v.route;
+    if (following) {
+      var way = routeAim(v);
+      targetX = way.x;
+      targetZ = way.z;
+      v.directDetour = null;
+    } else if (v.directMode === 'intercept') {
       updateDirectDetour(v, pp, dt);
       var dpts = v.directDetour && v.directDetour.pts;
       if (dpts && dpts.length) {
@@ -1884,8 +2118,10 @@ RC.police = (function () {
         var lead = playerSpeed() * Math.min(LEAD_TIME,
           Math.sqrt((pp.x - v.x) * (pp.x - v.x) + (pp.z - v.z) * (pp.z - v.z)) / 25);
         var ahead = playerForward();
-        targetX += ahead.x * lead;
-        targetZ += ahead.z * lead;
+        /* beside him where another one is behind him already */
+        var beside = (v.flank || 0) * FLANK_SIDE;
+        targetX += ahead.x * lead - ahead.z * beside;
+        targetZ += ahead.z * lead + ahead.x * beside;
       }
     } else if (v.directDetour) {
       v.directDetour = null;   /* only intercept mode detours */
@@ -1904,7 +2140,7 @@ RC.police = (function () {
       v.planT = time + PLAN_EVERY;
       v.move = time < (v.shuffleRest || 0) ? null : chooseMove(v, pp, targetX, targetZ,
         v.directMode === 'ram' ? RAM_STOP : v.directMode === 'pit' ? PIT_STOP :
-          v.directMode === 'return' ? 0.5 : toWaypoint ? 3 : stopGap);
+          v.directMode === 'return' ? 0.5 : toWaypoint || following ? 3 : stopGap);
     }
     var move = v.move, free = moveLeft(v);
     var takedown = v.directMode === 'ram' || v.directMode === 'pit';
@@ -1913,6 +2149,12 @@ RC.police = (function () {
       v.directMode === 'return' || onFoot() || v.directDetour ? Math.min(target, 12) :
         Math.min(target * CATCH_UP, 22);
     if (!move) targetSpeed = 0;
+    if (following && v.cut) {
+      /* there before him: stand across his way out */
+      var cx = v.cut.x - v.x, cz = v.cut.z - v.z;
+      targetSpeed = Math.min(targetSpeed, Math.sqrt(1.4 * DIRECT_BRAKE *
+        Math.max(0, Math.sqrt(cx * cx + cz * cz) - CUT_STOP)));
+    }
     if (v.directMode === 'intercept') {
       var playerDistance = Math.sqrt((pp.x - v.x) * (pp.x - v.x) +
         (pp.z - v.z) * (pp.z - v.z));
@@ -2117,13 +2359,15 @@ RC.police = (function () {
     if (!target) return;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
-      if (v.dead || v.directPursuit || v.skid) continue;
+      if (v.dead || v.directPursuit || v.skid || v.pass) continue;
       if (v.edge === v.myEdge) continue;
       var cameBy = v.myEdge;
       v.myEdge = v.edge;
       var atNode = v.dir > 0 ? v.edge.a : v.edge.b;
       var next = null;
-      if (beside && atNode === beside.a) next = { edge: beside, dir: 1 };
+      var led = v.route && RC.pursuitRoute.next(v.route, atNode);
+      if (led) next = led;
+      else if (beside && atNode === beside.a) next = { edge: beside, dir: 1 };
       else if (beside && atNode === beside.b && !beside.oneWay) next = { edge: beside, dir: -1 };
       else next = nextEdgeToward(atNode, target, pp);
       if (next && next.edge === cameBy && directEdgeEligible(cameBy)) {
@@ -2146,6 +2390,146 @@ RC.police = (function () {
           v.dir = next.dir;
           v.progress = 0;
         }
+      }
+    }
+  }
+
+  /* ---- round what stands in the way ---- */
+
+  var PASS_EVERY = 0.25;     /* s between looks at a way past */
+  var PASS_SEE = 45;         /* m ahead that a slow vehicle is noticed */
+  var PASS_SLOW = 4;         /* m/s: slower than this is in the way */
+  var PASS_STOP = 9;         /* m short of it he waits, with room to pull out */
+  var PASS_STUCK = 4;        /* s stood too close: traffic's way, which backs up */
+  var PASS_WAIT = 15;        /* s without a gap before he looks for another way */
+
+  /* The nearest vehicle that holds cruiser v up in its lane, short of the
+     player: him it is there to catch, not to drive round. */
+  function inTheWay(v, pp) {
+    var lists = [RC.traffic.vehicles, RC.traffic.wrecks || []];
+    var best = null, bestAhead = PASS_SEE;
+    for (var k = 0; k < lists.length; k++) {
+      for (var i = 0; i < lists[k].length; i++) {
+        var o = lists[k][i];
+        if (o === v || (o.dead && !o.wreck) || Math.abs(o.speed || 0) >= PASS_SLOW) continue;
+        var ox = o.x - v.x, oz = o.z - v.z;
+        var ahead = ox * v.fx + oz * v.fz;
+        var side = ox * -v.fz + oz * v.fx + (v.swerve || 0);
+        if (ahead > 0 && ahead < bestAhead && side > -1.5 && side < 3) {
+          best = o; bestAhead = ahead;
+        }
+      }
+    }
+    var px = pp.x - v.x, pz = pp.z - v.z;
+    return best && px * px + pz * pz > (bestAhead + 6) * (bestAhead + 6) ? best : null;
+  }
+
+  function onwardEdge(v) {
+    var end = v.dir > 0 ? v.edge.b : v.edge.a;
+    return (v.route && RC.pursuitRoute.next(v.route, end)) || null;
+  }
+
+  function endPass(v) {
+    v.pass = v.pursuitDrive = null;
+    v.passCap = null;
+    v.passStood = 0;
+  }
+
+  /* One frame along the plan: the same line until it is done, slowing on it
+     while somebody has come into it. Called by traffic in place of its own
+     driving. */
+  function drivePass(v, dt) {
+    var pass = v.pass;
+    if (!pass) return false;
+    var pts = pass.plan.points;
+    var p = pts[pass.i];
+    var want = pass.blocked ? 0 : Math.max(p.speed, 1);
+    v.speed = v.speed < want ? Math.min(want, v.speed + 5 * dt)
+      : Math.max(want, v.speed - 8 * dt);
+    var go = v.speed * dt;
+    while (go > 0 && pass.i < pts.length - 1) {
+      var q = pts[pass.i];
+      var dx = q.x - v.x, dz = q.z - v.z, d = Math.sqrt(dx * dx + dz * dz);
+      if (d > go) {
+        v.x += dx / d * go; v.z += dz / d * go;
+        break;
+      }
+      v.x = q.x; v.z = q.z; go -= d; pass.i++;
+    }
+    p = pts[pass.i];
+    var nodes = RC.world.graph.nodes;
+    var from = nodes[v.dir > 0 ? v.edge.a : v.edge.b];
+    var to = nodes[v.dir > 0 ? v.edge.b : v.edge.a];
+    var len = Math.hypot(to.x - from.x, to.z - from.z);
+    var fx = (to.x - from.x) / len, fz = (to.z - from.z) / len;
+    var along = (v.x - from.x) * fx + (v.z - from.z) * fz;
+    if (along > len && pass.next) {
+      v.edge = pass.next.edge; v.dir = pass.next.dir;
+      along -= len;
+      pass.next = null;
+    }
+    v.progress = Math.max(0, along);
+    v.fx = fx; v.fz = fz;
+    var road = Math.atan2(-fx, -fz);
+    var yaw = road - p.heading;
+    v.steerYaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+    v.swerve = -(v.x - from.x) * fz + (v.z - from.z) * fx - 1.75;
+    v.mesh.position.set(v.x, 0, v.z);
+    v.mesh.rotation.y = road + (v.knockYaw || 0) - v.steerYaw;
+    if (pass.i >= pts.length - 1) {
+      v.swerve = v.steerYaw = 0;
+      endPass(v);
+    }
+    return true;
+  }
+
+  /* A cruiser held up behind a slow or standing vehicle drives round it when
+     the whole way out, past and back is clear, and keeps to that line while
+     it stays clear. With no way it stops short and looks again. */
+  function steerAround(dt, pp, speed) {
+    var clear = RC.pursuitClearance;
+    if (!clear || !RC.traffic || !RC.world || !RC.world.graph) return;
+    for (var i = 0; i < cruisers.length; i++) {
+      var v = cruisers[i];
+      if (v.dead || v.skid || v.directPursuit || v.officerOut || v.officerDown ||
+          !v.mesh.userData.sirenActive || catchable() &&
+          Math.hypot(v.x - pp.x, v.z - pp.z) < ARREST_DIRECT) {
+        endPass(v);
+        continue;
+      }
+      v.passLook = (v.passLook || 0) - dt;
+      if (v.passLook > 0) continue;
+      v.passLook = PASS_EVERY;
+      var pass = v.pass;
+      if (pass) {
+        var rest = { ok: true, speed: pass.plan.speed, points: pass.plan.points.slice(pass.i) };
+        pass.blocked = !clear.holds(v, rest, { next: pass.next && pass.next.edge });
+        if (!pass.blocked) { v.passStood = 0; continue; }
+        /* stalled half way for good: traffic's way, which backs up */
+        if (v.speed < 0.5 && (v.passStood = (v.passStood || 0) + PASS_EVERY) > PASS_STUCK) {
+          endPass(v);
+          continue;
+        }
+      } else if (v.turn || !inTheWay(v, pp)) {
+        endPass(v);
+        continue;
+      }
+      var next = pass ? pass.next : onwardEdge(v);
+      var plan = clear.plan(v, { speed: speed, next: next && next.edge,
+        offset: pass ? pass.plan.offset : 0 });
+      if (plan.ok && plan.points.length > 1) {
+        /* clear straight ahead: traffic drives that */
+        if (!pass && Math.abs(plan.offset) < 0.5) { endPass(v); continue; }
+        v.pass = { plan: plan, i: 0, next: next, blocked: false };
+        v.pursuitDrive = drivePass;
+        v.passCap = null;
+        v.passStood = 0;
+      } else if (!pass) {
+        if (v.speed < 0.5) v.passStood = (v.passStood || 0) + PASS_EVERY;
+        else if (v.speed > 3) v.passStood = 0;
+        v.passCap = plan.gap === Infinity ||
+          v.passStood > (plan.gap < PASS_STOP - 2 ? PASS_STUCK : PASS_WAIT) ? null :
+          Math.sqrt(2 * 8 * Math.max(0, plan.gap - PASS_STOP));
       }
     }
   }
@@ -2219,7 +2603,7 @@ RC.police = (function () {
     var slowPlayer = catchable();
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
-      if (v.dead || v.directPursuit || v.skid) { v.pursuitReal = v.speed; continue; }
+      if (v.dead || v.directPursuit || v.skid || v.pass) { v.pursuitReal = v.speed; continue; }
       /* no pursuit excess while the player is an active threat */
       if (time < threatUntil) { v.pursuitReal = v.speed; continue; }
       var t = target;
@@ -2233,6 +2617,7 @@ RC.police = (function () {
         }
       }
       if (v.sirenStopSpeed != null) t = Math.min(t, v.sirenStopSpeed);
+      if (v.passCap != null) t = Math.min(t, v.passCap);
       if (!(v.speed > 0)) { v.pursuitReal = 0; continue; }
       var excess = t - v.speed;
       if (excess === 0) { v.pursuitReal = v.speed; continue; }
@@ -2438,7 +2823,7 @@ RC.police = (function () {
       f.z = officerPos.z;
       f.root.rotation.y = officerYaw;
       f.root.visible = true;
-      placeFoot(f);
+      placeFoot(f, 0);
     }
     if (RC.app.getState() === 'busted') stopSiren();
   }
@@ -2494,8 +2879,8 @@ RC.police = (function () {
     var pistol = RC.models.pistol(null, true);
     pistol.rotation.x = -Math.PI / 2;
     if (rig) {
-      pistol.position.copy(rig.palmR).add(new THREE.Vector3(0, 0.015, -0.075));
-      rig.armR.add(pistol);
+      pistol.position.copy(rig.palmR).sub(rig.elbowR.position).add(new THREE.Vector3(0, 0.015, -0.075));
+      rig.elbowR.add(pistol);
     } else {
       pistol.position.set(0.3, 1.15, -0.25);
       root.add(pistol);
@@ -2516,6 +2901,7 @@ RC.police = (function () {
     if (!o) return;
     fireOfficer = o.root;
     fireRig = o.rig;
+    fireGait = RC.gait.make(fireRig, fireOfficer);
     firePistol = o.pistol;
   }
 
@@ -2532,7 +2918,7 @@ RC.police = (function () {
     if (!fireOfficer) return;
     if (fireCruiser) fireCruiser.officerDown = true;
     layDown(fireOfficer, fireRig, firePistol, info);
-    fireOfficer = fireRig = firePistol = fireCruiser = null;
+    fireOfficer = fireRig = fireGait = firePistol = fireCruiser = null;
     returnFireAt = time + RETURN_FIRE_EVERY;
   }
 
@@ -2544,8 +2930,9 @@ RC.police = (function () {
     var poses = RC.pedestrians.restPoses && RC.pedestrians.restPoses['pedestrian-officer'];
     var pose = (poses && poses[ahead >= 0 ? 1 : -1]) ||
       { spine: 0, legs: 0, arms: 0, lift: 0.22 };
-    var limbs = [];
+    var limbs = [], gait = null;
     if (rig) {
+      gait = RC.gait.make(rig, root);
       [['spine', pose.spine], ['legL', pose.legs], ['legR', pose.legs],
         ['armL', pose.arms], ['armR', pose.arms]].forEach(function (l) {
         var rot = rig[l[0]].rotation;
@@ -2553,7 +2940,7 @@ RC.police = (function () {
       });
     }
     var scale = 1 / (Math.hypot(info.x, info.z) || 1);
-    fallenOfficers.push({ dx: info.x * scale, dz: info.z * scale, root: root, limbs: limbs, lift: pose.lift,
+    fallenOfficers.push({ dx: info.x * scale, dz: info.z * scale, root: root, limbs: limbs, gait: gait, lift: pose.lift,
       y: root.position.y, at: time });
   }
 
@@ -2595,6 +2982,7 @@ RC.police = (function () {
       }
       if (f.body) f.y = f.body.groundY;
       f.root.position.y = f.y + Math.sin(k * Math.PI / 2) * f.lift;
+      if (f.gait) f.gait.fade(1 - k * k);
       for (var j = 0; j < f.limbs.length; j++) {
         var l = f.limbs[j];
         l.rot.x = l.x + (l.to - l.x) * k;
@@ -2683,7 +3071,6 @@ RC.police = (function () {
     }
     var step = clampDirect(way, -COVER_WALK * dt, COVER_WALK * dt);
     fireSpot = (fireSpot + step + round) % round;
-    fireWalk = Math.abs(way) > 0.05 ? fireWalk + Math.abs(step) * 4.5 : 0;
     var spot = outlineWorld(best, fireSpot, out);
     if (fireOfficer.parent !== scene) scene.add(fireOfficer);
     var wx = spot.x, wz = spot.z;
@@ -2692,14 +3079,14 @@ RC.police = (function () {
     fireOfficer.rotation.y = Math.atan2(wx - pp.x, wz - pp.z);
     fireOfficer.visible = true;
     if (fireRig) {
+      if (fireGait) fireGait.step(dt, wx, fireOfficer.position.y, wz, fireOfficer.rotation.y);
       /* arms out level over the car, both hands at the gun */
+      fireRig.elbowL.rotation.x = fireRig.elbowR.rotation.x = 0;
       fireRig.spine.rotation.x = -0.11;
       fireRig.armL.rotation.x = 1.52;
       fireRig.armL.rotation.z = 0.48;
       fireRig.armR.rotation.x = 1.62;
       fireRig.armR.rotation.z = -0.21;
-      fireRig.legL.rotation.x = 0.45 * Math.sin(fireWalk);
-      fireRig.legR.rotation.x = -fireRig.legL.rotation.x;
     }
   }
 
@@ -2798,11 +3185,12 @@ RC.police = (function () {
   }
 
   function addFootOfficer(at, yaw) {
-    var f = { x: at.x, z: at.z, v: 0, walk: 0, side: 1, onFoot: true, officerDown: false };
+    var f = { x: at.x, z: at.z, v: 0, side: 1, onFoot: true, officerDown: false };
     var o = makeOfficer('foot-officer', function (info) { dropFootOfficer(f, info); });
     if (!o) return;
     f.root = o.root;
     f.rig = o.rig;
+    f.gait = RC.gait.make(f.rig, f.root);
     f.pistol = o.pistol;
     f.blob = new THREE.Mesh(new THREE.CircleGeometry(0.37, 24),
       new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.31, depthWrite: false,
@@ -2815,7 +3203,7 @@ RC.police = (function () {
     f.root.rotation.y = yaw;
     f.root.visible = true;
     scene.add(f.root);
-    placeFoot(f);
+    placeFoot(f, 0);
     footOfficers.push(f);
   }
 
@@ -2847,22 +3235,12 @@ RC.police = (function () {
 
   function footGap(f, pp) { return Math.hypot(f.x - pp.x, f.z - pp.z); }
 
-  function placeFoot(f) {
-    var stride = Math.sin(f.walk), run = Math.min(1, f.v / FOOT_SPEED);
-    var dip = 0.12 * stride * stride * run;
-    f.root.position.set(f.x, (RC.car && typeof RC.car.groundHeight === 'function' ?
-      RC.car.groundHeight(f.x, f.z) : 0) - dip, f.z);
-    f.blob.position.y = 0.025 + dip;
-    if (!f.rig) return;
-    var r = f.rig;
-    r.spine.rotation.x = -0.16 * run;
-    r.legL.rotation.x = stride * r.maxSwing * run;
-    r.legR.rotation.x = -r.legL.rotation.x;
-    r.kneeL.rotation.x = -0.7 * run * Math.max(0, -Math.cos(f.walk));
-    r.kneeR.rotation.x = -0.7 * run * Math.max(0, Math.cos(f.walk));
-    r.armL.rotation.x = (0.35 - stride * 0.6) * run;
-    r.armR.rotation.x = (0.35 + stride * 0.6) * run;
-    r.armL.rotation.z = r.armR.rotation.z = 0;
+  function placeFoot(f, dt) {
+    var floor = RC.car && typeof RC.car.groundHeight === 'function' ? RC.car.groundHeight : null;
+    var y = floor ? floor(f.x, f.z) : 0;
+    f.root.position.set(f.x, y, f.z);
+    f.blob.position.y = 0.025;
+    if (f.gait) f.gait.step(dt, f.x, y, f.z, f.root.rotation.y, floor);
   }
 
   /* Is this place inside a car, given the car's middle and heading? */
@@ -2951,10 +3329,10 @@ RC.police = (function () {
       if (pace) {
         f.x -= Math.sin(face) * f.v * dt;
         f.z -= Math.cos(face) * f.v * dt;
-        f.walk += f.v * 2.4 * dt;
       } else f.v = 0;
-      placeFoot(f);
+      placeFoot(f, dt);
       if (f === shooter && f.rig) {
+        f.rig.elbowL.rotation.x = f.rig.elbowR.rotation.x = 0;
         f.rig.spine.rotation.x = -0.11;
         f.rig.armL.rotation.x = 1.52;
         f.rig.armL.rotation.z = 0.48;
@@ -3041,6 +3419,7 @@ RC.police = (function () {
     escapeTimer = 0;
     speedTimer = 0;
     takedownTimer = 0;
+    leadCar = null;
     threatUntil = -Infinity;
     arrestHoldUntil = 0;
     returnFireAt = 0;
@@ -3066,6 +3445,7 @@ RC.police = (function () {
     updateDirectModes(pp);
     updateTakedowns(dt, pp);
     steerCruisers(pp);
+    steerAround(dt, pp, target);
     matchSpeeds(dt, pp, target);
     driveDirectCruisers(dt, pp, target);
     checkLingering(dt, pp);

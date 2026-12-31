@@ -20,6 +20,7 @@ RC.taxi = (function () {
   var NEAR = 45, FAR = 190, LOST = 230;  /* m from him to the one who waits */
   var KERB = 12;                        /* m to his right at most: his side of the street */
   var CLOSE = 60;                       /* m from the goal, where he only needs to stop better */
+  var BEAM = 25, AHEAD = 5;            /* m */
   var REACH = 11;                       /* m, near enough to get in */
   var STOPPED = 5 / 3.6;                 /* m/s */
   var ARRIVE = 14;                       /* m from the end of the road */
@@ -147,6 +148,7 @@ RC.taxi = (function () {
     var place = choosePlace({ x: person.x, z: person.z });
     if (!place) { RC.pedestrians.release(person); wait = 10; return; }
     state.phase = 'offer';
+    state.stepped = false;
     state.person = person;
     state.name = NAMES[trips++ % NAMES.length];
     state.place = place;
@@ -156,6 +158,18 @@ RC.taxi = (function () {
 
   function gap() {
     return Math.hypot(state.person.x - RC.car.state.pos.x, state.person.z - RC.car.state.pos.z);
+  }
+
+  /* Beside the car, a phone's buttons would cover whoever waits: once he
+     has stopped there, they walk on a little ahead of the car. */
+  function stepUp() {
+    if (state.stepped || pace() >= STOPPED || gap() > REACH) return;
+    var c = RC.car.state, dx = state.person.x - c.pos.x, dz = state.person.z - c.pos.z;
+    var right = dx * Math.cos(c.heading) - dz * Math.sin(c.heading);
+    var ahead = -dx * Math.sin(c.heading) - dz * Math.cos(c.heading);
+    if (right < halfSize().x + 0.8 || ahead > AHEAD - 1) return;
+    state.stepped = true;
+    RC.pedestrians.walkTo(state.person, [beside(right, AHEAD)], true);
   }
 
   /* ---- the ride ---- */
@@ -286,7 +300,10 @@ RC.taxi = (function () {
       } else if (state.phase === 'offer') {
         if (!free || !carFits() || !RC.pedestrians.waiting(state.person) || gap() > LOST) return over();
         showOffer(true);
-        marker.position.set(state.person.x, state.person.groundY, state.person.z);
+        marker.position.set(state.person.x, state.person.groundY + 0.12, state.person.z);
+        /* close by, only the ring: the beam would stand across the person */
+        marker.getObjectByName('marker-beam').visible = gap() > BEAM;
+        stepUp();
       } else if (state.phase === 'boarding') {
         showOffer(false);
         if (!RC.pedestrians.waiting(state.person)) return over(state.name + ' changed plans');

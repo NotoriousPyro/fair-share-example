@@ -115,8 +115,8 @@ RC.worldParts.placement = function (W) {
     /* Leave room to turn into the clinic, garage, dealer, farms and airport. */
     function access(x, z) {
       return (Math.abs(x - 100) < 20 && (Math.abs(z + 450) < 9 ||
-        Math.abs(z + 430) < 9 || Math.abs(z + 156) < 14 ||
-        (x > 100 && Math.abs(z + 200) < 27) || (x < 100 && Math.abs(z + 468) < 12))) ||
+        Math.abs(z + 430) < 9 || (x < 100 && Math.abs(z + 468) < 12))) ||
+        (x > -300 && x < -240 && z > -94 && z < -8) ||       /* dealer and garage */
         (Math.abs(x - 250) < 9 && (Math.abs(z - 100) < 20 || Math.abs(z - 300) < 20)) ||
         (Math.abs(x + 150) < 9 && Math.abs(z - 300) < 20) ||
         (Math.abs(x) < 20 && z > 397) ||
@@ -175,12 +175,10 @@ RC.worldParts.placement = function (W) {
     vergeBatches.forEach(function (batch) { W.root.add(batch.group); });
 
     /* Carry the north-south line beyond both ends of the road. Stagger
-       the spans past the farm gate and garage entrance. */
+       the spans past the farm gate. */
     var pole = M.countryPole(), run = [];
     for (var z = -590; z <= 610; z += 40) {
       var shift = z === -430 ? 10 : z === -470 || z === -390 ? 5 : 0;
-      if (z === -190) shift = -5;
-      if (z === -150) shift = 6;
       run.push(new THREE.Matrix4().makeTranslation(105.5, 0, z + shift));
     }
     var poles = new THREE.InstancedMesh(pole.geometry, pole.material, run.length);

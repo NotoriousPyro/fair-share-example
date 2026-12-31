@@ -1374,6 +1374,7 @@ RC.hud = (function () {
        stick bottom-left drives walking through the same touch flags. */
     var ps = RC.player && RC.player.state;
     var onFoot = !!(ps && ps.mode === 'foot');
+    document.body.classList.toggle('inside-home', !!(onFoot && RC.homes && RC.homes.active));
     /* Phone cockpit view: the 3D wheel and dials own the bottom of the
        screen, so the pedals move to one row at the bottom edge under the
        dials and the DOM dash moves to the top-center sky strip

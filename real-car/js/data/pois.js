@@ -89,24 +89,24 @@
 
     dealership: {
       id: 'dealership',
-      x: 104,
-      z: -200,
+      x: -288,
+      z: -66,
       radius: 10,
-      road: 'x=100',
+      road: 'Central Ave',
       side: 'east',
-      building: { x: 140, z: -200 },
-      notes: 'x=100 country road east edge, mid-edge between N2 and N6; sales office at (140,-200) with a two-car forecourt between the building and the road'
+      building: { x: -256, z: -66 },
+      notes: 'just south of town, east of the road that carries on from Central Ave; showroom at (-256,-66) behind the forecourt, paved drive from the road'
     },
 
     garage: {
       id: 'garage',
-      x: 104,
-      z: -156,
+      x: -290,
+      z: -22,
       radius: 10,
-      road: 'x=100',
+      road: 'Central Ave',
       side: 'east',
-      building: { x: 115, z: -156 },
-      notes: 'x=100 road east edge; garage at (115,-156), next to the dealership lot at z=-200'
+      building: { x: -279, z: -22 },
+      notes: 'next to the dealership lot, on the same road; garage at (-279,-22), paved drive from the road'
     },
 
     cashAndCarry: {

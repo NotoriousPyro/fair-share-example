@@ -641,7 +641,7 @@ body.on-foot #btn-horn { display: none; }
 /* Low phones: between the cash and Fire, above the pedals. */
 @media (max-height: 500px) and (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   body:not(.on-foot) #job-line {
-    left: 200px;
+    left: 250px;
     right: 170px;
     transform: translateY(-50%);
     width: fit-content;
@@ -723,4 +723,46 @@ body.aiming #reticle { display: block; }
 #btn-aim.held {
   background: rgba(90, 30, 30, 0.85);
   border-color: rgba(255, 130, 130, 0.65);
+}
+
+/* Leave the dresser and the player's hands clear while browsing a home.
+   Phones already keep a small map in the upper left. */
+@media (min-width: 761px) and (pointer: fine) {
+  body.inside-home .minimap {
+    top: 12px; left: 12px; right: auto; bottom: auto;
+    width: 184px; padding: 6px;
+  }
+  body.inside-home .minimap-canvas { width: 172px; height: 100px; }
+}
+body.inside-home .burglary-msg {
+  top: auto;
+  left: auto; right: 12px; bottom: 12px;
+  transform: none;
+}
+body.inside-home .hud > .shop-msg { top: 25%; }
+
+@media (max-width: 760px), (pointer: coarse) {
+  /* Keep the pickup and its confirmation beside the movement stick. */
+  body.inside-home .burglary-msg,
+  body.inside-home .hud > .shop-msg {
+    top: auto;
+    left: 45%; right: 8px;
+    transform: none;
+    width: fit-content;
+    max-width: calc(55% - 8px);
+    margin-inline: auto;
+    white-space: pre-line;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  body.inside-home .burglary-msg { bottom: 8px; }
+  body.inside-home .hud > .shop-msg { bottom: 48px; }
+}
+@media (max-height: 500px) and (max-width: 760px),
+       (max-height: 500px) and (pointer: coarse) {
+  /* Aim occupies the space above the hint on short touch screens. */
+  body.inside-home .hud > .shop-msg {
+    left: 39%; right: 25%;
+    max-width: 36%;
+  }
 }
