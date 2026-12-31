@@ -523,6 +523,8 @@ RC.app = (function () {
     RC.lanWorld.update(dt);
     if (state === 'play') RC.flight.ambient(dt);
     else RC.flight.quiet();
+    /* the weapons, which keep its line up to date, stand still then */
+    if (state !== 'play' || RC.flight.active()) RC.launcherGuide.hide();
     if (state === 'play' && RC.flight.active()) {
       /* aloft: the town goes on below; walking, weapons and the police wait */
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
