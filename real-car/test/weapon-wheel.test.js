@@ -56,3 +56,40 @@ test('open, it takes the number keys for itself and leaves a held aim alone', ()
   assert.ok(!press('Digit1'));
   assert.deepStrictEqual(kept, [true, false]);
 });
+
+test('the finger that held the button slides to a weapon and lifts', () => {
+  const listeners = {}, chosen = [];
+  let under = null;
+  const element = () => ({ style: {}, children: [], setAttribute() {}, addEventListener() {},
+    closest() { return this; }, appendChild(c) { this.children.push(c); this.lastChild = c; } });
+  const window = { addEventListener: (type, fn) => (listeners[type] = listeners[type] || []).push(fn) };
+  const document = { createElement: element, body: element(), addEventListener() {},
+    elementFromPoint: () => under };
+  const RC = window.RC = {
+    player: { state: { mode: 'foot' } },
+    combatInput: { unarmed: false, heavy: null, select: id => chosen.push(id) },
+    models: { heavyWeapons: { icon: () => ({ src: '' }) } },
+    weapons: { state: { equipped: true }, canAct: () => true, cancelFire() {},
+      ammoState: () => ({ mag: 7, reserve: 24 }), carried: () => 0, found: () => false }
+  };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/weapon-wheel.js', 'utf8'),
+    { window, RC, document, requestAnimationFrame() {} });
+  const point = (type, pointerId) => listeners[type].forEach(fn =>
+    fn({ type, pointerId, clientX: 0, clientY: 0, stopPropagation() {} }));
+
+  RC.weaponWheel.open(true, 5);
+  const [fists, , launcher] = document.body.lastChild.children;
+  under = launcher;                              /* never found */
+  point('pointerup', 5);
+  assert.ok(RC.weaponWheel.isOpen);
+  RC.weaponWheel.close(false);
+
+  RC.weaponWheel.open(true, 6);
+  under = fists;
+  point('pointerup', 2);                         /* the walking thumb */
+  assert.ok(RC.weaponWheel.isOpen);
+  point('pointermove', 6);
+  point('pointerup', 6);
+  assert.ok(!RC.weaponWheel.isOpen);
+  assert.deepStrictEqual(chosen, ['fists']);
+});

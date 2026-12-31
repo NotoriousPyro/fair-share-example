@@ -13,7 +13,7 @@ RC.weaponWheel = (function () {
   var ITEMS = ['fists', 'pistol', 'launcher', 'grenade', 'tnt'];
   var NAMES = { fists: 'Fists', pistol: 'Pistol', launcher: 'Launcher', grenade: 'Grenade', tnt: 'TNT' };
   var DEAD = 40, REACH = 110;      /* px of mouse travel: the middle, the rim */
-  var isOpen = false, touching = false, box = null, cells = [], at = -1, x = 0, y = 0;
+  var isOpen = false, touching = false, finger = null, box = null, cells = [], at = -1, x = 0, y = 0;
 
   /* clockwise, the first at the top */
   function sector(dx, dy, n) {
@@ -109,12 +109,14 @@ RC.weaponWheel = (function () {
     requestAnimationFrame(watch);
   }
 
-  function open(touch) {
+  /* hold: the pointer id of the finger that held the button */
+  function open(touch, hold) {
     if (isOpen || !may()) return false;
     RC.weapons.cancelFire(true);
     if (!box) build();
     isOpen = true;
     touching = !!touch;
+    finger = touching && hold !== undefined ? hold : null;
     at = -1;
     x = y = 0;
     box.style.display = 'block';
@@ -132,7 +134,8 @@ RC.weaponWheel = (function () {
 
   /* while it is open the mouse is the wheel's: no looking round, no shot */
   function mouse(e) {
-    if (!isOpen || touching) return;
+    if (!isOpen) return;
+    if (touching) return drag(e);
     e.stopPropagation();
     if (e.type !== 'pointermove') return;
     if (document.pointerLockElement) {
@@ -145,6 +148,20 @@ RC.weaponWheel = (function () {
       y = e.clientY - window.innerHeight / 2;
     }
     at = sector(x, y, ITEMS.length);
+  }
+
+  /* The finger that held the button slides to a weapon and lifts. It never
+     went down on the wheel, so no click comes of it. Lifted on nothing, the
+     wheel stays for a tap. */
+  function drag(e) {
+    if (e.pointerId !== finger || e.type === 'pointerdown') return;
+    var under = document.elementFromPoint(e.clientX, e.clientY);
+    at = cells.indexOf(under && under.closest('button'));
+    if (e.type !== 'pointerup') return;
+    finger = null;
+    if (under === box.lastChild) close(false);
+    else if (at >= 0 && describe(ITEMS[at]).owned) close(true);
+    else at = -1;
   }
 
   if (typeof document !== 'undefined' && window.addEventListener) {

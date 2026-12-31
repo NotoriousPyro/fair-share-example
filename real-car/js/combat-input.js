@@ -60,9 +60,10 @@ RC.combatInput = (function () {
     choice.id = 'btn-weapon';
     /* a tap goes round; held, the button opens the wheel */
     var timer = 0, wheeled = false;
-    choice.addEventListener('pointerdown', function () {
+    choice.addEventListener('pointerdown', function (e) {
       wheeled = false;
-      timer = setTimeout(function () { wheeled = !!RC.weaponWheel && RC.weaponWheel.open(true); }, 400);
+      var id = e.pointerId;
+      timer = setTimeout(function () { wheeled = !!RC.weaponWheel && RC.weaponWheel.open(true, id); }, 400);
     });
     ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (type) {
       choice.addEventListener(type, function () { clearTimeout(timer); });

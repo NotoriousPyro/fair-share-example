@@ -916,6 +916,8 @@ body.inside-home .hud > .shop-msg { top: 25%; }
   pointer-events: auto;
 }
 .combat-choice button {
+  -webkit-user-select: none;
+  user-select: none;
   min-height: 44px;
   padding: 0 8px;
   border: 1px solid #82909c;
@@ -1156,3 +1158,20 @@ body .hud .stars .star { flex: 0 0 17px; width: 17px; height: 17px; }
 .weapon-wheel button.pointed img { filter: drop-shadow(0 0 3px #07131e); }
 .weapon-wheel span { left: 50%; top: 50%; padding: 12px 14px; border-radius: 50%; font-size: 13px; background: #0b1525cc; }
 .weapon-wheel span.pointed { background: #ffd54a; color: #07131e; }
+
+/* Round satnav inside the health ring */
+.minimap.panel { background: none; border: 0; box-shadow: none; backdrop-filter: none; }
+.minimap .minimap-title { text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 3px #000, 0 0 3px #000; opacity: 1; }
+body:not(.map-open) .minimap .minimap-canvas { border-radius: 50%; margin: 9px auto 10px; }
+body:not(.map-open) .minimap .minimap-canvas + canvas { border-radius: 50% !important; }
+.health-ring { position: absolute; transform: rotate(-90deg); pointer-events: none; }
+.health-track { stroke: #06121acc; stroke-width: 8; }
+.health-arc { stroke: #4ade80; stroke-width: 5.5; transition: stroke-dasharray 0.25s; }
+.health-ring.hurt .health-arc { stroke: #ffc53d; }
+.health-ring.low .health-arc { stroke: #ff4d5e; animation: health-low 0.7s ease-in-out infinite alternate; }
+.health-value { position: absolute; transform: translate(-50%, -50%); padding: 0 6px; border-radius: 8px; background: #06121a; color: #fff; font: bold 11px/15px sans-serif; white-space: nowrap; pointer-events: none; }
+.health-value.low { background: #c81e32; }
+body.map-open .health-ring { display: none; }
+body.map-open .health-value { left: 50% !important; top: 14px !important; z-index: 2; }
+@keyframes health-low { from { opacity: 0.35; } to { opacity: 1; } }
+#btn-weapon { touch-action: none; }  /* a held finger slides to a weapon */
