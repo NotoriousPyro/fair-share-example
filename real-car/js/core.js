@@ -63,45 +63,29 @@ RC.core = (function () {
     return /software|llvmpipe|swiftshader|basic render/i.test(name);
   }
 
-  /* Keep the low preset for software drivers and older or unidentified
-     Intel parts. Iris Xe and Arc can use the normal automatic path.
-     Explicit URL presets take precedence even on software drivers. */
-  function weakQuality(name, q) {
-    if (q === undefined) q = qualityOverride();
-    if (q) return q[1] === 'low';
-    if (name === undefined) name = gpuName();
-    return softwareRenderer(name) || (/intel/i.test(name) &&
-      !/\biris(?:\(r\)|®)?\s+xe\b|\barc\b/i.test(name));
+  // Hardware only seeds Auto and selects immutable renderer/batching paths.
+  // Frame timings determine the detail used after play begins.
+  function pixelRatio() {
+    return Math.min(window.devicePixelRatio || 1, 2) * RC.graphicsQuality.effective.scale;
   }
 
-  /* Only high-confidence desktop cards keep the full sun shadow pass.
-     Phones, integrated GPUs and unknown renderers skip it; strong
-     discrete gaming laptops keep it too (GeForce RTX "Laptop GPU" and
-     Radeon RX M parts are decent devices). Apple stays out: Safari
-     reports Apple phones and Macs under the same GPU name, so the list
-     cannot tell them apart. An explicit quality=high remains a
-     full-quality override for every renderer. */
-  function fullShadowQuality(name, q) {
-    if (q === undefined) q = qualityOverride();
-    if (q) return q[1] === 'high';
-    name = name === undefined ? gpuName() : name;
-    /* Strong discrete mobile parts: "GeForce RTX 3060 Laptop GPU",
-       "Radeon RX 6800M" (also "Radeon(TM) RX ..."). Weaker mobile parts
-       (GTX laptops, old M-suffix cards) and phones stay out. */
-    if (/geforce\s+rtx\s*\d{2,4}\b[^)]*laptop|radeon(?:\s*\(tm\))?\s+rx\s*\d{3,4}m\b/i.test(name)) return true;
-    return /geforce\s+(gtx|rtx)\s*\d|quadro\s+rtx\s*\d|rtx\s+a\d{2,}|radeon\s+rx\s*\d|radeon\s+pro\s+w\s*\d|firepro\s+w\s*\d/i.test(name) &&
-      !/laptop|mobile|tegra|shield|\d{3,4}m\b/i.test(name);
+  function applyQuality(detail) {
+    var ratio = pixelRatio();
+    if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
+    var enabled = detail.shadows !== 'off';
+    // Changing the number of shadow lights recompiles every lit material.
+    // Once a map exists, skip its pass and project outside the map so the
+    // previous frame cannot leave stale shadows behind the moving camera.
+    var parked = !enabled && !!sun.shadow.map && detail.mode === 'auto';
+    sun.castShadow = renderer.shadowMap.enabled = enabled || parked;
+    renderer.shadowMap.autoUpdate = !parked;
+    sun.shadow.autoUpdate = detail.shadows === 'high';
+    sun.shadow.needsUpdate = enabled;
+    if (parked) sun.shadow.matrix.set(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 1);
+    api.quality = (RC.graphicsQuality.preset ? RC.graphicsQuality.preset + ' (URL override)' : detail.mode) +
+      ', scale ' + detail.scale + ', shadows ' + detail.shadows;
   }
 
-  /* Keep small screens at the existing weak-mode scale. On larger
-     displays aim for 405 pixels on the short side (720x405 at 16:9),
-     without dropping below half resolution. The HUD stays at CSS size. */
-  function weakPixelRatio() {
-    var shortSide = Math.min(window.innerWidth, window.innerHeight);
-    return Math.min(window.devicePixelRatio || 1, 0.75, Math.max(0.5, 405 / shortSide));
-  }
-
-  /* Said in plain page elements when there is no 3D to draw with. */
   function noGraphics(container) {
     function add(parent, tag, text, style) {
       var e = document.createElement(tag);
@@ -140,8 +124,9 @@ RC.core = (function () {
   function init(container) {
     var q = qualityOverride();
     var name = q ? null : gpuName();
-    weak = weakQuality(name, q);
-    var fullShadows = !weak && fullShadowQuality(name, q);
+    weak = q ? q[1] === 'low' : softwareRenderer(name) || /intel.*(?:uhd|hd graphics)/i.test(name);
+    var desktop = /geforce|radeon.*rx|quadro|rtx/i.test(name);
+    RC.graphicsQuality.init(weak ? 4 : desktop ? 0 : 2, q && q[1]);
     try {
       renderer = new THREE.WebGLRenderer({ antialias: !weak });
     } catch (e) {
@@ -149,10 +134,8 @@ RC.core = (function () {
       noGraphics(container);
       return false;
     }
-    renderer.setPixelRatio(weak ? weakPixelRatio() :
-      Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(pixelRatio());
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.shadowMap.enabled = !weak;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     if (THREE.SRGBColorSpace && 'outputColorSpace' in renderer) {
       renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -169,7 +152,6 @@ RC.core = (function () {
 
     sun = new THREE.DirectionalLight(0xfff1de, 2.2);
     sun.position.set(70, 110, 45);
-    sun.castShadow = fullShadows;
     sun.shadow.mapSize.set(4096, 4096); /* 0.063 m/texel over +/-130 m: fine enough that normalBias 0.10 (data/atmosphere.js) clears glass acne without detaching trunk shadows */
     sun.shadow.camera.left = -130;
     sun.shadow.camera.right = 130;
@@ -185,6 +167,7 @@ RC.core = (function () {
     scene.add(hemi);
 
     window.addEventListener('resize', onResize);
+    document.addEventListener('visibilitychange', function () { RC.graphicsQuality.sample(0, false); });
     window.addEventListener('keydown', function (e) {
       input.keys[e.code] = true;
       if (e.code.indexOf('Arrow') === 0 || e.code === 'Space') e.preventDefault();
@@ -198,18 +181,15 @@ RC.core = (function () {
 
     api.renderer = renderer;
     api.weak = weak;
-    api.quality = q ? q[1] + ' (URL override)' :
-      (weak ? 'low' : fullShadows ? 'high' : 'normal') + ' (automatic)';
+    RC.graphicsQuality.onChange(applyQuality);
     api.scene = scene;
     api.sun = sun;
   }
 
   function onResize() {
     if (!renderer) return;
-    if (weak) {
-      var ratio = weakPixelRatio();
-      if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
-    }
+    var ratio = pixelRatio();
+    if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
     renderer.setSize(window.innerWidth, window.innerHeight);
     for (var i = 0; i < resizeHandlers.length; i++) resizeHandlers[i]();
   }
@@ -224,13 +204,17 @@ RC.core = (function () {
     requestAnimationFrame(frame);
   }
 
+  var shadowFrame = 0;
   function frame(now) {
     var dt = (now - last) / 1000;
     last = now;
     if (dt > 0.05) dt = 0.05;
     if (dt < 0) dt = 0;
     var draw = updateFn ? updateFn(dt) : true;
+    RC.graphicsQuality.sample(now, draw !== false && !document.hidden &&
+      RC.app && RC.app.getState() === 'play');
     if (draw !== false && renderer && scene && RC.camera && RC.camera.camera) {
+      if (RC.graphicsQuality.effective.shadows === 'low' && ++shadowFrame % 3 === 0) sun.shadow.needsUpdate = true;
       renderer.render(scene, RC.camera.camera);
     }
     requestAnimationFrame(frame);
