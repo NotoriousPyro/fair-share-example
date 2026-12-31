@@ -73,7 +73,7 @@ RC.warhead = (function () {
   function words() {
     var touch = RC.player.touch() && !document.body.classList.contains('keys-play');
     if (state === 'armed') return 'WARHEAD ARMED: ' + Math.ceil(left) + ' s. GET FAR AWAY';
-    if (state !== 'carried') return '';
+    if (state !== 'carried' || RC.weaponWheel && RC.weaponWheel.isOpen) return '';
     if (clock - asked <= CONFIRM[1]) {
       return (touch ? 'Tap Arm' : 'Fire') + ' again to ARM the warhead. It levels everything around it';
     }

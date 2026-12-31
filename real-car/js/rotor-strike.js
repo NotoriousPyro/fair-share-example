@@ -244,7 +244,17 @@ RC.rotorStrike = (function () {
       previous.copy(current);
       before.copy(after);
     }
-    return { update: update, damage: damage, reset: reset };
+    /* Plain data for another screen, and its way back onto a mesh there:
+       the look and the numbers only, no debris and no impact. */
+    function state() {
+      return { blades: blades.map(function (b) { return b.radius; }), lift: damage.lift,
+        yaw: damage.yaw, imbalance: damage.imbalance, failed: damage.failed };
+    }
+    function apply(s) {
+      blades.forEach(function (b, i) { b.radius = s.blades[i]; fit(b); });
+      Object.assign(damage, { lift: s.lift, yaw: s.yaw, imbalance: s.imbalance, failed: s.failed, last: null });
+    }
+    return { update: update, damage: damage, reset: reset, state: state, apply: apply };
   }
 
   function update(dt) {
