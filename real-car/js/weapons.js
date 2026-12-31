@@ -740,6 +740,10 @@ RC.weapons = (function () {
       try { RC.audio.crash(0.4 + 0.6 * intensity); } catch (e) {}
     }
     var ps = RC.player && RC.player.state;
+    /* a wound is a shot, the rest a blast; a car's body takes most of one */
+    if (RC.satnavHealth) {
+      RC.satnavHealth.hurt(intensity * (wound ? 25 : ps && ps.mode === 'driving' ? 35 : 110));
+    }
     if (!ps || ps.mode !== 'foot' || !ps.pos || !scene) return;
     /* On foot the figure is visible: blood at the wound, spray and a
        ground pool, the same effect kinds person hits use. */
@@ -1639,6 +1643,7 @@ RC.weapons = (function () {
       }
       var k = HEAVY[s.kind];
       if (ps.mode !== 'foot' || RC.player.down || carried[s.kind] >= k.cap ||
+          Math.abs(ps.pos.y - s.mesh.position.y) > 1.5 ||
           Math.hypot(ps.pos.x - s.mesh.position.x, ps.pos.z - s.mesh.position.z) > 1.3) return;
       carried[s.kind] = Math.min(k.cap, carried[s.kind] + k.give);
       s.wait = 60;
