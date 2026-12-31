@@ -1,7 +1,10 @@
 /* Real Car — 3D satnav minimap, visual only.
  *
  * RC.minimap3d = { build(panel), update(carState, force), active(),
- *                  density(), zoom() }
+ *                  density(), zoom(), blips(center), destinations() }
+ *
+ * destinations() shares stable IDs, names, icon kinds, entrance x/z and
+ * the road approach {x,z} with the trip planner. Treat the list as read-only.
  *
  * build(panel) puts a perspective 3D view of the road network into the
  * hud's minimap panel and returns true; it returns false when WebGL is
@@ -457,6 +460,7 @@ RC.minimap3d = (function () {
       var index = pool.userData.next++;
       blipDummy.position.set(b.x, 0.24, b.z);
       if (b.kind === 'police') pinToEdge(blipDummy.position, center);
+      reserve(blipDummy.position, 4);
       /* same size on the map near and far, like the mission marker; the
          flat ellipse is stretched where the camera looks along the ground */
       var away = camera.position.distanceTo(blipDummy.position);
@@ -481,6 +485,226 @@ RC.minimap3d = (function () {
     });
   }
 
+  /* Public entrances and the road stops used by navigation. The station
+     in the mission data is the train station, not a police building. */
+  var services = {
+    garage: ['Garage', 'garage'], dealership: ['Dealership', 'dealer'],
+    hospital: ['Hospital', 'hospital'], clinic: ['Clinic', 'medical'],
+    station: ['Railway station', 'rail'],
+    airport: ['Airport', 'airport'], shop: ['Corner shop', 'shop'],
+    cashAndCarry: ['Cash & carry', 'cash'], blueHouse: ['Blue house', 'house']
+  };
+
+  function entrance(obj, id) {
+    var data = obj.userData, size = data.size, side = data.doorSide;
+    if (data.entrance) return obj.localToWorld(data.entrance.clone());
+    if (!size || !side) return null;
+    var p = new THREE.Vector3();
+    var axis = side.charAt(1);
+    p[axis] = (side.charAt(0) === '-' ? -1 : 1) * size[axis] / 2;
+    if (id === 'shop') p.z = 2.8;  /* offset door in buildings.shop */
+    return obj.localToWorld(p);
+  }
+
+  /* Follow the front walk to the road it faces, even on a corner lot. */
+  function homeStop(home, door, roads) {
+    var out = new THREE.Vector3(0, 0, 1).transformDirection(home.shell.matrixWorld);
+    var best = Infinity;
+    roads.forEach(function (road) {
+      var dx = road.b.x - road.a.x, dz = road.b.z - road.a.z;
+      var cross = out.x * dz - out.z * dx;
+      if (Math.abs(cross) < 0.0001) return;
+      var x = road.a.x - door.x, z = road.a.z - door.z;
+      var along = (x * out.z - z * out.x) / cross;
+      var dist = (x * dz - z * dx) / cross;
+      if (along >= 0 && along <= 1 && dist > 0 && dist < best) best = dist;
+    });
+    return isFinite(best) ? { x: door.x + best * out.x, z: door.z + best * out.z } :
+      { x: door.x, z: door.z };
+  }
+
+  var places;
+  function destinations() {
+    if (places) return places;
+    var world = RC.core && RC.core.scene && RC.core.scene.getObjectByName('world');
+    if (!world || !RC.data.pois) return [];
+    var doors = {}, roads = segments.length ? segments : readSegments();
+    world.traverse(function (obj) {
+      var id = obj.name === 'airport-terminal' ? 'airport' : obj.userData.poi;
+      if (id && services[id] && obj.name !== 'airportHangar') {
+        var door = entrance(obj, id);
+        if (door) doors[id] = door;
+      }
+    });
+    places = [];
+    Object.keys(services).forEach(function (id) {
+      var poi = RC.data.pois[id];
+      if (!poi) return;
+      var p = doors[id] || poi.building || poi;
+      places.push({ id: id, name: services[id][0], kind: services[id][1],
+        x: p.x, z: p.z, approach: { x: poi.x, z: poi.z } });
+    });
+    if (RC.homes) RC.homes.list.forEach(function (home) {
+      var p = home.shell.localToWorld(new THREE.Vector3(home.front.x, 0, home.front.z));
+      places.push({ id: 'home:' + home.id, kind: 'home',
+        name: home.kind.charAt(0).toUpperCase() + home.kind.slice(1),
+        x: p.x, z: p.z, approach: homeStop(home, p, roads) });
+    });
+    return places;
+  }
+
+  /* Small line symbols in a 16-unit square, shared with the map key. */
+  var symbols = {
+    garage: ['#75e7dc', 'M2 13V6L8 2L14 6V13M5 13V8H11V13M5 11H11'],
+    dealer: ['#75e7dc', 'M2 11V8L4 7L6 4H11L13 7L14 8V11ZM4 11V13M12 11V13M4 7H12'],
+    hospital: ['#ff9191', 'M4 3V13M12 3V13M4 8H12'],
+    medical: ['#ff9191', 'M6 2H10V6H14V10H10V14H6V10H2V6H6Z'],
+    rail: ['#ceafff', 'M4 11V3H12V11ZM4 8H12M6 11L3 14M10 11L13 14'],
+    airport: ['#ceafff', 'M8 2V13M2 9L8 5L14 9M5 14L8 12L11 14'],
+    shop: ['#ffbb84', 'M3 7V13H13V7M2 7L4 3H12L14 7ZM7 13V10H9V13'],
+    cash: ['#ffbb84', 'M11 5H6Q3 5 5 8L10 8Q13 9 10 11H5M8 3V13'],
+    home: ['#abeb93', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13'],
+    house: ['#89bbff', 'M2 8L8 2L14 8M4 7V13H12V7M8 10V13']
+  };
+  var ink, overlay, key, keyButton, badges = {};
+  var occupied = [];
+
+  function badge(kind) {
+    if (badges[kind]) return badges[kind];
+    var icon = document.createElement('canvas');
+    icon.width = icon.height = 48;
+    var ctx = icon.getContext('2d');
+    ctx.scale(2, 2);
+    ctx.fillStyle = symbols[kind][0];
+    ctx.strokeStyle = '#071621';
+    ctx.lineWidth = 2;
+    ctx.lineJoin = ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(12, 12, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.translate(4, 4);
+    ctx.stroke(new Path2D(symbols[kind][1]));
+    return badges[kind] = icon;
+  }
+
+  function buildKey(panel) {
+    overlay = document.createElement('canvas');
+    overlay.style.cssText = 'position:absolute;pointer-events:none;border-radius:6px';
+    panel.insertBefore(overlay, edgeDot);
+    ink = overlay.getContext('2d');
+    key = document.createElement('div');
+    key.id = 'minimap-key';
+    key.hidden = true;
+    key.style.cssText = 'position:absolute;overflow:auto;overscroll-behavior:contain;background:#101f2e;color:white;' +
+      'border-radius:6px;pointer-events:auto;touch-action:pan-y;font:600 12px sans-serif';
+    panel.appendChild(key);
+    keyButton = document.createElement('button');
+    keyButton.id = 'minimap-key-button';
+    keyButton.style.cssText = 'position:absolute;right:3px;top:0;border:0;background:none;' +
+      'color:#bdeaff;pointer-events:auto;font:bold 11px sans-serif;padding:0 6px;height:19px';
+    keyButton.textContent = 'Legend';
+    keyButton.setAttribute('aria-label', 'Map key');
+    keyButton.setAttribute('aria-controls', key.id);
+    keyButton.setAttribute('aria-expanded', 'false');
+    keyButton.onclick = function () {
+      key.hidden = !key.hidden;
+      keyButton.textContent = key.hidden ? 'Legend' : 'Close ×';
+      keyButton.setAttribute('aria-expanded', String(!key.hidden));
+      keyButton.blur();
+      if (key.hidden) return;
+      key.textContent = '';
+      var center = dart.position;
+      function distance(p) { return Math.hypot(p.x - center.x, p.z - center.z); }
+      destinations().slice().sort(function (a, b) { return distance(a) - distance(b); }).forEach(function (place) {
+        var row = document.createElement('div');
+        row.style.cssText = 'display:inline-flex;vertical-align:top;align-items:center;' +
+          'width:100%;max-width:138px;gap:4px;padding:4px 3px;box-sizing:border-box';
+        var icon = document.createElement('canvas');
+        icon.width = icon.height = 48;
+        icon.style.width = icon.style.height = '18px';
+        icon.getContext('2d').drawImage(badge(place.kind), 0, 0);
+        row.appendChild(icon);
+        row.appendChild(document.createTextNode(place.name));
+        key.appendChild(row);
+      });
+      key.scrollTop = 0;
+    };
+    panel.appendChild(keyButton);
+  }
+
+  function screenPoint(pos) {
+    projected.set(pos.x, 0, pos.z).project(camera);
+    if (projected.z > 1 || projected.z < -1) return null;
+    return { x: Math.round((1 + projected.x) * lastW / 2),
+      y: Math.round((1 - projected.y) * lastH / 2) };
+  }
+
+  function reserve(pos, radius) {
+    var point = screenPoint(pos);
+    if (point) occupied.push({ x: point.x, y: point.y, w: radius, h: radius });
+  }
+
+  function fits(x, y, w, h) {
+    return x >= w && y >= h && x + w <= lastW && y + h <= lastH &&
+      !occupied.some(function (r) {
+        return Math.abs(x - r.x) < w + r.w && Math.abs(y - r.y) < h + r.h;
+      });
+  }
+
+  function drawPlaces(center) {
+    ink.clearRect(0, 0, lastW, lastH);
+    if (!key.hidden) return;
+    var small = lastH < 120, radius = small ? 8 : 10;
+    var pins = [];
+    destinations().forEach(function (p) {
+      var point = screenPoint(p);
+      if (!point || point.x < 0 || point.y < 0 || point.x > lastW || point.y > lastH) return;
+      point.place = p;
+      point.distance = Math.hypot(p.x - center.x, p.z - center.z);
+      if (point.distance <= (small ? 150 : 250)) pins.push(point);
+    });
+    pins.sort(function (a, b) { return a.distance - b.distance; });
+    var shown = [];
+    pins.forEach(function (p) {
+      var x = Math.max(radius, Math.min(lastW - radius, p.x));
+      var y = Math.max(radius, Math.min(lastH - radius, p.y));
+      var step = radius * 2;
+      var candidates = [[x, y], [x, y - step], [x + step, y], [x - step, y], [x, y + step]];
+      candidates.some(function (xy) {
+        if (!fits(xy[0], xy[1], radius, radius)) return false;
+        p.x = xy[0]; p.y = xy[1];
+        occupied.push({ x: p.x, y: p.y, w: radius, h: radius });
+        ink.drawImage(badge(p.place.kind), p.x - radius, p.y - radius, step, step);
+        shown.push(p);
+        return true;
+      });
+    });
+    ink.font = 'bold ' + (small ? 10 : 12) + 'px sans-serif';
+    ink.textBaseline = 'middle';
+    ink.textAlign = 'center';
+    shown.slice(0, small ? 1 : 3).forEach(function (p) {
+      var name = p.place.name;
+      var w = Math.ceil(ink.measureText(name).width / 2) + 4;
+      var dx = w + radius, dy = radius + 8;
+      /* If the pin is close to an edge, slide the label along that
+         edge before dropping it. Leave the mission and car markings clear. */
+      var slide = Math.max(w, Math.min(lastW - w, p.x)) - p.x;
+      var choices = [[dx, 0], [-dx, 0], [slide, -dy], [slide, dy]];
+      if (small) choices.push([w - p.x, -dy], [lastW - w - p.x, -dy]);
+      choices.some(function (offset) {
+        var x = p.x + offset[0], y = p.y + offset[1];
+        if (Math.abs(offset[0]) > dx || !fits(x, y, w, 8)) return false;
+        occupied.push({ x: x, y: y, w: w, h: 8 });
+        ink.fillStyle = '#081521ed';
+        ink.fillRect(x - w, y - 8, 2 * w, 16);
+        ink.fillStyle = '#fff';
+        ink.fillText(name, x, y);
+        return true;
+      });
+    });
+  }
+
   /* ---------- public API ---------- */
 
   function resize() {
@@ -491,6 +715,16 @@ RC.minimap3d = (function () {
     lastH = canvas.clientHeight;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h, false);
+    keyButton.style.height = Math.max(19, canvas.offsetTop) + 'px';
+    overlay.width = w * 2;
+    overlay.height = h * 2;
+    ink.scale(2, 2);
+    [overlay, key].forEach(function (layer) {
+      layer.style.left = canvas.offsetLeft + 'px';
+      layer.style.top = canvas.offsetTop + 'px';
+      layer.style.width = w + 'px';
+      layer.style.height = h + 'px';
+    });
     camera.aspect = w / Math.max(1, h);
     camera.updateProjectionMatrix();
   }
@@ -523,6 +757,7 @@ RC.minimap3d = (function () {
     lookTarget = new THREE.Vector3();
     projected = new THREE.Vector3();
     panel.appendChild(edgeDot);
+    buildKey(panel);
     buildStatics();
     window.addEventListener('resize', resize);
     resize();
@@ -547,7 +782,10 @@ RC.minimap3d = (function () {
     var seen = ahead && tx > pad && tx < w - pad && ty > pad && ty < h - pad;
     markerGroup.visible = seen;
     edgeDot.hidden = seen;
-    if (seen) return;
+    if (seen) {
+      occupied.push({ x: tx, y: ty - 6, w: 10, h: 17 });
+      return;
+    }
     projected.set(st.pos.x, 0, st.pos.z).project(camera);
     var cx = (projected.x + 1) / 2 * w;
     var cy = (1 - projected.y) / 2 * h;
@@ -563,6 +801,7 @@ RC.minimap3d = (function () {
     var ky = dy > 0 ? (h - pad - cy) / dy : dy < 0 ? (pad - cy) / dy : Infinity;
     var k = Math.min(kx, ky);
     if (!isFinite(k)) k = 0;
+    occupied.push({ x: cx + dx * k, y: cy + dy * k, w: 8, h: 8 });
     edgeDot.style.left = (canvas.offsetLeft + cx + dx * k) + 'px';
     edgeDot.style.top = (canvas.offsetTop + cy + dy * k) + 'px';
   }
@@ -590,12 +829,15 @@ RC.minimap3d = (function () {
     dartBack.position.set(st.pos.x, 0.4, st.pos.z);
     dartBack.rotation.y = heading;
     dartBack.scale.setScalar(dartScale);
+    occupied.length = 0;
     updateBlips(st.pos, dartScale * 0.55, heading);
     var m = missionMarker();
     var show = m && markerIsActive(m);
     if (show) placeMarker(m, st, heading);
     else { markerGroup.visible = false; edgeDot.hidden = true; }
     renderer.render(scene, camera);
+    reserve(st.pos, Math.max(10, lastH * 0.065));
+    drawPlaces(st.pos);
     return true;
   }
 
@@ -617,6 +859,7 @@ RC.minimap3d = (function () {
     active: active,
     density: density,
     zoom: zoomLevel,
+    destinations: destinations,
     blips: vehicleBlips
   };
 })();
