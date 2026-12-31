@@ -41,8 +41,8 @@
       terms: 'No attribution required. Each model page states CC0 and ' +
         'links the license deed.',
       url: 'https://creativecommons.org/publicdomain/zero/1.0/',
-      assets: 'Character models: dad, dad-seated, ped-m, ped-f, ' +
-        'kid-a, kid-b, kid-c'
+      assets: 'Character models: dad, dad-seated, driver, officer, ped-m, ' +
+        'ped-f, kid-a, kid-b, kid-c'
     },
     {
       name: 'ambientCG textures',

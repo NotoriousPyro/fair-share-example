@@ -2165,8 +2165,8 @@ RC.police = (function () {
     }
   }
 
-  /* The return-fire officer: a packed figure in a dark uniform with a
-     cap and a drawn pistol, tagged so the player's bullets hit him. */
+  /* A police officer: the packed officer with a drawn pistol, tagged so the
+     player's bullets hit him. */
   function makeOfficer(name, onShot) {
     if (!scene) return null;
     var chars = RC.models && RC.models.characters;
@@ -2175,45 +2175,15 @@ RC.police = (function () {
         typeof RC.models.pistol !== 'function') return null;
     var root = null, rig = null;
     try {
-      root = chars.pedestrian(0);
+      root = chars.officer() || chars.pedestrian(0);
       rig = RC.pedestrians.rigWalker(root);
     } catch (e) { root = null; rig = null; }
     if (!root) return null;
     root.name = name;
-    if (rig) {
-      /* Dark uniform on this skin only, as the arrest officer wears:
-         face and hands keep their packed colours. */
-      root.traverse(function (m) {
-        if (!m.isSkinnedMesh) return;
-        var pos = m.geometry.attributes.position;
-        var colors = [];
-        for (var i = 0; i < pos.count; i++) {
-          var y = pos.getY(i), x = Math.abs(pos.getX(i));
-          /* The neckline rises toward the back (+Z) under the hair. */
-          var collar = 0.63 + Math.max(-0.03, Math.min(0.05, pos.getZ(i) * 0.48));
-          if (y > collar || (x > 0.22 && y < 0.16)) colors.push(1, 1, 1);
-          else if (y > -0.12 && (x < 0.22 || y > 0.32)) colors.push(0.035, 0.013, 0.12);
-          else colors.push(0.06, 0.075, 0.19);
-        }
-        m.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-        m.material = m.material.clone();
-        m.material.vertexColors = true;
-      });
-    }
-    var cap = new THREE.Mesh(new THREE.CylinderGeometry(0.134, 0.121, 0.096, 20),
-      new THREE.MeshStandardMaterial({ color: 0x162438 }));
-    var visor = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.015, 0.13),
-      new THREE.MeshStandardMaterial({ color: 0x101928 }));
-    visor.position.set(0, -0.044, -0.11);
-    cap.add(visor);
-    cap.position.y = (root.userData.size ? root.userData.size.height : 1.8) - 0.025;
-    root.add(cap);
-    if (rig) rig.spine.attach(cap);
     var pistol = RC.models.pistol(null, true);
     pistol.rotation.x = -Math.PI / 2;
     if (rig) {
-      pistol.position.set(0.30 - rig.armR.position.x,
-        -0.085 - rig.armR.position.y - rig.spine.position.y, -0.10);
+      pistol.position.copy(rig.palmR).add(new THREE.Vector3(0, 0.015, -0.075));
       rig.armR.add(pistol);
     } else {
       pistol.position.set(0.3, 1.15, -0.25);
@@ -2260,7 +2230,7 @@ RC.police = (function () {
     root.name = 'fallen-officer';
     var ahead = info.x * -Math.sin(root.rotation.y) +
       info.z * -Math.cos(root.rotation.y);
-    var poses = RC.pedestrians.restPoses && RC.pedestrians.restPoses['pedestrian-0'];
+    var poses = RC.pedestrians.restPoses && RC.pedestrians.restPoses['pedestrian-officer'];
     var pose = (poses && poses[ahead >= 0 ? 1 : -1]) ||
       { spine: 0, legs: 0, arms: 0, lift: 0.22 };
     var limbs = [];
