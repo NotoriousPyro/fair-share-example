@@ -568,7 +568,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Horn', 'H'));
     computerSection.appendChild(controlRow('Get in / out', 'F, when stopped'));
     computerSection.appendChild(controlRow('Camera', 'C'));
-    computerSection.appendChild(controlRow('Look around', 'Drag with the mouse'));
+    computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol on foot'));
     computerSection.appendChild(controlRow('Punch / fire', 'Space or left click'));
@@ -577,7 +577,9 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Kick / reload', 'R with fists / pistol'));
     computerSection.appendChild(controlRow('Buy ammo', 'E, in shop range'));
     computerSection.appendChild(controlRow('Steal', 'E, inside a house'));
-    computerSection.appendChild(el('p', 'help', 'Look around works in chase view and recenters after release.'));
+    computerSection.appendChild(el('p', 'help', 'On foot you walk the way you press. Click the view to look around with the mouse; ' +
+      'Esc gives the mouse back. ' +
+      'Driving, look around works in chase view and recenters after release.'));
     scroll.appendChild(computerSection);
 
     box.appendChild(button('btn-controls-back', 'Back', 'big-btn', closeControls));
