@@ -75,6 +75,17 @@ RC.pursuitRoute = (function () {
       if (clear(player, predicted)) goal = predicted;
     }
 
+    // A steady gap can trip the stall timer on a straight chase. Check
+    // the whole shortcut, including junctions between consecutive streets.
+    function alongRoad() {
+      var steps = Math.max(1, Math.ceil(distance(v, goal) / 10));
+      for (var i = 0; i <= steps; i++) {
+        var road = RC.world.nearestRoad(interpolate(v, goal, i / steps));
+        if (road.dist > RC.roads.widths[road.class] / 2) return false;
+      }
+      return true;
+    }
+    var paved = distance(v, goal) < 160 && alongRoad();
     var best, retained;
     function consider(mode, points, keep) {
       var a = v, fx = v.fx, fz = v.fz, speed = Math.abs(v.speed || 0), seconds = 0;
@@ -96,9 +107,9 @@ RC.pursuitRoute = (function () {
         fx = dx;
         fz = dz;
       }
-      if (stalled && mode === 'road') seconds += 6;
+      if (stalled && !paved && mode === 'road') seconds += 6;
       var plan = { mode: mode, points: points, aim: points[0], intercept: goal,
-        seconds: seconds, stalled: stalled };
+        seconds: seconds, stalled: stalled, loop: m.loop };
       if (keep) retained = plan;
       if (!best || seconds < best.seconds) best = plan;
     }
@@ -118,11 +129,11 @@ RC.pursuitRoute = (function () {
       consider(join ? 'rejoin' : 'road', finish(points, route.gap > 5 || (!points.length && route.join > 5)));
     }
 
-    if (old && !stalled && distance(old.intercept, goal) < 12) {
+    if (old && !stalled && (!paved || old.mode === 'road') && distance(old.intercept, goal) < 12) {
       consider(old.mode, finish(old.points.slice(0, -1), old.points[old.points.length - 1].terrain), true);
     }
     road(v);
-    if (distance(v, goal) < 160) consider('direct', finish([], true));
+    if (!paved && distance(v, goal) < 160) consider('direct', finish([], true));
 
     // Try nearby surface streets beyond the nearest road, including across
     // an open field. Never project onto the chord of a ramp or raised road.
@@ -159,7 +170,7 @@ RC.pursuitRoute = (function () {
   }
 
   function next(plan, id) {
-    if (!plan || plan.mode === 'direct' || plan.aim.terrain) return null;
+    if (!plan || (plan.loop && plan.points.length === 1) || plan.mode === 'direct' || plan.aim.terrain) return null;
     var graph = RC.world.graph, node = graph.nodes[id], best = 0.7, choice = null;
     var aim = plan.points.find(function (p) { return distance(node, p) > 5; });
     if (!aim) return null;
