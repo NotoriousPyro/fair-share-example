@@ -23,6 +23,10 @@ RC.melee = (function () {
   var GIVE_UP = 7;            /* m away, or SPENT s without landing a blow */
   var SPENT = 14;
 
+  /* who struck, for the sounds: the player is 0, opponents take numbers from
+     a small round, so that the sound module never remembers more than these */
+  var IDS = 16, lastId = 0;
+
   var player = null;          /* { rig, root, poses, health, ... } */
   var opponents = [];
   var clock = 0;
@@ -35,7 +39,7 @@ RC.melee = (function () {
   function fighter(rig, root, health) {
     var poses = rig && RC.fightPoses.make(rig, root);
     if (!poses) return null;
-    return { root: root, poses: poses, health: health, max: health, ready: 0,
+    return { id: 0, root: root, poses: poses, health: health, max: health, ready: 0,
       recent: [], guardSince: null, stagger: 0 };
   }
 
@@ -80,7 +84,7 @@ RC.melee = (function () {
       relX = (p.x - me.x) * right.x + (p.z - me.z) * right.z;
     }
     RC.synth.melee(event, { kick: kind === 'kick', distance: Math.hypot(p.x - me.x, p.z - me.z),
-      relX: relX, by: who.root.id });
+      relX: relX, by: who.id });
   }
 
   /* A wall, a car or a post between the two. */
@@ -172,8 +176,18 @@ RC.melee = (function () {
     RC.player.state.heading = player.root.rotation.y = yawTo(from, best.root.position);
   }
 
+  /* the next number round that nobody in the fight holds */
+  function takeId() {
+    for (var i = 0; i < IDS; i++) {
+      lastId = lastId % IDS + 1;
+      if (!opponents.some(function (o) { return o.id === lastId; })) break;
+    }
+    return lastId;
+  }
+
   function provoke(o) {
     if (opponents.indexOf(o) >= 0) return;
+    o.id = takeId();
     opponents.push(o);
     o.since = clock;
     o.ready = clock + random(0.5, 0.9);
@@ -280,8 +294,8 @@ RC.melee = (function () {
     if (blow) {
       var target = struck(blow.kind);
       if (target) {
-        var push = land(me, target, blow.kind);
         provoke(target);
+        var push = land(me, target, blow.kind);
         target.since = clock;
         if (target.health <= 0) knockOut(target, push);
       }
