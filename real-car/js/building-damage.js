@@ -1639,7 +1639,31 @@ RC.buildingDamage = (function () {
     changes++;
   }
 
+  /* The glass of a struck window needs its own shaders and pictures. Draw a
+     broken pane once, under the ground, before there is one to strike: else
+     the frame of the first blow builds them. It stays, hidden, since the
+     shaders go when the last material using them does. */
+  var warm = null, warmed = 0;
+
+  function warmUp() {
+    if (warmed > 2 || !RC.models.brokenPane || !RC.glassCrack) return;
+    if (!warm) {
+      warm = new THREE.Group();
+      [false, true].forEach(function (clear) {
+        var at = new THREE.Vector3(0, -30, 0);
+        var pane = RC.models.brokenPane.create({ center: at, normal: new THREE.Vector3(0, 0, 1),
+          width: 1, height: 1, clear: clear });
+        pane.userData.hit(at, 8);
+        pane.traverse(function (o) { o.frustumCulled = false; });
+        warm.add(pane);
+      });
+      RC.core.scene.add(warm);
+    }
+    if (++warmed > 2) warm.visible = false;
+  }
+
   function update(dt) {
+    warmUp();
     var until = performance.now() + SLICE;
     frames.forEach(function (f) {
       if (f.wait > 0 && (f.wait -= dt) <= 0) straight(f.body, function () { settle(f); });
