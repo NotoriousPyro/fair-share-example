@@ -1744,6 +1744,74 @@ RC.buildingDamage = (function () {
   }
 
   /* Rubble, broken stumps of wall, and the raw ends of what still stands. */
+  /* A roof left standing over an opened timber house shows its inside: rafters
+     down the slope, not one bare sheet. `height` (x, z) is the underside of
+     the roof there, or null under open sky. */
+  function rafters(size, eaves, height, block) {
+    var half = [size.x / 2 - 0.2, size.z / 2 - 0.2];
+    function at(axis, along, across) { return axis ? height(across, along) : height(along, across); }
+    function rise(axis) {
+      var low = Infinity, high = -Infinity;
+      for (var s = -half[axis]; s <= half[axis]; s += 0.5) {
+        var y = at(axis, s, 0.4);
+        if (y !== null) { low = Math.min(low, y); high = Math.max(high, y); }
+      }
+      return high > low ? high - low : 0;
+    }
+    var axis = rise(0) >= rise(1) ? 0 : 1;      /* the way the roof slopes */
+    for (var t = -half[1 - axis] + 0.2; t <= half[1 - axis]; t += 0.7) {
+      var last = null;
+      for (var s = -half[axis]; s <= half[axis]; s += 0.4) {
+        var y = at(axis, s, t);
+        /* short of the broken edge, where an end would stick out past it */
+        if (y !== null && (y < eaves + 0.2 || at(axis, s + 0.3, t) === null)) y = null;
+        if (y !== null && last !== null && Math.abs(y - last) < 0.45) {
+          var lean = Math.atan2(y - last, 0.4), long = Math.hypot(0.4, y - last) + 0.02;
+          var mid = s - 0.2, low = (y + last) / 2 - 0.2;    /* under it where it sags too */
+          if (axis) block(t, low, mid, 0.09, 0.15, long, -lean, 0, 0, '#d9b184');
+          else block(mid, low, t, long, 0.15, 0.09, 0, 0, lean, '#d9b184');
+        }
+        last = y;
+      }
+    }
+  }
+
+  /* (x, z) -> the lowest face above the eaves that looks down there, in the
+     building's frame, or null. Read off the triangles once: hundreds of rays
+     through the whole house would stall the collapse. */
+  function underside(shell, body, eaves) {
+    body.updateWorldMatrix(true, true);
+    var toBody = new THREE.Matrix4().copy(body.matrixWorld).invert(), m = new THREE.Matrix4(), faces = [];
+    var a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    shell.traverse(function (o) {
+      if (!o.isMesh || o.userData.ruin) return;
+      var pos = o.geometry.attributes.position, index = o.geometry.index;
+      var count = index ? index.count : pos.count;
+      m.multiplyMatrices(toBody, o.matrixWorld);
+      for (var i = 0; i + 2 < count; i += 3) {
+        [a, b, c].forEach(function (v, k) {
+          v.fromBufferAttribute(pos, index ? index.getX(i + k) : i + k).applyMatrix4(m);
+        });
+        /* twice its area seen from above, negative when it looks up */
+        var area = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+        if (area > 0.01 && Math.max(a.y, b.y, c.y) > eaves + 0.2) {
+          faces.push([a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, area]);
+        }
+      }
+    });
+    return function (x, z) {
+      var low = null;
+      for (var f of faces) {
+        var u = ((f[3] - x) * (f[8] - z) - (f[6] - x) * (f[5] - z)) / f[9];
+        var v = ((f[6] - x) * (f[2] - z) - (f[0] - x) * (f[8] - z)) / f[9];
+        if (u < 0 || v < 0 || u + v > 1) continue;
+        var y = u * f[1] + v * f[4] + (1 - u - v) * f[7];
+        if (y > eaves + 0.05 && (low === null || y < low)) low = y;
+      }
+      return low;
+    };
+  }
+
   function buildRuin(f) {
     var body = f.body, finish = body.userData.wallFinish;
     /* what the wall is clad in says what a break shows, whatever the house */
@@ -1765,6 +1833,10 @@ RC.buildingDamage = (function () {
         at.push(v.x, v.y, v.z);
         colour.push(paint.r, paint.g, paint.b);
       }
+    }
+    if (timber && body.userData.size && f.bays.some(function (b) { return b.fallen; })) {
+      rafters(body.userData.size, f.eaves,
+        underside(body.levels ? body.levels[0].object : body, body, f.eaves), block);
     }
     f.bays.forEach(function (b) {
       if (!b.fallen) return;
