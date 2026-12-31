@@ -2296,6 +2296,8 @@ RC.player = (function () {
        the desktop key has no such guard, so the HUD asks here. */
     carInReach: function () { return !!((RC.homes && RC.homes.active) || action()); },
     place: place,
+    /* one step on foot as the walls allow; changes `to` */
+    walk: stopAtWalls,
     board: board,
     alight: alight,
     loosen: loosen,

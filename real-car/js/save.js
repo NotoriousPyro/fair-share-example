@@ -14,6 +14,7 @@ RC.save = (function () {
     showFPS: true,
     fpsOnByDefault: true, /* saves without it are from when FPS was off by default */
     cameraMode: 'chase',
+    ammoCaches: null,     /* { seed, taken } of js/ammo-caches.js */
     aimView: 'first',     /* on foot: 'first' person sights or over the 'shoulder' */
     introSeen: false,
     controlsSeen: false,
