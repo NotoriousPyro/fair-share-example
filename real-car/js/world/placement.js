@@ -548,7 +548,6 @@ RC.worldParts.placement = function (W) {
         heli.rotation.y = Math.PI;
         W.root.add(heli);
         RC.aircraftHulls.register(heli);
-        cullables.push({ obj: heli, x: spot[0], z: 455, reach: 8 });
       });
     }
 

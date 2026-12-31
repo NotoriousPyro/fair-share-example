@@ -1837,6 +1837,7 @@ RC.weapons = (function () {
     canAct: canAct,
     cancelFire: cancelFire,
     playerBlastHarm: playerBlastHarm,
+    crimeWitnesses: contextPayload,
     reportPersonHarm: reportPersonHarm
   };
 })();
