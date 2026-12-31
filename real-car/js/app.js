@@ -94,6 +94,7 @@ RC.app = (function () {
       warmUpPlayView(function (view) {
         RC.arrest.warmUp(view);
         RC.models.patientStretcher.warmUp(view);
+        RC.armyResponse.warmUp(view);
       });
       RC.models.interiors.warmPlayer(RC.core.renderer);
       warmUpPlayView(RC.core.warmShadows);
@@ -437,6 +438,7 @@ RC.app = (function () {
     if (RC.buildingDamage) RC.buildingDamage.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
     if (RC.blast) RC.blast.reset();
+    RC.armyResponse.reset();
     RC.flight.reset();
     if (RC.minimap3d) RC.minimap3d.collapse();
     holdScene = false;
@@ -463,6 +465,7 @@ RC.app = (function () {
       arrestWarmed = true;
       RC.arrest.warmUp(RC.camera.camera);
       RC.models.patientStretcher.warmUp(RC.camera.camera);
+      RC.armyResponse.warmUp(RC.camera.camera);
       RC.models.interiors.warmPlayer(RC.core.renderer);
       RC.core.warmShadows(RC.camera.camera);
     }
@@ -591,6 +594,7 @@ RC.app = (function () {
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
       RC.police.update(dt);
+      RC.armyResponse.update(dt);
       RC.emergencyLighting.update();
       if (RC.garage && typeof RC.garage.update === 'function') RC.garage.update(dt);
       if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
