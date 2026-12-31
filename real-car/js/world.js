@@ -520,7 +520,9 @@ RC.world = (function () {
         grass.update(sc, camera);
         signals.updateTrafficLightBatches(camera);
         street.updateStreetlightBatch(camera);
+        RC.sceneryQuality.before(camera);
       };
+      W.scene.onAfterRender = RC.sceneryQuality.after;
     }
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
   }
