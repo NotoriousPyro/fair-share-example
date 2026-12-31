@@ -17,6 +17,10 @@ function machine(role, id, wire) {
   game.RC = {
     core: { scene: { updateMatrixWorld() {}, traverse: (fn) => houses.forEach(fn) } },
     warheadWave: { start: () => {}, reset: () => {} },
+    vehicleRoll: { topple: () => true, moving: () => game.rolling,
+      base: () => ({ x: 12, z: 34, h: 1.5, side: -1 }) },
+    car: { sliding: () => false, state: { pos: { x: 0, y: 0, z: 0 } }, groundHeight: () => 0 },
+    player: { props: [], lay: (...pose) => done.push('lay ' + pose.join(' ')), standBack: () => done.push('stood') },
     lan: {
       role, id, peers: [],
       define: (t, spec) => { types[t] = spec; },
@@ -220,4 +224,20 @@ test('a friend sees the warhead the host set off, also one who comes late, and h
     .forEach((m) => guest.take(m.t, m.d, 1));
   assert.deepStrictEqual(seen, [[5, 7, 40]]);
   assert.deepStrictEqual(guest.done, []);
+});
+
+test('a parked car the host tips lies the same for a friend, once it has come to rest', () => {
+  const { host, guest, run, join } = pair();
+  join();
+  run();
+  guest.done.length = 0;
+  const mesh = {};
+  host.RC.player.props.push({ kind: 'parked', mesh, entry: { x: 10, z: 30 } });
+  host.rolling = true;
+  host.RC.vehicleRoll.topple(mesh, -1);
+  run();
+  assert.deepStrictEqual(guest.done, [], 'still falling');
+  host.rolling = false;
+  run();
+  assert.deepStrictEqual(guest.done, ['lay 10 30 12 34 1.5 -1']);
 });

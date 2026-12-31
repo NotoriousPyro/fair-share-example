@@ -1143,6 +1143,34 @@ RC.player = (function () {
    * place while the real mesh hides (car.js keeps syncing the hidden
    * mesh to the driving state). The twin's lights stay off — it is a
    * parked car. */
+  /* The parked car of the map at ex, ez lies on its side at x, z: a LAN
+     host's warhead put it there. */
+  function lay(ex, ez, x, z, h, side) {
+    function there(e) { return e && Math.abs(e.x - ex) < 0.1 && Math.abs(e.z - ez) < 0.1; }
+    var prop = props.filter(function (p) { return there(p.entry); })[0];
+    if (!prop) {
+      var mesh = parkedMesh(((RC.data && RC.data.parkedCars) || []).filter(there)[0]);
+      if (!mesh || !loosen(mesh)) return;
+      prop = props[props.length - 1];
+    }
+    prop.laid = true;
+    prop.mesh.position.set(x, RC.car.groundHeight(x, z), z);
+    prop.mesh.rotation.set(0, h, 0);
+    RC.vehicleRoll.topple(prop.mesh, side);
+    RC.car.refreshObstacles();
+  }
+
+  /* those go back to their places: the host's town is new, or left */
+  function standBack() {
+    props = props.filter(function (p) {
+      if (!p.laid) return true;
+      RC.vehicleRoll.forget(p.mesh);
+      restoreTaken(p.kind, p.mesh, p.entry);
+      return false;
+    });
+    if (RC.car && RC.car.refreshObstacles) RC.car.refreshObstacles();
+  }
+
   /* a tipped vehicle's mesh is off to the side of where it stands */
   function standsAt(mesh) {
     var b = RC.vehicleRoll.base(mesh);
@@ -2498,6 +2526,8 @@ RC.player = (function () {
     board: board,
     alight: alight,
     loosen: loosen,
+    lay: lay,
+    standBack: standBack,
     touch: isTouchDevice,
     syncPistolPose: function () {
       if (state.mode === 'foot' && rig && !fall) {

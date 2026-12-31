@@ -18,11 +18,12 @@ RC.lanState = (function () {
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 8, furniture: 5, breach: 11 };
+  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 8, furniture: 5, breach: 11, parked: 6 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
   var seen = { epoch: 0, next: 0, asked: false };
+  var tipped = [];                   /* parked cars still going over */
   var bodies = null, taken = '', guns = '', elapsed = 0, since = 0;
 
   function guest() { return RC.lan.role === 'guest' && !!RC.lan.id; }
@@ -51,6 +52,10 @@ RC.lanState = (function () {
   function apply(kind, d, only) {
     if (kind === 'warhead') {
       RC.blast.witness({ x: d[0], y: d[1], z: d[2] }, d[3]);
+      return;
+    }
+    if (kind === 'parked') {
+      RC.player.lay(d[0], d[1], d[2], d[3], d[4], d[5]);
       return;
     }
     if (kind === 'blast') {
@@ -131,6 +136,7 @@ RC.lanState = (function () {
     damage.clear = function () {
       own.clear();
       bodies = null;
+      tipped = [];
       if (guest()) {
         seen.epoch = seen.next = 0;
         seen.asked = false;
@@ -165,6 +171,17 @@ RC.lanState = (function () {
         if (!looks && !guest()) note('warhead', [at.x, at.y, at.z, performance.now()]);
       };
     }
+    /* A parked car put on its side. Friends have it where the map does, so
+       they are told by that spot where it has ended up. */
+    var roll = RC.vehicleRoll;
+    if (roll) {
+      var topple = roll.topple;
+      roll.topple = function (mesh, side) {
+        var over = topple(mesh, side);
+        if (over && !guest()) tipped.push(mesh);
+        return over;
+      };
+    }
     if (furniture) {
       own.furniture = furniture.blast;
       furniture.blast = function (p, radius, joules) {
@@ -176,8 +193,21 @@ RC.lanState = (function () {
     }
   }
 
+  /* told once it lies still */
+  function parked() {
+    tipped = tipped.filter(function (mesh) {
+      var prop = RC.player.props.filter(function (p) { return p.mesh === mesh && p.kind === 'parked'; })[0];
+      if (!prop) return false;
+      if (RC.car.sliding(mesh) || RC.vehicleRoll.moving(mesh)) return true;
+      var at = RC.vehicleRoll.base(mesh);
+      if (at) note('parked', [prop.entry.x, prop.entry.z, at.x, at.z, at.h, at.side]);
+      return false;
+    });
+  }
+
   /* a guest's town as new */
   function wipe() {
+    if (RC.player && RC.player.standBack) RC.player.standBack();
     own.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
     if (RC.warheadWave) RC.warheadWave.reset();
@@ -253,6 +283,7 @@ RC.lanState = (function () {
   }
 
   function update(dt) {
+    if (tipped.length) parked();
     if (!RC.lan.id) return;
     elapsed += dt;
     if (elapsed < PERIOD) return;
@@ -302,7 +333,7 @@ RC.lanState = (function () {
     lan.on('op', receive);
     lan.on('blow', function (m) {
       /* only the host sets one off */
-      if (lan.role !== 'host' || m[0] === 'warhead') return;
+      if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'parked') return;
       var d = m[1];
       if (m[0] === 'blast') {
         var at = { x: d[0], y: d[1], z: d[2] };
