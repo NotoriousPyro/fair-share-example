@@ -733,7 +733,7 @@ RC.police = (function () {
      to send. A surviving officer on foot still counts, even in cover. */
   function responding(v) {
     return !v.dead && !v.officerDown && v.mesh && v.mesh.parent &&
-      RC.car.health.state(v.mesh) === 'ok';
+      RC.aiVehicleDamage.mobile(v.mesh);
   }
 
   var backupGoal = 0, backupNext = 0, backupUntil = 0;
@@ -746,7 +746,7 @@ RC.police = (function () {
     if (!view) return;
     var driven = RC.player.state.car;
     var left = cruisers.filter(function (v) {
-      return v.officerDown && !v.dead && v.mesh && !v.skid &&
+      return (v.officerDown || v.driverOut) && !v.dead && v.mesh && !v.skid &&
         (!driven || driven.mesh !== v.mesh) && v !== (RC.arrest && RC.arrest.source);
     });
     if (left.length <= 4) return;
@@ -2422,15 +2422,12 @@ RC.police = (function () {
     }
     var tyres = RC.models.wheelDamage.effects(v.mesh);
     if (tyres) {
-      targetSpeed = Math.min(targetSpeed, tyres.maxSpeed);
-      steer -= tyres.pull;    /* positive steering here turns left */
+      steer = steer * tyres.steer - tyres.pull;    /* positive steering here turns left */
     }
     /* what it still rolls this frame however hard it brakes: coming
        close to something never stops it dead, hitting it does */
     var rolling = Math.max(0, v.speed - DIRECT_BRAKE * dt) * dt;
-    var dv = targetSpeed - v.speed;
-    v.speed += clampDirect(dv, -DIRECT_BRAKE * dt, DIRECT_ACCEL * dt);
-    v.speed = Math.max(0, v.speed);
+    v.speed = RC.aiVehicleDamage.speed(v.mesh, v.speed, targetSpeed, DIRECT_ACCEL, DIRECT_BRAKE, dt, tyres);
     var step = v.speed * dt;
     if (v.directMode === 'ram') {
       var pdRam = Math.sqrt((pp.x - v.x) * (pp.x - v.x) + (pp.z - v.z) * (pp.z - v.z));
@@ -2738,14 +2735,15 @@ RC.police = (function () {
     var p = pts[pass.i];
     var before = v.speed;
     var want = pass.blocked ? 0 : Math.max(p.speed, 1);
-    v.speed = v.speed < want ? Math.min(want, v.speed + 5 * dt)
-      : Math.max(want, v.speed - PASS_BRAKE * dt);
-    var room = passRoom(v, pass, v.speed * dt + v.speed * v.speed / (2 * PASS_BRAKE) + 2);
+    var wheels = RC.models.wheelDamage.effects(v.mesh);
+    var brake = PASS_BRAKE * (wheels ? wheels.brake : 1);
+    v.speed = RC.aiVehicleDamage.speed(v.mesh, v.speed, want, 5, PASS_BRAKE, dt, wheels);
+    var room = passRoom(v, pass, v.speed * dt + v.speed * v.speed / (2 * brake) + 2);
     if (room < Infinity) {
       /* Leave room for this step plus the stopping distance. */
-      var dv = PASS_BRAKE * dt;
-      var safe = Math.sqrt(2 * PASS_BRAKE * room + dv * dv) - dv;
-      v.speed = Math.max(before - dv, Math.min(v.speed, safe));
+      var dv = brake * dt;
+      var safe = Math.sqrt(2 * brake * room + dv * dv) - dv;
+      v.speed = Math.min(v.speed, Math.max(before - dv, safe));
       if (!room) pass.blocked = true;
     }
     var go = v.speed * dt;
@@ -2926,8 +2924,10 @@ RC.police = (function () {
         t = Math.max(rolling, Math.min(t, v.passCap));
       }
       if (!(v.speed > 0)) { v.pursuitReal = 0; continue; }
-      var tyres = RC.models.wheelDamage.effects(v.mesh);
-      if (tyres) t = Math.min(t, tyres.maxSpeed);
+      // Lane driving has already paid the drag and reduced acceleration.
+      // The pursuit boost must never add that lost speed back.
+      if (RC.models.wheelDamage.effects(v.mesh) || RC.aiVehicleDamage.power(v.mesh) < 1 ||
+          !RC.aiVehicleDamage.mobile(v.mesh)) { v.pursuitReal = v.speed; continue; }
       var excess = t - v.speed;
       if (excess === 0) { v.pursuitReal = v.speed; continue; }
       var adv = excess * dt;
@@ -3089,13 +3089,13 @@ RC.police = (function () {
     for (var ci = 0; ci < cruisers.length; ci++) {
       var cv = cruisers[ci];
       if (cv.dead || !cv.mesh || !cv.mesh.userData) continue;
-      cv.mesh.userData.sirenActive = state.wanted > 0;
+      cv.mesh.userData.sirenActive = state.wanted > 0 && responding(cv) && !cv.officerOut;
     }
     if (!RC.audio || typeof RC.audio.siren !== 'function') return;
     var near = false;
     for (var i = 0; i < cruisers.length; i++) {
       var v = cruisers[i];
-      if (v.dead) continue;
+      if (!responding(v) || v.officerOut) continue;
       var dx = v.x - pp.x, dz = v.z - pp.z;
       if (dx * dx + dz * dz < SIREN_RANGE * SIREN_RANGE) { near = true; break; }
     }
@@ -3595,6 +3595,28 @@ RC.police = (function () {
     searching = !sight.visible;
     if (!searching) lastSight.copy(sight.lastSeen);
     return lastSight;
+  }
+
+  function leaveDisabledCruisers() {
+    cruisers.forEach(function (v) {
+      if (v.dead || v.officerDown || v.officerOut || v.skid ||
+          v.speed > 0.05 || RC.aiVehicleDamage.mobile(v.mesh)) return;
+      var h = v.mesh.rotation.y, c = Math.cos(h), s = Math.sin(h);
+      var size = v.mesh.userData.size;
+      var door = (size ? size.x / 2 : 1.05) + FOOT_ROOM + 0.35;
+      for (var side = -1; side <= 1; side += 2) {
+        var at = { x: v.x + side * c * door - s * 0.45, z: v.z - side * s * door - c * 0.45 };
+        if (footBlocked(at.x, at.z)) continue;
+        var officer = addFootOfficer(at, h);
+        if (officer) {
+          v.driverOut = true;
+          v.officerOut = officer;
+          v.mesh.userData.sirenActive = false;
+          if (state.wanted && !cruisers.some(responding)) callBackup();
+          return;
+        }
+      }
+    });
   }
 
   function updateReturnFire(dt, pp) {
@@ -4157,6 +4179,7 @@ RC.police = (function () {
     steerAround(dt, pp, target);
     matchSpeeds(dt, pp, target);
     driveDirectCruisers(dt, pp, target);
+    leaveDisabledCruisers();
     checkLingering(dt, pp);
     updateRoadblocks(dt, pp);
     if (RC.stingers) RC.stingers.update(dt, stingerChase(pp));
@@ -4173,6 +4196,7 @@ RC.police = (function () {
   }
 
   return {
+    ownsCruiser: function (v) { return cruisers.indexOf(v) >= 0; },
     init: init,
     update: update,
     reset: reset,
