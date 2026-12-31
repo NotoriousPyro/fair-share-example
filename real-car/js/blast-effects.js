@@ -275,7 +275,7 @@ RC.blast = (function () {
         size: between(1.1, 2) * wide * (1 + (size > 3 ? up * up * 2 : 0)), grow: 1.6,
         life: between(3, 5) * Math.sqrt(size), delay: up * 0.7 * Math.sqrt(size), rise: 0.25,
         x: at.x + between(-0.8, 0.8) * wide, z: at.z + between(-0.8, 0.8) * wide,
-        vy: between(1.5, 3) * wide * (0.5 + up), vx: between(-0.7, 0.7) * wide, vz: between(-0.7, 0.7) * wide,
+        vy: between(1.5, 3) * wide * (0.1 + 1.6 * up), vx: between(-0.7, 0.7) * wide, vz: between(-0.7, 0.7) * wide,
         lift: 0.5, drag: 0.8 });
     }
     for (i = 0; i < Math.min(70, 18 + size * 8); i++) {
