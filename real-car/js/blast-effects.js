@@ -319,7 +319,9 @@ RC.blast = (function () {
   function playerAt() {
     var ps = RC.player && RC.player.state;
     var p = ps && ps.mode === 'foot' && ps.pos ? ps.pos : RC.car.state.pos;
-    var y = p === RC.car.state.pos ? RC.car.groundHeight(p.x, p.z) : p.y || 0;
+    /* indoors his height is the floor's: state.pos stays at the ground */
+    var floor = p !== RC.car.state.pos && RC.homes ? RC.homes.floorAt(p.x, p.z) : null;
+    var y = floor !== null ? floor : RC.car.groundHeight(p.x, p.z);
     return { x: p.x, y: y + 0.9, z: p.z };
   }
 
