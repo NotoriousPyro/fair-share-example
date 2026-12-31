@@ -2042,13 +2042,19 @@ RC.pedestrians = (function () {
 
   function removeWalker(i) {
     var w = walkers[i];
-    if (w.root.parent) w.root.parent.remove(w.root);
+    disposeWalker(w.root);
+    delete occupied[w.id];
+    walkers.splice(i, 1);
+  }
+
+  function disposeWalker(root) {
+    if (root.parent) root.parent.remove(root);
     /* rigWalker binds a fresh THREE.Skeleton per walker; the renderer
        keeps its bone texture in GPU memory until the skeleton's own
        dispose event, so without this every removed walker leaked one
        texture (32 per new game, growing without bound over restarts) */
     var skeletons = [];
-    w.root.traverse(function (o) {
+    root.traverse(function (o) {
       if (o.isMesh) {
         if (o.geometry && o.geometry.dispose) o.geometry.dispose();
         if (o.material && o.material.dispose) o.material.dispose();
@@ -2059,8 +2065,6 @@ RC.pedestrians = (function () {
       }
     });
     for (var s = 0; s < skeletons.length; s++) skeletons[s].dispose();
-    delete occupied[w.id];
-    walkers.splice(i, 1);
   }
 
   function trySpawn(sc, px, pz) {
@@ -2698,7 +2702,7 @@ RC.pedestrians = (function () {
     time = 0;
   }
 
-  return { update: update, reset: reset, rigWalker: rigWalker,
+  return { update: update, reset: reset, rigWalker: rigWalker, disposeWalker: disposeWalker,
     meetPlayer: meetPlayer,
     balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
       after: afterWalk, stop: stopBalance, brush: brush },
