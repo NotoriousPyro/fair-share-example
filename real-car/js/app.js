@@ -95,6 +95,7 @@ RC.app = (function () {
         RC.arrest.warmUp(view);
         RC.models.patientStretcher.warmUp(view);
       });
+      RC.models.interiors.warmPlayer(RC.core.renderer);
     }
   }
 
@@ -348,12 +349,14 @@ RC.app = (function () {
   function die(position) {
     if (state !== 'play' && state !== 'busted') return false;
     if (RC.flight.active()) return RC.flight.destroy(RC.flight.craft);
+    if (RC.cheats && RC.cheats.invincible) return false;
     var ps = RC.player.state, cam = RC.camera.camera;
     ps.pos.copy(position);
     ps.speed = 0;
     RC.player.hideBody(true);
     RC.audio.engine(0);
     setState('dead');
+    RC.satnavHealth.empty();
     cam.up.set(0, 1, 0);
     var angle = ps.heading - 0.75;
     cam.position.set(position.x + 12 * Math.sin(angle), position.y + 10,
@@ -378,6 +381,7 @@ RC.app = (function () {
       }
       /* police.respawn already moved the car to the nearby spawn. */
       RC.player.init();
+      RC.satnavHealth.reset();
       if (s === 'play') RC.weapons.restock();
     }
     if (s === 'busted' || s === 'dead' || s === 'menu') RC.gangConflicts.reset();
@@ -404,6 +408,7 @@ RC.app = (function () {
       cam.fov = menuFovSaved;
       cam.updateProjectionMatrix();
     }
+    if (s !== 'play' && RC.launcherGuide) RC.launcherGuide.hide();
     if (menuEl) menuEl.style.display = s === 'menu' ? 'flex' : 'none';
     if (passedEl) passedEl.style.display = s === 'passed' ? 'flex' : 'none';
     RC.hud.show(s === 'play' || s === 'passed' || s === 'busted' || s === 'intro');
@@ -427,6 +432,7 @@ RC.app = (function () {
   function startRound() {
     if (RC.impactDebris) RC.impactDebris.clear();
     if (RC.melee) RC.melee.reset();
+    RC.satnavHealth.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
     if (RC.blast) RC.blast.reset();
@@ -456,6 +462,7 @@ RC.app = (function () {
       arrestWarmed = true;
       RC.arrest.warmUp(RC.camera.camera);
       RC.models.patientStretcher.warmUp(RC.camera.camera);
+      RC.models.interiors.warmPlayer(RC.core.renderer);
     }
     buildChaseShaders();
     RC.hud.update(RC.car.state);
@@ -523,6 +530,8 @@ RC.app = (function () {
     RC.lanWorld.update(dt);
     if (state === 'play') RC.flight.ambient(dt);
     else RC.flight.quiet();
+    /* the weapons, which keep its line up to date, stand still then */
+    if (state !== 'play' || RC.flight.active()) RC.launcherGuide.hide();
     if (state === 'play' && RC.flight.active()) {
       /* aloft: the town goes on below; walking, weapons and the police wait */
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
@@ -587,6 +596,8 @@ RC.app = (function () {
       /* Resolve the trigger before checking the last cuff frame. */
       RC.weapons.update(dt);
       if (RC.melee) RC.melee.update(dt);
+      var walker = RC.player.state;
+      RC.satnavHealth.update(dt, walker.mode === 'foot' && RC.hospital.inLobby(walker.pos));
       RC.gangs.update(dt);
       RC.armyBunker.update(dt);
       if (state === 'busted') return;

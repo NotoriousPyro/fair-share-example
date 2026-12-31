@@ -2985,7 +2985,12 @@ RC.car = (function () {
       RC.camera.setMode('chase');
       e.root.visible = true;
       RC.vehicleEntry.cancel();
-      RC.app.die(position);
+      if (RC.cheats && RC.cheats.invincible) {
+        var clear = RC.cheats.escape(position, state.heading, halfLength(e.root) + 1);
+        if (RC.arrest.active) RC.arrest.clear();
+        RC.player.exit(1, null, clear);
+        RC.audio.engine(0);
+      } else RC.app.die(position);
       RC.audio.horn(false);
       RC.audio.siren();
     }
@@ -3232,9 +3237,8 @@ RC.car = (function () {
         (hurt ? hurt.brake : 1)
     });
     if (hurt) {
-      /* what drags, drags hardest at speed: from rest the car can still crawl */
-      var resist = hurt.drag * Math.min(1, Math.abs(motion.speed) / 7) +
-        (Math.abs(motion.speed) > hurt.maxSpeed ? 4 : 0);
+      var resist = RC.models.wheelDamage.resistance(hurt, motion.speed,
+        motion.front.loadN, motion.rear.loadN);
       motion.speed -= Math.sign(motion.speed) * Math.min(Math.abs(motion.speed), resist * dt);
     }
     var yaw = motion.yaw;
@@ -3405,6 +3409,7 @@ RC.car = (function () {
   }
 
   var api = {
+    paintedWindow: paintedWindow,
     init: init,
     reset: reset,
     update: update,

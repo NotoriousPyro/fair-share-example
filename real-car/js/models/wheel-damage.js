@@ -13,7 +13,9 @@
  *   car run into from behind, `most` wheels it may lose. Returns
  *   { index, lost } where lost says that wheel has just come off, or null.
  * .effects(car)  null while sound, else { pull, steer, muFront, muRear,
- *   drive, brake, drag, maxSpeed, pitch, roll, heave, lost: [wheels], can }
+ *   drive, brake, drag, maxSpeed, pitch, roll, heave, lost: [wheels], can,
+ *   hubDrag, flatFront, flatRear }. drag and maxSpeed are what an AI
+ *   driver goes by; a driven car loses .resistance() instead
  * .visual(car)   leans the damaged wheels; call after steering them
  * .pose(rig)     sits a car that is not being driven the way it now stands
  * .puncture(rig, index)  true only for a newly pierced tyre
@@ -24,7 +26,10 @@ RC.models.wheelDamage = (function () {
   'use strict';
 
   var FELT = 7, PUNCTURE = 11, TEAR = 15;   /* m/s */
-  var FLAT_DROP = 0.08, LOST_DROP = 0.24, FLAT_SINK = 0.05;
+  var FLAT_DROP = 0.08, LOST_DROP = 0.24, FLAT_SINK = 0.07;
+  /* a flat rolls this many m/s² worse per unit of the car's weight on it,
+     and its rim and flapping rubber drag more the faster it goes */
+  var FLAT_ROLL = 0.8, RIM_DRAG = 0.0012;
 
   function sink(w) { return w && w.flat && !w.lost ? FLAT_SINK : 0; }
   var damaged = [];
@@ -43,7 +48,8 @@ RC.models.wheelDamage = (function () {
 
   function work(s) {
     var fx = { pull: 0, steer: 1, muFront: 1, muRear: 1, drive: 1, brake: 1, drag: 0,
-      maxSpeed: Infinity, pitch: 0, roll: 0, heave: 0, lost: [], can: true };
+      maxSpeed: Infinity, pitch: 0, roll: 0, heave: 0, lost: [], can: true,
+      hubDrag: 0, flatFront: 0, flatRear: 0 };
     var drop = { left: 0, right: 0, front: 0, back: 0 }, xs = 0, zs = 0, frontLost = 0;
     var n = s.wheels.length, half = n / 2;
     s.wheels.forEach(function (w) {
@@ -62,6 +68,7 @@ RC.models.wheelDamage = (function () {
         fx.pull += side * (front ? 0.075 : 0.035);
         mu = 0.55;
         fx.drag += 3;
+        fx.hubDrag += 3;
         fx.brake *= 0.65;
         fx.maxSpeed = Math.min(fx.maxSpeed, 8);
         /* the front wheels drive and steer */
@@ -70,8 +77,11 @@ RC.models.wheelDamage = (function () {
       } else {
         if (w.flat) {
           fx.pull += side * (front ? 0.018 : 0.008);
-          mu = 0.75;
+          mu = 0.65;
           fx.drag += 0.7;
+          if (front) { fx.flatFront++; fx.steer *= 0.83; }
+          else fx.flatRear++;
+          fx.drive *= front ? 0.89 : 0.93;
           fx.brake *= 0.88;
           fx.maxSpeed = Math.min(fx.maxSpeed, 22);
         }
@@ -87,8 +97,20 @@ RC.models.wheelDamage = (function () {
       fx.can = false;
       fx.drive = 0;
       fx.drag += 3;
+      fx.hubDrag += 3;
     }
     return fx;
+  }
+
+  /* What a damaged car loses each second while it moves, m/s². frontN and
+     rearN are the loads on the axles now: a flat under more weight drags
+     more. No step in it, so a puncture at speed bleeds the speed off. */
+  function resistance(fx, speed, frontN, rearN) {
+    var v = Math.abs(speed), weight = frontN + rearN || 1;
+    var carried = (fx.flatFront * frontN + fx.flatRear * rearN) / 2 / weight;
+    return fx.hubDrag * Math.min(1, v / 7) +
+      (fx.lost.length && v > fx.maxSpeed ? 4 : 0) +
+      carried * (FLAT_ROLL * Math.min(1, v) + RIM_DRAG * v * v);
   }
 
   /* A hollow spike releases air without bending an axle or tearing
@@ -129,6 +151,30 @@ RC.models.wheelDamage = (function () {
     return s ? s.effects : null;
   }
 
+  /* The squashed sidewall where a flat meets the road, spilling out past
+     the rim. It does not spin, so it hangs beside the wheel, not on it. */
+  var bulgeGeometry, bulgeMaterial;
+  function bulge(w) {
+    var node = w.node, show = w.flat && !w.lost;
+    if (!show || !node.parent) {
+      if (w.bulge && w.bulge.parent) w.bulge.parent.remove(w.bulge);
+      return;
+    }
+    if (!w.bulge) {
+      if (!bulgeGeometry) {
+        bulgeGeometry = new THREE.SphereGeometry(1, 16, 5, 0, Math.PI * 2, 0, Math.PI / 2);
+        bulgeGeometry.scale(0.17, 0.09, 0.27);
+        bulgeMaterial = new THREE.MeshStandardMaterial({ color: 0x0b0b0c, roughness: 1 });
+      }
+      w.bulge = new THREE.Mesh(bulgeGeometry, bulgeMaterial);
+      w.bulge.name = 'flatBulge';
+    }
+    if (w.bulge.parent !== node.parent) node.parent.add(w.bulge);
+    var radius = node.userData.radius || 0.33;
+    w.bulge.position.set(node.position.x, node.position.y - radius + FLAT_SINK, node.position.z);
+    w.bulge.rotation.y = w.z < 0 ? node.rotation.y : 0;
+  }
+
   function visual(car) {
     var s = stateOf(car);
     if (!s) return;
@@ -141,6 +187,7 @@ RC.models.wheelDamage = (function () {
       node.rotation.z = side * w.bend * 0.2;
       if (w.z >= 0) node.rotation.y = -side * w.bend * 0.1;
       else node.rotation.y += -side * w.bend * 0.1;
+      bulge(w);
     });
   }
 
@@ -178,6 +225,7 @@ RC.models.wheelDamage = (function () {
       if (!node) return;
       node.rotation.set(node.rotation.x, 0, 0);
       node.position.y = w.restY;
+      if (w.bulge && w.bulge.parent) w.bulge.parent.remove(w.bulge);
     });
     /* the body stands as it was built again, parked or not */
     if (s.body) {
@@ -192,6 +240,6 @@ RC.models.wheelDamage = (function () {
     damaged.slice().forEach(repair);
   }
 
-  return { strike: strike, puncture: puncture, effects: effects, visual: visual, pose: pose, lower: lower, sink: sink, wheelHeight: wheelHeight,
+  return { strike: strike, puncture: puncture, effects: effects, visual: visual, pose: pose, lower: lower, sink: sink, resistance: resistance, wheelHeight: wheelHeight,
     repair: repair, clear: clear };
 })();
