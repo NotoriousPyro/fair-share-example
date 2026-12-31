@@ -1117,6 +1117,28 @@ RC.police = (function () {
     return true;
   }
 
+  function trafficBox(o) {
+    var yaw = o.mesh.rotation.y, dim = o.mesh.userData.size;
+    return { x: o.x, z: o.z, cos: Math.cos(yaw), sin: Math.sin(yaw),
+      hx: dim ? dim.x / 2 : LEFT_CAR_X, hz: dim ? dim.z / 2 : LEFT_CAR_Z };
+  }
+
+  /* Traffic can stop or shift sideways between plans. Allow a tight
+     cruiser to back out, but never roll deeper into a stopped car. */
+  function closingOnTraffic(v, to) {
+    var list = RC.traffic.vehicles, size = v.mesh.userData.size;
+    var heading = to.h + (v.knockYaw || 0);
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (o === v || o.dead || !o.mesh || Math.abs(o.speed) >= PASS_SLOW ||
+          Math.abs(o.x - to.x) > 8 || Math.abs(o.z - to.z) > 8) continue;
+      var box = trafficBox(o);
+      var next = carGap(box, to.x, to.z, heading, size);
+      if (next < 0.08 && next < carGap(box, v.x, v.z, v.mesh.rotation.y, size)) return true;
+    }
+    return false;
+  }
+
   /* ---- driving on wheels: a cruiser turns only by rolling ---- */
 
   /* Everything it could touch within reach: walls and posts as boxes for
@@ -1135,8 +1157,9 @@ RC.police = (function () {
     }
     function car(x, z, heading, back, o) {
       if (Math.abs(x - v.x) > reach + 3 || Math.abs(z - v.z) > reach + 3) return;
+      var size = v.directMode === 'intercept' && o && o.mesh && o.mesh.userData.size;
       cars.push({ x: x, z: z, cos: Math.cos(heading), sin: Math.sin(heading),
-        hx: LEFT_CAR_X, hz: LEFT_CAR_Z, back: back,
+        hx: size ? size.x / 2 : LEFT_CAR_X, hz: size ? size.z / 2 : LEFT_CAR_Z, back: back,
         vx: o && o.speed > 1 ? o.fx * o.speed : 0, vz: o && o.speed > 1 ? o.fz * o.speed : 0 });
     }
     var traffic = RC.traffic || {};
@@ -1153,7 +1176,7 @@ RC.police = (function () {
     var st = RC.car && RC.car.state;
     if (onFoot()) cars.push({ x: pp.x, z: pp.z, cos: 1, sin: 0, hx: 0.4, hz: 0.4 });
     else if (st && st.pos) car(st.pos.x, st.pos.z, st.heading, true);   /* forward it may touch him */
-    return { solids: solids, cars: cars };
+    return { solids: solids, cars: cars, size: v.directMode === 'intercept' && v.mesh && v.mesh.userData.size };
   }
 
   /* Room left around the cruiser in one pose; below 0 it is too close.
@@ -1174,7 +1197,7 @@ RC.police = (function () {
       var other = around.cars[i];
       if (other.back && !back) continue;
       var on = other.vx || other.vz ? ahead || 0 : 0;
-      room = Math.min(room, carGap(other, x - (on && other.vx * on), z - (on && other.vz * on), heading) - BODY_GAP);
+      room = Math.min(room, carGap(other, x - (on && other.vx * on), z - (on && other.vz * on), heading, around.size) - BODY_GAP);
     }
     return room;
   }
@@ -2246,7 +2269,8 @@ RC.police = (function () {
       var to = roll(from, back ? -step : step, steer);
       var room = v.around ? poseRoom(v.around, to.x, to.z, to.h, back) : 0;
       /* plans keep BODY_GAP; the wheels stray a little from them */
-      if (room < -0.7 * BODY_GAP && room < poseRoom(v.around, v.x, v.z, current, back) - 0.0005) {
+      if ((room < -0.7 * BODY_GAP && room < poseRoom(v.around, v.x, v.z, current, back) - 0.0005) ||
+          (v.directMode === 'intercept' && closingOnTraffic(v, to))) {
         step = 0;                    /* the wheels are not round yet, or something came */
         v.planT = 0;
         v.turnPlan = null;
@@ -2465,9 +2489,7 @@ RC.police = (function () {
       var o = list[i];
       if (o === v || o.dead || !o.mesh || Math.abs(o.speed) >= PASS_SLOW ||
           Math.hypot(o.x - v.x, o.z - v.z) > reach + 7) continue;
-      var yaw = o.mesh.rotation.y, dim = o.mesh.userData.size;
-      var box = { x: o.x, z: o.z, cos: Math.cos(yaw), sin: Math.sin(yaw),
-        hx: dim ? dim.x / 2 : LEFT_CAR_X, hz: dim ? dim.z / 2 : LEFT_CAR_Z };
+      var box = trafficBox(o);
       var prev = v, dist = 0;
       var gap = carGap(box, v.x, v.z, v.mesh.rotation.y, size);
       for (var j = pass.i; j < pts.length && dist < reach && dist < room; j++) {

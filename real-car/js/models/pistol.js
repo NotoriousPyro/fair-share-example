@@ -82,11 +82,8 @@ RC.models.pistol = function (aspect, held, closedHand) {
     for (var i = 0; i < 7; i++) {
       box(dark, 1, 21, 2, side * 16, -3, -10 - i * 4, 0.21);
     }
-    box(dark, 9, 7, 12, side * 8, 18, -10);
-    oval(0xe3ecd9, 1.6, 1.6, 1, side * 8, 18, -3.8);
   }
-  box(dark, 5, 6, 10, 0, 18, -164);
-  box(0xf48542, 3, 4, 1, 0, 19, -158.5);
+  root.userData.sights = RC.models.pistolSights(pose, box, part, dark);
   box(dark, 17, 1, 34, 2, 15, -68);
   box(0x818a94, 14, 1, 29, 2, 15.5, -68);
   part(new THREE.CylinderGeometry(9, 9, 8, 16), dark, 0, 0, -177, Math.PI / 2);
