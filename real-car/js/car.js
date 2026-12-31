@@ -342,10 +342,14 @@ RC.car = (function () {
   };
 
   /* What stands on the porch of a home, in front of the wall, as boxes in
-     the frame of the house: [middle x, from the front wall, half x, half z].
+     the frame of the house: [middle x, from the front wall, half x, half z,
+     optional section index in buildingDamage’s railings].
      The bungalow: a post, a railing and a post on each side of the steps. */
   var PORCHES = {
-    bungalow: [[-3.6, 1.65, 1.87, 0.37], [3.6, 1.65, 1.87, 0.37]]
+    bungalow: [
+      [-5.1, 1.65, 0.37, 0.37], [-3.6, 1.65, 1.1, 0.03, 0], [-2.1, 1.65, 0.37, 0.37],
+      [2.1, 1.65, 0.37, 0.37], [3.6, 1.65, 1.1, 0.03, 1], [5.1, 1.65, 0.37, 0.37]
+    ]
   };
 
   function buildObstacles() {
@@ -462,7 +466,9 @@ RC.car = (function () {
           var at = o.localToWorld(new THREE.Vector3(b[0], 0, o.userData.plan.front.z + b[1]));
           /* no obj: a hit here leaves no mark on the wall behind */
           solid(at.x, at.z, b[2], b[3], null);
-          obstacles[obstacles.length - 1].porch = o;
+          var piece = obstacles[obstacles.length - 1];
+          piece.porch = o;
+          piece.rail = b[4];
         });
       }
     });
@@ -719,6 +725,10 @@ RC.car = (function () {
     return false;
   }
 
+  function missingRail(o) {
+    return o.rail !== undefined && RC.buildingDamage && RC.buildingDamage.railingGone(o.porch, o.rail);
+  }
+
   /* Circle vs one oriented footprint: the deepest penetration of the
      collision circle at (cxp, czp) into o {x, z, cos, sin, hx, hz,
      bound}, or null when clear. The normal comes back in world space,
@@ -729,7 +739,7 @@ RC.car = (function () {
     if (dx * dx + dz * dz > o.bound * o.bound) return null;
     /* only near hits pay the parent walk; dead entries (mesh taken out
        of the world group) never push */
-    if (o.obj && !inWorld(o.obj)) return null;
+    if (missingRail(o) || (o.obj && !inWorld(o.obj))) return null;
     /* into the obstacle's local frame */
     var lx = dx * o.cos - dz * o.sin;
     var lz = dx * o.sin + dz * o.cos;
@@ -783,7 +793,7 @@ RC.car = (function () {
       var dx = x0 - o.x, dz = z0 - o.z;
       if (Math.abs(dx * o.cos - dz * o.sin) > reach + o.hx ||
           Math.abs(dx * o.sin + dz * o.cos) > reach + o.hz) return;
-      if (o.obj && !inWorld(o.obj)) return;
+      if (missingRail(o) || (o.obj && !inWorld(o.obj))) return;
       o.heading = Math.atan2(o.sin, o.cos);
       o.vx = o.vz = o.yawRate = o.invMass = o.invInertia = 0;
       list.push(o);
@@ -1279,6 +1289,7 @@ RC.car = (function () {
   /* For a round trunk or shaft, find the nearest point of the car in
      its own axes. A square bounding box would snag the clear corners. */
   function fixedHit(me, wall) {
+    if (missingRail(wall)) return null;
     if (!wall.round) return RC.vehicleImpact.contact(me, wall);
     var c = Math.cos(me.heading), s = Math.sin(me.heading);
     var dx = wall.x - me.x, dz = wall.z - me.z;
