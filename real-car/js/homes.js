@@ -1,4 +1,5 @@
-/* Real Car — homes: the four houses the player can walk into.
+/* Real Car — homes: the houses the player can walk into, the four family
+ * homes and the street houses.
  *
  * RC.homes = {
  *   add(id, kind, shell)   placement.js hands in each house it has set down;
@@ -36,6 +37,7 @@ RC.homes = (function () {
   var STEP = 0.1;          /* m, no wall is thinner than two of these */
   var TALL = 1.9;          /* m, what is as high as this blocks the view */
   var SWING_MS = 650;      /* the front door opens or shuts */
+  var KEPT = 5;            /* furnished insides held at once */
 
   var list = [];
   var active = null;
@@ -87,6 +89,7 @@ RC.homes = (function () {
       preparing.job = null;
     }
     preparing = home;
+    if (!home.inside) release(home);
     if (!home.job) home.job = RC.models.interiors.prepare(home.kind);
     var end = performance.now() + 3;
     do {
@@ -117,6 +120,26 @@ RC.homes = (function () {
   }
 
   function door(home) { return home.shell.userData.frontDoor; }
+
+  /* A street has many houses: the furthest insides are given up, and made
+     again when he comes back. Never one he is in, nor one near by whose door
+     is open; far off, an open door shuts behind him. */
+  function release(next) {
+    var held = list.filter(function (h) {
+      return h.inside && !h.job && h !== next && h !== active && h !== waiting &&
+        (door(h).angle < 0.001 || h.shell.position.distanceTo(next.shell.position) > 40);
+    });
+    var at = next.shell.position;
+    held.sort(function (a, b) {
+      return b.shell.position.distanceToSquared(at) - a.shell.position.distanceToSquared(at);
+    });
+    held.slice(0, Math.max(0, held.length - KEPT + 1)).forEach(function (h) {
+      h.inside.parent.remove(h.inside);
+      h.inside.traverse(function (o) { if (o.isMesh) o.geometry.dispose(); });
+      h.inside = h.beds = null;
+      door(h).angle = 0;
+    });
+  }
 
   /* The inner face of the leaf, from the hinge, as it hangs at an angle. */
   function leafDistance(home, angle, x, z) {

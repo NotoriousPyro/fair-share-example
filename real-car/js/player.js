@@ -266,7 +266,8 @@ RC.player = (function () {
       var world = scene && scene.getObjectByName('world');
       if (!world) return [];
       buildings = world.children.filter(function (o) {
-        return WALLED[o.name] && o.userData.size;
+        /* a house with a floor plan is homes.js's: it has a way in */
+        return WALLED[o.name] && o.userData.size && !o.userData.plan;
       }).map(function (o) {
         var size = o.userData.size;
         return { mesh: o, reach: Math.hypot(size.x, size.z) / 2 + 3, lines: null };

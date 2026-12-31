@@ -21,7 +21,8 @@ RC.interiorView = (function () {
   /* The room's colliders end at a doorway, the wall above it does not. */
   function lintels(kind) {
     if (over[kind]) return over[kind];
-    var plan = RC.models.buildings.homePlans[kind];
+    var plan = RC.models.buildings.homePlans[kind] ||
+      RC.models.interiors.streetPlan.apply(null, kind.split(':').slice(1).map(Number));
     var doors = plan.doors.concat([[plan.front.x, plan.front.z - 0.1, 0.96]]);
     over[kind] = doors.map(function (d) {
       var alongX = plan.rooms.some(function (r) {
