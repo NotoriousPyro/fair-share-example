@@ -192,15 +192,7 @@ RC.core = (function () {
     window.addEventListener('keyup', function (e) {
       input.keys[e.code] = false;
     });
-    window.addEventListener('blur', function () {
-      input.keys = {};
-      input.touch.left = false;
-      input.touch.right = false;
-      input.touch.gas = false;
-      input.touch.brake = false;
-      input.touch.stick = null;
-    });
-    document.addEventListener('contextmenu', function (e) {
+    renderer.domElement.addEventListener('contextmenu', function (e) {
       e.preventDefault();
     });
 

@@ -221,7 +221,7 @@ RC.player = (function () {
     var ruin = building.isLOD && building.getObjectByName('ruin');
     if (ruin) drawn.push(ruin);
     drawn.forEach(function (part) { part.traverse(function (o) {
-      if (o.userData.lightOverlay) return;
+      if (o.userData.lightOverlay || o.userData.slidingPane) return;
       if (!o.isMesh || !o.geometry.attributes.position) return;
       if (!o.isInstancedMesh) return cutMesh(o, o.matrixWorld);
       var matrix = new THREE.Matrix4();
@@ -1704,6 +1704,7 @@ RC.player = (function () {
     if (!scene || !state.pos) return;
     if (dt > 0.05) dt = 0.05;
 
+    if (RC.hospital) RC.hospital.update(scene, state, dt);
     restock(dt);
 
     if (fall || state.mode === 'driving') RC.guardFacing.reset();

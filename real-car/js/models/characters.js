@@ -993,6 +993,38 @@ RC.models.characters = (function () {
     return packedAvailable() ? packedFigure('character-dad', 'dad') : primitiveDad();
   }
 
+  /* Dad as he arrives: in the green shirt he sat in the car with, blood on
+     it. The packed standing figure wears white, so that is dyed, between
+     hips and neck only. */
+  function dadHurt() {
+    var group = dad();
+    if (!packedAvailable()) return group;
+    var mesh = null;
+    group.traverse(function (o) { if (!mesh && o.isMesh) mesh = o; });
+    group.updateMatrixWorld(true);
+    var pos = mesh.geometry.getAttribute('position'), v = new THREE.Vector3();
+    var high = new Float32Array(pos.count);
+    for (var i = 0; i < pos.count; i++) high[i] = v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).y;
+    mesh.geometry = mesh.geometry.clone();
+    mesh.geometry.setAttribute('height', new THREE.BufferAttribute(high, 1));
+    var green = new THREE.Color(0x38784a);
+    mesh.material = mesh.material.clone();
+    mesh.material.onBeforeCompile = function (shader) {
+      shader.uniforms.shirt = { value: green };
+      shader.vertexShader = 'attribute float height;\nvarying float vHigh;\n' +
+        shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvHigh = height;');
+      shader.fragmentShader = 'uniform vec3 shirt;\nvarying float vHigh;\n' +
+        shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' +
+          'float pale = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));\n' +
+          'float tinted = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) - pale;\n' +
+          'if (vHigh > 0.8 && vHigh < 1.56 && pale > 0.22 && tinted < 0.14) diffuseColor.rgb = shirt * (pale / 0.7);');
+    };
+    mesh.material.customProgramCacheKey = function () { return 'dad-shirt'; };
+    /* high on the chest, where the blanket does not reach */
+    group.add(stain(mesh, -0.07, 1.34, 0.11));
+    return group;
+  }
+
   /* He has been shot: slumped towards the window, chin on his chest, and
      blood soaking through the side of his shirt. */
   function hurt(group) {
@@ -1175,7 +1207,8 @@ RC.models.characters = (function () {
   }
 
   return {
-    dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid,
+    dad: dad,
+    dadHurt: dadHurt, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid,
     driver: driver, officer: officer, skin: skin, reachGrip: reachGrip, crispMap: crispMap
   };
 })();

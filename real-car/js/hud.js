@@ -120,33 +120,38 @@ RC.hud = (function () {
     return svg;
   }
 
+  var releaseButtons = [];
   function holdButton(id, content, onDown, onUp, className, rectName) {
     var b = el('button', 'ctrl ' + (className || ''));
     b.id = id;
     b.type = 'button';
     if (typeof content === 'string') b.textContent = content;
     else if (content) b.appendChild(content);
-    var held = false;
+    /* Two fingers can share a pedal. Only the last release lets it go. */
+    var pointers = new Set();
     function down(e) {
       e.preventDefault();
-      held = true;
+      pointers.add(e.pointerId);
       b.classList.add('held');
       if (b.setPointerCapture && typeof e.pointerId !== 'undefined') {
         try {
           b.setPointerCapture(e.pointerId);
         } catch (err) { /* ignore */ }
       }
-      onDown();
+      if (pointers.size === 1) onDown();
     }
-    function up() {
-      if (!held) return;
-      held = false;
+    function up(e) {
+      if (!pointers.size) return;
+      if (e && (!pointers.delete(e.pointerId) || pointers.size)) return;
+      pointers.clear();
       b.classList.remove('held');
       onUp();
     }
+    releaseButtons.push(up);
     b.addEventListener('pointerdown', down);
-    b.addEventListener('pointerup', up);
-    b.addEventListener('pointercancel', up);
+    /* Capture can fail when the viewport changes during a press. */
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
     b.addEventListener('lostpointercapture', up);
     if (rectName) placeFromInputMap(b, rectName);
     return b;
@@ -286,17 +291,15 @@ RC.hud = (function () {
       stickMove(e);
     });
     stickEl.addEventListener('pointermove', function (e) {
-      e.stopPropagation();   /* the camera drag listens on the window: two thumbs, two jobs */
       if (e.pointerId !== stickPointer) return;
       stickMove(e);
     });
     function up(e) {
-      e.stopPropagation();
       if (e.pointerId !== stickPointer) return;
       stickReset();
     }
-    stickEl.addEventListener('pointerup', up);
-    stickEl.addEventListener('pointercancel', up);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
     stickEl.addEventListener('lostpointercapture', up);
     container.appendChild(stickEl);
     layoutStick();
@@ -746,16 +749,20 @@ RC.hud = (function () {
     RC.save.markControlsSeen();
   }
 
+  function releaseTouches() {
+    releaseButtons.forEach(function (release) { release(); });
+    /* Discard even short taps still waiting for their one update frame. */
+    for (var code in actionKeys) RC.core.input.keys[code] = false;
+    actionKeys = {};
+    stickReset();
+    if (RC.camera) RC.camera.cancelDrag();
+  }
+
   function clearInput() {
     if (!RC.core || !RC.core.input) return;
     RC.core.input.keys = {};
-    RC.core.input.touch.left = false;
-    RC.core.input.touch.right = false;
-    RC.core.input.touch.gas = false;
-    RC.core.input.touch.brake = false;
-    var held = document.querySelectorAll('.ctrl.held');
-    for (var i = 0; i < held.length; i++) held[i].classList.remove('held');
-    stickReset();
+    releaseTouches();
+    if (RC.weapons) RC.weapons.cancelFire();
   }
 
   function hidePause() {
@@ -1341,6 +1348,20 @@ RC.hud = (function () {
       hintRollingExit();
       hintEnterRange();
     });
+    /* A browser toolbar resize alone must not interrupt steering. */
+    var portrait = window.innerHeight > window.innerWidth;
+    window.addEventListener('resize', function () {
+      var next = window.innerHeight > window.innerWidth;
+      if (next !== portrait) clearInput();
+      portrait = next;
+    });
+    window.addEventListener('orientationchange', clearInput);
+    window.addEventListener('blur', clearInput);
+    window.addEventListener('pagehide', clearInput);
+    window.addEventListener('pageshow', clearInput);
+    document.addEventListener('visibilitychange', clearInput);
+    document.addEventListener('freeze', clearInput);
+    document.addEventListener('resume', clearInput);
     window.addEventListener('resize', syncDeviceSections);
     window.addEventListener('resize', placeActionButtons);
 
@@ -1406,7 +1427,7 @@ RC.hud = (function () {
       applyDriveRects(onFoot, cockpit);
       /* a drag held across the mode switch must not keep walking or
          driving: drop the stick flags and recenter the knob */
-      if (footChanged) stickReset();
+      if (footChanged) releaseTouches();
     }
     /* Aim reticle visibility: body.aiming shows the crosshair
        (style.css) while the pistol is aimed on foot — weapons.js owns
@@ -1865,6 +1886,7 @@ RC.hud = (function () {
     } else if (v) {
       cardSuppressed = false;
     }
+    if (!v) releaseTouches();
     root.style.display = v ? 'block' : 'none';
     /* Re-measure when the HUD comes back: a turn while paused ran the
        resize placement while the HUD was hidden (every rect zero), which
