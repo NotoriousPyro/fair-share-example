@@ -131,21 +131,25 @@
   function plateMaterial(text, aspect) {
     aspect = aspect || 4;
     var canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = Math.round(256 / aspect);
+    canvas.width = 512;
+    canvas.height = Math.round(512 / aspect);
     var context = canvas.getContext('2d');
     var cw = canvas.width;
     var ch = canvas.height;
     context.fillStyle = '#f4f1e8';
     context.fillRect(0, 0, cw, ch);
     context.strokeStyle = '#222222';
-    context.lineWidth = 6;
-    context.strokeRect(3, 3, cw - 6, ch - 6);
+    context.lineWidth = 12;
+    context.strokeRect(6, 6, cw - 12, ch - 12);
     context.fillStyle = '#111111';
-    context.font = 'bold ' + Math.round(ch * 0.45) + 'px sans-serif';
+    /* As tall as the plate allows. A long text gets narrower letters
+       first, then smaller ones. */
+    var size = Math.min(ch * 0.95, cw * 0.3), room = cw - 52;
+    context.font = 'bold ' + size + 'px sans-serif';
+    size *= Math.min(1, room / context.measureText(text).width / 0.7);
+    context.font = 'bold ' + size + 'px sans-serif';
     context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.fillText(text, cw / 2, ch / 2 + ch * 0.03);
+    context.fillText(text, cw / 2, ch / 2 + size * 0.36, room);
     var texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     return standard({ map: texture, roughness: 0.55, metalness: 0.05 });
@@ -1238,6 +1242,20 @@
     return rearTrimGeometry;
   }
 
+  /* Under the plate, a few corners of the rear bumper take their colour from
+   * a dark spot of the picture and look like a hole. Give them the plain
+   * paint of those around them. */
+  function mendBumper(paint) {
+    var p = paint.geometry.attributes.position, uv = paint.geometry.attributes.uv;
+    for (var i = 0; i < p.count; i++) {
+      if (p.getZ(i) > 2.19 && Math.abs(p.getX(i)) < 0.12 && p.getY(i) < -0.3 &&
+          uv.getX(i) < 0.05) {
+        uv.setXY(i, 0.8258, 0.3867);
+        uv.needsUpdate = true;
+      }
+    }
+  }
+
   function packedSedan(options) {
     options = options || {};
     var color = options.color === undefined ? 0x9e2a2b : options.color;
@@ -1249,7 +1267,10 @@
      * into other instances; a jpeg colormap still loading keeps the color
      * (the runtime builder only resets its own 0xcccccc sentinel). */
     model.traverse(function (o) {
-      if (o.isMesh && o.name === 'body-paint') o.material.color.set(color);
+      if (o.isMesh && o.name === 'body-paint') {
+        o.material.color.set(color);
+        mendBumper(o);
+      }
       if (o.isMesh && o.name === 'body') o.material.onBeforeCompile = playerGlass;
     });
     /* The packed body carries taillight faces of its own (split out at
