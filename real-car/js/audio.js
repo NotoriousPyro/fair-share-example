@@ -70,7 +70,7 @@
  * (the player's own pos/heading on foot, the car's while driving)
  * about 10 times per second. The canon
  * cap of four simultaneous sirens is applied here, preferring an
- * active police pursuit and then the nearest vehicles; excess voices
+ * active pursuit and a responding ambulance, then the nearest vehicles; excess voices
  * and voices beyond 150 m fade out through handle.stop(). All voices
  * stop when the game leaves the play state (pause, busted, menu),
  * matching the engine. sirenInfo() returns a per-voice snapshot
@@ -483,7 +483,7 @@ RC.audio = (function () {
     /* The driven cruiser left traffic. Keep its existing voice and phase
        through the handoff, even when the pursuit ends. */
     var driven = RC.police && RC.police.playerSirenSource && RC.police.playerSirenSource();
-    if (driven) out.push({ v: driven, type: 'police', d: 0, relX: 0, police: true });
+    if (driven) out.push({ v: driven, type: 'police', d: 0, relX: 0 });
     var wanted = 0;
     try {
       wanted = (RC.police && RC.police.state && RC.police.state.wanted) || 0;
@@ -506,7 +506,7 @@ RC.audio = (function () {
       /* relative X to the right of the player; heading convention:
          forward (-sin h, -cos h), so right is (cos h, -sin h) */
       var relX = dx * Math.cos(pf.h) - dz * Math.sin(pf.h);
-      out.push({ v: v, type: type, d: d, relX: relX, police: type === 'police' });
+      out.push({ v: v, type: type, d: d, relX: relX });
     }
     return out;
   }
@@ -530,17 +530,26 @@ RC.audio = (function () {
     sirenVoices = [];
   }
 
-  /* One manager pass: discover, apply the canon cap (four simultaneous
-     sirens, preferring an active police pursuit and then the nearest
-     vehicles; excess fade out), and feed each kept handle its distance
-     and pan. Runs about 10 times per second and on every wrapper call. */
+  /* Reserve one voice per priority service in a crowded mix. Otherwise
+     four distant cruisers can silence an ambulance right beside the player.
+     Move only the nearest of each to the front, keeping distance order
+     for the remaining slots. A driven cruiser has distance zero. */
+  function preferNearest(list, type) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].type !== type) continue;
+      if (i) list.unshift(list.splice(i, 1)[0]);
+      return;
+    }
+  }
+
   function sirenPass() {
     if (appState() !== 'play') { stopAllSirens(); return; }
     var list = activeSirenList();
-    list.sort(function (a, b) {
-      if (a.police !== b.police) return a.police ? -1 : 1;
-      return a.d - b.d;
-    });
+    list.sort(function (a, b) { return a.d - b.d; });
+    if (list.length > SIREN_CAP) {
+      preferNearest(list, 'police');
+      preferNearest(list, 'ambulance');
+    }
     var keep = {};
     var i, it, id;
     for (i = 0; i < list.length && i < SIREN_CAP; i++) {
