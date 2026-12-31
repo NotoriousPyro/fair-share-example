@@ -1244,3 +1244,11 @@ body.map-open :is(#launcher-line, #job-line, #garage-toast, .shop-msg,
   /* on foot the hint also leaves the Walk button on the left free */
   body.touch-ui.on-foot #launcher-line { left: 72px; max-width: min(290px, calc(100% - 232px)); }
 }
+
+.lan-name, .lan-game { width: 100%; }
+.lan-game { padding: 8px 8px 8px 12px; border: 1px solid #3a4658; border-radius: 10px; margin-bottom: 8px; }
+.lan-name input { flex: 1; min-width: 0; font-size: 16px; padding: 8px; border-radius: 8px;
+  border: 1px solid #3a4658; background: #0c121c; color: #fff; }
+.lan-game span { flex: 1; min-width: 0; text-align: left; }
+.lan-game button { width: auto; margin: 0; }
+.lan-other { display: block; color: #8ab4ff; word-break: break-all; }
