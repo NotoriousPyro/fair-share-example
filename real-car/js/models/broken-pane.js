@@ -71,6 +71,8 @@ RC.models.brokenPane = (function () {
     var inside = new THREE.MeshBasicMaterial({ vertexColors: true });
     var edges = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9,
       depthWrite: false, side: THREE.DoubleSide });
+    // A single sheet has no back layer to sort. Draw both sides together.
+    edges.forceSinglePass = true;
     var holeMesh = new THREE.Mesh(new THREE.BufferGeometry(), inside);
     var edgeMesh = new THREE.Mesh(new THREE.BufferGeometry(), edges);
     edgeMesh.renderOrder = 2;

@@ -40,10 +40,10 @@
     } else last = { car: car, at: now };
   }
 
-  /* said once, the first time he sits in a police car */
+  /* said once, the first time he sits in an emergency vehicle */
   function hint() {
     var car = driven();
-    if (told || !car || car.name !== 'police-cruiser' || RC.app.getState() !== 'play') return;
+    if (told || !car || !(car.userData.lightbar || car.userData.beacons) || RC.app.getState() !== 'play') return;
     told = true;
     var line = document.createElement('div');
     line.className = 'shop-msg';

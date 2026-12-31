@@ -2567,7 +2567,7 @@ RC.car = (function () {
   }
 
   /* The wheels on the side he slides towards may meet a kerb. */
-  function rollOver(dt, mesh, ay, hit) {
+  function rollOver(dt, mesh, ay, load, hit) {
     var lead = latVel > 0 ? 1 : -1, sum = 0, n = 0;
     for (var i = 0; i < wheelRest.length; i++) {
       if (wheelRest[i].x * lead > 0) { sum += wheelH[i]; n++; }
@@ -2575,7 +2575,7 @@ RC.car = (function () {
     var ground = n ? sum / n : 0;
     var rise = sideGround && sideGround.lead === lead ? ground - sideGround.h : 0;
     sideGround = { lead: lead, h: ground };
-    var tip = RC.vehicleRoll.step(dt, { ay: ay, latVel: latVel, hit: hit, rise: rise,
+    var tip = RC.vehicleRoll.step(dt, { ay: ay, g: load / mass, latVel: latVel, hit: hit, rise: rise,
       lean: state.bodyRoll - terrainRoll, speed: Math.hypot(state.speed, latVel) });
     latVel *= tip.latKept;
     if (tip.landed > 1) {
@@ -2591,7 +2591,32 @@ RC.car = (function () {
   function sync() {
     if (!root) return;
     root.position.copy(state.pos);
-    root.rotation.y = state.heading;
+    root.rotation.order = 'YXZ';
+    root.rotation.set(0, state.heading, 0);
+  }
+
+  /* The only way back onto its wheels short of gravity: asked for, by the
+     T key or the button that shows while it lies still. */
+  var recoverButton = null;
+  function offerRecovery(lying) {
+    if (!recoverButton) {
+      if (!lying) return;
+      recoverButton = document.createElement('button');
+      recoverButton.type = 'button';
+      recoverButton.id = 'btn-recover';
+      recoverButton.textContent = 'Turn it back over \u00b7 T';
+      recoverButton.style.cssText = 'position:fixed;left:50%;top:18%;transform:translateX(-50%);' +
+        'z-index:20;padding:12px 20px;border:0;border-radius:10px;background:#1f6fd1;color:#fff;' +
+        'font:bold 16px system-ui,sans-serif';
+      recoverButton.addEventListener('click', function () { RC.vehicleRoll.recover(); });
+      document.body.appendChild(recoverButton);
+      /* on the press itself: a tap can end between two frames */
+      window.addEventListener('keydown', function (e) {
+        var codes = RC.data.inputMap.keys.recover;
+        if (!recoverButton.hidden && codes.indexOf(e.code) !== -1) RC.vehicleRoll.recover();
+      });
+    }
+    recoverButton.hidden = !lying;
   }
 
   /* The low beam of the driven car, painted in metres on the road: it
@@ -2702,6 +2727,11 @@ RC.car = (function () {
     state.handbrake = false;
     state.contact = false;
     sideTurn = 0;
+    if (appSt === 'busted' || appSt === 'menu' || appSt === 'intro' || appSt === 'pause') {
+      RC.vehicleRoll.clear();
+      offerRecovery(false);
+      tyreCar = null;
+    }
     resetTyres(root);
     groundGrass = false;
     sliding = false;
@@ -3003,7 +3033,7 @@ RC.car = (function () {
     RC.vehicleRoll.reset(canTip ? { height: size.height, halfTrack:
       Math.max.apply(null, list4.map(function (w) {
         return Math.abs(w.x !== undefined ? w.x : w.position.x);
-      })) || size.x * 0.42 } : null);
+      })) || size.x * 0.42 } : null, mesh || root);
     sideGround = null;
     wheelRest = sedanRest;
     if (!mesh || mesh === root) {
@@ -3127,7 +3157,7 @@ RC.car = (function () {
     var hurt = RC.models.wheelDamage.effects(mesh);
     /* up on two wheels the engine is cut; on its side no tyre touches */
     var tipped = canTip ? RC.vehicleRoll.state.angle : 0;
-    if (tipped > 0.35) drive = 0;
+    if (tipped > 0.05) drive = 0;
     if (tipped > 0.8) {
       mu = 0.001;
       handbrake = false;
@@ -3229,7 +3259,7 @@ RC.car = (function () {
     var hitF = state.contact ? state.speed + beforeX * sinH + beforeZ * cosH : 0;
     var hitR = state.contact ? latVel - beforeX * cosH + beforeZ * sinH : 0;
     applyTerrain(dt, false, hitF, hitR);
-    if (canTip) rollOver(dt, mesh, motion.ay, hitR);
+    if (canTip) rollOver(dt, mesh, motion.ay, motion.front.loadN + motion.rear.loadN, hitR);
 
     /* speed over the ground, slide included — the skid audio reads this;
        forward speed alone collapses once the car is sideways */
@@ -3267,7 +3297,15 @@ RC.car = (function () {
     if (canTip) {
       RC.vehicleRoll.pose(mesh, state.pos, state.heading,
         mesh === root && contactShadow ? shadowGround : null);
+      /* the cabin he sits in goes over with a taken vehicle too */
+      if (mesh !== root) {
+        root.position.copy(mesh.position);
+        root.rotation.z = mesh.rotation.z;
+      }
     }
+    var lying = canTip && driving && RC.vehicleRoll.state.angle > 0.8 && state.groundSpeed < 1 &&
+      !(RC.arrest && RC.arrest.active) && !(RC.player && RC.player.state && RC.player.state.mode === 'foot');
+    offerRecovery(lying);
 
     /* Road car pivots combine steer and spin in YXZ. The own sedan
        has a separate spin child under each steering pivot. */

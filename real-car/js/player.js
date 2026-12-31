@@ -375,9 +375,10 @@ RC.player = (function () {
       if (!mesh || !mesh.visible || !mesh.parent) return;
       var p = mesh.position, size = mesh.userData.size;
       if (Math.abs(p.x - pos.x) > 12 || Math.abs(p.z - pos.z) > 12) return;
-      var yaw = mesh.rotation.y;
-      slide(p.x, p.z, Math.cos(yaw), Math.sin(yaw), size ? size.x / 2 : 0.9,
-        size ? size.z / 2 : 2.25, car);
+      var yaw = mesh.rotation.y, lie = RC.vehicleRoll.lie(mesh);
+      var shift = lie ? lie.shift : 0;
+      slide(p.x + Math.cos(yaw) * shift, p.z - Math.sin(yaw) * shift, Math.cos(yaw), Math.sin(yaw),
+        lie ? lie.half : size ? size.x / 2 : 0.9, size ? size.z / 2 : 2.25, car);
     }
     function fleet(v) { vehicle(v.mesh, v); }
     /* The physics index includes parked cars and the mission ambulance.
@@ -423,7 +424,67 @@ RC.player = (function () {
     }
   }
 
+  var peekDelay = 0;
+
+  function clearCrouch() {
+    state.crouch = state.peek = false;
+    state.lean = peekDelay = 0;
+    if (crouch) crouch.stop();
+  }
+
+  function roomToRise(solids) {
+    var top = RC.homes.ceiling();
+    if (top != null && top < footY + 1.8) return false;
+    var from = new THREE.Vector3(state.pos.x, footY + 0.85, state.pos.z);
+    var to = from.clone();
+    to.y = footY + 1.8;
+    return !RC.weapons.policeCover(from, to, figure, false, false, solids);
+  }
+
+  function toggleCrouch() {
+    if (!crouch || fall || state.mode !== 'foot') return;
+    if (state.crouch && !roomToRise(RC.weapons.coverCandidates(state.pos, state.pos, 2))) return;
+    state.crouch = !state.crouch;
+    peekDelay = 0;
+  }
+
+  // Only rise for a nearby obstacle. Never attach movement to the wall.
+  function peekOver(dt, aiming) {
+    if (!state.crouch || !aiming) {
+      state.peek = false;
+      state.lean = peekDelay = 0;
+      return;
+    }
+    peekDelay -= dt;
+    if (peekDelay > 0) return;
+    peekDelay = 0.1;
+    var solids = RC.weapons.coverCandidates(state.pos, state.pos, 3);
+    var from = new THREE.Vector3(state.pos.x, footY + 0.85, state.pos.z);
+    var ahead = new THREE.Vector3(0, 0, -2).applyQuaternion(RC.camera.aimRotation());
+    var side = new THREE.Vector3(-ahead.z, 0, ahead.x).normalize();
+    function blocked(a, b) {
+      return RC.weapons.policeCover(a, b, figure, false, false, solids);
+    }
+    state.peek = false;
+    state.lean = 0;
+    if (!blocked(from, from.clone().add(ahead))) return;
+    var high = from.clone();
+    high.y = footY + 1.4;
+    if (roomToRise(solids) && !blocked(high, high.clone().add(ahead))) {
+      state.peek = true;
+      return;
+    }
+    for (var sign = 1; sign >= -1; sign -= 2) {
+      var edge = from.clone().addScaledVector(side, sign * 0.39);
+      if (!blocked(from, edge) && !blocked(edge, edge.clone().add(ahead))) {
+        state.lean = sign;
+        break;
+      }
+    }
+  }
+
   function showFigure(on) {
+    if (!on) clearCrouch();
     if (figure) figure.visible = on;
     if (contactShadow) contactShadow.visible = on;
   }
@@ -638,7 +699,7 @@ RC.player = (function () {
      or null on foot with nothing in reach. A door comes before a car. */
   function action() {
     if (state.mode === 'driving') return { text: 'Exit', run: exit };
-    if (fall || !state.pos) return null;
+    if (fall || !state.pos || (RC.flight && RC.flight.active())) return null;
     var bunker = RC.armyBunker.action(state.pos);
     if (bunker) return bunker;
     if (RC.homes) {
@@ -777,7 +838,7 @@ RC.player = (function () {
       .concat((RC.police && RC.police.roadblocks) || []);
     for (var vi = 0; vi < vehicles.length; vi++) {
       var v = vehicles[vi];
-      if (!v || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
+      if (!v || v.net && RC.lanPopulation.guest() || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
       var dv = dist2(p.x, p.z, v.x, v.z);
       if (dv <= bestD && dv < r2) { bestD = dv; best = { kind: 'traffic', vehicle: v }; }
     }
@@ -828,6 +889,12 @@ RC.player = (function () {
    * place while the real mesh hides (car.js keeps syncing the hidden
    * mesh to the driving state). The twin's lights stay off — it is a
    * parked car. */
+  /* a tipped vehicle's mesh is off to the side of where it stands */
+  function standsAt(mesh) {
+    var b = RC.vehicleRoll.base(mesh);
+    return { x: b ? b.x : mesh.position.x, y: 0, z: b ? b.z : mesh.position.z };
+  }
+
   function preserveOwnCar() {
     if (!ownStanding || !scene || !RC.car || !RC.car.mesh) return;
     if (!RC.models || typeof RC.models.sedan !== 'function') return;
@@ -835,8 +902,10 @@ RC.player = (function () {
     try { twin = RC.models.sedan({}); } catch (e) { twin = null; }
     if (!twin) return;
     twin.name = 'standing-car';
+    var stood = RC.vehicleRoll.base(RC.car.mesh);
     twin.position.copy(RC.car.mesh.position);
     twin.rotation.y = RC.car.mesh.rotation.y;
+    if (stood) twin.position.set(stood.x, 0, stood.z);
     twin.traverse(function (o) {
       if (o.isLight) { o.visible = false; o.intensity = 0; }
       if (o.isMesh && o.material && o.material.emissive &&
@@ -845,6 +914,7 @@ RC.player = (function () {
       }
     });
     scene.add(twin);
+    RC.vehicleRoll.move(RC.car.mesh, twin);      /* lying as he left it */
     props.push({ mesh: twin, kind: 'own' });
     ownStanding = false;
     RC.car.mesh.visible = false;
@@ -936,7 +1006,7 @@ RC.player = (function () {
   function enter() {
     ensureInit();
     if (state.mode !== 'foot') return false;
-    if (fall || (RC.homes && RC.homes.active)) return false;
+    if (fall || (RC.homes && RC.homes.active) || (RC.flight && RC.flight.active())) return false;
     var c = nearestCar();
     if (!c) return false;
     if (c.kind === 'own' && !c.prop) {
@@ -956,7 +1026,10 @@ RC.player = (function () {
       /* re-entering his own car where he left it: the standing twin
          steps aside and the real mesh takes over at the same pose */
       var twin = c.prop.mesh;
-      var tx = twin.position.x, tz = twin.position.z, th = twin.rotation.y;
+      var stood = RC.vehicleRoll.base(twin);
+      var tx = stood ? stood.x : twin.position.x, tz = stood ? stood.z : twin.position.z;
+      var th = twin.rotation.y;
+      RC.vehicleRoll.move(twin, RC.car.mesh);
       removeProp(c.prop);
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: tx, y: 0, z: tz }, th);
@@ -1047,8 +1120,7 @@ RC.player = (function () {
       if (scene) scene.add(pmesh);   /* removeProp took it out of the scene */
       preserveOwnCar();
       if (RC.car && typeof RC.car.reset === 'function') {
-        RC.car.reset({ x: pmesh.position.x, y: 0, z: pmesh.position.z },
-          pmesh.rotation.y);
+        RC.car.reset(standsAt(pmesh), pmesh.rotation.y);
       }
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: pmesh, entry: pentry };
@@ -1067,8 +1139,7 @@ RC.player = (function () {
       if (scene) scene.add(tmesh);   /* removeProp took it out of the scene */
       preserveOwnCar();
       if (RC.car && typeof RC.car.reset === 'function') {
-        RC.car.reset({ x: tmesh.position.x, y: 0, z: tmesh.position.z },
-          tmesh.rotation.y);
+        RC.car.reset(standsAt(tmesh), tmesh.rotation.y);
       }
       state.mode = 'driving';
       state.car = { kind: 'traffic', mesh: tmesh };
@@ -1135,6 +1206,10 @@ RC.player = (function () {
     var cx = car && car.pos ? car.pos.x : state.pos.x;
     var cz = car && car.pos ? car.pos.z : state.pos.z;
     var h = car ? car.heading : state.heading;
+    /* out of a car that lies over: beside the body, not inside it */
+    var lie = RC.vehicleRoll.lie((state.car && state.car.mesh) || RC.car.mesh);
+    var out = lie ? lie.half + 0.6 : EXIT_SIDE;
+    var mid = lie ? lie.off : 0;
     if (car && car.pos && RC.car && typeof RC.car.reset === 'function') {
       /* leave the car parked cleanly where it stands: stopped, at
          idle, wheels straight, so the HUD reads zero beside it */
@@ -1170,7 +1245,8 @@ RC.player = (function () {
     if (!state.pos) state.pos = new THREE.Vector3();
     /* out on the driver's side, or on the other when a wall is there */
     var door = (side === 1 ? [1, -1] : [-1, 1]).map(function (s) {
-      var spot = { x: cx + s * Math.cos(h) * EXIT_SIDE, z: cz - s * Math.sin(h) * EXIT_SIDE };
+      var x = mid + s * out;
+      var spot = { x: cx + Math.cos(h) * x, z: cz - Math.sin(h) * x };
       var free = { x: spot.x, z: spot.z };
       stopAtWalls({ x: cx, z: cz }, free);
       free.off = Math.hypot(free.x - spot.x, free.z - spot.z);
@@ -1470,6 +1546,7 @@ RC.player = (function () {
       BONES.forEach(function (b) { from[b] = rig[b].rotation.x; });
     }
     var go = Math.max(0, Math.min(0.7 + 2.3 * force, throwRoom(dx, dz)));
+    clearCrouch();
     fall = {
       t: 0, keys: [from].concat(front ? FALL_FRONT : FALL_BACK), pose: from,
       yaw: yaw, turn: turnTo(yaw, along), back: turnTo(along, state.heading),
@@ -1566,7 +1643,7 @@ RC.player = (function () {
 
   function poseLimbs(hip, knee, shoulder, elbow, lean, keepHands) {
     releaseGrip(keepHands);
-    if (crouch) crouch.stop();
+    clearCrouch();
     if (!rig) return;
     if (rig.pistol) rig.pistol.visible = false;
     rig.armR.parent.rotation.x = lean;
@@ -1590,6 +1667,7 @@ RC.player = (function () {
   }
 
   function reset() {
+    clearCrouch();
     releaseGrip();
     raise = 0;
     hipShot = false;
@@ -1919,6 +1997,11 @@ RC.player = (function () {
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
     else if (state.speed > target) state.speed = Math.max(target, state.speed - accel);
 
+    if (state.crouch) {
+      state.running = false;
+      var limit = RC.models.playerCrouch.SPEED;
+      state.speed = clamp(state.speed, -limit, limit);
+    }
     if (stair) state.speed = clamp(state.speed, -stairSpeed, stairSpeed);
     if (defensive) {
       /* movement relative to the aim line: forward speed along it,
@@ -2009,7 +2092,8 @@ RC.player = (function () {
       }
       /* state.crouch, .peek and .lean ask for it */
       if (crouch) {
-        crouch.update(dt, { down: state.crouch && !(climb && climb.active), peek: state.peek,
+        peekOver(dt, aiming && !stair);
+        crouch.update(dt, { down: state.crouch && !stair && !(climb && climb.active), peek: state.peek,
           lean: state.lean, speed: gone });
       }
     }
@@ -2067,6 +2151,8 @@ RC.player = (function () {
     /* true from the blast until he stands again */
     get down() { return !!fall; },
     state: state,
+    clearCrouch: clearCrouch,
+    toggleCrouch: toggleCrouch,
     crouch: function () { return crouch; },
     /* Read-only diagnostic for the HUD's out-of-range enter hint: true
        when any enterable car is within ENTER_RADIUS right now, or a

@@ -461,7 +461,16 @@ RC.weapons = (function () {
       var pos = v.mesh.position;
       if (Math.hypot(pos.x - x, pos.z - z) <= radius + 7) add(v.mesh);
     }
-    RC.car.solidsNear(x, z, radius).forEach(function (o) { add(o.obj); });
+    // A long sight line spans several blocks. Skip the buildings off
+    // either side before updating or traversing any of their meshes.
+    var dx = threat.x - from.x, dz = threat.z - from.z;
+    var length = Math.hypot(dx, dz);
+    RC.car.solidsNear(x, z, radius).forEach(function (o) {
+      if (Math.abs((o.x - x) * dz - (o.z - z) * dx) >
+          length * (reach + Math.hypot(o.hx, o.hz))) return;
+      add(o.obj);
+    });
+    if (RC.homes.active) add(RC.homes.active.inside);
     add(RC.car.mesh);
     if (RC.player.state.car) add(RC.player.state.car.mesh);
     RC.player.props.forEach(vehicle);
@@ -558,12 +567,26 @@ RC.weapons = (function () {
     return true;
   }
 
-  function policeShot(origin, subject, shooter) {
+  // Sample the posed body, sharing one nearby mesh list across all rays.
+  function exposed(origin, shooter) {
+    var pose = RC.player.crouch(), rig = RC.player.body.rig;
+    var chest = pose.chest(new THREE.Vector3());
+    var solids = coverCandidates(origin, chest, 2);
+    var points = [chest, pose.head(new THREE.Vector3()),
+      rig.armR.getWorldPosition(new THREE.Vector3()), rig.armL.getWorldPosition(new THREE.Vector3()),
+      rig.kneeR.getWorldPosition(new THREE.Vector3()), rig.kneeL.getWorldPosition(new THREE.Vector3())];
+    return points.find(function (point) {
+      return !policeCover(origin, point, shooter, false, false, solids);
+    });
+  }
+
+  function policeShot(origin, subject, shooter, exposedPoint) {
     playGunshot();
     tagMovingCars();
     tagWorldCars();
     var aim = subject.clone();
-    aim.y += 1.05;
+    if (exposedPoint) aim.copy(exposedPoint);
+    else aim.y += 1.05;
     var side = new THREE.Vector3(aim.z - origin.z, 0, origin.x - aim.x);
     var spread = Math.max(0.39, side.length() * 0.12);
     var drift = (Math.random() * 2 - 1) * spread;
@@ -572,7 +595,7 @@ RC.weapons = (function () {
     if (foot) {
       // One line from the muzzle, including elevated rooms and low poses.
       var body = RC.player.body;
-      if (body) point.y = body.rig.spine.getWorldPosition(new THREE.Vector3()).y + 0.24;
+      if (body && !exposedPoint) point.y = body.rig.spine.getWorldPosition(new THREE.Vector3()).y + 0.24;
       point.y += (Math.random() - 0.5) * 1.55;
     }
     var hit = policeCover(origin, point, shooter, !!foot || Math.abs(drift) > 0.26, !!foot);
@@ -625,6 +648,9 @@ RC.weapons = (function () {
     if (!st || !st.pos) return null;
     var h = st.heading || 0;
     var f = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
+    if (foot && RC.player.crouch().active) {
+      return { dir: f, pos: RC.player.crouch().muzzle(new THREE.Vector3()) };
+    }
     var ahead = foot ? 0.6 : 2.5;
     return { dir: f, pos: new THREE.Vector3(
       st.pos.x + f.x * ahead,
@@ -1454,12 +1480,32 @@ RC.weapons = (function () {
     return fire();
   }
 
+  /* Paint on the road and blades of grass stop no bullet: what they lie
+     on does, at the same place. */
+  var NO_STOP = /^(parked-car-|markings-|manholes|lawn-blades)/;
+  var reach = null;       /* scratch sphere */
+
+  /* A mesh wholly beyond the end of the ray. three.js looks at that only
+     after testing every triangle. */
+  function outOfReach(o, cast) {
+    if (cast.far === Infinity || !o.isMesh || o.isInstancedMesh || !o.geometry) return false;
+    if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+    if (!reach) reach = new THREE.Sphere();
+    reach.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
+    return reach.center.distanceTo(cast.ray.origin) - reach.radius > cast.far;
+  }
+
+  /* Everything a shot can meet is chosen before the ray is cast: testing
+     his own skin and the road paint, only to drop the hit, cost most of
+     the frame. */
   function firstImpact(cast) {
-    return cast.intersectObjects(scene.children, true).find(function (hit) {
-      var obj = hit.object;
-      return !(obj.userData && obj.userData.weaponEffect) && !underOwnPlayer(obj) &&
-        !/^parked-car-/.test(obj.name || '');
-    });
+    var solids = [];
+    (function gather(o) {
+      if (o.userData.ownPlayer) return;
+      if (!o.userData.weaponEffect && !NO_STOP.test(o.name) && !outOfReach(o, cast)) solids.push(o);
+      for (var i = 0; i < o.children.length; i++) gather(o.children[i]);
+    })(scene);
+    return cast.intersectObjects(solids, false)[0];
   }
 
   function fire(x, y) {
@@ -1501,18 +1547,28 @@ RC.weapons = (function () {
     /* Resolve the hit before the crime reports: the victim root must
        be known so it can be excluded from the witness counts. */
     var impact = firstImpact(ray);
-    var held = state.aiming && RC.player.heldPistol;
+    var pose = onFootState() && RC.player.crouch();
+    var held = (state.aiming || pose && pose.active) && RC.player.heldPistol;
     if (held) {
       /* The eye chooses the target. Check even the length of the arm:
          the barrel may already protrude through a closed door. */
       var target = impact ? impact.point : ray.ray.at(2000, new THREE.Vector3());
       var muzzle = held.userData.muzzle.getWorldPosition(new THREE.Vector3());
       var pos = RC.player.state.pos;
-      var chest = new THREE.Vector3(pos.x, 1.4 + (RC.homes ? RC.homes.height() : 0), pos.z);
+      var chest = pose && pose.active ? pose.chest(new THREE.Vector3()) :
+        new THREE.Vector3(pos.x, 1.4 + (RC.homes ? RC.homes.height() : 0), pos.z);
       var path = new THREE.Raycaster(chest, muzzle.clone().sub(chest).normalize(),
         0, chest.distanceTo(muzzle));
       path.camera = camera;  /* sprites face the viewing camera */
-      var block = firstImpact(path);
+      var block;
+      if (pose && pose.active) {
+        var base = new THREE.Vector3(pos.x, chest.y, pos.z);
+        var reach = new THREE.Raycaster(base, chest.clone().sub(base).normalize(), 0, base.distanceTo(chest));
+        reach.camera = camera;
+        block = firstImpact(reach);
+        if (block) path = reach;
+      }
+      if (!block) block = firstImpact(path);
       if (!block) {
         path.set(muzzle, target.clone().sub(muzzle).normalize());
         path.far = muzzle.distanceTo(target);
@@ -1768,6 +1824,7 @@ RC.weapons = (function () {
     playGunshot: playGunshot,
     coverCandidates: coverCandidates,
     policeCover: policeCover,
+    exposed: exposed,
     policeShot: policeShot,
     crewShot: crewShot,
     state: state,
