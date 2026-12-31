@@ -1170,6 +1170,16 @@
     });
     var renderer = RC.core && RC.core.renderer;
     if (renderer && renderer.shadowMap.enabled) lightWindows(lod, variant);
+    /* the furnished ground floor, for homes.js: needs models/interiors.js */
+    var size = lod.userData.size;
+    if (RC.models.interiors) {
+      var number = typeof variant === 'number' ? variant >>> 0 : hashVariant(variant);
+      var plan = RC.models.interiors.streetPlan(number, size.x, size.z, size.height);
+      lod.userData.plan = plan;
+      lod.userData.floorY = plan.floorY;
+      lod.userData.frontDoor = doorControl(lod, plan);
+      lod.userData.door = lod.levels[0].object.getObjectByName('front-door');
+    }
     return lod;
   }
 
@@ -1356,38 +1366,37 @@
     var g = new THREE.Group();
     g.name = 'house';
     var base = 0.28, trim = mat(style.frameCss, 0.72);
-    g.add(box(W + 0.1, base, D + 0.1, mat('#a9a49a', 0.85), 0, 0, 0));
+    /* a hair under the floor of the rooms, which lies at base */
+    g.add(box(W + 0.1, base - 0.006, D + 0.1, mat('#a9a49a', 0.85), 0, 0, 0));
     addHouseWalls(g, W, H, D, style.wall, base, style);
     houseRoof(g, W, D, H, style, number);
     var front = D / 2, floorH = (H - base) / Math.max(1, Math.round(H / 3));
-    g.add(box(1.68, floorH, 0.08, mat(style.wall, 0.8), 0, base, front - 0.04));
+    /* the wall round the doorway */
+    var head = base + HOME_DOOR.h, side = 0.84 - HOME_DOOR.w / 2;
+    g.add(box(HOME_DOOR.w, base + floorH - head, 0.08, mat(style.wall, 0.8), 0, head, front - 0.04));
     g.add(box(1.79, 0.105, 0.16, trim, 0, base + floorH - 0.10, front + 0.05));
     var leaf = mat(style.door, 0.55), glass = mat('#293942', 0.28);
-    g.add(door(1.12, 2.18, style.door, '+z', W, D, 0));
     [-1, 1].forEach(function (s) {
-      g.add(box(0.115, 2.21, 0.24, trim, s * 0.61, 0, front + 0.1));
+      g.add(box(side, floorH, 0.08, mat(style.wall, 0.8), s * (0.84 - side / 2), base, front - 0.04));
+      g.add(box(0.115, head, 0.24, trim, s * 0.61, 0, front + 0.1));
       g.add(box(0.08, floorH, 0.085, trim, s * 0.817, base, front + 0.02));
-      g.add(box(0.39, 0.74, 0.035, leaf, s * 0.245, 0.18, front + 0.13));
-      g.add(box(0.39, 0.82, 0.035, glass, s * 0.245, 1.18, front + 0.13));
-      g.add(box(0.41, 0.045, 0.04, leaf, s * 0.245, 1.59, front + 0.14));
       if (style.finish === 'lap') {
         [-1, 1].forEach(function (z) {
           g.add(box(0.17, H - base - 0.16, 0.17, trim, s * (W / 2 - 0.05), base, z * (front - 0.05)));
         });
       }
     });
-    g.add(box(0.075, 0.21, 0.09, mat('#c39756', 0.34), 0.44, 0.96, front + 0.16));
-    g.add(box(1.48, 0.15, 0.26, trim, 0, 2.18, front + 0.1));
-    var fan = floorH > 2.45 ? Math.min(0.43, floorH - 2.34) : 0;
+    g.add(box(1.48, 0.15, 0.26, trim, 0, head, front + 0.1));
+    var fan = floorH > 2.6 ? Math.min(0.43, floorH - 2.5) : 0;
     if (fan) {
-      g.add(box(1.08, fan, 0.08, glass, 0, 2.34, front + 0.045));
-      g.add(box(1.28, 0.07, 0.14, trim, 0, 2.34 + fan, front + 0.07));
+      g.add(box(1.08, fan, 0.08, glass, 0, 2.52, front + 0.045));
+      g.add(box(1.28, 0.07, 0.14, trim, 0, 2.52 + fan, front + 0.07));
       [-1, 1].forEach(function (s) {
-        g.add(box(0.05, fan, 0.05, trim, s * 0.2, 2.34, front + 0.1));
+        g.add(box(0.05, fan, 0.05, trim, s * 0.2, 2.52, front + 0.1));
       });
     }
     /* The canopy clears the fanlight, including the edge of its frame. */
-    var lift = fan ? fan + 0.16 : 0;
+    var lift = (fan ? fan + 0.16 : 0) + 0.18;
     if (number % 3 === 1 && floorH > 3.1) {
       var porch = gableRoof(1.28, 0.31, 0.46, mat(style.roof, 0.82), false);
       porch.position.set(0, 2.5 + lift, front + 0.41);
@@ -1413,12 +1422,17 @@
        line — the old 1 m deep step hid the door's bottom 0.2 m and
        read as a floating door (plan addendum 41) */
     g.add(box(1.86, 0.075, 0.72, mat('#b8b4a8', 0.8), 0, 0, front + 0.48));
-    g.add(box(0.9, 0.012, 0.42, mat('#685544', 0.9), 0, 0.075, front + 0.4));
+    g.add(box(1.5, 0.15, 0.42, mat('#b8b4a8', 0.8), 0, 0, front + 0.24));
+    g.add(box(0.9, 0.012, 0.36, mat('#685544', 0.9), 0, 0.15, front + 0.24));
+    var plan = { floorY: base, front: { x: 0, z: front } };
+    var hinge = frontDoor(plan, { trim: style.frameCss, door: style.door, plain: true }, trim, band,
+      function (w, h, d, material, x, y, z) { g.add(box(w, h, d, material, x, y, z)); });
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.variant = variant;
     mergeStaticParts(g);
     neutralUndersides(g);
+    g.add(hinge);          /* last: the leaf swings, so it is not merged in */
     return g;
   }
 
@@ -1673,10 +1687,11 @@
      stay with the house; the leaf, its handles and latch hang on the hinge
      that is returned. It opens inward, by a positive rotation.y. */
   function frontDoor(plan, paint, trimMat, band, put) {
-    var fx = plan.front.x, fz = plan.front.z, F = HOME_FLOOR;
+    var fx = plan.front.x, fz = plan.front.z, F = plan.floorY;
     var W = HOME_DOOR.w, H = HOME_DOOR.h, dw = DOOR_LEAF, dh = H - 0.045;
     var brass = mat('#c9a960', 0.3), steel = mat('#8d8a82', 0.35);
-    var jamb = weathered(paint.trim, 0.55);
+    var coat = paint.plain ? mat : weathered;
+    var jamb = coat(paint.trim, 0.55);
     var near = band !== 'far';
     [-1, 1].forEach(function (s) {
       put(0.03, H, 0.15, jamb, fx + s * (W / 2), F, fz - 0.075);
@@ -1697,7 +1712,8 @@
     var hinge = new THREE.Group();
     hinge.name = 'front-door';
     hinge.position.set(fx - dw / 2, F, fz - 0.08);
-    var leaf = weathered(paint.door, 0.45), sunk = weathered(paint.door, 0.6);
+    var leaf = coat(paint.door, 0.45), sunk = coat(paint.door, 0.6);
+    if (paint.plain) sunk = sunk.clone();      /* mat() hands out shared ones */
     sunk.color.multiplyScalar(0.72);
     function part(w, h, d, material, x, y, z) { hinge.add(box(w, h, d, material, x, y, z)); }
     part(dw, dh, 0.045, leaf, dw / 2, 0.02, 0);
@@ -1728,7 +1744,7 @@
     var door = {
       maxAngle: 1.65,
       opening: { x: plan.front.x, z: plan.front.z, width: HOME_DOOR.w - 0.03, height: HOME_DOOR.h - 0.028,
-        floorY: HOME_FLOOR, depth: 0.15 },
+        floorY: plan.floorY, depth: 0.15 },
       get angle() { return hinges[0].rotation.y; },
       set angle(a) {
         a = Math.max(0, Math.min(door.maxAngle, a));
@@ -1744,7 +1760,7 @@
           });
         });
         return { x0: Math.min.apply(null, xs), x1: Math.max.apply(null, xs),
-          z0: Math.min.apply(null, zs), z1: Math.max.apply(null, zs), top: HOME_FLOOR + HOME_DOOR.h };
+          z0: Math.min.apply(null, zs), z1: Math.max.apply(null, zs), top: plan.floorY + HOME_DOOR.h };
       }
     };
     return door;

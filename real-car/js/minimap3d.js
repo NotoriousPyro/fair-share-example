@@ -546,6 +546,8 @@ RC.minimap3d = (function () {
         x: p.x, z: p.z, approach: { x: poi.x, z: poi.z } });
     });
     if (RC.homes) RC.homes.list.forEach(function (home) {
+      /* the four family homes are places to drive to; street houses are not */
+      if (home.kind.indexOf('street:') === 0) return;
       var p = home.shell.localToWorld(new THREE.Vector3(home.front.x, 0, home.front.z));
       places.push({ id: 'home:' + home.id, kind: 'home',
         name: home.kind.charAt(0).toUpperCase() + home.kind.slice(1),

@@ -279,8 +279,8 @@ RC.player = (function () {
     buildings.forEach(function (b) {
       if (Math.hypot(b.mesh.position.x - x, b.mesh.position.z - z) > b.reach) return;
       var damage = RC.buildingDamage;
-      /* a whole home's walls are RC.homes' business */
-      if (b.mesh.name === 'home' && !(damage && damage.fallen(b.mesh))) return;
+      /* a whole house with a floor plan is RC.homes' business: it has a way in */
+      if ((b.mesh.name === 'home' || b.mesh.userData.plan) && !(damage && damage.fallen(b.mesh))) return;
       if (b.stamp !== b.mesh.userData.damageStamp) {
         b.stamp = b.mesh.userData.damageStamp;
         b.lines = null;

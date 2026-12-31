@@ -626,8 +626,12 @@ RC.buildingDamage = (function () {
       });
     }
     var height = body.userData.size.height || 5;
-    var eaves = body.userData.plan ? body.userData.floorY + body.userData.wallHeight - 0.15 :
+    var eaves = body.userData.wallHeight ? body.userData.floorY + body.userData.wallHeight - 0.15 :
       Math.min(height, Math.min.apply(null, f.bays.map(function (b) { return b.roof; }))) - 0.35;
+    /* rooms furnished for a visit go with the building */
+    if (RC.homes) RC.homes.list.forEach(function (home) {
+      if (home.shell === body && home.inside) home.inside.visible = false;
+    });
     var boxes = bays.map(function (b) { b.fallen = true; f.down++; return reachOf(b, SKIRT, 40); });
     var toBody = new THREE.Matrix4().copy(body.matrixWorld).invert();
     var turn = new THREE.Quaternion().setFromRotationMatrix(body.matrixWorld);

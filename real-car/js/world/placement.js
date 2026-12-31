@@ -255,6 +255,8 @@ RC.worldParts.placement = function (W) {
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size,
           door: obj.userData.plan.front.x });
         if (RC.homes) RC.homes.add(p.x + ',' + p.z, p.variant, obj);
+      } else if (p.model === 'buildings.house' && !p.poi && obj.userData.plan && RC.homes) {
+        RC.homes.add(p.x + ',' + p.z, obj.userData.plan.kind, obj);
       }
     }
   }
