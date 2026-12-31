@@ -397,6 +397,21 @@ RC.car = (function () {
         signalPosts = o;
         return;
       }
+      if (o.name === 'hill-ridge' && o.userData.hillCorner) {
+        /* A bent ridge: five boxes along its 25 m bend, because one box
+           around it would also stop the car on the open grass inside.
+           The straight ridges beside it cover its two ends. */
+        for (var bi = 0; bi < 5; bi++) {
+          var turn = o.rotation.y + (bi + 0.5) * Math.PI / 10;
+          obstacles.push({
+            x: o.position.x + 25 * Math.sin(turn), z: o.position.z + 25 * Math.cos(turn),
+            cos: Math.cos(turn), sin: Math.sin(turn), hx: 4, hz: 13.25,
+            bound: Math.hypot(4, 13.25) + CAR_AXLE + CAR_RADIUS + 1,
+            obj: o
+          });
+        }
+        return;
+      }
       if (o.name === 'hill-ridge') {
         /* Hill segments stand at rotations 0 or PI/2 (world.js
            buildHillRing), so the world AABB is the exact oriented
