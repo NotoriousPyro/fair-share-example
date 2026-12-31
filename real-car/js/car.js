@@ -814,10 +814,11 @@ RC.car = (function () {
   /* Traffic lights are one instanced mesh. World.js refills it for each
      picture, always with every post within 60 m of the camera, so the
      posts near the car are read from it as they stand. */
-  function nearbySolids(reach) {
+  function nearbySolids(reach, x0, z0, withParked) {
     var list = [];
+    if (x0 === undefined) { x0 = state.pos.x; z0 = state.pos.z; }
     function add(o) {
-      var dx = state.pos.x - o.x, dz = state.pos.z - o.z;
+      var dx = x0 - o.x, dz = z0 - o.z;
       if (Math.abs(dx * o.cos - dz * o.sin) > reach + o.hx ||
           Math.abs(dx * o.sin + dz * o.cos) > reach + o.hz) return;
       if (o.obj && !inWorld(o.obj)) return;
@@ -826,17 +827,30 @@ RC.car = (function () {
       list.push(o);
     }
     obstacles.forEach(function (o) {
-      if (!o.obj || o.obj.userData.wheels === undefined) add(o);
+      if (withParked || !o.obj || o.obj.userData.wheels === undefined) add(o);
     });
     if (signalPosts) {
       var at = signalPosts.instanceMatrix.array;
       for (var i = 0; i < signalPosts.count; i++) {
         var x = at[i * 16 + 12], z = at[i * 16 + 14];
-        if (Math.abs(x - state.pos.x) > reach + POLE_HALF ||
-            Math.abs(z - state.pos.z) > reach + POLE_HALF) continue;
+        if (Math.abs(x - x0) > reach + POLE_HALF ||
+            Math.abs(z - z0) > reach + POLE_HALF) continue;
         add({ x: x, z: z, cos: 1, sin: 0, hx: POLE_HALF, hz: POLE_HALF, key: x + ',' + z });
       }
     }
+    return list;
+  }
+
+  /* Read-only: footprints { x, z, cos, sin, hx, hz } of all that stands
+     fixed within reach of a point, parked cars and the mission ambulance
+     included. */
+  function solidsNear(x, z, reach) {
+    if (!obstacles) buildObstacles();
+    var list = obstacles ? nearbySolids(reach, x, z, true) : [];
+    dynamicStatics.forEach(function (d) {
+      var at = d.mesh.position;
+      if (Math.hypot(at.x - x, at.z - z) < reach + 5) list.push(Object.assign({}, propFootprint(d.mesh)));
+    });
     return list;
   }
 
@@ -2887,6 +2901,7 @@ RC.car = (function () {
        collect the solid things again on the next update */
     refreshObstacles: function () { obstacles = null; },
     shoveVehicle: shoveVehicle,
+    solidsNear: solidsNear,
     addDynamicStatic: addDynamicStatic,
     removeDynamicStatic: removeDynamicStatic,
     groundHeight: groundHeight,
