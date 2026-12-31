@@ -153,7 +153,9 @@ RC.pursuitClearance = (function () {
       vehicle(props[i], props[i].mesh.position, props[i].mesh, props[i].mesh.rotation.y, 0);
     }
     if (car && car.state && car.state.pos) {
-      vehicle('player', car.state.pos, car.mesh, car.state.heading, car.state.speed || 0);
+      /* a taken car has its own size; the last one he left is among the props */
+      var driven = (st && st.mode !== 'foot' && st.car && st.car.mesh) || car.mesh;
+      vehicle('player', car.state.pos, driven, car.state.heading, car.state.speed || 0);
     }
     if (st && st.mode === 'foot' && st.pos) {
       add('player', 'person', st.pos.x, st.pos.z, 0, 0.3, 0.3, 0, 0);
