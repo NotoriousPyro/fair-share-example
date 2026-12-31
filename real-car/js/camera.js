@@ -106,6 +106,8 @@ RC.camera = (function () {
   var rayCandidates = null;
   var houseCandidates = null; /* those of them that belong to a building */
   var houseMaterials = null;
+  var nearVehicles = [];    /* cars around a walking player */
+  var overCar = 0;          /* 0..1: how far the view is up over a car in the way */
   var houseBlocks = false;  /* a house, and nothing else, limits the last clearDistance */
   var candidateTimer = 0;
   var vehicleRay = null;
@@ -330,6 +332,7 @@ RC.camera = (function () {
     rayCandidates = [];
     houseCandidates = [];
     houseMaterials = [];
+    nearVehicles = [];
     var scene = RC.core && RC.core.scene;
     if (!scene) return;
     var carMesh = RC.car && RC.car.mesh;
@@ -337,6 +340,8 @@ RC.camera = (function () {
     var ps = RC.player && RC.player.state;
     var ridden = ps && ps.mode === 'driving' && ps.car && ps.car.mesh;
     var foot = onFoot();
+    /* his own car carries no measured size */
+    if (foot && carMesh && carMesh.visible) nearVehicles.push(carMesh);
     /* Taken parked cars leave a hidden static copy at the curb. */
     scene.traverseVisible(function (o) {
       if (!o.isMesh) return;
@@ -371,6 +376,15 @@ RC.camera = (function () {
         }
       }
       if (dx * dx + dz * dz > reach * reach) return;
+      if (foot) {
+        for (var v = o; v && v !== carMesh; v = v.parent) {
+          var s = v.userData.size;
+          if (s && s.x > 1.4 && s.x < 3 && s.z >= 3 && s.height > 0.9 && s.height < 3.2) {
+            if (nearVehicles.indexOf(v) < 0) nearVehicles.push(v);
+            break;
+          }
+        }
+      }
       for (var p = o; p; p = p.parent) {
         if (p === carMesh || p === ridden || p.userData.ownPlayer) return;
         if (foot && p.userData.weaponTarget === 'person') return;
@@ -536,6 +550,44 @@ RC.camera = (function () {
     return d;
   }
 
+  /* A car between a walking player and the camera would hide him up to the
+     head: then the view goes up and closer, until it looks over the roof
+     at his legs. */
+  var OVER_RISE = 3.4, OVER_CLOSER = 0.55;
+
+  function carInSight(pos, t) {
+    if (!vehicleRay) {
+      vehicleRay = new THREE.Ray();
+      vehicleInverse = new THREE.Matrix4();
+      vehicleBox = new THREE.Box3();
+      vehicleHit = new THREE.Vector3();
+    }
+    var a = camAngle + doorSwing, d = curDist * (1 - OVER_CLOSER * t);
+    var from = new THREE.Vector3(pos.x, pos.y + 0.55, pos.z);
+    var way = new THREE.Vector3(Math.sin(a) * d, chaseHeight() + OVER_RISE * t - 0.55, Math.cos(a) * d);
+    var len = way.length();
+    way.divideScalar(len);
+    return nearVehicles.some(function (v) {
+      var size = v.userData.size || { x: 1.8, z: 4.5, height: 1.45 };
+      vehicleInverse.copy(v.matrixWorld).invert();
+      vehicleRay.origin.copy(from);
+      vehicleRay.direction.copy(way);
+      vehicleRay.applyMatrix4(vehicleInverse);
+      /* the body narrows towards the roof, and the ends are low */
+      vehicleBox.min.set(-size.x * 0.45, 0, -size.z * 0.42);
+      vehicleBox.max.set(size.x * 0.45, size.height, size.z * 0.42);
+      var hit = vehicleRay.intersectBox(vehicleBox, vehicleHit);
+      return !!hit && hit.applyMatrix4(v.matrixWorld).distanceTo(from) < len;
+    });
+  }
+
+  function lookOverCars(pos, dt) {
+    var want = 0;
+    if (!onFoot() || indoors()) { overCar = 0; return; }
+    while (want < 1 && carInSight(pos, want)) want += 0.125;
+    overCar += (want - overCar) * (1 - Math.exp(-dt * (want > overCar ? 8 : 3)));
+  }
+
   function chaseLookTarget(carState, outLook) {
     /* Lead along the ORBIT angle, not the car heading: the look point then
        stays on the camera-to-car ray, so dragging orbits the view around
@@ -544,6 +596,7 @@ RC.camera = (function () {
     var lead = LEAD * Math.max(0, Math.cos(lookYaw));
     /* squeezed against a wall indoors: aim at him, not past him */
     if (indoors()) lead *= clamp((curDist - 0.6) / 1.5, 0, 1);
+    lead *= 1 - overCar;
     outLook.set(
       carState.pos.x - Math.sin(a) * lead,
       carState.pos.y + 1.0 + lookPitch * 6,
@@ -596,6 +649,7 @@ RC.camera = (function () {
     if (inHouse) curDist = Math.min(curDist, clear + PULL_MARGIN * 0.6);
     if (driving) curDist = Math.max(curDist, from - PULL_IN_SPEED * dt);
     if (indoors()) curDist = Math.min(curDist, want);   /* never behind a wall */
+    lookOverCars(carState.pos, dt);
     placeChase(carState, outPos);
   }
 
@@ -622,10 +676,11 @@ RC.camera = (function () {
   }
 
   function placeChase(carState, outPos) {
+    var d = curDist * (1 - OVER_CLOSER * overCar);
     outPos.set(
-      carState.pos.x + Math.sin(camAngle + doorSwing) * curDist,
-      carState.pos.y + chaseHeight(),
-      carState.pos.z + Math.cos(camAngle + doorSwing) * curDist
+      carState.pos.x + Math.sin(camAngle + doorSwing) * d,
+      carState.pos.y + chaseHeight() + OVER_RISE * overCar,
+      carState.pos.z + Math.cos(camAngle + doorSwing) * d
     );
   }
 
@@ -710,6 +765,7 @@ RC.camera = (function () {
     lookPitch = 0;
     footYaw = null;
     camAngle = null;
+    overCar = 0;
     camera.up.set(0, 1, 0);
     var p = new THREE.Vector3();
     var l = new THREE.Vector3();
