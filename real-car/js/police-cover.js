@@ -74,11 +74,12 @@ RC.policeCover = (function () {
     });
   }
 
-  function protectedAt(root, threat, r, candidates) {
-    function stops(h) {
-      return solid(RC.weapons.policeCover(threat, lift(r.cover, h), root, false, false, candidates), r.obj);
+  function protectedAt(root, threat, r, candidates, pose) {
+    function stops(h, region) {
+      var point = pose ? pose[region](new THREE.Vector3()) : lift(r.cover, h);
+      return solid(RC.weapons.policeCover(threat, point, root, false, false, candidates), r.obj);
     }
-    return stops(HEAD) && stops(CHEST) && !RC.weapons.policeCover(lift(r.peek, MUZZLE), threat, root, false, false, candidates);
+    return stops(HEAD, 'head') && stops(CHEST, 'chest') && !RC.weapons.policeCover(lift(r.peek, MUZZLE), threat, root, false, false, candidates);
   }
 
   function reachable(a, b) {
@@ -99,13 +100,13 @@ RC.policeCover = (function () {
     return obj.parent && obj.visible && (!car(obj) || RC.car.health.state(obj) === 'ok');
   }
 
-  function valid(root, threat) {
+  function valid(root, threat, pose) {
     var r = held.get(root);
     if (!r) return false;
     var obj = r.obj;
     if (intact(obj) && obj.position.distanceTo(r.start) < 0.1 &&
         Math.abs(obj.rotation.y - r.yaw) < 0.03 && reachable(r.cover, r.peek) &&
-        intersects(r, threat) && protectedAt(root, threat, r, RC.weapons.coverCandidates(r.cover, threat, 5))) return true;
+        intersects(r, threat) && protectedAt(root, threat, r, RC.weapons.coverCandidates(r.cover, threat, 5), pose)) return true;
     held.delete(root);
     return false;
   }

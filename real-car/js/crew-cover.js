@@ -81,8 +81,8 @@ RC.crewCover = (function () {
     });
   }
 
-  function clear(muzzle, threat, shooter) {
-    return !RC.weapons.policeCover(muzzle, new THREE.Vector3().copy(threat), shooter);
+  function clear(muzzle, threat, shooter, candidates) {
+    return !RC.weapons.policeCover(muzzle, new THREE.Vector3().copy(threat), shooter, false, false, candidates);
   }
 
   function choose(from, threat, shooter) {

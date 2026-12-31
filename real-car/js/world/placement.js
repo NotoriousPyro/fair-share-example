@@ -532,6 +532,7 @@ RC.worldParts.placement = function (W) {
   }
 
   function buildGuardedExtras() {
+    RC.aircraftHulls.meshes.length = 0;
     if (!RC.models) return;
     var M = RC.models;
 
@@ -542,6 +543,7 @@ RC.worldParts.placement = function (W) {
         heli.position.set(spot[0], 0, 455);
         heli.rotation.y = Math.PI;
         W.root.add(heli);
+        RC.aircraftHulls.register(heli);
         cullables.push({ obj: heli, x: spot[0], z: 455, reach: 8 });
       });
     }
@@ -559,6 +561,7 @@ RC.worldParts.placement = function (W) {
       }
       if (M.aeroplane) {
         M.aeroplane.place(W.root);
+        RC.aircraftHulls.register(M.aeroplane.plane);
       } else if (M.airport.propPlane) {
         var plane = M.airport.propPlane();
         plane.position.set(-70, 0, 480);

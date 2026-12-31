@@ -392,6 +392,7 @@ RC.player = (function () {
     RC.traffic.vehicles.forEach(fleet);
     RC.traffic.wrecks.forEach(fleet);
     RC.police.roadblocks.forEach(fleet);
+    RC.aircraftHulls.walk(pos, footY, slide);
     if (hit && !fall) stopAtWalls(from, pos);
   }
 
