@@ -123,6 +123,7 @@ RC.worldParts.placement = function (W) {
       if (p.model === 'nature.fence') obj = fn(p.variant);       /* variant = length */
       else if (p.model === 'nature.tree') obj = fn(p.variant);
       else if (p.model === 'buildings.house') obj = fn(p.variant, p.height);
+      else if (p.model === 'buildings.home') obj = fn(p.variant, p.paint);
       else obj = fn();
       if (!obj) continue;
       obj.position.set(p.x, 0, p.z);
@@ -140,6 +141,12 @@ RC.worldParts.placement = function (W) {
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size });
       }
       W.root.add(obj);
+      if (p.model === 'buildings.home') {
+        /* the front path ends at the door, not at the middle of the house */
+        placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size,
+          door: obj.userData.plan.front.x });
+        if (RC.homes) RC.homes.add(p.x + ',' + p.z, p.variant, obj);
+      }
     }
   }
 
@@ -463,7 +470,8 @@ RC.worldParts.placement = function (W) {
           var hs = placedHouses[hi];
           var outX = Math.sin(hs.rotY), outZ = Math.cos(hs.rotY);
           var halfD = (hs.size ? hs.size.z : 8) / 2 + 0.12;
-          var ox = hs.x + outX * halfD, oz = hs.z + outZ * halfD;
+          var door = hs.door || 0;
+          var ox = hs.x + outX * halfD + outZ * door, oz = hs.z + outZ * halfD - outX * door;
           var bestT = -1, bestCls = 'street';
           for (var ei2 = 0; ei2 < W.graph.edges.length; ei2++) {
             var t2 = rayEdgeT(ox, oz, outX, outZ, W.graph.edges[ei2]);
