@@ -779,8 +779,10 @@ RC.traffic = (function () {
       Math.atan2(v.wheelBase * v.yawRateLP, Math.max(speed, 3)) : 0;
     if (target > WHEEL_STEER_MAX) target = WHEEL_STEER_MAX;
     else if (target < -WHEEL_STEER_MAX) target = -WHEEL_STEER_MAX;
+    /* off its lane the police module steers it, in reverse too */
+    if (v.directPursuit) target = v.wheelAngle || 0;
     v.steerVis += (target - v.steerVis) * Math.min(1, dt * WHEEL_STEER_LERP);
-    var spin = (v.speed || 0) * dt;
+    var spin = (v.speed || 0) * dt * (v.directPursuit && v.gear < 0 ? -1 : 1);
     for (var k = 0; k < list.length; k++) {
       var w = list[k];
       if (w.front) w.node.rotation.y = v.steerVis;
