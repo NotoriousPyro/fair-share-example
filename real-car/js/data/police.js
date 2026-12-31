@@ -7,37 +7,9 @@
  * Units: distances in meters, times in seconds, speeds in km/h where a
  * field name says Kmh, money in in-game dollars.
  *
- * Wanted level: 0..maxStars (3). Each trigger event below raises one star,
- * capped at maxStars. Bad things: speeding, collisions, car theft, harm to
- * a person, moving-car jacking, and shooting near police.
- * Harm to a person registers non-graphically (the person falls; no wound
- * detail, no gore).
- *
- * triggers[].threshold semantics:
- * - speeding:   overLimitKmh — km/h above the road class speed limit
- *               (speedLimitsKmh below, transcribed from the map road
- *               class table) at which a star is raised.
- * - collision:  impactKmh — collisions at or above this impact speed
- *               raise a star; slower bumps are ignored.
- * - carTheft:   parkedCar — taking a parked car raises a star (parked
- *               cars sit in the street parking lanes per the map).
- * - personHarm: confirmedHit — a confirmed gunfire hit on a person
- *               raises a star; reported by the weapons module.
- *               officerVictimInstant + officerVictimStars — a shot
- *               police officer raises that many stars at once, no
- *               witness needed. policeNearInstant + policeNearRadiusM —
- *               a pedestrian shot with police within the radius raises
- *               a star at once. manyWitnesses + manyWitnessesStars —
- *               harm with at least that many witnesses (the victim
- *               never counts as their own witness) raises the higher
- *               star count instead of one.
- * - carJacking: movingCar — taking a moving car from its driver raises
- *               a star; reported by the on-foot module. The parked-car
- *               carTheft entry above is a separate crime and unchanged.
- * - shooting:   only nearby police respond to gunfire alone. The weapons
- *               module also uses witnessRadiusM for harm reports.
- *               The linger and continued thresholds below apply to
- *               unwitnessed harm only, never to missed shots.
+ * Trigger thresholds define eligible events. Minor offences also need
+ * visual evidence. Gunfire heard without a sighting records a scene only.
+ * Serious assaults keep their separate response thresholds.
  *
  * spawnDistance: police cars spawn this far behind the player, on the
  * road graph, when the wanted level rises.
@@ -69,9 +41,15 @@ RC.data.police = {
     highway: 100,
     ramp: 40
   },
+  evidence: {
+    policeM: 48, civilianM: 24, hearingM: 55,
+    repeatM: 42, memorySeconds: 24, duplicateSeconds: 0.18,
+    speedingSuspicion: 0.45, callDelay: 3.5, minimumDelay: 1.8
+  },
   triggers: [
     { event: 'speeding', threshold: { overLimitKmh: 20 } },
     { event: 'collision', threshold: { impactKmh: 25 } },
+    { event: 'burglary', threshold: {} },
     { event: 'carTheft', threshold: { parkedCar: true } },
     { event: 'personHarm', threshold: {
       confirmedHit: true,
