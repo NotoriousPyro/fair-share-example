@@ -38,6 +38,7 @@ RC.buildingDamage = (function () {
   /* solid wall to look for: wide low pieces, else the tall one between windows */
   var SIZES = [[2.4, 1.3], [1.7, 1.2], [1.2, 1.5], [0.9, 1.5], [1.4, 0.7], [0.7, 1.4], [0.6, 1.1], [1, 0.5], [0.7, 0.35]];
   var patches = [], panes = [], rails = [];
+  var cuts = new Map();         /* mesh -> its geometry before holes were cut */
   var boardMaterial = null;
   var RAIL_SPEED = 5;           /* m/s: below, a porch railing holds */
 
@@ -295,39 +296,115 @@ RC.buildingDamage = (function () {
 
   function remove(mesh) {
     if (mesh.parent) mesh.parent.remove(mesh);
-    mesh.geometry.dispose();
+    if (mesh.userData.dispose) mesh.userData.dispose();
+    else mesh.geometry.dispose();
+  }
+
+  /* The facade as drawn over that piece: its colour (its own, or its
+     texture's there) and how far it stands out of the solid face, as siding
+     and sills of render do. */
+  function facadeAt(obj, spot) {
+    var body = buildingOf(obj), out = new THREE.Vector3(spot.nx, 0, spot.nz);
+    var ray = new THREE.Raycaster(new THREE.Vector3(), out.clone().negate(), 0, 0.8);
+    var colour = null, proud = 0;
+    body.updateWorldMatrix(true, true);
+    for (var row = -3; row <= 3; row++) {
+      ray.ray.origin.set(spot.x + spot.nx * 0.4 + spot.nz * row * spot.w / 9,
+        spot.y + row * spot.h / 9, spot.z + spot.nz * 0.4 - spot.nx * row * spot.w / 9);
+      var found = ray.intersectObject(body, true).filter(function (h) { return h.object.isMesh && h.face; })[0];
+      if (!found) continue;
+      proud = Math.max(proud, Math.min(0.12, 0.4 - found.distance));
+      if (row && colour) continue;
+      var material = found.object.material;
+      if (Array.isArray(material)) material = material[found.face.materialIndex];
+      colour = material.color.clone();
+      var colours = found.object.geometry.attributes.color;
+      if (material.vertexColors && colours) colour.multiply(new THREE.Color().fromBufferAttribute(colours, found.face.a));
+      var image = material.map && material.map.image;
+      if (image && image.getContext && found.uv) {
+        var uv = material.map.transformUv(found.uv.clone());
+        var texel = image.getContext('2d').getImageData(Math.min(image.width - 1, Math.floor(uv.x * image.width)),
+          Math.min(image.height - 1, Math.floor(uv.y * image.height)), 1, 1).data;
+        colour.multiply(new THREE.Color().setRGB(texel[0] / 255, texel[1] / 255, texel[2] / 255).convertSRGBToLinear());
+      }
+    }
+    return { colour: colour, proud: proud };
+  }
+
+  /* Cuts the facade of a building away where its wall patches are bare, so
+     that the brickwork lies in the hole. */
+  function openFace(body) {
+    body.updateWorldMatrix(true, true);
+    var toBody = new THREE.Matrix4().copy(body.matrixWorld).invert(), boxes = [];
+    patches.forEach(function (p) {
+      if (!p.mesh.userData.holes || buildingOf(p.obj) !== body) return;
+      p.mesh.updateMatrixWorld(true);
+      var to = new THREE.Matrix4().multiplyMatrices(toBody, p.mesh.matrixWorld);
+      p.mesh.userData.holes().forEach(function (hole) {
+        var box = new THREE.Box3(new THREE.Vector3(hole[0], hole[2], -0.25),
+          new THREE.Vector3(hole[1], hole[3], 0.06)).applyMatrix4(to);
+        boxes.push([box.min.x, box.max.x, box.min.y, box.max.y, box.min.z, box.max.z]);
+      });
+    });
+    function visit(o) {
+      /* the rooms inside stay whole */
+      if (/^(home-inside|upper-)/.test(o.name) || o.userData.ruin || o.name === 'ruin') return;
+      if (o.isMesh && !o.isInstancedMesh) {
+        var was = cuts.get(o) || o.geometry;
+        var cut = carve(was, new THREE.Matrix4().multiplyMatrices(toBody, o.matrixWorld), boxes);
+        if (cut) {
+          cut.took.dispose();
+          if (o.geometry !== was) o.geometry.dispose();
+          else cuts.set(o, was);
+          o.geometry = cut.keep;
+        }
+      }
+      o.children.forEach(visit);
+    }
+    visit(body);
   }
 
   /* The face off the wall there, or more of it. */
   function breakWall(obj, contact, speed, wallSpot, timber, below) {
-    var old = patches.filter(function (p) {
-      return p.obj === obj && p.spot.nx * contact.nx + p.spot.nz * contact.nz > 0.9 &&
-        Math.hypot(p.spot.x - contact.x, p.spot.z - contact.z) < 1.6;
-    })[0];
+    var body = buildingOf(obj);
+    function near(at, reach) {
+      return patches.filter(function (p) {
+        return buildingOf(p.obj) === body && p.spot.nx * contact.nx + p.spot.nz * contact.nz > 0.9 &&
+          Math.hypot(p.spot.x - at.x, p.spot.z - at.z) < reach;
+      })[0];
+    }
+    var old = near(contact, 1.6);
     var spot = old ? old.spot : below || wallSpot(SIZES);
     if (!spot) return null;
+    /* the car's corner can meet the wall well off the piece it breaks */
+    if (!old && (old = near(spot, 0.6))) spot = old.spot;
     var patch = old || { obj: obj, spot: spot, work: 0, blows: 0, mesh: null };
     patch.work += speed * speed;
-    var total = Math.sqrt(patch.work), mesh;
-    /* a piece of wall gives way bit by bit: not all of it at the first blow */
-    var share = Math.min(1, 0.5 + 0.25 * ++patch.blows);
-    if (timber) mesh = brokenBoards(spot, total, share);
-    else {
-      var normal = { x: spot.nx, y: 0, z: spot.nz };
-      /* as big as the blows make it, but the torn edge stays on the piece;
-         low on it, where the car struck */
-      var radius = Math.max(0.15, Math.min(0.1 + Math.sqrt(650 * total * total) / 480,
-        spot.w / 2.6, spot.h / 1.4) * share);
-      mesh = RC.models.brokenMasonry.create({
-        point: { x: spot.x, y: spot.y - spot.h / 2 + Math.min(spot.h / 2, radius * 1.05), z: spot.z },
-        normal: normal, speed: total, radius: radius,
-        wall: { center: { x: spot.x, y: spot.y, z: spot.z }, width: spot.w, height: spot.h } });
+    var total = Math.sqrt(patch.work);
+    patch.blows++;
+    if (timber) {
+      /* a piece of wall gives way bit by bit: not all of it at the first blow */
+      var boards = brokenBoards(spot, total, Math.min(1, 0.5 + 0.25 * patch.blows));
+      if (patch.mesh) remove(patch.mesh);
+      patch.mesh = boards;
+      RC.core.scene.add(boards);
+    } else {
+      if (!patch.mesh) {
+        var facade = facadeAt(obj, spot), lift = facade.proud + (fallen(body) ? 0.1 : 0);
+        patch.mesh = RC.models.fracturedWall.create({
+          center: new THREE.Vector3(spot.x + spot.nx * lift, spot.y, spot.z + spot.nz * lift),
+          normal: { x: spot.nx, z: spot.nz }, width: spot.w, height: spot.h,
+          ground: RC.car.groundHeight(spot.x + spot.nx * 0.3, spot.z + spot.nz * 0.3),
+          colour: facade.colour });
+        RC.core.scene.add(patch.mesh);
+      }
+      /* where the bumper met it */
+      var bumper = RC.car.groundHeight(contact.x, contact.z) + 0.55;
+      patch.mesh.userData.strike(new THREE.Vector3(contact.x, bumper, contact.z), speed);
     }
-    if (!mesh) return null;
-    if (patch.mesh) remove(patch.mesh);
-    patch.mesh = mesh;
-    RC.core.scene.add(mesh);
     if (!old) patches.push(patch);
+    /* a house already partly down is cut up as it is: the patch lies on it */
+    if (!timber && !fallen(body)) openFace(body);
     return spot;
   }
 
@@ -1036,6 +1113,9 @@ RC.buildingDamage = (function () {
       if (f.wait > 0 && (f.wait -= dt) <= 0) settle(f);
       furnishInside(f);
     });
+    patches.forEach(function (p) {
+      if (p.mesh.userData.update) p.mesh.userData.update(dt);
+    });
     for (var i = falling.length - 1; i >= 0; i--) {
       var p = falling[i];
       p.t = Math.min(p.time, p.t + dt);
@@ -1119,6 +1199,11 @@ RC.buildingDamage = (function () {
 
   function clear() {
     rebuild();     /* first: a railing was taken before any of it fell */
+    cuts.forEach(function (was, mesh) {
+      mesh.geometry.dispose();
+      mesh.geometry = was;
+    });
+    cuts.clear();
     patches.forEach(function (p) { remove(p.mesh); });
     panes.forEach(function (p) {
       p.mesh.userData.dispose();

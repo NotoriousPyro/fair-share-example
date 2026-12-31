@@ -535,7 +535,9 @@ RC.worldParts.placement = function (W) {
         tower.position.set(48, 0, 418);
         W.root.add(tower);
       }
-      if (M.airport.propPlane) {
+      if (M.aeroplane) {
+        M.aeroplane.place(W.root);
+      } else if (M.airport.propPlane) {
         var plane = M.airport.propPlane();
         plane.position.set(-70, 0, 480);
         plane.rotation.y = Math.PI / 2; /* aligned with the runway */

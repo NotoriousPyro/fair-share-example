@@ -198,7 +198,11 @@ RC.vehicleDamage = (function () {
     var point = new THREE.Vector3(at.x, at.y, at.z);
     var local = point.clone().applyMatrix4(toCar);
     var way = new THREE.Vector3(inward.x, 0, inward.z).transformDirection(toCar);
-    var depth = RC.panelDeformation.hit(vehicle, local, way, 0.5 * MASS * speed * speed);
+    /* The bumper absorbs most of a parking knock. Ramp back to the
+       full folding energy for hard hits without changing the impulse. */
+    var absorbed = Math.max(0, 1 - speed / 10);
+    var depth = RC.panelDeformation.hit(vehicle, local, way,
+      0.5 * MASS * speed * speed * (1 - absorbed * absorbed));
     if (depth > 0) recordOf(vehicle);
     var glass = 0;
     glass += breakLamps(vehicle, local, speed);
