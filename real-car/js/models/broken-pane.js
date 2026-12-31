@@ -8,6 +8,8 @@
  *   pane.center   middle of the glass (world)
  *   pane.normal   out of the window, towards the street (world, level)
  *   pane.width, pane.height   of the glass in the frame, m
+ *   pane.clear   true for glass that is seen through, as a shop window: the
+ *                hole then shows what stands behind, not the dark
  *
  * group.userData.hit(point, speed, radius) -> the share of the glass gone
  *   (0..1). point is the contact (world), speed in m/s; radius (m) sets the
@@ -75,6 +77,44 @@ RC.models.brokenPane = (function () {
     holeMesh.visible = edgeMesh.visible = false;
     group.add(holeMesh, edgeMesh);
     var cracks = [];
+    /* seen through: the glass that stays is a little milky, so that the hole
+       stands out by being clear */
+    var film = pane.clear ? new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
+      color: 0xbfd6de, transparent: true, opacity: 0.22, depthWrite: false })) : null;
+    if (film) { film.visible = false; group.add(film); }
+
+    function standing(list) {
+      var at = [];
+      list.forEach(function (s) {
+        if (!s.gone) s.t.forEach(function (n) { at.push(points[n][0], points[n][1]); });
+      });
+      return at;
+    }
+
+    function flat(mesh, xy, z, uvOf) {
+      var at = [], uv = [];
+      for (var i = 0; i < xy.length; i += 2) {
+        at.push(xy[i], xy[i + 1], z);
+        if (uvOf) uv.push.apply(uv, uvOf(xy[i], xy[i + 1]));
+      }
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+      if (uvOf) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      mesh.geometry.dispose();
+      mesh.geometry = geo;
+      mesh.visible = at.length > 0;
+    }
+
+    /* cracks run through glass only, not across the hole */
+    function cut(mesh) {
+      var c = mesh.userData;
+      mesh.position.z = 0;
+      flat(mesh, standing(shards.filter(function (s) {
+        return Math.abs(s.x - c.x) < c.size - CELL && Math.abs(s.y - c.y) < c.size - CELL;
+      })), 0.004, function (x, y) {
+        return [0.5 + (x - c.x) / (2 * c.size), 0.5 + (y - c.y) / (2 * c.size)];
+      });
+    }
     var crackMaterial = new THREE.MeshBasicMaterial({ map: RC.glassCrack.texture(), transparent: true,
       depthWrite: false });
     var paint = new THREE.Color();
@@ -95,7 +135,7 @@ RC.models.brokenPane = (function () {
           side.of++;
           side[s.gone ? 'gone' : 'kept'] = s;
         }
-        if (!s.gone) return;
+        if (!s.gone || pane.clear) return;
         s.t.forEach(function (n) {
           /* darker high up, as a room is seen from the street */
           push(hole, holeColour, points[n], 0, '#3f4750', 0.5 + (0.5 - points[n][1] / h) * 0.8);
@@ -133,6 +173,7 @@ RC.models.brokenPane = (function () {
         m[0].geometry = geo;
         m[0].visible = m[1].length > 0;
       });
+      if (film) flat(film, standing(shards), 0.001);
     }
 
     /* the crack picture around a place, cut off at the frame */
@@ -147,6 +188,7 @@ RC.models.brokenPane = (function () {
         uv.setXY(i, 0.5 + (at.getX(i) - x) / (2 * size), 0.5 + (at.getY(i) - y) / (2 * size));
       }
       var mesh = new THREE.Mesh(geo, crackMaterial);
+      mesh.userData = { x: x, y: y, size: size };
       mesh.renderOrder = 1;
       cracks.push(mesh);
       group.add(mesh);
@@ -174,10 +216,14 @@ RC.models.brokenPane = (function () {
         });
         rebuild();
         /* cracks do not cross the air */
-        cracks.forEach(function (m) { m.position.z = -0.0005; });
-        holeMesh.position.z = 0.005;
+        if (!pane.clear) {
+          cracks.forEach(function (m) { m.position.z = -0.0005; });
+          holeMesh.position.z = 0.005;
+        }
       }
       shards.forEach(function (s) { if (s.gone) gone++; });
+      /* also a crack made by a light touch after the hole */
+      if (pane.clear && gone) cracks.forEach(cut);
       return gone / shards.length;
     };
 
@@ -188,6 +234,7 @@ RC.models.brokenPane = (function () {
       inside.dispose();
       edges.dispose();
       crackMaterial.dispose();
+      if (film) { film.geometry.dispose(); film.material.dispose(); }
     };
 
     return group;
