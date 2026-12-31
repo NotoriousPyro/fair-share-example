@@ -392,6 +392,17 @@ RC.lanVehicles = (function () {
 
   function player(d) { return d === 1 || d === 2 || d === 3 || d === 4; }
 
+  /* the cars somebody drives, mine too, for a friend's gun (combat.js) */
+  function occupied() {
+    var list = [], ps = RC.player.state;
+    for (var id in cars) if (cars[id].row[6]) list.push({ driver: Number(id), mesh: cars[id].mesh });
+    if (ps.mode === 'driving' && ps.car) list.push({ driver: lan().id, mesh: ps.car.mesh || RC.car.mesh });
+    return list;
+  }
+
+  /* whose car that seat rides in, or null */
+  function carOf(id) { var r = seatOf(id); return r ? r[1] : null; }
+
   function init() {
     var net = lan();
     seats = RC.lanVehicleSeats();
@@ -455,6 +466,7 @@ RC.lanVehicles = (function () {
   }
 
   return { init: init, update: update, park: park, reach: reach, leave: leave,
+    occupied: occupied, carOf: carOf,
     get riding() { return riding; },
     /* what the dials and the map show a passenger */
     dials: function (own) {

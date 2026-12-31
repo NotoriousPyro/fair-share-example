@@ -261,6 +261,29 @@ test('a parked car the host\'s blast only pushes is where the host has it for a 
   assert.deepStrictEqual(guest.done, ['lay 10 30 14 30 0.5 0']);
 });
 
+test('a friend sees the buildings that burn in the host\'s town, and no longer', () => {
+  const { host, guest, run, join } = pair();
+  let burning = [[10, 20, 6]];
+  host.RC.emergency = { fires: () => burning };
+  const lit = new Set();
+  guest.RC.fire = { ignite: (x, z) => lit.add(x + ' ' + z), extinguish: (x, z) => lit.delete(x + ' ' + z) };
+  join();
+  run();
+  assert.deepStrictEqual([...lit], ['10 20']);
+  burning = [[10, 20, 6], [30, 40, 5]];
+  run();
+  assert.deepStrictEqual([...lit], ['10 20', '30 40']);
+  burning = [[30, 40, 5]];
+  run();
+  assert.deepStrictEqual([...lit], ['30 40']);
+  guest.RC.buildingDamage.clear();   /* he starts over: still burning there */
+  lit.clear();                       /* as his own new round does */
+  run();
+  assert.deepStrictEqual([...lit], ['30 40']);
+  guest.emit('end');
+  assert.deepStrictEqual([...lit], []);
+});
+
 test('a parked car that burns out in the host\'s town is burnt for a friend too', () => {
   const { host, guest, run, join } = pair();
   const world = { name: 'world' };

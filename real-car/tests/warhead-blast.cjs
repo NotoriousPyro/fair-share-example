@@ -79,3 +79,21 @@ assert.deepEqual(dented, [[true, 137]]);
 friend(40);
 assert.equal(hurt.length + dented.length, 2, 'one who comes late is not harmed');
 console.log('Warhead for a LAN friend: harms him and his own car.');
+
+/* a LAN host does not send or deal the warhead a second time: friends take
+   it through witness() */
+RC.blast.reset();
+const told = [];
+RC.lan = { id: 1 };
+RC.lanCombat = { boom: kind => told.push('boom ' + kind), blasted: () => told.push('blasted') };
+RC.car.blast = () => {};
+RC.buildingDamage.blast = () => {};
+const goOff = kind => {
+  told.length = 0;
+  RC.blast.detonate({ x: 0, y: 1, z: 0 }, { kind });
+  for (let frame = 0; frame < 300; frame++) RC.blast.update(1 / 60);
+  return told.slice();
+};
+assert.deepEqual(goOff('warhead'), []);
+assert.deepEqual(goOff('rocket'), ['boom rocket', 'blasted']);
+console.log('Warhead on a LAN host: friends get it once.');

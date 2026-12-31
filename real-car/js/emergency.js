@@ -808,6 +808,12 @@ RC.emergency = (function () {
     return emergencies.length;
   }
 
+  /* where buildings burn now, as [x, z, size] */
+  function fires() {
+    return emergencies.filter(function (e) { return e.burning; })
+      .map(function (e) { return [e.x, e.z, e.size]; });
+  }
+
   /* New round: put out every burning fire, release every dispatched
    * unit (siren off), drop every marker and empty the list; the random
    * schedule re-arms on the next update. The shell calls this on a new
@@ -829,5 +835,6 @@ RC.emergency = (function () {
     rngState = 20261228;    /* the same timeline replays every round */
   }
 
-  return { addTwinLights: addTwinLights, init: init, update: update, active: active, reset: reset };
+  return { addTwinLights: addTwinLights, init: init, update: update, active: active, fires: fires,
+    reset: reset };
 })();
