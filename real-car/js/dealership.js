@@ -33,12 +33,20 @@ RC.dealership = (function () {
     { id: 'sedan-blue', model: 'vehicles.sedan', name: 'Blue sedan', variant: 0x4f86c6,
       price: 165, x: -274, z: -48, rotationY: Math.PI / 2, board: [-277.0, -46.0] },
     { id: 'sedan-green', model: 'vehicles.sedan', name: 'Green sedan', variant: 0x3f6b4f,
-      price: 170, x: -274, z: -84, rotationY: Math.PI / 2, board: [-277.0, -86.5] }
+      price: 170, x: -274, z: -84, rotationY: Math.PI / 2, board: [-277.0, -86.5] },
+    { id: 'hatch', model: 'vehicles.hatch', name: 'Hot hatch', variant: 0x8c3a3a,
+      price: 180, x: -274, z: -54, rotationY: Math.PI / 2, board: [-277.0, -52.0] },
+    { id: 'estate', model: 'vehicles.estate', name: 'Estate', variant: 0xb8bcc0,
+      price: 195, x: -274, z: -66, rotationY: Math.PI / 2, board: [-277.0, -64.0] },
+    { id: 'coupe', model: 'vehicles.coupe', name: 'Muscle coupe', variant: 0x2e3438,
+      price: 320, x: -274, z: -78, rotationY: Math.PI / 2, board: [-277.0, -76.0] }
   ];
 
   var initialized = false;
   var built = false;
   var selected = -1;
+  var picked = false;   /* true once a radio was tapped */
+  var scrolledTo = -1;  /* the row the list last scrolled into view */
   var currentOwned = null;
   var hintEl = null;    /* one element for the persistent hint and toasts */
   var choiceEl = null;
@@ -69,7 +77,7 @@ RC.dealership = (function () {
 
   function validRecord(r) {
     return !!(r && typeof r.id === 'string' && r.id &&
-      (r.model === 'vehicles.sedan' || r.model === 'vehicles.van') &&
+      /^vehicles\.(sedan|hatch|coupe|estate|van)$/.test(r.model) &&
       typeof r.x === 'number' && isFinite(r.x) &&
       typeof r.z === 'number' && isFinite(r.z) &&
       typeof r.rotationY === 'number' && isFinite(r.rotationY));
@@ -257,8 +265,9 @@ RC.dealership = (function () {
     return RC.police && RC.police.state ? (RC.police.state.wanted || 0) : 0;
   }
 
-  /* Nearest available car opens the lot UI and supplies the initial
-     selection. A radio choice then stays selected while the lot is open. */
+  /* The nearest available car opens the lot UI and is the one on offer,
+     also on the walk along the row: the cars stand closer than BUY_RADIUS.
+     A radio choice then stays selected while the lot is open. */
   function nearestStock(pp) {
     var best = -1, bestD = BUY_RADIUS * BUY_RADIUS;
     for (var i = 0; i < STOCK.length; i++) {
@@ -273,8 +282,8 @@ RC.dealership = (function () {
 
   function selectedStock(pp) {
     var nearest = nearestStock(pp);
-    if (nearest === -1) { selected = -1; return -1; }
-    if (selected < 0 || !STOCK[selected] || !STOCK[selected].entry.forsale) {
+    if (nearest === -1) { selected = -1; picked = false; return -1; }
+    if (!picked || !STOCK[selected] || !STOCK[selected].entry.forsale) {
       selected = nearest;
     }
     return selected;
@@ -340,7 +349,7 @@ RC.dealership = (function () {
         input.type = 'radio'; input.name = 'dealership-model';
         input.id = 'dealership-model-' + s.id; input.value = index;
         input.addEventListener('change', function () {
-          if (input.checked) selected = index;
+          if (input.checked) { selected = index; picked = true; }
         });
         var text = document.createElement('span');
         text.textContent = s.name + ' — $' + s.price;
@@ -369,6 +378,14 @@ RC.dealership = (function () {
       }
     }
     if (choiceEl) choiceEl.style.display = h ? '' : 'none';
+    /* a short screen cannot show every row: bring a new choice into view,
+       once, so that the list can still be scrolled by hand */
+    var row = h && STOCK[h.index].choiceLabel;
+    if (row && h.index !== scrolledTo) {
+      choiceEl.scrollTop = Math.max(0,
+        row.offsetTop + row.offsetHeight - choiceEl.clientHeight + 8);
+    }
+    scrolledTo = h ? h.index : -1;
   }
 
   /* attempt result: shows over the hint line for TOAST_MS, then the
@@ -401,7 +418,7 @@ RC.dealership = (function () {
     var entry = s.entry;
     entry.forsale = false; entry.owned = true;
     persistOwned(entry, null);
-    selected = -1;
+    selected = -1; picked = false;
     toast('Bought ' + s.name + ' $' + s.price + ' — ' +
       (isPhoneLike() ? 'tap Enter' : 'press F') + ' near the car');
     if (RC.audio && typeof RC.audio.click === 'function') {
