@@ -230,6 +230,7 @@ RC.app = (function () {
     buildMenu();
     buildPassed();
     bindKeys();
+    RC.lanWorld.init();
 
     /* The muzzle flash lamp joins before the first rendered frame, so no
        runtime light-count change ever rebuilds shaders mid-session. */
@@ -480,6 +481,7 @@ RC.app = (function () {
   }
 
   function update(dt) {
+    RC.lanWorld.update(dt);
     if (state === 'play') {
       var input = RC.core.input.state();
       var pstate = RC.player && RC.player.state;
@@ -608,6 +610,7 @@ RC.app = (function () {
     init: init,
     setState: setState,
     startRound: startRound,
+    whenBuilt: whenBuilt,
     onRoundComplete: onRoundComplete,
     showPassed: showPassed,
     toggleCamera: toggleCamera,
