@@ -2347,8 +2347,18 @@ RC.police = (function () {
          other officers. Never drive into arrest range under fire. */
       if (playerDistance <= 17) v.inbound = false;
       if (time < threatUntil) stopGap = Math.max(stopGap, v.inbound ? 16 : playerDistance);
+      /* a driver who is pulling away leaves that much more room */
+      var away = 0;
+      if (!onFoot() && playerDistance > 0.1) {
+        var pv = playerForward();
+        away = Math.max(0, (RC.car.state.speed < 0 ? -1 : 1) * playerSpeed() *
+          (pv.x * (pp.x - v.x) + pv.z * (pp.z - v.z)) / playerDistance);
+      }
+      /* start braking early enough to stop with the tyres it has */
+      targetSpeed = Math.min(targetSpeed,
+        away + Math.sqrt(1.6 * DIRECT_BRAKE * Math.max(0, playerDistance - stopGap)));
       if (playerDistance < stopGap + FOLLOW_TAPER) {
-        var taperSpeed = Math.max(0, (playerDistance - stopGap) * 1.5);
+        var taperSpeed = away + Math.max(0, (playerDistance - stopGap) * 1.5);
         if (onFoot() && playerSpeed() > 0.5) {
           /* a cruiser outruns a runner: keep closing to catch radius */
           taperSpeed = Math.max(taperSpeed, playerSpeed() + 2);
@@ -2398,6 +2408,9 @@ RC.police = (function () {
       targetSpeed = Math.min(targetSpeed, tyres.maxSpeed);
       steer -= tyres.pull;    /* positive steering here turns left */
     }
+    /* what it still rolls this frame however hard it brakes: coming
+       close to something never stops it dead, hitting it does */
+    var rolling = Math.max(0, v.speed - DIRECT_BRAKE * dt) * dt;
     var dv = targetSpeed - v.speed;
     v.speed += clampDirect(dv, -DIRECT_BRAKE * dt, DIRECT_ACCEL * dt);
     v.speed = Math.max(0, v.speed);
@@ -2415,6 +2428,7 @@ RC.police = (function () {
       step = Math.min(step, Math.max(0, targetDistance - 0.5));
     }
     if (move) step = Math.min(step, free);
+    step = Math.max(step, rolling);
     if (step > 0) {
       var from = { x: v.x, z: v.z, h: current };
       var to = roll(from, back ? -step : step, steer);
@@ -2422,11 +2436,18 @@ RC.police = (function () {
       /* plans keep BODY_GAP; the wheels stray a little from them */
       if ((room < -0.7 * BODY_GAP && room < poseRoom(v.around, v.x, v.z, current, back) - 0.0005) ||
           (v.directMode === 'intercept' && closingOnTraffic(v, to))) {
-        step = 0;                    /* the wheels are not round yet, or something came */
+        /* the wheels are not round yet, or something came: brake. What
+           it cannot stop short of, the collision sweep answers. */
+        step = rolling;
         v.planT = 0;
         v.turnPlan = null;
         v.turnPlanT = Math.min(v.turnPlanT || 0, time + 0.3);
-      } else {
+        to = roll(from, back ? -step : step, steer);
+      }
+      /* nothing sweeps a man on foot: it stops against him */
+      if (onFoot() && Math.hypot(to.x - pp.x, to.z - pp.z) < 2.6 &&
+          Math.hypot(to.x - pp.x, to.z - pp.z) < Math.hypot(v.x - pp.x, v.z - pp.z)) step = 0;
+      if (step > 0) {
         v.x = to.x;
         v.z = to.z;
         if (move) move.rolled = (move.rolled || 0) + step;
@@ -3471,10 +3492,7 @@ RC.police = (function () {
         (gh ? RC.car.groundHeight(best.x, best.z) : 0) + 1.3,
         best.z + ddz / dl * 1.1);
     }
-    if (RC.weapons.policeShot(origin, subject, best.mesh || best.root) &&
-        typeof RC.weapons.playerShotHarm === 'function') {
-      RC.weapons.playerShotHarm();
-    }
+    RC.weapons.policeShot(origin, subject, best.mesh || best.root);
   }
 
   /* ---------------- officers who lost their cruiser ---------------- */
