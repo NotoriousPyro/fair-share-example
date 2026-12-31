@@ -478,6 +478,7 @@ RC.app = (function () {
     if (RC.buildingDamage) RC.buildingDamage.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
     if (RC.blast) RC.blast.reset();
+    RC.tankDrive.reset();
     RC.armyResponse.reset();
     RC.flight.reset();
     if (RC.minimap3d) RC.minimap3d.collapse();
@@ -610,7 +611,8 @@ RC.app = (function () {
          the chase camera. The car still gets a zero-input update on
          foot so traffic collisions and the ground query keep resolving
          around the parked car — it just never takes the walk input. */
-      /* a car he is jumping from drives itself no more than a parked one */
+      /* a car he is jumping from drives itself no more than a parked one, and
+         a tank takes the pedals for itself */
       var onFoot = !!(pstate && pstate.mode !== 'driving');
       /* dealership before the car: its display cars join the world group
          now, so car.js collects them as solid obstacles on this first
@@ -627,6 +629,7 @@ RC.app = (function () {
         RC.player.pilot(input));
       if (state === 'dead') return;
       if (!onFoot) RC.camera.update(dt, RC.car.state);
+      RC.tankDrive.update(dt);
       if (RC.melee) RC.melee.restore();
       if (RC.arrest.unpose) RC.arrest.unpose();
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
@@ -663,7 +666,7 @@ RC.app = (function () {
       RC.gangConflicts.update(dt);
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
-      RC.hud.update(RC.car.state);
+      RC.hud.update(RC.tankDrive.dials(RC.car.state));
       RC.audio.engine(RC.car.state.rpm);
       warmNewcomers();
     } else if (state === 'intro') {

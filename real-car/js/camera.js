@@ -291,7 +291,8 @@ RC.camera = (function () {
   function getMode() { return mode; }
 
   function recenter(dt) {
-    if (dragPointer !== null || onFoot()) return;   /* on foot it stays where it was left */
+    /* in a tank the view lays the gun, so it stays too */
+    if (dragPointer !== null || onFoot() || inTank()) return;   /* on foot it stays where it was left */
     var step = tuning.recenterSpeed * dt;
     if (Math.abs(lookYaw) <= step) lookYaw = 0;
     else lookYaw -= (lookYaw > 0 ? 1 : -1) * step;
@@ -311,7 +312,12 @@ RC.camera = (function () {
     return !!ps && ps.mode === 'foot';
   }
 
-  function chaseDistance() { return onFoot() ? FOOT_DIST : tuning.chaseDistance; }
+  function inTank() {
+    var ps = RC.player && RC.player.state;
+    return !!ps && ps.mode === 'tank';
+  }
+
+  function chaseDistance() { return onFoot() ? FOOT_DIST : tuning.chaseDistance * (inTank() ? 1.7 : 1); }
   function indoors() { return !!(RC.homes && RC.homes.active); }
   /* the hospital lobby and the army bunker: a low ceiling, walls close by */
   function inReception() {
@@ -335,7 +341,8 @@ RC.camera = (function () {
     if (!onFoot()) {
       var at = RC.car && RC.car.state.pos, den = at && denRoom(at, 0);
       /* in a living room the eye stays under the ceiling */
-      return den ? den.ceiling - 0.25 - at.y : driveHeight(curDist);
+      /* high enough to see over a tank's turret to its gun */
+      return den ? den.ceiling - 0.25 - at.y : driveHeight(curDist) + (inTank() ? 2.2 : 0);
     }
     if (inReception()) return 2.05;
     var k = roomShare();

@@ -111,7 +111,12 @@
         [[from, 1], [to, -1]].forEach(function (end, k) {
           /* between two real rooms the house's own doorway may be here */
           if (own && opts.next(bay, SIDES[(alongZ ? 2 : 0) + k])) return;
-          if (opts.boards) return boards(end[0], end[1]);
+          /* a clad wall breaks off only at the outside of the house: within
+             it, boards would be columns of siding standing in a room */
+          if (opts.boards) {
+            if (!opts.next(bay, SIDES[(alongZ ? 2 : 0) + k])) boards(end[0], end[1]);
+            return;
+          }
           for (var py = y; py < y + high; py += 0.15) {
             var wide = 0.06 + random() * random() * 0.3 * (1.3 - (py - y) / high);
             piece(end[0] + end[1] * wide / 2, py + 0.07, 0.12 + random() * 0.12, wide,
@@ -129,8 +134,8 @@
               css, shade, alongZ ? tilt : 0, 0, alongZ ? 0 : tilt);
           }
           for (var py = y; py < y + high - 0.01; py += 0.145) {
-            var tall = Math.min(0.132, y + high - py), mid = py + tall / 2;
-            var board = 0.05 + random() * random() * 0.5;
+            var tall = Math.min(0.144, y + high - py), mid = py + tall / 2;
+            var board = 0.05 + random() * random() * 0.22;
             outside = alongZ ? [out, 0] : [0, out];
             layer(edge + dir * board / 2, mid, -0.012, 0.035, board, tall, opts.boards, 1, 0);
             outside = null;

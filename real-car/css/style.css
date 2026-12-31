@@ -1252,3 +1252,9 @@ body.map-open :is(#launcher-line, #job-line, #garage-toast, .shop-msg,
 .lan-game span { flex: 1; min-width: 0; text-align: left; }
 .lan-game button { width: auto; margin: 0; }
 .lan-other { display: block; color: #8ab4ff; word-break: break-all; }
+
+#tank-fire { position: fixed; right: 4%; top: 58%; width: 20%; max-width: 160px; height: 12%; min-height: 52px; z-index: 20;
+  border-radius: 14px; border: 2px solid #c9433a; background: rgba(12,18,28,0.82); color: #fff; font: bold 17px sans-serif; touch-action: none; }
+#tank-fire:disabled { opacity: 0.5; }
+body.in-tank #btn-fire, body.in-tank #btn-aim { display: none !important; }
+body.in-tank #btn-handbrake { display: none !important; }
