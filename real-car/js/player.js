@@ -773,7 +773,7 @@ RC.player = (function () {
     state.car = null;
     state.speed = 0;
     showFigure(false);
-    syncTouchButton(true);
+    syncTouchButton({ text: 'Exit' });
   }
 
   function unride(pos, heading) {
@@ -1960,7 +1960,7 @@ RC.player = (function () {
     }
     if (state.mode === 'passenger') {
       updateFleers(dt);
-      syncTouchButton(true);
+      syncTouchButton({ text: 'Exit' });
       return;
     }
     if (fall || state.mode === 'driving') RC.guardFacing.reset();
