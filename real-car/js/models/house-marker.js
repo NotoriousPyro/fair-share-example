@@ -81,7 +81,7 @@ RC.models.houseMarker = (function () {
     }
     var marker = new THREE.Group();
     marker.name = 'house-marker';
-    marker.position.set(0.48, 1.04, 0.032);
+    marker.position.set(0.46, 1.04, 0.032);
     var sign = plaque.clone();
     sign.position.set(0, 0.38, 0.012);
     marker.add(sign, border.clone());
