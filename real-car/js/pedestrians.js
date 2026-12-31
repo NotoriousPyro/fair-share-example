@@ -2232,16 +2232,19 @@ RC.pedestrians = (function () {
     }
   }
 
-  function blast(x, z, radius) {
-    if (!(radius > 0)) return;
+  /* sees(point): whether the blast reaches it. Returns those it struck. */
+  function blast(x, z, radius, sees) {
+    var struck = [];
+    if (!(radius > 0)) return struck;
     var r2 = radius * radius;
     for (var i = 0; i < walkers.length; i++) {
       var w = walkers[i];
       if (w.dead || w.down) continue;
       var dx = w.x - x, dz = w.z - z;
       var d2 = dx * dx + dz * dz;
-      if (d2 > r2) continue;
+      if (d2 > r2 || (sees && !sees({ x: w.x, y: 1, z: w.z }))) continue;
       var len = Math.sqrt(d2) || 1;
+      struck.push(w);
       w.root.userData.shotDown = true;
       w.root.userData.onShot({ x: dx / len, z: dz / len, speed: 6, height: 1.1, up: 2.5 });
       if (w.fall) {
@@ -2251,6 +2254,7 @@ RC.pedestrians = (function () {
     }
     /* Re-score the actual blast after its victim alerts. */
     fleeWave(x, z, true);
+    return struck;
   }
 
   /* ---- spawning and despawning ------------------------------------ */
@@ -2934,7 +2938,7 @@ RC.pedestrians = (function () {
     meetPlayer: meetPlayer,
     balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
       after: afterWalk, stop: stopBalance, brush: brush },
-    registerActor: registerActor, registerBody: registerBody, restPoses: REST_POSES, blast: blast,
+    registerActor: registerActor, registerBody: registerBody, restPoses: REST_POSES, blast: blast, reportHarm: reportCarHarm,
     bailOut: bailOut, roomAhead: roomAhead, near: near, lyingOnRoad: lyingOnRoad, handsUp: handsUp,
     hail: hail, fighters: fighters, engage: engage, defend: defend, stand: stand, disengage: disengage,
     knockOut: knockOut, scare: fleeWave, waiting: waiting, there: there, walkTo: walkTo, release: release,

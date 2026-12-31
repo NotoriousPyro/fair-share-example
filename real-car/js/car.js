@@ -134,8 +134,6 @@ RC.car = (function () {
   var CRASH_FULL_IMPACT = 14;       /* m/s into the wall mapping to intensity 1 */
   var HEALTH_MAX = 100;             /* health points every car starts with */
   var BURN_TIME = 6;                /* s a zero-health car burns before it explodes */
-  var BLAST_RADIUS = 8;             /* m, explosion area damage reaches this far */
-  var BLAST_DAMAGE = HEALTH_MAX;    /* damage at the centre, falling linearly to zero */
   var COLLISION_DAMAGE_PER_MS = 1.5; /* health points per m/s of impact above CRASH_MIN_IMPACT */
   var COLLISION_DAMAGE_MAX = 20;    /* cap on one reported impact's health damage */
   var TRUNKS = { tree_round: 0.34, tree_conifer: 0.22, tree_fruit: 0.21 };
@@ -2783,27 +2781,20 @@ RC.car = (function () {
     }
   }
 
-  function damageHealth(root, amount) {
+  function damageHealth(root, amount, chain) {
     if (!(amount > 0) || !root) return;
     var e = healthEntry(root, true);
     if (!e || e.state !== 'ok') return;   /* burning and burnt cars take no more */
     e.health = Math.max(0, e.health - amount);
-    if (e.health <= 0) startBurn(e);
-  }
-
-  function playerBlastHook(distance) {
-    /* Player response stays separate from area damage so its rule can
-       change here alone; the harm itself lives in weapons.js. */
-    if (RC.weapons && typeof RC.weapons.playerBlastHarm === 'function') {
-      RC.weapons.playerBlastHarm(distance);
+    if (e.health <= 0) {
+      e.chain = chain || null;      /* who set it off, if a blast did */
+      startBurn(e);
     }
   }
 
-  function applyBlast(source) {
-    var at = source && typeof source.getWorldPosition === 'function' ?
-      source.getWorldPosition(new THREE.Vector3()) : source && source.position;
-    if (!at) return;
-    var x = at.x, z = at.z;
+  /* An explosion at (x, z) reaching outer m of its radius: the cars that
+     sees() lets it reach are hurt and shoved. chain: whose blast it is. */
+  function blast(x, z, radius, outer, damage, push, source, chain, sees) {
     var targets = [];
     function add(target) {
       if (target && target !== source && targets.indexOf(target) < 0) {
@@ -2824,17 +2815,35 @@ RC.car = (function () {
       if (!target.parent) continue;
       var p = typeof target.getWorldPosition === 'function' ?
         target.getWorldPosition(new THREE.Vector3()) : target.position;
-      if (!p) continue;
+      if (!p || !sees(p)) continue;
       var dx = p.x - x, dz = p.z - z;
       var distance = Math.sqrt(dx * dx + dz * dz);
-      if (distance < BLAST_RADIUS) {
-        damageHealth(target, BLAST_DAMAGE * (1 - distance / BLAST_RADIUS));
+      if (distance < radius) {
+        damageHealth(target, damage * (1 - distance / radius), chain);
       }
     }
-    if (RC.pedestrians && typeof RC.pedestrians.blast === 'function') {
-      RC.pedestrians.blast(x, z, BLAST_RADIUS);
+    function thrown(px, pz) {
+      var d = Math.hypot(px - x, pz - z);
+      if (d >= radius * 1.5 || !sees({ x: px, y: 1, z: pz })) return null;
+      var f = push * (1 - d / (radius * 1.5)), len = d || 1;
+      return { vx: (px - x) / len * f, vz: (pz - z) / len * f, yaw: (Math.random() - 0.5) * f * 0.3 };
     }
-    playerBlastHook(healthDistance(source));
+    /* the others as after a crash: they slide, and brakes hold a light push */
+    roster.forEach(function (v) {
+      if (v.mesh === source || !v.mesh.parent || (v.dead && !v.wreck)) return;
+      var t = thrown(v.x, v.z);
+      if (!t) return;
+      var b = vehicleBody(v);
+      b.vx += t.vx; b.vz += t.vz; b.yawRate += t.yaw;
+      if (!holds(v, b, 1 / 60)) setSkid(v, b);
+    });
+    var own = isDriving() && drivenRoot() !== source && thrown(state.pos.x, state.pos.z);
+    if (own) {
+      var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+      state.speed += -own.vx * sinH - own.vz * cosH;
+      latVel += own.vx * cosH - own.vz * sinH;
+      turning += own.yaw;
+    }
   }
 
   function explodeEntry(e) {
@@ -2870,7 +2879,11 @@ RC.car = (function () {
     if (e.root === root && lightsRig) {
       healthLightsOff(lightsRig);
     }
-    applyBlast(e.root);
+    if (RC.blast) {
+      RC.blast.detonate(e.root.getWorldPosition(new THREE.Vector3()),
+        { kind: 'car', source: e.root, chain: e.chain });
+      e.chain = null;
+    }
   }
 
   function updateHealth(dt) {
@@ -3244,6 +3257,7 @@ RC.car = (function () {
     /* a vehicle that still slides from a crash */
     sliding: function (mesh) { return skidding.some(function (v) { return v.mesh === mesh; }); },
     solidsNear: solidsNear,
+    blast: blast,
     addDynamicStatic: addDynamicStatic,
     removeDynamicStatic: removeDynamicStatic,
     groundHeight: groundHeight,

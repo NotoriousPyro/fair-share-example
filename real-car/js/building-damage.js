@@ -21,7 +21,8 @@
  * RC.buildingDamage.porch(home, contact, speed) the same for a porch
  * RC.buildingDamage.blast(point, radius, joules) an explosion at a world
  *   point wears every wall within radius (measured in all three directions),
- *   less the further off; returns how many buildings it reached
+ *   less the further off; returns how many buildings it reached.
+ *   sees(building, nearestPoint) may leave one out: blast-effects.js
  * RC.buildingDamage.update(dt)     what is falling
  * RC.buildingDamage.fallen(obj)    true once any of it has come down
  * RC.buildingDamage.fallenAt(obj, x, z)  has the bay at (or next to) there
@@ -824,7 +825,7 @@ RC.buildingDamage = (function () {
   /* How far `value` lies outside low..high. */
   function outside(value, low, high) { return Math.max(0, low - value, value - high); }
 
-  function blast(point, radius, joules) {
+  function blast(point, radius, joules, sees) {
     var reached = new Map();      /* building -> the covered solids of it */
     RC.core.scene.traverse(function (o) {
       if (!covers(o) || !o.userData.size) return;
@@ -839,6 +840,13 @@ RC.buildingDamage = (function () {
         var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
         return Math.hypot(outside(at.x, -size.x / 2, size.x / 2), outside(at.z, -size.z / 2, size.z / 2),
           outside(at.y, 0, size.height || 5)) < radius;
+      });
+      /* not what another building stands in front of */
+      if (sees) near = near.filter(function (o) {
+        var at = o.worldToLocal(new THREE.Vector3(point.x, point.y, point.z)), size = o.userData.size;
+        at.set(Math.max(-size.x / 2, Math.min(size.x / 2, at.x)), 1,
+          Math.max(-size.z / 2, Math.min(size.z / 2, at.z)));
+        return sees(body, o.localToWorld(at));
       });
       if (!near.length) return;
       count++;

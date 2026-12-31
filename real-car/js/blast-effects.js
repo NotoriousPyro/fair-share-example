@@ -1,0 +1,425 @@
+/* Real Car — js/blast-effects.js: what an explosion does. One event: fire,
+ * flash, smoke, dust, flying lumps, a scorch, rumble and a shaken camera;
+ * harm that falls off with distance to cars, people, the player and
+ * buildings, none of it through a building that stands in the way.
+ *
+ * RC.blast.detonate(point, opts) -> the event's chain
+ *   point       { x, y, z } in the world; y may be left out (the ground)
+ *   opts.kind   'car', 'grenade', 'rocket', 'tnt' or 'warhead'
+ *   opts.owner  'player' when he set it off: the police hear of it once
+ *   opts.chain  the chain of the blast that set this one off, if any
+ *   opts.source a car that blows up: it has its own fireball and takes no harm
+ * RC.blast.clear(from, to) -> true with no building between the two points
+ * RC.blast.update(dt), RC.blast.reset() */
+window.RC = window.RC || {};
+RC.blast = (function () {
+  'use strict';
+
+  /* radius m; cars: health at the centre; joules: on a building wall;
+     push: m/s given to a car at the centre; size: of what is seen and heard */
+  var KINDS = {
+    car: { radius: 8, cars: 100, joules: 90000, push: 4, size: 1 },
+    grenade: { radius: 7, cars: 70, joules: 140000, push: 4, size: 0.8 },
+    rocket: { radius: 9, cars: 140, joules: 320000, push: 8, size: 1.3 },
+    tnt: { radius: 13, cars: 200, joules: 650000, push: 11, size: 2 },
+    /* in stages: each takes the ring outside the one before */
+    warhead: { radius: 70, cars: 320, joules: 2200000, push: 16, size: 7,
+      stages: [[0, 22], [0.7, 44], [1.6, 70]] }
+  };
+  var MAX_PENDING = 12, PUFFS = 260, LUMPS = 140, SCORCHES = 8;
+
+  var pending = [], walls = null, built = null;
+
+  /* ---- cover ---- */
+
+  /* The footprints of the buildings, as boxes on the ground; what has come
+     down of one no longer covers anybody. */
+  function buildings() {
+    var damage = RC.buildingDamage, scene = RC.core.scene;
+    var stamp = damage ? damage.version() : 0;
+    if (walls && walls.stamp === stamp) return walls;
+    walls = [];
+    walls.stamp = stamp;
+    if (!damage) return walls;
+    scene.updateMatrixWorld();
+    scene.traverse(function (o) {
+      if (!damage.covers(o) || !o.userData.size) return;
+      var size = o.userData.size;
+      var boxes = damage.footprint(o) || [{ x: 0, z: 0, hx: size.x / 2, hz: size.z / 2 }];
+      var at = o.getWorldPosition(new THREE.Vector3());
+      var turn = new THREE.Euler().setFromQuaternion(o.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y;
+      var cos = Math.cos(turn), sin = Math.sin(turn);
+      boxes.forEach(function (b) {
+        walls.push({ body: o, x: at.x + b.x * cos + b.z * sin, z: at.z - b.x * sin + b.z * cos,
+          cos: cos, sin: sin, hx: b.hx, hz: b.hz, top: at.y + (size.height || 5) });
+      });
+    });
+    return walls;
+  }
+
+  function local(box, p) {
+    var dx = p.x - box.x, dz = p.z - box.z;
+    return [dx * box.cos - dz * box.sin, dx * box.sin + dz * box.cos];
+  }
+
+  function within(box, p) {
+    var u = local(box, p);
+    return Math.abs(u[0]) < box.hx && Math.abs(u[1]) < box.hz;
+  }
+
+  function crosses(box, from, to) {
+    var a = local(box, from), b = local(box, to), t0 = 0, t1 = 1;
+    var half = [box.hx - 0.2, box.hz - 0.2];
+    for (var k = 0; k < 2; k++) {
+      var d = b[k] - a[k];
+      if (Math.abs(d) < 1e-6) {
+        if (Math.abs(a[k]) > half[k]) return false;
+        continue;
+      }
+      var p = (-half[k] - a[k]) / d, q = (half[k] - a[k]) / d;
+      t0 = Math.max(t0, Math.min(p, q));
+      t1 = Math.min(t1, Math.max(p, q));
+      if (t0 > t1) return false;
+    }
+    return true;
+  }
+
+  /* skip: the building being asked about. A building that either end is in
+     does not count: a blast indoors reaches the room. */
+  function clear(from, to, skip) {
+    return !buildings().some(function (box) {
+      return box.body !== skip && !within(box, from) && !within(box, to) && crosses(box, from, to);
+    });
+  }
+
+  /* ---- what is seen ---- */
+
+  /* One draw call for all puffs of a kind: squares that face the camera (or
+     lie flat on the ground), soft and ragged. */
+  function puffs(additive, order) {
+    var quad = new THREE.PlaneGeometry(1, 1), geo = new THREE.InstancedBufferGeometry();
+    geo.index = quad.index;
+    geo.setAttribute('position', quad.attributes.position);
+    geo.setAttribute('uv', quad.attributes.uv);
+    function per(name, size) {
+      var a = new THREE.InstancedBufferAttribute(new Float32Array(PUFFS * size), size);
+      a.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute(name, a);
+      return a;
+    }
+    var at = per('at', 3), look = per('look', 4), shape = per('shape', 3);
+    var material = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      vertexShader: 'attribute vec3 at; attribute vec4 look; attribute vec3 shape;\n' +
+        'varying vec2 vUv; varying vec4 vLook; varying float vSeed;\n' +
+        'void main() { vUv = uv * 2.0 - 1.0; vLook = look; vSeed = shape.y;\n' +
+        'vec2 p = position.xy * shape.x; vec4 eye;\n' +
+        'if (shape.z > 0.5) eye = viewMatrix * vec4(at + vec3(p.x, 0.0, -p.y), 1.0);\n' +
+        'else { eye = viewMatrix * vec4(at, 1.0); eye.xy += p; }\n' +
+        'gl_Position = projectionMatrix * eye; }',
+      fragmentShader: 'varying vec2 vUv; varying vec4 vLook; varying float vSeed;\n' +
+        'void main() { float a = atan(vUv.y, vUv.x);\n' +
+        'float ragged = 0.13 * sin(a * 3.0 + vSeed) + 0.08 * sin(a * 7.0 - vSeed * 2.0);\n' +
+        'float r = length(vUv) + ragged;\n' +
+        'float lump = 0.82 + 0.18 * sin(vUv.x * 7.0 + vSeed) * sin(vUv.y * 6.0 - vSeed);\n' +
+        'gl_FragColor = vec4(vLook.rgb * lump, vLook.a * smoothstep(1.0, 0.25, r)); }'
+    });
+    var mesh = new THREE.Mesh(geo, material);
+    mesh.name = 'blast-puffs';
+    mesh.frustumCulled = false;
+    mesh.renderOrder = order;
+    mesh.raycast = function () {};
+    mesh.userData.weaponEffect = true;
+    var live = [];
+    return {
+      mesh: mesh,
+      add: function (p) {
+        p.t = -(p.delay || 0);
+        p.seed = Math.random() * 20;
+        live.push(p);
+        if (live.length > PUFFS) live.shift();
+      },
+      step: function (dt) {
+        var n = 0;
+        live = live.filter(function (p) { return (p.t += dt) < p.life; });
+        live.forEach(function (p) {
+          if (p.t < 0) return;
+          var k = p.t / p.life, slow = (1 - Math.exp(-p.drag * p.t)) / p.drag;
+          at.setXYZ(n, p.x + p.vx * slow, p.y + p.vy * slow + (p.lift || 0) * p.t, p.z + p.vz * slow);
+          var c = p.colour, to = p.to || c, mix = Math.min(1, k * 2);
+          look.setXYZW(n, c[0] + (to[0] - c[0]) * mix, c[1] + (to[1] - c[1]) * mix, c[2] + (to[2] - c[2]) * mix,
+            p.alpha * Math.min(1, p.t / (p.rise || 0.04)) * (1 - k * k));
+          shape.setXYZ(n, p.size * (1 + (p.grow || 0) * Math.sqrt(k)), p.seed, p.flat ? 1 : 0);
+          n++;
+        });
+        geo.instanceCount = n;
+        mesh.visible = n > 0;
+        at.needsUpdate = look.needsUpdate = shape.needsUpdate = true;
+      },
+      clear: function () { live = []; geo.instanceCount = 0; mesh.visible = false; }
+    };
+  }
+
+  /* Lumps of the road and whatever stood there, thrown up to fall back. */
+  function lumps() {
+    var mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.6, 0.8),
+      new THREE.MeshLambertMaterial(), LUMPS);
+    mesh.name = 'blast-lumps';
+    mesh.frustumCulled = false;
+    mesh.userData.weaponEffect = true;
+    mesh.raycast = function () {};
+    mesh.count = 0;
+    var live = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    var s = new THREE.Vector3(), v = new THREE.Vector3();
+    /* brick, timber, plaster, tarmac, slate */
+    var stuff = [0x9a5138, 0xa8865c, 0xc9c2b2, 0x3f3b37, 0x5d646c].map(function (c) {
+      return new THREE.Color(c);
+    });
+    return {
+      mesh: mesh,
+      add: function (p) {
+        p.t = 0;
+        p.colour = stuff[Math.floor(Math.random() * stuff.length)];
+        /* splinters, slabs and chunks */
+        p.shape = [0.6 + Math.random() * 1.6, 0.4 + Math.random() * 0.8, 0.5 + Math.random() * 0.8];
+        live.push(p);
+        if (live.length > LUMPS) live.shift();
+      },
+      step: function (dt) {
+        live = live.filter(function (p) { return (p.t += dt) < 9; });
+        live.forEach(function (p, n) {
+          if (!p.rest) {
+            p.vy -= 9.8 * dt;
+            p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+            p.turn += p.spin * dt;
+            var floor = RC.car.groundHeight(p.x, p.z) + p.size * 0.3;
+            if (p.y < floor && p.vy < 0) {
+              p.y = floor;
+              p.vy *= -0.28; p.vx *= 0.55; p.vz *= 0.55; p.spin *= 0.5;
+              p.rest = p.vy < 0.7;
+            }
+          }
+          q.setFromEuler(e.set(p.rest ? 0 : p.turn, p.turn * 0.7, 0));
+          s.fromArray(p.shape).multiplyScalar(p.size * Math.min(1, (9 - p.t) / 1.5));
+          mesh.setColorAt(n, p.colour);
+          mesh.setMatrixAt(n, m.compose(v.set(p.x, p.y, p.z), q, s));
+        });
+        mesh.count = live.length;
+        mesh.visible = live.length > 0;
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      },
+      clear: function () { live = []; mesh.count = 0; mesh.visible = false; }
+    };
+  }
+
+  function build() {
+    if (built) return built;
+    built = { smoke: puffs(false, 3), fire: puffs(true, 4), lumps: lumps(), scorches: [] };
+    RC.core.scene.add(built.smoke.mesh, built.fire.mesh, built.lumps.mesh);
+    return built;
+  }
+
+  function scorch(x, z, size) {
+    if (!RC.scorchMark) return;
+    var list = build().scorches, mesh;
+    if (list.length >= SCORCHES) mesh = list.shift();
+    else {
+      mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
+        map: RC.scorchMark.texture(), transparent: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.name = 'blast-scorch';
+      mesh.userData.weaponEffect = true;
+      mesh.raycast = function () {};
+      RC.core.scene.add(mesh);
+    }
+    mesh.position.set(x, RC.car.groundHeight(x, z) + 0.04, z);
+    mesh.scale.set(size, size, 1);
+    list.push(mesh);
+  }
+
+  function between(a, b) { return a + Math.random() * (b - a); }
+
+  function show(at, kind, own) {
+    var b = build(), size = kind.size, ground = RC.car.groundHeight(at.x, at.z);
+    var wide = Math.pow(size, 0.8), i, a, speed;
+    function puff(batch, o) {
+      o.x = o.x === undefined ? at.x : o.x;
+      o.y = o.y === undefined ? at.y : o.y;
+      o.z = o.z === undefined ? at.z : o.z;
+      o.vx = o.vx || 0; o.vy = o.vy || 0; o.vz = o.vz || 0;
+      o.drag = o.drag || 2;
+      batch.add(o);
+    }
+    /* the flash, and the light it throws on the ground */
+    if (!own) {
+      puff(b.fire, { colour: [1, 0.94, 0.75], alpha: 1, size: 3.5 * wide, grow: 1.2, life: 0.18 });
+    }
+    puff(b.fire, { colour: [1, 0.55, 0.2], alpha: 0.55, size: 9 * wide, grow: 0.3, life: 0.45,
+      y: ground + 0.08, flat: true });
+    /* dust running out along the ground */
+    for (i = 0; i < 22; i++) {
+      a = i / 22 * 6.283 + Math.random() * 0.2;
+      speed = between(0.7, 1) * kind.radius * 1.7;
+      puff(b.smoke, { colour: [0.55, 0.49, 0.41], alpha: 0.6, size: between(1, 1.7) * wide, grow: 2,
+        life: between(1.6, 2.6) * Math.sqrt(size), y: ground + 0.4 * wide, drag: 2,
+        vx: Math.cos(a) * speed, vz: Math.sin(a) * speed, lift: 0.25 });
+    }
+    /* the column of smoke, black at the foot of it and greying as it climbs */
+    var puffed = Math.min(60, Math.round(14 + size * 7));
+    for (i = 0; i < puffed; i++) {
+      var up = i / puffed;
+      puff(b.smoke, { colour: [0.09, 0.08, 0.07], to: [0.36, 0.34, 0.32], alpha: 0.72,
+        size: between(1.1, 2) * wide * (1 + (size > 3 ? up * up * 2 : 0)), grow: 1.6,
+        life: between(3, 5) * Math.sqrt(size), delay: up * 0.7 * Math.sqrt(size), rise: 0.25,
+        x: at.x + between(-0.8, 0.8) * wide, z: at.z + between(-0.8, 0.8) * wide,
+        vy: between(1.5, 3) * wide * (0.5 + up), vx: between(-0.7, 0.7) * wide, vz: between(-0.7, 0.7) * wide,
+        lift: 0.5, drag: 0.8 });
+    }
+    for (i = 0; i < Math.min(70, 18 + size * 8); i++) {
+      a = Math.random() * 6.283;
+      speed = between(2, 8) * Math.sqrt(size);
+      b.lumps.add({ x: at.x, y: ground + 0.3, z: at.z, vx: Math.cos(a) * speed, vz: Math.sin(a) * speed,
+        vy: between(3, 10) * Math.sqrt(size), size: between(0.08, 0.3), turn: a, spin: between(-12, 12) });
+    }
+    /* the fireball, over the foot of the smoke: thick flame that turns to
+       soot as it swells, with a glow inside */
+    for (i = 0; !own && i < 14 + size * 4; i++) {
+      a = Math.random() * 6.283;
+      speed = between(0.5, 3.5) * wide;
+      var life = between(0.6, 1.3) * Math.sqrt(size);
+      var burst = { size: between(0.8, 1.7) * wide, grow: 1.3, life: life,
+        x: at.x + between(-0.7, 0.7) * wide, z: at.z + between(-0.7, 0.7) * wide,
+        vx: Math.cos(a) * speed, vz: Math.sin(a) * speed, vy: between(0.8, 4.5) * wide };
+      puff(b.smoke, Object.assign({ colour: i % 3 ? [1, 0.45, 0.05] : [1, 0.8, 0.3],
+        to: [0.13, 0.08, 0.05], alpha: 0.95 }, burst));
+      if (i % 3 === 0) puff(b.fire, Object.assign({}, burst, { colour: [1, 0.6, 0.15],
+        to: [0.5, 0.1, 0], alpha: 0.6, life: life * 0.6 }));
+    }
+    scorch(at.x, at.z, 4.5 * wide);
+  }
+
+  /* How far the one who listens and watches is. */
+  function away(at) {
+    var ps = RC.player && RC.player.state;
+    var p = ps && ps.mode === 'foot' && ps.pos ? ps.pos : RC.car.state.pos;
+    return Math.hypot(p.x - at.x, p.z - at.z);
+  }
+
+  function sensed(at, kind, own) {
+    var d = away(at);
+    /* a burning car sounds its own explosion */
+    if (!own && RC.audio && RC.audio.explosion) RC.audio.explosion(d, kind.size);
+    var reach = kind.radius * 5;
+    if (d < reach && RC.camera.shake) {
+      RC.camera.shake(Math.min(1, Math.sqrt(kind.size) * 0.6) * Math.pow(1 - d / reach, 2));
+    }
+  }
+
+  /* ---- what it does ---- */
+
+  /* The police hear of the player's blast once, however far it runs on. */
+  function attribute(chain, at, harmed) {
+    if (chain.owner !== 'player' || chain.told || !RC.police) return;
+    if (harmed.length) {
+      chain.told = true;
+      var worst = harmed.filter(function (w) {
+        return w.root.userData.victimType === 'officer';
+      })[0] || harmed[0];
+      RC.pedestrians.reportHarm(worst);
+    } else if (!chain.heard) {
+      chain.heard = true;
+      RC.police.report('shooting', { x: at.x, z: at.z, policeNear: false });
+    }
+  }
+
+  /* The ring of the blast from inner to outer m. */
+  function harm(e, inner, outer) {
+    var at = e.at, kind = e.kind;
+    function reached(p) {
+      var d = Math.hypot(p.x - at.x, p.z - at.z);
+      return d >= inner && d < outer && clear(at, p);
+    }
+    var harmed = [];
+    if (RC.pedestrians && RC.pedestrians.blast) {
+      harmed = RC.pedestrians.blast(at.x, at.z, outer, reached) || [];
+    }
+    attribute(e.chain, at, harmed);
+    if (RC.car.blast) {
+      RC.car.blast(at.x, at.z, kind.radius, outer, kind.cars, kind.push, e.source, e.chain, reached);
+    }
+    var ps = RC.player && RC.player.state;
+    if (ps && RC.weapons && RC.weapons.playerBlastHarm) {
+      var p = ps.mode === 'foot' && ps.pos ? ps.pos : RC.car.state.pos;
+      if (reached(p)) RC.weapons.playerBlastHarm(Math.hypot(p.x - at.x, p.z - at.z), at, kind.radius);
+    }
+    if (RC.buildingDamage && RC.buildingDamage.blast) {
+      RC.buildingDamage.blast(at, outer, kind.joules * outer / kind.radius, function (body, near) {
+        var d = Math.hypot(near.x - at.x, near.z - at.z);
+        return d >= inner && clear(at, near, body);
+      });
+    }
+  }
+
+  function detonate(point, opts) {
+    opts = opts || {};
+    var kind = KINDS[opts.kind] || KINDS.car;
+    var at = new THREE.Vector3(point.x, point.y, point.z);
+    if (!(point.y > -1e9)) at.y = RC.car.groundHeight(at.x, at.z);
+    at.y = Math.max(at.y, RC.car.groundHeight(at.x, at.z) + 0.8);
+    var chain = opts.chain || { owner: opts.owner || null };
+    var own = !!opts.source;
+    show(at, kind, own);
+    sensed(at, kind, own);
+    var stages = kind.stages || [[0, kind.radius]], inner = 0;
+    stages.forEach(function (stage) {
+      pending.push({ at: at, kind: kind, chain: chain, source: opts.source || null,
+        inner: inner, outer: stage[1], wait: stage[0] });
+      inner = stage[1];
+    });
+    while (pending.length > MAX_PENDING) pending.shift();
+    return chain;
+  }
+
+  function update(dt) {
+    if (!built) return;
+    /* one a frame: harm is the slow part */
+    pending.forEach(function (e) { e.wait -= dt; });
+    var next = pending.findIndex(function (e) { return e.wait <= 0; });
+    if (next >= 0) {
+      var e = pending.splice(next, 1)[0];
+      if (e.inner) {                       /* the further rings are seen arriving */
+        for (var i = 0; i < 18; i++) {
+          var a = i / 18 * 6.283, x = e.at.x + Math.cos(a) * e.outer * 0.8, z = e.at.z + Math.sin(a) * e.outer * 0.8;
+          built.smoke.add({ x: x, y: RC.car.groundHeight(x, z) + 1.5, z: z, vx: Math.cos(a) * 9, vy: 0,
+            vz: Math.sin(a) * 9, drag: 1, colour: [0.55, 0.49, 0.41], alpha: 0.6, size: e.outer * 0.16,
+            grow: 1.5, life: 3.5, lift: 0.7, rise: 0.3 });
+        }
+        sensed(e.at, e.kind, true);
+      }
+      harm(e, e.inner, e.outer);
+    }
+    built.smoke.step(dt);
+    built.fire.step(dt);
+    built.lumps.step(dt);
+  }
+
+  function reset() {
+    pending = [];
+    walls = null;
+    if (!built) return;
+    built.smoke.clear();
+    built.fire.clear();
+    built.lumps.clear();
+    built.scorches.forEach(function (m) {
+      RC.core.scene.remove(m);
+      m.geometry.dispose();
+      m.material.dispose();
+    });
+    built.scorches = [];
+  }
+
+  return { detonate: detonate, clear: clear, update: update, reset: reset };
+})();
