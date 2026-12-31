@@ -204,6 +204,21 @@ RC.models.characters = (function () {
       THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D( map, vMapUv, -2.0 )'));
   }
 
+  /* The green ground bounce overpowers the cream under a raised arm.
+     Keep the cloth's shading and the direct sunlight, limiting only excess
+     green in the indirect light at the sleeve atlas sample. */
+  function jacketMap(shader) {
+    crispMap(shader);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>',
+      '#include <lights_fragment_end>\n' +
+      '#ifdef USE_MAP\n' +
+      'if (distance(vMapUv, vec2(0.16599, 0.90253)) < 0.0001) {\n' +
+      '  vec3 bounce = reflectedLight.indirectDiffuse;\n' +
+      '  float green = max(0.0, bounce.g - max(bounce.r, bounce.b));\n' +
+      '  reflectedLight.indirectDiffuse += green * vec3(0.74, -0.32, 0.56);\n' +
+      '}\n#endif\n');
+  }
+
   function crisp(group) {
     group.traverse(function (object) {
       if (object.isMesh && object.material) object.material.onBeforeCompile = crispMap;
@@ -404,7 +419,7 @@ RC.models.characters = (function () {
      the arm or wholly to the trunk, so a punching arm folded the uniform
      shirt into the flank. Even the shares out over the surface there,
      corners at the same place counting as one. */
-  function easeShoulders(geo, body, shares, passes, sleeve) {
+  function easeShoulders(geo, body, shares, passes) {
     var pos = geo.getAttribute('position'), ix = geo.getIndex().array;
     var same = {}, weld = [], near = [], sum = [], n = [], value = [], i, t, k;
     for (i = 0; i < pos.count; i++) {
@@ -415,13 +430,6 @@ RC.models.characters = (function () {
         var arm = pos.getX(i) < 0 ? body.left : body.right, pit = arm[arm.length - 1];
         near.push(pos.getY(i) > pit.y - 0.14 && pos.getY(i) < arm.shoulder.y + 0.1 &&
           Math.abs(Math.abs(pos.getX(i)) - arm.shoulder.x) < 0.11);
-      }
-      /* sleeve cloth goes wholly with the arm, and what is eased around
-         it stretches from there, as from a sewn seam */
-      var side = pos.getX(i) < 0 ? body.left : body.right;
-      if (sleeve && sleeve[i] && pos.getY(i) > side.elbowY && pos.getY(i) < side.shoulder.y - 0.04) {
-        value[same[key]] = 1;
-        near[same[key]] = false;
       }
       weld.push(same[key]);
     }
@@ -439,28 +447,102 @@ RC.models.characters = (function () {
     for (i = 0; i < pos.count; i++) shares[i] = value[weld[i]];
   }
 
-  /* The player's sleeves are cream on a red jacket: which corners are
-     sleeve, read from the paint. Null while the paint is not there yet. */
-  function sleeveCorners(pos, uv, material) {
-    var image = material && material.map && material.map.image;
-    if (!uv || !image || !image.width) return null;
-    var canvas = document.createElement('canvas');
-    canvas.width = image.width;
-    canvas.height = image.height;
-    var context = canvas.getContext('2d');
-    context.drawImage(image, 0, 0);
-    var paint = context.getImageData(0, 0, canvas.width, canvas.height).data;
-    var sleeve = new Uint8Array(pos.count);
-    for (var i = 0; i < pos.count; i++) {
-      var u = uv.getX(i) - Math.floor(uv.getX(i)), v = uv.getY(i) - Math.floor(uv.getY(i));
-      if (material.map.flipY) v = 1 - v;
-      var k = 4 * (Math.floor(v * (canvas.height - 1)) * canvas.width + Math.floor(u * (canvas.width - 1)));
-      if (!paint[k + 3]) return null;
-      var r = paint[k], g = paint[k + 1], b = paint[k + 2];
-      /* nearer the middle the same cream is shirt and pocket trim */
-      sleeve[i] = r > 170 && g > 160 && b > 140 && r - b < 60 && Math.abs(pos.getX(i)) > 0.2 ? 1 : 0;
+  /* The driver asset joins the arms to the jacket almost to the cuffs.
+     Cut back to the side panels, keeping the original trim, wrists and hands.
+     Dimensions in metres in the packed driver's bind pose. */
+  function jacket(geo, body) {
+    var pos = geo.attributes.position, uv = geo.attributes.uv;
+    var points = Array.from(pos.array), paint = Array.from(uv.array);
+    var index = geo.index.array, faces = [], shares = Array.from(body.onArm);
+    var distance = new Float32Array(pos.count);
+    function vertex(x, y, z, u, v, arm) {
+      points.push(x, y, z);
+      paint.push(u, v);
+      return shares.push(arm) - 1;
     }
-    return sleeve;
+    for (var i = 0; i < pos.count; i++) {
+      var y = pos.getY(i);
+      var width = 0.169 + 0.036 * smoothstep(0.22, 0.105, y) - 0.017 * smoothstep(0.49, 0.58, y);
+      distance[i] = y < 0 ? -1 : body.onArm[i] ? y - 0.067 : Math.abs(pos.getX(i)) - width;
+    }
+    /* Close each side against a slightly crowned panel. Sample solid red
+       and cream inside the driver's atlas, away from its UV boundaries. */
+    var hubs = [-1, 1].map(function (side) {
+      return vertex(side * 0.187, 0.36, 0.04, 0.68116, 0.95999, 0);
+    });
+    for (var t = 0; t < index.length; t += 3) {
+      var polygon = [], start = null, end = null;
+      for (var k = 0; k < 3; k++) {
+        var a = index[t + k], b = index[t + (k + 1) % 3];
+        if (distance[a] <= 0) polygon.push(a);
+        if ((distance[a] <= 0) === (distance[b] <= 0)) continue;
+        var f = distance[a] / (distance[a] - distance[b]);
+        var x = pos.getX(a) + f * (pos.getX(b) - pos.getX(a));
+        var h = pos.getY(a) + f * (pos.getY(b) - pos.getY(a));
+        var z = pos.getZ(a) + f * (pos.getZ(b) - pos.getZ(a));
+        var cuff = h < 0.09;
+        /* Roll the cut edge inside the shoulder cap. */
+        h -= 0.014 * smoothstep(0.51, 0.59, h);
+        polygon.push(vertex(x, h, z, uv.getX(a) + f * (uv.getX(b) - uv.getX(a)),
+          uv.getY(a) + f * (uv.getY(b) - uv.getY(a)), cuff ? 1 : 0));
+        if (!cuff) {
+          var seam = vertex(x, h, z, 0.68116, 0.95999, 0);
+          if (distance[a] <= 0) start = seam;
+          else end = seam;
+        }
+      }
+      for (var j = 2; j < polygon.length; j++) faces.push(polygon[0], polygon[j - 1], polygon[j]);
+      if (start && end) faces.push(end, start, hubs[points[start * 3] > 0 ? 1 : 0]);
+    }
+
+    /* Cross sections from tucked cuff through forearm and elbow to the
+       shoulder cap. Each row is height, centre x/z and radii in mm. */
+    var rows = [
+      [30,271,2,39,42], [42,272,2,54,56], [55,273,2,57,60], [70,273,4,57,60],
+      [95,270,12,55,58], [142,264,23,56,59], [184,258,31,56,58],
+      [202,256,35,57,59], [218,254,38,56,60], [234,252,40,56,61],
+      [250,250,42,56,60], [266,248,41,56,60], [285,246,44,57,62],
+      [335,240,43,61,68], [395,233,44,65,76], [455,226,46,72,82],
+      [498,220,52,74,84], [533,215,52,70,78], [558,209,52,60,67],
+      [581,199,52,42,49], [587,181,52,22,26], [582,158,52,12,15]
+    ];
+    [-1, 1].forEach(function (side) {
+      var base = shares.length, count = 20;
+      rows.forEach(function (row, r) {
+        for (var n = 0; n < count; n++) {
+          var angle = 2 * Math.PI * n / count;
+          var out = (row[1] + row[3] * Math.cos(angle)) / 1000;
+          var height = row[0] / 1000 - 0.34 * (out - 0.195) * smoothstep(410, 570, row[0]);
+          var depth = (row[2] + row[4] * Math.sin(angle)) / 1000;
+          /* The back of the cap stays with the jacket longer than the
+             front when the arm swings forward. */
+          var cap = smoothstep(0.305, 0.19, out - (depth - 0.05) * 0.55);
+          var held = 1 - smoothstep(0.39, 0.555, height) * cap;
+          var v = vertex(side * out, height, depth, 0.16599, 0.90253, held);
+          if (!r) continue;
+          var next = base + r * count + (n + 1) % count;
+          if (side > 0) faces.push(v - count, v, next, v - count, next, next - count);
+          else faces.push(v - count, next, v, v - count, next - count, next);
+        }
+      });
+      var tip = vertex(side * 0.15, 0.59, 0.052, 0.16599, 0.90253, 0);
+      var last = tip - count;
+      for (var n = 0; n < count; n++) {
+        var next = last + (n + 1) % count;
+        if (side > 0) faces.push(last + n, tip, next);
+        else faces.push(last + n, next, tip);
+      }
+    });
+    geo.setIndex(faces);
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(paint, 2));
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    var original = geo.attributes.normal;
+    geo.deleteAttribute('normal');
+    geo.computeVertexNormals();
+    geo.attributes.normal.array.set(original.array);
+    return shares;
   }
 
   /* A corner shared between upper arm and forearm is drawn in towards the
@@ -470,19 +552,17 @@ RC.models.characters = (function () {
   function elbowFill(rest, body, side) {
     var arm = side ? body.right : body.left, ez = at(arm, arm.elbowY, 'z');
     var upper = 3 + side, fore = 7 + side, fill = new Float32Array(rest.count * 3);
-    /* by the weights he wears while it is bent */
-    var held = body.sewn || { index: body.skinIndex, weight: body.skinWeight };
     for (var i = 0; i < rest.count; i++) {
       var u = 0, f = 0;
       for (var k = 4 * i; k < 4 * i + 4; k++) {
-        if (held.index[k] === upper) u += held.weight[k];
-        if (held.index[k] === fore) f += held.weight[k];
+        if (body.skinIndex[k] === upper) u += body.skinWeight[k];
+        if (body.skinIndex[k] === fore) f += body.skinWeight[k];
       }
       if (u + f < 0.9) continue;
       var t = f / (u + f);
       /* cos 2.1, the fold on guard, is -0.5 */
       var left = Math.sqrt((1 - t) * (1 - t) + t * t - (1 - t) * t);
-      fill[3 * i + 2] = (rest.getZ(i) - ez) * (Math.min(1.7, 1 / left) - 1);
+      fill[3 * i + 2] = (rest.getZ(i) - ez) * (Math.min(1.52, 1 / left) - 1);
     }
     return fill;
   }
@@ -522,20 +602,6 @@ RC.models.characters = (function () {
         mapped.sw[free] = w * foot;
         mapped.sw[k] = w * (1 - foot);
       } else if (foot > 0.5) mapped.si[k] = bone + 4;
-    }
-  }
-
-  /* The jacket and sleeves share a strip of cloth down to the elbows.
-     Bind the driver with this strip tucked into the armpit, but let it
-     hang at its original length when the arm comes down. */
-  function tuckSleeves(geo) {
-    var pos = geo.attributes.position;
-    for (var i = 0; i < pos.count; i++) {
-      var x = Math.abs(pos.getX(i)), y = pos.getY(i), z = pos.getZ(i);
-      if (y < 0.10 || y >= 0.48) continue;
-      var tuck = smoothstep(0.065, 0.018, Math.abs(x - 0.20)) *
-        smoothstep(0.10, 0.14, y) * smoothstep(0.145, 0.095, Math.abs(z - 0.02));
-      pos.setY(i, y + (0.48 - y) * tuck * 0.96);
     }
   }
 
@@ -777,51 +843,24 @@ RC.models.characters = (function () {
    * mesh, and rig holds the bones and palmR, the middle of the right palm
    * as seen from the right shoulder. */
   function skin(src, name) {
-    var geo = src.geometry.clone();
-    var key = name + ':' + geo.getAttribute('position').count;
+    var key = name + ':' + src.geometry.getAttribute('position').count;
     var body = bodies[key];
+    var geo = (body && body.jacket || src.geometry).clone();
     if (!body) {
       body = measure(geo);
       if (!body) return null;
-      if (name === 'driver') tuckSleeves(geo);
-      var shares = armShares(geo.getAttribute('position'), body);
+      var shares = name === 'driver' ? jacket(geo, body) : armShares(geo.getAttribute('position'), body);
       if (name === 'pedestrian-officer') easeShoulders(geo, body, shares, 12);
-      /* the player's sleeves are another colour than his jacket, so a ragged
-         edge shows: even it out further. With the elbows bent, as on guard,
-         the sleeves hold together better sewn wholly to the arms; a straight
-         arm would tear that seam, so he carries both */
-      var sleeve = null;
-      if (name === 'driver') {
-        /* his jacket turns the elbow over a longer stretch than a shirt, or
-           the cloth creases to a ragged point */
-        body.bend = 0.12;
-        sleeve = sleeveCorners(src.geometry.getAttribute('position'), geo.getAttribute('uv'),
-          Array.isArray(src.material) ? src.material[0] : src.material);
-        if (sleeve) {
-          var sewn = shares.slice();
-          easeShoulders(geo, body, sewn, 60, sleeve);
-          weigh(geo, body, sewn);
-          body.sewn = { index: body.skinIndex, weight: body.skinWeight };
-        }
-        easeShoulders(geo, body, shares, 60);
-      }
+      if (name === 'driver') body.bend = 0.095;
       weigh(geo, body, shares);
-      /* measure him again next time if his paint was still loading */
-      if (name !== 'driver' || sleeve) bodies[key] = body;
-    } else if (name === 'driver') tuckSleeves(geo);
-    if (name === 'driver') {
-      var rest = src.geometry.attributes.position, tucked = geo.attributes.position;
-      var lifts = [new Float32Array(rest.count * 3), new Float32Array(rest.count * 3)];
-      for (var i = 0; i < rest.count; i++) {
-        lifts[rest.getX(i) < 0 ? 0 : 1][3 * i + 1] = tucked.getY(i) - rest.getY(i);
-        tucked.setY(i, rest.getY(i));
+      if (name === 'driver') {
+        geo.morphTargetsRelative = true;
+        geo.morphAttributes.position = [0, 1].map(function (side) {
+          return new THREE.BufferAttribute(elbowFill(geo.attributes.position, body, side), 3);
+        });
+        body.jacket = geo.clone();
       }
-      geo.morphTargetsRelative = true;
-      /* and two that hold each elbow round as it folds */
-      lifts.push(elbowFill(rest, body, 0), elbowFill(rest, body, 1));
-      geo.morphAttributes.position = lifts.map(function (lift) {
-        return new THREE.BufferAttribute(lift, 3);
-      });
+      bodies[key] = body;
     }
     function bone(boneName, x, y, z, parent) {
       var b = new THREE.Bone();
@@ -854,40 +893,13 @@ RC.models.characters = (function () {
     geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(body.skinWeight, 4));
     var skinned = new THREE.SkinnedMesh(geo, Array.isArray(src.material) ? src.material[0] : src.material);
     if (name === 'driver') {
-      /* The shoulder's local down axis follows the upper arm. Measure
-         its lift independently of torso lean, elbow bend and wrist pose. */
-      function liftOf(arm) {
-        var q = arm.quaternion;
-        return smoothstep(0.03, 0.26, 2 * (q.x * q.x + q.z * q.z));
-      }
-      var bent = [false, false];
-      /* one side's corners take the other set of weights as its elbow folds */
-      function sew(side, elbow) {
-        var fold = Math.abs(elbow.quaternion.w) < 0.77; /* past 80 degrees */
-        if (!body.sewn || fold === bent[side]) return;
-        bent[side] = fold;
-        var from = fold ? body.sewn : { index: body.skinIndex, weight: body.skinWeight };
-        var at = geo.attributes.position, index = geo.attributes.skinIndex, weight = geo.attributes.skinWeight;
-        for (var i = 0; i < at.count; i++) {
-          if ((at.getX(i) < 0 ? 0 : 1) !== side) continue;
-          for (var k = 4 * i; k < 4 * i + 4; k++) {
-            index.array[k] = from.index[k];
-            weight.array[k] = from.weight[k];
-          }
-        }
-        index.needsUpdate = weight.needsUpdate = true;
-      }
       function foldOf(elbow) {
         var angle = 2 * Math.acos(Math.min(1, Math.abs(elbow.quaternion.w)));
         return smoothstep(0.6, 2.1, angle);
       }
       skinned.onBeforeRender = function () {
-        skinned.morphTargetInfluences[2] = foldOf(elbowL);
-        skinned.morphTargetInfluences[3] = foldOf(elbowR);
-        skinned.morphTargetInfluences[0] = liftOf(armL);
-        skinned.morphTargetInfluences[1] = liftOf(armR);
-        sew(0, elbowL);
-        sew(1, elbowR);
+        skinned.morphTargetInfluences[0] = foldOf(elbowL);
+        skinned.morphTargetInfluences[1] = foldOf(elbowR);
       };
     }
     var pivot = new THREE.Group();
@@ -895,6 +907,10 @@ RC.models.characters = (function () {
     pivot.updateMatrixWorld(true);
     skinned.bind(new THREE.Skeleton([spine, legL, legR, armL, armR, kneeL, kneeR, elbowL, elbowR, footL, footR]));
     var hands = handPoses(skinned, body, name, elbowL, elbowR);
+    if (name === 'driver') {
+      skinned.material.onBeforeCompile = jacketMap;
+      skinned.material.customProgramCacheKey = function () { return 'driver-jacket:' + this.onBeforeCompile; };
+    }
     var right = body.right, box = geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox);
     return {
       pivot: pivot, skinned: skinned, minY: body.minY,
