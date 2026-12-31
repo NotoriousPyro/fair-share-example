@@ -30,6 +30,19 @@ function assets(root = game) {
     .map(name => [name, path.join(root, name)]));
 }
 
+/* A plain checkout leaves js/build.js unfilled; the program gets the commit it
+   was packed from, as a published copy does. A downloaded zip has it already. */
+function stamp(files, folder) {
+  let commit;
+  try {
+    commit = execFileSync('git', ['log', '-1', '--format=%h'], { cwd: game, encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch { return files; }
+  const file = path.join(folder, 'build.js');
+  fs.writeFileSync(file, fs.readFileSync(files['js/build.js'], 'utf8').split('$Format:%h$').join(commit));
+  return { ...files, 'js/build.js': file };
+}
+
 /* a packaged program has only one script, so the modules go into one */
 function bundle() {
   const parts = MODULES.map(name => `modules['./${name}.js'] = (module, require) => {\n` +
@@ -44,15 +57,9 @@ function load(id) {
 }
 ${parts.join('\n')}
 const sea = real('node:sea');
-try {
-  load('./host.js').main(name => {
-    try { return Buffer.from(sea.getRawAsset(name)); } catch { return null; }
-  });
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
-  setTimeout(() => {}, 30000);   /* a window opened by a double click stays readable */
-}
+load('./host.js').start(name => {
+  try { return Buffer.from(sea.getRawAsset(name)); } catch { return null; }
+});
 `;
 }
 
@@ -90,11 +97,12 @@ async function build(targets) {
   const builder = await node(here, sums);
   const main = path.join(cache, 'main.js');
   fs.writeFileSync(main, bundle());
+  const files = stamp(assets(), cache);
   for (const target of targets) {
     const output = path.join(dist, 'real-car-host-' + target + (target.startsWith('win') ? '.exe' : ''));
     const config = path.join(cache, 'sea-' + target + '.json');
     fs.writeFileSync(config, JSON.stringify({ main, output, executable: await node(target, sums),
-      assets: assets(), disableExperimentalSEAWarning: true, useCodeCache: false, useSnapshot: false }));
+      assets: files, disableExperimentalSEAWarning: true, useCodeCache: false, useSnapshot: false }));
     execFileSync(builder, ['--build-sea', config], { stdio: 'inherit' });
     fs.chmodSync(output, 0o755);
     if (target.startsWith('darwin')) {
@@ -105,7 +113,7 @@ async function build(targets) {
   }
 }
 
-module.exports = { assets, bundle, TARGETS };
+module.exports = { assets, stamp, bundle, TARGETS };
 if (require.main === module) {
   build(process.argv.length > 2 ? process.argv.slice(2) : TARGETS).catch(error => {
     console.error(error.message);

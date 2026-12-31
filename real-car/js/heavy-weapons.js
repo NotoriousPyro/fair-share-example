@@ -77,7 +77,8 @@ RC.launcherGuide = (function () {
     show(busy || used ? '' : hint({
       near: Math.hypot(at.x - stand.position.x, (at.y || 0) - stand.position.y,
         at.z - stand.position.z),
-      carried: carried, held: held, foot: foot, since: since, passenger: p.mode === 'passenger',
+      carried: carried, held: held || p.mode === 'bail', foot: foot, since: since,
+      passenger: p.mode === 'passenger',
       tank: p.mode === 'tank',
       touch: RC.player.touch() && !document.body.classList.contains('keys-play'),
       enterKey: RC.data.inputMap.keys.enterExit[0].replace('Key', '')
