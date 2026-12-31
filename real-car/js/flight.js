@@ -6,7 +6,7 @@
  *
  * On foot, walk to the marked door and press E (or tap the button). Aboard,
  * one set of controls serves both: W/S power or forward and back, A/D turn,
- * Space up, Shift down, C view, E step out once it stands still.
+ * Space up, Shift down, Z view, E step out once it stands still.
  * The plane needs a take-off run and speed to stay up; the helicopter lifts
  * straight and hovers when left alone. A hard or crooked landing, or a
  * building or tree in the way, wrecks it; it is back on its stand shortly.
