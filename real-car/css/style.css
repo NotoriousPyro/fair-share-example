@@ -33,7 +33,9 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 }
 .speedo {
   width: 138px;
-  height: 108px;
+  height: 138px;
+  flex: none;
+  text-shadow: none;
   overflow: visible;
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.8));
 }
@@ -53,8 +55,21 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   stroke: rgba(4, 10, 16, 0.85);
   stroke-width: 2.5px;
 }
-.speedo-needle { stroke: #ffd54a; stroke-width: 3; stroke-linecap: round; }
-.speedo-hub { fill: #ffd54a; }
+.speedo-face { fill: rgba(4, 15, 26, 0.94); stroke: #88afc4; stroke-width: 2; }
+.speedo.compact .speedo-face { r: 51px; }
+.speedo.compact .speedo-scale, .speedo.in-cluster { display: none; }
+.speedo.compact { width: 100px; height: 100px; }
+.speedo:not(.compact) .speed { transform: translateY(5px); }
+.speedo:not(.compact) .unit { transform: translateY(10px); }
+.speedo:not(.compact) .gear-main { transform: translateY(18px); }
+.speedo .speed, .speedo .gear { text-shadow: 0 0 5px #52cfff; }
+.speedo .speed, .speedo .unit, .speedo .gear-main {
+  fill: white; text-anchor: middle; dominant-baseline: central;
+}
+.speedo .speed { font-size: 38px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.speedo .unit { font-size: 14px; fill: #c3eaff; }
+.speedo .gear-label { font-size: 12px; fill: #c3eaff; letter-spacing: 1px; }
+.speedo .gear { font-size: 19px; font-weight: 700; }
 /* Keep white lane markings from washing out the numbers without
    changing the measured dash size or moving the phone controls. */
 .readout {
@@ -67,16 +82,6 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   box-shadow: 0 0 0 4px var(--readout-bg);
   border-radius: 5px;
 }
-.speed-box { display: flex; align-items: baseline; gap: 5px; }
-.speed {
-  font-size: 32px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  min-width: 62px;
-  text-align: right;
-  line-height: 1;
-}
-.unit { font-size: 12px; opacity: 0.75; }
 .gear-box { display: flex; align-items: baseline; gap: 6px; }
 .gear-label {
   font-size: 11px;
@@ -400,13 +405,11 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 }
 @media (max-width: 760px), (pointer: coarse) {
   .dash { left: 8px; bottom: calc(22% + 12px); gap: 6px; max-width: calc(100vw - 126px); }
-  .speedo { width: 92px; height: 76px; }
+  .speedo { width: 92px; height: 92px; }
   @media (min-width: 720px) and (orientation: landscape) {
-    .speedo { width: 138px; height: 108px; }
+    .speedo { width: 138px; height: 138px; }
   }
   .readout { min-width: 58px; gap: 4px; }
-  .speed { font-size: 24px; min-width: 44px; }
-  .unit { font-size: 10px; }
   .gear-label { font-size: 9px; }
   .gear { font-size: 18px; }
   /* Phone cockpit view only: the DOM dash lives in the sky strip between
@@ -416,11 +419,8 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
      the dial and readout tighten up in this view only. Chase view,
      landscape and desktop keep their sizes. */
   body.cockpit-view .dash { gap: 4px; padding: 4px 6px; }
-  body.cockpit-view .speedo { width: 60px; height: 50px; }
+  body.cockpit-view .speedo { width: 68px; height: 68px; }
   body.cockpit-view .readout { min-width: 0; gap: 2px; }
-  body.cockpit-view .speed-box { gap: 3px; }
-  body.cockpit-view .speed { font-size: 19px; min-width: 34px; }
-  body.cockpit-view .unit { font-size: 9px; }
   body.cockpit-view .gear-box { gap: 4px; }
   body.cockpit-view .gear-label { font-size: 8px; }
   body.cockpit-view .gear { font-size: 15px; min-width: 16px; }
@@ -571,7 +571,6 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   /* compact readout: the four rows (speed, gear, ammo, cash) must stay
      clear of the Buy button above them on a 320px-high screen */
   .readout { gap: 2px; box-shadow: 0 0 0 2px var(--readout-bg); }
-  .speed { font-size: 20px; min-width: 38px; }
   .gear { font-size: 16px; }
   .gear-label { font-size: 8px; }
   .minimap {
@@ -620,9 +619,9 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
    driving instruments step aside — no speedo, speed or gear to read —
    and the phone Horn button hides (it drives nothing on foot; the
    Handbrake button relabels to Walk in hud.js). */
-body.on-foot .speedo,
-body.on-foot .speed-box,
-body.on-foot .gear-main { display: none; }
+body.on-foot .speedo { display: none; }
+/* no empty box when there is nothing to list beside the dial */
+.readout:not(:has(> .gear-box:not([style*="none"]))) { display: none; }
 body.on-foot #btn-horn { display: none; }
 /* Upright phones: ammo, cash and loot fit between Fire and the stick. */
 @media (max-width: 760px) and (min-height: 501px) {
@@ -970,6 +969,13 @@ body.touch-ui:not(.dealership-open):not(.cockpit-view) #btn-handbrake {
   top: auto !important; left: 4px !important; bottom: calc(20vh + 2px) !important;
   width: 60px !important; height: 46px !important; padding: 0 !important; font-size: 11px !important;
 }
+/* At the wheel the left thumb steers, so the handbrake sits over the
+   pedals: the right thumb slides up to it in the middle of a turn. */
+body.touch-ui:not(.on-foot) #hud #btn-handbrake,
+body.touch-ui:not(.on-foot):not(.dealership-open):not(.cockpit-view) #btn-handbrake {
+  left: auto !important; right: calc(25% - 38px) !important;
+  width: 104px !important; height: 52px !important;
+}
 /* readouts */
 body.touch-ui .hud .minimap { left: 4px; top: 4px; right: auto; bottom: auto; width: 132px; padding: 4px; }
 body.touch-ui .hud .minimap-canvas { width: 116px; height: 56px; }
@@ -979,7 +985,7 @@ body.touch-ui .hud .dash {
   transform: none !important; flex-direction: column; align-items: flex-start;
   gap: 2px; padding: 4px; max-width: calc(20vw / 0.75);
 }
-body.touch-ui .dash svg { display: none; }
+body.touch-ui .dash .speedo { width: 80px; height: 80px; flex: none; }
 @media (orientation: portrait) {
   body.touch-ui .hud .stars { left: 140px; right: 60px; padding: 3px 4px; gap: 1px; font-size: 10px; overflow: hidden; }
   body.touch-ui .hud .objective { top: 52px !important; left: 140px !important; right: 4px !important; bottom: auto; transform: none !important; max-width: none; font-size: 11px; padding: 4px 6px; }
@@ -992,7 +998,7 @@ body.touch-ui .dash svg { display: none; }
     flex-direction: row; align-items: center; gap: 8px; max-width: none;
   }
   body.touch-ui .hud .stars { right: 62px; padding: 3px 4px; gap: 1px; font-size: 10px; max-width: 150px; }
-  body.touch-ui .hud .objective { top: 42px !important; left: 142px !important; right: 62px !important; bottom: auto; transform: none !important; max-width: none; font-size: 11px; padding: 3px 6px; }
+  body.touch-ui .hud .objective { top: 72px !important; left: 142px !important; right: 62px !important; bottom: auto; transform: none !important; max-width: none; font-size: 11px; padding: 3px 6px; }
 }
 /* narrower still the row folds into a column: the mission starts under it */
 @media (orientation: landscape) and (max-width: 600px) {
