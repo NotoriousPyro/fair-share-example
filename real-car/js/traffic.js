@@ -3350,6 +3350,7 @@ RC.traffic = (function () {
         vehicles.push(c);
       }
       delete have[r.id];
+      if (c.over) return;                /* lies where vehicle-roll.js has it */
       var jump = Math.hypot(r.x - c.x, r.z - c.z) > 8;
       var x = jump ? r.x : c.x + (r.x - c.x) * k, z = jump ? r.z : c.z + (r.z - c.z) * k;
       c.speed = jump ? 0 : Math.hypot(x - c.x, z - c.z) / dt;
@@ -3362,6 +3363,7 @@ RC.traffic = (function () {
       spinWheels(c, dt);
       flashLights(c);
       updateLights(c);
+      if (r.over && RC.vehicleRoll) c.over = RC.vehicleRoll.topple(c.mesh, r.over);
     });
     for (i = vehicles.length - 1; i >= 0; i--) {
       if (have[vehicles[i].net] === vehicles[i]) {
