@@ -2980,9 +2980,9 @@ RC.traffic = (function () {
         b.mesh.setMatrixAt(b.mesh.count++, p.mesh.matrixWorld);
         p.mesh.visible = false;
         b.shown = true;
-        /* the brake system writes the car's own paint material; the
-           shared batch mirrors it (cars in one batch agree on it) */
-        if (p.paint) b.mesh.material.emissiveIntensity = p.mesh.material.emissiveIntensity;
+        /* the lamps are switched on the car's own material; the shared
+           batch mirrors it (cars in one batch agree on it) */
+        if (p.mesh.material.emissive) b.mesh.material.emissiveIntensity = p.mesh.material.emissiveIntensity;
       }
     }
     for (key in vehicleBatches) {
