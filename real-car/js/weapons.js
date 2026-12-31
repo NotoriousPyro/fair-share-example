@@ -1343,6 +1343,7 @@ RC.weapons = (function () {
     undrop();
     var kept = ammo ? ammo.reserve : 0;
     emptyHeavy();                /* the police keep the heavy things */
+    if (RC.warhead) RC.warhead.recover();
     ammo = null;                 /* drops a reload cut short by the arrest */
     initAmmo();
     ammo.reserve = Math.max(ammo.reserve, kept);
@@ -1549,7 +1550,9 @@ RC.weapons = (function () {
   var HEAVY = {
     launcher: { blast: 'rocket', give: 2, cap: 6, speed: 45, up: 0, fuse: 3, wait: 1500, verb: 'Launch' },
     grenade: { blast: 'grenade', give: 3, cap: 8, speed: 15, up: 3.5, fuse: 2.5, wait: 900, verb: 'Throw' },
-    tnt: { blast: 'tnt', give: 1, cap: 4, speed: 7, up: 2.5, fuse: 5, wait: 1200, verb: 'Throw' }
+    tnt: { blast: 'tnt', give: 1, cap: 4, speed: 7, up: 2.5, fuse: 5, wait: 1200, verb: 'Throw' },
+    /* only from the bunker vault, and not thrown: js/warhead.js */
+    warhead: { verb: 'Arm' }
   };
   var carried = { launcher: 0, grenade: 0, tnt: 0 };
   var flying = [], trail = [], stands = [], held = {}, heavyAt = -1e9, trailLook = null;
@@ -1572,6 +1575,7 @@ RC.weapons = (function () {
   });
 
   Object.keys(HEAVY).forEach(function (kind) {
+    if (kind === 'warhead') return;
     registerInventoryItem(kind, function () { carried[kind] = HEAVY[kind].cap; found[kind] = true; });
   });
 
@@ -1643,8 +1647,21 @@ RC.weapons = (function () {
     if (camera.near > 0.1) ray.ray.origin.addScaledVector(ray.ray.direction, camera.near);
   }
 
+  function giveWarhead() {
+    carried.warhead = 1;
+    combat.select('warhead');
+    syncButton();
+  }
+
+  function takeWarhead() {
+    carried.warhead = 0;
+    if (combat.heavy === 'warhead') combat.holster();
+    syncButton();
+  }
+
   function launch(x, y) {
     var kind = combat.heavy, k = HEAVY[kind];
+    if (kind === 'warhead') return RC.warhead.use();
     if (!carried[kind]) return { fired: false, reason: 'empty' };
     var t = nowMs();
     if (t - heavyAt < k.wait) return { fired: false, reason: 'cooldown' };
@@ -2275,6 +2292,8 @@ RC.weapons = (function () {
     syncButton: syncButton,
     canAct: canAct,
     carried: carriedOf,
+    giveWarhead: giveWarhead,
+    takeWarhead: takeWarhead,
     found: function (kind) { return !!found[kind]; },
     grantAll: grantAll,
     registerInventoryItem: registerInventoryItem,

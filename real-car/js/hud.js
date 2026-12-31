@@ -1533,7 +1533,7 @@ RC.hud = (function () {
     if (long) {
       if (!a.reloading) label = long.label;
     } else if (heavy) {
-      label = { launcher: 'Rockets', grenade: 'Grenades', tnt: 'TNT' }[heavy];
+      label = { launcher: 'Rockets', grenade: 'Grenades', tnt: 'TNT', warhead: 'Warhead' }[heavy];
       value = String(w.carried(heavy));
     }
     if (RC.cheats && RC.cheats.infiniteAmmo) value = '\u221e';
@@ -1729,14 +1729,11 @@ RC.hud = (function () {
       btns[i].style.height = size;
       btns[i].style.fontSize = sizePx === 44 ? '11px' : '13px';
     }
+    reloadBtn.classList.toggle('foot-row', foot);
     if (foot) {
-      // Above Guard in portrait, below it when Punch fills that space.
-      var tall = window.innerHeight > window.innerWidth;
-      /* lying on its side, clear of the Fists / Pistol switch in the corner */
-      reloadBtn.style.left = tall ? '76%' : '64%';
-      reloadBtn.style.top = tall ? '58%' : '86%';
-      reloadBtn.style.width = '20%';
-      reloadBtn.style.height = '12%';
+      /* css gives it a row of its own above Crouch and the weapon button */
+      reloadBtn.style.left = reloadBtn.style.top = '';
+      reloadBtn.style.width = reloadBtn.style.height = '';
       reloadBtn.style.fontSize = '16px';
     }
   }

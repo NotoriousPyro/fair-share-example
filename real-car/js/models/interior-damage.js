@@ -216,6 +216,32 @@ RC.models.interiorDamage = (function () {
     return list;
   }
 
+  /* Bedding under his feet moves a few centimetres, every frame: the holes
+     stay where they are, so only the moved corners go across. False when
+     something has gone further and must be cut anew. */
+  var SMALL = 0.08;
+  function follow(done) {
+    var was = done.bare.attributes.position, b = was.array, at = done.at;
+    /* measured from where it was cut: many small shoves add up */
+    function far(v) {
+      var dx = b[v] - at[v], dy = b[v + 1] - at[v + 1], dz = b[v + 2] - at[v + 2];
+      return dx * dx + dy * dy + dz * dz > SMALL * SMALL;
+    }
+    for (var k = 0; k < b.length; k += 3) if (far(k)) return false;
+    if (done.geo !== done.bare) {      /* else it is what is drawn already */
+      var from = done.geo.userData.from, now = done.geo.attributes.position, a = now.array;
+      if (!from) return false;
+      for (var n = 0; n < from.length; n++) {
+        var v = from[n] * 3, o = n * 3;
+        if (v < 0) continue;
+        a[o] = b[v]; a[o + 1] = b[v + 1]; a[o + 2] = b[v + 2];
+      }
+      now.needsUpdate = true;
+    }
+    done.moved = was.version;
+    return true;
+  }
+
   /* One mesh a frame, so a blow never stalls the drive. */
   function cut(body, h) {
     if (!h.boxes.length) return false;
@@ -225,8 +251,13 @@ RC.models.interiorDamage = (function () {
     for (var i = 0; i < list.length; i++) {
       var mesh = list[i], done = mesh.userData.holed;
       /* furniture moves inside the whole geometry: cut that again */
-      if (done && done.key === key && done.geo === RC.buildingDamage.unbent(body, mesh) &&
-          done.moved === done.bare.attributes.position.version) continue;
+      if (done && done.key === key && done.geo === RC.buildingDamage.unbent(body, mesh)) {
+        if (done.moved === done.bare.attributes.position.version) continue;
+        var followed = false;
+        if (mesh.geometry === done.geo) followed = follow(done);
+        else RC.buildingDamage.straight(body, function () { followed = follow(done); });
+        if (followed) continue;
+      }
       RC.buildingDamage.straight(body, function () {
         /* always from the whole geometry, which holds the newest light */
         var was = mesh.geometry, bare = done && done.geo === was ? done.bare : was;
@@ -242,7 +273,8 @@ RC.models.interiorDamage = (function () {
         if (was !== bare && was !== geo) was.dispose();
         mesh.geometry = geo;
         mesh.userData.holed = done = { key: key, geo: geo, bare: bare,
-          moved: bare.attributes.position.version };
+          moved: bare.attributes.position.version,
+          at: bare.attributes.position.array.slice() };
       });
       return true;
     }

@@ -1071,6 +1071,11 @@ body.touch-ui .combat-choice { position: fixed; zoom: 1.34; left: auto; right: 3
 @media (orientation: landscape) {
   body.touch-ui .combat-choice { right: calc(120px / 1.34); bottom: 3px; }
 }
+/* on foot Kick and Reload stand in a row above the combat buttons */
+body.touch-ui #btn-reload.foot-row { right: 3px; bottom: 220px; width: 80px; height: 48px; }
+@media (orientation: landscape) {
+  body.touch-ui #btn-reload.foot-row { right: 120px; bottom: 53px; }
+}
 body.more-open #hud { z-index: 13; }
 
 /* Local invitations stay in the paused game. */
@@ -1196,6 +1201,17 @@ body:not(.map-open) .minimap .minimap-canvas + canvas { border-radius: 50% !impo
 body.map-open .health-ring { display: none; }
 body.map-open .health-value { left: 50% !important; top: 14px !important; z-index: 2; }
 @keyframes health-low { from { opacity: 0.35; } to { opacity: 1; } }
+
+/* the stolen warhead: what to do with it, unmistakably */
+#warhead-line {
+  position: fixed; left: 50%; top: 17%; transform: translateX(-50%); z-index: 30;
+  width: max-content; max-width: min(520px, calc(100% - 24px)); box-sizing: border-box;
+  padding: 8px 14px; border: 2px solid #ffd23a; border-radius: 6px;
+  background: rgba(150, 18, 12, 0.9); color: #fff; font: bold 15px/1.35 sans-serif;
+  text-align: center; pointer-events: none;
+}
+body:has(#cheats-panel:not([hidden])) #warhead-line,
+body:has(#controls-overlay[style*="flex"]) #warhead-line { display: none !important; }
 #btn-weapon { touch-action: none; }  /* a held finger slides to a weapon */
 
 /* low phone: the launcher hint stands over the Handbrake, not on it */
