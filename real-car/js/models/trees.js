@@ -143,10 +143,10 @@ RC.models.trees = (function () {
         geo.dispose();
       }
       branches.forEach(function (limb, index) {
-        if (band === 2 && index > 1) return;
+        if (band === 2 && index > 1 && (!sparse || conifer)) return;
         if (band === 1 && index > 1 && conifer) return;
         var direction = limb[1].clone().sub(limb[0]);
-        var thickness = band === 2 ? 1.3 : 1;
+        var thickness = band === 2 && !sparse ? 1.3 : 1;
         var geo = new THREE.CylinderGeometry(limb[3] * thickness, limb[2] * thickness,
           direction.length(), band === 0 ? 7 : 5);
         var q = new THREE.Quaternion().setFromUnitVectors(
@@ -208,11 +208,11 @@ RC.models.trees = (function () {
            heights and rolled about their own axis: seen from the ground, flat
            ones show only their edge and leave the stem bare. */
         var thin = sparse && band === 2;
-        var near = band === 0, tiers = near ? 28 : thin ? 11 : 17;
+        var near = band === 0, tiers = near ? 28 : thin ? 14 : 17;
         for (var t = 0; t < tiers; t++) {
           var f = t / (tiers - 1);
           if (near) f = 1 - Math.pow(1 - f, 1.25);
-          var boughs = Math.round((11 - f * (near ? 4 : 6)) * (thin ? 0.65 : 1));
+          var boughs = Math.round((11 - f * (near ? 4 : 6)) * (thin ? 0.75 : 1));
           var length = w * (1.12 * (1 - f) + 0.16), level0 = h * (0.17 + f * 0.76);
           for (var b = 0; b < boughs; b++) {
             var r1 = hash(x + t * 3.1, z + b * 1.7), r2 = hash(z + b * 2.3, x + t);

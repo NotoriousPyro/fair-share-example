@@ -57,7 +57,9 @@ RC.worldParts.hills = function (W) {
       var box = near.geometry.boundingBox;
       lod.levels[0].object.geometry.dispose();   /* never shown here */
       return {
-        meshes: [near, far, far],
+        /* the near material at every level, so no tree changes colour */
+        meshes: [near, { geometry: far.geometry, material: near.material },
+          { geometry: far.geometry, material: near.material }],
         height: box.max.y,
         reach: Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z)
       };
