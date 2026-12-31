@@ -753,10 +753,14 @@ RC.hud = (function () {
     if (RC.camera) RC.camera.cancelDrag();
   }
 
-  function clearInput() {
+  function clearMovement() {
     if (!RC.core || !RC.core.input) return;
     RC.core.input.keys = {};
     releaseTouches();
+  }
+
+  function clearInput() {
+    clearMovement();
     if (RC.weapons) RC.weapons.cancelFire();
   }
 
@@ -773,7 +777,7 @@ RC.hud = (function () {
     }
     if (state !== 'play' && state !== 'intro') return;
     resumeState = state;
-    clearInput();
+    clearMovement();  /* setState clears weapon actions, retaining held aim */
     RC.app.setState('pause');
     RC.audio.engine(0);
     setMuted(RC.audio.isMuted());
