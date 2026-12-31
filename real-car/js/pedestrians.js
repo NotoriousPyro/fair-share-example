@@ -355,6 +355,16 @@ RC.pedestrians = (function () {
     });
   }
 
+  /* A walker that is never shown: the menu builds the shader of the dressed
+     figures from it, so that the first ones on the street do not stop to. */
+  function sample() {
+    var characters = RC.models && RC.models.characters;
+    var root = characters && characters.pedestrian && characters.pedestrian(0);
+    if (!root || !rigWalker(root)) return null;
+    dress(root, { coat: 0, trousers: 0 });
+    return root;
+  }
+
   /* The walk rig of a packed figure (js/models/characters.js skin()): one
      mesh bent by bones, so no seam can open at full stride. */
   function rigWalker(root) {
@@ -2988,7 +2998,7 @@ RC.pedestrians = (function () {
     }
   }
 
-  return { update: update, reset: reset, mirror: mirror, walking: function () { return walkers; }, rigWalker: rigWalker, disposeWalker: disposeWalker,
+  return { update: update, reset: reset, sample: sample, mirror: mirror, walking: function () { return walkers; }, rigWalker: rigWalker, disposeWalker: disposeWalker,
     meetPlayer: meetPlayer,
     balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
       after: afterWalk, stop: stopBalance, brush: brush },

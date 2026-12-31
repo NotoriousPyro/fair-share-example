@@ -109,6 +109,9 @@ RC.app = (function () {
   function makeChaseParts() {
     if (chaseParts) return;
     chaseParts = RC.models.vehicles.cruiser();
+    if (RC.world.grassSample) chaseParts.add(RC.world.grassSample());
+    var walker = RC.pedestrians && RC.pedestrians.sample && RC.pedestrians.sample();
+    if (walker) chaseParts.add(walker);
     [RC.policeGlowRed, RC.policeGlowBlue].forEach(function (asset) {
       if (!asset) return;
       chaseParts.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
