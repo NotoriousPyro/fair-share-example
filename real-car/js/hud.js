@@ -1470,7 +1470,8 @@ RC.hud = (function () {
     if (carState.speed < -0.2) gear = 'R';
     else if (kmh > 1) gear = String(carState.gear);
     gearEl.textContent = gear;
-    setStars(RC.police ? RC.police.state.wanted : 0);
+    setStars(!RC.police ? 0 : RC.lanPopulation && RC.lanPopulation.guest() ?
+      RC.police.state.wanted : RC.police.stars());
     updateObjective();
     updateAmmo();
     updateMoney();

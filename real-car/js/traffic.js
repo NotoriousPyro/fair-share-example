@@ -380,7 +380,7 @@ RC.traffic = (function () {
     return fz > 0 ? 's' : 'n';
   }
 
-  function buildMesh(type) {
+  function buildMesh(type, colour) {
     var V = RC.models && RC.models.vehicles;
     if (V) {
       if (type === 'van' && typeof V.van === 'function') return V.van();
@@ -388,7 +388,10 @@ RC.traffic = (function () {
       if (type === 'firetruck' && typeof V.firetruck === 'function') return V.firetruck();
       if (type === 'cruiser' && typeof V.cruiser === 'function') return V.cruiser();
       if (typeof V.sedan === 'function') {
-        return V.sedan(PALETTE[Math.floor(rand() * PALETTE.length) % PALETTE.length]);
+        if (colour == null) colour = Math.floor(rand() * PALETTE.length) % PALETTE.length;
+        var sedan = V.sedan(PALETTE[colour] || PALETTE[0]);
+        sedan.userData.colour = colour;
+        return sedan;
       }
     }
     /* fallback body if the model file is not loaded */
@@ -2346,7 +2349,8 @@ RC.traffic = (function () {
     var farSiren = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
     if (pp && !farSiren) {
       var fdx = v.x - pp.x, fdz = v.z - pp.z;
-      if (fdx * fdx + fdz * fdz > FAR_DESPAWN * FAR_DESPAWN && v.age > 20) {
+      if (fdx * fdx + fdz * fdz > FAR_DESPAWN * FAR_DESPAWN && v.age > 20 &&
+          farFromFriends(v.x, v.z, FAR_DESPAWN)) {
         v.dead = true;
       }
     }
@@ -2618,7 +2622,9 @@ RC.traffic = (function () {
       if (!v.mesh || !v.mesh.parent) { removeVehicle(v); continue; }
       if (!pp) continue;
       var dx = v.x - pp.x, dz = v.z - pp.z;
-      if (dx * dx + dz * dz > WRECK_FAR * WRECK_FAR) removeVehicle(v);
+      if (dx * dx + dz * dz > WRECK_FAR * WRECK_FAR && farFromFriends(v.x, v.z, WRECK_FAR)) {
+        removeVehicle(v);
+      }
     }
   }
 
@@ -2665,6 +2671,7 @@ RC.traffic = (function () {
     var dx = x - viewPos.x, dz = z - viewPos.z;
     var minD = dispatch ? MIN_SPAWN_DIST_DISPATCH : MIN_SPAWN_DIST;
     if (dx * dx + dz * dz < minD * minD) return false;
+    if (!farFromFriends(x, z, minD)) return false;
     if (viewFrustum) {
       viewSphere.center.set(x, 1, z);
       if (viewFrustum.intersectsSphere(viewSphere)) return false;
@@ -2685,6 +2692,10 @@ RC.traffic = (function () {
     var routes = RC.data && RC.data.routes;
     var spawns = (routes && routes.spawns) || [];
     var pp = playerPos();
+    /* each in turn gets the new car */
+    var friends = RC.lanPopulation ? RC.lanPopulation.watchers() : [];
+    var turn = friends.length ? Math.floor(rand() * (friends.length + 1)) : 0;
+    var focus = turn ? friends[turn - 1] : pp;
     prepareView();
     var cands = [];
     for (var i = 0; i < spawns.length; i++) {
@@ -2709,9 +2720,9 @@ RC.traffic = (function () {
       /* prefer spawn points near the player so traffic feels alive
          around them; far points remain as fallback */
       var w = 1;
-      if (pp) {
-        var dx = nd.x - pp.x, dz = nd.z - pp.z;
-        if (dx * dx + dz * dz < 300 * 300) w = 3;
+      if (focus) {
+        var dx = nd.x - focus.x, dz = nd.z - focus.z;
+        if (dx * dx + dz * dz < 300 * 300) w = friends.length ? 20 : 3;
       }
       /* main roads busier + per-road variation (leader ruling): nodes
          on an arterial weigh more, and a seeded per-node factor varies
@@ -2900,11 +2911,12 @@ RC.traffic = (function () {
 
   function maintain() {
     var d = densities();
+    var towns = 1 + (RC.lanPopulation ? RC.lanPopulation.groups() : 0);
     ['city', 'country', 'highway'].forEach(function (area) {
       /* close the gap to the target within one tick so the total stays
          in its band even while far vehicles are recycled */
       var guard = 0;
-      while (countArea(area) < (d[area] || 0) && guard++ < 4) {
+      while (countArea(area) < (d[area] || 0) * towns && guard++ < 4) {
         if (!spawnInArea(area)) break;
       }
     });
@@ -3252,6 +3264,7 @@ RC.traffic = (function () {
     time += dt;
     if (!graph) buildGraphData();
     if (!graph) return;
+    if (RC.lanPopulation && RC.lanPopulation.guest()) return;   /* mirror() */
     var i;
     standing = RC.car && RC.car.standing ? RC.car.standing() : [];
     for (i = 0; i < vehicles.length; i++) {
@@ -3293,7 +3306,59 @@ RC.traffic = (function () {
     syncVehicleBatches();
   }
 
+  /* A guest's traffic: the cars the host names, eased to where it has
+     them. Nothing here drives. */
+  function mirror(rows, dt) {
+    var have = {}, i, v;
+    for (i = vehicles.length - 1; i >= 0; i--) {
+      v = vehicles[i];
+      if (v.net) have[v.net] = v;
+      else { removeVehicle(v); vehicles.splice(i, 1); }
+    }
+    var k = Math.min(1, dt * 12);
+    rows.forEach(function (r) {
+      var c = have[r.id];
+      if (!c) {
+        var mesh = buildMesh(r.type, r.colour);
+        if (scene) scene.add(mesh);
+        c = { net: r.id, mesh: mesh, type: r.type, x: r.x, z: r.z, h: r.h, speed: 0, area: 'lan',
+          emergency: r.type === 'ambulance' || r.type === 'firetruck', phase: 0.5,
+          swerve: 0, swerveTarget: 0, age: 0, progress: 0, dead: false };
+        vehicles.push(c);
+      }
+      delete have[r.id];
+      var jump = Math.hypot(r.x - c.x, r.z - c.z) > 8;
+      var x = jump ? r.x : c.x + (r.x - c.x) * k, z = jump ? r.z : c.z + (r.z - c.z) * k;
+      c.speed = jump ? 0 : Math.hypot(x - c.x, z - c.z) / dt;
+      c.x = x; c.z = z;
+      c.h += Math.atan2(Math.sin(r.h - c.h), Math.cos(r.h - c.h)) * (jump ? 1 : k);
+      c.fx = -Math.sin(c.h); c.fz = -Math.cos(c.h);
+      c.mesh.position.set(c.x, 0, c.z);
+      c.mesh.rotation.y = c.h;
+      c.mesh.userData.sirenActive = r.siren;
+      spinWheels(c, dt);
+      flashLights(c);
+      updateLights(c);
+    });
+    for (i = vehicles.length - 1; i >= 0; i--) {
+      if (have[vehicles[i].net] === vehicles[i]) {
+        removeVehicle(vehicles[i]);
+        vehicles.splice(i, 1);
+      }
+    }
+    updateSiren();
+    syncVehicleBatches();
+  }
+
+  /* far from the host and from every friend */
+  function farFromFriends(x, z, far) {
+    return !RC.lanPopulation || RC.lanPopulation.watchers().every(function (w) {
+      return Math.hypot(x - w.x, z - w.z) > far;
+    });
+  }
+
   return {
+    mirror: mirror,
     init: init,
     update: update,
     reset: reset,

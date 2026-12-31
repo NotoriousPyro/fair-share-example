@@ -699,7 +699,7 @@ RC.player = (function () {
      or null on foot with nothing in reach. A door comes before a car. */
   function action() {
     if (state.mode === 'driving') return { text: 'Exit', run: exit };
-    if (fall || !state.pos) return null;
+    if (fall || !state.pos || (RC.flight && RC.flight.active())) return null;
     var bunker = RC.armyBunker.action(state.pos);
     if (bunker) return bunker;
     if (RC.homes) {
@@ -838,7 +838,7 @@ RC.player = (function () {
       .concat((RC.police && RC.police.roadblocks) || []);
     for (var vi = 0; vi < vehicles.length; vi++) {
       var v = vehicles[vi];
-      if (!v || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
+      if (!v || v.net && RC.lanPopulation.guest() || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
       var dv = dist2(p.x, p.z, v.x, v.z);
       if (dv <= bestD && dv < r2) { bestD = dv; best = { kind: 'traffic', vehicle: v }; }
     }
@@ -1006,7 +1006,7 @@ RC.player = (function () {
   function enter() {
     ensureInit();
     if (state.mode !== 'foot') return false;
-    if (fall || (RC.homes && RC.homes.active)) return false;
+    if (fall || (RC.homes && RC.homes.active) || (RC.flight && RC.flight.active())) return false;
     var c = nearestCar();
     if (!c) return false;
     if (c.kind === 'own' && !c.prop) {
