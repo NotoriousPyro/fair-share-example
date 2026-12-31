@@ -306,7 +306,7 @@ RC.car = (function () {
   };
   var NATURE_NAMES = {
     barn: 1, silo: 1, fence: 1, rail_stop: 1, guardrail: 1,
-    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1,
+    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1, helicopter: 1,
     tree_round: 1, tree_conifer: 1, tree_fruit: 1
   };
 

@@ -522,6 +522,17 @@ RC.worldParts.placement = function (W) {
     if (!RC.models) return;
     var M = RC.models;
 
+    if (M.helicopter) {
+      /* on the apron by the hangar, noses to the runway */
+      [[-26, false], [-44, true]].forEach(function (spot) {
+        var heli = M.helicopter.create({ police: spot[1] });
+        heli.position.set(spot[0], 0, 460);
+        heli.rotation.y = Math.PI;
+        W.root.add(heli);
+        cullables.push({ obj: heli, x: spot[0], z: 460, reach: 8 });
+      });
+    }
+
     if (M.airport) {
       if (M.airport.terminal) {
         var terminal = M.airport.terminal();
