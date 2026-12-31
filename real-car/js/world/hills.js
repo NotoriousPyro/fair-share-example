@@ -369,7 +369,8 @@ RC.worldParts.hills = function (W) {
      runs along X at rotation.y = 0; the ring sits at +/-585 so its
      meandering foot stays clear of the tree rows (+/-562), the station
      and tracks (west edge exception: the station sits in front of the
-     line), and the highway passes through the gap at x 380..420. */
+     line), and the highway passes through the gap at x 390..410, up to
+     its guardrails. A bent ridge closes each corner of the map. */
   function buildHillRing() {
     var H = RC.models.backdrop.hillRidge;
     var R = 585, L = 140, HT = 12;
@@ -385,14 +386,23 @@ RC.worldParts.hills = function (W) {
       seg(R, c, L, Math.PI / 2);   /* east side, runs along Z */
       seg(-R, c, L, Math.PI / 2);  /* west side */
       if (c === 350) {
-        /* north/south: short segment ending before the highway gap */
-        seg(330, -R, 100, 0);
-        seg(330, R, 100, 0);
+        /* north/south: short segment ending at the highway's guardrail */
+        seg(335, -R, 110, 0);
+        seg(335, R, 110, 0);
+      } else if (c === 490) {
+        seg(485, -R, 150, 0);      /* from the other guardrail on */
+        seg(485, R, 150, 0);
       } else {
         seg(c, -R, L, 0);          /* north side, runs along X */
         seg(c, R, L, 0);           /* south side */
       }
     }
+    if (!RC.models.hillCorners) return;
+    [[1, 1], [1, -1], [-1, -1], [-1, 1]].forEach(function (s) {
+      var bend = RC.models.hillCorners.corner(s[0], s[1]);
+      bend.userData.hillCorner = true;
+      W.root.add(bend);
+    });
   }
 
   return {
