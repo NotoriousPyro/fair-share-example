@@ -1610,12 +1610,14 @@
       var half = o[2] / 2 + 0.08, deep = o[2] > 1.1 ? 0.55 : 0.95;
       clear.push(alongX ? [o[0] - half, o[1] - deep, o[0] + half, o[1] + deep] : [o[0] - deep, o[1] - half, o[0] + deep, o[1] + half]);
     });
-    clear.push([-0.65, D / 2 - 1.3, 0.65, D / 2]);
+    clear.push([-0.65, D / 2 - 1.55, 0.65, D / 2]);
+    /* the front door stands open into the hall (homes.js hangs it on the left) */
+    var leaf = [-0.58, D / 2 - 1.0, -0.45, D / 2 - 0.08];
 
     /* the way from the front door over the floor left, as a tree */
     function walk() {
       var solid = new Uint8Array(cols * rows), from = new Int32Array(cols * rows).fill(-1);
-      walls.concat(taken).forEach(function (b) {
+      walls.concat([leaf], taken).forEach(function (b) {
         var i0 = Math.max(0, Math.floor((b[0] - BODY + W / 2) / GRID)), i1 = Math.min(cols - 1, Math.floor((b[2] + BODY + W / 2) / GRID));
         var j0 = Math.max(0, Math.floor((b[1] - BODY + D / 2) / GRID)), j1 = Math.min(rows - 1, Math.floor((b[3] + BODY + D / 2) / GRID));
         for (var i = i0; i <= i1; i++) for (var j = j0; j <= j1; j++) solid[j * cols + i] = 1;
