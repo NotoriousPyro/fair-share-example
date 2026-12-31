@@ -375,9 +375,10 @@ RC.player = (function () {
       if (!mesh || !mesh.visible || !mesh.parent) return;
       var p = mesh.position, size = mesh.userData.size;
       if (Math.abs(p.x - pos.x) > 12 || Math.abs(p.z - pos.z) > 12) return;
-      var yaw = mesh.rotation.y;
-      slide(p.x, p.z, Math.cos(yaw), Math.sin(yaw), size ? size.x / 2 : 0.9,
-        size ? size.z / 2 : 2.25, car);
+      var yaw = mesh.rotation.y, lie = RC.vehicleRoll.lie(mesh);
+      var shift = lie ? lie.shift : 0;
+      slide(p.x + Math.cos(yaw) * shift, p.z - Math.sin(yaw) * shift, Math.cos(yaw), Math.sin(yaw),
+        lie ? lie.half : size ? size.x / 2 : 0.9, size ? size.z / 2 : 2.25, car);
     }
     function fleet(v) { vehicle(v.mesh, v); }
     /* The physics index includes parked cars and the mission ambulance.
@@ -828,6 +829,12 @@ RC.player = (function () {
    * place while the real mesh hides (car.js keeps syncing the hidden
    * mesh to the driving state). The twin's lights stay off — it is a
    * parked car. */
+  /* a tipped vehicle's mesh is off to the side of where it stands */
+  function standsAt(mesh) {
+    var b = RC.vehicleRoll.base(mesh);
+    return { x: b ? b.x : mesh.position.x, y: 0, z: b ? b.z : mesh.position.z };
+  }
+
   function preserveOwnCar() {
     if (!ownStanding || !scene || !RC.car || !RC.car.mesh) return;
     if (!RC.models || typeof RC.models.sedan !== 'function') return;
@@ -835,8 +842,10 @@ RC.player = (function () {
     try { twin = RC.models.sedan({}); } catch (e) { twin = null; }
     if (!twin) return;
     twin.name = 'standing-car';
+    var stood = RC.vehicleRoll.base(RC.car.mesh);
     twin.position.copy(RC.car.mesh.position);
     twin.rotation.y = RC.car.mesh.rotation.y;
+    if (stood) twin.position.set(stood.x, 0, stood.z);
     twin.traverse(function (o) {
       if (o.isLight) { o.visible = false; o.intensity = 0; }
       if (o.isMesh && o.material && o.material.emissive &&
@@ -845,6 +854,7 @@ RC.player = (function () {
       }
     });
     scene.add(twin);
+    RC.vehicleRoll.move(RC.car.mesh, twin);      /* lying as he left it */
     props.push({ mesh: twin, kind: 'own' });
     ownStanding = false;
     RC.car.mesh.visible = false;
@@ -956,7 +966,10 @@ RC.player = (function () {
       /* re-entering his own car where he left it: the standing twin
          steps aside and the real mesh takes over at the same pose */
       var twin = c.prop.mesh;
-      var tx = twin.position.x, tz = twin.position.z, th = twin.rotation.y;
+      var stood = RC.vehicleRoll.base(twin);
+      var tx = stood ? stood.x : twin.position.x, tz = stood ? stood.z : twin.position.z;
+      var th = twin.rotation.y;
+      RC.vehicleRoll.move(twin, RC.car.mesh);
       removeProp(c.prop);
       if (RC.car && typeof RC.car.reset === 'function') {
         RC.car.reset({ x: tx, y: 0, z: tz }, th);
@@ -1047,8 +1060,7 @@ RC.player = (function () {
       if (scene) scene.add(pmesh);   /* removeProp took it out of the scene */
       preserveOwnCar();
       if (RC.car && typeof RC.car.reset === 'function') {
-        RC.car.reset({ x: pmesh.position.x, y: 0, z: pmesh.position.z },
-          pmesh.rotation.y);
+        RC.car.reset(standsAt(pmesh), pmesh.rotation.y);
       }
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: pmesh, entry: pentry };
@@ -1067,8 +1079,7 @@ RC.player = (function () {
       if (scene) scene.add(tmesh);   /* removeProp took it out of the scene */
       preserveOwnCar();
       if (RC.car && typeof RC.car.reset === 'function') {
-        RC.car.reset({ x: tmesh.position.x, y: 0, z: tmesh.position.z },
-          tmesh.rotation.y);
+        RC.car.reset(standsAt(tmesh), tmesh.rotation.y);
       }
       state.mode = 'driving';
       state.car = { kind: 'traffic', mesh: tmesh };
@@ -1135,6 +1146,10 @@ RC.player = (function () {
     var cx = car && car.pos ? car.pos.x : state.pos.x;
     var cz = car && car.pos ? car.pos.z : state.pos.z;
     var h = car ? car.heading : state.heading;
+    /* out of a car that lies over: beside the body, not inside it */
+    var lie = RC.vehicleRoll.lie((state.car && state.car.mesh) || RC.car.mesh);
+    var out = lie ? lie.half + 0.6 : EXIT_SIDE;
+    var mid = lie ? lie.off : 0;
     if (car && car.pos && RC.car && typeof RC.car.reset === 'function') {
       /* leave the car parked cleanly where it stands: stopped, at
          idle, wheels straight, so the HUD reads zero beside it */
@@ -1170,7 +1185,8 @@ RC.player = (function () {
     if (!state.pos) state.pos = new THREE.Vector3();
     /* out on the driver's side, or on the other when a wall is there */
     var door = (side === 1 ? [1, -1] : [-1, 1]).map(function (s) {
-      var spot = { x: cx + s * Math.cos(h) * EXIT_SIDE, z: cz - s * Math.sin(h) * EXIT_SIDE };
+      var x = mid + s * out;
+      var spot = { x: cx + Math.cos(h) * x, z: cz - Math.sin(h) * x };
       var free = { x: spot.x, z: spot.z };
       stopAtWalls({ x: cx, z: cz }, free);
       free.off = Math.hypot(free.x - spot.x, free.z - spot.z);
@@ -1324,11 +1340,15 @@ RC.player = (function () {
     }
   }
 
-  /* Knocked about by a hit: the body buckles, but a gun in hand stays
-     there and can still be used. */
-  function poseHit(pos, heading, crouch, reach) {
-    poseArrest(pos, heading, crouch, reach, 0);
-    if (rig) poseGrip(0);
+  function otherPose() {
+    return RC.arrest.active || RC.combatInput.unarmed && RC.combatInput.guarding ||
+      climb && climb.active || RC.homes && RC.homes.stairAt(state.pos.x, state.pos.z);
+  }
+
+  function injure(part, dx, dz, severity) {
+    if (state.mode !== 'foot' || fall) return null;
+    var unstable = RC.models.playerInjury.hit(part, dx, dz, severity);
+    return unstable && !otherPose() ? knockDown(dx, dz, 0.1) : null;
   }
 
   /* Astride a motorbike: the same figure that walks, hands on the grips and
@@ -1465,7 +1485,7 @@ RC.player = (function () {
       from.spread = rig.armR.rotation.z;
       BONES.forEach(function (b) { from[b] = rig[b].rotation.x; });
     }
-    var go = Math.min(0.7 + 2.3 * force, throwRoom(dx, dz));
+    var go = Math.max(0, Math.min(0.7 + 2.3 * force, throwRoom(dx, dz)));
     fall = {
       t: 0, keys: [from].concat(front ? FALL_FRONT : FALL_BACK), pose: from,
       yaw: yaw, turn: turnTo(yaw, along), back: turnTo(along, state.heading),
@@ -1498,6 +1518,7 @@ RC.player = (function () {
     while (i < keys.length && keys[i].at <= fall.t) i++;
     if (i === keys.length) {
       footY = groundAt(state.pos.x, state.pos.z);
+      RC.models.playerInjury.reset();
       endFall();
       return;
     }
@@ -1742,6 +1763,13 @@ RC.player = (function () {
       var world = rig.spine.getWorldQuaternion(new THREE.Quaternion()).invert();
       var aim = world.multiply(aiming ? RC.camera.aimRotation() :
         figure.getWorldQuaternion(new THREE.Quaternion()));
+      // Let the sights and the shot follow the same recovering wrist.
+      var error = RC.models.playerInjury.aim;
+      if (error && !otherPose()) {
+        var sway = Math.sin(performance.now() * 0.014);
+        aim.multiply(new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(-0.048 * error, 0.034 * error * sway, 0)));
+      }
       var center = new THREE.Vector3(0, rig.armR.position.y, 0);
       var grip = new THREE.Vector3(0.035, 0.135, -0.445 + kick * 0.045).applyQuaternion(aim).add(center);
       /* Wrap the support fingers around the front of the firing hand. */
@@ -1762,7 +1790,8 @@ RC.player = (function () {
     if (!scene || !state.pos) return;
     if (dt > 0.05) dt = 0.05;
 
-    var injury = RC.models.playerInjury.update(dt, state.heading);
+    var injuryYaw = state.heading;
+    var injury = RC.models.playerInjury.update(dt, injuryYaw);
     if (RC.hospital) RC.hospital.update(scene, state, dt);
     restock(dt);
 
@@ -1935,6 +1964,19 @@ RC.player = (function () {
       state.pos.z = clamp(state.pos.z + fz * state.speed * dt, -BOUNDS, BOUNDS);
     }
 
+    if (injury && !RC.arrest.active) {
+      // Shorten the loaded stride more than the unloaded one. Scale
+      // the combined input so strafing and the touch stick cannot bypass it.
+      var loaded = walk && walk.feet.some(function (foot) { return foot.down && foot.side === injury.side; });
+      var paceScale = (1 - injury.limp * (loaded ? 0.55 : 0.31)) * (1 - 0.76 * injury.stagger);
+      var shove = stair || guarding || climb && climb.active ? 0 : dt * 0.52;
+      var sin = Math.sin(injuryYaw), cos = Math.cos(injuryYaw);
+      state.pos.x = clamp(fromX + (state.pos.x - fromX) * paceScale +
+        shove * (cos * injury.across - sin * injury.forward), -BOUNDS, BOUNDS);
+      state.pos.z = clamp(fromZ + (state.pos.z - fromZ) * paceScale +
+        shove * (-sin * injury.across - cos * injury.forward), -BOUNDS, BOUNDS);
+    }
+
     /* nobody runs doubled up */
     if (crouch && state.crouch) {
       var far = Math.hypot(state.pos.x - fromX, state.pos.z - fromZ);
@@ -1967,8 +2009,8 @@ RC.player = (function () {
       /* The walk sets every bone from the way he really went (still, face
          to a wall); poseGrip lays the pistol arms over it afterwards. */
       if (crouch) crouch.restore();
+      if (injury && otherPose()) injury = null;
       if (walk) {
-        if (climb && climb.active || guarding || RC.arrest.active) injury = null;
         walk.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt, injury);
         state.steps = walk.landed;
       }
@@ -1990,6 +2032,13 @@ RC.player = (function () {
     if (contactShadow) {
       contactShadow.visible = true;
       contactShadow.position.set(state.pos.x, footY + 0.015, state.pos.z);
+      // As the weight shifts, keep the contact patch under the supporting foot.
+      if (injury && walk && walk.feet[0].down !== walk.feet[1].down) {
+        var planted = walk.feet[0].down ? walk.feet[0] : walk.feet[1];
+        var load = 0.6 * Math.max(injury.limp, injury.stagger);
+        contactShadow.position.x += (planted.x - state.pos.x) * load;
+        contactShadow.position.z += (planted.z - state.pos.z) * load;
+      }
     }
 
     /* Pose the wrist before the camera reads the slide anchors. */
@@ -2025,7 +2074,7 @@ RC.player = (function () {
     reset: reset,
     syncTouchButton: syncTouchButton,
     poseArrest: poseArrest,
-    poseHit: poseHit,
+    injure: injure,
     poseRide: poseRide,
     posePulled: posePulled,
     knockDown: knockDown,
@@ -2045,7 +2094,11 @@ RC.player = (function () {
     loosen: loosen,
     touch: isTouchDevice,
     syncPistolPose: function () {
-      if (state.mode === 'foot' && rig && !fall) { releaseGrip(); poseGrip(0); }
+      if (state.mode === 'foot' && rig && !fall) {
+        releaseGrip();
+        poseGrip(0);
+        if (basePose && !otherPose()) RC.models.playerInjury.pose(rig);
+      }
     },
     hideBody: function (on) {
       if (figure) figure.traverse(function (o) { if (o.isSkinnedMesh) o.visible = !on; });

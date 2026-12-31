@@ -25,6 +25,12 @@ RC.crewFire = (function () {
     if (t.aimed < 0.3 || t.wait > 0) return false;
 
     var muzzle = weapon.muzzle.getWorldPosition(new THREE.Vector3());
+    if (hostile === RC.player && RC.player.state.mode === 'foot') {
+      // Vary the actual line of fire, never the body part after contact.
+      var across = new THREE.Vector3(aim.z - muzzle.z, 0, muzzle.x - aim.x).normalize();
+      aim = aim.clone().addScaledVector(across, (Math.random() - 0.5) * 0.65);
+      aim.y += Math.random() * 1.48 - 0.94;
+    }
     if (!RC.weapons.crewShot(muzzle, aim, figure, hostile)) {
       // Reacquire after an interruption without tracing every frame.
       t.aimed = 0;

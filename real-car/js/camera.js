@@ -725,6 +725,12 @@ RC.camera = (function () {
       carState.pos.y + 1.0 + (carState.lift || 0) + lookPitch * 6 - drop,
       carState.pos.z - Math.cos(a) * lead
     );
+    /* a car lying over is beside where it stood: aim at the body */
+    var tip = RC.vehicleRoll && RC.vehicleRoll.state, ps = RC.player && RC.player.state;
+    if (tip && tip.angle && !(ps && ps.mode === 'foot')) {
+      outLook.x += Math.cos(carState.heading) * tip.mid;
+      outLook.z -= Math.sin(carState.heading) * tip.mid;
+    }
   }
 
   /* Chase position: exact tuning distance from the car (minus an
@@ -820,6 +826,8 @@ RC.camera = (function () {
       outPos.x += Math.cos(carState.heading) * tip.offX;
       outPos.y += tip.offY;
       outPos.z -= Math.sin(carState.heading) * tip.offX;
+      /* lying on the road, the eye still stays clear of it */
+      outPos.y = Math.max(outPos.y, RC.car.groundHeight(outPos.x, outPos.z) + 0.35);
     }
     camera.up.applyEuler(cabin);
     var cp = Math.cos(lookPitch);

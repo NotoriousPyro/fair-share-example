@@ -770,9 +770,15 @@ RC.arrest = (function () {
 
   /* Where he goes from `from` to take hold of the player as he is now.
      Null when no way leads there. */
+  /* The middle of the car as it shows: beside where it stood if it lies over. */
+  function carAt(r) {
+    var car = RC.car.state;
+    return r.off ? car.pos.clone().add(offset(car.heading, r.off, 0)) : car.pos;
+  }
+
   function plan(r, from) {
     var car = RC.car.state;
-    var target = (r.foot ? RC.player.state.pos : car.pos).clone();
+    var target = (r.foot ? RC.player.state.pos : carAt(r)).clone();
     var heading = r.foot ? face(target, from) : car.heading;
     var mesh = r.mesh, cover = null, end;
     if (r.foot) {
@@ -791,7 +797,7 @@ RC.arrest = (function () {
     }
     var length = mesh && mesh.userData.size ? mesh.userData.size.z / 2 : 2.24;
     var path = from.distanceTo(end) < 0.5 ? new THREE.LineCurve3(from, end) :
-      approach(from, end, r.walls, r.cruiser, car.pos, car.heading, r.foot ? 0.92 : r.width, length);
+      approach(from, end, r.walls, r.cruiser, carAt(r), car.heading, r.foot ? 0.92 : r.width, length);
     /* His own car may stand between them there: come from another side. */
     if (r.foot && !cover && RC.weapons.policeCover(end.clone().setY(target.y + 1.05),
       target.clone().setY(target.y + 1.05), r.cruiser)) {
@@ -813,10 +819,13 @@ RC.arrest = (function () {
     var foot = ps.mode === 'foot';
     var mesh = ps.car && ps.car.mesh;
     var h = cruiser.rotation.y, walker = !!cruiser.userData.onFoot;
-    var actual = foot ? ps.pos : car.pos;
+    /* on its side or roof there is no door to open and no seat to show */
+    var lie = !foot && RC.vehicleRoll.lie(mesh || RC.car.mesh);
+    var actual = foot ? ps.pos : lie ? car.pos.clone().add(offset(car.heading, lie.off, 0)) : car.pos;
     var r = { source: source, release: release, foot: foot, mesh: mesh, cruiser: cruiser, walker: walker,
       bike: mesh && mesh.name === 'motorbike',
-      width: mesh && mesh.userData.size ? mesh.userData.size.x / 2 : 0.92,
+      lying: !!lie, off: lie ? lie.off : 0,
+      width: lie ? lie.half : mesh && mesh.userData.size ? mesh.userData.size.x / 2 : 0.92,
       walls: wallsNear(actual), choice: null, side: -1, out: -1, most: 1,
       clock: 0, fought: -9, tugAt: -9, fled: 0, planned: 0, steps: 0,
       escape: 0, pressed: -9, pulse: 0, cool: 0, hands: 0, cuffHands: 0, taken: 0,
@@ -891,7 +900,7 @@ RC.arrest = (function () {
     return true;
   }
 
-  function hasDoor(r) { return !r.foot && !r.bike && !r.missingDoor; }
+  function hasDoor(r) { return !r.foot && !r.bike && !r.lying && !r.missingDoor; }
 
   function placeDoor(r) {
     var car = RC.car.state;
@@ -972,7 +981,7 @@ RC.arrest = (function () {
      feet, never from the cruiser door, once the subject stops. */
   function recover(r, dt, t, threat) {
     var ps = RC.player.state, car = RC.car.state;
-    var foot = ps.mode === 'foot', target = foot ? ps.pos : car.pos;
+    var foot = ps.mode === 'foot', target = foot ? ps.pos : carAt(r);
     var pos = officer.position;
     /* the wind and the driver close the door again */
     if (r.kept.door > 0 && hasDoor(r) && !foot) {
@@ -1299,7 +1308,7 @@ RC.arrest = (function () {
     var speed = Math.abs(ps.speed);
     r.fled = speed > (r.foot ? RUN_OFF : DRIVE_OFF) ? r.fled + dt : 0;
 
-    var actual = r.foot ? ps.pos : RC.car.state.pos;
+    var actual = r.foot ? ps.pos : carAt(r);
     if (r.foot) r.contact.copy(actual);
     else {
       r.contact.copy(actual).add(offset(RC.car.state.heading, r.side * (r.width + 0.12), 0.2));
@@ -1341,6 +1350,7 @@ RC.arrest = (function () {
       case 'grab':
         if (!r.foot) {
           if (!live() && (moved > 0.3 || !inReach(r, r.contact))) return follow(r);
+          if (r.lying) return advance(r);   /* he has crawled out: cuff him there */
           return extract(r, dt, speed, fighting);
         }
         if (r.hold || (RC.grapple && r.choice !== 'comply' && r.kept.hold < GRIP)) {
