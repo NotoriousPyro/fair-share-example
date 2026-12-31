@@ -116,7 +116,9 @@ RC.buildingDamage = (function () {
   /* Of the garage only its walls: its posts and benches are not. */
   function covers(obj) {
     if (!obj || !COVERED[obj.name]) return false;
-    return obj.name !== 'garage-wall' || Math.max(obj.userData.size.x, obj.userData.size.z) > 1.5;
+    if (obj.name !== 'garage-wall') return true;
+    var s = obj.userData.size;     /* a wall or pier, or the office block */
+    return Math.min(s.x, s.z) <= 0.26 || s.z > 8;
   }
 
   /* The garage is stopped by its walls; its windows belong to the whole. */
