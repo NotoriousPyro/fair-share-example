@@ -349,6 +349,7 @@ RC.app = (function () {
   function die(position) {
     if (state !== 'play' && state !== 'busted') return false;
     if (RC.flight.active()) return RC.flight.destroy(RC.flight.craft);
+    if (RC.cheats && RC.cheats.invincible) return false;
     var ps = RC.player.state, cam = RC.camera.camera;
     ps.pos.copy(position);
     ps.speed = 0;
