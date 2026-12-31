@@ -9,7 +9,7 @@ RC.launcherGuide = (function () {
 
   /* s: near (metres), carried, held, foot, touch, since (seconds), enterKey */
   function hint(s) {
-    if (s.held) return '';
+    if (s.held || s.tank) return '';
     if (!s.carried) {
       if (s.near > NEAR) return '';
       if (s.foot) return 'Rocket launcher on the pavement: walk onto it';
@@ -77,6 +77,7 @@ RC.launcherGuide = (function () {
       near: Math.hypot(at.x - stand.position.x, (at.y || 0) - stand.position.y,
         at.z - stand.position.z),
       carried: carried, held: held, foot: foot, since: since,
+      tank: RC.player.state.mode === 'tank',
       touch: RC.player.touch() && !document.body.classList.contains('keys-play'),
       enterKey: RC.data.inputMap.keys.enterExit[0].replace('Key', '')
     }));

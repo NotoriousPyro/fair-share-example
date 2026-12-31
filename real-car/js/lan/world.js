@@ -76,7 +76,7 @@ RC.lanWorld = (function () {
     RC.core.scene.add(root, label, shadow);
     rig.gait = RC.gait.make(rig, root);
     return { root: root, gait: rig.gait, climb: RC.models.bedStep.make(rig, root),
-      crouch: RC.models.playerCrouch(rig, root),
+      crouch: RC.models.playerCrouch(rig, root), fight: RC.fightPoses.make(rig, root), rig: rig, fall: null,
       restore: jacket(rig.body, id), label: label, shadow: shadow, trail: [], mode: 1 };
   }
 
@@ -106,6 +106,21 @@ RC.lanWorld = (function () {
     a.mode = p.m;
     a.root.visible = a.label.visible = a.shadow.visible = p.m === 1;
     if (!p.m) return;
+    a.fight.restore();
+    if (a.fall) {
+      if (RC.player.fallOn(a.fall, dt)) {
+        var floor = RC.car.groundHeight(p.x, p.z);
+        a.crouch.restore();
+        RC.player.layFall(a.fall, a.root, a.rig, p.x, floor, p.z);
+        a.shadow.position.set(p.x, floor + 0.015, p.z);
+        a.label.position.set(p.x, floor + 1.2, p.z);
+        return;
+      }
+      a.fall = null;
+      a.root.rotation.set(0, p.h, 0, 'XYZ');
+      a.rig.armR.parent.rotation.x = a.rig.armL.rotation.z = a.rig.armR.rotation.z = 0;
+      a.gait.rest();
+    }
     var speed = Math.hypot(p.x - a.root.position.x, p.z - a.root.position.z) / Math.max(dt, 0.001);
     a.root.position.set(p.x, p.y, p.z);
     a.root.rotation.y = p.h;
@@ -117,6 +132,7 @@ RC.lanWorld = (function () {
     if (stair || a.climb.active) a.climb.step(dt, p.x, p.y, p.z, p.h, ground, null, stair);
     a.crouch.update(dt, { down: !!(p.pose & 2), peek: !!(p.pose & 4),
       lean: p.pose & 8 ? -1 : p.pose & 16 ? 1 : 0, speed: speed });
+    a.fight.update(dt);
     a.label.position.set(p.x, p.y + 2.05 - 0.5 * a.crouch.amount, p.z);
   }
 
@@ -125,7 +141,7 @@ RC.lanWorld = (function () {
     if (!localJacket && RC.player.body) localJacket = jacket(RC.player.body.rig.body, RC.lan.id);
     var state = RC.app.getState();
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
-    if (state === 'play') RC.lanPopulation.update(dt);
+    if (state === 'play') { RC.lanPopulation.update(dt); RC.lanFoot.update(dt); }
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt);
   }
@@ -146,6 +162,7 @@ RC.lanWorld = (function () {
     RC.lanMotion.init(moved, arrive);
     RC.lanPopulation.init();
     RC.lanState.init();
+    RC.lanFoot.init();
     lan.on('leave', remove);
     lan.on('end', function () {
       Object.keys(avatars).forEach(remove);

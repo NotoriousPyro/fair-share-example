@@ -232,7 +232,7 @@ RC.armyResponse = (function () {
   function update(dt) {
     var r = RC.police.response();
     var ps = RC.player.state;
-    var him = ps.mode === 'foot' ? ps.pos : RC.car.state.pos;
+    var him = ps.mode !== 'driving' ? ps.pos : RC.car.state.pos;
     fly(dt);
     if (!r.military) {
       wait = FIRST;

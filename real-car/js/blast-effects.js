@@ -355,7 +355,10 @@ RC.blast = (function () {
   function sensed(at, kind, own) {
     var d = away(at);
     /* a burning car sounds its own explosion */
-    if (!own && RC.audio && RC.audio.explosion) RC.audio.explosion(d, kind.size);
+    /* the warhead's roar comes with its own cloud, when the sound arrives */
+    if (!own && !(kind.stages && RC.warheadEffects) && RC.audio && RC.audio.explosion) {
+      RC.audio.explosion(d, kind.size);
+    }
     var reach = kind.radius * 5;
     if (d < reach && RC.camera.shake) {
       RC.camera.shake(Math.min(1, Math.sqrt(kind.size) * 0.6) * Math.pow(1 - d / reach, 2));
@@ -425,6 +428,7 @@ RC.blast = (function () {
     }
     var own = !!opts.source;
     show(at, kind, own);
+    if (kind.stages && RC.warheadEffects) RC.warheadEffects.start(at, kind.stages);
     sensed(at, kind, own);
     var stages = kind.stages || [[0, kind.radius]], inner = 0;
     stages.forEach(function (stage) {
@@ -457,11 +461,13 @@ RC.blast = (function () {
     if (built.smoke && (!RC.effectsQuality || RC.effectsQuality.particles)) built.smoke.step(dt);
     built.fire.step(dt);
     built.lumps.step(dt);
+    if (RC.warheadEffects) RC.warheadEffects.update(dt);
   }
 
   function reset() {
     pending = [];
     walls = null;
+    if (RC.warheadEffects) RC.warheadEffects.reset();
     if (!built) return;
     if (built.smoke) built.smoke.clear();
     built.fire.clear();
