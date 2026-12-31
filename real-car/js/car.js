@@ -664,9 +664,14 @@ RC.car = (function () {
     state.pos.y += (targetY - state.pos.y) * k;
     terrainRoll += (targetRoll - terrainRoll) * k;
     terrainPitch += (targetPitch - terrainPitch) * k;
-    for (var j = 0; j < wheelRest.length; j++) wheelRest[j].ground = wheelH[j] - state.pos.y;
+    var hurt = tyreCar && RC.models.wheelDamage.effects(tyreCar);
+    var heave = hurt ? hurt.heave : 0;
+    for (var j = 0; j < wheelRest.length; j++) wheelRest[j].ground = wheelH[j] - state.pos.y + heave;
     RC.bodyAttitude.update(dt, snap, state, latVel, bodyTilt, wheelRest,
-      terrainPitch, terrainRoll, tuning.bodyRoll, hitF, hitR);
+      terrainPitch + (hurt ? hurt.pitch : 0), terrainRoll + (hurt ? hurt.roll : 0), tuning.bodyRoll, hitF, hitR);
+    [bodyTilt, chassis, interior].forEach(function (part) {
+      if (part) RC.models.wheelDamage.lower(part, heave);
+    });
     if (chassis) chassis.quaternion.copy(bodyTilt.quaternion);
     if (interior) interior.quaternion.copy(bodyTilt.quaternion);
     if (contactShadow && exterior) {
@@ -1880,38 +1885,33 @@ RC.car = (function () {
   /* Hides the wheel nearest the contact and sends a clone tumbling.
      Works on the player's sedan and on a rammed traffic car (their
      models expose the same wheel pivots). */
-  function detachWheel(carX, carZ, nx, nz, impact, veh, rearHit) {
-    if (!partModels || !partModels.wheel) return;
-    var list = null, lostMax = 0;
-    if (veh && veh.mesh && veh.mesh.userData && veh.mesh.userData.wheels) {
-      list = veh.mesh.userData.wheels;
-      lostMax = 1;
-    } else if (root && drivenRoot() === root) {
-      /* Only the visibly driven own sedan loses its wheels; while he
-         drives a foreign car root is hidden and these are not his. */
-      list = wheels;
-      lostMax = WHEELS_LOST_MAX;
-    }
-    if (!list || !list.length) return;
-    var already = 0;
-    for (var j = 0; j < lostPivots.length; j++) {
-      if (list.indexOf(lostPivots[j]) >= 0) already++;
-    }
-    if (already >= lostMax) return;
-    var best = -1, bestD = Infinity, bx = 0, bz = 0;
-    var wp = new THREE.Vector3();
-    for (var i = 0; i < list.length; i++) {
-      var w = list[i];
-      if (!w.visible) continue;
-      w.getWorldPosition(wp);
-      var d = (wp.x - carX) * (wp.x - carX) + (wp.z - carZ) * (wp.z - carZ);
-      if (d < bestD) { bestD = d; best = i; bx = wp.x; bz = wp.z; }
-    }
-    /* A bumper hit should not throw a wheel clear across the boot.
-       Only a rear corner crushed into the wheel can dislodge it. */
-    if (best < 0 || (rearHit && bestD > 0.65 * 0.65)) return;
+  /* A car as models/wheel-damage.js takes it. */
+  function wheelRig(mesh) {
+    if (mesh === root) return { car: root, body: bodyTilt, wheels: sedanRest || [] };
+    var list = mesh.userData.wheels || [], hurt = mesh.userData.wheelDamage;
+    return { car: mesh, body: list[0] && list[0].parent.userData.paint ? list[0].parent : null,
+      wheels: list.map(function (w, i) {
+        var restY = hurt ? hurt.wheels[i].restY : mesh === tyreCar && chassis ? wheelRest[i].restY : w.position.y;
+        return { x: w.position.x, z: w.position.z, node: w, restY: restY };
+      }) };
+  }
+
+  /* The wheel nearest a hard blow is punctured, bent or torn off. */
+  function damageWheel(carX, carZ, nx, nz, impact, veh, rearHit) {
+    var car = veh && veh.mesh && veh.mesh.userData && veh.mesh.userData.wheels ? veh.mesh : drivenRoot();
+    if (!car) return;
+    var list = car === root ? wheels : car.userData.wheels;
+    if (!list || list.length !== 4) return;
+    car.updateWorldMatrix(true, false);
+    var at = car.worldToLocal(new THREE.Vector3(carX, car.getWorldPosition(new THREE.Vector3()).y, carZ));
+    var rig = wheelRig(car);
+    var hit = RC.models.wheelDamage.strike(rig, at, impact, rearHit, car === root || !veh ? WHEELS_LOST_MAX : 1);
+    if (!hit) return;
+    if (car !== drivenRoot()) RC.models.wheelDamage.pose(rig);
+    if (!hit.lost || !partModels || !partModels.wheel) return;
+    var best = hit.index, wp = new THREE.Vector3();
     list[best].getWorldPosition(wp);
-    var car = list === wheels ? root : veh.mesh;
+    var bx = wp.x, bz = wp.z;
     dents = dents.filter(function (d) {
       var owner = d.parent;
       while (owner && owner !== car) owner = owner.parent;
@@ -2318,7 +2318,7 @@ RC.car = (function () {
     }
     var wheelImpact = rearSpeed == null ? impact : rearSpeed;
     if (wheelImpact >= DETACH_IMPACT) {
-      detachWheel(cx - nx * CAR_RADIUS, cz - nz * CAR_RADIUS, nx, nz, wheelImpact, veh, rearSpeed != null);
+      damageWheel(cx - nx * CAR_RADIUS, cz - nz * CAR_RADIUS, nx, nz, wheelImpact, veh, rearSpeed != null);
     }
   }
 
@@ -2350,6 +2350,7 @@ RC.car = (function () {
       return false;
     });
     closePanels(panelsFor(car));
+    RC.models.wheelDamage.repair(car);
   }
 
   function clearDamageVisuals() {
@@ -2368,6 +2369,7 @@ RC.car = (function () {
     parts.length = 0;
     for (i = 0; i < lostPivots.length; i++) lostPivots[i].visible = true;
     lostPivots.length = 0;
+    RC.models.wheelDamage.clear();
     closePanels(panels);
     takenPanels.forEach(closePanels);
     takenPanels.clear();
@@ -2816,6 +2818,7 @@ RC.car = (function () {
   /* Keep pressure, wheel speeds and steering with the driven vehicle.
      Road cars carry their wheel pivots under a single sprung model. */
   function resetTyres(mesh) {
+    var left = tyreCar;
     tyres.reset();
     brakeHeld = reversing = false;
     turning = latVel = wheelAngle = 0;
@@ -2825,6 +2828,10 @@ RC.car = (function () {
     }
     chassis = null;
     tyreCar = mesh;
+    /* the one he leaves stays the way it is damaged */
+    if (left && left !== mesh && RC.models.wheelDamage.effects(left)) {
+      RC.models.wheelDamage.pose(wheelRig(left));
+    }
     wheelRest = sedanRest;
     if (!mesh || mesh === root) {
       mass = physics.vehicle.massKg;
@@ -2842,10 +2849,26 @@ RC.car = (function () {
     }
     if (list.length === 4 && list[0].parent.userData.paint) {
       chassis = list[0].parent;
-      wheelRest = list.map(function (w) {
-        return { x: w.position.x, z: w.position.z, node: w, restY: w.position.y, r: tyreRadius };
+      var hurt = mesh.userData.wheelDamage;
+      wheelRest = list.map(function (w, i) {
+        return { x: w.position.x, z: w.position.z, node: w, restY: hurt ? hurt.wheels[i].restY : w.position.y,
+          r: tyreRadius };
       });
     }
+  }
+
+  /* metal off a bare hub that is dragged along */
+  var scraped = 0;
+  function scrape(dt, hurt) {
+    scraped -= dt;
+    if (!hurt || !hurt.lost.length || Math.abs(state.speed) < 2.5 || scraped > 0 || !RC.impactDebris) return;
+    scraped = 0.22;
+    var sin = Math.sin(state.heading), cos = Math.cos(state.heading);
+    hurt.lost.forEach(function (w) {
+      var x = state.pos.x + w.x * cos + w.z * sin, z = state.pos.z - w.x * sin + w.z * cos;
+      RC.impactDebris.emit('metal', { x: x, y: groundHeight(x, z) + 0.05, z: z },
+        { x: sin, y: 0.3, z: cos }, 4);
+    });
   }
 
   function update(dt, input) {
@@ -2923,12 +2946,22 @@ RC.car = (function () {
     var steerVis = wheelAngle * DEG;
     /* Steer is positive right, yaw positive left. The solver returns
        velocity already expressed in the final body axes. */
+    var hurt = RC.models.wheelDamage.effects(mesh);
     var motion = tyres.step(dt, {
-      speed: v, lateral: latVel, yawRate: turning, steer: steerVis,
-      drive: drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
+      speed: v, lateral: latVel, yawRate: turning,
+      steer: hurt ? steerVis * hurt.steer + hurt.pull : steerVis,
+      drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
+      frontMu: hurt ? mu * hurt.muFront : null, rearMu: hurt ? mu * hurt.muRear : null,
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
-      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel
+      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel *
+        (hurt ? hurt.brake : 1)
     });
+    if (hurt) {
+      /* what drags, drags hardest at speed: from rest the car can still crawl */
+      var resist = hurt.drag * Math.min(1, Math.abs(motion.speed) / 7) +
+        (Math.abs(motion.speed) > hurt.maxSpeed ? 4 : 0);
+      motion.speed -= Math.sign(motion.speed) * Math.min(Math.abs(motion.speed), resist * dt);
+    }
     var yaw = motion.yaw;
     turning = motion.yawRate;
     latVel = motion.lateral;
@@ -3056,6 +3089,8 @@ RC.car = (function () {
       var spin = data.spin || w;
       spin.rotation.x -= front ? motion.front.angle : motion.rear.angle;
     }
+    RC.models.wheelDamage.visual(mesh);
+    scrape(dt, hurt);
     /* The spin group's +Z axis points at the driver, so a positive
        rotation.z turns the wheel counterclockwise from the seat (top
        towards the left). Left steer gives a negative steerVis, hence
