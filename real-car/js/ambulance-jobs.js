@@ -82,7 +82,33 @@ RC.ambulanceJobs = (function () {
 
   /* While they work behind the ambulance, the chase camera would have it in
      the way: look on from the side instead, for as long as he stands. */
-  var watching = false;
+  var watching = false, view = null;
+
+  /* The kerb side first; another one where a tree or a wall is in the way. */
+  function chooseView() {
+    var meshes = [], at = cot.root.position, rear = amb.userData.size.z / 2;
+    RC.core.scene.traverseVisible(function (o) {
+      if (!o.isMesh) return;
+      for (var p = o; p; p = p.parent) if (p === cot.root || p === crew.root || p === amb) return;
+      meshes.push(o);
+    });
+    var ray = new THREE.Raycaster();
+    var spots = [[5.5, rear + 4.5], [-5.5, rear + 4.5], [3, rear + 6.5], [-3, rear + 6.5]];
+    var clear = spots.filter(function (spot) {
+      var p = around(spot[0], spot[1]), from = new THREE.Vector3(p.x, at.y + 2.8, p.z);
+      return [around(0, rear + 0.2), around(0, rear + 2.2), at].every(function (to) {
+        var way = new THREE.Vector3(to.x, at.y + 1, to.z).sub(from), far = way.length();
+        /* from him to the camera and back: leaves face either way */
+        ray.set(from, way.divideScalar(far));
+        ray.far = far - 0.3;
+        if (ray.intersectObjects(meshes, false).length) return false;
+        ray.set(from.clone().addScaledVector(way, ray.far), way.clone().negate());
+        return !ray.intersectObjects(meshes, false).length;
+      });
+    });
+    return clear[0] || spots[0];
+  }
+
   function watch() {
     var on = !!crew && driving() && pace() < ROLLED &&
       /^(lift|toDoors|load|unload|wheel)$/.test(state.phase);
@@ -91,11 +117,27 @@ RC.ambulanceJobs = (function () {
       watching = false;
       return;
     }
+    /* chosen once for the pickup and once for the hospital */
+    var place = /^(unload|wheel)$/.test(state.phase) ? 'hospital' : 'pickup';
+    if (!watching || view.place !== place) view = { place: place, spot: chooseView() };
     watching = true;
-    var from = around(5.5, amb.userData.size.z / 2 + 4.5), at = cot.root.position;
-    var view = RC.camera.camera;
-    view.position.set(from.x, at.y + 2.8, from.z);
-    view.lookAt(at.x, at.y + 0.8, at.z);
+    var from = around(view.spot[0], view.spot[1]), at = cot.root.position;
+    var camera = RC.camera.camera;
+    camera.position.set(from.x, at.y + 2.8, from.z);
+    camera.lookAt(at.x, at.y + 0.8, at.z);
+  }
+
+  /* While they work on the patient the brake stays on: a touch of the pedal
+     must not move the ambulance away from under the cot. */
+  var parked = null;
+  function hold() {
+    if (!driving() || car() !== amb) { parked = null; return; }
+    var c = RC.car.state;
+    if (!parked) parked = { x: c.pos.x, z: c.pos.z, heading: c.heading };
+    c.pos.x = parked.x;
+    c.pos.z = parked.z;
+    c.heading = parked.heading;
+    c.speed = c.groundSpeed = 0;
   }
 
   function roll(dt) {
@@ -173,6 +215,7 @@ RC.ambulanceJobs = (function () {
     unguide();
     sendCrewAway();
     state.phase = 'none';
+    parked = null;
     watch();
     state.call = amb = last = null;
     way = [];
@@ -222,10 +265,11 @@ RC.ambulanceJobs = (function () {
     var p = state.phase;
     if (!keeps(dt)) return;
     standing = driving() && pace() < STOPPED ? standing + dt : 0;
+    if (!/^(lift|toDoors|load|unload)$/.test(p)) parked = null;
     if (p === 'going') {
       if (standing > 0.6 && pulledUp() === null) { unguide(); state.phase = 'lift'; t = 0; }
     } else if (p === 'lift' || p === 'toDoors' || p === 'load' || p === 'unload') {
-      if (driving() && pace() > ROLLED) return over('You drove off while they were busy with the patient');
+      hold();
       if (p === 'lift') {
         t += dt / LIFT;
         crew.transfer(Math.min(1, t));
@@ -237,7 +281,7 @@ RC.ambulanceJobs = (function () {
           state.phase = 'toDoors';
         }
       } else if (p === 'toDoors') {
-        if (roll(dt)) { crew.dock(amb); t = 0; state.phase = 'load'; }
+        if (roll(dt) && crew.ready && pace() < STOPPED) { crew.dock(amb); t = 0; state.phase = 'load'; }
       } else if (p === 'load') {
         t += dt / LOAD;
         crew.load(Math.min(1, t));
