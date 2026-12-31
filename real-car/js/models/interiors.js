@@ -9,7 +9,8 @@
  *
  * userData for whoever lets a player walk in:
  *   floorY     height of the floor
- *   rooms      [{ name, x0, z0, x1, z1 }], clear of the walls
+ *   rooms      [{ name, x0, z0, x1, z1, lamps }], clear of the walls
+ *   lamps      [{ p: [x, y, z], power }] in house coordinates above floorY
  *   entry      { x, z, heading } just inside the front door, looking in
  *   colliders  [{ x0, z0, x1, z1, top }] walls and furniture from above, in
  *              the group's own frame; top is the height of the obstacle
@@ -39,7 +40,7 @@
   function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
   function pick(list) { return list[Math.floor(rnd() * list.length)]; }
 
-  var maps = null;
+  var maps = {}, mapSteps, uploaded = {};
   /* metres that one tile covers */
   var TILE = { plain: 1, plaster: 2, planks: 2, grain: 1, tiles: 1.2, fabric: 0.4, stone: 1, art: 1 };
 
@@ -80,7 +81,7 @@
     mirror: [7, 4.5, 1, 1.25]
   };
 
-  function paintArt(g, W) {
+  function* paintArt(g, W) {
     var u = W / 8;
     function at(name, draw) {
       var r = ART[name];
@@ -140,7 +141,8 @@
       g.lineWidth = 6; g.beginPath(); g.moveTo(0, 0); g.lineTo(w * 0.17, -w * 0.13); g.stroke();
       g.lineWidth = 4; g.beginPath(); g.moveTo(0, 0); g.lineTo(-w * 0.1, -w * 0.31); g.stroke();
     });
-    [['rugA', '#7c2f2b', '#e3cfa6', '#27384a'], ['rugB', '#d9d2c3', '#56616a', '#a98a62'], ['rugC', '#39535a', '#e6d9bf', '#b9623c']].forEach(function (r) {
+    for (var r of [['rugA', '#7c2f2b', '#e3cfa6', '#27384a'], ['rugB', '#d9d2c3', '#56616a', '#a98a62'], ['rugC', '#39535a', '#e6d9bf', '#b9623c']]) {
+      yield;
       at(r[0], function (w, h) {
         fill(r[2], 0, 0, w, h); fill(r[1], 7, 0, w - 14, h);
         fill(r[2], 20, 14, w - 40, h - 28); fill(r[3], 25, 19, w - 50, h - 38); fill(r[1], 44, 38, w - 88, h - 76);
@@ -151,7 +153,8 @@
         }
         for (var i = 0; i < 9000; i++) fill(rnd() < 0.5 ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.09)', rnd() * w, rnd() * h, 2, 1);
       });
-    });
+    }
+    yield;
     at('oven', function (w, h) { fill('#15171a', 0, 0, w, h); fill('#2b2623', w * 0.1, h * 0.12, w * 0.8, h * 0.72); g.strokeStyle = '#6a6156'; g.lineWidth = 2; for (var i = 0; i < 4; i++) { g.beginPath(); g.moveTo(w * 0.12, h * (0.3 + i * 0.13)); g.lineTo(w * 0.88, h * (0.3 + i * 0.13)); g.stroke(); } });
     at('burners', function (w) { fill('#121316', 0, 0, w, w); [[0.28, 0.28, 0.16], [0.72, 0.28, 0.2], [0.28, 0.72, 0.2], [0.72, 0.72, 0.16]].forEach(function (b) { [1, 0.7, 0.4].forEach(function (k) { g.strokeStyle = '#6d6f74'; g.lineWidth = 2; g.beginPath(); g.arc(w * b[0], w * b[1], w * b[2] * k, 0, 7); g.stroke(); }); }); });
     at('botanic', function (w, h) {
@@ -173,6 +176,7 @@
     at('cash', function (w, h) { fill('#8fae86', 0, 0, w, h); g.strokeStyle = '#47684a'; g.lineWidth = 4; g.strokeRect(6, 6, w - 12, h - 12); g.beginPath(); g.ellipse(w / 2, h / 2, w * 0.12, h * 0.34, 0, 0, 7); g.stroke(); fill('#e8e0c8', w * 0.42, 0, w * 0.16, h); });
     at('cover', function (w, h) { fill('#e9e4da', 0, 0, w, h); hills(w, h * 0.7, ['#d98d5f', '#f1d7a8'], ['#7d5a4d', '#4d3f45']); fill('#2a2a2a', w * 0.1, h * 0.76, w * 0.6, 9); fill('#888', w * 0.1, h * 0.85, w * 0.4, 5); });
     /* a soft room: ceiling, wall with a bright window, floor */
+    yield;
     at('mirror', function (w, h) {
       var gr = g.createLinearGradient(0, 0, 0, h);
       [[0, '#e9e8e3'], [0.16, '#dcdad3'], [0.19, '#c3c2ba'], [0.72, '#aaa79c'], [0.76, '#7d6a55'], [1, '#6d5a45']].forEach(function (c) { gr.addColorStop(c[0], c[1]); });
@@ -186,15 +190,15 @@
     at('radio', function (w, h) { fill('#2a2c2f', 0, 0, w, h); for (var y = 8; y < h - 6; y += 6) for (var x = 8; x < w * 0.6; x += 6) fill('#0f1012', x, y, 3, 3); fill('#7fd0c0', w * 0.68, h * 0.25, w * 0.24, h * 0.22); });
   }
 
-  function loadMaps() {
-    if (maps) return maps;
+  function* paintMaps() {
     seed = 4711;
-    maps = {};
     maps.plain = canvas(4, 4, function (g) { g.fillStyle = '#fff'; g.fillRect(0, 0, 4, 4); });
+    yield;
     maps.plaster = canvas(256, 256, function (g, w, h) {
       g.fillStyle = grey(248); g.fillRect(0, 0, w, h);
       for (var i = 0; i < 9000; i++) { g.fillStyle = grey(rnd() < 0.5 ? 215 : 255, 0.10); g.fillRect(rnd() * w, rnd() * h, 2, 2); }
     });
+    yield;
     maps.planks = canvas(1024, 1024, function (g, w, h) {
       var rows = 14, b = h / rows;
       for (var r = 0; r < rows; r++) {
@@ -212,7 +216,9 @@
         g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(0, r * b + 2, w, 1);
       }
     });
+    yield;
     maps.grain = canvas(512, 512, function (g, w, h) { g.fillStyle = grey(232); g.fillRect(0, 0, w, h); woodLines(g, 0, 0, w, h, 190); });
+    yield;
     maps.tiles = canvas(512, 512, function (g, w, h) {
       g.fillStyle = grey(168); g.fillRect(0, 0, w, h);
       for (var y = 0; y < 4; y++) for (var x = 0; x < 4; x++) {
@@ -221,24 +227,27 @@
         g.fillStyle = gr; g.fillRect(x * s + 2, y * s + 2, s - 4, s - 4);
       }
     });
+    yield;
     maps.fabric = canvas(128, 128, function (g, w, h) {
       g.fillStyle = grey(225); g.fillRect(0, 0, w, h);
       for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) { g.fillStyle = grey((x + y) % 2 ? 190 + rnd() * 30 : 232 + rnd() * 23); g.fillRect(x * 2, y * 2, 2, 2); }
     });
+    yield;
     maps.stone = canvas(512, 512, function (g, w, h) {
       g.fillStyle = grey(236); g.fillRect(0, 0, w, h);
       for (var i = 0; i < 9000; i++) { g.fillStyle = grey(pick([120, 180, 255, 90]), 0.22); g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 1 + rnd() * 2); }
     });
-    maps.art = canvas(1024, 1024, paintArt);
+    yield;
+    maps.art = canvas(1024, 1024, function () {});
+    yield* paintArt(maps.art.image.getContext('2d'), 1024);
     maps.art.wrapS = maps.art.wrapT = THREE.ClampToEdgeWrapping;
-    return maps;
   }
 
   /* One material per map. Vertex colour is paint times daylight, lampTint
      the same under the lamps. Polished things mirror the bright room a
      little, most at a flat angle. */
   function material(name, extra) {
-    var m = new THREE.MeshBasicMaterial({ map: loadMaps()[name], vertexColors: true });
+    var m = new THREE.MeshBasicMaterial({ map: maps[name], vertexColors: true });
     m.onBeforeCompile = function (shader) {
       shader.uniforms.nightMix = night;
       shader.vertexShader = 'attribute vec3 lampTint; attribute float polish; uniform float nightMix;\n' +
@@ -445,10 +454,10 @@
     return best;
   }
 
-  function lightPart(part, rooms, floor) {
+  function lightPart(part, rooms, floor, start, end) {
     var n = part.pos.length / 3;
-    var day = new Float32Array(n * 3), lamp = new Float32Array(n * 3);
-    for (var i = 0; i < n; i++) {
+    var day = part.day || new Float32Array(n * 3), lamp = part.lamp || new Float32Array(n * 3);
+    for (var i = start; i < end; i++) {
       var k = i * 3;
       var nx = part.nor[k], ny = part.nor[k + 1], nz = part.nor[k + 2];
       var x = part.pos[k] + nx * 0.015, y = part.pos[k + 1] + ny * 0.015, z = part.pos[k + 2] + nz * 0.015;
@@ -512,18 +521,76 @@
     part.lamp = lamp;
   }
 
+  /* Only the lighting maths runs off-thread. Keep the originals here so
+     a browser that disallows blob workers can resume in small slices. */
+  function bake(event) {
+    var data = event.data, buffers = [];
+    var result = data.parts.map(function (part) {
+      lightPart(part, data.rooms, 0, 0, part.pos.length / 3);
+      buffers.push(part.day.buffer, part.lamp.buffer);
+      return [part.day, part.lamp];
+    });
+    self.postMessage(result, buffers);
+    self.close();
+  }
+
+  function* lightRooms(parts, rooms, background) {
+    var worker, url, result, failed = false;
+    if (background && typeof Worker !== 'undefined') {
+      try {
+        var source = ['var CEIL = ' + CEIL + ', AO_DIRS = ' + JSON.stringify(AO_DIRS) + ';',
+          hitsBox, roomAt, lightPart, 'self.onmessage = ' + bake].join('\n');
+        url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+        worker = new Worker(url);
+        URL.revokeObjectURL(url);
+        url = null;
+        worker.onmessage = function (e) { result = e.data; };
+        worker.onerror = function () { failed = true; };
+        worker.postMessage({ rooms: rooms, parts: parts.map(function (p) {
+          return { pos: p.pos, nor: p.nor, css: p.css, glow: p.glow };
+        }) });
+        while (!result && !failed) yield true;
+      } catch (e) {
+        /* Fall through to the same calculation on the main thread. */
+      } finally {
+        if (worker) worker.terminate();
+        if (url) URL.revokeObjectURL(url);
+      }
+    }
+    for (var i = 0; i < parts.length; i++) {
+      if (result) {
+        parts[i].day = result[i][0];
+        parts[i].lamp = result[i][1];
+      } else {
+        var count = parts[i].pos.length / 3;
+        for (var j = 0; j < count; j += 128) {
+          lightPart(parts[i], rooms, 0, j, Math.min(count, j + 128));
+          yield;
+        }
+      }
+    }
+  }
+
   /* one mesh per map and side */
-  function merge(parts, group) {
+  function* merge(parts, group) {
     var sets = {};
     parts.forEach(function (p) { (sets[p.map] = sets[p.map] || []).push(p); });
-    Object.keys(sets).forEach(function (name) {
+    for (var name of Object.keys(sets)) {
       var n = 0, m = 0;
       sets[name].forEach(function (p) { n += p.pos.length / 3; m += p.idx.length; });
       var pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2);
       var day = new Float32Array(n * 3), lamp = new Float32Array(n * 3), pol = new Float32Array(n);
       var idx = new Uint32Array(m), v = 0, e = 0;
       sets[name].forEach(function (p) {
-        pos.set(p.pos, v * 3); nor.set(p.nor, v * 3); uv.set(p.uv, v * 2); day.set(p.day, v * 3); lamp.set(p.lamp, v * 3);
+        pos.set(p.pos, v * 3); nor.set(p.nor, v * 3); uv.set(p.uv, v * 2);
+        /* Make the room usable before the light bake finishes. These
+           views let us fill in the final colours without rebuilding it. */
+        p.sun = day.subarray(v * 3, v * 3 + p.pos.length);
+        p.warm = lamp.subarray(v * 3, v * 3 + p.pos.length);
+        for (var k = 0; k < p.pos.length; k++) {
+          p.sun[k] = p.css[k % 3] * (p.glow || 0.42);
+          p.warm[k] = p.css[k % 3] * (p.glow || 0.22);
+        }
         for (var i = 0; i < p.pos.length / 3; i++) pol[v + i] = p.gloss;
         for (i = 0; i < p.idx.length; i++) idx[e++] = p.idx[i] + v;
         v += p.pos.length / 3;
@@ -540,7 +607,8 @@
       mesh.name = 'home-' + name;
       mesh.onBeforeRender = followDay;
       group.add(mesh);
-    });
+      yield;
+    }
   }
 
   function followDay() {
@@ -1298,7 +1366,7 @@
     s.add(g, 0, 0, 0, mix(o, { noShadow: true }));
   }
 
-  function buildRooms(s, plan, look, door) {
+  function* buildRooms(s, plan, look, door) {
     var rooms = [], TRIM = paint('#f3f0e8', 0.3);
     var openings = [];                    /* x, z, width, from, to, type */
     plan.windows.forEach(function (w) { openings.push({ x: w[0], z: w[1], w: w[2], y0: w[4], y1: w[4] + w[3], type: 'window' }); });
@@ -1311,7 +1379,7 @@
     });
     openings.push({ x: plan.front.x, z: plan.front.z, w: door.w, y0: 0, y1: door.h, type: 'front' });
 
-    plan.rooms.forEach(function (r) {
+    for (var r of plan.rooms) {
       var st = look[r[0]], x0 = r[1] + INSET, z0 = r[2] + INSET, x1 = r[3] - INSET, z1 = r[4] - INSET, w = x1 - x0, d = z1 - z0;
       var room = { name: r[0], x0: x0, z0: z0, x1: x1, z1: z1, windows: [], lamps: [], blockers: [], bright: 1, lit: 1 };
       rooms.push(room);
@@ -1360,7 +1428,8 @@
       });
       /* small windows leave a room dim, large ones fill it */
       room.bright = Math.max(0.55, Math.min(1.25, 0.5 + 5 * glass / (w * d)));
-    });
+      yield;
+    }
     return rooms;
   }
 
@@ -1414,36 +1483,49 @@
     for (var i = 0; i < 7; i++) s.ball(0.035, x + Math.cos(i * 2.4) * 0.03, y + 0.1 + (i % 3) * 0.022, z + Math.sin(i * 2.4) * 0.025, mix(paint(i % 2 ? '#547f45' : '#3f6b35', 0.1), { sy: 0.7 }));
   };
 
-  function home(kind) {
+  function* prepare(kind, background) {
     var plans = models.buildings.homePlans;
     if (!plans[kind]) kind = 'cottage';
     var plan = plans[kind], look = HOMES[kind];
-    loadMaps();
+    if (!mapSteps) mapSteps = paintMaps();
+    while (!mapSteps.next().done) yield;
+    /* Spread first-use canvas uploads over the approach too. */
+    var renderer = RC.core && RC.core.renderer;
+    if (background && renderer && renderer.initTexture) {
+      for (var name in maps) {
+        if (uploaded[name]) continue;
+        renderer.initTexture(maps[name]);
+        uploaded[name] = true;
+        yield;
+      }
+    }
     seed = 99;
     var s = new Shop();
     s.lamps = [];
-    var rooms = buildRooms(s, plan, look, { w: 0.96, h: 2.08 });
-    look.items.forEach(function (item) { place(s, item); });
+    var rooms = yield* buildRooms(s, plan, look, { w: 0.96, h: 2.08 });
+    for (var item of look.items) {
+      place(s, item);
+      yield;
+    }
 
     s.blockers.forEach(function (b) { roomAt(rooms, (b[0] + b[3]) / 2, (b[2] + b[5]) / 2).blockers.push(b); });
     s.lamps.forEach(function (l) { roomAt(rooms, l.p[0], l.p[2]).lamps.push(l); });
-    s.parts.forEach(function (p) { lightPart(p, rooms, 0); });
 
     var g = new THREE.Group(), inner = new THREE.Group();
     g.name = 'home-inside-' + kind;
     inner.position.y = plan.floorY;
     g.add(inner);
-    merge(s.parts.filter(function (p) { return !p.owner; }), inner);
-    s.valuables.forEach(function (v) {
+    yield* merge(s.parts.filter(function (p) { return !p.owner; }), inner);
+    for (var v of s.valuables) {
       v.object = new THREE.Group();
       v.object.name = 'valuable-' + v.kind;
-      merge(s.parts.filter(function (p) { return p.owner === v; }), v.object);
+      yield* merge(s.parts.filter(function (p) { return p.owner === v; }), v.object);
       /* its own place as the origin, so it can be picked up */
       var c = new THREE.Box3().setFromObject(v.object).getCenter(new THREE.Vector3());
       v.object.children.forEach(function (m) { m.geometry.translate(-c.x, -c.y, -c.z); });
       v.object.position.copy(c);
       inner.add(v.object);
-    });
+    }
     /* walls as obstacles: every wall line, less its doorways */
     plan.rooms.forEach(function (r) {
       [[r[1], r[2], r[3], r[2]], [r[1], r[4], r[3], r[4]], [r[1], r[2], r[1], r[4]], [r[3], r[2], r[3], r[4]]].forEach(function (l) {
@@ -1464,16 +1546,36 @@
     });
     g.userData = {
       kind: kind, floorY: plan.floorY, height: CEIL,
-      rooms: rooms.map(function (r) { return { name: r.name, x0: r.x0, z0: r.z0, x1: r.x1, z1: r.z1 }; }),
+      rooms: rooms.map(function (r) { return { name: r.name, x0: r.x0, z0: r.z0, x1: r.x1, z1: r.z1, lamps: r.lamps }; }),
       entry: { x: plan.front.x, z: plan.front.z - 0.75, heading: 0 },
       colliders: s.colliders,
       valuables: s.valuables
     };
+    if (background) yield g;
+    yield* lightRooms(s.parts, rooms, background);
+    s.parts.forEach(function (p) {
+      p.sun.set(p.day);
+      p.warm.set(p.lamp);
+    });
+    inner.traverse(function (mesh) {
+      if (!mesh.isMesh) return;
+      mesh.geometry.attributes.color.needsUpdate = true;
+      mesh.geometry.attributes.lampTint.needsUpdate = true;
+    });
     return g;
+  }
+
+  /* Static previews still use the synchronous factory. Gameplay advances
+     the same builder a step at a time, preserving the furniture seed. */
+  function home(kind) {
+    var job = prepare(kind, false), step;
+    do { step = job.next(); } while (!step.done);
+    return step.value;
   }
 
   models.interiors = {
     home: home,
+    prepare: function (kind) { return prepare(kind, true); },
     kinds: Object.keys(HOMES),
     setNight: function (k) { night.value = k; }
   };
