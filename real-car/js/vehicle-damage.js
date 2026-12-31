@@ -300,6 +300,7 @@ RC.vehicleDamage = (function () {
       shell.updateWorldMatrix(true, false);
       var list = posts(shell);
       for (var j = 0; j < list.length; j++) {
+        if (RC.structuralParts && RC.structuralParts.gone(shell, j)) continue;
         var post = shell.localToWorld(new THREE.Vector3(list[j][0], 0, list[j][1]));
         post.y = Math.max(post.y + 0.1, m.position.y);
         var r = list[j][2], inv = m.quaternion.clone().invert();

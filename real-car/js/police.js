@@ -99,7 +99,7 @@ RC.police = (function () {
   'use strict';
 
   /* Judgment calls the data leaves to the module. */
-  var SPEED_COOLDOWN = 10;    /* s between stars for continued speeding */
+  var SPEED_COOLDOWN = 10;    /* s between stars for separate speeding incidents */
   var REPORT_COOLDOWN = 4;    /* s dedupe window for reported crimes */
   var CATCH_RADIUS = 6.5;     /* m: a cruiser this close means caught */
   var CATCH_KMH = 10;         /* ...while the player is slower than this */
@@ -400,7 +400,7 @@ RC.police = (function () {
 
   /* ---------------- wanted level ---------------- */
 
-  function setWanted(n, officerHit) {
+  function setWanted(n, officerHit, reportedAt) {
     var v = Math.floor(n);
     if (isNaN(v)) v = 0;
     v = Math.max(0, Math.min(maxStars(), v));
@@ -408,7 +408,7 @@ RC.police = (function () {
     state.wanted = v;
     if (v <= 0) { escapeTimer = 0; state.escapeSeenNear = false; escapeWait = 0; }
     if (officerHit) callBackup();
-    else if (v > old) spawnCruisers(v - old);
+    else if (v > old) spawnCruisers(v - old, reportedAt);
     else if (v < old) {
       backupGoal = 0;
       despawnExtras();
@@ -417,16 +417,16 @@ RC.police = (function () {
     if (v >= TAKEDOWN_STARS && old < TAKEDOWN_STARS) takedownTimer = TAKEDOWN_GAP;
   }
 
-  function addStars(n) { setWanted(state.wanted + n); }
+  function addStars(n, reportedAt) { setWanted(state.wanted + n, false, reportedAt); }
 
-  function raiseStar(event) {
+  function raiseStar(event, reportedAt) {
     var wait = event === 'speeding' ? SPEED_COOLDOWN : REPORT_COOLDOWN;
     var key = suspect === 1 ? event : event + suspect;
     if (typeof cooldowns[key] === 'number' && time - cooldowns[key] < wait) {
       return false;
     }
     cooldowns[key] = time;
-    addStars(1);
+    addStars(1, reportedAt);
     return true;
   }
 
@@ -524,75 +524,87 @@ RC.police = (function () {
        policeNear: false, x: 1, z: 2 }).
      The weapons report counts officers on foot. Check active cruisers
      against the same radius at the shot origin. */
-  function report(event, detail) {
+  function report(event, detail, vehicle, eyewitness) {
     var d = detail || {};
     if (RC.lanPopulation && RC.lanPopulation.guest()) {
       RC.lan.send('crime', [event, d]);
       return true;
     }
-    var before = suspect;
-    turnTo(d.seat || 1);
-    var raised = judge(event, d);
-    /* nothing came of it: stay after whoever is already wanted */
+    var seat = d.seat || 1;
+    if (event === 'alarm') {
+      RC.crimeReports.exceptional(event, d, time);
+      return dispatchReport({ event: event, seat: seat, scene: d, automatic: true });
+    }
+    var trig = findTrigger(event);
+    if (!trig) return false;
+    if (event === 'personHarm') {
+      RC.crimeReports.exceptional(event, d, time);
+      var before = suspect;
+      turnTo(seat);
+      var raised = judgeHarm(d, trig.threshold || {});
+      if (!state.wanted) turnTo(before);
+      return raised;
+    }
+    if (event === 'shooting') {
+      if (d.victim === 'officer' || RC.arrest && RC.arrest.active) {
+        threatUntil = time + THREAT_SECONDS;
+      }
+      // The associated assault report owns the penalty for a hit.
+      if (d.victim) return false;
+    }
+    if (!passes(trig, d)) return false;
+    var remote = seat !== 1 && RC.lanPopulation && RC.lanPopulation.suspect(seat);
+    if (seat !== 1 && !remote) return false;
+    var ps = RC.player.state, foot = ps.mode === 'foot';
+    var pos = remote ? remote.pos : foot ? ps.pos : RC.car.state.pos;
+    if (!pos) return false;
+    var x = Number.isFinite(d.x) ? d.x : pos.x;
+    var z = Number.isFinite(d.z) ? d.z : pos.z;
+    if (remote && Math.hypot(x - pos.x, z - pos.z) > 8) return false;
+    if (!vehicle && !remote && !foot) vehicle = ps.car && ps.car.mesh || RC.car.mesh;
+    var y = Number.isFinite(d.y) ? d.y : pos.y + (foot ? 1.3 + RC.homes.height() : 1.1);
+    var entry = RC.crimeReports.consider(event, seat, new THREE.Vector3(x, y, z), vehicle, time, d.source, event === 'burglary' && seat === 1 ? eyewitness : null);
+    if (entry) {
+      if (event === 'shooting') threatUntil = time + THREAT_SECONDS;
+      return dispatchReport(entry);
+    }
+    return false;
+  }
+
+  function dispatchReport(entry) {
+    var before = suspect, at = entry.scene;
+    turnTo(entry.seat);
+    if (Number.isFinite(at.x) && Number.isFinite(at.z)) lastSight.set(at.x, at.y || 0, at.z);
+    var raised = true;
+    if (entry.automatic) addStars(1, lastSight);
+    else raised = raiseStar(entry.event, lastSight);
     if (!state.wanted) turnTo(before);
     return raised;
   }
 
-  function judge(event, d) {
-    var trig = findTrigger(event);
-    if (!trig) return false;
-    var th = trig.threshold || {};
-    if (event === 'shooting') {
-      if (RC.arrest && RC.arrest.active) threatUntil = time + THREAT_SECONDS;
-      /* The separate officer hit already awards its full penalty. */
-      if (d.victim === 'officer') {
-        threatUntil = time + THREAT_SECONDS;
-        return false;
-      }
-      var near = !!d.policeNear;
-      if (!near && typeof d.x === 'number' && typeof d.z === 'number') {
-        var radius = th.witnessRadiusM || 25;
-        for (var i = 0; i < cruisers.length; i++) {
-          var car = cruisers[i];
-          if (car.dead) continue;
-          var dx = car.x - d.x, dz = car.z - d.z;
-          if (dx * dx + dz * dz <= radius * radius) { near = true; break; }
-        }
-      }
-      /* Risk analysis: shooting at the police, or from among them, makes
-         the player an active threat for a few seconds. */
-      if (near) {
-        threatUntil = time + THREAT_SECONDS;
-        return raiseStar('shooting');
-      }
-      return false;
+  function judgeHarm(d, th) {
+    var victim = d.victim || 'pedestrian';
+    if (victim === 'officer') threatUntil = time + THREAT_SECONDS;
+    if (victim === 'officer' && th.officerVictimInstant) {
+      /* Only the attributed harm event dispatches. The accompanying
+         shooting report and NPC damage hooks must not send another wave. */
+      var penalty = typeof th.officerVictimStars === 'number' ? th.officerVictimStars : 2;
+      setWanted(state.wanted + penalty, true);
+      return true;
     }
-    if (event === 'personHarm') {
-      var victim = d.victim || 'pedestrian';
-      if (victim === 'officer') threatUntil = time + THREAT_SECONDS;
-      if (victim === 'officer' && th.officerVictimInstant) {
-        /* Only the attributed harm event dispatches. The accompanying
-           shooting report and NPC damage hooks must not send another wave. */
-        var penalty = typeof th.officerVictimStars === 'number' ? th.officerVictimStars : 2;
-        setWanted(state.wanted + penalty, true);
-        return true;
-      }
-      if (d.policeNear && th.policeNearInstant) {
-        addStars(1);
-        return true;
-      }
-      var hw = witnessCountOf(d);
-      if (hw > 0) {
-        var stars = (typeof th.manyWitnesses === 'number' && hw >= th.manyWitnesses &&
-          typeof th.manyWitnessesStars === 'number') ? th.manyWitnessesStars : 1;
-        addStars(stars);
-        return true;
-      }
-      if (typeof d.x === 'number' && typeof d.z === 'number') noteIncident(d.x, d.z);
-      return false;
+    if (d.policeNear && th.policeNearInstant) {
+      addStars(1);
+      return true;
     }
-    if (!passes(trig, d)) return false;
-    return raiseStar(event);
+    var hw = witnessCountOf(d);
+    if (hw > 0) {
+      var stars = (typeof th.manyWitnesses === 'number' && hw >= th.manyWitnesses &&
+        typeof th.manyWitnessesStars === 'number') ? th.manyWitnessesStars : 1;
+      addStars(stars);
+      return true;
+    }
+    if (typeof d.x === 'number' && typeof d.z === 'number') noteIncident(d.x, d.z);
+    return false;
   }
 
   function checkSpeeding(dt) {
@@ -607,11 +619,12 @@ RC.police = (function () {
     var pp = playerPos();
     if (!pp || !RC.world || typeof RC.world.nearestRoad !== 'function') return;
     var nr = RC.world.nearestRoad(pp);
-    if (!nr || !nr['class'] || nr.dist > OFF_ROAD) return;
+    if (!nr || !nr['class'] || nr.dist > OFF_ROAD) { RC.crimeReports.endSpeeding(); return; }
     var limit = limits[nr['class']];
     if (typeof limit !== 'number') return;
     var kmh = playerSpeed() * 3.6;
-    if (kmh > limit + over) report('speeding', { overKmh: kmh - limit });
+    if (kmh > limit + over && !onFoot()) report('speeding', { overKmh: kmh - limit });
+    else RC.crimeReports.endSpeeding();
   }
 
   /* ---------------- cruisers ---------------- */
@@ -769,9 +782,9 @@ RC.police = (function () {
     if (spawnCruiser(true) && cruisers.filter(responding).length >= backupGoal) backupGoal = 0;
   }
 
-  function spawnCruiser(backup) {
-    var pp = playerPos();
-    if (!pp || !graph) return false;
+  function spawnCruiser(backup, reportedAt) {
+    var player = playerPos(), pp = reportedAt || player;
+    if (!player || !pp || !graph) return false;
     var V = RC.models && RC.models.vehicles;
     if (!V || typeof V.cruiser !== 'function') return false;
     /* Candidate spots, nearest first: the on-road spot behind the player,
@@ -820,7 +833,7 @@ RC.police = (function () {
           placeImmediate(probe);
           /* Never spawn on top of the player: a probe within 25 m of him
              is skipped, whatever candidate spot it came from. */
-          var ddx = probe.x - pp.x, ddz = probe.z - pp.z;
+          var ddx = probe.x - player.x, ddz = probe.z - player.z;
           var dd = Math.sqrt(ddx * ddx + ddz * ddz);
           if (dd < 25) continue;
           if (view) {
@@ -860,9 +873,9 @@ RC.police = (function () {
     return true;
   }
 
-  function spawnCruisers(n) {
+  function spawnCruisers(n, reportedAt) {
     for (var i = 0; i < n; i++) {
-      if (!spawnCruiser()) break;
+      if (!spawnCruiser(false, reportedAt)) break;
     }
   }
 
@@ -4030,6 +4043,7 @@ RC.police = (function () {
     takedownTimer = 0;
     cooldowns = {};
     incidents = [];
+    RC.crimeReports.clear();
     stopSiren();
     if (spot && RC.car && typeof RC.car.reset === 'function') {
       RC.car.reset({ x: spot.x, y: 0, z: spot.z }, heading);
@@ -4102,6 +4116,7 @@ RC.police = (function () {
     clearStreetShots();
     cooldowns = {};
     incidents = [];
+    RC.crimeReports.clear();
     stopSiren();
   }
 
@@ -4118,6 +4133,7 @@ RC.police = (function () {
       });
       if (!state.wanted) turnTo(1);
     }
+    RC.crimeReports.update(time, dispatchReport);
     var pp = playerPos();
     if (!pp) return;
     var away = !!friend();

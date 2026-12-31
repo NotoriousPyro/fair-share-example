@@ -66,6 +66,7 @@ RC.satnavUI = (function () {
 
     function draw(ctx, view) {
       var route = pin.route || preview;
+      RC.policeRadar.draw(ctx, view.project);
       // Keep the current drive visible behind the candidate, with only
       // the candidate's flag and instructions in the foreground.
       if (live.status === 'driving' && (pin.target || selected)) {
