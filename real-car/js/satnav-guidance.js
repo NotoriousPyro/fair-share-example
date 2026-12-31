@@ -124,7 +124,7 @@ RC.satnavGuidance = (function () {
 
   function action(next) {
     if (next.type === 'arrive') {
-      return next.side === 'left' || next.side === 'right' ? 'Arrive on the ' + next.side : 'Arrive ahead';
+      return next.side === 'left' || next.side === 'right' ? 'Ahead on the ' + next.side : 'Straight ahead';
     }
     return (ACTIONS[next.type] || ACTIONS.straight) + (next.road && next.type !== 'u-turn' ? ', ' + next.road : '');
   }
@@ -146,6 +146,14 @@ RC.satnavGuidance = (function () {
     if (pill) shorten(pill, short);
     var box = pill && pill.getBoundingClientRect();
     var top = box && box.height ? Math.round(box.bottom + 6) : 0, left = '';
+    // The mission pill can disappear. Reserve the phone map and the
+    // wanted/build row independently of the mission text.
+    if (!short && matchMedia('(max-width:760px),(pointer:coarse)').matches) {
+      var mini = document.querySelector('.minimap');
+      var stars = document.querySelector('.stars');
+      top = Math.max(top, Math.ceil(mini.getBoundingClientRect().bottom + 6),
+        Math.ceil(stars.getBoundingClientRect().bottom + 6));
+    }
     var wide = short && window.innerWidth < BESIDE_MAP;
     strip.classList.toggle('satnav-wide', wide);
     if (wide) {
@@ -212,7 +220,7 @@ RC.satnavGuidance = (function () {
         strip.classList.toggle('satnav-changed', fresh);
         var turn = s.next.type === 'u-turn' && s.next.distance < 30;
         show(s.next, turn ? 'Now' : metres(s.next.distance), action(s.next),
-          (fresh ? 'New route \u00b7 ' + metres(s.remaining) : metres(s.remaining) + ' to ' + name), 'Stop navigation');
+          (fresh ? 'New route \u00b7 ' + metres(s.remaining) : s.next.type === 'arrive' ? name : metres(s.remaining) + ' to ' + name), 'Stop navigation');
       } else if (s.status === 'arrived' || s.status === 'unreachable') {
         var message = s.status + s.version;
         strip.classList.remove('satnav-changed');

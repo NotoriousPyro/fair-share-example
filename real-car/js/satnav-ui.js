@@ -92,7 +92,7 @@ RC.satnavUI = (function () {
       card.hidden = !selected;
       stop.hidden = live.status !== 'driving';
       heading.textContent = stop.hidden ? 'Plan a trip' : 'Guiding to ' + live.target.name;
-      dialog.querySelector('#trip-map span').hidden = list.hidden;
+      dialog.querySelector('#trip-map span').hidden = list.hidden || !stop.hidden;
       map.draw();
     }
 

@@ -630,6 +630,7 @@ RC.audio = (function () {
      Listen for successful transitions, not key or button presses. */
   var lastMode = null;
   var stepPhase = 0.7;
+  var lastStep = 0;
   var lastFootTime = 0;
   var playerVoices = [];
 
@@ -676,10 +677,15 @@ RC.audio = (function () {
     var now = audioCtx().currentTime;
     var pace = clamp(speed / 4.2, 0, 1);
     var stride = 0.55 + 0.75 * pace;
-    stepPhase += Math.min(0.05, now - lastFootTime) * speed / stride;
-    lastFootTime = now;
-    if (stepPhase < 1) return;
-    stepPhase -= 1;
+    if (player.steps !== undefined) {      /* heard when a foot comes down */
+      if (player.steps === lastStep) return;
+      lastStep = player.steps;
+    } else {
+      stepPhase += Math.min(0.05, now - lastFootTime) * speed / stride;
+      lastFootTime = now;
+      if (stepPhase < 1) return;
+      stepPhase -= 1;
+    }
     var variation = 0.94 + Math.random() * 0.12;
     fadePlayerVoices();
     playerVoices.push(s.noiseVoice({ dur: 0.115, peak: 0.12 + pace * 0.08, release: 0.095,

@@ -15,6 +15,11 @@
  *   colliders  [{ x0, z0, x1, z1, top }] walls and furniture from above, in
  *              the group's own frame; top is the height of the obstacle
  *   valuables  [{ kind, name, object }] things worth taking; hide object
+ *   doors      [{ room, object, width, closed, collider, shut }] the inside
+ *              doors, standing open. object has its origin on the hinge:
+ *              rotation.y 0 is open, closed is shut. collider is the open
+ *              leaf's entry in colliders, shut the box it fills when shut
+ *   supports   [{ x0, z0, x1, z1, top }] tops of the beds, to step onto
  *
  * Light: a room is lit by its own windows and lamps, worked out once when
  * the house is built and stored per vertex, for day and for night. So it
@@ -340,6 +345,8 @@
     this.blockers = [];         /* boxes that throw shadows */
     this.colliders = [];
     this.valuables = [];
+    this.doors = [];
+    this.supports = [];
     this.stack = [new THREE.Matrix4()];
     this.owner = null;
   }
@@ -409,6 +416,11 @@
       y = v.y;
     });
     this.colliders.push({ x0: lo[0], z0: lo[1], x1: hi[0], z1: hi[1], top: y + top });
+  };
+  /* as solid(), for the top of something one can stand on */
+  P.support = function (w, d, top, x, z) {
+    this.solid(w, d, top, x, z);
+    this.supports.push(this.colliders.pop());
   };
   /* parts made in body become an object of their own */
   P.valuable = function (kind, name, body) {
@@ -974,6 +986,7 @@
         s.add(roundBox(w < 1.2 ? w * 0.6 : w / 2 - 0.2, 0.11, 0.34, 0.05, 0.05), x, 0.67, 0.53, mix(cloth(o.pillow || q), { rx: 0.75 }));
       });
       s.solid(w + 0.1, L + 0.1, 0.6, 0, L / 2 + 0.05);
+      s.support(w, L - 0.04, 0.575, 0, 0.08 + L / 2);     /* the quilt */
     },
     nightstand: function (s, o) {
       var css = o.css || WALNUT;
@@ -1185,6 +1198,15 @@
         });
       });
     },
+    umbrellas: function (s) {
+      s.cyl(0.085, 0.11, 0.48, 0, 0, 0.13, mix(metal('#3b3f45'), { open: true }));
+      [['#2e4a66', -0.035, 0.1], ['#8d3f33', 0.035, -0.12]].forEach(function (u) {
+        s.add(roundBox(0.055, 0.62, 0.055, 0.025), u[1], 0.42, 0.13, mix(cloth(u[0]), { rz: u[2] }));
+        s.cyl(0.011, 0.011, 0.2, u[1] - u[2] * 0.36, 0.7, 0.13, mix(wood(WALNUT), { rz: u[2] }));
+        s.ball(0.022, u[1] - u[2] * 0.47, 0.9, 0.13, wood(WALNUT));
+      });
+      s.solid(0.22, 0.22, 0.5, 0, 0.13);
+    },
     radio: function (s, x, y, z) {
       s.valuable('electronics', 'Radio', function () {
         s.box(0.3, 0.16, 0.12, x, y, z, mix(wood(WALNUT, 0.6), { r: 0.02 }));
@@ -1218,7 +1240,7 @@
         ['tv', 1.08, 1.95, 3, { w: 1.45, css: WALNUT }],
         ['shelf', -0.75, -0.28, 0, { w: 1.0, h: 1.95 }],
         ['floorLamp', -0.95, 3.5, 2, {}], ['plant', -4.2, -0.05, 0, { h: 1.1 }],
-        ['coats', 0.85, 3.78, 2, {}], ['shoes', 0.85, 3.78, 2, {}],
+        ['coats', 0.85, 3.78, 2, {}], ['shoes', 0.85, 3.78, 2, {}], ['umbrellas', -0.52, 3.9, 2, {}],
         ['ceilingLamp', -1.7, 1.75, 0, {}],
         ['kitchen', -2.2, -3.78, 0, { run: ['fridge', 'drawers', 'stove', 'sink', 'door', 'washer', 'door'], css: '#dfe2d6', top: '#6f665c', gap: [[-0.05, 1.8]], things: [['toaster', -1.05, 0.2], ['kettle', 0.75, 0.2], ['jars', 1.35, 0.2], ['knives', 1.9, 0.18]], pull: BRASS }],
         ['picture', -4.5, -1.1, 1, { w: 0.42, h: 0.6, art: 'botanic', css: OAK }],
@@ -1250,7 +1272,7 @@
         ['floorLamp', -5.1, 3.95, 1, { css: BLACK }], ['plant', -5.1, 2.95, 1, { h: 1.3, css: '#a85f3f' }],
         ['picture', -0.35, -0.48, 0, { w: 0.44, h: 0.62, art: 'botanic', css: '#5a3c28' }],
         ['entry', 0.28, 1.6, 3, { css: '#5a3c28' }], ['picture', 0.28, 1.6, 3, { w: 0.7, h: 0.9, art: 'abstract' }],
-        ['coats', 0.28, 3.4, 3, {}], ['shoes', 0.28, 3.4, 3, {}],
+        ['coats', 0.28, 3.4, 3, {}], ['shoes', 0.28, 3.4, 3, {}], ['umbrellas', -1.5, 4.4, 2, {}],
         ['ceilingLamp', -2.8, 1.9, 0, {}],
         ['kitchen', -2.45, -4.28, 0, { run: ['fridge', 'drawers', 'stove', 'door', 'sink', 'washer', 'door', 'door'], css: '#8b9a7c', top: '#cfc6b3', gap: [[-1.0, 1.0]], tile: '#e9dfc8', things: [['kettle', -0.55, 0.2], ['toaster', 1.65, 0.2, '#e3d9c0'], ['jars', 1.05, 0.2], ['knives', -1.75, 0.16]], pull: BRASS }],
         ['island', -2.0, -2.35, 0, { w: 1.5, css: '#5a3c28', top: '#cfc6b3' }], ['pendant', -2.4, -2.3, 0, {}], ['pendant', -1.6, -2.3, 0, {}],
@@ -1288,7 +1310,7 @@
         ['island', -3.6, -1.85, 0, { w: 1.6, css: '#51646c', top: '#e4e0d7' }], ['pendant', -4.05, -1.8, 0, { css: BLACK }], ['pendant', -3.15, -1.8, 0, { css: BLACK }],
         ['clock', -5.88, -1.05, 1, {}],
         ['dining', 0.5, -2.15, 1, { w: 1.7, css: '#a97c4e', chair: '#e9e5db', flower: '#c98aa0' }], ['pendant', 0.5, -2.15, 0, { y: 1.5, css: BLACK }],
-        ['entry', 2.08, -0.35, 3, { css: '#a97c4e' }], ['mirrorWall', 2.08, -0.35, 3, { css: OAK }], ['coats', 1.5, 1.88, 2, {}], ['shoes', 1.5, 1.88, 2, {}],
+        ['entry', 2.08, -0.35, 3, { css: '#a97c4e' }], ['mirrorWall', 2.08, -0.35, 3, { css: OAK }], ['coats', 1.5, 1.88, 2, {}], ['shoes', 1.5, 1.88, 2, {}], ['umbrellas', -0.42, 2.0, 2, {}],
         ['rug', 0.4, 0.75, 1, { w: 1.7, d: 1.1, art: 'rugC' }], ['ceilingLamp', 0.5, 0.6, 0, {}],
         ['bed', 5.88, 0.3, 3, { w: 1.65, css: '#a97c4e', soft: '#cfc6b6', quilt: '#f0ece3', throw: '#5b6a72', pillow: '#5b6a72' }],
         ['nightstand', 5.88, -0.95, 3, { css: '#a97c4e', item: 'phone' }], ['nightstand', 5.88, 1.56, 3, { css: '#a97c4e' }],
@@ -1313,7 +1335,7 @@
         ['coffeeTable', 1.35, 1.45, 1, { css: '#8b5a34' }],
         ['floorLamp', 3.45, 3.45, 2, {}], ['plant', 3.4, -0.45, 0, { h: 1.25, css: '#3f5964' }],
         ['picture', -0.35, -0.68, 0, { w: 0.7, h: 0.92, art: 'abstract', css: OAK }], ['shelf', 2.85, -0.68, 0, { w: 0.62, h: 1.6, css: '#8b5a34' }],
-        ['coats', -1.48, 2.75, 1, {}], ['shoes', -1.48, 2.75, 1, {}], ['ceilingLamp', 1.2, 1.4, 0, {}],
+        ['coats', -1.48, 2.75, 1, {}], ['shoes', -1.48, 2.75, 1, {}], ['umbrellas', 0.18, 3.8, 2, {}], ['ceilingLamp', 1.2, 1.4, 0, {}],
         ['kitchen', 1.3, -3.68, 0, { run: ['fridge', 'door', 'sink', 'drawers', 'stove', 'door', 'door', 'half'], css: '#b9803f', top: '#e8e2d2', gap: [[-1.3, 0.5]], tile: '#9dbab4', things: [['kettle', -0.05, 0.2], ['jars', 1.35, 0.2], ['toaster', -1.3, 0.2, '#6d9a92'], ['knives', 2.05, 0.16]] }],
         ['dining', 2.75, -1.75, 0, { w: 1.3, css: '#8b5a34', seat: '#6d9a92', flower: '#e6e0ea' }], ['pendant', 2.75, -1.75, 0, { y: 1.5, css: '#c7893f' }],
         ['entry', -1.48, -1.6, 1, { css: '#8b5a34' }], ['clock', 3.68, -1.7, 3, {}], ['ceilingLamp', 0.5, -2.2, 0, {}],
@@ -1466,14 +1488,26 @@
     } else if (o.type === 'door' && o.into === room.name) {   /* the leaf stands open */
       /* In the cottage the other jamb keeps the foot of the bed clear.
          The leaf and its walking collider share this hinge transform. */
-      s.at(st.hingeRight ? w / 2 : -w / 2, 0, 0.02, st.hingeRight ? 1.5 - PI : -1.5, function () {
+      var hx = st.hingeRight ? w / 2 : -w / 2, open = st.hingeRight ? 1.5 - PI : -1.5;
+      var leaf = { room: room.name, width: w, closed: st.hingeRight ? -1.5 : 1.5 };
+      s.doors.push(leaf);
+      leaf.into = new THREE.Vector3(0, 0, 1).transformDirection(s.stack[s.stack.length - 1]);
+      s.at(hx, 0, 0.02, open + leaf.closed, function () {
+        s.solid(w, 0.05, 2.0, w / 2, 0);
+        leaf.shut = s.colliders.pop();
+      });
+      s.at(hx, 0, 0.02, open, function () {
+        leaf.hinge = new THREE.Vector3().setFromMatrixPosition(s.stack[s.stack.length - 1]);
+        s.owner = leaf;
         s.box(w - 0.01, 2.03, 0.04, w / 2, 0.01, 0, paint('#efebe1', 0.35));
         [-1, 1].forEach(function (k) {
           [[0.14, 0.74], [1.02, 0.84]].forEach(function (r) { s.box(w - 0.26, r[1], 0.01, w / 2, r[0], k * 0.021, mix(paint('#e7e2d6', 0.3), { r: 0.004 })); });
           s.box(0.11, 0.018, 0.02, w - 0.11, 1.0, k * 0.055, metal());
           s.ball(0.024, w - 0.06, 1.008, k * 0.026, metal());
         });
+        s.owner = null;
         s.solid(w, 0.05, 2.0, w / 2, 0);
+        leaf.collider = s.colliders[s.colliders.length - 1];
       });
     }
     if (o.type !== 'window') s.box(w, 0.012, deep + 0.01, 0, -0.005, -deep / 2, mix(wood('#8a6440', 0.3), { noShadow: true, seg: 0.15 }));
@@ -1531,6 +1565,32 @@
       v.object.position.copy(c);
       inner.add(v.object);
     }
+    for (var d of s.doors) {
+      d.object = new THREE.Group();
+      d.object.name = 'door-' + d.room;
+      yield* merge(s.parts.filter(function (p) { return p.owner === d; }), d.object);
+      var h = d.hinge;
+      /* Light the leaf as it hangs shut, both faces as the one towards the
+         room: open it lies in the wall's shade, and it swings both faces
+         into view. */
+      var turn = new THREE.Matrix4().makeRotationY(d.closed), at = new THREE.Vector3();
+      var front = function (v) {
+        var k = v.dot(d.into);
+        return k < 0 ? v.addScaledVector(d.into, -2 * k) : v;
+      };
+      s.parts.forEach(function (p) {
+        if (p.owner !== d) return;
+        for (var i = 0; i < p.pos.length; i += 3) {
+          front(at.fromArray(p.pos, i).sub(h).applyMatrix4(turn)).add(h).toArray(p.pos, i);
+          front(at.fromArray(p.nor, i).applyMatrix4(turn)).toArray(p.nor, i);
+        }
+      });
+      d.object.children.forEach(function (m) { m.geometry.translate(-h.x, -h.y, -h.z); });
+      d.object.position.copy(h);
+      delete d.hinge;
+      delete d.into;
+      inner.add(d.object);
+    }
     /* walls as obstacles: every wall line, less its doorways */
     plan.rooms.forEach(function (r) {
       [[r[1], r[2], r[3], r[2]], [r[1], r[4], r[3], r[4]], [r[1], r[2], r[1], r[4]], [r[3], r[2], r[3], r[4]]].forEach(function (l) {
@@ -1554,7 +1614,9 @@
       rooms: rooms.map(function (r) { return { name: r.name, x0: r.x0, z0: r.z0, x1: r.x1, z1: r.z1, lamps: r.lamps }; }),
       entry: { x: plan.front.x, z: plan.front.z - 0.75, heading: 0 },
       colliders: s.colliders,
-      valuables: s.valuables
+      valuables: s.valuables,
+      doors: s.doors,
+      supports: s.supports
     };
     if (background) yield g;
     yield* lightRooms(s.parts, rooms, background);

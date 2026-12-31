@@ -101,13 +101,54 @@ RC.core = (function () {
     return Math.min(window.devicePixelRatio || 1, 0.75, Math.max(0.5, 405 / shortSide));
   }
 
+  /* Said in plain page elements when there is no 3D to draw with. */
+  function noGraphics(container) {
+    function add(parent, tag, text, style) {
+      var e = document.createElement(tag);
+      if (text) e.textContent = text;
+      e.style.cssText = style || '';
+      parent.appendChild(e);
+      return e;
+    }
+    var page = add(container, 'div', '', 'position:fixed;inset:0;z-index:1000;overflow:auto;' +
+      'display:flex;padding:20px;box-sizing:border-box;background:#17202a;color:#f2f2f2;' +
+      'font:16px/1.5 system-ui,sans-serif;user-select:text');
+    page.id = 'no-graphics';
+    var box = add(page, 'div', '', 'max-width:32em;margin:auto');
+    box.setAttribute('role', 'alertdialog');
+    box.setAttribute('aria-labelledby', 'no-graphics-title');
+    box.setAttribute('aria-describedby', 'no-graphics-help');
+    add(box, 'h1', 'Real Car could not start 3D graphics', 'font-size:24px;margin:0 0 12px')
+      .id = 'no-graphics-title';
+    var help = add(box, 'div');
+    help.id = 'no-graphics-help';
+    add(help, 'p', 'The game draws with WebGL, and this browser would not start it. Things to try:');
+    var list = add(help, 'ul', '', 'padding-left:1.2em');
+    ['Close other tabs and apps that use graphics, then try again.',
+      'Turn on graphics (hardware) acceleration in the browser settings and restart the browser.',
+      'Update the browser, or open the game in another browser or on another device.'
+    ].forEach(function (text) { add(list, 'li', text); });
+    var retry = add(box, 'button', 'Try again', 'margin-top:20px;font:inherit;font-weight:600;min-height:44px;' +
+      'padding:8px 24px;border:0;border-radius:8px;background:#ffd23f;color:#17202a;cursor:pointer');
+    retry.type = 'button';
+    retry.addEventListener('click', function () { window.location.reload(); });
+    retry.focus();
+  }
+
   var weak = false;
+  /* False when the browser gives no 3D: the message is up, start nothing. */
   function init(container) {
     var q = qualityOverride();
     var name = q ? null : gpuName();
     weak = weakQuality(name, q);
     var fullShadows = !weak && fullShadowQuality(name, q);
-    renderer = new THREE.WebGLRenderer({ antialias: !weak });
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: !weak });
+    } catch (e) {
+      console.warn('No 3D graphics: ' + e.message);
+      noGraphics(container);
+      return false;
+    }
     renderer.setPixelRatio(weak ? weakPixelRatio() :
       Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -196,8 +237,8 @@ RC.core = (function () {
     last = now;
     if (dt > 0.05) dt = 0.05;
     if (dt < 0) dt = 0;
-    if (updateFn) updateFn(dt);
-    if (renderer && scene && RC.camera && RC.camera.camera) {
+    var draw = updateFn ? updateFn(dt) : true;
+    if (draw !== false && renderer && scene && RC.camera && RC.camera.camera) {
       renderer.render(scene, RC.camera.camera);
     }
     requestAnimationFrame(frame);
