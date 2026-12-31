@@ -454,6 +454,53 @@ RC.homes = (function () {
 
   /* ---- the hint line; phones have the Enter button instead ---- */
 
+  /* From outside only the doorway shows the room: what the camera cannot
+     see through it is moved to a layer nobody draws. Layers, so that what
+     is hidden for other reasons (things taken) stays as it is. */
+  var UNSEEN = 31;
+  var view = null, bounds = null, point = [];
+
+  function drawn(o, on) {
+    o.layers.set(on ? 0 : UNSEEN);
+  }
+
+  function throughDoor(home, outside) {
+    var camera = RC.camera && RC.camera.camera;
+    var front = home.front, floor = home.shell.userData.floorY;
+    var eye = outside && camera ? home.shell.worldToLocal(camera.position.clone()) : null;
+    /* near the door, or past it, the view is wide: draw it all */
+    if (!eye || eye.z < front.z + 1) {
+      if (home.culled) home.inside.traverse(function (o) { if (o.isMesh) drawn(o, true); });
+      home.culled = false;
+      return;
+    }
+    if (!view) {
+      view = new THREE.Frustum();
+      bounds = new THREE.Box3();
+      for (var i = 0; i < 6; i++) point.push(new THREE.Vector3());
+    }
+    /* the opening, generously: the camera moves on before this is drawn */
+    var half = LEAF / 2 + 0.5, low = floor - 0.4, high = floor + 2.6;
+    var corner = [[-half, low], [half, low], [half, high], [-half, high]].map(function (c, n) {
+      return home.shell.localToWorld(point[n].set(front.x + c[0], c[1], front.z));
+    });
+    var from = camera.position;
+    /* a point seen through the middle of it, to turn the planes inward */
+    var beyond = home.shell.localToWorld(point[4].set(front.x, floor + 1, front.z));
+    beyond.multiplyScalar(1.5).addScaledVector(from, -0.5);
+    view.planes.forEach(function (plane, n) {
+      if (n < 4) plane.setFromCoplanarPoints(from, corner[n], corner[(n + 1) % 4]);
+      else plane.setFromCoplanarPoints(corner[0], corner[1], corner[2]);
+      if (plane.distanceToPoint(beyond) < 0) plane.negate();
+    });
+    home.inside.traverse(function (o) {
+      if (!o.isMesh) return;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      drawn(o, view.intersectsBox(bounds.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld)));
+    });
+    home.culled = true;
+  }
+
   function update() {
     var ps = RC.player && RC.player.state;
     var playing = !RC.app || RC.app.getState() === 'play';
@@ -482,6 +529,7 @@ RC.homes = (function () {
     list.forEach(function (h) {
       if (h.inside) h.inside.visible = h === active || (door(h).angle > 0.001 && !!ps && !!ps.pos &&
         h.shell.position.distanceToSquared(ps.mode === 'foot' ? ps.pos : RC.car.state.pos) < 60 * 60);
+      if (h.inside) throughDoor(h, h.inside.visible && h !== active);
       /* the plaque marks a shut door from the street */
       if (h.sign) h.sign.visible = h !== active && door(h).angle < 0.05;
     });
