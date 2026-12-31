@@ -56,6 +56,11 @@ RC.ambulanceJobs = (function () {
     return { x: door.x + n.x * BAY, z: door.z + n.z * BAY };
   }
 
+  function atDoor() {
+    var door = hospital(), c = RC.car.state.pos;
+    return Math.hypot(c.x - door.x, c.z - door.z) < DOOR_REACH;
+  }
+
   /* false where the rear doors or the cot would be in the hospital wall */
   function roomBehind() {
     var door = hospital(), n = outward(door), rear = amb.userData.size.z / 2;
@@ -331,9 +336,7 @@ RC.ambulanceJobs = (function () {
     } else if (p === 'carrying') {
       if (!driving()) { last = null; return; }
       feel(dt);
-      var door = hospital(), c = RC.car.state.pos;
-      if (standing > 0.6 && Math.hypot(c.x - door.x, c.z - door.z) < DOOR_REACH &&
-          roomBehind()) {
+      if (standing > 0.6 && atDoor() && roomBehind()) {
         unguide();
         bringCrew();
         crew.dock(amb);
@@ -392,7 +395,9 @@ RC.ambulanceJobs = (function () {
       }
       if ((p !== 'going' && p !== 'carrying') || !driving()) return null;
       var hint = p === 'going' ? pulledUp() : '';
-      if (p === 'carrying' && pace() < ROLLED && !roomBehind()) hint = 'Pull forward: leave room for the stretcher';
+      if (p === 'carrying' && pace() < ROLLED && atDoor() && !roomBehind()) {
+        hint = 'Pull forward: leave room for the stretcher';
+      }
       if (hint) return { text: hint };
       return standing > 2 ? { button: 'End call', text: 'hand the call to another crew', quiet: true } : null;
     },
