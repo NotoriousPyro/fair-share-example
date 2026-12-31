@@ -329,6 +329,21 @@ RC.homes = (function () {
       /* keep the picture clear of the door posts */
       if (c.top >= TALL) hit(c, open && c.z1 === home.front.z ? 0.08 : 0);
     }
+    /* The cottage's two 17 cm porch posts sit outside the wall boxes.
+       Ease in over the shoulder of the sightline before a post crosses
+       the player, so grazing a corner cannot snap the camera forward. */
+    if (home.kind === 'cottage') {
+      var dz = home.front.z + 1.45 - a.z;
+      for (var side = -1; side <= 1; side += 2) {
+        var dx = home.front.x + side * 1.2 - a.x;
+        var along = (dx * ux + dz * uz) / len;
+        if (along <= 0 || along - 0.22 >= best) continue;
+        var across = Math.abs(dx * uz - dz * ux) / len;
+        if (across >= 0.55) continue;
+        var k = Math.max(0, (across - 0.2) / 0.35);
+        best += (along - 0.22 - best) * (1 - k * k * (3 - 2 * k));
+      }
+    }
     if (home.inside) {
       var shut = home.front, angle = door(home).angle;
       for (var t = 0.1; t < best; t += 0.08) {
