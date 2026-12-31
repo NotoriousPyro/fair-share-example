@@ -938,6 +938,8 @@ RC.models.armyBunker = (function () {
       size: { x: CORE.x1 - CORE.x0 + 2 * SLOPE, z: CORE.z1 - CORE.z0 + 2 * SLOPE, height: TOP },
       walls: walls,
       solids: walls.concat(furniture),
+      /* the doors' own footprints, solid to cars and to him while shut */
+      leaves: Object.keys(doors).map(function (n) { return doors[n].box; }),
       rooms: ROOMS.filter(function (r) { return r[5]; }).map(function (r) {
         return { name: r[0], x0: r[1], z0: r[2], x1: r[3], z1: r[4], h: r[5] };
       }),

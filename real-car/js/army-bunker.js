@@ -111,6 +111,7 @@ RC.armyBunker = (function () {
     yard.forEach(function (o) { o.visible = false; });
     Object.keys(parts.doors).forEach(function (name) {
       doors[name] = { part: parts.doors[name], open: false, share: 0, time: name === 'vault' ? 2.6 : 1.5 };
+      parts.doors[name].box.gone = function () { return doors[name].share > 0.8; };
     });
     reset();
     /* the first guard stands ready, so that the menu builds his shader */
