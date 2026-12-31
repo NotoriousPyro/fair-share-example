@@ -174,7 +174,11 @@ RC.lanWorld = (function () {
     else old();
   }
 
-  function say(text) { ui.status.textContent = text; }
+  function say(text) {
+    ui.status.textContent = text;
+    /* a button further down must not answer out of sight */
+    if (text) ui.status.scrollIntoView({ block: 'nearest' });
+  }
   function fail(e) { say(e.message); }
 
   function players() {
