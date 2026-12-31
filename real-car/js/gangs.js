@@ -26,13 +26,21 @@ RC.gangs = (function () {
         weapon: i < 2 ? RC.models.crewWeapon(root, rig) : null, shadow: shadow,
         home: root.position.clone(), path: [], refuge: null, timer: 0 });
     }
-    return { crew: crew, members: members, idle: RC.crewIdle.make(members),
+    var group = { crew: crew, members: members, idle: RC.crewIdle.make(members),
       cursor: RC.crewThreats.latest, target: null, quiet: 0, returning: false };
+    members.forEach(function (m) {
+      m.unregister = RC.pedestrians.registerActor(m.root, m.rig, m.gait, function () {
+        group.idle.stop();
+        if (m.weapon) m.weapon.stop();
+      });
+    });
+    return group;
   }
 
   function remove(group) {
     group.idle.stop();
     group.members.forEach(function (m) {
+      m.unregister();
       RC.pedestrians.disposeWalker(m.root);
       RC.core.scene.remove(m.shadow);
       m.shadow.geometry.dispose();
@@ -161,9 +169,11 @@ RC.gangs = (function () {
     group.members.forEach(function (m) {
       if (m.weapon) m.weapon.restore();
       if (!m.down && m.root.userData.shotDown) {
-        group.idle.stop();
         m.down = changed = true;
-        if (m.weapon) m.weapon.stop();
+      }
+      if (m.down) {
+        var p = m.root.position;
+        m.shadow.position.set(p.x, RC.car.groundHeight(p.x, p.z) + 0.015, p.z);
       }
     });
     var live = group.members.filter(function (m) { return !m.down; });
