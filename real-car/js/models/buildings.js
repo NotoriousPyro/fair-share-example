@@ -677,11 +677,6 @@
       panel.castShadow = false;
       g.add(panel);
     });
-    [-6, 0, 6].forEach(function (x) {
-      var strip = box(3.8, 0.08, 0.46, lampMat(mat('#fffbee'), '#fff2db', 1.5), x, 3.78, faceZ - 2.8);
-      strip.castShadow = false;
-      g.add(strip);
-    });
     var fall = makeCanvas(128, 128, function (c, w, h) {
       var grad = c.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
       for (var i = 0; i <= 8; i++) {
@@ -735,15 +730,31 @@
     /* The waiting area and registration counter sit behind sliding panes.
        Keep the centre aisle and the entire forecourt free for the cot. */
     inside(18, 4, 0.2, pale, 0, 0, -5.8);
-    inside(18, 0.08, 5.85, stone, 0, -0.05, -2.9);
+    inside(18, 0.08, 5.85, stone, 0, -0.07, -2.9);
+    for (var tile = -8; tile <= 8; tile++) {
+      inside(0.012, 0.003, 5.6, pale, tile, 0.01, -2.85);
+    }
+    for (var row = 1; row <= 5; row++) {
+      inside(17.6, 0.003, 0.012, pale, 0, 0.01, -row);
+    }
+    var fluorescent = new THREE.MeshBasicMaterial({ color: 0xfffef5 });
+    [-6, -3, 0, 3, 6].forEach(function (x) {
+      g.add(box(1.5, 0.04, 0.55, fluorescent, x, 3.85, face - 3));
+    });
     inside(17.6, 0.1, 5.7, white, 0, 3.9, -2.91);
     inside(5.5, 3, 0.12, blue, -5.9, 0, -5.63);
-    inside(4.4, 1.04, 0.85, wood, -6.15, 0, -2.2);
-    inside(4.6, 0.09, 1, white, -6.15, 1.04, -2.2);
-    inside(4.4, 0.13, 0.04, dark, -6.15, 0, -1.76);
+    inside(4.4, 1.04, 0.85, wood, -6.15, 0, -3.45);
+    inside(4.6, 0.09, 1, white, -6.15, 1.04, -3.45);
+    inside(4.4, 0.13, 0.04, dark, -6.15, 0, -3.012);
     [-7.35, -5.15].forEach(function (x) {
-      inside(0.08, 0.34, 0.09, dark, x, 1.1, -2.33);
-      inside(0.57, 0.34, 0.06, dark, x, 1.26, -2.3);
+      inside(0.08, 0.34, 0.09, dark, x, 1.1, -3.58);
+      inside(0.57, 0.34, 0.06, dark, x, 1.26, -3.55);
+      inside(0.54, 0.30, 0.01, blue, x, 1.28, -3.585);
+      inside(0.46, 0.025, 0.17, dark, x, 1.13, -3.77);
+      inside(0.54, 0.1, 0.49, blue, x, 0.48, -4.43);
+      inside(0.54, 0.52, 0.09, blue, x, 0.5, -4.65);
+      inside(0.18, 0.48, 0.18, dark, x, 0, -4.43);
+      inside(0.49, 0.06, 0.45, dark, x, 0, -4.43);
     });
     for (var j = 0; j < 5; j++) {
       var seat = 3.9 + j * 0.87;
@@ -785,19 +796,29 @@
     part(6.7, 0.16, 0.25, steel, 0, 2.84, -1.05);
     part(0.41, 0.09, 0.14, dark, 0, 2.88, -0.89);
     part(6.7, 0.09, 0.21, dark, 0, 2.36, -1.04);
-    [-3.3, -1.36, 0, 1.36, 3.3].forEach(function (x) {
-      part(0.085, 2.85, 0.14, dark, x, 0, -1.04);
-    });
-    part(6.7, 0.2, 0.14, steel, 0, 0, -1.04);
-    part(6.7, 0.11, 0.14, red, 0, 1.13, -1.04);
-    part(6.7, 0.035, 0.14, white, 0, 1.28, -1.04);
     var glass = mat('#78b7ca', 0.2);
     glass.transparent = true;
+    glass.side = THREE.DoubleSide;
     glass.opacity = 0.22;
     glass.depthWrite = false;
     var panes = new THREE.Group();
-    panes.add(facePlane(6.7, 2.87, glass, 0, 1.44, face - 1.06));
     [-1, 1].forEach(function (s) {
+      function panel(frame, glazing, centre, w, z) {
+        [-1, 1].forEach(function (edge) {
+          frame.add(box(0.07, 2.85, 0.1, dark, centre + edge * (w / 2 - 0.035), 0, z));
+        });
+        frame.add(box(w, 0.2, 0.1, steel, centre, 0, z));
+        frame.add(box(w, 0.11, 0.1, red, centre, 1.13, z));
+        frame.add(box(w, 0.035, 0.1, white, centre, 1.28, z));
+        glazing.add(facePlane(w, 2.85, glass, centre, 1.425, z));
+      }
+      panel(outside, panes, s * 2.425, 1.85, face - 1.17);
+      var leaf = new THREE.Group();
+      panel(leaf, leaf, s * 0.75, 1.5, face - 1.02);
+      mergeStaticParts(leaf);
+      leaf.userData.slide = s * 1.58;
+      leaf.children.forEach(function (mesh) { mesh.userData.slidingPane = true; });
+      g.add(leaf);
       panes.add(facePlane(4.96, 2.45, glass, s * 6.36, 1.925, face - 0.18));
     });
     mergeStaticParts(panes);
@@ -839,6 +860,8 @@
     g.add(facePlane(8.1, 1.24, sign, 0, 6.11, face + depth + 0.03));
     g.add(facePlane(5.6, 0.83, sign, 0, 3.51, face + 0.16));
     g.add(facePlane(3.6, 0.63, reception, -6.36, 3.55, face + 0.07));
+    g.add(facePlane(3.6, 0.63, reception, -5.9, 2.4, face - 5.55));
+    g.add(facePlane(2.8, 0.52, signMat('TREATMENT', '#155468', '#ffffff'), 0, 3.3, face - 5.68));
     canopyLight(g, face, depth, 5.5);
   }
 
