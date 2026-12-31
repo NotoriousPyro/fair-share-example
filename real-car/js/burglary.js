@@ -112,7 +112,7 @@ RC.burglary = (function () {
   function seen(home, pos) {
     var floor = home.shell.userData.floorY, him = toHome(home, pos);
     him.y = CHEST;
-    return RC.core.scene.children.some(function (o) {
+    return RC.core.scene.children.find(function (o) {
       if (!watches(o)) return false;
       var dx = pos.x - o.position.x, dz = pos.z - o.position.z, d = Math.hypot(dx, dz);
       if (d > SIGHT) return false;
@@ -142,7 +142,10 @@ RC.burglary = (function () {
       alarm.reported = true;
       RC.police.report('alarm', { x: pos.x, z: pos.z });
     } else if (!ringing) {
-      RC.police.report('burglary', { x: pos.x, z: pos.z });
+      var caller = witness && (RC.pedestrians.walking().find(function (w) {
+        return w.root === witness;
+      }) || { root: witness });
+      RC.police.report('burglary', { x: pos.x, z: pos.z }, null, caller);
     }
     if (ALARMED[home.kind] && !alarm) alarms[home.id] = { home: home, left: DELAY, ringing: false, sound: null };
     var got = v.kind === 'cash' ? '+$' + (RC.save.wallet() - before) : v.name + ' taken';

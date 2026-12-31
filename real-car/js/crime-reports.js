@@ -3,7 +3,7 @@
 window.RC = window.RC || {};
 RC.crimeReports = (function () {
   'use strict';
-  var records = [], calls = [], speeding = false;
+  var records = [], calls = [], speeding = { civilian: false, officer: false };
 
   function tuning() { return RC.data.police.evidence; }
 
@@ -49,13 +49,13 @@ RC.crimeReports = (function () {
     if (records.length > 48) records.shift();
   }
 
-  function consider(event, seat, point, vehicle, now, source) {
+  function consider(event, seat, point, vehicle, now, source, eyewitness) {
     var limits = tuning(), gunfire = event === 'shooting';
-    var seen = observe(point, vehicle, source !== 'noise', gunfire);
-    if (event === 'speeding') {
-      if (speeding || !(seen.police || seen.caller)) return false;
-      speeding = true;
-    }
+    var seen = eyewitness ? {
+      police: eyewitness.root.userData.victimType === 'officer', caller: eyewitness, heard: false
+    } : observe(point, vehicle, source !== 'noise', gunfire);
+    var speedWitness = seen.police ? 'officer' : 'civilian';
+    if (event === 'speeding' && (speeding.officer || speeding[speedWitness])) return false;
     if (!(seen.police || seen.caller || seen.heard)) return false;
     var identified = seen.police || !!seen.caller;
     var entry = {
@@ -79,9 +79,10 @@ RC.crimeReports = (function () {
       if (old.event !== event) continue;
       var dx = old.scene.x - point.x, dz = old.scene.z - point.z;
       if (dx * dx + dz * dz > limits.repeatM * limits.repeatM) continue;
-      if (old.seat === entry.seat && age < limits.duplicateSeconds) return false;
+      if (old.seat === entry.seat && old.evidence === entry.evidence && age < limits.duplicateSeconds) return false;
       if (old.seat === entry.seat) suspicion += 1 - age / limits.memorySeconds;
     }
+    if (event === 'speeding' && identified) speeding[speedWitness] = true;
     entry.suspicion = suspicion;
     record(entry);
     if (!identified) return false;
@@ -104,6 +105,10 @@ RC.crimeReports = (function () {
     }
   }
 
+  function endSpeeding() {
+    speeding.civilian = speeding.officer = false;
+  }
+
   return {
     consider: consider, update: update,
     exceptional: function (event, detail, now) {
@@ -111,8 +116,8 @@ RC.crimeReports = (function () {
       record({ event: event, time: now, evidence: event === 'alarm' ? 'alarm' : 'injury',
         scene: { x: detail.x, z: detail.z } });
     },
-    endSpeeding: function () { speeding = false; },
-    clear: function () { records.length = calls.length = 0; speeding = false; },
+    endSpeeding: endSpeeding,
+    clear: function () { records.length = calls.length = 0; endSpeeding(); },
     get latest() { return records[records.length - 1]; },
     get records() { return records.slice(); }
   };

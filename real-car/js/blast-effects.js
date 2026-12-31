@@ -404,6 +404,8 @@ RC.blast = (function () {
         return d >= inner && clear(at, near, body);
       });
     }
+    /* after the walls: it reaches in where they gave way */
+    if (RC.furnitureImpact) RC.furnitureImpact.blast(at, outer, kind.joules * outer / kind.radius);
   }
 
   function detonate(point, opts) {

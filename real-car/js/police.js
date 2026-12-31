@@ -524,7 +524,7 @@ RC.police = (function () {
        policeNear: false, x: 1, z: 2 }).
      The weapons report counts officers on foot. Check active cruisers
      against the same radius at the shot origin. */
-  function report(event, detail, vehicle) {
+  function report(event, detail, vehicle, eyewitness) {
     var d = detail || {};
     if (RC.lanPopulation && RC.lanPopulation.guest()) {
       RC.lan.send('crime', [event, d]);
@@ -563,7 +563,7 @@ RC.police = (function () {
     if (remote && Math.hypot(x - pos.x, z - pos.z) > 8) return false;
     if (!vehicle && !remote && !foot) vehicle = ps.car && ps.car.mesh || RC.car.mesh;
     var y = Number.isFinite(d.y) ? d.y : pos.y + (foot ? 1.3 + RC.homes.height() : 1.1);
-    var entry = RC.crimeReports.consider(event, seat, new THREE.Vector3(x, y, z), vehicle, time, d.source);
+    var entry = RC.crimeReports.consider(event, seat, new THREE.Vector3(x, y, z), vehicle, time, d.source, event === 'burglary' && seat === 1 ? eyewitness : null);
     if (entry) {
       if (event === 'shooting') threatUntil = time + THREAT_SECONDS;
       return dispatchReport(entry);
