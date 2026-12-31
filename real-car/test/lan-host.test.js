@@ -122,3 +122,14 @@ test('the packaged game says which build it is', t => {
   vm.runInNewContext(fs.readFileSync(pack.stamp(pack.assets(), folder)['js/build.js'], 'utf8'), context);
   assert.match(context.RC.build, /^[0-9a-f]{7,}$/);
 });
+
+test('friends who were turned away do not fill the waiting list', () => {
+  const lobby = lobbies.create();
+  const { game, key } = lobby.run('open', { name: 'Ann' });
+  for (let i = 0; i < 12; i++) {
+    const { ask } = lobby.run('ask', { game, name: 'Bo' });
+    assert.ok(ask, 'request ' + (i + 1));
+    lobby.run('answer', { game, key, ask, invite: '' });
+    assert.strictEqual(lobby.run('status', { ask }).state, 'refused', 'still told');
+  }
+});
