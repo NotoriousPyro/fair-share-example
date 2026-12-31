@@ -783,14 +783,18 @@ RC.minimap3d = (function () {
     ctx.restore();
   }
 
+  function compactTitle(place) {
+    if (!launcher) return;
+    var target = RC.satnav.state.target;
+    var title = target ? '◆ ' + distanceLabel(target) : 'Map · N';
+    if (place) title += ' · ' + place;
+    if (launcher.textContent !== title) launcher.textContent = title;
+    launcher.style.color = target ? '#ff99ca' : '';
+    launcher.style.fontSize = target || place ? '11px' : '';
+  }
+
   function compactPin(center, heading) {
     var t = RC.satnav.state.target;
-    var title = t ? '◆ ' + distanceLabel(t) : 'Map · N';
-    if (launcher && launcher.textContent !== title) {
-      launcher.textContent = title;
-      launcher.style.color = t ? '#ff99ca' : '';
-      launcher.style.fontSize = t ? '11px' : '';
-    }
     if (!t) return;
     var p = screenPoint(t), x = p && p.x, y = p && p.y, angle;
     if (!p || x < 10 || y < 10 || x > lastW - 10 || y > lastH - 10 || !fits(x, y, 8, 8)) {
@@ -923,9 +927,68 @@ RC.minimap3d = (function () {
     panel.appendChild(bar);
   }
 
+  // Project the same road width used by the map meshes. Cache the visible
+  // polygons for this draw so every candidate label shares the work.
+  function labelSurfaces(center) {
+    var surfaces = [];
+    segments.forEach(function (seg) {
+      var reach = 520;
+      if (Math.min(seg.a.x, seg.b.x) > center.x + reach ||
+          Math.max(seg.a.x, seg.b.x) < center.x - reach ||
+          Math.min(seg.a.z, seg.b.z) > center.z + reach ||
+          Math.max(seg.a.z, seg.b.z) < center.z - reach) return;
+      (seg.arc ? arcChords(seg) : [seg]).forEach(function (ch) {
+        var a = ch.a, b = ch.b;
+        var dx = b.x - a.x, dz = b.z - a.z;
+        var width = (ROAD_W[seg.kind] || 5) / (2 * (Math.hypot(dx, dz) || 1));
+        var nx = -dz * width, nz = dx * width;
+        var quad = [
+          screenPoint({ x: a.x + nx, z: a.z + nz }),
+          screenPoint({ x: a.x - nx, z: a.z - nz }),
+          screenPoint({ x: b.x - nx, z: b.z - nz }),
+          screenPoint({ x: b.x + nx, z: b.z + nz })
+        ];
+        if (quad.every(Boolean)) surfaces.push({ points: quad, pad: 1 });
+      });
+    });
+    var nav = RC.satnav.state;
+    if (nav.status === 'driving' && nav.route) {
+      var prev = null;
+      nav.route.points.forEach(function (point) {
+        var next = screenPoint(point);
+        if (prev && next) surfaces.push({ points: [prev, next], pad: 8 });
+        prev = next;
+      });
+      var goal = nav.target && screenPoint(nav.target);
+      if (goal && prev && nav.route.gap > 1) {
+        surfaces.push({ points: [prev, goal], pad: 8 });
+      }
+    }
+    return surfaces;
+  }
+
+  function coversLabel(surface, x, y, w, h) {
+    var points = surface.points;
+    w += surface.pad;
+    h += surface.pad;
+    function separated(nx, ny) {
+      var extent = Math.abs(nx) * w + Math.abs(ny) * h;
+      return points.every(function (p) {
+        return (p.x - x) * nx + (p.y - y) * ny > extent;
+      }) || points.every(function (p) {
+        return (p.x - x) * nx + (p.y - y) * ny < -extent;
+      });
+    }
+    return !separated(1, 0) && !separated(0, 1) && !points.some(function (p, i) {
+      var q = points[(i + 1) % points.length];
+      return separated(q.y - p.y, p.x - q.x);
+    });
+  }
+
   function drawPlaces(center, heading) {
     ink.clearRect(0, 0, lastW, lastH);
     if (!key.hidden) {
+      compactTitle(null);
       /* the buttons round it change when he gets out of the car */
       if (++keyAge > 20) layoutKey();
       return;
@@ -963,34 +1026,31 @@ RC.minimap3d = (function () {
     pins.sort(function (a, b) { return a.distance - b.distance; });
     var shown = [];
     pins.forEach(function (p) {
-      var x = Math.max(radius, Math.min(lastW - radius, p.x));
-      var y = Math.max(radius, Math.min(lastH - radius, p.y));
-      var step = radius * 2;
-      var candidates = [[x, y], [x, y - step], [x + step, y], [x - step, y], [x, y + step]];
-      candidates.some(function (xy) {
-        if (!fits(xy[0], xy[1], radius, radius)) return false;
-        p.x = xy[0]; p.y = xy[1];
-        occupied.push({ x: p.x, y: p.y, w: radius, h: radius });
-        ink.drawImage(badge(p.place.kind), p.x - radius, p.y - radius, step, step);
-        shown.push(p);
-        return true;
-      });
+      if (!fits(p.x, p.y, radius, radius)) return;
+      occupied.push({ x: p.x, y: p.y, w: radius, h: radius });
+      ink.drawImage(badge(p.place.kind), p.x - radius, p.y - radius, radius * 2, radius * 2);
+      shown.push(p);
     });
+    var surfaces = shown.length ? labelSurfaces(center) : [];
     ink.font = 'bold ' + (small ? 10 : 12) + 'px sans-serif';
     ink.textBaseline = 'middle';
     ink.textAlign = 'center';
+    var callout = null;
     shown.slice(0, expanded ? 8 : small ? 1 : 3).forEach(function (p) {
       var name = p.place.name;
       var w = Math.ceil(ink.measureText(name).width / 2) + 4;
-      var dx = w + radius, dy = radius + 8;
+      var dx = w + radius + 3, dy = radius + 10;
       /* If the pin is close to an edge, slide the label along that
          edge before dropping it. Leave the mission and car markings clear. */
       var slide = Math.max(w, Math.min(lastW - w, p.x)) - p.x;
-      var choices = [[dx, 0], [-dx, 0], [slide, -dy], [slide, dy]];
+      var choices = [[dx, 0], [-dx, 0], [slide, -dy], [slide, dy],
+        [dx, -dy], [-dx, -dy], [dx, dy], [-dx, dy]];
       if (small) choices.push([w - p.x, -dy], [lastW - w - p.x, -dy]);
-      choices.some(function (offset) {
+      var placed = choices.some(function (offset) {
         var x = p.x + offset[0], y = p.y + offset[1];
-        if (Math.abs(offset[0]) > dx || !fits(x, y, w, 8)) return false;
+        if (!fits(x, y, w, 8) || surfaces.some(function (surface) {
+          return coversLabel(surface, x, y, w, 8);
+        })) return false;
         occupied.push({ x: x, y: y, w: w, h: 8 });
         ink.fillStyle = '#081521ed';
         ink.fillRect(x - w, y - 8, 2 * w, 16);
@@ -998,7 +1058,11 @@ RC.minimap3d = (function () {
         ink.fillText(name, x, y);
         return true;
       });
+      if (!placed && !callout) callout = name;
     });
+    // The title is outside the map canvas. It can name the nearest
+    // unlabelled pin without covering a road or displacing the pin.
+    compactTitle(callout);
   }
 
   /* ---------- public API ---------- */
