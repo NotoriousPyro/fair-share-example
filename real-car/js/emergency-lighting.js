@@ -17,20 +17,40 @@ RC.emergencyLighting = (function () {
       scene.add(lamp, lamp.target);
       beams.push(lamp);
     }
-    /* A hidden lamp costs no lighting pass at all, but changing the number
-       of lamps rebuilds every lit material and freezes the frame. So it is
-       done at load and on the player's own choice; automatic quality only
-       darkens them in the middle of a drive. */
+    /* A hidden lamp costs no lighting pass at all. app.js builds the
+       shaders for every number of lamps while loading (eachCount), so
+       changing it in play, by hand or by itself, only swaps programs. */
     if (RC.effectsQuality) RC.effectsQuality.onChange(function (q) {
       budget = q.spill === 2 ? beams.length : q.spill;
-      var auto = RC.graphicsQuality.effective.mode === 'auto' &&
-        RC.app && RC.app.getState() === 'play';
-      beams.forEach(function (lamp, n) {
-        if (!auto) lamp.visible = n < budget;
-        else if (n < budget) lamp.visible = true;
-        if (n >= budget) lamp.intensity = 0;
-      });
+      show(budget);
     });
+  }
+
+  function show(count) {
+    beams.forEach(function (lamp, n) {
+      lamp.visible = n < count;
+      if (n >= count) lamp.intensity = 0;
+    });
+  }
+
+  /* Run work() with the scene lit as by each number of lamps that is not
+     the present one, for compiling its shaders. */
+  function eachCount(work) {
+    var was = beams.map(function (lamp) { return lamp.visible; });
+    var now = was.filter(Boolean).length;
+    for (var count = 0; count <= beams.length; count++) {
+      if (count === now) continue;
+      beams.forEach(function (lamp, n) { lamp.visible = n < count; });
+      work(count);
+    }
+    beams.forEach(function (lamp, n) { lamp.visible = was[n]; });
+  }
+
+  function withCount(count, work) {
+    var was = beams.map(function (lamp) { return lamp.visible; });
+    beams.forEach(function (lamp, n) { lamp.visible = n < count; });
+    work();
+    beams.forEach(function (lamp, n) { lamp.visible = was[n]; });
   }
 
   function clear() {
@@ -122,5 +142,6 @@ RC.emergencyLighting = (function () {
     }
   }
 
-  return { init: init, clear: clear, update: update };
+  return { init: init, clear: clear, update: update, eachCount: eachCount, withCount: withCount,
+    get count() { return beams.length; } };
 })();
