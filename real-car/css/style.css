@@ -1219,6 +1219,8 @@ body:has(#controls-overlay[style*="flex"]) #warhead-line { display: none !import
   body.touch-ui:not(.on-foot) #launcher-line { bottom: calc(20vh + 60px); max-width: calc(100% - 140px); }
 }
 
-/* The opened map has the screen: no hint or side button lies over it. */
+/* The opened map has the screen: a tap on its margin stays off the pedals,
+   and no hint or side button lies over it. */
+body.map-open .minimap { pointer-events: auto; }
 body.map-open :is(#launcher-line, #job-line, #garage-toast, .shop-msg,
   #player-enter-exit, #btn-fire, #btn-aim, #btn-buy, #btn-reload, #btn-handbrake) { visibility: hidden !important; }
