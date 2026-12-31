@@ -1,7 +1,7 @@
 /* Real Car — garage: repairs, upgrades and custom license plate text.
  *
- * RC.garage adds one service point on the x=100 country road (east edge,
- * z=-156), next to the dealership lot at z=-200: the workshop of
+ * RC.garage adds one service point just south of town (east of the road from
+ * Central Ave, z=-22), next to the dealership lot at z=-66: the workshop of
  * js/models/town-garage.js with its yard, placed through
  * RC.data.placements. The player stops inside the POI radius or in the
  * open bay (below 5 km/h, the quest-marker stop speed) and presses
