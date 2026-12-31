@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const harm = [], shoves = [], traffic = { vehicles: [], wrecks: [] };
+
 test('a captured tank stops at walls, lets its driver out on a free side and shrugs off harm', () => {
   const calls = [];
   let wall = [], mode = 'foot';
@@ -16,7 +18,9 @@ test('a captured tank stops at walls, lets its driver out on a free side and shr
     update() {}, aim() {} };
   let input = { throttle: 1 }, stop = null;
   const RC = {
-    car: { solidsNear: () => wall, groundHeight: () => 0, health: { state: () => 'ok' } },
+    car: { solidsNear: () => wall, groundHeight: () => 0, health: { state: () => 'ok', damage: (m, n) => harm.push(n) },
+      shoveVehicle: (v, dx, dz) => { shoves.push([dx, dz]); return !v.jammed; } },
+    traffic, police: { roadblocks: [] },
     player: { state: { get mode() { return mode; }, pos: vec() }, touch: () => false,
       board() { mode = 'tank'; }, alight(at) { mode = 'foot'; calls.push(at); } },
     core: { input: { state: () => input }, scene: { add() {}, remove() {} } },
@@ -35,6 +39,21 @@ test('a captured tank stops at walls, lets its driver out on a free side and shr
   assert.ok(tank.group.userData.armour < 0.2);
   step();
   assert.ok(state.pos.z < 0);
+  /* a car in its way is shoved aside and broken, and one that cannot give
+     way stops it */
+  const car = { mesh: { parent: {}, position: { x: 0.5, z: state.pos.z - 4 } } };
+  traffic.vehicles.push(car);
+  let z = state.pos.z;
+  step();
+  assert.ok(state.pos.z < z, 'drives on into it');
+  assert.ok(shoves[0][0] > 0 && harm[0] > 0, 'to the side it stands on');
+  car.jammed = true;
+  car.mesh.position.z = state.pos.z - 4;
+  z = state.pos.z;
+  step();
+  assert.strictEqual(state.pos.z, z);
+  traffic.vehicles.pop();
+  step();
   const at = state.pos.z;
   wall = [{ x: 0, z: at - 4.2, cos: 1, sin: 0, hx: 3, hz: 0.6 }];
   step();

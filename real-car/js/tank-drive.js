@@ -36,13 +36,35 @@ RC.tankDrive = (function () {
     });
   }
 
+  /* Vehicles give way to its weight: shoved off its path and broken as it
+     goes. True when one of them cannot be moved. */
+  function crush(dt) {
+    var s = tank.state, fx = -Math.sin(s.heading), fz = -Math.cos(s.heading), stuck = false;
+    [RC.traffic.vehicles, RC.traffic.wrecks, RC.police.roadblocks].forEach(function (list) {
+      (list || []).forEach(function (v) {
+        if (!v.mesh || !v.mesh.parent) return;
+        var dx = v.mesh.position.x - s.pos.x, dz = v.mesh.position.z - s.pos.z;
+        var along = dx * fx + dz * fz, across = dz * fx - dx * fz;
+        if (Math.abs(along) > tank.bounds.halfLength + 1.6 ||
+            Math.abs(across) > tank.bounds.halfWidth + 0.9) return;
+        var out = (across < 0 ? -1 : 1) * (Math.abs(s.speed) + 2) * dt;
+        var on = s.speed * dt;
+        RC.car.health.damage(v.mesh, Math.abs(s.speed) * dt * 12);
+        if (!RC.car.shoveVehicle(v, fx * on - fz * out, fz * on + fx * out, 0) &&
+            along * s.speed > 0) stuck = true;
+      });
+    });
+    return stuck;
+  }
+
   function drive(dt, input) {
     var s = tank.state, x = s.pos.x, z = s.pos.z, heading = s.heading;
     tank.drive(dt, {
       throttle: input.throttle ? 1 : input.brake ? -1 : 0,
       steer: input.steer || 0
     });
-    if ([s.pos].concat(tank.corners()).some(function (p) { return occupied(p, 0); })) {
+    if (crush(dt) ||
+        [s.pos].concat(tank.corners()).some(function (p) { return occupied(p, 0); })) {
       s.pos.x = x;
       s.pos.z = z;
       s.heading = heading;
