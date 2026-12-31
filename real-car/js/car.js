@@ -1851,7 +1851,7 @@ RC.car = (function () {
     if (veh && veh.mesh && veh.mesh.userData && veh.mesh.userData.wheels) {
       list = veh.mesh.userData.wheels;
       lostMax = 1;
-    } else if (root && root.visible) {
+    } else if (root && drivenRoot() === root) {
       /* Only the visibly driven own sedan loses its wheels; while he
          drives a foreign car root is hidden and these are not his. */
       list = wheels;
@@ -1892,7 +1892,9 @@ RC.car = (function () {
   /* Loosens or tears off the panel that took the hit. The next one on
      that side only comes loose: a car falls apart crash by crash. */
   function damagePanels(nx, nz, impact, cx, cz) {
-    if (!panels || !root.visible || impact < DENT_IMPACT) return;
+    /* the panels are cut from his own sedan: a taken car has none, and his
+       own must not lose them for what happens to it */
+    if (!panels || drivenRoot() !== root || impact < DENT_IMPACT) return;
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
     var ahead = nx * sinH + nz * cosH, right = -nx * cosH + nz * sinH;
     var side = Math.abs(ahead) >= Math.abs(right) ? (ahead > 0 ? 'front' : 'rear') :
@@ -2473,6 +2475,7 @@ RC.car = (function () {
         (o.userData.night && !drivenBurnt));
     });
     if (drivenBurnt || !lit) healthLightsOff(lightsRig);   /* after updateLights lit them */
+    else if (RC.vehicleDamage) RC.vehicleDamage.beams(lightsRig, drivenRoot());
   }
 
   function reset(pos, heading) {

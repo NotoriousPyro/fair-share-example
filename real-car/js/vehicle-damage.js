@@ -8,6 +8,7 @@
  *   inward  {x, z} world, the way the blow goes into the car
  *   speed   closing speed, m/s
  *   -> the deepest new dent, m
+ * RC.vehicleDamage.beams(rig, vehicle) puts out the beams of broken lamps
  * RC.vehicleDamage.repair(vehicle)  the car as it was
  * RC.vehicleDamage.clear()          every car
  * RC.vehicleDamage.shadow(part) / collide(part) / drop(part) for loose parts */
@@ -18,12 +19,12 @@ RC.vehicleDamage = (function () {
   var MASS = 1300;
   var LAMP_SPEED = 4, GLASS_SPEED = 9;
   var LAMP_REACH = 0.55;          /* m from the blow */
-  var cars = [];                  /* { car, lamps: [{mesh, was}], cracks: [] } */
+  var cars = [];                  /* { car, broken: {frontL..}, lamps: [], cracks: [] } */
   var brokenLamp = null, crackInk = null, shade = null;
 
   function recordOf(car) {
     for (var i = 0; i < cars.length; i++) if (cars[i].car === car) return cars[i];
-    var r = { car: car, lamps: [], cracks: [] };
+    var r = { car: car, broken: {}, lamps: [], cracks: [] };
     cars.push(r);
     return r;
   }
@@ -36,24 +37,120 @@ RC.vehicleDamage = (function () {
     return true;
   }
 
-  function breakLamps(vehicle, at) {
-    var broke = 0, mid = new THREE.Vector3();
+  /* Which of the four lamps a corner of a triangle belongs to, in the car's
+     frame: forward is -z. */
+  function quarter(v) { return (v.z < 0 ? 'front' : 'rear') + (v.x < 0 ? 'L' : 'R'); }
+
+  /* The lamps of a car as triangles, by quarter: whole lamp meshes, and on
+     the road cars the head lamps painted into the 'body' mesh (their places
+     in the atlas: js/models/road-cars.js ART). */
+  function lampsOf(vehicle) {
+    var found = {}, toCar = vehicle.matrixWorld.clone().invert();
     vehicle.traverse(function (o) {
-      if (!o.isMesh || !/^(head|tail)light([_-]|$)/.test(o.name) || /pool|spot/.test(o.name)) return;
-      if (!shown(o, vehicle)) return;
-      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-      var box = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld);
-      if (box.distanceToPoint(at) > LAMP_REACH) return;
-      var r = recordOf(vehicle);
-      if (r.lamps.some(function (l) { return l.mesh === o; })) return;
-      brokenLamp = brokenLamp || new THREE.MeshStandardMaterial({ color: 0x16181a,
-        roughness: 0.35, metalness: 0.6, flatShading: true });
-      r.lamps.push({ mesh: o, was: o.material });
-      o.material = brokenLamp;
-      broke++;
-      box.getCenter(mid);
+      if (!o.isMesh || o.name === 'brokenLamp') return;
+      var lamp = /^(head|tail)light([_-]|$)/.test(o.name) && !/pool|spot/.test(o.name);
+      var painted = o.name === 'body' && o.parent.userData.paint;
+      if (!lamp && !painted) return;
+      for (var p = o; p && p !== vehicle; p = p.parent) {
+        if (!p.visible && /^(doorLeft|doorRight|hood|trunk|bumper)$/.test(p.name)) return;
+      }
+      var pos = o.geometry.attributes.position, uv = o.geometry.attributes.uv;
+      var index = o.geometry.index, count = index ? index.count : pos.count;
+      var local = new THREE.Matrix4().multiplyMatrices(toCar, o.matrixWorld);
+      for (var t = 0; t + 2 < count; t += 3) {
+        var ids = [0, 1, 2].map(function (k) { return index ? index.getX(t + k) : t + k; });
+        if (painted && !ids.every(function (i) {
+          var y = (1 - uv.getY(i)) * 1024;
+          return y >= 64 && y <= 192;
+        })) continue;
+        var corners = ids.map(function (i) {
+          return new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(local);
+        });
+        var mid = corners[0].clone().add(corners[1]).add(corners[2]).divideScalar(3);
+        var q = found[quarter(mid)] || (found[quarter(mid)] = { box: new THREE.Box3(), parts: [] });
+        corners.forEach(function (v) { q.box.expandByPoint(v); });
+        var part = q.parts.filter(function (x) { return x.mesh === o; })[0];
+        if (!part) q.parts.push(part = { mesh: o, ids: [] });
+        part.ids.push.apply(part.ids, ids);
+      }
     });
+    return found;
+  }
+
+  /* A dead lens laid over each broken lamp, as the skin is now. The lamp
+     meshes and their shared materials stay as they are. */
+  function coverLamps(r, lamps) {
+    r.lamps.forEach(function (o) {
+      if (o.parent) o.parent.remove(o);
+      o.geometry.dispose();
+    });
+    r.lamps = [];
+    brokenLamp = brokenLamp || new THREE.MeshStandardMaterial({ color: 0x16181a, roughness: 0.35,
+      metalness: 0.6, flatShading: true, side: THREE.DoubleSide, polygonOffset: true,
+      polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    Object.keys(r.broken).forEach(function (name) {
+      if (!lamps[name]) return;
+      lamps[name].parts.forEach(function (part) {
+        var pos = part.mesh.geometry.attributes.position, at = [];
+        part.ids.forEach(function (i) { at.push(pos.getX(i), pos.getY(i), pos.getZ(i)); });
+        var geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+        geo.computeVertexNormals();
+        var cover = new THREE.Mesh(geo, brokenLamp);
+        cover.name = 'brokenLamp';
+        cover.raycast = function () {};
+        part.mesh.add(cover);
+        r.lamps.push(cover);
+      });
+    });
+  }
+
+  /* Break the lamps within reach of the blow; how many broke just now. */
+  function breakLamps(vehicle, local, speed) {
+    var lamps = lampsOf(vehicle), r = null, broke = 0;
+    cars.forEach(function (c) { if (c.car === vehicle) r = c; });
+    if (speed >= LAMP_SPEED) {
+      Object.keys(lamps).forEach(function (name) {
+        var box = lamps[name].box;
+        var flat = new THREE.Vector3(local.x, (box.min.y + box.max.y) / 2, local.z);
+        if (box.distanceToPoint(flat) > LAMP_REACH) return;
+        r = r || recordOf(vehicle);
+        if (r.broken[name]) return;
+        r.broken[name] = true;
+        broke++;
+      });
+    }
+    if (r) coverLamps(r, lamps);    /* also after a later dent moved them */
     return broke;
+  }
+
+  /* The beams (car.js's rig, after it has lit them): a broken head lamp
+     throws none. */
+  function beams(rig, vehicle) {
+    for (var i = 0; i < cars.length; i++) {
+      if (cars[i].car !== vehicle) continue;
+      var broken = cars[i].broken;
+      rig.children.forEach(function (o) {
+        if (o.isSpotLight && ((o.name === 'headlight-spot_L' && broken.frontL) ||
+            (o.name === 'headlight-spot_R' && broken.frontR))) o.intensity = 0;
+        if (o.userData.headlightPool && broken.frontL && broken.frontR) o.visible = false;
+      });
+    }
+  }
+
+  /* Is this a window, not paint or trim? The road cars' glass is a patch of
+     their atlas; the sedan's is in its unpainted 'body' meshes, above the
+     window sills. */
+  function glazing(vehicle, hit) {
+    var o = hit.object;
+    if (o.name === 'glass') return true;
+    if (!/^(body-)?body$/.test(o.name)) return false;
+    if (o.parent.userData.paint) {
+      if (!hit.uv) return false;
+      var x = hit.uv.x * 1024, y = (1 - hit.uv.y) * 1024;
+      return (x >= 336 && x < 384 && y < 64) || (x < 512 && y >= 544 && y < 672);
+    }
+    return hit.point.y - vehicle.getWorldPosition(new THREE.Vector3()).y > 0.95;
   }
 
   /* A star of cracks on the window nearest the blow, if one is there. */
@@ -66,7 +163,7 @@ RC.vehicleDamage = (function () {
     var hit = ray.intersectObject(vehicle, true).filter(function (h) {
       return h.face && h.object.isMesh && shown(h.object, vehicle) && h.object.name !== 'crashDent';
     })[0];
-    if (!hit || !/^(body|glass)/.test(hit.object.name)) return false;
+    if (!hit || !glazing(vehicle, hit)) return false;
     var n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
     if (n.dot(into) > 0) n.negate();
     var right = new THREE.Vector3().crossVectors(n, side.set(0, 1, 0)).normalize();
@@ -104,7 +201,7 @@ RC.vehicleDamage = (function () {
     var depth = RC.panelDeformation.hit(vehicle, local, way, 0.5 * MASS * speed * speed);
     if (depth > 0) recordOf(vehicle);
     var glass = 0;
-    if (speed >= LAMP_SPEED) glass += breakLamps(vehicle, point);
+    glass += breakLamps(vehicle, local, speed);
     if (speed >= GLASS_SPEED && crackGlass(vehicle, at, inward)) glass++;
     if (glass && RC.impactDebris) {
       RC.impactDebris.emit('glass', point, { x: -inward.x, y: 0, z: -inward.z }, speed);
@@ -116,8 +213,7 @@ RC.vehicleDamage = (function () {
     if (RC.panelDeformation) RC.panelDeformation.repair(vehicle);
     for (var i = cars.length - 1; i >= 0; i--) {
       if (cars[i].car !== vehicle) continue;
-      cars[i].lamps.forEach(function (l) { l.mesh.material = l.was; });
-      cars[i].cracks.forEach(function (c) {
+      cars[i].lamps.concat(cars[i].cracks).forEach(function (c) {
         if (c.parent) c.parent.remove(c);
         c.geometry.dispose();
       });
@@ -216,5 +312,5 @@ RC.vehicleDamage = (function () {
     }
   }
 
-  return { hit: hit, repair: repair, clear: clear, shadow: shadow, collide: collide, drop: drop };
+  return { hit: hit, beams: beams, repair: repair, clear: clear, shadow: shadow, collide: collide, drop: drop };
 })();
