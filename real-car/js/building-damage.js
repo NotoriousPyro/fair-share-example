@@ -22,7 +22,7 @@
  * RC.buildingDamage.fallen(obj)    true once any of it has come down
  * RC.buildingDamage.fallenAt(obj, x, z)  has the bay at (or next to) there
  * RC.buildingDamage.footprint(obj) null while whole, else what still stands
- *   and the rubble, as [{ x, z, hx, hz }] in the building's own frame
+ *   and the large rubble, as [{ x, z, hx, hz }] in the building's own frame
  * RC.buildingDamage.clear() puts everything back. */
 window.RC = window.RC || {};
 RC.buildingDamage = (function () {
@@ -740,24 +740,30 @@ RC.buildingDamage = (function () {
         var u = random() + random() - 1, s = random() + random() - 1;
         var high = (1 - Math.abs(u)) * (1 - Math.abs(s));
         var size = 0.16 + random() * random() * 0.7;
-        block(cx + u * w * 0.56, 0.08 + high * random() * 0.95, cz + s * d * 0.56,
+        block(cx + u * w * 0.56, 0.08 + high * random() * 0.4, cz + s * d * 0.56,
           size, size * (0.3 + random() * 0.5), size * (0.5 + random()),
           (random() - 0.5) * 1.1, random() * 6.3, (random() - 0.5) * 1.1, colours[i % 4]);
       }
       /* broken joists and pieces of roof */
       for (i = 0; i < 4; i++) {
-        block(cx + (random() - 0.5) * w * 0.7, 0.55 + random() * 0.45, cz + (random() - 0.5) * d * 0.7,
+        block(cx + (random() - 0.5) * w * 0.7, 0.3 + random() * 0.25, cz + (random() - 0.5) * d * 0.7,
           1.4 + random() * 1.4, 0.09, 0.14, 0, random() * 6.3, (random() - 0.5) * 0.7, '#6b4d33');
-        if (i < 2) block(cx + (random() - 0.5) * w * 0.5, 0.45 + random() * 0.35,
+        if (i < 2) block(cx + (random() - 0.5) * w * 0.5, 0.25 + random() * 0.2,
           cz + (random() - 0.5) * d * 0.5, 1 + random(), 0.08, 0.8 + random(),
           (random() - 0.5) * 0.7, random() * 6.3, (random() - 0.5) * 0.7, roofColour);
+      }
+      /* in every other bay, a length of wall that came down whole */
+      if (largeIn(b)) {
+        var big = largeIn(b);
+        block(big.x, 0.45, big.z, big.hx * 2, 0.9, big.hz * 2, 0, 0, 0, colours[0]);
+        block(big.x + 0.1, 0.98, big.z - 0.05, big.hx * 1.3, 0.3, big.hz * 1.4, 0.2, 0.3, 0.15, colours[1]);
       }
       /* stumps of the outer walls */
       Object.keys(b.walls).forEach(function (k) {
         var wall = b.walls[k], length = Math.hypot(wall.bx - wall.ax, wall.bz - wall.az);
         var n = Math.ceil(length / 0.32);
         for (var j = 0; j < n; j++) {
-          var t = (j + 0.5) / n, high = SKIRT + (random() < 0.2 ? 0.05 : 0.1 + random() * random() * 0.9);
+          var t = (j + 0.5) / n, high = SKIRT + (random() < 0.2 ? 0.02 : 0.05 + random() * 0.1);
           block(wall.ax + (wall.bx - wall.ax) * t - wall.nx * 0.1, high / 2,
             wall.az + (wall.bz - wall.az) * t - wall.nz * 0.1,
             wall.nx ? 0.2 : length / n + 0.01, high, wall.nx ? length / n + 0.01 : 0.2, 0, 0, 0,
@@ -847,16 +853,25 @@ RC.buildingDamage = (function () {
     return !!(f && f.down);
   }
 
-  /* A car can nose 0.9 m in where an outer wall was before the heap stops it. */
+  /* The one piece of a fallen bay too big to climb or drive over. */
+  function largeIn(b) {
+    if ((b.i + b.j) % 2) return null;
+    return { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2, hx: 0.7, hz: 0.55 };
+  }
+
+  /* What is solid now: the bays that stand and the large rubble. Where a
+     bay is down, the low rest can be driven and walked over. */
   function footprint(obj) {
     var f = frames.get(obj);
     if (!f || !f.down) return null;
     var list = [];
     f.bays.forEach(function (b) {
-      function edge(k, d) { return b.fallen && b.walls[k] ? b[k] + d * 0.9 : b[k]; }
-      var x0 = edge('x0', 1), x1 = edge('x1', -1), z0 = edge('z0', 1), z1 = edge('z1', -1);
-      if (x1 - x0 > 0.2 && z1 - z0 > 0.2) {
-        list.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hz: (z1 - z0) / 2 });
+      if (b.fallen) {
+        var big = largeIn(b);
+        if (big) list.push(big);
+      } else {
+        list.push({ x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2,
+          hx: (b.x1 - b.x0) / 2, hz: (b.z1 - b.z0) / 2 });
       }
     });
     return list;
@@ -878,7 +893,7 @@ RC.buildingDamage = (function () {
       p.slabs.forEach(function (s) {
         s.g.position.y = s.from - s.drop * fall;
         s.g.quaternion.setFromAxisAngle(p.tip, -0.1 * fall).multiply(p.turn);
-        s.g.scale.y = 1 - 0.7 * fall;       /* it breaks its back */
+        s.g.scale.y = 1 - 0.85 * fall;       /* it breaks its back */
       });
       p.walls.scale.y = Math.max(0.04, 1 - fall);
       if (k > 0.55 && !p.dusted) {
