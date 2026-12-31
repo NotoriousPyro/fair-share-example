@@ -98,12 +98,27 @@ RC.bailout = (function () {
       figure.updateMatrixWorld(true);
     }
 
+    function hits(p, o) {
+      var x = p.x - o.x, z = p.z - o.z;
+      return Math.abs(x * o.cos - z * o.sin) < o.hx + 0.25 &&
+        Math.abs(x * o.sin + z * o.cos) < o.hz + 0.25;
+    }
+
+    /* traffic and its wrecks are not among the car's solids */
+    function vehicleAt(p, v) {
+      var mesh = v && !v.dead && v.mesh;
+      if (!mesh || mesh === car) return false;
+      var size = mesh.userData.size || { x: 1.9, z: 4.4 }, rot = mesh.rotation.y;
+      return hits(p, { x: mesh.position.x, z: mesh.position.z, cos: Math.cos(rot),
+        sin: Math.sin(rot), hx: size.x / 2, hz: size.z / 2 });
+    }
+
     function solidAt(p) {
+      var traffic = RC.traffic || {};
       return RC.car.solidsNear(p.x, p.z, 3).some(function (o) {
-        if (o.obj === car) return false;
-        var x = p.x - o.x, z = p.z - o.z;
-        return Math.abs(x * o.cos - z * o.sin) < o.hx + 0.25 &&
-          Math.abs(x * o.sin + z * o.cos) < o.hz + 0.25;
+        return o.obj !== car && hits(p, o);
+      }) || [].concat(traffic.vehicles || [], traffic.wrecks || []).some(function (v) {
+        return vehicleAt(p, v);
       });
     }
 

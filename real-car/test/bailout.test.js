@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function bail(speed, solids) {
+function bail(speed, solids, traffic) {
   const context = { console };
   context.window = context.self = context;
   vm.createContext(context);
@@ -15,6 +15,7 @@ function bail(speed, solids) {
   function load(file) { vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context); }
   const { THREE } = context;
   context.RC = { car: { groundHeight: () => 0, solidsNear: () => solids || [] } };
+  context.RC.traffic = traffic && { vehicles: traffic(context.THREE) };
   context.RC.models = { vehicleAccess: { get: (car, side) => ({ swing() {}, handle: null,
     seat: new THREE.Vector3(side * 0.4, 0.45, -0.2), sill: new THREE.Vector3(side * 0.8, 0.4, -0.2) }) } };
   load('js/models/bailout.js');
@@ -51,4 +52,14 @@ test('he braces, leaves with the speed of the car, rolls and gets up', () => {
 test('a wall stops the roll', () => {
   const wall = { x: 0, z: -14, cos: 1, sin: 0, hx: 50, hz: 0.5 };
   assert.ok(bail(12, [wall]).now.z > -13.6);
+});
+
+test('a car in the traffic stops the roll too', () => {
+  const inTheWay = (THREE) => {
+    const mesh = new THREE.Group();
+    mesh.position.set(-6, 0, -14);
+    mesh.userData.size = { x: 30, z: 4 };
+    return [{ mesh }];
+  };
+  assert.ok(bail(12, [], inTheWay).now.z > -12);
 });
