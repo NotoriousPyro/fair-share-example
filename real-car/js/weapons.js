@@ -23,7 +23,8 @@
  * the phone fire button from RC.data.inputMap.touch.fireButton (it
  * calls fire()); the shell keeps its visibility through syncButton().
  *
- * Aiming (on foot): holding the right mouse button (desktop) or tapping
+ * Aiming (on foot): holding the right mouse button (desktop; it captures
+ * the mouse until it is let go, Escape also ends it) or tapping
  * the phone Aim button (toggle) raises an over-the-shoulder camera with
  * a center reticle (hud.js builds it, camera.js poses it). While aiming
  * every trigger fires through the reticle — fireInput routes to
@@ -869,6 +870,53 @@ RC.weapons = (function () {
     return false;
   }
 
+  /* May he aim now: on foot and up, pistol in hand, playing, no card up. */
+  function canAim() {
+    var ps = RC.player && RC.player.state;
+    return !!(state.equipped && ps && ps.mode === 'foot' && !RC.player.down &&
+      (!RC.app || typeof RC.app.getState !== 'function' || RC.app.getState() === 'play') &&
+      !cardUp());
+  }
+
+  /* The held aim captures the mouse, so that no screen edge stops the
+     turn; camera.js reads its movement. Where the browser refuses, the
+     aim still turns by dragging. */
+  var lockAsked = false;       /* asked for during this hold: ask only once */
+  var lockLeaving = false;     /* we gave the mouse back, not the Escape key */
+
+  function mouseLocked() { return !!canvas && document.pointerLockElement === canvas; }
+
+  function syncAimLock() {
+    if (!canvas || !canvas.requestPointerLock) return;
+    if (aimHeld && canAim()) {
+      if (lockAsked) return;
+      lockAsked = true;
+      try {
+        var asked = canvas.requestPointerLock();
+        if (asked && asked.catch) asked.catch(function () {});
+      } catch (e) { /* refused: dragging still aims */ }
+      return;
+    }
+    lockAsked = false;
+    if (mouseLocked()) {
+      lockLeaving = true;
+      document.exitPointerLock();
+    }
+  }
+
+  function onLockChange() {
+    if (mouseLocked()) {
+      syncAimLock();             /* let go before the browser agreed */
+    } else if (lockLeaving) {
+      lockLeaving = false;
+      lockAsked = false;         /* aimed again meanwhile: ask again */
+      syncAimLock();
+    } else {
+      aimHeld = false;           /* Escape: the player wants out */
+      lockAsked = false;
+    }
+  }
+
   function bindPointer() {
     if (pointerBound || !canvas || !canvas.addEventListener) return;
     pointerBound = true;
@@ -885,11 +933,14 @@ RC.weapons = (function () {
     var prevButtons = 0;
     function buttonEdges(e) {
       var buttons = e.buttons || 0;
+      /* this event means that none was down before */
+      if (e.type === 'pointerdown') prevButtons = 0;
       var pressed = buttons & ~prevButtons;
       var released = prevButtons & ~buttons;
       prevButtons = buttons;
       if ((pressed & 2) && e.target === canvas) { aimHeld = true; downInfo = null; }
       if (released & 2) aimHeld = false;
+      if ((pressed | released) & 2) syncAimLock();
       if ((pressed & 1) && e.target === canvas) {
         downInfo = { id: e.pointerId, x: e.clientX, y: e.clientY, t: nowMs() };
       }
@@ -900,9 +951,10 @@ RC.weapons = (function () {
         /* the tap that turns a story card is not a shot */
         var st = (RC.app && RC.app.getState) ? RC.app.getState() : 'play';
         if (st !== 'play' || cardUp()) return;
+        /* a captured mouse aims by moving, so every click is a shot */
         var dx = e.clientX - d.x, dy = e.clientY - d.y;
-        if (dx * dx + dy * dy > CLICK_MOVE_PX * CLICK_MOVE_PX) return;
-        if (nowMs() - d.t > CLICK_TIME_MS) return;
+        if (!mouseLocked() && (dx * dx + dy * dy > CLICK_MOVE_PX * CLICK_MOVE_PX ||
+            nowMs() - d.t > CLICK_TIME_MS)) return;
         var r = canvas.getBoundingClientRect();
         if (!r.width || !r.height) return;
         fireInput(((e.clientX - r.left) / r.width) * 2 - 1,
@@ -914,9 +966,13 @@ RC.weapons = (function () {
     canvas.addEventListener('pointerup', buttonEdges);
     window.addEventListener('pointermove', buttonEdges);
     window.addEventListener('pointerup', buttonEdges);
-    /* a lost window ends the aim hold and resets the tracker, so the
-       next press is seen as a fresh edge */
-    window.addEventListener('blur', function () { aimHeld = false; prevButtons = 0; });
+    /* a lost window ends the aim hold; a button still held then does not
+       start it again, only a new press does */
+    window.addEventListener('blur', function () {
+      aimHeld = false;
+      syncAimLock();
+    });
+    document.addEventListener('pointerlockchange', onLockChange);
   }
 
   /* Edge latch: a polled edge misses a quick tap when the frame rate is
@@ -1050,6 +1106,7 @@ RC.weapons = (function () {
      state change, like the walking player's touch button) and is
      refreshed each update so a story card hides it again. */
   function syncButton() {
+    syncAimLock();               /* a menu or a card gives the mouse back */
     if (!fireBtn) return;
     var st = (RC.app && typeof RC.app.getState === 'function') ?
       RC.app.getState() : 'play';
@@ -1389,8 +1446,8 @@ RC.weapons = (function () {
       RC.app.getState() : 'play';
     if (psAim && RC.player.down) onFootAim = false;
     if (!onFootAim || !state.equipped || appSt !== 'play') aimToggle = false;
-    state.aiming = !!(state.equipped && onFootAim && appSt === 'play' &&
-      !cardUp() && (aimHeld || aimToggle));
+    state.aiming = canAim() && (aimHeld || aimToggle);
+    syncAimLock();
 
     /* fresh car tags before the fire poll below; the world group is
        static within a round, so its scan runs twice a second */
