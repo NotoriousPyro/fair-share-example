@@ -53,6 +53,7 @@ RC.policeRadar = (function () {
     var due = null, oldest = now - REFRESH;
     for (var i = 0; i < cones.length; i++) {
       var c = cones[i];
+      if (c.unit && c.unit.air) continue;
       if (Math.hypot(c.eye.x - from.x, c.eye.z - from.z) > NEAR) continue;
       var view = views.get(c);
       var at = !view ? -Infinity : outdated(c, view) ? view.at - REFRESH : view.at;
@@ -67,6 +68,18 @@ RC.policeRadar = (function () {
     });
   }
 
+  /* the helicopter: where its light falls */
+  function spot(ctx, at, visible, mood) {
+    if (!at) return;
+    var colours = COLOURS[visible ? 'chase' : mood === 'chase' ? 'search' : mood];
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, 9, 0, Math.PI * 2);
+    ctx.fillStyle = colours[0];
+    ctx.strokeStyle = colours[1];
+    ctx.fill();
+    ctx.stroke();
+  }
+
   function draw(ctx, project) {
     var sight = RC.policeSight;
     if (!sight || !sight.cones.length) return;
@@ -78,6 +91,7 @@ RC.policeRadar = (function () {
     ctx.lineWidth = 1;
     ctx.lineJoin = 'round';
     sight.cones.forEach(function (c) {
+      if (c.unit && c.unit.air) return spot(ctx, project(c.unit.aim), c.visible, mood);
       var view = views.get(c), eye = view && project(view.eye);
       if (!eye) return;
       ctx.beginPath();

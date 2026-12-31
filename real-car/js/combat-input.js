@@ -31,16 +31,23 @@ RC.combatInput = (function () {
     if (!onFoot() || !RC.weapons.canAct() || value === held()) return;
     if (value !== 'fists' && !RC.weapons.state.equipped) return;
     if (HEAVY[value] && !RC.weapons.carried(value)) return;
+    if (value === 'pistol' && RC.weapons.state.dropped && !RC.weapons.pickUp()) return;
     fists = value === 'fists';
     heavy = HEAVY[value] ? value : null;
     RC.weapons.cancelFire();
   }
 
-  function held() { return fists ? 'fists' : heavy || 'pistol'; }
+  /* nothing in his hands: by choice, or his pistol lies where he gave up */
+  function bare() { return fists || !heavy && !!RC.weapons.state.dropped; }
+
+  function held() { return bare() ? 'fists' : heavy || 'pistol'; }
 
   /* the one button goes round what he has */
   function next() {
-    var all = ['fists', 'pistol'].concat(Object.keys(HEAVY).filter(RC.weapons.carried));
+    var all = ['fists', 'pistol'].concat(Object.keys(HEAVY).filter(RC.weapons.carried))
+      .filter(function (v) {
+        return v !== 'pistol' || !RC.weapons.state.dropped || RC.weapons.pickupInReach;
+      });
     select(all[(all.indexOf(held()) + 1) % all.length]);
   }
 
@@ -58,7 +65,21 @@ RC.combatInput = (function () {
     choice = document.createElement('button');
     choice.type = 'button';
     choice.id = 'btn-weapon';
-    choice.addEventListener('click', next);
+    /* a tap goes round; held, the button opens the wheel */
+    var timer = 0, wheeled = false;
+    choice.addEventListener('pointerdown', function (e) {
+      wheeled = false;
+      var id = e.pointerId;
+      timer = setTimeout(function () { wheeled = !!RC.weaponWheel && RC.weaponWheel.open(true, id); }, 400);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (type) {
+      choice.addEventListener(type, function () { clearTimeout(timer); });
+    });
+    choice.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    choice.addEventListener('click', function () {
+      if (!wheeled) next();
+      wheeled = false;
+    });
     bar.appendChild(choice);
     name();
     document.querySelector('.dash').appendChild(bar);
@@ -74,7 +95,7 @@ RC.combatInput = (function () {
   }
 
   function sync(show, held) {
-    guard = show && fists && held;
+    guard = show && bare() && held;
     if (!show) pending = null;
     if (!bar) return;
     if (bar.hidden === show) bar.hidden = !show;
@@ -92,27 +113,27 @@ RC.combatInput = (function () {
       stance.setAttribute('aria-pressed', String(low));
       stance.textContent = low ? 'Stand' : 'Crouch';
     }
-    var text = fists ? 'Fists' : heavy ? HEAVY[heavy][0] + ' ' + RC.weapons.carried(heavy) : 'Pistol';
+    var text = bare() ? 'Fists' : heavy ? HEAVY[heavy][0] + ' ' + RC.weapons.carried(heavy) : 'Pistol';
     if (choice.textContent === text + ' \u21c4') return;
     choice.textContent = text + ' \u21c4';
     choice.setAttribute('aria-label', text + ' in hand. Switch weapon');
   }
 
   function consume() {
-    var active = fists && onFoot() && RC.weapons.canAct();
+    var active = bare() && onFoot() && RC.weapons.canAct();
     var action = active && pending;
     pending = null;
     return { punch: action === 'punch', kick: action === 'kick', guard: active && guard };
   }
 
   return {
-    init: init, sync: sync, clear: clear, available: available, consume: consume,
+    init: init, sync: sync, clear: clear, select: select, available: available, consume: consume,
     attack: function (action) {
       if (!pending) pending = action;
       attackedAt = performance.now();
     },
     get attackAge() { return performance.now() - attackedAt; },
-    get unarmed() { return fists && onFoot(); },
+    get unarmed() { return bare() && onFoot(); },
     get heavy() { return onFoot() ? heavy : null; },
     /* the last one is gone, or a new start: back to the pistol */
     holster: function () { heavy = null; },

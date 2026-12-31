@@ -18,8 +18,8 @@ RC.launcherGuide = (function () {
     }
     if (s.since > SHOW) return '';
     if (!s.foot) return 'Launcher collected. Get out to use it';
-    return s.touch ? 'Launcher collected: tap the weapon button until it says Launcher'
-      : 'Launcher collected: press 3 to equip it';
+    return s.touch ? 'Launcher collected: hold the weapon button to choose it'
+      : 'Launcher collected: press 3, or hold Q to choose it';
   }
 
   function tag(stand) {
