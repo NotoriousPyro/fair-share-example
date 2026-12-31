@@ -129,10 +129,87 @@
     return map;
   }
 
+  /* The lens, and the same square once more for its haze. The shader below
+     spreads the second one out; a shot or a view ray still meets only the
+     lens. */
+  function lensGeometry() {
+    var geo = new THREE.PlaneGeometry(0.59 * headScale, 0.59 * headScale);
+    ['position', 'normal', 'uv'].forEach(function (name) {
+      var from = geo.attributes[name], twice = Array.from(from.array);
+      geo.setAttribute(name,
+        new THREE.Float32BufferAttribute(twice.concat(twice), from.itemSize));
+    });
+    geo.setAttribute('haze', new THREE.Float32BufferAttribute([0, 0, 0, 0, 1, 1, 1, 1], 1));
+    var index = Array.from(geo.index.array);
+    geo.setIndex(index.concat(index.map(function (i) { return i + 4; })));
+    return geo;
+  }
+
+  var HAZE = 0.95;              /* m, its radius close by */
+  var dark = { value: 0 };      /* 0 by day to 1 at night, for every lens */
+  function followDay() {
+    var phase = RC.daycycle && RC.daycycle.phase;
+    if (!phase) return;
+    dark.value = (phase.from === 'night' ? 1 - phase.blend : 0) +
+      (phase.to === 'night' ? phase.blend : 0);
+  }
+
+  /* A lit lens gets a pale centre and a haze in its own colour. Both go
+     with the emissive light, so a dark lens has neither. The haze turns to
+     the viewer, grows a little with the distance and fades out as the head
+     turns away: nothing shows from behind it. */
+  function shine(shader) {
+    shader.uniforms.dark = dark;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\n' +
+        'attribute float haze;\nvarying float vHaze;\nvarying float vFacing;\nvarying vec2 vDisc;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n' +
+        'vHaze = haze; vFacing = 1.0; vDisc = uv * 2.0 - 1.0;\n' +
+        'if (haze > 0.5) {\n' +
+        '  mat4 place = modelViewMatrix;\n' +
+        '  #ifdef USE_INSTANCING\n  place = place * instanceMatrix;\n  #endif\n' +
+        '  vec3 middle = place[3].xyz;\n' +
+        '  float away = length(middle);\n' +
+        '  vec3 toEye = -middle / away;\n' +
+        '  vFacing = smoothstep(0.12, 0.55, dot(normalize(place[2].xyz), toEye));\n' +
+        '  middle += toEye * min(0.45, away * 0.3);\n' +
+        '  mvPosition = vec4(middle + vec3(vDisc * ' + HAZE.toFixed(2) +
+        ' * clamp(away / 30.0, 1.0, 3.5), 0.0), 1.0);\n' +
+        '  gl_Position = projectionMatrix * mvPosition;\n' +
+        '}');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\n' +
+        'uniform float dark;\nvarying float vHaze;\nvarying float vFacing;\nvarying vec2 vDisc;')
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n' +
+        'float level = max(emissive.r, max(emissive.g, emissive.b));\n' +
+        'vec3 hue = emissive / max(level, 0.001);\n' +
+        'level = min(level / 2.25, 1.0);\n' +
+        'float rim = length(vDisc);\n' +
+        'if (vHaze > 0.5) {\n' +
+        '  float soft = pow(max(0.0, 1.0 - rim), 2.4) * vFacing * level * mix(0.55, 0.95, dark);\n' +
+        '  #ifdef USE_FOG\n  soft *= 1.0 - fogFactor * 0.7;\n  #endif\n' +
+        '  gl_FragColor = vec4(sqrt(hue) * soft, 0.0);\n' +
+        '} else {\n' +
+        '  gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(sqrt(hue), vec3(1.0), 0.72),\n' +
+        '    level * 0.9 * (1.0 - smoothstep(0.08, 0.5, rim)));\n' +
+        '}');
+  }
+
+  /* three.js leaves the shader hooks out of a copied material. */
+  function glowing(mat) {
+    mat.onBeforeCompile = shine;
+    mat.customProgramCacheKey = function () { return 'signal-lens'; };
+    mat.onBeforeRender = followDay;
+    mat.clone = function () {
+      return glowing(new THREE.MeshStandardMaterial().copy(this));
+    };
+    return mat;
+  }
+
   function trafficLight(face) {
     if (!body) {
       body = housing();
-      lens = new THREE.PlaneGeometry(0.59 * headScale, 0.59 * headScale);
+      lens = lensGeometry();
       glass = lensMap();
     }
     var g = new THREE.Group(), back = face === '-z';
@@ -155,12 +232,13 @@
     var lamps = g.userData.lamps = {};
     var tints = [0xff2516, 0xffb408, 0x10ff8c];
     ['red', 'yellow', 'green'].forEach(function (color, i) {
-      var mat = new THREE.MeshStandardMaterial({
+      var mat = glowing(new THREE.MeshStandardMaterial({
         color: new THREE.Color(tints[i]).multiplyScalar(0.035),
         map: glass, emissiveMap: glass, transparent: true, depthWrite: false,
+        premultipliedAlpha: true,     /* the haze only adds light */
         emissive: new THREE.Color(tints[i]).multiplyScalar(2.25),
         emissiveIntensity: i === 0 ? 1 : 0, roughness: 0.36
-      });
+      }));
       lamps[color] = mat;
       var light = new THREE.Mesh(lens, mat);
       light.name = 'signal-' + color;
