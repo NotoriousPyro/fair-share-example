@@ -81,7 +81,9 @@ RC.homes = (function () {
     }
     preparing = home;
     if (!home.job) home.job = RC.models.interiors.prepare(home.kind);
-    var end = performance.now() + 3;
+    /* With software rendering, even one extra frame can cost hundreds of
+       milliseconds. Finish more work while the player waits at the door. */
+    var end = performance.now() + (entering ? (RC.core.weak ? 120 : 16) : 3);
     do {
       var step = home.job.next();
       if (step.done) {
