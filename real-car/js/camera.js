@@ -200,7 +200,14 @@ RC.camera = (function () {
   }
 
   function chaseDistance() { return onFoot() ? FOOT_DIST : tuning.chaseDistance; }
-  function chaseHeight() { return onFoot() ? FOOT_HEIGHT : tuning.chaseHeight; }
+  function indoors() { return !!(RC.homes && RC.homes.active); }
+  /* In a room: close behind him, and higher the closer a wall pushes the
+     camera, so that it looks over his head instead of into it. */
+  var ROOM_DIST = 2.3;
+  function roomHeight() {
+    return 2.45 - 0.5 * Math.min(1, Math.max(0, (curDist - 0.6) / 1.4));
+  }
+  function chaseHeight() { return indoors() ? roomHeight() : onFoot() ? FOOT_HEIGHT : tuning.chaseHeight; }
 
   /* Meshes near the car that the obstacle ray may hit, rebuilt now and
      then: the world has thousands of meshes, so the per-frame ray only
@@ -296,6 +303,14 @@ RC.camera = (function () {
      (easing happens in the caller). */
   function obstacleLimitedDistance(carState, camAngleNow) {
     var d = chaseDistance();
+    if (RC.homes && onFoot()) {
+      /* the walls of the homes are known as boxes: exact, and without a ray
+         through all the furniture */
+      if (indoors()) d = ROOM_DIST;
+      var clear = RC.homes.cameraRoom(carState.pos, Math.sin(camAngleNow),
+        Math.cos(camAngleNow), d + 0.2) - 0.2;
+      if (indoors() || clear < d) return Math.max(0.35, clear);
+    }
     if (!raycaster || !rayCandidates || !rayCandidates.length) return d;
     /* Start at the visible body line: a lower ray can begin inside a ridge. */
     var eyeY = carState.pos.y + 1.2;
@@ -345,6 +360,7 @@ RC.camera = (function () {
     var want = obstacleLimitedDistance(carState, camAngle);
     var ease = want < curDist ? PULL_IN_EASE : PULL_OUT_EASE;
     curDist += (want - curDist) * (1 - Math.exp(-dt * ease));
+    if (indoors()) curDist = Math.min(curDist, want);   /* never behind a wall */
     placeChase(carState, outPos);
   }
 
