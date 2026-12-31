@@ -1997,6 +1997,9 @@ RC.player = (function () {
     syncPistolPose: function () {
       if (state.mode === 'foot' && rig && !fall) { releaseGrip(); poseGrip(0); }
     },
+    hideBody: function (on) {
+      if (figure) figure.traverse(function (o) { if (o.isSkinnedMesh) o.visible = !on; });
+    },
     get heldPistol() {
       return state.mode === 'foot' && rig && rig.pistol && rig.pistol.visible ? rig.pistol : null;
     },

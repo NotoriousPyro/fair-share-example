@@ -337,7 +337,9 @@ RC.homes = (function () {
   /* Walks him along the flight he is on, between its wall and its rail. */
   function climb(st, x, z) {
     var f = st.flights[flight];
-    x = Math.max(f.x0 + 0.22, Math.min(f.x1 - 0.22, x));
+    /* a finger clear of the outer wall: left touching it he counts as stuck
+       at the head of the stairs, and a stuck man walks through walls */
+    x = Math.max(f.x0 + BODY + 0.02, Math.min(f.x1 - BODY - 0.02, x));
     climbZ = z;
     if (z > f.zBottom) { storey = flight; flight = -1; }
     else if (z < f.zTop) { storey = flight + 1; flight = -1; }
