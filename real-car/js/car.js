@@ -221,6 +221,7 @@ RC.car = (function () {
   var bodyTilt = null;
   var lightsRig = null;         /* the beams' own rig, under the scene */
   var exterior = null;
+  var sedanSize = null;
   var interior = null;
   var wheelSpin = null;
   var exteriorWheel = null;
@@ -379,11 +380,12 @@ RC.car = (function () {
     var we = new THREE.Euler();
     world.traverse(function (o) {
       var hx = 0, hz = 0;
-      if (o.name === 'streetlight-batches' && o.userData && o.userData.poles) {
-        /* Lampposts are batched, so no pole is a scene object: register
-           one small footprint per pole from the records the batch keeps. */
+      if (o.userData && Array.isArray(o.userData.poles)) {
+        /* Lamps and signs can share a mesh. Each pole record gives
+           the world coordinates of one solid base. */
         for (var pi = 0; pi < o.userData.poles.length; pi++) {
           var pole = o.userData.poles[pi];
+          if (!pole || !Number.isFinite(pole.x) || !Number.isFinite(pole.z)) continue;
           obstacles.push({
             x: pole.x, z: pole.z, cos: 1, sin: 0,
             hx: POLE_HALF, hz: POLE_HALF,
@@ -391,7 +393,6 @@ RC.car = (function () {
             obj: o
           });
         }
-        return;
       }
       if (o.name === 'trafficLight-static') {
         signalPosts = o;
@@ -759,14 +760,34 @@ RC.car = (function () {
     };
   }
 
+  /* Police deploy cruisers directly in the scene, outside both the
+     static world and moving traffic. Refresh once per frame so a lifted
+     block or a cruiser handed to the driver leaves no invisible wall. */
+  var blockade = [];
+  function collectBlockade() {
+    blockade.length = 0;
+    var children = root.parent && root.parent.children;
+    var driven = drivenRoot();
+    var fleet = RC.traffic && RC.traffic.vehicles;
+    for (var i = 0; children && i < children.length; i++) {
+      var mesh = children[i];
+      if (!mesh.userData || !mesh.userData.roadblock || !mesh.visible || mesh === driven) continue;
+      if (fleet && fleet.some(function (v) { return v.mesh === mesh; })) continue;
+      blockade.push(mesh);
+    }
+  }
+
   /* The outline of the whole car vs one oriented footprint, for things as
      narrow as a porch post: they fit between the two circles and past
      the round ends, where the corners of the car are. Same answer as
      circleHit, plus the point (cx, cz) on the car's middle line that is
      nearest to the hit. */
-  function bodyHit(o, sinH, cosH) {
+  function bodyHit(o, sinH, cosH, size) {
     var dx = state.pos.x - o.x, dz = state.pos.z - o.z;
-    if (dx * dx + dz * dz > o.bound * o.bound) return null;
+    var halfW = size ? size.x / 2 : BODY_HALF_W;
+    var halfL = size ? size.z / 2 : BODY_HALF_L;
+    var reach = size ? o.hx + o.hz + halfW + halfL : o.bound;
+    if (dx * dx + dz * dz > reach * reach) return null;
     /* sideways and lengthways: of the footprint, then of the car */
     var axes = [[o.cos, -o.sin], [o.sin, o.cos], [cosH, -sinH], [sinH, cosH]];
     var best = null;
@@ -775,8 +796,8 @@ RC.car = (function () {
       var gap = dx * ax + dz * az;
       var pen = o.hx * Math.abs(ax * o.cos - az * o.sin) +
         o.hz * Math.abs(ax * o.sin + az * o.cos) +
-        BODY_HALF_W * Math.abs(ax * cosH - az * sinH) +
-        BODY_HALF_L * Math.abs(ax * sinH + az * cosH) - Math.abs(gap);
+        halfW * Math.abs(ax * cosH - az * sinH) +
+        halfL * Math.abs(ax * sinH + az * cosH) - Math.abs(gap);
       if (pen <= 0) return null;
       if (!best || pen < best.pen) {
         best = { pen: pen, nx: gap < 0 ? -ax : ax, nz: gap < 0 ? -az : az };
@@ -836,8 +857,7 @@ RC.car = (function () {
    * scene level by design, so circleHit's in-world check must not apply.
    * Reuses one scratch object, consumed at once. */
   var propBox = { x: 0, z: 0, cos: 1, sin: 0, hx: 0, hz: 0, bound: 0 };
-  function propFootprint(p) {
-    var mesh = p.mesh;
+  function propFootprint(mesh) {
     var size = (mesh.userData && mesh.userData.size) || { x: 1.9, z: 4.4 };
     var rot = mesh.rotation.y;
     propBox.x = mesh.position.x;
@@ -988,6 +1008,15 @@ RC.car = (function () {
        brakes for that place, so nothing may push it out. */
     var ps = RC.player && RC.player.state;
     var props = (ps && ps.mode === 'driving' && RC.player.props) || [];
+    var driven = drivenRoot();
+    var size = driven === root ? sedanSize : driven.userData.size;
+    for (var r = 0; r < blockade.length; r++) {
+      var block = bodyHit(propFootprint(blockade[r]), sinH, cosH, size);
+      if (block && block.pen > bestPen) {
+        bestPen = block.pen; bnx = block.nx; bnz = block.nz;
+        bestCx = block.cx; bestCz = block.cz;
+      }
+    }
     for (var b = 0; b < obstacles.length; b++) {
       var body = obstacles[b].porch && bodyHit(obstacles[b], sinH, cosH);
       if (body && body.pen > bestPen) {
@@ -1013,14 +1042,20 @@ RC.car = (function () {
       }
       for (var j = 0; j < vs.length + wrecks.length; j++) {
         var v = j < vs.length ? vs[j] : wrecks[j - vs.length];
-        if (!v || (v.dead && !v.wreck) || !v.mesh) continue;
+        if (!v || (v.dead && !v.wreck) || !v.mesh || v.mesh === driven) continue;
+        /* Test the complete outline once for a cruiser across the lane.
+           Keep its traffic record for the normal shove and damage. */
+        var cruiser = v.type === 'cruiser';
+        if (cruiser && c > 0) continue;
         var vx = v.x - cxp, vz = v.z - czp;
         if (vx * vx + vz * vz > TRAFFIC_REACH * TRAFFIC_REACH) continue;
-        var vhit = circleHit(cxp, czp, trafficFootprint(v));
+        var vhit = cruiser ? bodyHit(trafficFootprint(v), sinH, cosH, size) :
+          circleHit(cxp, czp, trafficFootprint(v));
         if (vhit && vhit.pen > bestPen) {
           bestPen = vhit.pen; bnx = vhit.nx; bnz = vhit.nz;
           bestVeh = v.wreck ? null : v;   /* a wreck answers as a static obstacle */
-          bestObj = null; bestCx = cxp; bestCz = czp;
+          bestObj = null;
+          bestCx = cruiser ? vhit.cx : cxp; bestCz = cruiser ? vhit.cz : czp;
         }
       }
       /* Cars the player left standing: solid where they stand now,
@@ -1031,7 +1066,7 @@ RC.car = (function () {
         if (!p || !p.mesh) continue;
         var px = p.mesh.position.x - cxp, pz = p.mesh.position.z - czp;
         if (px * px + pz * pz > TRAFFIC_REACH * TRAFFIC_REACH) continue;
-        var phit = circleHit(cxp, czp, propFootprint(p));
+        var phit = circleHit(cxp, czp, propFootprint(p.mesh));
         if (phit && phit.pen > bestPen) {
           bestPen = phit.pen; bnx = phit.nx; bnz = phit.nz; bestVeh = null;
           bestObj = null; bestCx = cxp; bestCz = czp;
@@ -1044,7 +1079,7 @@ RC.car = (function () {
         if (!ds || !ds.mesh) continue;
         var sx = ds.mesh.position.x - cxp, sz = ds.mesh.position.z - czp;
         if (sx * sx + sz * sz > TRAFFIC_REACH * TRAFFIC_REACH) continue;
-        var shit = circleHit(cxp, czp, propFootprint(ds));
+        var shit = circleHit(cxp, czp, propFootprint(ds.mesh));
         if (shit && shit.pen > bestPen) {
           bestPen = shit.pen; bnx = shit.nx; bnz = shit.nz; bestVeh = null;
           bestObj = null; bestCx = cxp; bestCz = czp;
@@ -2064,6 +2099,7 @@ RC.car = (function () {
     if (RC.models && RC.models.sedan) {
       var sedan = RC.models.sedan({ headlightPool: true });
       exterior.add(sedan);
+      sedanSize = sedan.userData.size;
       /* The beams ride their own rig under the scene, not under root.
          Cockpit view hides the bodywork, and player.js hides root while
          he drives a foreign car (its update enforces root.visible from
@@ -2630,6 +2666,7 @@ RC.car = (function () {
        stopped by a wall stays stopped for the rest of the frame. At
        60 fps in normal driving this is one step, as before. */
     if (!obstacles) buildObstacles();
+    collectBlockade();
     var frameDist = Math.sqrt(v * v + latVel * latVel) * dt;
     var steps = Math.max(1, Math.ceil(frameDist / SUBSTEP_MAX_DIST));
     var sdt = dt / steps;
