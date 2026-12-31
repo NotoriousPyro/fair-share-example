@@ -299,22 +299,12 @@ RC.player = (function () {
       if ((b.mesh.name === 'home' || b.mesh.userData.plan) &&
           (!(damage && damage.fallen(b.mesh)) || RC.homes && RC.homes.open(b.mesh))) return;
       /* the bunker counts its doors, a house its damage */
-      var ruined = b.mesh.userData.blocks;
       var stamp = b.mesh.userData.blockStamp || b.mesh.userData.damageStamp;
-      if (damage && !ruined) {
-        /* a wall breaks without the building coming down */
-        if (b.version !== damage.version()) {
-          b.version = damage.version();
-          var standing = damage.footprint(b.mesh);
-          if (standing || b.standing) b.lines = null;
-          b.standing = standing;
-        }
-        ruined = b.standing;
-      }
       if (b.stamp !== stamp) {
         b.stamp = stamp;
         b.lines = null;
       }
+      var ruined = b.mesh.userData.blocks || (damage && damage.footprint(b.mesh));
       b.lines = b.lines || (ruined ? boxWalls(b.mesh, ruined) : cutWalls(b.mesh));
       b.lines.forEach(function (l) {
         if (Math.min(l.ax, l.bx) < x + 1 && Math.max(l.ax, l.bx) > x - 1 &&
@@ -1888,10 +1878,13 @@ RC.player = (function () {
   var surrender = null;
 
   function poseSurrender(dt) {
-    var active = RC.arrest.surrendering;
+    var yields = !!RC.police && RC.police.surrendering;
+    var active = RC.arrest.surrendering || yields;
     if (!surrender) {
-      if (!active || !rig.pistol || !rig.pistol.visible) return;
-      surrender = RC.models.surrenderPose.create({ rig: rig }, rig.pistol);
+      var gun = rig.pistol && rig.pistol.visible ? rig.pistol : null;
+      /* told to by officers in cover, he raises empty hands too */
+      if (!active || !gun && !yields) return;
+      surrender = RC.models.surrenderPose.create({ rig: rig }, gun);
     }
     var drop = surrender.update(dt, active);
     if (drop) {
@@ -2249,8 +2242,12 @@ RC.player = (function () {
     hideBody: function (on) {
       if (figure) figure.traverse(function (o) { if (o.isSkinnedMesh) o.visible = !on; });
     },
+    /* the gun at his eye: the pistol, or the long one in his hands */
     get heldPistol() {
-      return state.mode === 'foot' && rig && rig.pistol && rig.pistol.visible ? rig.pistol : null;
+      if (state.mode !== 'foot' || !rig) return null;
+      if (rig.pistol && rig.pistol.visible) return rig.pistol;
+      var long = RC.weapons && RC.weapons.heldGun;
+      return long && long.parent === rig.spine && RC.combatInput.heavy ? long : null;
     },
     /* live getter: restoreRound reassigns the array on round reset */
     get props() { return props; }

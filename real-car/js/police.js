@@ -8,7 +8,7 @@
  * (collisions, car theft, harm to a person, moving-car jacking, shootings
  * with witnesses). Each event respects its data threshold and a per-event
  * cooldown, capped at the data maximum. Cruisers are traffic vehicles
- * spawned behind the player on the road graph: they steer toward the
+ * sent from patrol posts (police-dispatch.js): they steer toward the
  * player at every node, flash their light bar and run the police siren
  * while within siren range. Stars clear one at a time when every cruiser
  * stays beyond the data escape distance for the data escape time, once a
@@ -118,7 +118,6 @@ RC.police = (function () {
   var VERGE_DIRECT = 25;      /* m: player on the verge, cruisers this close commit to intercept instead of driving past */
   var ESCAPE_ARRIVAL = 90;    /* s a far spawn gets to come within the escape distance */
   var ARREST_DIRECT = 25;     /* m: a slow player, cruisers this close commit to the final arrest approach */
-  var SPAWN_REPOINT = 60;     /* m: a spawn pointed away from a player this close re-points at once */
   var GAP_MIN = 6;            /* m: never close on same-lane traffic below this */
   var GAP_FULL = 14;          /* m: beyond this the pursuit excess applies fully */
   var BLOCK_STARS = 3;        /* stars at which cruisers block ahead of the player */
@@ -250,6 +249,12 @@ RC.police = (function () {
      attempt may start while the threat holds - resist means fight back. */
   var threatUntil = -Infinity, arrestHoldUntil = 0, returnFireAt = 0;
   var blockedUntil = 0;       /* no way to his door or opening was found lately */
+  /* Once there has been gunfire or an attack on them they remember it, for
+     as long as he is wanted: they keep their distance until they see him
+     empty-handed with his hands up. quiet: s he has stood giving up. */
+  var wary = false, quiet = 0, orderAt = 0;
+  var YIELD_WAIT = 2;         /* s of standing still before the gun goes down */
+  var YIELD_SEEN = 40;        /* m: an officer this near sees what he does */
   /* One additional officer covers an arrest. Live firefights use the
      individual foot officers so each keeps his own shelter and weapon. */
   var fireOfficer = null, fireRig = null, fireGait = null, firePistol = null;
@@ -407,11 +412,13 @@ RC.police = (function () {
     var v = RC.wantedLevels.clamp(n);
     var old = state.wanted;
     state.wanted = v;
-    if (v <= 0) { escapeTimer = 0; state.escapeSeenNear = false; escapeWait = 0; }
+    if (v <= 0) { escapeTimer = 0; state.escapeSeenNear = false; escapeWait = 0; wary = false; quiet = 0; }
     if (officerHit) callBackup();
-    else if (v > old) spawnCruisers(v - old, reportedAt);
-    else if (v < old) {
-      backupGoal = 0;
+    else if (v > old) {
+      /* patrols already out count; only the rest are sent for */
+      orderCruisers(v - cruisers.filter(responding).length);
+    } else if (v < old) {
+      RC.policeDispatch.trim(v - cruisers.filter(responding).length);
       despawnExtras();
     }
     if (v >= ROADBLOCK_STARS && old < ROADBLOCK_STARS) roadblockTimer = 3;
@@ -584,7 +591,7 @@ RC.police = (function () {
     }
     if (event === 'shooting') {
       if (d.victim === 'officer' || RC.arrest && RC.arrest.active) {
-        threatUntil = time + THREAT_SECONDS;
+        threaten();
       }
       // The associated assault report owns the penalty for a hit.
       if (d.victim) return false;
@@ -602,7 +609,7 @@ RC.police = (function () {
     var y = Number.isFinite(d.y) ? d.y : pos.y + (foot ? 1.3 + RC.homes.height() : 1.1);
     var entry = RC.crimeReports.consider(event, seat, new THREE.Vector3(x, y, z), vehicle, time, d.source, event === 'burglary' && seat === 1 ? eyewitness : null);
     if (entry) {
-      if (event === 'shooting') threatUntil = time + THREAT_SECONDS;
+      if (event === 'shooting') threaten();
       return dispatchReport(entry);
     }
     return false;
@@ -621,7 +628,7 @@ RC.police = (function () {
 
   function judgeHarm(d, th) {
     var victim = d.victim || 'pedestrian';
-    if (victim === 'officer') threatUntil = time + THREAT_SECONDS;
+    if (victim === 'officer') threaten();
     if (victim === 'officer' && th.officerVictimInstant) {
       /* Only the attributed harm event dispatches. The accompanying
          shooting report and NPC damage hooks must not send another wave. */
@@ -693,79 +700,6 @@ RC.police = (function () {
     return true;
   }
 
-  /* Spawn spot on the player's own road, the data distance behind them. */
-  function spawnSpotBehind(pp, backup) {
-    if (!RC.world || typeof RC.world.nearestRoad !== 'function') return null;
-    var nr = RC.world.nearestRoad(pp);
-    if (!nr || !nr.edge || nr.dist > OFF_ROAD + 4) return null;
-    var e = findEdge(nr.edge[0], nr.edge[1]);
-    if (!e || e.class === 'ramp') return null;
-    var len = edgeLen(e);
-    var A = nodes[e.a], B = nodes[e.b];
-    var ux = (B.x - A.x) / len, uz = (B.z - A.z) / len;
-    /* On a two-way street the unseen approach may be in front of the
-       player when looking back. Follow the camera, not the body yaw. */
-    var view = backup && RC.camera && RC.camera.camera;
-    var f = view ? view.getWorldDirection(new THREE.Vector3()) : playerForward();
-    var dir = (f.x * ux + f.z * uz) >= 0 ? 1 : -1;
-    if (backup && e.oneWay) dir = 1;
-    var back = typeof data().spawnDistance === 'number' ? data().spawnDistance : 60;
-    /* Start just outside the 25 m exclusion, on the nearest clear lane.
-       A crowded lane still falls back to the ordinary road search. */
-    if (backup) {
-      var forward = playerForward();
-      back = forward.x * f.x + forward.z * f.z < -0.5 ? 36 : 25.5;
-    }
-    var fromA = nr.t * len;
-    var prog = dir > 0 ? fromA - back : (len - fromA) - back;
-    if (prog < 0) prog = 0;
-    if (prog > len) prog = len;
-    return { edge: e, dir: dir, progress: prog };
-  }
-
-  /* Fallback when the player is off the graph: candidate spawn spots at the
-     nearest provided pursuit anchors, nearest anchor first, each anchor's
-     eligible edges ordered by how directly they point toward the player.
-     Several candidates, so spawnCruiser can try other roads when the first
-     choice is blocked; the first candidate is the old single spot. */
-  function anchorSpot(pp) {
-    var routes = RC.data && RC.data.routes;
-    var pursuit = routes && routes.policePursuit;
-    var anchors = pursuit && pursuit.spawnAnchors;
-    if (!anchors || !anchors.length || !graph) return [];
-    var order = [];
-    for (var i = 0; i < anchors.length; i++) {
-      var n = nodes[anchors[i]];
-      if (!n) continue;
-      var dx = n.x - pp.x, dz = n.z - pp.z;
-      order.push({ id: anchors[i], d: dx * dx + dz * dz });
-    }
-    order.sort(function (a, b) { return a.d - b.d; });
-    var spots = [];
-    for (var j = 0; j < order.length && spots.length < 6; j++) {
-      var best = order[j].id;
-      var list = incident[best] || [];
-      var cand = [];
-      for (var k = 0; k < list.length; k++) {
-        var e = edges[list[k]];
-        if (e.class === 'ramp') continue;
-        var other = e.a === best ? e.b : e.a;
-        if (other === 'H1' || other === 'H5') continue;
-        if (e.oneWay && e.a !== best) continue;
-        var on = nodes[other];
-        if (!on) continue;
-        var dx2 = on.x - pp.x, dz2 = on.z - pp.z;
-        cand.push({ e: e, d: dx2 * dx2 + dz2 * dz2 });
-      }
-      cand.sort(function (a, b) { return a.d - b.d; });
-      for (var c = 0; c < cand.length && c < 2; c++) {
-        var pick = cand[c].e;
-        spots.push({ edge: pick, dir: pick.a === best ? 1 : -1, progress: 0 });
-      }
-    }
-    return spots;
-  }
-
   /* A disabled car stays in the street and can be taken, but has nobody
      to send. A surviving officer on foot still counts, even in cover. */
   function responding(v) {
@@ -773,7 +707,6 @@ RC.police = (function () {
       RC.aiVehicleDamage.mobile(v.mesh);
   }
 
-  var backupGoal = 0, backupNext = 0, backupUntil = 0;
 
   /* Retire only abandoned police cars. Keep the nearest four and
      defer cleanup when the excess is close, in view or being taken. */
@@ -799,121 +732,60 @@ RC.police = (function () {
     if (worst) removeCruiser(worst);
   }
 
+  function orderCruisers(total) {
+    RC.policeDispatch.order(total - RC.policeDispatch.pending(), state.wanted, time);
+  }
+
   function callBackup() {
     var active = cruisers.filter(responding).length;
     /* Fill the missing seats. At full strength allow one extra patrol
        for a hit on a foot officer or roadblock. Never stack waves. */
-    backupGoal = Math.min(maxStars() + 1, Math.max(state.wanted, active + 1));
-    backupUntil = time + 8;
-    sendBackup();
+    orderCruisers(Math.min(maxStars() + 1, Math.max(state.wanted, active + 1)) - active);
   }
 
-  function sendBackup() {
-    if (!backupGoal || time < backupNext) return;
-    if (!state.wanted || time > backupUntil || cruisers.filter(responding).length >= backupGoal) {
-      backupGoal = 0;
-      return;
-    }
-    /* One car per interval, including retries when roads are occupied. */
-    backupNext = time + 0.75;
-    if (spawnCruiser(true) && cruisers.filter(responding).length >= backupGoal) backupGoal = 0;
-  }
-
-  function spawnCruiser(backup, reportedAt) {
-    var player = playerPos(), pp = reportedAt || player;
-    if (!player || !pp || !graph) return false;
+  /* A car leaving its post along the road towards the scene. */
+  function spawnCruiser(post) {
     var V = RC.models && RC.models.vehicles;
     if (!V || typeof V.cruiser !== 'function') return false;
-    /* Candidate spots, nearest first: the on-road spot behind the player,
-       then the pursuit anchors' edges (other roads when one is blocked). */
-    var spots = [];
-    var behind = spawnSpotBehind(pp, backup);
-    if (behind) spots.push(behind);
-    spots = spots.concat(anchorSpot(pp));
-    if (!spots.length) return false;
-    /* The original offsets first, so a clear early probe spawns exactly
-       where it always did; the wider ring only runs when those are all
-       blocked. Clamped duplicates are skipped. Never fall back to an
-       unchecked spot: no clear probe anywhere means no spawn this time. */
-    var offs = [0, -14, -28, 14, -42,
-      -7, 7, -21, 21, -35, 35, -49, 49, -56, 28, -63, 42, -77, 56, -70, 70,
-      -84, 84, -98, 98, -112, 112];
-
-    var view = backup && RC.camera && RC.camera.camera;
-    var frustum, bounds;
-    if (view) {
-      view.updateWorldMatrix(true, false);
-      frustum = new THREE.Frustum().setFromProjectionMatrix(
-        new THREE.Matrix4().multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse));
-      bounds = new THREE.Sphere(new THREE.Vector3(), 3);
+    var first = nextEdgeToward(post, nearestNode(lastSight), lastSight);
+    if (!first) return false;
+    var probe = { edge: first.edge, dir: first.dir, progress: 0, mesh: null };
+    var len = edgeLen(first.edge);
+    for (var along = 0; along <= Math.min(len, 42); along += 14) {
+      probe.progress = along;
+      placeImmediate(probe);
+      if (clearOfTraffic(probe.x, probe.z, 10)) break;
     }
-    var chosen = null, chosenSpot = null, tried = {};
-    var fwd = playerForward();
-    /* Two passes over the candidates: the wide view margin first, then the
-       old 120 m one, which only runs when the first found nothing at all.
-       A spot whose every probe sits in the driver's view still gets its
-       cruiser that way - a chase that never starts is worse than a spawn
-       that looks far. */
-    for (var pass = 0; pass < 2 && chosen === null; pass++) {
-      var viewMin = pass === 0 ? 180 : 120;
-      tried = {};
-      for (var s = 0; s < spots.length && chosen === null; s++) {
-        var spot = spots[s];
-        var len = edgeLen(spot.edge);
-        var edgeId = spot.edge.a + '>' + spot.edge.b + '|' + spot.dir;
-        for (var i = 0; i < offs.length; i++) {
-          var prog = Math.max(0, Math.min(len, spot.progress + offs[i]));
-          var key = edgeId + '|' + prog;
-          if (tried[key]) continue;
-          tried[key] = 1;
-          var probe = { edge: spot.edge, dir: spot.dir, progress: prog, mesh: null };
-          placeImmediate(probe);
-          /* Never spawn on top of the player: a probe within 25 m of him
-             is skipped, whatever candidate spot it came from. */
-          var ddx = probe.x - player.x, ddz = probe.z - player.z;
-          var dd = Math.sqrt(ddx * ddx + ddz * ddz);
-          if (dd < 25) continue;
-          if (view) {
-            bounds.center.set(probe.x, 0.8, probe.z);
-            if (frustum.intersectsSphere(bounds)) continue;
-          }
-          /* Nor in his view: nothing may pop up on the road ahead within
-             this pass's view margin. */
-          if (!view && dd < viewMin && ddx * fwd.x + ddz * fwd.z > 0.5 * dd) continue;
-          if (clearOfTraffic(probe.x, probe.z, 10)) { chosen = prog; chosenSpot = spot; break; }
-        }
-      }
-    }
-    if (chosen === null) return false;
-    var spot = chosenSpot;
+    if (along > Math.min(len, 42)) return false;
     var mesh = V.cruiser();
     if (scene) scene.add(mesh);
     var v = {
-      mesh: mesh, type: 'cruiser', edge: spot.edge, dir: spot.dir,
-      progress: chosen, speed: 0, age: 0, area: 'police', inbound: !!backup,
+      mesh: mesh, type: 'cruiser', edge: first.edge, dir: first.dir,
+      progress: probe.progress, speed: 0, age: 0, area: 'police', inbound: true,
       emergency: false, phase: rand(),
       x: 0, z: 0, fx: 0, fz: -1, dead: false
     };
     placeImmediate(v);
-    v.myEdge = spot.edge;
-    /* a spawn pointed away from a close or slow player re-points at once
-       instead of driving to the far node first (road preferred, but commit
-       when close; a parked player needs the response from any distance) */
-    var sdx = pp.x - v.x, sdz = pp.z - v.z;
-    if ((sdx * sdx + sdz * sdz < SPAWN_REPOINT * SPAWN_REPOINT || catchable()) &&
-        v.fx * sdx + v.fz * sdz < 0) {
-      v.myEdge = null;
-    }
+    v.myEdge = first.edge;
     cruisers.push(v);
     var list = RC.traffic && RC.traffic.vehicles;
     if (list) list.push(v);
     return true;
   }
 
-  function spawnCruisers(n, reportedAt) {
-    for (var i = 0; i < n; i++) {
-      if (!spawnCruiser(false, reportedAt)) break;
-    }
+  /* Would a car put there be seen to appear? */
+  function inView(x, z) {
+    var view = RC.camera && RC.camera.camera;
+    if (!view) return false;
+    var dx = x - view.position.x, dz = z - view.position.z;
+    var d = Math.hypot(dx, dz), f = view.getWorldDirection(new THREE.Vector3());
+    return d < 260 && dx * f.x + dz * f.z > 0.6 * d * Math.hypot(f.x, f.z);
+  }
+
+  function dispatch(pp) {
+    if (!state.wanted || !graph) return RC.policeDispatch.trim(0);
+    RC.policeDispatch.update(time, { graph: graph, scene: lastSight, player: pp,
+      seen: inView, spawn: spawnCruiser });
   }
 
   /* Detach one police car and free its per-instance geometries and
@@ -2031,7 +1903,7 @@ RC.police = (function () {
       var off, farOffroad = false, visible = false, nearArrest = false;
       if (foot) {
         /* close to a walker the cruiser leaves its lane, on the road too */
-        off = nr.dist > limit || d2 < FOOT_DIRECT * FOOT_DIRECT;
+        off = RC.policeDispatch.leaveRoad(v, pp, nr, limit, FOOT_DIRECT, DRIVE_DIRECT);
       } else {
         /* Use a clear approach from the verge, out of a queue or
            from a wrong-way leg. Keep sight of the driver through
@@ -3174,11 +3046,13 @@ RC.police = (function () {
        within range, otherwise a distant spawn clears the star untouched.
        With no cruiser left, or none arriving in time, the star still
        clears: nothing else would ever end it. */
-    if (!state.escapeSeenNear && alive) {
+    /* gone from the scene before anybody got there is gone, too */
+    if (!state.escapeSeenNear && (alive || RC.policeDispatch.pending()) &&
+        Math.hypot(pp.x - lastSight.x, pp.z - lastSight.z) <= far) {
       escapeWait += dt;
       if (escapeWait < ESCAPE_ARRIVAL) { escapeTimer = 0; return; }
     }
-    if (!allFar && !searching) { escapeTimer = 0; return; }
+    if (RC.airPursuit.sees() || (!allFar && !searching)) { escapeTimer = 0; return; }
     escapeTimer += dt;
     if (escapeTimer >= need) {
       escapeTimer = 0;
@@ -3190,7 +3064,43 @@ RC.police = (function () {
      threat. No arrest attempt may start while this holds. */
   function threatActive() { return time < threatUntil; }
   /* a gun seen pointed at them is remembered like a shot */
-  function threaten() { threatUntil = time + THREAT_SECONDS; }
+  function threaten() {
+    threatUntil = time + THREAT_SECONDS;
+    wary = true;
+    quiet = 0;
+  }
+
+  /* They are still holding off: a friend has his own rules. */
+  function holding() {
+    return wary && state.wanted > 0 && !friend() && !RC.player.handsUp && !(RC.arrest && RC.arrest.active);
+  }
+
+  /* What he holds that they can see. Fists and a dropped pistol are not it. */
+  function armed() {
+    var w = RC.weapons && RC.weapons.state, c = RC.combatInput;
+    return !!c && !!c.heavy || !!w && w.equipped && !w.dropped && !(c && c.unarmed);
+  }
+
+  function officerSees(pp) {
+    return footOfficers.concat(cruisers, roadblocks).some(function (v) {
+      return !v.dead && !v.officerDown && Math.hypot(v.x - pp.x, v.z - pp.z) < YIELD_SEEN &&
+        RC.policeSight.detected(v);
+    });
+  }
+
+  /* Standing still, not aiming, striking or holding anything heavy, with an
+     officer to see it: the pistol goes down and the hands go up. */
+  function yielding(dt, pp) {
+    var ps = RC.player.state, w = RC.weapons, c = RC.combatInput;
+    var still = wary && state.wanted > 0 && !friend() && !threatActive() && ps.mode === 'foot' &&
+      !RC.player.down && Math.abs(ps.speed) < 0.45 && !w.state.aiming && !c.heavy && c.attackAge >= 1000 &&
+      !w.ammoState().reloading && !(RC.vehicleEntry && RC.vehicleEntry.active) && document.hasFocus();
+    quiet = still && (quiet > 0 || officerSees(pp)) ? quiet + dt : 0;
+    if (!holding() || quiet >= YIELD_WAIT || time < orderAt || !officerSees(pp)) return;
+    orderAt = time + 6;
+    RC.hud.flash(ps.mode !== 'foot' ? 'Police: get out with your hands up!' :
+      c.heavy ? 'Police: put that weapon away! Stand still' : 'Police: drop your weapon! Stand still');
+  }
 
   function releaseStop(officerPos, officerYaw) {
     arrestHoldUntil = time + ARREST_HOLD;
@@ -3231,6 +3141,13 @@ RC.police = (function () {
   function checkBusted(pp) {
     if (!state.wanted || playerSpeed() > 0.45 || RC.player.down ||
         RC.arrest.active || threatActive() || time < arrestHoldUntil) return;
+    if (holding()) {
+      cruisers.forEach(function (v) {
+        if (!v.dead && !v.officerDown && Math.abs(v.speed) <= 0.6 && RC.policeSight.detected(v) &&
+            Math.hypot(v.x - pp.x, v.z - pp.z) <= CATCH_RADIUS) stepOutToCover(v, pp);
+      });
+      return;
+    }
     for (var j = 0; j < footOfficers.length; j++) {
       var f = footOfficers[j];
       if (!RC.policeSight.detected(f) || f.officerDown || (f.balance && f.balance.owns) || footGap(f, pp) > CATCH_RADIUS) continue;
@@ -3523,7 +3440,8 @@ RC.police = (function () {
   var searched, checked, lastMuzzle, hurtUntil = 0, peekAt = 0;
 
   function leaveCover(f) {
-    if (!f.defence) return;
+    /* a civilian's `defence` is his own (pedestrian-defence.js), not cover */
+    if (!f.defence || !f.serviceWeapon) return;
     RC.policeCover.release(f.root);
     f.serviceWeapon.stop();
     f.serviceWeapon.restore();
@@ -3533,7 +3451,7 @@ RC.police = (function () {
   }
 
   function defend(f, dt, pp) {
-    if (!f.rig || !f.gait || friend() || !state.wanted || !threatActive() || RC.player.down ||
+    if (!f.rig || !f.gait || friend() || !state.wanted || !(threatActive() || holding()) || RC.player.down ||
         footGap(f, pp) > RETURN_FIRE_RANGE || !lastMuzzle) {
       leaveCover(f);
       return false;
@@ -3626,7 +3544,7 @@ RC.police = (function () {
     var target = new THREE.Vector3(pp.x, RC.car.groundHeight(pp.x, pp.z) + 1.05, pp.z);
     if (onFoot() && RC.player.body) target.y = RC.player.body.rig.spine.getWorldPosition(new THREE.Vector3()).y + 0.24;
     weapon.update(dt, aim ? 'aim' : 'ready', aim ? target : null);
-    if (RC.policeSight.visible && aim && pose.aimable && weapon.ready && time >= returnFireAt &&
+    if (threatActive() && RC.policeSight.visible && aim && pose.aimable && weapon.ready && time >= returnFireAt &&
         Math.abs(angleDirect(face - root.rotation.y)) < 0.15) {
       var origin = weapon.muzzle.getWorldPosition(new THREE.Vector3());
       var point = onFoot() && RC.weapons.exposed(origin, root);
@@ -3651,7 +3569,8 @@ RC.police = (function () {
   function pursuitPoint(pp) {
     var sight = RC.policeSight;
     if (sight.due(time)) {
-      sight.update(time, footOfficers.concat(cruisers.filter(responding), roadblocks),
+      sight.update(time, footOfficers.concat(cruisers.filter(responding), roadblocks,
+        RC.airPursuit.units()),
         fireCruiser, fireOfficer, fireRig);
     }
     if (!state.wanted || RC.player.down || RC.arrest.active) {
@@ -3688,8 +3607,9 @@ RC.police = (function () {
   function updateReturnFire(dt, pp) {
     searched = checked = false;
     updateFallen(pp);
-    if (!threatActive()) lastMuzzle = null;
-    var active = state.wanted && threatActive();
+    var active = state.wanted && (threatActive() || holding());
+    if (!active) lastMuzzle = null;
+    else if (!threatActive() || !lastMuzzle) lastMuzzle = new THREE.Vector3(pp.x, RC.car.groundHeight(pp.x, pp.z) + 1.3, pp.z);
     var tactical = state.wanted >= data().response.tactical && !searching;
     var team = tactical ? footOfficers.filter(function (f) { return f.tactical && !f.officerDown; }).length : 0;
     if ((active && lastMuzzle || tactical) && !RC.player.down) {
@@ -3738,7 +3658,7 @@ RC.police = (function () {
      still inside gets out to arrest him. */
   function contest(v) {
     if (!guarded(v)) return false;
-    if (!v.officerOut && state.wanted && !RC.arrest.active && !RC.player.down && !threatActive()) {
+    if (!v.officerOut && state.wanted && !RC.arrest.active && !RC.player.down && !threatActive() && !holding()) {
       RC.arrest.start(v.mesh, v, releaseStop);
     }
     return true;
@@ -3788,9 +3708,7 @@ RC.police = (function () {
     }
     arrestHoldUntil = Math.max(arrestHoldUntil, time + ARREST_HOLD);
     if (i >= 0 && state.wanted > 0 && cruisers.filter(responding).length < state.wanted) {
-      backupGoal = Math.max(backupGoal, state.wanted);
-      backupUntil = time + 8;
-      sendBackup();
+      orderCruisers(state.wanted - cruisers.filter(responding).length);
     }
     return true;
   }
@@ -3940,7 +3858,7 @@ RC.police = (function () {
   }
 
   function respondToCrew(f, dt) {
-    if ((f.defence || threatActive()) && defend(f, dt, searching ? lastSight : playerPos())) return true;
+    if ((f.defence || threatActive() || holding()) && defend(f, dt, searching ? lastSight : playerPos())) return true;
     if (!f.rig || !f.gait || (!streetShots.size && !f.response)) return false;
     var target = null, range = RETURN_FIRE_RANGE;
     // An officer already pursuing the player stays on that assignment.
@@ -4072,7 +3990,7 @@ RC.police = (function () {
       var covering = time < blockedUntil && !onFoot() && gap < COVER_STAND;
       if (covering) face = faceWreck(f);
       /* under his fire they hold off instead of running up one by one */
-      var room = gap - (searching ? 0.45 : threatActive() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
+      var room = gap - (searching ? 0.45 : threatActive() || holding() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
       if (state.wanted > 0 && room > 0 && !covering) {
         var yaw = footWay(f, pp);
         /* easing up near him, so running beside him stays smooth */
@@ -4147,7 +4065,7 @@ RC.police = (function () {
     clearFallen();
     clearFootOfficers();
     clearStreetShots();
-    backupGoal = backupNext = backupUntil = 0;
+    RC.policeDispatch.reset();
     state.wanted = 0;
     suspect = 1; record = {}; assaults = {};
     state.escapeSeenNear = false; escapeWait = 0;
@@ -4158,6 +4076,7 @@ RC.police = (function () {
     incidents = [];
     RC.crimeReports.clear();
     stopSiren();
+    RC.airPursuit.reset();
     if (spot && RC.car && typeof RC.car.reset === 'function') {
       RC.car.reset({ x: spot.x, y: 0, z: spot.z }, heading);
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
@@ -4212,7 +4131,7 @@ RC.police = (function () {
     if (RC.arrest) RC.arrest.clear();
     clearCruisers();
     clearRoadblocks();
-    backupGoal = backupNext = backupUntil = 0;
+    RC.policeDispatch.reset();
     state.wanted = 0;
     suspect = 1; record = {}; assaults = {};
     state.escapeSeenNear = false; escapeWait = 0;
@@ -4221,6 +4140,8 @@ RC.police = (function () {
     takedownTimer = 0;
     leadCar = null;
     threatUntil = -Infinity;
+    wary = false;
+    quiet = orderAt = 0;
     arrestHoldUntil = blockedUntil = 0;
     returnFireAt = 0;
     hideFireOfficer();
@@ -4231,6 +4152,7 @@ RC.police = (function () {
     incidents = [];
     RC.crimeReports.clear();
     stopSiren();
+    RC.airPursuit.reset();
   }
 
   function update(dt) {
@@ -4253,13 +4175,15 @@ RC.police = (function () {
     clearAbandoned(pp);
     var actual = pp;
     if (!away) pp = pursuitPoint(actual);
+    yielding(dt, actual);
     // A pause in firing is not an opening while the pistol is still raised.
     if (!friend() && lastMuzzle && state.wanted && !RC.player.down && RC.weapons.state.aiming) {
       threatUntil = Math.max(threatUntil, time + 0.25);
+      wary = true;
       var pistol = RC.player.heldPistol;
       if (!searching && pistol) lastMuzzle = pistol.userData.muzzle.getWorldPosition(new THREE.Vector3());
     }
-    sendBackup();
+    dispatch(actual);
     if (!away) checkSpeeding(dt);
     leftCar = findLeftCar();
     var target = cruisers.length ? pursuitTarget() : 0;
@@ -4302,6 +4226,9 @@ RC.police = (function () {
     wantedOf: wantedOf, forget: forget, mirrorRoadblocks: mirrorRoadblocks,
     stars: function () { return wantedOf(1); },
     threatActive: threatActive,
+    armed: armed,
+    get wary() { return wary; },
+    get surrendering() { return quiet >= YIELD_WAIT; },
     threaten: threaten,
     layDown: layDown,
     playerSiren: playerSiren, playerSirenSource: playerSirenSource,

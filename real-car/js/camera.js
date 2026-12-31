@@ -118,6 +118,8 @@ RC.camera = (function () {
   var aimSettings = null;
   var aimYaw = 0;           /* aim direction, heading convention */
   var aimPitch = 0;
+  var cut = 0;              /* near plane that opens a wall behind him, or 0 */
+  var nearPlane = 0.1;
   var aimBlend = 0;         /* 0 = chase pose .. 1 = aim pose */
   var aimP = null;          /* scratch aim pose for the blend */
   var aimL = null;
@@ -197,8 +199,10 @@ RC.camera = (function () {
         /* aiming: the drag turns the aim itself (look right = yaw
            decreases, the cockpit convention) and it holds there — no
            recenter while aiming */
-        aimYaw -= dx * YAW_SENS;
-        aimPitch = clamp(aimPitch - dy * PITCH_SENS, -PITCH_LIMIT, PITCH_LIMIT);
+        /* magnified, the same drag turns less */
+        var fine = scope() ? scope() / VIEW_FOV : 1;
+        aimYaw -= dx * YAW_SENS * fine;
+        aimPitch = clamp(aimPitch - dy * PITCH_SENS * fine, -PITCH_LIMIT, PITCH_LIMIT);
         return;
       }
       if (onFoot() && footYaw !== null) footYaw -= dx * YAW_SENS;   /* all the way round */
@@ -415,6 +419,25 @@ RC.camera = (function () {
     return here === Infinity ? best : side * here;
   }
 
+  /* An aircraft between him and the camera would press it down onto his
+     head: the nearest way round from which it is clear, or 0. */
+  var aircraftSpot = new THREE.Vector3(), aircraftFrom = new THREE.Vector3();
+  function besideAircraft(pos) {
+    if (!RC.aircraftHulls) return 0;
+    aircraftFrom.set(pos.x, pos.y + 1.22, pos.z);
+    function clear(a) {
+      aircraftSpot.set(pos.x + Math.sin(a) * FOOT_DIST, pos.y + FOOT_HEIGHT, pos.z + Math.cos(a) * FOOT_DIST);
+      return RC.aircraftHulls.cameraFraction(aircraftFrom, aircraftSpot) > 0.9;
+    }
+    if (clear(camAngle)) return 0;
+    var side = doorSwing < 0 ? -1 : 1;
+    for (var i = 1; i <= 24; i++) {
+      var off = (i % 2 ? side : -side) * Math.ceil(i / 2) * 0.26;
+      if (clear(camAngle + off)) return off;
+    }
+    return 0;
+  }
+
   function besideDoor(pos, dt) {
     var want = 0;
     if (indoors() && inDoorway() === 0) want = aiming ? 0 : besideFurniture(pos);
@@ -431,6 +454,7 @@ RC.camera = (function () {
         if (room >= DOOR_ROOM && away >= 0.8) { want = off; break; }
       }
     }
+    if (!want && !indoors() && !aiming) want = besideAircraft(pos);
     /* Ease back to the chase view without whipping round when the
        last post clears. Inside the jambs there is no room to lag. */
     var turn = (want - doorSwing) * (1 - Math.exp(-dt * 7));
@@ -582,7 +606,7 @@ RC.camera = (function () {
     );
     raycaster.near = 0;
     raycaster.far = fullLen + 0.3;
-    var hits = raycaster.intersectObjects(rayCandidates, false);
+    var hits = meshHits(rayCandidates);
     var hitDistance = hits.length ? hits[0].distance : Infinity;
     var vehicleDistance = vehicleRayDistance(carState.pos, fullLen + 0.3);
     if (vehicleDistance < hitDistance) hitDistance = vehicleDistance;
@@ -614,7 +638,7 @@ RC.camera = (function () {
       raycaster.set(eye, way.divideScalar(len));
       raycaster.near = 0;
       raycaster.far = len + 0.3;
-      var hits = raycaster.intersectObjects(list, false);
+      var hits = meshHits(list);
       var hit = hits.length ? hits[0].distance : Infinity;
       if (list === rayCandidates) {
         var vehicle = vehicleRayDistance(carState.pos, len + 0.3);
@@ -634,7 +658,7 @@ RC.camera = (function () {
         eye.z + cos * NEAR_END), way.divideScalar(len));
       raycaster.near = 0;
       raycaster.far = len;
-      var hits = raycaster.intersectObjects(houseCandidates, false);
+      var hits = meshHits(houseCandidates);
       return hits.length ? (NEAR_END + (d - NEAR_END) * hits[0].distance / len) / d : Infinity;
     }
     /* Under a porch roof it would have to go through that roof as the car
@@ -645,7 +669,7 @@ RC.camera = (function () {
       way.set(eye.x + sin * d, carState.pos.y + driveHeight(d), eye.z + cos * d);
       raycaster.set(way, up);
       raycaster.far = 2.5;
-      return raycaster.intersectObjects(houseCandidates, false).length > 0;
+      return meshHits(houseCandidates).length > 0;
     }
     for (var i = 0; i < 16; i++) {
       var part = free(rayCandidates, 0, 0);
@@ -832,6 +856,7 @@ RC.camera = (function () {
     if (mode === 'cockpit' && !aiming) {
       fov = Math.max(fov, 2 * Math.atan(Math.tan(COCKPIT_WIDTH / 2) / camera.aspect) * 180 / Math.PI);
     }
+    if (aiming && scope()) fov += (scope() - fov) * clamp((aimBlend - 0.7) / 0.3, 0, 1);
     if (Math.abs(camera.fov - fov) < 0.01) return;
     camera.fov = fov;
     camera.updateProjectionMatrix();
@@ -902,6 +927,17 @@ RC.camera = (function () {
       aiming ? aimPitch : lookPitch, aiming ? aimYaw : camAngle, 0, 'YXZ'));
   }
 
+  /* the field of view of the scope in his hands, or 0 */
+  function scope() {
+    var gun = longGun();
+    return gun && gun.scope || 0;
+  }
+
+  function longGun() {
+    var guns = RC.extraWeapons, held = RC.combatInput && RC.combatInput.heavy;
+    return guns && held && onFoot() && guns.GUNS[held] || null;
+  }
+
   var sightOffset = new THREE.Vector3();
   function eye(carState) {
     var pose = onFoot() && RC.player.crouch();
@@ -920,7 +956,10 @@ RC.camera = (function () {
        until release so resuming a held aim uses the new view. */
     if (aiming && !aimSettings && RC.save) aimSettings = RC.save.load();
     if (!aiming) aimSettings = null;
-    if (aiming && !closeView && onFoot() && aimSettings && aimSettings.aimView === 'shoulder') {
+    /* a scope is looked through, whatever view Settings asks for */
+    if (aiming && scope()) {
+      sightOffset.copy(eye(carState)).sub(carState.pos).addScaledVector(direction, 0.22);
+    } else if (aiming && !closeView && onFoot() && aimSettings && aimSettings.aimView === 'shoulder') {
       var offset = eye(carState).sub(carState.pos);
       var left = offset.dot(new THREE.Vector3(1, 0, 0).applyQuaternion(rotation));
       var shoulder = 0.54 + clamp(left * 2.8, -1.08, 0);
@@ -933,7 +972,7 @@ RC.camera = (function () {
       sights.front.getWorldPosition(direction).sub(outPos).normalize();
       /* Leave daylight between the front post and the centre pixel. */
       sightOffset.copy(outPos).sub(carState.pos).addScaledVector(direction, -0.27)
-        .add(new THREE.Vector3(0, 0.018, 0).applyQuaternion(rotation));
+        .add(new THREE.Vector3(0, longGun() ? 0.045 : 0.018, 0).applyQuaternion(rotation));
     } else if (aiming) {
       sightOffset.copy(eye(carState)).sub(carState.pos).addScaledVector(direction, 0.22);
     }
@@ -941,15 +980,16 @@ RC.camera = (function () {
     outLook.copy(outPos).addScaledVector(direction, 10);
   }
 
-  // Interiors batch a whole floor by material. Test short sight rays
-  // against local bounds for runs of nearby triangles in each batch.
+  // Interiors batch a whole floor by material, and a broken house keeps
+  // thousands of triangles in one mesh. Test sight rays against local bounds
+  // for runs of nearby triangles in each.
   var chunks = new WeakMap(), localRay = new THREE.Ray(), inverse = new THREE.Matrix4();
   function bounds(g) {
-    var list = chunks.get(g);
-    if (list) return list;
-    var p = g.attributes.position, index = g.index, count = (index || p).count;
-    var v = new THREE.Vector3();
-    list = [];
+    var p = g.attributes.position, known = chunks.get(g);
+    /* measured again once its corners have moved */
+    var index = g.index, count = (index || p).count, edit = p.version + (index ? index.version : 0);
+    if (known && known.p === p && known.index === index && known.edit === edit) return known.list;
+    var v = new THREE.Vector3(), list = [];
     for (var start = 0; start < count; start += 384) {
       var box = new THREE.Box3(), end = Math.min(count, start + 384);
       for (var i = start; i < end; i++) {
@@ -957,32 +997,41 @@ RC.camera = (function () {
       }
       list.push({ box: box, start: start, count: end - start });
     }
-    chunks.set(g, list);
+    chunks.set(g, { p: p, index: index, edit: edit, list: list });
     return list;
+  }
+
+  function castNear(o, hits) {
+    if (!o.isMesh) return;
+    var g = o.geometry, range = g.drawRange;
+    if (g.attributes.position.count < 3000 || range.count !== Infinity ||
+        o.isSkinnedMesh || o.isInstancedMesh || Array.isArray(o.material)) {
+      raycaster.intersectObject(o, false, hits);
+      return;
+    }
+    var list = bounds(g);
+    inverse.copy(o.matrixWorld).invert();
+    localRay.copy(raycaster.ray).applyMatrix4(inverse);
+    // Limit the stock triangle test without changing the rendered mesh.
+    try {
+      for (var i = 0; i < list.length; i++) {
+        if (!localRay.intersectsBox(list[i].box)) continue;
+        g.drawRange = list[i];
+        o.raycast(raycaster, hits);
+      }
+    } finally { g.drawRange = range; }
+  }
+
+  /* as raycaster.intersectObjects(list, false), nearest first */
+  function meshHits(list) {
+    var hits = [];
+    for (var i = 0; i < list.length; i++) castNear(list[i], hits);
+    return hits.sort(function (a, b) { return a.distance - b.distance; });
   }
 
   function stairHits(home) {
     var hits = [];
-    function cast(o) {
-      if (!o.isMesh) return;
-      var g = o.geometry, range = g.drawRange;
-      if (g.attributes.position.count < 3000 || range.count !== Infinity ||
-          o.isSkinnedMesh || o.isInstancedMesh || Array.isArray(o.material)) {
-        raycaster.intersectObject(o, false, hits);
-        return;
-      }
-      inverse.copy(o.matrixWorld).invert();
-      localRay.copy(raycaster.ray).applyMatrix4(inverse);
-      var list = bounds(g);
-      // Limit the stock triangle test without changing the rendered mesh.
-      try {
-        for (var i = 0; i < list.length; i++) {
-          if (!localRay.intersectsBox(list[i].box)) continue;
-          g.drawRange = list[i];
-          o.raycast(raycaster, hits);
-        }
-      } finally { g.drawRange = range; }
-    }
+    function cast(o) { castNear(o, hits); }
     home.shell.traverseVisible(cast);
     if (home.inside) home.inside.traverseVisible(cast);
     return hits;
@@ -1016,7 +1065,7 @@ RC.camera = (function () {
     raycaster.near = 0;
     raycaster.far = len + 0.15;
     var hits = stair ? stairHits(RC.homes.active) :
-      raycaster.intersectObjects(rayCandidates || [], false);
+      meshHits(rayCandidates || []);
     var extra = [];
     if (RC.car && RC.car.mesh && RC.car.mesh.visible) extra.push(RC.car.mesh);
     var ps = RC.player && RC.player.state;
@@ -1041,8 +1090,82 @@ RC.camera = (function () {
   // When the wall leaves no space behind the player, line up with
   // the sights before hiding the body. A shoulder eye pushed straight
   // into the head can otherwise end up below the raised pistol.
+  /* Indoors with a wall close behind, the shoulder view keeps its place
+     and sees through that wall: everything nearer than the space he
+     stands in is left out of the picture, and he stays whole. */
+  function cutaway(carState, outPos, outLook) {
+    var forward = outLook.clone().sub(outPos).normalize();
+    var from = eye(carState);
+    var depth = from.clone().sub(outPos).dot(forward);
+    var back = forward.clone().setY(0).normalize().negate();
+    var right = new THREE.Vector3(back.z, 0, -back.x);
+    var shoulder = outPos.clone().sub(from).dot(right);
+    var stair = RC.homes.stairAt(carState.pos.x, carState.pos.z);
+    function free(dir, up) {
+      var at = from.clone().setY(from.y + up);
+      var room = RC.homes.cameraRoom(at, dir.x, dir.z, 2);
+      raycaster.set(at, dir);
+      raycaster.near = 0;
+      raycaster.far = 2;
+      var hits = stair ? stairHits(RC.homes.active) :
+        meshHits(rayCandidates || []);
+      hits.forEach(function (hit) { room = Math.min(room, hit.distance); });
+      return room;
+    }
+    /* Seeing through the back wall also takes the near ends of the side
+       walls out of the picture, and the outdoors would show there. */
+    if (!wideEnough(shoulder, free(right, 0), free(right.clone().negate(), 0))) return 0;
+    /* at the eye and over the head: a beam there would hide his face */
+    var near = nearCut(depth, Math.min(free(back, 0), free(back, 0.22)));
+    return enclosed(outPos, outLook, near) ? near : 0;
+  }
+
+  /* Looking out through the cut, every side of the picture must still end
+     on the house: one sight line that leaves it would show the outdoors. */
+  var probe = null;
+  function enclosed(pos, target, near) {
+    if (!probe) probe = camera.clone();
+    probe.position.copy(pos);
+    probe.lookAt(target);
+    probe.updateMatrixWorld();
+    return [-0.95, -0.6, 0.6, 0.95].every(function (x) {
+      return [0, 0.4].every(function (y) {
+        raycaster.setFromCamera({ x: x, y: y }, probe);
+        raycaster.near = near;
+        raycaster.far = 30;
+        return stairHits(RC.homes.active).length > 0;
+      });
+    });
+  }
+
+  /* shoulder: the camera's offset to his right; right, left: free beside him */
+  function wideEnough(shoulder, right, left) {
+    var toward = shoulder < 0 ? left : right, away = shoulder < 0 ? right : left;
+    var off = Math.abs(shoulder);
+    return toward - off >= 0.7 && away + off >= 1;
+  }
+
+  /* depth: eye ahead of the camera; room: free space behind the eye. His
+     back is within 0.3 m of the eye and must stay in the picture. */
+  function nearCut(depth, room) {
+    return Math.max(0, depth - clamp(room - 0.04, 0.3, 0.6));
+  }
+
   function placeAim(carState, outPos, outLook) {
+    cut = 0;
     aimTarget(carState, outPos, outLook);
+    if (aiming && onFoot() && indoors() && !RC.player.crouch().active &&
+        aimSettings && aimSettings.aimView === 'shoulder') {
+      var far = outPos.clone(), farLook = outLook.clone();
+      if (!aimCollide(carState, outPos, outLook)) return false;
+      cut = cutaway(carState, far, farLook);
+      if (cut) {
+        outPos.copy(far);
+        outLook.copy(farLook);
+        return false;
+      }
+      aimTarget(carState, outPos, outLook);
+    }
     var crowded = aimCollide(carState, outPos, outLook) && onFoot();
     if (crowded && aimSettings && aimSettings.aimView === 'shoulder') {
       aimTarget(carState, outPos, outLook, true);
@@ -1172,7 +1295,16 @@ RC.camera = (function () {
       look.y += rise;
     }
     /* rather no body in the picture than his own face from inside */
-    if (RC.player && RC.player.hideBody) RC.player.hideBody(crowded && aimBlend > 0.5);
+    var near = aimBlend > 0.5 && cut > nearPlane ? cut : nearPlane;
+    /* a long gun's stock is at his cheek: cut away what is that close, without slicing the sleeve */
+    if (aimBlend > 0.5 && longGun() && !scope() && aimSettings && aimSettings.aimView === 'first') {
+      near = Math.max(near, 0.25);
+    }
+    if (camera.near !== near) {
+      camera.near = near;
+      camera.updateProjectionMatrix();
+    }
+    if (RC.player && RC.player.hideBody) RC.player.hideBody((crowded || aiming && scope()) && aimBlend > 0.5);
     var pistol = RC.player && RC.player.heldPistol;
     if (pistol && pistol.userData.showWrist) pistol.userData.showWrist(crowded && aimBlend > 0.5);
     if (indoors() && !aiming && aimBlend === 0) {
@@ -1187,6 +1319,7 @@ RC.camera = (function () {
         if (ceiling !== null) camera.position.y = Math.min(camera.position.y, ceiling - 0.15);
       }
     }
+    if (mode !== 'cockpit' && !aiming && aimBlend === 0) underFloor(carState, dt);
     fitView();
     camera.lookAt(look);
     if (jolt > 0.01) {
@@ -1201,6 +1334,31 @@ RC.camera = (function () {
   /* 0..1: a blow to the view, as of an explosion; it dies away */
   var jolt = 0;
   function shake(k) { jolt = Math.min(1, Math.max(jolt, k || 0)); }
+
+  /* Driven or walked into a broken house, the eye comes down under its
+     upper floor, or it sees nothing but that floor. */
+  var lowered = 0;           /* m taken off the eye's height */
+  function underFloor(carState, dt) {
+    var damage = RC.buildingDamage, pos = carState.pos, drop = 0;
+    if (!indoors() && damage && damage.ceilingAt) {
+      var ceiling = damage.ceilingAt(pos.x, pos.z);
+      if (ceiling !== null && pos.y < ceiling) {
+        drop = Math.max(0, camera.position.y - (ceiling - 0.35));
+        /* and it stays on his side of the walls that stand */
+        var eye = camera.position, dx = eye.x - pos.x, dz = eye.z - pos.z;
+        var length = Math.hypot(dx, dz), t = damage.sightAt(pos.x, pos.z, eye.x, eye.z);
+        if (t < 1 && length) {
+          /* a hand short of the wall */
+          var keep = Math.max(0.05, t - 0.25 / length);
+          eye.x = pos.x + dx * keep;
+          eye.z = pos.z + dz * keep;
+        }
+      }
+    }
+    /* down at once, so no frame shows the floor; back up gently */
+    lowered = drop >= lowered ? drop : lowered + (drop - lowered) * (1 - Math.exp(-4 * dt));
+    camera.position.y -= lowered;
+  }
 
   /* never through a floor: in the stair well on a flight, and under the
      ceiling of an upper room */
@@ -1229,6 +1387,8 @@ RC.camera = (function () {
     shake: shake,
     snap: snap,
     trail: trail,
+    nearCut: nearCut,
+    wideEnough: wideEnough,
     cancelDrag: cancelDrag,
     freesMouse: freesMouse,
     keepsMouse: function () { return mouseKept; },

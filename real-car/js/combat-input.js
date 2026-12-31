@@ -6,8 +6,10 @@ RC.combatInput = (function () {
   'use strict';
 
   var fists = false, guard = false, pending = null;
-  var heavy = null;                /* 'launcher', 'grenade', 'tnt' or none */
-  var HEAVY = { launcher: ['Launcher', 'Digit3'], grenade: ['Grenade', 'Digit4'], tnt: ['TNT', 'Digit5'] };
+  var heavy = null;                /* what else than the pistol is in hand, or none */
+  var HEAVY = { launcher: ['Launcher', 'Digit3'], grenade: ['Grenade', 'Digit4'], tnt: ['TNT', 'Digit5'],
+    shotgun: ['Shotgun', 'Digit6'], smg: ['SMG', 'Digit7'], rifle: ['Rifle', 'Digit8'] };
+  var LONG = { shotgun: true, smg: true, rifle: true };   /* the HUD counts their rounds */
   var bar, stance, choice, revision = 0, attackedAt = -Infinity;
 
   function onFoot() { return RC.player.state.mode === 'foot'; }
@@ -65,7 +67,21 @@ RC.combatInput = (function () {
     choice = document.createElement('button');
     choice.type = 'button';
     choice.id = 'btn-weapon';
-    choice.addEventListener('click', next);
+    /* a tap goes round; held, the button opens the wheel */
+    var timer = 0, wheeled = false;
+    choice.addEventListener('pointerdown', function (e) {
+      wheeled = false;
+      var id = e.pointerId;
+      timer = setTimeout(function () { wheeled = !!RC.weaponWheel && RC.weaponWheel.open(true, id); }, 400);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (type) {
+      choice.addEventListener(type, function () { clearTimeout(timer); });
+    });
+    choice.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    choice.addEventListener('click', function () {
+      if (!wheeled) next();
+      wheeled = false;
+    });
     bar.appendChild(choice);
     name();
     document.querySelector('.dash').appendChild(bar);
@@ -99,7 +115,7 @@ RC.combatInput = (function () {
       stance.setAttribute('aria-pressed', String(low));
       stance.textContent = low ? 'Stand' : 'Crouch';
     }
-    var text = bare() ? 'Fists' : heavy ? HEAVY[heavy][0] + ' ' + RC.weapons.carried(heavy) : 'Pistol';
+    var text = bare() ? 'Fists' : heavy ? HEAVY[heavy][0] + (LONG[heavy] ? '' : ' ' + RC.weapons.carried(heavy)) : 'Pistol';
     if (choice.textContent === text + ' \u21c4') return;
     choice.textContent = text + ' \u21c4';
     choice.setAttribute('aria-label', text + ' in hand. Switch weapon');
@@ -113,7 +129,7 @@ RC.combatInput = (function () {
   }
 
   return {
-    init: init, sync: sync, clear: clear, available: available, consume: consume,
+    init: init, sync: sync, clear: clear, select: select, available: available, consume: consume,
     attack: function (action) {
       if (!pending) pending = action;
       attackedAt = performance.now();
