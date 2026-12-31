@@ -159,7 +159,8 @@ RC.satnavGuidance = (function () {
     if (wide) {
       var map = document.querySelector('.minimap').getBoundingClientRect();
       var row = document.getElementById('btn-handbrake').getBoundingClientRect();
-      top = Math.round(map.bottom + 4);
+      /* under the mission text too, where that stands below the map */
+      top = Math.round(Math.max(map.bottom, box ? box.bottom : 0) + 4);
       /* the lowest screens: over the far end of the map */
       if (row.height && top + strip.offsetHeight > row.top) {
         top = Math.round(Math.max(map.top, box ? box.bottom + 4 : 0));

@@ -873,3 +873,13 @@ body.inside-home .hud > .shop-msg { top: 25%; }
   body.ambulance-call .minimap-canvas { width: 96px; height: 60px; }
   body.ambulance-call .objective { top: 4px; left: 124px; right: 94px; padding: 4px 5px; font-size: 11px; }
 }
+/* Short and upright, the map has the top: the call goes in a strip under
+   it, right of End call, and the satnav's card follows below. */
+@media (max-height: 500px) and (max-width: 760px) and (orientation: portrait) {
+  body.ambulance-call .minimap-canvas { height: 60px; }
+  body.ambulance-call .objective {
+    top: 126px; left: 64px; right: calc(24vw + 8px);
+    width: auto; max-width: none; transform: none;
+    padding: 3px 5px; font-size: 11px; line-height: 1.2;
+  }
+}
