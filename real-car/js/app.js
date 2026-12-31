@@ -357,6 +357,7 @@ RC.app = (function () {
     RC.player.hideBody(true);
     RC.audio.engine(0);
     setState('dead');
+    RC.satnavHealth.empty();
     cam.up.set(0, 1, 0);
     var angle = ps.heading - 0.75;
     cam.position.set(position.x + 12 * Math.sin(angle), position.y + 10,
@@ -381,6 +382,7 @@ RC.app = (function () {
       }
       /* police.respawn already moved the car to the nearby spawn. */
       RC.player.init();
+      RC.satnavHealth.reset();
       if (s === 'play') RC.weapons.restock();
     }
     if (s === 'busted' || s === 'dead' || s === 'menu') RC.gangConflicts.reset();
@@ -407,6 +409,7 @@ RC.app = (function () {
       cam.fov = menuFovSaved;
       cam.updateProjectionMatrix();
     }
+    if (s !== 'play' && RC.launcherGuide) RC.launcherGuide.hide();
     if (menuEl) menuEl.style.display = s === 'menu' ? 'flex' : 'none';
     if (passedEl) passedEl.style.display = s === 'passed' ? 'flex' : 'none';
     RC.hud.show(s === 'play' || s === 'passed' || s === 'busted' || s === 'intro');
@@ -430,6 +433,7 @@ RC.app = (function () {
   function startRound() {
     if (RC.impactDebris) RC.impactDebris.clear();
     if (RC.melee) RC.melee.reset();
+    RC.satnavHealth.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
     if (RC.blast) RC.blast.reset();
@@ -596,6 +600,8 @@ RC.app = (function () {
       /* Resolve the trigger before checking the last cuff frame. */
       RC.weapons.update(dt);
       if (RC.melee) RC.melee.update(dt);
+      var walker = RC.player.state;
+      RC.satnavHealth.update(dt, walker.mode === 'foot' && RC.hospital.inLobby(walker.pos));
       RC.gangs.update(dt);
       RC.armyBunker.update(dt);
       if (state === 'busted') return;
