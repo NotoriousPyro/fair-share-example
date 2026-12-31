@@ -2,12 +2,13 @@
    in world coordinates. Walk path to cover, duck, then step to peek to
    shoot. Recheck valid(root, threat) when the threat or scene changes,
    reachable before each step and clear from the posed muzzle before firing.
-   Release the reservation on disengagement or death. */
+   Release the reservation on disengagement or death. Stagger decisions
+   across officers, rechecking at 2 Hz and immediately when flanked. */
 window.RC = window.RC || {};
 RC.policeCover = (function () {
   'use strict';
   var held = new Map(), RANGE = 16;
-  var HEAD = 0.88, CHEST = 0.56, MUZZLE = 1.55;
+  var HEAD = 0.78, CHEST = 0.5, MUZZLE = 1.55;
 
   function gap(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
   function lift(p, h) { return new THREE.Vector3(p.x, p.y + h, p.z); }
@@ -23,6 +24,8 @@ RC.policeCover = (function () {
   /* A window painted on a wall still hits the weapon ray. Match the
      facade tile used by the car's paintedWindow test. On packed cars
      glass shares a mesh with metal: only trust the lower body. */
+  function car(obj) { return obj === RC.car.mesh || !!obj.userData.wheels; }
+
   function solid(hit, obj) {
     if (!hit) return false;
     var m = hit.object, mat = Array.isArray(m.material) ? m.material[hit.face.materialIndex] : m.material;
@@ -30,7 +33,7 @@ RC.policeCover = (function () {
     while (m && m !== obj) m = m.parent;
     if (!m) return false;
     var p = obj.worldToLocal(hit.point.clone());
-    if (obj.userData.wheels) return p.y < 1.02;
+    if (car(obj)) return p.y < (/^(ambulance|fire-truck)$/.test(obj.name) ? 1.35 : 1.02);
     var map = mat.map;
     if (map && hit.uv && map.wrapS === THREE.RepeatWrapping && map.image && map.image.width === 128) {
       var u = hit.uv.x * map.repeat.x * 2, v = hit.uv.y * map.repeat.y * 2;
@@ -62,19 +65,20 @@ RC.policeCover = (function () {
       if (Array.isArray(m)) m = m[hit.face.materialIndex];
       return m && m.visible && m.depthWrite;
     })) return false;
-    return [HEAD, CHEST].every(function (height) {
-      var dir = lift(r.cover, height).sub(threat);
+    var side = new THREE.Vector3(r.cover.z - threat.z, 0, threat.x - r.cover.x).setLength(0.2);
+    return [[HEAD, 0], [CHEST, 0], [CHEST, 1], [CHEST, -1]].every(function (spot) {
+      var dir = lift(r.cover, spot[0]).addScaledVector(side, spot[1]).sub(threat);
       var length = dir.length();
       var ray = new THREE.Raycaster(threat, dir.normalize(), 0, length);
       return ray.intersectObjects(meshes, false).some(function (hit) { return solid(hit, r.obj); });
     });
   }
 
-  function protectedAt(root, threat, r) {
+  function protectedAt(root, threat, r, candidates) {
     function stops(h) {
-      return solid(RC.weapons.policeCover(threat, lift(r.cover, h), root), r.obj);
+      return solid(RC.weapons.policeCover(threat, lift(r.cover, h), root, false, false, candidates), r.obj);
     }
-    return stops(HEAD) && stops(CHEST) && RC.crewCover.clear(lift(r.peek, MUZZLE), threat, root);
+    return stops(HEAD) && stops(CHEST) && !RC.weapons.policeCover(lift(r.peek, MUZZLE), threat, root, false, false, candidates);
   }
 
   function reachable(a, b) {
@@ -92,7 +96,7 @@ RC.policeCover = (function () {
   }
 
   function intact(obj) {
-    return obj.parent && obj.visible && (!obj.userData.wheels || RC.car.health.state(obj) === 'ok');
+    return obj.parent && obj.visible && (!car(obj) || RC.car.health.state(obj) === 'ok');
   }
 
   function valid(root, threat) {
@@ -101,7 +105,7 @@ RC.policeCover = (function () {
     var obj = r.obj;
     if (intact(obj) && obj.position.distanceTo(r.start) < 0.1 &&
         Math.abs(obj.rotation.y - r.yaw) < 0.03 && reachable(r.cover, r.peek) &&
-        protectedAt(root, threat, r)) return true;
+        intersects(r, threat) && protectedAt(root, threat, r, RC.weapons.coverCandidates(r.cover, threat, 5))) return true;
     held.delete(root);
     return false;
   }
@@ -113,17 +117,18 @@ RC.policeCover = (function () {
     function vehicle(v) {
       var m = v.mesh;
       if (v.dead || !m || Math.abs(v.speed || 0) > 0.3 || gap(from, m.position) > RANGE + 3) return;
-      var size = m.userData.size;
+      var size = m.userData.size || (m === RC.car.mesh && { x: 2, z: 4.6 });
       if (!size) return;
       solids.push({ obj: m, x: m.position.x, z: m.position.z, hx: size.x / 2, hz: size.z / 2,
         cos: Math.cos(m.rotation.y), sin: Math.sin(m.rotation.y) });
     }
     RC.traffic.vehicles.forEach(vehicle);
     RC.police.roadblocks.forEach(vehicle);
+    if (RC.player.state.mode === 'foot') vehicle({ mesh: RC.car.mesh, speed: RC.car.state.speed });
     var seen = new Set();
     solids.forEach(function (o) {
-      if (!o.obj || !intact(o.obj) || (!o.obj.userData.wheels && Math.max(o.hx, o.hz) < 1)) return;
-      var key = [o.obj.id, o.x, o.z, o.hx, o.hz].join(":");
+      if (!o.obj || !intact(o.obj) || (!car(o.obj) && Math.max(o.hx, o.hz) < 1)) return;
+      var key = [o.obj.id, o.x, o.z, o.hx, o.hz].join(':');
       if (seen.has(key)) return;
       seen.add(key);
       function point(x, z) {
@@ -144,7 +149,8 @@ RC.policeCover = (function () {
           options.push({ obj: o.obj, cover: cover, peek: peek, score: gap(from, cover) + gap(from, p) * 0.2 });
         }
         offer(Math.min(1.45, half));
-        if (half > 2 && !o.obj.userData.wheels) {
+        if (half > 2 && car(o.obj)) offer(half);
+        if (half > 2 && !car(o.obj)) {
           offer(0.8);
           offer(2.2);
         }
@@ -154,6 +160,7 @@ RC.policeCover = (function () {
         edge(i * (o.hx + 0.7), j * o.hz, 0, j, o.hz);
       }
     });
+    var candidates;
     options.sort(function (a, b) { return a.score - b.score; });
     for (var i = 0; i < options.length; i++) {
       var r = options[i];
@@ -161,7 +168,9 @@ RC.policeCover = (function () {
       if (reachable(from, r.cover)) r.path = [r.cover];
       else if (gap(from, r.peek) + gap(r.peek, r.cover) <= RANGE && reachable(from, r.peek)) r.path = [r.peek, r.cover];
       else continue;
-      if (!intersects(r, threat) || !protectedAt(root, threat, r)) continue;
+      if (!intersects(r, threat)) continue;
+      if (!candidates) candidates = RC.weapons.coverCandidates(from, threat, RANGE + 5);
+      if (!protectedAt(root, threat, r, candidates)) continue;
       r.start = r.obj.position.clone();
       r.yaw = r.obj.rotation.y;
       held.set(root, r);
