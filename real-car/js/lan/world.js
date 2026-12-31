@@ -125,6 +125,7 @@ RC.lanWorld = (function () {
     if (!localJacket && RC.player.body) localJacket = jacket(RC.player.body.rig.body, RC.lan.id);
     var state = RC.app.getState();
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
+    if (state === 'play') RC.lanPopulation.update(dt);
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt);
   }
 
@@ -142,6 +143,7 @@ RC.lanWorld = (function () {
     var lan = RC.lan;
     RC.lanLobby.init(name);
     RC.lanMotion.init(moved, arrive);
+    RC.lanPopulation.init();
     lan.on('leave', remove);
     lan.on('end', function () {
       Object.keys(avatars).forEach(remove);

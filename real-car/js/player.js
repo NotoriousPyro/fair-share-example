@@ -777,7 +777,7 @@ RC.player = (function () {
       .concat((RC.police && RC.police.roadblocks) || []);
     for (var vi = 0; vi < vehicles.length; vi++) {
       var v = vehicles[vi];
-      if (!v || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
+      if (!v || v.net && RC.lanPopulation.guest() || typeof v.x !== 'number' || burntCar(v.mesh)) continue;
       var dv = dist2(p.x, p.z, v.x, v.z);
       if (dv <= bestD && dv < r2) { bestD = dv; best = { kind: 'traffic', vehicle: v }; }
     }
