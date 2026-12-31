@@ -712,6 +712,11 @@ RC.player = (function () {
     return nearestCar() ? { text: 'Enter', run: enter } : null;
   }
 
+  /* why the door did not open: a key that does nothing reads as broken */
+  function tell(why) {
+    if (RC.hud && RC.hud.flash) RC.hud.flash(why);
+  }
+
   /* His car broke into the room: it can be got into there. */
   function carIndoors() {
     return !!(RC.vehicleBreach && RC.car.mesh && RC.vehicleBreach.room(RC.car.mesh.position, 0, 0, 0));
@@ -726,13 +731,14 @@ RC.player = (function () {
     var c = taking ? nearestCar() : state.car;
     if (!c || !taking && Math.abs(RC.car.state.speed) > EXIT_MAX_SPEED) return;
     var vehicle = c.vehicle;
-    if (vehicle && (RC.police.contest(vehicle) || Math.abs(vehicle.speed) > 2)) return;
+    if (vehicle && RC.police.contest(vehicle)) return tell(RC.police.refusal(vehicle));
+    if (vehicle && Math.abs(vehicle.speed) > 2) return tell('Wait for it to stop');
     var mesh = c.mesh || (c.prop ? c.prop.mesh : vehicle ? vehicle.mesh :
       c.entry ? parkedMesh(c.entry) : RC.car.mesh);
     if (!mesh || RC.car.sliding(mesh)) return;
     var path = RC.vehicleEntry.opening(mesh, -1, taking ? state.pos : null);
     if (path === null || !rig) return a.run();  // bikes have no door
-    if (!path) return;
+    if (!path) return tell('No room to open the door');
     clearCrouch();
     releaseGrip();
     RC.weapons.cancelFire();
@@ -1174,7 +1180,7 @@ RC.player = (function () {
     /* a block car stands across the road */
     if (v.mesh && v.mesh.userData.roadblock) vh = v.mesh.rotation.y;
     /* a police car is not his while its officer can stop him */
-    if (RC.police && RC.police.contest(v)) return false;
+    if (RC.police && RC.police.contest(v)) { tell(RC.police.refusal(v)); return false; }
     preserveOwnCar();
     /* a police car: its officer does not flee, he comes after the player */
     var police = RC.police && RC.police.takeCruiser(v);
