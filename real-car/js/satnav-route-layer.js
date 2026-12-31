@@ -229,6 +229,12 @@ RC.satnavRoute = (function () {
     /* on foot or over open ground: to the road, and from it to the door */
     var walks = [];
     var beside = pos ? Math.hypot(here.x - pos.x, here.z - pos.z) : 0;
+    // Ease from the actual lane to the road centre on a close-up map.
+    if (beside > 0 && beside <= 5 && rest.length > 1 && map.scale > 1) {
+      var span = Math.hypot(rest[1].x - here.x, rest[1].z - here.z);
+      if (span > 16) rest.splice(1, 0, between(here, rest[1], 16 / span));
+      rest[0] = pos;
+    }
     if (beside > 10 && !(route.blocked && done < 1)) walks.push([pos, here]);
     if (target && route.gap > 1) walks.push([last, target]);
     walks.forEach(function (ends) {
