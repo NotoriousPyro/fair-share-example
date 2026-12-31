@@ -400,14 +400,16 @@ RC.blast = (function () {
       var p = playerAt();
       if (reached(p)) RC.weapons.playerBlastHarm(apart(p, at), at, kind.radius);
     }
+    /* Walls and furniture take the blow as it fades over the whole reach:
+       faded out at a stage's own edge it would spare what stands nearest. */
     if (RC.buildingDamage && RC.buildingDamage.blast) {
-      RC.buildingDamage.blast(at, outer, kind.joules * outer / kind.radius, function (body, near) {
+      RC.buildingDamage.blast(at, kind.radius, kind.joules, function (body, near) {
         var d = apart(near, at);
-        return d >= inner && clear(at, near, body);
+        return d >= inner && d < outer && clear(at, near, body);
       });
     }
     /* after the walls: it reaches in where they gave way */
-    if (RC.furnitureImpact) RC.furnitureImpact.blast(at, outer, kind.joules * outer / kind.radius);
+    if (RC.furnitureImpact && outer >= kind.radius) RC.furnitureImpact.blast(at, kind.radius, kind.joules);
   }
 
   function detonate(point, opts) {

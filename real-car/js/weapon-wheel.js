@@ -10,9 +10,9 @@ window.RC = window.RC || {};
 RC.weaponWheel = (function () {
   'use strict';
 
-  var ITEMS = ['fists', 'pistol', 'shotgun', 'smg', 'rifle', 'launcher', 'grenade', 'tnt'];
+  var USUAL = ['fists', 'pistol', 'shotgun', 'smg', 'rifle', 'launcher', 'grenade', 'tnt'], ITEMS = USUAL;
   var NAMES = { fists: 'Fists', pistol: 'Pistol', shotgun: 'Shotgun', smg: 'SMG', rifle: 'Rifle',
-    launcher: 'Launcher', grenade: 'Grenade', tnt: 'TNT' };
+    launcher: 'Launcher', grenade: 'Grenade', tnt: 'TNT', warhead: 'Warhead' };
   var DEAD = 40, REACH = 110;      /* px of mouse travel: the middle, the rim */
   var isOpen = false, touching = false, finger = null, box = null, cells = [], at = -1, x = 0, y = 0;
 
@@ -122,6 +122,14 @@ RC.weaponWheel = (function () {
   function open(touch, hold) {
     if (isOpen || !may()) return false;
     RC.weapons.cancelFire(true);
+    /* the stolen warhead has a place only while he has it */
+    var items = RC.weapons.carried('warhead') ? USUAL.concat('warhead') : USUAL;
+    if (box && items.length !== cells.length) {
+      box.remove();
+      box = null;
+      cells = [];
+    }
+    ITEMS = items;
     if (!box) build();
     isOpen = true;
     touching = !!touch;

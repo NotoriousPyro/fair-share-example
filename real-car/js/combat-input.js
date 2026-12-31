@@ -8,7 +8,8 @@ RC.combatInput = (function () {
   var fists = false, guard = false, pending = null;
   var heavy = null;                /* what else than the pistol is in hand, or none */
   var HEAVY = { launcher: ['Launcher', 'Digit3'], grenade: ['Grenade', 'Digit4'], tnt: ['TNT', 'Digit5'],
-    shotgun: ['Shotgun', 'Digit6'], smg: ['SMG', 'Digit7'], rifle: ['Rifle', 'Digit8'] };
+    shotgun: ['Shotgun', 'Digit6'], smg: ['SMG', 'Digit7'], rifle: ['Rifle', 'Digit8'],
+    warhead: ['Warhead', 'Digit9'] };
   var LONG = { shotgun: true, smg: true, rifle: true };   /* the HUD counts their rounds */
   var bar, stance, choice, revision = 0, attackedAt = -Infinity;
 
