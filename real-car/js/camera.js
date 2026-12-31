@@ -1051,18 +1051,51 @@ RC.camera = (function () {
     var from = eye(carState);
     var depth = from.clone().sub(outPos).dot(forward);
     var back = forward.clone().setY(0).normalize().negate();
-    var room = RC.homes.cameraRoom(from, back.x, back.z, 1);
+    var right = new THREE.Vector3(back.z, 0, -back.x);
+    var shoulder = outPos.clone().sub(from).dot(right);
     var stair = RC.homes.stairAt(carState.pos.x, carState.pos.z);
-    /* at the eye and over the head: a beam there would hide his face */
-    [0, 0.22].forEach(function (up) {
-      raycaster.set(from.clone().setY(from.y + up), back);
+    function free(dir, up) {
+      var at = from.clone().setY(from.y + up);
+      var room = RC.homes.cameraRoom(at, dir.x, dir.z, 2);
+      raycaster.set(at, dir);
       raycaster.near = 0;
-      raycaster.far = 1;
+      raycaster.far = 2;
       var hits = stair ? stairHits(RC.homes.active) :
         raycaster.intersectObjects(rayCandidates || [], false);
       hits.forEach(function (hit) { room = Math.min(room, hit.distance); });
+      return room;
+    }
+    /* Seeing through the back wall also takes the near ends of the side
+       walls out of the picture, and the outdoors would show there. */
+    if (!wideEnough(shoulder, free(right, 0), free(right.clone().negate(), 0))) return 0;
+    /* at the eye and over the head: a beam there would hide his face */
+    var near = nearCut(depth, Math.min(free(back, 0), free(back, 0.22)));
+    return enclosed(outPos, outLook, near) ? near : 0;
+  }
+
+  /* Looking out through the cut, every side of the picture must still end
+     on the house: one sight line that leaves it would show the outdoors. */
+  var probe = null;
+  function enclosed(pos, target, near) {
+    if (!probe) probe = camera.clone();
+    probe.position.copy(pos);
+    probe.lookAt(target);
+    probe.updateMatrixWorld();
+    return [-0.95, -0.6, 0.6, 0.95].every(function (x) {
+      return [0, 0.4].every(function (y) {
+        raycaster.setFromCamera({ x: x, y: y }, probe);
+        raycaster.near = near;
+        raycaster.far = 30;
+        return stairHits(RC.homes.active).length > 0;
+      });
     });
-    return nearCut(depth, room);
+  }
+
+  /* shoulder: the camera's offset to his right; right, left: free beside him */
+  function wideEnough(shoulder, right, left) {
+    var toward = shoulder < 0 ? left : right, away = shoulder < 0 ? right : left;
+    var off = Math.abs(shoulder);
+    return toward - off >= 0.7 && away + off >= 1;
   }
 
   /* depth: eye ahead of the camera; room: free space behind the eye. His
@@ -1078,10 +1111,13 @@ RC.camera = (function () {
         aimSettings && aimSettings.aimView === 'shoulder') {
       var far = outPos.clone(), farLook = outLook.clone();
       if (!aimCollide(carState, outPos, outLook)) return false;
-      outPos.copy(far);
-      outLook.copy(farLook);
-      cut = cutaway(carState, outPos, outLook);
-      return false;
+      cut = cutaway(carState, far, farLook);
+      if (cut) {
+        outPos.copy(far);
+        outLook.copy(farLook);
+        return false;
+      }
+      aimTarget(carState, outPos, outLook);
     }
     var crowded = aimCollide(carState, outPos, outLook) && onFoot();
     if (crowded && aimSettings && aimSettings.aimView === 'shoulder') {
@@ -1275,6 +1311,7 @@ RC.camera = (function () {
     snap: snap,
     trail: trail,
     nearCut: nearCut,
+    wideEnough: wideEnough,
     cancelDrag: cancelDrag,
     freesMouse: freesMouse,
     keepsMouse: function () { return mouseKept; },
