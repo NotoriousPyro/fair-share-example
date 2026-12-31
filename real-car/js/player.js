@@ -1206,6 +1206,7 @@ RC.player = (function () {
     var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit';
     if (state.mode !== 'driving' || !figure || inside) return showFigure(false);
     showFigure(true);
+    if (bike && RC.motorbike) RC.motorbike.hideRider();
     var car = RC.car.state;
     function part(a, b) {
       var t = clamp((k - a) / (b - a), 0, 1);
