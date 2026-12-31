@@ -18,6 +18,64 @@
       (navigator.maxTouchPoints || 0) > 0 || window.matchMedia('(pointer: coarse)').matches);
   }
 
+  /* Two presses of Horn close together work the siren and lights of a car
+     that has them; car.js then keeps the second press silent. One press,
+     long or short, is the horn. */
+  var TWICE_MS = 350;
+  var last = null, told = false;
+
+  function driven() {
+    var p = window.RC && RC.player && RC.player.state;
+    return p && p.mode === 'driving' && p.car && p.car.mesh || null;
+  }
+
+  function forget() { last = null; }
+
+  function hornPress() {
+    var car = driven(), now = performance.now();
+    if (!car || RC.app.getState() !== 'play') return forget();
+    if (last && last.car === car && now - last.at <= TWICE_MS) {
+      forget();
+      if (RC.police.togglePlayerSiren()) RC.hornTaken = true;
+    } else last = { car: car, at: now };
+  }
+
+  /* said once, the first time he sits in a police car */
+  function hint() {
+    var car = driven();
+    if (told || !car || car.name !== 'police-cruiser' || RC.app.getState() !== 'play') return;
+    told = true;
+    var line = document.createElement('div');
+    line.className = 'shop-msg';
+    line.setAttribute('role', 'status');
+    line.textContent = body.classList.contains('touch-ui') && !body.classList.contains('keys-play') ?
+      'Siren: More, then Horn twice' : 'Press H twice for the siren';
+    document.body.appendChild(line);
+    setTimeout(function () { line.remove(); }, 4000);
+  }
+
+  window.addEventListener('keydown', function (e) {
+    var keys = window.RC && RC.data && RC.data.inputMap && RC.data.inputMap.keys.horn;
+    if (keys && keys.indexOf(e.code) !== -1 && !e.repeat &&
+        !/INPUT|TEXTAREA/.test(e.target.tagName)) hornPress();
+  });
+  window.addEventListener('blur', forget);
+  document.addEventListener('visibilitychange', forget);
+
+  /* fingers, not clicks: a second finger on a held button is not a press */
+  function watchHorn(horn) {
+    var fingers = new Set();
+    horn.addEventListener('pointerdown', function (e) {
+      if (!fingers.size) hornPress();
+      fingers.add(e.pointerId);
+    });
+    function lift(e) { fingers.delete(e.pointerId); }
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (type) {
+      horn.addEventListener(type, lift);
+    });
+    window.addEventListener('blur', function () { fingers.clear(); });
+  }
+
   /* the HUD is built after the page has loaded its scripts */
   function mount() {
     menu = document.querySelector('.hud-buttons');
@@ -26,6 +84,7 @@
     if (!menu || !horn || !reload) return void requestAnimationFrame(mount);
     menu.id = 'more-menu';
     menu.appendChild(horn);
+    watchHorn(horn);
     /* driving, Reload waits behind More; on foot the same button is Kick or
        Reload among the combat buttons, where it came from */
     var strip = reload.parentNode, after = reload.nextSibling;
@@ -34,6 +93,7 @@
       if (p && p.mode === 'foot') {
         if (reload.parentNode === menu) strip.insertBefore(reload, after);
       } else if (reload.parentNode !== menu) menu.appendChild(reload);
+      hint();
       requestAnimationFrame(share);
     })();
     more = document.createElement('button');

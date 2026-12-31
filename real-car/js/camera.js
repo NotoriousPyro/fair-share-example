@@ -382,7 +382,7 @@ RC.camera = (function () {
   function roomClear(pos, angle, d) {
     var x = Math.sin(angle), z = Math.cos(angle);
     var clear = RC.homes.cameraRoom(pos, x, z, d + 0.2) - 0.2;
-    if (!RC.interiorView) return clear;
+    if (!RC.interiorView || RC.homes.upstairs()) return clear;
     var head = new THREE.Vector3(pos.x, (RC.homes.floorAt(pos.x, pos.z) || 0) + HEAD, pos.z);
     var to = new THREE.Vector3(pos.x + x * d, pos.y + chaseHeight(), pos.z + z * d);
     return Math.min(clear, RC.interiorView.clear(head, to));
@@ -959,6 +959,7 @@ RC.camera = (function () {
     camera.position.copy(p);
     look.copy(l);
     lookOff.set(l.x - carState.pos.x, l.y - carState.pos.y, l.z - carState.pos.z);
+    if (indoors() && !aiming && aimBlend === 0) upstairsView(carState);
     fitView();
     camera.lookAt(look);
   }
@@ -1031,8 +1032,22 @@ RC.camera = (function () {
       camera.position.y += rise;
       look.y += rise;
     }
+    if (indoors() && !aiming && aimBlend === 0) upstairsView(carState);
     fitView();
     camera.lookAt(look);
+  }
+
+  /* never through a floor: in the stair well on a flight, and under the
+     ceiling of an upper room */
+  function upstairsView(carState) {
+    var stair = RC.homes.stairView(carState.heading);
+    if (stair) {
+      camera.position.copy(stair.eye);
+      look.copy(stair.look);
+      return;
+    }
+    var top = RC.homes.ceiling();
+    if (top !== null) camera.position.y = Math.min(camera.position.y, top - 0.15);
   }
 
   function look_() {
