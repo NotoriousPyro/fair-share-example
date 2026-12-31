@@ -301,6 +301,54 @@ RC.player = (function () {
     return nearest;
   }
 
+  /* Work in the vehicle's frame. Remove just the overlap with the
+     nearest face or corner, leaving the step along the door intact. */
+  function slidePastCars(from, pos) {
+    if (RC.homes && RC.homes.active) return;
+    var hit = false;
+    function slide(x, z, c, s, hx, hz) {
+      var dx = pos.x - x, dz = pos.z - z;
+      var u = dx * c - dz * s, v = dx * s + dz * c;
+      var a = hx - Math.abs(u), b = hz - Math.abs(v);
+      if (a <= -BODY_RADIUS || b <= -BODY_RADIUS) return;
+      var nx = u - clamp(u, -hx, hx), nz = v - clamp(v, -hz, hz);
+      var d = Math.hypot(nx, nz);
+      if (d >= BODY_RADIUS) return;
+      if (d > 0) {
+        nx *= (BODY_RADIUS - d) / d;
+        nz *= (BODY_RADIUS - d) / d;
+      } else {
+        /* A vehicle can move over a stationary foot between updates. */
+        if (a < b) nx = (u < 0 ? -1 : 1) * (a + BODY_RADIUS);
+        else nz = (v < 0 ? -1 : 1) * (b + BODY_RADIUS);
+      }
+      pos.x += nx * c + nz * s;
+      pos.z += -nx * s + nz * c;
+      hit = true;
+    }
+    function vehicle(mesh) {
+      if (!mesh || !mesh.visible || !mesh.parent) return;
+      var p = mesh.position, size = mesh.userData.size;
+      if (Math.abs(p.x - pos.x) > 12 || Math.abs(p.z - pos.z) > 12) return;
+      var yaw = mesh.rotation.y;
+      slide(p.x, p.z, Math.cos(yaw), Math.sin(yaw), size ? size.x / 2 : 0.9,
+        size ? size.z / 2 : 2.25);
+    }
+    function fleet(v) { vehicle(v.mesh); }
+    /* The physics index includes parked cars and the mission ambulance.
+       Cruisers on patrol travel with traffic, roadblocks do not. */
+    RC.car.solidsNear(pos.x, pos.z, BODY_RADIUS).forEach(function (o) {
+      if (o.obj && o.obj.userData.wheels !== undefined) vehicle(o.obj);
+      else if (!o.obj && !o.key) slide(o.x, o.z, o.cos, o.sin, o.hx, o.hz);
+    });
+    if (ownStanding) vehicle(RC.car.mesh);
+    props.forEach(fleet);
+    RC.traffic.vehicles.forEach(fleet);
+    RC.traffic.wrecks.forEach(fleet);
+    RC.police.roadblocks.forEach(fleet);
+    if (hit) stopAtWalls(from, pos);
+  }
+
   /* One step from `from` to `pos` that ends at walls and slides along
      them; changes pos. The four homes keep their own walls and doors. */
   function stopAtWalls(from, pos) {
@@ -1725,6 +1773,7 @@ RC.player = (function () {
     if (RC.pedestrians && !(RC.homes && RC.homes.active)) {
       RC.pedestrians.meetPlayer({ x: fromX, z: fromZ }, state.pos, dt);
     }
+    slidePastCars({ x: fromX, z: fromZ }, state.pos);
     if (RC.homes) updateRoomLight();
     var gone = dt > 0 ? Math.hypot(state.pos.x - fromX, state.pos.z - fromZ) / dt : 0;
     if (gone < 0.3) state.speed = clamp(state.speed, -gone, gone);
