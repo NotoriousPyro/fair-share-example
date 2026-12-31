@@ -33,7 +33,7 @@ RC.dealership = (function () {
     { id: 'sedan-blue', model: 'vehicles.sedan', name: 'Blue sedan', variant: 0x4f86c6,
       price: 165, x: 122, z: -182, rotationY: Math.PI / 2, board: [119.0, -180.0] },
     { id: 'sedan-green', model: 'vehicles.sedan', name: 'Green sedan', variant: 0x3f6b4f,
-      price: 170, x: 122, z: -218, rotationY: Math.PI / 2, board: [119.0, -216.0] }
+      price: 170, x: 122, z: -218, rotationY: Math.PI / 2, board: [119.0, -220.5] }
   ];
 
   var initialized = false;
@@ -201,59 +201,6 @@ RC.dealership = (function () {
     }
   }
 
-  /* Canvas-lettered sign face, the street.js makeCanvas/texFrom pattern:
-     cream board, dark border, bold centered text; null without document. */
-  function signTexture(text, w, h, fontPx) {
-    if (typeof document === 'undefined') return null;
-    var cv = document.createElement('canvas');
-    cv.width = w; cv.height = h;
-    var g = cv.getContext('2d');
-    if (!g) return null;
-    g.fillStyle = '#f0f0e8';
-    g.fillRect(0, 0, w, h);
-    g.strokeStyle = '#2e3238';
-    g.lineWidth = 8;
-    g.strokeRect(6, 6, w - 12, h - 12);
-    g.fillStyle = '#2e3238';
-    g.font = 'bold ' + fontPx + 'px sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(text, w / 2, h / 2 + 4, w - 40);
-    var t = new THREE.CanvasTexture(cv);
-    if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
-    return t;
-  }
-
-  /* CAR SALES sign at the lot's road edge: two posts and a wide board,
-     built facing local -Z like street.js signPost; the group is turned
-     so the face looks west at the road. */
-  function buildSign() {
-    var g = new THREE.Group();
-    g.name = 'dealership-sign';
-    var wood = new THREE.MeshLambertMaterial({ color: 0x5a4a3a });
-    var postGeo = new THREE.BoxGeometry(0.14, 2.6, 0.14);
-    [-1.5, 1.5].forEach(function (x) {
-      var p = new THREE.Mesh(postGeo, wood);
-      p.position.set(x, 1.3, 0.06);   /* posts behind the board */
-      g.add(p);
-    });
-    var board = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.1, 0.08),
-      new THREE.MeshLambertMaterial({ color: 0xf0f0e8 }));
-    board.position.set(0, 2.15, 0);
-    g.add(board);
-    var tex = signTexture('CAR SALES', 512, 160, 76);
-    var face = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.95),
-      tex ? new THREE.MeshLambertMaterial({ map: tex })
-          : new THREE.MeshLambertMaterial({ color: 0xf0f0e8 }));
-    face.position.set(0, 2.15, -0.05);
-    face.rotation.y = Math.PI;       /* readable from local -Z */
-    g.add(face);
-    g.position.set(107.5, 0, -188.5);
-    g.rotation.y = Math.PI / 2;      /* local -Z -> world -X, the road */
-    return g;
-  }
-
   function meshAt(world, e) {
     if (!world || !e) return null;
     var kids = world.children;
@@ -270,22 +217,14 @@ RC.dealership = (function () {
     var world = scene && typeof scene.getObjectByName === 'function' ?
       scene.getObjectByName('world') : null;
     if (!world || typeof THREE === 'undefined') return false;
-    /* forecourt slab so the lot reads as a lot, not open grass */
-    var slab = new THREE.Mesh(
-      new THREE.PlaneGeometry(LOT.w, LOT.d),
-      new THREE.MeshLambertMaterial({ color: 0x3a3a3c }));
-    slab.rotation.x = -Math.PI / 2;
-    slab.position.set(LOT.x, 0.02, LOT.z);   /* road surface height */
-    slab.name = 'dealership-forecourt';
-    world.add(slab);
+    world.add(RC.models.townDealer.forecourt(LOT, STOCK));
     /* world.init built and batched these roots from the registered
        entries. Link them for price boards and draw measurements. */
     for (var i = 0; i < STOCK.length; i++) {
       var s = STOCK[i];
       s.mesh = meshAt(world, s.entry);
     }
-    /* price boards at the cars (street.js signPost, face turned west)
-       and the CAR SALES sign at the road edge */
+    /* Price boards face the road. */
     if (RC.models && RC.models.street &&
         typeof RC.models.street.signPost === 'function') {
       for (var b = 0; b < STOCK.length; b++) {
@@ -298,7 +237,6 @@ RC.dealership = (function () {
         STOCK[b].boardMesh = board;
       }
     }
-    world.add(buildSign());
     built = true;
     return true;
   }
