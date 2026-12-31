@@ -53,7 +53,7 @@ RC.burglary = (function () {
   function target() {
     var home = RC.homes && RC.homes.active, ps = RC.player && RC.player.state;
     if (!home || RC.homes.busy || !playing() || ps.mode !== 'foot' || RC.player.down ||
-        (RC.weapons && RC.weapons.state.aiming)) return null;
+        (RC.arrest && RC.arrest.active) || (RC.weapons && RC.weapons.state.aiming)) return null;
     var at = toHome(home, ps.pos), room = roomOf(home, at.x, at.z), best = null, near = REACH;
     home.inside.userData.valuables.forEach(function (v, i) {
       var p = v.object.position, d = Math.hypot(p.x - at.x, p.z - at.z);

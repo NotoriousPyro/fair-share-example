@@ -161,8 +161,8 @@ RC.worldParts.hills = function (W) {
    * far levels are static for the entire menu. In WEAK mode only, and
    * only while the state is 'menu', they are swapped for two
    * vertex-color batches (flat/smooth) baked from those far levels:
-   * each source material's linear color is copied into a per-vertex
-   * color attribute and one shared white material renders the batch.
+   * the material colour multiplies the vertex tint in the baked
+   * colour attribute. One shared white material renders the batch.
    * Play, intro and the strong-GPU path never see the swap. */
 
   var menuNature = null;        /* { trees, batches, spheres } once built */
@@ -172,9 +172,7 @@ RC.worldParts.hills = function (W) {
   var menuNatureMatrix = new THREE.Matrix4();
 
   function bakeMenuNatureGeos(items) {
-    /* mergeStaticGeos math plus a per-vertex color copied from each
-       source material's linear color; inputs are NOT disposed - the
-       original LODs stay alive for play and the strong path */
+    /* Keep the source LODs alive for play and the strong path. */
     var vTotal = 0, iTotal = 0;
     for (var a = 0; a < items.length; a++) {
       var g = items[a].geo;
@@ -196,6 +194,7 @@ RC.worldParts.hills = function (W) {
       var vCount = pos.count;
       var iCount = index ? index.count : vCount;
       var col = items[m].material.color;
+      var vc = items[m].material.vertexColors && geo.attributes.color;
       nm.getNormalMatrix(mat4);
       for (var i = 0; i < vCount; i++) {
         var o3 = (vOff + i) * 3, o2 = (vOff + i) * 2;
@@ -206,7 +205,9 @@ RC.worldParts.hills = function (W) {
           normals[o3] = v.x; normals[o3 + 1] = v.y; normals[o3 + 2] = v.z;
         }
         if (uv) { uvs[o2] = uv.getX(i); uvs[o2 + 1] = uv.getY(i); }
-        colors[o3] = col.r; colors[o3 + 1] = col.g; colors[o3 + 2] = col.b;
+        colors[o3] = col.r * (vc ? vc.getX(i) : 1);
+        colors[o3 + 1] = col.g * (vc ? vc.getY(i) : 1);
+        colors[o3 + 2] = col.b * (vc ? vc.getZ(i) : 1);
       }
       for (var k = 0; k < iCount; k++) {
         indices[iOff + k] = (index ? index.getX(k) : k) + vOff;
