@@ -616,6 +616,7 @@ RC.hud = (function () {
     var box = el('div', 'menu-box');
     box.appendChild(el('h1', 'title', 'Paused'));
     box.appendChild(button('btn-resume', 'Resume', 'big-btn', closePause));
+    box.appendChild(button('btn-pause-controls', 'Controls', 'big-btn secondary', openControls));
     box.appendChild(button('btn-restart', 'Restart', 'big-btn secondary', function () {
       /* Restart means the active quest when there is one: missions
          resets its own progress and play continues. Only a round with
@@ -825,7 +826,10 @@ RC.hud = (function () {
   }
 
   function togglePause() {
-    if (RC.app.getState() === 'pause') closePause();
+    var card = controlsEl && controlsEl.style.display !== 'none';
+    /* Escape over the list goes back to Paused, not out to the road */
+    if (RC.app.getState() === 'pause' && card) closeControls();
+    else if (RC.app.getState() === 'pause') closePause();
     else openPause();
   }
 
