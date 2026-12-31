@@ -633,7 +633,7 @@ RC.player = (function () {
       consider(RC.car.mesh, { kind: 'own' });
     }
     for (var i = 0; i < props.length; i++) {
-      consider(props[i].mesh, { kind: props[i].kind, prop: props[i] });
+      consider(props[i].mesh, { kind: props[i].kind, prop: props[i], entry: props[i].entry });
     }
     var parked = RC.data && RC.data.parkedCars;
     if (parked && typeof parked.length === 'number') {
@@ -683,6 +683,22 @@ RC.player = (function () {
       }
     }
     return null;
+  }
+
+  /* A crash pushes a parked car off its spot: it leaves the world group
+     like a taken one and stands among the props, still nobody's theft.
+     False for a car that has no entry or is for sale. */
+  function loosen(mesh) {
+    var e = ((RC.data && RC.data.parkedCars) || []).find(function (p) {
+      return p && !p.forsale && Math.abs(p.x - mesh.position.x) < 0.75 &&
+        Math.abs(p.z - mesh.position.z) < 0.75 && !consumed[entryKey(p)];
+    });
+    if (!e || !scene || parkedMesh(e) !== mesh) return false;
+    scene.attach(mesh);
+    mesh.rotation.set(0, e.rotationY || 0, 0);
+    consumed[entryKey(e)] = { mesh: mesh, entry: e };
+    props.push({ mesh: mesh, kind: 'parked', entry: e, moved: true });
+    return true;
   }
 
   /* Before driving a foreign car, keep his own car standing where he
@@ -841,14 +857,17 @@ RC.player = (function () {
       syncTouchButton(true);
       return true;
     }
-    if (c.kind === 'parked' && !c.prop) {
+    if (c.kind === 'parked' && (!c.prop || c.prop.moved)) {
       /* theft: take the parked car with its own mesh and colour */
       var e = c.entry;
-      var mesh = parkedMesh(e);
+      var mesh = c.prop ? c.prop.mesh : parkedMesh(e);
+      var at = c.prop ? { x: mesh.position.x, z: mesh.position.z, h: mesh.rotation.y } :
+        { x: e.x, z: e.z, h: e.rotationY || 0 };
+      if (c.prop) removeProp(c.prop);
       preserveOwnCar();
       if (mesh && scene && typeof scene.attach === 'function') {
         scene.attach(mesh);   /* out of the world group, world pose kept */
-        mesh.rotation.set(0, e.rotationY || 0, 0);  /* pure yaw before the wheel model copies it */
+        mesh.rotation.set(0, at.h, 0);  /* pure yaw before the wheel model copies it */
       }
       consumed[entryKey(e)] = { mesh: mesh, entry: e };
       /* The parked mesh is merged static geometry (its wheel holders are
@@ -888,11 +907,11 @@ RC.player = (function () {
         consumed[entryKey(e)].dyn = dyn;
       }
       if (RC.car && typeof RC.car.reset === 'function') {
-        RC.car.reset({ x: e.x, y: 0, z: e.z }, e.rotationY || 0);
+        RC.car.reset({ x: at.x, y: 0, z: at.z }, at.h);
       }
       /* a bought car is legal property — only a stolen parked car
          reports the theft (dealership.js flags its entries owned) */
-      if (!e.owned) report('carTheft', { parkedCar: true, x: e.x, z: e.z });
+      if (!e.owned) report('carTheft', { parkedCar: true, x: at.x, z: at.z });
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: dyn || mesh, entry: e };
       showFigure(false);
@@ -1678,6 +1697,7 @@ RC.player = (function () {
        the desktop key has no such guard, so the HUD asks here. */
     carInReach: function () { return !!((RC.homes && (RC.homes.active || RC.homes.busy)) || action()); },
     place: place,
+    loosen: loosen,
     touch: isTouchDevice,
     syncPistolPose: function () {
       if (state.mode === 'foot' && rig) poseRightArm(0);
