@@ -184,11 +184,57 @@ RC.fire = (function () {
     fire.group.add(p.mesh);
   }
 
-  /* With particles off a burning place still shows three still flames. */
+  /* With particles off a burning place still shows: a few tall still
+     flames and a few puffs of smoke standing above the roof. */
+  var STILL = 6;   /* of each */
+  var tongueTex = null;
+
+  /* a flame's own shape: a still round glow reads as a lamp */
+  function tongue() {
+    if (tongueTex) return tongueTex;
+    var c = document.createElement('canvas');
+    c.width = 64; c.height = 128;
+    var g = c.getContext('2d');
+    function lick(top, half, lean, colour) {
+      g.fillStyle = colour;
+      g.beginPath();
+      g.moveTo(32 + lean, top);
+      g.bezierCurveTo(32 + lean - 4, top + 34, 32 - half, 78, 32 - half, 100);
+      g.bezierCurveTo(32 - half, 132, 32 + half, 132, 32 + half, 100);
+      g.bezierCurveTo(32 + half, 74, 32 + lean + 8, top + 30, 32 + lean, top);
+      g.fill();
+    }
+    lick(2, 29, 7, 'rgba(214,52,8,0.85)');
+    lick(30, 21, -6, 'rgba(255,128,16,0.95)');
+    lick(66, 12, 2, 'rgba(255,224,96,1)');
+    tongueTex = new THREE.CanvasTexture(c);
+    return tongueTex;
+  }
+
+  function stillParticle(fire, p) {
+    var i = p.i, H = fire.height;
+    if (p.kind === 'flame') {
+      var tall = H * (i % 2 ? 0.75 : 1.05);
+      p.mesh.position.set((i - (STILL - 1) / 2) * fire.radius, tall * 0.5, i % 2 * 0.2);
+      p.mesh.scale.set(p.s0 * 1.4, tall, 1);
+      var m = p.mesh.material;
+      m.map = tongue();
+      m.color.setHex(0xffffff);
+      m.blending = THREE.NormalBlending;
+      m.opacity = 0.95;
+    } else {
+      p.mesh.position.set(p.ox + i * H * 0.12, H * (1 + i * 0.45), p.oz);
+      var wide = p.s0 * (0.9 + i * 0.3);
+      p.mesh.scale.set(wide, wide, 1);
+      p.mesh.material.opacity = 0.75 - i * 0.07;
+    }
+    if (camera) p.mesh.quaternion.copy(camera.quaternion);
+  }
+
   function stepParts(fire) {
     var q = RC.effectsQuality, off = q && !q.particles;
-    var flames = off ? 3 : q ? q.count(fire.flames) : fire.flames;
-    var smoke = q ? q.count(24) : 24;
+    var flames = off ? STILL : q ? q.count(fire.flames) : fire.flames;
+    var smoke = off ? STILL : q ? q.count(24) : 24;
     for (var n = 0; n < fire.parts.length; n++) {
       var p = fire.parts[n];
       if (p.i >= (p.kind === 'flame' ? flames : smoke)) {
@@ -197,11 +243,13 @@ RC.fire = (function () {
       }
       if (!p.mesh) particleMesh(fire, p);
       p.mesh.visible = true;
-      if (!off) { stepParticle(fire, p); continue; }
-      p.mesh.position.set((p.i - 1) * p.s0 * 0.3, p.s0 * 0.5, 0);
-      p.mesh.scale.set(p.s0, p.s0 * 1.3, 1);
-      p.mesh.material.opacity = 0.7;
-      if (camera) p.mesh.quaternion.copy(camera.quaternion);
+      if (off) { stillParticle(fire, p); continue; }
+      if (p.kind === 'flame' && p.mesh.material.map !== flameTex) {
+        p.mesh.material.map = flameTex;
+        p.mesh.material.color.setHex(p.color);
+        p.mesh.material.blending = THREE.AdditiveBlending;
+      }
+      stepParticle(fire, p);
     }
   }
 
