@@ -2151,6 +2151,7 @@ RC.player = (function () {
     /* true from the blast until he stands again */
     get down() { return !!fall; },
     state: state,
+    clearCrouch: clearCrouch,
     toggleCrouch: toggleCrouch,
     crouch: function () { return crouch; },
     /* Read-only diagnostic for the HUD's out-of-range enter hint: true

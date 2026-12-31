@@ -72,6 +72,7 @@ RC.combatInput = (function () {
   }
 
   function name() {
+    if (stance.hidden !== RC.arrest.active) stance.hidden = RC.arrest.active;
     var low = !!RC.player.state.crouch;
     if (stance.getAttribute('aria-pressed') !== String(low)) {
       stance.setAttribute('aria-pressed', String(low));
