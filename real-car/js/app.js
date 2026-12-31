@@ -192,6 +192,7 @@ RC.app = (function () {
     save = RC.save.load();
 
     if (RC.core.init(document.body) === false) return;
+    RC.emergencyLighting.init(RC.core.scene);
     if (RC.dealership && typeof RC.dealership.init === 'function') RC.dealership.init();
     RC.world.init(RC.core.scene);
     RC.car.init(RC.core.scene);
@@ -311,6 +312,7 @@ RC.app = (function () {
   }
 
   function setState(s) {
+    if (s !== 'play') RC.emergencyLighting.clear();
     if (introActive && s !== 'intro' && s !== 'pause' &&
         RC.intro && typeof RC.intro.stop === 'function') {
       introActive = false;
@@ -495,6 +497,7 @@ RC.app = (function () {
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
       RC.police.update(dt);
+      RC.emergencyLighting.update();
       if (RC.garage && typeof RC.garage.update === 'function') RC.garage.update(dt);
       if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
       if (RC.burglary) RC.burglary.update(RC.arrest.active ? 0 : dt);
