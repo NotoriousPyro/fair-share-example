@@ -40,6 +40,7 @@ RC.buildingDamage = (function () {
     blueHouse: 1, station: 1, clinic: 1 };
   var TIMBER = { cottage: 1, bungalow: 1, farmhouse: 1 };
   var PATCH_SPEED = 4;          /* m/s: below, the wall holds */
+  var BRICK_REACH = 9;          /* m from a blast that its bricks still give */
   var panes = [], rails = [];
   var RAIL_SPEED = 5;           /* m/s: below, a porch railing holds */
 
@@ -917,12 +918,16 @@ RC.buildingDamage = (function () {
   function blastFrame(body, point, radius, joules) {
     var f = frameOf(body), broke = false;
     var at = body.worldToLocal(new THREE.Vector3(point.x, point.y, point.z));
+    var facing = {};    /* each side turned to the blast: its nearest ground wall */
     f.walls.forEach(function (w) {
       if (!live(w)) return;
       var dx = w.bx - w.ax, dz = w.bz - w.az;
       var t = Math.max(0, Math.min(1, ((at.x - w.ax) * dx + (at.z - w.az) * dz) / (dx * dx + dz * dz)));
       var x = w.ax + dx * t, z = w.az + dz * t;
       var d = Math.hypot(at.x - x, at.z - z, outside(at.y, w.level * f.storey, (w.level + 1) * f.storey));
+      var side = w.nx + '/' + w.nz;
+      if (!w.level && d < Math.min(radius, BRICK_REACH) && (at.x - x) * w.nx + (at.z - z) * w.nz > 0 &&
+          (!facing[side] || d < facing[side].d)) facing[side] = { w: w, t: t, d: d };
       var load = joules * (1 - d / radius) - SHRUG;
       if (load <= 0) return;
       w.taken += load;
@@ -936,6 +941,20 @@ RC.buildingDamage = (function () {
       strikeWindows(body, { x: near.x, z: near.z, nx: out.x, nz: out.z }, 20 * (1 - d / radius));
     });
     if (broke) settle(f); else shed(f);
+    /* and the bricks facing it give, over a wider front than a bumper's */
+    Object.keys(facing).forEach(function (side) {
+      var hit = facing[side], w = hit.w, speed = 20 * (1 - hit.d / radius);
+      if (speed < PATCH_SPEED || !live(w)) return;
+      var long = Math.hypot(w.bx - w.ax, w.bz - w.az), done = [];
+      [0, -1.1, 1.1].forEach(function (along) {
+        var t = Math.max(0, Math.min(1, hit.t + along / long));
+        if (done.indexOf(t) >= 0) return;
+        done.push(t);
+        var spot = body.localToWorld(new THREE.Vector3(w.ax + (w.bx - w.ax) * t, 0, w.az + (w.bz - w.az) * t));
+        var out = new THREE.Vector3(w.nx, 0, w.nz).transformDirection(body.matrixWorld);
+        breakWall(body, { x: spot.x, z: spot.z, nx: out.x, nz: out.z }, speed);
+      });
+    });
   }
 
   /* ---- cutting the fallen part out of the drawn building ---- */
