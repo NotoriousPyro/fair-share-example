@@ -82,8 +82,10 @@
  *   module setting mesh.userData.sirenActive = true on the dispatched
  *   vehicle (no other source; until dispatch exists, no vehicle has an
  *   active siren). A siren-active vehicle has right of way at lights
- *   (keeps speed through a clear box) and same-lane traffic ahead
- *   of it yields (stops and pulls toward the edge) — both dormant until
+ *   (on green it keeps its speed through a clear box; at red or yellow
+ *   an ambulance or engine slows to a crawl and goes on once nothing
+ *   comes) and same-lane traffic ahead of it yields (stops and pulls
+ *   toward the edge) — both dormant until
  *   dispatch sets the flag. The yield is kept simple per the ruling: on a
  *   narrow country road (8 m) the car ahead stops and pulls over about a
  *   meter toward the edge and the siren vehicle squeezes past close —
@@ -112,6 +114,8 @@ RC.traffic = (function () {
   var LANE = 1.75;             /* lane center offset (map sec.1) */
   var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11 };
   var ACCEL = 6, BRAKE = 10;
+  var RED_CREEP = 4, RED_BRAKE = 3;   /* a siren unit at a red: m/s, m/s² */
+  var RED_LOOK = 2.5;                 /* s of cross traffic it looks ahead */
   var HOLD_YIELD_MARGIN = 0.5; /* m/s above the braking curve that marks a ram push */
   var YIELD_PAST = 10;         /* m a siren unit is past before a yielded car drives on */
   var HOLD_YIELD_GAP = 0.15;   /* m before the stop line where a yielded roll stops */
@@ -1537,6 +1541,9 @@ RC.traffic = (function () {
       return;
     }
     var swTarget = v.swerveTarget || 0;
+    var tyres = RC.models.wheelDamage.effects(v.mesh);
+    /* A lane driver corrects the pull, but runs off centre at speed. */
+    if (tyres && !swTarget) swTarget = tyres.pull * Math.min(14, v.speed);
     if (v.steerBack && !v.steerYaw && Math.abs(v.swerve - swTarget) < 0.02) v.steerBack = false;
     var swRate = 2.5 * dt;
     if (sirenResponse(v) || v.steerYaw || v.steerBack) steerSwerve(v, swTarget, dt);
@@ -1648,12 +1655,23 @@ RC.traffic = (function () {
          what locks junctions into circular waits. */
       var hold = yieldRamp || light !== 'green' || bodyPastLine ||
         besideQueue(v, f) || !boxFreeForEntry(endNode, v);
+      /* A responding ambulance or engine does not wait for green, but
+         comes up to a red or yellow at a crawl it can stop from, and
+         looks further for traffic coming across before it goes on. */
+      var careful = sirenOn && v.emergency && light !== 'green' &&
+        distToNode - halfLen > lineDist;
+      if (careful) {
+        target = Math.min(target, Math.sqrt(RED_CREEP * RED_CREEP +
+          2 * RED_BRAKE * (distToNode - halfLen - lineDist)));
+        if (!boxClear(endNode, v, true, RED_LOOK, v.boxWait > 5)) hold = true;
+      }
       if (hold && sirenOn) {
         /* Brake for vehicles in or entering the junction. Share
            this frame's braking limit with the police pursuit boost. */
         var approachSpeed = Math.max(v.speed, v.pursuitReal || 0);
         if (distToNode - halfLen > lineDist &&
-            (yieldRamp || !boxClear(endNode, v, true, approachSpeed / BRAKE, v.boxWait > 5))) {
+            (yieldRamp || !boxClear(endNode, v, true,
+              careful ? RED_LOOK : approachSpeed / BRAKE, v.boxWait > 5))) {
           /* A car stuck in the junction would hold the unit for good: after
              5 s it goes round those that stand, and the distance keeping
              below still stops it for one in its way. */
@@ -2244,6 +2262,7 @@ RC.traffic = (function () {
       var room = distToNode - Math.min(turnLead(v, endNode), poly.len / 2);
       if (room > 0) target = Math.min(target, Math.sqrt(36 + 2 * BRAKE * room));
     }
+    if (tyres) target = Math.min(target, tyres.maxSpeed);
     if (v.speed < target) v.speed = Math.min(target, v.speed + ACCEL * dt);
     else v.speed = Math.max(target, v.speed - BRAKE * dt);
     if (v.sirenStopSpeed != null) v.speed = Math.min(v.speed, v.sirenStopSpeed);
@@ -3237,8 +3256,10 @@ RC.traffic = (function () {
     standing = RC.car && RC.car.standing ? RC.car.standing() : [];
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
-        updateVehicle(vehicles[i], dt);
         var v = vehicles[i];
+        var sweep = v.type === 'cruiser' && !v.skid && RC.police && RC.police.driveCruiser;
+        if (sweep) sweep(v, dt, updateVehicle);
+        else updateVehicle(v, dt);
         if (!v.dead && v.burning && !v.driverOut && Math.abs(v.speed) < 0.05 &&
             RC.pedestrians && typeof RC.pedestrians.bailOut === 'function') {
           v.driverOut = true;

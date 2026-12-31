@@ -81,7 +81,10 @@
     return shadow.clone();
   }
 
-  function build(plan, k) {
+  /* With draw(x, y, z, w, h, d, css, round) nothing is made: draw gets every
+     fixed part, standing on y, and the group holds an empty object with
+     userData.item in the place of each piece of furniture. */
+  function build(plan, k, draw) {
     var stairs = plan.stairs;
     if (!stairs || k < 1 || k >= stairs.levels.length) return null;
     var variant = Number(plan.kind.split(':')[1]), m = variant % 2 ? -1 : 1;
@@ -94,7 +97,7 @@
     /* The eaves have a solid 16 cm soffit across the whole footprint. */
     var H = (next ? next - 0.055 : height - plan.floorY - 0.17) - y;
     var sill = k * pitch - y + pitch / 4, head = sill + pitch * 0.5625;
-    var g = new THREE.Group(), fixed = batch(), floor = batch('planks');
+    var g = new THREE.Group(), fixed = draw ? { part: draw } : batch(), floor = draw ? fixed : batch('planks');
     g.name = 'upper-' + plan.kind + '-' + k;
     g.position.y = plan.floorY + y;
     var data = g.userData = {
@@ -209,6 +212,9 @@
       [hinge, hinge + dir * width].forEach(function (z) {
         box(split, 0, z, 0.19, top, 0.045, white);
       });
+      if (draw) {
+        return box(split, 0.015, hinge + dir * width / 2, 0.045, top - 0.03, width - 0.035, white);
+      }
       var panel = batch(), door = new THREE.Group();
       panel.part(m * width / 2, 0.015, 0, width - 0.035, top - 0.03, 0.045, white);
       [0.15, 1.05].forEach(function (y0) {
@@ -231,11 +237,12 @@
     doorway('bath', -end * (Z - 0.38), end, -end * Z, cross);
 
     function put(item, x, z, dx, dz, w, d, bottom) {
-      var piece = models.interiors.furniture(item);
+      var piece = draw ? new THREE.Group() : models.interiors.furniture(item);
+      if (draw) piece.userData.item = item;
       piece.position.set(m * x, bottom || 0, z);
       piece.rotation.y = Math.atan2(dx * m, dz);
       g.add(piece);
-      if (w) {
+      if (w && !draw) {
         var shade = contact();
         shade.position.set(m * (x + dx * d / 2), 0.028, z + dz * d / 2);
         shade.scale.set(dx ? d : w, dx ? w : d, 1);
@@ -334,7 +341,7 @@
       solid(split - 0.44, along, 0.7, 1.4, 0.75);
       solid(split - 1.07, along - m * 0.12, 0.6, 0.6, 1.1);
     }
-    g.add(floor.mesh(), fixed.mesh());
+    if (!draw) g.add(floor.mesh(), fixed.mesh());
     return g;
   }
 

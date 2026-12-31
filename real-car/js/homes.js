@@ -51,7 +51,12 @@ RC.homes = (function () {
     /* the outer walls as boxes; the farmhouse has a wing beside its porch */
     var walls = o.length === 4 ? [box(o[3], o[1])] : [box(o[5], o[1]), box([o[2][0], o[4][1]], o[3])];
     shell.updateMatrixWorld(true);
-    list.push({ id: id, kind: kind, shell: shell, inside: null, front: plan.front, walls: walls });
+    /* posts and recess walls beside a front door, indoors or out */
+    var jambs = (shell.userData.jambs || []).map(function (j) {
+      return { x0: j.x0, z0: j.z0, x1: j.x1, z1: j.z1, top: 3 };
+    });
+    list.push({ id: id, kind: kind, shell: shell, inside: null, front: plan.front, walls: walls,
+      jambs: jambs });
     if (RC.models.houseMarker && shell.userData.door) {
       var sign = RC.models.houseMarker();
       shell.userData.door.add(sign);
@@ -337,7 +342,9 @@ RC.homes = (function () {
   /* Walks him along the flight he is on, between its wall and its rail. */
   function climb(st, x, z) {
     var f = st.flights[flight];
-    x = Math.max(f.x0 + 0.22, Math.min(f.x1 - 0.22, x));
+    /* a finger clear of the outer wall: left touching it he counts as stuck
+       at the head of the stairs, and a stuck man walks through walls */
+    x = Math.max(f.x0 + BODY + 0.02, Math.min(f.x1 - BODY - 0.02, x));
     climbZ = z;
     if (z > f.zBottom) { storey = flight; flight = -1; }
     else if (z < f.zTop) { storey = flight + 1; flight = -1; }
@@ -363,8 +370,6 @@ RC.homes = (function () {
     if (!home.upper) return;
     home.upper.forEach(function (g, k) { if (g) g.visible = on && Math.abs(k - here) <= 1; });
     home.inside.children[0].visible = !on || here <= 1;
-    var shaft = home.inside.getObjectByName('stairwell-shaft');
-    if (shaft) shaft.visible = !on;
   }
 
   /* On the stairs the camera stays in the well, a little behind him. */
@@ -491,8 +496,8 @@ RC.homes = (function () {
     /* the walls of the room have the doorway in them */
     if (walking && walking !== home) reset();
     function solids() {
-      return !home.inside ? home.walls :
-        data(home).colliders.filter(function (c) { return !c.stairs; });
+      return (!home.inside ? home.walls :
+        data(home).colliders.filter(function (c) { return !c.stairs; })).concat(home.jambs);
     }
     var boxes = solids();
     var a = toHome(home, from.x, from.z), b = toHome(home, pos.x, pos.z);
@@ -597,6 +602,9 @@ RC.homes = (function () {
     for (var i = 0; i < boxes.length; i++) {
       var c = boxes[i];
       /* keep the picture clear of the door posts */
+      /* on a flight he stands inside the stairs' own box: it would pull
+         the sights back into his head */
+      if (c.stairs && flight >= 0 && home === walking) continue;
       if (c.top >= TALL || c.stairs) hit(c, open && c.z1 === home.front.z ? 0.08 : 0);
     }
     /* The cottage's two 17 cm porch posts sit outside the wall boxes.
@@ -706,15 +714,18 @@ RC.homes = (function () {
     /* the room shows through an open doorway, from either side */
     list.forEach(function (h) {
       /* a house partly down shows its cut-open copy (building-damage.js) */
-      if (h.inside && RC.buildingDamage && RC.buildingDamage.fallen(h.shell)) h.inside.visible = false;
+      var down = !!RC.buildingDamage && RC.buildingDamage.fallen(h.shell);
+      if (h.inside && down) h.inside.visible = false;
       else if (h.inside) h.inside.visible = h === active || (door(h).angle > 0.001 && !!ps && !!ps.pos &&
         h.shell.position.distanceToSquared(ps.mode === 'foot' ? ps.pos : RC.car.state.pos) < 60 * 60);
       if (h.inside) throughDoor(h, h.inside.visible && h !== active);
-      /* glass clears only with a room behind it to show */
-      if (h.shell.userData.glazing) h.shell.userData.glazing(h.inside && h.inside.visible ? 1 : 0);
+      /* behind the glass there are always rooms: simple ones wherever the
+         furnished ones are not drawn */
+      if (h.shell.userData.rooms) h.shell.userData.rooms(
+        down ? !RC.buildingDamage.furnished(h.shell) : !(h.inside && h.inside.visible),
+        !(h.inside && h.inside.visible && h.upper && h.upper.some(function (g) { return g && g.visible; })));
       /* the plaque marks a shut door from the street */
-      if (h.sign) h.sign.visible = h !== active && door(h).angle < 0.05 &&
-        !(RC.buildingDamage && RC.buildingDamage.fallen(h.shell));
+      if (h.sign) h.sign.visible = h !== active && door(h).angle < 0.05 && !down;
     });
     var on = ps && ps.pos && ps.mode === 'foot' && !RC.player.down && !RC.player.touch() &&
       playing && !(RC.weapons && RC.weapons.state.aiming);
