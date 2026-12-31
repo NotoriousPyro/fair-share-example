@@ -607,6 +607,82 @@
     return buildingLOD('hospital', hospitalLevel);
   }
 
+  /* Lamps that follow the night weight of the walls: dark by day, and no
+   * light source in the scene, so they cost no more than any material. */
+  function lampShader(shader) {
+    nightShader(shader);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= nightMix;');
+  }
+
+  function lampMat(material, css, intensity, map) {
+    material.emissive.set(css);
+    material.emissiveIntensity = intensity;
+    if (map) material.emissiveMap = map;
+    material.onBeforeCompile = lampShader;
+    return material;
+  }
+
+  function glowShader(shader) {
+    shader.uniforms.nightMix = nightUniform;
+    shader.fragmentShader = 'uniform float nightMix;\n' +
+      shader.fragmentShader.replace('#include <color_fragment>',
+        '#include <color_fragment>\n\tdiffuseColor.a *= nightMix;');
+  }
+
+  /* The light under the emergency canopy: lamp panels in its ceiling, what
+   * they throw on ceiling, wall and driveway, and the lit glass doors. */
+  function canopyLight(g, faceZ, depth, ceiling) {
+    [-8, 0, 8].forEach(function (x) {
+      var panel = box(3.2, 0.08, 1.2, lampMat(mat('#d8d6cc', 0.5), '#fff1d6', 1.6),
+        x, ceiling - 0.08, faceZ + depth / 2);
+      panel.castShadow = false;
+      g.add(panel);
+    });
+    var doors = makeCanvas(256, 128, function (c, w, h) {
+      c.fillStyle = '#000';
+      c.fillRect(0, 0, w, h);
+      var light = c.createLinearGradient(0, 0, 0, h);
+      light.addColorStop(0, '#fff0d2');
+      light.addColorStop(1, '#a98f68');
+      c.fillStyle = light;
+      for (var i = 0; i < 4; i++) c.fillRect(i * 64 + 5, 7, 54, h - 13);
+    });
+    if (doors) {
+      var glass = facePlane(6, 3.2, lampMat(mat('#5a6a7a', 0.5), '#ffffff', 0.8, texFrom(doors)),
+        0, 1.6, faceZ + 0.13);
+      glass.castShadow = false;
+      g.add(glass);
+    }
+    var fall = makeCanvas(128, 128, function (c, w, h) {
+      var grad = c.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
+      for (var i = 0; i <= 8; i++) {
+        var far = i / 8;
+        grad.addColorStop(far, 'rgba(255, 232, 190, ' +
+          (0.5 * Math.pow(1 - far * far, 1.5)).toFixed(3) + ')');
+      }
+      c.fillStyle = grad;
+      c.fillRect(0, 0, w, h);
+    });
+    if (!fall) return;
+    var glow = new THREE.MeshBasicMaterial({
+      map: texFrom(fall), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+    });
+    glow.onBeforeCompile = glowShader;
+    var ground = groundPlane(34, 26, glow, 0, 0.06, faceZ + depth / 2);
+    var roof = facePlane(26, depth, glow, 0, ceiling - 0.02, faceZ + depth / 2);
+    roof.rotation.x = Math.PI / 2;
+    /* brightest under the ceiling, so the wall takes the lower half */
+    var wall = facePlane(30, ceiling, glow, 0, ceiling / 2, faceZ + 0.05);
+    var uv = wall.geometry.attributes.uv;
+    for (var i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * 0.5);
+    [ground, roof, wall].forEach(function (m) {
+      m.castShadow = m.receiveShadow = false;
+      g.add(m);
+    });
+  }
+
   function hospitalLevel(band) {
     var g = new THREE.Group();
     g.name = 'hospital';
@@ -644,8 +720,11 @@
     [[-11, D / 2 + cd - 1], [11, D / 2 + cd - 1], [-11, D / 2 + 1], [11, D / 2 + 1]].forEach(function (p) {
       g.add(cyl(0.35, 5.5, mat('#9a968c', 0.6), p[0], 0, p[1], 8));
     });
-    g.add(facePlane(12, 2.2, signMat('EMERGENCY', '#d94f3d', '#ffffff'), 0, 7.4, D / 2 + 0.07));
+    var sign = signMat('EMERGENCY', '#d94f3d', '#ffffff');
+    if (sign.map) lampMat(sign, '#ffffff', 0.85, sign.map);
+    g.add(facePlane(12, 2.2, sign, 0, 7.4, D / 2 + 0.07));
     g.add(door(6, 3.2, '#5a6a7a', '+z', W, D, 0));
+    canopyLight(g, D / 2, cd, 5.5);
     g.add(groundPlane(26, cd + 8, mat('#4a4a4e', 0.95), 0, 0.02, D / 2 + (cd + 8) / 2));
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
