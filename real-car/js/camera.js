@@ -61,8 +61,12 @@ RC.camera = (function () {
   var POS_EASE = 4.5;       /* chase orbit-angle easing rate (was position) */
   var LOOK_EASE = 6;        /* chase look-offset easing rate (car-relative) */
   var MIN_DIST = 2.6;       /* m, never pull the camera inside the car body */
+  var CLOSE_DIST = 0.3;     /* m, backed against a wall: up over the car instead */
+  var NEAR_END = 1.8;       /* m from the middle of the car to its end below the camera */
+  var SIDE_ROOM = 0.35;     /* m kept free beside and above the camera at a house */
   var PULL_MARGIN = 0.35;   /* m kept in front of a hit obstacle */
   var PULL_IN_EASE = 14;    /* pull in quickly on a real obstacle hit */
+  var PULL_IN_SPEED = 25;   /* m/s at most, so that it glides in and does not jump */
   var PULL_OUT_EASE = 2.5;  /* ease back out slowly when the way is clear */
   var FOOT_DIST = 4.5;      /* m behind a walking player: a person is smaller */
   var FOOT_HEIGHT = 2.6;    /* m, than a car; high enough to clear a car roof */
@@ -89,6 +93,9 @@ RC.camera = (function () {
   var curDist = 0;          /* smoothed horizontal chase distance (pull-in) */
   var raycaster = null;
   var rayCandidates = null;
+  var houseCandidates = null; /* those of them that belong to a building */
+  var houseMaterials = null;
+  var houseBlocks = false;  /* a house, and nothing else, limits the last clearDistance */
   var candidateTimer = 0;
   var vehicleRay = null;
   var vehicleInverse = null;
@@ -207,7 +214,10 @@ RC.camera = (function () {
   function roomHeight() {
     return 2.45 - 0.5 * Math.min(1, Math.max(0, (curDist - 0.6) / 1.4));
   }
-  function chaseHeight() { return indoors() ? roomHeight() : onFoot() ? FOOT_HEIGHT : tuning.chaseHeight; }
+  /* Driving: the closer a wall pushes the camera over the car, the higher it
+     goes, so that the car stays in view below it. */
+  function driveHeight(d) { return tuning.chaseHeight + Math.max(0, MIN_DIST - d) * 0.5; }
+  function chaseHeight() { return indoors() ? roomHeight() : onFoot() ? FOOT_HEIGHT : driveHeight(curDist); }
 
   /* Meshes near the car that the obstacle ray may hit, rebuilt now and
      then: the world has thousands of meshes, so the per-frame ray only
@@ -219,6 +229,8 @@ RC.camera = (function () {
     if (rayCandidates && candidateTimer > 0) return;
     candidateTimer = CANDIDATE_INTERVAL;
     rayCandidates = [];
+    houseCandidates = [];
+    houseMaterials = [];
     var scene = RC.core && RC.core.scene;
     if (!scene) return;
     var carMesh = RC.car && RC.car.mesh;
@@ -249,12 +261,27 @@ RC.camera = (function () {
         dz = cz - carPos.z;
         reach += sphere.radius * Math.max(sx, sy, sz);
       }
+      /* a wall can be far from the middle of its building */
+      var house = false;
+      for (var b = o; b; b = b.parent) {
+        var size = b.userData.size;
+        if (size && size.height > 3 && Math.min(size.x, size.z) > 5) {
+          house = true;
+          reach += Math.hypot(size.x, size.z) / 2;
+          break;
+        }
+      }
       if (dx * dx + dz * dz > reach * reach) return;
       for (var p = o; p; p = p.parent) {
         if (p === carMesh || p === ridden || p.userData.ownPlayer) return;
         if (foot && p.userData.weaponTarget === 'person') return;
       }
       rayCandidates.push(o);
+      if (!house) return;
+      houseCandidates.push(o);
+      [].concat(o.material).forEach(function (m) {
+        if (m.side !== THREE.DoubleSide && houseMaterials.indexOf(m) < 0) houseMaterials.push(m);
+      });
     });
   }
 
@@ -331,6 +358,84 @@ RC.camera = (function () {
     return Math.max(MIN_DIST, hitDistance * d / fullLen - PULL_MARGIN);
   }
 
+  /* Driving: the largest distance at this orbit angle from which nothing
+     stands between the camera and the car. The camera keeps its height when
+     it comes closer, so each try looks along the line to the place where it
+     would really be: under a low roof a shorter distance is a steeper line.
+     Beside and above it a house must leave room for the picture's edge. */
+  function clearDistance(carState, angle) {
+    var d = chaseDistance();
+    houseBlocks = false;
+    if (!raycaster || !rayCandidates) return d;
+    /* a roof or a wall also blocks the view from its inner side */
+    var sides = houseMaterials.map(function (m) { return m.side; });
+    houseMaterials.forEach(function (m) { m.side = THREE.DoubleSide; });
+    var sin = Math.sin(angle), cos = Math.cos(angle), other = false;
+    var eye = new THREE.Vector3(carState.pos.x, carState.pos.y + 1.2, carState.pos.z);
+    var way = new THREE.Vector3();
+    /* the part of the way to the camera that is free */
+    function free(list, side, up) {
+      way.set(sin * d + cos * side, driveHeight(d) - 1.2 + up, cos * d - sin * side);
+      var len = way.length();
+      raycaster.set(eye, way.divideScalar(len));
+      raycaster.near = 0;
+      raycaster.far = len + 0.3;
+      var hits = raycaster.intersectObjects(list, false);
+      var hit = hits.length ? hits[0].distance : Infinity;
+      if (list === rayCandidates) {
+        var vehicle = vehicleRayDistance(carState.pos, len + 0.3);
+        if (vehicle < hit) hit = vehicle;
+        else if (hits.length && houseCandidates.indexOf(hits[0].object) >= 0) return hit / len;
+        if (hit < Infinity) other = true;
+      }
+      return hit / len;
+    }
+    /* the same from the end of the car nearest the camera: seen from over a
+       low roof, that roof hides it while the middle is still in view */
+    function freeEnd() {
+      if (d <= NEAR_END) return Infinity;
+      way.set(sin * (d - NEAR_END), driveHeight(d) - 0.8, cos * (d - NEAR_END));
+      var len = way.length();
+      raycaster.set(new THREE.Vector3(eye.x + sin * NEAR_END, carState.pos.y + 0.8,
+        eye.z + cos * NEAR_END), way.divideScalar(len));
+      raycaster.near = 0;
+      raycaster.far = len;
+      var hits = raycaster.intersectObjects(houseCandidates, false);
+      return hits.length ? (NEAR_END + (d - NEAR_END) * hits[0].distance / len) / d : Infinity;
+    }
+    /* Under a porch roof it would have to go through that roof as the car
+       moves: rather come closer, into the open, if that is possible. */
+    var up = new THREE.Vector3(0, 1, 0), covered = 0;
+    function underRoof() {
+      if (!houseCandidates.length) return false;
+      way.set(eye.x + sin * d, carState.pos.y + driveHeight(d), eye.z + cos * d);
+      raycaster.set(way, up);
+      raycaster.far = 2.5;
+      return raycaster.intersectObjects(houseCandidates, false).length > 0;
+    }
+    for (var i = 0; i < 16; i++) {
+      var part = free(rayCandidates, 0, 0);
+      if (houseCandidates.length) {
+        part = Math.min(part, free(houseCandidates, -SIDE_ROOM, 0),
+          free(houseCandidates, SIDE_ROOM, 0), free(houseCandidates, 0, SIDE_ROOM), freeEnd());
+      }
+      if (part === Infinity) {
+        if (d > 4 || !underRoof()) break;   /* a high canopy leaves room */
+        covered = covered || d;
+        part = 1;
+      }
+      houseBlocks = true;
+      d = Math.max(CLOSE_DIST, Math.min(d - 0.05, part * d - PULL_MARGIN));
+      if (d === CLOSE_DIST) {
+        d = covered || d;
+        break;
+      }
+    }
+    if (other) houseBlocks = false;
+    houseMaterials.forEach(function (m, k) { m.side = sides[k]; });
+    return d;
+  }
+
   function chaseLookTarget(carState, outLook) {
     /* Lead along the ORBIT angle, not the car heading: the look point then
        stays on the camera-to-car ray, so dragging orbits the view around
@@ -357,9 +462,27 @@ RC.camera = (function () {
     }
     camAngle += angleDiff(target, camAngle) * (1 - Math.exp(-dt * POS_EASE));
     refreshCandidates(carState.pos, dt);
-    var want = obstacleLimitedDistance(carState, camAngle);
+    var driving = !onFoot();
+    var clear = driving ? clearDistance(carState, camAngle) : 0;
+    var inHouse = driving && houseBlocks;
+    var want = driving ? clear : obstacleLimitedDistance(carState, camAngle);
+    if (driving && houseCandidates.length) {
+      /* start to come in before the camera is there: for a wall it swings
+         towards, and for one the car backs up to */
+      var ahead = angleDiff(target, camAngle);
+      if (Math.abs(ahead) > 0.02) {
+        want = Math.min(want, clearDistance(carState, camAngle + clamp(ahead, -0.5, 0.5)));
+      }
+      if (want < chaseDistance()) {
+        want = Math.max(CLOSE_DIST, want - Math.max(0, -(carState.speed || 0)) / PULL_IN_EASE);
+      }
+    }
     var ease = want < curDist ? PULL_IN_EASE : PULL_OUT_EASE;
+    var from = curDist;
     curDist += (want - curDist) * (1 - Math.exp(-dt * ease));
+    /* out of a house without delay, but gliding, however fast the view turns */
+    if (inHouse) curDist = Math.min(curDist, clear + PULL_MARGIN * 0.6);
+    if (driving) curDist = Math.max(curDist, from - PULL_IN_SPEED * dt);
     if (indoors()) curDist = Math.min(curDist, want);   /* never behind a wall */
     placeChase(carState, outPos);
   }
@@ -479,7 +602,7 @@ RC.camera = (function () {
     } else {
       camAngle = carState.heading;
       refreshCandidates(carState.pos, CANDIDATE_INTERVAL);
-      curDist = obstacleLimitedDistance(carState, camAngle);
+      curDist = onFoot() ? obstacleLimitedDistance(carState, camAngle) : clearDistance(carState, camAngle);
       placeChase(carState, p);
       chaseLookTarget(carState, l);
     }
