@@ -511,7 +511,9 @@
 
     var seat = { x: -0.4, y: 1.04, z: -0.75 };
     g.userData.police = police;
-    g.userData.size = { x: 2.2, z: 8.2, height: 3.1 };
+    g.userData.size = { x: 2.2, z: 8.6, height: 3.1 };
+    g.userData.solidZ = 1.75;   /* its middle lies behind the mast: the tail */
+    [blur, tailBlur, beam, pool].forEach(function (o) { if (o) o.userData.lightOverlay = true; });
     g.userData.rotorRadius = ROTOR;
     g.userData.doorSide = '-x';
     g.userData.mount = { door: { x: -1.6, y: 0, z: -0.8 }, seat: seat };

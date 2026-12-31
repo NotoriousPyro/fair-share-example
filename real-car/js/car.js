@@ -418,6 +418,10 @@ RC.car = (function () {
       o.getWorldQuaternion(wq);
       we.setFromQuaternion(wq, 'YXZ');
       var rot = we.y;
+      if (o.userData.solidZ) {
+        wp.x += Math.sin(rot) * o.userData.solidZ;
+        wp.z += Math.cos(rot) * o.userData.solidZ;
+      }
       function solid(x, z, hx, hz, obj) {
         obstacles.push({
           x: x, z: z,
