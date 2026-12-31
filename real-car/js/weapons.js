@@ -1454,12 +1454,32 @@ RC.weapons = (function () {
     return fire();
   }
 
+  /* Paint on the road and blades of grass stop no bullet: what they lie
+     on does, at the same place. */
+  var NO_STOP = /^(parked-car-|markings-|manholes|lawn-blades)/;
+  var reach = null;       /* scratch sphere */
+
+  /* A mesh wholly beyond the end of the ray. three.js looks at that only
+     after testing every triangle. */
+  function outOfReach(o, cast) {
+    if (cast.far === Infinity || !o.isMesh || o.isInstancedMesh || !o.geometry) return false;
+    if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+    if (!reach) reach = new THREE.Sphere();
+    reach.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
+    return reach.center.distanceTo(cast.ray.origin) - reach.radius > cast.far;
+  }
+
+  /* Everything a shot can meet is chosen before the ray is cast: testing
+     his own skin and the road paint, only to drop the hit, cost most of
+     the frame. */
   function firstImpact(cast) {
-    return cast.intersectObjects(scene.children, true).find(function (hit) {
-      var obj = hit.object;
-      return !(obj.userData && obj.userData.weaponEffect) && !underOwnPlayer(obj) &&
-        !/^parked-car-/.test(obj.name || '');
-    });
+    var solids = [];
+    (function gather(o) {
+      if (o.userData.ownPlayer) return;
+      if (!o.userData.weaponEffect && !NO_STOP.test(o.name) && !outOfReach(o, cast)) solids.push(o);
+      for (var i = 0; i < o.children.length; i++) gather(o.children[i]);
+    })(scene);
+    return cast.intersectObjects(solids, false)[0];
   }
 
   function fire(x, y) {
