@@ -1086,16 +1086,17 @@ RC.police = (function () {
 
   /* Metres between the outlines of the box o and of a cruiser standing at
      (x, z) with this heading; below 0 they overlap. */
-  function carGap(o, x, z, heading) {
+  function carGap(o, x, z, heading, size) {
     var dx = x - o.x, dz = z - o.z;
     if (dx * dx + dz * dz > 100) return Infinity;
+    var hx = size ? size.x / 2 : LEFT_CAR_X, hz = size ? size.z / 2 : LEFT_CAR_Z;
     var c = Math.cos(heading), s = Math.sin(heading), gap = -Infinity;
     for (var i = 0; i < 4; i++) {
       var ax = i === 0 ? o.cos : i === 1 ? o.sin : i === 2 ? c : s;
       var az = i === 0 ? -o.sin : i === 1 ? o.cos : i === 2 ? -s : c;
       gap = Math.max(gap, Math.abs(dx * ax + dz * az) -
         o.hx * Math.abs(ax * o.cos - az * o.sin) - o.hz * Math.abs(ax * o.sin + az * o.cos) -
-        LEFT_CAR_X * Math.abs(ax * c - az * s) - LEFT_CAR_Z * Math.abs(ax * s + az * c));
+        hx * Math.abs(ax * c - az * s) - hz * Math.abs(ax * s + az * c));
     }
     return gap;
   }
@@ -2396,6 +2397,7 @@ RC.police = (function () {
 
   /* ---- round what stands in the way ---- */
 
+  var PASS_BRAKE = 8;        /* m/s² when the way past closes */
   var PASS_EVERY = 0.25;     /* s between looks at a way past */
   var PASS_SEE = 45;         /* m ahead that a slow vehicle is noticed */
   var PASS_SLOW = 4;         /* m/s: slower than this is in the way */
@@ -2435,6 +2437,35 @@ RC.police = (function () {
     v.passStood = 0;
   }
 
+  /* A van can pull onto the planned line between looks. Check the
+     braking distance every frame, including the bend back into lane.
+     Stop short of the first unsafe segment even under full braking. */
+  function passRoom(v, pass, reach) {
+    var pts = pass.plan.points, size = v.mesh.userData.size;
+    var list = RC.traffic.vehicles, room = Infinity;
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (o === v || o.dead || !o.mesh || Math.abs(o.speed) >= PASS_SLOW ||
+          Math.hypot(o.x - v.x, o.z - v.z) > reach + 7) continue;
+      var yaw = o.mesh.rotation.y, dim = o.mesh.userData.size;
+      var box = { x: o.x, z: o.z, cos: Math.cos(yaw), sin: Math.sin(yaw),
+        hx: dim ? dim.x / 2 : LEFT_CAR_X, hz: dim ? dim.z / 2 : LEFT_CAR_Z };
+      var prev = v, dist = 0;
+      var gap = carGap(box, v.x, v.z, v.mesh.rotation.y, size);
+      for (var j = pass.i; j < pts.length && dist < reach && dist < room; j++) {
+        var pt = pts[j], next = carGap(box, pt.x, pt.z, pt.heading, size);
+        if (next < 0.08 && next < gap) {
+          room = dist;
+          break;
+        }
+        dist += Math.hypot(pt.x - prev.x, pt.z - prev.z);
+        prev = pt;
+        gap = next;
+      }
+    }
+    return room;
+  }
+
   /* One frame along the plan: the same line until it is done, slowing on it
      while somebody has come into it. Called by traffic in place of its own
      driving. */
@@ -2445,7 +2476,18 @@ RC.police = (function () {
     var p = pts[pass.i];
     var want = pass.blocked ? 0 : Math.max(p.speed, 1);
     v.speed = v.speed < want ? Math.min(want, v.speed + 5 * dt)
-      : Math.max(want, v.speed - 8 * dt);
+      : Math.max(want, v.speed - PASS_BRAKE * dt);
+    var room = passRoom(v, pass, v.speed * dt + v.speed * v.speed / (2 * PASS_BRAKE) + 2);
+    if (room < Infinity) {
+      /* Leave room for this step plus the stopping distance. */
+      var dv = PASS_BRAKE * dt;
+      v.speed = Math.min(v.speed, Math.sqrt(2 * PASS_BRAKE * room + dv * dv) - dv);
+      if (!room) {
+        v.speed = 0;
+        pass.blocked = true;
+        return true;
+      }
+    }
     var go = v.speed * dt;
     while (go > 0 && pass.i < pts.length - 1) {
       var q = pts[pass.i];
@@ -2833,8 +2875,9 @@ RC.police = (function () {
         RC.arrest.active || threatActive() || time < arrestHoldUntil) return;
     for (var j = 0; j < footOfficers.length; j++) {
       var f = footOfficers[j];
-      if (f.officerDown || footGap(f, pp) > CATCH_RADIUS) continue;
+      if (f.officerDown || (f.balance && f.balance.owns) || footGap(f, pp) > CATCH_RADIUS) continue;
       if (RC.arrest.start(f.root, f, releaseStop)) {
+        RC.pedestrians.balance.stop(f);
         f.arresting = true;
         f.root.visible = false;   /* the arrest scene shows him */
       } else arrestHoldUntil = time + 1;
@@ -3113,7 +3156,7 @@ RC.police = (function () {
       }
       for (var k = 0; k < footOfficers.length; k++) {
         var f = footOfficers[k], gap = footGap(f, pp);
-        if (!f.officerDown && gap * gap < bestD) { bestD = gap * gap; best = f; }
+        if (!f.officerDown && !f.arresting && !(f.balance && f.balance.owns) && gap * gap < bestD) { bestD = gap * gap; best = f; }
       }
     }
     updateFallen(pp);
@@ -3125,6 +3168,7 @@ RC.police = (function () {
       firePistol.userData.flash.visible =
         fireOfficer.visible && time < fireFlashUntil;
     }
+    if (walker && (walker.officerDown || (walker.balance && walker.balance.owns))) return;
     if (out && !out.pistol.visible) return;
     if (!active || !best || time < returnFireAt) return;
     if (!RC.weapons || typeof RC.weapons.policeShot !== 'function') return;
@@ -3190,6 +3234,7 @@ RC.police = (function () {
     if (!o) return;
     f.root = o.root;
     f.rig = o.rig;
+    f.balance = RC.pedestrians.balance.create(f.root);
     f.gait = RC.gait.make(f.rig, f.root);
     f.pistol = o.pistol;
     f.blob = new THREE.Mesh(new THREE.CircleGeometry(0.37, 24),
@@ -3211,6 +3256,7 @@ RC.police = (function () {
     var i = footOfficers.indexOf(f);
     if (i < 0) return;
     footOfficers.splice(i, 1);
+    RC.pedestrians.balance.stop(f);
     f.officerDown = true;
     f.root.remove(f.blob);
     f.blob.geometry.dispose();
@@ -3311,6 +3357,17 @@ RC.police = (function () {
         RC.police.report('personHarm', { victim: 'officer', x: f.x, z: f.z });
         continue;
       }
+      var balance = RC.pedestrians.balance;
+      if (st && Math.abs(st.speed) > 0.5 && inPlayerCar(f.x, f.z, 0.2)) {
+        var sign = st.speed < 0 ? 1 : -1;
+        balance.brush(f, sign * Math.sin(st.heading), sign * Math.cos(st.heading), Math.abs(st.speed));
+      }
+      if (balance.before(f, dt)) {
+        f.v = f.vx = f.vz = 0;
+        f.pistol.userData.flash.visible = false;
+        continue;
+      }
+      var previousX = f.x, previousZ = f.z;
       if (st && inPlayerCar(f.x, f.z, FOOT_ROOM)) {
         var c = Math.cos(st.heading), s = Math.sin(st.heading);
         var aside = ((f.x - st.pos.x) * c - (f.z - st.pos.z) * s < 0 ? -1 : 1) * FOOT_SPEED * dt;
@@ -3330,6 +3387,9 @@ RC.police = (function () {
         f.x -= Math.sin(face) * f.v * dt;
         f.z -= Math.cos(face) * f.v * dt;
       } else f.v = 0;
+      if (f.balance) balance.clearStride(f, dt);
+      f.vx = (f.x - previousX) / dt;
+      f.vz = (f.z - previousZ) / dt;
       placeFoot(f, dt);
       if (f === shooter && f.rig) {
         f.rig.elbowL.rotation.x = f.rig.elbowR.rotation.x = 0;
@@ -3339,6 +3399,7 @@ RC.police = (function () {
         f.rig.armR.rotation.x = 1.62;
         f.rig.armR.rotation.z = -0.21;
       }
+      balance.after(f, dt);
       f.pistol.userData.flash.visible = f === shooter && time < fireFlashUntil;
     }
   }
@@ -3470,6 +3531,7 @@ RC.police = (function () {
     layDown: layDown,
     takeCruiser: takeCruiser,
     /* block cars stand outside the traffic list; the player can take them */
+    get footOfficers() { return footOfficers; },
     get roadblocks() { return roadblocks; },
     state: state
   };

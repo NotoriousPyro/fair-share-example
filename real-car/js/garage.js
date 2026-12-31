@@ -623,23 +623,27 @@ RC.garage = (function () {
     title.style.fontWeight = 'bold';
     title.style.marginBottom = '8px';
     panel.appendChild(title);
+    el.title = title;
 
     el.condition = document.createElement('div');
     el.condition.id = 'garage-condition';
     el.condition.style.margin = '4px 0 8px';
     panel.appendChild(el.condition);
 
+    el.services = document.createElement('div');
+    panel.appendChild(el.services);
+
     el.repair = makeButton('garage-repair', 'Repair');
     el.repair.addEventListener('click', doRepair);
-    panel.appendChild(el.repair);
+    el.services.appendChild(el.repair);
 
     el.engine = makeButton('garage-engine', 'Engine');
     el.engine.addEventListener('click', function () { doUpgrade('engine'); });
-    panel.appendChild(el.engine);
+    el.services.appendChild(el.engine);
 
     el.handling = makeButton('garage-handling', 'Handling');
     el.handling.addEventListener('click', function () { doUpgrade('handling'); });
-    panel.appendChild(el.handling);
+    el.services.appendChild(el.handling);
 
     var plateRow = document.createElement('div');
     plateRow.style.margin = '10px 0 4px';
@@ -668,7 +672,8 @@ RC.garage = (function () {
     el.plateApply.style.padding = '6px';
     el.plateApply.addEventListener('click', doPlate);
     plateRow.appendChild(el.plateApply);
-    panel.appendChild(plateRow);
+    el.services.appendChild(plateRow);
+    el.plateRow = plateRow;
 
     el.wallet = document.createElement('div');
     el.wallet.id = 'garage-wallet';
@@ -727,9 +732,48 @@ RC.garage = (function () {
     el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
   }
 
+  /* A short touch screen (a phone held sideways): the panel stands left of
+     the right-hand buttons, ends above the brake, shows the services in two
+     columns and the wallet first. Elsewhere it keeps the tall column. */
+  function layoutPanel() {
+    var phone = isPhoneLike();
+    var compact = phone && window.innerHeight < 560;
+    var column = document.getElementById('btn-pause');
+    var right = column && column.getClientRects().length ?
+      column.getBoundingClientRect().left - 8 : window.innerWidth - 8;
+    var brake = document.getElementById('btn-brake');
+    var floor = brake && brake.getClientRects().length ?
+      brake.getBoundingClientRect().top - 8 : window.innerHeight - 8;
+    var width = Math.min(380, right - 8);
+    var narrow = window.innerWidth < 600;
+    panel.style.top = compact ? '8px' : narrow ? '96px' : '112px';
+    panel.style.left = compact ? (right - width) + 'px' : narrow ? '50%' : 'auto';
+    panel.style.right = compact || narrow ? 'auto' : '14px';
+    panel.style.transform = narrow && !compact ? 'translateX(-50%)' : 'none';
+    panel.style.width = compact ? width + 'px' : narrow ? 'min(92vw, 340px)' : '264px';
+    panel.style.maxHeight = compact ? (floor - 8) + 'px' : '76vh';
+    panel.style.padding = compact ? '8px 10px' : '14px';
+    el.services.style.display = compact ? 'grid' : 'block';
+    el.services.style.gridTemplateColumns = '1fr 1fr';
+    el.services.style.columnGap = '8px';
+    el.services.style.alignItems = 'center';
+    el.plateRow.style.margin = compact ? '6px 0' : '10px 0 4px';
+    el.title.style.marginBottom = compact ? '0' : '8px';
+    el.condition.style.margin = compact ? '0' : '4px 0 8px';
+    el.wallet.style.margin = compact ? '2px 0' : '8px 0';
+    el.wallet.style.fontWeight = compact ? 'bold' : 'normal';
+    el.plateApply.style.whiteSpace = 'nowrap';
+    el.plateApply.style.padding = compact ? '6px 0' : '6px';
+    panel.insertBefore(el.wallet, compact ? el.condition : el.close);
+  }
+
   function openPanel() {
     open = true;
-    if (panel) panel.style.display = 'block';
+    if (panel) {
+      panel.style.display = 'block';
+      layoutPanel();
+      panel.scrollTop = 0;
+    }
     if (el.plateInput) el.plateInput.value = sanitizePlate(g.plate);
     refreshPanel();
   }
@@ -883,6 +927,9 @@ RC.garage = (function () {
     initSmoke();
     /* event-based edge on top of the per-frame key map: a quick tap
        between two frames (low fps) still opens the panel */
+    window.addEventListener('resize', function () {
+      if (panel && panel.style.display !== 'none') layoutPanel();
+    });
     window.addEventListener('keydown', function (e) {
       if (e.repeat) return;
       if (e.code === interactCode()) interactPressed = true;

@@ -1192,6 +1192,37 @@ RC.player = (function () {
     }
   }
 
+  /* Astride a motorbike: the same figure that walks, hands on the grips and
+     feet on the rests. z is how far back on the seat; splay and arms open
+     the legs round the tank and close the hands to the bars. */
+  var RIDE = { hip: 1.27, knee: -1.07, shoulder: 0.385, elbow: 0.57, lean: -0.25,
+    splay: 0.34, arms: 0.085, z: 0.19 };
+
+  /* share 1 is the riding pose; less of it as he comes off the bike */
+  function poseAstride(share, knee, shoulder, lean) {
+    poseLimbs(RIDE.hip * share, RIDE.knee * share + knee,
+      RIDE.shoulder * share + shoulder, RIDE.elbow * share, RIDE.lean * share + lean, true);
+    if (!rig) return;
+    /* fingers round the bars until he is pulled off them */
+    if (rig.grip) rig.grip(share > 0.9 ? 1 : 0, share > 0.9 ? 1 : 0);
+    rig.legR.rotation.z = RIDE.splay * share;
+    rig.legL.rotation.z = -RIDE.splay * share;
+    rig.armR.rotation.z = -RIDE.arms * share;
+    rig.armL.rotation.z = RIDE.arms * share;
+  }
+
+  /* carried by the bike's leaning part; posePulled starts from this very pose */
+  function poseRide(bike) {
+    if (state.mode !== 'driving' || !figure) return;
+    showFigure(true);
+    bike.updateWorldMatrix(true, false);
+    figure.position.set(0, 0, RIDE.z);
+    bike.localToWorld(figure.position);
+    bike.getWorldQuaternion(figure.quaternion);
+    poseAstride(1, 0, 0, 0);
+    if (contactShadow) contactShadow.visible = false;
+  }
+
   /* The driver on his way out of the seat, pulled by somebody at the door:
      k 0 seated to 1 standing where exit(side) puts him; tug 0..1 is how
      hard he holds himself back. The body stays with the moving car. */
@@ -1199,23 +1230,25 @@ RC.player = (function () {
     var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit';
     if (state.mode !== 'driving' || !figure || inside) return showFigure(false);
     showFigure(true);
-    if (bike && RC.motorbike) RC.motorbike.hideRider();
     var car = RC.car.state;
     function part(a, b) {
       var t = clamp((k - a) / (b - a), 0, 1);
       return t * t * (3 - 2 * t);
     }
     var out = part(0, 0.85), seat = 1 - part(0.45, 1), turn = Math.sin(Math.PI * part(0, 1));
-    var from = bike ? 0 : -0.4;
+    var from = bike ? 0 : -0.4, back = bike ? -RIDE.z : 0.09;
     var x = from + (side * EXIT_SIDE - from) * out - side * 0.09 * tug;
-    var z = -0.09 * (1 - out);
+    var z = -back * (1 - out);
     var c = Math.cos(car.heading), s = Math.sin(car.heading);
     figure.position.set(car.pos.x + x * c + z * s, 0, car.pos.z - x * s + z * c);
     figure.position.y = car.pos.y * seat + groundAt(figure.position.x, figure.position.z) * (1 - seat) -
-      (bike ? 0.1 : 0.34) * seat;
+      (bike ? 0 : 0.34) * seat;
     figure.rotation.set(0, car.heading - side * 1.2 * turn, 0);
-    poseLimbs(1.88 * seat, -0.8 * seat - 0.7 * turn * seat, 0.85 * seat + 0.35 * turn,
-      1.05 * seat, -0.3 * turn);
+    if (bike) poseAstride(seat, -0.7 * turn * seat, 0.35 * turn, -0.3 * turn);
+    else {
+      poseLimbs(1.88 * seat, -0.8 * seat - 0.7 * turn * seat, 0.85 * seat + 0.35 * turn,
+        1.05 * seat, -0.3 * turn);
+    }
     if (contactShadow) contactShadow.visible = false;
   }
 
@@ -1386,11 +1419,13 @@ RC.player = (function () {
     }
   }
 
-  function poseLimbs(hip, knee, shoulder, elbow, lean) {
-    releaseGrip();
+  function poseLimbs(hip, knee, shoulder, elbow, lean, keepHands) {
+    releaseGrip(keepHands);
     if (!rig) return;
     if (rig.pistol) rig.pistol.visible = false;
     rig.armR.parent.rotation.x = lean;
+    rig.legL.rotation.z = rig.legR.rotation.z = 0;
+    rig.armL.rotation.z = rig.armR.rotation.z = 0;
     rig.legL.rotation.x = rig.legR.rotation.x = hip;
     rig.kneeL.rotation.x = rig.kneeR.rotation.x = knee;
     rig.armL.rotation.x = rig.armR.rotation.x = shoulder;
@@ -1505,8 +1540,9 @@ RC.player = (function () {
   }
 
   function poseGrip(dt) {
-    if (rig.pistol) rig.pistol.visible = !!(RC.weapons && RC.weapons.state.equipped);
-    if (!RC.weapons || !RC.weapons.state.equipped || !RC.models.pistol) {
+    var armed = RC.weapons && RC.weapons.state.equipped && !RC.combatInput.unarmed;
+    if (rig.pistol) rig.pistol.visible = !!armed;
+    if (!armed || !RC.models.pistol) {
       rig.grip(0, 0);
       raise = 0;
       hipShot = false;
@@ -1514,7 +1550,7 @@ RC.player = (function () {
     }
     var scale = 1 / figure.scale.x;
     if (!rig.pistol) {
-      rig.pistol = RC.models.pistol(null, true);
+      rig.pistol = RC.models.pistol(null, true, true);
       rig.pistol.scale.setScalar(scale);
       rig.elbowR.add(rig.pistol);
     }
@@ -1552,8 +1588,8 @@ RC.player = (function () {
       var wrist = rig.armR.quaternion.clone().multiply(rig.elbowR.quaternion).invert().multiply(aim);
       gun.quaternion.slerp(wrist, blend);
     }
-    /* Rotate about the grip, not the back of the slide. */
-    gun.position.set(0, 0.071, 0.008).multiplyScalar(scale).applyQuaternion(gun.quaternion)
+    /* Anchor the heel of the closed hand inside the skinned palm. */
+    gun.position.set(-0.013, 0.077, -0.011).multiplyScalar(scale).applyQuaternion(gun.quaternion)
       .add(rig.palmR).sub(rig.elbowR.position);
   }
 
@@ -1708,6 +1744,9 @@ RC.player = (function () {
       }
     }
     if (!RC.homes || !RC.homes.busy) stopAtWalls({ x: fromX, z: fromZ }, state.pos);
+    if (RC.pedestrians && !(RC.homes && (RC.homes.active || RC.homes.busy))) {
+      RC.pedestrians.meetPlayer({ x: fromX, z: fromZ }, state.pos, dt);
+    }
     if (RC.homes) updateRoomLight();
     var gone = dt > 0 ? Math.hypot(state.pos.x - fromX, state.pos.z - fromZ) / dt : 0;
     if (gone < 0.3) state.speed = clamp(state.speed, -gone, gone);
@@ -1757,6 +1796,7 @@ RC.player = (function () {
     reset: reset,
     syncTouchButton: syncTouchButton,
     poseArrest: poseArrest,
+    poseRide: poseRide,
     posePulled: posePulled,
     knockDown: knockDown,
     /* true from the blast until he stands again */

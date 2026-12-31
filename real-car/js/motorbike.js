@@ -1,6 +1,6 @@
 /* Real Car — one parked motorbike using the existing vehicle flow.
  * The entry is added before the world is built. Public update seams add
- * a temporary riding profile, a seated rider, lean and wheel steering.
+ * a temporary riding profile, the player astride it, lean and wheel steering.
  * Ordinary cars keep their own tuning before and after every update.
  * Re-check the seams if the driving, player or camera interface changes.
  */
@@ -42,7 +42,6 @@ RC.motorbike = (function () {
   ];
 
   var installed = false;
-  var rider = null;
   var activeMesh = null;
   var leanAngle = 0;
 
@@ -114,14 +113,6 @@ RC.motorbike = (function () {
     };
   }
 
-  function ensureRider() {
-    if (rider || !RC.models || !RC.models.motorbike ||
-        typeof RC.models.motorbike.rider !== 'function') return;
-    rider = RC.models.motorbike.rider();
-    if (!rider.userData.baked) rider.position.set(0, 0.30, 0.20);
-    rider.visible = false;
-  }
-
   function leanOf(mesh) {
     return mesh && mesh.userData && mesh.userData.lean ? mesh.userData.lean : mesh;
   }
@@ -135,22 +126,6 @@ RC.motorbike = (function () {
     }
     var wheels = mesh.userData && mesh.userData.wheels || [];
     for (var i = 0; i < wheels.length; i++) wheels[i].rotation.y = 0;
-    if (rider) rider.visible = false;
-  }
-
-  function attachRider(mesh) {
-    ensureRider();
-    if (!rider) return;
-    var lean = leanOf(mesh);
-    if (!lean) return;
-    if (rider.parent !== lean) lean.add(rider);
-    rider.visible = true;
-  }
-
-  /* Somebody else shows the driver this frame (an officer pulling him off);
-     the next frame seats the rider again. */
-  function hideRider() {
-    if (rider) rider.visible = false;
   }
 
   function updateVisuals(dt) {
@@ -165,7 +140,7 @@ RC.motorbike = (function () {
     }
     if (!mesh) return;
     if (!mesh.parent && RC.core && RC.core.scene) RC.core.scene.add(mesh);
-    attachRider(mesh);
+    var lean = leanOf(mesh);
     if (mesh.userData && mesh.userData.kickstand) {
       mesh.userData.kickstand.visible = false;
     }
@@ -179,8 +154,8 @@ RC.motorbike = (function () {
     var amount = Math.min(1, Math.abs(speed) / 8);
     var target = -steer * 0.32 * amount * (speed < 0 ? -1 : 1);
     leanAngle += (target - leanAngle) * Math.min(1, Math.max(0, dt) * 6);
-    var lean = leanOf(mesh);
-    if (lean) lean.rotation.z = leanAngle;
+    lean.rotation.z = leanAngle;
+    RC.player.poseRide(lean);
 
     var wheels = mesh.userData && mesh.userData.wheels || [];
     var steerVisual = -steer * 0.38 *
@@ -239,7 +214,6 @@ RC.motorbike = (function () {
     profile: PROFILE,
     isRiding: riding,
     updateVisuals: updateVisuals,
-    hideRider: hideRider,
     installed: function () { return installed; }
   };
 
