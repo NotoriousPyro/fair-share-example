@@ -84,13 +84,19 @@ function parse(data) {
   return out;
 }
 
+/* One label of a name, so the dots of the title and the address must go. */
+function instanceName(title, address, port) {
+  return title.replace(/\./g, ' ').slice(0, 38) + ' (' + address.replace(/\./g, '-') + ':' + port + ').' + SERVICE;
+}
+const titleOf = name => name.split('.')[0].replace(/ \([\d:-]+\)$/, '');
+
 /* base: the name wanted; address, port: where the game is served;
    title: what others see in their list; changed(name) when the name is ours */
 function start({ base = 'realcar', address, port, title, changed = () => {}, log = () => {} }) {
   const others = new Map();
   let suffix = 1, claimed = false, probes = 0, timer = null, stopped = false;
   const host = () => base + (suffix > 1 ? '-' + suffix : '') + '.local';
-  const instance = () => title.replace(/\./g, ' ').slice(0, 40) + ' (' + address + ':' + port + ').' + SERVICE;
+  const instance = () => instanceName(title, address, port);
   const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
 
   const send = (data, to = GROUP, at = PORT) => { if (!stopped) socket.send(data, at, to, () => {}); };
@@ -144,7 +150,7 @@ function start({ base = 'realcar', address, port, title, changed = () => {}, log
         if (at === address && r.port === port) continue;
         const key = at + ':' + r.port;
         if (!r.ttl) others.delete(key);
-        else others.set(key, { name: r.name.split('.')[0].replace(/ \([\d.:]+\)$/, ''), url: 'http://' + key + '/', seen: Date.now() });
+        else others.set(key, { name: titleOf(r.name), url: 'http://' + key + '/', seen: Date.now() });
       }
       return;
     }
@@ -197,4 +203,4 @@ function start({ base = 'realcar', address, port, title, changed = () => {}, log
   };
 }
 
-module.exports = { start, parse, packet, record, writeName };
+module.exports = { start, parse, packet, record, writeName, instanceName, titleOf };

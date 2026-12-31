@@ -182,6 +182,19 @@ RC.lanLocal = (function () {
 
   /* ---- the panel ---- */
 
+  /* draws anew and leaves the player where he was: on the same button, or in
+     his name with what he has typed so far */
+  function held(draw) {
+    var was = document.activeElement, id = was && was.id;
+    var typed = id === 'lan-name' && [was.value, was.selectionStart, was.selectionEnd];
+    draw();
+    var next = id && document.getElementById(id);
+    if (!next) return;
+    if (typed) next.value = typed[0];
+    next.focus({ preventScroll: true });
+    if (typed) next.setSelectionRange(typed[1], typed[2]);
+  }
+
   function view(box, button) {
     function line(cls, text) {
       var p = document.createElement('p');
@@ -281,6 +294,7 @@ RC.lanLocal = (function () {
     },
     get served() { return served; },
     view: view,
+    held: held,
     stop: stop
   };
 })();

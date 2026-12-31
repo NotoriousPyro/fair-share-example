@@ -285,9 +285,8 @@ RC.lanLobby = (function () {
         }
       }
     });
-    /* a redraw would take the name field from under the typing */
     if (RC.lanLocal) RC.lanLocal.start(function () {
-      if (panel.style.display !== 'none' && !(document.activeElement && document.activeElement.id === 'lan-name')) draw();
+      if (panel.style.display !== 'none') RC.lanLocal.held(draw);
     }, function (text) { if (panel.style.display === 'none') RC.hud.flash(text); });
     lan.on('inviteFailed', function (reason) {
       if (reason !== 'replaced') reset(reason);

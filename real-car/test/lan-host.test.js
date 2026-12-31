@@ -75,3 +75,29 @@ test('the packaged program holds the whole game in one script that parses', () =
   assert.ok(files.every(name => /^(index\.html$|css\/|js\/)/.test(name)));
   new vm.Script(pack.bundle());
 });
+
+test('a redraw of the list leaves the typing where it was', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const field = () => ({ id: 'lan-name', value: 'Driver 12', selectionStart: 0, selectionEnd: 0,
+    focus() { document.activeElement = this; },
+    setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; } });
+  let shown = field();
+  const document = { activeElement: shown, getElementById: () => shown };
+  const context = { document };
+  context.window = context;
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(require.resolve('../js/lan/local-lobby.js'), 'utf8'), context);
+  Object.assign(shown, { value: 'Be', selectionStart: 2, selectionEnd: 2 });
+  let drawn = false;
+  context.RC.lanLocal.held(() => { drawn = true; shown = field(); document.activeElement = null; });
+  assert.ok(drawn);
+  assert.equal(document.activeElement, shown);
+  assert.deepEqual([shown.value, shown.selectionStart], ['Be', 2]);
+});
+
+test('another host computer is listed under its whole name', () => {
+  const name = mdns.instanceName('Den PC', '192.168.100.200', 8750);
+  const read = mdns.parse(mdns.packet(0x8400, [], [mdns.record(name, 16, 120, Buffer.from([0]))]));
+  assert.strictEqual(mdns.titleOf(read.records[0].name), 'Den PC');
+});
