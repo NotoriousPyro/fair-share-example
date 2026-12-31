@@ -510,6 +510,9 @@ RC.flight = (function () {
       '@media (hover:hover) and (pointer:fine) { .fly-pad { display:none } }' +
       /* the satnav keeps the bottom right corner */
       '.fly-pad + .fly-pad { right:124px !important; grid-template-columns:1fr }' +
+      /* narrowest phones: slimmer buttons, so Up and Down clear the others */
+      '@media (max-width:359px) { .fly-pad button { min-width:48px; padding:0 6px; font-size:14px }' +
+      ' .fly-pad + .fly-pad { right:106px !important } }' +
       '@media (max-width:760px) { #fly-read { bottom:128px; max-width:92vw; width:max-content } }';
     document.head.appendChild(style);
     function el(tag, id, parent, text) {
