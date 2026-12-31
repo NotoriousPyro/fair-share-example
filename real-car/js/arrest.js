@@ -22,6 +22,7 @@ RC.arrest = (function () {
   var HOLD_TIME = 1.2, CUFF_TIME = 2;
   var FIGHTS = 0.7;            /* s one tap counts as resisting */
   var IDLE = 1.5;              /* s of doing nothing: he is giving up */
+  var DROP_WAIT = 2;           /* s more of it before he puts his gun down */
   var FIRE_MEMORY = 4000;      /* ms a shot is still in the officer's ears */
   var GRIP = 2.6;              /* s of a sound hold before the cuffs come out */
   var PRESS = 0.14, EASE = 0.12;  /* what a press gets back, and a second loses */
@@ -409,7 +410,15 @@ RC.arrest = (function () {
     var up = r.foot && r.choice === 'comply' && r.phase !== 'release' && r.phase !== 'cuffs';
     r.hands = Math.max(0, Math.min(1, r.hands + (up ? 2.5 : -4) * dt));
     var k = r.phase === 'cuffs' ? r.cuffHands * (1 - ease(r.taken * 1.4)) : ease(r.hands);
-    if (k > 0 || r.handsShown) handsUp(k);
+    /* player.js shows him putting the gun down until hands are on him */
+    var own = RC.player.surrendering && !r.hold && r.phase !== 'cuffs';
+    if (!own && (k > 0 || r.handsShown)) handsUp(k);
+    var order = 'Police: drop your weapon! Stay still';
+    if (awaitsGun(r) && r.choice === 'comply' && r.phase !== 'exit') {
+      if (caption.textContent !== order) caption.textContent = order;
+    } else if (caption.textContent === order && r.choice !== 'resist') {
+      caption.textContent = 'Stay still to surrender';
+    }
     r.handsShown = k > 0;
   }
 
@@ -1094,13 +1103,13 @@ RC.arrest = (function () {
           return r.missed > 8 ? breakAway(r) : follow(r);
         }
         r.missed = 0;
-        if (r.kept.order < ORDER_TIME) {
+        if (r.kept.order < ORDER_TIME || awaitsGun(r)) {
           beat('order', ORDER_TIME, r.foot ? 'foot.3' : 'orderOut.1');
           r.elapsed = r.kept.order;
         } else takeHold(r);
         break;
       case 'order':
-        takeHold(r);
+        if (!awaitsGun(r)) takeHold(r);
         break;
       case 'grab':
         if (r.hold) { r.hold.stop(); r.hold = null; }
@@ -1135,6 +1144,18 @@ RC.arrest = (function () {
         if (r.clicked) RC.app.setState('busted');
         break;
     }
+  }
+
+  function pistolOut() {
+    var w = RC.weapons.state;
+    return w.equipped && !w.dropped && !RC.combatInput.unarmed && !RC.combatInput.heavy;
+  }
+
+  /* Nobody lays hands on an armed man who is not fighting: the order is
+     to put the gun down, and he is given the time to do it. */
+  function awaitsGun(r) {
+    return r.foot && r.choice !== 'resist' &&
+      (pistolOut() || RC.player.surrendering && !RC.player.handsUp);
   }
 
   function takeHold(r) {
@@ -1293,6 +1314,9 @@ RC.arrest = (function () {
     r.fled = speed > (r.foot ? RUN_OFF : DRIVE_OFF) ? r.fled + dt : 0;
     /* stopped and left alone long enough, he is giving up */
     r.idle = done || speed >= 1.2 || r.clock - r.fought < FIGHTS ? 0 : r.idle + dt;
+    /* a reload or a look at another window is no surrender */
+    r.quiet = r.idle && r.choice === 'comply' && r.foot && document.hasFocus() &&
+      !RC.weapons.ammoState().reloading ? (r.quiet || 0) + dt : 0;
     if (r.idle >= IDLE && r.choice !== 'comply') {
       r.choice = 'comply';
       r.escape = 0;
@@ -1341,7 +1365,7 @@ RC.arrest = (function () {
         officerAt(r, at, ahead, walk ? 0 : stride, 0, 0, 0, dt);
         if (walk) walk.step(dt, at.x, officer.position.y, at.z, officer.rotation.y, RC.car.groundHeight);
         /* walking along with somebody on foot he takes hold all the same */
-        if (r.foot && r.kept.order >= ORDER_TIME && inReach(r, r.contact)) {
+        if (r.foot && r.kept.order >= ORDER_TIME && !awaitsGun(r) && inReach(r, r.contact)) {
           r.kept.hold += dt;
           if (r.kept.hold >= HOLD_TIME) { r.phase = 'grab'; return advance(r); }
         }
@@ -1486,6 +1510,10 @@ RC.arrest = (function () {
     /* The officer has him: no door of his own to open. */
     get holding() {
       return !!run && (!!run.hold || run.phase === 'grab' || run.phase === 'cuffs');
+    },
+    get surrendering() {
+      return !!run && run.foot && !run.hold && run.quiet >= DROP_WAIT &&
+        /^(walk|order|grab)$/.test(run.phase);
     },
     get source() { return run ? run.source : null; },
     get approachingOfficer() { return run && run.foot && run.phase === 'walk' ? officer : null; },
