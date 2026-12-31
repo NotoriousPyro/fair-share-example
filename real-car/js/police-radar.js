@@ -33,7 +33,7 @@ RC.policeRadar = (function () {
     /* a guest has the host's stars but casts no rays of its own */
     if (RC.lanPopulation && RC.lanPopulation.guest()) return 'chase';
     var now = performance.now();
-    if (RC.policeSight.visible || (RC.arrest && RC.arrest.active)) {
+    if ((RC.policeSight.visible && !police.state.searching) || (RC.arrest && RC.arrest.active)) {
       seen = true;
       lastSeenAt = now;
     }
