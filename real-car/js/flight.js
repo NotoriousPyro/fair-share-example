@@ -192,11 +192,8 @@ RC.flight = (function () {
     c.mesh.userData.playerPilot = true;
     if (c.mesh.userData.police && !c.taken) {
       c.taken = true;
-      var at = doorAt(c), witnesses = RC.weapons.crimeWitnesses(at);
-      if (witnesses.witnessesNear || witnesses.policeNear) {
-        witnesses.parkedCar = true;
-        RC.police.report('carTheft', witnesses);
-      }
+      var at = doorAt(c);
+      RC.police.report('carTheft', { parkedCar: true, x: at.x, y: at.y + 1.2, z: at.z }, c.mesh);
     }
     camAt = null;
     view = 'chase';

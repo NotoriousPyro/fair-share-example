@@ -905,6 +905,17 @@ RC.buildingDamage = (function () {
     }
   }
 
+  /* The furniture of this home was moved: bent copies and the cut one of
+     its rooms are stale. Once it has come to rest they are made again. */
+  function refresh(obj, atRest) {
+    var f = frames.get(obj), inside = f && insideOf(obj);
+    if (!inside) return;
+    inside.traverse(function (o) { if (o.isMesh) drop(f, o); });
+    if (!atRest) return;
+    f.rooted = null;
+    f.cut = !!f.inside;
+  }
+
   /* ---- explosions ---- */
 
   /* How far `value` lies outside low..high. */
@@ -1829,5 +1840,5 @@ RC.buildingDamage = (function () {
 
   return { rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, railingGone: railingGone, clear: clear,
     update: update, fallen: fallen, furnished: furnished, fallenAt: bayDown, footprint: footprint, holed: holed,
-    snapshot: snapshot, surface: surface, version: function () { return changes; } };
+    refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
 })();
