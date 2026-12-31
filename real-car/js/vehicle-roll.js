@@ -20,7 +20,7 @@ RC.vehicleRoll = (function () {
 
   var G = 9.81, FLAT = Math.PI / 2;
   var half = 0.8, height = 0.55, tall = 1.45, rate = 0, pull = 0, still = 0, righting = false;
-  var state = { angle: 0, side: 1, unload: 0, landed: 0, latKept: 1 };
+  var state = { offX: 0, offY: 0, angle: 0, side: 1, unload: 0, landed: 0, latKept: 1 };
 
   var posed = null;          /* the mesh last turned, to set down again */
 
@@ -45,7 +45,7 @@ RC.vehicleRoll = (function () {
     }
     rate = pull = still = 0;
     righting = false;
-    state.angle = state.unload = state.landed = 0;
+    state.angle = state.unload = state.landed = state.offX = state.offY = 0;
     state.side = 1;
     state.latKept = 1;
   }
@@ -133,6 +133,8 @@ RC.vehicleRoll = (function () {
     mesh.position.set(pos.x + Math.cos(heading) * x, (pos.y || 0) + y,
       pos.z - Math.sin(heading) * x);
     posed = mesh;
+    state.offX = x;             /* how far the mesh's origin has moved, */
+    state.offY = y;             /* to its right and up (the cockpit view) */
     var shadow = mesh.getObjectByName('contact-shadow');
     if (!shadow) return;
     var data = shadow.userData;
