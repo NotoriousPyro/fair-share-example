@@ -540,6 +540,7 @@ RC.world = (function () {
     /* Re-runs the distance culling from the current camera. Exported so
        the app's play-view warm-up can cull from the play pose before it
        renders; the regular tick re-culls from the live camera. */
+    grassSample: grass.sample,
     cullDistantProps: cullDistantProps,
     get graph() { return W.graph; },
     get points() { return W.walkPts; },
