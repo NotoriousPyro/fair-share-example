@@ -69,6 +69,65 @@ RC.core = (function () {
     return Math.min(window.devicePixelRatio || 1, 2) * RC.graphicsQuality.effective.scale;
   }
 
+  /* What gives a thing that throws a shadow a shader of its own. */
+  function shadowKind(o) {
+    var g = o.geometry.attributes, shape = [o.isInstancedMesh, !!o.instanceColor,
+      o.isSkinnedMesh, !!o.geometry.morphAttributes.position, !!g.uv, !!g.uv2,
+      !!g.tangent, !!(g.color && g.color.itemSize === 4)];
+    return [].concat(o.material).map(function (m) {
+      return shape.concat(m.side, m.shadowSide, m.vertexColors, !!m.map, !!m.alphaMap,
+        m.alphaTest > 0, !!m.displacementMap, m.clipShadows).join();
+    }).join(';');
+  }
+
+  /* One stand-in for each kind in the scene, however far away it is. */
+  function shadowSamples(scene) {
+    var seen = {}, samples = [];
+    scene.traverse(function (o) {
+      if (!o.isMesh || !o.castShadow) return;
+      var kind = shadowKind(o);
+      if (seen[kind]) return;
+      seen[kind] = true;
+      var one = o.isInstancedMesh ? new THREE.InstancedMesh(o.geometry, o.material, 1) :
+        o.isSkinnedMesh ? new THREE.SkinnedMesh(o.geometry, o.material) :
+        new THREE.Mesh(o.geometry, o.material);
+      if (o.instanceColor) one.setColorAt(0, new THREE.Color());
+      if (o.isSkinnedMesh) one.bind(o.skeleton, o.bindMatrix);
+      one.customDepthMaterial = o.customDepthMaterial;
+      one.castShadow = true;
+      one.frustumCulled = false;
+      samples.push(one);
+    });
+    return samples;
+  }
+
+  /* The shadow shaders of the whole town, built while the game loads: the
+     first sight of a new kind of thing held a frame up. None with shadows off. */
+  var shadowsWarmed = false;
+  function warmShadows(cam) {
+    if (shadowsWarmed || RC.graphicsQuality.effective.shadows === 'off') return;
+    shadowsWarmed = true;
+    var group = new THREE.Group();
+    shadowSamples(api.scene).forEach(function (one) { group.add(one); });
+    /* the stand-ins and the lamps alone, not the town four times over */
+    var hidden = api.scene.children.filter(function (child) {
+      var lit = false;
+      child.traverse(function (o) { lit = lit || !!o.isLight; });
+      return child.visible && !lit;
+    });
+    hidden.forEach(function (child) { child.visible = false; });
+    api.scene.add(group);
+    function draw() {
+      api.sun.shadow.needsUpdate = true;
+      api.renderer.render(api.scene, cam);
+    }
+    draw();
+    RC.emergencyLighting.eachCount(draw);   /* a siren's lamps change them */
+    api.scene.remove(group);
+    hidden.forEach(function (child) { child.visible = true; });
+    api.sun.shadow.needsUpdate = true;
+  }
+
   function applyQuality(detail) {
     var ratio = pixelRatio();
     if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
@@ -226,6 +285,8 @@ RC.core = (function () {
 
   var api = {
     init: init,
+    warmShadows: warmShadows,
+    shadowSamples: shadowSamples,
     softwareRenderer: softwareRenderer,
     start: start,
     onResize: addResizeHandler,
