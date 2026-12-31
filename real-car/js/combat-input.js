@@ -6,7 +6,7 @@ RC.combatInput = (function () {
   'use strict';
 
   var fists = false, guard = false, pending = null;
-  var bar, choice, revision = 0;
+  var bar, stance, choice, revision = 0;
 
   function onFoot() { return RC.player.state.mode === 'foot'; }
 
@@ -36,8 +36,12 @@ RC.combatInput = (function () {
     bar = document.createElement('div');
     bar.className = 'combat-choice';
     bar.setAttribute('role', 'group');
-    bar.setAttribute('aria-label', 'Weapon');
-    /* one button: it names what is in hand, a tap takes the other */
+    bar.setAttribute('aria-label', 'On foot');
+    stance = document.createElement('button');
+    stance.type = 'button';
+    stance.id = 'btn-crouch';
+    stance.addEventListener('click', toggle);
+    bar.appendChild(stance);
     choice = document.createElement('button');
     choice.type = 'button';
     choice.id = 'btn-weapon';
@@ -49,6 +53,7 @@ RC.combatInput = (function () {
       if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.target.isContentEditable ||
           /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
       var keys = RC.data.inputMap.keys;
+      if (keys.crouch.indexOf(e.code) !== -1) toggle();
       if (keys.fists.indexOf(e.code) !== -1) select(true);
       if (keys.pistol.indexOf(e.code) !== -1) select(false);
     });
@@ -62,7 +67,17 @@ RC.combatInput = (function () {
     if (show) name();
   }
 
+  function toggle() {
+    if (onFoot() && available() && !RC.arrest.active) RC.player.toggleCrouch();
+  }
+
   function name() {
+    if (stance.hidden !== RC.arrest.active) stance.hidden = RC.arrest.active;
+    var low = !!RC.player.state.crouch;
+    if (stance.getAttribute('aria-pressed') !== String(low)) {
+      stance.setAttribute('aria-pressed', String(low));
+      stance.textContent = low ? 'Stand' : 'Crouch';
+    }
     var held = fists ? 'Fists' : 'Pistol';
     if (choice.textContent === held + ' \u21c4') return;
     choice.textContent = held + ' \u21c4';

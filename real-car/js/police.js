@@ -303,6 +303,9 @@ RC.police = (function () {
     if (seat === suspect) return;
     record[suspect] = state.wanted;
     suspect = seat;
+    searching = false;
+    nextSight = 0;
+    if (playerPos()) lastSight.copy(playerPos());
     state.wanted = record[seat] || 0;
     escapeTimer = 0; escapeWait = 0; state.escapeSeenNear = false; caught = 0;
   }
@@ -3124,7 +3127,7 @@ RC.police = (function () {
       escapeWait += dt;
       if (escapeWait < ESCAPE_ARRIVAL) { escapeTimer = 0; return; }
     }
-    if (!allFar) { escapeTimer = 0; return; }
+    if (!allFar && !searching) { escapeTimer = 0; return; }
     escapeTimer += dt;
     if (escapeTimer >= need) {
       escapeTimer = 0;
@@ -3439,6 +3442,35 @@ RC.police = (function () {
      muzzle flash. policeShot probes cover, so a player behind solid
      cover sees the rounds spark off it; a round that reaches him hurts
      like a blast. */
+  // Dispatch shares a last sighting. A shot still needs a clear line
+  // from that particular officer's muzzle.
+  var lastSight = new THREE.Vector3(), searching = false, nextSight = 0;
+
+  function pursuitPoint(pp) {
+    if (!state.wanted || !onFoot() || RC.player.down || RC.arrest.active) {
+      searching = false;
+      nextSight = 0;
+      return lastSight.copy(pp);
+    }
+    if (time < nextSight) return lastSight;
+    nextSight = time + 0.16;
+    function sees(v) {
+      if (v.officerDown || Math.hypot(v.x - pp.x, v.z - pp.z) > 65) return false;
+      var root = v.onFoot ? v.root : v.mesh;
+      var eye = new THREE.Vector3(v.x, RC.car.groundHeight(v.x, v.z) + (v.onFoot ? 1.56 : 1.3), v.z);
+      if (v === fireCruiser && fireOfficer && fireOfficer.visible) {
+        eye.copy(fireOfficer.position);
+        eye.y += 1.56;
+      }
+      return !!RC.weapons.exposed(eye, root);
+    }
+    searching = !footOfficers.some(sees) && !cruisers.some(function (v) {
+      return responding(v) && sees(v);
+    });
+    if (!searching) lastSight.copy(pp);
+    return lastSight;
+  }
+
   function updateReturnFire(dt, pp) {
     var active = state.wanted > 0 && time < threatUntil;
     var best = null;
@@ -3465,14 +3497,14 @@ RC.police = (function () {
     var out = best && best.officerOut;
     var cover = active ? null : coverCruiser(pp);
     updateFireOfficer(cover || (walker || out ? null : best), pp, active || !!cover, dt);
-    updateFootOfficers(dt, pp, walker);
+    updateFootOfficers(dt, pp, searching ? null : walker);
     if (fireOfficer && firePistol) {
       firePistol.userData.flash.visible =
         fireOfficer.visible && time < fireFlashUntil;
     }
     if (walker && (walker.officerDown || (walker.balance && walker.balance.owns))) return;
     if (out && !out.pistol.visible) return;
-    if (!active || !best || time < returnFireAt) return;
+    if (searching || !active || !best || time < returnFireAt) return;
     if (!RC.weapons || typeof RC.weapons.policeShot !== 'function') return;
     returnFireAt = time + RETURN_FIRE_EVERY;
     var gh = RC.car && typeof RC.car.groundHeight === 'function';
@@ -3483,8 +3515,6 @@ RC.police = (function () {
     if (pistol) {
       /* from the visible muzzle */
       origin = pistol.userData.flash.getWorldPosition(new THREE.Vector3());
-      if (out) out.flash = 0.12;
-      else fireFlashUntil = time + 0.12;
     } else {
       var ddx = pp.x - best.x, ddz = pp.z - best.z;
       var dl = Math.sqrt(ddx * ddx + ddz * ddz) || 1;
@@ -3492,7 +3522,12 @@ RC.police = (function () {
         (gh ? RC.car.groundHeight(best.x, best.z) : 0) + 1.3,
         best.z + ddz / dl * 1.1);
     }
-    RC.weapons.policeShot(origin, subject, best.mesh || best.root);
+    var shooter = best.mesh || best.root;
+    var point = onFoot() && RC.weapons.exposed(origin, shooter);
+    if (onFoot() && !point) return;
+    if (out) out.flash = 0.12;
+    else if (pistol) fireFlashUntil = time + 0.12;
+    RC.weapons.policeShot(origin, subject, shooter, point);
   }
 
   /* ---------------- officers who lost their cruiser ---------------- */
@@ -3831,7 +3866,7 @@ RC.police = (function () {
       }
       var face = Math.atan2(f.x - pp.x, f.z - pp.z), pace = 0;
       /* under his fire they hold off instead of running up one by one */
-      var room = gap - (threatActive() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
+      var room = gap - (searching ? 0.45 : threatActive() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
       if (state.wanted > 0 && f !== shooter && room > 0) {
         var yaw = footWay(f, pp);
         /* easing up near him, so running beside him stays smooth */
@@ -3954,6 +3989,9 @@ RC.police = (function () {
   }
 
   function reset() {
+    searching = false;
+    nextSight = 0;
+    lastSight.copy(playerPos() || new THREE.Vector3());
     releaseSignal();
     if (RC.arrest) RC.arrest.clear();
     clearCruisers();
@@ -3996,6 +4034,8 @@ RC.police = (function () {
     if (!pp) return;
     var away = !!friend();
     clearAbandoned(pp);
+    var actual = pp;
+    if (!away) pp = pursuitPoint(actual);
     sendBackup();
     if (!away) checkSpeeding(dt);
     leftCar = findLeftCar();
@@ -4010,11 +4050,11 @@ RC.police = (function () {
     checkLingering(dt, pp);
     updateRoadblocks(dt, pp);
     flashLights();
-    updateSiren(pp);
-    updateEscape(dt, pp);
-    if (away) checkFriendBusted(dt, pp);
+    updateSiren(actual);
+    updateEscape(dt, actual);
+    if (away) checkFriendBusted(dt, actual);
     else {
-      checkBusted(pp);
+      if (!searching) checkBusted(actual);
       watchStreetShots();
       updateReturnFire(dt, pp);
     }
