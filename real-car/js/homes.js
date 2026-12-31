@@ -372,6 +372,24 @@ RC.homes = (function () {
     home.inside.children[0].visible = !on || here <= 1;
   }
 
+  /* The body and camera follow walkY's continuous grade. Only shoe
+     placement needs the actual treads, including the first and last step
+     while the body is still on the landing. */
+  function stairAt(x, z) {
+    var st = stairsOf(active);
+    if (!st || !active.inside) return null;
+    var at = toHome(active, x, z), first = st.flights[0];
+    if (!ends(first, at.x) || at.z < first.zTop - 0.48 || at.z > first.zBottom + 0.48) return null;
+    var index = flight >= 0 ? flight : at.z >= first.zBottom ? storey : storey - 1;
+    var f = st.flights[index];
+    if (!f || (flight < 0 && at.z > f.zTop && at.z < f.zBottom)) return null;
+    var origin = toWorld(active, (f.x0 + f.x1) / 2, f.zBottom);
+    var m = active.shell.matrixWorld.elements;
+    return { x: origin.x, z: origin.z, dx: -m[8], dz: -m[10],
+      base: active.shell.userData.floorY + f.from, rise: (f.to - f.from) / f.steps,
+      run: (f.zBottom - f.zTop) / f.steps, steps: f.steps, half: (f.x1 - f.x0) / 2 };
+  }
+
   /* On the stairs the camera stays in the well, a little behind him. */
   function stairView(heading) {
     if (!active || active !== walking || flight < 0) return null;
@@ -385,7 +403,7 @@ RC.homes = (function () {
     var z = Math.max(f.zTop - 0.6, Math.min(f.zBottom + 0.6, climbZ + back));
     var floor = active.shell.userData.floorY - active.shell.position.y;
     var walk = RC.models.houseStairs.walkY, floor0 = active.shell.userData.plan.floorY;
-    var eye = walk(f, climbZ) + (under ? 1.95 : 2.15);
+    var eye = walk(f, climbZ) + (up ? 1.92 : 2.15);
     /* over a landing it stays under that floor's ceiling */
     if (z > f.zBottom) eye = Math.min(eye, f.from + 2.4);
     if (z < f.zTop) eye = Math.min(eye, f.to + 2.4);
@@ -395,7 +413,7 @@ RC.homes = (function () {
     if (flight + 1 < st.flights.length) eye = Math.min(eye, walk(st.flights[flight + 1], z) - 0.3);
     return {
       eye: active.shell.localToWorld(new THREE.Vector3(x, floor + eye, z)),
-      look: active.shell.localToWorld(new THREE.Vector3(x, floor + walk(f, climbZ - back * 0.5) + 1, climbZ - back * 0.5))
+      look: active.shell.localToWorld(new THREE.Vector3(x, floor + walk(f, climbZ) + 1.12, climbZ - back * 0.14))
     };
   }
 
@@ -743,7 +761,7 @@ RC.homes = (function () {
 
   return {
     add: add, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
-    data: data, height: height, ceiling: ceiling, stairView: stairView,
+    data: data, height: height, ceiling: ceiling, stairView: stairView, stairAt: stairAt,
     upstairs: function () { return !!active && upstairs(active); },
     cameraRoom: cameraRoom, depth: depth, threshold: threshold, fromFront: fromFront, update: update, clear: clear,
     get active() { return active; }

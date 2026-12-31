@@ -39,6 +39,10 @@ RC.gait = (function () {
   }
   function wrap(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
 
+  function reachDistance(leg, distance) {
+    return clamp(distance, 0.4 * leg.reach, leg.reach);
+  }
+
   function make(rig, root) {
     if (!rig || !rig.footL || !rig.footR) return null;
     if (rig.gait) return rig.gait;
@@ -326,7 +330,7 @@ RC.gait = (function () {
       var x = dx * c - dz * s, z = dx * s + dz * c;
       var down = Math.sqrt(Math.max(0.0025, x * x + dy * dy - leg.outX * leg.outX));
       var roll = Math.atan2(x, -dy) - Math.atan2(leg.outX, down);
-      var d = clamp(Math.hypot(down, z), 0.4 * leg.reach, leg.reach), to = Math.atan2(-z, down);
+      var d = reachDistance(leg, Math.hypot(down, z)), to = Math.atan2(-z, down);
       var a = leg.a, b = leg.b;
       var thigh = to + Math.acos(clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1)) - leg.thigh;
       var shin = to - Math.acos(clamp((b * b + d * d - a * a) / (2 * b * d), -1, 1)) - leg.shin;
@@ -368,5 +372,5 @@ RC.gait = (function () {
     return walk;
   }
 
-  return { make: make };
+  return { make: make, reachDistance: reachDistance };
 })();
