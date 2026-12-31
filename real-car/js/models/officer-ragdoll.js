@@ -155,7 +155,7 @@ RC.officerRagdoll = (function () {
     var drifting = vec();      /* m/s of the trunk over the ground, evened out */
     var feet = null;           /* by side: { at, from, to, t, time } and t null while it stands */
     var boxes = [];            /* cars: { from, to, x, z, ... } */
-    var facing = 0, fast = 0, lastStep = 'R', rise = null;
+    var facing = 0, calmed = 0, fast = 0, lastStep = 'R', rise = null;
 
     function mid(a, b, out) { return (out || vec()).copy(a).add(b).multiplyScalar(0.5); }
     function ground(x, z) {
@@ -436,6 +436,38 @@ RC.officerRagdoll = (function () {
     var KNEEL = { time: 0.8, trunk: -0.45, legL: 1.5, kneeL: 1.5, legR: 0.05, kneeR: 1.82, armL: 0.95, elL: 0.4, armR: 0.4, elR: 0.2 };
     var STAND = { time: 0.85, trunk: 0, legL: 0, kneeL: 0, legR: 0, kneeR: 0, armL: 0, elL: 0, armR: 0, elR: 0 };
 
+    /* the car he lies on, if any: nobody gets up on a bonnet */
+    function carUnder() {
+      var hips = mid(p.hipL, p.hipR);
+      if (hips.y - ground(hips.x, hips.z) < 0.45) return null;
+      return touch.hipL || touch.hipR || touch.chest || touch.shL || touch.shR || null;
+    }
+    function besideCar(at, room) {
+      var out = null;
+      boxes.forEach(function (b) {
+        var q = at.clone().applyMatrix4(b.inverse);
+        if (Math.abs(q.x) < b.x + room && Math.abs(q.z) < b.z + room) out = { box: b, x: q.x, z: q.z };
+      });
+      return out;
+    }
+    /* m/s of a car over the ground */
+    function pace(b) {
+      return Math.hypot(b.to.elements[12] - b.from.elements[12],
+        b.to.elements[14] - b.from.elements[14]) / (b.steps * STEP);
+    }
+    function traffic(at) {
+      return boxes.some(function (b) {
+        var q = at.clone().applyMatrix4(b.inverse);
+        return Math.abs(q.x) < b.x + 1 && Math.abs(q.z) < b.z + 1.5 && pace(b) > 0.3;
+      });
+    }
+    /* he works his way to the nearer side and over the edge */
+    function slideOff(b) {
+      var q = mid(p.hipL, p.hipR).applyMatrix4(b.inverse);
+      var way = vec(q.x < 0 ? -1 : 1, 0, 0).transformDirection(b.to).multiplyScalar(9);
+      NAMES.forEach(function (n) { push(n, way); });
+    }
+
     function getUp() {
       axes();
       var hips = mid(p.hipL, p.hipR), onBack = front.y > 0;
@@ -446,10 +478,24 @@ RC.officerRagdoll = (function () {
       facing = Math.atan2(-way.x, -way.z);
       rise = { keys: onBack ? [SIT, KNEEL, STAND] : [ALLFOURS, KNEEL, STAND], i: 0, t: 0, at: flat(hips), from: {} };
       NAMES.forEach(function (n) { rise.from[n] = p[n].clone(); });
+      /* with room for his knees beside a car */
+      var near = besideCar(rise.at, 0.3);
+      if (near) {
+        var side = near.x < 0 ? -1 : 1;
+        rise.at.addScaledVector(vec(side, 0, 0).transformDirection(near.box.to),
+          near.box.x + 0.32 - Math.abs(near.x));
+      }
       state.phase = 'rising';
     }
 
     function rising() {
+      /* a car that comes into him takes him down again */
+      if (besideCar(rise.at, 0) || traffic(rise.at)) {
+        rise = null;
+        clock = 0;
+        state.phase = 'down';
+        return;
+      }
       var key = rise.keys[rise.i];
       rise.t += STEP;
       var k = smooth(rise.t / key.time), to = pose(key, rise.at, facing);
@@ -661,7 +707,15 @@ RC.officerRagdoll = (function () {
       if (state.phase === 'rising') return rising();
       if (state.phase === 'down') {
         clock += STEP;
-        if (clock > 0.8) return getUp();
+        /* up only from the road, lying still, with no car moving close
+           by; a car that stops with him on it, he slides off */
+        var hips = mid(p.hipL, p.hipR);
+        var safe = hips.y - ground(hips.x, hips.z) < 0.45 && flat(motion(TRUNK)).length() < 0.3 &&
+          !traffic(hips);
+        calmed = safe ? calmed + STEP : 0;
+        if (clock > 0.8 && calmed > 0.5) return getUp();
+        var under = clock > 0.8 && carUnder();
+        if (under && pace(under) < 0.3) slideOff(under);
       }
       if (hold) {
         SIDES.forEach(function (s) {
@@ -676,7 +730,8 @@ RC.officerRagdoll = (function () {
         w['ank' + s] = feet ? 0 : 1 / mass['ank' + s];
         w['toe' + s] = feet ? 0 : 1 / mass['toe' + s];
       });
-      var keep = state.phase === 'down' ? 0.94 : 0.9985;
+      /* lying on a car he goes where it goes */
+      var keep = state.phase === 'down' && !Object.keys(touch).length ? 0.94 : 0.9985;
       NAMES.forEach(function (n) {
         if (!w[n]) return;
         d.subVectors(p[n], old[n]).multiplyScalar(keep);
