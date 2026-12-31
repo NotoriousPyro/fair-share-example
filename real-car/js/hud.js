@@ -1225,7 +1225,7 @@ RC.hud = (function () {
     var topRight = el('div', 'top-right');
     var stars = el('div', 'panel stars');
     stars.appendChild(el('span', 'stars-label', 'Wanted'));
-    for (var i = 0; i < 3; i++) {
+    for (var i = 0; i < RC.data.police.maxStars; i++) {
       var star = starSvg();
       starEls.push(star);
       stars.appendChild(star);
@@ -1895,6 +1895,7 @@ RC.hud = (function () {
   }
 
   function setStars(n) {
+    n = RC.wantedLevels.clamp(n);
     for (var i = 0; i < starEls.length; i++) {
       starEls[i].setAttribute('class', i < n ? 'star on' : 'star');
     }
