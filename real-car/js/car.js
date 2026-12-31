@@ -310,7 +310,7 @@ RC.car = (function () {
   };
   var NATURE_NAMES = {
     barn: 1, silo: 1, fence: 1, rail_stop: 1, guardrail: 1,
-    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1,
+    bollard: 1, hydrant: 1, litterBin: 1, signPost: 1, helicopter: 1,
     tree_round: 1, tree_conifer: 1, tree_fruit: 1
   };
 
@@ -426,6 +426,10 @@ RC.car = (function () {
       o.getWorldQuaternion(wq);
       we.setFromQuaternion(wq, 'YXZ');
       var rot = we.y;
+      if (o.userData.solidZ) {
+        wp.x += Math.sin(rot) * o.userData.solidZ;
+        wp.z += Math.cos(rot) * o.userData.solidZ;
+      }
       function solid(x, z, hx, hz, obj) {
         obstacles.push({
           x: x, z: z,
