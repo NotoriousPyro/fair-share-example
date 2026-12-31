@@ -2893,8 +2893,9 @@ RC.police = (function () {
         RC.arrest.active || threatActive() || time < arrestHoldUntil) return;
     for (var j = 0; j < footOfficers.length; j++) {
       var f = footOfficers[j];
-      if (f.officerDown || footGap(f, pp) > CATCH_RADIUS) continue;
+      if (f.officerDown || (f.balance && f.balance.owns) || footGap(f, pp) > CATCH_RADIUS) continue;
       if (RC.arrest.start(f.root, f, releaseStop)) {
+        RC.pedestrians.balance.stop(f);
         f.arresting = true;
         f.root.visible = false;   /* the arrest scene shows him */
       } else arrestHoldUntil = time + 1;
@@ -3173,7 +3174,7 @@ RC.police = (function () {
       }
       for (var k = 0; k < footOfficers.length; k++) {
         var f = footOfficers[k], gap = footGap(f, pp);
-        if (!f.officerDown && gap * gap < bestD) { bestD = gap * gap; best = f; }
+        if (!f.officerDown && !f.arresting && !(f.balance && f.balance.owns) && gap * gap < bestD) { bestD = gap * gap; best = f; }
       }
     }
     updateFallen(pp);
@@ -3186,6 +3187,7 @@ RC.police = (function () {
       firePistol.userData.flash.visible =
         fireOfficer.visible && time < fireFlashUntil;
     }
+    if (walker && (walker.officerDown || (walker.balance && walker.balance.owns))) return;
     if (out && !out.pistol.visible) return;
     if (!active || !best || time < returnFireAt) return;
     if (!RC.weapons || typeof RC.weapons.policeShot !== 'function') return;
@@ -3290,6 +3292,7 @@ RC.police = (function () {
     if (!o) return;
     f.root = o.root;
     f.rig = o.rig;
+    f.balance = RC.pedestrians.balance.create(f.root);
     f.gait = RC.gait.make(f.rig, f.root);
     f.pistol = o.pistol;
     f.blob = new THREE.Mesh(new THREE.CircleGeometry(0.37, 24),
@@ -3311,6 +3314,7 @@ RC.police = (function () {
     var i = footOfficers.indexOf(f);
     if (i < 0) return;
     footOfficers.splice(i, 1);
+    RC.pedestrians.balance.stop(f);
     f.officerDown = true;
     f.root.remove(f.blob);
     f.blob.geometry.dispose();
@@ -3411,6 +3415,17 @@ RC.police = (function () {
         RC.police.report('personHarm', { victim: 'officer', x: f.x, z: f.z });
         continue;
       }
+      var balance = RC.pedestrians.balance;
+      if (st && Math.abs(st.speed) > 0.5 && inPlayerCar(f.x, f.z, 0.2)) {
+        var sign = st.speed < 0 ? 1 : -1;
+        balance.brush(f, sign * Math.sin(st.heading), sign * Math.cos(st.heading), Math.abs(st.speed));
+      }
+      if (balance.before(f, dt)) {
+        f.v = f.vx = f.vz = 0;
+        f.pistol.userData.flash.visible = false;
+        continue;
+      }
+      var previousX = f.x, previousZ = f.z;
       if (st && inPlayerCar(f.x, f.z, FOOT_ROOM)) {
         var c = Math.cos(st.heading), s = Math.sin(st.heading);
         var aside = ((f.x - st.pos.x) * c - (f.z - st.pos.z) * s < 0 ? -1 : 1) * FOOT_SPEED * dt;
@@ -3431,6 +3446,9 @@ RC.police = (function () {
         f.x -= Math.sin(face) * f.v * dt;
         f.z -= Math.cos(face) * f.v * dt;
       } else f.v = 0;
+      if (f.balance) balance.clearStride(f, dt);
+      f.vx = (f.x - previousX) / dt;
+      f.vz = (f.z - previousZ) / dt;
       placeFoot(f, dt);
       if (f === shooter && f.rig) {
         f.rig.elbowL.rotation.x = f.rig.elbowR.rotation.x = 0;
@@ -3440,6 +3458,7 @@ RC.police = (function () {
         f.rig.armR.rotation.x = 1.62;
         f.rig.armR.rotation.z = -0.21;
       }
+      balance.after(f, dt);
       f.pistol.userData.flash.visible = f === shooter && time < fireFlashUntil;
     }
   }
@@ -3571,6 +3590,7 @@ RC.police = (function () {
     layDown: layDown,
     takeCruiser: takeCruiser, contest: contest,
     /* block cars stand outside the traffic list; the player can take them */
+    get footOfficers() { return footOfficers; },
     get roadblocks() { return roadblocks; },
     get _c() { return cruisers; },
     state: state
