@@ -595,6 +595,12 @@
       var day = new Float32Array(n * 3), lamp = new Float32Array(n * 3), pol = new Float32Array(n);
       var idx = new Uint32Array(m), v = 0, e = 0;
       sets[name].forEach(function (p) {
+        if (p.bedding) {
+          var bed = p.bedding;
+          if (bed.first === undefined) { bed.first = v; bed.start = e; }
+          bed.count = v + p.pos.length / 3 - bed.first;
+          bed.end = e + p.idx.length;
+        }
         pos.set(p.pos, v * 3); nor.set(p.nor, v * 3); uv.set(p.uv, v * 2);
         /* Make the room usable before the light bake finishes. These
            views let us fill in the final colours without rebuilding it. */
@@ -974,11 +980,15 @@
       if (o.soft) s.box(w + 0.02, 0.5, 0.08, 0, 0.5, 0.09, cloth(o.soft, 0.035, 0.012));
       s.box(w + 0.06, 0.16, L, 0, 0.14, 0.06 + L / 2, wood(css));
       [-1, 1].forEach(function (a) { [0.15, L - 0.05].forEach(function (z) { s.box(0.07, 0.14, 0.07, a * (w / 2 - 0.06), 0, z, wood(css)); }); });
-      s.box(w, 0.24, L - 0.04, 0, 0.3, 0.08 + L / 2, cloth('#f1eee7', 0.06));
+      /* A footprint needs several vertices across it. Keep the bedding
+         together in the fabric batch, separate from the headboard. */
+      var first = s.parts.length;
+      function bedding(css, r, puff) { return mix(cloth(css, r, puff), { seg: 0.09 }); }
+      s.box(w, 0.24, L - 0.04, 0, 0.3, 0.08 + L / 2, bedding('#f1eee7', 0.06));
       /* the quilt hangs over the sides and foot */
-      s.box(w + 0.09, 0.2, L * 0.66, 0, 0.375, 0.13 + L * 0.665, cloth(q, 0.07, 0.03));
-      s.box(w + 0.1, 0.035, 0.26, 0, 0.555, 0.13 + L * 0.36, cloth('#f4f1ea', 0.015, 0.012));
-      s.box(w + 0.11, 0.03, 0.5, 0, 0.575, L * 0.83, cloth(o.throw || '#c9a26a', 0.012, 0.012));
+      s.box(w + 0.09, 0.2, L * 0.66, 0, 0.375, 0.13 + L * 0.665, bedding(q, 0.07, 0.03));
+      s.box(w + 0.1, 0.035, 0.26, 0, 0.555, 0.13 + L * 0.36, bedding('#f4f1ea', 0.015, 0.012));
+      s.box(w + 0.11, 0.03, 0.5, 0, 0.575, L * 0.83, bedding(o.throw || '#c9a26a', 0.012, 0.012));
       [-1, 1].forEach(function (a) {
         if (w < 1.2 && a > 0) return;
         var x = w < 1.2 ? 0 : a * w / 4;
@@ -987,6 +997,9 @@
       });
       s.solid(w + 0.1, L + 0.1, 0.6, 0, L / 2 + 0.05);
       s.support(w, L - 0.04, 0.575, 0, 0.08 + L / 2);     /* the quilt */
+      var bed = s.supports[s.supports.length - 1];
+      bed.collider = s.colliders[s.colliders.length - 1];
+      for (var i = first; i < s.parts.length; i++) s.parts[i].bedding = bed;
     },
     nightstand: function (s, o) {
       var css = o.css || WALNUT;
