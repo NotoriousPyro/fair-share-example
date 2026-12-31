@@ -82,6 +82,21 @@ RC.app = (function () {
     cam.updateMatrixWorld(true);
   }
 
+  /* The play view, then what only an arrest shows. */
+  function warmPlayViews() {
+    if (!playViewWarmed && carPaintDecoded()) {
+      playViewWarmed = true;
+      warmUpPlayView(function (view) { RC.core.renderer.render(RC.core.scene, view); });
+    }
+    if (playViewWarmed && !arrestWarmed) {
+      arrestWarmed = true;
+      warmUpPlayView(function (view) {
+        RC.arrest.warmUp(view);
+        RC.models.patientStretcher.warmUp(view);
+      });
+    }
+  }
+
   /* Prebuild police lights, smoke and car fire before the first chase.
      Keep these off-scene materials alive: three.js drops a shader
      together with the last material that uses it. */
@@ -526,17 +541,8 @@ RC.app = (function () {
         waiting = null;
         start();
         return true;
-      } else if (!playViewWarmed) {
-        if (carPaintDecoded()) {
-          playViewWarmed = true;
-          warmUpPlayView(function (view) { RC.core.renderer.render(RC.core.scene, view); });
-        }
-      } else if (!arrestWarmed) {
-        arrestWarmed = true;
-        warmUpPlayView(function (view) {
-          RC.arrest.warmUp(view);
-          RC.models.patientStretcher.warmUp(view);
-        });
+      } else {
+        warmPlayViews();
       }
       var cam = RC.camera.camera;
       if (cam) {
@@ -568,7 +574,14 @@ RC.app = (function () {
       }
       RC.traffic.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
-      if (holdScene && shaderQueue && !shaderQueue.length) {
+      /* The first drawings of the town and of the play view send all their
+         shapes and pictures to the graphics card, about a second each.
+         Do them before the town shows, not while it is already turning. */
+      if (holdScene && shaderQueue && !shaderQueue.length && carPaintDecoded()) {
+        if (!waiting) {
+          RC.core.renderer.render(RC.core.scene, cam);
+          warmPlayViews();
+        }
         menuEl.classList.remove('preparing');
         holdScene = false;
       }
