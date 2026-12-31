@@ -130,6 +130,7 @@ RC.audio = (function () {
 
   /* siren manager state (canon section 2) */
   var SIREN_CAP = 4;          /* simultaneous sirens, the canon cap */
+  var SIREN_MARGIN = 4;       /* m advantage for a voice already playing */
   var SIREN_FAR = 150;        /* m — the canon attenuation is silent here */
   /* On foot the engine is heard from where the player stands: full
      level beside the car, silent beyond ENGINE_FAR — the canon
@@ -483,7 +484,7 @@ RC.audio = (function () {
     /* The driven cruiser left traffic. Keep its existing voice and phase
        through the handoff, even when the pursuit ends. */
     var driven = RC.police && RC.police.playerSirenSource && RC.police.playerSirenSource();
-    if (driven) out.push({ v: driven, type: 'police', d: 0, relX: 0 });
+    if (driven) out.push({ v: driven, type: 'police', d: 0, relX: 0, driven: true });
     var wanted = 0;
     try {
       wanted = (RC.police && RC.police.state && RC.police.state.wanted) || 0;
@@ -545,8 +546,20 @@ RC.audio = (function () {
   function sirenPass() {
     if (appState() !== 'play') { stopAllSirens(); return; }
     var list = activeSirenList();
-    list.sort(function (a, b) { return a.d - b.d; });
     if (list.length > SIREN_CAP) {
+      /* Keep the current mix through close overtakes. Bias only selection,
+         never the distance used for attenuation, pan or Doppler. */
+      for (var k = 0; k < list.length; k++) {
+        var candidate = list[k];
+        candidate.rank = candidate.driven ? -Infinity : candidate.d;
+        for (var m = 0; m < sirenVoices.length; m++) {
+          if (sirenVoices[m].id === vehicleId(candidate.v)) {
+            candidate.rank -= SIREN_MARGIN;
+            break;
+          }
+        }
+      }
+      list.sort(function (a, b) { return a.rank - b.rank; });
       preferNearest(list, 'police');
       preferNearest(list, 'ambulance');
     }
