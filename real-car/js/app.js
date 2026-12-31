@@ -480,6 +480,7 @@ RC.app = (function () {
     if (RC.blast) RC.blast.reset();
     RC.tankDrive.reset();
     RC.armyResponse.reset();
+    RC.models.bank.reset();
     RC.flight.reset();
     if (RC.minimap3d) RC.minimap3d.collapse();
     holdScene = false;
@@ -627,6 +628,7 @@ RC.app = (function () {
       RC.car.update(dt, onFoot || RC.vehicleEntry.active ? { steer: 0, throttle: 0, brake: 0 } : input);
       if (state === 'dead') return;
       if (!onFoot) RC.camera.update(dt, RC.car.state);
+      RC.models.bank.update(dt);
       RC.tankDrive.update(dt);
       if (RC.melee) RC.melee.restore();
       if (RC.arrest.unpose) RC.arrest.unpose();
