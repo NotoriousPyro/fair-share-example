@@ -1281,6 +1281,7 @@ RC.hud = (function () {
       var pauseKeys = RC.data.inputMap.keys.pause;
       if (pauseKeys.indexOf(event.code) === -1 || event.repeat) return;
       var state = RC.app.getState();
+      if (event.code === 'Escape' && state === 'play' && RC.camera.freesMouse()) return;
       if (state === 'play' || state === 'intro' || state === 'pause') {
         event.preventDefault();
         togglePause();
