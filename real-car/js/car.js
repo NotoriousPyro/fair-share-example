@@ -166,6 +166,8 @@ RC.car = (function () {
   var SLIP_MAX = 1.5;               /* cap on the reported slip ratio */
   var CAR_RADIUS = 1.05;            /* collision circle radius, m */
   var CAR_AXLE = 1.25;              /* circle offset from center along heading, m */
+  var BODY_HALF_W = 1.0;            /* outline of the car against porch posts, m */
+  var BODY_HALF_L = 2.25;
   var SUBSTEP_MAX_DIST = 0.6;       /* m, longest single movement step in update:
                                        under CAR_RADIUS, so no step can carry a
                                        collision circle past a footprint between
@@ -359,6 +361,13 @@ RC.car = (function () {
     tree_round: 1, tree_conifer: 1, tree_fruit: 1
   };
 
+  /* What stands on the porch of a home, in front of the wall, as boxes in
+     the frame of the house: [middle x, from the front wall, half x, half z].
+     The bungalow: a post, a railing and a post on each side of the steps. */
+  var PORCHES = {
+    bungalow: [[-3.6, 1.65, 1.87, 0.37], [3.6, 1.65, 1.87, 0.37]]
+  };
+
   function buildObstacles() {
     var scene = root && root.parent;
     var world = scene && scene.getObjectByName ? scene.getObjectByName('world') : null;
@@ -423,13 +432,24 @@ RC.car = (function () {
       o.getWorldQuaternion(wq);
       we.setFromQuaternion(wq, 'YXZ');
       var rot = we.y;
-      obstacles.push({
-        x: wp.x, z: wp.z,
-        cos: Math.cos(rot), sin: Math.sin(rot),
-        hx: hx, hz: hz,
-        bound: Math.sqrt(hx * hx + hz * hz) + CAR_AXLE + CAR_RADIUS + 1,
-        obj: o
-      });
+      function solid(x, z, hx, hz, obj) {
+        obstacles.push({
+          x: x, z: z,
+          cos: Math.cos(rot), sin: Math.sin(rot),
+          hx: hx, hz: hz,
+          bound: Math.sqrt(hx * hx + hz * hz) + CAR_AXLE + CAR_RADIUS + 1,
+          obj: obj,
+          porch: !obj
+        });
+      }
+      solid(wp.x, wp.z, hx, hz, o);
+      if (o.name === 'home' && PORCHES[o.userData.kind]) {
+        PORCHES[o.userData.kind].forEach(function (b) {
+          var at = o.localToWorld(new THREE.Vector3(b[0], 0, o.userData.plan.front.z + b[1]));
+          /* no obj: a hit here leaves no mark on the wall behind */
+          solid(at.x, at.z, b[2], b[3], null);
+        });
+      }
     });
   }
 
@@ -724,6 +744,38 @@ RC.car = (function () {
     };
   }
 
+  /* The outline of the whole car vs one oriented footprint, for things as
+     narrow as a porch post: they fit between the two circles and past
+     the round ends, where the corners of the car are. Same answer as
+     circleHit, plus the point (cx, cz) on the car's middle line that is
+     nearest to the hit. */
+  function bodyHit(o, sinH, cosH) {
+    var dx = state.pos.x - o.x, dz = state.pos.z - o.z;
+    if (dx * dx + dz * dz > o.bound * o.bound) return null;
+    /* sideways and lengthways: of the footprint, then of the car */
+    var axes = [[o.cos, -o.sin], [o.sin, o.cos], [cosH, -sinH], [sinH, cosH]];
+    var best = null;
+    for (var i = 0; i < 4; i++) {
+      var ax = axes[i][0], az = axes[i][1];
+      var gap = dx * ax + dz * az;
+      var pen = o.hx * Math.abs(ax * o.cos - az * o.sin) +
+        o.hz * Math.abs(ax * o.sin + az * o.cos) +
+        BODY_HALF_W * Math.abs(ax * cosH - az * sinH) +
+        BODY_HALF_L * Math.abs(ax * sinH + az * cosH) - Math.abs(gap);
+      if (pen <= 0) return null;
+      if (!best || pen < best.pen) {
+        best = { pen: pen, nx: gap < 0 ? -ax : ax, nz: gap < 0 ? -az : az };
+      }
+    }
+    var qx = clamp(dx * o.cos - dz * o.sin, -o.hx, o.hx);
+    var qz = clamp(dx * o.sin + dz * o.cos, -o.hz, o.hz);
+    var along = clamp((qx * o.cos + qz * o.sin - dx) * sinH +
+      (qz * o.cos - qx * o.sin - dz) * cosH, -CAR_AXLE, CAR_AXLE);
+    best.cx = state.pos.x + sinH * along;
+    best.cz = state.pos.z + cosH * along;
+    return best;
+  }
+
   /* Traffic lights are one instanced mesh. World.js refills it for each
      picture, always with every post within 60 m of the camera, so the
      posts near the car are read from it as they stand. */
@@ -921,10 +973,18 @@ RC.car = (function () {
        brakes for that place, so nothing may push it out. */
     var ps = RC.player && RC.player.state;
     var props = (ps && ps.mode === 'driving' && RC.player.props) || [];
+    for (var b = 0; b < obstacles.length; b++) {
+      var body = obstacles[b].porch && bodyHit(obstacles[b], sinH, cosH);
+      if (body && body.pen > bestPen) {
+        bestPen = body.pen; bnx = body.nx; bnz = body.nz;
+        bestCx = body.cx; bestCz = body.cz;
+      }
+    }
     for (var c = -1; c <= 1; c += 2) {
       var cxp = state.pos.x - sinH * CAR_AXLE * c;
       var czp = state.pos.z - cosH * CAR_AXLE * c;
       for (var i = 0; i < obstacles.length; i++) {
+        if (obstacles[i].porch) continue;   /* done above */
         var hit = circleHit(cxp, czp, obstacles[i]);
         if (hit && hit.pen > bestPen) {
           bestPen = hit.pen; bnx = hit.nx; bnz = hit.nz; bestVeh = null;
@@ -1089,7 +1149,8 @@ RC.car = (function () {
         damageHealth(drivenRoot(), dmg);
         if (bestVeh && bestVeh.mesh) damageHealth(bestVeh.mesh, dmg);
       }
-      crashVisuals(impact, bnx, bnz, bestPen, bestCx, bestCz, bestVeh, bestObj);
+      crashVisuals(impact, bnx, bnz, bestPen, bestCx, bestCz, bestVeh, bestObj,
+        rearRam ? -relativeVn : null);
     }
     if (report && RC.audio && typeof RC.audio.crash === 'function') {
       RC.audio.crash(clamp(impact / CRASH_FULL_IMPACT, 0.12, 1));
@@ -1579,7 +1640,7 @@ RC.car = (function () {
   /* Hides the wheel nearest the contact and sends a clone tumbling.
      Works on the player's sedan and on a rammed traffic car (their
      models expose the same wheel pivots). */
-  function detachWheel(carX, carZ, nx, nz, impact, veh) {
+  function detachWheel(carX, carZ, nx, nz, impact, veh, rearHit) {
     if (!partModels || !partModels.wheel) return;
     var list = null, lostMax = 0;
     if (veh && veh.mesh && veh.mesh.userData && veh.mesh.userData.wheels) {
@@ -1606,7 +1667,9 @@ RC.car = (function () {
       var d = (wp.x - carX) * (wp.x - carX) + (wp.z - carZ) * (wp.z - carZ);
       if (d < bestD) { bestD = d; best = i; bx = wp.x; bz = wp.z; }
     }
-    if (best < 0) return;
+    /* A bumper hit should not throw a wheel clear across the boot.
+       Only a rear corner crushed into the wheel can dislodge it. */
+    if (best < 0 || (rearHit && bestD > 0.65 * 0.65)) return;
     list[best].getWorldPosition(wp);
     var car = list === wheels ? root : veh.mesh;
     dents = dents.filter(function (d) {
@@ -1860,7 +1923,7 @@ RC.car = (function () {
      masonry mark on a building, a panel loose or off the own car, a wheel
      off in a hard hit. Light bumps
      below the thresholds leave nothing. */
-  function crashVisuals(impact, nx, nz, pen, cx, cz, veh, obj) {
+  function crashVisuals(impact, nx, nz, pen, cx, cz, veh, obj, rearSpeed) {
     if (!decalGeo && !partModels) return;
     damagePanels(nx, nz, impact, cx, cz);
     var seed = Math.round(Math.abs(cx * 31 + cz * 17 + impact * 13) * 100);
@@ -1887,11 +1950,23 @@ RC.car = (function () {
             nose ? 0.16 : 0.9, seed, 'crashDent');
         }
       }
-      if (veh && veh.mesh) {
-        var h2 = surfacePoint(cx + nx * 3 - nz * 0.5, 0.55, cz + nz * 3 + nx * 0.5, -nx, -nz, veh.mesh);
+      if (veh && veh.mesh && (rearSpeed == null || rearSpeed >= DENT_IMPACT)) {
+        /* A rear contact follows the collision normal through the axle
+           circle centre. The old half-metre plate offset missed corners. */
+        var offset = rearSpeed == null ? 0.5 : 0;
+        var ox = cx + nx * 3 - nz * offset, oz = cz + nz * 3 + nx * offset;
+        var h2 = surfacePoint(ox, 0.55, oz, -nx, -nz, veh.mesh);
+        var size = 0.9;
+        if (h2 && rearSpeed != null && RC.traffic.dentRear) {
+          var severity = clamp((rearSpeed - DENT_IMPACT) / 16, 0, 1);
+          RC.traffic.dentRear(veh, h2, severity);
+          h2 = surfacePoint(ox, 0.55, oz, -nx, -nz, veh.mesh);
+          size = 0.35 + severity * 0.42;
+        }
         if (h2 && !nearMissingWheel(veh.mesh, h2)) {
-          addDecal(dents, DENT_MAX, dentMats, veh.mesh,
-            h2.x + h2.nx * 0.02, h2.y, h2.z + h2.nz * 0.02, h2.nx, h2.ny, h2.nz, 0.9, seed + 1, 'crashDent');
+          var marks = veh.mesh.children.filter(function (o) { return o.name === 'crashDent'; });
+          addDecal(marks, DENT_MAX, dentMats, veh.mesh,
+            h2.x + h2.nx * 0.02, h2.y, h2.z + h2.nz * 0.02, h2.nx, h2.ny, h2.nz, size, seed + 1, 'crashDent');
         }
       }
     }
@@ -1904,8 +1979,9 @@ RC.car = (function () {
           h3.x, h3.y, h3.z, h3.nx, h3.ny, h3.nz, h3.w, seed, 'wallMark', h3.w / 2);
       }
     }
-    if (impact >= DETACH_IMPACT) {
-      detachWheel(cx - nx * CAR_RADIUS, cz - nz * CAR_RADIUS, nx, nz, impact, veh);
+    var wheelImpact = rearSpeed == null ? impact : rearSpeed;
+    if (wheelImpact >= DETACH_IMPACT) {
+      detachWheel(cx - nx * CAR_RADIUS, cz - nz * CAR_RADIUS, nx, nz, wheelImpact, veh, rearSpeed != null);
     }
   }
 
@@ -1916,6 +1992,15 @@ RC.car = (function () {
       while (o && o !== car) o = o.parent;
       return !!o;
     }
+    car.children.slice().forEach(function (o) {
+      if (o.name === 'crashDent') car.remove(o);
+    });
+    car.traverse(function (o) {
+      if (!o.damageBase) return;
+      o.geometry.dispose();
+      o.geometry = o.damageBase;
+      delete o.damageBase;
+    });
     dents = dents.filter(function (d) {
       if (!ofCar(d)) return true;
       d.parent.remove(d);
@@ -1976,15 +2061,7 @@ RC.car = (function () {
       (sedan.userData.headlightSpots || []).forEach(function (spot) {
         lightsRig.attach(spot);
         lightsRig.attach(spot.target);
-        /* Low beams, not high: pull the aim in from 18 m to 6 m ahead.
-           The cone's upper edge then climbs only ~0.05 m per metre and
-           stays below the signal heads hanging over the road (lenses at
-           3.8-5.3 m) out to the 45 m cutoff. Aimed at 18 m it climbs
-           ~0.12 m per metre and washes the lower lenses and housing
-           cream at 35-45 m, so a dark lens reads as lit and green reads
-           white. */
-        spot.target.position.y = 0;
-        spot.target.position.z = spot.position.z - 6;
+        shapeLowBeam(spot);
       });
       if (sedan.userData.headlightPool) {
         lightsRig.attach(sedan.userData.headlightPool);
@@ -2024,6 +2101,46 @@ RC.car = (function () {
     if (!root) return;
     root.position.copy(state.pos);
     root.rotation.y = state.heading;
+  }
+
+  /* The low beam of the driven car, painted in metres on the road: it
+     widens and fades with the distance and has no edge. Nothing shines
+     above the lamps, so the signal heads over the road stay dark and a
+     dark lens never reads as lit. */
+  var BEAM_ANGLE = 0.55;            /* rad, half its width */
+  var BEAM_FADE = 34;               /* m over which it fades to a third */
+  function shapeLowBeam(spot) {
+    var h = spot.position.y, tan = Math.tan(BEAM_ANGLE);
+    var W = 256, H = 512;
+    var canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    var g = canvas.getContext('2d');
+    var img = g.createImageData(W, H);
+    for (var py = 0; py < H; py++) {
+      var down = ((py + 0.5) / H * 2 - 1) * tan;
+      var z = down > 0 ? h / down : Infinity;   /* where this row meets the road */
+      for (var px = 0; px < W; px++) {
+        var across = ((px + 0.5) / W * 2 - 1) * tan * z / (1.3 + 0.13 * z);
+        var lit = down > 0 ?
+          Math.exp(-z / BEAM_FADE - across * across) * Math.min(1, z / 7) : 0;
+        var at = (py * W + px) * 4;
+        img.data[at] = img.data[at + 1] = img.data[at + 2] = 255 * Math.pow(lit, 1 / 2.2);
+        img.data[at + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    spot.map = new THREE.CanvasTexture(canvas);
+    spot.map.colorSpace = THREE.SRGBColorSpace;
+    spot.map.generateMipmaps = false;
+    spot.map.minFilter = THREE.LinearFilter;
+    spot.angle = BEAM_ANGLE;
+    spot.distance = 130;
+    /* Even all the way, and nothing past the distance: the picture alone
+       fades the beam. The renderer keeps the limit only with a decay above
+       zero; without it everything farther off would glow. */
+    spot.decay = 0.01;
+    spot.target.position.set(spot.position.x, h, spot.position.z - 18);
   }
 
   /* Mirror root's position and heading onto the lights rig, so the

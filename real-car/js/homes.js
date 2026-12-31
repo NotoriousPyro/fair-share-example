@@ -20,7 +20,7 @@
  * The house stays standing while he is inside: its walls and panes face
  * outward only, so from a room one sees the street through the windows. The
  * furnished inside (models/interiors.js) is prepared on approach and
- * kept. player.js asks all of this; what he may take is up to RC.loot. */
+ * kept. player.js asks all of this and burglary.js lets him take things. */
 window.RC = window.RC || {};
 RC.homes = (function () {
   'use strict';

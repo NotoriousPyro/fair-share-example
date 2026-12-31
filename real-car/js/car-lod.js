@@ -168,6 +168,7 @@ RC.carLod = (function () {
   /* The color the packed body renders with: its footprint texel
    * average times the material color (the tint, for painted cars). */
   function bodyColor(group) {
+    if (group.userData.paint) return group.userData.paint;   /* built in code */
     var best = largestTextured(group);
     if (!best) return null;
     var avg = footAverage(best);
@@ -517,7 +518,7 @@ RC.carLod = (function () {
     if (!veh) return;
     var parts = [];
     entry.full.traverse(function (o) {
-      if (!o.isMesh || !NEAR_PART_NAME.test(o.name || '')) return;
+      if (!o.isMesh || o.damageBase || !NEAR_PART_NAME.test(o.name || '')) return;
       parts.push({ mesh: o, key: nearPartKey(o), mat: o.material,
         mapAtReg: o.material ? o.material.map : null, geo: null,
         visible: o.visible, batched: true });
@@ -579,7 +580,7 @@ RC.carLod = (function () {
           p = e.nearParts[j];
           if (!p.batched) continue;
           mat = p.mesh.material;
-          if (mat !== p.mat) { unbatchNearPart(p); continue; }  /* burnt-out car */
+          if (p.mesh.damageBase || mat !== p.mat) { unbatchNearPart(p); continue; }
           if (mat && mat.map !== p.mapAtReg) {
             /* the inpainted colormap arrived after enrolment: re-key */
             p.mapAtReg = mat.map;
@@ -600,8 +601,8 @@ RC.carLod = (function () {
           b.mesh.setMatrixAt(b.mesh.count++, p.mesh.matrixWorld);
           p.mesh.visible = false;
           b.shown = true;
-          /* mirror the car's own brake response onto the shared batch */
-          if (p.mesh.name === 'body-paint') b.mesh.material.emissiveIntensity = mat.emissiveIntensity;
+          /* mirror the car's own lamps onto the shared batch */
+          if (mat.emissive) b.mesh.material.emissiveIntensity = mat.emissiveIntensity;
         }
       }
     }
@@ -690,6 +691,7 @@ RC.carLod = (function () {
       }
     }
     addSirenLamps(entry.group, full, mesh);
+    if (RC.emergency && RC.emergency.addTwinLights) RC.emergency.addTwinLights(entry.group, mesh);
     entry.full = full;
     entry.twin = mesh;
     entry.far = false;

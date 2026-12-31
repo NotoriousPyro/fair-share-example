@@ -66,6 +66,7 @@ RC.hud = (function () {
   var coarseQuery = null;
   var arcCache = null;
   var shopMsgEl = null;
+  var lootEl = null, lootValueEl = null;
   var handbrakeLabelEl = null;
   var lastOnFoot = false;
   var lastCockpit = false;
@@ -372,7 +373,8 @@ RC.hud = (function () {
         var gap = colLeft - mapRight;
         var wide = dash.offsetWidth;
         var fit = gap > 16 && wide > gap - 8 ? (gap - 8) / wide : 1;
-        dash.style.top = '24px';
+        /* level with the map, so that all four rows end above the stars */
+        dash.style.top = '4px';
         dash.style.bottom = 'auto';
         dash.style.left = mid + 'px';
         dash.style.transform = 'translateX(-50%)' +
@@ -497,6 +499,12 @@ RC.hud = (function () {
     moneyValueEl.id = 'cash-value';
     moneyBox.appendChild(moneyValueEl);
     readout.appendChild(moneyBox);
+    lootEl = el('div', 'gear-box');
+    lootEl.style.display = 'none';
+    lootEl.appendChild(el('span', 'gear-label', 'Loot'));
+    lootValueEl = el('span', 'gear', '');
+    lootEl.appendChild(lootValueEl);
+    readout.appendChild(lootEl);
     dash.appendChild(readout);
   }
 
@@ -549,6 +557,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Aim', 'Aim button (tap), on foot'));
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
     phoneSection.appendChild(controlRow('Buy ammo', 'Buy button in shop range'));
+    phoneSection.appendChild(controlRow('Steal', 'Take button, inside a house'));
     scroll.appendChild(phoneSection);
 
     computerSection = el('section', 'controls-section');
@@ -566,6 +575,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));
     computerSection.appendChild(controlRow('Reload', 'R'));
     computerSection.appendChild(controlRow('Buy ammo', 'E, in shop range'));
+    computerSection.appendChild(controlRow('Steal', 'E, inside a house'));
     computerSection.appendChild(el('p', 'help', 'Look around works in chase view and recenters after release.'));
     scroll.appendChild(computerSection);
 
@@ -1407,6 +1417,7 @@ RC.hud = (function () {
     updateObjective();
     updateAmmo();
     updateMoney();
+    updateLoot(onFoot);
     if (RC.minimap3d && RC.minimap3d.active()) RC.minimap3d.update(carState, false);
     else drawMinimap(carState, false);
   }
@@ -1453,6 +1464,14 @@ RC.hud = (function () {
       lastMoney = text;
       moneyValueEl.textContent = text;
     }
+  }
+
+  /* What the stolen things he carries are worth. On foot only: there the
+     speed and gear rows are away and leave the room for it. */
+  function updateLoot(onFoot) {
+    var worth = onFoot && RC.loot ? RC.loot.totalValue() : 0;
+    lootEl.style.display = worth ? '' : 'none';
+    if (worth && lootValueEl.textContent !== '$' + worth) lootValueEl.textContent = '$' + worth;
   }
 
   /* Action buttons (phone layout only): RELOAD and BUY AMMO drive the same
@@ -1694,14 +1713,16 @@ RC.hud = (function () {
     /* ...and sells the stolen goods at the cash and carry (fence-shop.js) */
     var fence = RC.fenceShop && typeof RC.fenceShop.hint === 'function' ?
       RC.fenceShop.hint() : null;
+    /* ...and takes the valuable in reach inside a house (burglary.js) */
+    var take = RC.burglary ? RC.burglary.hint() : null;
     if (buyBtn) {
-      var showBuy = phone && (inRange || !!dealer || !!garage || !!fence);
+      var showBuy = phone && (inRange || !!dealer || !!garage || !!fence || !!take);
       buyBtn.style.display = showBuy ? '' : 'none';
       if (showBuy) {
         var label = buyBtn.querySelector('.pedal-label');
         if (label) {
           label.textContent = inRange ? 'Buy $' + buyAmmoPrice :
-            (dealer ? 'Buy $' + dealer.price : (garage ? 'Garage' : 'Sell all'));
+            (dealer ? 'Buy $' + dealer.price : (garage ? 'Garage' : (fence ? 'Sell all' : 'Take')));
         }
         if (!inRange) {
           var extra = dealer || garage || fence;
@@ -1797,6 +1818,7 @@ RC.hud = (function () {
     update: update,
     setStars: setStars,
     setObjective: setObjective,
+    flash: flashShopMsg,   /* a short message in the middle of the screen */
     show: show,
     setMuted: setMuted,
     togglePause: togglePause,

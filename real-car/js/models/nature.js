@@ -15,6 +15,9 @@
  * fence(0) and treeline(0) select defaults 8 and 20, not empty geometry.
  * yardBall uses a canvas texture when document exists, else plain white.
  *
+ * With trees.js loaded, tree and treeline use its position-seeded models
+ * and shared foliage texture. The standalone fallback is described below.
+ *
  * tree(variant, x, z) — optional position seeds a deterministic per-instance
  * jitter (scale 0.92..1.08, crown spin/lean/drift, muted green shade); with
  * no position a per-call counter seeds it instead, so the fixed placement
@@ -442,6 +445,8 @@
    * returned object) works exactly as with a plain group. Scale stays on
    * the outer object; the jitter lives on each level's inner crown. */
   function tree(variant, x, z) {
+    /* Keep the standalone fallback for pages loading nature.js alone. */
+    if (RC.models.trees) return RC.models.trees.tree(variant, x, z);
     var variantIndex = variantOf(variant);
     var seed = treeSeed(x, z);
     var names = ['tree_round', 'tree_conifer', 'tree_fruit'];

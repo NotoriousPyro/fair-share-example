@@ -118,6 +118,7 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   white-space: nowrap;
 }
 .dealership-msg { z-index: 11; }
+.burglary-msg { top: 70%; z-index: 11; white-space: pre; text-align: center; line-height: 1.4; }
 .dealership-choice {
   position: absolute;
   z-index: 11;
@@ -606,6 +607,23 @@ body.on-foot .speedo,
 body.on-foot .speed-box,
 body.on-foot .gear-main { display: none; }
 body.on-foot #btn-horn { display: none; }
+/* Upright phones: ammo, cash and loot fit between Fire and the stick. */
+@media (max-width: 760px) and (min-height: 501px) {
+  body.on-foot .readout { gap: 1px; }
+  body.on-foot .gear { font-size: 14px; line-height: 1.15; }
+  /* What he can take: right of Fire and the ammo, above Aim. */
+  .burglary-msg {
+    left: 94px;
+    right: 8px;
+    top: auto;
+    bottom: 33%;
+    transform: none;
+    width: fit-content;
+    margin-inline: auto;
+    padding: 8px 12px;
+    white-space: pre-line;
+  }
+}
 
 /* On foot the car pedals disappear and one movement stick takes over
    (hud.js builds it from the inputMap walkStick zone and drives the

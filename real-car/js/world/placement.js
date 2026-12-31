@@ -121,7 +121,7 @@ RC.worldParts.placement = function (W) {
       if (p.model === 'nature.tree' && treeOnPaved(p.x, p.z)) continue;
       var obj;
       if (p.model === 'nature.fence') obj = fn(p.variant);       /* variant = length */
-      else if (p.model === 'nature.tree') obj = fn(p.variant);
+      else if (p.model === 'nature.tree') obj = fn(p.variant, p.x, p.z);
       else if (p.model === 'buildings.house') obj = fn(p.variant, p.height);
       else if (p.model === 'buildings.home') obj = fn(p.variant, p.paint);
       else obj = fn();
@@ -360,6 +360,50 @@ RC.worldParts.placement = function (W) {
     return t;
   }
 
+  /* The first right from the park. Work in door coordinates: +Z runs
+     from the threshold to the pavement, +X across the front garden. */
+  function frontGarden(house, x, z, distance) {
+    var cottage = house.x === -472.5 && house.z === -226.5;
+    var opposite = house.x === -428.5 && house.z === -225.5;
+    var corner = house.x === -374.5 && house.z === -226.5;
+    var south = house.x === -371.5 && house.z === -175.5;
+    if (!cottage && !opposite && !corner && !south) return false;
+
+    var garden = new THREE.Group();
+    garden.name = 'front-garden';
+    garden.position.set(x, 0, z);
+    garden.rotation.y = house.rotY;
+    /* The door origin includes 12 cm beyond the wall. Start beneath
+       the cottage's outer step or the ordinary house's threshold. */
+    var start = cottage ? 1.86 : -0.12;
+    var path = RC.models.gardenPath(distance - start, { rise: 0.15, seed: Math.round(-x) });
+    path.position.z = (distance + start) / 2;
+    garden.add(path);
+
+    function hedge(length, variant, across, along, turn) {
+      var run = RC.models.gardenHedge.hedge(length, variant);
+      run.position.set(across, 0, along);
+      run.rotation.y = turn;
+      garden.add(run);
+    }
+    var front = distance - 1.4;
+    if (cottage || south) {
+      var fence = RC.models.gardenFence.picket(16, { at: 0, width: 2 });
+      fence.rotation.y = -Math.PI / 2;
+      fence.position.z = front;
+      garden.add(fence);
+    } else {
+      hedge(7, 0, -4.6, front, 0);
+      hedge(7, 1, 4.6, front, 0);
+    }
+    /* A short return faces the cross street, clear of the corner. */
+    var side = opposite || south ? -1 : 1;
+    hedge(10, 2, side * 7.8, front - 5, Math.PI / 2);
+    W.root.add(garden);
+    cullables.push({ obj: garden, x: x, z: z, reach: distance + 2 });
+    return true;
+  }
+
   function buildGuardedExtras() {
     if (!RC.models) return;
     var M = RC.models;
@@ -480,6 +524,7 @@ RC.worldParts.placement = function (W) {
           if (bestT < 0 || bestT > 45) continue;
           var vis = bestT - widthOf(bestCls) / 2 - 3;  /* stop at the 3 m sidewalk */
           if (vis < 3) continue;
+          if (frontGarden(hs, ox, oz, vis)) continue;
           var pathL = vis + 1 + 2.5;                /* road tuck 1 m + door tuck 2.5 m */
           if (pathL <= 4) continue;
           var midD = (vis - 1.5) / 2;
