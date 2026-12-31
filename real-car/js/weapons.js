@@ -1437,6 +1437,7 @@ RC.weapons = (function () {
   }
 
   function startReload() {
+    if (state.dropped) return false;
     var d = ammoData() || {};
     if (!ammo || ammo.reloading) return false;
     var size = typeof d.magSize === 'number' ? d.magSize : 12;
@@ -1786,6 +1787,8 @@ RC.weapons = (function () {
   function fire(x, y) {
     if (!state.equipped || combat.unarmed || !canAct()) return { fired: false, reason: 'not-equipped' };
     if (cardUp()) return { fired: false, reason: 'card-up' };
+    /* it lies on the road: nothing to shoot with from a car either */
+    if (state.dropped && !combat.heavy) return { fired: false, reason: 'dropped' };
     if (RC.player && RC.player.down) return { fired: false, reason: 'down' };
     if (combat.heavy) return launch(x, y);
     var t = nowMs();

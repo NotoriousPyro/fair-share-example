@@ -1146,6 +1146,17 @@ RC.arrest = (function () {
     }
   }
 
+  /* How long he has done nothing, and how long of that as somebody who is
+     giving up: the second is what brings the gun down. */
+  function waitOut(r, done, speed, dt) {
+    r.idle = done || speed >= 1.2 || r.clock - r.fought < FIGHTS ? 0 : r.idle + dt;
+    /* a reload or a look at another window is no surrender */
+    r.quiet = r.idle && r.choice === 'comply' && r.foot && document.hasFocus() &&
+      !RC.weapons.ammoState().reloading ? (r.quiet || 0) + dt : 0;
+  }
+
+  function givingUp(r) { return r.quiet >= DROP_WAIT; }
+
   function pistolOut() {
     var w = RC.weapons.state;
     return w.equipped && !w.dropped && !RC.combatInput.unarmed && !RC.combatInput.heavy;
@@ -1313,10 +1324,7 @@ RC.arrest = (function () {
     var speed = Math.abs(ps.speed);
     r.fled = speed > (r.foot ? RUN_OFF : DRIVE_OFF) ? r.fled + dt : 0;
     /* stopped and left alone long enough, he is giving up */
-    r.idle = done || speed >= 1.2 || r.clock - r.fought < FIGHTS ? 0 : r.idle + dt;
-    /* a reload or a look at another window is no surrender */
-    r.quiet = r.idle && r.choice === 'comply' && r.foot && document.hasFocus() &&
-      !RC.weapons.ammoState().reloading ? (r.quiet || 0) + dt : 0;
+    waitOut(r, done, speed, dt);
     if (r.idle >= IDLE && r.choice !== 'comply') {
       r.choice = 'comply';
       r.escape = 0;
@@ -1501,6 +1509,7 @@ RC.arrest = (function () {
 
   return { warmUp: warmUp, start: start, unpose: unpose, update: update, clear: clear, leave: leave,
     officerOf: officerOf,
+    waitOut: waitOut, givingUp: givingUp,
     /* In his hands, giving up or being cuffed, on foot: the gun is out of
        use. weapons.js and player.js both go by this. */
     get disarmed() {
@@ -1512,7 +1521,7 @@ RC.arrest = (function () {
       return !!run && (!!run.hold || run.phase === 'grab' || run.phase === 'cuffs');
     },
     get surrendering() {
-      return !!run && run.foot && !run.hold && run.quiet >= DROP_WAIT &&
+      return !!run && run.foot && !run.hold && givingUp(run) &&
         /^(walk|order|grab)$/.test(run.phase);
     },
     get source() { return run ? run.source : null; },
