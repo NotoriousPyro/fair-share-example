@@ -90,8 +90,11 @@ RC.vehicleBreach = (function () {
       (home.inside.userData.pieces || []).forEach(function (p) {
         p.colliders.forEach(function (c) { loose.add(c); });
       });
-      out = out.concat(home.inside.userData.colliders.filter(function (c) { return !loose.has(c); }),
-        home.jambs);
+      /* walls, stairs and the fireplace stand; what is low gives way */
+      var tall = home.inside.userData.height - 0.1;
+      out = out.concat(home.inside.userData.colliders.filter(function (c) {
+        return !loose.has(c) && (c.stairs || c.solid || c.top >= tall);
+      }), home.jambs);
     }
     var down = RC.buildingDamage.openings(shell);
     return cut(out, (list || []).concat(down ? down.holes : []));

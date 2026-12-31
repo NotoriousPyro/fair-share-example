@@ -30,6 +30,17 @@ RC.furnitureImpact = (function () {
     dresser: { mass: 55, holds: 500, debris: 'timber' },
     shelf: { mass: 30, holds: 360, debris: 'timber' },
     entry: { mass: 20, holds: 320, debris: 'timber' },
+    bed: { mass: 70, holds: 1500, debris: 'timber' },
+    nightstand: { mass: 18, holds: 250, debris: 'timber' },
+    wardrobe: { mass: 75, holds: 700, debris: 'timber' },
+    desk: { mass: 35, holds: 400, debris: 'timber' },
+    officeChair: { mass: 12, holds: 250, debris: 'timber' },
+    kitchen: { mass: 130, holds: 1800, debris: 'timber' },
+    island: { mass: 80, holds: 1200, debris: 'timber' },
+    toilet: { mass: 30, holds: 300, debris: 'masonry' },
+    vanity: { mass: 40, holds: 400, debris: 'timber' },
+    tub: { mass: 90, holds: 2500, debris: 'masonry' },
+    basket: { mass: 4, holds: 200, debris: 'timber' },
     plant: { mass: 9, holds: 250, debris: 'masonry' },
     floorLamp: { mass: 6, holds: 220, debris: 'glass' }
   };

@@ -1461,7 +1461,7 @@ RC.car = (function () {
       if (!best) break;
       state.contact = true;
       /* A timber wall the car can break costs what it holds, and no stop. */
-      if (wall.obj && RC.vehicleBreach) {
+      if (wall.obj && !wall.inner && RC.vehicleBreach) {
         var vx = -sn * state.speed + cs * latVel, vz = -cs * state.speed - sn * latVel;
         me.vx = vx;
         me.vz = vz;

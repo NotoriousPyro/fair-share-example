@@ -44,3 +44,13 @@ test('a tap, a brick house and a corner stop the car', () => {
   h.drive(3.8, 30);
   assert.ok(front(h.solids(), 3.85));
 });
+
+test('indoors the walls stop it, low things give way', () => {
+  const h = house('cottage');
+  const bed = { x0: -1, x1: 1, z0: 0, z1: 1.6, top: 0.5 };
+  const wall = { x0: -4, x1: 4, z0: -0.5, z1: -0.3, top: 2.6 };
+  h.RC.homes.list.push({ shell: h.shell, jambs: [], inside: { id: 1, userData: { height: 2.6, colliders: [bed, wall] } } });
+  h.drive(0, 30);
+  assert.ok(!h.solids().some(b => Math.abs(b.z - 0.8) < 0.1));
+  assert.ok(h.solids().some(b => Math.abs(b.z + 0.4) < 0.05));
+});
