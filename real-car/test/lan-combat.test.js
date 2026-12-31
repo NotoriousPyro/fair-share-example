@@ -95,6 +95,5 @@ test('no two LAN modules give different messages the same new name', () => {
       (seen[m[1]] = seen[m[1]] || []).push(file);
     }
   });
-  /* 'blow' was so before this: its own task */
-  assert.deepStrictEqual(Object.keys(seen).filter(k => seen[k].length > 1 && k !== 'blow'), []);
+  assert.deepStrictEqual(Object.keys(seen).filter(k => seen[k].length > 1), []);
 });
