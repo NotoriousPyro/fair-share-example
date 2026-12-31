@@ -405,7 +405,7 @@ RC.hud = (function () {
         Math.ceil(RC.data.tuning.car.maxSpeed * 3.6 / 20) * 20);
     }
     speedGauge = svgEl('svg', {
-      viewBox: '0 0 160 140',
+      viewBox: '-15 0 190 145',
       'class': 'speedo',
       role: 'img',
       'aria-label': 'Speedometer, 0 kilometers per hour'
@@ -437,15 +437,10 @@ RC.hud = (function () {
         y1: 90 - Math.cos(angle) * inner,
         x2: 80 + Math.sin(angle) * 58,
         y2: 90 - Math.cos(angle) * 58,
-        'class': 'speedo-tick'
+        'class': i % 2 ? 'speedo-tick' : 'speedo-tick major'
       }));
     }
-    /* Needle before labels: at a labelled speed the needle points
-       straight at a label, and drawing it on top obscured the label
-       text. Labels carry a dark stroke outline (paint-order: stroke)
-       so they stay readable over the needle. Label y-center is 90,
-       matching the needle pivot and tick origin — the old 93 sat the
-       labels ~4 degrees off the needle direction. */
+    /* Place numbers outside the arc so the needle never crosses them. */
     speedNeedle = svgEl('line', {
       x1: 80,
       y1: 90,
@@ -458,8 +453,8 @@ RC.hud = (function () {
     for (var lv = 0; lv <= gaugeMaxKmh; lv += majorKmh) {
       var langle = (-120 + (lv / gaugeMaxKmh) * 240) * Math.PI / 180;
       var label = svgEl('text', {
-        x: 80 + Math.sin(langle) * 39,
-        y: 90 - Math.cos(langle) * 39,
+        x: 80 + Math.sin(langle) * 77,
+        y: 90 - Math.cos(langle) * 77,
         'class': 'speedo-text'
       });
       label.textContent = String(lv);

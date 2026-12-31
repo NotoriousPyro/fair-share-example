@@ -119,7 +119,8 @@ RC.worldParts.placement = function (W) {
         (x > 100 && Math.abs(z + 200) < 27) || (x < 100 && Math.abs(z + 468) < 12))) ||
         (Math.abs(x - 250) < 9 && (Math.abs(z - 100) < 20 || Math.abs(z - 300) < 20)) ||
         (Math.abs(x + 150) < 9 && Math.abs(z - 300) < 20) ||
-        (Math.abs(x) < 20 && z > 397);
+        (Math.abs(x) < 20 && z > 397) ||
+        (!!M.serviceDrive && M.serviceDrive.covers(x, z, 0.5));
     }
 
     function nearGrove(x, z) {
@@ -578,6 +579,11 @@ RC.worldParts.placement = function (W) {
       drivewayZ(250, 66, 96);      /* B: z=100 road -> barn south face */
       drivewayZ(-150, 266, 296);   /* C: z=300 road -> barn south face */
       drivewayZ(250, 304, 444);    /* D: z=300 road -> barn north face */
+      /* paved drives to the forecourts of the businesses */
+      (RC.data.serviceDrives || []).forEach(function (row) {
+        var drive = RC.models.serviceDrive && RC.models.serviceDrive(row);
+        if (drive) W.root.add(drive);
+      });
       /* crop fields over the sec.8 field rects, rows along the long axis */
       decal(D.cropField, [100, 120], 170, -430, Math.PI / 2);  /* A 120x100 */
       decal(D.cropField, [100, 150], 215, -10, Math.PI / 2);    /* B 150x100 */

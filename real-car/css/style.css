@@ -43,9 +43,12 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 .speedo-arc-back { stroke: #263642; }
 .speedo-arc { stroke: #55c9f3; transition: stroke-dashoffset 80ms linear; }
 .speedo-tick { stroke: #91a2af; stroke-width: 1.5; }
+.speedo-tick.major { stroke: white; stroke-width: 3; }
 .speedo-text {
-  fill: #d5e0e8;
-  font-size: 9px;
+  fill: white;
+  font-size: 15px;
+  font-weight: 700;
+  dominant-baseline: central;
   text-anchor: middle;
   paint-order: stroke;
   stroke: rgba(4, 10, 16, 0.85);
@@ -387,6 +390,9 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 @media (max-width: 760px), (pointer: coarse) {
   .dash { left: 8px; bottom: calc(22% + 12px); gap: 6px; max-width: calc(100vw - 126px); }
   .speedo { width: 92px; height: 76px; }
+  @media (min-width: 720px) and (orientation: landscape) {
+    .speedo { width: 138px; height: 108px; }
+  }
   .readout { min-width: 58px; gap: 4px; }
   .speed { font-size: 24px; min-width: 44px; }
   .unit { font-size: 10px; }
