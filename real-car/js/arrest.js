@@ -6,6 +6,7 @@ RC.arrest = (function () {
   var scene, officer, rig, pistol, shadow, panel, caption, choices;
   var cruiserDoor, driverDoor, hit, burst, pool, edge, run;
   var ARM_REACH = 1.8;        /* m: arm's distance for the arrest attempt */
+  var WALK_GAP = 0.4;         /* m: how near a wall the officer walks */
 
   function ease(t) {
     t = Math.max(0, Math.min(1, t));
@@ -235,10 +236,27 @@ RC.arrest = (function () {
   }
 
   /* Walk around the stopping cars, including a cruiser facing across
-     the road. Connect clear segments between their padded corners. */
-  function approach(start, end, cruiser, target, heading, width, length) {
+     the road, and around the buildings. Connect clear segments between
+     their padded corners. Null when no way leads there. */
+  function approach(start, end, walls, cruiser, target, heading, width, length) {
     var points = [start, end];
     var cars = [];
+    /* Nearer to a wall than usual only where he starts or ends there. */
+    var houses = walls.filter(function (wall) { return wall.solid; }).map(function (wall) {
+      return { wall: wall, gap: Math.max(0, Math.min(WALK_GAP,
+        outside(wall, start) - 0.02, outside(wall, end) - 0.02)) };
+    });
+    houses.forEach(function (h) {
+      var place = h.wall.inverse.clone().invert();
+      [-1, 1].forEach(function (side) {
+        [-1, 1].forEach(function (dir) {
+          var corner = new THREE.Vector3(side * (h.wall.x + h.gap + 0.05), 0,
+            dir * (h.wall.z + h.gap + 0.05)).applyMatrix4(place);
+          corner.y = start.y;
+          points.push(corner);
+        });
+      });
+    });
     function car(center, yaw, w, l) {
       cars.push({ center: center, yaw: yaw, w: w, l: l });
       [-1, 1].forEach(function (side) {
@@ -247,10 +265,15 @@ RC.arrest = (function () {
         });
       });
     }
-    car(cruiser.position, cruiser.rotation.y, 1.16, 2.55);
-    car(target, heading, width + 0.18, length + 0.18);
+    if (cruiser) {
+      car(cruiser.position, cruiser.rotation.y, 1.16, 2.55);
+      car(target, heading, width + 0.18, length + 0.18);
+    }
     function clear(a, b) {
-      return cars.every(function (c) {
+      return houses.every(function (h) {
+        var from = a.clone().applyMatrix4(h.wall.inverse);
+        return enters(h.wall, from, b.clone().applyMatrix4(h.wall.inverse).sub(from), h.gap) === 1;
+      }) && cars.every(function (c) {
         var local = new THREE.Matrix4().makeRotationY(-c.yaw);
         var p = a.clone().sub(c.center).applyMatrix4(local);
         var q = b.clone().sub(c.center).applyMatrix4(local);
@@ -279,6 +302,8 @@ RC.arrest = (function () {
         }
       }
     }
+    /* Squeezed against a car, he brushes past it, but never through a wall. */
+    if (cost[1] === Infinity) return cruiser ? approach(start, end, walls) : null;
     var path = new THREE.CurvePath();
     var route = [end];
     for (var node = prev[1]; node; node = prev[node]) route.unshift(points[node]);
@@ -342,9 +367,32 @@ RC.arrest = (function () {
           o.userData.wheels !== undefined || o.name.indexOf('tree') === 0) return;
       var at = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
       if (Math.hypot(at.x - pos.x, at.z - pos.z) > Math.hypot(size.x, size.z) / 2 + 25) return;
-      walls.push({ x: size.x / 2, z: size.z / 2, inverse: o.matrixWorld.clone().invert() });
+      walls.push({ x: size.x / 2, z: size.z / 2, solid: !/^(hill-ridge|prop-plane)$/.test(o.name), inverse: o.matrixWorld.clone().invert() });
     });
     return walls;
+  }
+
+  /* How far a point is from the footprint; below 0 it is inside. */
+  function outside(wall, point) {
+    var p = point.clone().applyMatrix4(wall.inverse);
+    return Math.max(Math.abs(p.x) - wall.x, Math.abs(p.z) - wall.z);
+  }
+
+  /* Where a way, in the wall's own frame, comes within gap of the
+     footprint: 0 to 1, and 1 when it never does. */
+  function enters(wall, from, way, gap) {
+    var enter = 0, leave = 1;
+    ['x', 'z'].forEach(function (axis) {
+      var half = wall[axis] + gap;
+      if (Math.abs(way[axis]) < 1e-6) {
+        if (Math.abs(from[axis]) > half) leave = -1;
+        return;
+      }
+      var t1 = (-half - from[axis]) / way[axis], t2 = (half - from[axis]) / way[axis];
+      enter = Math.max(enter, Math.min(t1, t2));
+      leave = Math.min(leave, Math.max(t1, t2));
+    });
+    return enter < leave ? enter : 1;
   }
 
   /* How much of the way from a to b is free of walls, 0 to 1. The camera
@@ -360,19 +408,68 @@ RC.arrest = (function () {
         return Math.abs(way.x) < wall.x + WALL_GAP && Math.abs(way.z) < wall.z + WALL_GAP ?
           Math.min(free, 0.01) : free;
       }
-      var gap = Math.min(WALL_GAP, out * 0.8), enter = 0, leave = 1;
-      ['x', 'z'].forEach(function (axis) {
-        var half = wall[axis] + gap;
-        if (Math.abs(way[axis]) < 1e-6) {
-          if (Math.abs(from[axis]) > half) leave = -1;
-          return;
-        }
-        var t1 = (-half - from[axis]) / way[axis], t2 = (half - from[axis]) / way[axis];
-        enter = Math.max(enter, Math.min(t1, t2));
-        leave = Math.min(leave, Math.max(t1, t2));
-      });
-      return enter < leave ? Math.min(free, enter) : free;
+      return Math.min(free, enters(wall, from, way, Math.min(WALL_GAP, out * 0.8)));
     }, 1);
+  }
+
+  /* A place out of the walls, moved the shortest way to their outside. */
+  function outOfWalls(walls, point) {
+    walls.forEach(function (wall) {
+      if (!wall.solid || outside(wall, point) > 0.1) return;
+      var p = point.clone().applyMatrix4(wall.inverse);
+      var axis = Math.abs(p.x) - wall.x > Math.abs(p.z) - wall.z ? 'x' : 'z';
+      p[axis] = (p[axis] < 0 ? -1 : 1) * (wall[axis] + 0.1);
+      p.applyMatrix4(wall.inverse.clone().invert());
+      point.x = p.x;
+      point.z = p.z;
+    });
+    return point;
+  }
+
+  /* The way from a place to arm's reach of the player on foot, first to
+     the side turned away from his car: around the walls, and into a
+     building only through an opening. Null when nobody gets to him. */
+  function reach(from, subject, walls, cruiser) {
+    var car = RC.car.state, ps = RC.player.state;
+    var mesh = ps.car && ps.car.mesh;
+    var length = mesh && mesh.userData.size ? mesh.userData.size.z / 2 : 2.24;
+    var first = Math.atan2(subject.x - car.pos.x, subject.z - car.pos.z);
+    var around = walls.filter(function (wall) { return wall.solid && outside(wall, subject) > 0; });
+    var into = walls.filter(function (wall) { return wall.solid && outside(wall, subject) <= 0; });
+    var ends = [];
+    if (into.length) {
+      var inside = subject.clone().applyMatrix4(into[0].inverse), place = into[0].inverse.clone().invert();
+      ['x', 'z'].forEach(function (axis) {
+        [-1, 1].forEach(function (side) {
+          var door = inside.clone();
+          door[axis] = side * (into[0][axis] + WALK_GAP);
+          door.applyMatrix4(place).setY(from.y);
+          ends.push(door);
+        });
+      });
+      ends.sort(function (a, b) { return a.distanceTo(subject) - b.distanceTo(subject); });
+    } else {
+      [0, 1, -1, 2, -2, 3, -3, 4].forEach(function (turn) {
+        var angle = first + turn * Math.PI / 4;
+        ends.push(new THREE.Vector3(subject.x + Math.sin(angle) * (ARM_REACH - 0.35), from.y,
+          subject.z + Math.cos(angle) * (ARM_REACH - 0.35)));
+      });
+    }
+    for (var i = 0; i < ends.length; i++) {
+      var end = ends[i];
+      if (walls.some(function (wall) { return wall.solid && outside(wall, end) < 0.25; })) continue;
+      if (into.length ? RC.weapons.policeCover(end.clone().setY(end.y + 1.05),
+        subject.clone().setY(subject.y + 1.05), cruiser) : freeWay(around, subject, end) < 1) continue;
+      var path = approach(from, end, walls, cruiser, car.pos, car.heading, 0.92, length);
+      if (!path) continue;
+      if (into.length && end.distanceTo(subject) > ARM_REACH - 0.35) {
+        var near = end.clone().sub(subject).setY(0).setLength(ARM_REACH - 0.35).add(subject).setY(from.y);
+        path.add(new THREE.LineCurve3(end, near));
+        end = near;
+      }
+      return { path: path, end: end };
+    }
+    return null;
   }
 
   /* Where the camera stands, as [across, behind] of the scene's heading:
@@ -482,7 +579,6 @@ RC.arrest = (function () {
        active threat (police.js risk analysis) no arrest scene starts. */
     if (RC.police && typeof RC.police.threatActive === 'function' &&
         RC.police.threatActive()) return;
-    prepare();
     var ps = RC.player.state, car = RC.car.state;
     var foot = ps.mode === 'foot';
     var mesh = ps.car && ps.car.mesh;
@@ -491,9 +587,10 @@ RC.arrest = (function () {
     var heading = foot ? face(target, cruiser.position) : car.heading;
     var width = mesh && mesh.userData.size ? mesh.userData.size.x / 2 : 0.92;
     var h = cruiser.rotation.y;
-    var start = cruiser.position.clone().add(offset(h, -1.48, 0.19));
+    var walls = wallsNear(target);
+    var start = outOfWalls(walls, cruiser.position.clone().add(offset(h, -1.48, 0.19)));
     var end = foot ? target.clone().add(offset(heading, 0, -0.65)) :
-      target.clone().add(offset(heading, -width - 0.53, 0.43));
+      outOfWalls(walls, target.clone().add(offset(heading, -width - 0.53, 0.43)));
     /* Stop short of cover instead of walking around a hiding player. */
     var cover = foot && RC.weapons.policeCover(start.clone().setY(start.y + 1.05),
       target.clone().setY(target.y + 1.05), cruiser);
@@ -501,8 +598,13 @@ RC.arrest = (function () {
       heading = face(target, start);
       end.copy(start).addScaledVector(target.clone().sub(start).normalize(), Math.max(0, cover.distance - 1));
     }
-    var path = start.equals(end) ? new THREE.LineCurve3(start, end) : approach(start, end, cruiser, car.pos, car.heading,
-      foot ? 0.92 : width, mesh && mesh.userData.size ? mesh.userData.size.z / 2 : 2.24);
+    var length = mesh && mesh.userData.size ? mesh.userData.size.z / 2 : 2.24;
+    var path = start.equals(end) ? new THREE.LineCurve3(start, end) :
+      approach(start, end, walls, cruiser, car.pos, car.heading, foot ? 0.92 : width, length);
+    /* Nobody gets to a player shut in by walls: no scene, he stays wanted. */
+    if (foot && (!path || cover && !reach(end, target, walls, cruiser))) return;
+    if (!path) path = new THREE.LineCurve3(start, end);
+    prepare();
     var renderer = RC.core.renderer;
     var clipping = renderer.localClippingEnabled;
     renderer.localClippingEnabled = true;
@@ -513,7 +615,7 @@ RC.arrest = (function () {
     var side = offset(heading, 1, 0);
     run.cameraSide = foot && side.dot(car.pos.clone().sub(target)) < 0 ? 1 : -1;
     run.nearCar = !foot || car.pos.distanceTo(target) < 4;
-    run.walls = wallsNear(target);
+    run.walls = walls;
     if (!foot) {
       car.speed = 0;
       RC.car.setCockpitView(false);
@@ -623,23 +725,14 @@ RC.arrest = (function () {
       (r.choice === 'comply' ? 'orderOut.3' : 'pullOut.1'));
   }
 
-  /* No threat and stopped short: walk round the covering car to a
-     spot within arm's reach of the player, then take him there. */
+  /* No threat and stopped short: walk round the covering car or wall to
+     a spot within arm's reach of the player, then take him there. */
   function startFlank(r, subject) {
-    var car = RC.car.state;
-    var ps = RC.player.state;
-    var mesh = ps.car && ps.car.mesh;
-    var from = officer.position.clone();
-    var away = subject.clone().sub(car.pos).setY(0);
-    if (away.lengthSq() < 0.01) away.set(1, 0, 0);
-    away.normalize();
-    var end = subject.clone().addScaledVector(away, ARM_REACH - 0.35);
-    end.y = from.y;
-    var path = approach(from, end, r.cruiser, car.pos, car.heading,
-      0.92, mesh && mesh.userData.size ? mesh.userData.size.z / 2 : 2.24);
-    r.flankPath = path;
-    r.flankEnd = end;
-    beat('flank', Math.max(1.1, path.getLength() / 2.35), 'foot.2');
+    var way = reach(officer.position.clone(), subject, r.walls, r.cruiser);
+    if (!way) { RC.app.setState('play'); return; }
+    r.flankPath = way.path;
+    r.flankEnd = way.end;
+    beat('flank', Math.max(1.1, way.path.getLength() / 2.35), 'foot.2');
   }
 
   /* Return fire from cover: the officer shoots from where he stands
@@ -693,7 +786,10 @@ RC.arrest = (function () {
       (flanking ? r.flankPath : r.path).getPoint(t, pos);
     } else {
       var back = r.covered ? 0 : r.foot ? -retreat : 0.53 * pull + retreat;
-      pos.copy(r.end).add(offset(r.heading, 0, back));
+      var step = offset(r.heading, 0, back);
+      /* no step back into a wall behind him */
+      if (back) step.multiplyScalar(freeWay(r.walls, r.end, r.end.clone().add(step)));
+      pos.copy(r.end).add(step);
     }
     var faceTarget = (walking || flanking) && t < 0.96 ?
       (flanking ? r.flankPath : r.path).getPoint(t + 0.04) : subject;
@@ -732,7 +828,9 @@ RC.arrest = (function () {
     var moving = walking || flanking;
     var way = flanking ? r.flankPath : r.path;
     function focusAt(at, officerAt) {
-      return subject.clone().lerp(officerAt, exiting ? 1 : moving ? 1 - ease(at) * 0.55 : 0.45);
+      var mid = subject.clone().lerp(officerAt, exiting ? 1 : moving ? 1 - ease(at) * 0.55 : 0.45);
+      /* a wall between the two: stay on the officer's side of it */
+      return officerAt.clone().lerp(mid, freeWay(r.walls, officerAt, mid));
     }
     var focus = focusAt(t, pos);
     focus.y = ground + ((walking || flanking) ? 0.73 : 0.89);
