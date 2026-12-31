@@ -1137,6 +1137,8 @@ body .hud .stars .star { flex: 0 0 17px; width: 17px; height: 17px; }
 }
 @media (max-height:430px) {
   #launcher-line { white-space: pre-line; top: auto; width: fit-content; left: 12px; transform: none; bottom: 70px; max-width: calc(100% - 232px); }
+  /* with mouse and keys the speedometer stands in that corner: above it */
+  body:not(.touch-ui) #launcher-line { bottom: 160px; max-width: calc(50% - 70px); }
 }
 
 /* The weapon wheel, over the game while Q is held. */
