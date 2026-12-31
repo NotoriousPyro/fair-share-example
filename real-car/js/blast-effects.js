@@ -110,8 +110,9 @@ RC.blast = (function () {
   /* ---- what is seen ---- */
 
   /* One draw call for all puffs of a kind: squares that face the camera (or
-     lie flat on the ground), soft and ragged. */
-  function puffs(additive, order) {
+     lie flat on the ground), each with a torn flame or a turning billow of
+     smoke on it (flame-texture.js). */
+  function puffs(additive, order, shapeOf) {
     var quad = new THREE.PlaneGeometry(1, 1), geo = new THREE.InstancedBufferGeometry();
     geo.index = quad.index;
     geo.setAttribute('position', quad.attributes.position);
@@ -122,13 +123,17 @@ RC.blast = (function () {
       geo.setAttribute(name, a);
       return a;
     }
-    var at = per('at', 3), look = per('look', 4), shape = per('shape', 4);
+    var at = per('at', 3), look = per('look', 4), shape = per('shape', 4), age = per('age', 1);
     var material = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-      vertexShader: 'attribute vec3 at; attribute vec4 look; attribute vec4 shape;\n' +
-        'varying vec2 vUv; varying vec4 vLook; varying float vSeed, vHigh, vSoft;\n' +
-        'void main() { vUv = uv * 2.0 - 1.0; vLook = look; vSeed = shape.y;\n' +
+      uniforms: { first: { value: shapeOf(0) }, second: { value: shapeOf(1) } },
+      vertexShader: 'attribute vec3 at; attribute vec4 look; attribute vec4 shape; attribute float age;\n' +
+        'varying vec2 vUv; varying vec4 vLook; varying float vPick, vAge, vHigh, vSoft, vFlat;\n' +
+        'void main() { vFlat = shape.z; vLook = look; vAge = age; vPick = fract(shape.y);\n' +
+        /* each turns its own way as it lives, which rolls the billows */
+        'float turn = shape.y * 6.0 + age * (fract(shape.y * 7.0) - 0.5) * 2.4;\n' +
+        'vec2 c = uv - 0.5; vUv = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * c + 0.5;\n' +
         'vec2 p = position.xy * shape.x; vec4 eye;\n' +
         'if (shape.z > 0.5) eye = viewMatrix * vec4(at + vec3(p.x, 0.0, -p.y), 1.0);\n' +
         'else { eye = viewMatrix * vec4(at, 1.0); eye.xy += p; }\n' +
@@ -137,12 +142,15 @@ RC.blast = (function () {
         'vHigh = shape.z > 0.5 ? 1.0 : at.y + p.y * viewMatrix[1][1] - shape.w;\n' +
         'vSoft = shape.z > 0.5 ? 1.0 : min(shape.x * 0.25, 1.5);\n' +
         'gl_Position = projectionMatrix * eye; }',
-      fragmentShader: 'varying vec2 vUv; varying vec4 vLook; varying float vSeed, vHigh, vSoft;\n' +
-        'void main() { float a = atan(vUv.y, vUv.x);\n' +
-        'float ragged = 0.13 * sin(a * 3.0 + vSeed) + 0.08 * sin(a * 7.0 - vSeed * 2.0);\n' +
-        'float r = length(vUv) + ragged;\n' +
-        'float lump = 0.82 + 0.18 * sin(vUv.x * 7.0 + vSeed) * sin(vUv.y * 6.0 - vSeed);\n' +
-        'gl_FragColor = vec4(vLook.rgb * lump, vLook.a * smoothstep(1.0, 0.25, r) * smoothstep(0.0, vSoft, vHigh)); }'
+      fragmentShader: 'uniform sampler2D first, second;\n' +
+        'varying vec2 vUv; varying vec4 vLook; varying float vPick, vAge, vHigh, vSoft, vFlat;\n' +
+        'void main() { vec4 t = vPick < 0.5 ? texture2D(first, vUv) : texture2D(second, vUv);\n' +
+        /* eaten from the thin places inward as it ages: it tears apart */
+        'float a = smoothstep(vAge * 0.75, vAge * 0.75 + 0.25, t.a);\n' +
+        'float light = 0.35 + 0.95 * t.r;\n' +
+        /* the glow on the road is light, with no edge and no shape of its own */
+        'if (vFlat > 0.5) { a = smoothstep(0.5, 0.05, length(vUv - 0.5)); light = 1.0; }\n' +
+        'gl_FragColor = vec4(vLook.rgb * light, vLook.a * a * smoothstep(0.0, vSoft, vHigh)); }'
     });
     var mesh = new THREE.Mesh(geo, material);
     mesh.name = 'blast-puffs';
@@ -172,11 +180,12 @@ RC.blast = (function () {
             p.alpha * Math.min(1, p.t / (p.rise || 0.04)) * (1 - k * k));
           shape.setXYZW(n, p.size * (1 + (p.grow || 0) * Math.sqrt(k)), p.seed, p.flat ? 1 : 0,
             p.floor === undefined ? -1000 : p.floor);
+          age.setX(n, p.flat ? 0 : k);
           n++;
         });
         geo.instanceCount = n;
         mesh.visible = n > 0;
-        at.needsUpdate = look.needsUpdate = shape.needsUpdate = true;
+        at.needsUpdate = look.needsUpdate = shape.needsUpdate = age.needsUpdate = true;
       },
       clear: function () { live = []; geo.instanceCount = 0; mesh.visible = false; }
     };
@@ -196,6 +205,19 @@ RC.blast = (function () {
     return geo;
   }
 
+  /* What flies. heavy: share of its speed a bounce gives back, and how the
+     air holds it; flat lies on its broad side once it has stopped. */
+  var STUFF = {
+    brick: { colour: 0x9a5138, shape: [1.3, 0.8, 0.8], bounce: 0.22, drag: 0.05, spin: 9 },
+    timber: { colour: 0xa8865c, shape: [2.8, 0.3, 0.45], bounce: 0.38, drag: 0.35, spin: 16 },
+    plaster: { colour: 0xc9c2b2, shape: [1.2, 0.4, 1], bounce: 0.12, drag: 0.7, spin: 8 },
+    stone: { colour: 0x77726a, shape: [1, 0.8, 0.9], bounce: 0.25, drag: 0.05, spin: 9 },
+    tarmac: { colour: 0x3f3b37, shape: [1.1, 0.55, 1], bounce: 0.15, drag: 0.1, spin: 8 },
+    metal: { colour: 0x4a4d52, shape: [2, 0.16, 1.1], bounce: 0.42, drag: 0.5, spin: 18 },
+    /* light: grit, splinters and paper, which the air catches at once */
+    litter: { colour: 0xb7ab93, shape: [1, 0.1, 0.7], bounce: 0, drag: 3.2, spin: 14, light: true }
+  };
+
   function lumps() {
     var mesh = new THREE.InstancedMesh(rough(),
       new THREE.MeshLambertMaterial({ flatShading: true }), LUMPS);
@@ -205,38 +227,52 @@ RC.blast = (function () {
     mesh.raycast = function () {};
     mesh.count = 0;
     var live = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-    var s = new THREE.Vector3(), v = new THREE.Vector3();
-    /* brick, timber, plaster, tarmac, slate */
-    var stuff = [0x9a5138, 0xa8865c, 0xc9c2b2, 0x3f3b37, 0x5d646c].map(function (c) {
-      return new THREE.Color(c);
-    });
+    var s = new THREE.Vector3(), v = new THREE.Vector3(), colour = new THREE.Color();
+
+    /* one step through the air; a wall that stands stops it */
+    function fly(p, dt) {
+      var held = Math.exp(-p.stuff.drag * dt);
+      p.vy = p.vy * held - 9.8 * dt;
+      p.vx *= held; p.vz *= held;
+      var from = { x: p.x, y: p.y, z: p.z };
+      var to = { x: p.x + p.vx * dt, y: p.y + p.vy * dt, z: p.z + p.vz * dt };
+      var wall = p.walls && p.walls.find(function (box) { return crosses(box, from, to); });
+      if (wall) {
+        /* off the face it struck, most of its speed gone */
+        var at = local(wall, to), vx = p.vx * wall.cos - p.vz * wall.sin, vz = p.vx * wall.sin + p.vz * wall.cos;
+        if (Math.abs(at[0]) / wall.hx > Math.abs(at[1]) / wall.hz) vx *= -0.25; else vz *= -0.25;
+        p.vx = vx * wall.cos + vz * wall.sin;
+        p.vz = vz * wall.cos - vx * wall.sin;
+      } else { p.x = to.x; p.z = to.z; }
+      p.y = to.y;
+      p.turn += p.spin * dt;
+      var floor = RC.car.groundHeight(p.x, p.z) + p.size * 0.35 * p.stuff.shape[1];
+      if (p.y >= floor || p.vy >= 0) return;
+      p.y = floor;
+      if (p.landed && !p.hit) { p.hit = true; p.landed(p); }
+      p.vy *= -p.stuff.bounce; p.vx *= 0.5; p.vz *= 0.5; p.spin *= 0.45;
+      p.rest = p.vy < 0.8;
+    }
+
     return {
       mesh: mesh,
       add: function (p) {
         p.t = 0;
-        p.colour = stuff[Math.floor(Math.random() * stuff.length)];
-        /* splinters, slabs and chunks */
-        p.shape = [0.6 + Math.random() * 1.6, 0.4 + Math.random() * 0.8, 0.5 + Math.random() * 0.8];
+        p.stuff = STUFF[p.stuff] || STUFF.stone;
+        p.shade = 0.8 + Math.random() * 0.35;
+        p.spin = (Math.random() - 0.5) * 2 * p.stuff.spin;
+        p.life = p.stuff.light ? 3.5 + Math.random() * 2 : 9;
         live.push(p);
         if (live.length > LUMPS) live.shift();
       },
       step: function (dt) {
-        live = live.filter(function (p) { return (p.t += dt) < 9; });
+        live = live.filter(function (p) { return (p.t += dt) < p.life; });
         live.forEach(function (p, n) {
-          if (!p.rest) {
-            p.vy -= 9.8 * dt;
-            p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-            p.turn += p.spin * dt;
-            var floor = RC.car.groundHeight(p.x, p.z) + p.size * 0.3;
-            if (p.y < floor && p.vy < 0) {
-              p.y = floor;
-              p.vy *= -0.28; p.vx *= 0.55; p.vz *= 0.55; p.spin *= 0.5;
-              p.rest = p.vy < 0.7;
-            }
-          }
-          q.setFromEuler(e.set(p.rest ? 0 : p.turn, p.turn * 0.7, 0));
-          s.fromArray(p.shape).multiplyScalar(p.size * Math.min(1, (9 - p.t) / 1.5));
-          mesh.setColorAt(n, p.colour);
+          if (!p.rest) fly(p, dt);
+          /* at rest it lies flat, whichever way it was turned in the air */
+          q.setFromEuler(e.set(p.rest ? 0 : p.turn, p.turn * 0.4, p.rest ? 0 : p.turn * 0.7));
+          s.fromArray(p.stuff.shape).multiplyScalar(p.size * Math.min(1, (p.life - p.t) / 1.2));
+          mesh.setColorAt(n, colour.setHex(p.stuff.colour).multiplyScalar(p.shade));
           mesh.setMatrixAt(n, m.compose(v.set(p.x, p.y, p.z), q, s));
         });
         mesh.count = live.length;
@@ -250,8 +286,10 @@ RC.blast = (function () {
 
   function build() {
     if (built) return built;
-    built = { smoke: null, fire: puffs(true, 4), lumps: lumps(), scorches: [] };
-    RC.core.scene.add(built.fire.mesh, built.lumps.mesh);
+    var flame = function (i) { return RC.flameTexture.flame(i); };
+    built = { smoke: null, fire: puffs(true, 5, flame), flames: puffs(false, 4, flame), lumps: lumps(),
+      scorches: [] };
+    RC.core.scene.add(built.flames.mesh, built.fire.mesh, built.lumps.mesh);
     if (RC.effectsQuality) RC.effectsQuality.onChange(function (q) {
       if (!q.particles && built.smoke) built.smoke.clear();
     });
@@ -262,7 +300,7 @@ RC.blast = (function () {
   function smoke() {
     var b = build();
     if (!b.smoke) {
-      b.smoke = puffs(false, 3);
+      b.smoke = puffs(false, 3, function (i) { return RC.flameTexture.smoke(i); });
       RC.core.scene.add(b.smoke.mesh);
     }
     return b.smoke;
@@ -308,9 +346,9 @@ RC.blast = (function () {
     }
     /* the flash, and the light it throws on the ground */
     if (!own) {
-      puff(b.fire, { colour: [1, 0.94, 0.75], alpha: 1, size: 3.5 * wide, grow: 1.2, life: 0.18 });
+      puff(b.fire, { colour: [1, 0.94, 0.75], alpha: 0.7, size: 2.6 * wide, grow: 1.2, life: 0.14 });
     }
-    puff(b.fire, { colour: [1, 0.55, 0.2], alpha: 0.55, size: 9 * wide, grow: 0.3, life: 0.45,
+    puff(b.fire, { colour: [1, 0.55, 0.2], alpha: 0.22, size: 9 * wide, grow: 0.3, life: 0.45,
       y: ground + 0.08, flat: true });
     /* dust running out along the ground */
     var dust = few(22);
@@ -332,28 +370,79 @@ RC.blast = (function () {
         vy: between(1.5, 3) * wide * (0.1 + 1.6 * up), vx: between(-0.7, 0.7) * wide, vz: between(-0.7, 0.7) * wide,
         lift: 0.5, drag: 0.8 });
     }
-    for (i = 0; i < Math.min(70, 18 + size * 8); i++) {
-      a = Math.random() * 6.283;
-      speed = between(2, 8) * Math.sqrt(size);
-      b.lumps.add({ x: at.x, y: at.y - 0.5, z: at.z, vx: Math.cos(a) * speed, vz: Math.sin(a) * speed,
-        vy: between(3, 10) * Math.sqrt(size), size: between(0.08, 0.3), turn: a, spin: between(-12, 12) });
-    }
-    /* the fireball, over the foot of the smoke: thick flame that turns to
-       soot as it swells, with a glow inside */
-    var balls = own ? 0 : few(14 + size * 4);
+    throwPieces(at, kind, own);
+    /* the fireball: a white core gone in an instant, torn tongues of flame
+       leaping out of it, and soot rolling up where they burn out */
+    var balls = own ? 0 : Math.max(5, few(12 + Math.round(size * 4)));
     for (i = 0; i < balls; i++) {
       a = Math.random() * 6.283;
-      speed = between(0.5, 3.5) * wide;
-      var life = between(0.6, 1.3) * Math.sqrt(size);
-      var burst = { size: between(0.8, 1.7) * wide, grow: 1.3, life: life,
-        x: at.x + between(-0.7, 0.7) * wide, z: at.z + between(-0.7, 0.7) * wide,
-        vx: Math.cos(a) * speed, vz: Math.sin(a) * speed, vy: between(0.8, 4.5) * wide };
-      puff(smoke(), Object.assign({ colour: i % 3 ? [1, 0.45, 0.05] : [1, 0.8, 0.3],
-        to: [0.13, 0.08, 0.05], alpha: 0.95 }, burst));
-      if (i % 3 === 0) puff(b.fire, Object.assign({}, burst, { colour: [1, 0.6, 0.15],
-        to: [0.5, 0.1, 0], alpha: 0.6, life: life * 0.6 }));
+      speed = between(2, 9) * wide;
+      var out = { x: at.x + between(-0.4, 0.4) * wide, z: at.z + between(-0.4, 0.4) * wide,
+        y: at.y + between(-0.2, 0.6) * wide, vx: Math.cos(a) * speed, vz: Math.sin(a) * speed,
+        vy: between(0.5, 7) * wide, drag: 4 };
+      puff(b.flames, Object.assign({}, out, { colour: i % 3 ? [1, 0.45, 0.06] : [1, 0.72, 0.2],
+        to: [0.75, 0.2, 0.01], alpha: 0.96, size: between(1, 2.3) * wide, grow: 1.1,
+        life: between(0.3, 0.75) * Math.sqrt(size) }));
+      /* licks that shoot well clear of the ball and break off */
+      for (var lick = 1; i % 3 === 1 && lick <= 3; lick++) {
+        puff(b.flames, Object.assign({}, out, { colour: [1, 0.62, 0.12], to: [0.7, 0.14, 0.01], alpha: 0.9,
+          vx: out.vx * (1 + lick * 0.6), vz: out.vz * (1 + lick * 0.6), vy: out.vy * (0.8 + lick * 0.45),
+          size: (1.1 - lick * 0.24) * wide, grow: 0.6, life: between(0.25, 0.5) * Math.sqrt(size) }));
+      }
+      if (i % 3 === 0) {
+        puff(b.fire, Object.assign({}, out, { colour: [1, 0.72, 0.3], to: [0.9, 0.25, 0.02], alpha: 0.5,
+          size: between(0.7, 1.3) * wide, grow: 0.8, life: between(0.14, 0.26) * Math.sqrt(size),
+          vx: out.vx * 0.4, vz: out.vz * 0.4, vy: out.vy * 0.4 }));
+      }
+      if (i % 2 === 0 && few(1)) {
+        puff(smoke(), Object.assign({}, out, { colour: [0.2, 0.11, 0.06], to: [0.1, 0.09, 0.085],
+          alpha: 0.85, size: between(1.1, 2) * wide, grow: 1.7, delay: between(0.12, 0.35),
+          life: between(1.4, 2.4) * Math.sqrt(size), lift: 0.8, drag: 2.5 }));
+      }
     }
     if (at.y - ground < 3) scorch(at.x, at.z, 4.5 * wide);
+  }
+
+  /* Heavy pieces of what stood there, and the light stuff with them. A car
+     gives sheet metal and road; beside a building, its brick or its boards. */
+  function throwPieces(at, kind, own) {
+    var b = build(), size = kind.size, i, a, speed;
+    var near = buildings().filter(function (box) {
+      return Math.hypot(box.x - at.x, box.z - at.z) < Math.hypot(box.hx, box.hz) + kind.radius;
+    });
+    var struck = near.some(function (box) {
+      return Math.hypot(box.x - at.x, box.z - at.z) < Math.hypot(box.hx, box.hz) + kind.radius * 0.6;
+    });
+    var timber = near.some(function (box) { return box.body.name === 'home'; });
+    var stuff = own ? ['metal', 'metal', 'tarmac', 'stone'] : ['tarmac', 'tarmac', 'stone'];
+    if (struck) stuff = stuff.concat(timber ? ['timber', 'timber', 'timber', 'plaster', 'plaster'] :
+      ['brick', 'brick', 'brick', 'plaster', 'stone']);
+    var dusts = few(8);
+    function thump(p) {
+      if (dusts <= 0 || p.size < 0.18) return;
+      dusts--;
+      smoke().add({ x: p.x, y: p.y + 0.15, z: p.z, floor: p.y - 0.1, vx: p.vx * 0.15, vy: 0.5,
+        vz: p.vz * 0.15, drag: 1.2, colour: [0.6, 0.55, 0.47], alpha: 0.45, size: p.size * 3,
+        grow: 2.5, life: between(1.4, 2.4), lift: 0.15 });
+    }
+    function piece(what, p) {
+      a = Math.random() * 6.283;
+      p.stuff = what;
+      p.x = at.x; p.y = at.y - 0.4; p.z = at.z;
+      p.vx = Math.cos(a) * speed; p.vz = Math.sin(a) * speed;
+      p.turn = a;
+      p.walls = near;
+      b.lumps.add(p);
+    }
+    for (i = 0; i < Math.min(60, 14 + size * 8); i++) {
+      speed = between(3, 11) * Math.sqrt(size);
+      piece(stuff[Math.floor(Math.random() * stuff.length)],
+        { vy: between(3, 9) * Math.sqrt(size), size: between(0.1, 0.42), landed: thump });
+    }
+    for (i = few(Math.min(40, 14 + size * 6)); i > 0; i--) {
+      speed = between(5, 18) * Math.sqrt(size);
+      piece('litter', { vy: between(5, 16) * Math.sqrt(size), size: between(0.04, 0.11) });
+    }
   }
 
   /* How far the one who listens and watches is. */
@@ -493,6 +582,7 @@ RC.blast = (function () {
       harm(e, e.inner, e.outer);
     }
     if (built.smoke && (!RC.effectsQuality || RC.effectsQuality.particles)) built.smoke.step(dt);
+    built.flames.step(dt);
     built.fire.step(dt);
     built.lumps.step(dt);
     if (RC.warheadEffects) RC.warheadEffects.update(dt);
@@ -506,6 +596,7 @@ RC.blast = (function () {
     if (RC.warheadWave) RC.warheadWave.reset();
     if (!built) return;
     if (built.smoke) built.smoke.clear();
+    built.flames.clear();
     built.fire.clear();
     built.lumps.clear();
     built.scorches.forEach(function (m) {
