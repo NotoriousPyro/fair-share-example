@@ -1522,6 +1522,12 @@ RC.hud = (function () {
     var a = w.ammoState();
     var label = a.reloading ? 'Reloading' : 'Ammo';
     var value = a.mag + '/' + a.reserve;
+    /* with a heavy one in his hands: how many of those are left */
+    var heavy = RC.combatInput && RC.combatInput.heavy;
+    if (heavy) {
+      label = { launcher: 'Rockets', grenade: 'Grenades', tnt: 'TNT' }[heavy];
+      value = String(w.carried(heavy));
+    }
     if (label + value !== lastAmmo) {
       lastAmmo = label + value;
       ammoLabelEl.textContent = label;
