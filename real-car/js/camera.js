@@ -56,6 +56,7 @@ RC.camera = (function () {
   var PITCH_LIMIT = 0.55;
   var YAW_SENS = 0.006;     /* rad per pixel dragged */
   var PITCH_SENS = 0.004;
+  var LOCK_JUMP = 500;      /* px in one event of a captured mouse: not a hand */
   var LEAD = 2.5;           /* m forward lead of the chase look target */
   var POS_EASE = 4.5;       /* chase orbit-angle easing rate (was position) */
   var LOOK_EASE = 6;        /* chase look-offset easing rate (car-relative) */
@@ -133,11 +134,16 @@ RC.camera = (function () {
       });
     }
     window.addEventListener('pointermove', function (e) {
-      if (!dragging) return;
-      var dx = e.clientX - lastX;
-      var dy = e.clientY - lastY;
+      /* The aim captures the mouse (weapons.js): then only its movement
+         counts, and no screen edge ends it. Some browsers now and then
+         report one huge jump there; leave that out. */
+      var locked = !!canvas && document.pointerLockElement === canvas;
+      if (!dragging && !locked) return;
+      var dx = locked ? e.movementX : e.clientX - lastX;
+      var dy = locked ? e.movementY : e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
+      if (locked && (!aiming || Math.abs(dx) > LOCK_JUMP || Math.abs(dy) > LOCK_JUMP)) return;
       if (aiming) {
         /* aiming: the drag turns the aim itself (look right = yaw
            decreases, the cockpit convention) and it holds there — no
@@ -478,6 +484,13 @@ RC.camera = (function () {
     }
     /* no recenter while aiming: the drag turns the aim and it holds */
     if (!aiming) recenter(dt);
+    else {
+      /* the chase view waits behind the aim: letting go does not swing the
+         view, and aiming again starts where he looks */
+      camAngle = aimYaw;
+      lookYaw = 0;
+      lookPitch = aimPitch;
+    }
     var p = new THREE.Vector3();
     var l = new THREE.Vector3();
     if (mode === 'cockpit' && !aiming) {

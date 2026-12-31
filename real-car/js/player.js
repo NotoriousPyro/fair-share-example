@@ -97,6 +97,8 @@ RC.player = (function () {
   var bobPhase = 0;
   var footY = 0;               /* eased ground height under his feet */
   var followYaw = null;         /* where the camera looks while the stick walks him */
+  var faceYaw = null;           /* the aim line he turns onto, also after letting go */
+  var faced = false;            /* he is on it: his body follows it exactly */
   var fleers = [];
   var props = [];               /* static enterable cars he left standing */
   var consumed = {};            /* parked entry key -> { mesh, entry } */
@@ -906,7 +908,7 @@ RC.player = (function () {
     state.heading = h;
     if (!state.pos) state.pos = new THREE.Vector3();
     state.pos.set(cx - Math.cos(h) * EXIT_SIDE, 0, cz + Math.sin(h) * EXIT_SIDE);
-    followYaw = null;
+    followYaw = faceYaw = null;
     /* stand on the ground where he steps out, no ease-in pop */
     footY = groundAt(state.pos.x, state.pos.z);
     showFigure(true);
@@ -1363,6 +1365,7 @@ RC.player = (function () {
     }
 
     if (fall) {
+      faceYaw = null;
       updateFall(dt);
       if (RC.camera && typeof RC.camera.update === 'function') {
         RC.camera.update(dt, {
@@ -1399,9 +1402,8 @@ RC.player = (function () {
       var camLook = RC.camera && typeof RC.camera.look === 'function' ?
         RC.camera.look() : null;
       if (camLook && typeof camLook.worldYaw === 'number') aimYaw = camLook.worldYaw;
-      var turnA = Math.atan2(Math.sin(aimYaw - state.heading),
-        Math.cos(aimYaw - state.heading));
-      state.heading += clamp(turnA, -AIM_TURN * dt, AIM_TURN * dt);
+      if (faceYaw === null) faced = false;
+      faceYaw = aimYaw;
       if (stick) {
         target = walking || stick.len < 0.6 ? WALK_SPEED : RUN_SPEED;
         state.running = target === RUN_SPEED;
@@ -1419,6 +1421,16 @@ RC.player = (function () {
       state.running = target === RUN_SPEED;
     } else if (inp.throttle || inp.brake || inp.steer) {
       followYaw = null;           /* keys: the camera sits behind him again */
+    }
+    if (!aiming && (stick || inp.steer)) faceYaw = null;
+    if (faceYaw !== null) {
+      var turnA = Math.atan2(Math.sin(faceYaw - state.heading),
+        Math.cos(faceYaw - state.heading));
+      if (!faced) {
+        state.heading += clamp(turnA, -AIM_TURN * dt, AIM_TURN * dt);
+        faced = Math.abs(turnA) <= AIM_TURN * dt;
+      } else state.heading = faceYaw;
+      if (!aiming && faced) faceYaw = null;
     }
     var accel = FOOT_ACCEL * dt;
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
@@ -1489,7 +1501,8 @@ RC.player = (function () {
        for the over-the-shoulder pose (camera.js) */
     if (RC.camera && typeof RC.camera.update === 'function') {
       RC.camera.update(dt, {
-        pos: state.pos, heading: followYaw === null ? state.heading : followYaw,
+        pos: state.pos, heading: faceYaw !== null ? faceYaw :
+          followYaw === null ? state.heading : followYaw,
         speed: state.speed, aim: aiming
       });
     }
