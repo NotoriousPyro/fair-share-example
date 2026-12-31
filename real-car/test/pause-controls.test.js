@@ -39,3 +39,14 @@ test('pausing closes the controls card', () => {
   assert.strictEqual(byId['pause-menu'].style.display, 'flex');
   assert.strictEqual(byId['controls-overlay'].style.display, 'none');
 });
+
+test('the list opens from Paused, and Escape goes back there', () => {
+  const { game, byId } = hud();
+  game.RC.hud.togglePause();
+  const button = byId['pause-menu'].children[0].children.find(c => c.id === 'btn-pause-controls');
+  assert.ok(button, 'Paused has a Controls button');
+  game.RC.hud.openControls();
+  game.RC.hud.togglePause();
+  assert.strictEqual(byId['controls-overlay'].style.display, 'none');
+  assert.strictEqual(game.RC.app.getState(), 'pause');
+});
