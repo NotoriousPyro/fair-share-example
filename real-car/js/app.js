@@ -195,6 +195,7 @@ RC.app = (function () {
     if (RC.dealership && typeof RC.dealership.init === 'function') RC.dealership.init();
     RC.world.init(RC.core.scene);
     RC.car.init(RC.core.scene);
+    if (RC.impactDebris) RC.impactDebris.init();
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
     if (RC.player && typeof RC.player.init === 'function') RC.player.init();
@@ -367,6 +368,7 @@ RC.app = (function () {
   }
 
   function startRound() {
+    if (RC.impactDebris) RC.impactDebris.clear();
     holdScene = false;
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
@@ -475,6 +477,7 @@ RC.app = (function () {
       if (RC.arrest.unpose) RC.arrest.unpose();
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
+      if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.carLod && typeof RC.carLod.update === 'function') RC.carLod.update();
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
@@ -552,6 +555,7 @@ RC.app = (function () {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
       RC.camera.update(dt, RC.car.state);
       RC.traffic.update(dt);
+      if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       RC.hud.update(RC.car.state);
     }
