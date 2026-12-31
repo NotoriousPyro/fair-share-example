@@ -449,7 +449,7 @@ RC.player = (function () {
     state.pos.set(pos.x, state.pos.y, pos.z);
     state.heading = heading;
     state.speed = 0;
-    followYaw = null;
+    followYaw = faceYaw = null;
     footY = groundAt(pos.x, pos.z);
     if (RC.camera && typeof RC.camera.snap === 'function') {
       RC.camera.snap({ pos: state.pos, heading: heading, speed: 0 });
