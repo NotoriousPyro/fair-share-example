@@ -18,7 +18,7 @@
  *   tangent to the right-hand lanes. The mid node identifies the
  *   outside of the loop, 10 m inside the new crest.
  *   Height hierarchy keeps every overlap coplanar-safe: road surfaces
- *   y = 0.02 < shoulders 0.021 < ramp arcs 0.022 < patches 0.025, so
+ *   y = 0.02 < shoulders 0.021 < ramp arcs 0.024 < patches 0.025, so
  *   the merge overlaps (arc over highway/country surface, arc over
  *   shoulder line, patch over arc end) never z-fight. A chain whose
  *   nodes are not cocircular, or a stray ramp edge, falls back to a
@@ -87,7 +87,7 @@ RC.roads = (function () {
 
   var SURFACE_Y = 0.02;   // road surface height (map conventions)
   var SHOULDER_Y = 0.021; // gravel shoulders, 1 mm above surfaces
-  var RAMP_Y = 0.022;     // ramp arcs above shoulders, below patches
+  var RAMP_Y = 0.024;     // ramp arcs clear of the shoulders, below patches
   var PATCH_Y = 0.025;    // intersection patches sit just above all
   var SIDEWALK_W = 3;     // sidewalk width (map road-class table)
   var SIDEWALK_H = 0.15;  // raised sidewalk / curb height
@@ -138,13 +138,15 @@ RC.roads = (function () {
    * material swap. Factor -2 / units -4 biases road depth toward the
    * camera so the road always wins against the ground; the same values
    * on every road layer preserve the y-separation hierarchy between
-   * road elements (surface 0.02 < shoulder 0.021 < ramp 0.022 < patch
+   * road elements (surface 0.02 < shoulder 0.021 < ramp 0.024 < patch
    * 0.025). */
   function applyZFix(mesh) {
     mesh.onBeforeRender = function (renderer, scene, camera, geometry, material) {
       if (material && !material.polygonOffset) {
         material.polygonOffset = true;
-        material.polygonOffsetFactor = -2;
+        /* no offset by slope: it pulled the hidden upright edges of the
+           slabs through what lies over them, as dashed lines */
+        material.polygonOffsetFactor = 0;
         material.polygonOffsetUnits = -4;
         material.needsUpdate = true;
       }
