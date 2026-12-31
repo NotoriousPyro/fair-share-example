@@ -463,9 +463,33 @@ RC.models.characters = (function () {
     return sleeve;
   }
 
+  /* A corner shared between upper arm and forearm is drawn in towards the
+     elbow as that folds, to half its distance at a right angle and more: the
+     sleeve flattens to a blade with ragged points. Push it out beforehand by
+     what it will lose, front to back, the way the elbow turns. */
+  function elbowFill(rest, body, side) {
+    var arm = side ? body.right : body.left, ez = at(arm, arm.elbowY, 'z');
+    var upper = 3 + side, fore = 7 + side, fill = new Float32Array(rest.count * 3);
+    /* by the weights he wears while it is bent */
+    var held = body.sewn || { index: body.skinIndex, weight: body.skinWeight };
+    for (var i = 0; i < rest.count; i++) {
+      var u = 0, f = 0;
+      for (var k = 4 * i; k < 4 * i + 4; k++) {
+        if (held.index[k] === upper) u += held.weight[k];
+        if (held.index[k] === fore) f += held.weight[k];
+      }
+      if (u + f < 0.9) continue;
+      var t = f / (u + f);
+      /* cos 2.1, the fold on guard, is -0.5 */
+      var left = Math.sqrt((1 - t) * (1 - t) + t * t - (1 - t) * t);
+      fill[3 * i + 2] = (rest.getZ(i) - ez) * (Math.min(1.7, 1 / left) - 1);
+    }
+    return fill;
+  }
+
   /* The skin of the figure: which bones hold each corner, and how much. */
   function weigh(geo, body, shares) {
-    var pos = geo.getAttribute('position'), band = 0.05 * body.H;
+    var pos = geo.getAttribute('position'), band = 0.05 * body.H, bend = body.bend || 0.06;
     var skinIndex = [], skinWeight = [], child = [-1, 5, 6, 7, 8];
     for (var i = 0; i < pos.count; i++) {
       var x = pos.getX(i), y = pos.getY(i);
@@ -473,7 +497,7 @@ RC.models.characters = (function () {
       var wLeg = smoothstep(body.hipY + band, body.hipY - band, y) * (1 - wArm);
       var side = smoothstep(-0.04, 0.04, x);
       var knee = smoothstep(body.kneeY + band, body.kneeY - band, y);
-      var elbow = smoothstep(arm.elbowY + 0.06, arm.elbowY - 0.06, y);
+      var elbow = smoothstep(arm.elbowY + bend, arm.elbowY - bend, y);
       var mapped = limbWeights([1 - wArm - wLeg, wLeg * (1 - side), wLeg * side,
         x < 0 ? wArm : 0, x >= 0 ? wArm : 0], [0, knee, knee, elbow, elbow], child);
       ankleWeights(mapped, smoothstep(body.feet[0].y + 0.02 * body.H, body.feet[0].y - 0.015 * body.H, y));
@@ -768,6 +792,9 @@ RC.models.characters = (function () {
          arm would tear that seam, so he carries both */
       var sleeve = null;
       if (name === 'driver') {
+        /* his jacket turns the elbow over a longer stretch than a shirt, or
+           the cloth creases to a ragged point */
+        body.bend = 0.12;
         sleeve = sleeveCorners(src.geometry.getAttribute('position'), geo.getAttribute('uv'),
           Array.isArray(src.material) ? src.material[0] : src.material);
         if (sleeve) {
@@ -790,6 +817,8 @@ RC.models.characters = (function () {
         tucked.setY(i, rest.getY(i));
       }
       geo.morphTargetsRelative = true;
+      /* and two that hold each elbow round as it folds */
+      lifts.push(elbowFill(rest, body, 0), elbowFill(rest, body, 1));
       geo.morphAttributes.position = lifts.map(function (lift) {
         return new THREE.BufferAttribute(lift, 3);
       });
@@ -848,7 +877,13 @@ RC.models.characters = (function () {
         }
         index.needsUpdate = weight.needsUpdate = true;
       }
+      function foldOf(elbow) {
+        var angle = 2 * Math.acos(Math.min(1, Math.abs(elbow.quaternion.w)));
+        return smoothstep(0.6, 2.1, angle);
+      }
       skinned.onBeforeRender = function () {
+        skinned.morphTargetInfluences[2] = foldOf(elbowL);
+        skinned.morphTargetInfluences[3] = foldOf(elbowR);
         skinned.morphTargetInfluences[0] = liftOf(armL);
         skinned.morphTargetInfluences[1] = liftOf(armR);
         sew(0, elbowL);
