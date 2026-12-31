@@ -306,8 +306,9 @@ RC.app = (function () {
          there instead of leaving him on foot where he was arrested */
       RC.player.init();
     }
-    if (state === 'arrest' && s !== 'arrest') RC.arrest.clear();
+
     state = s;
+    if (s !== 'play' && RC.arrest.active) RC.arrest.clear();
     /* the on-foot touch button follows the app state (it must not
        stick out behind the main menu) */
     if (RC.player && typeof RC.player.syncTouchButton === 'function') {
@@ -442,19 +443,18 @@ RC.app = (function () {
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
       RC.police.update(dt);
-      if (state === 'arrest') return;
       if (RC.garage && typeof RC.garage.update === 'function') RC.garage.update(dt);
       if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
-      /* weapons after police: its busted-fine watch must observe the
-         transition into 'busted' on the catch frame itself */
-      if (RC.weapons && typeof RC.weapons.update === 'function') RC.weapons.update(dt);
+      /* Resolve the trigger before checking the last cuff frame. */
+      RC.weapons.update(dt);
+      RC.arrest.update(dt);
+      if (state === 'busted') {
+        RC.weapons.update(0);  /* let the wallet observe the fine once */
+        return;
+      }
       RC.missions.update(dt, RC.car.state);
       RC.hud.update(RC.car.state);
       RC.audio.engine(RC.car.state.rpm);
-    } else if (state === 'arrest') {
-      RC.arrest.update(dt);
-      /* The wallet observes the transition to busted on this frame. */
-      RC.weapons.update(dt);
     } else if (state === 'intro') {
       if (!playViewWarmedIntro) {
         playViewWarmedIntro = true;
