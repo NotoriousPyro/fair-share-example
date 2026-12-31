@@ -68,6 +68,7 @@ RC.missions = (function () {
   var STOP_KMH = 5;        /* quest markers trigger on stop, canon */
   var FOLLOW_M = 60;      /* ambulance escort follow distance, canon */
   var AMB_SPEED = 11;     /* m/s, about 40 km/h */
+  var AMB_TURN = 1.2;     /* rad/s, back to its route after a crash */
   var MARKER_Y = 0.06;    /* above road paint (0.03) and ribbons (0.02) */
   var LANE_FALLBACK = 1.75; /* right-lane offset when world data is absent */
   var COLOR_GIVER = 0xffb84d;
@@ -764,7 +765,15 @@ RC.missions = (function () {
       var dx = target.x - ambulance.x, dz = target.z - ambulance.z;
       if (dx * dx + dz * dz > 0.0001) {
         /* models face -Z at rotationY 0; forward = (-sin h, -cos h) */
-        ambulance.heading = Math.atan2(-dx, -dz);
+        var way = Math.atan2(-dx, -dz);
+        var off = Math.atan2(Math.sin(way - ambulance.heading), Math.cos(way - ambulance.heading));
+        /* after a crash it steers back, on the route it turns at the corner */
+        if (ambulance.shaken && Math.abs(off) > ambulance.turn) {
+          ambulance.heading += Math.sign(off) * ambulance.turn;
+        } else {
+          ambulance.heading = way;
+          ambulance.shaken = false;
+        }
       }
     }
     ambulance.mesh.position.set(ambulance.x, 0, ambulance.z);
@@ -784,6 +793,15 @@ RC.missions = (function () {
       bar.red.emissiveIntensity = flashOn ? 1.5 : 0.05;
       bar.blue.emissiveIntensity = flashOn ? 0.05 : 1.5;
     }
+    if (RC.car && RC.car.sliding && RC.car.sliding(a.mesh)) {
+      /* hit: it goes on from where it comes to stand */
+      a.x = a.mesh.position.x;
+      a.z = a.mesh.position.z;
+      a.heading = a.mesh.rotation.y;
+      a.shaken = true;
+      return;
+    }
+    a.turn = AMB_TURN * dt;
     var target = a.pts[a.idx];
     var dx = target.x - a.x, dz = target.z - a.z;
     var d = Math.sqrt(dx * dx + dz * dz);
