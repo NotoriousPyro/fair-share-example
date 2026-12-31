@@ -748,6 +748,7 @@ RC.app = (function () {
     showPassed: showPassed,
     toggleCamera: toggleCamera,
     toggleMute: toggleMute,
+    warmNewcomers: warmNewcomers,
     getState: function () {
       return state;
     }
