@@ -326,6 +326,7 @@ RC.app = (function () {
          there instead of leaving him on foot where he was arrested */
       RC.player.init();
     }
+    if (s === 'busted' || s === 'menu') RC.gangConflicts.reset();
     if (state === 'busted' && s === 'play') RC.weapons.restock();
     var charge = s === 'busted' && state !== 'busted' ? RC.weapons.payFine() : null;
 
@@ -371,6 +372,7 @@ RC.app = (function () {
 
   function startRound() {
     if (RC.impactDebris) RC.impactDebris.clear();
+    if (RC.melee) RC.melee.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
     holdScene = false;
     var pose = RC.world.startPose();
@@ -383,6 +385,8 @@ RC.app = (function () {
     RC.traffic.reset();
     RC.police.reset();
     if (RC.pedestrians && typeof RC.pedestrians.reset === 'function') RC.pedestrians.reset();
+    RC.gangs.reset();
+    RC.gangConflicts.reset();
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
     RC.satnav.stop();
@@ -479,6 +483,7 @@ RC.app = (function () {
       }
       RC.car.update(dt, onFoot ? { steer: 0, throttle: 0, brake: 0 } : input);
       if (!onFoot) RC.camera.update(dt, RC.car.state);
+      if (RC.melee) RC.melee.restore();
       if (RC.arrest.unpose) RC.arrest.unpose();
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
@@ -493,10 +498,13 @@ RC.app = (function () {
       if (RC.burglary) RC.burglary.update(RC.arrest.active ? 0 : dt);
       /* Resolve the trigger before checking the last cuff frame. */
       RC.weapons.update(dt);
+      if (RC.melee) RC.melee.update(dt);
+      RC.gangs.update(dt);
       RC.arrest.update(dt);
       if (state === 'busted') return;
       RC.missions.update(dt, RC.car.state);
       RC.jobs.update(dt);
+      RC.gangConflicts.update(dt);
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.car.state);

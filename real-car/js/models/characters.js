@@ -537,7 +537,7 @@ RC.models.characters = (function () {
         var h = p.hand, k = p.x > 0 ? fistR : fistL;
         var fold = k * smoothstep(-0.05, 0, p.tip);
         if (p.x > 0) fold += gripR * smoothstep(-0.055, 0.005, p.tip);
-        var curl = p.x < 0 ? Math.max(0, p.tip) * gripL : 0;
+        var curl = p.x < 0 && !fistL ? Math.max(0, p.tip) * gripL : 0;
         pos.setXYZ(p.i, p.x + (h.x - p.x) * fold + curl * 0.28,
           p.y + p.tip * fold + curl * 0.4, p.z + (h.z - p.z) * fold);
       });
@@ -555,10 +555,32 @@ RC.models.characters = (function () {
         if (right === gripR && left === gripL) return;
         gripR = right;
         gripL = left;
-        fistR = fistL = 0;
+        fistR = 0;
+        // Crew walkers cup the grip with the curled support hand.
+        fistL = name === 'driver' ? 0 : left;
         pose();
       }
     };
+  }
+
+  /* Solve in spine space. The elbow hangs below and slightly outside
+     the shoulder-to-palm line. Leave a little bend even at full reach. */
+  function reachGrip(arm, elbow, palm, target, side, weight) {
+    var upper = elbow.position, lower = palm.clone().sub(upper);
+    var axis = target.clone().sub(arm.position);
+    var a = upper.length(), b = lower.length();
+    var d = Math.min(a + b - 0.015, Math.max(axis.length(), Math.abs(a - b) + 0.08));
+    axis.normalize();
+    var along = (a * a + d * d - b * b) / (2 * d);
+    var bend = new THREE.Vector3(side * 0.36, -1, 0);
+    bend.addScaledVector(axis, -bend.dot(axis)).normalize();
+    var joint = bend.multiplyScalar(Math.sqrt(Math.max(0, a * a - along * along)))
+      .addScaledVector(axis, along);
+    var fore = axis.multiplyScalar(d).sub(joint);
+    var shoulder = new THREE.Quaternion().setFromUnitVectors(upper.clone().normalize(), joint.normalize());
+    var forearm = new THREE.Quaternion().setFromUnitVectors(lower.normalize(), fore.normalize());
+    arm.quaternion.slerp(shoulder, weight);
+    elbow.quaternion.slerp(shoulder.invert().multiply(forearm), weight);
   }
 
   /* Skins a copy of a figure's mesh. Returns null for a body without free
@@ -617,7 +639,7 @@ RC.models.characters = (function () {
       size: { x: box.max.x - box.min.x, z: box.max.z - box.min.z, height: body.H },
       rig: { spine: spine, legL: legL, legR: legR, armL: armL, armR: armR,
         kneeL: kneeL, kneeR: kneeR, elbowL: elbowL, elbowR: elbowR, footL: footL, footR: footR, body: skinned,
-        grip: name === 'driver' ? hands.grip : null, fists: hands.fists,
+        grip: hands.grip, fists: hands.fists,
         apart: body.apart, palmR: new THREE.Vector3(at(right, right.palmY, 'x') - right.shoulder.x,
           right.palmY - right.shoulder.y, at(right, right.palmY, 'z') - right.shoulder.z) }
     };
@@ -799,6 +821,6 @@ RC.models.characters = (function () {
 
   return {
     dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid,
-    driver: driver, officer: officer, skin: skin, crispMap: crispMap
+    driver: driver, officer: officer, skin: skin, reachGrip: reachGrip, crispMap: crispMap
   };
 })();
