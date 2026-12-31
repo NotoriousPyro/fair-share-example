@@ -74,6 +74,7 @@ RC.flight = (function () {
       old.parent.remove(old);
       scene.add(heli);
       add('heli', heli);
+      RC.aircraftHulls.register(heli);
     }
     if (RC.models.aeroplane) sky.push({ mesh: RC.models.aeroplane.create(), x: -250, z: -200, r: 170, y: 75, v: 34 });
     if (RC.models.helicopter) sky.push({ mesh: RC.models.helicopter.create({}), x: -300, z: -300, r: 90, y: 45, v: 18 });

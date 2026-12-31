@@ -49,6 +49,9 @@ RC.aircraftHulls = (function () {
   });
 
   function register(mesh) {
+    for (var i = meshes.length - 1; i >= 0; i--) {
+      if (!meshes[i].parent) meshes.splice(i, 1);
+    }
     if (meshes.indexOf(mesh) < 0) meshes.push(mesh);
   }
 
