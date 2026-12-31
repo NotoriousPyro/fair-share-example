@@ -856,12 +856,26 @@ RC.police = (function () {
       for (var i = 0; i < cruisers.length; i++) {
         var v = cruisers[i];
         if (state.wanted && !responding(v)) continue;
+        /* its officer is on foot and needs it to walk back to */
+        if (v.officerOut && v.officerOut.car === v) {
+          v.standDown = !state.wanted;
+          continue;
+        }
         var dx = pp ? v.x - pp.x : 0, dz = pp ? v.z - pp.z : 0;
         var d = dx * dx + dz * dz;
         if (d > worstD) { worstD = d; worst = v; }
       }
       if (!worst) break;
       removeCruiser(worst);
+    }
+  }
+
+  /* A car kept for its officer goes once he is in and nobody looks. */
+  function retireStoodDown() {
+    for (var i = cruisers.length - 1; i >= 0; i--) {
+      var v = cruisers[i];
+      if (state.wanted) v.standDown = false;
+      else if (v.standDown && !v.officerOut && !inView(v.x, v.z)) removeCruiser(v);
     }
   }
 
@@ -3195,7 +3209,7 @@ RC.police = (function () {
         allFar = false;
       }
     }
-    if (footOfficers.some(function (f) { return !f.officerDown && footGap(f, pp) < FOOT_NEAR; })) allFar = false;
+    if (footOfficers.some(function (f) { return !f.officerDown && !f.leaving && footGap(f, pp) < FOOT_NEAR; })) allFar = false;
     /* Distance alone is not an escape: a cruiser must first have come
        within range, otherwise a distant spawn clears the star untouched.
        With no cruiser left, or none arriving in time, the star still
@@ -3963,6 +3977,14 @@ RC.police = (function () {
     while (footOfficers.length) disposeOfficer(footOfficers.pop().root);
   }
 
+  /* where one stands to get back into the car, on the side he is on */
+  function doorOf(f) {
+    var v = f.car, h = v.mesh.rotation.y, size = v.mesh.userData.size;
+    var out = (size ? size.x / 2 : LEFT_CAR_X) + 0.6;
+    var side = (f.x - v.x) * Math.cos(h) - (f.z - v.z) * Math.sin(h) > 0 ? 1 : -1;
+    return { x: v.x + side * Math.cos(h) * out, z: v.z - side * Math.sin(h) * out };
+  }
+
   function footGap(f, pp) { return Math.hypot(f.x - pp.x, f.z - pp.z); }
 
   function placeFoot(f, dt) {
@@ -4136,8 +4158,13 @@ RC.police = (function () {
         f.arresting = false;
         f.root.visible = true;
       }
-      if (gap > FOOT_KEEP || (!state.wanted && gap > FOOT_NEAR) ||
-          (f.car && !threatActive() && (!state.wanted || gap > 35))) {
+      var lost = gap > FOOT_KEEP || (!state.wanted && gap > FOOT_NEAR);
+      /* done here: he walks back to his car. Turned, he is not turned again
+         by a suspect who hovers at the edge. */
+      f.leaving = !!f.car && !threatActive() && (!state.wanted || gap > (f.leaving ? 30 : 35));
+      var door = f.leaving && responding(f.car) ? doorOf(f) : null;
+      /* nobody vanishes while being watched: only at the car door, or unseen */
+      if ((lost || f.leaving) && (!inView(f.x, f.z) || (door && footGap(f, door) < 0.4))) {
         leaveCover(f);
         if (f.car) delete f.car.officerOut;
         leftWreck(f);
@@ -4187,13 +4214,16 @@ RC.police = (function () {
       var room = gap - (searching ? 0.45 : threatActive() || holding() ? FIRE_STANDOFF : onFoot() ? 1.3 : 2.4);
       var covering = time < blockedUntil && !onFoot() && gap < COVER_STAND;
       if (covering) face = faceWreck(f);
-      if (state.wanted > 0 && room > 0 && !covering) {
+      if (f.leaving) {
+        var left = door ? footGap(f, door) : 0, way = left ? footWay(f, door) : null;
+        if (way !== null) { face = way; pace = Math.min(state.wanted ? 3.5 : 1.6, left * 3); }
+      } else if (state.wanted > 0 && room > 0 && !covering) {
         var yaw = footWay(f, pp);
         /* easing up near him, so running beside him stays smooth */
         if (yaw !== null) { face = yaw; pace = Math.min(FOOT_SPEED, playerSpeed() + room * 3); }
       }
       /* as near the spot as he gets with nobody in sight: he looks all round */
-      if (searching && f.car && (room < 0.5 || !pace)) {
+      if (searching && !f.leaving && f.car && (room < 0.5 || !pace)) {
         pace = 0;
         face = f.car.mesh.rotation.y + Math.PI * Math.sin(time * 0.9);
       }
@@ -4379,6 +4409,7 @@ RC.police = (function () {
     if (!pp) return;
     var away = !!friend();
     clearAbandoned(pp);
+    retireStoodDown();
     var actual = pp;
     if (!away) pp = pursuitPoint(actual);
     yielding(dt, actual);
