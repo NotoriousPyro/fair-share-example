@@ -218,6 +218,7 @@ RC.player = (function () {
     var side = new THREE.Vector3(), edge = new THREE.Vector3();
     building.updateWorldMatrix(true, true);
     (building.isLOD ? building.levels[0].object : building).traverse(function (o) {
+      if (o.userData.lightOverlay) return;
       if (!o.isMesh || !o.geometry.attributes.position) return;
       if (!o.isInstancedMesh) return cutMesh(o, o.matrixWorld);
       var matrix = new THREE.Matrix4();

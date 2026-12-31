@@ -703,6 +703,7 @@
     roof.rotation.x = Math.PI / 2;
     /* brightest under the ceiling, so the wall takes the lower half */
     var wall = facePlane(30, ceiling, glow, 0, ceiling / 2, faceZ + 0.05);
+    wall.userData.lightOverlay = true;
     var uv = wall.geometry.attributes.uv;
     for (var i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * 0.5);
     [ground, roof, wall].forEach(function (m) {
@@ -890,6 +891,9 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.canopy = { side: '+z', depth: cd };
+    /* At bumper height the jambs are 6.62 m apart. The front of the
+       sliding frame is 97 cm behind the wall, the plinth 8 cm proud. */
+    g.userData.recess = { halfWidth: 3.31, depth: 0.97, plinth: 0.08 };
     return g;
   }
 
