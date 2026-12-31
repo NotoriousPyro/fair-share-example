@@ -427,6 +427,23 @@ RC.buildingDamage = (function () {
     return RC.models.fracturedWall.strike(body, contact, speed, body.name === 'home' && !!TIMBER[body.userData.kind]);
   }
 
+  function isTimber(body) { return body.name === 'home' && !!TIMBER[body.userData.kind]; }
+
+  /* vehicle-breach.js: a car takes a stretch of a timber wall with it. rect
+     and velocity: the hole in the house's frame, the car's in the world. */
+  function breach(body, rect, contact, velocity) {
+    var speed = Math.hypot(velocity.x, velocity.z);
+    pictured(body);
+    var glass = strikeWindows(body, contact, speed);
+    strikeRailings(body, contact, speed);
+    RC.models.fracturedWall.punch(body, rect, velocity, speed);
+    if (!RC.impactDebris) return;
+    var point = { x: contact.x, y: RC.car.groundHeight(contact.x, contact.z) + 0.55, z: contact.z };
+    var normal = { x: contact.nx, y: 0, z: contact.nz };
+    RC.impactDebris.emit('timber', point, normal, speed);
+    if (glass && glass.gone > 0) RC.impactDebris.emit('glass', glass.point, glass.normal, speed);
+  }
+
   /* ---- what holds it up ---- */
 
   var BAY = 3.6;                /* m, about the width of one bay */
@@ -2311,6 +2328,7 @@ RC.buildingDamage = (function () {
     rebuild();     /* first: a railing was taken before any of it fell */
     if (RC.structuralParts) RC.structuralParts.clear();
     RC.models.fracturedWall.clear();
+    if (RC.vehicleBreach) RC.vehicleBreach.clear();
     panes.forEach(function (p) {
       p.mesh.userData.dispose();
       if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
@@ -2332,6 +2350,6 @@ RC.buildingDamage = (function () {
 
   return { carve: carve, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, furnished: furnished, fallenAt: bayDown, footprint: footprint,
-    openings: openings, follow: follow, holed: holed,
+    openings: openings, follow: follow, holed: holed, timber: isTimber, breach: breach,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
 })();

@@ -26,6 +26,11 @@ function room(down) {
   RC.homes = { list: [{ id: 'a', shell, inside }] };
   RC.buildingDamage = { holed: () => false, fallenAt: () => !!down, refresh() {} };
   return {
+    /* a car just past the table, its nose over it */
+    drive(speed) {
+      return RC.furnitureImpact.strike(RC.homes.list[0], { x: 0, z: 1.5, heading: 0, hx: 1, hz: 2 },
+        { x: 0, z: -speed }, 1400);
+    },
     hit(x, y, z) {
       RC.furnitureImpact.blast({ x, y, z }, 7, 140000);
       return !!(inside.userData.state || {})[0];
@@ -48,4 +53,10 @@ test('the floor above and the roof cover the room', () => {
 
 test('where that part of the house has come down they cover nothing', () => {
   assert.ok(room(true).hit(0, 3.8, 0));
+});
+
+test('a car pushes what it drives into, and backs away from it freely', () => {
+  const g = room();
+  assert.strictEqual(g.drive(-1), 0);
+  assert.ok(g.drive(3) > 0);
 });

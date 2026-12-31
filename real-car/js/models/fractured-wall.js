@@ -428,13 +428,36 @@ RC.models.fracturedWall = (function () {
       if (p.damage > 0.22) touched.push(p);
     });
     touched.forEach(function (p) { disturb(wall, p, dir, speed); });
-    if (touched.length && RC.models.interiorDamage) RC.models.interiorDamage.struck(body);
+    changed(body, wall, touched.length);
+    return touched.length;
+  }
+
+  function changed(body, wall, count) {
+    if (count && RC.models.interiorDamage) RC.models.interiorDamage.struck(body);
     wall.meshes.forEach(function (m) {
       if (!m.geo.userData.loosened) return;
       delete m.geo.userData.loosened;
       RC.buildingDamage.wallChanged(body, m.mesh, m.geo);
     });
-    return touched.length;
+  }
+
+  /* All of the wall within rect (the house's frame) goes, up to the header,
+     thrown the way velocity (world) points. */
+  function punch(body, rect, velocity, speed) {
+    register(body, true);
+    var wall = walls.get(body), count = 0;
+    if (!wall.ready) advance(wall, Infinity);
+    var dir = new THREE.Vector3(velocity.x, 0, velocity.z).normalize()
+      .transformDirection(body.matrixWorld.clone().invert());
+    wall.pieces.forEach(function (p) {
+      if (p.detached || p.removed || p.center.x < rect.x0 || p.center.x > rect.x1 ||
+          p.center.z < rect.z0 || p.center.z > rect.z1) return;
+      p.damage = 1;
+      disturb(wall, p, dir, speed);
+      count++;
+    });
+    changed(body, wall, count);
+    return count;
   }
 
   // Resting fragments form local supports. Moving pieces exchange normal
@@ -679,7 +702,7 @@ RC.models.fracturedWall = (function () {
     active.length = 0;
   }
 
-  return { register: register, strike: strike, update: update, clear: clear, collapse: collapse,
+  return { register: register, strike: strike, punch: punch, update: update, clear: clear, collapse: collapse,
     shatter: shatter,
     pieces: function (body) { var wall = walls.get(body); return wall && wall.pieces; } };
 })();

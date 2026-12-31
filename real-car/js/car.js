@@ -440,6 +440,7 @@ RC.car = (function () {
           obj: obj
         });
       }
+      if (o.name === 'home') o.userData.breachFirst = null;    /* see vehicle-breach.js */
       var walls = o.name === 'home' && RC.structuralParts ? RC.structuralParts.walls(o) : null;
       if (walls) {
         walls.forEach(function (b) {
@@ -599,6 +600,8 @@ RC.car = (function () {
         }
       }
     }
+    var floor = RC.vehicleBreach && RC.vehicleBreach.floorAt(x, z);
+    if (floor > height) height = floor;
     /* hill ridges live in their own grid so the shadow can tell them
        from road and kerb (which keep the flat shadow) */
     var rcolumn = ridgeGrid && ridgeGrid[Math.floor(x / KERB_CELL)];
@@ -862,7 +865,7 @@ RC.car = (function () {
     }
     obstacles.forEach(function (o) {
       if (withParked || !o.obj || o.obj.userData.wheels === undefined) {
-        var ruin = ruinSolids(o);
+        var ruin = ruinSolids(o) || RC.vehicleBreach && RC.vehicleBreach.solids(o);
         if (ruin) ruin.forEach(add);
         else add(o);
       }
@@ -1457,6 +1460,29 @@ RC.car = (function () {
       }
       if (!best) break;
       state.contact = true;
+      /* A timber wall the car can break costs what it holds, and no stop. */
+      if (wall.obj && !wall.inner && RC.vehicleBreach) {
+        var vx = -sn * state.speed + cs * latVel, vz = -cs * state.speed - sn * latVel;
+        me.vx = vx;
+        me.vz = vz;
+        var on = RC.vehicleBreach.strike(wall.obj, best, me, 1 / me.invMass);
+        if (on !== null) {
+          state.speed *= on;
+          latVel *= on;
+          var lost = Math.hypot(vx, vz) * (1 - on);
+          crashDamage(drivenRoot(), lost + CRASH_MIN_IMPACT);
+          crashVisuals(lost + CRASH_MIN_IMPACT, best.nx, best.nz, best.pen,
+            best.x + best.nx * CAR_RADIUS, best.z + best.nz * CAR_RADIUS, null, wall.obj, null);
+          if (RC.audio && RC.audio.crash) RC.audio.crash(clamp(lost / CRASH_FULL_IMPACT, 0.4, 1));
+          /* the same step goes on against what is left standing */
+          var others = solids.filter(function (o) { return o.obj !== wall.obj; });
+          solids.length = 0;
+          Array.prototype.push.apply(solids, others.concat(nearbySolids(Math.hypot(me.hx, me.hz) + 2)
+            .filter(function (o) { return o.obj === wall.obj; })));
+          continue;
+        }
+        me.vx = me.vz = 0;
+      }
       var key = wall.key || wall;
       var fresh = !fixedContacts.has(key) && !contacts.has(key);
       /* A porch post that gives way costs its strength in speed and no more. */
@@ -1492,7 +1518,7 @@ RC.car = (function () {
       if (now - lastCrashReport <= CRASH_REPORT_GAP) continue;
       lastCrashReport = now;
       crashDamage(drivenRoot(), impact);
-      var damage = RC.buildingDamage, broken = !!(damage && damage.covers(wall.obj));
+      var damage = RC.buildingDamage, broken = !!(damage && !wall.inner && damage.covers(wall.obj));
       if (broken) {
         var touched = { x: best.x, z: best.z, nx: best.nx, nz: best.nz };
         var end = (best.x - me.x) * sn + (best.z - me.z) * cs < 0 ? -me.hz : me.hz;
@@ -3293,6 +3319,17 @@ RC.car = (function () {
       if (obstacles) {
         resolveVehicles(dt);
         if (sweep) resolveFixed(me, solids, contacts, sdt);
+        if (RC.vehicleBreach) {
+          me.x = state.pos.x;
+          me.z = state.pos.z;
+          me.heading = state.heading;
+          me.vx = -sinH * state.speed + cosH * latVel;
+          me.vz = -cosH * state.speed - sinH * latVel;
+          var past = RC.vehicleBreach.drive(me, 1 / me.invMass);
+          state.speed *= past;
+          latVel *= past;
+          me.vx = me.vz = 0;
+        }
         v = state.speed;
       }
     }

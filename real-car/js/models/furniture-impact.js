@@ -30,6 +30,17 @@ RC.furnitureImpact = (function () {
     dresser: { mass: 55, holds: 500, debris: 'timber' },
     shelf: { mass: 30, holds: 360, debris: 'timber' },
     entry: { mass: 20, holds: 320, debris: 'timber' },
+    bed: { mass: 70, holds: 1500, debris: 'timber' },
+    nightstand: { mass: 18, holds: 250, debris: 'timber' },
+    wardrobe: { mass: 75, holds: 700, debris: 'timber' },
+    desk: { mass: 35, holds: 400, debris: 'timber' },
+    officeChair: { mass: 12, holds: 250, debris: 'timber' },
+    kitchen: { mass: 130, holds: 1800, debris: 'timber' },
+    island: { mass: 80, holds: 1200, debris: 'timber' },
+    toilet: { mass: 30, holds: 300, debris: 'masonry' },
+    vanity: { mass: 40, holds: 400, debris: 'timber' },
+    tub: { mass: 90, holds: 2500, debris: 'masonry' },
+    basket: { mass: 4, holds: 200, debris: 'timber' },
     plant: { mass: 9, holds: 250, debris: 'masonry' },
     floorLamp: { mass: 6, holds: 220, debris: 'glass' }
   };
@@ -319,7 +330,9 @@ RC.furnitureImpact = (function () {
       if (!kind || s && s.broken) return;
       var hit = p.colliders.some(function (c) {
         var x = Math.max(c.x0, Math.min(c.x1, at.x)) - at.x, z = Math.max(c.z0, Math.min(c.z1, at.z)) - at.z;
-        return Math.abs(x * fx + z * fz) <= box.hz && Math.abs(x * fz - z * fx) <= box.hx;
+        if (Math.abs(x * fx + z * fz) > box.hz || Math.abs(x * fz - z * fx) > box.hx) return false;
+        /* only what he drives into: backing away from a piece costs nothing */
+        return ((c.x0 + c.x1) / 2 - at.x) * v.x + ((c.z0 + c.z1) / 2 - at.z) * v.z > 0;
       });
       if (!hit) return;
       /* what a car hits gets its speed: the two masses meet */
