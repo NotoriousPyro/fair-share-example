@@ -441,36 +441,146 @@ RC.models.characters = (function () {
     }
   }
 
-  /* Keep the packed open hand for walking. Only update fingertip
-     vertices when the grip changes, without a separate skin shader. */
-  function driverHands(geo, body) {
-    var pos = geo.attributes.position, tips = [], lastR = 0, lastL = 0;
-    var palmX = at(body.right, body.right.palmY, 'x');
-    var palmZ = at(body.right, body.right.palmY, 'z');
-    for (var i = 0; i < pos.count; i++) {
-      var x = pos.getX(i), y = pos.getY(i);
-      var tip = (x > 0 ? body.right : body.left).palmY - y;
-      if (body.onArm[i] && tip > (x > 0 ? -0.055 : 0)) {
-        tips.push({ i: i, x: x, y: y, z: pos.getZ(i), tip: tip });
+  /* One draw for a closed hand. Coordinates in mm from the palm, right
+     hand hanging at rest. The thumb crosses the outside of the fingers. */
+  function closedHand(name) {
+    var points = [], colors = [], triangles = [];
+    var skin = new THREE.Color(name === 'driver' ? 0xe2b39e :
+      name === 'pedestrian-0' ? 0xd49479 : 0xd6a080);
+
+    /* Sweep a rounded, tapered section along each finger. Keep the folds
+       darker than the backs of the knuckles in flat outdoor light. */
+    function sweep(path, radii, across, shade) {
+      var first = points.length / 3, sides = 12;
+      path.forEach(function (p, j) {
+        var a = path[j ? j - 1 : j], b = path[j + 1] || p;
+        var tangent = new THREE.Vector3().subVectors(b, a).normalize();
+        var normal = new THREE.Vector3().crossVectors(tangent, across).normalize();
+        var span = new THREE.Vector3().crossVectors(normal, tangent);
+        for (var i = 0; i < sides; i++) {
+          var t = i * 2 * Math.PI / sides, c = Math.cos(t);
+          var v = p.clone().addScaledVector(normal, radii[j] * Math.sin(t))
+            .addScaledVector(span, radii[j] * (p.width || 1) * c);
+          points.push(v.x / 1000, v.y / 1000, v.z / 1000);
+          var k = shade * (1 - 0.25 * Math.pow(c, 6));
+          colors.push(skin.r * k, skin.g * k, skin.b * k);
+          var n = first + j * sides + i, next = first + j * sides + (i + 1) % sides;
+          if (j) triangles.push(n - sides, next - sides, n, n, next - sides, next);
+        }
+      });
+    }
+    function at(x, y, z, width) {
+      var p = new THREE.Vector3(x, y, z);
+      p.width = width;
+      return p;
+    }
+    var across = at(0, 0, 1);
+    sweep([at(0, 68, 0), at(0, 43, 0, 1.05), at(1, 20, 0, 1.28),
+      at(3, -8, 0, 1.4), at(4, -27, 1, 1.52), at(2, -34, 0)],
+      [0, 29, 33, 33, 28, 0], across, 1);
+    for (var i = 0; i < 4; i++) {
+      var z = (i - 1.5) * 21, y = [-36, -39, -35, -28][i];
+      sweep([at(15, 5, z), at(18, -13, z), at(19, y + 7, z), at(14, y, z),
+        at(0, y - 2, z), at(-14, y + 2, z), at(-21, y + 7, z),
+        at(-21, y + 21, z), at(-16, y + 29, z), at(-11, y + 32, z)],
+        [0, 12, 13, 13, 11, 12, 11, 10, 8, 0], across, 0.98);
+    }
+    sweep([at(-6, 32, -8), at(-16, 15, -23), at(-21, -3, -36),
+      at(-31, -20, -30), at(-35, -25, -13), at(-34, -27, 2), at(-29, -25, 11)],
+      [0, 17, 17, 15, 13, 11, 0], at(0, 1, 0), 1.05);
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(triangles);
+    geo.computeVertexNormals();
+    return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  }
+
+  /* The original skin supplies the wrist throughout. Fold the open hand
+     into the replacement palm and restore it exactly when the pose ends.
+     The pistol uses its own fingers and keeps its two original grip weights. */
+  function handPoses(geo, body, name, elbowL, elbowR) {
+    var pos = geo.attributes.position, hands = [], tips;
+    var gripR = 0, gripL = 0, fistL = 0, fistR = 0;
+    function init() {
+      tips = [];
+      [body.left, body.right].forEach(function (arm, j) {
+        var side = j ? 1 : -1;
+        hands.push({ x: side * at(arm, arm.palmY, 'x'), y: arm.palmY,
+          z: at(arm, arm.palmY, 'z'), arm: arm, elbow: j ? elbowR : elbowL });
+      });
+      for (var i = 0; i < pos.count; i++) {
+        if (!body.onArm[i]) continue;
+        var x = pos.getX(i), y = pos.getY(i), h = hands[x > 0 ? 1 : 0];
+        if (h.y - y > -0.055) tips.push({ i: i, x: x, y: y, z: pos.getZ(i), tip: h.y - y, hand: h });
       }
     }
-    return function (right, left) {
-      if (right === lastR && left === lastL) return;
-      lastR = right;
-      lastL = left;
-      tips.forEach(function (p) {
-        if (p.x < 0) {
-          pos.setXY(p.i, p.x + p.tip * left * 0.28, p.y + p.tip * left * 0.4);
-          return;
+    function pose() {
+      if (!tips) init();
+      hands.forEach(function (h, j) {
+        var k = j ? fistR : fistL, side = j ? 1 : -1;
+        /* the player's at once: his materials are fitted for lamp light when he is made */
+        if ((k || name === 'driver') && !h.mesh) {
+          h.mesh = closedHand(name);
+          h.mesh.name = j ? 'fist-r' : 'fist-l';
+          h.mesh.position.set(h.x - side * h.arm.shoulder.x, h.y - h.arm.shoulder.y,
+            h.z - h.arm.shoulder.z).sub(h.elbow.position);
+          h.elbow.add(h.mesh);
         }
-        // Blend the open fingers into the heel of the closed hand.
-        // The sleeve and wrist keep their full cross section.
-        var fold = right * smoothstep(-0.055, 0.005, p.tip);
-        pos.setXYZ(p.i, p.x + (palmX - p.x) * fold,
-          p.y + p.tip * fold, p.z + (palmZ - p.z) * fold);
+        if (h.mesh) {
+          h.mesh.visible = k > 0;
+          var size = k * 1.08;
+          h.mesh.scale.set(side * size, size, size);
+        }
+      });
+      tips.forEach(function (p) {
+        var h = p.hand, k = p.x > 0 ? fistR : fistL;
+        var fold = k * smoothstep(-0.05, 0, p.tip);
+        if (p.x > 0) fold += gripR * smoothstep(-0.055, 0.005, p.tip);
+        var curl = p.x < 0 && !fistL ? Math.max(0, p.tip) * gripL : 0;
+        pos.setXYZ(p.i, p.x + (h.x - p.x) * fold + curl * 0.28,
+          p.y + p.tip * fold + curl * 0.4, p.z + (h.z - p.z) * fold);
       });
       pos.needsUpdate = true;
+    }
+    if (name === 'driver') pose();
+    return {
+      fists: function (left, right) {
+        if (gripR || gripL || (left === fistL && right === fistR)) return;
+        fistL = left;
+        fistR = right;
+        pose();
+      },
+      grip: function (right, left) {
+        if (right === gripR && left === gripL) return;
+        gripR = right;
+        gripL = left;
+        fistR = 0;
+        // Crew walkers cup the grip with the curled support hand.
+        fistL = name === 'driver' ? 0 : left;
+        pose();
+      }
     };
+  }
+
+  /* Solve in spine space. The elbow hangs below and slightly outside
+     the shoulder-to-palm line. Leave a little bend even at full reach. */
+  function reachGrip(arm, elbow, palm, target, side, weight) {
+    var upper = elbow.position, lower = palm.clone().sub(upper);
+    var axis = target.clone().sub(arm.position);
+    var a = upper.length(), b = lower.length();
+    var d = Math.min(a + b - 0.015, Math.max(axis.length(), Math.abs(a - b) + 0.08));
+    axis.normalize();
+    var along = (a * a + d * d - b * b) / (2 * d);
+    var bend = new THREE.Vector3(side * 0.36, -1, 0);
+    bend.addScaledVector(axis, -bend.dot(axis)).normalize();
+    var joint = bend.multiplyScalar(Math.sqrt(Math.max(0, a * a - along * along)))
+      .addScaledVector(axis, along);
+    var fore = axis.multiplyScalar(d).sub(joint);
+    var shoulder = new THREE.Quaternion().setFromUnitVectors(upper.clone().normalize(), joint.normalize());
+    var forearm = new THREE.Quaternion().setFromUnitVectors(lower.normalize(), fore.normalize());
+    arm.quaternion.slerp(shoulder, weight);
+    elbow.quaternion.slerp(shoulder.invert().multiply(forearm), weight);
   }
 
   /* Skins a copy of a figure's mesh. Returns null for a body without free
@@ -522,13 +632,14 @@ RC.models.characters = (function () {
     pivot.add(spine, legL, legR, skinned);
     pivot.updateMatrixWorld(true);
     skinned.bind(new THREE.Skeleton([spine, legL, legR, armL, armR, kneeL, kneeR, elbowL, elbowR, footL, footR]));
+    var hands = handPoses(geo, body, name, elbowL, elbowR);
     var right = body.right, box = geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox);
     return {
       pivot: pivot, skinned: skinned, minY: body.minY,
       size: { x: box.max.x - box.min.x, z: box.max.z - box.min.z, height: body.H },
       rig: { spine: spine, legL: legL, legR: legR, armL: armL, armR: armR,
         kneeL: kneeL, kneeR: kneeR, elbowL: elbowL, elbowR: elbowR, footL: footL, footR: footR, body: skinned,
-        grip: name === 'driver' ? driverHands(geo, body) : null,
+        grip: hands.grip, fists: hands.fists,
         apart: body.apart, palmR: new THREE.Vector3(at(right, right.palmY, 'x') - right.shoulder.x,
           right.palmY - right.shoulder.y, at(right, right.palmY, 'z') - right.shoulder.z) }
     };
@@ -710,6 +821,6 @@ RC.models.characters = (function () {
 
   return {
     dad: dad, dadSeated: dadSeated, pedestrian: pedestrian, kid: kid,
-    driver: driver, officer: officer, skin: skin, crispMap: crispMap
+    driver: driver, officer: officer, skin: skin, reachGrip: reachGrip, crispMap: crispMap
   };
 })();

@@ -451,9 +451,18 @@ RC.pedestrians = (function () {
       x: x,
       z: z
     };
+    bindFall(walker);
+    root.position.set(x, walker.groundY, z);
+    faceAlong(walker, 0);
+    return walker;
+  }
+
+  function bindFall(walker) {
+    var root = walker.root;
     /* The hit reaction: stop walking, ease the limbs into their resting
        pose and start a flee wave around the victim. */
     root.userData.onShot = function (info) {
+      if (walker.serviceWeapon) walker.serviceWeapon.stop();
       stopBalance(walker);
       if (walker.threat) clearThreat(walker);
       dropHands(walker);
@@ -478,9 +487,33 @@ RC.pedestrians = (function () {
       fleeWave(walker.x, walker.z);
     };
 
-    root.position.set(x, walker.groundY, z);
-    faceAlong(walker, 0);
-    return walker;
+  }
+
+  // Crews own their gait and lifetime. Only the impact and fallen pose
+  // belong to the pedestrian simulation.
+  var actors = [];
+  function registerActor(root, rig, gait, beforeFall) {
+    var actor = { root: root, rig: rig, gait: gait };
+    bindFall(actor);
+    var fall = root.userData.onShot;
+    root.userData.onShot = function (info) {
+      beforeFall();
+      syncActor(actor);
+      fall(info);
+    };
+    actors.push(actor);
+    return function () {
+      var index = actors.indexOf(actor);
+      if (index >= 0) actors.splice(index, 1);
+      delete root.userData.onShot;
+    };
+  }
+
+  function syncActor(actor) {
+    var p = actor.root.position;
+    actor.x = p.x;
+    actor.z = p.z;
+    actor.groundY = surfaceY(p.x, p.z);
   }
 
   function faceAlong(walker, dt) {
@@ -1644,10 +1677,15 @@ RC.pedestrians = (function () {
      kerb, looks at the player's car and waves. Fear ends every task. */
   var HURRY = 1.7;           /* m/s, to a car that waits */
 
-  function stepTask(w, dt) {
-    var k = w.task, to = k.pts && k.pts[k.seg];
+  function stepTask(w, dt, escape) {
+    var k = escape || w.task, to = k.pts && k.pts[k.seg];
     if (!to) {
-      if (k.join) { w.task = null; switchTo(w, k.join); return; }
+      if (k.join) {
+        if (escape) w.escape = null;
+        else w.task = null;
+        switchTo(w, k.join);
+        return;
+      }
       standStill(w, dt);
       var car = playerPos();
       if (car) easeYaw(w, w.root.rotation.y, Math.atan2(w.x - car.x, w.z - car.z), dt * 5);
@@ -1657,7 +1695,7 @@ RC.pedestrians = (function () {
       }
       return;
     }
-    var dx = to.x - w.x, dz = to.z - w.z, d = Math.hypot(dx, dz), step = HURRY * dt;
+    var dx = to.x - w.x, dz = to.z - w.z, d = Math.hypot(dx, dz), step = (escape ? RUN_SPEED : HURRY) * dt;
     if (d <= step) { w.x = to.x; w.z = to.z; k.seg++; } else { w.x += dx / d * step; w.z += dz / d * step; }
     if (d > 0.01) easeYaw(w, w.root.rotation.y, Math.atan2(-dx, -dz), dt * 8);
     w.groundY = surfaceY(w.x, w.z);
@@ -1696,7 +1734,7 @@ RC.pedestrians = (function () {
   function hail(test) {
     var pp = playerPos(), best = null, near = Infinity;
     walkers.forEach(function (w) {
-      if (w.down || w.dead || (w.balance && w.balance.owns) || w.officer || !w.rig || w.task || w.transition || w.exit || w.bailout ||
+      if (w.down || w.dead || (w.balance && w.balance.owns) || w.officer || !w.rig || w.task || w.escape || w.transition || w.exit || w.bailout ||
           w.wary || w.threat || time < w.fleeUntil || surfaceY(w.x, w.z) < SIDEWALK_Y * 0.5 ||
           (w.route.class !== 'street' && w.route.class !== 'arterial') || !test(w.x, w.z)) return;
       var d = dist2(w.x, w.z, pp.x, pp.z);
@@ -1808,6 +1846,7 @@ RC.pedestrians = (function () {
       w.melee(w, dt);
       return;
     }
+    if (w.officer && (!w.bailout || w.bailout.arrived) && RC.police.respondToCrew(w, dt)) return;
     if (w.bailout) {
       var bail = w.bailout;
       if (!bail.arrived) {
@@ -1836,6 +1875,11 @@ RC.pedestrians = (function () {
         w.groundY + bob(w) * settle, w.z);
       stepFeet(w, dt);
       w.age += dt;
+      return;
+    }
+    if (w.escape) {
+      if (w.escape.wait) standStill(w, dt);
+      else stepTask(w, dt, w.escape);
       return;
     }
     if (w.task) {
@@ -2094,13 +2138,19 @@ RC.pedestrians = (function () {
 
   function removeWalker(i) {
     var w = walkers[i];
-    if (w.root.parent) w.root.parent.remove(w.root);
+    disposeWalker(w.root);
+    delete occupied[w.id];
+    walkers.splice(i, 1);
+  }
+
+  function disposeWalker(root) {
+    if (root.parent) root.parent.remove(root);
     /* rigWalker binds a fresh THREE.Skeleton per walker; the renderer
        keeps its bone texture in GPU memory until the skeleton's own
        dispose event, so without this every removed walker leaked one
        texture (32 per new game, growing without bound over restarts) */
     var skeletons = [];
-    w.root.traverse(function (o) {
+    root.traverse(function (o) {
       if (o.isMesh) {
         if (o.geometry && o.geometry.dispose) o.geometry.dispose();
         if (o.material && o.material.dispose) o.material.dispose();
@@ -2111,8 +2161,6 @@ RC.pedestrians = (function () {
       }
     });
     for (var s = 0; s < skeletons.length; s++) skeletons[s].dispose();
-    delete occupied[w.id];
-    walkers.splice(i, 1);
   }
 
   function trySpawn(sc, px, pz) {
@@ -2343,7 +2391,7 @@ RC.pedestrians = (function () {
      The body yields, so the car is not pushed out — car.js feels the
      impact instead — but the walker goes down along the car's travel
      direction, exactly like a shot, and bystanders flee. */
-  function carHits() {
+  function carHits(people) {
     var cst = RC.car && RC.car.state;
     if (!cst || typeof cst.heading !== 'number' || !cst.pos) return;
     var speed = cst.speed || 0;
@@ -2353,8 +2401,8 @@ RC.pedestrians = (function () {
     /* heading convention: forward = (-sinH, -cosH), right = (cosH, -sinH) */
     var sign = speed < 0 ? -1 : 1;
     var dirX = -sinH * sign, dirZ = -cosH * sign;
-    for (var i = 0; i < walkers.length; i++) {
-      var w = walkers[i];
+    for (var i = 0; i < people.length; i++) {
+      var w = people[i];
       if (w.dead || w.down) continue;
       var dx = w.x - cst.pos.x, dz = w.z - cst.pos.z;
       var along = dx * -sinH + dz * -cosH;
@@ -2424,7 +2472,7 @@ RC.pedestrians = (function () {
      player drives. Traffic brakes for people ahead (roomAhead), so
      this is for one who steps out too late for it to stop. Bodies
      already down are for carsShoveBodies. */
-  function trafficCarHits() {
+  function trafficCarHits(people) {
     var list = RC.traffic && RC.traffic.vehicles;
     if (!list) return;
     for (var vi = 0; vi < list.length; vi++) {
@@ -2442,8 +2490,8 @@ RC.pedestrians = (function () {
       var dirX = fx * sign, dirZ = fz * sign;
       var half = trafficHalfSize(v);
       var hitAny = false;
-      for (var i = 0; i < walkers.length; i++) {
-        var w = walkers[i];
+      for (var i = 0; i < people.length; i++) {
+        var w = people[i];
         if (w.dead || w.down) continue;
         var dx = w.x - v.x, dz = w.z - v.z;
         var along = dx * fx + dz * fz;
@@ -2558,7 +2606,7 @@ RC.pedestrians = (function () {
   }
 
   function roadBodies() {
-    return bodies.length ? walkers.concat(bodies) : walkers;
+    return bodies.length || actors.length ? walkers.concat(bodies, actors) : walkers;
   }
 
   function settled(w) {
@@ -2671,6 +2719,7 @@ RC.pedestrians = (function () {
     if (!RC.player || RC.player.state.mode !== 'foot' || RC.player.down ||
         (RC.homes && RC.homes.active)) foot = null;
     watchAim(weapons);
+    RC.crewEscape.update(dt, walkers, nearestPath);
 
     /* move, then despawn beyond the live fog distance; at the cap,
      * recycle those far behind first, then the farthest, only while
@@ -2719,8 +2768,13 @@ RC.pedestrians = (function () {
         if (!trySpawn(sc, px, pz)) break;
       }
     }
-    carHits();
-    trafficCarHits();
+    actors.forEach(function (actor) {
+      if (actor.down) stepWalker(actor, dt);
+      else syncActor(actor);
+    });
+    var people = actors.length ? walkers.concat(actors) : walkers;
+    carHits(people);
+    trafficCarHits(people);
     for (var j = 0; j < bodies.length; j++) {
       if (bodies[j].fall.slide > 0) slideBody(bodies[j], dt);
     }
@@ -2730,6 +2784,7 @@ RC.pedestrians = (function () {
   }
 
   function reset() {
+    RC.crewEscape.stop();
     for (var i = walkers.length - 1; i >= 0; i--) {
       removeWalker(i);
     }
@@ -2750,11 +2805,11 @@ RC.pedestrians = (function () {
     time = 0;
   }
 
-  return { update: update, reset: reset, rigWalker: rigWalker,
+  return { update: update, reset: reset, rigWalker: rigWalker, disposeWalker: disposeWalker,
     meetPlayer: meetPlayer,
     balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
       after: afterWalk, stop: stopBalance, brush: brush },
-    registerBody: registerBody, restPoses: REST_POSES, blast: blast,
+    registerActor: registerActor, registerBody: registerBody, restPoses: REST_POSES, blast: blast,
     bailOut: bailOut, roomAhead: roomAhead, near: near, lyingOnRoad: lyingOnRoad, handsUp: handsUp,
     hail: hail, fighters: fighters, engage: engage, stand: stand, disengage: disengage,
     knockOut: knockOut, scare: fleeWave, waiting: waiting, there: there, walkTo: walkTo, release: release,

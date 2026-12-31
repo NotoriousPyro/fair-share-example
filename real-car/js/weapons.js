@@ -440,24 +440,50 @@ RC.weapons = (function () {
 
   /* Arrest shots never enter the player's ammo or crime reporting path.
      Probe once as the officer approaches and again from the raised pistol. */
-  function policeCover(origin, aim, shooter, stray) {
+  function policeCover(origin, aim, shooter, stray, includePeople) {
     var dir = aim.clone().sub(origin);
     var raycast = new THREE.Raycaster(origin, dir.clone().normalize(), 0, stray ? 40 : dir.length());
     var solids = [];
     scene.updateMatrixWorld(true);
     scene.traverseVisible(function (o) {
-      if (o.isMesh && !o.userData.weaponEffect && !underOwnPlayer(o) &&
+      if (o.isMesh && !o.userData.weaponEffect && (includePeople || !underOwnPlayer(o)) &&
           !underRoot(o, shooter) && !/^parked-car-/.test(o.name)) solids.push(o);
     });
     /* A passer-by or a mission light must not stop the officer's
        approach or produce an impact spark. Check only ray hits. */
     return raycast.intersectObjects(solids, false).find(function (hit) {
       var obj = hit.object, tag = tagOf(obj);
-      if (tag && tag.kind === 'person') return false;
+      if (!includePeople && tag && tag.kind === 'person') return false;
       if (/^marker-/.test(obj.name)) return false;
       var mat = Array.isArray(obj.material) ? obj.material[hit.face.materialIndex] : obj.material;
       return !(mat && mat.transparent && !mat.depthWrite);
     });
+  }
+
+  /* Crew hold fire unless the first surface belongs to the selected hostile.
+     Keep NPC hits out of the player's trigger and crime reporting paths. */
+  function crewShot(origin, aim, shooter, target) {
+    var hit = policeCover(origin, aim, shooter, false, true);
+    if (!hit) return false;
+    var player = target === RC.player;
+    var car = player && RC.player.state.mode === 'driving' && RC.player.state.car;
+    if (car ? !underRoot(hit.object, car.mesh) :
+        player ? !underOwnPlayer(hit.object) : !underRoot(hit.object, target)) return false;
+
+    playGunshot();
+    RC.crewThreats.record(shooter, origin, hit.point, car ? null : target);
+    if (car) {
+      RC.car.health.damage(car.mesh, SHOT_DAMAGE);
+      var normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+      spawnSpark(hit.point, normal);
+      playImpact();
+    } else if (player) {
+      playerShotHarm();
+    } else {
+      var dir = hit.point.clone().sub(origin).normalize();
+      if (startFall(target, dir)) spawnBlood(hit.point, target, dir);
+    }
+    return true;
   }
 
   function policeShot(origin, subject, shooter) {
@@ -474,6 +500,10 @@ RC.weapons = (function () {
     var hit = policeCover(origin, point, shooter, stray);
     /* A narrow gap beside cover must not turn a near miss into a wound. */
     if (!hit && !stray) hit = policeCover(origin, aim, shooter);
+    if (RC.crewThreats) {
+      if (!hit && stray) point.sub(origin).setLength(40).add(origin);
+      RC.crewThreats.record(shooter, origin, hit ? hit.point : point, !hit && !stray ? RC.player : null);
+    }
     if (!hit) return !stray;
     var tag = tagOf(hit.object);
     if (tag && tag.kind === 'car') RC.car.health.damage(tag.root, SHOT_DAMAGE);
@@ -1443,6 +1473,12 @@ RC.weapons = (function () {
     }
 
     var victimRoot = hit && hit.tag.kind === 'person' ? hit.tag.root : null;
+    if (RC.crewThreats) {
+      /* Include an untagged stop (walls, terrain). Only a clear ray
+         continues beyond the map. */
+      var end = i < hits.length ? hits[i].point : ray.ray.at(2000, new THREE.Vector3());
+      RC.crewThreats.record(RC.player, origin, end, victimRoot);
+    }
     var shot = reportShooting(origin, victimRoot);
     var result = {
       fired: true, reason: null, hit: null, effect: 'none',
@@ -1618,6 +1654,7 @@ RC.weapons = (function () {
 
   function equip(options) {
     discover(options);
+    if (RC.crewThreats) RC.crewThreats.clear();
     /* Fixed pool at init: the muzzle flash lamp joins the scene here,
        at intensity 0, never on the first shot. Adding a light at runtime
        rebuilds every lit shader (~30 programs, a visible freeze), so the
@@ -1659,6 +1696,7 @@ RC.weapons = (function () {
     playGunshot: playGunshot,
     policeCover: policeCover,
     policeShot: policeShot,
+    crewShot: crewShot,
     state: state,
     ammoState: ammoState,
     get shotAgeMs() { return nowMs() - lastFireAt; },
