@@ -31,12 +31,14 @@ RC.homes = (function () {
   var STEP = 0.1;          /* m, no wall is thinner than two of these */
   var TALL = 1.9;          /* m, what is as high as this blocks the view */
   var DARK_MS = 220;
+  var SWING_MS = 650;      /* the front door opens or shuts */
 
   var list = [];
   var active = null;
   var timer = 0;
   var preparing = null, entering = null;
   var curtain = null, hintEl = null;
+  var swing = null;        /* the door on the move */
   var ray = null;
 
   function add(id, kind, shell) {
@@ -115,10 +117,38 @@ RC.homes = (function () {
       setTimeout(prepareEntry, 0, home);
       return;
     }
-    pass(function () { goIn(home); });
+    if (swing || timer) return;
+    sound('doorOpen');
+    home.inside.visible = true;        /* the room shows through the doorway */
+    swingTo(home, door(home).maxAngle, function () {
+      pass(function () { goIn(home); }, true);
+    });
   }
 
-  function pass(run) {
+  function door(home) { return home.shell.userData.frontDoor; }
+
+  function swingTo(home, to, then) {
+    swing = { home: home, from: door(home).angle, to: to, at: performance.now(), then: then };
+  }
+
+  function swingDoor() {
+    if (!swing) return;
+    var t = Math.min(1, (performance.now() - swing.at) / SWING_MS), s = swing;
+    door(s.home).angle = s.from + (s.to - s.from) * t * t * (3 - 2 * t);
+    if (t < 1) return;
+    swing = null;
+    s.then();
+  }
+
+  /* Drop a door on the move and shut it: nobody is going through. */
+  function shut(home) {
+    swing = null;
+    if (!home) return;
+    door(home).angle = 0;
+    if (home !== active && home.inside) home.inside.visible = false;
+  }
+
+  function pass(run, quiet) {
     if (timer) return;
     if (!curtain) {
       curtain = document.createElement('div');
@@ -126,15 +156,17 @@ RC.homes = (function () {
         'pointer-events:none;transition:opacity ' + DARK_MS / 1000 + 's';
       document.body.appendChild(curtain);
     }
-    sound('doorOpen');
+    if (!quiet) sound('doorOpen');
     curtain.style.opacity = 1;
     timer = setTimeout(function () {
       timer = 0;
       var ps = RC.player.state;
       if (ps.mode === 'foot' && !RC.player.down && (!RC.app || RC.app.getState() === 'play')) {
         run();
-        sound('doorClose');
-      }
+        if (!swing) sound('doorClose');
+      } else list.forEach(function (home) {
+        if (home !== active && door(home).angle) shut(home);
+      });
       requestAnimationFrame(function () { curtain.style.opacity = 0; });
     }, DARK_MS + 30);
   }
@@ -144,6 +176,7 @@ RC.homes = (function () {
     home.inside.userData.valuables.forEach(function (v, i) { v.object.visible = gone.indexOf(i) < 0; });
     home.inside.visible = true;
     active = home;
+    door(home).angle = 0;
     RC.player.place(toWorld(home, home.front.x, home.front.z - AWAY), home.shell.rotation.y);
   }
 
@@ -151,9 +184,20 @@ RC.homes = (function () {
     var home = active;
     clear();
     RC.player.place(toWorld(home, home.front.x, home.front.z + AWAY), home.shell.rotation.y + Math.PI);
+    /* it falls shut behind him */
+    home.inside.visible = true;
+    door(home).angle = door(home).maxAngle;
+    swingTo(home, 0, function () {
+      home.inside.visible = false;
+      sound('doorClose');
+    });
   }
 
   function clear() {
+    list.forEach(function (home) {
+      if (door(home).angle) { door(home).angle = 0; if (home.inside) home.inside.visible = false; }
+    });
+    swing = null;
     if (active) active.inside.visible = false;
     active = entering = null;
     if (timer) {
@@ -164,7 +208,7 @@ RC.homes = (function () {
   }
 
   function action(pos) {
-    if (timer || entering) return null;
+    if (timer || entering || swing) return null;
     var home = active || nearest(pos.x, pos.z, 12);
     if (!home) return null;
     var at = toHome(home, pos.x, pos.z), off = at.z - home.front.z;
@@ -250,6 +294,7 @@ RC.homes = (function () {
 
   function update() {
     var ps = RC.player && RC.player.state;
+    swingDoor();
     if (entering && (!ps || ps.mode !== 'foot' || RC.player.down)) entering = null;
     if (ps && !RC.player.down && (!RC.app || RC.app.getState() === 'play')) {
       var pos = ps.mode === 'foot' ? ps.pos : RC.car.state.pos;
@@ -285,6 +330,6 @@ RC.homes = (function () {
     add: add, list: list, action: action, move: move, floorAt: floorAt,
     cameraRoom: cameraRoom, update: update, clear: clear,
     get active() { return active; },
-    get busy() { return !!(timer || entering); }
+    get busy() { return !!(timer || entering || (swing && !active)); }
   };
 })();
