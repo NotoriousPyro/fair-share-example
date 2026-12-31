@@ -252,6 +252,7 @@ RC.worldParts.placement = function (W) {
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size });
       }
       W.root.add(obj);
+      if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
       if (p.model === 'buildings.home') {
         /* the front path ends at the door, not at the middle of the house */
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size,
@@ -533,6 +534,17 @@ RC.worldParts.placement = function (W) {
   function buildGuardedExtras() {
     if (!RC.models) return;
     var M = RC.models;
+
+    if (M.helicopter) {
+      /* on the apron by the hangar, noses to the runway */
+      [[-26, false], [-44, true]].forEach(function (spot) {
+        var heli = M.helicopter.create({ police: spot[1] });
+        heli.position.set(spot[0], 0, 455);
+        heli.rotation.y = Math.PI;
+        W.root.add(heli);
+        cullables.push({ obj: heli, x: spot[0], z: 455, reach: 8 });
+      });
+    }
 
     if (M.airport) {
       if (M.airport.terminal) {

@@ -694,14 +694,12 @@ RC.weapons = (function () {
    * shared blood assets; visuals only - the fall, the flee wave and the
    * crime reports are unchanged. Every effect is scene-level and disposed
    * on expiry, so nothing leaks into the pedestrian module. */
-  /* Blast harm to the player, wired from car.js's playerBlastHook.
-     Same falloff applyBlast uses for cars: full harm at the blast
-     centre, none at or beyond the radius. The style follows the
+  /* Blast harm to the player (blast-effects.js): full at the blast
+     centre, none at or beyond its reach. The style follows the
      approved harm language — the damage vignette edge (car-firefx
      flash) and the crash voice always, plus blood at the wound when
      the player is on foot and his figure is visible; inside the car
      the edge and the voice carry it. */
-  var PLAYER_BLAST_RADIUS = 8;   /* m — matches car.js BLAST_RADIUS */
   var STAGGER_TIME = 2;          /* s the flinch holds before he recovers */
   var staggerT = 0, staggerDeep = 0, staggerReach = 0, staggerPose = false;
   function updateStagger(dt) {
@@ -715,14 +713,13 @@ RC.weapons = (function () {
       k = k * k * (3 - 2 * k);
       /* The flinch of a player hit by the police: knees buckle, arms fly
          up, and he cannot walk meanwhile. */
-      RC.player.poseArrest(ps.pos, ps.heading,
-        k * staggerDeep, k * staggerReach, 0);
+      RC.player.poseHit(ps.pos, ps.heading, k * staggerDeep, k * staggerReach);
       staggerPose = k > 0;
       return;
     }
     if (staggerPose && live) {
       /* one clean standing call, so no leaned bone outlives the flinch */
-      RC.player.poseArrest(ps.pos, ps.heading, 0, 0, 0);
+      RC.player.poseHit(ps.pos, ps.heading, 0, 0);
       staggerPose = false;
     }
     staggerT = 0;
@@ -790,26 +787,14 @@ RC.weapons = (function () {
     }
   }
 
-  function playerBlastHarm(distance) {
-    if (!(distance >= 0) || distance >= PLAYER_BLAST_RADIUS) return;
-    var force = 1 - distance / PLAYER_BLAST_RADIUS;
-    var from = onFootState() && blastCentre(distance);
+  function playerBlastHarm(distance, centre, reach) {
+    if (!(distance >= 0) || distance >= reach) return;
+    var force = 1 - distance / reach;
+    var from = onFootState() && centre;
     applyPlayerHarm(force, from && RC.player.knockDown(
       RC.player.state.pos.x - from.x, RC.player.state.pos.z - from.z, force));
   }
 
-  /* Only the distance of a blast is handed on: it came from the burnt-out
-     car that stands just that far from him. */
-  function blastCentre(distance) {
-    var pos = RC.player.state.pos, best = null, least = Infinity;
-    scene.traverse(function (o) {
-      if (o.userData.weaponTarget !== 'car' || RC.car.health.state(o) !== 'burnt') return;
-      var at = o.getWorldPosition(new THREE.Vector3());
-      var off = Math.abs(Math.hypot(at.x - pos.x, at.z - pos.z) - distance);
-      if (off < least) { least = off; best = at; }
-    });
-    return best;
-  }
 
   /* A police round that reaches the player hurts in the same language
      as a blast at close range: the vignette edge and the voice always,
@@ -936,7 +921,7 @@ RC.weapons = (function () {
     return RC.struggleControls && RC.struggleControls.active;
   }
 
-  var combat = RC.combatInput, lastFoot, lastAllowed;
+  var combat = RC.combatInput, lastFoot, lastAllowed, lastDisarmed = false;
   function canAct() { return combat.available() && !cardUp(); }
 
   // A press spanning either end of a grip must never become a shot.
@@ -1563,6 +1548,9 @@ RC.weapons = (function () {
   function update(dt) {
     updateStagger(dt);
     if (!(dt > 0)) return;
+    /* nothing pressed before or during custody may fire after it */
+    var disarmed = !!(RC.arrest && RC.arrest.disarmed);
+    if (disarmed !== lastDisarmed) { lastDisarmed = disarmed; clearActions(); }
     if (lastFoot !== (RC.player.state.mode === 'foot') || lastAllowed !== canAct()) syncButton();
     if (!state.soundReady) decodeGunshot();  /* retry until the context exists */
 

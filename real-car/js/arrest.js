@@ -1457,6 +1457,13 @@ RC.arrest = (function () {
 
   return { warmUp: warmUp, start: start, unpose: unpose, update: update, clear: clear, leave: leave,
     officerOf: officerOf,
+    /* In his hands, giving up or being cuffed, on foot: the gun is out of
+       use. weapons.js and player.js both go by this. */
+    get disarmed() {
+      return !!run && run.foot && run.phase !== 'return' && run.phase !== 'board' &&
+        (!!run.hold || run.phase === 'cuffs' || run.hands > 0.05 ||
+          (run.choice === 'comply' && run.phase !== 'release'));
+    },
     get source() { return run ? run.source : null; },
     get approachingOfficer() { return run && run.foot && run.phase === 'walk' ? officer : null; },
     setPaused: function (paused) {
