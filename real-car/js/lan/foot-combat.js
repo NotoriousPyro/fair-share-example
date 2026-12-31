@@ -115,7 +115,7 @@ RC.lanFoot = (function () {
       s.hurt = s.laid;
       s.swing = null;
     }
-    RC.lan.send('blow', d);
+    RC.lan.send('punched', d);
     feel(d);
   }
 
@@ -178,7 +178,7 @@ RC.lanFoot = (function () {
     lan.define('swing', { valid: function (d) {
       return Array.isArray(d) && d.length === 2 && whole(d[0], 1, 4) && whole(d[1], 0, 3) ? d : null;
     } });
-    lan.define('blow', { valid: function (d) {
+    lan.define('punched', { valid: function (d) {
       var limits = [[1, 4], [0, 4], [0, 1], [0, 1], [0, 100], [0, 1], [-1000, 1000], [-1000, 1000]];
       return Array.isArray(d) && d.length === 8 && limits.every(function (l, i) {
         return whole(d[i], l[0], l[1]);
@@ -187,7 +187,7 @@ RC.lanFoot = (function () {
     /* a guest's word is only about himself; only the host's is about others */
     lan.on('fist', function (a, from) { if (host()) act(from, a); });
     lan.on('swing', function (d) { if (!host() && d[0] !== lan.id) show(d); });
-    lan.on('blow', function (d) { if (!host()) feel(d); });
+    lan.on('punched', function (d) { if (!host()) feel(d); });
     lan.on('leave', function (id) { delete seats[id]; });
     lan.on('end', function () { seats = {}; held = false; });
   }
