@@ -763,12 +763,20 @@ RC.models.characters = (function () {
       var shares = armShares(geo.getAttribute('position'), body);
       if (name === 'pedestrian-officer') easeShoulders(geo, body, shares, 12);
       /* the player's sleeves are another colour than his jacket, so a ragged
-         edge shows: even it out further */
+         edge shows: even it out further. With the elbows bent, as on guard,
+         the sleeves hold together better sewn wholly to the arms; a straight
+         arm would tear that seam, so he carries both */
       var sleeve = null;
       if (name === 'driver') {
         sleeve = sleeveCorners(src.geometry.getAttribute('position'), geo.getAttribute('uv'),
           Array.isArray(src.material) ? src.material[0] : src.material);
-        easeShoulders(geo, body, shares, 60, sleeve);
+        if (sleeve) {
+          var sewn = shares.slice();
+          easeShoulders(geo, body, sewn, 60, sleeve);
+          weigh(geo, body, sewn);
+          body.sewn = { index: body.skinIndex, weight: body.skinWeight };
+        }
+        easeShoulders(geo, body, shares, 60);
       }
       weigh(geo, body, shares);
       /* measure him again next time if his paint was still loading */
@@ -823,9 +831,28 @@ RC.models.characters = (function () {
         var q = arm.quaternion;
         return smoothstep(0.03, 0.26, 2 * (q.x * q.x + q.z * q.z));
       }
+      var bent = [false, false];
+      /* one side's corners take the other set of weights as its elbow folds */
+      function sew(side, elbow) {
+        var fold = Math.abs(elbow.quaternion.w) < 0.77; /* past 80 degrees */
+        if (!body.sewn || fold === bent[side]) return;
+        bent[side] = fold;
+        var from = fold ? body.sewn : { index: body.skinIndex, weight: body.skinWeight };
+        var at = geo.attributes.position, index = geo.attributes.skinIndex, weight = geo.attributes.skinWeight;
+        for (var i = 0; i < at.count; i++) {
+          if ((at.getX(i) < 0 ? 0 : 1) !== side) continue;
+          for (var k = 4 * i; k < 4 * i + 4; k++) {
+            index.array[k] = from.index[k];
+            weight.array[k] = from.weight[k];
+          }
+        }
+        index.needsUpdate = weight.needsUpdate = true;
+      }
       skinned.onBeforeRender = function () {
         skinned.morphTargetInfluences[0] = liftOf(armL);
         skinned.morphTargetInfluences[1] = liftOf(armR);
+        sew(0, elbowL);
+        sew(1, elbowR);
       };
     }
     var pivot = new THREE.Group();
