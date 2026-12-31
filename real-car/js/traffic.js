@@ -3270,6 +3270,7 @@ RC.traffic = (function () {
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
         var v = vehicles[i];
+        if (v === RC.vehicleEntry.vehicle && !v.skid) continue;
         var sweep = v.type === 'cruiser' && !v.skid && RC.police && RC.police.driveCruiser;
         if (sweep) sweep(v, dt, updateVehicle);
         else updateVehicle(v, dt);

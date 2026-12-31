@@ -1385,27 +1385,53 @@
   /* All homes share one reflection buffer. Keep the painted glass behind
      it for views through a doorway and for cameras outside the bedroom. */
   var reflection, lastGlass, reflectedAt;
-  function borrowRoom(view, scene, home) {
+  /* Every light that shines in the street view, and its fog: with fewer, a
+     view needs shader programs of its own. */
+  function borrowRoom(view, scene, home, alone) {
     view.background = scene.background;
+    view.fog = scene.fog;
     view.children.push(home);
-    scene.children.forEach(function (o) {
-      if (o.isLight || o.userData.ownPlayer) view.children.push(o);
+    scene.traverseVisible(function (o) {
+      if (o.isLight) view.children.push(o);
+    });
+    if (!alone) scene.children.forEach(function (o) {
+      if (o.userData.ownPlayer) view.children.push(o);
     });
   }
 
-  /* Prepare the offscreen shader variants with the first furnished home,
-     before the player can reach its bedroom. */
-  function warmMirror(renderer, home) {
-    if (reflection.ready || !renderer || !RC.core.scene) return;
-    var view = reflection.scene, target = renderer.getRenderTarget();
-    borrowRoom(view, RC.core.scene, home);
-    try {
-      renderer.setRenderTarget(reflection.target);
-      renderer.compile(view, reflection.camera);
-      reflection.ready = true;
-    } finally {
-      renderer.setRenderTarget(target);
-      view.children.length = 0;
+  /* Build the shader programs of a furnished home before it is first seen,
+     one material a step: in one go they held a frame for a fifth of a
+     second. Both for the screen and for the dresser's mirror. */
+  var warmed = new Set(), warmScene, warmCamera;
+  function* warmShaders(renderer, home) {
+    if (!renderer || !renderer.compile || !RC.core.scene) return;
+    var meshes = [];
+    function take(o) { if (o.isMesh && !warmed.has(o.material)) meshes.push(o); }
+    home.traverse(take);
+    /* he shows in the mirror too */
+    if (reflection) RC.core.scene.children.forEach(function (o) {
+      if (o.userData.ownPlayer) o.traverse(take);
+    });
+    if (!warmScene) {
+      warmScene = new THREE.Scene();
+      warmScene.matrixWorldAutoUpdate = false;
+      warmCamera = new THREE.PerspectiveCamera();
+    }
+    for (var mesh of meshes) {
+      if (warmed.has(mesh.material)) continue;
+      for (var target of reflection ? [null, reflection.target] : [null]) {
+        var was = renderer.getRenderTarget();
+        borrowRoom(warmScene, RC.core.scene, mesh, true);
+        try {
+          renderer.setRenderTarget(target);
+          renderer.compile(warmScene, warmCamera);
+        } finally {
+          renderer.setRenderTarget(was);
+          warmScene.children.length = 0;
+        }
+        yield;
+      }
+      warmed.add(mesh.material);
     }
   }
 
@@ -2372,8 +2398,10 @@
     look.items.forEach(function (item) {
       if (item[0] === 'dresser') dresserGlass(g, item);
     });
-    if (reflection) warmMirror(renderer, g);
-    if (background) yield g;
+    if (background) {
+      yield* warmShaders(renderer, g);
+      yield g;
+    }
     if (background && plan.stairs && models.upperRooms) {
       for (var piece of models.upperRooms.items) {
         furnishing(piece);
