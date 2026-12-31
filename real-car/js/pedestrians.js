@@ -462,6 +462,7 @@ RC.pedestrians = (function () {
     /* The hit reaction: stop walking, ease the limbs into their resting
        pose and start a flee wave around the victim. */
     root.userData.onShot = function (info) {
+      if (walker.serviceWeapon) walker.serviceWeapon.stop();
       stopBalance(walker);
       if (walker.threat) clearThreat(walker);
       dropHands(walker);
@@ -1841,6 +1842,7 @@ RC.pedestrians = (function () {
       }
       return;
     }
+    if (w.officer && (!w.bailout || w.bailout.arrived) && RC.police.respondToCrew(w, dt)) return;
     if (w.bailout) {
       var bail = w.bailout;
       if (!bail.arrived) {

@@ -3342,6 +3342,7 @@ RC.police = (function () {
     footOfficers.splice(i, 1);
     RC.pedestrians.balance.stop(f);
     f.officerDown = true;
+    if (f.serviceWeapon) f.serviceWeapon.stop();
     f.root.remove(f.blob);
     f.blob.geometry.dispose();
     f.blob.material.dispose();
@@ -3418,6 +3419,107 @@ RC.police = (function () {
     return null;
   }
 
+  // A crew shot is a threat to nearby patrols, never a player crime.
+  // Only the person who actually fired is eligible, even in a crowd.
+  var streetShots = new Map(), streetCursor = 0;
+
+  function clearStreetShots() {
+    streetShots.clear();
+    streetCursor = RC.crewThreats.latest;
+  }
+
+  function watchStreetShots() {
+    var records = RC.crewThreats;
+    if (streetCursor !== records.latest) {
+      records.since(streetCursor).forEach(function (shot) {
+        var root = shot.shooter;
+        if (root && root.userData && root.userData.crewId) {
+          streetShots.set(root, { at: shot.from, until: time + 6 });
+        }
+      });
+      streetCursor = records.latest;
+    }
+    streetShots.forEach(function (shot, root) {
+      if (time >= shot.until || !root.parent || !root.visible || root.userData.shotDown) {
+        streetShots.delete(root);
+      }
+    });
+  }
+
+  function respondToCrew(f, dt) {
+    if (!f.rig || !f.gait || (!streetShots.size && !f.response)) return false;
+    var target = null, range = RETURN_FIRE_RANGE;
+    // An officer already pursuing the player stays on that assignment.
+    if (!(f.onFoot && state.wanted)) {
+      streetShots.forEach(function (shot, root) {
+        var d = footGap(f, shot.at);
+        if (d < range && !root.userData.shotDown && root.visible && root.parent) {
+          target = root;
+          range = d;
+        }
+      });
+    }
+    if (!target && !f.response) return false;
+    if (!f.serviceWeapon) f.serviceWeapon = RC.models.crewWeapon(f.root, f.rig);
+    var weapon = f.serviceWeapon;
+    if (!weapon) return false;
+    weapon.restore();
+    if (!f.response) {
+      f.response = { trail: [{ x: f.x, z: f.z }], check: 0 };
+      f.side = 1;
+      if (f.pistol) f.pistol.visible = false;
+    }
+    var r = f.response;
+    var aim = target && target.getWorldPosition(new THREE.Vector3());
+    if (aim) aim.y += 1.15;
+    if (target && (r.target !== target || time >= r.check)) {
+      var eye = f.root.position.clone();
+      eye.y += 1.5;
+      r.visible = RC.crewCover.clear(eye, aim, f.root);
+      r.check = time + 0.3;
+    }
+    r.target = target;
+    // Approach the last audible shot until the actual shooter is visible.
+    // Retrace the approach around corners to resume the paused patrol route.
+    var last = r.trail[r.trail.length - 1];
+    if (target && footGap(f, last) > 1) r.trail.push({ x: f.x, z: f.z });
+    if (!target && r.trail.length > 1 && footGap(f, last) < 0.2) {
+      r.trail.pop();
+      last = r.trail[r.trail.length - 1];
+    }
+    var goal = !target ? last : r.visible ? aim : streetShots.get(target).at;
+    var gap = footGap(f, goal);
+    if (!target && (f.onFoot || gap < 0.12)) {
+      RC.crewFire.update(dt, f.root, weapon, null, null);
+      weapon.stop();
+      if (f.pistol) f.pistol.visible = true;
+      f.response = null;
+      return false;
+    }
+    var hold = target && r.visible && gap <= FIRE_STANDOFF;
+    var face = Math.atan2(f.x - goal.x, f.z - goal.z);
+    var previousX = f.x, previousZ = f.z;
+    if (!hold) {
+      var yaw = footWay(f, goal);
+      if (yaw !== null) {
+        face = yaw;
+        var step = Math.min(gap, dt * (target ? FOOT_SPEED : 1.6));
+        f.x -= Math.sin(face) * step;
+        f.z -= Math.cos(face) * step;
+      }
+    }
+    f.vx = (f.x - previousX) / dt;
+    f.vz = (f.z - previousZ) / dt;
+    f.root.rotation.y += clampDirect(angleDirect(face - f.root.rotation.y), -8 * dt, 8 * dt);
+    f.groundY = RC.car.groundHeight(f.x, f.z);
+    f.root.position.set(f.x, f.groundY, f.z);
+    f.gait.step(dt, f.x, f.groundY, f.z, f.root.rotation.y, RC.car.groundHeight);
+    var ready = hold && Math.abs(angleDirect(face - f.root.rotation.y)) < 0.2;
+    weapon.update(dt, ready ? 'aim' : target ? 'ready' : 'holster', ready ? aim : null);
+    RC.crewFire.update(dt, f.root, weapon, ready ? target : null, aim);
+    return true;
+  }
+
   function updateFootOfficers(dt, pp, shooter) {
     if (footOfficers.length) buildDirectGrid();
     var st = RC.car && RC.car.state;
@@ -3449,6 +3551,10 @@ RC.police = (function () {
       if (balance.before(f, dt)) {
         f.v = f.vx = f.vz = 0;
         f.pistol.userData.flash.visible = false;
+        continue;
+      }
+      if (respondToCrew(f, dt)) {
+        balance.after(f, dt);
         continue;
       }
       var previousX = f.x, previousZ = f.z;
@@ -3524,6 +3630,7 @@ RC.police = (function () {
     hideFireOfficer();
     clearFallen();
     clearFootOfficers();
+    clearStreetShots();
     state.wanted = 0;
     state.escapeSeenNear = false; escapeWait = 0;
     escapeTimer = 0;
@@ -3573,6 +3680,7 @@ RC.police = (function () {
     hideFireOfficer();
     clearFallen();
     clearFootOfficers();
+    clearStreetShots();
     cooldowns = {};
     incidents = [];
     stopSiren();
@@ -3600,6 +3708,7 @@ RC.police = (function () {
     updateSiren(pp);
     updateEscape(dt, pp);
     checkBusted(pp);
+    watchStreetShots();
     updateReturnFire(dt, pp);
     sweepDead();
   }
@@ -3612,6 +3721,7 @@ RC.police = (function () {
     addStars: addStars,
     report: report,
     respawn: respawn,
+    respondToCrew: respondToCrew,
     threatActive: threatActive,
     layDown: layDown,
     takeCruiser: takeCruiser, contest: contest, free: free,
