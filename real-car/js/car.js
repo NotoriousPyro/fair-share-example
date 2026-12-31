@@ -1771,6 +1771,7 @@ RC.car = (function () {
     parts.push(part);
     if (parts.length > PART_MAX) {
       var old = parts.shift();
+      if (RC.vehicleDamage) RC.vehicleDamage.drop(old);
       if (old.mesh.parent) old.mesh.parent.remove(old.mesh);
     }
   }
@@ -1778,6 +1779,10 @@ RC.car = (function () {
   function updateParts(dt) {
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i], m = p.mesh, w = p.wall;
+      if (RC.vehicleDamage) {
+        if (p.settle < 1) RC.vehicleDamage.collide(p);
+        if (m.name === 'looseWheel') RC.vehicleDamage.shadow(p);
+      }
       if (w && p.settle < 1) {
         var gap = (m.position.x - w.x) * w.nx + (m.position.z - w.z) * w.nz;
         var push = Math.max(0, w.reach - gap) * Math.min(1, dt * 6);
@@ -1876,14 +1881,18 @@ RC.car = (function () {
   /* Loosens or tears off the panel that took the hit. The next one on
      that side only comes loose: a car falls apart crash by crash. */
   function damagePanels(nx, nz, impact, cx, cz) {
-    if (!panels || !root.visible || impact < LOOSEN_IMPACT) return;
+    if (!panels || !root.visible || impact < DENT_IMPACT) return;
     var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
     var ahead = nx * sinH + nz * cosH, right = -nx * cosH + nz * sinH;
     var side = Math.abs(ahead) >= Math.abs(right) ? (ahead > 0 ? 'front' : 'rear') :
       (right > 0 ? 'right' : 'left');
     var left = PANELS_AT[side].filter(function (name) { return panels[name].pivot.visible; });
     if (!left.length) return;
-    if (panels[left[0]].hangs || impact >= DETACH_IMPACT) {
+    /* blows add up: a mount that one of them leaves alone gives way to a few */
+    var first = panels[left[0]];
+    first.work = (first.work || 0) + impact * impact;
+    if (impact < LOOSEN_IMPACT && first.work < LOOSEN_IMPACT * LOOSEN_IMPACT * 1.5) return;
+    if (first.hangs || impact >= DETACH_IMPACT) {
       dropPanel(left.shift(), nx, nz, impact, cx, cz);
       if (!left.length || impact < DETACH_IMPACT) return;
     }
@@ -1954,6 +1963,7 @@ RC.car = (function () {
   function closePanels() {
     for (var name in panels || {}) {
       panels[name].hangs = false;
+      panels[name].work = 0;
       panels[name].pivot.rotation.set(0, 0, 0);
     }
   }
@@ -2175,7 +2185,7 @@ RC.car = (function () {
     var normal = { x: hit.nx, y: 0, z: hit.nz };
     RC.impactDebris.emit(kind, point, normal, speed);
     // Harder blows also scatter broken lamp glass at bumper height.
-    if (speed >= DETACH_IMPACT * 2) RC.impactDebris.emit('glass', point, normal, speed);
+    if (!RC.vehicleDamage && speed >= DETACH_IMPACT * 2) RC.impactDebris.emit('glass', point, normal, speed);
   }
 
   /* Visual damage for one reported impact: dents on both cars, a
@@ -2184,12 +2194,21 @@ RC.car = (function () {
      below the thresholds leave nothing. */
   function crashVisuals(impact, nx, nz, pen, cx, cz, veh, obj, rearSpeed, vehImpact) {
     if (!decalGeo && !partModels) return;
+    /* the skin folds before anything moves off its mount */
+    var bent = 0;
+    if (RC.vehicleDamage && impact >= DENT_IMPACT) {
+      var own = drivenRoot();
+      var sx = cx - nx * CAR_RADIUS, sz = cz - nz * CAR_RADIUS;
+      bent = RC.vehicleDamage.hit(own, { x: sx, y: groundHeight(sx, sz) + 0.6, z: sz },
+        { x: nx, z: nz }, impact);
+    }
     damagePanels(nx, nz, impact, cx, cz);
     var seed = Math.round(Math.abs(cx * 31 + cz * 17 + impact * 13) * 100);
     if (Math.max(impact, vehImpact || 0) >= DENT_IMPACT && dentMats.length) {
       var self = drivenRoot();
       var target = self === root ? exterior : self;
-      if (target && impact >= DENT_IMPACT) {
+      /* a painted-on dent only where the skin could not fold */
+      if (target && impact >= DENT_IMPACT && !bent) {
         /* Normally offset the ray to miss the plate. With the bumper gone
            and hood up, only a narrow strip between the lamps remains. */
         var h = surfacePoint(cx - nx * 3 - nz * 0.5, 0.55, cz - nz * 3 + nx * 0.5, nx, nz, target);
@@ -2252,6 +2271,7 @@ RC.car = (function () {
       while (o && o !== car) o = o.parent;
       return !!o;
     }
+    if (RC.vehicleDamage) RC.vehicleDamage.repair(car);
     car.children.slice().forEach(function (o) {
       if (o.name === 'crashDent') car.remove(o);
     });
@@ -2282,7 +2302,9 @@ RC.car = (function () {
       if (wallMarks[i].parent) wallMarks[i].parent.remove(wallMarks[i]);
     }
     wallMarks.length = 0;
+    if (RC.vehicleDamage) RC.vehicleDamage.clear();
     for (i = 0; i < parts.length; i++) {
+      if (RC.vehicleDamage) RC.vehicleDamage.drop(parts[i]);
       if (parts[i].mesh.parent) parts[i].mesh.parent.remove(parts[i].mesh);
     }
     parts.length = 0;
