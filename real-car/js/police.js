@@ -3523,7 +3523,8 @@ RC.police = (function () {
   var searched, checked, lastMuzzle, hurtUntil = 0, peekAt = 0;
 
   function leaveCover(f) {
-    if (!f.defence) return;
+    /* a civilian's `defence` is his own (pedestrian-defence.js), not cover */
+    if (!f.defence || !f.serviceWeapon) return;
     RC.policeCover.release(f.root);
     f.serviceWeapon.stop();
     f.serviceWeapon.restore();
