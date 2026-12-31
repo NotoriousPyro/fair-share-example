@@ -97,3 +97,15 @@ test('a car reported parked leaves its owner where he stands; stepping out puts 
   g.drive(2, 20, 0);
   assert.deepStrictEqual(g.placed[2], { x: 21.6, z: 0 });
 });
+
+test('a passenger is offered nothing that only a driver or walker can do', () => {
+  const read = file => require('node:fs').readFileSync(require.resolve('../' + file), 'utf8');
+  const context = { RC: {} };
+  context.window = context;
+  require('node:vm').runInNewContext(read('js/heavy-weapons.js'), context);
+  const near = { near: 1, carried: false, held: false, foot: false, since: 0, touch: false, enterKey: 'F' };
+  assert.match(context.RC.launcherGuide.hint(near), /press F/);
+  assert.strictEqual(context.RC.launcherGuide.hint({ ...near, passenger: true }), '');
+  assert.match(read('css/style.css'), /body\.passenger :is\([^)]*#btn-gas/);
+  assert.match(read('js/hud.js'), /toggle\('passenger'/);
+});
