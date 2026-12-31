@@ -491,7 +491,7 @@ RC.emergency = (function () {
       /* The unit was recycled mid-run. A fire that already burned out
        * stays out; otherwise re-queue — a fire keeps burning until an
        * engine actually arrives. */
-      if (v && v.mesh && v.mesh.userData) v.mesh.userData.sirenActive = false;
+      if (v && v.mesh && v.mesh.userData) silence(v);
       e.vehicle = null;
       if (e.kind === 'fire' && !e.burning) clearEmergency(e);
       else e.phase = 'pending';
@@ -558,7 +558,7 @@ RC.emergency = (function () {
   function serviceTick(e) {
     var v = e.vehicle;
     if (!v || v.dead || !v.mesh) {
-      if (v && v.mesh && v.mesh.userData) v.mesh.userData.sirenActive = false;
+      if (v && v.mesh && v.mesh.userData) silence(v);
       e.vehicle = null;
       if (e.kind === 'fire' && !e.burning) clearEmergency(e);
       else e.phase = 'pending';
@@ -595,7 +595,7 @@ RC.emergency = (function () {
    * traffic.js edit; a re-dispatch drops the entry (isDispatched below). */
   function releaseUnit(v) {
     if (!v || !v.mesh || !v.mesh.userData) return;
-    v.mesh.userData.sirenActive = false;
+    silence(v);
     var until = time + 35 + rand() * 45;
     for (var i = 0; i < leaving.length; i++) {
       if (leaving[i].v === v) { leaving[i].until = until; return; }
@@ -681,6 +681,105 @@ RC.emergency = (function () {
     }
   }
 
+  /* Traffic alternates the lens materials. Read that same phase for the
+   * flares and rear repeaters, including when a twin is built mid-call. */
+  var lights = new WeakMap();
+  var glowMaps = {};
+
+  function flare(lamp, colour, list) {
+    if (!glowMaps[colour]) {
+      var canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 128;
+      var ctx = canvas.getContext('2d');
+      var g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.09, '#ffffff');
+      g.addColorStop(0.2, colour);
+      g.addColorStop(0.46, colour + '66');
+      g.addColorStop(1, colour + '00');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 128, 128);
+      glowMaps[colour] = new THREE.CanvasTexture(canvas);
+      glowMaps[colour].colorSpace = THREE.SRGBColorSpace;
+    }
+    var sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowMaps[colour], blending: THREE.AdditiveBlending,
+      depthWrite: false, depthTest: true, toneMapped: false, fog: false
+    }));
+    sprite.raycast = function () {};
+    sprite.userData.weaponEffect = true;
+    sprite.visible = false;
+    lamp.geometry.computeBoundingBox();
+    sprite.position.y = lamp.geometry.boundingBox.max.y;
+    lamp.add(sprite);
+    var scale = lamp.getWorldScale(new THREE.Vector3());
+    sprite.userData.lampScale = scale;
+    list.push(sprite);
+  }
+
+  function fitLights(group, model, list) {
+    var size = group.userData.size;
+    var lamps = [];
+    model.traverse(function (o) {
+      if (o.isMesh && /^(lod-)?(lightbar-(red|blue)|(red|amber)-beacon)$/.test(o.name)) lamps.push(o);
+    });
+    group.updateWorldMatrix(true, true);
+    var down = new THREE.Vector3(0, -1, 0).transformDirection(group.matrixWorld);
+    lamps.forEach(function (lamp) {
+      var red = lamp.name.indexOf('red') >= 0;
+      var colour = red ? '#ff2415' : lamp.name.indexOf('amber') >= 0 ? '#ff9909' : '#246aff';
+      flare(lamp, colour, list);
+      /* The high rear body masks the cab. Seat a repeater on the
+       * rear roof, which differs between the two models. */
+      var start = new THREE.Vector3((red ? -1 : 1) * size.x * 0.29, size.height + 1, size.z * 0.35);
+      var ray = new THREE.Raycaster(group.localToWorld(start), down);
+      var hit = ray.intersectObject(model, true)[0];
+      if (!hit || group.worldToLocal(hit.point).y < size.height * 0.35) return;
+      var rear = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.22), lamp.material);
+      rear.name = 'rear-flasher';
+      rear.position.copy(hit.point);
+      rear.position.y += 0.06;
+      group.add(rear);
+      if (group !== model) model.attach(rear);
+      flare(rear, colour, list);
+    });
+  }
+
+  function addTwinLights(group, twin) {
+    var list = lights.get(group);
+    if (list) fitLights(group, twin, list);
+  }
+
+  function updateLights(v) {
+    var group = v.mesh;
+    var list = lights.get(group);
+    if (!list) {
+      list = [];
+      lights.set(group, list);
+      fitLights(group, group.getObjectByName('lod-full') || group, list);
+      var twin = group.getObjectByName('lod-twin');
+      if (twin) fitLights(group, twin, list);
+    }
+    var cam = RC.camera && RC.camera.camera;
+    var distance = cam ? group.position.distanceTo(cam.position) : 0;
+    var width = 1.55 * Math.min(4.5, Math.max(1, distance / 14));
+    for (var i = 0; i < list.length; i++) {
+      var sprite = list[i];
+      sprite.visible = sprite.parent.material.emissiveIntensity > 1;
+      var scale = sprite.userData.lampScale;
+      sprite.scale.set(width / scale.x, width / scale.y, 1);
+    }
+  }
+
+  function silence(v) {
+    v.mesh.userData.sirenActive = false;
+    var list = lights.get(v.mesh) || [];
+    for (var i = 0; i < list.length; i++) {
+      list[i].visible = false;
+      list[i].parent.material.emissiveIntensity = 0;
+    }
+  }
+
   function update(dt) {
     if (!(dt > 0)) return;
     if (!seeded) init();
@@ -695,6 +794,7 @@ RC.emergency = (function () {
       if (e.phase === 'pending') tryDispatch(e);
       else if (e.phase === 'driving') steer(e);
       else if (e.phase === 'service') serviceTick(e);
+      if (e.vehicle && e.vehicle.mesh && e.vehicle.mesh.userData.sirenActive) updateLights(e.vehicle);
       if (e.phase === 'done') emergencies.splice(i, 1);
     }
     leavingTick();
@@ -713,7 +813,7 @@ RC.emergency = (function () {
     for (var i = 0; i < emergencies.length; i++) {
       var e = emergencies[i];
       if (e.vehicle && e.vehicle.mesh && e.vehicle.mesh.userData) {
-        e.vehicle.mesh.userData.sirenActive = false;
+        silence(e.vehicle);
       }
       if (e.kind === 'fire') extinguishScene(e);
       if (e.marker) { removeMarker(e.marker); e.marker = null; }
@@ -726,5 +826,5 @@ RC.emergency = (function () {
     rngState = 20261228;    /* the same timeline replays every round */
   }
 
-  return { init: init, update: update, active: active, reset: reset };
+  return { addTwinLights: addTwinLights, init: init, update: update, active: active, reset: reset };
 })();

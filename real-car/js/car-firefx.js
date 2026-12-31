@@ -17,9 +17,9 @@
  * target's world position every frame, so a burning car can still
  * drive. options may pass { size } in meters (default 2, clamped to the
  * building-fire minimums). Flames are billboard quads with a canvas
- * radial-gradient texture, normal-blended with saturated tints so
- * they read as fire by day instead of washing out to a pale additive
- * glow; smoke is dark billboard quads — the building-fire look of
+ * radial-gradient texture. A low additive core lights the base of
+ * the fire. Taller flames use normal blending to retain their colour
+ * in daylight. Smoke is dark billboard quads — the building-fire look of
  * models/fire.js scaled to a car. A burning car carries the night
  * glow as an additive ground pool in the street-lamp convention,
  * following the lamps' night trigger. No PointLight is added:
@@ -178,7 +178,7 @@ RC.carFirefx = (function () {
     ]);
     poolTex = radialTex([
       [0, 'rgba(255,236,190,0.95)'],
-      [0.5, 'rgba(255,190,120,0.35)'],
+      [0.5, 'rgba(255,190,120,0.55)'],
       [1, 'rgba(255,160,80,0)']
     ]);
   }
@@ -209,6 +209,8 @@ RC.carFirefx = (function () {
   function poolMat() {
     return new THREE.MeshBasicMaterial({
       map: poolTex,
+      color: 0xff903b,
+      toneMapped: false,
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -217,6 +219,14 @@ RC.carFirefx = (function () {
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4
     });
+  }
+
+  /* Flames and blasts start above the car's base. Keep their light on
+     the road, just above the painted lines, even as the bonnet pitches. */
+  function groundPool(pool, origin, fallbackY) {
+    var y = RC.car && RC.car.groundHeight ?
+      RC.car.groundHeight(origin.x, origin.z) : fallbackY;
+    pool.position.y = y + 0.04 - origin.y;
   }
 
   function effectMesh(name, mat) {
@@ -258,9 +268,18 @@ RC.carFirefx = (function () {
       a = rnd() * TAU;
       rad = R * Math.sqrt(rnd());
       mat = quadMat(FLAME_TINTS[Math.floor(rnd() * FLAME_TINTS.length)], flameTex, false);
+      /* Keep a bright, low core at the bonnet as the taller wisps rise.
+         Reuse a third of the existing quads rather than adding lights. */
+      var core = i % 3 === 0;
+      if (core) {
+        mat.blending = THREE.AdditiveBlending;
+        mat.color.setHex(0xff821a);
+        mat.toneMapped = false;
+      }
       mesh = effectMesh('car-fire-flame', mat);
       h.mats.push(mat);
       addPart(h, 'flame', mesh, {
+        core: core,
         ox: Math.cos(a) * rad,
         oz: Math.sin(a) * rad,
         phase: Math.pow(rnd(), 1.4),
@@ -300,8 +319,7 @@ RC.carFirefx = (function () {
     }
     var pool = effectMesh('car-fire-pool', poolMat());
     pool.rotation.x = -Math.PI / 2;
-    pool.position.y = 0.05; /* above road paint (0.03), below sidewalk top (0.15) */
-    pool.scale.set(s * 2.8, s * 2.8, 1);
+    pool.scale.set(s * 3.5, s * 3.5, 1);
     pool.visible = false;
     h.mats.push(pool.material);
     h.group.add(pool);
@@ -317,11 +335,11 @@ RC.carFirefx = (function () {
     var u = (t * p.speed + p.phase) % 1;
     if (p.kind === 'flame') {
       var k = 1 - 0.45 * u;
-      mesh.position.set(p.ox * k, 0.35 + u * h.height, p.oz * k);
+      mesh.position.set(p.ox * k, 0.35 + u * h.height * (p.core ? 0.36 : 1), p.oz * k);
       var sc = p.s0 * (0.25 + 0.95 * Math.sin(Math.PI * u));
-      mesh.scale.set(sc, sc, 1);
+      mesh.scale.set(sc * 0.72, sc * 1.45, 1);
       var flick = 0.7 + 0.3 * Math.sin(t * p.freq + p.phase * TAU);
-      mesh.material.opacity = 0.55 * Math.min(1, u * 10) * (1 - 0.55 * u) * flick;
+      mesh.material.opacity = (p.core ? 0.95 : 0.55) * Math.min(1, u * 10) * (1 - 0.55 * u) * flick;
     } else {
       var drift = u * h.height * 0.35;
       mesh.position.set(
@@ -348,8 +366,9 @@ RC.carFirefx = (function () {
     }
     if (h.pool) {
       h.pool.visible = night;
+      if (night) groundPool(h.pool, h.group.position, h.pose.y);
       h.pool.material.opacity = night ?
-        Math.min(0.8, 0.3 + h.size * 0.05) * fade * flick : 0;
+        Math.min(0.9, 0.65 + h.size * 0.05) * fade * flick : 0;
     }
   }
 
@@ -454,7 +473,7 @@ RC.carFirefx = (function () {
 
     var pool = effectMesh('car-explosion-pool', poolMat());
     pool.rotation.x = -Math.PI / 2;
-    pool.position.y = 0.04;
+    groundPool(pool, pos, pos.y - BURST_LIFT);
     h.mats.push(pool.material);
     h.group.add(pool);
     h.pool = pool;

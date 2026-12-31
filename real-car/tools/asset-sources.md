@@ -19,6 +19,10 @@ Download mechanics that were verified working:
 
 ## Car pack — Mint (chosen 2026-12-30; replaces the Kenney Car Kit)
 
+Only `sedan`, the player's car, is still packed. The other vehicles are
+built in code now (`js/models/road-cars.js`): leave their GLBs out of the
+source folder when packing.
+
 The Kenney Car Kit 3.1 (CC0, https://kenney.nl/assets/car-kit, download
 endpoint `https://kenney.nl/download-link/6173736574732f6361722d6b6974`)
 was packed first, but its cars read as toys — short bodies, oversized
@@ -150,7 +154,7 @@ HTTP 200 on 2026-12-27.
 
 ## Size budget note
 
-The packed total is ~10.6 MB (see ASSETS.md) against the packer's ~5 MB
+The packed total is ~8.5 MB (see ASSETS.md) against the packer's ~5 MB
 soft warning — the warning was already exceeded before the car
 replacement (6.0 MB with the toy kit); the realistic scans add ~1.0 MB
 net. Trimming levers if the budget ever matters: lower the prep

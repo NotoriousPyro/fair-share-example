@@ -303,7 +303,48 @@
       }
     });
     if (!cv) return mat('#1f6b3a', 0.6);
-    return new THREE.MeshStandardMaterial({ map: texFrom(cv), roughness: 0.6, metalness: 0.02 });
+    var film = texFrom(cv);
+    return new THREE.MeshStandardMaterial({
+      map: film, roughness: 0.6, metalness: 0.02,
+      emissiveMap: film, emissive: 0xfff2d0, emissiveIntensity: 0
+    });
+  }
+
+  var beams = null;      /* the driven car's lamps (js/car.js) */
+  var REFLECTED = 0.8;   /* the most a board gives back, 1 = as bright as its paint */
+
+  /* The film of a highway board throws the driver's own headlights back to
+   * him. The low beam is cut off below the board, but a real one leaks
+   * enough light upwards for that. Called before each draw of the face:
+   * nothing comes back when the lamps are off, when the board is not ahead
+   * of them, or when it is seen from far beside the car. */
+  function reflectHeadlights(renderer, scene, camera) {
+    var glow = 0;
+    if (!beams || beams.parent !== scene) {
+      beams = scene.children.find(function (o) { return o.name === 'player-car-lights'; });
+    }
+    var rig = beams;
+    var lit = rig && rig.children.some(function (o) {
+      return o.isLight ? o.visible && o.intensity > 0
+        : !!o.userData.headlightPool && o.visible;
+    });
+    if (lit) {
+      var smooth = THREE.MathUtils.smoothstep;
+      var board = new THREE.Vector3().setFromMatrixPosition(this.matrixWorld);
+      var lamps = new THREE.Vector3().setFromMatrixPosition(rig.matrixWorld);
+      var eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
+      var ahead = rig.worldToLocal(board.clone());
+      var normal = new THREE.Vector3(0, 0, 1).transformDirection(this.matrixWorld);
+      var toLamps = lamps.sub(board), far = toLamps.length();
+      if (ahead.z < 0 && normal.dot(toLamps) > 0) {
+        var side = Math.atan2(Math.abs(ahead.x), -ahead.z);
+        var up = Math.atan2(ahead.y, -ahead.z);
+        glow = REFLECTED * (1 - smooth(far, 70, 190)) *
+          (1 - smooth(side, 0.3, 0.6)) * (1 - 0.8 * smooth(up, 0.12, 0.45)) *
+          (1 - smooth(toLamps.angleTo(eye.sub(board)), 0.15, 0.4));
+      }
+    }
+    this.material.emissiveIntensity = glow;
   }
 
   /* Street-sign board face: white board, dark border, optional text.
@@ -346,9 +387,12 @@
   function poolMat() {
     var cv = makeCanvas(128, 128, function (g, w, h) {
       var grad = g.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
-      grad.addColorStop(0, 'rgba(255, 236, 190, 0.95)');
-      grad.addColorStop(0.5, 'rgba(255, 224, 160, 0.5)');
-      grad.addColorStop(1, 'rgba(255, 214, 140, 0)');
+      /* the falloff of a lamp 9 m up, brought to nothing at the rim */
+      for (var i = 0; i <= 16; i++) {
+        var far = i / 16;
+        var lit = Math.pow(1 + 2 * far * far, -1.5) * (1 - far * far);
+        grad.addColorStop(far, 'rgba(255, 224, 165, ' + (0.7 * lit).toFixed(3) + ')');
+      }
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
     });
@@ -476,7 +520,7 @@
     };
     g.add(lamp);
     /* Warm pool of light on the road under the head: additive ground
-     * disc, 12 m across the road and 18 m along it, centered a little
+     * disc, 26 m across the road and 44 m along it, centered a little
      * roadward of the head (local x 4) so the visible pool reads on the
      * road — the head itself hangs at the road edge, and a disc centered
      * exactly under it would half-hide behind the curb. A real light per
@@ -485,12 +529,12 @@
      * rendered frame — opacity 0 (invisible) in bright day. Built
      * without prep() so it casts and receives no shadows, and kept
      * visible so the poll keeps firing; only the opacity switches.
-     * y 0.05 sits above the road paint (0.03) and below the sidewalk
-     * top (0.15), so the curb occludes the disc there. */
+     * y 0.17 clears the sidewalk top (0.15), so the light runs over the
+     * curb instead of ending at it. */
     var poolMaterial = poolMat();
-    var pool = new THREE.Mesh(new THREE.PlaneGeometry(12, 18), poolMaterial);
+    var pool = new THREE.Mesh(new THREE.PlaneGeometry(26, 44), poolMaterial);
     pool.rotation.x = -Math.PI / 2;
-    pool.position.set(4, 0.05, 0);
+    pool.position.set(4, 0.17, 0);
     pool.name = 'lampPool';
     poolMaterial.opacity = lampsNight() ? 0.55 : 0;
     pool.onBeforeRender = function () {
@@ -559,6 +603,7 @@
       var face = facePlane(7.7, 2.7, signFaceMat(row[2]), bx, 4.8, -0.15);
       face.rotation.y = Math.PI;
       face.name = row[0];
+      face.onBeforeRender = reflectHeadlights;
       g.add(face);
       signMeshes.push(face);
     });

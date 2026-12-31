@@ -443,6 +443,7 @@ RC.pedestrians = (function () {
     /* The hit reaction: stop walking, ease the limbs into their resting
        pose and start a flee wave around the victim. */
     root.userData.onShot = function (info) {
+      if (walker.threat) clearThreat(walker);
       walker.down = true;
       walker.downAt = time;
       walker.lean = 0;
@@ -1176,6 +1177,92 @@ RC.pedestrians = (function () {
     setRouteDirection(w, chooseDirection(f, b, w.dir));
   }
 
+  /* Aimed shots use the screen centre. Only probe while aiming, and
+     limit expensive skin and cover raycasts independently of frame rate. */
+  var aimRay, nextSight = 0;
+  function watchAim(weapons) {
+    var player = RC.player && RC.player.state, cam = camera();
+    if (!weapons || !weapons.state || !weapons.state.aiming || !cam ||
+        !player || player.mode !== 'foot' || RC.player.down || time < nextSight) return;
+    nextSight = time + 0.12;
+    if (!aimRay) aimRay = new THREE.Raycaster();
+    aimRay.setFromCamera({ x: 0, y: 0 }, cam);
+    var eye = player.pos, dir = aimRay.ray.direction;
+    var target = null, hit = null;
+    for (var i = 0; i < walkers.length; i++) {
+      var w = walkers[i];
+      if (!w.root.visible || dist2(w.x, w.z, eye.x, eye.z) > 25 * 25) continue;
+      var first = aimRay.intersectObject(w.root, true)[0];
+      if (first && (!hit || first.distance < hit.distance)) {
+        hit = first;
+        target = w;
+      }
+    }
+    if (!target || target.down || target.bailout || target.officer) return;
+    var dx = eye.x - target.x, dz = eye.z - target.z;
+    var yaw = target.root.rotation.y;
+    if (dx * dir.x + dz * dir.z >= 0) return;
+    if (!target.threat && !target.escapingAim &&
+        (target.fleeUntil > time || dx * Math.sin(yaw) + dz * Math.cos(yaw) > 0)) return;
+    /* The shoulder camera can look past cover that hides the gunman.
+       Check the actual shot line and the walker's sight back to him. */
+    var head = new THREE.Vector3(target.x, target.groundY + 1.55, target.z);
+    if (weapons.policeCover(aimRay.ray.origin, hit.point, target.root) ||
+        weapons.policeCover(eye.clone().setY(eye.y + 1.5), head, target.root)) return;
+    if (target.escapingAim) {
+      target.fleeUntil = Math.max(target.fleeUntil, time + 0.5);
+      return;
+    }
+    if (!target.threat) {
+      target.threat = { start: time, heading: yaw, strength: 0,
+        run: !target.rig || hash01(target.id + '|run') < 0.45 };
+    }
+    target.threat.until = time + 0.45;
+    target.threat.x = eye.x;
+    target.threat.z = eye.z;
+  }
+
+  function clearThreat(w) {
+    if (w.rig) {
+      w.rig.armL.rotation.z = w.rig.armR.rotation.z = 0;
+      w.rig.elbowL.rotation.x = w.rig.elbowR.rotation.x = 0;
+    }
+    w.threat = null;
+  }
+
+  /* Startle once. A shot takes priority even during the initial flinch. */
+  function reactToAim(w, dt) {
+    var a = w.threat, rig = w.rig;
+    var age = time - a.start;
+    var holding = time < a.until;
+    a.strength = Math.max(0, Math.min(1, a.strength + (holding ? 3 : -2.5) * dt));
+    var strength = a.strength;
+    if (w.fleeUntil > time || !strength || (a.run && age >= 0.32)) {
+      clearThreat(w);
+      if (a.run && age >= 0.32 && w.fleeUntil <= time) {
+        w.escapingAim = true;
+        w.fleeX = a.x;
+        w.fleeZ = a.z;
+        chooseFleeDirection(w);
+        w.fleeUntil = time + FLEE_SECONDS;
+      }
+      return false;
+    }
+    var facing = holding ? Math.atan2(w.x - a.x, w.z - a.z) : a.heading;
+    var yaw = facing - w.root.rotation.y;
+    w.root.rotation.y += Math.atan2(Math.sin(yaw), Math.cos(yaw)) * Math.min(1, dt * 10);
+    w.root.rotation.x = 0.16 * Math.sin(Math.PI * Math.min(1, age / 0.32));
+    if (rig) {
+      rig.legL.rotation.x *= 1 - strength;
+      rig.legR.rotation.x *= 1 - strength;
+      rig.armL.rotation.x = rig.armR.rotation.x = (a.run ? 0.65 : 1.28) * strength;
+      rig.armL.rotation.z = -0.48 * strength;
+      rig.armR.rotation.z = 0.48 * strength;
+      rig.elbowL.rotation.x = rig.elbowR.rotation.x = 1.48 * strength;
+    }
+    return true;
+  }
+
   function stepWalker(w, dt) {
     if (w.down) {
       /* Weapon hits tip the root in their own module; blast and car
@@ -1236,6 +1323,8 @@ RC.pedestrians = (function () {
       w.age += dt;
       return;
     }
+    if (w.escapingAim && time >= w.fleeUntil) w.escapingAim = false;
+    if (w.threat && reactToAim(w, dt)) return;
     var fleeing = time < w.fleeUntil;
     var speed = fleeing ? RUN_SPEED : WALK_SPEED;
     var leanTarget = fleeing ? FLEE_LEAN : 0;
@@ -1977,6 +2066,7 @@ RC.pedestrians = (function () {
       fleeWave(px, pz, true);
     }
     if (shots !== null) lastShots = shots;
+    watchAim(weapons);
 
     /* move, then despawn beyond the live fog distance; at the cap,
      * recycle those far behind first, then the farthest, only while
@@ -2040,6 +2130,7 @@ RC.pedestrians = (function () {
     occupied = {};
     bailoutSerial = 0;
     lastShots = null;
+    nextSight = 0;
     time = 0;
   }
 

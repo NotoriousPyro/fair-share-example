@@ -37,9 +37,8 @@ Images are downscaled to 512 px and re-encoded as JPEG (quality 82) when
 Pillow is installed; sounds are packed unchanged; model colormaps are
 resized to 256 px raw RGBA (cars and characters now use 512 px JPEG), with
 repeat wrapping for atlases whose UVs leave the 0..1 range. Packed total:
-**10.6 MB** (base64 included; the packer's soft warning triggers above
-5 MB — it already did before the car replacement at 6.0 MB; the realistic
-car scans add ~1.0 MB net, the four figures seen up close another 3 MB), still small enough
+about **8.5 MB** (base64 included; the packer's soft warning triggers above
+5 MB; the four figures seen up close take 3 MB of it), still small enough
 that `file://` load stays fast.
 
 ## Textures (ambientCG — all CC0 1.0)
@@ -88,6 +87,10 @@ target and an optional colormap size and format. Character geometry is
 simplified with gltfpack (edge-collapse, `-slb -vpf -vtf -vnf`) before
 packing — vertex-clustering decimation in the packer is available but
 destroys thin features (forearms, shins, faces) at game viewing distances.
+The traffic and patrol vehicles (sedan, van, police car, ambulance, fire
+truck) are original work, built in code by `js/models/road-cars.js`; nothing
+of them is packed or needs credit. Only the player's car is a scan.
+
 The cars are mint.gg photogrammetry scans pre-processed by
 `tools/prep-mint-car.py` (splits the welded mesh into body / body-paint /
 wheel-* / taillight-* nodes, re-origins the wheels, classifies paint vs
@@ -110,11 +113,7 @@ carried into the packed emissive fields (the cars' taillights).
 
 | Packed as | Source page | Author | Licence | Credit required |
 |---|---|---|---|---|
-| `sedan` (Mint `1990s-family-sedan`: metallic green four-door sedan; prepped by tools/prep-mint-car.py — separable wheels, paint split for per-instance tint, ~9.8k tris, 512px JPEG colormap, scaled to 4.48 m) | https://mint.gg/free-3d-models/1990s-family-sedan | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page: https://creativecommons.org/publicdomain/zero/1.0/) | None required |
-| `van` (Mint `blue-minivan`: blue minivan with roof rails; separable wheels, ~9.8k tris, scaled to 4.36 m) | https://mint.gg/free-3d-models/blue-minivan | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
-| `ambulance` (Mint `white-ambulance`: white box-body ambulance with red stripe and roof light bar; separable wheels, ~10k tris, scaled to 4.28 m) | https://mint.gg/free-3d-models/white-ambulance | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
-| `police` (Mint `black-and-white-police-car`: black-and-white patrol sedan with push bumper and roof light bar; separable wheels, ~9.9k tris, scaled to 4.63 m) | https://mint.gg/free-3d-models/black-and-white-police-car | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
-| `firetruck` (Mint `aerial-ladder-fire-truck`: red aerial ladder engine; wheels welded into the body mesh, so it ships without wheel nodes — static wheels, a documented stopgap; ~9.1k tris, scaled to 6.09 m) | https://mint.gg/free-3d-models/aerial-ladder-fire-truck | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
+| `sedan`, the player's car only (Mint `1990s-family-sedan`: metallic green four-door sedan; prepped by tools/prep-mint-car.py — separable wheels, paint split for per-instance tint, ~9.8k tris, 512px JPEG colormap, scaled to 4.48 m) | https://mint.gg/free-3d-models/1990s-family-sedan | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page: https://creativecommons.org/publicdomain/zero/1.0/) | None required |
 | `character-dad` (Mint `realistic-human`: standing adult male, white long-sleeve shirt, dark navy trousers, black shoes; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap) | https://mint.gg/free-3d-models/realistic-human | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page: https://creativecommons.org/publicdomain/zero/1.0/) | None required |
 | `character-dad-seated` (Mint `man-sitting-on-chair`: seated adult male, green crew-neck sweater, faded blue jeans, brown shoes; no chair mesh; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap) | https://mint.gg/free-3d-models/man-sitting-on-chair | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 | `character-driver` (Mint `man-in-varsity-jacket`: the driver, a teenager in a red college jacket; prepared by tools/prep-character.py and tools/simplify-character.mjs to 13,000 tris, 2048px JPEG colormap) | https://mint.gg/free-3d-models/man-in-varsity-jacket | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |

@@ -2399,6 +2399,53 @@ RC.traffic = (function () {
     }
   }
 
+  /* Road cars share their original buffers. Bend only this car's rear
+     skin, trim and lamps, with the same displacement at seams. */
+  function dentRear(v, hit, severity) {
+    var centre = v.mesh.worldToLocal(new THREE.Vector3(hit.x, hit.y, hit.z));
+    var radius = 0.48 + severity * 0.48;
+    var depth = 0.04 + severity * 0.24;
+    var point = new THREE.Vector3();
+    var normal = new THREE.Vector3(), slope = new THREE.Vector3();
+    var inverse = v.mesh.matrixWorld.clone().invert();
+    v.mesh.traverse(function (o) {
+      if (!o.isMesh || !/^(body|body-paint|taillight)$/.test(o.name)) return;
+      var toCar = new THREE.Matrix4().multiplyMatrices(inverse, o.matrixWorld);
+      var back = toCar.clone().invert();
+      var toNormal = new THREE.Matrix3().getNormalMatrix(toCar);
+      var fromNormal = new THREE.Matrix3().getNormalMatrix(back);
+      var pos = o.geometry.attributes.position;
+      var changed = false;
+      for (var i = 0; i < pos.count; i++) {
+        point.fromBufferAttribute(pos, i).applyMatrix4(toCar);
+        var weight = 1 - point.distanceToSquared(centre) / (radius * radius);
+        if (weight <= 0) continue;
+        if (!o.damageBase) {
+          o.damageBase = o.geometry;
+          o.geometry = o.geometry.clone();
+          pos = o.geometry.attributes.position;
+        }
+        /* Apply the inverse transpose of the local bend to the authored
+           normal. Rebuilding face normals would flatten the entire van. */
+        var normals = o.geometry.attributes.normal;
+        normal.fromBufferAttribute(normals, i).applyMatrix3(toNormal);
+        slope.subVectors(point, centre).multiplyScalar(4 * depth * weight / (radius * radius));
+        normal.addScaledVector(slope, -normal.z / (1 + slope.z));
+        normal.applyMatrix3(fromNormal).normalize();
+        normals.setXYZ(i, normal.x, normal.y, normal.z);
+        point.z -= depth * weight * weight;
+        point.applyMatrix4(back);
+        pos.setXYZ(i, point.x, point.y, point.z);
+        changed = true;
+      }
+      if (!changed) return;
+      pos.needsUpdate = true;
+      o.geometry.attributes.normal.needsUpdate = true;
+      o.geometry.computeBoundingSphere();
+      o.geometry.computeBoundingBox();
+    });
+  }
+
   function removeVehicle(v, keepMesh) {
     if (!v) return false;
     if (keepMesh) {
@@ -2432,6 +2479,7 @@ RC.traffic = (function () {
       /* Each vehicle owns its geometry and materials. Packed textures
          are shared across the fleet and stay in the asset cache. */
       v.mesh.traverse(function (o) {
+        if (o.name === 'crashDent') return;   /* shared decal assets */
         if (o.geometry) o.geometry.dispose();
         if (Array.isArray(o.material)) {
           o.material.forEach(function (m) { m.dispose(); });
@@ -2865,7 +2913,7 @@ RC.traffic = (function () {
     var kind = BATCH_KINDS[kindId];
     var meshes = [];
     v.mesh.traverse(function (o) {
-      if (o.isMesh && kind.regex.test(o.name || '')) meshes.push(o);
+      if (o.isMesh && !o.damageBase && kind.regex.test(o.name || '')) meshes.push(o);
     });
     if (meshes.length !== kind.count) return;
     var e = { v: v, kind: kindId, parts: [] };
@@ -2921,7 +2969,7 @@ RC.traffic = (function () {
          their own draws from then on */
       for (j = 0; j < e.parts.length; j++) {
         p = e.parts[j];
-        if (p.batched && p.mesh.material !== p.mat) {
+        if (p.batched && (p.mesh.damageBase || p.mesh.material !== p.mat)) {
           p.mesh.visible = p.visible;
           p.batched = false;
         }
@@ -2980,9 +3028,9 @@ RC.traffic = (function () {
         b.mesh.setMatrixAt(b.mesh.count++, p.mesh.matrixWorld);
         p.mesh.visible = false;
         b.shown = true;
-        /* the brake system writes the car's own paint material; the
-           shared batch mirrors it (cars in one batch agree on it) */
-        if (p.paint) b.mesh.material.emissiveIntensity = p.mesh.material.emissiveIntensity;
+        /* the lamps are switched on the car's own material; the shared
+           batch mirrors it (cars in one batch agree on it) */
+        if (p.mesh.material.emissive) b.mesh.material.emissiveIntensity = p.mesh.material.emissiveIntensity;
       }
     }
     for (key in vehicleBatches) {
@@ -3133,6 +3181,7 @@ RC.traffic = (function () {
     spawnEmergency: spawnEmergency,
     finishDirectVehicle: finishDirectVehicle,
     redirectTurn: redirectTurn,
+    dentRear: dentRear,
     removeVehicle: removeVehicle
   };
 })();
