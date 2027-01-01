@@ -88,7 +88,17 @@ RC.hospitalFloors = (function () {
 
   /* every floor or tread at a point, lowest first */
   function surfaces(x, z) {
-    return allSurfaces(x, z).filter(function (s) { return up(x, z, Math.floor(s / HIGH + 1e-6)); });
+    var holes = breaches();
+    return allSurfaces(x, z).filter(function (s) {
+      return up(x, z, Math.floor(s / HIGH + 1e-6)) &&
+        !(holes.length && s % HIGH === 0 && RC.jetBreach.holed(holes, s / HIGH, x, z));
+    });
+  }
+
+  /* where an aeroplane has broken in */
+  function breaches() {
+    var damage = RC.buildingDamage;
+    return damage && damage.breaches && building ? damage.breaches(building) : [];
   }
 
   function allSurfaces(x, z) {
@@ -114,8 +124,13 @@ RC.hospitalFloors = (function () {
   }
 
   function solid(level, x, z, r) {
+    var holes = breaches();
     return walls[level].some(function (w) {
-      return Math.abs(x - w.x) < w.hx + r && Math.abs(z - w.z) < w.hz + r;
+      if (!(Math.abs(x - w.x) < w.hx + r && Math.abs(z - w.z) < w.hz + r)) return false;
+      /* broken away where he would touch it */
+      return !(holes.length && RC.jetBreach.opened(holes, level,
+        Math.max(x - r, w.x - w.hx), Math.min(x + r, w.x + w.hx),
+        Math.max(z - r, w.z - w.hz), Math.min(z + r, w.z + w.hz)));
     });
   }
 
@@ -449,6 +464,13 @@ RC.hospitalFloors = (function () {
       }
     }
     if (ruined) prune(f, level);
+    var holes = breaches();
+    if (holes.length) {
+      RC.jetBreach.carve(f, level, holes);
+      doors.forEach(function (d) {
+        if (d.level === level && RC.jetBreach.opened(holes, level, d.x, d.x, d.z, d.z)) d.pivot.visible = false;
+      });
+    }
     return f;
   }
 
@@ -495,7 +517,7 @@ RC.hospitalFloors = (function () {
 
   /* ---- when it comes down ---- */
 
-  var seen = null, shape = '', ruined = false;
+  var seen = null, shape = '', ruined = false, broken = 0;
 
   /* the storeys standing over the plan, as one string; '' while whole */
   function standingShape() {
@@ -562,7 +584,9 @@ RC.hospitalFloors = (function () {
     if (version === seen) return;
     seen = version;
     var now = standingShape();
-    if (now === shape) return;
+    var holes = breaches().length;
+    if (now === shape && holes === broken) return;
+    broken = holes;
     shape = now;
     ruined = !!now;
     floors.forEach(function (f) {
@@ -581,8 +605,11 @@ RC.hospitalFloors = (function () {
   function show() {
     if (!group) return;
     var level = Math.floor((y + 0.6) / HIGH);
+    var holes = breaches();
     floors.forEach(function (f, k) {
-      f.visible = on ? Math.abs(k - level) <= 1 : k === 0;
+      /* and what can be seen into from the street */
+      f.visible = (on ? Math.abs(k - level) <= 1 : k === 0) ||
+        holes.some(function (h) { return Math.abs(k - h.level) <= 1; });
     });
   }
 
@@ -595,7 +622,10 @@ RC.hospitalFloors = (function () {
         Math.hypot(player.pos.x - last.x, player.pos.z - last.z) > 1.5)) reset();
     if (group) settle(player);
     var dx = player.pos.x - building.position.x, dz = player.pos.z - building.position.z;
-    if (Math.abs(dx) > 45 || Math.abs(dz) > 45) {
+    /* a hole is seen from any distance: without the floors behind it the
+       sky would show through the building */
+    var reach = breaches().length ? Infinity : 45;
+    if (Math.abs(dx) > reach || Math.abs(dz) > reach) {
       if (group) group.visible = false;
       return;
     }
@@ -611,6 +641,7 @@ RC.hospitalFloors = (function () {
       seen = null;
       shape = '';
       ruined = false;
+      broken = 0;
       settle(player);
     }
     group.visible = true;

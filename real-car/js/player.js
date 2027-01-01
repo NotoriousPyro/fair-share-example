@@ -2679,7 +2679,8 @@ RC.player = (function () {
     if (rig && injury && !(climb && climb.active)) injury.pose(rig);
     if (rig) poseSurrender(dt);
     if (RC.camera && typeof RC.camera.update === 'function') {
-      var up = RC.hospitalFloors && RC.hospitalFloors.height || (RC.homes ? RC.homes.height() : 0);
+      /* on the hospital's floors pos.y is that floor already (groundAt) */
+      var up = RC.hospitalFloors && RC.hospitalFloors.active ? 0 : RC.homes ? RC.homes.height() : 0;
       RC.camera.update(dt, {
         pos: up ? new THREE.Vector3(state.pos.x, state.pos.y + up, state.pos.z) : state.pos,
         heading: faceYaw !== null ? faceYaw : state.heading,
