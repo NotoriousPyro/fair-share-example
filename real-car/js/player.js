@@ -1068,7 +1068,7 @@ RC.player = (function () {
         RC.car.health.state(mesh) === 'burnt');
     }
     function consider(mesh, cand) {
-      if (!mesh || burntCar(mesh)) return;
+      if (!mesh || burntCar(mesh) || cand.prop && cand.prop.away) return;
       var d = dist2(p.x, p.z, mesh.position.x, mesh.position.z);
       if (d <= bestD && d < r2) { bestD = d; best = cand; }
     }
@@ -1178,6 +1178,26 @@ RC.player = (function () {
     }
     prop.laid = true;
     return prop;
+  }
+
+  /* out of the town while a friend has it, and back again; true when done */
+  function stow(ex, ez, gone) {
+    var prop = gone ? hostsParked(ex, ez) :
+      props.filter(function (p) { return p.away; })[0];
+    if (!prop || !scene) return false;
+    prop.away = gone;
+    if (gone) scene.remove(prop.mesh);
+    else scene.add(prop.mesh);
+    if (RC.car && RC.car.refreshObstacles) RC.car.refreshObstacles();
+    return true;
+  }
+
+  /* where the map's parked vehicle from ex, ez stands, if it has been moved */
+  function parkedAt(ex, ez) {
+    var prop = props.filter(function (p) {
+      return p.entry && !p.away && Math.abs(p.entry.x - ex) < 0.1 && Math.abs(p.entry.z - ez) < 0.1;
+    })[0];
+    return prop ? { x: prop.mesh.position.x, z: prop.mesh.position.z, h: prop.mesh.rotation.y } : null;
   }
 
   /* those go back to their places: the host's town is new, or left */
@@ -1736,6 +1756,34 @@ RC.player = (function () {
     bike.getWorldQuaternion(figure.quaternion);
     poseAstride(1, 0, 0, 0);
     if (contactShadow) contactShadow.visible = false;
+  }
+
+  /* the same seat for a friend's figure on their bike (lan/bikes.js) */
+  function seatRider(root, r, bike) {
+    bike.updateWorldMatrix(true, false);
+    root.position.set(0, 0, RIDE.z);
+    bike.localToWorld(root.position);
+    bike.getWorldQuaternion(root.quaternion);
+    r.armR.parent.rotation.x = RIDE.lean;
+    r.legL.rotation.x = r.legR.rotation.x = RIDE.hip;
+    r.kneeL.rotation.x = r.kneeR.rotation.x = RIDE.knee;
+    r.armL.rotation.x = r.armR.rotation.x = RIDE.shoulder;
+    r.elbowL.rotation.x = r.elbowR.rotation.x = RIDE.elbow;
+    r.legR.rotation.z = RIDE.splay;
+    r.legL.rotation.z = -RIDE.splay;
+    r.armR.rotation.z = -RIDE.arms;
+    r.armL.rotation.z = RIDE.arms;
+    if (r.grip) r.grip(1, 1);
+  }
+
+  function unseatRider(root, r) {
+    root.rotation.set(0, 0, 0);
+    r.armR.parent.rotation.x = 0;
+    ['legL', 'legR', 'kneeL', 'kneeR', 'armL', 'armR', 'elbowL', 'elbowR'].forEach(function (name) {
+      r[name].rotation.set(0, 0, 0);
+    });
+    if (r.grip) r.grip(0, 0);
+    if (r.gait) r.gait.rest();
   }
 
   /* The driver on his way out of the seat, pulled by somebody at the door:
@@ -2580,7 +2628,8 @@ RC.player = (function () {
     board: board,
     alight: alight,
     loosen: loosen,
-    lay: lay, burn: burn,
+    lay: lay, burn: burn, stow: stow, parkedAt: parkedAt,
+    seatRider: seatRider, unseatRider: unseatRider,
     standBack: standBack,
     touch: isTouchDevice,
     holdPistol: holdPistol,

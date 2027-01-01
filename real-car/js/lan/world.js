@@ -1,6 +1,7 @@
 /* Real Car — what a LAN game (session.js) shows: the friends walking about.
  *
- * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null }
+ * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null,
+ *                friends() -> [{ id, letter, colour, pos }] }
  *
  * The host resolves on-foot movement. Motion owns the wire format and timing. */
 window.RC = window.RC || {};
@@ -181,6 +182,26 @@ RC.lanWorld = (function () {
     if (state !== 'menu' && state !== 'intro') RC.lanAircraft.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt);
+    if (state !== 'menu' && state !== 'intro') RC.lanBikes.update(dt);
+  }
+
+  /* where a friend is, as it is drawn here: on foot, in a car or an
+     aircraft, else as last heard */
+  function where(id) {
+    var a = avatars[id];
+    if (a && a.root.visible) return a.root.position;
+    var mesh = RC.lanVehicles.meshOf(id) || RC.lanAircraft.meshOf(id);
+    return mesh ? mesh.position : RC.lanMotion.player(id);
+  }
+
+  /* everybody else in the game, for the satnav (minimap-friends.js) */
+  function friends() {
+    if (!RC.lan || !RC.lan.id) return [];
+    return RC.lan.peers.map(function (id) {
+      var name = RC.lanNames.of(id);
+      return { id: id, colour: COLOURS[id], pos: where(id),
+        letter: name === RC.lanNames.seat(id) ? String(id) : Array.from(name)[0].toUpperCase() };
+    }).filter(function (f) { return f.pos; });
   }
 
   /* A guest arrives on foot beside the host. */
@@ -212,6 +233,7 @@ RC.lanWorld = (function () {
     RC.lanVehicles.init();
     RC.lanFoot.init();
     RC.lanCombat.init();
+    RC.lanBikes.init();
     RC.lanAircraft.init();
     RC.ammoCaches.init();
     lan.on('leave', remove);
@@ -226,5 +248,5 @@ RC.lanWorld = (function () {
     } });
   }
 
-  return { init: init, update: update, avatar: function (id) { return avatars[id] || null; } };
+  return { init: init, update: update, friends: friends, avatar: function (id) { return avatars[id] || null; } };
 })();

@@ -407,11 +407,34 @@ RC.lanVehicles = (function () {
     return list;
   }
 
+  /* the friends' motorbikes, ridden or left (bikes.js) */
+  function bikes() {
+    var list = [];
+    for (var id in cars) {
+      var c = cars[id];
+      if (TYPES[c.row[0]] === 'motorbike') {
+        list.push({ driver: Number(id), mesh: c.mesh, driven: !!c.row[6], burnt: !!c.burnt });
+      }
+    }
+    return list;
+  }
+
   /* the drawn cars, for their emergency lamps' light (emergency-lighting.js) */
   function meshes(fn) { for (var id in cars) fn(cars[id].mesh); }
 
   /* whose car that seat rides in, or null */
   function carOf(id) { var r = seatOf(id); return r ? r[1] : null; }
+
+  /* the car that seat drives or rides in, as drawn here, or null */
+  function meshOf(id) {
+    var r = seatOf(id), driver = r ? r[1] : id;
+    if (driver === lan().id) {
+      var ps = RC.player.state;
+      return r ? ps.car && ps.car.mesh || RC.car.mesh : null;
+    }
+    var c = cars[driver];
+    return c && c.row[6] ? c.mesh : null;
+  }
 
   function init() {
     var net = lan();
@@ -449,6 +472,9 @@ RC.lanVehicles = (function () {
     });
     net.on('join', function (id) {
       Object.keys(said).forEach(function (driver) {
+        var row = said[driver].row;
+        /* a motorbike somebody got off is told by bikes.js, where it stands now */
+        if (TYPES[row[0]] === 'motorbike' && !row[6]) return;
         net.send('drive', [Number(driver)].concat(said[driver].row), id);
       });
       net.send('seats', riders, id);
@@ -476,7 +502,8 @@ RC.lanVehicles = (function () {
   }
 
   return { init: init, update: update, park: park, reach: reach, leave: leave,
-    occupied: occupied, carOf: carOf, meshes: meshes,
+    occupied: occupied, carOf: carOf, meshOf: meshOf, meshes: meshes,
+    bikes: bikes, forget: drop,
     get riding() { return riding; },
     /* what the dials and the map show a passenger */
     dials: function (own) {
