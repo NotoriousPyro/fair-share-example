@@ -40,7 +40,7 @@ test('the friend\'s figure falls and stands again with it', () => {
     lanLobby: part(), lanNames: Object.assign(part(), { of: () => 'Ben' }),
     lanMotion: { init: m => { moved = m; }, update: nil, sample: () => ({ x: 0, y: 3, z: 0, h: 0, m: 1, pose }) },
     lanPopulation: part(), lanState: part(), lanVehicles: Object.assign(part(), { sitting: () => null, aboard: () => [] }), lanFoot: part(), lanCombat: part(),
-    lanAircraft: part(), ammoCaches: part(), lanBikes: part(), lanStandby: part(), lanBunker: part(), lanFalls: part(), lanGlass: part(), lanArms: { restore: nil, show: nil },
+    lanAircraft: part(), ammoCaches: part(), lanBikes: part(), lanStandby: part(), lanBunker: part(), lanFalls: part(), lanGlass: part(), lanArms: { restore: nil, show: nil }, lanArrest: { init: nil, update: nil, restore: nil },
     app: { getState: () => 'play' },
     models: { characters: { driver: () => ({ traverse: fn => fn({ isMesh: true }) }),
       skin: () => ({ skinned: {}, pivot: new THREE.Group(), minY: 0, size: { height: 1.68 }, rig }) },

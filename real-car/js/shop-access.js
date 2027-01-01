@@ -32,11 +32,11 @@ RC.shopAccess = (function () {
     /* what shows through the windows until he is near enough for the room */
     var stand = RC.shopInteriors.stand(premises);
     shell.levels[0].object.add(stand);   /* near only: far glass is dark */
-    data.rooms = function (hidden, upperHidden) {
-      stand.visible = !hidden;
+    data.rooms = function (show, upperShow) {
+      stand.visible = show;
       shell.levels.forEach(function (l) {
         var blind = l.object.getObjectByName('upper-blind');
-        if (blind) blind.visible = upperHidden !== false;
+        if (blind) blind.visible = upperShow !== false;
       });
     };
     RC.homes.add(id, 'shop', shell);

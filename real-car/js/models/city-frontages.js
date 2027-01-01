@@ -239,6 +239,10 @@
         }
         if (!near) continue;
         on(face, u, 0.55, wide - 0.25, 0.08, 0.4, '#b9976c', -0.75);
+        if (root.RC.shopRetail && root.RC.shopRetail.window(TRADES[kind][(v >>> 2) % 3], wide - 0.3,
+          function (du, y, w, h, c) {
+            on(face, u + (face === faces.left || face === faces.front ? du : -du), y, w, h, 0.2, c, -0.65);
+          })) continue;
         for (var k = 0; k * 0.42 < wide - 0.5; k++) {
           var ku = u - wide / 2 + 0.35 + k * 0.42, n = v + j * 3 + k;
           on(face, ku, 0.63, 0.24, 0.2 + (n % 3) * 0.12, 0.2, PAINT[n % PAINT.length], -0.65);
