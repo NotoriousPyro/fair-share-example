@@ -60,7 +60,9 @@ RC.lanRespawn = (function () {
 
   /* the host has cleared one of their own: the friends hold a copy of the last */
   function cleared(mesh) {
-    if (host() && mesh === RC.lanVehicles.last()) tell(CAR, 1, mesh.position);
+    if (!host() || mesh !== RC.lanVehicles.last()) return;
+    RC.lanVehicles.retire(1);     /* or a friend who joins later is sent it */
+    tell(CAR, 1, mesh.position);
   }
 
   function gone(d) {

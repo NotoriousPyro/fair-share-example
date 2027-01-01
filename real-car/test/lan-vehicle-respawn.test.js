@@ -80,3 +80,13 @@ test('a tank a friend left is discarded by them when the host says so', () => {
   t.run(1);
   assert.strictEqual(t.guest.done.tank, 1);
 });
+
+test('the host\'s own left car is forgotten too, so a late friend is not sent it', () => {
+  const t = game(), car = { position: at(400, 0) };
+  t.host.RC.lanVehicles.last = () => car;
+  t.host.RC.player.unattended = () => t.host.done.own.length ? [] : [{ mesh: car, entry: null }];
+  t.run(300);
+  assert.deepStrictEqual(t.host.done.own, [car]);
+  assert.deepStrictEqual(t.host.done.copies, [1]);
+  assert.deepStrictEqual(t.guest.done.copies, [1]);
+});
