@@ -1318,6 +1318,7 @@ RC.camera = (function () {
     footYaw = null;
     camAngle = null;
     overCar = 0;
+    stairGlide = 0;
     camera.up.set(0, 1, 0);
     var p = new THREE.Vector3();
     var l = new THREE.Vector3();
@@ -1356,6 +1357,7 @@ RC.camera = (function () {
   function update(dt, carState) {
     if (!camera || !carState || !carState.pos) return;
     var previousEye = camera.position.y, previousLook = look.y;
+    var previousX = camera.position.x, previousZ = camera.position.z;
     if (carState.guarding) footYaw = carState.heading;
     var wasAiming = aiming;
     aiming = !!carState.aim;
@@ -1440,7 +1442,16 @@ RC.camera = (function () {
       upstairsView(carState);
       // The landing and the stairwell have different safe chase distances.
       // Ease their vertical framing without moving sideways through a wall.
-      if (RC.homes.stairAt(carState.pos.x, carState.pos.z)) {
+      var onStair = RC.homes.stairAt(carState.pos.x, carState.pos.z);
+      /* the view of a flight stands closer than the one on the floor:
+         glide there and back, rather than cut */
+      stairGlide = onStair ? 0.5 : Math.max(0, stairGlide - dt);
+      if (stairGlide > 0) {
+        var glide = 1 - Math.exp(-10 * dt);
+        camera.position.x = previousX + (camera.position.x - previousX) * glide;
+        camera.position.z = previousZ + (camera.position.z - previousZ) * glide;
+      }
+      if (onStair) {
         var follow = 1 - Math.exp(-14 * dt);
         camera.position.y = previousEye + (camera.position.y - previousEye) * follow;
         look.y = previousLook + (look.y - previousLook) * follow;
@@ -1461,6 +1472,8 @@ RC.camera = (function () {
       camera.rotateY(0.018 * jolt * Math.sin(t * 29 + 2));
     }
   }
+
+  var stairGlide = 0;        /* s left of the glide off a flight */
 
   /* 0..1: a blow to the view, as of an explosion; it dies away */
   var jolt = 0;
