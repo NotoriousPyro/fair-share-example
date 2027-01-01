@@ -1836,7 +1836,7 @@ RC.weapons = (function () {
     if (!car && tag && tag.kind === 'car') car = tag.root;
     if (car) {
       /* an army tank nobody has taken wears the armour of one that is */
-      var bare = !car.userData.armour && tanks.some(function (t) { return t && t.group === car; });
+      var bare = !car.userData.armour && !car.userData.plate && tanks.some(function (t) { return t && t.group === car; });
       RC.car.health.damage(car, bare ? SHELL_DAMAGE * 0.12 : SHELL_DAMAGE, null, hit.point, true);
       return 'car';
     }
