@@ -168,7 +168,10 @@ RC.worldParts.street = function (W) {
           px = art.fixed + side * 9.5; pz = v;
           prot = side > 0 ? Math.PI : 0;
         }
-        if (nearIntersection(px, pz)) { side = -side; continue; }
+        if (nearIntersection(px, pz) || RC.models.serviceDrive && RC.models.serviceDrive.covers(px, pz, 0.3)) {
+          side = -side;
+          continue;
+        }
         addPole(px, pz, prot);
         side = -side;
       }
