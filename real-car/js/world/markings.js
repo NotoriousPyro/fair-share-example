@@ -266,6 +266,22 @@ RC.worldParts.markings = function (W) {
     mesh.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   }
 
+  /* The slopes beside a raised road look like the ground they run into:
+     its texture, tint and place on the map. A copy, because road meshes
+     set a depth offset on their material that the ground must not get. */
+  function lawnCopy(material) {
+    var copy = material.clone();
+    copy.onBeforeCompile = material.onBeforeCompile;
+    return copy;
+  }
+
+  /* The UVs of the ground plane (4800 m, laid flat) at each vertex. */
+  function lawnUV(mesh) {
+    planarUV(mesh, 4800);
+    var uv = mesh.geometry.attributes.uv;
+    for (var i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + uv.getX(i), 0.5 - uv.getY(i));
+  }
+
   function textureRoads(roadsGroup) {
     var mats = {};
     function roadMat(key, texName, tile, css) {
@@ -315,8 +331,14 @@ RC.worldParts.markings = function (W) {
         }
       } else if (ud.kind === 'verge') {
         /* embankment under an elevated country road: grassy verge */
-        o.material = roadMat('verge', 'grass', 4, '#ffffff');
-        planarUV(o, 4);
+        var lawn = W.root && W.root.getObjectByName && W.root.getObjectByName('ground');
+        if (lawn && lawn.material.map) {
+          o.material = mats.verge || (mats.verge = lawnCopy(lawn.material));
+          lawnUV(o);
+        } else {
+          o.material = roadMat('verge', 'grass', 4, '#ffffff');
+          planarUV(o, 4);
+        }
       }
       o.castShadow = false;
       o.receiveShadow = true;

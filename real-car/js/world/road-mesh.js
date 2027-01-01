@@ -78,7 +78,7 @@ RC.roadMesh = (function () {
       for (j = 0; j < STRIDE - 1; j++) {
         var a0 = i * STRIDE + j, a1 = a0 + 1;
         var b0 = (i + 1) * STRIDE + j, b1 = b0 + 1;
-        idx.push(a0, b0, a1, a1, b0, b1);
+        idx.push(a0, a1, b0, a1, b1, b0);
       }
     }
 
@@ -87,29 +87,24 @@ RC.roadMesh = (function () {
        2 cm the old box ribbon had; for elevated country sections it
        becomes the upper part of the embankment (the verge skirt
        continues from there down and out). */
-    var topCount = (nSeg + 1) * STRIDE;
     for (var side = 0; side < 2; side++) {
       var jEdge = side === 0 ? 0 : STRIDE - 1;
       var base = verts.length / 3;
       for (i = 0; i <= nSeg; i++) {
         var src = i * STRIDE + jEdge;
         var vx = verts[src * 3], vy = verts[src * 3 + 1], vz = verts[src * 3 + 2];
-        /* skirt foot: straight down to y=0 at the same x,z */
-        verts.push(vx, 0, vz);
-        void vy;
+        /* the road's edge, and its foot straight down at y=0 */
+        verts.push(vx, vy, vz, vx, 0, vz);
       }
       for (i = 0; i < nSeg; i++) {
-        var t0 = i * STRIDE + jEdge;
-        var t1 = (i + 1) * STRIDE + jEdge;
-        var b0s = base + i, b1s = base + i + 1;
+        var t0 = base + 2 * i, f0 = t0 + 1, t1 = t0 + 2, f1 = t0 + 3;
         if (side === 0) {
-          idx.push(t0, b0s, t1, t1, b0s, b1s);
+          idx.push(t0, t1, f0, t1, f1, f0);
         } else {
-          idx.push(t0, t1, b0s, t1, b1s, b0s);
+          idx.push(t0, f0, t1, t1, f0, f1);
         }
       }
     }
-    void topCount;
 
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
@@ -149,7 +144,7 @@ RC.roadMesh = (function () {
     }
     for (i = 0; i < nSeg; i++) {
       var a0 = 2 * i, a1 = a0 + 1, b0 = a0 + 2, b1 = a0 + 3;
-      idx.push(a0, b0, a1, a1, b0, b1);
+      idx.push(a0, a1, b0, a1, b1, b0);
     }
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
@@ -193,18 +188,22 @@ RC.roadMesh = (function () {
       if (edgeH > 0.001) any = true;
       /* inner: at the road edge; outer: vergeW further out at y=0 */
       var ix = cx + nx * halfW, iz = cz + nz * halfW;
+      var mx = cx + nx * (halfW + shoulderW), mz = cz + nz * (halfW + shoulderW);
       var ox = cx + nx * (halfW + shoulderW + vergeW),
           oz = cz + nz * (halfW + shoulderW + vergeW);
       verts.push(ix, edgeH, iz);
+      verts.push(mx, edgeH, mz);
       verts.push(ox, 0, oz);
     }
     if (!any) return null;
     for (i = 0; i < nSeg; i++) {
-      var a0 = 2 * i, a1 = a0 + 1, b0 = a0 + 2, b1 = a0 + 3;
-      if (side > 0) {
-        idx.push(a0, b0, a1, a1, b0, b1);
-      } else {
-        idx.push(a0, a1, b0, a1, b1, b0);
+      for (var k = 0; k < 2; k++) {
+        var p0 = 3 * i + k, p1 = p0 + 1, q0 = p0 + 3, q1 = p0 + 4;
+        if (side > 0) {
+          idx.push(p0, p1, q0, p1, q1, q0);
+        } else {
+          idx.push(p0, q0, p1, p1, q0, q1);
+        }
       }
     }
     var geo = new THREE.BufferGeometry();
