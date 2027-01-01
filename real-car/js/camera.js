@@ -317,7 +317,10 @@ RC.camera = (function () {
     return !!ps && ps.mode === 'tank';
   }
 
-  function chaseDistance() { return onFoot() ? FOOT_DIST : tuning.chaseDistance * (inTank() ? 1.7 : 1); }
+  /* a phone held upright sees little to either side: stand further back */
+  function narrow() { return 1 + 0.9 * Math.max(0, Math.min(0.6, 1 - camera.aspect)); }
+  function roomDistance() { return ROOM_DIST * narrow(); }
+  function chaseDistance() { return onFoot() ? FOOT_DIST * narrow() : tuning.chaseDistance * (inTank() ? 1.7 : 1); }
   function indoors() { return !!(RC.homes && RC.homes.active); }
   /* the hospital lobby and the army bunker: a low ceiling, walls close by */
   function inReception() {
@@ -419,7 +422,7 @@ RC.camera = (function () {
      the nearest bearing with room, staying on the side it is on unless the
      other is much nearer; with none, to the one with the most room. */
   function besideFurniture(pos) {
-    var d = chaseDistance() + (ROOM_DIST - chaseDistance()) * roomShare();
+    var d = chaseDistance() + (roomDistance() - chaseDistance()) * roomShare();
     var most = roomClear(pos, camAngle, d), best = 0;
     if (most >= VIEW_ROOM) return 0;
     var side = doorSwing < 0 ? -1 : 1, here = Infinity, there = Infinity;
@@ -601,11 +604,11 @@ RC.camera = (function () {
      obstacle or a vehicle's bounds first. Returns the target distance
      (easing happens in the caller). */
   function obstacleLimitedDistance(carState, camAngleNow) {
-    var d = inReception() ? ROOM_DIST : chaseDistance();
+    var d = inReception() ? roomDistance() : chaseDistance();
     if (RC.homes && onFoot()) {
       /* the walls of the homes are known as boxes: exact, and without a ray
          through all the furniture */
-      if (indoors()) d += (ROOM_DIST - d) * roomShare();
+      if (indoors()) d += (roomDistance() - d) * roomShare();
       d -= Math.max(0, d - DOOR_DIST) * inDoorway();
       var clear = indoors() ? roomClear(carState.pos, camAngleNow, d) :
         RC.homes.cameraRoom(carState.pos, Math.sin(camAngleNow),
