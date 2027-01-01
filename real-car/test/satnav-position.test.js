@@ -108,3 +108,11 @@ test('the large map labels him, never the selected point', () => {
   api.draw(c3, { width: 440 }, null);
   assert.deepStrictEqual(c3.fills, []);
 });
+
+test('the large map reads what the radar reads, not the car he left', () => {
+  const { api, context } = load();
+  api.mount(null);
+  context.RC.player.state.mode = 'tank';
+  api.update({ pos: { x: 40, z: -70 } });          /* the tank's dials */
+  assert.deepStrictEqual(api.here(), { x: 40, z: -70 });
+});

@@ -728,7 +728,8 @@ RC.minimap3d = (function () {
     var player = view.project(me.pos);
     var boxes = [{ x: player.x, y: player.y, w: 13, h: 14 }];
     /* the coordinate label keeps its corner; the map's own labels move */
-    var coordBox = RC.satnavPosition && RC.satnavPosition.rect(ctx, view, me.pos);
+    var here = RC.satnavPosition && RC.satnavPosition.here();
+    var coordBox = here && RC.satnavPosition.rect(ctx, view, here);
     if (coordBox) boxes.push(coordBox);
     function free(x, y, w, h) {
       return x >= w && y >= h && x + w < view.width - 56 && y + h < view.height &&
@@ -771,7 +772,7 @@ RC.minimap3d = (function () {
     RC.minimapFriends.draw(ctx, friendMarks({ width: view.width, height: view.height, r: 9,
       project: view.project, taken: [{ x: player.x, y: player.y, w: 12 }] }));
     /* his signed X/Z, named so it never reads as the selected point */
-    if (RC.satnavPosition) RC.satnavPosition.draw(ctx, view, me.pos);
+    if (RC.satnavPosition) RC.satnavPosition.draw(ctx, view, here);
     return hits;
   }
 
