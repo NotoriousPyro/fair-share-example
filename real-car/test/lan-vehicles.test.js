@@ -12,6 +12,7 @@ function game() {
     clone() { return vec(this.x, this.y, this.z); }, copy(o) { return this.set(o.x, o.y, o.z); } });
   const mesh = () => ({ name: 'traffic-sedan', userData: {}, position: vec(), rotation: { y: 0 } });
   let time = 0, mode = 'foot', dead = null;
+  const charred = [];
   const player = { state: { get mode() { return mode; }, pos: vec(), heading: 0, car: null },
     ride() { mode = 'passenger'; }, unride(at) { mode = 'foot'; this.state.pos.x = at.x; this.state.pos.z = at.z; },
     stopAtWalls() {}, touch: () => false };
@@ -24,7 +25,7 @@ function game() {
     core: { scene: { add() {}, remove() {} } },
     traffic: { vehicles: [], build: mesh, removeVehicle() {} },
     camera: { setMode() {}, snap() {}, update() {} },
-    carFirefx: { explode: () => ({ group: {} }), remove() {} },
+    carFirefx: { explode: () => ({ group: {} }), burnt: m => { charred.push(m); return { group: {} }; }, remove() {} },
     audio: { explosion() {} },
     hud: { flash() {} },
     lanNames: { of: id => 'Player ' + id },
@@ -39,7 +40,7 @@ function game() {
   RC.lanVehicles = context.window.RC.lanVehicles;
   RC.lanVehicles.init();
   const car = (x, driven = 1) => [0, 0, x * 100, 0, 0, 0, driven, 0, x * 100 + 160, 0, 0, 0, 0];
-  return { RC, on, types, sent, placed, rode, feet, listen, car, player,
+  return { RC, charred, on, types, sent, placed, rode, feet, listen, car, player,
     drive(from, x, driven) { time += 100; on.car(car(x, driven), from); },
     last: type => sent.filter(m => m[0] === type).pop(), dead: () => dead };
 }
@@ -79,6 +80,7 @@ test('a car that blows up kills who sits in it, once', () => {
   g.on.boom(3, 3);                                    /* not their car */
   assert.strictEqual(g.dead(), null);
   g.on.boom(2, 2);
+  assert.strictEqual(g.charred.length, 1, 'the copy here is left a wreck');
   assert.ok(g.dead());
   assert.strictEqual(g.sent.filter(m => m[0] === 'boom').length, 1);
   assert.deepStrictEqual(g.last('seats')[1], []);

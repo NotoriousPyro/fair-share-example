@@ -69,7 +69,7 @@ RC.lanVehicles = (function () {
   var TYPES = ['sedan', 'van', 'ambulance', 'firetruck', 'cruiser', 'own', 'motorbike'];
   var PERIOD = 0.1, FASTEST = 90, SLACK = 6, REACH = 3.6, DOOR = 8;
 
-  var cars = {};            /* by driver: another player's { row, mesh, at, speed, burnt } */
+  var cars = {};            /* by driver: another player's { row, mesh, at, speed, burst, burnt } */
   var said = {};            /* host: by driver, the last row it accepted and when */
   var riding = null;        /* the driver whose car I sit in */
   var riders = [];          /* [rider, driver, seat] as the host has them */
@@ -107,7 +107,9 @@ RC.lanVehicles = (function () {
     delete cars[driver];
     RC.car.removeDynamicStatic(c.mesh);
     RC.core.scene.remove(c.mesh);
+    /* the wreck first: it gives the copy its own paint back to be freed */
     if (c.burnt) RC.carFirefx.remove(c.burnt);
+    if (c.burst) RC.carFirefx.remove(c.burst);
   }
 
   function show(driver, r) {
@@ -346,7 +348,10 @@ RC.lanVehicles = (function () {
     if (rode) stepOut();
     if (c && !c.burnt) {
       var burst = RC.carFirefx.explode(c.mesh);
-      if (burst && burst.group) { RC.core.scene.add(burst.group); c.burnt = burst; }
+      if (burst && burst.group) { RC.core.scene.add(burst.group); c.burst = burst; }
+      /* charred and smoking, as its owner sees it (car.js) */
+      c.burnt = RC.carFirefx.burnt(c.mesh);
+      if (c.burnt) RC.core.scene.add(c.burnt.group);
       c.row = c.row.slice();
       c.row[6] = 0;
       RC.audio.explosion(Math.hypot(at.x - RC.player.state.pos.x, at.z - RC.player.state.pos.z));
