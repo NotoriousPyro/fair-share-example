@@ -1705,7 +1705,7 @@
     if (RC.models.residentialDetail) {
       RC.models.residentialDetail.drains(g, [[-W / 2 + 0.22, -D / 2], [W / 2 - 0.22, -D / 2]], H - 0.15, band);
     }
-    mergeStaticParts(g, 'house|' + variant + '|' + H + (look ? '|' + look.style[0] : ''));
+    mergeStaticParts(g, 'house|' + variant + '|' + H + (look ? '|' + JSON.stringify(look) : ''));
     neutralUndersides(g);
     g.add(hinge);          /* last: the leaf swings, so it is not merged in */
     return g;
