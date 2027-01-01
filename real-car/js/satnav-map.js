@@ -5,7 +5,7 @@ RC.satnavMap = (function () {
   'use strict';
 
   var colors = { country: '#d6b989', street: '#899fb2', arterial: '#c9d7e2',
-    ramp: '#ffcb84', highway: '#ffac54' };
+    ramp: '#ffcb84', highway: '#ffac54', lane: '#899fb2' };
 
   function player() {
     return RC.player && RC.player.state.mode === 'foot' ? RC.player.state : RC.car.state;
