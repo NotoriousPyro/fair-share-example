@@ -1,0 +1,83 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+function game(store) {
+  const window = { localStorage: {
+    getItem: k => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); }
+  } };
+  window.window = window;
+  const context = vm.createContext(window);
+  for (const file of ['save', 'tuning-parts']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', file + '.js'), 'utf8'), context);
+  }
+  return window.RC;
+}
+
+const car = { id: '7', model: 'vehicles.van', name: 'Van', x: 0, z: 0, rotationY: 0 };
+
+test('each car keeps its own parts, refits them free and over a reload', () => {
+  const store = {};
+  let RC = game(store);
+  RC.save.saveOwnedCar(car);
+  RC.save.addWallet(2000);
+  const parts = RC.tuningParts;
+
+  assert.match(parts.fit('own', 'turbo-stage-1').reason, /turbo conversion/);
+  assert.strictEqual(parts.fit('7', 'tyres-race').reason, 'Not made for this car');
+  assert.strictEqual(parts.fit('own', 'turbo-conversion').cost, 400);
+  assert.strictEqual(parts.fit('own', 'turbo-stage-1').cost, 250);
+  assert.strictEqual(parts.fit('7', 'tyres-sports').cost, 120);
+  assert.strictEqual(parts.fitted('7').turbo, undefined);
+  assert.strictEqual(parts.fitted('own').tyres, undefined);
+
+  /* without the conversion the stage comes off; both stay owned */
+  parts.remove('own', 'turbo');
+  assert.strictEqual(parts.fitted('own').stage, undefined);
+  const money = RC.save.wallet();
+  assert.strictEqual(parts.fit('own', 'turbo-conversion').cost, 0);
+  assert.strictEqual(parts.fit('own', 'turbo-stage-1').cost, 0);
+  assert.strictEqual(RC.save.wallet(), money);
+
+  RC = game(store);
+  assert.strictEqual(RC.tuningParts.fitted('own').stage, 'turbo-stage-1');
+  assert.strictEqual(RC.tuningParts.fitted('7').tyres, 'tyres-sports');
+  assert.ok(RC.tuningParts.performance('own').accel > 1.1);
+  assert.strictEqual(RC.tuningParts.performance('7').accel, 1);
+});
+
+test('old upgrade tiers become parts once, free, keeping plate and damage', () => {
+  const store = { 'real-car-v1': JSON.stringify({ wallet: 35, ownedCars: [car],
+    garage: { damage: 40, engine: 2, handling: 1, plate: 'KID 1' } }) };
+  let RC = game(store);
+  for (const id of ['own', '7']) {
+    const p = RC.tuningParts.performance(id);
+    assert.ok(Math.abs(p.accel - 1.16) < 1e-9 && Math.abs(p.speed - 1.16) < 1e-9);
+    assert.ok(Math.abs(p.steer - 1.1) < 1e-9);
+  }
+  RC = game(store);
+  assert.strictEqual(RC.tuningParts.kit('own', 'engine').tier, 2);
+  assert.strictEqual(RC.tuningParts.kit('own', 'handling').cost, 240);
+  assert.strictEqual(RC.save.wallet(), 35);
+  const g = RC.save.load().garage;
+  assert.deepStrictEqual([g.damage, g.plate, g.engine, g.handling], [40, 'KID 1', 0, 0]);
+});
+
+test('out of the car, the garage still serves the car he stepped out of', () => {
+  const RC = game({});
+  RC.save.saveOwnedCar(car);
+  const state = { mode: 'driving', car: { kind: 'parked',
+    entry: { edgeId: 'dealership', t: '7', owned: true } } };
+  RC.player = { state };
+  assert.strictEqual(RC.tuningParts.current(), '7');
+  Object.assign(state, { mode: 'foot', car: null });
+  assert.strictEqual(RC.tuningParts.current(), '7');
+  Object.assign(state, { mode: 'driving', car: { kind: 'traffic' } });
+  assert.strictEqual(RC.tuningParts.current(), null);
+  Object.assign(state, { mode: 'foot', car: null });
+  assert.strictEqual(RC.tuningParts.current(), '7');
+});
