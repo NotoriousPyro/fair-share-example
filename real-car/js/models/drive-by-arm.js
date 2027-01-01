@@ -21,12 +21,27 @@ RC.models.driveByArm = (function () {
   var CABS = { ambulance: [-0.46, 0.93, -0.9], 'fire-truck': [-0.55, 1.26, -2.05] };
   var places = new WeakMap();
 
-  /* where its driver sits, in the car's own coordinates, or null */
+  /* the seat point in its sprung frame, so the frame can move under it */
   function place(mesh) {
     var at = places.get(mesh);
     if (at !== undefined) return at;
+    mesh.updateWorldMatrix(true, true);
     var cab = CABS[mesh.name], door = !cab && RC.models.vehicleAccess.get(mesh, -1);
-    at = cab ? new THREE.Vector3(cab[0], cab[1], cab[2]) : door ? door.seat.clone() : null;
+    var frame = mesh, point = null;
+    if (cab) {
+      point = new THREE.Vector3(cab[0], cab[1], cab[2]);
+      var interior = mesh.getObjectByName('cab-interior');
+      if (interior && interior.parent) frame = interior.parent;
+    } else if (door) {
+      point = door.seat.clone();
+      if (door.pivot && door.pivot.parent) frame = door.pivot.parent;
+    }
+    if (point && frame !== mesh) {
+      point.applyMatrix4(mesh.matrixWorld);
+      frame.updateWorldMatrix(true, false);
+      point = frame.worldToLocal(point);
+    }
+    at = point ? { point: point, frame: frame } : null;
     places.set(mesh, at);
     return at;
   }
@@ -51,8 +66,10 @@ RC.models.driveByArm = (function () {
   }
 
   function seat(root, rig, mesh, steer) {
-    var at = place(mesh);
-    if (!at) return false;
+    var placed = place(mesh);
+    if (!placed) return false;
+    var at = placed.point;
+    mesh = placed.frame;
     mesh.updateWorldMatrix(true, false);
     var turned = mesh.getWorldQuaternion(new THREE.Quaternion());
     root.quaternion.copy(turned);
@@ -93,8 +110,10 @@ RC.models.driveByArm = (function () {
   }
 
   function points(mesh, rig) {
-    var at = place(mesh);
-    if (!at) return null;
+    var placed = place(mesh);
+    if (!placed) return null;
+    var at = placed.point;
+    mesh = placed.frame;
     function world(o, local) { o.updateWorldMatrix(true, false); return o.localToWorld(local); }
     var wrist = world(rig.elbowR, rig.palmR.clone().sub(rig.elbowR.position).multiplyScalar(0.85));
     return {

@@ -57,3 +57,28 @@ test('hips on the seat and hands on the wheel of a car that is turned and moved'
   RC.models.driveByArm.rest(f.rig);
   assert.ok(Math.abs(f.rig.armL.quaternion.w - 1) < 1e-9, 'arms at his sides again');
 });
+
+test('hips follow a sprung cabin that moves inside a taken car', () => {
+  const car = new THREE.Group(), chassis = new THREE.Group(), f = figure();
+  car.add(chassis);
+  const local = new THREE.Vector3(-0.4, 0.55, -0.1), original = RC.models.vehicleAccess.get;
+  RC.models.vehicleAccess.get = mesh => {
+    mesh.updateWorldMatrix(true, true);
+    return { seat: mesh.worldToLocal(chassis.localToWorld(local.clone())), pivot: { parent: chassis } };
+  };
+  try {
+    assert.ok(RC.models.driveByArm.seat(f.root, f.rig, car, 0));
+    chassis.position.y = 0.12;
+    chassis.rotation.z = 0.25;
+    car.updateMatrixWorld(true);
+    assert.ok(RC.models.driveByArm.seat(f.root, f.rig, car, 0));
+    const expected = chassis.localToWorld(local.clone().add(new THREE.Vector3(0, -0.09, 0)));
+    const hips = f.rig.legL.getWorldPosition(new THREE.Vector3())
+      .add(f.rig.legR.getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5);
+    assert.ok(hips.distanceTo(expected) < 0.01, 'hips left the moving cushion by ' + hips.distanceTo(expected));
+    const turned = chassis.getWorldQuaternion(new THREE.Quaternion());
+    assert.ok(f.root.quaternion.angleTo(turned) < 1e-6, 'the driver does not follow the cabin roll');
+  } finally {
+    RC.models.vehicleAccess.get = original;
+  }
+});
