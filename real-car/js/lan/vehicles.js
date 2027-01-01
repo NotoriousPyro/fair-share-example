@@ -257,15 +257,15 @@ RC.lanVehicles = (function () {
   function accept(driver, r) {
     var old = said[driver], now = performance.now();
     var x = r[2] / 100, z = r[4] / 100;
-    /* The host's own is where it is. Anybody else's next car may be far from
-       the last, but only beside where they stood. */
-    if (driver !== 1 && old && (r[6] || old.row[6])) {
+    /* Every driver keeps the movement check. Another car may be far from
+       the last only beside where they stood, including the host. */
+    if (old && (r[6] || old.row[6])) {
       var far = Math.hypot(x - old.row[2] / 100, z - old.row[4] / 100);
       var most = FASTEST * Math.min(1, (now - old.at) / 1000) + SLACK;
       /* or another car, one the driver walked to */
       var foot = !old.row[6] && footOf(driver);
       if (far > most && !(foot && Math.hypot(x - foot.x, z - foot.z) <= DOOR)) {
-        lan().send('fix', [old.row[2], old.row[4], old.row[5]], driver);
+        if (driver !== 1) lan().send('fix', [old.row[2], old.row[4], old.row[5]], driver);
         return false;
       }
     }
