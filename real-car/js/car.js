@@ -2855,6 +2855,7 @@ RC.car = (function () {
     state.speed = 0;
     state.rpm = IDLE_RPM;
     state.gear = 1;
+    if (RC.tuningEngine) RC.tuningEngine.reset();
     state.steer = 0;
     state.throttle = 0;
     state.slip = 0;
@@ -3402,9 +3403,15 @@ RC.car = (function () {
     /* Heavier vehicles have larger brakes and engines, but less force
        per kg. The bike already supplies its own acceleration curve. */
     var scale = Math.pow(Math.min(1, car.massKg / mass), 0.25);
+    /* fitted engine and turbo parts, by the revs (js/tuning-engine.js);
+       stepped every frame so boost falls away off the throttle too */
+    var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
+      braking || handbrake ? 0 : pedalIn, state.gear) : 1;
     var drive = 0;
     if (!braking && !handbrake) {
-      if (throttle) drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale * kind.accel * pedalIn;
+      if (throttle) {
+        drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale * kind.accel * pedalIn * tuned;
+      }
       else if (reversing) drive = -back[1];
     }
 
