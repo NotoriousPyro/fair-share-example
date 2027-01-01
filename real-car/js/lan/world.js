@@ -215,7 +215,8 @@ RC.lanWorld = (function () {
     }
     var ground = function () { return p.y; };
     a.gait.step(dt, p.x, p.y, p.z, p.h, ground);
-    var stair = RC.homes.stairAt(p.x, p.z, p.y);
+    var stair = RC.homes.stairAt(p.x, p.z, p.y) ||
+        RC.hospitalFloors && RC.hospitalFloors.stairAt && RC.hospitalFloors.stairAt(p.x, p.z, p.y);
     if (stair || a.climb.active) a.climb.step(dt, p.x, p.y, p.z, p.h, ground, null, stair);
     a.crouch.update(dt, { down: !!(p.pose & 2), peek: !!(p.pose & 4),
       lean: p.pose & 8 ? -1 : p.pose & 16 ? 1 : 0, speed: speed });
@@ -312,6 +313,7 @@ RC.lanWorld = (function () {
     var lan = RC.lan;
     RC.lanLobby.init();
     RC.lanNames.init();
+    if (RC.lanPlayers) RC.lanPlayers.init();
     RC.lanNames.on(function (ids) {
       ids.forEach(function (id) {
         var a = avatars[id];
@@ -329,9 +331,11 @@ RC.lanWorld = (function () {
     RC.lanCombat.init();
     if (RC.lanTanks) RC.lanTanks.init();
     RC.lanBikes.init();
+    if (RC.lanRespawn) RC.lanRespawn.init();
     RC.lanAircraft.init();
     RC.lanBunker.init();
     RC.lanFalls.init();
+    if (RC.lanLoot) RC.lanLoot.init();
     RC.ammoCaches.init();
     if (RC.hostSpawn) RC.hostSpawn.init();
     lan.on('leave', remove);

@@ -2,16 +2,19 @@
  * every computer or phone on the same network, and pick a game there.
  *
  * node host.js [--address 192.168.1.20] [--port 8750] [--name "Kitchen PC"]
- *              [--no-mdns] [--dedicated] [--capacity 32]
+ *              [--no-mdns] [--dedicated] [--capacity 32] [--password WORD]
  *
  * --dedicated: this program also runs a city of its own, with no browser here;
- * without it, type d and Enter to start one. --capacity: players it holds. */
+ * without it, a window someone can type in asks which to do, and d and Enter
+ * starts one later. --capacity: players it holds. --password: asked of
+ * players who join the city. */
 'use strict';
 const os = require('node:os');
 const path = require('node:path');
 const web = require('./server.js');
 const mdns = require('./mdns.js');
 const dedicated = require('./dedicated/index.js');
+const ui = require('./dedicated/console.js');
 const { CAPACITY, MOST } = require('./dedicated/session.js');
 
 /* private IPv4 addresses of this computer, the likeliest home network first */
@@ -32,8 +35,8 @@ function options(argv) {
     const option = argv[i];
     if (option === '--no-mdns') { out.mdns = false; continue; }
     if (option === '--dedicated') { out.dedicated = true; continue; }
-    if (!['--address', '--port', '--name', '--capacity'].includes(option)) {
-      throw new Error('Unknown option ' + option + '. Known: --address, --port, --name, --capacity, --no-mdns, --dedicated.');
+    if (!['--address', '--port', '--name', '--capacity', '--password'].includes(option)) {
+      throw new Error('Unknown option ' + option + '. Known: --address, --port, --name, --capacity, --password, --no-mdns, --dedicated.');
     }
     const value = argv[++i];
     if (value === undefined || value.startsWith('--')) throw new Error(option + ' needs a value after it.');
@@ -59,9 +62,17 @@ function fail(message) {
   if (process.platform === 'win32') setTimeout(() => {}, 30000);
 }
 
-function main(read) {
-  const opts = options(process.argv.slice(2));
+async function main(read) {
+  const argv = process.argv.slice(2);
+  let opts = options(argv);
+  let stop = () => process.exit();
+  /* a window that closes its input, or a service, simply goes on */
+  const typed = ui.lines(process.stdin);
   const found = addresses();
+  if (process.stdin.isTTY && !opts.dedicated) {
+    opts = await ui.setup(opts, { found, given: argv, say: line => console.log(line),
+      ask: question => { process.stdout.write(question); return typed.next(); } });
+  }
   const address = opts.address || (found[0] && found[0].address);
   if (opts.address && !web.local(address)) {
     throw new Error('--address needs a private address of this computer, such as 192.168.1.20, not ' + address + '.');
@@ -75,13 +86,17 @@ function main(read) {
     if (names && names.name) list.push(names.name.toLowerCase() + ':' + port);
     return list;
   };
+  const where = () => 'http://' + address + ':' + port + '/';
   let city = null;
   const run = () => {
     if (city) return;
-    city = dedicated.create({ read, name: opts.name, capacity: opts.capacity, log: line => console.log(line) });
-    const { capacity } = city.info();
-    console.log('\nDedicated city "' + opts.name + '" is running: 0 of ' + capacity + ' players.');
-    console.log('Open the address above, then: Multiplayer > LAN > Join the city.\n');
+    city = dedicated.create({ read, name: opts.name, capacity: opts.capacity, password: opts.password,
+      log: line => console.log(line) });
+    const { capacity, locked } = city.info();
+    console.log('\nDedicated city "' + opts.name + '" is running: 0 of ' + capacity + ' players.' +
+      (locked ? ' Password needed to join.' : ''));
+    console.log('Open ' + where() + ', then: Multiplayer > LAN > Join the city.\n');
+    console.log(ui.HELP + '\n');
   };
   const server = web.create({ read, hosts, neighbours: () => names ? names.others() : [], city: () => city });
   server.on('error', error => {
@@ -97,26 +112,35 @@ function main(read) {
     if (opts.dedicated) run();
     else if (process.stdin.isTTY) {
       console.log('Dedicated server: type d and press Enter to run a city in this window.\n');
-      process.stdin.on('data', line => { if (/^\s*d/i.test(String(line))) run(); });
     }
+    typed.listen(line => {
+      if (city) {
+        const answer = ui.command(line, { city, where, stop });
+        if (answer) console.log(answer);
+      } else if (/^\s*d/i.test(line)) run();
+      else if (/^\s*stop\s*$/i.test(line)) stop();
+    });
     if (opts.mdns) {
       names = mdns.start({ address, port, title: opts.name, log: line => console.log(line),
         changed: name => console.log('Most devices can also use:  http://' + name + ':' + port + '/') });
     }
   });
   server.listen(port, address);
-  const end = () => {
+  stop = () => {
+    if (city) city.stop();
     if (names) names.stop();
     setTimeout(() => process.exit(), 100);
   };
-  process.on('SIGINT', end);
-  process.on('SIGTERM', end);
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
   return server;
 }
 
 function start(read) {
-  try { main(read); }
-  catch (error) { fail(error.message); }
+  main(read).catch(error => {
+    fail(error.message);
+    process.stdin.pause();
+  });
 }
 
 module.exports = { start, addresses, options };

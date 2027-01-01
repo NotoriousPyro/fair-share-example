@@ -238,6 +238,7 @@ RC.worldParts.placement = function (W) {
       else if (p.model === 'nature.tree') obj = fn(p.variant, p.x, p.z);
       else if (p.model === 'buildings.house') obj = fn(p.variant, p.height);
       else if (p.model === 'buildings.home') obj = fn(p.variant, p.paint);
+      else if (p.model === 'buildings.frontage') obj = fn(p.variant, p.corner, p.apron);
       else obj = fn();
       if (!obj) continue;
       obj.position.set(p.x, 0, p.z);
@@ -257,6 +258,8 @@ RC.worldParts.placement = function (W) {
       }
       /* age it before anything takes note of what it is made of */
       if (p.worn !== undefined && RC.models.outerSuburb) RC.models.outerSuburb.wear(obj, p);
+      /* the neighbourhood's own forms: bays, awnings, garages, terrace bridges */
+      if (p.dress && RC.models.neighbourhoodHouses) RC.models.neighbourhoodHouses.dress(obj, p);
       W.root.add(obj);
       if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
       if (parts[0] === 'buildings') RC.sceneryQuality.add(obj, false);
@@ -271,6 +274,7 @@ RC.worldParts.placement = function (W) {
       }
     }
     if (RC.outerSuburb && RC.models.outerSuburb) W.root.add(RC.models.outerSuburb.grounds(RC.outerSuburb));
+    if (RC.outerSuburbYards) W.root.add(RC.outerSuburbYards.build());
     if (RC.cityLots && RC.models.houseGardens) buildGardens();
   }
 
@@ -291,6 +295,7 @@ RC.worldParts.placement = function (W) {
      four houses of frontGarden() keep theirs. */
   function buildGardens() {
     var data = RC.data, keep = RC.cityLots.spots();
+    var pools;
     function around(p, r) { keep.push({ x0: p.x - r, x1: p.x + r, z0: p.z - r, z1: p.z + r }); }
     (data.parkedCars || []).forEach(function (p) { around(p, 2.6); });
     data.placements.forEach(function (p) { if (p.model === 'nature.tree') around(p, 1.8); });
@@ -303,7 +308,18 @@ RC.worldParts.placement = function (W) {
       var x = Math.abs(p.dx) * p.length / 2 + 0.2, z = Math.abs(p.dz) * p.length / 2 + 0.2;
       return { x0: p.x - x, x1: p.x + x, z0: p.z - z, z1: p.z + z };
     });
-    RC.models.houseGardens.build(RC.cityLots.parcels, keep, fences).forEach(function (g) { W.root.add(g); });
+    /* a business has paving, not a garden, and nobody plants against it */
+    var homes = RC.cityLots.parcels.filter(function (p) { return p.kind !== 'frontage'; });
+    RC.cityLots.parcels.forEach(function (p) {
+      if (p.kind === 'frontage') keep.push(p.bounds);
+    });
+    /* before the gardens, which then keep off them */
+    if (RC.gardenPools) {
+      pools = RC.gardenPools.build(homes, keep);
+      pools.forEach(function (p) { W.root.add(p); });
+      RC.gardenPools.sites.forEach(function (s) { keep.push(s.rect); });
+    }
+    RC.models.houseGardens.build(homes, keep, fences).forEach(function (g) { W.root.add(g); });
   }
 
   function mergeParkedCar(car, shadowItems) {
@@ -428,9 +444,39 @@ RC.worldParts.placement = function (W) {
     }
   }
 
+  /* built level; settleParked() leans them and joins shadows and lamps */
+  var parkedCars = [], shadowItems = [], taillightItems = [];
+
+  function settleParked() {
+    var invRoot = new THREE.Matrix4();
+    parkedCars.forEach(function (car) {
+      if (RC.parkedGround) RC.parkedGround.pose(car);
+      car.updateMatrixWorld(true);
+    });
+    invRoot.copy(W.root.matrixWorld).invert();
+    shadowItems.concat(taillightItems).forEach(function (item) {
+      item.matrix.multiplyMatrices(invRoot, item.own.matrixWorld);
+    });
+    buildParkedBatches(shadowItems, 'parked-car-contact-shadows');
+    buildParkedBatches(taillightItems, 'parked-car-taillights');
+    W.root.children.forEach(function (o) {
+      if (/^parked-car-/.test(o.name)) o.userData.profileShaped = true;
+    });
+    parkedCars = [];
+    shadowItems = [];
+    taillightItems = [];
+  }
+
+  function stand(car) {
+    car.userData.profileShaped = true;    /* RC.roadMesh.drape leaves it be */
+    parkedCars.push(car);
+    W.root.add(car);
+    mergeParkedCar(car, shadowItems);
+    batchParkedTaillights(car, taillightItems);
+  }
+
   function buildParkedCars() {
     if (!RC.models || !RC.models.vehicles) return;
-    var shadowItems = [], taillightItems = [];
     W.root.updateMatrixWorld(true);
     /* Pinned spawn list (pure data, also read by the police module for
        the car-theft trigger): place exactly these when present. */
@@ -450,12 +496,8 @@ RC.worldParts.placement = function (W) {
         if (!obj) continue;
         obj.position.set(p.x, 0, p.z);
         obj.rotation.y = p.rotationY || 0;
-        W.root.add(obj);
-        mergeParkedCar(obj, shadowItems);
-        batchParkedTaillights(obj, taillightItems);
+        stand(obj);
       }
-      buildParkedBatches(shadowItems, 'parked-car-contact-shadows');
-      buildParkedBatches(taillightItems, 'parked-car-taillights');
       return;
     }
     /* Fallback when the data file is not loaded: derive 2 cars per
@@ -489,14 +531,10 @@ RC.worldParts.placement = function (W) {
           var car = RC.models.vehicles.sedan(palette[ci]);
           car.position.set(px, 0, pz);
           car.rotation.y = Math.atan2(-fx, -fz);
-          W.root.add(car);
-          mergeParkedCar(car, shadowItems);
-          batchParkedTaillights(car, taillightItems);
+          stand(car);
         }
       }
     }
-    buildParkedBatches(shadowItems, 'parked-car-contact-shadows');
-    buildParkedBatches(taillightItems, 'parked-car-taillights');
   }
 
   /* Guarded placements for model files not merged yet: the code below
@@ -754,49 +792,18 @@ RC.worldParts.placement = function (W) {
         disposeGroups(paintGroups);
       }
 
-      /* manhole covers: deterministic, in a lane center along city
-         streets and arterials, clear of junctions and of the
-         intersection paint; baked into one mesh like the paint */
-      if (typeof D.manhole === 'function') {
-        var marks = W.intersectionMarks || [];
-        var mhGroups = [];
-        for (var ei = 0; ei < W.graph.edges.length; ei++) {
-          var e3 = W.graph.edges[ei];
-          if (e3.class !== 'street' && e3.class !== 'arterial') continue;
-          var a3 = W.graph.nodes[e3.a], b3 = W.graph.nodes[e3.b];
-          if (!a3 || !b3) continue;
-          var dx3 = b3.x - a3.x, dz3 = b3.z - a3.z;
-          var len3 = Math.sqrt(dx3 * dx3 + dz3 * dz3);
-          if (len3 < 1) continue;
-          var ux3 = dx3 / len3, uz3 = dz3 / len3;
-          var trimA3 = patchHalf(e3.a), trimB3 = patchHalf(e3.b);
-          var usable3 = len3 - trimA3 - trimB3;
-          if (usable3 < 14) continue;
-          var sx3 = a3.x + ux3 * trimA3, sz3 = a3.z + uz3 * trimA3;
-          var s3 = 8 + edgeHash(ei * 3 + 1) * 16;
-          while (s3 < usable3 - 8) {
-            var lat3 = (edgeHash(ei * 7 + Math.floor(s3 * 5)) < 0.5 ? -1 : 1) * LANE_OFFSET;
-            var mx = sx3 + ux3 * s3 - uz3 * lat3;
-            var mz = sz3 + uz3 * s3 + ux3 * lat3;
-            var clear = true;
-            for (var q = 0; q < marks.length; q++) {
-              var qx = marks[q].x - mx, qz = marks[q].z - mz;
-              if (qx * qx + qz * qz < 6.25) { clear = false; break; } /* 2.5 m */
-            }
-            if (clear) {
-              var mh = decal(D.manhole, [], mx, mz,
-                edgeHash(ei * 11 + Math.floor(s3 * 7)) * Math.PI * 2);
-              if (mh) mhGroups.push(mh);
-            }
-            s3 += 24 + edgeHash(ei * 13 + Math.floor(s3 * 3)) * 22;
-          }
+      /* manhole covers and kerb drains, laid on the shaped road */
+      if (M.streetIronwork && RC.roadProfile && RC.roadProfile.ready) {
+        var iron = M.streetIronwork.build({
+          graph: W.graph, patchHalf: patchHalf, laneOffset: LANE_OFFSET,
+          marks: W.intersectionMarks || [], hash: edgeHash
+        });
+        W.root.add(iron.group);
+        if (RC.roadDetails) {
+          W.root.add(RC.roadDetails.build({
+            covers: iron.covers, marks: W.intersectionMarks || [], hash: edgeHash
+          }).mesh);
         }
-        var mhMerged = mergeDecalMeshes(mhGroups, {
-          roughness: 0.7, metalness: 0.1,
-          polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
-        }, 'manholes');
-        if (mhMerged) W.root.add(mhMerged);
-        disposeGroups(mhGroups);
       }
     }
   }
@@ -804,6 +811,7 @@ RC.worldParts.placement = function (W) {
   return {
     updateParkedBatchParts: updateParkedBatchParts,
     buildParkedCars: buildParkedCars,
+    settleParked: settleParked,
     buildPlacements: buildPlacements,
     buildGuardedExtras: buildGuardedExtras
   };

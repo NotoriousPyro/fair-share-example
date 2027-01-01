@@ -271,6 +271,7 @@ RC.world = (function () {
           '#include <project_vertex>\n' +
           'if (abs(gl_Position.w) < 0.0001) gl_Position = projectionMatrix * vec4(mvPosition.xy, -0.001, 1.0);');
       }
+      if (RC.gardenPools) RC.gardenPools.cut(shader);
       if (!mat.map) return;
       /* First compile follows road and house placement. The plane spans
          4800 m, past what a pilot at the edge of the flight area sees,
@@ -291,7 +292,9 @@ RC.world = (function () {
           'diffuseColor.rgb *= mix(tint, vec3(1.85,0.43,0.59), wear) * (1.0 - 0.52 * turf.b);'
         ].join('\n'));
     };
-    var ground = new THREE.Mesh(new THREE.PlaneGeometry(4800, 4800, 128, 128), mat);
+    var shape = RC.roadMesh && RC.roadProfile && RC.roadProfile.init(W.graph) ?
+      RC.roadMesh.terrain(4800, 128) : new THREE.PlaneGeometry(4800, 4800, 128, 128);
+    var ground = new THREE.Mesh(shape, mat);
     /* Tessellated: a single 2-triangle quad interpolates depth across its
        whole span, which beats the road ribbons (y=0.02) at grazing
        angles and flickers grass through the asphalt in the distance. */
@@ -488,6 +491,8 @@ RC.world = (function () {
     if (W.graph && RC.roads && typeof RC.roads.build === 'function') {
       prepGraph();
       roadsGroup = RC.roads.build(W.graph);
+      /* the pavements, before they are merged, onto the sloping land */
+      if (RC.roadMesh) RC.roadMesh.drape(roadsGroup);
       markings.textureRoads(roadsGroup);
       W.root.add(roadsGroup);
       buildSegments(roadsGroup);
@@ -508,6 +513,8 @@ RC.world = (function () {
     hills.buildBackdrop();
     placement.buildPlacements();
     placement.buildGuardedExtras();
+    if (RC.roadMesh) RC.roadMesh.drape(W.root, roadsGroup);
+    placement.settleParked();
     if (W.scene) {
       W.scene.add(W.root);
       /* Band assignment rides the render itself: once per rendered

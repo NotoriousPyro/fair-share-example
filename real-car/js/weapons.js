@@ -440,6 +440,17 @@ RC.weapons = (function () {
     return solids;
   }
 
+  /* true while a bullet is traced rather than a line of sight: it goes
+     through timber and leaves */
+  var flyingBullet = false;
+
+  function bulletHit(origin, aim, shooter, stray, includePeople) {
+    flyingBullet = true;
+    var hit = policeCover(origin, aim, shooter, stray, includePeople);
+    flyingBullet = false;
+    return hit;
+  }
+
   function policeCover(origin, aim, shooter, stray, includePeople, candidates) {
     var dir = aim.clone().sub(origin);
     var raycast = new THREE.Raycaster(origin, dir.clone().normalize(), 0, stray ? 40 : dir.length());
@@ -460,6 +471,7 @@ RC.weapons = (function () {
     return raycast.intersectObjects(solids, false).find(function (hit) {
       var obj = hit.object, tag = tagOf(obj);
       if (candidates && underRoot(obj, shooter)) return false;
+      if (flyingBullet && obj.userData.softCover) return false;
       if (!includePeople && tag && tag.kind === 'person') return false;
       if (/^marker-/.test(obj.name)) return false;
       var mat = Array.isArray(obj.material) ? obj.material[hit.face.materialIndex] : obj.material;
@@ -528,7 +540,7 @@ RC.weapons = (function () {
       aim.y += (Math.random() * 2 - 1) * wander;
       aim.z += (Math.random() * 2 - 1) * wander;
     }
-    var hit = policeCover(origin, aim, shooter, false, true);
+    var hit = bulletHit(origin, aim, shooter, false, true);
     if (!hit) return false;
     var player = target === RC.player;
     var car = player && RC.player.state.mode === 'driving' && RC.player.state.car;
@@ -582,7 +594,7 @@ RC.weapons = (function () {
       if (body && !exposedPoint) point.y = body.rig.spine.getWorldPosition(new THREE.Vector3()).y + 0.24;
       point.y += (Math.random() - 0.5) * 1.55;
     }
-    var hit = policeCover(origin, point, shooter, !!foot || Math.abs(drift) > 0.26, !!foot);
+    var hit = bulletHit(origin, point, shooter, !!foot || Math.abs(drift) > 0.26, !!foot);
     var struck = hit && underOwnPlayer(hit.object);
     if (RC.crewThreats) {
       if (!hit) point.sub(origin).setLength(40).add(origin);
@@ -2063,7 +2075,7 @@ RC.weapons = (function () {
 
   /* Paint on the road and blades of grass stop no bullet: what they lie
      on does, at the same place. */
-  var NO_STOP = /^(parked-car-|markings-|manholes|lawn-blades)/;
+  var NO_STOP = /^(parked-car-|markings-|manholes|road-repairs|lawn-blades)/;
   var reach = null;       /* scratch sphere */
 
   /* A mesh wholly beyond the end of the ray. three.js looks at that only
@@ -2093,7 +2105,8 @@ RC.weapons = (function () {
       /* a shell asks at every step: what is hidden, such as the figure
          of a seated driver, is not worth its cost */
       if (shellFrom && !o.visible) return;
-      if (!o.userData.weaponEffect && !NO_STOP.test(o.name) && !outOfReach(o, cast)) solids.push(o);
+      if (!o.userData.weaponEffect && !(flyingBullet && o.userData.softCover) &&
+          !NO_STOP.test(o.name) && !outOfReach(o, cast)) solids.push(o);
       for (var i = 0; i < o.children.length; i++) gather(o.children[i]);
     })(scene);
     if (keepSolids) solidsKept = solids;
@@ -2166,7 +2179,9 @@ RC.weapons = (function () {
         dir.addScaledVector(right, off * Math.cos(turn)).addScaledVector(up, off * Math.sin(turn)).normalize();
       }
       ray.ray.set(from, dir);
+      flyingBullet = true;
       var shot1 = trace(held, pose, range);
+      flyingBullet = false;
       shots.push(shot1);
       if (!victimRoot && shot1.hit && shot1.hit.tag.kind === 'person' &&
           !shot1.hit.tag.root.userData.lanSeat) victimRoot = shot1.hit.tag.root;

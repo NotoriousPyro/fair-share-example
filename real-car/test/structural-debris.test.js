@@ -1,0 +1,75 @@
+/* node --test — broken-off slabs fall, rest on what is under them, and block
+ * only where they stand too high to climb. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+function load() {
+  const context = { console };
+  context.window = context.self = context;
+  vm.createContext(context);
+  for (const file of ['js/vendor/three.min.js', 'js/structural-debris.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
+  }
+  return context;
+}
+
+function slab(THREE, w, h, d, x, y, z, tilt) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d));
+  m.position.set(x, y, z);
+  m.rotation.z = tilt || 0;
+  return m;
+}
+
+function lowest(THREE, m) {
+  m.updateMatrixWorld(true);
+  return new THREE.Box3().setFromObject(m).min.y;
+}
+
+function fall(debris, bodies, dt) {
+  let t = 0;
+  for (; bodies.some(b => !b.asleep) && t < 20; t += dt) debris.step(dt);
+  return t;
+}
+
+test('a tilted slab lies down flat on the ground, also on a slow machine', () => {
+  for (const dt of [1 / 60, 0.2]) {
+    const { THREE, RC } = load(), m = slab(THREE, 2, 0.15, 1.6, 0, 4, 0, 0.6);
+    const b = RC.structuralDebris.body(m);
+    assert.ok(fall(RC.structuralDebris, [b], dt) < 8);
+    assert.ok(Math.abs(lowest(THREE, m)) < 0.06, 'neither hanging nor sunk: ' + lowest(THREE, m));
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(m.quaternion);
+    assert.ok(Math.abs(up.y) > 0.98, 'flat: ' + up.y);
+  }
+});
+
+test('it comes to rest on a car and on the pieces already down', () => {
+  const { THREE, RC } = load(), debris = RC.structuralDebris;
+  const car = (x) => Math.abs(x) < 1 ? 1.35 : 0;
+  const onCar = slab(THREE, 1.6, 0.2, 1.6, 0, 3, 0);
+  const first = debris.body(onCar, { floor: car });
+  fall(debris, [first], 1 / 60);
+  assert.ok(Math.abs(lowest(THREE, onCar) - 1.35) < 0.1, 'on the car: ' + lowest(THREE, onCar));
+  debris.settle(first, 'house');
+  const above = slab(THREE, 1.4, 0.2, 1.4, 0, 4, 0);
+  fall(debris, [debris.body(above, { floor: car })], 1 / 60);
+  assert.ok(lowest(THREE, above) > 1.45, 'on the slab: ' + lowest(THREE, above));
+});
+
+test('only what is too high to climb blocks, and a repair takes it away', () => {
+  const { THREE, RC } = load(), debris = RC.structuralDebris;
+  /* flat on the floor; a wall left standing; a slab leaning from 0 to 1.9 m */
+  debris.block('a', [slab(THREE, 2, 0.15, 2, 0, 0.1, 0)], 0);
+  assert.strictEqual(debris.blockers('a').length, 0);
+  const lean = slab(THREE, 3, 0.15, 1, 10, 0.95, 0, Math.asin(1.9 / 3));
+  debris.block('a', [lean], 0);
+  const boxes = debris.blockers('a');
+  assert.ok(boxes.length && boxes.every(q => q.x0 > 9.1), 'the low end stays open: ' + JSON.stringify(boxes));
+  assert.strictEqual(debris.near(11, 0, 0.5).length > 0, true);
+  assert.strictEqual(debris.near(5, 0, 0.5).length, 0);
+  debris.clear('a');
+  assert.strictEqual(debris.near(11, 0, 0.5).length, 0);
+});

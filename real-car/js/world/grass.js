@@ -61,6 +61,11 @@ RC.worldParts.grass = function (W) {
   }
 
   function add(a, b, c) {
+    /* what lies on the sloping land is as low as what lies on the flat */
+    var P = RC.roadProfile;
+    if (P && P.ready) {
+      [a, b, c].forEach(function (p) { p.y -= P.groundAt(p.x, p.z); });
+    }
     if (Math.min(a.y, b.y, c.y) > 0.4 || Math.max(a.y, b.y, c.y) < -0.1) return;
     if (Math.abs((b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z)) < 0.002) return;
     var x0 = Math.floor(Math.min(a.x, b.x, c.x) / CELL), x1 = Math.floor(Math.max(a.x, b.x, c.x) / CELL);
@@ -100,6 +105,7 @@ RC.worldParts.grass = function (W) {
     var n = Math.round(CHUNK / SPACING), step = CHUNK / n;
     function tuft(x, z, edge) {
       if (covered(x, z) || near(x, z, 0.03)) return;
+      if (RC.gardenPools && RC.gardenPools.floorAt(x, z) !== null) return;
       var r = hash(x + 3.1, z - 7.7);
       out.push([x, z, edge ? 0.8 + r * r * 1.6 : 0.55 + r * 0.7,
         0.8 + hash(z, x) * 0.5, hash(x - 1.3, z + 2.9) * 6.283]);
@@ -219,7 +225,8 @@ RC.worldParts.grass = function (W) {
     /* before any way out: the verges stand without the lawn blades too */
     RC.models.grassCabin.update();
     var state = RC.app && RC.app.getState && RC.app.getState();
-    var on = !RC.sceneryQuality.off && (state === 'play' || state === 'passed') && camera.position.y < 12;
+    var on = !RC.sceneryQuality.off && (state === 'play' || state === 'passed') && camera.position.y < 12 &&
+      !(RC.snowCover && RC.snowCover.amount() > 0.6);     /* snow deeper than the grass */
     if (mesh) mesh.visible = on;
     if (!on || !RC.textures || !RC.textures.grass) return;
     if (!mesh) build(scene);
@@ -244,7 +251,7 @@ RC.worldParts.grass = function (W) {
           m[o] = co; m[o + 1] = 0; m[o + 2] = -si; m[o + 3] = 0;
           m[o + 4] = 0; m[o + 5] = t[2]; m[o + 6] = 0; m[o + 7] = 0;
           m[o + 8] = si; m[o + 9] = 0; m[o + 10] = co; m[o + 11] = 0;
-          m[o + 12] = t[0]; m[o + 13] = 0; m[o + 14] = t[1]; m[o + 15] = 1;
+          m[o + 12] = t[0]; m[o + 13] = RC.roadProfile ? RC.roadProfile.groundAt(t[0], t[1]) : 0; m[o + 14] = t[1]; m[o + 15] = 1;
         }
       }
     }

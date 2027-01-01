@@ -5,6 +5,7 @@
 const crypto = require('node:crypto');
 
 const CLOCK = 2000;           /* ms between times of day */
+const LYING = 20, REACH = 4.3; /* as js/host-spawn.js: most at once, m to take one */
 const ROOM = 0.8;             /* m, closer than this two figures overlap */
 
 const whole = (n, low, high) => Number.isInteger(n) && n >= low && n <= high;
@@ -13,9 +14,14 @@ function door(d) {
     whole(d[1], 0, 12) && whole(d[2], -1, 32) && whole(d[3], 0, 100);
 }
 
+function thing(d) {
+  return Array.isArray(d) && d.length === 2 && typeof d[0] === 'string' && d[0].length <= 48 && whole(d[1], 0, 63);
+}
+
 function create(rules, now = Date.now) {
   const seed = crypto.randomBytes(4).readUInt32BE(0);
-  const born = now(), doors = new Map();
+  const born = now(), doors = new Map(), things = new Map(), looted = new Map();
+  let cheats = null, number = 0;
   const start = rules.data.pois.start;
   const heading = Math.atan2(-start.headingVector.x, -start.headingVector.z);
 
@@ -44,14 +50,49 @@ function create(rules, now = Date.now) {
   function welcome(session, player) {
     session.send(player, 'clock', time());
     doors.forEach(d => session.send(player, 'leaf', d));
+    things.forEach(t => session.send(player, 'spawn', t));
+    if (cheats) session.send(player, 'cheats', cheats);
+    looted.forEach(d => session.send(player, 'looted', d));
   }
   const actions = {
+    /* a thing goes to whoever asks for it first */
+    claim(session, player, d) {
+      if (!thing(d)) return;
+      const key = d.join(':');
+      if (looted.has(key)) return session.send(player, 'looted', d);
+      if (looted.size >= 2000) return;
+      looted.set(key, d);
+      session.send(player, 'claim', d);
+      session.broadcast('looted', d, player);
+    },
     leaf(session, player, d) {
       if (!door(d)) return;
       const key = d.slice(0, 3).join(':');
       if (!doors.has(key) && doors.size >= 500) return;
       doors.set(key, d);
       session.broadcast('leaf', d, player);
+    },
+    /* the owner's switches, for everybody: invincible, endless ammo, all weapons */
+    cheats(session, player, d) {
+      if (!player.owner || !Array.isArray(d) || d.length !== 3 ||
+          !d.every(v => typeof v === 'boolean')) return;
+      cheats = [d[0], d[1], false];
+      session.broadcast('cheats', d, player);
+    },
+    spawnput(session, player, d) {
+      if (!player.owner || !Array.isArray(d) || d.length !== 4 || things.size >= LYING ||
+          !/^[a-z-]{1,24}$/.test(d[0]) ||
+          !d.slice(1).every(v => typeof v === 'number' && Math.abs(v) <= 1e5)) return;
+      const thing = [++number, ...d];
+      things.set(number, thing);
+      session.broadcast('spawn', thing);
+    },
+    /* whoever stands by it and asks first has it */
+    spawntake(session, player, n, at) {
+      const t = things.get(n);
+      if (!t || !at || Math.hypot(at.x - t[2], at.z - t[4]) > REACH) return;
+      things.delete(n);
+      session.broadcast('spawngone', [n, player.id]);
     }
   };
 
