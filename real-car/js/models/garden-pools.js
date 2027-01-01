@@ -23,6 +23,7 @@ RC.gardenPools = (function () {
   var COPING = 0.3;
   var DEPTH = 1.35, WATER = -0.12;
   var TREAD = 0.4, RISE = 0.34, STEPS = 3;
+  var FOOT = 0.4;                   /* m, how close to a wall he stands */
   var SHAPES = [{ a: 2.6, b: 1.5, n: 12 }, { a: 2.6, b: 1.55, n: 4 }, { a: 2.75, b: 1.6, n: 2.2 }];
   var TOWELS = [0xc0392b, 0x1f6fb2, 0xe0a100, 0x2e8b57];
   var sites = [];
@@ -58,17 +59,20 @@ RC.gardenPools = (function () {
 
   function hold(from, pos) {
     var s = siteAt(from.x, from.z);
-    if (!s || siteAt(pos.x, pos.z) === s) return;
+    if (!s) return;
     var was = local(s, from.x, from.z);
     if (depth(s, was.u) > -RISE - 0.01) return;               /* the top step */
-    if (was.u > s.a - 0.8 && Math.abs(was.v) < 0.5) return;   /* the ladder */
-    /* along the wall */
-    if (siteAt(pos.x, from.z) === s) pos.z = from.z;
-    else if (siteAt(from.x, pos.z) === s) pos.x = from.x;
-    else {
-      pos.x = from.x;
-      pos.z = from.z;
-    }
+    var to = local(s, pos.x, pos.z);
+    if (to.u > s.a - 0.8 && Math.abs(to.v) < 0.5) return;     /* the ladder */
+    /* A foot reaches ahead of him: any nearer the wall it would find the
+       deck, and he would be drawn standing on the rim. */
+    var end = to.u < 0 ? s.a + FOOT : s.a - FOOT;             /* the steps' end is open */
+    var k = Math.pow(Math.abs(to.u / end), s.n) + Math.pow(Math.abs(to.v / (s.b - FOOT)), s.n);
+    if (k <= 1) return;
+    var f = Math.pow(k, -1 / s.n), u = to.u * f, v = to.v * f;
+    var c = Math.cos(s.turn), n = Math.sin(s.turn);
+    pos.x = s.x + u * c + v * n;
+    pos.z = s.z - u * n + v * c;
   }
 
   /* ---- where ---- */

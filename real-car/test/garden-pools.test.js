@@ -58,3 +58,24 @@ test('the side holds a swimmer; the top step and the ladder let him out', () => 
   assert.strictEqual(step(s.a - 0.2, 0, s.a + 0.2, 0), true);
   assert.strictEqual(step(0, s.b + 0.5, 0, s.b - 0.2), false, 'getting in is free');
 });
+
+test('deep in the water he stays a foot off the wall, or he stands on the rim', () => {
+  const { pools } = town(), s = pools.sites[0];
+  const pos = spot(s, 0, s.b + 0.2);
+  pools.hold(spot(s, 0, s.b - 0.6), pos);
+  const inner = spot(s, 0, s.b - 0.4);
+  assert.ok(Math.hypot(pos.x - inner.x, pos.z - inner.z) < 0.05, JSON.stringify(pos));
+});
+
+test('walking from the deep end up the steps brings him out, in every pool', () => {
+  const { pools } = town();
+  for (const s of pools.sites) {
+    let pos = spot(s, 0.5, 0);
+    for (let u = 0.5; u > -s.a - 0.3; u -= 0.05) {
+      const next = { x: pos.x - 0.05 * Math.cos(s.turn), z: pos.z + 0.05 * Math.sin(s.turn) };
+      pools.hold(pos, next);
+      pos = next;
+    }
+    assert.strictEqual(pools.floorAt(pos.x, pos.z), null);
+  }
+});
