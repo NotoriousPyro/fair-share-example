@@ -143,3 +143,16 @@ test('the walking speeds are the game’s, and the packaged program has every mo
   }
   assert.ok(!bundle.includes("require('./transport.js')"));
 });
+
+test('a player who drove off and got out is not pulled back', async t => {
+  const h = await host(t);
+  const a = await join(h), b = await join(h);
+  await until(() => b.row(2));
+  /* what motion.js sends while he drives */
+  a.lan.send('at', [-49700, -19070]);
+  await until(() => b.row(2)[4] === -190700);
+  a.lan.motion([1, 1, 0, [100, 0, 100]]);
+  await until(() => b.row(2)[7] === 1);
+  assert.strictEqual(b.row(2)[4], -190700);
+  assert.ok(b.row(2)[2] > -497000 && b.row(2)[2] <= -496900, 'walks on from there: ' + b.row(2)[2]);
+});

@@ -20,6 +20,7 @@ function create({ read, name, log = () => {} }) {
     leave: player => snapshot.remove(player),
     message(player, type, data, number) {
       if (type === 'm') snapshot.input(player, data, number);
+      else if (type === 'at') snapshot.at(player, data);
       else if (Object.prototype.hasOwnProperty.call(world.actions, type)) {
         world.actions[type](session, player, data);
       }

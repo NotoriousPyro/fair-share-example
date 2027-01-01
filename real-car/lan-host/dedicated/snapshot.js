@@ -24,6 +24,15 @@ function create(rules) {
     w.input = d;
   }
 
+  /* driving, or put somewhere else: the browser says where, in cm */
+  function at(player, d) {
+    const w = walkers.get(player.id);
+    if (!w || !Array.isArray(d) || d.length !== 2 || !d.every(Number.isSafeInteger)) return;
+    w.x = Math.max(-FAR, Math.min(FAR, d[0] / 100));
+    w.z = Math.max(-FAR, Math.min(FAR, d[1] / 100));
+    w.input = null;
+  }
+
   function move(w) {
     rules.lanMotion.stride(w, SPEED.run, SPEED.crouch,
       (x, z) => {
@@ -45,7 +54,7 @@ function create(rules) {
     session.players.forEach(p => p.link.send(frame, true));
   }
 
-  return { add, input, tick, walkers, PERIOD, remove: player => walkers.delete(player.id) };
+  return { add, at, input, tick, walkers, PERIOD, remove: player => walkers.delete(player.id) };
 }
 
 module.exports = { create };

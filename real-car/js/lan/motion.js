@@ -117,6 +117,13 @@ RC.lanMotion = (function () {
     var ms = Math.min(250, Math.max(1, round(elapsed * 1000)));
     var moving = me.m && last.m;
     var dx = moving ? me.x - last.x : 0, dz = moving ? me.z - last.z : 0;
+    /* A dedicated city has no cars: out of the walking steps (driving, just
+       out, or put somewhere else) he says where he is. */
+    if (RC.lan.dedicated && (!moving || Math.hypot(dx, dz) > 3)) {
+      RC.lan.send('at', [round(me.x * 100), round(me.z * 100)]);
+      dx = dz = 0;
+      pending.length = 0;
+    }
     var k = Math.min(1000, 1200 / (Math.hypot(dx, dz) || 1));
     pending.push([round(dx * k), round(dz * k), ms]);
     if (pending.length > 32) pending.shift();
