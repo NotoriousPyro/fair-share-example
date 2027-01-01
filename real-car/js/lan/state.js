@@ -309,7 +309,7 @@ RC.lanState = (function () {
   function blow(kind, d) {
     return Object.prototype.hasOwnProperty.call(SIZE, kind) && numbers(d, SIZE[kind]) &&
       /* no bigger than the biggest bomb */
-      !((kind === 'blast' || kind === 'furniture') && (d[3] > 260 || d[4] > 2200000)) &&
+      !((kind === 'blast' || kind === 'furniture') && (d[3] > 520 || d[4] > 2200000)) &&
       /* no wider than a long car sideways */
       !(kind === 'breach' && !(d[3] - d[2] > 0 && d[3] - d[2] < 8));
   }
