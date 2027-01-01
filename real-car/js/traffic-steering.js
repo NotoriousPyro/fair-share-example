@@ -26,7 +26,7 @@ RC.trafficSteering = (function () {
 
   /* police, sirens and cars nobody drives are moved by their own code */
   function drives(v) {
-    return !v.skid && !v.wreck && !v.dead && !v.directPursuit && v.type !== 'cruiser' &&
+    return !v.skid && !v.wreck && !v.dead && !v.uturn && !v.directPursuit && v.type !== 'cruiser' &&
       !(v.steerBack && Math.abs(v.steerYaw || 0) > 0.42) &&   /* backing round */
       !(v.mesh.userData && v.mesh.userData.sirenActive);
   }

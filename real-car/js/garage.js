@@ -1143,6 +1143,7 @@ RC.garage = (function () {
     resetDamage: resetDamage,
     state: function () { return g; },
     damage: carDamage,
-    hint: hint
+    hint: hint,
+    say: toast       /* a line at the foot of its panel */
   };
 })();
