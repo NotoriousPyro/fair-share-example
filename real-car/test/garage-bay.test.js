@@ -27,7 +27,7 @@ function town() {
   context.window = context.self = context;
   vm.createContext(context);
   ['data/pois.js', 'data/inputMap.js', 'data/tuning.js', 'tuning-parts.js', 'garage-paint.js',
-    'garage.js'].forEach(f =>
+    'workshop-session.js', 'garage.js'].forEach(f =>
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
   const RC = context.RC, save = { carParts: {}, ownedCars: [] };
   RC.save = { load: () => save, save() {}, wallet: () => 500 };

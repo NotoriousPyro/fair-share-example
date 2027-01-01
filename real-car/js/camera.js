@@ -1624,6 +1624,7 @@ RC.camera = (function () {
     wideEnough: wideEnough,
     cancelDrag: cancelDrag,
     hold: hold,
+    releaseMouse: releaseMouse,
     freesMouse: freesMouse,
     keepsMouse: function () { return mouseKept; },
     takingPress: function () { return takingPress; },
