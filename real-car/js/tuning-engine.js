@@ -11,7 +11,7 @@
  *   torque(rpm, boost, parts) -> the same factor for any parts, cold
  *   curve(parts)    [{ rpm, torque, boost }] at full throttle, for previews
  *   reset()
- *   state           live { rpm, load, gear, boost (0..1), bar, heat (0..1),
+ *   state           live { parts, rpm, load, gear, boost (0..1), bar, heat (0..1),
  *                   turbo, shifts, shift ('up'|'down'|null, the last one),
  *                   releases } — shifts and releases only count up, so
  *                   sounds and effects see each one by comparing
@@ -115,6 +115,7 @@ RC.tuningEngine = (function () {
 
   function use(parts) {
     fitted = parts || {};
+    state.parts = fitted;
     if (!fitted.turbo) state.boost = state.bar = state.heat = 0;
     state.turbo = !!fitted.turbo;
   }

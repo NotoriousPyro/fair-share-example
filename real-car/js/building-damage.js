@@ -25,6 +25,7 @@
  * RC.buildingDamage.update(dt)     what is falling
  * RC.buildingDamage.fallen(obj)    true once any of it has come down
  * RC.buildingDamage.furnished(obj) true once such a ruin shows its real rooms
+ * RC.buildingDamage.storeysAt(obj, x, z)  storeys standing there, or null
  * RC.buildingDamage.fallenAt(obj, x, z)  has the bay at (or next to) there
  * RC.buildingDamage.openings(obj) null while every wall holds, else where
  *                                  one can walk through, for homes.js
@@ -2052,6 +2053,20 @@ RC.buildingDamage = (function () {
     return !!best && best.fallen;
   }
 
+  /* how many storeys still stand at (x, z), the floors below that number;
+     null while nothing of it has come down */
+  function storeysAt(obj, x, z) {
+    var f = frames.get(obj);
+    if (!f || !f.hurt) return null;
+    var at = obj.worldToLocal(new THREE.Vector3(x, 0, z)), best = null, near = Infinity;
+    f.bays.forEach(function (b) {
+      var d = Math.hypot(Math.max(b.x0 - at.x, 0, at.x - b.x1), Math.max(b.z0 - at.z, 0, at.z - b.z1)) +
+        0.01 * Math.hypot((b.x0 + b.x1) / 2 - at.x, (b.z0 + b.z1) / 2 - at.z);
+      if (d < near) { near = d; best = b; }
+    });
+    return best ? best.top : null;
+  }
+
   function fallen(obj) {
     var f = frames.get(obj);
     return !!(f && f.hurt);
@@ -2543,7 +2558,7 @@ RC.buildingDamage = (function () {
   }
 
   return { carve: carve, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
-    update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, furnished: furnished, fallenAt: bayDown, footprint: footprint,
+    update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
     openings: openings, follow: follow, holed: holed, timber: isTimber, breach: breach,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
 })();

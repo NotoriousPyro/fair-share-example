@@ -1,7 +1,7 @@
 /* Real Car — car: the player sedan (RC.models.sedan) and its driving
  * physics, tuned by RC.data.tuning.car and RC.data.physicsTuning.
  *
- * Interface (plan.md): RC.car = { init(scene), reset(pos, heading),
+ * Interface: RC.car = { init(scene), reset(pos, heading),
  * update(dt, input), state, mesh, maxSpeed } plus setCockpitView(bool)
  * used by the camera module. state = { pos: THREE.Vector3, heading,
  * speed (m/s, negative = reversing), rpm, gear (1..5) } plus steer and
@@ -55,7 +55,7 @@
  *   everything and restore wheels and panels. Light bumps leave no mark.
  * - Horn (H): edge-polled from the raw key map (core.js input.state()
  *   only produces steer/throttle/brake) and forwarded to
- *   RC.audio.horn(down); the synth enforces the canon min/max press.
+ *   RC.audio.horn(down); the synth enforces the min/max press.
  * - Impacts: static obstacles (building, barn, silo, tree and fence
  *   footprints via userData.size under the world root, parked cars,
  *   plus the road-closed barriers) are collected once (a tree is solid at its trunk only,
