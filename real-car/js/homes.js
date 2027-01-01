@@ -218,8 +218,13 @@ RC.homes = (function () {
   /* A building made good stands with its door shut. */
   function restored(event) {
     var body = event.detail && event.detail.body;
+    /* in a friend's town it is the host who says so (js/lan/motion.js) */
+    if (RC.lan && RC.lan.id && RC.lan.role === 'guest' && !RC.lan.dedicated) return;
     list.forEach(function (h) {
-      if (h.shell === body && h !== active) door(h).angle = 0;
+      if (h.shell !== body || h === active || !door(h).angle ||
+          (RC.lanMotion && RC.lanMotion.occupied(h))) return;
+      door(h).angle = 0;
+      if (RC.lanMotion) RC.lanMotion.door(h, null, 0);
     });
   }
 
@@ -249,7 +254,8 @@ RC.homes = (function () {
       h.inside.parent.remove(h.inside);
       h.inside.traverse(function (o) { if (o.isMesh) o.geometry.dispose(); });
       h.inside = h.beds = h.upper = null;
-      door(h).angle = 0;
+      /* a door friends share stays as they have it */
+      if (!(RC.lan && RC.lan.id)) door(h).angle = 0;
     });
   }
 
@@ -382,6 +388,7 @@ RC.homes = (function () {
     swing = active = waiting = null;
     reset();
     if (RC.interiorDoors) RC.interiorDoors.reset();
+    if (RC.lanMotion) RC.lanMotion.cleared();
   }
 
   function action(pos) {
