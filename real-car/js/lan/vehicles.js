@@ -304,7 +304,8 @@ RC.lanVehicles = (function () {
     riding = null;
     if (c) c.mesh.userData.ownPlayer = false;
     var at = c ? beside(c.mesh, mySeat) : RC.player.state.pos;
-    leaving = true;
+    /* not when the host has put him out already */
+    leaving = !!seatOf(lan().id);
     RC.player.unride(at, c ? c.mesh.rotation.y : RC.player.state.heading);
     request(0);
   }

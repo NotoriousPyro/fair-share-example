@@ -150,3 +150,15 @@ test('a guest who got out is not seated again by older news', () => {
   g.on.seats([[3, 2, 1]], 1);
   assert.strictEqual(g.player.state.mode, 'foot');
 });
+
+test('a guest put out by the driver leaving can ride again', () => {
+  const g = game();
+  g.RC.lan.role = 'guest';
+  g.RC.lan.id = 3;
+  g.on.drive([2].concat(g.car(0)), 1);
+  g.on.seats([[3, 2, 1]], 1);
+  g.on.seats([], 1);                                  /* the driver got out */
+  assert.strictEqual(g.player.state.mode, 'foot');
+  g.on.seats([[3, 2, 1]], 1);                         /* they ask again */
+  assert.strictEqual(g.player.state.mode, 'passenger');
+});
