@@ -164,3 +164,23 @@ test('a guest put out by the driver leaving can ride again', () => {
   g.on.seats([[3, 2, 1]], 1);                         /* they ask again */
   assert.strictEqual(g.player.state.mode, 'passenger');
 });
+
+test('a friend who joins after the blast is told of the wreck, without the blast', () => {
+  const g = game();
+  g.feet[2] = { x: 0, z: 0 };
+  g.drive(2, 0);
+  g.on.boom(2, 2);
+  g.on.join(3);
+  assert.deepStrictEqual(g.last('wreck'), ['wreck', 2, 3]);
+  g.drive(2, 0);                                      /* they drive again */
+  g.sent.length = 0;
+  g.on.join(4);
+  assert.strictEqual(g.last('wreck'), undefined);
+
+  const late = game();
+  late.RC.lan.role = 'guest';
+  late.RC.lan.id = 3;
+  late.on.drive([2].concat(late.car(0, 0)), 1);
+  late.on.wreck(2, 1);
+  assert.strictEqual(late.charred.length, 1);
+});
