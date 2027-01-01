@@ -184,7 +184,43 @@
    * tint covers the facade texture and merged vertex colors alike. */
   var NIGHT_WALL = 0.55;
   var nightUniform = { value: 0 };
+  /* Dry walls and roofs are never one flat tone: a faint mottle and grain,
+     fixed in the town so nothing repeats, and a little less light where a
+     wall meets the ground. Only for matte parts (roughness from 0.7), and
+     the grain fades out before it could sparkle. Its average is 1, so
+     colours hold from one distance band to the next. */
+  var SURFACE_NOISE = [
+    'varying vec3 vSurf;',
+    'float surfHash(vec3 p) {',
+    '  p = fract(p * 0.3183099 + 0.1); p *= 17.0;',
+    '  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));',
+    '}',
+    'float surfNoise(vec3 p) {',
+    '  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);',
+    '  return mix(mix(mix(surfHash(i), surfHash(i + vec3(1,0,0)), f.x),',
+    '    mix(surfHash(i + vec3(0,1,0)), surfHash(i + vec3(1,1,0)), f.x), f.y),',
+    '    mix(mix(surfHash(i + vec3(0,0,1)), surfHash(i + vec3(1,0,1)), f.x),',
+    '    mix(surfHash(i + vec3(0,1,1)), surfHash(i + vec3(1,1,1)), f.x), f.y), f.z) - 0.5;',
+    '}', ''].join('\n');
+  function surfaceShader(shader) {
+    /* not on weak hardware, nor on the cheap far material */
+    if (RC.core && RC.core.weak ||
+        shader.fragmentShader.indexOf('#include <lights_physical_fragment>') < 0) return;
+    shader.vertexShader = 'varying vec3 vSurf;\n' + shader.vertexShader.replace('#include <project_vertex>',
+      '#include <project_vertex>\n\tvSurf = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = SURFACE_NOISE + shader.fragmentShader.replace(
+      '#include <lights_physical_fragment>', [
+        'if (roughnessFactor > 0.7) {',
+        '  float near = 1.0 - smoothstep(0.02, 0.07, length(fwidth(vSurf)));',
+        '  diffuseColor.rgb *= 1.0 + 0.13 * surfNoise(vSurf * 1.3) +',
+        '    0.2 * near * surfNoise(vSurf * 22.0);',
+        '  diffuseColor.rgb *= 0.86 + 0.14 * smoothstep(0.0, 0.9, vSurf.y);',
+        '}',
+        '#include <lights_physical_fragment>'].join('\n'));
+  }
+
   function tintWalls(shader, scale) {
+    surfaceShader(shader);
     shader.uniforms.nightMix = nightUniform;
     shader.fragmentShader = 'uniform float nightMix;\n' +
       shader.fragmentShader.replace('#include <color_fragment>',
@@ -229,7 +265,7 @@
     } else {
       m = new THREE.MeshStandardMaterial({
         color: css,
-        roughness: roughness === undefined ? 0.55 : roughness,
+        roughness: roughness === undefined ? 0.82 : roughness,
         metalness: 0.02
       });
     }
@@ -400,7 +436,7 @@
       mf.onBeforeCompile = nightShader;
       return mf;
     }
-    var ms = new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, metalness: 0.02 });
+    var ms = new THREE.MeshStandardMaterial({ map: t, roughness: 0.86, metalness: 0.02 });
     ms.onBeforeCompile = nightShader;
     return ms;
   }
@@ -742,7 +778,7 @@
     }
     var outside = new THREE.Group(), lobby = new THREE.Group();
     var pale = mat('#dfded7'), stone = mat('#8a9395'), dark = mat('#273842');
-    var red = mat('#a9202b'), steel = mat('#afbabb'), blue = mat('#246278');
+    var red = mat('#a9202b'), steel = mat('#afbabb', 0.4), blue = mat('#246278');
     var wood = mat('#b98153'), white = mat('#f3f3e9');
     function part(w, h, d, material, x, y, z) {
       outside.add(box(w, h, d, material, x, y, face + z));
