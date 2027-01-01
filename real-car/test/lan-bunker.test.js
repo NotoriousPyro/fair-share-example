@@ -28,7 +28,9 @@ function game() {
     const window = {};
     const context = vm.createContext({ window, get RC() { return window.RC; }, document: {
       createElement: () => ({ style: {}, setAttribute() {} }), body: { appendChild() {}, classList: { contains: () => false } } } });
+    const store = { warhead: 0 };
     window.RC = {
+      save: { load: () => store, save() {} },
       lan, core: { scene: { add() {}, remove() {} } }, hud: { flash() {} }, combatInput: {},
       lanPopulation: { guest: () => id !== 1 }, lanMotion: { player: () => ({ x: 1.5, y: 0, z: 0, h: 0 }) },
       player: { state: { pos: { x: 1.5, y: 0, z: 0 }, heading: 0 }, touch: () => false },
@@ -42,7 +44,7 @@ function game() {
     vm.runInContext(read('lan/bunker.js'), context);
     window.RC.lanBunker.init();
     const s = seats[id] = {
-      doors, prop, warhead: window.RC.warhead,
+      doors, prop, store, warhead: window.RC.warhead,
       carried: () => carried,
       fire: (type, ...a) => (on[type] || []).forEach(fn => fn(...a)),
       open(name) { doors.add(name); window.RC.armyBunker.onDoor(name, true); },
@@ -106,13 +108,56 @@ test('the stars for a friend\'s theft are that friend\'s', () => {
 test('a new round on either side leaves one warhead, and an ended game takes the friend\'s along', () => {
   const g = game();
   g.ann.take();
+  g.host.store.warhead = 0;   /* a save with nothing to wait for */
   g.host.warhead.reset();
   assert.deepStrictEqual([g.ann.warhead.state, g.ann.carried()], ['vault', 0]);
   g.host.take();
   g.ann.warhead.reset();
   assert.strictEqual(g.ann.warhead.state, 'lent', 'the host still has it');
+  g.host.store.warhead = 0;
   g.host.warhead.reset();
   g.ann.take();
   g.host.fire('end');
   assert.deepStrictEqual([g.host.warhead.state, g.host.prop.visible], ['vault', true]);
+});
+
+test('five minutes after it was taken another lies there, and both count down by themselves', () => {
+  const g = game(), plant = s => { s.warhead.use(); s.wait(1); s.warhead.use(); };
+  g.ann.take();
+  g.host.wait(299);
+  assert.ok(!g.host.take(), 'not yet');
+  g.host.wait(2);
+  g.host.wait(400);
+  assert.ok(g.host.take(), 'and one is there');
+  assert.ok(!g.host.take(), 'never two');
+  plant(g.ann);
+  g.host.wait(10);
+  plant(g.host);
+  assert.strictEqual(g.host.warhead.bombs.length, 2);
+  [g.ann, g.host].forEach(s => s.wait(19));
+  assert.deepStrictEqual(g.blasts, [[1, 2]], 'hers first');
+  [g.ann, g.host].forEach(s => s.wait(30));
+  assert.deepStrictEqual(g.blasts, [[1, 2], [1, 'player']], 'then his, each once');
+});
+
+test('the wait is kept in the save, and a loaded game takes it up', () => {
+  const g = game();
+  g.host.take();
+  g.host.wait(100);
+  assert.ok(g.host.store.warhead > 180 && g.host.store.warhead <= 210, '' + g.host.store.warhead);
+  g.host.warhead.reset();
+  assert.deepStrictEqual([g.host.warhead.state, g.host.prop.visible], ['spent', false]);
+  g.host.wait(g.host.store.warhead + 1);
+  assert.deepStrictEqual([g.host.warhead.state, g.host.store.warhead], ['vault', 0]);
+});
+
+test('a case put down on the ground goes to one taker and leaves the cradle alone', () => {
+  const g = game(), bo = g.join(), at = { x: 1.5, y: 0, z: 0 };
+  assert.strictEqual(g.ann.warhead.spawn(at, 0), false, 'only the host puts one down');
+  g.host.warhead.spawn(at, 0);
+  const offer = g.ann.warhead.reach({ x: 1.5, y: 0, z: -0.8 }), late = bo.warhead.reach({ x: 1.5, y: 0, z: -0.8 });
+  offer.run();
+  late.run();
+  assert.deepStrictEqual([g.ann.carried(), bo.carried(), g.host.warhead.cases.length, bo.warhead.cases.length], [1, 0, 0, 0]);
+  assert.deepStrictEqual([g.host.prop.visible, g.blasts.length, g.stars.length], [true, 0, 0]);
 });

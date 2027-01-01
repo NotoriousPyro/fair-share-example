@@ -32,9 +32,9 @@ function game() {
   const app = vm.runInContext('(function () { var state = "play", menuEl, introActive;' + source +
     'return { run: function (s, seconds) { state = s; for (var t = 0; t < seconds * 10; t++) update(0.1); } }; })()', context);
   /* take it and plant it */
-  real.warhead.heard(['yours']);
   context.window.RC.lanPopulation = null;
   app.run('play', 0.2);
+  real.armyBunker.vault.action({ x: 0, y: 0, z: 0 }).run();
   real.warhead.use();
   app.run('play', 1);
   assert.strictEqual(real.warhead.use().reason, 'armed');
