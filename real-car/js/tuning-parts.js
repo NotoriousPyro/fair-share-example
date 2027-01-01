@@ -28,8 +28,7 @@ RC.tuningParts = (function () {
 
   var PARTS = [];
   var byId = {};
-  /* effect: shares added to stock pull (accel), top speed, steering and
-     braking. needs: slots that must be filled first, with the least
+  /* effect: shares added to stock pull (accel) and top speed. needs: slots that must be filled first, with the least
      level each must have. */
   function add(id, slot, level, name, price, effect, needs) {
     var p = { id: id, slot: slot, level: level, name: name, price: price,
@@ -63,11 +62,12 @@ RC.tuningParts = (function () {
     { turbo: 1 });
   add('intercooler-race', 'intercooler', 2, 'Race intercooler', 300,
     { accel: 0.04, speed: 0.02 }, { turbo: 1 });
-  add('tyres-road', 'tyres', 1, 'Road tyres', 70, { steer: 0.04, brake: 0.04 });
-  add('tyres-sports', 'tyres', 2, 'Sports tyres', 120, { steer: 0.10, brake: 0.08 });
-  add('tyres-race', 'tyres', 3, 'Race tyres', 320, { steer: 0.15, brake: 0.15 });
-  add('suspension-sports', 'suspension', 1, 'Sports suspension', 240, { steer: 0.10 });
-  add('suspension-race', 'suspension', 2, 'Race suspension', 420, { steer: 0.15 });
+  /* what tyres and suspension do is in js/tuning-chassis.js */
+  add('tyres-road', 'tyres', 1, 'Road tyres', 70, {});
+  add('tyres-sports', 'tyres', 2, 'Sports tyres', 120, {});
+  add('tyres-race', 'tyres', 3, 'Race tyres', 320, {});
+  add('suspension-sports', 'suspension', 1, 'Sports suspension', 240, {});
+  add('suspension-race', 'suspension', 2, 'Race suspension', 420, {});
 
   var NOT_ON = { 'vehicles.van': ['tyres-race', 'suspension-race', 'cams-race'] };
 
