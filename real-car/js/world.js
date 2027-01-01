@@ -527,7 +527,6 @@ RC.world = (function () {
          frame, with the exact camera the renderer is about to use. */
       W.scene.onBeforeRender = function (renderer, sc, camera) {
         hills.updateBackdropBatch(camera);
-        hills.updateMenuNature(camera);
         grass.update(sc, camera);
         signals.updateTrafficLightBatches(camera);
         street.updateStreetlightBatch(camera);

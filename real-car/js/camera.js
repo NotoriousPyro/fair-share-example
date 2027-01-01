@@ -22,10 +22,12 @@
  * On foot the orbit is free: dragging turns it all the way round, it stays
  * where it is left, and it only trails a little when he walks to a side.
  *
- * Look-around: dragging on the canvas (mouse or touch) orbits the
- * camera around the car — drag right looks right — up to
- * lookAroundLimit radians per side and +/-0.55 rad pitch; when the drag
- * ends the offset returns to zero at recenterSpeed rad/s.
+ * Look-around: dragging on the canvas (mouse or touch), or the captured
+ * mouse alone, orbits the camera around the car — right looks right —
+ * +/-0.55 rad pitch. Behind a driven or ridden car it goes all the way
+ * round, stays while he looks and eases back after a pause
+ * (js/car-orbit.js). In the cockpit, tank and aircraft it reaches
+ * lookAroundLimit radians per side and returns at recenterSpeed rad/s.
  * Cockpit: the eye sits at tuning camera.cockpitEye in car-local space
  * (currently (-0.28, 1.2, 0): the driver sits left of the interior
  * origin, which is the floor pan at y = 0), rigid to the car; dragging
@@ -90,7 +92,9 @@ RC.camera = (function () {
   var lookPitch = 0;
   var dragPointer = null;
   function cancelDrag(e) {
-    if (!e || e.pointerId === dragPointer) dragPointer = null;
+    if (dragPointer === null || e && e.pointerId !== dragPointer) return;
+    dragPointer = null;
+    lookedAt = performance.now();      /* the pause counts from letting go */
   }
   var lastX = 0;
   var lastY = 0;
@@ -192,7 +196,7 @@ RC.camera = (function () {
       var dy = locked ? e.movementY : e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      if (locked && ((!aiming && !onFoot()) ||
+      if (locked && ((!aiming && !onFoot() && !inCar()) ||
           Math.abs(dx) > LOCK_JUMP || Math.abs(dy) > LOCK_JUMP)) return;
       if (dx || dy) lookedAt = performance.now();
       if (aiming) {
@@ -206,6 +210,7 @@ RC.camera = (function () {
         return;
       }
       if (onFoot() && footYaw !== null) footYaw -= dx * YAW_SENS;   /* all the way round */
+      else if (orbiting()) lookYaw = RC.carOrbit.turn(lookYaw, dx * YAW_SENS);
       else lookYaw = clamp(lookYaw + dx * YAW_SENS, -tuning.lookAroundLimit, tuning.lookAroundLimit);
       lookPitch = clamp(lookPitch - dy * PITCH_SENS, -PITCH_LIMIT, PITCH_LIMIT);
     });
@@ -216,9 +221,9 @@ RC.camera = (function () {
     api.camera = camera;
   }
 
-  /* On foot a click in the view takes the mouse: it then looks around
-     without a button held. Escape, a menu or panel, the car and a lost
-     window give it back; where the browser refuses, dragging still looks. */
+  /* On foot or in a car a click in the view takes the mouse: it then looks
+     around without a button held. Escape, a menu or panel, a tank or
+     aircraft and a lost window give it back; where the browser refuses, dragging still looks. */
   var mouseKept = false, takingPress = false, lockRefused = false, watching = false;
   var held = false, escapedAt = -1e9, told = false;
   var ESCAPE_MS = 200;
@@ -226,7 +231,7 @@ RC.camera = (function () {
   var PANELS = '.overlay, .dealership-choice, #garage-panel, dialog[open]';
 
   function mayHoldMouse() {
-    if (!onFoot() || !RC.app || RC.app.getState() !== 'play') return false;
+    if (!(onFoot() || inCar()) || !RC.app || RC.app.getState() !== 'play') return false;
     /* the open map and the More menu are there to be clicked */
     if (document.body.matches('.map-open, .more-open')) return false;
     var panels = document.querySelectorAll(PANELS);
@@ -294,6 +299,19 @@ RC.camera = (function () {
   function recenter(dt) {
     /* in a tank the view lays the gun, so it stays too */
     if (dragPointer !== null || onFoot() || inTank()) return;   /* on foot it stays where it was left */
+    if (holding) return;
+    var idle = performance.now() - lookedAt;
+    if (orbiting()) {
+      /* the map or the More menu is in use: not yet */
+      if (typeof document !== 'undefined' && document.body.matches('.map-open, .more-open')) lookedAt = performance.now();
+      else {
+        lookYaw = RC.carOrbit.settle(lookYaw, idle, dt);
+        lookPitch = RC.carOrbit.settle(lookPitch, idle, dt);
+      }
+      return;
+    }
+    /* a captured mouse has no release to wait for: give it the same pause */
+    if (held && idle < RC.carOrbit.WAIT) return;
     var step = tuning.recenterSpeed * dt;
     if (Math.abs(lookYaw) <= step) lookYaw = 0;
     else lookYaw -= (lookYaw > 0 ? 1 : -1) * step;
@@ -329,6 +347,16 @@ RC.camera = (function () {
     footYaw = null;
     camAngle = null;
   }
+
+  /* at the wheel or in a passenger's seat of a car */
+  function inCar() {
+    var ps = RC.player && RC.player.state;
+    if (!ps || RC.flight && RC.flight.active && RC.flight.active()) return false;
+    return ps.mode === 'driving' || ps.mode === 'passenger' && !!RC.lanVehicles && RC.lanVehicles.riding !== null;
+  }
+
+  /* the view from outside such a car goes all the way round it */
+  function orbiting() { return mode === 'chase' && !!RC.carOrbit && inCar(); }
 
   function inTank() {
     var ps = RC.player && RC.player.state;
@@ -841,7 +869,8 @@ RC.camera = (function () {
       curDist = chaseDistance();
     }
     /* on foot it answers the hand at once; a car is followed softly */
-    var follow = footYaw === null ? POS_EASE : FOOT_EASE;
+    var looking = orbiting() && performance.now() - lookedAt < RC.carOrbit.WAIT;
+    var follow = footYaw !== null || looking ? FOOT_EASE : POS_EASE;
     camAngle += angleDiff(target, camAngle) * (1 - Math.exp(-dt * follow));
     refreshCandidates(carState.pos, dt);
     var driving = !onFoot();
@@ -1311,6 +1340,14 @@ RC.camera = (function () {
     }
   }
 
+  /* a view that borrows the camera for a while, as over a shoulder, keeps
+     the way round the car as it is until it lets go */
+  var holding = false;
+  function hold(on) {
+    holding = !!on;
+    if (!holding) lookedAt = performance.now();
+  }
+
   function snap(carState) {
     if (!camera || !carState || !carState.pos) return;
     lookYaw = 0;
@@ -1586,6 +1623,7 @@ RC.camera = (function () {
     nearCut: nearCut,
     wideEnough: wideEnough,
     cancelDrag: cancelDrag,
+    hold: hold,
     freesMouse: freesMouse,
     keepsMouse: function () { return mouseKept; },
     takingPress: function () { return takingPress; },

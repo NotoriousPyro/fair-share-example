@@ -289,3 +289,14 @@ test('a guest who respawned far from the car he left may drive from the respawn 
   g.drive(2, 500, 0);                                 /* steps out there */
   assert.strictEqual(g.placed[2].x, 501.6);
 });
+
+test("a friend's car on the move rides the ground their wheels do", () => {
+  const g = game(), posed = [];
+  g.RC.car.groundHeight = () => 0;
+  g.RC.parkedGround = { pose: (mesh, ground) => posed.push([mesh.position.x, ground]) };
+  g.feet[2] = { x: 10, z: 0 };
+  g.drive(2, 10);
+  g.RC.player.state.pos.x = 100;
+  g.RC.lanVehicles.update(0.05);
+  assert.deepStrictEqual(posed, [[10, g.RC.car.groundHeight]]);
+});

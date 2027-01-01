@@ -173,6 +173,7 @@ RC.lanVehicles = (function () {
       if (r.length > 8 && RC.lanTuning) RC.lanTuning.pose(mesh, r[8], r[9]);
       mesh.position.set(r[3] / 100, r[4] / 100, r[5] / 100);
       mesh.rotation.y = r[6] / 1000;
+      if (RC.parkedGround) RC.parkedGround.pose(mesh);
       RC.car.addDynamicStatic(mesh);
       c = list[k] = { mesh: mesh, row: r };
       if (r[7]) {
@@ -230,6 +231,8 @@ RC.lanVehicles = (function () {
     m.position.z += (z - m.position.z) * k;
     var turn = r[5] / 1000 - m.rotation.y;
     m.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * k;
+    /* a row has no tilt: the road here gives it, as under the driver */
+    if (RC.parkedGround) RC.parkedGround.pose(m, RC.car.groundHeight);
   }
 
   /* ---- the host decides ---- */
