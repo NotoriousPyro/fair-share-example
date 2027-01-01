@@ -332,6 +332,17 @@ RC.buildingDamage = (function () {
     return list;
   }
 
+  /* Whether a window stood where a plane has torn the wall away. */
+  function tornOut(body, at) {
+    var f = frames.get(body);
+    if (!f || !f.gutted) return false;
+    var p = body.worldToLocal(at.clone());
+    return f.gutted.some(function (room) {
+      return Math.abs(p.y - room.position.y) < 2.4 &&
+        Math.hypot(p.x - room.position.x, p.z - room.position.z) < room.userData.half + 0.5;
+    });
+  }
+
   /* The broken pane over the window at center, made at its first blow. */
   function paneAt(body, center, normal, w, h, clear) {
     var pane = panes.filter(function (p) {
@@ -341,6 +352,7 @@ RC.buildingDamage = (function () {
     if (!pane) {
       var mesh = RC.models.brokenPane.create({ center: center, normal: normal,
         width: w, height: h, clear: clear });
+      mesh.visible = !tornOut(body, center);   /* its glass left with the wall */
       RC.core.scene.add(mesh);
       pane = { body: body, at: center, w: w, mesh: mesh, gone: 0,
         along: new THREE.Vector3(normal.z, 0, -normal.x) };
@@ -1105,7 +1117,15 @@ RC.buildingDamage = (function () {
     var deep = 5, wide = half * 2 + 0.6, high = 5;
     var room = new THREE.Group();
     room.userData.ruin = true;        /* nothing of the shell: never cut */
-    var dark = new THREE.MeshStandardMaterial({ color: 0x24211d, roughness: 1, side: THREE.DoubleSide });
+    var dark = new THREE.MeshStandardMaterial({ color: 0x4a443c, roughness: 1, side: THREE.DoubleSide });
+    var concrete = new THREE.MeshStandardMaterial({ color: 0x9b968c, roughness: 0.95 });
+    function lump(w, h, d, x, y, z, rx, ry, rz) {
+      var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), concrete);
+      m.userData.ruin = true;
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      room.add(m);
+    }
     function slab(w, h, x, y, z, tip, turn) {
       var m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), dark);
       m.userData.ruin = true;
@@ -1119,12 +1139,26 @@ RC.buildingDamage = (function () {
     slab(wide, deep, 0, high / 2, -deep / 2 - 0.15, Math.PI / 2, 0);
     slab(deep, high, -wide / 2, 0, -deep / 2 - 0.15, 0, Math.PI / 2);
     slab(deep, high, wide / 2, 0, -deep / 2 - 0.15, 0, Math.PI / 2);
+    /* the broken floor between the two storeys, sagging, the stubs of a
+       room wall on it, and what came down on the floor below */
+    var floor = Math.max(-1.2, Math.min(1.2, Math.round(at.y / 4) * 4 - at.y));
+    lump(wide * 0.36, 0.3, 3.2, -wide * 0.32, floor - 0.15, -2.3, 0.12, 0, -0.14);
+    lump(wide * 0.28, 0.3, 2.6, wide * 0.36, floor, -2.6, 0.05, 0, 0.08);
+    lump(0.18, 2.1, 1.8, wide * 0.18, floor + 1, -3.6, 0, 0, 0.07);
+    for (var i = 0; i < 16; i++) {
+      var s = 0.25 + (i * 7 % 5) * 0.13;
+      lump(s * 1.6, s * 0.6, s, ((i * 0.618) % 1 - 0.5) * (wide - 1),
+        -high / 2 + 0.25 + (i % 3) * 0.14, -0.5 - ((i * 0.383) % 1) * 2.5,
+        i * 0.7, i * 1.9, i * 0.4);
+    }
     var nx = alongX ? 0 : Math.sign(out.x), nz = alongX ? Math.sign(out.z) : 0;
     /* `at` is a step outside the wall */
     room.position.set(at.x - nx * 0.3, at.y, at.z - nz * 0.3);
     room.rotation.y = Math.atan2(nx, nz);
     f.body.add(room);
+    room.userData.half = half;
     (f.gutted || (f.gutted = [])).push(room);
+    panes.forEach(function (p) { if (p.body === f.body && tornOut(f.body, p.at)) p.mesh.visible = false; });
   }
 
   function dropRooms(f, gone) {
@@ -2327,7 +2361,7 @@ RC.buildingDamage = (function () {
     if (!eye) return;
     panes.forEach(function (p) {
       var d = Math.hypot(eye.x - p.at.x, eye.z - p.at.z);
-      p.mesh.visible = d < PANE_SEEN;
+      p.mesh.visible = d < PANE_SEEN && !tornOut(p.body, p.at);
       if (p.mesh.userData.far) p.mesh.userData.far(d > PANE_FINE);
     });
   }
