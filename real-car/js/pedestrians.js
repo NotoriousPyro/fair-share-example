@@ -3054,7 +3054,8 @@ RC.pedestrians = (function () {
     }
   }
 
-  return { update: update, reset: reset, gone: gone, maySpawn: maySpawn, sample: sample, mirror: mirror, walking: function () { return walkers; }, rigWalker: rigWalker, disposeWalker: disposeWalker,
+  return {
+    surfaceY: surfaceY, update: update, reset: reset, gone: gone, maySpawn: maySpawn, sample: sample, mirror: mirror, walking: function () { return walkers; }, rigWalker: rigWalker, disposeWalker: disposeWalker,
     meetPlayer: meetPlayer,
     balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
       after: afterWalk, stop: stopBalance, brush: brush },
