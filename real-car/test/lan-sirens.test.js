@@ -28,4 +28,9 @@ test('a friend\'s siren gets a voice, and a horn goes to the others', () => {
   RC.audio.horn(false);
   RC.audio.farHorn(30, 0);
   assert.deepStrictEqual(blasts, [[30, 30]]);
+  /* riding along, the ears are in the friend's car, not in the parked one */
+  RC.player.state.mode = 'passenger';
+  RC.lanVehicles.dials = () => ({ pos: { x: 30, z: 40 }, heading: 0 });
+  RC.audio.farHorn(30, 0);
+  assert.deepStrictEqual(blasts.pop(), [40, 0]);
 });
