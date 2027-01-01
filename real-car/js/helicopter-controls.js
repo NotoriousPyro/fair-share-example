@@ -23,6 +23,7 @@ RC.helicopterControls = (function () {
   var PITCH_FWD = 0.5, PITCH_BACK = 0.42, PITCH_RATE = 1.8;
   var YAW_RATE = 1.3, PEDAL_RATE = 6;           /* pedals: rad/s, and onset per s */
   var TURN_GAIN = 3, TURN_MIN = 20;             /* a bank turns it: gain, speed floor */
+  var WAY = 12;                                 /* m/s from which a bank turns it fully */
   var SLIDE = 0.8, SLIDE_DRAG = 2.2;            /* bank sideways: pull per g, drag /s */
   var PITCH_ACC = 2, DRAG = 0.11, COAST = 6, BRAKE = 5;
   var TOP = 30, REVERSE = -8;
@@ -56,7 +57,9 @@ RC.helicopterControls = (function () {
     /* The collective sets what the rotor lifts with, in g; the airframe
        leaning spills part of it sideways, so a steep bank or nose sinks
        until it is levelled or given more collective. */
-    var lift = !up ? 0 : k.up ? LIFT_UP : k.down ? LIFT_DOWN : 1;
+    /* hands off the collective, it makes up for the nose: forward flight
+       holds its height, a bank does not */
+    var lift = !up ? 0 : k.up ? LIFT_UP : k.down ? LIFT_DOWN : 1 / Math.cos(c.pitch);
     if (damage) lift *= damage.lift;
     if (p.y > CEILING) lift = Math.min(lift, 1);
     var lean = Math.cos(c.roll) * Math.cos(c.pitch);
@@ -82,9 +85,11 @@ RC.helicopterControls = (function () {
     c.pitch = toward(c.pitch, (k.more ? -PITCH_FWD : k.less ? PITCH_BACK : 0) + c.nod, PITCH_RATE * dt);
 
     /* The pedals swing the nose on their own; a bank with way on also
-       turns the course, the steeper the quicker. */
+       turns the course, the steeper the quicker. At a hover it does not:
+       it only eases sideways. */
     c.yaw -= (c.keyYaw || 0) * YAW_RATE * dt;
-    c.yaw += G * Math.tan(c.roll) / Math.max(Math.abs(c.speed), TURN_MIN) * TURN_GAIN * dt;
+    var way = clamp(Math.abs(c.speed) / WAY, 0, 1);
+    c.yaw += G * Math.tan(c.roll) / Math.max(Math.abs(c.speed), TURN_MIN) * TURN_GAIN * way * dt;
 
     /* The tilted rotor pulls the way it leans: nosed down it gathers speed,
        banked it eases sideways; both run out as the airframe levels. Let go

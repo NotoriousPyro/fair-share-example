@@ -162,3 +162,25 @@ test('in the air a plane rolls about its body, which stays where it is', () => {
   page.RC.flight.lie(c, 0);
   assert.ok(middle().distanceTo(was) < 1e-6, 'moved ' + middle().distanceTo(was));
 });
+
+test('a bank at a hover eases it sideways without turning it, and forward flight holds its height', () => {
+  const context = { window: { RC: {} } };
+  context.RC = context.window.RC;
+  require('vm').runInNewContext(require('fs').readFileSync(__dirname + '/../js/helicopter-controls.js', 'utf8'), context);
+  const fly = (k, secs) => {
+    const c = { mesh: { position: { x: 0, y: 30, z: 0 }, userData: {} }, spin: 1, climb: 0, speed: 0,
+      yaw: 0, pitch: 0, roll: 0, lean: 0, nod: 0 };
+    const p = c.mesh.position;
+    for (let i = 0; i < secs * 60; i++) {
+      context.RC.helicopterControls.fly(c, k, 1 / 60, () => {});
+      p.x += c.slideX / 60;
+      p.y += c.climb / 60;
+    }
+    return c;
+  };
+  const banked = fly({ keys: 1 }, 3);
+  require('assert').ok(Math.abs(banked.yaw) < 0.01, 'turned ' + banked.yaw);
+  require('assert').ok(banked.mesh.position.x > 4, 'went right ' + banked.mesh.position.x);
+  const ahead = fly({ more: true }, 8);
+  require('assert').ok(Math.abs(ahead.mesh.position.y - 30) < 0.5, 'height ' + ahead.mesh.position.y);
+});

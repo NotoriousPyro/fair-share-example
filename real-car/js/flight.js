@@ -713,7 +713,11 @@ RC.flight = (function () {
       ' .fly-pad + .fly-pad { right:106px !important } }' +
       /* only where the touch pads stand under it */
       '@media (max-width:760px) { #fly-read { max-width:92vw; width:max-content } }' +
-      '@media (max-width:760px) and (hover:none), (max-width:760px) and (pointer:coarse) { #fly-read { bottom:128px } }';
+      /* above the three rows of pads; a low screen has room for them in two */
+      '@media (max-width:760px) and (hover:none), (max-width:760px) and (pointer:coarse) { #fly-read { bottom:186px } }' +
+      '@media (max-width:760px) and (max-height:420px) { .fly-pad { grid-template-columns:1fr 1fr 1fr }' +
+      ' .fly-pad button:nth-child(6) { order:1 } .fly-pad button:nth-child(n+3):nth-child(-n+5) { order:2 }' +
+      ' #fly-read { bottom:128px !important } }';
     document.head.appendChild(style);
     function el(tag, id, parent, text) {
       var e = document.createElement(tag);
