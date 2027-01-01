@@ -829,15 +829,31 @@
     panes.children[0].castShadow = false;
     g.add(panes);
 
-    part(26, 0.5, depth, stone, 0, 5.5, depth / 2);
-    part(26.1, 1.28, 0.26, red, 0, 5.47, depth - 0.12);
-    part(26.14, 0.09, 0.32, steel, 0, 6.75, depth - 0.12);
+    /* The canopy stands apart from the wall, in pieces that break one by
+       one (models/landmark-damage.js): each half of the roof, each column,
+       the sign, and the lamps that hang from the middle. */
+    var canopy = {};
+    function piece(name) {
+      if (!canopy[name]) {
+        canopy[name] = new THREE.Group();
+        canopy[name].userData.canopyPart = name;
+      }
+      return canopy[name];
+    }
+    function on(name, w, h, d, material, x, y, z) {
+      piece(name).add(box(w, h, d, material, x, y, face + z));
+    }
     [-1, 1].forEach(function (s) {
-      part(0.17, 1.28, depth, red, s * 12.96, 5.47, depth / 2);
-      [1, depth - 1].forEach(function (z) {
-        outside.add(cyl(0.35, 5.5, pale, s * 11, 0, face + z, 12));
-        outside.add(cyl(0.36, 0.8, dark, s * 11, 0, face + z, 12));
-        outside.add(cyl(0.36, 0.18, red, s * 11, 1.06, face + z, 12));
+      var half = s < 0 ? 'roofL' : 'roofR';
+      on(half, 13, 0.5, depth, stone, s * 6.5, 5.5, depth / 2);
+      on(half, 13.05, 1.28, 0.26, red, s * 6.525, 5.47, depth - 0.12);
+      on(half, 13.07, 0.09, 0.32, steel, s * 6.535, 6.75, depth - 0.12);
+      on(half, 0.17, 1.28, depth, red, s * 12.96, 5.47, depth / 2);
+      [1, depth - 1].forEach(function (z, k) {
+        var column = piece('column' + ((s < 0 ? 0 : 2) + k));
+        column.add(cyl(0.35, 5.5, pale, s * 11, 0, face + z, 12));
+        column.add(cyl(0.36, 0.8, dark, s * 11, 0, face + z, 12));
+        column.add(cyl(0.36, 0.18, red, s * 11, 1.06, face + z, 12));
       });
     });
     /* Painted lane edges leave a clear crossing to the sliding doors. */
@@ -861,12 +877,21 @@
     if (sign.map) lampMat(sign, '#ffffff', 0.95, sign.map);
     var reception = signMat('RECEPTION', '#155468', '#ffffff');
     if (reception.map) lampMat(reception, '#ffffff', 0.85, reception.map);
-    g.add(facePlane(8.1, 1.24, sign, 0, 6.11, face + depth + 0.03));
+    piece('sign').add(facePlane(8.1, 1.24, sign, 0, 6.11, face + depth + 0.03));
     g.add(facePlane(5.6, 0.83, sign, 0, 3.51, face + 0.16));
     g.add(facePlane(3.6, 0.63, reception, -6.36, 3.55, face + 0.07));
     g.add(facePlane(3.6, 0.63, reception, -5.9, 2.4, face - 5.55));
     g.add(facePlane(2.8, 0.52, signMat('TREATMENT', '#155468', '#ffffff'), 0, 3.3, face - 5.68));
-    canopyLight(g, face, depth, 5.5);
+    canopyLight(piece('lamps'), face, depth, 5.5);
+    Object.keys(canopy).forEach(function (name) {
+      var group = canopy[name];
+      if (name !== 'lamps' && name !== 'sign') {
+        mergeStaticParts(group);
+        neutralUndersides(group);
+      }
+      group.traverse(function (o) { o.userData.canopy = true; });
+      g.add(group);
+    });
   }
 
   function hospitalLevel(band) {
