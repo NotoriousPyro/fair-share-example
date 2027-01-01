@@ -54,3 +54,19 @@ for (const [name, make] of [
     assert.ok(D.fallen(body), 'storeys come down');
   });
 }
+
+test('a hospital reception that has come down is no longer indoors', () => {
+  let down = false;
+  const building = { name: 'hospital', position: { x: 0, z: 0 }, userData: { size: { x: 60, z: 50 } },
+    traverse() {} };
+  const world = { getObjectByName: () => building, parent: null };
+  const scene = { getObjectByName: () => world };
+  building.parent = world;
+  const context = { RC: { buildingDamage: { fallenAt: () => down } } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js/hospital.js'), 'utf8'), context);
+  const lobby = { x: 0, z: 22 };
+  context.RC.hospital.handover(scene);
+  assert.ok(context.RC.hospital.inLobby(lobby));
+  down = true;
+  assert.ok(!context.RC.hospital.inLobby(lobby));
+});
