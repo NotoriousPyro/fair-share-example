@@ -1,6 +1,6 @@
 /* Guest prediction uses the normal player controller. Send its requested
  * steps, not world positions. The host sweeps them through its own town,
- * acknowledges consumed inputs and publishes one frame for all four seats.
+ * acknowledges consumed inputs and publishes one frame for all seats.
  * Distances on the wire are millimetres, headings milliradians. */
 window.RC = window.RC || {};
 RC.lanMotion = (function () {
@@ -17,7 +17,9 @@ RC.lanMotion = (function () {
   /* Input [last sequence, pose, heading, ...[dx,dz,ms]], newest five
      repeated so a single dropped datagram does not lose a footstep.
      Snapshot rows [seat, incarnation, x,y,z, heading, pose, ack]. */
-  function clean(d, input) {
+  /* top: the highest seat there is, 4 unless a dedicated city has more */
+  function clean(d, input, top) {
+    top = top || 4;
     if (!Array.isArray(d)) return null;
     if (input) {
       if (d.length < 4 || d.length > HISTORY + 3 || !integer(d[0], 1e9) || d[0] < d.length - 3 ||
@@ -29,8 +31,8 @@ RC.lanMotion = (function () {
       }
       return d;
     }
-    return d.length && d.length <= 4 && d.every(function (r) {
-      return Array.isArray(r) && r.length === 8 && integer(r[0], 4) && r[0] > 0 &&
+    return d.length && d.length <= top && d.every(function (r) {
+      return Array.isArray(r) && r.length === 8 && integer(r[0], top) && r[0] > 0 &&
         integer(r[1], 1e9) && integer(r[2], 1500000) && integer(r[3], 100000) &&
         integer(r[4], 1500000) && integer(r[5], 3142) && integer(r[6], 127) && r[6] >= 0 &&
         integer(r[7], 1e9) && r[7] >= 0;
