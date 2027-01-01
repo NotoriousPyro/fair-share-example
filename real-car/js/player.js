@@ -2201,9 +2201,12 @@ RC.player = (function () {
   function holdPistol(rig, gun, figure, blend, aim, kick, low) {
     var scale = 1 / figure.scale.x;
     rig.grip(1, blend);
-    rig.armR.rotation.set(0.04 + rig.armR.rotation.x * 0.28, 0, 0.13);
+    /* at his side the gun arm swings and bends with the walk, a little less
+       than the free one; raised it is held still */
+    rig.armR.rotation.set(0.04 + rig.armR.rotation.x * (0.75 - 0.47 * blend), 0, 0.13);
+    var bent = 0.12 + 0.7 * rig.elbowR.rotation.x;
     /* down low the gun is held up off the ground */
-    rig.elbowR.rotation.set(0.32 + 1.25 * low, 0, 0);
+    rig.elbowR.rotation.set(bent + (0.32 - bent) * blend + 1.25 * low, 0, 0);
     rig.spine.rotation.y += 0.025 * blend;
     rig.spine.rotation.x -= 0.05 * blend;
     gun.rotation.set(-Math.PI / 2, 0, 0);
