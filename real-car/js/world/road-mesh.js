@@ -216,7 +216,30 @@ RC.roadMesh = (function () {
     return mesh;
   }
 
+  /* Height of the drawn road surface at along-distance d and signed
+     lateral offset lat on a profile segment: the same rows, columns and
+     triangles as surfaceRibbon, so things laid on the road sit on the
+     mesh itself and not on the smooth curve it approximates. */
+  function surfaceY(seg, d, lat) {
+    var P = profile();
+    var n = Math.max(1, Math.ceil(seg.len / SEG_LEN)), step = seg.len / n;
+    var i = Math.min(n - 1, Math.max(0, Math.floor(d / step))), u = d / step - i;
+    var f = (lat / seg.halfW + 1) / 0.5;
+    var j = Math.min(STRIDE - 2, Math.max(0, Math.floor(f))), v = f - j;
+    function h(row, col) {
+      return P.segHeight(seg, row * step, CROSS[col] * seg.halfW);
+    }
+    var a1 = h(i, j + 1), b0 = h(i + 1, j);
+    if (u + v <= 1) {
+      var a0 = h(i, j);
+      return a0 + v * (a1 - a0) + u * (b0 - a0);
+    }
+    var b1 = h(i + 1, j + 1);
+    return b1 + (1 - v) * (b0 - b1) + (1 - u) * (a1 - b1);
+  }
+
   return {
+    surfaceY: surfaceY,
     surfaceRibbon: surfaceRibbon,
     profileStrip: profileStrip,
     vergeSkirt: vergeSkirt
