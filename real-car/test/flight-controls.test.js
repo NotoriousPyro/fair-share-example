@@ -76,3 +76,22 @@ test('under its stalling speed a wing drops, nose first', () => {
   assert.ok(plane(c, hands(), 1 / 60) < -5);
   assert.ok(c.pitch < 0);
 });
+
+test('in the air a plane rolls about its body, which stays where it is', () => {
+  const page = vm.createContext({ window: { RC: {} } });
+  page.self = page.window;
+  vm.runInContext(fs.readFileSync(__dirname + '/../js/vendor/three.min.js', 'utf8'), page);
+  page.RC = page.window.RC;
+  vm.runInContext(fs.readFileSync(__dirname + '/../js/flight.js', 'utf8'), page);
+  const THREE = page.THREE || page.window.THREE;
+  const mesh = new THREE.Object3D();
+  mesh.rotation.order = 'YXZ';
+  mesh.position.set(0, 60, 0);
+  const middle = () => new THREE.Vector3(0, 1.4, 0).applyQuaternion(mesh.quaternion).add(mesh.position);
+  const c = { kind: 'plane', grounded: false, yaw: 0.5, pitch: 0, roll: 0, mesh };
+  page.RC.flight.lie(c, 0);
+  const was = middle();
+  c.roll = Math.PI;
+  page.RC.flight.lie(c, 0);
+  assert.ok(middle().distanceTo(was) < 1e-6, 'moved ' + middle().distanceTo(was));
+});

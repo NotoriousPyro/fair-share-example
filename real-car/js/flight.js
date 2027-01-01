@@ -397,9 +397,19 @@ RC.flight = (function () {
       c.pitch = c.roll = c.climb = 0;
     }
     var shake = shaking(c);
-    c.mesh.rotation.set(c.pitch + shake * 0.5, c.yaw, c.roll + shake);
+    lie(c, shake);
     if (scrapes(c) || strikes(c)) crash(c);
   }
+
+  /* turned as it now flies: in the air a wing rolls about its body, not its wheels */
+  function lie(c, shake) {
+    var about = c.kind === 'plane' && !c.grounded && middle(c);
+    c.mesh.rotation.set(c.pitch + shake * 0.5, c.yaw, c.roll + shake);
+    if (about) c.mesh.position.add(about.sub(middle(c)));
+  }
+
+  /* from where its wheels are to the middle of its body, as it now lies */
+  function middle(c) { return v3(0, 1.4, 0).applyQuaternion(c.mesh.quaternion); }
 
   /* Banked low or on its back, a wing tip, the fin or the canopy meets the
      ground before the wheels do. */
@@ -568,6 +578,8 @@ RC.flight = (function () {
     } else {
       var police = c.mesh.userData.police;
       var back = c.mesh.userData.jet ? 19 : c.kind === 'plane' ? 15 : police ? 9 : 14;
+      /* the camera follows the body, which stays put when a wing rolls */
+      if (c.kind === 'plane') p = middle(c).add(p).sub(v3(0, 1.4, 0));
       var want = p.clone().addScaledVector(fwd, -back);
       /* Keep the apron hangar behind the camera at the police pad. */
       if (police) want.addScaledVector(v3(fwd.z, 0, -fwd.x), 6);
@@ -779,7 +791,7 @@ RC.flight = (function () {
 
   return {
     crafts: function () { return list; },
-    pose: pose, edge: edge, warning: warning, hint: hint, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
+    pose: pose, lie: lie, edge: edge, warning: warning, hint: hint, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
     kick: kick,
     reach: reach, stepOut: stepOut,
     active: function () { return !!flying; },
