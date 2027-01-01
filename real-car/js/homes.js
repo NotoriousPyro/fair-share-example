@@ -60,8 +60,8 @@ RC.homes = (function () {
     });
     list.push({ id: id, kind: kind, shell: shell, inside: null, front: plan.front, walls: walls,
       jambs: jambs, commercial: !!plan.commercial,
-      /* a landmark's door is further from its middle than a house's */
-      reach: Math.max.apply(null, o.map(function (c) { return Math.max(Math.abs(c[0]), Math.abs(c[1])); })) > 10 ? 8 : 0 });
+      /* a long front reaches further from its middle than any house */
+      over: Math.max.apply(null, o.map(function (c) { return Math.max(0, Math.hypot(c[0], c[1]) - 12); })) });
     if (RC.models.houseMarker && shell.userData.door) {
       var sign = RC.models.houseMarker();
       shell.userData.door.add(sign);
@@ -79,8 +79,9 @@ RC.homes = (function () {
     for (var i = 0; i < list.length; i++) {
       /* a ruin with no real rooms left to show is solid: player.js's business */
       if (shut(list[i])) continue;
-      var p = list[i].shell.position, span = far + (list[i].reach || 0);
-      if (!(Math.abs(p.x - x) < span && Math.abs(p.z - z) < span)) continue;
+      var p = list[i].shell.position;
+      var reach = far + (list[i].over || 0);
+      if (!(Math.abs(p.x - x) < reach && Math.abs(p.z - z) < reach)) continue;
       /* in a row of buildings, the one whose walls are closest */
       var at = toHome(list[i], x, z);
       for (var j = 0; j < list[i].walls.length; j++) {
