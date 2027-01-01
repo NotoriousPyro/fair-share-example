@@ -468,9 +468,9 @@ RC.police = (function () {
     setWanted(RC.wantedLevels.ordinary(state.wanted, n), false, reportedAt);
   }
 
-  function exceptional(event, at) {
+  function exceptional(event, at, seat) {
     if (event !== 'warhead' || RC.lanPopulation && RC.lanPopulation.guest()) return false;
-    turnTo(1);
+    turnTo(seat || 1);
     var level = RC.wantedLevels.exceptional(event, state.wanted, 0);
     if (level === state.wanted) return false;
     if (at) lastSight.copy(at);

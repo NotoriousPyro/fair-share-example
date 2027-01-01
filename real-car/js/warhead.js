@@ -3,7 +3,7 @@
  * before it does puts it back on its cradle.
  *
  * RC.warhead = { update(dt), use(), recover(), reset(), hide(), state, net,
- *   heard(msg, from), left(seat), tell(seat) }
+ *   heard(msg, from), left(seat), ended(), tell(seat) }
  *   state  'vault', 'carried', 'armed', 'spent' (gone until a new game), or
  *          'lent': a friend in a LAN game has it
  * There is one for everybody in a LAN game. The host says who has it and sets
@@ -151,7 +151,7 @@ RC.warhead = (function () {
   }
 
   function back() {
-    reset();
+    clear();
     var warhead = RC.armyBunker && RC.armyBunker.vault.warhead;
     if (warhead) warhead.visible = true;
   }
@@ -169,6 +169,7 @@ RC.warhead = (function () {
         state = 'lent';
         holder = from;
         RC.armyBunker.vault.warhead.visible = false;
+        RC.police.exceptional('warhead', RC.armyBunker.vault.rest, from);
         tell();
         say(['yours'], from);
       } else if (what === 'arm' && state === 'lent' && holder === from) {
@@ -201,8 +202,20 @@ RC.warhead = (function () {
     }
   }
 
-  /* a new game; armyBunker.reset() puts the thing back */
+  /* the LAN game is over: what a friend has or armed is his, not this one's */
+  function ended() { if (holder || copy || state === 'lent') back(); }
+
+  /* a new game; armyBunker.reset() puts the thing back. In a LAN game the
+     others hear of it: a guest gives back what he held and asks how it
+     stands, and the host's new one takes theirs away */
   function reset() {
+    var had = state;
+    clear();
+    if (guest()) say(['back']);
+    else if (had !== 'vault') tell();
+  }
+
+  function clear() {
     state = 'vault';
     asked = -1e9;
     holder = null;
@@ -213,7 +226,7 @@ RC.warhead = (function () {
   }
 
   var api = { update: update, use: use, recover: recover, reset: reset, hide: function () { show(''); },
-    net: null, heard: heard, left: gone, tell: tell,
+    net: null, heard: heard, left: gone, ended: ended, tell: tell,
     get state() { return state; } };
   return api;
 })();

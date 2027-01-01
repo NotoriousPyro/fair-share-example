@@ -9,7 +9,7 @@ const read = file => fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'
 
 /* a host and two guests, each with the real warhead and the real wiring */
 function game() {
-  const seats = {}, blasts = [];
+  const seats = {}, blasts = [], stars = [];
   function seat(id) {
     const on = {}, doors = new Set(), prop = { visible: true };
     let carried = 0;
@@ -32,7 +32,7 @@ function game() {
       lan, core: { scene: { add() {}, remove() {} } }, hud: { flash() {} }, combatInput: {},
       lanPopulation: { guest: () => id !== 1 }, lanMotion: { player: () => ({ x: 1.5, y: 0, z: 0, h: 0 }) },
       player: { state: { pos: { x: 1.5, y: 0, z: 0 }, heading: 0 }, touch: () => false },
-      police: { exceptional() {} }, models: { heavyWeapons: { make: mesh } },
+      police: { exceptional: (event, at, who) => stars.push([id, who || 1]) }, models: { heavyWeapons: { make: mesh } },
       blast: { detonate: (at, opts) => blasts.push([id, opts.remote || opts.owner]) },
       weapons: { giveWarhead: () => { carried = 1; }, takeWarhead: () => { carried = 0; } },
       armyBunker: { raiseAlarm() {}, vault, setDoor: (n, open) => open ? doors.add(n) : doors.delete(n),
@@ -58,7 +58,7 @@ function game() {
   }
   const host = seat(1), ann = seat(2);
   seats[1].fire('join', 2);
-  return { host, ann, blasts, join() { const g = seat(3); host.fire('join', 3); return g; },
+  return { host, ann, blasts, stars, join() { const g = seat(3); host.fire('join', 3); return g; },
     leave(id) { delete seats[id]; host.fire('leave', id); } };
 }
 
@@ -94,5 +94,25 @@ test('it goes back to the vault when who has it is caught or leaves', () => {
   assert.deepStrictEqual([g.host.warhead.state, g.host.prop.visible], ['vault', true]);
   g.ann.take();
   g.leave(2);
+  assert.deepStrictEqual([g.host.warhead.state, g.host.prop.visible], ['vault', true]);
+});
+
+test('the stars for a friend\'s theft are that friend\'s', () => {
+  const g = game();
+  g.ann.take();
+  assert.deepStrictEqual(g.stars.filter(s => s[0] === 1), [[1, 2]]);
+});
+
+test('a new round on either side leaves one warhead, and an ended game takes the friend\'s along', () => {
+  const g = game();
+  g.ann.take();
+  g.host.warhead.reset();
+  assert.deepStrictEqual([g.ann.warhead.state, g.ann.carried()], ['vault', 0]);
+  g.host.take();
+  g.ann.warhead.reset();
+  assert.strictEqual(g.ann.warhead.state, 'lent', 'the host still has it');
+  g.host.warhead.reset();
+  g.ann.take();
+  g.host.fire('end');
   assert.deepStrictEqual([g.host.warhead.state, g.host.prop.visible], ['vault', true]);
 });

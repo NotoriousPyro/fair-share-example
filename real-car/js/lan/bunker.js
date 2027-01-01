@@ -33,6 +33,7 @@ RC.lanBunker = (function () {
       });
       warhead.tell(seat);
     });
+    lan.on('end', function () { warhead.ended(); });
     lan.on('leave', function (seat) {
       if (!host()) return;
       warhead.left(seat);
