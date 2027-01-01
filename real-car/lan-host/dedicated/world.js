@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const CLOCK = 2000;           /* ms between times of day */
 const LYING = 20, REACH = 4.3; /* as js/host-spawn.js: most at once, m to take one */
 const ROOM = 0.8;             /* m, closer than this two figures overlap */
+const MEND = 120000, UNSEEN = 70; /* as js/world/garden-boundaries.js: ms, m */
 
 const whole = (n, low, high) => Number.isInteger(n) && n >= low && n <= high;
 function door(d) {
@@ -22,6 +23,26 @@ function create(rules, now = Date.now) {
   const seed = crypto.randomBytes(4).readUInt32BE(0);
   const born = now(), doors = new Map(), things = new Map(), looted = new Map();
   let cheats = null, number = 0;
+  /* gates standing open, fence pieces down, suburb railings laid over */
+  const gates = new Map(), pieces = new Map(), rails = new Map();
+
+  function enclosures(session, player) {
+    gates.forEach((m, i) => session.send(player, 'garden', m));
+    pieces.forEach(p => session.send(player, 'garden', p.m));
+    rails.forEach(m => session.send(player, 'garden', m));
+  }
+
+  /* the server has no town: a piece is mended once nobody is near where the
+     one who broke it stood */
+  function mend(session, walkers) {
+    const here = [...walkers];
+    pieces.forEach((p, i) => {
+      if (now() - p.when < MEND ||
+          p.at && here.some(w => Math.hypot(w.x - p.at.x, w.z - p.at.z) <= UNSEEN)) return;
+      pieces.delete(i);
+      session.broadcast('garden', [2, i, 0]);
+    });
+  }
   const start = rules.data.pois.start;
   const heading = Math.atan2(-start.headingVector.x, -start.headingVector.z);
 
@@ -52,6 +73,7 @@ function create(rules, now = Date.now) {
     doors.forEach(d => session.send(player, 'leaf', d));
     things.forEach(t => session.send(player, 'spawn', t));
     if (cheats) session.send(player, 'cheats', cheats);
+    enclosures(session, player);
     looted.forEach(d => session.send(player, 'looted', d));
   }
   const actions = {
@@ -72,6 +94,24 @@ function create(rules, now = Date.now) {
       doors.set(key, d);
       session.broadcast('leaf', d, player);
     },
+    garden(session, player, d, at) {
+      if (!Array.isArray(d) || d.length !== 3 || !whole(d[0], 0, 3) || d[0] === 2 ||
+          !whole(d[1], 0, 19999) || !whole(d[2], 0, 1)) return;
+      const [kind, i, value] = d;
+      if (kind === 0) {
+        if (value) gates.set(i, d);
+        else gates.delete(i);
+      } else if (kind === 1) {
+        if (pieces.has(i) || pieces.size >= 2000) return;
+        pieces.set(i, { m: d, when: now(), at: at && { x: at.x, z: at.z } });
+      } else {
+        if (rails.has(i) || rails.size >= 500) return;
+        rails.set(i, d);
+      }
+      session.broadcast('garden', d, player);
+    },
+    /* one who started his own town over */
+    again(session, player) { enclosures(session, player); },
     /* the owner's switches, for everybody: invincible, endless ammo, all weapons */
     cheats(session, player, d) {
       if (!player.owner || !Array.isArray(d) || d.length !== 3 ||
@@ -96,7 +136,7 @@ function create(rules, now = Date.now) {
     }
   };
 
-  return { seed, time, place, welcome, actions, CLOCK };
+  return { seed, time, place, welcome, mend, actions, CLOCK };
 }
 
 module.exports = { create };
