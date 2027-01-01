@@ -14,7 +14,6 @@ RC.tankDrive = (function () {
   'use strict';
 
   var RELOAD = 3, SHELL = 90, FAR = 80, STEP = 2.5, REACH = 3.4;
-  var ARMOUR = 0.12;            /* of the harm a car would take */
   var tank = null, aboard = false, wait = 0, shell = null, button = null;
 
   /* anything solid or any vehicle at p, other than the tank itself */
@@ -218,7 +217,6 @@ RC.tankDrive = (function () {
     if (aboard || !taken) return false;
     if (tank && tank !== taken) discard();
     tank = taken;
-    tank.group.userData.armour = ARMOUR;
     wait = 1;
     RC.player.board(tank.group);
     seated(true);
@@ -263,6 +261,7 @@ RC.tankDrive = (function () {
   function update(dt) {
     dt = Math.min(dt, 0.05);
     RC.knockdown.update(dt);
+    if (RC.tankDamage) RC.tankDamage.update(dt);
     if (!tank) return;
     wait = Math.max(0, wait - dt);
     fly(dt);

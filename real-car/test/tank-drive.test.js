@@ -38,7 +38,6 @@ test('a captured tank stops at walls, lets its driver out on a free side and shr
   const step = () => { stop = new Error('seen enough'); assert.throws(() => drive.update(0.05), /seen enough/); };
 
   assert.ok(drive.take(tank));
-  assert.ok(tank.group.userData.armour < 0.2);
   step();
   assert.ok(state.pos.z < 0);
   /* a car in its way is shoved aside and broken, and one that cannot give

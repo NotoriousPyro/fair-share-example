@@ -20,7 +20,7 @@ function start() {
       release: u => { back.push(u); units.push(u); } },
     arrest: {}, weapons: { cancelFire() {} }, police: { report() {} }, hud: { flash() {} },
     player: { state, touch: () => false, alight() {} },
-    car: { groundHeight: () => 0, removeDynamicStatic() {} },
+    car: { groundHeight: () => 0, removeDynamicStatic() {}, health: { state: () => 'ok' } },
     camera: { camera, getMode: () => 'chase', setMode() {} },
     core: { scene }, models: { characters: { officer: () => new THREE.Group() } },
     tankDrive: { take: t => took.push(t) }, app: { getState: () => 'play' }
