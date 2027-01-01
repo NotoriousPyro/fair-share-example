@@ -89,3 +89,15 @@ test('it waits for a car he left in it, and for a tank', () => {
   g.mend.update(1);
   assert.deepStrictEqual(g.restored, [g.a, g.b]);
 });
+
+test('it does not pop back where he can still make it out through the haze', () => {
+  const g = town();
+  g.mend.touch(g.a);
+  g.camera.position.set(-50, 2, 370);
+  g.camera.lookAt(-50, 2, 0);
+  g.wait(400);
+  assert.strictEqual(g.restored.length, 0);
+  g.camera.position.set(-50, 2, 460);
+  g.mend.update(1);
+  assert.deepStrictEqual(g.restored, [g.a]);
+});
