@@ -3495,6 +3495,7 @@ RC.traffic = (function () {
       spinWheels(c, dt);
       flashLights(c);
       updateLights(c);
+      c.indicatorIntent = r.signal;
       indicate(c);
       if (r.over && RC.vehicleRoll) c.over = RC.vehicleRoll.topple(c.mesh, r.over);
     });
