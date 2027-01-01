@@ -269,3 +269,14 @@ test('a parked-car switch still requires the host to be nearby', () => {
   g.drive(1, 10, 1);
   assert.strictEqual(g.last('drive'), undefined, 'a distant replacement was published');
 });
+
+test("a friend's car on the move rides the ground their wheels do", () => {
+  const g = game(), posed = [];
+  g.RC.car.groundHeight = () => 0;
+  g.RC.parkedGround = { pose: (mesh, ground) => posed.push([mesh.position.x, ground]) };
+  g.feet[2] = { x: 10, z: 0 };
+  g.drive(2, 10);
+  g.RC.player.state.pos.x = 100;
+  g.RC.lanVehicles.update(0.05);
+  assert.deepStrictEqual(posed, [[10, g.RC.car.groundHeight]]);
+});
