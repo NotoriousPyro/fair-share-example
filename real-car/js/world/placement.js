@@ -257,6 +257,8 @@ RC.worldParts.placement = function (W) {
       }
       /* age it before anything takes note of what it is made of */
       if (p.worn !== undefined && RC.models.outerSuburb) RC.models.outerSuburb.wear(obj, p);
+      /* the neighbourhood's own forms: bays, awnings, garages, terrace bridges */
+      if (p.dress && RC.models.neighbourhoodHouses) RC.models.neighbourhoodHouses.dress(obj, p);
       W.root.add(obj);
       if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
       if (parts[0] === 'buildings') RC.sceneryQuality.add(obj, false);

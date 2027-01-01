@@ -1685,6 +1685,8 @@
     g.userData.doorSide = '+z';
     g.userData.wallFinish = style.finish;
     g.userData.wallColour = style.wall;
+    g.userData.trimColour = style.frameCss;
+    g.userData.roofColour = style.roof;
     g.userData.variant = variant;
     if (RC.models.residentialDetail) {
       RC.models.residentialDetail.drains(g, [[-W / 2 + 0.22, -D / 2], [W / 2 - 0.22, -D / 2]], H - 0.15, band);
@@ -2424,6 +2426,8 @@
     g.userData.wallHeight = HOME_WALL;
     g.userData.wallFinish = brickWall ? 'brick' : paint.batten ? 'batten' : 'lap';
     g.userData.wallColour = paint.brick || paint.wall;
+    g.userData.trimColour = paint.trim;
+    g.userData.roofColour = paint.roof;
     g.userData.chimneys = chimneys;
     g.userData.doorSize = HOME_DOOR;
     return g;
