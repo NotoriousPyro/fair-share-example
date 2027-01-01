@@ -523,6 +523,7 @@ RC.app = (function () {
     RC.models.bank.reset();
     if (RC.bankRobbery) RC.bankRobbery.clear();
     RC.flight.reset();
+    if (RC.vehicleRespawn) RC.vehicleRespawn.reset();
     RC.satnavUI.close();
     holdScene = false;
     var pose = RC.world.startPose();
@@ -619,8 +620,10 @@ RC.app = (function () {
 
   function update(dt) {
     RC.lanWorld.update(dt);
-    if (state === 'play') RC.flight.ambient(dt);
-    else {
+    if (state === 'play') {
+      RC.flight.ambient(dt);
+      if (RC.vehicleRespawn) RC.vehicleRespawn.update(dt);
+    } else {
       RC.flight.quiet();
       RC.airPursuit.quiet();
     }

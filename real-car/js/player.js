@@ -1221,10 +1221,44 @@ RC.player = (function () {
     return prop ? { x: prop.mesh.position.x, z: prop.mesh.position.z, h: prop.mesh.rotation.y } : null;
   }
 
+  /* What he left standing that may be cleared (vehicle-respawn.js): cars
+     taken from traffic, and cars of the map moved from their spot or burnt
+     out. His own and bought ones never. */
+  function unattended() {
+    var out = [];
+    function burnt(mesh) { return RC.car.health.state(mesh) === 'burnt'; }
+    function ours(e) { return e && !e.owned && !e.forsale; }
+    props.forEach(function (p) {
+      var e = p.entry;
+      if (p.kind === 'traffic') out.push({ mesh: p.mesh, prop: p, entry: null });
+      else if (p.kind === 'parked' && !p.away && !p.laid && ours(e) &&
+          (burnt(p.mesh) || Math.hypot(p.mesh.position.x - e.x, p.mesh.position.z - e.z) > 3)) {
+        out.push({ mesh: p.mesh, prop: p, entry: e });
+      }
+    });
+    ((RC.data && RC.data.parkedCars) || []).forEach(function (e) {
+      if (!ours(e) || consumed[entryKey(e)]) return;
+      var mesh = parkedMesh(e);
+      if (mesh && burnt(mesh)) out.push({ mesh: mesh, prop: null, entry: e });
+    });
+    return out;
+  }
+
+  function retire(v) {
+    RC.vehicleRoll.forget(v.mesh);
+    if (RC.car.health.state(v.mesh) !== 'ok') RC.car.health.reset(v.mesh);
+    if (v.prop) {
+      props.splice(props.indexOf(v.prop), 1);
+      restoreTaken(v.prop.kind, v.mesh, v.entry);
+    }
+    RC.car.refreshObstacles();
+  }
+
   /* those go back to their places: the host's town is new, or left */
-  function standBack() {
+  function standBack(ex, ez) {
     props = props.filter(function (p) {
-      if (!p.laid) return true;
+      if (!p.laid || ex !== undefined && !(Math.abs(p.entry.x - ex) < 0.1 &&
+          Math.abs(p.entry.z - ez) < 0.1)) return true;
       RC.vehicleRoll.forget(p.mesh);
       if (RC.car.health && RC.car.health.state(p.mesh) !== 'ok') RC.car.health.reset(p.mesh);
       restoreTaken(p.kind, p.mesh, p.entry);
@@ -2679,6 +2713,7 @@ RC.player = (function () {
     lay: lay, burn: burn, stow: stow, parkedAt: parkedAt,
     seatRider: seatRider, unseatRider: unseatRider,
     standBack: standBack,
+    unattended: unattended, retire: retire,
     touch: isTouchDevice,
     holdPistol: holdPistol,
     syncPistolPose: function () {

@@ -12,7 +12,8 @@
  * Space up, Shift down, Z view, E step out once it stands still.
  * The plane needs a take-off run and speed to stay up; the helicopter lifts
  * straight and hovers when left alone. A hard or crooked landing, or a
- * building or tree in the way, wrecks it; it returns to its stand on respawn.
+ * building or tree in the way, wrecks it; the wreck lies
+ * there until vehicle-respawn.js puts a whole one on its stand.
  * While aboard, player.state stays 'foot' with pos following the aircraft,
  * so the map follows; app.js leaves walking, weapons and police alone. */
 window.RC = window.RC || {};
@@ -487,14 +488,9 @@ RC.flight = (function () {
     return true;
   }
 
-  /* a friend's wreck stays until he is back (lan/aircraft.js) */
+  /* The pilot is back. His wreck stays where it came down until it has been
+     left long enough (vehicle-respawn.js), or a new round. */
   function recover() {
-    list.forEach(function (c) {
-      if (!c.burnt || c.remoteWreck) return;
-      RC.carFirefx.remove(c.burnt);
-      c.burnt = null;
-      park(c);
-    });
     if (wrecked) still();
     wrecked = null;
   }
@@ -775,7 +771,8 @@ RC.flight = (function () {
   function reset() {
     if (flying) leave(flying);
     recover();
-    list.forEach(park);
+    /* a friend's wreck stays as long as he says (lan/aircraft.js) */
+    list.forEach(function (c) { if (!c.remoteWreck) stand(c); });
   }
 
   return {

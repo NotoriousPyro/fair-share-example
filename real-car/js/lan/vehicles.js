@@ -493,6 +493,18 @@ RC.lanVehicles = (function () {
     mine = { mesh: RC.car.mesh, pos: RC.car.state.pos.clone(), heading: h };
   }
 
+  /* friends' cars that stand here with nobody in them */
+  function abandoned() {
+    return Object.keys(cars).filter(function (id) {
+      return !cars[id].row[6] && !riders.some(function (r) { return r[1] === Number(id); });
+    }).map(function (id) { return { driver: id, mesh: cars[id].mesh }; });
+  }
+
+  function retire(driver) {
+    drop(driver);
+    delete said[driver];
+  }
+
   function clear() {
     Object.keys(cars).forEach(drop);
     Object.keys(bought).forEach(function (owner) { dropBought(owner); });
@@ -656,7 +668,7 @@ RC.lanVehicles = (function () {
 
   return { init: init, update: update, park: park, reach: reach, leave: leave,
     occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
-    bikes: bikes, forget: drop,
+    bikes: bikes, forget: drop, abandoned: abandoned, retire: retire,
     get riding() { return riding; },
     /* what the dials and the map show a passenger */
     dials: function (own) {
