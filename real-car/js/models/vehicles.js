@@ -451,6 +451,10 @@
     var model = RC.models.roadCars.build(kind, color), data = model.userData;
     var group = new THREE.Group();
     group.add(model);
+    if (RC.vehicleCabins) {
+      /* not in userData: a clone would try to write the meshes out */
+      group.crew = RC.vehicleCabins.fit(model, kind);
+    }
     group.userData.wheels = data.wheels;
     group.userData.headlights = data.headlights;
     group.userData.paint = data.paint;
