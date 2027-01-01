@@ -4,16 +4,28 @@
  *
  * Interface: RC.camera = { init(), update(dt, carState),
  * snap(carState), setMode(mode), getMode(), camera } plus look() for
- * diagnostics. mode is 'chase' or 'cockpit'; app.js switches with the
+ * diagnostics, and toggleDistance(), zoom(by), distance() for the chosen
+ * chase distance. mode is 'chase' or 'cockpit'; app.js switches with the
  * camera key and the HUD camera button and calls snap() after switching.
  * core.js renders the scene through RC.camera.camera.
  *
- * Chase: the camera sits exactly chaseDistance behind and chaseHeight
- * above the car (car-local +Z is behind, the models face -Z). The
- * distance is fixed from tuning and never eased, so it cannot pump
- * while turning; only the orbit angle around the car is smoothed. A ray
- * from the car toward the camera pulls the distance in only when a real
- * obstacle blocks the view, and eases back out when the way is clear.
+ * Chase distance: V picks the near or the far end (js/car-orbit.js ends,
+ * scaled to the car's size), the mouse wheel and a touch pinch move
+ * anywhere between, and the choice is kept in the save (cameraDistance)
+ * across trips and reloads. The distance glides to a new value instead of
+ * cutting. A wall or a tunnel still pulls the camera in and lets it back
+ * out, without ever overwriting the chosen distance. Wheel and pinch are
+ * ignored over the UI, in the cockpit, on foot, in flight, while aiming
+ * and while the weapon wheel (Q) is open. Z still switches cockpit and
+ * chase.
+ *
+ * Chase: the camera sits chaseDistance behind and chaseHeight above the
+ * car (car-local +Z is behind, the models face -Z). That distance is the
+ * tuning default until he chooses one with V, the wheel or a pinch (see
+ * above); it is never eased by turning, so it cannot pump, and only a
+ * real obstacle or his own input moves it. A ray from the car toward the
+ * camera pulls the distance in only when a real obstacle blocks the view,
+ * and eases back out when the way is clear.
  * The camera looks at the car with a small forward lead. The lead follows
  * the orbit angle (not the car heading), so dragging orbits the view
  * around the vehicle's middle and the car stays centred. The look point
@@ -81,6 +93,10 @@ RC.camera = (function () {
   var CANDIDATE_RADIUS = 20;   /* m, obstacle-ray pre-filter around the car */
   var CANDIDATE_INTERVAL = 0.5; /* s between candidate-list rebuilds */
   var AIM_BLEND_RATE = 3;     /* 1/s, glide between chase and aim pose */
+  var ZOOM_EASE = 3;          /* 1/s, the chosen distance glides to a new value */
+  var WHEEL_M = 0.01;         /* m per pixel of wheel delta (a notch ~ 1 m) */
+  var PINCH_M = 0.02;         /* m per pixel the fingers' span changes */
+  var PERSIST_MS = 250;       /* ms between writes of a wheeled-in distance */
 
   var COCKPIT_WIDTH = 0.8;    /* rad across at least, in the driver's view */
 
@@ -95,6 +111,21 @@ RC.camera = (function () {
     if (dragPointer === null || e && e.pointerId !== dragPointer) return;
     dragPointer = null;
     lookedAt = performance.now();      /* the pause counts from letting go */
+  }
+
+  /* px between the two fingers on the canvas, 0 when there are not two */
+  function spanOf() {
+    var ids = Object.keys(touches);
+    if (ids.length < 2) return 0;
+    var a = touches[ids[0]], b = touches[ids[1]];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  function endTouch(e) {
+    if (!touches[e.pointerId]) return;
+    delete touches[e.pointerId];
+    /* one finger left: it does not start orbiting mid-gesture */
+    if (Object.keys(touches).length < 2) pinchSpan = 0;
   }
   var lastX = 0;
   var lastY = 0;
@@ -122,6 +153,14 @@ RC.camera = (function () {
   var aimSettings = null;
   var aimYaw = 0;           /* aim direction, heading convention */
   var aimPitch = 0;
+  /* The chase distance he chose: userDist is the saved wish (null: the
+     tuning default), zoomDist glides towards it. A wall pulls curDist in
+     below both and never writes back to either. */
+  var userDist = null;
+  var zoomDist = 0;
+  var zoomDirty = false, lastPersist = 0;
+  var touches = {};         /* pointerId -> {x, y} of fingers on the canvas */
+  var pinchSpan = 0;        /* px between two fingers, 0: not pinching */
   var cut = 0;              /* near plane that opens a wall behind him, or 0 */
   var nearPlane = 0.1;
   var aimBlend = 0;         /* 0 = chase pose .. 1 = aim pose */
@@ -139,6 +178,12 @@ RC.camera = (function () {
     if (RC.data && RC.data.tuning && RC.data.tuning.camera) {
       tuning = RC.data.tuning.camera;
     }
+    /* the distance he chose last time, if he has chosen one */
+    var saved = RC.save && RC.save.load ? RC.save.load() : null;
+    if (saved && typeof saved.cameraDistance === 'number' && isFinite(saved.cameraDistance)) {
+      userDist = saved.cameraDistance;
+    }
+    zoomDist = userDist === null ? tuning.chaseDistance : userDist;
     camera = new THREE.PerspectiveCamera(
       VIEW_FOV,
       window.innerWidth / window.innerHeight,
@@ -179,6 +224,17 @@ RC.camera = (function () {
         mouseKept = false;
       });
       canvas.addEventListener('pointerdown', function (e) {
+        if (e.pointerType !== 'mouse' && zoomAllowed()) {
+          touches[e.pointerId] = { x: e.clientX, y: e.clientY };
+          if (Object.keys(touches).length > 1) {
+            /* two fingers: the span between them sets the distance,
+               and neither of them orbits the view */
+            dragPointer = null;
+            pinchSpan = spanOf();
+            if (e.preventDefault) e.preventDefault();
+            return;
+          }
+        }
         if (dragPointer !== null) return;
         dragPointer = e.pointerId;
         lastX = e.clientX;
@@ -186,7 +242,31 @@ RC.camera = (function () {
         if (e.preventDefault) e.preventDefault();
       });
     }
+    /* the wheel and a pinch move the chase distance between its ends */
+    window.addEventListener('wheel', function (e) {
+      if (!canvas || e.target !== canvas || !zoomAllowed()) return;
+      if (e.preventDefault) e.preventDefault();   /* no page scroll or zoom */
+      var unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1;
+      zoomBy(e.deltaY * unit * WHEEL_M);
+    }, { passive: false });
+    window.addEventListener('keydown', function (e) {
+      if (e.repeat) return;
+      var keys = RC.data && RC.data.inputMap && RC.data.inputMap.keys;
+      if (!keys || !keys.cameraDistance || keys.cameraDistance.indexOf(e.code) === -1) return;
+      if (zoomAllowed()) toggleEnds();
+    });
+    window.addEventListener('pointerup', endTouch, true);
+    window.addEventListener('pointercancel', endTouch, true);
     window.addEventListener('pointermove', function (e) {
+      if (pinchSpan && touches[e.pointerId]) {
+        /* fingers apart bring the camera in, together they take it out */
+        touches[e.pointerId].x = e.clientX;
+        touches[e.pointerId].y = e.clientY;
+        var span = spanOf();
+        if (span > 0) zoomBy((pinchSpan - span) * PINCH_M);
+        pinchSpan = span;
+        return;
+      }
       /* The aim captures the mouse (weapons.js): then only its movement
          counts, and no screen edge ends it. Some browsers now and then
          report one huge jump there; leave that out. */
@@ -366,7 +446,73 @@ RC.camera = (function () {
   /* a phone held upright sees little to either side: stand further back */
   function narrow() { return 1 + 0.9 * Math.max(0, Math.min(0.6, 1 - camera.aspect)); }
   function roomDistance() { return ROOM_DIST * narrow(); }
-  function chaseDistance() { return onFoot() ? FOOT_DIST * narrow() : tuning.chaseDistance * (inTank() ? 1.7 : 1); }
+
+  /* the car the view belongs to: his own, or the one a passenger rides */
+  function carSize() {
+    var ps = RC.player && RC.player.state, mesh = null;
+    if (ps && ps.mode === 'passenger' && RC.lanVehicles && RC.lanVehicles.ridden) {
+      var r = RC.lanVehicles.ridden();
+      mesh = r && r.mesh;
+    } else if (ps && ps.car && ps.car.mesh) mesh = ps.car.mesh;
+    else if (RC.car && RC.car.mesh) mesh = RC.car.mesh;
+    return mesh && mesh.userData && mesh.userData.size || null;
+  }
+
+  /* what he chose, kept within the ends of the car he is in now */
+  function chosenDist() {
+    if (userDist === null || !RC.carOrbit) return tuning.chaseDistance;
+    return RC.carOrbit.clamp(userDist, RC.carOrbit.ends(carSize()));
+  }
+
+  function chaseDistance() {
+    if (onFoot()) return FOOT_DIST * narrow();
+    /* his chosen distance, glided; a tank keeps its own higher view */
+    var d = userDist !== null && inCar() && RC.carOrbit ? zoomDist : tuning.chaseDistance;
+    return d * (inTank() ? 1.7 : 1);
+  }
+
+  /* May the wheel, a pinch or V move the distance right now? */
+  function zoomAllowed() {
+    if (mode !== 'chase' || !inCar() || aiming) return false;
+    if (RC.weaponWheel && RC.weaponWheel.isOpen) return false;   /* Q held */
+    if (RC.flight && RC.flight.active && RC.flight.active()) return false;
+    if (!RC.app || !RC.app.getState) return false;
+    var st = RC.app.getState();
+    return st === 'play' || st === 'passed';
+  }
+
+  function persist(force) {
+    if (!RC.save || !RC.save.load || !RC.save.save) return;
+    var now = performance.now();
+    if (!force && now - lastPersist < PERSIST_MS) { zoomDirty = true; return; }
+    lastPersist = now;
+    zoomDirty = false;
+    var s = RC.save.load();
+    s.cameraDistance = userDist;
+    RC.save.save();
+  }
+
+  function setDistance(d, force) {
+    if (!RC.carOrbit) return;
+    var v = RC.carOrbit.clamp(d, RC.carOrbit.ends(carSize()));
+    if (v === userDist) return;
+    userDist = v;
+    persist(force);
+  }
+
+  /* the wheel or a pinch: metres to add to the chosen distance */
+  function zoomBy(by) {
+    if (!by) return;
+    setDistance((userDist === null ? tuning.chaseDistance : userDist) + by, false);
+  }
+
+  /* V: the near or the far end, whichever he is not at */
+  function toggleEnds() {
+    if (!RC.carOrbit) return;
+    var e = RC.carOrbit.ends(carSize());
+    var at = userDist === null ? tuning.chaseDistance : userDist;
+    setDistance(at <= (e.near + e.far) / 2 ? e.far : e.near, true);
+  }
   function indoors() { return !!(RC.homes && RC.homes.active); }
   /* the hospital lobby and the army bunker: a low ceiling, walls close by */
   function inReception() {
@@ -1373,6 +1519,8 @@ RC.camera = (function () {
     }
     aiming = false;
     aimBlend = 0;
+    /* a snap takes the chosen distance at once, without a glide */
+    if (userDist !== null && RC.carOrbit) zoomDist = chosenDist();
     if (mode === 'cockpit') {
       cockpitTarget(carState, p, l);
     } else {
@@ -1393,6 +1541,7 @@ RC.camera = (function () {
 
   function update(dt, carState) {
     if (!camera || !carState || !carState.pos) return;
+    if (zoomDirty) persist(false);   /* a wheeled-in distance, written at most often */
     var previousEye = camera.position.y, previousLook = look.y;
     var previousX = camera.position.x, previousZ = camera.position.z;
     if (carState.guarding) footYaw = carState.heading;
@@ -1427,6 +1576,12 @@ RC.camera = (function () {
       look.copy(l);
       aimBlend = 0;
     } else {
+      /* the chosen distance glides to a new value, so that even the
+         small steps of a trackpad arrive smoothly */
+      if (userDist !== null && inCar() && RC.carOrbit) {
+        var zWant = chosenDist();
+        zoomDist += (zWant - zoomDist) * (1 - Math.exp(-dt * ZOOM_EASE));
+      }
       chasePosition(carState, dt, p);
       chaseLookTarget(carState, l);
       var aircraftBlocked = clearAircraftView(carState, p, l);
@@ -1610,6 +1765,7 @@ RC.camera = (function () {
       manual: dragging || performance.now() - lookedAt < 80,
       aiming: aiming, worldYaw: aiming ? aimYaw : camAngle,
       moveYaw: footYaw === null ? camAngle : footYaw,
+      dist: curDist, chosen: userDist,
       /* how far the view stands aside from that, clear of posts and cupboards */
       swing: onFoot() ? doorSwing : 0 };
   }
@@ -1629,6 +1785,9 @@ RC.camera = (function () {
     takingPress: function () { return takingPress; },
     setMode: setMode,
     getMode: getMode,
+    toggleDistance: toggleEnds,
+    zoom: zoomBy,
+    distance: function () { return userDist; },
     look: look_,
     flightLook: flightLook,
     leaveAircraft: leaveAircraft,
