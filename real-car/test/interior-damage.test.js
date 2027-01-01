@@ -144,3 +144,63 @@ test('a room that takes long to cut is cut over several frames', function () {
   assert.strictEqual(mesh.geometry, left);
   assert.strictEqual(started, 1, 'carried on, not begun again');
 });
+
+test('a cut room keeps its lists on the graphics card and remakes only the broken part', function () {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js/building-damage.js'), 'utf8'), context);
+  const carve = context.RC.buildingDamage.carve;
+  const done = (job) => { let step; do { step = job.next(); } while (!step.done); return step.value; };
+  /* a long wall in many faces, a hole at one end of it */
+  const wall = new THREE.PlaneGeometry(10, 2, 100, 20);
+  const cut = done(carve(wall, new THREE.Matrix4(), [[-4.53, -3.97, -0.33, 0.27, -1, 1]], true));
+  const geo = cut.keep, edges = geo.edges;
+  for (const name of Object.keys(wall.attributes)) assert.strictEqual(geo.attributes[name], wall.attributes[name]);
+  assert.ok(edges.attributes.position.count < wall.attributes.position.count / 5, 'only what the hole touches');
+
+  /* together they cover what a cut made all anew covers */
+  const area = (g) => {
+    const p = g.attributes.position, at = (n) => new THREE.Vector3().fromBufferAttribute(p, g.index ? g.index.getX(n) : n);
+    let sum = 0;
+    for (let i = 0; i < (g.index ? g.index.count : p.count); i += 3) {
+      sum += new THREE.Triangle(at(i), at(i + 1), at(i + 2)).getArea();
+    }
+    return sum;
+  };
+  const anew = done(carve(wall, new THREE.Matrix4(), [[-4.53, -3.97, -0.33, 0.27, -1, 1]]));
+  assert.ok(Math.abs(area(geo) + area(edges) - area(anew.keep)) < 1e-4);
+  assert.ok(Math.abs(area(anew.keep) - (20 - 0.56 * 0.6)) < 1e-4);
+});
+
+test('cutting and mending a room never throws its whole lists away', function () {
+  const carve = context.RC.buildingDamage.carve;
+  const body = new THREE.Group(), inside = new THREE.Group();
+  body.name = 'home';
+  body.userData = { floorY: 0.3 };
+  new THREE.Scene().add(body, inside);
+  const bare = new THREE.PlaneGeometry(2, 2, 20, 20);
+  const mesh = new THREE.Mesh(bare);
+  mesh.position.set(1.12, 0.54, 3.93);
+  inside.add(new THREE.Group().add(mesh));
+  inside.updateMatrixWorld(true);
+  const face = { i: 0, axis: 0, plane: 4, nx: 0, nz: 1 };
+  const gone = { detached: true, face, row: 2, col: 3, damage: 1, lo: [1, 0.5, 3.86], hi: [1.25, 0.58, 4],
+    center: mesh.position.clone(), size: new THREE.Vector3(0.25, 0.08, 0.14) };
+  RC.models.interiorDamage.clear();
+  RC.homes = { list: [{ shell: body, inside, upper: [] }] };
+  RC.buildingDamage = { straight: (b, work) => work(), indoors: () => null, unbent: (b, m) => m.geometry, carve };
+  RC.models.fracturedWall = { pieces: () => new Map([['a', gone]]) };
+  RC.models.interiorDamage.struck(body);
+  for (let i = 0; i < 200; i++) RC.models.interiorDamage.update();
+
+  assert.notStrictEqual(mesh.geometry, bare);
+  assert.strictEqual(mesh.geometry.attributes.position, bare.attributes.position);
+  assert.strictEqual(mesh.children.length, 1, 'the broken edges');
+  const holed = mesh.geometry;
+  let sent;
+  holed.addEventListener('dispose', () => { sent = Object.keys(holed.attributes); });
+  RC.models.interiorDamage.clear();
+  assert.strictEqual(mesh.geometry, bare);
+  assert.strictEqual(mesh.children.length, 0);
+  assert.deepStrictEqual(sent, [], 'no shared list taken off the card');
+  assert.strictEqual(holed.attributes.position, bare.attributes.position, 'still there for who was reading');
+  assert.ok(bare.attributes.position);
+});
