@@ -26,6 +26,7 @@ RC.save = (function () {
     fenced: [],           /* records of sold loot - used by js/fence.js */
     heist: 0,             /* stolen cash not yet got away with - js/bank-robbery.js */
     garage: null,         /* garage state (damage, upgrades, plate) - owned by js/garage.js */
+    carParts: {},         /* by car, its tuning parts - js/tuning-parts.js */
     quests: {}
   };
   var data = null;
@@ -36,7 +37,7 @@ RC.save = (function () {
     var d = {};
     for (var k in defaults) {
       if (k === 'quests' || k === 'ownedCars' || k === 'loot' ||
-          k === 'robbed' || k === 'fenced' || k === 'garage') continue;
+          k === 'robbed' || k === 'fenced' || k === 'garage' || k === 'carParts') continue;
       d[k] = defaults[k];
     }
     d.quests = {};
@@ -45,6 +46,7 @@ RC.save = (function () {
     d.robbed = {};
     d.fenced = [];
     d.garage = null;
+    d.carParts = {};
     return d;
   }
 
@@ -57,7 +59,7 @@ RC.save = (function () {
     if (!data || !parsed || typeof parsed !== 'object') return;
     for (var k in defaults) {
       if (k === 'quests' || k === 'ownedCars' || k === 'loot' ||
-          k === 'robbed' || k === 'fenced' || k === 'garage') continue;
+          k === 'robbed' || k === 'fenced' || k === 'garage' || k === 'carParts') continue;
       if (typeof parsed[k] === 'undefined') continue;
       if (k === 'wallet' &&
           (typeof parsed[k] !== 'number' || !isFinite(parsed[k]))) continue;
@@ -109,6 +111,11 @@ RC.save = (function () {
       pf.forEach(function (sale) {
         if (sale && typeof sale === 'object' && !Array.isArray(sale)) data.fenced.push(sale);
       });
+    }
+    var pp = parsed.carParts;
+    Object.keys(data.carParts).forEach(function (car) { delete data.carParts[car]; });
+    if (pp && typeof pp === 'object' && !Array.isArray(pp)) {
+      Object.keys(pp).forEach(function (car) { data.carParts[car] = pp[car]; });
     }
     var pg = parsed.garage;
     if (pg && typeof pg === 'object' && !Array.isArray(pg)) {
@@ -221,6 +228,7 @@ RC.save = (function () {
       current.ownedCars.length > 0 || current.loot.length > 0 ||
       current.fenced.length > 0 || Object.keys(current.robbed).length > 0 ||
       Object.keys(current.quests).length > 0 ||
+      Object.keys(current.carParts).length > 0 ||
       current.wallet !== defaults.wallet ||
       current.muted === true ||
       current.cameraMode !== defaults.cameraMode ||
