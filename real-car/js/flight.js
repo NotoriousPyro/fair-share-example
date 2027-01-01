@@ -482,11 +482,20 @@ RC.flight = (function () {
       mesh: c.mesh, position: c.mesh.getWorldPosition(v3()),
       cause: d && (d.lift < 1 || d.yaw < 1) ? 'rotor' : 'crash' } }));
     var speed = c.speed;
-    release(c);
-    /* a jet's wreck comes down; it does not hang on the wall it struck */
     var burst = at.clone();
-    if (c.mesh.userData.jet) at.y = ground(at);
-    c.mesh.rotation.set(-0.16, c.yaw, c.roll < 0 ? -0.38 : 0.38);
+    var isJet = !!c.mesh.userData.jet;
+    /* capture the jet's motion before release() zeroes speed and climb */
+    if (isJet && RC.jetWreck) RC.jetWreck.launch(c, speed);
+    release(c);
+    if (isJet && RC.jetWreck) {
+      /* js/jet-wreck.js carries the wreck through the breach and settles
+         it on what still stands; js/models/jet-wreck.js sheds debris */
+      if (RC.models && RC.models.jetWreck) {
+        RC.models.jetWreck.burst(burst, speed, c.yaw);
+      }
+    } else {
+      c.mesh.rotation.set(-0.16, c.yaw, c.roll < 0 ? -0.38 : 0.38);
+    }
     c.burnt = RC.carFirefx.burnt(c.mesh);
     RC.core.scene.add(c.burnt.group);
     RC.player.state.heading = c.yaw;
@@ -494,8 +503,11 @@ RC.flight = (function () {
       RC.player.state.pos.copy(RC.cheats.escape(at, c.yaw, 10));
       RC.player.hideBody(false);
     } else RC.app.die(burst);
+    var struck = RC.blast ? gash(c, speed) : null;
     if (RC.blast) RC.blast.detonate({ x: burst.x, y: burst.y + 1, z: burst.z },
-      { kind: 'rocket', spared: gash(c, speed) });
+      { kind: 'rocket', spared: struck });
+    /* after charring: the wings that meet a wall stay outside it */
+    if (isJet && struck && RC.models && RC.models.jetWreck) RC.models.jetWreck.shear(c.mesh);
     return true;
   }
 
@@ -544,6 +556,10 @@ RC.flight = (function () {
   /* back on its stand, whole */
   function stand(c) {
     unwreck(c);
+    if (c.mesh.userData.jet) {
+      if (RC.jetWreck) RC.jetWreck.clear(c.mesh);
+      if (RC.models && RC.models.jetWreck) RC.models.jetWreck.mend();
+    }
     if (RC.panelDeformation) RC.panelDeformation.repair(c.mesh);
     silence(c);
     park(c);
@@ -785,6 +801,8 @@ RC.flight = (function () {
   function reset() {
     if (flying) leave(flying);
     recover();
+    if (RC.jetWreck) RC.jetWreck.clear();
+    if (RC.models && RC.models.jetWreck) RC.models.jetWreck.clear();
     /* a friend's wreck stays as long as he says (lan/aircraft.js) */
     list.forEach(function (c) { if (!c.remoteWreck) stand(c); });
   }
