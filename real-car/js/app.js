@@ -523,6 +523,7 @@ RC.app = (function () {
     RC.models.bank.reset();
     if (RC.bankRobbery) RC.bankRobbery.clear();
     RC.flight.reset();
+    if (RC.models.outerSuburb) RC.models.outerSuburb.reset();
     RC.satnavUI.close();
     holdScene = false;
     var pose = RC.world.startPose();
@@ -619,6 +620,7 @@ RC.app = (function () {
 
   function update(dt) {
     RC.lanWorld.update(dt);
+    if (state === 'play' && RC.models.outerSuburb) RC.models.outerSuburb.flatten(RC.car.state);
     /* in a LAN game the others play on past this one's menu, death or card */
     if (state !== 'play' && RC.lan && RC.lan.id) RC.warhead.tick(dt);
     if (state === 'play') RC.flight.ambient(dt);
