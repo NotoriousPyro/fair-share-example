@@ -3753,10 +3753,9 @@ RC.car = (function () {
         return e ? e.state : 'ok';
       }
     },
-    /* The exposed seat follows the sprung body, including pitch and roll. */
+    /* The seated driver follows the sprung body through glass or an open door. */
     exposedCabin: function () {
-      return panels && exterior.visible && root.visible &&
-        (!panels.doorLeft.pivot.visible || !panels.doorRight.pivot.visible) ? exterior : null;
+      return panels && exterior.visible && root.visible ? exterior : null;
     },
     setCockpitView: setCockpitView,
     /* a walker run down: the felt half of the hit (pedestrians.js) */
