@@ -106,6 +106,14 @@ RC.trafficDetours = (function () {
       out.push(o);
     }
     standing.forEach(function (car) { if (!(car.speed > 0.3)) stuck(car); });
+    /* the player's own car, left standing in the road */
+    var mine = RC.car && RC.car.state, walker = RC.player && RC.player.state;
+    if (mine && mine.pos && walker && walker.mode === 'foot' &&
+        Math.abs(mine.speed || 0) < 0.3 && near(mine.pos)) {
+      var own = thing(mine, 0, mine.pos.x, mine.pos.z, 1.9, 4.4);
+      own.fx = -Math.sin(mine.heading); own.fz = -Math.cos(mine.heading);
+      out.push(own);
+    }
     vehicles.forEach(function (car) {
       if (!car.dead && !(car.speed > 0.3) && car.brokenDown) stuck(car);
       else if (pseudo.has(car) && pseudo.get(car)[0]) pseudo.get(car)[0].wreck = false;

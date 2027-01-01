@@ -1004,6 +1004,10 @@ RC.traffic = (function () {
     trafficNear: function (v, going) {
       var pp = playerPos();
       if (pp && Math.hypot(pp.x - v.x, pp.z - v.z) < (going ? 6 : 12)) return false;
+      /* playerPos is his car: out of it, he is somewhere else too */
+      var me = RC.player && RC.player.state;
+      if (me && me.mode === 'foot' && me.pos &&
+          Math.hypot(me.pos.x - v.x, me.pos.z - v.z) < (going ? 6 : 12)) return false;
       if (RC.pedestrians && RC.pedestrians.near &&
           RC.pedestrians.near(v.x, v.z, going ? 5 : 8).length) return false;
       var reach = going ? 9 : 30;

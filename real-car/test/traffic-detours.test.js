@@ -67,3 +67,16 @@ test('a shut street is forgotten, and sirens are left to their own ways', () => 
   v.emergency = true;
   assert.strictEqual(D.watch(v, 10, [{ x: 1.75, z: -69, speed: 0, wreck: true }], net), null);
 });
+
+test('his own car left in the road counts as something in the way, not one he sits in', () => {
+  const v = driver();
+  window.RC.car = { state: { pos: { x: v.x, z: v.z - 10 }, speed: 0, heading: 0 } };
+  window.RC.player = { state: { mode: 'foot' } };
+  const seen = D.obstacles(v, [], []);
+  assert.strictEqual(seen.length, 1);
+  assert.ok(seen[0].wreck && seen[0].z === v.z - 10);
+  window.RC.player.state.mode = 'driving';
+  assert.strictEqual(D.obstacles(v, [], []).length, 0);
+  delete window.RC.car;
+  delete window.RC.player;
+});
