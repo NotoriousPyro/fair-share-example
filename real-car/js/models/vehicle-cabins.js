@@ -20,7 +20,9 @@ RC.vehicleCabins = (function () {
     ambulance: { shirt: 0x2f6b4a, seat: [0.95, -0.9], dash: -1.5, wide: 0.46, crew: 2 },
     firetruck: { shirt: 0x8a6a1f, seat: [1.28, -2.05], dash: -2.85, wide: 0.55, crew: 2 }
   };
+  var JACKET = 0x9e2a2b;     /* the player's */
   var shapes = {}, cloth = null, fitted = [], next = 0;
+  var left = null;           /* { crew, shape } of the car he sits in */
 
   /* the road cars keep their windows in two corners of their atlas */
   function clearGlass(shader) {
@@ -142,6 +144,22 @@ RC.vehicleCabins = (function () {
     for (var i = 0; i < crew.length; i++) crew[i].visible = on;
   }
 
+  /* he alone is in the car he drives, and nobody once he is out of it */
+  function occupy(crew) {
+    if (left && left.crew !== crew) {
+      seat(left.crew, false);
+      left.crew[0].geometry = left.shape;
+      left = null;
+    }
+    if (!crew) return;
+    if (!left) {
+      left = { crew: crew, shape: crew[0].geometry };
+      shapes.mine = shapes.mine || boxes(sitter(JACKET));
+      crew[0].geometry = shapes.mine;
+    }
+    for (var i = 0; i < crew.length; i++) crew[i].visible = i === 0;
+  }
+
   /* a pilot, made the first time somebody flies the thing */
   function pilot(c, on) {
     var body = c.mesh.userData.pilot;
@@ -165,10 +183,10 @@ RC.vehicleCabins = (function () {
     if (traffic && traffic.length) {
       for (i = 0; i < Math.min(8, traffic.length); i++) {
         v = traffic[next++ % traffic.length];
-        if (v.mesh && v.mesh.crew) seat(v.mesh.crew, v.mesh === mine || !v.parked && !v.dead && !v.driverOut && !v.officerDown);
+        if (v.mesh && v.mesh !== mine && v.mesh.crew) seat(v.mesh.crew, !v.parked && !v.dead && !v.driverOut && !v.officerDown);
       }
     }
-    if (mine && mine.crew) seat(mine.crew, true);
+    occupy(mine && mine.crew || null);
     var flying = RC.flight && RC.flight.craft;
     if (RC.flight && RC.flight.crafts) {
       RC.flight.crafts().forEach(function (c) {

@@ -37,3 +37,24 @@ test('an ambulance gets clear glass, a cab and a crew that shows when it drives'
   RC.vehicleCabins.update();
   assert(!crew[0].visible);
 });
+
+test('in the car he drives he sits alone, and leaves it empty', () => {
+  const ps = { mode: 'driving' };
+  const RC = { player: { state: ps } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', 'vehicle-cabins.js'), 'utf8'),
+    { window: { RC }, RC, THREE, Float32Array });
+  const model = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+  body.name = 'body';
+  model.add(body);
+  const crew = RC.vehicleCabins.fit(model, 'ambulance'), theirs = crew[0].geometry;
+  crew.forEach(c => { c.visible = true; });          /* as it drove up */
+  RC.car = { contactVehicles: () => [{ own: true, mesh: { crew } }] };
+  RC.vehicleCabins.update();
+  assert.strictEqual(crew.map(c => c.visible).join(), 'true,false');
+  assert.notStrictEqual(crew[0].geometry, theirs, 'in his own jacket');
+  ps.mode = 'foot';
+  RC.vehicleCabins.update();
+  assert.strictEqual(crew.map(c => c.visible).join(), 'false,false');
+  assert.strictEqual(crew[0].geometry, theirs);
+});
