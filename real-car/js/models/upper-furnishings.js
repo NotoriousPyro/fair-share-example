@@ -27,7 +27,10 @@
   var MAIN = ['bedroom', 'child', 'bedroom', 'study', 'hobby', 'dressing', 'bedroom', 'study'];
   var LANDING = ['console', 'family', 'hall'];
   function functions(variant, k, style) {
-    return { main: MAIN[(variant + 3 * k + style) % MAIN.length],
+    var main = MAIN[(variant + 3 * k + style) % MAIN.length];
+    /* every house sleeps upstairs: the first floor up keeps a bed */
+    if (k === 1 && main !== 'child') main = 'bedroom';
+    return { main: main,
       landing: LANDING[(variant + k + style) % LANDING.length], bath: 'bath' };
   }
 
@@ -37,6 +40,23 @@
     var az = ai * 2.399963, ay = 0.15 + 0.8 * (ai + 0.5) / 10, ar = Math.sqrt(1 - ay * ay);
     AOD[ai * 3] = Math.cos(az) * ar; AOD[ai * 3 + 1] = ay; AOD[ai * 3 + 2] = Math.sin(az) * ar;
   }
+  /* a wide landing is more than a way past: somewhere to sit on it */
+  function sitting(c) {
+    if (c.w < 5) return;
+    var t = c.theme, free = c.freeSide();
+    var order = [c.side2(free), c.back(free), c.side(free), free];
+    for (var i = 0; i < order.length; i++) {
+      var w = c.wall(order[i]);
+      if (!c.freeWall(w, 0.5, 1.0, 2.2)) continue;
+      var at = w.at(0.5);
+      c.put(['sofa', { w: Math.min(2.1, w.len - 1.2), css: t.sofa,
+        pillows: [t.quilt, '#e8dfcf'], throw: THROWS[(c.variant + c.k) % THROWS.length] }],
+        at[0], at[1], w.dx, w.dz, 0);
+      c.put(['coffeeTable', { css: t.joinery, w: 1.1 }], c.cx, c.cz, w.dx, w.dz, 0);
+      return;
+    }
+  }
+
   function roomAt(rooms, x, z) { return models.interiors.roomAt(rooms, x, z); }
 
   /* a room's light samples, flat: each window as one centre point, then
@@ -637,6 +657,7 @@
       c.put(['picture', { art: t.art[0], w: 0.9, h: 0.66, css: j, y: 1.66 }], sp[0], sp[1], s.dx, s.dz, 0);
       var b = c.wall(c.back(c.freeSide())), bp = b.at(0.5);
       c.put(['clock', { y: 1.95 }], bp[0], bp[1], b.dx, b.dz, 0);
+      sitting(c);
       c.corner(['plant', { h: 1.25 }], 0.5);
     },
 
@@ -689,6 +710,7 @@
         c.put(['mirrorWall', { css: j }], ep[0], ep[1], e.dx, e.dz, 0);
       }
       c.put(['rug', { w: Math.min(2.2, c.w - 1.6), d: 1.0, art: t.rug }], c.cx, c.cz, 0, 1, 0.005);
+      sitting(c);
       c.corner(['plant', { h: 1.1 }], 0.45);
     }
   };

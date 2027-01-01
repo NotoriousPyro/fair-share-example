@@ -356,3 +356,13 @@ test('the distant view still draws the floor from its parts', () => {
   assert.strictEqual(g.userData.rooms.length, 3);
   assert.ok(g.userData.windows.length > 8);
 });
+
+test('every house has a bed on its first floor up', () => {
+  for (let v = 0; v < 8; v++) {
+    for (const w of [8, 10, 12, 14]) {
+      const g = build(makePlan(v, w, 8, 5.6, 2), 1);
+      const funcs = g.userData.rooms.map(r => r['function']);
+      assert.ok(funcs.includes('bedroom') || funcs.includes('child'), v + '/' + w + ': ' + funcs.join(','));
+    }
+  }
+});
