@@ -331,7 +331,8 @@ RC.worldParts.placement = function (W) {
       delete car.userData.unmerge;
       mergedMeshes.forEach(function (o, i) { homes[i].add(o); });
       parts.forEach(function (part) {
-        car.remove(part);
+        /* wherever it is by now: the far-car twin moves the parts down */
+        part.removeFromParent();
         part.geometry.dispose();
       });
     };
