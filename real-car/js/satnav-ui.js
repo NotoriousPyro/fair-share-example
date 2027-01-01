@@ -45,7 +45,7 @@ RC.satnavUI = (function () {
     dialog.id = 'trip';
     dialog.setAttribute('aria-label', 'Plan a trip');
     dialog.innerHTML =
-      '<header><strong>Plan a trip</strong><button id="trip-mission">Guide to mission</button><button id="trip-stop">Stop navigation</button>' +
+      '<header><strong>Plan a trip</strong><button id="trip-mission">To mission</button><button id="trip-stop">Stop navigation</button>' +
       '<button id="trip-close">Close</button></header>' +
       '<div id="trip-pane">' +
       /* the place for typing coordinates in, and what is selected */

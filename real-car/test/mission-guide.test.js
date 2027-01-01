@@ -42,4 +42,11 @@ assert.strictEqual(state.target, null);
 RC.satnav.start({ x: 99, z: 99 });
 guide.update();
 assert.strictEqual(state.target.x, 99, 'his route is never taken away');
+
+goal = { key: 'hospital', x: 10, z: 20, name: 'Hospital' };
+RC.satnav.stop();
+guide.update(); guide.update();
+guide.reset(); RC.satnav.stop();            // Restart: app.js clears both
+guide.update();
+assert.strictEqual(to(), 'hospital', 'a new round is guided again');
 console.log('mission guide ok');

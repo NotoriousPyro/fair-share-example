@@ -546,6 +546,7 @@ RC.app = (function () {
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
     RC.satnav.stop();
+    RC.missionGuide.reset();
     RC.jobs.end('reset');
     RC.camera.setMode(save.cameraMode);
     RC.camera.snap(RC.car.state);

@@ -4,6 +4,7 @@
  * RC.missionGuide = {
  *   update()     every frame of play, before RC.satnav.update. Takes the
  *                objective from RC.missions.objectiveTarget()
+ *   reset()      at the start of a round
  *   resume()     back to the mission, from a route of his own or after he
  *                stopped the guidance
  *   canResume()  whether resume() would change anything
@@ -41,6 +42,13 @@ RC.missionGuide = (function () {
   function start(t) {
     RC.satnav.start({ x: t.x, z: t.z, name: t.name, radius: t.radius, mission: t.key });
     running = true;
+  }
+
+  /* a new round: what he stopped in the last one does not count */
+  function reset() {
+    current = dismissed = null;
+    running = false;
+    arrivedAt = 0;
   }
 
   function update() {
@@ -146,5 +154,5 @@ RC.missionGuide = (function () {
     ctx.restore();
   }
 
-  return { update: update, resume: resume, canResume: canResume, draw: draw };
+  return { reset: reset, update: update, resume: resume, canResume: canResume, draw: draw };
 })();
