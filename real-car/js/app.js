@@ -640,6 +640,11 @@ RC.app = (function () {
       RC.flight.quiet();
       RC.airPursuit.quiet();
     }
+    /* a jet wreck keeps settling through the death camera and after */
+    if (state === 'play' || state === 'dead') {
+      if (RC.jetWreck) RC.jetWreck.update(dt);
+      if (RC.models && RC.models.jetWreck) RC.models.jetWreck.update(dt);
+    }
     /* the weapons, which keep its line up to date, stand still then */
     if (state !== 'play' || RC.flight.active()) RC.launcherGuide.hide();
     if (state === 'play' && RC.flight.active()) {
@@ -723,6 +728,7 @@ RC.app = (function () {
       if (RC.melee) RC.melee.update(dt);
       var walker = RC.player.state;
       RC.satnavHealth.update(dt, walker.mode === 'foot' && RC.hospital.inLobby(walker.pos));
+      if (RC.player.bleed) RC.player.bleed(dt);
       RC.gangs.update(dt);
       RC.warhead.update(dt);
       RC.armyBunker.update(dt);
