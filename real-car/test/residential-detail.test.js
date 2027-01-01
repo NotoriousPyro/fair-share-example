@@ -8,7 +8,7 @@ const THREE = require('../js/vendor/three.min.js');
 
 const window = {};
 const context = vm.createContext({ window, THREE, get RC() { return window.RC; } });
-for (const file of ['buildings.js', 'residential-detail.js', 'barn-fittings.js', 'nature.js']) {
+for (const file of ['buildings.js', 'residential-detail.js', 'barn-fittings.js', 'blue-house-interior.js', 'nature.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), context);
 }
 const { buildings, nature } = window.RC.models;
@@ -58,4 +58,17 @@ test('the barn is furnished: both doorways and the aisle between stay clear, a s
   const ray = new THREE.Raycaster(new THREE.Vector3(12, 2.3, 1.45), new THREE.Vector3(-1, 0, 0));
   const hit = ray.intersectObject(full, true).find(h => h.object.name !== 'window-glass');
   assert.ok(!hit || hit.point.x < 8, 'saw only ' + (hit && hit.point.x));
+});
+
+test('custom house looks do not reuse another footprint or roof', () => {
+  const look = (x, z, pitch) => ({ x, z, style: ['#3f73c4', '#5c5f69', '#f0ede4', '#e8e4da',
+    'lap', 'shutters', 'side', pitch, 'gable', 'veranda'] });
+  const size = lod => new THREE.Box3().setFromObject(lod.levels[0].object).getSize(new THREE.Vector3());
+  const wide = size(buildings.house(77, 6, look(14, 12, 0.5)));
+  const narrow = size(buildings.house(77, 6, look(10, 8, 0.5)));
+  const steep = size(buildings.house(77, 6, look(14, 12, 0.95)));
+  assert.ok(narrow.x < wide.x - 3 && narrow.z < wide.z - 3,
+    'a smaller custom look keeps its own footprint: ' + narrow.x + ' x ' + narrow.z);
+  assert.ok(steep.y > wide.y + 0.5,
+    'a steeper custom look keeps its own roof: ' + steep.y + ' against ' + wide.y);
 });
