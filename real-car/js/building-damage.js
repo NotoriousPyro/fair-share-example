@@ -251,6 +251,9 @@ RC.buildingDamage = (function () {
       for (var i = -5; i <= 5; i++) if (i) add(i * 2.7, 2.43, 5.93, 0, 1, 2.6, 4.45, true);
     } else if (obj.name === 'shop' && !obj.userData.frontage) {
       add(-6.2, 2.1, -2.4, -1, 0, 5, 2.2);
+    } else if (obj.userData.frontage) {
+      /* real glass all round: it breaks clear, the room behind in sight */
+      return pictured(obj).map(function (w) { return Object.assign({ clear: true }, w); });
     }
     /* a crash finds the painted windows of house and shop fronts by ray */
     if (/^(blueHouse|station|clinic|hospital|airport-terminal|airportHangar|control-tower)$/.test(obj.name)) {
@@ -367,7 +370,7 @@ RC.buildingDamage = (function () {
     body.updateWorldMatrix(true, false);
     var turn = new THREE.Quaternion().setFromRotationMatrix(body.matrixWorld);
     var list = windowsOf(body);
-    if (body.name === 'house' || body.name === 'shop') list = list.concat(pictured(body));
+    if (body.name === 'house' || body.name === 'shop' && !body.userData.frontage) list = list.concat(pictured(body));
     list.forEach(function (win) {
       var center = body.localToWorld(new THREE.Vector3(win.x, win.y, win.z));
       var normal = new THREE.Vector3(win.nx, 0, win.nz).applyQuaternion(turn);
@@ -2159,6 +2162,8 @@ RC.buildingDamage = (function () {
   function openRooms(f, brick, boards) {
     var body = f.body;
     if (f.rooms) remove(f.rooms);
+    /* a shop hit before anybody came near it still shows its own fittings */
+    if (body.userData.premises && RC.homes && RC.homes.furnish) RC.homes.furnish(body);
     f.rooms = HOLLOW[body.name] ? null : RC.models.exposedRoom.create({ bare: !!LARGE[body.name], storey: f.rise, bays: f.bays, brick: brick, boards: boards || null, real: !!insideOf(body),
       base: roomBase(body), laid: body.name === 'hospital',
       next: function (bay, side) { return next(f, bay, side); },
