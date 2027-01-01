@@ -104,6 +104,7 @@ RC.weapons = (function () {
   'use strict';
 
   var FIRE_INTERVAL_MS = 250;  /* min ms between shots */
+  var SHELL_DAMAGE = 140, SHELL_BREACH = 1.8, SHELL_JOULES = 320000;
   var SHOT_DAMAGE = 12;         /* health points one pistol hit takes off a car */
   var FLASH_TIME = 0.09;       /* s the muzzle flash lives */
   var SPARK_TIME = 0.45;       /* s an impact spark fades */
@@ -1800,6 +1801,61 @@ RC.weapons = (function () {
     return hit || null;
   }
 
+  /* What a tank shell meets on one step of its way. The player is solid
+     for it too, unless the shell has left their own gun. */
+  function shellMeets(from, step, gun) {
+    if (!camera || !scene) discover();
+    if (!scene) return null;
+    if (!ray) ray = new THREE.Raycaster();
+    tagMovingCars();
+    tagWorldCars();
+    shellFrom = gun;
+    var hit = meets(from, step);
+    shellFrom = null;
+    return hit;
+  }
+
+  /* The shell itself strikes that thing: nothing round it is harmed.
+     -> 'car', 'person', 'aircraft', 'player' or 'solid' */
+  function shellStrike(hit, dir, gun, byPlayer) {
+    var ps = RC.player && RC.player.state, own = [RC.car.mesh];
+    if (ps && ps.car) own.push(ps.car.mesh);
+    var tanks = ((RC.armyResponse && RC.armyResponse.units) || []).map(function (u) { return u.tank; });
+    if (RC.tankDrive) tanks.push(RC.tankDrive.tank);
+    tanks.forEach(function (t) { if (t) own.push(t.group); });
+    var tag = tagOf(hit.object), car = null, figure = false;
+    for (var o = hit.object; o; o = o.parent) {
+      if (own.indexOf(o) >= 0 && o !== gun) car = o;
+      if (o.userData.ownPlayer) figure = true;
+    }
+    if (!car && tag && tag.kind === 'car') car = tag.root;
+    if (car) {
+      RC.car.health.damage(car, SHELL_DAMAGE);
+      return 'car';
+    }
+    if (tag && tag.kind === 'person') {
+      spawnBlood(hit.point, tag.root, dir);
+      if (!tag.root.userData.lanSeat && startFall(tag.root, dir) && byPlayer) {
+        reportPersonHarm(tag.root, hit.point);
+      }
+      return 'person';
+    }
+    if (tag && tag.kind === 'aircraft') {
+      RC.airPursuit.damage(SHELL_DAMAGE);
+      return 'aircraft';
+    }
+    if (figure && ps && ps.mode === 'foot') {
+      playerBlastHarm(0, { x: hit.point.x - dir.x, z: hit.point.z - dir.z }, 1);
+      return 'player';
+    }
+    /* a wall gives way where it is struck, as far as the shell is wide */
+    if (RC.buildingDamage && RC.buildingDamage.blast) {
+      RC.buildingDamage.blast(hit.point, SHELL_BREACH, SHELL_JOULES);
+    }
+    if (RC.furnitureImpact) RC.furnitureImpact.blast(hit.point, SHELL_BREACH, SHELL_JOULES);
+    return 'solid';
+  }
+
   function burst(f, at) {
     scene.remove(f.mesh);
     if (f.ghost) return;
@@ -1968,6 +2024,8 @@ RC.weapons = (function () {
   }
 
   var keepSolids = false, solidsKept = null;
+  /* the gun a shell has left: it is all that the shell passes through */
+  var shellFrom = null;
 
   /* Everything a shot can meet is chosen before the ray is cast: testing
      his own skin and the road paint, only to drop the hit, cost most of
@@ -1978,7 +2036,10 @@ RC.weapons = (function () {
     var solids = [];
     (function gather(o) {
       /* nor does a light: the helicopter's beam and its pool */
-      if (o.userData.ownPlayer || o.userData.lightOverlay) return;
+      if ((shellFrom ? o === shellFrom : o.userData.ownPlayer) || o.userData.lightOverlay) return;
+      /* a shell asks at every step: what is hidden, such as the figure
+         of a seated driver, is not worth its cost */
+      if (shellFrom && !o.visible) return;
       if (!o.userData.weaponEffect && !NO_STOP.test(o.name) && !outOfReach(o, cast)) solids.push(o);
       for (var i = 0; i < o.children.length; i++) gather(o.children[i]);
     })(scene);
@@ -2381,6 +2442,8 @@ RC.weapons = (function () {
     playGunshot: playGunshot,
     coverCandidates: coverCandidates,
     policeCover: policeCover,
+    shellMeets: shellMeets,
+    shellStrike: shellStrike,
     knock: knock,
     heard: heard,
     impact: impact,

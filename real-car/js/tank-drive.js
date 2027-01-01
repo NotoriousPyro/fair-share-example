@@ -11,9 +11,9 @@ window.RC = window.RC || {};
 RC.tankDrive = (function () {
   'use strict';
 
-  var RELOAD = 3, SHELL = 90, FAR = 80, STEP = 2.5, REACH = 3.4;
+  var RELOAD = 3, LOOK = 0.12, REACH = 3.4;
   var ARMOUR = 0.12;            /* of the harm a car would take */
-  var tank = null, aboard = false, wait = 0, shell = null, mark = null, button = null;
+  var tank = null, aboard = false, wait = 0, shell = null, mark = null, button = null, looked = 0;
 
   function yawTo(v) { return Math.atan2(-v.x, -v.z); }
 
@@ -27,14 +27,6 @@ RC.tankDrive = (function () {
       var dx = p.x - o.x, dz = p.z - o.z;
       return Math.abs(dx * o.cos - dz * o.sin) < o.hx + margin &&
         Math.abs(dx * o.sin + dz * o.cos) < o.hz + margin;
-    });
-  }
-
-  function vehicleAt(p) {
-    return [RC.traffic.vehicles, RC.traffic.wrecks, RC.police.roadblocks].some(function (list) {
-      return (list || []).some(function (v) {
-        return v.mesh && Math.hypot(v.mesh.position.x - p.x, v.mesh.position.z - p.z) < 2.2;
-      });
     });
   }
 
@@ -102,19 +94,11 @@ RC.tankDrive = (function () {
     tank.update(dt);
   }
 
-  /* where a shell from the gun as it lies now would burst */
-  function fall() {
-    var from = tank.muzzle.getWorldPosition(new THREE.Vector3());
-    var bore = new THREE.Vector3(0, 0, -1)
-      .applyQuaternion(tank.muzzle.getWorldQuaternion(new THREE.Quaternion()));
-    var p = from.clone();
-    for (var d = STEP; d <= FAR; d += STEP) {
-      p.copy(from).addScaledVector(bore, d);
-      var ground = RC.car.groundHeight(p.x, p.z);
-      if (p.y <= ground + 0.2) { p.y = ground + 0.2; break; }
-      if (vehicleAt(p) || !RC.blast.clear(from, p)) break;
-    }
-    return { from: from, to: p };
+  /* the muzzle of the gun as it lies now, and the way it points */
+  function muzzle() {
+    return { from: tank.muzzle.getWorldPosition(new THREE.Vector3()),
+      dir: new THREE.Vector3(0, 0, -1)
+        .applyQuaternion(tank.muzzle.getWorldQuaternion(new THREE.Quaternion())) };
   }
 
   /* the turret turns to where the camera looks */
@@ -128,35 +112,22 @@ RC.tankDrive = (function () {
 
   function fire() {
     if (!aboard || wait > 0 || shell || RC.app.getState() !== 'play') return false;
-    var path = fall();
-    var ball = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffd27a, toneMapped: false }));
-    ball.position.copy(path.from);
-    RC.core.scene.add(ball);
-    shell = { mesh: ball, from: path.from, to: path.to, t: 0,
-      time: path.from.distanceTo(path.to) / SHELL };
+    var gun = muzzle();
+    shell = RC.tankShells.fire(gun.from, gun.dir, tank.group, true);
     wait = RELOAD;
     RC.audio.explosion(2, 0.5);
-    if (RC.police.report) RC.police.report('gunfire', { x: path.from.x, z: path.from.z });
+    if (RC.police.report) RC.police.report('gunfire', { x: gun.from.x, z: gun.from.z });
     return true;
   }
 
   function drop() {
     if (!shell) return;
-    RC.core.scene.remove(shell.mesh);
-    shell.mesh.geometry.dispose();
-    shell.mesh.material.dispose();
+    shell.remove();
     shell = null;
   }
 
   function fly(dt) {
-    if (!shell) return;
-    shell.t += dt;
-    shell.mesh.position.lerpVectors(shell.from, shell.to, Math.min(1, shell.t / shell.time));
-    if (shell.t < shell.time) return;
-    var at = shell.to;
-    drop();
-    RC.blast.detonate(at, { kind: 'rocket', source: tank.group });
+    if (shell && shell.fly(dt)) shell = null;
   }
 
   function controls(on) {
@@ -250,8 +221,13 @@ RC.tankDrive = (function () {
     ps.speed = tank.state.speed;
     RC.camera.update(dt, view());
     aim(dt);
-    var to = fall().to;
-    mark.position.copy(to);
+    /* a few times a second: it looks along the whole path */
+    looked -= dt;
+    if (looked <= 0) {
+      looked = LOOK;
+      var gun = muzzle();
+      mark.position.copy(RC.tankShells.path(gun.from, gun.dir, tank.group));
+    }
     mark.quaternion.copy(RC.camera.camera.quaternion);
     button.disabled = wait > 0;
   }
