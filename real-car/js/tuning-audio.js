@@ -1,7 +1,7 @@
 /* Real Car — tuning audio: what fitted parts do to the sound of the car.
  * A freer exhaust opens the engine note and adds a deep burble under it, a
  * freer intake adds a roar under load, and a turbo whistles as its boost
- * builds and lets it go with a hiss when the throttle is lifted or a gear
+ * spins and lets the pressure go with a hiss when the throttle is lifted or a gear
  * changed. A stock car sounds as before.
  *
  * RC.tuningAudio = { drive(voice, now), info() }
@@ -10,7 +10,7 @@
  *         engine }; engine stands in for RC.tuningEngine.state.
  *         The layers hang on that voice, so they fade, pause, mute and
  *         stop with it.
- * info    { exhaust, intake, whistle: Hz, boost: gain, releases } or null
+ * info    { exhaust, intake, whistle: Hz, boost: gain, rush: gain, releases } or null
  * The parts and the live boost are RC.tuningEngine.state. */
 window.RC = window.RC || {};
 RC.tuningAudio = (function () {
@@ -96,21 +96,27 @@ RC.tuningAudio = (function () {
 
     /* Nobody at the wheel, nothing spools. A bigger turbo whistles
        lower and louder. */
-    var boost = turbo && now.driving ? engine.boost : 0;
+    var spun = turbo && now.driving;
+    var boost = spun ? engine.boost : 0;
+    var rotor = !spun ? 0 : engine.rotor === undefined ? boost : engine.rotor;
+    var flow = !spun ? 0 : engine.flow !== undefined ? engine.flow :
+      RC.tuningEngine.airflow(now.rpm, now.load, boost);
     var stage = turbo ? +(/\d$/.exec(parts.stage || '') || [0])[0] : 0;
-    var pitch = 1700 - 150 * stage + (4600 - 500 * stage) * boost;
+    var pitch = 1700 - 150 * stage + (4600 - 500 * stage) * rotor;
     set(l.whistle.source.frequency, pitch, t, 0.08);
     set(l.rush.filter.frequency, pitch * 0.62, t, 0.08);
-    var loud = Math.pow(boost, 1.5) * (0.016 + 0.007 * stage) * now.fade;
+    var loud = (0.016 + 0.007 * stage) * rotor * (0.1 * rotor + 0.9 * boost) * now.fade;
+    var air = (0.09 + 0.03 * stage) * rotor * flow * now.fade;
     set(l.whistle.gain.gain, loud, t, 0.05);
-    set(l.rush.gain.gain, loud * 2.5, t, 0.05);
+    set(l.rush.gain.gain, air, t, 0.05);
 
     if (turbo && now.driving && seen) {
       var shifted = engine.shifts !== seen.shifts && engine.shift === 'up';
-      if ((shifted || engine.releases !== seen.releases) && seen.boost > 0.3) release(v, now, seen.boost);
+      var stored = engine.valve === undefined ? seen.boost : engine.valve;
+      if ((shifted || engine.releases !== seen.releases) && stored > 0.3) release(v, now, stored);
     }
     seen = engine ? { shifts: engine.shifts, releases: engine.releases, boost: boost } : null;
-    last = { exhaust: exhaust, intake: intake, whistle: pitch, boost: loud, releases: releases };
+    last = { exhaust: exhaust, intake: intake, whistle: pitch, boost: loud, rush: air, releases: releases };
   }
 
   return { drive: drive, info: function () { return last; } };

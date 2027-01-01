@@ -241,7 +241,10 @@ RC.worldParts.placement = function (W) {
     }
     W.root.add(obj);
     if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
-    if (isBuilding) RC.sceneryQuality.add(obj, false);
+    if (isBuilding) {
+      RC.sceneryQuality.add(obj, false);
+      RC.blockBatches.add(obj);
+    }
     if (p.model === 'nature.tree') RC.sceneryQuality.add(obj, true);
     if (p.model === 'buildings.home') {
       /* the front path ends at the door, not at the middle of the house */
@@ -249,6 +252,7 @@ RC.worldParts.placement = function (W) {
         door: obj.userData.plan.front.x });
     }
     RC.buildingPlacements.register(p, obj);
+    if (obj.userData.outbuilding) RC.models.outbuildings.place(W.root, obj.userData.outbuilding, obj);
   }
 
   function each(jobs, list, fn) {
@@ -314,7 +318,10 @@ RC.worldParts.placement = function (W) {
       RC.gardenPools.sites.forEach(function (s) { keep.push(s.rect); });
     }
     function gardens() {
-      RC.models.houseGardens.build(homes, keep, fences).forEach(function (g) { W.root.add(g); });
+      RC.models.houseGardens.build(homes, keep, fences).forEach(function (g) {
+        W.root.add(g);
+        g.userData.sheds.forEach(function (s) { RC.models.outbuildings.place(W.root, s); });
+      });
     }
     return [list, pools, gardens];
   }
