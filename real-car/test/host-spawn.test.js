@@ -74,3 +74,19 @@ test('a friend cannot make one, and takes the host\'s exactly once', () => {
   host.on.join(2);
   assert.deepStrictEqual(host.sent.map(m => m[1][0]), [t.id + 1]);
 });
+
+test('indoors the house round him is not in the way, and he stays upstairs', () => {
+  const g = game(null);
+  g.solids.push({ x: 0, z: 0, cos: 1, sin: 0, hx: 5, hz: 4 });
+  let storey = 1;
+  g.RC.homes = { active: {}, aside(tryStep) { const was = storey; tryStep(); storey = was; } };
+  g.RC.player.walk = () => { storey = 0; };    /* as a tried step may */
+  assert.ok(g.spawn().ok);
+  assert.strictEqual(storey, 1);
+});
+
+test('not from the air', () => {
+  const g = game(null);
+  g.RC.flight = { active: () => true };
+  assert.match(g.spawn().reason, /aircraft/);
+});

@@ -726,6 +726,14 @@ RC.homes = (function () {
     }
   }
 
+  /* runs `tryStep` and leaves him in the room and on the storey he was */
+  function aside(tryStep) {
+    var saved = [active, walking, flight, storey, climbZ];
+    try { tryStep(); } finally {
+      active = saved[0]; walking = saved[1]; flight = saved[2]; storey = saved[3]; climbZ = saved[4];
+    }
+  }
+
   function floorAt(x, z) {
     if (active) {
       if (upstairs(active)) {
@@ -887,7 +895,7 @@ RC.homes = (function () {
   return {
     /* does move() look after this house, or is it just a solid ruin? */
     open: function (shell) { return list.some(function (h) { return h.shell === shell && !shut(h); }); },
-    remoteStep: remoteStep,
+    remoteStep: remoteStep, aside: aside,
     add: add, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
     data: data, height: height, ceiling: ceiling, stairView: stairView, stairAt: stairAt,
     upstairs: function () { return !!active && upstairs(active); },

@@ -88,6 +88,13 @@ RC.hostSpawn = (function () {
     });
   }
 
+  function inBuilding(p) {
+    return !!(RC.homes && RC.homes.active ||
+      RC.hospitalFloors && RC.hospitalFloors.active ||
+      RC.hospital && RC.hospital.inLobby(p) ||
+      RC.armyBunker && RC.armyBunker.inside(p));
+  }
+
   function near(x, z, p, reach) { return !!p && Math.hypot(p.x - x, p.z - z) < reach; }
 
   /* inside a car's footprint, whatever way it stands */
@@ -116,20 +123,29 @@ RC.hostSpawn = (function () {
   /* Level enough and nothing in the way, all the way from him: no walls,
      parked cars, drops or steps he could not take. */
   function clear(from, x, z) {
-    var to = { x: x, z: z };
-    RC.player.walk({ x: from.x, z: from.z }, to);
+    var to = { x: x, z: z }, homes = RC.homes;
+    function walk() { RC.player.walk({ x: from.x, z: from.z }, to); }
+    /* a tried step must not move him to another room or storey */
+    if (homes && homes.aside) homes.aside(walk); else walk();
     if (Math.hypot(to.x - x, to.z - z) > 0.05) return null;
     var base = RC.player.floor(from.x, from.z), last = base;
+    /* in a building its outline is all round him: the walk above has
+       kept to its walls and furniture */
+    var indoors = inBuilding(from);
+    var wards = RC.hospitalFloors && RC.hospitalFloors.active && RC.hospitalFloors;
     var length = Math.hypot(x - from.x, z - from.z), n = Math.ceil(length / 0.25);
     for (var i = 1; i <= n; i++) {
       var px = from.x + (x - from.x) * i / n, pz = from.z + (z - from.z) * i / n;
       var y = RC.player.floor(px, pz);
       if (Math.abs(y - last) > 0.3 || Math.abs(y - base) > 0.6) return null;
       last = y;
+      /* the walk does not try the hospital's upper walls for us */
+      if (wards && wards.group && wards.stand(px - wards.group.position.x,
+          pz - wards.group.position.z, y) === null) return null;
       /* not the first step: he may stand right against something */
-      if (length * i / n > 0.6 && inSolid(px, pz, 0.1)) return null;
+      if (!indoors && length * i / n > 0.6 && inSolid(px, pz, 0.1)) return null;
     }
-    if (inSolid(x, z, 0.4) || occupied(x, z)) return null;
+    if (!indoors && inSolid(x, z, 0.4) || occupied(x, z)) return null;
     return { x: x, y: last, z: z };
   }
 
@@ -177,6 +193,7 @@ RC.hostSpawn = (function () {
     if (role() === 'guest') return no('Only the LAN host can spawn things.');
     if (!registry[key]) return no('No such thing.');
     if (!RC.player.state.pos || RC.player.down) return no('Not while he is down.');
+    if (RC.flight && RC.flight.active()) return no('Get out of the aircraft first.');
     if (things.length >= MOST) return no('Too much lying about. Pick some up first.');
     var at = place();
     if (!at) return no('No room in front of you. Turn or step back.');
