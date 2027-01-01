@@ -12,3 +12,15 @@ test('three.js does not wait for a shader when it is handed over', () => {
   assert.ok(three.includes('return i.currentProgram=h,i.uniformsList=null,h}'));
   assert.strictEqual(three.split('_.uniformsList||(_.uniformsList=').length - 1, 2);
 });
+
+test('a card opened while the town loads does not lie over the game', () => {
+  const app = fs.readFileSync(__dirname + '/../js/app.js', 'utf8');
+  const whenBuilt = app.match(/function whenBuilt\([\s\S]*?\n  }\n/)[0];
+  const done = [];
+  const card = (id) => ({ offsetParent: {}, click: () => done.push(id) });
+  const document = { getElementById: card };
+  const run = new Function('document', 'start', 'var waiting = null; var shadersBuilt = () => false;' +
+    whenBuilt + 'whenBuilt({ textContent: "New game" }, start); waiting();');
+  run(document, () => done.push('start'));
+  assert.deepStrictEqual(done, ['btn-controls-back', 'btn-credits-back', 'start']);
+});

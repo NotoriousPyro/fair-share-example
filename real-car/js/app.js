@@ -323,6 +323,11 @@ RC.app = (function () {
     button.textContent = 'Loading\u2026';
     waiting = function () {
       button.textContent = label;
+      /* a card he opened meanwhile would lie over the game */
+      ['btn-controls-back', 'btn-credits-back'].forEach(function (id) {
+        var back = document.getElementById(id);
+        if (back && back.offsetParent) back.click();
+      });
       start();
     };
   }
