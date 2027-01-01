@@ -7,11 +7,12 @@ const vm = require('node:vm');
 
 /* the host's end of a game, with the town around it made of stand-ins */
 function game() {
-  const on = {}, types = {}, sent = [], placed = {}, feet = {}, listen = {};
+  const on = {}, types = {}, sent = [], placed = {}, rode = {}, feet = {}, listen = {};
   const vec = (x = 0, y = 0, z = 0) => ({ x, y, z, set(a, b, c) { this.x = a; this.y = b; this.z = c; return this; },
     clone() { return vec(this.x, this.y, this.z); }, copy(o) { return this.set(o.x, o.y, o.z); } });
   const mesh = () => ({ name: 'traffic-sedan', userData: {}, position: vec(), rotation: { y: 0 } });
   let time = 0, mode = 'foot', dead = null;
+  const charred = [];
   const player = { state: { get mode() { return mode; }, pos: vec(), heading: 0, car: null },
     ride() { mode = 'passenger'; }, unride(at) { mode = 'foot'; this.state.pos.x = at.x; this.state.pos.z = at.z; },
     stopAtWalls() {}, touch: () => false };
@@ -19,12 +20,12 @@ function game() {
     lan: { role: 'host', id: 1, on: (t, f) => { on[t] = f; }, define: (t, s) => { types[t] = s; },
       send: (t, d, to) => sent.push([t, JSON.parse(JSON.stringify(d)), to]) },
     player,
-    lanMotion: { player: id => feet[id], ride() {}, place: (id, x, z) => { placed[id] = { x, z }; } },
+    lanMotion: { player: id => feet[id], ride: (id, x, z) => { rode[id] = { x, z }; }, place: (id, x, z) => { placed[id] = { x, z }; } },
     car: { mesh: mesh(), state: { pos: vec(), heading: 0 }, addDynamicStatic() {}, removeDynamicStatic() {}, reset() {} },
     core: { scene: { add() {}, remove() {} } },
     traffic: { vehicles: [], build: mesh, removeVehicle() {} },
     camera: { setMode() {}, snap() {}, update() {} },
-    carFirefx: { explode: () => ({ group: {} }), remove() {} },
+    carFirefx: { explode: () => ({ group: {} }), burnt: m => { charred.push(m); return { group: {} }; }, remove() {} },
     audio: { explosion() {} },
     hud: { flash() {} },
     lanNames: { of: id => 'Player ' + id },
@@ -39,7 +40,7 @@ function game() {
   RC.lanVehicles = context.window.RC.lanVehicles;
   RC.lanVehicles.init();
   const car = (x, driven = 1) => [0, 0, x * 100, 0, 0, 0, driven, 0, x * 100 + 160, 0, 0, 0, 0];
-  return { RC, on, types, sent, placed, feet, listen, car, player,
+  return { RC, charred, on, types, sent, placed, rode, feet, listen, car, player,
     drive(from, x, driven) { time += 100; on.car(car(x, driven), from); },
     last: type => sent.filter(m => m[0] === type).pop(), dead: () => dead };
 }
@@ -79,6 +80,7 @@ test('a car that blows up kills who sits in it, once', () => {
   g.on.boom(3, 3);                                    /* not their car */
   assert.strictEqual(g.dead(), null);
   g.on.boom(2, 2);
+  assert.strictEqual(g.charred.length, 1, 'the copy here is left a wreck');
   assert.ok(g.dead());
   assert.strictEqual(g.sent.filter(m => m[0] === 'boom').length, 1);
   assert.deepStrictEqual(g.last('seats')[1], []);
@@ -112,4 +114,73 @@ test('a passenger is offered nothing that only a driver or walker can do', () =>
   assert.strictEqual(context.RC.launcherGuide.hint({ ...near, passenger: true }), '');
   assert.match(read('css/style.css'), /body\.passenger :is\([^)]*#btn-gas/);
   assert.match(read('js/hud.js'), /toggle\('passenger'/);
+});
+
+test('those aboard travel with the car and get out beside it when the driver leaves first', () => {
+  const g = game();
+  g.feet[2] = { x: 10, z: 0 };
+  g.feet[3] = { x: 11, z: 0 };
+  g.drive(2, 10);
+  g.on.ride([2, 1100, 0], 3);
+  g.drive(2, 14);
+  assert.deepStrictEqual(g.rode[3], { x: 14, z: 0 });
+  g.drive(2, 14, 0);
+  assert.ok(g.placed[3] && Math.hypot(g.placed[3].x - 14, g.placed[3].z) < 2.5, JSON.stringify(g.placed[3]));
+});
+
+test('a full car says so', () => {
+  const g = game();
+  g.drive(2, 0);
+  for (const id of [3, 4]) { g.feet[id] = { x: 1, z: 0 }; g.on.ride([2, 100, 0], id); }
+  g.player.state.pos.x = 1;
+  g.RC.lanVehicles.reach(g.player.state.pos).run();
+  g.RC.lanVehicles.leave();
+  g.feet[5] = { x: 1, z: 0 };
+  g.on.ride([2, 100, 0], 5);
+  g.player.state.pos.x = 1;
+  assert.strictEqual(g.RC.lanVehicles.reach(g.player.state.pos).text, 'Full');
+});
+
+test('a guest who got out is not seated again by older news', () => {
+  const g = game();
+  g.RC.lan.role = 'guest';
+  g.RC.lan.id = 3;
+  g.on.drive([2].concat(g.car(0)), 1);
+  g.on.seats([[3, 2, 1]], 1);
+  assert.strictEqual(g.player.state.mode, 'passenger');
+  g.RC.lanVehicles.leave();
+  g.on.seats([[3, 2, 1]], 1);
+  assert.strictEqual(g.player.state.mode, 'foot');
+});
+
+test('a guest put out by the driver leaving can ride again', () => {
+  const g = game();
+  g.RC.lan.role = 'guest';
+  g.RC.lan.id = 3;
+  g.on.drive([2].concat(g.car(0)), 1);
+  g.on.seats([[3, 2, 1]], 1);
+  g.on.seats([], 1);                                  /* the driver got out */
+  assert.strictEqual(g.player.state.mode, 'foot');
+  g.on.seats([[3, 2, 1]], 1);                         /* they ask again */
+  assert.strictEqual(g.player.state.mode, 'passenger');
+});
+
+test('a friend who joins after the blast is told of the wreck, without the blast', () => {
+  const g = game();
+  g.feet[2] = { x: 0, z: 0 };
+  g.drive(2, 0);
+  g.on.boom(2, 2);
+  g.on.join(3);
+  assert.deepStrictEqual(g.last('wreck'), ['wreck', 2, 3]);
+  g.drive(2, 0);                                      /* they drive again */
+  g.sent.length = 0;
+  g.on.join(4);
+  assert.strictEqual(g.last('wreck'), undefined);
+
+  const late = game();
+  late.RC.lan.role = 'guest';
+  late.RC.lan.id = 3;
+  late.on.drive([2].concat(late.car(0, 0)), 1);
+  late.on.wreck(2, 1);
+  assert.strictEqual(late.charred.length, 1);
 });

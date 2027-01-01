@@ -45,7 +45,7 @@ function start() {
   player.pos.set(0, 0, 0);
   heavy = 'launcher';
   return {
-    weapons: RC.weapons, cheats: RC.cheats, blasts,
+    weapons: RC.weapons, cheats: RC.cheats, blasts, scene,
     state(s) { app = s; },
     wait() { for (let i = 0; i < 40; i++) RC.weapons.update(0.1); }
   };
@@ -100,4 +100,15 @@ test('grant fills the actual pistol and heavy inventory', () => {
   assert.strictEqual(g.weapons.ammoState().mag, 12);
   assert.strictEqual(g.weapons.ammoState().reserve, 60);
   for (const kind of ['launcher', 'grenade', 'tnt']) assert.ok(g.weapons.carried(kind) > 0);
+});
+
+test('a friend\'s explosion takes their copy in the air, however far behind it is', () => {
+  const g = start(), before = g.scene.children.length;
+  g.weapons.ghostThrow('grenade', { x: 0, y: 2, z: 0 }, { x: 0, y: 3, z: -15 }, 2);
+  g.weapons.ghostGone('grenade', 3);
+  assert.strictEqual(g.scene.children.length, before + 1, 'not another friend\'s');
+  g.weapons.ghostGone('grenade', 2);            /* it went off far from the copy */
+  assert.strictEqual(g.scene.children.length, before);
+  g.wait();
+  assert.deepStrictEqual(g.blasts, [], 'a copy harms nothing');
 });

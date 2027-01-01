@@ -11,7 +11,7 @@ let carried = 0;
 const RC = global.RC = {
   core: { scene }, hud: { flash() {} }, combatInput: { heavy: 'warhead' },
   player: { state: { pos: new THREE.Vector3(1, 0, 2), heading: 0 }, touch: () => false },
-  armyBunker: { raiseAlarm() {}, vault: { x: 0, z: 0, reach: 1.6, warhead: prop, rest: new THREE.Vector3(), action: null } },
+  armyBunker: { raiseAlarm() {}, vault: { reach: 0.9, cradle: { x: 0, z: -2.1, hx: 0.8, hz: 1.5 }, warhead: prop, rest: new THREE.Vector3(), action: null } },
   police: { exceptional: event => stars.push(event) },
   blast: { detonate: (at, opts) => blasts.push([at.x, at.z, opts.kind, opts.owner]) },
   models: { heavyWeapons: { make: () => new THREE.Group() } },

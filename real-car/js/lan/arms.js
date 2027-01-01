@@ -4,6 +4,7 @@
  * what a shot harms is the host's to say (combat.js).
  *
  * RC.lanArms = { init(), update(dt), shot(gun, shots), show(a, seat, dt),
+ *                thrown(kind, from, speed),
  *                restore(a), dispose(a) }   a: a friend's figure (world.js) */
 window.RC = window.RC || {};
 RC.lanArms = (function () {
@@ -68,11 +69,29 @@ RC.lanArms = (function () {
     RC.lan.send('shot', d);
   }
 
+  var THROWN = ['launcher', 'grenade', 'tnt'];
+
+  /* a rocket has left his launcher, or something his hand */
+  function thrown(kind, from, speed) {
+    var d = [THROWN.indexOf(kind)];
+    cm(d, from);
+    cm(d, speed);
+    RC.lan.send('throw', d);
+  }
+
   /* ---- what is seen of the others ---- */
+
+  function flies(d, seat) {
+    if (seat === RC.lan.id) return;
+    var a = RC.lanWorld.avatar(seat);
+    if (a) figure(a, seat).threwAt = clock;
+    RC.weapons.ghostThrow(THROWN[d[0]], { x: d[1] / 100, y: d[2] / 100, z: d[3] / 100 },
+      { x: d[4] / 100, y: d[5] / 100, z: d[6] / 100 }, seat);
+  }
 
   function figure(a, seat) {
     var f = a.arms || (a.arms = { seat: seat, props: {}, gun: null, base: null, blend: 0,
-      shotAt: -1e9 });
+      shotAt: -1e9, threwAt: -1e9 });
     figures[seat] = a;
     return f;
   }
@@ -106,11 +125,12 @@ RC.lanArms = (function () {
   function pose(a, dt) {
     var f = a.arms, s = states[f.seat];
     if (!s || s[0] < 0) return;
-    var id = GUNS[s[0]], age = clock - f.shotAt, raised = !!s[1] || age < 0.5;
+    var id = GUNS[s[0]], age = clock - f.shotAt, raised = !!s[1] || age < 0.5 || clock - f.threwAt < 0.5;
     var gun = f.gun = prop(a, id);
     f.base = BONES.map(function (name) { return a.rig[name].quaternion.clone(); });
     f.blend = Math.max(0, Math.min(1, f.blend + (raised ? 5 : -4) * dt));
-    gun.visible = true;
+    /* what he has thrown has left the hand for a moment */
+    gun.visible = !(s[0] > BULLETS && clock - f.threwAt < 0.5);
     var aim = new THREE.Quaternion().setFromEuler(new THREE.Euler(s[3] / 1000, s[2] / 1000, 0, 'YXZ'));
     var kick = Math.max(0, 1 - Math.abs(age - 0.05) / 0.12);
     if (id === 'pistol') {
@@ -238,9 +258,15 @@ RC.lanArms = (function () {
     } });
     lan.on('arms', function (d, from) { states[from] = d; });
     lan.on('shot', seen);
+    lan.define('throw', { relay: true, valid: function (d) {
+      return whole(d) && d.length === 7 && d[0] >= 0 && d[0] < THROWN.length &&
+        Math.hypot(d[4], d[5], d[6]) <= 6000 ? d : null;
+    } });
+    lan.on('throw', flies);
     lan.on('leave', function (seat) { delete states[seat]; });
     lan.on('end', function () { states = {}; said = ''; saidAt = -1e9; });
   }
 
-  return { init: init, update: update, shot: shot, show: show, restore: restore, dispose: dispose };
+  return { init: init, update: update, shot: shot, thrown: thrown, show: show, restore: restore,
+    dispose: dispose };
 })();

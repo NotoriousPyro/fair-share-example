@@ -69,12 +69,14 @@ RC.lanVehicles = (function () {
   var TYPES = ['sedan', 'van', 'ambulance', 'firetruck', 'cruiser', 'own', 'motorbike'];
   var PERIOD = 0.1, FASTEST = 90, SLACK = 6, REACH = 3.6, DOOR = 8;
 
-  var cars = {};            /* by driver: another player's { row, mesh, at, speed, burnt } */
+  var cars = {};            /* by driver: another player's { row, mesh, at, speed, burst, burnt } */
   var said = {};            /* host: by driver, the last row it accepted and when */
   var riding = null;        /* the driver whose car I sit in */
   var riders = [];          /* [rider, driver, seat] as the host has them */
   var seats = null;         /* host: the registry */
   var mine = null, boomed = false, elapsed = 0;
+  var mySeat = 0, leaving = false;   /* my seat; out, the host not yet told */
+  var QUIET = 500;          /* ms without word of a car: it counts as standing */
 
   function lan() { return RC.lan; }
   function host() { return lan().role === 'host'; }
@@ -105,7 +107,9 @@ RC.lanVehicles = (function () {
     delete cars[driver];
     RC.car.removeDynamicStatic(c.mesh);
     RC.core.scene.remove(c.mesh);
+    /* the wreck first: it gives the copy its own paint back to be freed */
     if (c.burnt) RC.carFirefx.remove(c.burnt);
+    if (c.burst) RC.carFirefx.remove(c.burst);
   }
 
   function show(driver, r) {
@@ -136,6 +140,7 @@ RC.lanVehicles = (function () {
   }
 
   function glide(c, dt) {
+    if (performance.now() - c.at > QUIET) c.speed = 0;
     var m = c.mesh, r = c.row, k = Math.min(1, dt * 12);
     var x = r[2] / 100, z = r[4] / 100;
     if (Math.hypot(x - m.position.x, z - m.position.z) > 8) k = 1;
@@ -157,6 +162,12 @@ RC.lanVehicles = (function () {
   function empty(driver) {
     seats.remove(driver);
     var before = riders.length;
+    var from = said[driver] && said[driver].row;
+    riders.forEach(function (r) {
+      if (r[1] !== driver || r[0] === 1 || !from) return;
+      var h = from[5] / 1000, at = doorOf(from[2] / 100, from[4] / 100, h, r[2]);
+      RC.lanMotion.place(r[0], at.x, at.z, h);
+    });
     riders = riders.filter(function (r) { return r[1] !== driver; });
     if (riders.length !== before) publishSeats();
   }
@@ -187,6 +198,10 @@ RC.lanVehicles = (function () {
         }
       }
       if (driver !== 1) RC.lanMotion.ride(driver, x, z, r[5] / 1000);
+      /* the town goes along with those aboard, too */
+      riders.forEach(function (rider) {
+        if (rider[1] === driver && rider[0] !== 1) RC.lanMotion.ride(rider[0], x, z, r[5] / 1000);
+      });
       if (!old || !old.row[6]) {
         var at = new THREE.Vector3(x, r[3] / 100, z);
         said[driver].seatAt = at;
@@ -216,7 +231,13 @@ RC.lanVehicles = (function () {
   function ask(id, driver, fx, fz) {
     var had = seats.seat(id);
     if (!driver) {
-      if (!had || had.seat === 0) return;
+      /* already out, his driver having left first: where he says, if near */
+      if (!had) {
+        var w0 = id !== 1 && footOf(id);
+        if (w0 && Math.hypot(fx - w0.x, fz - w0.z) <= DOOR) RC.lanMotion.place(id, fx, fz, w0.h);
+        return;
+      }
+      if (had.seat === 0) return;
       var from = said[had.id].row;
       seats.release(id);
       riders = riders.filter(function (r) { return r[0] !== id; });
@@ -240,9 +261,11 @@ RC.lanVehicles = (function () {
   function applySeats(list) {
     riders = list;
     var me = seatOf(lan().id);
-    if (me && riding === null) {
+    if (!me) leaving = false;
+    if (me && riding === null && !leaving) {
       if (RC.player.state.mode !== 'foot' || !cars[me[1]]) return request(0);
       riding = me[1];
+      mySeat = me[2];
       /* or the camera takes his car for a thing in its way (camera.js) */
       cars[riding].mesh.userData.ownPlayer = true;
       RC.player.ride();
@@ -258,11 +281,18 @@ RC.lanVehicles = (function () {
     return { pos: c.mesh.position, heading: c.mesh.rotation.y, speed: c.speed };
   }
 
-  /* beside the car, on the kerb side when the other is walled off */
-  function beside(mesh) {
+  /* outside the door of a seat: 1 front right, 2 rear left, 3 rear right */
+  function doorOf(x, z, h, seat, other) {
+    var side = (seat === 2 ? -1.7 : 1.7) * (other ? -1 : 1), back = seat === 1 ? -0.1 : 0.9;
+    return { x: x + Math.cos(h) * side + Math.sin(h) * back,
+      z: z - Math.sin(h) * side + Math.cos(h) * back };
+  }
+
+  /* by his own door, or across the car when a wall is there */
+  function beside(mesh, seat) {
     var h = mesh.rotation.y, at = mesh.position, best = null;
-    [1, -1].forEach(function (side) {
-      var spot = { x: at.x + Math.cos(h) * 1.7 * side, z: at.z - Math.sin(h) * 1.7 * side };
+    [false, true].forEach(function (other) {
+      var spot = doorOf(at.x, at.z, h, seat, other);
       var want = { x: spot.x, z: spot.z };
       RC.player.stopAtWalls({ x: at.x, z: at.z }, want);
       want.off = Math.hypot(want.x - spot.x, want.z - spot.z);
@@ -275,7 +305,9 @@ RC.lanVehicles = (function () {
     var c = cars[riding];
     riding = null;
     if (c) c.mesh.userData.ownPlayer = false;
-    var at = c ? beside(c.mesh) : RC.player.state.pos;
+    var at = c ? beside(c.mesh, mySeat) : RC.player.state.pos;
+    /* not when the host has put him out already */
+    leaving = !!seatOf(lan().id);
     RC.player.unride(at, c ? c.mesh.rotation.y : RC.player.state.heading);
     request(0);
   }
@@ -293,19 +325,29 @@ RC.lanVehicles = (function () {
       var c = cars[id], driver = Number(id);
       if (!c.row[6] || c.speed > 2 || c.burnt || TYPES[c.row[0]] === 'motorbike') continue;
       if (Math.hypot(pos.x - c.mesh.position.x, pos.z - c.mesh.position.z) > REACH) continue;
-      if (riders.filter(function (r) { return r[1] === driver; }).length >= 3) continue;
+      if (riders.filter(function (r) { return r[1] === driver; }).length >= 3) {
+        return { text: 'Full', run: function () { RC.hud.flash('That car is full'); } };
+      }
       return { text: 'Ride', run: request.bind(null, driver) };
     }
     return null;
   }
 
   function leave() {
-    if (riding === null || cars[riding].speed > 2) return false;
+    if (riding === null || cars[riding] && cars[riding].speed > 2) return false;
     stepOut();
     return true;
   }
 
   /* ---- a car blown up ---- */
+
+  /* charred and smoking, as its owner sees it (car.js) */
+  function char(c) {
+    c.burnt = RC.carFirefx.burnt(c.mesh);
+    if (c.burnt) RC.core.scene.add(c.burnt.group);
+    c.row = c.row.slice();
+    c.row[6] = 0;
+  }
 
   function explode(driver) {
     var c = cars[driver];
@@ -314,15 +356,16 @@ RC.lanVehicles = (function () {
     if (rode) stepOut();
     if (c && !c.burnt) {
       var burst = RC.carFirefx.explode(c.mesh);
-      if (burst && burst.group) { RC.core.scene.add(burst.group); c.burnt = burst; }
-      c.row = c.row.slice();
-      c.row[6] = 0;
+      if (burst && burst.group) { RC.core.scene.add(burst.group); c.burst = burst; }
+      char(c);
       RC.audio.explosion(Math.hypot(at.x - RC.player.state.pos.x, at.z - RC.player.state.pos.z));
     }
     if (rode) RC.app.die(at || RC.player.state.pos);
   }
 
   function destroyed(driver) {
+    /* for a friend who joins later */
+    if (said[driver]) said[driver].burnt = true;
     lan().send('boom', driver);
     /* the blast first: whoever still sits there dies of it */
     if (driver !== 1) explode(driver);
@@ -382,7 +425,7 @@ RC.lanVehicles = (function () {
       riding = null;
       RC.player.unride(RC.player.state.pos, RC.player.state.heading);
     }
-    said = {}; riders = []; mine = null; boomed = false;
+    said = {}; riders = []; mine = null; boomed = false; leaving = false;
     seats = RC.lanVehicleSeats();
   }
 
@@ -436,10 +479,21 @@ RC.lanVehicles = (function () {
     return c && c.row[6] ? c.mesh : null;
   }
 
+  /* where another player sits, to draw him there: { mesh, seat }, 0 the wheel */
+  function sitting(id) {
+    var r = seatOf(id), driver = r ? r[1] : id;
+    var c = cars[driver], ps = RC.player.state;
+    var mesh = driver === lan().id ? ps.mode === 'driving' && ps.car && (ps.car.mesh || RC.car.mesh) :
+      c && c.row[6] && TYPES[c.row[0]] !== 'motorbike' && c.mesh;
+    return mesh ? { mesh: mesh, seat: r ? r[2] : 0 } : null;
+  }
+
   function init() {
     var net = lan();
     seats = RC.lanVehicleSeats();
     net.define('car', { valid: validRow });
+    net.define('horn', { relay: true, valid: function (d) { return whole(d, 2) ? d : null; } });
+    net.on('horn', function (d) { RC.audio.farHorn(d[0] / 10, d[1] / 10); });
     net.define('drive', { valid: function (d) {
       return Array.isArray(d) && player(d[0]) && validRow(d.slice(1)) ? d : null;
     } });
@@ -464,6 +518,12 @@ RC.lanVehicles = (function () {
     });
     net.on('ride', function (d, from) { if (host()) ask(from, d[0], d[1] / 100, d[2] / 100); });
     net.on('seats', function (list, from) { if (!host() && from === 1) applySeats(list); });
+    /* it blew up before this friend came: the wreck, without the blast */
+    net.define('wreck', { valid: function (d) { return player(d) ? d : null; } });
+    net.on('wreck', function (driver, from) {
+      var c = cars[driver];
+      if (!host() && from === 1 && c && !c.burnt) char(c);
+    });
     net.on('boom', function (driver, from) {
       if (host()) {
         /* a guest speaks of his own car only */
@@ -476,6 +536,7 @@ RC.lanVehicles = (function () {
         /* a motorbike somebody got off is told by bikes.js, where it stands now */
         if (TYPES[row[0]] === 'motorbike' && !row[6]) return;
         net.send('drive', [Number(driver)].concat(said[driver].row), id);
+        if (said[driver].burnt) net.send('wreck', Number(driver), id);
       });
       net.send('seats', riders, id);
     });
@@ -483,9 +544,9 @@ RC.lanVehicles = (function () {
     net.on('end', clear);
     net.on('leave', function (id) {
       drop(id);
-      delete said[id];
-      if (!host()) return;
+      if (!host()) { delete said[id]; return; }
       empty(id);
+      delete said[id];
       if (seats.release(id)) {
         riders = riders.filter(function (r) { return r[0] !== id; });
         publishSeats();
@@ -502,7 +563,7 @@ RC.lanVehicles = (function () {
   }
 
   return { init: init, update: update, park: park, reach: reach, leave: leave,
-    occupied: occupied, carOf: carOf, meshOf: meshOf, meshes: meshes,
+    occupied: occupied, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
     bikes: bikes, forget: drop,
     get riding() { return riding; },
     /* what the dials and the map show a passenger */

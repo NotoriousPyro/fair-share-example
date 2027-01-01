@@ -97,6 +97,10 @@ RC.lanWorld = (function () {
     var a = avatars[id];
     if (!a) return;
     delete avatars[id];
+    dispose(a);
+  }
+
+  function dispose(a) {
     RC.lanArms.dispose(a);
     a.restore();
     RC.core.scene.remove(a.root);
@@ -136,9 +140,44 @@ RC.lanWorld = (function () {
     } else if (a.fall) stand(a, p.h);
   }
 
-  function show(a, dt) {
+  /* behind the wheel or in a passenger's seat, as the car stands */
+  function seat(a, at) {
+    var mesh = at.mesh;
+    if (a.in !== mesh) {
+      var door = RC.models.vehicleAccess.get(mesh, -1);
+      a.wheel = door ? door.seat.clone() : new THREE.Vector3(-0.4, 0.6, -0.1);
+      a.in = mesh;
+    }
+    mesh.updateMatrixWorld();
+    a.root.position.set(at.seat % 2 ? -a.wheel.x : a.wheel.x, a.wheel.y - 0.91,
+      a.wheel.z + (at.seat > 1 ? 0.85 : 0.09)).applyMatrix4(mesh.matrixWorld);
+    mesh.getWorldQuaternion(a.root.quaternion);
+    limbs(a.rig, 1.88, -0.8, 0.85, 1.05);
+    a.root.visible = true;
+    a.label.visible = a.shadow.visible = false;
+  }
+
+  function limbs(rig, leg, knee, arm, elbow) {
+    ['L', 'R'].forEach(function (side) {
+      rig['leg' + side].rotation.set(leg, 0, 0);
+      rig['knee' + side].rotation.set(knee, 0, 0);
+      rig['arm' + side].rotation.set(arm, 0, 0);
+      rig['elbow' + side].rotation.set(elbow, 0, 0);
+    });
+  }
+
+  function show(a, dt, id) {
     var p = RC.lanMotion.sample(a.trail);
     a.mode = p.m;
+    var at = !p.m && RC.lanVehicles.sitting(id);
+    if (at) { RC.lanArms.restore(a); a.crouch.restore(); return seat(a, at); }
+    if (a.in) {
+      a.in = null;
+      limbs(a.rig, 0, 0, 0, 0);
+      a.root.rotation.set(0, p.h, 0);
+      a.root.position.set(p.x, p.y, p.z);
+      a.gait.rest();
+    }
     a.root.visible = a.label.visible = a.shadow.visible = p.m === 1;
     if (!p.m) return;
     RC.lanArms.restore(a);
@@ -172,6 +211,30 @@ RC.lanWorld = (function () {
     a.label.position.set(p.x, p.y + 2.05 - 0.5 * a.crouch.amount, p.z);
   }
 
+  /* Through the windows of a car with friends in it they are seen, and so is
+     he beside them, whom his own game otherwise leaves undrawn. */
+  var me = null;               /* his own figure, for a shared car */
+
+  function aboard() {
+    var cars = [], mine = null;
+    for (var id in avatars) if (avatars[id].in && cars.indexOf(avatars[id].in) < 0) cars.push(avatars[id].in);
+    var at = cars.length && RC.lanVehicles.sitting(RC.lan.id);
+    if (at && cars.indexOf(at.mesh) >= 0 && RC.camera.getMode() !== 'cockpit') mine = at;
+    if (mine) {
+      if (!me) me = self();
+      seat(me, mine);
+    } else if (me) me.root.visible = false;
+    if (RC.lanGlass) RC.lanGlass.update(cars);
+  }
+
+  /* seen only: no shot is stopped by it, and the camera looks past it */
+  function self() {
+    var a = make(RC.lan.id);
+    a.root.userData = { size: a.root.userData.size, ownPlayer: true };
+    a.root.traverse(function (o) { o.raycast = function () {}; });
+    return a;
+  }
+
   function update(dt) {
     if (!RC.lan.id) return;
     if (!localJacket && RC.player.body) localJacket = jacket(RC.player.body.rig.body, RC.lan.id);
@@ -182,7 +245,8 @@ RC.lanWorld = (function () {
     if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanAircraft.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
-    for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt);
+    for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt, Number(id));
+    aboard();
     if (state !== 'menu' && state !== 'intro') RC.lanBikes.update(dt);
   }
 
@@ -236,10 +300,14 @@ RC.lanWorld = (function () {
     RC.lanCombat.init();
     RC.lanBikes.init();
     RC.lanAircraft.init();
+    RC.lanBunker.init();
     RC.ammoCaches.init();
     lan.on('leave', remove);
     lan.on('end', function () {
       Object.keys(avatars).forEach(remove);
+      if (me) dispose(me);
+      me = null;
+      RC.lanGlass.update([]);
       if (localJacket) localJacket();
       localJacket = null;
     });

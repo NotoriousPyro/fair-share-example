@@ -586,9 +586,11 @@ RC.app = (function () {
   }
 
   function toggleCamera() {
-    /* Walking keeps the chase view. Flight handles its own camera. */
+    /* Walking keeps the chase view, and so does riding in another's car:
+       it has no inside, and the friends sit where the eye would be.
+       Flight handles its own camera. */
     var ps = RC.player && RC.player.state;
-    if (ps && ps.mode === 'foot') return;
+    if (ps && (ps.mode === 'foot' || ps.mode === 'passenger')) return;
     var next = RC.camera.getMode() === 'chase' ? 'cockpit' : 'chase';
     RC.camera.setMode(next);
     save.cameraMode = next;
