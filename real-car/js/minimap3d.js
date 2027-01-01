@@ -561,7 +561,7 @@ RC.minimap3d = (function () {
     });
     if (RC.homes) RC.homes.list.forEach(function (home) {
       /* the four family homes are places to drive to; street houses are not */
-      if (home.kind.indexOf('street:') === 0) return;
+      if (home.commercial || home.kind.indexOf('street:') === 0) return;
       /* nor are the ones that fill the town's empty plots */
       var lots = RC.cityLots && RC.cityLots.parcels;
       if (lots && lots.some(function (l) { return l.built && l.id === home.id; })) return;

@@ -271,6 +271,8 @@ RC.worldParts.placement = function (W) {
         if (RC.homes) RC.homes.add(p.x + ',' + p.z, p.variant, obj);
       } else if (p.model === 'buildings.house' && !p.poi && obj.userData.plan && RC.homes) {
         RC.homes.add(p.x + ',' + p.z, obj.userData.plan.kind, obj);
+      } else if (p.model === 'buildings.frontage' && RC.shopAccess) {
+        RC.shopAccess.register('shop ' + p.x + ',' + p.z, obj, obj.userData.premises);
       }
     }
     if (RC.outerSuburb && RC.models.outerSuburb) W.root.add(RC.models.outerSuburb.grounds(RC.outerSuburb));
