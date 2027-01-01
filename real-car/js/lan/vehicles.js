@@ -223,6 +223,7 @@ RC.lanVehicles = (function () {
     if (performance.now() - c.at > QUIET) c.speed = 0;
     var m = c.mesh, r = c.row, k = Math.min(1, dt * 12);
     var x = r[2] / 100, z = r[4] / 100;
+    if (RC.aircraftContact) RC.aircraftContact.unload(m);
     if (Math.hypot(x - m.position.x, z - m.position.z) > 8) k = 1;
     m.position.x += (x - m.position.x) * k;
     m.position.y += (r[3] / 100 - m.position.y) * k;
@@ -576,7 +577,9 @@ RC.lanVehicles = (function () {
   /* the cars somebody drives, mine too, for a friend's gun (combat.js) */
   function occupied() {
     var list = [], ps = RC.player.state;
-    for (var id in cars) if (cars[id].row[6]) list.push({ driver: Number(id), mesh: cars[id].mesh });
+    for (var id in cars) if (cars[id].row[6]) {
+      list.push({ driver: Number(id), mesh: cars[id].mesh, vx: cars[id].vx, vz: cars[id].vz });
+    }
     if (ps.mode === 'driving' && ps.car) list.push({ driver: lan().id, mesh: ps.car.mesh || RC.car.mesh });
     return list;
   }
