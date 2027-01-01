@@ -1751,6 +1751,9 @@ RC.traffic = (function () {
         }
       }
     }
+    /* every frame: beyond 45 m this only cancels a finished approach */
+    var junction = RC.trafficJunctions &&
+      RC.trafficJunctions.approach(v, distToNode, endNode, f, vehicles);
     if (distToNode < (merge ? 75 : 45)) {
       /* Only the ramp yields. Check the whole crossing and allow an
          approaching road vehicle time to reach it as we pull away. */
@@ -1777,7 +1780,8 @@ RC.traffic = (function () {
          it holds at the stop line like a red. Entering an occupied box is
          what locks junctions into circular waits. */
       var hold = yieldRamp || light !== 'green' || bodyPastLine ||
-        besideQueue(v, f) || !boxFreeForEntry(endNode, v);
+        besideQueue(v, f) || !boxFreeForEntry(endNode, v) ||
+        !!(junction && junction.hold);
       /* A responding ambulance or engine does not wait for green, but
          comes up to a red or yellow at a crawl it can stop from, and
          looks further for traffic coming across before it goes on. */
