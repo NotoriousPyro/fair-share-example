@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 const window = { RC: {} };
 const context = vm.createContext({ window, RC: window.RC });
-for (const name of ['data/map-graph', 'data/pois', 'traffic-trips']) {
+for (const name of ['data/map-graph', 'data/pois', 'traffic-parking', 'traffic-trips']) {
   vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
 }
 const RC = window.RC, { nodes, edges } = RC.data.graph;
