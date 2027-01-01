@@ -3,6 +3,7 @@
  * as many as the operator chose. A seat is free for the next one once left; g
  * numbers each connection, so nothing of the one before is taken for his. */
 'use strict';
+const permissions = require('./permissions.js');
 
 const CAPACITY = 32, MOST = 64;   /* players at once: unless told, and at all */
 const HELLO = 5000;           /* ms to say who one is */
@@ -12,7 +13,7 @@ const clean = text => typeof text !== 'string' ? '' :
     .slice(0, 24).join('').trim();
 
 /* events: join(player), leave(player), message(player, type, data, number) */
-function create(seed, events, log = () => {}, capacity = CAPACITY) {
+function create(seed, events, log = () => {}, capacity = CAPACITY, access = permissions.create()) {
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > MOST) {
     throw new Error('A city holds from 1 to ' + MOST + ' players, not ' + capacity);
   }
@@ -56,7 +57,7 @@ function create(seed, events, log = () => {}, capacity = CAPACITY) {
     return player;
   }
 
-  function connect(link) {
+  function connect(link, address = '') {
     /* no more half-open visitors than seats, twice over */
     if (waiting.size >= capacity * 2) return link.close();
     let player = null;
@@ -70,6 +71,11 @@ function create(seed, events, log = () => {}, capacity = CAPACITY) {
         if (m.t !== 'hello') return link.close();
         waiting.delete(link);
         clearTimeout(late);
+        const no = access.refuse(m.p, address);
+        if (no) {
+          link.send(JSON.stringify({ t: 'denied', why: no }));
+          return link.close();
+        }
         player = admit(link);
         if (!player) return;
         settle(player, m.d);
@@ -90,7 +96,19 @@ function create(seed, events, log = () => {}, capacity = CAPACITY) {
     };
   }
 
-  return { connect, send, broadcast, players, capacity };
+  /* the operator's: shows a player out */
+  function kick(player) {
+    player.link.send(JSON.stringify({ t: 'kicked' }));
+    player.link.close();
+  }
+
+  /* the operator's: lets this connection do what a host may, or no longer */
+  function own(player, on) {
+    player.owner = on;
+    player.link.send(JSON.stringify({ t: 'owner', d: on }));
+  }
+
+  return { connect, send, broadcast, kick, own, players, capacity, access };
 }
 
 module.exports = { create, clean, CAPACITY, MOST };

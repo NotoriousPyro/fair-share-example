@@ -5,6 +5,7 @@
 const crypto = require('node:crypto');
 
 const CLOCK = 2000;           /* ms between times of day */
+const LYING = 20, REACH = 4.3; /* as js/host-spawn.js: most at once, m to take one */
 
 const whole = (n, low, high) => Number.isInteger(n) && n >= low && n <= high;
 function door(d) {
@@ -14,7 +15,8 @@ function door(d) {
 
 function create(rules, now = Date.now) {
   const seed = crypto.randomBytes(4).readUInt32BE(0);
-  const born = now(), doors = new Map();
+  const born = now(), doors = new Map(), things = new Map();
+  let cheats = null, number = 0;
   const start = rules.data.pois.start;
   const heading = Math.atan2(-start.headingVector.x, -start.headingVector.z);
 
@@ -32,6 +34,8 @@ function create(rules, now = Date.now) {
   function welcome(session, player) {
     session.send(player, 'clock', time());
     doors.forEach(d => session.send(player, 'leaf', d));
+    things.forEach(t => session.send(player, 'spawn', t));
+    if (cheats) session.send(player, 'cheats', cheats);
   }
   const actions = {
     leaf(session, player, d) {
@@ -40,6 +44,28 @@ function create(rules, now = Date.now) {
       if (!doors.has(key) && doors.size >= 500) return;
       doors.set(key, d);
       session.broadcast('leaf', d, player);
+    },
+    /* the owner's switches, for everybody: invincible, endless ammo, all weapons */
+    cheats(session, player, d) {
+      if (!player.owner || !Array.isArray(d) || d.length !== 3 ||
+          !d.every(v => typeof v === 'boolean')) return;
+      cheats = [d[0], d[1], false];
+      session.broadcast('cheats', d, player);
+    },
+    spawnput(session, player, d) {
+      if (!player.owner || !Array.isArray(d) || d.length !== 4 || things.size >= LYING ||
+          !/^[a-z-]{1,24}$/.test(d[0]) ||
+          !d.slice(1).every(v => typeof v === 'number' && Math.abs(v) <= 1e5)) return;
+      const thing = [++number, ...d];
+      things.set(number, thing);
+      session.broadcast('spawn', thing);
+    },
+    /* whoever stands by it and asks first has it */
+    spawntake(session, player, n, at) {
+      const t = things.get(n);
+      if (!t || !at || Math.hypot(at.x - t[2], at.z - t[4]) > REACH) return;
+      things.delete(n);
+      session.broadcast('spawngone', [n, player.id]);
     }
   };
 

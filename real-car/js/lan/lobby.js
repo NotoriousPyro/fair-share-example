@@ -361,6 +361,9 @@ RC.lanLobby = (function () {
       message = playerName(id) + ' left.';
       draw();
     });
+    lan.on('owner', function () {
+      RC.hud.flash(lan.owner ? 'You own this server: cheats are in Pause, Settings' : 'You no longer own this server');
+    });
     lan.on('end', function (reason) { reset(reason === 'You left the game' ? '' : reason); });
 
     /* in the pause menu */

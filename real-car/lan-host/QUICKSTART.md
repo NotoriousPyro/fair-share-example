@@ -27,7 +27,11 @@ Pick the file for that computer:
   If a Mac blocks it: **System Settings**, **Privacy & Security**,
   **Open Anyway**.
 
-It shows an address like `http://192.168.1.20:8750/`. **Leave the window open**
+Its window first asks what to do: **press Enter** for the games described here.
+(Choose **2, Dedicated Server**, for one town that up to 64 players walk
+around together with nobody hosting: [README](README.md#dedicated-server).)
+
+It then shows an address like `http://192.168.1.20:8750/`. **Leave the window open**
 while you play.
 
 ## 2. Open the game (everybody)
