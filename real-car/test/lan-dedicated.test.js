@@ -48,7 +48,8 @@ function browser(port) {
   lan.on('clock', d => { seen.clock = d; });
   lan.on('leave', id => seen.leaves.push(id));
   lan.on('end', why => seen.ends.push(why));
-  lan.on('motion', d => { seen.rows = d; });
+  /* a picture has the near ones and, now and then, the far: as the game does */
+  lan.on('motion', d => { seen.rows = seen.rows.filter(r => !d.some(n => n[0] === r[0])).concat(d); });
   return { lan, seen, row: id => seen.rows.find(r => r[0] === id) };
 }
 
