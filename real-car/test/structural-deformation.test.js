@@ -1,0 +1,305 @@
+/* Connection-driven movement before and during structural failure. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const root = path.join(__dirname, '..');
+function context(names) {
+  const game = { console: { log() {}, warn() {}, error() {} }, performance };
+  game.window = game.self = game;
+  vm.createContext(game);
+  names.forEach(name => {
+    const source = fs.readFileSync(path.join(root, 'js', name + '.js'), 'utf8')
+      .replace('return { carve: carve,', 'return { frameOf: frameOf, carve: carve,');
+    vm.runInContext(source, game);
+  });
+  return game;
+}
+
+function pure() {
+  return context(['vendor/three.min', 'models/structural-deformation', 'models/roof-debris']);
+}
+
+function frame(count) {
+  const { THREE } = pureGame;
+  const f = { storeys: 2, storey: 3, bays: [], grid: {}, walls: [], sag: Array(count).fill(0),
+    body: new THREE.Group() };
+  const sides = [['x0', -1, 0], ['x1', 1, 0], ['z0', 0, -1], ['z1', 0, 1]];
+  for (let i = 0; i < count; i++) {
+    const bay = { i, j: 0, x0: i * 4, x1: i * 4 + 4, z0: 0, z1: 4,
+      top: 2, walls: {}, upper: [{}, {}], fallen: false };
+    for (let level = 0; level < 2; level++) for (const side of sides) {
+      const alongZ = side[1] !== 0, at = bay[side[0]];
+      const wall = { bay, level, side: side[0], nx: side[1], nz: side[2], taken: 0,
+        holds: 1000, stress: 0, section: 1, broken: false,
+        ax: alongZ ? at : bay.x0, az: alongZ ? bay.z0 : at,
+        bx: alongZ ? at : bay.x1, bz: alongZ ? bay.z1 : at };
+      if (level) bay.upper[level - 1][side[0]] = wall;
+      else bay.walls[side[0]] = wall;
+      f.walls.push(wall);
+    }
+    f.bays.push(bay);
+    f.grid[i + ',0'] = bay;
+  }
+  return f;
+}
+
+const pureGame = pure();
+const { THREE, RC } = pureGame;
+const deformation = RC.models.structuralDeformation;
+
+test('the field compresses and buckles damage but leaves an intact bay fixed', () => {
+  const f = frame(2), wall = f.bays[0].walls.x0;
+  wall.taken = 800;
+  wall.stress = 0.85;
+  wall.section = 0.55;
+  f.sag[0] = 0.75;
+  const out = new THREE.Vector3();
+  deformation.sample(f, f.sag, 6, 3, 2, out);
+  assert.ok(Math.abs(out.x - 6) < 1e-6 && Math.abs(out.y - 3) < 1e-6 && Math.abs(out.z - 2) < 1e-6,
+    'the far bay does not move: ' + out.toArray());
+  deformation.sample(f, f.sag, 0.1, 0.1, 2, out);
+  assert.ok(Math.abs(out.x - 0.1) < 1e-6 && Math.abs(out.y - 0.1) < 1e-6 && Math.abs(out.z - 2) < 1e-6,
+    'the foundation stays put');
+  deformation.sample(f, f.sag, 0.1, 3, 2, out);
+  assert.ok(out.y < 2.95, 'the loaded top compresses: ' + out.y);
+  deformation.sample(f, f.sag, 0.1, 1.5, 2, out);
+  assert.ok(Math.abs(out.x - 0.1) > 0.001, 'the pier bows sideways: ' + out.x);
+
+  const whole = frame(1), before = deformation.delayAt(whole, 2, 3, 2);
+  whole.bays[0].walls.x0.taken = 800;
+  whole.bays[0].walls.x0.stress = 0.85;
+  whole.sag[0] = 0.75;
+  assert.ok(deformation.delayAt(whole, 2, 3, 2) > before, 'a worn connection answers later');
+});
+
+test('the free end of a span drops more than its surviving connection', () => {
+  const f = frame(1), bay = f.bays[0], free = new THREE.Vector3(), held = new THREE.Vector3();
+  bay.walls.x0.broken = true;
+  f.sag[0] = 0.8;
+  deformation.sample(f, f.sag, bay.x0, 3, 2, free);
+  deformation.sample(f, f.sag, bay.x1, 3, 2, held);
+  assert.ok(free.y < held.y, 'the supported edge stays higher: free ' + free.y + ', held ' + held.y);
+});
+
+test('a release hinge is on a surviving connection and delays are not shared', () => {
+  const f = frame(1), bay = f.bays[0];
+  bay.walls.x0.broken = true;
+  f.sag[0] = 1;
+  const first = deformation.connection(f, bay, 0, new THREE.Vector3(2, 3, 2));
+  const second = deformation.connection(f, bay, 0, new THREE.Vector3(1, 3, 1));
+  assert.ok(Math.abs(first.point.x - bay.x1) < 1e-6, 'the hinge is on the live x1 wall');
+  assert.ok(Math.abs(first.axis.length() - 1) < 1e-6);
+  assert.ok(first.preTip > 0 && first.preSag > 0, 'it sags before letting go');
+  assert.notStrictEqual(first.delay, second.delay);
+});
+
+test('a fitted part gets the position, turn and stretch of the same field', () => {
+  const f = frame(1), wall = f.bays[0].walls.x0;
+  wall.taken = 800;
+  wall.stress = 0.85;
+  wall.section = 0.55;
+  f.sag[0] = 0.8;
+  const at = new THREE.Vector3(2, 3, 2), expected = new THREE.Vector3();
+  const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
+  deformation.sample(f, f.sag, at.x, at.y, at.z, expected);
+  const delay = deformation.attachment(f, f.sag, at, position, quaternion, scale);
+  assert.ok(position.distanceTo(expected) < 1e-6);
+  assert.ok(scale.y < 1, 'the fitting compresses with its column: ' + scale.y);
+  assert.ok(1 - Math.abs(quaternion.w) > 1e-5, 'the fitting turns with the twist');
+  assert.strictEqual(delay, deformation.delayAt(f, at.x, at.y, at.z));
+});
+
+function piece(row, col) {
+  return { row, col, face: { i: 0, nx: 0, nz: 1 }, links: [], damage: 0,
+    detached: false, removed: false, support: 1 };
+}
+function join(a, b) {
+  const bond = { strength: 1, resistance: 1 };
+  a.links.push({ other: b, bond });
+  b.links.push({ other: a, bond });
+  return bond;
+}
+
+test('bond support follows the remaining joints and eases into visible strain', () => {
+  const a = piece(0, 0), b = piece(1, 0), c = piece(2, 0);
+  const broken = join(a, b);
+  join(b, c);
+  const pieces = new Map([['a', a], ['b', b], ['c', c]]);
+  deformation.measurePieces(pieces);
+  assert.strictEqual(c.support, 1);
+  broken.strength = 0;
+  deformation.measurePieces(pieces);
+  assert.strictEqual(b.support, 0, 'the broken bed joint carries nothing');
+  assert.strictEqual(c.support, 0, 'the loss reaches the course above');
+  assert.ok(b.seam > 0 && b.strain > 0, 'the open joint and load are visible');
+  for (let i = 0; i < 90; i++) deformation.advancePiece(b, 1 / 60);
+  assert.ok(b.poseStrain > 0 && b.poseSeam > 0, 'the piece moves into that strain over time');
+  assert.ok(deformation.releaseDelay(b) >= 0 && deformation.releaseDelay(b) <= 0.55);
+});
+
+test('a hinged slab moves before release while its supported edge stays fixed', () => {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial()));
+  g.position.y = 5;
+  g.updateMatrixWorld(true);
+  const fall = RC.roofDebris.piece(g, 0, 0.5);
+  fall.hinge = new THREE.Vector3(-1, 5, 0);
+  fall.hingeAxis = new THREE.Vector3(0, 0, -1);
+  fall.preTip = 0.2;
+  fall.preSag = 0.05;
+  const localHinge = g.worldToLocal(fall.hinge.clone()), start = g.quaternion.clone();
+  RC.roofDebris.step(fall, 0.25);
+  assert.ok(g.quaternion.angleTo(start) > 0.001, 'the free edge starts tipping before the delay ends');
+  g.updateMatrixWorld(true);
+  const hingeNow = localHinge.clone().applyMatrix4(g.matrixWorld);
+  assert.ok(hingeNow.distanceTo(fall.hinge) < 1e-5, 'the supported edge does not float: ' + hingeNow.toArray());
+  RC.roofDebris.step(fall, 1);
+  assert.ok(g.position.y < 5, 'it then drops under gravity');
+  assert.strictEqual(RC.roofDebris.step(fall, 3), true);
+  assert.ok(g.position.y < 0.5);
+});
+
+test('a lost wall crumples at different vertex times without a rigid group transform', () => {
+  const f = frame(1), body = f.body, walls = new THREE.Group();
+  f.sag[0] = 0.8;
+  f.bays[0].walls.x0.broken = true;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 3, 4, 3).translate(2, 1.5, 0),
+    new THREE.MeshBasicMaterial());
+  walls.add(mesh);
+  body.add(walls);
+  new THREE.Scene().add(body);
+  body.updateMatrixWorld(true);
+  const falling = { f, walls, level: 0, time: 2, crumple: 1 };
+  const job = deformation.prepareCrumple(falling);
+  for (let i = 0; i < 10000 && !job.next().done; i++) {}
+  assert.strictEqual(falling.crumpleMeshes.length, 1);
+  const rec = falling.crumpleMeshes[0], base = rec.base.slice();
+  deformation.crumple(falling, 0.2);
+  const early = rec.mesh.geometry.attributes.position.array.slice();
+  deformation.crumple(falling, 1.4);
+  const late = rec.mesh.geometry.attributes.position.array;
+  assert.ok(late.some((v, i) => Math.abs(v - early[i]) > 0.0001), 'the geometry keeps moving');
+  let low = Infinity, high = -Infinity;
+  for (let i = 0; i < base.length; i += 3) {
+    const d = Math.hypot(late[i] - base[i], late[i + 1] - base[i + 1], late[i + 2] - base[i + 2]);
+    low = Math.min(low, d); high = Math.max(high, d);
+  }
+  assert.ok(high - low > 0.05, 'vertices do not lower as one rigid sheet: ' + low + '..' + high);
+  assert.strictEqual(walls.scale.y, 1);
+  assert.strictEqual(walls.quaternion.w, 1);
+});
+
+function exposed(top, broken) {
+  const game = context(['vendor/three.min', 'models/exposed-room']);
+  const neighbour = { top: 4, fallen: false };
+  const bay = { i: 0, j: 0, x0: 0, x1: 4, z0: 0, z1: 4, top, fallen: false,
+    walls: { x0: { broken: false } }, upper: [{ x0: { broken } }] };
+  return game.RC.models.exposedRoom.create({ bays: [bay], next: (b, side) => side[0] === 'z1' ? neighbour : null,
+    top: 20, base: 0.3, storey: 3, brick: '#8d8578', bare: false, real: false });
+}
+
+test('exposed rooms stop at the storeys and upper walls that still stand', () => {
+  const partial = exposed(2, false), at = partial.geometry.attributes.position;
+  let highest = -Infinity;
+  for (let i = 0; i < at.count; i++) highest = Math.max(highest, at.getY(i));
+  assert.ok(highest < 7, 'no floor is rebuilt above bay.top: ' + highest);
+  const whole = exposed(2, false), broken = exposed(2, true);
+  assert.ok(broken.geometry.attributes.position.count < whole.geometry.attributes.position.count,
+    'a broken upper wall is not painted back in');
+});
+
+function integration() {
+  const game = context(['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces',
+    'models/buildings', 'models/structural-deformation', 'models/structural-parts', 'models/fractured-wall',
+    'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'building-damage']);
+  const { RC, THREE } = game;
+  RC.models.brokenPane = { create: () => {
+    const pane = new THREE.Group();
+    pane.userData = { hit: () => 0, dispose() {} };
+    return pane;
+  } };
+  RC.car = { state: { pos: new THREE.Vector3(999, 0, 999) }, groundHeight: () => 0 };
+  RC.core = { scene: new THREE.Scene() };
+  return game;
+}
+
+test('the game loads the field before its users and a jet strike deforms only its own bay', () => {
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const moduleAt = html.indexOf('js/models/structural-deformation.js');
+  assert.ok(moduleAt >= 0 && moduleAt < html.indexOf('js/models/fractured-wall.js') &&
+    moduleAt < html.indexOf('js/building-damage.js'));
+  const game = integration(), { RC, THREE } = game;
+  const body = new THREE.Group();
+  body.name = 'hospital';
+  body.userData.size = { x: 60, z: 50, height: 24 };
+  body.add(new THREE.Mesh(new THREE.BoxGeometry(60, 24, 50).translate(0, 12, 0),
+    new THREE.MeshBasicMaterial()));
+  RC.core.scene.add(body);
+  let sampled = 0;
+  const sample = RC.models.structuralDeformation.sample;
+  RC.models.structuralDeformation.sample = function () { sampled++; return sample.apply(this, arguments); };
+  RC.buildingDamage.rotor(body, new THREE.Vector3(-30.3, 10, 0), new THREE.Vector3(-1, 0, 0), 700000, 4.3);
+  for (let i = 0; i < 120; i++) RC.buildingDamage.update(1 / 60);
+  assert.ok(sampled > 0, 'the live damage path uses the shared field');
+  const f = RC.buildingDamage.frameOf(body);
+  assert.ok(f.bays.every(b => b.top === f.storeys), 'the local jet strike still leaves every floor standing');
+});
+
+test('a real collapse uses connection hinges and per-vertex crumple and stops at intact bays', () => {
+  const game = integration(), { RC, THREE } = game;
+  const body = new THREE.Group();
+  body.name = 'airportHangar';
+  body.userData.size = { x: 40, z: 30, height: 12 };
+  body.add(new THREE.Mesh(new THREE.BoxGeometry(40, 12, 30).translate(0, 6, 0),
+    new THREE.MeshBasicMaterial()));
+  RC.core.scene.add(body);
+  const deformation = RC.models.structuralDeformation;
+  let hinges = 0, prepared = 0, crumples = 0;
+  const connection = deformation.connection, prepare = deformation.prepareCrumple, crumple = deformation.crumple;
+  deformation.connection = function () { hinges++; return connection.apply(this, arguments); };
+  deformation.prepareCrumple = function () { prepared++; return prepare.apply(this, arguments); };
+  deformation.crumple = function () { crumples++; return crumple.apply(this, arguments); };
+  const f = RC.buildingDamage.frameOf(body);
+  RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 0), 6, 600000);
+  for (let i = 0; i < 240; i++) RC.buildingDamage.update(1 / 30);
+  assert.ok(hinges > 0 && prepared > 0 && crumples > 0,
+    'hinges ' + hinges + ', prepared ' + prepared + ', crumples ' + crumples);
+  assert.ok(f.bays.filter(b => b.i > 0).every(b => b.top === f.storeys), 'the rest of the hangar stands');
+});
+
+test('restoring while crumple is being prepared leaves no falling scene or busy state', () => {
+  const game = integration(), { RC, THREE } = game;
+  const body = new THREE.Group();
+  body.name = 'airportHangar';
+  body.userData.size = { x: 40, z: 30, height: 12 };
+  body.add(new THREE.Mesh(new THREE.BoxGeometry(40, 12, 30).translate(0, 6, 0),
+    new THREE.MeshBasicMaterial()));
+  RC.core.scene.add(body);
+  RC.buildingRestoration = { touch() {}, update() {}, clear() {} };
+  let clock = 0, prepared = 0;
+  game.performance = { now: () => clock };
+  const deformation = RC.models.structuralDeformation, prepare = deformation.prepareCrumple;
+  deformation.prepareCrumple = function (falling) {
+    prepared++;
+    const job = prepare(falling);
+    return (function* () {
+      while (true) {
+        const step = job.next();
+        if (step.done) return step.value;
+        clock += 5;
+        yield;
+      }
+    })();
+  };
+  RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 0), 6, 600000);
+  for (let i = 0; i < 30 && !prepared; i++) RC.buildingDamage.update(1 / 30);
+  assert.ok(prepared > 0, 'the collapse reached crumple preparation');
+  assert.ok(RC.buildingDamage.restore(body), 'the damaged building can be restored');
+  assert.ok(!RC.buildingDamage.busy(body), 'nothing is still falling');
+  assert.strictEqual(RC.core.scene.children.length, 1, 'scene children: ' + RC.core.scene.children.map(o => o.name || o.type).join());
+  assert.strictEqual(RC.core.scene.children[0], body, 'only the restored building remains');
+});

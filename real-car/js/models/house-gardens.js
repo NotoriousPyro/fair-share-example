@@ -150,12 +150,15 @@ RC.models.houseGardens = (function () {
     this.position = [];
     this.normal = [];
     this.color = [];
+    this.index = [];
   }
   Batch.prototype.add = function (shape, colour, matrix) {
     var p = shape.attributes.position, n = shape.attributes.normal;
     var v = new THREE.Vector3(), turn = new THREE.Matrix3().getNormalMatrix(matrix);
     var c = new THREE.Color(colour);
     var shade = shape.userData.shade;      /* leaves: light and dark, place by place */
+    var from = this.position.length / 3, corners = shape.index;
+    for (var j = 0; j < (corners || p).count; j++) this.index.push(from + (corners ? corners.getX(j) : j));
     for (var i = 0; i < p.count; i++) {
       v.fromBufferAttribute(p, i).applyMatrix4(matrix);
       this.position.push(v.x, v.y, v.z);
@@ -165,12 +168,19 @@ RC.models.houseGardens = (function () {
       this.color.push(c.r * k, c.g * k, c.b * k);
     }
   };
+  function packed(Type, one, values) {
+    var out = new Type(values.length);
+    for (var i = 0; i < values.length; i++) out[i] = Math.round(Math.min(1, values[i]) * one);
+    return new THREE.BufferAttribute(out, 3, true);
+  }
   Batch.prototype.mesh = function () {
     if (!this.position.length) return null;
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.position, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.normal, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(this.color, 3));
+    /* whole numbers are near enough, and half the memory */
+    geo.setAttribute('normal', packed(Int16Array, 32767, this.normal));
+    geo.setAttribute('color', packed(Uint16Array, 65535, this.color));
+    geo.setIndex(this.index);
     var m = new THREE.Mesh(geo, solid);
     m.castShadow = m.receiveShadow = true;
     return m;
@@ -315,7 +325,7 @@ RC.models.houseGardens = (function () {
   function build(parcels, keep, fences) {
     if (!solid) {
       solid = new THREE.MeshLambertMaterial({ vertexColors: true });
-      boxShape = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
+      boxShape = new THREE.BoxGeometry(1, 1, 1);
       blobShape = new THREE.IcosahedronGeometry(1, 0);
       leafShape = foliage();
     }
