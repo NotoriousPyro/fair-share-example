@@ -656,6 +656,7 @@ RC.hud = (function () {
       d.wallet !== def.wallet ||
       Object.keys(d.quests).length > 0 ||
       d.ownedCars.length > 0 ||
+      Object.keys(d.carParts).length > 0 ||
       d.introSeen === true ||
       !!(g && (g.damage > 0 || g.engine > 0 || g.handling > 0 || !!g.plate));
   }
@@ -1961,6 +1962,7 @@ RC.hud = (function () {
   }
 
   return {
+    clearInput: clearInput,
     init: init,
     update: update,
     setStars: setStars,

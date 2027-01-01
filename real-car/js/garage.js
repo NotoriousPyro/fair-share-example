@@ -24,9 +24,10 @@
  * on the driven car from 10 points, hood smoke from 40 while driving;
  * a repair clears both, so the fix is visible at any damage level.
  *
- * Upgrades mutate RC.data.tuning.car in place (the reference car.js
- * reads every frame) from a base copy captured at init, so purchased
- * tiers survive a reload; RC.car.maxSpeed is kept in sync.
+ * Upgrades are parts of one car (js/tuning-parts.js); the two upgrade
+ * buttons fit its kits. The driven car's parts mutate RC.data.tuning.car
+ * in place (the reference car.js reads every frame) from a base copy
+ * captured at init; RC.car.maxSpeed is kept in sync.
  *
  * The plate is redrawn with this module's own canvas code (same look as
  * the sedan factory's plate) and swapped onto the plate meshes of the
@@ -71,10 +72,13 @@ RC.garage = (function () {
   var DECAL_STEPS = [10, 30, 50, 70, 90];
   var REPAIR_PER_POINT = 2;
   var REPAIR_MIN = 10;
-  var UPGRADES = {
-    engine: { prices: [150, 300], speed: 0.08, accel: 0.08 },
-    handling: { prices: [120, 240], steer: 0.10 }
-  };
+  /* The open bay of models/town-garage.js, which faces west: where the
+     middle of a car is once all of it is inside, from poi.building */
+  var BAY = { z: -2.9, half: 1.3, front: -2.5, back: 4 };
+  var BAY_CLEAR = -7.3;      /* the middle this far out: its tail has left */
+  var BAY_KMH = 30;          /* faster than this he is not parking */
+  var BAY_BRAKE = 12;        /* m/s^2, gentle enough not to count as a crash */
+  var DRIVE_KEYS = ['accelerate', 'brake', 'steerLeft', 'steerRight', 'handbrake'];
   var PLATE_MAX = 8;
   var PLATE_DEFAULT = 'RC 01';
 
@@ -87,6 +91,10 @@ RC.garage = (function () {
   var el = {};
   var toastTimer = null;
   var open = false;
+  var bayArmed = true;       /* the bay opens the workshop on the next drive in */
+  var bayStopping = false;   /* braking to rest in the bay */
+  var bayHeld = false;       /* it opened by itself: the car waits until closed */
+  var muted = {};            /* key codes held since then: dead until pressed anew */
   var prevInteract = false;
   var interactPressed = false;   /* keydown edge, so a fast press is never missed */
   var prevSpeed = 0;
@@ -234,8 +242,9 @@ RC.garage = (function () {
     }
     g = {
       damage: clamp(Number(s.damage) || 0, 0, 100),
-      engine: clamp(Math.round(Number(s.engine) || 0), 0, UPGRADES.engine.prices.length),
-      handling: clamp(Math.round(Number(s.handling) || 0), 0, UPGRADES.handling.prices.length),
+      /* tiers of an older save, until js/tuning-parts.js takes them over */
+      engine: Number(s.engine) || 0,
+      handling: Number(s.handling) || 0,
       plate: typeof s.plate === 'string' ? s.plate : ''
     };
     data.garage = g;
@@ -254,23 +263,29 @@ RC.garage = (function () {
       maxSpeed: t.maxSpeed,
       knots: knots,
       steerLow: t.steerLowSpeed,
-      steerHigh: t.steerHighSpeed
+      steerHigh: t.steerHighSpeed,
+      brake: t.brakeDecel
     };
   }
 
   /* Mutates the shared tuning object in place: car.js reads
-   * tuning.* every frame, so the new tiers drive immediately. */
+   * tuning.* every frame, so the driven car's parts drive immediately.
+   * Written only when what they do changes. */
+  var applied = '';
   function applyUpgrades() {
     var t = RC.data && RC.data.tuning && RC.data.tuning.car;
     if (!t || !base) return;
-    var eng = g.engine || 0;
-    var han = g.handling || 0;
-    t.maxSpeed = base.maxSpeed * (1 + UPGRADES.engine.speed * eng);
+    var p = RC.tuningParts.performance(RC.tuningParts.current());
+    var key = [p.speed, p.accel, p.steer, p.brake].join();
+    if (key === applied) return;
+    applied = key;
+    t.maxSpeed = base.maxSpeed * p.speed;
     for (var i = 0; i < base.knots.length && i < t.accelCurve.length; i++) {
-      t.accelCurve[i][1] = base.knots[i][1] * (1 + UPGRADES.engine.accel * eng);
+      t.accelCurve[i][1] = base.knots[i][1] * p.accel;
     }
-    t.steerLowSpeed = base.steerLow * (1 + UPGRADES.handling.steer * han);
-    t.steerHighSpeed = base.steerHigh * (1 + UPGRADES.handling.steer * han);
+    t.steerLowSpeed = base.steerLow * p.steer;
+    t.steerHighSpeed = base.steerHigh * p.steer;
+    t.brakeDecel = base.brake * p.brake;
     if (RC.car) RC.car.maxSpeed = t.maxSpeed;
   }
 
@@ -726,17 +741,21 @@ RC.garage = (function () {
       el.repair.textContent = 'Repair — $' + cost;
       el.repair.style.opacity = '1';
     }
-    var eT = g.engine || 0;
-    el.engine.textContent = eT >= UPGRADES.engine.prices.length
-      ? 'Engine: tier ' + eT + ' (max)'
-      : 'Engine tier ' + (eT + 1) + ' — $' + UPGRADES.engine.prices[eT];
-    el.engine.style.opacity = eT >= UPGRADES.engine.prices.length ? '0.55' : '1';
-    var hT = g.handling || 0;
-    el.handling.textContent = hT >= UPGRADES.handling.prices.length
-      ? 'Handling: tier ' + hT + ' (max)'
-      : 'Handling tier ' + (hT + 1) + ' — $' + UPGRADES.handling.prices[hT];
-    el.handling.style.opacity = hT >= UPGRADES.handling.prices.length ? '0.55' : '1';
+    var id = RC.tuningParts.current();
+    var car = RC.tuningParts.cars().filter(function (c) { return c.id === id; })[0];
+    el.title.textContent = 'Garage' + (car ? ' - ' + car.name : '');
+    kitButton(el.engine, id, 'engine', 'Engine');
+    kitButton(el.handling, id, 'handling', 'Handling');
     el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
+  }
+
+  function kitButton(button, id, kind, name) {
+    var k = id ? RC.tuningParts.kit(id, kind) : null;
+    var done = !k || !k.parts.length;
+    button.textContent = !k ? name + ': not your car'
+      : done ? name + ': tier ' + k.tier + ' (max)'
+      : name + ' tier ' + (k.tier + 1) + (k.cost ? ' — $' + k.cost : ' — refit');
+    button.style.opacity = done ? '0.55' : '1';
   }
 
   /* A short touch screen (a phone held sideways): the panel stands left of
@@ -776,6 +795,7 @@ RC.garage = (function () {
 
   function openPanel() {
     open = true;
+    bayArmed = false;
     if (panel) {
       panel.style.display = 'block';
       layoutPanel();
@@ -786,6 +806,8 @@ RC.garage = (function () {
   }
 
   function closePanel() {
+    if (bayHeld) letGo();
+    bayHeld = false;
     open = false;
     if (panel) panel.style.display = 'none';
   }
@@ -811,21 +833,14 @@ RC.garage = (function () {
   }
 
   function doUpgrade(kind) {
-    var u = UPGRADES[kind];
-    var tier = g[kind] || 0;
-    if (tier >= u.prices.length) {
-      toast('Already maxed');
+    var id = RC.tuningParts.current();
+    var r = id ? RC.tuningParts.fitKit(id, kind) : null;
+    if (!r || !r.ok) {
+      toast(r ? r.reason : 'Only your own cars can be tuned');
       return;
     }
-    var price = u.prices[tier];
-    if (!RC.save.spendWallet(price)) {
-      toast('Need $' + price);
-      return;
-    }
-    g[kind] = tier + 1;
     applyUpgrades();
-    persist();
-    toast(kind === 'engine' ? 'Engine tier ' + (tier + 1) : 'Handling tier ' + (tier + 1));
+    toast((kind === 'engine' ? 'Engine tier ' : 'Handling tier ') + r.tier);
     refreshPanel();
   }
 
@@ -921,6 +936,53 @@ RC.garage = (function () {
     if (open && (!inside || kmh > 15)) closePanel();
   }
 
+  /* ---- driving into the bay ---- */
+
+  function driveCodes() {
+    var map = RC.data.inputMap.keys, codes = [];
+    DRIVE_KEYS.forEach(function (name) { codes = codes.concat(map[name] || []); });
+    return codes;
+  }
+
+  /* whatever is held down now must be let go before it drives again */
+  function letGo() {
+    driveCodes().forEach(function (code) { muted[code] = true; });
+    if (RC.hud && RC.hud.clearInput) RC.hud.clearInput();
+  }
+
+  function holdStill() {
+    var input = RC.core && RC.core.input;
+    if (!input) return;
+    driveCodes().forEach(function (code) { if (input.keys) input.keys[code] = false; });
+    var touch = input.touch;
+    if (touch) touch.left = touch.right = touch.gas = touch.brake = false;
+  }
+
+  function driveIn(dt, st) {
+    var ps = RC.player && RC.player.state;
+    var dx = st.pos.x - poi.building.x, dz = st.pos.z - poi.building.z - BAY.z;
+    if (dx < BAY_CLEAR || dx > BAY.back + 3 || Math.abs(dz) > BAY.half + 1.2) bayArmed = true;
+    var driving = !ps || ps.mode === 'driving';
+    var wanted = RC.police && RC.police.state ? RC.police.state.wanted : 0;
+    var inside = dx >= BAY.front && dx <= BAY.back && Math.abs(dz) <= BAY.half;
+    if (!driving) bayHeld = false;       /* he got out: he may walk */
+    if (!driving || wanted > 0) bayStopping = false;
+    else if (bayArmed && !open && inside && Math.abs(st.speed) * 3.6 <= BAY_KMH && !bayStopping) {
+      bayStopping = true;
+      letGo();
+    }
+    if (bayStopping || bayHeld) {
+      holdStill();
+      var slower = Math.max(0, Math.abs(st.speed) - BAY_BRAKE * dt);
+      st.speed = st.speed < 0 ? -slower : slower;
+    }
+    if (bayStopping && st.speed === 0) {
+      bayStopping = false;
+      openPanel();
+      bayHeld = true;
+    }
+  }
+
   /* ---- init and per-frame update ---- */
 
   function init() {
@@ -941,6 +1003,19 @@ RC.garage = (function () {
       if (e.repeat) return;
       if (e.code === interactCode()) interactPressed = true;
     });
+    /* ahead of core.js: the auto-repeat of a key still held from before
+       the workshop must not drive */
+    window.addEventListener('keydown', function (e) {
+      /* it may have opened by itself: Esc and the garage key shut it */
+      if (open && !e.repeat && e.target !== el.plateInput &&
+          (e.code === 'Escape' || e.code === interactCode()) &&
+          (!RC.app || RC.app.getState() === 'play')) {
+        closePanel();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      } else if (!e.repeat) delete muted[e.code];
+      else if (muted[e.code]) e.stopImmediatePropagation();
+    }, true);
     inited = true;
   }
 
@@ -949,7 +1024,9 @@ RC.garage = (function () {
     if (!inited) return;
     var st = RC.car && RC.car.state;
     if (!st || !st.pos) return;
+    applyUpgrades();
     trackDamage(dt, st);
+    driveIn(dt, st);
     watchCar();
     updateDecals();
     updateSmoke(dt, st);
