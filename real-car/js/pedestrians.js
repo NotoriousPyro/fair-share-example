@@ -790,7 +790,7 @@ RC.pedestrians = (function () {
     return d;
   }
 
-  function surfaceY(x, z) {
+  function surfaceYBase(x, z) {
     /* the walking height under a point: the raised curb top on a
        sidewalk strip or round corner curb, else the road surface on a
        roadway ribbon, junction patch or gravel shoulder, else the
@@ -840,6 +840,20 @@ RC.pedestrians = (function () {
       if (sperp >= s.inner - 1e-9 && sperp <= s.outer + 1e-9) return ROAD_Y;
     }
     return 0;
+  }
+
+  /* Walking height under a point: the strip/patch height above, raised
+     to the shaped road surface (crest + camber + verge blend) when the
+     profile puts the ground higher — so walkers cross an elevated
+     country road on its surface, not through it. */
+  function surfaceY(x, z) {
+    var base = surfaceYBase(x, z);
+    var P = RC.roadProfile;
+    if (P && P.ready) {
+      var ph = P.heightAt(x, z);
+      if (ph > base) return ph;
+    }
+    return base;
   }
 
   function pathSurface(pts) {
