@@ -2,7 +2,11 @@
  * the same address the page came from. No fragments, no binary, bounded.
  *
  * upgrade(request, socket) -> { send(text, droppable), close(), onmessage,
- *                               onclose } or null */
+ *                               onclose } or null
+ * A droppable text is one the next replaces. Each is followed by a ping, and
+ * while WINDOW of them are unanswered no more are taken: send says false. So
+ * a browser that reads slowly gets fewer, never older ones piled up in
+ * buffers on the way. */
 'use strict';
 const crypto = require('node:crypto');
 
@@ -10,6 +14,7 @@ const MOST = 4096;            /* bytes of one message from a browser */
 const BACKLOG = 262144;       /* bytes waiting: this one no longer listens */
 const PER_SECOND = 200;
 const PING = 5000, SILENT = 20000;
+const WINDOW = 8;             /* droppable texts on their way: 0.4 s of them */
 
 function frame(opcode, body) {
   const n = body.length;
@@ -29,6 +34,7 @@ function upgrade(request, socket) {
   socket.setNoDelay(true);
 
   let buffer = Buffer.alloc(0), heard = Date.now(), since = 0, count = 0, gone = false;
+  let sent = 0, answered = 0;   /* droppable texts, by number */
   const link = { send, close, onmessage() {}, onclose() {} };
   const timer = setInterval(() => {
     if (Date.now() - heard > SILENT) return close();
@@ -38,9 +44,15 @@ function upgrade(request, socket) {
   function write(data) { if (!gone && data) socket.write(data); }
   /* droppable: a position that the next one replaces */
   function send(text, droppable) {
-    if (droppable && socket.writableLength > 8192) return;
-    if (socket.writableLength > BACKLOG) return close();
+    if (droppable && (socket.writableLength > 8192 || sent - answered >= WINDOW)) return false;
+    if (socket.writableLength > BACKLOG) { close(); return false; }
     write(frame(1, Buffer.from(text)));
+    if (droppable) {
+      const number = Buffer.alloc(4);
+      number.writeUInt32BE(++sent);
+      write(frame(9, number));
+    }
+    return !gone;
   }
   function close() {
     if (gone) return;
@@ -75,6 +87,7 @@ function upgrade(request, socket) {
       if (opcode === 1) link.onmessage(body.toString('utf8'));
       else if (opcode === 9) write(frame(10, body));
       else if (opcode !== 10) return close();
+      else if (body.length === 4) answered = Math.max(answered, Math.min(sent, body.readUInt32BE()));
     }
   });
   socket.on('error', close);
@@ -82,4 +95,4 @@ function upgrade(request, socket) {
   return link;
 }
 
-module.exports = { upgrade, frame, MOST };
+module.exports = { upgrade, frame, MOST, WINDOW };
