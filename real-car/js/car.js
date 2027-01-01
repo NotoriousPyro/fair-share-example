@@ -610,6 +610,11 @@ RC.car = (function () {
   /* Same downward triangle test as the mesh raycast. Keep the highest
      hit where strips overlap, without allocating a hit list per wheel. */
   function groundHeight(x, z) {
+    var pool = RC.gardenPools ? RC.gardenPools.floorAt(x, z) : null;
+    if (pool !== null) {
+      groundRidge = false;
+      return pool;
+    }
     if (!kerbGrid) buildKerbGrid();
     /* the shaped road surface is the base height: crests and camber
        from the shared profile, so wheels never sink under a crest and

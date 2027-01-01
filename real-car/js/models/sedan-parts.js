@@ -210,6 +210,7 @@ RC.models.sedanParts = (function () {
     var g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2));
     g.computeVertexNormals();
     var mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
     mesh.name = 'sedan-interior';
@@ -320,6 +321,15 @@ RC.models.sedanParts = (function () {
     };
   }
 
+  /* the same seats, wheel and dash in a road car, whose origin is the road */
+  function roadCabin(car) {
+    var cabin = fittings.clone();
+    cabin.position.y = 0.72;
+    cabin.scale.z = car.userData.cabinZ || 1.06;
+    cabin.scale.y = car.userData.roof || 1;
+    return cabin;
+  }
+
   function attachRoad(car) {
     if (attached.has(car)) return attached.get(car);
     var body = car.getObjectByName('body');
@@ -327,12 +337,8 @@ RC.models.sedanParts = (function () {
     var model = body.parent, defs = roadPanels(car), pivots = {};
     /* The saloons and van have the same cabin and axle spacing as the
        player sedan, but their mesh origin is at road level. */
-    if (car.name !== 'ambulance' && car.name !== 'fire-truck') {
-      var cabin = fittings.clone();
-      cabin.position.y = 0.72;
-      cabin.scale.z = car.userData.cabinZ || 1.06;
-      cabin.scale.y = car.userData.roof || 1;
-      model.add(cabin);
+    if (car.name !== 'ambulance' && car.name !== 'fire-truck' && !model.getObjectByName('sedan-interior')) {
+      model.add(roadCabin(car));
     }
     skins(model).forEach(function (mesh) {
       // The atlas is single skinned. The back of a window is visible
@@ -368,5 +374,5 @@ RC.models.sedanParts = (function () {
     return pivots;
   }
 
-  return { attach: attach, attachRoad: attachRoad };
+  return { attach: attach, attachRoad: attachRoad, cabin: roadCabin };
 })();

@@ -216,3 +216,32 @@ test('a browser that comes back is in the city once, where it was', async t => {
   await until(() => a.lan.peers.length === 1);
   assert.strictEqual(h.city.info().players, 2);
 });
+
+test('the city keeps fences, gates and railings for all, and mends what nobody is near', async t => {
+  const h = await host(t);
+  const heard = b => { const got = []; b.lan.define('garden', { valid: d => d });
+    b.lan.on('garden', d => got.push([...d])); return got; };
+  const a = await join(h), b = await join(h), toB = heard(b);
+  a.lan.send('garden', [1, 7, 1]);
+  a.lan.send('garden', [0, 2, 1]);
+  a.lan.send('garden', [3, 4, 0]);
+  a.lan.send('garden', [2, 7, 0]);          /* only the city mends */
+  await until(() => toB.length === 3);
+  const late = browser(h.port), toLate = heard(late);
+  late.lan.enter(h.url);
+  await until(() => toLate.length === 3);
+  assert.deepStrictEqual(toLate.sort(), [[0, 2, 1], [1, 7, 1], [3, 4, 0]]);
+
+  const told = [], session = { broadcast: (type, d) => told.push([...d]) };
+  h.city.world.mend(session, [{ x: 0, z: 0 }]);
+  assert.strictEqual(told.length, 0, 'not at once');
+  let now = 0;
+  const world = require('../lan-host/dedicated/world.js').create(rules.load(read), () => now);
+  world.actions.garden(session, {}, [1, 7, 1], { x: 100, z: 100 });
+  told.length = 0;
+  now = 121000;
+  world.mend(session, [{ x: 110, z: 100 }]);
+  assert.strictEqual(told.length, 0, 'someone is looking');
+  world.mend(session, [{ x: 400, z: 100 }]);
+  assert.deepStrictEqual(told, [[2, 7, 0]]);
+});

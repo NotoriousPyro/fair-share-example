@@ -414,7 +414,8 @@ RC.player = (function () {
        Cruisers on patrol travel with traffic, roadblocks do not. */
     RC.car.solidsNear(pos.x, pos.z, BODY_RADIUS).forEach(function (o) {
       if (o.obj && o.obj.userData.wheels !== undefined) vehicle(o.obj);
-      else if (!o.obj && !o.key) slide(o.x, o.z, o.cos, o.sin, o.hx, o.hz);
+      /* a swimming pool stops cars; he walks into it */
+      else if (!o.obj && !o.key && !(o.door && o.door.swim)) slide(o.x, o.z, o.cos, o.sin, o.hx, o.hz);
     });
     if (ownStanding) vehicle(RC.car.mesh);
     props.forEach(function (p) { vehicle(p.mesh); });
@@ -1199,6 +1200,7 @@ RC.player = (function () {
     if (!e || !scene || parkedMesh(e) !== mesh) return false;
     scene.attach(mesh);
     mesh.rotation.set(0, e.rotationY || 0, 0);
+    if (RC.parkedGround) RC.parkedGround.pose(mesh);
     consumed[entryKey(e)] = { mesh: mesh, entry: e };
     props.push({ mesh: mesh, kind: 'parked', entry: e, moved: true });
     return true;
@@ -1218,6 +1220,7 @@ RC.player = (function () {
     prop.mesh.position.set(x, RC.car.groundHeight(x, z), z);
     prop.mesh.rotation.set(0, h, 0);
     if (side) RC.vehicleRoll.topple(prop.mesh, side);
+    else if (RC.parkedGround) RC.parkedGround.pose(prop.mesh);
     RC.car.refreshObstacles();
   }
 
@@ -1263,14 +1266,14 @@ RC.player = (function () {
   /* What he left standing that may be cleared (vehicle-respawn.js): cars
      taken from traffic, and cars of the map moved from their spot or burnt
      out. His own and bought ones never. */
-  function unattended() {
+  function unattended(laid) {
     var out = [];
     function burnt(mesh) { return RC.car.health.state(mesh) === 'burnt'; }
     function ours(e) { return e && !e.owned && !e.forsale; }
     props.forEach(function (p) {
       var e = p.entry;
       if (p.kind === 'traffic') out.push({ mesh: p.mesh, prop: p, entry: null });
-      else if (p.kind === 'parked' && !p.away && !p.laid && ours(e) &&
+      else if (p.kind === 'parked' && !p.away && (laid || !p.laid) && ours(e) &&
           (burnt(p.mesh) || Math.hypot(p.mesh.position.x - e.x, p.mesh.position.z - e.z) > 3)) {
         out.push({ mesh: p.mesh, prop: p, entry: e });
       }
@@ -1293,11 +1296,19 @@ RC.player = (function () {
     RC.car.refreshObstacles();
   }
 
-  /* those go back to their places: the host's town is new, or left */
+  /* those go back to their places: the host's town is new, or left. Given
+     ex, ez: the host has put that one car of the map back, whoever moved it
+     or burnt it out here. */
   function standBack(ex, ez) {
+    var one = ex !== undefined;
+    function there(e) { return e && Math.abs(e.x - ex) < 0.1 && Math.abs(e.z - ez) < 0.1; }
+    if (one) {
+      var standing = ((RC.data && RC.data.parkedCars) || []).filter(there)[0];
+      var burnt = standing && !consumed[entryKey(standing)] && parkedMesh(standing);
+      if (burnt && RC.car.health.state(burnt) !== 'ok') RC.car.health.reset(burnt);
+    }
     props = props.filter(function (p) {
-      if (!p.laid || ex !== undefined && !(Math.abs(p.entry.x - ex) < 0.1 &&
-          Math.abs(p.entry.z - ez) < 0.1)) return true;
+      if (one ? p.kind !== 'parked' || p.away || !there(p.entry) : !p.laid) return true;
       RC.vehicleRoll.forget(p.mesh);
       if (RC.car.health && RC.car.health.state(p.mesh) !== 'ok') RC.car.health.reset(p.mesh);
       restoreTaken(p.kind, p.mesh, p.entry);
@@ -1320,6 +1331,7 @@ RC.player = (function () {
     if (!twin) return;
     RC.models.sedanParts.attach(twin);
     twin.name = 'standing-car';
+    if (RC.garagePaint) RC.garagePaint.keepOwn(twin);
     var stood = RC.vehicleRoll.base(RC.car.mesh);
     twin.position.copy(RC.car.mesh.position);
     twin.rotation.y = RC.car.mesh.rotation.y;
@@ -1332,6 +1344,7 @@ RC.player = (function () {
       }
     });
     scene.add(twin);
+    if (!stood && RC.parkedGround) RC.parkedGround.pose(twin);
     RC.vehicleRoll.move(RC.car.mesh, twin);      /* lying as he left it */
     props.push({ mesh: twin, kind: 'own' });
     ownStanding = false;
@@ -1762,6 +1775,7 @@ RC.player = (function () {
   function init() {
     ensureInit();
     RC.models.playerInjury.reset();
+    state.wounds = null;
     restoreRound();
     ownStanding = false;
     state.mode = 'driving';
@@ -1814,9 +1828,56 @@ RC.player = (function () {
       climb && climb.active || RC.homes && RC.homes.stairAt(state.pos.x, state.pos.z);
   }
 
+  var DOWN_FOR = 8;         /* s on the ground before he can pull himself up */
+  var LIES = 1.4;           /* s into a fall, when he is flat (FALL_BACK) */
+  var BLOOD = 40;           /* health points all of it is */
+  var struckFrom = { x: 0, z: 1 };
+
+  /* His wounds (state.wounds, js/wounds.js), each frame of play, on foot or
+     not: they bleed health away, a bad one puts him on the ground, and full
+     health is the end of them. */
+  function bleed(dt) {
+    var w = state.wounds;
+    if (!w) return;
+    if (RC.satnavHealth.value >= 100 || RC.cheats && RC.cheats.invincible) {
+      state.wounds = null;
+      RC.models.playerInjury.lasting(null);
+      return;
+    }
+    var before = w.bleed;
+    RC.wounds.advance(w, dt);
+    RC.satnavHealth.hurt(w.bleed >= 1 ? 100 : (w.bleed - before) * BLOOD);
+    if (!state.wounds) return;                 /* that was the end of him */
+    RC.models.playerInjury.lasting(w, RC.satnavHealth.value);
+    if (w.outcome === 'down' && state.mode === 'foot' && !RC.arrest.active) {
+      if (!fall) knockDown(struckFrom.x, struckFrom.z, 0.1);
+      if (fall && !fall.held) fall.held = { t: 0 };
+    }
+  }
+
+  /* Held down by a wound: false once he may go on getting up. With more
+     still to bleed than he has he stays, and dies of it. */
+  function stillDown(dt) {
+    var w = state.wounds;
+    if (!w || w.outcome !== 'down') return false;
+    fall.held.t += dt;
+    var toCome = w.wounds.reduce(function (sum, one) { return sum + one.blood; }, w.bleed);
+    if (fall.held.t < DOWN_FOR || toCome >= 1) {
+      /* or he takes it for a stuck game */
+      if (RC.hud && RC.hud.flash) {
+        RC.hud.flash(toCome >= 1 ? 'You are bleeding out' : 'You are down. Hold on…');
+      }
+      return true;
+    }
+    RC.wounds.stop(w);                         /* he has bound it up */
+    w.outcome = 'wounded';
+    return false;
+  }
+
   function injure(part, dx, dz, severity) {
     if (RC.cheats && RC.cheats.invincible) return false;
     if (state.mode !== 'foot' || fall) return null;
+    struckFrom = { x: dx, z: dz };
     var unstable = RC.models.playerInjury.hit(part, dx, dz, severity);
     return unstable && !otherPose() ? knockDown(dx, dz, 0.1) : null;
   }
@@ -2075,7 +2136,15 @@ RC.player = (function () {
   }
 
   function updateFall(dt) {
-    if (!fallOn(fall, dt)) {
+    var step = dt;
+    if (fall.held) {
+      step = Math.max(0, Math.min(dt, LIES - fall.t));
+      if (!step && !stillDown(dt)) {
+        fall.held = null;
+        step = dt;
+      }
+    }
+    if (!fallOn(fall, step)) {
       footY = groundAt(state.pos.x, state.pos.z);
       RC.models.playerInjury.reset();
       endFall();
@@ -2134,6 +2203,7 @@ RC.player = (function () {
     hipShot = false;
     ensureInit();
     RC.models.playerInjury.reset();
+    state.wounds = null;
     restoreRound();
     ownStanding = true;
     state.mode = 'foot';
@@ -2174,6 +2244,7 @@ RC.player = (function () {
          whole euler to pure yaw, not just Y */
       mesh.position.set(entry.x, 0, entry.z);
       mesh.rotation.set(0, entry.rotationY || 0, 0);
+      if (RC.parkedGround) RC.parkedGround.pose(mesh);
       mesh.visible = true;
       delete consumed[entryKey(entry)];
     } else if (mesh.parent) {
@@ -2607,6 +2678,7 @@ RC.player = (function () {
       }
     }
     stopAtWalls({ x: fromX, z: fromZ }, state.pos);
+    if (RC.gardenPools) RC.gardenPools.hold({ x: fromX, z: fromZ }, state.pos);
     if (RC.pedestrians && !(RC.homes && RC.homes.active) &&
         !(RC.hospitalFloors && RC.hospitalFloors.active)) {
       RC.pedestrians.meetPlayer({ x: fromX, z: fromZ }, state.pos, dt);
@@ -2715,6 +2787,7 @@ RC.player = (function () {
     syncTouchButton: syncTouchButton,
     poseArrest: poseArrest,
     injure: injure,
+    bleed: bleed,
     poseRide: poseRide,
     posePulled: posePulled,
     knockDown: knockDown,

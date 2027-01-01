@@ -1512,6 +1512,7 @@ RC.hud = (function () {
     if (RC.minimap3d && RC.minimap3d.active()) RC.minimap3d.update(carState, false);
     else drawMinimap(carState, false);
     if (RC.satnavPosition) RC.satnavPosition.update(carState);
+    if (RC.hudNotices && typeof RC.hudNotices.update === 'function') RC.hudNotices.update();
   }
 
   /* Ammo readout: live mag/reserve from the weapons module's documented
@@ -1808,6 +1809,14 @@ RC.hud = (function () {
 
   function flashShopMsg(text, ms) {
     if (!shopMsgEl) return;
+    if (RC.hudNotices && typeof RC.hudNotices.flash === 'function') {
+      if (shopMsgTimer) {
+        clearTimeout(shopMsgTimer);
+        shopMsgTimer = null;
+      }
+      RC.hudNotices.flash(text, ms, shopMsgEl);
+      return;
+    }
     shopMsgEl.textContent = text;
     shopMsgEl.classList.toggle('notice', !!ms);     /* a long one wraps */
     shopMsgEl.style.display = '';
@@ -1955,6 +1964,7 @@ RC.hud = (function () {
        resize placement while the HUD was hidden (every rect zero), which
        left the dash at the viewport middle, under the map. */
     if (v && lastCockpit) applyDashPlacement(true);
+    if (RC.hudNotices && typeof RC.hudNotices.show === 'function') RC.hudNotices.show(v);
   }
 
   function setMuted(m) {
@@ -1975,7 +1985,7 @@ RC.hud = (function () {
     update: update,
     setStars: setStars,
     setObjective: setObjective,
-    flash: flashShopMsg,   /* a message in the middle of the screen, short unless ms says */
+    flash: flashShopMsg,   /* a short notice in the shared edge area */
     show: show,
     setMuted: setMuted,
     togglePause: togglePause,
