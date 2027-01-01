@@ -236,7 +236,7 @@ RC.satnavRoute = (function () {
       rest[0] = pos;
     }
     if (beside > 10 && !(route.blocked && done < 1)) walks.push([pos, here]);
-    if (target && route.gap > 1) walks.push([last, target]);
+    if (target && route.gap > 1) walks.push(route.leg || [last, target]);
     walks.forEach(function (ends) {
       var runs = lines(map, ends);
       stroke(ctx, runs, RIM, width * 0.6 + 2, [0.1, width * 1.5]);

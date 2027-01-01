@@ -58,11 +58,18 @@ RC.satnavUI = (function () {
     var search = RC.satnavSearch.mount(list, select);
     var map = RC.satnavMap.mount(dialog.querySelector('#trip-map'), {
       draw: draw,
-      onTap: function (world) {
-        selected = preview = null;
-        pin.tap(world);
-      }
+      onTap: drop
     });
+    var typed = RC.satnavCoordinates.mount(list.parentNode, { onPoint: function (world) {
+      drop(world);
+      var at = RC.player.state.pos || RC.car.state.pos;
+      map.fit([at, world].concat(pin.route ? pin.route.points : []));
+    } });
+
+    function drop(world) {
+      selected = preview = null;
+      pin.tap(world);
+    }
 
     function draw(ctx, view) {
       var route = pin.route || preview;
@@ -122,6 +129,7 @@ RC.satnavUI = (function () {
     function close() {
       map.destroy();
       search.destroy();
+      typed.destroy();
       pin.destroy();
       dialog.close();
       dialog.remove();
