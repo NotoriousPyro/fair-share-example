@@ -55,3 +55,21 @@ test('empty street frontage is filled the same way every time, off the roads and
   assert.ok(built.some(p => p.district === 'centre' && p.kind === 'shop'));
   assert.ok(built.some(p => p.district === 'outer' && p.pool));
 });
+
+test('ground outside town is kept free for a run-down suburb', () => {
+  const { RC } = load(true);
+  const { rundown, suburb } = RC.cityLots;
+  assert.strictEqual(rundown.length, 20);
+  assert.strictEqual(new Set(rundown.map(p => p.id)).size, 20);
+  for (const p of rundown) {
+    const b = p.bounds;
+    assert.strictEqual(p.district, 'rundown');
+    assert.ok(b.x0 >= suburb.x0 - 0.01 && b.x1 <= suburb.x1 + 0.01 &&
+      b.z0 >= suburb.z0 - 0.01 && b.z1 <= suburb.z1 + 0.01, p.id);
+    for (const q of rundown) if (q !== p) assert.ok(!overlap(b, q.bounds), `${p.id} overlaps ${q.id}`);
+  }
+  for (const p of RC.data.placements) {
+    assert.ok(!(p.x > suburb.x0 && p.x < suburb.x1 && p.z > suburb.z0 && p.z < suburb.z1),
+      `${p.model} stands in the suburb`);
+  }
+});

@@ -127,6 +127,8 @@ RC.worldParts.placement = function (W) {
     var M = RC.models, bushes = [], grass = [];
     /* Leave room to turn into the clinic, garage, dealer, farms and airport. */
     function access(x, z) {
+      var lots = RC.cityLots && RC.cityLots.suburb;   /* no planting on its plots */
+      if (lots && x > lots.x0 - 3 && x < lots.x1 + 3 && z > lots.z0 - 3 && z < lots.z1 + 3) return true;
       return (Math.abs(x - 100) < 20 && (Math.abs(z + 450) < 9 ||
         Math.abs(z + 430) < 9 || (x < 100 && Math.abs(z + 468) < 12))) ||
         (x > -300 && x < -240 && z > -94 && z < -8) ||       /* dealer and garage */

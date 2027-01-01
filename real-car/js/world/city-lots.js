@@ -12,7 +12,10 @@
  *   towards the street. footprint, path, side, drive, yard and pool (null
  *   where there is no room) are rectangles { x0, x1, z0, z1 } in that frame;
  *   bounds is the whole plot in the world's x and z, frontage its edge on
- *   the pavement. id is the building's "x,z", as homes.js knows it. */
+ *   the pavement. id is the building's "x,z", as homes.js knows it.
+ * RC.cityLots.rundown = the same shape, district 'rundown', model and kind
+ *   null: empty ground kept for a run-down suburb, fronting the country
+ *   roads at z = 100, z = 300 and x = 100. RC.cityLots.suburb is that area. */
 window.RC = window.RC || {};
 RC.cityLots = (function () {
   'use strict';
@@ -51,7 +54,28 @@ RC.cityLots = (function () {
     return [10 + (h % 3) * 2, 8 + ((h >> 3) % 3) * 2];
   }
 
+  /* outside town, facing three country roads; west of it is farmland */
+  var SUBURB = { x0: -42, x1: 90, z0: 110, z1: 290 };
+
+  function rundownPlots() {
+    var out = [];
+    function add(x, z, r, sides) {
+      var lot = plot({ model: '', size: [12, 10], x: x, z: z }, r, 6, sides, 14);
+      lot.model = lot.kind = null;
+      lot.built = false;
+      lot.district = 'rundown';
+      out.push(lot);
+    }
+    for (var i = 0; i < 7; i++) {
+      add(SUBURB.x0 + 8 + i * 18, SUBURB.z0 + 11, Math.PI, [4, 2]);
+      add(SUBURB.x0 + 8 + i * 18, SUBURB.z1 - 11, 0, [2, 4]);
+    }
+    for (var j = 0; j < 6; j++) add(SUBURB.x1 - 11, 154 + j * 18, Math.PI / 2, [4, 2]);
+    return out;
+  }
+
   function sizeOf(p) {
+    if (p.size) return p.size;
     if (p.model === 'buildings.home') return HOME_SIZE[p.variant] || HOME_SIZE.cottage;
     if (p.model === 'buildings.shop') return [10, 12];   /* its door is on a side */
     return houseSize(p.variant);
@@ -207,5 +231,5 @@ RC.cityLots = (function () {
   }
 
   build();
-  return { parcels: parcels };
+  return { parcels: parcels, rundown: rundownPlots(), suburb: SUBURB };
 })();
