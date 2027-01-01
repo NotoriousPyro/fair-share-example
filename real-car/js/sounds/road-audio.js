@@ -10,7 +10,7 @@
  * buffers  { name: AudioBuffer } once every entry is decoded for this
  *          context, else null (and load() is asked again).
  * map      pure mapping from the car state to layer gains and playback
- *          rates: { kmh, surface, wetness, slip } ->
+ *          rates: { kmh, surface, wetness, rain, slip } ->
  *          { tarmac, tarmacFast, gravel, wind, rain, rateTarmac,
  *            rateFast, rateGravel, rateWind }. Levels match the synthesized
  *          noise layers they replace, so the engine and sirens keep their
@@ -111,7 +111,8 @@ RC.roadAudio = (function () {
       out.tarmac = road * base * w[0];
       out.tarmacFast = road * base * w[1];
     }
-    out.rain = 0.16 * wet * moving * (surface === 'grass' ? 0.4 : 1);
+    /* the drops are heard while they fall, standing or not, and no longer */
+    out.rain = 0.16 * clamp(st.rain || 0, 0, 1);
     return out;
   }
 

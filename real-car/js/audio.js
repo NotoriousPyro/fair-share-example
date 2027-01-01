@@ -364,7 +364,8 @@ RC.audio = (function () {
       try { wet = (RC.weather && RC.weather.state && RC.weather.state.wetness) || 0; } catch (e) {}
       try { cockpit = !!(RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit'); } catch (e) {}
       slip = typeof st.slip === 'number' ? st.slip : (st.lateralSlip || 0);
-      v.road.update(RC.roadAudio.map({ kmh: speedKmh, surface: st.surface,
+      var falling = RC.precipitation && RC.precipitation.falling();
+      v.road.update(RC.roadAudio.map({ kmh: speedKmh, surface: st.surface, rain: falling ? falling.rain : 0,
         wetness: wet, slip: slip }), t, cockpit);
       v.tg.gain.setTargetAtTime(0.0001, t, 0.10);
       v.wg.gain.setTargetAtTime(0.0001, t, 0.15);

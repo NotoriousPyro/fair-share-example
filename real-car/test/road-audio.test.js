@@ -83,7 +83,8 @@ test('map() blends surface, speed, wetness and slip into layer gains', () => {
   assert.ok(Math.abs(concrete.tarmac - city.tarmac * 0.8) < 1e-9, 'concrete is the tarmac layer at 0.8');
 
   const wet = R.map({ kmh: 60, surface: 'asphalt', wetness: 1 });
-  assert.ok(wet.rain > 0, 'rain layer comes in with wetness');
+  assert.strictEqual(wet.rain, 0, 'a road still wet after the rain makes no drops');
+  assert.ok(R.map({ kmh: 0, rain: 1 }).rain > 0, 'falling rain is heard, standing too');
   assert.ok(wet.tarmac > city.tarmac, 'wet tarmac is louder');
   assert.ok(wet.tarmacFast > city.tarmacFast, 'wet fast tarmac is louder');
 

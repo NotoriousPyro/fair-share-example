@@ -9,7 +9,7 @@ licence checked on each source page on 2027-01-01:
 - tarmacFast: [Tire noise on the highway](https://freesound.org/s/817389/) by ViveleVent — tyre noise on the highway heard from inside the car; cut at 1 s, high-passed at 120 Hz.
 - gravel: [Tires on Gravel Road 2](https://freesound.org/s/251662/) by OBXJohn — trailer tyres rolling over a gravel path; cut at 9 s, high-passed at 60 Hz.
 - wind: [Car Strong Wind Noise](https://freesound.org/s/439242/) by FunWithSound — wind through the car window at high speed, described by the author as loop-friendly; cut at 14 s, high-passed at 100 Hz, low-passed at 8 kHz.
-- rain: [Rain Storm - Light Rain Inside a Car](https://freesound.org/s/875621/) by justamudkip — light rain heard inside a car; cut at 136 s, high-passed at 400 Hz; blended in with the weather's wetness for wet roads.
+- rain: [Rain Storm - Light Rain Inside a Car](https://freesound.org/s/875621/) by justamudkip — light rain heard inside a car; cut at 136 s, high-passed at 400 Hz; as loud as the rain that is falling.
 - shiftUp: [gear select.wav](https://freesound.org/s/629324/) by greatsoundstube — changing gear from inside the car, engine off; the clunk at 0.28 s.
 - shiftDown: [Shifting Lotus Elise 6-1 Interior](https://freesound.org/s/697837/) by conicity — going down through the gears recorded from the interior; the downshift clunk at 3.65 s.
 
