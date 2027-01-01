@@ -2220,15 +2220,17 @@ RC.player = (function () {
   function holdPistol(rig, gun, figure, blend, aim, kick, low) {
     var scale = 1 / figure.scale.x;
     rig.grip(1, blend);
-    /* at his side the gun arm swings and bends with the walk, a little less
-       than the free one; raised it is held still */
-    rig.armR.rotation.set(0.04 + rig.armR.rotation.x * (0.75 - 0.47 * blend), 0, 0.13);
-    var bent = 0.12 + 0.7 * rig.elbowR.rotation.x;
+    /* at his side the gun arm swings and bends with the walk, much less
+       than the free one, even flat out; raised it is held still */
+    rig.armR.rotation.set(0.04 + clamp(rig.armR.rotation.x * (0.75 - 0.47 * blend), -0.38, 0.38), 0, 0.13);
+    var bent = 0.12 + Math.min(0.75, 0.7 * rig.elbowR.rotation.x);
     /* down low the gun is held up off the ground */
     rig.elbowR.rotation.set(bent + (0.32 - bent) * blend + 1.25 * low, 0, 0);
     rig.spine.rotation.y += 0.025 * blend;
     rig.spine.rotation.x -= 0.05 * blend;
-    gun.rotation.set(-Math.PI / 2, 0, 0);
+    /* lowered, the wrist keeps the muzzle to the ground however the arm is */
+    var tipped = rig.armR.rotation.x + rig.elbowR.rotation.x + rig.spine.rotation.x;
+    gun.rotation.set(-Math.PI / 2 - clamp(tipped, 0, 1.2) * (1 - blend), 0, 0);
     if (blend > 0) {
       aim = rig.spine.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(aim);
       var center = new THREE.Vector3(0, rig.armR.position.y, 0);
