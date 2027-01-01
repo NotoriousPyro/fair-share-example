@@ -1312,7 +1312,12 @@
         o.material.color.set(color);
         mendBumper(o);
       }
-      if (o.isMesh && o.name === 'body') o.material.onBeforeCompile = playerGlass;
+      if (o.isMesh && o.name === 'body') {
+        o.material.onBeforeCompile = playerGlass;
+        /* see-through glass always, not only when somebody is inside:
+           the cabin fittings show through the pane */
+        if (RC.models.vehicleGlass) RC.models.vehicleGlass.apply(o.material, 'position');
+      }
     });
     /* The packed body carries taillight faces of its own (split out at
      * prep time so traffic brake lights work). They are part of the body
