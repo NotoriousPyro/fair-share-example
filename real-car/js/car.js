@@ -3659,6 +3659,7 @@ RC.car = (function () {
     if (window.RC && RC.carFirefx && typeof RC.carFirefx.update === 'function') {
       RC.carFirefx.update(dt);
     }
+    if (RC.models.exhaustFlames) RC.models.exhaustFlames.update(dt);
   }
 
   var api = {
