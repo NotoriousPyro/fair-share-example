@@ -232,10 +232,9 @@ RC.outerSuburbYards = (function () {
     for (var k = 0; k < 3; k++) {
       out.add(new THREE.TorusGeometry(0.28, 0.11, 6, 14).rotateX(Math.PI / 2), x - 1.5, 0.12 + k * 0.2, z + 0.9, '#1c1d1f');
     }
-    [-0.22, 0.22].forEach(function (side) { out.box(0.05, 2.4, 0.07, x + 0.6 + side, 1.05, z + 1.5, '#a9adb1', 0, 0.5); });
-    for (var step = 0; step < 7; step++) {
-      out.box(0.44, 0.04, 0.05, x + 0.6, 0.1 + step * 0.3, z + 0.94 + step * 0.16, '#a9adb1');
-    }
+    /* the ladder lies where it was put down: there is nothing to lean it on */
+    [-0.22, 0.22].forEach(function (side) { out.box(0.05, 0.07, 2.4, x + 0.6 + side, 0.06, z + 2.1, '#a9adb1'); });
+    for (var step = 0; step < 7; step++) out.box(0.44, 0.04, 0.05, x + 0.6, 0.07, z + 1.1 + step * 0.33, '#a9adb1');
   }
 
   var GROUND = { neat: '#57803a', wash: '#7b7a52', repair: '#7d6e58', junk: '#716a55', grow: '#6a7440' };
@@ -284,13 +283,16 @@ RC.outerSuburbYards = (function () {
       out.box(1.5, 0.35, 2.2, p[0], 0.62, p[1], '#4f6d86', 0.2);
       out.box(1.38, 0.02, 2.08, p[0], 0.8, p[1], '#33373b', 0.2);
       out.box(0.07, 0.07, 1.3, p[0] + 0.33, 0.5, p[1] + 1.65, '#555a5e', 0.2);
+      out.box(1.66, 0.09, 0.09, p[0], 0.36, p[1], '#555a5e', 0.2);          /* the axle */
       [-0.85, 0.85].forEach(function (side) {
-        out.add(new THREE.TorusGeometry(0.24, 0.1, 6, 14).rotateY(Math.PI / 2), p[0] + side, 0.34, p[1], '#1c1d1f', 0.2);
+        out.add(new THREE.TorusGeometry(0.24, 0.1, 6, 14).rotateY(Math.PI / 2),
+          p[0] + side * Math.cos(0.2), 0.34, p[1] - side * Math.sin(0.2), '#1c1d1f', 0.2);
       });
     } else if (y.style === 'junk') {
       shed(out, solids, left, y.z1 - 1.6, r);
-      works(out, right - 1.4, y.z1 - 4, r);
+      works(out, right - 1.4, y.z1 - 5, r);
       /* a sofa put out, and its cushion on the ground */
+      solids.push({ x: right, z: y.z0 + 2.9, hx: 0.95, hz: 0.55 });
       out.box(1.9, 0.4, 0.8, right, 0.32, y.z0 + 3, '#6b5a52', 0.25);
       out.box(1.9, 0.6, 0.24, right - 0.08, 0.7, y.z0 + 2.7, '#5e4e47', 0.25);
       out.box(0.6, 0.16, 0.6, right - 1.5, 0.1, y.z0 + 3.6, '#5e4e47', 1);
@@ -298,6 +300,7 @@ RC.outerSuburbYards = (function () {
       for (var j = 0; j < 14; j++) plant(out, y.x0 + 0.6 + r() * (w - 1.2), 0, y.z1 - 0.5 - r() * 2, 0.16 + r() * 0.22, r, false);
       /* a bathtub that never left, crates and a child's frame swing */
       p = at(0.28, 0.5);
+      solids.push({ x: p[0], z: p[1], hx: 0.8, hz: 0.6 });
       out.box(1.7, 0.45, 0.75, p[0], 0.25, p[1], '#dcd8cc', 0.5);
       out.box(1.45, 0.02, 0.52, p[0], 0.485, p[1], '#6d7265', 0.5);
       for (var k = 0; k < 7; k++) {
