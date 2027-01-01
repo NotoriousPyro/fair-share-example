@@ -482,44 +482,64 @@ RC.world = (function () {
 
   /* ---------------- init ---------------- */
 
-  function init(s) {
-    if (built) return;
-    built = true;
-    W.scene = s;
-    W.root = new THREE.Group();
-    W.root.name = 'world';
-    W.graph = (RC.data && RC.data.graph) || null;
-    computeStart();
-    applyAtmosphere();
-    buildSky();
-    buildGround();
-    var roadsGroup = null;
-    if (W.graph && RC.roads && typeof RC.roads.build === 'function') {
-      prepGraph();
-      roadsGroup = RC.roads.build(W.graph);
+  var pending = null;   /* what is left of a town half built */
+
+  /* The town in stages, in the order they depend on each other. */
+  function stages() {
+    var roadsGroup = null, roaded = false;
+    function roads(fn) { return function () { if (roaded) return fn(); }; }
+    return RC.startupWork.stages([
+      ['Shaping the land', function () {
+        W.root = new THREE.Group();
+        W.root.name = 'world';
+        W.graph = (RC.data && RC.data.graph) || null;
+        computeStart();
+        applyAtmosphere();
+        buildSky();
+        buildGround();
+        roaded = !!(W.graph && RC.roads && typeof RC.roads.build === 'function');
+      }],
+      ['Laying the roads', roads(function () {
+        prepGraph();
+        roadsGroup = RC.roads.build(W.graph);
+      })],
       /* the pavements, before they are merged, onto the sloping land */
-      if (RC.roadMesh) RC.roadMesh.drape(roadsGroup);
-      markings.textureRoads(roadsGroup);
-      W.root.add(roadsGroup);
-      buildSegments(roadsGroup);
-      buildWalk();
-      if (RC.models && RC.models.decals &&
-          typeof RC.models.decals.intersectionMarkings === 'function') {
-        W.intersectionMarks = RC.models.decals.intersectionMarkings();
-      }
-      markings.buildMarkings(roadsGroup);
-      markings.batchRoads(roadsGroup);
-      signals.buildTrafficLights();
-      street.buildGuardrails();
-      street.buildGantries();
-      street.buildBarriers();
-      street.buildStreetlights();
-      placement.buildParkedCars();
-    }
-    hills.buildBackdrop();
-    placement.buildPlacements();
-    placement.buildGuardedExtras();
-    if (RC.roadMesh) RC.roadMesh.drape(W.root, roadsGroup);
+      ['Fitting the roads to the land', roads(function () {
+        if (RC.roadMesh) return RC.roadMesh.drapeWork(roadsGroup);
+      })],
+      ['Surfacing the roads', roads(function () {
+        markings.textureRoads(roadsGroup);
+        W.root.add(roadsGroup);
+        buildSegments(roadsGroup);
+        buildWalk();
+      })],
+      ['Painting road markings', roads(function () {
+        if (RC.models && RC.models.decals &&
+            typeof RC.models.decals.intersectionMarkings === 'function') {
+          W.intersectionMarks = RC.models.decals.intersectionMarkings();
+        }
+        markings.buildMarkings(roadsGroup);
+        markings.batchRoads(roadsGroup);
+      })],
+      ['Putting up lights, rails and signs', roads(function () {
+        signals.buildTrafficLights();
+        street.buildGuardrails();
+        street.buildGantries();
+        street.buildBarriers();
+        street.buildStreetlights();
+      })],
+      ['Parking cars', roads(function () { placement.buildParkedCars(); })],
+      ['Raising the hills', function () { hills.buildBackdrop(); }],
+      ['Building houses, shops and gardens', function () { placement.buildPlacements(); }],
+      ['Building the airport and landmarks', function () { placement.buildGuardedExtras(); }],
+      ['Settling the town onto the land', function () {
+        if (RC.roadMesh) return RC.roadMesh.drapeWork(W.root, roadsGroup);
+      }],
+      ['Opening the town', open]
+    ]);
+  }
+
+  function open() {
     placement.settleParked();
     if (W.scene) {
       W.scene.add(W.root);
@@ -538,8 +558,25 @@ RC.world = (function () {
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
   }
 
+  /* The town built a piece at each call of next(); the same work whoever asks
+     again, so that it is built once. */
+  function initWork(s) {
+    if (!built) {
+      built = true;
+      W.scene = s;
+      pending = stages();
+    }
+    return pending;
+  }
+
+  /* all of it now, or what is left of it */
+  function init(s) {
+    RC.startupWork.run(initWork(s));
+  }
+
   return {
     init: init,
+    initWork: initWork,
     startPose: startPose,
     nearestRoad: nearestRoad,
     /* the drawn centre lines, [{ ax, az, bx, bz, cls, edge: [a, b] }] */
