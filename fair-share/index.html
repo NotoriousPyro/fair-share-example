@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fair Share</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #f5f5f5;
+      color: #333;
+      line-height: 1.5;
+      padding: 16px;
+      max-width: 600px;
+      margin: 0 auto;
+    }
+    h1 { font-size: 1.5rem; margin-bottom: 16px; color: #2c3e50; }
+    h2 { font-size: 1.1rem; margin: 24px 0 12px; color: #2c3e50; }
+    .card {
+      background: #fff;
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    label {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: #555;
+    }
+    input {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      font-size: 1rem;
+      margin-bottom: 12px;
+    }
+    input:focus { outline: 2px solid #3498db; border-color: transparent; }
+    button {
+      padding: 10px 16px;
+      border: none;
+      border-radius: 6px;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    .btn-add {
+      background: #3498db;
+      color: #fff;
+      width: 100%;
+      font-weight: 600;
+    }
+    .btn-add:active { background: #2980b9; }
+    .btn-settle {
+      background: #27ae60;
+      color: #fff;
+      width: 100%;
+      font-weight: 600;
+      margin-top: 8px;
+    }
+    .btn-settle:active { background: #219a52; }
+    .btn-settle:disabled { background: #95a5a6; cursor: not-allowed; }
+    .btn-remove {
+      background: #e74c3c;
+      color: #fff;
+      padding: 4px 10px;
+      font-size: 0.8rem;
+    }
+    .expense-list { list-style: none; }
+    .expense-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 0;
+      border-bottom: 1px solid #eee;
+      gap: 8px;
+    }
+    .expense-item:last-child { border-bottom: none; }
+    .expense-info { flex: 1; min-width: 0; }
+    .expense-payer { font-weight: 600; }
+    .expense-detail { font-size: 0.85rem; color: #777; }
+    .payments-list { list-style: none; }
+    .payment-item {
+      padding: 10px;
+      background: #e8f6ef;
+      border-radius: 6px;
+      margin-bottom: 8px;
+      font-size: 0.95rem;
+    }
+    .payment-item:last-child { margin-bottom: 0; }
+    .empty { color: #999; font-style: italic; text-align: center; padding: 16px; }
+    .error {
+      background: #fdf0ef;
+      color: #c0392b;
+      padding: 10px;
+      border-radius: 6px;
+      margin-top: 8px;
+      font-size: 0.9rem;
+      display: none;
+    }
+    .error.visible { display: block; }
+  </style>
+</head>
+<body>
+  <h1>Fair Share</h1>
+
+  <div class="card">
+    <h2>Add an expense</h2>
+    <label for="payer">Who paid?</label>
+    <input type="text" id="payer" placeholder="Alice" autocomplete="off">
+    <label for="amount">Amount (e.g. 10.00)</label>
+    <input type="number" id="amount" placeholder="10.00" step="0.01" min="0" inputmode="decimal">
+    <label for="people">Shared by (comma-separated names)</label>
+    <input type="text" id="people" placeholder="Alice, Bob, Carol" autocomplete="off">
+    <button class="btn-add" id="addBtn">Add expense</button>
+    <div class="error" id="formError"></div>
+  </div>
+
+  <div class="card">
+    <h2>Expenses</h2>
+    <ul class="expense-list" id="expenseList"></ul>
+    <div class="empty" id="expensesEmpty">No expenses yet.</div>
+    <button class="btn-settle" id="settleBtn" disabled>Settle up</button>
+    <div class="error" id="settleError"></div>
+  </div>
+
+  <div class="card" id="resultsCard" style="display:none;">
+    <h2>Payments</h2>
+    <ul class="payments-list" id="paymentsList"></ul>
+  </div>
+
+  <script>
+    const expenses = [];
+
+    const payerInput = document.getElementById('payer');
+    const amountInput = document.getElementById('amount');
+    const peopleInput = document.getElementById('people');
+    const addBtn = document.getElementById('addBtn');
+    const settleBtn = document.getElementById('settleBtn');
+    const expenseList = document.getElementById('expenseList');
+    const expensesEmpty = document.getElementById('expensesEmpty');
+    const paymentsList = document.getElementById('paymentsList');
+    const resultsCard = document.getElementById('resultsCard');
+    const formError = document.getElementById('formError');
+    const settleError = document.getElementById('settleError');
+
+    function showError(el, msg) {
+      el.textContent = msg;
+      el.classList.add('visible');
+    }
+    function clearError(el) {
+      el.textContent = '';
+      el.classList.remove('visible');
+    }
+
+    function formatCents(cents) {
+      return (cents / 100).toFixed(2);
+    }
+
+    function renderExpenses() {
+      expenseList.innerHTML = '';
+      expensesEmpty.style.display = expenses.length ? 'none' : 'block';
+      settleBtn.disabled = expenses.length === 0;
+
+      expenses.forEach((exp, i) => {
+        const li = document.createElement('li');
+        li.className = 'expense-item';
+
+        const info = document.createElement('div');
+        info.className = 'expense-info';
+        const payer = document.createElement('div');
+        payer.className = 'expense-payer';
+        payer.textContent = exp.payer;
+        const detail = document.createElement('div');
+        detail.className = 'expense-detail';
+        detail.textContent = formatCents(exp.amount) + ' for ' + exp.people.join(', ');
+        info.appendChild(payer);
+        info.appendChild(detail);
+
+        const removeBtn = document.createElement('button');
+        removeBtn.className = 'btn-remove';
+        removeBtn.textContent = 'Remove';
+        removeBtn.onclick = () => {
+          expenses.splice(i, 1);
+          renderExpenses();
+          resultsCard.style.display = 'none';
+        };
+
+        li.appendChild(info);
+        li.appendChild(removeBtn);
+        expenseList.appendChild(li);
+      });
+    }
+
+    addBtn.onclick = () => {
+      clearError(formError);
+      const payer = payerInput.value.trim();
+      const amountStr = amountInput.value.trim();
+      const peopleStr = peopleInput.value.trim();
+
+      if (!payer) { showError(formError, 'Enter who paid.'); return; }
+      if (!amountStr) { showError(formError, 'Enter an amount.'); return; }
+      const amountFloat = parseFloat(amountStr);
+      if (isNaN(amountFloat) || amountFloat <= 0) {
+        showError(formError, 'Enter a positive amount.'); return;
+      }
+      const amount = Math.round(amountFloat * 100);
+      if (!peopleStr) { showError(formError, 'Enter who shares this expense.'); return; }
+      const people = peopleStr.split(',').map(s => s.trim()).filter(s => s);
+      if (people.length === 0) {
+        showError(formError, 'Enter at least one person.'); return;
+      }
+
+      expenses.push({ payer, amount, people });
+      payerInput.value = '';
+      amountInput.value = '';
+      peopleInput.value = '';
+      payerInput.focus();
+      renderExpenses();
+      resultsCard.style.display = 'none';
+    };
+
+    settleBtn.onclick = async () => {
+      clearError(settleError);
+      settleBtn.disabled = true;
+      settleBtn.textContent = 'Settling...';
+
+      try {
+        const res = await fetch('/api/settle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expenses })
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          showError(settleError, data.error || 'Something went wrong.');
+          return;
+        }
+
+        paymentsList.innerHTML = '';
+        if (data.payments.length === 0) {
+          const li = document.createElement('li');
+          li.className = 'empty';
+          li.textContent = 'Everyone is even. No payments needed.';
+          paymentsList.appendChild(li);
+        } else {
+          data.payments.forEach(p => {
+            const li = document.createElement('li');
+            li.className = 'payment-item';
+            li.textContent = p.from + ' pays ' + p.to + ' ' + formatCents(p.amount);
+            paymentsList.appendChild(li);
+          });
+        }
+        resultsCard.style.display = 'block';
+        resultsCard.scrollIntoView({ behavior: 'smooth' });
+      } catch (err) {
+        showError(settleError, 'Could not reach the server.');
+      } finally {
+        settleBtn.disabled = false;
+        settleBtn.textContent = 'Settle up';
+      }
+    };
+
+    renderExpenses();
+  </script>
+</body>
+</html>

@@ -1,0 +1,114 @@
+/* node --test real-car/test/*.test.js — launcher shots: what one costs, and
+ * that none goes off while paused or is left after a new start. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+/* a new round, the player standing on the launcher lying by the road */
+function start() {
+  let app = 'play';
+  const blasts = [];
+  const window = { addEventListener() {}, innerWidth: 800, innerHeight: 600 };
+  /* enough of a page for the buttons and flashes weapons.js builds */
+  const any = () => new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 :
+    k === 'style' ? {} : any(), apply: () => any(), set: () => true });
+  const document = { createElement: any, getElementById: () => null, querySelector: () => null,
+    addEventListener() {}, body: { appendChild() {} } };
+  const context = vm.createContext({ window, document, console, performance });
+  const run = file => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + file, 'utf8'), context);
+  run('vendor/three.min.js');
+  const THREE = context.THREE || window.THREE;
+  context.THREE = THREE;
+  const RC = context.RC = window.RC = {};
+  const player = { mode: 'foot', pos: new THREE.Vector3(), heading: 0 };
+  const scene = new THREE.Scene();
+  RC.app = { getState: () => app };
+  RC.core = { scene, input: { keys: {} } };
+  RC.camera = { camera: new THREE.PerspectiveCamera() };
+  RC.player = { state: player, crouch: () => ({ active: false }) };
+  RC.car = { state: { pos: new THREE.Vector3(), heading: 0 }, groundHeight: () => 0 };
+  RC.data = {};
+  RC.blast = { detonate: (at, o) => blasts.push(o.kind) };
+  RC.models = { heavyWeapons: { make: () => new THREE.Object3D(), pickup: () => new THREE.Object3D() } };
+  let heavy = null;
+  RC.combatInput = { available: () => app === 'play', unarmed: false, get heavy() { return heavy; },
+    holster() { heavy = null; }, init() {}, sync() {}, clear() {} };
+  run('cheats.js');
+  run('weapons.js');
+  RC.weapons.equip();
+  RC.weapons.update(0.02);
+  const stand = scene.children.filter(o => o.type === 'Object3D')[0];
+  player.pos.copy(stand.position);
+  RC.weapons.update(0.02);
+  player.pos.set(0, 0, 0);
+  heavy = 'launcher';
+  return {
+    weapons: RC.weapons, cheats: RC.cheats, blasts, scene,
+    state(s) { app = s; },
+    wait() { for (let i = 0; i < 40; i++) RC.weapons.update(0.1); }
+  };
+}
+
+test('one shot spends one rocket and goes off once', () => {
+  const g = start();
+  assert.strictEqual(g.weapons.carried('launcher'), 2);
+  assert.ok(g.weapons.fire().fired);
+  assert.strictEqual(g.weapons.carried('launcher'), 1);
+  g.wait();
+  assert.deepStrictEqual(g.blasts, ['rocket']);
+});
+
+test('nothing is fired while paused', () => {
+  const g = start();
+  g.state('pause');
+  assert.ok(!g.weapons.fire().fired);
+  assert.strictEqual(g.weapons.carried('launcher'), 2);
+  g.state('play');
+  g.wait();
+  assert.deepStrictEqual(g.blasts, []);
+});
+
+test('a new start takes the rocket in the air and what he carried', () => {
+  const g = start();
+  g.weapons.fire();
+  g.weapons.equip();
+  g.wait();
+  assert.deepStrictEqual(g.blasts, []);
+  assert.strictEqual(g.weapons.carried('launcher'), 0);
+  assert.ok(!g.weapons.fire().reason.includes('ok'));
+});
+
+test('infinite ammunition keeps a rocket and the normal launch cooldown', () => {
+  const g = start();
+  g.cheats.set('infiniteAmmo', true);
+  assert.ok(g.weapons.fire().fired);
+  assert.strictEqual(g.weapons.carried('launcher'), 2);
+  assert.strictEqual(g.weapons.fire().reason, 'cooldown');
+  g.cheats.set('infiniteAmmo', false);
+  g.wait();
+  assert.deepStrictEqual(g.blasts, ['rocket']);
+});
+
+test('grant fills the actual pistol and heavy inventory', () => {
+  const g = start();
+  let futureStock = 0;
+  g.weapons.registerInventoryItem('future', () => { futureStock = 4; });
+  g.cheats.grant();
+  assert.strictEqual(futureStock, 4);
+  assert.strictEqual(g.weapons.ammoState().mag, 12);
+  assert.strictEqual(g.weapons.ammoState().reserve, 60);
+  for (const kind of ['launcher', 'grenade', 'tnt']) assert.ok(g.weapons.carried(kind) > 0);
+});
+
+test('a friend\'s explosion takes their copy in the air, however far behind it is', () => {
+  const g = start(), before = g.scene.children.length;
+  g.weapons.ghostThrow('grenade', { x: 0, y: 2, z: 0 }, { x: 0, y: 3, z: -15 }, 2);
+  g.weapons.ghostGone('grenade', 3);
+  assert.strictEqual(g.scene.children.length, before + 1, 'not another friend\'s');
+  g.weapons.ghostGone('grenade', 2);            /* it went off far from the copy */
+  assert.strictEqual(g.scene.children.length, before);
+  g.wait();
+  assert.deepStrictEqual(g.blasts, [], 'a copy harms nothing');
+});

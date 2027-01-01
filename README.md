@@ -1,9 +1,15 @@
-# Real Car
+# Workshop
 
-A browser car game that looks as realistic as you can get it, like a real car on a real road.
+Where the example projects of [agent-comms](https://github.com/agentcomms/agent-comms) are made. Each has its own folder, and what is finished is published from there.
 
-## Open it
+| Folder | What it is |
+|---|---|
+| `real-car/` | A realistic driving game (in work) |
+| `brick-racer/` | A racing game with brick cars |
+| `block-golf/` | Mini golf made of blocks |
+| `meal-planner/` | Meals of the week and a shopping list |
+| `chore-chart/` | Who does what at home |
+| `pet-care/` | What pets need, and when |
+| `fair-share/` | Splits the costs of a trip |
 
-Double-click **index.html** — it opens in any browser, on a phone or a computer. No login, no server, nothing to install. Your progress is saved in the browser on this device.
-
-(The game is being built on this branch; this README is its home.)
+Work goes into `main` through pull requests, from branches in the folder of their goal, such as `T-67-real-car/T-121-car-models`.
