@@ -390,7 +390,7 @@ RC.hospitalFloors = (function () {
     f.add(floorSign);
     b.into(f);
     var furnish = RC.models && RC.models.hospitalRooms;
-    if (level && furnish) {
+    if (furnish) {
       var made = furnish.build(level, rooms.filter(function (r) { return r.floor === level; }));
       if (made) {
         f.add(made);
