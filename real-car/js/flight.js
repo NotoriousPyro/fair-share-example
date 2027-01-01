@@ -265,6 +265,7 @@ RC.flight = (function () {
     c.flaps = c.buffet = c.stallTime = 0;
     c.warned = c.stalled = false;
     animate(c, 0);
+    if (c.mesh.userData.cabinView) c.mesh.userData.cabinView(false);
     ui.panel.hidden = true;
     document.body.classList.remove('flying');
     if (RC.camera.leaveAircraft) RC.camera.leaveAircraft();
@@ -595,12 +596,14 @@ RC.flight = (function () {
     var fwd = v3(-Math.sin(c.yaw), 0, -Math.cos(c.yaw));
     c.mesh.updateMatrixWorld();
     var drag = RC.camera.flightLook ? RC.camera.flightLook(dt) : { yaw: 0, pitch: 0 };
+    if (c.mesh.userData.cabinView) c.mesh.userData.cabinView(view === 'cockpit');
     if (view === 'cockpit') {
       var eye = c.mesh.userData.cockpit.eye || c.mesh.userData.cockpit;
       cam.position.copy(c.mesh.localToWorld(v3(eye.x, eye.y, eye.z)));
       cam.up.set(0, 1, 0).applyQuaternion(c.mesh.quaternion);
       /* the head turns in the cabin, whichever way up that is */
-      var gaze = v3(0, -0.2, -8).applyEuler(new THREE.Euler(drag.pitch, -drag.yaw, 0, 'YXZ'));
+      /* a pilot's eyes rest a little below level, panel in sight */
+      var gaze = v3(0, c.mesh.userData.cabinView ? -1.4 : -0.2, -8).applyEuler(new THREE.Euler(drag.pitch, -drag.yaw, 0, 'YXZ'));
       cam.lookAt(c.mesh.localToWorld(gaze.add(v3(eye.x, eye.y, eye.z))));
     } else {
       var police = c.mesh.userData.police;
@@ -831,6 +834,8 @@ RC.flight = (function () {
   }
 
   return {
+    /* 'chase' or 'cockpit' (models/vehicle-cabins.js) */
+    get view() { return view; },
     crafts: function () { return list; },
     pose: pose, lie: lie, edge: edge, warning: warning, hint: hint, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
     kick: kick,
