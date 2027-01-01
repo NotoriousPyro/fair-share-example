@@ -84,7 +84,7 @@ RC.worldParts.placement = function (W) {
     });
   }
 
-  /* Placement check (matador M-3734/M-3825): no tree may stand on
+  /* Placement check: no tree may stand on
      paved paths, sidewalks or roads — trunk OR crown. Returns true
      when the position is on or too close to a paved surface. Checks
      the road graph via nearestRoad (centerline distance vs class
@@ -127,6 +127,8 @@ RC.worldParts.placement = function (W) {
     var M = RC.models, bushes = [], grass = [];
     /* Leave room to turn into the clinic, garage, dealer, farms and airport. */
     function access(x, z) {
+      var lots = RC.cityLots && RC.cityLots.suburb;   /* no planting on its plots */
+      if (lots && x > lots.x0 - 3 && x < lots.x1 + 3 && z > lots.z0 - 3 && z < lots.z1 + 3) return true;
       return (Math.abs(x - 100) < 20 && (Math.abs(z + 450) < 9 ||
         Math.abs(z + 430) < 9 || (x < 100 && Math.abs(z + 468) < 12))) ||
         (x > -300 && x < -240 && z > -94 && z < -8) ||       /* dealer and garage */
@@ -475,8 +477,8 @@ RC.worldParts.placement = function (W) {
 
   /* Guarded placements for model files not merged yet: the code below
    * activates as soon as RC.models.airport / .railway / .decals exist
-   * (adding their script tags activates them). Coordinates per
-   * map-layout.md v2 sec.7/8. */
+   * (adding their script tags activates them). Coordinates per the
+   * town map. */
   /* Distance along the ray (ox,oz)+t*(dx,dz), t>0, where it crosses edge
      e's centreline segment, or -1 when it misses. 2D cross products. */
   function rayEdgeT(ox, oz, dx, dz, e) {
@@ -580,7 +582,7 @@ RC.worldParts.placement = function (W) {
     }
 
     if (M.railway && M.railway.railTrackPair) {
-      /* two visual-only tracks, z=-560..-340 (sec.7), placed as one
+      /* two visual-only tracks, z=-560..-340, placed as one
          paired batch (plain parts merged across the pair, each track
          keeps its own gravel top). The pair sits at x=-555.5, so the
          tracks run at -558.5/-552.5: the station's west wall is at
@@ -615,7 +617,7 @@ RC.worldParts.placement = function (W) {
         if (len >= 2) decal(D.driveway, [len], (xFrom + xTo) / 2, z, Math.PI / 2);
       }
       /* hospital driveway: Main St north edge (z=-308) to the building's
-         south face (sec.7) */
+         south face */
       var hosp = placedByPoi.hospital;
       if (hosp && hosp.userData.size) {
         drivewayZ(-250, hosp.position.z + hosp.userData.size.z / 2, -308);
@@ -630,7 +632,7 @@ RC.worldParts.placement = function (W) {
       if (bh && bh.userData.size) {
         drivewayZ(-150, -494, bh.position.z - bh.userData.size.z / 2);
       }
-      /* farm driveways (sec.8 table; barns are 20x12 per the map) */
+      /* farm driveways (barns are 20x12) */
       drivewayX(-430, 104, 144);   /* A: x=100 road -> barn west face */
       drivewayZ(250, 66, 96);      /* B: z=100 road -> barn south face */
       drivewayZ(-150, 266, 296);   /* C: z=300 road -> barn south face */
@@ -640,17 +642,17 @@ RC.worldParts.placement = function (W) {
         var drive = RC.models.serviceDrive && RC.models.serviceDrive(row);
         if (drive) W.root.add(drive);
       });
-      /* crop fields over the sec.8 field rects, rows along the long axis */
+      /* crop fields over the field rects, rows along the long axis */
       decal(D.cropField, [100, 120], 170, -430, Math.PI / 2);  /* A 120x100 */
       decal(D.cropField, [100, 150], 215, -10, Math.PI / 2);    /* B 150x100 */
       decal(D.cropField, [160, 200], -150, 200, Math.PI / 2);   /* C 200x160 */
       decal(D.cropField, [140, 190], 245, 450, Math.PI / 2);    /* D 190x140 */
-      /* runway (sec.8): 240x24 centered (0,480) */
+      /* runway: 240x24 centered (0,480) */
       decal(D.runwayStrip, [], 0, 480, 0);
       /* parking: clinic lot + airport turnaround at N24 */
       decal(D.parkingLot, [20, 14], 80, -468, 0);
       decal(D.parkingLot, [30, 20], 0, 432, 0);
-      /* park block paths (sec.7): a crossing at the park center. 84 m so
+      /* park block paths: a crossing at the park center. 84 m so
          each end tucks 1 m under the raised block-side sidewalks (inner
          edges 82 m apart) - at 80 m every end stopped 1 m short on grass
          with a squared cut. Curb ramps carry the flush path up to the

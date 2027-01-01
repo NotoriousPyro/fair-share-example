@@ -128,3 +128,27 @@ test('a friend sees the jet as its pilot flies it: throttle, path and no false r
   g.on.airmove(g.row(0, 20, PILOTED), 2);
   assert.ok(!g.sent.some(m => m[0] === 'airfix'));
 });
+
+test('a new round does not leave the two ends with the craft in different places', () => {
+  /* a friend: his own round stands it up; it goes back where it was left */
+  const f = game('guest', 2), at = f.craft.mesh.position;
+  f.on.air([1].concat(f.row(70, 0, GROUNDED)), 1);
+  assert.strictEqual(at.x, 70);
+  at.x = 0;
+  f.RC.lanAircraft.update(0.01);
+  assert.strictEqual(at.x, 70);
+
+  /* the host's round is everybody's: he says that it is on its stand again */
+  const h = game('host', 1);
+  h.feet[2] = { x: 0, z: 0 };
+  h.move(2, 0, 0, PILOTED | GROUNDED);
+  h.move(2, 20, 0, PILOTED | GROUNDED);
+  h.move(2, 20, 0, GROUNDED);
+  h.craft.mesh.position.x = 0;
+  h.RC.lanAircraft.update(0.01);
+  assert.deepStrictEqual(h.last('air')[1].slice(0, 3), [1, 0, 0]);
+  assert.strictEqual(h.craft.mesh.position.x, 0);
+  /* and the friend takes that up */
+  f.on.air(h.last('air')[1], 1);
+  assert.strictEqual(at.x, 0);
+});

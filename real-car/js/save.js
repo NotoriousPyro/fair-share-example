@@ -179,7 +179,7 @@ RC.save = (function () {
     }
   }
 
-  /* New game starts from clean defaults (canon: cards 1-5, fresh
+  /* New game starts from clean defaults (cards 1-5, fresh
      progress). The button belongs to app.js; the reset happens here on
      its click, in the capture phase, so the app's own handler already
      reads the fresh state and the intro cards play. Continue does not
@@ -221,7 +221,7 @@ RC.save = (function () {
     /* any stored data counts as a session to continue: purchases and
        upgrades move the wallet and the garage, settings move their
        flags - a player who skipped the intro still keeps his data.
-       controlsSeen stays out: canon saves progress at the hospital card.
+       controlsSeen stays out: progress is saved at the hospital card.
        showFPS stays out too: it defaults on, so counting it would mark
        every fresh session as progress and force the Continue button. */
     return current.roundsCompleted > 0 || current.introSeen === true ||

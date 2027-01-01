@@ -1,7 +1,7 @@
 # ASSETS.md — external asset licences
 
 Every external file shipped in this repository is listed here with its source,
-author and licence, as required by the project plan (addendum 7, section A).
+author and licence.
 All packed assets are **CC0 1.0** (public domain dedication), so no credit text
 is legally required; authors are listed anyway as courtesy.
 
@@ -124,7 +124,7 @@ carried into the packed emissive fields (the cars' taillights).
 | `character-kid-b` (Mint `realistic-kid`: standing child in a t-shirt, trousers and sneakers; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap, baked to 1.41 m) | https://mint.gg/free-3d-models/realistic-kid | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 | `character-kid-c` (Mint `kid-basketball-player`: standing child in play clothes holding a basketball in front; gltfpack edge-collapse to ~5000 tris, 512px JPEG colormap, baked to 1.50 m) | https://mint.gg/free-3d-models/kid-basketball-player | Mint (mint.gg) — AI-generated | CC0 1.0 (license URL on the source page) | None required |
 
-Note: Mint generates these models with AI (per reviewer note). The
+Note: Mint generates these models with AI. The
 CC0 dedication applies to the generated output.
 
 Mint download mechanics: `GET

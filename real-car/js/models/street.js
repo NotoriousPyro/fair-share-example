@@ -3,7 +3,7 @@
  * js/vendor/three.min.js (window.THREE); works standalone — no other RC
  * file is needed to build the meshes.
  *
- * Conventions (projects/real-car/plan.md addendum 2): units are meters,
+ * Conventions: units are meters,
  * +Y up, north = -Z. Every factory returns a NEW THREE.Group (or Mesh for
  * single-plane road paint) whose origin is at the ground center.
  * userData.size = {x, z, height} in meters (extents along X, Z and Y;
@@ -570,7 +570,7 @@
     var post = mat('#8a8f96', 0.5, 0.5);
     var n = Math.max(2, Math.round(L / 2) + 1);
     /* Posts as ONE merged geometry: they were n separate meshes and are
-       the largest draw-call block in the scene (review M-3906, ~1,000
+       the largest draw-call block in the scene (~1,000
        posts). Same boxes at the same positions — only draw calls change. */
     var postMatrices = [];
     for (var i = 0; i < n; i++) {

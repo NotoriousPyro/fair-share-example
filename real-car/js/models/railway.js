@@ -3,7 +3,7 @@
  * Needs js/vendor/three.min.js (window.THREE); works standalone — no
  * other RC file is needed to build the meshes.
  *
- * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
+ * Conventions: units are
  * meters, +Y up, north = -Z. railTrack(length) returns ONE track: two
  * steel rails on wooden sleepers over a ballast bed, running along Z at
  * rotation.y = 0 (length axis Z, same convention as nature.js
@@ -23,16 +23,16 @@
  * file — no external images (file:// rule). Factories also work with
  * global.THREE set and no document (textures fall back to plain colors).
  *
- * Map placement (map-layout.md v2 sec.7, station): TWO tracks, visual
+ * Placement (station): TWO tracks, visual
  * only, running north-south at x = -552 and x = -546 from z = -560 to
  * z = -340 (220 m each), west of 1st Ave, no level crossing. The world
  * places two instances of railTrack(220) at those x positions.
  * FADING IS THE WORLD'S JOB: the tracks fade into the tree line/fog at
- * both ends (map sec.7) — this model deliberately contains no fog,
+ * both ends — this model deliberately contains no fog,
  * fade or end treatment; the world fades the instance ends.
  *
- *   railTrack(length)  length in meters along Z, default 220 (the map
- *                      sec.7 track length; 0/undefined also selects the
+ *   railTrack(length)  length in meters along Z, default 220 (the station
+ *                      track length; 0/undefined also selects the
  *                      default). Ballast bed 3.0 m wide, sleepers every
  *                      0.6 m (2.6 x 0.12 x 0.24 m), two steel rails
  *                      0.08 x 0.14 m at standard gauge. Total height
@@ -45,7 +45,7 @@
   var RC = root.RC = root.RC || {};
   var models = RC.models = RC.models || {};
 
-  var DEFAULT_LENGTH = 220;      /* map sec.7 track length */
+  var DEFAULT_LENGTH = 220;      /* station track length */
   var GAUGE = 1.435;             /* standard gauge, rail centers */
   var BALLAST_W = 3.0;
   var BALLAST_H = 0.08;
@@ -215,7 +215,7 @@
 
     /* sleepers every 0.6 m, inset half a gap from the ends — merged into
        ONE geometry: they were n separate meshes and, with the guardrail
-       posts, the largest draw-call block in the scene (review M-3906) */
+       posts, the largest draw-call block in the scene */
     var n = Math.max(2, Math.floor((L - SLEEPER_GAP) / SLEEPER_GAP) + 1);
     var sleeperMatrices = [];
     for (var i = 0; i < n; i++) {
@@ -239,7 +239,7 @@
     return finish(g, 'rail-track');
   }
 
-  /* Two parallel tracks as ONE group, for the map sec.7 pair. The plain
+  /* Two parallel tracks as ONE group, for the station pair. The plain
      parts (ballast, sleepers, rails) merge across the pair into one mesh
      each — same materials and vertices, one draw per part instead of one
      per track. Each track keeps its own gravel top plane: gravelMat
