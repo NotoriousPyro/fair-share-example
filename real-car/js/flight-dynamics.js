@@ -5,6 +5,7 @@
  * RC.flightDynamics.fly(c, k, dt, floor)  one step; returns the climb in m/s
  * and leaves c.yaw, c.pitch and c.roll (rad, any bank) and c.air, the
  * velocity {x, y, z} through the air in m/s
+ * c.flaps: 0 up, 1 half, 2 full.
  * k = { more, less, up, down: held; keys: -1, 0, 1 from keys or buttons,
  * stick: -1..1 as far as it is pushed, yaw: pedals -1, 0, 1 } (+1 = right) */
 window.RC = window.RC || {};
@@ -15,10 +16,17 @@ RC.flightDynamics = (function () {
   /* How a fixed wing flies: thrust and drag, the speeds it lifts off and
      stalls at, wheel brakes, roll rate, how tightly a bank turns
      it, how fast pulling takes a banked one round, the steepest climb and descent, and the sink a landing bears. */
-  var PROP = { steer: 9, curve: 1, thrust: 7, drag: 0.0016, top: 58, rotate: 27, stall: 22, brake: 6, airbrake: 0,
+  /* Stalling speeds, clean and with full flaps: the aeroplane's are a Cessna
+     Skyhawk's (48 and 40 knots); the jet's are a light jet trainer's scaled
+     down to this short runway. loadShare: how much of a turn's g its wing
+     takes (the jet's tail and computer spare it most). bank: the reference
+     bank at which pulling adds half again the wing's load. */
+  var PROP = { steer: 9, curve: 1, thrust: 7, drag: 0.0016, top: 58, rotate: 27, stall: 24.7, flapStall: 20.5,
+    flapDrag: 0.0012, induced: 0.8, loadShare: 1, bank: 0.6, brake: 6, airbrake: 1.2,
     roll: 1.8, pull: 0.4, turn: 1, climb: 0.24, sink: -0.11, flare: -0.11, pitch: 0.3, hard: -4.5,
     ceiling: 160, easy: 35, homeBank: 0.75, ahead: 0, grace: 10 };
-  var JET = { steer: 18, curve: 1.6, thrust: 15, drag: 0.0021, top: 84, rotate: 34, stall: 29, brake: 14, airbrake: 4,
+  var JET = { steer: 18, curve: 1.6, thrust: 15, drag: 0.0021, top: 84, rotate: 34, stall: 31, flapStall: 26,
+    flapDrag: 0.0016, induced: 2.2, loadShare: 0.4, bank: 0.6, brake: 14, airbrake: 5,
     roll: 3.6, pull: 0.6, turn: 1.4, climb: 0.42, sink: -0.17, flare: -0.07, pitch: 0.6, hard: -6,
     ceiling: 230, easy: 48, homeBank: 1.15, ahead: 1.5, grace: 4 };
   function wing(c) { return c.mesh.userData && c.mesh.userData.jet ? JET : PROP; }
@@ -59,7 +67,7 @@ RC.flightDynamics = (function () {
   function pitch(c, w, k, air, low, dt) {
     var pull = k.up ? 1 : k.down ? -1 : 0;
     var over = Math.cos(c.roll), side = Math.sin(c.roll);
-    var least = low ? w.flare : w.sink;
+    var least = low ? w.flare * (c.flaps ? 0.65 : 1) : w.sink;
     if (air.stall) c.pitch = toward(c.pitch, air.stall.pitch, air.stall.rate * dt);
     else if (!pull || c.guided) {
       var want = k.up ? w.climb : k.down ? least : 0;
@@ -84,9 +92,15 @@ RC.flightDynamics = (function () {
   function fly(c, k, dt, floor) {
     var w = wing(c), p = c.mesh.position, vy = 0;
     var turn = command(c, k, dt), yaw = k.yaw || 0;
-    c.power = clamp(c.power + ((k.more ? 1 : 0) - (k.less ? 1 : 0)) * 0.7 * dt, 0, 1);
-    var air = RC.flightApproach.forces({ airspeed: c.speed, pitch: c.pitch, roll: c.roll,
-      grounded: c.grounded, power: c.power, braking: k.less, load: 1 / Math.max(0.2, Math.cos(c.roll)), wing: w });
+    /* a tap moves the throttle a little, a held key soon runs it through */
+    c.powerHeld = k.more || k.less ? (c.powerHeld || 0) + dt : 0;
+    c.power = clamp(c.power + ((k.more ? 1 : 0) - (k.less ? 1 : 0)) * (c.powerHeld > 0.4 ? 0.7 : 0.2) * dt, 0, 1);
+    if (c.guided) c.flaps = 0;
+    var air = RC.flightApproach.forces({ airspeed: c.speed, roll: c.roll, grounded: c.grounded,
+      power: c.power, braking: k.less, pull: k.up, push: k.down, guided: c.guided, flaps: c.flaps,
+      dt: dt, wing: w, state: c });
+    c.buffet = air.buffet;
+    c.warned = air.warning;
     c.speed = clamp(c.speed + (Math.pow(c.power, w.curve) * w.thrust - air.drag -
       (c.grounded ? 0 : G * Math.sin(c.pitch))) * dt, 0, w.top);
     if (c.grounded) {
