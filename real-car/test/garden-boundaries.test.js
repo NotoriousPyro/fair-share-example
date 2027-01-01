@@ -14,6 +14,7 @@ function load() {
   FILES.forEach(run);
   run('world/city-lots');
   const RC = vm.runInContext('RC', context);
+  RC.three = vm.runInContext("THREE", context);
   RC.core = { weak: true, input: { keys: {} } };
   run('world/garden-boundaries');
   return { RC, context };
@@ -105,4 +106,23 @@ test('a touch screen played with the keyboard is told the key, as it has no butt
   classes.add('keys-play');
   B.update(0.02);
   assert.strictEqual(made[0].textContent, 'E · Open gate');
+});
+
+test('a wall, a panel or a hedge hides what is below its top, until it is broken', () => {
+  const { RC } = load();
+  const pieces = RC.gardenBoundaries.layout.pieces;
+  const look = (p, y) => RC.gardenBoundaries.hidden(
+    { x: p.x - p.dz * 2, y, z: p.z + p.dx * 2 }, { x: p.x + p.dz * 2, y, z: p.z - p.dx * 2 });
+  const brick = pieces.find(p => p.style === 'brick');
+  assert.ok(Math.abs(look(brick, 0.8) - 2) < 0.01, 'crouched behind brick');
+  assert.strictEqual(look(brick, 1.7), null, 'over the top');
+  assert.ok(look(pieces.find(p => p.style === 'panel'), 1.7) !== null);
+  assert.ok(look(pieces.find(p => p.style === 'hedge'), 0.8) !== null);
+  assert.strictEqual(look(pieces.find(p => p.style === 'picket'), 0.5), null, 'gaps to look through');
+  /* built, and one run over */
+  const root = new RC.three.Group();
+  RC.gardenBoundaries.build(root);
+  const i = pieces.indexOf(brick), solid = root.children[0].userData.solids[i];
+  assert.ok(solid.smash(20, brick.dz, -brick.dx));
+  assert.strictEqual(look(brick, 0.8), null, 'nothing left to hide behind');
 });
