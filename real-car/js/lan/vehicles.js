@@ -92,7 +92,8 @@ RC.lanVehicles = (function () {
     return [Math.max(0, TYPES.indexOf(typeOf(mesh))), mesh.userData.colour || 0,
       cm(pos.x), cm(pos.y || 0), cm(pos.z), mrad(heading), driven ? 1 : 0,
       mesh.userData.net || 0, cm(ps.pos.x), cm(ps.pos.z)]
-      .concat(RC.lanVehicleVisuals.fields(mesh, driven, RC.car.state.speed));
+      .concat(RC.lanVehicleVisuals.fields(mesh, driven, RC.car.state.speed))
+      .concat(RC.lanTuning ? RC.lanTuning.fields(mesh, driven) : []);
   }
 
   function typeOf(mesh) {
@@ -165,6 +166,7 @@ RC.lanVehicles = (function () {
       if (c && String(c.row) === String(r)) return;
       if (c) dropBought(owner, k);
       var mesh = make(r[1], r[2], owner);
+      if (r.length > 8 && RC.lanTuning) RC.lanTuning.pose(mesh, r[8], r[9]);
       mesh.position.set(r[3] / 100, r[4] / 100, r[5] / 100);
       mesh.rotation.y = r[6] / 1000;
       RC.car.addDynamicStatic(mesh);
@@ -182,7 +184,8 @@ RC.lanVehicles = (function () {
       var m = o.mesh, at = RC.vehicleRoll.base(m) || { x: m.position.x, z: m.position.z, h: m.rotation.y };
       return [o.index, Math.max(0, TYPES.indexOf(typeOf(m))), m.userData.colour || 0,
         cm(at.x), cm(RC.car.groundHeight(at.x, at.z)), cm(at.z), mrad(at.h),
-        RC.car.health.state(m) === 'burnt' ? 1 : 0];
+        RC.car.health.state(m) === 'burnt' ? 1 : 0]
+        .concat(RC.lanTuning ? RC.lanTuning.heights(o.id) : []);
     }));
   }
 
@@ -351,7 +354,24 @@ RC.lanVehicles = (function () {
 
   function view() {
     var c = cars[riding];
-    return { pos: c.mesh.position, heading: c.mesh.rotation.y, speed: c.speed };
+    return { pos: c.mesh.position, heading: c.mesh.rotation.y, speed: c.speed,
+      bodyPitch: c.mesh.rotation.x, bodyRoll: c.mesh.rotation.z,
+      eye: RC.lanPassengerCamera.eye(c.mesh, mySeat) };
+  }
+
+  /* a passenger's camera key: behind the car, or from his own seat. It is
+     his alone, and leaves his own car and saved choice as they are. */
+  function toggleView() {
+    if (riding === null) return;
+    var seated = RC.camera.getMode() !== 'cockpit';
+    RC.camera.setMode(seated ? 'cockpit' : 'chase', true);
+    RC.lanPassengerCamera.cabin(seated ? cars[riding].mesh : null);
+    RC.camera.snap(view());
+  }
+
+  function outside() {
+    RC.lanPassengerCamera.cabin(null);
+    RC.camera.setMode('chase', true);
   }
 
   /* outside the door of a seat: 1 front right, 2 rear left, 3 rear right */
@@ -377,6 +397,7 @@ RC.lanVehicles = (function () {
   function stepOut() {
     var c = cars[riding];
     riding = null;
+    outside();
     if (c) c.mesh.userData.ownPlayer = false;
     var at = c ? beside(c.mesh, mySeat) : RC.player.state.pos;
     /* not when the host has put him out already */
@@ -463,12 +484,14 @@ RC.lanVehicles = (function () {
     for (var id in cars) {
       glide(cars[id], dt);
       RC.lanVehicleVisuals.update(cars[id], Number(id), dt, now);
+      if (RC.lanTuning) RC.lanTuning.update(cars[id], dt);
     }
     var ps = RC.player.state, playing = RC.app.getState() === 'play';
     if (riding !== null) {
       var v = view();
       ps.pos.copy(v.pos);
       ps.heading = v.heading;
+      if (RC.camera.getMode() === 'cockpit') RC.lanPassengerCamera.cabin(cars[riding].mesh, cars[riding].speed);
       if (playing) RC.camera.update(dt, v);
     }
     if (RC.dealership && (told += dt) >= BOUGHT) { told = 0; tellBought(); }
@@ -493,12 +516,25 @@ RC.lanVehicles = (function () {
     mine = { mesh: RC.car.mesh, pos: RC.car.state.pos.clone(), heading: h };
   }
 
+  /* friends' cars that stand here with nobody in them */
+  function abandoned() {
+    return Object.keys(cars).filter(function (id) {
+      return !cars[id].row[6] && !riders.some(function (r) { return r[1] === Number(id); });
+    }).map(function (id) { return { driver: id, mesh: cars[id].mesh }; });
+  }
+
+  function retire(driver) {
+    drop(driver);
+    delete said[driver];
+  }
+
   function clear() {
     Object.keys(cars).forEach(drop);
     Object.keys(bought).forEach(function (owner) { dropBought(owner); });
     bought = {};
     if (riding !== null) {
       riding = null;
+      outside();
       RC.player.unride(RC.player.state.pos, RC.player.state.heading);
     }
     said = {}; riders = []; mine = null; boomed = false; leaving = false;
@@ -512,7 +548,8 @@ RC.lanVehicles = (function () {
   }
 
   function validRow(r) {
-    return whole(r, 13) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] <= 40 &&
+    var tuned = Array.isArray(r) && r.length === 20;
+    return whole(r, tuned ? 20 : 13) && (!tuned || !!RC.lanTuning && RC.lanTuning.valid(r.slice(13))) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] <= 40 &&
       Math.abs(r[2]) <= 150000 && Math.abs(r[4]) <= 150000 ? r : null;
   }
 
@@ -592,7 +629,8 @@ RC.lanVehicles = (function () {
     } });
     net.define('bought', { relay: true, valid: function (d) {
       return Array.isArray(d) && d.length <= 7 && d.every(function (r) {
-        return whole(r, 8) && r[0] >= 0 && r[0] < 7 && r[1] >= 0 && r[1] < TYPES.length &&
+        var tuned = Array.isArray(r) && r.length === 10;
+        return whole(r, tuned ? 10 : 8) && (!tuned || Math.abs(r[8]) <= 80 && Math.abs(r[9]) <= 80) && r[0] >= 0 && r[0] < 7 && r[1] >= 0 && r[1] < TYPES.length &&
           r[2] >= 0 && r[2] <= 40 && Math.abs(r[3]) <= 150000 && Math.abs(r[5]) <= 150000;
       }) ? d : null;
     } });
@@ -656,8 +694,11 @@ RC.lanVehicles = (function () {
 
   return { init: init, update: update, park: park, reach: reach, leave: leave,
     occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
-    bikes: bikes, forget: drop,
+    bikes: bikes, forget: drop, abandoned: abandoned, retire: retire,
     get riding() { return riding; },
+    /* the car a passenger sits in, for what he hears (tuning.js) */
+    ridden: function () { return riding === null ? null : cars[riding] || null; },
+    toggleView: toggleView,
     /* what the dials and the map show a passenger */
     dials: function (own) {
       return riding === null ? own : Object.assign({}, own, view());

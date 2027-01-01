@@ -103,13 +103,13 @@ RC.roads = (function () {
 
   var drops = [];         // dropped kerbs of the last build
 
-  var WIDTHS = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+  var WIDTHS = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6, lane: 7 };
   var COLORS = {
     street: 0x3a3a3e,
     arterial: 0x2e2e34,
     country: 0x55524a,
     highway: 0x2a2a30,
-    ramp: 0x44444a,
+    ramp: 0x44444a, lane: 0x3a3a3e,
     sidewalk: 0x9a9a94,
     shoulder: 0x8a8578
   };
@@ -427,6 +427,11 @@ RC.roads = (function () {
       throw new Error('RC.roads.build: a graph with nodes and edges is required');
     }
 
+    /* the shared surface profile: same shape for mesh and physics */
+    if (RC.roadProfile && typeof RC.roadProfile.init === 'function') {
+      RC.roadProfile.init(graph);
+    }
+
     /* fresh materials per call */
     var mats = {};
     function matFor(cls) {
@@ -558,16 +563,28 @@ RC.roads = (function () {
        drawn as arcs below) */
     for (i = 0; i < edges.length; i++) {
       e = edges[i];
-      if (e.class === 'ramp') continue;
+      /* a lane's broken asphalt is the estate's own (models/outer-suburb.js) */
+      if (e.class === 'ramp' || e.class === 'lane') continue;
       a = nodes[e.a];
       b = nodes[e.b];
       if (!a || !b) continue;
       cls = e.class;
       w = widthOf(cls);
 
-      var surface = ribbon(a.x, a.z, b.x, b.z, w, SURFACE_Y, matFor(cls), 0);
+      /* Road surfaces follow the shared profile (road-mesh.js) when it
+         is loaded: crests on long country edges, camber across every
+         class, skirts down to the terrain. Fall back to the flat box
+         ribbon when the profile modules are absent (vm tests). */
+      var surface = (RC.roadMesh && RC.roadProfile && RC.roadProfile.ready) ?
+        RC.roadMesh.surfaceRibbon(a.x, a.z, b.x, b.z, cls, w, matFor(cls), e.a, e.b) :
+        ribbon(a.x, a.z, b.x, b.z, w, SURFACE_Y, matFor(cls), 0);
       if (surface) {
-        surface.userData = { kind: 'surface', edge: [e.a, e.b], class: cls, width: w };
+        var sud = surface.userData || {};
+        sud.kind = 'surface';
+        sud.edge = [e.a, e.b];
+        sud['class'] = cls;
+        sud.width = w;
+        surface.userData = sud;
         group.add(surface);
         counts.surfaces++;
       }
@@ -646,20 +663,42 @@ RC.roads = (function () {
       } else if (cls === 'country') {
         /* 1 m gravel shoulders at road level, stopped short of the
            junction patches like the sidewalks, so no shoulder strip
-           pokes onto the crossing road's pavement at corners */
+           pokes onto the crossing road's pavement at corners. On
+           elevated sections (the profile gives the edge a crest) the
+           shoulders follow the crest and a verge skirt closes the
+           embankment down to the terrain. */
         var trimSA = needsPatch(e.a) ? patchSide(e.a) / 2 : 0;
         var trimSB = needsPatch(e.b) ? patchSide(e.b) / 2 : 0;
         var shLen = len - trimSA - trimSB;
         if (shLen > 1) {
           var saX = a.x + ux * trimSA, saZ = a.z + uz * trimSA;
           var sbX = b.x - ux * trimSB, sbZ = b.z - uz * trimSB;
+          var profSeg = (RC.roadProfile && RC.roadProfile.ready) ?
+            RC.roadProfile.segmentFor(e.a, e.b) : null;
+          var hasBump = !!(profSeg && profSeg.bumpA > 0 && RC.roadMesh);
           for (var s2 = -1; s2 <= 1; s2 += 2) {
             var off2 = (w / 2 + SHOULDER_W / 2) * s2;
-            var sh = ribbon(saX, saZ, sbX, sbZ, SHOULDER_W, SHOULDER_Y, shoulderMat, off2);
+            var sh = hasBump ?
+              RC.roadMesh.profileStrip(saX, saZ, sbX, sbZ, SHOULDER_W, off2,
+                shoulderMat, e.a, e.b, SHOULDER_Y) :
+              ribbon(saX, saZ, sbX, sbZ, SHOULDER_W, SHOULDER_Y, shoulderMat, off2);
             if (sh) {
-              sh.userData = { kind: 'shoulder', edge: [e.a, e.b], side: s2, class: cls };
+              var shud = sh.userData || {};
+              shud.kind = 'shoulder';
+              shud.edge = [e.a, e.b];
+              shud.side = s2;
+              shud['class'] = cls;
+              sh.userData = shud;
               group.add(sh);
               counts.shoulders++;
+            }
+            if (hasBump) {
+              var skirt = RC.roadMesh.vergeSkirt(saX, saZ, sbX, sbZ, cls, w,
+                shoulderMat, e.a, e.b, s2);
+              if (skirt) {
+                skirt.userData = { kind: 'verge', edge: [e.a, e.b], side: s2, 'class': cls };
+                group.add(skirt);
+              }
             }
           }
         }

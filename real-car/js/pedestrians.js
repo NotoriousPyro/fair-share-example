@@ -598,7 +598,7 @@ RC.pedestrians = (function () {
      curb top on the sidewalk strips and corner curves, the road
      surface on the roadway ribbons and patches, the ground elsewhere. */
 
-  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6, lane: 7 };
   var CURB_W = 3;        /* roads.js SIDEWALK_W */
   var SHOULDER_W = 1;    /* roads.js SHOULDER_W */
 
@@ -790,7 +790,7 @@ RC.pedestrians = (function () {
     return d;
   }
 
-  function surfaceY(x, z) {
+  function surfaceYBase(x, z) {
     /* the walking height under a point: the raised curb top on a
        sidewalk strip or round corner curb, else the road surface on a
        roadway ribbon, junction patch or gravel shoulder, else the
@@ -840,6 +840,20 @@ RC.pedestrians = (function () {
       if (sperp >= s.inner - 1e-9 && sperp <= s.outer + 1e-9) return ROAD_Y;
     }
     return 0;
+  }
+
+  /* Walking height under a point: the strip/patch height above, raised
+     to the shaped road surface (crest + camber + verge blend) when the
+     profile puts the ground higher — so walkers cross an elevated
+     country road on its surface, not through it. */
+  function surfaceY(x, z) {
+    var base = surfaceYBase(x, z);
+    var P = RC.roadProfile;
+    if (P && P.ready) {
+      var ph = P.heightAt(x, z);
+      if (ph > base) return ph;
+    }
+    return base;
   }
 
   function pathSurface(pts) {
@@ -1980,6 +1994,7 @@ RC.pedestrians = (function () {
     var fleeing = running || !!wary;
     var speed = running ? RUN_SPEED : !wary ? WALK_SPEED :
       WARY_SPEED * Math.min(1, (time - wary.since) / 0.6);
+    if (RC.npcWounds) speed *= RC.npcWounds.slow(w.root);
     var leanTarget = running ? FLEE_LEAN : 0;
     w.lean += (leanTarget - w.lean) * Math.min(1, dt * 8);
     w.root.rotation.x = w.gait ? 0 : -w.lean;

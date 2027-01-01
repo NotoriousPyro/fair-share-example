@@ -238,6 +238,7 @@ RC.worldParts.placement = function (W) {
       else if (p.model === 'nature.tree') obj = fn(p.variant, p.x, p.z);
       else if (p.model === 'buildings.house') obj = fn(p.variant, p.height);
       else if (p.model === 'buildings.home') obj = fn(p.variant, p.paint);
+      else if (p.model === 'buildings.frontage') obj = fn(p.variant, p.corner, p.apron);
       else obj = fn();
       if (!obj) continue;
       obj.position.set(p.x, 0, p.z);
@@ -271,6 +272,8 @@ RC.worldParts.placement = function (W) {
       }
     }
     if (RC.outerSuburb && RC.models.outerSuburb) W.root.add(RC.models.outerSuburb.grounds(RC.outerSuburb));
+    if (RC.outerSuburbYards) W.root.add(RC.outerSuburbYards.build());
+    if (RC.cityLots && RC.models.houseGardens) buildGardens();
   }
 
   var parkedBatchParts = [];
@@ -286,6 +289,30 @@ RC.worldParts.placement = function (W) {
   /* Merge repeated static material groups while preserving the root's
      collision metadata. Each root keeps its own shadow mesh for driving;
      the shared batch and the root copy are switched in the frame tick. */
+  /* The town's gardens, clear of the places, trees and parked cars; the
+     four houses of frontGarden() keep theirs. */
+  function buildGardens() {
+    var data = RC.data, keep = RC.cityLots.spots();
+    function around(p, r) { keep.push({ x0: p.x - r, x1: p.x + r, z0: p.z - r, z1: p.z + r }); }
+    (data.parkedCars || []).forEach(function (p) { around(p, 2.6); });
+    data.placements.forEach(function (p) { if (p.model === 'nature.tree') around(p, 1.8); });
+    [[-472.5, -226.5], [-428.5, -225.5], [-374.5, -226.5], [-371.5, -175.5]].forEach(function (h) {
+      keep.push({ x0: h[0] - 9, x1: h[0] + 9, z0: h[1] < -200 ? h[1] : h[1] - 14, z1: h[1] < -200 ? h[1] + 20 : h[1] });
+    });
+    /* where a fence or wall already stands, no hedge is wanted */
+    var runs = RC.gardenBoundaries ? RC.gardenBoundaries.layout.pieces : [];
+    var fences = runs.map(function (p) {
+      var x = Math.abs(p.dx) * p.length / 2 + 0.2, z = Math.abs(p.dz) * p.length / 2 + 0.2;
+      return { x0: p.x - x, x1: p.x + x, z0: p.z - z, z1: p.z + z };
+    });
+    /* a business has paving, not a garden, and nobody plants against it */
+    var homes = RC.cityLots.parcels.filter(function (p) { return p.kind !== 'frontage'; });
+    RC.cityLots.parcels.forEach(function (p) {
+      if (p.kind === 'frontage') keep.push(p.bounds);
+    });
+    RC.models.houseGardens.build(homes, keep, fences).forEach(function (g) { W.root.add(g); });
+  }
+
   function mergeParkedCar(car, shadowItems) {
     car.updateMatrixWorld(true);
     var invCar = new THREE.Matrix4().copy(car.matrixWorld).invert();
@@ -625,7 +652,9 @@ RC.worldParts.placement = function (W) {
       drivewayZ(-150, 266, 296);   /* C: z=300 road -> barn south face */
       drivewayZ(250, 304, 444);    /* D: z=300 road -> barn north face */
       /* paved drives to the forecourts of the businesses */
+      if (RC.homeDriveways) RC.homeDriveways.build(W.root);
       (RC.data.serviceDrives || []).forEach(function (row) {
+        if (row.home) return;
         var drive = RC.models.serviceDrive && RC.models.serviceDrive(row);
         if (drive) W.root.add(drive);
       });

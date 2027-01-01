@@ -1042,7 +1042,7 @@ RC.hud = (function () {
     /* Stroke width follows each road's real width at the map scale
        (RC.roads.widths, the roads.js WIDTHS table), floored and
        capped so every class stays visible at any zoom. */
-    var roadWidths = (RC.roads && RC.roads.widths) || { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+    var roadWidths = (RC.roads && RC.roads.widths) || { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6, lane: 7 };
     data.segments.forEach(function (segment) {
       var a = project(segment.a);
       var b = project(segment.b);
@@ -1804,15 +1804,16 @@ RC.hud = (function () {
     return wallet + '|' + (a ? a.mag + ',' + a.reserve + ',' + (a.reloading ? 1 : 0) : '');
   }
 
-  function flashShopMsg(text) {
+  function flashShopMsg(text, ms) {
     if (!shopMsgEl) return;
     shopMsgEl.textContent = text;
+    shopMsgEl.classList.toggle('notice', !!ms);     /* a long one wraps */
     shopMsgEl.style.display = '';
     if (shopMsgTimer) clearTimeout(shopMsgTimer);
     shopMsgTimer = setTimeout(function () {
       if (shopMsgEl) shopMsgEl.style.display = 'none';
       shopMsgTimer = null;
-    }, 1600);
+    }, ms || 1600);
   }
 
   function updateActionButtons(carState) {
@@ -1972,7 +1973,7 @@ RC.hud = (function () {
     update: update,
     setStars: setStars,
     setObjective: setObjective,
-    flash: flashShopMsg,   /* a short message in the middle of the screen */
+    flash: flashShopMsg,   /* a message in the middle of the screen, short unless ms says */
     show: show,
     setMuted: setMuted,
     togglePause: togglePause,

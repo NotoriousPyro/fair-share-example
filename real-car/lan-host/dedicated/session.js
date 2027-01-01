@@ -1,9 +1,10 @@
 /* Who is in the city: seats, names, joining and leaving. The server is seat 1
- * and has no body, so no player is ever the host. Seats 2 to 4 are those the
- * browser game can draw today. */
+ * and has no body, so no player is ever the host. Players have seats 2 onwards,
+ * as many as the operator chose. A seat is free for the next one once left; g
+ * numbers each connection, so nothing of the one before is taken for his. */
 'use strict';
 
-const SEATS = [2, 3, 4];
+const CAPACITY = 32, MOST = 64;   /* players at once: unless told, and at all */
 const HELLO = 5000;           /* ms to say who one is */
 
 const clean = text => typeof text !== 'string' ? '' :
@@ -11,7 +12,10 @@ const clean = text => typeof text !== 'string' ? '' :
     .slice(0, 24).join('').trim();
 
 /* events: join(player), leave(player), message(player, type, data, number) */
-function create(seed, events, log = () => {}) {
+function create(seed, events, log = () => {}, capacity = CAPACITY) {
+  if (!Number.isInteger(capacity) || capacity < 1 || capacity > MOST) {
+    throw new Error('A city holds from 1 to ' + MOST + ' players, not ' + capacity);
+  }
   const players = new Map(), waiting = new Set();
   let joinings = 0;
 
@@ -23,24 +27,34 @@ function create(seed, events, log = () => {}) {
 
   function settle(player, wanted) {
     let name = clean(wanted);
-    if (/^(host|player [1-4])$/i.test(name)) name = '';
+    if (/^(host|player \d+)$/i.test(name)) name = '';
     const taken = [...players.values()].filter(p => p !== player).map(p => p.name.toLowerCase());
     for (let n = 2, base = name; name && taken.includes(name.toLowerCase()); n++) name = base + ' ' + n;
+    const same = player.name === name;
     player.name = name;
+    if (same) return;
     const all = {};
     players.forEach(p => { if (p.name) all[p.id] = p.name; });
     broadcast('names', all);
   }
 
-  function admit(link) {
-    const id = SEATS.find(seat => !players.has(seat));
-    if (!id) {
-      link.send(JSON.stringify({ t: 'full' }));
+  /* the same browser again, before its lost connection was given up: that one
+     goes now, so he is not in the city twice */
+  function replace(key) {
+    if (!key) return;
+    players.forEach(p => { if (p.key === key) p.link.close(); });
+  }
+
+  function admit(link, key) {
+    let id = 2;
+    while (players.has(id)) id++;
+    if (players.size >= capacity) {
+      link.send(JSON.stringify({ t: 'full', capacity }));
       link.close();
       return null;
     }
-    const player = { id, g: ++joinings, link, name: '' };
-    link.send(JSON.stringify({ t: 'welcome', id, seed, g: player.g, dedicated: true }));
+    const player = { id, g: ++joinings, link, key, name: null };
+    link.send(JSON.stringify({ t: 'welcome', id, seed, g: player.g, dedicated: true, capacity }));
     players.forEach(other => {
       other.link.send(JSON.stringify({ t: 'join', id, g: player.g }));
       link.send(JSON.stringify({ t: 'join', id: other.id, g: other.g }));
@@ -51,7 +65,7 @@ function create(seed, events, log = () => {}) {
 
   function connect(link) {
     /* no more half-open visitors than seats, twice over */
-    if (waiting.size >= SEATS.length * 2) return link.close();
+    if (waiting.size >= capacity * 2) return link.close();
     let player = null;
     waiting.add(link);
     const late = setTimeout(() => link.close(), HELLO);
@@ -63,14 +77,16 @@ function create(seed, events, log = () => {}) {
         if (m.t !== 'hello') return link.close();
         waiting.delete(link);
         clearTimeout(late);
-        player = admit(link);
+        const key = typeof m.k === 'string' && m.k.length >= 16 && m.k.length <= 64 ? m.k : '';
+        replace(key);
+        player = admit(link, key);
         if (!player) return;
         settle(player, m.d);
-        log((player.name || 'Player ' + player.id) + ' joined (' + players.size + ' of ' + SEATS.length + ')');
+        log((player.name || 'Player ' + player.id) + ' joined (' + players.size + ' of ' + capacity + ')');
         events.join(player);
       } else if (m.t === 'bye') link.close();
       else if (m.t === 'names') settle(player, m.d);
-      else events.message(player, m.t, m.d, m.n);
+      else if (players.get(player.id) === player) events.message(player, m.t, m.d, m.n);
     };
     link.onclose = () => {
       waiting.delete(link);
@@ -78,12 +94,12 @@ function create(seed, events, log = () => {}) {
       if (!player || players.get(player.id) !== player) return;
       players.delete(player.id);
       players.forEach(p => p.link.send(JSON.stringify({ t: 'leave', id: player.id })));
-      log((player.name || 'Player ' + player.id) + ' left (' + players.size + ' of ' + SEATS.length + ')');
+      log((player.name || 'Player ' + player.id) + ' left (' + players.size + ' of ' + capacity + ')');
       events.leave(player);
     };
   }
 
-  return { connect, send, broadcast, players, capacity: SEATS.length };
+  return { connect, send, broadcast, players, capacity };
 }
 
-module.exports = { create, clean };
+module.exports = { create, clean, CAPACITY, MOST };

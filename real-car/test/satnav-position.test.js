@@ -116,3 +116,17 @@ test('the large map reads what the radar reads, not the car he left', () => {
   api.update({ pos: { x: 40, z: -70 } });          /* the tank's dials */
   assert.deepStrictEqual(api.here(), { x: 40, z: -70 });
 });
+
+test('in a tank or a friend\'s vehicle the map and routes follow him, not his parked car', () => {
+  const { api, context } = load();
+  context.RC.car = { state: { pos: { x: 5, z: 5 }, heading: 0 } };
+  const aboard = { pos: { x: 300, z: -40 }, heading: 1.5 };
+  for (const mode of ['tank', 'passenger']) {
+    context.RC.player.state = { mode, pos: { x: 5, z: 5 } };
+    api.update(aboard);
+    assert.strictEqual(api.state(), aboard, mode);
+    assert.strictEqual(api.here(), aboard.pos, mode);
+  }
+  context.RC.player.state = { mode: 'foot', pos: { x: 9, z: 9 } };
+  assert.strictEqual(api.state(), context.RC.player.state);
+});

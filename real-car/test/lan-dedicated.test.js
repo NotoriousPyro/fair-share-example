@@ -20,8 +20,8 @@ async function until(check) {
   assert.fail('waited in vain for ' + check);
 }
 
-async function host(t) {
-  const city = dedicated.create({ read, name: 'Test town' });
+async function host(t, capacity) {
+  const city = dedicated.create({ read, name: 'Test town', capacity });
   let port;
   const server = web.create({ read, hosts: () => ['127.0.0.1:' + port], city: () => city });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -36,7 +36,7 @@ function browser(port) {
     constructor(url) { super(url, { headers: { origin: 'http://127.0.0.1:' + port } }); }
   }
   const window = { RC: {} };
-  vm.createContext(Object.assign(window, { window, performance, WebSocket: Socket, setTimeout, clearTimeout }));
+  vm.createContext(Object.assign(window, { window, performance, crypto, WebSocket: Socket, setTimeout, clearTimeout }));
   vm.runInContext(source('js/lan/motion.js'), window);
   vm.runInContext(source('js/lan/session.js'), window);
   const lan = window.RC.lan, seen = { rows: [], leaves: [], ends: [], here: null, names: null, clock: null };
@@ -103,14 +103,42 @@ test('the city goes on when everybody has left', async t => {
   assert.ok(again.seen.clock >= 0.1, 'the clock went on: ' + again.seen.clock);
 });
 
-test('a full city says so, and a stopped one ends the game', async t => {
+test('32 players walk in one city, and a left seat is given out again', async t => {
   const h = await host(t);
+  const all = [];
+  for (let i = 0; i < 32; i++) all.push(await join(h));
+  const [first, fifth, last] = [all[0], all[3], all[31]];
+  assert.deepStrictEqual([fifth.lan.id, last.lan.id, last.lan.capacity], [5, 33, 32]);
+  await until(() => first.row(33) && last.row(2) && first.lan.peers.length === 31);
+  const from = [first.row(5)[2], first.row(33)[2]];
+  fifth.lan.motion([1, 1, 0, [120, 0, 100]]);
+  last.lan.motion([1, 1, 0, [120, 0, 100]]);
+  await until(() => first.row(5)[7] === 1 && first.row(33)[7] === 1);
+  assert.ok(first.row(5)[2] > from[0] && first.row(33)[2] > from[1]);
+  last.lan.send('names', 'Zed');
+  await until(() => first.seen.names && first.seen.names[33] === 'Zed');
+
+  const late = browser(h.port);
+  late.lan.enter(h.url);
+  await until(() => late.seen.ends.length);
+  assert.strictEqual(late.seen.ends[0], 'The city is full: 32 of 32 players');
+  const old = first.lan.generation(5);
+  fifth.lan.leave();
+  await until(() => h.city.info().players === 31);
+  const next = await join(h);
+  assert.strictEqual(next.lan.id, 5);
+  await until(() => first.lan.generation(5) > old && first.row(5) && first.row(5)[1] === first.lan.generation(5));
+  assert.strictEqual(first.row(5)[7], 0, 'the one before is forgotten');
+});
+
+test('a full city says so, and a stopped one ends the game', async t => {
+  const h = await host(t, 3);
   const a = await join(h);
   await join(h); await join(h);
   const late = browser(h.port);
   late.lan.enter(h.url);
   await until(() => late.seen.ends.length);
-  assert.strictEqual(late.seen.ends[0], 'The city is full');
+  assert.strictEqual(late.seen.ends[0], 'The city is full: 3 of 3 players');
   h.city.stop();
   await until(() => a.seen.ends.length);
   assert.strictEqual(a.lan.role, null);
@@ -155,4 +183,35 @@ test('a player who drove off and got out is not pulled back', async t => {
   await until(() => b.row(2)[7] === 1);
   assert.strictEqual(b.row(2)[4], -190700);
   assert.ok(b.row(2)[2] > -497000 && b.row(2)[2] <= -496900, 'walks on from there: ' + b.row(2)[2]);
+});
+
+test('upstairs is upstairs to the others, and nobody is put on another', async t => {
+  const h = await host(t);
+  const a = await join(h), b = await join(h);
+  await until(() => b.row(2));
+  a.lan.send('up', 310);
+  await until(() => b.row(2)[3] === 3100);
+  /* the second walks to where the next would have started */
+  const third = await join(h), spot = third.seen.here;
+  third.lan.leave();
+  await until(() => h.city.info().players === 2);
+  b.lan.send('at', [Math.round(spot.x * 100), Math.round(spot.z * 100)]);
+  await until(() => Math.abs(a.row(3)[2] / 1000 - spot.x) < 0.02);
+  const next = await join(h);
+  assert.ok(Math.hypot(next.seen.here.x - spot.x, next.seen.here.z - spot.z) >= 0.8);
+});
+
+test('a browser that comes back is in the city once, where it was', async t => {
+  const h = await host(t);
+  const a = await join(h), b = await join(h);
+  await until(() => a.row(3));
+  b.lan.send('at', [-48000, -18000]);
+  await until(() => a.row(3)[2] === -480000);
+  /* its connection is lost without a word, and it joins again */
+  b.seen.here = null;
+  b.lan.enter(h.url);
+  await until(() => b.seen.here);
+  assert.deepStrictEqual([b.seen.here.x, b.seen.here.z], [-480, -180]);
+  await until(() => a.lan.peers.length === 1);
+  assert.strictEqual(h.city.info().players, 2);
 });

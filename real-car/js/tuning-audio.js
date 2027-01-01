@@ -6,7 +6,8 @@
  *
  * RC.tuningAudio = { drive(voice, now), info() }
  * drive   js/audio.js, each frame, after it has set its own engine voice.
- *         now = { ac, noise, rpm, f0, load, fade, gain, cutoff, driving }.
+ *         now = { ac, noise, rpm, f0, load, fade, gain, cutoff, driving,
+ *         engine }; engine stands in for RC.tuningEngine.state.
  *         The layers hang on that voice, so they fade, pause, mute and
  *         stop with it.
  * info    { exhaust, intake, whistle: Hz, boost: gain, releases } or null
@@ -71,7 +72,7 @@ RC.tuningAudio = (function () {
   }
 
   function drive(v, now) {
-    var engine = RC.tuningEngine && RC.tuningEngine.state;
+    var engine = now.engine || RC.tuningEngine && RC.tuningEngine.state;
     var parts = engine && engine.parts || {};
     var exhaust = level(parts.exhaust), intake = Math.max(level(parts.intake), level(parts.filter));
     var turbo = !!parts.turbo;

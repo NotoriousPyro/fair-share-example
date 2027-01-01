@@ -112,7 +112,7 @@ RC.traffic = (function () {
   'use strict';
 
   var LANE = 1.75;             /* lane center offset */
-  var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11 };
+  var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11, lane: 7 };
   var ACCEL = 6, BRAKE = 10;
   var RED_CREEP = 4, RED_BRAKE = 3;   /* a siren unit at a red: m/s, m/s² */
   var RED_LOOK = 2.5;                 /* s of cross traffic it looks ahead */
@@ -932,6 +932,7 @@ RC.traffic = (function () {
       var w = 1;
       if (e.class === v.edge.class) w = 3;
       if (e.class === 'ramp') w = (v.edge.class === 'highway' || v.edge.class === 'country') ? 0.4 : 0.05;
+      if (e.class === 'lane' && v.edge.class !== 'lane') w = 0.2;  /* few live there */
       w *= roamWeight(e);
       cands.push({ e: e, w: w });
     }

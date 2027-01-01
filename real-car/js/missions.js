@@ -80,6 +80,9 @@ RC.missions = (function () {
   var ESCORT_NODES = ['C33', 'C32', 'C31', 'C41', 'C51', 'C52', 'C53',
     'N9', 'N10', 'N20', 'N21', 'N22', 'N7', 'N6', 'N2'];
 
+  var PLACE_NAMES = { hospital: 'Hospital', clinic: 'Clinic', blueHouse: 'Blue house',
+    airport: 'Airport', station: 'Station', shop: 'Corner shop' };
+
   var scene = null;
   var markers = {};        /* poiId -> THREE.Group, built lazily */
   var escortMarker = null; /* moving marker that rides the ambulance */
@@ -326,6 +329,29 @@ RC.missions = (function () {
 
   function getMarker() {
     return currentTarget();
+  }
+
+  /* Where a running mission or job wants him, for the satnav to lead there
+     (js/mission-guide.js): { key, x, z, name, radius }, or null while he is
+     free to choose. */
+  function objectiveTarget() {
+    var p = pois();
+    if (!p || card5 || cardQuest) return null;
+    function at(id, name) {
+      var q = p[id];
+      return q ? { key: id, x: q.x, z: q.z, name: name, radius: q.radius } : null;
+    }
+    if (!introSeen()) return appState() === 'intro' ? null : at('hospital', 'Hospital');
+    if (activeQuest) {
+      if (activeQuest.id === 'ambulanceEscort' && ambulance && !ambulance.arrived) {
+        return { key: 'escort', x: ambulance.x, z: ambulance.z, name: 'Ambulance', radius: 12 };
+      }
+      var id = currentStep().poi;
+      return at(id, PLACE_NAMES[id] || activeQuest.title);
+    }
+    var job = RC.jobs && (RC.jobs.target() || RC.jobs.pickup());
+    return job ? { key: job.x + ',' + job.z, x: job.x, z: job.z, name: job.name || 'Objective',
+      radius: 6 } : null;
   }
 
   function isActive() {
@@ -985,6 +1011,7 @@ RC.missions = (function () {
     update: update,
     isActive: isActive,
     getMarker: getMarker,
+    objectiveTarget: objectiveTarget,
     getObjective: getObjective,
     /* for a job that stops at a giver: its card waits until he has left */
     passBy: function (id) { dismissedPoi = id; },
