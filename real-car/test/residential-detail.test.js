@@ -8,7 +8,7 @@ const THREE = require('../js/vendor/three.min.js');
 
 const window = {};
 const context = vm.createContext({ window, THREE, get RC() { return window.RC; } });
-for (const file of ['buildings.js', 'residential-detail.js', 'nature.js']) {
+for (const file of ['buildings.js', 'residential-detail.js', 'barn-fittings.js', 'nature.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), context);
 }
 const { buildings, nature } = window.RC.models;
@@ -43,4 +43,19 @@ test('their white eaves and sills are not lit grass green from below', () => {
       if (o.isMesh && o.name !== 'window-glass') assert.ok(o.userData.undersideTint, lod.name + ' ' + o.name);
     });
   }
+});
+
+test('the barn is furnished: both doorways and the aisle between stay clear, a stair reaches the loft', () => {
+  const lod = nature.barn(), data = lod.userData.fittings;
+  const inTheWay = data.solids.filter(s => s.y0 < 2 && s.x1 > -2.05 && s.x0 < 2.05);
+  assert.strictEqual(inTheWay.length, 0, JSON.stringify(inTheWay));
+  const { stair } = data;
+  assert.ok(data.floors.some(f => f.y === stair.y1 && f.x0 <= stair.x0 && f.z1 >= stair.z1), 'a floor at its head');
+  const full = lod.levels[0].object;
+  assert.strictEqual(full.children.filter(o => o.name === 'barn-door').length, 4);
+  /* a ray in through a side window meets nothing but the glass for a while */
+  lod.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster(new THREE.Vector3(12, 2.3, 1.45), new THREE.Vector3(-1, 0, 0));
+  const hit = ray.intersectObject(full, true).find(h => h.object.name !== 'window-glass');
+  assert.ok(!hit || hit.point.x < 8, 'saw only ' + (hit && hit.point.x));
 });

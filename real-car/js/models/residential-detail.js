@@ -169,6 +169,28 @@ RC.models.residentialDetail = (function () {
           m.rotation.y = Math.atan2(nx, nz);
           return m;
         },
+        /* a wall from u0 to u1 with openings [u0, u1, y0, y1] left in it;
+           out < 0 with `back`: its inner face */
+        pierced: function (u0, u1, y0, y1, holes, material, out, back) {
+          var cuts = [y0, y1];
+          holes.forEach(function (h) {
+            [h[2], h[3]].forEach(function (y) { if (y > y0 && y < y1 && cuts.indexOf(y) < 0) cuts.push(y); });
+          });
+          cuts.sort(function (a, b) { return a - b; });
+          var me = this;
+          function face(a, b, lo, hi) {
+            if (b - a < 0.001) return;
+            if (!back) me.wall(a, b, lo, hi, material, out);
+            else t.sheet([at(b, lo, out), at(a, lo, out), at(a, hi, out), at(b, hi, out)], material);
+          }
+          for (var i = 0; i + 1 < cuts.length; i++) {
+            var lo = cuts[i], hi = cuts[i + 1], from = u0;
+            holes.filter(function (h) { return h[2] <= lo && h[3] >= hi; })
+              .sort(function (a, b) { return a[0] - b[0]; })
+              .forEach(function (h) { face(from, h[0], lo, hi); from = h[1]; });
+            face(from, u1, lo, hi);
+          }
+        },
         /* upright rectangle, and triangle under a gable */
         wall: function (u0, u1, y0, y1, material, out) {
           return t.sheet([at(u0, y0, out || 0), at(u1, y0, out || 0), at(u1, y1, out || 0), at(u0, y1, out || 0)], material);
@@ -180,7 +202,7 @@ RC.models.residentialDetail = (function () {
            a deep frame, a sill that sheds the rain and a lintel. The glass
            itself is collected in `glass` (buildings.glaze). */
         window: function (u, y, w, h, trim, room, glass) {
-          fit(this.wall(u - w / 2, u + w / 2, y, y + h, room, 0.012));
+          if (room) fit(this.wall(u - w / 2, u + w / 2, y, y + h, room, 0.012));
           [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]].forEach(function (c) {
             var p = at(u + (c[0] - 0.5) * w, y + c[1] * h, 0.1);
             glass.at.push(p[0], p[1], p[2]);
@@ -224,16 +246,53 @@ RC.models.residentialDetail = (function () {
     var timber = paint('#5d4432', 0.9), room = roomMat();
     var glass = g.userData.glass = { at: [], uv: [] };
     var front = t.face(0, -1, 6), back = t.face(0, 1, 6), sides = [t.face(1, 0, 10), t.face(-1, 0, 10)];
+    /* Close enough to look in, the windows and doorways are openings with
+       the inside of the walls behind them; far off the walls are whole. */
+    var open = !t.far, DEEP = 0.18;
+    var planks = paint('#a98660', 0.9, texture('boards', 2, boards));
+    planks.emissive = new THREE.Color('#a98660').multiplyScalar(0.22);
+    var sideHoles = [-3.6, -1.2, 1.2, 3.6].map(function (u) { return [u - 0.45, u + 0.45, 2, 3]; });
+    var endHoles = [-6.5, 6.5].map(function (u) { return [u - 0.6, u + 0.6, 1.9, 3]; });
+    var doorway = [-2.05, 2.05, 0, 4], hatch = [-0.72, 0.72, 5.5, 6.8];
+    var walls = [[front, 10, endHoles.concat([doorway])], [back, 10, endHoles.concat([doorway])],
+      [sides[0], 6, sideHoles], [sides[1], 6, sideHoles]];
 
-    [[front, 10], [back, 10], [sides[0], 6], [sides[1], 6]].forEach(function (f) {
-      f[0].wall(-f[1], f[1], 0, 5.5, red);
-      f[0].part(2 * f[1] + 0.16, 0.5, 0.16, stone, 0, 0.25, 0);
+    walls.forEach(function (w, n) {
+      var f = w[0], half = w[1], holes = open ? w[2] : [];
+      f.pierced(-half, half, 0, 5.5, holes, red, 0);
+      (n < 2 && open ? [-1, 1] : [0]).forEach(function (s) {
+        var long = s ? half + 0.08 - 2.05 : 2 * half + 0.16;
+        f.part(long, 0.5, 0.16, stone, s * (2.05 + long / 2), 0.25, 0);
+      });
+      if (!open) return;
+      f.pierced(DEEP - half, half - DEEP, 0, 5.5, holes, planks, -DEEP, true);
+      holes.forEach(function (h) {          /* the thickness of the wall */
+        var u = (h[0] + h[1]) / 2, wide = h[1] - h[0], high = h[3] - h[2], mid = (h[2] + h[3]) / 2;
+        [h[0] - 0.015, h[1] + 0.015].forEach(function (side) { f.part(0.03, high, DEEP, timber, side, mid, -DEEP / 2); });
+        f.part(wide, 0.03, DEEP, timber, u, h[3] + 0.015, -DEEP / 2);
+        if (h[2] > 0) f.part(wide, 0.03, DEEP, timber, u, h[2] - 0.015, -DEEP / 2);
+      });
     });
     /* the gambrel: steep sides, a flatter top */
     var bend = 7, knee = 8.15, ridge = 9.6, eaveY = 5.35;
     [front, back].forEach(function (f) {
-      t.sheet([f.at(-10, 5.5, 0), f.at(10, 5.5, 0), f.at(bend, knee - 0.1, 0), f.at(0, ridge - 0.1, 0),
-        f.at(-bend, knee - 0.1, 0)], red);
+      if (!open) {
+        t.sheet([f.at(-10, 5.5, 0), f.at(10, 5.5, 0), f.at(bend, knee - 0.1, 0), f.at(0, ridge - 0.1, 0),
+          f.at(-bend, knee - 0.1, 0)], red);
+        return;
+      }
+      /* either side of the hay loft door, and over it; outside and in */
+      [[0, red], [-DEEP, planks]].forEach(function (face) {
+        var out = face[0], top = hatch[3];
+        var edge = 10 - (10 - bend) * (top - 5.5) / (knee - 0.1 - 5.5);
+        [[[-10, 5.5], [hatch[0], 5.5], [hatch[0], top], [-edge, top]],
+          [[hatch[1], 5.5], [10, 5.5], [edge, top], [hatch[1], top]],
+          [[-edge, top], [edge, top], [bend, knee - 0.1], [0, ridge - 0.1], [-bend, knee - 0.1]]].forEach(function (shape) {
+          var corners = shape.map(function (p) { return f.at(p[0], p[1], out); });
+          if (out) corners.reverse();
+          t.sheet(corners, face[1]);
+        });
+      });
     });
 
     /* roof: tin, boards under it and round its edges */
@@ -243,7 +302,7 @@ RC.models.residentialDetail = (function () {
         var a = [s * lo[0], lo[1], s * 6.55], b = [s * lo[0], lo[1], -s * 6.55];
         var c = [s * hi[0], hi[1], -s * 6.55], d = [s * hi[0], hi[1], s * 6.55];
         t.sheet([a, b, c, d], roof, true);
-        t.sheet([a, d, c, b].map(function (p) { return [p[0], p[1] - 0.09, p[2]]; }), dark);
+        t.sheet([a, d, c, b].map(function (p) { return [p[0], p[1] - 0.09, p[2]]; }), open ? planks : dark);
         var long = Math.hypot(lo[0] - hi[0], hi[1] - lo[1]), mx = s * (lo[0] + hi[0]) / 2;
         var my = (lo[1] + hi[1]) / 2, tilt = -s * Math.atan2(hi[1] - lo[1], lo[0] - hi[0]);
         [-6.55, 6.55].forEach(function (z) {
@@ -268,49 +327,72 @@ RC.models.residentialDetail = (function () {
         if (n < 2 && Math.abs(u) < 2.5) continue;
         var x = Math.abs(u), high = n > 1 ? 5.36 : -0.22 + (x > bend ?
           knee - (x - bend) / (10 - bend) * (knee - 5.5) : ridge - x / bend * (ridge - knee));
-        f[0].part(0.06, high - 0.5, 0.035, batten, u, (high + 0.5) / 2, 0.015);
+        /* a batten stops at a window and starts again over it */
+        var pieces = [[0.5, high]];
+        (n > 1 ? sideHoles : endHoles).forEach(function (h) {
+          if (u > h[0] - 0.08 && u < h[1] + 0.08) pieces = [[0.5, h[2] - 0.04], [h[3] + 0.14, high]];
+        });
+        pieces.forEach(function (p) {
+          f[0].part(0.06, p[1] - p[0], 0.035, batten, u, (p[0] + p[1]) / 2, 0.015);
+        });
       }
     });
 
     /* at both ends: the pair of sliding doors on their rail, and over them
-       the hay loft door and the hoist beam */
-    [front, back].forEach(function (end) {
-    end.part(4.1, 4.0, 0.05, dark, 0, 2.0, 0.02);
-    end.part(8.4, 0.09, 0.12, iron, 0, 4.22, 0.14);
-    [-1, 1].forEach(function (s) {
-      var u = s * 1.07;
-      end.part(2.06, 4.0, 0.09, red, u, 2.06, 0.1);
-      [0.18, 2.06, 3.95].forEach(function (y) { end.part(2.06, 0.17, 0.05, white, u, y, 0.17); });
-      [-0.945, 0.945].forEach(function (k) { end.part(0.17, 3.94, 0.05, white, u + k, 2.06, 0.17); });
-      [[0.18, 2.06], [2.06, 3.95]].forEach(function (y, i) {
-        var rise = y[1] - y[0], brace = end.part(Math.hypot(1.8, rise), 0.14, 0.04, white, u, (y[0] + y[1]) / 2, 0.165);
-        brace.rotation.order = 'YXZ';
-        brace.rotation.z = (i ? -s : s) * Math.atan2(rise, 1.8);
-      });
-      if (t.far) return;
-      end.part(0.08, 0.5, 0.05, iron, u - s * 0.75, 2.05, 0.22);
-      [-0.6, 0.6].forEach(function (k) { end.part(0.1, 0.3, 0.06, iron, u + k, 4.14, 0.18); });
-    });
-
-    /* hay loft door and the hoist beam over it */
-    end.part(1.5, 1.35, 0.06, dark, 0, 6.15, 0.03);
-    [-0.37, 0.37].forEach(function (u) { end.part(0.68, 1.25, 0.05, red, u, 6.15, 0.08); });
-    [-0.76, 0.76].forEach(function (u) { end.part(0.12, 1.5, 0.1, white, u, 6.15, 0.08); });
-    [5.44, 6.86].forEach(function (y) { end.part(1.64, 0.12, 0.12, white, 0, y, 0.09); });
-    end.part(0.18, 0.2, 1.1, timber, 0, 8.2, 0.5);
-    if (t.near) {
-      end.part(0.025, 0.55, 0.025, iron, 0, 7.85, 0.95);
-      end.part(0.14, 0.2, 0.06, iron, 0, 7.52, 0.95);
+       the hay loft door and the hoist beam. Each leaf is a group of its own,
+       closed, that can be moved: a door along its rail by userData.slide, a
+       loft shutter about its outer edge (userData.hinge). */
+    var leaves = [];
+    function leaf(name, nz) {
+      var group = new THREE.Group();
+      group.name = name;
+      var own = tools(group, band);
+      leaves.push(group);
+      return { group: group, face: own.face(0, nz, 6) };
     }
+    [front, back].forEach(function (end, n) {
+      var nz = n ? 1 : -1;
+      end.part(8.4, 0.09, 0.12, iron, 0, 4.22, 0.14);
+      [-1, 1].forEach(function (s) {
+        var u = s * 1.07, door = leaf('barn-door', nz), face = door.face;
+        door.group.userData.slide = s * nz * 2.1;        /* metres along x */
+        face.part(2.12, 4.0, 0.09, red, u, 2.06, 0.1);
+        [0.18, 2.06, 3.95].forEach(function (y) { face.part(2.06, 0.17, 0.05, white, u, y, 0.17); });
+        [-0.945, 0.945].forEach(function (k) { face.part(0.17, 3.94, 0.05, white, u + k, 2.06, 0.17); });
+        [[0.18, 2.06], [2.06, 3.95]].forEach(function (y, i) {
+          var rise = y[1] - y[0], brace = face.part(Math.hypot(1.8, rise), 0.14, 0.04, white, u, (y[0] + y[1]) / 2, 0.165);
+          brace.rotation.order = 'YXZ';
+          brace.rotation.z = (i ? -s : s) * Math.atan2(rise, 1.8);
+        });
+        if (t.far) return;
+        face.part(0.08, 0.5, 0.05, iron, u - s * 0.75, 2.05, 0.22);
+        [-0.6, 0.6].forEach(function (k) { face.part(0.1, 0.3, 0.06, iron, u + k, 4.14, 0.18); });
+      });
+
+      /* hay loft door and the hoist beam over it */
+      [-1, 1].forEach(function (s) {
+        var shutter = leaf('barn-hatch', nz);
+        shutter.group.userData.hinge = { x: s * nz * 0.72, z: nz * 6.08 };
+        shutter.face.part(0.72, 1.3, 0.05, red, s * 0.36, 6.15, 0.08);
+      });
+      [-0.76, 0.76].forEach(function (u) { end.part(0.12, 1.5, 0.1, white, u, 6.15, 0.08); });
+      [5.44, 6.86].forEach(function (y) { end.part(1.64, 0.12, 0.12, white, 0, y, 0.09); });
+      end.part(0.18, 0.2, 1.1, timber, 0, 8.2, 0.5);
+      if (t.near) {
+        end.part(0.025, 0.55, 0.025, iron, 0, 7.85, 0.95);
+        end.part(0.14, 0.2, 0.06, iron, 0, 7.52, 0.95);
+      }
     });
 
-    /* windows: stalls along the sides, two and a door at the back */
+    /* windows: stalls along the sides, two beside each door. Far off they
+       are pictures of a dim room, nearer one looks through them. */
+    var picture = open ? null : room;
     sides.forEach(function (f) {
-      [-3.6, -1.2, 1.2, 3.6].forEach(function (u) { f.window(u, 2.0, 0.9, 1.0, white, room, glass); });
+      [-3.6, -1.2, 1.2, 3.6].forEach(function (u) { f.window(u, 2.0, 0.9, 1.0, white, picture, glass); });
     });
     [-6.5, 6.5].forEach(function (u) {
-      front.window(u, 1.9, 1.2, 1.1, white, room, glass);
-      back.window(u, 1.9, 1.2, 1.1, white, room, glass);
+      front.window(u, 1.9, 1.2, 1.1, white, picture, glass);
+      back.window(u, 1.9, 1.2, 1.1, white, picture, glass);
     });
     /* cupola on the ridge, louvred, with a weathervane */
     t.put(1.5, 1.15, 1.5, white, 0, ridge - 0.25, 0);
@@ -329,6 +411,15 @@ RC.models.residentialDetail = (function () {
     }
 
     kit.merge(g);
+    leaves.forEach(function (group) {
+      kit.merge(group);
+      g.add(group);
+    });
+    if (open && RC.models.barnFittings) {
+      var inside = RC.models.barnFittings.build(t.near);
+      g.add(inside.group);
+      if (t.near) g.userData.fittings = inside.data;
+    }
     g.userData.size = { x: 20, z: 12, height: ridge };
     g.userData.doorSide = '-z';
     g.userData.overhang = { x: 0.6, z: 1.1 };
