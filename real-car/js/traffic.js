@@ -880,43 +880,78 @@ RC.traffic = (function () {
     return true;
   }
 
-  function chooseNextEdge(v, endNode) {
+  /* The roads a driver may take from the end of `from`, driven `dir`. */
+  function legalWays(from, dir) {
+    var endNode = dir > 0 ? from.b : from.a;
     var list = incident[endNode] || [];
     var cands = [];
     for (var i = 0; i < list.length; i++) {
       var e = edges[list[i]];
-      if (e === v.edge) continue;
+      if (e === from) continue;
       var other = e.a === endNode ? e.b : e.a;
       /* H4 southbound continues to the existing barrier despawn. */
       var continueToBarrier = endNode === 'H4' && other === 'H5' &&
-        v.edge.class === 'highway' && v.dir > 0;
+        from.class === 'highway' && dir > 0;
       if ((other === 'H1' || other === 'H5') && !continueToBarrier) continue; /* barrier ends */
       if (e.oneWay && e.a !== endNode) continue;      /* one-way against us */
-      var w = 1;
+      cands.push({ e: e, dir: e.a === endNode ? 1 : -1 });
+    }
+    return cands;
+  }
+
+  /* what js/traffic-trips.js plans with */
+  var tripNet = {
+    rand: function () { return rand(); },
+    get nodes() { return nodes; },
+    get edges() { return edges; },
+    length: function (e) { return polylines[edgeKey(e.a, e.b)].len; },
+    speed: function (e) { return SPEEDS[e.class] || 12; },
+    exits: function (e, dir) {
+      var poly = polylines[edgeKey(e.a, e.b)];
+      var end = samplePoly(poly, dir > 0 ? poly.len : 0);
+      var ways = forwardWays(legalWays(e, dir), end.fx * dir, end.fz * dir);
+      return ways.length ? ways : [{ e: e, dir: -dir }];
+    },
+    blocked: function (e, dir) {
+      return wrecks.some(function (w) { return w.edge === e && w.dir === dir; });
+    }
+  };
+
+  /* A ramp can double back across oncoming traffic. Compare the departure
+     tangent (not the chord of a curved ramp) to the current heading. Keep
+     the original choices if every exit turns over 120 degrees. */
+  function forwardWays(cands, fx, fz) {
+    if (cands.length < 2) return cands;
+    var forward = cands.filter(function (candidate) {
+      var poly = polylines[edgeKey(candidate.e.a, candidate.e.b)];
+      var start = samplePoly(poly, candidate.dir > 0 ? 0 : poly.len);
+      return candidate.dir * (fx * start.fx + fz * start.fz) >= -0.5;
+    });
+    return forward.length ? forward : cands;
+  }
+
+  function chooseNextEdge(v, endNode) {
+    var cands = legalWays(v.edge, v.dir);
+    cands.forEach(function (c) {
+      var e = c.e, w = 1;
       if (e.class === v.edge.class) w = 3;
       if (e.class === 'ramp') w = (v.edge.class === 'highway' || v.edge.class === 'country') ? 0.4 : 0.05;
       if (e.class === 'lane' && v.edge.class !== 'lane') w = 0.2;  /* few live there */
-      w *= roamWeight(e);
-      cands.push({ e: e, w: w });
-    }
+      c.w = w * roamWeight(e);
+    });
     if (!cands.length) {
       /* dead end (airport turnaround N24 etc.): turn around */
       v.dir = -v.dir;
       v.progress = 0;
       return;
     }
-    /* A ramp can double back across oncoming traffic. Compare the
-       departure tangent (not the chord of a curved ramp) to the current
-       heading. Keep the original choices if every exit turns over 120°. */
-    if (cands.length > 1) {
-      var forward = cands.filter(function (candidate) {
-        var edge = candidate.e;
-        var poly = polylines[edgeKey(edge.a, edge.b)];
-        var dir = edge.a === endNode ? 1 : -1;
-        var start = samplePoly(poly, dir > 0 ? 0 : poly.len);
-        return dir * (v.fx * start.fx + v.fz * start.fz) >= -0.5;
-      });
-      if (forward.length) cands = forward;
+    cands = forwardWays(cands, v.fx, v.fz);
+    var planned = RC.trafficTrips && RC.trafficTrips.turn(v, tripNet, vehicles);
+    if (planned) {
+      v.edge = planned.e;
+      v.dir = planned.dir;
+      v.progress = 0;
+      return;
     }
     var total = 0;
     for (var c = 0; c < cands.length; c++) total += cands[c].w;
@@ -1418,6 +1453,20 @@ RC.traffic = (function () {
     v.steerYaw = yaw;
   }
 
+  /* Nothing is coming up behind a car that wants to leave the kerb. */
+  function roadBehindClear(v) {
+    for (var i = 0; i < roadCount(); i++) {
+      var o = roadAt(i);
+      if (o === v || roadDead(o) || !(o.speed > 0.3)) continue;
+      var x = o.x - v.x, z = o.z - v.z, a = x * v.fx + z * v.fz;
+      if (a < 0 && a > -8 - o.speed * 2 && Math.abs(x * -v.fz + z * v.fx) < 6) return false;
+    }
+    var pp = playerPos();
+    if (!pp) return true;
+    var px = pp.x - v.x, pz = pp.z - v.z, ahead = px * v.fx + pz * v.fz;
+    return !(ahead > -12 && ahead < 8 && Math.abs(px * -v.fz + pz * v.fx) < 4.5);
+  }
+
   /* Room to roll back a little: nothing close behind in the way. */
   function clearBehind(v, f, pp) {
     if (v.turn || v.progress < 3) return false;
@@ -1513,6 +1562,16 @@ RC.traffic = (function () {
     if (v.skid) {
       v.swerveTarget = v.nosePace = v.backWait = 0;
       spinWheels(v, dt);
+      return;
+    }
+    /* at its destination, at the kerb (js/traffic-trips.js) */
+    if (RC.trafficTrips && RC.trafficTrips.parked(v, dt, function () { return roadBehindClear(v); })) {
+      v.swerveTarget = v.swerve;
+      if (!placeVehicle(v)) v.dead = true;
+      spinWheels(v, dt);
+      var near = playerPos();
+      if (near && Math.hypot(v.x - near.x, v.z - near.z) > FAR_DESPAWN &&
+          farFromFriends(v.x, v.z, FAR_DESPAWN)) v.dead = true;
       return;
     }
     /* a pursuing cruiser on its way round something drives its own line */
@@ -2228,6 +2287,15 @@ RC.traffic = (function () {
     if (endNode === 'H5') {
       barrierStop = BARRIER_Z - Math.max(0, halfLen - 3);
       target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, barrierStop - v.z)));
+    }
+
+    var pullIn = RC.trafficTrips && RC.trafficTrips.approach(v, tripNet, dt, vehicles);
+    if (pullIn) {
+      target = Math.min(target, pullIn.cap);
+      if (pullIn.curb && !v.swerveTarget) {
+        v.swerveTarget = pullIn.curb;
+        v.steerBack = true;                       /* nose first, not sideways */
+      }
     }
 
     /* accelerate / brake toward the target; a cornering car stays slow */
@@ -3259,6 +3327,7 @@ RC.traffic = (function () {
     if (!graph) return;
     if (RC.lanPopulation && RC.lanPopulation.guest()) return;   /* mirror() */
     var i;
+    if (RC.trafficTrips) RC.trafficTrips.frame();
     standing = RC.car && RC.car.standing ? RC.car.standing() : [];
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
@@ -3294,7 +3363,9 @@ RC.traffic = (function () {
       flashLights(vehicles[i]);
       updateLights(vehicles[i]);
       updateBrakeLights(vehicles[i]);
+      indicate(vehicles[i]);
     }
+    if (RC.models && RC.models.trafficIndicators) RC.models.trafficIndicators.sweep();
     /* every frame, so the total stays in its band while far vehicles
        are recycled (cheap when at target: three count passes) */
     maintain();
@@ -3302,9 +3373,15 @@ RC.traffic = (function () {
     syncVehicleBatches();
   }
 
+  function indicate(v) {
+    if (RC.models && RC.models.trafficIndicators && !v.dead) RC.models.trafficIndicators.update(v, time);
+  }
+
   /* A guest's traffic: the cars the host names, eased to where it has
      them. Nothing here drives. */
   function mirror(rows, dt) {
+    /* the host's clock does not run here: this one times the flashing */
+    time += dt;
     var have = {}, i, v;
     for (i = vehicles.length - 1; i >= 0; i--) {
       v = vehicles[i];
@@ -3340,6 +3417,7 @@ RC.traffic = (function () {
       spinWheels(c, dt);
       flashLights(c);
       updateLights(c);
+      indicate(c);
       if (r.over && RC.vehicleRoll) c.over = RC.vehicleRoll.topple(c.mesh, r.over);
     });
     for (i = vehicles.length - 1; i >= 0; i--) {
@@ -3348,6 +3426,7 @@ RC.traffic = (function () {
         vehicles.splice(i, 1);
       }
     }
+    if (RC.models && RC.models.trafficIndicators) RC.models.trafficIndicators.sweep();
     updateSiren();
     syncVehicleBatches();
   }

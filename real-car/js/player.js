@@ -1331,6 +1331,7 @@ RC.player = (function () {
     if (!twin) return;
     RC.models.sedanParts.attach(twin);
     twin.name = 'standing-car';
+    if (RC.garagePaint) RC.garagePaint.keepOwn(twin);
     var stood = RC.vehicleRoll.base(RC.car.mesh);
     twin.position.copy(RC.car.mesh.position);
     twin.rotation.y = RC.car.mesh.rotation.y;
