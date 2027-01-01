@@ -127,6 +127,10 @@ RC.hospitalFloors = (function () {
     var holes = breaches();
     return walls[level].some(function (w) {
       if (!(Math.abs(x - w.x) < w.hx + r && Math.abs(z - w.z) < w.hz + r)) return false;
+      /* came down with that part of the floor */
+      if (!up(Math.max(w.x - w.hx, Math.min(w.x + w.hx, x)), Math.max(w.z - w.hz, Math.min(w.z + w.hz, z)), level)) {
+        return false;
+      }
       /* broken away where he would touch it */
       return !(holes.length && RC.jetBreach.opened(holes, level,
         Math.max(x - r, w.x - w.hx), Math.min(x + r, w.x + w.hx),
@@ -146,7 +150,10 @@ RC.hospitalFloors = (function () {
 
   var building = null, on = false, y = 0, last = { x: 0, z: 0 };
 
-  function reset() { on = false; y = 0; show(); }
+  /* falling: { speed, drop }; stranded: no way down from where he is */
+  var falling = null, stranded = false;
+
+  function reset() { on = false; y = 0; falling = null; stranded = false; show(); }
 
   function find() {
     if (building && building.parent) return building;
@@ -165,6 +172,11 @@ RC.hospitalFloors = (function () {
     var x = from.x - bx, z = from.z - bz, tx = pos.x - bx, tz = pos.z - bz;
     /* put somewhere else: he is no longer on the stairs */
     if (on && Math.hypot(from.x - last.x, from.z - last.z) > 1.5) reset();
+    if (falling) {                    /* nothing to push against */
+      pos.x = from.x;
+      pos.z = from.z;
+      return true;
+    }
     if (!on) {
       /* anywhere in the doorway, however reception's walls led him there */
       if (!(Math.abs(z - FRONT) < 0.5 && tz < FRONT && Math.abs(x) < DOOR + 0.2 && up(tx, tz, 0))) return false;
@@ -178,8 +190,10 @@ RC.hospitalFloors = (function () {
     for (var i = 0; i < n; i++) {
       var s = stand(x + dx, z, y);
       if (s !== null) { x += dx; y = s; }
+      else if (offEdge(x + dx, z)) { x += dx; fall(); break; }
       s = stand(x, z + dz, y);
       if (s !== null) { z += dz; y = s; }
+      else if (offEdge(x, z + dz)) { z += dz; fall(); break; }
       /* a shoulder on the jamb on his way out: round it into the doorway */
       else if (dz > 0 && y < 0.05 && z > FRONT - 0.5 && Math.abs(x) > CLEAR && Math.abs(x) < DOOR + 0.1) {
         x -= Math.sign(x) * Math.min(dz, Math.abs(x) - CLEAR);
@@ -194,6 +208,7 @@ RC.hospitalFloors = (function () {
 
   function floorAt(x, z) {
     if (!on) return null;
+    if (falling) return y;
     var s = nearest(surfaces(x - building.position.x, z - building.position.z), y);
     return s !== null && Math.abs(s - y) < 0.7 ? s : y;
   }
@@ -478,10 +493,9 @@ RC.hospitalFloors = (function () {
 
   /* takes out of storey `level` every triangle over a bay that has lost it */
   function prune(f, level) {
-    building.updateWorldMatrix(true, false);
+    /* not yet in the scene: its matrixWorld is the building's own frame */
     f.updateMatrixWorld(true);
-    var inverse = building.matrixWorld.clone().invert();
-    var p = new THREE.Vector3(), q = new THREE.Vector3(), meshes = [];
+    var p = new THREE.Vector3(), meshes = [];
     f.traverse(function (o) { if (o.isMesh) meshes.push(o); });
     meshes.forEach(function (mesh) {
       var g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
@@ -490,9 +504,8 @@ RC.hospitalFloors = (function () {
         var x = 0, z = 0;
         for (var j = 0; j < 3; j++) {
           p.fromBufferAttribute(at, i + j).applyMatrix4(mesh.matrixWorld);
-          q.copy(p).applyMatrix4(inverse);
-          x += q.x / 3;
-          z += q.z / 3;
+          x += p.x / 3;
+          z += p.z / 3;
         }
         if (up(x, z, level)) keep.push(i, i + 1, i + 2);
       }
@@ -553,9 +566,49 @@ RC.hospitalFloors = (function () {
     return false;
   }
 
-  /* He comes down with it: out in front of the nearest side, clear of the
-     rubble, and the higher he was the worse hurt. */
-  function bringDown(player, level) {
+  /* A broken edge: only somebody with no stairs left goes over it. */
+  function offEdge(x, z) {
+    var level = Math.floor((y + 0.6) / HIGH);
+    return stranded && level > 0 && Math.abs(x) < 29.5 && Math.abs(z) < 24.5 && !up(x, z, level) &&
+      !solid(level, x, z, BODY);
+  }
+
+  function fall() {
+    if (!falling) falling = { speed: 0, from: y };
+    stranded = false;
+  }
+
+  /* the highest floor under height `from` at (x, z); 0 is the ground */
+  function below(x, z, from) {
+    return surfaces(x, z).reduce(function (best, s) { return s < from - 0.5 && s > best ? s : best; }, 0);
+  }
+
+  function hurt(drop) {
+    var floors = Math.round(drop / HIGH);
+    if (floors && RC.weapons && RC.weapons.playerBlastHarm) {
+      RC.weapons.playerBlastHarm(1 - Math.min(0.8, 0.2 + floors * 0.15),
+        { x: building.position.x, z: building.position.z }, 1);
+    }
+  }
+
+  function drop(player, dt) {
+    var x = player.pos.x - building.position.x, z = player.pos.z - building.position.z;
+    var to = below(x, z, falling.from);
+    falling.speed += 9.81 * dt;
+    y = Math.max(to, y - falling.speed * dt);
+    if (y > to) return;
+    var height = falling.from - to;
+    falling = null;
+    last = { x: player.pos.x, z: player.pos.z };
+    /* on the ground there is only the stair hall to walk out of */
+    if (to > 0) stranded = !wayDown(x, z, Math.round(to / HIGH));
+    else if (!(Math.abs(x) < 3 && z >= TOP && z < FRONT && up(x, z, 0))) bringOut(player);
+    else if (z >= FRONT) on = false;
+    hurt(height);
+  }
+
+  /* Down in the rubble: out in front of the nearest side, clear of it. */
+  function bringOut(player) {
     var pos = player.pos, bx = building.position.x, bz = building.position.z;
     var x = pos.x - bx, z = pos.z - bz;
     var heap = RC.buildingDamage.footprint && RC.buildingDamage.footprint(building) || [];
@@ -573,9 +626,6 @@ RC.hospitalFloors = (function () {
     pos.y = RC.car && RC.car.groundHeight ? RC.car.groundHeight(pos.x, pos.z) : 0;
     if (RC.camera && RC.camera.snap) {
       RC.camera.snap({ pos: pos, heading: player.heading || 0, speed: 0 });
-    }
-    if (level && RC.weapons && RC.weapons.playerBlastHarm) {
-      RC.weapons.playerBlastHarm(1 - Math.min(0.8, 0.2 + level * 0.15), { x: bx, z: bz }, 1);
     }
   }
 
@@ -599,7 +649,8 @@ RC.hospitalFloors = (function () {
     var x = player.pos.x - building.position.x, z = player.pos.z - building.position.z;
     var level = Math.max(0, Math.min(FLOORS - 1, Math.floor((y + 0.6) / HIGH)));
     var under = nearest(surfaces(x, z), y);
-    if (under === null || Math.abs(under - y) > 0.7 || y > 0.5 && !wayDown(x, z, level)) bringDown(player, level);
+    if (under === null || Math.abs(under - y) > 0.7) fall();
+    else stranded = y > 0.5 && !wayDown(x, z, level);
   }
 
   function show() {
@@ -621,6 +672,7 @@ RC.hospitalFloors = (function () {
     if (on && (player.mode !== undefined && player.mode !== 'foot' ||
         Math.hypot(player.pos.x - last.x, player.pos.z - last.z) > 1.5)) reset();
     if (group) settle(player);
+    if (falling) drop(player, Math.min(dt, 0.1));
     var dx = player.pos.x - building.position.x, dz = player.pos.z - building.position.z;
     var reach = breaches().length ? 220 : 45;   /* a hole is seen from far off */
     if (Math.abs(dx) > reach || Math.abs(dz) > reach) {
