@@ -674,7 +674,7 @@ RC.worldParts.placement = function (W) {
       /* clinic driveway: x=100 road west edge (x=96) to the east face */
       var clinic = placedByPoi.clinic;
       if (clinic && clinic.userData.size) {
-        drivewayX(-450, clinic.position.x + clinic.userData.size.x / 2, 96);
+        drivewayX(-450, clinic.position.x + clinic.userData.size.z / 2, 96);
       }
       /* blue house driveway: North St south edge (z=-494) to the north face */
       var bh = placedByPoi.blueHouse;

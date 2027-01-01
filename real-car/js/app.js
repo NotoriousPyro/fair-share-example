@@ -290,9 +290,10 @@ RC.app = (function () {
       RC.emergencyLighting.init(RC.core.scene);
       if (RC.dealership && typeof RC.dealership.init === 'function') RC.dealership.init();
     }],
+    /* in pieces, most of the wait: a large part of this stage of the bar */
     ['Building the roads and town', function () {
-      RC.world.init(RC.core.scene);
-    }],
+      return RC.world.initWork(RC.core.scene);
+    }, 12],
     ['Putting you on the road', function () {
       RC.car.init(RC.core.scene);
       if (RC.impactDebris) RC.impactDebris.init();
@@ -333,7 +334,9 @@ RC.app = (function () {
 
   function init() {
     for (var i = 0; i < initSteps.length; i++) {
-      if (initSteps[i][1]() === false) return;
+      var made = initSteps[i][1]();
+      if (made === false) return;
+      if (made && made.next) RC.startupWork.run(made);
     }
   }
 

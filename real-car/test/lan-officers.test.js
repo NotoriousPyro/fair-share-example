@@ -97,7 +97,7 @@ function game() {
       armyBunker: { get guards() { return guards; }, relieve() { guards = []; } },
       models: { armyBunker: { SITE: { x: 0, z: 0 } } },
       player: { state: { pos: { x: 0, z: 0 } } },
-      weapons: { knock(root) { root.userData.shotDown = true; if (root.userData.onShot) root.userData.onShot({ x: 1, z: 0 }); } },
+      weapons: { drop(root) { root.userData.shotDown = true; if (root.userData.onShot) root.userData.onShot({ x: 1, z: 0 }); }, knock(root) { root.userData.shotDown = true; if (root.userData.onShot) root.userData.onShot({ x: 1, z: 0 }); } },
       app: { setState() {} }
     };
     const window = { RC };

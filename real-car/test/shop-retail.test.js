@@ -50,7 +50,7 @@ test('each trade shows its own goods, the same from outside', () => {
     const premises = RC.models.buildings.frontage(variant, 0, 2).userData.premises;
     assert.strictEqual(premises.trade, trade);
     const count = group => group.children.reduce((n, m) => n + m.geometry.attributes.position.count, 0);
-    const inside = count(RC.shopInteriors.build(premises)), stand = RC.shopInteriors.stand(premises);
+    const inside = count(RC.shopInteriors.build(premises).children[0]), stand = RC.shopInteriors.stand(premises);
     assert.strictEqual(stand.children.length, 1);
     assert.ok(count(stand) > 3000 && count(stand) < inside, trade);
     assert.strictEqual(RC.shopInteriors.stand(premises).children[0].geometry, stand.children[0].geometry);

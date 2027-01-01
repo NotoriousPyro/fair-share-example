@@ -23,9 +23,10 @@ RC.trafficDetours = (function () {
   var RADIUS = 5.5;      /* m of the turn */
   var PACE = 2.5;        /* m/s while turning */
   var REACH = 60;        /* m an obstacle is looked for */
+  var LEFT = 8;          /* s the player's empty car stands before it is just a thing */
 
   var shut = new Map();  /* 'a|b|dir' -> time it is forgotten */
-  var blocks = [], time = 0, scan = 0, turned = false;
+  var blocks = [], time = 0, scan = 0, turned = false, leftT = 0;
   var pseudo = new WeakMap();
 
   function key(e, dir) { return e.a + '|' + e.b + '|' + dir; }
@@ -38,10 +39,13 @@ RC.trafficDetours = (function () {
     return false;
   }
 
-  function civilian(v) {
-    return !v.emergency && v.type !== 'cruiser' && !v.directPursuit && !v.burning &&
+  /* not on a call: an ambulance or engine with its siren off is one too */
+  function quiet(v) {
+    return v.type !== 'cruiser' && !v.directPursuit && !v.burning &&
       !(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
   }
+
+  function civilian(v) { return !v.emergency && quiet(v); }
 
   /* A stationary thing as traffic.js sees a car, the same object each time. */
   function thing(source, i, x, z, sx, sz) {
@@ -65,8 +69,27 @@ RC.trafficDetours = (function () {
     }
   }
 
+  /* The player's own car with nobody in it, standing still. */
+  function empty() {
+    var mine = RC.car && RC.car.state, walker = RC.player && RC.player.state;
+    return !!(mine && mine.pos && walker && walker.mode === 'foot' &&
+      Math.abs(mine.speed || 0) < 0.3);
+  }
+
+  /* After a reasonable wait an ordinary driver stops taking it for a car
+     with somebody in it, and passes it or turns round like any other thing. */
+  function abandoned(v) { return leftT > LEFT && quiet(v); }
+
+  /* the car as an obstacle, facing as it was left */
+  function own() {
+    var mine = RC.car.state, o = thing(mine, 0, mine.pos.x, mine.pos.z, 1.9, 4.4);
+    o.fx = -Math.sin(mine.heading); o.fz = -Math.cos(mine.heading);
+    return o;
+  }
+
   function frame(dt, net) {
     time += dt;
+    leftT = empty() ? leftT + dt : 0;
     turned = false;
     scan -= dt;
     if (scan > 0) return;
@@ -91,7 +114,7 @@ RC.trafficDetours = (function () {
   /* What stands about near v that the road lists of traffic.js do not have,
      plus the cars without a driver and broken-down ones, to be passed. */
   function obstacles(v, standing, vehicles) {
-    if (!civilian(v)) return standing;
+    if (!civilian(v)) return abandoned(v) ? standing.concat(own()) : standing;
     var out = standing.slice();
     function near(o) { return Math.abs(o.x - v.x) < REACH && Math.abs(o.z - v.z) < REACH; }
     blocks.forEach(function (o) { if (near(o)) out.push(o); });
@@ -107,13 +130,7 @@ RC.trafficDetours = (function () {
     }
     standing.forEach(function (car) { if (!(car.speed > 0.3)) stuck(car); });
     /* the player's own car, left standing in the road */
-    var mine = RC.car && RC.car.state, walker = RC.player && RC.player.state;
-    if (mine && mine.pos && walker && walker.mode === 'foot' &&
-        Math.abs(mine.speed || 0) < 0.3 && near(mine.pos)) {
-      var own = thing(mine, 0, mine.pos.x, mine.pos.z, 1.9, 4.4);
-      own.fx = -Math.sin(mine.heading); own.fz = -Math.cos(mine.heading);
-      out.push(own);
-    }
+    if (empty() && near(RC.car.state.pos)) out.push(own());
     vehicles.forEach(function (car) {
       if (!car.dead && !(car.speed > 0.3) && car.brokenDown) stuck(car);
       else if (pseudo.has(car) && pseudo.get(car)[0]) pseudo.get(car)[0].wreck = false;
@@ -229,8 +246,8 @@ RC.trafficDetours = (function () {
     }
   }
 
-  function reset() { shut.clear(); blocks = []; scan = 0; }
+  function reset() { shut.clear(); blocks = []; scan = 0; leftT = 0; }
 
   return { frame: frame, obstacles: obstacles, watch: watch, turning: turning, drive: drive,
-    blocked: blocked, mark: mark, footClear: footClear, reset: reset };
+    blocked: blocked, mark: mark, abandoned: abandoned, footClear: footClear, reset: reset };
 })();

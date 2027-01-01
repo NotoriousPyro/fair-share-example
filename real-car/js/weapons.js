@@ -483,46 +483,70 @@ RC.weapons = (function () {
      Whoever is shot keeps the state; userData.onWound(report) on the tagged
      root hears each hit: { wound, outcome, state }. The player's state is
      RC.player.state.wounds and starts afresh once his health is full. */
-  function wound(who, root, origin, hit, power) {
+  /* which part of him a bullet from origin struck, and how squarely */
+  function woundSpot(root, origin, hit) {
     var dir = hit.point.clone().sub(origin).normalize(), direct = 1;
     if (hit.face) {
       direct = Math.abs(hit.face.normal.clone().transformDirection(hit.object.matrixWorld).dot(dir));
     }
     var at = RC.wounds.locate(root, hit.point, dir);
     var armoured = !!(hit.object && hit.object.userData.armour === at.part);
+    return { part: at.part, side: at.side, joint: at.joint, direct: direct, armoured: armoured, dir: dir };
+  }
+
+  function wound(who, root, origin, hit, power) {
+    var spot = woundSpot(root, origin, hit);
     var result = RC.wounds.resolve(who.wounds, {
-      part: at.part, side: at.side, direct: direct, power: power, armoured: armoured
+      part: spot.part, side: spot.side, direct: spot.direct, power: power, armoured: spot.armoured
     });
-    return { wound: result, outcome: who.wounds.outcome, state: who.wounds, joint: at.joint, dir: dir };
+    return { wound: result, outcome: who.wounds.outcome, state: who.wounds, joint: spot.joint, dir: spot.dir };
   }
 
   /* A passer-by or officer. A root used again after getting up starts unhurt. */
-  function woundPerson(root, origin, hit, power) {
+  function personWounds(root) {
     var data = root.userData;
     if (!data.wounds || data.woundsFell && !data.shotDown) {
       data.wounds = RC.wounds.create();
       data.woundsFell = false;
     }
-    var report = wound(data, root, origin, hit, power);
+    return data;
+  }
+
+  function woundPerson(root, origin, hit, power) {
+    var data = personWounds(root);
+    return shown(root, wound(data, root, origin, hit, power));
+  }
+
+  function shown(root, report) {
+    var data = root.userData;
     if (RC.woundPoses) RC.woundPoses.watch(root);
     if (typeof data.onWound === 'function') data.onWound(report);
     return report;
   }
 
-  function playerShotHarm(origin, hit) {
-    if (RC.cheats && RC.cheats.invincible) return;
+  function playerWounds() {
     var state = RC.player.state;
     if (!state.wounds || RC.satnavHealth && RC.satnavHealth.value >= 100) {
       state.wounds = RC.wounds.create();
     }
-    var report = wound(state, RC.player.body.figure, origin, hit, 1);
+    return state.wounds;
+  }
+
+  function playerShotHarm(origin, hit) {
+    if (RC.cheats && RC.cheats.invincible) return;
+    playerWounds();
+    return applyShot(wound(RC.player.state, RC.player.body.figure, origin, hit, 1), hit.point);
+  }
+
+  /* the wound is on him: what it does to him */
+  function applyShot(report, point) {
     var part = report.wound.part === 'heart' ? 'torso' : report.wound.part;
     if (report.wound.side) part += report.wound.side;
     var severity = report.wound.severity;
     var fall = report.outcome === 'dead' ? null :
       RC.player.injure(part, report.dir.x, report.dir.z, severity);
     /* the wound's own harm, once; a fatal one takes all that is left */
-    applyPlayerHarm(severity, fall, hit.point, report.dir, report.joint,
+    applyPlayerHarm(severity, fall, point, report.dir, report.joint,
       report.outcome === 'dead' ? 100 : report.wound.harm);
     return report;
   }
@@ -781,12 +805,39 @@ RC.weapons = (function () {
     else spawnSpark(point, normal);
   }
 
+  /* A wound the LAN host has rolled for this player (lan/wounds.js). */
+  function shot(taken, outcome, dir, at) {
+    if (RC.cheats && RC.cheats.invincible) return;
+    if (!scene) discover();
+    var state = playerWounds();
+    RC.wounds.add(state, taken, outcome);
+    applyShot({ wound: taken, outcome: state.outcome, state: state, joint: null,
+      dir: new THREE.Vector3(dir.x, 0, dir.z) }, new THREE.Vector3(at.x, at.y, at.z));
+  }
+
+  /* host: a friend's shot at a guard, as the friend saw it strike */
+  function strikeAt(root, spec, dir) {
+    if (!scene) discover();
+    var data = personWounds(root);
+    var result = RC.wounds.resolve(data.wounds, spec);
+    var way = new THREE.Vector3(dir.x, dir.y || 0, dir.z);
+    RC.npcWounds.strike(root, shown(root,
+      { wound: result, outcome: data.wounds.outcome, state: data.wounds, joint: null, dir: way }));
+  }
+
+  /* a fall somebody else's shot caused: nothing is rolled here */
+  function drop(root, dir, at) {
+    if (!scene) discover();
+    startFall(root, dir, null);
+    spawnBlood(new THREE.Vector3(at.x, at.y, at.z), root, dir);
+  }
+
   /* What a LAN game does with a gun on this machine (lan/combat.js). */
-  function knock(root, dir, at) {
+  function knock(root, dir, at, power) {
     if (!scene) discover();
     var point = new THREE.Vector3(at.x, at.y, at.z);
     var origin = point.clone().sub(new THREE.Vector3(dir.x, dir.y || 0, dir.z));
-    RC.npcWounds.strike(root, woundPerson(root, origin, { point: point, object: root }, 1));
+    RC.npcWounds.strike(root, woundPerson(root, origin, { point: point, object: root }, power || 1));
     spawnBlood(point, root, dir);
   }
 
@@ -2213,6 +2264,11 @@ RC.weapons = (function () {
         spawnBlood(hit.point, hit.tag.root, s.dir);
         result.hit = 'person';
         if (reportOnce(hit.tag.root, s.origin)) result.star = true;
+      } else if (hit.tag.kind === 'person' && RC.lanWounds &&
+          RC.lanWounds.guard(hit.tag.root, s.origin, hit, pelletPower(long))) {
+        spawnBlood(hit.point, hit.tag.root, s.dir);
+        result.hit = 'person';
+        if (reportOnce(hit.tag.root, s.origin)) result.star = true;
       } else if (hit.tag.kind === 'person') {
         var root = hit.tag.root, lying = !!root.userData.shotDown;
         var report = woundPerson(root, s.origin, hit, pelletPower(long));
@@ -2523,6 +2579,10 @@ RC.weapons = (function () {
     shellMeets: shellMeets,
     shellStrike: shellStrike,
     knock: knock,
+    shot: shot,
+    strikeAt: strikeAt,
+    drop: drop,
+    woundSpot: woundSpot,
     heard: heard,
     impact: impact,
     ghostThrow: ghostThrow,

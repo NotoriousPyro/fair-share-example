@@ -21,7 +21,7 @@ function page(files) {
   vm.createContext(context);
   vm.runInContext(source, context);
   const frames = () => { while (timers.length) timers.shift()(); };
-  return { loading: context.RC.loading, document, nodes, added, on, frames,
+  return { context, loading: context.RC.loading, document, nodes, added, on, frames,
     percent: () => parseInt(node('loading-percent').textContent, 10) };
 }
 
@@ -77,4 +77,38 @@ test('a game that cannot draw takes the screen away and keeps its own message', 
   p.frames();
   assert.deepStrictEqual(ran, []);
   assert.ok(p.nodes.gone);
+});
+
+test('work that comes in pieces is drawn between them, with what it says', () => {
+  const p = page(['a.js']);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/startup-work.js'), 'utf8'), p.context);
+  const work = p.context.RC.startupWork;
+  p.on.DOMContentLoaded();
+  p.frames();
+  const ran = [], seen = [];
+  const note = () => p.nodes['loading-stage'] && p.nodes['loading-stage'].textContent;
+  const inner = function* () { seen.push(note()); yield { done: 1, total: 2 }; seen.push(note()); };
+  p.loading.game([['Building the town', () => work.stages([
+    ['Roads', () => { ran.push(note()); }],
+    ['Settling', inner]
+  ]), 8], ['Finishing', () => { ran.push('end'); }]]);
+  p.added[0].onload();
+  p.frames();
+  assert.deepStrictEqual(ran, ['Roads (1 of 2)', 'end']);
+  assert.deepStrictEqual(seen, ['Settling (2 of 2)', 'Settling (2 of 2) \u2013 1 of 2']);
+  assert.strictEqual(p.document.sent, 'DOMContentLoaded');
+});
+
+test('a piece that breaks is named, and all at once does every piece', () => {
+  const p = page(['a.js']);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/startup-work.js'), 'utf8'), p.context);
+  const work = p.context.RC.startupWork, ran = [];
+  work.run(work.stages([['A', () => { ran.push('a'); }], ['B', () => { ran.push('b'); }]]));
+  assert.deepStrictEqual(ran, ['a', 'b']);
+  p.on.DOMContentLoaded();
+  p.frames();
+  p.loading.game([['Building', () => work.stages([['Laying the roads', () => { throw new Error('no road'); }]])]]);
+  p.added[0].onload();
+  assert.throws(p.frames, /no road/);
+  assert.match(p.nodes['loading-problem'].textContent, /laying the roads.*no road/);
 });
