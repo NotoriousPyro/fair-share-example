@@ -69,7 +69,7 @@ RC.lanVehicles = (function () {
   var TYPES = ['sedan', 'van', 'ambulance', 'firetruck', 'cruiser', 'own', 'motorbike'];
   var PERIOD = 0.1, FASTEST = 90, SLACK = 6, REACH = 3.6, DOOR = 8;
 
-  var cars = {};            /* by driver: another player's { row, mesh, at, speed, burnt } */
+  var cars = {};            /* by driver: another player's { row, mesh, at, speed, burst, burnt } */
   var said = {};            /* host: by driver, the last row it accepted and when */
   var riding = null;        /* the driver whose car I sit in */
   var riders = [];          /* [rider, driver, seat] as the host has them */
@@ -107,7 +107,9 @@ RC.lanVehicles = (function () {
     delete cars[driver];
     RC.car.removeDynamicStatic(c.mesh);
     RC.core.scene.remove(c.mesh);
+    /* the wreck first: it gives the copy its own paint back to be freed */
     if (c.burnt) RC.carFirefx.remove(c.burnt);
+    if (c.burst) RC.carFirefx.remove(c.burst);
   }
 
   function show(driver, r) {
@@ -339,6 +341,14 @@ RC.lanVehicles = (function () {
 
   /* ---- a car blown up ---- */
 
+  /* charred and smoking, as its owner sees it (car.js) */
+  function char(c) {
+    c.burnt = RC.carFirefx.burnt(c.mesh);
+    if (c.burnt) RC.core.scene.add(c.burnt.group);
+    c.row = c.row.slice();
+    c.row[6] = 0;
+  }
+
   function explode(driver) {
     var c = cars[driver];
     var rode = riding === driver;
@@ -346,15 +356,16 @@ RC.lanVehicles = (function () {
     if (rode) stepOut();
     if (c && !c.burnt) {
       var burst = RC.carFirefx.explode(c.mesh);
-      if (burst && burst.group) { RC.core.scene.add(burst.group); c.burnt = burst; }
-      c.row = c.row.slice();
-      c.row[6] = 0;
+      if (burst && burst.group) { RC.core.scene.add(burst.group); c.burst = burst; }
+      char(c);
       RC.audio.explosion(Math.hypot(at.x - RC.player.state.pos.x, at.z - RC.player.state.pos.z));
     }
     if (rode) RC.app.die(at || RC.player.state.pos);
   }
 
   function destroyed(driver) {
+    /* for a friend who joins later */
+    if (said[driver]) said[driver].burnt = true;
     lan().send('boom', driver);
     /* the blast first: whoever still sits there dies of it */
     if (driver !== 1) explode(driver);
@@ -507,6 +518,12 @@ RC.lanVehicles = (function () {
     });
     net.on('ride', function (d, from) { if (host()) ask(from, d[0], d[1] / 100, d[2] / 100); });
     net.on('seats', function (list, from) { if (!host() && from === 1) applySeats(list); });
+    /* it blew up before this friend came: the wreck, without the blast */
+    net.define('wreck', { valid: function (d) { return player(d) ? d : null; } });
+    net.on('wreck', function (driver, from) {
+      var c = cars[driver];
+      if (!host() && from === 1 && c && !c.burnt) char(c);
+    });
     net.on('boom', function (driver, from) {
       if (host()) {
         /* a guest speaks of his own car only */
@@ -519,6 +536,7 @@ RC.lanVehicles = (function () {
         /* a motorbike somebody got off is told by bikes.js, where it stands now */
         if (TYPES[row[0]] === 'motorbike' && !row[6]) return;
         net.send('drive', [Number(driver)].concat(said[driver].row), id);
+        if (said[driver].burnt) net.send('wreck', Number(driver), id);
       });
       net.send('seats', riders, id);
     });
