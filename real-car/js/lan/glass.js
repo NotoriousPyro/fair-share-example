@@ -49,7 +49,7 @@ RC.lanGlass = (function () {
   function see(o) {
     var m = o.material;
     var solid = m.userData && m.userData.solid || m;
-    if (solid.map) o.material = twin(solid);
+    if (solid.map && !(solid.userData && solid.userData.clear)) o.material = twin(solid);
   }
   function shut(o) {
     if (o.material.userData && o.material.userData.solid) o.material = o.material.userData.solid;
