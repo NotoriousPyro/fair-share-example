@@ -243,6 +243,7 @@ RC.armyBunker = (function () {
       new THREE.MeshStandardMaterial({ color: 0x454d33, roughness: 0.8 }));
     helmet.scale.set(1, 0.92, 1.14);
     helmet.castShadow = true;
+    helmet.userData.armour = 'head';
     m.root.updateMatrixWorld(true);
     var head = m.root.userData.size ? m.root.userData.size.height : 1.8;
     m.rig.spine.worldToLocal(helmet.position.set(m.root.position.x, m.root.position.y + head - 0.075, m.root.position.z));
