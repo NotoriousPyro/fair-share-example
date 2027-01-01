@@ -41,3 +41,18 @@ test('no hint or side button shows round it', () => {
     assert.ok(rule[1].includes(id), id);
   }
 });
+
+test('the arrow, pin and route read the one shared position, never the parked car', () => {
+  /* in a tank or a friend's vehicle the large map used to fall back to the
+     car he left standing; every surface now reads satnavPosition */
+  assert.match(read('js/satnav-map.js'), /function player\(\) \{\s*return RC\.satnavPosition\.state\(\);/);
+  assert.match(read('js/satnav-pin.js'), /var me = RC\.satnavPosition\.state\(\);/);
+  assert.match(read('js/satnav-route-layer.js'), /return RC\.satnavPosition\.here\(\);/);
+  assert.match(read('js/minimap3d.js'), /var me = RC\.satnavPosition\.state\(\);/);
+  assert.match(read('js/satnav-search.js'), /var me = RC\.satnavPosition\.state\(\);/);
+  assert.match(read('js/satnav-ui.js'), /var player = RC\.satnavPosition\.state\(\);/);
+  assert.match(read('js/satnav.js'), /own = RC\.satnavPosition\.state\(\);/);
+  for (const f of ['js/satnav-map.js', 'js/minimap3d.js']) {
+    assert.ok(!read(f).includes("mode === 'foot' ? RC.player.state : RC.car.state"), f + ' still falls back to the parked car');
+  }
+});

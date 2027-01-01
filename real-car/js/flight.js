@@ -444,6 +444,7 @@ RC.flight = (function () {
     if (!RC.car.solidsNear || (c.grounded && Math.abs(c.speed) < 1)) return false;
     var solids = RC.car.solidsNear(p.x, p.z, 10);
     c.mesh.updateMatrixWorld();
+    c.struck = null;
     function hits(local, tip) {
       var at = c.mesh.localToWorld(local.clone());
       return solids.some(function (s) {
@@ -453,7 +454,9 @@ RC.flight = (function () {
         var top = size && size.height ? size.height : s.obj ? 4 : 0;
         if (!s.aircraft && at.y - ground(at) > top) return false;
         var dx = at.x - s.x, dz = at.z - s.z;
-        return Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
+        var inside = Math.abs(dx * s.cos - dz * s.sin) < s.hx && Math.abs(dx * s.sin + dz * s.cos) < s.hz;
+        if (inside) c.struck = { solid: s, at: at, tip: Math.abs(local.x) > 2 };
+        return inside;
       });
     }
     if (c.points.some(function (point) { return hits(point, false); })) return true;
@@ -464,6 +467,20 @@ RC.flight = (function () {
       c.rotorTips.some(function (point) { return hits(point, true); });
   }
 
+  /* Where a plane flies into a building it breaks it there; that building
+     is then not hurt again by its wreck bursting. Returns it, or null. */
+  function gash(c, speed) {
+    var hit = c.struck;
+    c.struck = null;
+    if (c.kind !== 'plane' || !hit || !hit.solid.obj || !RC.buildingDamage ||
+        !RC.buildingDamage.covers(hit.solid.obj)) return null;
+    var body = RC.buildingDamage.bodyOf(hit.solid.obj);
+    RC.impactDistribution.aircraft(hit.solid, hit.at, c.yaw, speed, hit.tip).forEach(function (b) {
+      RC.buildingDamage.rotor(hit.solid.obj, b.point, b.normal, b.energy, b.torn);
+    });
+    return body;
+  }
+
   function crash(c) {
     if (!c || c !== flying || RC.app.getState() !== 'play') return false;
     var at = c.mesh.position, d = c.mesh.userData.rotorDamage;
@@ -472,6 +489,7 @@ RC.flight = (function () {
     window.dispatchEvent(new CustomEvent('rc:vehicle-destroyed', { detail: {
       mesh: c.mesh, position: c.mesh.getWorldPosition(v3()),
       cause: d && (d.lift < 1 || d.yaw < 1) ? 'rotor' : 'crash' } }));
+    var speed = c.speed;
     release(c);
     /* a jet's wreck comes down; it does not hang on the wall it struck */
     var burst = at.clone();
@@ -484,7 +502,8 @@ RC.flight = (function () {
       RC.player.state.pos.copy(RC.cheats.escape(at, c.yaw, 10));
       RC.player.hideBody(false);
     } else RC.app.die(burst);
-    if (RC.blast) RC.blast.detonate({ x: burst.x, y: burst.y + 1, z: burst.z }, { kind: 'rocket' });
+    if (RC.blast) RC.blast.detonate({ x: burst.x, y: burst.y + 1, z: burst.z },
+      { kind: 'rocket', spared: gash(c, speed) });
     return true;
   }
 

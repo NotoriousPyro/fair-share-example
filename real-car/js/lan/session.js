@@ -6,6 +6,9 @@
  *   invite()         host: Promise of an invite code for one more friend
  *   accept(reply)    host: Promise; takes that friend's reply code
  *   join(invite)     guest: Promise of the reply code to give the host
+ *   enter(url)       guest of a city that the host program itself runs
+ *                    (lan-host/dedicated/): no player is the host there
+ *   dedicated        true while in such a city
  *   leave()          end it, back to playing alone
  *   define(type, { valid(data) -> clean data or null, relay: bool })
  *   send(type, data, to) reliable and in order, to everybody (guest: to the
@@ -36,6 +39,7 @@ RC.lan = (function () {
   var links = [];              /* { pc, ev, mv, id, open, seen, count, since } */
   var pending = null;          /* the invite still waiting for its reply */
   var types = {}, listeners = {};
+  var served = false;          /* guest of a dedicated city: seat 1 is nobody */
   var mates = {};              /* guest: the other guests, by id: which joining of that id */
   var joinings = 0;            /* host: counts them, so a late packet of one who left is known */
 
@@ -115,6 +119,7 @@ RC.lan = (function () {
   function end(reason) {
     var was = role;
     role = null;
+    served = false;
     id = 0;
     var old = links;
     links = [];
@@ -178,6 +183,7 @@ RC.lan = (function () {
       return;
     }
     if (m.t === 'bye') return drop(link);
+    if (served && m.t === 'full') return drop(link, 'The city is full');
     if (!host && m.t === 'welcome' && !id && known && m.id > 1 && number(m.seed, 4294967296)) {
       clearTimeout(link.timer);
       id = m.id;
@@ -307,7 +313,42 @@ RC.lan = (function () {
     });
   }
 
+  /* One socket carries both channels; the server marks positions with 'm'. */
+  function enter(url) {
+    socketSupported();
+    if (role) leave();
+    role = 'guest';
+    served = true;
+    var link = { id: 1, open: false, since: 0, count: 0 };
+    links.push(link);
+    var socket = new WebSocket(url);
+    var channel = {
+      get readyState() { return socket.readyState === 1 ? 'open' : 'closed'; },
+      get bufferedAmount() { return socket.bufferedAmount; },
+      send: function (text) { socket.send(text); }
+    };
+    link.ev = link.mv = channel;
+    link.pc = { close: function () { socket.close(); } };
+    socket.onopen = function () {
+      if (links.indexOf(link) < 0) return;
+      link.open = true;
+      post(link.ev, { t: 'hello' });
+    };
+    socket.onmessage = function (e) {
+      receive(link, typeof e.data === 'string' && e.data.indexOf('{"t":"m"') === 0 ? 'mv' : 'ev', e.data);
+    };
+    socket.onclose = function () { drop(link, id ? 'The city server has stopped or cannot be reached' : GONE); };
+    deadline(link, 10000, GONE);
+  }
+
+  var GONE = 'The city server does not answer. Is its window still open?';
+
+  function socketSupported() {
+    if (typeof WebSocket !== 'function') throw new Error('This browser cannot connect to the city');
+  }
+
   return {
+    enter: enter,
     invite: invite, accept: accept, join: join, leave: leave, define: define, send: send, on: on,
     motion: motion, generation: generation,
     get expires() {
@@ -315,11 +356,14 @@ RC.lan = (function () {
       return link && link.ticket ? link.ticket.until : 0;
     },
     get role() { return role; },
+    get dedicated() { return served; },
     get id() { return id; },
     get seed() { return seed; },
     get peers() {
       if (role === 'host') return others().map(function (l) { return l.id; });
-      return role === 'guest' && id ? [1].concat(Object.keys(mates).map(Number).filter(function (seat) { return seat !== id; })) : [];
+      if (role !== 'guest' || !id) return [];
+      var rest = Object.keys(mates).map(Number).filter(function (seat) { return seat !== id; });
+      return served ? rest : [1].concat(rest);
     }
   };
 })();

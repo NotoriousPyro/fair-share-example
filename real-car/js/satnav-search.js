@@ -102,8 +102,7 @@ RC.satnavSearch = (function () {
     }
 
     function refresh() {
-      var player = RC.player && RC.player.state;
-      var me = player && player.pos ? player : RC.car.state;
+      var me = RC.satnavPosition.state();
       var from = { x: me.pos.x, z: me.pos.z, heading: me.mode === 'foot' ? undefined : me.heading };
       places = RC.minimap3d.destinations().map(function (p) {
         var route = RC.satnav.route(from, p.id);

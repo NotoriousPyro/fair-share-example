@@ -514,8 +514,8 @@ RC.satnav = (function () {
   var lost = 0, wrong = 0, planned = { t: 0, x: 0, z: 0 };
 
   function me() {
-    var p = RC.player && RC.player.state, car = RC.car && RC.car.state;
-    var foot = p && p.mode === 'foot', own = foot || (p && p.pos) ? p : car;
+    var p = RC.player && RC.player.state;
+    var foot = p && p.mode === 'foot', own = RC.satnavPosition.state();
     if (!own || !own.pos) return null;
     return { x: own.pos.x, z: own.pos.z, heading: foot ? undefined : own.heading,
       speed: Math.abs(own.speed || 0) };

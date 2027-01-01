@@ -694,7 +694,8 @@ RC.traffic = (function () {
     var cam = RC.camera && RC.camera.camera;
     if (near && cam && scene && scene.fog) {
       var dx = v.x - cam.position.x, dz = v.z - cam.position.z;
-      near = dx * dx + dz * dz < scene.fog.far * scene.fog.far;
+      var reach = Math.min(scene.fog.far, 420);
+      near = dx * dx + dz * dz < reach * reach;
     }
     if (!near && !v.onKerb) return;
     if (!RC.car || !RC.car.groundHeight) return;
@@ -2350,7 +2351,7 @@ RC.traffic = (function () {
            distant player keeps looking towards the closed road. */
         if (!hidden && scene && scene.fog && scene.fog.isFog) {
           var depth = -viewSphere.center.applyMatrix4(RC.camera.camera.matrixWorldInverse).z;
-          hidden = depth > scene.fog.far + viewSphere.radius;
+          hidden = depth > Math.min(scene.fog.far, 420) + viewSphere.radius;
         }
         if (hidden) v.dead = true;
       } else if (outOfSight(v.x, v.z, false)) {

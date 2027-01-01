@@ -327,6 +327,7 @@ RC.armyBunker = (function () {
       return;
     }
     var seen = target && sees(g, p), l = local(at);
+    if (RC.npcWounds && RC.npcWounds.hurt(root)) raiseAlarm();
     if (seen) {
       if (!g.called) {
         g.called = true;
@@ -363,7 +364,7 @@ RC.armyBunker = (function () {
     var turn = Math.atan2(Math.sin(want - root.rotation.y), Math.cos(want - root.rotation.y));
     root.rotation.y += Math.max(-5 * dt, Math.min(5 * dt, turn));
     if (goal && Math.abs(turn) < 0.6) {
-      var far = Math.hypot(goal[0] - l.x, goal[1] - l.z), step = (alarm ? 3.4 : 1.35) * dt;
+      var far = Math.hypot(goal[0] - l.x, goal[1] - l.z), step = (alarm ? 3.4 : 1.35) * (RC.npcWounds ? RC.npcWounds.slow(root) : 1) * dt;
       /* two men do not stand in one spot */
       var crowded = guards.some(function (o) {
         if (o === g || o.m.down || o.n > g.n) return false;
@@ -479,6 +480,7 @@ RC.armyBunker = (function () {
     hits = 0;
     cursor = RC.crewThreats ? RC.crewThreats.latest : 0;
     if (hintEl) hintEl.style.display = 'none';
+    if (RC.lanFalls) RC.lanFalls.reset();
   }
 
   /* on the maps from the day he has found it; the road is where the track begins */
@@ -508,7 +510,8 @@ RC.armyBunker = (function () {
     get found() { return !!saved().bunkerFound; },
     get alarm() { return alarm; },
     get hits() { return hits; },
-    get guards() { return guards; }
+    get guards() { return guards; },
+    relieve: dismiss
   };
   return api;
 })();

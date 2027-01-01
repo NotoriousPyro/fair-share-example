@@ -2,12 +2,16 @@
  * every computer or phone on the same network, and pick a game there.
  *
  * node host.js [--address 192.168.1.20] [--port 8750] [--name "Kitchen PC"]
- *              [--no-mdns] */
+ *              [--no-mdns] [--dedicated]
+ *
+ * --dedicated: this program also runs a city of its own, with no browser here;
+ * without it, type d and Enter to start one. */
 'use strict';
 const os = require('node:os');
 const path = require('node:path');
 const web = require('./server.js');
 const mdns = require('./mdns.js');
+const dedicated = require('./dedicated/index.js');
 
 /* private IPv4 addresses of this computer, the likeliest home network first */
 function addresses(interfaces = os.networkInterfaces()) {
@@ -22,12 +26,13 @@ function addresses(interfaces = os.networkInterfaces()) {
 const PORTS = 'from 1 to 65535';
 
 function options(argv) {
-  const out = { port: 8750, mdns: true, name: os.hostname().split('.')[0] || 'Real Car' };
+  const out = { port: 8750, mdns: true, dedicated: false, name: os.hostname().split('.')[0] || 'Real Car' };
   for (let i = 0; i < argv.length; i++) {
     const option = argv[i];
     if (option === '--no-mdns') { out.mdns = false; continue; }
+    if (option === '--dedicated') { out.dedicated = true; continue; }
     if (!['--address', '--port', '--name'].includes(option)) {
-      throw new Error('Unknown option ' + option + '. Known: --address, --port, --name, --no-mdns.');
+      throw new Error('Unknown option ' + option + '. Known: --address, --port, --name, --no-mdns, --dedicated.');
     }
     const value = argv[++i];
     if (value === undefined || value.startsWith('--')) throw new Error(option + ' needs a value after it.');
@@ -64,7 +69,15 @@ function main(read) {
     if (names && names.name) list.push(names.name.toLowerCase() + ':' + port);
     return list;
   };
-  const server = web.create({ read, hosts, neighbours: () => names ? names.others() : [] });
+  let city = null;
+  const run = () => {
+    if (city) return;
+    city = dedicated.create({ read, name: opts.name, log: line => console.log(line) });
+    const { capacity } = city.info();
+    console.log('\nDedicated city "' + opts.name + '" is running: 0 of ' + capacity + ' players.');
+    console.log('Open the address above, then: Join a friend > Join the city.\n');
+  };
+  const server = web.create({ read, hosts, neighbours: () => names ? names.others() : [], city: () => city });
   server.on('error', error => {
     if (error.code === 'EADDRINUSE' && port < opts.port + 20) return server.listen(++port, address);
     fail('Cannot start: ' + error.message);
@@ -75,6 +88,11 @@ function main(read) {
     found.filter(a => a.address !== address).forEach(a =>
       console.log('(This computer also has ' + a.address + ' on ' + a.name + ': start with --address ' + a.address + ' to use it.)'));
     console.log('Then: Join a friend, or Pause > Play with friends. Keep this window open; Ctrl+C stops.\n');
+    if (opts.dedicated) run();
+    else if (process.stdin.isTTY) {
+      console.log('Dedicated server: type d and press Enter to run a city in this window.\n');
+      process.stdin.on('data', line => { if (/^\s*d/i.test(String(line))) run(); });
+    }
     if (opts.mdns) {
       names = mdns.start({ address, port, title: opts.name, log: line => console.log(line),
         changed: name => console.log('Most devices can also use:  http://' + name + ':' + port + '/') });
