@@ -308,9 +308,26 @@ RC.camera = (function () {
     return d;
   }
 
+  /* a pilot's player state stays 'foot', but his view is not a walker's */
   function onFoot() {
     var ps = RC.player && RC.player.state;
-    return !!ps && ps.mode === 'foot';
+    return !!ps && ps.mode === 'foot' && !(RC.flight && RC.flight.active && RC.flight.active());
+  }
+
+  /* The drag while flying (js/flight.js places that camera itself). */
+  function flightLook(dt) {
+    recenter(dt);
+    return { yaw: lookYaw, pitch: lookPitch };
+  }
+
+  /* Out of the aircraft, or it is destroyed: level again, looking ahead. */
+  function leaveAircraft() {
+    var ahead = camera.getWorldDirection(new THREE.Vector3()).add(camera.position);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(ahead);
+    lookYaw = lookPitch = 0;
+    footYaw = null;
+    camAngle = null;
   }
 
   function inTank() {
@@ -1562,6 +1579,8 @@ RC.camera = (function () {
     setMode: setMode,
     getMode: getMode,
     look: look_,
+    flightLook: flightLook,
+    leaveAircraft: leaveAircraft,
     aimRotation: aimRotation,
     camera: null
   };

@@ -542,7 +542,7 @@ RC.buildingDamage = (function () {
     var tall = body.userData.wallHeight ? body.userData.floorY + body.userData.wallHeight : drawn - 2.2;
     var storeys = Math.max(1, Math.min(high ? 6 : 3, Math.round(tall / (high ? 4 : 3))));
     f = { body: body, bays: [], walls: [], grid: {}, down: 0, wait: 0, saved: [], ruin: null, pieces: [],
-      storeys: storeys, storey: tall / storeys, rise: high ? tall / storeys : 2.7, kept: new Map(), todo: [] };
+      storeys: storeys, storey: tall / storeys, rise: high ? 4 : 2.7,    /* the hospital's floors are 4 m apart */ kept: new Map(), todo: [] };
     for (var i = 0; i + 1 < xLines.length; i++) {
       for (var j = 0; j + 1 < zLines.length; j++) {
         var bay = { i: i, j: j, x0: xLines[i], x1: xLines[i + 1],
@@ -1864,6 +1864,13 @@ RC.buildingDamage = (function () {
       return s;
     });
     bays.forEach(function (b) { b.top = level; });
+    /* what lay up there is no longer there to be landed on */
+    if (RC.structuralDebris) RC.structuralDebris.unsettle(body, function (x, y, z) {
+      var p = body.worldToLocal(new THREE.Vector3(x, y, z));
+      return p.y > (level ? level * f.storey - 0.3 : 2.5) && bays.some(function (b) {
+        return p.x >= b.x0 && p.x <= b.x1 && p.z >= b.z0 && p.z <= b.z1;
+      });
+    });
     // A slab left on a floor in an earlier wave loses that perch too.
     f.pieces = f.pieces.filter(function (g) {
       if (!g.userData.high || !bays.includes(g.supportBay)) return true;
@@ -2092,7 +2099,7 @@ RC.buildingDamage = (function () {
         var x = cx + side[1] * w / 2, z = cz + side[2] * d / 2;
         // Match the slab positions used by exposedRoom.create.
         for (var floor = 1; floor < other.top; floor++) {
-          var y = (body.userData.floorY || 0.3) + floor * f.rise;
+          var y = roomBase(body) + floor * f.rise;
           if (y + 1.4 >= f.eaves) break;
           block(x, y - 0.12, z, side[1] ? 0.24 : w, 0.24,
             side[2] ? 0.24 : d, 0, 0, 0, '#795641');
@@ -2143,11 +2150,17 @@ RC.buildingDamage = (function () {
     openRooms(f, colours[0], timber && (body.userData.wallColour || colours[1]));
   }
 
+  /* The ground floor of the rooms laid open. The hospital has floors of its
+     own at every storey's height: these lie just under them, not across them. */
+  function roomBase(body) {
+    return body.name === 'hospital' ? -0.07 : body.userData.floorY || 0.3;
+  }
+
   function openRooms(f, brick, boards) {
     var body = f.body;
     if (f.rooms) remove(f.rooms);
     f.rooms = HOLLOW[body.name] ? null : RC.models.exposedRoom.create({ bare: !!LARGE[body.name], storey: f.rise, bays: f.bays, brick: brick, boards: boards || null, real: !!insideOf(body),
-      base: body.userData.floorY || 0.3,
+      base: roomBase(body), laid: body.name === 'hospital',
       next: function (bay, side) { return next(f, bay, side); },
       top: f.eaves });
     if (f.rooms) {

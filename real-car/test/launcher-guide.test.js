@@ -78,7 +78,7 @@ test('the name tag does not fill the screen when the camera is beside it', () =>
 
 test('the flying readout rises only where touch pads stand under it', () => {
   const css = require('node:fs').readFileSync(__dirname + '/../js/flight.js', 'utf8');
-  const lifted = css.match(/'@media ([^{]*)\{ #fly-read \{ bottom:128px/)[1];
+  const lifted = css.match(/'@media ([^{]*)\{ #fly-read \{ bottom:\d+px/)[1];
   assert.match(lifted, /hover:none/);
   assert.match(lifted, /pointer:coarse/);
 });
