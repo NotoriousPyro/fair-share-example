@@ -37,14 +37,81 @@ test('a half-pushed stick gives half the bank', () => {
   assert.ok(Math.abs(c.roll - 0.3) < 1e-9, String(c.roll));
 });
 
-test('a helicopter eases into its turn and out of it', () => {
-  const tap = run(aircraft(), { keys: 1 }, 0.1, heli);
-  assert.ok(-tap.yaw > 0 && -tap.yaw < 0.04, 'a nudge: ' + tap.yaw);
+test('a helicopter pivots on its pedals without banking', () => {
+  const c = run(aircraft(), { yaw: 1 }, 1, heli);
+  assert.ok(c.yaw < -1, 'the pedals swing the nose: ' + c.yaw);
+  assert.strictEqual(c.roll, 0, 'and never banks: ' + c.roll);
+  const back = run(c, { yaw: -1 }, 2, heli);
+  assert.ok(back.yaw > 0.5, 'and back the other way: ' + back.yaw);
+});
+
+test('the cyclic banks progressively and levels when let go', () => {
+  const tap = run(aircraft(), { keys: 1 }, 0.15, heli);
+  assert.ok(tap.roll < 0 && tap.roll > -0.85, 'a nudge banks part way: ' + tap.roll);
   const hold = run(aircraft(), { keys: 1 }, 1, heli);
-  assert.ok(-hold.yaw > 0.8, 'turns: ' + hold.yaw);
-  const before = hold.yaw;
+  assert.ok(Math.abs(hold.roll + 0.85) < 1e-9, 'full bank: ' + hold.roll);
   run(hold, {}, 1, heli);
-  assert.ok(before - hold.yaw < 0.1, 'and stops: ' + (before - hold.yaw));
+  assert.strictEqual(hold.roll, 0, 'levels again: ' + hold.roll);
+});
+
+test('a bank turns it with way on, and at a hover eases it sideways', () => {
+  const fast = run(aircraft(), { keys: 1 }, 1, heli);
+  assert.ok(fast.yaw < -0.1, 'the bank turns the course: ' + fast.yaw);
+  const hover = aircraft();
+  hover.speed = 0;
+  run(hover, { keys: 1 }, 1.5, heli);
+  assert.strictEqual(hover.speed, 0, 'no forward surge: ' + hover.speed);
+  assert.ok(Math.hypot(hover.slideX, hover.slideZ) > 0.5, 'eases sideways: ' + hover.slideX + ',' + hover.slideZ);
+  run(hover, {}, 2, heli);
+  assert.strictEqual(Math.hypot(hover.slideX, hover.slideZ), 0, 'and settles');
+});
+
+test('a steep bank costs lift, and levelling recovers it', () => {
+  const c = aircraft();
+  c.speed = 0;
+  run(c, { keys: 1 }, 2, heli);
+  assert.ok(c.climb < -0.5, 'sinks in the bank: ' + c.climb);
+  const sinking = c.climb;
+  run(c, {}, 2.5, heli);
+  assert.ok(c.climb > sinking && Math.abs(c.climb) < 0.5, 'recovers to a hover: ' + c.climb);
+});
+
+test('the collective climbs, sinks and holds the height', () => {
+  assert.ok(run(aircraft(), { up: true }, 2, heli).climb > 2, 'up climbs');
+  assert.ok(run(aircraft(), { down: true }, 2, heli).climb < -1, 'down sinks');
+  assert.ok(Math.abs(run(aircraft(), {}, 2, heli).climb) < 0.2, 'hands off holds');
+});
+
+test('it brakes to a hover and only then eases back', () => {
+  const c = aircraft();
+  c.speed = 20;
+  run(c, { less: true }, 2, heli);
+  assert.ok(c.speed < 5, 'brakes: ' + c.speed);
+  run(c, { less: true }, 3, heli);
+  assert.ok(c.speed < 0 && c.speed >= -8, 'eases back: ' + c.speed);
+  run(c, {}, 3, heli);
+  assert.strictEqual(c.speed, 0, 'and stops: ' + c.speed);
+});
+
+test('on the ground it stands until the collective lifts it', () => {
+  const c = aircraft();
+  c.grounded = true;
+  c.speed = 0;
+  run(c, { keys: 1, more: true }, 1, heli);
+  assert.strictEqual(c.speed, 0);
+  assert.strictEqual(c.roll, 0);
+  assert.strictEqual(c.grounded, true);
+  run(c, { up: true }, 1, heli);
+  assert.strictEqual(c.grounded, false);
+  assert.ok(c.climb > 0.5, 'lifts: ' + c.climb);
+});
+
+test('a failed rotor still rolls it over and drops it', () => {
+  const c = aircraft();
+  c.mesh.userData.rotorDamage = { failed: true, lift: 0.4, yaw: 0.5, imbalance: 0.3 };
+  for (let i = 0; i < 120; i++) heli(c, hands(), 1 / 60);
+  assert.ok(c.climb < -5, 'falls: ' + c.climb);
+  assert.ok(Math.abs(c.roll) > 0.5, 'rolls over: ' + c.roll);
 });
 
 test('under its stalling speed a wing drops, nose first', () => {
