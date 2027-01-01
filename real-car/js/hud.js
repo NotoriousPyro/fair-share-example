@@ -503,6 +503,8 @@ RC.hud = (function () {
   function buildMinimap() {
     var panel = el('div', 'panel minimap');
     RC.satnavUI.bind(panel, clearInput);
+    /* his signed X/Z pill rides above the round canvas, in the panel's flow */
+    if (RC.satnavPosition) panel.appendChild(RC.satnavPosition.mount(panel));
     root.appendChild(panel);
     /* The 3D satnav module owns the panel when it is loaded and WebGL
        works; the 2D canvas below stays as the fallback. */
@@ -1507,6 +1509,7 @@ RC.hud = (function () {
     updateLoot(onFoot);
     if (RC.minimap3d && RC.minimap3d.active()) RC.minimap3d.update(carState, false);
     else drawMinimap(carState, false);
+    if (RC.satnavPosition) RC.satnavPosition.update(carState);
   }
 
   /* Ammo readout: live mag/reserve from the weapons module's documented

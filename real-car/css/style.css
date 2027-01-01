@@ -1251,7 +1251,8 @@ body.map-open :is(#launcher-line, #job-line, #garage-toast, .shop-msg,
     left: 8px; right: 88px; margin-inline: auto; width: fit-content; max-width: calc(100% - 96px);
     transform: translateY(-50%); white-space: pre-line;
   }
-  body.touch-ui .combat-choice { bottom: 138px; }
+  body.touch-ui .combat-choice { bottom: 158px; }
+  body.touch-ui #btn-reload.foot-row { bottom: 240px; }
   /* at the wheel the hint stands over the Handbrake, not on it */
   body.touch-ui:not(.on-foot) #launcher-line { top: auto; bottom: calc(20vh + 60px); transform: none; }
 }
