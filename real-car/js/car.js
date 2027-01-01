@@ -1143,6 +1143,7 @@ RC.car = (function () {
   function moveVehicle(v, dx, dz, turn) {
     v.x += dx;
     v.z += dz;
+    if (RC.trafficSteering) RC.trafficSteering.shift(v, dx, dz, turn);
     if (v.loose || v.wreck) {
       if (v.own) {
         state.pos.x = v.x;

@@ -437,9 +437,62 @@ RC.traffic = (function () {
     /* the ram knock's little turn, eased by car.js on the public
        v.knockYaw field (0 when no knock is active) */
     v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0) - (v.steerYaw || 0);
-    /* ride the surface under the wheels, not the flat y=0 plane */
-    if (RC.trafficGround) RC.trafficGround.apply(v);
+    settle(v);
     return s;
+  }
+
+  /* A steered car stands where its body is, not where its driver means to
+     be; otherwise it rides the surface under its wheels. */
+  function settle(v) {
+    if (v.asMeant) return;
+    if (v.body && RC.trafficSteering.drives(v)) RC.trafficSteering.pose(v);
+    else if (RC.trafficGround) RC.trafficGround.apply(v);
+  }
+
+  /* Where the driver means to be, `ahead` metres further on: the lane or the
+     corner curve, with whatever dodge is under way. */
+  function corridor(v, ahead) {
+    var turn = v.turn, u = turn && turn.u, progress = v.progress;
+    var x = v.x, z = v.z, fx = v.fx, fz = v.fz, past = 0;
+    v.asMeant = true;
+    if (turn) {
+      turn.u = u + ahead / turn.len;
+      if (turn.u > 1) {
+        v.progress = v.turnLead + (turn.u - 1) * turn.len;
+        v.turn = null;
+      }
+    } else v.progress += ahead;
+    if (!v.turn) {
+      var poly = polylines[edgeKey(v.edge.a, v.edge.b)];
+      past = Math.max(0, v.progress - poly.len);
+    }
+    placeVehicle(v);
+    var at = { x: v.x + v.fx * past, z: v.z + v.fz * past,
+      h: v.mesh.rotation.y - (v.knockYaw || 0) };
+    v.turn = turn;
+    if (turn) turn.u = u;
+    v.progress = progress;
+    v.x = x; v.z = z; v.fx = fx; v.fz = fz;
+    v.asMeant = false;
+    return at;
+  }
+
+  /* Steer the car a frame on, and take how far it has really got along its
+     way from where that leaves it. */
+  function steer(v, dt) {
+    var steering = RC.trafficSteering;
+    if (!steering || v.dead || !polylines[edgeKey(v.edge.a, v.edge.b)]) return;
+    var had = v.body;
+    steering.drive(v, dt, function (ahead) { return corridor(v, ahead); });
+    if (!v.body) { if (had) placeVehicle(v); return; }
+    if (had && v.speed > 0) {
+      var at = corridor(v, 0);
+      var behind = (at.x - v.body.x) * -Math.sin(at.h) + (at.z - v.body.z) * -Math.cos(at.h);
+      var back = behind * Math.min(1, dt * 5);
+      if (v.turn) v.turn.u = Math.max(0, v.turn.u - back / v.turn.len);
+      else v.progress = Math.max(0, v.progress - back);
+    }
+    steering.pose(v);
   }
 
   /* Pursuit and dispatch can re-aim mid-turn. Keep their shorter
@@ -499,7 +552,7 @@ RC.traffic = (function () {
       rotY = t.h0 + dh * (u / t.blendU);
     }
     v.mesh.rotation.y = rotY + (v.knockYaw || 0) - (v.steerYaw || 0);
-    if (RC.trafficGround) RC.trafficGround.apply(v);
+    settle(v);
     return { x: x, z: z };
   }
 
@@ -510,6 +563,8 @@ RC.traffic = (function () {
        (at a node arrival the progress is only the frame's overflow) */
     var lead = Math.min(turnLead(v, v.dir > 0 ? v.edge.a : v.edge.b), np.len - 0.5);
     var save = v.progress;
+    var body = v.body;
+    v.body = null;
     var rejoin = Math.min(save + lead, np.len - 0.5);
     if (rejoin < save + 0.5) rejoin = Math.min(save + 0.5, np.len - 0.5);
     v.progress = rejoin;
@@ -517,6 +572,7 @@ RC.traffic = (function () {
     var toX = v.x, toZ = v.z;
     var toH = Math.atan2(-v.fx, -v.fz);
     v.progress = save;
+    v.body = body;
     /* control point where the old and new lane lines meet; near-parallel
        lines (a dead-end turnaround) bulge to the side instead */
     var d0x = -Math.sin(fromH), d0z = -Math.cos(fromH);
@@ -760,13 +816,13 @@ RC.traffic = (function () {
     var speed = Math.abs(v.speed || 0);
     var yawRateInst = dt > 0 ? dyaw / dt : 0;
     v.yawRateLP += (yawRateInst - v.yawRateLP) * Math.min(1, dt * WHEEL_YAW_LP);
-    var target = speed > 0.5 ?
+    var target = v.body ? v.body.wheel : speed > 0.5 ?
       Math.atan2(v.wheelBase * v.yawRateLP, Math.max(speed, 3)) : 0;
     if (target > WHEEL_STEER_MAX) target = WHEEL_STEER_MAX;
     else if (target < -WHEEL_STEER_MAX) target = -WHEEL_STEER_MAX;
     /* off its lane the police module steers it, in reverse too */
     if (v.directPursuit) target = v.wheelAngle || 0;
-    v.steerVis += (target - v.steerVis) * Math.min(1, dt * WHEEL_STEER_LERP);
+    v.steerVis += (target - v.steerVis) * (v.body ? 1 : Math.min(1, dt * WHEEL_STEER_LERP));
     var spin = (v.speed || 0) * dt * (v.directPursuit && v.gear < 0 ? -1 : 1);
     for (var k = 0; k < list.length; k++) {
       var w = list[k];
@@ -1550,6 +1606,15 @@ RC.traffic = (function () {
     v.speed = Math.max(0, pace * Math.cos(v.steerYaw));
   }
 
+  /* rise per metre ahead of the car */
+  function slope(v) {
+    var road = RC.roadProfile;
+    if (!road || !road.ready) return 0;
+    var rise = road.groundAt(v.x + v.fx * 2, v.z + v.fz * 2) -
+      road.groundAt(v.x - v.fx * 2, v.z - v.fz * 2);
+    return Math.max(-0.2, Math.min(0.2, rise / 4));
+  }
+
   function updateVehicle(v, dt) {
     var key = edgeKey(v.edge.a, v.edge.b);
     var poly = polylines[key];
@@ -2321,8 +2386,11 @@ RC.traffic = (function () {
       var room = distToNode - Math.min(turnLead(v, endNode), poly.len / 2);
       if (room > 0) target = Math.min(target, Math.sqrt(36 + 2 * BRAKE * room));
     }
+    if (v.body) target = Math.min(target, v.body.cap);
+    var climb = v.body ? slope(v) : 0;
     v.speed = RC.aiVehicleDamage.speed(v.mesh, v.speed, target,
-      ACCEL * RC.vehicleHandling.of(v.mesh).accel, BRAKE, dt, tyres);
+      Math.max(1, ACCEL * RC.vehicleHandling.of(v.mesh).accel - 9.8 * climb),
+      BRAKE + 9.8 * climb, dt, tyres);
     if (v.sirenStopSpeed != null) v.speed = Math.min(v.speed, v.sirenStopSpeed);
     if (v.passCap != null) v.speed = Math.max(Math.min(v.speed, v.passCap), v.speed - BRAKE * dt);
 
@@ -2355,8 +2423,9 @@ RC.traffic = (function () {
     if (midRamp) early = 0;
     if (!v.turn && v.progress >= poly.len - early) {
       var overflow = Math.max(0, v.progress - poly.len);
-      var fromX = v.x, fromZ = v.z;
-      var fromH = Math.atan2(-v.fx, -v.fz);
+      var meant = v.body ? corridor(v, 0) : null;
+      var fromX = meant ? meant.x : v.x, fromZ = meant ? meant.z : v.z;
+      var fromH = meant ? meant.h : Math.atan2(-v.fx, -v.fz);
       /* true pre-turn heading, stashed so a same-frame re-aim
          (redirectTurn) rebuilds the curve from the heading the car
          actually arrived with, not from the new curve's first tangent */
@@ -3336,6 +3405,7 @@ RC.traffic = (function () {
         var sweep = v.type === 'cruiser' && !v.skid && RC.police && RC.police.driveCruiser;
         if (sweep) sweep(v, dt, updateVehicle);
         else updateVehicle(v, dt);
+        steer(v, dt);
         if (!v.dead && !v.driverOut && Math.abs(v.speed) < 0.05 &&
             !RC.aiVehicleDamage.mobile(v.mesh) &&
             (!RC.police || !RC.police.ownsCruiser(v)) &&
