@@ -742,7 +742,8 @@ RC.traffic = (function () {
     var cls = v.directPursuit && v.directRoadClass ? v.directRoadClass :
       (v.edge ? v.edge.class : 'street');
     var halfWidth = widthOf(cls) / 2;
-    var near = v.skid ? true : v.directPursuit ?
+    /* a guest's copy has no lane to judge by: ask wherever it is seen */
+    var near = v.skid || v.net ? true : v.directPursuit ?
       (typeof v.directRoadDist === 'number' &&
        v.directRoadDist > halfWidth - 2.5 && v.directRoadDist < halfWidth + 2.5) :
       ((cls === 'street' || cls === 'arterial') &&
@@ -3560,9 +3561,9 @@ RC.traffic = (function () {
       c.fx = -Math.sin(c.h); c.fz = -Math.cos(c.h);
       c.mesh.position.set(c.x, 0, c.z);
       c.mesh.rotation.y = c.h;
-      /* the profile is deterministic: the guest computes the same
-         surface pose from the same x, z and heading */
-      if (RC.trafficGround) RC.trafficGround.apply(c);
+      /* rows carry no height: the guest's own road and kerbs pose it, from
+         the same x, z and heading */
+      rideKerb(c);
       c.mesh.userData.sirenActive = r.siren;
       spinWheels(c, dt);
       flashLights(c);

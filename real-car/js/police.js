@@ -1017,6 +1017,7 @@ RC.police = (function () {
       mesh.position.set(px, 0, pz);
       mesh.rotation.y = spot.ang + Math.PI / 2;
       mesh.userData.roadblock = true;
+      if (RC.parkedGround) RC.parkedGround.pose(mesh);
       scene.add(mesh);
       roadblocks.push({
         mesh: mesh, x: px, z: pz,
@@ -4464,6 +4465,7 @@ RC.police = (function () {
       rb.x = r.x; rb.z = r.z; rb.fx = -Math.sin(r.h); rb.fz = -Math.cos(r.h);
       rb.mesh.position.set(r.x, 0, r.z);
       rb.mesh.rotation.y = r.h;
+      if (RC.parkedGround) RC.parkedGround.pose(rb.mesh);
     });
     Object.keys(have).forEach(function (id) { removeRoadblock(have[id]); });
     time += 1 / 60;

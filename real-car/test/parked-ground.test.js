@@ -49,3 +49,17 @@ test('a parked motorbike stands upright on the road', () => {
   assert.strictEqual(bike.rotation.y, 1.2);
   assert.strictEqual(bike.position.y, 0.3);
 });
+
+test("a caller's own ground replaces the walkers', for a car and a bike", () => {
+  RC.pedestrians = { surfaceY: () => 0 };
+  const car = new THREE.Group();
+  car.userData.size = { x: 1.9, z: 4.4 };
+  /* a kerb under the right wheels only */
+  RC.parkedGround.pose(car, x => (x > 0 ? 0.15 : 0));
+  assert.ok(Math.abs(car.position.y - 0.075) < 1e-6);
+  assert.ok(car.rotation.z > 0.09, 'leans off the kerb');
+  const bike = new THREE.Group();
+  bike.userData.wheels = [new THREE.Group(), new THREE.Group()];
+  RC.parkedGround.pose(bike, () => 0.4);
+  assert.strictEqual(bike.position.y, 0.4);
+});
