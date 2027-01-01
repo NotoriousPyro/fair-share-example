@@ -150,3 +150,33 @@ test('the host being caught does not clear a friend\'s stars', () => {
   assert.strictEqual(t.police.wantedOf(1), 0);
   assert.strictEqual(t.police.wantedOf(2), 2);
 });
+
+/* a row of junctions along the way he went, and some behind */
+const town = { a: { x: 80, z: 0 }, b: { x: 140, z: 0 }, c: { x: 200, z: 0 }, d: { x: -100, z: 0 },
+  e: { x: 0, z: 180 }, far: { x: 420, z: 0 } };
+const look = (more) => Object.assign({ nodes: town, spot: { x: 0, z: 0 }, stars: 5, index: 0, time: 0 }, more);
+
+test('five stars: one car looks where he was, the others each take a street', () => {
+  const s = search(), units = [0, 1, 2].map(() => ({ x: 300, z: 300 }));
+  const goals = units.map((u, i) => s.next(u, look({ index: i })));
+  assert.strictEqual(goals[0].x + goals[0].z, 0);
+  assert.strictEqual(new Set(goals).size, 3);
+});
+
+test('five stars: a car that gets no nearer gives that street up', () => {
+  const s = search(), unit = { x: 30, z: 0 };
+  const first = s.next(unit, look());
+  assert.strictEqual(s.next(unit, look({ time: 5 })), first);
+  assert.notStrictEqual(s.next(unit, look({ time: 20 })), first);
+});
+
+test('five stars: the sweep widens with time, and goes on when a star has gone', () => {
+  const s = search(), unit = { x: 0, z: 0 }, seen = new Set();
+  for (let time = 0; time < 120; time += 2) {
+    const goal = s.next(unit, look({ time, stars: time < 60 ? 5 : 4 }));
+    seen.add(goal);
+    Object.assign(unit, { x: goal.x, z: goal.z });
+    if (time < 30) assert.notStrictEqual(goal, town.far);
+  }
+  assert.ok(seen.has(town.far));
+});
