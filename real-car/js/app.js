@@ -523,7 +523,7 @@ RC.app = (function () {
     RC.models.bank.reset();
     if (RC.bankRobbery) RC.bankRobbery.clear();
     RC.flight.reset();
-    if (RC.minimap3d) RC.minimap3d.collapse();
+    RC.satnavUI.close();
     holdScene = false;
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
