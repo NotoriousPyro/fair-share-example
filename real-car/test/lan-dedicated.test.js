@@ -245,3 +245,82 @@ test('the city keeps fences, gates and railings for all, and mends what nobody i
   world.mend(session, [{ x: 400, z: 100 }]);
   assert.deepStrictEqual(told, [[2, 7, 0]]);
 });
+
+const blows = b => {
+  const got = [], doors = [];
+  b.lan.define('op', { valid: d => d });
+  b.lan.on('op', d => got.push(JSON.parse(JSON.stringify(d))));
+  b.lan.define('bunker', { valid: d => d });
+  b.lan.on('bunker', d => doors.push(JSON.parse(JSON.stringify(d))));
+  return { got, doors };
+};
+
+test('damage and bunker doors reach all, and one who comes later', async t => {
+  const h = await host(t);
+  const a = await join(h), heardA = blows(a);
+  a.lan.send('blow', ['hit', [4, 10, 20, 1, 0, 9, 1200]]);
+  a.lan.send('blow', ['warhead', [0, 0, 0, 0]]);   /* only the city sets one off */
+  a.lan.send('blow', ['blast', [0, 0, 0, 900, 1]]);
+  a.lan.send('bunker', ['door', 'vault', true]);
+  await until(() => heardA.got.length === 1);
+  a.lan.leave();
+  await until(() => !h.city.session.players.size);
+  const late = browser(h.port), heard = blows(late);
+  late.lan.enter(h.url);
+  await until(() => heard.got.length === 1 && heard.doors.length === 4);
+  assert.deepStrictEqual(heard.got[0], [1, 0, 'hit', [4, 10, 20, 1, 0, 9, 1200]]);
+  assert.ok(heard.doors.some(d => d[1] === 'vault' && d[2]));
+  await pause(100);
+  assert.strictEqual(heard.got.length, 1);
+});
+
+test('an empty city mends its buildings and runs the warhead down', () => {
+  let now = 0;
+  const city = require('../lan-host/dedicated/city.js').create(rules.load(read), () => now);
+  const said = [], session = { players: new Map(), send: (p, type, d) => said.push(d),
+    broadcast: (type, d) => said.push(d) };
+  const player = { id: 2 }, at = { x: 0, y: 0, z: 0, h: 0 };
+  const pass = (s, walkers = []) => { now += s * 1000; city.tick(session, walkers); };
+
+  city.blow(player, ['hit', [4, 10, 20, 1, 0, 9, 0]]);
+  pass(299);
+  assert.strictEqual(city.log.length, 1);
+  pass(2, [{ x: 12, z: 20 }]);
+  assert.strictEqual(city.log.length, 1, 'not while somebody stands there');
+  pass(1);
+  assert.deepStrictEqual(city.log.map(e => e[0]), ['skip', 'mend']);
+
+  city.bunker(session, player, ['take', 0], at);
+  city.bunker(session, player, ['arm'], at);
+  city.leave(session, { id: 9 });
+  pass(29);
+  assert.strictEqual(city.log.length, 2);
+  pass(2);                                     /* nobody need be there */
+  assert.deepStrictEqual(city.log.slice(2).map(e => e[0]), ['warhead', 'blast', 'furniture']);
+  pass(300);
+  assert.strictEqual(said.filter(d => d[0] === 'state').pop()[1][0], 1, 'a new one on the cradle');
+});
+
+test('a browser breaks its town by the city\'s list and mends it by place', async t => {
+  const h = await host(t);
+  const a = await join(h);
+  const done = [], house = { name: 'house', userData: { size: { x: 8, z: 8 } },
+    getWorldPosition: v => Object.assign(v, { x: 10, y: 0, z: 20 }) };
+  const RC = { lan: a.lan,
+    save: { held: () => false, hold() {}, release() {} },
+    core: { scene: { updateMatrixWorld() {}, traverse: fn => fn(house) } },
+    player: { standBack() {} },
+    buildingDamage: { covers: () => true, bodyOf: o => o, clear() {},
+      hit: (body, c, speed) => done.push(['hit', speed]) },
+    buildingRestoration: { restore: body => { done.push(['restore', body.name]); return true; } } };
+  const THREE = { Vector3: function () {} };
+  const context = vm.createContext({ RC, THREE, performance });
+  context.window = Object.assign(context, { addEventListener() {} });
+  vm.runInContext(source('js/lan/state.js'), context);
+  RC.lanState.init();
+  a.lan.send('blow', ['hit', [0, 10, 20, 1, 0, 9, 0]]);
+  await until(() => done.length === 1);
+  h.city.session.broadcast('op', [1, 1, 'mend', [10, 20, 2]]);
+  await until(() => done.length === 2);
+  assert.deepStrictEqual(done, [['hit', 9], ['restore', 'house']]);
+});

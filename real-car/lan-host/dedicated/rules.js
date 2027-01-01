@@ -5,7 +5,7 @@
 'use strict';
 const vm = require('node:vm');
 
-const FILES = ['js/data/pois.js', 'js/lan/motion.js'];
+const FILES = ['js/data/pois.js', 'js/lan/motion.js', 'js/lan/state.js'];
 const SPEED = { run: 6.5, crouch: 1.4 };
 
 function load(read) {

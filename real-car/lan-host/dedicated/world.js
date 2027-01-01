@@ -3,6 +3,7 @@
  * Later features keep their state here or beside it. */
 'use strict';
 const crypto = require('node:crypto');
+const cities = require('./city.js');
 
 const CLOCK = 2000;           /* ms between times of day */
 const LYING = 20, REACH = 4.3; /* as js/host-spawn.js: most at once, m to take one */
@@ -23,6 +24,7 @@ function create(rules, now = Date.now) {
   const seed = crypto.randomBytes(4).readUInt32BE(0);
   const born = now(), doors = new Map(), things = new Map(), looted = new Map();
   let cheats = null, number = 0;
+  const city = cities.create(rules, now);
   /* gates standing open, fence pieces down, suburb railings laid over */
   const gates = new Map(), pieces = new Map(), rails = new Map();
 
@@ -74,6 +76,7 @@ function create(rules, now = Date.now) {
     things.forEach(t => session.send(player, 'spawn', t));
     if (cheats) session.send(player, 'cheats', cheats);
     enclosures(session, player);
+    city.welcome(session, player);
     looted.forEach(d => session.send(player, 'looted', d));
   }
   const actions = {
@@ -111,7 +114,13 @@ function create(rules, now = Date.now) {
       session.broadcast('garden', d, player);
     },
     /* one who started his own town over */
-    again(session, player) { enclosures(session, player); },
+    again(session, player) {
+      enclosures(session, player);
+      city.again(player);
+    },
+    from(session, player, n) { city.from(player, n); },
+    blow(session, player, d, at) { city.blow(player, d, at); },
+    bunker: city.bunker,
     /* the owner's switches, for everybody: invincible, endless ammo, all weapons */
     cheats(session, player, d) {
       if (!player.owner || !Array.isArray(d) || d.length !== 3 ||
@@ -136,7 +145,7 @@ function create(rules, now = Date.now) {
     }
   };
 
-  return { seed, time, place, welcome, mend, actions, CLOCK };
+  return { seed, time, place, welcome, mend, actions, city, CLOCK };
 }
 
 module.exports = { create };

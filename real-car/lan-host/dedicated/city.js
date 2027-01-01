@@ -1,0 +1,169 @@
+/* What is done to the city, kept while the program runs: every blow on a
+ * building in order (js/lan/state.js breaks each browser's town from that
+ * list), its repair, the bunker's doors and the one warhead (js/warhead.js).
+ * The clocks run whether or not anybody is there. The server has no town, so
+ * a patch is mended by where it was struck, not by which buildings fell. */
+'use strict';
+
+const EPOCH = 1, BATCH = 4;      /* blows a tick to each, as a browser host */
+const MOST = 4000;
+const QUIET = 300000, FRIEND = 80; /* ms and m, as js/building-restoration.js */
+const FUSE = 30, RESTOCK = 300;  /* s, as js/warhead.js */
+const NEAR = 5;                  /* m: this close to a case to take it up */
+const DOORS = ['front', 'vault', 'back'];
+/* the warhead's outer ring and joules, as js/blast-effects.js */
+const WAR = [70, 2200000];
+/* the blows a browser may ask for; the rest are the city's to say */
+const ASKED = ['blast', 'hit', 'porch', 'post', 'rotor', 'furniture', 'breach'];
+
+function create(rules, now = Date.now) {
+  const log = [], sent = new WeakMap(), open = new Set();
+  let blows = [];                /* not yet mended: { n, x, z, r, when } */
+  let stocked = true, due = 0, number = 0, last = now();
+  const carriers = new Map();    /* seat -> 'cradle' or 'case' */
+  let bombs = [], cases = [];    /* { id, at: [x, y, z, h], seat, from, left } */
+
+  function note(kind, data, x, z, r) {
+    if (log.length >= MOST) return;
+    if (x !== undefined) blows.push({ n: log.length, x, z, r, when: now() });
+    log.push([kind, data, now()]);
+  }
+
+  /* where a blow landed, and how far it reaches */
+  function struck(kind, d, at) {
+    if (kind === 'blast' || kind === 'furniture') return [d[0], d[2], d[3]];
+    if (kind === 'hit' || kind === 'porch') return [d[1], d[2], 2];
+    if (kind === 'rotor') return [d[1], d[3], 5];
+    return at ? [at.x, at.z, 8] : [];
+  }
+
+  function blow(player, m, at) {
+    if (!Array.isArray(m) || !ASKED.includes(m[0]) || !rules.lanState.blow(m[0], m[1])) return;
+    note(m[0], m[1], ...struck(m[0], m[1], at));
+  }
+
+  /* one patch a look, quiet for long enough, with nobody near and nothing
+     fresher reaching into it */
+  function mend(walkers) {
+    const here = [...walkers], old = b => now() - b.when >= QUIET;
+    const touch = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) <= a.r + b.r;
+    const one = blows.find(b => old(b) && !blows.some(o => !old(o) && touch(o, b)) &&
+      !here.some(w => Math.hypot(w.x - b.x, w.z - b.z) < b.r + FRIEND));
+    if (!one || log.length >= MOST) return;
+    blows = blows.filter(b => {
+      if (b.x !== one.x || b.z !== one.z || b.r !== one.r) return true;
+      log[b.n] = ['skip', [], b.when];   /* a late joiner need not break it */
+      return false;
+    });
+    note('mend', [one.x, one.z, one.r]);
+  }
+
+  /* each is sent the list from where he has got to */
+  function stream(session) {
+    session.players.forEach(p => {
+      let n = sent.get(p) || 0;
+      for (const end = Math.min(log.length, n + BATCH); n < end; n++) {
+        let [kind, d, when] = log[n];
+        if (kind === 'warhead') d = d.slice(0, 3).concat(Math.round((now() - when) / 1000));
+        session.send(p, 'op', [EPOCH, n, kind, d]);
+      }
+      sent.set(p, n);
+    });
+  }
+
+  /* ---- the warhead ---- */
+
+  const state = () => ['state', [stocked ? 1 : 0, carriers.size ? 1 : 0,
+    bombs.map(b => [b.id, ...b.at, b.left]), cases.map(c => [c.id, ...c.at]), 0]];
+  const tell = session => session.broadcast('bunker', state());
+
+  function giveBack(from) {
+    if (from === 'cradle') {
+      stocked = true;
+      due = 0;
+    }
+  }
+
+  function reclaim(seat) {
+    const from = carriers.get(seat);
+    carriers.delete(seat);
+    bombs.filter(b => b.seat === seat).forEach(b => giveBack(b.from));
+    bombs = bombs.filter(b => b.seat !== seat);
+    giveBack(from);
+  }
+
+  function bunker(session, player, m, at) {
+    if (!Array.isArray(m) || m.length > 3 || typeof m[0] !== 'string') return;
+    const [what, value, flag] = m, seat = player.id;
+    if (what === 'door') {
+      if (!DOORS.includes(value)) return;
+      if (flag) open.add(value);
+      else open.delete(value);
+      return session.broadcast('bunker', ['door', value, !!flag], player);
+    }
+    if (what === 'take' && !carriers.has(seat)) {
+      let from = 'cradle';
+      if (value) {
+        const c = cases.find(c => c.id === value);
+        if (!c || !at || Math.hypot(at.x - c.at[0], at.z - c.at[2]) > NEAR) return;
+        cases = cases.filter(o => o !== c);
+        from = 'case';
+      } else {
+        if (!stocked) return;
+        stocked = false;
+        due = RESTOCK;
+      }
+      carriers.set(seat, from);
+      session.send(player, 'bunker', ['yours', from]);
+    } else if (what === 'arm' && carriers.has(seat) && at) {
+      bombs.push({ id: ++number, seat, from: carriers.get(seat), left: FUSE,
+        at: [at.x - Math.sin(at.h) * 0.8, (at.y || 0) + 0.2, at.z - Math.cos(at.h) * 0.8, at.h + Math.PI / 2] });
+      carriers.delete(seat);
+    } else if (what === 'back') reclaim(seat);
+    else return;
+    tell(session);
+  }
+
+  function leave(session, player) {
+    reclaim(player.id);
+    tell(session);
+  }
+
+  function welcome(session, player) {
+    DOORS.forEach(name => session.send(player, 'bunker', ['door', name, open.has(name)]));
+    session.send(player, 'bunker', state());
+  }
+
+  function tick(session, walkers) {
+    const dt = (now() - last) / 1000;
+    last = now();
+    if (!stocked) {
+      due -= dt;
+      /* not while one is still about */
+      if (due <= 0 && !carriers.size && !bombs.length) {
+        stocked = true;
+        tell(session);
+      }
+    }
+    bombs.slice().forEach(b => {
+      b.left -= dt;
+      if (b.left > 0) return;
+      bombs = bombs.filter(o => o !== b);
+      const [x, y, z] = b.at;
+      note('warhead', [x, y, z, 0]);
+      note('blast', [x, y, z, ...WAR], x, z, WAR[0]);
+      note('furniture', [x, y, z, ...WAR], x, z, WAR[0]);
+      tell(session);
+    });
+    mend(walkers);
+    stream(session);
+  }
+
+  return { blow, bunker, welcome, leave, tick, log,
+    /* one who started his own town over, or missed some */
+    again(player) { sent.set(player, 0); },
+    from(player, n) { if (Number.isSafeInteger(n) && n >= 0) sent.set(player, Math.min(n, log.length)); }
+  };
+}
+
+module.exports = { create };

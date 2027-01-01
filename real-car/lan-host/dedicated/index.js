@@ -22,6 +22,7 @@ function create({ read, name, capacity, password, log = () => {} }) {
     },
     leave(player) {
       const was = snapshot.remove(player);
+      world.city.leave(session, player);
       if (!was || !player.key) return;
       left.set(player.key, was);
       if (left.size > 200) left.delete(left.keys().next().value);
@@ -37,7 +38,10 @@ function create({ read, name, capacity, password, log = () => {} }) {
   }, log, capacity, permissions.create(password));
 
   const timers = [
-    setInterval(() => snapshot.tick(session), snapshot.PERIOD),
+    setInterval(() => {
+      snapshot.tick(session);
+      world.city.tick(session, snapshot.walkers.values());
+    }, snapshot.PERIOD),
     setInterval(() => {
       session.broadcast('clock', world.time());
       world.mend(session, snapshot.walkers.values());
