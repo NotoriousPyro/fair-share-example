@@ -2464,7 +2464,7 @@
     /* for models/residential-detail.js */
     kit: { mat: mat, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
       merge: mergeStaticParts, glaze: glaze,
-      plane: facePlane, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, undersides: neutralUndersides, lit: litShader },
+      plane: facePlane, door: frontDoor, doorControl: doorControl, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, undersides: neutralUndersides, lit: litShader },
     setNight: setNight
   };
 })();

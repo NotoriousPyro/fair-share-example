@@ -186,6 +186,7 @@ RC.lanWorld = (function () {
     }
     a.root.visible = a.label.visible = a.shadow.visible = p.m === 1;
     if (!p.m) return;
+    RC.lanArrest.restore(a);
     RC.lanArms.restore(a);
     a.fight.restore();
     knocked(a, p);
@@ -271,8 +272,12 @@ RC.lanWorld = (function () {
     if (state !== 'menu' && state !== 'intro') RC.lanAircraft.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt, Number(id));
+    if (state !== 'menu' && state !== 'intro') RC.lanArrest.update(dt);
     aboard();
-    if (state !== 'menu' && state !== 'intro') RC.lanBikes.update(dt);
+    if (state !== 'menu' && state !== 'intro') {
+      RC.lanBikes.update(dt);
+      if (RC.lanStandby) RC.lanStandby.update();
+    }
   }
 
   /* where a friend is, as it is drawn here: on foot, in a car or an
@@ -324,6 +329,7 @@ RC.lanWorld = (function () {
     });
     RC.lanMotion.init(moved, arrive);
     RC.lanPopulation.init();
+    RC.lanArrest.init();
     RC.lanState.init();
     if (RC.gardenBoundaries) RC.gardenBoundaries.init();
     RC.lanVehicles.init();
@@ -331,6 +337,7 @@ RC.lanWorld = (function () {
     RC.lanCombat.init();
     if (RC.lanTanks) RC.lanTanks.init();
     RC.lanBikes.init();
+    if (RC.lanStandby) RC.lanStandby.init();
     if (RC.lanRespawn) RC.lanRespawn.init();
     RC.lanAircraft.init();
     RC.lanBunker.init();
@@ -338,6 +345,7 @@ RC.lanWorld = (function () {
     if (RC.lanLoot) RC.lanLoot.init();
     RC.ammoCaches.init();
     if (RC.hostSpawn) RC.hostSpawn.init();
+    if (RC.hostSpawnVehicles) RC.hostSpawnVehicles.init();
     lan.on('leave', remove);
     lan.on('end', function () {
       Object.keys(avatars).forEach(remove);

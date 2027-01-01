@@ -1246,7 +1246,9 @@ RC.player = (function () {
   /* out of the town while a friend has it, and back again; true when done */
   function stow(ex, ez, gone) {
     var prop = gone ? hostsParked(ex, ez) :
-      props.filter(function (p) { return p.away; })[0];
+      props.filter(function (p) {
+        return p.away && p.entry && Math.abs(p.entry.x - ex) < 0.1 && Math.abs(p.entry.z - ez) < 0.1;
+      })[0];
     if (!prop || !scene) return false;
     prop.away = gone;
     if (gone) scene.remove(prop.mesh);
@@ -1434,6 +1436,11 @@ RC.player = (function () {
     return !!(c && c.vehicle && RC.police && RC.police.free(c.vehicle));
   }
 
+  /* friends know the one standby ambulance by this (lan/vehicles.js) */
+  function markStandby(mesh, e) {
+    if (e && e.standby) mesh.userData.net = -1;
+  }
+
   function enter(candidate, trip) {
     ensureInit();
     if (state.mode !== 'foot') return false;
@@ -1508,6 +1515,7 @@ RC.player = (function () {
       if (!e.owned && !e.standby) report('carTheft', { parkedCar: true, x: at.x, z: at.z }, mesh);
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: mesh, entry: e };
+      markStandby(mesh, e);
       showFigure(false);
       restoreDriveCamera();
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
@@ -1528,6 +1536,7 @@ RC.player = (function () {
       }
       state.mode = 'driving';
       state.car = { kind: 'parked', mesh: pmesh, entry: pentry };
+      markStandby(pmesh, pentry);
       showFigure(false);
       restoreDriveCamera();
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
@@ -2275,10 +2284,14 @@ RC.player = (function () {
   }
 
   function restock(dt) {
+    /* in a friend's town it is theirs to set out again */
+    if (RC.lan && RC.lan.id && RC.lan.role === 'guest') return;
     var list = (RC.data && RC.data.parkedCars) || [];
     var e = list.find(function (p) { return p && p.standby; });
     var rec = e && consumed[entryKey(e)];
     var car = rec && rec.mesh;
+    /* not while a friend has it */
+    if (props.some(function (p) { return p.mesh === car && p.away; })) { lostFor = 0; return; }
     var call = RC.ambulanceJobs && RC.ambulanceJobs.state.phase;
     var lost = car && (!state.car || state.car.mesh !== car) &&
       !/^(going|lift|toDoors|load|carrying|unload|wheel)$/.test(call) &&
@@ -2296,6 +2309,7 @@ RC.player = (function () {
     props.filter(function (p) { return p.mesh === car; }).forEach(removeProp);
     RC.car.health.reset(car);
     restoreTaken('parked', car, e);
+    if (RC.lanStandby) RC.lanStandby.restocked();
     lostFor = 0;
     if (RC.car.refreshObstacles) RC.car.refreshObstacles();
   }

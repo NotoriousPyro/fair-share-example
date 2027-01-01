@@ -525,6 +525,11 @@ RC.hud = (function () {
     return row;
   }
 
+  function flyingRows(section, touch) {
+    if (!RC.flightGuide) return;
+    RC.flightGuide.rows(touch).forEach(function (row) { section.appendChild(controlRow(row[0], row[1])); });
+  }
+
   function buildControls() {
     controlsEl = el('div', 'overlay controls-overlay');
     controlsEl.id = 'controls-overlay';
@@ -558,6 +563,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
     phoneSection.appendChild(controlRow('Buy ammo', 'Buy button in shop range'));
     phoneSection.appendChild(controlRow('Steal', 'Take button, inside a house'));
+    flyingRows(phoneSection, true);
     scroll.appendChild(phoneSection);
 
     computerSection = el('section', 'controls-section');
@@ -586,6 +592,7 @@ RC.hud = (function () {
     computerSection.appendChild(el('p', 'help', 'On foot you walk the way you press. Click the view to look around with the mouse; ' +
       'Esc gives the mouse back. ' +
       'Driving, look around works in chase view and recenters after release.'));
+    flyingRows(computerSection, false);
     scroll.appendChild(computerSection);
 
     /* says that rows are still to come, and takes him there */
@@ -1339,6 +1346,7 @@ RC.hud = (function () {
       var homes = RC.homes && RC.homes.list;
       for (var i = 0; homes && i < homes.length; i++) {
         var home = homes[i];
+        if (home.commercial) continue;
         var at = home.shell.worldToLocal(pos.clone());
         var near = home.walls.some(function (wall) {
           var dx = Math.max(wall.x0 - at.x, 0, at.x - wall.x1);

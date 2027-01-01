@@ -7,17 +7,41 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
 
-function load() {
+function load(daylight) {
   const window = { RC: {
     car: { groundHeight: () => 0, state: { pos: { x: 500, z: 0 } } },
     core: { scene: new THREE.Scene(), renderer: { toneMappingExposure: 1.15 } },
     audio: { heard: [], roar(d) { this.heard.push(d); } }
   } };
-  const document = { createElement: () => ({ style: {} }), body: { appendChild() {} } };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/warhead-effects.js', 'utf8'),
-    { window, RC: window.RC, THREE, document });
+  const document = { createElement: () => ({ style: {} }), body: { appendChild() {} }, getElementById: () => null };
+  const context = { window, RC: window.RC, THREE, document };
+  vm.createContext(context);
+  if (daylight) {
+    window.RC.core.sun = { color: { setStyle() {} }, position: { set() {} },
+      target: { position: { set() {} }, updateMatrixWorld() {} } };
+    vm.runInContext(fs.readFileSync(__dirname + '/../js/data/atmosphere.js', 'utf8'), context);
+    vm.runInContext(fs.readFileSync(__dirname + '/../js/daycycle.js', 'utf8'), context);
+    window.RC.daycycle.update(0.01);
+  }
+  vm.runInContext(fs.readFileSync(__dirname + '/../js/warhead-effects.js', 'utf8'), context);
   return window.RC;
 }
+
+test('a long flash follows the hour and restores its current exposure', () => {
+  const RC = load(true), fx = RC.warheadEffects;
+  const night = RC.data.atmosphere.night.exposure;
+  fx.start({ x: 0, z: 0 });
+  fx.update(0.05);
+  RC.daycycle.setTime(180);
+  for (let i = 0; i < 60; i++) {
+    RC.daycycle.update(0.05);
+    fx.update(0.05);
+  }
+  assert.ok(Math.abs(RC.core.renderer.toneMappingExposure - night) < 0.02,
+    'the old noon exposure does not take over');
+  fx.reset();
+  assert.strictEqual(RC.core.renderer.toneMappingExposure, night);
+});
 
 test('the front is where the blast rings are, when they strike, and runs on', () => {
   const fx = load().warheadEffects;

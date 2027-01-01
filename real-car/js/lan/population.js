@@ -81,7 +81,9 @@ RC.lanPopulation = (function () {
     return [netId(v), Math.max(0, TYPES.indexOf(v.type || 'cruiser')), mesh.userData.colour || 0,
       dm(at.x), dm(at.z), mrad(at.h),
       (mesh.userData.sirenActive ? 1 : 0) | (burnt ? 2 : 0) |
-      (over ? (over.side > 0 ? 4 : 8) : 0)];
+      (over ? (over.side > 0 ? 4 : 8) : 0) |
+      /* the lamp a driver shows to pull in or out (traffic-parking.js) */
+      (v.parkSignal === 'left' ? 16 : v.parkSignal === 'right' ? 32 : 0)];
   }
 
   function near(x, z, at, far) { return Math.hypot(x - at.x, z - at.z) < far; }
@@ -188,7 +190,8 @@ RC.lanPopulation = (function () {
     function car(r) {
       return { id: r[0], type: TYPES[r[1]] || 'sedan', colour: r[2], x: r[3] / 10, z: r[4] / 10,
         h: r[5] / 1000, siren: !!(r[6] & 1), burnt: !!(r[6] & 2),
-        over: r[6] & 4 ? 1 : r[6] & 8 ? -1 : 0 };
+        over: r[6] & 4 ? 1 : r[6] & 8 ? -1 : 0,
+        signal: r[6] & 16 ? 'left' : r[6] & 32 ? 'right' : null };
     }
     town = { cars: incoming.rows[0].map(car), blocks: incoming.rows[1].map(car),
       people: incoming.rows[2].map(function (r) {

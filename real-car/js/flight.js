@@ -51,6 +51,7 @@ RC.flight = (function () {
       rotorTips: kind === 'heli' ? [v3(-5, 2.9, 0), v3(5, 2.9, 0)] : [] };
     park(craft);
     list.push(craft);
+    if (ui) ringFor(craft);       /* the UI already stands: give it its ring */
     return craft;
   }
 
@@ -66,6 +67,7 @@ RC.flight = (function () {
     c.grounded = true;
     c.seen = null;
     c.lean = c.nod = c.yawRate = c.driftX = c.driftZ = 0;
+    c.keyYaw = c.slideX = c.slideZ = 0;
     animate(c, 0);
   }
 
@@ -145,7 +147,7 @@ RC.flight = (function () {
       more: any(map.throttleUp) || !!touch.more, less: any(map.throttleDown) || !!touch.less,
       keys: (any(map.steerRight) || touch.right ? 1 : 0) - (any(map.steerLeft) || touch.left ? 1 : 0),
       stick: t && t.stick ? t.stick.x : 0,
-      yaw: (any(map.yawRight) ? 1 : 0) - (any(map.yawLeft) ? 1 : 0),
+      yaw: (any(map.yawRight) || touch.yawR ? 1 : 0) - (any(map.yawLeft) || touch.yawL ? 1 : 0),
       up: !!(k.Space || touch.up), down: !!(k.ShiftLeft || k.ShiftRight || touch.down)
     };
   }
@@ -209,6 +211,7 @@ RC.flight = (function () {
     build();
     var ps = RC.player && RC.player.state, playing = RC.app.getState() === 'play';
     list.forEach(function (c) {
+      if (!c.ring) return;               /* a spare added after build() gets one in add() */
       var door = doorAt(c);
       c.ring.position.set(door.x, ground(door) + 0.06, door.z);
       c.ring.visible = playing && !!ps && ps.mode === 'foot' && !!ps.pos &&
@@ -246,7 +249,7 @@ RC.flight = (function () {
     camAt = null;
     view = 'chase';
     RC.player.hideBody(true);
-    list.forEach(function (x) { x.ring.visible = false; });
+    list.forEach(function (x) { if (x.ring) x.ring.visible = false; });
     ui.board.hidden = true;
     lastPrompt = null;
     ui.panel.hidden = false;
@@ -264,9 +267,11 @@ RC.flight = (function () {
     c.flaps = c.buffet = c.stallTime = 0;
     c.warned = c.stalled = false;
     animate(c, 0);
+    if (c.mesh.userData.cabinView) c.mesh.userData.cabinView(false);
     ui.panel.hidden = true;
     document.body.classList.remove('flying');
     if (RC.camera.leaveAircraft) RC.camera.leaveAircraft();
+    if (RC.flightGuide) RC.flightGuide.quiet();
     still();
   }
 
@@ -383,6 +388,8 @@ RC.flight = (function () {
     p.y += vy * dt;
     p.x += c.driftX * dt;
     p.z += c.driftZ * dt;
+    p.x += (c.slideX || 0) * dt;
+    p.z += (c.slideZ || 0) * dt;
     /* on, or against, a car (js/aircraft-contact.js) */
     var on = RC.aircraftContact && RC.aircraftContact.press(c, k, dt);
     if (on && on.crash) return crash(c);
@@ -591,12 +598,14 @@ RC.flight = (function () {
     var fwd = v3(-Math.sin(c.yaw), 0, -Math.cos(c.yaw));
     c.mesh.updateMatrixWorld();
     var drag = RC.camera.flightLook ? RC.camera.flightLook(dt) : { yaw: 0, pitch: 0 };
+    if (c.mesh.userData.cabinView) c.mesh.userData.cabinView(view === 'cockpit');
     if (view === 'cockpit') {
       var eye = c.mesh.userData.cockpit.eye || c.mesh.userData.cockpit;
       cam.position.copy(c.mesh.localToWorld(v3(eye.x, eye.y, eye.z)));
       cam.up.set(0, 1, 0).applyQuaternion(c.mesh.quaternion);
       /* the head turns in the cabin, whichever way up that is */
-      var gaze = v3(0, -0.2, -8).applyEuler(new THREE.Euler(drag.pitch, -drag.yaw, 0, 'YXZ'));
+      /* a pilot's eyes rest a little below level, panel in sight */
+      var gaze = v3(0, c.mesh.userData.cabinView ? -1.4 : -0.2, -8).applyEuler(new THREE.Euler(drag.pitch, -drag.yaw, 0, 'YXZ'));
       cam.lookAt(c.mesh.localToWorld(gaze.add(v3(eye.x, eye.y, eye.z))));
     } else {
       var police = c.mesh.userData.police;
@@ -636,6 +645,7 @@ RC.flight = (function () {
     return Math.cos(c.yaw - c.homeYaw) > 0.5 && Math.hypot(p.x - c.home.x, p.z - c.home.z) < 60;
   }
 
+  /* what he has to know just now; how to fly is js/flight-guide.js's */
   function hint(c) {
     var t = byTouch();
     if (c.kind === 'heli') {
@@ -646,17 +656,10 @@ RC.flight = (function () {
       if (damage && damage.failed) return 'Rotor broken · losing lift';
       if (damage && !c.grounded && damage.yaw < 1) return 'Tail rotor damaged · spinning \u00b7 get down gently';
       if (damage && !c.grounded && damage.lift < 1) return 'Rotor damaged · land gently';
-      if (c.spin <= 0.9 && c.grounded) return 'Rotor spinning up\u2026';
-      if (c.grounded) return t ? 'Hold Up to lift off \u00b7 or step out' : 'Hold Space to lift off \u00b7 ' + keyName() + ' to step out';
-      return (t ? 'Up and Down' : 'Space up \u00b7 Shift down') + ' gently to land \u00b7 let go to hover';
+      return c.spin <= 0.9 && c.grounded ? 'Rotor spinning up\u2026' : '';
     }
     var w = wing(c);
-    if (c.mesh.userData.jet && c.grounded && c.speed < 1) {
-      return (acrossRunway(c) ? 'Turn left onto the runway first \u00b7 ' : '') + (t ?
-        'Power to go \u00b7 taxi with \u25c0 \u25b6 \u00b7 Up takes off' :
-        'W power \u00b7 S brake \u00b7 A D turn \u00b7 Space up \u00b7 Shift down \u00b7 Z cockpit \u00b7 ' + keyName() + ' out');
-    }
-    if (c.grounded && c.speed < 1) return t ? 'Power to go \u00b7 taxi with \u25c0 and \u25b6' : 'W for power \u00b7 taxi with A and D \u00b7 ' + keyName() + ' to step out';
+    if (c.grounded && c.speed < 1) return c.mesh.userData.jet && acrossRunway(c) ? 'Turn left onto the runway first' : '';
     if (c.grounded && c.speed < w.rotate - 3 && acrossRunway(c)) {
       return 'Turn left onto the runway now (' + (t ? '\u25c0' : 'A') + '), or ' + (t ? 'Slow' : 'S') + ' to stop';
     }
@@ -664,15 +667,7 @@ RC.flight = (function () {
       'Taxi south, turn left onto the runway, then full power';
     if (c.grounded) return t ? 'Hold Up to take off (or Slow to brake)' : 'Hold Space to take off (or S to cut power and brake)';
     if (Math.abs(c.roll) > 1.9) return 'Upside down \u00b7 hold ' + (t ? '\u25c0 or \u25b6' : 'A or D') + ' to roll upright';
-    if (c.mesh.position.y - ground(c.mesh.position) > 40) {
-      return t ? 'Tap \u25c0 \u25b6 to bank, hold to roll \u00b7 Up tightens the turn' :
-        'Tap A D to bank, hold to roll \u00b7 Space tightens the turn';
-    }
-    if (c.mesh.userData.jet) {
-      return 'Land: slow to ' + Math.round((w.stall + 10) * 3.6) + ' km/h with ' + (t ? 'Slow' : 'S') + ', then ' +
-        (t ? 'Down' : 'Shift down') + ', wings level';
-    }
-    return 'Land: ease power, ' + (t ? 'Down' : 'Shift down') + ' gently, wings level';
+    return '';
   }
 
   /* the stall horn, in words */
@@ -702,7 +697,21 @@ RC.flight = (function () {
     if (ui.warn.textContent !== warn) ui.warn.textContent = warn;
     ui.warn.hidden = !warn;
     if (ui.hint.textContent !== tip) ui.hint.textContent = tip;
+    ui.hint.hidden = !tip;
+    if (RC.flightGuide) RC.flightGuide.update(c, p.y - ground(p));
     ui.out.hidden = !(c.grounded && Math.abs(c.speed) < 1);
+  }
+
+  /* the ring at the door; also for a craft that joins the list later */
+  function ringFor(c) {
+    if (c.ring) return;
+    var ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.9, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.raycast = function () {};
+    ring.visible = false;
+    RC.core.scene.add(ring);
+    c.ring = ring;
   }
 
   function build() {
@@ -731,7 +740,12 @@ RC.flight = (function () {
       ' .fly-pad + .fly-pad { right:106px !important } }' +
       /* only where the touch pads stand under it */
       '@media (max-width:760px) { #fly-read { max-width:92vw; width:max-content } }' +
-      '@media (max-width:760px) and (hover:none), (max-width:760px) and (pointer:coarse) { #fly-read { bottom:182px } }';
+      /* above the three rows of pads; a low screen has room for them in two */
+      '@media (max-width:760px) and (hover:none), (max-width:760px) and (pointer:coarse) { #fly-read { bottom:186px } }' +
+      '@media (max-width:760px) and (max-height:420px) { .fly-pad { grid-template-columns:1fr 1fr 1fr }' +
+      ' .fly-pad button:nth-child(6) { order:1 } .fly-pad button:nth-child(n+3):nth-child(-n+5) { order:2 }' +
+      ' .fly-pad + .fly-pad { grid-auto-flow:column; grid-template-columns:none; grid-template-rows:auto auto } }' +
+      '@media (max-width:760px) and (max-height:420px) and (hover:none), (max-width:760px) and (max-height:420px) and (pointer:coarse) { #fly-read { bottom:128px } }';
     document.head.appendChild(style);
     function el(tag, id, parent, text) {
       var e = document.createElement(tag);
@@ -769,22 +783,15 @@ RC.flight = (function () {
         ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) { b.addEventListener(t, set(false)); });
       });
     }
-    pad('left', [['left', '\u25c0'], ['right', '\u25b6'], ['less', 'Slow'], ['more', 'Power']]);
+    pad('left', [['left', '\u25c0'], ['right', '\u25b6'], ['yawL', 'Yaw \u25c0'], ['yawR', 'Yaw \u25b6'],
+      ['less', 'Slow'], ['more', 'Power']]);
     pad('right', [['up', 'Up'], ['down', 'Down'], ['flaps', 'Flaps']]);
     var flaps = document.getElementById('fly-flaps');
     flaps.addEventListener('click', moveFlaps);
     boardBtn.hidden = panel.hidden = true;
     ui = { board: { set textContent(t) { button.textContent = t; }, set hidden(h) { boardBtn.hidden = h; } },
       panel: panel, values: values, hint: tip, out: out, warn: alarm, flaps: flaps };
-    list.forEach(function (c) {
-      var ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.8, 28),
-        new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.9, depthWrite: false }));
-      ring.rotation.x = -Math.PI / 2;
-      ring.raycast = function () {};
-      ring.visible = false;
-      RC.core.scene.add(ring);
-      c.ring = ring;
-    });
+    list.forEach(ringFor);
     window.addEventListener('keydown', function (e) {
       if (e.repeat || RC.app.getState() !== 'play') return;
       if (flying && RC.data.inputMap.keys.camera.indexOf(e.code) !== -1) view = view === 'chase' ? 'cockpit' : 'chase';
@@ -833,6 +840,8 @@ RC.flight = (function () {
   }
 
   return {
+    /* 'chase' or 'cockpit' (models/vehicle-cabins.js) */
+    get view() { return view; },
     crafts: function () { return list; },
     pose: pose, lie: lie, edge: edge, warning: warning, hint: hint, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
     kick: kick,
@@ -841,6 +850,9 @@ RC.flight = (function () {
     update: update,
     ambient: ambient, destroy: crash, recover: recover, hurt: hurt,
     quiet: quiet, reset: reset, board: board,
+    /* a spare aircraft joins the list (js/host-spawn-vehicles.js); appended
+       last, so the map's craft keep their LAN numbers */
+    add: add,
     get craft() { return flying; }
   };
 })();

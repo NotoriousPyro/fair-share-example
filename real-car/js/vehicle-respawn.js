@@ -15,7 +15,6 @@ RC.vehicleRespawn = (function () {
 
   var LIMIT = 300;          /* s */
   var NEAR = 30;            /* m: somebody this close has not left it */
-  var SEEN = 150;           /* m: farther than this nobody notices */
   var CLEAR = 8;            /* m round its spot with nobody and nothing on it */
   var STEP = 1;
 
@@ -23,6 +22,14 @@ RC.vehicleRespawn = (function () {
   var since = 0;
 
   function flat(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
+
+  /* how far anything can be made out just now: the camera's reach, less in
+     fog or falling weather; from an aeroplane that is most of the town */
+  function sight() {
+    var camera = RC.camera && RC.camera.camera;
+    var fog = RC.core && RC.core.scene && RC.core.scene.fog;
+    return Math.min(camera && camera.far || 1600, fog && fog.far || Infinity);
+  }
 
   /* a dedicated city shares no vehicles */
   function lan() { return RC.lan && RC.lan.id && !RC.lan.dedicated ? RC.lan : null; }
@@ -42,7 +49,7 @@ RC.vehicleRespawn = (function () {
   function visible(at) {
     if (lan() && RC.lanRespawn && RC.lanRespawn.watched(at)) return true;
     var camera = RC.camera && RC.camera.camera;
-    if (!camera || camera.position.distanceTo(at) > SEEN) return false;
+    if (!camera || camera.position.distanceTo(at) > sight()) return false;
     camera.updateMatrixWorld();
     var view = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     return new THREE.Frustum().setFromProjectionMatrix(view)
@@ -117,5 +124,5 @@ RC.vehicleRespawn = (function () {
     since = 0;
   }
 
-  return { update: update, reset: reset };
+  return { update: update, reset: reset, sight: sight };
 })();

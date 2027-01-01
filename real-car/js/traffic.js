@@ -438,6 +438,14 @@ RC.traffic = (function () {
        v.knockYaw field (0 when no knock is active) */
     v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0) - (v.steerYaw || 0);
     settle(v);
+    /* tyre spray on a wet road, throttled per car */
+    if (RC.wetRoads && v.speed > 3) {
+      v.sprayT = (v.sprayT || 0) - 1;
+      if (v.sprayT <= 0) {
+        v.sprayT = 6;
+        RC.wetRoads.spray(v.x, v.mesh.position.y, v.z, Math.abs(v.speed), v.mesh.rotation.y);
+      }
+    }
     return s;
   }
 
@@ -1803,6 +1811,9 @@ RC.traffic = (function () {
         }
       }
     }
+    /* every frame: beyond 45 m this only cancels a finished approach */
+    var junction = RC.trafficJunctions &&
+      RC.trafficJunctions.approach(v, distToNode, endNode, f, vehicles);
     if (distToNode < (merge ? 75 : 45)) {
       /* Only the ramp yields. Check the whole crossing and allow an
          approaching road vehicle time to reach it as we pull away. */
@@ -1829,7 +1840,8 @@ RC.traffic = (function () {
          it holds at the stop line like a red. Entering an occupied box is
          what locks junctions into circular waits. */
       var hold = yieldRamp || light !== 'green' || bodyPastLine ||
-        besideQueue(v, f) || !boxFreeForEntry(endNode, v);
+        besideQueue(v, f) || !boxFreeForEntry(endNode, v) ||
+        !!(junction && junction.hold);
       /* A responding ambulance or engine does not wait for green, but
          comes up to a red or yellow at a crawl it can stop from, and
          looks further for traffic coming across before it goes on. */
@@ -2516,7 +2528,7 @@ RC.traffic = (function () {
            distant player keeps looking towards the closed road. */
         if (!hidden && scene && scene.fog && scene.fog.isFog) {
           var depth = -viewSphere.center.applyMatrix4(RC.camera.camera.matrixWorldInverse).z;
-          hidden = depth > Math.min(scene.fog.far, 420) + viewSphere.radius;
+          hidden = depth > scene.fog.far + viewSphere.radius;
         }
         if (hidden) v.dead = true;
       } else if (outOfSight(v.x, v.z, false)) {
@@ -3555,6 +3567,7 @@ RC.traffic = (function () {
       spinWheels(c, dt);
       flashLights(c);
       updateLights(c);
+      c.indicatorIntent = r.signal;
       indicate(c);
       if (r.over && RC.vehicleRoll) c.over = RC.vehicleRoll.topple(c.mesh, r.over);
     });
