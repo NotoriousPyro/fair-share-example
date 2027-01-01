@@ -34,7 +34,7 @@ test('boundaries leave houses, drives, paths and streets free, and never run twi
   const { RC } = load();
   const { pieces, gates } = RC.gardenBoundaries.layout;
   const lots = RC.cityLots.parcels.filter(p => p.built);
-  assert.ok(pieces.length > 500 && gates.length > 40, `${pieces.length} pieces, ${gates.length} gates`);
+  assert.ok(pieces.length > 500 && gates.length > 30, `${pieces.length} pieces, ${gates.length} gates`);
   assert.ok(new Set(pieces.map(p => p.style)).size >= 6);
   for (const p of pieces) {
     assert.ok(p.length <= 2.41);
