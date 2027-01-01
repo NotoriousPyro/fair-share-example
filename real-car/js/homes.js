@@ -49,6 +49,7 @@ RC.homes = (function () {
   var ray = null;
 
   function add(id, kind, shell) {
+    /* a shop or other premises: walked into like a home, but nobody's home */
     var plan = shell.userData.plan, o = plan.outline;
     /* the outer walls as boxes; the farmhouse has a wing beside its porch */
     var walls = o.length === 4 ? [box(o[3], o[1])] : [box(o[5], o[1]), box([o[2][0], o[4][1]], o[3])];
@@ -58,7 +59,7 @@ RC.homes = (function () {
       return { x0: j.x0, z0: j.z0, x1: j.x1, z1: j.z1, top: 3 };
     });
     list.push({ id: id, kind: kind, shell: shell, inside: null, front: plan.front, walls: walls,
-      jambs: jambs });
+      jambs: jambs, commercial: !!plan.commercial });
     if (RC.models.houseMarker && shell.userData.door) {
       var sign = RC.models.houseMarker();
       shell.userData.door.add(sign);
@@ -72,13 +73,21 @@ RC.homes = (function () {
   function toWorld(home, x, z) { return home.shell.localToWorld(new THREE.Vector3(x, 0, z)); }
 
   function nearest(x, z, far) {
+    var best = null, close = Infinity;
     for (var i = 0; i < list.length; i++) {
       /* a ruin with no real rooms left to show is solid: player.js's business */
       if (shut(list[i])) continue;
       var p = list[i].shell.position;
-      if (Math.abs(p.x - x) < far && Math.abs(p.z - z) < far) return list[i];
+      if (!(Math.abs(p.x - x) < far && Math.abs(p.z - z) < far)) continue;
+      /* in a row of buildings, the one whose walls are closest */
+      var at = toHome(list[i], x, z);
+      for (var j = 0; j < list[i].walls.length; j++) {
+        var b = list[i].walls[j];
+        var d = Math.hypot(Math.max(b.x0 - at.x, 0, at.x - b.x1), Math.max(b.z0 - at.z, 0, at.z - b.z1));
+        if (d < close) { close = d; best = list[i]; }
+      }
     }
-    return null;
+    return best;
   }
 
   /* ---- ruins ---- */
@@ -142,7 +151,10 @@ RC.homes = (function () {
     }
     preparing = home;
     if (!home.inside && !home.job) release(home);
-    if (!home.job) home.job = RC.models.interiors.prepare(home.kind);
+    if (!home.job) {
+      home.job = home.commercial ? RC.shopInteriors.prepare(home.shell.userData.premises) :
+        RC.models.interiors.prepare(home.kind);
+    }
     var end = performance.now() + (home === waiting || home === active ? 3 : 1.5);
     do {
       var step = home.job.next();
@@ -572,7 +584,7 @@ RC.homes = (function () {
   /* ---- beds: he can get up on them, only the headboard stays solid ---- */
 
   function beds(home) {
-    if (upstairs(home)) return null;
+    if (home.commercial || upstairs(home)) return null;
     if (!home.beds && home.inside && RC.models.bedSupport) {
       home.beds = RC.models.bedSupport.make(home.inside);
       home.beds.beds.forEach(function (bed) {
