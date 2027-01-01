@@ -178,12 +178,10 @@ RC.worldParts.grass = function (W) {
         'varying float bladeTip; varying vec2 bladeAt;\n' +
         shader.fragmentShader.replace('#include <map_fragment>', [
           'vec3 turf = texture2D(lawn, vec2(bladeAt.x, -bladeAt.y) / 1280.0 + 0.5).rgb;',
-          'float dry = smoothstep(0.26, 0.75, turf.g);',
-          'float wear = turf.r * (0.28 + 0.55 * dry);',
-          'vec3 tint = mix(vec3(0.52,0.48,0.52), vec3(1.32,0.72,0.48), dry);',
           'diffuseColor.rgb = texture2D(tile, vec2(bladeAt.x, -bladeAt.y) * 0.125 + 0.5).rgb;',
-          'diffuseColor.rgb *= mix(tint, vec3(1.85,0.43,0.59), wear) * (1.0 - 0.52 * turf.b);',
-          'diffuseColor.rgb *= mix(0.55, 1.7, bladeTip);'
+          W.lawnTint,
+          /* shaded at the root; the tips no more than a little lighter */
+          'diffuseColor.rgb *= mix(0.5, 1.45, bladeTip);'
         ].join('\n'));
     };
     return mat;

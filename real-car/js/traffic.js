@@ -830,8 +830,11 @@ RC.traffic = (function () {
     else if (target < -WHEEL_STEER_MAX) target = -WHEEL_STEER_MAX;
     /* off its lane the police module steers it, in reverse too */
     if (v.directPursuit) target = v.wheelAngle || 0;
+    /* turning round: full lock one way, then the other backing up */
+    if (v.uturn) target = v.uturn.gear > 0 ? WHEEL_STEER_MAX : -WHEEL_STEER_MAX;
     v.steerVis += (target - v.steerVis) * (v.body ? 1 : Math.min(1, dt * WHEEL_STEER_LERP));
-    var spin = (v.speed || 0) * dt * (v.directPursuit && v.gear < 0 ? -1 : 1);
+    var back = v.directPursuit && v.gear < 0 || v.uturn && v.uturn.gear < 0;
+    var spin = (v.speed || 0) * dt * (back ? -1 : 1);
     for (var k = 0; k < list.length; k++) {
       var w = list[k];
       if (!w.node.parent || !w.node.visible) continue;
@@ -977,8 +980,50 @@ RC.traffic = (function () {
       return ways.length ? ways : [{ e: e, dir: -dir }];
     },
     blocked: function (e, dir) {
-      return wrecks.some(function (w) { return w.edge === e && w.dir === dir; });
+      return wrecks.some(function (w) { return w.edge === e && w.dir === dir; }) ||
+        !!(RC.trafficDetours && RC.trafficDetours.blocked(e, dir));
     }
+  };
+
+  /* what js/traffic-detours.js needs of the town */
+  var detourNet = {
+    lane: LANE,
+    length: function (e) { return polylines[edgeKey(e.a, e.b)].len; },
+    locate: function (x, z) {
+      var best = null;
+      edges.forEach(function (e) {
+        var poly = polylines[edgeKey(e.a, e.b)];
+        var at = poly && projectOnPoly(poly, x, z, 1);
+        if (at && at.dist < widthOf(e.class) / 2 && (!best || at.dist < best.dist)) {
+          best = { edge: e, dist: at.dist };
+        }
+      });
+      return best;
+    },
+    /* a street wide enough, where turning round is allowed */
+    turnable: function (e) {
+      return !e.oneWay && e.class !== 'highway' && e.class !== 'ramp' &&
+        !polylines[edgeKey(e.a, e.b)].circle && widthOf(e.class) >= 9;
+    },
+    /* metres right of the road's middle */
+    offset: function (v) { return LANE + (v.swerve || 0); },
+    /* Nothing coming either way and nobody close. Under way (`going`) only
+       what has come right up is waited for. */
+    trafficNear: function (v, going) {
+      var pp = playerPos();
+      if (pp && Math.hypot(pp.x - v.x, pp.z - v.z) < (going ? 6 : 12)) return false;
+      /* playerPos is his car: out of it, he is somewhere else too */
+      var me = RC.player && RC.player.state;
+      if (me && me.mode === 'foot' && me.pos &&
+          Math.hypot(me.pos.x - v.x, me.pos.z - v.z) < (going ? 6 : 12)) return false;
+      if (RC.pedestrians && RC.pedestrians.near &&
+          RC.pedestrians.near(v.x, v.z, going ? 5 : 8).length) return false;
+      var reach = going ? 9 : 30;
+      return !vehicles.some(function (o) {
+        return o !== v && !o.dead && o.speed > 0.5 && Math.hypot(o.x - v.x, o.z - v.z) < reach;
+      });
+    },
+    shove: function (v, dx, dz, turn) { return RC.car.shoveVehicle(v, dx, dz, turn); }
   };
 
   /* A ramp can double back across oncoming traffic. Compare the departure
@@ -1010,6 +1055,8 @@ RC.traffic = (function () {
       return;
     }
     cands = forwardWays(cands, v.fx, v.fz);
+    var open = cands.filter(function (c) { return !tripNet.blocked(c.e, c.dir); });
+    if (open.length) cands = open;
     var planned = RC.trafficTrips && RC.trafficTrips.turn(v, tripNet, vehicles);
     if (planned) {
       v.edge = planned.e;
@@ -1322,9 +1369,13 @@ RC.traffic = (function () {
          back in lane, and cars turn into the other lane: do not pass. */
       var beyond = blocker.person && poly ? poly.len - v.progress - ba : Infinity;
       if (beyond < 20) return 0;
-      if (rWant - bl >= 2.4 && wreckRightClear(v, f, blocker, rWant, out)) {
+      function walked(side) {
+        return RC.trafficDetours && !RC.trafficDetours.footClear(v, f, side, ba);
+      }
+      if (rWant - bl >= 2.4 && wreckRightClear(v, f, blocker, rWant, out) && !walked(rWant)) {
         side = 1; want = rWant;
-      } else if (beyond > 35 && bl - lWant >= 2.4 && wreckLeftClear(v, f, blocker, ba, out)) {
+      } else if (beyond > 35 && bl - lWant >= 2.4 && wreckLeftClear(v, f, blocker, ba, out) &&
+          !walked(lWant)) {
         side = -1; want = lWant;
       } else {
         return 0;               /* no room either side: wait behind */
@@ -1362,7 +1413,8 @@ RC.traffic = (function () {
       /* a faster car behind arrives while this one is still moving over */
       var same = o.fx * f.x + o.fz * f.z > 0.7;
       var back = same && !o.wreck ? Math.max(0, o.speed - v.speed) * 3 : 0;
-      if (oa < -3 - back || oa > 35) continue;
+      /* as far as the thing passed, which may be over 35 m off */
+      if (oa < -3 - back || oa > Math.max(35, (blocker.x - v.x) * f.x + (blocker.z - v.z) * f.z + 5)) continue;
       var ol = ox * -f.z + oz * f.x + out;
       if (ol > lo && ol < hi) return false;
       /* and it may be on its way into the same lane */
@@ -1651,6 +1703,14 @@ RC.traffic = (function () {
     if (v.pursuitDrive && v.pursuitDrive(v, dt)) {
       v.swerveTarget = 0;
       v.overtake = v.sirenStopSpeed = null;
+      spinWheels(v, dt);
+      return;
+    }
+    /* turning round before a shut street (js/traffic-detours.js) */
+    if (RC.trafficDetours && RC.trafficDetours.turning(v)) {
+      v.swerveTarget = 0;
+      RC.trafficDetours.drive(v, dt, detourNet);
+      if (!placeVehicle(v)) v.dead = true;
       spinWheels(v, dt);
       return;
     }
@@ -2365,6 +2425,10 @@ RC.traffic = (function () {
       barrierStop = BARRIER_Z - Math.max(0, halfLen - 3);
       target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, barrierStop - v.z)));
     }
+
+    var hold = RC.trafficDetours && RC.trafficDetours.watch(v, dt,
+      standing.length ? vehicles.concat(wrecks, standing) : vehicles.concat(wrecks), detourNet);
+    if (hold != null) target = Math.min(target, hold);
 
     var pullIn = RC.trafficTrips && RC.trafficTrips.approach(v, tripNet, dt, vehicles);
     if (pullIn) {
@@ -3357,6 +3421,7 @@ RC.traffic = (function () {
   }
 
   function reset() {
+    if (RC.trafficDetours) RC.trafficDetours.reset();
     clearVehicleBatches();
     for (var i = 0; i < vehicles.length; i++) removeVehicle(vehicles[i]);
     /* keep the same array objects: the exported references must stay
@@ -3409,11 +3474,13 @@ RC.traffic = (function () {
     if (RC.lanPopulation && RC.lanPopulation.guest()) return;   /* mirror() */
     var i;
     if (RC.trafficTrips) RC.trafficTrips.frame();
-    standing = RC.car && RC.car.standing ? RC.car.standing() : [];
+    var left = RC.car && RC.car.standing ? RC.car.standing() : [];
+    if (RC.trafficDetours) RC.trafficDetours.frame(dt, detourNet);
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
         var v = vehicles[i];
         if (v === RC.vehicleEntry.vehicle && !v.skid) continue;
+        standing = RC.trafficDetours ? RC.trafficDetours.obstacles(v, left, vehicles) : left;
         var sweep = v.type === 'cruiser' && !v.skid && RC.police && RC.police.driveCruiser;
         if (sweep) sweep(v, dt, updateVehicle);
         else updateVehicle(v, dt);
@@ -3428,6 +3495,7 @@ RC.traffic = (function () {
         }
       }
     }
+    standing = left;
     /* sweep dead vehicles */
     for (i = vehicles.length - 1; i >= 0; i--) {
       if (vehicles[i].dead) {

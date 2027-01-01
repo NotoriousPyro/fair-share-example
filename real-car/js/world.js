@@ -265,6 +265,15 @@ RC.world = (function () {
        only those vertices, still well behind the 0.1 m near plane. */
     var survey;
     W.lawnSurvey = function () { return survey || (survey = lawnMap()); };
+    /* Lush to dry, worn to earth by the road, darker where paved over: one
+       colouring for the ground and the blades that stand on it. Needs the
+       survey's texel in `turf`. */
+    W.lawnTint = [
+      'float dry = smoothstep(0.26, 0.75, turf.g);',
+      'float wear = turf.r * (0.28 + 0.55 * dry);',
+      'vec3 tint = mix(vec3(0.62,0.50,0.72), vec3(1.25,0.70,0.90), dry);',
+      'diffuseColor.rgb *= mix(tint, vec3(1.80,0.45,0.66), wear) * (1.0 - 0.52 * turf.b);'
+    ].join('\n');
     mat.onBeforeCompile = function (shader) {
       if (RC.core && RC.core.renderer && !RC.core.renderer.shadowMap.enabled) {
         shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>',
@@ -286,10 +295,7 @@ RC.world = (function () {
           /* Don't stretch the outermost texels across the backdrop. */
           'vec2 border = abs(lawnUV - 0.5);',
           'turf = mix(turf, vec3(0.0, 0.5, 0.0), smoothstep(0.46, 0.5, max(border.x, border.y)));',
-          'float dry = smoothstep(0.26, 0.75, turf.g);',
-          'float wear = turf.r * (0.28 + 0.55 * dry);',
-          'vec3 tint = mix(vec3(0.52,0.48,0.52), vec3(1.32,0.72,0.48), dry);',
-          'diffuseColor.rgb *= mix(tint, vec3(1.85,0.43,0.59), wear) * (1.0 - 0.52 * turf.b);'
+          W.lawnTint
         ].join('\n'));
     };
     var shape = RC.roadMesh && RC.roadProfile && RC.roadProfile.init(W.graph) ?
