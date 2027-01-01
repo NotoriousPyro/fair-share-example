@@ -227,7 +227,7 @@ RC.roofDebris = (function () {
       lands: delay + Math.sqrt(drop / 4.905), over: delay + Math.sqrt(drop / 4.905) + BOUNCE };
   }
 
-  var turn = null;
+  var turn = null, hingeOffset = null, hingeTurn = null;
   function step(s, t) {
     turn = turn || new THREE.Quaternion();
     var own = Math.max(0, t - s.delay), whole = Math.sqrt(s.drop / 4.905);
@@ -241,6 +241,18 @@ RC.roofDebris = (function () {
     }
     s.g.quaternion.copy(s.start).slerp(s.end, k * k);
     s.g.quaternion.premultiply(turn.setFromAxisAngle(s.axis, s.tumble * Math.sin(k * Math.PI)));
+    if (s.hinge && s.hingeAxis) {
+      /* Before the joint lets go the free edge is already sagging and the
+         supported edge stays put. The same hinge then carries into the fall. */
+      var waiting = s.delay > 0 ? Math.max(0, Math.min(1, t / s.delay)) : 1;
+      var before = t < s.delay;
+      var angle = ((s.preTip || 0) + (s.preSag || 0) * 0.5) * (before ? waiting * waiting : 1 - k);
+      hingeOffset = hingeOffset || new THREE.Vector3();
+      hingeTurn = hingeTurn || new THREE.Quaternion();
+      hingeOffset.subVectors(s.g.position, s.hinge).applyAxisAngle(s.hingeAxis, angle);
+      s.g.position.copy(s.hinge).add(hingeOffset);
+      s.g.quaternion.premultiply(hingeTurn.setFromAxisAngle(s.hingeAxis, angle));
+    }
     return t >= s.over;
   }
 

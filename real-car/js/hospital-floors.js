@@ -429,8 +429,10 @@ RC.hospitalFloors = (function () {
 
   /* takes out of storey `level` every triangle over a bay that has lost it */
   function prune(f, level) {
+    building.updateWorldMatrix(true, false);
     f.updateMatrixWorld(true);
-    var p = new THREE.Vector3(), meshes = [];
+    var inverse = building.matrixWorld.clone().invert();
+    var p = new THREE.Vector3(), q = new THREE.Vector3(), meshes = [];
     f.traverse(function (o) { if (o.isMesh) meshes.push(o); });
     meshes.forEach(function (mesh) {
       var g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
@@ -439,8 +441,9 @@ RC.hospitalFloors = (function () {
         var x = 0, z = 0;
         for (var j = 0; j < 3; j++) {
           p.fromBufferAttribute(at, i + j).applyMatrix4(mesh.matrixWorld);
-          x += p.x / 3;
-          z += p.z / 3;
+          q.copy(p).applyMatrix4(inverse);
+          x += q.x / 3;
+          z += q.z / 3;
         }
         if (up(x, z, level)) keep.push(i, i + 1, i + 2);
       }
@@ -573,6 +576,8 @@ RC.hospitalFloors = (function () {
       group = new THREE.Group();
       group.name = 'hospital-floors';
       group.position.copy(building.position);
+      group.quaternion.copy(building.quaternion);
+      group.scale.copy(building.scale);
       floors = [];
       doors = [];
       building.parent.add(group);
