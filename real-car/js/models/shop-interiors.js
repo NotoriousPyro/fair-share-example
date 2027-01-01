@@ -174,6 +174,10 @@ RC.shopInteriors = (function () {
 
   function build(premises) {
     var room = roomOf(premises), floor = premises.plan.floorY;
+    if (premises.bare) {
+      room.colliders.push.apply(room.colliders, premises.solids);
+      return roomGroup(room, floor, []);
+    }
     var w = room.x1 - room.x0, d = room.z1 - room.z0, x = (room.x0 + room.x1) / 2, z = (room.z0 + room.z1) / 2;
     /* ceiling, its lamps, and the walls' paint */
     var up = premises.plan.stairs, hole = up && up.openings[0];
@@ -204,6 +208,10 @@ RC.shopInteriors = (function () {
     premises.jambs.forEach(function (j) {
       room.colliders.push({ x0: j.x0, z0: j.z0, x1: j.x1, z1: j.z1, top: 3 });
     });
+    return roomGroup(room, floor, lamps);
+  }
+
+  function roomGroup(room, floor, lamps) {
     var group = merged(room.group);
     group.userData = {
       floorY: floor, height: room.height, colliders: room.colliders, doors: [], windows: [],
@@ -247,6 +255,7 @@ RC.shopInteriors = (function () {
 
   /* a counter and shelves for the windows further off */
   function stand(premises) {
+    if (premises.bare) return new THREE.Group();
     if (own[premises.trade]) return goods(premises);
     var room = roomOf(premises), long = Math.min(3.4, room.x1 - room.x0 - 3.4);
     var x = (room.x0 + room.x1) / 2;
