@@ -491,9 +491,9 @@
       shader.fragmentShader
         .replace('#include <map_fragment>',
           '#include <map_fragment>\n\tfloat lampD = lampDist();\n' +
-          /* Fade the scanned crease out of the paint below the doors. */
-          '\tfloat panel = smoothstep(0.75, 0.82, abs(vLampPos.x)) * (1.0 - smoothstep(0.84, 0.99, abs(vLampPos.z)));\n' +
-          '\tpanel *= 1.0 - smoothstep(0.045, 0.16, abs(vLampPos.y + 0.235));\n' +
+          /* The scan's flanks carry blotches: plain paint from sill to window. */
+          '\tfloat panel = smoothstep(0.70, 0.78, abs(vLampPos.x)) * (1.0 - smoothstep(1.55, 1.85, abs(vLampPos.z)));\n' +
+          '\tpanel *= 1.0 - smoothstep(0.20, 0.32, vLampPos.y);\n' +
           '\tfloat arch = length(vLampPos.yz - vec2(-0.445, -1.267));\n' +
           '\tpanel = max(panel, smoothstep(0.74, 0.82, abs(vLampPos.x)) * (1.0 - smoothstep(0.46, 0.64, arch)));\n' +
           '\tdiffuseColor.rgb = mix(diffuseColor.rgb, diffuse * 0.72, panel);\n' +
@@ -1013,6 +1013,46 @@
     });
   }
 
+  /* The scan's flanks are wavy, and the paint's reflection of road and sky
+   * draws every wave as a dent. A door skin has one profile from sill to
+   * window and one sweep from nose to tail, so give each side exactly that:
+   * the lean from the height alone, the plan curve from the length alone.
+   * Where the skin turns over into bonnet or roof it keeps its own. */
+  function fairFlanks(points, normals) {
+    function profile(axis, part, step) {
+      var bins = {};
+      points.forEach(function (p, i) {
+        var n = normals[i];
+        if (Math.abs(p[0]) < 0.6 || n[0] * Math.sign(p[0]) < 0.65) return;
+        var k = Math.floor(p[axis] / step), b = bins[k] = bins[k] || { sum: 0, count: 0 };
+        b.sum += n[part];
+        b.count++;
+      });
+      function mean(k) { return bins[k] && bins[k].sum / bins[k].count; }
+      return function (at, own) {
+        /* over three bins either way, nearer ones count for more */
+        var t = at / step - 0.5, sum = 0, weight = 0;
+        for (var k = Math.floor(t) - 2; k <= Math.floor(t) + 3; k++) {
+          if (!bins[k]) continue;
+          var w = Math.max(0, 3 - Math.abs(k - t));
+          sum += mean(k) * w;
+          weight += w;
+        }
+        return weight ? sum / weight : own;
+      };
+    }
+    var lean = profile(1, 1, 0.08), sweep = profile(2, 2, 0.2);
+    return normals.map(function (n, i) {
+      var p = points[i], side = Math.sign(p[0]);
+      var w = THREE.MathUtils.smoothstep(Math.abs(p[0]), 0.6, 0.73) *
+        THREE.MathUtils.smoothstep(n[0] * side, 0.45, 0.8);
+      if (!w) return n;
+      var y = lean(p[1], n[1]), z = sweep(p[2], n[2]);
+      var x = side * Math.sqrt(Math.max(0.1, 1 - y * y - z * z));
+      return vnorm([n[0] + (x - n[0]) * w, n[1] + (y - n[1]) * w, n[2] + (z - n[2]) * w]);
+    });
+  }
+
   function smoothPaintNormals(model) {
     var meshes = [];
     /* body and lamps together: they are one skin, a seam would show */
@@ -1122,6 +1162,7 @@
       }
       return wsum > 0 ? vnorm(acc) : e.n;
     });
+    out = fairFlanks(uniq.map(function (e) { return e.p; }), out);
     uniq.forEach(function (e, ui) {
       e.idx.forEach(function (at) { at[0].setXYZ(at[1], out[ui][0], out[ui][1], out[ui][2]); });
     });
@@ -1271,7 +1312,12 @@
         o.material.color.set(color);
         mendBumper(o);
       }
-      if (o.isMesh && o.name === 'body') o.material.onBeforeCompile = playerGlass;
+      if (o.isMesh && o.name === 'body') {
+        o.material.onBeforeCompile = playerGlass;
+        /* see-through glass always, not only when somebody is inside:
+           the cabin fittings show through the pane */
+        if (RC.models.vehicleGlass) RC.models.vehicleGlass.apply(o.material, 'position');
+      }
     });
     /* The packed body carries taillight faces of its own (split out at
      * prep time so traffic brake lights work). They are part of the body
@@ -1469,4 +1515,5 @@
   /* Shared with vehicles.js: the same refinement for traffic and parked
    * sedans, applied at build time so parked-car merging carries it. */
   sedan.refineSharedLamps = refineSharedLamps;
+  sedan.fairFlanks = fairFlanks;
 }());

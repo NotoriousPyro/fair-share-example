@@ -230,7 +230,8 @@ window.addEventListener('DOMContentLoaded', function () {
     });
     grantWeapons.disabled = !editable;
     spawnOpen.disabled = !editable;
-    cheatNote.textContent = editable ? 'Applies to this session.' : 'Only the LAN host can change cheats.';
+    cheatNote.textContent = editable ? 'Applies to this session.' :
+      RC.lan.dedicated ? 'Only the server’s owner can change cheats.' : 'Only the LAN host can change cheats.';
   }
 
   function showSpawn(on) {

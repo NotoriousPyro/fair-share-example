@@ -161,11 +161,14 @@ RC.roofDebris = (function () {
       return p.geo.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(p.mesh.matrixWorld).applyMatrix4(to);
     });
     /* only like lies with like: a pile of floor and wall would stay standing */
-    var place = new THREE.Matrix4(), ways = parts.map(function (p) {
+    var place = new THREE.Matrix4(), ways = parts.map(function (p, i) {
       place.multiplyMatrices(to, p.mesh.matrixWorld);
       var tally = [0, 0, 0];
       for (var t = 0; t + 2 < p.geo.attributes.position.count; t += 3) tally[lie(p.geo, t, place)]++;
-      return tally.indexOf(Math.max.apply(null, tally));
+      /* and slopes only of one plane: two make a box of air that stands up */
+      var n = facing({ children: [{ geometry: p.geo, matrix: place }] });
+      if (!n) return tally.indexOf(Math.max.apply(null, tally));
+      return [Math.round(n.x * 4), Math.round(n.y * 4), Math.round(n.z * 4), Math.round(n.dot(at[i]) / 0.8)].join(':');
     });
     for (var size = PANEL; ; size *= 1.4) {
       var piles = new Map();
@@ -220,7 +223,7 @@ RC.roofDebris = (function () {
     var reach = box.isEmpty() ? 0 : Math.min(1, Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 2);
     var rest = floor + 0.05 + random() * 0.16 + reach * Math.sin(tilt) * 0.6 + (normal || box.isEmpty() ? 0 : (box.max.y - box.min.y) / 2);
     var drop = Math.max(0, g.position.y - rest), angle = random() * 6.283;
-    return { g: g, from: g.position.y, drop: drop, delay: delay, start: start, end: end,
+    return { g: g, normal: normal, from: g.position.y, drop: drop, delay: delay, start: start, end: end,
       x: g.position.x, z: g.position.z, drift: null,
       axis: new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)),
       tumble: Math.min(1.4, drop * 0.35) * (0.4 + random() * 0.6),

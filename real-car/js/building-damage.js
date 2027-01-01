@@ -499,6 +499,7 @@ RC.buildingDamage = (function () {
   var ruins = [];               /* frames with something down */
   var damaged = new Set();      /* buildings harmed and not yet restored */
   var CLIMB = 0.65;             /* m: what stands higher is not walked on */
+  var CAR_TOP = 1.35;           /* m: what falls on a car lies about this high */
   var CELL = 0.2;               /* m, fineness of the ground over a ruin */
   var rubbleMaterial = null;
   var SIDES = [['x0', -1, 0], ['x1', 1, 0], ['z0', 0, -1], ['z1', 0, 1]];
@@ -2367,8 +2368,17 @@ RC.buildingDamage = (function () {
       cores: f.bays.filter(function (b) { return b.settled && b.core; }).map(function (b) {
         var c = b.core;
         return { x0: c.x - c.hx, x1: c.x + c.hx, z0: c.z - c.hz, z1: c.z + c.hz, top: c.height };
-      }) };
+      }).concat(fallenSolids(obj)) };
     return f.open;
+  }
+
+  /* what lies too high to climb, in the building's own frame */
+  function fallenSolids(obj) {
+    return (RC.structuralDebris ? RC.structuralDebris.blockers(obj) : []).map(function (q) {
+      var a = obj.worldToLocal(new THREE.Vector3(q.x0, 0, q.z0)), b = obj.worldToLocal(new THREE.Vector3(q.x1, 0, q.z1));
+      return { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z),
+        top: q.top - obj.position.y };
+    });
   }
 
   function follow(obj, part) {
@@ -2498,7 +2508,72 @@ RC.buildingDamage = (function () {
     shed(f);
   }
 
+  /* What a piece of a broken building comes down on at (x, z), y about its
+     own height: the ground, a car, or the highest floor still up below it. */
+  function floorUnder(f, cars) {
+    var body = f.body, at = new THREE.Vector3();
+    return function (x, z, y) {
+      at.set(x, y, z);
+      body.worldToLocal(at);
+      var base = body.userData.floorY || 0, height = null;
+      var bay = f.bays.find(function (b) { return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1; });
+      var root = y - at.y;
+      if (bay) {
+        height = root + base;
+        for (var n = 1; n < bay.top && base + n * f.rise <= at.y + 0.3; n++) height = root + base + n * f.rise;
+      }
+      if (height === null) height = RC.car && RC.car.groundHeight ? RC.car.groundHeight(x, z) : root;
+      for (var i = 0; i < cars.length; i++) {
+        var c = cars[i], dx = x - c.x, dz = z - c.z;
+        if (Math.abs(dx * c.cos - dz * c.sin) < c.hx && Math.abs(dx * c.sin + dz * c.cos) < c.hz) {
+          height = Math.max(height, root + CAR_TOP);
+        }
+      }
+      return height;
+    };
+  }
+
+  /* the cars standing by a building, as it comes down */
+  function carsBy(body) {
+    var at = body.position, size = body.userData.size, reach = (size.x + size.z) / 2 + 4;
+    var list = RC.car && RC.car.solidsNear ? RC.car.solidsNear(at.x, at.z, reach).filter(function (o) {
+      return o.obj && o.obj.userData.wheels !== undefined;
+    }) : [];
+    var own = RC.car && RC.car.state;
+    if (own && own.pos && Math.hypot(own.pos.x - at.x, own.pos.z - at.z) < reach) {
+      list.push({ x: own.pos.x, z: own.pos.z, cos: Math.cos(own.heading), sin: Math.sin(own.heading), hx: 0.95, hz: 2.2 });
+    }
+    return list;
+  }
+
+  /* one slab at time t of its collapse: sagging on its joint until that lets
+     go, then loose (js/structural-debris.js) */
+  function letGo(p, s, t) {
+    var debris = RC.structuralDebris;
+    if (!debris) return RC.roofDebris.step(s, t);
+    if (s.body) {
+      if (s.body.asleep && !s.settled) {
+        s.settled = true;
+        debris.settle(s.body, p.f.body);
+      }
+      return;
+    }
+    RC.roofDebris.step(s, Math.min(t, s.delay));
+    if (t < s.delay) return;
+    var v = s.drift ? new THREE.Vector3(s.drift.x, 0, s.drift.z).multiplyScalar(0.9) : new THREE.Vector3();
+    var w = s.hingeAxis ? s.hingeAxis.clone().multiplyScalar(0.9) : s.axis.clone().multiplyScalar(s.tumble * 0.6);
+    p.floor = p.floor || floorUnder(p.f, carsBy(p.f.body));
+    s.body = debris.body(s.g, { v: v, w: w, floor: p.floor, up: s.normal });
+  }
+
+  function struck(s, before, t) {
+    if (!s.body) return s.drop > 1.5 && before < s.lands && t >= s.lands;
+    if (s.heard || s.drop <= 1.5 || s.body.hit < 3) return false;
+    return s.heard = true;
+  }
+
   function update(dt) {
+    if (RC.structuralDebris) RC.structuralDebris.step(dt);
     if (RC.buildingRestoration) RC.buildingRestoration.update(dt);
     warmUp();
     thin();
@@ -2541,9 +2616,9 @@ RC.buildingDamage = (function () {
       var k = Math.min(1, p.t / p.crumple), fall = k * k;
       var thud = null;
       p.slabs.forEach(function (s) {
-        RC.roofDebris.step(s, p.t);
+        letGo(p, s, p.t);
         /* the big ones are heard and seen striking, one after another */
-        if (s.drop > 1.5 && before < s.lands && p.t >= s.lands) {
+        if (struck(s, before, p.t)) {
           if (!s.secondary) { s.secondary = true; secondary(p, s); }
           thud = s;
         }
@@ -2566,8 +2641,12 @@ RC.buildingDamage = (function () {
         }
         if (RC.audio && RC.audio.crash) RC.audio.crash(0.8);
       }
-      if (p.t < p.time) continue;
+      if (p.t < p.time || p.slabs.some(function (s) { return s.body && !s.settled; })) continue;
       /* the walls are rubble now; the flattened roof lies on the heap */
+      if (RC.structuralDebris) {
+        RC.structuralDebris.block(p.f.body, p.slabs.map(function (s) { return s.g; })
+          .filter(function (g) { return !g.userData.high; }), p.f.body.position.y);
+      }
       land(p);
       scrap(p.walls);
       RC.roofDebris.batch(p.slabs.map(function (s) { return s.g; })).forEach(function (g) {
@@ -2604,6 +2683,7 @@ RC.buildingDamage = (function () {
       scrap(p.walls);
     });
     falling = [];
+    if (RC.structuralDebris) RC.structuralDebris.clear();
     frames.forEach(unmake);
     RC.models.interiorDamage.clear();
     frames.clear();
@@ -2769,6 +2849,7 @@ RC.buildingDamage = (function () {
       scrap(p.walls);
       return false;
     });
+    if (RC.structuralDebris) RC.structuralDebris.clear(body);
     var f = frames.get(body);
     if (f) {
       unmake(f);
