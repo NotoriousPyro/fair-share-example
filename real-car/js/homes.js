@@ -167,8 +167,9 @@ RC.homes = (function () {
     preparing = home;
     if (!home.inside && !home.job) release(home);
     if (!home.job) {
-      home.job = home.commercial ? RC.shopInteriors.prepare(home.shell.userData.premises) :
-        RC.models.interiors.prepare(home.kind);
+      var premises = home.commercial && home.shell.userData.premises;
+      home.job = premises && premises.build ? [premises.build(0)].values() :
+        premises ? RC.shopInteriors.prepare(premises) : RC.models.interiors.prepare(home.kind);
     }
     var end = performance.now() + (home === waiting || home === active ? 3 : 1.5);
     do {
@@ -525,8 +526,9 @@ RC.homes = (function () {
     if (home.upper && home.upper.length === st.levels.length) return;
     if (!home.upper) home.upper = [null];
     while (home.upper.length < st.levels.length) {
-      var made = home.commercial ?
-        RC.models.shopUpperFloors.build(home.shell.userData.premises, home.upper.length) :
+      var premises = home.commercial && home.shell.userData.premises;
+      var made = premises ?
+        (premises.build || RC.models.shopUpperFloors.build.bind(null, premises))(home.upper.length) :
         RC.models.upperRooms.build(home.shell.userData.plan, home.upper.length);
       made.fittings = fittings(made);
       home.inside.add(made);
