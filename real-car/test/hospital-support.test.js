@@ -87,3 +87,16 @@ test('joining after it came down: the same floor stands and ends in the same pla
   t.go(20, 17.8);
   assert.ok(t.at[0] <= 7 && t.h.height === 12 && t.harm === 0, 'stops at the broken edge: ' + t.at);
 });
+
+test('upstairs in the hospital the camera is up there with him', () => {
+  const source = fs.readFileSync(__dirname + '/../js/player.js', 'utf8');
+  const from = source.indexOf('var up = RC.hospitalFloors');
+  const line = source.slice(from, source.indexOf(';', from) + 1);
+  const game = { RC: { hospitalFloors: { active: true } }, footY: 12, state: { pos: { y: 0 } } };
+  vm.runInNewContext(line, game);
+  assert.strictEqual(game.state.pos.y + game.up, 12);
+  /* and not twice as high where pos.y is the floor already */
+  game.state.pos.y = 12;
+  vm.runInNewContext(line, game);
+  assert.strictEqual(game.state.pos.y + game.up, 12);
+});
