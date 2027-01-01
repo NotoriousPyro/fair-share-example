@@ -45,7 +45,7 @@ function start() {
   player.pos.set(0, 0, 0);
   heavy = 'launcher';
   return {
-    weapons: RC.weapons, cheats: RC.cheats, blasts, scene,
+    weapons: RC.weapons, cheats: RC.cheats, blasts, scene, RC, THREE,
     state(s) { app = s; },
     wait() { for (let i = 0; i < 40; i++) RC.weapons.update(0.1); }
   };
@@ -111,4 +111,17 @@ test('a friend\'s explosion takes their copy in the air, however far behind it i
   assert.strictEqual(g.scene.children.length, before);
   g.wait();
   assert.deepStrictEqual(g.blasts, [], 'a copy harms nothing');
+});
+
+test('a shell bursts in front of the wall it hit, and an army tank is not destroyed by one', () => {
+  const g = start(), bursts = [], harm = [];
+  const wall = new g.THREE.Object3D(), tank = { group: new g.THREE.Object3D() };
+  g.RC.buildingDamage = { blast: at => bursts.push(at.z) };
+  g.RC.car.health = { damage: (root, n) => harm.push(n) };
+  g.RC.armyResponse = { units: [{ tank }] };
+  const dir = new g.THREE.Vector3(0, 0, -1), point = new g.THREE.Vector3(0, 1, -20);
+  assert.strictEqual(g.weapons.shellStrike({ object: wall, point }, dir, null, true), 'solid');
+  assert.ok(bursts[0] > -20, 'on the side the shell came from');
+  assert.strictEqual(g.weapons.shellStrike({ object: tank.group, point }, dir, null, true), 'car');
+  assert.ok(harm[0] > 0 && harm[0] < 30, 'armour takes most of it');
 });

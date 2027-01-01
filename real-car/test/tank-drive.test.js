@@ -131,6 +131,8 @@ test('A steers left and D steers right, the gun follows the camera ray and fire 
     hud: { flash() {} }, app: { getState: () => 'play' },
     audio: { explosion() {} },
     tankSights: { update(dt, view) { sights.push(view); }, show() {} },
+    tankShells: { path: from => V(from.x, from.y, from.z - 50),
+      fire: () => ({ fly: () => false, remove() {} }) },
     data: { inputMap: { keys: { fire: ['Space'] } } }
   };
   const any = () => ({ style: {}, addEventListener() {}, disabled: false });

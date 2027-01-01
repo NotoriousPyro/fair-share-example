@@ -13,8 +13,8 @@ window.RC = window.RC || {};
 RC.tankDrive = (function () {
   'use strict';
 
-  var RELOAD = 3, SHELL = 90, FAR = 80, STEP = 2.5, REACH = 3.4;
-  var tank = null, aboard = false, wait = 0, shell = null, button = null;
+  var RELOAD = 3, LOOK = 0.12, FAR = 80, STEP = 2.5, REACH = 3.4;
+  var tank = null, aboard = false, wait = 0, shell = null, button = null, looked = 0, falls = null;
 
   /* anything solid or any vehicle at p, other than the tank itself */
   function occupied(p, margin, driving) {
@@ -115,17 +115,16 @@ RC.tankDrive = (function () {
     return { pos: pos, dir: dir };
   }
 
-  /* where a shell from the gun as it lies now would burst */
-  function fall() {
-    var m = muzzle(), from = m.pos, bore = m.dir;
-    var p = from.clone();
-    for (var d = STEP; d <= FAR; d += STEP) {
-      p.copy(from).addScaledVector(bore, d);
-      var ground = RC.car.groundHeight(p.x, p.z);
-      if (p.y <= ground + 0.2) { p.y = ground + 0.2; break; }
-      if (vehicleAt(p) || !RC.blast.clear(from, p)) break;
+  /* where a shell from the gun as it lies now would stop */
+  function fall(dt) {
+    var m = muzzle();
+    /* a few times a second: it looks along the whole path */
+    looked -= dt;
+    if (looked <= 0 || !falls) {
+      looked = LOOK;
+      falls = RC.tankShells.path(m.pos, m.dir, tank.group);
     }
-    return { from: from, to: p };
+    return { from: m.pos, to: falls };
   }
 
   /* where the camera's centre ray meets the world: the ground, a vehicle
@@ -157,35 +156,22 @@ RC.tankDrive = (function () {
 
   function fire() {
     if (!aboard || wait > 0 || shell || RC.app.getState() !== 'play') return false;
-    var path = fall();
-    var ball = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffd27a, toneMapped: false }));
-    ball.position.copy(path.from);
-    RC.core.scene.add(ball);
-    shell = { mesh: ball, from: path.from, to: path.to, t: 0,
-      time: path.from.distanceTo(path.to) / SHELL };
+    var gun = muzzle();
+    shell = RC.tankShells.fire(gun.pos, gun.dir, tank.group, true);
     wait = RELOAD;
     RC.audio.explosion(2, 0.5);
-    if (RC.police.report) RC.police.report('gunfire', { x: path.from.x, z: path.from.z });
+    if (RC.police.report) RC.police.report('gunfire', { x: gun.pos.x, z: gun.pos.z });
     return true;
   }
 
   function drop() {
     if (!shell) return;
-    RC.core.scene.remove(shell.mesh);
-    shell.mesh.geometry.dispose();
-    shell.mesh.material.dispose();
+    shell.remove();
     shell = null;
   }
 
   function fly(dt) {
-    if (!shell) return;
-    shell.t += dt;
-    shell.mesh.position.lerpVectors(shell.from, shell.to, Math.min(1, shell.t / shell.time));
-    if (shell.t < shell.time) return;
-    var at = shell.to;
-    drop();
-    RC.blast.detonate(at, { kind: 'rocket', source: tank.group });
+    if (shell && shell.fly(dt)) shell = null;
   }
 
   function controls(on) {
@@ -209,6 +195,7 @@ RC.tankDrive = (function () {
 
   function seated(on) {
     aboard = on;
+    falls = null;
     tank.group.userData.ownPlayer = on;   /* the camera looks past it */
     controls(on);
   }
@@ -273,7 +260,7 @@ RC.tankDrive = (function () {
     ps.speed = tank.state.speed;
     RC.camera.update(dt, view());
     aim(dt);
-    var path = fall();
+    var path = fall(dt);
     button.disabled = wait > 0;
     if (RC.tankSights) RC.tankSights.update(dt, { aboard: true,
       camera: RC.camera.camera, from: path.from, to: path.to });

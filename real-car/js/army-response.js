@@ -8,7 +8,7 @@ RC.armyResponse = (function () {
   var MOST = 2, FIRST = 6, NEXT = 14;          /* tanks; s until each sets out */
   var SPAWN_MIN = 110, SPAWN_MAX = 280;        /* m from him */
   var STAND = 30, RANGE = 85, CLOSE = 14;      /* m: stops, fires within, too near */
-  var WARN = 2.4, RELOAD = 7, SHELL = 70;      /* s of warning, s between, m/s */
+  var WARN = 2.4, RELOAD = 7;                  /* s of warning, s between */
   var units = [], wrecks = [], wait = FIRST, spare = null, banner = null, ring = null, shell = null;
 
   function flat(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
@@ -172,7 +172,7 @@ RC.armyResponse = (function () {
 
   function warn(point) {
     if (!ring) {
-      ring = new THREE.Mesh(new THREE.RingGeometry(7.6, 9, 48),
+      ring = new THREE.Mesh(new THREE.RingGeometry(2.4, 3, 40),
         new THREE.MeshBasicMaterial({ color: 0xff2a1a, transparent: true, opacity: 0.8,
           depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false }));
       ring.rotation.x = -Math.PI / 2;
@@ -214,12 +214,8 @@ RC.armyResponse = (function () {
     u.warn -= dt;
     ring.material.opacity = 0.45 + 0.45 * Math.abs(Math.sin(u.warn * 8));
     if (u.warn > 0) return;
-    var ball = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffd27a, toneMapped: false }));
-    ball.position.copy(from);
-    RC.core.scene.add(ball);
-    shell = { mesh: ball, from: from, to: u.aim.clone(), t: 0,
-      time: from.distanceTo(u.aim) / SHELL, source: tank.group };
+    /* at the mark, and on past it for whoever has left it */
+    shell = RC.tankShells.fire(from, u.aim.clone().sub(from), tank.group, false);
     if (RC.audio.explosion) RC.audio.explosion(flat(from, pp), 0.5);
     u.reload = RELOAD;
     u.aim = null;
@@ -227,19 +223,15 @@ RC.armyResponse = (function () {
   }
 
   function fly(dt) {
-    if (!shell) return;
-    shell.t += dt;
-    shell.mesh.position.lerpVectors(shell.from, shell.to, Math.min(1, shell.t / shell.time));
-    if (shell.t < shell.time) return;
-    RC.blast.detonate(shell.to, { kind: 'rocket', source: shell.source });
-    drop();
+    if (shell && shell.fly(dt)) {
+      shell = null;
+      if (ring) ring.visible = false;
+    }
   }
 
   function drop() {
     if (shell) {
-      RC.core.scene.remove(shell.mesh);
-      shell.mesh.geometry.dispose();
-      shell.mesh.material.dispose();
+      shell.remove();
       shell = null;
     }
     if (ring) ring.visible = false;
