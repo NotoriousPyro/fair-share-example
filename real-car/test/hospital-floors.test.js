@@ -100,7 +100,8 @@ test('wherever he crosses the stair door, he can walk on and back out', () => {
 });
 
 /* a hospital whose east end is down to `east` storeys */
-function broken() {
+function broken(origin) {
+  const ox = origin ? origin.x : 0, oz = origin ? origin.z : 0;
   const RC = { car: { groundHeight: () => 0 }, weapons: { harm: [], playerBlastHarm(d) { this.harm.push(d); } } };
   const state = { east: null, version: 0 };
   RC.buildingDamage = {
@@ -113,31 +114,35 @@ function broken() {
   const scene = new THREE.Scene(), world = new THREE.Group(), building = new THREE.Group();
   world.name = 'world';
   building.name = 'hospital';
+  building.position.set(ox, 0, oz);
   world.add(building);
   scene.add(world);
-  const h = RC.hospitalFloors, pos = new THREE.Vector3(0, 0, 20), player = { pos, mode: 'foot' };
+  const h = RC.hospitalFloors, pos = new THREE.Vector3(ox, 0, oz + 20), player = { pos, mode: 'foot' };
   const go = (x, z) => {
-    for (let n = 0; n < 2000 && Math.hypot(x - pos.x, z - pos.z) >= 0.05; n++) {
-      const from = { x: pos.x, z: pos.z }, k = Math.min(0.1 / Math.hypot(x - pos.x, z - pos.z), 1);
-      pos.x += (x - pos.x) * k;
-      pos.z += (z - pos.z) * k;
+    const tx = ox + x, tz = oz + z;
+    for (let n = 0; n < 2000 && Math.hypot(tx - pos.x, tz - pos.z) >= 0.05; n++) {
+      const from = { x: pos.x, z: pos.z }, k = Math.min(0.1 / Math.hypot(tx - pos.x, tz - pos.z), 1);
+      pos.x += (tx - pos.x) * k;
+      pos.z += (tz - pos.z) * k;
       h.move(from, pos);
     }
     h.update(scene, player, 0.05);
   };
   const collapse = east => { state.east = east; state.version++; h.update(scene, player, 0.05); };
-  const reach = k => {                /* how far east storey k's meshes go */
+  const bounds = k => {
     const box = new THREE.Box3();
     const floor = world.getObjectByName('hospital-floor-' + k);
     floor.updateMatrixWorld(true);
     floor.traverse(o => { if (o.isMesh && o.geometry.attributes.position.count) box.expandByObject(o); });
-    return box.max.x;
+    return box;
   };
+  const reach = k => bounds(k).max.x - ox; /* how far east storey k's meshes go */
+  const minReach = k => bounds(k).min.x - ox;
   h.scene = scene;
   const climb = () => {               /* to the first floor, then out to the east */
     go(0, 17.5); go(-1.5, 17); go(-1.5, 12); go(1.5, 12); go(1.5, 17.2); go(1.5, 17.8);
   };
-  return { RC, h, pos, go, collapse, reach, climb, update: () => h.update(scene, player, 0.05) };
+  return { RC, h, pos, go, collapse, reach, minReach, climb, update: () => h.update(scene, player, 0.05) };
 }
 
 test('the floors over a fallen part go with it and come back with the rebuild', () => {
@@ -158,6 +163,17 @@ test('the floors over a fallen part go with it and come back with the rebuild', 
   assert.ok(t.reach(1) > 29, 'rebuilt');
   t.go(12, 17.8);
   assert.ok(t.pos.x > 11);
+});
+
+test('pruning keeps the supported side when the hospital is away from the origin', () => {
+  const t = broken({ x: 100, z: 50 });
+  t.climb();
+  for (let i = 0; i < 6; i++) t.update();
+  t.go(-10, 17.8);
+  t.collapse(1);
+  for (let i = 0; i < 6; i++) t.update();
+  assert.ok(t.reach(1) < 8, 'the unsupported east end is cut: ' + t.reach(1));
+  assert.ok(t.minReach(1) < -20, 'the supported west rooms remain: ' + t.minReach(1));
 });
 
 test('upstairs where it falls, he ends up hurt on the ground outside', () => {
