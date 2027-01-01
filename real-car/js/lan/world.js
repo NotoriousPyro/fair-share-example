@@ -215,7 +215,8 @@ RC.lanWorld = (function () {
     }
     var ground = function () { return p.y; };
     a.gait.step(dt, p.x, p.y, p.z, p.h, ground);
-    var stair = RC.homes.stairAt(p.x, p.z, p.y);
+    var stair = RC.homes.stairAt(p.x, p.z, p.y) ||
+        RC.hospitalFloors && RC.hospitalFloors.stairAt && RC.hospitalFloors.stairAt(p.x, p.z, p.y);
     if (stair || a.climb.active) a.climb.step(dt, p.x, p.y, p.z, p.h, ground, null, stair);
     a.crouch.update(dt, { down: !!(p.pose & 2), peek: !!(p.pose & 4),
       lean: p.pose & 8 ? -1 : p.pose & 16 ? 1 : 0, speed: speed });
