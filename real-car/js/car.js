@@ -3174,7 +3174,8 @@ RC.car = (function () {
     });
     if (own && own.state === 'burning') {
       var touch = document.body && document.body.classList.contains('touch-ui');
-      text = (own.fire && own.fire.spread ? 'CAR ON FIRE' : 'SMOKE — THE CAR IS CATCHING FIRE') +
+      var name = ps.mode === 'tank' ? 'TANK' : 'CAR';
+      text = (own.fire && own.fire.spread ? name + ' ON FIRE' : 'SMOKE — THE ' + name + ' IS CATCHING FIRE') +
         ' · GET OUT (' + (touch ? 'Exit' : 'F') + ')';
       urgent = true;
     } else if (playing && !inCar && far < NEAR_FIRE) {
