@@ -639,6 +639,7 @@ RC.flight = (function () {
     return Math.cos(c.yaw - c.homeYaw) > 0.5 && Math.hypot(p.x - c.home.x, p.z - c.home.z) < 60;
   }
 
+  /* what he has to know just now; how to fly is js/flight-guide.js's */
   function hint(c) {
     var t = byTouch();
     if (c.kind === 'heli') {
@@ -649,18 +650,10 @@ RC.flight = (function () {
       if (damage && damage.failed) return 'Rotor broken · losing lift';
       if (damage && !c.grounded && damage.yaw < 1) return 'Tail rotor damaged · spinning \u00b7 get down gently';
       if (damage && !c.grounded && damage.lift < 1) return 'Rotor damaged · land gently';
-      if (c.spin <= 0.9 && c.grounded) return 'Rotor spinning up\u2026';
-      if (c.grounded) return t ? 'Hold Up to lift off \u00b7 or step out' : 'Hold Space to lift off \u00b7 ' + keyName() + ' to step out';
-      return (t ? 'Yaw pads turn · \u25c0 \u25b6 bank · Up and Down to land'
-        : 'Q E yaw · A D bank · W S nose · Space up · Shift down to land') + ' · let go to hover';
+      return c.spin <= 0.9 && c.grounded ? 'Rotor spinning up\u2026' : '';
     }
     var w = wing(c);
-    if (c.mesh.userData.jet && c.grounded && c.speed < 1) {
-      return (acrossRunway(c) ? 'Turn left onto the runway first \u00b7 ' : '') + (t ?
-        'Power to go \u00b7 taxi with \u25c0 \u25b6 \u00b7 Up takes off' :
-        'W power \u00b7 S brake \u00b7 A D turn \u00b7 Space up \u00b7 Shift down \u00b7 Z cockpit \u00b7 ' + keyName() + ' out');
-    }
-    if (c.grounded && c.speed < 1) return t ? 'Power to go \u00b7 taxi with \u25c0 and \u25b6' : 'W for power \u00b7 taxi with A and D \u00b7 ' + keyName() + ' to step out';
+    if (c.grounded && c.speed < 1) return c.mesh.userData.jet && acrossRunway(c) ? 'Turn left onto the runway first' : '';
     if (c.grounded && c.speed < w.rotate - 3 && acrossRunway(c)) {
       return 'Turn left onto the runway now (' + (t ? '\u25c0' : 'A') + '), or ' + (t ? 'Slow' : 'S') + ' to stop';
     }
@@ -668,15 +661,7 @@ RC.flight = (function () {
       'Taxi south, turn left onto the runway, then full power';
     if (c.grounded) return t ? 'Hold Up to take off (or Slow to brake)' : 'Hold Space to take off (or S to cut power and brake)';
     if (Math.abs(c.roll) > 1.9) return 'Upside down \u00b7 hold ' + (t ? '\u25c0 or \u25b6' : 'A or D') + ' to roll upright';
-    if (c.mesh.position.y - ground(c.mesh.position) > 40) {
-      return t ? 'Tap \u25c0 \u25b6 to bank, hold to roll \u00b7 Up tightens the turn' :
-        'Tap A D to bank, hold to roll \u00b7 Space tightens the turn';
-    }
-    if (c.mesh.userData.jet) {
-      return 'Land: slow to ' + Math.round((w.stall + 10) * 3.6) + ' km/h with ' + (t ? 'Slow' : 'S') + ', then ' +
-        (t ? 'Down' : 'Shift down') + ', wings level';
-    }
-    return 'Land: ease power, ' + (t ? 'Down' : 'Shift down') + ' gently, wings level';
+    return '';
   }
 
   /* the stall horn, in words */
@@ -706,6 +691,8 @@ RC.flight = (function () {
     if (ui.warn.textContent !== warn) ui.warn.textContent = warn;
     ui.warn.hidden = !warn;
     if (ui.hint.textContent !== tip) ui.hint.textContent = tip;
+    ui.hint.hidden = !tip;
+    if (RC.flightGuide) RC.flightGuide.update(c, p.y - ground(p));
     ui.out.hidden = !(c.grounded && Math.abs(c.speed) < 1);
   }
 
