@@ -32,3 +32,20 @@ test('a parked car leans with the road, keeps its heading and does not sink twic
     }
   }
 });
+
+test('a parked motorbike stands upright on the road', () => {
+  RC.pedestrians = { surfaceY: () => 0.3 };
+  const bike = new THREE.Group();
+  bike.userData.wheels = [-0.7, 0.7].map(z => {
+    const wheel = new THREE.Group();
+    wheel.position.set(0, 0.3, z);
+    bike.add(wheel);
+    return wheel;
+  });
+  bike.rotation.y = 1.2;
+  RC.parkedGround.pose(bike);
+  assert.strictEqual(bike.rotation.z, 0);
+  assert.strictEqual(bike.rotation.x, 0);
+  assert.strictEqual(bike.rotation.y, 1.2);
+  assert.strictEqual(bike.position.y, 0.3);
+});

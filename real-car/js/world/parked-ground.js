@@ -23,6 +23,13 @@ RC.parkedGround = (function () {
 
   function pose(mesh) {
     if (!mesh || !RC.trafficGround) return;
+    var wheels = mesh.userData && mesh.userData.wheels;
+    if (wheels && wheels.length < 4) {
+      /* a bike has no left and right wheel to lean by: it stays upright */
+      mesh.position.y = ground(mesh.position.x, mesh.position.z);
+      mesh.rotation.set(0, mesh.rotation.y, 0);
+      return;
+    }
     /* the sample is kept for an unmoved car; the ground may have changed */
     RC.trafficGround.contacts(mesh)._pose = null;
     RC.trafficGround.apply({ mesh: mesh, x: mesh.position.x, z: mesh.position.z, shadow: null },
