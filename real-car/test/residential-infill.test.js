@@ -1,0 +1,104 @@
+/* node --test real-car/test/ — the residential infill adds walk-in homes
+ * without displacing existing homes or shops, and without overlaps. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+function load(withInfill) {
+  const context = vm.createContext({ console: { warn() {}, log() {} } });
+  context.window = context;
+  const run = name => vm.runInContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), context);
+  run('vendor/three.min');
+  ['data/map-graph', 'data/missions', 'data/parkedCars', 'data/placements', 'data/pois',
+    'data/ambulance-calls', 'data/gang-territories', 'data/crew-encounters'].forEach(run);
+  run('world/city-lots');
+  run('world/outer-suburb');
+  if (withInfill) run('world/residential-infill');
+  return vm.runInContext('RC', context);
+}
+
+function walkInCount(RC) {
+  return RC.data.placements.filter(p =>
+    p.model === 'buildings.home' ||
+    (p.model === 'buildings.house' && !p.poi)
+  ).length;
+}
+
+function shopCount(RC) {
+  return RC.data.placements.filter(p =>
+    p.model === 'buildings.frontage' || p.model === 'buildings.shop'
+  ).length;
+}
+
+function bbox(p) {
+  const w = p.variant === 9 ? 12 : 10, d = p.variant === 9 ? 10 : 8;
+  const c = Math.abs(Math.cos(p.rotationY || 0)), s = Math.abs(Math.sin(p.rotationY || 0));
+  const hw = (w * c + d * s) / 2, hd = (w * s + d * c) / 2;
+  return { x0: p.x - hw, x1: p.x + hw, z0: p.z - hd, z1: p.z + hd };
+}
+
+function overlap(a, b) {
+  return a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0;
+}
+
+test('the infill adds at least 34 net walk-in homes and keeps every shop', () => {
+  const before = load(false), after = load(true);
+  const homesBefore = walkInCount(before), homesAfter = walkInCount(after);
+  const shopsBefore = shopCount(before), shopsAfter = shopCount(after);
+  assert.ok(homesAfter - homesBefore >= 34,
+    'net new walk-in homes: ' + (homesAfter - homesBefore) + ' (need 34)');
+  assert.strictEqual(shopsAfter, shopsBefore, 'shops unchanged: ' + shopsBefore + ' -> ' + shopsAfter);
+});
+
+test('no new home overlaps an existing building or a lane', () => {
+  const RC = load(true);
+  const infill = RC.residentialInfill;
+  assert.ok(infill, 'residential-infill loaded');
+  const homes = infill.homes;
+  assert.ok(homes.length >= 34, 'at least 34 new homes: ' + homes.length);
+
+  const all = RC.data.placements.filter(p =>
+    p.model === 'buildings.house' || p.model === 'buildings.home');
+
+  homes.forEach(nh => {
+    const nb = bbox(nh);
+    all.forEach(p => {
+      if (p === nh) return;
+      assert.ok(!overlap(nb, bbox(p)),
+        'new home at ' + nh.x + ',' + nh.z + ' overlaps existing at ' + p.x + ',' + p.z);
+    });
+  });
+
+  /* new homes must not sit on any lane (old or new) */
+  const lanes = (RC.outerSuburb ? RC.outerSuburb.lanes : []).concat(infill.lanes);
+  homes.forEach(nh => {
+    const nb = bbox(nh);
+    lanes.forEach(l => {
+      assert.ok(!(nb.x0 < l.x1 && nb.x1 > l.x0 && nb.z0 < l.z1 && nb.z1 > l.z0),
+        'new home at ' + nh.x + ',' + nh.z + ' sits on a lane');
+    });
+  });
+});
+
+test('every new home is inside the suburb and deterministically placed', () => {
+  const RC = load(true);
+  const sub = RC.cityLots.suburb;
+  const homes = RC.residentialInfill.homes;
+  homes.forEach(p => {
+    assert.ok(p.x >= sub.x0 - 15 && p.x <= sub.x1 + 15,
+      'home at x=' + p.x + ' outside suburb x range');
+    assert.ok(p.z >= sub.z0 - 15 && p.z <= sub.z1 + 15,
+      'home at z=' + p.z + ' outside suburb z range');
+    assert.strictEqual(p.model, 'buildings.house', 'all infill homes are buildings.house');
+    assert.ok(Number.isInteger(p.variant), 'variant is deterministic');
+  });
+
+  /* same data in, same homes out: load twice and compare */
+  const RC2 = load(true);
+  assert.strictEqual(
+    JSON.stringify(RC2.residentialInfill.homes.map(p => [p.x, p.z, p.variant, p.rotationY])),
+    JSON.stringify(homes.map(p => [p.x, p.z, p.variant, p.rotationY])),
+    'deterministic across loads');
+});
