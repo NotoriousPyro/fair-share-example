@@ -9,19 +9,27 @@
  * no auto-equip, no countdown, no touch of the cradle's restock, and
  * earlier cases and planted bombs stay where they are.
  *
- * Registering here only puts the button in the merged picker and
- * forwards the press to RC.warhead.spawn(); host-spawn.js's spawn()
- * sees the spec's own spawn and steps aside. Loads after warhead.js
- * and host-spawn.js. */
+ * Registering here puts the button in the merged picker and lets
+ * host-spawn.js choose a clear, separate place before forwarding it to
+ * RC.warhead.spawn(). The case keeps warhead.js's own lifecycle and LAN
+ * channel. Loads after warhead.js and host-spawn.js. */
 window.RC = window.RC || {};
 (function () {
   'use strict';
   if (!RC.hostSpawn || typeof RC.hostSpawn.register !== 'function') return;
+  function cases() { return (RC.warhead && RC.warhead.cases) || []; }
   RC.hostSpawn.register('warhead', {
     name: 'Warhead',
-    spawn: function (pos, heading) {
+    distances: [0.8, 1.7, 2.1, 2.7, 3.3, 4, 5, 6],
+    count: function () { return cases().length; },
+    occupied: function (x, z, reach) {
+      return cases().some(function (c) {
+        return Math.hypot(x - c.at[0], z - c.at[2]) < reach;
+      });
+    },
+    spawn: function (at, heading) {
       return RC.warhead && typeof RC.warhead.spawn === 'function'
-        ? RC.warhead.spawn(pos, heading)
+        ? RC.warhead.spawn(at, heading, true)
         : false;
     }
   });

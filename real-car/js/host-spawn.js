@@ -9,9 +9,9 @@
  *   update(dt, scene), list() -> [{ id, key, x, y, z }] }
  * register adds other things to the picker (vehicles, cases): model() is
  * what lies there, room() whether he can carry it now, take() hands it
- * over. A spec may instead carry spawn(pos, heading), which places the
- * item itself, outside this module's list — for things like the warhead
- * case that have their own module, pickup prompt and LAN channel. */
+ * over. A spec may instead carry spawn(at, heading), distances[], count()
+ * and occupied(x, z, reach). Host-spawn chooses a clear at; the spec puts
+ * its own item there, outside this list, with its own prompt and LAN channel. */
 window.RC = window.RC || {};
 RC.hostSpawn = (function () {
   'use strict';
@@ -80,6 +80,13 @@ RC.hostSpawn = (function () {
 
   function note(text) { if (RC.hud) RC.hud.flash(text); }
 
+  function total() {
+    return things.length + keys.reduce(function (n, key) {
+      var count = registry[key].count;
+      return n + (count ? count() : 0);
+    }, 0);
+  }
+
   /* ---- a place for it ---- */
 
   function inSolid(x, z, margin) {
@@ -119,7 +126,10 @@ RC.hostSpawn = (function () {
     if (role() === 'host' && RC.lan.peers.some(function (id) {
       return near(x, z, RC.lanMotion.player(id), PERSON);
     })) return true;
-    return things.some(function (t) { return near(x, z, t, APART); });
+    return things.some(function (t) { return near(x, z, t, APART); }) || keys.some(function (key) {
+      var spec = registry[key];
+      return spec.occupied && spec.occupied(x, z, APART);
+    });
   }
 
   /* Level enough and nothing in the way, all the way from him: no walls,
@@ -151,15 +161,15 @@ RC.hostSpawn = (function () {
     return { x: x, y: last, z: z };
   }
 
-  function place() {
+  function place(distances) {
     var me = RC.player.state, foot = me.mode === 'foot';
-    var far = foot ? [2.1, 2.7, 3.3, 1.7] : [4, 5, 6, 3.5];
+    var far = distances || (foot ? [2.1, 2.7, 3.3, 1.7] : [4, 5, 6, 3.5]);
     var turns = [0, 0.35, -0.35, 0.7, -0.7, 1, -1];
     for (var i = 0; i < far.length; i++) {
       for (var j = 0; j < turns.length; j++) {
         var h = me.heading + turns[j];
         var spot = clear(me.pos, me.pos.x - Math.sin(h) * far[i], me.pos.z - Math.cos(h) * far[i]);
-        if (spot) return spot;
+        if (spot) { spot.heading = h; return spot; }
       }
     }
     return null;
@@ -200,12 +210,15 @@ RC.hostSpawn = (function () {
        the warhead case lives in warhead.js's cases with that module's
        own pickup prompt, arming and LAN sync, not in the things here */
     if (registry[key].spawn) {
-      var me = RC.player.state;
-      return registry[key].spawn(me.pos, me.heading)
+      var spec = registry[key];
+      if (total() >= MOST) return no('Too much lying about. Pick some up first.');
+      var at = place(spec.distances);
+      if (!at) return no('No room in front of you. Turn or step back.');
+      return spec.spawn(at, at.heading)
         ? { ok: true, reason: null }
         : no('Could not put it down.');
     }
-    if (things.length >= MOST) return no('Too much lying about. Pick some up first.');
+    if (total() >= MOST) return no('Too much lying about. Pick some up first.');
     var at = place();
     if (!at) return no('No room in front of you. Turn or step back.');
     add(next++, key, at.x, at.y, at.z);

@@ -26,9 +26,13 @@ function seat(id, seats) {
     position: { x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(this, { x, y, z }); } },
     rotation: { y: 0 }, traverse() {}, parent: null
   });
-  const window = {};
+  const window = {}, lines = [];
   const context = vm.createContext({ window, get RC() { return window.RC; }, document: {
-    createElement: () => ({ style: {}, setAttribute() {} }),
+    createElement: () => {
+      const line = { style: {}, setAttribute() {} };
+      lines.push(line);
+      return line;
+    },
     body: { appendChild() {}, classList: { contains: () => false } }
   } });
   const store = { warhead: 0 };
@@ -62,6 +66,7 @@ function seat(id, seats) {
   window.RC.hostSpawn.init();
   const s = seats[id] = {
     warhead: window.RC.warhead, hostSpawn: window.RC.hostSpawn,
+    player: window.RC.player, car: window.RC.car, lines,
     carried: () => carried, sent, store, vault,
     fire: (type, ...a) => (on[type] || []).forEach(fn => fn(...a)),
     spawn(key) { return window.RC.hostSpawn.spawn(key || 'warhead'); },
@@ -88,6 +93,11 @@ function game() {
     join() { const g = seat(3, seats); host.fire('join', 3); return g; } };
 }
 
+function solo() {
+  const seats = {};
+  return { host: seat(1, seats) };
+}
+
 test('Warhead is in the Spawn menu next to the weapons', () => {
   const g = game();
   const keys = g.host.items().map(i => i.key);
@@ -98,7 +108,7 @@ test('Warhead is in the Spawn menu next to the weapons', () => {
 });
 
 test('the button puts a fresh unarmed case at his feet, not in the host-spawn list', () => {
-  const g = game();
+  const g = solo();
   const done = g.host.spawn();
   assert.ok(done.ok, done.reason);
   assert.strictEqual(g.host.warhead.cases.length, 1, 'a case in warhead.js');
@@ -112,6 +122,21 @@ test('the button puts a fresh unarmed case at his feet, not in the host-spawn li
   assert.strictEqual(g.host.warhead.state, 'vault', 'the cradle is untouched');
 });
 
+test('a nearby case shows its F prompt and hides it when he leaves', () => {
+  const g = solo();
+  g.host.spawn();
+  const c = g.host.warhead.cases[0];
+  Object.assign(g.host.player.state.pos, { x: c.at[0], y: c.at[1] - 0.2, z: c.at[2] });
+  g.host.warhead.update(0.1);
+  const line = g.host.lines.find(el => el.id === 'warhead-line');
+  assert.ok(line, 'the warhead message line exists');
+  assert.strictEqual(line.textContent, 'Press F to take the warhead');
+  assert.notStrictEqual(line.style.display, 'none');
+  g.host.player.state.pos.x += 10;
+  g.host.warhead.update(0.1);
+  assert.strictEqual(line.style.display, 'none');
+});
+
 test('each press lays a separate case; earlier ones stay', () => {
   const g = game();
   g.host.spawn();
@@ -120,6 +145,40 @@ test('each press lays a separate case; earlier ones stay', () => {
   assert.strictEqual(g.host.warhead.cases.length, 3);
   const ids = g.host.warhead.cases.map(c => c.id);
   assert.strictEqual(new Set(ids).size, 3, 'distinct ids');
+  for (let i = 0; i < 3; i++) for (let j = 0; j < i; j++) {
+    const a = g.host.warhead.cases[i].at, b = g.host.warhead.cases[j].at;
+    assert.ok(Math.hypot(a[0] - b[0], a[2] - b[2]) >= 0.65, 'cases do not overlap');
+  }
+});
+
+test('a case is not put inside a wall', () => {
+  const g = game();
+  g.host.car.solidsNear = () => [{ x: 1.5, z: -0.8, cos: 1, sin: 0, hx: 3, hz: 0.2 }];
+  const done = g.host.spawn(), c = g.host.warhead.cases[0];
+  const inside = c && Math.abs(c.at[0] - 1.5) < 3 && Math.abs(c.at[2] + 0.8) < 0.2;
+  assert.ok(!done.ok || !inside, 'the wall is not a placement: ' + (c && c.at));
+  assert.strictEqual(g.host.warhead.cases.length, done.ok ? 1 : 0);
+});
+
+test('a case placed while driving is outside the car', () => {
+  const g = game();
+  g.host.player.state.mode = 'driving';
+  Object.assign(g.host.car.state.pos, { x: 1.5, z: 0 });
+  g.host.car.state.heading = 0;
+  const done = g.host.spawn();
+  assert.ok(done.ok, done.reason);
+  const c = g.host.warhead.cases[0];
+  const dx = c.at[0] - 1.5, dz = c.at[2];
+  assert.ok(!(Math.abs(dx) < 1.15 && Math.abs(dz) < 2.45), 'outside the car footprint: ' + c.at);
+});
+
+test('the phone limit still applies to warhead cases', () => {
+  const g = game();
+  for (let i = 0; i < 20; i++) assert.ok(g.host.spawn().ok, 'case ' + (i + 1));
+  const done = g.host.spawn();
+  assert.strictEqual(done.ok, false);
+  assert.match(done.reason, /Too much/);
+  assert.strictEqual(g.host.warhead.cases.length, 20);
 });
 
 test('a guest takes his own case once; the host sees it gone', () => {
