@@ -551,8 +551,12 @@ RC.world = (function () {
         signals.updateTrafficLightBatches(camera);
         street.updateStreetlightBatch(camera);
         RC.sceneryQuality.before(camera);
+        RC.blockBatches.before(camera);
       };
-      W.scene.onAfterRender = RC.sceneryQuality.after;
+      W.scene.onAfterRender = function () {
+        RC.blockBatches.after();
+        RC.sceneryQuality.after();
+      };
     }
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
   }

@@ -250,7 +250,8 @@ RC.buildingDamage = (function () {
       /* the showroom's front, but for its sliding doors in the middle */
       for (var i = -5; i <= 5; i++) if (i) add(i * 2.7, 2.43, 5.93, 0, 1, 2.6, 4.45, true);
     } else if (obj.name === 'shop' && !obj.userData.frontage) {
-      add(-6.2, 2.1, -2.4, -1, 0, 5, 2.2);
+      /* the corner shop's shopfront window, on the +z face of its frame */
+      add(-2.2, 2.1, 6.2, 0, 1, 5, 2.2);
     } else if (obj.userData.frontage) {
       /* real glass all round: it breaks clear, the room behind in sight */
       return pictured(obj).map(function (w) { return Object.assign({ clear: true }, w); });
@@ -3008,7 +3009,7 @@ RC.buildingDamage = (function () {
   }
 
   return { carve: carve, breaches: breaches, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
-    update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
+    update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, harmed: function (b) { return damaged.has(b); }, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
     openings: openings, follow: follow, holed: holed, timber: isTimber, breach: breach,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
 })();

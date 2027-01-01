@@ -264,7 +264,10 @@ RC.worldParts.placement = function (W) {
       if (p.dress && RC.models.neighbourhoodHouses) RC.models.neighbourhoodHouses.dress(obj, p);
       W.root.add(obj);
       if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
-      if (parts[0] === 'buildings') RC.sceneryQuality.add(obj, false);
+      if (parts[0] === 'buildings') {
+        RC.sceneryQuality.add(obj, false);
+        RC.blockBatches.add(obj);
+      }
       if (p.model === 'nature.tree') RC.sceneryQuality.add(obj, true);
       if (p.model === 'buildings.home') {
         /* the front path ends at the door, not at the middle of the house */
@@ -276,6 +279,7 @@ RC.worldParts.placement = function (W) {
       } else if (p.model === 'buildings.frontage' && RC.shopAccess) {
         RC.shopAccess.register('shop ' + p.x + ',' + p.z, obj, obj.userData.premises);
       } else if (RC.buildingAccess) RC.buildingAccess.register(p.model, obj);
+      if (obj.userData.outbuilding) RC.models.outbuildings.place(W.root, obj.userData.outbuilding, obj);
     }
     if (RC.outerSuburb && RC.models.outerSuburb) W.root.add(RC.models.outerSuburb.grounds(RC.outerSuburb));
     if (RC.outerSuburbYards) W.root.add(RC.outerSuburbYards.build());
@@ -323,7 +327,10 @@ RC.worldParts.placement = function (W) {
       pools.forEach(function (p) { W.root.add(p); });
       RC.gardenPools.sites.forEach(function (s) { keep.push(s.rect); });
     }
-    RC.models.houseGardens.build(homes, keep, fences).forEach(function (g) { W.root.add(g); });
+    RC.models.houseGardens.build(homes, keep, fences).forEach(function (g) {
+      W.root.add(g);
+      g.userData.sheds.forEach(function (s) { RC.models.outbuildings.place(W.root, s); });
+    });
   }
 
   function mergeParkedCar(car, shadowItems) {

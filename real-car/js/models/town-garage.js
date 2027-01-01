@@ -700,11 +700,14 @@
       door.children[0].onBeforeRender = function () {
         var now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
         last = now;
-        var ps = RC.player && RC.player.state, near = false;
-        if (ps && ps.mode === 'foot' && ps.pos && door.parent) {
-          door.parent.worldToLocal(at.copy(ps.pos));
-          near = at.x > BAYS[2][0] - 0.5 && at.x < BAYS[2][1] + 0.5 && Math.abs(at.z - FRONT) < 3;
-        }
+        var ps = RC.player && RC.player.state;
+        var who = RC.lanMotion ? RC.lanMotion.walkers() : [];
+        if (ps && ps.mode === 'foot' && ps.pos) who.push(ps.pos);
+        /* it comes up for a friend too */
+        var near = !!door.parent && who.some(function (w) {
+          door.parent.worldToLocal(at.set(w.x, w.y, w.z));
+          return at.x > BAYS[2][0] - 0.5 && at.x < BAYS[2][1] + 0.5 && Math.abs(at.z - FRONT) < 3;
+        });
         open = Math.max(0, Math.min(1, open + (near ? dt : -dt) / 0.8));
         var shut = 1 - 0.93 * open;
         if (door.scale.y === shut) return;

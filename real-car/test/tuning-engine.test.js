@@ -11,7 +11,7 @@ function town(parts) {
   const game = { console: { log() {}, warn() {}, error() {} }, performance, addEventListener() {} };
   game.window = game.self = game;
   vm.createContext(game);
-  ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/inputMap', 'vehicle-handling',
+  ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/inputMap', 'vehicle-handling', 'data/transmissions', 'transmission',
     'tyre-forces', 'models/wheel-damage', 'body-attitude', 'vehicle-impact', 'vehicle-roll',
     'tuning-engine', 'car']
     .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
@@ -81,7 +81,8 @@ test('boost builds, drops on lifting and on a shift, and heat is cooled', () => 
   assert.ok(early < 0.5 && s.boost > 0.95 && s.bar > 0.5);
   const shifts = s.shifts;
   engine.step(1 / 60, 3000, 1, 2);
-  assert.ok(s.shifts === shifts + 1 && s.shift === 'up' && s.boost < 0.6);
+  for (let t = 0; t < 9; t++) engine.step(1 / 60, 3000, 1, 2);
+  assert.ok(s.shifts === shifts + 1 && s.shift === 'up' && s.boost < 0.4 && s.valve > 0.95);
   hold(2, 1, 2);
   const releases = s.releases;
   hold(0.5, 0, 2);
@@ -95,4 +96,37 @@ test('boost builds, drops on lifting and on a shift, and heat is cooled', () => 
   };
   assert.ok(hot(STAGE1) > 0.8);
   assert.ok(hot(Object.assign({ intercooler: 'intercooler-race' }, STAGE1)) < 0.25);
+});
+
+test('the rotor outlasts the pressure, and a short lift recovers sooner than a long one', () => {
+  const engine = town({}).tuningEngine, s = engine.state;
+  const hold = (seconds, load, rpm) => {
+    for (let t = 0; t < seconds * 60; t++) engine.step(1 / 60, rpm || 4500, load, 2);
+  };
+  const back = lifted => {
+    engine.use(STAGE3);
+    engine.reset();
+    hold(5, 1);
+    hold(lifted, 0);
+    hold(0.25, 1);
+    return s.boost;
+  };
+  assert.ok(back(0.3) > back(5) + 0.4);
+
+  engine.reset();
+  hold(5, 1);
+  const held = s.boost, spin = s.rotor;
+  hold(3, 1, 6500);
+  assert.ok(held > 0.98 && s.boost > 0.98 && s.rotor > spin + 0.08, 'the wastegate holds, the rotor gains');
+  hold(0.4, 0);
+  assert.ok(s.boost < 0.05 && s.rotor > 0.7);
+
+  hold(5, 1);
+  engine.use(Object.assign({}, STAGE3));
+  assert.ok(s.rotor > 0.8, 'the same build again keeps spinning');
+  engine.use(STAGE1);
+  assert.strictEqual(s.rotor + s.boost, 0, 'another build starts at rest');
+  engine.use({});
+  hold(2, 1);
+  assert.strictEqual(s.rotor + s.boost + s.flow, 0);
 });

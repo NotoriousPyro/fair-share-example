@@ -80,9 +80,9 @@
  * pickups) add pickupAmount to the reserve when the player drives or
  * walks within pickupRadius, and offer again after pickupRespawnSec;
  * the spots are small boxes built here because the world file is
- * outside this module. The corner-shop marker (RC.data.pois.shop)
- * restocks the reserve to its cap for the tuning price when the player
- * stops inside it (below the quest-marker stop speed) and presses the
+ * outside this module. The counter inside the corner shop restocks the
+ * reserve to its cap for the tuning price when the player stands at it on
+ * foot and presses the
  * interact key (RC.data.inputMap.keys.interact) — never with an active
  * wanted level, never when the reserve is full, never when the wallet
  * cannot pay. The wallet lives in RC.save; RC.weapons.payFine()
@@ -1667,8 +1667,9 @@ RC.weapons = (function () {
     var pp = playerPos();
     if (!ammo || !poi || !pp) return false;
     if (state.aiming) return false;    /* nobody sells to a man aiming at him */
-    var dx = poi.x - pp.x, dz = poi.z - pp.z;
-    if (dx * dx + dz * dz > poi.radius * poi.radius) return false;
+    /* sold over the counter inside: not through the wall or from the car */
+    var rooms = RC.legacyShopRooms;
+    if (!rooms || !rooms.atCounter('buildings.shop', poi, RC.player && RC.player.state)) return false;
     var qm = pois.questMarkers || {};
     var stopKmh = typeof qm.belowKmh === 'number' ? qm.belowKmh : 5;
     if (playerKmh() >= stopKmh) return false;         /* stop inside the marker */
