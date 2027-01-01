@@ -251,9 +251,12 @@ RC.worldParts.placement = function (W) {
           placedByPoi[p.poi] = obj;
         }
       }
-      if (p.model === 'buildings.house' && !p.poi && obj.userData.size) {
+      /* the estate lays its own paths, to a lane the road graph lacks */
+      if (p.model === 'buildings.house' && !p.poi && p.worn === undefined && obj.userData.size) {
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size });
       }
+      /* age it before anything takes note of what it is made of */
+      if (p.worn !== undefined && RC.models.outerSuburb) RC.models.outerSuburb.wear(obj, p);
       W.root.add(obj);
       if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
       if (parts[0] === 'buildings') RC.sceneryQuality.add(obj, false);
@@ -267,6 +270,7 @@ RC.worldParts.placement = function (W) {
         RC.homes.add(p.x + ',' + p.z, obj.userData.plan.kind, obj);
       }
     }
+    if (RC.outerSuburb && RC.models.outerSuburb) W.root.add(RC.models.outerSuburb.grounds(RC.outerSuburb));
   }
 
   var parkedBatchParts = [];
