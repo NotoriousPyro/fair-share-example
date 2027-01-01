@@ -334,12 +334,23 @@ RC.pedestrians = (function () {
       return new THREE.Vector3((hex >> 16 & 255) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255);
     }
     var coat = { value: color(palette.coat) }, trousers = { value: color(palette.trousers) };
+    /* the palette's skin against the painted one, as light (gamma 2.2);
+       paler than painted only by a little, or a face washes out */
+    var skinTone = null;
+    if (palette.skin !== undefined) {
+      var own = color(palette.skin), painted = color(0xd6a590);
+      skinTone = { value: new THREE.Vector3(
+        Math.min(1.12, Math.pow(own.x / painted.x, 2.2)),
+        Math.min(1.12, Math.pow(own.y / painted.y, 2.2)),
+        Math.min(1.12, Math.pow(own.z / painted.z, 2.2))) };
+    }
     root.traverse(function (o) {
       if (!o.isMesh || !o.material) return;
       o.material.onBeforeCompile = function (shader) {
         shader.uniforms.coatColor = coat;
         shader.uniforms.trouserColor = trousers;
         RC.models.characters.crispMap(shader);
+        if (skinTone) shader.uniforms.skinTone = skinTone;
         shader.fragmentShader = 'uniform vec3 coatColor;\nuniform vec3 trouserColor;\n' +
           shader.fragmentShader.replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\n' +
             '#ifdef USE_MAP\n' +
