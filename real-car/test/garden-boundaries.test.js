@@ -115,8 +115,17 @@ test('a wall, a panel or a hedge hides what is below its top, until it is broken
     { x: p.x - p.dz * 2, y, z: p.z + p.dx * 2 }, { x: p.x + p.dz * 2, y, z: p.z - p.dx * 2 });
   const brick = pieces.find(p => p.style === 'brick');
   assert.ok(Math.abs(look(brick, 0.8) - 2) < 0.01, 'crouched behind brick');
-  assert.strictEqual(look(brick, 1.7), null, 'over the top');
-  assert.ok(look(pieces.find(p => p.style === 'panel'), 1.7) !== null);
+  /* an officer's eye (1.56 m) across the street; the middle of the player's
+     head as measured in the game, standing and crouched */
+  const STANDS = 1.71, CROUCHES = 1.09;
+  const sees = (style, head) => {
+    const p = pieces.find(q => q.style === style);
+    return RC.gardenBoundaries.hidden({ x: p.x - p.dz * 12, y: 1.56, z: p.z + p.dx * 12 },
+      { x: p.x + p.dz * 0.5, y: head, z: p.z - p.dx * 0.5 }) === null;
+  };
+  assert.ok(sees('lowBrick', STANDS), 'standing behind a low wall');
+  assert.ok(!sees('lowBrick', CROUCHES), 'crouched behind a low wall');
+  assert.ok(!sees('brick', STANDS) && !sees('panel', STANDS), 'standing behind a tall one');
   assert.ok(look(pieces.find(p => p.style === 'hedge'), 0.8) !== null);
   assert.strictEqual(look(pieces.find(p => p.style === 'picket'), 0.5), null, 'gaps to look through');
   /* built, and one run over */
