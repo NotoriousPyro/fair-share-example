@@ -2437,7 +2437,8 @@ RC.player = (function () {
         target *= Math.max(0.2, Math.cos(turn));
         /* indoors the view does not come round by itself: holding a side
            would walk him in circles among the furniture */
-        var indoors = RC.homes && RC.homes.active || RC.hospitalFloors && RC.hospitalFloors.active;
+        var indoors = RC.homes && RC.homes.active || RC.hospitalFloors && RC.hospitalFloors.active ||
+          RC.hospital && RC.hospital.inLobby(state.pos) || RC.armyBunker && RC.armyBunker.inside(state.pos);
         if (!indoors && RC.camera && typeof RC.camera.trail === 'function') {
           RC.camera.trail(Math.sin(off) * CAMERA_TRAIL * dt);
         }
