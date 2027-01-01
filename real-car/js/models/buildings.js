@@ -1278,7 +1278,10 @@
     return hsh;
   }
 
-  /* look: { x, z, style } for a house with a size and colours of its own */
+  /* look: { x, z, style } for a house with a size and colours of its own, and
+     optionally its shutters' colour, the { half, peak } of its street gable
+     and exterior(level, house), which adds its own chimney (and its own
+     entry, where style says 'own') */
   function house(variant, heightM, look) {
     var lod = buildingLOD('house', function (band) {
       return houseLevel(variant, heightM, band, look);
@@ -1306,7 +1309,7 @@
     var facade = facadeMat(3, h, wall, style);
     var floors = Math.max(1, Math.round(h / 3)), storey = (h - base) / floors;
     var points = [], uv = [], faces = [], glass = g.userData.glass = { at: [], uv: [] },
-      trim = mat(style.frameCss, 0.74), shutter = mat(style.door, 0.7);
+      trim = mat(style.frameCss, 0.74), shutter = mat(style.shutter || style.door, 0.7);
     function face(nx, nz, width, depth) {
       function bayWindow(col, row, x, bay) {
         var bottom = base + row * storey;
@@ -1623,7 +1626,8 @@
     }
     if (style.crown === 'gable') {
       /* a second gable facing the street, over the middle of the front */
-      var half = 1.9, peak = Math.min(1.7, rise * 0.85), face = front + 0.03;
+      var wide = style.gable || { half: 1.9, peak: Math.min(1.7, rise * 0.85) };
+      var half = wide.half, peak = wide.peak, face = front + 0.03;
       panel([at(-half + 0.25, 0, face), at(half - 0.25, 0, face), at(0, peak - 0.18, face)], wall);
       gableOver(0, half, 0, peak, front + 0.42, reaches(peak) - 0.2);
       g.add(box(0.6, 0.45, 0.08, edge, 0, h + peak * 0.22, face + 0.02));
@@ -1647,7 +1651,7 @@
         gableOver(x, 0.78, y - h + 0.98, y - h + 1.55, z + 0.16, back);
       });
     }
-    if (variant % 4 !== 1) {
+    if (variant % 4 !== 1 && !style.ownChimney) {
       var top = h + rise * 0.72 + 0.98;
       var cx = (variant % 2 ? -1 : 1) * w * (style.crown === 'dormers' ? 0.38 : 0.22), cz = -d * 0.19;
       g.add(box(0.79, top - h, 0.62, mat('#885343', 0.88), cx, h, cz));
@@ -1710,7 +1714,7 @@
       g.add(box(2.5, 0.34, 0.8, wall, 0, clear, front + 0.4));
       g.add(box(2.66, 0.1, 0.9, trim, 0, clear + 0.34, front + 0.43));
       jambs(0.83, 1.2, 0.68);
-    } else {
+    } else if (style.entry !== 'own') {
       var lift = (fan ? fan + 0.16 : 0) + 0.18;
       var hood = box(1.7, 0.12, 0.74, roof, 0, 2.31 + lift, front + 0.35);
       hood.rotation.x = 0.14;
@@ -1731,7 +1735,8 @@
     var colors = look ? look.style : houseStyles[number % houseStyles.length];
     var style = { wall: colors[0], roof: colors[1], frameCss: colors[2], door: colors[3],
       finish: colors[4], trim: colors[5], form: colors[6], pitch: colors[7], crown: colors[8],
-      entry: colors[9], bay: 3 };
+      entry: colors[9], bay: 3, shutter: look && look.shutter, gable: look && look.gable,
+      ownChimney: !!(look && look.exterior) };
     var g = new THREE.Group();
     g.name = 'house';
     var base = 0.28, trim = mat(style.frameCss, 0.72);
@@ -1768,6 +1773,9 @@
       });
     }
     houseEntry(g, W, front, style, base, floorH, fan);
+    if (look && look.exterior) {
+      look.exterior(g, { front: front, height: H, near: band === 'full', box: box, mat: mat, flat: flat, prep: prep });
+    }
     /* threshold plate in front of the door slab (which ends at
        D/2+0.12): low and shallow so the door reads on the ground
        line — the old 1 m deep step hid the door's bottom 0.2 m and

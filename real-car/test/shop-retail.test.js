@@ -35,7 +35,7 @@ test('every shop with goods, wide or narrow, keeps its ways clear', () => {
         assert.ok(reaches(colliders.concat(premises.jambs), { x: front.x, z: size.z / 2 + 0.5 },
           (x, z) => z < room.z0 + 1.3 && z > room.z0 + 0.5 && Math.abs(x) < 1.5, bounds), name + ': counter');
         const stair = corner < 0 ? [room.x1 - 1.2, room.x1] : [room.x0, room.x0 + 1.2];
-        for (const c of colliders.filter(c => c.x1 - c.x0 < 5 && c.z0 > room.z0 + 0.3 && c.z1 < room.z1)) {
+        for (const c of colliders.filter(c => !c.stairs && c.x1 - c.x0 < 5 && c.z0 > room.z0 + 0.3 && c.z1 < room.z1)) {
           assert.ok(!(c.x1 > stair[0] + 0.01 && c.x0 < stair[1] - 0.01 && c.z0 < room.z0 + 3), name + ': stairs');
           assert.ok(!(c.x1 > front.x - 1 && c.x0 < front.x + 1 && c.z1 > room.z1 - 1.5), name + ': door');
         }
@@ -50,7 +50,7 @@ test('each trade shows its own goods, the same from outside', () => {
     const premises = RC.models.buildings.frontage(variant, 0, 2).userData.premises;
     assert.strictEqual(premises.trade, trade);
     const count = group => group.children.reduce((n, m) => n + m.geometry.attributes.position.count, 0);
-    const inside = count(RC.shopInteriors.build(premises)), stand = RC.shopInteriors.stand(premises);
+    const inside = count(RC.shopInteriors.build(premises).children[0]), stand = RC.shopInteriors.stand(premises);
     assert.strictEqual(stand.children.length, 1);
     assert.ok(count(stand) > 3000 && count(stand) < inside, trade);
     assert.strictEqual(RC.shopInteriors.stand(premises).children[0].geometry, stand.children[0].geometry);

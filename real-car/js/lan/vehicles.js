@@ -173,6 +173,7 @@ RC.lanVehicles = (function () {
       if (r.length > 8 && RC.lanTuning) RC.lanTuning.pose(mesh, r[8], r[9]);
       mesh.position.set(r[3] / 100, r[4] / 100, r[5] / 100);
       mesh.rotation.y = r[6] / 1000;
+      if (RC.parkedGround) RC.parkedGround.pose(mesh);
       RC.car.addDynamicStatic(mesh);
       c = list[k] = { mesh: mesh, row: r };
       if (r[7]) {
@@ -230,6 +231,8 @@ RC.lanVehicles = (function () {
     m.position.z += (z - m.position.z) * k;
     var turn = r[5] / 1000 - m.rotation.y;
     m.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * k;
+    /* a row has no tilt: the road here gives it, as under the driver */
+    if (RC.parkedGround) RC.parkedGround.pose(m, RC.car.groundHeight);
   }
 
   /* ---- the host decides ---- */
@@ -312,6 +315,14 @@ RC.lanVehicles = (function () {
     lan().send('drive', [driver].concat(r));
     if (driver !== 1) show(driver, r);
     return true;
+  }
+
+  /* host: this driver started again elsewhere; where his car was no longer
+     bounds where it may be */
+  function startedAgain(driver) {
+    if (!said[driver]) return;
+    if (said[driver].row[6]) empty(driver);
+    delete said[driver];
   }
 
   /* a guest on foot again, never far from the car he left */
@@ -725,7 +736,7 @@ RC.lanVehicles = (function () {
     });
   }
 
-  return { init: init, update: update, park: park, reach: reach, leave: leave,
+  return { startedAgain: startedAgain, init: init, update: update, park: park, reach: reach, leave: leave,
     occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
     bikes: bikes, driven: driven, standby: standby, forget: drop, abandoned: abandoned, retire: retire,
     last: function () { return latest; },
