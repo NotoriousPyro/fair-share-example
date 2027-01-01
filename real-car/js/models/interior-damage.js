@@ -285,8 +285,11 @@ RC.models.interiorDamage = (function () {
   /* A cut shape borrows the whole one's lists: throwing it away as it is
      would take them off the graphics card, to be sent all over again. */
   function free(geo) {
-    Object.keys(geo.attributes).forEach(function (name) { geo.deleteAttribute(name); });
+    /* let go of only for the card: somebody may be half way through reading it */
+    var lists = geo.attributes;
+    geo.attributes = {};
     geo.dispose();
+    geo.attributes = lists;
   }
 
   /* the pieces of the triangles a hole runs through, drawn beside the rest */

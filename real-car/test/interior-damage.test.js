@@ -195,9 +195,12 @@ test('cutting and mending a room never throws its whole lists away', function ()
   assert.strictEqual(mesh.geometry.attributes.position, bare.attributes.position);
   assert.strictEqual(mesh.children.length, 1, 'the broken edges');
   const holed = mesh.geometry;
+  let sent;
+  holed.addEventListener('dispose', () => { sent = Object.keys(holed.attributes); });
   RC.models.interiorDamage.clear();
   assert.strictEqual(mesh.geometry, bare);
   assert.strictEqual(mesh.children.length, 0);
-  assert.deepStrictEqual(Object.keys(holed.attributes), [], 'let go before it was thrown away');
+  assert.deepStrictEqual(sent, [], 'no shared list taken off the card');
+  assert.strictEqual(holed.attributes.position, bare.attributes.position, 'still there for who was reading');
   assert.ok(bare.attributes.position);
 });
