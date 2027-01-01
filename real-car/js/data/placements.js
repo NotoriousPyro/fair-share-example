@@ -72,7 +72,7 @@ RC.data = RC.data || {};
 RC.data.placements = [
   { model: "buildings.hospital", poi: "hospital", x: -250, z: -355, rotationY: 0 },
   { model: "buildings.shop", poi: "shop", x: -380, z: -120, rotationY: 0 },
-  { model: "buildings.blueHouse", poi: "blueHouse", x: -150, z: -450, rotationY: 0 },
+  { model: "buildings.blueHouse", poi: "blueHouse", x: -150, z: -450, rotationY: Math.PI },
   { model: "buildings.station", poi: "station", x: -535, z: -450, rotationY: 0 },
   { model: "buildings.clinic", poi: "clinic", x: 60, z: -450, rotationY: 0 },
   { model: "buildings.townGarage", poi: "garage", x: -279, z: -22, rotationY: -1.570796 },

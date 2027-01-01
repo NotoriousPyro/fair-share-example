@@ -334,6 +334,8 @@ RC.lanWorld = (function () {
     RC.lanState.init();
     if (RC.gardenBoundaries) RC.gardenBoundaries.init();
     RC.lanVehicles.init();
+    if (RC.lanAircraftContact) RC.lanAircraftContact.init();
+    if (RC.lanRespray) RC.lanRespray.init();
     RC.lanFoot.init();
     RC.lanCombat.init();
     if (RC.lanWounds) RC.lanWounds.init();

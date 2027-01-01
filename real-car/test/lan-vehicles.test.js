@@ -91,6 +91,9 @@ test('only well formed messages are taken', () => {
   const g = game();
   assert.ok(g.types.car.valid(g.car(5)));
   assert.strictEqual(g.types.car.valid([9, 0, 0, 0, 0, 0, 1, 0, 0, 0]), null);
+  const resprayed = g.car(0);
+  resprayed[1] = 28 * 8 + 3;   /* the last swatch of garage-paint.js */
+  assert.ok(g.types.car.valid(resprayed), 'a resprayed car still gets through');
   assert.strictEqual(g.types.ride.valid([7, 0, 0]), null);
   assert.strictEqual(g.types.seats.valid([[1, 2]]), null);
 });

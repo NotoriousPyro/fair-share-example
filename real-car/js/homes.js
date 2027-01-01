@@ -495,7 +495,9 @@ RC.homes = (function () {
     if (home.upper && home.upper.length === st.levels.length) return;
     if (!home.upper) home.upper = [null];
     while (home.upper.length < st.levels.length) {
-      var made = RC.models.upperRooms.build(home.shell.userData.plan, home.upper.length);
+      var made = home.commercial ?
+        RC.models.shopUpperFloors.build(home.shell.userData.premises, home.upper.length) :
+        RC.models.upperRooms.build(home.shell.userData.plan, home.upper.length);
       made.fittings = fittings(made);
       home.inside.add(made);
       made.updateMatrixWorld(true);
