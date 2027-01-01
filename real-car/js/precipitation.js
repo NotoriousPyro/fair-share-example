@@ -32,6 +32,18 @@ RC.precipitation = (function () {
 
   function clamp(v) { return Math.max(0, Math.min(1, v)); }
 
+  /* the vehicle he has taken and is driving, if it is not his own car */
+  function taken() {
+    var ps = RC.player && RC.player.state, car = ps && ps.mode === 'driving' && ps.car;
+    return car && car.kind !== 'own' && car.mesh || null;
+  }
+
+  /* half width, half length and height of what keeps the rain off him */
+  function hull() {
+    var mesh = taken(), size = mesh && mesh.userData.size;
+    return size ? { x: size.x / 2 + 0.05, z: size.z / 2 + 0.1, top: size.height + 0.05 } : CAR;
+  }
+
   /* how much of it is rain, snow and thunderstorm; a shower comes and goes */
   function amounts(w, t) {
     function share(kind) {
@@ -48,7 +60,7 @@ RC.precipitation = (function () {
   }
 
   var COVER = [
-    'uniform sampler2D heights; uniform vec2 mapAt; uniform vec4 car; uniform float carY;',
+    'uniform sampler2D heights; uniform vec2 mapAt; uniform vec4 car; uniform float carY; uniform vec3 hull;',
     'float topAt(vec2 p) {',
     '  vec2 uv = vec2((p.x - mapAt.x) / ' + MAP + '.0 + 0.5, 0.5 - (p.y - mapAt.y) / ' + MAP + '.0);',
     '  vec4 c = texture2D(heights, uv);',
@@ -56,9 +68,9 @@ RC.precipitation = (function () {
     '}',
     'bool inCar(vec3 p) {',
     '  vec2 d = p.xz - car.xy;',
-    '  return abs(d.x * car.z - d.y * car.w) < ' + CAR.x.toFixed(2) + ' &&',
-    '    abs(d.x * car.w + d.y * car.z) < ' + CAR.z.toFixed(2) + ' &&',
-    '    p.y > carY - 0.5 && p.y < carY + ' + CAR.top.toFixed(2) + ';',
+    '  return abs(d.x * car.z - d.y * car.w) < hull.x &&',
+    '    abs(d.x * car.w + d.y * car.z) < hull.y &&',
+    '    p.y > carY - 0.5 && p.y < carY + hull.z;',
     '}'
   ].join('\n');
 
@@ -128,6 +140,7 @@ RC.precipitation = (function () {
     shared = {
       heights: { value: target.texture }, mapAt: { value: new THREE.Vector2() },
       car: { value: new THREE.Vector4(1e6, 1e6, 1, 0) }, carY: { value: 0 },
+      hull: { value: new THREE.Vector3(CAR.x, CAR.z, CAR.top) },
       eye: { value: new THREE.Vector3() }
     };
 
@@ -211,10 +224,10 @@ RC.precipitation = (function () {
   function look(eye) {
     var renderer = RC.core.renderer, cell = MAP / PIXELS;
     var x = Math.round(eye.x / cell) * cell, z = Math.round(eye.z / cell) * cell;
-    var hidden = [];
+    var hidden = [], ridden = taken();
     (function hide(o) {
       if (!o.visible) return;
-      if (passes(o)) { o.visible = false; hidden.push(o); return; }
+      if (o === ridden || passes(o)) { o.visible = false; hidden.push(o); return; }
       for (var i = 0; i < o.children.length; i++) hide(o.children[i]);
     })(scene);
     above.position.set(x, eye.y + 45, z);
@@ -258,10 +271,10 @@ RC.precipitation = (function () {
   function sheltered(x, y, z) {
     var car = RC.car && RC.car.state;
     if (car && car.pos) {
-      var dx = x - car.pos.x, dz = z - car.pos.z, h = car.heading || 0;
-      if (Math.abs(dx * Math.cos(h) - dz * Math.sin(h)) < CAR.x &&
-          Math.abs(dx * Math.sin(h) + dz * Math.cos(h)) < CAR.z &&
-          y > car.pos.y - 0.5 && y < car.pos.y + CAR.top) return true;
+      var dx = x - car.pos.x, dz = z - car.pos.z, h = car.heading || 0, box = hull();
+      if (Math.abs(dx * Math.cos(h) - dz * Math.sin(h)) < box.x &&
+          Math.abs(dx * Math.sin(h) + dz * Math.cos(h)) < box.z &&
+          y > car.pos.y - 0.5 && y < car.pos.y + box.top) return true;
     }
     var top = topAt(x, z);
     return top === null ? null : top > y + 0.25;
@@ -298,6 +311,8 @@ RC.precipitation = (function () {
     if (car && car.pos) {
       shared.car.value.set(car.pos.x, car.pos.z, Math.cos(car.heading || 0), Math.sin(car.heading || 0));
       shared.carY.value = car.pos.y;
+      var box = hull();
+      shared.hull.value.set(box.x, box.z, box.top);
     }
     var count = RC.effectsQuality ? RC.effectsQuality.count : function (n) { return n; };
     var gust = 1 + now.storm * 0.7 * Math.sin(t * 0.9) * Math.sin(t * 0.37 + 2);

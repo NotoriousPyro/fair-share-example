@@ -24,4 +24,13 @@ for (let n = 0; n < 2000; n++) {
 }
 assert(strikes > 0, 'storms have lightning');
 assert.strictEqual(Math.round(storm.thunderDelay(1029)), 3);
+// inside a taken van it is as dry as the van is big, not as big as his own car
+RC.car = { state: { pos: { x: 0, y: 0, z: 0 }, heading: 0 } };
+const dryAt = () => RC.precipitation.sheltered(0, 2.2, 3) === true;
+assert(!dryAt(), 'above and behind his own car it rains');
+RC.player = { state: { mode: 'driving', car: { kind: 'traffic', mesh: { userData: { size: { x: 2.5, z: 7, height: 2.8 } } } } } };
+assert(dryAt(), 'the same spot is inside a van');
+RC.player.state.mode = 'foot';
+assert(!dryAt());
+
 console.log('precipitation ok,', strikes, 'strikes');
