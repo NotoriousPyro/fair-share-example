@@ -312,6 +312,7 @@ RC.lanWorld = (function () {
     RC.lanAircraft.init();
     RC.lanBunker.init();
     RC.lanFalls.init();
+    if (RC.lanLoot) RC.lanLoot.init();
     RC.ammoCaches.init();
     if (RC.hostSpawn) RC.hostSpawn.init();
     lan.on('leave', remove);

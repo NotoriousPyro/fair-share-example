@@ -1,0 +1,83 @@
+/* Valuables upstairs: on every floor, clear of one another, the same each
+   time, and one thing for one thief in a LAN game. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const THREE = require('../js/vendor/three.min.js');
+
+const root = path.join(__dirname, '..');
+
+function load(files, ctx) {
+  ctx.RC = ctx.window.RC;
+  vm.createContext(ctx);
+  for (const f of files) vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
+  return ctx.window.RC;
+}
+
+test('things are set down on clear tables only, the same ones every time', () => {
+  const RC = load(['js/models/loot.js', 'js/upper-loot.js'], { window: { RC: {} }, THREE });
+  function floor() {
+    const g = new THREE.Group();
+    const table = x => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(1, 0.7, 0.8), new THREE.MeshBasicMaterial());
+      m.position.set(x, 0.35, 0);
+      g.add(m);
+      return { x0: x - 0.5, x1: x + 0.5, z0: -0.4, z1: 0.4, top: 0.7, room: 'room' + x };
+    };
+    g.position.set(5, 3, 2);
+    g.userData = { kind: 'street', floorY: 3, valuables: [], supports: [table(0), table(3)] };
+    /* the second one is piled high */
+    const pile = new THREE.Mesh(new THREE.BoxGeometry(1, 0.2, 0.8), new THREE.MeshBasicMaterial());
+    pile.position.set(3, 0.8, 0);
+    pile.rotation.z = 0.3;
+    g.add(pile);
+    return g;
+  }
+  const a = floor(), b = floor();
+  RC.upperLoot.place(a);
+  RC.upperLoot.place(b);
+  const list = g => g.userData.valuables.map(v => [v.name, v.object.position.x, v.object.position.y]);
+  assert.strictEqual(a.userData.valuables.length, 1);
+  assert(Math.abs(a.userData.valuables[0].object.position.y - 0.7) < 0.01);
+  assert.deepStrictEqual(Array.from(list(a)), Array.from(list(b)));
+  assert(RC.upperLoot.supported(a, a.userData.valuables[0]));
+  a.children[0].geometry = new THREE.BufferGeometry();
+  assert(!RC.upperLoot.supported(a, a.userData.valuables[0]));
+});
+
+function game(role) {
+  const save = { robbed: {}, loot: [] }, sent = [], on = {};
+  const RC = load(['js/loot.js', 'js/lan/loot.js'], { window: { RC: {} }, console });
+  RC.save = { load: () => save, save() {}, addWallet() {} };
+  RC.models = { loot: { laptop() {} } };
+  RC.lan = { id: role === 'host' ? 1 : 2, role, peers: [2, 3], define() {},
+    on: (type, fn) => { on[type] = fn; }, send: (type, d, to) => sent.push([type, to]) };
+  RC.lanLoot.init();
+  return { RC, save, sent, on };
+}
+
+test('the host gives a thing to the first who asks, and saves it as gone', () => {
+  const g = game('host');
+  g.on.claim(['10,20/1', 0], 2);
+  assert.deepStrictEqual(g.sent, [['claim', 2], ['looted', 3]]);
+  assert.strictEqual(g.save.robbed['10,20/1'].length, 1);
+  assert.strictEqual(g.save.loot.length, 0);
+  g.on.claim(['10,20/1', 0], 3);
+  assert.deepStrictEqual(g.sent[2], ['looted', 3]);
+  assert(!g.RC.loot.add('laptop', { house: '10,20/1', index: 0 }));
+});
+
+test('a guest takes only what the host grants, and keeps no record of the others', () => {
+  const g = game('guest');
+  let got = 0;
+  g.RC.lanLoot.claim('a/1', 0, () => got++);
+  assert.strictEqual(got, 0);
+  g.on.claim(['a/1', 0]);
+  assert.strictEqual(got, 1);
+  g.on.looted(['a/1', 1]);
+  assert(!g.RC.loot.add('laptop', { house: 'a/1', index: 1 }));
+  assert.deepStrictEqual(Object.keys(g.save.robbed), []);
+});
