@@ -457,7 +457,12 @@
     root.add(line);
     RC.models.fighterJet.jet = jet;
     wayThere(root);
+    /* Where the satnav takes him: the foot of the cockpit ladder, and the way
+       there from the road along the painted line, round the nose. */
+    var mount = jet.userData.mount, x = jet.position.x - mount.x, z = jet.position.z - mount.z;
+    RC.models.fighterJet.stand = { x: x, z: z, lane: [{ x: -8, z: 430 }, { x: -8, z: 463 },
+      { x: -94, z: 463 }, { x: -95.5, z: z }, { x: x, z: z }] };
   }
 
-  RC.models.fighterJet = { create: create, place: place, jet: null };
+  RC.models.fighterJet = { create: create, place: place, jet: null, stand: null };
 })();
