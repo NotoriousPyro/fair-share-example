@@ -481,8 +481,11 @@ RC.flight = (function () {
       RC.player.state.pos.copy(RC.cheats.escape(at, c.yaw, 10));
       RC.player.hideBody(false);
     } else RC.app.die(burst);
+    var struck = RC.blast ? gash(c, speed) : null;
     if (RC.blast) RC.blast.detonate({ x: burst.x, y: burst.y + 1, z: burst.z },
-      { kind: 'rocket', spared: gash(c, speed) });
+      { kind: 'rocket', spared: struck });
+    /* after charring: the wings that meet a wall stay outside it */
+    if (isJet && struck && RC.models && RC.models.jetWreck) RC.models.jetWreck.shear(c.mesh);
     return true;
   }
 
@@ -531,6 +534,10 @@ RC.flight = (function () {
   /* back on its stand, whole */
   function stand(c) {
     unwreck(c);
+    if (c.mesh.userData.jet) {
+      if (RC.jetWreck) RC.jetWreck.clear(c.mesh);
+      if (RC.models && RC.models.jetWreck) RC.models.jetWreck.mend();
+    }
     if (RC.panelDeformation) RC.panelDeformation.repair(c.mesh);
     silence(c);
     park(c);

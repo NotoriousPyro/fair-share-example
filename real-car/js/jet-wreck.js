@@ -32,6 +32,7 @@ RC.jetWreck = (function () {
   var G = 9.81;
   var WRECK_LIFE = 12;          /* s, then the wreck rests where it is */
   var HIGH = 4, FLOORS = 6;     /* hospital storey height and count */
+  var AHEAD = 3, MID = 1.5;     /* m from its origin: forward and up */
   var REST_SPEED = 1.2;         /* m/s below which the wreck settles */
   var BOUNCE = 0.25;            /* fraction of impact speed kept, vertical */
   var FRICTION = 0.55;          /* fraction of horizontal speed kept per bounce */
@@ -66,9 +67,7 @@ RC.jetWreck = (function () {
       },
       rest: false,
       t: 0,
-      building: building,
-      breaches: building && RC.buildingDamage && RC.buildingDamage.breaches
-        ? RC.buildingDamage.breaches(building) : []
+      building: building
     };
     /* keep the impact orientation; gravity and spin take it from here */
     mesh.rotation.reorder('YXZ');
@@ -79,7 +78,8 @@ RC.jetWreck = (function () {
   function surfaceAt(x, z, fromY) {
     var best = RC.car && RC.car.groundHeight ? RC.car.groundHeight(x, z) : 0;
     var b = wreck.building;
-    if (!b || !wreck.breaches) return best;
+    if (!b) return best;
+    var torn = breaches();
     var lx = x - b.position.x, lz = z - b.position.z;
     /* inside the hospital footprint? */
     if (Math.abs(lx) > 30 || Math.abs(lz) > 26) return best;
@@ -88,23 +88,45 @@ RC.jetWreck = (function () {
       if (fy > fromY + 0.3) continue;
       if (fy <= best) continue;
       /* a floor the strike removed is no floor at all */
-      if (wreck.breaches.length && RC.jetBreach &&
-          RC.jetBreach.holed(wreck.breaches, k, lx, lz)) continue;
+      if (torn.length && RC.jetBreach && RC.jetBreach.holed(torn, k, lx, lz)) continue;
       best = fy;
     }
     return best;
   }
 
-  /* Would the wreck at (x, y, z) be inside a wall or column? */
+  /* The hospital's own walls: open where the strike tore them (the rooms of
+     jet-breach.js), standing everywhere else. */
+  function walled(x, y, z) {
+    var b = wreck.building;
+    if (!b || !b.userData.size) return false;
+    var lx = x - b.position.x, lz = z - b.position.z, size = b.userData.size;
+    if (Math.abs(lx) > size.x / 2 || Math.abs(lz) > size.z / 2 || y > size.height) return false;
+    var level = Math.max(0, Math.floor(y / HIGH));
+    return !(RC.jetBreach && RC.jetBreach.opened(breaches(), level, lx, lx, lz, lz));
+  }
+
+  /* asked each time: the strike tears its hole just after the launch */
+  function breaches() {
+    var damage = RC.buildingDamage;
+    return wreck.building && damage && damage.breaches ? damage.breaches(wreck.building) : [];
+  }
+
+  function hospitals(obj) {
+    var b = wreck.building, damage = RC.buildingDamage;
+    return !!b && !!obj && (obj === b || !!damage && !!damage.bodyOf && damage.bodyOf(obj) === b);
+  }
+
+  /* Would the fuselage at (x, y, z) be inside a wall or column? */
   function blocked(x, y, z) {
+    if (walled(x, y, z)) return true;
     if (!RC.car || !RC.car.solidsNear) return false;
     var solids = RC.car.solidsNear(x, z, 6);
     for (var i = 0; i < solids.length; i++) {
       var s = solids[i];
-      if (s.aircraft === wreck.mesh) continue;
+      if (s.aircraft === wreck.mesh || hospitals(s.obj)) continue;
       var dx = x - s.x, dz = z - s.z;
-      var inside = Math.abs(dx * s.cos - dz * s.sin) < s.hx + 0.8 &&
-        Math.abs(dx * s.sin + dz * s.cos) < s.hz + 0.8;
+      var inside = Math.abs(dx * s.cos - dz * s.sin) < s.hx &&
+        Math.abs(dx * s.sin + dz * s.cos) < s.hz;
       if (!inside) continue;
       /* height: a solid only blocks within its own storeys */
       if (s.minY !== undefined && (y < s.minY || y > s.maxY)) continue;
@@ -112,21 +134,6 @@ RC.jetWreck = (function () {
       var top = size && size.height ? size.height : (s.maxY !== undefined ? s.maxY : 4);
       var base = s.minY !== undefined ? s.minY : (RC.car.groundHeight ? RC.car.groundHeight(s.x, s.z) : 0);
       if (y > base - 0.5 && y < base + top + 0.5) return true;
-    }
-    /* hospital interior walls, accounting for breach openings */
-    var b = wreck.building;
-    if (b && wreck.breaches && wreck.breaches.length && RC.hospitalFloors) {
-      var lx = x - b.position.x, lz = z - b.position.z;
-      if (Math.abs(lx) < 30 && Math.abs(lz) < 26) {
-        var level = Math.max(0, Math.min(FLOORS - 1, Math.floor(y / HIGH)));
-        /* inside the stair hall or a room whose wall still stands */
-        if (RC.jetBreach && !RC.jetBreach.opened(wreck.breaches, level, lx - 0.5, lx + 0.5, lz - 0.5, lz + 0.5)) {
-          /* the breach opened this patch; no wall here */
-        } else if (Math.abs(lx) > 2.5 && Math.abs(lz) > 11 && Math.abs(lz) < 24) {
-          /* ring corridor walls: rough check, the breach list refines it */
-          return true;
-        }
-      }
     }
     return false;
   }
@@ -147,10 +154,13 @@ RC.jetWreck = (function () {
       var ny = p.y + wreck.vel.y * h;
       var nz = p.z + wreck.vel.z * h;
 
-      /* wall or column in the way: stop horizontal motion, keep falling */
-      if (blocked(nx, ny, nz)) {
-        wreck.vel.x *= -0.15;
-        wreck.vel.z *= -0.15;
+      /* wall or column in the way: stop horizontal motion, keep falling.
+         No bounce, which would throw it back out of the hole it made */
+      var pace = Math.hypot(wreck.vel.x, wreck.vel.z);
+      if (pace > 0.01 && blocked(nx + wreck.vel.x / pace * AHEAD, ny + MID,
+          nz + wreck.vel.z / pace * AHEAD)) {
+        wreck.vel.x = 0;
+        wreck.vel.z = 0;
         wreck.spin.x *= 0.7;
         wreck.spin.z *= 0.7;
         nx = p.x;
@@ -194,6 +204,7 @@ RC.jetWreck = (function () {
     launch: launch,
     update: update,
     active: function () { return !!wreck && !wreck.rest; },
-    clear: function () { wreck = null; }
+    /* all, or only if it is this one: it stands whole again */
+    clear: function (mesh) { if (!mesh || wreck && wreck.mesh === mesh) wreck = null; }
   };
 })();

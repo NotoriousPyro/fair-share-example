@@ -98,3 +98,56 @@ test('clear() stops the wreck', () => {
   jw.clear();
   assert.ok(!jw.active(), 'cleared');
 });
+test('a wreck goes in through the hole the strike tears, and stops at the walls behind', () => {
+  const context = { console, THREE };
+  context.window = context;
+  const hospital = new THREE.Group();
+  hospital.userData.size = { x: 60, z: 50, height: 24 };
+  /* the hole is torn just after the launch: floor 2, 10 m in from the front */
+  const holes = [];
+  context.RC = {
+    car: { groundHeight: () => 0, solidsNear: () => [{ obj: hospital, x: 0, z: 0,
+      cos: 1, sin: 0, hx: 30, hz: 25 }] },
+    core: { scene: { getObjectByName: () => ({ getObjectByName: () => hospital }) } },
+    buildingDamage: { breaches: () => holes, bodyOf: o => o }
+  };
+  vm.createContext(context);
+  for (const name of ['jet-breach', 'jet-wreck']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/' + name + '.js'), 'utf8'), context);
+  }
+  const c = craft(0, 9, 32, 0, 0);
+  context.RC.jetWreck.launch(c, 60);
+  holes.push({ level: 2, room: [[-4, 4, 15, 26]], bite: [-4, 4, 23, 26] });
+  for (let i = 0; i < 600; i++) context.RC.jetWreck.update(1 / 60);
+  const p = c.mesh.position;
+  assert.ok(p.z < 23 && p.z > 14, `inside the ward, not through or back out: z=${p.z.toFixed(1)}`);
+  assert.ok(Math.abs(p.y - 8) < 0.1, 'on the floor it reached: y=' + p.y);
+});
+
+test('the wings come off a wreck and are back on the restored jet', () => {
+  const context = { console, THREE };
+  context.window = context;
+  context.RC = { core: { scene: new THREE.Group() }, car: { groundHeight: () => 0 } };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models/jet-wreck.js'), 'utf8'), context);
+  const jet = new THREE.Group();
+  const body = new THREE.BoxGeometry(1, 1, 8).toNonIndexed();
+  const left = new THREE.BoxGeometry(3, 0.1, 1).translate(-3, 0, 0).toNonIndexed();
+  const count = body.attributes.position.count + left.attributes.position.count;
+  const merged = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(
+    [...body.attributes.position.array, ...left.attributes.position.array], 3));
+  const mesh = new THREE.Mesh(merged, new THREE.MeshBasicMaterial());
+  jet.add(mesh);
+  jet.position.y = 10;
+  context.RC.models.jetWreck.shear(jet);
+  assert.strictEqual(mesh.geometry.attributes.position.count, body.attributes.position.count);
+  const group = context.RC.core.scene.children[0];
+  assert.strictEqual(group.children.length, 1);
+  assert.strictEqual(group.children[0].geometry.attributes.position.count,
+    count - body.attributes.position.count);
+  for (let i = 0; i < 200; i++) context.RC.models.jetWreck.update(0.05);
+  assert.ok(group.children[0].position.y < 0.3, 'the wing fell to the ground');
+  context.RC.models.jetWreck.mend();
+  assert.strictEqual(mesh.geometry, merged);
+  assert.strictEqual(group.children.length, 0);
+});

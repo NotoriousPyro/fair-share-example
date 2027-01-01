@@ -1,6 +1,7 @@
 /* Real Car — js/models/jet-wreck.js: debris when a fighter jet comes apart.
  *
- * RC.models.jetWreck = { burst(at, speed, yaw), update(dt), clear(), active() }
+ * RC.models.jetWreck = { burst(at, speed, yaw), shear(jet), mend(), update(dt),
+ *                        clear(), active() }
  *
  * A jet striking a building sheds fragments along its path: skin panels,
  * structure and glass, thrown out at the impact and settled by gravity.
@@ -103,8 +104,9 @@ RC.models.jetWreck = (function () {
   }
 
   function update(dt) {
-    if (!live) return;
     var step = Math.min(dt, 0.05);
+    fall(step);
+    if (!live) return;
     for (var i = 0; i < pool.length; i++) {
       var f = pool[i];
       if (!f.active) continue;
@@ -144,7 +146,89 @@ RC.models.jetWreck = (function () {
     }
   }
 
+  /* The wings do not go through the hole: what of the jet lies further out
+     than WING from its middle comes off and falls. Cut out of its own meshes,
+     in the material they have now (charred), and put back by mend(). */
+  var WING = 1.3;
+  var shed = [], pieces = [];   /* { mesh, was }, { mesh, vel, spin, down } */
+
+  function cut(geo, keep) {
+    var out = new THREE.BufferGeometry(), names = Object.keys(geo.attributes);
+    names.forEach(function (name) {
+      var a = geo.attributes[name], list = [];
+      keep.forEach(function (i) {
+        for (var k = 0; k < a.itemSize; k++) list.push(a.array[i * a.itemSize + k]);
+      });
+      out.setAttribute(name, new THREE.BufferAttribute(new a.array.constructor(list), a.itemSize, a.normalized));
+    });
+    return out;
+  }
+
+  function shear(jet) {
+    mend();
+    materials();
+    ensureGroup();
+    jet.updateMatrixWorld(true);
+    var parts = jet.children.filter(function (o) { return o.isMesh && !o.geometry.index; });
+    [-1, 1].forEach(function (side) {
+      parts.forEach(function (mesh) {
+        var pos = mesh.geometry.attributes.position, off = [], kept = [];
+        for (var i = 0; i + 2 < pos.count; i += 3) {
+          var x = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3 + mesh.position.x;
+          (x * side > WING ? off : kept).push(i, i + 1, i + 2);
+        }
+        if (!off.length) return;
+        var geo = cut(mesh.geometry, off);
+        geo.computeBoundingBox();
+        var middle = geo.boundingBox.getCenter(new THREE.Vector3());
+        geo.translate(-middle.x, -middle.y, -middle.z);
+        var piece = new THREE.Mesh(geo, mesh.material);
+        piece.position.copy(mesh.localToWorld(middle));
+        piece.quaternion.copy(mesh.getWorldQuaternion(new THREE.Quaternion()));
+        group.add(piece);
+        var out = new THREE.Vector3(side, 0, 0).applyQuaternion(piece.quaternion);
+        pieces.push({ mesh: piece, vel: out.multiplyScalar(2.5), spin: side * 1.4, down: false });
+        var before = shed.filter(function (s) { return s.mesh === mesh; })[0];
+        if (!before) shed.push({ mesh: mesh, was: mesh.geometry });
+        var rest = cut(mesh.geometry, kept);
+        if (before) mesh.geometry.dispose();
+        mesh.geometry = rest;
+      });
+    });
+  }
+
+  function mend() {
+    shed.forEach(function (s) {
+      s.mesh.geometry.dispose();
+      s.mesh.geometry = s.was;
+    });
+    pieces.forEach(function (p) {
+      p.mesh.geometry.dispose();
+      if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
+    });
+    shed = [];
+    pieces = [];
+  }
+
+  /* the wings fall and lie, as long as the wreck does */
+  function fall(step) {
+    pieces.forEach(function (p) {
+      if (p.down) return;
+      var at = p.mesh.position;
+      p.vel.y -= G * step;
+      at.addScaledVector(p.vel, step);
+      p.mesh.rotateZ(p.spin * step);
+      var ground = RC.car && RC.car.groundHeight ? RC.car.groundHeight(at.x, at.z) : 0;
+      if (at.y > ground + 0.15) return;
+      at.y = ground + 0.15;
+      var turn = new THREE.Euler().setFromQuaternion(p.mesh.quaternion, 'YXZ');
+      p.mesh.rotation.set(0, turn.y, 0, 'YXZ');
+      p.down = true;
+    });
+  }
+
   function clear() {
+    mend();
     for (var i = 0; i < pool.length; i++) {
       pool[i].active = false;
       pool[i].mesh.visible = false;
@@ -155,6 +239,8 @@ RC.models.jetWreck = (function () {
 
   return {
     burst: burst,
+    shear: shear,
+    mend: mend,
     update: update,
     clear: clear,
     active: function () { return live > 0; }
