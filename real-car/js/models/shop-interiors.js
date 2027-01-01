@@ -208,11 +208,11 @@ RC.shopInteriors = (function () {
   function* prepare(premises) { yield build(premises); }
 
   /* a counter and shelves for the windows further off */
+  /* the fitted room as seen through the glass from the street: the same
+     dress() furnishing as inside, so the trade shows before he enters */
   function stand(premises) {
-    var room = roomOf(premises), long = Math.min(3.4, room.x1 - room.x0 - 3.4);
-    var x = (room.x0 + room.x1) / 2;
-    room.put(long, 0.98, 0.6, '#7a5a3a', x, 0, room.z0 + 1.75);
-    room.put(room.x1 - room.x0 - 2.6, 1.9, 0.35, '#6b543c', x, 0, room.z0 + 0.18);
+    var room = roomOf(premises);
+    (own[room.trade] || basic)(room);
     return merged(room.group);
   }
 
