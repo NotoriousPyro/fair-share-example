@@ -267,6 +267,7 @@ RC.lanWorld = (function () {
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
     if (state === 'play') { RC.lanPopulation.update(dt); RC.lanFoot.update(dt); RC.lanFalls.update(dt); }
     if (state !== 'menu' && state !== 'intro') RC.lanCombat.update(dt);
+    if (state !== 'menu' && state !== 'intro' && RC.lanWounds) RC.lanWounds.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
     if (state !== 'menu' && state !== 'intro' && RC.lanTanks) RC.lanTanks.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanAircraft.update(dt);
@@ -335,6 +336,7 @@ RC.lanWorld = (function () {
     RC.lanVehicles.init();
     RC.lanFoot.init();
     RC.lanCombat.init();
+    if (RC.lanWounds) RC.lanWounds.init();
     if (RC.lanTanks) RC.lanTanks.init();
     RC.lanBikes.init();
     if (RC.lanStandby) RC.lanStandby.init();
