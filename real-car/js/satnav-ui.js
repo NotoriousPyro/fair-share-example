@@ -86,7 +86,7 @@ RC.satnavUI = (function () {
     });
     var typed = RC.satnavCoordinates.mount(dialog.querySelector('#trip-coords'), { onPoint: function (world) {
       drop(world);
-      var at = RC.player.state.pos || RC.car.state.pos;
+      var at = RC.satnavPosition.here();
       map.fit([at, world].concat(pin.route ? pin.route.points : []));
     } });
 
@@ -135,7 +135,7 @@ RC.satnavUI = (function () {
 
     function select(id) {
       selected = RC.minimap3d.destinations().find(function (p) { return p.id === id; });
-      var player = RC.player.state.pos ? RC.player.state : RC.car.state;
+      var player = RC.satnavPosition.state();
       var from = { x: player.pos.x, z: player.pos.z, heading: player.mode === 'foot' ? undefined : player.heading };
       var route = RC.satnav.route(from, id);
       preview = route.ok ? route : null;
