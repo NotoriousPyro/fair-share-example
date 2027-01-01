@@ -190,7 +190,7 @@ RC.lanAircraft = (function () {
     }
     var c = crafts()[i], old = said[i];
     var w = id === 1 ? RC.player.state.pos : RC.lanMotion.player(id);
-    if (!c || !old || !(old.row[8] & PILOTED) || old.by === id || !w || had || !still(i) || flownBy(id)) return;
+    if (!c || c.mesh.userData.jet || !old || !(old.row[8] & PILOTED) || old.by === id || !w || had || !still(i) || flownBy(id)) return;
     var door = doorOf(old.row);
     if (Math.hypot(w.x - door.x, w.z - door.z) > DOOR) return;
     seats.register(i, c.mesh, SEATS);
@@ -239,7 +239,7 @@ RC.lanAircraft = (function () {
   /* may I get in beside the pilot? (flight.js offers it at the door) */
   function rideable(c) {
     var i = crafts().indexOf(c);
-    return riding === null && !!c.remote && still(i) &&
+    return riding === null && !!c.remote && !c.mesh.userData.jet && still(i) &&   /* one seat */
       crew.filter(function (s) { return s[1] === i; }).length < SEATS - 1;
   }
 

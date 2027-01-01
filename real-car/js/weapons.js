@@ -514,7 +514,7 @@ RC.weapons = (function () {
     playGunshot();
     RC.crewThreats.record(shooter, origin, hit.point, car ? null : target);
     if (car) {
-      RC.car.health.damage(car.mesh, SHOT_DAMAGE);
+      RC.car.health.damage(car.mesh, SHOT_DAMAGE, null, hit.point);
       var normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
       spawnSpark(hit.point, normal);
       playImpact();
@@ -570,7 +570,7 @@ RC.weapons = (function () {
     }
     if (!hit) return false;
     var tag = tagOf(hit.object);
-    if (tag && tag.kind === 'car') RC.car.health.damage(tag.root, SHOT_DAMAGE);
+    if (tag && tag.kind === 'car') RC.car.health.damage(tag.root, SHOT_DAMAGE, null, hit.point);
     var normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
     spawnSpark(hit.point, normal);
     playImpact();
@@ -776,7 +776,9 @@ RC.weapons = (function () {
     var ps = RC.player && RC.player.state;
     /* a wound is a shot, the rest a blast; a car's body takes most of one */
     if (RC.satnavHealth) {
-      RC.satnavHealth.hurt(amount || intensity * (wound ? 25 : ps && ps.mode === 'driving' ? 35 : 110));
+      /* in a tank the armour takes all but the jolt */
+      RC.satnavHealth.hurt(amount || intensity * (wound ? 25 : ps && ps.mode === 'driving' ? 35 :
+        ps && ps.mode === 'tank' ? 12 : 110));
     }
     if (!ps || ps.mode !== 'foot' || !ps.pos || !scene) return;
     /* On foot the figure is visible: blood at the wound, spray and a
@@ -2182,7 +2184,7 @@ RC.weapons = (function () {
         struck = true;
         if (hit.tag.kind === 'car' && RC.car && RC.car.health &&
             typeof RC.car.health.damage === 'function') {
-          RC.car.health.damage(hit.tag.root, long ? long.damage : SHOT_DAMAGE);
+          RC.car.health.damage(hit.tag.root, long ? long.damage : SHOT_DAMAGE, null, hit.point);
         }
         state.lastHit = hit.tag.kind;
         if (result.hit !== 'person') {

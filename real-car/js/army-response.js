@@ -9,7 +9,7 @@ RC.armyResponse = (function () {
   var SPAWN_MIN = 110, SPAWN_MAX = 280;        /* m from him */
   var STAND = 30, RANGE = 85, CLOSE = 14;      /* m: stops, fires within, too near */
   var WARN = 2.4, RELOAD = 7;                  /* s of warning, s between */
-  var units = [], wait = FIRST, spare = null, banner = null, ring = null, shell = null;
+  var units = [], wrecks = [], wait = FIRST, spare = null, banner = null, ring = null, shell = null;
 
   function flat(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
   function wrap(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
@@ -96,8 +96,32 @@ RC.armyResponse = (function () {
     RC.car.removeDynamicStatic(u.tank.group);
     RC.core.scene.remove(u.tank.group);
     units.splice(units.indexOf(u), 1);
+    RC.car.health.reset(u.tank.group);
+    u.tank.repair();
     if (spare) u.tank.dispose();
     else spare = u.tank;
+  }
+
+  function scrap(tank) {
+    RC.car.removeDynamicStatic(tank.group);
+    RC.car.health.reset(tank.group);
+    tank.dispose();
+  }
+
+  /* A burning one stands; burnt out it stays where it is, out of the army. */
+  function lost(u, dt) {
+    var health = RC.car.health.state(u.tank.group);
+    if (health === 'ok') return false;
+    if (u.aim) stopAim(u);
+    u.tank.state.speed = 0;
+    u.tank.update(dt);
+    if (health === 'burnt') {
+      units.splice(units.indexOf(u), 1);
+      wait = Math.max(wait, NEXT);
+      wrecks.push(u.tank);
+      if (wrecks.length > 3) scrap(wrecks.shift());
+    }
+    return true;
   }
 
   function plan(u, to) {
@@ -228,7 +252,7 @@ RC.armyResponse = (function () {
     fly(dt);
     if (!r.military) {
       wait = FIRST;
-      units.slice().forEach(function (u) { withdraw(u, dt, him); });
+      units.slice().forEach(function (u) { if (!lost(u, dt)) withdraw(u, dt, him); });
       return;
     }
     wait -= dt;
@@ -241,6 +265,7 @@ RC.armyResponse = (function () {
     var to = r.searching && r.lastSeen ? r.lastSeen : him;
     var spare_ = RC.player.down || RC.arrest.active;
     units.slice().forEach(function (u) {
+      if (lost(u, dt)) return;
       u.gone = 0;
       var gap = flat(u.tank.state.pos, to);
       var clear = gap < RANGE && RC.blast.clear(
@@ -273,6 +298,7 @@ RC.armyResponse = (function () {
   function reset() {
     drop();
     units.slice().forEach(remove);
+    wrecks.splice(0).forEach(scrap);
     wait = FIRST;
     if (banner) banner.style.display = 'none';
   }

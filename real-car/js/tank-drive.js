@@ -1,21 +1,20 @@
 /* Real Car — driving a captured army tank.
  *
  * RC.tankDrive = { take(tank), leave(), reach(pos), update(dt), dials(own),
- *                  reset(), active(), tank }
+ *                  reset(), active(), fire(), muzzle(), tank }
  *
  * tank is the army's model (models/army-tank.js), already standing in the
  * scene as a solid. Whoever takes it over must first stop its crew driving
  * it. While aboard the player's mode is 'tank'. The pedals and arrows drive,
- * the gun follows the view, Space or the Fire button shoots. */
+ * the gun follows the view, Space or the Fire button shoots. The two sights
+ * — the fixed centre crosshair and the ring where the gun points — are
+ * drawn by js/tank-sights.js, fed here every frame. */
 window.RC = window.RC || {};
 RC.tankDrive = (function () {
   'use strict';
 
-  var RELOAD = 3, LOOK = 0.12, REACH = 3.4;
-  var ARMOUR = 0.12;            /* of the harm a car would take */
-  var tank = null, aboard = false, wait = 0, shell = null, mark = null, button = null, looked = 0;
-
-  function yawTo(v) { return Math.atan2(-v.x, -v.z); }
+  var RELOAD = 3, LOOK = 0.12, FAR = 80, STEP = 2.5, REACH = 3.4;
+  var tank = null, aboard = false, wait = 0, shell = null, button = null, looked = 0, falls = null;
 
   /* anything solid or any vehicle at p, other than the tank itself */
   function occupied(p, margin, driving) {
@@ -27,6 +26,14 @@ RC.tankDrive = (function () {
       var dx = p.x - o.x, dz = p.z - o.z;
       return Math.abs(dx * o.cos - dz * o.sin) < o.hx + margin &&
         Math.abs(dx * o.sin + dz * o.cos) < o.hz + margin;
+    });
+  }
+
+  function vehicleAt(p) {
+    return [RC.traffic.vehicles, RC.traffic.wrecks, RC.police.roadblocks].some(function (list) {
+      return (list || []).some(function (v) {
+        return v.mesh && Math.hypot(v.mesh.position.x - p.x, v.mesh.position.z - p.z) < 2.2;
+      });
     });
   }
 
@@ -75,7 +82,10 @@ RC.tankDrive = (function () {
     var s = tank.state, x = s.pos.x, z = s.pos.z, heading = s.heading;
     tank.drive(dt, {
       throttle: input.throttle ? 1 : input.brake ? -1 : 0,
-      steer: input.steer || 0
+      /* the game's input is +1 = right (js/core.js), the model's tracks
+         take +1 = left — hand it over the other way round, so A turns
+         left and D turns right, pivoting, moving, reversing and on touch */
+      steer: -(input.steer || 0)
     });
     RC.knockdown.hit(hull(), s.speed);
     var stuck = crush(dt);
@@ -94,29 +104,63 @@ RC.tankDrive = (function () {
     tank.update(dt);
   }
 
-  /* the muzzle of the gun as it lies now, and the way it points */
+  /* the muzzle's world transform as it lies now: where a shell leaves and
+     which way the bore points. Read fresh at call time, so the shell owner
+     fires along the barrel even mid-turn, not along a cached pose. */
   function muzzle() {
-    return { from: tank.muzzle.getWorldPosition(new THREE.Vector3()),
-      dir: new THREE.Vector3(0, 0, -1)
-        .applyQuaternion(tank.muzzle.getWorldQuaternion(new THREE.Quaternion())) };
+    if (!tank) return null;
+    var pos = tank.muzzle.getWorldPosition(new THREE.Vector3());
+    var dir = new THREE.Vector3(0, 0, -1)
+      .applyQuaternion(tank.muzzle.getWorldQuaternion(new THREE.Quaternion()));
+    return { pos: pos, dir: dir };
   }
 
-  /* the turret turns to where the camera looks */
+  /* where a shell from the gun as it lies now would stop */
+  function fall(dt) {
+    var m = muzzle();
+    /* a few times a second: it looks along the whole path */
+    looked -= dt;
+    if (looked <= 0 || !falls) {
+      looked = LOOK;
+      falls = RC.tankShells.path(m.pos, m.dir, tank.group);
+    }
+    return { from: m.pos, to: falls };
+  }
+
+  /* where the camera's centre ray meets the world: the ground, a vehicle
+     or a wall, marched like a shell's path. A ground hit under the hull
+     itself is passed over — the ray only grazes the tank there. */
+  function seen() {
+    var cam = RC.camera.camera;
+    var from = cam.getWorldPosition(new THREE.Vector3());
+    var dir = cam.getWorldDirection(new THREE.Vector3());
+    var p = from.clone(), s = tank.state;
+    for (var d = STEP; d <= FAR; d += STEP) {
+      p.copy(from).addScaledVector(dir, d);
+      var ground = RC.car.groundHeight(p.x, p.z);
+      if (p.y <= ground + 0.2) {
+        if (Math.hypot(p.x - s.pos.x, p.z - s.pos.z) < tank.bounds.halfLength + 1) continue;
+        p.y = ground + 0.2;
+        break;
+      }
+      if (vehicleAt(p) || !RC.blast.clear(from, p)) break;
+    }
+    return p;
+  }
+
+  /* the turret and the gun slew to where the camera looks, at their own
+     bounded rates and the short way round; the hull never moves */
   function aim(dt) {
-    var look = RC.camera.camera.getWorldDirection(new THREE.Vector3());
-    var yaw = yawTo(look), s = tank.state;
-    var rise = Math.max(-0.1, Math.min(0.3, look.y + 0.28));
-    tank.aim(new THREE.Vector3(s.pos.x - Math.sin(yaw) * 40, s.pos.y + 2 + rise * 40,
-      s.pos.z - Math.cos(yaw) * 40), dt);
+    tank.aim(seen(), dt);
   }
 
   function fire() {
     if (!aboard || wait > 0 || shell || RC.app.getState() !== 'play') return false;
     var gun = muzzle();
-    shell = RC.tankShells.fire(gun.from, gun.dir, tank.group, true);
+    shell = RC.tankShells.fire(gun.pos, gun.dir, tank.group, true);
     wait = RELOAD;
     RC.audio.explosion(2, 0.5);
-    if (RC.police.report) RC.police.report('gunfire', { x: gun.from.x, z: gun.from.z });
+    if (RC.police.report) RC.police.report('gunfire', { x: gun.pos.x, z: gun.pos.z });
     return true;
   }
 
@@ -142,21 +186,16 @@ RC.tankDrive = (function () {
         fire();
       });
       document.body.appendChild(button);
-      mark = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.2, 24),
-        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85,
-          depthTest: false, depthWrite: false, side: THREE.DoubleSide, fog: false,
-          toneMapped: false }));
-      mark.renderOrder = 10;
     }
     /* a keyboard has Space */
     button.style.display = on && RC.player.touch() ? '' : 'none';
     document.body.classList.toggle('in-tank', on);
-    if (on) RC.core.scene.add(mark);
-    else RC.core.scene.remove(mark);
+    if (RC.tankSights) RC.tankSights.show(on);
   }
 
   function seated(on) {
     aboard = on;
+    falls = null;
     tank.group.userData.ownPlayer = on;   /* the camera looks past it */
     controls(on);
   }
@@ -165,7 +204,6 @@ RC.tankDrive = (function () {
     if (aboard || !taken) return false;
     if (tank && tank !== taken) discard();
     tank = taken;
-    tank.group.userData.armour = ARMOUR;
     wait = 1;
     RC.player.board(tank.group);
     seated(true);
@@ -210,6 +248,7 @@ RC.tankDrive = (function () {
   function update(dt) {
     dt = Math.min(dt, 0.05);
     RC.knockdown.update(dt);
+    if (RC.tankDamage) RC.tankDamage.update(dt);
     if (!tank) return;
     wait = Math.max(0, wait - dt);
     fly(dt);
@@ -221,15 +260,10 @@ RC.tankDrive = (function () {
     ps.speed = tank.state.speed;
     RC.camera.update(dt, view());
     aim(dt);
-    /* a few times a second: it looks along the whole path */
-    looked -= dt;
-    if (looked <= 0) {
-      looked = LOOK;
-      var gun = muzzle();
-      mark.position.copy(RC.tankShells.path(gun.from, gun.dir, tank.group));
-    }
-    mark.quaternion.copy(RC.camera.camera.quaternion);
+    var path = fall(dt);
     button.disabled = wait > 0;
+    if (RC.tankSights) RC.tankSights.update(dt, { aboard: true,
+      camera: RC.camera.camera, from: path.from, to: path.to });
   }
 
   /* what the dials and the map show while aboard */
@@ -264,6 +298,6 @@ RC.tankDrive = (function () {
   });
 
   return { take: take, leave: leave, reach: reach, update: update, dials: dials, reset: reset,
-    fire: fire, active: function () { return aboard; },
+    fire: fire, muzzle: muzzle, active: function () { return aboard; },
     get tank() { return tank; } };
 })();
