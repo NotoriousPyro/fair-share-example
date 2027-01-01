@@ -75,3 +75,15 @@ test('the name tag does not fill the screen when the camera is beside it', () =>
   assert.ok(seenFrom(1) <= far * 1.01);
   assert.equal(seenFrom(30), 2.2 / 30, 'from afar it is a sign in the world');
 });
+
+test('the flying readout rises only where touch pads stand under it', () => {
+  const css = require('node:fs').readFileSync(__dirname + '/../js/flight.js', 'utf8');
+  const lifted = css.match(/'@media ([^{]*)\{ #fly-read \{ bottom:128px/)[1];
+  assert.match(lifted, /hover:none/);
+  assert.match(lifted, /pointer:coarse/);
+});
+
+test('the warhead warning stands below the mission line on a low window', () => {
+  const css = require('node:fs').readFileSync(__dirname + '/../css/style.css', 'utf8');
+  assert.match(css.match(/#warhead-line \{[^}]*\}/)[0], /top: max\(17%, 104px\)/);
+});
