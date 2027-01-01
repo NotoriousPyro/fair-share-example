@@ -304,6 +304,8 @@ RC.daycycle = (function () {
      controls screen shows over the play state, so it is excluded by
      name — it is intro dwell, not control. */
   function driving() {
+    /* in a shared game the sky goes on for everybody, whoever sits in a menu */
+    if (RC.lan && RC.lan.id && RC.lan.peers.length) return true;
     if (!RC.app || typeof RC.app.getState !== 'function') return true;
     if (RC.app.getState() !== 'play') return false;
     var c = typeof document !== 'undefined' && document.getElementById('controls-overlay');
