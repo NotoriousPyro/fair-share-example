@@ -570,6 +570,11 @@ RC.minimap3d = (function () {
         name: home.kind.charAt(0).toUpperCase() + home.kind.slice(1),
         x: p.x, z: p.z, approach: homeStop(home, p, roads) });
     });
+    var estate = RC.outerSuburb;
+    if (estate) {
+      places.push({ id: 'district:suburb', name: estate.name, kind: 'home',
+        x: estate.centre.x, z: estate.centre.z, approach: { x: 22, z: 100 } });
+    }
     return secret();
   }
 
@@ -727,7 +732,7 @@ RC.minimap3d = (function () {
       ctx.lineWidth = 3;
       ctx.stroke();
     }
-    var me = RC.player && RC.player.state.mode === 'foot' ? RC.player.state : RC.car.state;
+    var me = RC.satnavPosition.state();
     var player = view.project(me.pos);
     var boxes = [{ x: player.x, y: player.y, w: 13, h: 14 }];
     /* the coordinate label keeps its corner; the map's own labels move */

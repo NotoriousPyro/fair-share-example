@@ -521,6 +521,13 @@ RC.weapons = (function () {
   }
 
   function crewShot(origin, aim, shooter, target) {
+    var wander = RC.npcWounds ? RC.npcWounds.sway(shooter) : 0;
+    if (wander) {
+      aim = aim.clone();
+      aim.x += (Math.random() * 2 - 1) * wander;
+      aim.y += (Math.random() * 2 - 1) * wander;
+      aim.z += (Math.random() * 2 - 1) * wander;
+    }
     var hit = policeCover(origin, aim, shooter, false, true);
     if (!hit) return false;
     var player = target === RC.player;
@@ -538,8 +545,8 @@ RC.weapons = (function () {
     } else if (player) {
       playerShotHarm(origin, hit);
     } else {
-      var report = woundPerson(target, origin, hit, 1), dir = report.dir;
-      if (startFall(target, dir, report)) spawnBlood(hit.point, target, dir);
+      if (!hostDecides(target)) RC.npcWounds.strike(target, woundPerson(target, origin, hit, 1));
+      spawnBlood(hit.point, target, hit.point.clone().sub(origin).normalize());
     }
     return true;
   }
@@ -565,7 +572,7 @@ RC.weapons = (function () {
     if (exposedPoint) aim.copy(exposedPoint);
     else aim.y += 1.05;
     var side = new THREE.Vector3(aim.z - origin.z, 0, origin.x - aim.x);
-    var spread = Math.max(0.39, side.length() * 0.12);
+    var spread = Math.max(0.39, side.length() * 0.12) + (RC.npcWounds ? RC.npcWounds.sway(shooter) : 0);
     var drift = (Math.random() * 2 - 1) * spread;
     var point = aim.clone().addScaledVector(side.normalize(), drift);
     var foot = onFootState();
@@ -747,6 +754,13 @@ RC.weapons = (function () {
     return true;
   }
 
+  /* one crime and one casualty a person, however often he is hit */
+  function reportOnce(root, origin) {
+    if (root.userData.harmReported) return false;
+    root.userData.harmReported = true;
+    return reportPersonHarm(root, origin);
+  }
+
   /* What is seen where another player's bullet struck (lan/arms.js). */
   function impact(point, normal, flesh, car) {
     if (!scene) discover();
@@ -758,7 +772,15 @@ RC.weapons = (function () {
   /* What a LAN game does with a gun on this machine (lan/combat.js). */
   function knock(root, dir, at) {
     if (!scene) discover();
-    if (startFall(root, dir)) spawnBlood(new THREE.Vector3(at.x, at.y, at.z), root, dir);
+    var point = new THREE.Vector3(at.x, at.y, at.z);
+    var origin = point.clone().sub(new THREE.Vector3(dir.x, dir.y || 0, dir.z));
+    RC.npcWounds.strike(root, woundPerson(root, origin, { point: point, object: root }, 1));
+    spawnBlood(point, root, dir);
+  }
+
+  /* On a LAN guest the passers-by are the host's: he says what a hit does. */
+  function hostDecides(root) {
+    return root.userData.walkerId !== undefined && !!RC.lanPopulation && RC.lanPopulation.guest();
   }
   function heard(at) {
     var ps = RC.player.state, me = ps.mode === 'foot' ? ps.pos : RC.car.state.pos;
@@ -2172,15 +2194,22 @@ RC.weapons = (function () {
       if (hit.tag.kind === 'person' && hit.tag.root.userData.lanSeat) {
         spawnBlood(hit.point, hit.tag.root, s.dir);
         result.hit = 'person';
+      } else if (hit.tag.kind === 'person' && hostDecides(hit.tag.root)) {
+        spawnBlood(hit.point, hit.tag.root, s.dir);
+        result.hit = 'person';
+        if (reportOnce(hit.tag.root, s.origin)) result.star = true;
       } else if (hit.tag.kind === 'person') {
-        var report = woundPerson(hit.tag.root, s.origin, hit, pelletPower(long));
+        var root = hit.tag.root, lying = !!root.userData.shotDown;
+        var report = woundPerson(root, s.origin, hit, pelletPower(long));
         if (!result.wound) result.wound = report;
-        if (startFall(hit.tag.root, s.dir, report)) {
+        var fell = RC.npcWounds.strike(root, report);
+        spawnBlood(hit.point, root, s.dir);
+        if (!lying) {
           state.lastHit = 'person';
           result.hit = 'person';
-          result.effect = 'fall';
-          spawnBlood(hit.point, hit.tag.root, s.dir);
-          if (reportPersonHarm(hit.tag.root, s.origin)) result.star = true;
+          if (fell) result.effect = 'fall';
+          else if (result.effect !== 'fall') result.effect = 'wound';
+          if (reportOnce(root, s.origin)) result.star = true;
         } else if (result.effect !== 'fall') {
           result.hit = 'person';
           result.effect = 'already-down';
@@ -2487,6 +2516,7 @@ RC.weapons = (function () {
     exposed: exposed,
     policeShot: policeShot,
     crewShot: crewShot,
+    fell: function (root, dir, report) { return startFall(root, dir, report); },
     state: state,
     ammoState: ammoState,
     get heldGun() { return gunInHand; },

@@ -105,7 +105,7 @@ RC.worldParts.hills = function (W) {
       RC.app.getState() === 'menu';
     backdropBatch.bands[2].forEach(function (m) { m.castShadow = menu; });
     var fog = W.scene && W.scene.fog;
-    var far = fog && typeof fog.far === 'number' && fog.far > 0 ? fog.far : 0;
+    var far = fog && typeof fog.far === 'number' && fog.far > 0 ? Math.min(fog.far, 900) : 0;
     var limit = far > 0 ? far + 20 : Infinity;   /* the cullables rule */
     limit = Math.min(limit, RC.sceneryQuality.decoration * Math.max(1, camera.zoom || 1));
     var cp = camera.position;

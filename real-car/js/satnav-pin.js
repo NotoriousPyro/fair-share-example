@@ -72,9 +72,10 @@ RC.satnavPin = (function () {
 
   /* Where he is; on foot he has no direction the route must keep to. */
   function here() {
-    var p = RC.player && RC.player.state, car = RC.car && RC.car.state;
-    if (p && p.mode === 'foot' && p.pos) return { x: p.pos.x, z: p.pos.z };
-    return car && car.pos ? { x: car.pos.x, z: car.pos.z, heading: car.heading } : null;
+    var me = RC.satnavPosition.state();
+    if (!me || !me.pos) return null;
+    if (me.mode === 'foot') return { x: me.pos.x, z: me.pos.z };
+    return { x: me.pos.x, z: me.pos.z, heading: me.heading };
   }
 
   function drawPin(ctx, at, reachable) {

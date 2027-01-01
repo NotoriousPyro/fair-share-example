@@ -673,6 +673,10 @@ RC.garage = (function () {
     el.handling.addEventListener('click', function () { doUpgrade('handling'); });
     el.services.appendChild(el.handling);
 
+    el.parts = makeButton('garage-parts', 'Parts workshop');
+    el.parts.addEventListener('click', openParts);
+    el.services.appendChild(el.parts);
+
     var plateRow = document.createElement('div');
     plateRow.style.margin = '10px 0 4px';
     el.plateInput = document.createElement('input');
@@ -752,7 +756,42 @@ RC.garage = (function () {
     el.title.textContent = 'Garage' + (car ? ' - ' + car.name : '');
     kitButton(el.engine, id, 'engine', 'Engine');
     kitButton(el.handling, id, 'handling', 'Handling');
+    el.parts.textContent = id ? 'Parts workshop' : 'Parts: not your car';
+    el.parts.style.opacity = id ? '1' : '0.55';
     el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
+    if (RC.tuningMenu) RC.tuningMenu.refresh();
+  }
+
+  /* the full catalogue (js/tuning-menu.js) stands in for the short panel */
+  function openParts() {
+    var id = RC.tuningParts.current();
+    if (!id || !base || !RC.tuningMenu) {
+      toast('Only your own cars can be tuned');
+      return;
+    }
+    panel.style.display = 'none';
+    RC.tuningMenu.open({
+      car: function () {
+        var car = RC.tuningParts.cars().filter(function (c) { return c.id === id; })[0];
+        var d = drivenCar();
+        return { id: id, name: car.name, model: car.model,
+          mesh: d && RC.tuningParts.current() === id ? d.mesh : null };
+      },
+      base: base,
+      repair: function () {
+        var dmg = carDamage();
+        return { idle: dmg <= 0,
+          text: 'Repair — $' + Math.max(REPAIR_MIN, Math.round(dmg * REPAIR_PER_POINT)) };
+      },
+      onRepair: doRepair,
+      onChange: function () { applyUpgrades(); },
+      onBack: function () {
+        panel.style.display = 'block';
+        layoutPanel();
+        refreshPanel();
+      },
+      onClose: closePanel
+    });
   }
 
   function kitButton(button, id, kind, name) {
@@ -816,6 +855,7 @@ RC.garage = (function () {
     bayHeld = false;
     open = false;
     if (panel) panel.style.display = 'none';
+    if (RC.tuningMenu) RC.tuningMenu.close();
   }
 
   /* ---- actions ---- */

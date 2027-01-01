@@ -44,7 +44,7 @@ test('off the road, the side of the spot is seen from where he faces', () => {
   const pos = { x: -150, z: 0 };
   const car = { pos, heading: -Math.PI / 2, speed: 0 };
   const RC = load('js/satnav.js', {
-    car: { state: car }, core: { scene: { getObjectByName: () => ({ children: [] }) } },
+    car: { state: car }, satnavPosition: { state: () => car }, core: { scene: { getObjectByName: () => ({ children: [] }) } },
     world: { roadSegments: [], nearestRoad: p => ({ dist: Math.abs(p.z), class: 'street' }),
       graph: { nodes: { A: { x: -200, z: 0 }, B: { x: 200, z: 0 } },
         edges: [{ a: 'A', b: 'B', class: 'street' }] } },
