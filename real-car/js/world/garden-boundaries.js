@@ -13,7 +13,9 @@
  *   hidden(a, b)  m from a towards b to the first standing wall, panel or
  *                 hedge that hides what is behind it, or null
  *   clear()       every piece stands and every gate is shut again
- *   init()        the LAN messages, for lan/world.js
+ *   railFell(i, way) tell friends a suburb railing went down (outer-suburb.js)
+ *   init()        the LAN messages, for lan/world.js: gates, broken pieces and
+ *                 those railings are the same for everybody
  * } */
 window.RC = window.RC || {};
 RC.gardenBoundaries = (function () {
@@ -288,11 +290,12 @@ RC.gardenBoundaries = (function () {
     chunks = []; states = []; leaves = []; falling = []; broken = [];
     made.pieces.forEach(function (p, i) {
       var key = Math.floor(p.x / 100) + ':' + Math.floor(p.z / 100) + ':' + SURFACE[p.style];
-      var c = by[key] || (by[key] = { out: buffers(), surface: SURFACE[p.style],
+      var c = by[key] || (by[key] = { out: buffers(), surface: SURFACE[p.style], parts: 0,
         x: Math.floor(p.x / 100) * 100 + 50, z: Math.floor(p.z / 100) * 100 + 50 });
       var from = c.out.index.length;
       shape(c.out, p.style, p.x, p.z, p.dx, p.dz, p.length);
-      var s = { i: i, piece: p, chunk: c, from: from, to: c.out.index.length, down: false, age: 0 };
+      var s = { i: i, piece: p, chunk: c, from: from, to: c.out.index.length, down: false, age: 0,
+        part: c.parts++ };
       states.push(s);
       var t = STYLES[p.style].t;
       holder.userData.solids.push({ x: p.x, z: p.z,
@@ -302,14 +305,20 @@ RC.gardenBoundaries = (function () {
         smash: function (speed, wayX, wayZ) {
           if (s.down || speed < STYLES[p.style].strength) return false;
           breakPiece(s, wayX, wayZ);
-          tell([1, s.i, wayX * p.dz - wayZ * p.dx < 0 ? 0 : 1]);
+          /* heard() pushes it (dz, -dx) for 1, which is its -1 side */
+          tell([1, s.i, s.side < 0 ? 1 : 0]);
           return true;
         } });
     });
     Object.keys(by).forEach(function (key) {
       var c = by[key];
-      c.index = c.out.index.slice();
       c.mesh = new THREE.Mesh(geometry(c.out), mats[c.surface]);
+      /* a group for each piece: over sloping land RC.roadMesh.drape swaps
+         the geometry for one without an index, and the groups then say
+         where each piece's corners went */
+      states.forEach(function (s) {
+        if (s.chunk === c) c.mesh.geometry.addGroup(s.from, s.to - s.from, 0);
+      });
       c.mesh.name = 'garden-run';
       c.mesh.userData.softCover = !!SOFT[c.surface];
       c.mesh.castShadow = c.mesh.receiveShadow = !(RC.core && RC.core.weak);
@@ -340,31 +349,42 @@ RC.gardenBoundaries = (function () {
     root.add(holder);
   }
 
+  /* the piece's triangles in its run shrink to nothing */
+  function gap(s) {
+    var g = s.chunk.mesh.geometry, part = g.groups[s.part];
+    var attribute = g.index || g.attributes.position, size = attribute.itemSize;
+    var from = part.start * size, to = from + part.count * size;
+    s.filled = { attribute: attribute, from: from, was: attribute.array.slice(from, to) };
+    attribute.array.fill(0, from, to);
+    attribute.needsUpdate = true;
+  }
+
   function breakPiece(s, wayX, wayZ) {
-    var c = s.chunk, p = s.piece, index = c.mesh.geometry.index;
+    var c = s.chunk, p = s.piece;
     s.down = true;
     s.age = 0;
-    index.array.fill(0, s.from, s.to);
-    index.needsUpdate = true;
+    s.side = p.dx * wayZ - p.dz * wayX < 0 ? -1 : 1;
+    gap(s);
     /* the same piece on its own, tipping over at its foot */
     var out = buffers();
     shape(out, p.style, 0, 0, p.dx, p.dz, p.length);
     var fallen = new THREE.Mesh(geometry(out), surfaces()[c.surface]);
-    fallen.position.set(p.x, 0, p.z);
+    var land = RC.roadProfile;
+    fallen.position.set(p.x, land && land.ready ? land.groundAt(p.x, p.z) : 0, p.z);
     fallen.userData.softCover = !!SOFT[c.surface];
     holder.add(fallen);
-    var side = p.dx * wayZ - p.dz * wayX < 0 ? -1 : 1;
     s.fallen = fallen;
-    s.way = { axis: new THREE.Vector3(p.dx, 0, p.dz), angle: side * 1.45, t: 0 };
+    s.way = { axis: new THREE.Vector3(p.dx, 0, p.dz), angle: s.side * 1.45, t: 0 };
     falling.push(s);
     broken.push(s);
-    if (RC.audio && RC.audio.crash) RC.audio.crash(0.3);
+    /* not heard from across town */
+    var me = RC.player && RC.player.state && RC.player.state.pos;
+    if (RC.audio && RC.audio.crash && (!me || Math.hypot(p.x - me.x, p.z - me.z) < 60)) RC.audio.crash(0.3);
   }
 
   function mend(s) {
-    var index = s.chunk.mesh.geometry.index;
-    for (var i = s.from; i < s.to; i++) index.array[i] = s.chunk.index[i];
-    index.needsUpdate = true;
+    s.filled.attribute.array.set(s.filled.was, s.filled.from);
+    s.filled.attribute.needsUpdate = true;
     holder.remove(s.fallen);
     s.fallen.geometry.dispose();
     s.down = false;
@@ -455,6 +475,8 @@ RC.gardenBoundaries = (function () {
   }
 
   function update(dt) {
+    /* a few a frame: a guest takes no more than so many a second */
+    for (var n = 0; n < 2 && due.length; n++) RC.lan.send('garden', due[0][1], due.shift()[0]);
     if (!holder) return;
     var keys = RC.core && RC.core.input && RC.core.input.keys;
     var map = RC.data.inputMap && RC.data.inputMap.keys;
@@ -491,10 +513,15 @@ RC.gardenBoundaries = (function () {
       l.pivot.visible = Math.abs(l.gate.x - eye.x) < 120 && Math.abs(l.gate.z - eye.z) < 120;
     });
     if (RC.lan && RC.lan.role === 'guest') return;         /* the host mends */
+    /* nobody looking: neither he nor, in a LAN game, a friend */
+    var eyes = [eye].concat(RC.lanPopulation ? RC.lanPopulation.watchers() : []);
+    function unseen(p) {
+      return eyes.every(function (e) { return Math.hypot(p.x - e.x, p.z - e.z) > UNSEEN; });
+    }
     for (var i = broken.length - 1; i >= 0; i--) {
       var s = broken[i];
       s.age += dt;
-      if (s.age > MEND && Math.hypot(s.piece.x - eye.x, s.piece.z - eye.z) > UNSEEN) {
+      if (s.age > MEND && unseen(s.piece)) {
         tell([2, s.i, 0]);
         mend(s);
       }
@@ -503,12 +530,20 @@ RC.gardenBoundaries = (function () {
 
   /* ---- friends ---- */
 
-  /* [0, gate, open] [1, piece, side it fell to] [2, piece, 0] mended */
+  /* [0, gate, open] [1, piece, side it fell to] [2, piece, 0] mended
+     [3, suburb railing, side it fell to] */
   function tell(message) {
     if (RC.lan && RC.lan.id) RC.lan.send('garden', message);
   }
 
+  var due = [];                /* [friend, message] still to tell */
+  var visiting = false;        /* in another's town */
+
   function heard(m) {
+    if (m[0] === 3) {
+      if (RC.models.outerSuburb) RC.models.outerSuburb.lay(m[1], m[2] ? 1 : -1);
+      return;
+    }
     if (!holder) return;
     if (m[0] === 0) {
       if (leaves[m[1]]) leaves[m[1]].want = m[2];
@@ -522,20 +557,44 @@ RC.gardenBoundaries = (function () {
     } else if (m[0] === 2 && s.down) mend(s);
   }
 
+  /* everything as built, here: before hearing how it is there */
+  function wipe() {
+    clear();
+    if (RC.models && RC.models.outerSuburb) RC.models.outerSuburb.reset();
+  }
+
+  /* a newcomer, or one who started over, hears what is open and broken */
+  function catchUp(id) {
+    if (RC.lan.role !== 'host') return;
+    due = due.filter(function (d) { return d[0] !== id; });
+    leaves.forEach(function (l) { if (l.want) due.push([id, [0, l.i, 1]]); });
+    broken.forEach(function (s) { due.push([id, [1, s.i, s.side < 0 ? 1 : 0]]); });
+    var rails = RC.models.outerSuburb ? RC.models.outerSuburb.fallen() : [];
+    rails.forEach(function (r) { due.push([id, [3, r[0], r[1] > 0 ? 1 : 0]]); });
+  }
+
   function init() {
     var lan = RC.lan;
     lan.define('garden', { relay: true, valid: function (m) {
-      return Array.isArray(m) && m.length === 3 && m.every(Number.isInteger) && m[0] >= 0 && m[0] <= 2 &&
+      return Array.isArray(m) && m.length === 3 && m.every(Number.isInteger) && m[0] >= 0 && m[0] <= 3 &&
         m[1] >= 0 && m[1] < 20000 && (m[2] === 0 || m[2] === 1) ? m : null;
     } });
     lan.on('garden', heard);
-    /* a newcomer hears what is open and what is broken */
-    lan.on('join', function (id) {
-      if (lan.role !== 'host') return;
-      leaves.forEach(function (l) { if (l.want) lan.send('garden', [0, l.i, 1], id); });
-      broken.forEach(function (s) { lan.send('garden', [1, s.i, 1], id); });
+    lan.on('join', catchUp);
+    lan.on('again', function (d, from) { catchUp(from); });
+    lan.on('fresh', function () { if (lan.role === 'guest') wipe(); });
+    lan.on('welcome', function () {
+      visiting = true;
+      wipe();
+    });
+    lan.on('end', function () {
+      due = [];
+      if (visiting) wipe();      /* his own town again */
+      visiting = false;
     });
   }
 
-  return { layout: made, hidden: hidden, build: build, update: update, hint: hint, clear: clear, init: init };
+  function railFell(i, way) { tell([3, i, way > 0 ? 1 : 0]); }
+
+  return { layout: made, hidden: hidden, build: build, update: update, hint: hint, clear: clear, railFell: railFell, init: init };
 })();

@@ -16,7 +16,7 @@ RC.lanRespawn = (function () {
   'use strict';
 
   var CAR = 0, TANK = 1;
-  var SEEN = 150, AHEAD = 0.5;   /* m, and the cosine of a friend's view */
+  var AHEAD = 0.5;              /* the cosine of a friend's view */
 
   function lan() { return RC.lan && RC.lan.id && !RC.lan.dedicated ? RC.lan : null; }
   function host() { return !!lan() && lan().role === 'host'; }
@@ -32,7 +32,7 @@ RC.lanRespawn = (function () {
       var p = RC.lanMotion.player(id);
       if (!p) return false;
       var dx = at.x - p.x, dz = at.z - p.z, far = Math.hypot(dx, dz);
-      return far < SEEN && far > 0 && (-Math.sin(p.h) * dx - Math.cos(p.h) * dz) / far > AHEAD;
+      return far < RC.vehicleRespawn.sight() && far > 0 && (-Math.sin(p.h) * dx - Math.cos(p.h) * dz) / far > AHEAD;
     });
   }
 

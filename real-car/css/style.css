@@ -1325,3 +1325,72 @@ body.in-tank #tank-cue.on { display: block; }
   #pause-menu .menu-box { display: grid; grid-template-columns: 1fr 1fr; width: 440px; }
   #pause-menu .title, #btn-resume { grid-column: 1 / -1; }
 }
+
+/* Routine prompts share one compact left-edge area (js/hud-notices.js).
+   Important positions also cover separately mounted hints and inline toast
+   styles. The owner keeps display state; standby only hides the prompt that
+   lost this frame's priority/nearest-place choice. Interactive prompts never
+   receive these classes, and full menus keep their own accessible status. */
+.hud-notice {
+  position: fixed !important;
+  left: calc(env(safe-area-inset-left, 0px) + 12px) !important;
+  right: auto !important;
+  top: 42% !important;
+  bottom: auto !important;
+  transform: translateY(-50%) !important;
+  box-sizing: border-box !important;
+  width: max-content !important;
+  max-width: min(340px, calc(100vw - 32px)) !important;
+  margin: 0 !important;
+  padding: 6px 10px !important;
+  border: 1px solid rgba(151, 176, 194, 0.28) !important;
+  border-radius: 8px !important;
+  background: rgba(5, 12, 20, 0.86) !important;
+  color: #f0f4f8 !important;
+  font-family: inherit !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  line-height: 1.35 !important;
+  text-align: left !important;
+  white-space: pre-line !important;
+  overflow-wrap: anywhere !important;
+  pointer-events: none !important;
+  z-index: 11 !important;
+}
+.hud-notice-danger {
+  background: rgba(110, 20, 16, 0.94) !important;
+  border-color: rgba(255, 180, 160, 0.55) !important;
+  font-weight: 700 !important;
+}
+/* a panel stands on the left: the line goes to the other edge */
+.hud-notice.hud-notice-aside {
+  left: auto !important;
+  right: calc(env(safe-area-inset-right, 0px) + 12px) !important;
+  max-width: min(260px, 42vw) !important;
+}
+/* a phone has its Exit button at that edge */
+@media (max-width: 760px), (pointer: coarse) {
+  .hud-notice.hud-notice-aside { right: calc(env(safe-area-inset-right, 0px) + 84px) !important; }
+}
+/* upright and narrow, the panel takes the middle: the line goes above it */
+@media (max-width: 760px) and (orientation: portrait) {
+  .hud-notice.hud-notice-aside {
+    left: 8px !important;
+    right: auto !important;
+    top: 100px !important;
+    transform: none !important;
+    max-width: calc(100vw - 16px) !important;
+  }
+}
+.hud-notice-standby { visibility: hidden !important; }
+@media (max-width: 760px), (pointer: coarse) {
+  .hud-notice {
+    left: calc(env(safe-area-inset-left, 0px) + 8px) !important;
+    max-width: min(340px, calc(100vw - 96px)) !important;
+    padding: 5px 8px !important;
+    font-size: 12px !important;
+  }
+}
+@media (max-height: 500px) {
+  .hud-notice { top: 44% !important; }
+}

@@ -38,7 +38,10 @@ function create({ read, name, capacity, password, log = () => {} }) {
 
   const timers = [
     setInterval(() => snapshot.tick(session), snapshot.PERIOD),
-    setInterval(() => session.broadcast('clock', world.time()), world.CLOCK)
+    setInterval(() => {
+      session.broadcast('clock', world.time());
+      world.mend(session, snapshot.walkers.values());
+    }, world.CLOCK)
   ];
   timers.forEach(t => t.unref());
 

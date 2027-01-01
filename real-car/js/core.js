@@ -280,6 +280,8 @@ RC.core = (function () {
 
   var shadowFrame = 0;
   function frame(now) {
+    /* re-register first: one exception in update must not stop the whole loop */
+    requestAnimationFrame(frame);
     var dt = (now - last) / 1000;
     last = now;
     if (dt > 0.05) dt = 0.05;
@@ -292,7 +294,6 @@ RC.core = (function () {
       renderer.render(scene, RC.camera.camera);
     }
     if (renderer) keepShaders(renderer.info.programs);
-    requestAnimationFrame(frame);
   }
 
   var api = {

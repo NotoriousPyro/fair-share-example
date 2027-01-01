@@ -240,3 +240,29 @@ test('a car a friend bought and left is drawn once, where they left it', () => {
   g.RC.lanVehicles.update(0.6);
   assert.deepStrictEqual(g.last('bought')[1], [[4, 0, 10, -28500, 0, -3500, 400, 0]]);
 });
+
+test('the host may take a nearby car after leaving another far behind', () => {
+  const g = game();
+  g.drive(1, 500, 0);                                 /* left far away */
+  g.feet[1] = { x: 9, z: 0 };                         /* walked to the replacement */
+  g.drive(1, 10);
+  assert.strictEqual(g.last('drive')[1][3], 1000, 'friends are told of it');
+});
+
+test('the host cannot teleport a driven car across town', () => {
+  const g = game();
+  g.drive(1, 0, 1);
+  g.sent.length = 0;
+  g.drive(1, 500, 1);
+  assert.strictEqual(g.last('drive'), undefined, 'the impossible move was published');
+  assert.strictEqual(g.last('fix'), undefined, 'the host needs no correction sent to himself');
+});
+
+test('a parked-car switch still requires the host to be nearby', () => {
+  const g = game();
+  g.drive(1, 500, 0);
+  g.feet[1] = { x: 0, z: 0 };
+  g.sent.length = 0;
+  g.drive(1, 10, 1);
+  assert.strictEqual(g.last('drive'), undefined, 'a distant replacement was published');
+});
