@@ -315,7 +315,16 @@ RC.lanLobby = (function () {
     joining = lan.role === 'guest';
     message = text;
     draw();
-    if (text && panel.style.display === 'none') RC.hud.flash(text, ms);
+    if (text && panel.style.display === 'none') tell(text, ms);
+  }
+
+  /* A notice (ms) waits for play: paused, nothing of it is seen and its
+     time would run out behind the menu. */
+  function tell(text, ms) {
+    if (ms && RC.app.getState() !== 'play') {
+      return setTimeout(function () { if (ended === text) tell(text, ms); }, 500);
+    }
+    RC.hud.flash(text, ms);
   }
 
   function init() {
