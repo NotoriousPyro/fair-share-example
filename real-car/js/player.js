@@ -79,6 +79,7 @@ RC.player = (function () {
   var CAMERA_TRAIL = 0.6;       /* rad/s the camera swings after him at most */
   var BACK_SPEED = 1.2;        /* m/s walking backwards */
   var FOOT_ACCEL = 9;          /* m/s^2 toward the target gait */
+  var FOOT_BRAKE = 20;         /* m/s^2 slowing down: he stops where he is told */
   var AIM_TURN = 10;          /* rad/s he turns onto the aim line while aiming */
   var ENTER_RADIUS = 3;        /* m, nearest car enter range */
   var BODY_RADIUS = 0.3;       /* m he keeps from a wall */
@@ -106,6 +107,7 @@ RC.player = (function () {
   var footY = 0;               /* eased ground height under his feet */
   var faceYaw = null;           /* the line he faces while aiming or guarding */
   var faced = false;            /* he is on it: his body follows it exactly */
+  var steered = null;           /* the direction held, and the view it was pressed in */
   var fleers = [];
   var props = [];               /* static enterable cars he left standing */
   var consumed = {};            /* parked entry key -> { mesh, entry } */
@@ -433,6 +435,18 @@ RC.player = (function () {
   }
 
   var peekDelay = 0;
+
+  /* The way "ahead" points for a direction held. Where the camera stands
+     aside from a post or a cupboard, it is the view on screen when the
+     direction was pressed, and it stays that way until another one is: a
+     camera moving by itself bends no walk. Turning the view by hand does. */
+  function walkBasis(off, camLook, heading) {
+    if (!camLook || typeof camLook.moveYaw !== 'number') return heading;
+    if (!steered || Math.abs(Math.atan2(Math.sin(off - steered.off), Math.cos(off - steered.off))) > 0.35) {
+      steered = { off: off, swing: camLook.swing || 0 };
+    }
+    return camLook.moveYaw + steered.swing;
+  }
 
   function clearCrouch() {
     state.crouch = state.peek = false;
@@ -2394,6 +2408,7 @@ RC.player = (function () {
       state.running = !!inp.throttle && gait === RUN_SPEED;
       if (camLook && typeof camLook.worldYaw === 'number') aimYaw = camLook.worldYaw;
       if (guarding && camLook && camLook.moveYaw !== null) aimYaw = camLook.moveYaw;
+      steered = null;
       if (faceYaw === null) faced = false;
       if (faced) aimYaw += assist;
       faceYaw = aimYaw;
@@ -2413,19 +2428,20 @@ RC.player = (function () {
       state.running = false;
       if (ahead || right) {
         var off = Math.atan2(-right, ahead);
-        var basis = camLook && typeof camLook.moveYaw === 'number' ?
-          camLook.moveYaw : state.heading;
-        var want = basis + off;
+        var want = walkBasis(off, camLook, state.heading) + off;
         var turn = Math.atan2(Math.sin(want - state.heading), Math.cos(want - state.heading));
         state.heading += clamp(turn, -FREE_TURN * dt, FREE_TURN * dt);
         target = gait;
         state.running = target === RUN_SPEED;
         /* turning right round he pivots first and then sets off */
         target *= Math.max(0.2, Math.cos(turn));
-        if (RC.camera && typeof RC.camera.trail === 'function') {
+        /* indoors the view does not come round by itself: holding a side
+           would walk him in circles among the furniture */
+        var indoors = RC.homes && RC.homes.active || RC.hospitalFloors && RC.hospitalFloors.active;
+        if (!indoors && RC.camera && typeof RC.camera.trail === 'function') {
           RC.camera.trail(Math.sin(off) * CAMERA_TRAIL * dt);
         }
-      }
+      } else steered = null;
     }
     var stair = RC.homes && RC.homes.stairAt(fromX, fromZ);
     /* One tread per weight transfer. Limit the approach too, including
@@ -2456,7 +2472,7 @@ RC.player = (function () {
     }
     var accel = FOOT_ACCEL * dt;
     if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
-    else if (state.speed > target) state.speed = Math.max(target, state.speed - accel);
+    else if (state.speed > target) state.speed = Math.max(target, state.speed - FOOT_BRAKE * dt);
 
     if (state.crouch) {
       state.running = false;
