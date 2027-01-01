@@ -118,3 +118,18 @@ test('wounds add up, bleed and stop bleeding with aid', () => {
   assert.equal(wounds.advance(untreated, 100), 'down');
   assert.equal(wounds.advance(untreated, 100), null, 'told once');
 });
+
+test('a body already hurt dies easier', () => {
+  const fresh = seeded(11), hurt = seeded(11);
+  let freshDead = 0, hurtDead = 0;
+  for (let i = 0; i < 2000; i++) {
+    const a = wounds.create();
+    wounds.resolve(a, { part: 'torso' }, fresh);
+    if (a.outcome === 'dead') freshDead++;
+    const b = wounds.create();
+    wounds.resolve(b, { part: 'torso' }, () => 0.999);   /* one existing wound */
+    wounds.resolve(b, { part: 'torso' }, hurt);
+    if (b.outcome === 'dead') hurtDead++;
+  }
+  assert(hurtDead > freshDead + 50, 'existing wounds raise the risk: ' + freshDead + ' vs ' + hurtDead);
+});
