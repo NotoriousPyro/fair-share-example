@@ -29,6 +29,7 @@
 <script src="js/data/gang-territories.js"></script>
 <script src="js/data/crew-encounters.js"></script>
 <script src="js/data/streetFurniture.js"></script>
+<script src="js/models/vehicle-glass.js"></script>
 <script src="js/models/sedan.js"></script>
 <script src="js/models/cockpit-driver.js"></script>
 <script src="js/models/cockpit.js"></script>
@@ -53,6 +54,7 @@
 <script src="js/models/bed-support.js"></script>
 <script src="js/models/bed-step.js"></script>
 <script src="js/models/interior-latch.js"></script>
+<script src="js/models/structural-deformation.js"></script>
 <script src="js/models/fractured-wall.js"></script>
 <script src="js/models/interior-damage.js"></script>
 <script src="js/models/army-tank.js"></script>
@@ -68,6 +70,7 @@
 <script src="js/models/backdrop.js"></script>
 <script src="js/models/hill-corners.js"></script>
 <script src="js/models/buildings.js"></script>
+<script src="js/models/city-frontages.js"></script>
 <script src="js/models/outer-suburb.js"></script>
 <script src="js/models/house-gardens.js"></script>
 <script src="js/models/garden-pools.js"></script>
@@ -83,6 +86,8 @@
 <script src="js/gait.js"></script>
 <script src="js/models/fight-poses.js"></script>
 <script src="js/models/decals.js"></script>
+<script src="js/models/street-ironwork.js"></script>
+<script src="js/world/road-details.js"></script>
 <script src="js/models/fire.js"></script>
 <script src="js/models/nature.js"></script>
 <script src="js/models/trees.js"></script>
@@ -129,17 +134,21 @@
 <script src="js/car-lod.js"></script>
 <script src="js/save.js"></script>
 <script src="js/loot.js"></script>
+<script src="js/upper-loot.js"></script>
 <script src="js/fence.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/world/city-lots.js"></script>
 <script src="js/world/home-driveways.js"></script>
 <script src="js/world/garden-boundaries.js"></script>
 <script src="js/world/outer-suburb.js"></script>
+<script src="js/world/outer-suburb-yards.js"></script>
+<script src="js/models/neighbourhood-houses.js"></script>
 <script src="js/world/shared.js"></script>
 <script src="js/world/signals.js"></script>
 <script src="js/world/hills.js"></script>
 <script src="js/world/placement.js"></script>
 <script src="js/world/markings.js"></script>
+<script src="js/world/asphalt-wear.js"></script>
 <script src="js/world/street.js"></script>
 <script src="js/world/grass.js"></script>
 <script src="js/world.js"></script>
@@ -154,6 +163,7 @@
 <script src="js/models/exposed-room.js"></script>
 <script src="js/models/roof-debris.js"></script>
 <script src="js/models/landmark-damage.js"></script>
+<script src="js/structural-debris.js"></script>
 <script src="js/building-damage.js"></script>
 <script src="js/building-restoration.js"></script>
 <script src="js/models/structural-parts.js"></script>
@@ -177,10 +187,17 @@
 <script src="js/warhead.js"></script>
 <script src="js/aircraft-contact.js"></script>
 <script src="js/impact-distribution.js"></script>
+<script src="js/jet-breach.js"></script>
+<script src="js/flight-approach.js"></script>
+<script src="js/flight-dynamics.js"></script>
+<script src="js/helicopter-controls.js"></script>
+<script src="js/jet-wreck.js"></script>
+<script src="js/models/jet-wreck.js"></script>
 <script src="js/flight.js"></script>
 <script src="js/air-search-flight.js"></script>
 <script src="js/camera.js"></script>
 <script src="js/ai-vehicle-damage.js"></script>
+<script src="js/traffic-ground.js"></script>
 <script src="js/traffic.js"></script>
 <script src="js/pedestrian-defence.js"></script>
 <script src="js/pedestrians.js"></script>
@@ -230,6 +247,7 @@
 <script src="js/extra-weapons.js"></script>
 <script src="js/ammo-caches.js"></script>
 <script src="js/host-spawn.js"></script>
+<script src="js/host-spawn-warhead.js"></script>
 <script src="js/crew-cover.js"></script>
 <script src="js/police-cover.js"></script>
 <script src="js/crew-escape.js"></script>
@@ -248,6 +266,7 @@
 <script src="js/minimap-friends.js"></script>
 <script src="js/minimap3d.js"></script>
 <script src="js/satnav.js"></script>
+<script src="js/mission-guide.js"></script>
 <script src="js/satnav-map.js"></script>
 <script src="js/satnav-search.js"></script>
 <script src="js/satnav-icons.js"></script>
@@ -290,8 +309,10 @@
 <script src="js/lan/names.js"></script>
 <script src="js/cheats.js"></script>
 <script src="js/lan/local-lobby.js"></script>
+<script src="js/lan/player-list.js"></script>
 <script src="js/lan/lobby.js"></script>
 <script src="js/lan/motion.js"></script>
+<script src="js/lan/loot.js"></script>
 <script src="js/lan/arms.js"></script>
 <script src="js/lan/glass.js"></script>
 <script src="js/lan/world.js"></script>
@@ -322,6 +343,7 @@
 <script src="js/clouds.js"></script>
 <script src="js/daycycle.js"></script>
 <script src="js/precipitation.js"></script>
+<script src="js/snow-cover.js"></script>
 <script src="js/storm-effects.js"></script>
 </body>
 </html>

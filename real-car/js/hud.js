@@ -548,6 +548,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Get in / out', 'Enter / Exit button. Moving: tap Exit to jump out, hold it to stop and step out'));
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
+    phoneSection.appendChild(controlRow('Players', 'Pause, then Multiplayer, then Players, in a shared game'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
     phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch, hold it for the wheel. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold Fire for the SMG'));
     phoneSection.appendChild(controlRow('Crouch', 'Tap to toggle. Aim to peek over cover'));
@@ -571,6 +572,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Get in / out', 'F. Moving: tap to jump out, hold to stop and step out'));
     computerSection.appendChild(controlRow('Camera', 'Z in a vehicle'));
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
+    computerSection.appendChild(controlRow('Players', 'Hold Tab, in a shared game'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Crouch', 'C on foot · aim to peek over cover'));
     computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol · 3 Launcher · 4 Grenade · 5 TNT · 6 Shotgun · 7 SMG · 8 Rifle on foot. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold fire for the SMG; aim the rifle to use its scope'));

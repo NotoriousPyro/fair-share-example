@@ -241,3 +241,21 @@ test('the fall words take guard and officer keys and reject the rest', () => {
   assert.ok(!valid([-1, 2]), 'a negative key');
   assert.ok(!valid([5, 0, 1]), 'a blow with too few numbers');
 });
+
+test('the officer arresting the host is seen as he stands, until the arrest ends', () => {
+  const seat = game(), host = seat(1), guest = seat(2);
+  const root = new THREE.Group();
+  root.position.set(3, 1.2, 4);
+  host.scene.add(root);
+  const rig = { armR: { rotation: new THREE.Euler(0.9, 0, -0.2) } };
+  host.RC.arrest = { figure: { root, rig, gun: true } };
+  both(host, guest);
+  const row = guest.drawn[0];
+  assert.ok(guest.drawn.length === 1 && row.officer && !row.down, JSON.stringify(guest.drawn));
+  assert.strictEqual(row.stance.y, 1.2);
+  assert.strictEqual(row.stance.gun, true);
+  assert.deepStrictEqual(Array.from(row.stance.joints.armR), [0.9, 0, -0.2]);
+  host.RC.arrest.figure = null;
+  both(host, guest);
+  assert.strictEqual(guest.drawn.length, 0, 'gone with the arrest');
+});

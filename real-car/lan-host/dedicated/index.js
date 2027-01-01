@@ -5,9 +5,10 @@ const transport = require('./transport.js');
 const rules = require('./rules.js');
 const sessions = require('./session.js');
 const worlds = require('./world.js');
+const permissions = require('./permissions.js');
 const snapshots = require('./snapshot.js');
 
-function create({ read, name, capacity, log = () => {} }) {
+function create({ read, name, capacity, password, log = () => {} }) {
   const game = rules.load(read);
   const world = worlds.create(game), snapshot = snapshots.create(game);
   const left = new Map();     /* a browser's key -> where its player stood */
@@ -30,10 +31,10 @@ function create({ read, name, capacity, log = () => {} }) {
       else if (type === 'at') snapshot.at(player, data);
       else if (type === 'up') snapshot.up(player, data);
       else if (Object.prototype.hasOwnProperty.call(world.actions, type)) {
-        world.actions[type](session, player, data);
+        world.actions[type](session, player, data, snapshot.walkers.get(player.id));
       }
     }
-  }, log, capacity);
+  }, log, capacity, permissions.create(password));
 
   const timers = [
     setInterval(() => snapshot.tick(session), snapshot.PERIOD),
@@ -45,12 +46,16 @@ function create({ read, name, capacity, log = () => {} }) {
     accept(request, socket) {
       const link = transport.upgrade(request, socket);
       if (!link) return socket.destroy();
-      session.connect(link);
+      session.connect(link, request.socket.remoteAddress);
     },
-    info: () => ({ name, players: session.players.size, capacity: session.capacity }),
+    info: () => ({ name, players: session.players.size, capacity: session.capacity,
+      locked: session.access.locked }),
     stop() {
       timers.forEach(clearInterval);
-      session.players.forEach(p => p.link.close());
+      session.players.forEach(p => {
+        p.link.send(JSON.stringify({ t: 'stopped' }));
+        p.link.close();
+      });
     },
     session, world, snapshot
   };
