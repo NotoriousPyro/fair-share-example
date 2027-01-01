@@ -264,7 +264,10 @@ RC.worldParts.placement = function (W) {
       if (p.dress && RC.models.neighbourhoodHouses) RC.models.neighbourhoodHouses.dress(obj, p);
       W.root.add(obj);
       if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
-      if (parts[0] === 'buildings') RC.sceneryQuality.add(obj, false);
+      if (parts[0] === 'buildings') {
+        RC.sceneryQuality.add(obj, false);
+        RC.blockBatches.add(obj);
+      }
       if (p.model === 'nature.tree') RC.sceneryQuality.add(obj, true);
       if (p.model === 'buildings.home') {
         /* the front path ends at the door, not at the middle of the house */
