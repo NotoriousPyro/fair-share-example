@@ -388,6 +388,9 @@ RC.lanLobby = (function () {
       message = playerName(id) + ' left.';
       draw();
     });
+    lan.on('owner', function () {
+      RC.hud.flash(lan.owner ? 'You own this server: cheats are in Pause, Settings' : 'You no longer own this server');
+    });
     lan.on('end', function (reason) {
       var was = playing;
       playing = false;
