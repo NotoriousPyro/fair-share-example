@@ -73,3 +73,22 @@ test('only what is too high to climb blocks, and a repair takes it away', () => 
   debris.clear('a');
   assert.strictEqual(debris.near(11, 0, 0.5).length, 0);
 });
+
+test('what lay on a floor that has gone holds nothing up any more', () => {
+  const { THREE, RC } = load(), debris = RC.structuralDebris;
+  const up = slab(THREE, 2, 0.2, 2, 0, 9, 0);
+  const first = debris.body(up, { floor: () => 8 });
+  fall(debris, [first], 1 / 60);
+  debris.settle(first, 'house');
+  debris.unsettle('house', (x, y) => y > 4);
+  const next = slab(THREE, 1.4, 0.2, 1.4, 0, 12, 0);
+  fall(debris, [debris.body(next)], 1 / 60);
+  assert.ok(lowest(THREE, next) < 0.1, 'down to the ground: ' + lowest(THREE, next));
+});
+
+test('a long fall is not cut short in the air', () => {
+  const { THREE, RC } = load(), m = slab(THREE, 2, 0.15, 1.6, 0, 200, 0);
+  const b = RC.structuralDebris.body(m);
+  for (let t = 0; t < 5.5; t += 1 / 60) RC.structuralDebris.step(1 / 60);
+  assert.ok(!b.asleep && m.position.y > 20, 'still falling: ' + m.position.y);
+});

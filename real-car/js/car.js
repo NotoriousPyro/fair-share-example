@@ -153,6 +153,7 @@ RC.car = (function () {
   var CRASH_GAP = 0.3;              /* s between crash reports with one vehicle */
   var SIDE_TURN_RATE = 0.9;         /* rad/s, the deflection eases in, not one frame */
   var sideTurn = 0;                 /* rad of deflection still to turn */
+  var sprayTimer = 0;               /* s until the next tyre-spray emission */
   var POLICE_HIT_TURN = 0.35;       /* rad the nose swings on a takedown's first touch */
   var POLICE_HIT_SPEED_LOSS = 0.15; /* share of speed a takedown hit takes */
   var POLICE_HIT_SOUND = 0.5;       /* crash intensity of the takedown hit */
@@ -610,6 +611,11 @@ RC.car = (function () {
   /* Same downward triangle test as the mesh raycast. Keep the highest
      hit where strips overlap, without allocating a hit list per wheel. */
   function groundHeight(x, z) {
+    var pool = RC.gardenPools ? RC.gardenPools.floorAt(x, z) : null;
+    if (pool !== null) {
+      groundRidge = false;
+      return pool;
+    }
     if (!kerbGrid) buildKerbGrid();
     /* the shaped road surface is the base height: crests and camber
        from the shared profile, so wheels never sink under a crest and
@@ -1138,6 +1144,7 @@ RC.car = (function () {
   function moveVehicle(v, dx, dz, turn) {
     v.x += dx;
     v.z += dz;
+    if (RC.trafficSteering) RC.trafficSteering.shift(v, dx, dz, turn);
     if (v.loose || v.wreck) {
       if (v.own) {
         state.pos.x = v.x;
@@ -3650,6 +3657,16 @@ RC.car = (function () {
     var hitR = state.contact ? latVel - beforeX * cosH + beforeZ * sinH : 0;
     applyTerrain(dt, false, hitF, hitR);
     if (canTip) rollOver(dt, mesh, motion.ay, motion.front.loadN + motion.rear.loadN, hitR);
+
+    /* tyre spray on a wet road, throttled to avoid flooding the pool */
+    if (RC.wetRoads && Math.abs(state.speed) > 3) {
+      sprayTimer -= dt;
+      if (sprayTimer <= 0) {
+        sprayTimer = 0.08;
+        RC.wetRoads.spray(state.pos.x, mesh ? mesh.position.y : 0, state.pos.z,
+          Math.abs(state.speed), state.heading);
+      }
+    }
 
     /* speed over the ground, slide included — the skid audio reads this;
        forward speed alone collapses once the car is sideways */

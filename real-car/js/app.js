@@ -525,6 +525,8 @@ RC.app = (function () {
     RC.models.bank.reset();
     if (RC.bankRobbery) RC.bankRobbery.clear();
     RC.flight.reset();
+    if (RC.roadRunoff) RC.roadRunoff.clear();
+    if (RC.wetRoads) RC.wetRoads.clear();
     if (RC.vehicleRespawn) RC.vehicleRespawn.reset();
     if (RC.npcWounds) RC.npcWounds.reset();
     if (RC.models.outerSuburb) RC.models.outerSuburb.reset();
@@ -630,6 +632,8 @@ RC.app = (function () {
     RC.lanWorld.update(dt);
     if (RC.precipitation) RC.precipitation.update(dt, state === 'play');
     if (RC.snowCover) RC.snowCover.update(dt);
+    if (RC.roadRunoff) RC.roadRunoff.update(dt);
+    if (RC.wetRoads) RC.wetRoads.update(dt);
     if (state === 'play' && RC.models.outerSuburb) RC.models.outerSuburb.flatten(RC.car.state);
     /* in a LAN game the others play on past this one's menu, death or card */
     if (state !== 'play' && RC.lan && RC.lan.id) RC.warhead.tick(dt);
@@ -656,6 +660,7 @@ RC.app = (function () {
       RC.airPursuit.update(dt);
       RC.traffic.update(dt);
       if (RC.aircraftContact) RC.aircraftContact.settle(dt);
+      if (RC.vehicleCabins) RC.vehicleCabins.update();
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
@@ -705,6 +710,7 @@ RC.app = (function () {
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
       if (RC.aircraftContact) RC.aircraftContact.settle(dt);
+      if (RC.vehicleCabins) RC.vehicleCabins.update();
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
@@ -728,6 +734,7 @@ RC.app = (function () {
       if (RC.melee) RC.melee.update(dt);
       var walker = RC.player.state;
       RC.satnavHealth.update(dt, walker.mode === 'foot' && RC.hospital.inLobby(walker.pos));
+      if (RC.player.bleed) RC.player.bleed(dt);
       RC.gangs.update(dt);
       RC.warhead.update(dt);
       RC.armyBunker.update(dt);
