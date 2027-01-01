@@ -80,6 +80,7 @@ RC.player = (function () {
   var STAIR_TROT = 3.2;        /* m/s at most on the hospital's stairs */
   var AIM_TURN = 10;          /* rad/s he turns onto the aim line while aiming */
   var ENTER_RADIUS = 3;        /* m, nearest car enter range */
+  var CAR_HALF_WIDTH = 0.9;    /* m */
   var BODY_RADIUS = 0.3;       /* m he keeps from a wall */
   var WALL_CUTS = [0.5, 1, 1.5]; /* m above the ground where walls stop him */
   var WALLED = { hospital: 1, shop: 1, blueHouse: 1, station: 1, clinic: 1, house: 1,
@@ -723,7 +724,9 @@ RC.player = (function () {
       var st = (RC.app && typeof RC.app.getState === 'function') ?
         RC.app.getState() : 'play';
       if (st !== 'play') return;
-      if (atWheel()) press();
+      /* one handler for every seat, so one press does one thing */
+      if (RC.flight && RC.flight.active()) RC.flight.stepOut();
+      else if (atWheel()) press();
       else act();
     });
     window.addEventListener('keyup', function (e) {
@@ -890,7 +893,21 @@ RC.player = (function () {
     if (ride) return ride;
     var armour = RC.tankDrive && RC.tankDrive.reach(state.pos);
     if (armour) return armour;
-    return nearestCar() ? { text: 'Enter', run: enter } : null;
+    var car = nearestCar();
+    /* aircraft or car, whichever door is nearer: a car is measured from its
+       middle, its doors are about half its width out from there */
+    var air = RC.flight && RC.flight.reach();
+    if (air && (!car || air.distance <= carDistance(car) - CAR_HALF_WIDTH)) {
+      var craft = air.craft;
+      return { text: 'Board', craft: craft, run: function () { RC.flight.board(); } };
+    }
+    return car ? { text: 'Enter', run: enter } : null;
+  }
+
+  function carDistance(c) {
+    var at = c.prop ? c.prop.mesh.position : c.entry || c.vehicle || RC.car.mesh.position;
+    var p = footPos();
+    return Math.hypot(at.x - p.x, at.z - p.z);
   }
 
   /* why the door did not open: a key that does nothing reads as broken */
@@ -1049,7 +1066,8 @@ RC.player = (function () {
        while playing — it must not stick out behind the main menu */
     var st = (RC.app && typeof RC.app.getState === 'function') ?
       RC.app.getState() : 'play';
-    var show = !RC.vehicleEntry.active && st === 'play' && isTouchDevice() &&
+    /* an aircraft has its own named button (flight.js) */
+    var show = !RC.vehicleEntry.active && st === 'play' && isTouchDevice() && !(act && act.craft) &&
       (state.mode === 'driving' || act);
     touchBtn.style.display = show ? 'block' : 'none';
     touchBtn.textContent = state.mode === 'driving' ? 'Exit' : (act && act.text) || 'Enter';
@@ -2676,6 +2694,7 @@ RC.player = (function () {
     lightFigure: lightFigure,
     sumLamps: sumLamps,
     enter: enter,
+    offered: action,
     atFreeCruiser: atFreeCruiser,
     exit: exit,
     update: update,
