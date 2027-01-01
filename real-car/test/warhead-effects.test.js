@@ -38,3 +38,13 @@ test('the roar arrives late, and a new game takes the flash and cloud away', () 
   assert.strictEqual(RC.core.renderer.toneMappingExposure, 1.15);
   assert.strictEqual(RC.warheadEffects.state, null);
 });
+
+test('the cloud climbs slowly, long after the wave has passed, and still stands', () => {
+  const RC = load(), fx = RC.warheadEffects;
+  const share = t => (fx.rise(t) - fx.rise(0)) / (fx.rise(1000) - fx.rise(0));
+  assert.ok(share(46) < 0.9, 'not up before 46 s');
+  assert.ok(share(60) > 0.9);
+  fx.start({ x: 0, z: 0 });
+  for (let i = 0; i < 900; i++) fx.update(0.1);
+  assert.ok(fx.state, 'there after a minute and a half');
+});
