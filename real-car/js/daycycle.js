@@ -232,9 +232,14 @@ RC.daycycle = (function () {
     if (!discover()) return false;
     var weather = RC.weather && RC.weather.update(clock);
     var overcast = weather ? Math.round(weather.overcast * 32) / 32 : 0;
+    var gloom = RC.stormEffects ? RC.stormEffects.gloom() : 0;
+    var flash = RC.stormEffects ? RC.stormEffects.glow() : 0;
     var sunIntensity = s.sun.intensity * (weather ? weather.sun : 1);
     var sunColor = grey(s.sun.color, overcast);
-    var top = grey(s.sky.topColor, overcast), horizon = grey(s.sky.horizonColor, overcast);
+    /* thunder cloud is darker than rain cloud */
+    var dark = Math.round(gloom * 32) / 32;
+    var top = lerpColor(grey(s.sky.topColor, overcast), '#000000', 0.4 * dark);
+    var horizon = lerpColor(grey(s.sky.horizonColor, overcast), '#000000', 0.3 * dark);
     if (sun) {
       sun.color.setStyle(sunColor);
       sun.intensity = sunIntensity;
@@ -266,7 +271,8 @@ RC.daycycle = (function () {
       if (RC.clouds && s.sky.clouds && skyDome && skyDome.material) {
         RC.clouds.attach(skyDome.material);
         var clouds = s.sky.clouds;
-        RC.clouds.set({ light: grey(clouds.light, overcast), shade: grey(clouds.shade, overcast),
+        RC.clouds.set({ light: lerpColor(grey(clouds.light, overcast), '#000000', 0.45 * dark),
+          shade: lerpColor(grey(clouds.shade, overcast), '#000000', 0.45 * dark),
           amount: lerp(clouds.amount, 1, overcast) }, s.sun, clock);
       }
     }
@@ -275,7 +281,7 @@ RC.daycycle = (function () {
       if (s.ambient.groundColor && hemi.groundColor) {
         hemi.groundColor.setStyle(s.ambient.groundColor);
       }
-      hemi.intensity = s.ambient.intensity;
+      hemi.intensity = s.ambient.intensity + flash;
     }
     /* Building walls take the same night weight through a shared shader
        uniform (models/buildings.js setNight). Vertical walls receive
