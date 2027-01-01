@@ -524,6 +524,7 @@ RC.app = (function () {
     RC.models.bank.reset();
     if (RC.bankRobbery) RC.bankRobbery.clear();
     RC.flight.reset();
+    if (RC.npcWounds) RC.npcWounds.reset();
     if (RC.models.outerSuburb) RC.models.outerSuburb.reset();
     RC.satnavUI.close();
     holdScene = false;
@@ -720,6 +721,8 @@ RC.app = (function () {
       RC.missions.update(dt, RC.car.state);
       RC.jobs.update(dt);
       RC.gangConflicts.update(dt);
+      /* after everybody has taken their step: a lean, and the bleeding */
+      RC.npcWounds.update(dt);
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.tankDrive.dials(RC.lanAircraft.dials(RC.lanVehicles.dials(RC.car.state))));
