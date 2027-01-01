@@ -770,6 +770,11 @@ RC.worldParts.placement = function (W) {
           marks: W.intersectionMarks || [], hash: edgeHash
         });
         W.root.add(iron.group);
+        if (RC.roadDetails) {
+          W.root.add(RC.roadDetails.build({
+            covers: iron.covers, marks: W.intersectionMarks || [], hash: edgeHash
+          }).mesh);
+        }
       }
     }
   }

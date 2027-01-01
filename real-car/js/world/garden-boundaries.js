@@ -23,14 +23,16 @@ RC.gardenBoundaries = (function () {
   var REACH = 1.7, OPEN = 1.75, MEND = 120, UNSEEN = 70;
   /* height, half thickness, the closing speed that breaks it (m/s); opaque
      ones hide what is behind them. Gates are all of bars or pickets, and the
-     other styles have gaps to look through. */
+     other styles have gaps to look through. He stands with the middle of his
+     head 1.71 m up and crouches with it at 1.09 m: a low brick wall covers him
+     only crouched, a tall one or a panel also standing. */
   var STYLES = {
     picket: { h: 1.0, t: 0.06, strength: 2.5, gate: 'picket' },
     rail: { h: 1.1, t: 0.05, strength: 4, gate: 'metal' },
-    lowBrick: { h: 0.9, t: 0.13, strength: 6, gate: 'metal', opaque: true },
+    lowBrick: { h: 1.25, t: 0.13, strength: 6, gate: 'metal', opaque: true },
     lowHedge: { h: 0.9, t: 0.28, strength: 2, gate: 'metal', opaque: true },
     panel: { h: 1.8, t: 0.07, strength: 3, opaque: true },
-    brick: { h: 1.6, t: 0.13, strength: 7.5, opaque: true },
+    brick: { h: 1.8, t: 0.13, strength: 7.5, opaque: true },
     hedge: { h: 1.5, t: 0.32, strength: 3, opaque: true }
   };
   var FRONT = ['picket', 'rail', 'lowBrick', 'lowHedge'];
