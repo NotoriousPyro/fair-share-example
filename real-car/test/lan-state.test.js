@@ -297,3 +297,15 @@ test('a parked car that burns out in the host\'s town is burnt for a friend too'
   run();
   assert.deepStrictEqual(guest.done.filter((d) => d !== 'stood'), ['burn 10 30', 'burn 50 60']);
 });
+
+test('a mended house is not broken and mended again for one who comes later', () => {
+  const { host, guest, run, join } = pair();
+  for (const g of [host, guest]) vm.runInContext(fs.readFileSync(__dirname + '/../js/lan/structural-hits.js', 'utf8'), g);
+  const log = [['hit', [0, 1, 2, 0, 1, 9, 0]], ['blast', [0, 0, 0, 5, 9], [0, 1]], ['blast', [0, 0, 0, 5, 9], [0]],
+    ['hit', [1, 1, 2, 0, 1, 9, 0]]];
+  host.RC.lanStructural.forget(log, 0, host.houses[0]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(log)),
+    [['skip', []], ['blast', [0, 0, 0, 5, 9], [1]], ['skip', []], ['hit', [1, 1, 2, 0, 1, 9, 0]]]);
+  guest.take('op', JSON.stringify([1, 0, 'skip', []]), 1);
+  assert.deepStrictEqual(guest.done, []);
+});
