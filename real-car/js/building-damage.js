@@ -1455,7 +1455,9 @@ RC.buildingDamage = (function () {
 
   /* The reach of a bay: past an outer wall it takes eaves and signs too. */
   function reachOf(bay, low, high) {
-    function out(k, d) { return bay.walls[k] ? bay[k] + d * 6 : bay[k]; }   /* porches too */
+    /* porches too; and past the line to the next bay, or a face lying
+       exactly on it is cut by neither and hangs in the air */
+    function out(k, d) { return bay[k] + d * (bay.walls[k] ? 6 : 0.01); }
     return [out('x0', -1), out('x1', 1), low, high, out('z0', -1), out('z1', 1)];
   }
 

@@ -15,7 +15,7 @@ function town() {
   vm.createContext(context);
   const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/airport.js',
-    'js/models/nature.js',
+    'js/models/nature.js', 'js/models/civic-detail.js',
     'js/models/landmark-damage.js', 'js/models/exposed-room.js', 'js/models/roof-debris.js',
     'js/building-damage.js'].forEach(load);
   const { RC, THREE } = context;
@@ -29,7 +29,7 @@ function town() {
     mesh.userData = { pane, hit: () => 1, dispose() {} };
     return mesh;
   } };
-  return { RC, scene };
+  return { RC, scene, THREE };
 }
 
 for (const [name, make] of [
@@ -55,6 +55,31 @@ for (const [name, make] of [
     assert.ok(D.fallen(body), 'storeys come down');
   });
 }
+
+test('nothing of a fallen hospital is left hanging over it', () => {
+  const t = town(), body = t.RC.models.buildings.hospital(), D = t.RC.buildingDamage;
+  const { THREE } = t;
+  t.scene.add(body);
+  const { x, z } = body.userData.size;
+  for (let round = 0; round < 3; round++) {
+    for (const [px, pz] of [[0, z / 2 + 2], [0, -z / 2 - 2], [x / 2 + 2, 0], [-x / 2 - 2, 0]]) {
+      D.blast({ x: px, y: 1, z: pz }, Math.max(x, z), 900000);
+    }
+  }
+  t.RC.rotorStrike = t.RC.structuralParts = t.RC.models.interiorDamage = { update() {} };
+  for (let frame = 0; frame < 4000; frame++) D.update(0.05);
+  body.updateMatrixWorld(true);
+  let high = 0;
+  body.traverse(o => {
+    if (!o.isMesh) return;
+    const at = o.geometry.attributes.position, index = o.geometry.index, v = [0, 1, 2].map(() => new THREE.Vector3());
+    for (let n = 0; n + 2 < (index ? index.count : at.count); n += 3) {
+      v.forEach((p, k) => p.fromBufferAttribute(at, index ? index.getX(n + k) : n + k).applyMatrix4(o.matrixWorld));
+      if (Math.min(v[0].y, v[1].y, v[2].y) > 12 && new THREE.Triangle(...v).getArea() > 0.01) high++;
+    }
+  });
+  assert.strictEqual(high, 0);
+});
 
 test('a hospital reception that has come down is no longer indoors', () => {
   let down = false;
