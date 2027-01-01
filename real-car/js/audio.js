@@ -1,6 +1,6 @@
 /* Real Car — audio: the RC.audio interface, backed by the
- * synthesized WebAudio module RC.synth (js/sounds/synth.js). No external
- * audio files; everything is oscillators and generated noise.
+ * synthesized WebAudio module RC.synth (js/sounds/synth.js). The engine is
+ * recorded (assets/audio/engines); all else is oscillators and generated noise.
  *
  * Interface (kept from the skeleton): RC.audio = { init(), engine(rpm),
  * siren(type), crash(), click(), arrest(name), updateSkid(state), horn(down),
@@ -21,18 +21,18 @@
  * it every frame while driving; each call reads the car state — rpm
  * (clamped 800..6000), speed, gear, throttle — and drives ONE continuous
  * voice built on the synth foundation (context and master come from
- * RC.synth.outputNode()): three oscillators (sawtooth f0 gain 0.50,
- * triangle 2*f0 gain 0.30, triangle 3*f0 gain 0.20) through one
- * low-pass (Q 0.7) and a 30 Hz high-pass, plus a looped noise layer
- * band-passed at 4*f0 (Q 0.8, gain 0.008 + 0.020*r), then tire
+ * RC.synth.outputNode()): recorded engine loops (js/sounds/engine-bank.js),
+ * crossfaded by firing rate f0 = rpm/30 Hz and pulling or overrun by the
+ * throttle, through one low-pass (Q 0.7) and a 30 Hz high-pass, plus a looped
+ * noise layer band-passed at 4*f0 (Q 0.8, gain 0.008 + 0.020*r), then tire
  * (low-pass 250 Hz, gain 0.018*v) and wind (high-pass 700 Hz, gain
  * 0.035*v*v) layers from one reused 2 s noise buffer, with
- * v = clamp(speedKmh/140, 0, 1). f0 = 45 + 155*r Hz with
+ * v = clamp(speedKmh/140, 0, 1) and
  * r = clamp((rpm-800)/5200, 0, 1); engine gain = 0.035 + 0.085*r +
  * 0.025*throttle (closed-throttle overrun above 2000 rpm *0.80,
- * braking *0.85); cutoff = 450 + 2400*r + 900*throttle clamped to
- * 450..4200 Hz. Frequency smoothing 0.06 s, gain/filter 0.04-0.08 s,
- * tire/wind smoothing 0.10/0.15 s; oscillators are never recreated
+ * braking *0.85); cutoff as below, clamped to
+ * 900..5400 Hz (cutoff 900 + 3000*r + 1500*throttle). Frequency smoothing 0.04 s, gain/filter 0.04-0.08 s,
+ * tire/wind smoothing 0.10/0.15 s; sources are never recreated
  * per frame. At standstill the voice holds an 800 rpm idle with a slow
  * 4 Hz +/-15 rpm modulation and no wind layer. Gear changes (physics
  * supplies the shift points) only apply audio envelopes on a trim
@@ -210,14 +210,6 @@ RC.audio = (function () {
     var eg = ac.createGain(); eg.gain.value = 0.0001;
     var lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 450; lp.Q.value = 0.7;
     var hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 30;
-    var o1 = ac.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 45;
-    var g1 = ac.createGain(); g1.gain.value = 0.50;
-    var o2 = ac.createOscillator(); o2.type = 'triangle'; o2.frequency.value = 90;
-    var g2 = ac.createGain(); g2.gain.value = 0.30;
-    var o3 = ac.createOscillator(); o3.type = 'triangle'; o3.frequency.value = 135;
-    var g3 = ac.createGain(); g3.gain.value = 0.20;
-    o1.connect(g1); o2.connect(g2); o3.connect(g3);
-    g1.connect(lp); g2.connect(lp); g3.connect(lp);
     var noise = ac.createBufferSource(); noise.buffer = buf; noise.loop = true;
     var bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 180; bp.Q.value = 0.8;
     var ng = ac.createGain(); ng.gain.value = 0.0001;
@@ -232,17 +224,16 @@ RC.audio = (function () {
     var wg = ac.createGain(); wg.gain.value = 0.0001;
     wind.connect(whp); whp.connect(wg); wg.connect(out);
     var t = ac.currentTime;
-    o1.start(t); o2.start(t); o3.start(t); noise.start(t); tire.start(t); wind.start(t);
+    noise.start(t); tire.start(t); wind.start(t);
     out.gain.setValueAtTime(0.0001, t);
     out.gain.exponentialRampToValueAtTime(1, t + 0.25);   /* fade in 0.25 s */
     voiceCtx = ac;
     return { out: out, trim: trim, eg: eg, lp: lp, hp: hp,
-             o1: o1, o2: o2, o3: o3, g1: g1, g2: g2, g3: g3,
+             bank: null, f0: 0,       /* the recorded loops, once decoded */
              bp: bp, ng: ng, noise: noise,
              tire: tire, tlp: tlp, tg: tg, wind: wind, whp: whp, wg: wg,
-             sources: [o1, o2, o3, noise, tire, wind],
-             nodes: [out, trim, eg, lp, hp, o1, o2, o3, g1, g2, g3,
-                     bp, ng, noise, tire, tlp, tg, wind, whp, wg] };
+             sources: [noise, tire, wind],
+             nodes: [out, trim, eg, lp, hp, bp, ng, noise, tire, tlp, tg, wind, whp, wg] };
   }
 
   function stopVoice() {
@@ -316,14 +307,22 @@ RC.audio = (function () {
     /* idle: hold 800 rpm with a slow 4 Hz +/-15 rpm modulation */
     if (speed < 0.2) rpm = 800 + 15 * Math.sin(2 * Math.PI * 4 * t);
     var r = clamp((rpm - 800) / 5200, 0, 1);
-    var f0 = 45 + 155 * r;
+    var f0 = v.f0 = RC.engineBank.firing(rpm);   /* the note follows the revs */
     var gain = 0.035 + 0.085 * r + 0.025 * throttle;
     if (throttle < 0.05 && rpm > 2000) gain *= 0.80;      /* closed-throttle overrun */
     if (brake) gain *= 0.85;                              /* braking load cue */
-    var cutoff = clamp(450 + 2400 * r + 900 * throttle, 450, 4200);
-    v.o1.frequency.setTargetAtTime(f0, t, 0.06);
-    v.o2.frequency.setTargetAtTime(2 * f0, t, 0.06);
-    v.o3.frequency.setTargetAtTime(3 * f0, t, 0.06);
+    var cutoff = clamp(900 + 3000 * r + 1500 * throttle, 900, 5400);
+    if (!v.bank) {
+      var loops = RC.engineBank.buffers(ac);
+      if (loops) {
+        v.bank = RC.engineBank.player(ac, loops, v.lp);
+        v.sources.push.apply(v.sources, v.bank.sources);
+        v.nodes.push.apply(v.nodes, v.bank.nodes);
+      }
+    }
+    /* the loops are quieter than full scale; the load, not the revs, says
+       whether the engine pulls or is dragged round */
+    if (v.bank) v.bank.set(f0, throttle, 1.8, t);
     v.bp.frequency.setTargetAtTime(4 * f0, t, 0.06);
     v.lp.frequency.setTargetAtTime(cutoff, t, 0.06);
     v.ng.gain.setTargetAtTime(Math.max(0.008 + 0.020 * r, 0.0001), t, 0.06);
@@ -648,6 +647,7 @@ RC.audio = (function () {
         var ac;
         try { ac = new AC(); } catch (e) { return; }  /* retry on the next gesture */
         s.attach(ac);
+        if (RC.engineBank) RC.engineBank.load(ac);   /* decoded before the first drive */
         window.removeEventListener('pointerdown', unlock);
         window.removeEventListener('touchstart', unlock);
         window.removeEventListener('keydown', unlock);
@@ -969,7 +969,8 @@ RC.audio = (function () {
     if (!voice || !voiceCtx) return null;
     var st = (RC.car && RC.car.state) || {};
     return {
-      f0: Math.round(voice.o1.frequency.value * 10) / 10,
+      f0: Math.round(voice.f0 * 10) / 10,
+      loops: voice.bank && voice.bank.weights,
       cutoff: Math.round(voice.lp.frequency.value),
       engineGain: Math.round(voice.eg.gain.value * 10000) / 10000,
       noiseGain: Math.round(voice.ng.gain.value * 10000) / 10000,
