@@ -1,28 +1,62 @@
-/* node --test real-car/test/ — who sits in a car is seen through its glass. */
+/* node --test real-car/test/ — car glass is see-through whether the car is
+ * occupied or parked; lanGlass.update no longer swaps anything. */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-test('a shared car gets see-through glass, and its own again when emptied', () => {
+test('lanGlass.update is a no-op: glass is always on from the material builder', () => {
   const RC = {};
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/lan/glass.js', 'utf8'), { window: { RC }, RC });
-  const material = () => ({ map: {}, userData: {}, emissiveIntensity: 0, clone: () => material() });
+  const material = () => ({ map: {}, userData: {}, emissiveIntensity: 0, transparent: true,
+    clone: () => material() });
   const skin = name => ({ isMesh: true, name, material: material() });
   const parts = [skin('body'), skin('doorLeft-body'), skin('body-paint')];
   const own = parts.map(p => p.material);
   const car = { traverse: fn => parts.forEach(fn) };
 
+  /* occupied or empty, nothing is swapped: the materials stay as built */
   RC.lanGlass.update([car]);
-  assert.deepStrictEqual(parts.map(p => !!p.material.transparent), [true, true, false]);
-  const shader = { fragmentShader: 'float glass = 1.0;\n#include <output_fragment>' };
-  parts[0].material.onBeforeCompile(shader);
-  assert.match(shader.fragmentShader, /gl_FragColor\.a \*= mix\(1\.0, 0\.45, glass\)/);
-
-  const charred = material();
-  parts[1].material = charred;                      /* burnt meanwhile */
+  assert.deepStrictEqual(parts.map(p => p.material), own);
   RC.lanGlass.update([]);
-  assert.strictEqual(parts[0].material, own[0]);
-  assert.strictEqual(parts[1].material, charred);
+  assert.deepStrictEqual(parts.map(p => p.material), own);
+});
+
+test('vehicleGlass.apply turns a body material see-through on the pane areas', () => {
+  const RC = { models: {} };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/models/vehicle-glass.js', 'utf8'),
+    { window: { RC }, RC });
+  const vg = RC.models.vehicleGlass;
+  assert.ok(vg && typeof vg.apply === 'function');
+
+  /* a road-car body material: atlas UV regions */
+  const prior = function (shader) { shader.fragmentShader = 'prior;\n' + shader.fragmentShader; };
+  const m = {
+    userData: {}, transparent: false,
+    onBeforeCompile: prior,
+    customProgramCacheKey: () => 'road-car'
+  };
+  vg.apply(m, 'atlas');
+  assert.strictEqual(m.transparent, true, 'material turns transparent');
+  assert.strictEqual(m.userData.vehicleGlass, true, 'marked as done');
+  assert.match(m.customProgramCacheKey(), /^vehicle-glass\|atlas\|road-car$/);
+
+  const shader = { fragmentShader: '#include <output_fragment>' };
+  m.onBeforeCompile(shader);
+  assert.match(shader.fragmentShader, /^prior;\n/, 'the prior shader still runs');
+  assert.match(shader.fragmentShader, /gl_FragColor\.a \*= mix\(1\.0, 0\.45, /);
+  assert.match(shader.fragmentShader, /vMapUv\.x >= 0\.328125/, 'atlas pane regions');
+
+  /* applying twice is a no-op */
+  const again = m.onBeforeCompile;
+  vg.apply(m, 'atlas');
+  assert.strictEqual(m.onBeforeCompile, again, 'not wrapped twice');
+
+  /* the packed player sedan: the shader already carries a `glass` factor */
+  const p = { userData: {}, transparent: false, onBeforeCompile: null };
+  vg.apply(p, 'position');
+  const sh2 = { fragmentShader: 'float glass = 1.0;\n#include <output_fragment>' };
+  p.onBeforeCompile(sh2);
+  assert.match(sh2.fragmentShader, /gl_FragColor\.a \*= mix\(1\.0, 0\.45, glass\)/);
 });
