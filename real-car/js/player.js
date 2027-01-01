@@ -77,7 +77,6 @@ RC.player = (function () {
   var RUN_SPEED = 6.5;         /* m/s with Shift held, a sprint */
   var CAMERA_TRAIL = 0.6;       /* rad/s the camera swings after him at most */
   var BACK_SPEED = 1.2;        /* m/s walking backwards */
-  var STAIR_TROT = 3.2;        /* m/s at most on the hospital's stairs */
   var AIM_TURN = 10;          /* rad/s he turns onto the aim line while aiming */
   var ENTER_RADIUS = 3;        /* m, nearest car enter range */
   var BODY_RADIUS = 0.3;       /* m he keeps from a wall */
@@ -198,6 +197,11 @@ RC.player = (function () {
     var next = groundAt(x - Math.sin(heading) * reach, z - Math.cos(heading) * reach);
     var floor = RC.homes.active.shell.userData.floorY + RC.homes.height();
     return Math.abs(next - on) > 0.15 || on - floor > 0.2;
+  }
+
+  function levelAt(x, z) {
+    var y = groundAt(x, z);
+    return Math.abs(y - footY) > 0.04 ? footY : y;
   }
 
   /* Ground height under a point, reusing the car's kerb query
@@ -2495,19 +2499,15 @@ RC.player = (function () {
         }
       } else steered = null;
     }
-    var stair = RC.homes && RC.homes.stairAt(fromX, fromZ);
+    var stair = RC.homes && RC.homes.stairAt(fromX, fromZ) ||
+      RC.hospitalFloors && RC.hospitalFloors.stairAt &&
+      RC.hospitalFloors.stairAt(fromX, fromZ);
     /* One tread per weight transfer. Limit the approach too, including
        a diagonal strafe or a run arriving at the foot of the stairs. */
     var quickStair = state.running && !defensive && !state.crouch && !injury;
     var stairSpeed = stair && RC.models.bedStep.stairSpeed(stair, quickStair);
     if (stair) {
       target = clamp(target, -stairSpeed, stairSpeed);
-      state.running = false;
-    }
-    /* and no sprinting on the hospital's stairs, only a trot */
-    if (RC.hospitalFloors && RC.hospitalFloors.stairs) {
-      target = clamp(target, -BACK_SPEED, STAIR_TROT);
-      state.speed = clamp(state.speed, -BACK_SPEED, STAIR_TROT);
       state.running = false;
     }
     /* he takes it slowly getting on and off a bed, and walking on one */
@@ -2616,7 +2616,9 @@ RC.player = (function () {
       if (crouch) crouch.restore();
       if (injury && otherPose()) injury = null;
       if (walk) {
-        walk.step(dt, state.pos.x, footY, state.pos.z, state.heading, groundAt, injury);
+        /* the walk keeps to one level: another is climb's to step onto, and
+           a swinging shoe would jump there as the walk first saw it */
+        walk.step(dt, state.pos.x, footY, state.pos.z, state.heading, climb ? levelAt : groundAt, injury);
         state.steps = walk.landed;
       }
       /* shoulders first through a tight gap; aiming keeps them square */

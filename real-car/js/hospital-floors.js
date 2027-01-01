@@ -11,6 +11,7 @@ RC.hospitalFloors = (function () {
   var FLOORS = 6, HIGH = 4, BODY = 0.28, THICK = 0.2;
   var FRONT = 19.2;           /* reception's back wall */
   var TOP = 16.4, BACK = 12.9, END = 11;   /* the flights, the landing's end */
+  var TREADS = 12, FLIGHT = 2.85, FLIGHT_X = 1.575, NOSING = 0.6;   /* a flight's treads */
   var DOOR = 1.4;
 
   var rooms = [], walls = [], windows = [];
@@ -188,6 +189,32 @@ RC.hospitalFloors = (function () {
     return Math.abs(x) < 3 && z > BACK && z < TOP;
   }
 
+  /* The tread frame of the flight at (x, z), as homes.stairAt gives it:
+     the left one climbs from the ground floor's side, the right one from the
+     half landing. y is his height; left out, it is the player's own. */
+  function stairAt(wx, wz, atY) {
+    var own = atY === undefined;
+    if ((own && !on) || !find()) return null;
+    if (own) atY = y;
+    var x = wx - building.position.x, z = wz - building.position.z;
+    if (Math.abs(x) >= 3 || z <= BACK || z >= TOP) return null;
+    var left = x < 0, from = left ? 0 : HIGH / 2;
+    var k = Math.floor((atY - from + 0.3) / HIGH);
+    if (k < 0 || k > FLOORS - 2) return null;
+    var base = k * HIGH + from, rise = HIGH / 2 / TREADS, run = (TOP - BACK) / TREADS;
+    return {
+      x: building.position.x + (left ? -FLIGHT_X : FLIGHT_X),
+      z: building.position.z + (left ? TOP : BACK),
+      dx: 0, dz: left ? -1 : 1, base: base, rise: rise, run: run,
+      steps: TREADS + 1, half: FLIGHT / 2,
+      /* the treads as drawn, and the landing level with the floor above it */
+      height: function (index) {
+        if (index <= 0) return base;
+        return index > TREADS ? base + HIGH / 2 : base + rise * (index - 1 + NOSING);
+      }
+    };
+  }
+
   /* Brings the eye along the line from his head to where it wants to be, and
      stops it short of walls, treads and ceilings. */
   function view(head, eye) {
@@ -305,13 +332,13 @@ RC.hospitalFloors = (function () {
   }
 
   function flights(b, k) {
-    var base = k * HIGH, rise = HIGH / 2 / 12, run = (TOP - BACK) / 12;
-    for (var i = 0; i < 12; i++) {
-      [[-1.575, TOP - (i + 0.5) * run, i, 1], [1.575, BACK + (i + 0.5) * run, i + 12, -1]]
+    var base = k * HIGH, rise = HIGH / 2 / TREADS, run = (TOP - BACK) / TREADS;
+    for (var i = 0; i < TREADS; i++) {
+      [[-FLIGHT_X, TOP - (i + 0.5) * run, i, 1], [FLIGHT_X, BACK + (i + 0.5) * run, i + TREADS, -1]]
         .forEach(function (s) {
-          var top = base + rise * (s[2] + 0.6);
-          b.box(TREAD, 2.85, rise + 0.12, run, s[0], top - rise - 0.12, s[1]);
-          b.box(NOSE, 2.85, 0.015, 0.06, s[0], top - 0.012, s[1] + s[3] * (run / 2 - 0.03));
+          var top = base + rise * (s[2] + NOSING);
+          b.box(TREAD, FLIGHT, rise + 0.12, run, s[0], top - rise - 0.12, s[1]);
+          b.box(NOSE, FLIGHT, 0.015, 0.06, s[0], top - 0.012, s[1] + s[3] * (run / 2 - 0.03));
         });
     }
     b.box(TREAD, 6, 0.16, BACK - END, 0, base + HIGH / 2 - 0.16, (BACK + END) / 2);
@@ -604,6 +631,7 @@ RC.hospitalFloors = (function () {
     rooms: rooms,
     move: move,
     stand: stand,
+    stairAt: stairAt,
     floorAt: floorAt,
     view: view,
     update: update,

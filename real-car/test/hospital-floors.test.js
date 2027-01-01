@@ -170,3 +170,30 @@ test('upstairs where it falls, he ends up hurt on the ground outside', () => {
   assert.ok(Math.abs(t.pos.z) >= 28 || Math.abs(t.pos.x) >= 33, 'outside: ' + t.pos.x + ',' + t.pos.z);
   assert.strictEqual(t.RC.weapons.harm.length, 1);
 });
+
+test('each flight gives the feet its treads, up to the landing', () => {
+  const RC = {};
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'),
+    { window: { RC }, RC, THREE });
+  const h = RC.hospitalFloors, world = new THREE.Group(), building = new THREE.Group();
+  world.name = 'world';
+  building.name = 'hospital';
+  world.add(building);
+  h.scene = { getObjectByName: () => world };
+  assert.strictEqual(h.stairAt(-1.5, 15), null, 'he is not indoors');
+  /* somebody else, by their own height: the first flight and the one above it */
+  for (const [x, y, base, dz] of [[-1.5, 0.9, 0, -1], [1.5, 2.9, 2, 1], [-1.5, 5, 4, -1]]) {
+    const f = h.stairAt(x, 14, y);
+    assert.deepStrictEqual([f.base, f.dz], [base, dz]);
+    assert.strictEqual(f.height(0), base);
+    assert.strictEqual(f.height(f.steps), base + 2);
+    for (let i = 1; i < f.steps; i++) {
+      const up = f.height(i) - f.height(i - 1);
+      assert.ok(up > 0.05 && up < 0.2, 'riser ' + i + ': ' + up);
+      /* the middle of the tread lies on the slope he is carried up */
+      const z = f.z + f.dz * (i - 0.5) * f.run, ramp = h.stand(x, z, f.height(i));
+      assert.ok(Math.abs(ramp - f.height(i)) < 0.03, 'tread ' + i + ': ' + ramp + ' ' + f.height(i));
+    }
+  }
+  assert.strictEqual(h.stairAt(0, 11.5, 2), null, 'the half landing is flat');
+});
