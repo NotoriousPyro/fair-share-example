@@ -13,7 +13,7 @@ RC.buildingRestoration = (function () {
 
   var QUIET = 300;        /* s without harm */
   var LOOK = 1;           /* s between looks for one that is due */
-  var SIGHT = 250;        /* m: further off nobody sees it happen */
+  var SIGHT = 420;        /* m: the fog has swallowed it (core.js) */
   var FRIEND = 80;        /* m: where a friend looks is not known here */
   var AROUND = 6;         /* m beyond its walls: its rubble, marks and fires */
   var CLEAR = 2;          /* m beyond its walls that must be empty */
