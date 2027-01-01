@@ -37,7 +37,7 @@ function game(id) {
       send: (type, d, to) => Object.keys(games).map(Number)
         .filter(seat => seat !== id && (!to || to === seat) && (id === 1 || seat === 1))
         .forEach(seat => deliver(seat, type, d, id)) },
-    tankDrive: { tank: null },
+    tankDrive: { tank: null, active: () => false },
     models: { armyTank: { create: tank } },
     core: { scene: g.scene },
     car: { groundHeight: () => 0, addDynamicStatic() {}, removeDynamicStatic() {},

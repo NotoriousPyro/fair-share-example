@@ -1,21 +1,20 @@
 /* Real Car — the host's arrest as the others in a LAN game see it. The
  * officer himself walks in their town rows (population.js); ten times a
- * second the host adds how he holds himself, how the player under arrest
- * does, and where the handcuffs are. A guest lays that over the walk.
+ * second the host adds how the player under arrest holds himself and where
+ * the handcuffs are. A guest lays that over his friend's walk.
  *
  * RC.lanArrest = { init(), update(dt), restore(avatar) }
  *
- * [officer's net id, player's bones or [], officer's bones, his pistol out,
- * cuffs or []]: a bone is a quaternion in thousandths, the cuffs a place in
- * centimetres and a quaternion. [] says it is over. */
+ * [player's bones or [], cuffs or []]: a bone is a quaternion in
+ * thousandths, the cuffs a place in centimetres and a quaternion. Both
+ * empty says it is over. */
 window.RC = window.RC || {};
 RC.lanArrest = (function () {
   'use strict';
 
   var PERIOD = 0.1;
   var PLAYER = ['spine', 'armL', 'armR', 'elbowL', 'elbowR', 'legL', 'legR', 'kneeL', 'kneeR'];
-  var OFFICER = ['spine', 'armL', 'armR', 'elbowL', 'elbowR'];
-  var elapsed = 0, told = false, heard = null, cuffs = null, suspect = null, officer = null;
+  var elapsed = 0, told = false, heard = null, cuffs = null, suspect = null;
 
   function host() { return RC.lan.role === 'host'; }
 
@@ -25,22 +24,14 @@ RC.lanArrest = (function () {
     v.toArray().forEach(function (x) { list.push(Math.round(x * 1000)); });
   }
 
-  function bones(rig, names) {
-    var out = [];
-    names.forEach(function (n) { milli(out, rig[n].quaternion); });
-    return out;
-  }
-
   function row() {
-    var cop = RC.arrest.figure;
-    if (!cop) return [];
-    var player = RC.arrest.posing && RC.player.body, held = RC.arrest.cuffs, at = [];
+    var player = RC.arrest.posing && RC.player.body, held = RC.arrest.cuffs, bones = [], at = [];
+    if (player) PLAYER.forEach(function (n) { milli(bones, player.rig[n].quaternion); });
     if (held) {
       at = held.position.toArray().map(function (x) { return Math.round(x * 100); });
       milli(at, held.quaternion);
     }
-    return [RC.lanPopulation.netId(cop), player ? bones(player.rig, PLAYER) : [],
-      bones(RC.arrest.rig, OFFICER), RC.arrest.armed ? 1 : 0, at];
+    return [bones, at];
   }
 
   /* ---- guest ---- */
@@ -51,18 +42,16 @@ RC.lanArrest = (function () {
   }
 
   function valid(d) {
-    if (!Array.isArray(d)) return null;
-    if (!d.length) return d;
-    return d.length === 5 && Number.isSafeInteger(d[0]) && d[0] > 0 && numbers(d[1], PLAYER.length * 4) &&
-      numbers(d[2], OFFICER.length * 4) && (d[3] === 0 || d[3] === 1) && numbers(d[4], 7) ? d : null;
+    return Array.isArray(d) && d.length === 2 && numbers(d[0], PLAYER.length * 4) &&
+      numbers(d[1], 7) ? d : null;
   }
 
-  /* one figure's bones eased towards what was last heard; `base` is what the
-     walk had them at */
-  function lay(held, rig, names, list, k) {
+  /* his bones eased towards what was last heard; `base` is what the walk had
+     them at */
+  function lay(held, rig, list, k) {
     var to = new THREE.Quaternion();
     held.base = [];
-    names.forEach(function (n, i) {
+    PLAYER.forEach(function (n, i) {
       to.fromArray(list, i * 4);
       to.set(to.x / 1000, to.y / 1000, to.z / 1000, to.w / 1000).normalize();
       held.base.push(rig[n].quaternion.clone());
@@ -71,15 +60,11 @@ RC.lanArrest = (function () {
     });
   }
 
-  function unlay(held, rig, names) {
-    if (!held || !held.base) return;
-    names.forEach(function (n, i) { rig[n].quaternion.copy(held.base[i]); });
-    held.base = null;
-  }
-
   /* back to the walk, before it (or a fall) moves him again */
   function restore(a) {
-    if (suspect && suspect.avatar === a) unlay(suspect, a.rig, PLAYER);
+    if (!suspect || suspect.avatar !== a || !suspect.base) return;
+    PLAYER.forEach(function (n, i) { a.rig[n].quaternion.copy(suspect.base[i]); });
+    suspect.base = null;
   }
 
   function showSuspect(list, k) {
@@ -92,27 +77,7 @@ RC.lanArrest = (function () {
     if (!suspect || suspect.avatar !== a) suspect = { avatar: a, now: [], base: null };
     restore(a);
     RC.lanArms.restore(a);       /* his hands are empty */
-    lay(suspect, a.rig, PLAYER, list, k);
-  }
-
-  function showOfficer(d, k) {
-    var w = d && RC.pedestrians.walking().filter(function (o) { return o.net === d[0]; })[0];
-    if (officer && officer.walker !== w) {
-      if (officer.pistol) officer.pistol.visible = false;
-      officer = null;
-    }
-    if (!w || !w.rig || w.root.userData.shotDown) return;
-    if (!officer) officer = { walker: w, now: [], base: null, pistol: null };
-    unlay(officer, w.rig, OFFICER);
-    lay(officer, w.rig, OFFICER, d[2], k);
-    if (d[3] && !officer.pistol) {
-      var p = officer.pistol = RC.models.pistol(null, true, true);
-      p.rotation.x = -Math.PI / 2;
-      p.position.copy(w.rig.palmR).add(new THREE.Vector3(0, 0.015, -0.075));
-      w.rig.armR.add(p);
-      p.userData.flash.visible = false;
-    }
-    if (officer.pistol) officer.pistol.visible = !!d[3];
+    lay(suspect, a.rig, list, k);
   }
 
   function showCuffs(at) {
@@ -140,20 +105,19 @@ RC.lanArrest = (function () {
       elapsed = 0;
       /* taken: he stays as the officer left him until the host starts over */
       if (RC.app.getState() === 'busted') return;
-      var d = row();
-      if (!d.length && !told) return;
-      told = !!d.length;
+      var d = row(), on = !!(d[0].length || d[1].length);
+      if (!on && !told) return;
+      told = on;
       RC.lan.send('arrest', d);
       return;
     }
     var k = Math.min(1, dt * 15);
-    showSuspect(heard ? heard[1] : [], k);
-    showOfficer(heard, k);
-    showCuffs(heard && heard[4]);
+    showSuspect(heard ? heard[0] : [], k);
+    showCuffs(heard && heard[1]);
   }
 
   function clear() {
-    heard = suspect = officer = null;
+    heard = suspect = null;
     told = false;
     showCuffs(null);
   }
@@ -162,7 +126,7 @@ RC.lanArrest = (function () {
     var lan = RC.lan;
     lan.define('arrest', { valid: valid });
     lan.on('arrest', function (d, from) {
-      if (!host() && from === 1) heard = d.length ? d : null;
+      if (!host() && from === 1) heard = d;
     });
     lan.on('end', clear);
     lan.on('welcome', clear);

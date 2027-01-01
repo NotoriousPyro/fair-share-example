@@ -2291,6 +2291,8 @@ RC.pedestrians = (function () {
   function removeWalker(i) {
     var w = walkers[i];
     if (w.defence) RC.police.leaveCover(w);
+    /* the pistol's parts are shared: not to be freed with him */
+    if (w.drawn) w.drawn.parent.remove(w.drawn);
     disposeWalker(w.root);
     delete occupied[w.id];
     walkers.splice(i, 1);
@@ -2996,6 +2998,24 @@ RC.pedestrians = (function () {
   }
 
   /* A guest's passers-by: the host's, drawn where it has them. */
+  /* the host's arresting officer: posed and armed as he is there */
+  function strike(w, stance) {
+    w.root.position.y = stance.y;
+    if (!w.rig) return;
+    Object.keys(stance.joints).forEach(function (name) {
+      var j = stance.joints[name];
+      if (w.rig[name]) w.rig[name].rotation.set(j[0], j[1], j[2]);
+    });
+    if (!w.drawn && stance.gun && RC.models.pistol && w.rig.palmR) {
+      w.drawn = RC.models.pistol(null, true);
+      w.drawn.rotation.x = -Math.PI / 2;
+      w.drawn.position.copy(w.rig.palmR).add(new THREE.Vector3(0, 0.015, -0.075));
+      w.drawn.userData.flash.visible = false;
+      w.rig.armR.add(w.drawn);
+    }
+    if (w.drawn) w.drawn.visible = stance.gun;
+  }
+
   function mirror(rows, dt) {
     var sc = scene(), list = routeData(), have = {}, i;
     if (!sc || !list.length) return;
@@ -3027,13 +3047,15 @@ RC.pedestrians = (function () {
       w.root.position.set(w.x, w.groundY + (r.down ? 0.2 : 0), w.z);
       w.root.rotation.set(r.down ? -Math.PI / 2 : 0, r.h, 0);
       if (w.gait && !r.down) w.gait.step(dt, w.x, w.groundY, w.z, r.h, surfaceY);
+      if (r.stance && !r.down) strike(w, r.stance);
     });
     for (i = walkers.length - 1; i >= 0; i--) {
       if (have[walkers[i].net] === walkers[i]) removeWalker(i);
     }
   }
 
-  return { update: update, reset: reset, gone: gone, maySpawn: maySpawn, sample: sample, mirror: mirror, walking: function () { return walkers; }, rigWalker: rigWalker, disposeWalker: disposeWalker,
+  return {
+    surfaceY: surfaceY, update: update, reset: reset, gone: gone, maySpawn: maySpawn, sample: sample, mirror: mirror, walking: function () { return walkers; }, rigWalker: rigWalker, disposeWalker: disposeWalker,
     meetPlayer: meetPlayer,
     balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
       after: afterWalk, stop: stopBalance, brush: brush },

@@ -1617,10 +1617,14 @@ RC.arrest = (function () {
         /^(walk|order|grab)$/.test(run.phase);
     },
     get source() { return run ? run.source : null; },
-    /* What a LAN game shows the others (lan/arrest-view.js, combat.js). */
-    get figure() { return run && officer.visible && officer.parent === scene ? officer : null; },
-    get rig() { return rig; },
-    get armed() { return !!pistol && pistol.visible; },
+    /* the officer of this arrest while he is to be seen, for friends in a
+       LAN game (lan/population.js, combat.js) */
+    get figure() {
+      return run && officer && officer.visible && officer.parent ?
+        { root: officer, rig: rig, gun: pistol.visible } : null;
+    },
+    /* the cuffs while they are out, and whether the player's pose is the
+       arrest's: the friends see both (lan/arrest-view.js) */
     get cuffs() { return run && cuffs.visible ? cuffs : null; },
     get posing() {
       return !!run && run.foot && (run.hands > 0 || !!run.hold || run.phase === 'cuffs' ||

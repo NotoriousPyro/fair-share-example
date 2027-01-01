@@ -1,5 +1,5 @@
-/* node --test real-car/test/ — a friend sees the host's arrest: the officer,
- * raised hands and cuffs; and their shot can hit that officer. */
+/* node --test real-car/test/ — a friend sees the host's raised hands and cuffs
+ * under arrest. */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
@@ -32,20 +32,16 @@ function load(role) {
 
 test('raised hands and cuffs reach a friend, and go when the arrest does', () => {
   const host = load('host'), guest = load('guest');
-  const mine = rig(), cop = rig(), cuffs = new THREE.Group();
+  const mine = rig(), cuffs = new THREE.Group();
   mine.armL.rotation.z = -2.2;
-  cop.armR.rotation.x = 1.5;
   cuffs.position.set(3, 1, 4);
   let on = true;
-  host.RC.lanPopulation = { netId: () => 7 };
   host.RC.app = { getState: () => 'play' };
   host.RC.player = { get body() { return { rig: mine }; } };
-  host.RC.arrest = { get figure() { return on ? {} : null; }, posing: true, rig: cop, armed: false,
-    get cuffs() { return on ? cuffs : null; } };
-  const friend = { rig: rig(), root: { visible: true } }, officer = { net: 7, rig: rig(), root: { userData: {} } };
+  host.RC.arrest = { get posing() { return on; }, get cuffs() { return on ? cuffs : null; } };
+  const friend = { rig: rig(), root: { visible: true } };
   guest.RC.lanWorld = { avatar: () => friend };
   guest.RC.lanArms = { restore() {} };
-  guest.RC.pedestrians = { walking: () => [officer] };
 
   const step = () => {
     host.RC.lanArrest.update(0.1);
@@ -55,7 +51,6 @@ test('raised hands and cuffs reach a friend, and go when the arrest does', () =>
   };
   step();
   assert.ok(friend.rig.armL.quaternion.angleTo(mine.armL.quaternion) < 0.01, 'his hands are up');
-  assert.ok(officer.rig.armR.quaternion.angleTo(cop.armR.quaternion) < 0.01);
   const drawn = guest.RC.core.scene.children[0];
   assert.ok(drawn.visible && drawn.position.distanceTo(cuffs.position) < 0.01, 'the cuffs are there');
 
@@ -70,7 +65,6 @@ test('raised hands and cuffs reach a friend, and go when the arrest does', () =>
   step();
   assert.strictEqual(friend.rig.armL.quaternion.angleTo(new THREE.Quaternion()), 0);
   assert.strictEqual(drawn.visible, false);
-  assert.strictEqual(host.sent.length, 0);
   host.RC.lanArrest.update(0.1);
   assert.strictEqual(host.sent.length, 0, 'said once');
 });

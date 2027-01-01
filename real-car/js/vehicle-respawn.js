@@ -5,8 +5,8 @@
  * simply gone. Coming near it starts the five minutes again, and nothing
  * happens to it while it is in view. His own car and bought cars stay.
  *
- * In a LAN game the host looks after the aircraft, and every machine after
- * the cars it left itself and its copies of the friends' parked ones.
+ * In a LAN game the host looks after all that others can see
+ * (lan/vehicle-respawn.js).
  *
  * RC.vehicleRespawn = { update(dt), reset() } */
 window.RC = window.RC || {};
@@ -24,7 +24,8 @@ RC.vehicleRespawn = (function () {
 
   function flat(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
 
-  function lan() { return RC.lan && RC.lan.id ? RC.lan : null; }
+  /* a dedicated city shares no vehicles */
+  function lan() { return RC.lan && RC.lan.id && !RC.lan.dedicated ? RC.lan : null; }
 
   function people() {
     var list = [RC.player.state.pos];
@@ -37,7 +38,9 @@ RC.vehicleRespawn = (function () {
     return list;
   }
 
+  /* in view here, or of a friend in a LAN game */
   function visible(at) {
+    if (lan() && RC.lanRespawn && RC.lanRespawn.watched(at)) return true;
     var camera = RC.camera && RC.camera.camera;
     if (!camera || camera.position.distanceTo(at) > SEEN) return false;
     camera.updateMatrixWorld();
@@ -58,8 +61,8 @@ RC.vehicleRespawn = (function () {
 
   /* what stands about that could be cleared: { key, at, home, busy, clear } */
   function abandoned() {
-    var out = [];
-    if (!lan() || lan().role === 'host') {
+    var out = [], net = lan() && RC.lanRespawn, guest = lan() && lan().role !== 'host';
+    if (!guest) {
       RC.flight.crafts().forEach(function (c, i) {
         var at = c.mesh.position;
         if (!c.burnt && at.distanceTo(c.home) < 3) return;
@@ -71,26 +74,23 @@ RC.vehicleRespawn = (function () {
           } });
       });
     }
-    (RC.player.unattended ? RC.player.unattended() : []).forEach(function (v) {
+    /* the host also returns what a friend's doings left lying in the town */
+    (RC.player.unattended ? RC.player.unattended(!!net && !guest) : []).forEach(function (v) {
+      if (net && net.hidden(v.mesh)) return;
       /* an ambulance job may be waiting for the standby one */
       var job = v.entry && v.entry.standby && RC.ambulanceJobs && RC.ambulanceJobs.active;
       out.push({ key: v.mesh, at: v.mesh.position, home: v.entry, busy: !!job,
         clear: function () {
+          if (net) net.cleared(v.mesh);
           RC.player.retire(v);
           if (v.entry && lan() && RC.lanState) RC.lanState.retired(v.entry);
         } });
     });
     var drive = RC.tankDrive, tank = drive && drive.tank;
-    if (tank) {
+    if (tank && !guest) {
       out.push({ key: tank, at: tank.group.position, home: null, busy: drive.active(), clear: drive.retire });
     }
-    if (lan() && RC.lanVehicles) {
-      RC.lanVehicles.abandoned().forEach(function (v) {
-        out.push({ key: v.mesh, at: v.mesh.position, home: null, busy: false,
-          clear: function () { RC.lanVehicles.retire(v.driver); } });
-      });
-    }
-    return out;
+    return net ? out.concat(net.left()) : out;
   }
 
   function update(dt) {

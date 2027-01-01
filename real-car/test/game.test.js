@@ -19,7 +19,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const took = [];
 async function until(what, check, seconds) {
   const from = Date.now();
-  const end = Date.now() + seconds * 1000;
+  /* seconds: on an ordinary machine. GitHub's can be three times as slow,
+     and the test's own limit catches a game that hangs */
+  const end = Date.now() + seconds * 3000;
   while (Date.now() < end) {
     const value = await check();
     if (value) { took.push(what + ' ' + Math.round((Date.now() - from) / 1000) + ' s'); return value; }

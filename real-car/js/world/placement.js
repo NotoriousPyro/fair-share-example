@@ -295,6 +295,7 @@ RC.worldParts.placement = function (W) {
      four houses of frontGarden() keep theirs. */
   function buildGardens() {
     var data = RC.data, keep = RC.cityLots.spots();
+    var pools;
     function around(p, r) { keep.push({ x0: p.x - r, x1: p.x + r, z0: p.z - r, z1: p.z + r }); }
     (data.parkedCars || []).forEach(function (p) { around(p, 2.6); });
     data.placements.forEach(function (p) { if (p.model === 'nature.tree') around(p, 1.8); });
@@ -312,6 +313,12 @@ RC.worldParts.placement = function (W) {
     RC.cityLots.parcels.forEach(function (p) {
       if (p.kind === 'frontage') keep.push(p.bounds);
     });
+    /* before the gardens, which then keep off them */
+    if (RC.gardenPools) {
+      pools = RC.gardenPools.build(homes, keep);
+      pools.forEach(function (p) { W.root.add(p); });
+      RC.gardenPools.sites.forEach(function (s) { keep.push(s.rect); });
+    }
     RC.models.houseGardens.build(homes, keep, fences).forEach(function (g) { W.root.add(g); });
   }
 
@@ -321,7 +328,7 @@ RC.worldParts.placement = function (W) {
     var invRoot = new THREE.Matrix4().copy(W.root.matrixWorld).invert();
     var groups = {}, order = [], shadowMeshes = [];
     car.traverse(function (o) {
-      if (!o.isMesh) return;
+      if (!o.isMesh || o.name === 'cabin-crew') return;   /* nobody in it yet */
       if (o.name === 'contact-shadow') {
         shadowMeshes.push(o);
         shadowItems.push({
@@ -437,9 +444,39 @@ RC.worldParts.placement = function (W) {
     }
   }
 
+  /* built level; settleParked() leans them and joins shadows and lamps */
+  var parkedCars = [], shadowItems = [], taillightItems = [];
+
+  function settleParked() {
+    var invRoot = new THREE.Matrix4();
+    parkedCars.forEach(function (car) {
+      if (RC.parkedGround) RC.parkedGround.pose(car);
+      car.updateMatrixWorld(true);
+    });
+    invRoot.copy(W.root.matrixWorld).invert();
+    shadowItems.concat(taillightItems).forEach(function (item) {
+      item.matrix.multiplyMatrices(invRoot, item.own.matrixWorld);
+    });
+    buildParkedBatches(shadowItems, 'parked-car-contact-shadows');
+    buildParkedBatches(taillightItems, 'parked-car-taillights');
+    W.root.children.forEach(function (o) {
+      if (/^parked-car-/.test(o.name)) o.userData.profileShaped = true;
+    });
+    parkedCars = [];
+    shadowItems = [];
+    taillightItems = [];
+  }
+
+  function stand(car) {
+    car.userData.profileShaped = true;    /* RC.roadMesh.drape leaves it be */
+    parkedCars.push(car);
+    W.root.add(car);
+    mergeParkedCar(car, shadowItems);
+    batchParkedTaillights(car, taillightItems);
+  }
+
   function buildParkedCars() {
     if (!RC.models || !RC.models.vehicles) return;
-    var shadowItems = [], taillightItems = [];
     W.root.updateMatrixWorld(true);
     /* Pinned spawn list (pure data, also read by the police module for
        the car-theft trigger): place exactly these when present. */
@@ -459,12 +496,8 @@ RC.worldParts.placement = function (W) {
         if (!obj) continue;
         obj.position.set(p.x, 0, p.z);
         obj.rotation.y = p.rotationY || 0;
-        W.root.add(obj);
-        mergeParkedCar(obj, shadowItems);
-        batchParkedTaillights(obj, taillightItems);
+        stand(obj);
       }
-      buildParkedBatches(shadowItems, 'parked-car-contact-shadows');
-      buildParkedBatches(taillightItems, 'parked-car-taillights');
       return;
     }
     /* Fallback when the data file is not loaded: derive 2 cars per
@@ -498,14 +531,10 @@ RC.worldParts.placement = function (W) {
           var car = RC.models.vehicles.sedan(palette[ci]);
           car.position.set(px, 0, pz);
           car.rotation.y = Math.atan2(-fx, -fz);
-          W.root.add(car);
-          mergeParkedCar(car, shadowItems);
-          batchParkedTaillights(car, taillightItems);
+          stand(car);
         }
       }
     }
-    buildParkedBatches(shadowItems, 'parked-car-contact-shadows');
-    buildParkedBatches(taillightItems, 'parked-car-taillights');
   }
 
   /* Guarded placements for model files not merged yet: the code below
@@ -782,6 +811,7 @@ RC.worldParts.placement = function (W) {
   return {
     updateParkedBatchParts: updateParkedBatchParts,
     buildParkedCars: buildParkedCars,
+    settleParked: settleParked,
     buildPlacements: buildPlacements,
     buildGuardedExtras: buildGuardedExtras
   };

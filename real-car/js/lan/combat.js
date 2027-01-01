@@ -114,7 +114,7 @@ RC.lanCombat = (function () {
       });
       /* the one arresting the host: shot, he falls as when the host does it */
       var cop = RC.arrest && RC.arrest.figure;
-      if (cop) offer(body(o, d, cop.position), { walker: { root: cop } });
+      if (cop) offer(body(o, d, cop.root.position), { walker: cop });
       [RC.traffic.vehicles, RC.traffic.wrecks].forEach(function (list) {
         list.forEach(function (v) { if (v.mesh) offer(box(o, d, v.mesh), { car: v.mesh }); });
       });
