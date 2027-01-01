@@ -207,7 +207,10 @@ RC.aircraftContact = (function () {
 
   /* a hard blow high on a tall vehicle's flank takes it over */
   function tip(car, side, closing) {
-    if (!side.flank || !side.high || car.height < 1.9 || closing < 4 || !RC.vehicleRoll) return;
+    /* the heavier it is, the faster he has to meet it: a lorry weighs
+       several times what the helicopter does */
+    var least = Math.max(4, Math.sqrt(2 * car.mass * G * 0.45 / HELI));
+    if (!side.flank || !side.high || car.height < 1.9 || closing < least || !RC.vehicleRoll) return;
     var right = side.nx * Math.cos(car.heading) - side.nz * Math.sin(car.heading);
     if (RC.vehicleRoll.topple(car.mesh, right > 0 ? -1 : 1) && RC.car.health && !car.own) {
       RC.car.health.damage(car.mesh, 10000);
@@ -269,6 +272,11 @@ RC.aircraftContact = (function () {
         /* the skids drag each to the other's speed, as hard as they press */
         var rx = car.vx - hv.x, rz = car.vz - hv.z, rel = Math.hypot(rx, rz);
         var most = GRIP * G * share * dt;
+        /* weight beyond the edge: the skids hardly grip there */
+        var cos = Math.cos(car.heading), sin = Math.sin(car.heading);
+        var off = (p.x - car.x) * cos - (p.z - car.z) * sin;
+        var over = share && Math.abs(off) > car.hx * 0.85;
+        if (over) most *= 0.25;
         var take = rel > 0 ? Math.min(rel, most) / rel : 0;
         dvx += rx * take; dvz += rz * take;
         cvx -= rx * take * HELI / car.mass; cvz -= rz * take * HELI / car.mass;
@@ -279,14 +287,12 @@ RC.aircraftContact = (function () {
         }
         c.on = { mesh: car.mesh, heading: car.heading };
         weigh(car, load, hit.support, sink);
-        /* weight beyond the edge: it tips that way and slides off */
-        var cos = Math.cos(car.heading), sin = Math.sin(car.heading);
-        var ox = p.x - car.x, oz = p.z - car.z, off = ox * cos - oz * sin;
-        if (Math.abs(off) > car.hx * 0.85 && share) {
+        /* it tips that way, no further than this, and slides off */
+        if (over) {
           var way = off > 0 ? 1 : -1;
           dvx += cos * way * 3.5 * dt; dvz -= sin * way * 3.5 * dt;
           var lean = cos * way * Math.cos(c.yaw) + sin * way * Math.sin(c.yaw);
-          c.roll -= lean * 0.9 * dt;
+          if (-c.roll * lean < 0.3) c.roll -= lean * 0.9 * dt;
         }
       }
       c.driftX += dvx;

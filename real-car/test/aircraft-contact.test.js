@@ -51,4 +51,32 @@ assert(on && contact.touches[0].side && contact.touches[0].severity > 7);
 assert(c.driftX > -8 && pushed.x < 0, 'both are shoved apart');
 assert.strictEqual(toppled, 1);
 
+/* the same blow at 22 km/h does not take a loaded lorry over */
+c = meet(2.7, 1.9, 1.5, { driftX: -6 });
+car.mass = 12000;
+contact.press(c, {}, 1 / 60);
+assert(contact.touches[0].side && contact.touches[0].severity > 5);
+assert.strictEqual(toppled, 0);
+
+/* set down over the edge of a standing car: it slides off, and never ends on its back */
+for (let i = 0; i < 600; i++) contact.settle(1 / 60);          /* the springs of the tests before */
+mesh.position.y = 0;
+mesh.rotation.x = mesh.rotation.z = 0;
+for (const out of [0.9, -0.9]) {
+  c = meet(1.5, out, 1.42, { driftZ: 0, climb: 0 });
+  car.vz = 0;
+  let worst = 0, y = 1.42;
+  for (let i = 0; i < 360; i++) {
+    c.mesh.position.x += c.driftX / 60;
+    c.mesh.position.y = y;
+    const hit = contact.press(c, {}, 1 / 60);
+    y = c.mesh.position.y;
+    c.roll += Math.max(-0.5 / 60, Math.min(0.5 / 60, -c.roll));   /* js/flight.js levels it */
+    worst = Math.max(worst, Math.abs(c.roll));
+    if (!hit) break;
+  }
+  assert(worst < 0.5, 'rolled ' + worst);
+  assert(Math.abs(c.mesh.position.x) > 1.5, 'slid off, not ' + c.mesh.position.x);
+}
+
 console.log('aircraft contact: ok');
