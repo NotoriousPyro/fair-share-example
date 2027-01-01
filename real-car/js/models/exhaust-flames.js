@@ -20,7 +20,7 @@ RC.models.exhaustFlames = (function () {
   var LENGTH = 0.6;         /* m, a full jet */
 
   var seen = { shifts: 0, load: 0, rpm: 0 };
-  var car = null, jets = [], queue = [], age = 0, rest = 0, strength = 1;
+  var car = null, jets = [], queue = [], age = 0, rest = 0, strength = 1, made = 0;
   var shapes = null, pool = null;
 
   /* a tongue of flame along +z: narrow at the mouth, full, then a point,
@@ -124,6 +124,7 @@ RC.models.exhaustFlames = (function () {
 
   /* pops: seconds from now at which a jet shows */
   function burst(pops, power) {
+    made++;
     rest = REST;
     age = 0;
     strength = power;
@@ -173,7 +174,42 @@ RC.models.exhaustFlames = (function () {
     });
   }
 
+  /* one burst at a time on another car's pipes: a friend's, on a LAN */
+  function on(mesh) {
+    if (!shapes) build();
+    mesh.updateWorldMatrix(true, true);
+    var road = mesh.getWorldPosition(new THREE.Vector3()).y, own = [], left = 0;
+    var outlets = [];
+    mesh.traverse(function (o) { if (o.name === 'exhaust-outlet') outlets.push(o); });
+    outlets.forEach(function (o) {
+      var j = jet();
+      j.userData.glow = glow(o.getWorldPosition(new THREE.Vector3()).y - road);
+      j.visible = j.userData.glow.visible = false;
+      o.add(j, j.userData.glow);
+      own.push(j);
+    });
+    function show(v) {
+      own.forEach(function (j) { j.visible = j.userData.glow.visible = v; });
+    }
+    return {
+      pop: function () { left = POP; },
+      update: function (dt) {
+        if (!left) return;
+        if (left < 0) { left = 0; return show(false); }
+        show(true);
+        own.forEach(function (j) { j.rotation.z = Math.random() * 6.3; });
+        /* shown for one frame at least, however long the frame */
+        left -= dt;
+        if (left <= 0) left = -1e-9;
+      },
+      clear: function () { left = 0; show(false); },
+      burning: function () { return own.filter(function (j) { return j.visible; }).length; }
+    };
+  }
+
   return {
+    on: on,
+    bursts: function () { return made; },
     update: update,
     burning: function () { return jets.filter(function (j) { return j.visible; }).length; }
   };
