@@ -24,9 +24,10 @@
  * on the driven car from 10 points, hood smoke from 40 while driving;
  * a repair clears both, so the fix is visible at any damage level.
  *
- * Upgrades mutate RC.data.tuning.car in place (the reference car.js
- * reads every frame) from a base copy captured at init, so purchased
- * tiers survive a reload; RC.car.maxSpeed is kept in sync.
+ * Upgrades are parts of one car (js/tuning-parts.js); the two upgrade
+ * buttons fit its kits. The driven car's parts mutate RC.data.tuning.car
+ * in place (the reference car.js reads every frame) from a base copy
+ * captured at init; RC.car.maxSpeed is kept in sync.
  *
  * The plate is redrawn with this module's own canvas code (same look as
  * the sedan factory's plate) and swapped onto the plate meshes of the
@@ -71,10 +72,6 @@ RC.garage = (function () {
   var DECAL_STEPS = [10, 30, 50, 70, 90];
   var REPAIR_PER_POINT = 2;
   var REPAIR_MIN = 10;
-  var UPGRADES = {
-    engine: { prices: [150, 300], speed: 0.08, accel: 0.08 },
-    handling: { prices: [120, 240], steer: 0.10 }
-  };
   var PLATE_MAX = 8;
   var PLATE_DEFAULT = 'RC 01';
 
@@ -234,8 +231,9 @@ RC.garage = (function () {
     }
     g = {
       damage: clamp(Number(s.damage) || 0, 0, 100),
-      engine: clamp(Math.round(Number(s.engine) || 0), 0, UPGRADES.engine.prices.length),
-      handling: clamp(Math.round(Number(s.handling) || 0), 0, UPGRADES.handling.prices.length),
+      /* tiers of an older save, until js/tuning-parts.js takes them over */
+      engine: Number(s.engine) || 0,
+      handling: Number(s.handling) || 0,
       plate: typeof s.plate === 'string' ? s.plate : ''
     };
     data.garage = g;
@@ -254,23 +252,29 @@ RC.garage = (function () {
       maxSpeed: t.maxSpeed,
       knots: knots,
       steerLow: t.steerLowSpeed,
-      steerHigh: t.steerHighSpeed
+      steerHigh: t.steerHighSpeed,
+      brake: t.brakeDecel
     };
   }
 
   /* Mutates the shared tuning object in place: car.js reads
-   * tuning.* every frame, so the new tiers drive immediately. */
+   * tuning.* every frame, so the driven car's parts drive immediately.
+   * Written only when what they do changes. */
+  var applied = '';
   function applyUpgrades() {
     var t = RC.data && RC.data.tuning && RC.data.tuning.car;
     if (!t || !base) return;
-    var eng = g.engine || 0;
-    var han = g.handling || 0;
-    t.maxSpeed = base.maxSpeed * (1 + UPGRADES.engine.speed * eng);
+    var p = RC.tuningParts.performance(RC.tuningParts.current());
+    var key = [p.speed, p.accel, p.steer, p.brake].join();
+    if (key === applied) return;
+    applied = key;
+    t.maxSpeed = base.maxSpeed * p.speed;
     for (var i = 0; i < base.knots.length && i < t.accelCurve.length; i++) {
-      t.accelCurve[i][1] = base.knots[i][1] * (1 + UPGRADES.engine.accel * eng);
+      t.accelCurve[i][1] = base.knots[i][1] * p.accel;
     }
-    t.steerLowSpeed = base.steerLow * (1 + UPGRADES.handling.steer * han);
-    t.steerHighSpeed = base.steerHigh * (1 + UPGRADES.handling.steer * han);
+    t.steerLowSpeed = base.steerLow * p.steer;
+    t.steerHighSpeed = base.steerHigh * p.steer;
+    t.brakeDecel = base.brake * p.brake;
     if (RC.car) RC.car.maxSpeed = t.maxSpeed;
   }
 
@@ -726,17 +730,21 @@ RC.garage = (function () {
       el.repair.textContent = 'Repair — $' + cost;
       el.repair.style.opacity = '1';
     }
-    var eT = g.engine || 0;
-    el.engine.textContent = eT >= UPGRADES.engine.prices.length
-      ? 'Engine: tier ' + eT + ' (max)'
-      : 'Engine tier ' + (eT + 1) + ' — $' + UPGRADES.engine.prices[eT];
-    el.engine.style.opacity = eT >= UPGRADES.engine.prices.length ? '0.55' : '1';
-    var hT = g.handling || 0;
-    el.handling.textContent = hT >= UPGRADES.handling.prices.length
-      ? 'Handling: tier ' + hT + ' (max)'
-      : 'Handling tier ' + (hT + 1) + ' — $' + UPGRADES.handling.prices[hT];
-    el.handling.style.opacity = hT >= UPGRADES.handling.prices.length ? '0.55' : '1';
+    var id = RC.tuningParts.current();
+    var car = RC.tuningParts.cars().filter(function (c) { return c.id === id; })[0];
+    el.title.textContent = 'Garage' + (car ? ' - ' + car.name : '');
+    kitButton(el.engine, id, 'engine', 'Engine');
+    kitButton(el.handling, id, 'handling', 'Handling');
     el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
+  }
+
+  function kitButton(button, id, kind, name) {
+    var k = id ? RC.tuningParts.kit(id, kind) : null;
+    var done = !k || !k.parts.length;
+    button.textContent = !k ? name + ': not your car'
+      : done ? name + ': tier ' + k.tier + ' (max)'
+      : name + ' tier ' + (k.tier + 1) + (k.cost ? ' — $' + k.cost : ' — refit');
+    button.style.opacity = done ? '0.55' : '1';
   }
 
   /* A short touch screen (a phone held sideways): the panel stands left of
@@ -811,21 +819,14 @@ RC.garage = (function () {
   }
 
   function doUpgrade(kind) {
-    var u = UPGRADES[kind];
-    var tier = g[kind] || 0;
-    if (tier >= u.prices.length) {
-      toast('Already maxed');
+    var id = RC.tuningParts.current();
+    var r = id ? RC.tuningParts.fitKit(id, kind) : null;
+    if (!r || !r.ok) {
+      toast(r ? r.reason : 'Only your own cars can be tuned');
       return;
     }
-    var price = u.prices[tier];
-    if (!RC.save.spendWallet(price)) {
-      toast('Need $' + price);
-      return;
-    }
-    g[kind] = tier + 1;
     applyUpgrades();
-    persist();
-    toast(kind === 'engine' ? 'Engine tier ' + (tier + 1) : 'Handling tier ' + (tier + 1));
+    toast((kind === 'engine' ? 'Engine tier ' : 'Handling tier ') + r.tier);
     refreshPanel();
   }
 
@@ -949,6 +950,7 @@ RC.garage = (function () {
     if (!inited) return;
     var st = RC.car && RC.car.state;
     if (!st || !st.pos) return;
+    applyUpgrades();
     trackDamage(dt, st);
     watchCar();
     updateDecals();
