@@ -794,6 +794,11 @@ RC.car = (function () {
   function ruinSolids(o) {
     var damage = RC.buildingDamage, level = !!(o.obj && o.obj.parent && o.obj.parent.isLOD);
     var body = level ? o.obj.parent : o.obj;
+    /* the garage is stopped by its walls: one goes with the bay it stands in */
+    if (o.obj && o.obj.name === 'garage-wall') {
+      var garage = o.obj.parent.parent;
+      return damage && damage.fallen(garage) && damage.fallenAt(garage, o.x, o.z) ? [] : null;
+    }
     var stamp = body && body.userData.damageStamp;
     if (!damage || !stamp || !damage.fallen(body)) return null;
     if (level) return [];      /* the drawn levels share the building's own box */
