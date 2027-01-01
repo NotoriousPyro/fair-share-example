@@ -219,3 +219,29 @@ test('friends find the same fences broken, falling the same way, and start clean
   assert.strictEqual(late.solids[i].gone(), false);
   assert.strictEqual(late.rails.size, 0);
 });
+
+test('a run bent over sloping land loses just the broken piece, and gets it back', () => {
+  const { RC, context } = load();
+  const root = vm.runInContext('new THREE.Group()', context);
+  const B = RC.gardenBoundaries;
+  B.build(root);
+  const holder = root.children[0];
+  vm.runInContext(fs.readFileSync(__dirname + '/../js/world/road-mesh.js', 'utf8'), context);
+  RC.roadProfile = { ready: true, sloped: () => true, groundAt: (x, z) => 1 + x * 0.001 };
+  RC.roadMesh.drape(holder);
+  const runs = holder.children.filter(o => o.name === 'garden-run');
+  assert.ok(runs.every(o => !o.geometry.index), 'draping took the index away');
+  const all = () => runs.map(o => Array.from(o.geometry.attributes.position.array));
+  const before = all();
+  const p = B.layout.pieces[0], solid = holder.userData.solids[0];
+  assert.strictEqual(solid.smash(20, p.dz, -p.dx), true);
+  const after = all();
+  let changed = 0;
+  after.forEach((run, i) => run.forEach((v, j) => {
+    if (v !== before[i][j]) { assert.strictEqual(v, 0); changed++; }
+  }));
+  assert.ok(changed > 0 && changed < before.flat().length / 10, changed + ' numbers changed');
+  assert.ok(holder.children.at(-1).position.y > 0.5, 'the fallen piece lies on the land');
+  B.clear();
+  assert.deepStrictEqual(all(), before);
+});

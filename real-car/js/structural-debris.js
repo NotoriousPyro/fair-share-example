@@ -10,6 +10,8 @@
  *                             up: which of its own ways a sheet ends facing
  *   step(dt)                  moves all that is awake, once a frame
  *   settle(body, key)         key: the building it came from
+ *   unsettle(key, gone)       the piles of it where gone(x, y, z) have lost
+ *                             what they lay on: nothing rests there now
  *   block(key, objects, groundY)  what of these stands too high to climb
  *   blockers(key)             [{ x0, x1, z0, z1, top }] in the world
  *   near(x, z, reach)         the same, of every building, round a point
@@ -184,7 +186,8 @@ RC.structuralDebris = (function () {
     }
     b.age += dt;
     b.still = touching && !tipped && b.v.lengthSq() < 0.09 && b.w.lengthSq() < 0.16 ? b.still + dt : 0;
-    if (b.still > 0.3 || b.age > LONGEST) rest(b);
+    /* one still in the air is not laid down there: it falls on */
+    if (b.still > 0.3 || b.age > LONGEST && (touching || b.age > 3 * LONGEST)) rest(b);
   }
 
   /* neither hanging over what it lies on nor sunk in it */
@@ -270,6 +273,13 @@ RC.structuralDebris = (function () {
     eachPoint(b.object, -Infinity, Infinity, function (p) { cells.add(raise(piles, p)); });
   }
 
+  function unsettle(key, gone) {
+    (owners.get(key) || []).forEach(function (cell) {
+      var top = piles.get(cell), at = cell.split(',');
+      if (top !== undefined && gone((+at[0] + 0.5) * CELL, top, (+at[1] + 0.5) * CELL)) piles.delete(cell);
+    });
+  }
+
   /* cells as few rectangles: runs along x, then equal runs joined along z */
   function rectangles(cells) {
     var rows = new Map(), done = [], open = new Map();
@@ -338,6 +348,6 @@ RC.structuralDebris = (function () {
     version++;
   }
 
-  return { body: body, step: step, settle: settle, block: block, blockers: blockers, near: near,
+  return { body: body, step: step, settle: settle, unsettle: unsettle, block: block, blockers: blockers, near: near,
     clear: clear, version: function () { return version; } };
 })();
