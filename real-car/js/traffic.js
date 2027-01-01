@@ -1772,12 +1772,16 @@ RC.traffic = (function () {
         }
       }
       var light = lightFor(v, endNode, f);
+      /* signal the planned turn on approach and yield before turning */
+      var junction = RC.trafficJunctions &&
+        RC.trafficJunctions.approach(v, distToNode, endNode, f, vehicles);
       /* A green light only lets a car cross when the box is free of
          crossing or oncoming traffic (its own queue excepted); otherwise
          it holds at the stop line like a red. Entering an occupied box is
          what locks junctions into circular waits. */
       var hold = yieldRamp || light !== 'green' || bodyPastLine ||
-        besideQueue(v, f) || !boxFreeForEntry(endNode, v);
+        besideQueue(v, f) || !boxFreeForEntry(endNode, v) ||
+        !!(junction && junction.hold);
       /* A responding ambulance or engine does not wait for green, but
          comes up to a red or yellow at a crawl it can stop from, and
          looks further for traffic coming across before it goes on. */
