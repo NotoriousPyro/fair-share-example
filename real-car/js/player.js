@@ -414,7 +414,8 @@ RC.player = (function () {
        Cruisers on patrol travel with traffic, roadblocks do not. */
     RC.car.solidsNear(pos.x, pos.z, BODY_RADIUS).forEach(function (o) {
       if (o.obj && o.obj.userData.wheels !== undefined) vehicle(o.obj);
-      else if (!o.obj && !o.key) slide(o.x, o.z, o.cos, o.sin, o.hx, o.hz);
+      /* a swimming pool stops cars; he walks into it */
+      else if (!o.obj && !o.key && !(o.door && o.door.swim)) slide(o.x, o.z, o.cos, o.sin, o.hx, o.hz);
     });
     if (ownStanding) vehicle(RC.car.mesh);
     props.forEach(function (p) { vehicle(p.mesh); });
@@ -2676,6 +2677,7 @@ RC.player = (function () {
       }
     }
     stopAtWalls({ x: fromX, z: fromZ }, state.pos);
+    if (RC.gardenPools) RC.gardenPools.hold({ x: fromX, z: fromZ }, state.pos);
     if (RC.pedestrians && !(RC.homes && RC.homes.active) &&
         !(RC.hospitalFloors && RC.hospitalFloors.active)) {
       RC.pedestrians.meetPlayer({ x: fromX, z: fromZ }, state.pos, dt);
