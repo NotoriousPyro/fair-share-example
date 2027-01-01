@@ -876,6 +876,8 @@ RC.player = (function () {
     if (fall || !state.pos || (RC.flight && RC.flight.active())) return null;
     /* upstairs the ambulance below is out of reach */
     if (RC.hospitalFloors && RC.hospitalFloors.upstairs) return null;
+    var cased = RC.warhead && RC.warhead.reach(state.pos);
+    if (cased) return cased;
     var bunker = RC.armyBunker.action(state.pos);
     if (bunker) return bunker;
     if (RC.homes) {
