@@ -72,6 +72,13 @@ RC.garage = (function () {
   var DECAL_STEPS = [10, 30, 50, 70, 90];
   var REPAIR_PER_POINT = 2;
   var REPAIR_MIN = 10;
+  /* The open bay of models/town-garage.js, which faces west: where the
+     middle of a car is once all of it is inside, from poi.building */
+  var BAY = { z: -2.9, half: 1.3, front: -2.5, back: 4 };
+  var BAY_CLEAR = -7.3;      /* the middle this far out: its tail has left */
+  var BAY_KMH = 30;          /* faster than this he is not parking */
+  var BAY_BRAKE = 12;        /* m/s^2, gentle enough not to count as a crash */
+  var DRIVE_KEYS = ['accelerate', 'brake', 'steerLeft', 'steerRight', 'handbrake'];
   var PLATE_MAX = 8;
   var PLATE_DEFAULT = 'RC 01';
 
@@ -84,6 +91,10 @@ RC.garage = (function () {
   var el = {};
   var toastTimer = null;
   var open = false;
+  var bayArmed = true;       /* the bay opens the workshop on the next drive in */
+  var bayStopping = false;   /* braking to rest in the bay */
+  var bayHeld = false;       /* it opened by itself: the car waits until closed */
+  var muted = {};            /* key codes held since then: dead until pressed anew */
   var prevInteract = false;
   var interactPressed = false;   /* keydown edge, so a fast press is never missed */
   var prevSpeed = 0;
@@ -784,6 +795,7 @@ RC.garage = (function () {
 
   function openPanel() {
     open = true;
+    bayArmed = false;
     if (panel) {
       panel.style.display = 'block';
       layoutPanel();
@@ -794,6 +806,8 @@ RC.garage = (function () {
   }
 
   function closePanel() {
+    if (bayHeld) letGo();
+    bayHeld = false;
     open = false;
     if (panel) panel.style.display = 'none';
   }
@@ -922,6 +936,53 @@ RC.garage = (function () {
     if (open && (!inside || kmh > 15)) closePanel();
   }
 
+  /* ---- driving into the bay ---- */
+
+  function driveCodes() {
+    var map = RC.data.inputMap.keys, codes = [];
+    DRIVE_KEYS.forEach(function (name) { codes = codes.concat(map[name] || []); });
+    return codes;
+  }
+
+  /* whatever is held down now must be let go before it drives again */
+  function letGo() {
+    driveCodes().forEach(function (code) { muted[code] = true; });
+    if (RC.hud && RC.hud.clearInput) RC.hud.clearInput();
+  }
+
+  function holdStill() {
+    var input = RC.core && RC.core.input;
+    if (!input) return;
+    driveCodes().forEach(function (code) { if (input.keys) input.keys[code] = false; });
+    var touch = input.touch;
+    if (touch) touch.left = touch.right = touch.gas = touch.brake = false;
+  }
+
+  function driveIn(dt, st) {
+    var ps = RC.player && RC.player.state;
+    var dx = st.pos.x - poi.building.x, dz = st.pos.z - poi.building.z - BAY.z;
+    if (dx < BAY_CLEAR || dx > BAY.back + 3 || Math.abs(dz) > BAY.half + 1.2) bayArmed = true;
+    var driving = !ps || ps.mode === 'driving';
+    var wanted = RC.police && RC.police.state ? RC.police.state.wanted : 0;
+    var inside = dx >= BAY.front && dx <= BAY.back && Math.abs(dz) <= BAY.half;
+    if (!driving) bayHeld = false;       /* he got out: he may walk */
+    if (!driving || wanted > 0) bayStopping = false;
+    else if (bayArmed && !open && inside && Math.abs(st.speed) * 3.6 <= BAY_KMH && !bayStopping) {
+      bayStopping = true;
+      letGo();
+    }
+    if (bayStopping || bayHeld) {
+      holdStill();
+      var slower = Math.max(0, Math.abs(st.speed) - BAY_BRAKE * dt);
+      st.speed = st.speed < 0 ? -slower : slower;
+    }
+    if (bayStopping && st.speed === 0) {
+      bayStopping = false;
+      openPanel();
+      bayHeld = true;
+    }
+  }
+
   /* ---- init and per-frame update ---- */
 
   function init() {
@@ -942,6 +1003,19 @@ RC.garage = (function () {
       if (e.repeat) return;
       if (e.code === interactCode()) interactPressed = true;
     });
+    /* ahead of core.js: the auto-repeat of a key still held from before
+       the workshop must not drive */
+    window.addEventListener('keydown', function (e) {
+      /* it may have opened by itself: Esc and the garage key shut it */
+      if (open && !e.repeat && e.target !== el.plateInput &&
+          (e.code === 'Escape' || e.code === interactCode()) &&
+          (!RC.app || RC.app.getState() === 'play')) {
+        closePanel();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      } else if (!e.repeat) delete muted[e.code];
+      else if (muted[e.code]) e.stopImmediatePropagation();
+    }, true);
     inited = true;
   }
 
@@ -952,6 +1026,7 @@ RC.garage = (function () {
     if (!st || !st.pos) return;
     applyUpgrades();
     trackDamage(dt, st);
+    driveIn(dt, st);
     watchCar();
     updateDecals();
     updateSmoke(dt, st);
