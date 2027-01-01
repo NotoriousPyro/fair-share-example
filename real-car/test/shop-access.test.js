@@ -58,6 +58,28 @@ test('a registered shop is premises, not a home, and its door works', () => {
   assert.ok(shell.levels.every(l => l.object.getObjectByName('front-door').rotation.y === door.maxAngle));
 });
 
+test('every frontage in the world inventory registers a commercial room', () => {
+  const world = load(['data/map-graph', 'data/missions', 'data/parkedCars', 'data/placements',
+    'data/pois', 'world/city-lots', 'homes']), RC = world.RC;
+  const placements = RC.data.placements.filter(p => p.model === 'buildings.frontage');
+  assert.ok(placements.length > 0);
+  const ids = new Set();
+  placements.forEach(p => {
+    const shell = RC.models.buildings.frontage(p.variant, p.corner, p.apron);
+    shell.position.set(p.x, 0, p.z);
+    shell.rotation.y = p.rotationY || 0;
+    const id = 'shop ' + p.x + ',' + p.z;
+    assert.ok(RC.shopAccess.register(id, shell, shell.userData.premises), id);
+    const home = RC.homes.list.find(h => h.id === id);
+    assert.ok(home && home.commercial, id);
+    assert.ok(home.shell.userData.frontDoor, id);
+    assert.ok(home.front && home.shell.userData.premises.room, id);
+    ids.add(id);
+  });
+  assert.strictEqual(ids.size, placements.length, 'stable, unique placement IDs');
+  assert.strictEqual(RC.homes.list.filter(h => h.commercial).length, placements.length);
+});
+
 test('a module can furnish its own trade', () => {
   let got = null;
   RC.shopInteriors.dress('BOOKS', room => { got = room; room.put(1, 1, 1, '#fff', 0, 0, 0, true); });
