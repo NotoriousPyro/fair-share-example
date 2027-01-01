@@ -128,7 +128,7 @@ function broken(origin) {
     }
     h.update(scene, player, 0.05);
   };
-  const collapse = east => { state.east = east; state.version++; h.update(scene, player, 0.05); };
+  const collapse = east => { state.east = east; state.version++; for (let n = 0; n < 40; n++) h.update(scene, player, 0.05); };
   const bounds = k => {
     const box = new THREE.Box3();
     const floor = world.getObjectByName('hospital-floor-' + k);
