@@ -1823,6 +1823,11 @@ RC.weapons = (function () {
     var tanks = ((RC.armyResponse && RC.armyResponse.units) || []).map(function (u) { return u.tank; });
     if (RC.tankDrive) tanks.push(RC.tankDrive.tank);
     tanks.forEach(function (t) { if (t) own.push(t.group); });
+    /* a friend, or the car one drives: their own machine takes the harm */
+    if (RC.lan && RC.lan.id && RC.lanCombat && RC.lanCombat.shelled(hit.object, SHELL_DAMAGE, dir)) {
+      if (tagOf(hit.object) && tagOf(hit.object).kind === 'person') spawnBlood(hit.point, tagOf(hit.object).root, dir);
+      return 'friend';
+    }
     var tag = tagOf(hit.object), car = null, figure = false;
     for (var o = hit.object; o; o = o.parent) {
       if (own.indexOf(o) >= 0 && o !== gun) car = o;
@@ -1830,7 +1835,9 @@ RC.weapons = (function () {
     }
     if (!car && tag && tag.kind === 'car') car = tag.root;
     if (car) {
-      RC.car.health.damage(car, SHELL_DAMAGE);
+      /* an army tank nobody has taken wears the armour of one that is */
+      var bare = !car.userData.armour && tanks.some(function (t) { return t && t.group === car; });
+      RC.car.health.damage(car, bare ? SHELL_DAMAGE * 0.12 : SHELL_DAMAGE, null, hit.point, true);
       return 'car';
     }
     if (tag && tag.kind === 'person') {
@@ -1849,10 +1856,12 @@ RC.weapons = (function () {
       return 'player';
     }
     /* a wall gives way where it is struck, as far as the shell is wide */
+    /* just outside it: a wall counts only a burst that is in front of it */
+    var at = hit.point.clone().addScaledVector(dir, -0.4);
     if (RC.buildingDamage && RC.buildingDamage.blast) {
-      RC.buildingDamage.blast(hit.point, SHELL_BREACH, SHELL_JOULES);
+      RC.buildingDamage.blast(at, SHELL_BREACH, SHELL_JOULES);
     }
-    if (RC.furnitureImpact) RC.furnitureImpact.blast(hit.point, SHELL_BREACH, SHELL_JOULES);
+    if (RC.furnitureImpact) RC.furnitureImpact.blast(at, SHELL_BREACH, SHELL_JOULES);
     return 'solid';
   }
 
