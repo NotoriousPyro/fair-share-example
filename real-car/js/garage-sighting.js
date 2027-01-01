@@ -37,10 +37,22 @@ RC.garageSighting = (function () {
     return wanted() && RC.police.watches(new THREE.Vector3(pos.x, pos.y + 1, pos.z), mesh);
   }
 
+  /* seen going back in to his car on foot: they know where it stands */
+  function walking(dt, pos) {
+    var at = place(pos);
+    if (Math.abs(at.z) > HALF || at.x < APPROACH || at.x > BACK || (wait -= dt) > 0) return;
+    wait = LOOK;
+    if (watched(undefined, pos)) visit.witnessed = true;
+  }
+
   function update(dt) {
     var ps = RC.player.state;
     /* out of his seat the car stays where he left it */
-    if (ps.mode !== 'driving') { prev = null; return; }
+    if (ps.mode !== 'driving') {
+      prev = null;
+      if (visit && ps.mode === 'foot') walking(dt, ps.pos);
+      return;
+    }
     var mesh = ps.car && ps.car.mesh || RC.car.mesh, pos = RC.car.state.pos, at = place(pos);
     var lane = Math.abs(at.z) <= HALF;
     if (visit && visit.car === mesh && (at.x < APPROACH || at.x > BACK + 3 || !lane)) visit = null;

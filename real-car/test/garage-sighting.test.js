@@ -67,3 +67,16 @@ test('a car that never came through the door gets nothing', () => {
   t.drive(-6);
   assert.strictEqual(t.paint(), false);
 });
+
+test('walking back to the parked car in front of them gives it away', () => {
+  const t = town(), bay = t.RC.data.pois.garage.building;
+  t.stars = 0;
+  t.drive(0);
+  t.RC.player.state = { mode: 'foot', pos: new THREE.Vector3(bay.x - 6, 0, bay.z - 2.9) };
+  t.stars = 2;                       /* something he did outside */
+  t.inView = () => true;
+  t.RC.garageSighting.update(0.2);
+  t.inView = () => false;
+  t.RC.player.state = { mode: 'driving' };
+  assert.strictEqual(t.paint(), false);
+});
