@@ -461,7 +461,9 @@
        there from the road along the painted line, round the nose. */
     var mount = jet.userData.mount, x = jet.position.x - mount.x, z = jet.position.z - mount.z;
     RC.models.fighterJet.stand = { x: x, z: z, lane: [{ x: -8, z: 430 }, { x: -8, z: 463 },
-      { x: -94, z: 463 }, { x: -95.5, z: z }, { x: x, z: z }] };
+      { x: -94, z: 463 }, { x: -95.5, z: z }, { x: x, z: z }],
+      /* what to walk round from close by, and where to come in at the ladder */
+      around: { x0: -104.5, x1: -93.5, z0: 448, z1: 462, door: { x: -92.5, z: z } } };
   }
 
   RC.models.fighterJet = { create: create, place: place, jet: null, stand: null };

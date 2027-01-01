@@ -589,7 +589,7 @@ RC.minimap3d = (function () {
       var gone = jetGone();
       list = list.concat({ id: 'jet', kind: gone ? 'jetAway' : 'jet',
         name: gone ? 'Fighter jet stand (jet ' + gone + ')' : 'Fighter jet',
-        x: stand.x, z: stand.z, lane: stand.lane, approach: { x: field.x, z: field.z } });
+        x: stand.x, z: stand.z, lane: stand.lane, around: stand.around, approach: { x: field.x, z: field.z } });
     }
     var at = RC.weapons && RC.weapons.stand('launcher');
     if (!at || RC.weapons.carried('launcher')) return list;

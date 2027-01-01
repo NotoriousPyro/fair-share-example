@@ -18,7 +18,8 @@ Object.assign(RC, {
   /* as minimap3d.js lists it */
   minimap3d: { destinations: () => [{ id: 'jet', name: 'Fighter jet', x: -97.3, z: 457.4,
     approach: { x: 4, z: 400 }, lane: [{ x: -8, z: 430 }, { x: -8, z: 463 }, { x: -94, z: 463 },
-      { x: -95.5, z: 457.4 }, { x: -97.3, z: 457.4 }] }] }
+      { x: -95.5, z: 457.4 }, { x: -97.3, z: 457.4 }],
+    around: { x0: -104.5, x1: -93.5, z0: 448, z1: 462, door: { x: -92.5, z: 457.4 } } }] }
 });
 vm.runInNewContext(fs.readFileSync(__dirname + '/../js/satnav.js', 'utf8'), { window, RC });
 
@@ -46,6 +47,22 @@ test('part way in, only the rest is left; arrived is within reach of the ladder'
   RC.satnav.update(0.1);
   assert.strictEqual(RC.satnav.state.status, 'arrived');
   delete RC.player;
+});
+
+test('from beside the jet it is a few steps round it, not back out to the road', () => {
+  for (const [x, z] of [[-99, 440], [-99, 472], [-110, 455], [-85, 450]]) {
+    const route = RC.satnav.route({ x, z }, 'jet');
+    assert.ok(route.length < 45, x + ',' + z + ' is sent ' + route.length + ' m');
+    assert.deepStrictEqual(at(route.points[route.points.length - 1]), [-97.3, 457.4]);
+    /* never through the fuselage */
+    for (let i = 1; i < route.points.length; i++) {
+      for (let t = 0; t <= 1; t += 0.02) {
+        const a = route.points[i - 1], b = route.points[i];
+        const px = a.x + (b.x - a.x) * t, pz = a.z + (b.z - a.z) * t;
+        assert.ok(!(px > -100 && px < -98.2 && pz > 448.5 && pz < 461.5), 'through the jet from ' + x + ',' + z);
+      }
+    }
+  }
 });
 
 test('the stand is still listed when the jet is not on it, and says so', () => {
