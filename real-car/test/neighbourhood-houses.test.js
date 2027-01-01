@@ -124,7 +124,8 @@ test('dress adds bays, awnings and a garage without blocking the door', () => {
         bb.max.x > doorX - 0.75 && bb.min.x < doorX + 0.75) {
       if (!blocked) blocked = [bb.min.x, bb.max.x, bb.min.y, bb.max.y, bb.min.z, bb.max.z];
     }
-    if (o.material === glass && bb.max.z > front) bayGlass = true;
+    /* proud of the bay's walls, or it shows as a blank box */
+    if (o.material === glass && bb.max.z > front + obj.userData.overhang.bay - 0.01) bayGlass = true;
     if (bb.min.x > size.x / 2 && bb.min.z < 0) garageX = [bb.min.x, bb.max.x];
   });
   assert.ok(added > 4, 'the dress added its parts: ' + added);

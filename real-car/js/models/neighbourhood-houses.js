@@ -163,15 +163,22 @@ RC.models.neighbourhoodHouses = (function () {
     var roof = K2.mat(obj.userData.roofColour || '#4b5054', 0.88);
     var g = new THREE.Group();
     g.add(K2.box(bw, bh, out, wall, cx, sill, front + out / 2 - 0.02));
-    /* the glazing, in the house's own window glass */
-    var glass = glassOf(obj);
-    if (glass) {
-      g.add(K2.box(bw - 0.24, bh - 0.3, 0.06, glass, cx, sill + bh / 2, front + out - 0.05));
-      g.add(K2.box(0.06, bh - 0.3, out - 0.12, glass, cx - bw / 2 + 0.09, sill + bh / 2, front + out / 2));
-      g.add(K2.box(0.06, bh - 0.3, out - 0.12, glass, cx + bw / 2 - 0.09, sill + bh / 2, front + out / 2));
+    /* the glazing: the house's window glass is only a shine, so each pane
+       has a dark backing, and both stand just proud of the bay's walls */
+    var glass = glassOf(obj), dark = K2.mat('#34495c', 0.25);
+    var ph = bh - 0.3, foot = sill + 0.15;   /* K2.box takes the underside */
+    function pane(w, d, x, z, sx, sz) {
+      g.add(K2.box(w, ph, d, dark, x, foot, z));
+      if (glass) g.add(K2.box(w, ph, d, glass, x + sx, foot, z + sz));
     }
+    pane(bw - 0.24, 0.02, cx, front + out - 0.015, 0, 0.012);
+    [-1, 1].forEach(function (s) {
+      pane(0.02, out - 0.18, cx + s * (bw / 2), front + out / 2, s * 0.012, 0);
+    });
+    g.add(K2.box(0.06, ph, 0.05, trim, cx, foot, front + out));
+    g.add(K2.box(bw - 0.18, 0.06, 0.05, trim, cx, foot + ph, front + out));
     g.add(K2.box(bw + 0.16, 0.09, out + 0.14, trim, cx, sill - 0.05, front + out / 2));
-    var cap = K2.box(bw + 0.2, 0.1, out + 0.2, roof, cx, sill + bh + 0.05, front + out / 2);
+    var cap = K2.box(bw + 0.2, 0.1, out + 0.2, roof, cx, sill + bh, front + out / 2);
     cap.rotation.x = 0.12;
     g.add(cap);
     obj.add(merge(g));
