@@ -1,7 +1,8 @@
 /* Real Car — js/distant-scenery.js: what stands for a building or a tree
  * that reduced graphics no longer draws, so the town keeps its skyline.
- * All the walls are one mesh, all the pitched roofs another and all the
- * crowns a third, each with one instance to a thing. An instance is written
+ * All the walls are one mesh, all the pitched roofs another, the round
+ * and the pointed crowns two more, each with one instance to a thing (a
+ * tree's trunk is in the walls' mesh). An instance is written
  * only when its thing changes over.
  *
  * RC.distantScenery = { add(obj, tree) -> stand-in, show(standIn, yes),
@@ -75,13 +76,22 @@ RC.distantScenery = (function () {
           bl = material.color ? material.color.b : 0.6;
         var picture = uv && pictureOf(material.map);
         if (picture) {
-          var u = (uv.getX(ia) + uv.getX(ib) + uv.getX(ic)) / 3, v = (uv.getY(ia) + uv.getY(ib) + uv.getY(ic)) / 3;
-          u = (u % 1 + 1) % 1; v = (v % 1 + 1) % 1;
-          if (material.map.flipY) v = 1 - v;
-          var at = (Math.min(127, v * 128 | 0) * 128 + Math.min(127, u * 128 | 0)) * 4;
-          pixel.setRGB(picture[at] / 255, picture[at + 1] / 255, picture[at + 2] / 255);
-          if (pixel.convertSRGBToLinear) pixel.convertSRGBToLinear();
-          r *= pixel.r; gr *= pixel.g; bl *= pixel.b;
+          /* several points of the face: one alone may be a window */
+          var sum = [0, 0, 0], n = 0;
+          for (var k = 0; k < 5; k++) {
+            for (var l = 0; k + l < 5; l++, n++) {
+              var wa = (k + 0.33) / 5.33, wb = (l + 0.33) / 5.33, wc = 1 - wa - wb;
+              var u = uv.getX(ia) * wa + uv.getX(ib) * wb + uv.getX(ic) * wc,
+                v = uv.getY(ia) * wa + uv.getY(ib) * wb + uv.getY(ic) * wc;
+              u = (u % 1 + 1) % 1; v = (v % 1 + 1) % 1;
+              if (material.map.flipY) v = 1 - v;
+              var at = (Math.min(127, v * 128 | 0) * 128 + Math.min(127, u * 128 | 0)) * 4;
+              pixel.setRGB(picture[at] / 255, picture[at + 1] / 255, picture[at + 2] / 255);
+              if (pixel.convertSRGBToLinear) pixel.convertSRGBToLinear();
+              sum[0] += pixel.r; sum[1] += pixel.g; sum[2] += pixel.b;
+            }
+          }
+          r *= sum[0] / n; gr *= sum[1] / n; bl *= sum[2] / n;
         }
         if (tint && material.vertexColors) { r *= tint.getX(ia); gr *= tint.getY(ia); bl *= tint.getZ(ia); }
         var into = up > 0.3 ? roof : walls;
@@ -104,17 +114,24 @@ RC.distantScenery = (function () {
     }
     var i = stand.index;
     if (stand.tree) {
-      var wide = Math.min(size.x, size.z) * 0.42;
-      meshes.crowns.setMatrixAt(i, matrix(at.x, height * 0.6, at.z, wide, height * 0.4, wide));
+      /* a trunk (in the walls' mesh) and a crown: pointed for a conifer */
+      var wide = Math.min(size.x, size.z) * 0.4, pointed = /conifer|pine/.test(obj.name);
+      meshes.walls.setMatrixAt(i, matrix(at.x, height * 0.15, at.z, 0.4, height * 0.3, 0.4));
+      meshes.crowns.setMatrixAt(i, pointed ? none : matrix(at.x, height * 0.64, at.z, wide, height * 0.36, wide));
+      meshes.points.setMatrixAt(i, pointed ? matrix(at.x, height * 0.15, at.z, wide, height * 0.85, wide) : none);
+      meshes.roofs.setMatrixAt(i, none);
     } else {
-      /* a house has a pitched roof, the larger buildings a flat one */
-      var pitched = /^(house|home|barn)/.test(obj.name), eaves = pitched ? height * 0.7 : height;
+      /* a house has a pitched roof, the larger buildings a flat one. The size
+         of a house tells its walls, the model how high the roof goes */
+      var pitched = /house|home|barn/i.test(obj.name), top = pitched && stand.top || height;
+      var eaves = !pitched ? height : height < top * 0.85 ? height : top * 0.7;
       meshes.walls.setMatrixAt(i, matrix(at.x, eaves / 2, at.z, size.x * 0.96, eaves, size.z * 0.96));
+      meshes.crowns.setMatrixAt(i, none);
+      meshes.points.setMatrixAt(i, none);
       meshes.roofs.setMatrixAt(i, pitched ?
-        matrix(at.x, eaves, at.z, size.x, height - eaves, size.z) : none);
+        matrix(at.x, eaves, at.z, size.x, top - eaves, size.z) : none);
     }
-    meshes.crowns.instanceMatrix.needsUpdate = meshes.walls.instanceMatrix.needsUpdate =
-      meshes.roofs.instanceMatrix.needsUpdate = true;
+    Object.keys(meshes).forEach(function (key) { meshes[key].instanceMatrix.needsUpdate = true; });
   }
 
   function build() {
@@ -132,7 +149,8 @@ RC.distantScenery = (function () {
     meshes = {
       walls: new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, count),
       roofs: new THREE.InstancedMesh(roof, material, count),
-      crowns: new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), material, count)
+      crowns: new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), material, count),
+      points: new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 7).translate(0, 0.5, 0), material, count)
     };
     Object.keys(meshes).forEach(function (key) {
       var m = meshes[key];
@@ -141,17 +159,26 @@ RC.distantScenery = (function () {
       for (var i = 0; i < count; i++) m.setMatrixAt(i, none);
       root.add(m);
     });
-    var green = new THREE.Color(0x2c4222);
+    var bark = new THREE.Color(0x4a3524);
     all.forEach(function (stand) {
+      var colours = paint(stand.obj);
+      var from = stand.obj.isLOD && stand.obj.levels.length ?
+        stand.obj.levels[stand.obj.levels.length - 1].object : stand.obj;
+      var top = new THREE.Box3().setFromObject(from).max.y - stand.obj.position.y;
+      stand.top = top > 0 ? top : 0;
       if (stand.tree) {
+        /* the greens of the tree itself */
+        var green = colours.walls.clone().lerp(colours.roof, 0.6);
         meshes.crowns.setColorAt(stand.index, green);
+        meshes.points.setColorAt(stand.index, green);
+        meshes.walls.setColorAt(stand.index, bark);
         return;
       }
-      var colours = paint(stand.obj);
       meshes.walls.setColorAt(stand.index, colours.walls);
       meshes.roofs.setColorAt(stand.index, colours.roof);
     });
-    RC.core.scene.add(root);
+    /* in the world, so that whatever hides the town (the intro) hides these */
+    (RC.core.scene.getObjectByName('world') || RC.core.scene).add(root);
     built = count;
     all.forEach(function (stand) { if (stand.shown) place(stand); });
   }

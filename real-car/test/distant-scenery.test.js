@@ -7,7 +7,9 @@ const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
 
 test('what is too far to draw is stood in for, without flicker, and ruins stay as they are', () => {
-  const fallen = new Set(), scene = new THREE.Scene();
+  const fallen = new Set(), scene = new THREE.Scene(), world = new THREE.Group();
+  world.name = 'world';
+  scene.add(world);
   let change;
   const RC = { core: { scene }, buildingDamage: { fallen: o => fallen.has(o) },
     graphicsQuality: { onChange: f => { change = f; } } };
@@ -41,8 +43,10 @@ test('what is too far to draw is stood in for, without flicker, and ruins stay a
     for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); if (m.elements[0] || m.elements[2]) n++; }
     return n;
   };
-  const [walls, roofs, crowns] = RC.distantScenery.root.children;
-  assert.deepStrictEqual([count(walls), count(roofs), count(crowns)], [1, 1, 1]);
+  assert.strictEqual(RC.distantScenery.root.parent, world, 'hidden with the town, as in the intro');
+  const [walls, roofs, crowns, points] = RC.distantScenery.root.children;
+  /* the walls' mesh holds the tree's trunk too */
+  assert.deepStrictEqual([count(walls), count(roofs), count(crowns), count(points)], [2, 1, 1, 0]);
   /* just inside the limit it stays a silhouette until well inside */
   const limit = 240 + Math.hypot(10, 8) / 2;
   camera.position.x = 600 - limit + 5;
@@ -52,5 +56,24 @@ test('what is too far to draw is stood in for, without flicker, and ruins stay a
   camera.position.x = 0;
   draw();
   change({ scenery: 'high' });
-  assert.deepStrictEqual([count(walls), count(roofs), count(crowns)], [0, 0, 0]);
+  assert.deepStrictEqual([count(walls), count(roofs), count(crowns), count(points)], [0, 0, 0, 0]);
+});
+
+test('a house stands as high as its model, not only as its walls', () => {
+  const scene = new THREE.Scene();
+  const window = { RC: { core: { scene } } };
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/../js/distant-scenery.js`, 'utf8'), { window, RC: window.RC, THREE });
+  const home = new THREE.Group();
+  home.name = 'home';
+  home.userData.size = { x: 11, z: 9, height: 3 };
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(11, 6, 9), new THREE.MeshBasicMaterial());
+  roof.position.y = 3;
+  home.add(roof);
+  scene.add(home);
+  window.RC.distantScenery.show(window.RC.distantScenery.add(home), true);
+  const [walls, roofs] = window.RC.distantScenery.root.children, m = new THREE.Matrix4();
+  roofs.getMatrixAt(0, m);
+  assert.deepStrictEqual([m.elements[13], m.elements[5]], [3, 3]);
+  walls.getMatrixAt(0, m);
+  assert.strictEqual(m.elements[5], 3);
 });
