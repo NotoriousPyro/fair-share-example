@@ -96,3 +96,12 @@ test('a crash kills whoever rides along, once, and a lost pilot sets him down', 
   assert.strictEqual(g.player.state.pos.y, 0);
   assert.ok(!g.craft.remote);
 });
+
+test('a fighter jet has one seat: a friend gets no ride in it', () => {
+  const g = game('host', 1);
+  g.craft.mesh.userData.jet = true;
+  g.feet[2] = g.feet[3] = { x: -1.6, z: 0 };
+  g.move(2, 0, 0, PILOTED | GROUNDED);
+  g.on.airride([0, -160, 0], 3);
+  assert.ok(!g.sent.some(m => m[0] === 'aircrew' && m[1].length));
+});
