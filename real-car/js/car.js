@@ -632,7 +632,8 @@ RC.car = (function () {
       }
     }
     var floor = RC.vehicleBreach && RC.vehicleBreach.floorAt(x, z);
-    if (floor > height) height = floor;
+    /* null where nothing is broken into: a dip lies below that "0" */
+    if (floor !== null && floor !== undefined && floor > height) height = floor;
     /* hill ridges live in their own grid so the shadow can tell them
        from road and kerb (which keep the flat shadow) */
     var rcolumn = ridgeGrid && ridgeGrid[Math.floor(x / KERB_CELL)];

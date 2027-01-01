@@ -691,6 +691,8 @@ RC.traffic = (function () {
        v.directRoadDist > halfWidth - 2.5 && v.directRoadDist < halfWidth + 2.5) :
       ((cls === 'street' || cls === 'arterial') &&
        Math.abs(LANE + v.swerve) + 1.5 >= halfWidth);
+    /* crests, dips and town slopes are ridden wherever the car is */
+    if (!near && RC.roadProfile && RC.roadProfile.ready) near = RC.roadProfile.groundAt(v.x, v.z) !== 0;
     var cam = RC.camera && RC.camera.camera;
     if (near && cam && scene && scene.fog) {
       var dx = v.x - cam.position.x, dz = v.z - cam.position.z;
@@ -713,7 +715,7 @@ RC.traffic = (function () {
     var left = (w[0].h + w[2].h) / 2, right = (w[1].h + w[3].h) / 2;
     var height = (front + rear) / 2;
     if (!height && !v.onKerb) return;
-    v.onKerb = height > 0;
+    v.onKerb = height !== 0;
     var roll = Math.atan2(right - left, w[1].x - w[0].x);
     var pitch = Math.atan2(front - rear, w[2].z - w[0].z);
     mesh.position.y = height;

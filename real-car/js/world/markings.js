@@ -553,7 +553,7 @@ RC.worldParts.markings = function (W) {
     var lift = MARKING_Y - P.SURFACE_Y;
     for (var i = 0; i < pos.count; i++) {
       var h = P.heightAt(pos.getX(i), pos.getZ(i));
-      if (h > 0) pos.setY(i, h + lift);
+      if (h !== 0) pos.setY(i, h + lift);
     }
     pos.needsUpdate = true;
     mesh.geometry.computeVertexNormals();
