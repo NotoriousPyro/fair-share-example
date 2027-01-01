@@ -62,6 +62,7 @@ RC.flight = (function () {
     c.mesh.visible = true;
     c.yaw = c.homeYaw;
     c.speed = c.climb = c.power = c.pitch = c.roll = c.spin = c.keyTurn = 0;
+    c.air = null;
     c.grounded = true;
     c.seen = null;
     c.lean = c.nod = c.yawRate = c.driftX = c.driftZ = 0;
@@ -259,6 +260,7 @@ RC.flight = (function () {
     c.away = 0;
     c.guided = false;
     c.power = c.speed = c.climb = c.keyTurn = 0;
+    c.air = null;
     animate(c, 0);
     ui.panel.hidden = true;
     document.body.classList.remove('flying');
@@ -373,9 +375,8 @@ RC.flight = (function () {
     var p = c.mesh.position, k = edge(c, held(), dt), floor = ground(p);
     var vy = c.kind === 'plane' ? RC.flightDynamics.fly(c, k, dt, floor) :
       RC.helicopterControls.fly(c, k, dt, hurt);
-    var flat = c.speed * (c.kind === 'plane' ? Math.cos(c.pitch) : 1);
-    p.x += -Math.sin(c.yaw) * flat * dt;
-    p.z += -Math.cos(c.yaw) * flat * dt;
+    p.x += (c.kind === 'plane' ? c.air.x : -Math.sin(c.yaw) * c.speed) * dt;
+    p.z += (c.kind === 'plane' ? c.air.z : -Math.cos(c.yaw) * c.speed) * dt;
     p.y += vy * dt;
     p.x += c.driftX * dt;
     p.z += c.driftZ * dt;
@@ -397,7 +398,18 @@ RC.flight = (function () {
     }
     var shake = shaking(c);
     c.mesh.rotation.set(c.pitch + shake * 0.5, c.yaw, c.roll + shake);
-    if (strikes(c)) crash(c);
+    if (scrapes(c) || strikes(c)) crash(c);
+  }
+
+  /* Banked low or on its back, a wing tip, the fin or the canopy meets the
+     ground before the wheels do. */
+  function scrapes(c) {
+    if (c.kind !== 'plane' || c.grounded || Math.cos(c.roll) > 0.8) return false;
+    c.mesh.updateMatrixWorld();
+    return c.points.concat(v3(0, 2.6, 0)).some(function (point) {
+      var at = c.mesh.localToWorld(point.clone());
+      return at.y < ground(at);
+    });
   }
 
   /* unequal blades beat the whole airframe */
@@ -615,6 +627,11 @@ RC.flight = (function () {
       'Taxi south, turn left onto the runway, then full power';
     if (c.grounded) return t ? 'Hold Up to take off (or Slow to brake)' : 'Hold Space to take off (or S to cut power and brake)';
     if (c.speed < w.stall) return 'STALL \u00b7 push the nose down with ' + (t ? 'Down' : 'Shift') + ' and add power';
+    if (Math.abs(c.roll) > 1.9) return 'Upside down \u00b7 hold ' + (t ? '\u25c0 or \u25b6' : 'A or D') + ' to roll upright';
+    if (c.mesh.position.y - ground(c.mesh.position) > 40) {
+      return t ? 'Tap \u25c0 \u25b6 to bank, hold to roll \u00b7 Up tightens the turn' :
+        'Tap A D to bank, hold to roll \u00b7 Space tightens the turn';
+    }
     if (c.mesh.userData.jet) {
       return 'Land: slow to ' + Math.round((w.stall + 10) * 3.6) + ' km/h with ' + (t ? 'Slow' : 'S') + ', then ' +
         (t ? 'Down' : 'Shift down') + ', wings level';

@@ -23,18 +23,41 @@ function run(c, k, seconds, step) {
 const plane = (c, k, dt) => RC.flightDynamics.fly(c, k, dt, 0);
 const heli = (c, k, dt) => RC.helicopterControls.fly(c, k, dt, () => {});
 
-test('a tap banks a plane gently; a held key still banks it fully, about as soon', () => {
+test('a tap banks a plane gently and it levels itself; held, it rolls right round', () => {
   const tap = run(aircraft(), { keys: 1 }, 0.1, plane);
-  assert.ok(tap.roll < 0 && tap.roll > -0.08, 'a nudge: ' + tap.roll);
-  run(tap, {}, 0.5, plane);
+  assert.ok(tap.roll < 0 && tap.roll > -0.15, 'a nudge: ' + tap.roll);
+  run(tap, {}, 1, plane);
   assert.strictEqual(Math.abs(tap.roll), 0);
-  const hold = run(aircraft(), { keys: 1 }, 0.7, plane);
-  assert.ok(Math.abs(hold.roll + 0.6) < 1e-9, 'full bank: ' + hold.roll);
+  const c = aircraft();
+  let far = 0, turned = 0, last = 0;
+  for (let i = 0; i < 300 && turned < 2 * Math.PI; i++) {
+    plane(c, hands({ keys: 1 }), 1 / 60);
+    const step = Math.atan2(Math.sin(c.roll - last), Math.cos(c.roll - last));
+    assert.ok(Math.abs(step) < 0.07, 'no snapping: ' + step);
+    turned += Math.abs(step);
+    last = c.roll;
+    far = Math.max(far, Math.abs(c.yaw));
+  }
+  assert.ok(turned >= 2 * Math.PI, 'a full roll: ' + turned);
+  assert.ok(far < 1, 'and no runaway turn: ' + far);
 });
 
-test('a half-pushed stick gives half the bank', () => {
-  const c = run(aircraft(), { stick: -0.5 }, 1, plane);
-  assert.ok(Math.abs(c.roll - 0.3) < 1e-9, String(c.roll));
+test('on its back it stays until rolled out, and pulling into a bank tightens the turn', () => {
+  const over = aircraft();
+  over.roll = 3;
+  run(over, {}, 1, plane);
+  assert.strictEqual(over.roll, 3);
+  const banked = up => {
+    const c = aircraft();
+    c.roll = -1.2;
+    return -run(c, { up }, 1, plane).yaw;
+  };
+  assert.ok(banked(true) > banked(false) * 1.5, banked(true) + ' against ' + banked(false));
+});
+
+test('a half-pushed stick rolls half as fast', () => {
+  const half = run(aircraft(), { stick: -0.5 }, 0.4, plane), full = run(aircraft(), { stick: -1 }, 0.4, plane);
+  assert.ok(Math.abs(half.roll * 2 - full.roll) < 1e-9, half.roll + ' ' + full.roll);
 });
 
 test('a helicopter eases into its turn and out of it', () => {
