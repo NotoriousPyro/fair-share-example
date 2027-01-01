@@ -656,6 +656,7 @@ RC.app = (function () {
       RC.airPursuit.update(dt);
       RC.traffic.update(dt);
       if (RC.aircraftContact) RC.aircraftContact.settle(dt);
+      if (RC.vehicleCabins) RC.vehicleCabins.update();
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
@@ -705,6 +706,7 @@ RC.app = (function () {
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
       if (RC.aircraftContact) RC.aircraftContact.settle(dt);
+      if (RC.vehicleCabins) RC.vehicleCabins.update();
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);

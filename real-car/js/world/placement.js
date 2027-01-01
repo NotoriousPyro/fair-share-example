@@ -328,7 +328,7 @@ RC.worldParts.placement = function (W) {
     var invRoot = new THREE.Matrix4().copy(W.root.matrixWorld).invert();
     var groups = {}, order = [], shadowMeshes = [];
     car.traverse(function (o) {
-      if (!o.isMesh) return;
+      if (!o.isMesh || o.name === 'cabin-crew') return;   /* nobody in it yet */
       if (o.name === 'contact-shadow') {
         shadowMeshes.push(o);
         shadowItems.push({
