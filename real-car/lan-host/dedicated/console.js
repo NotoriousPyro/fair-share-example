@@ -52,7 +52,13 @@ async function setup(opts, { found, given, ask, say }) {
     '  1  Play together: one player hosts from their browser, up to 4 players\n' +
     '  2  Dedicated Server: this program runs the city itself, for a crowd\n');
   const out = { ...opts };
-  if ((await ask('Choose 1 or 2 [1]: ')).trim() !== '2') return out;
+  let choice;
+  for (;;) {
+    choice = (await ask('Choose 1 or 2 [1]: ')).trim();
+    if (choice === '' || choice === '1' || choice === '2') break;
+    say('Type 1 or 2.');
+  }
+  if (choice !== '2') return out;
   out.dedicated = true;
   if (!given.includes('--name')) {
     out.name = (await ask('Room name [' + out.name + ']: ')).trim().slice(0, 24) || out.name;

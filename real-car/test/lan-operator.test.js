@@ -134,3 +134,11 @@ test('an opened program asks what to run, and not what was typed already', async
   /* Enter, or no input at all, keeps the games hosted in browsers */
   assert.deepStrictEqual(await ui.setup(opts, { found, given: [], ask, say() {} }), opts);
 });
+
+test('anything but 1, 2 or Enter at the first question is asked again', async () => {
+  const answers = ['9', 'two', '2', '', '', ''], said = [];
+  const out = await require('../lan-host/dedicated/console.js').setup({ name: 'PC', capacity: 32 },
+    { found: [], given: [], say: line => said.push(line), ask: async () => answers.shift() });
+  assert.strictEqual(out.dedicated, true);
+  assert.strictEqual(said.filter(line => line === 'Type 1 or 2.').length, 2);
+});
