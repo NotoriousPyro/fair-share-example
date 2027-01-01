@@ -96,6 +96,7 @@ RC.lanWorld = (function () {
     var a = avatars[id];
     if (!a) return;
     delete avatars[id];
+    RC.lanArms.dispose(a);
     a.restore();
     RC.core.scene.remove(a.root);
     a.root.traverse(function (o) { if (o.isSkinnedMesh) { o.skeleton.dispose(); o.geometry.dispose(); } });
@@ -118,6 +119,7 @@ RC.lanWorld = (function () {
     a.mode = p.m;
     a.root.visible = a.label.visible = a.shadow.visible = p.m === 1;
     if (!p.m) return;
+    RC.lanArms.restore(a);
     a.fight.restore();
     if (a.fall) {
       /* the dead stay down: stop short of getting up */
@@ -146,6 +148,7 @@ RC.lanWorld = (function () {
     a.crouch.update(dt, { down: !!(p.pose & 2), peek: !!(p.pose & 4),
       lean: p.pose & 8 ? -1 : p.pose & 16 ? 1 : 0, speed: speed });
     a.fight.update(dt);
+    if (!a.dead) RC.lanArms.show(a, a.root.userData.lanSeat, dt);
     a.label.position.set(p.x, p.y + 2.05 - 0.5 * a.crouch.amount, p.z);
   }
 
