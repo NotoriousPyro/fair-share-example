@@ -619,6 +619,8 @@ RC.app = (function () {
 
   function update(dt) {
     RC.lanWorld.update(dt);
+    /* in a LAN game the others play on past this one's menu, death or card */
+    if (state !== 'play' && RC.lan && RC.lan.id) RC.warhead.tick(dt);
     if (state === 'play') RC.flight.ambient(dt);
     else {
       RC.flight.quiet();
@@ -631,6 +633,7 @@ RC.app = (function () {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });
       RC.flight.update(dt);
       if (state === 'dead') return;
+      RC.warhead.update(dt);
       RC.airPursuit.update(dt);
       RC.traffic.update(dt);
       if (RC.aircraftContact) RC.aircraftContact.settle(dt);
