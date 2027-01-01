@@ -107,10 +107,11 @@ RC.worldParts.hills = function (W) {
     var fog = W.scene && W.scene.fog;
     var far = fog && typeof fog.far === 'number' && fog.far > 0 ? Math.min(fog.far, 900) : 0;
     var limit = far > 0 ? far + 20 : Infinity;   /* the cullables rule */
-    limit = Math.min(limit, RC.sceneryQuality.decoration * Math.max(1, camera.zoom || 1));
+    /* reduced graphics keeps the tree line, in its cheapest shape further out */
+    var full = RC.sceneryQuality.decoration * Math.max(1, camera.zoom || 1);
     var cp = camera.position;
     var zoom = camera.zoom || 1;
-    var sig = limit + '|' + cp.x.toFixed(2) + '|' + cp.y.toFixed(2) + '|' +
+    var sig = limit + '|' + full + '|' + cp.x.toFixed(2) + '|' + cp.y.toFixed(2) + '|' +
       cp.z.toFixed(2) + '|' + zoom;
     if (sig === backdropSig) return;
     backdropSig = sig;
@@ -122,7 +123,7 @@ RC.worldParts.hills = function (W) {
       if (dx * dx + dz * dz >= limit2) continue;       /* fogged out */
       var dy = -cp.y;                                   /* trees sit at y=0 */
       var d3 = Math.sqrt(dx * dx + dy * dy + dz * dz) / zoom;
-      var band = d3 < 60 ? 0 : d3 < 150 ? 1 : 2;        /* the pinned bands */
+      var band = d3 > full ? 2 : d3 < 60 ? 0 : d3 < 150 ? 1 : 2;        /* the pinned bands */
       var mesh = backdropBatch.bands[band][t.kind];
       var slot = counts[t.kind][band]++;
       mesh.setMatrixAt(slot, t.matrix);
