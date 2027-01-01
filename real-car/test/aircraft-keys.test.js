@@ -50,3 +50,8 @@ test('one press in an aircraft steps out and does nothing else', () => {
   const flight = fs.readFileSync(__dirname + '/../js/flight.js', 'utf8');
   assert.doesNotMatch(flight, /KeyE/);
 });
+
+test('no hint in the air still names the old key', () => {
+  const source = require('node:fs').readFileSync(__dirname + '/../js/flight.js', 'utf8');
+  assert.doesNotMatch(source, /\bE (out|to step)|u00b7 E\b/);
+});

@@ -657,7 +657,7 @@ RC.flight = (function () {
     if (c.mesh.userData.jet && c.grounded && c.speed < 1) {
       return (acrossRunway(c) ? 'Turn left onto the runway first \u00b7 ' : '') + (t ?
         'Power to go \u00b7 taxi with \u25c0 \u25b6 \u00b7 Up takes off' :
-        'W power \u00b7 S brake \u00b7 A D turn \u00b7 Space up \u00b7 Shift down \u00b7 Z cockpit \u00b7 E out');
+        'W power \u00b7 S brake \u00b7 A D turn \u00b7 Space up \u00b7 Shift down \u00b7 Z cockpit \u00b7 ' + keyName() + ' out');
     }
     if (c.grounded && c.speed < 1) return t ? 'Power to go \u00b7 taxi with \u25c0 and \u25b6' : 'W for power \u00b7 taxi with A and D \u00b7 ' + keyName() + ' to step out';
     if (c.grounded && c.speed < w.rotate - 3 && acrossRunway(c)) {
