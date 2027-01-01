@@ -124,6 +124,13 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   pointer-events: none;
   white-space: nowrap;
 }
+
+.shop-msg.notice {
+  white-space: normal;
+  width: max-content;
+  max-width: min(420px, 68%);
+  text-align: center;
+}
 .dealership-msg { z-index: 11; }
 .bag-msg { top: 62px; z-index: 11; max-width: 92vw; width: max-content; padding: 5px 12px; text-align: center; }
 .burglary-msg { top: 70%; z-index: 11; white-space: pre; text-align: center; line-height: 1.4; }
@@ -923,7 +930,8 @@ body.inside-home .hud > .shop-msg { top: 25%; }
   #trip-map { grid-row: 2; }
   #trip > header button { padding: 0 8px; }
 }
-#trip > header strong { min-width: 0; overflow-wrap: anywhere; }
+#trip > header { flex-wrap: wrap; justify-content: flex-end; }
+#trip > header strong { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
 #trip > header button { flex: none; }
 
 /* On foot the weapon selector sits beside the cash and ammo readout. */

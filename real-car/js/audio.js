@@ -303,12 +303,15 @@ RC.audio = (function () {
     var v = ensureVoice();
     if (!v) return;
     var ac = voiceCtx, t = ac.currentTime;
-    var st = (RC.car && RC.car.state) || {};
+    /* a passenger on a LAN hears the car he sits in, not his own */
+    var rode = RC.lanTuning && RC.lanVehicles ? RC.lanTuning.heard(RC.lanVehicles.ridden()) : null;
+    var st = rode || (RC.car && RC.car.state) || {};
+    if (rode) rpmArg = rode.rpm;
     var speed = Math.abs(st.speed || 0);                 /* m/s */
     var speedKmh = speed * 3.6;
     var throttle = st.throttle ? 1 : 0;
     var brake = 0;
-    try { brake = (RC.core && RC.core.input && RC.core.input.state().brake) ? 1 : 0; } catch (e) {}
+    try { brake = (!rode && RC.core && RC.core.input && RC.core.input.state().brake) ? 1 : 0; } catch (e) {}
     var rpm = clamp(rpmArg === undefined ? (st.rpm || 800) : rpmArg, 800, 6000);
     /* idle: hold 800 rpm with a slow 4 Hz +/-15 rpm modulation */
     if (speed < 0.2) rpm = 800 + 15 * Math.sin(2 * Math.PI * 4 * t);
@@ -324,7 +327,8 @@ RC.audio = (function () {
     v.bp.frequency.setTargetAtTime(4 * f0, t, 0.06);
     v.lp.frequency.setTargetAtTime(cutoff, t, 0.06);
     v.ng.gain.setTargetAtTime(Math.max(0.008 + 0.020 * r, 0.0001), t, 0.06);
-    v.eg.gain.setTargetAtTime(Math.max(gain * engineFade(), 0.0001), t, 0.05);
+    var fade = rode ? 1 : engineFade();
+    v.eg.gain.setTargetAtTime(Math.max(gain * fade, 0.0001), t, 0.05);
     var vv = clamp(speedKmh / 140, 0, 1);
     v.tg.gain.setTargetAtTime(Math.max(0.018 * vv, 0.0001), t, 0.10);
     v.wg.gain.setTargetAtTime(Math.max(0.035 * vv * vv, 0.0001), t, 0.15);
@@ -332,8 +336,8 @@ RC.audio = (function () {
     if (RC.tuningAudio) {
       var ps = RC.player && RC.player.state;
       RC.tuningAudio.drive(v, { ac: ac, noise: buildNoise(ac), rpm: rpm, f0: f0, load: throttle,
-        fade: engineFade(), gain: Math.max(gain * engineFade(), 0.0001), cutoff: cutoff,
-        driving: !ps || ps.mode === 'driving' });
+        fade: fade, gain: Math.max(gain * fade, 0.0001), cutoff: cutoff,
+        engine: rode && rode.engine, driving: !!rode || !ps || ps.mode === 'driving' });
     }
     var gear = st.gear || 1;
     if (gear !== lastGear) {

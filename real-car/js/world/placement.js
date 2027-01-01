@@ -238,6 +238,7 @@ RC.worldParts.placement = function (W) {
       else if (p.model === 'nature.tree') obj = fn(p.variant, p.x, p.z);
       else if (p.model === 'buildings.house') obj = fn(p.variant, p.height);
       else if (p.model === 'buildings.home') obj = fn(p.variant, p.paint);
+      else if (p.model === 'buildings.frontage') obj = fn(p.variant, p.corner, p.apron);
       else obj = fn();
       if (!obj) continue;
       obj.position.set(p.x, 0, p.z);
@@ -271,6 +272,7 @@ RC.worldParts.placement = function (W) {
       }
     }
     if (RC.outerSuburb && RC.models.outerSuburb) W.root.add(RC.models.outerSuburb.grounds(RC.outerSuburb));
+    if (RC.outerSuburbYards) W.root.add(RC.outerSuburbYards.build());
     if (RC.cityLots && RC.models.houseGardens) buildGardens();
   }
 
@@ -303,7 +305,12 @@ RC.worldParts.placement = function (W) {
       var x = Math.abs(p.dx) * p.length / 2 + 0.2, z = Math.abs(p.dz) * p.length / 2 + 0.2;
       return { x0: p.x - x, x1: p.x + x, z0: p.z - z, z1: p.z + z };
     });
-    RC.models.houseGardens.build(RC.cityLots.parcels, keep, fences).forEach(function (g) { W.root.add(g); });
+    /* a business has paving, not a garden, and nobody plants against it */
+    var homes = RC.cityLots.parcels.filter(function (p) { return p.kind !== 'frontage'; });
+    RC.cityLots.parcels.forEach(function (p) {
+      if (p.kind === 'frontage') keep.push(p.bounds);
+    });
+    RC.models.houseGardens.build(homes, keep, fences).forEach(function (g) { W.root.add(g); });
   }
 
   function mergeParkedCar(car, shadowItems) {

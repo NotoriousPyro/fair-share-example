@@ -35,7 +35,7 @@ async function host(t, password) {
       constructor(url) { super(url, { headers: { origin: 'http://127.0.0.1:' + port } }); }
     }
     const window = { RC: { weapons: { grantAll() {} } } };
-    vm.createContext(Object.assign(window, { window, performance, WebSocket: Socket, setTimeout, clearTimeout }));
+    vm.createContext(Object.assign(window, { window, performance, WebSocket: Socket, crypto, setTimeout, clearTimeout }));
     for (const name of ['js/lan/motion.js', 'js/lan/session.js', 'js/cheats.js']) vm.runInContext(source(name), window);
     const lan = window.RC.lan, seen = { ends: [], spawn: [], gone: [] };
     for (const name of ['here', 'names', 'spawn', 'spawngone']) lan.define(name, { valid: d => d });

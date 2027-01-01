@@ -249,7 +249,7 @@ RC.buildingDamage = (function () {
     } else if (obj.name === 'shop' && obj.userData.size.x === 30) {
       /* the showroom's front, but for its sliding doors in the middle */
       for (var i = -5; i <= 5; i++) if (i) add(i * 2.7, 2.43, 5.93, 0, 1, 2.6, 4.45, true);
-    } else if (obj.name === 'shop') {
+    } else if (obj.name === 'shop' && !obj.userData.frontage) {
       add(-6.2, 2.1, -2.4, -1, 0, 5, 2.2);
     }
     /* a crash finds the painted windows of house and shop fronts by ray */

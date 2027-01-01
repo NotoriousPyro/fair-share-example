@@ -221,7 +221,7 @@ RC.dealership = (function () {
       if (!isOwnedEntry(e) || ps.car && ps.car.entry === e) return;
       var prop = (RC.player.props || []).find(function (p) { return p.entry === e; });
       var mesh = prop ? !prop.away && prop.mesh : s.mesh;
-      if (mesh) list.push({ index: index, mesh: mesh });
+      if (mesh) list.push({ index: index, mesh: mesh, id: String(e.t) });
     });
     return list;
   }

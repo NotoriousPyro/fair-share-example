@@ -547,6 +547,7 @@ RC.app = (function () {
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
     RC.satnav.stop();
+    RC.missionGuide.reset();
     RC.jobs.end('reset');
     RC.camera.setMode(save.cameraMode);
     RC.camera.snap(RC.car.state);
@@ -658,6 +659,7 @@ RC.app = (function () {
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
+      RC.missionGuide.update();
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.car.state);
@@ -731,6 +733,7 @@ RC.app = (function () {
       RC.gangConflicts.update(dt);
       /* after everybody has taken their step: a lean, and the bleeding */
       RC.npcWounds.update(dt);
+      RC.missionGuide.update();
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.tankDrive.dials(RC.lanAircraft.dials(RC.lanVehicles.dials(RC.car.state))));
