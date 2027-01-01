@@ -134,7 +134,7 @@ RC.pedestrians = (function () {
   var RECYCLE_AFTER = 260;   /* m: recycle only beyond this, and unseen */
   var RECYCLE_BEHIND = 140;  /* m: at the cap, drop those far behind first */
   var RECYCLE_AGE = 10;      /* s: grace before a walker can be recycled */
-  var FOG_FALLBACK = 420;    /* m when the scene carries no fog */
+  var FOG_FALLBACK = 420;    /* m, the farthest anybody is kept */
   var OFFICER_SHARE = 0.083; /* seeded share on foot patrol (1 in 12) */
   var BOB_HEIGHT = 0.035;    /* m, the walk bob amplitude */
   var BOB_RATE = 7.5;        /* rad of bob phase per meter walked */
@@ -200,7 +200,7 @@ RC.pedestrians = (function () {
 
   function fogFar(sc) {
     return (sc && sc.fog && typeof sc.fog.far === 'number') ?
-      sc.fog.far : FOG_FALLBACK;
+      Math.min(sc.fog.far, FOG_FALLBACK) : FOG_FALLBACK;
   }
 
   /* One frustum per update, composed from the live camera. */
