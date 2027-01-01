@@ -439,6 +439,14 @@ RC.traffic = (function () {
     v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0) - (v.steerYaw || 0);
     /* ride the surface under the wheels, not the flat y=0 plane */
     if (RC.trafficGround) RC.trafficGround.apply(v);
+    /* tyre spray on a wet road, throttled per car */
+    if (RC.wetRoads && v.speed > 3) {
+      v.sprayT = (v.sprayT || 0) - 1;
+      if (v.sprayT <= 0) {
+        v.sprayT = 6;
+        RC.wetRoads.spray(v.x, v.mesh.position.y, v.z, Math.abs(v.speed), v.mesh.rotation.y);
+      }
+    }
     return s;
   }
 
