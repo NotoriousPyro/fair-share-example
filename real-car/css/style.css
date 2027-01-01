@@ -378,6 +378,10 @@ body.controls-open #pause-menu { visibility: hidden; }
 /* On short screens the settings scroll; Back stays in sight at the foot. */
 #settings-panel, #cheats-panel { overflow-y: auto; }
 #settings-panel > *, #cheats-panel > * { flex-shrink: 0; }
+#cheats-panel > [hidden] { display: none; }
+#spawn-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#spawn-list .big-btn { margin: 0; min-height: 44px; padding: 8px; font-size: 15px; }
+@media (max-height: 450px) { #spawn-list { grid-template-columns: 1fr 1fr 1fr; } }
 body:has(#cheats-panel:not([hidden])) #launcher-line { display: none !important; }
 #btn-settings-back { position: sticky; bottom: -14px; box-shadow: 0 0 0 8px #09111b; }
 #graphics { z-index: 42; }
