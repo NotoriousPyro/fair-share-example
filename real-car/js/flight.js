@@ -7,9 +7,10 @@
  * A destroyed craft is announced once as window 'rc:vehicle-destroyed'
  * {mesh, position, cause: 'rotor' | 'crash'}.
  *
- * On foot, walk to the marked door and press E (or tap the button). Aboard,
+ * On foot, walk to the marked door and press F, the key that
+ * enters a car (or tap the button; js/player.js hears the key). Aboard,
  * one set of controls serves both: W/S power or forward and back, A/D turn,
- * Space up, Shift down, Z view, E step out once it stands still.
+ * Space up, Shift down, Z view, F step out once it stands still.
  * The plane needs a take-off run and speed to stay up; the helicopter lifts
  * straight and hovers when left alone. A hard or crooked landing, or a
  * building or tree in the way, wrecks it; the wreck lies
@@ -194,6 +195,19 @@ RC.flight = (function () {
     return c.mesh.userData.police ? 'police helicopter' : 'helicopter';
   }
 
+  /* what the enter key is called on screen */
+  function keyName() {
+    return RC.data.inputMap.keys.enterExit[0].replace('Key', '');
+  }
+
+  /* the aircraft whose door he stands at, and how far off it is */
+  function reach() {
+    var c = near();
+    if (!c) return null;
+    var door = doorAt(c), pos = RC.player.state.pos;
+    return { craft: c, distance: Math.hypot(door.x - pos.x, door.z - pos.z) };
+  }
+
   /* the ring at the door, and the offer to get in */
   function walkUp() {
     if (!list.length) return;
@@ -205,8 +219,10 @@ RC.flight = (function () {
       c.ring.visible = playing && !!ps && ps.mode === 'foot' && !!ps.pos &&
         Math.hypot(door.x - ps.pos.x, door.z - ps.pos.z) < 60;
     });
-    var c = playing && near();
-    var prompt = c ? (c.remote ? 'Ride in the ' : 'Board the ') + name(c) + (byTouch() ? '' : ' \u00b7 E') : '';
+    /* only what the key would board: a nearer car or a door wins */
+    var offer = playing && RC.player.offered();
+    var c = offer && offer.craft;
+    var prompt = c ? (c.remote ? 'Ride in the ' : 'Board the ') + name(c) + (byTouch() ? '' : ' \u00b7 ' + keyName()) : '';
     if (prompt !== lastPrompt) {
       lastPrompt = prompt;
       ui.board.textContent = prompt;
@@ -628,13 +644,13 @@ RC.flight = (function () {
     if (c.kind === 'heli') {
       var damage = c.mesh.userData.rotorDamage;
       if (damage && c.grounded && damage.lift <= 0.75) {
-        return 'Rotor broken · ' + (t ? 'step out' : 'E to step out');
+        return 'Rotor broken · ' + (t ? 'step out' : keyName() + ' to step out');
       }
       if (damage && damage.failed) return 'Rotor broken · losing lift';
       if (damage && !c.grounded && damage.yaw < 1) return 'Tail rotor damaged · spinning \u00b7 get down gently';
       if (damage && !c.grounded && damage.lift < 1) return 'Rotor damaged · land gently';
       if (c.spin <= 0.9 && c.grounded) return 'Rotor spinning up\u2026';
-      if (c.grounded) return t ? 'Hold Up to lift off \u00b7 or step out' : 'Hold Space to lift off \u00b7 E to step out';
+      if (c.grounded) return t ? 'Hold Up to lift off \u00b7 or step out' : 'Hold Space to lift off \u00b7 ' + keyName() + ' to step out';
       return (t ? 'Up and Down' : 'Space up \u00b7 Shift down') + ' gently to land \u00b7 let go to hover';
     }
     var w = wing(c);
@@ -643,7 +659,7 @@ RC.flight = (function () {
         'Power to go \u00b7 taxi with \u25c0 \u25b6 \u00b7 Up takes off' :
         'W power \u00b7 S brake \u00b7 A D turn \u00b7 Space up \u00b7 Shift down \u00b7 Z cockpit \u00b7 E out');
     }
-    if (c.grounded && c.speed < 1) return t ? 'Power to go \u00b7 taxi with \u25c0 and \u25b6' : 'W for power \u00b7 taxi with A and D \u00b7 E to step out';
+    if (c.grounded && c.speed < 1) return t ? 'Power to go \u00b7 taxi with \u25c0 and \u25b6' : 'W for power \u00b7 taxi with A and D \u00b7 ' + keyName() + ' to step out';
     if (c.grounded && c.speed < w.rotate - 3 && acrossRunway(c)) {
       return 'Turn left onto the runway now (' + (t ? '\u25c0' : 'A') + '), or ' + (t ? 'Slow' : 'S') + ' to stop';
     }
@@ -723,7 +739,7 @@ RC.flight = (function () {
     alarm.className = 'fly-ui';
     alarm.setAttribute('role', 'alert');
     alarm.hidden = true;
-    var out = el('button', 'fly-out', read, byTouch() ? 'Step out' : 'Step out \u00b7 E');
+    var out = el('button', 'fly-out', read, byTouch() ? 'Step out' : 'Step out \u00b7 ' + keyName());
     out.type = 'button';
     out.addEventListener('click', stepOut);
     function pad(side, names) {
@@ -754,14 +770,7 @@ RC.flight = (function () {
     });
     window.addEventListener('keydown', function (e) {
       if (e.repeat || RC.app.getState() !== 'play') return;
-      if (flying) {
-        if (e.code === 'KeyE') stepOut();
-        if (RC.data.inputMap.keys.camera.indexOf(e.code) !== -1) view = view === 'chase' ? 'cockpit' : 'chase';
-      } else if (e.code === 'KeyE' && RC.lanAircraft && RC.lanAircraft.riding !== null) {
-        RC.lanAircraft.leave();
-      } else if (e.code === 'KeyE' && near()) {
-        board();
-      }
+      if (flying && RC.data.inputMap.keys.camera.indexOf(e.code) !== -1) view = view === 'chase' ? 'cockpit' : 'chase';
     });
   }
 
@@ -807,6 +816,7 @@ RC.flight = (function () {
     crafts: function () { return list; },
     pose: pose, edge: edge, warning: warning, hint: hint, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
     kick: kick,
+    reach: reach, stepOut: stepOut,
     active: function () { return !!flying; },
     update: update,
     ambient: ambient, destroy: crash, recover: recover, hurt: hurt,
