@@ -321,10 +321,17 @@ RC.warheadEffects = (function () {
     built.debris.instanceMatrix.needsUpdate = true;
   }
 
+  /* the hour may change while the cloud lasts; never restore its old exposure */
+  function baseExposure() {
+    var current = RC.daycycle && typeof RC.daycycle.exposure === 'function' ?
+      RC.daycycle.exposure() : null;
+    return typeof current === 'number' ? current : live.exposure;
+  }
+
   /* one exposure: up at once, down once */
   function expose(t) {
     var light = Math.exp(-t / 0.55);
-    RC.core.renderer.toneMappingExposure = live.exposure * (1 + 2.2 * light);
+    RC.core.renderer.toneMappingExposure = baseExposure() * (1 + 2.2 * light);
     built.flash.style.opacity = t < 2.5 ? (0.85 * light).toFixed(3) : '0';
   }
 
@@ -361,7 +368,7 @@ RC.warheadEffects = (function () {
 
   function reset() {
     if (!live) return;
-    RC.core.renderer.toneMappingExposure = live.exposure;
+    RC.core.renderer.toneMappingExposure = baseExposure();
     live = null;
     stages = STAGES;
     built.flash.style.opacity = '0';

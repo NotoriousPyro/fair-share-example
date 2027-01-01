@@ -66,6 +66,7 @@ RC.flight = (function () {
     c.grounded = true;
     c.seen = null;
     c.lean = c.nod = c.yawRate = c.driftX = c.driftZ = 0;
+    c.keyYaw = c.slideX = c.slideZ = 0;
     animate(c, 0);
   }
 
@@ -145,7 +146,7 @@ RC.flight = (function () {
       more: any(map.throttleUp) || !!touch.more, less: any(map.throttleDown) || !!touch.less,
       keys: (any(map.steerRight) || touch.right ? 1 : 0) - (any(map.steerLeft) || touch.left ? 1 : 0),
       stick: t && t.stick ? t.stick.x : 0,
-      yaw: (any(map.yawRight) ? 1 : 0) - (any(map.yawLeft) ? 1 : 0),
+      yaw: (any(map.yawRight) || touch.yawR ? 1 : 0) - (any(map.yawLeft) || touch.yawL ? 1 : 0),
       up: !!(k.Space || touch.up), down: !!(k.ShiftLeft || k.ShiftRight || touch.down)
     };
   }
@@ -384,6 +385,8 @@ RC.flight = (function () {
     p.y += vy * dt;
     p.x += c.driftX * dt;
     p.z += c.driftZ * dt;
+    p.x += (c.slideX || 0) * dt;
+    p.z += (c.slideZ || 0) * dt;
     /* on, or against, a car (js/aircraft-contact.js) */
     var on = RC.aircraftContact && RC.aircraftContact.press(c, k, dt);
     if (on && on.crash) return crash(c);
@@ -651,7 +654,8 @@ RC.flight = (function () {
       if (damage && !c.grounded && damage.lift < 1) return 'Rotor damaged · land gently';
       if (c.spin <= 0.9 && c.grounded) return 'Rotor spinning up\u2026';
       if (c.grounded) return t ? 'Hold Up to lift off \u00b7 or step out' : 'Hold Space to lift off \u00b7 ' + keyName() + ' to step out';
-      return (t ? 'Up and Down' : 'Space up \u00b7 Shift down') + ' gently to land \u00b7 let go to hover';
+      return (t ? 'Yaw pads turn · \u25c0 \u25b6 bank · Up and Down to land'
+        : 'Q E yaw · A D bank · W S nose · Space up · Shift down to land') + ' · let go to hover';
     }
     var w = wing(c);
     if (c.mesh.userData.jet && c.grounded && c.speed < 1) {
@@ -734,7 +738,12 @@ RC.flight = (function () {
       ' .fly-pad + .fly-pad { right:106px !important } }' +
       /* only where the touch pads stand under it */
       '@media (max-width:760px) { #fly-read { max-width:92vw; width:max-content } }' +
-      '@media (max-width:760px) and (hover:none), (max-width:760px) and (pointer:coarse) { #fly-read { bottom:182px } }';
+      /* above the three rows of pads; a low screen has room for them in two */
+      '@media (max-width:760px) and (hover:none), (max-width:760px) and (pointer:coarse) { #fly-read { bottom:186px } }' +
+      '@media (max-width:760px) and (max-height:420px) { .fly-pad { grid-template-columns:1fr 1fr 1fr }' +
+      ' .fly-pad button:nth-child(6) { order:1 } .fly-pad button:nth-child(n+3):nth-child(-n+5) { order:2 }' +
+      ' .fly-pad + .fly-pad { grid-auto-flow:column; grid-template-columns:none; grid-template-rows:auto auto } }' +
+      '@media (max-width:760px) and (max-height:420px) and (hover:none), (max-width:760px) and (max-height:420px) and (pointer:coarse) { #fly-read { bottom:128px } }';
     document.head.appendChild(style);
     function el(tag, id, parent, text) {
       var e = document.createElement(tag);
@@ -772,7 +781,8 @@ RC.flight = (function () {
         ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) { b.addEventListener(t, set(false)); });
       });
     }
-    pad('left', [['left', '\u25c0'], ['right', '\u25b6'], ['less', 'Slow'], ['more', 'Power']]);
+    pad('left', [['left', '\u25c0'], ['right', '\u25b6'], ['yawL', 'Yaw \u25c0'], ['yawR', 'Yaw \u25b6'],
+      ['less', 'Slow'], ['more', 'Power']]);
     pad('right', [['up', 'Up'], ['down', 'Down'], ['flaps', 'Flaps']]);
     var flaps = document.getElementById('fly-flaps');
     flaps.addEventListener('click', moveFlaps);

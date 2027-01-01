@@ -1339,6 +1339,7 @@ RC.hud = (function () {
       var homes = RC.homes && RC.homes.list;
       for (var i = 0; homes && i < homes.length; i++) {
         var home = homes[i];
+        if (home.commercial) continue;
         var at = home.shell.worldToLocal(pos.clone());
         var near = home.walls.some(function (wall) {
           var dx = Math.max(wall.x0 - at.x, 0, at.x - wall.x1);
