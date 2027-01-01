@@ -7,8 +7,11 @@
  *   layout(opts)  where everything goes: {covers, inlets}. Pure data.
  *                 opts = {graph, patchHalf(id), laneOffset, marks,
  *                 hash(n)}. A cover is {x, y, z, rot, edge, d, lat};
- *                 an inlet is {x, y, z, edge, d, lat, side}. y is the
- *                 drawn road surface at that point.
+ *                 an inlet is {x, y, z, edge, d, lat, side, grade, fall,
+ *                 low, kerb}. y is the drawn road surface at that point,
+ *                 grade the road's rise per metre towards edge[1] there,
+ *                 fall the {x, z} way water runs along the gutter (null
+ *                 on the level), low true where water collects.
  *   build(opts)   {group, covers, inlets}; the last layout also stays
  *                 in .covers and .inlets for other road work.
  *
@@ -60,6 +63,20 @@ RC.models.streetIronwork = (function () {
       };
     }
 
+    function drain(s, d, side, low) {
+      var kerb = s.cls !== 'country';
+      /* with no kerb to stand against, wholly on the asphalt */
+      var p = point(s, d, side * (s.halfW - GRATE_IN - (kerb ? 0 : 0.2)));
+      if (!clearOfPaint(p.x, p.z, 3) || (kerb && !fullKerb(s, d, side))) return;
+      p.side = side;
+      p.low = low;
+      p.kerb = kerb;
+      p.grade = (P.centerHeight(s, d + 0.5) - P.centerHeight(s, d - 0.5));
+      var way = Math.abs(p.grade) < 0.002 ? 0 : p.grade > 0 ? -1 : 1;
+      p.fall = way ? { x: s.ux * way, z: s.uz * way } : null;
+      inlets.push(p);
+    }
+
     for (var ei = 0; ei < graph.edges.length; ei++) {
       var e = graph.edges[ei];
       if (e.class !== 'street' && e.class !== 'arterial') continue;
@@ -67,6 +84,9 @@ RC.models.streetIronwork = (function () {
       if (!s) continue;
       var from = opts.patchHalf(e.a), to = s.len - opts.patchHalf(e.b);
       if (to - from < 14) continue;
+      /* a hump sheds its water to both its feet */
+      var feet = s.bumpA > 0 ? [Math.max(from + 2, s.flat + 1.5),
+        Math.min(to - 2, s.len - s.flat - 1.5)] : [];
 
       for (var d = from + 8 + hash(ei * 3 + 1) * 16; d < to - 8;
         d += 24 + hash(ei * 13 + Math.floor((d - from) * 3)) * 22) {
@@ -78,15 +98,21 @@ RC.models.streetIronwork = (function () {
       }
 
       for (var side = -1; side <= 1; side += 2) {
+        feet.forEach(function (foot) { drain(s, foot, side, true); });
         for (var g = from + 4 + hash(ei * 17 + side) * 5; g < to - 3;
           g += 26 + hash(ei * 19 + side + Math.floor(g)) * 10) {
-          var p = point(s, g, side * (s.halfW - GRATE_IN));
-          if (!clearOfPaint(p.x, p.z, 3) || !fullKerb(s, g, side)) continue;
-          p.side = side;
-          inlets.push(p);
+          if (feet.some(function (f) { return Math.abs(f - g) < 8; })) continue;
+          drain(s, g, side, false);
         }
       }
     }
+    /* the dips out of town: a pair of gullies at the bottom of each */
+    graph.edges.forEach(function (e) {
+      var s = e.class === 'country' && P.segmentFor(e.a, e.b);
+      if (!s || s.bumpA >= 0) return;
+      for (var side = -1; side <= 1; side += 2) drain(s, s.len / 2, side, true);
+    });
+
     return { covers: covers, inlets: inlets };
   }
 
@@ -267,6 +293,7 @@ RC.models.streetIronwork = (function () {
           M.surfaceY(s, d, lat) + GRATE_LIFT,
           s.az + s.uz * d + s.nz * lat, 0.5 + u / 2, v / 2];
       }, false);
+      if (!p.kerb) return;
       /* the opening in the kerb face, turned to the carriageway */
       var face = p.side * (s.halfW - 0.004);
       sheet(drains, 4, 1, function (u, v) {
@@ -279,6 +306,8 @@ RC.models.streetIronwork = (function () {
 
     var group = new THREE.Group();
     group.name = 'street-ironwork';
+    /* already at the road's height: RC.roadMesh.drape must leave it be */
+    group.userData.profileShaped = true;
     group.add(mesh(covers, 'manholes'), mesh(drains, 'manholes-drains'));
     api.covers = found.covers;
     api.inlets = found.inlets;
