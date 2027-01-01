@@ -23,6 +23,7 @@ test('empty street frontage is filled the same way every time, off the roads and
   const { RC, before } = load(true);
   const parcels = RC.cityLots.parcels, built = parcels.filter(p => p.built);
   const old = JSON.parse(before);
+  const corners = new Set(RC.data.placements.filter(p => p.corner).map(p => p.x + ',' + p.z));
 
   assert.ok(built.length > 60);
   assert.strictEqual(JSON.stringify(load(true).RC.cityLots.parcels), JSON.stringify(parcels));
@@ -37,7 +38,18 @@ test('empty street frontage is filled the same way every time, off the roads and
       assert.ok(b.x1 <= line - clear || b.x0 >= line + clear, `${p.id} reaches the street x=${line}`);
       assert.ok(b.z1 <= line - clear || b.z0 >= line + clear, `${p.id} reaches the street z=${line}`);
     }
-    for (const q of parcels) if (q !== p) assert.ok(!overlap(b, q.bounds), `${p.id} overlaps ${q.id}`);
+    for (const q of parcels) {
+      if (q === p) continue;
+      /* a corner business may take a strip of a standing house's garden,
+         never its walls or its path */
+      if (corners.has(p.id) && !q.built) {
+        for (const key of ['footprint', 'path']) {
+          const a = q.toWorld(q[key].x0, q[key].z0), c = q.toWorld(q[key].x1, q[key].z1);
+          const r = { x0: Math.min(a.x, c.x), x1: Math.max(a.x, c.x), z0: Math.min(a.z, c.z), z1: Math.max(a.z, c.z) };
+          assert.ok(!overlap(b, r), `${p.id} stands on ${q.id}`);
+        }
+      } else assert.ok(!overlap(b, q.bounds), `${p.id} overlaps ${q.id}`);
+    }
     for (const key of ['path', 'side', 'drive', 'yard', 'pool']) {
       if (p[key]) assert.ok(!overlap(p[key], p.footprint), `${p.id}: ${key} is under the building`);
     }
@@ -52,7 +64,7 @@ test('empty street frontage is filled the same way every time, off the roads and
       assert.ok(!(m.x > b.x0 && m.x < b.x1 && m.z > b.z0 && m.z < b.z1), `${p.id} covers a marked spot`);
     }
   }
-  assert.ok(built.some(p => p.district === 'centre' && p.kind === 'shop'));
+  assert.ok(built.some(p => p.district === 'centre' && p.kind === 'frontage'));
   assert.ok(built.some(p => p.district === 'outer' && p.pool));
 });
 
