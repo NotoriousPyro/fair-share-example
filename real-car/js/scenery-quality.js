@@ -12,10 +12,49 @@ RC.sceneryQuality = (function () {
   var range = null, items = [], hidden = [], changed = [];
   var MARGIN = 12;     /* m either side of a limit, so nothing flickers there */
 
+  /* Where trees gain and lose their detail (js/world/streaming.js): on full
+     graphics too, where the stand-ins are trees to look at. */
+  function streamReach() {
+    if (!RC.streaming) return;
+    var near = range ? range.decoration : 180;
+    RC.streaming.reach(near, near + 40, RC.core && RC.core.weak ? 8 : 24);
+    RC.streaming.refresh();
+    if (RC.distantScenery.detailed) RC.distantScenery.detailed(!range);
+  }
+
   RC.graphicsQuality.onChange(function (quality) {
     range = ranges[quality.scenery];
     if (!range) items.forEach(function (item) { stand(item, false); });
+    streamReach();
   });
+
+  function stream(node) {
+    var stand_ = RC.distantScenery.add(node, true);
+    RC.streaming.add({
+      get x() { return node.position.x; },
+      get z() { return node.position.z; },
+      build: function () { return RC.models.trees.detail(node); },
+      attach: function (levels) {
+        levels.forEach(function (l, i) {
+          var at = range && i ? Math.min(i === 1 ? 60 : 150, i === 1 ? range.mid : range.far) : l.distance;
+          node.addLevel(l.object, at);
+          if (RC.snowCover) l.object.traverse(function (o) { if (o.isMesh) RC.snowCover.patch(o.material); });
+        });
+        /* this frame's matrices are already done */
+        node.updateMatrixWorld(true);
+      },
+      detach: function () {
+        node.levels.forEach(function (l) { node.remove(l.object); });
+        node.levels.length = 0;
+      },
+      dispose: function (levels) {
+        levels.forEach(function (l) {
+          l.object.geometry.dispose();   /* the material is all trees' */
+        });
+      },
+      far: function (shown) { RC.distantScenery.show(stand_, shown); }
+    });
+  }
 
   /* the silhouette of distant-scenery.js, for buildings and trees */
   function stand(item, yes) {
@@ -25,6 +64,7 @@ RC.sceneryQuality = (function () {
   }
 
   function add(obj, decoration) {
+    if (obj.userData.detail && RC.streaming && RC.distantScenery) return stream(obj);
     var levels = obj.isLOD && obj.levels;
     var size = obj.userData.size;
     var tree = /tree/.test(obj.name);
@@ -40,6 +80,8 @@ RC.sceneryQuality = (function () {
   }
 
   function before(camera) {
+    /* the player's camera alone says what is near: others would tug at it */
+    if (RC.streaming && RC.camera && camera === RC.camera.camera) RC.streaming.update(camera);
     if (!range) return;
     var p = camera.position, zoom = Math.max(1, camera.zoom || 1);
     for (var i = 0; i < items.length; i++) {
