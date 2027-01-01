@@ -43,7 +43,7 @@ function game() {
     };
     const window = {};
     window.RC = {
-      lan, armyBunker: { get guards() { return guards; } }, models: { armyBunker: { SITE: { x: 0, z: 0 } } },
+      lan, armyBunker: { get guards() { return guards; }, relieve() { guards = [0, 1].map(guard); } }, models: { armyBunker: { SITE: { x: 0, z: 0 } } },
       player: { state: { pos: { x: 0, z: 0 } } }, lanPopulation: { watchers: () => [] },
       pedestrians: { actor: root => actors.get(root) },
       weapons: { knock: root => { root.userData.shotDown = true; root.userData.onShot({ x: 1, z: 0 }); } }
@@ -54,6 +54,8 @@ function game() {
       on,
       arrive() { guards = [0, 1].map(guard); this.tick(); },
       tick() { window.RC.lanFalls.update(0.1); },
+      /* a new game: fresh guards, as armyBunker.reset() makes them */
+      newRound() { window.RC.armyBunker.relieve(); window.RC.lanFalls.reset(); this.tick(); },
       get guards() { return guards; },
       shoot(n) {
         window.RC.weapons.knock(guards[n].m.root);
@@ -86,4 +88,21 @@ test('either side\'s hit fells the same guard on the other, and late joiners fin
   late.arrive();
   assert.ok(late.guards[1].m.root.userData.shotDown);
   assert.deepStrictEqual(late.guards[1].hips.position.toArray(), [0.5, 0.1, 0.2]);
+});
+
+test('the host\'s new round stands the guards up on both screens; a guest\'s own does not', () => {
+  const seat = game(), host = seat(1), guest = seat(2);
+  host.arrive();
+  guest.arrive();
+  host.shoot(0);
+  host.settle(0);
+  guest.tick();
+
+  guest.newRound();
+  assert.ok(guest.guards[0].m.root.userData.shotDown, 'still down for the others, so for him');
+
+  host.newRound();
+  guest.tick();
+  assert.ok(!host.guards[0].m.root.userData.shotDown);
+  assert.ok(!guest.guards[0].m.root.userData.shotDown);
 });

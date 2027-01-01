@@ -2,9 +2,9 @@
  * bunker guards of their own screen, so whoever sees one knocked down says
  * so: the blow first, which the others play on their own guard, then how he
  * came to lie. The host keeps both for those who come later, until nobody
- * is left near the bunker.
+ * is left near the bunker, or starts a new game.
  *
- * RC.lanFalls = { init(), update(dt) }
+ * RC.lanFalls = { init(), update(dt), reset() }
  *
  * A fall is [guard, kind, ...]: kind 0 the blow (place in cm, heading and
  * way in thousandths, speed, height and lift in cm), 1 a piece of the pose
@@ -126,13 +126,20 @@ RC.lanFalls = (function () {
     });
   }
 
+  function forget() {
+    Object.keys(falls).forEach(function (n) { tell([Number(n), 2]); });
+    falls = {};
+    parts = {};
+  }
+
+  /* a new game (armyBunker.reset): the host's stands them up for everybody */
+  function reset() {
+    if (RC.lan && RC.lan.id && host()) forget();
+  }
+
   function update(dt) {
     if (!RC.lan.id) return;
-    if (host() && Object.keys(falls).length && nobodyNear()) {
-      Object.keys(falls).forEach(function (n) { tell([Number(n), 2]); });
-      falls = {};
-      parts = {};
-    }
+    if (host() && Object.keys(falls).length && nobodyNear()) forget();
     RC.armyBunker.guards.forEach(function (g) {
       if (!g.fallWatched) watch(g);
       var f = falls[g.n];
@@ -165,7 +172,13 @@ RC.lanFalls = (function () {
   function heard(d, from) {
     var n = d[0];
     if (d[1] === 2) {
-      if (!host()) { delete falls[n]; delete parts[n]; }
+      if (host()) return;
+      delete falls[n];
+      delete parts[n];
+      /* one lying here gets up: the guards are posted afresh */
+      if (RC.armyBunker.guards.some(function (g) { return g.n === n && g.m.root.userData.shotDown; })) {
+        RC.armyBunker.relieve();
+      }
       return;
     }
     if (d[1] === 0) {
@@ -211,5 +224,5 @@ RC.lanFalls = (function () {
     lan.on('welcome', function () { falls = {}; parts = {}; });
   }
 
-  return { init: init, update: update };
+  return { init: init, update: update, reset: reset };
 })();

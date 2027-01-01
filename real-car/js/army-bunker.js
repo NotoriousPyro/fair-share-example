@@ -478,6 +478,7 @@ RC.armyBunker = (function () {
     hits = 0;
     cursor = RC.crewThreats ? RC.crewThreats.latest : 0;
     if (hintEl) hintEl.style.display = 'none';
+    if (RC.lanFalls) RC.lanFalls.reset();
   }
 
   /* on the maps from the day he has found it; the road is where the track begins */
@@ -507,7 +508,8 @@ RC.armyBunker = (function () {
     get found() { return !!saved().bunkerFound; },
     get alarm() { return alarm; },
     get hits() { return hits; },
-    get guards() { return guards; }
+    get guards() { return guards; },
+    relieve: dismiss
   };
   return api;
 })();
