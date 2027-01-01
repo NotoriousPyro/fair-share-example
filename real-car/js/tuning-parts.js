@@ -152,15 +152,21 @@ RC.tuningParts = (function () {
     return null;
   }
 
-  /* The id of the car he drives, or of his own while on foot; null for a
-     car that is not his. */
+  var lastMine = 'own';
+
+  /* The id of the car he drives, null for one that is not his. On foot
+     it is the car of his he drove last: the one he has just stepped out
+     of at the garage. */
   function current() {
     var ps = RC.player && RC.player.state;
-    var car = ps && ps.mode === 'driving' && ps.car;
-    if (!car || car.kind === 'own') return 'own';
-    var e = car.entry;
-    if (e && e.edgeId === 'dealership' && e.owned) return String(e.t);
-    return null;
+    if (!ps || ps.mode !== 'driving' || !ps.car) {
+      return lastMine === 'own' || carOf(lastMine) ? lastMine : 'own';
+    }
+    var car = ps.car, e = car.entry;
+    var id = car.kind === 'own' ? 'own' :
+      e && e.edgeId === 'dealership' && e.owned ? String(e.t) : null;
+    if (id) lastMine = id;
+    return id;
   }
 
   /* ---- reading ---- */

@@ -66,3 +66,18 @@ test('old upgrade tiers become parts once, free, keeping plate and damage', () =
   const g = RC.save.load().garage;
   assert.deepStrictEqual([g.damage, g.plate, g.engine, g.handling], [40, 'KID 1', 0, 0]);
 });
+
+test('out of the car, the garage still serves the car he stepped out of', () => {
+  const RC = game({});
+  RC.save.saveOwnedCar(car);
+  const state = { mode: 'driving', car: { kind: 'parked',
+    entry: { edgeId: 'dealership', t: '7', owned: true } } };
+  RC.player = { state };
+  assert.strictEqual(RC.tuningParts.current(), '7');
+  Object.assign(state, { mode: 'foot', car: null });
+  assert.strictEqual(RC.tuningParts.current(), '7');
+  Object.assign(state, { mode: 'driving', car: { kind: 'traffic' } });
+  assert.strictEqual(RC.tuningParts.current(), null);
+  Object.assign(state, { mode: 'foot', car: null });
+  assert.strictEqual(RC.tuningParts.current(), '7');
+});
