@@ -433,7 +433,10 @@ RC.gardenBoundaries = (function () {
     });
     if (down && !prev && leaf && !taken) toggle(leaf);
     prev = down;
-    var phone = RC.player && RC.player.touch && RC.player.touch();
+    /* a touch screen played with the keyboard shows no buttons (keys-play) */
+    var phone = RC.player && RC.player.touch && RC.player.touch() &&
+      !(typeof document !== 'undefined' && document.body &&
+        document.body.classList.contains('keys-play'));
     show(leaf && !taken && !phone ? code.replace('Key', '') + ' · ' + (leaf.want ? 'Close' : 'Open') + ' gate' : '');
 
     leaves.forEach(function (l) {

@@ -88,3 +88,21 @@ test('a gate opens and shuts, a piece breaks only when hit hard, and both come b
   B.clear();
   assert.strictEqual(solids.filter(s => s.gone()).length, 0);
 });
+
+test('a touch screen played with the keyboard is told the key, as it has no button', () => {
+  const { RC, context } = load();
+  const B = RC.gardenBoundaries, classes = new Set(), made = [];
+  B.build(vm.runInContext('new THREE.Group()', context));
+  context.document = {
+    body: { appendChild: e => made.push(e), classList: { contains: c => classes.has(c) } },
+    createElement: () => ({ style: {}, textContent: '' })
+  };
+  const gate = B.layout.gates[0];
+  RC.player = { state: { mode: 'foot', pos: { x: gate.x + gate.dx * 0.8 + 0.8 * gate.inZ, z: gate.z + gate.dz * 0.8 - 0.8 * gate.inX } }, touch: () => true };
+  RC.data.inputMap = { keys: { interact: ['KeyE'] } };
+  B.update(0.02);
+  assert.strictEqual(made.length, 0, 'fingers have the button');
+  classes.add('keys-play');
+  B.update(0.02);
+  assert.strictEqual(made[0].textContent, 'E · Open gate');
+});
