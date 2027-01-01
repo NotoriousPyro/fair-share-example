@@ -11,7 +11,7 @@ RC.lanTanks = (function () {
   var PERIOD = 0.1, MOST = 200;       /* s between poses; hits remembered per tank */
   var others = {};                    /* by seat: { tank, pose, at } */
   var hits = {};                      /* by seat: host: what it told; else not yet shown */
-  var shells = [], elapsed = 0, had = false, passing = false;
+  var shells = [], elapsed = 0, had = null, passing = false;
 
   function lan() { return RC.lan; }
   function host() { return lan().role === 'host'; }
@@ -74,6 +74,17 @@ RC.lanTanks = (function () {
     passing = true;
     strike(tank, d, 1);
     passing = false;
+  }
+
+  /* what seat's tank had suffered before they took it */
+  function carried(d, seat) {
+    var o = others[seat];
+    if (!o) return;
+    passing = true;
+    strike(o.tank, d, 0);
+    passing = false;
+    (hits[seat] || (hits[seat] = [])).push(d);
+    lan().peers.forEach(function (id) { if (id !== seat) lan().send('armour', [seat].concat(d), id); });
   }
 
   /* ---- the others' tanks ---- */
@@ -156,12 +167,20 @@ RC.lanTanks = (function () {
     elapsed += dt;
     if (elapsed < PERIOD) return;
     elapsed = 0;
-    if (mine) lan().send('tank', pose());
-    else if (had) {
+    /* out of it, or into another: the old one is gone for the others */
+    if (had && had !== mine) {
       delete hits[lan().id];
       lan().send('tankgone', 1);
     }
-    had = !!mine;
+    if (mine) {
+      lan().send('tank', pose());
+      if (had !== mine) (mine.hits || []).slice().forEach(function (d) {
+        if (!host()) return lan().send('carried', d, 1);
+        (hits[1] || (hits[1] = [])).push(d);
+        lan().send('armour', [1].concat(d));
+      });
+    }
+    had = mine;
   }
 
   function clear() {
@@ -169,7 +188,7 @@ RC.lanTanks = (function () {
     shells.forEach(function (s) { s.remove(); });
     shells = [];
     hits = {};
-    had = false;
+    had = null;
   }
 
   function tanks() { return Object.keys(others).map(function (seat) { return others[seat].tank; }); }
@@ -181,6 +200,8 @@ RC.lanTanks = (function () {
     net.define('tankfire', { relay: true, valid: function (d) { return whole(d, 6) ? d : null; } });
     net.define('hurt', { valid: function (d) { return whole(d, 7) && d[0] > 0 && d[0] <= 10000 ? d : null; } });
     net.define('armour', { valid: function (d) { return whole(d, 8) ? d : null; } });
+    net.define('carried', { valid: function (d) { return whole(d, 7) && d[0] > 0 && d[0] <= 10000 ? d : null; } });
+    net.on('carried', function (d, from) { if (host()) carried(d, from); });
     net.on('tank', show);
     net.on('tankgone', function (d, from) { drop(from); });
     net.on('tankfire', loosed);

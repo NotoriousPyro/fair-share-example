@@ -33,6 +33,7 @@ function game(id) {
   Object.assign(RC, {
     lan: { id, role: id === 1 ? 'host' : 'guest', define: (t, s) => { g.types[t] = s; },
       on: (t, fn) => { on[t] = fn; },
+      get peers() { return Object.keys(games).map(Number).filter(seat => seat !== id); },
       send: (type, d, to) => Object.keys(games).map(Number)
         .filter(seat => seat !== id && (!to || to === seat) && (id === 1 || seat === 1))
         .forEach(seat => deliver(seat, type, d, id)) },
@@ -68,4 +69,19 @@ test('a guest\'s tank is seen, and its armour is the host\'s to hurt', () => {
   guest.RC.tankDrive.tank = null;
   guest.RC.lanTanks.update(0.2);
   assert.strictEqual(host.RC.lanTanks.tanks().length, 0);
+});
+
+test('a second tank is shown with its own damage, also what it had before', () => {
+  Object.keys(games).forEach(seat => delete games[seat]);
+  const host = game(1), guest = game(2), other = game(3);
+  guest.RC.tankDrive.tank = tank();
+  guest.RC.lanTanks.update(0.2);
+  guest.RC.tankDrive.tank.group.userData.plate(40, new THREE.Vector3(), true);
+  const next = tank();
+  next.health = 80;
+  next.hits = [[200, 0, 100, 200, 0, 100, 200]];
+  guest.RC.tankDrive.tank = next;
+  guest.RC.lanTanks.update(0.2);
+  assert.deepStrictEqual([host, other].map(g => g.RC.lanTanks.tanks()[0].health), [80, 80]);
+  assert.strictEqual(next.health, 80, 'not counted again for its owner');
 });
