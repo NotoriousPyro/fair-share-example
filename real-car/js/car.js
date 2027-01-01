@@ -611,11 +611,16 @@ RC.car = (function () {
      hit where strips overlap, without allocating a hit list per wheel. */
   function groundHeight(x, z) {
     if (!kerbGrid) buildKerbGrid();
-    if (!kerbGrid) return 0;
+    /* the shaped road surface is the base height: crests and camber
+       from the shared profile, so wheels never sink under a crest and
+       the collision surface matches the drawn mesh */
+    var height = (RC.roadProfile && RC.roadProfile.ready) ?
+      RC.roadProfile.heightAt(x, z) : 0;
+    if (!kerbGrid) return height;
     groundRay.ray.origin.set(x, 20, z);
     rampHits.length = 0;
     groundRay.intersectObjects(kerbRamps, false, rampHits);
-    var height = rampHits.length ? rampHits[0].point.y : 0;
+    if (rampHits.length && rampHits[0].point.y > height) height = rampHits[0].point.y;
     groundRidge = false;
     var column = kerbGrid[Math.floor(x / KERB_CELL)];
     var faces = column && column[Math.floor(z / KERB_CELL)];
@@ -627,7 +632,8 @@ RC.car = (function () {
       }
     }
     var floor = RC.vehicleBreach && RC.vehicleBreach.floorAt(x, z);
-    if (floor > height) height = floor;
+    /* null where nothing is broken into: a dip lies below that "0" */
+    if (floor !== null && floor !== undefined && floor > height) height = floor;
     /* hill ridges live in their own grid so the shadow can tell them
        from road and kerb (which keep the flat shadow) */
     var rcolumn = ridgeGrid && ridgeGrid[Math.floor(x / KERB_CELL)];
@@ -920,6 +926,11 @@ RC.car = (function () {
         add({ x: b.x, z: b.z, cos: b.cos, sin: b.sin, hx: b.hx, hz: b.hz,
           minY: b.minY, maxY: b.maxY, aircraft: mesh, key: b });
       });
+    });
+    /* fallen slabs too high to drive over, wherever they came down */
+    if (RC.structuralDebris) RC.structuralDebris.near(x0, z0, reach).forEach(function (q) {
+      add({ x: (q.x0 + q.x1) / 2, z: (q.z0 + q.z1) / 2, cos: 1, sin: 0,
+        hx: (q.x1 - q.x0) / 2, hz: (q.z1 - q.z0) / 2, key: q });
     });
     if (signalPosts) {
       var at = signalPosts.instanceMatrix.array;
@@ -3747,10 +3758,9 @@ RC.car = (function () {
         return e ? e.state : 'ok';
       }
     },
-    /* The exposed seat follows the sprung body, including pitch and roll. */
+    /* The seated driver follows the sprung body through glass or an open door. */
     exposedCabin: function () {
-      return panels && exterior.visible && root.visible &&
-        (!panels.doorLeft.pivot.visible || !panels.doorRight.pivot.visible) ? exterior : null;
+      return panels && exterior.visible && root.visible ? exterior : null;
     },
     setCockpitView: setCockpitView,
     /* a walker run down: the felt half of the hit (pedestrians.js) */

@@ -124,6 +124,13 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
   pointer-events: none;
   white-space: nowrap;
 }
+
+.shop-msg.notice {
+  white-space: normal;
+  width: max-content;
+  max-width: min(420px, 68%);
+  text-align: center;
+}
 .dealership-msg { z-index: 11; }
 .bag-msg { top: 62px; z-index: 11; max-width: 92vw; width: max-content; padding: 5px 12px; text-align: center; }
 .burglary-msg { top: 70%; z-index: 11; white-space: pre; text-align: center; line-height: 1.4; }
@@ -312,6 +319,14 @@ button:focus-visible { outline: 3px solid #62d9ff; outline-offset: 2px; }
 }
 .controls-overlay { z-index: 30; }
 .lan-overlay { z-index: 45; }
+.lan-players { list-style: none; margin: 0; padding: 0; text-align: left; display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 2px 14px; }
+.lan-players li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px;
+  background: rgba(151, 176, 194, 0.1); border-radius: 6px; overflow-wrap: anywhere; }
+.lan-players small { opacity: 0.7; white-space: nowrap; }
+.lan-players-held { position: fixed; inset: 0; z-index: 35; display: flex; align-items: center;
+  justify-content: center; pointer-events: none; }
+.lan-players-held .menu-box { width: min(680px, 86vw); max-height: 76vh; overflow-y: auto; }
 .lan-overlay .menu-box { overflow-y: auto; }
 .lan-overlay .menu-box > * { flex-shrink: 0; }
 .lan-code { width: 100%; resize: none; font: 11px monospace; word-break: break-all; padding: 6px;
@@ -923,7 +938,8 @@ body.inside-home .hud > .shop-msg { top: 25%; }
   #trip-map { grid-row: 2; }
   #trip > header button { padding: 0 8px; }
 }
-#trip > header strong { min-width: 0; overflow-wrap: anywhere; }
+#trip > header { flex-wrap: wrap; justify-content: flex-end; }
+#trip > header strong { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
 #trip > header button { flex: none; }
 
 /* On foot the weapon selector sits beside the cash and ammo readout. */

@@ -547,6 +547,7 @@ RC.app = (function () {
     if (RC.emergency && typeof RC.emergency.reset === 'function') RC.emergency.reset();
     RC.missions.startRound();
     RC.satnav.stop();
+    RC.missionGuide.reset();
     RC.jobs.end('reset');
     RC.camera.setMode(save.cameraMode);
     RC.camera.snap(RC.car.state);
@@ -628,6 +629,7 @@ RC.app = (function () {
   function update(dt) {
     RC.lanWorld.update(dt);
     if (RC.precipitation) RC.precipitation.update(dt, state === 'play');
+    if (RC.snowCover) RC.snowCover.update(dt);
     if (state === 'play' && RC.models.outerSuburb) RC.models.outerSuburb.flatten(RC.car.state);
     /* in a LAN game the others play on past this one's menu, death or card */
     if (state !== 'play' && RC.lan && RC.lan.id) RC.warhead.tick(dt);
@@ -637,6 +639,11 @@ RC.app = (function () {
     } else {
       RC.flight.quiet();
       RC.airPursuit.quiet();
+    }
+    /* a jet wreck keeps settling through the death camera and after */
+    if (state === 'play' || state === 'dead') {
+      if (RC.jetWreck) RC.jetWreck.update(dt);
+      if (RC.models && RC.models.jetWreck) RC.models.jetWreck.update(dt);
     }
     /* the weapons, which keep its line up to date, stand still then */
     if (state !== 'play' || RC.flight.active()) RC.launcherGuide.hide();
@@ -658,6 +665,7 @@ RC.app = (function () {
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
+      RC.missionGuide.update();
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.car.state);
@@ -732,6 +740,7 @@ RC.app = (function () {
       RC.gangConflicts.update(dt);
       /* after everybody has taken their step: a lean, and the bleeding */
       RC.npcWounds.update(dt);
+      RC.missionGuide.update();
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.tankDrive.dials(RC.lanAircraft.dials(RC.lanVehicles.dials(RC.car.state))));
@@ -801,6 +810,8 @@ RC.app = (function () {
       if (RC.blast) RC.blast.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      /* the floors a plane has just broken into */
+      if (RC.hospitalFloors) RC.hospitalFloors.update(RC.core.scene, RC.player.state, dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
     } else if (state === 'passed' || state === 'busted') {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });

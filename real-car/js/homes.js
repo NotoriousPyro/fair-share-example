@@ -158,7 +158,7 @@ RC.homes = (function () {
         var inside = home.inside = step.value;
         inside.visible = false;
         inside.traverse(behindWalls);
-        showValuables(home);
+        showValuables(home, 0);
         inside.position.copy(home.shell.position);
         inside.rotation.copy(home.shell.rotation);
         home.shell.parent.add(inside);
@@ -207,9 +207,26 @@ RC.homes = (function () {
     return Math.hypot(x - hx - ux * t, z - hz - uz * t);
   }
 
-  function showValuables(home) {
-    var gone = RC.loot ? RC.loot.taken(home.id) : [];
-    home.inside.userData.valuables.forEach(function (v, i) { v.object.visible = gone.indexOf(i) < 0; });
+  /* hides what has been taken from floor k (0 the ground floor) */
+  function showValuables(home, k) {
+    var floor = k ? home.upper[k] : home.inside;
+    var gone = RC.loot ? RC.loot.taken(k ? RC.upperLoot.key(home.id, k) : home.id) : [];
+    floor.userData.valuables.forEach(function (v, i) {
+      v.object.visible = gone.indexOf(i) < 0;
+    });
+  }
+
+  function looted() {
+    list.forEach(function (h) {
+      if (h.inside) showValuables(h, 0);
+      if (h.upper) h.upper.forEach(function (floor, k) { if (floor) showValuables(h, k); });
+    });
+  }
+
+  /* the floor he stands on, 0 the ground floor; null on the stairs */
+  function level() {
+    if (!active || active !== walking) return 0;
+    return flight >= 0 ? null : storey;
   }
 
   function toggle(home) {
@@ -471,6 +488,7 @@ RC.homes = (function () {
       home.inside.add(made);
       made.updateMatrixWorld(true);
       home.upper.push(made);
+      showValuables(home, home.upper.length - 1);
       if (RC.lanMotion) RC.lanMotion.restore(home, home.upper.length - 1, made);
       if (!on) break;
     }
@@ -900,7 +918,7 @@ RC.homes = (function () {
     open: function (shell) { return list.some(function (h) { return h.shell === shell && !shut(h); }); },
     remoteStep: remoteStep, aside: aside,
     add: add, list: list, action: action, move: move, press: press, clearHead: clearHead, narrow: narrow, floorAt: floorAt,
-    data: data, height: height, ceiling: ceiling, stairView: stairView, stairAt: stairAt,
+    data: data, level: level, looted: looted, height: height, ceiling: ceiling, stairView: stairView, stairAt: stairAt,
     upstairs: function () { return !!active && upstairs(active); },
     cameraRoom: cameraRoom, depth: depth, threshold: threshold, fromFront: fromFront, update: update, clear: clear,
     get active() { return active; }

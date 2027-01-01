@@ -7,22 +7,26 @@ const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
 
 test('the tent goes up only at a fallen hospital, clear of the rubble, and comes down again', () => {
-  let down = false, boxes = [];
+  let down = false, boxes = [], front = true;
   const scene = new THREE.Group(), world = new THREE.Group(), building = new THREE.Group();
   world.name = 'world';
   building.name = 'hospital';
   building.position.set(-250, 0, -355);
+  building.userData.size = { x: 60, z: 50 };
   world.add(building);
   scene.add(world);
   const solids = new Set();
   let standing = [];          /* vehicles about the forecourt */
-  const RC = { core: { scene }, buildingDamage: { fallen: () => down, footprint: () => boxes },
+  const RC = { core: { scene }, buildingDamage: { fallen: () => down, footprint: () => boxes, fallenAt: () => down && front },
     car: { groundHeight: () => 0, state: { pos: { x: 0, z: 0 } }, solidsNear: () => standing,
       addDynamicStatic: m => solids.add(m), removeDynamicStatic: m => solids.delete(m) } };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/models/triage-tent.js', 'utf8'), { RC, THREE });
   const door = { x: -250, z: -330 }, tent = RC.triageTent;
   assert.strictEqual(tent.update(door), null);
   down = true;
+  front = false;                /* a wing is down, reception is not */
+  assert.strictEqual(tent.update(door), null);
+  front = true;
   const first = tent.update(door);
   assert.deepStrictEqual([first.x, first.z, solids.size], [-258, -316, 1]);
   /* a slab lands on that spot */

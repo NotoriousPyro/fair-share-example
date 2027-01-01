@@ -548,6 +548,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Get in / out', 'Enter / Exit button. Moving: tap Exit to jump out, hold it to stop and step out'));
     phoneSection.appendChild(controlRow('Camera', 'Camera button'));
     phoneSection.appendChild(controlRow('Look around', 'Drag the road view'));
+    phoneSection.appendChild(controlRow('Players', 'Pause, then Multiplayer, then Players, in a shared game'));
     phoneSection.appendChild(controlRow('Pause', 'Pause button'));
     phoneSection.appendChild(controlRow('Weapon', 'Tap the weapon button on foot to switch, hold it for the wheel. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold Fire for the SMG'));
     phoneSection.appendChild(controlRow('Crouch', 'Tap to toggle. Aim to peek over cover'));
@@ -571,6 +572,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Get in / out', 'F. Moving: tap to jump out, hold to stop and step out'));
     computerSection.appendChild(controlRow('Camera', 'Z in a vehicle'));
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
+    computerSection.appendChild(controlRow('Players', 'Hold Tab, in a shared game'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Crouch', 'C on foot · aim to peek over cover'));
     computerSection.appendChild(controlRow('Weapon', '1 Fists · 2 Pistol · 3 Launcher · 4 Grenade · 5 TNT · 6 Shotgun · 7 SMG · 8 Rifle on foot. Walk onto a weapon to take it: launcher, grenades and TNT by the road where you start (orange mark on the map), shotgun by the corner shop, SMG by the park, scoped rifle by the blue house. Hold fire for the SMG; aim the rifle to use its scope'));
@@ -1804,15 +1806,16 @@ RC.hud = (function () {
     return wallet + '|' + (a ? a.mag + ',' + a.reserve + ',' + (a.reloading ? 1 : 0) : '');
   }
 
-  function flashShopMsg(text) {
+  function flashShopMsg(text, ms) {
     if (!shopMsgEl) return;
     shopMsgEl.textContent = text;
+    shopMsgEl.classList.toggle('notice', !!ms);     /* a long one wraps */
     shopMsgEl.style.display = '';
     if (shopMsgTimer) clearTimeout(shopMsgTimer);
     shopMsgTimer = setTimeout(function () {
       if (shopMsgEl) shopMsgEl.style.display = 'none';
       shopMsgTimer = null;
-    }, 1600);
+    }, ms || 1600);
   }
 
   function updateActionButtons(carState) {
@@ -1972,7 +1975,7 @@ RC.hud = (function () {
     update: update,
     setStars: setStars,
     setObjective: setObjective,
-    flash: flashShopMsg,   /* a short message in the middle of the screen */
+    flash: flashShopMsg,   /* a message in the middle of the screen, short unless ms says */
     show: show,
     setMuted: setMuted,
     togglePause: togglePause,
