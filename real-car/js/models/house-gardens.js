@@ -3,8 +3,9 @@
  * hedges by the street; behind the house some of a patio with table and
  * chairs, vegetable beds, a shed, a tree, a washing line, and open lawn.
  *
- * RC.models.houseGardens = { plan(parcels, keep), build(parcels, keep) }
+ * RC.models.houseGardens = { plan(parcels, keep), build(parcels, keep, fences) }
  *   keep   spots { x0, x1, z0, z1 } in the world that stay clear
+ *   fences boxes of what already borders a plot: no hedge is set in one
  *   plan   -> [{ id, district, upkeep, items: [{ kind, x, z, w, d, turn }] }]
  *          in the world's x and z; the same plots give the same gardens
  *   build  -> [Group], one to a piece of town. userData.solids holds the
@@ -39,7 +40,7 @@ RC.models.houseGardens = (function () {
 
   /* ---- what goes where ---- */
 
-  function garden(lot, taken) {
+  function garden(lot, taken, fences) {
     var r = random(seedOf(lot.id));
     var centre = lot.district === 'centre';
     var upkeep = centre ? (r() < 0.75 ? 'neat' : 'plain') : ['neat', 'plain', 'plain', 'wild'][Math.floor(r() * 4)];
@@ -53,6 +54,7 @@ RC.models.houseGardens = (function () {
       var local = { x0: x - w / 2, x1: x + w / 2, z0: z - d / 2, z1: z + d / 2 };
       var reserved = [lot.path, lot.drive, lot.pool].some(function (k) { return k && overlap(local, k); });
       if (reserved || taken.some(function (k) { return overlap(box, k); }) ||
+          kind === 'hedge' && fences.some(function (k) { return overlap(box, k); }) ||
           !flat && mine.some(function (k) { return overlap(local, k); })) return false;
       if (!flat) mine.push(local);
       var at = lot.toWorld(x, z);
@@ -121,14 +123,14 @@ RC.models.houseGardens = (function () {
     return { id: lot.id, district: lot.district, upkeep: upkeep, items: items };
   }
 
-  function plan(parcels, keep) {
+  function plan(parcels, keep, fences) {
     var houses = parcels.map(function (lot) {
       var f = lot.footprint, a = lot.toWorld(f.x0, f.z0), b = lot.toWorld(f.x1, f.z1);
       return { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z) };
     });
     var taken = houses.concat(keep || []);
     return parcels.map(function (lot) {
-      var made = garden(lot, taken);
+      var made = garden(lot, taken, fences || []);
       /* a neighbour's plot may overlap this one: nothing stands twice */
       made.items.forEach(function (it) {
         var across = Math.abs(Math.sin(it.turn)) > 0.5;
@@ -310,7 +312,7 @@ RC.models.houseGardens = (function () {
     return geo;
   }
 
-  function build(parcels, keep) {
+  function build(parcels, keep, fences) {
     if (!solid) {
       solid = new THREE.MeshLambertMaterial({ vertexColors: true });
       boxShape = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
@@ -318,7 +320,7 @@ RC.models.houseGardens = (function () {
       leafShape = foliage();
     }
     var pieces = {};
-    plan(parcels, keep).forEach(function (made) {
+    plan(parcels, keep, fences).forEach(function (made) {
       var r = random(seedOf(made.id) ^ 0x9e3779b9);
       made.items.forEach(function (item) {
         var i = Math.floor(item.x / PIECE), j = Math.floor(item.z / PIECE), key = i + ',' + j;

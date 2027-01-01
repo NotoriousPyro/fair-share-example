@@ -12,7 +12,7 @@ function load() {
   const run = name => vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
   ['data/map-graph', 'data/missions', 'data/parkedCars', 'data/placements', 'data/pois',
     'data/ambulance-calls', 'data/gang-territories', 'data/crew-encounters',
-    'world/city-lots', 'models/house-gardens'].forEach(run);
+    'world/city-lots', 'world/garden-boundaries', 'models/house-gardens'].forEach(run);
   return vm.runInContext('RC', context);
 }
 
@@ -43,4 +43,19 @@ test('gardens differ, and leave paths, drives, pool ground and other plots\' hou
   }
   assert.ok(new Set(made.map(g => g.items.map(i => i.kind).join())).size > made.length / 2);
   assert.deepStrictEqual(RC.models.houseGardens.plan(lots, keep), made);
+});
+
+test('no hedge grows through a fence or wall that is already there', () => {
+  const RC = load(), lots = RC.cityLots.parcels;
+  const fences = RC.gardenBoundaries.layout.pieces.map(p => {
+    const x = Math.abs(p.dx) * p.length / 2 + 0.2, z = Math.abs(p.dz) * p.length / 2 + 0.2;
+    return { x0: p.x - x, x1: p.x + x, z0: p.z - z, z1: p.z + z };
+  });
+  const hedges = RC.models.houseGardens.plan(lots, RC.cityLots.spots(), fences)
+    .flatMap(g => g.items).filter(i => i.kind === 'hedge');
+  hedges.forEach(h => {
+    const across = Math.abs(Math.sin(h.turn)) > 0.5, w = across ? h.d : h.w, d = across ? h.w : h.d;
+    assert.ok(!fences.some(f => h.x - w / 2 < f.x1 && h.x + w / 2 > f.x0 && h.z - d / 2 < f.z1 && h.z + d / 2 > f.z0),
+      'hedge in a fence at ' + h.x + ', ' + h.z);
+  });
 });

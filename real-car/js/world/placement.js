@@ -297,7 +297,13 @@ RC.worldParts.placement = function (W) {
     [[-472.5, -226.5], [-428.5, -225.5], [-374.5, -226.5], [-371.5, -175.5]].forEach(function (h) {
       keep.push({ x0: h[0] - 9, x1: h[0] + 9, z0: h[1] < -200 ? h[1] : h[1] - 14, z1: h[1] < -200 ? h[1] + 20 : h[1] });
     });
-    RC.models.houseGardens.build(RC.cityLots.parcels, keep).forEach(function (g) { W.root.add(g); });
+    /* where a fence or wall already stands, no hedge is wanted */
+    var runs = RC.gardenBoundaries ? RC.gardenBoundaries.layout.pieces : [];
+    var fences = runs.map(function (p) {
+      var x = Math.abs(p.dx) * p.length / 2 + 0.2, z = Math.abs(p.dz) * p.length / 2 + 0.2;
+      return { x0: p.x - x, x1: p.x + x, z0: p.z - z, z1: p.z + z };
+    });
+    RC.models.houseGardens.build(RC.cityLots.parcels, keep, fences).forEach(function (g) { W.root.add(g); });
   }
 
   function mergeParkedCar(car, shadowItems) {
