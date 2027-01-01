@@ -528,13 +528,13 @@
 
   /* the floor plan of storey k, from its rooms as hospital-floors.js has them */
   function planOf(rooms, k) {
-    var storey = STOREYS[k], number = 0;
+    var storey = STOREYS[k];
     var signs = [{ text: 'FLOOR ' + k + ' \u00b7 ' + storey.title, x: 0, z: 17.8, turn: 0 }];
-    var planned = rooms.map(function (r) {
+    var planned = rooms.map(function (r, i) {
       var x = (r.x0 + r.x1) / 2, front = r.z0 > 0 && Math.abs(x) < 18;
       /* the middle of the front is straight ahead of the stairs */
       var kind = front && Math.abs(x) < 6 ? 'nurses' : front && x > 6 ? 'waiting' : storey.kind;
-      var name = TITLES[kind] || storey.name + ' ' + (k * 100 + ++number);
+      var name = TITLES[kind] || storey.name + ' ' + (k * 100 + i + 1)  /* as on its door */;
       var door = r.door, windows = [];
       if (r.z0 <= -24.9) windows.push(0);
       if (r.x0 <= -29.9) windows.push(1);
