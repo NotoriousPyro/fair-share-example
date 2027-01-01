@@ -46,7 +46,8 @@ function game() {
       lan, armyBunker: { get guards() { return guards; }, relieve() { guards = [0, 1].map(guard); } }, models: { armyBunker: { SITE: { x: 0, z: 0 } } },
       player: { state: { pos: { x: 0, z: 0 } } }, lanPopulation: { watchers: () => [] },
       pedestrians: { actor: root => actors.get(root) },
-      weapons: { knock: root => { root.userData.shotDown = true; root.userData.onShot({ x: 1, z: 0 }); } }
+      weapons: { knock: root => { root.userData.shotDown = true; root.userData.onShot({ x: 1, z: 0 }); },
+        drop: root => { root.userData.shotDown = true; root.userData.onShot({ x: 1, z: 0 }); } }
     };
     vm.runInNewContext(source, { window, RC: window.RC, THREE });
     window.RC.lanFalls.init();
