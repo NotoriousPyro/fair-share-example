@@ -26,6 +26,24 @@ RC.models.barnFittings = (function () {
   var COLOURS = { earth: '#7d6a51', straw: '#c2a15c', hay: '#b99a4e', twine: '#6d5a2e',
     beam: '#6b4c33', board: '#9a7650', gate: '#84603f', iron: '#45474a' };
 
+  /* trodden earth: light and dark grains, about one to 4 cm, tiled every 2.5 m */
+  function grain() {
+    var canvas = RC.models.buildings.kit.makeCanvas(64, 64, function (g) {
+      for (var y = 0; y < 64; y++) {
+        for (var x = 0; x < 64; x++) {
+          var v = 195 + ((x * 73 + y * 151 + x * y * 37) % 61);
+          g.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')';
+          g.fillRect(x, y, 1, 1);
+        }
+      }
+    });
+    if (!canvas) return null;
+    var t = RC.models.buildings.kit.texFrom(canvas);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(INNER_X / 1.25, INNER_Z / 1.25);
+    return t;
+  }
+
   function build(near) {
     var kit = RC.models.buildings.kit, parts = {};
     var data = { solids: [], floors: [], stair: STAIR,
@@ -191,12 +209,14 @@ RC.models.barnFittings = (function () {
       var material = kit.matte(COLOURS[colour]);
       material.emissive = new THREE.Color(COLOURS[colour]);
       material.emissiveIntensity = 0.1;
-      var position = [], normal = [];
+      if (colour === 'earth') material.map = grain();
+      var position = [], normal = [], uv = [];
       parts[colour].forEach(function (box) {
         var geo = box.geometry.toNonIndexed();
         box.updateMatrix();
         geo.applyMatrix4(box.matrix);
         position.push.apply(position, geo.attributes.position.array);
+        uv.push.apply(uv, geo.attributes.uv.array);
         normal.push.apply(normal, geo.attributes.normal.array);
         geo.dispose();
         box.geometry.dispose();
@@ -204,6 +224,7 @@ RC.models.barnFittings = (function () {
       var merged = new THREE.BufferGeometry();
       merged.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
       merged.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+      merged.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       var mesh = new THREE.Mesh(merged, material);
       group.add(mesh);
     });
