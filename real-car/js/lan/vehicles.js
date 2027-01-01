@@ -440,6 +440,8 @@ RC.lanVehicles = (function () {
     var net = lan();
     seats = RC.lanVehicleSeats();
     net.define('car', { valid: validRow });
+    net.define('horn', { relay: true, valid: function (d) { return whole(d, 2) ? d : null; } });
+    net.on('horn', function (d) { RC.audio.farHorn(d[0] / 10, d[1] / 10); });
     net.define('drive', { valid: function (d) {
       return Array.isArray(d) && player(d[0]) && validRow(d.slice(1)) ? d : null;
     } });
