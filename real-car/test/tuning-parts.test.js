@@ -57,7 +57,7 @@ test('old upgrade tiers become parts once, free, keeping plate and damage', () =
   for (const id of ['own', '7']) {
     const p = RC.tuningParts.performance(id);
     assert.ok(Math.abs(p.accel - 1.16) < 1e-9 && Math.abs(p.speed - 1.16) < 1e-9);
-    assert.ok(Math.abs(p.steer - 1.1) < 1e-9);
+    assert.strictEqual(p.parts.tyres, 'tyres-sports');
   }
   RC = game(store);
   assert.strictEqual(RC.tuningParts.kit('own', 'engine').tier, 2);
