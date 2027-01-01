@@ -3,13 +3,13 @@
  * js/vendor/three.min.js (window.THREE); works standalone — no other RC
  * file is needed to build the meshes.
  *
- * Conventions (projects/real-car/plan.md addenda 2-3): units are meters,
+ * Conventions: units are meters,
  * +Y up, north = -Z. Every factory returns a NEW object whose origin
  * is at the ground center of the footprint. userData.size = {x, z, height}
  * in meters (footprint along X/Z, wall height along Y), userData.doorSide
- * the side the entrance faces. Orientation rule (plan addendum 3): each
+ * the side the entrance faces. Orientation rule: each
  * POI building authors its entrance/canopy facing
- * its canonical road at rotation.y = 0, per map-layout.md sec.7-9, so the
+ * its road at rotation.y = 0, so the
  * world places POI buildings at the map coordinates with no rotation;
  * generic house(variant) keeps the +Z default and the world rotates it
  * via userData.doorSide; vehicles face -Z. Overhangs beyond userData.size
@@ -22,11 +22,10 @@
  * file — no external images (file:// rule). Factories also work with
  * global.THREE set and no document (textures fall back to plain colors).
  *
- * Distance LOD (leader ruling M-1819, plan addendum 17 — binding; bands
- * pinned across the LOD tasks, same 60/150 m as T-154 nature/backdrop
- * and T-152 world): every factory returns a THREE.LOD with three levels
+ * Distance LOD (the same 60/150 m bands
+ * as nature, backdrop and world): every factory returns a THREE.LOD with three levels
  * — full detail under 60 m, mid 60-150 m, far beyond 150 m, measured
- * from the placed origin (the same reference T-154 uses) — which the
+ * from the placed origin (the same reference nature uses) — which the
  * renderer switches automatically by camera distance, so world and
  * intro placement (position/rotation/userData on the returned object)
  * works exactly as with a plain group. userData is copied from the full
@@ -40,8 +39,8 @@
  *                  the 24.5 m roof and no ground or intro camera ever sees
  *                  it). Everything else is identical, Standard materials.
  *   far (>150 m):  mid's merging plus the cheaper Lambert material for
- *                  every surface (same colors and canvas maps; leader
- *                  ruling: simplified materials faraway), the hospital
+ *                  every surface (same colors and canvas maps; simplified
+ *                  materials faraway), the hospital
  *                  helipad disc (up-facing, never seen from the ground),
  *                  and the hangar's painted strip dashes and threshold
  *                  stripes (grazing-angle ground paint, sub-pixel height
@@ -52,10 +51,10 @@
  *                  auto-vs-forced readPixels diffs at 1280x720: dropped
  *                  door/panes reached max 149-204 of 255 over hundreds
  *                  of pixels; a dropped chimney changes the roofline,
- *                  which ruling M-2032 forbids). Silhouettes (walls,
+ *                  which must not happen). Silhouettes (walls,
  *                  roofs, canopies, signs, corner trims, chimneys) stay
  *                  identical in every band.
- * Doors sit on the ground line in every band (plan addendum 41): the
+ * Doors sit on the ground line in every band: the
  * doorstep is a low threshold plate in front of the door slab, not a
  * deep plinth — the old 1 m deep step hid the door's bottom 0.2 m and
  * read as a floating door.
@@ -78,46 +77,44 @@
  * at C33 north. The frame counter reads 59-60 fps both ways on the
  * real-GPU machine — vsync-capped, so the cap, not the LOD, sets the
  * frame rate there; at street level frustum culling already hides most
- * buildings, and the remaining scene cost belongs to world.js (T-152:
- * draw distance, occlusion culling). Re-measured with the day cycle
- * active (T-153): clear day is the worst case (max 19 on the hospital);
+ * buildings, and the remaining scene cost belongs to world.js (draw distance,
+ * occlusion culling). Re-measured with the day cycle
+ * active: clear day is the worst case (max 19 on the hospital);
  * evening measures max 12 and night 0 (dimmer sun, denser fog).
  *
  *   hospital()      60 x 50, walls 24 — city hospital, light walls with
  *                   window bands, red roof "H" on a dark helipad circle.
  *                   ER canopy, EMERGENCY sign, doors and driveway apron
- *                   on the +Z face = the Main St side (map-layout.md
- *                   sec.7/9; doorSide '+z'). Canopy overhang in
+ *                   on the +Z face = the Main St side (doorSide '+z'). Canopy overhang in
  *                   userData.canopy.
  *   shop()          12 x 10, walls 5 — corner shop, warm walls, flat roof
  *                   with parapet; shopfront (display window, door,
  *                   striped awning, CORNER SHOP sign face) on -X = the
- *                   2nd Ave side where the Q1 marker sits (map-layout.md
- *                   sec.7/9; doorSide '-x'), plus a second SHOP sign on
+ *                   2nd Ave side where the Q1 marker sits (doorSide '-x'), plus a second SHOP sign on
  *                   +Z for the South St frontage. Awning overhang in
  *                   userData.overhang.
  *   blueHouse()     14 x 12, walls 6 + gable roof — clearly BLUE walls,
  *                   white corner trim and window frames, front gable,
  *                   door, windows and porch step on -Z = the North St
- *                   side (map-layout.md sec.7/9; doorSide '-z'), chimney
+ *                   side (doorSide '-z'), chimney
  *                   at the back. Porch overhang in userData.overhang.
  *   station()       28 x 22, walls 9 — cream station with roof parapet
  *                   and center block; raised platform deck + canopy on
  *                   +X (faces 1st Ave) with STATION sign and clock above
  *                   it; door on +X under the canopy, opening onto the
- *                   platform deck (map-layout.md sec.7/9; doorSide
+ *                   platform deck (doorSide
  *                   '+x'). Canopy in userData.canopy.
  *   airportHangar() 25 x 18, walls 7 — grey hangar with a curved
  *                   half-cylinder roof and a big ribbed door on +Z = the
- *                   apron/runway side (map-layout.md sec.8 puts the
- *                   runway south of the hangar; doorSide '+z'), plus a
+ *                   apron/runway side (the
+ *                   runway is south of the hangar; doorSide '+z'), plus a
  *                   small strip marker in front on +Z (asphalt strip,
  *                   dashed centerline, threshold stripes, windsock);
  *                   strip geometry in userData.strip, outside the
  *                   hangar footprint.
  *   clinic()        18 x 14, walls 7 — white clinic, red cross sign,
  *                   door with small canopy and step on +X = the x=100
- *                   road side (map-layout.md sec.8/9; doorSide '+x').
+ *                   road side (doorSide '+x').
  *                   Canopy overhang in userData.overhang.
  *   house(variant, heightM?) 10-14 x 8-12, walls 5-7 (or the given
  *                   heightM) + pitched roof. The variant (default 0)
@@ -136,8 +133,7 @@
   var RC = root.RC = root.RC || {};
   var models = RC.models = RC.models || {};
 
-  /* Distance LOD bands, pinned across the LOD tasks (leader ruling
-   * M-1819 / plan addendum 17): full detail under 60 m, mid 60-150 m,
+  /* Distance LOD bands, pinned across the LOD tasks : full detail under 60 m, mid 60-150 m,
    * far beyond 150 m, measured from the placed origin. */
   var LOD_MID = 60;
   var LOD_FAR = 150;
@@ -175,7 +171,7 @@
   /* Materials are created PER CALL — no module-level
    * material caches, so a per-instance tint or dispose must never leak
    * into other instances. The far band takes the cheaper Lambert
-   * material (leader ruling: simplified materials faraway), same color. */
+   * material, same color. */
   /* Night wall tint: one shared uniform patched into every building
    * material's fragment shader, so walls follow the day cycle's night
    * weight without per-material bookkeeping. Materials stay per-call —
@@ -1131,8 +1127,7 @@
       g.add(cyl(0.12, 3.4, mat('#9a968c', 0.6), p[0], 0, p[1], 6));
     });
     /* threshold plate in front of the door slab (which ends at
-       W/2+0.12): low and shallow so the door reads on the ground line
-       (plan addendum 41) */
+       W/2+0.12): low and shallow so the door reads on the ground line */
     g.add(box(0.5, 0.06, 3, mat('#b8b4a8', 0.8), W / 2 + 0.37, 0, 0));
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+x';
@@ -1594,7 +1589,7 @@
     var W = 10 + (hsh % 3) * 2;
     var D = 8 + ((hsh >> 3) % 3) * 2;
     /* Optional explicit wall height (placement data uses it for the
-       sec.7 start-area override, low houses 6-10 m); default keeps the
+       start-area override, low houses 6-10 m); default keeps the
        deterministic 5-7 m range. */
     var H = heightM || 5 + ((hsh >> 6) % 3);
     var number = typeof variant === 'number' ? variant >>> 0 : hsh;
@@ -1641,7 +1636,7 @@
     /* threshold plate in front of the door slab (which ends at
        D/2+0.12): low and shallow so the door reads on the ground
        line — the old 1 m deep step hid the door's bottom 0.2 m and
-       read as a floating door (plan addendum 41) */
+       read as a floating door */
     g.add(box(1.86, 0.075, 0.72, mat('#b8b4a8', 0.8), 0, 0, front + 0.48));
     g.add(box(1.5, 0.15, 0.42, mat('#b8b4a8', 0.8), 0, 0, front + 0.24));
     g.add(box(0.9, 0.012, 0.36, mat('#685544', 0.9), 0, 0.15, front + 0.24));
