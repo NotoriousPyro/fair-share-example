@@ -192,6 +192,7 @@ RC.lanWorld = (function () {
     RC.lanFoot.init();
     RC.lanCombat.init();
     RC.lanAircraft.init();
+    RC.lanBunker.init();
     RC.ammoCaches.init();
     lan.on('leave', remove);
     lan.on('end', function () {
