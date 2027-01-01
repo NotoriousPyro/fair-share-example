@@ -15,8 +15,10 @@ test('the tent goes up only at a fallen hospital, clear of the rubble, and comes
   world.add(building);
   scene.add(world);
   const solids = new Set();
+  let standing = [];          /* vehicles about the forecourt */
   const RC = { core: { scene }, buildingDamage: { fallen: () => down, footprint: () => boxes },
-    car: { groundHeight: () => 0, addDynamicStatic: m => solids.add(m), removeDynamicStatic: m => solids.delete(m) } };
+    car: { groundHeight: () => 0, state: { pos: { x: 0, z: 0 } }, solidsNear: () => standing,
+      addDynamicStatic: m => solids.add(m), removeDynamicStatic: m => solids.delete(m) } };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/models/triage-tent.js', 'utf8'), { RC, THREE });
   const door = { x: -250, z: -330 }, tent = RC.triageTent;
   assert.strictEqual(tent.update(door), null);
@@ -31,4 +33,13 @@ test('the tent goes up only at a fallen hospital, clear of the rubble, and comes
   down = false;
   assert.strictEqual(tent.update(door), null);
   assert.deepStrictEqual([solids.size, scene.getObjectByName('triage-tent')], [0, undefined]);
+
+  /* an ambulance parked on the first spot: the tent goes beside it, and one
+     that pulls up later does not move it */
+  boxes = [];
+  standing = [{ x: -262, z: -317, cos: 1, sin: 0, hx: 1.06, hz: 2.6 }];
+  down = true;
+  assert.strictEqual(tent.update(door).x, -242);
+  standing = [{ x: -242, z: -317, cos: 1, sin: 0, hx: 1.06, hz: 2.6 }];
+  assert.strictEqual(tent.update(door).x, -242);
 });

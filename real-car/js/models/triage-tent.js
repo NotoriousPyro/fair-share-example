@@ -9,17 +9,32 @@ RC.triageTent = (function () {
   var PLACES = [[-8, 12], [8, 12], [-17, 12], [17, 12], [-8, 17], [8, 17]];
   var mesh = null, at = null;
 
-  /* the first place with neither rubble on the tent nor on the way up to it */
+  /* neither on the tent nor on the way up to it */
+  function free(door, i, boxes) {
+    var x = door.x + PLACES[i][0], z = door.z + PLACES[i][1];
+    return !boxes.some(function (b) {
+      return Math.abs(b.x - x) < b.hx + WIDE / 2 + 0.8 &&
+        b.z + b.hz > z - DEEP / 2 - 0.5 && b.z - b.hz < z + DEEP / 2 + 9;
+    });
+  }
+
+  /* the first place that is free */
   function choose(door, boxes) {
     for (var i = 0; i < PLACES.length; i++) {
-      var x = door.x + PLACES[i][0], z = door.z + PLACES[i][1];
-      var clear = !boxes.some(function (b) {
-        return Math.abs(b.x - x) < b.hx + WIDE / 2 + 0.8 &&
-          b.z + b.hz > z - DEEP / 2 - 0.5 && b.z - b.hz < z + DEEP / 2 + 9;
-      });
-      if (clear) return i;
+      if (free(door, i, boxes)) return i;
     }
     return PLACES.length - 1;
+  }
+
+  /* what stands about, and the player's own car: none may end up inside */
+  function vehicles(door) {
+    var car = RC.car.state.pos;
+    /* the small solids: vehicles, parked or moving, and street furniture */
+    return RC.car.solidsNear(door.x, door.z + 15, 26).filter(function (o) { return o.hx < 3.5 && o.hz < 3.5; })
+      .map(function (o) {
+        var c = Math.abs(o.cos), s = Math.abs(o.sin);
+        return { x: o.x, z: o.z, hx: c * o.hx + s * o.hz, hz: s * o.hx + c * o.hz };
+      }).concat({ x: car.x, z: car.z, hx: 2, hz: 2 });
   }
 
   function canvasSheet(w, h, material, x, y, z) {
@@ -111,9 +126,11 @@ RC.triageTent = (function () {
     var building = fallen();
     if (!building) { remove(); return null; }
     if (mesh && hold) return at;
-    var i = choose(door, rubble(building));
-    if (mesh && at.place === i) return at;
+    var lies = rubble(building);
+    /* once up, only fresh rubble moves it: not a car that pulls up */
+    if (mesh && free(door, at.place, lies)) return at;
     remove();
+    var i = choose(door, lies.concat(vehicles(door)));
     mesh = build();
     mesh.position.set(door.x + PLACES[i][0], RC.car.groundHeight(door.x + PLACES[i][0], door.z + PLACES[i][1]),
       door.z + PLACES[i][1]);
