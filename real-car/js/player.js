@@ -2174,21 +2174,13 @@ RC.player = (function () {
     if (!dt && age < 20 && up) raise = 1;
     raise = clamp(raise + (up ? 5 : -4) * dt, 0, 1);
     var blend = smoothstep(0, 1, raise);
-    rig.grip(1, blend);
     var kick = blend * smoothstep(0, 32, age) * (1 - smoothstep(32, 190, age));
 
-    rig.armR.rotation.set(0.04 + rig.armR.rotation.x * 0.28, 0, 0.13);
-    /* down low the gun is held up off the ground */
-    rig.elbowR.rotation.set(0.32 + 1.25 * (crouch ? crouch.amount : 0), 0, 0);
-    rig.spine.rotation.y += 0.025 * blend;
-    rig.spine.rotation.x -= 0.05 * blend;
     var gun = rig.pistol;
     gun.userData.sighted = aiming && raise === 1;
-    gun.rotation.set(-Math.PI / 2, 0, 0);
+    var aim = null;
     if (blend > 0) {
-      var world = rig.spine.getWorldQuaternion(new THREE.Quaternion()).invert();
-      var aim = world.multiply(aiming ? RC.camera.aimRotation() :
-        figure.getWorldQuaternion(new THREE.Quaternion()));
+      aim = aiming ? RC.camera.aimRotation() : figure.getWorldQuaternion(new THREE.Quaternion());
       // Let the sights and the shot follow the same recovering wrist.
       var error = RC.models.playerInjury.aim;
       if (error && !otherPose()) {
@@ -2196,6 +2188,23 @@ RC.player = (function () {
         aim.multiply(new THREE.Quaternion().setFromEuler(
           new THREE.Euler(-0.048 * error, 0.034 * error * sway, 0)));
       }
+    }
+    holdPistol(rig, gun, figure, blend, aim, kick, crouch ? crouch.amount : 0);
+  }
+
+  /* The arms and the pistol in them, his own and a friend's (lan/arms.js).
+     aim: where it points in the world; blend: 0 at his side, 1 raised. */
+  function holdPistol(rig, gun, figure, blend, aim, kick, low) {
+    var scale = 1 / figure.scale.x;
+    rig.grip(1, blend);
+    rig.armR.rotation.set(0.04 + rig.armR.rotation.x * 0.28, 0, 0.13);
+    /* down low the gun is held up off the ground */
+    rig.elbowR.rotation.set(0.32 + 1.25 * low, 0, 0);
+    rig.spine.rotation.y += 0.025 * blend;
+    rig.spine.rotation.x -= 0.05 * blend;
+    gun.rotation.set(-Math.PI / 2, 0, 0);
+    if (blend > 0) {
+      aim = rig.spine.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(aim);
       var center = new THREE.Vector3(0, rig.armR.position.y, 0);
       var grip = new THREE.Vector3(0.035, 0.135, -0.445 + kick * 0.045).applyQuaternion(aim).add(center);
       /* Wrap the support fingers around the front of the firing hand. */
@@ -2620,6 +2629,7 @@ RC.player = (function () {
     seatRider: seatRider, unseatRider: unseatRider,
     standBack: standBack,
     touch: isTouchDevice,
+    holdPistol: holdPistol,
     syncPistolPose: function () {
       if (state.mode === 'foot' && rig && !fall) {
         releaseGrip();

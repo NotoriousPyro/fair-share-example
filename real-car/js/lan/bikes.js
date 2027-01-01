@@ -42,6 +42,10 @@ RC.lanBikes = (function () {
     if (mesh.userData.kickstand) mesh.userData.kickstand.visible = false;
     var a = RC.lanWorld.avatar(id);
     if (!a) return;
+    /* off with whatever he did on foot: the gun in his hand, a crouch */
+    RC.lanArms.restore(a);
+    a.fight.restore();
+    a.crouch.restore();
     RC.player.seatRider(a.root, a.rig, lean);
     a.root.visible = a.label.visible = true;
     a.shadow.visible = false;

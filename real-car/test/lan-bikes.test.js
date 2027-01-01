@@ -10,12 +10,13 @@ const vm = require('node:vm');
 function game() {
   const log = [], on = {}, sent = [];
   let bikes = [], parked = null;
-  const avatar = { root: { visible: false }, rig: {}, label: { visible: false, position: { set() {} } },
+  const avatar = { root: { visible: false }, rig: {}, fight: { restore() {} }, crouch: { restore() {} }, label: { visible: false, position: { set() {} } },
     shadow: { visible: true } };
   const RC = {
     lan: { role: 'host', id: 1, define() {}, on: (t, f) => { on[t] = f; }, send: (t, d, to) => sent.push([t, d.join(), to]) },
     motorbike: { entry: { x: -504, z: -170 } },
     lanWorld: { avatar: () => avatar },
+    lanArms: { restore: () => { avatar.gunAway = true; } },
     lanVehicles: { bikes: () => bikes, forget: id => { bikes = bikes.filter(b => b.driver !== id); } },
     player: {
       stow: (x, z, gone) => { log.push(gone ? 'away' : 'back'); return true; },
@@ -38,6 +39,7 @@ test('a friend on the motorbike is seen on it, leaning, and it stays where they 
   g.RC.lanBikes.update(0.1);
   assert.deepStrictEqual(g.log, ['sits', 'away']);
   assert.ok(g.avatar.root.visible && g.avatar.label.visible);
+  assert.ok(g.avatar.gunAway, 'no gun left in the hand on the bars');
   g.mesh.rotation.y = 0.05;                              /* turning left */
   g.RC.lanBikes.update(0.1);
   assert.ok(g.mesh.userData.lean.rotation.z > 0);

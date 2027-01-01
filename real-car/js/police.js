@@ -3119,10 +3119,10 @@ RC.police = (function () {
 
   function playerSiren() { return !!playerSirenSource(); }
 
-  function signal(mesh, phase, active) {
+  function signal(mesh, phase, active, clock) {
     var bar = mesh.userData.lightbar, pair = mesh.userData.beacons;
     if (!bar && !pair) return;
-    var red = ((time * 3 + phase) % 1) < 0.5;
+    var red = (((clock === undefined ? time : clock) * 3 + phase) % 1) < 0.5;
     (bar ? bar.red : pair[0]).emissiveIntensity = active && red ? 1.5 : 0.05;
     (bar ? bar.blue : pair[1]).emissiveIntensity = active && !red ? 1.5 : 0.05;
     if (mesh.name === 'police-cruiser') updatePoliceGlow(mesh, red, active);
@@ -4529,6 +4529,7 @@ RC.police = (function () {
     response: response, exceptional: exceptional,
     ownsCruiser: function (v) { return cruisers.indexOf(v) >= 0; },
     init: init,
+    signal: signal,
     update: update,
     reset: reset,
     setWanted: setWanted,
