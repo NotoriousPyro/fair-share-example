@@ -97,6 +97,10 @@ RC.lanWorld = (function () {
     var a = avatars[id];
     if (!a) return;
     delete avatars[id];
+    dispose(a);
+  }
+
+  function dispose(a) {
     RC.lanArms.dispose(a);
     a.restore();
     RC.core.scene.remove(a.root);
@@ -188,6 +192,30 @@ RC.lanWorld = (function () {
     a.label.position.set(p.x, p.y + 2.05 - 0.5 * a.crouch.amount, p.z);
   }
 
+  /* Through the windows of a car with friends in it they are seen, and so is
+     he beside them, whom his own game otherwise leaves undrawn. */
+  var me = null;               /* his own figure, for a shared car */
+
+  function aboard() {
+    var cars = [], mine = null;
+    for (var id in avatars) if (avatars[id].in && cars.indexOf(avatars[id].in) < 0) cars.push(avatars[id].in);
+    var at = cars.length && RC.lanVehicles.sitting(RC.lan.id);
+    if (at && cars.indexOf(at.mesh) >= 0 && RC.camera.getMode() !== 'cockpit') mine = at;
+    if (mine) {
+      if (!me) me = self();
+      seat(me, mine);
+    } else if (me) me.root.visible = false;
+    if (RC.lanGlass) RC.lanGlass.update(cars);
+  }
+
+  /* seen only: no shot is stopped by it, and the camera looks past it */
+  function self() {
+    var a = make(RC.lan.id);
+    a.root.userData = { size: a.root.userData.size, ownPlayer: true };
+    a.root.traverse(function (o) { o.raycast = function () {}; });
+    return a;
+  }
+
   function update(dt) {
     if (!RC.lan.id) return;
     if (!localJacket && RC.player.body) localJacket = jacket(RC.player.body.rig.body, RC.lan.id);
@@ -199,6 +227,7 @@ RC.lanWorld = (function () {
     if (state !== 'menu' && state !== 'intro') RC.lanAircraft.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt, Number(id));
+    aboard();
     if (state !== 'menu' && state !== 'intro') RC.lanBikes.update(dt);
   }
 
@@ -257,6 +286,9 @@ RC.lanWorld = (function () {
     lan.on('leave', remove);
     lan.on('end', function () {
       Object.keys(avatars).forEach(remove);
+      if (me) dispose(me);
+      me = null;
+      RC.lanGlass.update([]);
       if (localJacket) localJacket();
       localJacket = null;
     });
