@@ -625,7 +625,9 @@ RC.worldParts.placement = function (W) {
       drivewayZ(-150, 266, 296);   /* C: z=300 road -> barn south face */
       drivewayZ(250, 304, 444);    /* D: z=300 road -> barn north face */
       /* paved drives to the forecourts of the businesses */
+      if (RC.homeDriveways) RC.homeDriveways.build(W.root);
       (RC.data.serviceDrives || []).forEach(function (row) {
+        if (row.home) return;
         var drive = RC.models.serviceDrive && RC.models.serviceDrive(row);
         if (drive) W.root.add(drive);
       });
