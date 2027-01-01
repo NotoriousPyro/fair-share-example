@@ -577,6 +577,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Horn', 'H'));
     computerSection.appendChild(controlRow('Get in / out', 'F. Moving: tap to jump out, hold to stop and step out'));
     computerSection.appendChild(controlRow('Camera', 'Z in a vehicle'));
+    computerSection.appendChild(controlRow('View distance', 'V for near or far, the wheel or a pinch between'));
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot and driving, or drag'));
     computerSection.appendChild(controlRow('Players', 'Hold Tab, in a shared game'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));

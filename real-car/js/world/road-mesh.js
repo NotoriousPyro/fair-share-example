@@ -272,12 +272,21 @@ RC.roadMesh = (function () {
 
   var SMALL = 7;   /* m: a thing no wider than this is moved, not bent */
 
+  var SLICE_MS = 30;
+
   function drape(object, skip) {
+    for (var work = drapeWork(object, skip); !work.next().done;) { /* all at once */ }
+  }
+
+  /* the same, handing back { done, total } children whenever it has worked
+     for a slice of time */
+  function* drapeWork(object, skip) {
     var P = profile();
     if (!P || !P.ready) return;
     object.updateMatrixWorld(true);
     var box = new THREE.Box3(), size = new THREE.Vector3(), centre = new THREE.Vector3();
-    (function walk(o, top) {
+    /* sets one thing down; true where its children are still to do */
+    function settle(o) {
       if (o === skip || o.userData.profileShaped || /^(ground|sky|hill-ridge)$|^markings/.test(o.name)) return;
       /* a building stands level, back from the street */
       var own = o.userData.size;
@@ -300,7 +309,7 @@ RC.roadMesh = (function () {
       box.setFromObject(o);
       if (box.isEmpty() || !P.sloped(box.min.x, box.min.z, box.max.x, box.max.z)) return;
       box.getSize(size);
-      if (!top && Math.max(size.x, size.z) < SMALL) {
+      if (o !== object && Math.max(size.x, size.z) < SMALL) {
         box.getCenter(centre);
         o.position.y += P.groundAt(centre.x, centre.z);
         o.updateMatrixWorld(true);
@@ -310,8 +319,20 @@ RC.roadMesh = (function () {
         var bent = bend(o.geometry, o.matrixWorld);
         if (bent) o.geometry = bent;
       }
-      o.children.slice().forEach(function (c) { walk(c, false); });
-    })(object, true);
+      return true;
+    }
+    function walk(o) {
+      if (settle(o)) o.children.slice().forEach(walk);
+    }
+    if (!settle(object)) return;
+    var all = object.children.slice(), began = Date.now();
+    for (var k = 0; k < all.length; k++) {
+      walk(all[k]);
+      if (k + 1 < all.length && Date.now() - began > SLICE_MS) {
+        yield { done: k + 1, total: all.length };
+        began = Date.now();
+      }
+    }
   }
 
   /* Height of the drawn road surface at along-distance d and signed
@@ -341,6 +362,7 @@ RC.roadMesh = (function () {
     surfaceRibbon: surfaceRibbon,
     profileStrip: profileStrip,
     terrain: terrain,
-    drape: drape
+    drape: drape,
+    drapeWork: drapeWork
   };
 })();

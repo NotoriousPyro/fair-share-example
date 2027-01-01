@@ -16,7 +16,8 @@
  *           doors: [], stairs: null }
  *   jambs   [{ x0, z0, x1, z1 }] solid from both sides beside the doorway
  *   room    { x0, x1, z0, z1, height, corner } inside the walls
- * The room is furnished by models/shop-interiors.js. */
+ * The room is furnished by models/shop-interiors.js. A landmark brings its own
+ * instead: build(k) for floor k, and stand() for what the windows show. */
 window.RC = window.RC || {};
 RC.shopAccess = (function () {
   'use strict';
@@ -30,10 +31,15 @@ RC.shopAccess = (function () {
     data.jambs = premises.jambs;
     data.frontDoor = RC.models.buildings.kit.doorControl(shell, premises.plan);
     /* what shows through the windows until he is near enough for the room */
-    var stand = RC.shopInteriors.stand(premises);
+    var stand = premises.stand ? premises.stand() : RC.shopInteriors.stand(premises);
     shell.levels[0].object.add(stand);   /* near only: far glass is dark */
     data.rooms = function (show, upperShow) {
       stand.visible = show;
+      /* a landmark's stand-in has a floor of its own for each storey */
+      if (premises.stand) {
+        stand.visible = true;
+        stand.children.forEach(function (floor, k) { floor.visible = k ? upperShow !== false : show; });
+      }
       shell.levels.forEach(function (l) {
         var blind = l.object.getObjectByName('upper-blind');
         if (blind) blind.visible = upperShow !== false;

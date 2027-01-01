@@ -7,7 +7,7 @@ const net = require('node:net');
 const lobbies = require('./lobby.js');
 
 /* what the game needs to run, and nothing else of the folder */
-const RUNTIME = /^(index\.html|(css|js)\/[\w./-]+\.(js|css|png|jpg|webp|svg|json|woff2?|mp3|ogg|glb|bin))$/;
+const RUNTIME = /^(index\.html|(css|js|assets)\/[\w./-]+\.(js|css|png|jpg|webp|svg|json|woff2?|mp3|ogg|glb|bin))$/;
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8',
   css: 'text/css; charset=utf-8', png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp',
   svg: 'image/svg+xml', json: 'application/json', woff: 'font/woff', woff2: 'font/woff2',
