@@ -2460,7 +2460,7 @@ RC.traffic = (function () {
            distant player keeps looking towards the closed road. */
         if (!hidden && scene && scene.fog && scene.fog.isFog) {
           var depth = -viewSphere.center.applyMatrix4(RC.camera.camera.matrixWorldInverse).z;
-          hidden = depth > Math.min(scene.fog.far, 420) + viewSphere.radius;
+          hidden = depth > scene.fog.far + viewSphere.radius;
         }
         if (hidden) v.dead = true;
       } else if (outOfSight(v.x, v.z, false)) {
