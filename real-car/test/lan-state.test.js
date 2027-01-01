@@ -324,3 +324,11 @@ test('a mended building of several walls is forgotten whichever wall was hit', (
   run();
   assert.deepStrictEqual(guest.done.filter((d) => d !== 'stood'), ['restore'], 'no damage to show first');
 });
+
+test('a friend who joins has the weather of the host at once', () => {
+  const { wire, host, guest, join } = pair();
+  host.time = 1234.5;
+  join();
+  wire.splice(0).filter((m) => m.t === 'clock').forEach((m) => guest.take(m.t, m.d, 1));
+  assert.strictEqual(guest.time, 1234.5);
+});

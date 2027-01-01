@@ -274,7 +274,10 @@ RC.lanWorld = (function () {
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt, Number(id));
     if (state !== 'menu' && state !== 'intro') RC.lanArrest.update(dt);
     aboard();
-    if (state !== 'menu' && state !== 'intro') RC.lanBikes.update(dt);
+    if (state !== 'menu' && state !== 'intro') {
+      RC.lanBikes.update(dt);
+      if (RC.lanStandby) RC.lanStandby.update();
+    }
   }
 
   /* where a friend is, as it is drawn here: on foot, in a car or an
@@ -334,6 +337,7 @@ RC.lanWorld = (function () {
     RC.lanCombat.init();
     if (RC.lanTanks) RC.lanTanks.init();
     RC.lanBikes.init();
+    if (RC.lanStandby) RC.lanStandby.init();
     if (RC.lanRespawn) RC.lanRespawn.init();
     RC.lanAircraft.init();
     RC.lanBunker.init();

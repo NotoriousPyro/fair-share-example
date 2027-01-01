@@ -1,7 +1,8 @@
 /* Real Car — js/traffic-trips.js: every civilian driver is on the way
  * somewhere. A destination is a kerbside stop by a real place (a home's
  * drive, a business, the airport, a farm) or the far end of the highway.
- * The driver plans a legal way there, pulls in, waits and sets off again.
+ * The driver plans a legal way there, pulls in, waits and sets off again;
+ * js/traffic-parking.js says which space by the place is free.
  *
  * RC.trafficTrips = { frame, turn, approach, parked, plan, stops }
  *
@@ -93,18 +94,6 @@ RC.trafficTrips = (function () {
     return stopList;
   }
 
-  /* Nobody else heads for this stretch of kerb and no car stands there. */
-  function free(goal, others, self) {
-    if (goal.through) return true;
-    var taken = (others || []).some(function (o) {
-      var g = o !== self && o.trip && o.trip.goal;
-      return g && !g.through && Math.hypot(g.x - goal.x, g.z - goal.z) < 9;
-    });
-    return !taken && !((RC.data && RC.data.parkedCars) || []).some(function (c) {
-      return Math.hypot(c.x - goal.x, c.z - goal.z) < 6;
-    });
-  }
-
   /* ---------- the way ---------- */
 
   /* Quickest legal way from where the driver is to the goal, as the roads
@@ -144,7 +133,8 @@ RC.trafficTrips = (function () {
     for (var tries = 0; tries < 4 && list.length; tries++) {
       var goal = list[Math.floor(net.rand() * list.length)];
       if (!goal.through && Math.hypot(goal.x - v.x, goal.z - v.z) < 150) continue;
-      if (!free(goal, others, v)) continue;
+      if (!goal.through) goal = RC.trafficParking.space(net, goal, v, others);
+      if (!goal) continue;
       var path = plan(net, here(v), goal);
       if (!path) continue;
       v.trip = { goal: goal, path: path, phase: 'drive', stuck: 0 };
@@ -179,7 +169,12 @@ RC.trafficTrips = (function () {
   /* On the last road: slow down and move to the kerb. Returns null, or
      { cap: m/s, curb: m right of the lane or 0 }. */
   function approach(v, net, dt, others) {
-    var t = v.trip;
+    var t = v.trip, parking = RC.trafficParking;
+    /* out in the lane again: the lamp goes off */
+    if (v.leftKerb && Math.abs(v.swerve || 0) < 0.4) {
+      v.leftKerb = false;
+      parking.signal(v, null);
+    }
     if (!civilian(v)) return null;
     if (!t) { depart(v, net, others); return null; }
     t.stuck = v.speed < 0.3 ? t.stuck + dt : 0;
@@ -196,8 +191,25 @@ RC.trafficTrips = (function () {
     var rest = g.at - v.progress;
     if (rest < -3) { v.trip = null; return null; }      /* driven past: on to another */
     if (rest > PULL_IN + 10) return null;
+    /* somebody got there first: the next space, or another place */
+    t.check = (t.check || 0) - dt;
+    if (t.check <= 0 && rest > 8) {
+      t.check = 1;
+      if (!parking.clear(net, g, v, others)) {
+        var next = parking.space(net, g, v, others, v.progress + 12);
+        if (!next) {
+          v.trip = null;
+          parking.signal(v, null);
+          return null;
+        }
+        t.goal = next;
+        return null;
+      }
+    }
+    parking.signal(v, 'right');
     if (rest <= 0.4 || (rest < PULL_IN && t.stuck > 6)) {
       t.phase = 'park';
+      parking.signal(v, null);
       t.dwell = 8 + net.rand() * 20;
       t.swerve = v.swerve || 0;
       return { cap: 0, curb: t.swerve };
@@ -214,13 +226,17 @@ RC.trafficTrips = (function () {
     /* shoved, burning or called away: drive again */
     if (!civilian(v) || Math.abs((v.swerve || 0) - t.swerve) > 0.3) {
       v.trip = null;
+      RC.trafficParking.signal(v, null);
       return false;
     }
     v.speed = 0;
     v.steerYaw = (v.steerYaw || 0) * Math.max(0, 1 - 3 * dt);
     t.dwell -= dt;
-    if (t.dwell > 0 || !clear()) return true;
+    if (t.dwell > 0) return true;
+    RC.trafficParking.signal(v, 'left');
+    if (!clear()) return true;
     v.trip = null;
+    v.leftKerb = true;
     v.steerBack = true;                                  /* nose out into the lane */
     return false;
   }
