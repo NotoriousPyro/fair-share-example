@@ -15,8 +15,11 @@ function load(names) {
   return window;
 }
 
+const FRONTAGES = ['vendor/three.min', 'models/buildings', 'models/house-stairs',
+  'models/shop-upper-floors', 'models/city-frontages'];
+
 test('each block is a shop to the town, with a wall the size its plot has', () => {
-  const w = load(['vendor/three.min', 'models/buildings', 'models/city-frontages']);
+  const w = load(FRONTAGES);
   const { buildings } = w.RC.models;
   const lots = load(['data/placements', 'data/pois', 'data/missions', 'world/city-lots']).RC.cityLots;
   const built = lots.parcels.filter(p => p.kind === 'frontage');
@@ -35,7 +38,7 @@ test('each block is a shop to the town, with a wall the size its plot has', () =
 });
 
 test('the shops and some windows upstairs are lit after dark, and only then', () => {
-  const w = load(['vendor/three.min', 'models/buildings', 'models/city-frontages']);
+  const w = load(FRONTAGES);
   const block = w.RC.models.buildings.frontage(0, 1, 2);
   for (const level of block.levels) {
     const lit = level.object.getObjectByName('night-windows');

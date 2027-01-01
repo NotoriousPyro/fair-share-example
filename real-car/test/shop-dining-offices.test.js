@@ -79,8 +79,9 @@ test('the stair route stays clear in every fitted room', () => {
       const r = premises.room, door = premises.plan.front;
       const side = r.corner < 0 ? 1 : -1;
       const st = { x0: side < 0 ? r.x0 : r.x1 - 1.2, x1: side < 0 ? r.x0 + 1.2 : r.x1,
-        z0: r.z0, z1: r.z0 + 3 };
+        z0: r.z0, z1: premises.plan.stairs ? premises.plan.stairs.flights[0].zBottom + 0.9 : r.z0 + 3 };
       for (const c of inside.userData.colliders) {
+        if (c.stairs) continue;        /* the staircase itself */
         const overlap = c.x1 > st.x0 + 0.05 && c.x0 < st.x1 - 0.05 && c.z1 > st.z0 + 0.05 && c.z0 < st.z1 - 0.05;
         assert.ok(!overlap, `${trade} v${variant}: furniture blocks the stair route at ` +
           JSON.stringify({ c, st }));

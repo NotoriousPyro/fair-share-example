@@ -125,8 +125,10 @@ test('the terminal and the tower keep their frames and gain detail', () => {
   assert.equal(terminal.name, 'airport-terminal');
   assert.deepEqual(terminal.userData.size, { x: 20, z: 15, height: 6 });
   assert.equal(terminal.userData.doorSide, '-x');
-  assert.equal(findGlass(terminal).length, 1);
-  /* the entrance face keeps its own features: no real panes on -X */
+  /* two glazing meshes now: civic-detail's own, plus the terminal's
+     entrance panes from airport.js (the west face was opened there) */
+  assert.equal(findGlass(terminal).length, 2);
+  /* the entrance face keeps its own features: no civic panes on -X */
   assert.ok(t.RC.models.civicDetail.windows('airport-terminal')
     .every(p => p.nx !== -1), 'no panes over the terminal entrance');
 
@@ -194,7 +196,8 @@ test('everything builds with no document at all', () => {
   assert.equal(findGlass(h.levels[0].object).length, 1);
   const terminal = t.RC.models.airport.terminal();
   assert.equal(terminal.name, 'airport-terminal');
-  assert.equal(findGlass(terminal).length, 1);
+  /* civic-detail's glazing plus the terminal's own entrance panes */
+  assert.equal(findGlass(terminal).length, 2);
 });
 
 test('detail geometry stays inside the building envelope', () => {

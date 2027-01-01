@@ -8,7 +8,8 @@ const THREE = require('../js/vendor/three.min.js');
 
 const window = {};
 const context = vm.createContext({ window, THREE, get RC() { return window.RC; } });
-for (const file of ['buildings.js', 'residential-detail.js', 'barn-fittings.js', 'blue-house-interior.js', 'nature.js']) {
+for (const file of ['buildings.js', 'residential-detail.js', 'barn-fittings.js', 'blue-house-exterior.js',
+  'blue-house-interior.js', 'nature.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), context);
 }
 const { buildings, nature } = window.RC.models;
@@ -71,4 +72,12 @@ test('custom house looks do not reuse another footprint or roof', () => {
     'a smaller custom look keeps its own footprint: ' + narrow.x + ' x ' + narrow.z);
   assert.ok(steep.y > wide.y + 0.5,
     'a steeper custom look keeps its own roof: ' + steep.y + ' against ' + wide.y);
+});
+
+test('the blue house keeps its tall chimney, above the ridge at every distance', () => {
+  const house = buildings.blueHouse();
+  for (const level of house.levels) {
+    level.object.updateMatrixWorld(true);
+    assert.ok(new THREE.Box3().setFromObject(level.object).max.y > 11);
+  }
 });

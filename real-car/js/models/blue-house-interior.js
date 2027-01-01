@@ -10,8 +10,12 @@ RC.models = RC.models || {};
 
   /* a house of this number has shuttered windows and a dining room */
   var NUMBER = 2, HIGH = 6;
+  /* a wide front gable and dark shutters; its porch hood and chimney are its
+     own: models/blue-house-exterior.js */
   var LOOK = { x: 14, z: 12,
-    style: ['#3f73c4', '#5c5f69', '#f0ede4', '#e8e4da', 'lap', 'shutters', 'side', 0.5, 'gable', 'veranda'] };
+    style: ['#3f73c4', '#5c5f69', '#f0ede4', '#e8e4da', 'lap', 'shutters', 'side', 0.5, 'gable', 'own'],
+    shutter: '#262a33', gable: { half: 2.7, peak: 2.3 },
+    exterior: function (g, house) { RC.models.blueHouseExterior(g, house); } };
 
   RC.models.blueHouse = function () { return RC.models.buildings.house(NUMBER, HIGH, LOOK); };
 

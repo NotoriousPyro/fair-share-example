@@ -1,5 +1,7 @@
 /* Real Car — js/models/shop-retail.js: what the bakery, chemist, bookshop,
- * grocer, hardware shop and greengrocer sell, in their rooms and windows.
+ * grocer, hardware shop and greengrocer sell in their rooms, and what every
+ * trade with a window ledge stands in its window — cafés, bistros and tea
+ * rooms among them.
  *
  * Furnishes through RC.shopInteriors.dress (models/shop-interiors.js has the
  * room's shape). RC.shopRetail = { window(trade, wide, put) } stands goods in a
@@ -340,15 +342,64 @@ RC.shopRetail = (function () {
     RC.shopInteriors.dress(trade, function (room) { furnish(SHOPS[trade], room); });
   });
 
-  /* what stands in a window: a row of [width, height, colours, tiers] */
+  /* what stands in a window: a row of [width, height, colours, tiers], or a
+     function (wide, put) that stands its own goods on the ledge */
   var SHOWN = {
     BAKERY: [0.34, 0.12, [CRUST, PALE], 3], CHEMIST: [0.14, 0.26, [WHITE, '#3d8fae', '#e4b7c4', GREEN], 2],
     BOOKS: [0.09, 0.32, [RED, BLUE, GOLD, GREEN], 1], GROCER: [0.16, 0.18, [RED, GOLD, BLUE, LEAF], 2],
     HARDWARE: [0.24, 0.26, [STEEL, RED, BLACK, GOLD], 1], GREENGROCER: [0.17, 0.15, [ORANGE, RED, LEAF, GOLD], 2]
   };
+  /* cafés, bistros and tea rooms had no entry here, so their windows fell
+     back to plain coloured blocks. Each stands its trade's goods on the
+     ledge (its top is y 0.63), each in its own stretch of the one plane of
+     glass, so nothing overlaps */
+  function saucerCup(put, u, drink) {
+    put(u, 0.63, 0.14, 0.015, WHITE);              /* the saucer */
+    put(u, 0.645, 0.08, 0.07, WHITE);               /* the cup */
+    put(u, 0.703, 0.06, 0.012, drink);              /* what is in it */
+  }
+  SHOWN.CAFÉ = function (wide, put) {
+    var end = wide / 2 - 0.1;
+    [-end, end].forEach(function (u, i) {           /* the coffee pots */
+      put(u, 0.63, 0.13, 0.18, DARK);
+      put(u, 0.81, 0.07, 0.03, BLACK);              /* the lid */
+      put(u + (i ? -0.09 : 0.09), 0.71, 0.05, 0.05, DARK);   /* the spout */
+    });
+    [-wide / 4 - 0.1, -wide / 4 + 0.12, wide / 4 - 0.12, wide / 4 + 0.1].forEach(function (u) {
+      saucerCup(put, u, '#6b3f28');
+    });
+    put(0, 0.63, 0.05, 0.2, STEEL);                 /* the cake stand */
+    put(0, 0.83, 0.34, 0.02, WHITE);
+    [-0.1, 0, 0.1].forEach(function (k, i) {
+      put(k, 0.85, 0.08, 0.07, ['#e7b9b0', CRUST, PALE][i]);
+    });
+  };
+  SHOWN.BISTRO = function (wide, put) {
+    run(-wide / 2 + 0.15, wide / 2 - 0.15, 0.24, function (i, u) {
+      if (i % 2) { put(u, 0.63, 0.05, 0.1, '#c8d4dc'); return; }   /* a glass */
+      var c = [GREEN, '#4a2a3a', '#2f4a2a'][(i >> 1) % 3];          /* a bottle */
+      put(u, 0.63, 0.07, 0.24, c);
+      put(u, 0.87, 0.03, 0.08, c);                                 /* the neck */
+      put(u, 0.71, 0.072, 0.07, '#d8cfb8');                         /* the label */
+    });
+  };
+  SHOWN['TEA ROOMS'] = function (wide, put) {
+    var end = wide / 2 - 0.12;
+    [-end, end].forEach(function (u, i) {           /* the teapots */
+      put(u, 0.63, 0.16, 0.13, WHITE);
+      put(u, 0.76, 0.08, 0.03, WHITE);              /* the lid */
+      put(u + (i ? -0.1 : 0.1), 0.68, 0.06, 0.035, WHITE);   /* the spout */
+    });
+    [[-wide / 2 + 0.35, -0.25], [0.25, wide / 2 - 0.35]].forEach(function (seg) {
+      run(seg[0], seg[1], 0.28, function (i, u) { saucerCup(put, u, '#a9713d'); });
+    });
+    put(0, 0.63, 0.3, 0.02, WHITE);                 /* a plate of scones */
+    [-0.08, 0.08].forEach(function (k) { put(k, 0.65, 0.11, 0.06, PALE); });
+  };
   function display(trade, wide, put) {
     var s = SHOWN[trade];
     if (!s) return false;
+    if (typeof s === 'function') { s(wide, put); return true; }
     for (var tier = 0; tier < s[3]; tier++) {
       run(-wide / 2 + 0.15 + tier * 0.22, wide / 2 - 0.15 - tier * 0.22, s[0] + 0.08, function (i, u) {
         put(u, 0.63 + tier * (s[1] + 0.02), s[0], s[1] * (trade === 'BOOKS' ? 1 - (i % 3) * 0.12 : 1),

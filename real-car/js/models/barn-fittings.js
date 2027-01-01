@@ -182,14 +182,15 @@ RC.models.barnFittings = (function () {
     bale(-5.2, FLOOR + 0.42, -5.1);
     bale(-5.6, FLOOR, -4.4, true);
 
-    /* one mesh a colour; a little light of their own, or the shade under
-       the roof turns them black behind the glass */
+    /* one mesh a colour. They can fill the screen, so each is matt, the
+       cheapest to draw, and takes no shadows; a little light of its own
+       stands for what the walls throw back */
     var group = new THREE.Group();
     group.name = 'barn-fittings';
     Object.keys(parts).forEach(function (colour) {
-      var material = kit.mat(COLOURS[colour], 0.92);
+      var material = kit.matte(COLOURS[colour]);
       material.emissive = new THREE.Color(COLOURS[colour]);
-      material.emissiveIntensity = 0.22;
+      material.emissiveIntensity = 0.1;
       var position = [], normal = [];
       parts[colour].forEach(function (box) {
         var geo = box.geometry.toNonIndexed();
@@ -204,7 +205,6 @@ RC.models.barnFittings = (function () {
       merged.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
       merged.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
       var mesh = new THREE.Mesh(merged, material);
-      mesh.receiveShadow = true;           /* the walls and roof throw the shadows */
       group.add(mesh);
     });
     return { group: group, data: data };

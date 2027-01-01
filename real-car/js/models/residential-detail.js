@@ -249,8 +249,9 @@ RC.models.residentialDetail = (function () {
     /* Close enough to look in, the windows and doorways are openings with
        the inside of the walls behind them; far off the walls are whole. */
     var open = !t.far, DEEP = 0.18;
-    var planks = paint('#a98660', 0.9, texture('boards', 2, boards));
-    planks.emissive = new THREE.Color('#a98660').multiplyScalar(0.22);
+    var planks = kit.matte('#a98660');
+    planks.map = texture('boards', 2, boards) || null;
+    planks.emissive = new THREE.Color('#a98660').multiplyScalar(0.1);
     var sideHoles = [-3.6, -1.2, 1.2, 3.6].map(function (u) { return [u - 0.45, u + 0.45, 2, 3]; });
     var endHoles = [-6.5, 6.5].map(function (u) { return [u - 0.6, u + 0.6, 1.9, 3]; });
     var doorway = [-2.05, 2.05, 0, 4], hatch = [-0.72, 0.72, 5.5, 6.8];
