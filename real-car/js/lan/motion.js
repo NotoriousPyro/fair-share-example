@@ -75,7 +75,10 @@ RC.lanMotion = (function () {
     w.input = d;
   }
 
-  function advance(w) {
+  /* The steps a walker asked for, no faster and no longer than he can have
+     walked: the one rule of the host's browser and the dedicated server.
+     step(x, z, ms) takes him there. */
+  function stride(w, run, crouched, step) {
     var d = w.input;
     if (!d) return;
     w.input = null;
@@ -83,19 +86,25 @@ RC.lanMotion = (function () {
     w.credit = Math.min(300, w.credit + now - w.at);
     w.at = now;
     w.pose = d[1]; w.m = w.pose & 1; w.h = d[2] / 1000;
-    var speed = w.pose & 2 ? RC.models.playerCrouch.SPEED : RC.player.runSpeed;
+    var speed = w.pose & 2 ? crouched : run;
     for (var i = 3; i < d.length; i++) {
       var n = d[0] - (d.length - 1 - i);
       if (n <= w.ack) continue;
       w.ack = n;
-      var step = d[i], ms = Math.min(w.credit, step[2]);
+      var ask = d[i], ms = Math.min(w.credit, ask[2]);
       w.credit -= ms;
       if (!w.m || !ms) continue;
-      var scale = Math.min(1, speed * ms / (Math.hypot(step[0], step[1]) || 1)) / 1000;
-      var pos = { x: w.x + step[0] * scale, z: w.z + step[1] * scale };
+      var scale = Math.min(1, speed * ms / (Math.hypot(ask[0], ask[1]) || 1)) / 1000;
+      step(w.x + ask[0] * scale, w.z + ask[1] * scale, ms);
+    }
+  }
+
+  function advance(w) {
+    stride(w, RC.player.runSpeed, w.input && w.input[1] & 2 ? RC.models.playerCrouch.SPEED : 0, function (x, z, ms) {
+      var pos = { x: x, z: z };
       w.y = RC.homes.remoteStep(w, w, pos, ms);
       w.x = pos.x; w.z = pos.z;
-    }
+    });
   }
 
   function row(id, w) {
@@ -147,7 +156,11 @@ RC.lanMotion = (function () {
       var p = { x: r[2] / 1000, y: r[3] / 1000, z: r[4] / 1000,
         h: r[5] / 1000, pose: r[6], m: r[6] & 1 };
       if (id === RC.lan.id) reconcile(p, r[7]);
-      else { players[id] = p; present(p, id); }
+      else {
+        /* a dedicated city has no town geometry: stand them on the ground here */
+        if (RC.lan.dedicated) p.y = RC.car.groundHeight(p.x, p.z);
+        players[id] = p; present(p, id);
+      }
     });
   }
 
@@ -327,6 +340,6 @@ RC.lanMotion = (function () {
     });
   }
 
-  return { restore: restore, occupied: occupied, init: init, update: update, sample: sample, clean: clean, door: door, place: place, ride: ride,
+  return { stride: stride, restore: restore, occupied: occupied, init: init, update: update, sample: sample, clean: clean, door: door, place: place, ride: ride,
     player: function (id) { return id === RC.lan.id ? local() : players[id] || null; } };
 })();

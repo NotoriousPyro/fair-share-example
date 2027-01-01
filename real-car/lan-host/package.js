@@ -16,7 +16,8 @@ const { RUNTIME } = require('./server.js');
 
 const NODE = 'v26.15.1';
 const TARGETS = ['linux-x64', 'linux-arm64', 'win-x64', 'darwin-arm64', 'darwin-x64'];
-const MODULES = ['lobby', 'server', 'mdns', 'host'];
+const MODULES = ['lobby', 'server', 'mdns', 'dedicated/transport', 'dedicated/rules',
+  'dedicated/session', 'dedicated/world', 'dedicated/snapshot', 'dedicated/index', 'host'];
 const game = path.join(__dirname, '..');
 const dist = path.join(__dirname, 'dist');
 const cache = path.join(dist, 'node-' + NODE);
@@ -46,7 +47,10 @@ function stamp(files, folder) {
 /* a packaged program has only one script, so the modules go into one */
 function bundle() {
   const parts = MODULES.map(name => `modules['./${name}.js'] = (module, require) => {\n` +
-    fs.readFileSync(path.join(__dirname, name + '.js'), 'utf8') + '\n};');
+    /* a module in a folder names its neighbours from there: one flat list here */
+    fs.readFileSync(path.join(__dirname, name + '.js'), 'utf8')
+      .replace(/require\('\.\/([\w-]+)\.js'\)/g, (all, other) => name.includes('/') ?
+        `require('./${path.posix.dirname(name)}/${other}.js')` : all) + '\n};');
   return `'use strict';
 const modules = {}, loaded = {};
 const real = require;
