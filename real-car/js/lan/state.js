@@ -18,7 +18,7 @@ RC.lanState = (function () {
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 8, furniture: 5, breach: 11, parked: 6, burnt: 2, restore: 1 };
+  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 8, furniture: 5, breach: 11, parked: 6, burnt: 2, restore: 1, skip: 0 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
@@ -41,6 +41,12 @@ RC.lanState = (function () {
     found.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
     bodies = found.map(function (f) { return f.o; });
     return bodies;
+  }
+
+  /* one number for a building, however many solids it is made of; the town
+     garage is only the walls of it in the list */
+  function indexOfBody(body) {
+    return all().findIndex(function (o) { return RC.buildingDamage.bodyOf(o) === body; });
   }
 
   function note(kind, data, only) {
@@ -68,7 +74,7 @@ RC.lanState = (function () {
       return;
     }
     if (kind === 'blast') {
-      var list = only && only.map(function (i) { return all()[i]; });
+      var list = only && only.map(function (i) { return all()[i] && RC.buildingDamage.bodyOf(all()[i]); });
       own.blast({ x: d[0], y: d[1], z: d[2] }, d[3], d[4],
         list ? function (body) { return list.indexOf(body) >= 0; } : undefined);
       return;
@@ -104,10 +110,16 @@ RC.lanState = (function () {
     damage.blast = function (p, radius, joules, sees) {
       var d = [p.x, p.y, p.z, radius, joules];
       if (forward('blast', d)) return 0;
-      var reached = sees ? [] : null;
-      var count = own.blast(p, radius, joules, sees && function (body, near) {
-        var yes = sees(body, near), i = yes ? all().indexOf(body) : -1;
-        if (i >= 0 && reached.indexOf(i) < 0 && reached.length < 100) reached.push(i);
+      /* which buildings it reached, to forget one that is mended again */
+      var reached = [];
+      var count = own.blast(p, radius, joules, function (body, near) {
+        var yes = !sees || sees(body, near), i = yes ? indexOfBody(body) : -1;
+        if (i >= 0 && reached && reached.indexOf(i) < 0) {
+          reached.push(i);
+          /* too many to name: everything in reach, then */
+          if (reached.length > 100 && !sees) reached = null;
+          else if (reached.length > 100) reached.pop();
+        }
         return yes;
       });
       note('blast', d, reached);
@@ -164,8 +176,13 @@ RC.lanState = (function () {
       own.restore = mending.restore;
       mending.restore = function (body) {
         if (!own.restore(body)) return false;
-        var i = all().findIndex(function (o) { return RC.buildingDamage.bodyOf(o) === body; });
-        if (i >= 0 && !guest()) note('restore', [i]);
+        var i = indexOfBody(body);
+        if (i >= 0 && !guest()) {
+          if (RC.lanStructural) RC.lanStructural.forget(log, i, body, function (n) {
+            return !!all()[n] && RC.buildingDamage.bodyOf(all()[n]) === body;
+          });
+          note('restore', [i]);
+        }
         return true;
       };
     }
@@ -408,7 +425,7 @@ RC.lanState = (function () {
     lan.on('blow', function (m) {
       /* only the host sets one off */
       if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'parked' || m[0] === 'burnt' ||
-          m[0] === 'restore') return;
+          m[0] === 'restore' || m[0] === 'skip') return;
       var d = m[1];
       if (m[0] === 'blast') {
         var at = { x: d[0], y: d[1], z: d[2] };
