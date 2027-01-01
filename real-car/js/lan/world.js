@@ -312,6 +312,7 @@ RC.lanWorld = (function () {
     var lan = RC.lan;
     RC.lanLobby.init();
     RC.lanNames.init();
+    if (RC.lanPlayers) RC.lanPlayers.init();
     RC.lanNames.on(function (ids) {
       ids.forEach(function (id) {
         var a = avatars[id];
