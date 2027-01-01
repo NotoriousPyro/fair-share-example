@@ -1042,7 +1042,7 @@ RC.hud = (function () {
     /* Stroke width follows each road's real width at the map scale
        (RC.roads.widths, the roads.js WIDTHS table), floored and
        capped so every class stays visible at any zoom. */
-    var roadWidths = (RC.roads && RC.roads.widths) || { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+    var roadWidths = (RC.roads && RC.roads.widths) || { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6, lane: 7 };
     data.segments.forEach(function (segment) {
       var a = project(segment.a);
       var b = project(segment.b);
@@ -1861,6 +1861,8 @@ RC.hud = (function () {
     /* ...and robs the bank or the till (bank-robbery.js) */
     var rob = RC.bankRobbery ? RC.bankRobbery.hint() : null;
     if (rob) { take = rob; inRange = false; }
+    /* ...and opens a garden gate (world/garden-boundaries.js) */
+    if (!take && RC.gardenBoundaries) take = RC.gardenBoundaries.hint();
     /* ...and picks up a passenger or ends the ride (jobs.js) */
     var job = RC.jobs ? RC.jobs.prompt() : null;
     if (job && !job.button) job = null;

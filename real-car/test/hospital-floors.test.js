@@ -54,6 +54,51 @@ test('he walks to the top floor and back, and not through walls', () => {
   assert.strictEqual(h.rooms.length, 80);
 });
 
+test('wherever he crosses the stair door, he can walk on and back out', () => {
+  const RC = {};
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'),
+    { window: { RC }, RC, THREE });
+  const h = RC.hospitalFloors, world = new THREE.Group(), building = new THREE.Group();
+  world.name = 'world';
+  building.name = 'hospital';
+  world.add(building);
+  h.scene = { getObjectByName: () => world };
+  const walk = (at, dx, dz, n) => {
+    for (let i = 0; i < n; i++) {
+      const from = { x: at.x, z: at.z };
+      at.x += dx;
+      at.z += dz;
+      h.move(from, at);
+    }
+    return at;
+  };
+  /* reception's walls nudge him off the jamb, so a step can aim wider than it
+     lands, or leave him already a little way in */
+  for (const [from, to] of [[[1.1, 19.23], [1.36, 19.15]], [[-1.34, 19.17], [-1.4, 19.1]]]) {
+    h.reset();
+    const pos = { x: to[0], z: to[1] };
+    assert.ok(h.move({ x: from[0], z: from[1] }, pos) && h.active, 'caught at ' + from);
+  }
+  /* walking straight out a little wide of the door */
+  for (const side of [-1, 1]) {
+    h.reset();
+    const at = walk({ x: 0, z: 19.4 }, 0, -0.07, 25);
+    walk(at, side * 0.07, 0, 19);
+    assert.ok(Math.abs(at.x) > 1.2 && walk(at, 0, 0.07, 60).z > 19.2, 'round the jamb: ' + at.x + ' ' + at.z);
+  }
+  /* straight and aslant, both jambs */
+  for (const x of [-1.24, -1.18, -0.6, 0, 0.6, 1.18, 1.24]) {
+    for (const slant of [-0.05, 0, 0.05]) {
+      h.reset();
+      const at = walk({ x: x - slant * 3, z: 19.4 }, slant, -0.07, 3);
+      walk(at, 0, -0.07, 20);
+      assert.ok(h.active && at.z < 18, 'in at ' + x + ' ' + slant + ': ' + at.z);
+      walk(at, 0, 0.07, 30);
+      assert.ok(!h.active && at.z > 19.2, 'out at ' + x + ' ' + slant + ': ' + at.z);
+    }
+  }
+});
+
 /* a hospital whose east end is down to `east` storeys */
 function broken() {
   const RC = { car: { groundHeight: () => 0 }, weapons: { harm: [], playerBlastHarm(d) { this.harm.push(d); } } };

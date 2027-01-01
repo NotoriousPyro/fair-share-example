@@ -20,25 +20,39 @@ No codes, no accounts, and nothing goes over the internet.
 
 ## In the game
 
-- One player: **Join a friend** (or Pause, **Play with friends**), type a
+- One player: **Multiplayer > LAN** (or Pause, **Multiplayer > LAN**), type a
   name, **Host a game**.
 - The others: the same menu, **Join** next to that name.
 - The host presses **Let in**. Up to 4 players.
 
 Host programs on other computers of the network are listed there too.
 
+## Dedicated server
+
+The program can also run a city by itself, without a browser on that computer.
+Type `d` and press Enter in its window, or start it with `--dedicated`
+(unattended). Everybody, that computer too if you like, opens the address and
+picks **Multiplayer > LAN**, then **Join the city**. Nobody is the host: the city
+and its clock go on when all have left, until the program stops. Its name is
+that of `--name`; the window shows who joins and leaves.
+
+So far the city is for walking together, up to 3 players, with doors and the
+time of day. It has no traffic or police, and cars, combat and the rest are not
+shared yet.
+
 ## The game from GitHub Pages
 
 A page from the internet cannot find computers on your network. To play without
 codes, open the host program's address instead. The game is inside the program,
-and progress is saved separately for each address. **Use codes instead** and
+and progress is saved separately for each address. **QR code** and
 the manual invite and reply codes still work everywhere.
 
 ## Options
 
 `--address 192.168.1.20` chooses the network, `--port 8750` the port,
 `--name "Kitchen PC"` the name other hosts see, `--no-mdns` turns off
-`realcar.local` and the finding of other hosts.
+`realcar.local` and the finding of other hosts,
+`--dedicated` runs a city (above).
 
 ## Build it yourself
 

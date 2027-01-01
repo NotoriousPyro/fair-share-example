@@ -23,6 +23,7 @@ RC.save = (function () {
     loot: [],             /* the stolen things carried - used by js/loot.js */
     robbed: {},           /* by house, the indexes of its things that are gone - js/loot.js */
     bunkerFound: false,   /* he has been in the army bunker - js/army-bunker.js */
+    warhead: 0,           /* s until the bunker cradle has one again - js/warhead.js */
     fenced: [],           /* records of sold loot - used by js/fence.js */
     heist: 0,             /* stolen cash not yet got away with - js/bank-robbery.js */
     garage: null,         /* garage state (damage, upgrades, plate) - owned by js/garage.js */

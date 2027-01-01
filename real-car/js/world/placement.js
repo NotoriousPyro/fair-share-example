@@ -251,9 +251,12 @@ RC.worldParts.placement = function (W) {
           placedByPoi[p.poi] = obj;
         }
       }
-      if (p.model === 'buildings.house' && !p.poi && obj.userData.size) {
+      /* the estate lays its own paths, to a lane the road graph lacks */
+      if (p.model === 'buildings.house' && !p.poi && p.worn === undefined && obj.userData.size) {
         placedHouses.push({ x: p.x, z: p.z, rotY: p.rotationY || 0, size: obj.userData.size });
       }
+      /* age it before anything takes note of what it is made of */
+      if (p.worn !== undefined && RC.models.outerSuburb) RC.models.outerSuburb.wear(obj, p);
       W.root.add(obj);
       if (RC.buildingDamage) RC.buildingDamage.prepare(obj);
       if (parts[0] === 'buildings') RC.sceneryQuality.add(obj, false);
@@ -267,6 +270,8 @@ RC.worldParts.placement = function (W) {
         RC.homes.add(p.x + ',' + p.z, obj.userData.plan.kind, obj);
       }
     }
+    if (RC.outerSuburb && RC.models.outerSuburb) W.root.add(RC.models.outerSuburb.grounds(RC.outerSuburb));
+    if (RC.cityLots && RC.models.houseGardens) buildGardens();
   }
 
   var parkedBatchParts = [];
@@ -282,6 +287,25 @@ RC.worldParts.placement = function (W) {
   /* Merge repeated static material groups while preserving the root's
      collision metadata. Each root keeps its own shadow mesh for driving;
      the shared batch and the root copy are switched in the frame tick. */
+  /* The town's gardens, clear of the places, trees and parked cars; the
+     four houses of frontGarden() keep theirs. */
+  function buildGardens() {
+    var data = RC.data, keep = RC.cityLots.spots();
+    function around(p, r) { keep.push({ x0: p.x - r, x1: p.x + r, z0: p.z - r, z1: p.z + r }); }
+    (data.parkedCars || []).forEach(function (p) { around(p, 2.6); });
+    data.placements.forEach(function (p) { if (p.model === 'nature.tree') around(p, 1.8); });
+    [[-472.5, -226.5], [-428.5, -225.5], [-374.5, -226.5], [-371.5, -175.5]].forEach(function (h) {
+      keep.push({ x0: h[0] - 9, x1: h[0] + 9, z0: h[1] < -200 ? h[1] : h[1] - 14, z1: h[1] < -200 ? h[1] + 20 : h[1] });
+    });
+    /* where a fence or wall already stands, no hedge is wanted */
+    var runs = RC.gardenBoundaries ? RC.gardenBoundaries.layout.pieces : [];
+    var fences = runs.map(function (p) {
+      var x = Math.abs(p.dx) * p.length / 2 + 0.2, z = Math.abs(p.dz) * p.length / 2 + 0.2;
+      return { x0: p.x - x, x1: p.x + x, z0: p.z - z, z1: p.z + z };
+    });
+    RC.models.houseGardens.build(RC.cityLots.parcels, keep, fences).forEach(function (g) { W.root.add(g); });
+  }
+
   function mergeParkedCar(car, shadowItems) {
     car.updateMatrixWorld(true);
     var invCar = new THREE.Matrix4().copy(car.matrixWorld).invert();
@@ -333,7 +357,8 @@ RC.worldParts.placement = function (W) {
       delete car.userData.unmerge;
       mergedMeshes.forEach(function (o, i) { homes[i].add(o); });
       parts.forEach(function (part) {
-        car.remove(part);
+        /* wherever it is by now: the far-car twin moves the parts down */
+        part.removeFromParent();
         part.geometry.dispose();
       });
     };
@@ -504,6 +529,7 @@ RC.worldParts.placement = function (W) {
     var garden = new THREE.Group();
     garden.name = 'front-garden';
     garden.position.set(x, 0, z);
+    /* what encloses it is garden-boundaries.js's */
     garden.rotation.y = house.rotY;
     /* The door origin includes 12 cm beyond the wall. Start beneath
        the cottage's outer step or the ordinary house's threshold. */
@@ -512,25 +538,6 @@ RC.worldParts.placement = function (W) {
     path.position.z = (distance + start) / 2;
     garden.add(path);
 
-    function hedge(length, variant, across, along, turn) {
-      var run = RC.models.gardenHedge.hedge(length, variant);
-      run.position.set(across, 0, along);
-      run.rotation.y = turn;
-      garden.add(run);
-    }
-    var front = distance - 1.4;
-    if (cottage || south) {
-      var fence = RC.models.gardenFence.picket(16, { at: 0, width: 2 });
-      fence.rotation.y = -Math.PI / 2;
-      fence.position.z = front;
-      garden.add(fence);
-    } else {
-      hedge(7, 0, -4.6, front, 0);
-      hedge(7, 1, 4.6, front, 0);
-    }
-    /* A short return faces the cross street, clear of the corner. */
-    var side = opposite || south ? -1 : 1;
-    hedge(10, 2, side * 7.8, front - 5, Math.PI / 2);
     W.root.add(garden);
     RC.sceneryQuality.add(garden, true);
     cullables.push({ obj: garden, x: x, z: z, reach: distance + 2 });
@@ -540,6 +547,7 @@ RC.worldParts.placement = function (W) {
   function buildGuardedExtras() {
     RC.aircraftHulls.meshes.length = 0;
     if (!RC.models) return;
+    if (RC.gardenBoundaries) RC.gardenBoundaries.build(W.root);
     var M = RC.models;
 
     if (M.helicopter) {
@@ -637,7 +645,9 @@ RC.worldParts.placement = function (W) {
       drivewayZ(-150, 266, 296);   /* C: z=300 road -> barn south face */
       drivewayZ(250, 304, 444);    /* D: z=300 road -> barn north face */
       /* paved drives to the forecourts of the businesses */
+      if (RC.homeDriveways) RC.homeDriveways.build(W.root);
       (RC.data.serviceDrives || []).forEach(function (row) {
+        if (row.home) return;
         var drive = RC.models.serviceDrive && RC.models.serviceDrive(row);
         if (drive) W.root.add(drive);
       });

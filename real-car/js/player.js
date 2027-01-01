@@ -192,6 +192,14 @@ RC.player = (function () {
     return m;
   }
 
+  /* on a bed, or about to step on or off one: way is 1 ahead, -1 back */
+  function onBed(x, z, heading, way) {
+    var on = groundAt(x, z), reach = 0.35 * way;
+    var next = groundAt(x - Math.sin(heading) * reach, z - Math.cos(heading) * reach);
+    var floor = RC.homes.active.shell.userData.floorY + RC.homes.height();
+    return Math.abs(next - on) > 0.15 || on - floor > 0.2;
+  }
+
   /* Ground height under a point, reusing the car's kerb query
      (RC.car.groundHeight) instead of duplicating the raycast. */
   function groundAt(x, z) {
@@ -868,6 +876,8 @@ RC.player = (function () {
     if (fall || !state.pos || (RC.flight && RC.flight.active())) return null;
     /* upstairs the ambulance below is out of reach */
     if (RC.hospitalFloors && RC.hospitalFloors.upstairs) return null;
+    var cased = RC.warhead && RC.warhead.reach(state.pos);
+    if (cased) return cased;
     var bunker = RC.armyBunker.action(state.pos);
     if (bunker) return bunker;
     if (RC.homes) {
@@ -1221,10 +1231,44 @@ RC.player = (function () {
     return prop ? { x: prop.mesh.position.x, z: prop.mesh.position.z, h: prop.mesh.rotation.y } : null;
   }
 
+  /* What he left standing that may be cleared (vehicle-respawn.js): cars
+     taken from traffic, and cars of the map moved from their spot or burnt
+     out. His own and bought ones never. */
+  function unattended() {
+    var out = [];
+    function burnt(mesh) { return RC.car.health.state(mesh) === 'burnt'; }
+    function ours(e) { return e && !e.owned && !e.forsale; }
+    props.forEach(function (p) {
+      var e = p.entry;
+      if (p.kind === 'traffic') out.push({ mesh: p.mesh, prop: p, entry: null });
+      else if (p.kind === 'parked' && !p.away && !p.laid && ours(e) &&
+          (burnt(p.mesh) || Math.hypot(p.mesh.position.x - e.x, p.mesh.position.z - e.z) > 3)) {
+        out.push({ mesh: p.mesh, prop: p, entry: e });
+      }
+    });
+    ((RC.data && RC.data.parkedCars) || []).forEach(function (e) {
+      if (!ours(e) || consumed[entryKey(e)]) return;
+      var mesh = parkedMesh(e);
+      if (mesh && burnt(mesh)) out.push({ mesh: mesh, prop: null, entry: e });
+    });
+    return out;
+  }
+
+  function retire(v) {
+    RC.vehicleRoll.forget(v.mesh);
+    if (RC.car.health.state(v.mesh) !== 'ok') RC.car.health.reset(v.mesh);
+    if (v.prop) {
+      props.splice(props.indexOf(v.prop), 1);
+      restoreTaken(v.prop.kind, v.mesh, v.entry);
+    }
+    RC.car.refreshObstacles();
+  }
+
   /* those go back to their places: the host's town is new, or left */
-  function standBack() {
+  function standBack(ex, ez) {
     props = props.filter(function (p) {
-      if (!p.laid) return true;
+      if (!p.laid || ex !== undefined && !(Math.abs(p.entry.x - ex) < 0.1 &&
+          Math.abs(p.entry.z - ez) < 0.1)) return true;
       RC.vehicleRoll.forget(p.mesh);
       if (RC.car.health && RC.car.health.state(p.mesh) !== 'ok') RC.car.health.reset(p.mesh);
       restoreTaken(p.kind, p.mesh, p.entry);
@@ -2467,14 +2511,10 @@ RC.player = (function () {
       state.running = false;
     }
     /* he takes it slowly getting on and off a bed, and walking on one */
-    if (!stair && RC.homes && RC.homes.active && target) {
-      var on = groundAt(state.pos.x, state.pos.z), reach = 0.35 * (target < 0 ? -1 : 1);
-      var next = groundAt(state.pos.x - Math.sin(state.heading) * reach,
-        state.pos.z - Math.cos(state.heading) * reach);
-      if (Math.abs(next - on) > 0.15 || on - RC.homes.active.shell.userData.floorY > 0.2) {
-        target = clamp(target, -BACK_SPEED, WALK_SPEED * 0.75);
-        state.running = false;
-      }
+    if (!stair && RC.homes && RC.homes.active && target &&
+        onBed(state.pos.x, state.pos.z, state.heading, target < 0 ? -1 : 1)) {
+      target = clamp(target, -BACK_SPEED, WALK_SPEED * 0.75);
+      state.running = false;
     }
     if (faceYaw !== null) {
       var turnA = Math.atan2(Math.sin(faceYaw - state.heading),
@@ -2671,6 +2711,7 @@ RC.player = (function () {
     place: place,
     /* one step on foot as the walls allow; changes `to` */
     walk: stopAtWalls,
+    floor: groundAt,
     ride: ride,
     unride: unride,
     board: board,
@@ -2679,6 +2720,7 @@ RC.player = (function () {
     lay: lay, burn: burn, stow: stow, parkedAt: parkedAt,
     seatRider: seatRider, unseatRider: unseatRider,
     standBack: standBack,
+    unattended: unattended, retire: retire,
     touch: isTouchDevice,
     holdPistol: holdPistol,
     syncPistolPose: function () {

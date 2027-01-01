@@ -19,7 +19,7 @@
  *   sampleCount, length }
  *
  * Built from the data modules (classic scripts):
- *   RC.data.graph       road graph (58 nodes / 82 edges) — also
+ *   RC.data.graph       road graph (62 nodes / 87 edges) — also
  *                       exported as RC.world.graph so the
  *                       HUD minimap draws the real map;
  *   RC.data.placements  every building/prop instance;
@@ -445,7 +445,7 @@ RC.world = (function () {
   function cullDistantProps() {
     var cam = RC.camera && RC.camera.camera;
     if (!cam || !W.scene || !W.scene.fog) return;
-    var far = W.scene.fog.far;
+    var far = Math.min(W.scene.fog.far, 700);
     if (typeof far !== 'number' || far <= 0) return;
     var cx = cam.position.x, cz = cam.position.z;
     for (var i = 0; i < cullables.length; i++) {
