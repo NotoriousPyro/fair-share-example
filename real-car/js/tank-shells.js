@@ -8,6 +8,7 @@
  *   gun         the firing tank's group: the shell passes through it
  * shell.fly(dt) -> true once it has struck or is spent
  * shell.remove()
+ *   remote      another player's shell: 'host' harms all but walls, 'shown' nothing
  * RC.tankShells.path(from, dir, gun) -> where such a shell would stop now */
 window.RC = window.RC || {};
 RC.tankShells = (function () {
@@ -36,7 +37,7 @@ RC.tankShells = (function () {
     return hit ? hit.point.clone() : from.clone().addScaledVector(dir, RANGE);
   }
 
-  function fire(from, dir, gun, byPlayer) {
+  function fire(from, dir, gun, byPlayer, remote) {
     var way = dir.clone().normalize();
     var mesh = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6),
       new THREE.MeshBasicMaterial({ color: 0xffd27a, toneMapped: false }));
@@ -64,7 +65,7 @@ RC.tankShells = (function () {
       var hit = meets(at, step, gun);
       if (hit) {
         var point = hit.point.clone();
-        if (hit.object) RC.weapons.shellStrike(hit, way, gun, byPlayer);
+        if (hit.object && remote !== 'shown') RC.weapons.shellStrike(hit, way, gun, byPlayer, remote === 'host');
         remove();
         /* to be seen and heard only: the shell has done its harm */
         RC.blast.detonate(point.addScaledVector(way, -0.3), { kind: 'rocket', ghost: true });

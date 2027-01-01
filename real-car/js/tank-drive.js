@@ -158,6 +158,7 @@ RC.tankDrive = (function () {
     if (!aboard || wait > 0 || shell || RC.app.getState() !== 'play') return false;
     var gun = muzzle();
     shell = RC.tankShells.fire(gun.pos, gun.dir, tank.group, true);
+    if (RC.lanTanks) RC.lanTanks.fired(gun.pos, gun.dir);
     wait = RELOAD;
     RC.audio.explosion(2, 0.5);
     if (RC.police.report) RC.police.report('gunfire', { x: gun.pos.x, z: gun.pos.z });

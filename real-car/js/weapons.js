@@ -1819,11 +1819,12 @@ RC.weapons = (function () {
 
   /* The shell itself strikes that thing: nothing round it is harmed.
      -> 'car', 'person', 'aircraft', 'player' or 'solid' */
-  function shellStrike(hit, dir, gun, byPlayer) {
+  function shellStrike(hit, dir, gun, byPlayer, sparingWalls) {
     var ps = RC.player && RC.player.state, own = [RC.car.mesh];
     if (ps && ps.car) own.push(ps.car.mesh);
     var tanks = ((RC.armyResponse && RC.armyResponse.units) || []).map(function (u) { return u.tank; });
     if (RC.tankDrive) tanks.push(RC.tankDrive.tank);
+    if (RC.lanTanks) tanks = tanks.concat(RC.lanTanks.tanks());
     tanks.forEach(function (t) { if (t) own.push(t.group); });
     /* a friend, or the car one drives: their own machine takes the harm */
     if (RC.lan && RC.lan.id && RC.lanCombat && RC.lanCombat.shelled(hit.object, SHELL_DAMAGE, dir)) {
@@ -1857,6 +1858,7 @@ RC.weapons = (function () {
       playerBlastHarm(0, { x: hit.point.x - dir.x, z: hit.point.z - dir.z }, 1);
       return 'player';
     }
+    if (sparingWalls) return 'solid';
     /* a wall gives way where it is struck, as far as the shell is wide */
     /* just outside it: a wall counts only a burst that is in front of it */
     var at = hit.point.clone().addScaledVector(dir, -0.4);
