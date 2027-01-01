@@ -242,7 +242,30 @@ RC.models.planeCabin = (function () {
     glass([[-0.6, 1.84, 0.93], [0.6, 1.84, 0.93], [0.6, 2.22, 0.93], [-0.6, 2.22, 0.93]]);
     glass([[-0.62, 1.98, -1.0], [0.62, 1.98, -1.0], [0.6, 2.23, -0.69], [-0.6, 2.23, -0.69]]);
 
+    /* the artificial horizon stays level with the land, over the painted one */
+    var sky = document.createElement('canvas');
+    sky.width = 4;
+    sky.height = 256;
+    var ink = sky.getContext('2d');
+    ink.fillStyle = '#3d8fd6'; ink.fillRect(0, 0, 4, 128);
+    ink.fillStyle = '#8a5a2b'; ink.fillRect(0, 128, 4, 128);
+    ink.fillStyle = '#fff'; ink.fillRect(0, 126, 4, 4);
+    var land = new THREE.CanvasTexture(sky);
+    land.colorSpace = THREE.SRGBColorSpace;
+    var horizon = new THREE.Mesh(new THREE.CircleGeometry(0.066, 32), new THREE.MeshBasicMaterial({ map: land }));
+    horizon.name = 'horizon';
+    horizon.position.set(-0.2, 1.72, -0.806);
+    cabin.add(horizon);
+    var amber = new THREE.MeshBasicMaterial({ color: 0xffbc27 });
+    [-0.019, 0.019].forEach(function (x) {
+      var wing = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.005, 0.002), amber);
+      wing.position.set(-0.2 + x, 1.7155, -0.803);
+      cabin.add(wing);
+    });
+
     cabin.userData.update = function (state) {
+      horizon.rotation.z = -(state.roll || 0);
+      land.offset.y = THREE.MathUtils.clamp(state.pitch || 0, -0.5, 0.5) * 0.5;
       yokes.forEach(function (yoke) {
         yoke.rotation.z = THREE.MathUtils.clamp((state.roll || 0) * 1.4, -0.6, 0.6);
         yoke.position.z = -0.62 + THREE.MathUtils.clamp(state.pitch || 0, -0.4, 0.4) * 0.15;
