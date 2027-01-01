@@ -9,7 +9,7 @@ const THREE = require('../js/vendor/three.min.js');
 
 /* He climbs to `floor`, walks to (x, z) there; then `tops(x, z)` is what is
  * left standing, in the hospital's own frame. */
-function hospital(floor, x, z) {
+function hospital(floor, x, z, already) {
   const RC = {};
   const game = { window: { RC }, RC, THREE };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'), game);
@@ -19,7 +19,8 @@ function hospital(floor, x, z) {
   building.position.set(-250, 0, -355);     /* not at the origin */
   world.add(building);
   scene.add(world);
-  let tops = () => 6, version = 0, harm = 0;
+  /* `already`: down before he gets here, as for a friend who joins late */
+  let tops = already || (() => 6), version = already ? 1 : 0, harm = 0;
   RC.buildingDamage = { version: () => version, footprint: () => [],
     storeysAt: (b, wx, wz) => version ? tops(wx + 250, wz + 355) : null };
   RC.weapons = { playerBlastHarm: () => harm++ };
@@ -77,4 +78,12 @@ test('with the stairs gone he stays, and can go over the broken edge', () => {
   t.go(-4, 17.8);
   t.wait();
   assert.ok(t.h.height === 0 && t.harm === 1);
+});
+
+test('joining after it came down: the same floor stands and ends in the same place', () => {
+  const t = hospital(3, -12, 21, x => x > 6 ? 0 : 6);
+  assert.deepStrictEqual([t.h.height, t.at], [12, [-12, 21]]);
+  t.go(-12, 17.8);
+  t.go(20, 17.8);
+  assert.ok(t.at[0] <= 7 && t.h.height === 12 && t.harm === 0, 'stops at the broken edge: ' + t.at);
 });
