@@ -224,7 +224,8 @@ RC.worldParts.grass = function (W) {
     /* before any way out: the verges stand without the lawn blades too */
     RC.models.grassCabin.update();
     var state = RC.app && RC.app.getState && RC.app.getState();
-    var on = !RC.sceneryQuality.off && (state === 'play' || state === 'passed') && camera.position.y < 12;
+    var on = !RC.sceneryQuality.off && (state === 'play' || state === 'passed') && camera.position.y < 12 &&
+      !(RC.snowCover && RC.snowCover.amount() > 0.6);     /* snow deeper than the grass */
     if (mesh) mesh.visible = on;
     if (!on || !RC.textures || !RC.textures.grass) return;
     if (!mesh) build(scene);
