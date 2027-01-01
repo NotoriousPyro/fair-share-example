@@ -161,3 +161,52 @@ test('timber and leaves let a bullet through, brick and iron stop it', () => {
   const fallen = Array.from(holder.children.slice(before), o => !!o.userData.softCover).sort();
   assert.deepStrictEqual(fallen, [false, true], 'fallen brick is hard, fallen picket is soft');
 });
+
+/* one machine of a LAN game: the boundaries, and what it sends and hears */
+function machine(role) {
+  const { RC, context } = load(), on = {}, sent = [], rails = new Map();
+  RC.models = { outerSuburb: {
+    lay: (i, side) => rails.set(i, side), fallen: () => [...rails], reset: () => rails.clear() } };
+  RC.lan = { id: role === 'host' ? 1 : 2, role, define: (type, spec) => { RC.lan.valid = spec.valid; },
+    on: (type, fn) => { (on[type] = on[type] || []).push(fn); },
+    send: (type, message, to) => sent.push([message, to]) };
+  const B = RC.gardenBoundaries, root = vm.runInContext('new THREE.Group()', context);
+  B.init();
+  B.build(root);
+  const emit = (type, ...args) => (on[type] || []).forEach(fn => fn(...args));
+  const holder = root.children[0];
+  return { B, RC, sent, rails, emit, solids: holder.userData.solids,
+    fallen: () => holder.children.filter(c => c.type === 'Mesh' && c.name !== 'garden-run') };
+}
+
+test('friends find the same fences broken, falling the same way, and start clean', () => {
+  const host = machine('host'), guest = machine('guest');
+  const i = host.B.layout.pieces.findIndex(p => p.style === 'brick'), piece = host.B.layout.pieces[i];
+  guest.emit('welcome');
+  host.solids[i].smash(12, piece.dz, -piece.dx);
+  host.B.railFell(3, -1);
+  host.rails.set(3, -1);
+  assert.deepStrictEqual(host.sent.length, 2);
+  host.sent.forEach(([m]) => guest.emit('garden', JSON.parse(JSON.stringify(m))));
+  assert.strictEqual(guest.solids[i].gone(), true);
+  assert.strictEqual(guest.rails.get(3), -1);
+  guest.B.update(1);
+  host.B.update(1);
+  assert.strictEqual(guest.fallen()[0].quaternion.toArray().join(), host.fallen()[0].quaternion.toArray().join());
+
+  /* one who comes late hears it all, a little each frame */
+  const late = machine('guest');
+  late.solids[i + 1].smash(20, 1, 1);      /* broken in his own town before */
+  late.emit('welcome');
+  assert.strictEqual(late.solids[i + 1].gone(), false, 'no phantom gap');
+  host.sent.length = 0;
+  host.emit('join', 4);
+  host.B.update(0.02);
+  assert.ok(host.sent.length && host.sent.every(([, to]) => to === 4));
+  host.sent.forEach(([m]) => late.emit('garden', JSON.parse(JSON.stringify(m))));
+  assert.strictEqual(late.solids[i].gone(), true);
+  assert.strictEqual(late.rails.get(3), -1);
+  late.emit('end');
+  assert.strictEqual(late.solids[i].gone(), false);
+  assert.strictEqual(late.rails.size, 0);
+});
