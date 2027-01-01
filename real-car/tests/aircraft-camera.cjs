@@ -28,7 +28,7 @@ RC.camera.snap(walker);
 for (let i = 0; i < 180; i++) RC.camera.update(1 / 60, walker);
 const eye = RC.camera.camera.position;
 const level = Math.hypot(eye.x - pos.x, eye.z - pos.z);
-assert.ok(level > 3.5, 'as far behind as usual: ' + level.toFixed(1));
+assert.ok(level > 2.4, 'as far behind as usual: ' + level.toFixed(1));
 const from = new THREE.Vector3(pos.x, 1.22, pos.z);
 assert.ok(RC.aircraftHulls.cameraFraction(from, eye) > 0.9, 'nothing of the aircraft between');
 console.log('Aircraft camera: goes round the hull and keeps its distance.');

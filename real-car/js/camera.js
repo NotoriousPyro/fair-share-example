@@ -74,8 +74,8 @@ RC.camera = (function () {
   var PULL_IN_EASE = 14;    /* pull in quickly on a real obstacle hit */
   var PULL_IN_SPEED = 25;   /* m/s at most, so that it glides in and does not jump */
   var PULL_OUT_EASE = 2.5;  /* ease back out slowly when the way is clear */
-  var FOOT_DIST = 4.5;      /* m behind a walking player: a person is smaller */
-  var FOOT_HEIGHT = 2.6;    /* m, than a car; high enough to clear a car roof */
+  var FOOT_DIST = 2.6;      /* m behind a walking player: a person is smaller */
+  var FOOT_HEIGHT = 2.15;   /* m, than a car; high enough to clear a car roof */
   var CANDIDATE_RADIUS = 20;   /* m, obstacle-ray pre-filter around the car */
   var CANDIDATE_INTERVAL = 0.5; /* s between candidate-list rebuilds */
   var AIM_BLEND_RATE = 3;     /* 1/s, glide between chase and aim pose */
@@ -326,7 +326,7 @@ RC.camera = (function () {
   }
   /* In a room: close behind him, and higher the closer a wall pushes the
      camera, so that it looks over his head instead of into it. */
-  var ROOM_DIST = 2.3;
+  var ROOM_DIST = 1.5;
   /* 0 outdoors to 1 indoors, growing as he walks in from the threshold */
   function roomShare() {
     return indoors() ? RC.homes.depth(RC.player.state.pos) : 0;
@@ -357,7 +357,7 @@ RC.camera = (function () {
   }
 
   var DEN_DIST = 3.4, DEN_MIN = 1.2;
-  var DOOR_HEIGHT = 1.9, DOOR_ROOM = 1.5, DOOR_DIST = 2;
+  var DOOR_HEIGHT = 1.9, DOOR_ROOM = 1.5, DOOR_DIST = 1.5;
   var doorSwing = 0;       /* rad the orbit stands aside from the door posts */
   function inDoorway() {
     return onFoot() && RC.homes ? RC.homes.threshold(RC.player.state.pos) : 0;
@@ -601,7 +601,7 @@ RC.camera = (function () {
      obstacle or a vehicle's bounds first. Returns the target distance
      (easing happens in the caller). */
   function obstacleLimitedDistance(carState, camAngleNow) {
-    var d = chaseDistance();
+    var d = inReception() ? ROOM_DIST : chaseDistance();
     if (RC.homes && onFoot()) {
       /* the walls of the homes are known as boxes: exact, and without a ray
          through all the furniture */
