@@ -26,6 +26,8 @@ RC.app = (function () {
   var waiting = null;         /* what New game or Continue will do once they are built */
   var warmCam = null;
   var shaderQueue = null;    /* meshes whose shaders the menu still has to build */
+  var beside = null;         /* the card's way of building them beside the page */
+  var asked = 0, allBuilt = false;
   var shaderList = null, lampCount = 0, lampCounts = [];   /* once per number of emergency lamps */
   var shaderSeen = {};       /* materials and ways of drawing them already queued */
   var lateQueue = [], lateWait = 0;   /* added to the town since */
@@ -186,8 +188,10 @@ RC.app = (function () {
 
   /* Each shader program takes about 0.05 s to build, and a town has some
      hundred. Built by the first frame that draws them, the page would hang
-     for seconds and ignore its buttons. So the menu builds them one a
-     frame, all that the game has, and only then draws the town. */
+     for seconds and ignore its buttons. So the menu builds them, all that
+     the game has, and only then draws the town. A graphics card that can
+     build beside the page is handed them as fast as the frames allow;
+     without that they go one a frame. */
   function buildNextShader() {
     var renderer = RC.core.renderer, scene = RC.core.scene, cam = RC.camera.camera;
     if (shaderQueue && !shaderQueue.length && lampCounts.length) {
@@ -202,6 +206,10 @@ RC.app = (function () {
       queueUnseen(scene, shaderQueue);
       queueUnseen(chaseParts, shaderQueue);
       shaderList = shaderQueue.slice();
+      var gl = renderer.getContext && renderer.getContext();
+      beside = gl && gl.getExtension('KHR_parallel_shader_compile');
+      /* asking how a shader turned out waits until it is built */
+      if (beside) renderer.debug.checkShaderErrors = false;
       for (var n = 0; n <= RC.emergencyLighting.count; n++) lampCounts.push(n);
       lampCount = lampCounts.shift();
     }
@@ -212,7 +220,7 @@ RC.app = (function () {
     var until = performance.now() + 4;
     var part = Object.create(scene);
     part.traverse = function (visit) {
-      while (shaderQueue.length && renderer.info.programs.length === built &&
+      while (shaderQueue.length && (beside || renderer.info.programs.length === built) &&
              performance.now() < until) visit(shaderQueue.pop());
     };
     RC.emergencyLighting.withCount(lampCount, function () { renderer.compile(part, cam); });
@@ -296,7 +304,14 @@ RC.app = (function () {
   }
 
   function shadersBuilt() {
-    return !!shaderQueue && !shaderQueue.length && !lampCounts.length;
+    if (!shaderQueue || shaderQueue.length || lampCounts.length) return false;
+    if (!beside || allBuilt) return true;
+    /* each question goes to the card: none more once all are answered */
+    var gl = RC.core.renderer.getContext(), programs = RC.core.renderer.info.programs;
+    while (asked < programs.length &&
+           gl.getProgramParameter(programs[asked].program, beside.COMPLETION_STATUS_KHR)) asked++;
+    allBuilt = asked === programs.length;
+    return allBuilt;
   }
 
   /* A round started now would build the shaders that are left in one go and
@@ -308,6 +323,11 @@ RC.app = (function () {
     button.textContent = 'Loading\u2026';
     waiting = function () {
       button.textContent = label;
+      /* a card he opened meanwhile would lie over the game */
+      ['btn-controls-back', 'btn-credits-back'].forEach(function (id) {
+        var back = document.getElementById(id);
+        if (back && back.offsetParent) back.click();
+      });
       start();
     };
   }
