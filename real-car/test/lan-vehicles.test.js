@@ -32,10 +32,13 @@ function game() {
   };
   const context = { window: { RC, addEventListener: (t, f) => { listen[t] = f; } }, RC,
     performance: { now: () => time }, THREE: { Vector3: function (x, y, z) { return vec(x, y, z); } } };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/lan/vehicles.js'), 'utf8'), context);
+  for (const file of ['vehicle-visuals.js', 'vehicles.js']) {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/lan', file), 'utf8'), context);
+    Object.assign(RC, context.window.RC);
+  }
   RC.lanVehicles = context.window.RC.lanVehicles;
   RC.lanVehicles.init();
-  const car = (x, driven = 1) => [0, 0, x * 100, 0, 0, 0, driven, 0, x * 100 + 160, 0];
+  const car = (x, driven = 1) => [0, 0, x * 100, 0, 0, 0, driven, 0, x * 100 + 160, 0, 0, 0, 0];
   return { RC, on, types, sent, placed, feet, listen, car, player,
     drive(from, x, driven) { time += 100; on.car(car(x, driven), from); },
     last: type => sent.filter(m => m[0] === type).pop(), dead: () => dead };
