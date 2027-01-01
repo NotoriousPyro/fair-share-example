@@ -11,7 +11,8 @@ There are two separate roles, and they can be different people:
 - **The game host** is whoever clicks **Host a game** in their browser. Any
   player on the network can be the game host, on any computer or phone.
 
-For example: a laptop in the hall runs the EXE and stays closed-lid; a phone
+For example: a laptop in the hall runs the EXE and is left alone (keep it
+awake: a closed lid puts most laptops to sleep, which ends the game); a phone
 on the sofa opens the address and hosts the room; two more phones join it.
 
 ## 1. Start the host program (one computer)

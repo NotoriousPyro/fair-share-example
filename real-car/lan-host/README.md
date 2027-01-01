@@ -40,8 +40,7 @@ way to play when the network cannot be used.)
   *Could not connect. Ask again.* and **Join** can be pressed again.
 
 Host programs on other computers of the network are listed there too.
-See [QUICKSTART.md](QUICKSTART.md) for the step-by-step guide with pictures
-of every button.
+See [QUICKSTART.md](QUICKSTART.md) for the step-by-step guide.
 
 ## Dedicated server
 
