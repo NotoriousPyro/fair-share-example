@@ -30,13 +30,14 @@
     glowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   }
 
-  /* boxes and cylinders, merged into one mesh */
+  /* boxes, cylinders and balls, merged into one mesh */
   function Batch() { this.pos = []; this.nor = []; this.col = []; this.index = []; }
   var shapes = {}, tint, turned;
   Batch.prototype.add = function (shape, x, y, z, w, h, d, css) {
     if (!shapes.box) {
       shapes.box = new THREE.BoxGeometry();
       shapes.round = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
+      shapes.ball = new THREE.SphereGeometry(0.5, 7, 5);
       tint = new THREE.Color();
       turned = new THREE.Vector3();
     }
@@ -223,9 +224,11 @@
     } },
     plant: { w: 0.5, d: 0.5, top: 1.2, make: function (p) {
       p(0, 0, 0, 0.34, 0.34, 0.34, '#9a5b42', 'round');
-      [[0, 0.34, 0, 0.5], [0.08, 0.66, 0.05, 0.36], [-0.07, 0.9, -0.04, 0.28]].forEach(function (leaf) {
-        p(leaf[0], leaf[1], leaf[2], leaf[3], 0.3, leaf[3], '#4f7d45', 'round');
-      });
+      p(0, 0.34, 0, 0.04, 0.4, 0.04, '#6b5138', 'round');
+      [[0, 0.55, 0], [0.12, 0.7, 0.05], [-0.11, 0.74, -0.04], [0.03, 0.82, -0.1], [-0.04, 0.88, 0.09], [0.04, 0.98, 0]]
+        .forEach(function (at, i) {
+          p(at[0], at[1], at[2], 0.26, 0.22, 0.26, i % 2 ? '#4f7d45' : '#5f9150', 'ball');
+        });
     } }
   };
 
@@ -469,20 +472,20 @@
         c.textBaseline = 'middle';
         c.fillText(spec.text, 256, 96 * i + 50, 488);
       }
-      var across = !((spec.turn || 0) & 1), y = height - 0.4;
+      var across = !((spec.turn || 0) & 1), wide = spec.wide || 1.6, half = wide / 2, y = 2.45, hanger = height - y - 0.15;   /* low enough for the indoor camera */
       var top = 1 - i / rows, bottom = 1 - (i + 1) / rows;
       [1, -1].forEach(function (facing) {
         var first = pos.length / 3;
-        [[-0.8, -0.15, 0, bottom], [0.8, -0.15, 1, bottom], [0.8, 0.15, 1, top], [-0.8, 0.15, 0, top]].forEach(function (v) {
+        [[-half, -0.15, 0, bottom], [half, -0.15, 1, bottom], [half, 0.15, 1, top], [-half, 0.15, 0, top]].forEach(function (v) {
           var along = v[0] * facing, out = 0.012 * facing;
           pos.push(spec.x + (across ? along : out), y + v[1], spec.z + (across ? out : -along));
           uv.push(v[2], v[3]);
         });
         index.push(first, first + 1, first + 2, first, first + 2, first + 3);
       });
-      rods.add('box', spec.x, y - 0.15, spec.z, across ? 1.6 : 0.02, 0.3, across ? 0.02 : 1.6, '#103f4e');
-      [-0.6, 0.6].forEach(function (u) {
-        rods.add('box', spec.x + (across ? u : 0), y + 0.15, spec.z + (across ? 0 : u), 0.02, 0.25, 0.02, STEEL);
+      rods.add('box', spec.x, y - 0.15, spec.z, across ? wide : 0.02, 0.3, across ? 0.02 : wide, '#103f4e');
+      [-half + 0.2, half - 0.2].forEach(function (u) {
+        rods.add('box', spec.x + (across ? u : 0), y + 0.15, spec.z + (across ? 0 : u), 0.02, hanger, 0.02, STEEL);
       });
     });
     var geometry = new THREE.BufferGeometry();
@@ -529,7 +532,8 @@
   /* the floor plan of storey k, from its rooms as hospital-floors.js has them */
   function planOf(rooms, k) {
     var storey = STOREYS[k];
-    var signs = [{ text: 'FLOOR ' + k + ' \u00b7 ' + storey.title, x: 0, z: 17.8, turn: 0 }];
+  /* on the wall that faces whoever comes off the stairs, beside the door */
+    var signs = [{ text: 'FLOOR ' + k + ' \u00b7 ' + storey.title, x: -1.9, z: 19.06, turn: 0 }];
     var planned = rooms.map(function (r, i) {
       var x = (r.x0 + r.x1) / 2, front = r.z0 > 0 && Math.abs(x) < 18;
       /* the middle of the front is straight ahead of the stairs */
@@ -540,8 +544,10 @@
       if (r.x0 <= -29.9) windows.push(1);
       if (r.z1 >= 24.9) windows.push(2);
       if (r.x1 >= 29.9) windows.push(3);
-      /* in the corridor, over the way in */
-      signs.push({ text: name, x: door.x - door.nx * 0.5, z: door.z - door.nz * 0.5, turn: door.nx ? 1 : 0 });
+      /* beside the way in, sticking out into the corridor: read on walking up,
+         and not over the head of somebody going through the door */
+      signs.push({ text: name, x: door.x - door.nx * 0.65 + Math.abs(door.nz),
+        z: door.z - door.nz * 0.65 + Math.abs(door.nx), turn: door.nx ? 0 : 1, wide: 1.2 });
       return { name: name, kind: kind, x0: r.x0 + 0.1, x1: r.x1 - 0.1, z0: r.z0 + 0.1, z1: r.z1 - 0.1,
         doors: [{ x: door.x + door.nx * 0.1, z: door.z + door.nz * 0.1, width: 1.4 }], windows: windows };
     });
