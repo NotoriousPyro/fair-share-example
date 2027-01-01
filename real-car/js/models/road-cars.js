@@ -33,9 +33,9 @@ RC.models.roadCars = (function () {
   var SIZE = 1024;
   /* color, roughness, metalness */
   var SWATCH = {
-    paint: ['#ffffff', 0.3, 0], black: ['#0d1013', 0.32, 0], white: ['#e9ecec', 0.32, 0],
-    navy: ['#3d5a80', 0.28, 0.1], red: ['#a8161a', 0.3, 0], trim: ['#17191b', 0.75, 0],
-    gap: ['#050606', 0.95, 0], glass: ['#10171b', 0.06, 0], chrome: ['#c9ced1', 0.16, 0.85],
+    paint: ['#ffffff', 0.26, 0], black: ['#0d1013', 0.3, 0], white: ['#dfe4e4', 0.26, 0],
+    navy: ['#3d5a80', 0.26, 0.1], red: ['#a8161a', 0.26, 0], trim: ['#17191b', 0.75, 0],
+    gap: ['#050606', 0.95, 0], glass: ['#1b2830', 0.05, 0], chrome: ['#c9ced1', 0.16, 0.85],
     steel: ['#8b9196', 0.42, 0.6], rubber: ['#17181a', 0.93, 0], under: ['#08090a', 1, 0],
     amber: ['#d07a18', 0.2, 0], redLens: ['#a01218', 0.15, 0], silver: ['#b4b9bc', 0.4, 0.35],
     yellow: ['#e8c22a', 0.4, 0],
@@ -366,8 +366,11 @@ RC.models.roadCars = (function () {
         vec3 seen = mix(skyHorizon, zenith, smoothstep(0.0, 0.7, ray.y));
         float blur = 0.03 + 0.5 * roughnessFactor;
         seen = mix(skyHorizon * vec3(0.20, 0.21, 0.20), seen, smoothstep(-blur, blur, ray.y));
-        vec3 base = mix(vec3(0.045), diffuseColor.rgb, metalnessFactor);
-        reflectedLight.indirectSpecular += seen * gloss * (base + (1.0 - base) * rim * 0.75);
+        /* Smooth finishes — paint, glass, chrome — mirror the sky face-on as
+           well as at the rim; rubber, trim and the underbody stay matte. */
+        vec3 base = mix(vec3(0.16), diffuseColor.rgb, metalnessFactor);
+        float face = sqrt(gloss);
+        reflectedLight.indirectSpecular += seen * (base * face + (1.0 - base) * rim * 0.75 * gloss);
       }`)
       .replace('#include <emissivemap_fragment>', `#ifdef USE_ROUGHNESSMAP
       totalEmissiveRadiance *= texture2D(roughnessMap, vRoughnessMapUv).r;

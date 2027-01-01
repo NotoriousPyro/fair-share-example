@@ -192,7 +192,8 @@ RC.vehicleCabins = (function () {
     var flying = RC.flight && RC.flight.craft;
     if (RC.flight && RC.flight.crafts) {
       RC.flight.crafts().forEach(function (c) {
-        if (c.kind !== 'heli') pilot(c, c === flying && !(RC.camera && RC.camera.getMode() === 'cockpit'));
+        /* not before his own eyes */
+        if (c.kind !== 'heli') pilot(c, c === flying && RC.flight.view !== 'cockpit');
       });
     }
   }

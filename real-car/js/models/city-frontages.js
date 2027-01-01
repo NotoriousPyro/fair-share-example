@@ -7,6 +7,10 @@
  *   corner  1 or -1: the +x or -x wall faces the cross street and has a
  *           shopfront too; 0: a party wall
  *   apron   m of paving from the front wall to the pavement
+ *
+ * The ground floor is hollow: userData.premises says where its door, walls
+ * and room are, for js/shop-access.js to make it one he can walk into.
+ *
  * Origin at the ground in the middle, front on +z. Named 'shop', so that it
  * stops, breaks and is repaired as the corner shop does. Load after
  * buildings.js. */
@@ -31,6 +35,9 @@
     ['SOLICITORS', 'ACCOUNTANTS', 'ESTATE AGENT'], ['GROCER', 'HARDWARE', 'GREENGROCER']
   ];
   var GROUND = 3.7, STOREY = 3, DEEP = 0.9;   /* DEEP: the shopfront's recess */
+  var SET = 0.3;          /* m the windows stand back from the piers' line */
+  var FLOOR = 0.08, WALL = 0.15;
+  var DOOR = 0.48;        /* m, half the doorway between its jambs */
 
   function formOf(variant) {
     var f = FORMS[(variant >>> 0) % 4];
@@ -80,11 +87,13 @@
     return geo;
   }
 
-  /* a blast looks for the panes by this mesh's name */
-  function glassMesh(panes, band) {
+  /* a blast looks for the panes by this mesh's name. A shop window is seen
+     through from both sides */
+  function glassMesh(panes, band, clear) {
     var material = band === 'far' ? new THREE.MeshLambertMaterial({ color: '#46606f' }) :
       new THREE.MeshStandardMaterial({ color: '#7fa0b4', roughness: 0.08, metalness: 0.4,
-        transparent: true, opacity: 0.55, depthWrite: false });
+        transparent: true, opacity: clear ? 0.2 : 0.55, depthWrite: false,
+        side: clear ? THREE.DoubleSide : THREE.FrontSide });
     var mesh = new THREE.Mesh(quads(panes), material);
     mesh.name = 'window-glass';
     return mesh;
@@ -142,10 +151,21 @@
     var street = [faces.front];
     if (corner) street.push(corner > 0 ? faces.right : faces.left);
 
-    /* ground floor: set back behind piers where it faces a street */
-    var x0 = -W / 2 + (corner < 0 ? DEEP : 0), x1 = W / 2 - (corner > 0 ? DEEP : 0);
-    var z1 = D / 2 - DEEP;
-    box(x1 - x0, GROUND, z1 + D / 2, wall, (x0 + x1) / 2, 0, (z1 - D / 2) / 2);
+    /* ground floor: a room, its door set back behind piers where it faces a
+       street, its windows between them */
+    var x0 = -W / 2 + (corner < 0 ? SET : 0), x1 = W / 2 - (corner > 0 ? SET : 0);
+    var z1 = D / 2 - DEEP, zw = D / 2 - SET;
+    box(x1 - x0, FLOOR, zw + D / 2, '#9a8264', (x0 + x1) / 2, 0, (zw - D / 2) / 2);
+    box(x1 - x0, GROUND, WALL, wall, (x0 + x1) / 2, 0, -D / 2 + WALL / 2);
+    [-1, 1].forEach(function (s) {
+      if (s !== corner) box(WALL, GROUND, zw + D / 2, wall, s * (W / 2 - WALL / 2), 0, (zw - D / 2) / 2);
+    });
+    /* what is solid from both sides, and what is behind glass, on the plan */
+    var jambs = [], windows = [], shop = [], door = null;
+    function solid(ax, az, bx, bz) {
+      jambs.push({ x0: Math.min(ax, bx), x1: Math.max(ax, bx), z0: Math.min(az, bz), z1: Math.max(az, bz) });
+    }
+    if (corner) solid(corner * (W / 2 - SET - 0.06), -D / 2, corner * (W / 2 - SET + 0.06), zw);
     /* upper floors reach out over it */
     box(W, H - GROUND, D, wall, 0, GROUND, 0);
     box(W + 0.16, 0.22, D + 0.16, trim, 0, GROUND - 0.05, 0);
@@ -155,40 +175,64 @@
 
     street.forEach(function (face, i) {
       var len = face.len, bays = Math.max(2, Math.round(len / 3.6)), bay = (len - 0.5) / bays;
-      var doorBay = kind === 2 ? Math.floor(bays / 2) : (v + i) % bays;
+      /* one way in, from the front */
+      var doorBay = face !== faces.front ? -1 : kind === 2 ? Math.floor(bays / 2) : v % bays;
       for (var b = 0; b <= bays; b++) {
         on(face, -len / 2 + 0.25 + b * bay, 0, b % bays ? 0.22 : 0.5, b % bays ? 2.75 : GROUND, 0.34,
           b % bays ? paint : trim, -0.34);
       }
       for (var j = 0; j < bays; j++) {
         var u = -len / 2 + 0.25 + (j + 0.5) * bay, wide = bay - 0.3;
+        /* a wall behind the sign, over the opening */
+        on(face, u, 2.65, bay, GROUND - 2.65, 0.06, wall, -0.4);
         if (j === doorBay) {
           /* the entrance stands further back than the windows */
-          on(face, u, 0, 1.25, 2.5, 0.06, trim, -DEEP);
-          on(face, u, 0.08, 1.05, 2.3, 0.05, paint, -DEEP + 0.06);
-          pane(face, u, 0.95, 0.75, 1.25, -DEEP + 0.12);
-          on(face, u, 0, 1.6, 0.08, DEEP, '#8d8a84', -DEEP);
+          door = { x: u, z: z1 };
+          var left = u - bay / 2, right = u + bay / 2;
+          [[left, u - DOOR], [u + DOOR, right]].forEach(function (part) {
+            var wide2 = part[1] - part[0], mid = (part[0] + part[1]) / 2;
+            box(wide2, 0.55, 0.12, paint, mid, 0, z1 - 0.06);
+            box(0.08, 2.1, 0.12, paint, part[0] === u + DOOR ? part[0] + 0.04 : part[1] - 0.04, 0.55, z1 - 0.06);
+            shop.push({ x: mid, y: 1.6, z: z1 - 0.06, r: 0, w: wide2, h: 2.1 });
+            windows.push([mid, z1, wide2, 2.1, 0.55 - FLOOR]);
+            solid(part[0], z1 - WALL, part[1], z1);
+          });
+          box(bay, 2.65 - FLOOR - 2.08, WALL, wall, u, FLOOR + 2.08, z1 - WALL / 2);
+          /* glazed returns from the door out to the windows beside it */
+          [-1, 1].forEach(function (s) {
+            if ((s < 0 && j === 0) || (s > 0 && j === bays - 1)) return;
+            var bx = u + s * bay / 2;
+            box(0.08, 0.55, zw - z1, paint, bx, 0, (z1 + zw) / 2);
+            shop.push({ x: bx, y: 1.6, z: (z1 + zw) / 2, r: -s * Math.PI / 2, w: zw - z1, h: 2.1 });
+            solid(bx - 0.06, z1 - 0.1, bx + 0.06, D / 2);
+          });
           continue;
         }
         /* stall riser, window and a display standing behind the glass */
-        on(face, u, 0, wide, 0.55, 0.12, paint, -0.4);
-        pane(face, u, 0.55, wide, 2.05, -0.3);
+        on(face, u, 0, wide + 0.1, 0.55, 0.12, paint, -0.4);
+        var glass = place(face, u, -SET);
+        shop.push({ x: glass.x, y: 1.6, z: glass.z, r: face.r, w: wide + 0.1, h: 2.1 });
         on(face, u, 2.6, wide, 0.1, 0.12, paint, -0.4);
-        lamp(face, u, 0.55, wide, 2.05, '#2b2a2c', -DEEP + 0.03);
-        if (kind === 2) {       /* an office shows its blinds, not goods */
-          for (var sl = 0; sl < (near ? 9 : 0); sl++) {
-            on(face, u, 1.35 + sl * 0.14, wide - 0.15, 0.09, 0.03, '#d6d2c6', -0.42);
+        if (face === faces.front) {
+          windows.push([u, zw, wide, 2.05, 0.55 - FLOOR]);
+          /* the display: as far into the room as its shelf */
+          solid(u - bay / 2, z1 - 0.05, u + bay / 2, D / 2);
+        }
+        if (kind === 2) {       /* an office shows its blinds, half up */
+          for (var sl = 0; sl < (near ? 3 : 0); sl++) {
+            on(face, u, 2.15 + sl * 0.14, wide - 0.15, 0.09, 0.03, '#d6d2c6', -0.42);
           }
-          if (near) on(face, u, 0.55, wide * 0.6, 0.75, 0.3, '#8a6f52', -DEEP + 0.05);
           continue;
         }
         if (!near) continue;
-        on(face, u, 0.55, wide - 0.25, 0.08, 0.4, '#b9976c', -DEEP + 0.05);
-        on(face, u, 1.5, wide - 0.4, 0.05, 0.28, '#b9976c', -DEEP + 0.05);
+        on(face, u, 0.55, wide - 0.25, 0.08, 0.4, '#b9976c', -0.75);
+        if (root.RC.shopRetail && root.RC.shopRetail.window(TRADES[kind][(v >>> 2) % 3], wide - 0.3,
+          function (du, y, w, h, c) {
+            on(face, u + (face === faces.left || face === faces.front ? du : -du), y, w, h, 0.2, c, -0.65);
+          })) continue;
         for (var k = 0; k * 0.42 < wide - 0.5; k++) {
           var ku = u - wide / 2 + 0.35 + k * 0.42, n = v + j * 3 + k;
-          on(face, ku, 0.63, 0.24, 0.2 + (n % 3) * 0.12, 0.2, PAINT[n % PAINT.length], -DEEP + 0.15);
-          on(face, ku, 1.55, 0.18, 0.18 + (n % 2) * 0.1, 0.16, WALLS[(n + 2) % WALLS.length], -DEEP + 0.1);
+          on(face, ku, 0.63, 0.24, 0.2 + (n % 3) * 0.12, 0.2, PAINT[n % PAINT.length], -0.65);
         }
       }
       /* fascia with the trade's name, and an awning on most */
@@ -204,16 +248,6 @@
         cloth.rotation[face === faces.front ? 'x' : 'z'] = face === faces.left ? 0.22 :
           face === faces.right ? -0.22 : 0.22;
       }
-    });
-
-    /* a side away from the street has plain windows downstairs too */
-    [faces.left, faces.right].forEach(function (face) {
-      if (street.indexOf(face) >= 0) return;
-      [-1.2, 1.8].forEach(function (u) {
-        on(face, u, 0.94, 1.35, 1.52, 0.04, trim, 0);
-        on(face, u, 1, 1.15, 1.4, 0.02, '#35424c', 0.04);
-        pane(face, u, 1, 1.15, 1.4, 0.075);
-      });
     });
 
     /* windows of the upper floors, all round: a side may be open to a gap */
@@ -253,9 +287,6 @@
       for (var slat = 0; slat < 11 && near; slat++) on(faces.back, -1.5, 1 + slat * 0.2, 3.4, 0.03, 0.02, '#6c7174', 0.05);
       on(faces.back, -1.5, 0, 4, 0.9, 0.5, '#77736c', 0);
       on(faces.back, -1.5, 3.25, 4.2, 0.1, 0.8, '#5b6166', 0);
-    } else {
-      pane(faces.back, -1.5, 1.1, 1.4, 1.2, 0.06);
-      on(faces.back, -1.5, 1.04, 1.6, 1.32, 0.04, trim, 0);
     }
 
     /* roof plant and stair head */
@@ -275,16 +306,33 @@
     g.userData.size = { x: W, z: D, height: H };
     g.userData.doorSide = '+z';
     g.userData.frontage = { kind: kind, corner: corner };
+    var plan = {
+      commercial: true, floorY: FLOOR, front: door, stairs: null, doors: [], windows: windows,
+      outline: [[x0, z1], [x1, z1], [x1, -D / 2], [x0, -D / 2]]
+    };
+    var trade = TRADES[kind][(v >>> 2) % 3];
+    g.userData.premises = {
+      trade: trade, plan: plan, jambs: jambs,
+      /* the room's inner faces, and the windows' line beyond its door */
+      room: { x0: x0 + (corner < 0 ? 0.06 : WALL), x1: x1 - (corner > 0 ? 0.06 : WALL),
+        z0: -D / 2 + WALL, z1: z1 - WALL, height: GROUND - 0.1 - FLOOR, corner: corner }
+    };
+    var hinge = kit.door(plan, { trim: trim, door: paint, plain: true }, mat(trim), band,
+      function (w, h, d, material, x, y, z) { g.add(kit.box(w, h, d, material, x, y, z)); });
     kit.merge(g);
+    g.add(hinge);
     g.add(litMesh(lamps, band));
     g.add(glassMesh(panes, band));
+    g.add(glassMesh(shop, band, true));
     return g;
   }
 
   models.buildings.frontage = function (variant, corner, apron) {
-    return kit.lod('shop', function (band) {
+    var lod = kit.lod('shop', function (band) {
       return level(variant || 0, corner || 0, apron || 0, band);
     });
+    lod.userData.premises = lod.levels[0].object.userData.premises;
+    return lod;
   };
   models.buildings.frontage.size = function (variant) {
     var f = formOf(variant);

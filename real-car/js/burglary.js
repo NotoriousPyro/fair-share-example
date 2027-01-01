@@ -52,7 +52,7 @@ RC.burglary = (function () {
   /* the nearest thing left in his room */
   function target() {
     var home = RC.homes && RC.homes.active, ps = RC.player && RC.player.state;
-    if (!home || !playing() || ps.mode !== 'foot' || RC.player.down ||
+    if (!home || home.commercial || !playing() || ps.mode !== 'foot' || RC.player.down ||
         (RC.arrest && RC.arrest.active) || (RC.weapons && RC.weapons.state.aiming)) return null;
     var level = RC.homes.level ? RC.homes.level() : 0;
     if (level === null) return null;         /* on the stairs */

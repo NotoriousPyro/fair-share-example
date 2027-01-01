@@ -15,7 +15,7 @@ function town() {
   context.window = context.self = context;
   vm.createContext(context);
   const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
-  ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js',
+  ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js', 'js/models/blue-house-interior.js',
     'js/building-damage.js'].forEach(load);
   const { RC, THREE } = context;
   const scene = new THREE.Scene();
@@ -50,12 +50,3 @@ for (const [name, side] of [['blueHouse', '1,0'], ['station', '-1,0'], ['clinic'
     assert.strictEqual(broken().length, first.length);
   });
 }
-
-test('the framed windows on the blue house front break under a bumper', () => {
-  const { RC, scene, broken } = town();
-  const body = RC.models.buildings.blueHouse();
-  scene.add(body);
-  RC.buildingDamage.hit(body, { x: 4, z: -6, nx: 0, nz: -1 }, 10, null, null, 1400);
-  assert.strictEqual(broken().length, 1);
-  assert.ok(broken()[0].center.z < -6.05, 'in the frame, clear of the wall');
-});

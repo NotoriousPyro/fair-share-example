@@ -162,7 +162,8 @@ RC.garagePaint = (function () {
     paint(mesh, to);
     keep(mesh, to);
     var cleared = !!RC.garageSighting && RC.garageSighting.respray(from, to);
-    say(cleared ? 'Resprayed - the police lost you' :
+    /* null: a guest of a LAN game, the host says what came of it */
+    say(cleared ? 'Resprayed - the police lost you' : cleared === null ? 'Resprayed' :
       wanted() ? 'Resprayed - the police still want you' : 'Resprayed');
     cancel();
     return true;

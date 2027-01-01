@@ -1,13 +1,13 @@
 /* Real Car — the homes and farm buildings close up.
  *
  * RC.models.residentialDetail = {
- *   barn(), silo(), blueHouse()       the whole building, three levels of detail
+ *   barn(), silo()                    the whole building, three levels of detail
  *   drains(level, corners, top, band) downpipes, and their splash stones, for a house being built
  * }
  *
  * Covered: buildings.house (every variant and height) and buildings.home
- * (cottage, bungalow, farmhouse, ranch) get drains(); buildings.blueHouse,
- * nature.barn and nature.silo are built here.
+ * (cottage, bungalow, farmhouse, ranch) get drains(); nature.barn
+ * and nature.silo are built here.
  *
  * Every part is an ordinary mesh of its building, so building-damage.js takes
  * it down with the piece of wall it sits on. */
@@ -398,87 +398,6 @@ RC.models.residentialDetail = (function () {
 
   /* ---- the blue house: 14 x 12, walls 6, the door on -z ---- */
 
-  function blueLevel(band) {
-    var g = new THREE.Group();
-    var t = tools(g, band);
-    var blue = paint('#3f73c4', 0.8, texture('clapboards', 1.6, clapboards));
-    var roof = paint('#6a6b73', 0.85, texture('shingles', 2.4, shingles));
-    var white = paint('#f0ede4', 0.6), dark = paint('#2c2f34', 0.8), brass = paint('#c9a960', 0.3);
-    var soffit = paint('#8a6f66', 0.9);   /* the ground light turns white boards green */
-    var brick = paint('#a0604c', 0.9, texture('stone', 0.7, stonework));
-    var stone = paint('#b3ac9d', 0.95, texture('stone', 1.4, stonework));
-    var room = roomMat();
-    var glass = g.userData.glass = { at: [], uv: [] };
-    var faces = [[t.face(0, -1, 6), 7, [-4, 4], [-4, 0, 4]], [t.face(0, 1, 6), 7, [-4, 0, 4], [-4, 0, 4]],
-      [t.face(1, 0, 7), 6, [-2.8, 2.8], [-2.8, 2.8]], [t.face(-1, 0, 7), 6, [-2.8, 2.8], [-2.8, 2.8]]];
-    faces.forEach(function (f, n) {
-      var face = f[0], half = f[1];
-      face.wall(-half, half, 0, 6, blue);
-      face.part(2 * half + 0.14, 0.42, 0.14, stone, 0, 0.21, 0);
-      face.part(2 * half + 0.1, 0.16, 0.1, white, 0, 3.12, 0.02);      /* between the floors */
-      face.part(2 * half + 0.2, 0.28, 0.14, white, 0, 5.86, 0.04);     /* under the eaves */
-      [-1, 1].forEach(function (s) { face.part(0.24, 5.5, 0.12, white, s * (half - 0.1), 3.17, 0.04); });
-      [[f[2], 1.55, 1.6, 1.4], [f[3], 3.9, 1.4, 1.25]].forEach(function (row) {
-        var y = row[1], w = row[2], h = row[3], leaf = w * 0.36;
-        row[0].forEach(function (u) {
-          face.window(u, y, w, h, white, room, glass);
-          if (!t.near) return;
-          [-1, 1].forEach(function (s) {                               /* shutters */
-            var at = u + s * (w / 2 + 0.13 + leaf / 2);
-            face.part(leaf, h + 0.06, 0.05, dark, at, y + h / 2, 0.04);
-            for (var k = y + 0.12; k < y + h - 0.05; k += 0.16) face.part(leaf - 0.08, 0.035, 0.03, dark, at, k, 0.08);
-          });
-        });
-      });
-    });
-
-    /* roof: ridge from side to side, shingled, with its gutters */
-    var eave = 6 - 0.6 * 0.5, top = 9.08;
-    [-1, 1].forEach(function (s) {
-      var a = [s * 7.35, eave, s * 6.6], b = [-s * 7.35, eave, s * 6.6];
-      var c = [-s * 7.35, top, 0], d = [s * 7.35, top, 0];
-      t.sheet([b, a, d, c], roof);
-      t.sheet([a, b, c, d].map(function (p) { return [p[0], p[1] - 0.1, p[2]]; }), soffit);
-      t.put(14.7, 0.16, 0.14, white, 0, eave - 0.17, s * 6.6);
-      [-7.35, 7.35].forEach(function (x) {
-        var verge = t.put(0.08, 0.2, Math.hypot(6.6, top - eave), white, x, (eave + top) / 2 - 0.17, s * 3.3);
-        verge.rotation.x = s * Math.atan2(top - eave, 6.6);
-      });
-    });
-    t.sheet([[7, 6, 6], [7, 6, -6], [7, top - 0.08, 0]], blue);
-    t.sheet([[-7, 6, -6], [-7, 6, 6], [-7, top - 0.08, 0]], blue);
-    t.put(14.7, 0.1, 0.24, dark, 0, top - 0.03, 0);
-    t.put(0.9, 3.2, 0.9, brick, 3.5, 7.4, 2);
-    t.put(1.06, 0.14, 1.06, stone, 3.5, 10.6, 2);
-    if (!t.far) t.put(0.3, 0.34, 0.3, dark, 3.5, 10.74, 2);
-
-    /* front door under a small gabled hood, a step and a lamp */
-    var front = faces[0][0];
-    front.part(1.4, 2.4, 0.08, paint('#e8e4da', 0.55), 0, 1.2, 0.04);
-    [-0.8, 0.8].forEach(function (u) { front.part(0.18, 2.56, 0.16, white, u, 1.28, 0.08); });
-    front.part(1.9, 0.18, 0.2, white, 0, 2.58, 0.1);
-    if (!t.far) {
-      [[-0.3, 0.6], [0.3, 0.6], [-0.3, 1.65], [0.3, 1.65]].forEach(function (p) {
-        front.part(0.42, 0.8, 0.02, white, p[0], p[1], 0.09);
-      });
-      front.part(0.09, 0.09, 0.09, brass, 0.52, 1.12, 0.13);
-      front.part(0.16, 0.24, 0.14, dark, 1.2, 1.9, 0.07);
-    }
-    [-1, 1].forEach(function (s) {
-      var hood = t.put(1.3, 0.09, 0.95, roof, s * 0.56, 2.9, -6.48);
-      hood.rotation.z = -s * 0.36;
-      front.part(0.09, 0.09, 0.8, white, s * 1.0, 2.66, 0.4);
-    });
-    t.put(1.9, 0.14, 0.75, stone, 0, 0, -6.42);                       /* the step */
-
-    drains(g, [[-6.72, -6], [6.72, -6], [-6.72, 6], [6.72, 6]], 5.6, band);
-    kit.merge(g);
-    g.userData.size = { x: 14, z: 12, height: 6 };
-    g.userData.doorSide = '-z';
-    g.userData.overhang = { porch: 0.96, roof: 0.6 };
-    return g;
-  }
-
   /* ---- what every house has ---- */
 
   /* corners: [x, z] of a front or back wall (z its face), where a pipe comes
@@ -511,7 +430,6 @@ RC.models.residentialDetail = (function () {
   return {
     barn: function () { return whole('barn', barnLevel); },
     silo: function () { return whole('silo', siloLevel); },
-    blueHouse: function () { return whole('blueHouse', blueLevel); },
     drains: drains
   };
 })();

@@ -184,7 +184,43 @@
    * tint covers the facade texture and merged vertex colors alike. */
   var NIGHT_WALL = 0.55;
   var nightUniform = { value: 0 };
+  /* Dry walls and roofs are never one flat tone: a faint mottle and grain,
+     fixed in the town so nothing repeats, and a little less light where a
+     wall meets the ground. Only for matte parts (roughness from 0.7), and
+     the grain fades out before it could sparkle. Its average is 1, so
+     colours hold from one distance band to the next. */
+  var SURFACE_NOISE = [
+    'varying vec3 vSurf;',
+    'float surfHash(vec3 p) {',
+    '  p = fract(p * 0.3183099 + 0.1); p *= 17.0;',
+    '  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));',
+    '}',
+    'float surfNoise(vec3 p) {',
+    '  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);',
+    '  return mix(mix(mix(surfHash(i), surfHash(i + vec3(1,0,0)), f.x),',
+    '    mix(surfHash(i + vec3(0,1,0)), surfHash(i + vec3(1,1,0)), f.x), f.y),',
+    '    mix(mix(surfHash(i + vec3(0,0,1)), surfHash(i + vec3(1,0,1)), f.x),',
+    '    mix(surfHash(i + vec3(0,1,1)), surfHash(i + vec3(1,1,1)), f.x), f.y), f.z) - 0.5;',
+    '}', ''].join('\n');
+  function surfaceShader(shader) {
+    /* not on weak hardware, nor on the cheap far material */
+    if (RC.core && RC.core.weak ||
+        shader.fragmentShader.indexOf('#include <lights_physical_fragment>') < 0) return;
+    shader.vertexShader = 'varying vec3 vSurf;\n' + shader.vertexShader.replace('#include <project_vertex>',
+      '#include <project_vertex>\n\tvSurf = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = SURFACE_NOISE + shader.fragmentShader.replace(
+      '#include <lights_physical_fragment>', [
+        'if (roughnessFactor > 0.7) {',
+        '  float near = 1.0 - smoothstep(0.02, 0.07, length(fwidth(vSurf)));',
+        '  diffuseColor.rgb *= 1.0 + 0.13 * surfNoise(vSurf * 1.3) +',
+        '    0.2 * near * surfNoise(vSurf * 22.0);',
+        '  diffuseColor.rgb *= 0.86 + 0.14 * smoothstep(0.0, 0.9, vSurf.y);',
+        '}',
+        '#include <lights_physical_fragment>'].join('\n'));
+  }
+
   function tintWalls(shader, scale) {
+    surfaceShader(shader);
     shader.uniforms.nightMix = nightUniform;
     shader.fragmentShader = 'uniform float nightMix;\n' +
       shader.fragmentShader.replace('#include <color_fragment>',
@@ -229,7 +265,7 @@
     } else {
       m = new THREE.MeshStandardMaterial({
         color: css,
-        roughness: roughness === undefined ? 0.55 : roughness,
+        roughness: roughness === undefined ? 0.82 : roughness,
         metalness: 0.02
       });
     }
@@ -400,7 +436,7 @@
       mf.onBeforeCompile = nightShader;
       return mf;
     }
-    var ms = new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, metalness: 0.02 });
+    var ms = new THREE.MeshStandardMaterial({ map: t, roughness: 0.86, metalness: 0.02 });
     ms.onBeforeCompile = nightShader;
     return ms;
   }
@@ -742,7 +778,7 @@
     }
     var outside = new THREE.Group(), lobby = new THREE.Group();
     var pale = mat('#dfded7'), stone = mat('#8a9395'), dark = mat('#273842');
-    var red = mat('#a9202b'), steel = mat('#afbabb'), blue = mat('#246278');
+    var red = mat('#a9202b'), steel = mat('#afbabb', 0.4), blue = mat('#246278');
     var wood = mat('#b98153'), white = mat('#f3f3e9');
     function part(w, h, d, material, x, y, z) {
       outside.add(box(w, h, d, material, x, y, face + z));
@@ -1005,9 +1041,9 @@
     return g;
   }
 
-  /* built close up in models/residential-detail.js */
+  /* a walk-in house: models/blue-house-interior.js */
   function blueHouse() {
-    return RC.models.residentialDetail.blueHouse();
+    return RC.models.blueHouse();
   }
 
   function station() {
@@ -1195,9 +1231,10 @@
     return hsh;
   }
 
-  function house(variant, heightM) {
+  /* look: { x, z, style } for a house with a size and colours of its own */
+  function house(variant, heightM, look) {
     var lod = buildingLOD('house', function (band) {
-      return houseLevel(variant, heightM, band);
+      return houseLevel(variant, heightM, band, look);
     });
     /* the furnished ground floor, for homes.js: needs models/interiors.js */
     var size = lod.userData.size;
@@ -1635,16 +1672,16 @@
     }
   }
 
-  function houseLevel(variant, heightM, band) {
+  function houseLevel(variant, heightM, band, look) {
     var hsh = hashVariant(variant);
-    var W = 10 + (hsh % 3) * 2;
-    var D = 8 + ((hsh >> 3) % 3) * 2;
+    var W = look ? look.x : 10 + (hsh % 3) * 2;
+    var D = look ? look.z : 8 + ((hsh >> 3) % 3) * 2;
     /* Optional explicit wall height (placement data uses it for the
        start-area override, low houses 6-10 m); default keeps the
        deterministic 5-7 m range. */
     var H = heightM || 5 + ((hsh >> 6) % 3);
     var number = typeof variant === 'number' ? variant >>> 0 : hsh;
-    var colors = houseStyles[number % houseStyles.length];
+    var colors = look ? look.style : houseStyles[number % houseStyles.length];
     var style = { wall: colors[0], roof: colors[1], frameCss: colors[2], door: colors[3],
       finish: colors[4], trim: colors[5], form: colors[6], pitch: colors[7], crown: colors[8],
       entry: colors[9], bay: 3 };
@@ -1704,7 +1741,7 @@
     if (RC.models.residentialDetail) {
       RC.models.residentialDetail.drains(g, [[-W / 2 + 0.22, -D / 2], [W / 2 - 0.22, -D / 2]], H - 0.15, band);
     }
-    mergeStaticParts(g, 'house|' + variant + '|' + H);
+    mergeStaticParts(g, 'house|' + variant + '|' + H + (look ? '|' + JSON.stringify(look) : ''));
     neutralUndersides(g);
     g.add(hinge);          /* last: the leaf swings, so it is not merged in */
     return g;
@@ -2464,7 +2501,7 @@
     /* for models/residential-detail.js */
     kit: { mat: mat, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
       merge: mergeStaticParts, glaze: glaze,
-      plane: facePlane, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, undersides: neutralUndersides, lit: litShader },
+      plane: facePlane, door: frontDoor, doorControl: doorControl, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, undersides: neutralUndersides, lit: litShader },
     setNight: setNight
   };
 })();

@@ -129,13 +129,15 @@ RC.models.trees = (function () {
         if (plainMesh) return plainMesh.clone();
       }
       var positions = [], normals = [], colors = [], indices = [], uvs = [];
-      function append(geo, tint) {
+      /* under: how much darker what faces down is, as inside a crown */
+      function append(geo, tint, under) {
         var p = geo.attributes.position, n = geo.attributes.normal;
         var offset = positions.length / 3;
         for (var j = 0; j < p.count; j++) {
           positions.push(p.getX(j), p.getY(j), p.getZ(j));
           normals.push(n.getX(j), n.getY(j), n.getZ(j));
-          colors.push(tint.r, tint.g, tint.b);
+          var lit = 1 - (under || 0) * (0.5 - 0.5 * n.getY(j));
+          colors.push(tint.r * lit, tint.g * lit, tint.b * lit);
           uvs.push(0.01, 0.98);
         }
         var count = geo.index ? geo.index.count : p.count;
@@ -201,7 +203,7 @@ RC.models.trees = (function () {
           var grow = 0.8 + hash(x + index * 2.9, z) * 0.45;
           blob.scale(c.rx * grow, c.ry * grow, c.rz * grow);
           blob.translate(c.x, c.y, c.z);
-          append(blob, shade.clone().lerp(light, hash(index + x, z + 12) * 0.6 + treeTint));
+          append(blob, shade.clone().lerp(light, hash(index + x, z + 12) * 0.6 + treeTint), 0.45);
         });
       } else if (conifer) {
         /* Close by, more boughs, closer together towards the top, at uneven
@@ -247,7 +249,7 @@ RC.models.trees = (function () {
           var core = new THREE.IcosahedronGeometry(1, 0);
           core.scale(c.rx * 0.6, c.ry * 0.6, c.rz * 0.6);
           core.translate(c.x, c.y, c.z);
-          append(core, dark);
+          append(core, dark, 0.35);
           var leaves = sparse && band === 2 ? 11 : 30;
           for (var l = 0; l < leaves; l++) {
             var r1 = hash(x + index * 5.3, z + l * 1.9), r2 = hash(z + l * 3.7, x + index);
