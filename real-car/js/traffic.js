@@ -1983,7 +1983,8 @@ RC.traffic = (function () {
        drifting back into the player's path while the player passes.
        Normal oncoming passing in the other lane projects a wide
        separation and is left alone. */
-    var pp = playerPos();
+    /* not a car long left empty: that one is passed as a thing in the road */
+    var pp = RC.trafficDetours && RC.trafficDetours.abandoned(v) ? null : playerPos();
     /* an emergency vehicle committed to a pass (helper below) holds its
        lane until the blocker is behind; the player avoidance must not
        steer it back into what it is passing. When the blocker is the
