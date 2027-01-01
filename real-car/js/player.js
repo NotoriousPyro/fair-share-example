@@ -1265,14 +1265,14 @@ RC.player = (function () {
   /* What he left standing that may be cleared (vehicle-respawn.js): cars
      taken from traffic, and cars of the map moved from their spot or burnt
      out. His own and bought ones never. */
-  function unattended() {
+  function unattended(laid) {
     var out = [];
     function burnt(mesh) { return RC.car.health.state(mesh) === 'burnt'; }
     function ours(e) { return e && !e.owned && !e.forsale; }
     props.forEach(function (p) {
       var e = p.entry;
       if (p.kind === 'traffic') out.push({ mesh: p.mesh, prop: p, entry: null });
-      else if (p.kind === 'parked' && !p.away && !p.laid && ours(e) &&
+      else if (p.kind === 'parked' && !p.away && (laid || !p.laid) && ours(e) &&
           (burnt(p.mesh) || Math.hypot(p.mesh.position.x - e.x, p.mesh.position.z - e.z) > 3)) {
         out.push({ mesh: p.mesh, prop: p, entry: e });
       }
@@ -1295,11 +1295,19 @@ RC.player = (function () {
     RC.car.refreshObstacles();
   }
 
-  /* those go back to their places: the host's town is new, or left */
+  /* those go back to their places: the host's town is new, or left. Given
+     ex, ez: the host has put that one car of the map back, whoever moved it
+     or burnt it out here. */
   function standBack(ex, ez) {
+    var one = ex !== undefined;
+    function there(e) { return e && Math.abs(e.x - ex) < 0.1 && Math.abs(e.z - ez) < 0.1; }
+    if (one) {
+      var standing = ((RC.data && RC.data.parkedCars) || []).filter(there)[0];
+      var burnt = standing && !consumed[entryKey(standing)] && parkedMesh(standing);
+      if (burnt && RC.car.health.state(burnt) !== 'ok') RC.car.health.reset(burnt);
+    }
     props = props.filter(function (p) {
-      if (!p.laid || ex !== undefined && !(Math.abs(p.entry.x - ex) < 0.1 &&
-          Math.abs(p.entry.z - ez) < 0.1)) return true;
+      if (one ? p.kind !== 'parked' || p.away || !there(p.entry) : !p.laid) return true;
       RC.vehicleRoll.forget(p.mesh);
       if (RC.car.health && RC.car.health.state(p.mesh) !== 'ok') RC.car.health.reset(p.mesh);
       restoreTaken(p.kind, p.mesh, p.entry);
