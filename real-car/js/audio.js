@@ -328,6 +328,13 @@ RC.audio = (function () {
     var vv = clamp(speedKmh / 140, 0, 1);
     v.tg.gain.setTargetAtTime(Math.max(0.018 * vv, 0.0001), t, 0.10);
     v.wg.gain.setTargetAtTime(Math.max(0.035 * vv * vv, 0.0001), t, 0.15);
+    /* fitted parts and the turbo, on the same voice (js/tuning-audio.js) */
+    if (RC.tuningAudio) {
+      var ps = RC.player && RC.player.state;
+      RC.tuningAudio.drive(v, { ac: ac, noise: buildNoise(ac), rpm: rpm, f0: f0, load: throttle,
+        fade: engineFade(), gain: Math.max(gain * engineFade(), 0.0001), cutoff: cutoff,
+        driving: !ps || ps.mode === 'driving' });
+    }
     var gear = st.gear || 1;
     if (gear !== lastGear) {
       var up = gear > lastGear;
