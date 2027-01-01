@@ -192,8 +192,6 @@ RC.player = (function () {
     return m;
   }
 
-  /* Ground height under a point, reusing the car's kerb query
-     (RC.car.groundHeight) instead of duplicating the raycast. */
   /* on a bed, or about to step on or off one: way is 1 ahead, -1 back */
   function onBed(x, z, heading, way) {
     var on = groundAt(x, z), reach = 0.35 * way;
@@ -202,6 +200,8 @@ RC.player = (function () {
     return Math.abs(next - on) > 0.15 || on - floor > 0.2;
   }
 
+  /* Ground height under a point, reusing the car's kerb query
+     (RC.car.groundHeight) instead of duplicating the raycast. */
   function groundAt(x, z) {
     var ward = RC.hospitalFloors ? RC.hospitalFloors.floorAt(x, z) : null;
     if (ward !== null) return ward;
