@@ -1053,6 +1053,38 @@ RC.buildingDamage = (function () {
     rec.geo.attributes.position.needsUpdate = true;
   }
 
+  /* For a shape not yet in the scene: where its points are as the building
+     stood (`from`), where its present sag takes them (`to`), and when. What
+     is cut is cut true; shape() then draws it as far bent as the rest. */
+  function* posed(f, geo, matrix) {
+    var array = geo.attributes.position.array, back = new THREE.Matrix4().copy(matrix).invert();
+    var count = array.length / 3, q = new THREE.Vector3(), p = new THREE.Vector3();
+    var t = { geo: geo, back: back, rest: new Float32Array(array.length), own: new Float32Array(array),
+      from: new Float32Array(array), to: new Float32Array(array), delays: new Float32Array(count) };
+    for (var i = 0; i < count; i++) {
+      if (i % 512 === 0) yield;
+      p.fromArray(t.own, i * 3).applyMatrix4(matrix).toArray(t.rest, i * 3);
+    }
+    /* one sag at a time: the field remembers the last it was asked about */
+    var sags = [[f.sag, t.to], [f.fromSag, t.from]];
+    for (var s = 0; s < 2; s++) {
+      if (!sags[s][0]) continue;
+      for (var n = 0; n < count; n++) {
+        if (n % 512 === 0) yield;
+        var x = t.rest[n * 3], y = t.rest[n * 3 + 1], z = t.rest[n * 3 + 2];
+        moved(f, sags[s][0], x, y, z, q);
+        if (!s) t.delays[n] = q.delay || 0;
+        if (Math.abs(q.x - x) + Math.abs(q.y - y) + Math.abs(q.z - z) > 0.003) {
+          q.applyMatrix4(back).toArray(sags[s][1], n * 3);
+        }
+      }
+    }
+    return t;
+  }
+
+  /* how far the sag has got from the one before it */
+  function sprung(f) { var k = f.spring == null ? 1 : f.spring; return k * k * (3 - 2 * k); }
+
   function take(f, until) {
     while (f.todo.length && performance.now() < until) {
       var mesh = f.todo[f.todo.length - 1];
@@ -1070,20 +1102,38 @@ RC.buildingDamage = (function () {
     var delay = item.sagDelay || 0;
     var u = Math.max(0, Math.min(1, (k - delay) / Math.max(0.05, 1 - delay)));
     var ease = u >= 1 ? 1 : 1 - Math.exp(-5 * u) * Math.cos(11 * u);
-    item.mesh.position.copy(item.sagFrom).lerp(item.sagTo, ease);
-    if (item.sagTurn && item.sagTurnTo) item.mesh.quaternion.copy(item.sagTurn).slerp(item.sagTurnTo, ease);
-    if (item.sagScale && item.sagScaleTo) item.mesh.scale.copy(item.sagScale).lerp(item.sagScaleTo, ease);
+    var was = item.sagWas;        /* where it hung when this sag began */
+    item.mesh.position.copy(was ? was.position : item.sagFrom).lerp(item.sagTo, ease);
+    if (item.sagTurn && item.sagTurnTo) {
+      item.mesh.quaternion.copy(was ? was.turn : item.sagTurn).slerp(item.sagTurnTo, ease);
+    }
+    if (item.sagScale && item.sagScaleTo) {
+      item.mesh.scale.copy(was ? was.scale : item.sagScale).lerp(item.sagScaleTo, ease);
+    }
   }
 
   /* Bend it to how worn it is now, springing there from how it was. Walls
      already bent follow at once; rooms, and a building not yet bent, take a
      few meshes each frame. */
   function warp(f) {
+    var hung = panes.filter(function (p) { return p.sagFrom && buildingOf(p.obj || p.body) === f.body; })
+      .map(function (p) {
+        return { item: p, position: p.mesh.position.clone(), turn: p.mesh.quaternion.clone(),
+          scale: p.mesh.scale.clone() };
+      });
     unwarp(f);
-    var sag = sagOf(f);
+    /* what has given way stays given: losing a part, and its weight, never
+       lifts the rest */
+    var sag = sagOf(f).map(function (v, n) { return Math.max(v, f.sag ? f.sag[n] : 0); });
     if (!sag.some(function (v) { return v > 0.05; })) return;
     var gone = f.walls.filter(function (w) { return w.broken; }).length;
     if (!f.sag || gone !== f.gone || sag.some(function (v, n) { return Math.abs(v - f.sag[n]) > 0.01; })) {
+      var k = sprung(f), old = f.fromSag;
+      f.fromSag = !f.sag || k >= 1 ? f.sag : f.sag.map(function (v, n) {
+        var a = old ? old[n] : 0;
+        return a + (v - a) * k;
+      });
+      hung.forEach(function (h) { h.item.sagWas = h; });
       f.sag = sag;
       f.gone = gone;
       f.spring = 0;
@@ -1784,7 +1834,47 @@ RC.buildingDamage = (function () {
       }
       if (!LARGE[body.name]) RC.roofDebris.timbers(b, floors).forEach(function (geo) { roofs.push({ mesh: wooden, geo: geo }); });
     });
-    unwarp(f);
+    var deformation = RC.models.structuralDeformation;
+    var record = { f: f, walls: walls };
+    /* All that takes frames comes first, while the building still stands as
+       it was drawn: the break below is made in one. */
+    if (f.bent) {
+      for (var part of walls.children) {
+        part.geometry = (yield* fine(part.geometry)).clone();
+      }
+    }
+    walls.updateMatrixWorld(true);
+    if (deformation) yield* deformation.prepareCrumple(record);
+    var bentRoofs, bentWalls, bentKept, sagged;
+    do {                        /* again if it has sagged further meanwhile */
+      sagged = f.sag;
+      bentRoofs = [];
+      bentWalls = [];
+      bentKept = [];
+      if (!f.bent) break;
+      for (var slab of roofs) {
+        bentRoofs.push(yield* posed(f, slab.geo,
+          new THREE.Matrix4().multiplyMatrices(toBody, slab.mesh.matrixWorld)));
+      }
+      for (var crumpled of record.crumpleMeshes || []) {
+        var shut = yield* posed(f, crumpled.mesh.geometry,
+          new THREE.Matrix4().multiplyMatrices(toBody, crumpled.mesh.matrixWorld));
+        shut.rec = crumpled;
+        bentWalls.push(shut);
+      }
+      for (var kept of replacements) {
+        var copy = (yield* fine(kept.geo)).clone();
+        var held = yield* posed(f, copy,
+          new THREE.Matrix4().multiplyMatrices(toBody, kept.mesh.matrixWorld));
+        held.cut = kept;
+        bentKept.push(held);
+      }
+    } while (sagged !== f.sag);
+    bentRoofs.forEach(function (t) { shape(t, sprung(f)); });
+    bentWalls.forEach(function (t) {
+      shape(t, sprung(f));
+      t.rec.base.set(t.geo.attributes.position.array);
+    });
     replacements.forEach(function (r) {
       var mesh = r.mesh, prev = r.saved;
       drop(f, mesh);
@@ -1795,6 +1885,23 @@ RC.buildingDamage = (function () {
       prev.bare = r.bare;
       mesh.geometry = r.geo;
     });
+    /* what stays up goes on hanging as it hung */
+    bentKept.forEach(function (t) {
+      t.geo.computeBoundingSphere();
+      t.geo.computeBoundingBox();
+      t.geo.boundingBox.expandByScalar(1);
+      t.geo.boundingSphere.radius += 1;
+      t.base = t.cut.geo;
+      t.sag = f.sag;
+      t.moving = true;
+      shape(t, f.spring == null ? 1 : f.spring);
+      f.kept.set(t.cut.mesh, t);
+      t.cut.mesh.geometry = t.geo;
+    });
+    if (f.bent) {
+      f.bent = Array.from(f.kept.values());
+      f.bending = null;
+    }
     var standingTops = bays.map(function (b) { return b.top; });
     bays.forEach(function (b) {
       b.drop = (b.top - level) * f.storey;
@@ -1831,7 +1938,6 @@ RC.buildingDamage = (function () {
     }, 0);
     var floor = ground + (level ? low : body.userData.floorY || 0);
     var drift = out.clone().applyQuaternion(turn);
-    var deformation = RC.models.structuralDeformation;
     /* Read the joints as they were immediately before this section let go. */
     bays.forEach(function (b, i) { b.top = standingTops[i]; });
     var slabs = RC.roofDebris.gather(roofs, toBody).map(function (parts) {
@@ -1851,7 +1957,6 @@ RC.buildingDamage = (function () {
       g.supportBay = bays.find(function (b) {
         return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1;
       }) || bays[0];
-      g.position.y += moved(f, f.sag, at.x, at.y, at.z, new THREE.Vector3()).y - at.y;
       var behind = Math.max(0, lead - (at.x - mid.x) * out.x - (at.z - mid.z) * out.z);
       var delay = Math.min(1.1, behind * 0.09) + Math.abs(at.x * 7.3 + at.z * 3.1) % 0.12;
       var hinge = deformation && deformation.connection(f, g.supportBay, level, at);
@@ -1889,19 +1994,15 @@ RC.buildingDamage = (function () {
     var distance = slabs.reduce(function (most, p) { return Math.max(most, p.drop); }, 0);
     var crumple = Math.sqrt(Math.max(distance, f.storey) / 4.905);
     var tip = new THREE.Vector3(out.z, 0, -out.x).applyQuaternion(turn);
-    var record = { f: f, slabs: slabs, walls: walls, t: 0, bays: bays, level: level,
+    Object.assign(record, { slabs: slabs, t: 0, bays: bays, level: level,
       crumple: crumple, time: slabs.reduce(function (most, p) { return Math.max(most, p.over); }, crumple),
-      tip: tip, turn: turn.clone(), dusted: false, ready: false,
+      tip: tip, turn: turn.clone(), dusted: false, ready: true,
       at: body.localToWorld(new THREE.Vector3(mid.x, 0.9, mid.z)),
-      out: out.clone().applyQuaternion(turn) };
-    slabs.forEach(function (s) { s.g.visible = false; });
-    walls.visible = false;
-    falling.push(record);
-    if (deformation) yield* deformation.prepareCrumple(record);
-    slabs.forEach(function (s) { RC.core.scene.add(s.g); s.g.visible = true; });
+      out: out.clone().applyQuaternion(turn) });
+    if (deformation) deformation.crumple(record, 0);
+    slabs.forEach(function (s) { RC.core.scene.add(s.g); });
     RC.core.scene.add(walls);
-    walls.visible = true;
-    record.ready = true;
+    falling.push(record);
     f.eaves = eaves;
     buildRuin(f);
     tidy(f);

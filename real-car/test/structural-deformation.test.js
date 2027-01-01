@@ -303,3 +303,43 @@ test('restoring while crumple is being prepared leaves no falling scene or busy 
   assert.strictEqual(RC.core.scene.children.length, 1, 'scene children: ' + RC.core.scene.children.map(o => o.name || o.type).join());
   assert.strictEqual(RC.core.scene.children[0], body, 'only the restored building remains');
 });
+
+/* how high the roof is drawn, over each five metres of the building */
+function roof(RC, THREE, body) {
+  const high = new Map(), v = new THREE.Vector3();
+  RC.core.scene.updateMatrixWorld(true);
+  body.traverse(o => {
+    if (!o.isMesh || !o.visible || o.userData.ruin) return;
+    const at = o.geometry.attributes.position;
+    for (let i = 0; i < at.count; i++) {
+      v.fromBufferAttribute(at, i).applyMatrix4(o.matrixWorld);
+      const key = Math.round(v.x / 5) * 5 + ',' + Math.round(v.z / 5) * 5;
+      if (v.y > 10 && !(high.get(key) >= v.y)) high.set(key, v.y);
+    }
+  });
+  return high;
+}
+
+test('a sagging roof never jumps back up, while it breaks and is hit again', () => {
+  const game = integration(), { RC, THREE } = game;
+  /* slow frames: each does only a little of the work */
+  let clock = 0;
+  game.performance = { now: () => (clock += 0.5) };
+  const body = new THREE.Group();
+  body.name = 'airportHangar';
+  body.userData.size = { x: 40, z: 30, height: 12 };
+  body.add(new THREE.Mesh(new THREE.BoxGeometry(40, 12, 30, 20, 6, 15).translate(0, 6, 0),
+    new THREE.MeshBasicMaterial()));
+  RC.core.scene.add(body);
+  RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 0), 6, 600000);
+  const low = roof(RC, THREE, body);
+  for (let i = 0; i < 300; i++) {
+    RC.buildingDamage.update(1 / 30);
+    if (i === 200) RC.buildingDamage.blast(new THREE.Vector3(-21.5, 1.2, 8), 6, 600000);
+    for (const [at, y] of roof(RC, THREE, body)) {
+      assert.ok(!(y > low.get(at) + 0.1), 'frame ' + i + ' at ' + at + ': up from ' + low.get(at) + ' to ' + y);
+      low.set(at, Math.min(y, low.get(at) || y));
+    }
+  }
+  assert.ok(Math.min(...low.values()) < 11.7, 'the roof did sag');
+});
