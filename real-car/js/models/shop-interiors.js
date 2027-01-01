@@ -212,7 +212,9 @@ RC.shopInteriors = (function () {
   }
 
   function roomGroup(room, floor, lamps) {
-    var group = merged(room.group);
+    /* the ground floor first, as a house's rooms have it: a ruin and a
+       breach take what they cut from there */
+    var group = new THREE.Group().add(merged(room.group));
     group.userData = {
       floorY: floor, height: room.height, colliders: room.colliders, doors: [], windows: [],
       valuables: [], pieces: [],
