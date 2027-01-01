@@ -456,6 +456,7 @@ RC.buildingDamage = (function () {
     return RC.models.fracturedWall.strike(body, contact, speed, isTimber(body));
   }
 
+  var ROUND = { 'control-tower': 1, silo: 1 };
   /* concrete frame and floors: the large buildings with storeys in them */
   function framed(body) { return !!LARGE[body.name] && !HOLLOW[body.name]; }
   function isTimber(body) { return body.name === 'barn' || body.name === 'home' && !!TIMBER[body.userData.kind]; }
@@ -1107,14 +1108,21 @@ RC.buildingDamage = (function () {
   // Rotor cuts use the same triangle clipping and restoration records as
   // collapsed bays. Limit each cut to the material around the actual strike.
   /* An aeroplane through the wall: torn open `half` metres to each side of
-     where it struck, two courses high, with the gutted room behind. */
+     where it struck, two courses high, with the gutted room behind. Hole and
+     room keep within the building, however small or near its edge. */
   function tear(f, at, normal, half) {
     var out = normal.clone().applyQuaternion(f.body.getWorldQuaternion(new THREE.Quaternion()).invert());
     var alongX = Math.abs(out.z) > Math.abs(out.x);
+    var size = f.body.userData.size;
+    var long = alongX ? size.x : size.z, through = alongX ? size.z : size.x;
+    half = Math.min(half, long * 0.3);
     var gap = alongX ? { x0: at.x - half, x1: at.x + half, z0: at.z - 1, z1: at.z + 1 } :
       { x0: at.x - 1, x1: at.x + 1, z0: at.z - half, z1: at.z + half };
     f.notches.push.apply(f.notches, ragged(gap, alongX, at.y - 2.16).concat(ragged(gap, alongX, at.y)));
-    var deep = 5, wide = half * 2 + 0.6, high = 5;
+    var round = !!ROUND[f.body.name];
+    var wide = Math.min(half * 2 + 0.6, long * (round ? 0.6 : 1) - 0.6);
+    var deep = Math.min(5, through - 1), high = Math.min(5, size.height - 0.4);
+    var y = Math.max(high / 2 + 0.1, Math.min(size.height - 0.3 - high / 2, at.y));
     var room = new THREE.Group();
     room.userData.ruin = true;        /* nothing of the shell: never cut */
     var dark = new THREE.MeshStandardMaterial({ color: 0x4a443c, roughness: 1, side: THREE.DoubleSide });
@@ -1133,6 +1141,14 @@ RC.buildingDamage = (function () {
       m.rotation.set(tip, turn, 0);
       room.add(m);
     }
+    var nx = alongX ? 0 : Math.sign(out.x), nz = alongX ? Math.sign(out.z) : 0;
+    var limit = long / 2 - wide / 2 - 0.3;
+    var along = Math.max(-limit, Math.min(limit, alongX ? at.x : at.z));
+    /* behind a round wall it stands back, so its corners stay inside */
+    var face = round ? Math.sqrt(through * through - wide * wide) / 2 : 0;
+    if (round) deep = Math.min(deep, face * 2);
+    room.position.set(alongX ? along : round ? nx * face : at.x - nx * 0.3, y,
+      alongX ? round ? nz * face : at.z - nz * 0.3 : along);
     /* built facing +z, the wall at z = 0, then turned into the wall */
     slab(wide, high, 0, 0, -deep, 0, 0);
     slab(wide, deep, 0, -high / 2, -deep / 2 - 0.15, Math.PI / 2, 0);
@@ -1141,7 +1157,7 @@ RC.buildingDamage = (function () {
     slab(deep, high, wide / 2, 0, -deep / 2 - 0.15, 0, Math.PI / 2);
     /* the broken floor between the two storeys, sagging, the stubs of a
        room wall on it, and what came down on the floor below */
-    var floor = Math.max(-1.2, Math.min(1.2, Math.round(at.y / 4) * 4 - at.y));
+    var floor = Math.max(-1.2, Math.min(1.2, Math.round(y / 4) * 4 - y));
     lump(wide * 0.36, 0.3, 3.2, -wide * 0.32, floor - 0.15, -2.3, 0.12, 0, -0.14);
     lump(wide * 0.28, 0.3, 2.6, wide * 0.36, floor, -2.6, 0.05, 0, 0.08);
     lump(0.18, 2.1, 1.8, wide * 0.18, floor + 1, -3.6, 0, 0, 0.07);
@@ -1151,9 +1167,7 @@ RC.buildingDamage = (function () {
         -high / 2 + 0.25 + (i % 3) * 0.14, -0.5 - ((i * 0.383) % 1) * 2.5,
         i * 0.7, i * 1.9, i * 0.4);
     }
-    var nx = alongX ? 0 : Math.sign(out.x), nz = alongX ? Math.sign(out.z) : 0;
     /* `at` is a step outside the wall */
-    room.position.set(at.x - nx * 0.3, at.y, at.z - nz * 0.3);
     room.rotation.y = Math.atan2(nx, nz);
     f.body.add(room);
     room.userData.half = half;

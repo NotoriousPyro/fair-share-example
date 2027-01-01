@@ -53,3 +53,29 @@ test('a large building stands under a hard strike, and its far side is untouched
   assert.ok(f.bays.every(b => b.top === f.storeys), 'every floor still stands');
   assert.strictEqual(f.wave, undefined);
 });
+
+test('the gutted room behind a hole stays inside the building, also at an edge of a small one', () => {
+  function body(name, x, z, height) {
+    const b = new THREE.Group();
+    b.name = name;
+    b.userData.size = { x, z, height };
+    b.add(new THREE.Mesh(new THREE.BoxGeometry(x, height, z).translate(0, height / 2, 0),
+      new THREE.MeshBasicMaterial()));
+    const scene = new THREE.Scene();
+    scene.add(b);
+    RC.core = { scene };
+    return b;
+  }
+  for (const [name, x, z, height, at] of [['airport-terminal', 20, 15, 6, [-10.3, 3.5, 7]],
+    ['control-tower', 6, 6, 12, [-3.3, 11.5, 0]], ['hospital', 60, 50, 24, [-30.3, 23, 24.5]]]) {
+    const b = body(name, x, z, height);
+    RC.buildingDamage.rotor(b, new THREE.Vector3(...at), new THREE.Vector3(-1, 0, 0), 700000, 4.4);
+    const room = RC.buildingDamage.frameOf(b).gutted[0];
+    b.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    room.children.filter(m => m.geometry.type === 'PlaneGeometry')
+      .forEach(m => box.expandByObject(m));
+    assert.ok(box.min.x >= -x / 2 - 0.05 && box.max.x <= x / 2 && box.min.z >= -z / 2 && box.max.z <= z / 2 &&
+      box.min.y >= 0 && box.max.y <= height, name + ' ' + JSON.stringify(box));
+  }
+});
