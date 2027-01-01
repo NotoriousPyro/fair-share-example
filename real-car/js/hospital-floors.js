@@ -140,6 +140,8 @@ RC.hospitalFloors = (function () {
   }
 
 
+  var CLEAR = DOOR - BODY - 0.01;   /* from the middle, still free of the jambs */
+
   /* true when the step from `from` to `pos` was ruled here */
   function move(from, pos) {
     if (!find()) { if (on) reset(); return false; }
@@ -148,9 +150,12 @@ RC.hospitalFloors = (function () {
     /* put somewhere else: he is no longer on the stairs */
     if (on && Math.hypot(from.x - last.x, from.z - last.z) > 1.5) reset();
     if (!on) {
-      if (!(z >= FRONT && tz < FRONT && Math.abs(tx) < 1.25 && up(tx, tz, 0))) return false;
+      /* anywhere in the doorway, however reception's walls led him there */
+      if (!(Math.abs(z - FRONT) < 0.5 && tz < FRONT && Math.abs(x) < DOOR + 0.2 && up(tx, tz, 0))) return false;
       on = true;
       y = 0;
+      /* at a jamb: inside the door's walls he could go neither on nor back */
+      x = Math.max(-CLEAR, Math.min(CLEAR, x));
     }
     var n = Math.max(1, Math.ceil(Math.hypot(tx - x, tz - z) / 0.08));
     var dx = (tx - x) / n, dz = (tz - z) / n;
@@ -159,6 +164,10 @@ RC.hospitalFloors = (function () {
       if (s !== null) { x += dx; y = s; }
       s = stand(x, z + dz, y);
       if (s !== null) { z += dz; y = s; }
+      /* a shoulder on the jamb on his way out: round it into the doorway */
+      else if (dz > 0 && y < 0.05 && z > FRONT - 0.5 && Math.abs(x) > CLEAR && Math.abs(x) < DOOR + 0.1) {
+        x -= Math.sign(x) * Math.min(dz, Math.abs(x) - CLEAR);
+      }
     }
     pos.x = bx + x;
     pos.z = bz + z;
