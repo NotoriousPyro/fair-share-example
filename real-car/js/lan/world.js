@@ -305,6 +305,7 @@ RC.lanWorld = (function () {
     RC.lanCombat.init();
     if (RC.lanTanks) RC.lanTanks.init();
     RC.lanBikes.init();
+    if (RC.lanRespawn) RC.lanRespawn.init();
     RC.lanAircraft.init();
     RC.lanBunker.init();
     RC.lanFalls.init();

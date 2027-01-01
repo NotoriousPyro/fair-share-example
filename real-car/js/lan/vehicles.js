@@ -77,6 +77,7 @@ RC.lanVehicles = (function () {
   var riders = [];          /* [rider, driver, seat] as the host has them */
   var seats = null;         /* host: the registry */
   var mine = null, boomed = false, elapsed = 0;
+  var latest = null;        /* my car the others have a copy of */
   var mySeat = 0, leaving = false;   /* my seat; out, the host not yet told */
   var QUIET = 500;          /* ms without word of a car: it counts as standing */
   var BOUGHT = 0.5, SAME = 2.5;    /* s between tellings; m: that very car */
@@ -497,6 +498,7 @@ RC.lanVehicles = (function () {
     if (playing && ps.mode === 'driving' && ps.car) {
       var mesh = ps.car.mesh || RC.car.mesh;
       mine = { mesh: mesh, pos: RC.car.state.pos.clone(), heading: RC.car.state.heading };
+      latest = mesh;
       if (!boomed) report(row(mesh, mine.pos, mine.heading, true));
     } else if (mine && (ps.mode !== 'driving' || RC.app.getState() === 'dead' || RC.app.getState() === 'busted')) {
       if (!boomed) report(row(mine.mesh, mine.pos, mine.heading, false));
@@ -515,7 +517,8 @@ RC.lanVehicles = (function () {
   /* friends' cars that stand here with nobody in them */
   function abandoned() {
     return Object.keys(cars).filter(function (id) {
-      return !cars[id].row[6] && !riders.some(function (r) { return r[1] === Number(id); });
+      /* a player's own sedan is never cleared */
+      return !cars[id].row[6] && TYPES[cars[id].row[0]] !== 'own' && !riders.some(function (r) { return r[1] === Number(id); });
     }).map(function (id) { return { driver: id, mesh: cars[id].mesh }; });
   }
 
@@ -533,7 +536,7 @@ RC.lanVehicles = (function () {
       outside();
       RC.player.unride(RC.player.state.pos, RC.player.state.heading);
     }
-    said = {}; riders = []; mine = null; boomed = false; leaving = false;
+    said = {}; riders = []; mine = latest = null; boomed = false; leaving = false;
     seats = RC.lanVehicleSeats();
   }
 
@@ -689,6 +692,7 @@ RC.lanVehicles = (function () {
   return { init: init, update: update, park: park, reach: reach, leave: leave,
     occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
     bikes: bikes, forget: drop, abandoned: abandoned, retire: retire,
+    last: function () { return latest; },
     get riding() { return riding; },
     toggleView: toggleView,
     /* what the dials and the map show a passenger */
