@@ -87,22 +87,34 @@ RC.app = (function () {
     cam.updateMatrixWorld(true);
   }
 
-  /* The play view, then what only an arrest shows. */
+  /* The play view, then what only an arrest shows: one part a call, so the
+     menu answers between them. True once all are done. */
+  var playParts = null;
   function warmPlayViews() {
-    if (!playViewWarmed && carPaintDecoded()) {
-      playViewWarmed = true;
-      warmUpPlayView(function (view) { RC.core.renderer.render(RC.core.scene, view); });
+    if (!carPaintDecoded()) return false;
+    if (!playParts) {
+      var view = function (draw) { return function () { warmUpPlayView(draw); }; };
+      playParts = [
+        /* a few things a call until the view has been sent */
+        function () {
+          var sent = false;
+          warmUpPlayView(function (cam) { sent = drawSlice(cam); });
+          return !sent;
+        },
+        view(function (cam) { RC.core.renderer.render(RC.core.scene, cam); }),
+        function () {
+          var more = false;
+          warmUpPlayView(function (cam) { more = RC.arrest.warmUp(cam); });
+          return more;
+        },
+        view(function (cam) { RC.models.patientStretcher.warmUp(cam); }),
+        view(function (cam) { RC.armyResponse.warmUp(cam); }),
+        function () { RC.models.interiors.warmPlayer(RC.core.renderer); },
+        view(RC.core.warmShadows)
+      ];
     }
-    if (playViewWarmed && !arrestWarmed) {
-      arrestWarmed = true;
-      warmUpPlayView(function (view) {
-        RC.arrest.warmUp(view);
-        RC.models.patientStretcher.warmUp(view);
-        RC.armyResponse.warmUp(view);
-      });
-      RC.models.interiors.warmPlayer(RC.core.renderer);
-      warmUpPlayView(RC.core.warmShadows);
-    }
+    if (playParts.length && !playParts[0]()) playParts.shift();
+    return !playParts.length;
   }
 
   /* Prebuild police lights, smoke and car fire before the first chase.
@@ -131,6 +143,12 @@ RC.app = (function () {
       map: RC.policeGlowRed ? RC.policeGlowRed.texture() : null,
       transparent: true, depthWrite: false
     })));
+  }
+
+  var firstDraw = null;
+  function drawSlice(cam) {
+    if (!firstDraw) firstDraw = RC.firstDraw.create();
+    return firstDraw(RC.core.renderer, RC.core.scene, RC.core.sun, cam);
   }
 
   /* For a round started before the menu got to them. */
@@ -705,13 +723,13 @@ RC.app = (function () {
       menuAngle += dt * 0.06;
       if (!shadersBuilt()) {
         buildNextShader();
-      } else if (waiting) {
+      } else if (waiting && !holdScene) {
         var start = waiting;
         waiting = null;
         start();
         return true;
-      } else {
-        warmPlayViews();
+      } else if (!holdScene) {
+        warmPlayViews();     /* the art that had to load last */
       }
       var cam = RC.camera.camera;
       if (cam) {
@@ -746,11 +764,9 @@ RC.app = (function () {
       /* The first drawings of the town and of the play view send all their
          shapes and pictures to the graphics card, about a second each.
          Do them before the town shows, not while it is already turning. */
-      if (holdScene && shadersBuilt() && carPaintDecoded()) {
-        if (!waiting) {
-          RC.core.renderer.render(RC.core.scene, cam);
-          warmPlayViews();
-        }
+      if (holdScene && shadersBuilt() && carPaintDecoded() && drawSlice(cam) &&
+          (waiting || warmPlayViews())) {
+        if (!waiting) RC.core.renderer.render(RC.core.scene, cam);
         menuEl.classList.remove('preparing');
         holdScene = false;
       }
