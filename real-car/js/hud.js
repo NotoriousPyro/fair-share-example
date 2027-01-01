@@ -1857,11 +1857,13 @@ RC.hud = (function () {
     var inRange = false;
     var shop = RC.data && RC.data.pois && RC.data.pois.shop;
     var ps = RC.player && RC.player.state;
-    var at = ps && ps.mode === 'foot' && ps.pos ? ps.pos : carState && carState.pos;
-    if (shop && at) {
-      var dx = shop.x - at.x, dz = shop.z - at.z;
-      var r = shop.radius || 10;
-      inRange = dx * dx + dz * dz <= r * r;
+    /* buying happens at the counter inside the corner shop, not from the street */
+    if (shop && ps && ps.mode === 'foot' && ps.pos && RC.legacyShopRooms) {
+      var b = shop.building || shop;
+      var shell = RC.legacyShopRooms.shellAt('buildings.shop', b.x, b.z);
+      var c = shell && RC.legacyShopRooms.counter(shell);
+      if (shell && c && RC.legacyShopRooms.inside(shell, ps.pos) &&
+          Math.hypot(ps.pos.x - c.x, ps.pos.z - c.z) <= 2.4) inRange = true;
     }
     /* the same button also sells a dealership display car: dealership.js
        owns the buy and the hint, the button only drives the interact key,
