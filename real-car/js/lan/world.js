@@ -296,6 +296,7 @@ RC.lanWorld = (function () {
     RC.lanMotion.init(moved, arrive);
     RC.lanPopulation.init();
     RC.lanState.init();
+    if (RC.gardenBoundaries) RC.gardenBoundaries.init();
     RC.lanVehicles.init();
     RC.lanFoot.init();
     RC.lanCombat.init();

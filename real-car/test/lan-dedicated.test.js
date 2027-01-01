@@ -1,0 +1,158 @@
+'use strict';
+/* The city the host program runs itself, driven by the browser's own adapter
+ * (js/lan/session.js) over real sockets. */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const web = require('../lan-host/server.js');
+const dedicated = require('../lan-host/dedicated/index.js');
+const rules = require('../lan-host/dedicated/rules.js');
+const pack = require('../lan-host/package.js');
+
+const root = path.join(__dirname, '..');
+const read = web.fromFolder(root);
+const source = name => fs.readFileSync(path.join(root, name), 'utf8');
+const pause = ms => new Promise(done => setTimeout(done, ms));
+async function until(check) {
+  for (let i = 0; i < 200; i++) { if (check()) return; await pause(10); }
+  assert.fail('waited in vain for ' + check);
+}
+
+async function host(t) {
+  const city = dedicated.create({ read, name: 'Test town' });
+  let port;
+  const server = web.create({ read, hosts: () => ['127.0.0.1:' + port], city: () => city });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  port = server.address().port;
+  t.after(() => { city.stop(); server.close(); server.closeAllConnections(); });
+  return { city, port, url: 'ws://127.0.0.1:' + port + '/city' };
+}
+
+/* a browser as far as session.js and motion.js need one */
+function browser(port) {
+  class Socket extends WebSocket {
+    constructor(url) { super(url, { headers: { origin: 'http://127.0.0.1:' + port } }); }
+  }
+  const window = { RC: {} };
+  vm.createContext(Object.assign(window, { window, performance, WebSocket: Socket, setTimeout, clearTimeout }));
+  vm.runInContext(source('js/lan/motion.js'), window);
+  vm.runInContext(source('js/lan/session.js'), window);
+  const lan = window.RC.lan, seen = { rows: [], leaves: [], ends: [], here: null, names: null, clock: null };
+  lan.define('here', { valid: d => d });
+  lan.define('names', { valid: d => d });
+  lan.define('clock', { valid: d => d });
+  lan.on('here', d => { seen.here = d; });
+  lan.on('names', d => { seen.names = d; });
+  lan.on('clock', d => { seen.clock = d; });
+  lan.on('leave', id => seen.leaves.push(id));
+  lan.on('end', why => seen.ends.push(why));
+  lan.on('motion', d => { seen.rows = d; });
+  return { lan, seen, row: id => seen.rows.find(r => r[0] === id) };
+}
+
+async function join(h) {
+  const b = browser(h.port);
+  b.lan.enter(h.url);
+  await until(() => b.lan.id && b.seen.here);
+  return b;
+}
+
+test('the server walks its players, and no browser is the host', async t => {
+  const h = await host(t);
+  const a = await join(h), b = await join(h);
+  assert.deepStrictEqual([a.lan.id, b.lan.id], [2, 3]);
+  assert.strictEqual(a.lan.seed, b.lan.seed);
+  assert.strictEqual(a.lan.role, 'guest');
+  await until(() => a.lan.peers.length === 1 && b.row(2));
+  assert.deepStrictEqual([[...a.lan.peers], [...b.lan.peers]], [[3], [2]]);
+
+  const from = b.row(2)[2];
+  /* a step of 1.2 m in 100 ms is more than anybody runs */
+  a.lan.motion([1, 1, 0, [1200, 0, 100]]);
+  await until(() => b.row(2)[7] === 1);
+  const gone = (b.row(2)[2] - from) / 1000;
+  assert.ok(gone > 0.1 && gone <= rules.SPEED.run * 0.1 + 0.01, 'walked ' + gone);
+
+  a.lan.send('names', 'Ann');
+  b.lan.send('names', 'ann');
+  await until(() => b.seen.names && b.seen.names[3] === 'ann 2');
+});
+
+test('the city goes on when everybody has left', async t => {
+  const h = await host(t);
+  const a = await join(h), b = await join(h);
+  const seed = a.lan.seed;
+  b.lan.leave();
+  await until(() => a.seen.leaves.length === 1 && h.city.info().players === 1);
+  a.lan.send('leaf', ['home-1', 0, -1, 100]);
+  await until(() => h.city.info().players === 1);
+  await pause(50);
+  a.lan.leave();
+  await until(() => h.city.info().players === 0);
+  await pause(120);
+  const again = browser(h.port);
+  const doors = [];
+  again.lan.define('leaf', { valid: d => d });
+  again.lan.on('leaf', d => doors.push(d));
+  again.lan.enter(h.url);
+  await until(() => again.lan.id && doors.length && again.seen.clock !== null);
+  assert.strictEqual(again.lan.seed, seed);
+  assert.strictEqual(again.lan.id, 2);
+  assert.ok(again.seen.clock >= 0.1, 'the clock went on: ' + again.seen.clock);
+});
+
+test('a full city says so, and a stopped one ends the game', async t => {
+  const h = await host(t);
+  const a = await join(h);
+  await join(h); await join(h);
+  const late = browser(h.port);
+  late.lan.enter(h.url);
+  await until(() => late.seen.ends.length);
+  assert.strictEqual(late.seen.ends[0], 'The city is full');
+  h.city.stop();
+  await until(() => a.seen.ends.length);
+  assert.strictEqual(a.lan.role, null);
+});
+
+test('only pages from this server get in, with small messages', async t => {
+  const h = await host(t);
+  const open = (headers, say) => new Promise(done => {
+    const socket = new WebSocket(h.url, { headers });
+    let opened = false;
+    socket.onopen = () => { opened = true; if (say) socket.send(say); };
+    socket.onclose = () => done(opened);
+    socket.onerror = () => {};
+  });
+  assert.strictEqual(await open({ origin: 'http://evil.example' }), false);
+  assert.strictEqual(await open({}), false);
+  const origin = { origin: 'http://127.0.0.1:' + h.port };
+  assert.strictEqual(await open(origin, 'x'.repeat(5000)), true);
+  assert.strictEqual(await open(origin, '{"t":"m"}'), true);
+  assert.strictEqual(h.city.info().players, 0);
+});
+
+test('the walking speeds are the game’s, and the packaged program has every module', () => {
+  assert.strictEqual(rules.SPEED.run, Number(/var RUN_SPEED = ([\d.]+)/.exec(source('js/player.js'))[1]));
+  assert.strictEqual(rules.SPEED.crouch,
+    Number(/playerCrouch\.SPEED = ([\d.]+)/.exec(source('js/models/player-crouch.js'))[1]));
+  const bundle = pack.bundle();
+  for (const [, id] of bundle.matchAll(/require\('(\.\/[^']+)'\)/g)) {
+    assert.ok(bundle.includes(`modules['${id}'] =`), id);
+  }
+  assert.ok(!bundle.includes("require('./transport.js')"));
+});
+
+test('a player who drove off and got out is not pulled back', async t => {
+  const h = await host(t);
+  const a = await join(h), b = await join(h);
+  await until(() => b.row(2));
+  /* what motion.js sends while he drives */
+  a.lan.send('at', [-49700, -19070]);
+  await until(() => b.row(2)[4] === -190700);
+  a.lan.motion([1, 1, 0, [100, 0, 100]]);
+  await until(() => b.row(2)[7] === 1);
+  assert.strictEqual(b.row(2)[4], -190700);
+  assert.ok(b.row(2)[2] > -497000 && b.row(2)[2] <= -496900, 'walks on from there: ' + b.row(2)[2]);
+});
