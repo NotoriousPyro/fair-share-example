@@ -731,6 +731,11 @@ RC.models.cockpit = (function () {
         watch.add(glass);
       }
       weld(grip);
+      /* where the sleeve ends: the upper arm goes on from here */
+      var elbow = new THREE.Object3D();
+      elbow.name = side < 0 ? 'driver-elbow-L' : 'driver-elbow-R';
+      elbow.position.set(0.078, -0.35, 0.19);
+      grip.add(elbow);
     });
     return hands;
   }
@@ -1085,6 +1090,10 @@ RC.models.cockpit = (function () {
     dashboard: dashboard,
     wheel: wheel,
     seat: seat,
-    frame: frame
+    frame: frame,
+    /* the rest of him, in the shirt the sleeves are of */
+    driver: function () {
+      return RC.models.cockpitDriver && RC.models.cockpitDriver(upholstery(0x8d939c, 2, false));
+    }
   };
 })();
