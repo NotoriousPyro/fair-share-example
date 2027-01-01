@@ -3462,6 +3462,7 @@ RC.police = (function () {
     if (!fireOfficer) return;
     fireOfficer.visible = false;
     if (fireOfficer.parent) fireOfficer.parent.remove(fireOfficer);
+    if (RC.npcWounds) RC.npcWounds.heal(fireOfficer);
   }
 
   /* Hit by the player: his fire ends at once. The weapons module tips the

@@ -4,7 +4,7 @@
  * has fallen (root.userData.shotDown, as ever); root.userData.downed tells
  * the two apart while he still lives. He bleeds, and may go down or die of it.
  *
- * RC.npcWounds = { strike(root, report), update(dt), aid(root), reset(),
+ * RC.npcWounds = { strike(root, report), update(dt), aid(root), heal(root), reset(),
  *   slow(root), delay(root), sway(root), hurt(root) }
  * strike() takes the report weapons.js got from the wound rules and returns
  * true when this hit felled him. */
@@ -88,8 +88,20 @@ RC.npcWounds = (function () {
     if (wounds(root)) RC.wounds.stop(wounds(root));
   }
 
+  /* A figure the game puts away and brings out again is somebody new. */
+  function heal(root) {
+    if (!root) return;
+    var data = root.userData;
+    bleeding.delete(root);
+    delete data.wounds;
+    delete data.harmReported;
+    delete data.downed;
+    data.woundsFell = false;
+    if (data.spine) data.spine.rotation.z = 0;
+  }
+
   function reset() { bleeding.clear(); }
 
-  return { strike: strike, update: update, aid: aid, reset: reset,
+  return { strike: strike, update: update, aid: aid, heal: heal, reset: reset,
     slow: slow, delay: delay, sway: sway, hurt: hurt };
 })();

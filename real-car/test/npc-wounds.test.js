@@ -47,3 +47,15 @@ test('one shot down lives and bleeds to death once; aid stops it', () => {
   assert.strictEqual(seen.userData.wounds.outcome, 'down');
   assert.strictEqual(fallen.length, 2);
 });
+
+test('an officer put away and brought out again is unhurt and counts as a new crime', () => {
+  const { RC, fallen, person, shoot } = load();
+  const officer = person();
+  shoot(officer, 'leg', 0.99);
+  officer.userData.harmReported = true;
+  RC.npcWounds.heal(officer);
+  assert.ok(!RC.npcWounds.hurt(officer) && !officer.userData.harmReported);
+  assert.strictEqual(RC.npcWounds.slow(officer), 1);
+  for (let i = 0; i < 600; i++) RC.npcWounds.update(0.5);
+  assert.strictEqual(fallen.length, 0);
+});
