@@ -271,6 +271,7 @@ RC.worldParts.placement = function (W) {
       }
     }
     if (RC.outerSuburb && RC.models.outerSuburb) W.root.add(RC.models.outerSuburb.grounds(RC.outerSuburb));
+    if (RC.outerSuburbYards) W.root.add(RC.outerSuburbYards.build());
     if (RC.cityLots && RC.models.houseGardens) buildGardens();
   }
 
