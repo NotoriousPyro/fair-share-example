@@ -9,6 +9,7 @@
  *   enter(url)       guest of a city that the host program itself runs
  *                    (lan-host/dedicated/): no player is the host there
  *   dedicated        true while in such a city
+ *   capacity         players it holds: 4, or what the city says
  *   leave()          end it, back to playing alone
  *   define(type, { valid(data) -> clean data or null, relay: bool })
  *   send(type, data, to) reliable and in order, to everybody (guest: to the
@@ -16,7 +17,7 @@
  *   on(type, fn)     fn(data, fromId); only data that passed valid()
  *   motion(data)     unreliable numbered input to host or snapshot to guests
  *   role             null, 'host' or 'guest'
- *   id               1 for the host, 2 to 4 for guests (the host gives it)
+ *   id               1 for the host, 2 onwards for guests (the host gives it)
  *   seed             number the host drew, the same for everybody
  *   peers            ids of the others now in the game
  * }
@@ -40,6 +41,10 @@ RC.lan = (function () {
   var pending = null;          /* the invite still waiting for its reply */
   var types = {}, listeners = {};
   var served = false;          /* guest of a dedicated city: seat 1 is nobody */
+  var capacity = MAX;          /* its own number, once it has said */
+  /* A city is the server of this very page: it may say more, and more often,
+     than a friend, as a whole crowd is in one message. */
+  var CITY_LIMIT = 16384, CITY_PER_SECOND = 2000, CITY_MOST = 64;
   var mates = {};              /* guest: the other guests, by id: which joining of that id */
   var joinings = 0;            /* host: counts them, so a late packet of one who left is known */
 
@@ -120,6 +125,7 @@ RC.lan = (function () {
     var was = role;
     role = null;
     served = false;
+    capacity = MAX;
     id = 0;
     var old = links;
     links = [];
@@ -161,29 +167,34 @@ RC.lan = (function () {
   }
 
   function receive(link, label, text) {
-    if (typeof text !== 'string' || text.length > LIMIT || links.indexOf(link) < 0) return;
+    if (typeof text !== 'string' || text.length > (served ? CITY_LIMIT : LIMIT) || links.indexOf(link) < 0) return;
     var now = performance.now();
     if (now - link.since > 1000) { link.since = now; link.count = 0; }
-    if (++link.count > PER_SECOND) return;
+    if (++link.count > (served ? CITY_PER_SECOND : PER_SECOND)) return;
     var m;
     try { m = JSON.parse(text); } catch (e) { return; }
     if (!m || typeof m !== 'object') return;
     var host = role === 'host';
     /* who sent it: the host knows its connection, a guest trusts the host */
     var from = host ? link.id : m.id;
-    var known = from === 1 || from === 2 || from === 3 || from === 4;
+    if (served && m.t === 'welcome' && !id && Number.isInteger(m.capacity) &&
+        m.capacity >= 1 && m.capacity <= CITY_MOST) capacity = m.capacity;
+    /* seat 1 is the host's or the city's, the players of a city follow it */
+    var top = served ? capacity + 1 : MAX;
+    var known = Number.isInteger(from) && from >= 1 && from <= top;
 
     if (label === 'mv') {
       /* Only the host publishes positions. Never relay a guest's input. */
       if (!id || m.t !== 'm' || !Number.isSafeInteger(m.n) || m.n <= (link.lastMotion || 0)) return;
-      var d = RC.lanMotion.clean(m.d, host);
+      var d = RC.lanMotion.clean(m.d, host, top);
       if (!d) return;
       link.lastMotion = m.n;
       emit('motion', d, host ? link.id : 1);
       return;
     }
     if (m.t === 'bye') return drop(link);
-    if (served && m.t === 'full') return drop(link, 'The city is full');
+    if (served && m.t === 'full') return drop(link, 'The city is full' +
+      (Number.isInteger(m.capacity) ? ': ' + m.capacity + ' of ' + m.capacity + ' players' : ''));
     if (!host && m.t === 'welcome' && !id && known && m.id > 1 && number(m.seed, 4294967296)) {
       clearTimeout(link.timer);
       id = m.id;
@@ -357,6 +368,7 @@ RC.lan = (function () {
     },
     get role() { return role; },
     get dedicated() { return served; },
+    get capacity() { return capacity; },
     get id() { return id; },
     get seed() { return seed; },
     get peers() {
