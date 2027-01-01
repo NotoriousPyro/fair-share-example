@@ -55,3 +55,22 @@ test('he walks into the ward as far as the broken floor, and through its broken 
   assert.deepStrictEqual(go(-12, 17), [-12, 17], 'through where the corridor wall was');
   assert.ok(go(-17.5, 21)[0] > -18, 'beside the hole the wall stands');
 });
+
+/* from far off too: without those floors the sky shows through the building */
+test('a broken hospital has its floors drawn from any distance', () => {
+  vm.runInContext(fs.readFileSync(__dirname + '/../js/hospital-floors.js', 'utf8'), game);   /* anew */
+  const h = RC.hospitalFloors, world = new THREE.Group(), building = new THREE.Group();
+  world.name = 'world';
+  building.name = 'hospital';
+  world.add(building);
+  const pen = new Proxy({}, { get: () => () => ({ width: 1 }), set: () => true });
+  game.document = { createElement: () => ({ getContext: () => pen }) };
+  RC.buildingDamage = { breaches: () => [plan(14, 4.3)], storeysAt: () => null, version: () => 1,
+    carve: function* () {} };
+  h.reset();
+  for (let frame = 0; frame < 6; frame++) {      /* a floor to a frame */
+    h.update({ getObjectByName: () => world }, { mode: 'foot', pos: { x: 500, z: 0 } }, 0.05);
+  }
+  const floors = world.getObjectByName('hospital-floors');
+  assert.ok(floors && floors.visible && floors.getObjectByName('hospital-floor-3').visible);
+});
