@@ -202,7 +202,8 @@ RC.hostSpawn = (function () {
 
   function spawn(key) {
     function no(reason) { return { ok: false, reason: reason }; }
-    if (role() === 'guest') return no('Only the LAN host can spawn things.');
+    var city = role() === 'guest' && RC.lan.owner;   /* the server puts it down */
+    if (role() === 'guest' && !city) return no('Only the LAN host can spawn things.');
     if (!registry[key]) return no('No such thing.');
     if (!RC.player.state.pos || RC.player.down) return no('Not while he is down.');
     if (RC.flight && RC.flight.active()) return no('Get out of the aircraft first.');
@@ -221,6 +222,10 @@ RC.hostSpawn = (function () {
     if (total() >= MOST) return no('Too much lying about. Pick some up first.');
     var at = place();
     if (!at) return no('No room in front of you. Turn or step back.');
+    if (city) {
+      RC.lan.send('spawnput', [key, at.x, at.y, at.z]);
+      return { ok: true, reason: null };
+    }
     add(next++, key, at.x, at.y, at.z);
     var t = things[things.length - 1];
     if (RC.core.scene) show(t, RC.core.scene);
@@ -285,7 +290,7 @@ RC.hostSpawn = (function () {
     } });
     lan.define('spawntake', { valid: function (n) { return id(n) ? n : null; } });
     lan.define('spawngone', { valid: function (d) {
-      return Array.isArray(d) && d.length === 2 && id(d[0]) && id(d[1]) && d[1] <= 4 ? d : null;
+      return Array.isArray(d) && d.length === 2 && id(d[0]) && id(d[1]) && d[1] <= 65 ? d : null;   /* a city's most */
     } });
     function find(n) { return things.filter(function (t) { return t.id === n; })[0]; }
     /* a friend's 'spawn' is nobody's: only the host's is ever read */

@@ -494,8 +494,12 @@
   }
 
   /* Plain parts share a material per type, metalness and side.
-   * Textured and transparent parts retain their material settings. */
-  function mergeStaticParts(g) {
+   * Textured and transparent parts retain their material settings.
+   * look names everything that shapes the parts: buildings of one look
+   * draw the same merged geometry, each with materials of its own.
+   * Whoever cuts or bends such a building works on a copy. */
+  var looks = new Map();
+  function mergeStaticParts(g, look) {
     g.updateMatrixWorld(true);
     var inv = new THREE.Matrix4().copy(g.matrixWorld).invert();
     var groups = {};
@@ -516,10 +520,12 @@
       if (!groups[key]) groups[key] = { mat: m, meshes: [], vc: vc };
       groups[key].meshes.push(o);
     });
-    Object.keys(groups).forEach(function (key) {
+    Object.keys(groups).forEach(function (key, n) {
       var grp = groups[key];
       if (grp.meshes.length < 2) return;
-      var items = grp.meshes.map(function (o) {
+      var of = look && look + '|' + buildingBand + '|' + n;
+      var geo = of && looks.get(of);
+      var items = !geo && grp.meshes.map(function (o) {
         var item = {
           geo: o.geometry,
           matrix: new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)
@@ -530,8 +536,9 @@
         }
         return item;
       });
-      var geo = mergeGeometries(items);
+      if (!geo) geo = mergeGeometries(items);
       if (!geo) return;
+      if (of) looks.set(of, geo);
       var mat = grp.mat;
       if (grp.vc) {
         if (buildingBand === 'far') {
@@ -1691,11 +1698,13 @@
     g.userData.doorSide = '+z';
     g.userData.wallFinish = style.finish;
     g.userData.wallColour = style.wall;
+    g.userData.trimColour = style.frameCss;
+    g.userData.roofColour = style.roof;
     g.userData.variant = variant;
     if (RC.models.residentialDetail) {
       RC.models.residentialDetail.drains(g, [[-W / 2 + 0.22, -D / 2], [W / 2 - 0.22, -D / 2]], H - 0.15, band);
     }
-    mergeStaticParts(g);
+    mergeStaticParts(g, 'house|' + variant + '|' + H);
     neutralUndersides(g);
     g.add(hinge);          /* last: the leaf swings, so it is not merged in */
     return g;
@@ -1898,7 +1907,9 @@
     root.traverse(function (o) {
       if (!o.isMesh || !o.geometry.attributes.normal || Array.isArray(o.material)) return;
       if (o.userData.undersideTint) return;
-      if (done.indexOf(o.geometry) < 0) {
+      /* the geometry says so itself: buildings of one look share it */
+      if (done.indexOf(o.geometry) < 0 && !o.geometry.userData.undersideTint) {
+        o.geometry.userData.undersideTint = true;
         done.push(o.geometry);
         var n = o.geometry.attributes.normal, c = new Float32Array(n.count * 3), old = o.geometry.attributes.color;
         for (var i = 0; i < n.count; i++) {
@@ -2002,7 +2013,7 @@
     part(0.004, 0.16, 0.026, steel, dw, 0.93, 0);
     part(0.012, 0.022, 0.014, brass, dw + 0.004, 1.0, 0);               /* latch bolt */
     if (near) part(dw - 0.08, 0.2, 0.004, steel, dw / 2, 0.035, 0.0245); /* kick plate */
-    mergeStaticParts(hinge);
+    mergeStaticParts(hinge, 'door|' + [fx, fz, F, paint.trim, paint.door, !!paint.plain].join('|'));
     return hinge;
   }
 
@@ -2420,7 +2431,7 @@
         [Math.max.apply(null, ends) - 0.24, rear]], top, band);
     }
 
-    mergeStaticParts(g);
+    mergeStaticParts(g, 'home|' + kind + '|' + plan.paints.indexOf(paint));
     g.add(hinge);
     g.userData.size = size;
     g.userData.doorSide = '+z';
@@ -2430,6 +2441,8 @@
     g.userData.wallHeight = HOME_WALL;
     g.userData.wallFinish = brickWall ? 'brick' : paint.batten ? 'batten' : 'lap';
     g.userData.wallColour = paint.brick || paint.wall;
+    g.userData.trimColour = paint.trim;
+    g.userData.roofColour = paint.roof;
     g.userData.chimneys = chimneys;
     g.userData.doorSize = HOME_DOOR;
     return g;

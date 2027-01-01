@@ -667,11 +667,12 @@ RC.traffic = (function () {
     return true;
   }
 
-  /* Pose every car on the surface under its wheels (crests, camber),
-     not on the flat y=0 plane; near a kerb the full ground query may
-     lift single wheels higher. The shared module caches the wheel
-     contacts and the last pose, so this costs no new height queries
-     when placeVehicle already posed the car this frame. */
+  /* Pose every car on the surface under its wheels (crests, dips,
+     camber, town slopes), not on the flat y=0 plane; near a kerb or on
+     a slope the full ground query may lift single wheels higher. The
+     shared module caches the wheel contacts and the last pose, so this
+     costs no new height queries when placeVehicle already posed the
+     car this frame. */
   function rideKerb(v) {
     if (!RC.trafficGround || !v.mesh) return;
     var cls = v.directPursuit && v.directRoadClass ? v.directRoadClass :
@@ -682,6 +683,8 @@ RC.traffic = (function () {
        v.directRoadDist > halfWidth - 2.5 && v.directRoadDist < halfWidth + 2.5) :
       ((cls === 'street' || cls === 'arterial') &&
        Math.abs(LANE + v.swerve) + 1.5 >= halfWidth);
+    /* crests, dips and town slopes are ridden wherever the car is */
+    if (!near && RC.roadProfile && RC.roadProfile.ready) near = RC.roadProfile.groundAt(v.x, v.z) !== 0;
     var cam = RC.camera && RC.camera.camera;
     if (near && cam && scene && scene.fog) {
       var dx = v.x - cam.position.x, dz = v.z - cam.position.z;
