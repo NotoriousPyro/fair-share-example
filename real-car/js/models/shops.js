@@ -159,6 +159,15 @@ RC.models.shops = (function () {
     box(root, 0.07, 0.23, 0.16, brass, 1.98, 1.1, -4.11);
     mergePlain(root);
 
+    /* plaster on the inside of the front wall: the brick stays outside */
+    /* lit a little of its own: the sun never reaches it */
+    var plaster = new THREE.MeshLambertMaterial({ color: 0xe2ded2, emissive: 0x55534c });
+    slab(7.57, 3.9, 0.02, plaster, -0.915, 0, 3.84);
+    slab(0.96, 1.74, 0.02, plaster, 3.35, 2.16, 3.84);
+    slab(0.87, 1.0, 0.02, plaster, 4.265, 0, 3.84);
+    slab(0.87, 1.6, 0.02, plaster, 4.265, 2.3, 3.84);
+    slab(0.32, 1.3, 0.02, plaster, 3.99, 1.0, 3.84);
+
     /* the way in: a hinged leaf in the front wall, and the room behind it.
        The leaf is added after mergePlain so it stays free to swing. */
     var plan = { commercial: true, floorY: 0.08, front: { x: 3.35, z: 4 }, stairs: null, doors: [],
