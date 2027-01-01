@@ -28,8 +28,8 @@ RC.data.inputMap = {
     steerRight: ['KeyD', 'ArrowRight'],
     throttleUp: ['KeyW', 'ArrowUp'],      /* aircraft */
     throttleDown: ['KeyS', 'ArrowDown'],
-    yawLeft: [],                          /* aircraft pedals: no key yet */
-    yawRight: [],
+    yawLeft: ['KeyQ'],                    /* aircraft rudder */
+    yawRight: ['KeyE'],
     camera: ['KeyZ'],
     lookAround: ['PointerDrag'],
     enterExit: ['KeyF'],
