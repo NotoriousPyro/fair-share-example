@@ -147,9 +147,12 @@ RC.models.jetWreck = (function () {
   }
 
   /* The wings do not go through the hole: what of the jet lies further out
-     than WING from its middle comes off and falls. Cut out of its own meshes,
-     in the material they have now (charred), and put back by mend(). */
-  var WING = 1.3;
+     than WING from its middle comes off and falls, wing and tail each for
+     itself. Cut out of its own meshes and put back by mend(). The charred
+     paint is black: on a loose flat piece against the sky that reads as a
+     fault in the picture, so these are sooted metal that catches the light. */
+  var WING = 1.3, TAIL = 3.2;      /* m aside, and m behind the middle */
+  var sooted = null;
   var shed = [], pieces = [];   /* { mesh, was }, { mesh, vel, spin, down } */
 
   function cut(geo, keep) {
@@ -164,30 +167,60 @@ RC.models.jetWreck = (function () {
     return out;
   }
 
+  /* what a piece comes down on: the ground, or a roof under it */
+  function under(at, roofs) {
+    var ground = RC.car && RC.car.groundHeight ? RC.car.groundHeight(at.x, at.z) : 0;
+    if (!roofs.length) return ground;
+    var ray = new THREE.Raycaster(at, new THREE.Vector3(0, -1, 0), 0.5, at.y - ground);
+    var hit = ray.intersectObjects(roofs, false)[0];
+    return hit ? hit.point.y : ground;
+  }
+
+  /* the flat tops that stand out under a wall: a canopy or a porch */
+  function roofsBelow() {
+    var scene = RC.core && RC.core.scene, list = [];
+    var world = scene && scene.getObjectByName && scene.getObjectByName('world');
+    var hospital = world && world.getObjectByName('hospital');
+    if (hospital) {
+      hospital.updateMatrixWorld(true);
+      hospital.traverse(function (o) { if (o.isMesh && o.userData.canopy) list.push(o); });
+    }
+    return list;
+  }
+
   function shear(jet) {
     mend();
     materials();
     ensureGroup();
+    sooted = sooted || new THREE.MeshStandardMaterial({ color: 0x5a554e, roughness: 0.6, metalness: 0.35,
+      side: THREE.DoubleSide });
     jet.updateMatrixWorld(true);
+    var roofs = roofsBelow();
     var parts = jet.children.filter(function (o) { return o.isMesh && !o.geometry.index; });
-    [-1, 1].forEach(function (side) {
+    [[-1, false], [1, false], [-1, true], [1, true]].forEach(function (which) {
+      var side = which[0], aft = which[1];
       parts.forEach(function (mesh) {
         var pos = mesh.geometry.attributes.position, off = [], kept = [];
         for (var i = 0; i + 2 < pos.count; i += 3) {
           var x = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3 + mesh.position.x;
-          (x * side > WING ? off : kept).push(i, i + 1, i + 2);
+          var z = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3 + mesh.position.z;
+          (x * side > WING && (z > TAIL) === aft ? off : kept).push(i, i + 1, i + 2);
         }
         if (!off.length) return;
         var geo = cut(mesh.geometry, off);
         geo.computeBoundingBox();
         var middle = geo.boundingBox.getCenter(new THREE.Vector3());
         geo.translate(-middle.x, -middle.y, -middle.z);
-        var piece = new THREE.Mesh(geo, mesh.material);
+        geo.computeBoundingBox();
+        var piece = new THREE.Mesh(geo, sooted);
         piece.position.copy(mesh.localToWorld(middle));
         piece.quaternion.copy(mesh.getWorldQuaternion(new THREE.Quaternion()));
         group.add(piece);
-        var out = new THREE.Vector3(side, 0, 0).applyQuaternion(piece.quaternion);
-        pieces.push({ mesh: piece, vel: out.multiplyScalar(2.5), spin: side * 1.4, down: false });
+        var out = new THREE.Vector3(side, 0, 0).applyQuaternion(piece.quaternion).multiplyScalar(aft ? 1.6 : 2.5);
+        var start = piece.position, drop = Math.sqrt(2 * Math.max(0, start.y) / G);
+        var lands = new THREE.Vector3(start.x + out.x * drop, start.y, start.z + out.z * drop);
+        pieces.push({ mesh: piece, vel: out, spin: side * (aft ? 2.3 : 1.4), tip: aft ? 1.9 : 0.6,
+          floor: under(lands, roofs), down: false });
         var before = shed.filter(function (s) { return s.mesh === mesh; })[0];
         if (!before) shed.push({ mesh: mesh, was: mesh.geometry });
         var rest = cut(mesh.geometry, kept);
@@ -218,9 +251,11 @@ RC.models.jetWreck = (function () {
       p.vel.y -= G * step;
       at.addScaledVector(p.vel, step);
       p.mesh.rotateZ(p.spin * step);
-      var ground = RC.car && RC.car.groundHeight ? RC.car.groundHeight(at.x, at.z) : 0;
-      if (at.y > ground + 0.15) return;
-      at.y = ground + 0.15;
+      p.mesh.rotateX(p.tip * step);
+      /* lies flat, its underside on what it came down on */
+      var rest = p.floor - p.mesh.geometry.boundingBox.min.y;
+      if (at.y > rest) return;
+      at.y = rest;
       var turn = new THREE.Euler().setFromQuaternion(p.mesh.quaternion, 'YXZ');
       p.mesh.rotation.set(0, turn.y, 0, 'YXZ');
       p.down = true;
