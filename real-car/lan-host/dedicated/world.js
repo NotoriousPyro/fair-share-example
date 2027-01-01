@@ -1,0 +1,49 @@
+/* What the city is like whoever is in it: the seed, the time of day, where
+ * newcomers stand and which doors are open. It goes on while nobody is there.
+ * Later features keep their state here or beside it. */
+'use strict';
+const crypto = require('node:crypto');
+
+const CLOCK = 2000;           /* ms between times of day */
+
+const whole = (n, low, high) => Number.isInteger(n) && n >= low && n <= high;
+function door(d) {
+  return Array.isArray(d) && d.length === 4 && typeof d[0] === 'string' && d[0].length <= 48 &&
+    whole(d[1], 0, 12) && whole(d[2], -1, 32) && whole(d[3], 0, 100);
+}
+
+function create(rules, now = Date.now) {
+  const seed = crypto.randomBytes(4).readUInt32BE(0);
+  const born = now(), doors = new Map();
+  const start = rules.data.pois.start;
+  const heading = Math.atan2(-start.headingVector.x, -start.headingVector.z);
+
+  /* s since the city began: the day goes round as in js/daycycle.js */
+  const time = () => Math.round((now() - born) / 100) / 10;
+
+  /* on the pavement side of where the game starts, side by side */
+  function place(id) {
+    const back = (id - 2) * 1.6;
+    return { x: start.x - 1.8 * Math.cos(heading) + Math.sin(heading) * back,
+      z: start.z + 1.8 * Math.sin(heading) + Math.cos(heading) * back, h: heading };
+  }
+
+  /* extension points: what a newcomer hears, and what a player may change */
+  function welcome(session, player) {
+    session.send(player, 'clock', time());
+    doors.forEach(d => session.send(player, 'leaf', d));
+  }
+  const actions = {
+    leaf(session, player, d) {
+      if (!door(d)) return;
+      const key = d.slice(0, 3).join(':');
+      if (!doors.has(key) && doors.size >= 500) return;
+      doors.set(key, d);
+      session.broadcast('leaf', d, player);
+    }
+  };
+
+  return { seed, time, place, welcome, actions, CLOCK };
+}
+
+module.exports = { create };
