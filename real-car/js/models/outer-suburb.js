@@ -75,7 +75,7 @@ RC.models.outerSuburb = (function () {
       speckle(g, r, 64, 64, ['#8a5a36', '#74482c'], 70, 5);
     }],
     tarp: [0x35679a, null], felt: [0x34322f, null], paint: [0xe8e4da, null],
-    asphalt: [0xffffff, function (g, r) {
+    asphalt: [0x8c8c90, function (g, r) {
       g.fillStyle = '#5c5c5e';
       g.fillRect(0, 0, 128, 128);
       speckle(g, r, 128, 128, ['#6a6a6c', '#4c4c4f', '#77746e'], 2600, 1);
@@ -157,8 +157,9 @@ RC.models.outerSuburb = (function () {
   /* a ragged patch of wall, w by h, facing +z */
   function ragged(w, h, r) {
     var shape = new THREE.Shape();
-    for (var i = 0; i < 11; i++) {
-      var a = i / 11 * Math.PI * 2, k = 0.65 + r() * 0.35;
+    for (var i = 0; i < 26; i++) {
+      /* broken along the courses: notches in and out, no smooth oval */
+      var a = i / 26 * Math.PI * 2, k = i % 2 ? 0.75 + r() * 0.25 : 0.45 + r() * 0.5;
       var x = Math.max(-1, Math.min(1, Math.cos(a) * 1.3 * k)) * w / 2;
       var y = Math.max(-1, Math.min(1, Math.sin(a) * 1.3 * k)) * h / 2;
       if (i) shape.lineTo(x, y); else shape.moveTo(x, y);
