@@ -561,7 +561,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Fire', 'Fire button'));
     phoneSection.appendChild(controlRow('Aim', 'Aim button (tap), on foot'));
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
-    phoneSection.appendChild(controlRow('Buy ammo', 'Buy button in shop range'));
+    phoneSection.appendChild(controlRow('Buy ammo', 'Buy button at the counter in the corner shop'));
     phoneSection.appendChild(controlRow('Steal', 'Take button, inside a house'));
     flyingRows(phoneSection, true);
     scroll.appendChild(phoneSection);
@@ -587,7 +587,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
     computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));
     computerSection.appendChild(controlRow('Kick / reload', 'R with fists / pistol'));
-    computerSection.appendChild(controlRow('Buy ammo', 'E, in shop range'));
+    computerSection.appendChild(controlRow('Buy ammo', 'E at the counter in the corner shop'));
     computerSection.appendChild(controlRow('Steal', 'E, inside a house'));
     computerSection.appendChild(el('p', 'help', 'On foot you walk the way you press. Click the view to look around with the mouse; ' +
       'Esc gives the mouse back. ' +
@@ -1858,13 +1858,7 @@ RC.hud = (function () {
     var shop = RC.data && RC.data.pois && RC.data.pois.shop;
     var ps = RC.player && RC.player.state;
     /* buying happens at the counter inside the corner shop, not from the street */
-    if (shop && ps && ps.mode === 'foot' && ps.pos && RC.legacyShopRooms) {
-      var b = shop.building || shop;
-      var shell = RC.legacyShopRooms.shellAt('buildings.shop', b.x, b.z);
-      var c = shell && RC.legacyShopRooms.counter(shell);
-      if (shell && c && RC.legacyShopRooms.inside(shell, ps.pos) &&
-          Math.hypot(ps.pos.x - c.x, ps.pos.z - c.z) <= 2.4) inRange = true;
-    }
+    if (RC.legacyShopRooms) inRange = RC.legacyShopRooms.atCounter('buildings.shop', shop, ps);
     /* the same button also sells a dealership display car: dealership.js
        owns the buy and the hint, the button only drives the interact key,
        labeled with the car's price while one is in reach */

@@ -201,6 +201,12 @@ test('the till answers only inside the corner shop, at its counter, while aiming
   RC.player.state.pos = at(4.0, 5.0);
   assert.strictEqual(L.inside(shell, RC.player.state.pos), true);
   assert.strictEqual(hint(), null);
+  /* ammo is sold there too, and not from the street or the car */
+  const pois = RC.data.pois.shop, ps = RC.player.state;
+  ps.pos = at(-2.1, -3.2);
+  assert.strictEqual(L.atCounter('buildings.shop', pois, ps), true);
+  assert.strictEqual(L.atCounter('buildings.shop', pois, { mode: 'driving', pos: ps.pos }), false);
+  assert.strictEqual(L.atCounter('buildings.shop', pois, { mode: 'foot', pos: at(2.8, 9) }), false);
   /* and once the till is gone, it stays gone */
   RC.player.state.pos = at(-2.1, -3.2);
   save.robbed.bank = [6];

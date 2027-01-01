@@ -98,6 +98,14 @@ RC.models = RC.models || {};
     return null;
   }
 
-  RC.legacyShopRooms = { inside: inside, counter: counter, shellAt: shellAt,
+  /* on foot at the counter of the shop that belongs to this place */
+  function atCounter(model, poi, ps) {
+    if (!poi || !ps || ps.mode !== 'foot' || !ps.pos) return false;
+    var b = poi.building || poi, shell = shellAt(model, b.x, b.z);
+    var c = shell && counter(shell);
+    return !!c && inside(shell, ps.pos) && Math.hypot(ps.pos.x - c.x, ps.pos.z - c.z) <= 2.4;
+  }
+
+  RC.legacyShopRooms = { inside: inside, counter: counter, shellAt: shellAt, atCounter: atCounter,
     counterAt: counterAt, placed: placed };
 })();
