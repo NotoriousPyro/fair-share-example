@@ -11,6 +11,7 @@ RC.hospitalFloors = (function () {
   var FLOORS = 6, HIGH = 4, BODY = 0.28, THICK = 0.2;
   var FRONT = 19.2;           /* reception's back wall */
   var TOP = 16.4, BACK = 12.9, END = 11;   /* the flights, the landing's end */
+  var TREADS = 12, FLIGHT = 2.85, FLIGHT_X = 1.575, NOSING = 0.6;   /* a flight's treads */
   var DOOR = 1.4;
 
   var rooms = [], walls = [], windows = [];
@@ -87,7 +88,17 @@ RC.hospitalFloors = (function () {
 
   /* every floor or tread at a point, lowest first */
   function surfaces(x, z) {
-    return allSurfaces(x, z).filter(function (s) { return up(x, z, Math.floor(s / HIGH + 1e-6)); });
+    var holes = breaches();
+    return allSurfaces(x, z).filter(function (s) {
+      return up(x, z, Math.floor(s / HIGH + 1e-6)) &&
+        !(holes.length && s % HIGH === 0 && RC.jetBreach.holed(holes, s / HIGH, x, z));
+    });
+  }
+
+  /* where an aeroplane has broken in */
+  function breaches() {
+    var damage = RC.buildingDamage;
+    return damage && damage.breaches && building ? damage.breaches(building) : [];
   }
 
   function allSurfaces(x, z) {
@@ -113,8 +124,13 @@ RC.hospitalFloors = (function () {
   }
 
   function solid(level, x, z, r) {
+    var holes = breaches();
     return walls[level].some(function (w) {
-      return Math.abs(x - w.x) < w.hx + r && Math.abs(z - w.z) < w.hz + r;
+      if (!(Math.abs(x - w.x) < w.hx + r && Math.abs(z - w.z) < w.hz + r)) return false;
+      /* broken away where he would touch it */
+      return !(holes.length && RC.jetBreach.opened(holes, level,
+        Math.max(x - r, w.x - w.hx), Math.min(x + r, w.x + w.hx),
+        Math.max(z - r, w.z - w.hz), Math.min(z + r, w.z + w.hz)));
     });
   }
 
@@ -186,6 +202,32 @@ RC.hospitalFloors = (function () {
     if (!on) return false;
     var x = last.x - building.position.x, z = last.z - building.position.z;
     return Math.abs(x) < 3 && z > BACK && z < TOP;
+  }
+
+  /* The tread frame of the flight at (x, z), as homes.stairAt gives it:
+     the left one climbs from the ground floor's side, the right one from the
+     half landing. y is his height; left out, it is the player's own. */
+  function stairAt(wx, wz, atY) {
+    var own = atY === undefined;
+    if ((own && !on) || !find()) return null;
+    if (own) atY = y;
+    var x = wx - building.position.x, z = wz - building.position.z;
+    if (Math.abs(x) >= 3 || z <= BACK || z >= TOP) return null;
+    var left = x < 0, from = left ? 0 : HIGH / 2;
+    var k = Math.floor((atY - from + 0.3) / HIGH);
+    if (k < 0 || k > FLOORS - 2) return null;
+    var base = k * HIGH + from, rise = HIGH / 2 / TREADS, run = (TOP - BACK) / TREADS;
+    return {
+      x: building.position.x + (left ? -FLIGHT_X : FLIGHT_X),
+      z: building.position.z + (left ? TOP : BACK),
+      dx: 0, dz: left ? -1 : 1, base: base, rise: rise, run: run,
+      steps: TREADS + 1, half: FLIGHT / 2,
+      /* the treads as drawn, and the landing level with the floor above it */
+      height: function (index) {
+        if (index <= 0) return base;
+        return index > TREADS ? base + HIGH / 2 : base + rise * (index - 1 + NOSING);
+      }
+    };
   }
 
   /* Brings the eye along the line from his head to where it wants to be, and
@@ -305,13 +347,13 @@ RC.hospitalFloors = (function () {
   }
 
   function flights(b, k) {
-    var base = k * HIGH, rise = HIGH / 2 / 12, run = (TOP - BACK) / 12;
-    for (var i = 0; i < 12; i++) {
-      [[-1.575, TOP - (i + 0.5) * run, i, 1], [1.575, BACK + (i + 0.5) * run, i + 12, -1]]
+    var base = k * HIGH, rise = HIGH / 2 / TREADS, run = (TOP - BACK) / TREADS;
+    for (var i = 0; i < TREADS; i++) {
+      [[-FLIGHT_X, TOP - (i + 0.5) * run, i, 1], [FLIGHT_X, BACK + (i + 0.5) * run, i + TREADS, -1]]
         .forEach(function (s) {
-          var top = base + rise * (s[2] + 0.6);
-          b.box(TREAD, 2.85, rise + 0.12, run, s[0], top - rise - 0.12, s[1]);
-          b.box(NOSE, 2.85, 0.015, 0.06, s[0], top - 0.012, s[1] + s[3] * (run / 2 - 0.03));
+          var top = base + rise * (s[2] + NOSING);
+          b.box(TREAD, FLIGHT, rise + 0.12, run, s[0], top - rise - 0.12, s[1]);
+          b.box(NOSE, FLIGHT, 0.015, 0.06, s[0], top - 0.012, s[1] + s[3] * (run / 2 - 0.03));
         });
     }
     b.box(TREAD, 6, 0.16, BACK - END, 0, base + HIGH / 2 - 0.16, (BACK + END) / 2);
@@ -422,6 +464,13 @@ RC.hospitalFloors = (function () {
       }
     }
     if (ruined) prune(f, level);
+    var holes = breaches();
+    if (holes.length) {
+      RC.jetBreach.carve(f, level, holes);
+      doors.forEach(function (d) {
+        if (d.level === level && RC.jetBreach.opened(holes, level, d.x, d.x, d.z, d.z)) d.pivot.visible = false;
+      });
+    }
     return f;
   }
 
@@ -468,7 +517,7 @@ RC.hospitalFloors = (function () {
 
   /* ---- when it comes down ---- */
 
-  var seen = null, shape = '', ruined = false;
+  var seen = null, shape = '', ruined = false, broken = 0;
 
   /* the storeys standing over the plan, as one string; '' while whole */
   function standingShape() {
@@ -535,7 +584,9 @@ RC.hospitalFloors = (function () {
     if (version === seen) return;
     seen = version;
     var now = standingShape();
-    if (now === shape) return;
+    var holes = breaches().length;
+    if (now === shape && holes === broken) return;
+    broken = holes;
     shape = now;
     ruined = !!now;
     floors.forEach(function (f) {
@@ -554,8 +605,11 @@ RC.hospitalFloors = (function () {
   function show() {
     if (!group) return;
     var level = Math.floor((y + 0.6) / HIGH);
+    var holes = breaches();
     floors.forEach(function (f, k) {
-      f.visible = on ? Math.abs(k - level) <= 1 : k === 0;
+      /* and what can be seen into from the street */
+      f.visible = (on ? Math.abs(k - level) <= 1 : k === 0) ||
+        holes.some(function (h) { return Math.abs(k - h.level) <= 1; });
     });
   }
 
@@ -568,7 +622,10 @@ RC.hospitalFloors = (function () {
         Math.hypot(player.pos.x - last.x, player.pos.z - last.z) > 1.5)) reset();
     if (group) settle(player);
     var dx = player.pos.x - building.position.x, dz = player.pos.z - building.position.z;
-    if (Math.abs(dx) > 45 || Math.abs(dz) > 45) {
+    /* a hole is seen from any distance: without the floors behind it the
+       sky would show through the building */
+    var reach = breaches().length ? Infinity : 45;
+    if (Math.abs(dx) > reach || Math.abs(dz) > reach) {
       if (group) group.visible = false;
       return;
     }
@@ -584,6 +641,7 @@ RC.hospitalFloors = (function () {
       seen = null;
       shape = '';
       ruined = false;
+      broken = 0;
       settle(player);
     }
     group.visible = true;
@@ -609,6 +667,7 @@ RC.hospitalFloors = (function () {
     rooms: rooms,
     move: move,
     stand: stand,
+    stairAt: stairAt,
     floorAt: floorAt,
     view: view,
     update: update,

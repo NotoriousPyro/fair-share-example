@@ -629,6 +629,7 @@ RC.app = (function () {
   function update(dt) {
     RC.lanWorld.update(dt);
     if (RC.precipitation) RC.precipitation.update(dt, state === 'play');
+    if (RC.snowCover) RC.snowCover.update(dt);
     if (state === 'play' && RC.models.outerSuburb) RC.models.outerSuburb.flatten(RC.car.state);
     /* in a LAN game the others play on past this one's menu, death or card */
     if (state !== 'play' && RC.lan && RC.lan.id) RC.warhead.tick(dt);
@@ -803,6 +804,8 @@ RC.app = (function () {
       if (RC.blast) RC.blast.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
+      /* the floors a plane has just broken into */
+      if (RC.hospitalFloors) RC.hospitalFloors.update(RC.core.scene, RC.player.state, dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
     } else if (state === 'passed' || state === 'busted') {
       RC.car.update(dt, { steer: 0, throttle: 0, brake: 0 });

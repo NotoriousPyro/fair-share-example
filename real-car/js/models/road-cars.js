@@ -1307,6 +1307,9 @@ RC.models.roadCars = (function () {
       return o;
     }
     var body = material();
+    /* see-through glass always, not only when somebody is inside:
+       the cabin fittings show through the pane */
+    if (RC.models.vehicleGlass) RC.models.vehicleGlass.apply(body, 'atlas');
     /* traffic.js switches the head lamps on at night; parked cars stay dark */
     body.userData.lampBase = 1.6;
     group.add(mesh(g.body, body, 'body'));
