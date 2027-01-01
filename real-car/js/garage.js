@@ -10,7 +10,8 @@
  * phone action button shows here too (labeled Garage), driving the same
  * key - the shared hint() pattern the dealership introduced.
  * Service is refused while the police want him (RC.police.state.wanted
- * above 0), the same rule the corner-shop restock uses.
+ * above 0), the same rule the corner-shop restock uses. Only a respray
+ * (js/garage-paint.js) is done for a wanted man, with his car in the bay.
  *
  * Damage: no damage system exists elsewhere, so this module keeps one,
  * per car (an unhurt stolen car must not show his own
@@ -89,6 +90,7 @@ RC.garage = (function () {
   var poi = null;
   var panel = null;
   var el = {};
+  var servicesDisplay = 'block';
   var toastTimer = null;
   var open = false;
   var bayArmed = true;       /* the bay opens the workshop on the next drive in */
@@ -247,6 +249,7 @@ RC.garage = (function () {
       handling: Number(s.handling) || 0,
       plate: typeof s.plate === 'string' ? s.plate : ''
     };
+    if (typeof s.paint === 'number') g.paint = s.paint;
     data.garage = g;
   }
 
@@ -658,6 +661,10 @@ RC.garage = (function () {
     el.condition.style.margin = '4px 0 8px';
     panel.appendChild(el.condition);
 
+    el.respray = makeButton('garage-respray', 'Respray');
+    el.respray.addEventListener('click', openPaint);
+    panel.appendChild(el.respray);
+
     el.services = document.createElement('div');
     panel.appendChild(el.services);
 
@@ -716,6 +723,11 @@ RC.garage = (function () {
     el.close.addEventListener('click', closePanel);
     panel.appendChild(el.close);
 
+    if (RC.garagePaint) {
+      RC.garagePaint.build(panel, el.wallet,
+        { makeButton: makeButton, toast: toast, done: refreshPanel });
+    }
+
     document.body.appendChild(panel);
 
     /* the toast lives outside the panel so refusals show while it is
@@ -759,7 +771,50 @@ RC.garage = (function () {
     el.parts.textContent = id ? 'Parts workshop' : 'Parts: not your car';
     el.parts.style.opacity = id ? '1' : '0.55';
     el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
+    refreshRespray();
     if (RC.tuningMenu) RC.tuningMenu.refresh();
+  }
+
+  /* his car, all of it, in the open bay with him at the wheel */
+  function inBay() {
+    var ps = RC.player && RC.player.state;
+    var st = RC.car && RC.car.state;
+    if (ps && ps.mode !== 'driving' || !st || !st.pos) return false;
+    var dx = st.pos.x - poi.building.x, dz = st.pos.z - poi.building.z - BAY.z;
+    return dx >= BAY.front && dx <= BAY.back && Math.abs(dz) <= BAY.half;
+  }
+
+  function wantedStars() {
+    return RC.police && RC.police.state ? RC.police.state.wanted : 0;
+  }
+
+  function openPaint() {
+    var d = drivenCar();
+    if (!inBay()) toast('Drive into the bay to respray');
+    else if (!d || !RC.garagePaint.open(d.mesh)) toast('This one cannot be resprayed');
+    else {
+      panel.scrollTop = 0;
+      refreshPanel();
+    }
+  }
+
+  /* the swatches stand in for the services, which a wanted man does not get */
+  function refreshRespray() {
+    var paint = RC.garagePaint, d = drivenCar();
+    if (!paint) return;
+    var there = inBay();
+    if (paint.trying() && (!there || !d || paint.trying() !== d.mesh)) paint.cancel();
+    var choosing = !!paint.trying(), wanted = wantedStars() > 0;
+    el.services.style.display = choosing || wanted ? 'none' : servicesDisplay;
+    el.condition.hidden = choosing || wanted;
+    el.wallet.hidden = choosing;
+    el.respray.style.display = choosing ? 'none' : 'block';
+    el.close.style.display = choosing ? 'none' : 'block';   /* Cancel does */
+    var can = there && d && paint.paintable(d.mesh);
+    el.respray.textContent = !there ? 'Respray: drive into the bay' :
+      can ? 'Respray - $' + paint.PRICE : 'Respray: not for this vehicle';
+    el.respray.style.opacity = can ? '1' : '0.55';
+    if (choosing) paint.refresh();
   }
 
   /* the full catalogue (js/tuning-menu.js) stands in for the short panel */
@@ -824,7 +879,8 @@ RC.garage = (function () {
     panel.style.width = compact ? width + 'px' : narrow ? 'min(92vw, 340px)' : '264px';
     panel.style.maxHeight = compact ? (floor - 8) + 'px' : '76vh';
     panel.style.padding = compact ? '8px 10px' : '14px';
-    el.services.style.display = compact ? 'grid' : 'block';
+    servicesDisplay = compact ? 'grid' : 'block';
+    el.services.style.display = servicesDisplay;
     el.services.style.gridTemplateColumns = '1fr 1fr';
     el.services.style.columnGap = '8px';
     el.services.style.alignItems = 'center';
@@ -854,6 +910,7 @@ RC.garage = (function () {
     if (bayHeld) letGo();
     bayHeld = false;
     open = false;
+    if (RC.garagePaint) RC.garagePaint.cancel();
     if (panel) panel.style.display = 'none';
     if (RC.tuningMenu) RC.tuningMenu.close();
   }
@@ -927,7 +984,7 @@ RC.garage = (function () {
     if (!atGarage(pp.pos)) return null;
     var reason = null;
     var wanted = RC.police && RC.police.state ? RC.police.state.wanted : 0;
-    if (wanted > 0) reason = 'lose the police first';
+    if (wanted > 0 && !inBay()) reason = 'lose the police first, or respray in the bay';
     else if (!pp.onFoot && pp.speed * 3.6 >= STOP_KMH) reason = 'stop the car to open';
     return { name: 'Garage', price: 0, reason: reason, phone: isPhoneLike() };
   }
@@ -972,9 +1029,8 @@ RC.garage = (function () {
     interactPressed = false;
     prevInteract = down;
     if (edge && inside && kmh < STOP_KMH && !open) {
-      var wanted = RC.police && RC.police.state ? RC.police.state.wanted : 0;
-      if (wanted > 0) {
-        toast('Lose the police first');
+      if (wantedStars() > 0 && !inBay()) {
+        toast('Lose the police first, or drive into the bay');
       } else {
         openPanel();
       }
@@ -1009,10 +1065,9 @@ RC.garage = (function () {
     var dx = st.pos.x - poi.building.x, dz = st.pos.z - poi.building.z - BAY.z;
     if (dx < BAY_CLEAR || dx > BAY.back + 3 || Math.abs(dz) > BAY.half + 1.2) bayArmed = true;
     var driving = !ps || ps.mode === 'driving';
-    var wanted = RC.police && RC.police.state ? RC.police.state.wanted : 0;
     var inside = dx >= BAY.front && dx <= BAY.back && Math.abs(dz) <= BAY.half;
     if (!driving) bayHeld = false;       /* he got out: he may walk */
-    if (!driving || wanted > 0) bayStopping = false;
+    if (!driving) bayStopping = false;
     else if (bayArmed && !open && inside && Math.abs(st.speed) * 3.6 <= BAY_KMH && !bayStopping) {
       bayStopping = true;
       letGo();
@@ -1071,6 +1126,7 @@ RC.garage = (function () {
     var st = RC.car && RC.car.state;
     if (!st || !st.pos) return;
     applyUpgrades();
+    if (RC.garagePaint) RC.garagePaint.keepOwn(RC.car.mesh);
     trackDamage(dt, st);
     driveIn(dt, st);
     watchCar();

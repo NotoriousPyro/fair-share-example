@@ -101,6 +101,12 @@ RC.dealership = (function () {
     RC.save.saveOwnedCar(recordFor(e));
   }
 
+  /* js/garage-paint.js gave a bought car another colour */
+  function repainted(e, colour) {
+    e.variant = colour;
+    persistOwned(e, RC.car && RC.car.state);
+  }
+
   function saveCurrentOwned() {
     var ps = RC.player && RC.player.state;
     var e = currentOwned;
@@ -190,6 +196,10 @@ RC.dealership = (function () {
         }
         e.x = s.x; e.z = s.z; e.rotationY = s.rotationY;
         e.owned = false; e.forsale = true;
+        if (s.variant !== undefined) {
+          e.variant = s.variant;
+          if (mesh && RC.garagePaint) RC.garagePaint.paint(mesh, s.variant);
+        }
         continue;
       }
       var dx = e.x - start.x, dz = e.z - start.z;
@@ -473,6 +483,7 @@ RC.dealership = (function () {
     update: update,
     hint: hint,
     parked: parked,
+    repainted: repainted,
     stock: STOCK
   };
 })()

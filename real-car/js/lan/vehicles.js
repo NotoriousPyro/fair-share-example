@@ -67,7 +67,7 @@ RC.lanVehicleSeats = function () {
 RC.lanVehicles = (function () {
   'use strict';
 
-  /* 'own' is a player's own sedan, red whoever draws it */
+  /* 'own' is a player's own sedan, red unless he had it resprayed */
   var TYPES = ['sedan', 'van', 'ambulance', 'firetruck', 'cruiser', 'own', 'motorbike'];
   var PERIOD = 0.1, FASTEST = 90, SLACK = 6, REACH = 3.6, DOOR = 8;
 
@@ -130,7 +130,8 @@ RC.lanVehicles = (function () {
       /* the headlamps would light the town twice over */
       mesh.traverse(function (o) { if (o.isLight) o.visible = false; });
     } else if (TYPES[type] === 'motorbike') mesh = RC.models.motorbike.vehicle();
-    else mesh = RC.traffic.build(TYPES[type], colour);
+    else mesh = RC.traffic.build(TYPES[type], colour % 28);
+    if (RC.garagePaint) RC.garagePaint.decode(mesh, colour);
     mesh.userData.lanGhost = owner;
     RC.core.scene.add(mesh);
     return mesh;

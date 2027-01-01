@@ -26,7 +26,8 @@ function town() {
     addEventListener(type, fn) { if (type === 'keydown') keys.push(fn); } };
   context.window = context.self = context;
   vm.createContext(context);
-  ['data/pois.js', 'data/inputMap.js', 'data/tuning.js', 'tuning-parts.js', 'garage.js'].forEach(f =>
+  ['data/pois.js', 'data/inputMap.js', 'data/tuning.js', 'tuning-parts.js', 'garage-paint.js',
+    'garage.js'].forEach(f =>
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
   const RC = context.RC, save = { carParts: {}, ownedCars: [] };
   RC.save = { load: () => save, save() {}, wallet: () => 500 };
@@ -47,7 +48,7 @@ function town() {
     keys.forEach(fn => fn({ code, repeat, preventDefault() {}, stopImmediatePropagation() { stopped = true; } }));
     return !stopped;
   };
-  return { RC, car, at, panel, press, close: () => ids['garage-close'].click() };
+  return { RC, car, at, panel, press, ids, save, close: () => ids['garage-close'].click() };
 }
 
 test('the forecourt and the front of the bay do not open it', () => {
@@ -99,13 +100,8 @@ test('getting out with the workshop open leaves him free to walk', () => {
   assert.ok(t.RC.core.input.keys.KeyW);
 });
 
-test('wanted by the police or coming too fast, nothing takes the car', () => {
+test('coming too fast, nothing takes the car', () => {
   const t = town();
-  t.RC.police.state.wanted = 2;
-  t.at(-2, 4);
-  assert.ok(!t.panel());
-  assert.strictEqual(t.car.speed, 4);
-  t.RC.police.state.wanted = 0;
   t.at(-2, 12);
   assert.ok(!t.panel());
 });
@@ -119,4 +115,84 @@ test('Esc or the garage key shuts it, without pausing or opening it again', () =
     assert.ok(!t.panel());
     assert.ok(t.press('Escape', false), 'shut, Esc pauses as ever');
   }
+});
+
+/* a sedan with its paint, a panel that comes off, and a window */
+function sedan(t) {
+  const mesh = new THREE.Group(), skin = new THREE.MeshStandardMaterial({ color: 0x9e2a2b });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x112233 });
+  [['body-paint', skin], ['hood-body-paint', skin], ['glass', glass]].forEach(([name, material]) => {
+    const part = new THREE.Mesh(new THREE.BoxGeometry(), material);
+    part.name = name;
+    mesh.add(part);
+  });
+  t.RC.car.mesh = mesh;
+  let money = 100, cleared = 0;
+  t.RC.save.wallet = () => money;
+  t.RC.save.spendWallet = n => n <= money && (money -= n, true);
+  t.RC.garageSighting = { visit: () => ({ car: mesh, witnessed: t.witnessed, used: false }),
+    respray: () => !t.witnessed && (cleared++, t.RC.police.state.wanted = 0, true) };
+  return { skin, glass, money: () => money, cleared: () => cleared,
+    click: id => t.ids[id].click() };
+}
+
+test('wanted: the bay takes the car for a respray and nothing else', () => {
+  const t = town(), car = sedan(t);
+  t.RC.police.state.wanted = 2;
+  t.at(-9, 4);
+  t.at(-2, 4);
+  assert.ok(t.panel());
+  assert.strictEqual(t.ids['garage-repair'] && t.ids['garage-condition'].hidden, true);
+  car.click('garage-respray');
+  assert.match(t.ids['garage-paint-outcome'].textContent, /^UNSEEN/);
+
+  /* trying a colour costs nothing and is taken back */
+  car.click('garage-swatch-1');
+  assert.strictEqual(car.skin.color.getHex(), 0x1f3a68);
+  car.click('garage-paint-cancel');
+  car.click('garage-respray');
+  car.click('garage-swatch-2');
+  t.close();
+  assert.strictEqual(car.skin.color.getHex(), 0x9e2a2b);
+  assert.deepStrictEqual([car.money(), car.cleared()], [100, 0]);
+
+  t.at(-2, 0);
+  t.press('KeyE', false);
+  t.RC.core.input.keys.KeyE = true;
+  t.at(-2, 0, 0.1);
+  car.click('garage-respray');
+  car.click('garage-paint-buy');          /* the colour it has */
+  assert.strictEqual(car.money(), 100);
+  car.click('garage-swatch-1');
+  car.click('garage-paint-buy');
+  assert.deepStrictEqual([car.money(), car.cleared()], [40, 1]);
+  assert.strictEqual(car.skin.color.getHex(), 0x1f3a68);
+  assert.strictEqual(car.glass.color.getHex(), 0x112233);
+  assert.strictEqual(t.save.garage.paint, 0x1f3a68);
+
+  car.click('garage-respray');            /* not enough for another */
+  car.click('garage-swatch-2');
+  car.click('garage-paint-buy');
+  t.close();
+  assert.deepStrictEqual([car.money(), car.skin.color.getHex()], [40, 0x1f3a68]);
+});
+
+test('spotted: he is told before paying, and the stars stay', () => {
+  const t = town(), car = sedan(t);
+  t.witnessed = true;
+  t.RC.police.state.wanted = 1;
+  t.at(-9, 4);
+  t.at(-2, 4);
+  car.click('garage-respray');
+  assert.match(t.ids['garage-paint-outcome'].textContent, /^SPOTTED/);
+  car.click('garage-swatch-3');
+  car.click('garage-paint-buy');
+  assert.deepStrictEqual([car.skin.color.getHex(), t.RC.police.state.wanted], [0xd9a514, 1]);
+});
+
+test('the saved colour comes back on his own car', () => {
+  const t = town(), car = sedan(t);
+  t.save.garage = { paint: 0x5b3a78 };
+  t.at(-20, 0, 0.1);
+  assert.strictEqual(car.skin.color.getHex(), 0x5b3a78);
 });
