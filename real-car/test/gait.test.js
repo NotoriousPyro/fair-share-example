@@ -45,3 +45,24 @@ test('a sprint leans and drives the arms more than a walk', () => {
   assert.ok(sprint.lean > walk.lean + 0.12, sprint.lean + ' ' + walk.lean);
   assert.ok(sprint.swing > walk.swing + 0.5, sprint.swing + ' ' + walk.swing);
 });
+
+test('the lowered pistol arm swings with the walk, the raised one is held still', () => {
+  const window = { RC: {}, addEventListener() {} };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/player.js', 'utf8'),
+    { window, RC: window.RC, THREE });
+  window.RC.models = { characters: { reachGrip() {} } };
+  function arm(swing, elbow, blend) {
+    const { rig } = figure();
+    rig.palmR = new THREE.Vector3();
+    rig.grip = () => {};
+    rig.armR.rotation.x = swing;
+    rig.elbowR.rotation.x = elbow;
+    const gun = new THREE.Object3D();
+    window.RC.player.holdPistol(rig, gun, { scale: { x: 1 } }, blend, new THREE.Quaternion(), 0, 0);
+    return [rig.armR.rotation.x, rig.elbowR.rotation.x];
+  }
+  const back = arm(-0.5, 0.2, 0), forward = arm(0.5, 1.4, 0);
+  assert.ok(forward[0] - back[0] > 0.6, 'the arm swings');
+  assert.ok(forward[1] - back[1] > 0.6, 'the elbow bends');
+  assert.ok(Math.abs(arm(-0.5, 0.2, 1)[1] - arm(0.5, 1.4, 1)[1]) < 1e-9, 'held still');
+});
