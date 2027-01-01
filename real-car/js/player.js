@@ -1860,6 +1860,7 @@ RC.player = (function () {
     from = from || { at: 0, tilt: 0, spine: 0, spread: 0 };
     return {
       t: 0, keys: [from].concat(front ? FALL_FRONT : FALL_BACK), pose: from, hop: 0.24,
+      front: front,
       yaw: yaw, turn: turnTo(yaw, along), back: turnTo(along, heading === undefined ? yaw : heading)
     };
   }
@@ -2557,6 +2558,8 @@ RC.player = (function () {
     get handsUp() { return !!surrender && surrender.handsUp; },
     /* true from the blast until he stands again */
     get down() { return !!fall; },
+    /* the fall under way, for friends to see (lan/motion.js) */
+    get fallen() { return fall; },
     state: state,
     clearCrouch: clearCrouch,
     toggleCrouch: toggleCrouch,

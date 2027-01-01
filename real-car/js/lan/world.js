@@ -114,6 +114,26 @@ RC.lanWorld = (function () {
     if (a.trail.length > 20) a.trail.shift();
   }
 
+  function stand(a, h) {
+    a.fall = null;
+    a.root.rotation.set(0, h, 0, 'XYZ');
+    a.rig.armR.parent.rotation.x = a.rig.armL.rotation.z = a.rig.armR.rotation.z = 0;
+    a.gait.rest();
+  }
+
+  /* Down and up again as the friend's own game has it (motion.js). The dead
+     are combat.js's. */
+  function knocked(a, p) {
+    var down = !!(p.pose & 32);
+    if (down === !!a.knocked || a.dead) return;
+    a.knocked = down;
+    if (down) {
+      var way = p.pose & 64 ? -1 : 1;       /* on his face: pushed forwards */
+      a.fight.stop();
+      a.fall = RC.player.fallFrom(way * Math.sin(p.h), way * Math.cos(p.h), p.h);
+    } else if (a.fall) stand(a, p.h);
+  }
+
   function show(a, dt) {
     var p = RC.lanMotion.sample(a.trail);
     a.mode = p.m;
@@ -121,20 +141,18 @@ RC.lanWorld = (function () {
     if (!p.m) return;
     RC.lanArms.restore(a);
     a.fight.restore();
+    knocked(a, p);
     if (a.fall) {
       /* the dead stay down: stop short of getting up */
       if (RC.player.fallOn(a.fall, a.dead ? Math.min(dt, Math.max(0, 1.3 - a.fall.t)) : dt)) {
-        var floor = RC.car.groundHeight(p.x, p.z);
+        var floor = a.knocked ? p.y : RC.car.groundHeight(p.x, p.z);
         a.crouch.restore();
         RC.player.layFall(a.fall, a.root, a.rig, p.x, floor, p.z);
         a.shadow.position.set(p.x, floor + 0.015, p.z);
         a.label.position.set(p.x, floor + 1.2, p.z);
         return;
       }
-      a.fall = null;
-      a.root.rotation.set(0, p.h, 0, 'XYZ');
-      a.rig.armR.parent.rotation.x = a.rig.armL.rotation.z = a.rig.armR.rotation.z = 0;
-      a.gait.rest();
+      stand(a, p.h);
     }
     var speed = Math.hypot(p.x - a.root.position.x, p.z - a.root.position.z) / Math.max(dt, 0.001);
     a.root.position.set(p.x, p.y, p.z);
