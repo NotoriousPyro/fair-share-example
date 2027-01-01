@@ -117,7 +117,7 @@ RC.lan = (function () {
       links.forEach(function (o) { if (o.open) post(o.ev, { t: 'leave', id: link.id }); });
       emit('leave', link.id);
     } else if (role === 'guest') {
-      end(reason || (id ? 'The host has left the game' : ISOLATED));
+      end(reason || (id ? 'Lost the connection to the host' : ISOLATED));
     }
   }
 
@@ -192,7 +192,7 @@ RC.lan = (function () {
       emit('motion', d, host ? link.id : 1);
       return;
     }
-    if (m.t === 'bye') return drop(link);
+    if (m.t === 'bye') return drop(link, host ? undefined : LEFT);
     if (served && m.t === 'full') return drop(link, 'The city is full' +
       (Number.isInteger(m.capacity) ? ': ' + m.capacity + ' of ' + m.capacity + ' players' : ''));
     if (!host && m.t === 'welcome' && !id && known && m.id > 1 && number(m.seed, 4294967296)) {
@@ -219,6 +219,7 @@ RC.lan = (function () {
   /* Each seat has its own exchange. A late answer must never be
      applied to another peer's connection, even when a seat is reused. */
   var EXPIRED = 'Invite expired. Ask the host for a new invite.';
+  var LEFT = 'The host has left the game';
   var ISOLATED = 'Could not connect. Use the same Wi-Fi without guest isolation, then try a new invite.';
 
   function deadline(link, ms, reason) {

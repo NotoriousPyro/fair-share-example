@@ -4,6 +4,9 @@ RC.lanLobby = (function () {
   var lan = RC.lan, panel, box, status, menuButton, pause, clock;
   var code = '', joining = false, busy = '', message = '', stopQR, revision = 0;
   var mode = null;             /* 'lan' or 'qr'; null: he has not chosen yet */
+  var playing = false;         /* a guest who is in somebody's game */
+  var ended = '';              /* why that game ended, until the next one */
+  var NOTICE = 8000;           /* ms it stands on the screen: he is driving */
 
   function element(tagName, className, text) {
     var e = document.createElement(tagName);
@@ -74,7 +77,7 @@ RC.lanLobby = (function () {
     else {
       mode = listing() ? 'lan' : null;
       joining = false;
-      message = '';
+      message = ended;
     }
     if (pause) pause.style.visibility = 'hidden';
     panel.style.display = 'flex';
@@ -108,6 +111,7 @@ RC.lanLobby = (function () {
 
   function exchange(action, input) {
     var turn = ++revision;
+    ended = '';
     busy = action === 'invite' ? 'Making invite…' :
       action === 'join' ? 'Making reply…' : 'Connecting…';
     if (action === 'invite') code = '';
@@ -304,14 +308,14 @@ RC.lanLobby = (function () {
     box.firstChild.lastChild.focus({ preventScroll: true });
   }
 
-  function reset(text) {
+  function reset(text, ms) {
     revision++;
     code = busy = '';
     receiving = false;
     joining = lan.role === 'guest';
     message = text;
     draw();
-    if (text && panel.style.display === 'none') RC.hud.flash(text);
+    if (text && panel.style.display === 'none') RC.hud.flash(text, ms);
   }
 
   function init() {
@@ -346,7 +350,11 @@ RC.lanLobby = (function () {
       if (reason !== 'replaced') reset(reason);
     });
     lan.on('join', function (id) { reset(playerName(id) + ' joined.'); });
-    lan.on('welcome', function () { reset('Connected as ' + playerName(lan.id) + '.'); });
+    lan.on('welcome', function () {
+      playing = true;
+      ended = '';
+      reset('Connected as ' + playerName(lan.id) + '.');
+    });
     /* a name arrives just after its seat does: say it again with the name */
     RC.lanNames.on(function (ids) {
       var told = message;
@@ -361,7 +369,15 @@ RC.lanLobby = (function () {
       message = playerName(id) + ' left.';
       draw();
     });
-    lan.on('end', function (reason) { reset(reason === 'You left the game' ? '' : reason); });
+    lan.on('end', function (reason) {
+      var was = playing;
+      playing = false;
+      if (reason === 'You left the game') return reset('');
+      if (!was) return reset(reason);   /* a try to get in that came to nothing */
+      ended = reason + (/[.?!]$/.test(reason) ? ' ' : '. ') + 'To join again: Pause, then Multiplayer' +
+        (mode === 'qr' ? ', with a new invite.' : '.');
+      reset(ended, NOTICE);
+    });
 
     /* in the pause menu */
     pause = document.getElementById('pause-menu');
