@@ -95,6 +95,21 @@ test('the turn taking over releases the approach signal without clearing it', ()
   assert.strictEqual(v.junctionSignal, null, 'released for the turn');
 });
 
+test('a finished approach cancels beyond the 45 m call gate', () => {
+  const { junctions, lamps } = load();
+  const v = car({ trip: { path: leftPath } });
+  junctions.approach(v, 25, 'B', { x: 1, z: 0 }, []);
+  v.trip.path = [];
+  junctions.approach(v, 60, 'B', { x: 1, z: 0 }, []);
+  assert.deepStrictEqual(lamps, ['left', null]);
+  assert.strictEqual(v.junctionSignal, null);
+  const source = fs.readFileSync(`${__dirname}/../js/traffic.js`, 'utf8');
+  const call = source.indexOf('RC.trafficJunctions.approach(v, distToNode');
+  const gate = source.indexOf('if (distToNode < (merge ? 75 : 45))');
+  assert.ok(call >= 0 && gate >= 0 && call < gate,
+    'the helper must run beyond 45 m so it can cancel a stale signal');
+});
+
 test('a left turn yields to oncoming traffic too close to cross', () => {
   const { junctions } = load();
   const v = car({ trip: { path: leftPath } });

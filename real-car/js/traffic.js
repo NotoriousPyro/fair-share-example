@@ -1751,6 +1751,9 @@ RC.traffic = (function () {
         }
       }
     }
+    /* every frame: beyond 45 m this only cancels a finished approach */
+    var junction = RC.trafficJunctions &&
+      RC.trafficJunctions.approach(v, distToNode, endNode, f, vehicles);
     if (distToNode < (merge ? 75 : 45)) {
       /* Only the ramp yields. Check the whole crossing and allow an
          approaching road vehicle time to reach it as we pull away. */
@@ -1772,9 +1775,6 @@ RC.traffic = (function () {
         }
       }
       var light = lightFor(v, endNode, f);
-      /* signal the planned turn on approach and yield before turning */
-      var junction = RC.trafficJunctions &&
-        RC.trafficJunctions.approach(v, distToNode, endNode, f, vehicles);
       /* A green light only lets a car cross when the box is free of
          crossing or oncoming traffic (its own queue excepted); otherwise
          it holds at the stop line like a red. Entering an occupied box is
