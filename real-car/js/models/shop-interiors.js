@@ -62,7 +62,8 @@ RC.shopInteriors = (function () {
       x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1, height: r.height, corner: r.corner,
       trade: premises.trade, door: { x: door.x, z: r.z1 },
       swing: { x0: door.x - 1.1, x1: door.x + 1.1, z0: r.z1 - 1.8, z1: r.z1 },
-      stairs: { x0: side < 0 ? r.x0 : r.x1 - 1.2, x1: side < 0 ? r.x0 + 1.2 : r.x1, z0: r.z0, z1: r.z0 + 3 },
+      stairs: { x0: side < 0 ? r.x0 : r.x1 - 1.2, x1: side < 0 ? r.x0 + 1.2 : r.x1, z0: r.z0,
+        z1: premises.plan.stairs ? premises.plan.stairs.flights[0].zBottom + 0.9 : r.z0 + 3 },
       group: group, colliders: colliders,
       put: function (w, h, d, colour, x, y, z, solid) {
         var box = RC.models.buildings.kit.box(w, h, d, mat(colour), x, floor + y, z);
@@ -175,7 +176,15 @@ RC.shopInteriors = (function () {
     var room = roomOf(premises), floor = premises.plan.floorY;
     var w = room.x1 - room.x0, d = room.z1 - room.z0, x = (room.x0 + room.x1) / 2, z = (room.z0 + room.z1) / 2;
     /* ceiling, its lamps, and the walls' paint */
-    room.put(w, 0.03, d, '#e8e4da', x, room.height - 0.03, z);
+    var up = premises.plan.stairs, hole = up && up.openings[0];
+    (hole ? [[room.x0, hole.x0, room.z0, room.z1], [hole.x1, room.x1, room.z0, room.z1],
+      [hole.x0, hole.x1, room.z0, hole.z0], [hole.x0, hole.x1, hole.z1, room.z1]] :
+      [[room.x0, room.x1, room.z0, room.z1]]).forEach(function (c) {
+      if (c[1] - c[0] > 0.01) {
+        room.put(c[1] - c[0], 0.03, c[3] - c[2], '#e8e4da', (c[0] + c[1]) / 2, room.height - 0.03, (c[2] + c[3]) / 2);
+      }
+    });
+    if (up) RC.models.shopUpperFloors.stairs(room, premises.plan);
     var lamps = [];
     [-1, 1].forEach(function (s) {
       room.put(1.2, 0.04, 0.3, '#fff3d6', x + s * w / 4, room.height - 0.08, z);

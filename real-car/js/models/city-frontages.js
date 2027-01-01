@@ -116,7 +116,10 @@
     var wall = WALLS[(v * 5 + 1) % WALLS.length], trim = TRIM[(v >>> 1) % TRIM.length];
     var paint = PAINT[(v * 7 + 3) % PAINT.length];
     var near = band === 'full';
-    var g = new THREE.Group(), panes = [], lamps = [], mats = {};
+    var g = new THREE.Group(), panes = [], mats = {};
+    /* the upper windows, for the rooms behind them, and what stands behind
+       their glass while those are not drawn */
+    var openings = [], blind = [];
     g.name = 'shop';
     function mat(c) { return mats[c] || (mats[c] = kit.mat(c, 0.75)); }
     function box(w, h, d, c, x, y, z) {
@@ -143,10 +146,6 @@
       var p = place(face, u, out);
       panes.push({ x: p.x, y: y + h / 2, z: p.z, r: face.r, w: w, h: h });
     }
-    function lamp(face, u, y, w, h, c, out) {
-      var p = place(face, u, out);
-      lamps.push({ x: p.x, y: y + h / 2, z: p.z, r: face.r, w: w, h: h, c: c });
-    }
 
     var street = [faces.front];
     if (corner) street.push(corner > 0 ? faces.right : faces.left);
@@ -166,9 +165,23 @@
       jambs.push({ x0: Math.min(ax, bx), x1: Math.max(ax, bx), z0: Math.min(az, bz), z1: Math.max(az, bz) });
     }
     if (corner) solid(corner * (W / 2 - SET - 0.06), -D / 2, corner * (W / 2 - SET + 0.06), zw);
-    /* upper floors reach out over it */
-    box(W, H - GROUND, D, wall, 0, GROUND, 0);
-    box(W + 0.16, 0.22, D + 0.16, trim, 0, GROUND - 0.05, 0);
+    /* upper floors reach out over it: walls that face out only, so that the
+       street shows from inside, and a floor open over the stairs */
+    var well = models.shopUpperFloors.layout({ x0: x0 + (corner < 0 ? 0.06 : WALL),
+      x1: x1 - (corner > 0 ? 0.06 : WALL), z0: -D / 2 + WALL, corner: corner }, FLOOR, f.storeys);
+    [faces.front, faces.back, faces.left, faces.right].forEach(function (face) {
+      var p = place(face, 0, 0);
+      var skin = kit.plane(face.len, H - GROUND, mat(wall), p.x, (H + GROUND) / 2, p.z);
+      skin.rotation.y = face.r;
+      g.add(skin);
+    });
+    (function (hole) {
+      var X = W / 2 + 0.08, Z = D / 2 + 0.08;
+      [[-X, hole.x0, -Z, Z], [hole.x1, X, -Z, Z], [hole.x0, hole.x1, -Z, hole.z0], [hole.x0, hole.x1, hole.z1, Z]]
+        .forEach(function (r) {
+          box(r[1] - r[0], 0.085, r[3] - r[2], trim, (r[0] + r[1]) / 2, GROUND - 0.09, (r[2] + r[3]) / 2);
+        });
+    })(well.openings[0]);
     box(W + 0.3, 0.25, D + 0.3, trim, 0, H, 0);
     [[0, D / 2 - 0.1, W, 0.2], [0, -D / 2 + 0.1, W, 0.2], [-W / 2 + 0.1, 0, 0.2, D], [W / 2 - 0.1, 0, 0.2, D]]
       .forEach(function (p) { box(p[2], 0.55, p[3], wall, p[0], H + 0.25, p[1]); });
@@ -251,7 +264,7 @@
     });
 
     /* windows of the upper floors, all round: a side may be open to a gap */
-    var seen = [faces.front, faces.back, faces.left, faces.right];
+    var seen = [faces.front, faces.back, faces.left, faces.right], glow = [];
     seen.forEach(function (face) {
       var narrow = face !== faces.front && street.indexOf(face) < 0 && face !== faces.back;
       var n = narrow ? 2 : Math.max(2, Math.round(face.len / (kind === 2 ? 2.4 : 2.9)));
@@ -260,9 +273,14 @@
         var y = GROUND + s * STOREY + (kind === 2 ? 0.65 : 0.85);
         for (var i = 0; i < n; i++) {
           var u = -face.len / 2 + (i + 0.5) * step;
-          on(face, u, y - 0.06, w + 0.2, h + 0.12, 0.04, trim, 0);
-          if ((v + i + s) % 3) on(face, u, y, w, h, 0.02, '#35424c', 0.04);
-          else lamp(face, u, y, w, h, '#8c8474', 0.06);
+          on(face, u, y - 0.06, w + 0.2, 0.06, 0.04, trim, 0);
+          on(face, u, y + h, w + 0.2, 0.06, 0.04, trim, 0);
+          on(face, u - w / 2 - 0.05, y, 0.1, h, 0.04, trim, 0);
+          on(face, u + w / 2 + 0.05, y, 0.1, h, 0.04, trim, 0);
+          var at = place(face, u, 0.05), dark = (v + i + s) % 3;
+          (dark ? blind : glow).push({ x: at.x, y: y + h / 2, z: at.z, r: face.r, w: w, h: h,
+            c: dark ? '#35424c' : '#8c8474' });
+          openings.push([place(face, u, 0).x, place(face, u, 0).z, w, h, y]);
           pane(face, u, y, w, h, 0.075);
           if (!near) continue;
           on(face, u, y, 0.06, h, 0.05, trim, 0.05);
@@ -307,12 +325,13 @@
     g.userData.doorSide = '+z';
     g.userData.frontage = { kind: kind, corner: corner };
     var plan = {
-      commercial: true, floorY: FLOOR, front: door, stairs: null, doors: [], windows: windows,
+      commercial: true, floorY: FLOOR, front: door, stairs: well, doors: [], windows: windows,
       outline: [[x0, z1], [x1, z1], [x1, -D / 2], [x0, -D / 2]]
     };
     var trade = TRADES[kind][(v >>> 2) % 3];
     g.userData.premises = {
       trade: trade, plan: plan, jambs: jambs,
+      upper: { kind: kind, variant: v, w: W, d: D, windows: openings },
       /* the room's inner faces, and the windows' line beyond its door */
       room: { x0: x0 + (corner < 0 ? 0.06 : WALL), x1: x1 - (corner > 0 ? 0.06 : WALL),
         z0: -D / 2 + WALL, z1: z1 - WALL, height: GROUND - 0.1 - FLOOR, corner: corner }
@@ -321,7 +340,17 @@
       function (w, h, d, material, x, y, z) { g.add(kit.box(w, h, d, material, x, y, z)); });
     kit.merge(g);
     g.add(hinge);
-    g.add(litMesh(lamps, band));
+    var behind = new THREE.Group();
+    behind.name = 'upper-blind';
+    if (blind.length) {
+      var shade = litMesh(blind, band);
+      shade.material.emissiveIntensity = 0;
+      shade.material.onBeforeCompile = function () {};
+      shade.name = 'dark-windows';
+      behind.add(shade);
+    }
+    if (glow.length) behind.add(litMesh(glow, band));
+    g.add(behind);
     g.add(glassMesh(panes, band));
     g.add(glassMesh(shop, band, true));
     return g;
