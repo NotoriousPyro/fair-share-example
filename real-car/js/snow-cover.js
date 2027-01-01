@@ -16,7 +16,7 @@ RC.snowCover = (function () {
   'use strict';
 
   /* the things in the world that snow lies on, by name */
-  var OUTDOORS = new RegExp('^(ground|lawn-blades|house|home|shop|blueHouse|station|clinic|hospital|' +
+  var OUTDOORS = new RegExp('^(ground|cropField|lawn-blades|house|home|shop|blueHouse|station|clinic|hospital|' +
     'town-garage|airportHangar|airport-terminal|control-tower|bank|cash-and-carry|barn|silo|fence|' +
     'outer-suburb|house-gardens|garden-boundaries|front-garden|front-paths|parkPath|driveway|' +
     'home-drives-.*|army-bunker|backdrop-tree|tree_.*|country-bushes|hill-ridge|distant-scenery)$');

@@ -15,7 +15,8 @@ house.levels = [{ object: node('', [mesh('roof'), mesh('glass', 'window-glass')]
 house.children = [house.levels[0].object, node('rooms', [mesh('floor')])];
 const own = mesh('turf', 'ground');
 own.material.onBeforeCompile = s => { s.vertexShader += '//turf'; };
-const world = node('world', [house, own, node('roads', [mesh('road')])]);
+const field = mesh('field', 'cropField');
+const world = node('world', [house, own, field, node('roads', [mesh('road')])]);
 window.RC = { core: { scene: { getObjectByName: () => world } }, weather: { state: { snow: 0.7 } },
   precipitation: { cover: () => null, sheltered: (x, y) => y < 3 } };
 require('../js/snow-cover.js');
@@ -23,6 +24,7 @@ RC.snowCover.update(0.1);
 
 const taken = key => mats[key].onBeforeCompile === mats[key].userData.snow;
 assert(taken('roof') && taken('turf'), 'roofs and lawns take snow');
+assert(taken('field'), 'crop fields take snow');
 assert(!taken('floor') && !taken('road') && !taken('glass'), 'rooms, roads and windows do not');
 const shader = { uniforms: {}, vertexShader: '#include <project_vertex>', fragmentShader: '#include <color_fragment>' };
 mats.turf.onBeforeCompile(shader);
