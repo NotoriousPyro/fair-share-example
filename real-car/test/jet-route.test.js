@@ -21,9 +21,8 @@ Object.assign(RC, {
       { x: -95.5, z: 457.4 }, { x: -97.3, z: 457.4 }],
     around: { x0: -104.5, x1: -93.5, z0: 448, z1: 462, door: { x: -92.5, z: 457.4 } } }] }
 });
-/* where he is, as satnav-position.js tells it */
-RC.satnavPosition = { state: () => RC.player && RC.player.state.mode === 'foot' ? RC.player.state : car };
-vm.runInNewContext(fs.readFileSync(__dirname + '/../js/satnav.js', 'utf8'), { window, RC });
+['satnav-position', 'satnav'].forEach(name =>
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), { window, RC }));
 
 const at = p => [Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10];
 

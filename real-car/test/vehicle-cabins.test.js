@@ -58,3 +58,24 @@ test('in the car he drives he sits alone, and leaves it empty', () => {
   assert.strictEqual(crew.map(c => c.visible).join(), 'false,false');
   assert.strictEqual(crew[0].geometry, theirs);
 });
+
+test('a pane that is see-through already is not thinned twice', () => {
+  const RC = {};
+  const context = { window: { RC }, RC, THREE, Float32Array };
+  for (const name of ['vehicle-glass', 'vehicle-cabins']) {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'models', name + '.js'), 'utf8'), context);
+  }
+  const model = new THREE.Group();
+  const paint = new THREE.MeshStandardMaterial();
+  RC.models.vehicleGlass.apply(paint, 'atlas');
+  const body = new THREE.Mesh(new THREE.BoxGeometry(), paint);
+  body.name = 'body';
+  model.add(body);
+  RC.vehicleCabins.fit(model, 'ambulance');
+  for (const m of [paint, paint.clone()]) {
+    const shader = { fragmentShader: '#include <map_fragment>\n#include <output_fragment>' };
+    m.onBeforeCompile(shader);
+    assert.strictEqual(shader.fragmentShader.match(/gl_FragColor\.a \*=/g).length, 1);
+    assert(/diffuseColor\.rgb = vec3/.test(shader.fragmentShader), 'no painted seats');
+  }
+});

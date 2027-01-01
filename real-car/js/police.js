@@ -4603,6 +4603,7 @@ RC.police = (function () {
     strikeOfficer: function (f, dx, dz) { tipFootOfficer(f, dx, dz, 0.8); },
     /* block cars stand outside the traffic list; the player can take them */
     get footOfficers() { return footOfficers; },
+    get fallenOfficers() { return fallenOfficers; },
     get roadblocks() { return roadblocks; },
     state: state
   };

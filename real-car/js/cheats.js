@@ -1,4 +1,5 @@
-/* Session-only switches. The host publishes settings and grants in LAN. */
+/* Session-only switches. The host publishes settings and grants in LAN, and
+   in a dedicated city its owner. */
 window.RC = window.RC || {};
 RC.cheats = (function () {
   'use strict';
@@ -7,11 +8,12 @@ RC.cheats = (function () {
   var lan = RC.lan;
 
   function editable() {
-    return !lan || lan.role !== 'guest';
+    return !lan || lan.role !== 'guest' || !!lan.owner;
   }
 
   function publish(grant, peer) {
-    if (lan && lan.role === 'host') lan.send('cheats', [invincible, infiniteAmmo, grant], peer);
+    /* a city passes its owner's switches on to the others */
+    if (lan && (lan.role === 'host' || lan.owner)) lan.send('cheats', [invincible, infiniteAmmo, grant], peer);
   }
 
   function set(name, value) {

@@ -25,13 +25,15 @@ RC.vehicleCabins = (function () {
   var left = null;           /* { crew, shape } of the car he sits in */
 
   /* the road cars keep their windows in two corners of their atlas */
-  function clearGlass(shader) {
+  function clearGlass(shader, thin) {
     var pane = '(vMapUv.x >= 0.328125 && vMapUv.x < 0.375 && vMapUv.y > 0.9375) || ' +
       '(vMapUv.x < 0.5 && vMapUv.y <= 0.46875 && vMapUv.y > 0.34375)';
     shader.fragmentShader = shader.fragmentShader
       /* no seats painted on glass that shows the real ones */
       .replace('#include <map_fragment>', '#include <map_fragment>\n' +
-        'if (' + pane + ') diffuseColor.rgb = vec3(0.006, 0.009, 0.012);')
+        'if (' + pane + ') diffuseColor.rgb = vec3(0.006, 0.009, 0.012);');
+    /* vehicle-glass.js may have thinned the pane already: once is enough */
+    if (thin) shader.fragmentShader = shader.fragmentShader
       .replace('#include <output_fragment>', '#include <output_fragment>\n' +
         'if (' + pane + ') gl_FragColor.a *= ' + SEEN + ';');
   }
@@ -41,7 +43,7 @@ RC.vehicleCabins = (function () {
     material.transparent = true;
     material.onBeforeCompile = function (shader, renderer) {
       before.call(material, shader, renderer);
-      clearGlass(shader);
+      clearGlass(shader, !material.userData.vehicleGlass);
     };
     material.customProgramCacheKey = function () { return 'clear ' + key.call(material); };
     material.userData.clear = true;

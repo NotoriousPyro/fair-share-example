@@ -15,6 +15,7 @@ RC.lanWorld = (function () {
   }
 
   var avatars = {};            /* id -> what is drawn of a friend */
+  var FAR_OFF = 90;            /* m: beyond this a friend is not animated */
   var localJacket = null;
 
   /* All seats use the same driver model. Recolour only the red
@@ -205,15 +206,31 @@ RC.lanWorld = (function () {
     a.root.rotation.y = p.h;
     a.shadow.position.set(p.x, p.y + 0.015, p.z);
     a.crouch.restore();
+    /* one far off in a crowd: his legs are too small to see */
+    var eye = RC.camera && RC.camera.camera;
+    if (eye && eye.position.distanceTo(a.root.position) > FAR_OFF) {
+      a.gait.rest();
+      a.label.position.set(p.x, p.y + 2.05, p.z);
+      return;
+    }
     var ground = function () { return p.y; };
     a.gait.step(dt, p.x, p.y, p.z, p.h, ground);
-    var stair = RC.homes.stairAt(p.x, p.z, p.y);
+    var stair = RC.homes.stairAt(p.x, p.z, p.y) ||
+        RC.hospitalFloors && RC.hospitalFloors.stairAt && RC.hospitalFloors.stairAt(p.x, p.z, p.y);
     if (stair || a.climb.active) a.climb.step(dt, p.x, p.y, p.z, p.h, ground, null, stair);
     a.crouch.update(dt, { down: !!(p.pose & 2), peek: !!(p.pose & 4),
       lean: p.pose & 8 ? -1 : p.pose & 16 ? 1 : 0, speed: speed });
     a.fight.update(dt);
     if (!a.dead) RC.lanArms.show(a, a.root.userData.lanSeat, dt);
     a.label.position.set(p.x, p.y + 2.05 - 0.5 * a.crouch.amount, p.z);
+    near(a, eye);
+  }
+
+  /* right in front of the camera a name plate would hide the street */
+  function near(a, eye) {
+    if (!eye) return;
+    var k = Math.max(0.3, Math.min(1, eye.position.distanceTo(a.label.position) / 8));
+    a.label.scale.set(1.1 * k, 0.275 * k, 1);
   }
 
   /* Through the windows of a car with friends in it they are seen, and so is
@@ -270,10 +287,14 @@ RC.lanWorld = (function () {
   /* everybody else in the game, for the satnav (minimap-friends.js) */
   function friends() {
     if (!RC.lan || !RC.lan.id) return [];
-    return RC.lan.peers.map(function (id) {
+    var initials = RC.lan.peers.map(function (id) {
       var name = RC.lanNames.of(id);
-      return { id: id, colour: colourOf(id), pos: where(id),
-        letter: name === RC.lanNames.seat(id) ? String(id) : Array.from(name)[0].toUpperCase() };
+      return name === RC.lanNames.seat(id) ? '' : Array.from(name)[0].toUpperCase();
+    });
+    /* an initial that two share says nothing: their numbers then */
+    return RC.lan.peers.map(function (id, i) {
+      var own = initials[i] && initials.indexOf(initials[i]) === initials.lastIndexOf(initials[i]);
+      return { id: id, colour: colourOf(id), pos: where(id), letter: own ? initials[i] : String(id) };
     }).filter(function (f) { return f.pos; });
   }
 
@@ -292,6 +313,7 @@ RC.lanWorld = (function () {
     var lan = RC.lan;
     RC.lanLobby.init();
     RC.lanNames.init();
+    if (RC.lanPlayers) RC.lanPlayers.init();
     RC.lanNames.on(function (ids) {
       ids.forEach(function (id) {
         var a = avatars[id];
@@ -309,9 +331,11 @@ RC.lanWorld = (function () {
     RC.lanCombat.init();
     if (RC.lanTanks) RC.lanTanks.init();
     RC.lanBikes.init();
+    if (RC.lanRespawn) RC.lanRespawn.init();
     RC.lanAircraft.init();
     RC.lanBunker.init();
     RC.lanFalls.init();
+    if (RC.lanLoot) RC.lanLoot.init();
     RC.ammoCaches.init();
     if (RC.hostSpawn) RC.hostSpawn.init();
     lan.on('leave', remove);

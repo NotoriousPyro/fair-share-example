@@ -1,28 +1,37 @@
-/* Real Car — soldiers knocked down, in a LAN game. Everybody walks the
- * bunker guards of their own screen, so whoever sees one knocked down says
- * so: the blow first, which the others play on their own guard, then how he
- * came to lie. The host keeps both for those who come later, until nobody
- * is left near the bunker, or starts a new game.
+/* Real Car — soldiers and police officers knocked down, in a LAN game.
+ * Everybody walks the bunker guards of their own screen, so whoever sees
+ * one knocked down says so: the blow first, which the others play on their
+ * own guard, then how he came to lie. The host keeps both for those who
+ * come later, until nobody is left near the bunker, or starts a new game.
+ * Officers who step out of their cruisers fall the same way: the host,
+ * who runs them, sends the blow and the resting pose keyed above the
+ * guard range, and a guest plays them on the officer he mirrors.
  *
  * RC.lanFalls = { init(), update(dt), reset() }
  *
  * A fall is [guard, kind, ...]: kind 0 the blow (place in cm, heading and
  * way in thousandths, speed, height and lift in cm), 1 a piece of the pose
- * [index, count, numbers], 2 the guard stands again. */
+ * [index, count, numbers], 2 the guard stands again. A key above the guard
+ * range is an officer: guard count plus his net id from lan/population.js. */
 window.RC = window.RC || {};
 RC.lanFalls = (function () {
   'use strict';
 
-  var GUARDS = 4, CHUNK = 60, PIECES = 6;
+  var GUARDS = 4, CHUNK = 60, PIECES = 10;
   var AWAY = 100;              /* m: as far as the guards stay (army-bunker.js) */
   var STILL = 10;              /* s after which a body is taken to lie still */
-  var falls = {};              /* guard -> { hit, pose, mine, age } */
-  var parts = {};              /* guard -> pose pieces still coming in */
+  var OFFICER_STILL = 1;       /* s: the host's fall animation runs 0.5 s */
+  var falls = {};              /* guard or officer key -> { hit, pose, mine, age } */
+  var parts = {};              /* key -> pose pieces still coming in */
+  var officers = [];           /* fall shims for the officers out of cruisers */
   var playing = false;
 
   function host() { return RC.lan.role === 'host'; }
 
   function record(n) { return falls[n] || (falls[n] = { hit: null, pose: null, mine: false, age: 0 }); }
+
+  /* an officer's key: above the guard range, by his net id on the root */
+  function officerKey(root) { return GUARDS + RC.lanPopulation.netId(root); }
 
   /* every joint of the figure, and the figure itself */
   function joints(root) {
@@ -126,10 +135,74 @@ RC.lanFalls = (function () {
     });
   }
 
+  /* The officers out of their cruisers, as fall shims shaped like the
+     guards. The host takes them from the police lists and wraps the shot
+     that fells one; a guest finds them among the walkers he mirrors, by
+     the net id the host sent. Roots that left the lists are forgotten. */
+  function syncOfficers() {
+    if (!RC.police || !RC.pedestrians || !RC.lanPopulation || !RC.lanPopulation.netId) return;
+    var live = {};
+    function shim(key, m, wrap) {
+      var g = null;
+      officers.forEach(function (o) { if (o.n === key) g = o; });
+      if (!g) {
+        g = { n: key, m: m, fallWatched: false, fallLaid: false };
+        officers.push(g);
+      }
+      g.m = m;
+      live[key] = true;
+      if (wrap && !g.fallWatched) {
+        g.fallWatched = true;
+        var data = m.root.userData, fall = data.onShot;
+        data.onShot = function (info) {
+          struck(g, info || {});
+          if (fall) fall(info);
+        };
+      }
+      return g;
+    }
+    if (host()) {
+      (RC.police.footOfficers || []).concat(RC.arrest && RC.arrest.figure || []).forEach(function (f) {
+        if (f.root) shim(officerKey(f.root), { root: f.root, down: false }, true);
+      });
+      (RC.police.fallenOfficers || []).forEach(function (b) {
+        if (!b.root) return;
+        var g = shim(officerKey(b.root), { root: b.root, down: true }, false);
+        /* a body with no word of the blow yet - a car can tip him without
+           a shot: say where he stood and which way he went over, as the
+           late joiner does for guards */
+        if (!falls[g.n]) {
+          var rec = record(g.n);
+          rec.hit = blow(g, { x: b.dx, z: b.dz });
+          rec.mine = true;
+          tell(rec.hit);
+        }
+      });
+    } else if (typeof RC.pedestrians.walking === 'function') {
+      RC.pedestrians.walking().forEach(function (w) {
+        if (w.net && w.officer && w.root) shim(GUARDS + w.net, w, false);
+      });
+    }
+    officers = officers.filter(function (g) {
+      if (live[g.n]) return true;
+      if (host() && falls[g.n]) {
+        tell([g.n, 2]);
+        delete falls[g.n];
+        delete parts[g.n];
+      }
+      return false;
+    });
+  }
+
   function forget() {
-    Object.keys(falls).forEach(function (n) { tell([Number(n), 2]); });
-    falls = {};
-    parts = {};
+    /* the guards stand up when everybody leaves the bunker; officers are
+       forgotten on their own despawn, in syncOfficers */
+    Object.keys(falls).forEach(function (n) {
+      if (Number(n) > GUARDS) return;
+      tell([Number(n), 2]);
+      delete falls[n];
+      delete parts[n];
+    });
   }
 
   /* a new game (armyBunker.reset): the host's stands them up for everybody */
@@ -140,6 +213,7 @@ RC.lanFalls = (function () {
   function update(dt) {
     if (!RC.lan.id) return;
     if (host() && Object.keys(falls).length && nobodyNear()) forget();
+    syncOfficers();
     RC.armyBunker.guards.forEach(function (g) {
       if (!g.fallWatched) watch(g);
       var f = falls[g.n];
@@ -158,12 +232,31 @@ RC.lanFalls = (function () {
       g.fallLaid = true;
       pieces(g.n, f.pose).forEach(function (msg) { tell(msg); });
     });
+    officers.forEach(function (g) {
+      var f = falls[g.n];
+      if (!f || !f.hit) return;
+      if (host()) {
+        if (!f.mine || f.pose) return;
+        /* the host's own fall animation runs half a second; then the pose */
+        f.age += dt;
+        if (f.age < OFFICER_STILL) return;
+        f.pose = read(g.m.root);
+        g.fallLaid = true;
+        pieces(g.n, f.pose).forEach(function (msg) { tell(msg); });
+        return;
+      }
+      if (f.pose) {
+        if (!g.fallLaid) lay(g, f);
+        return;
+      }
+      if (!g.m.root.userData.shotDown) knock(g, f.hit);
+    });
   }
 
   function valid(d) {
     if (!Array.isArray(d) || d.length > CHUNK + 4 || !d.every(function (v) {
       return Number.isInteger(v) && Math.abs(v) <= 1e8;
-    }) || d[0] < 0 || d[0] >= GUARDS) return null;
+    }) || d[0] < 0 || d[0] === GUARDS) return null;
     if (d[1] === 0) return d.length === 10 ? d : null;
     if (d[1] === 1) return d[2] >= 0 && d[2] < d[3] && d[3] <= PIECES ? d : null;
     return d[1] === 2 && d.length === 2 ? d : null;
@@ -220,8 +313,8 @@ RC.lanFalls = (function () {
         });
       });
     });
-    lan.on('end', function () { falls = {}; parts = {}; });
-    lan.on('welcome', function () { falls = {}; parts = {}; });
+    lan.on('end', function () { falls = {}; parts = {}; officers = []; });
+    lan.on('welcome', function () { falls = {}; parts = {}; officers = []; });
   }
 
   return { init: init, update: update, reset: reset };

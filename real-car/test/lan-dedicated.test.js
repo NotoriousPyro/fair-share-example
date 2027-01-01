@@ -36,7 +36,7 @@ function browser(port) {
     constructor(url) { super(url, { headers: { origin: 'http://127.0.0.1:' + port } }); }
   }
   const window = { RC: {} };
-  vm.createContext(Object.assign(window, { window, performance, WebSocket: Socket, setTimeout, clearTimeout }));
+  vm.createContext(Object.assign(window, { window, performance, crypto, WebSocket: Socket, setTimeout, clearTimeout }));
   vm.runInContext(source('js/lan/motion.js'), window);
   vm.runInContext(source('js/lan/session.js'), window);
   const lan = window.RC.lan, seen = { rows: [], leaves: [], ends: [], here: null, names: null, clock: null };
@@ -48,7 +48,8 @@ function browser(port) {
   lan.on('clock', d => { seen.clock = d; });
   lan.on('leave', id => seen.leaves.push(id));
   lan.on('end', why => seen.ends.push(why));
-  lan.on('motion', d => { seen.rows = d; });
+  /* a picture has the near ones and, now and then, the far: as the game does */
+  lan.on('motion', d => { seen.rows = seen.rows.filter(r => !d.some(n => n[0] === r[0])).concat(d); });
   return { lan, seen, row: id => seen.rows.find(r => r[0] === id) };
 }
 
@@ -183,4 +184,35 @@ test('a player who drove off and got out is not pulled back', async t => {
   await until(() => b.row(2)[7] === 1);
   assert.strictEqual(b.row(2)[4], -190700);
   assert.ok(b.row(2)[2] > -497000 && b.row(2)[2] <= -496900, 'walks on from there: ' + b.row(2)[2]);
+});
+
+test('upstairs is upstairs to the others, and nobody is put on another', async t => {
+  const h = await host(t);
+  const a = await join(h), b = await join(h);
+  await until(() => b.row(2));
+  a.lan.send('up', 310);
+  await until(() => b.row(2)[3] === 3100);
+  /* the second walks to where the next would have started */
+  const third = await join(h), spot = third.seen.here;
+  third.lan.leave();
+  await until(() => h.city.info().players === 2);
+  b.lan.send('at', [Math.round(spot.x * 100), Math.round(spot.z * 100)]);
+  await until(() => Math.abs(a.row(3)[2] / 1000 - spot.x) < 0.02);
+  const next = await join(h);
+  assert.ok(Math.hypot(next.seen.here.x - spot.x, next.seen.here.z - spot.z) >= 0.8);
+});
+
+test('a browser that comes back is in the city once, where it was', async t => {
+  const h = await host(t);
+  const a = await join(h), b = await join(h);
+  await until(() => a.row(3));
+  b.lan.send('at', [-48000, -18000]);
+  await until(() => a.row(3)[2] === -480000);
+  /* its connection is lost without a word, and it joins again */
+  b.seen.here = null;
+  b.lan.enter(h.url);
+  await until(() => b.seen.here);
+  assert.deepStrictEqual([b.seen.here.x, b.seen.here.z], [-480, -180]);
+  await until(() => a.lan.peers.length === 1);
+  assert.strictEqual(h.city.info().players, 2);
 });
