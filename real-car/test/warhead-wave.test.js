@@ -37,12 +37,45 @@ function load() {
 
 test('buildings are struck as the front reaches them, the nearest first', () => {
   const { RC, struck, at } = load();
-  [200, 100, 30, 400].forEach(x => at(x, 'house'));
+  [200, 100, 30, 400, 600].forEach(x => at(x, 'house'));
   RC.warheadWave.start({ x: 0, y: 1, z: 0 });
   for (let t = 0; t < 2; t += 0.05) RC.warheadWave.update(0.05);
-  assert.deepStrictEqual(struck, [], 'the front is not there yet');
-  for (let t = 0; t < 8; t += 0.05) RC.warheadWave.update(0.05);
-  assert.deepStrictEqual(struck, [100, 200], 'not the one in the rings, nor beyond reach');
+  assert.deepStrictEqual(struck, [30], 'the front is not at the others yet');
+  for (let t = 0; t < 30; t += 0.05) RC.warheadWave.update(0.05);
+  assert.deepStrictEqual(struck, [30, 100, 200, 400], 'all within reach, not the one beyond');
+});
+
+test('walls give out to 260 m, harder near the centre; further only glass', () => {
+  const { RC, at } = load(), joules = {};
+  const houses = [30, 120, 250, 400].map(x => at(x, 'house'));
+  RC.buildingDamage.blast = (p, radius, j, sees) => houses.forEach(h => {
+    if (sees(h)) joules[h.position.x] = j;
+  });
+  RC.warheadWave.start({ x: 0, y: 1, z: 0 });
+  for (let t = 0; t < 30; t += 0.05) RC.warheadWave.update(0.05);
+  assert.ok(joules[30] > joules[120] && joules[120] > joules[250] && joules[250] > 0, JSON.stringify(joules));
+  assert.strictEqual(joules[400], 0);
+});
+
+test('cars far out are hurt as the front gets there; a guest hurts only his own', () => {
+  const run = looks => {
+    const { RC, at } = load(), hurt = [], own = at(300, 'mine');
+    RC.car.mesh = own;
+    RC.car.health = { damage: (mesh, amount) => hurt.push(amount) };
+    const reached = [];
+    RC.car.blast = (p, radius, to, damage, push, s, c, sees) => {
+      if (sees({ x: 200, z: 0 })) reached.push(RC.warheadWave.state.t);
+      assert.ok(radius > 300);
+    };
+    RC.warheadWave.start({ x: 0, y: 1, z: 0 }, looks, 0);
+    for (let t = 0; t < 30; t += 0.05) RC.warheadWave.update(0.05);
+    return { hurt, reached };
+  };
+  const host = run(false), guest = run(true);
+  assert.strictEqual(host.reached.length, 1);
+  assert.ok(host.reached[0] > 3, 'not before the front: ' + host.reached[0]);
+  assert.strictEqual(guest.reached.length, 0);
+  assert.strictEqual(guest.hurt.length, 1);
 });
 
 test('a car side-on goes over away from the blast; end-on it stays', () => {
