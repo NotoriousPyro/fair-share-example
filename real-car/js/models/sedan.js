@@ -818,7 +818,10 @@
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <output_fragment>', reflection +
         'float rim = 1.0 - smoothstep(0.0, 0.32, abs(ray.y - 0.16));\n' +
-        'outgoingLight = mix(outgoingLight * (0.60 + 0.34 * ray.y), env, coat + 0.052 * rim * smoothstep(-0.18, 0.12, vLampPos.y));\n' +
+        /* The roof, hood and boot catch the sky face-on too, as the other
+           cars' paint does; the flanks and the glass are left as they were. */
+        'float shine = 0.1 * smoothstep(0.0, 0.3, ray.y);\n' +
+        'outgoingLight = mix(outgoingLight * (0.60 + 0.34 * ray.y), env, coat + shine + 0.052 * rim * smoothstep(-0.18, 0.12, vLampPos.y));\n' +
         '#include <output_fragment>')
       /* Filmic tone mapping washes bright reds toward white. Set the lens
          colour after it, retaining the existing idle/brake emissive signal. */
@@ -1451,6 +1454,7 @@
     model.traverse(function (o) {
       if (o.isMesh && o.name === 'body-paint') {
         o.material.color.set(color);
+        o.material.roughness = 0.3;    /* a tight sun highlight, not chalk */
         mendBumper(o);
       }
       if (o.isMesh && o.name === 'body') {
