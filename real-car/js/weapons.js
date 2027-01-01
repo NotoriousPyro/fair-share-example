@@ -2075,7 +2075,7 @@ RC.weapons = (function () {
 
   /* Paint on the road and blades of grass stop no bullet: what they lie
      on does, at the same place. */
-  var NO_STOP = /^(parked-car-|markings-|manholes|lawn-blades)/;
+  var NO_STOP = /^(parked-car-|markings-|manholes|road-repairs|lawn-blades)/;
   var reach = null;       /* scratch sphere */
 
   /* A mesh wholly beyond the end of the ray. three.js looks at that only

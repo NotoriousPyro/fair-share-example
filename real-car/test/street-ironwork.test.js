@@ -10,7 +10,7 @@ const THREE = require('../js/vendor/three.min.js');
 const window = { RC: {} };
 window.window = window;
 const context = vm.createContext(Object.assign(window, { THREE }));
-for (const name of ['data/map-graph', 'world/road-profile', 'world/road-mesh', 'models/street-ironwork']) {
+for (const name of ['data/map-graph', 'world/road-profile', 'world/road-mesh', 'models/street-ironwork', 'world/road-details']) {
   vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
 }
 const RC = window.RC;
@@ -43,4 +43,53 @@ test('the opening in the kerb faces the carriageway', () => {
     assert.ok((normal.getX(k) * s.nx + normal.getZ(k) * s.nz) * spot.side < -0.9);
     assert.ok(normal.getY(i * 72) > 0.9);
   });
+});
+
+test('gullies stand at the bottom of each dip and the feet of each hump', () => {
+  const P = RC.roadProfile;
+  for (const e of RC.data.graph.edges) {
+    const s = P.segmentFor(e.a, e.b);
+    if (e.class !== 'country' || !s || s.bumpA >= 0) continue;
+    const here = built.inlets.filter(i => String(i.edge) === String(s.edge));
+    assert.equal(here.length, 2);
+    for (const i of here) {
+      assert.ok(i.low && !i.kerb && !i.fall && Math.abs(i.y - P.centerHeight(s, s.len / 2)) < 0.05);
+    }
+  }
+  const feet = built.inlets.filter(i => i.low && i.fall);
+  assert.ok(feet.length > 0);
+  for (const i of feet) {
+    /* water running the way `fall` says goes down */
+    assert.ok(P.heightAt(i.x + i.fall.x, i.z + i.fall.z) < P.heightAt(i.x - i.fall.x, i.z - i.fall.z));
+  }
+});
+
+test('repairs lie on the asphalt beside their manhole, inside one lane', () => {
+  const marks = [{ x: built.covers[0].x, z: built.covers[0].z }];
+  const made = RC.roadDetails.build({ covers: built.covers, marks: marks,
+    hash: n => Math.abs(Math.sin(n * 78.233)) % 1 });
+  assert.ok(made.cuts.length > 5);
+  for (const cut of made.cuts) {
+    const s = RC.roadProfile.segmentFor(...cut.edge);
+    assert.ok(cut.lat0 * cut.lat1 > 0, 'clear of the centre line');
+    assert.ok(Math.max(Math.abs(cut.lat0), Math.abs(cut.lat1)) < s.halfW - 0.5, 'clear of the edge line');
+  }
+  const pos = made.mesh.geometry.attributes.position, normal = made.mesh.geometry.attributes.normal;
+  for (let i = 0; i < pos.count; i += 97) {
+    const over = pos.getY(i) - RC.roadProfile.heightAt(pos.getX(i), pos.getZ(i));
+    assert.ok(Math.abs(over) < 0.03 && normal.getY(i) > 0.9);
+    assert.ok(Math.hypot(pos.getX(i) - marks[0].x, pos.getZ(i) - marks[0].z) > 1.5);
+  }
+});
+
+test('laying the land leaves iron and repairs at the road\'s height', () => {
+  const group = built.group;
+  const made = RC.roadDetails.build({ covers: built.covers, marks: [], hash: () => 0.5 });
+  const all = new THREE.Group();
+  all.add(group, made.mesh);
+  const heights = () => [group.children[0], group.children[1], made.mesh].map(mesh =>
+    mesh.position.y + '|' + Array.from(mesh.geometry.attributes.position.array).join());
+  const before = heights();
+  RC.roadMesh.drape(all);
+  assert.deepEqual(heights(), before);
 });

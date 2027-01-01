@@ -1199,6 +1199,7 @@ RC.player = (function () {
     if (!e || !scene || parkedMesh(e) !== mesh) return false;
     scene.attach(mesh);
     mesh.rotation.set(0, e.rotationY || 0, 0);
+    if (RC.parkedGround) RC.parkedGround.pose(mesh);
     consumed[entryKey(e)] = { mesh: mesh, entry: e };
     props.push({ mesh: mesh, kind: 'parked', entry: e, moved: true });
     return true;
@@ -1218,6 +1219,7 @@ RC.player = (function () {
     prop.mesh.position.set(x, RC.car.groundHeight(x, z), z);
     prop.mesh.rotation.set(0, h, 0);
     if (side) RC.vehicleRoll.topple(prop.mesh, side);
+    else if (RC.parkedGround) RC.parkedGround.pose(prop.mesh);
     RC.car.refreshObstacles();
   }
 
@@ -1332,6 +1334,7 @@ RC.player = (function () {
       }
     });
     scene.add(twin);
+    if (!stood && RC.parkedGround) RC.parkedGround.pose(twin);
     RC.vehicleRoll.move(RC.car.mesh, twin);      /* lying as he left it */
     props.push({ mesh: twin, kind: 'own' });
     ownStanding = false;
@@ -1762,6 +1765,7 @@ RC.player = (function () {
   function init() {
     ensureInit();
     RC.models.playerInjury.reset();
+    state.wounds = null;
     restoreRound();
     ownStanding = false;
     state.mode = 'driving';
@@ -1814,9 +1818,56 @@ RC.player = (function () {
       climb && climb.active || RC.homes && RC.homes.stairAt(state.pos.x, state.pos.z);
   }
 
+  var DOWN_FOR = 8;         /* s on the ground before he can pull himself up */
+  var LIES = 1.4;           /* s into a fall, when he is flat (FALL_BACK) */
+  var BLOOD = 40;           /* health points all of it is */
+  var struckFrom = { x: 0, z: 1 };
+
+  /* His wounds (state.wounds, js/wounds.js), each frame of play, on foot or
+     not: they bleed health away, a bad one puts him on the ground, and full
+     health is the end of them. */
+  function bleed(dt) {
+    var w = state.wounds;
+    if (!w) return;
+    if (RC.satnavHealth.value >= 100 || RC.cheats && RC.cheats.invincible) {
+      state.wounds = null;
+      RC.models.playerInjury.lasting(null);
+      return;
+    }
+    var before = w.bleed;
+    RC.wounds.advance(w, dt);
+    RC.satnavHealth.hurt(w.bleed >= 1 ? 100 : (w.bleed - before) * BLOOD);
+    if (!state.wounds) return;                 /* that was the end of him */
+    RC.models.playerInjury.lasting(w, RC.satnavHealth.value);
+    if (w.outcome === 'down' && state.mode === 'foot' && !RC.arrest.active) {
+      if (!fall) knockDown(struckFrom.x, struckFrom.z, 0.1);
+      if (fall && !fall.held) fall.held = { t: 0 };
+    }
+  }
+
+  /* Held down by a wound: false once he may go on getting up. With more
+     still to bleed than he has he stays, and dies of it. */
+  function stillDown(dt) {
+    var w = state.wounds;
+    if (!w || w.outcome !== 'down') return false;
+    fall.held.t += dt;
+    var toCome = w.wounds.reduce(function (sum, one) { return sum + one.blood; }, w.bleed);
+    if (fall.held.t < DOWN_FOR || toCome >= 1) {
+      /* or he takes it for a stuck game */
+      if (RC.hud && RC.hud.flash) {
+        RC.hud.flash(toCome >= 1 ? 'You are bleeding out' : 'You are down. Hold on…');
+      }
+      return true;
+    }
+    RC.wounds.stop(w);                         /* he has bound it up */
+    w.outcome = 'wounded';
+    return false;
+  }
+
   function injure(part, dx, dz, severity) {
     if (RC.cheats && RC.cheats.invincible) return false;
     if (state.mode !== 'foot' || fall) return null;
+    struckFrom = { x: dx, z: dz };
     var unstable = RC.models.playerInjury.hit(part, dx, dz, severity);
     return unstable && !otherPose() ? knockDown(dx, dz, 0.1) : null;
   }
@@ -2075,7 +2126,15 @@ RC.player = (function () {
   }
 
   function updateFall(dt) {
-    if (!fallOn(fall, dt)) {
+    var step = dt;
+    if (fall.held) {
+      step = Math.max(0, Math.min(dt, LIES - fall.t));
+      if (!step && !stillDown(dt)) {
+        fall.held = null;
+        step = dt;
+      }
+    }
+    if (!fallOn(fall, step)) {
       footY = groundAt(state.pos.x, state.pos.z);
       RC.models.playerInjury.reset();
       endFall();
@@ -2134,6 +2193,7 @@ RC.player = (function () {
     hipShot = false;
     ensureInit();
     RC.models.playerInjury.reset();
+    state.wounds = null;
     restoreRound();
     ownStanding = true;
     state.mode = 'foot';
@@ -2174,6 +2234,7 @@ RC.player = (function () {
          whole euler to pure yaw, not just Y */
       mesh.position.set(entry.x, 0, entry.z);
       mesh.rotation.set(0, entry.rotationY || 0, 0);
+      if (RC.parkedGround) RC.parkedGround.pose(mesh);
       mesh.visible = true;
       delete consumed[entryKey(entry)];
     } else if (mesh.parent) {
@@ -2679,8 +2740,10 @@ RC.player = (function () {
     if (rig && injury && !(climb && climb.active)) injury.pose(rig);
     if (rig) poseSurrender(dt);
     if (RC.camera && typeof RC.camera.update === 'function') {
-      /* on the hospital's floors pos.y is that floor already (groundAt) */
-      var up = RC.hospitalFloors && RC.hospitalFloors.active ? 0 : RC.homes ? RC.homes.height() : 0;
+      /* on the hospital's floors his feet (footY) are on that floor, while
+         pos.y may still be the street's */
+      var up = RC.hospitalFloors && RC.hospitalFloors.active ? footY - state.pos.y :
+        RC.homes ? RC.homes.height() : 0;
       RC.camera.update(dt, {
         pos: up ? new THREE.Vector3(state.pos.x, state.pos.y + up, state.pos.z) : state.pos,
         heading: faceYaw !== null ? faceYaw : state.heading,
@@ -2713,6 +2776,7 @@ RC.player = (function () {
     syncTouchButton: syncTouchButton,
     poseArrest: poseArrest,
     injure: injure,
+    bleed: bleed,
     poseRide: poseRide,
     posePulled: posePulled,
     knockDown: knockDown,
