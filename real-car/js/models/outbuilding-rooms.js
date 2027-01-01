@@ -23,7 +23,8 @@ RC.models.outbuildings = (function () {
     var made = { kind: kind, outbuilding: true, w: w, d: d, height: shed ? 2.25 : 2.55, floorY: FLOOR,
       outline: [[-w / 2, d / 2], [w / 2, d / 2], [w / 2, -d / 2], [-w / 2, -d / 2]],
       front: { x: door, z: d / 2 },
-      window: { x0: shed ? 0.3 : w / 2 - 0.9, x1: shed ? 1.0 : w / 2 - 0.3, y0: 1.15, y1: 1.7 } };
+      /* in a garage, in the middle of the big door beside the leaf */
+      window: { x0: shed ? 0.3 : 0.28, x1: shed ? 1.0 : 0.88, y0: 1.15, y1: 1.7 } };
     made.furnish = function* () { yield fittings(made); };
     return made;
   }
