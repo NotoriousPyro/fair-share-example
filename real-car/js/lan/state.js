@@ -43,6 +43,12 @@ RC.lanState = (function () {
     return bodies;
   }
 
+  /* one number for a building, however many solids it is made of; the town
+     garage is only the walls of it in the list */
+  function indexOfBody(body) {
+    return all().findIndex(function (o) { return RC.buildingDamage.bodyOf(o) === body; });
+  }
+
   function note(kind, data, only) {
     if (log.length >= MOST) return;
     log.push(only === undefined ? [kind, data] : [kind, data, only]);
@@ -68,7 +74,7 @@ RC.lanState = (function () {
       return;
     }
     if (kind === 'blast') {
-      var list = only && only.map(function (i) { return all()[i]; });
+      var list = only && only.map(function (i) { return all()[i] && RC.buildingDamage.bodyOf(all()[i]); });
       own.blast({ x: d[0], y: d[1], z: d[2] }, d[3], d[4],
         list ? function (body) { return list.indexOf(body) >= 0; } : undefined);
       return;
@@ -107,7 +113,7 @@ RC.lanState = (function () {
       /* which buildings it reached, to forget one that is mended again */
       var reached = [];
       var count = own.blast(p, radius, joules, function (body, near) {
-        var yes = !sees || sees(body, near), i = yes ? all().indexOf(body) : -1;
+        var yes = !sees || sees(body, near), i = yes ? indexOfBody(body) : -1;
         if (i >= 0 && reached && reached.indexOf(i) < 0) {
           reached.push(i);
           /* too many to name: everything in reach, then */
@@ -170,9 +176,11 @@ RC.lanState = (function () {
       own.restore = mending.restore;
       mending.restore = function (body) {
         if (!own.restore(body)) return false;
-        var i = all().findIndex(function (o) { return RC.buildingDamage.bodyOf(o) === body; });
+        var i = indexOfBody(body);
         if (i >= 0 && !guest()) {
-          if (RC.lanStructural) RC.lanStructural.forget(log, i, body);
+          if (RC.lanStructural) RC.lanStructural.forget(log, i, body, function (n) {
+            return !!all()[n] && RC.buildingDamage.bodyOf(all()[n]) === body;
+          });
           note('restore', [i]);
         }
         return true;
