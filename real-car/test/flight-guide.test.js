@@ -14,8 +14,8 @@ function load(fine) {
   for (const name of ['data/inputMap', 'flight-guide']) {
     vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), window);
   }
-  window.RC.hudNotices = { flash: (text) => said.push(text) };
-  return { guide: window.RC.flightGuide, keys: window.RC.data.inputMap.keys, said };
+  const hud = window.RC.hudNotices = { flash: (text) => said.push(text) };
+  return { guide: window.RC.flightGuide, keys: window.RC.data.inputMap.keys, said, hud };
 }
 
 const craft = (kind, more) => Object.assign({ kind, grounded: true, speed: 0, climb: 0, mesh: { userData: {} } }, more);
@@ -45,4 +45,13 @@ test('the keys named are the bound ones, and a phone is told its pads', () => {
   const phone = load(false);
   phone.guide.update(craft('plane'), 0);
   assert.doesNotMatch(phone.said[0] + JSON.stringify(phone.guide.rows(true)), /Space|Shift|press /);
+});
+
+test('getting out takes the tip down', () => {
+  const page = load(true), dropped = [];
+  page.hud.drop = el => dropped.push(el);
+  page.guide.quiet();
+  page.guide.update(craft('plane'), 0);
+  page.guide.quiet();
+  assert.strictEqual(dropped.length, 1);
 });

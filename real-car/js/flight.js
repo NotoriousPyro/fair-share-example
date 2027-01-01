@@ -268,6 +268,7 @@ RC.flight = (function () {
     ui.panel.hidden = true;
     document.body.classList.remove('flying');
     if (RC.camera.leaveAircraft) RC.camera.leaveAircraft();
+    if (RC.flightGuide) RC.flightGuide.quiet();
     still();
   }
 

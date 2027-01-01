@@ -2,7 +2,7 @@
  * short tip in the notice area when it first matters (aboard, up, coming
  * down), once a visit; the Controls screen keeps the whole of it.
  *
- * RC.flightGuide = { update(craft, height), rows(touch) } */
+ * RC.flightGuide = { update(craft, height), quiet(), rows(touch) } */
 window.RC = window.RC || {};
 RC.flightGuide = (function () {
   'use strict';
@@ -62,6 +62,11 @@ RC.flightGuide = (function () {
     RC.hudNotices.flash(tip(kind, stage, names(touch), touch), SHOW_MS, line);
   }
 
+  /* he is out of the aircraft: a tip for the pilot is done with */
+  function quiet() {
+    if (line && RC.hudNotices && RC.hudNotices.drop) RC.hudNotices.drop(line);
+  }
+
   /* for the Controls screen: [what, how] */
   function rows(touch) {
     var k = names(touch), turn = k.left + ' ' + k.right;
@@ -84,5 +89,5 @@ RC.flightGuide = (function () {
     ];
   }
 
-  return { update: update, rows: rows };
+  return { update: update, quiet: quiet, rows: rows };
 })();
