@@ -351,7 +351,24 @@ RC.lanVehicles = (function () {
 
   function view() {
     var c = cars[riding];
-    return { pos: c.mesh.position, heading: c.mesh.rotation.y, speed: c.speed };
+    return { pos: c.mesh.position, heading: c.mesh.rotation.y, speed: c.speed,
+      bodyPitch: c.mesh.rotation.x, bodyRoll: c.mesh.rotation.z,
+      eye: RC.lanPassengerCamera.eye(c.mesh, mySeat) };
+  }
+
+  /* a passenger's camera key: behind the car, or from his own seat. It is
+     his alone, and leaves his own car and saved choice as they are. */
+  function toggleView() {
+    if (riding === null) return;
+    var seated = RC.camera.getMode() !== 'cockpit';
+    RC.camera.setMode(seated ? 'cockpit' : 'chase', true);
+    RC.lanPassengerCamera.cabin(seated ? cars[riding].mesh : null);
+    RC.camera.snap(view());
+  }
+
+  function outside() {
+    RC.lanPassengerCamera.cabin(null);
+    RC.camera.setMode('chase', true);
   }
 
   /* outside the door of a seat: 1 front right, 2 rear left, 3 rear right */
@@ -377,6 +394,7 @@ RC.lanVehicles = (function () {
   function stepOut() {
     var c = cars[riding];
     riding = null;
+    outside();
     if (c) c.mesh.userData.ownPlayer = false;
     var at = c ? beside(c.mesh, mySeat) : RC.player.state.pos;
     /* not when the host has put him out already */
@@ -469,6 +487,7 @@ RC.lanVehicles = (function () {
       var v = view();
       ps.pos.copy(v.pos);
       ps.heading = v.heading;
+      if (RC.camera.getMode() === 'cockpit') RC.lanPassengerCamera.cabin(cars[riding].mesh, cars[riding].speed);
       if (playing) RC.camera.update(dt, v);
     }
     if (RC.dealership && (told += dt) >= BOUGHT) { told = 0; tellBought(); }
@@ -499,6 +518,7 @@ RC.lanVehicles = (function () {
     bought = {};
     if (riding !== null) {
       riding = null;
+      outside();
       RC.player.unride(RC.player.state.pos, RC.player.state.heading);
     }
     said = {}; riders = []; mine = null; boomed = false; leaving = false;
@@ -658,6 +678,7 @@ RC.lanVehicles = (function () {
     occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
     bikes: bikes, forget: drop,
     get riding() { return riding; },
+    toggleView: toggleView,
     /* what the dials and the map show a passenger */
     dials: function (own) {
       return riding === null ? own : Object.assign({}, own, view());

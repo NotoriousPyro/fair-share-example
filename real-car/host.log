@@ -1,0 +1,9 @@
+Errors of the page:
+404 http://10.87.0.102:8777/lobby/list
+Failed to load resource: the server responded with a status of 404 (Not Found)
+Text: Real Car New game Join a friend Controls Credits Graphics 0.4 · build dev · 2 FPS Software rendering is slow. Search browser settings for “acceleration”, turn it on and restart the browser.
+look: page.evaluate: ReferenceError: host is not defined
+    at eval (eval at evaluate (:377:30), <anonymous>:1:1)
+    at eval (<anonymous>)
+    at UtilityScript.evaluate (<anonymous>:377:30)
+    at UtilityScript.<anonymous> (<anonymous>:1:47)

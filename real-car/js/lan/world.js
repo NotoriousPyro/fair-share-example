@@ -152,7 +152,8 @@ RC.lanWorld = (function () {
     a.root.position.set(at.seat % 2 ? -a.wheel.x : a.wheel.x, a.wheel.y - 0.91,
       a.wheel.z + (at.seat > 1 ? 0.85 : 0.09)).applyMatrix4(mesh.matrixWorld);
     mesh.getWorldQuaternion(a.root.quaternion);
-    limbs(a.rig, 1.88, -0.8, 0.85, 1.05);
+    /* the driver holds the wheel; the others rest their hands in their laps */
+    limbs(a.rig, 1.88, -0.8, at.seat ? 0.3 : 0.85, at.seat ? 0.9 : 1.05);
     a.root.visible = true;
     a.label.visible = a.shadow.visible = false;
   }
@@ -219,10 +220,12 @@ RC.lanWorld = (function () {
     var cars = [], mine = null;
     for (var id in avatars) if (avatars[id].in && cars.indexOf(avatars[id].in) < 0) cars.push(avatars[id].in);
     var at = cars.length && RC.lanVehicles.sitting(RC.lan.id);
-    if (at && cars.indexOf(at.mesh) >= 0 && RC.camera.getMode() !== 'cockpit') mine = at;
+    var seated = !!at && RC.camera.getMode() === 'cockpit';
+    if (at && cars.indexOf(at.mesh) >= 0 && (!seated || RC.lanVehicles.riding !== null)) mine = at;
     if (mine) {
       if (!me) me = self();
       seat(me, mine);
+      RC.lanPassengerCamera.head(me.rig, seated);
     } else if (me) me.root.visible = false;
     if (RC.lanGlass) RC.lanGlass.update(cars);
   }
