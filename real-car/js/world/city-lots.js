@@ -231,5 +231,7 @@ RC.cityLots = (function () {
   }
 
   build();
-  return { parcels: parcels, rundown: rundownPlots(), suburb: SUBURB };
+  return { parcels: parcels, rundown: rundownPlots(), suburb: SUBURB,
+    /* where places, missions and people stand, which nothing may be put on */
+    spots: function () { return RC.data ? spots(RC.data) : []; } };
 })();

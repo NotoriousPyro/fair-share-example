@@ -271,6 +271,7 @@ RC.worldParts.placement = function (W) {
       }
     }
     if (RC.outerSuburb && RC.models.outerSuburb) W.root.add(RC.models.outerSuburb.grounds(RC.outerSuburb));
+    if (RC.cityLots && RC.models.houseGardens) buildGardens();
   }
 
   var parkedBatchParts = [];
@@ -286,6 +287,19 @@ RC.worldParts.placement = function (W) {
   /* Merge repeated static material groups while preserving the root's
      collision metadata. Each root keeps its own shadow mesh for driving;
      the shared batch and the root copy are switched in the frame tick. */
+  /* The town's gardens, clear of the places, trees and parked cars; the
+     four houses of frontGarden() keep theirs. */
+  function buildGardens() {
+    var data = RC.data, keep = RC.cityLots.spots();
+    function around(p, r) { keep.push({ x0: p.x - r, x1: p.x + r, z0: p.z - r, z1: p.z + r }); }
+    (data.parkedCars || []).forEach(function (p) { around(p, 2.6); });
+    data.placements.forEach(function (p) { if (p.model === 'nature.tree') around(p, 1.8); });
+    [[-472.5, -226.5], [-428.5, -225.5], [-374.5, -226.5], [-371.5, -175.5]].forEach(function (h) {
+      keep.push({ x0: h[0] - 9, x1: h[0] + 9, z0: h[1] < -200 ? h[1] : h[1] - 14, z1: h[1] < -200 ? h[1] + 20 : h[1] });
+    });
+    RC.models.houseGardens.build(RC.cityLots.parcels, keep).forEach(function (g) { W.root.add(g); });
+  }
+
   function mergeParkedCar(car, shadowItems) {
     car.updateMatrixWorld(true);
     var invCar = new THREE.Matrix4().copy(car.matrixWorld).invert();
