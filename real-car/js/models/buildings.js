@@ -947,35 +947,9 @@
     return g;
   }
 
+  /* built close up in models/residential-detail.js */
   function blueHouse() {
-    return buildingLOD('blueHouse', blueHouseLevel);
-  }
-
-  function blueHouseLevel(band) {
-    var g = new THREE.Group();
-    g.name = 'blueHouse';
-    var W = 14, D = 12, H = 6;
-    var BLUE = '#2f6fd0';
-    g.add(buildingBox(W, H, D, BLUE, { bay: 3.2, frameCss: '#ffffff', plainFaces: { '-z': true } }));
-    [[-W / 2, -D / 2], [W / 2, -D / 2], [-W / 2, D / 2], [W / 2, D / 2]].forEach(function (p) {
-      g.add(box(0.3, H, 0.3, mat('#ffffff', 0.5), p[0], 0, p[1]));
-    });
-    var roof = gableRoof(W, D, 3, mat('#5a5a62', 0.7), false);
-    roof.position.y = H;
-    g.add(roof);
-    g.add(door(1.4, 2.4, '#e8e4da', '-z', W, D, 0));
-    g.add(windowPane(1.6, 1.4, '-z', W, D, -4, 1.6, '#ffffff'));
-    g.add(windowPane(1.6, 1.4, '-z', W, D, 4, 1.6, '#ffffff'));
-    g.add(box(1, 2.2, 1, mat('#8a5a4a', 0.8), 3.5, H + 1.4, 2));
-    /* threshold plate in front of the door slab (which ends at
-       D/2+0.12): low and shallow so the door reads on the ground
-       line — the old 1.2 m deep porch slab hid the door's bottom
-       0.25 m and read as a floating door (plan addendum 41). */
-    g.add(box(1.8, 0.06, 0.5, mat('#b8b4a8', 0.8), 0, 0, -(D / 2 + 0.37)));
-    g.userData.size = { x: W, z: D, height: H };
-    g.userData.doorSide = '-z';
-    g.userData.overhang = { porch: 0.62, roof: 0.3 };
-    return g;
+    return RC.models.residentialDetail.blueHouse();
   }
 
   function station() {
@@ -1668,6 +1642,9 @@
     g.userData.wallFinish = style.finish;
     g.userData.wallColour = style.wall;
     g.userData.variant = variant;
+    if (RC.models.residentialDetail) {
+      RC.models.residentialDetail.drains(g, [[-W / 2 + 0.22, -D / 2], [W / 2 - 0.22, -D / 2]], H - 0.15, band);
+    }
     mergeStaticParts(g);
     neutralUndersides(g);
     g.add(hinge);          /* last: the leaf swings, so it is not merged in */
@@ -2380,6 +2357,14 @@
     var hinge = frontDoor(plan, paint, trimMat, band, put);
     if (band === 'full') g.userData.door = hinge;
 
+    if (RC.models.residentialDetail) {
+      /* the back wall is the outline's last side */
+      var rear = Math.min.apply(null, plan.outline.map(function (p) { return p[1]; }));
+      var ends = plan.outline.filter(function (p) { return p[1] === rear; }).map(function (p) { return p[0]; });
+      RC.models.residentialDetail.drains(g, [[Math.min.apply(null, ends) + 0.24, rear],
+        [Math.max.apply(null, ends) - 0.24, rear]], top, band);
+    }
+
     mergeStaticParts(g);
     g.add(hinge);
     g.userData.size = size;
@@ -2408,6 +2393,9 @@
     undersideTint: undersideTint,
     homePlans: HOMES,
     tintPaleBuilding: tintPaleBuilding,
+    /* for models/residential-detail.js */
+    kit: { mat: mat, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
+      merge: mergeStaticParts, glaze: glaze, lod: buildingLOD, undersides: neutralUndersides },
     setNight: setNight
   };
 })();
