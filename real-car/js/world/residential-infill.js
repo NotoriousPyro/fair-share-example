@@ -27,7 +27,7 @@ RC.residentialInfill = (function () {
     /* part of the estate: worn, and with its path to the new lane rather
        than to a road out of the back */
     homes.push({ model: 'buildings.house', variant: variant, height: height,
-      x: x, z: z, rotationY: r, worn: 0.1 + (homes.length * 37 % 80) / 100 });
+      x: x, z: z, rotationY: r, worn: 0 });
   }
 
   function build() {

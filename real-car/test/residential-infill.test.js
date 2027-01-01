@@ -39,6 +39,20 @@ function bbox(p) {
   return { x0: p.x - hw, x1: p.x + hw, z0: p.z - hd, z1: p.z + hd };
 }
 
+/* the grounds() railings stand 7 m in front of the home, 3 m to each side */
+function railingBoxes(p) {
+  const c = Math.round(Math.cos(p.rotationY || 0)), s = Math.round(Math.sin(p.rotationY || 0));
+  const boxes = [];
+  [-1, 1].forEach(side => {
+    const wx = p.x + side * 3 * c + 7 * s;
+    const wz = p.z - side * 3 * s + 7 * c;
+    const rc = Math.abs(c), rs = Math.abs(s);
+    const hw = (4 * rc + 0.1 * rs) / 2, hd = (4 * rs + 0.1 * rc) / 2;
+    boxes.push({ x0: wx - hw, x1: wx + hw, z0: wz - hd, z1: wz + hd });
+  });
+  return boxes;
+}
+
 function overlap(a, b) {
   return a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0;
 }
@@ -52,7 +66,7 @@ test('the infill adds at least 34 net walk-in homes and keeps every shop', () =>
   assert.strictEqual(shopsAfter, shopsBefore, 'shops unchanged: ' + shopsBefore + ' -> ' + shopsAfter);
 });
 
-test('no new home overlaps an existing building or a lane', () => {
+test('no new home or its railings overlap an existing building or a lane', () => {
   const RC = load(true);
   const infill = RC.residentialInfill;
   assert.ok(infill, 'residential-infill loaded');
@@ -69,9 +83,17 @@ test('no new home overlaps an existing building or a lane', () => {
       assert.ok(!overlap(nb, bbox(p)),
         'new home at ' + nh.x + ',' + nh.z + ' overlaps existing at ' + p.x + ',' + p.z);
     });
+    /* the grounds() railings must also clear existing buildings */
+    railingBoxes(nh).forEach(rb => {
+      all.forEach(p => {
+        if (p === nh) return;
+        assert.ok(!overlap(rb, bbox(p)),
+          'railing of new home at ' + nh.x + ',' + nh.z + ' overlaps existing at ' + p.x + ',' + p.z);
+      });
+    });
   });
 
-  /* new homes must not sit on any lane (old or new) */
+  /* new homes and their railings must not sit on any lane (old or new) */
   const lanes = (RC.outerSuburb ? RC.outerSuburb.lanes : []).concat(infill.lanes);
   homes.forEach(nh => {
     const nb = bbox(nh);
@@ -79,6 +101,20 @@ test('no new home overlaps an existing building or a lane', () => {
       assert.ok(!(nb.x0 < l.x1 && nb.x1 > l.x0 && nb.z0 < l.z1 && nb.z1 > l.z0),
         'new home at ' + nh.x + ',' + nh.z + ' sits on a lane');
     });
+    railingBoxes(nh).forEach(rb => {
+      lanes.forEach(l => {
+        assert.ok(!(rb.x0 < l.x1 && rb.x1 > l.x0 && rb.z0 < l.z1 && rb.z1 > l.z0),
+          'railing of new home at ' + nh.x + ',' + nh.z + ' sits on a lane');
+      });
+    });
+  });
+
+  /* every new home is registered with the suburb so grounds() lays its
+     front path and railings — otherwise the door is unreachable on foot */
+  homes.forEach(p => {
+    assert.ok(RC.outerSuburb.homes.includes(p),
+      'home at ' + p.x + ',' + p.z + ' not in outerSuburb.homes — no front path');
+    assert.strictEqual(p.worn, 0, 'new homes are not run-down');
   });
 });
 
@@ -102,6 +138,7 @@ test('every new home is inside the suburb and deterministically placed', () => {
     JSON.stringify(homes.map(p => [p.x, p.z, p.variant, p.rotationY])),
     'deterministic across loads');
 });
+
 test('no house, old or new, stands in a street', () => {
   const RC = load(true);
   RC.data.placements.filter(p => p.model === 'buildings.house').forEach(p => {
