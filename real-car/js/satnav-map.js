@@ -8,7 +8,7 @@ RC.satnavMap = (function () {
     ramp: '#ffcb84', highway: '#ffac54', lane: '#899fb2' };
 
   function player() {
-    return RC.player && RC.player.state.mode === 'foot' ? RC.player.state : RC.car.state;
+    return RC.satnavPosition.state();
   }
 
   function mount(host, options) {

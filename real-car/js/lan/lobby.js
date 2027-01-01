@@ -163,7 +163,7 @@ RC.lanLobby = (function () {
     box.scrollTop = 0;
     say(message);
     if (local()) head.firstChild.textContent = lan.role === 'host' ? 'Host game' : 'Play with friends';
-    if (peers.length) {
+    if (peers.length || lan.dedicated && lan.id) {
       var roster = [lan.id].concat(peers).sort().map(function (id) {
         return playerName(id) + (id === lan.id ? ' (you)' : '');
       });
@@ -267,7 +267,7 @@ RC.lanLobby = (function () {
 
   function drawLocal(peers) {
     RC.lanLocal.view(box, button);
-    if (lan.role && peers.length) {
+    if (lan.role && (peers.length || lan.dedicated)) {
       box.append(element('p', 'help', 'Close and resume to play together.'),
         button('btn-lan-leave', lan.role === 'host' ? 'End game for everyone' : 'Leave game', 'secondary',
           function () { RC.lanLocal.stop(); lan.leave(); }));
