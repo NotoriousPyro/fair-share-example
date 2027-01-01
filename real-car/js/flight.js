@@ -51,6 +51,7 @@ RC.flight = (function () {
       rotorTips: kind === 'heli' ? [v3(-5, 2.9, 0), v3(5, 2.9, 0)] : [] };
     park(craft);
     list.push(craft);
+    if (ui) ringFor(craft);       /* the UI already stands: give it its ring */
     return craft;
   }
 
@@ -209,6 +210,7 @@ RC.flight = (function () {
     build();
     var ps = RC.player && RC.player.state, playing = RC.app.getState() === 'play';
     list.forEach(function (c) {
+      if (!c.ring) return;               /* a spare added after build() gets one in add() */
       var door = doorAt(c);
       c.ring.position.set(door.x, ground(door) + 0.06, door.z);
       c.ring.visible = playing && !!ps && ps.mode === 'foot' && !!ps.pos &&
@@ -246,7 +248,7 @@ RC.flight = (function () {
     camAt = null;
     view = 'chase';
     RC.player.hideBody(true);
-    list.forEach(function (x) { x.ring.visible = false; });
+    list.forEach(function (x) { if (x.ring) x.ring.visible = false; });
     ui.board.hidden = true;
     lastPrompt = null;
     ui.panel.hidden = false;
@@ -683,6 +685,18 @@ RC.flight = (function () {
     ui.out.hidden = !(c.grounded && Math.abs(c.speed) < 1);
   }
 
+  /* the ring at the door; also for a craft that joins the list later */
+  function ringFor(c) {
+    if (c.ring) return;
+    var ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.9, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.raycast = function () {};
+    ring.visible = false;
+    RC.core.scene.add(ring);
+    c.ring = ring;
+  }
+
   function build() {
     if (ui) return;
     var style = document.createElement('style');
@@ -752,15 +766,7 @@ RC.flight = (function () {
     boardBtn.hidden = panel.hidden = true;
     ui = { board: { set textContent(t) { button.textContent = t; }, set hidden(h) { boardBtn.hidden = h; } },
       panel: panel, values: values, hint: tip, out: out, warn: alarm };
-    list.forEach(function (c) {
-      var ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.8, 28),
-        new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.9, depthWrite: false }));
-      ring.rotation.x = -Math.PI / 2;
-      ring.raycast = function () {};
-      ring.visible = false;
-      RC.core.scene.add(ring);
-      c.ring = ring;
-    });
+    list.forEach(ringFor);
     window.addEventListener('keydown', function (e) {
       if (e.repeat || RC.app.getState() !== 'play') return;
       if (flying && RC.data.inputMap.keys.camera.indexOf(e.code) !== -1) view = view === 'chase' ? 'cockpit' : 'chase';
@@ -816,6 +822,9 @@ RC.flight = (function () {
     update: update,
     ambient: ambient, destroy: crash, recover: recover, hurt: hurt,
     quiet: quiet, reset: reset, board: board,
+    /* a spare aircraft joins the list (js/host-spawn-vehicles.js); appended
+       last, so the map's craft keep their LAN numbers */
+    add: add,
     get craft() { return flying; }
   };
 })();

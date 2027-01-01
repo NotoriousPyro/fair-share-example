@@ -636,6 +636,7 @@ RC.app = (function () {
     if (state === 'play') {
       RC.flight.ambient(dt);
       if (RC.vehicleRespawn) RC.vehicleRespawn.update(dt);
+      if (RC.hostSpawnVehicles) RC.hostSpawnVehicles.update(dt);
     } else {
       RC.flight.quiet();
       RC.airPursuit.quiet();
