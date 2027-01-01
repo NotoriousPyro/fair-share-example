@@ -119,7 +119,7 @@ test('the screen a friend joins on says where the host program is', () => {
   }
   const menu = el('div'), body = el('body');
   const RC = {
-    lanLocal: { served: false, start() {}, on() {}, init() {} },
+    lanLocal: { state: 'absent', served: false, start() {}, retry() {} },
     lan: { role: null, peers: [], on() {}, define() {}, leave() {} },
     audio: { init() {}, uiClick() {}, click() {} },
     hud: { togglePause() {}, flash() {} },
