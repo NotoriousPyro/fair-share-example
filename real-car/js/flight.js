@@ -296,7 +296,9 @@ RC.flight = (function () {
      unless it is being turned back. */
   function edge(c, k, dt) {
     var p = c.mesh.position, out = Math.max(Math.abs(p.x), Math.abs(p.z));
-    if (out <= (c.guided ? HOME : AREA)) {
+    /* on the ground he is left alone: flown from there a helicopter would
+       never move, and a parked aeroplane would drive off */
+    if (c.grounded || out <= (c.guided ? HOME : AREA)) {
       c.away = 0;
       c.guided = false;
       return k;

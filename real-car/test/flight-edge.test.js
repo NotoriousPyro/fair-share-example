@@ -49,3 +49,15 @@ test('after the time, or far out, it is turned to the middle until well inside',
   const gone = craft(0, -960, 0, 'heli');
   assert.ok(flight.edge(gone, hands, 0.05) !== hands && gone.guided);
 });
+
+test('an aircraft landed past the edge is left where it is', () => {
+  const flight = load();
+  for (const kind of ['plane', 'heli']) {
+    const c = craft(760, 0, 0, kind);
+    flight.edge(c, hands, 11);
+    assert.ok(c.guided);
+    c.grounded = true;
+    assert.strictEqual(flight.edge(c, hands, 20), hands);
+    assert.strictEqual(flight.warning(c), '');
+  }
+});
