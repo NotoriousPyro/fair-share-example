@@ -166,6 +166,7 @@ RC.worldParts.grass = function (W) {
           'bladeTip = tip;',
           'bladeAt = (instanceMatrix * vec4(position, 1.0)).xz;'
         ].join('\n'));
+      RC.models.grassCabin.cut(shader, 0.15);
       /* the colour of the lawn under it, as world.js tints it */
       shader.fragmentShader = 'uniform sampler2D tile; uniform sampler2D lawn;\n' +
         'varying float bladeTip; varying vec2 bladeAt;\n' +
@@ -220,6 +221,7 @@ RC.worldParts.grass = function (W) {
     if (mesh) mesh.visible = on;
     if (!on || !RC.textures || !RC.textures.grass) return;
     if (!mesh) build(scene);
+    RC.models.grassCabin.update();
     look = look || new THREE.Vector3();
     camera.getWorldDirection(look);
     var flat = Math.hypot(look.x, look.z) || 1;
