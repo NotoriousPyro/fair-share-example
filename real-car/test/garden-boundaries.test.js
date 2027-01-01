@@ -1,0 +1,90 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const FILES = ['data/map-graph', 'data/missions', 'data/parkedCars', 'data/placements', 'data/pois',
+  'data/ambulance-calls', 'data/gang-territories', 'data/crew-encounters'];
+
+function load() {
+  const context = vm.createContext({ console: { warn() {}, log: console.log } });
+  context.window = context;
+  const run = name => vm.runInContext(fs.readFileSync(`${__dirname}/../js/${name}.js`, 'utf8'), context);
+  run('vendor/three.min');
+  FILES.forEach(run);
+  run('world/city-lots');
+  const RC = vm.runInContext('RC', context);
+  RC.core = { weak: true, input: { keys: {} } };
+  run('world/garden-boundaries');
+  return { RC, context };
+}
+
+const rect = (lot, r) => {
+  const a = lot.toWorld(r.x0, r.z0), b = lot.toWorld(r.x1, r.z1);
+  return { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z) };
+};
+const ends = p => [p.x - p.dx * p.length / 2, p.x + p.dx * p.length / 2,
+  p.z - p.dz * p.length / 2, p.z + p.dz * p.length / 2];
+const crosses = (p, k) => {
+  const [x0, x1, z0, z1] = ends(p);
+  return x0 < k.x1 - 0.06 && x1 > k.x0 + 0.06 && z0 < k.z1 - 0.06 && z1 > k.z0 + 0.06;
+};
+
+test('boundaries leave houses, drives, paths and streets free, and never run twice', () => {
+  const { RC } = load();
+  const { pieces, gates } = RC.gardenBoundaries.layout;
+  const lots = RC.cityLots.parcels.filter(p => p.built);
+  assert.ok(pieces.length > 500 && gates.length > 40, `${pieces.length} pieces, ${gates.length} gates`);
+  assert.ok(new Set(pieces.map(p => p.style)).size >= 6);
+  for (const p of pieces) {
+    assert.ok(p.length <= 2.41);
+    for (const lot of lots) {
+      assert.ok(!crosses(p, rect(lot, lot.footprint)), 'through a house');
+      if (lot.drive) assert.ok(!crosses(p, rect(lot, lot.drive)), 'across a drive');
+    }
+    const [x0, x1, z0, z1] = ends(p);
+    for (const line of [-500, -400, -300, -200, -100]) {
+      const clear = (line === -300 ? 8 : 6) + 3 - 0.1;
+      assert.ok(x1 <= line - clear || x0 >= line + clear, 'on a street');
+      assert.ok(z1 <= line - clear || z0 >= line + clear, 'on a street');
+    }
+  }
+  for (let i = 0; i < pieces.length; i++) {
+    for (let j = 0; j < i; j++) {
+      const a = pieces[i], b = pieces[j];
+      if (a.dx !== b.dx || Math.abs(a.dx ? a.z - b.z : a.x - b.x) > 0.7) continue;
+      const apart = Math.abs(a.dx ? a.x - b.x : a.z - b.z) - (a.length + b.length) / 2;
+      assert.ok(apart > -0.05, 'two runs on one line');
+    }
+  }
+  for (const g of gates) {
+    const mid = { x: g.x + g.dx * g.length / 2, z: g.z + g.dz * g.length / 2 };
+    assert.ok(!pieces.some(p => crosses(p, { x0: mid.x - 0.4, x1: mid.x + 0.4, z0: mid.z - 0.4, z1: mid.z + 0.4 })),
+      'fence in the gateway of ' + g.id);
+  }
+});
+
+test('a gate opens and shuts, a piece breaks only when hit hard, and both come back', () => {
+  const { RC } = load();
+  const root = vm.runInContext('new THREE.Group()', load().context);
+  const B = RC.gardenBoundaries;
+  B.build(root);
+  const solids = root.children[0].userData.solids, n = B.layout.pieces.length;
+  const piece = solids[B.layout.pieces.findIndex(p => p.style === 'brick')];
+  assert.strictEqual(piece.smash(3, 1, 0), false);
+  assert.strictEqual(piece.gone(), false);
+  assert.strictEqual(piece.smash(12, 1, 0), true);
+  assert.strictEqual(piece.gone(), true);
+  assert.strictEqual(solids.filter(s => s.gone()).length, 1, 'only that piece');
+
+  const gate = B.layout.gates[0], door = solids[n];
+  RC.player = { state: { mode: 'foot', pos: { x: gate.x + gate.dx * 0.8 + 0.8 * gate.inZ, z: gate.z + gate.dz * 0.8 - 0.8 * gate.inX } }, touch: () => true };
+  RC.data.inputMap = { keys: { interact: ['KeyE'] } };
+  assert.strictEqual(B.hint().label, 'Open');
+  RC.core.input.keys.KeyE = true;
+  for (let i = 0; i < 60; i++) B.update(1 / 60);
+  assert.strictEqual(door.gone(), true);
+  assert.strictEqual(B.hint().label, 'Close');
+  B.clear();
+  assert.strictEqual(solids.filter(s => s.gone()).length, 0);
+});

@@ -515,6 +515,7 @@ RC.app = (function () {
     if (RC.melee) RC.melee.reset();
     RC.satnavHealth.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
+    if (RC.gardenBoundaries) RC.gardenBoundaries.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
     if (RC.blast) RC.blast.reset();
     RC.tankEntry.reset();
@@ -698,6 +699,7 @@ RC.app = (function () {
       if (RC.garage && typeof RC.garage.update === 'function') RC.garage.update(dt);
       if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
       if (RC.burglary) RC.burglary.update(RC.arrest.active ? 0 : dt);
+      if (RC.gardenBoundaries) RC.gardenBoundaries.update(dt);
       if (RC.bankRobbery) RC.bankRobbery.update(RC.arrest.active ? 0 : dt);
       /* Resolve the trigger before checking the last cuff frame. */
       RC.weapons.update(dt);
