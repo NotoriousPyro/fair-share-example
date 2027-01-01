@@ -444,6 +444,8 @@ RC.buildingDamage = (function () {
     return RC.models.fracturedWall.strike(body, contact, speed, isTimber(body));
   }
 
+  /* concrete frame and floors: the large buildings with storeys in them */
+  function framed(body) { return !!LARGE[body.name] && !HOLLOW[body.name]; }
   function isTimber(body) { return body.name === 'barn' || body.name === 'home' && !!TIMBER[body.userData.kind]; }
 
   /* for whoever owns what stands inside or against a building */
@@ -474,6 +476,7 @@ RC.buildingDamage = (function () {
   var TIMBER_HOLDS = 170000, BRICK_HOLDS = 250000, LARGE_HOLDS = 330000;
   var WALL = 0.2;               /* m, half the thickness of a standing wall */
   var SKIRT = 0.35;             /* m: ground slabs and drives stay */
+  var SPARE = 3;                /* times what it carries whole, a wall can */
   var STUDS = 2.5;              /* m/s: below, a wall between rooms holds */
   var GAP = 1.2;                /* m each way from the blow that it gives */
   var frames = new Map();       /* building -> its bays and walls */
@@ -549,6 +552,10 @@ RC.buildingDamage = (function () {
         }
       });
     });
+    /* what each wall carries while all stands, which it was built for */
+    shed(f);
+    f.walls.forEach(function (w) { w.rest = w.force; });
+    shed(f);
     frames.set(body, f);
     return f;
   }
@@ -568,10 +575,13 @@ RC.buildingDamage = (function () {
     }
     /* an inner floor or roof rests on its neighbours */
     if (!own.length) return !!(up(-1, 0) && up(1, 0) || up(0, -1) && up(0, 1));
-    /* a lintel spans a lost wall from the walls on both sides of it */
+    /* a lintel spans a lost wall from the walls on both sides of it; the
+       frame of a large building hangs a bay from either one */
     return own.some(function (k) {
       var ends = k.charAt(0) === 'z' ? [up(-1, 0), up(1, 0)] : [up(0, -1), up(0, 1)];
-      return ends.every(function (o) { return o && wallsAt(o, level)[k] && !wallsAt(o, level)[k].broken; });
+      return ends[framed(f.body) ? 'some' : 'every'](function (o) {
+        return o && wallsAt(o, level)[k] && !wallsAt(o, level)[k].broken;
+      });
     });
   }
 
@@ -695,7 +705,10 @@ RC.buildingDamage = (function () {
     f.walls.forEach(function (w) {
       if (!live(w)) return;
       var span = Math.hypot(w.bx - w.ax, w.bz - w.az);
-      var capacity = span * 105000 * Math.max(0.025, w.section);
+      /* a frame's piers are made for its height: whole, none is near giving
+         way, and one that takes a lost neighbour's share still holds */
+      var made = framed(f.body) ? SPARE * (w.rest || 0) : 0;
+      var capacity = Math.max(span * 105000, made) * Math.max(0.025, w.section);
       w.stress = w.force / capacity + w.taken / (w.holds * Math.max(0.15, w.section));
     });
     if (!(f.creak > 0) && f.walls.some(overloaded)) f.creak = 0.32;
@@ -1081,15 +1094,60 @@ RC.buildingDamage = (function () {
 
   // Rotor cuts use the same triangle clipping and restoration records as
   // collapsed bays. Limit each cut to the material around the actual strike.
-  function rotor(obj, point, normal, energy) {
+  /* An aeroplane through the wall: torn open `half` metres to each side of
+     where it struck, two courses high, with the gutted room behind. */
+  function tear(f, at, normal, half) {
+    var out = normal.clone().applyQuaternion(f.body.getWorldQuaternion(new THREE.Quaternion()).invert());
+    var alongX = Math.abs(out.z) > Math.abs(out.x);
+    var gap = alongX ? { x0: at.x - half, x1: at.x + half, z0: at.z - 1, z1: at.z + 1 } :
+      { x0: at.x - 1, x1: at.x + 1, z0: at.z - half, z1: at.z + half };
+    f.notches.push.apply(f.notches, ragged(gap, alongX, at.y - 2.16).concat(ragged(gap, alongX, at.y)));
+    var deep = 5, wide = half * 2 + 0.6, high = 5;
+    var room = new THREE.Group();
+    room.userData.ruin = true;        /* nothing of the shell: never cut */
+    var dark = new THREE.MeshStandardMaterial({ color: 0x24211d, roughness: 1, side: THREE.DoubleSide });
+    function slab(w, h, x, y, z, tip, turn) {
+      var m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), dark);
+      m.userData.ruin = true;
+      m.position.set(x, y, z);
+      m.rotation.set(tip, turn, 0);
+      room.add(m);
+    }
+    /* built facing +z, the wall at z = 0, then turned into the wall */
+    slab(wide, high, 0, 0, -deep, 0, 0);
+    slab(wide, deep, 0, -high / 2, -deep / 2 - 0.15, Math.PI / 2, 0);
+    slab(wide, deep, 0, high / 2, -deep / 2 - 0.15, Math.PI / 2, 0);
+    slab(deep, high, -wide / 2, 0, -deep / 2 - 0.15, 0, Math.PI / 2);
+    slab(deep, high, wide / 2, 0, -deep / 2 - 0.15, 0, Math.PI / 2);
+    var nx = alongX ? 0 : Math.sign(out.x), nz = alongX ? Math.sign(out.z) : 0;
+    /* `at` is a step outside the wall */
+    room.position.set(at.x - nx * 0.3, at.y, at.z - nz * 0.3);
+    room.rotation.y = Math.atan2(nx, nz);
+    f.body.add(room);
+    (f.gutted || (f.gutted = [])).push(room);
+  }
+
+  function dropRooms(f, gone) {
+    f.gutted = (f.gutted || []).filter(function (room) {
+      if (gone && !gone(room.position)) return true;
+      room.parent.remove(room);
+      room.children.forEach(function (m) { m.geometry.dispose(); m.material.dispose(); });
+      return false;
+    });
+  }
+
+  function rotor(obj, point, normal, energy, torn) {
     var body = buildingOf(obj);
     hurt(body);
     var radius = Math.min(1.45, 0.12 + Math.sqrt(energy / 250000));
     var f = frameOf(body);
     var at = body.worldToLocal(point.clone());
     if (!f.notches) f.notches = [];
-    f.notches.push([at.x - radius, at.x + radius, at.y - radius * 0.55,
-      at.y + radius * 0.55, at.z - radius, at.z + radius]);
+    if (torn) tear(f, at, normal, torn);
+    else {
+      f.notches.push([at.x - radius, at.x + radius, at.y - radius * 0.55,
+        at.y + radius * 0.55, at.z - radius, at.z + radius]);
+    }
     if (RC.impactDebris) RC.impactDebris.emit(isTimber(body) ? 'timber' : 'masonry',
       point, normal, Math.min(28, 6 + Math.sqrt(energy / 1000)));
     straight(body, function () { blastFrame(body, point, radius + 1.6, energy); });
@@ -1633,6 +1691,11 @@ RC.buildingDamage = (function () {
       }
     });
     f.hurt = true;
+    dropRooms(f, function (p) {
+      return p.y > level * f.storey && bays.some(function (b) {
+        return p.x > b.x0 - 1 && p.x < b.x1 + 1 && p.z > b.z0 - 1 && p.z < b.z1 + 1;
+      });
+    });
     tell('rc:structure-removed', { body: body, level: level, bays: bays.map(function (b) {
       return { x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1 };
     }) });
@@ -2215,7 +2278,9 @@ RC.buildingDamage = (function () {
       if (!p.level) b.settled = true;
       var area = (b.x1 - b.x0) * (b.z1 - b.z0);
       var energy = area * (b.drop / p.f.storey) * 210 * 9.81 * b.drop;
+      /* the concrete floors of a large building catch what lands on them */
       function strike(bay, level, fraction) {
+        if (framed(p.f.body)) return;
         var supports = Object.values(wallsAt(bay, level)).filter(live);
         supports.forEach(function (w) { w.taken += energy * fraction / supports.length; });
       }
@@ -2341,6 +2406,7 @@ RC.buildingDamage = (function () {
   }
 
   function unmake(f) {
+    dropRooms(f);
     unwarp(f);
     Array.from(f.kept.keys()).forEach(function (mesh) { drop(f, mesh); });
     if (f.cutting) scrap(f.cutting.group);
