@@ -347,6 +347,7 @@
   function place(item, M, rooms, H, room) {
     var made = partsOf(item), group = new THREE.Group(), e = M.elements, jobs = [];
     group.userData.item = item;
+    group.applyMatrix4(M);   /* the shared piece geometry stays local; the group carries the place */
     function point(x, y, z) {
       return [e[0] * x + e[4] * y + e[8] * z + e[12],
         e[1] * x + e[5] * y + e[9] * z + e[13],
@@ -400,37 +401,54 @@
   var sets = {
     bedroom: function (c) {
       var t = c.theme, j = t.joinery, far = c.far();
-      var w = c.wall(far), len = w.len;
-      var bw = Math.max(1.12, Math.min(1.6, len - 2.4));
-      var at = w.at(0.5);
-      if (c.freeWall(w, 0.5, 2.3, bw + 0.2)) {
+      var order = [far, c.side(far), c.side2(far), c.back(far)];
+      function firstWall(t2, depth, width, skip) {
+        for (var i = 0; i < order.length; i++) {
+          if (order[i] === skip) continue;
+          var w2 = c.wall(order[i]);
+          if (c.freeWall(w2, t2, depth, width)) return { s: order[i], w: w2 };
+        }
+        return null;
+      }
+      /* the bed takes the first wall with room for it, opposite the door first */
+      var bed = null, bw = 1.12;
+      for (var i = 0; i < order.length && !bed; i++) {
+        var wl = c.wall(order[i]), wlen = wl.len;
+        var wdt = Math.max(1.12, Math.min(1.6, wlen - 2.4));
+        if (wlen >= 2.6 && c.freeWall(wl, 0.5, 2.3, wdt + 0.2)) { bed = { s: order[i], w: wl }; bw = wdt; }
+      }
+      if (bed) {
+        var at = bed.w.at(0.5), blen = bed.w.len;
         c.put(['bed', { w: bw, css: j, quilt: t.quilt, soft: '#d6cdbb',
           throw: THROWS[(c.variant + c.k) % THROWS.length], pillow: t.quilt }],
-          at[0], at[1], w.dx, w.dz, 0);
-        [-1, 1].forEach(function (s, i) {
-          var f = 0.5 + (bw / 2 + 0.34) * s / len, p = w.at(f);
-          if (c.freeWall(w, f, 0.5, 0.5))
-            c.put(['nightstand', { css: j, item: i ? null : 'phone' }], p[0], p[1], w.dx, w.dz, 0);
+          at[0], at[1], bed.w.dx, bed.w.dz, 0);
+        [-1, 1].forEach(function (s, i2) {
+          var f = 0.5 + (bw / 2 + 0.34) * s / blen, p = bed.w.at(f);
+          if (c.freeWall(bed.w, f, 0.5, 0.5))
+            c.put(['nightstand', { css: j, item: i2 ? null : 'phone' }], p[0], p[1], bed.w.dx, bed.w.dz, 0);
         });
         c.put(['picture', { art: t.art[0], w: 0.95, h: 0.68, css: j, y: 1.72 }],
-          at[0], at[1], w.dx, w.dz, 0);
+          at[0], at[1], bed.w.dx, bed.w.dz, 0);
       }
-      var side = c.wall(c.side(far));
-      if (side.len > 2.2) {
-        if (c.freeWall(side, 0.32, 0.7, 1.3)) {
-          var p1 = side.at(0.32);
-          c.put(['wardrobe', { w: Math.min(1.25, side.len - 1.2), css: j }], p1[0], p1[1], side.dx, side.dz, 0);
-        }
-        if (c.freeWall(side, 0.78, 0.6, 1.3)) {
-          var p2 = side.at(0.78);
-          c.put(['dresser', { w: Math.min(1.2, side.len - 1.6), css: j }], p2[0], p2[1], side.dx, side.dz, 0);
-        }
+      var skip = bed ? bed.s : null;
+      var ward = firstWall(0.32, 0.7, 1.3, skip);
+      if (ward && ward.w.len > 1.9) {
+        var p1 = ward.w.at(0.32);
+        c.put(['wardrobe', { w: Math.min(1.25, ward.w.len - 1.2), css: j }], p1[0], p1[1], ward.w.dx, ward.w.dz, 0);
+      }
+      var dress = firstWall(0.78, 0.6, 1.3, skip);
+      if (dress && dress.w.len > 2.3) {
+        var p2 = dress.w.at(0.78);
+        c.put(['dresser', { w: Math.min(1.2, dress.w.len - 1.6), css: j }], p2[0], p2[1], dress.w.dx, dress.w.dz, 0);
       }
       c.put(['rug', { w: Math.min(2.4, c.w - 1.4), d: Math.min(1.5, c.d - 1.4), art: t.rug }],
         c.cx, c.cz, 0, 1, 0.005);
-      var back = c.wall(c.side2(far)), bp = back.at(0.5);
-      c.put(['picture', { art: t.art[1], w: 0.7, h: 0.9, css: j, y: 1.62 }],
-        bp[0], bp[1], back.dx, back.dz, 0);
+      var pic = firstWall(0.5, 0.15, 0.8, skip);
+      if (pic) {
+        var bp = pic.w.at(0.5);
+        c.put(['picture', { art: t.art[1], w: 0.7, h: 0.9, css: j, y: 1.62 }],
+          bp[0], bp[1], pic.w.dx, pic.w.dz, 0);
+      }
       c.corner(['plant', { h: 1.15 }], 0.45);
       c.corner(['basket', {}], 0.4);
       if (c.w > 5.2 && c.d > 4.2) c.corner(['chair', { css: j, seat: t.drape }], 0.55);
@@ -438,30 +456,51 @@
 
     child: function (c) {
       var t = c.theme, j = t.joinery, far = c.far();
-      var w = c.wall(far), at = w.at(0.42);
       var q = KIDQUILTS[(c.variant + c.k + c.style) % KIDQUILTS.length];
-      if (c.freeWall(w, 0.42, 2.3, 1.3))
+      var order = [far, c.side(far), c.side2(far), c.back(far)];
+      /* the bed takes the first wall with room for it, opposite the door first */
+      var bed = null;
+      for (var i = 0; i < order.length && !bed; i++) {
+        var wl = c.wall(order[i]);
+        if (wl.len >= 2.4 && c.freeWall(wl, 0.42, 2.3, 1.3)) bed = { s: order[i], w: wl };
+      }
+      if (bed) {
+        var at = bed.w.at(0.42);
         c.put(['bed', { w: 1.12, css: j, quilt: q, pillow: '#f6f4ee', throw: THROWS[(c.variant + 2) % THROWS.length] }],
-          at[0], at[1], w.dx, w.dz, 0);
-      var f = 0.42 + 0.95 / w.len, p = w.at(f);
-      if (c.freeWall(w, f, 0.5, 0.5))
-        c.put(['nightstand', { css: j, item: 'phone' }], p[0], p[1], w.dx, w.dz, 0);
-      var side = c.wall(c.side(far));
-      if (c.freeWall(side, 0.3, 0.7, 1.0)) {
+          at[0], at[1], bed.w.dx, bed.w.dz, 0);
+        var f = 0.42 + 0.95 / bed.w.len, p = bed.w.at(f);
+        if (c.freeWall(bed.w, f, 0.5, 0.5))
+          c.put(['nightstand', { css: j, item: 'phone' }], p[0], p[1], bed.w.dx, bed.w.dz, 0);
+      }
+      var skip = bed ? bed.s : null;
+      function firstWall(t2, depth, width) {
+        for (var i2 = 0; i2 < order.length; i2++) {
+          if (order[i2] === skip) continue;
+          var w2 = c.wall(order[i2]);
+          if (c.freeWall(w2, t2, depth, width)) return w2;
+        }
+        return null;
+      }
+      var side = firstWall(0.3, 0.7, 1.0);
+      if (side && side.len > 2.4) {
         var s1 = side.at(0.3);
         c.put(['wardrobe', { w: Math.min(0.95, side.len - 1.4), css: j }], s1[0], s1[1], side.dx, side.dz, 0);
       }
-      if (c.freeWall(side, 0.75, 0.4, 1.0)) {
-        var s2 = side.at(0.75);
-        c.put(['shelf', { w: Math.min(0.95, side.len - 1.8), h: 1.5, css: j }], s2[0], s2[1], side.dx, side.dz, 0);
+      var shelfWall = firstWall(0.75, 0.4, 1.0);
+      if (shelfWall && shelfWall.len > 2.8) {
+        var s2 = shelfWall.at(0.75);
+        c.put(['shelf', { w: Math.min(0.95, shelfWall.len - 1.8), h: 1.5, css: j }], s2[0], s2[1], shelfWall.dx, shelfWall.dz, 0);
       }
       c.put(['rug', { w: Math.min(1.8, c.w - 1.6), d: Math.min(1.2, c.d - 1.6), art: t.rug }],
         c.cx, c.cz, 0, 1, 0.005);
-      var back = c.wall(c.side2(far)), bp = back.at(0.5);
-      c.put(['picture', { art: 'photo', w: 0.5, h: 0.62, css: j, y: 1.5 }], bp[0], bp[1], back.dx, back.dz, 0);
+      var picWall = firstWall(0.5, 0.15, 0.6);
+      if (picWall) {
+        var bp = picWall.at(0.5);
+        c.put(['picture', { art: 'photo', w: 0.5, h: 0.62, css: j, y: 1.5 }], bp[0], bp[1], picWall.dx, picWall.dz, 0);
+      }
       c.corner(['basket', { css: '#b99a6b', cloth: q }], 0.4);
       c.corner(['plant', { h: 0.8 }], 0.35);
-      if (c.w > 5.4) {
+      if (c.w > 5.4 && c.side2(far) !== skip) {
         var d = c.wall(c.side2(far));
         if (c.freeWall(d, 0.22, 1.4, 1.2)) {
           var dp = d.at(0.22);
@@ -549,7 +588,7 @@
         if (tubAt) return;
         var sw = c.wall(s), len = Math.min(1.75, sw.len - 0.7);
         if (len < 1.2) return;
-        [0.5, 0.32, 0.68].forEach(function (f) {
+        [0.5, 0.32, 0.68, 0.2, 0.8].forEach(function (f) {
           if (tubAt || !c.freeWall(sw, f, 0.85, len + 0.15)) return;
           tubAt = { w: sw, f: f, len: len };
         });

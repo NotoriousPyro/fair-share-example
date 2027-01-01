@@ -104,6 +104,80 @@ test('every bathroom has its fixtures, whichever wall its door lies on', () => {
     assert.ok(names.tub >= 1, 'variant ' + v + ' has a tub');
     assert.ok(names.towels >= 2, 'variant ' + v + ' has towels');
     assert.ok(names.vanity >= 1 && names.toilet >= 1, 'variant ' + v + ' has a vanity and a toilet');
+    const funcs = g.userData.rooms.map(r => r['function']);
+    if (funcs.includes('bedroom') || funcs.includes('child'))
+      assert.ok(names.bed >= 1, 'variant ' + v + ' has a bed');
+  }
+});
+
+/* the real street plans, not only synthetic ones: the small homes are the
+   tightest fit for a bed and a tub upstairs */
+test('the real small homes still fit a bed and a tub upstairs', () => {
+  const fakeGrad = { addColorStop() {} };
+  const fakeCtx = {
+    createRadialGradient: () => fakeGrad, createLinearGradient: () => fakeGrad,
+    fillRect() {}, clearRect() {}, drawImage() {}, fillStyle: null, strokeStyle: null,
+    beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {}, arc() {},
+    save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, fillText() {},
+    measureText: () => ({ width: 0 }), getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    putImageData() {}, createPattern: () => null
+  };
+  const document = {
+    createElement: () => ({ width: 0, height: 0, getContext: () => fakeCtx, style: {} }),
+    createElementNS: () => ({ style: {} })
+  };
+  const RC2 = { models: {} };
+  const ctx = { window: { RC: RC2 }, RC: RC2, THREE, performance, console, document,
+    Image: function () { return {}; }, requestAnimationFrame: () => 0 };
+  vm.createContext(ctx);
+  for (const f of ['js/models/buildings.js', 'js/models/house-stairs.js',
+      'js/models/interiors.js', 'js/models/upper-furnishings.js', 'js/models/upper-rooms.js']) {
+    vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
+  }
+  const kinds = [[5, 10, 8, 5], [4, 10, 8, 5], [1, 10, 8, 5], [0, 10, 10, 5.6], [3, 10, 8, 5]];
+  for (const [v, w, d, h] of kinds) {
+    const plan = RC2.models.interiors.streetPlan(v, w, d, h);
+    const g = RC2.models.upperRooms.build(plan, 1);
+    assert.ok(g, 'plan ' + plan.kind + ' builds');
+    const names = {};
+    g.traverse(o => {
+      if (!o.userData || !o.userData.item) return;
+      const n = Array.isArray(o.userData.item) ? o.userData.item[0] : o.userData.item;
+      names[n] = (names[n] || 0) + 1;
+    });
+    const funcs = g.userData.rooms.map(r => r['function']);
+    if (funcs.includes('bedroom') || funcs.includes('child'))
+      assert.ok(names.bed >= 1, plan.kind + ' has a bed upstairs');
+    if (funcs.includes('bath')) {
+      assert.ok(names.tub >= 1, plan.kind + ' has a tub upstairs');
+      assert.ok(names.toilet >= 1 && names.vanity >= 1, plan.kind + ' has a toilet and a vanity');
+    }
+  }
+});
+
+test('the furniture stands where its anchors say, not piled at the origin', () => {
+  for (let v = 0; v < 8; v++) {
+    const g = build(makePlan(v, 12, 8, 5.6, 2), 1);
+    g.updateMatrixWorld(true);
+    const d = g.userData;
+    let checked = 0, far = 0;
+    g.traverse(o => {
+      if (!o.userData || !o.userData.item) return;
+      const name = Array.isArray(o.userData.item) ? o.userData.item[0] : o.userData.item;
+      if (name === 'curtain') return;
+      const bb = new THREE.Box3().setFromObject(o);
+      if (bb.isEmpty()) return;
+      const c = bb.getCenter(new THREE.Vector3());
+      const inside = d.rooms.some(r => c.x >= r.x0 - 0.8 && c.x <= r.x1 + 0.8 &&
+        c.z >= r.z0 - 0.8 && c.z <= r.z1 + 0.8);
+      assert.ok(inside, 'variant ' + v + ': ' + name + ' stands inside a room at ' +
+        c.x.toFixed(2) + ',' + c.z.toFixed(2));
+      if (Math.hypot(c.x, c.z) > 2.5) far++;
+      checked++;
+    });
+    assert.ok(checked > 5, 'variant ' + v + ': pieces checked');
+    assert.ok(far >= 3, 'variant ' + v + ': pieces stand out in the rooms, ' +
+      'not piled at the origin (' + far + ' of ' + checked + ' far out)');
   }
 });
 
@@ -192,11 +266,11 @@ test('doors, the stair well and the way through stay clear', () => {
       const thin = Math.min(c.x1 - c.x0, c.z1 - c.z0) <= 0.2;
       if (c.top > H - 0.1 || thin) return;   /* walls and guards */
       d.doors.forEach(door => {
-        const zone = { x0: Math.min(door.collider.x0, door.shut.x0) - 0.3,
-          x1: Math.max(door.collider.x1, door.shut.x1) + 0.3,
-          z0: Math.min(door.collider.z0, door.shut.z0) - 0.3,
-          z1: Math.max(door.collider.z1, door.shut.z1) + 0.3 };
-        assert.ok(!overlaps(c, zone), 'variant ' + v + ': furniture in a doorway');
+        /* the passage in front of the shut leaf and the standing leaf */
+        [{ b: door.shut, m: 0.35 }, { b: door.collider, m: 0.15 }].forEach(({ b, m }) => {
+          const zone = { x0: b.x0 - m, x1: b.x1 + m, z0: b.z0 - m, z1: b.z1 + m };
+          assert.ok(!overlaps(c, zone), 'variant ' + v + ': furniture in a doorway');
+        });
       });
       assert.ok(!overlaps(c, { x0: well.x0 - 0.3, x1: well.x1 + 0.3, z0: well.z0 - 0.3, z1: well.z1 + 0.3 }),
         'variant ' + v + ': furniture on the stair well');

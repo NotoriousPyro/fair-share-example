@@ -322,10 +322,14 @@
 
     /* ---- furnish each room ---- */
     var taken = [], jobs = [];
-    var doorZones = data.doors.map(function (d) {
-      var c = d.collider, s = d.shut;
-      return { x0: Math.min(c.x0, s.x0) - 0.45, x1: Math.max(c.x1, s.x1) + 0.45,
-        z0: Math.min(c.z0, s.z0) - 0.45, z1: Math.max(c.z1, s.z1) + 0.45 };
+    /* Keep the doorway passage and the standing leaf clear, but not the
+       whole swing: a small room still needs its walls for a bed. */
+    var doorZones = [];
+    data.doors.forEach(function (d) {
+      doorZones.push({ x0: d.shut.x0 - 0.35, x1: d.shut.x1 + 0.35,
+        z0: d.shut.z0 - 0.35, z1: d.shut.z1 + 0.35 });
+      doorZones.push({ x0: d.collider.x0 - 0.15, x1: d.collider.x1 + 0.15,
+        z0: d.collider.z0 - 0.15, z1: d.collider.z1 + 0.15 });
     });
     function overlaps(a, b) {
       return a.x0 < b.x1 - 0.01 && a.x1 > b.x0 + 0.01 && a.z0 < b.z1 - 0.01 && a.z1 > b.z0 + 0.01;
