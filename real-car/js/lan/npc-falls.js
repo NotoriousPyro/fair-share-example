@@ -162,7 +162,7 @@ RC.lanFalls = (function () {
       return g;
     }
     if (host()) {
-      (RC.police.footOfficers || []).forEach(function (f) {
+      (RC.police.footOfficers || []).concat(RC.arrest && RC.arrest.figure || []).forEach(function (f) {
         if (f.root) shim(officerKey(f.root), { root: f.root, down: false }, true);
       });
       (RC.police.fallenOfficers || []).forEach(function (b) {

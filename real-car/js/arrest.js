@@ -1617,6 +1617,12 @@ RC.arrest = (function () {
         /^(walk|order|grab)$/.test(run.phase);
     },
     get source() { return run ? run.source : null; },
+    /* the officer of this arrest while he is to be seen, for friends in a
+       LAN game (lan/population.js) */
+    get figure() {
+      return run && officer && officer.visible && officer.parent ?
+        { root: officer, rig: rig, gun: pistol.visible } : null;
+    },
     get approachingOfficer() { return run && run.foot && run.phase === 'walk' ? officer : null; },
     setPaused: function (paused) {
       panel.hidden = paused || !!(RC.struggleControls && RC.struggleControls.active) ||
