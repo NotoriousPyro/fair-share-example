@@ -1771,14 +1771,15 @@ RC.weapons = (function () {
       kind === 'launcher' ? 250 : 2600, (kind === 'launcher' ? 0.7 : 0.25) * loud);
   }
 
-  /* his explosion has gone off there: what was still in the air is it */
-  function ghostGone(kind, at) {
-    var best = -1, far = 12;
-    flying.forEach(function (f, i) {
-      var d = f.mesh.position.distanceTo(at);
-      if (f.ghost && HEAVY[f.kind].blast === kind && d < far) { best = i; far = d; }
-    });
-    if (best >= 0) scene.remove(flying.splice(best, 1)[0].mesh);
+  /* His explosion has gone off: his oldest of that kind still in the air
+     is it. Wherever ours has got to: a paused or slow screen lags far behind. */
+  function ghostGone(kind, seat) {
+    for (var i = 0; i < flying.length; i++) {
+      var f = flying[i];
+      if (f.ghost !== seat || HEAVY[f.kind].blast !== kind) continue;
+      scene.remove(flying.splice(i, 1)[0].mesh);
+      return;
+    }
   }
 
   /* the thrower's own figure does not stop what leaves his hand */

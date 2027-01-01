@@ -294,14 +294,14 @@ RC.lanCombat = (function () {
       var w = RC.lanMotion.player(from), at = point(d);
       if (!w || Math.hypot(at.x - w.x, at.z - w.z) > 700 || clock - (booms[from] || -1e9) < 0.5) return;
       booms[from] = clock;
-      RC.weapons.ghostGone(BOOMS[d[0]], at);
+      RC.weapons.ghostGone(BOOMS[d[0]], from);
       RC.blast.detonate(at, { kind: BOOMS[d[0]], remote: from });
       d[4] = from;
       lan.peers.forEach(function (id) { if (id !== from) lan.send('seen', d, id); });
     });
     lan.on('seen', function (d) {
       if (!guest() || d[4] === lan.id) return;
-      RC.weapons.ghostGone(BOOMS[d[0]], point(d));
+      RC.weapons.ghostGone(BOOMS[d[0]], d[4]);
       RC.blast.detonate(point(d), { kind: BOOMS[d[0]], ghost: true });
     });
     lan.on('died', fell);
