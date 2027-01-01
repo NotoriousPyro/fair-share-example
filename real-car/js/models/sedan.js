@@ -198,14 +198,14 @@
     var materials = {
       paint: standard({
         color: options.color === undefined ? 0x9e2a2b : options.color,
-        roughness: 0.32,
-        metalness: 0.28
+        roughness: 0.26,
+        metalness: 0.12
       }),
       dark: standard({ color: 0x202326, roughness: 0.72, metalness: 0.18 }),
       glass: standard({
-        color: 0x182a38,
-        roughness: 0.16,
-        metalness: 0.35,
+        color: 0x1e3242,
+        roughness: 0.1,
+        metalness: 0.3,
         side: THREE.DoubleSide,
         flatShading: true
       }),
