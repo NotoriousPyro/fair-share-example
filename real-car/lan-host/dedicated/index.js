@@ -7,7 +7,7 @@ const sessions = require('./session.js');
 const worlds = require('./world.js');
 const snapshots = require('./snapshot.js');
 
-function create({ read, name, log = () => {} }) {
+function create({ read, name, capacity, log = () => {} }) {
   const game = rules.load(read);
   const world = worlds.create(game), snapshot = snapshots.create(game);
   const session = sessions.create(world.seed, {
@@ -25,7 +25,7 @@ function create({ read, name, log = () => {} }) {
         world.actions[type](session, player, data);
       }
     }
-  }, log);
+  }, log, capacity);
 
   const timers = [
     setInterval(() => snapshot.tick(session), snapshot.PERIOD),
