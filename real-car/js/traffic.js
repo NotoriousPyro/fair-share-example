@@ -3331,7 +3331,9 @@ RC.traffic = (function () {
       flashLights(vehicles[i]);
       updateLights(vehicles[i]);
       updateBrakeLights(vehicles[i]);
+      indicate(vehicles[i]);
     }
+    if (RC.models.trafficIndicators) RC.models.trafficIndicators.sweep();
     /* every frame, so the total stays in its band while far vehicles
        are recycled (cheap when at target: three count passes) */
     maintain();
@@ -3339,9 +3341,15 @@ RC.traffic = (function () {
     syncVehicleBatches();
   }
 
+  function indicate(v) {
+    if (RC.models.trafficIndicators && !v.dead) RC.models.trafficIndicators.update(v, time);
+  }
+
   /* A guest's traffic: the cars the host names, eased to where it has
      them. Nothing here drives. */
   function mirror(rows, dt) {
+    /* the host's clock does not run here: this one times the flashing */
+    time += dt;
     var have = {}, i, v;
     for (i = vehicles.length - 1; i >= 0; i--) {
       v = vehicles[i];
@@ -3374,6 +3382,7 @@ RC.traffic = (function () {
       spinWheels(c, dt);
       flashLights(c);
       updateLights(c);
+      indicate(c);
       if (r.over && RC.vehicleRoll) c.over = RC.vehicleRoll.topple(c.mesh, r.over);
     });
     for (i = vehicles.length - 1; i >= 0; i--) {
@@ -3382,6 +3391,7 @@ RC.traffic = (function () {
         vehicles.splice(i, 1);
       }
     }
+    if (RC.models.trafficIndicators) RC.models.trafficIndicators.sweep();
     updateSiren();
     syncVehicleBatches();
   }

@@ -1334,6 +1334,6 @@ RC.models.roadCars = (function () {
   }
 
   /* the parts another body is made from (street-variants.js) */
-  return { build: build, kit: { KINDS: KINDS, saloon: saloon, finishCar: finishCar,
+  return { build: build, ART: ART, SIZE: SIZE, kit: { KINDS: KINDS, saloon: saloon, finishCar: finishCar,
     SEDAN_SKIN: SEDAN_SKIN, BOTH: BOTH } };
 })();
