@@ -69,6 +69,7 @@ RC.lanLobby = (function () {
     if (!lan.role && !busy) joining = want === 'guest';
     if (pause) pause.style.visibility = 'hidden';
     panel.style.display = 'flex';
+    if (RC.lanLocal) RC.lanLocal.retry();
     draw();
   }
 
@@ -144,7 +145,9 @@ RC.lanLobby = (function () {
   function playerName(id) { return RC.lanNames.of(id); }
 
   /* the list of the host program, in place of the swapping of codes */
-  function local() { return !!RC.lanLocal && RC.lanLocal.served && !codes; }
+  function local() {
+    return !codes && !!RC.lanLocal && ['loading', 'unavailable', 'empty', 'ready'].indexOf(RC.lanLocal.state) >= 0;
+  }
 
   function draw() {
     stop();
@@ -213,7 +216,7 @@ RC.lanLobby = (function () {
         if (RC.lanLocal && !RC.lanLocal.served) hostHelp();
       }
     } else {
-      if (RC.lanLocal && !RC.lanLocal.served) hostHelp();
+      if (RC.lanLocal && !codes) hostHelp();
       else if (RC.lanLocal) box.append(button('btn-lan-list', 'Back to the list', 'secondary', function () {
         codes = false;
         draw();
