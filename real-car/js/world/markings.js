@@ -300,6 +300,7 @@ RC.worldParts.markings = function (W) {
         if (maxAniso > 1) m.map.anisotropy = maxAniso;
       }
       m.color = new THREE.Color(css);
+      if (key === 'road' && m.map && RC.asphaltWear) RC.asphaltWear.apply(m);
       mats[key] = m;
       return m;
     }
