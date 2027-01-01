@@ -437,6 +437,8 @@ RC.traffic = (function () {
     /* the ram knock's little turn, eased by car.js on the public
        v.knockYaw field (0 when no knock is active) */
     v.mesh.rotation.y = Math.atan2(-f.x, -f.z) + (v.knockYaw || 0) - (v.steerYaw || 0);
+    /* ride the surface under the wheels, not the flat y=0 plane */
+    if (RC.trafficGround) RC.trafficGround.apply(v);
     return s;
   }
 
@@ -497,6 +499,7 @@ RC.traffic = (function () {
       rotY = t.h0 + dh * (u / t.blendU);
     }
     v.mesh.rotation.y = rotY + (v.knockYaw || 0) - (v.steerYaw || 0);
+    if (RC.trafficGround) RC.trafficGround.apply(v);
     return { x: x, z: z };
   }
 
@@ -664,27 +667,16 @@ RC.traffic = (function () {
     return true;
   }
 
-  /* Cache the wheel centres in vehicle space on the first kerb approach.
-     Both vehicle builders list front left/right then rear left/right.
-     Packed trucks without separate wheels use their footprint instead. */
-  function wheelContacts(mesh) {
-    var wheels = mesh.userData.wheels || [];
-    var size = mesh.userData.size || { x: 1.9, z: 4.4 };
-    var contacts = [];
-    for (var i = 0; i < 4; i++) {
-      var node = wheels[i];
-      var p = node ? mesh.worldToLocal(node.getWorldPosition(new THREE.Vector3())) :
-        new THREE.Vector3((i % 2 ? 1 : -1) * size.x * 0.4, 0, (i < 2 ? -1 : 1) * size.z * 0.3);
-      contacts.push({ x: p.x, z: p.z, node: node, rest: node && node.position.y });
-    }
-    return contacts;
-  }
-
-  /* Only sample once per frame, after steering and movement settle.
-     Normal lanes are well inside the kerb. Avoid casting rays there. */
+  /* Pose every car on the surface under its wheels (crests, dips,
+     camber, town slopes), not on the flat y=0 plane; near a kerb or on
+     a slope the full ground query may lift single wheels higher. The
+     shared module caches the wheel contacts and the last pose, so this
+     costs no new height queries when placeVehicle already posed the
+     car this frame. */
   function rideKerb(v) {
-    var mesh = v.mesh;
-    var cls = v.directPursuit && v.directRoadClass ? v.directRoadClass : v.edge.class;
+    if (!RC.trafficGround || !v.mesh) return;
+    var cls = v.directPursuit && v.directRoadClass ? v.directRoadClass :
+      (v.edge ? v.edge.class : 'street');
     var halfWidth = widthOf(cls) / 2;
     var near = v.skid ? true : v.directPursuit ?
       (typeof v.directRoadDist === 'number' &&
@@ -699,42 +691,11 @@ RC.traffic = (function () {
       var reach = Math.min(scene.fog.far, 420);
       near = dx * dx + dz * dz < reach * reach;
     }
-    if (!near && !v.onKerb) return;
-    if (!RC.car || !RC.car.groundHeight) return;
-    if (!v.contacts) {
-      v.contacts = wheelContacts(mesh);
-      v.shadow = mesh.getObjectByName('contact-shadow');
-    }
-    var w = v.contacts;
-    var yaw = mesh.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw);
-    for (var i = 0; i < w.length; i++) {
-      var p = w[i];
-      p.h = near ? RC.car.groundHeight(v.x + c * p.x + s * p.z, v.z - s * p.x + c * p.z) : 0;
-    }
-    var front = (w[0].h + w[1].h) / 2, rear = (w[2].h + w[3].h) / 2;
-    var left = (w[0].h + w[2].h) / 2, right = (w[1].h + w[3].h) / 2;
-    var height = (front + rear) / 2;
-    if (!height && !v.onKerb) return;
-    v.onKerb = height !== 0;
-    var roll = Math.atan2(right - left, w[1].x - w[0].x);
-    var pitch = Math.atan2(front - rear, w[2].z - w[0].z);
-    mesh.position.y = height;
-    mesh.rotation.set(pitch, yaw, roll, 'YXZ');
-    /* Take up any remaining travel at the wheel, e.g. one tyre on a
-       junction corner. Cancel the body's lean on the flat shadow. */
-    var damage = mesh.userData.wheelDamage;
-    var effects = damage && damage.effects;
-    for (var j = 0; j < w.length; j++) {
-      var wheel = w[j], hurt = damage && damage.wheels[j];
-      if (!wheel.node) continue;
-      var rest = wheel.rest;
-      if (hurt && hurt.node === wheel.node) rest = RC.models.wheelDamage.wheelHeight(hurt, effects);
-      wheel.node.position.y = rest + wheel.h - height - roll * wheel.x + pitch * wheel.z;
-    }
-    if (v.shadow) {
-      v.shadow.position.y = Math.min(w[0].h, w[1].h, w[2].h, w[3].h) - height + 0.04;
-      v.shadow.rotation.set(-Math.PI / 2 - pitch, 0, -roll, 'ZXY');
-    }
+    /* only near a kerb is the expensive full query (kerbs, ramps,
+       debris) worth casting; everywhere else the shared profile poses
+       the car, which placeVehicle already did this frame */
+    var lift = near && RC.car && RC.car.groundHeight ? RC.car.groundHeight : null;
+    RC.trafficGround.apply(v, lift);
   }
 
   function lightFor(v, endNode, f) {
@@ -3372,6 +3333,9 @@ RC.traffic = (function () {
       c.fx = -Math.sin(c.h); c.fz = -Math.cos(c.h);
       c.mesh.position.set(c.x, 0, c.z);
       c.mesh.rotation.y = c.h;
+      /* the profile is deterministic: the guest computes the same
+         surface pose from the same x, z and heading */
+      if (RC.trafficGround) RC.trafficGround.apply(c);
       c.mesh.userData.sirenActive = r.siren;
       spinWheels(c, dt);
       flashLights(c);

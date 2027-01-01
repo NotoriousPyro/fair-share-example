@@ -21,17 +21,7 @@ window.RC = window.RC || {};
 RC.flight = (function () {
   'use strict';
 
-  var G = 9.81, CEILING = 160;
-  /* How a fixed wing flies: thrust and drag, the speeds it lifts off and
-     stalls at, wheel brakes, bank and roll rate, how tightly a bank turns
-     it, the steepest climb and descent, and the sink a landing bears. */
-  var PROP = { steer: 9, curve: 1, thrust: 7, drag: 0.0016, top: 58, rotate: 27, stall: 22, brake: 6, airbrake: 0,
-    bank: 0.6, roll: 1.1, turn: 1, climb: 0.24, sink: -0.11, flare: -0.11, pitch: 0.3, hard: -4.5,
-    ceiling: CEILING, easy: 35, homeBank: 0.75, ahead: 0, grace: 10 };
-  var JET = { steer: 18, curve: 1.6, thrust: 15, drag: 0.0021, top: 84, rotate: 34, stall: 29, brake: 14, airbrake: 4,
-    bank: 1.15, roll: 2.6, turn: 1.4, climb: 0.42, sink: -0.17, flare: -0.07, pitch: 0.6, hard: -6,
-    ceiling: 230, easy: 48, homeBank: 1.15, ahead: 1.5, grace: 4 };
-  function wing(c) { return c.mesh.userData && c.mesh.userData.jet ? JET : PROP; }
+  var G = 9.81;
   /* The flight area, in m from the middle of the map either way. The hills
      stand at 585 and the ground ends at 1200: past AREA the pilot has GRACE
      seconds to turn back, then (or past FAR at once) is turned back until
@@ -41,6 +31,7 @@ RC.flight = (function () {
   var list = [], flying = null, ready = false, sky = [], skyTime = 0;
   var ui = null, wrecked = null, view = 'chase', camAt = null, lastPrompt = null;
 
+  function wing(c) { return RC.flightDynamics.wing(c); }
   function v3(x, y, z) { return new THREE.Vector3(x || 0, y || 0, z || 0); }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function toward(v, want, step) { return v < want ? Math.min(want, v + step) : Math.max(want, v - step); }
@@ -70,7 +61,7 @@ RC.flight = (function () {
     c.mesh.rotation.set(0, c.homeYaw, 0);
     c.mesh.visible = true;
     c.yaw = c.homeYaw;
-    c.speed = c.climb = c.power = c.pitch = c.roll = c.spin = 0;
+    c.speed = c.climb = c.power = c.pitch = c.roll = c.spin = c.keyTurn = 0;
     c.grounded = true;
     c.seen = null;
     c.lean = c.nod = c.yawRate = c.driftX = c.driftZ = 0;
@@ -144,13 +135,16 @@ RC.flight = (function () {
 
   /* ---- keys and touch ---- */
 
+  /* What the pilot holds. Throttle and yaw have bindings of their own;
+     keys and buttons are all or nothing, the stick is as far as it is pushed. */
   function held() {
     var k = RC.core.input.keys, map = RC.data.inputMap.keys, t = RC.core.input.touch;
-    function any(codes) { return codes.some(function (c) { return k[c]; }); }
+    function any(codes) { return (codes || []).some(function (c) { return k[c]; }); }
     return {
-      more: any(map.accelerate) || !!touch.more, less: any(map.brake) || !!touch.less,
-      turn: (any(map.steerRight) || touch.right ? 1 : 0) - (any(map.steerLeft) || touch.left ? 1 : 0) +
-        (t && t.stick ? t.stick.x : 0),
+      more: any(map.throttleUp) || !!touch.more, less: any(map.throttleDown) || !!touch.less,
+      keys: (any(map.steerRight) || touch.right ? 1 : 0) - (any(map.steerLeft) || touch.left ? 1 : 0),
+      stick: t && t.stick ? t.stick.x : 0,
+      yaw: (any(map.yawRight) ? 1 : 0) - (any(map.yawLeft) ? 1 : 0),
       up: !!(k.Space || touch.up), down: !!(k.ShiftLeft || k.ShiftRight || touch.down)
     };
   }
@@ -264,7 +258,7 @@ RC.flight = (function () {
     flying = camAt = null;
     c.away = 0;
     c.guided = false;
-    c.power = c.speed = c.climb = 0;
+    c.power = c.speed = c.climb = c.keyTurn = 0;
     animate(c, 0);
     ui.panel.hidden = true;
     document.body.classList.remove('flying');
@@ -356,6 +350,7 @@ RC.flight = (function () {
     /* an aeroplane slows for a tighter turn, but never towards a stall */
     var plane = c.kind === 'plane';
     return {
+      keys: 0, stick: clamp(-home * 2, -1, 1), yaw: 0,
       turn: clamp(-home * 2, -1, 1),
       more: plane ? c.speed < w.easy - 2 : Math.abs(home) < 1.2,
       less: plane ? c.speed > w.easy + 2 : false,
@@ -372,60 +367,12 @@ RC.flight = (function () {
 
   /* ---- flight ---- */
 
+  /* The controls act (js/flight-dynamics.js, js/helicopter-controls.js), then
+     it moves and meets what is there. */
   function fly(c, dt) {
-    var p = c.mesh.position, k = edge(c, held(), dt), turn = clamp(k.turn, -1, 1);
-    var floor = ground(p), vy = 0;
-    if (c.kind === 'plane') {
-      var w = wing(c);
-      c.power = clamp(c.power + ((k.more ? 1 : 0) - (k.less ? 1 : 0)) * 0.7 * dt, 0, 1);
-      var closed = k.less && c.power === 0;
-      var drag = w.drag * c.speed * c.speed +
-        (c.grounded ? 0.5 + (closed ? w.brake : 0) : closed ? w.airbrake : 0);
-      c.speed = clamp(c.speed + (Math.pow(c.power, w.curve) * w.thrust - drag - (c.grounded ? 0 : G * Math.sin(c.pitch))) * dt, 0, w.top);
-      if (c.grounded) {
-        c.roll = 0;
-        c.yaw -= turn * Math.min(c.speed, w.steer) / 12 * dt;
-        /* the nose comes up only once there is air enough under the wings */
-        c.pitch = toward(c.pitch, k.up && c.speed > w.rotate - 3 ? 0.17 : 0, 0.25 * dt);
-        if (c.speed > w.rotate && c.pitch > 0.08) c.grounded = false;
-      } else {
-        c.roll = toward(c.roll, -turn * (c.guided ? w.homeBank : w.bank), w.roll * dt);
-        c.yaw += G * Math.tan(c.roll) * w.turn / Math.max(c.speed, 18) * dt;
-        /* a descent it can land from; near the ground a jet flares itself */
-        var want = k.up ? w.climb : k.down ? (p.y - floor < 14 ? w.flare : w.sink) : 0;
-        if (p.y > w.ceiling) want = Math.min(want, 0);
-        var lack = Math.max(0, w.stall - c.speed);
-        if (lack) want = -0.35;              /* stalled: the nose drops */
-        c.pitch = toward(c.pitch, want, (lack ? 0.6 : w.pitch) * dt);
-        vy = c.speed * Math.sin(c.pitch) - lack * 0.9;
-      }
-    } else {
-      c.power = 1;
-      var previousClimb = c.climb, damage = c.mesh.userData.rotorDamage;
-      var up = c.spin > 0.9 && (!damage || damage.lift > 0.75);
-      if (damage) hurt(c, damage, dt);
-      var failed = damage && damage.failed;
-      c.climb = toward(c.climb, up && k.up && p.y < CEILING ? 6 * (damage ? damage.lift : 1) : k.down ? -3.5 : up ? 0 : -2, 7 * dt);
-      if (c.grounded && c.climb > 0.5) c.grounded = false;
-      if (c.grounded) {
-        c.climb = Math.max(0, c.climb);
-        c.speed = c.pitch = c.roll = 0;
-      } else if (failed) {
-        /* no control left: it keeps its way, rolls over and drops */
-        c.climb = Math.max(-32, previousClimb - G * dt);
-        c.pitch = toward(c.pitch, -0.55, 0.5 * dt);
-        c.roll = toward(c.roll, c.lean > 0 ? 1.2 : -1.2, 0.8 * dt);
-        vy = c.climb;
-      } else {
-        var go = k.more ? 30 : k.less ? -8 : 0;
-        c.speed = toward(c.speed, go, (go ? 6 : 8) * dt);
-        c.yaw -= turn * 0.9 * dt;
-        c.pitch = toward(c.pitch, (k.more ? -0.16 : k.less ? 0.13 : 0) + c.nod, 0.3 * dt);
-        c.roll = toward(c.roll, c.lean - turn * 0.18 * Math.min(1, Math.abs(c.speed) / 12), 0.5 * dt);
-        vy = c.climb;
-      }
-    }
-    c.climb = c.kind === 'plane' ? vy : c.climb;
+    var p = c.mesh.position, k = edge(c, held(), dt), floor = ground(p);
+    var vy = c.kind === 'plane' ? RC.flightDynamics.fly(c, k, dt, floor) :
+      RC.helicopterControls.fly(c, k, dt, hurt);
     var flat = c.speed * (c.kind === 'plane' ? Math.cos(c.pitch) : 1);
     p.x += -Math.sin(c.yaw) * flat * dt;
     p.z += -Math.cos(c.yaw) * flat * dt;
