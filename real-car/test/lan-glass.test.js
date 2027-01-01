@@ -60,3 +60,22 @@ test('vehicleGlass.apply turns a body material see-through on the pane areas', (
   p.onBeforeCompile(sh2);
   assert.match(sh2.fragmentShader, /gl_FragColor\.a \*= mix\(1\.0, 0\.45, glass\)/);
 });
+
+function cabin(doorsVisible, exteriorVisible = true, rootVisible = true) {
+  const source = fs.readFileSync(__dirname + '/../js/car.js', 'utf8');
+  const expression = source.match(/exposedCabin: (function \(\) \{[\s\S]*?\n    \})/)[1];
+  const panels = { doorLeft: { pivot: { visible: doorsVisible } },
+    doorRight: { pivot: { visible: doorsVisible } } };
+  const exterior = { visible: exteriorVisible }, root = { visible: rootVisible };
+  const read = vm.runInNewContext('(' + expression + ')', { panels, exterior, root });
+  return { value: read(), exterior };
+}
+
+test('closed glass shows the real driver without a cockpit duplicate', () => {
+  const closed = cabin(true);
+  assert.strictEqual(closed.value, closed.exterior, 'the occupied cabin is exposed through closed glass');
+  const open = cabin(false);
+  assert.strictEqual(open.value, open.exterior, 'a missing door still exposes the same seat');
+  assert.strictEqual(cabin(true, false).value, null, 'cockpit view keeps only its own driver');
+  assert.strictEqual(cabin(true, true, false).value, null, 'a hidden car has no driver');
+});
