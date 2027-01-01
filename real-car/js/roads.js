@@ -11,8 +11,8 @@
  *   road class (map road-class table; the classes are built from the
  *   3.5 m lane width): street 12, arterial 16, country 8, highway 17,
  *   ramp 6;
- * - ramp edges drawn as smooth curves, not straight segments (map
- *   road-class spec: "draw a smooth curve, radius >= 40 m, from the
+ * - ramp edges drawn as smooth curves, not straight segments (the
+ *   road-class rule: "draw a smooth curve, radius >= 40 m, from the
  *   highway edge lane to the country road end through the ramp mid
  *   node"): each loop uses two 40 m bends and straight approaches
  *   tangent to the right-hand lanes. The mid node identifies the
@@ -25,7 +25,7 @@
  *   straight ribbon at y = 0.02;
  * - one square intersection patch per junction node (nodes where roads
  *   actually cross or turn), side = the widest incident road width —
- *   the box between centerlines per the map road-class spec ("the
+ *   the box between centerlines per the road-class rule ("the
  *   crossing roads' surfaces overlap in the box between centerlines")
  *   — centered on the node, top at y = 0.025 just above the ribbons
  *   so joints join cleanly without z-fighting. No overshoot multipliers:
@@ -491,7 +491,7 @@ RC.roads = (function () {
     }
 
     function patchSide(id) {
-      /* the box between centerlines (map road-class spec): the widest
+      /* the box between centerlines (road-class rule): the widest
          incident road width, centered on the node — the patch edge
          aligns with the widest road's edges, zero bulge onto grass */
       return nodeWidth[id] || WIDTHS.street;

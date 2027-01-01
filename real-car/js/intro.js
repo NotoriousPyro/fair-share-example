@@ -1,7 +1,7 @@
 /* Real Car — js/intro.js: the intro sequence player (cards 1-4).
  *
  * RC.intro = { start(), stop(), update(dt) } — exact signature the app
- * state machine hooks at the join (app.js New-game -> start() when the
+ * state machine hooks (app.js New-game -> start() when the
  * intro has not been seen; app update loop -> update(dt) while in the
  * intro state; stop() if the intro is aborted).
  *
@@ -67,7 +67,7 @@
  *
  * Conventions: classic script, self-registers on window.RC, THREE and
  * DOM touched only inside function bodies, file:// safe, no external
- * assets. The join adds its <script> tag and the app.js hook.
+ * assets. index.html loads it and app.js drives it.
  */
 (function () {
   'use strict';

@@ -11,7 +11,7 @@
  * star on 'parkedCar' and defers positions here; the world integration
  * places the cars from this list.
  *
- * Conventions (plan addenda 4/6): classic script, self-registers via
+ * Conventions: classic script, self-registers via
  * window.RC = window.RC || {}; RC.data = RC.data || {}; pure data,
  * no THREE, no DOM. Units meters; +Y up; north = -Z; east = +X.
  * Vehicles face -Z at rotationY 0.

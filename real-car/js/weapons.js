@@ -8,7 +8,7 @@
  * RC.camera.camera, the scene from RC.core.scene, the road-view canvas
  * from RC.core.renderer.domElement — all overridable through
  * equip({ camera, scene, canvas }). Call equip() after the core module
- * has initialized; the join calls it when the player takes the pistol
+ * has initialized; app.js calls it when the player takes the pistol
  * and adds update(dt) to the frame loop.
  *
  * Firing: fire() raycasts from the camera — through the screen center

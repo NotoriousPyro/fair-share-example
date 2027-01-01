@@ -8,8 +8,7 @@
  * their factories, so the world (which looks factories up by name when
  * it builds) gets the detailed version of every civic building.
  *
- * Coverage (category boundaries agreed with the residential and
- * commercial detail owners on the board): hospital, clinic, station,
+ * Coverage: hospital, clinic, station,
  * airport hangar, airport terminal, control tower, army bunker.
  * Houses, homes and farm buildings belong to residential-detail.js;
  * shops, offices, garages, the dealership, the bank and warehouses to

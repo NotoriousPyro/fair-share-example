@@ -529,7 +529,7 @@ RC.app = (function () {
     RC.car.reset(pose.pos, pose.heading);
     if (RC.dealership && RC.dealership.clearStart) RC.dealership.clearStart();
     if (RC.player && typeof RC.player.init === 'function') RC.player.init();
-    /* the join arms the pistol each round (equip is idempotent; ammo
+    /* arm the pistol each round (equip is idempotent; ammo
        persists across rounds per weapons.js) */
     if (RC.weapons && typeof RC.weapons.equip === 'function') RC.weapons.equip();
     RC.traffic.reset();

@@ -1511,7 +1511,7 @@ RC.hud = (function () {
 
   /* Ammo readout: live mag/reserve from the weapons module's documented
      interface, only while a weapon is equipped. Hidden when the module
-     is not loaded (the join wires it) — no stand-in numbers. */
+     is not loaded (app.js wires it) — no stand-in numbers. */
   function updateAmmo() {
     if (!ammoEl) return;
     var w = RC.weapons;
