@@ -9,7 +9,9 @@
  *   update(dt, scene), list() -> [{ id, key, x, y, z }] }
  * register adds other things to the picker (vehicles, cases): model() is
  * what lies there, room() whether he can carry it now, take() hands it
- * over. */
+ * over. A spec may instead carry spawn(pos, heading), which places the
+ * item itself, outside this module's list — for things like the warhead
+ * case that have their own module, pickup prompt and LAN channel. */
 window.RC = window.RC || {};
 RC.hostSpawn = (function () {
   'use strict';
@@ -194,6 +196,15 @@ RC.hostSpawn = (function () {
     if (!registry[key]) return no('No such thing.');
     if (!RC.player.state.pos || RC.player.down) return no('Not while he is down.');
     if (RC.flight && RC.flight.active()) return no('Get out of the aircraft first.');
+    /* a spec with its own spawn places it itself, outside this list:
+       the warhead case lives in warhead.js's cases with that module's
+       own pickup prompt, arming and LAN sync, not in the things here */
+    if (registry[key].spawn) {
+      var me = RC.player.state;
+      return registry[key].spawn(me.pos, me.heading)
+        ? { ok: true, reason: null }
+        : no('Could not put it down.');
+    }
     if (things.length >= MOST) return no('Too much lying about. Pick some up first.');
     var at = place();
     if (!at) return no('No room in front of you. Turn or step back.');
