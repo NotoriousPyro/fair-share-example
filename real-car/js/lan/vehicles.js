@@ -130,9 +130,17 @@ RC.lanVehicles = (function () {
       mesh.rotation.y = r[5] / 1000;
       RC.core.scene.add(mesh);
       RC.car.addDynamicStatic(mesh);
-      c = cars[driver] = { mesh: mesh, at: now, speed: 0, row: r };
+      c = cars[driver] = { mesh: mesh, at: now, speed: 0, row: r, from: { x: x, z: z, at: now } };
     } else {
-      c.speed = Math.hypot(x - c.row[2] / 100, z - c.row[4] / 100) / Math.max(0.05, (now - c.at) / 1000);
+      /* over a stretch of time: words that arrive bunched up would
+         otherwise make a fast car look slow */
+      var span = (now - c.from.at) / 1000;
+      if (span >= 0.15) {
+        c.vx = (x - c.from.x) / span;
+        c.vz = (z - c.from.z) / span;
+        c.from = { x: x, z: z, at: now };
+        c.speed = Math.hypot(c.vx, c.vz);
+      }
       c.at = now;
       c.row = r;
     }
@@ -465,6 +473,14 @@ RC.lanVehicles = (function () {
   /* the drawn cars, for their emergency lamps' light (emergency-lighting.js) */
   function meshes(fn) { for (var id in cars) fn(cars[id].mesh); }
 
+  /* the friends' cars on the move, for who stands in their way (player.js) */
+  function moving(fn) {
+    for (var id in cars) {
+      var c = cars[id];
+      if (c.row[6] && c.speed) fn(c.mesh, { skid: { vx: c.vx, vz: c.vz } });
+    }
+  }
+
   /* whose car that seat rides in, or null */
   function carOf(id) { var r = seatOf(id); return r ? r[1] : null; }
 
@@ -563,7 +579,7 @@ RC.lanVehicles = (function () {
   }
 
   return { init: init, update: update, park: park, reach: reach, leave: leave,
-    occupied: occupied, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
+    occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
     bikes: bikes, forget: drop,
     get riding() { return riding; },
     /* what the dials and the map show a passenger */

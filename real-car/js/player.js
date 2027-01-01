@@ -385,6 +385,9 @@ RC.player = (function () {
         lie ? lie.half : size ? size.x / 2 : 0.9, size ? size.z / 2 : 2.25, car);
     }
     function fleet(v) { vehicle(v.mesh, v); }
+    /* A friend's car on the move first: the index below holds it as a
+       plain solid, which would only nudge him aside. */
+    if (RC.lanVehicles && RC.lan && RC.lan.id) RC.lanVehicles.moving(vehicle);
     /* The physics index includes parked cars and the mission ambulance.
        Cruisers on patrol travel with traffic, roadblocks do not. */
     RC.car.solidsNear(pos.x, pos.z, BODY_RADIUS).forEach(function (o) {
