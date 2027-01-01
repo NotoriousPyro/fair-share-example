@@ -219,20 +219,34 @@ RC.models.neighbourhoodHouses = (function () {
     var x0 = W / 2 + 0.2, wide = Math.min(3.0, (lot.drive.x1 - lot.drive.x0) - 0.4);
     if (wide < 2.4) return;
     var z0 = -D / 2, deep = Math.min(5.0, D + 1.5), H = 2.55;
-    var wall = K2.mat(obj.userData.wallColour || '#c8bca1', 0.85);
-    var roof = K2.mat(obj.userData.roofColour || '#4b5054', 0.88);
-    var trim = K2.mat(obj.userData.trimColour || '#f5ebd3', 0.72);
+    var wall = obj.userData.wallColour || '#c8bca1';
+    var roof = obj.userData.roofColour || '#4b5054';
+    var trim = obj.userData.trimColour || '#f5ebd3';
     var g = new THREE.Group();
     var cx = x0 + wide / 2, cz = z0 + deep / 2;
-    g.add(K2.box(wide, H, deep, wall, cx, 0, cz));
-    g.add(K2.box(wide + 0.24, 0.14, deep + 0.24, roof, cx, H + 0.07, cz));
-    g.add(K2.box(wide + 0.1, 0.1, 0.12, trim, cx, H - 0.06, z0 + deep + 0.05));
-    /* the door, up the drive towards the street, ribbed like a real one */
-    var doorMat = K2.mat('#d8d4c8', 0.6);
-    g.add(K2.box(wide - 0.5, H - 0.35, 0.08, doorMat, cx, 0.1, z0 + deep + 0.02));
-    for (var i = 1; i < 5; i++) {
-      g.add(K2.box(wide - 0.56, 0.05, 0.03, trim, cx, 0.1 + i * (H - 0.5) / 5, z0 + deep + 0.07));
+    var spec = RC.models.outbuildings.spec('garage', cx, cz, 0, wide, deep, { door: '#d8d4c8', trim: trim });
+    var plan = spec.plan;
+    /* the house's side, which still stops him while the garage is looked after */
+    spec.jambs = [{ x0: -wide / 2 - 0.6, x1: -wide / 2 - 0.2, z0: -deep / 2, z1: D / 2 - cz }];
+    RC.models.outbuildings.walls(plan, wall, trim, roof).forEach(function (b) {
+      g.add(K2.box(b[1], b[2], b[3], K2.mat(b[0], 0.85), cx + b[4], b[5], cz + b[6]));
+    });
+    /* the big doors stay shut, ribbed, with the window let into them; he
+       goes in by the leaf beside them */
+    var from = plan.front.x + 0.6, to = wide / 2 - 0.08, o = plan.window;
+    var door = K2.mat('#d8d4c8', 0.6), dark = K2.mat('#8f8b81', 0.7), face = z0 + deep + 0.008;
+    function panel(x0, x1, y0, y1, material, out) {
+      if (x1 - x0 > 0.01) g.add(K2.box(x1 - x0, y1 - y0, 0.016, material, cx + (x0 + x1) / 2, y0, face + (out || 0)));
     }
+    panel(from, to, 0.04, o.y0 - 0.05, door);
+    panel(from, to, o.y1 + 0.05, 2.14, door);
+    panel(from, o.x0 - 0.05, o.y0 - 0.05, o.y1 + 0.05, door);
+    panel(o.x1 + 0.05, to, o.y0 - 0.05, o.y1 + 0.05, door);
+    [0.3, 0.57, 0.84, 1.9].forEach(function (y) { panel(from + 0.05, to - 0.05, y, y + 0.025, dark, 0.012); });
+    panel(from, to, 2.14, 2.19, dark, 0.012);
+    [from, to - 0.04].forEach(function (x) { panel(x, x + 0.04, 0.04, 2.14, dark, 0.012); });
+    panel((from + to) / 2 - 0.08, (from + to) / 2 + 0.08, 0.95, 0.99, dark, 0.03);
+    obj.userData.outbuilding = spec;
     obj.add(merge(g));
     var o = obj.userData.overhang || (obj.userData.overhang = {});
     o.garage = wide;

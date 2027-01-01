@@ -29,6 +29,7 @@ function world() {
   const ctx = { window, RC, THREE, document, performance, console,
     Image: function () { return {}; }, requestAnimationFrame: () => 0 };
   vm.runInNewContext(read('models/buildings.js'), ctx);
+  vm.runInNewContext(read('models/outbuilding-rooms.js'), ctx);
   vm.runInNewContext(read('models/neighbourhood-houses.js'), ctx);
   return RC;
 }
