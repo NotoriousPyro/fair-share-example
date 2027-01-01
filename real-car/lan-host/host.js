@@ -75,7 +75,7 @@ function main(read) {
     city = dedicated.create({ read, name: opts.name, log: line => console.log(line) });
     const { capacity } = city.info();
     console.log('\nDedicated city "' + opts.name + '" is running: 0 of ' + capacity + ' players.');
-    console.log('Open the address above, then: Join a friend > Join the city.\n');
+    console.log('Open the address above, then: Multiplayer > LAN > Join the city.\n');
   };
   const server = web.create({ read, hosts, neighbours: () => names ? names.others() : [], city: () => city });
   server.on('error', error => {
@@ -87,7 +87,7 @@ function main(read) {
     console.log('    http://' + address + ':' + port + '/\n');
     found.filter(a => a.address !== address).forEach(a =>
       console.log('(This computer also has ' + a.address + ' on ' + a.name + ': start with --address ' + a.address + ' to use it.)'));
-    console.log('Then: Join a friend, or Pause > Play with friends. Keep this window open; Ctrl+C stops.\n');
+    console.log('Then: Multiplayer > LAN, or Pause > Multiplayer > LAN. Keep this window open; Ctrl+C stops.\n');
     if (opts.dedicated) run();
     else if (process.stdin.isTTY) {
       console.log('Dedicated server: type d and press Enter to run a city in this window.\n');
