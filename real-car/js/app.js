@@ -633,6 +633,7 @@ RC.app = (function () {
       if (state === 'dead') return;
       RC.airPursuit.update(dt);
       RC.traffic.update(dt);
+      if (RC.aircraftContact) RC.aircraftContact.settle(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
@@ -679,6 +680,7 @@ RC.app = (function () {
       if (RC.arrest.unpose) RC.arrest.unpose();
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
+      if (RC.aircraftContact) RC.aircraftContact.settle(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);

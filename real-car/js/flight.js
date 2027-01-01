@@ -307,9 +307,11 @@ RC.flight = (function () {
     /* without the tail rotor nothing holds the body against the engine */
     c.yawRate = toward(c.yawRate, (1 - d.yaw) * c.spin * 2.5, 1.2 * dt);
     c.yaw += c.yawRate * dt;
-    /* the lift leans with the airframe and drags it that way */
-    c.driftX = (c.driftX - G * c.lean * Math.cos(c.yaw) * dt) * Math.exp(-0.35 * dt);
-    c.driftZ = (c.driftZ + G * c.lean * Math.sin(c.yaw) * dt) * Math.exp(-0.35 * dt);
+    /* the lift leans with the airframe and drags it that way; the air takes
+       the speed off again, but not off skids that stand on a car */
+    var air = c.seated ? 1 : Math.exp(-0.35 * dt);
+    c.driftX = (c.driftX - G * c.lean * Math.cos(c.yaw) * dt) * air;
+    c.driftZ = (c.driftZ + G * c.lean * Math.sin(c.yaw) * dt) * air;
   }
 
   /* ---- the edge of the map ---- */
@@ -413,6 +415,9 @@ RC.flight = (function () {
     p.y += vy * dt;
     p.x += c.driftX * dt;
     p.z += c.driftZ * dt;
+    /* on, or against, a car (js/aircraft-contact.js) */
+    var on = RC.aircraftContact && RC.aircraftContact.press(c, k, dt);
+    if (on && on.crash) return crash(c);
     floor = ground(p);
     if (c.grounded) p.y = floor;
     else if (p.y <= floor && vy >= 0) p.y = floor;       /* just lifting off */
@@ -448,6 +453,8 @@ RC.flight = (function () {
       return solids.some(function (s) {
         if (s.aircraft && (s.aircraft === c.mesh || at.y < s.minY || at.y > s.maxY)) return false;
         if (tip && RC.rotorStrike.handles(s.obj)) return false;
+        /* cars give way (js/aircraft-contact.js); the blades still strike them */
+        if (!tip && c.kind === 'heli' && s.obj && s.obj.userData && s.obj.userData.wheels) return false;
         var size = s.obj && s.obj.userData && s.obj.userData.size;
         var top = size && size.height ? size.height : s.obj ? 4 : 0;
         if (!s.aircraft && at.y - ground(at) > top) return false;
@@ -638,7 +645,9 @@ RC.flight = (function () {
 
   function readout(c) {
     var p = c.mesh.position;
-    var text = Math.round(Math.abs(c.speed) * 3.6) + ' km/h \u00b7 height ' +
+    /* standing on a car he goes as fast as it carries him */
+    var pace = c.seated ? Math.hypot(Math.sin(c.yaw) * c.speed - c.driftX, Math.cos(c.yaw) * c.speed - c.driftZ) : Math.abs(c.speed);
+    var text = Math.round(pace * 3.6) + ' km/h \u00b7 height ' +
       Math.round(Math.max(0, p.y - ground(p))) + ' m \u00b7 ' +
       (c.climb >= 0 ? '+' : '') + c.climb.toFixed(1) + ' m/s' +
       (c.kind === 'plane' ? ' \u00b7 power ' + Math.round(c.power * 100) + '%' : '');

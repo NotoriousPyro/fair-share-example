@@ -902,6 +902,8 @@ RC.car = (function () {
       }
     });
     if (RC.aircraftHulls) RC.aircraftHulls.meshes.forEach(function (mesh) {
+      /* a flown helicopter gives way: js/aircraft-contact.js */
+      if (RC.aircraftContact && RC.aircraftContact.live(mesh)) return;
       if (!mesh.parent || !mesh.visible || Math.abs(mesh.position.x - x0) > reach + 9 ||
           Math.abs(mesh.position.z - z0) > reach + 9) return;
       var ground = groundHeight(x0, z0);
@@ -1013,6 +1015,58 @@ RC.car = (function () {
       r = record(o.obj, o.x, o.z, Math.atan2(o.sin, o.cos));
       r.parked = true;
       roster.push(r);
+    }
+  }
+
+  /* ---- for js/aircraft-contact.js ---- */
+
+  function contactVehicle(mesh, x, z, heading, vx, vz, yawRate) {
+    var size = mesh.userData && mesh.userData.size || (mesh === root && sedanSize) ||
+      { x: 1.9, z: 4.4, height: 1.5 };
+    return { mesh: mesh, x: x, y: groundHeight(x, z), z: z, heading: heading, vx: vx, vz: vz,
+      yawRate: yawRate || 0, hx: size.x / 2, hz: size.z / 2, height: size.height || 1.5,
+      mass: RC.vehicleImpact.massOf(mesh === root ? { name: 'sedan', userData: { size: size } } : mesh) };
+  }
+
+  /* everybody who can be touched now, the car he drives first */
+  function contactVehicles() {
+    var list = [];
+    if (isDriving()) {
+      var sin = Math.sin(state.heading), cos = Math.cos(state.heading);
+      var me = contactVehicle(drivenRoot(), state.pos.x, state.pos.z, state.heading,
+        -sin * state.speed + cos * latVel, -cos * state.speed - sin * latVel, turning);
+      me.own = true;
+      list.push(me);
+    }
+    roster.forEach(function (v) {
+      if (v.dead && !v.wreck) return;
+      var b = vehicleBody(v), one = contactVehicle(v.mesh, v.x, v.z, b.heading, b.vx, b.vz, b.yawRate);
+      one.of = v;
+      list.push(one);
+    });
+    return list;
+  }
+
+  /* a change of speed from outside: a hard one makes it skid, a gentle one
+     only slows it or drags it aside */
+  function contactPush(car, dvx, dvz) {
+    car.vx += dvx;
+    car.vz += dvz;
+    if (car.own) {
+      var sin = Math.sin(state.heading), cos = Math.cos(state.heading);
+      state.speed += -sin * dvx - cos * dvz;
+      latVel += cos * dvx - sin * dvz;
+      return;
+    }
+    var v = car.of;
+    if (!v) return;
+    if (v.skid || v.loose || v.wreck || Math.hypot(dvx, dvz) > 0.5) {
+      var b = vehicleBody(v);
+      b.vx += dvx;
+      b.vz += dvz;
+      if (!holds(v, b, 1 / 60)) setSkid(v, b);
+    } else {
+      v.speed = Math.max(0, (v.speed || 0) + dvx * v.fx + dvz * v.fz);
     }
   }
 
@@ -3481,6 +3535,7 @@ RC.car = (function () {
        in the final axes, so carry that world velocity through each turn. */
     if (!obstacles) buildObstacles();
     collectRoster(dt);
+    if (RC.aircraftContact) RC.aircraftContact.others(dt);
     var shape = mesh === root && sedanSize ? { name: 'sedan', userData: { size: sedanSize } } : mesh;
     var me = RC.vehicleImpact.body(shape, state.pos.x, state.pos.z, state.heading, 0, 0, turning);
     var radius = Math.hypot(me.hx, me.hz);
@@ -3694,6 +3749,8 @@ RC.car = (function () {
     /* a vehicle that still slides from a crash */
     sliding: function (mesh) { return skidding.some(function (v) { return v.mesh === mesh; }); },
     solidsNear: solidsNear,
+    contactVehicles: contactVehicles,
+    contactPush: contactPush,
     refreshSolids: function () { if (obstacles) buildObstacles(); },
     shoveStanding: shoveStanding,
     sweepMarks: sweepMarks,
