@@ -2,7 +2,7 @@ name: Test Real Car
 
 on:
   push:
-    branches: [main, real-car]
+    branches: [main, real-car, 'T-67-real-car/T-1316-*']
     paths:
       - 'real-car/**'
       - '.github/workflows/test-real-car.yml'
@@ -23,4 +23,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: node --test real-car/test/*.test.js real-car/tests/*.cjs
+      - run: >-
+          node --test
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=./real-car/tools/ci-reporter.mjs --test-reporter-destination=stdout
+          real-car/test/*.test.js real-car/tests/*.cjs
