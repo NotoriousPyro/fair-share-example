@@ -55,6 +55,20 @@
     return true;
   }
 
+  /* where the table columns stand: by the side walls, and in a wide room a
+     second pair further in, never across the way from the door */
+  function columns(room, inset) {
+    var wide = room.x1 - room.x0;
+    if (wide <= 7) return [(room.x0 + room.x1) / 2];
+    var xs = [room.x0 + inset, room.x1 - inset];
+    if (wide > 9) {
+      [room.x0 + inset + 2, room.x1 - inset - 2].forEach(function (x) {
+        if (Math.abs(x - room.door.x) > 1.5) xs.push(x);
+      });
+    }
+    return xs;
+  }
+
   /* the counter run along the back wall */
   function counter(room, long, cx, cz, top) {
     room.put(long, 0.98, 0.6, WOOD, cx, 0, cz, true);
@@ -115,7 +129,7 @@
     }
     /* tables down the room */
     var front = room.z1 - 1.9, back = cz + 1.4;
-    var xs = wide > 7 ? [room.x0 + 1.2, room.x1 - 1.2] : [(room.x0 + room.x1) / 2];
+    var xs = columns(room, 1.2);
     for (var z = front - 0.3; z > back - 0.2; z -= 2.1) {
       xs.forEach(function (x) { cafeTable(room, x, z); });
     }
@@ -153,15 +167,15 @@
     /* wine rack: thin back panel with bottles standing proud in front */
     var rackW = Math.min(1.2, long * 0.4);
     var rackX = cx - long / 4;
-    if (!inStairs(room, rackX, room.z0 + 0.3, rackW / 2, 0.3)) {
-      room.put(rackW, 1.2, 0.06, DARK, rackX, 0.7, room.z0 + 0.08);  /* back panel */
+    if (!inStairs(room, rackX, room.z0 + 0.5, rackW / 2, 0.3)) {
+      room.put(rackW, 1.2, 0.06, DARK, rackX, 1.05, room.z0 + 0.39);  /* back panel */
       for (var r = 0; r < 3; r++) {
-        room.put(rackW, 0.04, 0.25, WOOD, rackX, 0.3 + r * 0.35, room.z0 + 0.2);  /* shelf */
+        room.put(rackW, 0.04, 0.25, WOOD, rackX, 1.1 + r * 0.36, room.z0 + 0.52);  /* shelf */
         for (var b = 0; b < 4; b++) {
           room.put(0.07, 0.28, 0.07, '#5a2a3a', rackX - rackW / 2 + 0.15 + b * 0.25,
-            0.34 + r * 0.35, room.z0 + 0.2);  /* bottle standing on shelf */
+            1.14 + r * 0.36, room.z0 + 0.52);  /* bottle standing on shelf */
           room.put(0.05, 0.08, 0.05, '#3a1a2a', rackX - rackW / 2 + 0.15 + b * 0.25,
-            0.62 + r * 0.35, room.z0 + 0.2);  /* neck */
+            1.42 + r * 0.36, room.z0 + 0.52);  /* neck */
         }
       }
     }
@@ -169,7 +183,7 @@
     menuBoard(room, cx + long / 4, 1.5, room.z0 + 0.38, Math.min(1.0, long * 0.35), 0.7);
     /* tables, closer set than a café */
     var front = room.z1 - 1.9, back = cz + 1.4;
-    var xs = wide > 7 ? [room.x0 + 1.0, room.x1 - 1.0] : [(room.x0 + room.x1) / 2];
+    var xs = columns(room, 1.0);
     for (var z = front - 0.3; z > back - 0.2; z -= 1.8) {
       xs.forEach(function (x) { cafeTable(room, x, z); });
     }
@@ -202,23 +216,23 @@
     /* china cabinet: thin back, shelves and china standing proud */
     if (long > 2) {
       var cabX = cx + long / 2 - 0.6;
-      if (!inStairs(room, cabX, room.z0 + 0.2, 0.4, 0.3)) {
-        room.put(0.8, 1.8, 0.06, WOOD, cabX, 0, room.z0 + 0.05);  /* back panel */
-        room.put(0.04, 1.8, 0.3, WOOD, cabX - 0.38, 0, room.z0 + 0.2);  /* left side */
-        room.put(0.04, 1.8, 0.3, WOOD, cabX + 0.38, 0, room.z0 + 0.2);  /* right side */
+      if (!inStairs(room, cabX, room.z0 + 0.52, 0.4, 0.3)) {
+        room.put(0.8, 1.8, 0.06, WOOD, cabX, 0, room.z0 + 0.39);  /* back panel */
+        room.put(0.04, 1.8, 0.3, WOOD, cabX - 0.38, 0, room.z0 + 0.52);  /* left side */
+        room.put(0.04, 1.8, 0.3, WOOD, cabX + 0.38, 0, room.z0 + 0.52);  /* right side */
         for (var s = 0; s < 3; s++) {
-          room.put(0.72, 0.03, 0.28, CREAM, cabX, 0.4 + s * 0.5, room.z0 + 0.2);  /* shelf */
+          room.put(0.72, 0.03, 0.28, CREAM, cabX, 0.4 + s * 0.5, room.z0 + 0.52);  /* shelf */
           /* plates and cups on each shelf */
           for (var p = 0; p < 3; p++) {
-            room.put(0.12, 0.02, 0.12, PAPER, cabX - 0.25 + p * 0.25, 0.43 + s * 0.5, room.z0 + 0.2);
-            room.put(0.06, 0.08, 0.06, PAPER, cabX - 0.25 + p * 0.25, 0.45 + s * 0.5, room.z0 + 0.2);
+            room.put(0.12, 0.02, 0.12, PAPER, cabX - 0.25 + p * 0.25, 0.43 + s * 0.5, room.z0 + 0.52);
+            room.put(0.06, 0.08, 0.06, PAPER, cabX - 0.25 + p * 0.25, 0.45 + s * 0.5, room.z0 + 0.52);
           }
         }
       }
     }
     /* tables with tablecloths, teapot and cups */
     var front = room.z1 - 1.9, back = cz + 1.4;
-    var xs = wide > 7 ? [room.x0 + 1.2, room.x1 - 1.2] : [(room.x0 + room.x1) / 2];
+    var xs = columns(room, 1.2);
     for (var z = front - 0.3; z > back - 0.2; z -= 2.1) {
       xs.forEach(function (x) {
         if (inSwing(room, x, z, 0.7, 0.7) || inStairs(room, x, z, 0.7, 0.7)) return;
