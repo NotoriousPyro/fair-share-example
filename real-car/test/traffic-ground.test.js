@@ -90,3 +90,17 @@ test('the sampler caches an unmoved pose', () => {
   RC.trafficGround.sample(contacts, x + 0.5, z, yaw, counted);
   assert.ok(calls > first, 'a moved pose resamples');
 });
+
+test("a guest's copy is lifted by the guest's own kerb under one side", () => {
+  const RC = load(true);
+  const s = crest(RC);
+  const x = (s.ax + s.bx) / 2, z = (s.az + s.bz) / 2;
+  const row = { id: 't1', type: 'sedan', colour: 0, x, z, h: Math.atan2(-s.ux, -s.uz), siren: false };
+  /* heading along (ux, uz): its right is (-uz, ux) */
+  const right = (px, pz) => (px - x) * -s.uz + (pz - z) * s.ux;
+  RC.car = { groundHeight: (px, pz) => (right(px, pz) > 0 ? 0.15 : 0) };
+  RC.traffic.mirror([row], 0.016);
+  const mesh = RC.traffic.vehicles[0].mesh;
+  assert.ok(Math.abs(mesh.position.y - 0.075) < 1e-6, `car y ${mesh.position.y}`);
+  assert.ok(mesh.rotation.z > 0.05, `roll ${mesh.rotation.z}`);
+});
