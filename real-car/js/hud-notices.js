@@ -254,6 +254,12 @@ RC.hudNotices = (function () {
       until: time + (typeof ms === 'number' && ms > 0 ? ms : 1600), seq: ++sequence });
   }
 
+  /* what an owner flashed no longer holds: take it down now */
+  function drop(el) {
+    records.forEach(function (record) { if (record.el === el) record.parts = []; });
+    if (el) el.style.display = 'none';
+  }
+
   function update() {
     var time = clock(), play = visible && playing(), full = fullMenu(), side = sidePanel();
     var candidates = [];
@@ -350,5 +356,5 @@ RC.hudNotices = (function () {
     update();
   }
 
-  return { flash: flash, update: update, show: show };
+  return { flash: flash, drop: drop, update: update, show: show };
 })();

@@ -1091,6 +1091,10 @@ RC.models.cockpit = (function () {
     wheel: wheel,
     seat: seat,
     frame: frame,
+    /* for other cabins (plane-cabin.js) */
+    rounded: rounded,
+    upholstery: upholstery,
+    weld: weld,
     /* the rest of him, in the shirt the sleeves are of */
     driver: function () {
       return RC.models.cockpitDriver && RC.models.cockpitDriver(upholstery(0x8d939c, 2, false));
