@@ -514,6 +514,7 @@ RC.world = (function () {
     placement.buildPlacements();
     placement.buildGuardedExtras();
     if (RC.roadMesh) RC.roadMesh.drape(W.root, roadsGroup);
+    placement.settleParked();
     if (W.scene) {
       W.scene.add(W.root);
       /* Band assignment rides the render itself: once per rendered

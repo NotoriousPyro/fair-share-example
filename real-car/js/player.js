@@ -1200,6 +1200,7 @@ RC.player = (function () {
     if (!e || !scene || parkedMesh(e) !== mesh) return false;
     scene.attach(mesh);
     mesh.rotation.set(0, e.rotationY || 0, 0);
+    if (RC.parkedGround) RC.parkedGround.pose(mesh);
     consumed[entryKey(e)] = { mesh: mesh, entry: e };
     props.push({ mesh: mesh, kind: 'parked', entry: e, moved: true });
     return true;
@@ -1219,6 +1220,7 @@ RC.player = (function () {
     prop.mesh.position.set(x, RC.car.groundHeight(x, z), z);
     prop.mesh.rotation.set(0, h, 0);
     if (side) RC.vehicleRoll.topple(prop.mesh, side);
+    else if (RC.parkedGround) RC.parkedGround.pose(prop.mesh);
     RC.car.refreshObstacles();
   }
 
@@ -1333,6 +1335,7 @@ RC.player = (function () {
       }
     });
     scene.add(twin);
+    if (!stood && RC.parkedGround) RC.parkedGround.pose(twin);
     RC.vehicleRoll.move(RC.car.mesh, twin);      /* lying as he left it */
     props.push({ mesh: twin, kind: 'own' });
     ownStanding = false;
@@ -2175,6 +2178,7 @@ RC.player = (function () {
          whole euler to pure yaw, not just Y */
       mesh.position.set(entry.x, 0, entry.z);
       mesh.rotation.set(0, entry.rotationY || 0, 0);
+      if (RC.parkedGround) RC.parkedGround.pose(mesh);
       mesh.visible = true;
       delete consumed[entryKey(entry)];
     } else if (mesh.parent) {
