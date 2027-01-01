@@ -67,3 +67,25 @@ test('it waits while watched or stood in, and a town comes back one at a time', 
   g.mend.update(1);
   assert.deepStrictEqual(g.restored, [g.b, g.a]);
 });
+
+test('it waits for a car he left in it, and for a tank', () => {
+  const g = town();
+  const mesh = { parent: {}, position: new THREE.Vector3(-50, 0, 0) };
+  const tank = { state: { pos: new THREE.Vector3(50, 0, 0) } };
+  g.RC.player.props = [{ mesh }];
+  g.RC.tankDrive = { tank };
+  g.mend.touch(g.a);
+  g.mend.touch(g.b);
+  g.wait(400);
+  assert.strictEqual(g.restored.length, 0);
+  mesh.position.x = 0;
+  g.mend.update(1);
+  assert.deepStrictEqual(g.restored, [g.a]);
+  g.RC.tankDrive.tank = null;
+  g.RC.armyResponse = { units: [{ tank }] };
+  g.mend.update(1);
+  assert.strictEqual(g.restored.length, 1);
+  tank.state.pos.x = 0;
+  g.mend.update(1);
+  assert.deepStrictEqual(g.restored, [g.a, g.b]);
+});

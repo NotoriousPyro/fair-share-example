@@ -52,9 +52,12 @@ RC.buildingRestoration = (function () {
     var ps = RC.player.state;
     list.push(ps.mode === 'driving' ? RC.car.state.pos : ps.pos, RC.car.state.pos);
     [RC.traffic && RC.traffic.vehicles, RC.traffic && RC.traffic.wrecks,
-      RC.police && RC.police.roadblocks].forEach(function (vehicles) {
+      RC.police && RC.police.roadblocks, RC.player.props].forEach(function (vehicles) {
       (vehicles || []).forEach(function (v) { if (v.mesh && v.mesh.parent) list.push(v.mesh.position); });
     });
+    /* the army's tanks, and one he took and left */
+    ((RC.armyResponse && RC.armyResponse.units) || []).concat(RC.tankDrive || [])
+      .forEach(function (u) { if (u.tank) list.push(u.tank.state.pos); });
     if (RC.pedestrians) {
       RC.pedestrians.near(at.x, at.z, Math.hypot(size.x, size.z) / 2 + CLEAR).forEach(function (w) {
         list.push(w.root ? w.root.position : w);
