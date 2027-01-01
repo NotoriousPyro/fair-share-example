@@ -467,43 +467,58 @@ RC.weapons = (function () {
     });
   }
 
-  // Read the bone influences at the actual contact on the posed triangle.
-  // The head shares the spine bone, so locate the neck in spine space.
-  function playerShotHarm(origin, hit) {
-    if (RC.cheats && RC.cheats.invincible) return;
-    var rig = RC.player.body.rig, mesh = rig.body, face = hit.face;
-    var attrs = mesh.geometry.attributes, scores = {}, region = 'torso';
-    var point = mesh.worldToLocal(hit.point.clone()), joint = rig.spine, strongest = 0;
-    var tri = new THREE.Triangle();
-    mesh.getVertexPosition(face.a, tri.a);
-    mesh.getVertexPosition(face.b, tri.b);
-    mesh.getVertexPosition(face.c, tri.c);
-    var weight = tri.getBarycoord(point, new THREE.Vector3());
-    [face.a, face.b, face.c].forEach(function (id, corner) {
-      for (var j = 0; j < 4; j++) {
-        var i = id * 4 + j, amount = attrs.skinWeight.array[i] * weight.getComponent(corner);
-        if (!amount) continue;
-        var bone = mesh.skeleton.bones[attrs.skinIndex.array[i]];
-        if (amount > strongest) { strongest = amount; joint = bone; }
-        var side = bone.name.endsWith('-l') ? 'L' : 'R';
-        var part = bone === rig.spine ? 'torso' : (/^(arm|elbow)/.test(bone.name) ? 'arm' : 'leg') + side;
-        scores[part] = (scores[part] || 0) + amount;
-      }
+  /* One confirmed hit on a body, resolved once by the shared wound rules.
+     Whoever is shot keeps the state; userData.onWound(report) on the tagged
+     root hears each hit: { wound, outcome, state }. The player's state is
+     RC.player.state.wounds and starts afresh once his health is full. */
+  function wound(who, root, origin, hit, power) {
+    var dir = hit.point.clone().sub(origin).normalize(), direct = 1;
+    if (hit.face) {
+      direct = Math.abs(hit.face.normal.clone().transformDirection(hit.object.matrixWorld).dot(dir));
+    }
+    var at = RC.wounds.locate(root, hit.point, dir);
+    var armoured = !!(hit.object && hit.object.userData.armour === at.part);
+    var result = RC.wounds.resolve(who.wounds, {
+      part: at.part, side: at.side, direct: direct, power: power, armoured: armoured
     });
-    Object.keys(scores).forEach(function (part) {
-      if (scores[part] > (scores[region] || 0)) region = part;
-    });
-    if (region === 'torso' && rig.spine.worldToLocal(hit.point.clone()).y > rig.armL.position.y + 0.065) region = 'head';
-    var dir = hit.point.clone().sub(origin).normalize();
-    var normal = tri.getNormal(new THREE.Vector3()).transformDirection(mesh.matrixWorld);
-    var direct = Math.abs(normal.dot(dir));
-    var severity = Math.min(1, (0.18 + 0.82 * direct) * (region === 'head' ? 1.18 : 1));
-    var fall = RC.player.injure(region, dir.x, dir.z, severity);
-    applyPlayerHarm(severity, fall, hit.point, dir, joint);
+    return { wound: result, outcome: who.wounds.outcome, state: who.wounds, joint: at.joint, dir: dir };
   }
 
-  /* Crew hold fire unless the first surface belongs to the selected hostile.
-     Keep NPC hits out of the player's trigger and crime reporting paths. */
+  /* A passer-by or officer. A root used again after getting up starts unhurt. */
+  function woundPerson(root, origin, hit, power) {
+    var data = root.userData;
+    if (!data.wounds || data.woundsFell && !data.shotDown) {
+      data.wounds = RC.wounds.create();
+      data.woundsFell = false;
+    }
+    var report = wound(data, root, origin, hit, power);
+    if (typeof data.onWound === 'function') data.onWound(report);
+    return report;
+  }
+
+  function playerShotHarm(origin, hit) {
+    if (RC.cheats && RC.cheats.invincible) return;
+    var state = RC.player.state;
+    if (!state.wounds || RC.satnavHealth && RC.satnavHealth.value >= 100) {
+      state.wounds = RC.wounds.create();
+    }
+    var report = wound(state, RC.player.body.figure, origin, hit, 1);
+    var part = report.wound.part === 'heart' ? 'torso' : report.wound.part;
+    if (report.wound.side) part += report.wound.side;
+    var severity = report.wound.severity;
+    var fall = report.outcome === 'dead' ? null :
+      RC.player.injure(part, report.dir.x, report.dir.z, severity);
+    /* the wound's own harm, once; a fatal one takes all that is left */
+    applyPlayerHarm(severity, fall, hit.point, report.dir, report.joint,
+      report.outcome === 'dead' ? 100 : report.wound.harm);
+    return report;
+  }
+
+  /* a shotgun pellet against a pistol bullet, and a sniper's */
+  function pelletPower(long) {
+    return !long ? 1 : long.pellets > 1 ? 0.4 : long.damage >= 40 ? 1.6 : 1;
+  }
+
   function crewShot(origin, aim, shooter, target) {
     var hit = policeCover(origin, aim, shooter, false, true);
     if (!hit) return false;
@@ -522,8 +537,8 @@ RC.weapons = (function () {
     } else if (player) {
       playerShotHarm(origin, hit);
     } else {
-      var dir = hit.point.clone().sub(origin).normalize();
-      if (startFall(target, dir)) spawnBlood(hit.point, target, dir);
+      var report = woundPerson(target, origin, hit, 1), dir = report.dir;
+      if (startFall(target, dir, report)) spawnBlood(hit.point, target, dir);
     }
     return true;
   }
@@ -711,9 +726,10 @@ RC.weapons = (function () {
     }
   }
 
-  function startFall(root, dir) {
+  function startFall(root, dir, report) {
     if (!root || root.userData.shotDown) return false;
     root.userData.shotDown = true;
+    root.userData.woundsFell = true;
     var axis = new THREE.Vector3(0, 1, 0).cross(
       new THREE.Vector3(dir.x, 0, dir.z));
     if (axis.lengthSq() < 1e-6) axis.set(1, 0, 0);
@@ -724,7 +740,7 @@ RC.weapons = (function () {
     });
     if (typeof root.userData.onShot === 'function') {
       try {
-        root.userData.onShot({ x: dir.x, z: dir.z });
+        root.userData.onShot({ x: dir.x, z: dir.z, wound: report });
       } catch (e) { /* a broken hook never blocks the shot */ }
     }
     return true;
@@ -2156,7 +2172,9 @@ RC.weapons = (function () {
         spawnBlood(hit.point, hit.tag.root, s.dir);
         result.hit = 'person';
       } else if (hit.tag.kind === 'person') {
-        if (startFall(hit.tag.root, s.dir)) {
+        var report = woundPerson(hit.tag.root, s.origin, hit, pelletPower(long));
+        if (!result.wound) result.wound = report;
+        if (startFall(hit.tag.root, s.dir, report)) {
           state.lastHit = 'person';
           result.hit = 'person';
           result.effect = 'fall';
@@ -2244,7 +2262,7 @@ RC.weapons = (function () {
           normal.copy(impact.face.normal)
             .transformDirection(obj.matrixWorld);
         }
-        hit = { tag: tag, point: impact.point, normal: normal };
+        hit = { tag: tag, point: impact.point, normal: normal, object: obj, face: impact.face };
       }
     }
 
@@ -2328,6 +2346,7 @@ RC.weapons = (function () {
     interactLatched = false;
 
     if (RC.ammoCaches) RC.ammoCaches.update(dt, scene);
+    if (RC.hostSpawn) RC.hostSpawn.update(dt, scene);
     var guns = RC.extraWeapons;
     if (guns) {
       guns.update(dt, combat.heavy);
