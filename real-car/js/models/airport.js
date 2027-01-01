@@ -3,7 +3,7 @@
  * controlTower, propPlane}. Needs js/vendor/three.min.js (window.THREE);
  * works standalone — no other RC file is needed to build the meshes.
  *
- * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
+ * Conventions: units are
  * meters, +Y up, north = -Z. Every factory returns a NEW THREE.Group
  * whose origin is at the ground center of the footprint.
  * userData.size = {x, z, height} in meters — keys exactly x, z, height,
@@ -14,8 +14,7 @@
  * records its measured bounds.
  * userData.doorSide is the local side the entrance faces; the world
  * places POI buildings at rotation.y = 0 and never rotates them, so
- * each entrance is authored facing its canonical road (plan addendum 3,
- * map-layout.md sec.8/9).
+ * each entrance is authored facing its road.
  * Materials are created PER CALL — no module-level material caches, so
  * a per-instance tint or dispose never leaks into other instances.
  * THREE is only touched inside function bodies, never at top level, so
@@ -24,19 +23,19 @@
  * global.THREE set and no document (textures fall back to plain colors).
  *
  *   terminal()      20 x 15, walls 6 — the Station Fare destination
- *                   building (map sec.8 puts it at (30,400)). Light
+ *                   building (placed at (30,400)). Light
  *                   walls with window bays, flat roof slab with parapet,
  *                   entrance door, two framed windows, a canopied
  *                   walkway and a TERMINAL sign on -X = the west side,
  *                   facing the N15-N24 access road and the N24
- *                   turnaround (map sec.8/9; doorSide '-x'). Canopy in
+ *                   turnaround (doorSide '-x'). Canopy in
  *                   userData.canopy, roof overhang in
  *                   userData.overhang. size stays the map-nominal
  *                   {x: 20, z: 15, height: 6}; the roof slab + parapet
  *                   rise 0.8 m above the nominal walls, documented as
  *                   userData.overhang.y = 0.8 (nominal size +
  *                   documented overhang pattern).
- *   controlTower()  shaft r=3, total height 12 (map sec.8 puts it at
+ *   controlTower()  shaft r=3, total height 12 (placed at
  *                   (48,418)) — tapered-looking shaft, glazed
  *                   observation cab with mullions, roof disc, antenna
  *                   with a red beacon. Entrance door on -X (toward the
@@ -46,7 +45,7 @@
  *                   the cab floor ring and cab (r=3.2) and roof disc
  *                   (r=3.5) exceed the nominal shaft, documented as
  *                   userData.overhang = {cab: 0.2, roof: 0.5}.
- *   propPlane()     one small parked prop plane (map sec.8 parks it at
+ *   propPlane()     one small parked prop plane (parked at
  *                   (-70,480) on the runway strip, which runs along X).
  *                   High-wing single-prop layout, tricycle gear, cabin
  *                   glass, tail fin, livery stripe, pilot door on -X
@@ -256,7 +255,7 @@
 
   function terminal() {
     var g = new THREE.Group();
-    var W = 20, D = 15, H = 6;           /* map sec.8: 20x15, height 6 */
+    var W = 20, D = 15, H = 6;           /* 20x15, height 6 */
     g.add(buildingBox(W, H, D, '#d9d5c8', { bay: 5 }));
     /* flat roof slab with a small overhang, plus a parapet ring —
        cap slabs: they sit on the walls/slab and must not cast */
@@ -266,7 +265,7 @@
     g.add(cap(box(0.25, 0.5, D + 0.6, mat('#8a867c', 0.8), W / 2 + 0.175, H + 0.3, 0)));
     g.add(cap(box(0.25, 0.5, D + 0.6, mat('#8a867c', 0.8), -W / 2 - 0.175, H + 0.3, 0)));
     /* entrance on -X = the west side, facing the N15-N24 access road
-       and the N24 turnaround (map sec.8/9) */
+       and the N24 turnaround */
     g.add(door(2.4, 2.8, '#44546a', '-x', W, D, 0));
     g.add(windowPane(2.4, 1.6, '-x', W, D, -5, 1.2, '#f0ece0'));
     g.add(windowPane(2.4, 1.6, '-x', W, D, 5, 1.2, '#f0ece0'));
@@ -316,7 +315,7 @@
       transparent: true, opacity: 0.65,
       emissive: '#ffcf9a', emissiveIntensity: 0
     });
-    g.add(cyl(3, 9, mat('#d9d5c8', 0.8), 0, 0, 0, 20));          /* shaft, r=3 per map sec.8 */
+    g.add(cyl(3, 9, mat('#d9d5c8', 0.8), 0, 0, 0, 20));          /* shaft, r=3 */
     g.add(cap(cyl(3.2, 0.25, mat('#8a867c', 0.7), 0, 9, 0, 20)));  /* cab floor ring */
     var cab = prep(new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 2, 20), glass));
     cab.position.y = 10.25;                                       /* glazed cab 9.25..11.25 */
@@ -356,7 +355,7 @@
     /* entrance door at the base, on -X (toward the terminal/apron) */
     g.add(door(1.2, 2.4, '#44546a', '-x', 6, 6, 0));
     /* Pale shaft reads dark at night like the terminal and the houses:
-       the same buildings.js hook T-365 used for the terminal. The beacon
+       the same buildings.js hook the terminal uses. The beacon
        keeps its emissive red either way (the tint multiplies diffuse
        only), so it still marks the tower after dark. */
     if (models.buildings && models.buildings.tintPaleBuilding) {

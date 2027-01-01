@@ -2,7 +2,7 @@
  * recenters, and a cockpit view inside the car interior. Numbers from
  * RC.data.tuning.camera (js/data/tuning.js); defaults below mirror it.
  *
- * Interface (plan.md): RC.camera = { init(), update(dt, carState),
+ * Interface: RC.camera = { init(), update(dt, carState),
  * snap(carState), setMode(mode), getMode(), camera } plus look() for
  * diagnostics. mode is 'chase' or 'cockpit'; app.js switches with the
  * camera key and the HUD camera button and calls snap() after switching.

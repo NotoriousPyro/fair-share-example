@@ -45,8 +45,8 @@
  *   height of the pavement;
  * - the same dropped kerb, as wide as the drive and without the panel,
  *   where a drive to a forecourt (models/service-drive.js) crosses it;
- * - corner curbs (map-layout sec.4 "corner radius ~8 m curbs,
- *   visual only"): where two untrimmed perpendicular strip ends meet
+ * - corner curbs (radius about 8 m,
+ *   visual only): where two untrimmed perpendicular strip ends meet
  *   at a node, a raised quarter-annulus of sidewalk centered on the
  *   node (inner radius = wider road half-width, outer = inner + 3 m,
  *   with top face, side walls and end caps like the box sidewalks)
@@ -65,7 +65,7 @@
  * can find them. The graph itself is never modified — this file only
  * draws it.
  *
- * Z-fighting fix (T-131, godly M-1473): the road surface at y = 0.02
+ * Z-fighting fix: the road surface at y = 0.02
  * z-fought the ground plane at y = 0 under software rendering — the
  * depth buffer could not resolve the 2 cm gap, so the road randomly
  * lost the depth tie and grass rendered through the pavement. Fixed
@@ -124,7 +124,7 @@ RC.roads = (function () {
     return new THREE.MeshLambertMaterial(params);
   }
 
-  /* Z-fighting fix (T-131, godly M-1473): the road surface at y = 0.02
+  /* Z-fighting fix: the road surface at y = 0.02
    * z-fights the ground plane at y = 0 under software rendering — the
    * depth buffer cannot reliably resolve the 2 cm gap at the chase
    * camera's near/far (0.1 / 700), so the road randomly loses the depth
@@ -666,15 +666,15 @@ RC.roads = (function () {
       }
     }
 
-    /* corner curbs (map-layout sec.4: "corner radius ~8 m curbs,
-       visual only"): where two street/arterial edges meet at a node
+    /* corner curbs (radius about 8 m,
+       visual only): where two street/arterial edges meet at a node
        and both outward-facing sidewalk sides run untrimmed to the node
        center, the two strip ends are perpendicular and leave a corner
        gap on grass. Fill it with a quarter-arc annulus of sidewalk
        centered on the node — inner radius = the wider road's half
        width, outer = inner + SIDEWALK_W, so the arc ends land exactly
        on the two strip ends (center-line radius ~7.5 m street, the
-       canon's ~8 m). Interior corners (both facing sides trimmed for
+       ~8 m). Interior corners (both facing sides trimmed for
        the crossing road) are left to the patch, as before. */
     for (var nid in nodes) {
       var n0 = nodes[nid];

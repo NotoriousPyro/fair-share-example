@@ -43,12 +43,12 @@
  *   traffic takes the right side when the road has room and the corridor
  *   is clear, else the oncoming lane when its scan is clear, else waits
  *   behind for a gap.
- * - Collision course (leader ruling): any vehicle whose projected path
+ * - Collision course: any vehicle whose projected path
  *   meets the player's within 3 s — including oncoming — swerves toward
  *   the right edge of its road (never off it) or stops when the course
  *   is imminent or there is no room to swerve. Normal oncoming passing
  *   in the other lane is untouched.
- * - Presence varies per road (leader ruling): spawn points and turn
+ * - Presence varies per road: spawn points and turn
  *   choices weigh arterials higher and carry a seeded per-road factor,
  *   so main roads are busier and some side streets sit empty at times.
  *   The 18-20 total and the city/highway/country split are unchanged.
@@ -76,7 +76,7 @@
  *   updateVehicle, which also covers the early returns that hold a
  *   stopped vehicle.
  * - Emergency vehicles (ambulance, firetruck) drive SILENT like normal
- *   traffic (leader directive): no siren, no light bar flash, and they
+ *   traffic: no siren, no light bar flash, and they
  *   obey lights like any other vehicle. Siren and light bar run only
  *   when dispatched — the siren state comes solely from the dispatch
  *   module setting mesh.userData.sirenActive = true on the dispatched
@@ -86,7 +86,7 @@
  *   an ambulance or engine slows to a crawl and goes on once nothing
  *   comes) and same-lane traffic ahead of it yields (stops and pulls
  *   toward the edge) — both dormant until
- *   dispatch sets the flag. The yield is kept simple per the ruling: on a
+ *   dispatch sets the flag. The yield is kept simple : on a
  *   narrow country road (8 m) the car ahead stops and pulls over about a
  *   meter toward the edge and the siren vehicle squeezes past close —
  *   the road leaves no more room (maker choice, stands in the goal).
@@ -100,7 +100,7 @@
  *   render call are batched parts hidden and the batches shown, so
  *   shots and scene walks are unchanged. Taillights and burnt-out
  *   vehicles keep their own draws. Weak mode never enters this path.
- * - Speeds per road class (map sec.4, calmed): city ~12 m/s, country
+ * - Speeds per road class (calmed): city ~12 m/s, country
  *   ~18, highway ~24, ramps ~11, slower through intersections.
  *
  * Conventions: classic script, self-registers on window.RC, THREE
@@ -111,7 +111,7 @@ window.RC = window.RC || {};
 RC.traffic = (function () {
   'use strict';
 
-  var LANE = 1.75;             /* lane center offset (map sec.1) */
+  var LANE = 1.75;             /* lane center offset */
   var SPEEDS = { street: 12, arterial: 12, country: 18, highway: 24, ramp: 11 };
   var ACCEL = 6, BRAKE = 10;
   var RED_CREEP = 4, RED_BRAKE = 3;   /* a siren unit at a red: m/s, m/s² */
@@ -213,7 +213,7 @@ RC.traffic = (function () {
   }
 
   function roamWeight(e) {
-    /* main roads busier + per-road variation (leader ruling): arterials
+    /* main roads busier + per-road variation: arterials
        weigh more — enough to outweigh the same-class retention below —
        and a seeded per-edge factor makes some side streets rarely
        chosen, so presence varies per road instead of uniform */
@@ -1815,8 +1815,7 @@ RC.traffic = (function () {
       }
     }
 
-    /* collision course with the player, including oncoming (leader
-       ruling): project both paths forward; if they meet within 3 s,
+    /* collision course with the player, including oncoming: project both paths forward; if they meet within 3 s,
        swerve toward the right edge of the road or stop when the course
        is imminent or there is no room. Evaluated before the close-in
        hard stop below, so a stopped vehicle keeps its swerve instead of
@@ -2041,7 +2040,7 @@ RC.traffic = (function () {
     }
 
     /* yield to an approaching siren-active emergency vehicle behind in
-       the same lane (leader ruling; maker choice kept simple): stop and
+       the same lane (kept simple): stop and
        pull toward the edge while it passes. Dormant until dispatch sets
        userData.sirenActive on the emergency vehicle. Siren units do not
        yield to each other — two of them would wait for each other
@@ -2367,7 +2366,7 @@ RC.traffic = (function () {
     /* recycle vehicles far from the player, but only old ones — newly
        spawned vehicles get a grace period to drive into range. A
        dispatched unit (siren on) is never far-recycled mid-response:
-       it stays until the dispatch module releases it (review ruling). */
+       it stays until the dispatch module releases it. */
     v.age += dt;
     var farSiren = !!(v.mesh && v.mesh.userData && v.mesh.userData.sirenActive);
     if (pp && !farSiren) {
@@ -2378,7 +2377,7 @@ RC.traffic = (function () {
       }
     }
     /* ambient emergency vehicles leave after their seeded lifetime so
-       their presence stays occasional (leader ruling). Haze starts at
+       their presence stays occasional. Haze starts at
        90 m, so a unit past 150 m can still be seen: distance alone
        never kills it in view — past 150 m it leaves only behind the
        camera, or deep in the haze at 300 m. Within 150 m an overdue
@@ -2396,7 +2395,7 @@ RC.traffic = (function () {
   }
 
   function flashLights(v) {
-    /* light bar / beacons only when dispatched (leader directive): the
+    /* light bar / beacons only when dispatched: the
        dispatch module sets mesh.userData.sirenActive; ambient emergency
        vehicles drive silent like normal traffic */
     if (!v.emergency || !v.mesh.userData || !v.mesh.userData.sirenActive) return;
@@ -2422,7 +2421,7 @@ RC.traffic = (function () {
     for (var i = 0; i < vehicles.length; i++) {
       var v = vehicles[i];
       if (!v.emergency || v.dead) continue;
-      /* siren only for dispatched vehicles (leader directive): the
+      /* siren only for dispatched vehicles: the
          dispatch module sets mesh.userData.sirenActive; ambient
          emergency vehicles are silent */
       if (!v.mesh || !v.mesh.userData || !v.mesh.userData.sirenActive) continue;
@@ -2437,7 +2436,7 @@ RC.traffic = (function () {
     }
   }
 
-  /* Headlights follow the day cycle (leader ruling): RC.daycycle.isNight()
+  /* Headlights follow the day cycle: RC.daycycle.isNight()
      when that module is present; until it lands, the fallback is the dusk
      trigger — lamps on only at or below the dusk preset's sun intensity
      (RC.data.atmosphere.dusk.sun.intensity), read live from
@@ -2729,7 +2728,7 @@ RC.traffic = (function () {
       if ((sp.vehicleType === 'ambulance' || sp.vehicleType === 'firetruck')) {
         if (!dispatch && hasType(sp.vehicleType)) continue;
         if (!dispatch && time < emergencyCooldown[sp.vehicleType]) continue;
-        /* ambient returns are occasional (leader ruling): only when the
+        /* ambient returns are occasional: only when the
            seeded schedule allows. Round-start (onlyType) and request
            (dispatch) spawns bypass this gate. */
         if (!onlyType && time < emergencyAmbientAt[sp.vehicleType]) continue;
@@ -2747,7 +2746,7 @@ RC.traffic = (function () {
         var dx = nd.x - focus.x, dz = nd.z - focus.z;
         if (dx * dx + dz * dz < 300 * 300) w = friends.length ? 20 : 3;
       }
-      /* main roads busier + per-road variation (leader ruling): nodes
+      /* main roads busier + per-road variation: nodes
          on an arterial weigh more, and a seeded per-node factor varies
          how often each entry is used */
       var ilist = incident[sp.nodeId] || [];
@@ -2780,7 +2779,7 @@ RC.traffic = (function () {
     var mesh = buildMesh(type);
     if (scene) scene.add(mesh);
     /* pick the spawn edge weighted like roaming, so cars enter on the
-       busier roads (leader ruling) */
+       busier roads */
     var pickEdge = opts[0], pickTotal = 0;
     for (var ow = 0; ow < opts.length; ow++) pickTotal += roamWeight(opts[ow]);
     var pr = rand() * pickTotal;
@@ -2827,7 +2826,7 @@ RC.traffic = (function () {
     if (type === 'ambulance' || type === 'firetruck') {
       if (!onlyType) {
         /* ambient pool member: leaves after a seeded lifetime and
-           returns only per the occasional schedule (leader ruling) */
+           returns only per the occasional schedule */
         v.ambientUntil = time + 35 + rand() * 45;
         emergencyAmbientAt[type] = v.ambientUntil + 60 + rand() * 90;
       }
@@ -2838,14 +2837,14 @@ RC.traffic = (function () {
   /* Request spawn for the dispatch module: bring a unit of the wanted
    * type on demand — even while one is already out on another call and
    * inside the ambient cooldown — because an emergency must bring its
-   * own unit when none is free (review ruling). The unit starts from
+   * own unit when none is free. The unit starts from
    * the type's pinned base node like the round-start pair and carries
    * no ambient lifetime; the dispatch module owns it from there
    * (siren, route, release). Returns the vehicle object, or null when
    * no spawn point could be placed.
    * With force set (a call that waited too long), the unit starts at
    * the starting point FARTHEST from the player and the out-of-sight
-   * rule is skipped — the pop-in happens far away (review ruling). */
+   * rule is skipped — the pop-in happens far away. */
   function spawnEmergency(type, force) {
     if (type !== 'ambulance' && type !== 'firetruck') return null;
     if (!graph) buildGraphData();
@@ -2901,7 +2900,7 @@ RC.traffic = (function () {
   function spawnInitial() {
     var d = densities();
     /* seed the occasional ambient-return schedule for the emergency
-       pair (leader ruling: round-start spawn stays, returns are rare) */
+       pair (round-start spawn stays, returns are rare) */
     emergencyAmbientAt.ambulance = time + 25 + rand() * 35;
     emergencyAmbientAt.firetruck = time + 25 + rand() * 35;
     /* both emergency services start on the road from their pinned
@@ -2910,7 +2909,7 @@ RC.traffic = (function () {
       if (!hasType(type)) spawnInArea('city', type);
     });
     /* the round-start pair also leaves after a seeded while, then
-       returns only per the occasional schedule (leader ruling) */
+       returns only per the occasional schedule */
     for (var ei = 0; ei < vehicles.length; ei++) {
       var ev = vehicles[ei];
       if (ev.emergency && ev.ambientUntil === undefined) {

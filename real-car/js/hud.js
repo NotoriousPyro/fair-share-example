@@ -649,7 +649,7 @@ RC.hud = (function () {
   function hasEraseProgress() {
     if (!RC.save || typeof RC.save.load !== 'function') return false;
     var s = RC.save, d = s.load(), def = s.defaults, g = d.garage;
-    /* progress only, per the ruling: a finished round, wallet moved,
+    /* progress only: a finished round, wallet moved,
        quests, owned cars, upgrades, intro seen. Settings (muted,
        showFPS, cameraMode) are kept by the reset and never guard it. */
     return d.roundsCompleted > 0 ||
@@ -1550,7 +1550,7 @@ RC.hud = (function () {
   }
 
   /* Cash readout: the save module's wallet in the dash readout, every
-     layout (T-225 kept the desktop pixel-unchanged; the money readout is
+     layout (the money readout is
      wanted on desktop too). */
   function updateMoney() {
     if (!moneyValueEl || !moneyValueEl.parentNode) return;
@@ -1909,7 +1909,7 @@ RC.hud = (function () {
       objectiveEl.textContent = text;
       /* Hide the pill when there is no objective: the .panel
          background + .objective padding would otherwise leave an
-         empty dark bar on screen (rakuuna T-75 review). */
+         empty dark bar on screen. */
       objectiveEl.style.display = text ? '' : 'none';
     }
   }

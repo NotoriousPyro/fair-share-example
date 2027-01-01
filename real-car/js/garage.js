@@ -13,14 +13,14 @@
  * above 0), the same rule the corner-shop restock uses.
  *
  * Damage: no damage system exists elsewhere, so this module keeps one,
- * per car (review point 5: an unhurt stolen car must not show his own
+ * per car (an unhurt stolen car must not show his own
  * car's damage). His own car keeps the persisted garage.damage; any
  * other driven car gets a session-only entry keyed by its mesh. Crashes
  * feed it through a crash event watched in update(dt): a slowdown above
  * 30 m/s^2 that is neither a teleport (respawn) nor braking starts an
  * event, and the damage comes from the total speed lost during the
  * event, not from per-frame deceleration - so the same crash costs the
- * same at 60 fps and at 20 fps (review point 4). Scratch decals appear
+ * same at 60 fps and at 20 fps. Scratch decals appear
  * on the driven car from 10 points, hood smoke from 40 while driving;
  * a repair clears both, so the fix is visible at any damage level.
  *
@@ -34,7 +34,7 @@
  * car he is driving, found via userData.licensePlate - only his own
  * car gets the custom text; stolen cars keep their factory plates.
  *
- * Typing (review point 3, refined after re-review): the game listens
+ * Typing: the game listens
  * for keys on window (core.js, player.js, app.js - all bubble phase),
  * so the panel stops only keydowns whose target is the plate field;
  * every keystroke stays in the field, space included (core.js never
@@ -68,7 +68,7 @@ RC.garage = (function () {
   var DAMAGE_PER_MS = 2;     /* damage points per m/s of speed lost */
   var DAMAGE_MAX_HIT = 35;   /* cap per single crash event */
   var CRASH_WINDOW = 0.3;    /* s a crash event stays open after the last hard frame */
-  var SMOKE_AT = 70;         /* hood smoke from this damage up (leader: not from little damage) */
+  var SMOKE_AT = 70;         /* hood smoke from this damage up (not from little damage) */
   var DECAL_STEPS = [10, 30, 50, 70, 90];
   var REPAIR_PER_POINT = 2;
   var REPAIR_MIN = 10;
@@ -223,7 +223,7 @@ RC.garage = (function () {
     }
   }
 
-  /* Respawn reset (leader): the car respawns clean — damage zeroed and
+  /* Respawn reset: the car respawns clean — damage zeroed and
    * the smoke and scratch visuals cleared at once, not when they would
    * naturally fade. Called from car.js reset on a busted respawn. */
   function resetDamage() {
@@ -620,8 +620,8 @@ RC.garage = (function () {
     panel.style.display = 'none';
     panel.style.boxSizing = 'border-box';
 
-    /* Typing must not play the game (review point 3), but the panel
-       must not swallow the game either (re-review): core.js, player.js
+    /* Typing must not play the game, but the panel
+       must not swallow the game either : core.js, player.js
        and app.js all listen for keys on window in the bubble phase, so
        only keydowns whose target is the plate field are stopped here -
        every keystroke stays in the field, space included, while keys

@@ -4,7 +4,7 @@
  *                           model, variant? } ... ]
  *
  * One entry per parked car. Parked cars sit in the parking lane of
- * STREET-class edges only (map-layout.md v2 sec.4: parking lanes exist
+ * STREET-class edges only (parking lanes exist
  * only on street class; offset +/-4.75 from the centerline = the center
  * of the 2.5 m parking lane between 3.5 and 6 m). None on arterial,
  * country, highway or ramp edges. The police data raises the carTheft
@@ -17,7 +17,7 @@
  * Vehicles face -Z at rotationY 0.
  *
  * Fields:
- * - edgeId: "a-b", the sec.3 graph edge (a and b are node ids).
+ * - edgeId: "a-b", the road graph edge (a and b are node ids).
  * - t: fraction along the edge from a to b (0..1), rounded to 4
  *   decimals; x/z are computed from this rounded t.
  * - side: +1 = the parking lane on the right-hand side of travel a->b,

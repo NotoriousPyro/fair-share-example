@@ -17,7 +17,7 @@ RC.worldParts.street = function (W) {
     east.rotation.y = -Math.PI / 2;
     W.root.add(east);
     /* west side x=391.5: face toward +X, gaps at the ramp merge zones
-       (sec.5: west side z in [-360,-240] and [240,360]) */
+       (west side z in [-360,-240] and [240,360]) */
     var westSegs = [[-570, -360], [-240, 240], [360, 570]];
     for (var i = 0; i < westSegs.length; i++) {
       var z1 = westSegs[i][0], z2 = westSegs[i][1];
@@ -45,7 +45,7 @@ RC.worldParts.street = function (W) {
 
   function buildBarriers() {
     /* "road closed" barriers across the highway carriageway at
-       z=-570 and z=+570 (sec.1) */
+       z=-570 and z=+570 */
     var signTex = canvasTexture(256, 64, function (g, w, h) {
       g.fillStyle = '#b03028';
       g.fillRect(0, 0, w, h);

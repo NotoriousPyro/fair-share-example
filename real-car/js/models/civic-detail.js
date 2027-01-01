@@ -15,7 +15,7 @@
  * shops, offices, garages, the dealership, the bank and warehouses to
  * commercial-detail.js.
  *
- * Conventions (projects/real-car/plan.md addenda 2-3, 5): units meters,
+ * Conventions: units meters,
  * +Y up, north = -Z. The wrapped factories keep their own frame, name,
  * userData.size {x, z, height}, doorSide, canopy and overhang — this
  * module only ADDS detail inside the returned object. Materials are
@@ -37,7 +37,7 @@
  * js/building-damage.js reads the panes as breakable glass by itself.
  * All other detail meshes carry userData.civicDetail = {kind, building}
  * and the logical parts are listed in RC.models.civicDetail.parts(name)
- * for the structural-damage owner (T-1178) to consume.
+ * for structural damage to use.
  *
  * Shared interfaces (posted to the floor, furnishing and damage owners):
  *   RC.models.civicDetail.floors(name)   slab heights in the building's

@@ -5,7 +5,7 @@
  * intro has not been seen; app update loop -> update(dt) while in the
  * intro state; stop() if the intro is aborted).
  *
- * Card flow (mission-texts.md "Intro cards", data in
+ * Card flow (data in
  * RC.data.introScenes + RC.data.missions.intro.cards):
  *   card 1  yard vignette, birds + ball bounces, advance on input
  *   card 2  same yard, distant off-screen pops only, advance on input
@@ -32,7 +32,7 @@
  * figures read larger (showCard); portrait keeps the data camera, which
  * is where the NDC framing pin is measured.
  *
- * Sky and ground (T-184): each vignette gets a gradient sky dome (canvas
+ * Sky and ground: each vignette gets a gradient sky dome (canvas
  * gradient from RC.data.atmosphere sky topColor to horizonColor on the
  * inside of a large sphere, same approach as world.js buildSky) and a
  * textured ground plane large enough that the scene fog hides its edge —
@@ -249,12 +249,12 @@
   }
 
   /* The street itself, from the card's `road` data (cockpit card): the
-   * car is parked on 1st Ave (centerline x = -500, map-layout sec.9,
-   * class "street" — 12 m wide, solid white edge lines at +/-6, dashed
+   * car is parked on 1st Ave (centerline x = -500, class
+   * "street" — 12 m wide, solid white edge lines at +/-6, dashed
    * centerline, 3 m sidewalks raised 0.15). Asphalt with the markings
    * baked into one canvas texture on one plane, plus the two sidewalk
-   * strips, laid over the grass base — the review found the bare paved
-   * plane read as an endless grey plain. polygonOffset keeps the strip
+   * strips, laid over the grass base — a bare paved
+   * plane reads as an endless grey plain. polygonOffset keeps the strip
    * from z-fighting the ground at distance; the far end stays inside
    * the scene fog. */
   function buildRoad(r) {
@@ -473,8 +473,8 @@
     vigCamera.lookAt(view.target.x, view.target.y, view.target.z);
     /* Landscape dolly, yard cards only: portrait keeps the data camera
        (the NDC pin is measured there); wider screens slide along the view
-       ray toward the target so the figures read larger — the review
-       measured them at ~95 of 720 px on a computer. Moving exactly along
+       ray toward the target so the figures read larger — they would
+       otherwise be ~95 of 720 px on a computer. Moving exactly along
        the ray keeps the aim, so no second lookAt is needed. */
     if ((i === 0 || i === 1) && vigCamera.aspect > 1) {
       var f = Math.max(0.5, Math.min(1, 0.9 / vigCamera.aspect));
@@ -698,7 +698,7 @@
     start: start,
     stop: stop,
     update: update,
-    /* Exported for missions.js showCard5 (T-221): the same sky dome
+    /* Exported for missions.js showCard5: the same sky dome
        and ground builders the vignettes use, so card 5 matches
        cards 1-4 instead of keeping its own flat-color copies.
        buildGround's cardIndex selects the surface: 4 = asphalt
