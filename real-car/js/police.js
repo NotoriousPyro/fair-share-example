@@ -3821,15 +3821,16 @@ RC.police = (function () {
 
   /* The player here has shaken them off for good: his stars, the search for
      him and the calls still on their way. What others are wanted for stays. */
-  function pardon() {
-    RC.crimeReports.drop(1);
-    delete assaults[1];
-    if (suspect === 1) setWanted(0);
+  function pardon(seat) {
+    seat = seat || 1;
+    RC.crimeReports.drop(seat);
+    delete assaults[seat];
+    if (suspect === seat) setWanted(0);
     else {
-      delete record[1];
-      delete files[1];
-      delete seenAt[1];
-      RC.policeSearch.forget(1);
+      delete record[seat];
+      delete files[seat];
+      delete seenAt[seat];
+      RC.policeSearch.forget(seat);
     }
   }
 
