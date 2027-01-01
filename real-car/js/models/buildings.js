@@ -729,7 +729,9 @@
     }
     /* The waiting area and registration counter sit behind sliding panes.
        Keep the centre aisle and the entire forecourt free for the cot. */
-    inside(18, 4, 0.2, pale, 0, 0, -5.8);
+    /* the back wall, open in the middle to the stairs */
+    [-1, 1].forEach(function (s) { inside(7.6, 4, 0.2, pale, s * 5.2, 0, -5.8); });
+    inside(2.8, 1.1, 0.2, pale, 0, 2.9, -5.8);
     inside(18, 0.08, 5.85, stone, 0, -0.07, -2.9);
     for (var tile = -8; tile <= 8; tile++) {
       inside(0.012, 0.003, 5.6, pale, tile, 0.01, -2.85);
@@ -762,10 +764,15 @@
       inside(0.74, 0.58, 0.10, blue, seat, 0.52, -3.48);
       inside(0.32, 0.44, 0.48, dark, seat, 0, -3.2);
     }
-    inside(2.8, 2.9, 0.12, dark, 0, 0, -5.65);
+    inside(3, 0.14, 0.24, dark, 0, 2.86, -5.8);
     [-1, 1].forEach(function (s) {
-      inside(1.28, 2.72, 0.12, stone, s * 0.675, 0, -5.57);
-      inside(0.35, 0.69, 0.06, dark, s * 0.35, 1.34, -5.47);
+      var leaf = new THREE.Group();
+      leaf.add(box(1.36, 2.84, 0.08, stone, 0, 0, 0));
+      leaf.add(box(0.35, 0.69, 0.11, dark, -s * 0.3, 1.34, 0));
+      leaf.position.set(s * 0.69, 0, face - 5.65);
+      leaf.userData.stairDoor = s;
+      leaf.children.forEach(function (part) { part.userData.slidingPane = true; });
+      g.add(leaf);
       inside(0.2, 4, 5.7, pale, s * 8.9, 0, -2.95);
       var wing = width / 2 - 8.8;
       part(wing, 4, 0.25, pale, s * (8.8 + wing / 2), 0, -0.125);
@@ -871,7 +878,10 @@
     var W = 60, D = 50, H = 24;
     var shell = buildingBox(W, H, D, '#e8e4da', { bay: 4 });
     g.add(shell);
-    g.add(box(W + 0.16, 0.48, D - 5.92, mat('#ada99f', 0.85), 0, 0, -3));
+    /* the plinth, a band round the walls: inside there are floors */
+    var plinth = mat('#ada99f', 0.85);
+    g.add(box(W + 0.16, 0.48, 0.16, plinth, 0, 0, -D / 2));
+    [-1, 1].forEach(function (s) { g.add(box(0.16, 0.48, D - 5.92, plinth, s * W / 2, 0, -3)); });
     g.add(box(W + 0.6, 0.5, D + 0.6, mat('#b8b4a8', 0.8), 0, H, 0));
     /* red roof H on a dark helipad circle — full band only: the disc
      * faces up from the 24.5 m roof and no ground or intro camera (all
