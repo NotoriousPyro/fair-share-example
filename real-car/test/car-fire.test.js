@@ -81,3 +81,12 @@ test('getting out in time saves him, and the car burns on', () => {
   assert.strictEqual(deaths.length, 0);
   assert.strictEqual(box.style.display, 'none');
 });
+
+test('aboard a tank the warning calls it a tank', () => {
+  const { RC, car, box, health, wait } = burningTown('tank');
+  health.damage(car, 1000);
+  wait(1);
+  assert.match(box.textContent, /THE TANK IS CATCHING FIRE/);
+  wait(5);
+  assert.match(box.textContent, /^TANK ON FIRE/);
+});

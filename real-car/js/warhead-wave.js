@@ -20,6 +20,10 @@ RC.warheadWave = (function () {
   var DENTS = 340, DENT = 85, PUSH = 6;   /* m; health a car loses, fading to DENTS */
   var PEOPLE = 150, FIRES = 8, RUBBLE = 1600, SCORCH = 68;   /* SCORCH: across, m */
 
+  /* s: the scorch stays at least as long as building-restoration.js waits,
+     and then takes this long to grow over */
+  var HEALS = 300, FADES = 30;
+
   var live = null, rubble = null, scorch = null, fires = [];
 
   /* the buildings, each with its distance and the spot nearest to the blast */
@@ -140,12 +144,37 @@ RC.warheadWave = (function () {
     RC.car.health.damage(mesh, DENT * (1 - d / DENTS));
   }
 
+  /* The scorch goes once no wall the wave took down is still down. */
+  function heal(dt) {
+    if (!scorch || live.t < HEALS || live.queue.length) return;
+    if (live.healing === undefined) {
+      live.wait = (live.wait || 0) - dt;
+      if (live.wait > 0) return;
+      live.wait = 2;
+      var damage = RC.buildingDamage;
+      if (live.hit.some(function (o) { return damage.footprint(damage.bodyOf(o)); })) return;
+      live.healing = 0;
+    }
+    live.healing += dt;
+    scorch.material.opacity = Math.max(0, 1 - live.healing / FADES);
+    if (live.healing >= FADES) unscorch();
+  }
+
+  function unscorch() {
+    if (!scorch) return;
+    RC.core.scene.remove(scorch);
+    scorch.geometry.dispose();
+    scorch.material.dispose();
+    scorch = null;
+  }
+
   function start(at, looks, age) {
     reset();
     build();
     live = { at: { x: at.x, y: at.y, z: at.z }, looks: !!looks, t: age || 0, late: age >= 1, front: 0, seed: 11, struck: 0, over: 0,
       most: RC.effectsQuality ? Math.max(RUBBLE / 2, RC.effectsQuality.count(RUBBLE)) : RUBBLE,
       queue: streets(at) };
+    live.hit = live.queue.filter(function (b) { return b.d < WALLS; }).map(function (b) { return b.o; });
     if (RC.scorchMark) {
       scorch = new THREE.Mesh(new THREE.PlaneGeometry(SCORCH, SCORCH), new THREE.MeshBasicMaterial({
         map: RC.scorchMark.texture(), transparent: true, depthWrite: false,
@@ -182,17 +211,13 @@ RC.warheadWave = (function () {
     }
     var next = live.queue[0];
     if (next && effects.arrival(next.d) <= live.t) strike(live.queue.shift());
+    heal(dt);
   }
 
   function reset() {
     live = null;
     if (rubble) rubble.count = 0;
-    if (scorch) {
-      RC.core.scene.remove(scorch);
-      scorch.geometry.dispose();
-      scorch.material.dispose();
-      scorch = null;
-    }
+    unscorch();
     fires.forEach(function (fire) {
       RC.core.scene.remove(fire.group);
       RC.carFirefx.remove(fire);
@@ -200,6 +225,23 @@ RC.warheadWave = (function () {
     fires = [];
   }
 
-  return { start: start, update: update, reset: reset,
+  /* its rubble and fires where near(position) says so */
+  function sweep(near) {
+    var m = new THREE.Matrix4(), at = new THREE.Vector3(), none = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (var i = 0; rubble && i < rubble.count; i++) {
+      rubble.getMatrixAt(i, m);
+      if (!near(at.setFromMatrixPosition(m))) continue;
+      rubble.setMatrixAt(i, none);
+      rubble.instanceMatrix.needsUpdate = true;
+    }
+    fires = fires.filter(function (fire) {
+      if (!near(fire.group.position)) return true;
+      RC.core.scene.remove(fire.group);
+      RC.carFirefx.remove(fire);
+      return false;
+    });
+  }
+
+  return { start: start, update: update, reset: reset, sweep: sweep,
     get state() { return live && { t: live.t, left: live.queue.length, struck: live.struck, over: live.over }; } };
 })();

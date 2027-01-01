@@ -96,3 +96,35 @@ test('a crash kills whoever rides along, once, and a lost pilot sets him down', 
   assert.strictEqual(g.player.state.pos.y, 0);
   assert.ok(!g.craft.remote);
 });
+
+test('a fighter jet has one seat: a friend gets no ride in it', () => {
+  const g = game('host', 1);
+  g.craft.mesh.userData.jet = true;
+  g.feet[2] = g.feet[3] = { x: -1.6, z: 0 };
+  g.move(2, 0, 0, PILOTED | GROUNDED);
+  g.on.airride([0, -160, 0], 3);
+  assert.ok(!g.sent.some(m => m[0] === 'aircrew' && m[1].length));
+});
+
+test('a friend sees the jet as its pilot flies it: throttle, path and no false refusal', () => {
+  const guest = game('guest', 3);
+  guest.craft.kind = 'plane';
+  guest.craft.yaw = 0;
+  guest.craft.mesh.userData.jet = true;
+  const seen = [];
+  guest.RC.flight.pose = (c, s) => { seen.push(s); Object.assign(c.mesh.position, { x: s.x, y: s.y, z: s.z }); c.yaw = s.yaw; };
+  /* in the air, 80 m/s to the north at six tenths of the throttle */
+  guest.on.air([2, 0, 0, 5000, 0, 0, 0, 0, 8000, PILOTED + 8 * 6], 1);
+  guest.RC.lanAircraft.update(0.05);
+  assert.strictEqual(seen.pop().power, 0.6);
+  guest.RC.lanAircraft.update(0.05);
+  assert.ok(seen.pop().z < -2, 'it flies on between two rows');
+
+  /* rows held up on the way arrive together: 10 m each, no time between */
+  const g = game('host', 1);
+  g.feet[2] = { x: 2, z: 0 };
+  g.move(2, 0, 0, PILOTED | GROUNDED);
+  g.on.airmove(g.row(0, 10, PILOTED), 2);
+  g.on.airmove(g.row(0, 20, PILOTED), 2);
+  assert.ok(!g.sent.some(m => m[0] === 'airfix'));
+});

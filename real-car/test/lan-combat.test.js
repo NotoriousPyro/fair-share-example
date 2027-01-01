@@ -112,3 +112,14 @@ test('a friend\'s shots count against the police helicopter, and a miss does not
   g.RC.lanCombat.judge(2, 'rifle', from, [{ x: 30 / long, y: 20 / long, z: 0 }]);
   assert.strictEqual(taken, 45);
 });
+
+test('a tank shell wounds the friend it strikes, and dents the car a friend drives', () => {
+  const g = load(), dir = { x: 0, z: 1 };
+  const mesh = { userData: {} };
+  g.RC.lanVehicles = { occupied: () => [{ driver: 2, mesh }] };
+  assert.ok(g.RC.lanCombat.shelled({ userData: {}, parent: { userData: { lanSeat: 2 } } }, 140, dir));
+  assert.strictEqual(g.wounds()[0][2], 2);
+  assert.ok(g.RC.lanCombat.shelled({ userData: {}, parent: mesh }, 140, dir));
+  assert.deepStrictEqual(g.sent.filter(m => m[0] === 'dent'), [['dent', 140, 2]]);
+  assert.ok(!g.RC.lanCombat.shelled({ userData: {} }, 140, dir));
+});

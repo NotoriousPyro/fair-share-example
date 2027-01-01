@@ -12,7 +12,8 @@ function town() {
   context.window = context.self = context;
   vm.createContext(context);
   const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
-  ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/building-damage.js'].forEach(load);
+  ['js/vendor/three.min.js', 'js/models/buildings.js', 'js/models/residential-detail.js',
+    'js/building-damage.js'].forEach(load);
   const { RC, THREE } = context;
   const scene = new THREE.Scene();
   RC.core = { scene };

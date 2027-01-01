@@ -57,6 +57,22 @@ test('walls give out to 260 m, harder near the centre; further only glass', () =
   assert.strictEqual(joules[400], 0);
 });
 
+test('the scorch goes once the buildings stand again, not before', () => {
+  const { RC, scene, at } = load();
+  let down = true;
+  at(100, 'house');
+  RC.buildingDamage.bodyOf = o => o;
+  RC.buildingDamage.footprint = () => down ? [] : null;
+  RC.scorchMark = { texture: () => null };
+  RC.warheadWave.start({ x: 0, y: 1, z: 0 });
+  const wait = s => { for (let t = 0; t < s; t += 0.5) RC.warheadWave.update(0.5); };
+  wait(600);
+  assert.ok(scene.getObjectByName('warhead-scorch'), 'the house is still down');
+  down = false;
+  wait(60);
+  assert.ok(!scene.getObjectByName('warhead-scorch'));
+});
+
 test('cars far out are hurt as the front gets there; a guest hurts only his own', () => {
   const run = looks => {
     const { RC, at } = load(), hurt = [], own = at(300, 'mine');
