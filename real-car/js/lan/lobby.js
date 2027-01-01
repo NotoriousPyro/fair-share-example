@@ -195,7 +195,7 @@ RC.lanLobby = (function () {
       return;
     }
     if (peers.length || lan.dedicated && lan.id) {
-      var roster = [lan.id].concat(peers).sort().map(function (id) {
+      var roster = [lan.id].concat(peers).sort(function (a, b) { return a - b; }).map(function (id) {
         return playerName(id) + (id === lan.id ? ' (you)' : '');
       });
       box.append(element('p', 'subtitle', roster.join(' · ')));
