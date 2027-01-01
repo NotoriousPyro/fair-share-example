@@ -266,6 +266,7 @@ RC.flight = (function () {
     animate(c, 0);
     ui.panel.hidden = true;
     document.body.classList.remove('flying');
+    if (RC.camera.leaveAircraft) RC.camera.leaveAircraft();
     still();
   }
 
@@ -589,20 +590,25 @@ RC.flight = (function () {
     var cam = RC.camera.camera, p = c.mesh.position;
     var fwd = v3(-Math.sin(c.yaw), 0, -Math.cos(c.yaw));
     c.mesh.updateMatrixWorld();
+    var drag = RC.camera.flightLook ? RC.camera.flightLook(dt) : { yaw: 0, pitch: 0 };
     if (view === 'cockpit') {
       var eye = c.mesh.userData.cockpit.eye || c.mesh.userData.cockpit;
       cam.position.copy(c.mesh.localToWorld(v3(eye.x, eye.y, eye.z)));
       cam.up.set(0, 1, 0).applyQuaternion(c.mesh.quaternion);
-      cam.lookAt(c.mesh.localToWorld(v3(eye.x, eye.y - 0.2, eye.z - 8)));
+      /* the head turns in the cabin, whichever way up that is */
+      var gaze = v3(0, -0.2, -8).applyEuler(new THREE.Euler(drag.pitch, -drag.yaw, 0, 'YXZ'));
+      cam.lookAt(c.mesh.localToWorld(gaze.add(v3(eye.x, eye.y, eye.z))));
     } else {
       var police = c.mesh.userData.police;
       var back = c.mesh.userData.jet ? 19 : c.kind === 'plane' ? 15 : police ? 9 : 14;
       /* the camera follows the body, which stays put when a wing rolls */
       if (c.kind === 'plane') p = middle(c).add(p).sub(v3(0, 1.4, 0));
-      var want = p.clone().addScaledVector(fwd, -back);
+      /* dragged, the view goes round the aircraft and under or over it */
+      var way = fwd.clone().applyAxisAngle(v3(0, 1, 0), -drag.yaw);
+      var want = p.clone().addScaledVector(way, -back);
       /* Keep the apron hangar behind the camera at the police pad. */
       if (police) want.addScaledVector(v3(fwd.z, 0, -fwd.x), 6);
-      want.y += 5.5;
+      want.y += 5.5 - Math.sin(drag.pitch) * back;
       if (!camAt) camAt = want.clone();
       camAt.lerp(want, 1 - Math.exp(-dt * 8));
       /* never left far behind at speed */
@@ -611,7 +617,7 @@ RC.flight = (function () {
       cam.position.copy(camAt);
       cam.position.y += shaking(c) * 2;
       cam.up.set(0, 1, 0);
-      cam.lookAt(p.x + fwd.x * 4, p.y + 1.8, p.z + fwd.z * 4);
+      cam.lookAt(p.x + way.x * 4, p.y + 1.8, p.z + way.z * 4);
     }
     if (cam.fov !== 65) {
       cam.fov = 65;
