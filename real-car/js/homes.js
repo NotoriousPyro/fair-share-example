@@ -59,7 +59,9 @@ RC.homes = (function () {
       return { x0: j.x0, z0: j.z0, x1: j.x1, z1: j.z1, top: 3 };
     });
     list.push({ id: id, kind: kind, shell: shell, inside: null, front: plan.front, walls: walls,
-      jambs: jambs, commercial: !!plan.commercial });
+      jambs: jambs, commercial: !!plan.commercial,
+      /* a landmark's door is further from its middle than a house's */
+      reach: Math.max.apply(null, o.map(function (c) { return Math.max(Math.abs(c[0]), Math.abs(c[1])); })) > 10 ? 8 : 0 });
     if (RC.models.houseMarker && shell.userData.door) {
       var sign = RC.models.houseMarker();
       shell.userData.door.add(sign);
@@ -77,8 +79,8 @@ RC.homes = (function () {
     for (var i = 0; i < list.length; i++) {
       /* a ruin with no real rooms left to show is solid: player.js's business */
       if (shut(list[i])) continue;
-      var p = list[i].shell.position;
-      if (!(Math.abs(p.x - x) < far && Math.abs(p.z - z) < far)) continue;
+      var p = list[i].shell.position, span = far + (list[i].reach || 0);
+      if (!(Math.abs(p.x - x) < span && Math.abs(p.z - z) < span)) continue;
       /* in a row of buildings, the one whose walls are closest */
       var at = toHome(list[i], x, z);
       for (var j = 0; j < list[i].walls.length; j++) {
@@ -152,8 +154,9 @@ RC.homes = (function () {
     preparing = home;
     if (!home.inside && !home.job) release(home);
     if (!home.job) {
-      home.job = home.commercial ? RC.shopInteriors.prepare(home.shell.userData.premises) :
-        RC.models.interiors.prepare(home.kind);
+      var premises = home.commercial && home.shell.userData.premises;
+      home.job = premises && premises.build ? [premises.build(0)].values() :
+        premises ? RC.shopInteriors.prepare(premises) : RC.models.interiors.prepare(home.kind);
     }
     var end = performance.now() + (home === waiting || home === active ? 3 : 1.5);
     do {
@@ -495,8 +498,9 @@ RC.homes = (function () {
     if (home.upper && home.upper.length === st.levels.length) return;
     if (!home.upper) home.upper = [null];
     while (home.upper.length < st.levels.length) {
-      var made = home.commercial ?
-        RC.models.shopUpperFloors.build(home.shell.userData.premises, home.upper.length) :
+      var premises = home.commercial && home.shell.userData.premises;
+      var made = premises ?
+        (premises.build || RC.models.shopUpperFloors.build.bind(null, premises))(home.upper.length) :
         RC.models.upperRooms.build(home.shell.userData.plan, home.upper.length);
       made.fittings = fittings(made);
       home.inside.add(made);
