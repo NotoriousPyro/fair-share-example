@@ -129,6 +129,7 @@ RC.lanWorld = (function () {
     if (down === !!a.knocked || a.dead) return;
     a.knocked = down;
     if (down) {
+      if (a.fall) return;                   /* a friend's blow floored them here already */
       var way = p.pose & 64 ? -1 : 1;       /* on his face: pushed forwards */
       a.fight.stop();
       a.fall = RC.player.fallFrom(way * Math.sin(p.h), way * Math.cos(p.h), p.h);

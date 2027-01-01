@@ -40,7 +40,7 @@ test('the friend\'s figure falls and stands again with it', () => {
     lanLobby: part(), lanNames: Object.assign(part(), { of: () => 'Ben' }),
     lanMotion: { init: m => { moved = m; }, update: nil, sample: () => ({ x: 0, y: 3, z: 0, h: 0, m: 1, pose }) },
     lanPopulation: part(), lanState: part(), lanVehicles: part(), lanFoot: part(), lanCombat: part(),
-    lanAircraft: part(), ammoCaches: part(), lanArms: { restore: nil, show: nil },
+    lanAircraft: part(), ammoCaches: part(), lanBikes: part(), lanArms: { restore: nil, show: nil },
     app: { getState: () => 'play' },
     models: { characters: { driver: () => ({ traverse: fn => fn({ isMesh: true }) }),
       skin: () => ({ skinned: {}, pivot: new THREE.Group(), minY: 0, size: { height: 1.68 }, rig }) },
@@ -62,6 +62,14 @@ test('the friend\'s figure falls and stands again with it', () => {
   RC.lanWorld.update(0.02);
   assert.ok(a.fall.dz > 0, 'thrown on his back, away from where he faces');
   assert.deepStrictEqual(falls, [3], 'on the floor he stood on');
+  pose = 1;
+  RC.lanWorld.update(0.02);
+  assert.strictEqual(a.fall, null);
+  /* punched: foot-combat.js starts the fall before his game says he is down */
+  const punched = a.fall = { dz: -1 };
+  pose = 1 | 32;
+  RC.lanWorld.update(0.02);
+  assert.strictEqual(a.fall, punched, 'he falls once, not again from his feet');
   pose = 1;
   RC.lanWorld.update(0.02);
   assert.strictEqual(a.fall, null);
