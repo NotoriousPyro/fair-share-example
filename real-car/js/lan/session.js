@@ -45,6 +45,8 @@ RC.lan = (function () {
   /* A city is the server of this very page: it may say more, and more often,
      than a friend, as a whole crowd is in one message. */
   var CITY_LIMIT = 16384, CITY_PER_SECOND = 2000, CITY_MOST = 64;
+  /* this page, to a city: joining again takes its own place back */
+  var ticket = '';
   var mates = {};              /* guest: the other guests, by id: which joining of that id */
   var joinings = 0;            /* host: counts them, so a late packet of one who left is known */
 
@@ -343,7 +345,8 @@ RC.lan = (function () {
     socket.onopen = function () {
       if (links.indexOf(link) < 0) return;
       link.open = true;
-      post(link.ev, { t: 'hello' });
+      ticket = ticket || Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+      post(link.ev, { t: 'hello', k: ticket });
     };
     socket.onmessage = function (e) {
       receive(link, typeof e.data === 'string' && e.data.indexOf('{"t":"m"') === 0 ? 'mv' : 'ev', e.data);

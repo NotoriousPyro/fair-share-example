@@ -5,6 +5,7 @@
 const crypto = require('node:crypto');
 
 const CLOCK = 2000;           /* ms between times of day */
+const ROOM = 0.8;             /* m, closer than this two figures overlap */
 
 const whole = (n, low, high) => Number.isInteger(n) && n >= low && n <= high;
 function door(d) {
@@ -21,11 +22,22 @@ function create(rules, now = Date.now) {
   /* s since the city began: the day goes round as in js/daycycle.js */
   const time = () => Math.round((now() - born) / 100) / 10;
 
-  /* on the pavement side of where the game starts, two abreast */
-  function place(id) {
-    const back = Math.floor((id - 2) / 2) * 1.4, aside = 1.8 + (id - 2) % 2 * 0.9;
+  const free = (at, walkers) => [...walkers].every(w => Math.hypot(at.x - w.x, at.z - w.z) >= ROOM);
+
+  /* on the pavement side of where the game starts, two abreast, in the first
+     spot where nobody stands */
+  function spot(n) {
+    const back = Math.floor(n / 2) * 1.4, aside = 1.8 + n % 2 * 0.9;
     return { x: start.x - aside * Math.cos(heading) + Math.sin(heading) * back,
       z: start.z + aside * Math.sin(heading) + Math.cos(heading) * back, h: heading };
+  }
+  /* was: where he stood when his connection went, if he comes back */
+  function place(walkers, was) {
+    const all = [...walkers];
+    if (was && free(was, all)) return was;
+    let n = 0;
+    while (n < all.length && !free(spot(n), all)) n++;
+    return spot(n);
   }
 
   /* extension points: what a newcomer hears, and what a player may change */
