@@ -198,6 +198,12 @@
   /* The pale clinic and terminal need a deeper night tint to match the
      houses. Use a distinct compile hook so Three caches the two shaders
      separately, including for the clinic's far Lambert materials. */
+  /* a window lit after dark: its emissive comes up with the night */
+  function litShader(shader) {
+    nightShader(shader);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= nightMix;');
+  }
   function paleWallShader(shader) {
     tintWalls(shader, 0.29);
   }
@@ -2445,7 +2451,7 @@
     /* for models/residential-detail.js */
     kit: { mat: mat, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
       merge: mergeStaticParts, glaze: glaze,
-      plane: facePlane, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, undersides: neutralUndersides },
+      plane: facePlane, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, undersides: neutralUndersides, lit: litShader },
     setNight: setNight
   };
 })();

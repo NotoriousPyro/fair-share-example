@@ -51,9 +51,9 @@
       new THREE.MeshStandardMaterial({ map: map, roughness: 0.6 });
   }
 
-  /* one mesh for all panes: six corners to each, as a blast looks for them */
-  function glassMesh(panes, band) {
-    var pos = [], nor = [], uv = [];
+  /* flat quads in one geometry, six corners to each; a colour if they have one */
+  function quads(panes) {
+    var pos = [], nor = [], uv = [], col = [];
     var base = new THREE.PlaneGeometry(1, 1).toNonIndexed();
     var at = new THREE.Object3D(), v = new THREE.Vector3(), turn = new THREE.Matrix3();
     panes.forEach(function (p) {
@@ -68,6 +68,7 @@
         v.fromBufferAttribute(base.attributes.normal, i).applyMatrix3(turn).normalize();
         nor.push(v.x, v.y, v.z);
         uv.push(base.attributes.uv.getX(i), base.attributes.uv.getY(i));
+        if (p.c) { var c = new THREE.Color(p.c); col.push(c.r, c.g, c.b); }
       }
     });
     base.dispose();
@@ -75,11 +76,28 @@
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    if (col.length) geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    return geo;
+  }
+
+  /* a blast looks for the panes by this mesh's name */
+  function glassMesh(panes, band) {
     var material = band === 'far' ? new THREE.MeshLambertMaterial({ color: '#46606f' }) :
       new THREE.MeshStandardMaterial({ color: '#7fa0b4', roughness: 0.08, metalness: 0.4,
         transparent: true, opacity: 0.55, depthWrite: false });
-    var mesh = new THREE.Mesh(geo, material);
+    var mesh = new THREE.Mesh(quads(panes), material);
     mesh.name = 'window-glass';
+    return mesh;
+  }
+
+  /* what stands behind the panes and is lit after dark: the shops and a
+     window in three upstairs. By day a dark room or a drawn curtain */
+  function litMesh(lamps, band) {
+    var Kind = band === 'far' ? THREE.MeshLambertMaterial : THREE.MeshStandardMaterial;
+    var material = new Kind({ vertexColors: true, emissive: '#ffc675', emissiveIntensity: 0.6 });
+    material.onBeforeCompile = kit.lit;
+    var mesh = new THREE.Mesh(quads(lamps), material);
+    mesh.name = 'night-windows';
     return mesh;
   }
 
@@ -89,7 +107,7 @@
     var wall = WALLS[(v * 5 + 1) % WALLS.length], trim = TRIM[(v >>> 1) % TRIM.length];
     var paint = PAINT[(v * 7 + 3) % PAINT.length];
     var near = band === 'full';
-    var g = new THREE.Group(), panes = [], mats = {};
+    var g = new THREE.Group(), panes = [], lamps = [], mats = {};
     g.name = 'shop';
     function mat(c) { return mats[c] || (mats[c] = kit.mat(c, 0.75)); }
     function box(w, h, d, c, x, y, z) {
@@ -115,6 +133,10 @@
     function pane(face, u, y, w, h, out) {
       var p = place(face, u, out);
       panes.push({ x: p.x, y: y + h / 2, z: p.z, r: face.r, w: w, h: h });
+    }
+    function lamp(face, u, y, w, h, c, out) {
+      var p = place(face, u, out);
+      lamps.push({ x: p.x, y: y + h / 2, z: p.z, r: face.r, w: w, h: h, c: c });
     }
 
     var street = [faces.front];
@@ -152,7 +174,7 @@
         on(face, u, 0, wide, 0.55, 0.12, paint, -0.4);
         pane(face, u, 0.55, wide, 2.05, -0.3);
         on(face, u, 2.6, wide, 0.1, 0.12, paint, -0.4);
-        on(face, u, 0.55, wide, 2.05, 0.03, '#2b2a2c', -DEEP);
+        lamp(face, u, 0.55, wide, 2.05, '#2b2a2c', -DEEP + 0.03);
         if (kind === 2) {       /* an office shows its blinds, not goods */
           for (var sl = 0; sl < (near ? 9 : 0); sl++) {
             on(face, u, 1.35 + sl * 0.14, wide - 0.15, 0.09, 0.03, '#d6d2c6', -0.42);
@@ -205,7 +227,8 @@
         for (var i = 0; i < n; i++) {
           var u = -face.len / 2 + (i + 0.5) * step;
           on(face, u, y - 0.06, w + 0.2, h + 0.12, 0.04, trim, 0);
-          on(face, u, y, w, h, 0.02, (v + i + s) % 3 ? '#35424c' : '#8c8474', 0.04);
+          if ((v + i + s) % 3) on(face, u, y, w, h, 0.02, '#35424c', 0.04);
+          else lamp(face, u, y, w, h, '#8c8474', 0.06);
           pane(face, u, y, w, h, 0.075);
           if (!near) continue;
           on(face, u, y, 0.06, h, 0.05, trim, 0.05);
@@ -253,6 +276,7 @@
     g.userData.doorSide = '+z';
     g.userData.frontage = { kind: kind, corner: corner };
     kit.merge(g);
+    g.add(litMesh(lamps, band));
     g.add(glassMesh(panes, band));
     return g;
   }

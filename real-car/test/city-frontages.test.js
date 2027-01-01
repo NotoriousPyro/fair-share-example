@@ -33,3 +33,21 @@ test('each block is a shop to the town, with a wall the size its plot has', () =
     assert.strictEqual(plot.footprint.z1 * 2, b.userData.size.z);
   }
 });
+
+test('the shops and some windows upstairs are lit after dark, and only then', () => {
+  const w = load(['vendor/three.min', 'models/buildings', 'models/city-frontages']);
+  const block = w.RC.models.buildings.frontage(0, 1, 2);
+  for (const level of block.levels) {
+    const lit = level.object.getObjectByName('night-windows');
+    assert.ok(lit && lit.geometry.attributes.position.count > 0);
+    assert.ok(lit.material.emissive.getHex() > 0);
+    const shader = { uniforms: {}, vertexShader: '',
+      fragmentShader: '#include <color_fragment>\n#include <emissivemap_fragment>' };
+    lit.material.onBeforeCompile(shader);
+    assert.match(shader.fragmentShader, /totalEmissiveRadiance \*= nightMix/);
+    w.RC.models.buildings.setNight(1);
+    assert.strictEqual(shader.uniforms.nightMix.value, 1);
+    w.RC.models.buildings.setNight(0);
+    assert.strictEqual(shader.uniforms.nightMix.value, 0);
+  }
+});
