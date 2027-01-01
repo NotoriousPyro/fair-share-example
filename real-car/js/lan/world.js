@@ -160,6 +160,7 @@ RC.lanWorld = (function () {
     if (state !== 'menu' && state !== 'intro') RC.lanAircraft.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt);
+    if (state !== 'menu' && state !== 'intro') RC.lanBikes.update(dt);
   }
 
   /* A guest arrives on foot beside the host. */
@@ -191,6 +192,7 @@ RC.lanWorld = (function () {
     RC.lanVehicles.init();
     RC.lanFoot.init();
     RC.lanCombat.init();
+    RC.lanBikes.init();
     RC.lanAircraft.init();
     RC.ammoCaches.init();
     lan.on('leave', remove);
