@@ -173,7 +173,7 @@ RC.worldParts.placement = function (W) {
           if (treeSite && t - lastTree > 16 && Math.abs(x - 105.5) > 7 &&
               !treeOnPaved(x, z) && !overRamp(x, z, 2.5) && !nearGrove(x, z)) {
             lastTree = t;
-            var tree = M.trees.tree(Math.floor(random() * 3), x, z);
+            var tree = M.trees.node(Math.floor(random() * 3), x, z);
             tree.position.set(x, 0, z);
             W.root.add(tree);
             RC.sceneryQuality.add(tree, true);
@@ -235,7 +235,9 @@ RC.worldParts.placement = function (W) {
       if (p.model === 'nature.tree' && treeOnPaved(p.x, p.z)) continue;
       var obj;
       if (p.model === 'nature.fence') obj = fn(p.variant);       /* variant = length */
-      else if (p.model === 'nature.tree') obj = fn(p.variant, p.x, p.z);
+      else if (p.model === 'nature.tree') {
+        obj = RC.models.trees ? RC.models.trees.node(p.variant, p.x, p.z) : fn(p.variant, p.x, p.z);
+      }
       else if (p.model === 'buildings.house') obj = fn(p.variant, p.height);
       else if (p.model === 'buildings.home') obj = fn(p.variant, p.paint);
       else if (p.model === 'buildings.frontage') obj = fn(p.variant, p.corner, p.apron);

@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 function load() {
   const at = { 1: { x: 0, y: 0, z: 0, m: 1 }, 2: { x: 0, y: 0, z: 10, m: 1 } };
-  const sent = [], knocked = [], handlers = {};
+  const sent = [], knocked = [], handlers = {}, hits = [];
   let wall = false;
   const RC = {
     lan: { role: 'host', id: 1, peers: [2], send: (type, d, to) => sent.push([type, d, to]),
@@ -16,6 +16,7 @@ function load() {
     lanMotion: { player: seat => at[seat] },
     pedestrians: { walking: () => [{ x: 4, z: 10, root: { position: { y: 0 } } }] },
     traffic: { vehicles: [], wrecks: [] },
+    lanWounds: { hit: (seat, from, at, power) => hits.push([seat, power]), out: () => false },
     extraWeapons: { GUNS: { rifle: { interval: 1400, mag: 5, reload: 2.6, damage: 45, range: 600, pellets: 1 } } },
     weapons: { knock: root => knocked.push(root), heard() {}, wounded() {} },
     blast: { clear: () => !wall },
@@ -24,7 +25,7 @@ function load() {
   const window = { RC };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/lan/combat.js', 'utf8'), { window, RC });
   RC.lanCombat.init();
-  return { RC, sent, knocked, handlers, at, wall: v => { wall = v; },
+  return { RC, sent, knocked, handlers, hits, at, wall: v => { wall = v; },
     wounds: () => sent.filter(m => m[0] === 'wound') };
 }
 
@@ -34,13 +35,11 @@ const ahead = [{ x: 0, y: 0, z: 1 }];
 test('a friend in the line of fire loses health, one behind a wall does not', () => {
   const g = load();
   g.RC.lanCombat.judge(1, 'pistol', eye, ahead);
-  assert.strictEqual(g.wounds().length, 1);
-  assert.strictEqual(g.wounds()[0][2], 2);
-  assert.strictEqual(g.wounds()[0][1][0], 24);
+  assert.deepStrictEqual(g.hits, [[2, 1]]);
   g.wall(true);
   g.RC.lanCombat.update(1);
   g.RC.lanCombat.judge(1, 'pistol', eye, ahead);
-  assert.strictEqual(g.wounds().length, 1);
+  assert.strictEqual(g.hits.length, 1);
 });
 
 test('the host holds a gun to its rate, its magazine and the place its owner is', () => {
@@ -71,11 +70,12 @@ test('a dead friend takes no more, until he is back', () => {
   g.RC.lanWorld = { avatar: () => null };
   g.handlers.died(1, 2);
   g.RC.lanCombat.judge(1, 'pistol', eye, ahead);
-  assert.strictEqual(g.wounds().length, 0);
+  assert.strictEqual(g.hits.length, 0);
+  assert.ok(!g.RC.lanCombat.judge(2, 'pistol', { x: 0, y: 1.4, z: 10 }, ahead), 'nor fires');
   g.handlers.died(0, 2);
   g.RC.lanCombat.update(1);
   g.RC.lanCombat.judge(1, 'pistol', eye, ahead);
-  assert.strictEqual(g.wounds().length, 1);
+  assert.strictEqual(g.hits.length, 1);
 });
 
 test('a friend at the wheel: a shot and a blast damage the car, on the machine that drives it', () => {
