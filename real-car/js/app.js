@@ -512,6 +512,7 @@ RC.app = (function () {
 
   function startRound() {
     if (RC.impactDebris) RC.impactDebris.clear();
+    if (RC.woundPoses) RC.woundPoses.reset();
     if (RC.melee) RC.melee.reset();
     RC.satnavHealth.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
@@ -524,6 +525,8 @@ RC.app = (function () {
     RC.models.bank.reset();
     if (RC.bankRobbery) RC.bankRobbery.clear();
     RC.flight.reset();
+    if (RC.vehicleRespawn) RC.vehicleRespawn.reset();
+    if (RC.npcWounds) RC.npcWounds.reset();
     if (RC.models.outerSuburb) RC.models.outerSuburb.reset();
     RC.satnavUI.close();
     holdScene = false;
@@ -628,8 +631,10 @@ RC.app = (function () {
     if (state === 'play' && RC.models.outerSuburb) RC.models.outerSuburb.flatten(RC.car.state);
     /* in a LAN game the others play on past this one's menu, death or card */
     if (state !== 'play' && RC.lan && RC.lan.id) RC.warhead.tick(dt);
-    if (state === 'play') RC.flight.ambient(dt);
-    else {
+    if (state === 'play') {
+      RC.flight.ambient(dt);
+      if (RC.vehicleRespawn) RC.vehicleRespawn.update(dt);
+    } else {
       RC.flight.quiet();
       RC.airPursuit.quiet();
     }
@@ -671,6 +676,7 @@ RC.app = (function () {
       /* dealership before the car: its display cars join the world group
          now, so car.js collects them as solid obstacles on this first
          update (the static list is built lazily, once) */
+      if (RC.woundPoses) RC.woundPoses.restore();
       if (RC.dealership && typeof RC.dealership.update === 'function') RC.dealership.update(dt);
       /* The horn bypasses the neutral input above and polls raw keys.
          Release it on exit and discard presses while walking. */
@@ -721,10 +727,13 @@ RC.app = (function () {
       RC.missions.update(dt, RC.car.state);
       RC.jobs.update(dt);
       RC.gangConflicts.update(dt);
+      /* after everybody has taken their step: a lean, and the bleeding */
+      RC.npcWounds.update(dt);
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.tankDrive.dials(RC.lanAircraft.dials(RC.lanVehicles.dials(RC.car.state))));
       RC.audio.engine(RC.car.state.rpm);
+      if (RC.woundPoses) RC.woundPoses.apply(dt, walker.mode === 'foot' ? walker.pos : RC.car.state.pos);
       warmNewcomers();
     } else if (state === 'intro') {
       if (!playViewWarmedIntro) {

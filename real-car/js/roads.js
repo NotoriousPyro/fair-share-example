@@ -103,13 +103,13 @@ RC.roads = (function () {
 
   var drops = [];         // dropped kerbs of the last build
 
-  var WIDTHS = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+  var WIDTHS = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6, lane: 7 };
   var COLORS = {
     street: 0x3a3a3e,
     arterial: 0x2e2e34,
     country: 0x55524a,
     highway: 0x2a2a30,
-    ramp: 0x44444a,
+    ramp: 0x44444a, lane: 0x3a3a3e,
     sidewalk: 0x9a9a94,
     shoulder: 0x8a8578
   };
@@ -558,7 +558,8 @@ RC.roads = (function () {
        drawn as arcs below) */
     for (i = 0; i < edges.length; i++) {
       e = edges[i];
-      if (e.class === 'ramp') continue;
+      /* a lane's broken asphalt is the estate's own (models/outer-suburb.js) */
+      if (e.class === 'ramp' || e.class === 'lane') continue;
       a = nodes[e.a];
       b = nodes[e.b];
       if (!a || !b) continue;

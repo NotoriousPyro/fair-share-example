@@ -80,6 +80,15 @@ RC.lanAircraft = (function () {
     });
   }
 
+  /* the host has put one left lying back on its stand: tell everybody */
+  function retired(i) {
+    if (!host()) return;
+    delete rotors[i];
+    var now = row(i, false);
+    said[i] = { row: now, by: 1, at: performance.now() };
+    lan().send('air', [1].concat(now));
+  }
+
   function show(by, r) {
     var i = r[0], c = crafts()[i], old = said[i];
     var flags = r[8], piloted = !!(flags & PILOTED), burnt = !!(flags & BURNT);
@@ -456,5 +465,5 @@ RC.lanAircraft = (function () {
       var c = crafts()[riding];
       return Object.assign({}, own, { pos: c.mesh.position, heading: c.yaw, speed: c.speed,
         aloft: true });            /* an aircraft has no gear to show */
-    } };
+    }, retired: retired };
 })();

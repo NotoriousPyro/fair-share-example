@@ -50,7 +50,7 @@ window.RC = window.RC || {};
 RC.satnav = (function () {
   'use strict';
 
-  var SPEED = { street: 12, arterial: 15, country: 19, highway: 26, ramp: 13 }; /* m/s */
+  var SPEED = { street: 12, arterial: 15, country: 19, highway: 26, ramp: 13, lane: 8 }; /* m/s */
   var TURN_COST = 4;          /* s a turn takes */
   var U_TURN_COST = 25;       /* s, turning round in the road, */
   var U_TURN_HIGHWAY = 90;    /*   and on the highway */
@@ -85,6 +85,7 @@ RC.satnav = (function () {
   /* ---------- the road network ---------- */
 
   function nameOf(a, b, cls) {
+    if (cls === 'lane') return 'Mill Lane';      /* the only one there is */
     if (cls !== 'street' && cls !== 'arterial') return cls === 'highway' ? 'Highway' : '';
     return (a.x === b.x ? NAMES.x[a.x] : a.z === b.z ? NAMES.z[a.z] : '') || '';
   }
@@ -514,8 +515,8 @@ RC.satnav = (function () {
   var lost = 0, wrong = 0, planned = { t: 0, x: 0, z: 0 };
 
   function me() {
-    var p = RC.player && RC.player.state, car = RC.car && RC.car.state;
-    var foot = p && p.mode === 'foot', own = foot || (p && p.pos) ? p : car;
+    var p = RC.player && RC.player.state;
+    var foot = p && p.mode === 'foot', own = RC.satnavPosition.state();
     if (!own || !own.pos) return null;
     return { x: own.pos.x, z: own.pos.z, heading: foot ? undefined : own.heading,
       speed: Math.abs(own.speed || 0) };

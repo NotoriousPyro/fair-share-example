@@ -598,7 +598,7 @@ RC.pedestrians = (function () {
      curb top on the sidewalk strips and corner curves, the road
      surface on the roadway ribbons and patches, the ground elsewhere. */
 
-  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6, lane: 7 };
   var CURB_W = 3;        /* roads.js SIDEWALK_W */
   var SHOULDER_W = 1;    /* roads.js SHOULDER_W */
 
@@ -1980,6 +1980,7 @@ RC.pedestrians = (function () {
     var fleeing = running || !!wary;
     var speed = running ? RUN_SPEED : !wary ? WALK_SPEED :
       WARY_SPEED * Math.min(1, (time - wary.since) / 0.6);
+    if (RC.npcWounds) speed *= RC.npcWounds.slow(w.root);
     var leanTarget = running ? FLEE_LEAN : 0;
     w.lean += (leanTarget - w.lean) * Math.min(1, dt * 8);
     w.root.rotation.x = w.gait ? 0 : -w.lean;

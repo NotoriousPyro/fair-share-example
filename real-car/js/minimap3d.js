@@ -52,14 +52,14 @@ RC.minimap3d = (function () {
   var BLIP_LIMIT = 16;        /* nearest first, so traffic cannot cover the road */
   var SKY_COLOR = 0x0a141d;
   var GROUND_COLOR = 0x16232e;
-  var ROAD_Y = { street: 0.06, arterial: 0.08, country: 0.10, highway: 0.12, ramp: 0.14 };
+  var ROAD_Y = { street: 0.06, arterial: 0.08, country: 0.10, highway: 0.12, ramp: 0.14, lane: 0.05 };
   /* Same widths as the real road surfaces (roads.js builds street 12,
      arterial 16, country 8, highway 17, ramp 6 meters), so the dart
      always sits on its road, even at the lane edge. */
-  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6, lane: 7 };
   var ROAD_COLORS = {
     arterial: 0xb0bac4, country: 0xa58355, highway: 0xe39a4e,
-    ramp: 0x7c8288, street: 0x77838e
+    ramp: 0x7c8288, street: 0x77838e, lane: 0x77838e
   };
   var DART_COLOR = 0x62d9ff;
   var MARKER_COLOR = 0xffd54a;
@@ -573,7 +573,7 @@ RC.minimap3d = (function () {
     var estate = RC.outerSuburb;
     if (estate) {
       places.push({ id: 'district:suburb', name: estate.name, kind: 'home',
-        x: estate.centre.x, z: estate.centre.z, approach: { x: 22, z: 100 } });
+        x: estate.centre.x, z: estate.centre.z, approach: { x: estate.centre.x, z: estate.centre.z } });
     }
     return secret();
   }
@@ -732,7 +732,7 @@ RC.minimap3d = (function () {
       ctx.lineWidth = 3;
       ctx.stroke();
     }
-    var me = RC.player && RC.player.state.mode === 'foot' ? RC.player.state : RC.car.state;
+    var me = RC.satnavPosition.state();
     var player = view.project(me.pos);
     var boxes = [{ x: player.x, y: player.y, w: 13, h: 14 }];
     /* the coordinate label keeps its corner; the map's own labels move */

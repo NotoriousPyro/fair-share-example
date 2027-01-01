@@ -274,6 +274,9 @@ RC.police = (function () {
      on foot. { root, rig, pistol, x, z, v, walk, side, onFoot, officerDown } */
   var footOfficers = [];
   var FOOT_SPEED = 4.5;       /* m/s: a little faster than the player runs */
+  /* what a wound leaves of an officer (npc-wounds.js) */
+  function stride(root) { return RC.npcWounds ? RC.npcWounds.slow(root) : 1; }
+  function reload(root) { return RC.npcWounds ? RC.npcWounds.delay(root) : 1; }
   var FOOT_ROOM = 0.35;       /* m he keeps from walls and cars */
   var FOOT_NEAR = 60;         /* m: this close he keeps the player from escaping */
   var FOOT_KEEP = 140;        /* m: left further behind he is out of the chase */
@@ -3459,6 +3462,7 @@ RC.police = (function () {
     if (!fireOfficer) return;
     fireOfficer.visible = false;
     if (fireOfficer.parent) fireOfficer.parent.remove(fireOfficer);
+    if (RC.npcWounds) RC.npcWounds.heal(fireOfficer);
   }
 
   /* Hit by the player: his fire ends at once. The weapons module tips the
@@ -3729,7 +3733,7 @@ RC.police = (function () {
     if (goal && !pose.active) {
       if (!search.reachable(root.position, goal)) abandon();
       else {
-        var part = Math.min(1, FOOT_SPEED * dt / footGap(f, goal));
+        var part = Math.min(1, FOOT_SPEED * stride(root) * dt / footGap(f, goal));
         f.x += (goal.x - f.x) * part;
         f.z += (goal.z - f.z) * part;
         face = Math.atan2(x - goal.x, z - goal.z);
@@ -3755,7 +3759,7 @@ RC.police = (function () {
       if ((friend() || !onFoot() || point) && RC.crewCover.clear(origin, lastMuzzle, root, nearby) &&
           RC.crewCover.clear(origin, point || target, root, nearby)) {
         weapon.fire();
-        returnFireAt = time + RETURN_FIRE_EVERY;
+        returnFireAt = time + RETURN_FIRE_EVERY * reload(root);
         if (friend()) RC.lanCombat.officer(suspect, origin, target);
         else RC.weapons.policeShot(origin, target.clone().setY(target.y - 1.05), root, point);
         d.out = false;
@@ -4245,7 +4249,7 @@ RC.police = (function () {
       var yaw = footWay(f, goal);
       if (yaw !== null) {
         face = yaw;
-        var step = Math.min(gap, dt * (target ? FOOT_SPEED : 1.6));
+        var step = Math.min(gap, dt * (target ? FOOT_SPEED : 1.6) * stride(f.root));
         f.x -= Math.sin(face) * step;
         f.z -= Math.cos(face) * step;
       }
@@ -4333,7 +4337,7 @@ RC.police = (function () {
       } else if (state.wanted > 0 && room > 0 && !covering) {
         var yaw = footWay(f, pp);
         /* easing up near him, so running beside him stays smooth */
-        if (yaw !== null) { face = yaw; pace = Math.min(FOOT_SPEED, playerSpeed() + room * 3); }
+        if (yaw !== null) { face = yaw; pace = Math.min(FOOT_SPEED * stride(f.root), playerSpeed() + room * 3); }
       }
       /* as near the spot as he gets with nobody in sight: he looks all round */
       if (searching && !f.leaving && f.car && (room < 0.5 || !pace)) {
