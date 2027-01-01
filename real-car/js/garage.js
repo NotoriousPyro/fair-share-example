@@ -1142,7 +1142,9 @@ RC.garage = (function () {
       } else if (open && e.target !== el.plateInput &&
           (!RC.app || RC.app.getState() === 'play')) {
         /* browsing: Tab, Enter and Space work the buttons, nothing plays */
-        if (KEEP.indexOf(e.code) < 0) e.preventDefault();
+        /* the browser's own keys (reload, zoom) stay the browser's */
+        var browsers = e.ctrlKey || e.metaKey || e.altKey || /^F\d/.test(e.code);
+        if (KEEP.indexOf(e.code) < 0 && !browsers) e.preventDefault();
         e.stopImmediatePropagation();
       } else if (!e.repeat) delete muted[e.code];
       else if (muted[e.code]) e.stopImmediatePropagation();

@@ -43,12 +43,15 @@ function town() {
     car.speed = speed;
     for (let t = 0; t < (seconds || 1); t += 0.05) RC.garage.update(0.05);
   }
-  const press = (code, repeat) => {
+  let prevented = false;
+  const press = (code, repeat, held) => {
     let stopped = false;
-    keys.forEach(fn => fn({ code, repeat, preventDefault() {}, stopImmediatePropagation() { stopped = true; } }));
+    prevented = false;
+    keys.forEach(fn => fn(Object.assign({ code, repeat, preventDefault() { prevented = true; },
+      stopImmediatePropagation() { stopped = true; } }, held)));
     return !stopped;
   };
-  return { RC, car, at, panel, press, ids, save, close: () => ids['garage-close'].click() };
+  return { RC, car, at, panel, press, prevented: () => prevented, ids, save, close: () => ids['garage-close'].click() };
 }
 
 test('the forecourt and the front of the bay do not open it', () => {
@@ -114,6 +117,16 @@ test('Esc or the garage key shuts it, without pausing or opening it again', () =
     assert.ok(!t.press(code, false), code + ' goes no further');
     assert.ok(!t.panel());
     assert.ok(t.press('Escape', false), 'shut, Esc pauses as ever');
+  }
+});
+
+test('browsing, no key plays and the browser keeps its own', () => {
+  const t = town();
+  t.at(-9, 4);
+  t.at(-2, 4);
+  assert.ok(!t.press('KeyW', false) && t.prevented());
+  for (const [code, held] of [['F5'], ['KeyR', { ctrlKey: true }], ['Minus', { metaKey: true }]]) {
+    assert.ok(!t.press(code, false, held) && !t.prevented(), code);
   }
 });
 
