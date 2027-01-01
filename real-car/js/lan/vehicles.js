@@ -61,7 +61,9 @@ RC.lanVehicleSeats = function () {
  * everybody. Another player's car is drawn here as a solid copy. A car
  * reaches the wire as [type, colour, x, y, z, heading, driven, traffic id,
  * driver's foot x, z] and what vehicle-visuals.js moves, lengths in
- * centimetres and headings in milliradians. */
+ * centimetres and headings in milliradians. Everybody also tells where the
+ * cars he bought stand, as [stock number, type, colour, x, y, z, heading,
+ * burnt]: ownership and the save stay his. */
 RC.lanVehicles = (function () {
   'use strict';
 
@@ -77,6 +79,8 @@ RC.lanVehicles = (function () {
   var mine = null, boomed = false, elapsed = 0;
   var mySeat = 0, leaving = false;   /* my seat; out, the host not yet told */
   var QUIET = 500;          /* ms without word of a car: it counts as standing */
+  var BOUGHT = 0.5, SAME = 2.5;    /* s between tellings; m: that very car */
+  var bought = {}, told = 0;       /* by owner: { stock number: { row, mesh, burnt } } */
 
   function lan() { return RC.lan; }
   function host() { return lan().role === 'host'; }
@@ -101,10 +105,8 @@ RC.lanVehicles = (function () {
 
   /* ---- drawing the others ---- */
 
-  function drop(driver) {
-    var c = cars[driver];
-    if (!c) return;
-    delete cars[driver];
+  /* the copy of one car, out of the town */
+  function discard(c) {
     RC.car.removeDynamicStatic(c.mesh);
     RC.core.scene.remove(c.mesh);
     /* the wreck first: it gives the copy its own paint back to be freed */
@@ -112,23 +114,86 @@ RC.lanVehicles = (function () {
     if (c.burst) RC.carFirefx.remove(c.burst);
   }
 
+  function drop(driver) {
+    var c = cars[driver];
+    if (!c) return;
+    delete cars[driver];
+    discard(c);
+  }
+
+  /* a solid copy of a friend's car */
+  function make(type, colour, owner) {
+    var mesh;
+    if (TYPES[type] === 'own') {
+      mesh = RC.models.sedan({});
+      RC.models.sedanParts.attach(mesh);
+      /* the headlamps would light the town twice over */
+      mesh.traverse(function (o) { if (o.isLight) o.visible = false; });
+    } else if (TYPES[type] === 'motorbike') mesh = RC.models.motorbike.vehicle();
+    else mesh = RC.traffic.build(TYPES[type], colour);
+    mesh.userData.lanGhost = owner;
+    RC.core.scene.add(mesh);
+    return mesh;
+  }
+
+  /* ---- the cars they bought ---- */
+
+  function dropBought(owner, stock) {
+    var list = bought[owner];
+    if (!list) return;
+    (stock === undefined ? Object.keys(list) : [stock]).forEach(function (k) {
+      if (list[k]) discard(list[k]);
+      delete list[k];
+    });
+  }
+
+  /* not drawn a second time: the car he drives or has just left is drawn
+     from his driving, and one still on the lot here stands there already */
+  function drawnAlready(owner, r) {
+    var x = r[3] / 100, z = r[5] / 100, c = cars[owner];
+    if (c && Math.hypot(c.row[2] / 100 - x, c.row[4] / 100 - z) < SAME) return true;
+    var s = RC.dealership.stock[r[0]], here = s && s.mesh;
+    return !!here && Math.hypot(here.position.x - x, here.position.z - z) < 0.75;
+  }
+
+  function showBought(owner, rows) {
+    var list = bought[owner] || (bought[owner] = {}), kept = {};
+    rows.forEach(function (r) {
+      if (drawnAlready(owner, r)) return;
+      var k = r[0], c = list[k];
+      kept[k] = true;
+      if (c && String(c.row) === String(r)) return;
+      if (c) dropBought(owner, k);
+      var mesh = make(r[1], r[2], owner);
+      mesh.position.set(r[3] / 100, r[4] / 100, r[5] / 100);
+      mesh.rotation.y = r[6] / 1000;
+      RC.car.addDynamicStatic(mesh);
+      c = list[k] = { mesh: mesh, row: r };
+      if (r[7]) {
+        c.burnt = RC.carFirefx.burnt(mesh);
+        if (c.burnt) RC.core.scene.add(c.burnt.group);
+      }
+    });
+    Object.keys(list).forEach(function (k) { if (!kept[k]) dropBought(owner, k); });
+  }
+
+  function tellBought() {
+    lan().send('bought', RC.dealership.parked().map(function (o) {
+      var m = o.mesh, at = RC.vehicleRoll.base(m) || { x: m.position.x, z: m.position.z, h: m.rotation.y };
+      return [o.index, Math.max(0, TYPES.indexOf(typeOf(m))), m.userData.colour || 0,
+        cm(at.x), cm(RC.car.groundHeight(at.x, at.z)), cm(at.z), mrad(at.h),
+        RC.car.health.state(m) === 'burnt' ? 1 : 0];
+    }));
+  }
+
   function show(driver, r) {
     var c = cars[driver], now = performance.now();
     var x = r[2] / 100, y = r[3] / 100, z = r[4] / 100;
     if (c && (c.row[0] !== r[0] || c.row[1] !== r[1] || c.burnt && r[6])) { drop(driver); c = null; }
     if (!c) {
-      var mesh;
-      if (TYPES[r[0]] === 'own') {
-        mesh = RC.models.sedan({});
-        RC.models.sedanParts.attach(mesh);
-        /* the headlamps would light the town twice over */
-        mesh.traverse(function (o) { if (o.isLight) o.visible = false; });
-      } else if (TYPES[r[0]] === 'motorbike') mesh = RC.models.motorbike.vehicle();
-      else mesh = RC.traffic.build(TYPES[r[0]], r[1]);
-      mesh.userData.lanGhost = driver;
+      var mesh = make(r[0], r[1], driver);
       mesh.position.set(x, y, z);
       mesh.rotation.y = r[5] / 1000;
-      RC.core.scene.add(mesh);
       RC.car.addDynamicStatic(mesh);
       c = cars[driver] = { mesh: mesh, at: now, speed: 0, row: r, from: { x: x, z: z, at: now } };
     } else {
@@ -406,6 +471,7 @@ RC.lanVehicles = (function () {
       ps.heading = v.heading;
       if (playing) RC.camera.update(dt, v);
     }
+    if (RC.dealership && (told += dt) >= BOUGHT) { told = 0; tellBought(); }
     elapsed += dt;
     if (elapsed < PERIOD) return;
     elapsed = 0;
@@ -429,6 +495,8 @@ RC.lanVehicles = (function () {
 
   function clear() {
     Object.keys(cars).forEach(drop);
+    Object.keys(bought).forEach(function (owner) { dropBought(owner); });
+    bought = {};
     if (riding !== null) {
       riding = null;
       RC.player.unride(RC.player.state.pos, RC.player.state.heading);
@@ -522,6 +590,13 @@ RC.lanVehicles = (function () {
         return whole(r, 3) && player(r[0]) && player(r[1]);
       }) ? d : null;
     } });
+    net.define('bought', { relay: true, valid: function (d) {
+      return Array.isArray(d) && d.length <= 7 && d.every(function (r) {
+        return whole(r, 8) && r[0] >= 0 && r[0] < 7 && r[1] >= 0 && r[1] < TYPES.length &&
+          r[2] >= 0 && r[2] <= 40 && Math.abs(r[3]) <= 150000 && Math.abs(r[5]) <= 150000;
+      }) ? d : null;
+    } });
+    net.on('bought', function (rows, from) { if (from !== net.id && RC.dealership) showBought(from, rows); });
     net.define('boom', { valid: function (d) { return player(d) ? d : null; } });
     net.on('car', function (r, from) { if (host()) accept(from, r); });
     net.on('drive', function (d, from) {
@@ -560,6 +635,7 @@ RC.lanVehicles = (function () {
     net.on('end', clear);
     net.on('leave', function (id) {
       drop(id);
+      dropBought(id);
       if (!host()) { delete said[id]; return; }
       empty(id);
       delete said[id];
