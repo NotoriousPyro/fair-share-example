@@ -18,6 +18,7 @@ RC.tuningMenu = (function () {
   var SYSTEMS = ['Engine', 'Turbo', 'Chassis'];
   /* the stock sedan's engine: what a factor of 1 reads as */
   var STOCK_NM = [[1000, 128], [2000, 175], [3000, 192], [4000, 196], [5000, 182], [6500, 142]];
+  var WHEEL_R = 0.33;
   var SEDAN_KG = 1400;
 
   var root = null, el = {}, o = null, isOpen = false;
@@ -86,14 +87,15 @@ RC.tuningMenu = (function () {
     });
     /* a full-throttle start through the gears: the limiter, or sooner the
        air and the road (js/tyre-forces.js), end it */
-    var gears = RC.data.tuning.car.gears, gear = 1, v = 0, t = 0, sprint = null;
+    var box = RC.transmission.of(car.id === 'own' ? null : car.mesh || { name: String(car.model || '').replace('vehicles.', '') });
+    var run = RC.transmission.create(), v = 0, t = 0, sprint = null;
     var cap = base.maxSpeed * perf.speed * m.kind.top, dt = 0.02;
     while (v < cap && t < 120) {
-      while (gear < gears.length && v > gears[gear - 1].upAt * m.kind.gear) gear++;
-      var rpm = Math.min(6500, 700 + v * gears[gear - 1].ratio * 140);
-      var gain = lerp(base.knots, v) * m.kind.accel * m.scale * lerp(factors, rpm) -
+      var pull = RC.transmission.step(run, box, dt,
+        { road: v, wheel: v, throttle: 1, radius: WHEEL_R });
+      var gain = lerp(base.knots, v) * m.kind.accel * m.scale * lerp(factors, run.rpm) * pull -
         0.0009 * m.kind.drag * v * v - 0.14;
-      if (gain < 0.005) break;
+      if (gain < 0.005 && !run.shift) break;
       v += gain * dt;
       t += dt;
       if (sprint == null && v >= 100 / 3.6) sprint = t;
