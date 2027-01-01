@@ -74,3 +74,11 @@ for (const [name, floors] of [['clinic', 2], ['station', 3]]) {
     RC.homes = homes;
   });
 }
+
+test('what the windows show: every floor, in one mesh each', () => {
+  const stand = RC.models.buildings.station().userData.premises.stand();
+  assert.strictEqual(stand.children.length, 3);
+  for (const floor of stand.children) {
+    assert.strictEqual(floor.children.filter(m => !m.material.map).length, 1);
+  }
+});
