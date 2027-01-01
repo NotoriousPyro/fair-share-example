@@ -39,6 +39,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/vendor/three.min.js" data-kb="600"></script>
 <script type="rc/part" data-src="js/data/tuning.js"></script>
 <script type="rc/part" data-src="js/data/physicsTuning.js"></script>
+<script type="rc/part" data-src="js/data/transmissions.js"></script>
 <script type="rc/part" data-src="js/data/atmosphere.js"></script>
 <script type="rc/part" data-src="js/data/inputMap.js"></script>
 <script type="rc/part" data-src="js/data/introScenes.js"></script>
@@ -161,11 +162,13 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/world/road-mesh.js"></script>
 <script type="rc/part" data-src="js/roads.js"></script>
 <script type="rc/part" data-src="js/graphics-quality.js"></script>
+<script type="rc/part" data-src="js/smoke-budget.js"></script>
 <script type="rc/part" data-src="js/effects-quality.js"></script>
 <script type="rc/part" data-src="js/graphics-effects.js"></script>
 <script type="rc/part" data-src="js/distant-scenery.js"></script>
 <script type="rc/part" data-src="js/world/streaming.js"></script>
 <script type="rc/part" data-src="js/scenery-quality.js"></script>
+<script type="rc/part" data-src="js/world/block-batches.js"></script>
 <script type="rc/part" data-src="js/core.js"></script>
 <script type="rc/part" data-src="js/car-lod.js"></script>
 <script type="rc/part" data-src="js/save.js"></script>
@@ -173,6 +176,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/upper-loot.js"></script>
 <script type="rc/part" data-src="js/fence.js"></script>
 <script type="rc/part" data-src="js/sounds/engine-bank.js"></script>
+<script type="rc/part" data-src="js/sounds/engine-families.js"></script>
 <script type="rc/part" data-src="js/audio.js"></script>
 <script type="rc/part" data-src="js/world/city-lots.js"></script>
 <script type="rc/part" data-src="js/world/home-driveways.js"></script>
@@ -184,6 +188,8 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/world/shared.js"></script>
 <script type="rc/part" data-src="js/world/signals.js"></script>
 <script type="rc/part" data-src="js/world/hills.js"></script>
+<script type="rc/part" data-src="js/world/placement-work.js"></script>
+<script type="rc/part" data-src="js/world/building-placements.js"></script>
 <script type="rc/part" data-src="js/world/placement.js"></script>
 <script type="rc/part" data-src="js/world/markings.js"></script>
 <script type="rc/part" data-src="js/world/asphalt-wear.js"></script>
@@ -198,6 +204,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/models/panel-deformation.js"></script>
 <script type="rc/part" data-src="js/models/roof-crush.js"></script>
 <script type="rc/part" data-src="js/vehicle-handling.js"></script>
+<script type="rc/part" data-src="js/transmission.js"></script>
 <script type="rc/part" data-src="js/tyre-forces.js"></script>
 <script type="rc/part" data-src="js/models/exposed-room.js"></script>
 <script type="rc/part" data-src="js/models/roof-debris.js"></script>
@@ -401,6 +408,7 @@ html, body { margin: 0; height: 100%; background: #0d1117; color: #f0f4f8;
 <script type="rc/part" data-src="js/lan/vehicle-respawn.js"></script>
 <script type="rc/part" data-src="js/lan/aircraft-state.js"></script>
 <script type="rc/part" data-src="js/lan/aircraft.js"></script>
+<script type="rc/part" data-src="js/lan/jet-wreck.js"></script>
 <script type="rc/part" data-src="js/lan/aircraft-contact.js"></script>
 <script type="rc/part" data-src="js/lan/flight-attitude.js"></script>
 <script type="rc/part" data-src="js/first-draw.js"></script>
