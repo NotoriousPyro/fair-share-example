@@ -159,6 +159,7 @@
     [['full', 0], ['mid', LOD_MID], ['far', LOD_FAR]].forEach(function (level) {
       buildingBand = level[0];
       var g = buildLevel(level[0]);
+      neutralUndersides(g);
       if (level[0] === 'full') full = g;
       lod.addLevel(g, level[1]);
     });
@@ -1847,6 +1848,7 @@
     var done = [];
     root.traverse(function (o) {
       if (!o.isMesh || !o.geometry.attributes.normal || Array.isArray(o.material)) return;
+      if (o.userData.undersideTint) return;
       if (done.indexOf(o.geometry) < 0) {
         done.push(o.geometry);
         var n = o.geometry.attributes.normal, c = new Float32Array(n.count * 3), old = o.geometry.attributes.color;
