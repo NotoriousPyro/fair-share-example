@@ -115,8 +115,17 @@ test('a wall, a panel or a hedge hides what is below its top, until it is broken
     { x: p.x - p.dz * 2, y, z: p.z + p.dx * 2 }, { x: p.x + p.dz * 2, y, z: p.z - p.dx * 2 });
   const brick = pieces.find(p => p.style === 'brick');
   assert.ok(Math.abs(look(brick, 0.8) - 2) < 0.01, 'crouched behind brick');
-  assert.strictEqual(look(brick, 1.7), null, 'over the top');
-  assert.ok(look(pieces.find(p => p.style === 'panel'), 1.7) !== null);
+  /* an officer's eye (1.56 m) across the street; the middle of the player's
+     head as measured in the game, standing and crouched */
+  const STANDS = 1.71, CROUCHES = 1.09;
+  const sees = (style, head) => {
+    const p = pieces.find(q => q.style === style);
+    return RC.gardenBoundaries.hidden({ x: p.x - p.dz * 12, y: 1.56, z: p.z + p.dx * 12 },
+      { x: p.x + p.dz * 0.5, y: head, z: p.z - p.dx * 0.5 }) === null;
+  };
+  assert.ok(sees('lowBrick', STANDS), 'standing behind a low wall');
+  assert.ok(!sees('lowBrick', CROUCHES), 'crouched behind a low wall');
+  assert.ok(!sees('brick', STANDS) && !sees('panel', STANDS), 'standing behind a tall one');
   assert.ok(look(pieces.find(p => p.style === 'hedge'), 0.8) !== null);
   assert.strictEqual(look(pieces.find(p => p.style === 'picket'), 0.5), null, 'gaps to look through');
   /* built, and one run over */
@@ -160,4 +169,53 @@ test('timber and leaves let a bullet through, brick and iron stop it', () => {
   assert.ok(solids[pieces.indexOf(picket)].smash(20, picket.dz, -picket.dx));
   const fallen = Array.from(holder.children.slice(before), o => !!o.userData.softCover).sort();
   assert.deepStrictEqual(fallen, [false, true], 'fallen brick is hard, fallen picket is soft');
+});
+
+/* one machine of a LAN game: the boundaries, and what it sends and hears */
+function machine(role) {
+  const { RC, context } = load(), on = {}, sent = [], rails = new Map();
+  RC.models = { outerSuburb: {
+    lay: (i, side) => rails.set(i, side), fallen: () => [...rails], reset: () => rails.clear() } };
+  RC.lan = { id: role === 'host' ? 1 : 2, role, define: (type, spec) => { RC.lan.valid = spec.valid; },
+    on: (type, fn) => { (on[type] = on[type] || []).push(fn); },
+    send: (type, message, to) => sent.push([message, to]) };
+  const B = RC.gardenBoundaries, root = vm.runInContext('new THREE.Group()', context);
+  B.init();
+  B.build(root);
+  const emit = (type, ...args) => (on[type] || []).forEach(fn => fn(...args));
+  const holder = root.children[0];
+  return { B, RC, sent, rails, emit, solids: holder.userData.solids,
+    fallen: () => holder.children.filter(c => c.type === 'Mesh' && c.name !== 'garden-run') };
+}
+
+test('friends find the same fences broken, falling the same way, and start clean', () => {
+  const host = machine('host'), guest = machine('guest');
+  const i = host.B.layout.pieces.findIndex(p => p.style === 'brick'), piece = host.B.layout.pieces[i];
+  guest.emit('welcome');
+  host.solids[i].smash(12, piece.dz, -piece.dx);
+  host.B.railFell(3, -1);
+  host.rails.set(3, -1);
+  assert.deepStrictEqual(host.sent.length, 2);
+  host.sent.forEach(([m]) => guest.emit('garden', JSON.parse(JSON.stringify(m))));
+  assert.strictEqual(guest.solids[i].gone(), true);
+  assert.strictEqual(guest.rails.get(3), -1);
+  guest.B.update(1);
+  host.B.update(1);
+  assert.strictEqual(guest.fallen()[0].quaternion.toArray().join(), host.fallen()[0].quaternion.toArray().join());
+
+  /* one who comes late hears it all, a little each frame */
+  const late = machine('guest');
+  late.solids[i + 1].smash(20, 1, 1);      /* broken in his own town before */
+  late.emit('welcome');
+  assert.strictEqual(late.solids[i + 1].gone(), false, 'no phantom gap');
+  host.sent.length = 0;
+  host.emit('join', 4);
+  host.B.update(0.02);
+  assert.ok(host.sent.length && host.sent.every(([, to]) => to === 4));
+  host.sent.forEach(([m]) => late.emit('garden', JSON.parse(JSON.stringify(m))));
+  assert.strictEqual(late.solids[i].gone(), true);
+  assert.strictEqual(late.rails.get(3), -1);
+  late.emit('end');
+  assert.strictEqual(late.solids[i].gone(), false);
+  assert.strictEqual(late.rails.size, 0);
 });

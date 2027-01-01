@@ -11,6 +11,7 @@ RC.lanPlayers = (function () {
   'use strict';
 
   var held = null;             /* the overlay while Tab is down */
+  var youRow = null;           /* his own row in the list, to scroll to */
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -33,13 +34,14 @@ RC.lanPlayers = (function () {
 
   function fill(parent) {
     var lan = RC.lan, all = seats();
+    youRow = null;
     if (lan.dedicated) parent.append(element('p', 'help', 'Dedicated server: ' + (lan.id ? 'connected' : 'connecting…')));
     if (!lan.role) return parent.append(element('p', 'help', 'You are not in a shared game. Pause, then Multiplayer.'));
     if (!all.length) return parent.append(element('p', 'help', 'Connecting…'));
     var list = element('ul', 'lan-players');
     all.forEach(function (seat) {
       var row = element('li', ''), marks = [];
-      if (seat === lan.id) marks.push('you');
+      if (seat === lan.id) { marks.push('you'); youRow = row; }
       if (seat === 1 && !lan.dedicated) marks.push('host');
       row.append(element('span', '', RC.lanNames.of(seat)), element('small', '', marks.join(', ')));
       list.append(row);
@@ -62,6 +64,12 @@ RC.lanPlayers = (function () {
     held.append(element('div', 'menu-box'));
     document.body.appendChild(held);
     draw();
+    /* in a full city his own row may be below the fold: show it */
+    if (!youRow) return;
+    var box = held.firstChild;
+    var top = youRow.offsetTop, bottom = top + youRow.offsetHeight;
+    if (top < box.scrollTop) box.scrollTop = top;
+    else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight;
   }
 
   function hide() {
@@ -77,6 +85,14 @@ RC.lanPlayers = (function () {
   }
 
   function init() {
+    /* a mouse or touch click on a HUD button must not keep the focus:
+       Tab would then move inside the button instead of showing this list.
+       Keyboard activation (detail 0) keeps its focus, and menus keep theirs. */
+    window.addEventListener('click', function (e) {
+      if (e.detail === 0 || !RC.app || RC.app.getState() !== 'play') return;
+      var btn = e.target.closest && e.target.closest('button');
+      if (btn && btn.getClientRects().length) btn.blur();
+    }, true);
     window.addEventListener('keydown', function (e) {
       if (e.code === 'Escape') return hide();
       if (e.code !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return;

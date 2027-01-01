@@ -271,6 +271,7 @@ RC.world = (function () {
           '#include <project_vertex>\n' +
           'if (abs(gl_Position.w) < 0.0001) gl_Position = projectionMatrix * vec4(mvPosition.xy, -0.001, 1.0);');
       }
+      if (RC.gardenPools) RC.gardenPools.cut(shader);
       if (!mat.map) return;
       /* First compile follows road and house placement. The plane spans
          4800 m, past what a pilot at the edge of the flight area sees,
@@ -513,6 +514,7 @@ RC.world = (function () {
     placement.buildPlacements();
     placement.buildGuardedExtras();
     if (RC.roadMesh) RC.roadMesh.drape(W.root, roadsGroup);
+    placement.settleParked();
     if (W.scene) {
       W.scene.add(W.root);
       /* Band assignment rides the render itself: once per rendered

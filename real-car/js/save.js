@@ -126,6 +126,8 @@ RC.save = (function () {
         if (typeof pg.engine === 'number') data.garage.engine = pg.engine;
         if (typeof pg.handling === 'number') data.garage.handling = pg.handling;
         if (typeof pg.plate === 'string') data.garage.plate = pg.plate;
+        if (typeof pg.paint === 'number') data.garage.paint = pg.paint;
+        else delete data.garage.paint;
       } else {
         data.garage = pg;
       }
@@ -135,6 +137,7 @@ RC.save = (function () {
       data.garage.engine = 0;
       data.garage.handling = 0;
       data.garage.plate = '';
+      delete data.garage.paint;
     }
   }
 
