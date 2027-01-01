@@ -223,3 +223,13 @@ test('detail geometry stays inside the building envelope', () => {
     }
   }
 });
+
+test('white trim is not lit grass green and the panes are not one dark colour', () => {
+  const t = town(true);
+  const hospital = t.RC.models.buildings.hospital();
+  civicMeshes(hospital, 'facade').forEach(m => assert.ok(m.userData.undersideTint));
+  const colour = findGlass(hospital)[0].geometry.attributes.color;
+  const blues = new Set();
+  for (let i = 0; i < 6; i++) blues.add(colour.getZ(i).toFixed(3));
+  assert.equal(blues.size, 2);
+});

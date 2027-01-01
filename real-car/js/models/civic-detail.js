@@ -166,6 +166,16 @@ RC.models.civicDetail = (function () {
       face.nx, 0, face.nz, c);
   }
 
+  /* Glass shows the sky toward its top, as the painted panes behind it do;
+   * one flat colour reads as a black hole. Recolours the quad just added. */
+  function reflect(b, yCenter) {
+    var low = new THREE.Color('#3b566e'), high = new THREE.Color('#a9c0d4');
+    for (var i = b.col.length / 3 - 6; i < b.col.length / 3; i++) {
+      var c = b.pos[i * 3 + 1] > yCenter ? high : low;
+      b.col[i * 3] = c.r; b.col[i * 3 + 1] = c.g; b.col[i * 3 + 2] = c.b;
+    }
+  }
+
   /* ---- the painted-window grid, replicated exactly ---- */
   /* buildings.js facadeMat tiles one window bay per `bay` meters both
    * ways; the pane fills the middle half of the bay horizontally and
@@ -195,6 +205,7 @@ RC.models.civicDetail = (function () {
     var fw = 0.14, ft = 0.10;
     /* pane first (into the glass builder), 5 cm proud, inside the ring */
     wallQuad(gb, face, along, yc, pw, ph, 0.05, style.glass || '#3a4a5a');
+    reflect(gb, yc);
     /* frame ring, 2..12 cm proud, so the pane reads recessed */
     wallBox(b, face, along - pw / 2 - fw / 2, yc - ph / 2 - fw, fw, ph + 2 * fw, ft, 0.02, frame);
     wallBox(b, face, along + pw / 2 + fw / 2, yc - ph / 2 - fw, fw, ph + 2 * fw, ft, 0.02, frame);
@@ -238,7 +249,7 @@ RC.models.civicDetail = (function () {
 
   function glassMat(scale) {
     var m = new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.25, metalness: 0.35
+      vertexColors: true, roughness: 0.25, metalness: 0.1
     });
     m.onBeforeCompile = function (shader) { nightTint(shader, scale); };
     return m;
@@ -263,12 +274,26 @@ RC.models.civicDetail = (function () {
     return { full: obj, mid: null, lod: false };
   }
 
+  /* or the ground light turns white sills and rims grass green; the mark
+   * lets building-damage.js give a fallen piece its paint back */
+  function ground(mesh) {
+    var tintOf = RC.models.buildings && RC.models.buildings.undersideTint;
+    if (!tintOf) return;
+    var n = mesh.geometry.attributes.normal, c = mesh.geometry.attributes.color;
+    for (var i = 0; i < n.count; i++) {
+      var t = tintOf(n.getY(i));
+      c.setXYZ(i, c.getX(i) * t[0], c.getY(i) * t[1], c.getZ(i) * t[2]);
+    }
+    mesh.userData.undersideTint = true;
+  }
+
   function addMesh(parent, builder, name, kind, scale, lambert) {
     if (!builder.pos.length) return null;
     var mesh = new THREE.Mesh(builder.geometry(), detailMat(scale, lambert));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.userData.civicDetail = { kind: kind, building: name };
+    ground(mesh);
     parent.add(mesh);
     return mesh;
   }
