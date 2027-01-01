@@ -240,7 +240,7 @@ RC.lanWorld = (function () {
     if (!localJacket && RC.player.body) localJacket = jacket(RC.player.body.rig.body, RC.lan.id);
     var state = RC.app.getState();
     if (state !== 'menu' && state !== 'intro') RC.lanMotion.update(dt);
-    if (state === 'play') { RC.lanPopulation.update(dt); RC.lanFoot.update(dt); }
+    if (state === 'play') { RC.lanPopulation.update(dt); RC.lanFoot.update(dt); RC.lanFalls.update(dt); }
     if (state !== 'menu' && state !== 'intro') RC.lanCombat.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
     if (state !== 'menu' && state !== 'intro' && RC.lanTanks) RC.lanTanks.update(dt);
@@ -303,6 +303,7 @@ RC.lanWorld = (function () {
     RC.lanBikes.init();
     RC.lanAircraft.init();
     RC.lanBunker.init();
+    RC.lanFalls.init();
     RC.ammoCaches.init();
     if (RC.hostSpawn) RC.hostSpawn.init();
     lan.on('leave', remove);
