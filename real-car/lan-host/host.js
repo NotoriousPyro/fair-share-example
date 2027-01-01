@@ -2,16 +2,17 @@
  * every computer or phone on the same network, and pick a game there.
  *
  * node host.js [--address 192.168.1.20] [--port 8750] [--name "Kitchen PC"]
- *              [--no-mdns] [--dedicated]
+ *              [--no-mdns] [--dedicated] [--capacity 32]
  *
  * --dedicated: this program also runs a city of its own, with no browser here;
- * without it, type d and Enter to start one. */
+ * without it, type d and Enter to start one. --capacity: players it holds. */
 'use strict';
 const os = require('node:os');
 const path = require('node:path');
 const web = require('./server.js');
 const mdns = require('./mdns.js');
 const dedicated = require('./dedicated/index.js');
+const { CAPACITY, MOST } = require('./dedicated/session.js');
 
 /* private IPv4 addresses of this computer, the likeliest home network first */
 function addresses(interfaces = os.networkInterfaces()) {
@@ -26,13 +27,13 @@ function addresses(interfaces = os.networkInterfaces()) {
 const PORTS = 'from 1 to 65535';
 
 function options(argv) {
-  const out = { port: 8750, mdns: true, dedicated: false, name: os.hostname().split('.')[0] || 'Real Car' };
+  const out = { port: 8750, mdns: true, dedicated: false, capacity: CAPACITY, name: os.hostname().split('.')[0] || 'Real Car' };
   for (let i = 0; i < argv.length; i++) {
     const option = argv[i];
     if (option === '--no-mdns') { out.mdns = false; continue; }
     if (option === '--dedicated') { out.dedicated = true; continue; }
-    if (!['--address', '--port', '--name'].includes(option)) {
-      throw new Error('Unknown option ' + option + '. Known: --address, --port, --name, --no-mdns, --dedicated.');
+    if (!['--address', '--port', '--name', '--capacity'].includes(option)) {
+      throw new Error('Unknown option ' + option + '. Known: --address, --port, --name, --capacity, --no-mdns, --dedicated.');
     }
     const value = argv[++i];
     if (value === undefined || value.startsWith('--')) throw new Error(option + ' needs a value after it.');
@@ -40,6 +41,11 @@ function options(argv) {
       out.port = Number(value);
       if (!/^\d+$/.test(value) || out.port < 1 || out.port > 65535) {
         throw new Error('--port needs a number ' + PORTS + ', not ' + value + '.');
+      }
+    } else if (option === '--capacity') {
+      out.capacity = Number(value);
+      if (!/^\d+$/.test(value) || out.capacity < 1 || out.capacity > MOST) {
+        throw new Error('--capacity needs a number from 1 to ' + MOST + ', not ' + value + '.');
       }
     } else out[option.slice(2)] = value;
   }
@@ -72,7 +78,7 @@ function main(read) {
   let city = null;
   const run = () => {
     if (city) return;
-    city = dedicated.create({ read, name: opts.name, log: line => console.log(line) });
+    city = dedicated.create({ read, name: opts.name, capacity: opts.capacity, log: line => console.log(line) });
     const { capacity } = city.info();
     console.log('\nDedicated city "' + opts.name + '" is running: 0 of ' + capacity + ' players.');
     console.log('Open the address above, then: Join a friend > Join the city.\n');
