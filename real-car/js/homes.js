@@ -212,7 +212,7 @@ RC.homes = (function () {
     var floor = k ? home.upper[k] : home.inside;
     var gone = RC.loot ? RC.loot.taken(k ? RC.upperLoot.key(home.id, k) : home.id) : [];
     floor.userData.valuables.forEach(function (v, i) {
-      if (gone.indexOf(i) >= 0) v.object.visible = false;
+      v.object.visible = gone.indexOf(i) < 0;
     });
   }
 

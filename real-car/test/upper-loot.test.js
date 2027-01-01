@@ -81,3 +81,33 @@ test('a guest takes only what the host grants, and keeps no record of the others
   assert(!g.RC.loot.add('laptop', { house: 'a/1', index: 1 }));
   assert.deepStrictEqual(Object.keys(g.save.robbed), []);
 });
+
+test('a city gives a thing to the first who asks and tells who comes later', () => {
+  const world = require('../lan-host/dedicated/world.js').create({ data: { pois: {
+    start: { x: 0, z: 0, headingVector: { x: 0, z: -1 } } } } });
+  const sent = [];
+  const session = { send: (p, type, d) => sent.push([p.id, type]), broadcast: (type, d, but) => sent.push([-but.id, type]) };
+  world.actions.claim(session, { id: 2 }, ['10,20/1', 0]);
+  world.actions.claim(session, { id: 3 }, ['10,20/1', 0]);
+  assert.deepStrictEqual(sent, [[2, 'claim'], [-2, 'looted'], [3, 'looted']]);
+  sent.length = 0;
+  world.welcome(session, { id: 4 });
+  assert.deepStrictEqual(sent, [[4, 'clock'], [4, 'looted']]);
+});
+
+test('what friends took is there again once back alone', () => {
+  const save = { robbed: {}, loot: [] };
+  const RC = load(['js/loot.js', 'js/homes.js'], { window: { RC: {} }, THREE, console });
+  RC.save = { load: () => save, save() {} };
+  RC.models = {};
+  RC.homes.add('1,2', 'street', { userData: { plan: { outline: [[0, 0], [1, 0], [1, 1], [0, 1]], front: {} } },
+    updateMatrixWorld() {} });
+  const thing = { object: { visible: true } };
+  RC.homes.list[0].inside = { userData: { valuables: [thing] } };
+  RC.loot.gone('1,2', 0);
+  RC.homes.looted();
+  assert.strictEqual(thing.object.visible, false);
+  RC.loot.forget();
+  RC.homes.looted();
+  assert.strictEqual(thing.object.visible, true);
+});
