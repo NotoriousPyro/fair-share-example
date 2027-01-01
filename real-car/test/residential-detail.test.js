@@ -8,7 +8,7 @@ const THREE = require('../js/vendor/three.min.js');
 
 const window = {};
 const context = vm.createContext({ window, THREE, get RC() { return window.RC; } });
-for (const file of ['buildings.js', 'residential-detail.js', 'nature.js']) {
+for (const file of ['buildings.js', 'residential-detail.js', 'blue-house-interior.js', 'nature.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/models', file), 'utf8'), context);
 }
 const { buildings, nature } = window.RC.models;

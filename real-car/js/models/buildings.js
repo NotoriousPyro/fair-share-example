@@ -1005,9 +1005,9 @@
     return g;
   }
 
-  /* built close up in models/residential-detail.js */
+  /* a walk-in house: models/blue-house-interior.js */
   function blueHouse() {
-    return RC.models.residentialDetail.blueHouse();
+    return RC.models.blueHouse();
   }
 
   function station() {
@@ -1195,9 +1195,10 @@
     return hsh;
   }
 
-  function house(variant, heightM) {
+  /* look: { x, z, style } for a house with a size and colours of its own */
+  function house(variant, heightM, look) {
     var lod = buildingLOD('house', function (band) {
-      return houseLevel(variant, heightM, band);
+      return houseLevel(variant, heightM, band, look);
     });
     /* the furnished ground floor, for homes.js: needs models/interiors.js */
     var size = lod.userData.size;
@@ -1635,16 +1636,16 @@
     }
   }
 
-  function houseLevel(variant, heightM, band) {
+  function houseLevel(variant, heightM, band, look) {
     var hsh = hashVariant(variant);
-    var W = 10 + (hsh % 3) * 2;
-    var D = 8 + ((hsh >> 3) % 3) * 2;
+    var W = look ? look.x : 10 + (hsh % 3) * 2;
+    var D = look ? look.z : 8 + ((hsh >> 3) % 3) * 2;
     /* Optional explicit wall height (placement data uses it for the
        start-area override, low houses 6-10 m); default keeps the
        deterministic 5-7 m range. */
     var H = heightM || 5 + ((hsh >> 6) % 3);
     var number = typeof variant === 'number' ? variant >>> 0 : hsh;
-    var colors = houseStyles[number % houseStyles.length];
+    var colors = look ? look.style : houseStyles[number % houseStyles.length];
     var style = { wall: colors[0], roof: colors[1], frameCss: colors[2], door: colors[3],
       finish: colors[4], trim: colors[5], form: colors[6], pitch: colors[7], crown: colors[8],
       entry: colors[9], bay: 3 };
@@ -1704,7 +1705,7 @@
     if (RC.models.residentialDetail) {
       RC.models.residentialDetail.drains(g, [[-W / 2 + 0.22, -D / 2], [W / 2 - 0.22, -D / 2]], H - 0.15, band);
     }
-    mergeStaticParts(g, 'house|' + variant + '|' + H);
+    mergeStaticParts(g, 'house|' + variant + '|' + H + (look ? '|' + look.style[0] : ''));
     neutralUndersides(g);
     g.add(hinge);          /* last: the leaf swings, so it is not merged in */
     return g;
