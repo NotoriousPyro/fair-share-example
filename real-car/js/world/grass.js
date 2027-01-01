@@ -216,12 +216,13 @@ RC.worldParts.grass = function (W) {
 
   /* once per rendered frame, with the camera about to draw */
   function update(scene, camera) {
+    /* before any way out: the verges stand without the lawn blades too */
+    RC.models.grassCabin.update();
     var state = RC.app && RC.app.getState && RC.app.getState();
     var on = !RC.sceneryQuality.off && (state === 'play' || state === 'passed') && camera.position.y < 12;
     if (mesh) mesh.visible = on;
     if (!on || !RC.textures || !RC.textures.grass) return;
     if (!mesh) build(scene);
-    RC.models.grassCabin.update();
     look = look || new THREE.Vector3();
     camera.getWorldDirection(look);
     var flat = Math.hypot(look.x, look.z) || 1;

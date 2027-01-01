@@ -26,3 +26,17 @@ test('the car\'s outline is cut from the grass in the driver\'s view only', () =
   cabin.update();
   assert.ok(half.x < -1);
 });
+
+test('the outline is set also with the lawn blades turned off: the verges remain', () => {
+  let calls = 0;
+  const RC = {
+    worldParts: {},
+    app: { getState: () => 'play' },
+    sceneryQuality: { off: true },
+    models: { grassCabin: { update: () => calls++ } }
+  };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/world/grass.js', 'utf8'),
+    { window: { RC }, RC, THREE });
+  RC.worldParts.grass({}).update({}, { position: { y: 2 } });
+  assert.strictEqual(calls, 1);
+});
