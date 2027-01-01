@@ -39,3 +39,26 @@ test('a spot behind a fence is reached round its end, not through it', () => {
     if (t >= 0 && t <= 1) assert.ok(Math.abs(a.x + (b.x - a.x) * t) >= 30, 'through the fence');
   }
 });
+
+test('off the road, the side of the spot is seen from where he faces', () => {
+  const pos = { x: -150, z: 0 };
+  const car = { pos, heading: -Math.PI / 2, speed: 0 };
+  const RC = load('js/satnav.js', {
+    car: { state: car }, core: { scene: { getObjectByName: () => ({ children: [] }) } },
+    world: { roadSegments: [], nearestRoad: p => ({ dist: Math.abs(p.z), class: 'street' }),
+      graph: { nodes: { A: { x: -200, z: 0 }, B: { x: 200, z: 0 } },
+        edges: [{ a: 'A', b: 'B', class: 'street' }] } },
+    roads: { widths: { street: 12 } }
+  });
+  const side = (x, z, heading) => {
+    Object.assign(pos, { x, z });
+    car.heading = heading;
+    RC.satnav.update(0.1);
+    return RC.satnav.state.next.side;
+  };
+  RC.satnav.start({ x: 0, z: 100 });
+  side(0, 0, -Math.PI / 2);
+  assert.strictEqual(side(0, 30, Math.PI), 'ahead');
+  assert.strictEqual(side(0, 30, -Math.PI / 2), 'right');
+  assert.strictEqual(side(0, 30, Math.PI / 2), 'left');
+});

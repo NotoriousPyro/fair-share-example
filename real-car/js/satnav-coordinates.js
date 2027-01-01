@@ -12,7 +12,7 @@ RC.satnavCoordinates = (function () {
   var X = 'X\\s*[:=]?\\s*' + N, Z = 'Z\\s*[:=]?\\s*' + N, SEP = '\\s*(?:[,;]\\s*|\\s)\\s*';
   var HOW = 'Type X and Z, such as -99, 455.';
   var CSS =
-    '.satnav-xz{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;pointer-events:auto}' +
+    '.satnav-xz{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:8px 8px 0;pointer-events:auto}' +
     '.satnav-xz input{flex:1 1 130px;min-width:0;min-height:44px;box-sizing:border-box;padding:0 10px;' +
       'border:1px solid #ffffff40;border-radius:8px;background:#0e1b28;color:#fff;font:16px sans-serif}' +
     '.satnav-xz button{min-height:44px;padding:0 14px;border:1px solid #ffffff40;border-radius:8px;' +

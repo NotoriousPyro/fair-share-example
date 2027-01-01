@@ -574,6 +574,12 @@ RC.satnav = (function () {
           distance: m.type === 'arrive' && leg ? state.remaining :
             Math.max(0, m.at - state.progress) + state.offRoad };
       }
+      /* off the road the side is seen from where he faces, not from the road */
+      if (due && walking && m.type === 'arrive' && typeof here.heading === 'number') {
+        var side = turn({ x: -Math.sin(here.heading), z: -Math.cos(here.heading) },
+          { x: state.target.x - here.x, z: state.target.z - here.z });
+        state.next.side = Math.abs(side) < 0.5 ? 'ahead' : side > 0 ? 'right' : 'left';
+      }
     }
     return road.dist <= width / 2 + 3;
   }
