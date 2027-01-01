@@ -151,7 +151,7 @@ RC.asphaltWear = (function () {
     'float wearJoin = wearEdge < 8.0 ? (1.0 - smoothstep(0.025, 0.025 + wearSoft * 2.0, abs(wearEdge))) * min(1.0, 0.05 / wearSoft) : 0.0;',
     'wearCrack *= 1.0 - wearPatch;',
     'wearSeal *= 1.0 - wearPatch;',
-    /* new surface is dark-even and smooth; old has faded, its stones bare */
+    /* new surface is lighter and smooth; old is darker, its stones bare */
     'diffuseColor.rgb *= mix(1.1, 0.96, wearAge) * (1.0 + (wearStone - 0.22) * mix(0.18, 0.7, wearAge) * wearFar * (1.0 - wearPatch));',
     'diffuseColor.rgb *= 1.0 + (wearNoise(wearP / 2.7) - 0.5) * 0.16 * wearAge;',
     'float wearTone = wearHash(wearCell + 41.0) < 0.7 ? 0.68 : 1.2;',
