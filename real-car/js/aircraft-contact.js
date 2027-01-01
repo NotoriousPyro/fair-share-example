@@ -273,10 +273,11 @@ RC.aircraftContact = (function () {
 
   /* A friend's car is drawn here in the steps its words arrive in, and no
      speed worked out from those holds him on it: what rests there is carried
-     with the copy, and his drift counts from it. */
+     with the copy, and his drift counts from it. Its driver says how hard it
+     brakes or turns; that drags him along the roof, as far as the skids let. */
   function ghost(mesh) { return !!(mesh.userData && mesh.userData.lanGhost); }
 
-  function carried(c, cars) {
+  function carried(c, cars, keys, dt) {
     var on = c.on, car = on && cars.find(function (v) { return v.mesh === on.mesh; });
     if (!car) return;
     var p = c.mesh.position, dx = p.x - on.x, dz = p.z - on.z;
@@ -285,6 +286,11 @@ RC.aircraftContact = (function () {
     p.z = car.z - dx * sin + dz * cos;
     car.drawn = { x: car.vx, z: car.vz };
     car.vx = car.vz = 0;
+    var pull = !keys.up && RC.lanAircraftContact && RC.lanAircraftContact.pull(car.mesh);
+    if (pull) {
+      c.driftX -= pull.x * dt;
+      c.driftZ -= pull.z * dt;
+    }
     on.x = car.x;
     on.z = car.z;
   }
@@ -302,7 +308,7 @@ RC.aircraftContact = (function () {
     if (friend && !c.on) {          /* off it again, at the speed it had */
       c.driftX += friend.vx;
       c.driftZ += friend.vz;
-    } else if (friend) carried(c, cars);
+    } else if (friend) carried(c, cars, keys, dt);
     if (c.seated && !keys.up && c.climb > -0.6) { c.climb = -0.6; p.y -= 0.6 * dt; }
     for (var i = 0; i < cars.length; i++) {
       var car = cars[i];

@@ -82,3 +82,57 @@ for (let i = 0; i < 120; i++) {
 assert(Math.abs(pilot.mesh.position.z - ghostCar.z) < 0.6,
   'left behind: ' + (pilot.mesh.position.z - ghostCar.z));
 console.log('lan aircraft contact, carried: ok');
+
+/* the driver's braking and turning drag him along the roof, as far as the skids let */
+function slid(ax, az) {
+  RC.lanAircraftContact = { cars: () => [], pull: () => ({ x: ax, z: az }), settle: () => {} };
+  const c = { kind: 'heli', yaw: 0, speed: 12, climb: -0.5, roll: 0, driftX: 0, driftZ: 0,
+    mesh: { position: { x: 0, y: 0.9, z: ghostCar.z }, rotation: { y: 0 }, userData: {} } };
+  for (let i = 0; i < 40; i++) {
+    c.mesh.position.x += c.driftX / 60;
+    c.mesh.position.z += (c.driftZ - c.speed) / 60;
+    c.mesh.position.y = Math.min(c.mesh.position.y, 0.9);
+    RC.aircraftContact.press(c, {}, 1 / 60);
+  }
+  return { x: c.mesh.position.x, z: c.mesh.position.z - ghostCar.z };
+}
+const still = slid(0, 0);            /* a step of his own before he is held */
+assert(Math.abs(slid(0, 3).z - still.z) < 0.05, 'gentle braking: he stays');
+assert(slid(0, 8).z - still.z < -0.4, 'hard braking (the car facing -z pulls back): he slides on ahead');
+assert(slid(7, 0).x - still.x < -0.15, 'a hard turn: he slides outward');
+console.log('lan aircraft contact, slip: ok');
+
+/* and the driver says how hard that is */
+const sent = [];
+RC.lan.send = (t, d) => sent.push([t, d]);
+RC.lanAircraftContact = lan;
+car.vx = 0; car.vz = -15; car.z = 0;
+RC.car.contactVehicles = () => [car];
+for (let i = 0; i < 30; i++) {
+  now += 16;
+  if (i % 6 === 0) say(100 + i, 7);
+  car.vz += 8 / 60;
+  lan.settle(1 / 60);
+}
+const told = sent.filter(s => s[0] === 'carpull').pop();
+assert(told && Math.abs(told[1][1] - 800) < 20 && told[1][0] === 0, JSON.stringify(told));
+console.log('lan aircraft contact, pull: ok');
+
+/* resting, then a turn that lasts: he slides off the edge and is no longer taken along */
+let turning = 0;
+RC.car.contactVehicles = () => [Object.assign({}, ghostCar, { vx: 0, vz: -12 })];
+RC.lanAircraftContact = { cars: () => [], pull: () => ({ x: turning, z: 0 }), settle: () => {} };
+const off = { kind: 'heli', yaw: 0, speed: 12, climb: -0.5, roll: 0, driftX: 0, driftZ: 0,
+  mesh: { position: { x: 0, y: 0.9, z: ghostCar.z }, rotation: { y: 0 }, userData: {} } };
+for (let i = 0; i < 240; i++) {
+  turning = i < 60 ? 0 : 8;
+  off.mesh.position.x += off.driftX / 60;
+  off.mesh.position.z += (off.driftZ - off.speed) / 60;
+  /* js/flight.js levels it; its height is the solver's */
+  off.roll += Math.max(-0.5 / 60, Math.min(0.5 / 60, -off.roll));
+  RC.aircraftContact.press(off, {}, 1 / 60);
+  if (i === 59) assert(off.on && Math.abs(off.mesh.position.x) < 0.01, 'gentle: it stays');
+}
+assert(!off.on && off.mesh.position.x < -ghostCar.hx, 'off the side: ' + off.mesh.position.x);
+assert(Math.abs(off.driftZ - off.speed + 12) < 2, 'it keeps the speed it had with the car');
+console.log('lan aircraft contact, off the edge: ok');

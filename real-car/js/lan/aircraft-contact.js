@@ -9,9 +9,11 @@
  *
  * A contact is [n, craft, driver, driver's generation, x, h, z, yaw, met,
  * rest, load, what, support x, z, way, push x, z]: x, z and the way in the
- * car's frame, h above its road; cm, mrad, cm/s and N.
+ * car's frame, h above its road; cm, mrad, cm/s and N. While one is on his
+ * car the driver tells how it speeds up, brakes and turns: [right, aft] in
+ * the car's frame, cm/s2.
  *
- * RC.lanAircraftContact = { init(), cars(), settle(dt) } */
+ * RC.lanAircraftContact = { init(), cars(), pull(mesh), settle(dt) } */
 window.RC = window.RC || {};
 RC.lanAircraftContact = (function () {
   'use strict';
@@ -22,6 +24,8 @@ RC.lanAircraftContact = (function () {
   var out = null, since = 0, count = 0;   /* mine, not yet told */
   var tipped = false, told = 0;       /* my car lies over */
   var lying = {};                     /* by driver: how his lies */
+  var pulls = {};                     /* by driver: how his speeds up */
+  var last = null, span = 0, pulled = false;   /* my car's speed, a moment ago */
 
   function cm(v) { return Math.round(v * 100); }
   function mrad(v) { return Math.round(Math.atan2(Math.sin(v), Math.cos(v)) * 1000); }
@@ -156,6 +160,43 @@ RC.lanAircraftContact = (function () {
     });
   }
 
+  /* ---- how a car under one speeds up ---- */
+
+  /* from my car's speed in the game's own time: the words about where it
+     is arrive too unevenly to work it out from them */
+  function tellPull(dt) {
+    var under = Object.keys(held).some(function (i) { return held[i].driver === RC.lan.id; });
+    var car = under && carOf(RC.lan.id);
+    if (!car) {
+      last = null;
+      span = 0;
+      return;
+    }
+    if (!last) {
+      last = { x: car.vx, z: car.vz };
+      return;
+    }
+    span += dt;
+    if (span < PERIOD) return;
+    var a = local(car, (car.vx - last.x) / span, (car.vz - last.z) / span);
+    var hard = Math.hypot(a.x, a.z) > 0.5;
+    if (hard || pulled) {
+      RC.lan.send('carpull', [Math.max(-3000, Math.min(3000, cm(a.x))),
+        Math.max(-3000, Math.min(3000, cm(a.z)))]);
+    }
+    pulled = hard;
+    last = { x: car.vx, z: car.vz };
+    span = 0;
+  }
+
+  /* for the solver: how a friend's car speeds up now, in the world, or null */
+  function pull(mesh) {
+    var car = cars().find(function (c) { return c.mesh === mesh; });
+    var p = car && pulls[car.driver];
+    if (!p || performance.now() - p.at >= FRESH) return null;
+    return world({ heading: mesh.rotation.y }, p.x, p.z);
+  }
+
   /* ---- a car that has gone over ---- */
 
   function tellTilt(dt) {
@@ -192,6 +233,7 @@ RC.lanAircraftContact = (function () {
     if (!RC.lan || !RC.lan.id || !(dt > 0)) return;
     gather(dt);
     ride(dt);
+    tellPull(dt);
     tellTilt(dt);
     showTilts(dt);
   }
@@ -203,6 +245,8 @@ RC.lanAircraftContact = (function () {
     });
     held = {};
     lying = {};
+    pulls = {};
+    last = null;
     out = null;
     tipped = false;
   }
@@ -223,14 +267,23 @@ RC.lanAircraftContact = (function () {
     net.define('cartilt', { relay: true, valid: function (d) {
       return Array.isArray(d) && !d.length || whole(d, 7) ? d : null;
     } });
+    net.define('carpull', { relay: true, valid: function (d) {
+      return whole(d, 2) && Math.abs(d[0]) <= 3000 && Math.abs(d[1]) <= 3000 ? d : null;
+    } });
     net.on('aircontact', heard);
+    net.on('carpull', function (d, from) {
+      pulls[from] = { x: d[0] / 100, z: d[1] / 100, at: performance.now() };
+    });
     net.on('cartilt', function (d, from) {
       lying[from] = d.length ? d.slice(0, 3).concat(d.slice(3).map(function (v) { return v / 1e4; })) : d;
     });
     net.on('welcome', clear);
     net.on('end', clear);
-    net.on('leave', function (id) { delete lying[id]; });
+    net.on('leave', function (id) {
+      delete lying[id];
+      delete pulls[id];
+    });
   }
 
-  return { init: init, cars: cars, settle: settle };
+  return { init: init, cars: cars, pull: pull, settle: settle };
 })();
