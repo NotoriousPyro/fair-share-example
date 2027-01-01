@@ -276,12 +276,18 @@ RC.garage = (function () {
     var t = RC.data && RC.data.tuning && RC.data.tuning.car;
     if (!t || !base) return;
     var p = RC.tuningParts.performance(RC.tuningParts.current());
-    var key = [p.speed, p.accel, p.steer, p.brake].join();
+    /* the engine parts pull by the revs; the flat share is the fallback */
+    var accel = p.accel;
+    if (RC.tuningEngine) {
+      RC.tuningEngine.use(p.parts);
+      accel = 1;
+    }
+    var key = [p.speed, accel, p.steer, p.brake].join();
     if (key === applied) return;
     applied = key;
     t.maxSpeed = base.maxSpeed * p.speed;
     for (var i = 0; i < base.knots.length && i < t.accelCurve.length; i++) {
-      t.accelCurve[i][1] = base.knots[i][1] * p.accel;
+      t.accelCurve[i][1] = base.knots[i][1] * accel;
     }
     t.steerLowSpeed = base.steerLow * p.steer;
     t.steerHighSpeed = base.steerHigh * p.steer;
