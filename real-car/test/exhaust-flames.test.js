@@ -57,3 +57,16 @@ test('a stock car and a dead engine stay dark', () => {
   g.wreck();
   assert.ok(!g.drive(0.5, 1, 2) && !g.drive(0.5, 0, 2));
 });
+
+test('the glow is painted under the pipe: no light is added to the scene', () => {
+  const g = game();
+  const scene = new THREE.Scene();
+  g.RC.core = { scene };
+  g.RC.car.mesh.children[0].position.y = 0.3;
+  g.RC.tuningEngine.use(TOP);
+  g.drive(1, 1, 1);
+  assert.ok(g.drive(0.1, 1, 2));
+  assert.strictEqual(scene.children.length, 0);
+  const glow = g.RC.car.mesh.getObjectByName('exhaust-glow');
+  assert.ok(Math.abs(glow.getWorldPosition(new THREE.Vector3()).y - 0.1) < 1e-6);
+});

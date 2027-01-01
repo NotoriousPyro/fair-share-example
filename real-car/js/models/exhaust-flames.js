@@ -21,7 +21,7 @@ RC.models.exhaustFlames = (function () {
 
   var seen = { shifts: 0, load: 0, rpm: 0 };
   var car = null, jets = [], queue = [], age = 0, rest = 0, strength = 1;
-  var light = null, shapes = null;
+  var shapes = null, pool = null;
 
   /* a tongue of flame along +z: narrow at the mouth, full, then a point,
      its colour fading out to nothing */
@@ -52,6 +52,29 @@ RC.models.exhaustFlames = (function () {
       [tongue(0.065, LENGTH * 0.6, 0xfff3c0, 0xffa020, 1), paint(THREE.AdditiveBlending)],
       [tongue(0.04, LENGTH * 0.25, 0xbcd4ff, 0x6080ff, 1), paint(THREE.AdditiveBlending)]
     ];
+    pool = [glowDisc(0.65, 0xff8a30, 0.45), paint(THREE.AdditiveBlending)];
+  }
+
+  /* the warm glow on the road. Painted, not a light: one more light in the
+     scene rebuilds every shader and freezes the game */
+  function glowDisc(radius, colour, solid) {
+    var g = new THREE.CircleGeometry(radius, 20).rotateX(-Math.PI / 2);
+    var c = new THREE.Color(colour), rgba = [];
+    for (var i = 0; i < g.attributes.position.count; i++) {
+      rgba.push(c.r, c.g, c.b, i ? 0 : solid);     /* the first is the centre */
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(rgba, 4));
+    return g;
+  }
+
+  /* under one outlet; drop: how far the outlet is above the road */
+  function glow(drop) {
+    var mesh = new THREE.Mesh(pool[0], pool[1]);
+    mesh.name = 'exhaust-glow';
+    mesh.position.set(0, 0.1 - drop, 0.3);
+    mesh.raycast = function () {};
+    mesh.userData.weaponEffect = true;
+    return mesh;
   }
 
   function jet() {
@@ -68,30 +91,27 @@ RC.models.exhaustFlames = (function () {
   }
 
   function out() {
-    jets.forEach(function (j) { j.visible = false; });
-    if (light) light.intensity = 0;
+    jets.forEach(function (j) { j.visible = j.userData.glow.visible = false; });
     queue.length = 0;
   }
 
   function fit(mesh) {
-    jets.forEach(function (j) { if (j.parent) j.parent.remove(j); });
+    jets.forEach(function (j) {
+      [j, j.userData.glow].forEach(function (m) { if (m.parent) m.parent.remove(m); });
+    });
     jets = [];
     car = mesh;
     if (!shapes) build();
+    mesh.updateWorldMatrix(true, true);
+    var road = mesh.getWorldPosition(new THREE.Vector3()).y;
     mesh.traverse(function (o) {
       if (o.name !== 'exhaust-outlet') return;
       var j = jet();
-      j.visible = false;
-      o.add(j);
+      j.userData.glow = glow(o.getWorldPosition(new THREE.Vector3()).y - road);
+      j.visible = j.userData.glow.visible = false;
+      o.add(j, j.userData.glow);
       jets.push(j);
     });
-    /* one warm light for all, made the first time it is needed; phones
-       do without it */
-    if (!light && RC.core && RC.core.scene &&
-        !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) {
-      light = new THREE.PointLight(0xff8a30, 0, 5, 2);
-      RC.core.scene.add(light);
-    }
   }
 
   /* the car he drives with its engine running, or null */
@@ -145,19 +165,12 @@ RC.models.exhaustFlames = (function () {
     var on = since >= 0;
     var size = on ? strength * (1 - 0.6 * since / POP) : 0;
     jets.forEach(function (j) {
-      j.visible = on;
+      j.visible = j.userData.glow.visible = on;
       if (!on) return;
       j.scale.set(0.8 + 0.4 * Math.random(), 0.8 + 0.4 * Math.random(),
         size * (0.8 + 0.4 * Math.random()));
       j.rotation.z = Math.random() * 6.3;
     });
-    if (light) {
-      light.intensity = on && jets.length ? 6 * size : 0;
-      if (on && jets.length) {
-        jets[0].updateWorldMatrix(true, false);
-        jets[0].localToWorld(light.position.set(0, 0.1, 0.35));
-      }
-    }
   }
 
   return {
