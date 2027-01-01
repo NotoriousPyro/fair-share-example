@@ -259,6 +259,8 @@ RC.flight = (function () {
     c.away = 0;
     c.guided = false;
     c.power = c.speed = c.climb = c.keyTurn = 0;
+    c.flaps = c.buffet = c.stallTime = 0;
+    c.warned = c.stalled = false;
     animate(c, 0);
     ui.panel.hidden = true;
     document.body.classList.remove('flying');
@@ -403,7 +405,8 @@ RC.flight = (function () {
   /* unequal blades beat the whole airframe */
   function shaking(c) {
     var d = c.mesh.userData.rotorDamage;
-    return d ? d.imbalance * 0.035 * c.spin * Math.sin(skyTime * 39) : 0;
+    if (d) return d.imbalance * 0.035 * c.spin * Math.sin(skyTime * 39);
+    return (c.buffet || 0) * 0.018 * Math.sin(skyTime * 47);    /* near the stall */
   }
 
   /* A wing, nose or tail inside something that stands. */
@@ -605,7 +608,7 @@ RC.flight = (function () {
     if (c.mesh.userData.jet && c.grounded && c.speed < 1) {
       return (acrossRunway(c) ? 'Turn left onto the runway first \u00b7 ' : '') + (t ?
         'Power to go \u00b7 taxi with \u25c0 \u25b6 \u00b7 Up takes off' :
-        'W power \u00b7 S brake \u00b7 A D turn \u00b7 Space up \u00b7 Shift down \u00b7 Z cockpit \u00b7 ' + keyName() + ' out');
+        'W power \u00b7 S brake \u00b7 A D turn \u00b7 Space up \u00b7 Shift down \u00b7 G flaps \u00b7 Z cockpit \u00b7 ' + keyName() + ' out');
     }
     if (c.grounded && c.speed < 1) return t ? 'Power to go \u00b7 taxi with \u25c0 and \u25b6' : 'W for power \u00b7 taxi with A and D \u00b7 ' + keyName() + ' to step out';
     if (c.grounded && c.speed < w.rotate - 3 && acrossRunway(c)) {
@@ -614,12 +617,21 @@ RC.flight = (function () {
     if (c.grounded && c.speed < w.rotate - 3) return c.power > 0.9 ? 'Keep straight, gaining speed' :
       'Taxi south, turn left onto the runway, then full power';
     if (c.grounded) return t ? 'Hold Up to take off (or Slow to brake)' : 'Hold Space to take off (or S to cut power and brake)';
-    if (c.speed < w.stall) return 'STALL \u00b7 push the nose down with ' + (t ? 'Down' : 'Shift') + ' and add power';
-    if (c.mesh.userData.jet) {
-      return 'Land: slow to ' + Math.round((w.stall + 10) * 3.6) + ' km/h with ' + (t ? 'Slow' : 'S') + ', then ' +
-        (t ? 'Down' : 'Shift down') + ', wings level';
-    }
-    return 'Land: ease power, ' + (t ? 'Down' : 'Shift down') + ' gently, wings level';
+    var final = Math.round(w.flapStall * 1.07 * 3.6);
+    return 'Land: ' + (t ? 'Flaps' : 'G for flaps') + ', ease power with ' + (t ? 'Slow' : 'S') + ' to about ' +
+      final + ' km/h, then ' + (t ? 'Down' : 'Shift down') + ', wings level';
+  }
+
+  /* the stall horn, in words */
+  function stalling(c) {
+    if (c.kind !== 'plane' || c.grounded || !c.warned) return '';
+    var t = byTouch(), push = t ? 'Down' : 'Shift', more = t ? 'Power' : 'W';
+    return c.stalled ? 'STALL \u00b7 hold ' + push + ' to unload the wing, add power (' + more + ')' :
+      'STALL WARNING \u00b7 ease the turn, ' + push + ' nose down, ' + more + ' power';
+  }
+
+  function moveFlaps() {
+    if (flying && flying.kind === 'plane') flying.flaps = ((flying.flaps || 0) + 1) % 3;
   }
 
   function readout(c) {
@@ -629,9 +641,11 @@ RC.flight = (function () {
     var text = Math.round(pace * 3.6) + ' km/h \u00b7 height ' +
       Math.round(Math.max(0, p.y - ground(p))) + ' m \u00b7 ' +
       (c.climb >= 0 ? '+' : '') + c.climb.toFixed(1) + ' m/s' +
-      (c.kind === 'plane' ? ' \u00b7 power ' + Math.round(c.power * 100) + '%' : '');
+      (c.kind === 'plane' ? ' \u00b7 power ' + Math.round(c.power * 100) + '% \u00b7 flaps ' +
+        ['up', 'half', 'full'][c.flaps || 0] : '');
     if (ui.values.textContent !== text) ui.values.textContent = text;
-    var tip = hint(c), warn = warning(c);
+    var tip = hint(c), warn = stalling(c) || warning(c);
+    ui.flaps.hidden = c.kind !== 'plane';
     if (ui.warn.textContent !== warn) ui.warn.textContent = warn;
     ui.warn.hidden = !warn;
     if (ui.hint.textContent !== tip) ui.hint.textContent = tip;
@@ -664,7 +678,7 @@ RC.flight = (function () {
       ' .fly-pad + .fly-pad { right:106px !important } }' +
       /* only where the touch pads stand under it */
       '@media (max-width:760px) { #fly-read { max-width:92vw; width:max-content } }' +
-      '@media (max-width:760px) and (hover:none), (max-width:760px) and (pointer:coarse) { #fly-read { bottom:128px } }';
+      '@media (max-width:760px) and (hover:none), (max-width:760px) and (pointer:coarse) { #fly-read { bottom:182px } }';
     document.head.appendChild(style);
     function el(tag, id, parent, text) {
       var e = document.createElement(tag);
@@ -703,10 +717,12 @@ RC.flight = (function () {
       });
     }
     pad('left', [['left', '\u25c0'], ['right', '\u25b6'], ['less', 'Slow'], ['more', 'Power']]);
-    pad('right', [['up', 'Up'], ['down', 'Down']]);
+    pad('right', [['up', 'Up'], ['down', 'Down'], ['flaps', 'Flaps']]);
+    var flaps = document.getElementById('fly-flaps');
+    flaps.addEventListener('click', moveFlaps);
     boardBtn.hidden = panel.hidden = true;
     ui = { board: { set textContent(t) { button.textContent = t; }, set hidden(h) { boardBtn.hidden = h; } },
-      panel: panel, values: values, hint: tip, out: out, warn: alarm };
+      panel: panel, values: values, hint: tip, out: out, warn: alarm, flaps: flaps };
     list.forEach(function (c) {
       var ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.8, 28),
         new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.9, depthWrite: false }));
@@ -719,6 +735,7 @@ RC.flight = (function () {
     window.addEventListener('keydown', function (e) {
       if (e.repeat || RC.app.getState() !== 'play') return;
       if (flying && RC.data.inputMap.keys.camera.indexOf(e.code) !== -1) view = view === 'chase' ? 'cockpit' : 'chase';
+      if (flying && (RC.data.inputMap.keys.flaps || []).indexOf(e.code) !== -1) moveFlaps();
     });
   }
 

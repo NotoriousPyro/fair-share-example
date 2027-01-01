@@ -53,3 +53,31 @@ test('under its stalling speed a wing drops, nose first', () => {
   assert.ok(plane(c, hands(), 1 / 60) < -5);
   assert.ok(c.pitch < 0);
 });
+
+const air = RC.flightApproach, prop = () => RC.flightDynamics.wing(aircraft());
+
+test('with flaps the aeroplane holds a final under 80 km/h that stalls it clean', () => {
+  for (const [flaps, stalls] of [[2, false], [0, true]]) {
+    const c = aircraft();
+    Object.assign(c, { speed: 21.9, power: 0.25, flaps });
+    run(c, {}, 2, plane);
+    assert.strictEqual(!!c.stalled, stalls, 'flaps ' + flaps);
+  }
+  assert.ok(air.stallSpeed(prop(), 2) * 3.6 < 75 && Math.abs(air.stallSpeed(prop(), 0) - 24.7) < 1e-9);
+});
+
+test('a steep pulled turn warns first, then stalls; unloading and power recover it', () => {
+  const c = aircraft();
+  Object.assign(c, { speed: 31, roll: -0.6, power: 0.5 });
+  run(c, { keys: 1, up: true }, 0.5, plane);
+  assert.ok(c.warned && !c.stalled, 'time to react');
+  run(c, { keys: 1, up: true }, 1.5, plane);
+  assert.ok(c.stalled && c.pitch < 0, 'then the nose drops');
+  run(c, { down: true, more: true }, 2, plane);
+  assert.ok(!c.stalled && !c.warned, 'flying again');
+});
+
+test('a tap on the throttle is a fine step', () => {
+  const c = run(aircraft(), { more: true }, 0.1, plane);
+  assert.ok(c.power > 0.71 && c.power < 0.73, String(c.power));
+});
