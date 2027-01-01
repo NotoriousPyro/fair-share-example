@@ -5,7 +5,9 @@
  *
  * RC.loading.progress(stage, done, total, note): `done` of `total` pieces of a
  *   stage are finished. The bar moves only for finished work and never back.
- * RC.loading.game(steps): steps are [what it says, work] pairs, run one a frame.
+ * RC.loading.game(steps): steps are [what it says, work, weight] rows, run one
+ *   a frame; weight, 1 if left out, is its share of the bar. Work may return an
+ *   iterator of { note, part } (js/startup-work.js), taken one piece a frame.
  * RC.loading.done(): the game is on screen.
  * RC.loading.fail(what): says what went wrong and offers to try again. */
 window.RC = window.RC || {};
@@ -133,22 +135,38 @@ RC.loading = (function () {
       var left = steps ? steps.slice() : null;
       running = false;
       if (!left) { fail('The game could not start.'); return; }
-      var all = left.length, ran = 0;
+      var all = left.reduce(function (sum, s) { return sum + (s[2] || 1); }, 0), ran = 0;
       (function next() {
         if (failed) return;
-        var step = left.shift();
-        progress('world', ran, all, step[0]);
-        painted(function () {
-          var stop;
-          try { stop = step[1]() === false; } catch (e) {
-            fail('The game could not start while ' + step[0].toLowerCase() + ': ' + e.message);
+        var step = left.shift(), weight = step[2] || 1, doing = step[0];
+        progress('world', ran, all, doing);
+        function guard(fn) {
+          try { return fn(); } catch (e) {
+            fail('The game could not start while ' + doing.charAt(0).toLowerCase() +
+              doing.slice(1) + ': ' + e.message);
             throw e;
           }
-          ran++;
+        }
+        function finish(stop) {
+          ran += weight;
           if (!stop && left.length) { next(); return; }
           delete document.readyState;
           document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
           if (stop) dismiss();
+        }
+        /* one piece, then a picture, so its description is read before it */
+        function piece(work) {
+          if (failed) return;
+          var at = guard(function () { return work.next(); });
+          if (at.done) { finish(false); return; }
+          doing = at.value.note;
+          progress('world', ran + weight * at.value.part, all, doing);
+          painted(function () { piece(work); });
+        }
+        painted(function () {
+          var made = guard(step[1]);
+          if (made && made.next) piece(made);
+          else finish(made === false);
         });
       })();
     }
