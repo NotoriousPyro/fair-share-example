@@ -92,7 +92,8 @@ RC.lanVehicles = (function () {
     return [Math.max(0, TYPES.indexOf(typeOf(mesh))), mesh.userData.colour || 0,
       cm(pos.x), cm(pos.y || 0), cm(pos.z), mrad(heading), driven ? 1 : 0,
       mesh.userData.net || 0, cm(ps.pos.x), cm(ps.pos.z)]
-      .concat(RC.lanVehicleVisuals.fields(mesh, driven, RC.car.state.speed));
+      .concat(RC.lanVehicleVisuals.fields(mesh, driven, RC.car.state.speed))
+      .concat(RC.lanTuning ? RC.lanTuning.fields(mesh, driven) : []);
   }
 
   function typeOf(mesh) {
@@ -165,6 +166,7 @@ RC.lanVehicles = (function () {
       if (c && String(c.row) === String(r)) return;
       if (c) dropBought(owner, k);
       var mesh = make(r[1], r[2], owner);
+      if (r.length > 8 && RC.lanTuning) RC.lanTuning.pose(mesh, r[8], r[9]);
       mesh.position.set(r[3] / 100, r[4] / 100, r[5] / 100);
       mesh.rotation.y = r[6] / 1000;
       RC.car.addDynamicStatic(mesh);
@@ -182,7 +184,8 @@ RC.lanVehicles = (function () {
       var m = o.mesh, at = RC.vehicleRoll.base(m) || { x: m.position.x, z: m.position.z, h: m.rotation.y };
       return [o.index, Math.max(0, TYPES.indexOf(typeOf(m))), m.userData.colour || 0,
         cm(at.x), cm(RC.car.groundHeight(at.x, at.z)), cm(at.z), mrad(at.h),
-        RC.car.health.state(m) === 'burnt' ? 1 : 0];
+        RC.car.health.state(m) === 'burnt' ? 1 : 0]
+        .concat(RC.lanTuning ? RC.lanTuning.heights(o.id) : []);
     }));
   }
 
@@ -481,6 +484,7 @@ RC.lanVehicles = (function () {
     for (var id in cars) {
       glide(cars[id], dt);
       RC.lanVehicleVisuals.update(cars[id], Number(id), dt, now);
+      if (RC.lanTuning) RC.lanTuning.update(cars[id], dt);
     }
     var ps = RC.player.state, playing = RC.app.getState() === 'play';
     if (riding !== null) {
@@ -544,7 +548,8 @@ RC.lanVehicles = (function () {
   }
 
   function validRow(r) {
-    return whole(r, 13) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] <= 40 &&
+    var tuned = Array.isArray(r) && r.length === 20;
+    return whole(r, tuned ? 20 : 13) && (!tuned || !!RC.lanTuning && RC.lanTuning.valid(r.slice(13))) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] <= 40 &&
       Math.abs(r[2]) <= 150000 && Math.abs(r[4]) <= 150000 ? r : null;
   }
 
@@ -624,7 +629,8 @@ RC.lanVehicles = (function () {
     } });
     net.define('bought', { relay: true, valid: function (d) {
       return Array.isArray(d) && d.length <= 7 && d.every(function (r) {
-        return whole(r, 8) && r[0] >= 0 && r[0] < 7 && r[1] >= 0 && r[1] < TYPES.length &&
+        var tuned = Array.isArray(r) && r.length === 10;
+        return whole(r, tuned ? 10 : 8) && (!tuned || Math.abs(r[8]) <= 80 && Math.abs(r[9]) <= 80) && r[0] >= 0 && r[0] < 7 && r[1] >= 0 && r[1] < TYPES.length &&
           r[2] >= 0 && r[2] <= 40 && Math.abs(r[3]) <= 150000 && Math.abs(r[5]) <= 150000;
       }) ? d : null;
     } });
@@ -690,6 +696,8 @@ RC.lanVehicles = (function () {
     occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
     bikes: bikes, forget: drop, abandoned: abandoned, retire: retire,
     get riding() { return riding; },
+    /* the car a passenger sits in, for what he hears (tuning.js) */
+    ridden: function () { return riding === null ? null : cars[riding] || null; },
     toggleView: toggleView,
     /* what the dials and the map show a passenger */
     dials: function (own) {

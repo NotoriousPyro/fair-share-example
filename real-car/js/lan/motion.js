@@ -9,7 +9,7 @@ RC.lanMotion = (function () {
   var PERIOD = 0.05, HISTORY = 5, DELAY = 100;
   var players = {}, pending = [], doors = {}, dirty = {};
   var arrivals = {};
-  var elapsed = 0, serial = 0, last = null, correction = null, present;
+  var elapsed = 0, serial = 0, height = null, last = null, correction = null, present;
   var round = Math.round;
 
   function integer(n, limit) { return Number.isInteger(n) && Math.abs(n) <= limit; }
@@ -126,6 +126,12 @@ RC.lanMotion = (function () {
       dx = dz = 0;
       pending.length = 0;
     }
+    /* a dedicated city has no floors or stairs of its own */
+    var high = round(me.y * 100);
+    if (RC.lan.dedicated && high !== height) {
+      height = high;
+      RC.lan.send('up', high);
+    }
     var k = Math.min(1000, 1200 / (Math.hypot(dx, dz) || 1));
     pending.push([round(dx * k), round(dz * k), ms]);
     if (pending.length > 32) pending.shift();
@@ -166,8 +172,8 @@ RC.lanMotion = (function () {
         h: r[5] / 1000, pose: r[6], m: r[6] & 1 };
       if (id === RC.lan.id) reconcile(p, r[7]);
       else {
-        /* a dedicated city has no town geometry: stand them on the ground here */
-        if (RC.lan.dedicated) p.y = RC.car.groundHeight(p.x, p.z);
+        /* one a dedicated city has no height of (driving, or just in) */
+        if (RC.lan.dedicated && !p.y) p.y = RC.car.groundHeight(p.x, p.z);
         players[id] = p; present(p, id);
       }
     });
@@ -337,7 +343,7 @@ RC.lanMotion = (function () {
     lan.on('leave', function (id) { delete players[id]; delete arrivals[id]; });
     lan.on('end', function () {
       players = {}; doors = {}; dirty = {}; pending = []; arrivals = {};
-      serial = elapsed = 0; last = correction = null;
+      serial = elapsed = 0; height = last = correction = null;
     });
     lan.define('leaf', { valid: validDoor });
     lan.on('leaf', applyDoor);

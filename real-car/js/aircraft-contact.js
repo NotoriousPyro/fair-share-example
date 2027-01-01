@@ -145,6 +145,7 @@ RC.aircraftContact = (function () {
 
   function settle(dt) {
     if (!(dt > 0)) return;
+    if (RC.roofCrush) RC.roofCrush.update(dt);
     var steps = Math.ceil(dt * 120), h = dt / steps;
     sprung.forEach(function (s, mesh) {
       for (var i = 0; i < steps; i++) {
@@ -217,9 +218,13 @@ RC.aircraftContact = (function () {
     }
   }
 
-  function note(car, craft, hit, load, severity) {
-    api.touches.push({ vehicle: car.mesh, craft: craft, x: hit.x, y: hit.y, z: hit.z,
-      load: load, severity: severity, side: !!hit.side });
+  function note(car, craft, hit, load, severity, dt) {
+    var touch = { vehicle: car.mesh, craft: craft, x: hit.x, y: hit.y, z: hit.z,
+      load: load, severity: severity, side: !!hit.side, dt: dt,
+      mass: car.mass, support: hit.support, way: hit.side && { x: hit.side.nx, z: hit.side.nz } };
+    api.touches.push(touch);
+    /* at once: the blow that wrecks him ends the frame before settle() */
+    if (RC.roofCrush) RC.roofCrush.touch(touch);
   }
 
   function press(c, keys, dt) {
@@ -298,7 +303,7 @@ RC.aircraftContact = (function () {
       c.driftX += dvx;
       c.driftZ += dvz;
       if (cvx || cvz) RC.car.contactPush(car, cvx, cvz);
-      note(car, mesh, hit, load, severity);
+      note(car, mesh, hit, load, severity, dt);
     }
     return result;
   }
@@ -339,9 +344,10 @@ RC.aircraftContact = (function () {
           var rx = s.vx - car.vx, rz = s.vz - car.vz, rel = Math.hypot(rx, rz);
           var take = rel > 0 ? Math.min(rel, GRIP * G * PRESS.hold * HELI / car.mass * dt) / rel : 0;
           RC.car.contactPush(car, rx * take, rz * take);
+          severity = Math.max(severity, -s.vy);
           weigh(car, load, hit.support, Math.max(0, -s.vy));
         }
-        note(car, c.mesh, hit, load, severity);
+        note(car, c.mesh, hit, load, severity, dt);
       });
     });
   }
