@@ -2852,7 +2852,13 @@ RC.pedestrians = (function () {
     var pp = dangerPos();
     if (!sc || !pp) return;
     time += dt;
-    if (RC.lanPopulation && RC.lanPopulation.guest()) return;   /* mirror() */
+    if (RC.lanPopulation && RC.lanPopulation.guest()) {
+      /* the town is the host's, drawn by mirror(), but the crews and guards
+         walk here: their falls are played here too */
+      stepActors(dt);
+      carHits(actors);
+      return;
+    }
     var friends = RC.lanPopulation ? RC.lanPopulation.watchers() : [];
     var cap = MAX_WALKERS * (1 + (friends.length ? RC.lanPopulation.groups() : 0));
     var px = pp.x, pz = pp.z;
@@ -2932,10 +2938,7 @@ RC.pedestrians = (function () {
       });
       if (around < NEAR_TARGET && walkers.length < cap) trySpawn(sc, f.x, f.z);
     });
-    actors.forEach(function (actor) {
-      if (actor.down) stepWalker(actor, dt);
-      else syncActor(actor);
-    });
+    stepActors(dt);
     var people = actors.length ? walkers.concat(actors) : walkers;
     carHits(people);
     trafficCarHits(people);
@@ -2945,6 +2948,13 @@ RC.pedestrians = (function () {
     carsShoveBodies();
     updateCarBlood();
     updateContacts(sc);
+  }
+
+  function stepActors(dt) {
+    actors.forEach(function (actor) {
+      if (actor.down) stepWalker(actor, dt);
+      else syncActor(actor);
+    });
   }
 
   function reset() {
@@ -3011,7 +3021,8 @@ RC.pedestrians = (function () {
     meetPlayer: meetPlayer,
     balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
       after: afterWalk, stop: stopBalance, brush: brush },
-    registerActor: registerActor, registerBody: registerBody, restPoses: REST_POSES, blast: blast, reportHarm: reportCarHarm,
+    registerActor: registerActor,
+    actor: function (root) { return actors.filter(function (a) { return a.root === root; })[0] || null; }, registerBody: registerBody, restPoses: REST_POSES, blast: blast, reportHarm: reportCarHarm,
     bailOut: bailOut, roomAhead: roomAhead, near: near, lyingOnRoad: lyingOnRoad, handsUp: handsUp,
     hail: hail, fighters: fighters, engage: engage, defend: defend, stand: stand, disengage: disengage,
     knockOut: knockOut, scare: fleeWave, waiting: waiting, there: there, walkTo: walkTo, release: release,
