@@ -523,6 +523,7 @@ RC.worldParts.placement = function (W) {
     var garden = new THREE.Group();
     garden.name = 'front-garden';
     garden.position.set(x, 0, z);
+    /* what encloses it is garden-boundaries.js's */
     garden.rotation.y = house.rotY;
     /* The door origin includes 12 cm beyond the wall. Start beneath
        the cottage's outer step or the ordinary house's threshold. */
@@ -531,25 +532,6 @@ RC.worldParts.placement = function (W) {
     path.position.z = (distance + start) / 2;
     garden.add(path);
 
-    function hedge(length, variant, across, along, turn) {
-      var run = RC.models.gardenHedge.hedge(length, variant);
-      run.position.set(across, 0, along);
-      run.rotation.y = turn;
-      garden.add(run);
-    }
-    var front = distance - 1.4;
-    if (cottage || south) {
-      var fence = RC.models.gardenFence.picket(16, { at: 0, width: 2 });
-      fence.rotation.y = -Math.PI / 2;
-      fence.position.z = front;
-      garden.add(fence);
-    } else {
-      hedge(7, 0, -4.6, front, 0);
-      hedge(7, 1, 4.6, front, 0);
-    }
-    /* A short return faces the cross street, clear of the corner. */
-    var side = opposite || south ? -1 : 1;
-    hedge(10, 2, side * 7.8, front - 5, Math.PI / 2);
     W.root.add(garden);
     RC.sceneryQuality.add(garden, true);
     cullables.push({ obj: garden, x: x, z: z, reach: distance + 2 });
@@ -559,6 +541,7 @@ RC.worldParts.placement = function (W) {
   function buildGuardedExtras() {
     RC.aircraftHulls.meshes.length = 0;
     if (!RC.models) return;
+    if (RC.gardenBoundaries) RC.gardenBoundaries.build(W.root);
     var M = RC.models;
 
     if (M.helicopter) {
