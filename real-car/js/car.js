@@ -610,6 +610,11 @@ RC.car = (function () {
   /* Same downward triangle test as the mesh raycast. Keep the highest
      hit where strips overlap, without allocating a hit list per wheel. */
   function groundHeight(x, z) {
+    var pool = RC.gardenPools ? RC.gardenPools.floorAt(x, z) : null;
+    if (pool !== null) {
+      groundRidge = false;
+      return pool;
+    }
     if (!kerbGrid) buildKerbGrid();
     if (!kerbGrid) return 0;
     groundRay.ray.origin.set(x, 20, z);

@@ -291,6 +291,7 @@ RC.worldParts.placement = function (W) {
      four houses of frontGarden() keep theirs. */
   function buildGardens() {
     var data = RC.data, keep = RC.cityLots.spots();
+    var pools;
     function around(p, r) { keep.push({ x0: p.x - r, x1: p.x + r, z0: p.z - r, z1: p.z + r }); }
     (data.parkedCars || []).forEach(function (p) { around(p, 2.6); });
     data.placements.forEach(function (p) { if (p.model === 'nature.tree') around(p, 1.8); });
@@ -303,6 +304,12 @@ RC.worldParts.placement = function (W) {
       var x = Math.abs(p.dx) * p.length / 2 + 0.2, z = Math.abs(p.dz) * p.length / 2 + 0.2;
       return { x0: p.x - x, x1: p.x + x, z0: p.z - z, z1: p.z + z };
     });
+    /* before the gardens, which then keep off them */
+    if (RC.gardenPools) {
+      pools = RC.gardenPools.build(RC.cityLots.parcels, keep);
+      pools.forEach(function (p) { W.root.add(p); });
+      RC.gardenPools.sites.forEach(function (s) { keep.push(s.rect); });
+    }
     RC.models.houseGardens.build(RC.cityLots.parcels, keep, fences).forEach(function (g) { W.root.add(g); });
   }
 

@@ -100,6 +100,7 @@ RC.worldParts.grass = function (W) {
     var n = Math.round(CHUNK / SPACING), step = CHUNK / n;
     function tuft(x, z, edge) {
       if (covered(x, z) || near(x, z, 0.03)) return;
+      if (RC.gardenPools && RC.gardenPools.floorAt(x, z) !== null) return;
       var r = hash(x + 3.1, z - 7.7);
       out.push([x, z, edge ? 0.8 + r * r * 1.6 : 0.55 + r * 0.7,
         0.8 + hash(z, x) * 0.5, hash(x - 1.3, z + 2.9) * 6.283]);
