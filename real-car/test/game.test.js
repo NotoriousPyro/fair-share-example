@@ -84,7 +84,9 @@ async function connect(browser, dir) {
 }
 
 test('the game starts, drives and walks without an error',
-  { timeout: 150000, skip: !chrome && !process.env.CI && 'no Chrome on this machine' }, async t => {
+  /* GitHub's machines draw it in software, some half as fast as others: the
+     waits below say what is stuck, this limit is only for one that hangs */
+  { timeout: 300000, skip: !chrome && !process.env.CI && 'no Chrome on this machine' }, async t => {
     assert.ok(chrome, 'Chrome is needed');
     /* at home: a Chromium from snap has a /tmp of its own */
     const dir = fs.mkdtempSync(path.join(os.homedir(), 'real-car-test-'));
