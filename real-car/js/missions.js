@@ -98,6 +98,7 @@ RC.missions = (function () {
   var cardQuest = null;    /* quest whose card is open */
   var card5 = null;        /* card-5 vignette state while it shows */
   var lastState = null;    /* app state at the last update, for refreshes */
+  var wasSolo = true;      /* alone at the last update, for marker refreshes */
   var ambulance = null;    /* { mesh, pts, idx, x, z, heading, arrived } */
   var ambFlashT = 0;       /* lightbar flash clock for the escort */
   var escortArrived = false; /* ambulance reached the clinic endpoint */
@@ -119,6 +120,12 @@ RC.missions = (function () {
   function appState() {
     return (RC.app && typeof RC.app.getState === 'function') ?
       RC.app.getState() : null;
+  }
+
+  /* solo story and jobs stay out of a shared game: the state freezes
+     while he is in one and picks up where it was when he leaves */
+  function solo() {
+    return !(RC.lan && RC.lan.role);
   }
 
   function playerReady() {
@@ -220,7 +227,7 @@ RC.missions = (function () {
   }
 
   function syncEscortMarker() {
-    var on = !!(activeQuest && activeQuest.id === 'ambulanceEscort' &&
+    var on = !!(solo() && activeQuest && activeQuest.id === 'ambulanceEscort' &&
       ambulance && !ambulance.arrived && appState() === 'play');
     if (on) {
       buildEscortMarker();
@@ -254,6 +261,7 @@ RC.missions = (function () {
      follow phase the moving marker rides the ambulance instead, so no
      static column shows until it reaches the clinic. */
   function visiblePois() {
+    if (!solo()) return [];
     var st = appState();
     if (card5) return [];
     if (!introSeen()) {
@@ -281,6 +289,7 @@ RC.missions = (function () {
   /* ---------- HUD polls ---------- */
 
   function getObjective() {
+    if (!solo()) return '';
     if (card5) return '';
     if (!introSeen()) {
       return appState() === 'play' ? cardText(3) : '';
@@ -292,6 +301,7 @@ RC.missions = (function () {
   /* The one target everything points at: the minimap dot, the HUD
      arrow and, during the escort, the moving marker. */
   function currentTarget() {
+    if (!solo()) return null;
     var p = pois();
     if (!p || card5) return null;
     var st = appState();
@@ -335,6 +345,7 @@ RC.missions = (function () {
      (js/mission-guide.js): { key, x, z, name, radius }, or null while he is
      free to choose. */
   function objectiveTarget() {
+    if (!solo()) return null;
     var p = pois();
     if (!p || card5 || cardQuest) return null;
     function at(id, name) {
@@ -742,6 +753,15 @@ RC.missions = (function () {
     syncAmbulance(pts[1]);
   }
 
+  /* the escort ambulance is his own: neither seen nor solid in a shared game */
+  function parkEscort(here) {
+    if (!ambulance) return;
+    ambulance.mesh.visible = here;
+    if (!RC.car) return;
+    var solid = here ? RC.car.addDynamicStatic : RC.car.removeDynamicStatic;
+    if (solid) solid(ambulance.mesh);
+  }
+
   function despawnAmbulance() {
     if (ambulance && ambulance.mesh && scene) {
       if (RC.car && typeof RC.car.removeDynamicStatic === 'function') {
@@ -920,6 +940,16 @@ RC.missions = (function () {
     if (!scene || !carState) return;
     var st = appState();
     if (st !== 'play') return;
+    var isSolo = solo();
+    if (isSolo !== wasSolo) {
+      /* joining or leaving a shared game: the markers and the arrow change */
+      wasSolo = isSolo;
+      closeCard();           /* an open offer does not follow him */
+      parkEscort(isSolo);
+      refreshMarkers();
+      syncHudArrow();
+    }
+    if (!isSolo) return;   /* the solo story freezes in a shared game */
     var foot = onFoot();
     if (foot !== wasOnFoot) {
       wasOnFoot = foot;

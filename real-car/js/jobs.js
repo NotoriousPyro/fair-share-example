@@ -57,6 +57,7 @@ RC.jobs = (function () {
   }
 
   function currentPrompt() {
+    if (RC.lan && RC.lan.role) return null;   /* no solo jobs in a shared game */
     if (!playing() || RC.arrest.active || RC.missions.busy()) return null;
     var found = null;
     kinds.some(function (k) {
@@ -129,6 +130,13 @@ RC.jobs = (function () {
   };
 
   api.update = function (dt) {
+    if (RC.lan && RC.lan.role) {
+      /* solo jobs freeze in a shared game, with no line, button or marker */
+      shown = null;
+      if (line) line.style.display = 'none';
+      if (marker) marker.visible = false;
+      return;
+    }
     var down = !!RC.core.input.keys[interactCode()];
     var edge = pressed || (down && !held);
     held = down;

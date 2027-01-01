@@ -728,6 +728,7 @@ RC.app = (function () {
       if (RC.melee) RC.melee.update(dt);
       var walker = RC.player.state;
       RC.satnavHealth.update(dt, walker.mode === 'foot' && RC.hospital.inLobby(walker.pos));
+      if (RC.player.bleed) RC.player.bleed(dt);
       RC.gangs.update(dt);
       RC.warhead.update(dt);
       RC.armyBunker.update(dt);
