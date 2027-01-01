@@ -89,6 +89,11 @@ RC.homes = (function () {
         var d = Math.hypot(Math.max(b.x0 - at.x, 0, at.x - b.x1), Math.max(b.z0 - at.z, 0, at.z - b.z1));
         if (d < close) { close = d; best = list[i]; }
       }
+      /* at a shed or garage door it is that door, not the house beside it */
+      if (list[i].shell.userData.plan.outbuilding) {
+        var door = Math.hypot(at.x - list[i].front.x, at.z - list[i].front.z) - 0.6;
+        if (door < close) { close = door; best = list[i]; }
+      }
     }
     return best;
   }
@@ -97,7 +102,11 @@ RC.homes = (function () {
 
   function shut(home) {
     var damage = RC.buildingDamage;
-    return !!damage && damage.fallen(home.shell) && !damage.furnished(home.shell);
+    var host = home.shell.userData.host;
+    if (!damage) return false;
+    /* a garage goes with the house it leans on */
+    if (host) return damage.fallen(host);
+    return damage.fallen(home.shell) && !damage.furnished(home.shell);
   }
 
   function ruin(home) {
@@ -167,9 +176,11 @@ RC.homes = (function () {
     preparing = home;
     if (!home.inside && !home.job) release(home);
     if (!home.job) {
+      var plan = home.shell.userData.plan;
       var premises = home.commercial && home.shell.userData.premises;
       home.job = premises && premises.build ? [premises.build(0)].values() :
-        premises ? RC.shopInteriors.prepare(premises) : RC.models.interiors.prepare(home.kind);
+        premises ? RC.shopInteriors.prepare(premises) :
+        plan && plan.furnish ? plan.furnish() : RC.models.interiors.prepare(home.kind);
     }
     var end = performance.now() + (home === waiting || home === active ? 3 : 1.5);
     do {
@@ -619,7 +630,7 @@ RC.homes = (function () {
 
   function beds(home) {
     if (home.commercial || upstairs(home)) return null;
-    if (!home.beds && home.inside && RC.models.bedSupport) {
+    if (!home.beds && home.inside && home.inside.userData.supports && RC.models.bedSupport) {
       home.beds = RC.models.bedSupport.make(home.inside);
       home.beds.beds.forEach(function (bed) {
         /* the frame stands out more along the bed than across it, and most
@@ -882,7 +893,8 @@ RC.homes = (function () {
     list.forEach(function (h) {
       var d = pos ? h.shell.position.distanceTo(pos) : Infinity;
       h.distance = d;
-      h.priority = d - (h.near ? 4 : 0);
+      /* houses come before the sheds behind them */
+      h.priority = d - (h.near ? 4 : 0) + (h.shell.userData.plan.outbuilding ? 12 : 0);
       h.near = false;
       if (h.priority < 38 && !(RC.buildingDamage && RC.buildingDamage.fallen(h.shell))) nearby.push(h);
     });
@@ -931,7 +943,9 @@ RC.homes = (function () {
       }
     }
     list.forEach(function (h) {
-      var down = !!RC.buildingDamage && RC.buildingDamage.fallen(h.shell);
+      var host = h.shell.userData.host;
+      var down = !!RC.buildingDamage && RC.buildingDamage.fallen(host || h.shell);
+      if (host) h.shell.visible = !down;
       var furnished = !down && !!h.inside &&
         (h === active || h.near || (door(h).angle > 0.001 && h.distance < 60));
       if (h.inside) h.inside.visible = furnished;
