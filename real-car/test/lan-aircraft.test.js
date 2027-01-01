@@ -26,7 +26,7 @@ function game(role, id) {
       send: (t, d, to) => sent.push([t, JSON.parse(JSON.stringify(d)), to]) },
     lanMotion: { player: i => feet[i], ride() {}, place() {} } };
   const context = { window: { RC }, RC, performance: { now: () => time } };
-  for (const file of ['lan/vehicles.js', 'lan/aircraft.js']) {
+  for (const file of ['lan/vehicles.js', 'lan/aircraft-state.js', 'lan/aircraft.js']) {
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context);
     Object.assign(RC, context.window.RC);
   }
@@ -151,4 +151,52 @@ test('a new round does not leave the two ends with the craft in different places
   /* and the friend takes that up */
   f.on.air(h.last('air')[1], 1);
   assert.strictEqual(at.x, 0);
+});
+
+test('in a city, a seat beyond four rides along, over the real session', () => {
+  const vec = () => ({ x: 0, y: 0, z: 0, clone() { return Object.assign(vec(), this); } });
+  const craft = { door: { x: -1.6, z: 0 }, yaw: 0, speed: 0, grounded: true,
+    mesh: { position: vec(), rotation: { x: 0, y: 0, z: 0 }, userData: {} } };
+  let socket, mode = 'foot';
+  const context = { performance: { now: () => 0 }, crypto: require('node:crypto').webcrypto,
+    setTimeout: () => 0, clearTimeout() {},
+    WebSocket: function () { socket = this; this.readyState = 1; this.bufferedAmount = 0; this.send = () => {}; this.close = () => {}; } };
+  context.window = context;
+  vm.createContext(context);
+  const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context);
+  ['lan/session.js', 'lan/vehicles.js', 'lan/aircraft-state.js', 'lan/aircraft.js'].forEach(load);
+  const RC = context.RC;
+  Object.assign(RC, { camera: {}, hud: { flash() {} }, car: { groundHeight: () => 0 }, app: { getState: () => 'play' },
+    flight: { crafts: () => [craft], watch() {}, still() {}, pose() {} },
+    player: { state: { get mode() { return mode; }, pos: vec() }, touch: () => false, ride() { mode = 'passenger'; } } });
+  RC.lanAircraft.init();
+  RC.lan.enter('ws://city');
+  socket.onopen();
+  const say = (t, d) => socket.onmessage({ data: JSON.stringify(Object.assign({ t }, d)) });
+  say('welcome', { id: 7, seed: 1, g: 1, capacity: 32 });
+  say('air', { d: [33, 0, 0, 0, 0, 0, 0, 0, 0, 3] });
+  assert.strictEqual(craft.remote, 33, 'the last seat of the city pilots');
+  for (const crew of [[[7, 0], [7, 0]], [[34, 0]], [[1, 0]], [[7, 0], [8, 0], [9, 0], [10, 0]]]) {
+    say('aircrew', { d: crew });
+    assert.strictEqual(mode, 'foot', 'refused: ' + JSON.stringify(crew));
+  }
+  say('aircrew', { d: [[12, 0], [7, 0]] });
+  assert.strictEqual(mode, 'passenger');
+});
+
+test('a browser room still has four seats, and other modules get their hooks', () => {
+  const g = game('host', 1);
+  const S = g.RC.lanAircraftState;
+  assert.strictEqual(S.validAir([5, ...g.row(0, 0, PILOTED)]), null);
+  assert.strictEqual(S.validCrew([[5, 0]]), null);
+  g.RC.lanAircraft.hook('row', (next, i, piloted) => next(i, piloted).concat(42));
+  const shown = [], replayed = [];
+  g.RC.lanAircraft.hook('show', (next, by, r) => { shown.push(r.length); return next(by, r); });
+  g.RC.lanAircraft.hook('replay', (next, id) => { next(id); replayed.push(id); });
+  g.feet[2] = { x: 2, z: 0 };
+  g.on.airmove(g.row(0, 0, PILOTED | GROUNDED).concat(42), 2);
+  g.on.join(3);
+  assert.deepStrictEqual(shown, [10]);
+  assert.deepStrictEqual(replayed, [3]);
+  assert.strictEqual(g.sent.filter(m => m[0] === 'air' && m[2] === 3).pop()[1][10], 42, 'the late joiner hears it all');
 });

@@ -577,7 +577,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Horn', 'H'));
     computerSection.appendChild(controlRow('Get in / out', 'F. Moving: tap to jump out, hold to stop and step out'));
     computerSection.appendChild(controlRow('Camera', 'Z in a vehicle'));
-    computerSection.appendChild(controlRow('Look around', 'Mouse on foot, drag when driving'));
+    computerSection.appendChild(controlRow('Look around', 'Mouse on foot and driving, or drag'));
     computerSection.appendChild(controlRow('Players', 'Hold Tab, in a shared game'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
     computerSection.appendChild(controlRow('Crouch', 'C on foot · aim to peek over cover'));
@@ -591,7 +591,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Steal', 'E, inside a house'));
     computerSection.appendChild(el('p', 'help', 'On foot you walk the way you press. Click the view to look around with the mouse; ' +
       'Esc gives the mouse back. ' +
-      'Driving, look around works in chase view and recenters after release.'));
+      'Driving, the view goes all the way round the car and comes back behind it after a moment.'));
     flyingRows(computerSection, false);
     scroll.appendChild(computerSection);
 
