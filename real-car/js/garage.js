@@ -1005,7 +1005,14 @@ RC.garage = (function () {
     /* ahead of core.js: the auto-repeat of a key still held from before
        the workshop must not drive */
     window.addEventListener('keydown', function (e) {
-      if (!e.repeat) delete muted[e.code];
+      /* it may have opened by itself: Esc and the garage key shut it */
+      if (open && !e.repeat && e.target !== el.plateInput &&
+          (e.code === 'Escape' || e.code === interactCode()) &&
+          (!RC.app || RC.app.getState() === 'play')) {
+        closePanel();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      } else if (!e.repeat) delete muted[e.code];
       else if (muted[e.code]) e.stopImmediatePropagation();
     }, true);
     inited = true;

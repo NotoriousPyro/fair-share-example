@@ -44,7 +44,7 @@ function town() {
   }
   const press = (code, repeat) => {
     let stopped = false;
-    keys.forEach(fn => fn({ code, repeat, stopImmediatePropagation() { stopped = true; } }));
+    keys.forEach(fn => fn({ code, repeat, preventDefault() {}, stopImmediatePropagation() { stopped = true; } }));
     return !stopped;
   };
   return { RC, car, at, panel, press, close: () => ids['garage-close'].click() };
@@ -108,4 +108,15 @@ test('wanted by the police or coming too fast, nothing takes the car', () => {
   t.RC.police.state.wanted = 0;
   t.at(-2, 12);
   assert.ok(!t.panel());
+});
+
+test('Esc or the garage key shuts it, without pausing or opening it again', () => {
+  for (const code of ['Escape', 'KeyE']) {
+    const t = town();
+    t.at(-9, 4);
+    t.at(-2, 4);
+    assert.ok(!t.press(code, false), code + ' goes no further');
+    assert.ok(!t.panel());
+    assert.ok(t.press('Escape', false), 'shut, Esc pauses as ever');
+  }
 });
