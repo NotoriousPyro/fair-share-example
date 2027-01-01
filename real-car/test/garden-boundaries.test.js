@@ -126,3 +126,38 @@ test('a wall, a panel or a hedge hides what is below its top, until it is broken
   assert.ok(solid.smash(20, brick.dz, -brick.dx));
   assert.strictEqual(look(brick, 0.8), null, 'nothing left to hide behind');
 });
+
+test('timber and leaves let a bullet through, brick and iron stop it', () => {
+  const { RC } = load();
+  const { pieces, gates } = RC.gardenBoundaries.layout;
+  /* the material rule js/weapons.js reads as userData.softCover on the meshes */
+  const SURFACE = { picket: 'wood', rail: 'plain', metal: 'plain', panel: 'wood',
+    lowBrick: 'brick', brick: 'brick', lowHedge: 'hedge', hedge: 'hedge' };
+  const SOFT = { wood: true, hedge: true };
+  const root = new RC.three.Group();
+  RC.gardenBoundaries.build(root);
+  const holder = root.children[0];
+  const cell = p => Math.floor(p.x / 100) + ':' + Math.floor(p.z / 100);
+  /* runs batch per cell and surface, so each batch carries one flag */
+  const want = {};
+  pieces.forEach(p => { want[cell(p) + '|' + SURFACE[p.style]] = !!SOFT[SURFACE[p.style]]; });
+  const got = [];
+  holder.traverse(o => { if (o.name === 'garden-run') got.push(!!o.userData.softCover); });
+  assert.deepStrictEqual(got.sort(), Object.keys(want).map(k => want[k]).sort(),
+    'every run batch answers with its material');
+  /* gate leaves: pickets let a bullet through, metal bars stop it */
+  const gGot = [];
+  holder.traverse(o => { if (o.name === 'garden-gate') gGot.push(!!o.userData.softCover); });
+  /* Array.from keeps the comparison in this realm: layout arrays come from the vm */
+  assert.deepStrictEqual(gGot.sort(), Array.from(gates, g => !!SOFT[SURFACE[g.style]]).sort(),
+    'every gate leaf answers with its material');
+  /* a piece on the ground keeps its material answer */
+  const before = holder.children.length;
+  const brick = pieces.find(p => p.style === 'brick');
+  const picket = pieces.find(p => p.style === 'picket');
+  const solids = holder.userData.solids;
+  assert.ok(solids[pieces.indexOf(brick)].smash(20, brick.dz, -brick.dx));
+  assert.ok(solids[pieces.indexOf(picket)].smash(20, picket.dz, -picket.dx));
+  const fallen = Array.from(holder.children.slice(before), o => !!o.userData.softCover).sort();
+  assert.deepStrictEqual(fallen, [false, true], 'fallen brick is hard, fallen picket is soft');
+});
