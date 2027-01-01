@@ -6,7 +6,7 @@ const THREE = require('../js/vendor/three.min.js');
 
 const at = (x, z) => ({ x, y: 0, z, distanceTo(o) { return Math.hypot(this.x - o.x, this.z - o.z); } });
 
-function load(lan, cam) {
+function load(lan, cam, fog) {
   const stood = [], retired = [], told = [];
   const craft = (x, burnt) => ({ mesh: { position: at(x, 0), userData: {} }, home: at(0, 500), burnt });
   const crafts = [craft(900, { group: {} }), craft(700, null)];
@@ -15,7 +15,8 @@ function load(lan, cam) {
     flight: { crafts: () => crafts, craft: null, stand: c => stood.push(c) },
     traffic: { vehicles: [] }, lanAircraft: { retired: i => told.push(i) }, lan,
     lanVehicles: { abandoned: () => [] }, lanMotion: { player: () => lan && lan.friend },
-    camera: cam ? { camera: cam } : undefined
+    camera: cam ? { camera: cam } : undefined,
+    core: fog && { scene: { fog } }
   };
   const window = { RC };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/vehicle-respawn.js', 'utf8'), { window, RC, THREE });
@@ -60,7 +61,7 @@ test('in a LAN game the host restores aircraft and a friend nearby holds them', 
 });
 
 test('what the camera sees waits: the wreck, or its empty stand', () => {
-  /* the wreck at (900, 0) fills the view; the strayed one at (700, 0) is beyond notice */
+  /* the wreck at (900, 0) fills the view; the strayed one at (700, 0) is behind it */
   const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 3000);
   cam.position.set(900, 5, 60);
   cam.lookAt(900, 0, 0);
@@ -84,4 +85,18 @@ test('what the camera sees waits: the wreck, or its empty stand', () => {
   cam2.updateMatrixWorld(true);
   t2.run(1);
   assert.strictEqual(t2.stood.length, 2, 'stand out of view: both stand again');
+});
+
+test('an aircraft seen from far off stays, until weather hides it', () => {
+  /* high over the town, 700 m and more from everything it looks at */
+  const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 1600);
+  cam.position.set(900, 300, 700);
+  cam.lookAt(900, 0, 0);
+  cam.updateMatrixWorld(true);
+  const fog = { far: 2e7 }, t = load(null, cam, fog);
+  t.run(400);
+  assert.deepStrictEqual(t.stood, [], 'in clear air nothing goes while it is watched');
+  fog.far = 300;
+  t.run(1);
+  assert.strictEqual(t.stood.length, 2, 'both stand again once the fog has them');
 });

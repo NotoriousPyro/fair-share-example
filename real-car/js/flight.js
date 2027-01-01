@@ -66,6 +66,7 @@ RC.flight = (function () {
     c.grounded = true;
     c.seen = null;
     c.lean = c.nod = c.yawRate = c.driftX = c.driftZ = 0;
+    c.keyYaw = c.slideX = c.slideZ = 0;
     animate(c, 0);
   }
 
@@ -145,7 +146,7 @@ RC.flight = (function () {
       more: any(map.throttleUp) || !!touch.more, less: any(map.throttleDown) || !!touch.less,
       keys: (any(map.steerRight) || touch.right ? 1 : 0) - (any(map.steerLeft) || touch.left ? 1 : 0),
       stick: t && t.stick ? t.stick.x : 0,
-      yaw: (any(map.yawRight) ? 1 : 0) - (any(map.yawLeft) ? 1 : 0),
+      yaw: (any(map.yawRight) || touch.yawR ? 1 : 0) - (any(map.yawLeft) || touch.yawL ? 1 : 0),
       up: !!(k.Space || touch.up), down: !!(k.ShiftLeft || k.ShiftRight || touch.down)
     };
   }
@@ -266,6 +267,7 @@ RC.flight = (function () {
     animate(c, 0);
     ui.panel.hidden = true;
     document.body.classList.remove('flying');
+    if (RC.camera.leaveAircraft) RC.camera.leaveAircraft();
     still();
   }
 
@@ -382,6 +384,8 @@ RC.flight = (function () {
     p.y += vy * dt;
     p.x += c.driftX * dt;
     p.z += c.driftZ * dt;
+    p.x += (c.slideX || 0) * dt;
+    p.z += (c.slideZ || 0) * dt;
     /* on, or against, a car (js/aircraft-contact.js) */
     var on = RC.aircraftContact && RC.aircraftContact.press(c, k, dt);
     if (on && on.crash) return crash(c);
@@ -589,20 +593,25 @@ RC.flight = (function () {
     var cam = RC.camera.camera, p = c.mesh.position;
     var fwd = v3(-Math.sin(c.yaw), 0, -Math.cos(c.yaw));
     c.mesh.updateMatrixWorld();
+    var drag = RC.camera.flightLook ? RC.camera.flightLook(dt) : { yaw: 0, pitch: 0 };
     if (view === 'cockpit') {
       var eye = c.mesh.userData.cockpit.eye || c.mesh.userData.cockpit;
       cam.position.copy(c.mesh.localToWorld(v3(eye.x, eye.y, eye.z)));
       cam.up.set(0, 1, 0).applyQuaternion(c.mesh.quaternion);
-      cam.lookAt(c.mesh.localToWorld(v3(eye.x, eye.y - 0.2, eye.z - 8)));
+      /* the head turns in the cabin, whichever way up that is */
+      var gaze = v3(0, -0.2, -8).applyEuler(new THREE.Euler(drag.pitch, -drag.yaw, 0, 'YXZ'));
+      cam.lookAt(c.mesh.localToWorld(gaze.add(v3(eye.x, eye.y, eye.z))));
     } else {
       var police = c.mesh.userData.police;
       var back = c.mesh.userData.jet ? 19 : c.kind === 'plane' ? 15 : police ? 9 : 14;
       /* the camera follows the body, which stays put when a wing rolls */
       if (c.kind === 'plane') p = middle(c).add(p).sub(v3(0, 1.4, 0));
-      var want = p.clone().addScaledVector(fwd, -back);
+      /* dragged, the view goes round the aircraft and under or over it */
+      var way = fwd.clone().applyAxisAngle(v3(0, 1, 0), -drag.yaw);
+      var want = p.clone().addScaledVector(way, -back);
       /* Keep the apron hangar behind the camera at the police pad. */
       if (police) want.addScaledVector(v3(fwd.z, 0, -fwd.x), 6);
-      want.y += 5.5;
+      want.y += 5.5 - Math.sin(drag.pitch) * back;
       if (!camAt) camAt = want.clone();
       camAt.lerp(want, 1 - Math.exp(-dt * 8));
       /* never left far behind at speed */
@@ -611,7 +620,7 @@ RC.flight = (function () {
       cam.position.copy(camAt);
       cam.position.y += shaking(c) * 2;
       cam.up.set(0, 1, 0);
-      cam.lookAt(p.x + fwd.x * 4, p.y + 1.8, p.z + fwd.z * 4);
+      cam.lookAt(p.x + way.x * 4, p.y + 1.8, p.z + way.z * 4);
     }
     if (cam.fov !== 65) {
       cam.fov = 65;
@@ -642,7 +651,8 @@ RC.flight = (function () {
       if (damage && !c.grounded && damage.lift < 1) return 'Rotor damaged · land gently';
       if (c.spin <= 0.9 && c.grounded) return 'Rotor spinning up\u2026';
       if (c.grounded) return t ? 'Hold Up to lift off \u00b7 or step out' : 'Hold Space to lift off \u00b7 ' + keyName() + ' to step out';
-      return (t ? 'Up and Down' : 'Space up \u00b7 Shift down') + ' gently to land \u00b7 let go to hover';
+      return (t ? 'Yaw pads turn · \u25c0 \u25b6 bank · Up and Down to land'
+        : 'Q E yaw · A D bank · W S nose · Space up · Shift down to land') + ' · let go to hover';
     }
     var w = wing(c);
     if (c.mesh.userData.jet && c.grounded && c.speed < 1) {
@@ -725,7 +735,12 @@ RC.flight = (function () {
       ' .fly-pad + .fly-pad { right:106px !important } }' +
       /* only where the touch pads stand under it */
       '@media (max-width:760px) { #fly-read { max-width:92vw; width:max-content } }' +
-      '@media (max-width:760px) and (hover:none), (max-width:760px) and (pointer:coarse) { #fly-read { bottom:182px } }';
+      /* above the three rows of pads; a low screen has room for them in two */
+      '@media (max-width:760px) and (hover:none), (max-width:760px) and (pointer:coarse) { #fly-read { bottom:186px } }' +
+      '@media (max-width:760px) and (max-height:420px) { .fly-pad { grid-template-columns:1fr 1fr 1fr }' +
+      ' .fly-pad button:nth-child(6) { order:1 } .fly-pad button:nth-child(n+3):nth-child(-n+5) { order:2 }' +
+      ' .fly-pad + .fly-pad { grid-auto-flow:column; grid-template-columns:none; grid-template-rows:auto auto } }' +
+      '@media (max-width:760px) and (max-height:420px) and (hover:none), (max-width:760px) and (max-height:420px) and (pointer:coarse) { #fly-read { bottom:128px } }';
     document.head.appendChild(style);
     function el(tag, id, parent, text) {
       var e = document.createElement(tag);
@@ -763,7 +778,8 @@ RC.flight = (function () {
         ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) { b.addEventListener(t, set(false)); });
       });
     }
-    pad('left', [['left', '\u25c0'], ['right', '\u25b6'], ['less', 'Slow'], ['more', 'Power']]);
+    pad('left', [['left', '\u25c0'], ['right', '\u25b6'], ['yawL', 'Yaw \u25c0'], ['yawR', 'Yaw \u25b6'],
+      ['less', 'Slow'], ['more', 'Power']]);
     pad('right', [['up', 'Up'], ['down', 'Down'], ['flaps', 'Flaps']]);
     var flaps = document.getElementById('fly-flaps');
     flaps.addEventListener('click', moveFlaps);

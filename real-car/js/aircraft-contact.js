@@ -315,8 +315,8 @@ RC.aircraftContact = (function () {
       if (!hit) continue;
       result = result || { resting: false, crash: false };
       var hv = {
-        x: -Math.sin(c.yaw) * c.speed + c.driftX,
-        z: -Math.cos(c.yaw) * c.speed + c.driftZ
+        x: -Math.sin(c.yaw) * c.speed + c.driftX + (c.slideX || 0),
+        z: -Math.cos(c.yaw) * c.speed + c.driftZ + (c.slideZ || 0)
       };
       var dvx = 0, dvz = 0, cvx = 0, cvz = 0, load = 0, severity = 0;
       if (hit.side) {

@@ -12,6 +12,8 @@
  *   opts.base   the height of the ground floor
  *   opts.real   true where the ground floor is the house's own furnished one
  *   opts.storey the height from floor to floor, 2.7 unless given
+ *   opts.laid   true where the building has real floors of its own: these
+ *               lie under them, and only the top storey gets a ceiling
  *   opts.bare   floors and torn edges only: no paint, no furniture */
 (function () {
   'use strict';
@@ -73,7 +75,9 @@
         if (!own) {
           box(cx, y - 0.1, cz, w, 0.18, d, '#8d8578');
           box(cx, y + 0.005, cz, w, 0.03, d, level % 2 ? '#8b6540' : '#a27a4e');
-          box(cx, y + high + 0.02, cz, w, 0.04, d, '#dcd8ce', 1.5);
+          if (!opts.laid || y + STOREY + 1.4 >= opts.top) {
+            box(cx, y + high + 0.02, cz, w, 0.04, d, '#dcd8ce', 1.5);
+          }
           /* no paper left standing where the wall itself has gone */
           var lined = function (k) {
             var walls = level ? bay.upper && bay.upper[level - 1] : bay.walls;

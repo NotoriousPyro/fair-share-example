@@ -458,7 +458,12 @@ RC.lanState = (function () {
     lan.on('from', function (n, from) { if (lan.role === 'host') sent[from] = Math.min(n, log.length); });
     lan.on('clock', function (t) { if (guest() && RC.daycycle) RC.daycycle.setTime(t); });
     lan.on('spots', function (left) { if (RC.weapons && RC.weapons.takeSpots) RC.weapons.takeSpots(left); });
-    lan.on('join', function (id) { sent[id] = 0; taken = guns = burning = ''; });
+    lan.on('join', function (id) {
+      sent[id] = 0;
+      taken = guns = burning = '';
+      /* at once: he must not watch clear skies over a storm meanwhile */
+      if (lan.role === 'host' && RC.daycycle) lan.send('clock', Math.round(RC.daycycle.time() * 10) / 10, id);
+    });
     lan.on('leave', function (id) { delete sent[id]; });
     lan.on('welcome', function () {
       RC.save.hold();
