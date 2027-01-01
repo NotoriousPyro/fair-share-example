@@ -313,6 +313,9 @@ RC.gardenBoundaries = (function () {
       var c = by[key];
       c.index = c.out.index.slice();
       c.mesh = new THREE.Mesh(geometry(c.out), mats[c.surface]);
+      /* keep the index attribute itself: the browser can lose geometry.index,
+         and the piece must still leave a visible gap in the batch */
+      c.indexAttr = c.mesh.geometry.index;
       c.mesh.name = 'garden-run';
       c.mesh.userData.softCover = !!SOFT[c.surface];
       c.mesh.castShadow = c.mesh.receiveShadow = !(RC.core && RC.core.weak);
@@ -344,10 +347,12 @@ RC.gardenBoundaries = (function () {
   }
 
   function breakPiece(s, wayX, wayZ) {
-    var c = s.chunk, p = s.piece, index = c.mesh.geometry.index;
+    var c = s.chunk, p = s.piece, index = c.indexAttr;
     s.down = true;
     s.age = 0;
     s.side = p.dx * wayZ - p.dz * wayX < 0 ? -1 : 1;
+    /* the browser can lose geometry.index; put it back so the gap shows */
+    if (c.mesh.geometry.index !== index) c.mesh.geometry.index = index;
     index.array.fill(0, s.from, s.to);
     index.needsUpdate = true;
     /* the same piece on its own, tipping over at its foot */
@@ -367,7 +372,8 @@ RC.gardenBoundaries = (function () {
   }
 
   function mend(s) {
-    var index = s.chunk.mesh.geometry.index;
+    var index = s.chunk.indexAttr;
+    if (s.chunk.mesh.geometry.index !== index) s.chunk.mesh.geometry.index = index;
     for (var i = s.from; i < s.to; i++) index.array[i] = s.chunk.index[i];
     index.needsUpdate = true;
     holder.remove(s.fallen);

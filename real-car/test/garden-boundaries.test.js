@@ -219,3 +219,35 @@ test('friends find the same fences broken, falling the same way, and start clean
   assert.strictEqual(late.solids[i].gone(), false);
   assert.strictEqual(late.rails.size, 0);
 });
+
+test('a chunk whose geometry lost its index still breaks and mends without throwing', () => {
+  const { RC, context } = load();
+  const root = vm.runInContext('new THREE.Group()', context);
+  const B = RC.gardenBoundaries;
+  B.build(root);
+  const holder = root.children[0];
+  const solids = holder.userData.solids;
+  /* the browser can hand back chunk meshes whose geometry.index is null;
+     strip every chunk's index to simulate the worst case */
+  let chunks = 0;
+  holder.traverse(o => { if (o.name === 'garden-run') { o.geometry.index = null; chunks++; } });
+  assert.ok(chunks > 0, 'garden-run chunks exist');
+  /* smash several pieces — none may throw, all must still fall */
+  let smashed = 0;
+  for (let i = 0; i < B.layout.pieces.length && smashed < 5; i++) {
+    const p = B.layout.pieces[i];
+    if (solids[i].gone()) continue;
+    solids[i].smash(20, p.dz, -p.dx);
+    assert.strictEqual(solids[i].gone(), true, 'piece ' + i + ' is down');
+    smashed++;
+  }
+  assert.ok(smashed >= 5, 'smashed ' + smashed + ' pieces without throwing');
+  /* the smash must have restored geometry.index on the affected chunks
+     so the gap is visible, not just logically gone */
+  let restored = 0;
+  holder.traverse(o => { if (o.name === 'garden-run' && o.geometry.index) restored++; });
+  assert.ok(restored > 0, 'at least one chunk had its index restored');
+  /* and clear() must mend them all without throwing either */
+  B.clear();
+  assert.strictEqual(solids.filter(s => s.gone()).length, 0, 'all mended');
+});
