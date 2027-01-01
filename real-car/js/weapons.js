@@ -492,6 +492,7 @@ RC.weapons = (function () {
       data.woundsFell = false;
     }
     var report = wound(data, root, origin, hit, power);
+    if (RC.woundPoses) RC.woundPoses.watch(root);
     if (typeof data.onWound === 'function') data.onWound(report);
     return report;
   }
