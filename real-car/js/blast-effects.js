@@ -175,13 +175,22 @@ RC.blast = (function () {
         var n = 0;
         live = live.filter(function (p) { return (p.t += dt) < p.life; });
         var view = allowance && allowance();
-        live.forEach(function (p) {
-          if (p.t < 0) return;
+        function where(p) {
           var k = p.t / p.life, slow = (1 - Math.exp(-p.drag * p.t)) / p.drag;
-          var x = p.x + p.vx * slow, y = p.y + p.vy * slow + (p.lift || 0) * p.t, z = p.z + p.vz * slow;
-          var size = p.size * (1 + (p.grow || 0) * Math.sqrt(k));
-          var fit = view && !p.flat ? view.take(x, y, z, size / 2) : 1;
+          return [p.x + p.vx * slow, p.y + p.vy * slow + (p.lift || 0) * p.t, p.z + p.vz * slow,
+            p.size * (1 + (p.grow || 0) * Math.sqrt(k))];
+        }
+        var fits = view && view.newest(live, function (p) {
+          if (p.t < 0 || p.flat) return null;
+          var s = where(p);
+          s[3] /= 2;
+          return s;
+        });
+        live.forEach(function (p, i) {
+          if (p.t < 0) return;
+          var fit = fits ? fits[i] : 1;
           if (!fit) return;
+          var k = p.t / p.life, s = where(p), x = s[0], y = s[1], z = s[2], size = s[3];
           at.setXYZ(n, x, y, z);
           var c = p.colour, to = p.to || c, mix = Math.min(1, k * 2);
           look.setXYZW(n, c[0] + (to[0] - c[0]) * mix, c[1] + (to[1] - c[1]) * mix, c[2] + (to[2] - c[2]) * mix,

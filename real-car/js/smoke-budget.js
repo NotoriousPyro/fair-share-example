@@ -5,9 +5,12 @@
  * RC.smokeBudget = { LIMITS, allot(level, share, camera) -> view }
  *   level  RC.effectsQuality.particles: 0 off, 1 low, 2 high
  *   share  this source's part of the level's limit, 0..1
- *   view   { take(x, y, z, radius) -> 0..1, used, count }: how strongly to
- *          draw that puff; 0 for one out of sight or over the limit. Ask for
- *          what matters most first.
+ *   view   { take(x, y, z, radius) -> 0..1, newest(list, sphere) -> fits,
+ *          used, count }: how strongly to draw that puff; 0 for one out of
+ *          sight or over the limit. Ask for what matters most first.
+ *          newest() asks for a list kept oldest first from its end, so a new
+ *          burst shows and the fading ones give way; sphere(puff) is
+ *          [x, y, z, radius], or null for one that costs nothing.
  * Sources ask through RC.effectsQuality.smoke(share, camera). */
 window.RC = window.RC || {};
 RC.smokeBudget = (function () {
@@ -44,6 +47,14 @@ RC.smokeBudget = (function () {
         view.used += area * fit;
         view.count++;
         return fit;
+      },
+      newest: function (list, sphere) {
+        var fits = new Array(list.length);
+        for (var i = list.length - 1; i >= 0; i--) {
+          var s = sphere(list[i]);
+          fits[i] = s ? view.take(s[0], s[1], s[2], s[3]) : 1;
+        }
+        return fits;
       }
     };
     return view;

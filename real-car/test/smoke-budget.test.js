@@ -54,3 +54,10 @@ test('smoke behind the view costs nothing, and what is seen keeps to its limit',
   for (let i = 0; i < 100; i++) drawn += view.take(30, 16, 0, 30);
   assert.ok(view.used <= t.RC.smokeBudget.LIMITS[1].screens + 1e-9 && drawn < 20);
 });
+
+test('over the limit, the newest smoke is the smoke that shows', () => {
+  const t = town();
+  const view = t.RC.smokeBudget.allot(2, 200 / 520 / 100, t.camera);
+  const fits = view.newest([1, 2, 3, 4], () => [0, 30, 0, 1]);
+  assert.strictEqual(fits.join(), '0,0,1,1');
+});
