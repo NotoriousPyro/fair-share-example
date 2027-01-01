@@ -147,7 +147,7 @@ RC.models.sedanParts = (function () {
 
   /* One shared draw behind the openings. Keep the fittings recessed so
      they cannot poke through an intact car's skin. */
-  function interior() {
+  function interior(under) {
     var positions = [], colors = [];
     function box(x, y, z, w, h, d, tint, tilt) {
       var shape = new THREE.BoxGeometry(w, h, d).toNonIndexed();
@@ -160,6 +160,28 @@ RC.models.sedanParts = (function () {
       }
     }
     var dark = 0x191e24, fabric = 0x343942, metal = 0x798089;
+    function finish(name) {
+      var g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2));
+      g.computeVertexNormals();
+      var mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
+      mesh.name = name;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+    if (under) {
+      /* Engine cover, intake, battery and front crash bar. */
+      box(0, -0.26, -1.44, 1.02, 0.32, 0.94, dark);
+      box(0, -0.36, -1.97, 1.12, 0.12, 0.09, metal);
+      box(0, -0.08, -1.44, 0.53, 0.19, 0.49, fabric);
+      for (var i = 0; i < 4; i++) box(-0.15 + i * 0.10, 0.02, -1.44, 0.04, 0.02, 0.34, metal);
+      box(-0.38, -0.065, -1.39, 0.2, 0.12, 0.3, metal);
+      box(0.38, -0.05, -1.39, 0.19, 0.14, 0.25, dark);
+      box(0.42, 0.03, -1.47, 0.06, 0.03, 0.05, 0xa32620);
+      return finish('engine-block');
+    }
     box(0, -0.44, 0, 1.51, 0.06, 1.75, dark);
     box(0, -0.04, -0.88, 1.38, 0.23, 0.23, dark);
     box(0, 0.065, -0.86, 1.43, 0.07, 0.29, fabric);
@@ -194,28 +216,14 @@ RC.models.sedanParts = (function () {
     rim.dispose();
     box(-0.4, 0.165, -0.6, 0.3, 0.034, 0.028, dark);
     box(-0.4, 0.096, -0.69, 0.068, 0.072, 0.245, dark, -0.64);
-    /* Engine cover, intake, battery and front crash bar. */
-    box(0, -0.26, -1.44, 1.02, 0.32, 0.94, dark);
-    box(0, -0.36, -1.97, 1.12, 0.12, 0.09, metal);
-    box(0, -0.08, -1.44, 0.53, 0.19, 0.49, fabric);
-    for (var i = 0; i < 4; i++) box(-0.15 + i * 0.10, 0.02, -1.44, 0.04, 0.02, 0.34, metal);
-    box(-0.38, -0.065, -1.39, 0.2, 0.12, 0.3, metal);
-    box(0.38, -0.05, -1.39, 0.19, 0.14, 0.25, dark);
-    box(0.42, 0.03, -1.47, 0.06, 0.03, 0.05, 0xa32620);
     /* Carpeted luggage well and rear bulkhead. */
     box(0, -0.34, 1.67, 1.02, 0.06, 0.68, fabric);
     box(0, -0.04, 1.46, 1.08, 0.62, 0.1, dark);
     box(0, -0.17, 1.99, 1.02, 0.34, 0.06, dark);
     [-0.51, 0.51].forEach(function (x) { box(x, -0.08, 1.73, 0.06, 0.52, 0.53, dark); });
-    var g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2));
-    g.computeVertexNormals();
-    var mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
-    mesh.name = 'sedan-interior';
-    mesh.receiveShadow = true;
-    return mesh;
+    var cabin = finish('sedan-interior');
+    cabin.add(interior(true));
+    return cabin;
   }
 
   var fittings = interior();

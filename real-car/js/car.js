@@ -3793,6 +3793,8 @@ RC.car = (function () {
       if (mesh !== drivenRoot()) RC.models.wheelDamage.pose(rig);
       return true;
     },
+    /* the bonnet, doors and boot of any car, cut if they were not yet */
+    panels: function (mesh) { return mountsOf(mesh === api.mesh ? root : mesh); },
     /* a car left at speed rolls on by itself until it stands or hits */
     coast: function (mesh, vx, vz) {
       setSkid(atMesh(mesh), { vx: vx, vz: vz, yawRate: 0 });

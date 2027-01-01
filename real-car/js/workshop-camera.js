@@ -60,7 +60,7 @@ RC.workshopCamera = (function () {
     var open = Math.max(0.35, (w - left - right) / w);
     camera.position.copy(point(v));
     camera.up.set(0, 1, 0);
-    camera.lookAt(point(at));
+    camera.lookAt(v.atWorld || point(at));
     var tall = Math.max(0.35, (ht - top - bottom) / ht);
     /* wide enough for the car across the open width, and for its height */
     camera.fov = v.fov || Math.max(46, Math.min(92,
