@@ -28,7 +28,7 @@ test('the way goes on from the road to the ladder', () => {
   const route = RC.satnav.route({ x: 0, z: 100 }, 'jet');
   assert.ok(route.ok, route.reason);
   assert.deepStrictEqual(at(route.points[route.points.length - 1]), [-97.3, 457.4]);
-  assert.deepStrictEqual(route.manoeuvres.map(m => m.type), ['right', 'arrive']);
+  assert.deepStrictEqual(Array.from(route.manoeuvres, m => m.type), ['right', 'arrive']);
 });
 
 test('part way in, only the rest is left; arrived is within reach of the ladder', () => {
@@ -52,6 +52,7 @@ test('the stand is still listed when the jet is not on it, and says so', () => {
   const window = {};
   window.window = window;
   const context = vm.createContext(window);
+  context.THREE = require('../js/vendor/three.min.js');
   const home = { x: -99, y: 0, z: 455 }, position = Object.assign({}, home);
   const jet = { home, burnt: null, mesh: { position, userData: { jet: true } } };
   context.RC = { data: { pois: { airport: { x: 4, z: 400 } } },
