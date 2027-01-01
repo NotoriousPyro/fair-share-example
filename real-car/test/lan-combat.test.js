@@ -123,3 +123,11 @@ test('a tank shell wounds the friend it strikes, and dents the car a friend driv
   assert.deepStrictEqual(g.sent.filter(m => m[0] === 'dent'), [['dent', 140, 2]]);
   assert.ok(!g.RC.lanCombat.shelled({ userData: {} }, 140, dir));
 });
+
+test('a friend\'s shot reaches the officer who is arresting the host', () => {
+  const g = load();
+  const figure = { position: { x: -5, y: 0, z: 10 } };
+  g.RC.arrest = { figure: { root: figure } };
+  g.RC.lanCombat.judge(2, 'rifle', { x: 0, y: 1.4, z: 10 }, [{ x: -1, y: 0, z: 0 }]);
+  assert.strictEqual(g.knocked[0], figure);
+});
