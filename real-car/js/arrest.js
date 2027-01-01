@@ -1617,6 +1617,15 @@ RC.arrest = (function () {
         /^(walk|order|grab)$/.test(run.phase);
     },
     get source() { return run ? run.source : null; },
+    /* What a LAN game shows the others (lan/arrest-view.js, combat.js). */
+    get figure() { return run && officer.visible && officer.parent === scene ? officer : null; },
+    get rig() { return rig; },
+    get armed() { return !!pistol && pistol.visible; },
+    get cuffs() { return run && cuffs.visible ? cuffs : null; },
+    get posing() {
+      return !!run && run.foot && (run.hands > 0 || !!run.hold || run.phase === 'cuffs' ||
+        RC.player.surrendering);
+    },
     get approachingOfficer() { return run && run.foot && run.phase === 'walk' ? officer : null; },
     setPaused: function (paused) {
       panel.hidden = paused || !!(RC.struggleControls && RC.struggleControls.active) ||

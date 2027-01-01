@@ -114,6 +114,12 @@ RC.lanPopulation = (function () {
           mrad(root.rotation.y), 3]);
       }
     });
+    /* so does the one arresting the host (arrest-view.js has the rest) */
+    var cop = RC.arrest && RC.arrest.figure;
+    if (cop && near(cop.position.x, cop.position.z, at, NEAR_PEOPLE)) {
+      people.push([netId(cop), ('foot' + netId(cop)).slice(0, 24), dm(cop.position.x),
+        dm(cop.position.z), mrad(cop.rotation.y), 2]);
+    }
     var stars = RC.police.wantedOf(to);
     var mood = Math.max(0, MOODS.indexOf(RC.police.mood(to)));
     var views = stars ? RC.policeRadar.share(at, NEAR_CARS, RC.police.response().seat === to) : [];
