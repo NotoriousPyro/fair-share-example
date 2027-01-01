@@ -36,3 +36,11 @@ test('their windows are glass one can see through, at the close levels', () => {
     assert.ok(panes[0].material.transparent);
   }
 });
+
+test('their white eaves and sills are not lit grass green from below', () => {
+  for (const lod of [nature.barn(), nature.silo(), buildings.blueHouse()]) {
+    lod.levels[0].object.traverse(o => {
+      if (o.isMesh && o.name !== 'window-glass') assert.ok(o.userData.undersideTint, lod.name + ' ' + o.name);
+    });
+  }
+});

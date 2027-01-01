@@ -503,6 +503,7 @@ RC.models.residentialDetail = (function () {
   function whole(name, level) {
     kit = RC.models.buildings.kit;
     var lod = kit.lod(name, level);
+    kit.undersides(lod);                 /* or the white eaves and sills glow grass green */
     if (lod.userData.glass) kit.glaze(lod);
     return lod;
   }

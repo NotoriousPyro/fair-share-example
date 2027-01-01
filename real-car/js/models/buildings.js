@@ -2395,7 +2395,7 @@
     tintPaleBuilding: tintPaleBuilding,
     /* for models/residential-detail.js */
     kit: { mat: mat, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
-      merge: mergeStaticParts, glaze: glaze, lod: buildingLOD },
+      merge: mergeStaticParts, glaze: glaze, lod: buildingLOD, undersides: neutralUndersides },
     setNight: setNight
   };
 })();
