@@ -146,7 +146,10 @@ test('the wings come off a wreck and are back on the restored jet', () => {
   assert.strictEqual(group.children[0].geometry.attributes.position.count,
     count - body.attributes.position.count);
   for (let i = 0; i < 200; i++) context.RC.models.jetWreck.update(0.05);
-  assert.ok(group.children[0].position.y < 0.3, 'the wing fell to the ground');
+  const wing = group.children[0];
+  wing.updateMatrixWorld(true);
+  assert.ok(Math.abs(new THREE.Box3().setFromObject(wing).min.y) < 0.01, 'the wing lies on the ground, not in it');
+  assert.ok(wing.material.color.getHex() > 0x404040, 'a loose piece is not black');
   context.RC.models.jetWreck.mend();
   assert.strictEqual(mesh.geometry, merged);
   assert.strictEqual(group.children.length, 0);
