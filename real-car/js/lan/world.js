@@ -304,6 +304,7 @@ RC.lanWorld = (function () {
     RC.lanAircraft.init();
     RC.lanBunker.init();
     RC.ammoCaches.init();
+    if (RC.hostSpawn) RC.hostSpawn.init();
     lan.on('leave', remove);
     lan.on('end', function () {
       Object.keys(avatars).forEach(remove);
