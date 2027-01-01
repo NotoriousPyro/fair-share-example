@@ -640,6 +640,11 @@ RC.app = (function () {
       RC.flight.quiet();
       RC.airPursuit.quiet();
     }
+    /* a jet wreck keeps settling through the death camera and after */
+    if (state === 'play' || state === 'dead') {
+      if (RC.jetWreck) RC.jetWreck.update(dt);
+      if (RC.models && RC.models.jetWreck) RC.models.jetWreck.update(dt);
+    }
     /* the weapons, which keep its line up to date, stand still then */
     if (state !== 'play' || RC.flight.active()) RC.launcherGuide.hide();
     if (state === 'play' && RC.flight.active()) {

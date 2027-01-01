@@ -62,6 +62,7 @@ RC.flight = (function () {
     c.mesh.visible = true;
     c.yaw = c.homeYaw;
     c.speed = c.climb = c.power = c.pitch = c.roll = c.spin = c.keyTurn = 0;
+    c.air = null;
     c.grounded = true;
     c.seen = null;
     c.lean = c.nod = c.yawRate = c.driftX = c.driftZ = 0;
@@ -260,6 +261,7 @@ RC.flight = (function () {
     c.away = 0;
     c.guided = false;
     c.power = c.speed = c.climb = c.keyTurn = 0;
+    c.air = null;
     animate(c, 0);
     ui.panel.hidden = true;
     document.body.classList.remove('flying');
@@ -374,9 +376,8 @@ RC.flight = (function () {
     var p = c.mesh.position, k = edge(c, held(), dt), floor = ground(p);
     var vy = c.kind === 'plane' ? RC.flightDynamics.fly(c, k, dt, floor) :
       RC.helicopterControls.fly(c, k, dt, hurt);
-    var flat = c.speed * (c.kind === 'plane' ? Math.cos(c.pitch) : 1);
-    p.x += -Math.sin(c.yaw) * flat * dt;
-    p.z += -Math.cos(c.yaw) * flat * dt;
+    p.x += (c.kind === 'plane' ? c.air.x : -Math.sin(c.yaw) * c.speed) * dt;
+    p.z += (c.kind === 'plane' ? c.air.z : -Math.cos(c.yaw) * c.speed) * dt;
     p.y += vy * dt;
     p.x += c.driftX * dt;
     p.z += c.driftZ * dt;
@@ -399,8 +400,29 @@ RC.flight = (function () {
       c.pitch = c.roll = c.climb = 0;
     }
     var shake = shaking(c);
+    lie(c, shake);
+    if (scrapes(c) || strikes(c)) crash(c);
+  }
+
+  /* turned as it now flies: in the air a wing rolls about its body, not its wheels */
+  function lie(c, shake) {
+    var about = c.kind === 'plane' && !c.grounded && middle(c);
     c.mesh.rotation.set(c.pitch + shake * 0.5, c.yaw, c.roll + shake);
-    if (strikes(c)) crash(c);
+    if (about) c.mesh.position.add(about.sub(middle(c)));
+  }
+
+  /* from where its wheels are to the middle of its body, as it now lies */
+  function middle(c) { return v3(0, 1.4, 0).applyQuaternion(c.mesh.quaternion); }
+
+  /* Banked low or on its back, a wing tip, the fin or the canopy meets the
+     ground before the wheels do. */
+  function scrapes(c) {
+    if (c.kind !== 'plane' || c.grounded || Math.cos(c.roll) > 0.8) return false;
+    c.mesh.updateMatrixWorld();
+    return c.points.concat(v3(0, 2.6, 0)).some(function (point) {
+      var at = c.mesh.localToWorld(point.clone());
+      return at.y < ground(at);
+    });
   }
 
   /* unequal blades beat the whole airframe */
@@ -463,11 +485,20 @@ RC.flight = (function () {
       mesh: c.mesh, position: c.mesh.getWorldPosition(v3()),
       cause: d && (d.lift < 1 || d.yaw < 1) ? 'rotor' : 'crash' } }));
     var speed = c.speed;
-    release(c);
-    /* a jet's wreck comes down; it does not hang on the wall it struck */
     var burst = at.clone();
-    if (c.mesh.userData.jet) at.y = ground(at);
-    c.mesh.rotation.set(-0.16, c.yaw, c.roll < 0 ? -0.38 : 0.38);
+    var isJet = !!c.mesh.userData.jet;
+    /* capture the jet's motion before release() zeroes speed and climb */
+    if (isJet && RC.jetWreck) RC.jetWreck.launch(c, speed);
+    release(c);
+    if (isJet && RC.jetWreck) {
+      /* js/jet-wreck.js carries the wreck through the breach and settles
+         it on what still stands; js/models/jet-wreck.js sheds debris */
+      if (RC.models && RC.models.jetWreck) {
+        RC.models.jetWreck.burst(burst, speed, c.yaw);
+      }
+    } else {
+      c.mesh.rotation.set(-0.16, c.yaw, c.roll < 0 ? -0.38 : 0.38);
+    }
     c.burnt = RC.carFirefx.burnt(c.mesh);
     RC.core.scene.add(c.burnt.group);
     RC.player.state.heading = c.yaw;
@@ -475,8 +506,11 @@ RC.flight = (function () {
       RC.player.state.pos.copy(RC.cheats.escape(at, c.yaw, 10));
       RC.player.hideBody(false);
     } else RC.app.die(burst);
+    var struck = RC.blast ? gash(c, speed) : null;
     if (RC.blast) RC.blast.detonate({ x: burst.x, y: burst.y + 1, z: burst.z },
-      { kind: 'rocket', spared: gash(c, speed) });
+      { kind: 'rocket', spared: struck });
+    /* after charring: the wings that meet a wall stay outside it */
+    if (isJet && struck && RC.models && RC.models.jetWreck) RC.models.jetWreck.shear(c.mesh);
     return true;
   }
 
@@ -525,6 +559,10 @@ RC.flight = (function () {
   /* back on its stand, whole */
   function stand(c) {
     unwreck(c);
+    if (c.mesh.userData.jet) {
+      if (RC.jetWreck) RC.jetWreck.clear(c.mesh);
+      if (RC.models && RC.models.jetWreck) RC.models.jetWreck.mend();
+    }
     if (RC.panelDeformation) RC.panelDeformation.repair(c.mesh);
     silence(c);
     park(c);
@@ -559,6 +597,8 @@ RC.flight = (function () {
     } else {
       var police = c.mesh.userData.police;
       var back = c.mesh.userData.jet ? 19 : c.kind === 'plane' ? 15 : police ? 9 : 14;
+      /* the camera follows the body, which stays put when a wing rolls */
+      if (c.kind === 'plane') p = middle(c).add(p).sub(v3(0, 1.4, 0));
       var want = p.clone().addScaledVector(fwd, -back);
       /* Keep the apron hangar behind the camera at the police pad. */
       if (police) want.addScaledVector(v3(fwd.z, 0, -fwd.x), 6);
@@ -603,7 +643,7 @@ RC.flight = (function () {
       if (c.spin <= 0.9 && c.grounded) return 'Rotor spinning up\u2026';
       if (c.grounded) return t ? 'Hold Up to lift off \u00b7 or step out' : 'Hold Space to lift off \u00b7 ' + keyName() + ' to step out';
       return (t ? 'Yaw pads turn · \u25c0 \u25b6 bank · Up and Down to land'
-        : 'X V yaw · A D bank · W S nose · Space up · Shift down to land') + ' · let go to hover';
+        : 'Q E yaw · A D bank · W S nose · Space up · Shift down to land') + ' · let go to hover';
     }
     var w = wing(c);
     if (c.mesh.userData.jet && c.grounded && c.speed < 1) {
@@ -619,6 +659,11 @@ RC.flight = (function () {
       'Taxi south, turn left onto the runway, then full power';
     if (c.grounded) return t ? 'Hold Up to take off (or Slow to brake)' : 'Hold Space to take off (or S to cut power and brake)';
     if (c.speed < w.stall) return 'STALL \u00b7 push the nose down with ' + (t ? 'Down' : 'Shift') + ' and add power';
+    if (Math.abs(c.roll) > 1.9) return 'Upside down \u00b7 hold ' + (t ? '\u25c0 or \u25b6' : 'A or D') + ' to roll upright';
+    if (c.mesh.position.y - ground(c.mesh.position) > 40) {
+      return t ? 'Tap \u25c0 \u25b6 to bank, hold to roll \u00b7 Up tightens the turn' :
+        'Tap A D to bank, hold to roll \u00b7 Space tightens the turn';
+    }
     if (c.mesh.userData.jet) {
       return 'Land: slow to ' + Math.round((w.stall + 10) * 3.6) + ' km/h with ' + (t ? 'Slow' : 'S') + ', then ' +
         (t ? 'Down' : 'Shift down') + ', wings level';
@@ -761,13 +806,15 @@ RC.flight = (function () {
   function reset() {
     if (flying) leave(flying);
     recover();
+    if (RC.jetWreck) RC.jetWreck.clear();
+    if (RC.models && RC.models.jetWreck) RC.models.jetWreck.clear();
     /* a friend's wreck stays as long as he says (lan/aircraft.js) */
     list.forEach(function (c) { if (!c.remoteWreck) stand(c); });
   }
 
   return {
     crafts: function () { return list; },
-    pose: pose, edge: edge, warning: warning, hint: hint, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
+    pose: pose, lie: lie, edge: edge, warning: warning, hint: hint, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
     kick: kick,
     reach: reach, stepOut: stepOut,
     active: function () { return !!flying; },
