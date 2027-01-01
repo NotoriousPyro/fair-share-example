@@ -240,3 +240,10 @@ test('a car a friend bought and left is drawn once, where they left it', () => {
   g.RC.lanVehicles.update(0.6);
   assert.deepStrictEqual(g.last('bought')[1], [[4, 0, 10, -28500, 0, -3500, 400, 0]]);
 });
+
+test('the host may take another car far from the one left behind', () => {
+  const g = game();
+  g.drive(1, 500, 0);                                 /* left far away */
+  g.drive(1, 10);
+  assert.strictEqual(g.last('drive')[1][3], 1000, 'friends are told of it');
+});
