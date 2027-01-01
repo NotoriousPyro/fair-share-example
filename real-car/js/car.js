@@ -1060,11 +1060,18 @@ RC.car = (function () {
       me.own = true;
       list.push(me);
     }
+    /* a friend's car on the move: also in the roster, as a standing one */
+    var friends = RC.lanAircraftContact ? RC.lanAircraftContact.cars() : [];
     roster.forEach(function (v) {
       if (v.dead && !v.wreck) return;
+      if (friends.some(function (c) { return c.mesh === v.mesh; })) return;
       var b = vehicleBody(v), one = contactVehicle(v.mesh, v.x, v.z, b.heading, b.vx, b.vz, b.yawRate);
       one.of = v;
       list.push(one);
+    });
+    friends.forEach(function (c) {
+      list.push(contactVehicle(c.mesh, c.mesh.position.x, c.mesh.position.z, c.mesh.rotation.y,
+        c.vx || 0, c.vz || 0));
     });
     return list;
   }
