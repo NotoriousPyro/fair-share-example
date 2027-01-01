@@ -728,6 +728,14 @@ RC.weapons = (function () {
     return true;
   }
 
+  /* What is seen where another player's bullet struck (lan/arms.js). */
+  function impact(point, normal, flesh, car) {
+    if (!scene) discover();
+    if (flesh) spawnBlood(point, null, normal.clone().negate());
+    else if (car && RC.impactSpark) RC.impactSpark.spawn(point, normal);
+    else spawnSpark(point, normal);
+  }
+
   /* What a LAN game does with a gun on this machine (lan/combat.js). */
   function knock(root, dir, at) {
     if (!scene) discover();
@@ -2332,6 +2340,7 @@ RC.weapons = (function () {
     policeCover: policeCover,
     knock: knock,
     heard: heard,
+    impact: impact,
     wounded: wounded,
     exposed: exposed,
     policeShot: policeShot,

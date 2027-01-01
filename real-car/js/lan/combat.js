@@ -208,6 +208,7 @@ RC.lanCombat = (function () {
 
   function fired(gun, shots) {
     if (!RC.lan.id || !shots.length) return;
+    if (RC.lanArms) RC.lanArms.shot(gun, shots);
     var from = shots[0].origin;
     if (host()) return judge(RC.lan.id, gun, from, shots.map(function (s) { return s.dir; }));
     var d = [GUNS.indexOf(gun), Math.round(from.x * 100), Math.round(from.y * 100), Math.round(from.z * 100)];
@@ -248,6 +249,7 @@ RC.lanCombat = (function () {
 
   function update(dt) {
     clock += dt;
+    if (RC.lanArms) RC.lanArms.update(dt);
     if (!RC.lan.id) return;
     var now = RC.app.getState() === 'dead';
     if (now !== dead) RC.lan.send('died', now ? 1 : 0);
@@ -261,6 +263,7 @@ RC.lanCombat = (function () {
 
   function init() {
     var lan = RC.lan;
+    if (RC.lanArms) RC.lanArms.init();
     lan.define('gun', { valid: function (d) {
       return whole(d, 7, 4 + 3 * 8) && (d.length - 4) % 3 === 0 && d[0] >= 0 && d[0] < 4 ? d : null;
     } });
