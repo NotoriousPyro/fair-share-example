@@ -78,12 +78,22 @@ RC.satnavUI = (function () {
           return Math.hypot(p.x - pixel.x, p.y - pixel.y) < 16 ||
             p.label && Math.abs(p.label.x - pixel.x) < p.label.w && Math.abs(p.label.y - pixel.y) < 10;
         });
+        if (!hit) return drop(world);
         pin.clear();
         selected = preview = null;
-        if (hit) return select(hit.place.id);
-        pin.tap(world);
+        select(hit.place.id);
       }
     });
+    var typed = RC.satnavCoordinates.mount(dialog.querySelector('#trip-coords'), { onPoint: function (world) {
+      drop(world);
+      var at = RC.player.state.pos || RC.car.state.pos;
+      map.fit([at, world].concat(pin.route ? pin.route.points : []));
+    } });
+
+    function drop(world) {
+      selected = preview = null;
+      pin.tap(world);
+    }
 
     function draw(ctx, view) {
       var route = pin.route || preview;
@@ -114,9 +124,10 @@ RC.satnavUI = (function () {
       list.hidden = !!(pin.target || selected);
       card.hidden = !selected;
       stop.hidden = live.status !== 'driving';
-      var at = selected || pin.target;
+      /* a pin's card says where it is itself */
+      var at = selected;
       readout.hidden = !at;
-      if (at) readout.textContent = (at.name || 'Pin') + ' · X ' + Math.round(at.x) + ', Z ' + Math.round(at.z);
+      if (at) readout.textContent = at.name + ' · X ' + Math.round(at.x) + ', Z ' + Math.round(at.z);
       heading.textContent = stop.hidden ? 'Plan a trip' : 'Guiding to ' + live.target.name;
       dialog.querySelector('#trip-map span').hidden = list.hidden || !stop.hidden;
       map.draw();
@@ -149,6 +160,7 @@ RC.satnavUI = (function () {
       document.body.classList.remove('map-open');
       map.destroy();
       search.destroy();
+      typed.destroy();
       pin.destroy();
       dialog.close();
       dialog.remove();
