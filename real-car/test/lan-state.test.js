@@ -18,6 +18,7 @@ function machine(role, id, wire) {
   game.RC = {
     core: { scene: { updateMatrixWorld() {}, traverse: (fn) => houses.forEach(fn) } },
     warheadWave: { start: () => {}, reset: () => {} },
+    buildingRestoration: { restore: () => { done.push('restore'); return true; } },
     vehicleRoll: { topple: () => true, moving: () => game.rolling,
       base: () => ({ x: 12, z: 34, h: 1.5, side: -1 }) },
     car: { blast: () => { game.sliding = true; }, sliding: () => !!game.sliding, state: { pos: { x: 0, y: 0, z: 0 } }, groundHeight: () => 0 },
@@ -31,6 +32,7 @@ function machine(role, id, wire) {
     },
     buildingDamage: {
       covers: () => true,
+      bodyOf: (o) => o.body || o,
       clear: () => { done.length = 0; game.RC.vehicleBreach.clear(); },   /* as the real one does */
       blast: (p, r) => done.push('blast ' + p.x + ' ' + r),
       hit: (o, c, speed) => done.push('hit ' + o.name + ' ' + houses.indexOf(o) + ' ' + speed),
@@ -296,4 +298,29 @@ test('a parked car that burns out in the host\'s town is burnt for a friend too'
   join();
   run();
   assert.deepStrictEqual(guest.done.filter((d) => d !== 'stood'), ['burn 10 30', 'burn 50 60']);
+});
+
+test('a mended house is not broken and mended again for one who comes later', () => {
+  const { host, guest, run, join } = pair();
+  for (const g of [host, guest]) vm.runInContext(fs.readFileSync(__dirname + '/../js/lan/structural-hits.js', 'utf8'), g);
+  const log = [['hit', [0, 1, 2, 0, 1, 9, 0]], ['blast', [0, 0, 0, 5, 9], [0, 1]], ['blast', [0, 0, 0, 5, 9], [0]],
+    ['hit', [1, 1, 2, 0, 1, 9, 0]]];
+  host.RC.lanStructural.forget(log, 0, host.houses[0]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(log)),
+    [['skip', []], ['blast', [0, 0, 0, 5, 9], [1]], ['skip', []], ['hit', [1, 1, 2, 0, 1, 9, 0]]]);
+  guest.take('op', JSON.stringify([1, 0, 'skip', []]), 1);
+  assert.deepStrictEqual(guest.done, []);
+});
+
+test('a mended building of several walls is forgotten whichever wall was hit', () => {
+  const { host, guest, run, join } = pair();
+  for (const g of [host, guest]) vm.runInContext(fs.readFileSync(__dirname + '/../js/lan/structural-hits.js', 'utf8'), g);
+  const body = { userData: { size: { x: 1, z: 1 } }, worldToLocal: (v) => v };
+  host.houses.concat(guest.houses).forEach((h) => { h.body = body; });   /* two walls of it */
+  host.RC.buildingDamage.hit(host.houses[1], wall, 12);
+  host.RC.buildingRestoration.restore(body);
+  guest.done.length = 0;
+  join();
+  run();
+  assert.deepStrictEqual(guest.done.filter((d) => d !== 'stood'), ['restore'], 'no damage to show first');
 });

@@ -507,7 +507,8 @@ RC.flight = (function () {
     c.yaw = s.yaw;
     c.speed = s.speed;
     c.grounded = s.grounded;
-    c.power = s.grounded && Math.abs(s.speed) < 1 ? 0.6 : 1;
+    /* a wing shows its pilot's throttle; the rotors only whether they turn */
+    c.power = c.kind === 'plane' ? s.power : s.grounded && Math.abs(s.speed) < 1 ? 0.6 : 1;
     animate(c, dt);
   }
 
