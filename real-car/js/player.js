@@ -194,6 +194,14 @@ RC.player = (function () {
 
   /* Ground height under a point, reusing the car's kerb query
      (RC.car.groundHeight) instead of duplicating the raycast. */
+  /* on a bed, or about to step on or off one: way is 1 ahead, -1 back */
+  function onBed(x, z, heading, way) {
+    var on = groundAt(x, z), reach = 0.35 * way;
+    var next = groundAt(x - Math.sin(heading) * reach, z - Math.cos(heading) * reach);
+    var floor = RC.homes.active.shell.userData.floorY + RC.homes.height();
+    return Math.abs(next - on) > 0.15 || on - floor > 0.2;
+  }
+
   function groundAt(x, z) {
     var ward = RC.hospitalFloors ? RC.hospitalFloors.floorAt(x, z) : null;
     if (ward !== null) return ward;
@@ -2467,14 +2475,10 @@ RC.player = (function () {
       state.running = false;
     }
     /* he takes it slowly getting on and off a bed, and walking on one */
-    if (!stair && RC.homes && RC.homes.active && target) {
-      var on = groundAt(state.pos.x, state.pos.z), reach = 0.35 * (target < 0 ? -1 : 1);
-      var next = groundAt(state.pos.x - Math.sin(state.heading) * reach,
-        state.pos.z - Math.cos(state.heading) * reach);
-      if (Math.abs(next - on) > 0.15 || on - RC.homes.active.shell.userData.floorY > 0.2) {
-        target = clamp(target, -BACK_SPEED, WALK_SPEED * 0.75);
-        state.running = false;
-      }
+    if (!stair && RC.homes && RC.homes.active && target &&
+        onBed(state.pos.x, state.pos.z, state.heading, target < 0 ? -1 : 1)) {
+      target = clamp(target, -BACK_SPEED, WALK_SPEED * 0.75);
+      state.running = false;
     }
     if (faceYaw !== null) {
       var turnA = Math.atan2(Math.sin(faceYaw - state.heading),

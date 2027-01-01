@@ -66,3 +66,17 @@ test('turning back half way up walks down again', () => {
   g.walk(0, 1, 2);
   assert.strictEqual(h.height(), 0);
 });
+
+test('only a bed slows him, not the level floor upstairs or down', () => {
+  const g = house(1), h = g.RC.homes;
+  const onBed = vm.runInNewContext('(' + fs.readFileSync(__dirname + '/../js/player.js', 'utf8')
+    .match(/function onBed\(x, z, heading, way\) \{[\s\S]*?\n  \}/)[0] + ')',
+  { Math, RC: g.RC, groundAt: (x, z) => h.floorAt(x, z) });
+  g.walk(0, -1, 0.1);
+  assert.strictEqual(onBed(g.at.x, g.at.z, 0, 1), false, 'ground floor');
+  g.walk(g.side * 0.15, -1, 4);
+  assert.ok(h.height() > 1, 'upstairs');
+  assert.strictEqual(onBed(g.at.x, g.at.z, 0, 1), false, 'the landing is a floor like any other');
+  g.walk(-g.side, 0, 1);
+  assert.strictEqual(onBed(g.at.x, g.at.z, Math.PI / 2, 1), false, 'and the room beyond it');
+});
