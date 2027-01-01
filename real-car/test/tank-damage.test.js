@@ -71,3 +71,12 @@ test('hits low on a side throw that track, and repair takes it all away', () => 
   assert.strictEqual(g.tank.state.limp, 1);
   assert.strictEqual(scars(g.hull, 'tank-scar').length, 0);
 });
+
+test('it remembers the blasts it took, for friends who see it later', () => {
+  const g = start();
+  g.hit(45, 1.7, 1.2, 0.5, false);
+  g.hit(135, 1.7, 1.4, 0);
+  assert.deepStrictEqual(Array.from(g.tank.hits, h => Array.from(h)), [[1350, 170, 140, 0, 170, 140, 0]]);
+  g.tank.repair();
+  assert.strictEqual(g.tank.hits.length, 0);
+});

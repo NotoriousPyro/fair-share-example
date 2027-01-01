@@ -182,6 +182,11 @@ RC.tankDamage = (function () {
     if (inside && from) p = tank.group.worldToLocal(new THREE.Vector3(from.x, from.y, from.z));
     var ahead = Math.abs(p.z) / tank.bounds.halfLength > Math.abs(p.x) / tank.bounds.halfWidth;
     harm *= ahead ? (p.z < 0 ? 0.7 : 1.4) : 1;
+    /* kept for friends, who may only see this tank once it is taken */
+    var hits = tank.hits || (tank.hits = []), l = tank.group.worldToLocal(new THREE.Vector3(at.x, at.y, at.z));
+    var f = from ? tank.group.worldToLocal(new THREE.Vector3(from.x, from.y, from.z)) : l;
+    if (hits.length < 200) hits.push([amount * 10, l.x * 100, l.y * 100, l.z * 100,
+      f.x * 100, f.y * 100, f.z * 100].map(Math.round));
     var health = RC.car.health.of(tank.group), left = health - harm;
     if (health === 100) say(tank, 'Your tank is hit', 'Direct hit on the tank');
 
@@ -298,6 +303,7 @@ RC.tankDamage = (function () {
       rec.scars = [];
       rec.chips = [];
       rec.tracks = [60, 60];
+      tank.hits = [];
       clearPuffs(rec);
       if (rec.slumped) {
         tank.turret.position.y = rec.slumped.y;
