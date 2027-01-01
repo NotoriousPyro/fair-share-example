@@ -187,6 +187,7 @@ RC.car = (function () {
   var cockpit = false;
   var wheelAngle = 0;           /* road wheel, degrees right */
   var tyres = RC.tyreForces.create();
+  var chassisTune = null;
   var tyreCar = null, wheelbase, tyreRadius, mass, chassis;
   var brakeHeld = false, reversing = false;
   var pedalIn = 0;               /* how far the engine has answered the throttle */
@@ -718,19 +719,24 @@ RC.car = (function () {
     var targetY = sum / wheelRest.length;
     var targetRoll = Math.atan2(hR / (nR || 1) - hL / (nL || 1), maxX - minX || 1);
     var targetPitch = Math.atan2(hF / (nF || 1) - hB / (nB || 1), maxZ - minZ || 1);
-    var k = snap ? 1 : Math.min(1, dt * GROUND_LERP);
+    /* stiffer springs pass a kerb on to the body sooner */
+    var tune = chassisTune;
+    var k = snap ? 1 : Math.min(1, dt * GROUND_LERP * (tune ? tune.spring : 1));
     state.pos.y += (targetY - state.pos.y) * k;
     terrainRoll += (targetRoll - terrainRoll) * k;
     terrainPitch += (targetPitch - terrainPitch) * k;
     var hurt = tyreCar && RC.models.wheelDamage.effects(tyreCar);
-    var heave = hurt ? hurt.heave : 0;
+    /* ride height: the body and its tilt move, the wheels stay down */
+    var heave = (hurt ? hurt.heave : 0) - (tune ? (tune.front + tune.rear) / 2 : 0);
+    var rake = tune ? Math.atan((tune.front - tune.rear) / (maxZ - minZ || 1)) : 0;
     for (var j = 0; j < wheelRest.length; j++) {
       var hw = hurt && hurt.lost && tyreCar.userData.wheelDamage.wheels[j];
       wheelRest[j].ground = wheelH[j] - state.pos.y + heave -
         (hw && hw.node === wheelRest[j].node ? RC.models.wheelDamage.sink(hw) : 0);
     }
     RC.bodyAttitude.update(dt, snap, state, latVel, bodyTilt, wheelRest,
-      terrainPitch + (hurt ? hurt.pitch : 0), terrainRoll + (hurt ? hurt.roll : 0), tuning.bodyRoll, hitF, hitR);
+      terrainPitch + rake + (hurt ? hurt.pitch : 0), terrainRoll + (hurt ? hurt.roll : 0),
+      tuning.bodyRoll, hitF, hitR, tune);
     [bodyTilt, chassis, interior].forEach(function (part) {
       if (part) RC.models.wheelDamage.lower(part, heave);
     });
@@ -3362,6 +3368,9 @@ RC.car = (function () {
     }
 
     var mesh = drivenRoot();
+    /* the tyres and suspension fitted to it (js/tuning-chassis.js) */
+    chassisTune = RC.tuningChassis ? RC.tuningChassis.forCar(mesh === root ? 'own' :
+      RC.tuningParts.current()) : null;
     if (mesh !== tyreCar) {
       resetTyres(mesh);
       applyTerrain(0, true);
@@ -3392,7 +3401,9 @@ RC.car = (function () {
     /* a compact, a sedan, a sports car and a van each drive their own way */
     var kind = RC.vehicleHandling.of(mesh === root ? null : mesh);
     var topSpeed = tuning.maxSpeed * kind.top;
-    mu *= handling * kind.grip;
+    var tune = chassisTune;
+    var tyreGrip = tune ? grass ? tune.grass : tune.grip : 1;
+    mu *= handling * kind.grip * tyreGrip;
     pedalIn = throttle ? Math.min(1, pedalIn + dt / (kind.lag || dt || 1)) : 0;
     /* Down/S and the touch pedal share a latch. Pressed at rest it backs
        at once; held after braking to a stop, after a short pause. A crash
@@ -3430,7 +3441,7 @@ RC.car = (function () {
        the lock comes off early in reverse. Parking speed keeps it all. */
     var lockV = v < 0 ? absV + 0.5 * Math.max(0, absV - 3) : absV;
     var target = steer * Math.min(rack.maxAngleDeg,
-      handling * kind.steer * interpolate(rack.angleBySpeed, lockV));
+      handling * kind.steer * tyreGrip * interpolate(rack.angleBySpeed, lockV));
     /* Unwind promptly on release or reversal. At highway speeds keep
        enough travel time for a tap to give only a fraction of lock. */
     var rate = rack.maxRateDegPerSec * handling * kind.rate;
@@ -3459,8 +3470,9 @@ RC.car = (function () {
       frontMu: hurt ? mu * hurt.muFront : null, rearMu: hurt ? mu * hurt.muRear : null,
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
       frontBias: kind.bias, drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
-      yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn,
-      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel *
+      yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn * (tune ? tune.turnIn : 1),
+      stiffness: tune ? tune.stiffness : 1,
+      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel * tyreGrip *
         (hurt ? hurt.brake : 1)
     });
     if (hurt) {
