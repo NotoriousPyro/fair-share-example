@@ -524,6 +524,8 @@ RC.app = (function () {
     RC.models.bank.reset();
     if (RC.bankRobbery) RC.bankRobbery.clear();
     RC.flight.reset();
+    if (RC.vehicleRespawn) RC.vehicleRespawn.reset();
+    if (RC.npcWounds) RC.npcWounds.reset();
     if (RC.models.outerSuburb) RC.models.outerSuburb.reset();
     RC.satnavUI.close();
     holdScene = false;
@@ -588,11 +590,14 @@ RC.app = (function () {
   }
 
   function toggleCamera() {
-    /* Walking keeps the chase view, and so does riding in another's car:
-       it has no inside, and the friends sit where the eye would be.
+    /* Walking keeps the chase view. A passenger chooses for himself.
        Flight handles its own camera. */
     var ps = RC.player && RC.player.state;
-    if (ps && (ps.mode === 'foot' || ps.mode === 'passenger')) return;
+    if (ps && ps.mode === 'passenger') {
+      if (RC.lanVehicles) RC.lanVehicles.toggleView();
+      return;
+    }
+    if (ps && ps.mode === 'foot') return;
     var next = RC.camera.getMode() === 'chase' ? 'cockpit' : 'chase';
     RC.camera.setMode(next);
     save.cameraMode = next;
@@ -624,8 +629,10 @@ RC.app = (function () {
     if (state === 'play' && RC.models.outerSuburb) RC.models.outerSuburb.flatten(RC.car.state);
     /* in a LAN game the others play on past this one's menu, death or card */
     if (state !== 'play' && RC.lan && RC.lan.id) RC.warhead.tick(dt);
-    if (state === 'play') RC.flight.ambient(dt);
-    else {
+    if (state === 'play') {
+      RC.flight.ambient(dt);
+      if (RC.vehicleRespawn) RC.vehicleRespawn.update(dt);
+    } else {
       RC.flight.quiet();
       RC.airPursuit.quiet();
     }
@@ -717,6 +724,8 @@ RC.app = (function () {
       RC.missions.update(dt, RC.car.state);
       RC.jobs.update(dt);
       RC.gangConflicts.update(dt);
+      /* after everybody has taken their step: a lean, and the bleeding */
+      RC.npcWounds.update(dt);
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.tankDrive.dials(RC.lanAircraft.dials(RC.lanVehicles.dials(RC.car.state))));

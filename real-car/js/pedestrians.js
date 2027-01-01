@@ -134,7 +134,7 @@ RC.pedestrians = (function () {
   var RECYCLE_AFTER = 260;   /* m: recycle only beyond this, and unseen */
   var RECYCLE_BEHIND = 140;  /* m: at the cap, drop those far behind first */
   var RECYCLE_AGE = 10;      /* s: grace before a walker can be recycled */
-  var FOG_FALLBACK = 420;    /* m when the scene carries no fog */
+  var FOG_FALLBACK = 420;    /* m, the farthest anybody is kept */
   var OFFICER_SHARE = 0.083; /* seeded share on foot patrol (1 in 12) */
   var BOB_HEIGHT = 0.035;    /* m, the walk bob amplitude */
   var BOB_RATE = 7.5;        /* rad of bob phase per meter walked */
@@ -200,7 +200,7 @@ RC.pedestrians = (function () {
 
   function fogFar(sc) {
     return (sc && sc.fog && typeof sc.fog.far === 'number') ?
-      sc.fog.far : FOG_FALLBACK;
+      Math.min(sc.fog.far, FOG_FALLBACK) : FOG_FALLBACK;
   }
 
   /* One frustum per update, composed from the live camera. */
@@ -1980,6 +1980,7 @@ RC.pedestrians = (function () {
     var fleeing = running || !!wary;
     var speed = running ? RUN_SPEED : !wary ? WALK_SPEED :
       WARY_SPEED * Math.min(1, (time - wary.since) / 0.6);
+    if (RC.npcWounds) speed *= RC.npcWounds.slow(w.root);
     var leanTarget = running ? FLEE_LEAN : 0;
     w.lean += (leanTarget - w.lean) * Math.min(1, dt * 8);
     w.root.rotation.x = w.gait ? 0 : -w.lean;

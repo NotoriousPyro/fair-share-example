@@ -489,6 +489,7 @@ RC.buildingDamage = (function () {
   var TIMBER_HOLDS = 170000, BRICK_HOLDS = 250000, LARGE_HOLDS = 330000;
   var WALL = 0.2;               /* m, half the thickness of a standing wall */
   var SKIRT = 0.35;             /* m: ground slabs and drives stay */
+  var SOUND = 1.5;              /* the same for any other building, at least */
   var SPARE = 3;                /* times what it carries whole, a wall can */
   var STUDS = 2.5;              /* m/s: below, a wall between rooms holds */
   var GAP = 1.2;                /* m each way from the blow that it gives */
@@ -719,8 +720,10 @@ RC.buildingDamage = (function () {
       if (!live(w)) return;
       var span = Math.hypot(w.bx - w.ax, w.bz - w.az);
       /* a frame's piers are made for its height: whole, none is near giving
-         way, and one that takes a lost neighbour's share still holds */
-      var made = framed(f.body) ? SPARE * (w.rest || 0) : 0;
+         way, and one that takes a lost neighbour's share still holds. No
+         wall is built to give way under what it carries whole: the hangar's
+         end piers did, and the first crack brought its middle down. */
+      var made = (framed(f.body) ? SPARE : SOUND) * (w.rest || 0);
       var capacity = Math.max(span * 105000, made) * Math.max(0.025, w.section);
       w.stress = w.force / capacity + w.taken / (w.holds * Math.max(0.15, w.section));
     });

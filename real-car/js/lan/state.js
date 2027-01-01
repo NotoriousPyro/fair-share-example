@@ -18,7 +18,7 @@ RC.lanState = (function () {
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, breach: 11, parked: 6, burnt: 2, restore: 1, skip: 0 };
+  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
@@ -58,6 +58,10 @@ RC.lanState = (function () {
   function apply(kind, d, only) {
     if (kind === 'warhead') {
       RC.blast.witness({ x: d[0], y: d[1], z: d[2] }, d[3]);
+      return;
+    }
+    if (kind === 'retired') {
+      RC.player.standBack(d[0], d[1]);
       return;
     }
     if (kind === 'restore') {
@@ -256,6 +260,11 @@ RC.lanState = (function () {
     if (moved.indexOf(mesh) < 0) moved.push(mesh);
   }
 
+  /* one the host left lying is back on its spot (vehicle-respawn.js) */
+  function retired(e) {
+    if (!guest()) note('retired', [e.x, e.z]);
+  }
+
   /* told once it lies still */
   function parked() {
     moved = moved.filter(function (mesh) {
@@ -427,7 +436,7 @@ RC.lanState = (function () {
     lan.on('blow', function (m) {
       /* only the host sets one off */
       if (lan.role !== 'host' || m[0] === 'warhead' || m[0] === 'parked' || m[0] === 'burnt' ||
-          m[0] === 'restore' || m[0] === 'skip') return;
+          m[0] === 'restore' || m[0] === 'retired' || m[0] === 'skip') return;
       var d = m[1];
       if (m[0] === 'blast') {
         var at = { x: d[0], y: d[1], z: d[2] };
@@ -470,5 +479,5 @@ RC.lanState = (function () {
     });
   }
 
-  return { init: init, update: update };
+  return { init: init, retired: retired, update: update };
 })();
