@@ -66,6 +66,7 @@ test('the emergency canopy outlives the hospital, breaks by itself and stands ag
   assert.ok(touched > before, 'the five minutes start again');
   assert.ok(D.post(body, 1, 100000, { nx: 0, nz: 1 }));
   assert.ok(!C.standing(body, 'roofL') && !C.standing(body, 'sign') && C.standing(body, 'roofR'));
+  assert.ok(shown() < whole, 'the fallen pieces leave the view');
   assert.ok(loose() > parts);
   /* a burst out in front, beyond the reach of the walls' box */
   D.blast({ x: 8, y: 1, z: z / 2 + 12 }, 12, 900000);
