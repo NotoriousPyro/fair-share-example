@@ -782,7 +782,8 @@ RC.garage = (function () {
         },
         base: base,
         list: el.list, actions: el.actions, detail: el.detail,
-        onChange: function () { applyUpgrades(); }
+        onChange: function () { applyUpgrades(); },
+        condition: function () { return 100 - Math.round(carDamage()); }
       });
     }
     refreshPanel();

@@ -7,7 +7,7 @@
  *                 base: { maxSpeed, knots } the stock pull and top speed,
  *                 list, actions, detail: where the choices, what can be done
  *                 with the chosen one and the comparison go,
- *                 onChange }
+ *                 onChange, condition() -> 0..100 }
  *   close(), refresh() (every frame: redraws only after a change), isOpen
  *   propose(fitted, slot, partId or null)  the slot map that would result
  *   figures(car, base, parts, settings)    what such a car does
@@ -139,7 +139,7 @@ RC.tuningMenu = (function () {
     manifold: 'M4 6v8q0 8 12 8t12 6M12 6v8q0 6 8 8M20 6v8M28 6v8q0 6-6 8',
     exhaust: 'M3 12h5l3 5h9M20 12h8v10h-8zM28 17h3',
     ecu: 'M8 8h16v16H8zM12 8V4M20 8V4M12 28v-4M20 28v-4M4 12h4M4 20h4M24 12h4M24 20h4M13 13h6v6h-6z',
-    cams: 'M2 16h28M8 16a3 6 0 1 0 .1 0M17 16a3 8 0 1 0 .1 0M25 16a3 5 0 1 0 .1 0',
+    cams: 'M2 16h28M6 18a4 4 0 0 0 8 0l-4-11zM18 14a4 4 0 0 1 8 0l-4 11z',
     pistons: 'M9 5h14v10H9zM9 9h14M16 15v8M16 23a3 3 0 1 0 .1 0',
     balancing: 'M16 4v22M6 9h20M6 9l-4 9h8zM26 9l-4 9h8zM10 28h12',
     turbo: 'M16 6a10 10 0 1 0 10 10h4V6zM16 12a4 4 0 1 0 .1 0',
@@ -161,72 +161,6 @@ RC.tuningMenu = (function () {
     add(b, 'span', 'ws-name', name);
     add(b, 'small', '', note);
     return b;
-  }
-
-  function fmt(f) {
-    return [
-      ['Power', Math.round(f.power) + ' kW'],
-      ['Torque', Math.round(f.torque) + ' Nm'],
-      ['Top speed', Math.round(f.top) + ' km/h'],
-      ['0\u2013100 km/h', f.sprint == null ? '\u2013' : f.sprint.toFixed(1) + ' s'],
-      ['Road grip', Math.round(f.grip * 100) + ' %'],
-      ['Grass grip', Math.round(f.grass * 100) + ' %'],
-      ['Turn-in', Math.round(f.response * 100) + ' %'],
-      ['Ride height', Math.round(f.front * 1000) + ' / ' + Math.round(f.rear * 1000) + ' mm'],
-      ['Body roll', Math.round(f.roll * 100) + ' %']
-    ];
-  }
-
-  function table(columns) {
-    var t = add(el.detail, 'table', 'ws-table');
-    var head = add(t, 'tr');
-    add(head, 'th');
-    columns.forEach(function (c) { add(head, 'th', '', c.name).style.color = c.color; });
-    var rows = columns.map(function (c) { return fmt(c.figures); });
-    rows[0].forEach(function (line, i) {
-      var tr = add(t, 'tr');
-      add(tr, 'td', '', line[0]);
-      columns.forEach(function (c, n) {
-        var value = rows[n][i][1];
-        /* what the part would change stands out */
-        add(tr, 'td', n === 2 && value !== rows[1][i][1] ? 'ws-changed' : '', value);
-      });
-    });
-  }
-
-  function graph(columns) {
-    add(el.detail, 'div', 'ws-caption', 'Torque (Nm) by engine speed (rpm)');
-    var c = add(el.detail, 'canvas', 'ws-curve');
-    c.id = 'tuning-curve';
-    c.width = 440;
-    c.height = 170;
-    var g = c.getContext('2d');
-    var most = 50;
-    columns.forEach(function (col) { most = Math.max(most, col.figures.torque); });
-    most = Math.ceil(most * 1.05 / 50) * 50;
-    function x(rpm) { return 34 + (rpm - 1000) / 5500 * 398; }
-    function y(nm) { return 150 - nm / most * 142; }
-    g.font = '15px sans-serif';
-    g.strokeStyle = '#333a44';
-    g.fillStyle = '#9aa0a8';
-    g.lineWidth = 1;
-    for (var nm = 0; nm <= most; nm += 50) {
-      g.beginPath(); g.moveTo(34, y(nm)); g.lineTo(432, y(nm)); g.stroke();
-      if (nm % 100 === 0) g.fillText(nm, 2, y(nm) + 5);
-    }
-    for (var rpm = 1000; rpm <= 6000; rpm += 1000) g.fillText(rpm, x(rpm) - 17, 167);
-    columns.forEach(function (col, n) {
-      g.strokeStyle = col.color;
-      g.lineWidth = n === 2 ? 3 : 2;
-      g.setLineDash(n === 2 ? [7, 4] : []);
-      g.beginPath();
-      col.figures.curve.forEach(function (p, i) {
-        if (i) g.lineTo(x(p.rpm), y(p.nm));
-        else g.moveTo(x(p.rpm), y(p.nm));
-      });
-      g.stroke();
-    });
-    g.setLineDash([]);
   }
 
   function done(r) {
@@ -274,14 +208,11 @@ RC.tuningMenu = (function () {
       act.disabled = off;
     }
 
-    /* what the parts that were never fitted are measured against */
-    var columns = [
-      { name: 'Stock', color: '#6fa8dc', figures: figures(car, o.base, {}, settings) },
-      { name: 'Fitted', color: '#e8e8e8', figures: figures(car, o.base, parts, settings) },
-      { name: 'Proposed', color: '#ffd479', figures: figures(car, o.base, proposed, settings) }
-    ];
-    table(columns);
-    graph(columns);
+    if (RC.workshopGraphs) {
+      RC.workshopGraphs.compare(el.detail, { system: system, slot: slot,
+        current: figures(car, o.base, parts, settings), selected: figures(car, o.base, proposed, settings),
+        condition: o.condition ? o.condition() : 100 });
+    }
     if (system === 'Chassis') setup(car);
   }
 
@@ -354,7 +285,7 @@ RC.tuningMenu = (function () {
   function stamp() {
     var car = o.car();
     return JSON.stringify([car.id, !!car.mesh, system, picked, RC.save.wallet(),
-      RC.tuningParts.fitted(car.id), RC.tuningParts.settings(car.id)]);
+      RC.tuningParts.fitted(car.id), RC.tuningParts.settings(car.id), o.condition && o.condition()]);
   }
 
   function refresh() {

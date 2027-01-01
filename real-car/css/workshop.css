@@ -41,15 +41,8 @@
 .ws-card small { color: #ffc54d; }
 .ws-art { color: #8fc4ee; line-height: 0; }
 .ws-on .ws-art { color: #ffc54d; }
-.ws-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.ws-table th, .ws-table td { text-align: right; white-space: nowrap; padding: 2px 0 2px 6px; }
-.ws-table td:first-child { padding-left: 0; }
-.ws-table tr { border-top: 1px solid #333a44; }
-.ws-table td:first-child { text-align: left; color: #aab2bd; }
-.ws-table .ws-changed { color: #ffd479; font-weight: bold; }
 .ws-caption { color: #aab2bd; margin: 8px 0 2px; }
 .ws-caption:empty { display: none; }
-.ws-curve { width: 100%; display: block; }
 .ws-sub { display: block; margin: 10px 0 4px; }
 .ws-step { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
 .ws-step > span:first-child { flex: 1; }
@@ -73,7 +66,6 @@ body.workshop-open :is(#hud, .shop-msg, .combat-choice, #player-enter-exit, #btn
   .ws-actions { margin-bottom: 3px; }
   .ws-actions .ws-btn { min-height: 32px; padding: 4px 10px; }
   .ws-chip { min-height: 28px; padding: 3px 8px; }
-  .ws-table { font-size: 12px; }
 }
 /* narrow: the comparison is a drawer */
 @media (max-width: 700px) {
