@@ -26,9 +26,9 @@ function town() {
     addEventListener(type, fn) { if (type === 'keydown') keys.push(fn); } };
   context.window = context.self = context;
   vm.createContext(context);
-  ['data/pois.js', 'data/inputMap.js', 'data/tuning.js', 'garage.js'].forEach(f =>
+  ['data/pois.js', 'data/inputMap.js', 'data/tuning.js', 'tuning-parts.js', 'garage.js'].forEach(f =>
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), context));
-  const RC = context.RC, save = {};
+  const RC = context.RC, save = { carParts: {}, ownedCars: [] };
   RC.save = { load: () => save, save() {}, wallet: () => 500 };
   RC.core = { input: { keys: {}, touch: {} }, scene: new THREE.Scene() };
   RC.car = { state: { pos: new THREE.Vector3(), speed: 0 } };
