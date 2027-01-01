@@ -115,9 +115,44 @@ RC.lanWorld = (function () {
     if (a.trail.length > 20) a.trail.shift();
   }
 
-  function show(a, dt) {
+  /* behind the wheel or in a passenger's seat, as the car stands */
+  function seat(a, at) {
+    var mesh = at.mesh;
+    if (a.in !== mesh) {
+      var door = RC.models.vehicleAccess.get(mesh, -1);
+      a.wheel = door ? door.seat.clone() : new THREE.Vector3(-0.4, 0.6, -0.1);
+      a.in = mesh;
+    }
+    mesh.updateMatrixWorld();
+    a.root.position.set(at.seat % 2 ? -a.wheel.x : a.wheel.x, a.wheel.y - 0.91,
+      a.wheel.z + (at.seat > 1 ? 0.85 : 0.09)).applyMatrix4(mesh.matrixWorld);
+    mesh.getWorldQuaternion(a.root.quaternion);
+    limbs(a.rig, 1.88, -0.8, 0.85, 1.05);
+    a.root.visible = true;
+    a.label.visible = a.shadow.visible = false;
+  }
+
+  function limbs(rig, leg, knee, arm, elbow) {
+    ['L', 'R'].forEach(function (side) {
+      rig['leg' + side].rotation.set(leg, 0, 0);
+      rig['knee' + side].rotation.set(knee, 0, 0);
+      rig['arm' + side].rotation.set(arm, 0, 0);
+      rig['elbow' + side].rotation.set(elbow, 0, 0);
+    });
+  }
+
+  function show(a, dt, id) {
     var p = RC.lanMotion.sample(a.trail);
     a.mode = p.m;
+    var at = !p.m && RC.lanVehicles.sitting(id);
+    if (at) { RC.lanArms.restore(a); a.crouch.restore(); return seat(a, at); }
+    if (a.in) {
+      a.in = null;
+      limbs(a.rig, 0, 0, 0, 0);
+      a.root.rotation.set(0, p.h, 0);
+      a.root.position.set(p.x, p.y, p.z);
+      a.gait.rest();
+    }
     a.root.visible = a.label.visible = a.shadow.visible = p.m === 1;
     if (!p.m) return;
     RC.lanArms.restore(a);
@@ -163,7 +198,7 @@ RC.lanWorld = (function () {
     if (state !== 'menu' && state !== 'intro') RC.lanVehicles.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanAircraft.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
-    for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt);
+    for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt, Number(id));
     if (state !== 'menu' && state !== 'intro') RC.lanBikes.update(dt);
   }
 

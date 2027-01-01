@@ -110,6 +110,8 @@ RC.lanMotion = (function () {
 
   function reconcile(p, ack) {
     if (!last || ack > serial) return;
+    /* in a car, or out of it before the host has heard: he says where he is */
+    if (RC.lanVehicles && RC.lanVehicles.carOf(RC.lan.id) !== null) { correction = null; return; }
     pending.splice(0, Math.max(0, pending.length - (serial - ack)));
     correction = null;
     if (!last.m || !p.m) return;
