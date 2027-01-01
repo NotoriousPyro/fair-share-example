@@ -611,11 +611,16 @@ RC.car = (function () {
      hit where strips overlap, without allocating a hit list per wheel. */
   function groundHeight(x, z) {
     if (!kerbGrid) buildKerbGrid();
-    if (!kerbGrid) return 0;
+    /* the shaped road surface is the base height: crests and camber
+       from the shared profile, so wheels never sink under a crest and
+       the collision surface matches the drawn mesh */
+    var height = (RC.roadProfile && RC.roadProfile.ready) ?
+      RC.roadProfile.heightAt(x, z) : 0;
+    if (!kerbGrid) return height;
     groundRay.ray.origin.set(x, 20, z);
     rampHits.length = 0;
     groundRay.intersectObjects(kerbRamps, false, rampHits);
-    var height = rampHits.length ? rampHits[0].point.y : 0;
+    if (rampHits.length && rampHits[0].point.y > height) height = rampHits[0].point.y;
     groundRidge = false;
     var column = kerbGrid[Math.floor(x / KERB_CELL)];
     var faces = column && column[Math.floor(z / KERB_CELL)];

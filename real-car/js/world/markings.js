@@ -295,14 +295,28 @@ RC.worldParts.markings = function (W) {
         o.material = roadMat('road', 'asphalt', 8, '#ffffff');
         o.material.vertexColors = true;
         planarUV(o, 8);
-        flatLit(o);
+        /* profile-shaped surfaces keep their computed normals: the
+           slope is the point. Flat slabs get the flat-lighting pass. */
+        if (!ud.profileShaped) flatLit(o);
         tintRoad(o, ud['class'], country);
       } else if (ud.kind === 'sidewalk') {
         o.material = roadMat('sidewalk', 'sidewalk', 3, '#ffffff');
         planarUV(o, 3);
       } else if (ud.kind === 'shoulder') {
+        if (ud.profileShaped) {
+          /* profile-following shoulder strip: planar UVs with the dirt
+             texture; vergeSurface's box mapping needs BoxGeometry
+             parameters this custom geometry does not have */
+          o.material = roadMat('shoulder', 'dirt', 4, '#ffffff');
+          planarUV(o, 4);
+        } else {
+          planarUV(o, 4);
+          RC.models.vergeSurface(o);
+        }
+      } else if (ud.kind === 'verge') {
+        /* embankment under an elevated country road: grassy verge */
+        o.material = roadMat('verge', 'grass', 4, '#ffffff');
         planarUV(o, 4);
-        RC.models.vergeSurface(o);
       }
       o.castShadow = false;
       o.receiveShadow = true;
@@ -506,10 +520,27 @@ RC.worldParts.markings = function (W) {
           cx + st.rx * barLen / 2, cz + st.rz * barLen / 2, 0, 0.4);
       }
     }
+    /* Lift painted markings onto the shaped road surface: every vertex
+     keeps its height above the surface (MARKING_Y - SURFACE_Y on the
+     flat convention) and follows the profile's crest and camber, so
+     paint on an elevated country road sits on the road, not under it. */
+  function conformToProfile(mesh) {
+    var P = RC.roadProfile;
+    if (!P || !P.ready) return;
+    var pos = mesh.geometry.attributes.position;
+    var lift = MARKING_Y - P.SURFACE_Y;
+    for (var i = 0; i < pos.count; i++) {
+      var h = P.heightAt(pos.getX(i), pos.getZ(i));
+      if (h > 0) pos.setY(i, h + lift);
+    }
+    pos.needsUpdate = true;
+    mesh.geometry.computeVertexNormals();
+  }
+
     var wm = markingsMesh(white, colWhite, 0xf0f0e8);
-    if (wm) { wm.name = 'markings-white'; W.root.add(wm); }
+    if (wm) { conformToProfile(wm); wm.name = 'markings-white'; W.root.add(wm); }
     var ym = markingsMesh(yellow, colYellow, 0xe8c21a);
-    if (ym) { ym.name = 'markings-yellow'; W.root.add(ym); }
+    if (ym) { conformToProfile(ym); ym.name = 'markings-yellow'; W.root.add(ym); }
   }
 
   return {
