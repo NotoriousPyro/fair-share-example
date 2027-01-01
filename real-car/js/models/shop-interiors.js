@@ -207,12 +207,42 @@ RC.shopInteriors = (function () {
   /* homes.js takes rooms a slice at a time; a shop's is small enough for one */
   function* prepare(premises) { yield build(premises); }
 
+  /* The same goods for the windows further off, drawn in one go; shops of one
+     trade and shape share them. */
+  var shelved = {}, plain = null;
+  function goods(premises) {
+    var r = premises.room;
+    var key = [premises.trade, r.x0, r.x1, r.z0, r.z1, r.corner, premises.plan.front.x].join();
+    if (!shelved[key]) {
+      var room = roomOf(premises);
+      own[premises.trade](room);
+      var pos = [], nor = [], col = [];
+      merged(room.group).children.forEach(function (mesh) {
+        var at = mesh.geometry.attributes, c = mesh.material.color;
+        for (var i = 0; i < at.position.count; i++) col.push(c.r, c.g, c.b);
+        for (var k = 0; k < at.position.array.length; k++) {
+          pos.push(at.position.array[k]);
+          nor.push(at.normal.array[k]);
+        }
+        mesh.geometry.dispose();
+      });
+      shelved[key] = new THREE.BufferGeometry();
+      shelved[key].setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      shelved[key].setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      shelved[key].setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    }
+    plain = plain || new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75,
+      emissive: '#2a261f' });
+    return new THREE.Group().add(new THREE.Mesh(shelved[key], plain));
+  }
+
   /* a counter and shelves for the windows further off */
-  /* the fitted room as seen through the glass from the street: the same
-     dress() furnishing as inside, so the trade shows before he enters */
   function stand(premises) {
-    var room = roomOf(premises);
-    (own[room.trade] || basic)(room);
+    if (own[premises.trade]) return goods(premises);
+    var room = roomOf(premises), long = Math.min(3.4, room.x1 - room.x0 - 3.4);
+    var x = (room.x0 + room.x1) / 2;
+    room.put(long, 0.98, 0.6, '#7a5a3a', x, 0, room.z0 + 1.75);
+    room.put(room.x1 - room.x0 - 2.6, 1.9, 0.35, '#6b543c', x, 0, room.z0 + 0.18);
     return merged(room.group);
   }
 
