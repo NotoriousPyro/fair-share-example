@@ -182,9 +182,9 @@
       var y = Math.floor(i / 4 / size);
       var tone = (noise(x / 64, y / 64, 8, asphaltSeed) - 0.5) * 5 +
         (noise(x / 2, y / 2, 256, asphaltSeed + 17) - 0.5) * 20 + (random() - 0.5) * 26;
-      data[i] = 79 + tone;
-      data[i + 1] = 83 + tone;
-      data[i + 2] = 85 + tone;
+      data[i] = 52 + tone;
+      data[i + 1] = 54 + tone;
+      data[i + 2] = 58 + tone;
       data[i + 3] = 255;
     }
     context.putImageData(image, 0, 0);
