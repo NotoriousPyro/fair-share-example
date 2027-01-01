@@ -130,7 +130,13 @@ RC.jobs = (function () {
   };
 
   api.update = function (dt) {
-    if (RC.lan && RC.lan.role) return;   /* solo jobs freeze in a shared game */
+    if (RC.lan && RC.lan.role) {
+      /* solo jobs freeze in a shared game, with no line, button or marker */
+      shown = null;
+      if (line) line.style.display = 'none';
+      if (marker) marker.visible = false;
+      return;
+    }
     var down = !!RC.core.input.keys[interactCode()];
     var edge = pressed || (down && !held);
     held = down;

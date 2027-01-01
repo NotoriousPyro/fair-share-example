@@ -227,7 +227,7 @@ RC.missions = (function () {
   }
 
   function syncEscortMarker() {
-    var on = !!(activeQuest && activeQuest.id === 'ambulanceEscort' &&
+    var on = !!(solo() && activeQuest && activeQuest.id === 'ambulanceEscort' &&
       ambulance && !ambulance.arrived && appState() === 'play');
     if (on) {
       buildEscortMarker();
@@ -753,6 +753,15 @@ RC.missions = (function () {
     syncAmbulance(pts[1]);
   }
 
+  /* the escort ambulance is his own: neither seen nor solid in a shared game */
+  function parkEscort(here) {
+    if (!ambulance) return;
+    ambulance.mesh.visible = here;
+    if (!RC.car) return;
+    var solid = here ? RC.car.addDynamicStatic : RC.car.removeDynamicStatic;
+    if (solid) solid(ambulance.mesh);
+  }
+
   function despawnAmbulance() {
     if (ambulance && ambulance.mesh && scene) {
       if (RC.car && typeof RC.car.removeDynamicStatic === 'function') {
@@ -935,6 +944,8 @@ RC.missions = (function () {
     if (isSolo !== wasSolo) {
       /* joining or leaving a shared game: the markers and the arrow change */
       wasSolo = isSolo;
+      closeCard();           /* an open offer does not follow him */
+      parkEscort(isSolo);
       refreshMarkers();
       syncHudArrow();
     }
