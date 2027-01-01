@@ -763,49 +763,13 @@ RC.worldParts.placement = function (W) {
         disposeGroups(paintGroups);
       }
 
-      /* manhole covers: deterministic, in a lane center along city
-         streets and arterials, clear of junctions and of the
-         intersection paint; baked into one mesh like the paint */
-      if (typeof D.manhole === 'function') {
-        var marks = W.intersectionMarks || [];
-        var mhGroups = [];
-        for (var ei = 0; ei < W.graph.edges.length; ei++) {
-          var e3 = W.graph.edges[ei];
-          if (e3.class !== 'street' && e3.class !== 'arterial') continue;
-          var a3 = W.graph.nodes[e3.a], b3 = W.graph.nodes[e3.b];
-          if (!a3 || !b3) continue;
-          var dx3 = b3.x - a3.x, dz3 = b3.z - a3.z;
-          var len3 = Math.sqrt(dx3 * dx3 + dz3 * dz3);
-          if (len3 < 1) continue;
-          var ux3 = dx3 / len3, uz3 = dz3 / len3;
-          var trimA3 = patchHalf(e3.a), trimB3 = patchHalf(e3.b);
-          var usable3 = len3 - trimA3 - trimB3;
-          if (usable3 < 14) continue;
-          var sx3 = a3.x + ux3 * trimA3, sz3 = a3.z + uz3 * trimA3;
-          var s3 = 8 + edgeHash(ei * 3 + 1) * 16;
-          while (s3 < usable3 - 8) {
-            var lat3 = (edgeHash(ei * 7 + Math.floor(s3 * 5)) < 0.5 ? -1 : 1) * LANE_OFFSET;
-            var mx = sx3 + ux3 * s3 - uz3 * lat3;
-            var mz = sz3 + uz3 * s3 + ux3 * lat3;
-            var clear = true;
-            for (var q = 0; q < marks.length; q++) {
-              var qx = marks[q].x - mx, qz = marks[q].z - mz;
-              if (qx * qx + qz * qz < 6.25) { clear = false; break; } /* 2.5 m */
-            }
-            if (clear) {
-              var mh = decal(D.manhole, [], mx, mz,
-                edgeHash(ei * 11 + Math.floor(s3 * 7)) * Math.PI * 2);
-              if (mh) mhGroups.push(mh);
-            }
-            s3 += 24 + edgeHash(ei * 13 + Math.floor(s3 * 3)) * 22;
-          }
-        }
-        var mhMerged = mergeDecalMeshes(mhGroups, {
-          roughness: 0.7, metalness: 0.1,
-          polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
-        }, 'manholes');
-        if (mhMerged) W.root.add(mhMerged);
-        disposeGroups(mhGroups);
+      /* manhole covers and kerb drains, laid on the shaped road */
+      if (M.streetIronwork && RC.roadProfile && RC.roadProfile.ready) {
+        var iron = M.streetIronwork.build({
+          graph: W.graph, patchHalf: patchHalf, laneOffset: LANE_OFFSET,
+          marks: W.intersectionMarks || [], hash: edgeHash
+        });
+        W.root.add(iron.group);
       }
     }
   }
