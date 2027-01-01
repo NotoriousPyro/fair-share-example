@@ -2375,6 +2375,7 @@ RC.weapons = (function () {
     interactLatched = false;
 
     if (RC.ammoCaches) RC.ammoCaches.update(dt, scene);
+    if (RC.hostSpawn) RC.hostSpawn.update(dt, scene);
     var guns = RC.extraWeapons;
     if (guns) {
       guns.update(dt, combat.heavy);

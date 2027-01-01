@@ -134,7 +134,7 @@ RC.pedestrians = (function () {
   var RECYCLE_AFTER = 260;   /* m: recycle only beyond this, and unseen */
   var RECYCLE_BEHIND = 140;  /* m: at the cap, drop those far behind first */
   var RECYCLE_AGE = 10;      /* s: grace before a walker can be recycled */
-  var FOG_FALLBACK = 420;    /* m when the scene carries no fog */
+  var FOG_FALLBACK = 420;    /* m, the farthest anybody is kept */
   var OFFICER_SHARE = 0.083; /* seeded share on foot patrol (1 in 12) */
   var BOB_HEIGHT = 0.035;    /* m, the walk bob amplitude */
   var BOB_RATE = 7.5;        /* rad of bob phase per meter walked */
@@ -200,7 +200,7 @@ RC.pedestrians = (function () {
 
   function fogFar(sc) {
     return (sc && sc.fog && typeof sc.fog.far === 'number') ?
-      sc.fog.far : FOG_FALLBACK;
+      Math.min(sc.fog.far, FOG_FALLBACK) : FOG_FALLBACK;
   }
 
   /* One frustum per update, composed from the live camera. */
@@ -2853,7 +2853,13 @@ RC.pedestrians = (function () {
     var pp = dangerPos();
     if (!sc || !pp) return;
     time += dt;
-    if (RC.lanPopulation && RC.lanPopulation.guest()) return;   /* mirror() */
+    if (RC.lanPopulation && RC.lanPopulation.guest()) {
+      /* the town is the host's, drawn by mirror(), but the crews and guards
+         walk here: their falls are played here too */
+      stepActors(dt);
+      carHits(actors);
+      return;
+    }
     var friends = RC.lanPopulation ? RC.lanPopulation.watchers() : [];
     var cap = MAX_WALKERS * (1 + (friends.length ? RC.lanPopulation.groups() : 0));
     var px = pp.x, pz = pp.z;
@@ -2933,10 +2939,7 @@ RC.pedestrians = (function () {
       });
       if (around < NEAR_TARGET && walkers.length < cap) trySpawn(sc, f.x, f.z);
     });
-    actors.forEach(function (actor) {
-      if (actor.down) stepWalker(actor, dt);
-      else syncActor(actor);
-    });
+    stepActors(dt);
     var people = actors.length ? walkers.concat(actors) : walkers;
     carHits(people);
     trafficCarHits(people);
@@ -2946,6 +2949,13 @@ RC.pedestrians = (function () {
     carsShoveBodies();
     updateCarBlood();
     updateContacts(sc);
+  }
+
+  function stepActors(dt) {
+    actors.forEach(function (actor) {
+      if (actor.down) stepWalker(actor, dt);
+      else syncActor(actor);
+    });
   }
 
   function reset() {
@@ -3012,7 +3022,8 @@ RC.pedestrians = (function () {
     meetPlayer: meetPlayer,
     balance: { create: createBalance, before: beforeWalk, clearStride: clearStride,
       after: afterWalk, stop: stopBalance, brush: brush },
-    registerActor: registerActor, registerBody: registerBody, restPoses: REST_POSES, blast: blast, reportHarm: reportCarHarm,
+    registerActor: registerActor,
+    actor: function (root) { return actors.filter(function (a) { return a.root === root; })[0] || null; }, registerBody: registerBody, restPoses: REST_POSES, blast: blast, reportHarm: reportCarHarm,
     bailOut: bailOut, roomAhead: roomAhead, near: near, lyingOnRoad: lyingOnRoad, handsUp: handsUp,
     hail: hail, fighters: fighters, engage: engage, defend: defend, stand: stand, disengage: disengage,
     knockOut: knockOut, scare: fleeWave, waiting: waiting, there: there, walkTo: walkTo, release: release,

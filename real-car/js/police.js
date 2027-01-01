@@ -3808,6 +3808,31 @@ RC.police = (function () {
     return lastSight;
   }
 
+  /* does any unit have this point in view? ignore: what stands there */
+  function watches(point, ignore) {
+    return footOfficers.concat(cruisers.filter(looking), roadblocks, RC.airPursuit.units())
+      .some(function (u) {
+        var root = u.onFoot ? u.root : u.mesh;
+        return !u.dead && !u.officerDown && !u.officerOut && !u.arresting &&
+          !(u.balance && u.balance.owns) && !!root && !!root.parent && root.visible &&
+          RC.policeSight.witness(u, point, ignore, 150);
+      });
+  }
+
+  /* The player here has shaken them off for good: his stars, the search for
+     him and the calls still on their way. What others are wanted for stays. */
+  function pardon() {
+    RC.crimeReports.drop(1);
+    delete assaults[1];
+    if (suspect === 1) setWanted(0);
+    else {
+      delete record[1];
+      delete files[1];
+      delete seenAt[1];
+      RC.policeSearch.forget(1);
+    }
+  }
+
   /* Those the force is not after just now: their stars go while no unit sees
      them, and one in view is taken up when the one chased is lost. */
   function watchOthers(dt) {
@@ -4482,6 +4507,7 @@ RC.police = (function () {
     cooldowns = {};
     incidents = [];
     RC.crimeReports.clear();
+    RC.garageSighting.reset();
     stopSiren();
     RC.airPursuit.reset();
   }
@@ -4515,6 +4541,7 @@ RC.police = (function () {
       var pistol = RC.player.heldPistol;
       if (!searching && pistol) lastMuzzle = pistol.userData.muzzle.getWorldPosition(new THREE.Vector3());
     }
+    RC.garageSighting.update(dt);
     dispatch(actual);
     if (!away) checkSpeeding(dt);
     leftCar = findLeftCar();
@@ -4561,6 +4588,7 @@ RC.police = (function () {
     respawn: respawn,
     respondToCrew: respondToCrew,
     leaveCover: leaveCover,
+    watches: watches, pardon: pardon,
     wantedOf: wantedOf, mood: mood, forget: forget, mirrorRoadblocks: mirrorRoadblocks,
     stars: function () { return wantedOf(1); },
     threatActive: threatActive,

@@ -18,7 +18,7 @@ RC.lanState = (function () {
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 8, furniture: 5, breach: 11, parked: 6, burnt: 2, restore: 1, skip: 0 };
+  var SIZE = { warhead: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, breach: 11, parked: 6, burnt: 2, restore: 1, skip: 0 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
@@ -93,7 +93,7 @@ RC.lanState = (function () {
     else if (kind === 'porch') own.porch(body, { x: d[1], z: d[2], nx: d[3], nz: d[4] }, d[5]);
     else if (kind === 'post') own.post(body, d[1], d[2], { nx: d[3], nz: d[4] });
     else if (kind === 'rotor') {
-      own.rotor(body, new THREE.Vector3(d[1], d[2], d[3]), new THREE.Vector3(d[4], d[5], d[6]), d[7]);
+      own.rotor(body, new THREE.Vector3(d[1], d[2], d[3]), new THREE.Vector3(d[4], d[5], d[6]), d[7], d[8]);
     }
   }
 
@@ -147,10 +147,10 @@ RC.lanState = (function () {
       if (cost && d[0] >= 0) note('post', d);
       return cost;
     };
-    damage.rotor = function (obj, p, n, energy) {
-      var d = [all().indexOf(obj), p.x, p.y, p.z, n.x, n.y, n.z, energy];
+    damage.rotor = function (obj, p, n, energy, torn) {
+      var d = [all().indexOf(obj), p.x, p.y, p.z, n.x, n.y, n.z, energy, torn || 0];
       if (d[0] >= 0 && forward('rotor', d)) return;
-      own.rotor(obj, p, n, energy);
+      own.rotor(obj, p, n, energy, torn);
       if (d[0] >= 0) note('rotor', d);
     };
     /* a new town, so a new list */
@@ -310,6 +310,8 @@ RC.lanState = (function () {
     return Object.prototype.hasOwnProperty.call(SIZE, kind) && numbers(d, SIZE[kind]) &&
       /* no bigger than the biggest bomb */
       !((kind === 'blast' || kind === 'furniture') && (d[3] > 520 || d[4] > 2200000)) &&
+      /* no wider than an aeroplane's body tears */
+      !(kind === 'rotor' && !(d[8] >= 0 && d[8] <= 4.5)) &&
       /* no wider than a long car sideways */
       !(kind === 'breach' && !(d[3] - d[2] > 0 && d[3] - d[2] < 8));
   }
