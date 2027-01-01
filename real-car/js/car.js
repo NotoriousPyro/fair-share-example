@@ -464,6 +464,15 @@ RC.car = (function () {
           solid(middle.x, middle.z, b.hx, b.hz, o);
         });
       }
+      if (o.name === 'hospital' && RC.models.landmarkDamage && !(o.parent && o.parent.isLOD)) {
+        RC.models.landmarkDamage.posts(o).forEach(function (p, i) {
+          var at = o.localToWorld(new THREE.Vector3(p.x, 0, p.z));
+          solid(at.x, at.z, p.r, p.r, null);
+          var piece = obstacles[obstacles.length - 1];
+          piece.porch = o;
+          piece.post = i;
+        });
+      }
       var recess = o.userData.recess;
       if (recess) {
         /* One footprint for the LOD, with two short returns beside the
@@ -785,6 +794,7 @@ RC.car = (function () {
   function missingRail(o) {
     var damage = RC.buildingDamage;
     if (!o.porch || !damage) return false;
+    if (o.porch.name === 'hospital') return RC.models.landmarkDamage.gone(o.porch, o.post);
     return damage.fallenAt(o.porch, o.x, o.z) ||
       o.post !== undefined && !!RC.structuralParts && RC.structuralParts.gone(o.porch, o.post) ||
       o.rail !== undefined && damage.railingGone(o.porch, o.rail);
@@ -1573,7 +1583,7 @@ RC.car = (function () {
         }, function () {
           return paintedWindow(building, touched.x, touched.z, touched.nx, touched.nz);
         }, 1 / me.invMass);
-      } else if (damage && wall.porch) {
+      } else if (damage && wall.porch && wall.porch.name === 'home') {
         damage.porch(wall.porch, { x: best.x, z: best.z, nx: best.nx, nz: best.nz }, impact,
           1 / me.invMass);
       } else scatterImpact(best, impact, wall.obj);
