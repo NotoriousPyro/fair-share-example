@@ -1820,7 +1820,13 @@ RC.player = (function () {
     if (!w || w.outcome !== 'down') return false;
     fall.held.t += dt;
     var toCome = w.wounds.reduce(function (sum, one) { return sum + one.blood; }, w.bleed);
-    if (fall.held.t < DOWN_FOR || toCome >= 1) return true;
+    if (fall.held.t < DOWN_FOR || toCome >= 1) {
+      /* or he takes it for a stuck game */
+      if (RC.hud && RC.hud.flash) {
+        RC.hud.flash(toCome >= 1 ? 'You are bleeding out' : 'You are down. Hold on…');
+      }
+      return true;
+    }
     RC.wounds.stop(w);                         /* he has bound it up */
     w.outcome = 'wounded';
     return false;

@@ -38,3 +38,17 @@ test('healed or respawned he moves as before', () => {
   injury.reset();
   assert.strictEqual(injury.update(1 / 30, 0), null);
 });
+
+test('lying there he is told whether he will get up', () => {
+  const source = fs.readFileSync(__dirname + '/../js/player.js', 'utf8');
+  const stillDown = source.match(/function stillDown\([\s\S]*?\n  }\n/)[0];
+  const said = [];
+  const RC = { hud: { flash: t => said.push(t) }, wounds: { stop() {} } };
+  const state = {}, fall = { held: { t: 0 } };
+  const run = new Function('RC', 'state', 'fall', 'var DOWN_FOR = 8;' + stillDown + 'return stillDown(0.1);');
+  state.wounds = { outcome: 'down', bleed: 0.2, wounds: [{ blood: 0.3 }] };
+  assert.strictEqual(run(RC, state, fall), true);
+  state.wounds.wounds[0].blood = 0.9;
+  assert.strictEqual(run(RC, state, fall), true);
+  assert.deepStrictEqual(said, ['You are down. Hold on…', 'You are bleeding out']);
+});
