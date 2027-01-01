@@ -1174,6 +1174,20 @@ RC.buildingDamage = (function () {
     var gap = alongX ? { x0: at.x - half, x1: at.x + half, z0: at.z - 1, z1: at.z + 1 } :
       { x0: at.x - 1, x1: at.x + 1, z0: at.z - half, z1: at.z + half };
     f.notches.push.apply(f.notches, ragged(gap, alongX, at.y - 2.16).concat(ragged(gap, alongX, at.y)));
+    /* the hospital has real floors behind the wall: those are cut open */
+    var breach = f.body.name === 'hospital' && RC.jetBreach && RC.jetBreach.plan(at,
+      alongX ? 0 : Math.sign(out.x), alongX ? Math.sign(out.z) : 0, half, size);
+    if (breach) {
+      (f.breaches || (f.breaches = [])).push(breach);
+      var hole = new THREE.Group();     /* for the panes that stood there */
+      hole.userData.ruin = true;
+      hole.userData.half = half;
+      hole.position.set(at.x, at.y, at.z);
+      f.body.add(hole);
+      (f.gutted || (f.gutted = [])).push(hole);
+      panes.forEach(function (p) { if (p.body === f.body && tornOut(f.body, p.at)) p.mesh.visible = false; });
+      return;
+    }
     var round = !!ROUND[f.body.name];
     var wide = Math.min(half * 2 + 0.6, long * (round ? 0.6 : 1) - 0.6);
     var deep = Math.min(5, through - 1), high = Math.min(5, size.height - 0.4);
@@ -2328,6 +2342,12 @@ RC.buildingDamage = (function () {
 
   /* Ground floor gaps in the building's own frame: at broken walls, and the
      whole of a fallen bay. whole is false once any floor is missing. */
+  /* where a plane has carried into a building's floors (jet-breach.js) */
+  function breaches(obj) {
+    var f = frames.get(obj);
+    return f && f.breaches || [];
+  }
+
   function openings(obj) {
     var f = frames.get(obj);
     if (!f || !f.down && !f.walls.some(function (w) { return w.broken && !w.level; })) return null;
@@ -2787,7 +2807,7 @@ RC.buildingDamage = (function () {
     return rec && mesh.geometry === rec.geo ? rec.base : mesh.geometry;
   }
 
-  return { carve: carve, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
+  return { carve: carve, breaches: breaches, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, furnished: furnished, fallenAt: bayDown, storeysAt: storeysAt, footprint: footprint,
     openings: openings, follow: follow, holed: holed, timber: isTimber, breach: breach,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
