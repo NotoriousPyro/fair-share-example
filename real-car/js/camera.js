@@ -283,9 +283,10 @@ RC.camera = (function () {
     })();
   }
 
-  function setMode(m) {
+  /* borrowed: a view from another's car, which has nothing to do with his own */
+  function setMode(m, borrowed) {
     mode = m === 'cockpit' ? 'cockpit' : 'chase';
-    if (RC.car && RC.car.setCockpitView) RC.car.setCockpitView(mode === 'cockpit');
+    if (!borrowed && RC.car && RC.car.setCockpitView) RC.car.setCockpitView(mode === 'cockpit');
   }
 
   function getMode() { return mode; }
@@ -897,11 +898,11 @@ RC.camera = (function () {
   }
 
   function cockpitTarget(carState, outPos, outLook) {
-    var eye = tuning.cockpitEye;
+    var eye = carState.eye || tuning.cockpitEye;      /* a passenger has his own */
     var cabin = new THREE.Euler(carState.bodyPitch || 0, carState.heading, carState.bodyRoll || 0, 'YXZ');
     outPos.set(eye.x, eye.y, eye.z).applyEuler(cabin).add(carState.pos);
     /* a vehicle that tips turns about its outer tyres, the cabin with it */
-    var tip = RC.vehicleRoll && RC.vehicleRoll.state;
+    var tip = !carState.eye && RC.vehicleRoll && RC.vehicleRoll.state;
     if (tip && tip.angle) {
       outPos.x += Math.cos(carState.heading) * tip.offX;
       outPos.y += tip.offY;
