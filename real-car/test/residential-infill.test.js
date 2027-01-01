@@ -102,3 +102,24 @@ test('every new home is inside the suburb and deterministically placed', () => {
     JSON.stringify(homes.map(p => [p.x, p.z, p.variant, p.rotationY])),
     'deterministic across loads');
 });
+test('no house, old or new, stands in a street', () => {
+  const RC = load(true);
+  RC.data.placements.filter(p => p.model === 'buildings.house').forEach(p => {
+    const b = bbox(p);
+    RC.outerSuburb.lanes.forEach(l => {
+      assert.ok(!(b.x0 < l.x1 && b.x1 > l.x0 && b.z0 < l.z1 && b.z1 > l.z0),
+        'the house at ' + p.x + ',' + p.z + ' stands in the street at ' + l.x0 + ',' + l.z0);
+    });
+  });
+});
+
+test('no new house or street runs through anybody\'s back yard', () => {
+  const RC = load(true);
+  const context = { window: null, RC };
+  context.window = context;
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/world/outer-suburb-yards.js', 'utf8'), context);
+  const taken = RC.residentialInfill.homes.map(bbox).concat(RC.residentialInfill.lanes);
+  context.RC.outerSuburbYards.yards.forEach(y => taken.forEach(t => {
+    assert.ok(!overlap(t, y), 'in the yard at ' + y.x0 + ',' + y.z0);
+  }));
+});
