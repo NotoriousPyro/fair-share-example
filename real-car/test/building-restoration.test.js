@@ -7,7 +7,8 @@ const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
 
 /* Two houses 100 m apart, the player far off, looking away from both. */
-function town() {
+function town(options) {
+  options = options || {};
   const restored = [];
   const house = x => {
     const body = new THREE.Object3D();
@@ -16,7 +17,7 @@ function town() {
     body.updateMatrixWorld();
     return body;
   };
-  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 500);
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, options.camFar || 500);
   camera.position.set(0, 2, 60);
   camera.lookAt(0, 2, 200);
   const here = new THREE.Vector3(0, 0, 60);
@@ -24,8 +25,10 @@ function town() {
     camera: { camera },
     player: { state: { mode: 'foot', pos: here } },
     car: { state: { pos: new THREE.Vector3(0, 0, 70) } },
+    core: { scene: { fog: { far: options.fogFar === undefined ? Infinity : options.fogFar } } },
     buildingDamage: { busy: () => false, restore: body => restored.push(body) > 0 }
   };
+  if (options.delegate) RC.vehicleRespawn = { sight: () => options.delegate };
   const window = { RC };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/building-restoration.js', 'utf8'),
     { window, RC, THREE });
@@ -91,13 +94,25 @@ test('it waits for a car he left in it, and for a tank', () => {
 });
 
 test('it does not pop back where he can still make it out through the haze', () => {
-  const g = town();
+  const g = town({ delegate: 420, camFar: 2000 });
   g.mend.touch(g.a);
   g.camera.position.set(-50, 2, 370);
   g.camera.lookAt(-50, 2, 0);
   g.wait(400);
   assert.strictEqual(g.restored.length, 0);
   g.camera.position.set(-50, 2, 460);
+  g.mend.update(1);
+  assert.deepStrictEqual(g.restored, [g.a]);
+});
+
+test('in clear air a ruin far off still waits while it is in view', () => {
+  const g = town({ fogFar: 2e7, camFar: 1600 });
+  g.mend.touch(g.a);
+  g.camera.position.set(-50, 2, 800);   /* 800 m off, plainly visible */
+  g.camera.lookAt(-50, 2, 0);
+  g.wait(400);
+  assert.strictEqual(g.restored.length, 0, 'in view from far off');
+  g.camera.lookAt(-50, 2, 3000);        /* looking away */
   g.mend.update(1);
   assert.deepStrictEqual(g.restored, [g.a]);
 });
