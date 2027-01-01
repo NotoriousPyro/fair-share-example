@@ -947,6 +947,8 @@ RC.minimap3d = (function () {
     // unlabelled pin without covering a road or displacing the pin.
     compactTitle(callout);
     RC.minimapFriends.draw(ink, friends);
+    /* last: the objective is never under a pin or a name */
+    RC.missionGuide.draw(ink, screenPoint, lastW, lastH, true);
   }
 
   /* ---------- public API ---------- */

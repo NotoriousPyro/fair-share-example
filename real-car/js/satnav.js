@@ -405,7 +405,7 @@ RC.satnav = (function () {
     var t = known || target;
     if (!t || !isFinite(t.x) || !isFinite(t.z) || typeof t.x !== 'number' || typeof t.z !== 'number') return null;
     return { id: id || null, name: t.name || (target && target.name) || id || '', x: t.x, z: t.z,
-      radius: (poi && poi.radius) || t.radius || 0, approach: t.approach || null };
+      radius: (poi && poi.radius) || t.radius || 0, approach: t.approach || null, mission: t.mission || null };
   }
 
   // The short service drives end within the ordinary road arrival radius.
@@ -594,7 +594,8 @@ RC.satnav = (function () {
     var atTarget = Math.hypot(here.x - t.x, here.z - t.z);
     /* a picked spot is reached at the spot, not where the road ends */
     var off = !t.id && state.route.gap > ARRIVED;
-    if (service(t) ? atEnd < 4 : off ? atTarget < 8 : atEnd < ARRIVED || atTarget < Math.max(t.radius, 6)) {
+    /* a mission is reached only inside its marker, where it counts */
+    if (t.mission ? atTarget < Math.max(t.radius * 0.8, 5) : service(t) ? atEnd < 4 : off ? atTarget < 8 : atEnd < ARRIVED || atTarget < Math.max(t.radius, 6)) {
       state.status = 'arrived';
       state.remaining = 0;
       state.next = null;

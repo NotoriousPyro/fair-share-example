@@ -651,6 +651,7 @@ RC.app = (function () {
       if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       if (RC.emergency && typeof RC.emergency.update === 'function') RC.emergency.update(dt);
       if (RC.fire && typeof RC.fire.update === 'function') RC.fire.update(dt);
+      RC.missionGuide.update();
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.car.state);
@@ -720,6 +721,7 @@ RC.app = (function () {
       RC.missions.update(dt, RC.car.state);
       RC.jobs.update(dt);
       RC.gangConflicts.update(dt);
+      RC.missionGuide.update();
       RC.satnav.update(dt);
       RC.satnavGuidance.update();
       RC.hud.update(RC.tankDrive.dials(RC.lanAircraft.dials(RC.lanVehicles.dials(RC.car.state))));
