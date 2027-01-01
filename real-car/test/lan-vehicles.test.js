@@ -34,12 +34,15 @@ function game() {
   };
   const context = { window: { RC, addEventListener: (t, f) => { listen[t] = f; } }, RC,
     performance: { now: () => time }, THREE: { Vector3: function (x, y, z) { return vec(x, y, z); } } };
-  for (const file of ['vehicle-visuals.js', 'vehicles.js']) {
+  for (const file of ['vehicle-visuals.js', 'vehicles.js', 'respawn.js']) {
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/lan', file), 'utf8'), context);
     Object.assign(RC, context.window.RC);
   }
   RC.lanVehicles = context.window.RC.lanVehicles;
   RC.lanVehicles.init();
+  RC.data = { pois: { respawns: [{ x: 500, z: 0 }] } };
+  RC.lanStartAgain = context.window.RC.lanStartAgain;
+  RC.lanStartAgain.init();
   const car = (x, driven = 1) => [0, 0, x * 100, 0, 0, 0, driven, 0, x * 100 + 160, 0, 0, 0, 0];
   return { RC, charred, on, types, sent, placed, rode, feet, listen, car, player,
     drive(from, x, driven) { time += 100; on.car(car(x, driven), from); },
@@ -268,4 +271,21 @@ test('a parked-car switch still requires the host to be nearby', () => {
   g.sent.length = 0;
   g.drive(1, 10, 1);
   assert.strictEqual(g.last('drive'), undefined, 'a distant replacement was published');
+});
+
+test('a guest who respawned far from the car he left may drive from the respawn spot', () => {
+  const g = game();
+  g.feet[2] = { x: 10, z: 0 };
+  g.drive(2, 10);
+  g.drive(2, 10, 0);                                  /* out, and then taken */
+  g.on.respawn([20000, 0], 2);                        /* no spawn spot there */
+  g.drive(2, 500);
+  assert.deepStrictEqual(g.last('fix'), ['fix', [1000, 0, 0], 2]);
+  g.sent.length = 0;
+  g.on.respawn([50000, 0], 2);
+  g.drive(2, 500);
+  assert.strictEqual(g.last('fix'), undefined);
+  assert.strictEqual(g.rode[2].x, 500);
+  g.drive(2, 500, 0);                                 /* steps out there */
+  assert.strictEqual(g.placed[2].x, 501.6);
 });
