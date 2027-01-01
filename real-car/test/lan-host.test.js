@@ -108,6 +108,9 @@ test('a typed mistake is answered in one plain line', () => {
     assert.throws(() => host.options(args), said, args.join(' '));
   }
   assert.strictEqual(host.options(['--port', '9000', '--no-mdns']).port, 9000);
+  assert.strictEqual(host.options([]).capacity, 32);
+  assert.strictEqual(host.options(['--capacity', '48']).capacity, 48);
+  assert.throws(() => host.options(['--capacity', '65']), /from 1 to 64/);
   const { execFileSync } = require('node:child_process');
   assert.throws(() => execFileSync(process.execPath, [require.resolve('../lan-host/host.js'), '--port', 'abc'],
     { stdio: 'pipe', timeout: 20000 }), error => String(error.stderr).trim().split('\n').length === 1);

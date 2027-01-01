@@ -41,5 +41,5 @@ RC.outerSuburb = (function () {
   }
 
   build();
-  return { name: 'Mill Lane', centre: { x: 22, z: 170 }, lanes: lanes, homes: homes };
+  return { name: 'Mill Lane', centre: { x: 23, z: 170 }, lanes: lanes, homes: homes };
 })();

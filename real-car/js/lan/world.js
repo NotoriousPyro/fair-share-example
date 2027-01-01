@@ -9,15 +9,19 @@ RC.lanWorld = (function () {
   'use strict';
 
   var COLOURS = { 1: '#2f6fd0', 2: '#d0452f', 3: '#2f9e55', 4: '#c9a11c' };   /* of the name tags */
+  /* further seats of a dedicated city: hues as far apart as they come */
+  function colourOf(id) {
+    return COLOURS[id] || 'hsl(' + Math.round(id * 137.508) % 360 + ', 60%, 45%)';
+  }
 
   var avatars = {};            /* id -> what is drawn of a friend */
   var localJacket = null;
 
-  /* All four seats use the same driver model. Recolour only the red
+  /* All seats use the same driver model. Recolour only the red
      fabric, never the shared driver material used outside this session. */
   function jacket(body, id) {
     var original = body.material, mat = original.clone();
-    var colour = new THREE.Color(COLOURS[id]);
+    var colour = new THREE.Color(colourOf(id));
     mat.onBeforeCompile = function (shader) {
       original.onBeforeCompile.call(mat, shader);
       shader.uniforms.teamJacket = { value: colour };
@@ -45,7 +49,7 @@ RC.lanWorld = (function () {
     g.clearRect(0, 0, c.width, c.height);
     g.fillStyle = 'rgba(9,17,27,0.75)';
     g.fillRect(left, 8, wide, 48);
-    g.fillStyle = COLOURS[id];
+    g.fillStyle = colourOf(id);
     g.fillRect(left, 8, 12, 48);
     g.fillStyle = '#ffffff';
     g.textAlign = 'center';
@@ -152,7 +156,8 @@ RC.lanWorld = (function () {
     a.root.position.set(at.seat % 2 ? -a.wheel.x : a.wheel.x, a.wheel.y - 0.91,
       a.wheel.z + (at.seat > 1 ? 0.85 : 0.09)).applyMatrix4(mesh.matrixWorld);
     mesh.getWorldQuaternion(a.root.quaternion);
-    limbs(a.rig, 1.88, -0.8, 0.85, 1.05);
+    /* the driver holds the wheel; the others rest their hands in their laps */
+    limbs(a.rig, 1.88, -0.8, at.seat ? 0.3 : 0.85, at.seat ? 0.9 : 1.05);
     a.root.visible = true;
     a.label.visible = a.shadow.visible = false;
   }
@@ -219,10 +224,12 @@ RC.lanWorld = (function () {
     var cars = [], mine = null;
     for (var id in avatars) if (avatars[id].in && cars.indexOf(avatars[id].in) < 0) cars.push(avatars[id].in);
     var at = cars.length && RC.lanVehicles.sitting(RC.lan.id);
-    if (at && cars.indexOf(at.mesh) >= 0 && RC.camera.getMode() !== 'cockpit') mine = at;
+    var seated = !!at && RC.camera.getMode() === 'cockpit';
+    if (at && cars.indexOf(at.mesh) >= 0 && (!seated || RC.lanVehicles.riding !== null)) mine = at;
     if (mine) {
       if (!me) me = self();
       seat(me, mine);
+      RC.lanPassengerCamera.head(me.rig, seated);
     } else if (me) me.root.visible = false;
     if (RC.lanGlass) RC.lanGlass.update(cars);
   }
@@ -265,7 +272,7 @@ RC.lanWorld = (function () {
     if (!RC.lan || !RC.lan.id) return [];
     return RC.lan.peers.map(function (id) {
       var name = RC.lanNames.of(id);
-      return { id: id, colour: COLOURS[id], pos: where(id),
+      return { id: id, colour: colourOf(id), pos: where(id),
         letter: name === RC.lanNames.seat(id) ? String(id) : Array.from(name)[0].toUpperCase() };
     }).filter(function (f) { return f.pos; });
   }
