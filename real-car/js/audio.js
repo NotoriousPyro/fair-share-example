@@ -248,10 +248,26 @@ RC.audio = (function () {
     v.out.gain.cancelScheduledValues(t);
     v.out.gain.setValueAtTime(Math.max(v.out.gain.value, 0.0001), t);
     v.out.gain.exponentialRampToValueAtTime(0.0001, t + 0.20);   /* fade out 0.20 s */
-    v.sources.forEach(function (s) { try { s.stop(t + 0.25); } catch (e) {} });
-    v.o1.onended = function () {
+    /* stop every live source; ones already stopped (or never started)
+       throw and are left out, so the anchor below is a real live source */
+    var live = [];
+    v.sources.forEach(function (s) {
+      try { s.stop(t + 0.25); live.push(s); } catch (e) {}
+    });
+    /* release the nodes once, when a real source has actually ended —
+       after the bank conversion there is no v.o1 any more. The noise
+       source always exists, but a voice built without any source still
+       releases after the fade, and a repeated stop is safe. */
+    var released = false;
+    function release() {
+      if (released) return;
+      released = true;
       v.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) {} });
-    };
+    }
+    var anchor = live.length ? live[live.length - 1] : null;
+    if (anchor) anchor.onended = release;
+    else if (typeof setTimeout === 'function') setTimeout(release, 300);
+    else release();
   }
 
   function ensureVoice() {
