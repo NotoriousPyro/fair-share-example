@@ -43,12 +43,12 @@ QR code needed.
 
 ## 3. Get together
 
-1. **First player:** choose **Join a friend**, type your name, then
+1. **First player:** choose **Multiplayer > LAN**, type your name, then
    **Host a game**.
-2. **Friends:** choose **Join a friend**, type your name, then **Join** next to
+2. **Friends:** choose **Multiplayer > LAN**, type your name, then **Join** next to
    the first player's name.
 3. **First player:** press **Let in**. If you are already driving, open
-   **Pause** (on a phone: **More** first), then **Play with friends**.
+   **Pause** (on a phone: **More** first), then **Multiplayer > LAN**.
 4. **Everybody:** press **Close**, then **Resume** if the pause menu shows, and
    drive.
 

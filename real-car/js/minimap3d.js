@@ -582,16 +582,28 @@ RC.minimap3d = (function () {
   function secret() {
     var bunker = RC.armyBunker.place();
     var list = bunker ? places.concat(bunker) : places;
-    /* the jet's stand, reached from the airport's road */
-    var jet = RC.models.fighterJet && RC.models.fighterJet.jet, field = RC.data.pois.airport;
-    if (jet && field) {
-      list = list.concat({ id: 'jet', name: 'Fighter jet', kind: 'jet', x: -99, z: 455,
-        approach: { x: field.x, z: field.z } });
+    /* the jet's stand, reached from the airport's road; it stays a place to
+       go when the jet is not on it, and says so */
+    var stand = RC.models.fighterJet && RC.models.fighterJet.stand, field = RC.data.pois.airport;
+    if (stand && field) {
+      var gone = jetGone();
+      list = list.concat({ id: 'jet', kind: gone ? 'jetAway' : 'jet',
+        name: gone ? 'Fighter jet stand (jet ' + gone + ')' : 'Fighter jet',
+        x: stand.x, z: stand.z, lane: stand.lane, around: stand.around, approach: { x: field.x, z: field.z } });
     }
     var at = RC.weapons && RC.weapons.stand('launcher');
     if (!at || RC.weapons.carried('launcher')) return list;
     return [{ id: 'launcher', name: 'Launcher', kind: 'launcher',
       x: at.x, z: at.z }].concat(list);
+  }
+
+  /* null while it can be boarded there; also when a friend flies it */
+  function jetGone() {
+    var c = RC.flight && RC.flight.crafts().find(function (craft) { return craft.mesh.userData.jet; });
+    if (!c) return null;
+    if (c.burnt) return 'wrecked';
+    var at = c.mesh.position;
+    return Math.hypot(at.x - c.home.x, at.z - c.home.z) > 8 || at.y - c.home.y > 3 ? 'away' : null;
   }
 
   /* Small line symbols in a 16-unit square, shared with the trip planner. */
@@ -603,6 +615,7 @@ RC.minimap3d = (function () {
     rail: ['#ceafff', 'M4 11V3H12V11ZM4 8H12M6 11L3 14M10 11L13 14'],
     airport: ['#ceafff', 'M8 2V13M2 9L8 5L14 9M5 14L8 12L11 14'],
     jet: ['#ffd23c', 'M8 1L10 7L15 11L10 11L11 15L8 13L5 15L6 11L1 11L6 7Z'],
+    jetAway: ['#9aa7b4', 'M8 1L10 7L15 11L10 11L11 15L8 13L5 15L6 11L1 11L6 7Z'],
     shop: ['#ffbb84', 'M3 7V13H13V7M2 7L4 3H12L14 7ZM7 13V10H9V13'],
     cash: ['#ffbb84', 'M11 5H6Q3 5 5 8L10 8Q13 9 10 11H5M8 3V13'],
     bank: ['#ffbb84', 'M2 6L8 2L14 6ZM4 8V11M8 8V11M12 8V11M2 14H14'],

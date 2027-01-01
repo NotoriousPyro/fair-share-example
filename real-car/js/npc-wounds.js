@@ -35,17 +35,6 @@ RC.npcWounds = (function () {
   /* m, how far his aim wanders */
   function sway(root) { return has(root, 'arm') ? 0.45 : has(root, 'torso') || has(root, 'head') ? 0.2 : 0; }
 
-  /* He holds himself over towards the good side. */
-  function favour(root) {
-    var lean = 0;
-    wounds(root).wounds.forEach(function (w) {
-      if (!w.armoured && w.side) lean = (w.side === 'L' ? -1 : 1) * (w.part === 'leg' ? 0.16 : 0.07);
-    });
-    var spine = root.userData.spine;
-    if (spine === undefined) spine = root.userData.spine = root.getObjectByName('spine') || null;
-    if (spine) spine.rotation.z = lean;
-  }
-
   function fall(root, dir, report) {
     if (!RC.weapons.fell(root, dir, report)) return false;
     root.userData.downed = wounds(root).outcome === 'down';
@@ -77,8 +66,6 @@ RC.npcWounds = (function () {
       if (state.outcome === 'dead') {
         root.userData.downed = false;
         bleeding.delete(root);
-      } else if (!root.userData.shotDown) {
-        favour(root);
       }
     });
   }
@@ -97,7 +84,6 @@ RC.npcWounds = (function () {
     delete data.harmReported;
     delete data.downed;
     data.woundsFell = false;
-    if (data.spine) data.spine.rotation.z = 0;
   }
 
   function reset() { bleeding.clear(); }
