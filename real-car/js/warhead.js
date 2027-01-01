@@ -335,8 +335,12 @@ RC.warhead = (function () {
   /* a new game or a saved one. In a LAN game the others hear of it: a guest
      gives back what he held and asks how it stands */
   function reset() {
+    var host = !guest();
+    /* one not used up yet goes back to the cradle, as when he dies */
+    if (host) [1].concat(Object.keys(carriers).map(Number),
+      bombs.map(function (b) { return b.seat; })).forEach(reclaim);
     clear();
-    if (guest()) say(['back']);
+    if (!host) say(['back']);
     else tell(undefined, true);
   }
 

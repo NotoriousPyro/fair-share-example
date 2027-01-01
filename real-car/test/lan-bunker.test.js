@@ -143,7 +143,10 @@ test('five minutes after it was taken another lies there, and both count down by
 test('the wait is kept in the save, and a loaded game takes it up', () => {
   const g = game();
   g.host.take();
-  g.host.wait(100);
+  g.host.warhead.use();
+  g.host.wait(1);
+  g.host.warhead.use();          /* armed, and gone off: used up */
+  g.host.wait(99);
   assert.ok(g.host.store.warhead > 180 && g.host.store.warhead <= 210, '' + g.host.store.warhead);
   g.host.warhead.reset();
   assert.deepStrictEqual([g.host.warhead.state, g.host.prop.visible], ['spent', false]);
@@ -160,4 +163,14 @@ test('a case put down on the ground goes to one taker and leaves the cradle alon
   late.run();
   assert.deepStrictEqual([g.ann.carried(), bo.carried(), g.host.warhead.cases.length, bo.warhead.cases.length], [1, 0, 0, 0]);
   assert.deepStrictEqual([g.host.prop.visible, g.blasts.length, g.stars.length], [true, 0, 0]);
+});
+
+test('a restart gives back one not used up yet, his own or a friend\'s', () => {
+  for (const who of ['host', 'ann']) {
+    const g = game();
+    g[who].take();
+    g.host.warhead.reset();
+    assert.deepStrictEqual([g.host.warhead.state, g.host.prop.visible, g.host.store.warhead, g[who].carried()],
+      ['vault', true, 0, 0], who);
+  }
 });
