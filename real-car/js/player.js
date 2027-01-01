@@ -75,11 +75,9 @@ RC.player = (function () {
 
   var WALK_SPEED = 2.0;        /* m/s default gait, a brisk walk */
   var RUN_SPEED = 6.5;         /* m/s with Shift held, a sprint */
-  var FREE_TURN = 10;          /* rad/s he turns to the way pressed */
   var CAMERA_TRAIL = 0.6;       /* rad/s the camera swings after him at most */
   var BACK_SPEED = 1.2;        /* m/s walking backwards */
-  var FOOT_ACCEL = 9;          /* m/s^2 toward the target gait */
-  var FOOT_BRAKE = 20;         /* m/s^2 slowing down: he stops where he is told */
+  var STAIR_TROT = 3.2;        /* m/s at most on the hospital's stairs */
   var AIM_TURN = 10;          /* rad/s he turns onto the aim line while aiming */
   var ENTER_RADIUS = 3;        /* m, nearest car enter range */
   var BODY_RADIUS = 0.3;       /* m he keeps from a wall */
@@ -2222,15 +2220,17 @@ RC.player = (function () {
   function holdPistol(rig, gun, figure, blend, aim, kick, low) {
     var scale = 1 / figure.scale.x;
     rig.grip(1, blend);
-    /* at his side the gun arm swings and bends with the walk, a little less
-       than the free one; raised it is held still */
-    rig.armR.rotation.set(0.04 + rig.armR.rotation.x * (0.75 - 0.47 * blend), 0, 0.13);
-    var bent = 0.12 + 0.7 * rig.elbowR.rotation.x;
+    /* at his side the gun arm swings and bends with the walk, much less
+       than the free one, even flat out; raised it is held still */
+    rig.armR.rotation.set(0.04 + clamp(rig.armR.rotation.x * (0.75 - 0.47 * blend), -0.38, 0.38), 0, 0.13);
+    var bent = 0.12 + Math.min(0.75, 0.7 * rig.elbowR.rotation.x);
     /* down low the gun is held up off the ground */
     rig.elbowR.rotation.set(bent + (0.32 - bent) * blend + 1.25 * low, 0, 0);
     rig.spine.rotation.y += 0.025 * blend;
     rig.spine.rotation.x -= 0.05 * blend;
-    gun.rotation.set(-Math.PI / 2, 0, 0);
+    /* lowered, the wrist keeps the muzzle to the ground however the arm is */
+    var tipped = rig.armR.rotation.x + rig.elbowR.rotation.x + rig.spine.rotation.x;
+    gun.rotation.set(-Math.PI / 2 - clamp(tipped, 0, 1.2) * (1 - blend), 0, 0);
     if (blend > 0) {
       aim = rig.spine.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(aim);
       var center = new THREE.Vector3(0, rig.armR.position.y, 0);
@@ -2376,6 +2376,7 @@ RC.player = (function () {
 
     if (fall) {
       faceYaw = null;
+      state.grounded = false;
       updateFall(dt);
       if (RC.camera && typeof RC.camera.update === 'function') {
         RC.camera.update(dt, {
@@ -2427,7 +2428,7 @@ RC.player = (function () {
     } else {
       if (faceYaw !== null) {
         faceYaw = null;
-        state.speed = 0;
+        if (!inp.throttle) state.speed = 0;
       }
       /* Free: he turns to the way pressed, seen from the camera, and
          walks there. A short push of the stick walks, a full one runs. */
@@ -2437,16 +2438,14 @@ RC.player = (function () {
       if (ahead || right) {
         var off = Math.atan2(-right, ahead);
         var want = walkBasis(off, camLook, state.heading) + off;
-        var turn = Math.atan2(Math.sin(want - state.heading), Math.cos(want - state.heading));
-        state.heading += clamp(turn, -FREE_TURN * dt, FREE_TURN * dt);
-        target = gait;
-        state.running = target === RUN_SPEED;
-        /* turning right round he pivots first and then sets off */
-        target *= Math.max(0.2, Math.cos(turn));
         /* indoors the view does not come round by itself: holding a side
            would walk him in circles among the furniture */
         var indoors = RC.homes && RC.homes.active || RC.hospitalFloors && RC.hospitalFloors.active ||
           RC.hospital && RC.hospital.inLobby(state.pos) || RC.armyBunker && RC.armyBunker.inside(state.pos);
+        var turned = RC.locomotion.turn(state.heading, want, Math.abs(state.speed), !!indoors, dt);
+        state.heading = turned.heading;
+        state.running = gait === RUN_SPEED;
+        target = gait * turned.share;
         if (!indoors && RC.camera && typeof RC.camera.trail === 'function') {
           RC.camera.trail(Math.sin(off) * CAMERA_TRAIL * dt);
         }
@@ -2461,10 +2460,10 @@ RC.player = (function () {
       target = clamp(target, -stairSpeed, stairSpeed);
       state.running = false;
     }
-    /* and no running on the hospital's stairs */
+    /* and no sprinting on the hospital's stairs, only a trot */
     if (RC.hospitalFloors && RC.hospitalFloors.stairs) {
-      target = clamp(target, -BACK_SPEED, WALK_SPEED);
-      state.speed = clamp(state.speed, -BACK_SPEED, WALK_SPEED);
+      target = clamp(target, -BACK_SPEED, STAIR_TROT);
+      state.speed = clamp(state.speed, -BACK_SPEED, STAIR_TROT);
       state.running = false;
     }
     /* he takes it slowly getting on and off a bed, and walking on one */
@@ -2485,9 +2484,7 @@ RC.player = (function () {
         faced = Math.abs(turnA) <= AIM_TURN * dt;
       } else state.heading = faceYaw;
     }
-    var accel = FOOT_ACCEL * dt;
-    if (state.speed < target) state.speed = Math.min(target, state.speed + accel);
-    else if (state.speed > target) state.speed = Math.max(target, state.speed - FOOT_BRAKE * dt);
+    state.speed = RC.locomotion.pace(state.speed, target, dt);
 
     if (state.crouch) {
       state.running = false;
@@ -2554,6 +2551,15 @@ RC.player = (function () {
     if (RC.homes) updateRoomLight();
     var gone = dt > 0 ? Math.hypot(state.pos.x - fromX, state.pos.z - fromZ) / dt : 0;
     if (gone < 0.3) state.speed = clamp(state.speed, -gone, gone);
+    /* for the animation: how he really moved, after walls and cars */
+    if (dt > 0) {
+      state.travel = { x: (state.pos.x - fromX) / dt, z: (state.pos.z - fromZ) / dt };
+      state.turnRate = Math.atan2(Math.sin(state.heading - injuryYaw),
+        Math.cos(state.heading - injuryYaw)) / dt;
+    }
+    state.grounded = true;
+    state.stair = stair || null;
+    state.onStairs = !!(stair || RC.hospitalFloors && RC.hospitalFloors.stairs);
 
     /* stand on the ground under his feet — pavement, kerbs — eased
        over a few frames so stepping on and off a kerb does not pop */

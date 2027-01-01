@@ -1,10 +1,9 @@
-/* Real Car — road graph data (data file, plan.md addendum 4).
+/* Real Car — road graph data (data file).
  *
  * RC.data.graph = { nodes: { id: {x, z, class} }, edges: [{a, b, class, oneWay}] }
  *
- * Transcribed exactly from projects/real-car/map-layout.md v2, section 3
- * (authoritative node/edge JSON; 58 nodes / 82 edges, machine-verified
- * connected). Conventions from map-layout.md section 1: units meters,
+ * The authoritative node/edge list (58 nodes / 82 edges, connected).
+ * Conventions: units meters,
  * +Y up, north = -Z, east = +X, drive on the right.
  *
  * node.class is the node area/kind exactly as section 3 states it

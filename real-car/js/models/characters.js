@@ -1,4 +1,4 @@
-/* Real Car — character models (asset file, see plan.md addenda 2/3/5).
+/* Real Car — character models (asset file).
  *
  * RC.models.characters = { dad(), dadSeated(), pedestrian(variant),
  * kid(variant), driver(), officer(), skin(mesh, name) }
@@ -44,7 +44,7 @@
  * entrance. Materials and geometries are created per call (no module-level
  * caches), so tint/dispose stays per instance; packed-model textures are
  * cached per recolor key inside js/assets/models.js. Content: no wound,
- * blood or gore geometry (mission-texts.md intro card 3, "No wound detail").
+ * blood or gore geometry (intro card 3).
  *
  * Classic script, self-registers on window.RC, touches THREE only inside
  * function bodies (script order never matters).

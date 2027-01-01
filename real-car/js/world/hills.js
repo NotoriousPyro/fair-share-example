@@ -12,8 +12,7 @@ RC.worldParts.hills = function (W) {
      one per kind of tree and band. The kinds are trees from
      models/trees.js, two broadleaves and two conifers, so the line has the
      branching and ragged crowns of the roadside trees; turning, height and
-     girth differ per tree. Bands are pinned (leader ruling M-1819, plan
-     addendum 17: full <60 m, mid 60-150 m, far >150 m, 3D distance /
+     girth differ per tree. Bands (full <60 m, mid 60-150 m, far >150 m, 3D distance /
      camera.zoom, no hysteresis). Full uses the 60 m level of the model,
      mid and far its sparse level. Full+mid cast; far starts off for driving
      and is enabled for the menu backdrop, whose camera can be far from the
@@ -292,7 +291,7 @@ RC.worldParts.hills = function (W) {
   }
 
   function buildBackdrop() {
-    /* tree line beyond +/-550 (sec.1) with a gap where the highway
+    /* tree line beyond +/-550 with a gap where the highway
        passes; the station and its tracks sit in front of the west line */
     var step = 22;
     var seed = 1;
@@ -354,7 +353,7 @@ RC.worldParts.hills = function (W) {
     }
   }
 
-  /* Ring of low hill ridges beyond the tree line (map sec.1). The model
+  /* Ring of low hill ridges beyond the tree line. The model
      runs along X at rotation.y = 0; the ring sits at +/-585 so its
      meandering foot stays clear of the tree rows (+/-562), the station
      and tracks (west edge exception: the station sits in front of the

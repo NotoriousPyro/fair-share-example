@@ -17,7 +17,7 @@
  * builder below, so the game runs identically until index.html loads the
  * packed scripts.
  *
- * Conventions (projects/real-car/plan.md addenda 2-3, 5): units are
+ * Conventions: units are
  * meters, +Y up, north = -Z; the vehicle faces -Z at rotation.y = 0 and
  * its origin is at the ground center of the footprint.
  * userData.size = {x, z, height} in meters: x = width along X, z = length
@@ -1443,6 +1443,7 @@
     var trim = new THREE.Mesh(rearTrim(model), standard({ color: 0x30282a, roughness: 0.55 }));
     trim.name = 'rear-panel-trim';
     group.add(trim);
+    if (RC.models.exhaustTips) RC.models.exhaustTips.fit(group);
     var rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.17),
       plateMaterial(options.plate || 'RC 01', 0.54 / 0.17));
     rearPlate.name = 'license_plate_rear';

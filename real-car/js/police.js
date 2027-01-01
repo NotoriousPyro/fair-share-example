@@ -18,8 +18,8 @@
  * shows Busted, and respawn() clears the stars and places the car
  * stationary at the nearest respawn spot.
  *
- * Proportionate stopping, by wanted stars (judgment call within the
- * ruling that higher stars mean stronger attempts to stop the player):
+ * Proportionate stopping, by wanted stars (higher stars
+ * mean stronger attempts to stop the player):
  * one cruiser per star; the pursuit target is the road class limit plus
  * a per-star margin from the data (1 star: margin 0, containment — the
  * cruiser holds the limit, so a legal-limit driver is followed but not
@@ -34,7 +34,7 @@
  * all of it non-graphic, no damage and no physics pushed into the player
  * car.
  *
- * Takedown attempts (same ruling, judgment calls within it): at 3 stars,
+ * Takedown attempts: at 3 stars,
  * and only there, one cruiser at a time close behind or alongside a
  * fleeing driver leaves the graph and drives at him — a ram straight
  * from behind, or a PIT that pulls alongside and steers into his rear
@@ -50,7 +50,7 @@
  * two stars never attach, and the off-road and on-foot regimes are
  * untouched.
  *
- * Roadblock attempts (same ruling, judgment calls within it): from
+ * Roadblock attempts: from
  * 2 stars police also try stationary roadblocks — cruiser cars parked
  * across the player's road ahead on the graph, on top of the chase,
  * which stays untouched; 1 star keeps chase-only. Attempts come due on
@@ -63,8 +63,8 @@
  * the haze and leaves room to stop. Its cars only ever leave unseen: far
  * away, or behind the player. That also holds when the stars drop below
  * 2; until then they stand with their lights off and catch nobody.
- * The cars are static meshes like the world's parked cars (traffic.js
- * is outside this task, so ambient traffic does not yield to them),
+ * The cars are static meshes like the world's parked cars (ambient traffic does not
+ * yield to them),
  * tagged userData.roadblock, light bars flashing and siren in range
  * like cruisers. A player slow within catch range of a block car is
  * caught there (Busted), so a block that makes the player stop works
