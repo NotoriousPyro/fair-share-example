@@ -1961,6 +1961,7 @@ RC.hud = (function () {
   }
 
   return {
+    clearInput: clearInput,
     init: init,
     update: update,
     setStars: setStars,
