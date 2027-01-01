@@ -382,6 +382,7 @@ RC.daycycle = (function () {
     stateAt: stateAt,
     time: function () { return clock; },
     setTime: function (t) { clock = t; },
+    exposure: function () { return exposure; },
     phase: phase,
     isNight: isNight
   };
