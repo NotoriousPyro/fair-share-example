@@ -2983,10 +2983,13 @@ RC.car = (function () {
     e.fire = fireEffect(e, { size: 2, spread: 0 });
   }
 
-  function damageHealth(root, amount, chain) {
+  /* at: where it struck; blast: an explosion at `at`, set off from `from` */
+  function damageHealth(root, amount, chain, at, blast, from) {
     /* another player's car: its own machine says when it breaks */
     if (!(amount > 0) || !root || root.userData.lanGhost) return;
-    amount *= root.userData.armour || 1;
+    /* armour takes its own share, and shows where it was struck */
+    if (root.userData.plate) amount = root.userData.plate(amount, at, blast, from);
+    if (!(amount > 0)) return;
     var e = healthEntry(root, true);
     if (!e || e.state !== 'ok') return;   /* burning and burnt cars take no more */
     e.health = Math.max(0, e.health - amount);
@@ -3027,9 +3030,12 @@ RC.car = (function () {
       if (!p) continue;
       var m = middle(p);
       if (!sees(m)) continue;
-      var distance = Math.hypot(m.x - x, m.y - at.y, m.z - z);
+      /* a long tank is struck at its side, not at its middle */
+      var spot = target.userData.near ? target.userData.near(at) : m;
+      var distance = Math.hypot(spot.x - x, spot.y - at.y, spot.z - z);
       if (distance < radius) {
-        damageHealth(target, damage * (1 - distance / radius), chain);
+        damageHealth(target, damage * (1 - distance / radius), chain, at, true,
+          source && source.position);
       }
     }
     function thrown(px, pz) {
@@ -3153,7 +3159,7 @@ RC.car = (function () {
   function warnOfFire(dt) {
     var ps = RC.player && RC.player.state;
     var playing = ps && RC.app && RC.app.getState && RC.app.getState() === 'play';
-    var inCar = playing && (ps.mode === 'driving' || ps.mode === 'passenger');
+    var inCar = playing && (ps.mode === 'driving' || ps.mode === 'passenger' || ps.mode === 'tank');
     var own = inCar ? healthEntry(drivenRoot(), false) : null;
     var text = '', urgent = false, nearest = null, far = Infinity;
     healthEntries.forEach(function (e) {

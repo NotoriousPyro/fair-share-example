@@ -147,7 +147,7 @@ RC.lanCombat = (function () {
       } else if (hit.aircraft) {
         RC.airPursuit.damage(g.damage);
       } else if (RC.car.health) {
-        RC.car.health.damage(hit.car, g.damage);
+        RC.car.health.damage(hit.car, g.damage, null, hit.at);
       }
     });
     Object.keys(wounds).forEach(function (key) {

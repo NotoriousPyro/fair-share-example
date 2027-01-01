@@ -21,6 +21,7 @@ function start() {
     police: { response: () => military }, player: { state: { mode: 'driving' } },
     arrest: {}, audio: {},
     car: { state: { pos: new THREE.Vector3() }, groundHeight: () => 0, solidsNear: () => [],
+      health: { state: () => 'ok', reset() {} },
       addDynamicStatic() {}, removeDynamicStatic() {} },
     satnav: { route: () => ({ ok: false }) },
     blast: { clear: () => true, detonate: (at, o) => shots.push({ at: at.clone(), kind: o.kind }) },
@@ -30,7 +31,7 @@ function start() {
       const state = { pos: new THREE.Vector3(), heading: 0, speed: 0 };
       placed.push(state);
       return { state, group, muzzle, bounds: { halfWidth: 1.75, halfLength: 3.45 },
-        corners: () => [], aim: () => 0, dispose() {},
+        corners: () => [], aim: () => 0, dispose() {}, repair() {},
         drive(dt, i) {
           state.speed = i.brake ? 0 : (i.throttle || 0) * 10;
           state.heading += (i.steer || 0) * dt;
