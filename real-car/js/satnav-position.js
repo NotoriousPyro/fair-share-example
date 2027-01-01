@@ -1,7 +1,7 @@
 /* Real Car — his current position as signed world coordinates.
  *
  * RC.satnavPosition = { mount(panel), update(carState), draw(ctx, view, pos),
- *                       rect(ctx, view, pos), here() -> pos }
+ *                       rect(ctx, view, pos), state(), here() -> pos }
  *
  * One reading, two surfaces: a DOM pill in the radar panel (hud.js mounts
  * it) and a canvas label on the large map (minimap3d.js streetPlaces calls
@@ -34,11 +34,19 @@ RC.satnavPosition = (function () {
     return st && st.pos ? st.pos : null;
   }
 
-  /* where he is now, for the large map: the same reading as the pill, from
-   * the state the hud passed last (in a tank or as a passenger that is not
-   * the car he left standing) */
+  /* what carries him now, with pos and heading, for the map and the routes:
+   * himself on foot, else the state the hud passed last (in a tank or as a
+   * passenger that is not the car he left standing) */
+  function state() {
+    var p = RC.player && RC.player.state;
+    if (p && p.pos && (p.mode === 'foot' || p.mode === 'bail')) return p;
+    return seen || (RC.car && RC.car.state);
+  }
+
+  /* where he is now, for the large map: the same reading as the pill */
   function here() {
-    return current(seen);
+    var st = state();
+    return st && st.pos ? st.pos : null;
   }
 
   /* signed metres in the planner's axes: X east, Z south (north is -Z) */
@@ -100,5 +108,5 @@ RC.satnavPosition = (function () {
     return { x: view.width - 8 - wide / 2, y: 15.5, w: wide / 2 + 4, h: 10.5 };
   }
 
-  return { mount: mount, update: update, here: here, draw: draw, rect: rect, text: text };
+  return { mount: mount, update: update, state: state, here: here, draw: draw, rect: rect, text: text };
 })();

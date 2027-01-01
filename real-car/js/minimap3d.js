@@ -732,7 +732,7 @@ RC.minimap3d = (function () {
       ctx.lineWidth = 3;
       ctx.stroke();
     }
-    var me = RC.player && RC.player.state.mode === 'foot' ? RC.player.state : RC.car.state;
+    var me = RC.satnavPosition.state();
     var player = view.project(me.pos);
     var boxes = [{ x: player.x, y: player.y, w: 13, h: 14 }];
     /* the coordinate label keeps its corner; the map's own labels move */
