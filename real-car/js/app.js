@@ -512,6 +512,7 @@ RC.app = (function () {
 
   function startRound() {
     if (RC.impactDebris) RC.impactDebris.clear();
+    if (RC.woundPoses) RC.woundPoses.reset();
     if (RC.melee) RC.melee.reset();
     RC.satnavHealth.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
@@ -627,6 +628,7 @@ RC.app = (function () {
 
   function update(dt) {
     RC.lanWorld.update(dt);
+    if (RC.precipitation) RC.precipitation.update(dt, state === 'play');
     if (state === 'play' && RC.models.outerSuburb) RC.models.outerSuburb.flatten(RC.car.state);
     /* in a LAN game the others play on past this one's menu, death or card */
     if (state !== 'play' && RC.lan && RC.lan.id) RC.warhead.tick(dt);
@@ -647,6 +649,7 @@ RC.app = (function () {
       RC.warhead.update(dt);
       RC.airPursuit.update(dt);
       RC.traffic.update(dt);
+      if (RC.aircraftContact) RC.aircraftContact.settle(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
@@ -676,6 +679,7 @@ RC.app = (function () {
       /* dealership before the car: its display cars join the world group
          now, so car.js collects them as solid obstacles on this first
          update (the static list is built lazily, once) */
+      if (RC.woundPoses) RC.woundPoses.restore();
       if (RC.dealership && typeof RC.dealership.update === 'function') RC.dealership.update(dt);
       /* The horn bypasses the neutral input above and polls raw keys.
          Release it on exit and discard presses while walking. */
@@ -694,6 +698,7 @@ RC.app = (function () {
       if (RC.arrest.unpose) RC.arrest.unpose();
       if (RC.player && typeof RC.player.update === 'function') RC.player.update(dt);
       RC.traffic.update(dt);
+      if (RC.aircraftContact) RC.aircraftContact.settle(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);
       if (RC.buildingDamage) RC.buildingDamage.update(dt);
       if (RC.furnitureImpact) RC.furnitureImpact.update(dt);
@@ -733,6 +738,7 @@ RC.app = (function () {
       RC.satnavGuidance.update();
       RC.hud.update(RC.tankDrive.dials(RC.lanAircraft.dials(RC.lanVehicles.dials(RC.car.state))));
       RC.audio.engine(RC.car.state.rpm);
+      if (RC.woundPoses) RC.woundPoses.apply(dt, walker.mode === 'foot' ? walker.pos : RC.car.state.pos);
       warmNewcomers();
     } else if (state === 'intro') {
       if (!playViewWarmedIntro) {

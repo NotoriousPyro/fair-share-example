@@ -598,7 +598,7 @@ RC.pedestrians = (function () {
      curb top on the sidewalk strips and corner curves, the road
      surface on the roadway ribbons and patches, the ground elsewhere. */
 
-  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6 };
+  var ROAD_W = { street: 12, arterial: 16, country: 8, highway: 17, ramp: 6, lane: 7 };
   var CURB_W = 3;        /* roads.js SIDEWALK_W */
   var SHOULDER_W = 1;    /* roads.js SHOULDER_W */
 

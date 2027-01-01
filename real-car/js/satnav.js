@@ -50,7 +50,7 @@ window.RC = window.RC || {};
 RC.satnav = (function () {
   'use strict';
 
-  var SPEED = { street: 12, arterial: 15, country: 19, highway: 26, ramp: 13 }; /* m/s */
+  var SPEED = { street: 12, arterial: 15, country: 19, highway: 26, ramp: 13, lane: 8 }; /* m/s */
   var TURN_COST = 4;          /* s a turn takes */
   var U_TURN_COST = 25;       /* s, turning round in the road, */
   var U_TURN_HIGHWAY = 90;    /*   and on the highway */
@@ -85,6 +85,7 @@ RC.satnav = (function () {
   /* ---------- the road network ---------- */
 
   function nameOf(a, b, cls) {
+    if (cls === 'lane') return 'Mill Lane';      /* the only one there is */
     if (cls !== 'street' && cls !== 'arterial') return cls === 'highway' ? 'Highway' : '';
     return (a.x === b.x ? NAMES.x[a.x] : a.z === b.z ? NAMES.z[a.z] : '') || '';
   }

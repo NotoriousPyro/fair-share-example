@@ -19,7 +19,7 @@
  *   sampleCount, length }
  *
  * Built from the data modules (classic scripts):
- *   RC.data.graph       road graph (58 nodes / 82 edges) — also
+ *   RC.data.graph       road graph (62 nodes / 87 edges) — also
  *                       exported as RC.world.graph so the
  *                       HUD minimap draws the real map;
  *   RC.data.placements  every building/prop instance;
