@@ -2671,6 +2671,7 @@ RC.player = (function () {
     place: place,
     /* one step on foot as the walls allow; changes `to` */
     walk: stopAtWalls,
+    floor: groundAt,
     ride: ride,
     unride: unride,
     board: board,
