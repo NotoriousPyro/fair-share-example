@@ -1541,6 +1541,19 @@ RC.car = (function () {
         }
         me.vx = me.vz = 0;
       }
+      /* A garden wall or fence that gives way takes some speed and no more. */
+      if (wall.door && wall.door.smash) {
+        var wayX = -sn * state.speed + cs * latVel, wayZ = -cs * state.speed - sn * latVel;
+        var closing = -(wayX * best.nx + wayZ * best.nz);
+        if (closing > 0 && wall.door.smash(closing, -best.nx, -best.nz)) {
+          state.speed *= 0.85;
+          latVel *= 0.85;
+          crashDamage(drivenRoot(), closing * 0.4);
+          scatterImpact(best, closing, null);
+          solids.splice(solids.indexOf(wall), 1);
+          continue;
+        }
+      }
       var key = wall.key || wall;
       var fresh = !fixedContacts.has(key) && !contacts.has(key);
       /* A porch post that gives way costs its strength in speed and no more. */

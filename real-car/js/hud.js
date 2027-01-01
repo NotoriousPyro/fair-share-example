@@ -1861,6 +1861,8 @@ RC.hud = (function () {
     /* ...and robs the bank or the till (bank-robbery.js) */
     var rob = RC.bankRobbery ? RC.bankRobbery.hint() : null;
     if (rob) { take = rob; inRange = false; }
+    /* ...and opens a garden gate (world/garden-boundaries.js) */
+    if (!take && RC.gardenBoundaries) take = RC.gardenBoundaries.hint();
     /* ...and picks up a passenger or ends the ride (jobs.js) */
     var job = RC.jobs ? RC.jobs.prompt() : null;
     if (job && !job.button) job = null;
