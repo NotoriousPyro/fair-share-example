@@ -8,25 +8,34 @@ RC.satnavUI = (function () {
     }
   }
 
-  function bind(panel, clearInput) {
+  var clearInput = null, shut = null;
+
+  function bind(panel, clear) {
+    clearInput = clear;
     var launcher = document.createElement('button');
     launcher.className = 'minimap-title';
     launcher.textContent = 'Map';
     launcher.setAttribute('aria-label', 'Plan a trip');
     panel.appendChild(launcher);
     panel.addEventListener('click', function (e) {
-      if (e.target === launcher || e.target.classList.contains('minimap-canvas')) open(clearInput);
+      if (launcher.contains(e.target) || e.target.classList.contains('minimap-canvas')) {
+        launcher.blur();
+        open();
+      }
     });
     window.addEventListener('keydown', function (e) {
       if (e.code === 'KeyN' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey &&
           e.target.tagName !== 'INPUT' && RC.app.getState() === 'play') {
         e.preventDefault();
-        open(clearInput);
+        open();
       }
     });
   }
 
-  function open(clearInput) {
+  /* a new round starts without it */
+  function close() { if (shut) shut(); }
+
+  function open() {
     if (RC.app.getState() !== 'play' || RC.arrest.active ||
         document.getElementById('controls-overlay').offsetHeight) return;
     clearInput();
@@ -38,7 +47,10 @@ RC.satnavUI = (function () {
     dialog.innerHTML =
       '<header><strong>Plan a trip</strong><button id="trip-stop">Stop navigation</button>' +
       '<button id="trip-close">Close</button></header>' +
-      '<div id="trip-pane"><div id="trip-search"></div>' +
+      '<div id="trip-pane">' +
+      /* the place for typing coordinates in, and what is selected */
+      '<div id="trip-coords"></div><div id="trip-readout" role="status" hidden></div>' +
+      '<div id="trip-search"></div>' +
       '<div id="trip-preview" class="satnav-pin" hidden>' +
       '<div class="satnav-pin-title"></div><div class="satnav-pin-text"></div>' +
       '<div class="satnav-pin-buttons"><button id="trip-start" class="satnav-pin-start">Start</button>' +
@@ -46,6 +58,8 @@ RC.satnavUI = (function () {
       '<div id="trip-map"><span>Tap the map to drop a pin</span></div>';
     document.body.appendChild(dialog);
     dialog.showModal();
+    /* the hud's hints and buttons keep out of sight round it */
+    document.body.classList.add('map-open');
 
     var live = RC.satnav.state;
     var stop = dialog.querySelector('#trip-stop');
@@ -53,13 +67,20 @@ RC.satnavUI = (function () {
     var list = dialog.querySelector('#trip-search');
     var card = dialog.querySelector('#trip-preview');
     var go = card.querySelector('button');
-    var selected, preview;
+    var selected, preview, places = [];
+    var readout = dialog.querySelector('#trip-readout');
     var pin = RC.satnavPin.mount(list.parentNode, { onChange: refresh, onStart: start });
     var search = RC.satnavSearch.mount(list, select);
     var map = RC.satnavMap.mount(dialog.querySelector('#trip-map'), {
       draw: draw,
-      onTap: function (world) {
+      onTap: function (world, pixel) {
+        var hit = places.find(function (p) {
+          return Math.hypot(p.x - pixel.x, p.y - pixel.y) < 16 ||
+            p.label && Math.abs(p.label.x - pixel.x) < p.label.w && Math.abs(p.label.y - pixel.y) < 10;
+        });
+        pin.clear();
         selected = preview = null;
+        if (hit) return select(hit.place.id);
         pin.tap(world);
       }
     });
@@ -67,6 +88,7 @@ RC.satnavUI = (function () {
     function draw(ctx, view) {
       var route = pin.route || preview;
       RC.policeRadar.draw(ctx, view.project);
+      places = RC.minimap3d.streetPlaces(ctx, view);
       // Keep the current drive visible behind the candidate, with only
       // the candidate's flag and instructions in the foreground.
       if (live.status === 'driving' && (pin.target || selected)) {
@@ -92,6 +114,9 @@ RC.satnavUI = (function () {
       list.hidden = !!(pin.target || selected);
       card.hidden = !selected;
       stop.hidden = live.status !== 'driving';
+      var at = selected || pin.target;
+      readout.hidden = !at;
+      if (at) readout.textContent = (at.name || 'Pin') + ' · X ' + Math.round(at.x) + ', Z ' + Math.round(at.z);
       heading.textContent = stop.hidden ? 'Plan a trip' : 'Guiding to ' + live.target.name;
       dialog.querySelector('#trip-map span').hidden = list.hidden || !stop.hidden;
       map.draw();
@@ -120,13 +145,15 @@ RC.satnavUI = (function () {
     }
 
     function close() {
+      shut = null;
+      document.body.classList.remove('map-open');
       map.destroy();
       search.destroy();
       pin.destroy();
       dialog.close();
       dialog.remove();
       clearInput();
-      RC.app.setState('play');
+      if (RC.app.getState() === 'pause') RC.app.setState('play');
     }
 
     go.onclick = function () { start(selected.id); };
@@ -140,7 +167,14 @@ RC.satnavUI = (function () {
       RC.satnavGuidance.dismiss();
       refresh();
     };
+    shut = close;
     dialog.querySelector('#trip-close').onclick = close;
+    /* a click beside the window, on the game round it */
+    dialog.onclick = function (e) {
+      var box = dialog.getBoundingClientRect();
+      if (e.target === dialog && (e.clientX < box.left || e.clientX > box.right ||
+          e.clientY < box.top || e.clientY > box.bottom)) close();
+    };
     dialog.oncancel = function (e) { e.preventDefault(); close(); };
     dialog.onkeydown = function (e) {
       e.stopPropagation();
@@ -154,5 +188,5 @@ RC.satnavUI = (function () {
     if (matchMedia('(pointer:fine)').matches) search.focus();
   }
 
-  return { bind: bind, drawMini: drawMini };
+  return { bind: bind, drawMini: drawMini, close: close };
 })();
