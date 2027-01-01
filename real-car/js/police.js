@@ -4433,6 +4433,7 @@ RC.police = (function () {
     RC.airPursuit.reset();
     if (spot && RC.car && typeof RC.car.reset === 'function') {
       RC.car.reset({ x: spot.x, y: 0, z: spot.z }, heading);
+      if (RC.lanStartAgain) RC.lanStartAgain.tell();
       if (RC.camera && typeof RC.camera.snap === 'function' && RC.car.state) {
         RC.camera.snap(RC.car.state);
       }
