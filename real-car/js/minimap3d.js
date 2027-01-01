@@ -562,6 +562,9 @@ RC.minimap3d = (function () {
     if (RC.homes) RC.homes.list.forEach(function (home) {
       /* the four family homes are places to drive to; street houses are not */
       if (home.kind.indexOf('street:') === 0) return;
+      /* nor are the ones that fill the town's empty plots */
+      var lots = RC.cityLots && RC.cityLots.parcels;
+      if (lots && lots.some(function (l) { return l.built && l.id === home.id; })) return;
       var p = home.shell.localToWorld(new THREE.Vector3(home.front.x, 0, home.front.z));
       places.push({ id: 'home:' + home.id, kind: 'home',
         name: home.kind.charAt(0).toUpperCase() + home.kind.slice(1),
@@ -727,6 +730,10 @@ RC.minimap3d = (function () {
     var me = RC.player && RC.player.state.mode === 'foot' ? RC.player.state : RC.car.state;
     var player = view.project(me.pos);
     var boxes = [{ x: player.x, y: player.y, w: 13, h: 14 }];
+    /* the coordinate label keeps its corner; the map's own labels move */
+    var here = RC.satnavPosition && RC.satnavPosition.here();
+    var coordBox = here && RC.satnavPosition.rect(ctx, view, here);
+    if (coordBox) boxes.push(coordBox);
     function free(x, y, w, h) {
       return x >= w && y >= h && x + w < view.width - 56 && y + h < view.height &&
         !(x - w < 105 && y + h > view.height - 37) &&
@@ -767,6 +774,8 @@ RC.minimap3d = (function () {
     });
     RC.minimapFriends.draw(ctx, friendMarks({ width: view.width, height: view.height, r: 9,
       project: view.project, taken: [{ x: player.x, y: player.y, w: 12 }] }));
+    /* his signed X/Z, named so it never reads as the selected point */
+    if (RC.satnavPosition) RC.satnavPosition.draw(ctx, view, here);
     return hits;
   }
 

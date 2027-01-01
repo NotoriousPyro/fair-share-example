@@ -2,10 +2,11 @@
  * press of Fire and left on the ground to go off. Dying or being arrested
  * before it does puts it back on its cradle.
  *
- * RC.warhead = { update(dt), use(), recover(), reset(), hide(), state, net,
+ * RC.warhead = { update(dt), tick(dt), use(), recover(), reset(), hide(), state, net,
  *   heard(msg, from), left(seat), ended(), tell(seat) }
  *   state  'vault', 'carried', 'armed', 'spent' (gone until a new game), or
  *          'lent': a friend in a LAN game has it
+ * tick(dt) is the fuse alone, for when he cannot act: update(dt) includes it.
  * There is one for everybody in a LAN game. The host says who has it and sets
  * it off; net(msg, seat) is how that is said (lan/bunker.js). */
 window.RC = window.RC || {};
@@ -115,9 +116,8 @@ RC.warhead = (function () {
     return 'Stolen warhead with you';
   }
 
-  function update(dt) {
-    var vault = RC.armyBunker.vault;
-    clock += dt;
+  /* the planted one's clock, whatever he is doing meanwhile */
+  function tick(dt) {
     if (state === 'armed') {
       left -= dt;
       if (left <= 0) {
@@ -130,6 +130,12 @@ RC.warhead = (function () {
         }
       }
     }
+  }
+
+  function update(dt) {
+    var vault = RC.armyBunker.vault;
+    clock += dt;
+    tick(dt);
     vault.action = state === 'vault' ? offer : null;
     show(copy && state === 'armed' ? 'WARHEAD ARMED: ' + Math.ceil(left) + ' s. GET FAR AWAY' : words());
   }
@@ -225,7 +231,7 @@ RC.warhead = (function () {
     show('');
   }
 
-  var api = { update: update, use: use, recover: recover, reset: reset, hide: function () { show(''); },
+  var api = { update: update, tick: tick, use: use, recover: recover, reset: reset, hide: function () { show(''); },
     net: null, heard: heard, left: gone, ended: ended, tell: tell,
     get state() { return state; } };
   return api;

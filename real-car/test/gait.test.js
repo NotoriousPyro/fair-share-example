@@ -66,3 +66,23 @@ test('the lowered pistol arm swings with the walk, the raised one is held still'
   assert.ok(forward[1] - back[1] > 0.6, 'the elbow bends');
   assert.ok(Math.abs(arm(-0.5, 0.2, 1)[1] - arm(0.5, 1.4, 1)[1]) < 1e-9, 'held still');
 });
+
+test('the shoulders go into a turn first, and the knees give on pulling up', () => {
+  const window = { RC: {} };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/gait.js', 'utf8'),
+    { window, RC: window.RC, THREE });
+  const f = figure(), walk = window.RC.gait.make(f.rig, f.root);
+  let z = 0, yaw = 0;
+  for (let i = 0; i < 90; i++) walk.step(1 / 60, 0, 0, z -= 4 / 60, yaw);
+  for (let i = 0; i < 14; i++) walk.step(1 / 60, 0, 0, z, yaw += 0.1);
+  assert.ok(f.rig.spine.rotation.y > 0.2, 'left turn: ' + f.rig.spine.rotation.y);
+  walk.rest();
+  for (let i = 0; i < 90; i++) walk.step(1 / 60, 0, 0, z -= 4 / 60, 0);
+  const running = f.rig.spine.position.y;
+  let lowest = running;
+  for (let i = 0; i < 20; i++) {
+    walk.step(1 / 60, 0, 0, z, 0);
+    lowest = Math.min(lowest, f.rig.spine.position.y);
+  }
+  assert.ok(lowest < running - 0.02, lowest + ' ' + running);
+});

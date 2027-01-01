@@ -198,3 +198,44 @@ test('a friend\'s car on the move carries its velocity, a standing one none', ()
   g.drive(2, 12);
   assert.strictEqual(seen().length, 0);
 });
+
+test('a car a friend bought and left is drawn once, where they left it', () => {
+  const g = game();
+  const town = [];
+  let mine = [];
+  g.RC.core.scene = { add: m => town.push(m), remove: m => town.splice(town.indexOf(m), 1) };
+  g.RC.dealership = { parked: () => mine, stock: [{ mesh: { position: { x: -274, z: -60 } } }] };
+  g.RC.vehicleRoll = { base: () => null };
+  g.RC.car.groundHeight = () => 0;
+  g.RC.car.health = { state: () => 'ok' };
+  const at = (x, z) => [0, 0, 3, x * 100, 0, z * 100, 1571, 0];
+  const tell = (rows, from) => {
+    assert.ok(g.types.bought.valid(rows), 'a row that can be');
+    g.on.bought(rows, from);
+  };
+
+  tell([at(20, 30)], 2);
+  assert.deepStrictEqual([town.length, town[0].position.x, town[0].position.z, town[0].rotation.y], [1, 20, 30, 1.571]);
+  assert.strictEqual(town[0].userData.lanGhost, 2, 'still theirs, and no harm here breaks it');
+  tell([at(20, 30)], 2);
+  assert.strictEqual(town.length, 1, 'told again, still one');
+  tell([at(40, 30)], 2);
+  assert.deepStrictEqual([town.length, town[0].position.x], [1, 40], 'moved, not doubled');
+
+  tell([at(-274, -60)], 2);
+  assert.strictEqual(town.length, 0, 'unsold here, so it stands on the lot already');
+  g.feet[2] = { x: 50, z: 0 };
+  g.drive(2, 50, 0);                                  /* they have just got out of it */
+  tell([at(50, 0)], 2);
+  assert.strictEqual(town.length, 1, 'only as the car they drove');
+  g.on.leave(2);
+  tell([at(20, 30)], 3);
+  g.on.leave(3);
+  assert.strictEqual(town.length, 0, 'gone with its owner');
+
+  /* and this player tells the others of theirs */
+  mine = [{ index: 4, mesh: { name: 'traffic-sedan', userData: { colour: 10 },
+    position: { x: -285, y: 0, z: -35 }, rotation: { y: 0.4 } } }];
+  g.RC.lanVehicles.update(0.6);
+  assert.deepStrictEqual(g.last('bought')[1], [[4, 0, 10, -28500, 0, -3500, 400, 0]]);
+});

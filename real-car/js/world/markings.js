@@ -334,7 +334,7 @@ RC.worldParts.markings = function (W) {
   }
 
   /* Where a city approach's road paint starts, measured from the node
-     along the edge: the sec.6 stop-line spot — behind the crosswalk
+     along the edge: the stop-line spot — behind the crosswalk
      when decals.js placed one on the approach, else crossHalf + 2.
      Null when the approach gets no stop line (not a city node, or a
      one-way edge that starts at the node). Also returns the frame
@@ -485,7 +485,7 @@ RC.worldParts.markings = function (W) {
         emitSolid(white, colWhite, sx, sz, ux, uz, usable, -shoulder, 0.15);
       }
     }
-    /* stop lines at city approaches (sec.6): across the approach lanes,
+    /* stop lines at city approaches: across the approach lanes,
        before the crossing road's edge. Skipped on one-way edges that
        start at the node (no approaching traffic). Placed behind this
        approach's crosswalk when decals.js placed one — the real order
