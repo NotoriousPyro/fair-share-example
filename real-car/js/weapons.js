@@ -8,7 +8,7 @@
  * RC.camera.camera, the scene from RC.core.scene, the road-view canvas
  * from RC.core.renderer.domElement — all overridable through
  * equip({ camera, scene, canvas }). Call equip() after the core module
- * has initialized; the join calls it when the player takes the pistol
+ * has initialized; app.js calls it when the player takes the pistol
  * and adds update(dt) to the frame loop.
  *
  * Firing: fire() raycasts from the camera — through the screen center
@@ -70,8 +70,8 @@
  * DOM object is created at top level — everything inside function
  * bodies, so script order never matters.
  *
- * Ammo (leader directive: LIMITED, GTA-style — this overrules the old
- * unlimited-ammo note; data in RC.data.tuning.weapons.pistol): the
+ * Ammo (LIMITED,
+ * GTA-style; data in RC.data.tuning.weapons.pistol): the
  * pistol carries a magazine plus a reserve. fire() spends one round
  * from the magazine; an empty magazine clicks (RC.audio.click) and
  * fires nothing. R (RC.data.inputMap.keys.reload) starts a reload that
