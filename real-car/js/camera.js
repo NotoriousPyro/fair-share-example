@@ -139,7 +139,7 @@ RC.camera = (function () {
       VIEW_FOV,
       window.innerWidth / window.innerHeight,
       0.1,
-      700
+      1600   /* clear air: the hills show from across the map */
     );
     RC.core.onResize(function () {
       camera.aspect = window.innerWidth / window.innerHeight;
