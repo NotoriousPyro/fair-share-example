@@ -930,7 +930,8 @@ body.inside-home .hud > .shop-msg { top: 25%; }
   #trip-map { grid-row: 2; }
   #trip > header button { padding: 0 8px; }
 }
-#trip > header strong { min-width: 0; overflow-wrap: anywhere; }
+#trip > header { flex-wrap: wrap; justify-content: flex-end; }
+#trip > header strong { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
 #trip > header button { flex: none; }
 
 /* On foot the weapon selector sits beside the cash and ammo readout. */
