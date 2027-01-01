@@ -282,43 +282,72 @@ RC.app = (function () {
     vis.forEach(function (p) { p[0].visible = p[1]; });
   }
 
+  /* The start in parts, so the loading screen can say what it is doing. */
+  var initSteps = [
+    ['Starting the graphics', function () {
+      save = RC.save.load();
+      if (RC.core.init(document.body) === false) return false;
+      RC.emergencyLighting.init(RC.core.scene);
+      if (RC.dealership && typeof RC.dealership.init === 'function') RC.dealership.init();
+    }],
+    ['Building the roads and town', function () {
+      RC.world.init(RC.core.scene);
+    }],
+    ['Putting you on the road', function () {
+      RC.car.init(RC.core.scene);
+      if (RC.impactDebris) RC.impactDebris.init();
+      var pose = RC.world.startPose();
+      RC.car.reset(pose.pos, pose.heading);
+      if (RC.player && typeof RC.player.init === 'function') RC.player.init();
+      RC.camera.init();
+    }],
+    ['Adding traffic and police', function () {
+      RC.traffic.init(RC.core.scene);
+      RC.police.init(RC.core.scene);
+      if (RC.emergency && typeof RC.emergency.init === 'function') RC.emergency.init();
+      if (RC.fire && typeof RC.fire.init === 'function') RC.fire.init();
+    }],
+    ['Setting up missions and menus', function () {
+      RC.missions.init(RC.core.scene);
+      RC.armyBunker.init(RC.core.scene);
+      RC.hud.init();
+
+      RC.audio.setMuted(!!save.muted);
+      RC.hud.setMuted(!!save.muted);
+      RC.camera.setMode(save.cameraMode);
+
+      buildMenu();
+      buildPassed();
+      bindKeys();
+      RC.lanWorld.init();
+
+      /* The muzzle flash lamp joins before the first rendered frame, so no
+         runtime light-count change ever rebuilds shaders mid-session. */
+      if (RC.weapons && typeof RC.weapons.preloadLamp === 'function') {
+        RC.weapons.preloadLamp();
+      }
+      RC.core.start(update);
+      setState('menu');
+    }]
+  ];
+
   function init() {
-    save = RC.save.load();
-
-    if (RC.core.init(document.body) === false) return;
-    RC.emergencyLighting.init(RC.core.scene);
-    if (RC.dealership && typeof RC.dealership.init === 'function') RC.dealership.init();
-    RC.world.init(RC.core.scene);
-    RC.car.init(RC.core.scene);
-    if (RC.impactDebris) RC.impactDebris.init();
-    var pose = RC.world.startPose();
-    RC.car.reset(pose.pos, pose.heading);
-    if (RC.player && typeof RC.player.init === 'function') RC.player.init();
-    RC.camera.init();
-    RC.traffic.init(RC.core.scene);
-    RC.police.init(RC.core.scene);
-    if (RC.emergency && typeof RC.emergency.init === 'function') RC.emergency.init();
-    if (RC.fire && typeof RC.fire.init === 'function') RC.fire.init();
-    RC.missions.init(RC.core.scene);
-    RC.armyBunker.init(RC.core.scene);
-    RC.hud.init();
-
-    RC.audio.setMuted(!!save.muted);
-    RC.hud.setMuted(!!save.muted);
-    RC.camera.setMode(save.cameraMode);
-
-    buildMenu();
-    buildPassed();
-    bindKeys();
-    RC.lanWorld.init();
-
-    /* The muzzle flash lamp joins before the first rendered frame, so no
-       runtime light-count change ever rebuilds shaders mid-session. */
-    if (RC.weapons && typeof RC.weapons.preloadLamp === 'function') {
-      RC.weapons.preloadLamp();
+    for (var i = 0; i < initSteps.length; i++) {
+      if (initSteps[i][1]() === false) return;
     }
-    RC.core.start(update);
-    setState('menu');
+  }
+
+  function loaded(stage, done, total) {
+    if (RC.loading) RC.loading.progress(stage, done, total);
+  }
+
+  function shaderProgress() {
+    var all = shaderList.length * (RC.emergencyLighting.count + 1);
+    if (shaderQueue.length || lampCounts.length) {
+      loaded('shaders', lampCount * shaderList.length + shaderList.length - shaderQueue.length, all);
+    } else if (beside) {
+      loaded('link', asked, RC.core.renderer.info.programs.length);
+    }
   }
 
   function shadersBuilt() {
@@ -527,11 +556,13 @@ RC.app = (function () {
     RC.flight.reset();
     if (RC.roadRunoff) RC.roadRunoff.clear();
     if (RC.wetRoads) RC.wetRoads.clear();
+    if (RC.snowTracks) RC.snowTracks.clear();
     if (RC.vehicleRespawn) RC.vehicleRespawn.reset();
     if (RC.npcWounds) RC.npcWounds.reset();
     if (RC.models.outerSuburb) RC.models.outerSuburb.reset();
     RC.satnavUI.close();
     holdScene = false;
+    if (RC.loading) RC.loading.done();
     var pose = RC.world.startPose();
     RC.car.reset(pose.pos, pose.heading);
     if (RC.dealership && RC.dealership.clearStart) RC.dealership.clearStart();
@@ -632,6 +663,7 @@ RC.app = (function () {
     RC.lanWorld.update(dt);
     if (RC.precipitation) RC.precipitation.update(dt, state === 'play');
     if (RC.snowCover) RC.snowCover.update(dt);
+    if (RC.snowTracks) RC.snowTracks.update(dt);
     if (RC.roadRunoff) RC.roadRunoff.update(dt);
     if (RC.wetRoads) RC.wetRoads.update(dt);
     if (state === 'play' && RC.models.outerSuburb) RC.models.outerSuburb.flatten(RC.car.state);
@@ -640,6 +672,7 @@ RC.app = (function () {
     if (state === 'play') {
       RC.flight.ambient(dt);
       if (RC.vehicleRespawn) RC.vehicleRespawn.update(dt);
+      if (RC.hostSpawnVehicles) RC.hostSpawnVehicles.update(dt);
     } else {
       RC.flight.quiet();
       RC.airPursuit.quiet();
@@ -763,6 +796,7 @@ RC.app = (function () {
       menuAngle += dt * 0.06;
       if (!shadersBuilt()) {
         buildNextShader();
+        shaderProgress();
       } else if (waiting && !holdScene) {
         var start = waiting;
         waiting = null;
@@ -804,11 +838,19 @@ RC.app = (function () {
       /* The first drawings of the town and of the play view send all their
          shapes and pictures to the graphics card, about a second each.
          Do them before the town shows, not while it is already turning. */
-      if (holdScene && shadersBuilt() && carPaintDecoded() && drawSlice(cam) &&
-          (waiting || warmPlayViews())) {
-        if (!waiting) RC.core.renderer.render(RC.core.scene, cam);
-        menuEl.classList.remove('preparing');
-        holdScene = false;
+      if (holdScene && shadersBuilt()) {
+        if (!carPaintDecoded()) {
+          loaded('textures', 0, 1);
+        } else if (!drawSlice(cam)) {
+          loaded('draw', firstDraw.drawn(), firstDraw.drawn() + firstDraw.left());
+        } else if (!waiting && !warmPlayViews()) {
+          loaded('views', playParts ? 7 - playParts.length : 0, 7);
+        } else {
+          if (!waiting) RC.core.renderer.render(RC.core.scene, cam);
+          menuEl.classList.remove('preparing');
+          holdScene = false;
+          if (RC.loading) RC.loading.done();
+        }
       }
       return !holdScene;       /* false: the loop draws nothing this frame */
     } else if (state === 'dead') {
@@ -850,7 +892,9 @@ RC.app = (function () {
     }
   };
 
-  if (document.readyState === 'loading') {
+  if (RC.loading) {
+    RC.loading.game(initSteps);
+  } else if (document.readyState === 'loading') {
     window.addEventListener('DOMContentLoaded', init);
   } else {
     init();
