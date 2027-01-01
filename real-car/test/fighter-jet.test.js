@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 function load() {
-  const window = { RC: { car: { groundHeight: () => 0 } } };
+  const window = { matchMedia: () => ({ matches: true }), RC: { car: { groundHeight: () => 0 } } };
   vm.runInNewContext(fs.readFileSync(__dirname + '/../js/flight.js', 'utf8'), { window, RC: window.RC });
   return window.RC.flight;
 }
@@ -37,4 +37,12 @@ test('a fast jet is warned before it reaches the edge, and turned home over the 
   }
   assert.ok(was && !c.guided, 'it came home');
   assert.ok(far < 1180, 'over the ground all the way: ' + far);
+});
+
+test('off its stand the jet is told to turn onto the runway, not to keep straight', () => {
+  const flight = load(), c = jet(-99, 470, Math.PI);
+  Object.assign(c, { grounded: true, speed: 12, power: 1, homeYaw: Math.PI, home: { x: -99, z: 455 } });
+  assert.match(flight.hint(c), /Turn left onto the runway/);
+  c.yaw = Math.PI / 2;                                    /* lined up */
+  assert.match(flight.hint(c), /Keep straight/);
 });

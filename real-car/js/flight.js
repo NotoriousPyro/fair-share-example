@@ -592,6 +592,14 @@ RC.flight = (function () {
   /* a screen without a mouse has the pads, so name those */
   function byTouch() { return !window.matchMedia('(hover:hover) and (pointer:fine)').matches; }
 
+  /* still heading the way it was parked, nose to the runway: straight on
+     from here runs off the far side */
+  function acrossRunway(c) {
+    if (!c.home) return false;
+    var p = c.mesh.position;
+    return Math.cos(c.yaw - c.homeYaw) > 0.5 && Math.hypot(p.x - c.home.x, p.z - c.home.z) < 60;
+  }
+
   function hint(c) {
     var t = byTouch();
     if (c.kind === 'heli') {
@@ -608,10 +616,14 @@ RC.flight = (function () {
     }
     var w = wing(c);
     if (c.mesh.userData.jet && c.grounded && c.speed < 1) {
-      return t ? 'Power to go \u00b7 taxi with \u25c0 \u25b6 \u00b7 Up takes off' :
-        'W power \u00b7 S brake \u00b7 A D turn \u00b7 Space up \u00b7 Shift down \u00b7 Z cockpit \u00b7 E out';
+      return (acrossRunway(c) ? 'Turn left onto the runway first \u00b7 ' : '') + (t ?
+        'Power to go \u00b7 taxi with \u25c0 \u25b6 \u00b7 Up takes off' :
+        'W power \u00b7 S brake \u00b7 A D turn \u00b7 Space up \u00b7 Shift down \u00b7 Z cockpit \u00b7 E out');
     }
     if (c.grounded && c.speed < 1) return t ? 'Power to go \u00b7 taxi with \u25c0 and \u25b6' : 'W for power \u00b7 taxi with A and D \u00b7 E to step out';
+    if (c.grounded && c.speed < w.rotate - 3 && acrossRunway(c)) {
+      return 'Turn left onto the runway now (' + (t ? '\u25c0' : 'A') + '), or ' + (t ? 'Slow' : 'S') + ' to stop';
+    }
     if (c.grounded && c.speed < w.rotate - 3) return c.power > 0.9 ? 'Keep straight, gaining speed' :
       'Taxi south, turn left onto the runway, then full power';
     if (c.grounded) return t ? 'Hold Up to take off (or Slow to brake)' : 'Hold Space to take off (or S to cut power and brake)';
@@ -767,7 +779,7 @@ RC.flight = (function () {
 
   return {
     crafts: function () { return list; },
-    pose: pose, edge: edge, warning: warning, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
+    pose: pose, edge: edge, warning: warning, hint: hint, still: idle, wreck: wreck, stand: stand, watch: watch, look: look,
     kick: kick,
     active: function () { return !!flying; },
     update: update,
