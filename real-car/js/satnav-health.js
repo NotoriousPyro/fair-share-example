@@ -9,7 +9,8 @@ RC.satnavHealth = (function () {
   var value = FULL, quiet = QUIET, ring, arc, badge, placed = '', frame = 0;
 
   function hurt(amount) {
-    if (!(amount > 0) || value <= 0) return;
+    /* asked here, so that no blow of any kind takes from him */
+    if (!(amount > 0) || value <= 0 || (RC.cheats && RC.cheats.invincible)) return;
     value = Math.max(0, value - amount);
     quiet = 0;
     paint();
