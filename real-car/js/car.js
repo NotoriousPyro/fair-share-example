@@ -2602,6 +2602,15 @@ RC.car = (function () {
     RC.models.wheelDamage.repair(car);
   }
 
+  /* wall marks where near(position) says so (building-restoration.js) */
+  function sweepMarks(near) {
+    wallMarks = wallMarks.filter(function (mark) {
+      if (!near(mark.position)) return true;
+      if (mark.parent) mark.parent.remove(mark);
+      return false;
+    });
+  }
+
   function clearDamageVisuals() {
     var i;
     for (i = 0; i < dents.length; i++) if (dents[i].parent) dents[i].parent.remove(dents[i]);
@@ -3663,6 +3672,7 @@ RC.car = (function () {
     solidsNear: solidsNear,
     refreshSolids: function () { if (obstacles) buildObstacles(); },
     shoveStanding: shoveStanding,
+    sweepMarks: sweepMarks,
     blast: blast,
     addDynamicStatic: addDynamicStatic,
     removeDynamicStatic: removeDynamicStatic,

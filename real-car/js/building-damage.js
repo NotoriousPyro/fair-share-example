@@ -32,13 +32,17 @@
  * RC.buildingDamage.footprint(obj) null while whole, else what still stands
  *   and the large rubble, as [{ x, z, hx, hz }] in the building's own frame
  * RC.buildingDamage.clear() puts everything back.
+ * RC.buildingDamage.restore(building) puts that one back; false if whole.
+ * RC.buildingDamage.revision(building) changes with every ruin and repair.
+ * RC.buildingDamage.busy(building)   is something of it still coming down?
  * RC.buildingDamage.version()      changes whenever a footprint does
  * RC.buildingDamage.surface(x, z)  the height of what one can stand on there
  *   among a ruin's settled roof and floors, or null
  * On window: 'rc:structure-damaged' { body, level, x0, x1, z0, z1 } as a
  *   length of outer wall gives, 'rc:structure-removed' { body, level, bays }
  *   as these bays come down from that storey up (all in the building's own
- *   frame), and 'rc:structure-restored' after clear(). */
+ *   frame), and 'rc:structure-restored' after clear() ({}) and after
+ *   restore() ({ body, revision }). */
 window.RC = window.RC || {};
 RC.buildingDamage = (function () {
   'use strict';
@@ -182,7 +186,14 @@ RC.buildingDamage = (function () {
 
   /* A blow on the porch, short of the wall: the railing, or the brick of
      the pier it stands between. */
+  function hurt(body) {
+    if (!RC.buildingRestoration) return;
+    damaged.add(body);
+    RC.buildingRestoration.touch(body);
+  }
+
   function porch(home, contact, speed, mass) {
+    if (speed >= PATCH_SPEED) hurt(home);
     straight(home, function () { porchBlow(home, contact, speed, mass); });
   }
 
@@ -443,6 +454,7 @@ RC.buildingDamage = (function () {
      and velocity: the hole in the house's frame, the car's in the world. */
   function breach(body, rect, contact, velocity) {
     var speed = Math.hypot(velocity.x, velocity.z);
+    hurt(body);
     pictured(body);
     var glass = strikeWindows(body, contact, speed);
     strikeRailings(body, contact, speed);
@@ -467,6 +479,7 @@ RC.buildingDamage = (function () {
   var falling = [];
   var changes = 0;              /* counts collapses and repairs */
   var ruins = [];               /* frames with something down */
+  var damaged = new Set();      /* buildings harmed and not yet restored */
   var CLIMB = 0.65;             /* m: what stands higher is not walked on */
   var CELL = 0.2;               /* m, fineness of the ground over a ruin */
   var rubbleMaterial = null;
@@ -1069,6 +1082,7 @@ RC.buildingDamage = (function () {
   // collapsed bays. Limit each cut to the material around the actual strike.
   function rotor(obj, point, normal, energy) {
     var body = buildingOf(obj);
+    hurt(body);
     var radius = Math.min(1.45, 0.12 + Math.sqrt(energy / 250000));
     var f = frameOf(body);
     var at = body.worldToLocal(point.clone());
@@ -1157,6 +1171,7 @@ RC.buildingDamage = (function () {
       });
       if (!near.length) return;
       count++;
+      hurt(body);
       straight(body, function () {
         /* the porch posts first: they stand out in front of the walls */
         if (RC.structuralParts && joules > SHRUG && !fallen(body) &&
@@ -2173,6 +2188,7 @@ RC.buildingDamage = (function () {
   }
 
   function land(p) {
+    hurt(p.f.body);
     p.bays.forEach(function (b) {
       if (!p.level) b.settled = true;
       var area = (b.x1 - b.x0) * (b.z1 - b.z0);
@@ -2230,6 +2246,7 @@ RC.buildingDamage = (function () {
   }
 
   function update(dt) {
+    if (RC.buildingRestoration) RC.buildingRestoration.update(dt);
     warmUp();
     thin();
     var until = performance.now() + SLICE;
@@ -2300,29 +2317,31 @@ RC.buildingDamage = (function () {
     }
   }
 
+  function unmake(f) {
+    unwarp(f);
+    Array.from(f.kept.keys()).forEach(function (mesh) { drop(f, mesh); });
+    if (f.cutting) scrap(f.cutting.group);
+    f.pieces.forEach(scrap);
+    f.saved.forEach(function (s) {
+      s.mesh.geometry.dispose();
+      if (s.bare !== s.mesh.geometry) s.bare.dispose();
+      s.mesh.geometry = s.was;
+    });
+    if (f.ruin) remove(f.ruin);
+    if (f.rafters) remove(f.rafters);
+    if (f.rooms) remove(f.rooms);
+    if (f.real) scrap(f.real);
+    if (f.wave) f.wave.return();
+    if (f.hurt) f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
+  }
+
   function rebuild() {
     falling.forEach(function (p) {
       p.slabs.forEach(function (s) { scrap(s.g); });
       scrap(p.walls);
     });
     falling = [];
-    frames.forEach(function (f) {
-      unwarp(f);
-      Array.from(f.kept.keys()).forEach(function (mesh) { drop(f, mesh); });
-      if (f.cutting) scrap(f.cutting.group);
-      f.pieces.forEach(scrap);
-      f.saved.forEach(function (s) {
-        s.mesh.geometry.dispose();
-        if (s.bare !== s.mesh.geometry) s.bare.dispose();
-        s.mesh.geometry = s.was;
-      });
-      if (f.ruin) remove(f.ruin);
-      if (f.rafters) remove(f.rafters);
-      if (f.rooms) remove(f.rooms);
-      if (f.real) scrap(f.real);
-      if (f.wave) f.wave.return();
-      if (f.hurt) f.body.userData.damageStamp = (f.body.userData.damageStamp || 0) + 1;
-    });
+    frames.forEach(unmake);
     RC.models.interiorDamage.clear();
     frames.clear();
     ruins = [];
@@ -2336,11 +2355,12 @@ RC.buildingDamage = (function () {
     straight(home, function () {
       cost = RC.structuralParts.strike(home, i, joules, { x: -contact.nx, z: -contact.nz });
     });
-    if (cost) changes++;
+    if (cost) { changes++; hurt(home); }
     return cost;
   }
 
   function hit(obj, contact, speed, wallSpot, painted, mass) {
+    if (speed >= 1) hurt(buildingOf(obj));
     straight(buildingOf(obj), function () { blow(obj, contact, speed, wallSpot, painted, mass); });
   }
 
@@ -2462,7 +2482,55 @@ RC.buildingDamage = (function () {
     }
     rails = [];
     panes = [];
+    damaged.clear();
+    if (RC.buildingRestoration) RC.buildingRestoration.clear();
     tell('rc:structure-restored', {});
+  }
+
+  function revision(body) { return body.userData.damageStamp || 0; }
+
+  function busy(body) {
+    var f = frames.get(body);
+    return !!f && (f.wait > 0 || f.creak > 0 || !!f.wave || falling.some(function (p) { return p.f === f; }));
+  }
+
+  /* One building as built. What was looted or taken stays so. */
+  function restore(body) {
+    if (!damaged.delete(body)) return false;
+    falling = falling.filter(function (p) {
+      if (p.f.body !== body) return true;
+      p.slabs.forEach(function (s) { scrap(s.g); });
+      scrap(p.walls);
+      return false;
+    });
+    var f = frames.get(body);
+    if (f) {
+      unmake(f);
+      frames.delete(body);
+      ruins = ruins.filter(function (r) { return r !== f; });
+    }
+    RC.models.interiorDamage.clear(body);
+    if (RC.structuralParts) RC.structuralParts.clear(body);
+    RC.models.fracturedWall.restore(body);
+    if (RC.vehicleBreach) RC.vehicleBreach.clear(body);
+    if (RC.furnitureImpact) RC.furnitureImpact.restore(body);
+    panes = panes.filter(function (p) {
+      if (p.body !== body) return true;
+      p.mesh.userData.dispose();
+      if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
+      return false;
+    });
+    /* newest first, as taken */
+    for (var i = rails.length - 1; i >= 0; i--) {
+      if (rails[i].home !== body) continue;
+      rails[i].mesh.geometry.dispose();
+      rails[i].mesh.geometry = rails[i].was;
+      rails.splice(i, 1);
+    }
+    body.userData.damageStamp = revision(body) + 1;
+    changes++;
+    tell('rc:structure-restored', { body: body, revision: revision(body) });
+    return true;
   }
 
   /* for models/interior-damage.js: cut without the sag, then bend again */
@@ -2472,7 +2540,7 @@ RC.buildingDamage = (function () {
     return rec && mesh.geometry === rec.geo ? rec.base : mesh.geometry;
   }
 
-  return { carve: carve, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
+  return { carve: carve, restore: restore, revision: revision, busy: busy, bodyOf: buildingOf, straight: straight, indoors: indoorsOf, unbent: unbent, rotor: rotor, prepare: prepare, wallChanged: wallChanged, covers: covers, hit: hit, blast: blast, porch: porch, post: post, fold: fold, railingGone: railingGone, clear: clear,
     update: update, ceilingAt: ceilingAt, sightAt: sightAt, fallen: fallen, furnished: furnished, fallenAt: bayDown, footprint: footprint,
     openings: openings, follow: follow, holed: holed, timber: isTimber, breach: breach,
     refresh: refresh, snapshot: snapshot, surface: surface, version: function () { return changes; } };
