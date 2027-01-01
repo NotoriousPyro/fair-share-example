@@ -234,9 +234,6 @@ RC.buildingDamage = (function () {
       for (var i = -5; i <= 5; i++) if (i) add(i * 2.7, 2.43, 5.93, 0, 1, 2.6, 4.45, true);
     } else if (obj.name === 'shop') {
       add(-6.2, 2.1, -2.4, -1, 0, 5, 2.2);
-    } else if (obj.name === 'blueHouse') {
-      add(-4, 2.3, -6.2, 0, -1, 1.6, 1.4);
-      add(4, 2.3, -6.2, 0, -1, 1.6, 1.4);
     }
     /* a crash finds the painted windows of house and shop fronts by ray */
     if (/^(blueHouse|station|clinic|hospital|airport-terminal|airportHangar|control-tower)$/.test(obj.name)) {
