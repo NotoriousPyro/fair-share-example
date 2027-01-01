@@ -278,6 +278,16 @@
     return c;
   }
 
+  /* Pictures that come out the same are painted once and sent to the
+     graphics card once: a town full of houses repeats them. A clone keeps
+     the shared picture and may tile it its own way. */
+  var painted = new Map();
+  function shared(key, make) {
+    var t = painted.get(key);
+    if (t === undefined) painted.set(key, t = make());
+    return t && t.clone();
+  }
+
   function texFrom(canvas) {
     var t = new THREE.CanvasTexture(canvas);
     if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
@@ -299,6 +309,7 @@
        carries a sky band across its top and a wider bright frame, so
        windows still read as glass when the texture minifies at distance
        instead of collapsing into one dark grid tone. */
+    var t = shared('facade ' + JSON.stringify([wallCss, glass, frame, opts.finish, opts.trim]), function () {
     var cv = makeCanvas(128, 128, function (g, w, h) {
       var cell = 64;
       for (var cy = 0; cy < 2; cy++) {
@@ -374,8 +385,10 @@
         }
       }
     });
-    if (!cv) return mat(wallCss, 0.8);
-    var t = texFrom(cv);
+    return cv && texFrom(cv);
+    });
+    if (!t) return mat(wallCss, 0.8);
+    t.needsUpdate = true;
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
     /* half a pattern is one whole window, so the count per wall stays */
@@ -1890,6 +1903,7 @@
      the grime that splashes up from the doorstep. */
   function weathered(css, rough) {
     var m = mat(css, rough);
+    var picture = shared('weathered', function () {
     var cv = makeCanvas(128, 256, function (g, w, h) {
       var seed = 11;
       function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
@@ -1909,7 +1923,9 @@
         g.fillRect(rnd() * w, h - rnd() * rnd() * h * 0.45, 1 + rnd() * 2.5, 1 + rnd() * 1.5);
       }
     });
-    if (cv) m.map = texFrom(cv);
+    return cv && texFrom(cv);
+    });
+    if (picture) { picture.needsUpdate = true; m.map = picture; }
     return m;
   }
 
@@ -1999,7 +2015,8 @@
   function home(kind, paintIndex) {
     var plan = HOMES[kind] || HOMES.cottage;
     var paint = plan.paints[(paintIndex || 0) % plan.paints.length];
-    var maps = homeMaps(plan, paint);
+    /* one set for all the houses of this kind and paint */
+    var maps = paint.maps || (paint.maps = homeMaps(plan, paint));
     var lod = buildingLOD('home', function (band) {
       return homeLevel(HOMES[kind] ? kind : 'cottage', plan, paint, maps, band);
     });
