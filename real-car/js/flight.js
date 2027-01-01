@@ -620,7 +620,9 @@ RC.flight = (function () {
       /* narrowest phones: slimmer buttons, so Up and Down clear the others */
       '@media (max-width:359px) { .fly-pad button { min-width:48px; padding:0 6px; font-size:14px }' +
       ' .fly-pad + .fly-pad { right:106px !important } }' +
-      '@media (max-width:760px) { #fly-read { bottom:128px; max-width:92vw; width:max-content } }';
+      /* only where the touch pads stand under it */
+      '@media (max-width:760px) { #fly-read { max-width:92vw; width:max-content } }' +
+      '@media (max-width:760px) and (hover:none), (max-width:760px) and (pointer:coarse) { #fly-read { bottom:128px } }';
     document.head.appendChild(style);
     function el(tag, id, parent, text) {
       var e = document.createElement(tag);
