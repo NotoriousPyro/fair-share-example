@@ -197,6 +197,8 @@ RC.player = (function () {
   /* Ground height under a point, reusing the car's kerb query
      (RC.car.groundHeight) instead of duplicating the raycast. */
   function groundAt(x, z) {
+    var ward = RC.hospitalFloors ? RC.hospitalFloors.floorAt(x, z) : null;
+    if (ward !== null) return ward;
     /* floors, porches and doorsteps of the homes */
     var floor = RC.homes ? RC.homes.floorAt(x, z) : null;
     if (floor !== null) return floor;
@@ -341,7 +343,7 @@ RC.player = (function () {
   /* Work in the vehicle's frame. Remove just the overlap with the
      nearest face or corner, leaving the step along the door intact. */
   function slidePastCars(from, pos) {
-    if (RC.homes && RC.homes.active) return;
+    if (RC.homes && RC.homes.active || RC.hospitalFloors && RC.hospitalFloors.active) return;
     var hit = false;
     function slide(x, z, c, s, hx, hz, car) {
       if (fall) return;
@@ -408,6 +410,8 @@ RC.player = (function () {
   /* One step from `from` to `pos` that ends at walls and slides along
      them; changes pos. The four homes keep their own walls and doors. */
   function stopAtWalls(from, pos) {
+    /* the hospital's stairs and upper floors, for him alone */
+    if (pos === state.pos && RC.hospitalFloors && RC.hospitalFloors.move(from, pos)) return;
     if (RC.homes) RC.homes.move(from, pos);
     if (RC.homes && RC.homes.active) return;
     var length = Math.hypot(pos.x - from.x, pos.z - from.z);
@@ -864,6 +868,8 @@ RC.player = (function () {
     if (state.mode === 'bail') return null;
     if (state.mode === 'tank') return { text: 'Exit', run: RC.tankDrive.leave };
     if (fall || !state.pos || (RC.flight && RC.flight.active())) return null;
+    /* upstairs the ambulance below is out of reach */
+    if (RC.hospitalFloors && RC.hospitalFloors.upstairs) return null;
     var bunker = RC.armyBunker.action(state.pos);
     if (bunker) return bunker;
     if (RC.homes) {
@@ -2049,6 +2055,7 @@ RC.player = (function () {
   }
 
   function reset() {
+    if (RC.hospitalFloors) RC.hospitalFloors.reset();
     clearCrouch();
     surrender = null;
     releaseGrip();
@@ -2277,6 +2284,7 @@ RC.player = (function () {
     var injuryYaw = state.heading;
     var injury = RC.models.playerInjury.update(dt, injuryYaw);
     if (RC.hospital) RC.hospital.update(scene, state, dt);
+    if (RC.hospitalFloors) RC.hospitalFloors.update(scene, state, dt);
     restock(dt);
 
     if (bail) {
@@ -2453,6 +2461,12 @@ RC.player = (function () {
       target = clamp(target, -stairSpeed, stairSpeed);
       state.running = false;
     }
+    /* and no running on the hospital's stairs */
+    if (RC.hospitalFloors && RC.hospitalFloors.stairs) {
+      target = clamp(target, -BACK_SPEED, WALK_SPEED);
+      state.speed = clamp(state.speed, -BACK_SPEED, WALK_SPEED);
+      state.running = false;
+    }
     /* he takes it slowly getting on and off a bed, and walking on one */
     if (!stair && RC.homes && RC.homes.active && target) {
       var on = groundAt(state.pos.x, state.pos.z), reach = 0.35 * (target < 0 ? -1 : 1);
@@ -2531,7 +2545,8 @@ RC.player = (function () {
       }
     }
     stopAtWalls({ x: fromX, z: fromZ }, state.pos);
-    if (RC.pedestrians && !(RC.homes && RC.homes.active)) {
+    if (RC.pedestrians && !(RC.homes && RC.homes.active) &&
+        !(RC.hospitalFloors && RC.hospitalFloors.active)) {
       RC.pedestrians.meetPlayer({ x: fromX, z: fromZ }, state.pos, dt);
     }
     slidePastCars({ x: fromX, z: fromZ }, state.pos);
@@ -2591,7 +2606,7 @@ RC.player = (function () {
     if (rig && injury && !(climb && climb.active)) injury.pose(rig);
     if (rig) poseSurrender(dt);
     if (RC.camera && typeof RC.camera.update === 'function') {
-      var up = RC.homes ? RC.homes.height() : 0;
+      var up = RC.hospitalFloors && RC.hospitalFloors.height || (RC.homes ? RC.homes.height() : 0);
       RC.camera.update(dt, {
         pos: up ? new THREE.Vector3(state.pos.x, state.pos.y + up, state.pos.z) : state.pos,
         heading: faceYaw !== null ? faceYaw : state.heading,

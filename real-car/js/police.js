@@ -376,6 +376,7 @@ RC.police = (function () {
   function catchable() {
     if (!friend() && RC.homes && RC.homes.active) return false;   /* nobody follows him indoors */
     if (RC.armyBunker.inside(playerPos())) return false;
+    if (RC.hospitalFloors && RC.hospitalFloors.upstairs) return false;
     if (!friend() && RC.player.state.mode === 'tank') return false;   /* nobody drags him out of it */
     if (!friend() && RC.tankEntry && RC.tankEntry.active) return false;   /* nor off its turret */
     return onFoot() || playerSpeed() * 3.6 <= CATCH_KMH;

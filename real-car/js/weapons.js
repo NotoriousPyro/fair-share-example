@@ -430,6 +430,7 @@ RC.weapons = (function () {
       add(o.obj);
     });
     if (RC.homes.active) add(RC.homes.active.inside);
+    if (RC.hospitalFloors && RC.hospitalFloors.group) add(RC.hospitalFloors.group);
     add(RC.car.mesh);
     if (RC.player.state.car) add(RC.player.state.car.mesh);
     RC.player.props.forEach(vehicle);

@@ -325,7 +325,8 @@ RC.camera = (function () {
   /* the hospital lobby and the army bunker: a low ceiling, walls close by */
   function inReception() {
     var pos = onFoot() && RC.player.state.pos;
-    return !!pos && ((RC.hospital && RC.hospital.inLobby(pos)) || RC.armyBunker.inside(pos));
+    return !!pos && ((RC.hospital && RC.hospital.inLobby(pos)) || RC.armyBunker.inside(pos) ||
+      !!(RC.hospitalFloors && RC.hospitalFloors.active));
   }
   /* In a room: close behind him, and higher the closer a wall pushes the
      camera, so that it looks over his head instead of into it. */
@@ -1424,6 +1425,7 @@ RC.camera = (function () {
       }
     }
     if (mode !== 'cockpit' && !aiming && aimBlend === 0) underFloor(carState, dt);
+    if (onFoot() && RC.hospitalFloors && RC.hospitalFloors.active) wardView(carState);
     fitView();
     camera.lookAt(look);
     if (jolt > 0.01) {
@@ -1464,6 +1466,19 @@ RC.camera = (function () {
     /* down at once, so no frame shows the floor; back up gently */
     lowered = drop >= lowered ? drop : lowered + (drop - lowered) * (1 - Math.exp(-4 * dt));
     camera.position.y -= lowered;
+  }
+
+  /* Behind the hospital's reception the eye stays close, on his side of
+     walls, treads and ceilings. */
+  function wardView(carState) {
+    var head = carState.pos.clone();
+    head.y += 1.55;
+    if (!aiming && aimBlend === 0) {
+      var back = camera.position.clone().sub(look).normalize();
+      camera.position.copy(head).addScaledVector(back, 3);
+      look.copy(head).addScaledVector(back, -1.5);
+    }
+    RC.hospitalFloors.view(head, camera.position);
   }
 
   /* never through a floor: in the stair well on a flight, and under the
