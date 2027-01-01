@@ -37,3 +37,13 @@ test('a friend off the map points the way from the rim, also with the map turned
   const two = layout([friend(2, 900, 0), friend(3, 900, 0)], map(0));
   assert.ok(apart(two[0], two[1]) >= 13.5);
 });
+
+test('a crowd of 31, here or far off, is marked without covering each other', () => {
+  for (const x of [0, 900]) {
+    const marks = layout(Array.from({ length: 31 }, (_, i) => friend(i + 2, x, 0)), map(0));
+    marks.forEach((m, i) => {
+      assert.ok(m.x > 0 && m.x < 160 && m.y > 0 && m.y < 160, JSON.stringify(m));
+      marks.slice(i + 1).forEach(o => assert.ok(apart(m, o) >= 12, x + ': ' + m.id + ' on ' + o.id));
+    });
+  }
+});

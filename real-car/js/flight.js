@@ -575,6 +575,7 @@ RC.flight = (function () {
   /* back on its stand, whole */
   function stand(c) {
     unwreck(c);
+    if (RC.panelDeformation) RC.panelDeformation.repair(c.mesh);
     silence(c);
     park(c);
   }

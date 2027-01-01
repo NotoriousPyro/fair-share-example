@@ -47,7 +47,7 @@ RC.gardenBoundaries = (function () {
   }
 
   function layout(parcels, data) {
-    var homes = parcels.filter(function (p) { return p.built && p.kind !== 'shop'; });
+    var homes = parcels.filter(function (p) { return p.built && p.kind !== 'shop' && p.kind !== 'frontage'; });
     var keep = [], runs = [], pieces = [], gates = [];
     parcels.forEach(function (p) {
       keep.push(worldRect(p, p.footprint));

@@ -38,7 +38,14 @@ function create(seed, events, log = () => {}, capacity = CAPACITY) {
     broadcast('names', all);
   }
 
-  function admit(link) {
+  /* the same browser again, before its lost connection was given up: that one
+     goes now, so he is not in the city twice */
+  function replace(key) {
+    if (!key) return;
+    players.forEach(p => { if (p.key === key) p.link.close(); });
+  }
+
+  function admit(link, key) {
     let id = 2;
     while (players.has(id)) id++;
     if (players.size >= capacity) {
@@ -46,7 +53,7 @@ function create(seed, events, log = () => {}, capacity = CAPACITY) {
       link.close();
       return null;
     }
-    const player = { id, g: ++joinings, link, name: null };
+    const player = { id, g: ++joinings, link, key, name: null };
     link.send(JSON.stringify({ t: 'welcome', id, seed, g: player.g, dedicated: true, capacity }));
     players.forEach(other => {
       other.link.send(JSON.stringify({ t: 'join', id, g: player.g }));
@@ -70,7 +77,9 @@ function create(seed, events, log = () => {}, capacity = CAPACITY) {
         if (m.t !== 'hello') return link.close();
         waiting.delete(link);
         clearTimeout(late);
-        player = admit(link);
+        const key = typeof m.k === 'string' && m.k.length >= 16 && m.k.length <= 64 ? m.k : '';
+        replace(key);
+        player = admit(link, key);
         if (!player) return;
         settle(player, m.d);
         log((player.name || 'Player ' + player.id) + ' joined (' + players.size + ' of ' + capacity + ')');
