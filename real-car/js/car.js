@@ -926,6 +926,11 @@ RC.car = (function () {
           minY: b.minY, maxY: b.maxY, aircraft: mesh, key: b });
       });
     });
+    /* fallen slabs too high to drive over, wherever they came down */
+    if (RC.structuralDebris) RC.structuralDebris.near(x0, z0, reach).forEach(function (q) {
+      add({ x: (q.x0 + q.x1) / 2, z: (q.z0 + q.z1) / 2, cos: 1, sin: 0,
+        hx: (q.x1 - q.x0) / 2, hz: (q.z1 - q.z0) / 2, key: q });
+    });
     if (signalPosts) {
       var at = signalPosts.instanceMatrix.array;
       for (var i = 0; i < signalPosts.count; i++) {

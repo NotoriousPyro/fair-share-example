@@ -323,6 +323,13 @@ RC.player = (function () {
             Math.min(l.az, l.bz) < z + 1 && Math.max(l.az, l.bz) > z - 1) near.push(l);
       });
     });
+    /* and round the fallen slabs too high to climb: each side faces out */
+    if (RC.structuralDebris) RC.structuralDebris.near(x, z, 1).forEach(function (q) {
+      near.push({ ax: q.x0, az: q.z0, bx: q.x1, bz: q.z0, nx: 0, nz: -1 },
+        { ax: q.x1, az: q.z1, bx: q.x0, bz: q.z1, nx: 0, nz: 1 },
+        { ax: q.x0, az: q.z1, bx: q.x0, bz: q.z0, nx: -1, nz: 0 },
+        { ax: q.x1, az: q.z0, bx: q.x1, bz: q.z1, nx: 1, nz: 0 });
+    });
     return near;
   }
 
