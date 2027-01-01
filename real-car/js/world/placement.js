@@ -417,7 +417,6 @@ RC.worldParts.placement = function (W) {
       mesh.receiveShadow = first.receiveShadow;
       (geo.userData.parkedRanges || []).forEach(function (range) {
         parkedBatchParts.push({ car: range.car, own: range.own, mesh: mesh,
-          indexAttr: geo.index,
           start: range.start, count: range.count, indices: range.indices,
           inWorld: true });
       });
@@ -436,9 +435,7 @@ RC.worldParts.placement = function (W) {
       var part = parkedBatchParts[i];
       var inWorld = part.car.parent === W.root;
       if (inWorld === part.inWorld) continue;
-      var index = part.indexAttr;
-      /* the browser can lose geometry.index; put it back so the swap shows */
-      if (part.mesh.geometry.index !== index) part.mesh.geometry.index = index;
+      var index = part.mesh.geometry.index;
       if (inWorld) index.array.set(part.indices, part.start);
       else index.array.fill(0, part.start, part.start + part.count);
       index.needsUpdate = true;

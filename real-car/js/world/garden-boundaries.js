@@ -290,11 +290,12 @@ RC.gardenBoundaries = (function () {
     chunks = []; states = []; leaves = []; falling = []; broken = [];
     made.pieces.forEach(function (p, i) {
       var key = Math.floor(p.x / 100) + ':' + Math.floor(p.z / 100) + ':' + SURFACE[p.style];
-      var c = by[key] || (by[key] = { out: buffers(), surface: SURFACE[p.style],
+      var c = by[key] || (by[key] = { out: buffers(), surface: SURFACE[p.style], parts: 0,
         x: Math.floor(p.x / 100) * 100 + 50, z: Math.floor(p.z / 100) * 100 + 50 });
       var from = c.out.index.length;
       shape(c.out, p.style, p.x, p.z, p.dx, p.dz, p.length);
-      var s = { i: i, piece: p, chunk: c, from: from, to: c.out.index.length, down: false, age: 0 };
+      var s = { i: i, piece: p, chunk: c, from: from, to: c.out.index.length, down: false, age: 0,
+        part: c.parts++ };
       states.push(s);
       var t = STYLES[p.style].t;
       holder.userData.solids.push({ x: p.x, z: p.z,
@@ -311,11 +312,13 @@ RC.gardenBoundaries = (function () {
     });
     Object.keys(by).forEach(function (key) {
       var c = by[key];
-      c.index = c.out.index.slice();
       c.mesh = new THREE.Mesh(geometry(c.out), mats[c.surface]);
-      /* keep the index attribute itself: the browser can lose geometry.index,
-         and the piece must still leave a visible gap in the batch */
-      c.indexAttr = c.mesh.geometry.index;
+      /* a group for each piece: over sloping land RC.roadMesh.drape swaps
+         the geometry for one without an index, and the groups then say
+         where each piece's corners went */
+      states.forEach(function (s) {
+        if (s.chunk === c) c.mesh.geometry.addGroup(s.from, s.to - s.from, 0);
+      });
       c.mesh.name = 'garden-run';
       c.mesh.userData.softCover = !!SOFT[c.surface];
       c.mesh.castShadow = c.mesh.receiveShadow = !(RC.core && RC.core.weak);
@@ -346,20 +349,28 @@ RC.gardenBoundaries = (function () {
     root.add(holder);
   }
 
+  /* the piece's triangles in its run shrink to nothing */
+  function gap(s) {
+    var g = s.chunk.mesh.geometry, part = g.groups[s.part];
+    var attribute = g.index || g.attributes.position, size = attribute.itemSize;
+    var from = part.start * size, to = from + part.count * size;
+    s.filled = { attribute: attribute, from: from, was: attribute.array.slice(from, to) };
+    attribute.array.fill(0, from, to);
+    attribute.needsUpdate = true;
+  }
+
   function breakPiece(s, wayX, wayZ) {
-    var c = s.chunk, p = s.piece, index = c.indexAttr;
+    var c = s.chunk, p = s.piece;
     s.down = true;
     s.age = 0;
     s.side = p.dx * wayZ - p.dz * wayX < 0 ? -1 : 1;
-    /* the browser can lose geometry.index; put it back so the gap shows */
-    if (c.mesh.geometry.index !== index) c.mesh.geometry.index = index;
-    index.array.fill(0, s.from, s.to);
-    index.needsUpdate = true;
+    gap(s);
     /* the same piece on its own, tipping over at its foot */
     var out = buffers();
     shape(out, p.style, 0, 0, p.dx, p.dz, p.length);
     var fallen = new THREE.Mesh(geometry(out), surfaces()[c.surface]);
-    fallen.position.set(p.x, 0, p.z);
+    var land = RC.roadProfile;
+    fallen.position.set(p.x, land && land.ready ? land.groundAt(p.x, p.z) : 0, p.z);
     fallen.userData.softCover = !!SOFT[c.surface];
     holder.add(fallen);
     s.fallen = fallen;
@@ -372,10 +383,8 @@ RC.gardenBoundaries = (function () {
   }
 
   function mend(s) {
-    var index = s.chunk.indexAttr;
-    if (s.chunk.mesh.geometry.index !== index) s.chunk.mesh.geometry.index = index;
-    for (var i = s.from; i < s.to; i++) index.array[i] = s.chunk.index[i];
-    index.needsUpdate = true;
+    s.filled.attribute.array.set(s.filled.was, s.filled.from);
+    s.filled.attribute.needsUpdate = true;
     holder.remove(s.fallen);
     s.fallen.geometry.dispose();
     s.down = false;
