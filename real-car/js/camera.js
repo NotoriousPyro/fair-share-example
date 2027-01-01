@@ -1484,7 +1484,9 @@ RC.camera = (function () {
     return { yaw: lookYaw, pitch: lookPitch, dragging: dragging, mode: mode,
       manual: dragging || performance.now() - lookedAt < 80,
       aiming: aiming, worldYaw: aiming ? aimYaw : camAngle,
-      moveYaw: footYaw === null ? camAngle : footYaw };
+      moveYaw: footYaw === null ? camAngle : footYaw,
+      /* how far the view stands aside from that, clear of posts and cupboards */
+      swing: onFoot() ? doorSwing : 0 };
   }
 
   var api = {
