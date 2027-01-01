@@ -72,7 +72,8 @@ test('a name record survives the way over the network', () => {
 test('the packaged program holds the whole game in one script that parses', () => {
   const files = Object.keys(pack.assets());
   assert.ok(files.includes('index.html') && files.includes('js/lan/local-lobby.js'));
-  assert.ok(files.every(name => /^(index\.html$|css\/|js\/)/.test(name)));
+  assert.ok(files.every(name => /^(index\.html$|css\/|js\/|assets\/)/.test(name)));
+  assert.ok(files.includes('assets/audio/engines/stock/loops.js'));
   new vm.Script(pack.bundle());
 });
 
