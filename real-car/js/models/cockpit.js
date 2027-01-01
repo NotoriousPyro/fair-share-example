@@ -826,21 +826,24 @@ RC.models.cockpit = (function () {
     side.position.x = DRIVER_X;
     g.add(side);
 
-    var fabric = lambert(0x26282e);
-    var bolster = lambert(0x1e2025);
+    var leather = upholstery(0x4a4e57, 2, false);
+    var bolster = upholstery(0x3c4049, 1, true);
 
-    side.add(box(0.5, 0.11, 0.5, fabric, 0, 0.465, 0.18));
-    side.add(box(0.06, 0.13, 0.48, bolster, -0.235, 0.48, 0.18));
-    side.add(box(0.06, 0.13, 0.48, bolster, 0.235, 0.48, 0.18));
+    side.add(rounded(0.5, 0.11, 0.5, 0.05, leather, 0, 0.465, 0.18));
+    side.add(rounded(0.09, 0.13, 0.48, 0.045, bolster, -0.225, 0.485, 0.18));
+    side.add(rounded(0.09, 0.13, 0.48, 0.045, bolster, 0.225, 0.485, 0.18));
 
     var back = new THREE.Group();
     back.position.set(0, 0.5, 0.43);
     back.rotation.x = 0.16;
     side.add(back);
-    back.add(box(0.5, 0.6, 0.1, fabric, 0, 0.3, 0.02));
-    back.add(box(0.06, 0.58, 0.11, bolster, -0.235, 0.3, 0.02));
-    back.add(box(0.06, 0.58, 0.11, bolster, 0.235, 0.3, 0.02));
-    back.add(box(0.26, 0.16, 0.09, fabric, 0, 0.7, 0.03));
+    back.add(rounded(0.46, 0.6, 0.1, 0.05, leather, 0, 0.3, 0.02));
+    back.add(rounded(0.1, 0.56, 0.13, 0.05, bolster, -0.215, 0.29, 0.015));
+    back.add(rounded(0.1, 0.56, 0.13, 0.05, bolster, 0.215, 0.29, 0.015));
+    var post = lambert(0x9aa0a8);
+    back.add(box(0.012, 0.08, 0.012, post, -0.06, 0.62, 0.03));
+    back.add(box(0.012, 0.08, 0.012, post, 0.06, 0.62, 0.03));
+    back.add(rounded(0.24, 0.14, 0.09, 0.043, leather, 0, 0.71, 0.03));
 
     var railMat = lambert(0x3a3d44);
     side.add(box(0.04, 0.04, 0.55, railMat, -0.18, 0.06, 0.18));
