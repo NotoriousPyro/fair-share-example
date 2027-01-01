@@ -512,6 +512,7 @@ RC.app = (function () {
 
   function startRound() {
     if (RC.impactDebris) RC.impactDebris.clear();
+    if (RC.woundPoses) RC.woundPoses.reset();
     if (RC.melee) RC.melee.reset();
     RC.satnavHealth.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
@@ -674,6 +675,7 @@ RC.app = (function () {
       /* dealership before the car: its display cars join the world group
          now, so car.js collects them as solid obstacles on this first
          update (the static list is built lazily, once) */
+      if (RC.woundPoses) RC.woundPoses.restore();
       if (RC.dealership && typeof RC.dealership.update === 'function') RC.dealership.update(dt);
       /* The horn bypasses the neutral input above and polls raw keys.
          Release it on exit and discard presses while walking. */
@@ -730,6 +732,7 @@ RC.app = (function () {
       RC.satnavGuidance.update();
       RC.hud.update(RC.tankDrive.dials(RC.lanAircraft.dials(RC.lanVehicles.dials(RC.car.state))));
       RC.audio.engine(RC.car.state.rpm);
+      if (RC.woundPoses) RC.woundPoses.apply(dt, walker.mode === 'foot' ? walker.pos : RC.car.state.pos);
       warmNewcomers();
     } else if (state === 'intro') {
       if (!playViewWarmedIntro) {
