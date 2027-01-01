@@ -562,11 +562,14 @@ RC.blast = (function () {
       RC.lanCombat.blasted(at, kind.radius, inner, outer, e.remote, kind.cars);
     }
     if (!e.remote && RC.buildingDamage && RC.buildingDamage.blast) {
-      RC.buildingDamage.blast(at, kind.radius, kind.joules, function (body, near) {
+      function sees(body, near) {
         if (body === e.spared) return false;
         var d = apart(near, at);
         return d >= inner && d < outer && clear(at, near, body);
-      });
+      }
+      /* a LAN guest's blow is dealt by the host, who must spare it too */
+      sees.spared = e.spared;
+      RC.buildingDamage.blast(at, kind.radius, kind.joules, sees);
     }
     /* after the walls: it reaches in where they gave way */
     if (!e.remote && RC.furnitureImpact && outer >= kind.radius) RC.furnitureImpact.blast(at, kind.radius, kind.joules);
