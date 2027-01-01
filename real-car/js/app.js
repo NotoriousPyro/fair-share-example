@@ -515,6 +515,7 @@ RC.app = (function () {
     if (RC.melee) RC.melee.reset();
     RC.satnavHealth.reset();
     if (RC.buildingDamage) RC.buildingDamage.clear();
+    if (RC.gardenBoundaries) RC.gardenBoundaries.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
     if (RC.blast) RC.blast.reset();
     RC.tankEntry.reset();
@@ -523,6 +524,7 @@ RC.app = (function () {
     RC.models.bank.reset();
     if (RC.bankRobbery) RC.bankRobbery.clear();
     RC.flight.reset();
+    if (RC.models.outerSuburb) RC.models.outerSuburb.reset();
     RC.satnavUI.close();
     holdScene = false;
     var pose = RC.world.startPose();
@@ -619,6 +621,7 @@ RC.app = (function () {
 
   function update(dt) {
     RC.lanWorld.update(dt);
+    if (state === 'play' && RC.models.outerSuburb) RC.models.outerSuburb.flatten(RC.car.state);
     /* in a LAN game the others play on past this one's menu, death or card */
     if (state !== 'play' && RC.lan && RC.lan.id) RC.warhead.tick(dt);
     if (state === 'play') RC.flight.ambient(dt);
@@ -698,6 +701,7 @@ RC.app = (function () {
       if (RC.garage && typeof RC.garage.update === 'function') RC.garage.update(dt);
       if (RC.fenceShop && typeof RC.fenceShop.update === 'function') RC.fenceShop.update();
       if (RC.burglary) RC.burglary.update(RC.arrest.active ? 0 : dt);
+      if (RC.gardenBoundaries) RC.gardenBoundaries.update(dt);
       if (RC.bankRobbery) RC.bankRobbery.update(RC.arrest.active ? 0 : dt);
       /* Resolve the trigger before checking the last cuff frame. */
       RC.weapons.update(dt);

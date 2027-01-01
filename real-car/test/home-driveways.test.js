@@ -16,7 +16,7 @@ function load() {
   const kerb = RC.data.parkedCars.slice();
   RC.models = {};
   RC.roads = { widths: { street: 12, arterial: 16, country: 8, highway: 24, ramp: 6 } };
-  ['models/service-drive', 'world/city-lots', 'world/home-driveways'].forEach(run);
+  ['models/service-drive', 'world/city-lots', 'world/home-driveways', 'world/garden-boundaries'].forEach(run);
   return { RC, kerb };
 }
 
@@ -56,6 +56,25 @@ test('cars stand on some drives, clear of the house, and none across a mouth', (
     for (const e of list) {
       const x = e.x - p.x, z = e.z - p.z, inward = x * p.inX + z * p.inZ;
       assert.ok(!(inward > -3 && inward < 1 && Math.abs(x * p.inZ - z * p.inX) < p.width / 2 + 2), d.id);
+    }
+  }
+});
+
+test('no garden wall, fence or gate stands on a drive', () => {
+  const { RC } = load();
+  const layout = RC.gardenBoundaries.layout;
+  const runs = layout.pieces.concat(layout.gates.map(g => ({ x: g.x + g.dx * g.length / 2,
+    z: g.z + g.dz * g.length / 2, dx: Math.abs(g.dx), dz: Math.abs(g.dz), length: g.length })));
+  assert.ok(runs.length > 100);
+  for (const d of RC.homeDriveways.drives) {
+    const p = RC.models.serviceDrive.plan(d.row);
+    const end = (d.row.lot.x - p.x) * p.inX + (d.row.lot.z - p.z) * p.inZ;
+    for (const q of runs) {
+      for (const k of [-0.5, 0, 0.5]) {
+        const x = q.x + q.dx * q.length * k - p.x, z = q.z + q.dz * q.length * k - p.z;
+        const along = x * p.inX + z * p.inZ, side = Math.abs(x * p.inZ - z * p.inX);
+        assert.ok(!(along > 0 && along < end - 0.1 && side < p.width / 2 - 0.05), d.id);
+      }
     }
   }
 });

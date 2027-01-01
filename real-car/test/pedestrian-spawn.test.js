@@ -15,7 +15,7 @@ const { pedestrians, data } = window.RC;
 /* somebody put where he is not kept is built again every frame */
 test('nobody starts where the fog would drop him at once, day or night', () => {
   const air = data.atmosphere;
-  const fogs = [air.fog, air.dusk.fog, air.night.fog, air.weather.states.foggy.fog].map(f => f.far);
+  const fogs = [420, ...Object.values(air.weather.kinds).filter(k => k.fog).map(k => k.fog.far)];
   for (const fog of fogs) {
     for (let d = 0; d < 500; d++) {
       for (const seen of [true, false]) {
@@ -25,5 +25,5 @@ test('nobody starts where the fog would drop him at once, day or night', () => {
       }
     }
   }
-  assert.ok(pedestrians.maySpawn(160, true, air.night.fog.far), 'people still come up ahead at night');
+  assert.ok(pedestrians.maySpawn(160, true, air.weather.kinds.fog.fog.far + 40), 'people still come up ahead at night');
 });

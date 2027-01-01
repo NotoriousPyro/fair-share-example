@@ -237,7 +237,7 @@ RC.worldParts.street = function (W) {
     batch.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     batch.frustum.setFromProjectionMatrix(batch.projection);
     for (var i = 0; i < batch.all.length; i++) batch.all[i].userData.next = 0;
-    var far = W.scene && W.scene.fog ? W.scene.fog.far : 0;
+    var far = W.scene && W.scene.fog ? Math.min(W.scene.fog.far, 700) : 0;
     /* the near rule exists for the shadow pass: a pole just out of view
        still throws its shadow into it. With no shadow pass (weak mode)
        it would only draw poles main frustum-culls, so it stays off. */
