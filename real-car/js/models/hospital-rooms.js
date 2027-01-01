@@ -1,19 +1,17 @@
 /* Real Car — js/models/hospital-rooms.js: what stands in the hospital's rooms.
- * Classic script; needs three.js. Loads after js/hospital-floors.js, which
- * builds the storeys and hands each one over to be furnished.
+ * Classic script; needs three.js. The storeys are built elsewhere
+ * (js/hospital-floors.js), which asks for each one's furniture.
  *
- * RC.models.hospitalRooms.build(floor) -> THREE.Group, origin on the floor
- *   floor.height  clear height up to the ceiling
- *   floor.rooms   [{ name, kind, x0, z0, x1, z1, doors, windows }]
- *     kind        'ward' | 'exam' | 'nurses' | 'treatment' | 'waiting'
- *     doors       [{ x, z, width }] on the room's edges; kept clear
- *     windows     sides with windows: 0 -Z, 1 -X, 2 +Z, 3 +X
- *   floor.signs   [{ text, x, z, turn }] hanging from the ceiling
+ * RC.models.hospitalRooms.build(level, rooms) -> THREE.Group, in the
+ *   hospital's own coordinates, to be added as it is
+ *   level   0 reception (signs only), 1..5 the storeys above
+ *   rooms   [{ floor, y, x0, x1, z0, z1, door: { x, z, nx, nz } }]; those of
+ *           other floors are passed over. (nx, nz) points into the room.
+ *   userData.colliders  [{ x, z, hx, hz }] the furniture, seen from above
+ *   userData.rooms      [{ name, object, colliders }]
  *
  * One object per room, named as the room, so that damage can take a room away.
- * A room far from the camera is not drawn.
- * userData: rooms [{ name, object, colliders }], colliders [{ x0, x1, z0, z1,
- * top, room }] in the group's frame. */
+ * A room far from the camera is not drawn. */
 (function () {
   'use strict';
   var models = RC.models;
@@ -501,7 +499,10 @@
     return group;
   }
 
-  function build(floor) {
+  /* floor: { height, rooms: [{ name, kind, x0, z0, x1, z1, doors: [{ x, z,
+     width }], windows: sides 0 -Z, 1 -X, 2 +Z, 3 +X }], signs: [{ text, x,
+     z, turn }] } */
+  function furnish(floor) {
     materials();
     var g = new THREE.Group();
     g.name = 'hospital-rooms';
@@ -547,27 +548,22 @@
     return { height: 3.9, rooms: planned, signs: signs };
   }
 
-  /* furnishes one storey: group is in the hospital's own coordinates */
-  function dress(group, rooms, k) {
-    /* by the stairs in reception: where to go */
-    if (k === 0) {
-      var directory = build({ height: 3.9, rooms: [], signs: [
+  function build(level, rooms) {
+    var mine = rooms.filter(function (r) { return r.floor === level; }), made;
+    if (level === 0) {
+      /* by the stairs in reception: where to go */
+      made = furnish({ height: 3.9, rooms: [], signs: [
         { text: 'EXAMINATION 1 \u00b7 TREATMENT 2  \u2191', x: -1.1, z: 19.4 },
         { text: 'WARDS 3 TO 5  \u2191', x: 1.1, z: 19.4 }] });
-      group.add(directory);
-      return directory;
+    } else {
+      made = furnish(planOf(mine, level));
+      made.position.y = mine[0].y;
     }
-    var mine = rooms.filter(function (r) { return r.floor === k; });
-    if (!STOREYS[k] || !mine.length) return null;
-    var made = build(planOf(mine, k));
-    made.position.y = mine[0].y;
-    group.add(made);
-    made.userData.colliders.forEach(function (b) {
-      RC.hospitalFloors.block(k, { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2, hx: (b.x1 - b.x0) / 2, hz: (b.z1 - b.z0) / 2 });
+    made.userData.colliders = made.userData.colliders.map(function (b) {
+      return { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2, hx: (b.x1 - b.x0) / 2, hz: (b.z1 - b.z0) / 2 };
     });
     return made;
   }
 
-  models.hospitalRooms = { build: build, planOf: planOf, dress: dress };
-  if (RC.hospitalFloors) RC.hospitalFloors.onFloor(dress);
+  models.hospitalRooms = { build: build };
 })();

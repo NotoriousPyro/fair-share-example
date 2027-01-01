@@ -16,13 +16,12 @@ function room(x0, x1, z0, z1, x, z, nx, nz) {
 }
 var rooms = [room(-30, -18, 19.2, 25, -24, 19.2, 0, 1), room(-6, 6, 19.2, 25, 0, 19.2, 0, 1),
   room(6, 18, -25, -19.2, 12, -19.2, 0, -1), room(22, 30, -6.4, 6.4, 22, 0, 1, 0)];
-var blocks = [];
-context.RC.hospitalFloors = { block: function (k, b) { assert.strictEqual(k, 3); blocks.push(b); } };
-
-var made = models.dress(new context.THREE.Group(), rooms, 3);
+var made = models.build(3, rooms);
 assert.strictEqual(made.position.y, 12);
 assert.strictEqual(made.userData.rooms.length, rooms.length);
-assert.strictEqual(blocks.length, made.userData.colliders.length);
+assert.strictEqual(made.userData.colliders.length,
+  made.userData.rooms.reduce(function (n, r) { return n + r.colliders.length; }, 0));
+made.userData.colliders.forEach(function (c) { assert(c.hx > 0 && c.hz > 0); });
 made.userData.rooms.forEach(function (r, i) {
   var at = rooms[i], door = at.door;
   assert(r.colliders.length > 2, r.name + ' is furnished');
@@ -39,4 +38,4 @@ made.userData.rooms.forEach(function (r, i) {
 });
 assert.strictEqual(made.userData.rooms[1].name, "NURSES' STATION");
 assert(/^WARD 3\d\d$/.test(made.userData.rooms[0].name));
-assert(models.dress(new context.THREE.Group(), rooms, 0), 'signs in reception');
+assert(models.build(0, rooms).children.length, 'signs in reception');
