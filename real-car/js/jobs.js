@@ -110,6 +110,14 @@ RC.jobs = (function () {
   api.prompt = function () { return shown; };
   api.objective = function () { return (job && job.objective()) || ''; };
   api.target = function () { return (job && job.target()) || null; };
+  /* where a job on offer waits to be picked up, if its kind says so */
+  api.pickup = function () {
+    for (var i = 0; !api.active && i < kinds.length; i++) {
+      var at = kinds[i].pickup && kinds[i].pickup();
+      if (at) return at;
+    }
+    return null;
+  };
   api.say = function (text) { said = text; saidFor = SAY; };
 
   api.end = function (why) {
