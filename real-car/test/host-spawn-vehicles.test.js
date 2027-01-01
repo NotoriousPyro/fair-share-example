@@ -143,3 +143,14 @@ test('a spare helicopter joins the flight list, within the LAN craft limit', () 
   assert.strictEqual(full.spawn('spare-heli', { x: 0, z: -9 }), false, 'no LAN number left');
   assert.strictEqual(full.craftList.length, 8);
 });
+
+test('a spare helicopter taken away leaves no door ring behind', () => {
+  const g = game('guest', 2);
+  g.fire('spare', [1, 2, 0, 0, 0, -900, 0], 1);
+  const ring = mesh('ring');
+  g.RC.core.scene.add(ring);
+  g.craftList[0].ring = ring;                      /* flight.js ringFor */
+  g.fire('sparegone', [1], 1);
+  assert.strictEqual(g.craftList.length, 0);
+  assert.strictEqual(ring.parent, null);
+});

@@ -227,6 +227,9 @@ RC.hostSpawnVehicles = (function () {
       var list = RC.flight && RC.flight.crafts ? RC.flight.crafts() : [];
       var at = list.indexOf(spare.craft);
       if (at >= 0) list.splice(at, 1);
+      /* its door ring is the scene's, not the mesh's: it goes too */
+      var ring = spare.craft && spare.craft.ring;
+      if (ring && ring.parent) ring.parent.remove(ring);
       if (spare.mesh.parent) spare.mesh.parent.remove(spare.mesh);
       return;
     }
