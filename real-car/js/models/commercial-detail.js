@@ -352,6 +352,8 @@ RC.models.commercialDetail = (function () {
     bands.addLevel(close, 0);
     bands.addLevel(distant, NEAR);
     bands.addLevel(new THREE.Group(), FAR);
+    var shells = RC.models.buildings;
+    if (shells && shells.kit) shells.kit.undersides(bands);
     building.add(bands);
     return building;
   }

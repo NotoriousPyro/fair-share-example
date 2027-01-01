@@ -225,6 +225,11 @@
     return g;
   }
 
+  /* cancels the green of the grass on edges seen from below */
+  function neutralUndersides(root) {
+    if (models.buildings && models.buildings.kit) models.buildings.kit.undersides(root);
+  }
+
   /* Center the built bounds on X/Z, put their bottom at Y=0, and set
    * userData.size from the measured extents (honest full size,
    * rounded to 1 mm so the metadata carries no float noise). */
@@ -285,6 +290,7 @@
     /* nominal size + documented overhang: the roof slab (0.3) and
        parapet (0.5) rise 0.8 m above the nominal 6 m walls */
     g.userData.overhang = { roof: 0.3, y: 0.8 };
+    neutralUndersides(g);
     return g;
   }
 
@@ -357,6 +363,7 @@
       models.buildings.tintPaleBuilding(g);
     }
     g.userData.doorSide = '-x';
+    neutralUndersides(g);
     var done = finish(g, 'control-tower');
     /* nominal size + documented overhang, the same pattern as the
        terminal and buildings.js: the map pins the shaft r=3 (a 6 m
