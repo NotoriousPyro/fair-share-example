@@ -289,6 +289,34 @@ RC.audio = (function () {
     return Math.pow(clamp(1 - (d - ENGINE_NEAR) / (ENGINE_FAR - ENGINE_NEAR), 0, 1), 2);
   }
 
+  /* The engine of the car being heard. Changing it drops the old loops at
+     once; on foot it stays that of the car he left. */
+  function engineFamily(v, rode) {
+    var families = RC.engineFamilies;
+    if (!families) return { set: 'stock', pitch: 1, low: 0, tone: 1, level: 1, pull: 0 };
+    var ps = RC.player && RC.player.state, ridden = rode && RC.lanVehicles.ridden();
+    var mesh = ridden ? ridden.mesh : ps && ps.car && ps.car.mesh || RC.car && RC.car.mesh;
+    if (!v.family || ridden || !ps || ps.mode === 'driving') {
+      var parts = rode && rode.engine ? rode.engine.parts : RC.tuningEngine && RC.tuningEngine.state.parts;
+      var name = families.of(mesh, parts);
+      if (name !== v.family) {
+        if (v.bank) dropBank(v);
+        v.family = name;
+      }
+    }
+    return families.FAMILIES[v.family];
+  }
+
+  function dropBank(v) {
+    var bank = v.bank;
+    bank.sources.forEach(function (s) { try { s.stop(); } catch (e) {} });
+    bank.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) {} });
+    function other(list) { return function (n) { return list.indexOf(n) < 0; }; }
+    v.sources = v.sources.filter(other(bank.sources));
+    v.nodes = v.nodes.filter(other(bank.nodes));
+    v.bank = null;
+  }
+
   /* Per-frame mapping from the car state onto the voice. */
   function updateVoice(rpmArg) {
     var v = ensureVoice();
@@ -312,17 +340,27 @@ RC.audio = (function () {
     if (throttle < 0.05 && rpm > 2000) gain *= 0.80;      /* closed-throttle overrun */
     if (brake) gain *= 0.85;                              /* braking load cue */
     var cutoff = clamp(900 + 3000 * r + 1500 * throttle, 900, 5400);
+    var family = engineFamily(v, rode);
+    cutoff = clamp(cutoff * family.tone, 500, 8000);
     if (!v.bank) {
-      var loops = RC.engineBank.buffers(ac);
+      var loops = RC.engineBank.buffers(ac, family.set);
       if (loops) {
-        v.bank = RC.engineBank.player(ac, loops, v.lp);
+        var into = v.lp;
+        if (family.low) {
+          into = ac.createBiquadFilter();
+          into.type = 'highpass';
+          into.frequency.value = family.low;
+          into.connect(v.lp);
+        }
+        v.bank = RC.engineBank.player(ac, loops, into);
+        if (family.low) v.bank.nodes.push(into);
         v.sources.push.apply(v.sources, v.bank.sources);
         v.nodes.push.apply(v.nodes, v.bank.nodes);
       }
     }
     /* the loops are quieter than full scale; the load, not the revs, says
        whether the engine pulls or is dragged round */
-    if (v.bank) v.bank.set(f0, throttle, 1.8, t);
+    if (v.bank) v.bank.set(f0 * family.pitch, throttle, 1.8 * family.level * (1 + family.pull * throttle), t);
     v.bp.frequency.setTargetAtTime(4 * f0, t, 0.06);
     v.lp.frequency.setTargetAtTime(cutoff, t, 0.06);
     v.ng.gain.setTargetAtTime(Math.max(0.008 + 0.020 * r, 0.0001), t, 0.06);
@@ -970,6 +1008,7 @@ RC.audio = (function () {
     var st = (RC.car && RC.car.state) || {};
     return {
       f0: Math.round(voice.f0 * 10) / 10,
+      family: voice.family,
       loops: voice.bank && voice.bank.weights,
       cutoff: Math.round(voice.lp.frequency.value),
       engineGain: Math.round(voice.eg.gain.value * 10000) / 10000,
