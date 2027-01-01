@@ -37,6 +37,8 @@ RC.hospital = (function () {
   function inLobby(p) {
     if (!building || !p) return false;
     var front = building.position.z + building.userData.size.z / 2;
+    /* where it has come down there is no room to be in */
+    if (RC.buildingDamage && RC.buildingDamage.fallenAt(building, p.x, p.z)) return false;
     return Math.abs(p.x - building.position.x) < 8.9 && p.z < front && p.z > front - 5.8;
   }
 
