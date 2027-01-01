@@ -674,7 +674,9 @@ RC.hospitalFloors = (function () {
     if (group) settle(player);
     if (falling) drop(player, Math.min(dt, 0.1));
     var dx = player.pos.x - building.position.x, dz = player.pos.z - building.position.z;
-    var reach = breaches().length ? 220 : 45;   /* a hole is seen from far off */
+    /* a hole is seen from any distance: without the floors behind it the
+       sky would show through the building */
+    var reach = breaches().length ? Infinity : 45;
     if (Math.abs(dx) > reach || Math.abs(dz) > reach) {
       if (group) group.visible = false;
       return;

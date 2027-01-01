@@ -1297,10 +1297,151 @@
     }
   }
 
+  /* The scan's glass and trim meet the paint along its triangles: teeth at the
+   * foot of the side windows and ragged windscreen posts. Cut the window
+   * mesh along a straight belt line, give what is below it to the paint, and
+   * stand a straight painted post beside the windscreen. In the skin's
+   * coordinates: */
+  var BELT = 0.237;                /* foot of the windows */
+  var POST = [                     /* a windscreen post, foot and head */
+    [0.65, 0.23, -0.9], [0.48, 0.61, -0.255]
+  ];
+  var POST_RADIUS = 0.032;
+  var windowCuts = null;
+
+  function cutWindows(glass, paint) {
+    function read(geo) {
+      var a = geo.attributes, index = geo.index, list = [];
+      for (var i = 0, n = index ? index.count : a.position.count; i < n; i++) {
+        var v = index ? index.getX(i) : i;
+        list.push([a.position.getX(v), a.position.getY(v), a.position.getZ(v),
+          a.normal.getX(v), a.normal.getY(v), a.normal.getZ(v), a.uv.getX(v), a.uv.getY(v)]);
+      }
+      return list;
+    }
+    /* the part of a polygon where d >= 0; the rest goes to `others` */
+    function cut(poly, d, others) {
+      var inside = [], rest = [];
+      poly.forEach(function (b, i) {
+        var a = poly[(i + poly.length - 1) % poly.length], da = d(a), db = d(b);
+        if (da * db < 0) {
+          var t = da / (da - db);
+          var m = a.map(function (v, k) { return v + t * (b[k] - v); });
+          inside.push(m);
+          rest.push(m);
+        }
+        if (db >= 0) inside.push(b);
+        if (db <= 0) rest.push(b);
+      });
+      if (rest.length >= 3 && rest.some(function (p) { return d(p) < 0; })) others.push(rest);
+      return inside.some(function (p) { return d(p) > 0; }) ? inside : [];
+    }
+    var kept = read(glass), polys = [], painted = [];
+    for (var t = 0; t < kept.length; t += 3) polys.push(kept.slice(t, t + 3));
+    [-1, 1].forEach(function (side) {
+      function flank(p) { return side * p[0] - 0.52; }
+      var left = [];
+      polys.forEach(function (poly) {
+        var part = cut(poly, flank, left);
+        if (part.length) part = cut(part, function (p) { return BELT - p[1]; }, left);
+        if (part.length) painted.push(part);
+      });
+      polys = left;
+    });
+    /* a straight post each side of the windscreen */
+    var posts = [];
+    [-1, 1].forEach(function (side) {
+      var foot = new THREE.Vector3(side * POST[0][0], POST[0][1], POST[0][2]);
+      var along = new THREE.Vector3(side * POST[1][0], POST[1][1], POST[1][2]).sub(foot);
+      var bar = new THREE.CylinderGeometry(POST_RADIUS, POST_RADIUS, along.length(), 10)
+        .toNonIndexed();
+      bar.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0), along.clone().normalize()));
+      bar.translate(foot.x + along.x / 2, foot.y + along.y / 2, foot.z + along.z / 2);
+      posts = posts.concat(read(bar));
+      bar.dispose();
+    });
+    function fan(list) {
+      var out = [];
+      list.forEach(function (poly) {
+        for (var i = 2; i < poly.length; i++) out.push(poly[0], poly[i - 1], poly[i]);
+      });
+      return out;
+    }
+    function build(list) {
+      var geo = new THREE.BufferGeometry();
+      [['position', 0, 3], ['normal', 3, 3], ['uv', 6, 2]].forEach(function (a) {
+        var array = [];
+        list.forEach(function (v) { for (var i = 0; i < a[2]; i++) array.push(v[a[1] + i]); });
+        geo.setAttribute(a[0], new THREE.Float32BufferAttribute(array, a[2]));
+      });
+      return geo;
+    }
+    /* what moves to the paint takes the colour of a plain bit of door */
+    var skin = read(paint), plain = skin[0], near = Infinity;
+    skin.forEach(function (v) {
+      var far = Math.pow(Math.abs(v[0]) - 0.78, 2) + v[1] * v[1] + v[2] * v[2];
+      if (far < near) { near = far; plain = v; }
+    });
+    var moved = fan(painted).concat(posts).map(function (v) { return v.slice(0, 6).concat(plain[6], plain[7]); });
+    return { glass: build(fan(polys)), paint: build(skin.concat(moved)) };
+  }
+
+  /* The windscreen's foot is as ragged where it meets the bonnet. As on the
+   * road, a black plastic cowl lies over the join. Across the car: x, then
+   * [y, z] of its front edge, its ridge and its back edge, on the skin. */
+  var COWL = [
+    [0, [0.228, -1.09], [0.258, -1.02], [0.285, -0.94]],
+    [0.2, [0.228, -1.09], [0.255, -1.02], [0.280, -0.94]],
+    [0.4, [0.218, -1.10], [0.236, -1.03], [0.270, -0.94]],
+    [0.55, [0.200, -1.07], [0.232, -0.98], [0.262, -0.88]],
+    [0.67, [0.205, -0.96], [0.237, -0.89], [0.250, -0.84]]
+  ];
+  var cowlGeometry = null;
+
+  function cowl(paint) {
+    if (!cowlGeometry) {
+      var across = COWL.slice(1).reverse().map(function (c) {
+        return [-c[0], c[1], c[2], c[3]];
+      }).concat(COWL);
+      var at = [];
+      var point = function (i, j) { at.push(across[i][0], across[i][j][0], across[i][j][1]); };
+      for (var i = 0; i + 1 < across.length; i++) {
+        for (var j = 1; j < 3; j++) {
+          point(i, j); point(i, j + 1); point(i + 1, j + 1);
+          point(i, j); point(i + 1, j + 1); point(i + 1, j);
+        }
+      }
+      cowlGeometry = new THREE.BufferGeometry();
+      cowlGeometry.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+      cowlGeometry.computeVertexNormals();
+    }
+    var mesh = new THREE.Mesh(cowlGeometry, standard({ color: 0x08090a, roughness: 0.85 }));
+    mesh.name = 'cowl';
+    mesh.position.copy(paint.position);
+    mesh.castShadow = mesh.receiveShadow = true;
+    paint.parent.add(mesh);
+  }
+
+  function cleanWindows(model) {
+    var glass, paint;
+    model.traverse(function (o) {
+      if (o.isMesh && o.name === 'body') glass = o;
+      if (o.isMesh && o.name === 'body-paint') paint = o;
+    });
+    if (!glass || !paint) return;
+    windowCuts = windowCuts || cutWindows(glass.geometry, paint.geometry);
+    /* a copy each: the lamp and normal passes write into it */
+    glass.geometry = windowCuts.glass.clone();
+    paint.geometry = windowCuts.paint.clone();
+    cowl(paint);
+  }
+
   function packedSedan(options) {
     options = options || {};
     var color = options.color === undefined ? 0x9e2a2b : options.color;
     var model = RC.assets.buildModel('sedan', {});
+    cleanWindows(model);
     /* Per-instance paint: the prep-split body-paint mesh carries the body
      * panels (colormap texels neutralized to gray at prep time), so the
      * requested color multiplies them with the photo shading preserved.
