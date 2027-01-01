@@ -47,7 +47,7 @@ function game() {
       if (selector === '.overlay') return overlays;
       if (selector.indexOf('.shop-msg') === -1) return [];
       return elements.filter(e => e.classList.contains('shop-msg') ||
-        ['garage-toast', 'car-fire-warning', 'warhead-line', 'fly-edge'].includes(e.id));
+        ['car-fire-warning', 'warhead-line', 'fly-edge'].includes(e.id));
     }
   };
   const context = {
@@ -210,14 +210,26 @@ test('separate warning and toast mounts join the same one-prompt coordinator', (
   const flight = g.add('', 'fly-edge', 'Leaving the flight area · turn back: 3 s');
   flight.setAttribute('role', 'alert');
   g.RC.hudNotices.update();
-  for (const el of [toast, fire, flight]) assert.ok(el.classList.contains('hud-notice'), el.id);
-  const shown = [toast, fire, flight].filter(el => !el.classList.contains('hud-notice-standby'));
+  for (const el of [fire, flight]) assert.ok(el.classList.contains('hud-notice'), el.id);
+  const shown = [fire, flight].filter(el => !el.classList.contains('hud-notice-standby'));
   assert.strictEqual(shown.length, 1);
-  assert.ok(shown[0] === fire || shown[0] === flight, 'a routine toast does not beat a danger warning');
+  assert.ok(shown[0] === fire || shown[0] === flight);
+  assert.ok(!toast.classList.contains('hud-notice'), "the garage's own toast answers beside its panel");
 });
 
 test('the real page loads the coordinator before the HUD', () => {
   const html = fs.readFileSync(`${__dirname}/../index.html`, 'utf8');
   const notice = html.indexOf('js/hud-notices.js'), hud = html.indexOf('js/hud.js');
   assert.ok(notice >= 0 && hud > notice);
+});
+
+test("the dealer's line stays up beside its panel; other routine lines wait", () => {
+  const g = game();
+  g.add('', 'dealership-choice', 'Choose a car');
+  const other = g.add('shop-msg', 'job-line', 'Parcel waiting');
+  const dealer = g.add('shop-msg dealership-msg', '', 'Need $320 \u2014 wallet $200');
+  g.RC.hudNotices.update();
+  assert.ok(!dealer.classList.contains('hud-notice-standby'), 'the refusal shows');
+  assert.ok(dealer.classList.contains('hud-notice-aside'), 'and not under the panel');
+  assert.ok(other.classList.contains('hud-notice-standby'));
 });

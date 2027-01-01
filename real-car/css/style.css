@@ -1362,6 +1362,26 @@ body.in-tank #tank-cue.on { display: block; }
   border-color: rgba(255, 180, 160, 0.55) !important;
   font-weight: 700 !important;
 }
+/* a panel stands on the left: the line goes to the other edge */
+.hud-notice.hud-notice-aside {
+  left: auto !important;
+  right: calc(env(safe-area-inset-right, 0px) + 12px) !important;
+  max-width: min(260px, 42vw) !important;
+}
+/* a phone has its Exit button at that edge */
+@media (max-width: 760px), (pointer: coarse) {
+  .hud-notice.hud-notice-aside { right: calc(env(safe-area-inset-right, 0px) + 84px) !important; }
+}
+/* upright and narrow, the panel takes the middle: the line goes above it */
+@media (max-width: 760px) and (orientation: portrait) {
+  .hud-notice.hud-notice-aside {
+    left: 8px !important;
+    right: auto !important;
+    top: 100px !important;
+    transform: none !important;
+    max-width: calc(100vw - 16px) !important;
+  }
+}
 .hud-notice-standby { visibility: hidden !important; }
 @media (max-width: 760px), (pointer: coarse) {
   .hud-notice {

@@ -17,7 +17,8 @@ window.RC = window.RC || {};
 RC.hudNotices = (function () {
   'use strict';
 
-  var SELECTOR = '.shop-msg, #garage-toast, #car-fire-warning, #warhead-line, #fly-edge';
+  /* the garage's own toast is not among them: it answers its panel */
+  var SELECTOR = '.shop-msg, #car-fire-warning, #warhead-line, #fly-edge';
   var records = [], known = [], recent = {}, tutorials = {}, tutorialActive = {};
   var sequence = 0, visible = true;
 
@@ -123,7 +124,7 @@ RC.hudNotices = (function () {
     var n = norm(text), id = el.id || '';
     if (id === 'warhead-line' && n === 'stolen warhead with you') return 3;
     if (id === 'warhead-line' && /take|pick up/.test(n)) return 1;
-    if (id === 'garage-toast' || id === 'car-fire-warning' || id === 'fly-edge' ||
+    if (id === 'car-fire-warning' || id === 'fly-edge' ||
         el.classList.contains('bag-msg')) return 2;
     if (el.classList.contains('dealership-msg')) {
       return named(dealerHint(), text) || named(fenceHint(), text) ? 1 : 2;
@@ -194,7 +195,7 @@ RC.hudNotices = (function () {
   }
 
   function restore(el, interactiveToo) {
-    el.classList.remove('hud-notice-standby', 'hud-notice-danger');
+    el.classList.remove('hud-notice-standby', 'hud-notice-danger', 'hud-notice-aside');
     if (interactiveToo) el.classList.remove('hud-notice');
     removeAttr(el, 'aria-hidden');
     meta(el).announceKey = '';
@@ -312,8 +313,11 @@ RC.hudNotices = (function () {
       var continuing = active && active.el === c.el && active.norm === c.norm;
       c.el.classList.add('hud-notice');
       c.el.classList.toggle('hud-notice-danger', c.priority === 0);
+      c.el.classList.toggle('hud-notice-aside', panel('dealership-choice'));
       c.suppressed = !!(c.tutorial && !c.managed && tutorials[c.tutorial] && !continuing) ||
-        buttonDuplicate(c.el, c.text, c.priority) || full || side && c.priority !== 0 ||
+        buttonDuplicate(c.el, c.text, c.priority) || full ||
+        /* the dealer's own line belongs with its list: price, key, refusals */
+        side && c.priority !== 0 && !c.el.classList.contains('dealership-msg') ||
         c.el.id === 'warhead-line' && c.norm === 'stolen warhead with you';
     });
     var unique = {};
