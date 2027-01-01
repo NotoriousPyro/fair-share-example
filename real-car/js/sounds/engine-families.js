@@ -16,7 +16,7 @@ RC.engineFamilies = (function () {
 
   var FAMILIES = {
     everyday: { set: 'stock', pitch: 1, low: 0, tone: 1, level: 1, pull: 0 },
-    light: { set: 'stock', pitch: 1.35, low: 170, tone: 1.35, level: 0.85, pull: 0 },
+    light: { set: 'variants/light', pitch: 1.3, low: 70, tone: 1.25, level: 0.9, pull: 0.25 },
     muscle: { set: 'variants/muscle', pitch: 0.95, low: 0, tone: 0.9, level: 1.2, pull: 0.35 },
     sports: { set: 'variants/sports', pitch: 1.1, low: 60, tone: 1.6, level: 1.05, pull: 0.2 },
     heavy: { set: 'variants/heavy', pitch: 0.82, low: 0, tone: 0.55, level: 1.25, pull: 0.15 }

@@ -28,6 +28,10 @@ test('the starter car, the hatch, the muscle coupe and the van each have their o
   assert.strictEqual(of('coupe', 'sports', { cams: 'cams-race' }), 'muscle');
 });
 
+test('the light car has loops of its own, not the everyday ones', () => {
+  assert.notStrictEqual(families.FAMILIES.light.set, families.FAMILIES.everyday.set);
+});
+
 test('every family\'s loops are packed', () => {
   for (const name in families.FAMILIES) {
     const set = families.FAMILIES[name].set;
