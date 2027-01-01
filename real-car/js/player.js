@@ -2182,6 +2182,7 @@ RC.player = (function () {
     releaseGrip(keepHands);
     clearCrouch();
     if (!rig) return;
+    if (rig.seated) RC.models.driveByArm.rest(rig);
     if (rig.pistol) rig.pistol.visible = false;
     rig.armR.parent.rotation.x = lean;
     rig.legL.rotation.z = rig.legR.rotation.z = 0;
@@ -2192,15 +2193,19 @@ RC.player = (function () {
     rig.elbowL.rotation.x = rig.elbowR.rotation.x = elbow;
   }
 
+  /* at the wheel of a car, seen from outside (models/drive-by-arm.js) */
   function showDriver() {
-    var cabin = state.car && state.car.kind === 'own' && RC.car.exposedCabin();
-    showFigure(!!cabin);
-    if (!cabin || !figure) return;
-    figure.position.set(-0.4, -0.34, -0.09);
-    cabin.localToWorld(figure.position);
-    cabin.getWorldQuaternion(figure.quaternion);
-    /* Keep feet above the floor and bend elbows back from the dash. */
-    poseLimbs(1.88, -0.8, 0.85, 1.05, 0);
+    var own = state.car && state.car.kind === 'own';
+    var mesh = state.car && (own ? RC.car.exposedCabin() : state.car.kind !== 'motorbike' && state.car.mesh);
+    var inside = RC.camera && RC.camera.getMode && RC.camera.getMode() === 'cockpit';
+    var arm = RC.models.driveByArm;
+    var shown = !!mesh && !inside && !!arm && !!rig;
+    if (shown && !rig.seated) { releaseGrip(); clearCrouch(); }
+    showFigure(shown);
+    if (!shown) return;
+    if (rig.pistol) rig.pistol.visible = false;
+    if (!arm.seat(figure, rig, mesh, RC.car.state.steer)) showFigure(false);
+    if (contactShadow) contactShadow.visible = false;
   }
 
   function reset() {
@@ -2449,6 +2454,10 @@ RC.player = (function () {
       updateBail(dt);
       updateFleers(dt);
       return;
+    }
+    /* out of the seat: his arms and back are his own again */
+    if (rig && rig.seated && (state.mode !== 'driving' || fall || RC.vehicleEntry.active)) {
+      RC.models.driveByArm.rest(rig);
     }
     /* before the trip below: a stop may open the door in this very frame */
     if (state.mode === 'driving') watchHold();
