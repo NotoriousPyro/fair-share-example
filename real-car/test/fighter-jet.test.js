@@ -8,7 +8,8 @@ const vm = require('node:vm');
 
 function load() {
   const window = { matchMedia: () => ({ matches: true }), RC: { car: { groundHeight: () => 0 } } };
-  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/flight.js', 'utf8'), { window, RC: window.RC });
+  ['flight-dynamics', 'flight'].forEach(name =>
+    vm.runInNewContext(fs.readFileSync(__dirname + '/../js/' + name + '.js', 'utf8'), { window, RC: window.RC }));
   return window.RC.flight;
 }
 const jet = (x, z, yaw) => ({ kind: 'plane', yaw, speed: 84, grounded: false,

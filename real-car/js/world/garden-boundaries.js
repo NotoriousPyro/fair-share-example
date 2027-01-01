@@ -10,6 +10,8 @@
  *   update(dt)    once a frame while playing: the interact key at a gate,
  *                 swinging, falling, and mending what nobody is looking at
  *   hint()        null, or { label: 'Open' | 'Close' } at a gate
+ *   hidden(a, b)  m from a towards b to the first standing wall, panel or
+ *                 hedge that hides what is behind it, or null
  *   clear()       every piece stands and every gate is shut again
  *   init()        the LAN messages, for lan/world.js
  * } */
@@ -19,15 +21,19 @@ RC.gardenBoundaries = (function () {
 
   var PIECE = 2.4, LINES = [-500, -400, -300, -200, -100], ARTERIAL = -300;
   var REACH = 1.7, OPEN = 1.75, MEND = 120, UNSEEN = 70;
-  /* height, half thickness, the closing speed that breaks it (m/s) */
+  /* height, half thickness, the closing speed that breaks it (m/s); opaque
+     ones hide what is behind them. Gates are all of bars or pickets, and the
+     other styles have gaps to look through. He stands with the middle of his
+     head 1.71 m up and crouches with it at 1.09 m: a low brick wall covers him
+     only crouched, a tall one or a panel also standing. */
   var STYLES = {
     picket: { h: 1.0, t: 0.06, strength: 2.5, gate: 'picket' },
     rail: { h: 1.1, t: 0.05, strength: 4, gate: 'metal' },
-    lowBrick: { h: 0.9, t: 0.13, strength: 6, gate: 'metal' },
-    lowHedge: { h: 0.9, t: 0.28, strength: 2, gate: 'metal' },
-    panel: { h: 1.8, t: 0.07, strength: 3 },
-    brick: { h: 1.6, t: 0.13, strength: 7.5 },
-    hedge: { h: 1.5, t: 0.32, strength: 3 }
+    lowBrick: { h: 1.25, t: 0.13, strength: 6, gate: 'metal', opaque: true },
+    lowHedge: { h: 0.9, t: 0.28, strength: 2, gate: 'metal', opaque: true },
+    panel: { h: 1.8, t: 0.07, strength: 3, opaque: true },
+    brick: { h: 1.8, t: 0.13, strength: 7.5, opaque: true },
+    hedge: { h: 1.5, t: 0.32, strength: 3, opaque: true }
   };
   var FRONT = ['picket', 'rail', 'lowBrick', 'lowHedge'];
   var BACK = ['panel', 'panel', 'brick', 'hedge'];
@@ -180,6 +186,7 @@ RC.gardenBoundaries = (function () {
       return weak ? new THREE.MeshLambertMaterial(o) : new THREE.MeshStandardMaterial(o);
     }
     materials = { plain: material(null), brick: material(brick), hedge: material(leaf) };
+    materials.wood = materials.plain;
     return materials;
   }
 
@@ -214,7 +221,9 @@ RC.gardenBoundaries = (function () {
     face([p(-1, y0, -1), p(-1, y0, 1), p(-1, top, 1), p(-1, top, -1)], -dx, 0, -dz, end, 0.85);
   }
 
-  var SURFACE = { picket: 'plain', rail: 'plain', metal: 'plain', panel: 'plain',
+  /* timber and leaves let a bullet through; brick and iron do not */
+  var SOFT = { wood: true, hedge: true };
+  var SURFACE = { picket: 'wood', rail: 'plain', metal: 'plain', panel: 'wood',
     lowBrick: 'brick', brick: 'brick', lowHedge: 'hedge', hedge: 'hedge' };
 
   /* One piece or gate leaf: middle at x, z, running along dx, dz. */
@@ -302,6 +311,7 @@ RC.gardenBoundaries = (function () {
       c.index = c.out.index.slice();
       c.mesh = new THREE.Mesh(geometry(c.out), mats[c.surface]);
       c.mesh.name = 'garden-run';
+      c.mesh.userData.softCover = !!SOFT[c.surface];
       c.mesh.castShadow = c.mesh.receiveShadow = !(RC.core && RC.core.weak);
       holder.add(c.mesh);
       chunks.push(c);
@@ -316,6 +326,7 @@ RC.gardenBoundaries = (function () {
       pivot.rotation.y = shut;
       var mesh = new THREE.Mesh(geometry(out), mats.plain);
       mesh.name = 'garden-gate';
+      mesh.userData.softCover = !!SOFT[SURFACE[g.style]];
       pivot.add(mesh);
       holder.add(pivot);
       /* turning +y takes the leaf from (dx, dz) towards (dz, -dx) */
@@ -340,6 +351,7 @@ RC.gardenBoundaries = (function () {
     shape(out, p.style, 0, 0, p.dx, p.dz, p.length);
     var fallen = new THREE.Mesh(geometry(out), surfaces()[c.surface]);
     fallen.position.set(p.x, 0, p.z);
+    fallen.userData.softCover = !!SOFT[c.surface];
     holder.add(fallen);
     var side = p.dx * wayZ - p.dz * wayX < 0 ? -1 : 1;
     s.fallen = fallen;
@@ -367,6 +379,28 @@ RC.gardenBoundaries = (function () {
       l.pivot.rotation.y = l.shut;
     });
     prev = false;
+  }
+
+  /* ---- what hides ---- */
+
+  function hidden(a, b) {
+    var x0 = Math.min(a.x, b.x) - 2, x1 = Math.max(a.x, b.x) + 2;
+    var z0 = Math.min(a.z, b.z) - 2, z1 = Math.max(a.z, b.z) + 2;
+    var best = null;
+    made.pieces.forEach(function (p, i) {
+      var style = STYLES[p.style];
+      if (p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1 || !style.opaque || states[i] && states[i].down) return;
+      /* where the line of sight crosses the piece's own line */
+      var from = (a.x - p.x) * -p.dz + (a.z - p.z) * p.dx;
+      var to = (b.x - p.x) * -p.dz + (b.z - p.z) * p.dx;
+      if (from * to >= 0) return;
+      var f = from / (from - to);
+      var along = (a.x + (b.x - a.x) * f - p.x) * p.dx + (a.z + (b.z - a.z) * f - p.z) * p.dz;
+      if (Math.abs(along) > p.length / 2 || a.y + (b.y - a.y) * f > style.h) return;
+      var far = f * Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      if (best === null || far < best) best = far;
+    });
+    return best;
   }
 
   /* ---- the gates ---- */
@@ -503,5 +537,5 @@ RC.gardenBoundaries = (function () {
     });
   }
 
-  return { layout: made, build: build, update: update, hint: hint, clear: clear, init: init };
+  return { layout: made, hidden: hidden, build: build, update: update, hint: hint, clear: clear, init: init };
 })();

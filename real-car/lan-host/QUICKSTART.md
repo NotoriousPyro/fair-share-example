@@ -38,7 +38,11 @@ Pick the file for that computer:
   If a Mac blocks it: **System Settings**, **Privacy & Security**,
   **Open Anyway**.
 
-It shows an address like `http://192.168.1.20:8750/`. The number after the
+Its window first asks what to do: **press Enter** for the games described here.
+(Choose **2, Dedicated Server**, for one town that up to 64 players walk
+around together with nobody hosting: [README](README.md#dedicated-server).)
+
+It then shows an address like `http://192.168.1.20:8750/`. The number after the
 last colon (`8750` here) is the **port**; the whole address, port included,
 is what everybody types. **Leave the window open** while you play.
 

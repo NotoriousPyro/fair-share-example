@@ -850,6 +850,7 @@ RC.pedestrians = (function () {
     var base = surfaceYBase(x, z);
     var P = RC.roadProfile;
     if (P && P.ready) {
+      base += P.groundAt(x, z);
       var ph = P.heightAt(x, z);
       if (ph > base) return ph;
     }

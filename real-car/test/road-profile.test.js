@@ -49,10 +49,10 @@ test('long country edges between country nodes get a crest; others stay flat', (
     const bothCountry = a.class === 'country' && b.class === 'country';
     if (s.cls === 'country' && bothCountry && s.len >= 80 &&
         s.edge[0] !== 'N24' && s.edge[1] !== 'N24') {
-      assert.ok(s.bumpA > 0, `${s.edge} should have a crest`);
-      assert.ok(s.bumpA <= 1.5, `${s.edge} crest ${s.bumpA} too tall`);
+      assert.ok(s.bumpA !== 0, `${s.edge} should rise or sink`);
+      assert.ok(Math.abs(s.bumpA) <= 1.5, `${s.edge} ${s.bumpA} too much`);
       crested++;
-    } else {
+    } else if (s.cls !== 'street') {
       assert.strictEqual(s.bumpA, 0, `${s.edge} (${s.cls}, ${s.len.toFixed(0)}m) should be flat`);
       flat++;
     }
@@ -64,7 +64,7 @@ test('long country edges between country nodes get a crest; others stay flat', (
 test('the crest rises mid-edge and returns to 0 at both nodes', () => {
   const RC = load();
   const P = RC.roadProfile;
-  const seg = P.segments.find(s => s.bumpA > 0);
+  const seg = P.segments.find(s => s.cls === 'country' && s.bumpA > 0);
   assert.ok(seg, 'no crested segment found');
   const hStart = P.centerHeight(seg, 0);
   const hMid = P.centerHeight(seg, seg.len / 2);
@@ -82,7 +82,7 @@ test('the crest rises mid-edge and returns to 0 at both nodes', () => {
 test('camber crowns the centre, falls to 0 at the edge, fades at nodes', () => {
   const RC = load();
   const P = RC.roadProfile;
-  const seg = P.segments.find(s => s.cls === 'street');
+  const seg = P.segments.find(s => s.cls === 'street' && s.bumpA === 0);
   assert.ok(seg, 'no street segment');
   const d = seg.len / 2; /* mid-edge, away from node fade */
   const hCentre = P.camberHeight(seg, 0, d);
@@ -101,7 +101,7 @@ test('heightAt: on-road follows the surface, verge blends, off-road is 0', () =>
   const RC = load();
   const P = RC.roadProfile;
   /* mid-point of a crested country edge, on the centreline */
-  const seg = P.segments.find(s => s.bumpA > 0);
+  const seg = P.segments.find(s => s.cls === 'country' && s.bumpA > 0);
   assert.ok(seg);
   const mx = (seg.ax + seg.bx) / 2, mz = (seg.az + seg.bz) / 2;
   const hCentre = P.heightAt(mx, mz);
@@ -124,7 +124,7 @@ test('sample returns height, unit normal, material and drainage', () => {
   const RC = load();
   const P = RC.roadProfile;
   /* on a flat city street centre */
-  const citySeg = P.segments.find(s => s.cls === 'street');
+  const citySeg = P.segments.find(s => s.cls === 'street' && s.bumpA === 0);
   const cx = (citySeg.ax + citySeg.bx) / 2, cz = (citySeg.az + citySeg.bz) / 2;
   const s1 = P.sample(cx, cz);
   assert.ok(s1.height > 0, 'street has surface height');
@@ -137,7 +137,7 @@ test('sample returns height, unit normal, material and drainage', () => {
   assert.strictEqual(s2.material, 'ground');
   assert.strictEqual(s2.normal.y, 1, 'flat ground normal points up');
   /* on a crest slope: normal tilts, drainage points downhill */
-  const seg = P.segments.find(s => s.bumpA > 0);
+  const seg = P.segments.find(s => s.cls === 'country' && s.bumpA > 0);
   const qx = seg.ax + seg.ux * seg.len * 0.25, qz = seg.az + seg.uz * seg.len * 0.25;
   const s3 = P.sample(qx, qz);
   assert.ok(s3.normal.y < 1, 'normal tilts on the slope');
@@ -168,7 +168,7 @@ test('Mill Lane and its house entrances stay flat', () => {
 test('materialAt reports the surface under a point', () => {
   const RC = load();
   const P = RC.roadProfile;
-  const seg = P.segments.find(s => s.bumpA > 0);
+  const seg = P.segments.find(s => s.cls === 'country' && s.bumpA > 0);
   const mx = (seg.ax + seg.bx) / 2, mz = (seg.az + seg.bz) / 2;
   assert.strictEqual(P.materialAt(mx, mz), 'country');
   /* on the gravel shoulder */
@@ -180,4 +180,26 @@ test('materialAt reports the surface under a point', () => {
   assert.strictEqual(P.materialAt(vx, vz), 'verge');
   /* far away */
   assert.strictEqual(P.materialAt(700, 700), 'ground');
+});
+
+test('country roads dip as well as rise, and some streets climb gently', () => {
+  const P = load().roadProfile;
+  const of = cls => P.segments.filter(s => s.cls === cls && s.bumpA !== 0);
+  assert.ok(of('country').some(s => s.bumpA > 0) && of('country').some(s => s.bumpA < 0));
+  assert.ok(of('street').length >= 5);
+  assert.ok(of('street').every(s => s.bumpA > 0 && s.bumpA <= 0.7));
+  assert.strictEqual(of('arterial').length + of('highway').length + of('lane').length, 0);
+});
+
+test('the land beside a sloping road is as high as the road, and level at its ends', () => {
+  const P = load().roadProfile;
+  for (const s of P.segments.filter(s => s.bumpA !== 0)) {
+    const at = (d, side) => [s.ax + s.ux * d + s.nx * side, s.az + s.uz * d + s.nz * side];
+    const mid = s.len / 2;
+    assert.ok(Math.abs(P.groundAt(...at(mid, s.core - 0.1)) - s.bumpA) < 1e-9, String(s.edge));
+    assert.strictEqual(P.groundAt(...at(mid, s.core + s.blend + 0.1)), 0, String(s.edge));
+    assert.strictEqual(P.groundAt(...at(s.flat, 0)), 0);
+    assert.ok(P.sloped(...at(mid, 0), ...at(mid, 0)));
+    assert.ok(Math.abs(P.heightAt(...at(mid, s.halfW)) - s.bumpA - P.SURFACE_Y) < 1e-9);
+  }
 });

@@ -15,11 +15,16 @@ const chrome = [process.env.CHROME, 'google-chrome', 'chromium', 'chromium-brows
   .find(name => name && spawnSync(name, ['--version']).status === 0);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/* how long each wait took, to see where a slow machine loses its time */
+const took = [];
 async function until(what, check, seconds) {
-  const end = Date.now() + seconds * 1000;
+  const from = Date.now();
+  /* seconds: on an ordinary machine. GitHub's can be three times as slow,
+     and the test's own limit catches a game that hangs */
+  const end = Date.now() + seconds * 3000;
   while (Date.now() < end) {
     const value = await check();
-    if (value) return value;
+    if (value) { took.push(what + ' ' + Math.round((Date.now() - from) / 1000) + ' s'); return value; }
     await sleep(100);
   }
   throw new Error('gave up waiting for ' + what);
@@ -81,12 +86,15 @@ async function connect(browser, dir) {
 }
 
 test('the game starts, drives and walks without an error',
-  { timeout: 150000, skip: !chrome && !process.env.CI && 'no Chrome on this machine' }, async t => {
+  /* GitHub's machines draw it in software, some half as fast as others: the
+     waits below say what is stuck, this limit is only for one that hangs */
+  { timeout: 300000, skip: !chrome && !process.env.CI && 'no Chrome on this machine' }, async t => {
     assert.ok(chrome, 'Chrome is needed');
     /* at home: a Chromium from snap has a /tmp of its own */
     const dir = fs.mkdtempSync(path.join(os.homedir(), 'real-car-test-'));
     let page;
     t.after(async () => {
+      t.diagnostic('waited: ' + took.join(', '));
       if (page) await page.close();
       /* a helper may still be writing: a folder left behind is no fault of the game */
       try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { t.diagnostic(e.message); }
