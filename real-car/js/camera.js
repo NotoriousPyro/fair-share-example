@@ -40,6 +40,8 @@
  * round, stays while he looks and eases back after a pause
  * (js/car-orbit.js). In the cockpit, tank and aircraft it reaches
  * lookAroundLimit radians per side and returns at recenterSpeed rad/s.
+ * In a tank the view goes all the way round like the car orbit and stays
+ * where it is left (no idle return), so the mouse alone lays the gun.
  * Cockpit: the eye sits at tuning camera.cockpitEye in car-local space
  * (currently (-0.28, 1.2, 0): the driver sits left of the interior
  * origin, which is the floor pan at y = 0), rigid to the car; dragging
@@ -276,7 +278,7 @@ RC.camera = (function () {
       var dy = locked ? e.movementY : e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      if (locked && ((!aiming && !onFoot() && !inCar()) ||
+      if (locked && ((!aiming && !onFoot() && !inCar() && !inTank()) ||
           Math.abs(dx) > LOCK_JUMP || Math.abs(dy) > LOCK_JUMP)) return;
       if (dx || dy) lookedAt = performance.now();
       if (aiming) {
@@ -290,7 +292,7 @@ RC.camera = (function () {
         return;
       }
       if (onFoot() && footYaw !== null) footYaw -= dx * YAW_SENS;   /* all the way round */
-      else if (orbiting()) lookYaw = RC.carOrbit.turn(lookYaw, dx * YAW_SENS);
+      else if (orbiting() || inTank()) lookYaw = RC.carOrbit.turn(lookYaw, dx * YAW_SENS);
       else lookYaw = clamp(lookYaw + dx * YAW_SENS, -tuning.lookAroundLimit, tuning.lookAroundLimit);
       lookPitch = clamp(lookPitch - dy * PITCH_SENS, -PITCH_LIMIT, PITCH_LIMIT);
     });
@@ -301,9 +303,10 @@ RC.camera = (function () {
     api.camera = camera;
   }
 
-  /* On foot or in a car a click in the view takes the mouse: it then looks
-     around without a button held. Escape, a menu or panel, a tank or
-     aircraft and a lost window give it back; where the browser refuses, dragging still looks. */
+  /* On foot, in a car or in a tank a click in the view takes the mouse: it
+     then looks around without a button held. Escape, a menu or panel, an
+     aircraft and a lost window give it back; where the browser refuses,
+     dragging still looks. */
   var mouseKept = false, takingPress = false, lockRefused = false, watching = false;
   var held = false, escapedAt = -1e9, told = false;
   var ESCAPE_MS = 200;
@@ -311,7 +314,7 @@ RC.camera = (function () {
   var PANELS = '.overlay, .dealership-choice, #garage-panel, dialog[open]';
 
   function mayHoldMouse() {
-    if (!(onFoot() || inCar()) || !RC.app || RC.app.getState() !== 'play') return false;
+    if (!(onFoot() || inCar() || inTank()) || !RC.app || RC.app.getState() !== 'play') return false;
     /* the open map and the More menu are there to be clicked */
     if (document.body.matches('.map-open, .more-open')) return false;
     var panels = document.querySelectorAll(PANELS);
