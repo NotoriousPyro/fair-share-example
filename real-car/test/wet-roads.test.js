@@ -7,32 +7,61 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 function loadWetRoads(wetness) {
-  const context = { window: null, console };
+  const math = Object.create(Math);
+  math.random = () => 0.5;
+  const context = { window: null, console, Math: math };
   context.window = context;
   context.THREE = {
-    Group: class { constructor() { this.children = []; this.name = ''; } add(c) { this.children.push(c); } },
-    Mesh: class { constructor(g, m) { this.geometry = g; this.material = m; this.visible = true; this.position = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } }; this.scale = { setScalar() {} }; } },
+    Group: class {
+      constructor() { this.children = []; this.name = ''; this.parent = null; }
+      add(c) { this.children.push(c); c.parent = this; }
+      traverse(fn) {
+        fn(this);
+        for (const child of this.children) {
+          if (child.traverse) child.traverse(fn); else fn(child);
+        }
+      }
+    },
+    Mesh: class {
+      constructor(g, m) {
+        this.geometry = g; this.material = m; this.visible = true;
+        this.position = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } };
+        this.scale = { x: 1, y: 1, z: 1, setScalar(v) { this.x = this.y = this.z = v; } };
+      }
+    },
     SphereGeometry: class {},
-    MeshBasicMaterial: class { constructor(o) { Object.assign(this, o); } },
+    MeshBasicMaterial: class {
+      constructor(o) { Object.assign(this, o); }
+      clone() { return new this.constructor(Object.assign({}, this)); }
+    },
     Vector3: class { constructor() { this.x = 0; this.y = 0; this.z = 0; } set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } }
   };
+  const scene = new context.THREE.Group();
   context.RC = {
     weather: { state: { wetness, intensity: 0.5, wind: { x: 0, z: 0 }, snow: 0 } },
-    core: { scene: null },
+    core: { scene },
     car: { groundHeight: () => 0 },
     camera: { camera: { position: { x: 0, y: 0, z: 0 } } },
     precipitation: { sheltered: () => false }
   };
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/wet-roads.js'), 'utf8'), context);
-  return context.RC.wetRoads;
+  const api = context.RC.wetRoads;
+  api.context = context;
+  api.scene = scene;
+  return api;
+}
+
+function sprayMeshes(wr) {
+  const group = wr.scene.children.find(child => child.name === 'wet-roads-spray');
+  return group ? group.children : [];
 }
 
 test('wet-roads: dry road has no spray', () => {
   const wr = loadWetRoads(0);
   wr.init();
   wr.spray(0, 0, 0, 20, 0);
-  /* no spray pool is created when dry — spray() returns early */
+  assert.strictEqual(sprayMeshes(wr).filter(mesh => mesh.visible).length, 0, 'dry road emits nothing');
   assert.strictEqual(wr.wetness, 0, 'starts dry');
 });
 
@@ -50,6 +79,62 @@ test('wet-roads: clear() restores dry state', () => {
   for (let i = 0; i < 30; i++) wr.update(1 / 60);
   wr.clear();
   assert.strictEqual(wr.wetness, 0, 'clear restores dry');
+});
+
+test('wet-roads: wind carries spray sideways', () => {
+  const wr = loadWetRoads(1);
+  wr.context.RC.weather.state.wind = { x: 10, z: 0 };
+  wr.init();
+  wr.spray(0, 1, 0, 20, 0);
+  const active = sprayMeshes(wr).filter(mesh => mesh.visible);
+  assert.ok(active.length > 0, 'spray was emitted');
+  wr.update(0.05);
+  assert.ok(active[0].position.x > 0.1, `wind did not move the spray: x=${active[0].position.x}`);
+});
+
+test('wet-roads: lying snow suppresses tyre spray', () => {
+  const wr = loadWetRoads(1);
+  wr.context.RC.weather.state.snow = 1;
+  wr.init();
+  wr.spray(0, 1, 0, 20, 0);
+  assert.strictEqual(sprayMeshes(wr).filter(mesh => mesh.visible).length, 0);
+});
+
+test('wet-roads: shelter slows drying instead of merely brightening wetness', () => {
+  const open = loadWetRoads(1), sheltered = loadWetRoads(1);
+  for (let i = 0; i < 30; i++) { open.update(1 / 60); sheltered.update(1 / 60); }
+  open.context.RC.weather.state.wetness = 0;
+  sheltered.context.RC.weather.state.wetness = 0;
+  sheltered.context.RC.precipitation.sheltered = () => true;
+  open.update(1);
+  sheltered.update(1);
+  assert.ok(sheltered.wetness > open.wetness,
+    `sheltered ${sheltered.wetness} did not dry more slowly than open ${open.wetness}`);
+});
+
+test('wet-roads: a storm emits more spray than drizzle at the same speed', () => {
+  const drizzle = loadWetRoads(1), storm = loadWetRoads(1);
+  drizzle.context.RC.weather.state.intensity = 0.5;
+  storm.context.RC.weather.state.intensity = 1;
+  drizzle.init(); storm.init();
+  drizzle.spray(0, 1, 0, 20, 0); storm.spray(0, 1, 0, 20, 0);
+  const light = sprayMeshes(drizzle).filter(mesh => mesh.visible).length;
+  const heavy = sprayMeshes(storm).filter(mesh => mesh.visible).length;
+  assert.ok(heavy > light, `storm emitted ${heavy}, drizzle emitted ${light}`);
+});
+
+test('wet-roads: older spray fades independently of a new burst', () => {
+  const wr = loadWetRoads(1);
+  wr.init();
+  wr.spray(0, 1, 0, 20, 0);
+  for (let i = 0; i < 8; i++) wr.update(0.05);
+  wr.spray(0, 1, 0, 20, 0);
+  for (let i = 0; i < 2; i++) wr.update(0.05);
+  const active = sprayMeshes(wr).filter(mesh => mesh.visible);
+  assert.ok(active.length >= 2, 'both bursts are still alive');
+  const older = active[0], newer = active[active.length - 1];
+  assert.ok(older.material.opacity < newer.material.opacity,
+    `older opacity ${older.material.opacity} was not below new opacity ${newer.material.opacity}`);
 });
 
 test('road-runoff: module loads and has the expected API', () => {
