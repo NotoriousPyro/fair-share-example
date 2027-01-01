@@ -1,6 +1,7 @@
 /* Real Car — what a LAN game (session.js) shows: the friends walking about.
  *
- * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null }
+ * RC.lanWorld = { init(), update(dt), avatar(id) -> { root, mode } or null,
+ *                friends() -> [{ id, letter, colour, pos }] }
  *
  * The host resolves on-foot movement. Motion owns the wire format and timing. */
 window.RC = window.RC || {};
@@ -96,6 +97,7 @@ RC.lanWorld = (function () {
     var a = avatars[id];
     if (!a) return;
     delete avatars[id];
+    RC.lanArms.dispose(a);
     a.restore();
     RC.core.scene.remove(a.root);
     a.root.traverse(function (o) { if (o.isSkinnedMesh) { o.skeleton.dispose(); o.geometry.dispose(); } });
@@ -143,7 +145,7 @@ RC.lanWorld = (function () {
     var p = RC.lanMotion.sample(a.trail);
     a.mode = p.m;
     var at = !p.m && RC.lanVehicles.sitting(id);
-    if (at) { a.crouch.restore(); return seat(a, at); }
+    if (at) { RC.lanArms.restore(a); a.crouch.restore(); return seat(a, at); }
     if (a.in) {
       a.in = null;
       limbs(a.rig, 0, 0, 0, 0);
@@ -153,6 +155,7 @@ RC.lanWorld = (function () {
     }
     a.root.visible = a.label.visible = a.shadow.visible = p.m === 1;
     if (!p.m) return;
+    RC.lanArms.restore(a);
     a.fight.restore();
     if (a.fall) {
       /* the dead stay down: stop short of getting up */
@@ -181,6 +184,7 @@ RC.lanWorld = (function () {
     a.crouch.update(dt, { down: !!(p.pose & 2), peek: !!(p.pose & 4),
       lean: p.pose & 8 ? -1 : p.pose & 16 ? 1 : 0, speed: speed });
     a.fight.update(dt);
+    if (!a.dead) RC.lanArms.show(a, a.root.userData.lanSeat, dt);
     a.label.position.set(p.x, p.y + 2.05 - 0.5 * a.crouch.amount, p.z);
   }
 
@@ -195,6 +199,25 @@ RC.lanWorld = (function () {
     if (state !== 'menu' && state !== 'intro') RC.lanAircraft.update(dt);
     if (state !== 'menu' && state !== 'intro') RC.lanState.update(dt);
     for (var id in avatars) if (avatars[id].trail.length) show(avatars[id], dt, Number(id));
+  }
+
+  /* where a friend is, as it is drawn here: on foot, in a car or an
+     aircraft, else as last heard */
+  function where(id) {
+    var a = avatars[id];
+    if (a && a.root.visible) return a.root.position;
+    var mesh = RC.lanVehicles.meshOf(id) || RC.lanAircraft.meshOf(id);
+    return mesh ? mesh.position : RC.lanMotion.player(id);
+  }
+
+  /* everybody else in the game, for the satnav (minimap-friends.js) */
+  function friends() {
+    if (!RC.lan || !RC.lan.id) return [];
+    return RC.lan.peers.map(function (id) {
+      var name = RC.lanNames.of(id);
+      return { id: id, colour: COLOURS[id], pos: where(id),
+        letter: name === RC.lanNames.seat(id) ? String(id) : Array.from(name)[0].toUpperCase() };
+    }).filter(function (f) { return f.pos; });
   }
 
   /* A guest arrives on foot beside the host. */
@@ -240,5 +263,5 @@ RC.lanWorld = (function () {
     } });
   }
 
-  return { init: init, update: update, avatar: function (id) { return avatars[id] || null; } };
+  return { init: init, update: update, friends: friends, avatar: function (id) { return avatars[id] || null; } };
 })();

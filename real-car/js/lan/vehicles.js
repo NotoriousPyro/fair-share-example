@@ -60,7 +60,8 @@ RC.lanVehicleSeats = function () {
  * says where it is; the host checks that, hands out the seats and tells
  * everybody. Another player's car is drawn here as a solid copy. A car
  * reaches the wire as [type, colour, x, y, z, heading, driven, traffic id,
- * driver's foot x, z], lengths in centimetres and headings in milliradians. */
+ * driver's foot x, z] and what vehicle-visuals.js moves, lengths in
+ * centimetres and headings in milliradians. */
 RC.lanVehicles = (function () {
   'use strict';
 
@@ -86,7 +87,8 @@ RC.lanVehicles = (function () {
     var ps = RC.player.state;
     return [Math.max(0, TYPES.indexOf(typeOf(mesh))), mesh.userData.colour || 0,
       cm(pos.x), cm(pos.y || 0), cm(pos.z), mrad(heading), driven ? 1 : 0,
-      mesh.userData.net || 0, cm(ps.pos.x), cm(ps.pos.z)];
+      mesh.userData.net || 0, cm(ps.pos.x), cm(ps.pos.z)]
+      .concat(RC.lanVehicleVisuals.fields(mesh, driven, RC.car.state.speed));
   }
 
   function typeOf(mesh) {
@@ -372,7 +374,11 @@ RC.lanVehicles = (function () {
   /* my own car: driven, or left standing */
   function update(dt) {
     if (!lan().id) return;
-    for (var id in cars) glide(cars[id], dt);
+    var now = performance.now();
+    for (var id in cars) {
+      glide(cars[id], dt);
+      RC.lanVehicleVisuals.update(cars[id], Number(id), dt, now);
+    }
     var ps = RC.player.state, playing = RC.app.getState() === 'play';
     if (riding !== null) {
       var v = view();
@@ -418,7 +424,7 @@ RC.lanVehicles = (function () {
   }
 
   function validRow(r) {
-    return whole(r, 10) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] <= 40 &&
+    return whole(r, 13) && r[0] >= 0 && r[0] < TYPES.length && r[1] >= 0 && r[1] <= 40 &&
       Math.abs(r[2]) <= 150000 && Math.abs(r[4]) <= 150000 ? r : null;
   }
 
@@ -432,8 +438,22 @@ RC.lanVehicles = (function () {
     return list;
   }
 
+  /* the drawn cars, for their emergency lamps' light (emergency-lighting.js) */
+  function meshes(fn) { for (var id in cars) fn(cars[id].mesh); }
+
   /* whose car that seat rides in, or null */
   function carOf(id) { var r = seatOf(id); return r ? r[1] : null; }
+
+  /* the car that seat drives or rides in, as drawn here, or null */
+  function meshOf(id) {
+    var r = seatOf(id), driver = r ? r[1] : id;
+    if (driver === lan().id) {
+      var ps = RC.player.state;
+      return r ? ps.car && ps.car.mesh || RC.car.mesh : null;
+    }
+    var c = cars[driver];
+    return c && c.row[6] ? c.mesh : null;
+  }
 
   /* where another player sits, to draw him there: { mesh, seat }, 0 the wheel */
   function sitting(id) {
@@ -507,7 +527,7 @@ RC.lanVehicles = (function () {
   }
 
   return { init: init, update: update, park: park, reach: reach, leave: leave,
-    occupied: occupied, carOf: carOf, sitting: sitting,
+    occupied: occupied, carOf: carOf, meshOf: meshOf, meshes: meshes, sitting: sitting,
     get riding() { return riding; },
     /* what the dials and the map show a passenger */
     dials: function (own) {
