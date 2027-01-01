@@ -184,3 +184,17 @@ test('a friend who joins after the blast is told of the wreck, without the blast
   late.on.wreck(2, 1);
   assert.strictEqual(late.charred.length, 1);
 });
+
+test('a friend\'s car on the move carries its velocity, a standing one none', () => {
+  const g = game();
+  g.feet[2] = { x: 10, z: 0 };
+  g.drive(2, 10);
+  const seen = () => { const out = []; g.RC.lanVehicles.moving((mesh, car) => out.push(car.skid)); return out; };
+  assert.strictEqual(seen().length, 0);
+  g.drive(2, 11);
+  g.drive(2, 12);
+  assert.deepStrictEqual([Math.round(seen()[0].vx), Math.round(seen()[0].vz)], [10, 0]);
+  g.drive(2, 12);
+  g.drive(2, 12);
+  assert.strictEqual(seen().length, 0);
+});
