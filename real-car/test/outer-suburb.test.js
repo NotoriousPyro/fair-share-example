@@ -33,3 +33,25 @@ test('the estate stands on its own ground, clear of roads, lanes and each other'
   });
   assert.ok(homes.some(p => p.height > 7) && homes.some(p => p.worn < 0.3) && homes.some(p => p.worn > 0.7));
 });
+
+test('Mill Lane is a road: joined to both country roads, as wide as its asphalt', () => {
+  const RC = load();
+  const { nodes, edges } = RC.data.graph, { lanes, centre, homes } = RC.outerSuburb;
+  const lane = edges.filter(e => e.class === 'lane');
+  /* every length of it lies on the drawn asphalt */
+  lane.forEach(e => [nodes[e.a], nodes[e.b]].forEach(n =>
+    assert.ok(lanes.some(l => n.x >= l.x0 - 4 && n.x <= l.x1 + 4 && n.z >= l.z0 - 4 && n.z <= l.z1 + 4),
+      e.a + e.b + ' leaves the lane')));
+  /* one can drive from the start's side of town to the estate and back */
+  const seen = new Set(['C11']);
+  for (let more = true; more;) {
+    more = false;
+    edges.forEach(e => [[e.a, e.b], [e.b, e.a]].forEach(([a, b]) => {
+      if (seen.has(a) && !seen.has(b) && (!e.oneWay || a === e.a)) { seen.add(b); more = true; }
+    }));
+  }
+  assert.ok(['M1', 'M2', 'M3', 'M4'].every(id => seen.has(id)));
+  assert.ok(lane.every(e => e.oneWay === 0));
+  assert.ok(Object.values(nodes).some(n => n.x === centre.x && n.z === centre.z), 'arrives on the lane');
+  assert.ok(homes.length > 0);
+});

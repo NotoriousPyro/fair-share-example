@@ -21,11 +21,11 @@ function create(rules, now = Date.now) {
   /* s since the city began: the day goes round as in js/daycycle.js */
   const time = () => Math.round((now() - born) / 100) / 10;
 
-  /* on the pavement side of where the game starts, side by side */
+  /* on the pavement side of where the game starts, two abreast */
   function place(id) {
-    const back = (id - 2) * 1.6;
-    return { x: start.x - 1.8 * Math.cos(heading) + Math.sin(heading) * back,
-      z: start.z + 1.8 * Math.sin(heading) + Math.cos(heading) * back, h: heading };
+    const back = Math.floor((id - 2) / 2) * 1.4, aside = 1.8 + (id - 2) % 2 * 0.9;
+    return { x: start.x - aside * Math.cos(heading) + Math.sin(heading) * back,
+      z: start.z + aside * Math.sin(heading) + Math.cos(heading) * back, h: heading };
   }
 
   /* extension points: what a newcomer hears, and what a player may change */

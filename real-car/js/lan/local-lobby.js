@@ -8,6 +8,7 @@
  *   state                'loading', 'unavailable' (no answer yet), 'absent'
  *                        (no host program), 'none' (a file), 'empty' or 'ready'
  *   served               true once one answered
+ *   busy                 true while he lists a game or asks to join one
  *   retry()              look again now after no answer
  *   host()               list an own game
  *   view(box, button)    add its part to the lobby panel
@@ -65,7 +66,7 @@ RC.lanLocal = (function () {
   }
 
   function retry() {
-    if (found !== 'unavailable' || probing) return;
+    if (found !== 'unavailable' && found !== 'absent' || probing) return;
     found = 'loading';
     changed(true);
     probe();
@@ -140,7 +141,7 @@ RC.lanLocal = (function () {
       var known = waiting.map(function (w) { return w.ask; });
       waiting = (r.asks || []).filter(function (a) { return a.state === 'waiting'; });
       waiting.forEach(function (w) {
-        if (known.indexOf(w.ask) < 0) tell(w.name + ' wants to join: Pause, then Play with friends');
+        if (known.indexOf(w.ask) < 0) tell(w.name + ' wants to join: Pause, then Multiplayer');
       });
       if (!letting) return;
       var its = (r.asks || []).filter(function (a) { return a.ask === letting.ask; })[0];
@@ -346,6 +347,7 @@ RC.lanLocal = (function () {
       box.appendChild(a);
     });
     box.appendChild(button('btn-lan-open', 'Host a game', games.length || city ? 'secondary' : '', open));
+    box.appendChild(button('btn-lan-refresh', 'Refresh', 'secondary', look));
   }
 
   return {
@@ -372,6 +374,8 @@ RC.lanLocal = (function () {
     },
     get state() { return found === 'ready' && !games.length ? 'empty' : found; },
     get served() { return found === 'ready'; },
+    /* listing his own game, or asking to join one */
+    get busy() { return !!(mine || asked || opening); },
     retry: retry,
     host: open,
     view: view,

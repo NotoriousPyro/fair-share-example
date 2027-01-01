@@ -94,6 +94,9 @@ test('the screen a friend joins on has the name box', () => {
   }
   RC.lanLobby.init();
   menu.kids.find((k) => k.id === 'btn-lan-menu').on.click();
+  const press = (id) => all.filter((e) => e.id === id).pop().on.click();
+  press('btn-lan-qr');
+  press('btn-lan-guest');
   const shown = (e) => [e, ...(e.kids || []).flatMap(shown)];
   assert.ok(shown(body).some((e) => e.id === 'lan-name'));
 });
@@ -135,6 +138,8 @@ test('the screen a friend joins on says where the host program is', () => {
   }
   RC.lanLobby.init();
   menu.kids.find((k) => k.id === 'btn-lan-menu').on.click();
+  const press = (id) => all.filter((e) => e.id === id).pop().on.click();
+  press('btn-lan-local');
   const shown = (e) => [e, ...(e.kids || []).flatMap(shown)];
   assert.ok(shown(body).some((e) => /play-together\/$/.test(e.href)));
 });
