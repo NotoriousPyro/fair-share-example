@@ -404,6 +404,17 @@ RC.lanVehicles = (function () {
   /* whose car that seat rides in, or null */
   function carOf(id) { var r = seatOf(id); return r ? r[1] : null; }
 
+  /* the car that seat drives or rides in, as drawn here, or null */
+  function meshOf(id) {
+    var r = seatOf(id), driver = r ? r[1] : id;
+    if (driver === lan().id) {
+      var ps = RC.player.state;
+      return r ? ps.car && ps.car.mesh || RC.car.mesh : null;
+    }
+    var c = cars[driver];
+    return c && c.row[6] ? c.mesh : null;
+  }
+
   function init() {
     var net = lan();
     seats = RC.lanVehicleSeats();
@@ -467,7 +478,7 @@ RC.lanVehicles = (function () {
   }
 
   return { init: init, update: update, park: park, reach: reach, leave: leave,
-    occupied: occupied, carOf: carOf,
+    occupied: occupied, carOf: carOf, meshOf: meshOf,
     get riding() { return riding; },
     /* what the dials and the map show a passenger */
     dials: function (own) {
