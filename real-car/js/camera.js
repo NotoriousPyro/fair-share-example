@@ -1343,12 +1343,13 @@ RC.camera = (function () {
     return true;
   }
 
-  function castNear(o, hits) {
+  function castNear(o, hits, caster) {
+    var by = caster || raycaster;
     if (!o.isMesh) return;
     var g = o.geometry, range = g.drawRange;
     if (g.attributes.position.count < 3000 || range.count !== Infinity ||
         o.isSkinnedMesh || o.isInstancedMesh) {
-      raycaster.intersectObject(o, false, hits);
+      by.intersectObject(o, false, hits);
       return;
     }
     var list = bounds(g);
@@ -1360,22 +1361,22 @@ RC.camera = (function () {
     if (!(sMin > 0)) sMin = sMax > 0 ? sMax : 1;
     if (!(sMax > 0)) sMax = 1;
     inverse.copy(o.matrixWorld).invert();
-    localRay.copy(raycaster.ray).applyMatrix4(inverse);
-    var near = raycaster.near / sMax, far = raycaster.far / sMin;
+    localRay.copy(by.ray).applyMatrix4(inverse);
+    var near = by.near / sMax, far = by.far / sMin;
     // Limit the stock triangle test without changing the rendered mesh.
     try {
       for (var i = 0; i < list.length; i++) {
         if (!segmentHitsBox(localRay, list[i].box, near, far)) continue;
         g.drawRange = list[i];
-        o.raycast(raycaster, hits);
+        o.raycast(by, hits);
       }
     } finally { g.drawRange = range; }
   }
 
   /* as raycaster.intersectObjects(list, false), nearest first */
-  function meshHits(list) {
+  function meshHits(list, caster) {
     var hits = [];
-    for (var i = 0; i < list.length; i++) castNear(list[i], hits);
+    for (var i = 0; i < list.length; i++) castNear(list[i], hits, caster);
     return hits.sort(function (a, b) { return a.distance - b.distance; });
   }
 
@@ -1909,6 +1910,7 @@ RC.camera = (function () {
   }
 
   var api = {
+    meshHits: meshHits,
     init: init,
     freeShare: freeShare,
     update: update,
