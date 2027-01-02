@@ -387,7 +387,8 @@ RC.models.rollCage = (function () {
         if (fX === null || bX === null) return;
         var dx = Math.min(fX, bX) - GAP_DOOR - BAR_R;
         var lo = new V(s * dx, ap.sill + PLATE_H + BAR_R, ap.front + 0.08);
-        var hi = new V(s * dx, ap.header - 0.06, ap.back - 0.08);
+        /* up to the belt line: higher and it bars the side window */
+        var hi = new V(s * dx, Math.min(beltY, ap.header - 0.06), ap.back - 0.08);
         bar('cage-doors', lo, hi);
         bar('cage-doors', lo, new V(s * dx, lo.y, ap.back - 0.08));
         joints.push(lo, hi);
@@ -521,11 +522,14 @@ RC.models.rollCage = (function () {
     model.add(group);
     root.updateWorldMatrix(true, true);
     Object.keys(parts).forEach(function (name) { weldPart(parts[name]); });
-    /* nothing here stops a bullet or takes a dent: the skin round it does */
+    /* nothing here stops a bullet or takes a dent: the skin round it does.
+     * workshopHardware keeps the workshop's cutaway from turning the cage
+     * itself to glass — it is what the cutaway exists to show */
     group.traverse(function (o) {
       if (!o.isMesh) return;
       o.raycast = function () {};
       o.userData.noDent = true;
+      o.userData.workshopHardware = true;
     });
     /* the cheap distance view: every bar in one draw, shared by cars whose
      * measured layout is the same */
@@ -558,6 +562,7 @@ RC.models.rollCage = (function () {
       var farMesh = new THREE.Mesh(geo, steel);
       farMesh.raycast = function () {};
       farMesh.userData.noDent = true;
+      farMesh.userData.workshopHardware = true;
       farGroup.add(farMesh);
     }
     farGroup.visible = false;

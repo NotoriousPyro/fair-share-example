@@ -104,10 +104,13 @@ RC.tuningParts = (function () {
        mass(parts, settings)   weight it adds (js/tuning-mass.js)
        rows(a, b, row)         its comparison (js/workshop-graphs.js)
        art { part, render }    its drawings (js/workshop-art.js)
-       focus                   where the camera looks (js/workshop-focus.js)
-       cutaway, hardware(settings, build, car)
+       focus                   where the camera looks (js/workshop-focus.js),
+                               or a function of the candidate map giving that
+       cutaway, hardware(settings, build, car, parts)
                                what shows on the car in the workshop
-                               (js/models/workshop-running-gear.js) */
+                               (js/models/workshop-running-gear.js); parts
+                               is the candidate map, for families whose
+                               hardware depends on the level picked */
   var families = {};
   function register(f) {
     families[f.category.id] = f;
@@ -126,7 +129,11 @@ RC.tuningParts = (function () {
   var TAKES = { 'vehicles.van': 'van', 'vehicles.hatch': 'compact', 'vehicles.coupe': 'sports' };
   var FITS = { van: 'vans', compact: 'hatchbacks', sports: 'coupes', sedan: 'sedans and estates' };
 
-  var NOT_ON = { 'vehicles.van': ['tyres-race', 'suspension-race', 'cams-race', 'brakes-race'] };
+  /* a van or an ambulance has no cage or bracing made for its cab
+   * (js/parts/cage.js; js/models/roll-cage.js lists the families that do) */
+  var NOT_ON = { 'vehicles.van': ['tyres-race', 'suspension-race', 'cams-race', 'brakes-race',
+      'brace-strut', 'brace-body', 'cage-hoop', 'cage-competition'],
+    'vehicles.ambulance': ['brace-strut', 'brace-body', 'cage-hoop', 'cage-competition'] };
 
   /* Adjustable once a suspension kit is fitted; heights in metres from
      stock, the rest as shares of stock. */
