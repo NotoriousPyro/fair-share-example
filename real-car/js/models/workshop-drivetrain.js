@@ -35,6 +35,13 @@ RC.models.workshopDrivetrain = (function () {
   var now = null;
   var amber = null;
 
+  var SLOTS = { transmission: true, flywheel: true, clutch: true };
+  /* what each fitted flywheel and clutch looks like: thickness in metres */
+  var FLYWHEEL = { stock: { skin: 'cast', t: 0.050 },
+    'flywheel-sports': { skin: 'steel', t: 0.032 },
+    'flywheel-race': { skin: 'steel', t: 0.018, holes: 8 } };
+  var CLUTCH = { stock: 'cast', 'clutch-sports': 'yellow', 'clutch-race': 'blue' };
+
   /* a box on trial, not yet bought: it glows until it is paid for */
   function proposed() {
     if (!amber) {
@@ -67,6 +74,32 @@ RC.models.workshopDrivetrain = (function () {
     return (stock || RC.data.transmissions.sedan).ratios;
   }
 
+  function onTrial(state, parts, slot) {
+    return !!parts[slot] && parts[slot] !== (state.fitted || {})[slot];
+  }
+
+  /* the bellhousing ahead of the box, cut open to show the flywheel, the
+     clutch plate and the pressure plate, drawn apart along the shaft so
+     each one shows; end: the box's face */
+  function bellhousing(b, state, parts, w, y, end) {
+    var l = 0.30, r = 0.115, gap = 0.085, front = end - l;
+    var wheel = FLYWHEEL[parts.flywheel] || FLYWHEEL.stock;
+    var wheelSkin = onTrial(state, parts, 'flywheel') ? 'proposed' : wheel.skin;
+    var plateSkin = onTrial(state, parts, 'clutch') ? 'proposed' : CLUTCH[parts.clutch] || CLUTCH.stock;
+    var face = front + 0.025 + wheel.t;
+    function disc(skin, radius, t, z) { b.can(skin, radius, t, 0, y, z, Math.PI / 2, 0, 28); }
+    [-1, 1].forEach(function (s) { b.box('cast', w, 0.016, l, 0, y + s * (r + 0.014), end - l / 2); });
+    disc(wheelSkin, r, wheel.t, face - wheel.t / 2);
+    for (var i = 0; i < (wheel.holes || 0); i++) {
+      var a = i * Math.PI * 2 / wheel.holes;
+      b.can('cast', 0.016, 0.004, Math.cos(a) * r * 0.68, y + Math.sin(a) * r * 0.68,
+        face - wheel.t - 0.002, Math.PI / 2, 0, 12);
+    }
+    disc(plateSkin, r * 0.88, 0.016, face + gap);
+    disc('steel', r * 0.9, 0.022, face + 2 * gap);
+    disc('steel', 0.022, end - front, (front + end) / 2);
+  }
+
   function remove(group) {
     if (!group) return;
     if (group.parent) group.parent.remove(group);
@@ -91,10 +124,9 @@ RC.models.workshopDrivetrain = (function () {
     var drive = DRIVE[kind] || 'rear';
     var dims = HOUSING[kind] || HOUSING.sedan;
     var ratios = ratiosOf(kind, parts);
-    var onTrial = !!parts.transmission && parts.transmission !== (state.fitted || {}).transmission;
-    var skin = onTrial ? 'proposed' : 'cast';
+    var skin = onTrial(state, parts, 'transmission') ? 'proposed' : 'cast';
     var size = car.userData && car.userData.size || { x: 1.8, z: 4.5, height: 1.45 };
-    var b = rg.builder(resolve), line = rg.builder(resolve);
+    var b = rg.builder(resolve), line = rg.builder(resolve), bell = rg.builder(resolve);
 
     var zs = wheels.map(function (w) { return w.z; });
     var frontZ = Math.min.apply(null, zs), rearZ = Math.max.apply(null, zs);
@@ -149,18 +181,24 @@ RC.models.workshopDrivetrain = (function () {
       });
     }
 
+    /* a car that drives itself through a CVT's belt has no clutch to show */
+    if (!(RC.data.gearboxes[parts.transmission] || {}).cvt) {
+      bellhousing(bell, state, parts, w, mid, zc - l / 2);
+    }
+
     var g = new THREE.Group();
     g.name = 'workshop-drivetrain';
     /* the focus measures the housing, while the attachment shafts stay in view */
     g.add(b.group('workshop-gearbox', 'workshop-drivetrain'));
     g.add(line.group('workshop-driveline'));
+    g.add(bell.group('workshop-bellhousing'));
     car.add(g);
     return g;
   }
 
   function update(dt, mesh, state) {
     var car = state && state.mesh || mesh;
-    if (!state || !state.open || !car || state.slot !== 'transmission' ||
+    if (!state || !state.open || !car || !SLOTS[state.slot] ||
         !RC.models.workshopRunningGear || !RC.data.gearboxes) {
       if (now) close();
       return;
@@ -168,8 +206,9 @@ RC.models.workshopDrivetrain = (function () {
     if (now && now.car !== car) close();
     var rg = RC.models.workshopRunningGear;
     var parts = rg.shown(state);
-    var key = kindOf(state, parts) + '|' + (parts.transmission || 'stock') + '|' +
-      (parts.transmission && parts.transmission !== (state.fitted || {}).transmission ? 'trial' : 'fitted');
+    var key = kindOf(state, parts) + Object.keys(SLOTS).map(function (slot) {
+      return '|' + (parts[slot] || 'stock') + (onTrial(state, parts, slot) ? ' trial' : '');
+    }).join('');
     if (now && now.key === key) return;
     close();
     var wheels = rg.wheels(car);

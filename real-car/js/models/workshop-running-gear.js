@@ -46,7 +46,8 @@ RC.models.workshopRunningGear = (function () {
     race: { tip: 1.5, tipLen: 0.15, pipe: 0.046, can: 0, canLen: 0 }
   };
   /* what turns to glass for each slot, to show what is behind it */
-  var CUTAWAY = { suspension: 'body+wheel', transmission: 'body+wheel', exhaust: 'body' };
+  var CUTAWAY = { suspension: 'body+wheel', transmission: 'body+wheel', exhaust: 'body',
+    flywheel: 'body+wheel', clutch: 'body+wheel' };
 
   var now = null;
 
