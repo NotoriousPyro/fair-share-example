@@ -65,7 +65,6 @@ function loadAudio(opts) {
     synth: { outputNode: () => master, contextState: () => 'running' },
     app: { getState: () => appState },
     car: { state: { speed: 0.5, rpm: 2000, gear: 2, throttle: 1, surface: 'asphalt', slip: 0 } },
-    engineBank: { buffers: () => null, firing: rpm => rpm / 30 }
   };
   if (opts.roadLoading) {
     context.RC.roadAudio = { buffers: () => null,
@@ -73,7 +72,7 @@ function loadAudio(opts) {
       create: () => { throw new Error('create must not run while loading'); } };
   }
   vm.createContext(context);
-  ['engine-state', 'engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-cycle', 'engine-buffer', 'engine-acoustics']
+  ['engine-state', 'engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-boost', 'engine-cycle', 'engine-parts', 'engine-buffer', 'engine-acoustics']
     .forEach(n => vm.runInContext(read('js/sounds/' + n + '.js'), context));
   vm.runInContext(read('js/audio.js'), context);
   return { RC: context.RC, ac, timers, setAppState: s => { appState = s; } };
@@ -135,6 +134,26 @@ test('stop is safe when no source is live and when samples are still loading', (
   assert.ok(held.every((n, i) => (n.disconnected || 0) === before[i] + 1), 'timer release disconnects once');
   timers[0].fn();
   assert.deepStrictEqual(held.map(n => n.disconnected || 0), before.map(d => d + 1), 'still once');
+});
+
+test('a passenger hears the friend\'s car, and nothing once nobody drives it', () => {
+  const { RC } = loadAudio();
+  let ridden = null, heard = null, revs;
+  const read = RC.engineState.read;
+  RC.engineState.read = now => { revs = now.rpm; return read(now); };
+  RC.lanVehicles = { ridden: () => ridden };
+  RC.lanTuning = { heard: () => heard };
+  RC.audio.engine(2000);
+  ridden = {};
+  heard = { rpm: 4000, speed: 20, gear: 4, throttle: 1 };
+  RC.audio.engine(2000);                       /* his own car's revs do not count */
+  assert.strictEqual(revs, 4000);
+  heard = null;                                /* the driver gets out */
+  RC.audio.engine(2000);
+  assert.strictEqual(RC.audio.engineInfo(), null);
+  ridden = null;
+  RC.audio.engine(2000);
+  assert.strictEqual(revs, 2000, 'out again: his own');
 });
 
 test('a gear change with the road layer absent still only envelopes the trim', () => {

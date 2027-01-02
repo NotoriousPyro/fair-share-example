@@ -152,7 +152,8 @@ RC.models.interiorDamage = (function () {
           corners[k][0] = point.getComponent(along) / GRAIN;
           corners[k][1] = point.y / GRAIN;
         }
-        if (k === 3) fill(grid, corners, colourOf(mesh, geo, i));
+        var css = k === 3 && colourOf(mesh, geo, i);
+        if (css) fill(grid, corners, css);
       }
     }
     return grid;
@@ -180,10 +181,16 @@ RC.models.interiorDamage = (function () {
     }
   }
 
-  /* the colour of the triangle whose corners begin at `at` */
+  /* The colour of the triangle whose corners begin at `at`, or null where it
+     has no material and so is not drawn. A mesh with one material wears it
+     all over: its groups only choose what is drawn (distant-rooms.js). */
   function colourOf(mesh, geo, at) {
-    var group = geo.groups.filter(function (g) { return at >= g.start && at < g.start + g.count; })[0];
-    var material = [].concat(mesh.material)[group && group.materialIndex || 0];
+    var material = mesh.material;
+    if (Array.isArray(material)) {
+      var group = geo.groups.filter(function (g) { return at >= g.start && at < g.start + g.count; })[0];
+      material = material[group && group.materialIndex || 0];
+    }
+    if (!material) return null;
     var colour = material.color.clone(), attribute = geo.attributes.color;
     if (attribute && material.vertexColors) {
       colour.multiply(new THREE.Color().fromBufferAttribute(attribute, geo.index ? geo.index.getX(at) : at));

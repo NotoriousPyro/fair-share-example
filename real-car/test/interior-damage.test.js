@@ -146,7 +146,7 @@ test('a room that takes long to cut is cut over several frames', function () {
 });
 
 test('a cut room keeps its lists on the graphics card and remakes only the broken part', function () {
-  for (const file of ['js/world/building-registry.js', 'js/building-damage.js']) {
+  for (const file of ['js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   }
   const carve = context.RC.buildingDamage.carve;
@@ -217,7 +217,7 @@ function joined(parts) {
 /* a piece gone from the front wall of a family home: its rooms begin 0.2 m in */
 function rammed(x0, x1, sheets, extra) {
   const carve = context.RC.buildingDamage && context.RC.buildingDamage.carve || (function () {
-    for (const file of ['js/world/building-registry.js', 'js/building-damage.js']) {
+    for (const file of ['js/world/building-registry.js', 'js/models/support-motion.js', 'js/building-damage.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
   }
     return context.RC.buildingDamage.carve;
