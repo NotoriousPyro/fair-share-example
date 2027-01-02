@@ -42,7 +42,7 @@ function street() {
     return n;
   };
   const loose = () => RC.core.scene.children.filter(o => o !== house);
-  return { RC, house, bay, front, standing, loose };
+  return { RC, THREE, house, bay, front, standing, loose };
 }
 
 const settle = t => { for (let i = 0; i < 200; i++) t.RC.residentialExtensions.update(0.02); };
@@ -58,6 +58,9 @@ test('a hard blow at a bay takes it off whole, and repair puts it back', () => {
   settle(t);
   const box = new (t.loose()[0].position.constructor)();
   assert.ok(t.loose()[0].getWorldPosition(box).y < 0.6, 'it lies on the ground: ' + box.y);
+  const lies = new t.THREE.Box3().setFromObject(t.loose()[0]);
+  assert.ok(Math.abs(lies.min.y) < 0.02, 'on the ground: ' + lies.min.y);
+  assert.ok(lies.max.y < 1, 'flat on its front, not propped in the air: ' + lies.max.y);
   assert.ok(!X.hit(t.house, t.front(t.bay.x, 0.5), 90000), 'only once');
   t.RC.buildingDamage.clear();
   assert.strictEqual(t.loose().length, 0);
