@@ -658,7 +658,7 @@ RC.buildingDamage = (function () {
     var loads = RC.buildingParts && RC.buildingParts.loads(body);
     f = { body: body, loads: loads || { floor: FLOOR_LOAD, wall: WALL_LOAD * tall / storeys },
       bays: [], walls: [], columns: [], grid: {}, down: 0, wait: 0, saved: [], ruin: null, pieces: [],
-      storeys: storeys, storey: tall / storeys, rise: rise, kept: new Map(), todo: [] };
+      storeys: storeys, storey: tall / storeys, rise: rise, kept: new Map(), todo: [], served: 0 };
     for (var i = 0; i + 1 < xLines.length; i++) {
       for (var j = 0; j + 1 < zLines.length; j++) {
         var bay = { i: i, j: j, x0: xLines[i], x1: xLines[i + 1],
@@ -1247,6 +1247,7 @@ RC.buildingDamage = (function () {
 
   var fines = new WeakMap();    /* a shape -> it in small triangles */
   var SLICE = 4;                /* ms a frame for bending and cutting rooms */
+  var turns = 0;                /* how often a building has had its share */
 
   /* Put the building's own shape back, before anything cuts it. The bent
      copies are kept: most are shown again as they were. */
@@ -1401,19 +1402,52 @@ RC.buildingDamage = (function () {
   }
 
 
-  function take(f, until) {
-    while (f.todo.length && performance.now() < until) {
-      var mesh = f.todo[f.todo.length - 1];
-      var rec = f.kept.get(mesh);
-      if (!f.bending) f.bending = rec && rec.stale ? remake(f, mesh, rec) : bend(f, mesh);
-      var step = f.bending.next();
-      if (!step.done) continue;
-      f.todo.pop();
-      f.bending = null;
-      mesh.geometry = step.value.geo;
-      if (f.bent.indexOf(step.value) < 0) f.bent.push(step.value);
-      if (rec && rec.stale && !restruck(f)) return straight(f.body, function () {});
+  function take(f) {
+    var mesh = f.todo[f.todo.length - 1];
+    var rec = f.kept.get(mesh);
+    if (!f.bending) f.bending = rec && rec.stale ? remake(f, mesh, rec) : bend(f, mesh);
+    var step = f.bending.next();
+    if (!step.done) return;
+    f.todo.pop();
+    f.bending = null;
+    mesh.geometry = step.value.geo;
+    if (f.bent.indexOf(step.value) < 0) f.bent.push(step.value);
+    if (rec && rec.stale && !restruck(f)) straight(f.body, function () {});
+  }
+
+  /* The slow work on one building, one step at least: its openings first,
+     then the ruin, its rooms and what still has to be bent. */
+  function labour(f, until) {
+    do {
+      if (f.notching) {
+        if (f.notching.next().done) {
+          f.notching = null;
+          straight(f.body, function () {});          /* what waited for it */
+        }
+      } else if (f.wave) {
+        if (f.wave.next().done) {
+          f.wave = null;
+          f.wait = 0.35;
+          warp(f);
+        }
+      } else if (f.cutting) cutSome(f, until);
+      else if (f.todo.length) take(f);
+      else return;
+    } while (performance.now() < until);
+  }
+
+  /* One slice of the frame for all of them, whoever has waited longest first. */
+  function share(busy) {
+    function work(until) {
+      busy.sort(function (a, b) { return a.served - b.served; });
+      for (var i = 0; i < busy.length; i++) {
+        busy[i].served = ++turns;
+        labour(busy[i], until);
+        if (performance.now() >= until) return;
+      }
     }
+    if (RC.frameBudget) RC.frameBudget.run(SLICE, work);
+    else work(performance.now() + SLICE);
   }
 
   function paneSpring(item, k) {
@@ -3730,25 +3764,20 @@ RC.buildingDamage = (function () {
     if (RC.interiorColumns) RC.interiorColumns.update();
     warmUp();
     thin();
-    var until = performance.now() + SLICE;
     RC.rotorStrike.update(dt);
+    var busy = [];
     frames.forEach(function (f) {
       if (!f.wave && f.notches && f.notches.length && !f.notching) {
         f.notching = notch(f, f.notches.splice(0));
       }
-      while (f.notching && performance.now() < until) {
-        if (f.notching.next().done) {
-          f.notching = null;
-          straight(f.body, function () {});      /* what waited for it */
-        }
-      }
       if (f.notching) {
+        busy.push(f);
         flex(f, dt);                               /* the wall goes on moving */
         return;
       }
       if (f.loose) rest(f);
       /* rooms furnished since a house was opened are cut open too */
-      if (f.exposed && !f.notching && f.opened &&
+      if (f.exposed && f.opened &&
           furnishedRooms(f.body).some(function (room) { return !f.opened.includes(room); })) {
         f.notches = (f.notches || []).concat(f.exposed);
         f.opened = null;
@@ -3758,17 +3787,10 @@ RC.buildingDamage = (function () {
       /* rooms finished, or made anew, since it was bent */
       if (f.bent && insideOf(f.body) !== f.rooted) straight(f.body, function () {});
       flex(f, dt);
-      while (f.wave && performance.now() < until) {
-        if (f.wave.next().done) {
-          f.wave = null;
-          f.wait = 0.35;
-          warp(f);
-        }
-      }
       if (f.cut && f.inside) cutInside(f);
-      if (f.cutting && performance.now() < until) cutSome(f, until);
-      if (f.todo.length) take(f, until);
+      if (f.wave || f.cutting || f.todo.length) busy.push(f);
     });
+    if (busy.length) share(busy);
     RC.models.fracturedWall.update(dt);
     RC.models.interiorDamage.update();
     if (RC.structuralParts) RC.structuralParts.update(dt);
