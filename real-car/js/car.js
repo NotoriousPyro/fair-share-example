@@ -914,7 +914,7 @@ RC.car = (function () {
   /* Traffic lights are one instanced mesh. World.js refills it for each
      picture, always with every post within 60 m of the camera, so the
      posts near the car are read from it as they stand. */
-  function nearbySolids(reach, x0, z0, withParked) {
+  function nearbySolids(reach, x0, z0, withParked, keep) {
     var list = [];
     if (x0 === undefined) { x0 = state.pos.x; z0 = state.pos.z; }
     function add(o) {
@@ -928,6 +928,7 @@ RC.car = (function () {
       list.push(o);
     }
     obstacles.forEach(function (o) {
+      if (keep && !keep(o)) return;      /* before a ruin's boxes are worked out */
       if (withParked || !o.obj || o.obj.userData.wheels === undefined) {
         var ruin = ruinSolids(o) || RC.vehicleBreach && RC.vehicleBreach.solids(o);
         if (ruin) ruin.forEach(add);
@@ -970,9 +971,9 @@ RC.car = (function () {
   /* Read-only: footprints { x, z, cos, sin, hx, hz } of all that stands
      fixed within reach of a point, parked cars and the mission ambulance
      included. */
-  function solidsNear(x, z, reach) {
+  function solidsNear(x, z, reach, keep) {
     if (!obstacles) buildObstacles();
-    var list = obstacles ? nearbySolids(reach, x, z, true) : [];
+    var list = obstacles ? nearbySolids(reach, x, z, true, keep) : [];
     dynamicStatics.forEach(function (d) {
       var at = d.mesh.position;
       if (Math.hypot(at.x - x, at.z - z) >= reach + 5) return;

@@ -108,11 +108,16 @@ RC.warheadWave = (function () {
   }
 
   function breakDue() {
-    var from = performance.now(), blast;
-    while ((blast = due())) {
-      strike(blast, blast.queue.shift());
-      if (performance.now() - from >= BUDGET) return;
+    if (!due()) return;
+    function work(until) {
+      var blast;
+      while ((blast = due())) {
+        strike(blast, blast.queue.shift());
+        if (performance.now() >= until) return;
+      }
     }
+    if (RC.frameBudget) RC.frameBudget.run(BUDGET, work);
+    else work(performance.now() + BUDGET);
   }
 
   /* Cars the front has passed between from and to: those it takes side-on go

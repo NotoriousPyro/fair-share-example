@@ -49,3 +49,40 @@ test('a bumper against the back wall of the whole garage bends nothing of it', (
   }
   assert.strictEqual(shapes(), built);
 });
+
+test('struck buildings take turns when the shared time covers only one', () => {
+  const g = game(), { THREE, RC } = g;
+  RC.models.brokenPane = { create: () => Object.assign(new THREE.Group(), { userData: { hit: () => 0, dispose() {} } }) };
+  RC.car = { state: { pos: new THREE.Vector3(999, 0, 999) }, groundHeight: () => 0 };
+  RC.buildingRestoration = { touch() {}, clear() {}, update() {} };
+  RC.homes = { add() {}, list: [] };
+  let tick = 0;                 /* a clock that counts how often it is asked */
+  g.performance.now = () => tick++;
+  RC.frameBudget = { run: (most, work) => work(tick + 100) };
+  const scene = new THREE.Scene();
+  RC.core = { scene };
+  const bodies = [0, 60].map(x => {
+    const body = RC.models.buildings.townGarage();
+    body.position.x = x;
+    scene.add(body);
+    return body;
+  });
+  scene.updateMatrixWorld(true);
+  const shape = body => {
+    const list = [];
+    scene.traverse(o => {
+      if (o.isMesh && Math.abs(o.getWorldPosition(new THREE.Vector3()).x - body.position.x) < 20) list.push(o.geometry.uuid);
+    });
+    return list.join();
+  };
+  const at = [0, 0];
+  bodies.forEach(body => RC.buildingDamage.blast(
+    { x: body.position.x, y: 1, z: -6 }, 8, 4e6, null, [body]));
+  const built = bodies.map(shape);      /* as the blow itself left them */
+  for (let n = 1; n < 5000 && !(at[0] && at[1]); n++) {
+    RC.buildingDamage.update(1 / 30);
+    bodies.forEach((body, i) => { if (!at[i] && shape(body) !== built[i]) at[i] = n; });
+  }
+  assert.ok(at[0] && at[1], 'both are worked on: ' + at);
+  assert.ok(Math.abs(at[0] - at[1]) < Math.min(...at) / 2, 'neither waits for the other: ' + at);
+});

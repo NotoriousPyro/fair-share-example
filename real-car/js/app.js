@@ -446,6 +446,7 @@ RC.app = (function () {
     continueBtn.addEventListener('click', function () {
       RC.audio.init();
       RC.audio.click();
+      if (RC.intro) RC.intro.stop();     /* drops a first card made ready */
       whenBuilt(continueBtn, startRound);
     });
     box.appendChild(continueBtn);
@@ -843,7 +844,8 @@ RC.app = (function () {
         start();
         return true;
       } else if (!holdScene) {
-        warmPlayViews();     /* the art that had to load last */
+        /* the art that had to load last, then what New game shows first */
+        if (warmPlayViews() && !RC.save.load().introSeen && RC.intro) RC.intro.prepare();
       }
       var cam = RC.camera.camera;
       if (cam) {

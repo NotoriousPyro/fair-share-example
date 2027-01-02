@@ -2,12 +2,16 @@
  * fitted into the starter car's own body, so that it is the same car from
  * outside, through an open door and from the seat behind its wheel.
  *
- * RC.fittedCabin = { fit(model), of(model), view(cabin, on), anchors }
+ * RC.fittedCabin = { fit(model), of(model), view(cabin, on), anchors,
+ *                    underGlass(x, z, screen) }
  * fit      build the set into a packed player sedan (models/sedan-parts.js):
  *          -> { group, wheel, gauges(speed, rpm, odometer), driver, pose }
  * view     on: the driver's own eyes are in it (hands and legs, no head)
  * anchors  points in the car model's metres (-Z ahead): seat, eye, rim,
- *          pedals, doorLeft, doorRight */
+ *          pedals, doorLeft, doorRight
+ * underGlass  the highest anything may stand at x, z and still be under
+ *          that car's windscreen (the pane table of the model, or the
+ *          starter's own); the turbo pod is seated by it (seatPod) */
 window.RC = window.RC || {};
 RC.fittedCabin = (function () {
   'use strict';
@@ -91,7 +95,9 @@ RC.fittedCabin = (function () {
   }
 
   /* Press the dash down where it would come out through the glass: the pad
-     follows the glass down to the cowl, and the corners wrap under it. */
+     follows the glass down to the cowl, and the corners wrap under it.
+     The turbo's pod is not pressed: it is seated whole first (seatPod), so
+     nothing of it stands above the pane for tuck to flatten. */
   function tuck(dash, model, screen) {
     model.updateMatrixWorld(true);
     var toModel = new THREE.Matrix4(), back = new THREE.Matrix4(), point = new THREE.Vector3();
@@ -119,6 +125,32 @@ RC.fittedCabin = (function () {
         at.setXYZ(i, point.x, point.y, point.z);
       }
     });
+  }
+
+  /* The turbo's pod is a rigid instrument, not a moulding: seat it whole
+     under the glass instead of letting tuck() press its top flat, which
+     cut the dial in half through the needle pivot. Lowering it by what
+     stands out keeps the gauge round and its whole needle sweep inside
+     the pane; the y of the cabin chain is never scaled, so the pod's own
+     position answers in the model's metres. */
+  var POD_GAP = 0.005;   /* m below the pane's own margin */
+  function seatPod(dash, model, screen) {
+    var pod = dash.getObjectByName('cockpit-boost');
+    if (!pod) return;
+    model.updateMatrixWorld(true);
+    var home = new THREE.Matrix4().copy(model.matrixWorld).invert();
+    var toModel = new THREE.Matrix4(), point = new THREE.Vector3(), worst = -Infinity;
+    pod.traverse(function (o) {
+      if (!o.isMesh) return;
+      toModel.multiplyMatrices(home, o.matrixWorld);
+      var at = o.geometry.attributes.position;
+      for (var i = 0; i < at.count; i++) {
+        point.fromBufferAttribute(at, i).applyMatrix4(toModel);
+        var over = point.y - underGlass(point.x, point.z, screen);
+        if (over > worst) worst = over;
+      }
+    });
+    if (worst > -POD_GAP) pod.position.y -= worst + POD_GAP;
   }
 
   function place(x, y, z, scale, at) {
@@ -244,6 +276,7 @@ RC.fittedCabin = (function () {
     /* nothing here stops a bullet or takes a dent: the skin round it does */
     group.traverse(function (o) { if (o.isMesh) o.raycast = function () {}; });
     model.add(group);
+    seatPod(dash, model, profile.screen);
     tuck(dash, model, profile.screen);
     /* the plain seats and dash it takes the place of; an opened bonnet
        keeps its engine when the whole road-car interior is replaced */
@@ -316,7 +349,7 @@ RC.fittedCabin = (function () {
     cabins.delete(model);
   }
 
-  return { fit: fit, view: view, dispose: dispose,
+  return { fit: fit, view: view, dispose: dispose, underGlass: underGlass,
     /* read when asked: the rim is the cockpit's, which may load later */
     get anchors() { return defaultAnchors(SCALE, AT); },
     of: function (model) { return cabins.get(model) || null; } };

@@ -44,7 +44,7 @@ function behind(materials) {
     RC.camera.snap({ pos, heading: 0, speed: 0 });
     return RC.camera.camera.position.z;
   };
-  return { wall, look };
+  return { wall, look, RC, THREE };
 }
 
 test('a large wall behind the car brings the camera in until it is gone', () => {
@@ -83,4 +83,15 @@ test('a scaled wall still stops the camera', () => {
     wall.updateMatrixWorld(true);
     assert.ok(look() < 3, 'in front of a wall scaled ' + scale);
   }
+});
+
+test('another\'s ray, as a patrol\'s sight, meets what the stock test meets', () => {
+  const { wall, RC, THREE } = behind(2);
+  const ray = new THREE.Raycaster(new THREE.Vector3(1.1, 0.3, 10), new THREE.Vector3(0, 0, -1));
+  const seen = hits => hits.map(h => [h.distance, h.faceIndex, h.face.materialIndex]);
+  const stock = seen(ray.intersectObjects([wall], false));
+  assert.ok(stock.length, 'the wall is in the way');
+  assert.deepStrictEqual(seen(RC.camera.meshHits([wall], ray)), stock);
+  ray.far = 5;                                   /* short of the wall at 7 m */
+  assert.strictEqual(RC.camera.meshHits([wall], ray).length, 0);
 });

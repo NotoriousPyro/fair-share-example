@@ -188,8 +188,10 @@ RC.models.outbuildings = (function () {
   /* beside: the house in whose frame the spec is; each stands or falls alone */
   function place(root, s, beside) {
     var made = shell(s), p = s.plan;
-    made.levels[2].distance = FAR;
-    made.levels[1].distance = FAR - 1;
+    if (made.levels.length > 2) {
+      made.levels[2].distance = FAR;
+      made.levels[1].distance = FAR - 1;
+    }
     made.position.set(s.x, 0, s.z);
     made.rotation.y = s.turn;
     if (beside) {
