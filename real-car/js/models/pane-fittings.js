@@ -20,7 +20,10 @@
  *   .struck(shell, win, share)  the pane a blow landed on (win as
  *                       building-damage.js describes windows, share the part
  *                       of its glass the blow took) marked gone when glass
- *                       broke, its section cut out of the visible glass
+ *                       broke, its section queued to be cut out of the
+ *                       visible glass
+ *   .flush()          cut every queued pane out, one pass per glass mesh
+ *                       (building-damage.js calls it after a blast's windows)
  *   .clear(body)        every pane of body (all, when body is null) as built
  *   .bears(f, wall, z0, z1, y)  the wall still carries that stretch — read
  *                       by js/building-damage.js floorsGiveWay
@@ -39,6 +42,8 @@ RC.models.paneFittings = (function () {
 
   var live = new WeakMap();      /* shell -> { panes, byId, base } */
   var shells = [];               /* every shell registered, for clear() */
+  var baseOf = new WeakMap();    /* glass mesh -> the geometry it was built with */
+  var pending = new Map();       /* glass mesh -> panes waiting for one carve */
 
   function levelOf(floors, bottom) {
     var level = 0;
@@ -99,33 +104,52 @@ RC.models.paneFittings = (function () {
     }
   }
 
-  /* cut the pane's triangles out of the mesh's current geometry, tested in
-     the shell's frame; the mesh and its material stay, so the glazing that
-     survives keeps its transparency */
-  function carve(p) {
-    var mesh = p.mesh, geo = mesh.geometry, index = geo.index;
+  /* whether a triangle's centre (shell frame) falls inside the pane's
+     section: by angle about the axis for a curved pane, by its box for a
+     flat one */
+  function goneIn(p, c) {
+    if (p.curved) {
+      /* strictly between its floor and roof: the caps stay, so the cab
+         keeps its floor */
+      var a = Math.atan2(c.z, c.x);
+      while (a < p.a0) a += Math.PI * 2;
+      return a >= p.a0 && a < p.a1 && c.y > p.shape[2] + 0.001 && c.y < p.shape[3] - 0.001;
+    }
+    return c.x > p.shape[0] - 0.01 && c.x < p.shape[1] + 0.01 &&
+      c.y > p.shape[2] - 0.01 && c.y < p.shape[3] + 0.01 &&
+      c.z > p.shape[4] - 0.01 && c.z < p.shape[5] + 0.01;
+  }
+
+  /* cut the queued panes out of one mesh in a single pass over its
+     triangles: a blast that breaks a whole facade rebuilds each glass
+     mesh once, not once per pane. Panes are grouped by their level
+     object, since the test reads positions in that object's frame. */
+  function carveMany(mesh, list) {
+    var byRoot = new Map();
+    list.forEach(function (p) {
+      var group = byRoot.get(p.root);
+      if (group) group.push(p); else byRoot.set(p.root, [p]);
+    });
+    byRoot.forEach(function (panes, root) { carveRoot(mesh, root, panes); });
+  }
+
+  function carveRoot(mesh, root, panes) {
+    var geo = mesh.geometry, index = geo.index;
     var pos = geo.attributes.position;
     var total = index ? index.count : pos.count;
-    var to = upTo(mesh, p.root);
-    function centre(i) {
+    var to = upTo(mesh, root);
+    var a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    var ctr = new THREE.Vector3();
+    function centre(i, out) {
       var n = index ? index.getX(i) : i;
-      return new THREE.Vector3().fromBufferAttribute(pos, n).applyMatrix4(to);
+      return out.fromBufferAttribute(pos, n).applyMatrix4(to);
     }
     var keep = [];
     for (var i = 0; i + 2 < total; i += 3) {
-      var c = centre(i).add(centre(i + 1)).add(centre(i + 2)).multiplyScalar(1 / 3);
-      var gone;
-      if (p.curved) {
-        /* by angle about the cab's axis, and strictly between its floor and
-           roof: the caps stay, so the cab keeps its floor */
-        var a = Math.atan2(c.z, c.x);
-        while (a < p.a0) a += Math.PI * 2;
-        gone = a >= p.a0 && a < p.a1 && c.y > p.shape[2] + 0.001 && c.y < p.shape[3] - 0.001;
-      } else {
-        gone = c.x > p.shape[0] - 0.01 && c.x < p.shape[1] + 0.01 &&
-          c.y > p.shape[2] - 0.01 && c.y < p.shape[3] + 0.01 &&
-          c.z > p.shape[4] - 0.01 && c.z < p.shape[5] + 0.01;
-      }
+      centre(i, a); centre(i + 1, b); centre(i + 2, c);
+      ctr.copy(a).add(b).add(c).multiplyScalar(1 / 3);
+      var gone = false;
+      for (var k = 0; k < panes.length && !gone; k++) gone = goneIn(panes[k], ctr);
       if (!gone) keep.push(i, i + 1, i + 2);
     }
     if (keep.length === total) return;
@@ -143,7 +167,24 @@ RC.models.paneFittings = (function () {
       out.setAttribute(name, new THREE.BufferAttribute(
         new attr.array.constructor(values), size, attr.normalized));
     });
+    /* the replaced carve is gone for good; the built geometry stays in
+       baseOf for clear() and is never disposed here */
+    var base = baseOf.get(mesh);
+    if (base && geo !== base) geo.dispose();
     mesh.geometry = out;
+  }
+
+  /* cut one pane out now (the single-blow path); blasts queue through
+     struck() and cut once per mesh in flush() */
+  function carve(p) {
+    carveMany(p.mesh, [p]);
+  }
+
+  /* cut every pane struck since the last flush, one pass per glass mesh */
+  function flush() {
+    if (!pending.size) return;
+    pending.forEach(function (list, mesh) { carveMany(mesh, list); });
+    pending.clear();
   }
 
   /* every pane of a shell as it was built: live records here, plain data on
@@ -160,7 +201,10 @@ RC.models.paneFittings = (function () {
       return out;
     });
     var rec = { panes: panes, byId: byId, base: new Map() };
-    panes.forEach(function (p) { rec.base.set(p.mesh, p.mesh.geometry); });
+    panes.forEach(function (p) {
+      rec.base.set(p.mesh, p.mesh.geometry);
+      baseOf.set(p.mesh, p.mesh.geometry);
+    });
     live.set(shell, rec);
     if (shells.indexOf(shell) < 0) shells.push(shell);
     return rec;
@@ -188,7 +232,10 @@ RC.models.paneFittings = (function () {
     });
     if (!hit) return false;
     hit.gone = true;
-    carve(hit);
+    /* carved in flush(), once per glass mesh, so a blast that breaks a
+       row of panes rebuilds their shared glass a single time */
+    var list = pending.get(hit.mesh);
+    if (list) list.push(hit); else pending.set(hit.mesh, [hit]);
     return true;
   }
 
@@ -207,13 +254,17 @@ RC.models.paneFittings = (function () {
   function clear(body) {
     if (body) {
       var rec = live.get(body);
-      if (rec) restore(rec);
+      if (rec) {
+        restore(rec);
+        rec.panes.forEach(function (p) { pending.delete(p.mesh); });
+      }
       return;
     }
     shells.forEach(function (shell) {
       var rec = live.get(shell);
       if (rec) restore(rec);
     });
+    pending.clear();
   }
 
   /* whether the wall near x=wall still carries the stretch z0..z1 at
@@ -236,6 +287,6 @@ RC.models.paneFittings = (function () {
   }
 
   return { levelOf: levelOf, upTo: upTo, supports: supports, flatPanes: flatPanes,
-    carve: carve, register: register, panes: panes, struck: struck, clear: clear,
-    bears: bears };
+    carve: carve, flush: flush, register: register, panes: panes, struck: struck,
+    clear: clear, bears: bears };
 })();
