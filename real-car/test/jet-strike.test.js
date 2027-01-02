@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const game = { console: { log() {}, warn() {}, error() {} }, performance };
+const game = { console: { log() {}, warn() {}, error() {} }, performance: { now: () => 0 } };
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',

@@ -230,7 +230,13 @@ RC.workshopCamera = (function () {
         var rx = view.atWorld.x - mesh.position.x, rz = view.atWorld.z - mesh.position.z;
         at = { forward: rx * fx + rz * fz, side: rx * sx + rz * sz, up: view.atWorld.y - mesh.position.y };
       }
-      var d = [view.forward - at.forward, view.side - at.side, view.up - at.up];
+      var forward = view.forward, side = view.side, up = view.up;
+      if (view.offset) {
+        forward = at.forward + view.offset.forward;
+        side = at.side + view.offset.side;
+        up = at.up + view.offset.up;
+      }
+      var d = [forward - at.forward, side - at.side, up - at.up];
       var len = Math.hypot(d[0], d[1], d[2]);
       want = { f: at.forward, s: at.side, u: at.up, az: Math.atan2(d[1], d[0]) / RAD,
         el: Math.asin(d[2] / len) / RAD, far: len,
