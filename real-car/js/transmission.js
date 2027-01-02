@@ -3,11 +3,14 @@
  * preview both work from these.
  *
  * RC.transmission = {
- *   of(mesh)                     its stock box (js/data/transmissions.js)
+ *   of(mesh, fitted)             its box: the fitted one's id, else stock
+ *                                (js/data/transmissions.js)
  *   rpm(box, gear, speed, r)     engine speed at that road speed (m/s) on
  *                                wheels of radius r (m)
  *   speed(box, gear, rpm, r)     and the other way round
  *   create()                     { gear, rpm, load, ... } of one running box
+ *   reach(box, s, dt, r)         m/s at the tyre the engine can have the
+ *                                wheels at after dt seconds
  *   step(s, box, dt, drive) -> factor on the pull; drive = { road: m/s over
  *                                the ground, wheel: m/s at the tyre, throttle
  *                                0..1, radius, reverse }
@@ -21,10 +24,13 @@ RC.transmission = (function () {
   var STALL = 1400;          /* rpm the converter lets it rise by at a start */
   var SHIFT_PULL = 0.35;     /* share of pull left while a change is made */
   var DWELL = 0.7;           /* s in a gear before the next change */
+  /* rpm a second the engine gathers and loses while not locked to the wheels */
+  var SPIN_UP = 5000, SPIN_DOWN = 3500;
   /* [rpm, share of the best pull]: weak when lugging, and at the very top */
   var PULL = [[700, 0.9], [1800, 0.96], [2800, 1.03], [5500, 1.03], [6500, 0.97]];
 
-  function of(mesh) {
+  function of(mesh, fitted) {
+    if (fitted && RC.data.gearboxes[fitted]) return RC.data.gearboxes[fitted];
     var profile = RC.vehicleHandling.of(mesh), all = RC.vehicleHandling.PROFILES;
     var kind = Object.keys(all).find(function (k) { return all[k] === profile; });
     return RC.data.transmissions[kind] || RC.data.transmissions.sedan;
@@ -54,7 +60,7 @@ RC.transmission = (function () {
   }
 
   function create() {
-    return { gear: 1, rpm: IDLE, load: 0, shift: 0, held: DWELL };
+    return { gear: 1, rpm: IDLE, load: 0, shift: 0, held: DWELL, coupled: false };
   }
 
   function change(s, box, gear) {
@@ -91,13 +97,22 @@ RC.transmission = (function () {
     var wheels = rpm(box, s.gear, drive.wheel, r);
     var want = Math.max(IDLE, wheels, s.gear === 1 && !drive.reverse ? IDLE + STALL * throttle : 0);
     want = Math.min(REDLINE, want);
-    /* the revs take the length of the change to meet the new gear */
-    s.rpm += (want - s.rpm) * (s.shift ? Math.min(1, dt * 3 / box.shiftTime) : 1);
+    /* the revs take the length of the change to meet the new gear. Slipping,
+       the engine takes its time; once it has met the wheels it turns with
+       them, however fast the brakes stop them */
+    if (s.shift) s.rpm += (want - s.rpm) * Math.min(1, dt * 3 / box.shiftTime);
+    else if (s.coupled && want === wheels) s.rpm = want;
+    else s.rpm += Math.max(-SPIN_DOWN * dt, Math.min(SPIN_UP * dt, want - s.rpm));
+    s.coupled = !s.shift && s.rpm === wheels;
     if (drive.reverse) return 1;
     /* the limiter, in top gear: there is nothing left to change into */
     if (s.gear === top && rpm(box, top, road, r) >= REDLINE) return 0;
     return share(s.rpm) * (s.shift ? SHIFT_PULL : 1);
   }
 
-  return { of: of, rpm: rpm, speed: speed, create: create, step: step, IDLE: IDLE, REDLINE: REDLINE };
+  function reach(box, s, dt, radius) {
+    return speed(box, s.gear, Math.min(REDLINE, s.rpm + SPIN_UP * dt), radius);
+  }
+
+  return { of: of, rpm: rpm, speed: speed, reach: reach, create: create, step: step, IDLE: IDLE, REDLINE: REDLINE };
 })();

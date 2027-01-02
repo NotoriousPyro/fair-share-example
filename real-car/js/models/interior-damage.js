@@ -11,7 +11,8 @@ RC.models = RC.models || {};
 RC.models.interiorDamage = (function () {
   'use strict';
 
-  var REACH = 0.3;              /* m from the facade inwards that a hole goes */
+  var THROUGH = 0.16;           /* m past the plaster that a hole takes with it:
+                                   curtains, radiators, sills */
   var SLICE = 4;                /* ms a frame for cutting a room */
   var houses = new Map(), material = null;
 
@@ -27,38 +28,57 @@ RC.models.interiorDamage = (function () {
   }
 
   /* the gone pieces as boxes [x0, x1, y0, y1, z0, z1], neighbours in a course as
-     one: the wall they made, with the trim and floor edge right behind it */
-  function holes(pieces) {
+     one: the wall they made, with what hangs on it and the floor edge behind */
+  function holes(body, pieces, rooms) {
     var rows = new Map();
     pieces.forEach(function (p) {
       var f = p.face, k = 2 - f.axis, inward = -(f.nx || f.nz);
       var box = [p.lo[0], p.hi[0], p.lo[1], p.hi[1], p.lo[2], p.hi[2]];
-      box[k * 2] = Math.min(f.plane - inward * 0.02, f.plane + inward * REACH);
-      box[k * 2 + 1] = Math.max(f.plane - inward * 0.02, f.plane + inward * REACH);
+      var reach = inset(f, rooms) + THROUGH;
+      box[k * 2] = Math.min(f.plane - inward * 0.02, f.plane + inward * reach);
+      box[k * 2 + 1] = Math.max(f.plane - inward * 0.02, f.plane + inward * reach);
       var key = f.i + '/' + p.row;
       if (!rows.has(key)) rows.set(key, []);
-      rows.get(key).push({ axis: f.axis, box: box });
+      rows.get(key).push({ face: f, box: box });
     });
     var out = [];
     rows.forEach(function (row) {
-      var a = row[0].axis * 2, last = null;
+      var f = row[0].face, a = f.axis * 2, joined = [], last = null;
       row.sort(function (x, y) { return x.box[a] - y.box[a]; }).forEach(function (r) {
         if (last && r.box[a] <= last[a + 1] + 0.01) last[a + 1] = Math.max(last[a + 1], r.box[a + 1]);
-        else out.push(last = r.box);
+        else joined.push(last = r.box);
       });
+      joined.forEach(function (b) { Array.prototype.push.apply(out, besideDoor(body, f, b)); });
     });
     return out;
   }
 
-  /* m from a facade to just before the plaster of the rooms behind it: the
-     street houses have thicker walls than the family homes */
-  function face(f, rooms) {
-    var lo = f.axis ? 'x' : 'z', far = (f.nx || f.nz) > 0, inset = Infinity;
-    (rooms || []).forEach(function (r) {
-      inset = Math.min(inset, far ? f.plane - r[lo + '1'] : r[lo + '0'] - f.plane);
-    });
-    return (inset < 0.3 ? Math.max(0, inset) : 0) + 0.104;
+  /* the box less the front doorway, whose frame and open leaf stay */
+  function besideDoor(body, f, b) {
+    var front = body.userData.plan && body.userData.plan.front;
+    if (!front || f.axis || Math.abs(f.plane - front.z) >= 0.3) return [b];
+    var x0 = front.x - 0.48, x1 = front.x + 0.48, top = floorOf(body) + 2.08;
+    if (b[1] <= x0 || b[0] >= x1 || b[2] >= top) return [b];
+    var out = [];
+    if (b[0] < x0) out.push([b[0], x0, b[2], b[3], b[4], b[5]]);
+    if (b[1] > x1) out.push([x1, b[1], b[2], b[3], b[4], b[5]]);
+    if (b[3] > top) out.push([Math.max(b[0], x0), Math.min(b[1], x1), top, b[3], b[4], b[5]]);
+    return out;
   }
+
+  /* m from a facade to the plaster of the rooms behind it. Rooms of another
+     wing lie far off or beyond the facade and do not count. */
+  function inset(f, rooms) {
+    var lo = f.axis ? 'x' : 'z', far = (f.nx || f.nz) > 0, best = Infinity;
+    (rooms || []).forEach(function (r) {
+      var d = far ? f.plane - r[lo + '1'] : r[lo + '0'] - f.plane;
+      if (d > -0.01 && d < 0.45) best = Math.min(best, d);
+    });
+    return best < Infinity ? Math.max(0, best) : 0.2;
+  }
+
+  /* just before that plaster */
+  function face(f, rooms) { return inset(f, rooms) + 0.004; }
 
   /* Cracks, fallen plaster and the broken rim, flat on the wall. */
   function marks(body, pieces, gone, rooms) {
@@ -188,7 +208,7 @@ RC.models.interiorDamage = (function () {
     h.stamp = stamp;
     if (gone.length) {
       gone.forEach(function (p) { h.cut.add(p); });
-      h.boxes = holes(Array.from(h.cut).filter(function (p) { return !doorway(body, p); }));
+      h.boxes = holes(body, Array.from(h.cut), rooms);
       h.key = JSON.stringify(h.boxes);
     }
     if (h.marks) { h.marks.removeFromParent(); h.marks.geometry.dispose(); }
@@ -213,6 +233,7 @@ RC.models.interiorDamage = (function () {
     if (home && home.upper) home.upper.forEach(function (room) { if (room) room.traverse(take); });
     var real = RC.buildingDamage.indoors(body);
     if (real) real.children.forEach(take);
+    if (RC.buildingStream) RC.buildingStream.ensure(body);
     body.children.forEach(function (o) { if (o.name === 'distant-rooms') take(o); });
     return list;
   }

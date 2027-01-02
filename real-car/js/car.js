@@ -170,14 +170,15 @@ RC.car = (function () {
   var sedanSize = null;
   var interior = null;
   var wheelSpin = null;
-  var exteriorWheel = null;
   var wheels = [];
   var updateLights = null;
-  var tailLamp = null, tailBase = 1;
+  /* the car at the wheel and the sedan's own brake lamps */
+  var atWheel = { brakeLamps: [] }, ownTails = [];
   var shadowGround = 0;
   var gaugeUpdate = null;       /* cockpit dashboard userData.updateGauges */
   var driverPose = null;        /* cockpit driver: feet on the pedals, arms */
   var cockpit = false;
+  var fitted = null;            /* the cockpit in his own car's body */
   var wheelAngle = 0;           /* road wheel, degrees right */
   var tyres = RC.tyreForces.create();
   var chassisTune = null;
@@ -488,7 +489,8 @@ RC.car = (function () {
       if (o.userData.wheels !== undefined) parked.push(obstacles[obstacles.length - 1]);
       if (o.name === 'airport-terminal') {
         [-2, 2].forEach(function (z) {
-          var post = o.localToWorld(new THREE.Vector3(-hx - o.userData.canopy.depth + 0.15, 0, z));
+          /* the shell's front is the west side (js/models/airport-rooms.js) */
+          var post = o.localToWorld(new THREE.Vector3(z, 0, hz + o.userData.canopy.depth - 0.15));
           solid(post.x, post.z, 0.09, 0.09, null);
         });
       }
@@ -2774,9 +2776,8 @@ RC.car = (function () {
       wheels = sedan.userData.wheels || [];
       /* Both lenses share a material. Keep the mesh because the packed
          sedan replaces its material when the paint texture arrives. */
-      var tails = sedan.userData.taillights;
-      tailLamp = tails && tails.length ? tails[0] : null;
-      if (tailLamp) tailBase = tailLamp.material.emissiveIntensity;
+      ownTails = sedan.userData.taillights || [];
+      atWheel = { brakeLamps: ownTails };
       updateLights = sedan.userData.updateLights || null;
       if (updateLights) updateLights();
     } else if (window.console) {
@@ -2794,13 +2795,8 @@ RC.car = (function () {
     sedanRest = wheelRest;
     skidInit(scene);
     buildDamageAssets();
+    fitCabin();         /* needs the panels, cut just above */
 
-    if (panels && wheelSpin) {
-      exteriorWheel = RC.models.cockpit.wheel();
-      exteriorWheel.position.set(-0.12, 0.07, -0.12);
-      exteriorWheel.visible = false;
-      exterior.add(exteriorWheel);
-    }
   }
 
   /* The wheels on the side he slides towards may meet a kerb. */
@@ -2991,18 +2987,39 @@ RC.car = (function () {
     }
     if (wheelSpin) wheelSpin.rotation.z = 0;
     if (driverPose) driverPose(1, false, false);
-    if (tailLamp) tailLamp.material.emissiveIntensity = tailBase;
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
+    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
     sync();
     syncLights();
     updateShadow();
   }
 
+  /* His own car carries its cockpit in its body; another's, which he sits
+     in, is shown from inside by the set built round the eye. */
+  function fitCabin() {
+    if (!panels || !RC.fittedCabin) return;
+    var model = panels.doorLeft && panels.doorLeft.pivot.parent;
+    fitted = model ? RC.fittedCabin.fit(model) : null;
+  }
+
   function setCockpitView(on) {
     cockpit = !!on;
-    if (exterior) exterior.visible = !cockpit;
-    if (interior) interior.visible = cockpit;
+    var own = !!fitted && drivenRoot() === root;
+    if (exterior) exterior.visible = !cockpit || own;
+    if (interior) interior.visible = cockpit && !own;
+    if (fitted) RC.fittedCabin.view(fitted, cockpit && own);
+    state.seatEye = own ? seatEye() : null;
+  }
+
+  /* where his eyes are, from the middle of the car on the road */
+  function seatEye() {
+    var a = RC.fittedCabin.anchors.eye, at = new THREE.Vector3(a.x, a.y, a.z);
+    for (var node = fitted.group.parent; node && node !== root; node = node.parent) {
+      node.updateMatrix();
+      at.applyMatrix4(node === bodyTilt ? new THREE.Matrix4().makeTranslation(node.position.x, 0, node.position.z) : node.matrix);
+    }
+    return { x: at.x, y: at.y, z: at.z };
   }
 
   /* ---- car health: damage accumulates, fire at zero, then explosion ----
@@ -3363,6 +3380,13 @@ RC.car = (function () {
     if (!onlyRoot) showWarning('', false);
   }
 
+  /* written on a change only: a wreck's dark lamps stay dark */
+  function lightBrakes(on) {
+    if (atWheel.braking === on || !RC.traffic) return;
+    atWheel.braking = on;
+    RC.traffic.lightBrakes(atWheel, on);
+  }
+
   /* Keep pressure, wheel speeds and steering with the driven vehicle.
      Road cars carry their wheel pivots under a single sprung model. */
   function resetTyres(mesh) {
@@ -3377,6 +3401,10 @@ RC.car = (function () {
     }
     chassis = null;
     tyreCar = mesh;
+    /* off on the car he leaves, and on the next one whatever traffic left lit */
+    if (atWheel.braking) lightBrakes(false);
+    atWheel = !mesh || mesh === root ? { brakeLamps: ownTails } : { mesh: mesh };
+    lightBrakes(false);
     /* the one he leaves stays the way it is damaged */
     if (left && left !== mesh && RC.models.wheelDamage.effects(left)) {
       RC.models.wheelDamage.pose(wheelRig(left));
@@ -3520,7 +3548,10 @@ RC.car = (function () {
     /* fitted engine and turbo parts, by the revs (js/tuning-engine.js);
        stepped every frame so boost falls away off the throttle too */
     /* the gearbox of this vehicle (js/transmission.js) */
-    var shifted = RC.transmission.step(gearbox, RC.transmission.of(mesh === root ? null : mesh), dt,
+    var tuneId = RC.tuningParts ? (mesh === root ? 'own' : RC.tuningParts.current()) : null;
+    var box = RC.transmission.of(mesh === root ? null : mesh,
+      tuneId && RC.tuningParts.fitted(tuneId).transmission);
+    var shifted = RC.transmission.step(gearbox, box, dt,
       { road: v, wheel: wheelSpeed, radius: tyreRadius, reverse: reversing || v < -0.2,
         throttle: braking || handbrake ? 0 : pedalIn });
     state.gear = gearbox.gear;
@@ -3570,6 +3601,8 @@ RC.car = (function () {
       drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
       frontMu: hurt ? mu * hurt.muFront : null, rearMu: hurt ? mu * hurt.muRear : null,
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
+      /* never below the ground speed: the road may always turn a wheel */
+      rimMax: Math.max(Math.abs(v), RC.transmission.reach(box, gearbox, dt, tyreRadius)),
       frontBias: kind.bias, drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
       yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn * (tune ? tune.turnIn : 1),
       stiffness: tune ? tune.stiffness : 1,
@@ -3743,16 +3776,17 @@ RC.car = (function () {
        towards the left). Left steer gives a negative steerVis, hence
        the minus sign; the road wheels above use -steerVis in Y. */
     if (wheelSpin) wheelSpin.rotation.z = -steerVis * rack.ratio;
-    if (exteriorWheel) {
-      exteriorWheel.visible = !panels.doorLeft.pivot.visible || !panels.doorRight.pivot.visible;
-      exteriorWheel.userData.wheel.rotation.z = wheelSpin.rotation.z;
+    if (fitted) {
+      if (fitted.wheel && wheelSpin) fitted.wheel.rotation.z = wheelSpin.rotation.z;
+      if (fitted.pose && cockpit) fitted.pose(dt, !braking && !!(throttle || brake), braking);
     }
     /* backing up, the "brake" key is the accelerator */
     if (driverPose && cockpit) driverPose(dt, !braking && !!(throttle || brake), braking);
     /* Reverse drive does not light the brake lamps. */
-    if (tailLamp) tailLamp.material.emissiveIntensity = braking ? tailBase * 3 : tailBase;
+    lightBrakes(braking);
     if (updateLights) updateLights();
     if (gaugeUpdate) gaugeUpdate(state.speed, state.rpm, state.odometer);
+    if (fitted && fitted.gauges) fitted.gauges(state.speed, state.rpm, state.odometer);
     syncLights();
     skidUpdate(dt, driving);
     updateParts(dt);
@@ -3783,7 +3817,7 @@ RC.car = (function () {
     },
     /* The seated driver follows the sprung body through glass or an open door. */
     exposedCabin: function () {
-      return panels && exterior.visible && root.visible ? exterior : null;
+      return panels && !cockpit && exterior.visible && root.visible ? exterior : null;
     },
     setCockpitView: setCockpitView,
     /* a walker run down: the felt half of the hit (pedestrians.js) */

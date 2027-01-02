@@ -64,6 +64,7 @@ RC.garage = (function () {
   'use strict';
 
   var POI_ID = 'garage';
+  var SYSTEMS = ['Engine', 'Turbo', 'Chassis', 'Transmission'];
   var STOP_KMH = 5;          /* same stop speed as the quest markers */
   var DECEL_CRASH = 30;      /* m/s^2 above which a slowdown is a crash */
   var DAMAGE_PER_MS = 2;     /* damage points per m/s of speed lost */
@@ -703,8 +704,8 @@ RC.garage = (function () {
 
     railButton('workshop-service', 'Repair & plate', function () { show('service'); }, 'wrench');
     el.respray = railButton('garage-respray', 'Paint', openPaint, 'spray');
-    el.systems = [['Engine', 'engine'], ['Turbo', 'turbo'], ['Chassis', 'chassis']].map(function (pair) {
-      return railButton('tuning-tab-' + pair[0].toLowerCase(), pair[0], function () { show(pair[0]); }, pair[1]);
+    el.systems = SYSTEMS.map(function (name) {
+      return railButton('tuning-tab-' + name.toLowerCase(), name, function () { show(name); }, name.toLowerCase());
     });
     el.extra = box(el.rail, null, 'ws-extra');
 
@@ -742,6 +743,8 @@ RC.garage = (function () {
     el.actions = box(tray, null, 'ws-actions');
     el.list = box(tray, 'tuning-list');
     el.setup = box(tray, 'workshop-setup');
+    el.graphs = box(pane, 'workshop-graphs');
+    if (RC.workshopGraphs) RC.workshopGraphs.mount(el.graphs);
     el.detail = box(pane, 'tuning-detail');
     el.extraPane = box(pane, 'workshop-compare-pane');
 
@@ -797,8 +800,9 @@ RC.garage = (function () {
     name.textContent = car ? car.name : 'No car of his here';
     el.model.appendChild(name);
     var d = drivenCar(), mesh = d ? d.mesh : null, gearbox = null;
+    var fitted = car && RC.tuningParts ? RC.tuningParts.fitted(car.id).transmission : null;
     try {
-      gearbox = RC.transmission && RC.transmission.of(car && car.id === 'own' ? null : mesh);
+      gearbox = RC.transmission && RC.transmission.of(car && car.id === 'own' ? null : mesh, fitted);
     } catch (e) { gearbox = null; }
     if (gearbox && gearbox.ratios && gearbox.ratios.length) {
       var tag = document.createElement('span');
@@ -815,7 +819,7 @@ RC.garage = (function () {
     return RC.tuningParts.cars().filter(function (c) { return c.id === id; })[0] || null;
   }
 
-  function tuned(system) { return ['Engine', 'Turbo', 'Chassis'].indexOf(system) >= 0; }
+  function tuned(system) { return SYSTEMS.indexOf(system) >= 0; }
 
   function dropPreview() {
     if (undo) undo();
@@ -850,7 +854,12 @@ RC.garage = (function () {
         },
         base: base,
         list: el.list, actions: el.actions, detail: el.detail,
-        onChange: function () { applyUpgrades(); }
+        onChange: function () { applyUpgrades(); },
+        condition: function () { return 100 - Math.round(carDamage()); },
+        wear: function () {
+          var d = drivenCar(), wheels = RC.models.wheelDamage;
+          return d && wheels && wheels.effects(d.mesh) || null;
+        }
       });
     }
     refreshPanel();
@@ -893,7 +902,7 @@ RC.garage = (function () {
       'The police are looking for you: only a respray here.' : '';
     el.list.style.display = tuned(system) ? '' : 'none';
     el.actions.style.display = tuned(system) ? '' : 'none';
-    el.detail.style.display = tuned(system) ? '' : 'none';
+    el.graphs.style.display = el.detail.style.display = tuned(system) ? '' : 'none';
     el.setup.style.display = el.extraPane.style.display = extra ? '' : 'none';
     var compare = tuned(system) || !!(extra && extra.pane);
     el.compare.style.display = compare ? '' : 'none';
@@ -906,7 +915,7 @@ RC.garage = (function () {
     el.rail.children[0].classList.toggle('ws-on', system === 'service');
     el.respray.classList.toggle('ws-on', system === 'paint');
     el.systems.forEach(function (b, i) {
-      b.classList.toggle('ws-on', system === ['Engine', 'Turbo', 'Chassis'][i]);
+      b.classList.toggle('ws-on', system === SYSTEMS[i]);
     });
     categories.forEach(function (c) {
       var b = document.getElementById('workshop-category-' + c.id);
@@ -933,7 +942,7 @@ RC.garage = (function () {
     if (!RC.workshopCamera) return;
     var state = RC.workshop.state(), d = drivenCar(), extra = RC.workshop.category(state.system);
     RC.workshopCamera.update(d && d.mesh, poi.building,
-      extra && extra.camera ? extra.camera(state) : engineView(state));
+      extra && extra.camera ? extra.camera(state) : engineView(state), state);
   }
 
   var SHOWS = { turbo: 'turbo', stage: 'turbo', intercooler: 'intercooler', intake: 'intake',
@@ -953,7 +962,8 @@ RC.garage = (function () {
   /* from over the nose, down into the bay at the part in question */
   function engineView(state) {
     var hood = RC.workshopHood, d = drivenCar();
-    if (!hood || !d || !underBonnet(state)) return null;
+    /* the exhaust is an engine part, but its tip is round the back */
+    if (!hood || !d || !underBonnet(state) || state.slot === 'exhaust') return null;
     var at = hood.anchor(SHOWS[state.slot]) || hood.anchor('engine');
     if (!at) return null;
     return { forward: 2.7, side: 0.85, up: 2.15, atWorld: at };
