@@ -132,7 +132,8 @@ RC.models.workshopEngine = (function () {
     }
     return { W: W, L: L, put: put, box: box, can: can, pipe: pipe, hose: hose, bolt: bolt,
       x: x, z: z, under: under, finish: finish, select: select,
-      side: bay.side, edge: bay.edge, top: bay.top,
+      side: bay.side, edge: bay.edge, top: bay.top, bay: bay,
+      front: bay.front || function () { return bay.nose; },
       target: function (slot) { return targets[slot]; } };
   }
 
@@ -142,15 +143,27 @@ RC.models.workshopEngine = (function () {
     var box = k.box, can = k.can, bolt = k.bolt;
     var x = k.x, z = k.z, under = k.under, W = k.W, L = k.L;
     var floor = Math.min(under(0, 0), under(0.5, 0), under(1, 0)) - 0.4;
+    bay.floorY = floor;
 
     /* the pieces along each side: they overlap their neighbours but never
        reach past the opening, and the narrower end of each decides */
-    var pieces = [];
+    var front = k.front, pieces = [];
     for (var i = 0; i < WALLS; i++) {
       var z0 = Math.min(z(i / WALLS) + 0.005, bay.cowl),
         z1 = Math.max(z((i + 1) / WALLS) - 0.005, bay.nose);
-      pieces.push([z0, z1, Math.min(bay.side(z0), bay.side(z1)),
-        Math.min(bay.edge(z0), bay.edge(z1))]);
+      var w = Math.min(bay.side(z0), bay.side(z1)),
+        e = Math.min(bay.edge(z0), bay.edge(z1));
+      /* the front end stops at the real skin over the piece's outer corners,
+         which a rounded nose draws back by height and by side */
+      var cx = Math.min(w * 0.965, w - 0.014), wy = e - 0.05, zf = bay.nose;
+      [-1, 1].forEach(function (s) {
+        zf = Math.max(zf, front(s * (w + 0.0125), wy), front(s * (w + 0.0125), floor),
+          front(s * (w + 0.0125), (floor + wy) / 2),
+          front(s * (cx + 0.025), wy + 0.012), front(s * (cx + 0.017), wy + 0.018));
+      });
+      z1 = Math.max(z1, zf + 0.008);
+      if (z0 - z1 < 0.02) continue;
+      pieces.push([z0, z1, w, e]);
     }
     /* the tub: nothing is seen through it. Its floor follows the walls, so
        its front corners stay inside the nose instead of squaring off at
@@ -193,9 +206,11 @@ RC.models.workshopEngine = (function () {
     var eng = { ex: ex, ez: ez, eTop: eTop, eW: eW, eD: eD };
     var ky = under(0.76, 0.11), qy = under(0.58, 0.12), hy = under(0.07, 0.085);
 
-    D.radiator(k, { W: W, floor: floor, rTop: rTop, rH: rH, rY: rY, rz: rz,
+    rz = D.radiator(k, { W: W, floor: floor, rTop: rTop, rH: rH, rY: rY, rz: rz,
       fanX: x(0.1), fanY: rY, fanZ: z(0.79), fanR: Math.min(0.15, rH * 0.42),
-      engine: eng, bay: bay, x: x, z: z, under: under });
+      engine: eng, bay: bay, front: front, x: x, z: z, under: under }) || rz;
+    /* the cooler ahead of it fits between this face and the skin */
+    bay.radiatorFront = rz - 0.01;
     anchors.cooling = new THREE.Vector3(0, rTop, rz);
 
     D.engine(k, { floor: floor, ex: ex, ez: ez, eTop: eTop, eW: eW, eD: eD });
@@ -210,7 +225,7 @@ RC.models.workshopEngine = (function () {
     anchors.battery = new THREE.Vector3(x(0.72), qy, z(0.58));
 
     D.fluids(k, { ky: ky, wy: under(0.82, 0.15), my: under(0.1, 0.11), mx: x(-0.5),
-      hy: hy, floor: floor, W: W, L: L, bay: bay, rTop: rTop, rz: rz,
+      hy: hy, floor: floor, W: W, L: L, bay: bay, rTop: rTop, rz: rz, front: front,
       x: x, z: z, under: under });
     anchors.fluids = new THREE.Vector3(x(0.72), ky, z(0.79));
 
