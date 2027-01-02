@@ -1000,7 +1000,7 @@ RC.buildingDamage = (function () {
       /* a ground panel whose bay still stands leaves a hole to see through;
          one whose bay comes down goes with the collapse, as before */
       if (!w.level) {
-        if (held(f, w.bay, 0)) panelHole(f, w);
+        if (f.span && held(f, w.bay, 0)) panelHole(f, w);
         else burst(f, w);
       }
     });
@@ -2152,7 +2152,7 @@ RC.buildingDamage = (function () {
         w.broken = broke = true;
         breakThrough(f, w);
         /* a ground panel whose bay still stands leaves a hole to see through */
-        if (!w.level && held(f, w.bay, w.level)) panelHole(f, w);
+        if (!w.level && f.span && held(f, w.bay, 0)) panelHole(f, w);
       }
     });
     f.columns.forEach(function (c) {

@@ -160,10 +160,39 @@ test('a front hit opens a hole you can see through, debris and all, and repair c
 
   /* the sections cut out came away as debris */
   assert.ok(scene.children.length > 1, 'the detached cladding lies in the open: ' + scene.children.length);
+  const up = scene.children.filter(c => c.name === 'cladding')
+    .map(c => +new THREE.Box3().setFromObject(c).min.y.toFixed(1));
+  assert.ok(up.length && up.every(y => y < 1.5), 'and none of it hangs in the air: ' + up);
 
   /* repair closes it and clears the debris */
   assert.ok(RC.buildingDamage.restore(body));
   for (let i = 0; i < 60; i++) RC.buildingDamage.update(1 / 30);
   lanes.forEach(x => assert.ok(firstHitZ(THREE, body, x) > 8.5, 'restored: the front stops the ray at x=' + x));
   assert.strictEqual(scene.children.length, 1, 'no debris left after repair');
+});
+
+/* every other building has a roof over porches and gables within a panel's
+   height: cut out whole, those pieces hung in the air */
+test('a broken wall of a building that is no clear span sheds no cut-out cladding', () => {
+  const g = game(), { THREE, RC } = g;
+  const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
+    apply: () => ink, set: () => true });
+  g.document = { createElement: () => ({ getContext: () => ink }) };
+  g.performance = { now: () => Date.now() };
+  RC.models.brokenPane = { create: () => Object.assign(new THREE.Group(), { userData: { hit: () => 0, dispose() {} } }) };
+  RC.car = { state: { pos: new THREE.Vector3(999, 0, 999) }, groundHeight: () => 0 };
+  RC.buildingRestoration = { touch() {}, clear() {}, update() {} };
+  RC.homes = { add() {}, list: [] };
+  const body = RC.models.buildings.house(), scene = new THREE.Scene();
+  scene.add(body);
+  RC.core = { scene };
+  const size = body.userData.size;
+  let f = null;
+  for (let j = 50000; j < 600000 && !(f && f.walls.some(w => w.broken && !w.level)); j += 25000) {
+    RC.buildingDamage.blast(new THREE.Vector3(0, 1.2, size.z / 2 + 1.2), 3.5, j);
+    f = RC.buildingDamage.frameOf(body);
+  }
+  assert.ok(f.walls.some(w => w.broken && !w.level) && f.bays.every(b => !b.fallen), 'a wall is through, the roof stands');
+  for (let i = 0; i < 300; i++) RC.buildingDamage.update(1 / 30);
+  assert.strictEqual(scene.children.filter(c => c.name === 'cladding').length, 0);
 });
