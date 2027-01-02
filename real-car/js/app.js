@@ -120,9 +120,8 @@ RC.app = (function () {
         function () {
           if (RC.dealership && typeof RC.dealership.build === 'function') RC.dealership.build();
         },
-        /* a few things a call until the view has been sent; the menu
-           frames behind the loading screen already render the scene at
-           full resolution every frame, so no extra full render here */
+        /* a few things a call until the view has been sent, which leaves
+           nothing for a render of the whole view to do but stop the screen */
         function () {
           var sent = false;
           warmUpPlayView(function (cam) { sent = drawSlice(cam); });
