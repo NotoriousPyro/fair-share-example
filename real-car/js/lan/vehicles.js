@@ -218,6 +218,11 @@ RC.lanVehicles = (function () {
     if (c && (c.row[0] !== r[0] || c.row[1] !== r[1] || c.burnt && r[6])) { drop(driver); c = null; }
     if (!c) {
       var mesh = make(r[0], r[1], driver);
+      if (r[7] > 0) {
+        /* one of the town's: as knocked about as it was there */
+        mesh.userData.net = r[7];
+        if (RC.lanVehicleCondition) RC.lanVehicleCondition.dress(mesh);
+      }
       mesh.position.set(x, y, z);
       mesh.rotation.y = r[5] / 1000;
       RC.car.addDynamicStatic(mesh);
@@ -733,6 +738,9 @@ RC.lanVehicles = (function () {
     }
   }
 
+  /* the town's number of what that friend drives or last drove, or 0 */
+  function netOf(seat) { return said[seat] && said[seat].row[7] || 0; }
+
   /* whose car that seat rides in, or null */
   function carOf(id) { var r = seatOf(id); return r ? r[1] : null; }
 
@@ -839,7 +847,7 @@ RC.lanVehicles = (function () {
     });
   }
 
-  return { startedAgain: startedAgain, init: init, update: update, park: park, reach: reach, leave: leave,
+  return { netOf: netOf, startedAgain: startedAgain, init: init, update: update, park: park, reach: reach, leave: leave,
     occupied: occupied, moving: moving, carOf: carOf, meshOf: meshOf, meshes: meshes, engines: engines, sitting: sitting,
     TYPES: TYPES, bikes: bikes, driven: driven, standby: standby, forget: drop, abandoned: abandoned, retire: retire,
     sizeOf: sizeOf,
