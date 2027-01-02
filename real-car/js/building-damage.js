@@ -1668,8 +1668,8 @@ RC.buildingDamage = (function () {
   var DOOR = { w: 0.96, h: 2.16 };
   var LOOSE = 48;               /* members one blow sends flying, at most */
   var STEEL_REACH = 2.5;        /* m each way that a blast gets at steel */
-  /* m: a wider blast (the warhead's wave, house after house) brings walls
-     down whole: single members from each would be thousands of pieces */
+  /* m: a wider blast (the warhead's wave, house after house) draws what it
+     breaks grouped: single members from each would be thousands of pieces */
   var CLOSE = 25;
   /* what the wide blast's member response (models/blast-members.js) reads
      from here: the sections that lose their support, and how debris falls */
@@ -1773,7 +1773,7 @@ RC.buildingDamage = (function () {
   }
 
   /* The upper floors and flights of a house that have lost their wall. */
-  function floorsGiveWay(f) {
+  function floorsGiveWay(f, gather) {
     var body = f.body, data = body.userData, plan = data.plan;
     var spans = RC.models.residentialSpans, stairs = RC.models.residentialStairs;
     var fittings = RC.models.airfieldFittings;
@@ -1807,7 +1807,9 @@ RC.buildingDamage = (function () {
       });
       if (!cut) cuts.push({ key: key, box: box });
       else for (var k = 0; k < 6; k++) cut.box[k] = (k % 2 ? Math.max : Math.min)(cut.box[k], box[k]);
-      cutLoose(f, f.structure, part.parts, null, i);
+      if (gather) gather.push({ id: part.parts[0].id,
+        geo: RC.models.houseStructure.draw(f.structure, part.parts) });
+      else cutLoose(f, f.structure, part.parts, null, i);
     });
     cuts.forEach(function (cut) {
       f.notches.push(cut.box);
@@ -1822,7 +1824,9 @@ RC.buildingDamage = (function () {
   /* The roof sections of a house that have lost their eaves wall or ridge
      end: each goes as one piece, with its drawn tilt, and the drawn roof is
      cut only where they were. */
-  function roofsGiveWay(f, push) {
+  /* gather, when given, takes { id, geo } of what came down instead of a
+     piece each flying (models/blast-members.js draws them grouped) */
+  function roofsGiveWay(f, push, gather) {
     var body = f.body, data = body.userData, plan = data.plan;
     var rafters = RC.models.residentialRafters, roof = RC.models.residentialRoof;
     if (!rafters || !roof || !plan || !plan.outline) return;
@@ -1865,6 +1869,7 @@ RC.buildingDamage = (function () {
       f.notches.push(cut);
       f.exposed.push(cut);
       var geo = roof.debris(section, f.roof.slope, colour);
+      if (gather) { gather.push({ id: section.id, geo: geo }); return; }
       geo.computeBoundingBox();
       var at = geo.boundingBox.getCenter(new THREE.Vector3());
       geo.translate(-at.x, -at.y, -at.z);
@@ -2231,8 +2236,8 @@ RC.buildingDamage = (function () {
         if (hit) RC.models.blastMembers.blast(f, s, hit, blastPush(hit), memberHooks);
       }
     }
-    /* a wide blast brings walls down whole (CLOSE): no roof in pieces, house
-       after house */
+    /* a wide blast's roof sections have already gone, grouped, with its
+       members */
     if (radius <= CLOSE) roofsGiveWay(f, null);
     /* the control tower's landings and flights hang on the shaft wall and
        come down with it: it has no members of its own to wreck */

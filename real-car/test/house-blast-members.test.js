@@ -83,7 +83,7 @@ function town(mode) {
   /* the ids of the frame's own members, not of roof sections (r0/...) */
   const frameIds = () => members().map(o => o.userData.id).concat(groupedIds())
     .filter(id => /^f\d\//.test(id)).sort();
-  const roofIds = () => members().map(o => o.userData.id).filter(id => /^r\d\//.test(id)).sort();
+  const roofIds = () => members().map(o => o.userData.id).concat(groupedIds()).filter(id => /^r\d\//.test(id)).sort();
   const settle = () => { for (let i = 0; i < 40; i++) RC.buildingDamage.update(0.05); };
   return { RC, THREE, scene, home, members, grouped, groupedIds, frameIds, roofIds, settle };
 }
@@ -214,7 +214,7 @@ test('the warhead\'s wave breaks every house\'s frame but draws bounded debris',
   assert.strictEqual(frameIds().filter(id => !groupedIds().includes(id)).length, 0,
     'no single member flies from any house');
   assert.strictEqual(grouped().length, 24, 'live grouped debris is bounded across houses');
-  assert.ok(members().length > 0, 'roof sections come down as sections, not members');
+  assert.strictEqual(members().length, 0, 'no roof section or floor flies on its own either');
 });
 
 test('the same wave breaks the same members in Reduced and in Full', () => {

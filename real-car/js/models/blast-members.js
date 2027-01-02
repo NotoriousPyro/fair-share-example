@@ -5,7 +5,8 @@
  * nothing at all. This is the wide response: the members and joints in the
  * struck box break all the same, the matching collision is cut and the
  * sections that lose their support give way, while the debris goes as one
- * grouped piece a side and floor, within a live bound across all houses.
+ * grouped piece a side and floor, the floors and roof sections that give way
+ * likewise, within one live bound across all houses.
  * building-damage.js reads where the blast lands (its blastBox) and passes
  * it in; only what the wide blast does with the frame lives here.
  *
@@ -16,8 +17,10 @@
  *   push   the world velocity the debris leaves at, m/s
  *   hooks  from building-damage.js:
  *          wall      m, half a standing wall's thickness (how deep a notch cuts)
- *          floors(f) give the upper floors whose wall was lost
- *          roofs(f, push)  give the roof sections that lost their eaves wall
+ *          floors(f, gather) give the upper floors whose wall was lost
+ *          roofs(f, push, gather)  give the roof sections that lost their
+ *                    eaves wall; both hand their debris to gather as
+ *                    { id, geo }
  *          standing(f, m)  whether a member still stands in its bay
  *          floor(f, x, z, y)  the floor or ground under a falling piece
  * The frame breaks the same in Reduced and Full — structural-debris.js does
@@ -40,12 +43,10 @@ RC.models.blastMembers = (function () {
     return flying.length;
   }
 
-  /* one grouped piece for the members of a side and floor that broke; what
-     only lost its support falls without the blast's push, as a close hit's
-     fell members do */
-  function piece(f, s, members, push, i, hooks) {
-    if (live() >= MOST) return;      /* the frame breaks; only the drawing waits */
-    var body = f.body, geo = RC.models.houseStructure.draw(s, members);
+  /* one grouped piece of what broke; what only lost its support falls
+     without the blast's push, as a close hit's fell members do */
+  function piece(f, geo, ids, push, i, hooks) {
+    var body = f.body;
     geo.computeBoundingBox();
     var at = geo.boundingBox.getCenter(new THREE.Vector3());
     geo.translate(-at.x, -at.y, -at.z);
@@ -53,8 +54,8 @@ RC.models.blastMembers = (function () {
     mesh.castShadow = true;
     group.add(mesh);
     group.name = 'members';
-    group.userData.id = members[0].id;
-    group.userData.members = members.map(function (m) { return m.id; });
+    group.userData.id = ids[0];
+    group.userData.members = ids;
     group.userData.high = true;        /* nothing to stand on while it flies */
     group.position.copy(body.localToWorld(at));
     body.getWorldQuaternion(group.quaternion);
@@ -72,6 +73,36 @@ RC.models.blastMembers = (function () {
       (f.loose || (f.loose = [])).push(flight);
     }
     flying.push({ object: group, flight: flight });
+  }
+
+  /* several debris geometries as one, freeing them */
+  function join(geos) {
+    var joined = new THREE.BufferGeometry();
+    ['position', 'normal', 'color'].forEach(function (name) {
+      var values = [];
+      geos.forEach(function (g) {
+        var array = g.attributes[name].array;
+        for (var i = 0; i < array.length; i++) values.push(array[i]);
+      });
+      joined.setAttribute(name, new THREE.Float32BufferAttribute(values, 3));
+    });
+    geos.forEach(function (g) { g.dispose(); });
+    return joined;
+  }
+
+  /* the floors or roof sections that gave way, one piece a side */
+  function sections(f, list, push, hooks) {
+    var sides = {};
+    list.forEach(function (l) {
+      var side = l.id.split('/')[0];
+      (sides[side] || (sides[side] = [])).push(l);
+    });
+    Object.keys(sides).forEach(function (side, i) {
+      var own = sides[side];
+      if (live() >= MOST) { own.forEach(function (l) { l.geo.dispose(); }); return; }
+      piece(f, join(own.map(function (l) { return l.geo; })),
+        own.map(function (l) { return l.id; }), push, i, hooks);
+    });
   }
 
   /* The wide blast's member response, where building-damage.js reads the
@@ -96,10 +127,15 @@ RC.models.blastMembers = (function () {
     result.fell.forEach(function (m) { add(m, false); });
     Object.keys(groups).forEach(function (key, i) {
       var g = groups[key];
-      piece(f, s, g.members, g.pushed ? push : null, i, hooks);
+      if (live() >= MOST) return;    /* the frame breaks; only the drawing waits */
+      piece(f, RC.models.houseStructure.draw(s, g.members),
+        g.members.map(function (m) { return m.id; }), g.pushed ? push : null, i, hooks);
     });
-    hooks.floors(f);
-    hooks.roofs(f, push);
+    var floors = [], roofs = [];
+    hooks.floors(f, floors);
+    sections(f, floors, null, hooks);
+    hooks.roofs(f, push, roofs);
+    sections(f, roofs, push, hooks);
     /* the skin goes from what fell, side by side of the house */
     var fallen = {};
     result.fell.forEach(function (m) {
