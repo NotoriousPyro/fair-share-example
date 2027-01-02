@@ -1983,6 +1983,9 @@ RC.buildingDamage = (function () {
     return !!(f && f.flights && f.flights[level] && f.flights[level].gone);
   }
 
+  /* the floors of a bay below this level can still be landed on */
+  function floorsUp(bay) { return Math.min(bay.top, bay.smashed || bay.top); }
+
   /* the floor or ground under (x, z) for what falls from height y */
   function memberFloor(f, x, z, y) {
     var body = f.body, at = body.worldToLocal(new THREE.Vector3(x, y, z)), size = body.userData.size;
@@ -1992,7 +1995,7 @@ RC.buildingDamage = (function () {
     var floor = f.structure && body.userData.floorY || 0;
     var level = Math.max(0, Math.floor((at.y - floor - 0.5) / f.storey));
     var bay = f.bays.find(function (b) { return at.x >= b.x0 && at.x <= b.x1 && at.z >= b.z0 && at.z <= b.z1; });
-    while (level > 0 && (floorGone(body, level, at.x, at.z) || bay && bay.smashed <= level)) level--;
+    while (level > 0 && (floorGone(body, level, at.x, at.z) || bay && level >= floorsUp(bay))) level--;
     return Math.max(ground, body.position.y + floor + level * f.storey);
   }
 
@@ -3728,7 +3731,7 @@ RC.buildingDamage = (function () {
       var root = y - at.y;
       if (bay) {
         height = root + base;
-        for (var n = 1; n < Math.min(bay.top, bay.smashed || bay.top) && base + n * f.rise <= at.y + 0.3; n++) height = root + base + n * f.rise;
+        for (var n = 1; n < floorsUp(bay) && base + n * f.rise <= at.y + 0.3; n++) height = root + base + n * f.rise;
       }
       if (height === null) height = RC.car && RC.car.groundHeight ? RC.car.groundHeight(x, z) : root;
       return height;

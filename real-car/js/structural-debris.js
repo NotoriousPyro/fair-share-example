@@ -56,6 +56,7 @@ RC.structuralDebris = (function () {
   var SPAN = 0.5;               /* m each way, over which a floor's slope is read */
   var MOST_NEAR = 8;            /* other sections one is tried against a step */
   var BREAKS = 2;               /* times over one section parts; once where reduced */
+  var OVERSIZED = 4.5;          /* m: longer, it breaks even in a crowd: such are few */
   var SAME_BLOW = 0.3;          /* s a new half is spared: it is still landing */
   var HARD = 2;                 /* m/s: slower, a landing or a knock loads nothing */
   var THROUGH = 0.6;            /* of its speed left, through a floor that gives */
@@ -269,7 +270,8 @@ RC.structuralDebris = (function () {
      take over, each moving as its part of b did */
   function broke(b, speed) {
     var fracture = RC.models && RC.models.impactFracture;
-    if (!fracture || b.light || awake.length >= CROWD || b.breaks >= (saving() ? 1 : BREAKS) ||
+    var crowded = awake.length >= CROWD && 2 * Math.max(b.half.x, b.half.y, b.half.z) <= OVERSIZED;
+    if (!fracture || b.light || crowded || b.breaks >= (saving() ? 1 : BREAKS) ||
         b.breaks && b.age - b.born < SAME_BLOW) return false;
     var whole = b.whole || b;
     place(b);
