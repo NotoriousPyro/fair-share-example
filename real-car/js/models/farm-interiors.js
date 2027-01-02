@@ -5,7 +5,7 @@
  * ground the walls are what is built: player.js cuts them from the model and
  * cuts anew when userData.doorStamp changes.
  *
- * RC.farm = { update(), action(pos), move(from, pos), floorAt(x, z),
+ * RC.farm = { init(), update(), action(pos), move(from, pos), floorAt(x, z),
  *             inside(pos), upstairs, reset() } */
 window.RC = window.RC || {};
 RC.farm = (function () {
@@ -15,7 +15,7 @@ RC.farm = (function () {
   var TIME = 1.1;           /* s to slide or swing */
   var farms = null;         /* [{ shell, doors }] */
   var up = null;            /* { farm, where: 'stair' | 'loft', y } */
-  var hintEl = null, last = 0, wired = false;
+  var hintEl = null, last = 0;
 
   function find() {
     if (farms) return farms;
@@ -79,20 +79,21 @@ RC.farm = (function () {
     return true;
   }
 
-  function wire() {
+  /* called by js/lan/world.js, before anybody can join */
+  function init() {
     var lan = RC.lan;
-    if (wired || !lan || !lan.define) return;
-    wired = true;
     lan.define('farmdoor', { relay: true, valid: function (d) {
       return Array.isArray(d) && d.length === 3 && d.every(Number.isInteger) ? d : null;
     } });
     lan.on('farmdoor', function (d) { set(d[0], d[1], !!d[2]); });
-    lan.on('join', function (id) {
+    function tell(id) {
       if (lan.role !== 'host') return;
       find().forEach(function (f, i) {
         f.doors.forEach(function (door, j) { if (door.open) lan.send('farmdoor', [i, j, 1], id); });
       });
-    });
+    }
+    lan.on('join', tell);
+    lan.on('again', function (d, from) { tell(from); });
     lan.on('end', reset);
   }
 
@@ -219,7 +220,6 @@ RC.farm = (function () {
   function update() {
     var now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    wire();
     find().forEach(function (farm) {
       farm.doors.forEach(function (door) {
         var to = door.open ? 1 : 0;
@@ -250,7 +250,7 @@ RC.farm = (function () {
     hint(null);
   }
 
-  return { update: update, action: action, move: move, floorAt: floorAt, inside: inside, reset: reset,
+  return { init: init, update: update, action: action, move: move, floorAt: floorAt, inside: inside, reset: reset,
     /* on the stair or in the loft: the camera goes up with him */
     get upstairs() { return !!up; } };
 })();
