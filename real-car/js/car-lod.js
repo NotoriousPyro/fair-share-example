@@ -54,6 +54,7 @@ RC.carLod = (function () {
   var nearZero = new THREE.Matrix4().makeScale(0, 0, 0);
   var NEAR_PART_NAME = /^(body|body-paint|taillight|cabin-crew|contact-shadow|wheel-(front|back)-(left|right)|parked-static-\d)$/;
   var PARKED_PER_FRAME = 4;       /* parked cars looked at for shared parts */
+  var PAINTS_PER_BODY = 7;        /* js/traffic.js: colour = body * 7 + paint */
   /* one car's alone are written by braking and the lamps */
   var LIT_PART_NAME = /^(body-paint|taillight)$/;
 
@@ -527,9 +528,9 @@ RC.carLod = (function () {
   }
 
   /* A parked car still in its merged parts (world/placement.js); a knock
-     takes that away. Its model is what colour says, seven paints to a body. */
+     takes that away. Its colour number says which model it is. */
   function parked(g) { return !!g.userData.unmerge && g.userData.colour !== undefined; }
-  function parkedBody(g) { return parked(g) ? Math.floor(g.userData.colour / 7) : undefined; }
+  function parkedBody(g) { return parked(g) ? Math.floor(g.userData.colour / PAINTS_PER_BODY) : undefined; }
 
   /* Enrol the packed parts of a sedan or van, in the traffic (veh) or
    * parked (null): other props keep their own draws, as does a car without
