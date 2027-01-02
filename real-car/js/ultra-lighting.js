@@ -6,7 +6,7 @@
  *   apply(detail)  called from core.js applyQuality with the effective
  *                  profile. When it has fineShadows (Ultra with shadows
  *                  high), the sun takes a tighter shadow normalBias — the
- *                  8192 map halves the texel, so less world bias still
+ *                  6144 map has a smaller texel, so less world bias still
  *                  clears acne and attaches contact closer at wheels,
  *                  kerbs and eaves — and a merged contact mesh is built:
  *                  restrained gradient darkening where each home's walls
@@ -32,8 +32,8 @@ window.RC = window.RC || {};
 RC.ultraLighting = (function () {
   'use strict';
 
-  var ULTRA_BIAS = 0.06;    /* High keeps data/atmosphere.js's 0.10; at 8192
-                               the texel is half the size, so 0.06 still
+  var ULTRA_BIAS = 0.06;    /* High keeps data/atmosphere.js's 0.10; at 6144
+                               the texel is a third smaller, so 0.06 still
                                clears acne and attaches contact closer */
   var WALL_RISE = 0.55;     /* m up a wall the contact gradient reaches */
   var GROUND_REACH = 0.7;   /* m out from the wall the ground gradient reaches */
