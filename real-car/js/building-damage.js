@@ -2081,7 +2081,9 @@ RC.buildingDamage = (function () {
       if (hangarOf(f.body)) wreck(f, about(at, STEEL_REACH), joules - SHRUG);
       else blastWreck(f, at, radius, joules);
     }
-    roofsGiveWay(f, null);
+    /* a wide blast brings walls down whole (CLOSE): no roof in pieces, house
+       after house */
+    if (radius <= CLOSE) roofsGiveWay(f, null);
     if (broke) settle(f); else shed(f);
     /* and the bricks facing it give, over a wider front than a bumper's */
     Object.keys(facing).forEach(function (side) {

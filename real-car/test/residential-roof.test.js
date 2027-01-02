@@ -272,3 +272,11 @@ test('repair puts the roof back and it can give way again', () => {
   settle();
   assert.ok(pieces().some(p => /^r0\//.test(p.userData.id || '')), 'the span gives way again');
 });
+
+test('a wide blast, as the warhead\'s wave, throws no roof in pieces', () => {
+  const { RC, home, pieces, settle } = town();
+  home();
+  RC.buildingDamage.blast(new THREE.Vector3(3.5, 1.0, 20), 90, 4e7, () => true);
+  settle();
+  assert.deepStrictEqual(pieces().map(p => p.userData.id).filter(id => /^r\d\//.test(id)), []);
+});
