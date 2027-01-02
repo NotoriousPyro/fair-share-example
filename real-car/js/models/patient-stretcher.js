@@ -423,21 +423,28 @@ RC.models.patientStretcher = (function () {
 
   /* Draws a doorway once, cut and all, so that the first dock() in a round
      does not stall on new shaders. What it built is kept: disposing of it
-     would throw the shaders away again. */
-  var warm = null;
+     would throw the shaders away again. Two stages, so the loading screen
+     draws between them: the render that builds the shaders, then the
+     cleanup. Returns true while more of it is left. */
+  var warm = null, warmed = 0;
   function warmUp(cam) {
-    if (warm || !RC.models.vehicles) return;
+    if (warmed > 1 || !RC.models.vehicles) return false;
+    var stage = warmed++;
     var scene = RC.core.scene, car = RC.car.state;
-    var ambulance = RC.models.vehicles.ambulance(), cot = create(0);
-    ambulance.position.copy(car.pos);
-    ambulance.rotation.y = car.heading;
-    scene.add(ambulance, cot.root);
-    cot.dock(ambulance);
-    cot.load(0.3);
-    RC.core.renderer.render(scene, cam);
-    cot.load(1);
-    scene.remove(ambulance, cot.root);
-    warm = [ambulance, cot];
+    if (stage === 0) {
+      var ambulance = RC.models.vehicles.ambulance(), cot = create(0);
+      ambulance.position.copy(car.pos);
+      ambulance.rotation.y = car.heading;
+      scene.add(ambulance, cot.root);
+      cot.dock(ambulance);
+      cot.load(0.3);
+      RC.core.renderer.render(scene, cam);
+      warm = [ambulance, cot];
+      return true;
+    }
+    warm[1].load(1);
+    scene.remove(warm[0], warm[1].root);
+    return false;
   }
 
   return { create: create, warmUp: warmUp };

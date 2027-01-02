@@ -103,7 +103,6 @@ RC.app = (function () {
   function warmPlayViews() {
     if (!carPaintDecoded()) return false;
     if (!playParts) {
-      var view = function (draw) { return function () { warmUpPlayView(draw); }; };
       /* for a warm-up that says whether more of it is left */
       var slices = function (warm) {
         return function () {
@@ -132,8 +131,8 @@ RC.app = (function () {
           if (RC.minimap3d && RC.minimap3d.active()) RC.minimap3d.update(RC.car.state, true);
         },
         slices(RC.arrest.warmUp),
-        view(function (cam) { RC.models.patientStretcher.warmUp(cam); }),
-        view(function (cam) { RC.armyResponse.warmUp(cam); }),
+        slices(RC.models.patientStretcher.warmUp),
+        slices(RC.armyResponse.warmUp),
         function () { RC.models.interiors.warmPlayer(RC.core.renderer); },
         slices(RC.core.warmShadows),
         RC.core.sharpen
@@ -653,9 +652,9 @@ RC.app = (function () {
     RC.camera.snap(RC.car.state);
     if (!arrestWarmed) {
       arrestWarmed = true;
-      RC.arrest.warmUp(RC.camera.camera);
-      RC.models.patientStretcher.warmUp(RC.camera.camera);
-      RC.armyResponse.warmUp(RC.camera.camera);
+      while (RC.arrest.warmUp(RC.camera.camera));
+      while (RC.models.patientStretcher.warmUp(RC.camera.camera));
+      while (RC.armyResponse.warmUp(RC.camera.camera));
       RC.models.interiors.warmPlayer(RC.core.renderer);
       while (RC.core.warmShadows(RC.camera.camera));
       RC.core.sharpen();
