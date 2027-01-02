@@ -2,7 +2,9 @@
  * a shop window.
  *
  * The solids of a building that can be broken into (js/models/building-parts.js)
- * are its outer walls as drawn, not one box round it. A car that brings more
+ * are its outer walls as drawn, not one box round it; one that already stops
+ * cars by its own walls and posts (their userData.shell names it) keeps them
+ * where they stand, less the holes. A car that brings more
  * energy against a wall than what is across its width holds, breaks that
  * stretch and drives on with what is left; anything less is stopped as by any
  * wall. The corners carry the building and stay. The holes add up, for car and
@@ -35,7 +37,7 @@ RC.vehicleBreach = (function () {
 
   /* the building behind an obstacle, if any stretch of it can be broken */
   function breakable(obj) {
-    var shell = obj && (obj.parent && obj.parent.isLOD ? obj.parent : obj);
+    var shell = obj && (obj.userData.shell || (obj.parent && obj.parent.isLOD ? obj.parent : obj));
     var body = shell && RC.buildingParts.register(shell);
     return body && body.faces.some(function (f) {
       return f.parts.some(function (p) { return RC.buildingParts.span(f, p.u0); });
@@ -70,6 +72,18 @@ RC.vehicleBreach = (function () {
 
   function gaps(home) { return holes.get(home.shell) || []; }
 
+  function holed(shell, boxes) {
+    var down = RC.buildingDamage.openings(shell);
+    return cut(boxes, (holes.get(shell) || []).concat(down ? down.holes : []));
+  }
+
+  /* one wall or post of a building, in the building's frame: they stand
+     square to it */
+  function piece(shell, o) {
+    var at = shell.worldToLocal(new THREE.Vector3(o.x, 0, o.z));
+    return { x0: at.x - o.hx, x1: at.x + o.hx, z0: at.z - o.hz, z1: at.z + o.hz, outer: true };
+  }
+
   /* Outer walls and, once a hole lets the car in, what stands in the rooms.
      Furniture is not among them: it gives way (furniture-impact.js). */
   function boxes(shell) {
@@ -90,8 +104,7 @@ RC.vehicleBreach = (function () {
         return !loose.has(c) && (c.stairs || c.solid || c.top >= tall);
       }), home.jambs);
     }
-    var down = RC.buildingDamage.openings(shell);
-    return cut(out, (list || []).concat(down ? down.holes : []));
+    return holed(shell, out);
   }
 
   function solids(o) {
@@ -99,15 +112,21 @@ RC.vehicleBreach = (function () {
     if (!shell || o.porch) return null;
     var home = homeOf(shell), stamp = changes + ':' + RC.buildingDamage.version() + ':' +
       (home && home.inside ? home.inside.id : 0);
-    /* a house of two boxes, or with levels, is replaced once */
-    var first = shell.userData.breachFirst || (shell.userData.breachFirst = o);
-    if (first !== o) return [];
+    var own = !!o.obj.userData.shell;     /* one of a building's own walls */
+    if (!own) {
+      /* a house of two boxes, or with levels, is replaced once */
+      var first = shell.userData.breachFirst || (shell.userData.breachFirst = o);
+      if (first !== o) return [];
+    }
     if (o.breachStamp !== stamp) {
       o.breachStamp = stamp;
       var turn = shell.getWorldQuaternion(new THREE.Quaternion());
       var heading = new THREE.Euler().setFromQuaternion(turn, 'YXZ').y;
       shell.updateWorldMatrix(true, false);
-      o.breached = boxes(shell).map(function (b) {
+      var whole = own && piece(shell, o);
+      var left = own ? holed(shell, [whole]) : boxes(shell);
+      /* untouched, it stays as it is */
+      o.breached = own && left[0] === whole ? null : left.map(function (b) {
         var at = shell.localToWorld(new THREE.Vector3((b.x0 + b.x1) / 2, 0, (b.z0 + b.z1) / 2));
         var hx = (b.x1 - b.x0) / 2, hz = (b.z1 - b.z0) / 2;
         return { x: at.x, z: at.z, cos: Math.cos(heading), sin: Math.sin(heading), hx: hx, hz: hz,
