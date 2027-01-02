@@ -38,6 +38,7 @@ test('every placed building is registered with a door', () => {
   RC.shopAccess = { register: () => opened.add(model) };
   for (const p of buildings) {
     model = p.model;
+    opened.clear();     /* each address by itself, not its model once */
     /* a house from these models comes with its floor plan */
     RC.buildingAccess.register = name => provided.has(name) && opened.add(name);
     RC.buildingPlacements.register(p, { userData: { plan: { kind: 'street' } } });
