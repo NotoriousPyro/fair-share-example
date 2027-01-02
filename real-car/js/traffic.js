@@ -1698,9 +1698,7 @@ RC.traffic = (function () {
       v.swerveTarget = v.swerve;
       if (!placeVehicle(v)) v.dead = true;
       spinWheels(v, dt);
-      var near = playerPos();
-      if (near && Math.hypot(v.x - near.x, v.z - near.z) > FAR_DESPAWN &&
-          farFromFriends(v.x, v.z, FAR_DESPAWN)) v.dead = true;
+      if (leftBehind(v)) v.dead = true;
       return;
     }
     /* a pursuing cruiser on its way round something drives its own line */
@@ -3493,8 +3491,11 @@ RC.traffic = (function () {
     for (i = 0; i < vehicles.length; i++) {
       if (!vehicles[i].dead && !directOwned(vehicles[i]) && !vehicles[i].dead) {
         var v = vehicles[i];
-        /* nor one whose driver was pulled out */
-        if ((v === RC.vehicleEntry.vehicle || v.pulled) && !v.skid) continue;
+        /* nor one whose driver was pulled out: it stands until left far behind */
+        if ((v === RC.vehicleEntry.vehicle || v.pulled) && !v.skid) {
+          if (v.pulled && leftBehind(v)) v.dead = true;
+          continue;
+        }
         standing = RC.trafficDetours ? RC.trafficDetours.obstacles(v, left, vehicles) : left;
         var sweep = v.type === 'cruiser' && !v.skid && RC.police && RC.police.driveCruiser;
         if (sweep) sweep(v, dt, updateVehicle);
@@ -3597,6 +3598,12 @@ RC.traffic = (function () {
     if (RC.models && RC.models.trafficIndicators) RC.models.trafficIndicators.sweep();
     updateSiren();
     syncVehicleBatches();
+  }
+
+  function leftBehind(v) {
+    var near = playerPos();
+    return !!near && Math.hypot(v.x - near.x, v.z - near.z) > FAR_DESPAWN &&
+      farFromFriends(v.x, v.z, FAR_DESPAWN);
   }
 
   /* far from the host and from every friend */

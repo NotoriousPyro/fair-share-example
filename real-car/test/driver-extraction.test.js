@@ -88,7 +88,7 @@ test('both are pulled out, one to each side, before the player climbs in', () =>
     'on the road, clear of the cab');
 });
 
-test('broken off after the grip, whoever is out still gets away', () => {
+test('broken off after the grip, driver and passenger still get out', () => {
   const t = setup();
   t.trip.extract = t.extraction.plan({}, t.mesh);
   for (let i = 0; i < 14; i++) t.extraction.step(t.trip, 0.05, {
@@ -96,8 +96,7 @@ test('broken off after the grip, whoever is out still gets away', () => {
     state: { pos: t.trip.stand.clone() }, walk: { rest() {} }
   });
   for (let i = 0; i < 60; i++) t.extraction.update(0.05);
-  assert.strictEqual(t.fled.length, 1);
-  assert.strictEqual(t.mesh.crew[1].userData.gone, false, 'the passenger had not moved yet');
+  assert.strictEqual(t.fled.length, 2, 'nobody is left sitting in a car that is taken later');
 });
 
 function jointless(t) {

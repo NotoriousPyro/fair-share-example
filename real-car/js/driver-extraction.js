@@ -26,7 +26,7 @@ RC.driverExtraction = (function () {
   var AWAY = 0.75;        /* m from the door's standing point where he lands */
   var BONES = ['leg', 'knee', 'foot', 'arm', 'elbow'];
 
-  var leaving = [];
+  var leaving = [], following = [];   /* following: trips whose passenger is still to go */
 
   function ease(x, a, b) {
     var k = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -40,12 +40,12 @@ RC.driverExtraction = (function () {
     var crew = mesh && mesh.crew;
     if (!vehicle || vehicle.parked || vehicle.dead || vehicle.driverOut || vehicle.type === 'cruiser') return null;
     if (!crew || !crew[0] || !crew[0].visible || crew[0].userData.gone) return null;
-    return { vehicle: vehicle, mesh: mesh, crew: crew, age: 0, driver: null, grabbed: false, passenger: false };
+    return { vehicle: vehicle, mesh: mesh, crew: crew, age: 0, driver: null, grabbed: false };
   }
 
   /* Takes him off his seat, where and as he sat, and starts him towards the
      ground at `to`. */
-  function leave(place, to, out, door, swing) {
+  function leave(mesh, place, to, out, door, swing) {
     var who = RC.models.vehicleCrew.release(place);
     if (!who) return null;
     var figure = who.figure, rig = who.rig;
@@ -55,7 +55,7 @@ RC.driverExtraction = (function () {
     var bones = [rig.armR.parent];
     BONES.forEach(function (name) { bones.push(rig[name + 'L'], rig[name + 'R']); });
     var actor = {
-      figure: figure, rig: rig, t: 0, door: door, swing: swing,
+      car: mesh, figure: figure, rig: rig, t: 0, door: door, swing: swing,
       /* the hips within the figure, which stay there as the legs move */
       hip: hips.clone().sub(figure.position).applyQuaternion(figure.quaternion.clone().invert()),
       from: hips, to: ground(to.clone()),
@@ -110,6 +110,11 @@ RC.driverExtraction = (function () {
   }
 
   function update(dt) {
+    /* the passenger goes whether or not the player sees the trip through */
+    for (var j = following.length - 1; j >= 0; j--) {
+      following[j].wait -= dt;
+      if (following[j].wait <= 0) sendPassenger(following.splice(j, 1)[0].trip);
+    }
     for (var i = leaving.length - 1; i >= 0; i--) {
       var actor = leaving[i];
       actor.t += dt;
@@ -141,8 +146,8 @@ RC.driverExtraction = (function () {
     var job = trip.extract, out = away(trip, trip.out);
     var to = trip.stand.clone().addScaledVector(trip.right, trip.out * AWAY);
     job.grabbed = true;
-    job.driver = leave(job.crew[0], to, out, trip.door);
-    if (job.driver) job.driver.car = job.mesh;
+    job.driver = leave(job.mesh, job.crew[0], to, out, trip.door);
+    following.push({ trip: trip, wait: FOLLOW });
     /* nobody drives it from now on, however the trip ends */
     job.vehicle.pulled = true;
     job.vehicle.speed = 0;
@@ -151,16 +156,14 @@ RC.driverExtraction = (function () {
 
   function sendPassenger(trip) {
     var job = trip.extract, place = job.crew[1];
-    job.passenger = true;
     if (!place || !place.visible || place.userData.gone) return;
     var free = RC.vehicleEntry.opening(job.mesh, -trip.side, null);
     var across = free && free.side !== trip.side;
     var side = free ? free.out : trip.out;
     var stand = free ? free.stand : trip.stand;
     var door = free ? free.door : trip.door;
-    var actor = leave(place, stand.clone().addScaledVector(trip.right, side * 0.3), away(trip, side),
+    leave(job.mesh, place, stand.clone().addScaledVector(trip.right, side * 0.3), away(trip, side),
       door, across && !door.missing);
-    if (actor) actor.car = job.mesh;
   }
 
   function step(trip, dt, player) {
@@ -197,15 +200,15 @@ RC.driverExtraction = (function () {
         rig.spine.worldToLocal(grip), side, hold);
     });
     if (!job.grabbed && age >= GRIP) pullDriver(trip);
-    if (!job.passenger && age >= GRIP + FOLLOW) sendPassenger(trip);
     return age < DONE;
   }
 
-  /* A trip that breaks off needs nothing undone: those already out finish on
-     their own, and seats not yet left stay taken. */
+  /* A trip that breaks off needs nothing undone: before the grip nobody has
+     moved, and after it both finish getting out on their own. */
   function clear() {
     leaving.forEach(function (actor) { actor.figure.removeFromParent(); });
     leaving = [];
+    following = [];
   }
 
   return { plan: plan, step: step, update: update, clear: clear };
