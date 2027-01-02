@@ -28,11 +28,15 @@ RC.vehicleHandling = (function () {
       grip: 1.1, bias: 0.76, cg: 0.55, turnIn: 1, recovery: 1.3 },
     truck: { accel: 0.9, lag: 0.45, drag: 1.1, top: 0.9, steer: 0.9, rate: 0.75,
       grip: 0.95, bias: 0.82, cg: 0.9, turnIn: 1.3, recovery: 1 },
+    /* weighs and corners as a truck; its turbo diesel answers the pedal
+       sooner, and its pull comes from js/firetruck-drive.js */
+    firetruck: { accel: 0.9, lag: 0.2, drag: 1.1, top: 0.9, steer: 0.9, rate: 0.75,
+      grip: 0.95, bias: 0.82, cg: 0.9, turnIn: 1.3, recovery: 1 },
     /* js/motorbike.js brings its own figures; these leave them alone */
     bike: { accel: 1, lag: 0, drag: 1, top: 1, steer: 1, rate: 1,
       grip: 1, bias: 0.8, cg: 0.55, turnIn: 1, recovery: 1 }
   };
-  var NAMES = { van: 'van', 'police-cruiser': 'police', ambulance: 'truck', 'fire-truck': 'truck',
+  var NAMES = { van: 'van', 'police-cruiser': 'police', ambulance: 'truck', 'fire-truck': 'firetruck',
     motorbike: 'bike' };
 
   function of(mesh) {
