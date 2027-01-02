@@ -10,6 +10,14 @@
  *   site(f, game)             what js/structural-debris.js asks of a section
  *                             that came off frame f
  *   bear(solid, energy)       the blow goes into the one that was touched
+ *   effect(f, what, i, value) what all of these come to, by numbers that are
+ *                             the same in every browser: what is WALL, COLUMN
+ *                             (i: in f.walls or f.columns, value: J taken;
+ *                             + ESTIMATE where nothing was seen to touch it)
+ *                             or FLOOR (i: the bay, value: the storey that
+ *                             gave way). In a LAN game one browser decides
+ *                             them (js/lan/collapse-contacts.js)
+ *   part(f, what, i)          the support that names
  *   floor(f, point, energy, seen, stands, framed) -> true when the floor at
  *                             `point` gives way, false when it holds and its
  *                             supports take the load, null when no floor is
@@ -81,12 +89,42 @@ RC.models.fallLoad = (function () {
     return found;
   }
 
-  function load(part, energy) {
-    part.taken += Math.min(energy, part.holds * MOST_SHARE);
-    part.contact = true;
+  var WALL = 0, COLUMN = 1, FLOOR = 2, ESTIMATE = 3;
+
+  function part(f, what, i) { return what % ESTIMATE === COLUMN ? f.columns[i] : f.walls[i]; }
+
+  function effect(f, what, i, value) {
+    if (what === FLOOR) {
+      var bay = f.bays[i];
+      if (bay) bay.smashed = Math.min(bay.smashed || bay.top, value);
+      return;
+    }
+    var hit = part(f, what, i);
+    if (hit) take(hit, value, what < ESTIMATE);
   }
 
-  function bear(solid, energy) { load(solid.part, energy); }
+  /* `touched`: by a piece, so the estimate of the landing leaves it out */
+  function take(support, joules, touched) {
+    support.taken += joules;
+    if (touched) support.contact = true;
+  }
+
+  function put(f, what, i, value) {
+    if (RC.lanCollapse) RC.lanCollapse.decide(f, what, i, value);
+    else effect(f, what, i, value);
+  }
+
+  /* a blow of `energy` on a wall or column of f */
+  function load(f, support, energy, estimate) {
+    var joules = Math.min(energy, support.holds * (estimate ? ESTIMATE_SHARE : MOST_SHARE));
+    /* nobody to tell: no need to name it by number */
+    if (!RC.lanCollapse) return take(support, joules, !estimate);
+    var column = f.columns.indexOf(support);
+    put(f, (column < 0 ? WALL : COLUMN) + (estimate ? ESTIMATE : 0),
+      column < 0 ? f.walls.indexOf(support) : column, joules);
+  }
+
+  function bear(solid, energy) { load(solid.f, solid.part, energy); }
 
   function floor(f, point, energy, seen, stands, framed) {
     var at = f.body.worldToLocal(point.clone()), base = f.body.userData.floorY || 0;
@@ -107,17 +145,17 @@ RC.models.fallLoad = (function () {
       return !!other && other.top > level && !(other.smashed <= level);
     }).length;
     if (energy > FLOOR_HOLDS * (framed ? CONCRETE : 1) * sides / 4) {
-      bay.smashed = level;
-      return true;
+      put(f, FLOOR, f.bays.indexOf(bay), level);
+      return bay.smashed === level;   /* not yet where another decides */
     }
     var under = columns.find(function (c) { return Math.hypot(at.x - c.x, at.z - c.z) < AT_COLUMN; });
     if (under) {
-      load(under, energy * COLUMN_SHARE);
+      load(f, under, energy * COLUMN_SHARE);
       energy *= 1 - COLUMN_SHARE;
     }
     var bearers = Object.keys(walls).map(function (k) { return walls[k]; }).filter(stands)
       .concat(columns.filter(function (c) { return c !== under; }));
-    bearers.forEach(function (part) { load(part, energy / bearers.length); });
+    bearers.forEach(function (support) { load(f, support, energy / bearers.length); });
     return false;
   }
 
@@ -177,7 +215,7 @@ RC.models.fallLoad = (function () {
       var area = (bay.x1 - bay.x0) * (bay.z1 - bay.z0);
       var energy = Math.min(ESTIMATE_MOST, area * 135 * 9.81 * drop * drop * 0.035);
       supports.forEach(function (w) {
-        if (!struck(w)) w.taken += Math.min(w.holds * ESTIMATE_SHARE, energy / supports.length);
+        if (!struck(w)) load(f, w, energy / supports.length, true);
       });
       return true;
     }
@@ -203,5 +241,6 @@ RC.models.fallLoad = (function () {
     return { level: level, struck: struck, secondary: secondary, floorUnder: floorUnder };
   }
 
-  return { solids: solids, bear: bear, floor: floor, site: site, frames: frames };
+  return { solids: solids, bear: bear, floor: floor, site: site, frames: frames,
+    effect: effect, part: part, WALL: WALL, COLUMN: COLUMN, FLOOR: FLOOR, ESTIMATE: ESTIMATE };
 })();

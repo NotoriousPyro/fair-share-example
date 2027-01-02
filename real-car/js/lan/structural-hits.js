@@ -9,7 +9,7 @@
 RC.lanStructural = (function () {
   'use strict';
 
-  var ON_IT = { hit: 1, porch: 1, post: 1, rotor: 1, breach: 1, restore: 1 };
+  var ON_IT = { hit: 1, porch: 1, post: 1, rotor: 1, breach: 1, contact: 1, restore: 1 };
   var REACH = 1;                      /* m beyond its walls */
 
   /* a burst in or beside it */
