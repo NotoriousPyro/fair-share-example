@@ -145,3 +145,30 @@ test('a tank is passed on, and the motorbike is where it was left', async t => {
   assert.deepStrictEqual(said.find(m => m[0] === 'bikeat')[1], [x, z, 0]);
   assert.deepStrictEqual(said.find(m => m[0] === 'armour')[1], [a.lan.id, 100, 0, 0, 0, 0, 0, 0]);
 });
+
+test('a borrowed car under way answers to the seat at its wheel', async t => {
+  const h = await host(t);
+  const owner = await join(h), borrower = await join(h);
+  const told = [];
+  const send = h.city.session.broadcast;
+  h.city.session.broadcast = (type, data, except) => {
+    told.push([type, JSON.parse(JSON.stringify(data))]); send(type, data, except); };
+  const last = type => told.filter(m => m[0] === type).map(m => m[1]).pop();
+  const me = h.city.snapshot.walkers.get(owner.lan.id);
+  const x = Math.round(me.x * 100), z = Math.round(me.z * 100);
+  owner.lan.send('car', car(x, z, 0, 7));        /* the owner parks a town car, net 7 */
+  await until(() => last('drive'));
+  borrower.lan.send('at', [x, z]);               /* the borrower stands beside it */
+  borrower.lan.send('ride', [owner.lan.id, x, z]);
+  await until(() => last('seats'));
+  const key = last('drive')[0];
+  assert.ok(key >= 1000000, 'the car row gets a number of its own: ' + key);
+  assert.deepStrictEqual(last('seats'), [[borrower.lan.id, key, 0]], 'the wheel is his');
+  borrower.lan.send('car', car(x + 100, z, 1, 7)); /* he drives it: reports answer to the car */
+  await until(() => last('drive') && last('drive')[0] === key && last('drive')[7] === 1);
+  const driven = h.city.vehicles.driven();
+  assert.strictEqual(driven.length, 1, 'one car under way: ' + JSON.stringify(driven));
+  assert.strictEqual(driven[0][0], borrower.lan.id,
+    'the car under way answers to the seat at its wheel, not its row number');
+  assert.strictEqual(driven[0][8], 7, 'with the town number of the car');
+});
