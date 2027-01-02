@@ -67,7 +67,9 @@ function machine(role, id, wire) {
     })(),
     save: { hold: () => { game.held = true; }, release: () => { game.held = false; }, held: () => game.held },
     daycycle: { time: () => game.time, setTime: (t) => { game.time = t; } },
-    armyBunker: { blast: (p, r) => done.push('bunker ' + p.x + ' ' + r), mend: () => {} },
+    armyBunker: { site: { name: 'bunker' }, mend: () => { game.mends = (game.mends || 0) + 1; },
+      /* the host leaves a roof open; another screen is told which */
+      blast: (p, r, j, open) => { done.push('bunker ' + p.x + ' ' + r); game.open = open; return [role === 'host' ? 3 : 4]; } },
     extraWeapons: { spots: () => game.guns, takeSpots: (l) => l.forEach((v, i) => { if (v) game.guns[i] = v; }) },
     weapons: { spots: () => game.taken, takeSpots: (l) => l.forEach((v, i) => { if (v) game.taken[i] = v; }) }
   };
@@ -397,4 +399,21 @@ test('a blow on the bunker, whoever set it off, is the same for everybody', () =
   const blows = done => done.filter(d => d.startsWith('bunker'));
   assert.deepStrictEqual(blows(host.done), ['bunker 3 13', 'bunker 4 7']);
   assert.deepStrictEqual(blows(guest.done), blows(host.done));
+  assert.deepStrictEqual([...guest.open], [3], 'the host\'s roof, not his own');
+});
+
+test('a mended bunker is mended for a friend, and not broken again for one who comes later', () => {
+  const { host, guest, run, join } = pair();
+  join();
+  run();
+  host.RC.armyBunker.blast({ x: 3, y: 1, z: 0 }, 13, 650000);
+  run();
+  const had = guest.mends;
+  host.RC.buildingRestoration.restore(host.RC.armyBunker.site);
+  run();
+  assert.strictEqual(guest.mends, had + 1);
+  guest.done.length = 0;
+  guest.RC.buildingDamage.clear();          /* as one who comes anew */
+  run();
+  assert.deepStrictEqual(guest.done.filter(d => /^bunker [0-9]/.test(d)), []);
 });
