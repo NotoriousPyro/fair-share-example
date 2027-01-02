@@ -72,7 +72,8 @@ test('the shaft is a faint cue on a long pull, and plainer as it spins up', () =
     const turbo = boost(RC), at = 2400 * (1 - 0.07 * stage);
     turbo.tune({ rotor: 1, boost: 1, flow: 0.8, stage, vents: 0, vented: 0 });
     const play = seconds => Float32Array.from({ length: seconds * RATE }, () => turbo.run(0));
-    const spinning = tone(play(0.25).slice(RATE / 8), at);
+    /* the pitch itself takes a moment to get there */
+    const spinning = tone(play(0.65).slice(0.4 * RATE), at);
     play(4);
     const held = tone(play(1), at);
     assert.ok(held > 0.004 && held < 0.02, 'stage ' + stage + ' holds ' + held);
