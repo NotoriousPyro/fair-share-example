@@ -1118,16 +1118,110 @@
     return geo.clone();
   }
 
-  /* The starter car's nose, seated on the probed body surface so nothing
-   * projects like a block: shaped lenses in dark inset housings with
-   * reflectors and amber indicators, a grille opening with dark slats, a
-   * lower intake and a recessed plate mount. Every piece is
-   * conformPlane geometry, hugging the fascia, so the lamps and the plate
-   * sit flush from the side. The lens meshes keep the names the damage rig
-   * breaks, and the lens material keeps the emissive contract updateLights
-   * drives. Returns the lenses, their material and the lamp anchors with
-   * the nose contour, which the full body redesign that follows starts
-   * from (also left on group.userData.nose). */
+  /* ---- shaped nose pieces: real depth inside the pockets the body sinks ---- */
+
+  /* merge geometries into one non-indexed buffer (position, normal, uv), so
+     a grille's bars or a lamp's dark parts cost one draw, not one per slat */
+  function mergeShape(parts) {
+    var position = [], normal = [], uv = [];
+    parts.forEach(function (g) {
+      var ng = g.index ? g.toNonIndexed() : g;
+      var p = ng.attributes.position.array, n = ng.attributes.normal.array;
+      var t = ng.attributes.uv ? ng.attributes.uv.array : null;
+      for (var i = 0; i < p.length; i++) position.push(p[i]);
+      for (var j = 0; j < n.length; j++) normal.push(n[j]);
+      for (var k = 0; k < p.length / 3; k++) {
+        uv.push(t ? t[k * 2] : 0, t ? t[k * 2 + 1] : 0);
+      }
+    });
+    var out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    out.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    return out;
+  }
+
+  /* an elliptical bowl or dome in a piece's own frame (+z out of the
+     fascia, +x along it, +y up): rings from the rim (rx0, ry0, z0) to the
+     far ellipse (rx1, ry1, z1) about (cx, cy), closed by a centre vertex;
+     z1 beyond z0 domes outward, short of it dishes in */
+  function dishShape(rx0, ry0, z0, rx1, ry1, z1, rings, segs, cx, cy) {
+    cx = cx || 0; cy = cy || 0;
+    var pos = [], uv = [], idx = [];
+    for (var k = 0; k <= rings; k++) {
+      var t = k / rings, e = t * t * (3 - 2 * t);
+      var rx = rx0 + (rx1 - rx0) * e, ry = ry0 + (ry1 - ry0) * e;
+      var z = z0 + (z1 - z0) * t;
+      for (var i = 0; i < segs; i++) {
+        var a = (i / segs) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+        pos.push(cx + c * rx, cy + s * ry, z);
+        uv.push(0.5 + c * rx / (2 * rx0), 0.5 + s * ry / (2 * ry0));
+      }
+    }
+    var centre = pos.length / 3;
+    pos.push(cx, cy, z1);
+    uv.push(0.5, 0.5);
+    for (var k2 = 0; k2 < rings; k2++) {
+      for (var i2 = 0; i2 < segs; i2++) {
+        var a0 = k2 * segs + i2, b0 = k2 * segs + (i2 + 1) % segs;
+        idx.push(a0, a0 + segs, b0, b0, a0 + segs, b0 + segs);
+      }
+    }
+    for (var i3 = 0; i3 < segs; i3++) {
+      idx.push(rings * segs + i3, centre, rings * segs + (i3 + 1) % segs);
+    }
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }
+
+  /* a flat elliptical annulus in a piece's frame at height z: seals, bezels
+     and rims round an opening */
+  function bandShape(rxOut, ryOut, rxIn, ryIn, z, segs, cx, cy) {
+    cx = cx || 0; cy = cy || 0;
+    var pos = [], uv = [], idx = [];
+    for (var i = 0; i < segs; i++) {
+      var a = (i / segs) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+      pos.push(cx + c * rxOut, cy + s * ryOut, z, cx + c * rxIn, cy + s * ryIn, z);
+      uv.push(0.5 + c * rxOut / (2 * rxOut), 0.5 + s * ryOut / (2 * ryOut),
+        0.5 + c * rxIn / (2 * rxOut), 0.5 + s * ryIn / (2 * ryOut));
+    }
+    for (var i2 = 0; i2 < segs; i2++) {
+      var a0 = i2 * 2, b0 = ((i2 + 1) % segs) * 2;
+      idx.push(a0, b0, a0 + 1, a0 + 1, b0, b0 + 1);
+    }
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }
+
+  /* a box bar in a piece's frame */
+  function barShape(w, h, d, x, y, z) {
+    var g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x || 0, y || 0, z || 0);
+    return g;
+  }
+
+  /* The starter car's nose, seated in the pockets the body sinks into its
+   * fascia: layered headlamps — a dark housing bowl with a perimeter seal, a
+   * silver reflector, an emissive lens and projector dome behind a clear
+   * domed cover, and a distinct amber indicator section outboard of a
+   * divider — a recessed dark grille cavity behind shaped bars with a rim, a
+   * lower intake and the recessed plate mount. Each piece is built in its
+   * pocket's own frame (origin at the mouth, +z out along the probed normal,
+   * the lamp pocket's sweep sheared into +x), so oblique views show depth
+   * and the paint returns round every opening, and nothing stands proud of
+   * the fascia like a block. The lens meshes keep the names the damage rig
+   * breaks and the lens material keeps the emissive contract updateLights
+   * drives; every piece is userData.onBody, so dents take the nose with the
+   * shell. Returns the lenses, their material and the lamp anchors with the
+   * nose contour (also left on group.userData.nose). */
   function buildNose(group, model, probe, size, hp) {
     hp = hp || {};
     var frontZ = -size.z / 2;
@@ -1151,9 +1245,20 @@
         : { x: x, y: y, z: frontZ, nx: 0, nz: -1 };
     }
     var dark = standard({ color: 0x101214, roughness: 0.5, metalness: 0.4 });
-    var black = standard({ color: 0x0b0c0e, roughness: 0.7, metalness: 0.2 });
-    var slat = standard({ color: 0x24272b, roughness: 0.4, metalness: 0.6 });
-    var silver = standard({ color: 0xcfd4d8, roughness: 0.25, metalness: 0.9 });
+    /* the shaped pieces are real geometry seated in the pockets, so they
+       need no polygon offset against the skin */
+    var shellDark = standard({ color: 0x14161a, roughness: 0.55, metalness: 0.35,
+      side: THREE.DoubleSide });
+    var shellSilver = standard({ color: 0xcfd4d8, roughness: 0.25, metalness: 0.9,
+      side: THREE.DoubleSide });
+    var shellSlat = standard({ color: 0x2a2e33, roughness: 0.35, metalness: 0.7,
+      side: THREE.DoubleSide });
+    var shellBlack = standard({ color: 0x0b0c0e, roughness: 0.8, metalness: 0.1,
+      side: THREE.DoubleSide });
+    var chrome = standard({ color: 0xe8ecef, roughness: 0.3, metalness: 1.0,
+      side: THREE.DoubleSide });
+    var coverGlass = standard({ color: 0xcfdde6, transparent: true, opacity: 0.13,
+      roughness: 0.14, metalness: 0.2, depthWrite: false, side: THREE.DoubleSide });
 
     /* the lens face: a rounded rectangle with a reflector band, drawn once;
        dark glass by day, warmed by its emissive at night */
@@ -1190,32 +1295,84 @@
       emissiveIntensity: 0.35, roughness: 0.3 });
 
     var pockets = RC.models.starterBody.front;
+
+    /* the frame of a pocket: origin at its mouth — the probed floor plus the
+       pocket's depth along the surface normal — +z out of the fascia, +x
+       along it, +y up, with the lamp pocket's sweep sheared into +x so the
+       outer end of a lamp sits higher, as the body sinks it */
+    function frame(p, depth, shear) {
+      var n = new THREE.Vector3(p.nx, 0, p.nz).normalize();
+      var up = new THREE.Vector3(0, 1, 0);
+      var u = new THREE.Vector3().crossVectors(n, up).normalize()
+        .addScaledVector(up, shear || 0);
+      var m = new THREE.Matrix4().makeBasis(u, up, n);
+      m.setPosition(new THREE.Vector3(p.x, p.y, p.z).addScaledVector(n, depth));
+      return m;
+    }
+    function shaped(geometry, material, name, m) {
+      geometry.applyMatrix4(m);
+      var mesh = new THREE.Mesh(geometry, material);
+      mesh.name = name;
+      mesh.userData.onBody = true;     /* dents with the paint under it */
+      group.add(mesh);
+      return mesh;
+    }
+
     var lamps = [-1, 1].map(function (side) {
       var p = side < 0 ? probe.lampL : probe.lampR;
       var tag = side < 0 ? 'L' : 'R';
-      /* the plane's own x runs with the car's -x on the nose */
-      var sweep = -side * pockets.lamp.sweep;
-      /* dark housing a little larger than the lens reads as the inset bowl */
-      decal('housing' + tag, 0.33, 0.124, 8, 3, dark, 'lamp-housing_' + tag, p, 0.002, sweep);
-      decal('reflector' + tag, 0.29, 0.09, 8, 3, silver, 'lamp-reflector_' + tag, p, 0.003, sweep);
-      var lens = decal('lens' + tag, 0.29, 0.085, 8, 3, lensMaterial, 'headlight_' + tag, p, 0.004, sweep);
-      /* the amber indicator at the outer edge of the housing */
-      var ex = p.x + side * 0.138;
-      var edge = { x: ex, y: p.y + pockets.lamp.sweep * 0.138, z: p.z, nx: p.nx, nz: p.nz };
-      decal('indicator' + tag, 0.035, 0.085, 1, 2, amber, 'lamp-indicator_' + tag, edge, 0.005, sweep);
-      return lens;
+      var depth = pockets.lamp.depth;
+      var m = frame(p, depth, pockets.lamp.sweep * side);
+      var bowlX = -side * 0.030;       /* the main bowl sits inboard */
+      /* the dark housing: the bowl lining the whole pocket, the divider
+         before the indicator section, and the perimeter seal round the mouth */
+      shaped(mergeShape([
+        dishShape(0.158, 0.056, 0, 0.100, 0.032, -depth + 0.004, 3, 20),
+        barShape(0.008, 0.096, 0.032, side * 0.084, 0, -0.014),
+        bandShape(0.162, 0.060, 0.150, 0.050, 0.002, 24)
+      ]), shellDark, 'lamp-housing_' + tag, m);
+      /* the silver reflector bowl behind the lens */
+      shaped(dishShape(0.100, 0.038, -0.006, 0.022, 0.009, -depth + 0.009, 3, 18, bowlX, 0),
+        shellSilver, 'lamp-reflector_' + tag, m);
+      /* the lens panel and the projector dome: one emissive mesh whose
+         material the light switch drives */
+      shaped(mergeShape([
+        dishShape(0.082, 0.032, -0.010, 0.020, 0.008, 0.001, 2, 18, bowlX, 0),
+        dishShape(0.020, 0.020, 0.000, 0.006, 0.006, 0.009, 2, 12, bowlX, 0)
+      ]), lensMaterial, 'headlight_' + tag, m);
+      /* the projector bezel round the dome */
+      shaped(bandShape(0.026, 0.026, 0.019, 0.019, 0.004, 16, bowlX, 0),
+        chrome, 'lamp-bezel_' + tag, m);
+      /* the clear cover over the whole lamp, domed a little */
+      shaped(dishShape(0.150, 0.050, 0.001, 0.040, 0.014, 0.006, 2, 20, -side * 0.010, 0),
+        coverGlass, 'lamp-cover_' + tag, m);
+      /* the amber indicator in its own section, outboard of the divider */
+      shaped(dishShape(0.026, 0.036, -0.004, 0.008, 0.012, 0.002, 2, 12, side * 0.115, 0),
+        amber, 'lamp-indicator_' + tag, m);
+      return group.getObjectByName('headlight_' + tag);
     });
 
-    /* grille opening between the lamps, with dark slats */
+    /* the grille: a dark cooling cavity recessed in its pocket, shaped
+       vertical bars merged into one mesh, and a rim round the opening */
     var g = at(0, probe.plateY + pockets.grille.y - pockets.plate.y);
-    decal('grille', 0.51, 0.10, 12, 3, black, 'grille', g, 0.002);
-    for (var s = -1; s <= 1; s++) {
-      var sp = { x: 0, y: g.y + s * 0.03, z: g.z, nx: g.nx, nz: g.nz };
-      decal('slat' + s, 0.47, 0.012, 12, 1, slat, 'grille-slat', sp, 0.004);
-    }
-    /* lower intake in the bumper */
+    var gm = frame(g, pockets.grille.depth, 0);
+    shaped(dishShape(0.255, 0.050, 0, 0.245, 0.044, -pockets.grille.depth + 0.004, 2, 20),
+      shellBlack, 'grille', gm);
+    var bars = [];
+    for (var b = -3; b <= 3; b++) bars.push(barShape(0.011, 0.092, 0.014, b * 0.068, 0, -0.016));
+    shaped(mergeShape(bars), shellSlat, 'grille-slat', gm);
+    shaped(bandShape(0.262, 0.054, 0.246, 0.044, 0.002, 24), shellSlat, 'grille-rim', gm);
+
+    /* the lower intake: a dark cavity with three bars merged into one mesh */
     var intake = at(0, probe.plateY + pockets.intake.y - pockets.plate.y);
-    decal('intake', 0.92, 0.072, 16, 2, black, 'lower-intake', intake, 0.002);
+    var im = frame(intake, pockets.intake.depth, 0);
+    shaped(dishShape(0.440, 0.033, 0, 0.430, 0.028, -pockets.intake.depth + 0.004, 2, 24),
+      shellBlack, 'lower-intake', im);
+    var intakeBars = [];
+    for (var s = -1; s <= 1; s++) {
+      intakeBars.push(barShape(0.840, 0.007, 0.010, 0, s * 0.017, -0.022));
+    }
+    shaped(mergeShape(intakeBars), shellSlat, 'lower-intake-bars', im);
     /* the dark floor of the front plate's recess */
     var mount = { x: 0, y: probe.plateY, z: probe.plateFrontZ, nx: 0, nz: -1 };
     var floor = decal('mount', 0.47, 0.15, 6, 2, dark, 'plate-mount', mount, 0.002);
