@@ -163,6 +163,20 @@ test('another finger lifting never drops the hold or steals it', () => {
   assert.ok(!g.RC.driveBy.active, 'only its own finger lowers it');
 });
 
+test('a finger the browser takes away does not drop the hold; its own does', () => {
+  const g = game({ touch: true });
+  g.frames(2);
+  g.press(1);
+  g.runTimers();
+  g.frames(10);
+  g.lift(2, 'pointercancel');
+  g.frames(1);
+  assert.ok(g.RC.driveBy.active, 'another finger');
+  g.lift(1, 'pointercancel');
+  g.frames(1);
+  assert.ok(!g.RC.driveBy.active, 'its own');
+});
+
 test('a finger drag on the road view lays the aim while it is up', () => {
   const g = game({ touch: true });
   g.frames(2);

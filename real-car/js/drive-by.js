@@ -307,7 +307,12 @@ RC.driveBy = (function () {
         t.y = e.clientY;
       }, true);
     });
-    window.addEventListener('pointercancel', clear, true);
+    /* a finger the browser takes away ends its own drag only: the button's
+       own hears of it in buildButton */
+    window.addEventListener('pointercancel', function (e) {
+      if (e.pointerType === 'mouse') clear();
+      else delete touchAim[e.pointerId];
+    }, true);
     window.addEventListener('blur', clear);
     window.addEventListener('keydown', function (e) {
       if (e.code !== 'KeyQ' || e.repeat || e.ctrlKey || e.altKey || e.metaKey ||
