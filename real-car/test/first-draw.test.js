@@ -107,3 +107,32 @@ test('where one render already takes long, more things still go in each, into on
   assert.ok(calls < 20, 'not one by one: ' + calls);
   assert.strictEqual(clipped, false, 'and the picture is whole again');
 });
+
+/* draws 2000 things on a clock that `cost` moves; how many in each render */
+function renders(cost) {
+  const window = { RC: {} };
+  let now = 0;
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/first-draw.js', 'utf8'),
+    { window, RC: window.RC, performance: { now: () => now } });
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera();
+  const sun = new THREE.DirectionalLight();
+  for (let i = 0; i < 2000; i++) scene.add(new THREE.Mesh());
+  const sizes = [];
+  const renderer = { ...scissor, render() {
+    sizes.push(scene.children.filter(o => o.layers.test(cam.layers)).length);
+    now += cost(sizes[sizes.length - 1], sizes.length);
+  } };
+  const step = window.RC.firstDraw.create();
+  while (!step(renderer, scene, sun, cam));
+  return sizes;
+}
+
+test('renders that turn slow, however few they draw, do not go down to one by one', () => {
+  const sizes = renders((n, call) => call < 4 ? 10 : 55);
+  assert.ok(sizes.length < 40, 'renders: ' + sizes.length);
+});
+
+test('a graphics card that slows with the number drawn still gets few at a time', () => {
+  const sizes = renders(n => 5 + 2 * n);
+  assert.ok(Math.max(...sizes) <= 32, 'most in one render: ' + Math.max(...sizes));
+});

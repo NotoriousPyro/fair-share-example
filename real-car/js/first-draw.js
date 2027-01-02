@@ -19,6 +19,8 @@ RC.firstDraw = (function () {
   'use strict';
 
   var LAYER = 5, SHORT_MS = 20, LOOKS = 2;
+  /* two slow calls that differ by less than this share took the same time */
+  var SAME = 0.25;
   /* the most in one render: of the town, whose shaders are built by then; of
      the stand-ins, which may each still have one to build */
   var MOST_TOWN = 256, MOST_STAND_INS = 32;
@@ -49,14 +51,18 @@ RC.firstDraw = (function () {
 
   /* how many to draw next: more for as long as a call stays short. A slow
      machine spends longer than that just going through a large scene: there a
-     call is short while it costs little more than the cheapest one has. */
+     call is short while it costs little more than the cheapest one has. Such a
+     cost can rise later on. A slow call that took as long as the last slow
+     one, which drew another number, is not slow for what it draws. */
   function pace(most) {
-    var least = Infinity, size = 1;
+    var least = Infinity, slow = Infinity, size = 1;
     return function (took) {
       if (took === undefined) return size;
       least = Math.min(least, took);
-      size = took < Math.max(SHORT_MS, least * 1.5) ?
-        Math.min(most, size * 2) : Math.max(1, size >> 1);
+      var long = took >= Math.max(SHORT_MS, least * 1.5);
+      var theirs = long && !(Math.abs(took - slow) < slow * SAME);
+      if (long) slow = took;
+      size = theirs ? Math.max(1, size >> 1) : Math.min(most, size * 2);
       return size;
     };
   }
