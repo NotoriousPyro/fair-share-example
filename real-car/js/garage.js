@@ -472,10 +472,13 @@ RC.garage = (function () {
 
   /* ---- license plate ---- */
 
-  function sanitizePlate(text) {
+  function cleanPlate(text) {
     var t = String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '');
-    t = t.replace(/\s+/g, ' ').trim().slice(0, PLATE_MAX);
-    return t || PLATE_DEFAULT;
+    return t.replace(/\s+/g, ' ').trim().slice(0, PLATE_MAX);
+  }
+
+  function sanitizePlate(text) {
+    return cleanPlate(text) || PLATE_DEFAULT;
   }
 
   /* Same look as the sedan factory's plate: cream fill, dark border,
@@ -739,6 +742,12 @@ RC.garage = (function () {
         { makeButton: makeButton, label: setLabel, toast: toast, done: refreshPanel });
     }
 
+    /* the illustrated service, plate and paint views (js/workshop-service.js) */
+    if (RC.workshopService) {
+      el.serviceCard = RC.workshopService.build({ pane: pane, plateInput: el.plateInput,
+        cleanPlate: cleanPlate, wearSteps: DECAL_STEPS.length });
+    }
+
     document.body.appendChild(panel);
 
     /* the toast lives outside the panel so refusals show while it is
@@ -769,6 +778,12 @@ RC.garage = (function () {
     if (el.walletText) el.walletText.textContent = '$' + RC.save.wallet();
     else el.wallet.textContent = 'Wallet: $' + RC.save.wallet();
     refreshRespray();
+    if (RC.workshopService) {
+      RC.workshopService.refresh({
+        damage: dmg, condition: condition, cost: cost, repairable: dmg > 0,
+        marks: decalCount()
+      });
+    }
     refreshView(id);
   }
 
@@ -884,13 +899,16 @@ RC.garage = (function () {
     }
     var extra = session.category(system);
     el.services.style.display = system === 'service' && !wanted ? '' : 'none';
+    if (el.serviceCard) {
+      el.serviceCard.style.display = system === 'service' && !wanted ? '' : 'none';
+    }
     el.note.textContent = wanted && !painting ?
       'The police are looking for you: only a respray here.' : '';
     el.list.style.display = tuned(system) ? '' : 'none';
     el.actions.style.display = tuned(system) ? '' : 'none';
     el.graphs.style.display = el.detail.style.display = tuned(system) ? '' : 'none';
     el.setup.style.display = el.extraPane.style.display = extra ? '' : 'none';
-    var compare = tuned(system) || !!(extra && extra.pane);
+    var compare = tuned(system) || !!(extra && extra.pane) || (system === 'service' && !wanted);
     el.compare.style.display = compare ? '' : 'none';
     panel.classList.toggle('ws-compare', compare);
     el.extra.style.display = wanted ? 'none' : '';
