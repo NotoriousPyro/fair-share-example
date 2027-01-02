@@ -132,6 +132,14 @@ RC.wetRoads = (function () {
     }
   }
 
+  /* Takes the city off a road. A wrapper put round the dress since keeps
+     its chunk, so the strength goes to nothing too. */
+  function shed(road) {
+    road.city.value = 0;
+    RC.ultraReflections.undress(road.mat);
+    road.city = null;
+  }
+
   function update(dt) {
     var weather = RC.weather && RC.weather.state;
     if (!weather) return;
@@ -169,14 +177,13 @@ RC.wetRoads = (function () {
       var want = effectiveWet > 0.02
         ? effectiveWet * 0.9 * (1 - road.mat.roughness) : 0;
       if (cube && want > 0) {
-        if (!road.city) {
-          road.city = { value: 0 };
-          RC.ultraReflections.dress(road.mat, road.city);
-        }
+        road.city = road.city || { value: 0 };
+        /* every frame: a profile switch in the menu undresses the road
+           without this module running, and dressing twice does nothing */
+        RC.ultraReflections.dress(road.mat, road.city);
         road.city.value = want;
       } else if (road.city) {
-        RC.ultraReflections.undress(road.mat);
-        road.city = null;
+        shed(road);
       }
     }
 
@@ -225,10 +232,7 @@ RC.wetRoads = (function () {
       var r = roadMaterials[j];
       r.mat.color.copy(r.dryColor);
       r.mat.roughness = r.dryRough;
-      if (r.city && RC.ultraReflections) {
-        RC.ultraReflections.undress(r.mat);
-        r.city = null;
-      }
+      if (r.city && RC.ultraReflections) shed(r);
     }
   }
 

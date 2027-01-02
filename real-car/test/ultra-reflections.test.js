@@ -15,7 +15,8 @@ function load() {
     shadowMap: { autoUpdate: true },
     getRenderTarget: () => null,
     setRenderTarget: (t, f) => calls.targets.push([t, f]),
-    render: (scene, cam) => calls.renders.push({ cam, carShown: context.RC.car.mesh.visible })
+    render: (scene, cam) => calls.renders.push({ cam, carShown: context.RC.car.mesh.visible,
+      city: calls.city && calls.city.value })
   };
   function material(extra) {
     return Object.assign({
@@ -244,4 +245,28 @@ test('ultra-reflections: a wrapper replaced from outside is dressed again', () =
   paint.onBeforeCompile(shader, null);
   assert.strictEqual(shader.uniforms.foreign, true, 'the foreign wrapper still runs inside');
   assert.ok(shader.uniforms.uCityMap, 'and the city uniforms are back');
+});
+
+test('ultra-reflections: nothing samples the cube while it is drawn into', () => {
+  const { api, calls, paint } = load();
+  api.setQuality(ULTRA);
+  const shader = fakeShader();
+  api.dress(paint, { value: 0.2 });
+  paint.onBeforeCompile(shader, null);
+  calls.city = shader.uniforms.uCityMap;
+  api.update();
+  assert.strictEqual(calls.renders[0].city, null, 'unbound during the probe');
+  assert.strictEqual(calls.city.value, api.texture(), 'bound again after');
+});
+
+test('ultra-reflections: dressed again round another wrapper, the chunk is there once', () => {
+  const { api, paint } = load();
+  api.setQuality(ULTRA);
+  api.dress(paint, { value: 0.2 });
+  const dressed = paint.onBeforeCompile;
+  paint.onBeforeCompile = shader => dressed.call(paint, shader);
+  api.dress(paint, { value: 0.2 });
+  const shader = fakeShader();
+  paint.onBeforeCompile(shader, null);
+  assert.strictEqual(shader.fragmentShader.split('uniform samplerCube').length, 2, 'declared once');
 });

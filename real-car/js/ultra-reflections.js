@@ -138,6 +138,8 @@ RC.ultraReflections = (function () {
       if (prior) prior.call(m, shader, renderer);
       shader.uniforms.uCityMap = cityMap;
       shader.uniforms.uCityStrength = strength;
+      /* a dress under a later wrapper has put the chunk in already */
+      if (shader.fragmentShader.indexOf('uCityMap') >= 0) return;
       shader.fragmentShader = 'uniform samplerCube uCityMap;\nuniform float uCityStrength;\n' +
         shader.fragmentShader.replace(
           '#include <lights_fragment_end>',
@@ -217,8 +219,12 @@ RC.ultraReflections = (function () {
     if (shadows) shadows.autoUpdate = false;
     probe.position.set(st.pos.x, st.pos.y + 1.2, st.pos.z);
     probe.updateMatrixWorld(true);
+    /* The wet road in view is dressed too, and a cube may not be sampled
+       while it is drawn into: WebGL refuses that whole draw call. */
+    cityMap.value = null;
     renderer.setRenderTarget(target, face);
     renderer.render(scene, probe.children[face]);
+    cityMap.value = target.texture;
     renderer.setRenderTarget(prev);
     if (shadows) shadows.autoUpdate = auto;
     mesh.visible = shown;

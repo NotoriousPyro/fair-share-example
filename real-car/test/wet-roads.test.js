@@ -224,3 +224,15 @@ test('wet-roads: without Ultra the road is never dressed', () => {
   assert.ok(wr.wetness > 0.5, 'road is wet');
   assert.strictEqual(dressed.get(mat), undefined, 'lower profiles dress nothing');
 });
+
+test('wet-roads: a road undressed behind its back is dressed again', () => {
+  const wr = loadWetRoads(1);
+  const dressed = fakeUltra(wr, { isCubeTexture: true });
+  const mat = roadMaterial();
+  wr.scene.add({ isMesh: true, name: 'road-surface', material: mat });
+  wr.init();
+  for (let i = 0; i < 30; i++) wr.update(1 / 60);
+  dressed.clear();                        /* Ultra left and chosen again in the menu */
+  wr.update(1 / 60);
+  assert.ok(dressed.get(mat), 'dressed again');
+});
