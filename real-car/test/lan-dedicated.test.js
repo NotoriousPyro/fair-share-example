@@ -547,10 +547,13 @@ test('a player takes a vehicle of the town from its driver', async t => {
     assert.fail('waited in vain for ' + check);
   };
   await long(() => cars.size);
-  /* walk to one after another until one of them is standing */
-  let id;
+  /* walk to one after another until one of them is standing; ten words a
+     second, for the server drops a browser that says 200 */
+  let id, asked = 0;
   await long(() => {
     if (said.some(d => d[1] === 1)) return true;
+    if (Date.now() - asked < 100) return false;
+    asked = Date.now();
     const list = [...cars.values()].filter(r => r[1] !== 4);
     const row = list[Math.floor(Date.now() / 500) % list.length];
     id = row[0];
