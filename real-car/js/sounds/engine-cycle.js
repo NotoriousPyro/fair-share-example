@@ -7,8 +7,8 @@
  * (engine-buffer.js), so it touches neither, and allocates nothing while
  * it runs.
  *
- * RC.engineCycle = { create(rate, pipe), pipe(rate, banks), SPEC }
- * create  an engine:
+ * RC.engineCycle = { create(rate, pipe), pipe(rate, runners) }
+ * create  an engine, silent until it has its motor:
  *         layout(spec)    changes the motor; the crank keeps its angle
  *         controls(c)     { rpm, load: 0..1, cut: 0..1 fuel off, boost: 0..1,
  *                           exhaust, intake, cams: fitted or not }
@@ -18,67 +18,21 @@
  *         onFire          if set, (cylinder, bank, sample) at each firing
  * pipe    (banks: one pressure per exhaust bank, muffle Hz, free) -> the
  *         sample at the tail pipe. create() takes another in its place.
- * spec    { fire: crank angle (0..720) at which each cylinder fires,
- *           bank: the exhaust bank of each, compression, diesel,
- *           muffle: Hz the silencer lets through } */
+ * spec    what engine-geometry.js reads, and
+ *         { fire: crank angle (0..720) at which each cylinder fires,
+ *           bank: the exhaust bank of each, runner: m, each bank's pipe,
+ *           diesel, muffle: Hz the silencer lets through,
+ *           rough: how unlike one firing is to the next,
+ *           respond: s the load takes to follow the pedal } */
 (function (root) {
   'use strict';
   var RC = root.RC = root.RC || {};
 
   var CYCLE = 720;                  /* crank degrees in four strokes */
-  var ROD = 3.2;                    /* connecting rod, in crank throws */
-  var EVO = 130, EVC = 370, IVO = 350, IVC = 580;     /* valve windows, degrees */
-  var GLIDE = 0.03, PEDAL = 0.02;   /* s the revs and load take to follow */
-  var JITTER = 0.07;                /* how unlike one firing is to the next */
-
-  /* a common four, firing 1-3-4-2 into one manifold */
-  var SPEC = { fire: [0, 540, 180, 360], bank: [0, 0, 0, 0], compression: 10,
-    diesel: false, muffle: 1500 };
+  var GLIDE = 0.03;                 /* s the revs take to follow */
+  var SOUND = 500;                  /* m/s in hot exhaust gas */
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
-
-  /* cylinder volume over the swept volume, by the crank and its rod */
-  function volume(deg, compression) {
-    var a = deg * Math.PI / 180, s = Math.sin(a);
-    var down = (1 - Math.cos(a) + ROD - Math.sqrt(ROD * ROD - s * s)) / 2;
-    return 1 / (compression - 1) + down;
-  }
-
-  /* 0..1..0 over a valve's window, without a corner at either end */
-  function lift(deg, open, shut) {
-    if (deg <= open || deg >= shut) return 0;
-    var s = Math.sin(Math.PI * (deg - open) / (shut - open));
-    return s * s;
-  }
-
-  /* what one cylinder does at each degree after it fires, worked out once */
-  function tables(compression) {
-    var burn = new Float32Array(CYCLE + 1), blow = new Float32Array(CYCLE + 1),
-      push = new Float32Array(CYCLE + 1), suck = new Float32Array(CYCLE + 1),
-      rise = new Float32Array(CYCLE + 1), tick = new Float32Array(CYCLE + 1);
-    var top = volume(0, compression), most = 0, i;
-    for (i = 0; i <= CYCLE; i++) {
-      var d = i % CYCLE, dv = (volume(d + 1, compression) - volume(d - 1, compression)) / 2 * 100;
-      if (d < 180) {
-        /* the flame takes about 40 degrees; the gas then expands */
-        var burnt = 1 - Math.exp(-5 * Math.pow((d + 8) / 45, 3));
-        burn[i] = burnt * Math.pow(top / volume(d, compression), 1.3);
-        most = Math.max(most, burn[i]);
-      }
-      if (d > EVO && d < EVC) {
-        /* the exhaust valve cracks open on what is left of the pressure */
-        var open = clamp((d - EVO) / 30, 0, 1);
-        blow[i] = open * open * (3 - 2 * open) * Math.exp(-(d - EVO) / 45);
-        push[i] = Math.max(0, -dv) * lift(d, EVO, EVC);
-      }
-      suck[i] = Math.max(0, dv) * lift(d, IVO, IVC);
-      /* the valves landing on their seats */
-      tick[i] = lift(d, EVC - 6, EVC + 2) - lift(d, IVC - 6, IVC + 2);
-    }
-    for (i = 0; i <= CYCLE; i++) burn[i] /= most;
-    for (i = 0; i < CYCLE; i++) rise[i] = Math.max(0, burn[i + 1] - burn[i]) * 12;
-    return { burn: burn, blow: blow, push: push, suck: suck, rise: rise, tick: tick };
-  }
 
   /* a one-pole low-pass's share of the new sample */
   function pole(hz, rate) { return 1 - Math.exp(-2 * Math.PI * hz / rate); }
@@ -107,11 +61,10 @@
 
   /* The simple exhaust: each bank's pulses travel its own runner, part comes
      back off the open end, and the silencer takes the edge off. */
-  function pipe(rate, banks) {
-    var SECONDS = [0.0042, 0.0053];          /* runner lengths, as travel time */
+  function pipe(rate, runners) {
     var lines = [], at = [], low = [];
-    for (var b = 0; b < banks; b++) {
-      lines.push(new Float32Array(Math.round(SECONDS[b % 2] * rate)));
+    for (var b = 0; b < runners.length; b++) {
+      lines.push(new Float32Array(Math.round(runners[b] / SOUND * rate)));
       at.push(0);
       low.push(0);
     }
@@ -135,12 +88,12 @@
 
   function create(rate, makePipe) {
     var spec, table, banks, exhaust, last, charge, flow;
-    var theta = 0, rpm = 800, load = 0, seed = 22222;
+    var theta = 0, rpm = 800, load = 0, seed = 22222, pedal;
     var want = { rpm: 800, load: 0, cut: 0, boost: 0, exhaust: false, intake: false, cams: false };
-    var glide = pole(1 / (2 * Math.PI * GLIDE), rate), pedal = pole(1 / (2 * Math.PI * PEDAL), rate);
+    var glide = pole(1 / (2 * Math.PI * GLIDE), rate);
     var breath = pole(900, rate), air = 0;
     var intakeDc = blocker(rate), blockDc = blocker(rate);
-    var case_ = resonator(190, 3, rate), cover = resonator(2300, 4, rate);
+    var case_, cover = resonator(2300, 4, rate);
     var engine = { fired: null, onFire: null, layout: layout, controls: controls,
       receive: receive, render: render };
 
@@ -150,11 +103,13 @@
     }
 
     function layout(next) {
-      spec = next || SPEC;
+      spec = next;
       var n = spec.fire.length;
-      table = tables(spec.compression);
-      banks = 1 + Math.max.apply(null, spec.bank);
-      exhaust = (makePipe || pipe)(rate, banks);
+      table = RC.engineGeometry.tables(spec);
+      case_ = resonator(RC.engineGeometry.ring(spec), 3, rate);
+      pedal = pole(1 / (2 * Math.PI * spec.respond), rate);
+      banks = spec.runner.length;
+      exhaust = (makePipe || pipe)(rate, spec.runner);
       flow = new Float32Array(banks);
       last = new Float32Array(n);
       charge = new Float32Array(n);
@@ -170,11 +125,12 @@
     }
 
     function render(outlet, intake, block, n) {
+      if (!spec) return;
       var fire = spec.fire, bank = spec.bank, count = fire.length;
       /* many cylinders share the work of one: no louder, only smoother */
       var share = 2 / Math.sqrt(count);
       var idle = clamp((1600 - want.rpm) / 800, 0, 1);
-      var rough = JITTER * (1 + (want.cams ? 3 : 1) * idle);
+      var rough = spec.rough * (1 + (want.cams ? 3 : 1) * idle);
       var muffle = spec.muffle * (0.6 + 0.9 * want.load) * (want.exhaust ? 1.5 : 1);
       var open = want.intake ? 1.6 : 1;
       for (var s = 0; s < n; s++) {
@@ -218,9 +174,8 @@
       }
     }
 
-    layout(SPEC);
     return engine;
   }
 
-  RC.engineCycle = { create: create, pipe: pipe, SPEC: SPEC };
+  RC.engineCycle = { create: create, pipe: pipe };
 })(typeof window !== 'undefined' ? window : globalThis);
