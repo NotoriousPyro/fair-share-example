@@ -1894,8 +1894,9 @@ RC.buildingDamage = (function () {
       else cutLoose(f, f.structure, part.parts, null, i);
     });
     cuts.forEach(function (cut) {
-      f.notches.push(cut.box);
-      f.exposed.push(cut.box);
+      /* the first blow on a building can be the one that drops its floor */
+      (f.notches || (f.notches = [])).push(cut.box);
+      (f.exposed || (f.exposed = [])).push(cut.box);
     });
     if (lost.length) {
       changes++;
