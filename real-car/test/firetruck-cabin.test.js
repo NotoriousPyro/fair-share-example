@@ -38,6 +38,7 @@ function boot() {
     upholstery: (colour) => new THREE.MeshStandardMaterial({ color: colour }),
     weld() {}
   };
+  loadScript.run(fs.readFileSync(__dirname + '/../js/models/emergency-seats.js', 'utf8'), context);
   loadScript.run(fs.readFileSync(__dirname + '/../js/models/firetruck-cabin.js', 'utf8'), context);
   return RC;
 }
@@ -72,9 +73,9 @@ test('the working cab fits the real seat, door frame and controls once', () => {
   const floorPan = root.getObjectByName('floor-pan');
   assert.strictEqual(floorPan.position.y, 0.02);
   assert.strictEqual(floorPan.geometry.parameters.height, 0.04, 'the pan meets the seat rails');
-  near(cabin.point, new THREE.Vector3(-0.55, 1.26, -2.05), 'driver cushion');
-  near(RC.models.firetruckCabin.point(root, null, 1), new THREE.Vector3(0.55, 1.26, -2.05), 'passenger cushion');
-  near(cabin.eye.position.clone().add(cabin.group.position), new THREE.Vector3(-0.55, 1.94, -2.23), 'raised eye');
+  near(cabin.point, new THREE.Vector3(-0.55, 1.26, -2.40), 'driver cushion');
+  near(RC.models.firetruckCabin.point(root, null, 1), new THREE.Vector3(0.55, 1.26, -2.40), 'passenger cushion');
+  near(cabin.eye.position.clone().add(cabin.group.position), new THREE.Vector3(-0.55, 1.94, -2.58), 'raised eye');
   const placed = RC.models.firetruckCabin.place(root);
   assert.strictEqual(placed.frame, chassis);
   near(placed.point, cabin.point);
@@ -88,7 +89,7 @@ test('the working cab fits the real seat, door frame and controls once', () => {
   assert.strictEqual(dash.position.z, 0.32);
   assert.ok(Math.abs(wheel.position.x + 0.27) < 1e-6);
   assert.strictEqual(wheel.position.y, -0.06);
-  assert.strictEqual(wheel.position.z, 0.07, 'the wheel sits forward of the raised cluster');
+  assert.ok(Math.abs(wheel.position.z + 0.28) < 1e-6, 'the wheel moves with the driver to the raised cluster');
   assert.ok(Math.abs(frame.scale.z - 0.68) < 1e-6, 'the roof frame fits the packed cab');
   assert.strictEqual(frame.userData.bare, true, 'the real glass and pillars stay visible');
   cabin.group.traverse(o => {
@@ -171,7 +172,7 @@ function realBoot() {
   const context = { window: { RC, innerHeight: 1200 }, RC, THREE, console, atob, Image: function () {},
     setTimeout: () => 0, document: { createElement: () => ({ getContext: () => ctx }) } };
   vm.createContext(context);
-  for (const name of ['cockpit', 'firetruck-cabin']) {
+  for (const name of ['cockpit', 'emergency-seats', 'firetruck-cabin']) {
     loadScript.run(fs.readFileSync(__dirname + '/../js/models/' + name + '.js', 'utf8'), context);
   }
   return RC;
@@ -183,7 +184,7 @@ test('the real cockpit factories stay inside the packed and primitive shells', (
     const cabin = RC.models.firetruckCabin.fit(root);
     root.updateMatrixWorld(true);
     const eye = shell.worldToLocal(cabin.eye.getWorldPosition(new THREE.Vector3()));
-    near(eye, new THREE.Vector3(-0.55, 1.94, -2.23), 'real factory eye');
+    near(eye, new THREE.Vector3(-0.55, 1.94, -2.58), 'real factory eye');
     const floor = shell.worldToLocal(root.getObjectByName('floor-pan').getWorldPosition(new THREE.Vector3()));
     near(floor, new THREE.Vector3(0, 0.76, -2.33), 'real floor pan');
     const dash = root.getObjectByName('cockpit-dashboard');
@@ -195,8 +196,8 @@ test('the real cockpit factories stay inside the packed and primitive shells', (
     assert.ok(bounds.min.z >= nose - 1e-6, 'dashboard nose ' + bounds.min.z + ' vs ' + nose);
     const cluster = root.getObjectByName('cockpit-cluster');
     assert.ok(cluster, 'the instrument binnacle has its own anchor');
-    assert.strictEqual(cluster.position.y, packed ? 0.18 : 0);
-    assert.strictEqual(cluster.position.z, packed ? -0.30 : 0, 'the primitive cluster stays put');
+    assert.strictEqual(cluster.position.y, packed ? 0.28 : 0.10);
+    assert.strictEqual(cluster.position.z, packed ? -0.475 : -0.175, 'the cluster keeps the driver sight line');
     const panel = root.getObjectByName('cockpit-speed-panel');
     assert.ok(panel, 'the live speed panel survives welding');
     const localEye = cabin.group.worldToLocal(cabin.eye.getWorldPosition(new THREE.Vector3()));

@@ -19,7 +19,8 @@ function game() {
   for (const name of ['vendor/three.min', 'assets/models', 'models/starter-body', 'models/starter-detail',
     'models/sedan', 'models/cockpit', 'models/cabin-materials', 'models/cabin-trim', 'models/fitted-cabin',
     'models/road-cars', 'models/street-variants', 'models/vehicle-access', 'models/sedan-parts',
-    'models/vehicles', 'models/fleet-cabins', 'models/cabin-occupants']) {
+    'models/vehicles', 'models/emergency-seats', 'models/firetruck-cabin',
+    'models/fleet-cabins', 'models/cabin-occupants']) {
     loadScript.run((name.startsWith('vendor') ? 'var module, exports, define;\n' : '') +
       fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), context);
   }
@@ -100,10 +101,74 @@ test('the rear seats come from the bench the car really draws', () => {
   assert.ok(left && right, 'the sedan has rear anchors');
   assert.ok(left.z > front.z + 0.4, 'the rear seats are behind the front: ' + left.z + ' vs ' + front.z);
   assert.ok(left.x < right.x, 'rear left is left of rear right');
-  const ambulance = roadCar(RC, 'ambulance');    /* its box draws no bench */
-  occ.fit(ambulance);
-  assert.strictEqual(occ.eye(ambulance, 2), null, 'no anchor where no cushion is drawn');
-  assert.strictEqual(occ.place(ambulance, 3), null);
+});
+
+test('emergency rear passengers use the seats and exits their compartments draw', () => {
+  const { RC, THREE } = game();
+  const occ = RC.models.cabinOccupants;
+  for (const kind of ['ambulance', 'firetruck']) {
+    const root = roadCar(RC, kind), rec = occ.fit(root);
+    rec.model.updateWorldMatrix(true, true);
+    const front = occ.eye(root, 1), left = occ.eye(root, 2), right = occ.eye(root, 3);
+    assert.ok(left && right, kind + ' has two real rear eyes');
+    assert.ok(left.z > front.z + 0.5, kind + ' rear row is behind the front row');
+    const placed = occ.place(root, 2);
+    assert.ok(placed && placed.pedals, kind + ' has a body and foot anchor');
+    assert.ok(placed.pedals.z < placed.point.z, kind + ' feet are ahead of the cushion');
+    const anchor = rec.model.getObjectByName('emergency-seat-2');
+    assert.ok(anchor, kind + ' draws the cushion anchor');
+    assert.ok(placed.frame === anchor, kind + ' body uses the cushion frame');
+    const cushion = placed.frame.localToWorld(placed.point.clone());
+    rec.model.worldToLocal(cushion);
+    const drawn = rec.model.worldToLocal(anchor.getWorldPosition(new THREE.Vector3()));
+    assert.ok(cushion.distanceTo(drawn) < 1e-6, kind + ' body uses the drawn cushion');
+    const eye = rec.model.worldToLocal(anchor.getObjectByName('emergency-eye').getWorldPosition(new THREE.Vector3()));
+    const rootEye = rec.model.localToWorld(eye);
+    root.worldToLocal(rootEye);
+    assert.ok(Math.hypot(rootEye.x - left.x, rootEye.y - left.y, rootEye.z - left.z) < 1e-6,
+      kind + ' camera uses the drawn eye');
+    const exit = occ.access(root, 2);
+    assert.ok(exit && exit.sill && exit.approach, kind + ' has its own boarding and exit anchors');
+    if (kind === 'ambulance') {
+      assert.ok(left.x === right.x && left.x < -0.5, 'attendants share the left bench, clear of the cot');
+      assert.ok(left.z < right.z && left.z > 0.1 && right.z < 2.3, 'both places fit the bench');
+      const behind = new THREE.Box3().setFromObject(rec.model.getObjectByName('ambulance-bulkhead')).max.z;
+      const half = 0.23;   /* of a cushion, along the van */
+      assert.ok(rec.model.getObjectByName('emergency-seat-2').position.z - half > behind,
+        'the front attendant sits behind the cab bulkhead, not in it: ' + behind);
+      assert.ok(Math.abs(left.yaw - Math.PI / 2) < 1e-6 && left.yaw === right.yaw &&
+        Math.abs(placed.frame.rotation.y + Math.PI / 2) < 1e-6,
+      'attendant bodies and cameras face across the compartment');
+      assert.ok(rec.model.getObjectByName('ambulance-attendant-seats'));
+      assert.ok(rec.model.getObjectByName('ambulance-equipment'), 'the right equipment bay is drawn');
+      assert.strictEqual(rec.emergency.drawsCompartment, true, 'this fit owns the compartment geometry');
+      assert.ok(exit.approach.z > 2.5 && exit.sill.x < 0, 'attendants leave by the left rear door');
+    } else {
+      assert.ok(left.z < -1.3 && left.z > -2, 'crew eyes stay inside the raised cab');
+      assert.ok(left.x < right.x && Math.abs(left.x) > 0.65, 'crew looks past the front seats');
+      assert.ok(left.y > front.y && left.y < 2.42, 'the raised rear row sees over the front row');
+      assert.ok(left.yaw < -0.2 && right.yaw > 0.2 && Math.abs(placed.frame.rotation.y + left.yaw) < 1e-6,
+        'each crew seat looks out past the front occupant, with body and camera yaw opposed');
+      assert.ok(rec.model.getObjectByName('firetruck-crew-seats'));
+      assert.ok(exit.approach.z < -1, 'crew leaves by the rear cab door');
+    }
+  }
+});
+
+test('attendant anchors share a mission compartment without duplicate fittings', () => {
+  const { RC, THREE } = game();
+  const root = roadCar(RC, 'ambulance'), model = root.getObjectByName('body').parent;
+  const doorway = new THREE.Group();
+  doorway.name = 'patient-doorway';
+  model.add(doorway);
+  const rec = RC.models.cabinOccupants.fit(root);
+  assert.ok(RC.models.cabinOccupants.eye(root, 2), 'the mission bench still has an eye anchor');
+  assert.strictEqual(rec.emergency.drawsCompartment, false, 'the mission keeps ownership on a later dock');
+  assert.strictEqual(rec.model.getObjectByName('ambulance-equipment'), undefined,
+    'the mission equipment is not drawn twice');
+  let meshes = 0;
+  rec.emergency.group.traverse(o => { if (o.isMesh) meshes++; });
+  assert.strictEqual(meshes, 0, 'the mission bench and floor are not drawn twice');
 });
 
 test('the van seats two behind, in front of its load', () => {
