@@ -375,6 +375,8 @@ RC.core = (function () {
     last = now;
     if (dt > 0.05) dt = 0.05;
     if (dt < 0) dt = 0;
+    var playing = RC.app && RC.app.getState() === 'play' && !document.hidden;
+    if (RC.frameBudget) RC.frameBudget.begin(now, playing);
     stepQuality(span);
     var draw = updateFn ? updateFn(dt) : true;
     RC.graphicsQuality.sample(now, draw !== false && !document.hidden &&
@@ -386,6 +388,7 @@ RC.core = (function () {
       else renderer.render(scene, RC.camera.camera);
     }
     if (renderer) keepShaders(renderer.info.programs);
+    if (RC.frameBudget) RC.frameBudget.end();
   }
 
   var api = {
