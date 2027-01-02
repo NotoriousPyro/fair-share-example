@@ -485,7 +485,8 @@ RC.flight = (function () {
     function meets(s) {
       if (!structural(c, s)) return false;
       var hit = RC.flightStructure.contact(c.mesh, RC.buildingDamage.bodyOf(s.obj));
-      if (hit) c.struck = { solid: s, at: hit.point, normal: hit.normal, depth: hit.depth };
+      if (hit) c.struck = { solid: s, at: hit.point, normal: hit.normal, depth: hit.depth,
+        climb: c.climb };            /* a crash stops the craft before it dents */
       return !!hit;
     }
     function hits(local, tip) {
@@ -526,7 +527,7 @@ RC.flight = (function () {
 
   /* A helicopter's body breaks the wall where it met it. */
   function dent(c, hit, speed) {
-    var energy = 0.5 * HELI_MASS * (speed * speed + c.climb * c.climb);
+    var energy = 0.5 * HELI_MASS * (speed * speed + hit.climb * hit.climb);
     RC.buildingDamage.rotor(hit.solid.obj, hit.at, hit.normal, energy);
   }
 

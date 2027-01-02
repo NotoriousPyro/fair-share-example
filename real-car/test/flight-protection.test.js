@@ -147,3 +147,26 @@ test('a helicopter body dents a building where it met it, not above its ground p
   assert.strictEqual(hits[0].obj, solid.obj);
   assert.strictEqual(hits[0].at.y, 9);
 });
+
+test('a crashing helicopter dents with the speed it climbed or fell at', () => {
+  const g = game('heli');
+  const energies = [];
+  let met = null;
+  g.protect(false);
+  g.RC.rotorStrike.handles = () => true;
+  g.RC.rotorStrike.update = () => {};
+  g.RC.buildingDamage = { covers: () => true, bodyOf: o => o,
+    rotor: (obj, at, normal, energy) => energies.push(energy) };
+  g.RC.flightStructure = { contact: () => met };
+  g.RC.blast = { detonate() {} };
+  g.solids([g.wall(-2.4)]);
+  g.RC.core.input.keys.Space = true;
+  assert.ok(g.RC.flight.board('heli'));
+  g.rotorReady();
+  for (let i = 0; i < 40; i++) g.RC.flight.update(0.05);
+  met = { point: new THREE.Vector3(0, 9, 0), normal: new THREE.Vector3(0, -1, 0), depth: 0.1 };
+  g.RC.flight.update(0.05);
+  assert.strictEqual(g.deaths.count, 1);
+  assert.strictEqual(energies.length, 1);
+  assert.ok(energies[0] > 1000, 'energy ' + energies[0]);
+});
