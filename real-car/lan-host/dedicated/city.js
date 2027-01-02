@@ -27,7 +27,7 @@ const WAR = [70, 2200000];
 /* the blows on one building, which name it first */
 const ON_ONE = /^(hit|porch|post|rotor|breach)$/;
 /* the blows a browser may ask for; the rest are the city's to say */
-const ASKED = ['blast', 'hit', 'porch', 'post', 'rotor', 'furniture', 'breach'];
+const ASKED = ['blast', 'hit', 'porch', 'post', 'rotor', 'furniture', 'bunker', 'breach'];
 
 /* sight(point, radius, done): done(ids) the buildings a blast there gets at,
    or done() where there is no saying */
@@ -219,6 +219,7 @@ function create(rules, now = Date.now, sight = (at, radius, done) => done()) {
       const [x, y, z] = b.at;
       note('warhead', [x, y, z, 0]);
       note('furniture', [x, y, z, ...WAR]);
+      note('bunker', [x, y, z, ...WAR]);
       front(b.at);
       tell(session);
     });

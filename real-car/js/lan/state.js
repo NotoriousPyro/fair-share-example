@@ -22,7 +22,7 @@ RC.lanState = (function () {
   var MOST = 4000;                   /* blows kept: more than a town takes */
   var CLOCK = 2;                     /* s between times of day */
   /* numbers in each kind of blow */
-  var SIZE = { warhead: 4, wave: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
+  var SIZE = { warhead: 4, wave: 4, blast: 5, hit: 7, porch: 6, post: 5, rotor: 9, furniture: 5, bunker: 5, breach: 11, parked: 6, burnt: 2, retired: 2, restore: 1, skip: 0 };
 
   var own = {};                      /* the functions as they were */
   var log = [], epoch = 1, sent = {};
@@ -80,8 +80,8 @@ RC.lanState = (function () {
         only ? only.map(bodyAt).filter(Boolean) : undefined);
       return;
     }
-    if (kind === 'furniture') {
-      if (own.furniture) own.furniture({ x: d[0], y: d[1], z: d[2] }, d[3], d[4]);
+    if (kind === 'furniture' || kind === 'bunker') {
+      if (own[kind]) own[kind]({ x: d[0], y: d[1], z: d[2] }, d[3], d[4]);
       return;
     }
     if (kind === 'wave') {
@@ -114,7 +114,7 @@ RC.lanState = (function () {
   }
 
   function wrap() {
-    var damage = RC.buildingDamage, furniture = RC.furnitureImpact;
+    var damage = RC.buildingDamage;
     ['blast', 'hit', 'porch', 'post', 'rotor', 'clear'].forEach(function (name) { own[name] = damage[name]; });
     damage.blast = function (p, radius, joules, sees, among) {
       var d = [p.x, p.y, p.z, radius, joules];
@@ -238,15 +238,18 @@ RC.lanState = (function () {
         });
       };
     }
-    if (furniture) {
-      own.furniture = furniture.blast;
-      furniture.blast = function (p, radius, joules) {
+    /* what a blast also does, by a plan of its own: the host decides */
+    [['furniture', RC.furnitureImpact], ['bunker', RC.armyBunker]].forEach(function (also) {
+      var kind = also[0], part = also[1];
+      if (!part) return;
+      own[kind] = part.blast;
+      part.blast = function (p, radius, joules) {
         var d = [p.x, p.y, p.z, radius, joules];
-        if (forward('furniture', d)) return;
-        own.furniture(p, radius, joules);
-        note('furniture', d);
+        if (forward(kind, d)) return;
+        own[kind](p, radius, joules);
+        note(kind, d);
       };
-    }
+    });
   }
 
   /* A parked car of the map burnt out: friends are told by its spot there. */
@@ -308,6 +311,7 @@ RC.lanState = (function () {
     if (RC.player && RC.player.standBack) RC.player.standBack();
     own.clear();
     if (RC.furnitureImpact) RC.furnitureImpact.clear();
+    if (RC.armyBunker) RC.armyBunker.mend();
     if (RC.warheadWave) RC.warheadWave.reset();
     if (RC.warheadEffects) RC.warheadEffects.reset();
   }
@@ -326,7 +330,7 @@ RC.lanState = (function () {
       !(/^(hit|porch|post|rotor|breach)$/.test(kind) && !(Number.isInteger(d[0]) && d[0] >= 0)) &&
       !(kind === 'post' && !(Number.isInteger(d[1]) && d[1] >= 0 && d[1] < 64)) &&
       /* no bigger than the biggest bomb */
-      !((kind === 'blast' || kind === 'furniture') && (d[3] > 520 || d[4] > 2200000)) &&
+      !(/^(blast|furniture|bunker)$/.test(kind) && (d[3] > 520 || d[4] > 2200000)) &&
       /* no wider than an aeroplane's body tears */
       !(kind === 'rotor' && !(d[8] >= 0 && d[8] <= 4.5)) &&
       /* no wider than a long car sideways */

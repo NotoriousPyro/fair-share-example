@@ -64,6 +64,7 @@ function machine(role, id, wire) {
     })(),
     save: { hold: () => { game.held = true; }, release: () => { game.held = false; }, held: () => game.held },
     daycycle: { time: () => game.time, setTime: (t) => { game.time = t; } },
+    armyBunker: { blast: (p, r) => done.push('bunker ' + p.x + ' ' + r), mend: () => {} },
     extraWeapons: { spots: () => game.guns, takeSpots: (l) => l.forEach((v, i) => { if (v) game.guns[i] = v; }) },
     weapons: { spots: () => game.taken, takeSpots: (l) => l.forEach((v, i) => { if (v) game.taken[i] = v; }) }
   };
@@ -367,4 +368,16 @@ test('a burst goes to a guest with the buildings the host reached, and no others
   host.RC.buildingDamage.blast({ x: 7, y: 1, z: 0 }, 9, 320000, undefined, undefined);
   run();
   assert.deepStrictEqual([...guest.among], [guest.houses[1]]);
+});
+
+test('a blow on the bunker, whoever set it off, is the same for everybody', () => {
+  const { host, guest, run, join } = pair();
+  host.RC.armyBunker.blast({ x: 3, y: 1, z: 0 }, 13, 650000);
+  join();
+  run();
+  guest.RC.armyBunker.blast({ x: 4, y: 1, z: 0 }, 7, 140000);
+  run();
+  const blows = done => done.filter(d => d.startsWith('bunker'));
+  assert.deepStrictEqual(blows(host.done), ['bunker 3 13', 'bunker 4 7']);
+  assert.deepStrictEqual(blows(guest.done), blows(host.done));
 });
