@@ -337,6 +337,7 @@
       room: { x0: x0 + (corner < 0 ? 0.06 : WALL), x1: x1 - (corner > 0 ? 0.06 : WALL),
         z0: -D / 2 + WALL, z1: z1 - WALL, height: GROUND - 0.1 - FLOOR, corner: corner }
     };
+    if (root.RC.businessParts) root.RC.businessParts.attach(g, 'frontage');
     var hinge = kit.door(plan, { trim: trim, door: paint, plain: true }, mat(trim), band,
       function (w, h, d, material, x, y, z) { g.add(kit.box(w, h, d, material, x, y, z)); });
     kit.merge(g);
