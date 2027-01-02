@@ -388,7 +388,7 @@ RC.models.sedanParts = (function () {
     if (car.name === 'ambulance' || car.name === 'fire-truck') return;
     var body = car.getObjectByName('body');
     if (!body || !car.userData.size || body.parent.getObjectByName('sedan-interior')) return;
-    var model = body.parent, cabin = roadCabin(model), defs = roadPanels(car);
+    var model = body.parent, cabin = roadCabin(car), defs = roadPanels(car);
     /* out of sight under a shut bonnet */
     cabin.getObjectByName('engine-block').visible = false;
     model.add(cabin);

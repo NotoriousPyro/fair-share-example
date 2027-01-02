@@ -471,14 +471,14 @@
     roadFinish(group, name);
     /* mirrors reach out over the body: they do not count for passing */
     group.userData.size.x = data.width;
-    /* what shows through the glass; the lorries have cabs of their own */
-    if (RC.models.sedanParts) RC.models.sedanParts.furnish(group);
     return group;
   }
 
   function van() {
     var full = roadCar('van', 'van');
     if (!full) return makeVan(0x6f8792, false);
+    /* what shows through the glass */
+    if (RC.models.sedanParts) RC.models.sedanParts.furnish(full);
     if (RC.carLod) {
       RC.carLod.attach(full, function (c) { return makeVan(c || 0x5a6f96, false); });
     }
@@ -548,6 +548,7 @@
   function cruiser() {
     var full = roadCar('cruiser', 'police-cruiser');
     if (!full) return makeSedan(0x20262d, true);
+    if (RC.models.sedanParts) RC.models.sedanParts.furnish(full);
     if (RC.carLod) {
       RC.carLod.attach(full, function (c) { return makeSedan(c || 0x20262d, true); });
     }
@@ -576,6 +577,8 @@
     var own = RC.models.streetVariants && RC.models.streetVariants[body];
     if (own) Object.assign(full.userData, own, { variant: body });
     full.userData.colour = PAINTS.length * BODIES.indexOf(body) + Math.max(0, PAINTS.indexOf(paint));
+    /* furnished once the kind's own scales and panels are on the car */
+    if (RC.models.sedanParts) RC.models.sedanParts.furnish(full);
     if (RC.carLod) {
       RC.carLod.attach(full, function (c) { return makeSedan(c || paint, false, body); });
     }
