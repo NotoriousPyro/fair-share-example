@@ -1457,8 +1457,12 @@ RC.hud = (function () {
       speedGauge.classList.toggle('compact', compact);
       speedGauge.setAttribute('viewBox', compact ? '27 37 106 106' : '-18 -8 196 196');
     }
-    var cluster = RC.models && RC.models.cockpit;
-    speedGauge.classList.toggle('in-cluster', !!(inCockpit && cluster && cluster.digitalSpeedVisible));
+    /* The whole HUD speedometer - digital speed and gear - stays off for
+       the entire cockpit view. The road-car camera mode alone decides, not
+       the cluster's frame-by-frame readability (T-700's digital fallback is
+       superseded): no frame shows both readouts, whatever the shake, angle,
+       phone layout or viewport, and chase restores the gauge at once. */
+    speedGauge.classList.toggle('in-cockpit', inCockpit);
     var cockpit = inCockpit && isPhone();
     if (onFoot !== lastOnFoot || cockpit !== lastCockpit) {
       var footChanged = onFoot !== lastOnFoot;
