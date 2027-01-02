@@ -62,6 +62,7 @@ test('a hard landing parts it without a jump, and it rests and settles as one', 
   assert.ok(before.min.distanceTo(after.min) < 0.3 && before.max.distanceTo(after.max) < 0.3, 'no jump');
   assert.strictEqual(panel.children.length, 2);
   assert.strictEqual(body.halves.length, 2);
+  assert.ok(body.hit > 6, 'and the blow is still heard: the caller asks the body it was given');
   /* a rigid body parted: each half goes as its middle did */
   const [a, b] = body.halves;
   assert.ok(a.v.distanceTo(b.v) <= a.w.length() * a.at.distanceTo(b.at) + 0.5);

@@ -270,6 +270,8 @@ RC.structuralDebris = (function () {
     place(b);
     var parts = fracture.split(whole.object, b.object, speed);
     if (!parts) return false;
+    /* who let it go hears it strike by what it hit */
+    whole.hit = Math.max(whole.hit, speed);
     b.v.copy(came.v);
     b.w.copy(came.w);
     awake.splice(awake.indexOf(b), 1);
