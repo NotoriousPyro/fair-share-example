@@ -1566,7 +1566,8 @@ RC.buildingDamage = (function () {
 
   function blast(point, radius, joules, sees, only) {
     var reached = only ? only.map(RC.buildingRegistry.of) : RC.buildingRegistry.near(point, radius);
-    var count = 0;
+    /* the bunker is no house: it breaks by its own plan */
+    var count = RC.armyBunker && RC.armyBunker.blast(point, radius, joules) ? 1 : 0;
     reached.forEach(function (entry) {
       if (!entry) return;
       var body = entry.body, near = entry.solids.filter(function (o) {

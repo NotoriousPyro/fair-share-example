@@ -1,0 +1,66 @@
+/* node --test real-car/test/*.test.js — the army bunker breaks: its steel
+ * door and its concrete, each by itself, a roof once its walls are gone, and
+ * nothing through the earth. */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ink = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : ink,
+  apply: () => ink, set: () => true });
+const game = { console, document: { createElement: () => ({ getContext: () => ink }) } };
+game.window = game.self = game;
+vm.createContext(game);
+['vendor/three.min', 'models/army-bunker', 'models/bunker-structure'].forEach(n =>
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', n + '.js'), 'utf8'), game));
+game.RC.textures = { grass: () => null };
+const model = game.RC.models.armyBunker;
+const site = model.build().userData;
+
+const structure = () => game.RC.models.bunkerStructure.create(site.structure, (x, z, x2, z2) =>
+  !site.walls.some(w => model.crosses(x, z, x2, z2, w)));
+const GRENADE = [7, 140000], TNT = [13, 650000];
+const FRONT = { x: 0, y: 1.2, z: 15 };          /* in the porch, before the steel door */
+const HALL = { x: -9, y: 1.4, z: 4 };
+const kinds = list => [...new Set(list.map(p => p.kind))];
+
+test('one grenade only wears the concrete, more of them break it', () => {
+  const s = structure(), at = { x: -9, y: 1.4, z: 3 };
+  assert.strictEqual(s.strike(at, ...GRENADE).length, 0);
+  let broke = [], n = 1;
+  while (!broke.length && n < 12) { broke = s.strike(at, ...GRENADE); n++; }
+  assert.ok(broke.length && n >= 3, 'broke after ' + n);
+  assert.ok(broke.every(p => p.kind === 'wall'));
+});
+
+test('the entrance and a wall far inside break each by itself', () => {
+  const s = structure();
+  const front = s.strike(FRONT, ...TNT);
+  assert.ok(front.some(p => p.name === 'front'), 'the front door');
+  const inner = part => part.kind !== 'door' && (part.z || part.z0 || part.a[1]) < 6;
+  assert.ok(!front.some(inner), 'nothing in the hall');
+  const hall = s.strike(HALL, ...TNT);
+  assert.ok(hall.some(inner) && !hall.some(p => p.name === 'front'));
+});
+
+test('a roof comes down when most of what bears it is gone, the next bay stays', () => {
+  const roofs = site.structure.filter(p => p.kind === 'roof');
+  const s = structure();
+  const broke = s.strike(HALL, ...TNT);
+  assert.ok(kinds(broke).includes('roof'), 'fell: ' + kinds(broke));
+  assert.ok(roofs.filter(r => !s.broken(r)).length > roofs.length * 0.6, 'the rest stands');
+  s.reset();
+  assert.ok(site.structure.every(p => !s.broken(p)));
+});
+
+test('nothing reaches down through the earth', () => {
+  assert.strictEqual(structure().strike({ x: -9, y: 7, z: 4 }, ...TNT).length, 0);
+});
+
+test('an explosion anywhere reaches it, and the game loads it', () => {
+  const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  assert.match(read('js/building-damage.js'), /RC\.armyBunker\.blast\(point, radius, joules\)/);
+  assert.match(read('index.html'), /js\/models\/bunker-structure\.js/);
+});
