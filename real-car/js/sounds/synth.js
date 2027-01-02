@@ -116,6 +116,8 @@
  *                         stay audible, and the game's per-frame update
  *                         calls restore the loop levels when play
  *                         resumes.
+ *   punchNode()         — where a short bang goes: past the compressor,
+ *                         under a soft limit of its own, muted with the rest
  *   outputNode()        — diagnostic: the master gain node (for tapping
  *                         an analyser in tests).
  *   contextState()      — diagnostic: 'none' | the AudioContext state.
@@ -136,6 +138,8 @@
 
   var ctx = null;          /* created lazily on the first user gesture */
   var master = null;
+  var punch = null;
+  var PUNCH = 0.6;             /* of full scale, the most the bangs can reach */
   var noiseBuf = null;
   var muted = false;
   var gestureBound = false;
@@ -165,6 +169,15 @@
     master.gain.value = muted ? 0.0001 : 0.70;
     master.connect(comp);
     comp.connect(ac.destination);
+    /* short bangs go round the compressor, which would press them down into
+       the engine; a soft limit of their own keeps a run of them under PUNCH */
+    punch = ac.createGain();
+    punch.gain.value = master.gain.value;
+    var limit = ac.createWaveShaper(), curve = new Float32Array(1025);
+    for (var k = 0; k < curve.length; k++) curve[k] = PUNCH * Math.tanh((k / 512 - 1) / PUNCH);
+    limit.curve = curve;
+    punch.connect(limit);
+    limit.connect(ac.destination);
     var len = Math.floor(ac.sampleRate * 2);
     noiseBuf = ac.createBuffer(1, len, ac.sampleRate);
     var d = noiseBuf.getChannelData(0);
@@ -1000,9 +1013,11 @@
     muted = !!m;
     if (!ctx || !master) return;
     var t = ctx.currentTime;
-    master.gain.cancelScheduledValues(t);
-    master.gain.setValueAtTime(Math.max(master.gain.value, 0.0001), t);
-    master.gain.linearRampToValueAtTime(muted ? 0.0001 : 0.70, t + (muted ? 0.04 : 0.08));
+    [master, punch].forEach(function (bus) {
+      bus.gain.cancelScheduledValues(t);
+      bus.gain.setValueAtTime(Math.max(bus.gain.value, 0.0001), t);
+      bus.gain.linearRampToValueAtTime(muted ? 0.0001 : 0.70, t + (muted ? 0.04 : 0.08));
+    });
   }
 
   function attach(ac) {
@@ -1024,6 +1039,7 @@
   }
 
   function outputNode() { return master; }
+  function punchNode() { return punch; }
   function contextState() { return ctx ? ctx.state : 'none'; }
 
   var api = {
@@ -1040,6 +1056,7 @@
     setMuted: setMuted,
     attach: attach,
     outputNode: outputNode,
+    punchNode: punchNode,
     contextState: contextState
   };
   RC.synth = api;
