@@ -244,6 +244,7 @@ RC.models.workshopEngine = (function () {
       engine: eng, bay: bay, front: front, x: x, z: z, under: under }) || rz;
     /* the cooler ahead of it fits between this face and the skin */
     bay.radiatorFront = rz - 0.01;
+    bay.radiatorBox = k.target('radiator').box;
     anchors.cooling = new THREE.Vector3(0, rTop, rz);
 
     D.engine(k, { floor: floor, ex: ex, ez: ez, eTop: eTop, eW: eW, eD: eD });
