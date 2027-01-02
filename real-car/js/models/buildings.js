@@ -273,6 +273,13 @@
     return m;
   }
 
+  /* without shine or reflections, for large surfaces seen from close by */
+  function matte(css) {
+    var m = new THREE.MeshLambertMaterial({ color: css });
+    m.onBeforeCompile = nightShader;
+    return m;
+  }
+
   function prep(m) {
     m.castShadow = true;
     m.receiveShadow = true;
@@ -2554,7 +2561,7 @@
     homePlans: HOMES,
     tintPaleBuilding: tintPaleBuilding,
     /* for models/residential-detail.js */
-    kit: { mat: mat, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
+    kit: { mat: mat, matte: matte, box: box, prep: prep, makeCanvas: makeCanvas, texFrom: texFrom,
       merge: mergeStaticParts, glaze: glaze,
       plane: facePlane, door: frontDoor, doorControl: doorControl, canvas: makeCanvas, texture: texFrom, lod: buildingLOD, undersides: neutralUndersides, lit: litShader },
     setNight: setNight
