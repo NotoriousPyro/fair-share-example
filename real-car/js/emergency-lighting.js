@@ -17,20 +17,19 @@ RC.emergencyLighting = (function () {
       scene.add(lamp, lamp.target);
       beams.push(lamp);
     }
-    /* A hidden lamp costs no lighting pass at all. app.js builds the
-       shaders for every number of lamps while loading (eachCount), so
-       changing it in play, by hand or by itself, only swaps programs. */
+    /* A hidden lamp costs no lighting pass at all, but a change in their
+       number needs other shaders for all that is lit, and what has joined
+       the town since loading may not have them yet: the game would stand
+       still while they are built. So in play a lamp over the budget only
+       goes dark; lamps leave and return while he is not driving. */
     if (RC.effectsQuality) RC.effectsQuality.onChange(function (q) {
       budget = q.spill === 2 ? beams.length : q.spill;
-      show(budget);
+      if (!RC.app || RC.app.getState() !== 'play') show(budget);
     });
   }
 
   function show(count) {
-    beams.forEach(function (lamp, n) {
-      lamp.visible = n < count;
-      if (n >= count) lamp.intensity = 0;
-    });
+    beams.forEach(function (lamp, n) { lamp.visible = n < count; });
   }
 
   /* Run work() with the scene lit as by each number of lamps that is not
@@ -117,8 +116,8 @@ RC.emergencyLighting = (function () {
   }
 
   function update() {
-    if (!budget) return;
     clear();
+    if (!budget) return;
     nearest = second = null;
     nearD = nextD = 46 * 46;
     var p = RC.player.state, fleet = RC.traffic.vehicles, blocks = RC.police.roadblocks;
