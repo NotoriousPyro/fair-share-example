@@ -346,6 +346,7 @@ RC.tankDrive = (function () {
   });
   window.addEventListener('rc:vehicle-destroyed', function (e) {
     if (!aboard || e.detail.mesh !== tank.group) return;
+    if (RC.cheats && RC.cheats.protectsVehicle(tank.group) && RC.car.health.state(tank.group) !== 'burnt') return;
     var s = tank.state;
     seated(false);
     RC.player.alight({ x: s.pos.x - Math.cos(s.heading) * 3, z: s.pos.z + Math.sin(s.heading) * 3 }, s.heading);

@@ -489,6 +489,11 @@ RC.blast = (function () {
   /* where the player's middle is, on whatever floor */
   function playerAt() {
     var ps = RC.player && RC.player.state;
+    /* aloft he is as high as what he flies */
+    if (RC.flight && RC.flight.active()) {
+      var craft = RC.flight.craft.mesh.position;
+      return { x: craft.x, y: craft.y + 0.9, z: craft.z };
+    }
     var p = ps && ps.mode === 'foot' && ps.pos ? ps.pos : RC.car.state.pos;
     /* indoors his height is the floor's: state.pos stays at the ground */
     var floor = p !== RC.car.state.pos && RC.homes ? RC.homes.floorAt(p.x, p.z) : null;
@@ -539,6 +544,16 @@ RC.blast = (function () {
     }
   }
 
+  /* The warhead's flash takes him at once, on foot or in any seat. */
+  if (RC.warheadImpact) {
+    RC.warheadImpact.add(function () {
+      if (!RC.player || !RC.player.state || RC.app.getState() === 'dead') return [];
+      return [{ at: playerAt(), die: function () {
+        if (!(RC.cheats && RC.cheats.invincible)) RC.satnavHealth.hurt(Infinity);
+      } }];
+    });
+  }
+
   /* his own car, one he stepped out of and one he has taken */
   function harmCars(at, kind, reached) {
     var ps = RC.player && RC.player.state, cars = [RC.car.mesh];
@@ -557,16 +572,19 @@ RC.blast = (function () {
     var at = e.at, kind = e.kind;
     function reached(p) {
       var d = apart(p, at);
-      return d >= inner && d < outer && clear(at, p);
+      return d >= inner && d < outer && clear(at, p) &&
+        !(kind.stages && RC.warheadImpact.spares(e.life, p));
     }
+    /* the warhead's people went with its flash: the rings are not for them */
+    var people = !kind.stages;
     /* a guest's share: himself and his own car, the rest is the host's */
     if (e.own) {
-      harmPlayer(at, kind, reached);
+      if (people) harmPlayer(at, kind, reached);
       harmCars(at, kind, reached);
       return;
     }
     var harmed = [];
-    if (RC.pedestrians && RC.pedestrians.blast) {
+    if (people && RC.pedestrians && RC.pedestrians.blast) {
       harmed = RC.pedestrians.blast(at.x, at.z, outer, reached) || [];
     }
     attribute(e.chain, at, harmed);
@@ -574,14 +592,15 @@ RC.blast = (function () {
     if (RC.car.blast) {
       RC.car.blast(at, kind.radius, outer, kind.cars, kind.push, e.source, e.chain, reached);
     }
-    harmPlayer(at, kind, reached);
+    if (people) harmPlayer(at, kind, reached);
     /* Walls and furniture take the blow as it fades over the whole reach:
        faded out at a stage's own edge it would spare what stands nearest. */
     /* the warhead's friends take their own share: witness() */
     if (RC.lanCombat && RC.lan && RC.lan.id && !kind.stages) {
       RC.lanCombat.blasted(at, kind.radius, inner, outer, e.remote, kind.cars);
     }
-    if (!e.remote && RC.buildingDamage && RC.buildingDamage.blast) {
+    /* the warhead's walls are warhead-wave.js's, once each */
+    if (!e.remote && !kind.stages && RC.buildingDamage && RC.buildingDamage.blast) {
       function sees(body, near) {
         if (body === e.spared) return false;
         var d = apart(near, at);
@@ -602,10 +621,13 @@ RC.blast = (function () {
     if (!(point.y > -1e9)) at.y = RC.car.groundHeight(at.x, at.z);
     at.y = Math.max(at.y, RC.car.groundHeight(at.x, at.z) + 0.8);
     var chain = opts.chain || { owner: opts.owner || null };
+    /* before anything breaks, drives off or climbs out */
+    var flash = kind.stages && !opts.ghost ? RC.warheadImpact.strike(at) : null;
     if (opts.kind === 'warhead' && chain.owner === 'player' && !chain.escalated && RC.police) {
       chain.escalated = true;
       RC.police.exceptional('warhead', at);
     }
+    if (flash && flash.struck.length) attribute(chain, at, flash.struck);
     var own = !!opts.source;
     if (!opts.remote && !opts.ghost && !own && !kind.stages && RC.lanCombat && RC.lan && RC.lan.id) RC.lanCombat.boom(opts.kind, at);
     show(at, kind, own);
@@ -627,6 +649,7 @@ RC.blast = (function () {
       show(at, kind, false);
       if (RC.warheadEffects) RC.warheadEffects.start(at, kind.stages);
       sensed(at, kind, false);
+      RC.warheadImpact.strike(at, true);
       stages(at, kind, { own: true });
     }
     if (RC.warheadWave) RC.warheadWave.start(at, true, age);
@@ -638,6 +661,7 @@ RC.blast = (function () {
     (kind.stages || [[0, kind.radius]]).forEach(function (stage) {
       pending.push({ at: at, kind: kind, chain: e.chain, source: e.source || null, own: e.own,
         remote: e.remote || 0, spared: e.spared || null,
+        life: kind.stages ? RC.warheadImpact.life : 0,
         inner: inner, outer: stage[1], wait: stage[0] });
       inner = stage[1];
     });
@@ -645,6 +669,7 @@ RC.blast = (function () {
   }
 
   function update(dt) {
+    if (RC.warheadImpact) RC.warheadImpact.tick(dt);
     if (!built) return;
     /* one a frame: harm is the slow part */
     pending.forEach(function (e) { e.wait -= dt; });

@@ -38,3 +38,16 @@ test('each thing is drawn once, a few at a time, and then left as it was', () =>
   while (!step(renderer, scene, sun, cam)) calls++;
   assert.strictEqual(drawn.length, 101);
 });
+
+test('a scene that keeps gaining things does not keep the caller waiting', () => {
+  const window = { RC: {} };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/../js/first-draw.js', 'utf8'),
+    { window, RC: window.RC, performance });
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera();
+  const sun = new THREE.DirectionalLight();
+  scene.add(new THREE.Mesh());
+  const step = window.RC.firstDraw.create();
+  const renderer = { render() { scene.add(new THREE.Mesh()); } };
+  let calls = 0;
+  while (!step(renderer, scene, sun, cam)) assert.ok(++calls < 100, 'still not done');
+});

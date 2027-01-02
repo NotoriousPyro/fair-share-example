@@ -20,7 +20,7 @@ RC.tuningChassis = (function () {
     'tyres-road': { grip: 1.05, grass: 1.04, stiffness: 1.08, wet: 1.08, snow: 1.15 },
     'tyres-sports': { grip: 1.12, grass: 0.95, stiffness: 1.22, wet: 0.98, snow: 0.85 },
     /* nearly no tread: fast when dry, and only then */
-    'tyres-race': { grip: 1.22, grass: 0.78, stiffness: 1.45, wet: 0.75, snow: 0.6 }
+    'tyres-race': { grip: 1.22, grass: 0.86, stiffness: 1.45, wet: 0.75, snow: 0.6 }
   };
   /* Where each kit starts; the settings are on top of it. */
   var KITS = {
@@ -42,7 +42,7 @@ RC.tuningChassis = (function () {
     return {
       /* bars hold the tyres flat; stiff springs skip over rough ground */
       grip: tyre.grip * (1 + 0.04 * (bars - 1)),
-      grass: tyre.grass * (1 - 0.15 * Math.max(0, spring - 1)),
+      grass: tyre.grass * (1 - 0.1 * Math.max(0, spring - 1)),
       stiffness: tyre.stiffness,
       /* how much of their grip they keep on water and on snow */
       wet: tyre.wet,

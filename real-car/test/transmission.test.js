@@ -6,6 +6,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function town(kind) {
   const game = { console: { log() {}, warn() {}, error() {} }, performance, addEventListener() {} };
@@ -14,7 +15,7 @@ function town(kind) {
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'data/transmissions', 'data/inputMap',
     'vehicle-handling', 'transmission', 'firetruck-drive', 'tyre-forces', 'models/wheel-damage', 'body-attitude',
     'vehicle-impact', 'vehicle-roll', 'car']
-    .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
+    .forEach(name => loadScript(game, path.join(__dirname, '../js', name + '.js')));
   const own = game.RC.vehicleHandling.PROFILES[kind];
   game.RC.vehicleHandling.of = () => own;
   game.RC.core = { scene: new game.THREE.Scene(), input: { keys: {} } };
@@ -102,7 +103,17 @@ const bought = (() => {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/data/transmissions.js'), 'utf8'), { window, RC: window.RC });
   return Object.entries(window.RC.data.gearboxes);
 })();
-for (const [id, box] of bought) {
+test('the car with a CVT goes as fast as on its gears, in one gear', () => {
+  const geared = town('sedan'), varied = town('sedan');
+  varied.fit(bought.find(([, box]) => box.cvt)[1]);
+  assert.deepStrictEqual(run(varied, 90, 1), [1]);
+  run(geared, 90, 1);
+  assert.ok(varied.state.cvt, 'the dash knows');
+  assert.ok(varied.state.speed > 0.95 * geared.state.speed, varied.state.speed + ' of ' + geared.state.speed);
+  assert.ok(varied.state.rpm < 6500, 'rpm ' + varied.state.rpm);
+});
+
+for (const [id, box] of bought.filter(([, box]) => !box.cvt)) {
   test(`the car itself reaches top gear with ${id}, with road to spare`, () => {
     const car = town(box.kind);
     car.fit(box);

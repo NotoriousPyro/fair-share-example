@@ -197,8 +197,11 @@ RC.graphicsQuality = (function () {
     settle = 300;
   }
 
+  /* frames of the next ms say nothing of how fast the game runs */
+  function hold(ms) { settle = Math.max(settle, ms); }
+
   return {
-    init: init, sample: sample, set: set, reset: reset,
+    init: init, sample: sample, set: set, reset: reset, hold: hold,
     onChange: function (fn) {
       listeners.push(fn);
       if (effective) fn(effective);

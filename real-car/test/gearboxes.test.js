@@ -50,3 +50,35 @@ test('a gearbox made for another kind of car is refused and costs nothing', () =
   assert.ok(!g.parts.fit('c', 'gearbox-road-5').ok);
   assert.strictEqual(g.wallet(), 740);
 });
+
+test('the sedan keeps five gears until the CVT is bought, which never shifts', () => {
+  const g = game(), sedan = { name: 'sedan', userData: {} }, T = g.RC.transmission;
+  const box = () => T.of(sedan, g.parts.fitted('own').transmission);
+  assert.strictEqual(box().ratios.length, 5);
+  assert.ok(g.parts.fit('own', 'gearbox-cvt').ok);
+
+  const run = T.create(), radius = 0.33;
+  let v = 0, last = T.IDLE, jump = 0;
+  function drive(seconds, throttle, speed) {
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      const pull = T.step(run, box(), 1 / 60, { road: v, wheel: v, throttle, radius });
+      assert.strictEqual(run.gear, 1);
+      assert.strictEqual(run.shift, 0);
+      assert.ok(pull <= box().pullLimit);
+      jump = Math.max(jump, Math.abs(run.rpm - last));
+      last = run.rpm;
+      v = speed(v);
+    }
+  }
+  drive(12, 1, x => x + 1.5 / 60);
+  assert.ok(Math.abs(run.rpm - box().upRpm) < 300, 'floored it holds its revs: ' + run.rpm);
+  assert.ok(run.ratio < box().ratios[0] && run.ratio > box().ratios[1]);
+  drive(8, 0.2, x => x);
+  assert.ok(run.rpm < 2800, 'a light foot lets the revs fall: ' + run.rpm);
+  drive(20, 0, x => Math.max(0, x - 3 / 60));
+  assert.ok(Math.abs(run.ratio - box().ratios[0]) < 0.05, 'ready to pull away again');
+  assert.ok(jump < 150, 'the revs never jump: ' + jump);
+
+  g.parts.remove('own', 'transmission');
+  assert.strictEqual(box().ratios.length, 5);
+});

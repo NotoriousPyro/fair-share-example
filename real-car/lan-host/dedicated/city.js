@@ -39,11 +39,11 @@ function create(rules, now = Date.now) {
 
   /* the buildings a blow may have harmed */
   function reached(kind, d) {
-    if (ON_ONE.test(kind)) return [catalogue.get(d[0]).building];
+    if (ON_ONE.test(kind)) return [d[0]];
     if (kind !== 'blast' && kind !== 'furniture') return [];
     const [x, , z, radius] = d;
-    return [...new Set([...catalogue.values()]
-      .filter(b => Math.hypot(b.x - x, b.z - z) <= radius + b.half).map(b => b.building))];
+    return [...catalogue].filter(([, b]) => Math.hypot(b.x - x, b.z - z) <= radius + b.half)
+      .map(([id]) => id);
   }
 
   function note(kind, data) {

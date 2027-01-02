@@ -152,7 +152,8 @@ RC.models.interiorDamage = (function () {
           corners[k][0] = point.getComponent(along) / GRAIN;
           corners[k][1] = point.y / GRAIN;
         }
-        if (k === 3) fill(grid, corners, colourOf(mesh, geo, i));
+        var css = k === 3 && colourOf(mesh, geo, i);
+        if (css) fill(grid, corners, css);
       }
     }
     return grid;
@@ -180,10 +181,16 @@ RC.models.interiorDamage = (function () {
     }
   }
 
-  /* the colour of the triangle whose corners begin at `at` */
+  /* The colour of the triangle whose corners begin at `at`, or null where it
+     has no material and so is not drawn. A mesh with one material wears it
+     all over: its groups only choose what is drawn (distant-rooms.js). */
   function colourOf(mesh, geo, at) {
-    var group = geo.groups.filter(function (g) { return at >= g.start && at < g.start + g.count; })[0];
-    var material = [].concat(mesh.material)[group && group.materialIndex || 0];
+    var material = mesh.material;
+    if (Array.isArray(material)) {
+      var group = geo.groups.filter(function (g) { return at >= g.start && at < g.start + g.count; })[0];
+      material = material[group && group.materialIndex || 0];
+    }
+    if (!material) return null;
     var colour = material.color.clone(), attribute = geo.attributes.color;
     if (attribute && material.vertexColors) {
       colour.multiply(new THREE.Color().fromBufferAttribute(attribute, geo.index ? geo.index.getX(at) : at));
@@ -191,16 +198,25 @@ RC.models.interiorDamage = (function () {
     return '#' + colour.getHexString();
   }
 
+  function timber(body) {
+    var data = body.userData, finish = data.wallFinish;
+    if (finish) return finish === 'lap' || finish === 'batten';
+    if (data.construction) return data.construction.walls === 'timber';
+    return RC.buildingDamage && RC.buildingDamage.timber && RC.buildingDamage.timber(body);
+  }
+
   /* Cracks and fallen plaster on the wall that is left; round the holes the
      torn lining of breach-lining.js. */
   function* marks(body, pieces, hurt, gone, rooms) {
     var pos = [], col = [], c = new THREE.Color(), ask = asker(body, rooms);
+    var data = body.userData, wood = timber(body), paint = data.wallColour || '#c9bba5';
+    var broken = wood ? ['#b08a58', '#c4a372'] : ['#8a4632', '#9b5a41'];
     /* a shop's walls are bare paint behind its shelving, and have no paper */
-    var shop = !!body.userData.premises;
+    var shop = !!data.premises;
     yield* RC.models.breachLining.add({
       gather: ask.gather,
       pieces: pieces, gone: gone, rooms: rooms, floors: floorsOf(body),
-      timber: RC.buildingDamage.timber(body),
+      timber: wood,
       inset: function (f) { return inset(f, rooms); },
       paper: function (f, u, y) { return shop ? null : ask.at(f, u, y) || null; },
       opening: function (f, u, y) { return !shop && ask.at(f, u, y) === null; },
@@ -228,7 +244,7 @@ RC.models.interiorDamage = (function () {
         c.set(css);
         col.push(c.r, c.g, c.b);
       }
-      /* a ragged patch where the plaster has come off the bricks */
+      /* a ragged patch where the plaster has come off the wall */
       function patch(rx, ry, lift, css) {
         var ring = [];
         for (var i = 0; i < 9; i++) {
@@ -241,8 +257,8 @@ RC.models.interiorDamage = (function () {
         });
       }
       if (p.damage > 0.55) {
-        patch(w * 1.05, h * 1.6, 0, '#c9bba5');
-        patch(w * 0.8, h * 1.05, 0.002, rnd() < 0.5 ? '#8a4632' : '#9b5a41');
+        patch(w * 1.05, h * 1.6, 0, wood ? paint : '#c9bba5');
+        patch(w * 0.8, h * 1.05, 0.002, broken[Math.floor(rnd() * 2)]);
       }
       var reach = Math.min(1.3, 0.8 + p.damage * 0.6);
       for (var k = 0; k < 3; k++) {

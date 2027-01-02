@@ -2298,6 +2298,33 @@ RC.pedestrians = (function () {
     return struck;
   }
 
+  /* Dead where he is, standing, lying or hurt: nothing gets him up again. */
+  function kill(w, from) {
+    if (!w.down) {
+      var dx = w.x - from.x, dz = w.z - from.z, len = Math.hypot(dx, dz) || 1;
+      w.root.userData.shotDown = true;
+      w.root.userData.onShot({ x: dx / len, z: dz / len, speed: 6, height: 1.1, up: 2.5 });
+      if (w.fall) {
+        w.fall.tipRoot = true;
+        w.fall.angle = 0;
+      }
+    }
+    w.killed = true;
+    w.melee = null;
+    w.root.userData.downed = false;        /* not the living kind of down */
+    if (RC.npcWounds) RC.npcWounds.aid(w.root);   /* nor bleeding on */
+  }
+
+  if (RC.warheadImpact) {
+    RC.warheadImpact.add(function (event) {
+      if (event.own) return [];            /* a guest's passers-by are the host's */
+      return walkers.filter(function (w) { return !w.killed; }).map(function (w) {
+        return { at: { x: w.x, y: w.root.position.y + 1, z: w.z },
+          die: function () { kill(w, event.at); return w; } };
+      });
+    });
+  }
+
   /* ---- spawning and despawning ------------------------------------ */
 
   function removeWalker(i) {

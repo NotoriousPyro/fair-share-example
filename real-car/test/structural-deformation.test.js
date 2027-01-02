@@ -5,6 +5,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const root = path.join(__dirname, '..');
 function context(names) {
@@ -12,9 +13,10 @@ function context(names) {
   game.window = game.self = game;
   vm.createContext(game);
   names.forEach(name => {
-    const source = fs.readFileSync(path.join(root, 'js', name + '.js'), 'utf8')
-      .replace('return { carve: carve,', 'return { frameOf: frameOf, carve: carve,');
-    vm.runInContext(source, game);
+    const file = path.join(root, 'js', name + '.js');
+    const source = fs.readFileSync(file, 'utf8')
+      .replace('return { carve: carve,', 'return { frameOf: frameOf, held: held, carve: carve,');
+    loadScript(game, file, source);
   });
   return game;
 }
@@ -214,8 +216,8 @@ test('exposed rooms stop at the storeys and upper walls that still stand', () =>
 
 function integration() {
   const game = context(['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces',
-    'models/buildings', 'models/structural-deformation', 'models/structural-parts', 'models/fractured-wall',
-    'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'building-damage']);
+    'models/buildings', 'models/structural-deformation', 'models/structural-parts', 'models/rubble-support', 'models/fractured-wall',
+    'models/exposed-room', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'world/building-registry', 'building-damage']);
   const { RC, THREE } = game;
   RC.models.brokenPane = { create: () => {
     const pane = new THREE.Group();
@@ -396,3 +398,61 @@ test('hits that keep coming do not hold a break off', () => {
   }
   assert.ok(tore, 'the second blow tore the wall');
 }));
+
+test('what has bent stays bent when loads move away or another support goes', () => {
+  const f = frame(1), wall = f.bays[0].walls.x0, out = new THREE.Vector3();
+  const points = [];
+  for (const x of [0.1, 1, 2, 3]) for (const z of [0.1, 2]) points.push([x, 3, z]);
+  const drops = () => points.map(p => p[1] - deformation.sample(f, f.sag, p[0], p[1], p[2], out).y);
+  const bows = () => Math.abs(deformation.sample(f, f.sag, 0.1, 1.5, 2, out).x - 0.1);
+  const never = (before, what) => drops().forEach((d, i) =>
+    assert.ok(d >= before[i] - 1e-6, what + ' lifted ' + points[i] + ' by ' + (before[i] - d)));
+  Object.assign(wall, { taken: 800, stress: 0.9, section: 0.5 });
+  f.sag = [0.8];
+  let was = drops();
+  const bowed = bows();
+  Object.assign(wall, { taken: 0, stress: 0.1, section: 1 });
+  f.sag = [0.8];
+  never(was, 'shedding the load');
+  assert.ok(bows() >= bowed - 1e-6, 'the pier straightened');
+  was = drops();
+  wall.broken = true;                  /* from an arch to a cantilever */
+  f.sag = [0.9];
+  never(was, 'losing a wall');
+  was = drops();
+  f.bays[0].walls.x1.broken = true;
+  f.sag = [1];
+  never(was, 'losing the opposite wall');
+});
+
+test('the mirrored blow drops the mirrored side', () => {
+  const tilt = side => {
+    const f = frame(1), out = new THREE.Vector3();
+    f.bays[0].walls[side].broken = true;
+    f.sag = [0.8];
+    return [0.1, 3.9].map(x => 3 - deformation.sample(f, f.sag, x, 3, 2, out).y);
+  };
+  const left = tilt('x0'), right = tilt('x1');
+  assert.ok(left[0] > left[1] + 0.1 && right[1] > right[0] + 0.1, left + ' / ' + right);
+});
+
+test('one wall alone holds no bay up, unless a frame carries it', () => {
+  const { RC, THREE } = integration();
+  const held = (name, broken, neighbours) => {
+    const bay = { i: 0, j: 0, top: 1, upper: [], walls: {} };
+    for (const k of ['x0', 'x1', 'z0', 'z1']) bay.walls[k] = { broken: broken.includes(k) };
+    const grid = { '0,0': bay };
+    for (const [k, at] of [['x1', '1,0'], ['z1', '0,1']]) {
+      if (!neighbours.includes(k)) continue;
+      delete bay.walls[k];
+      grid[at] = { top: 1, walls: {}, upper: [] };
+    }
+    const body = new THREE.Group();
+    body.name = name;
+    return RC.buildingDamage.held({ body, grid }, bay, 0);
+  };
+  assert.strictEqual(held('shop', ['x1', 'z0', 'z1'], []), false, 'a shed on its last wall');
+  assert.strictEqual(held('shop', ['x1', 'z1'], []), true, 'two walls of a corner');
+  assert.strictEqual(held('shop', ['x0'], ['x1', 'z1']), true, 'a corner bay its neighbours hold');
+  assert.strictEqual(held('hospital', ['x1', 'z0', 'z1'], []), true, 'a column frame');
+});

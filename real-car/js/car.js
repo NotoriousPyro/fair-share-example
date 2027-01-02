@@ -160,6 +160,8 @@ RC.car = (function () {
      driver, and slideVehicles lets the tyres rub it off. */
   var skidding = [];
   var GROUND_LERP = 10;             /* 1/s ride-height smoothing toward the ground below */
+  /* each surface's dry friction in physicsTuning.grip */
+  var DRY_GRIP = { asphalt: 'asphaltDry', concrete: 'concrete', gravel: 'gravel', grass: 'grass' };
   var WHEEL_TRACK = 0.75;           /* half track, m: fallback ground-sample offset */
 
   var tuning = DEFAULTS;
@@ -286,6 +288,7 @@ RC.car = (function () {
     throttle: 0,
     slip: 0,
     wheelSlip: 0,
+    grassFraction: 0,    /* 0..1, the share of the tyres on grass */
     handbrake: false,
     contact: false
   };
@@ -1343,18 +1346,49 @@ RC.car = (function () {
     }
   }
 
+  /* The deepest overlap with what stands fixed, and the shift that answers
+     it: clear of it, or, where another solid presses back, the mean of all
+     the pushes, which settles where they balance. Clear of one and into
+     another, turn about, would shake a wedged car from side to side: so a
+     push back against the `last` one also goes only half the way. */
+  function deepestFixed(me, solids, last) {
+    var hits = [], best = null;
+    for (var i = 0; i < solids.length; i++) {
+      var hit = fixedHit(me, solids[i]);
+      if (!hit) continue;
+      hit.wall = solids[i];
+      hits.push(hit);
+      if (!best || hit.pen > best.pen) best = hit;
+    }
+    if (!best) return null;
+    var wedged = hits.some(function (a) {
+      return hits.some(function (b) { return a.nx * b.nx + a.nz * b.nz < 0; });
+    });
+    best.dx = best.nx * (best.pen + 0.001);
+    best.dz = best.nz * (best.pen + 0.001);
+    if (wedged) {
+      best.dx = best.dz = 0;
+      hits.forEach(function (h) {
+        best.dx += h.nx * h.pen / hits.length;
+        best.dz += h.nz * h.pen / hits.length;
+      });
+    } else if (last && best.nx * last.nx + best.nz * last.nz < 0) {
+      best.dx /= 2;
+      best.dz /= 2;
+    }
+    return best;
+  }
+
   /* A sliding vehicle against what stands fixed: walls, posts, trunks. */
   function meetWalls(v, solids) {
+    var best = null;
     for (var pass = 0; pass < 2; pass++) {
       var me = vehicleBody(v), m = { vx: me.vx, vz: me.vz };
       me.vx = me.vz = 0;
-      var best = null, wall = null;
-      for (var i = 0; i < solids.length; i++) {
-        var hit = solids[i].obj === v.mesh ? null : fixedHit(me, solids[i]);
-        if (hit && (!best || hit.pen > best.pen)) { best = hit; wall = solids[i]; }
-      }
+      best = deepestFixed(me, solids.filter(function (o) { return o.obj !== v.mesh; }), best);
       if (!best) return;
-      moveVehicle(v, best.nx * (best.pen + 0.001), best.nz * (best.pen + 0.001), 0);
+      var wall = best.wall;
+      moveVehicle(v, best.dx, best.dz, 0);
       me.vx = m.vx;
       me.vz = m.vz;
       var crash = RC.vehicleImpact.collide(me, wall, best);
@@ -1580,16 +1614,14 @@ RC.car = (function () {
   function resolveFixed(me, solids, contacts, sdt) {
     var sn = Math.sin(state.heading), cs = Math.cos(state.heading);
     me.heading = state.heading;
+    var best = null;
     for (var pass = 0; pass < 3; pass++) {
       me.x = state.pos.x;
       me.z = state.pos.z;
       me.vx = me.vz = 0;
-      var best = null, wall;
-      for (var i = 0; i < solids.length; i++) {
-        var hit = fixedHit(me, solids[i]);
-        if (hit && (!best || hit.pen > best.pen)) { best = hit; wall = solids[i]; }
-      }
+      best = deepestFixed(me, solids, best);
       if (!best) break;
+      var wall = best.wall;
       state.contact = true;
       /* A timber wall the car can break costs what it holds, and no stop. */
       if (wall.obj && !wall.inner && RC.vehicleBreach) {
@@ -1645,8 +1677,8 @@ RC.car = (function () {
         }
       }
       contacts.add(key);
-      state.pos.x += best.nx * (best.pen + 0.001);
-      state.pos.z += best.nz * (best.pen + 0.001);
+      state.pos.x += best.dx;
+      state.pos.z += best.dz;
       me.vx = -sn * state.speed + cs * latVel;
       me.vz = -cs * state.speed - sn * latVel;
       me.yawRate = turning;
@@ -1710,6 +1742,46 @@ RC.car = (function () {
   }
 
   /* Match the concrete pads of models/town-garage.js and dealership.js. */
+  /* 'asphalt', 'concrete', 'gravel' or 'grass' */
+  function surfaceAt(pos) {
+    if (!RC.world || !RC.world.nearestRoad) return 'asphalt';
+    var near = RC.world.nearestRoad(pos);
+    var widths = RC.roads && RC.roads.widths;
+    var half = near && widths && widths[near.class] ? widths[near.class] / 2 : RC.world.halfWidth;
+    if (!near || near.dist <= half) return 'asphalt';
+    var pavement = near.class === 'street' || near.class === 'arterial';
+    if (onForecourt(pos)) return 'concrete';
+    if (near.dist <= half + (pavement ? 3 : 0.6)) return pavement ? 'concrete' : 'gravel';
+    return 'grass';
+  }
+
+  /* What each axle stands on, tyre by tyre, so that a verge is crossed a
+     wheel at a time: its friction with the fitted tyres and the weather,
+     and over all four the share on grass and the mean of those factors. */
+  function underTyres(dt, tune) {
+    /* water and snow, unless something is overhead */
+    var weather = RC.roadGrip &&
+      RC.roadGrip.under(dt, state.pos.x, state.pos.y + 2.5, state.pos.z);
+    var sinH = Math.sin(state.heading), cosH = Math.cos(state.heading);
+    var front = { mu: 0, n: 0 }, rear = { mu: 0, n: 0 };
+    var grass = 0, tyres = 0, slick = 0;
+    wheelRest.forEach(function (w) {
+      var surface = surfaceAt({ x: state.pos.x + w.x * cosH + w.z * sinH,
+        z: state.pos.z - w.x * sinH + w.z * cosH });
+      var tyre = !tune ? 1 : surface === 'grass' ? tune.grass : tune.grip;
+      var wet = weather ? RC.roadGrip.factor(surface, weather, tune) : 1;
+      var axle = w.z < 0 ? front : rear;
+      axle.mu += RC.data.physicsTuning.grip[DRY_GRIP[surface]] * tyre * wet;
+      axle.n++;
+      if (surface === 'grass') grass++;
+      tyres += tyre;
+      slick += wet;
+    });
+    var n = wheelRest.length;
+    return { frontMu: front.mu / front.n, rearMu: rear.mu / rear.n,
+      grassFraction: grass / n, tyreGrip: tyres / n, slick: slick / n };
+  }
+
   function onForecourt(pos) {
     var garage = RC.data.pois && RC.data.pois.garage;
     return (garage && Math.abs(pos.x - garage.x - 3) <= 3 && Math.abs(pos.z - garage.z) <= 10) ||
@@ -2561,8 +2633,7 @@ RC.car = (function () {
     var name = obj && obj.name;
     var kind = 'metal';
     /* the garage's sign post, benches and lift are not its brickwork */
-    var fitting = name === 'garage-wall' && RC.buildingDamage && !RC.buildingDamage.covers(obj);
-    if ((BUILDING_NAMES[name] && !fitting) || name === 'silo') kind = 'masonry';
+    if ((BUILDING_NAMES[name] && !obj.userData.fitting) || name === 'silo') kind = 'masonry';
     if ((name === 'home' && obj.userData.kind === 'cottage') ||
         name === 'fence' || name === 'barn' || /^tree_/.test(name)) kind = 'timber';
     var point = { x: hit.x, y: groundHeight(hit.x, hit.z) + 0.55, z: hit.z };
@@ -2660,7 +2731,7 @@ RC.car = (function () {
       }
     }
     if (impact >= MARK_IMPACT && impactMats.length && obj && obj.name &&
-        !(RC.buildingDamage && (RC.buildingDamage.covers(obj) || obj.name === 'garage-wall')) &&
+        !(RC.buildingDamage && RC.buildingDamage.covers(obj)) &&
         (BUILDING_NAMES[obj.name] || obj.name === 'barn' || obj.name === 'silo') &&
         root && root.parent) {
       var h3 = wallSpot(obj, cx, cz, nx, nz);
@@ -2961,6 +3032,7 @@ RC.car = (function () {
     state.throttle = 0;
     state.slip = 0;
     state.wheelSlip = 0;
+    state.grassFraction = 0;
     state.groundSpeed = 0;
     state.handbrake = false;
     state.contact = false;
@@ -3396,6 +3468,7 @@ RC.car = (function () {
   function resetTyres(mesh) {
     var left = tyreCar;
     tyres.reset();
+    state.grassFraction = 0;
     brakeHeld = reversing = shunted = false;
     stopHeld = 0;
     turning = latVel = wheelAngle = 0;
@@ -3427,11 +3500,12 @@ RC.car = (function () {
       mass = physics.vehicle.massKg;
       wheelbase = physics.vehicle.wheelbaseM;
       tyreRadius = wheelRest[0] && wheelRest[0].r || 0.33;
+      if (root) root.userData.tyreRadius = tyreRadius;   /* for the workshop */
       return;
     }
     mass = RC.vehicleImpact.massOf(mesh);
     var list = mesh.userData.wheels || [];
-    tyreRadius = list.length && list[0].userData.radius || 0.33;
+    tyreRadius = RC.transmission.wheelRadius(mesh);
     wheelbase = physics.vehicle.wheelbaseM;
     if (list.length >= 2) {
       var zs = list.map(function (w) { return w.position.z; });
@@ -3496,23 +3570,10 @@ RC.car = (function () {
     }
     var v = state.speed;
 
-    var grip = physics.grip;
-    var mu = grip.asphaltDry, grass = false, surface = 'asphalt';
-    if (RC.world && RC.world.nearestRoad) {
-      var near = RC.world.nearestRoad(state.pos);
-      var widths = RC.roads && RC.roads.widths;
-      var half = near && widths && widths[near.class] ? widths[near.class] / 2 : RC.world.halfWidth;
-      if (near && near.dist > half) {
-        var pavement = near.class === 'street' || near.class === 'arterial';
-        if (onForecourt(state.pos)) { mu = grip.concrete; surface = 'concrete'; }
-        else if (near.dist <= half + (pavement ? 3 : 0.6)) {
-          mu = pavement ? grip.concrete : grip.gravel;
-          surface = pavement ? 'concrete' : 'gravel';
-        } else { mu = grip.grass; grass = true; surface = 'grass'; }
-      }
-    }
-    state.surface = surface;   /* the road audio reads this (js/sounds/road-audio.js) */
-    groundGrass = grass;
+    /* the road audio reads the surface and the share of tyres on grass
+       (js/sounds/road-audio.js) */
+    state.surface = surfaceAt(state.pos);
+    groundGrass = state.surface === 'grass';
 
     var car = physics.vehicle;
     /* Garage tiers and the motorbike change the shared tuning in place.
@@ -3524,11 +3585,9 @@ RC.car = (function () {
     var kind = RC.vehicleHandling.of(mesh === root ? null : mesh);
     var topSpeed = tuning.maxSpeed * kind.top;
     var tune = chassisTune;
-    var tyreGrip = tune ? grass ? tune.grass : tune.grip : 1;
-    /* water and snow on this surface, unless something is overhead */
-    var slick = RC.roadGrip ? RC.roadGrip.factor(surface,
-      RC.roadGrip.under(dt, state.pos.x, state.pos.y + 2.5, state.pos.z), tune) : 1;
-    mu *= handling * kind.grip * tyreGrip * slick;
+    var ground = underTyres(dt, tune);
+    var mu = (ground.frontMu + ground.rearMu) / 2 * handling * kind.grip;
+    state.grassFraction = ground.grassFraction;
     pedalIn = throttle ? Math.min(1, pedalIn + dt / (kind.lag || dt || 1)) : 0;
     /* Down/S and the touch pedal share a latch. Pressed at rest it backs
        at once; held after braking to a stop, after a short pause. A crash
@@ -3553,13 +3612,15 @@ RC.car = (function () {
        stepped every frame so boost falls away off the throttle too */
     /* the gearbox of this vehicle (js/transmission.js) */
     var tuneId = RC.tuningParts ? (mesh === root ? 'own' : RC.tuningParts.current()) : null;
-    var box = RC.transmission.of(mesh === root ? null : mesh,
-      tuneId && RC.tuningParts.fitted(tuneId).transmission);
+    var boxId = tuneId && RC.tuningParts.fitted(tuneId).transmission;
+    var box = RC.transmission.of(mesh === root ? null : mesh, boxId,
+      boxId && RC.tuningParts.gearing(tuneId, boxId));
     var shifted = RC.transmission.step(gearbox, box, dt,
       { road: v, wheel: wheelSpeed, radius: tyreRadius, reverse: reversing || v < -0.2,
         throttle: braking || handbrake ? 0 : pedalIn });
     state.gear = gearbox.gear;
     state.rpm = gearbox.rpm;
+    state.cvt = !!box.cvt;      /* the dash says D, there is no gear to count */
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
       braking || handbrake ? 0 : pedalIn, state.gear) : 1;
     var drive = 0;
@@ -3579,9 +3640,11 @@ RC.car = (function () {
        the lock comes off early in reverse. Parking speed keeps it all. */
     var lockV = v < 0 ? absV + 0.5 * Math.max(0, absV - 3) : absV;
     /* a driver is gentler with the wheel on a slippery road, at speed */
-    var gentle = 1 - (1 - slick) * 0.5 * clamp(absV / 15, 0, 1);
+    var gentle = 1 - (1 - ground.slick) * 0.5 * clamp(absV / 15, 0, 1);
+    /* how far the wheel turns is the rack's: the ground underneath has no
+       say in it, only in what the tyres then do */
     var target = steer * Math.min(rack.maxAngleDeg,
-      handling * kind.steer * tyreGrip * gentle * interpolate(rack.angleBySpeed, lockV));
+      handling * kind.steer * (tune ? tune.grip : 1) * gentle * interpolate(rack.angleBySpeed, lockV));
     /* Unwind promptly on release or reversal. At highway speeds keep
        enough travel time for a tap to give only a fraction of lock. */
     var rate = rack.maxRateDegPerSec * handling * kind.rate;
@@ -3596,7 +3659,8 @@ RC.car = (function () {
     /* up on two wheels the engine is cut; on its side no tyre touches */
     var tipped = canTip ? RC.vehicleRoll.state.angle : 0;
     if (tipped > 0.05) drive = 0;
-    if (tipped > 0.8) {
+    var onSide = tipped > 0.8;
+    if (onSide) {
       mu = 0.001;
       handbrake = false;
       var slow = Math.max(0, 1 - 6 * dt / (Math.hypot(v, latVel) || 1));
@@ -3606,15 +3670,17 @@ RC.car = (function () {
     var motion = tyres.step(dt, {
       speed: v, lateral: latVel, yawRate: turning,
       steer: hurt ? steerVis * hurt.steer + hurt.pull : steerVis,
-      drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu, grass: grass,
-      frontMu: hurt ? mu * hurt.muFront : null, rearMu: hurt ? mu * hurt.muRear : null,
+      drive: hurt ? drive * hurt.drive : drive, brake: braking, handbrake: handbrake, mu: mu,
+      grass: ground.grassFraction,
+      frontMu: (onSide ? mu : ground.frontMu * handling * kind.grip) * (hurt ? hurt.muFront : 1),
+      rearMu: (onSide ? mu : ground.rearMu * handling * kind.grip) * (hurt ? hurt.muRear : 1),
       massKg: mass, wheelbaseM: wheelbase, radiusM: tyreRadius,
       /* never below the ground speed: the road may always turn a wheel */
       rimMax: Math.max(Math.abs(v), RC.transmission.reach(box, gearbox, dt, tyreRadius)),
       frontBias: kind.bias, drag: kind.drag, recovery: kind.recovery, cgHeightM: kind.cg,
       yawInertia: mass * wheelbase * wheelbase * 0.23 * kind.turnIn * (tune ? tune.turnIn : 1),
       stiffness: tune ? tune.stiffness : 1,
-      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel * tyreGrip *
+      brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel * ground.tyreGrip *
         (hurt ? hurt.brake : 1)
     });
     if (hurt) {
@@ -3862,6 +3928,7 @@ RC.car = (function () {
     addDynamicStatic: addDynamicStatic,
     removeDynamicStatic: removeDynamicStatic,
     groundHeight: groundHeight,
+    surfaceAt: surfaceAt,
     state: state,
     mesh: null,
     maxSpeed: DEFAULTS.maxSpeed

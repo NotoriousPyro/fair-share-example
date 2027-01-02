@@ -2,15 +2,16 @@
    down like the ones further out. */
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const loadScript = require('../test/helpers/load-script.js');
 
 const game = { console: { log: console.log, warn() {}, error() {} }, performance: { now: () => 0 } };
 game.window = game.self = game;
 vm.createContext(game);
 ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-  'models/structural-parts', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
-  'models/roof-debris', 'rotor-strike', 'building-damage', 'flame-texture', 'blast-effects']
+  'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
+  'models/roof-debris', 'rotor-strike', 'world/building-registry', 'building-damage', 'flame-texture', 'warhead-impact', 'blast-effects']
   .filter(name => fs.existsSync(path.join(__dirname, '../js', name + '.js')))
-  .forEach(name => vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', name + '.js'), 'utf8'), game));
+  .forEach(name => loadScript(game, path.join(__dirname, '../js', name + '.js')));
 const { THREE, RC } = game;
 /* panes need a canvas to draw their cracks on */
 RC.models.brokenPane = { create: () => { const g = new THREE.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
@@ -85,14 +86,14 @@ RC.car.health = { damage: (mesh, amount) => dented.push([mesh === mine, Math.rou
 RC.car.blast = () => assert.fail('the other cars are the host\'s');
 RC.buildingDamage.blast = () => assert.fail('so are the walls');
 RC.camera = { shake() {} };
-RC.weapons = { playerBlastHarm: distance => hurt.push(Math.round(distance)) };
+RC.satnavHealth = { hurt: amount => hurt.push(amount) };
 RC.player = { state: { mode: 'foot', pos: new THREE.Vector3(30, 0, 0) }, props: [] };
 const friend = age => {
   RC.blast.witness({ x: 0, y: 1, z: 0 }, age);
   for (let frame = 0; frame < 300; frame++) RC.blast.update(1 / 60);
 };
 friend(0);
-assert.deepEqual(hurt, [30]);
+assert.deepEqual(hurt, [Infinity], 'the flash kills him once, the rings add nothing');
 assert.deepEqual(dented, [[true, 137]]);
 friend(40);
 assert.equal(hurt.length + dented.length, 2, 'one who comes late is not harmed');

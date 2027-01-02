@@ -115,7 +115,7 @@
  * unlock rule; before the unlock everything stays silent.
  *
  * Diagnostic: skidInfo() returns the last skid pass values for probes.
- * engineInfo() returns a snapshot of the voice (f0, engine host,
+ * engineInfo() returns a snapshot of the voice (engine host,
  * gains, trim, gear, app state) for probes, or null when silent.
  *
  * Classic script, self-registers on window.RC, touches WebAudio only
@@ -127,6 +127,7 @@ RC.audio = (function () {
 
   var bound = false;
   var lastRpm = 0;
+  var heardCar = null;      /* the friend's car he rides in, or none */
   var muted = false;
   var warned = false;
 
@@ -228,7 +229,7 @@ RC.audio = (function () {
     out.gain.exponentialRampToValueAtTime(1, t + 0.25);   /* fade in 0.25 s */
     voiceCtx = ac;
     return { out: out, trim: trim, eg: eg, hp: hp,
-             engine: engine, road: null, f0: 0,
+             engine: engine, road: null,
              tire: tire, tlp: tlp, tg: tg, wind: wind, whp: whp, wg: wg,
              sources: [tire, wind],
              nodes: [out, trim, eg, hp, tire, tlp, tg, wind, whp, wg] };
@@ -271,7 +272,7 @@ RC.audio = (function () {
     if (!voice || voiceCtx !== ac) {
       if (voice) stopVoice();
       voice = buildVoice(ac);
-      lastGear = ((RC.car && RC.car.state && RC.car.state.gear) || 1);
+      lastGear = null;
     }
     return voice;
   }
@@ -318,13 +319,26 @@ RC.audio = (function () {
     return families.FAMILIES[v.family];
   }
 
+  /* Another car is heard from now on: nothing of the last one carries over,
+     not its voice, its gear, its revs nor the pressure it held. */
+  function changeCar(ridden) {
+    heardCar = ridden;
+    stopVoice();
+    RC.engineState.reset();
+    if (RC.tuningAudio) RC.tuningAudio.turbo(null, { driving: false });
+  }
+
   /* Per-frame mapping from the car state onto the voice. */
   function updateVoice(rpmArg) {
+    /* a passenger on a LAN hears the car he sits in, never his own: one
+       that nobody drives is silent */
+    var ridden = RC.lanVehicles && RC.lanVehicles.ridden() || null;
+    var rode = ridden && RC.lanTuning ? RC.lanTuning.heard(ridden) : null;
+    if (ridden !== heardCar) changeCar(ridden);
+    if (ridden && !rode) { stopVoice(); return; }
     var v = ensureVoice();
     if (!v) return;
     var ac = voiceCtx, t = ac.currentTime;
-    /* a passenger on a LAN hears the car he sits in, not his own */
-    var rode = RC.lanTuning && RC.lanVehicles ? RC.lanTuning.heard(RC.lanVehicles.ridden()) : null;
     var st = rode || (RC.car && RC.car.state) || {};
     if (rode) rpmArg = rode.rpm;
     var speed = Math.abs(st.speed || 0);                 /* m/s */
@@ -340,7 +354,6 @@ RC.audio = (function () {
       rpm: rpmArg === undefined ? st.rpm : rpmArg });
     var rpm = engine.rpm, load = engine.load;
     var r = clamp((rpm - 800) / 5200, 0, 1);
-    var f0 = v.f0 = RC.engineBank.firing(rpm);   /* the turbo and intake's cadence */
     var gain = 0.035 + 0.085 * r + 0.025 * load;
     gain *= 1 - 0.2 * engine.overrun;                     /* closed-throttle overrun */
     if (brake) gain *= 0.85;                              /* braking load cue */
@@ -348,9 +361,11 @@ RC.audio = (function () {
     var parts = (rode ? rode.engine && rode.engine.parts : drivetrain && drivetrain.parts) || {};
     var ps = RC.player && RC.player.state;
     var driving = !!rode || !ps || ps.mode === 'driving';
-    var boost = driving && (rode ? rode.engine && rode.engine.boost : drivetrain && drivetrain.boost) || 0;
-    v.engine.update(family.motor, { rpm: rpm, load: load, cut: engine.overrun, boost: boost,
-      exhaust: !!parts.exhaust, intake: !!(parts.intake || parts.filter), cams: !!parts.cams });
+    /* the turbo as it turns (js/tuning-audio.js) */
+    var turbo = RC.tuningAudio && RC.tuningAudio.turbo(rode ? rode.engine : drivetrain,
+      { t: t, rpm: rpm, load: load, driving: driving });
+    v.engine.update(RC.engineParts.of(family.motor, parts),
+      Object.assign({ rpm: rpm, load: load, cut: engine.overrun }, turbo));
     var fade = rode ? 1 : engineFade();
     v.eg.gain.setTargetAtTime(Math.max(gain * family.level * fade, 0.0001), t, 0.05);
     var vv = clamp(speedKmh / 140, 0, 1);
@@ -379,13 +394,8 @@ RC.audio = (function () {
       v.tg.gain.setTargetAtTime(Math.max(0.018 * vv, 0.0001), t, 0.10);
       v.wg.gain.setTargetAtTime(Math.max(0.035 * vv * vv, 0.0001), t, 0.15);
     }
-    /* fitted parts and the turbo, on the same voice (js/tuning-audio.js) */
-    if (RC.tuningAudio) {
-      RC.tuningAudio.drive(v, { ac: ac, noise: buildNoise(ac), rpm: rpm, f0: f0, load: load,
-        fade: fade,
-        engine: rode && rode.engine, driving: driving });
-    }
     var gear = st.gear || 1;
+    if (lastGear === null) lastGear = gear;
     if (gear !== lastGear) {
       var up = gear > lastGear;
       var kick = !up && pedal > 0.85 && rpm < 2200;
@@ -1012,12 +1022,11 @@ RC.audio = (function () {
   function isMuted() { return muted; }
 
   /* Diagnostic snapshot of the engine voice for probes (null when
-     silent): f0, engine host, gains, trim, gear and the app state. */
+     silent): engine host, gains, trim, gear and the app state. */
   function engineInfo() {
     if (!voice || !voiceCtx) return null;
     var st = (RC.car && RC.car.state) || {};
     return {
-      f0: Math.round(voice.f0 * 10) / 10,
       family: voice.family,
       kind: voice.engine.kind(),
       engineGain: Math.round(voice.eg.gain.value * 10000) / 10000,

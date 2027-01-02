@@ -6,6 +6,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../js/vendor/three.min.js');
+const loadScript = require('./helpers/load-script.js');
 
 const read = file => fs.readFileSync(__dirname + '/../js/' + file, 'utf8');
 
@@ -48,9 +49,9 @@ test('rafters stay under the roof when it sags', () => {
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-    'models/structural-parts', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
-    'models/roof-debris', 'rotor-strike', 'building-damage']
-    .forEach(name => vm.runInContext(read(name + '.js'), game));
+    'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/exposed-room', 'models/interior-damage',
+    'models/roof-debris', 'rotor-strike', 'world/building-registry', 'building-damage']
+    .forEach(name => loadScript(game, __dirname + '/../js/' + name + '.js'));
   const { THREE: T, RC } = game;
   RC.models.brokenPane = { create: () => { const g = new T.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
   const scene = new T.Scene(), house = RC.models.buildings.home('bungalow');
@@ -81,9 +82,9 @@ test('a timber home struck open shows its framing until it is repaired', () => {
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-    'models/structural-parts', 'models/fractured-wall', 'models/house-structure', 'models/exposed-room',
+    'models/structural-parts', 'models/fractured-wall', 'models/residential-parts', 'models/house-structure', 'models/exposed-room',
     'models/house-stairs', 'models/interiors', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'building-damage']
-    .forEach(name => vm.runInContext(read(name + '.js'), game));
+    .forEach(name => loadScript(game, __dirname + '/../js/' + name + '.js'));
   const { THREE: T, RC } = game;
   RC.models.brokenPane = { create: () => { const g = new T.Group(); g.userData.hit = g.userData.dispose = () => {}; return g; } };
   RC.buildingRestoration = { touch() {}, update() {} };    /* what is hurt can be repaired */
@@ -97,6 +98,45 @@ test('a timber home struck open shows its framing until it is repaired', () => {
   RC.buildingDamage.rotor(house, new T.Vector3(1, 4, front), new T.Vector3(0, 0, 1), 200000);
   for (let frame = 0; frame < 240; frame++) RC.buildingDamage.update(1 / 60);
   assert.ok(house.getObjectByName('framing'), 'studs in the hole');
+  const loose = () => scene.children.filter(o => o.name === 'member').length;
+  assert.ok(loose() > 0, 'what was struck out lies loose');
   RC.buildingDamage.restore(house);
   assert.ok(!house.getObjectByName('framing'), 'gone with the repair');
+  assert.strictEqual(loose(), 0, 'and so is what broke off');
+});
+
+test('glass never stretches: a pane whose frame splits falls out as shards', () => {
+  const game = { console: { log() {}, warn() {}, error() {} }, performance: { now: () => 0 } };
+  game.window = game.self = game;
+  vm.createContext(game);
+  ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
+    'models/structural-parts', 'models/rubble-support', 'models/fractured-wall', 'models/structural-deformation',
+    'models/house-structure', 'models/exposed-room', 'models/interior-damage', 'models/roof-debris',
+    'rotor-strike', 'building-damage']
+    .forEach(name => loadScript(game, __dirname + '/../js/' + name + '.js'));
+  const { THREE: T, RC } = game;
+  const panes = [];
+  RC.models.brokenPane = { create: pane => {
+    const g = new T.Group();
+    g.position.copy(pane.center);
+    g.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), pane.normal);
+    g.userData.hit = g.userData.dispose = () => {};
+    panes.push(g);
+    return g;
+  } };
+  let shards = 0;
+  RC.impactDebris = { emit: kind => { if (kind === 'glass') shards++; } };
+  const scene = new T.Scene(), house = RC.models.buildings.house(0, 6);
+  scene.add(house);
+  RC.core = { scene };
+  RC.car = { groundHeight: () => 0, state: { pos: new T.Vector3(500, 0, 500) } };
+  const size = house.userData.size;
+  /* two heavy strikes upstairs, side by side */
+  for (const along of [0.2 * size.x, 0.2 * size.x + 1.2]) {
+    RC.buildingDamage.rotor(house, new T.Vector3(along, 4.4, size.z / 2), new T.Vector3(0, 0, 1), 250000);
+    for (let frame = 0; frame < 30; frame++) RC.buildingDamage.update(1 / 60);
+  }
+  for (const pane of panes) assert.strictEqual(pane.scale.toArray().join(), '1,1,1');
+  assert.ok(panes.some(pane => !pane.visible), 'the glass of a split frame is gone');
+  assert.ok(shards > 0, 'and falls as shards');
 });

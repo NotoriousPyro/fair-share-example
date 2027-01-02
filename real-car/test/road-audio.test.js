@@ -106,12 +106,11 @@ test('map() blends surface, speed, wetness and slip into layer gains', () => {
   assert.strictEqual(fastRate.rateWind, 1.5, 'wind rate clamped high');
 });
 
-test('the game loads the road module between the engine bank and audio', () => {
+test('the game loads the road module ahead of audio', () => {
   const page = read('index.html');
-  const bank = page.indexOf('js/sounds/engine-bank.js');
   const road = page.indexOf('js/sounds/road-audio.js');
   const audio = page.indexOf('js/audio.js');
-  assert.ok(bank >= 0 && road > bank && audio > road, 'script order engine-bank < road-audio < audio');
+  assert.ok(road >= 0 && audio > road, 'script order road-audio < audio');
   const src = read('js/audio.js');
   for (const call of ['RC.roadAudio.buffers', 'RC.roadAudio.create', 'RC.roadAudio.map', 'v.road.shift']) {
     assert.ok(src.includes(call), 'audio.js calls ' + call);

@@ -12,6 +12,9 @@
  *    dried.
  *  - Headlight reflections soften on a wet surface: the road material's
  *    roughness drops as wetness rises, widening the highlight.
+ *  - On Ultra (js/ultra-reflections.js) the wet asphalt also carries the
+ *    city around the car as a rough shader reflection, fading as it dries;
+ *    dry asphalt keeps none.
  *
  * init()         find the road materials and record their dry state
  * update(dt)     ease the materials toward the current wetness; advance spray
@@ -129,6 +132,14 @@ RC.wetRoads = (function () {
     }
   }
 
+  /* Takes the city off a road. A wrapper put round the dress since keeps
+     its chunk, so the strength goes to nothing too. */
+  function shed(road) {
+    road.city.value = 0;
+    RC.ultraReflections.undress(road.mat);
+    road.city = null;
+  }
+
   function update(dt) {
     var weather = RC.weather && RC.weather.state;
     if (!weather) return;
@@ -155,6 +166,25 @@ RC.wetRoads = (function () {
       var darken = 1 - effectiveWet * 0.35;
       r.mat.color.copy(r.dryColor).multiplyScalar(darken);
       r.mat.roughness = r.dryRough * (1 - effectiveWet * 0.5);
+    }
+
+    /* Ultra only (js/ultra-reflections.js): the wet asphalt picks up the
+       city around the car, rougher the rougher the surface, and fades as
+       it dries; dry asphalt keeps no reflection at all */
+    var cube = RC.ultraReflections ? RC.ultraReflections.texture() : null;
+    for (var k = 0; k < roadMaterials.length; k++) {
+      var road = roadMaterials[k];
+      var want = effectiveWet > 0.02
+        ? effectiveWet * 0.9 * (1 - road.mat.roughness) : 0;
+      if (cube && want > 0) {
+        road.city = road.city || { value: 0 };
+        /* every frame: a profile switch in the menu undresses the road
+           without this module running, and dressing twice does nothing */
+        RC.ultraReflections.dress(road.mat, road.city);
+        road.city.value = want;
+      } else if (road.city) {
+        shed(road);
+      }
     }
 
     /* advance spray particles and carry them with the shared wind */
@@ -202,6 +232,7 @@ RC.wetRoads = (function () {
       var r = roadMaterials[j];
       r.mat.color.copy(r.dryColor);
       r.mat.roughness = r.dryRough;
+      if (r.city && RC.ultraReflections) shed(r);
     }
   }
 

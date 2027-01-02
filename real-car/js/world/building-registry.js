@@ -1,36 +1,41 @@
-/* Real Car — js/world/building-registry.js: a number for each building that
- * is the same on every machine. It is made of where the building stands, so
- * it does not depend on what a browser has built, or in which order.
+/* Real Car — js/world/building-registry.js: every building once, by a number
+ * that is the same on every machine and by where it stands. The number is
+ * made of the building's place, so it does not depend on what a browser has
+ * built, or in which order. The places are kept in a grid, so that whoever
+ * needs the buildings about a point looks at those only.
  *
- * RC.buildingRegistry = { id(x, z), idOf(obj), find(id), catalogue(), clear() }
+ * RC.buildingRegistry = { id(x, z), idOf(obj), find(id), of(body), near(point,
+ *                         radius), catalogue(), clear() }
  * id         of what stands at x, z
- * idOf       of a building or one of its solids in the scene; -1 if not one
- * find       the solid in the scene, or null
- * catalogue  Map id -> { x, z, half, building, model } out of the layout
- *            data alone, for the dedicated server: half is from its middle
- *            to its corner (m, rounded up), building is one id for all the
- *            walls of one building
- * clear      the town was built anew */
+ * idOf       of a building, or of a solid or level of detail of one; -1 if
+ *            it is none
+ * find       the building's solid in the scene, or null
+ * of, near   an entry { id, body, solids, box }: solids are what cars and
+ *            blasts meet, box its bounds in the world with all that sticks
+ *            out. near gives those whose box is within radius of the point
+ * catalogue  Map id -> { x, z, half, model } out of the layout data alone,
+ *            for the dedicated server: half is from its middle to its corner
+ *            (m, rounded up)
+ * clear      something was built: look again */
 window.RC = window.RC || {};
 RC.buildingRegistry = (function () {
   'use strict';
 
   var CELL = 2, OFF = 5000, SPAN = 10000;   /* 0.5 m, out to 2.5 km */
+  var SQUARE = 32;                          /* m, of the grid */
   /* the placements that building-damage.js can break */
-  var MODELS = /^(buildings\.(house|home|shop|frontage|blueHouse|station|clinic|hospital|airportHangar)|townDealer\.showroom|bank\.create|shops\.cashAndCarry|nature\.(barn|silo))$/;
+  var MODELS = /^(buildings\.(house|home|shop|frontage|blueHouse|station|clinic|hospital|airportHangar|townGarage)|townDealer\.showroom|bank\.create|shops\.cashAndCarry|nature\.(barn|silo))$/;
   var HALF = 13;                            /* of all but these */
   var LARGE = { 'buildings.hospital': 39, 'buildings.station': 18, 'townDealer.showroom': 16,
     'buildings.airportHangar': 15 };
-  /* built by a model of its own, not placed: the airfield's two and the
-     walls of the town garage (test/building-registry.test.js) */
+  /* built by a model of its own, not placed: the airfield's two
+     (test/building-registry.test.js) */
   var FIXED = [
     { model: 'airport-terminal', x: 30, z: 400 },
     { model: 'control-tower', x: 48, z: 418 }
   ];
-  var GARAGE = [[-279, -29.75], [-274.13, -22], [-279, -12.13], [-283.88, -27.25],
-    [-283.88, -22.4], [-283.87, -17.4], [-283.87, -14.9]];
 
-  var made = null, solids = null, bodies = null;
+  var made = null, index = null;
 
   function id(x, z) {
     return (Math.round(x * CELL) + OFF) * SPAN + Math.round(z * CELL) + OFF;
@@ -39,48 +44,84 @@ RC.buildingRegistry = (function () {
   function catalogue() {
     if (made) return made;
     made = new Map();
-    function add(model, x, z, building) {
-      var n = id(x, z);
-      made.set(n, { x: x, z: z, half: LARGE[model] || HALF, building: building || n, model: model });
-    }
-    RC.data.placements.forEach(function (p) { if (MODELS.test(p.model)) add(p.model, p.x, p.z); });
-    FIXED.forEach(function (p) { add(p.model, p.x, p.z); });
-    GARAGE.forEach(function (p) { add('garage-wall', p[0], p[1], id(GARAGE[0][0], GARAGE[0][1])); });
+    function add(p) { made.set(id(p.x, p.z), { x: p.x, z: p.z, half: LARGE[p.model] || HALF, model: p.model }); }
+    RC.data.placements.forEach(function (p) { if (MODELS.test(p.model)) add(p); });
+    FIXED.forEach(add);
     return made;
   }
 
-  function at(obj) {
-    var p = obj.getWorldPosition(new THREE.Vector3());
+  function idAt(body) {
+    var p = body.getWorldPosition(new THREE.Vector3());
     return id(p.x, p.z);
   }
 
-  /* the first solid at each place is the building's own: its levels of
-     detail stand under it at the same spot */
+  /* a solid's box as cars meet it, in the world */
+  function bounds(solid) {
+    var size = solid.userData.size;
+    return new THREE.Box3(new THREE.Vector3(-size.x / 2, 0, -size.z / 2),
+      new THREE.Vector3(size.x / 2, size.height || 5, size.z / 2)).applyMatrix4(solid.matrixWorld);
+  }
+
+  function squares(x0, x1, z0, z1, visit) {
+    for (var i = Math.floor(x0 / SQUARE); i <= Math.floor(x1 / SQUARE); i++) {
+      for (var j = Math.floor(z0 / SQUARE); j <= Math.floor(z1 / SQUARE); j++) visit(i + ',' + j);
+    }
+  }
+
   function scan() {
-    solids = new Map();
-    bodies = new Map();
+    index = { ids: new Map(), bodies: new Map(), grid: new Map() };
     RC.core.scene.updateMatrixWorld();
     RC.core.scene.traverse(function (o) {
-      if (!RC.buildingDamage.covers(o)) return;
-      var n = at(o), body = RC.buildingDamage.bodyOf(o);
-      if (!solids.has(n)) solids.set(n, o);
-      if (!bodies.has(body)) bodies.set(body, n);
+      if (!RC.buildingDamage.covers(o) || !o.userData.size) return;
+      var body = RC.buildingDamage.bodyOf(o), entry = index.bodies.get(body);
+      if (!entry) {
+        /* what is drawn reaches further than the walls: canopies, porches */
+        entry = { id: idAt(body), body: body, solids: [], box: new THREE.Box3().setFromObject(body) };
+        index.bodies.set(body, entry);
+        index.ids.set(entry.id, entry);
+      }
+      entry.solids.push(o);
+      entry.box.union(bounds(o));
+    });
+    index.bodies.forEach(function (entry) {
+      var box = entry.box;
+      squares(box.min.x, box.max.x, box.min.z, box.max.z, function (key) {
+        if (!index.grid.has(key)) index.grid.set(key, []);
+        index.grid.get(key).push(entry);
+      });
     });
   }
 
   function idOf(obj) {
     if (!obj) return -1;
-    if (RC.buildingDamage.covers(obj)) return at(obj);
-    if (!bodies || !bodies.has(obj)) scan();     /* the town garage as a whole */
-    return bodies.has(obj) ? bodies.get(obj) : -1;
+    if (RC.buildingDamage.covers(obj)) return idAt(RC.buildingDamage.bodyOf(obj));
+    var entry = of(obj);                         /* a building of several solids */
+    return entry ? entry.id : -1;
+  }
+
+  function of(body) {
+    if (!index || !index.bodies.has(body)) scan();
+    return index.bodies.get(body) || null;
   }
 
   function find(n) {
-    if (!solids || !solids.has(n)) scan();
-    return solids.get(n) || null;
+    if (!index || !index.ids.has(n)) scan();
+    var entry = index.ids.get(n);
+    return entry ? entry.solids[0] : null;
   }
 
-  function clear() { solids = bodies = null; }
+  function near(point, radius) {
+    if (!index) scan();
+    var found = new Set();
+    squares(point.x - radius, point.x + radius, point.z - radius, point.z + radius, function (key) {
+      (index.grid.get(key) || []).forEach(function (entry) {
+        if (entry.box.distanceToPoint(point) <= radius) found.add(entry);
+      });
+    });
+    return Array.from(found);
+  }
 
-  return { id: id, idOf: idOf, find: find, catalogue: catalogue, clear: clear };
+  function clear() { index = null; }
+
+  return { id: id, idOf: idOf, find: find, of: of, near: near, catalogue: catalogue, clear: clear };
 })();

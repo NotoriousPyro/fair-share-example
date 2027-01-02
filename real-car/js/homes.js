@@ -560,7 +560,26 @@ RC.homes = (function () {
     var dx = Math.abs(eye.x) - x, dz = Math.abs(eye.z) - z;
     home.upper.forEach(function (floor) {
       if (!floor || !floor.visible) return;
-      var data = floor.userData, sill = data.windows[0][4] - 0.1;
+      var data = floor.userData, windows = data.windows;
+      /* No window data was generated for this floor — still streaming, or a
+         builder that never made any: leave it as it is and go on to the
+         other storeys. */
+      if (!windows || !floor.fittings) return;
+      if (!windows.length) {
+        /* Generated with no windows: a solid wall. From the street only
+           what stands in the wall plane itself shows; everything inside
+           waits until the viewer is inside, so no view opens through the
+           solid wall. */
+        var inside = home === active || (dx <= 0 && dz <= 0);
+        floor.fittings.forEach(function (entry) {
+          var b = entry.box;
+          entry.item.visible = inside ||
+            b.max.x >= x - 0.015 || b.min.x <= -x + 0.015 ||
+            b.max.z >= z - 0.015 || b.min.z <= -z + 0.015;
+        });
+        return;
+      }
+      var sill = windows[0][4] - 0.1;
       var below = data.floorY + sill - eye.y;
       var clear = home === active || below <= 0 || (dx <= 0 && dz <= 0);
       floor.fittings.forEach(function (entry) {
