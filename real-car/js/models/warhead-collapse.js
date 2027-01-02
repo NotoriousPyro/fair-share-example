@@ -10,9 +10,18 @@
  * building-damage.js has them.
  *
  * RC.models.warheadCollapse = {
- *   sink(f, dt, rooms, mayCut)  another dt seconds down; rooms, the groups
+ *   sink(f, dt, rooms, mayCut, until)  another dt seconds down; rooms, the groups
  *                 of furnished rooms standing in it, come down with it. Unless
- *                 mayCut is false it may cut the shell up now, and says if it did
+ *                 mayCut is false it may cut the shell up now, within the
+ *                 frame's time (until, ms; a few ms by default, less on a weak
+ *                 machine), and says if it did. Cutting stops between meshes
+ *                 when the time is up and goes on next call; what is not cut
+ *                 yet stays standing. Cut sections are kept per source
+ *                 geometry, so a fall — or a room arriving mid-fall — only
+ *                 places them. A fall that changes nothing only poses.
+ *   prepare(body, storey)  queue the building's sections to be cut ahead of
+ *                 impacts, in bounded chunks
+ *   work(until)   cut the queued sections while the frame's time lasts
  *   stand(f)      the building as it was, to be worked on
  *   end(f)        stand, and forget it; true if that is too late for a fall
  *   lay(g, x, z, floor)  a cut piece that comes too late to fall, flat on
@@ -89,14 +98,24 @@ RC.models.warheadCollapse = (function () {
   }
 
   /* The part of one material of a mesh that lies in each storey: what is
-     inside, then each wall. */
-  function divide(mesh, toBody, range, edges, half) {
+     inside, then each wall. Resumable: `state` carries the triangle cursor
+     and the parts being filled, and the loop stops when the frame's time is
+     up (checked every 64th triangle), returning null until a later call
+     finishes it — so even one huge mesh never stalls a frame. */
+  function divide(mesh, toBody, range, edges, half, state, until) {
     var index = mesh.geometry.index;
-    var parts = edges.slice(1).map(function () { return [[], [], [], [], []]; });
+    if (state.i === undefined) state.i = range.start;
+    if (!state.parts) state.parts = edges.slice(1).map(function () { return [[], [], [], [], []]; });
+    var parts = state.parts;
     var clip = RC.models.fracturedWall.clip;
     var end = Math.min(range.start + range.count,
       index ? index.count : mesh.geometry.attributes.position.count);
-    for (var i = range.start; i < end; i += 3) {
+    var entered = state.i;
+    for (; state.i < end; state.i += 3) {
+      /* always at least one chunk of progress per call, so a starved clock
+         cannot stall the fall forever; then stop when the time is up */
+      if (until && state.i > entered && !(state.i & 63) && performance.now() >= until) return null;
+      var i = state.i;
       var tri = [0, 1, 2].map(function (k) {
         return corner(mesh, toBody, index ? index.getX(i + k) : i + k);
       });
@@ -120,14 +139,53 @@ RC.models.warheadCollapse = (function () {
     return body.children.concat(rooms).filter(function (o) { return o.visible; });
   }
 
-  /* What is drawn of the shell now, as sections one above the other. */
-  function split(f, rooms) {
-    var body = f.body, roots = showing(body, rooms), meshes = [], box = new THREE.Box3();
+  /* The cut sections of a source geometry, kept per the frame it was cut
+     in: the same model falls the same way in every instance and every
+     time, so a fall only places the sections instead of clipping the
+     triangles again. Keyed weakly by the source geometry, so when a model
+     is unloaded its sections are released with it; materials are the
+     source mesh's own, retained. */
+  var cutCache = new WeakMap();
+
+  function signature(toBody, range, edges, half) {
+    return toBody.elements.join(',') + '|' + range.start + ',' + range.count + ',' +
+      (range.materialIndex || 0) + '|' + edges.join(',') + '|' + half.x + ',' + half.z;
+  }
+
+  /* the parts of one material range of one mesh, as built geometries per
+     storey and wall — divided once and kept, then only placed. Returns null
+     while the division is still incomplete (state carries the progress). */
+  function partsOf(mesh, toBody, range, edges, half, state, until) {
+    var geo = mesh.geometry, bySig = cutCache.get(geo);
+    var sig = signature(toBody, range, edges, half);
+    var entry = bySig && bySig.get(sig);
+    if (entry) return entry;
+    var divided = divide(mesh, toBody, range, edges, half, state || {}, until);
+    if (!divided) return null;
+    entry = { materialIndex: range.materialIndex || 0,
+      parts: divided.map(function (storey) {
+        return storey.map(function (corners) {
+          return corners.length ? geometry(geo, corners) : null;
+        });
+      }) };
+    if (!bySig) cutCache.set(geo, bySig = new Map());
+    bySig.set(sig, entry);
+    return entry;
+  }
+
+  /* What is drawn of the shell now, as sections one above the other. The
+     cutting stops when the frame's time is up (between meshes) and goes on
+     from where it stopped on the next call, so no frame stalls on a big
+     shell; what is not cut yet stays standing where it is. */
+  function split(f, rooms, until) {
+    var body = f.body,
+      roots = showing(body, rooms).filter(function (o) { return !o.userData.heapRoot; }),
+      meshes = [], box = new THREE.Box3();
     if (!body.isObject3D) return null;
     body.updateMatrixWorld(true);
     var inverse = new THREE.Matrix4().copy(body.matrixWorld).invert();
     function add(o) {
-      if (!o.isMesh || o.isInstancedMesh || o.name === 'window-glass') return;
+      if (!o.isMesh || o.isInstancedMesh || o.name === 'window-glass' || o.userData.heapPart) return;
       var position = o.geometry.attributes.position;
       if (!position || !position.count) return;
       var toBody = new THREE.Matrix4().multiplyMatrices(inverse, o.matrixWorld);
@@ -145,13 +203,14 @@ RC.models.warheadCollapse = (function () {
     var size = body.userData.size;
     var half = size ? { x: size.x / 2, z: size.z / 2 } :
       { x: (box.max.x - box.min.x) / 2, z: (box.max.z - box.min.z) / 2 };
-    var heap = new THREE.Group();
+    var group = new THREE.Group();
+    group.userData.heapRoot = true;   /* never part of the shell itself */
     /* Each part has a group of its own to move, which turns about `pivot`:
        the middle of a storey's floor, or the foot of one of its walls. */
     function hinge(pivot) {
       var g = new THREE.Group();
       g.position.copy(pivot);
-      heap.add(g);
+      group.add(g);
       return { group: g, pivot: pivot };
     }
     var sections = edges.slice(1).map(function (top, n) {
@@ -165,25 +224,58 @@ RC.models.warheadCollapse = (function () {
         })
       };
     });
-    meshes.forEach(function (m) {
-      var geo = m.mesh.geometry, materials = [].concat(m.mesh.material);
-      var ranges = Array.isArray(m.mesh.material) ? geo.groups : [{ start: 0, count: Infinity, materialIndex: 0 }];
-      ranges.forEach(function (range) {
-        divide(m.mesh, m.toBody, range, edges, half).forEach(function (storey, n) {
-          [sections[n].inside].concat(sections[n].walls).forEach(function (to, i) {
-            if (!storey[i].length) return;
-            var part = new THREE.Mesh(geometry(geo, storey[i]), materials[range.materialIndex]);
-            part.castShadow = m.mesh.castShadow;
-            part.receiveShadow = m.mesh.receiveShadow;
+    var items = meshes.map(function (m) {
+      var ranges = Array.isArray(m.mesh.material) ? m.mesh.geometry.groups :
+        [{ start: 0, count: Infinity, materialIndex: 0 }];
+      return { mesh: m.mesh, toBody: m.toBody, ranges: ranges,
+        materials: [].concat(m.mesh.material) };
+    });
+    var heap = { group: group, floor: floor, half: half, sections: sections, roots: roots,
+      edges: edges, items: items, at: 0,
+      todo: meshes.map(function (m) { return m.mesh; }) };
+    return continueSplit(heap, until);
+  }
+
+  /* places the sections of the meshes not yet cut, as far as the frame's
+     time allows; the geometries come from the cache when it has them, and a
+     division still under way resumes from its triangle cursor */
+  function continueSplit(heap, until) {
+    var items = heap.items, entered = heap.at;
+    while (heap.at < items.length) {
+      /* always at least one mesh of progress per call, then stop when the
+         frame's time is up */
+      if (until && heap.at > entered && performance.now() >= until) return heap;
+      var item = items[heap.at];
+      item.states = item.states || [];
+      item.placed = item.placed || {};
+      var done = true;
+      for (var ri = 0; ri < item.ranges.length; ri++) {
+        if (item.placed[ri]) continue;
+        var entry = partsOf(item.mesh, item.toBody, item.ranges[ri], heap.edges, heap.half,
+          item.states[ri] || (item.states[ri] = {}), until);
+        if (!entry) { done = false; break; }
+        entry.parts.forEach(function (storey, n) {
+          [heap.sections[n].inside].concat(heap.sections[n].walls).forEach(function (to, k) {
+            var geo = storey[k];
+            if (!geo) return;
+            var part = new THREE.Mesh(geo, item.materials[entry.materialIndex] || item.materials[0]);
+            part.castShadow = item.mesh.castShadow;
+            part.receiveShadow = item.mesh.receiveShadow;
+            part.userData.heapPart = true;
             /* in its group's own frame */
             part.matrixAutoUpdate = false;
-            part.matrix.makeTranslation(-to.pivot.x, -to.pivot.y, -to.pivot.z).multiply(m.toBody);
+            part.matrix.makeTranslation(-to.pivot.x, -to.pivot.y, -to.pivot.z).multiply(item.toBody);
             to.group.add(part);
           });
         });
-      });
-    });
-    return { group: heap, floor: floor, half: half, sections: sections, roots: roots };
+        item.placed[ri] = true;
+      }
+      if (!done) return heap;
+      heap.at++;
+      heap.todo.splice(heap.todo.indexOf(item.mesh), 1);
+    }
+    heap.items = null;
+    return heap;
   }
 
   /* A wall of the ground storey turns until it lies flat, one higher up until
@@ -220,17 +312,23 @@ RC.models.warheadCollapse = (function () {
 
   /* Puts the sections where the building was. Its own parts are only taken
      off the camera's layers, so that whatever is cut from them meanwhile stays
-     cut; their visibility is the game's, which sets it as it draws. */
+     cut; their visibility is the game's, which sets it as it draws. What is
+     not cut yet stays drawn, standing where it is. */
   function show(f, s, rooms) {
-    s.hidden = [];
+    var todo = s.heap.todo, hidden = s.hidden || (s.hidden = []);
+    var seen = new Set(hidden.map(function (h) { return h.mesh; }));
     f.body.children.concat(rooms).forEach(function (root) {
+      if (root === s.heap.group || root.userData.heapRoot) return;
       root.traverse(function (o) {
-        if (!o.isMesh) return;
-        s.hidden.push({ mesh: o, mask: o.layers.mask });
+        if (!o.isMesh || o.userData.heapPart || seen.has(o) || todo.indexOf(o) >= 0) return;
+        seen.add(o);
+        hidden.push({ mesh: o, mask: o.layers.mask });
         o.layers.mask = 0;
       });
     });
     f.body.add(s.heap.group);
+    s.shown = s.heap;
+    s.shownAt = s.heap.at;
   }
 
   function stand(f) {
@@ -241,37 +339,106 @@ RC.models.warheadCollapse = (function () {
     s.hidden = null;
   }
 
-  function discard(heap) {
-    if (heap) heap.group.traverse(function (o) { if (o.isMesh) o.geometry.dispose(); });
-  }
-
-  function sink(f, dt, rooms, mayCut) {
-    var s = f.sinking || (f.sinking = { t: 0, heap: null, hidden: null });
+  function sink(f, dt, rooms, mayCut, until) {
+    var s = f.sinking || (f.sinking = { t: 0, heap: null, hidden: null, shown: null, shownAt: -1 });
     rooms = rooms || [];
     s.t = Math.min(FALL, s.t + dt);
-    stand(f);
-    /* rooms made since it was cut up fall with the rest */
-    var cut = mayCut !== false &&
-      (!s.heap || showing(f.body, rooms).some(function (o) { return !s.heap.roots.includes(o); }));
-    if (cut) {
-      discard(s.heap);
-      s.heap = split(f, rooms);
+    if (!until) until = performance.now() + (RC.core && RC.core.weak ? 3 : 6);
+    /* the heap group itself is not part of the shell */
+    var roots = showing(f.body, rooms).filter(function (o) { return !o.userData.heapRoot; });
+    var changed = !s.heap || roots.length !== s.heap.roots.length ||
+      roots.some(function (o) { return !s.heap.roots.includes(o); });
+    var worked = false;
+    if (mayCut !== false) {
+      if (changed) {
+        if (s.hidden) stand(f);
+        s.heap = split(f, rooms, until);
+        s.shown = null;
+        worked = true;
+      } else if (s.heap && s.heap.items) {
+        continueSplit(s.heap, until);
+        worked = true;
+      }
     }
     if (s.heap) {
-      show(f, s, rooms);
+      /* only the swap changes things; a fall that goes on just poses */
+      if (!s.hidden || s.shown !== s.heap || s.shownAt !== s.heap.at) show(f, s, rooms);
       pose(s.heap, s.t / FALL);
       s.heap.group.updateMatrixWorld(true);
     }
-    return cut;
+    return worked;
   }
 
   function end(f) {
     var s = f.sinking;
     if (!s) return false;
     stand(f);
-    discard(s.heap);
+    /* the cut geometries stay in the cache for the next fall of this model */
     f.sinking = null;
     return s.t > LATE;
+  }
+
+  /* Sections prepared ahead of impacts, in bounded chunks: buildings are
+     queued as they are considered and the worker divides them a slice at a
+     time, so the cost leaves the fall without landing on startup or
+     approach as one stall. `storey` is the building's own, so the prepared
+     sections are the ones a fall would cut. */
+  var queue = [], queued = new WeakMap();
+
+  function prepare(body, storey) {
+    if (!body || !body.isObject3D) return;
+    body.updateMatrixWorld(true);
+    var inverse = new THREE.Matrix4().copy(body.matrixWorld).invert();
+    var box = new THREE.Box3(), meshes = [];
+    body.traverseVisible(function (o) {
+      if (!o.isMesh || o.isInstancedMesh || o.name === 'window-glass' || o.userData.heapPart) return;
+      var position = o.geometry.attributes.position;
+      if (!position || !position.count) return;
+      var toBody = new THREE.Matrix4().multiplyMatrices(inverse, o.matrixWorld);
+      o.geometry.computeBoundingBox();
+      box.union(o.geometry.boundingBox.clone().applyMatrix4(toBody));
+      meshes.push({ mesh: o, toBody: toBody });
+    });
+    if (!meshes.length || box.isEmpty()) return;
+    var floor = box.min.y, height = box.max.y - floor;
+    var count = Math.max(2, Math.min(MOST, Math.round(height / (storey || STOREY))));
+    var edges = [];
+    for (var i = 0; i <= count; i++) edges.push(floor + height * i / count);
+    var size = body.userData.size;
+    var half = size ? { x: size.x / 2, z: size.z / 2 } :
+      { x: (box.max.x - box.min.x) / 2, z: (box.max.z - box.min.z) / 2 };
+    meshes.forEach(function (m) {
+      var ranges = Array.isArray(m.mesh.material) ? m.mesh.geometry.groups :
+        [{ start: 0, count: Infinity, materialIndex: 0 }];
+      ranges.forEach(function (range) {
+        var sig = signature(m.toBody, range, edges, half);
+        var bySig = cutCache.get(m.mesh.geometry);
+        if (bySig && bySig.has(sig)) return;
+        var set = queued.get(m.mesh.geometry);
+        if (set && set.has(sig)) return;
+        if (!set) queued.set(m.mesh.geometry, set = new Set());
+        set.add(sig);
+        queue.push({ mesh: m.mesh, toBody: m.toBody, range: range,
+          edges: edges, half: half, sig: sig });
+      });
+    });
+  }
+
+  /* divides the queued meshes while the frame's time lasts; a division still
+     under way resumes from its triangle cursor on the next call, and every
+     call makes at least one chunk of progress */
+  function work(until) {
+    var first = true;
+    while (queue.length && (first || performance.now() < until)) {
+      first = false;
+      var item = queue[0];
+      var entry = partsOf(item.mesh, item.toBody, item.range, item.edges, item.half,
+        item.state || (item.state = {}), until);
+      if (!entry) return;
+      queue.shift();
+      var set = queued.get(item.mesh.geometry);
+      if (set) set.delete(item.sig);
+    }
   }
 
   function poses(f) {
@@ -310,5 +477,6 @@ RC.models.warheadCollapse = (function () {
     g.updateMatrixWorld(true);
   }
 
-  return { sink: sink, stand: stand, end: end, lay: lay, poses: poses };
+  return { sink: sink, stand: stand, end: end, lay: lay, poses: poses,
+    prepare: prepare, work: work };
 })();
