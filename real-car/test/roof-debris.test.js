@@ -57,9 +57,10 @@ test('items cut out in one cell but not touching do not fall as one', () => {
   assert.strictEqual(run([{ mesh: { matrixWorld: new THREE.Matrix4() }, geo: both }]).length, 2);
 });
 
-test('touching parts stay together and scraps at one height share a body', () => {
+test('touching parts stay together and neighbouring scraps share a body', () => {
   const mesh = { matrixWorld: new THREE.Matrix4() };
   const part = (size, x) => ({ mesh, geo: box(size, 0.1, 0.1).translate(x, 1, 0) });
   assert.strictEqual(run([part(1, 0), part(1, 0.9)]).length, 1);
-  assert.strictEqual(run([part(0.2, 0), part(0.2, 3), part(0.2, 6)]).length, 1);
+  assert.strictEqual(run([part(0.2, 0.2), part(0.2, 0.6), part(0.2, 1)]).length, 1);
+  assert.strictEqual(run([part(0.2, 0.2), part(0.2, 6)]).length, 2, 'not across the house');
 });

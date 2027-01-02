@@ -194,8 +194,8 @@ RC.roofDebris = (function () {
   var SHARED = 0.5;             /* m of height within which they do */
 
   /* a pile as the lumps of it that hang together (what one did not touch
-     would hang in the air once the other lies), the small ones at one height
-     as one, so that scraps cost no body each */
+     would hang in the air once the other lies), small neighbours at one height
+     as one, so that scraps cost no body each; ones far apart would hang too */
   function lumps(pile, to) {
     var found = [];
     pile.forEach(function (part) {
@@ -217,9 +217,10 @@ RC.roofDebris = (function () {
     found.forEach(function (lump) {
       lump.box.getSize(size);
       if (Math.max(size.x, size.y, size.z) >= COSMETIC) return out.push(lump.parts);
-      var level = Math.floor(lump.box.min.y / SHARED);
-      if (!small.has(level)) small.set(level, []);
-      small.get(level).push.apply(small.get(level), lump.parts);
+      var at = lump.box.min;
+      var near = [Math.floor(at.x / PANEL), Math.floor(at.y / SHARED), Math.floor(at.z / PANEL)].join();
+      if (!small.has(near)) small.set(near, []);
+      small.get(near).push.apply(small.get(near), lump.parts);
     });
     return out.concat(Array.from(small.values()));
   }
