@@ -14,7 +14,7 @@ function load(extra) {
   const game = Object.assign({ console, Math }, extra);
   game.window = game;
   vm.createContext(game);
-  ['engine-cycle', 'engine-families', 'engine-buffer', 'engine-acoustics']
+  ['engine-pipes', 'engine-resonance', 'engine-cycle', 'engine-families', 'engine-buffer', 'engine-acoustics']
     .forEach(n => vm.runInContext(read('js/sounds/' + n + '.js'), game));
   return game;
 }

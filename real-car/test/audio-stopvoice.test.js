@@ -73,7 +73,7 @@ function loadAudio(opts) {
       create: () => { throw new Error('create must not run while loading'); } };
   }
   vm.createContext(context);
-  ['engine-state', 'engine-cycle', 'engine-buffer', 'engine-acoustics']
+  ['engine-state', 'engine-pipes', 'engine-resonance', 'engine-cycle', 'engine-buffer', 'engine-acoustics']
     .forEach(n => vm.runInContext(read('js/sounds/' + n + '.js'), context));
   vm.runInContext(read('js/audio.js'), context);
   return { RC: context.RC, ac, timers, setAppState: s => { appState = s; } };
