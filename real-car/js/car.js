@@ -3928,6 +3928,7 @@ RC.car = (function () {
     addDynamicStatic: addDynamicStatic,
     removeDynamicStatic: removeDynamicStatic,
     groundHeight: groundHeight,
+    surfaceAt: surfaceAt,
     state: state,
     mesh: null,
     maxSpeed: DEFAULTS.maxSpeed

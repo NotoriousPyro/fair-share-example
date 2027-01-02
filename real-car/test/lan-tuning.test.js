@@ -2,7 +2,7 @@
 const assert = require('assert');
 global.window = global;
 window.RC = {
-  car: { mesh: { userData: {} }, state: { rpm: 3200.4, gear: 2, throttle: true } },
+  car: { mesh: { userData: {} }, surfaceAt: p => p.x > 10 ? 'grass' : 'asphalt', state: { rpm: 3200.4, gear: 2, throttle: true } },
   tuningParts: { current: () => 'own' },
   tuningChassis: { forCar: () => ({ front: -0.05, rear: -0.04 }) },
   tuningEngine: { state: { boost: 0.6, rotor: 0.9, parts: {
@@ -17,7 +17,9 @@ assert.deepStrictEqual(sent.slice(0, 2), [-50, -40]);
 assert(!tuning.valid([-500].concat(sent.slice(1))), 'no car sits that low');
 assert.deepStrictEqual(tuning.fields(RC.car.mesh, false), [-50, -40, 0, 0, 0, 0, 0, 0], 'parked: looks only');
 
-const car = { row: [5, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0].concat(sent), speed: 12 };
+const verge = { position: { x: 10, z: 0 }, rotation: { y: 0 }, userData: {
+  wheels: [-1, 1].map(x => ({ position: { x, z: 1 } })) } };
+const car = { row: [5, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0].concat(sent), speed: 12, mesh: verge };
 let heard = tuning.heard(car);
 assert.deepStrictEqual(heard.engine.parts, {
   exhaust: 'exhaust-race', intake: 'intake-sports', turbo: 'turbo-conversion', stage: 'turbo-stage-2' });
@@ -27,6 +29,18 @@ car.row[13 + 5] = 3 * 2;                           /* changes up and lifts off *
 heard = tuning.heard(car);
 assert.deepStrictEqual([heard.engine.shift, heard.engine.shifts, heard.engine.releases], ['up', 1, 1]);
 assert.strictEqual(tuning.heard({ row: car.row.slice(0, 13) }), null);
+assert.deepStrictEqual([heard.surface, heard.grassFraction], ['asphalt', 0.5], 'two wheels on the grass');
+
+/* an older friend sends no rotor speed: heard all the same, and the next
+   full row neither loses the car nor lets pressure go that was not there */
+assert(tuning.valid(sent.slice(0, 7)) && !tuning.valid(sent.slice(0, 6)));
+const older = { row: car.row.slice(0, 20), speed: 12, mesh: verge };
+older.row[13 + 5] = 3 * 2 + 1;
+heard = tuning.heard(older);
+assert.strictEqual(heard.engine.rotor, 0.6, 'taken from the pressure');
+older.row = older.row.concat(90);
+heard = tuning.heard(older);
+assert.deepStrictEqual([heard.engine.rotor, heard.engine.releases, heard.engine.shifts], [0.9, 0, 0]);
 
 /* the friend's copy: body lowered beside its wheels, a flame per new burst */
 const node = (name) => ({ name, children: [], position: { x: 0, y: 0, z: 0 }, rotation: { x: 0 },
