@@ -870,8 +870,9 @@ RC.garage = (function () {
   function refreshView(id) {
     var session = RC.workshop, system = session.state().system;
     var wanted = wantedStars() > 0, painting = !!(RC.garagePaint && RC.garagePaint.trying());
+    /* a tuning tab stands open only while there is a car of his to tune */
     if (system === 'paint' && !painting || wanted && system !== 'paint' && system !== 'service' ||
-        tuned(system) && RC.tuningParts.current() !== (RC.tuningMenu.isOpen ? id : null)) {
+        tuned(system) && !!id !== RC.tuningMenu.isOpen) {
       show('service');
       return;
     }
