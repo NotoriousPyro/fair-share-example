@@ -328,6 +328,7 @@ RC.workshopHood = (function () {
   }
 
   function fit(parts, slot) {
+    now.charged = !!(parts && parts.intercooler);
     if (now.bay) remove(now.bay);
     now.bay = RC.models.workshopEngine.build(now.space, parts, slot);
     now.key = key(parts, slot);
@@ -337,8 +338,13 @@ RC.workshopHood = (function () {
 
   /* the slot's largest part, built once a visit only to be measured */
   function largest(slot) {
-    if (now.largest[slot] === undefined) {
-      var bay = RC.models.workshopEngine.build(now.space, RC.models.workshopUpgrades.largest, slot);
+    /* the oil cooler stands aside only where a charge cooler is fitted */
+    var alone = slot === 'oilcooler' && !now.charged;
+    var id = alone ? slot + ' alone' : slot;
+    if (now.largest[id] === undefined) {
+      var parts = RC.models.workshopUpgrades.largest;
+      if (alone) { parts = Object.assign({}, parts); delete parts.intercooler; }
+      var bay = RC.models.workshopEngine.build(now.space, parts, slot);
       var part = bay.userData.selection[slot] || null;
       /* the coolers in the nose show the side that faces out of the bay —
          forward, or the side an offset mount stands on — not their top tank.
@@ -352,10 +358,10 @@ RC.workshopHood = (function () {
           else if (dx) part.face.set(dx < 0 ? -1 : 1, 0, 0);
         }
       }
-      now.largest[slot] = part;
+      now.largest[id] = part;
       bay.traverse(function (o) { if (o.geometry) o.geometry.dispose(); });
     }
-    return now.largest[slot];
+    return now.largest[id];
   }
 
   /* a window in the skin ahead of a part whose visible side faces out */
@@ -363,7 +369,7 @@ RC.workshopHood = (function () {
     var part = slot && largest(slot);
     var behind = part && Math.max(Math.abs(part.face.x), Math.abs(part.face.z)) >
       Math.abs(part.face.y) ? slot : null;
-    if (behind === (now.window && now.window.slot || null)) return;
+    if ((behind ? part : null) === (now.window && now.window.part || null)) return;
     cover();
     if (!behind) return;
     var box = part.box, model = now.model;
@@ -374,7 +380,7 @@ RC.workshopHood = (function () {
       return new THREE.Plane(new THREE.Vector3(p[0], p[1], p[2]), p[3]).applyMatrix4(model.matrixWorld);
     });
     var renderer = RC.core && RC.core.renderer, bay = now.bay;
-    now.window = { slot: behind, clipping: renderer && renderer.localClippingEnabled,
+    now.window = { part: part, clipping: renderer && renderer.localClippingEnabled,
       restore: RC.models.cutaway.open(now.car, function (o) {
         for (var p = o; p; p = p.parent) if (p === bay) return false;
         return true;

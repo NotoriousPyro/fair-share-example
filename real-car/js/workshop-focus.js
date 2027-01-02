@@ -67,11 +67,23 @@ RC.workshopFocus = (function () {
      it stays under the slope of the raised bonnet */
   var ABOVE = { az: 30, el: 40 }, AHEAD = { az: 25, el: 8 };
   var BESIDE = 0.04;       /* m round the part, for what it is mounted among */
+  /* from in front a part smaller than this keeps as much in view each way, m: closer,
+     and the camera is in the bumper with nothing to place it by */
+  var SEEN = 0.55;
 
   function part(points, face) {
     var from = face[2] > Math.abs(face[0]) ? ABOVE : AHEAD;
     /* from in front it is looked at past where the nose skin was */
-    return view(around(points, BESIDE), from.az, from.el, 40, from === AHEAD);
+    var box = around(points, BESIDE);
+    var small = box.max.every(function (high, k) { return high - box.min[k] < SEEN; });
+    if (from === AHEAD && small) {
+      box.min.forEach(function (low, k) {
+        var short = Math.max(0, SEEN - (box.max[k] - low)) / 2;
+        box.min[k] -= short;
+        box.max[k] += short;
+      });
+    }
+    return view(box, from.az, from.el, 40, from === AHEAD);
   }
 
   function of(mesh, state, frame) {

@@ -108,3 +108,15 @@ test('the bay walls stay inside a nose that is rounded off', () => {
     if (walls.getZ(i) < -1.9 && walls.getY(i) > floor + 0.1) assert.ok(Math.abs(walls.getX(i)) < 0.46, 'out at ' + walls.getX(i));
   }
 });
+
+test('a small cooler is not looked at from inside the bumper', () => {
+  const { RC } = game();
+  const window = { RC };
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/workshop-focus.js'), 'utf8'), vm.createContext(Object.assign(window, { window })));
+  const small = [{ f: 2, s: 0, u: 0.3 }, { f: 2.05, s: 0.1, u: 0.36 }].map(p => [p.f, p.s, p.u]);
+  const seen = RC.workshopFocus.part(small, [1, 0, 0]);
+  for (let k = 0; k < 3; k++) assert.ok(seen.max[k] - seen.min[k] >= 0.55 - 1e-9, 'axis ' + k);
+  /* a wide one already fills the view and is framed as it is */
+  const wide = RC.workshopFocus.part([[2, -0.45, 0.3], [2.05, 0.45, 0.6]], [1, 0, 0]);
+  assert.ok(wide.max[0] - wide.min[0] < 0.2, 'no padding in front of a radiator');
+});
