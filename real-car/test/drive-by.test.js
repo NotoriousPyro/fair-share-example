@@ -15,7 +15,7 @@ function game() {
     app: { getState: () => app }, core: { scene: new THREE.Scene(), renderer: { domElement: canvas } },
     player: { state, body: { rig: {} } }, car: { state: { heading: 0 }, exposedCabin: () => car, mesh: car },
     camera: { camera, freeShare: () => free, update() { camera.position.set(0, 3, 6); camera.lookAt(0, 1, 0); } },
-    weapons: { state: { equipped: true, dropped: false }, canAct: () => true, carried: () => owned },
+    weapons: { state: { equipped: true, dropped: false }, canAct: () => true, carried: () => owned, flashTexture: () => null },
     models: { driveByArm: { points: () => ({ window: new THREE.Vector3(-0.8, 1.2, 0) }) },
       pistol: () => gun(), extraWeapons: { make: () => gun() } }
   };
@@ -76,6 +76,29 @@ test('Q takes only a gun he owns; a menu, getting out or a motorbike end the aim
     g.frames(1);
     assert.ok(!g.RC.driveBy.active);
   }
+});
+
+test('a round kicks the gun and the hand up, then they settle; no round, no kick', () => {
+  const g = game();
+  g.fire('pointerdown', { button: 2, buttons: 2 });
+  g.frames(10);
+  const gun = g.RC.driveBy.gun(), hand = g.RC.driveBy.hand().clone();
+  const up = () => gun.getWorldDirection(new THREE.Vector3()).negate().y;
+  const level = up();
+  assert.strictEqual(g.RC.driveBy.recoil, 0);
+  g.RC.driveBy.kick();
+  assert.ok(up() > level + 0.2, 'up at once');
+  assert.ok(g.RC.driveBy.hand().distanceTo(hand) > 0.04, 'the hand is thrown back with it');
+  /* one very slow frame must still show it */
+  g.RC.camera.update(0.5, {});
+  assert.ok(g.RC.driveBy.recoil > 0.2);
+  g.frames(20);
+  assert.ok(g.RC.driveBy.recoil < 0.001 && Math.abs(up() - level) < 0.01);
+  g.RC.driveBy.kick();
+  g.fire('pointerup', { button: 2, buttons: 0 });
+  g.frames(10);
+  g.RC.driveBy.kick();
+  assert.strictEqual(g.RC.driveBy.shot(), null);
 });
 
 test('a wall beside him brings the view in over the roof, looking the same way', () => {
