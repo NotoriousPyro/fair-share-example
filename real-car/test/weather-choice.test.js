@@ -66,3 +66,14 @@ test('friends and late joiners see the host\'s choice; a guest cannot pick', () 
   guest.heard.end();
   assert.strictEqual(guest.RC.weatherChoice.mode(), 'auto');
 });
+
+test('a friend whose clock is a moment behind still sees it come on', () => {
+  const host = load('host'), guest = load('guest');
+  host.RC.weather.update(50);
+  guest.RC.weather.update(49.5);
+  host.RC.weatherChoice.set('storm');
+  guest.heard.weather(host.sent.at(-1), 1);
+  assert.strictEqual(guest.RC.weather.state.name, 'transition');
+  assert.strictEqual(guest.RC.weather.update(54).name, 'transition');
+  assert.strictEqual(guest.RC.weather.update(60).name, 'storm');
+});

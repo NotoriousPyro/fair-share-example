@@ -30,6 +30,7 @@ RC.weather = (function () {
   var MODES = ['auto', 'clear', 'rain', 'storm', 'fog', 'snow'];
   var CHANGE = 8;          /* s of play for a chosen weather to come on */
   var HARD = 0.85;         /* how hard a chosen weather comes down */
+  var SKEW = 10;           /* s a friend's clock may lag behind the host's */
   var chosen = null;       /* { mode, at, from: { kind and the numbers } } */
   var state = {};
 
@@ -208,7 +209,7 @@ RC.weather = (function () {
   function update(t) {
     clock = t;
     /* a new round starts the clock again: what was chosen is already there */
-    if (chosen && t < chosen.at) chosen.at = t - CHANGE;
+    if (chosen && t < chosen.at - SKEW) chosen.at = t - CHANGE;
     return Object.assign(state, stateAt(t));
   }
 
