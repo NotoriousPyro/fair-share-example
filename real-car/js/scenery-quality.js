@@ -20,6 +20,10 @@ RC.sceneryQuality = (function () {
   var range = null, items = [], hidden = [], changed = [];
   var ULTRA_REACH = 2;  /* how much farther Ultra keeps the fine levels */
   var reach = 1;
+  /* a mesh with less than this radius on the screen, in half screen heights,
+     is about two pixels across at 720 lines */
+  var SPECK = 0.0028;
+  var ball;               /* made at the first look: this file loads without THREE */
   var MARGIN = 12;     /* m either side of a limit, so nothing flickers there */
 
   /* Where trees gain and lose their detail (js/world/streaming.js): on full
@@ -107,9 +111,33 @@ RC.sceneryQuality = (function () {
     });
   }
 
+  /* Parts too small to be seen from here, such as what is inside a car across
+     town, still cost a draw each. A lit lamp shows however small it is. */
+  function specks(camera) {
+    if (reach > 1 || !camera.isPerspectiveCamera || !RC.core || !RC.core.scene) return;
+    var scale = camera.projectionMatrix.elements[5];
+    ball = ball || new THREE.Sphere();
+    RC.core.scene.traverseVisible(function (o) {
+      if (!o.isMesh || o.isInstancedMesh || o.children.length || !o.frustumCulled || lit(o.material)) return;
+      if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+      ball.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
+      if (ball.radius * scale < SPECK * ball.center.distanceTo(camera.position)) {
+        o.visible = false;
+        hidden.push(o);
+      }
+    });
+  }
+
+  function lit(material) {
+    if (Array.isArray(material)) return material.some(lit);
+    var glow = material.emissive;
+    return !!(material.isMeshBasicMaterial || glow && (glow.r || glow.g || glow.b));
+  }
+
   function before(camera) {
     /* the player's camera alone says what is near: others would tug at it */
     if (RC.streaming && RC.camera && camera === RC.camera.camera) RC.streaming.update(camera);
+    specks(camera);
     if (!range && reach === 1) return;
     var p = camera.position, zoom = Math.max(1, camera.zoom || 1);
     for (var i = 0; i < items.length; i++) {
