@@ -83,6 +83,8 @@ RC.workshopFocus = (function () {
     /* a part family says for itself where to look */
     var family = state && RC.tuningParts && RC.tuningParts.family(state.slot);
     var f = family && family.focus;
+    /* or by what is picked, for a family whose parts sit in different places */
+    if (typeof f === 'function') f = f(state.proposed || {});
     if (f) return view(box.apply(null, f.box), f.az, f.el, f.fov, true);
     if (what === 'engine') return view(box(0.18, 0.5, -0.5, 0.5, 0.4, 0.72), 28, 34, 40);
     if (what === 'turbo') return view(box(0.22, 0.48, -0.15, 0.5, 0.38, 0.68), 55, 38, 38);

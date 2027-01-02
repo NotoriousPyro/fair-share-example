@@ -2926,7 +2926,10 @@ RC.car = (function () {
       lean: state.bodyRoll - terrainRoll, speed: Math.hypot(state.speed, latVel) });
     latVel *= tip.latKept;
     if (tip.landed > 1) {
-      crashDamage(mesh, tip.landed * 3);
+      /* a braced shell and a caged cabin deform less in a rollover
+       * (js/models/chassis-bracing.js) */
+      var saved = RC.models.chassisBracing ? RC.models.chassisBracing.protection(mesh) : 1;
+      crashDamage(mesh, tip.landed * 3 * saved);
       if (RC.audio && typeof RC.audio.crash === 'function') {
         RC.audio.crash(clamp(tip.landed / 4, 0.15, 1));
       }
@@ -3701,6 +3704,11 @@ RC.car = (function () {
     /* the tyres and suspension fitted to it (js/tuning-chassis.js) */
     chassisTune = RC.tuningChassis ? RC.tuningChassis.forCar(mesh === root ? 'own' :
       RC.tuningParts.current()) : null;
+    /* the bracing and cage his tune carries, as geometry on the car
+     * (js/models/chassis-bracing.js, js/parts/cage.js) */
+    if (RC.models.chassisBracing && RC.tuningParts) {
+      RC.models.chassisBracing.sync(mesh, mesh === root ? 'own' : RC.tuningParts.current());
+    }
     if (mesh !== tyreCar) {
       resetTyres(mesh);
       applyTerrain(0, true);
@@ -3841,6 +3849,7 @@ RC.car = (function () {
       yawInertia: (mass * 0.23 + load.swing) * wheelbase * wheelbase * kind.turnIn *
         load.turnIn * (tune ? tune.turnIn : 1),
       stiffness: tune ? tune.stiffness : 1,
+      setup: tune && tune.setup,
       brakeScale: mass / car.massKg * scale * tuning.brakeDecel / DEFAULTS.brakeDecel * ground.tyreGrip *
         (hurt ? hurt.brake : 1),
       fade: tune ? tune.fade : 1
