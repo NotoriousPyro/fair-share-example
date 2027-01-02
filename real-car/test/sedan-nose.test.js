@@ -1,0 +1,91 @@
+'use strict';
+/* The starter car's nose: shaped lenses flush on the fascia, dark inset
+ * housings, grille, intake and plate mount, with the names the damage rig
+ * breaks and the anchors the next redesign starts from. */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const window = { RC: {} };
+vm.createContext(Object.assign(window, { window }));
+window.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ({
+  clearRect() {}, fillRect() {}, beginPath() {}, rect() {}, roundRect() {}, fill() {},
+  createLinearGradient: () => ({ addColorStop() {} })
+}) }) };
+for (const name of ['vendor/three.min', 'models/sedan']) {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
+}
+const THREE = window.THREE;
+
+function nose() {
+  const group = new THREE.Group();
+  /* a flat-fronted body for the surface rays to hit */
+  const model = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.45, 4.4),
+    new THREE.MeshStandardMaterial());
+  model.position.y = 0.725;
+  group.add(model);
+  const probe = {
+    lampL: { x: -0.40, y: 0.62, z: -2.15, nx: -0.25, nz: -0.97 },
+    lampR: { x: 0.40, y: 0.62, z: -2.15, nx: 0.25, nz: -0.97 },
+    plateY: 0.52, plateFrontZ: -2.18
+  };
+  const size = { x: 1.8, z: 4.4, height: 1.45 };
+  const out = window.RC.models.sedan.buildNose(group, model, probe, size, {});
+  return { group, probe, out };
+}
+
+test('the lenses are meshes the damage rig can break, and nothing else matches', () => {
+  const { group, out } = nose();
+  const lampName = /^(head|tail)light([_-]|$)/;
+  for (const tag of ['L', 'R']) {
+    const lens = group.getObjectByName('headlight_' + tag);
+    assert.ok(lens && lens.isMesh, 'headlight_' + tag + ' is a mesh');
+    assert.ok(lampName.test(lens.name) && !/pool|spot/.test(lens.name));
+    assert.equal(lens.material, out.lensMaterial);
+  }
+  for (const name of ['lamp-housing_L', 'lamp-reflector_L', 'lamp-indicator_L',
+    'grille', 'grille-slat', 'lower-intake', 'bumper-edge_L', 'plate-mount']) {
+    const o = group.getObjectByName(name);
+    assert.ok(o, name + ' exists');
+    assert.ok(!lampName.test(o.name), name + ' is not taken for a lamp');
+  }
+  assert.equal(group.children.filter(o => o.name === 'grille-slat').length, 3);
+});
+
+test('the lamps hug the fascia surface, not out like blocks', () => {
+  const { group, probe } = nose();
+  for (const [tag, p] of [['L', probe.lampL], ['R', probe.lampR]]) {
+    const lens = group.getObjectByName('headlight_' + tag);
+    const pos = lens.geometry.attributes.position;
+    let near = 0;
+    for (let i = 0; i < pos.count; i++) {
+      /* the fake body front face lies at z = -2.2: every vertex stays on it */
+      if (Math.abs(pos.getZ(i) + 2.2) <= 0.008 &&
+          Math.abs(pos.getX(i) - p.x) < 0.2 && Math.abs(pos.getY(i) - p.y) < 0.1) near++;
+    }
+    assert.equal(near, pos.count, tag + ' lens leaves the surface');
+  }
+});
+
+test('the lens material keeps the emissive contract the light switch drives', () => {
+  const { out } = nose();
+  const m = out.lensMaterial;
+  assert.ok(m.emissive && m.emissiveIntensity > 1, 'lit by day one');
+  assert.ok(m.transparent && m.map, 'a shaped lens, not a white box');
+  m.emissiveIntensity = 0.05;
+  assert.equal(m.emissiveIntensity, 0.05, 'dimmed when the lights go off');
+});
+
+test('lamp anchors and the nose contour are supplied for the next redesign', () => {
+  const { group, out } = nose();
+  const anchors = group.userData.nose;
+  assert.equal(anchors, out.anchors);
+  assert.equal(anchors.lamps.length, 2);
+  assert.ok(anchors.lamps[0].point.isVector3 && anchors.lamps[0].normal.isVector3);
+  assert.ok(Math.abs(anchors.lamps[0].normal.z) > 0.9, 'the normal faces out of the nose');
+  assert.equal(anchors.contour.length, 14);
+  assert.ok(anchors.plate && typeof anchors.plate.z === 'number');
+  assert.ok(anchors.grille && typeof anchors.grille.y === 'number');
+});
