@@ -154,6 +154,7 @@
 
   var CAB = 9.25, FOOT = 0.08, RISE = (CAB - FOOT) / 3;
   var HALF = 2, DOOR_Z = 2.94;
+  var CAB_R = 3.2;           /* the glazed cab of js/models/airport.js */
   /* the flights stand against the side away from the runway */
   var STAIRS = { side: -1, levels: [0, RISE, RISE * 2, RISE * 3], flights: [], openings: [], landings: [] };
   [1, 2, 3].forEach(function (k) {
@@ -215,6 +216,9 @@
     }
     var out = floorGroup(g, y, H, colliders);
     out.position.y = base;
+    /* the cab is glass from its floor up on every side: [x, z, width, height, sill] */
+    if (top) out.userData.windows = [[0, -CAB_R], [CAB_R, 0], [0, CAB_R], [-CAB_R, 0]].map(
+      function (at) { return at.concat(CAB_R * 2, H, 0); });
     return out;
   }
 

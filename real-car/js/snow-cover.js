@@ -19,7 +19,7 @@ RC.snowCover = (function () {
   var OUTDOORS = new RegExp('^(ground|cropField|lawn-blades|house|home|shop|blueHouse|station|clinic|hospital|' +
     'town-garage|airportHangar|airport-terminal|control-tower|bank|cash-and-carry|barn|silo|fence|' +
     'outer-suburb|house-gardens|garden-boundaries|front-garden|front-paths|parkPath|driveway|' +
-    'home-drives-.*|army-bunker|backdrop-tree|tree_.*|country-bushes|hill-ridge|distant-scenery)$');
+    'home-drives-.*|army-bunker|backdrop-tree|tree_.*|country-bushes|hill-ridge|hill-range|distant-scenery)$');
   var AGAIN = 2;          /* s between looks for new materials */
 
   var uniforms = {

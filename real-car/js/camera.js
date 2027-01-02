@@ -195,7 +195,7 @@ RC.camera = (function () {
       VIEW_FOV,
       window.innerWidth / window.innerHeight,
       0.1,
-      1600   /* clear air: the hills show from across the map */
+      2200   /* clear air: the far hills show from corner to corner */
     );
     RC.core.onResize(function () {
       camera.aspect = window.innerWidth / window.innerHeight;
@@ -1610,6 +1610,11 @@ RC.camera = (function () {
 
   function update(dt, carState) {
     if (!camera || !carState || !carState.pos) return;
+    /* While the workshop camera holds the view it saves this camera's pose
+       and puts it back on leaving (js/workshop-camera.js), so every pose
+       computed here is discarded. Skip the work until the visit ends; the
+       car waits in the bay, so the view resumes exactly as it was saved. */
+    if (RC.workshopCamera && RC.workshopCamera.outside && RC.workshopCamera.outside()) return;
     if (zoomDirty) persist(false);   /* a wheeled-in distance, written at most often */
     var previousEye = camera.position.y, previousLook = look.y;
     var previousX = camera.position.x, previousZ = camera.position.z;

@@ -757,10 +757,24 @@ RC.models.roadCars = (function () {
         var u = i / cols, v = j / rows;
         var s = self.between(call(s0, v), call(s1, v), u);
         var y = lerp(call(y0, u), call(y1, u), v);
-        return mirrored(self.at(s, y, lift), side);
+        /* lift may vary across the patch: a domed lens or a dished grille */
+        return mirrored(self.at(s, y, typeof lift === 'function' ? lift(u, v) : lift), side);
       }, art, [0, 0.5, o.out || 0], o.readable && side > 0 ? function (u, v) { return [1 - u, v]; } : null);
     });
   };
+
+  /* Lamps and grilles with close-range depth when road-detail.js is
+   * loaded; the flat patch exactly as before without it. */
+  function lampPatch(skin, lensPart, trimPart, s0, s1, y0, y1, art, o) {
+    var d = RC.models.roadDetail;
+    if (d) return d.lampUnit(skin, lensPart, trimPart, s0, s1, y0, y1, art, o);
+    skin.patch(lensPart, s0, s1, y0, y1, art, o);
+  }
+  function grillePatch(skin, part, s0, s1, y0, y1, art, o) {
+    var d = RC.models.roadDetail;
+    if (d) return d.grilleUnit(skin, part, s0, s1, y0, y1, art, o);
+    skin.patch(part, s0, s1, y0, y1, art, o);
+  }
 
   /* Fill hood or deck from the outline to the middle line. */
   Skin.prototype.fill = function (part, s0, s1, z0, z1, middle, art, power) {
@@ -878,14 +892,15 @@ RC.models.roadCars = (function () {
       return [tyre[j][1], Math.cos(t) * tyre[j][0], Math.sin(t) * tyre[j][0]];
     }, 'rubber', [0, 0, 0]);
     BOTH.forEach(function (side) {
-      /* polished lip, then the face, set in and dished */
+      /* polished lip, then the face, set in and dished: the face sits
+       * deep enough that the lip throws a shadow across it up close */
       p.sheet(N, 1, function (i, j) {
         var t = i / N * Math.PI * 2, r = j ? rim * 0.94 : rim + 0.004;
-        return [side * (j ? h * 0.72 : h * 0.9), Math.cos(t) * r, Math.sin(t) * r];
+        return [side * (j ? h * 0.60 : h * 0.9), Math.cos(t) * r, Math.sin(t) * r];
       }, art === 'wheelCruiser' ? 'trim' : 'silver', [-side * 3, 0, 0]);
       p.sheet(N, 2, function (i, j) {
         var t = i / N * Math.PI * 2, r = rim * 0.96 * j / 2;
-        return [side * (h * 0.72 - (j === 0 ? -0.02 : j === 1 ? 0.006 : 0)), Math.cos(t) * r, Math.sin(t) * r];
+        return [side * (h * 0.60 - (j === 0 ? -0.024 : j === 1 ? 0.006 : 0)), Math.cos(t) * r, Math.sin(t) * r];
       }, art, [-side * 3, 0, 0], function (u, v) {
         var t = u * Math.PI * 2;
         return [0.5 + Math.sin(t) * v * 0.49, 0.5 + Math.cos(t) * v * 0.49];
@@ -967,16 +982,18 @@ RC.models.roadCars = (function () {
       posts: [[0.945, 1], [1, 1.035], [1.435, 1.475, 'trim'], [1.86, 2], [2, 2.05]]
     });
     var s = car.skin, p = car.part, t = p.trim;
-    s.patch(t, s.nose(0.40), s.beside(-1.86), function (u) { return 0.575 + 0.045 * u; },
+    lampPatch(s, t, t, s.nose(0.40), s.beside(-1.86), function (u) { return 0.575 + 0.045 * u; },
       function (u) { return 0.665 + 0.045 * u; }, 'lampSedan', { cols: 12 });
-    s.patch(t, 0, s.nose(0.35), 0.565, 0.665, 'grilleSedan', { cols: 6 });
-    s.patch(t, 0, s.nose(0.52), 0.27, 0.38, 'trim', { cols: 6 });
-    s.patch(t, s.nose(0.57), s.nose(0.69), 0.285, 0.365, 'lampTruck', { cols: 3, lift: 0.008 });
+    grillePatch(s, t, 0, s.nose(0.35), 0.565, 0.665, 'grilleSedan', { cols: 6 });
+    grillePatch(s, t, 0, s.nose(0.52), 0.27, 0.38, 'trim', { cols: 6 });
+    lampPatch(s, t, t, s.nose(0.57), s.nose(0.69), 0.285, 0.365, 'lampTruck',
+      { cols: 3, lift: 0.008, bow: 0.005 });
     s.patch(t, 0, s.nose(0.16), 0.43, 0.53, 'plate', { cols: 2, sides: [1], lift: 0.012 });
     return finishCar(car, {
       radius: 0.325, tyre: 0.215, rim: 0.215, wheel: 'wheelSedan', gap: 'gapPaint', track: 0.785,
       doors: [-0.82, 0.24, 1.02], doorTop: 0.9, trimArt: 'paint', tail: function () {
-        s.patch(p.tail, s.tail(0.40), s.beside(1.93), 0.69, 0.86, 'tailSedan', { cols: 12, rows: 4 });
+        lampPatch(s, p.tail, t, s.tail(0.40), s.beside(1.93), 0.69, 0.86, 'tailSedan',
+          { cols: 12, rows: 4 });
         s.patch(t, s.last, s.tail(0.27), 0.55, 0.68, 'trim', { cols: 4 });
         s.patch(t, s.last, s.tail(0.44), 0.28, 0.37, 'trim', { cols: 4 });
       }, plate: [0.615, 0.012], mirror: 'paint'
@@ -1010,9 +1027,10 @@ RC.models.roadCars = (function () {
       function (u) { return s.top(lerp(-0.87, 1.0, u)) - 0.004; }, 'white', { cols: 12, rows: 10, lift: 0.007 });
     s.patch(t, s.beside(-0.80), s.beside(0.20), 0.46, 0.70, 'police', { cols: 6, readable: true, rows: 4, lift: 0.011 });
     s.patch(t, s.beside(1.80), s.beside(2.06), 0.60, 0.70, 'unit', { cols: 3, readable: true });
-    s.patch(t, s.nose(0.42), s.beside(-2.02), 0.585, function (u) { return 0.715 + 0.01 * u; }, 'lampCruiser', { cols: 12 });
-    s.patch(t, 0, s.nose(0.38), 0.575, 0.715, 'grilleCruiser', { cols: 6 });
-    s.patch(t, 0, s.nose(0.55), 0.27, 0.36, 'trim', { cols: 6 });
+    lampPatch(s, t, t, s.nose(0.42), s.beside(-2.02), 0.585, function (u) { return 0.715 + 0.01 * u; },
+      'lampCruiser', { cols: 12 });
+    grillePatch(s, t, 0, s.nose(0.38), 0.575, 0.715, 'grilleCruiser', { cols: 6 });
+    grillePatch(s, t, 0, s.nose(0.55), 0.27, 0.36, 'trim', { cols: 6 });
     /* push bar */
     BOTH.forEach(function (side) {
       t.box([0.075, 0.50, 0.05], [side * 0.27, 0.57, -2.44], 'trim', 0.015, [-0.06, 0, 0]);
@@ -1032,7 +1050,8 @@ RC.models.roadCars = (function () {
     var made = finishCar(car, {
       radius: 0.335, tyre: 0.225, rim: 0.215, wheel: 'wheelCruiser', gap: 'gapWhite', bootGap: 'gap', sill: false, track: 0.80,
       doors: [-0.88, 0.21, 1.01], doorTop: 0.92, trimArt: 'trim', tail: function () {
-        s.patch(p.tail, s.tail(0.42), s.beside(2.10), 0.66, 0.85, 'tailCruiser', { cols: 12, rows: 4 });
+        lampPatch(s, p.tail, t, s.tail(0.42), s.beside(2.10), 0.66, 0.85, 'tailCruiser',
+          { cols: 12, rows: 4 });
         s.patch(t, s.last, s.tail(0.40), 0.62, 0.86, 'trim', { cols: 4 });
         s.patch(t, s.last, s.tail(0.5), 0.28, 0.36, 'trim', { cols: 4 });
       }, mirror: 'trim'
@@ -1064,11 +1083,12 @@ RC.models.roadCars = (function () {
       posts: [[0.95, 1], [1, 1.025], [1.115, 1.13], [1.40, 1.43, 'trim'], [1.725, 1.755, 'trim'], [1.945, 2], [2, 2.07]]
     });
     var s = car.skin, p = car.part, t = p.trim;
-    s.patch(t, s.nose(0.44), s.beside(-1.72), function (u) { return 0.62 + 0.07 * u; },
+    lampPatch(s, t, t, s.nose(0.44), s.beside(-1.72), function (u) { return 0.62 + 0.07 * u; },
       function (u) { return 0.755 + 0.075 * u; }, 'lampVan', { cols: 12 });
-    s.patch(t, 0, s.nose(0.42), 0.60, 0.755, 'grilleVan', { cols: 6 });
-    s.patch(t, 0, s.nose(0.58), 0.27, 0.40, 'trim', { cols: 6 });
-    s.patch(t, s.nose(0.63), s.nose(0.75), 0.29, 0.38, 'lampTruck', { cols: 3, lift: 0.008 });
+    grillePatch(s, t, 0, s.nose(0.42), 0.60, 0.755, 'grilleVan', { cols: 6 });
+    grillePatch(s, t, 0, s.nose(0.58), 0.27, 0.40, 'trim', { cols: 6 });
+    lampPatch(s, t, t, s.nose(0.63), s.nose(0.75), 0.29, 0.38, 'lampTruck',
+      { cols: 3, lift: 0.008, bow: 0.005 });
     s.patch(t, 0, s.nose(0.16), 0.45, 0.55, 'plate', { cols: 2, sides: [1], lift: 0.012 });
     /* sliding door rail, roof rails */
     s.patch(t, s.beside(1.10), s.beside(1.98), 0.885, 0.9, 'gap', { cols: 6, rows: 1 });
@@ -1081,7 +1101,8 @@ RC.models.roadCars = (function () {
     return finishCar(car, {
       radius: 0.335, tyre: 0.22, rim: 0.22, wheel: 'wheelVan', gap: 'gapNavy', track: 0.82,
       doors: [-0.90, 0.20, 1.02], doorTop: 0.98, trimArt: 'navy', tail: function () {
-        s.patch(p.tail, s.tail(0.68), s.beside(1.97), 0.74, 1.01, 'tailVan', { cols: 10, rows: 7, lift: 0.008 });
+        lampPatch(s, p.tail, t, s.tail(0.68), s.beside(1.97), 0.74, 1.01, 'tailVan',
+          { cols: 10, rows: 7, lift: 0.008 });
         s.patch(t, s.last, s.tail(0.27), 0.62, 0.75, 'trim', { cols: 4 });
         s.patch(t, s.last, s.tail(0.52), 0.30, 0.42, 'trim', { cols: 4 });
         s.patch(t, s.last, s.tail(0.32), 0.765, 0.79, 'chrome', { cols: 4, lift: 0.01 });
@@ -1131,8 +1152,8 @@ RC.models.roadCars = (function () {
       posts: [[0.95, 1], [1, 1.05], [1.80, 2], [2, 2.1]]
     });
     var s = car.skin, t = car.part.trim;
-    s.patch(t, s.nose(0.52), s.beside(-2.1), 0.68, 0.84, 'lampVan', { cols: 10 });
-    s.patch(t, 0, s.nose(0.50), 0.66, 0.84, 'grilleSedan', { cols: 5 });
+    lampPatch(s, t, t, s.nose(0.52), s.beside(-2.1), 0.68, 0.84, 'lampVan', { cols: 10 });
+    grillePatch(s, t, 0, s.nose(0.50), 0.66, 0.84, 'grilleSedan', { cols: 5 });
     s.patch(t, 0, s.beside(-2.12), 0.36, 0.53, 'trim', { cols: 14, lift: 0.008 });
     s.patch(t, s.beside(-1.18), s.beside(-0.55), 0.84, 1.0, 'red', { cols: 3 });
     seam(s, t, -1.20, 0.40, 1.07, 'gapWhite');
@@ -1170,7 +1191,8 @@ RC.models.roadCars = (function () {
     b.patch(t, b.tail(0.12), b.tail(0.68), 1.36, 1.92, 'gap', { cols: 2, lift: 0.006 });
     b.patch(t, b.tail(0.15), b.tail(0.65), 1.39, 1.89, 'glass', { cols: 2, lift: 0.010 });
     BOTH.forEach(function (side) { t.box([0.03, 0.26, 0.035], [side * 0.075, 1.18, 2.52], 'chrome', 0.008); });
-    b.patch(car.part.tail, b.tail(0.84), b.tail(0.98), 0.56, 0.82, 'tailVan', { cols: 2, lift: 0.012 });
+    lampPatch(b, car.part.tail, t, b.tail(0.84), b.tail(0.98), 0.56, 0.82, 'tailVan',
+      { cols: 2, lift: 0.012, grow: [0.06, 0.008], bow: 0.006 });
     b.patch(t, b.last, b.tail(0.15), 0.52, 0.62, 'plate', { cols: 1, lift: 0.012, sides: [1] });
     b.patch(t, b.last, b.tail(0.15), 0.52, 0.62, 'plate', { cols: 1, lift: 0.012, sides: [-1] });
     t.box([1.96, 0.13, 0.22], [0, 0.40, 2.56], 'steel', 0.03);
@@ -1194,7 +1216,7 @@ RC.models.roadCars = (function () {
     c.patch(t, 0, 0.35, 1.2, 1.38, 'red', {});
     c.patch(t, 0, c.beside(-1.4), 1.05, 1.19, 'white', { cols: 16 });
     c.patch(t, c.beside(-1.95), c.beside(-1.36), 1.215, 1.355, 'fire', { cols: 2, readable: true });
-    c.patch(t, 0, c.nose(0.55), 0.66, 1.0, 'grilleTruck', { cols: 3, lift: 0.012 });
+    grillePatch(c, t, 0, c.nose(0.55), 0.66, 1.0, 'grilleTruck', { cols: 3, lift: 0.012 });
     c.patch(t, c.nose(0.60), c.nose(0.92), 0.68, 0.95, 'chrome', { cols: 2, lift: 0.010 });
     c.patch(t, c.nose(0.615), c.nose(0.905), 0.70, 0.93, 'lampTruck', { cols: 2, lift: 0.018 });
     c.patch(t, c.beside(-3.0), c.beside(-2.93), 0.74, 0.86, 'amber', { cols: 1, lift: 0.01 });
@@ -1230,7 +1252,8 @@ RC.models.roadCars = (function () {
     b.patch(t, b.tail(0.42), b.tail(1.0), 0.6, 1.9, 'chevron', { cols: 2 });
     b.patch(t, b.last, b.tail(0.38), 0.6, 1.9, 'chrome', { cols: 2 });
     b.patch(t, b.last, b.tail(0.355), 0.63, 1.87, 'shutter', { cols: 2, lift: 0.012 });
-    b.patch(part.tail, b.tail(0.82), b.tail(1.0), 0.66, 1.02, 'tailTruck', { cols: 1, lift: 0.016 });
+    lampPatch(b, part.tail, t, b.tail(0.82), b.tail(1.0), 0.66, 1.02, 'tailTruck',
+      { cols: 1, lift: 0.016, grow: [0.06, 0.008], bow: 0.006 });
     t.box([2.1, 0.07, 0.36], [0, 0.46, 3.36], 'steel', 0.015);
     b.patch(t, b.beside(-0.55), b.beside(3.1), 1.945, 1.985, 'white', { cols: 4 });
     /* side rails and the ladder on its cradle */
@@ -1341,5 +1364,5 @@ RC.models.roadCars = (function () {
 
   /* the parts another body is made from (street-variants.js) */
   return { build: build, ART: ART, SIZE: SIZE, kit: { KINDS: KINDS, saloon: saloon, finishCar: finishCar,
-    SEDAN_SKIN: SEDAN_SKIN, BOTH: BOTH } };
+    SEDAN_SKIN: SEDAN_SKIN, BOTH: BOTH, lampPatch: lampPatch, grillePatch: grillePatch } };
 })();

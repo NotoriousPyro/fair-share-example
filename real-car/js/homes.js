@@ -798,7 +798,8 @@ RC.homes = (function () {
   function beds(home) {
     if (home.commercial || upstairs(home)) return null;
     if (!home.beds && home.inside && home.inside.userData.supports && RC.models.bedSupport) {
-      home.beds = RC.models.bedSupport.make(home.inside);
+      var damage = RC.models.interiorDamage;
+      home.beds = RC.models.bedSupport.make(home.inside, damage && damage.bareOf.bind(null, home.shell));
       home.beds.beds.forEach(function (bed) {
         /* the frame stands out more along the bed than across it, and most
            at the head */

@@ -175,3 +175,11 @@ test('a guest fires from a fast car that the host has heard of a little late', (
   g.RC.lanCombat.update(1);
   assert.ok(!g.RC.lanCombat.judge(2, 'pistol', { x: 0, y: 1.4, z: -40 }, ahead));
 });
+
+test('a friend\'s shot fells an officer on foot', () => {
+  const g = load();
+  const officer = { root: { position: { x: 0, y: 0, z: 6 } } };
+  g.RC.police = { footOfficers: [officer] };
+  g.RC.lanCombat.judge(2, 'pistol', { x: 0, y: 1.4, z: 10 }, [{ x: 0, y: 0, z: -1 }]);
+  assert.deepStrictEqual(g.knocked, [officer.root]);
+});
