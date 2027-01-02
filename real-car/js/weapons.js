@@ -743,6 +743,7 @@ RC.weapons = (function () {
       f.light.position.copy(p);
     }
     f.light.intensity = 2.2;
+    f.unseen = true;
     f.t = FLASH_TIME;
   }
 
@@ -2219,6 +2220,7 @@ RC.weapons = (function () {
        before triggerFlash reads its world position. */
     if (RC.player && RC.player.syncPistolPose) RC.player.syncPistolPose();
     state.shotsFired++;
+    if (drive) RC.driveBy.kick();
     if (rounds && !(RC.cheats && RC.cheats.infiniteAmmo)) rounds.mag--;
 
     camera.updateMatrixWorld();
@@ -2493,10 +2495,13 @@ RC.weapons = (function () {
     updateHeavy(dt);
 
     if (flash && flash.t > 0) {
-      flash.t -= dt;
+      /* a slow frame must not use up the flash before it was drawn once */
+      flash.t -= flash.unseen ? 0 : dt;
+      flash.unseen = false;
       var k = Math.max(0, flash.t / FLASH_TIME);
       if (flash.held) {
-        if (flash.held !== RC.player.heldPistol) flash.t = k = 0;
+        /* put away, swapped or let go of: no light stays behind */
+        if (flash.held !== (RC.driveBy && RC.driveBy.gun() || RC.player.heldPistol)) flash.t = k = 0;
         flash.held.userData.muzzle.getWorldPosition(flash.light.position);
         flash.held.userData.flash.material.opacity = k;
       } else {
@@ -2599,6 +2604,7 @@ RC.weapons = (function () {
   }
 
   return {
+    flashTexture: flashTexture,   /* a soft round flame, for a sprite */
     equip: equip,
     preloadLamp: preloadLamp,
     update: update,
