@@ -12,6 +12,9 @@
  *    dried.
  *  - Headlight reflections soften on a wet surface: the road material's
  *    roughness drops as wetness rises, widening the highlight.
+ *  - On Ultra (js/ultra-reflections.js) the wet asphalt also carries the
+ *    city around the car as a rough shader reflection, fading as it dries;
+ *    dry asphalt keeps none.
  *
  * init()         find the road materials and record their dry state
  * update(dt)     ease the materials toward the current wetness; advance spray
@@ -157,6 +160,26 @@ RC.wetRoads = (function () {
       r.mat.roughness = r.dryRough * (1 - effectiveWet * 0.5);
     }
 
+    /* Ultra only (js/ultra-reflections.js): the wet asphalt picks up the
+       city around the car, rougher the rougher the surface, and fades as
+       it dries; dry asphalt keeps no reflection at all */
+    var cube = RC.ultraReflections ? RC.ultraReflections.texture() : null;
+    for (var k = 0; k < roadMaterials.length; k++) {
+      var road = roadMaterials[k];
+      var want = effectiveWet > 0.02
+        ? effectiveWet * 0.9 * (1 - road.mat.roughness) : 0;
+      if (cube && want > 0) {
+        if (!road.city) {
+          road.city = { value: 0 };
+          RC.ultraReflections.dress(road.mat, road.city);
+        }
+        road.city.value = want;
+      } else if (road.city) {
+        RC.ultraReflections.undress(road.mat);
+        road.city = null;
+      }
+    }
+
     /* advance spray particles and carry them with the shared wind */
     if (sprayLive > 0) {
       var step = Math.min(dt, 0.05);
@@ -202,6 +225,10 @@ RC.wetRoads = (function () {
       var r = roadMaterials[j];
       r.mat.color.copy(r.dryColor);
       r.mat.roughness = r.dryRough;
+      if (r.city && RC.ultraReflections) {
+        RC.ultraReflections.undress(r.mat);
+        r.city = null;
+      }
     }
   }
 

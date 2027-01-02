@@ -671,6 +671,7 @@ RC.app = (function () {
     if (RC.snowTracks) RC.snowTracks.update(dt);
     if (RC.roadRunoff) RC.roadRunoff.update(dt);
     if (RC.wetRoads) RC.wetRoads.update(dt);
+    if (RC.ultraReflections) RC.ultraReflections.update(dt);
     if (state === 'play' && RC.models.outerSuburb) RC.models.outerSuburb.flatten(RC.car.state);
     /* in a LAN game the others play on past this one's menu, death or card */
     if (state !== 'play' && RC.lan && RC.lan.id) RC.warhead.tick(dt);
