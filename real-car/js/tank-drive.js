@@ -6,9 +6,10 @@
  * tank is the army's model (models/army-tank.js), already standing in the
  * scene as a solid. Whoever takes it over must first stop its crew driving
  * it. While aboard the player's mode is 'tank'. The pedals and arrows drive,
- * the gun follows the view, Space or the Fire button shoots. The two sights
- * — the fixed centre crosshair and the ring where the gun points — are
- * drawn by js/tank-sights.js, fed here every frame. */
+ * the gun follows the view, a click, Space or the Fire button shoots, and a
+ * held right button brings a closer, steadier sight. The two sights — the
+ * centre crosshair and the ring where the gun points — are drawn by
+ * js/tank-sights.js, fed here every frame. */
 window.RC = window.RC || {};
 RC.tankDrive = (function () {
   'use strict';
@@ -16,6 +17,7 @@ RC.tankDrive = (function () {
   var RELOAD = 3, LOOK = 0.12, FAR = 80, STEP = 2.5, REACH = 3.4;
   var SLEW = 2.5;        /* rad/s the player's turret slews: a half turn in ~1.3 s */
   var tank = null, aboard = false, wait = 0, shell = null, button = null, looked = 0, falls = null;
+  var captureSeen = false;   /* the press that asked for the mouse has been seen */
 
   /* anything solid or any vehicle at p, other than the tank itself */
   function occupied(p, margin, driving) {
@@ -207,6 +209,8 @@ RC.tankDrive = (function () {
   function seated(on) {
     aboard = on;
     falls = null;
+    captureSeen = false;
+    if (!on && RC.camera && RC.camera.steady) RC.camera.steady(false);
     tank.group.userData.ownPlayer = on;   /* the camera looks past it */
     controls(on);
   }
@@ -221,7 +225,7 @@ RC.tankDrive = (function () {
     RC.camera.setMode('chase');
     RC.camera.snap(view());
     RC.hud.flash(RC.player.touch() ? 'Tank: drag to aim, Fire to shoot' :
-      'Tank: mouse to aim, Space to shoot');
+      'Tank: mouse to aim, click or Space to shoot, hold right for a closer sight');
     return true;
   }
 
@@ -305,6 +309,31 @@ RC.tankDrive = (function () {
     if (!aboard || e.repeat || RC.data.inputMap.keys.fire.indexOf(e.code) === -1) return;
     e.preventDefault();
     fire();
+  });
+  /* the mouse: a left click on the view shoots, a held right button is the
+     closer, steadier sight. The press that asks for the pointer lock is not
+     a shot (js/camera.js says so through takingPress) — only that first
+     press, though: a browser that refuses the lock without a word must not
+     mute the gun for ever. A click on a button or panel is not one either. */
+  window.addEventListener('pointerdown', function (e) {
+    if (!aboard || e.pointerType !== 'mouse') return;
+    if (e.button === 2) {
+      if (RC.camera && RC.camera.steady) RC.camera.steady(true);
+      return;
+    }
+    if (e.button !== 0) return;
+    var canvas = RC.core.renderer && RC.core.renderer.domElement;
+    if (e.target !== canvas) return;
+    var taking = RC.camera && RC.camera.takingPress && RC.camera.takingPress();
+    if (taking && !captureSeen) { captureSeen = true; return; }
+    if (!taking) captureSeen = false;
+    fire();
+  });
+  window.addEventListener('pointerup', function (e) {
+    if (e.button === 2 && RC.camera && RC.camera.steady) RC.camera.steady(false);
+  });
+  window.addEventListener('pointercancel', function () {
+    if (RC.camera && RC.camera.steady) RC.camera.steady(false);
   });
   window.addEventListener('rc:vehicle-destroyed', function (e) {
     if (!aboard || e.detail.mesh !== tank.group) return;

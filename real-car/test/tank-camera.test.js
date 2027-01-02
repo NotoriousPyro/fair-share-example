@@ -86,3 +86,37 @@ test('an unlocked drag still aims the tank and also wraps', () => {
   const yaw = b.RC.camera.look().yaw;
   assert.ok(Math.abs(yaw - (12 - 4 * Math.PI)) < 1e-6, 'drag wraps too, got ' + yaw);
 });
+
+test('a pivoting hull does not drag the tank view with it', () => {
+  const b = boot('tank');
+  const at = h => ({ pos: new b.context.THREE.Vector3(0, 0, 0), heading: h, speed: 0 });
+  const world = h => h - b.RC.camera.look().yaw;
+  b.RC.camera.update(0.05, at(0));
+  const before = world(0);
+  /* the hull pivots a quarter turn under the view, in six steps */
+  for (let i = 1; i <= 6; i++) b.RC.camera.update(0.05, at(-0.125 * i));
+  assert.ok(Math.abs(world(-0.75) - before) < 1e-9,
+    'the view kept its world direction: ' + before + ' -> ' + world(-0.75));
+  /* and the mouse still lays the gun from there */
+  b.context.document.pointerLockElement = b.canvas;
+  const yaw = b.RC.camera.look().yaw;
+  b.move({ pointerId: 1, movementX: 50, movementY: 0, clientX: 0, clientY: 0 });
+  assert.ok(Math.abs(b.RC.camera.look().yaw - yaw) > 0.1, 'the mouse still turns the view');
+});
+
+test('a held right button turns the tank view finer and no further', () => {
+  const b = boot('tank');
+  b.context.document.pointerLockElement = b.canvas;
+  const turn = () => {
+    const y0 = b.RC.camera.look().yaw;
+    b.move({ pointerId: 1, movementX: 50, movementY: 0, clientX: 0, clientY: 0 });
+    return b.RC.camera.look().yaw - y0;
+  };
+  const normal = turn();
+  b.RC.camera.steady(true);
+  const fine = turn();
+  b.RC.camera.steady(false);
+  const back = turn();
+  assert.ok(Math.abs(fine - normal * 0.4) < 1e-9, 'finer while held: ' + fine + ' vs ' + normal);
+  assert.ok(Math.abs(back - normal) < 1e-9, 'the same rate again when released');
+});
