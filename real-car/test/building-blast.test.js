@@ -183,7 +183,7 @@ test('a mesh changed while a cut is under way is cut again, and the rest is kept
   assert.ok(Math.abs(first.geometry.boundingBox.max.x - 6) < 0.01, 'the new wall was the one cut');
 });
 
-test('the rooms a house breaks open on are there with the break, not frames later', () => {
+function blownHouse(meanwhile) {
   const { context, RC, THREE, scene, solid } = town();
   ['collapse-interiors', 'roof-debris'].forEach(name =>
     loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/models', name + '.js'), 'utf8'), context));
@@ -205,8 +205,34 @@ test('the rooms a house breaks open on are there with the break, not frames late
   RC.rotorStrike = { update() {} };
   RC.models.interiorDamage = { struck() {}, update() {}, clear() {} };
   RC.models.fracturedWall = { pieces: () => null, register() {}, strike: () => null, update() {}, changed: () => false, cut: () => () => {}, restore() {}, collapse() {} };
+  if (meanwhile) meanwhile(RC.homes.list[0], floor);
   RC.buildingDamage.blast(new THREE.Vector3(0, 1.5, 5), 12, 3000000);
   for (let i = 0; i < 20000 && !RC.buildingDamage.fallen(house); i++) RC.buildingDamage.update(0.05);
   assert.ok(RC.buildingDamage.fallen(house));
+  return { RC, scene, house };
+}
+
+test('the rooms a house breaks open on are there with the break, not frames later', () => {
+  const { RC, house } = blownHouse();
   assert.ok(RC.buildingDamage.indoors(house), 'shown in the step that brings the house down');
+});
+
+test('rooms made anew while the break is being cut are the ones shown', () => {
+  let made;
+  const { RC, scene } = blownHouse((home, floor) => {
+    const mesh = floor.children[5], geometry = mesh.geometry;
+    Object.defineProperty(mesh, 'geometry', { configurable: true, get() {
+      if (!made) {
+        made = home.inside;                      /* cloning reads this too */
+        made = home.inside.clone();
+        home.inside.parent.add(made);
+        home.inside = made;
+      }
+      return geometry;
+    } });
+  });
+  for (let i = 0; i < 200; i++) RC.buildingDamage.update(0.05);
+  const shown = scene.getObjectByName('exposed-inside');
+  assert.ok(made && shown);
+  assert.ok(shown.children.every(m => m.userData.source.parent.parent === made));
 });

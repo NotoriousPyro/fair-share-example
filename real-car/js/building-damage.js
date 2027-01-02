@@ -3053,7 +3053,8 @@ RC.buildingDamage = (function () {
     falling.push(record);
     f.eaves = eaves;
     buildRuin(f);
-    if (rooms) {
+    /* rooms made anew meanwhile are not these: theirs are cut after all */
+    if (rooms && insideOf(body) === inside) {
       roomCopies().publish(f, rooms);
       f.cut = false;                 /* openRooms() asked for what is up now */
     }
