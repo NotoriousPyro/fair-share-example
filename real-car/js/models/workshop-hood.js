@@ -9,6 +9,8 @@
  *   parts   the fitted or proposed slot map
  *   slot    the selected catalogue slot
  * RC.workshopHood.anchor(name) -> world Vector3 of that component, or null
+ * RC.workshopHood.measure(pivot) -> the opening's envelope, with front(x, y)
+ *   the real skin's forward limit at that height and side
  * RC.workshopHood.close()  shut at once and take everything away */
 window.RC = window.RC || {};
 RC.workshopHood = (function () {
@@ -20,26 +22,42 @@ RC.workshopHood = (function () {
 
   function ease(t) { return t * t * (3 - 2 * t); }
 
-  /* the opening and the bonnet's height over it, in the model's metres */
+  /* the opening and the bonnet's height over it, in the model's metres.
+   * front(x, y) is the real skin's forward limit at that height and side,
+   * measured off the car's own panels with the bonnet shut: ahead of the
+   * nose the paint curves back by height and by side, and a single front
+   * plane would let the fittings through it. */
   function measure(pivot) {
-    var points = [], v = new THREE.Vector3();
-    pivot.children.forEach(function (mesh) {
-      if (!mesh.isMesh) return;
-      var at = mesh.geometry.attributes.position;
+    var model = pivot.parent;
+    /* read the skin with the bonnet shut: the bay must fit the closed car */
+    var was = pivot.rotation.x;
+    pivot.rotation.x = 0;
+    model.updateWorldMatrix(true, true);
+    var toLocal = new THREE.Matrix4().copy(model.matrixWorld).invert();
+    var m = new THREE.Matrix4(), v = new THREE.Vector3();
+    function pointsOf(mesh, out) {
+      var at = mesh.geometry && mesh.geometry.attributes.position;
+      if (!at) return;
+      m.multiplyMatrices(toLocal, mesh.matrixWorld);
       for (var i = 0; i < at.count; i++) {
-        v.fromBufferAttribute(at, i).add(mesh.position).add(pivot.position);
-        points.push([v.x, v.y, v.z]);
+        v.fromBufferAttribute(at, i).applyMatrix4(m);
+        out.push([v.x, v.y, v.z]);
       }
+    }
+    var points = [];
+    pivot.children.forEach(function (mesh) {
+      if (mesh.isMesh && mesh.visible) pointsOf(mesh, points);
     });
-    var half = 0, nose = Infinity, cowl = -Infinity;
+    var half = 0, nose = Infinity, cowl = -Infinity, crown = -Infinity;
     points.forEach(function (p) {
       half = Math.max(half, Math.abs(p[0]));
       nose = Math.min(nose, p[2]);
       cowl = Math.max(cowl, p[2]);
+      crown = Math.max(crown, p[1]);
     });
     /* in slices from nose to cowl: the crown, and the outline's side edge,
        which a rounded nose draws in and lets down */
-    var high = [], wide = [], low = [], n = 8;
+    var high = [], wide = [], low = [], n = 24;
     function slice(p) { return Math.round((p[2] - nose) / (cowl - nose) * n); }
     points.forEach(function (p) {
       var k = slice(p);
@@ -65,9 +83,89 @@ RC.workshopHood = (function () {
       };
     }
     var width = profile(wide);
-    return { half: half - 0.015, nose: nose + 0.02, cowl: cowl - 0.01,
+    var space = { half: half - 0.015, nose: nose + 0.02, cowl: cowl - 0.01,
       top: profile(high), edge: profile(low),
       side: function (z) { return width(z) - 0.015; } };
+    /* the skin round the opening: every visible panel but the bay's own
+       placeholders, in the same metres */
+    var skin = [], skip = { 'engine-block': 1, 'sedan-interior': 1, 'front-furniture': 1,
+      'engine-bay': 1, 'engine-upgrades': 1, 'hood-underside': 1 };
+    model.traverse(function (o) {
+      if (!o.isMesh || !o.visible || skip[o.name] || /^wheel-/.test(o.name)) return;
+      for (var p = o; p && p !== model; p = p.parent) if (!p.visible) return;
+      pointsOf(o, skin);
+    });
+    pivot.rotation.x = was;
+    model.updateWorldMatrix(true, true);
+    space.front = frontLimit(skin, space, crown);
+    return space;
+  }
+
+  /* the forward limit over the nose: the most forward skin at each (x, y) on
+   * a grid, with empty cells filled from their neighbours so a gap in the
+   * skin keeps the plane round it. The result never reaches ahead of the
+   * opening's own plane, and without any skin it is that plane. */
+  function frontLimit(skin, space, crown) {
+    var CELL = 0.05, MARGIN = 0.035, REACH = 0.06;
+    var gx = space.half + REACH;
+    var floor = Math.min(space.top(space.cowl), space.top((space.cowl + space.nose) / 2),
+      space.top(space.nose)) - 0.4;
+    var y0 = floor - 0.1, y1 = crown + 0.05;
+    var nx = Math.max(2, Math.round(2 * gx / CELL) + 1),
+      ny = Math.max(2, Math.round((y1 - y0) / CELL) + 1);
+    var grid = new Float64Array(nx * ny).fill(Infinity);
+    /* only skin ahead of the scuttle counts: a column's limit is the paint
+       it meets first, and nothing behind the opening can be that */
+    var back = space.cowl + 0.15;
+    skin.forEach(function (p) {
+      if (Math.abs(p[0]) > gx || p[1] < y0 || p[1] > y1 || p[2] > back) return;
+      var i = Math.min(nx - 1, Math.max(0, Math.floor((p[0] + gx) / CELL))),
+        j = Math.min(ny - 1, Math.max(0, Math.floor((p[1] - y0) / CELL)));
+      var idx = j * nx + i;
+      if (p[2] < grid[idx]) grid[idx] = p[2];
+    });
+    /* Empty cells take the plane their neighbours agree on, so a gap in the
+       skin (an opening) keeps the plane round it; a cell far deeper than
+       the neighbours that agree (a stray vertex row behind the paint)
+       takes it too. */
+    for (var pass = 0; pass < 8; pass++) {
+      var changed = false;
+      for (var j = 0; j < ny; j++) {
+        for (var i = 0; i < nx; i++) {
+          var idx = j * nx + i, near = [];
+          for (var b = -1; b <= 1; b++) {
+            for (var a = -1; a <= 1; a++) {
+              if (!a && !b) continue;
+              var ii = i + a, jj = j + b;
+              if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+              var q = grid[jj * nx + ii];
+              if (q < Infinity) near.push(q);
+            }
+          }
+          if (!near.length) continue;
+          var best = Math.min.apply(null, near);
+          var agree = near.filter(function (q) { return q <= best + 0.08; });
+          var plane = agree.reduce(function (s, q) { return s + q; }, 0) / agree.length;
+          if (grid[idx] === Infinity) { grid[idx] = plane; changed = true; }
+          else if (agree.length >= 5 && grid[idx] > best + 0.08) { grid[idx] = plane; changed = true; }
+        }
+      }
+      if (!changed) break;
+    }
+    var unknown = space.nose - MARGIN;
+    function cell(i, j) {
+      var q = grid[j * nx + i];
+      return q < Infinity ? q : unknown;
+    }
+    return function (x, y) {
+      var fx = (x + gx) / CELL - 0.5, fy = (y - y0) / CELL - 0.5;
+      if (fx < 0 || fy < 0 || fx > nx - 1 || fy > ny - 1) return space.nose;
+      var i = Math.min(nx - 2, Math.floor(fx)), j = Math.min(ny - 2, Math.floor(fy));
+      var tx = Math.min(1, Math.max(0, fx - i)), ty = Math.min(1, Math.max(0, fy - j));
+      var z = (cell(i, j) * (1 - tx) + cell(i + 1, j) * tx) * (1 - ty) +
+        (cell(i, j + 1) * (1 - tx) + cell(i + 1, j + 1) * tx) * ty;
+      return Math.max(space.nose, z + MARGIN);
+    };
   }
 
   /* the painted skin has one face: give it a pressed inner panel */
@@ -220,5 +318,5 @@ RC.workshopHood = (function () {
     return now.model.localToWorld(at.clone());
   }
 
-  return { update: update, close: close, anchor: anchor };
+  return { update: update, close: close, anchor: anchor, measure: measure };
 })();
