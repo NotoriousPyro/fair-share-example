@@ -1,16 +1,17 @@
 'use strict';
 /* The player's car must not look dented before anything has hit it: its
  * flanks' normals are faired, and the rest of the body keeps its own. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const window = { RC: {} };
 vm.createContext(Object.assign(window, { window }));
 for (const name of ['vendor/three.min', 'models/starter-body', 'models/starter-detail', 'models/sedan']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
 }
 
 test('waves along a door are ironed out, and the bonnet is left as it was', () => {

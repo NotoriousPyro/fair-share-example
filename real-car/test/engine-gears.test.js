@@ -1,6 +1,6 @@
 /* node --test real-car/test/ — the gearbox sings with its shafts. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 require('../js/sounds/engine-gears.js');
 const gears = globalThis.RC.engineGears;

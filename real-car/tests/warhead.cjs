@@ -1,5 +1,6 @@
 /* The stolen warhead: taken once, armed only by a second press, and back in
    the vault when he is caught before it goes off. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 global.window = global;
 global.THREE = require('../js/vendor/three.min.js');

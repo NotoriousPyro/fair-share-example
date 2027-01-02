@@ -1,19 +1,20 @@
 /* node --test real-car/test/*.test.js — the inner side of a roof or ceiling
  * opened up shows the paint, not the colour made up for an underside. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 test('a porch ceiling lined from above is not pink', () => {
   const context = { console };
   context.window = context.self = context;
   vm.createContext(context);
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-  vm.runInContext(read('js/vendor/three.min.js'), context);
-  vm.runInContext(read('js/models/buildings.js'), context);
+  loadScript.run(read('js/vendor/three.min.js'), context);
+  loadScript.run(read('js/models/buildings.js'), context);
   const source = read('js/building-damage.js');
   const from = source.indexOf('function* lined('), to = source.indexOf('/* The separate pieces', from);
   const lined = vm.runInContext('(' + source.slice(from, to).trim() + ')', context);

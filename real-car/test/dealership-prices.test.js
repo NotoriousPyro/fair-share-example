@@ -2,11 +2,12 @@
 /* The dealership's real prices: the benchmark amounts on all seven stock
    entries, one formatting for signs, menus, warnings and receipts, a dollar
    short fails, exact cash buys the green sedan, and old ownership stays. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function lot(wallet, ownedCars) {
   const made = [], signs = [];
@@ -37,7 +38,7 @@ function lot(wallet, ownedCars) {
       spendWallet: n => { if (!(n > 0) || w < n) return false; w -= n; charged = n; return true; },
       saveOwnedCar: r => { saved = r; },
       load: () => ({ ownedCars: ownedCars || [], wallet: w }) } };
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js/dealership.js'), 'utf8'), game);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js/dealership.js'), 'utf8'), game);
   const shop = game.RC.dealership;
   shop.init();
   shop.stock.forEach(s => world.children.push({ position: { x: s.x, z: s.z }, children: [1] }));

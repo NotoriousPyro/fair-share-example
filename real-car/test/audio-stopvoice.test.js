@@ -6,11 +6,12 @@
  * fade intact, nodes released exactly once via a real live source (or a
  * timer when no source is live), and the voice rebuilds on resume. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const loadScript = require('./helpers/load-script.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
@@ -74,8 +75,8 @@ function loadAudio(opts) {
   vm.createContext(context);
   ['engine-state', 'engine-geometry', 'engine-pipes', 'engine-resonance', 'engine-boost', 'engine-gears', 'engine-cycle', 'engine-parts', 'engine-buffer', 'engine-acoustics',
     'engine-perspective']
-    .forEach(n => vm.runInContext(read('js/sounds/' + n + '.js'), context));
-  vm.runInContext(read('js/audio.js'), context);
+    .forEach(n => loadScript.run(read('js/sounds/' + n + '.js'), context));
+  loadScript.run(read('js/audio.js'), context);
   return { RC: context.RC, ac, timers, setAppState: s => { appState = s; } };
 }
 

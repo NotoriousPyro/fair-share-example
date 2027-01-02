@@ -1,6 +1,6 @@
 /* node --test real-car/test/ — the view circles a car and comes back behind. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const window = {};
 new Function('window', 'var RC; with (window) {}' +

@@ -1,16 +1,17 @@
 'use strict';
 /* The business blocks: what the town reads of them, and where they stand. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load(names) {
   const window = { RC: {} };
   vm.createContext(Object.assign(window, { window, console }));
   for (const name of names) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
   }
   return window;
 }
@@ -102,7 +103,7 @@ test('sign faces are shared town-wide, and freeing a look spares them', () => {
   vm.createContext(Object.assign(window, { window, console,
     document: { createElement: () => ({ getContext: () => ink, style: {} }) } }));
   for (const name of [...FRONTAGES, 'world/shop-plan', 'world/streaming', 'world/building-stream']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), window);
   }
   const { THREE, RC } = window;
   RC.streaming.reach(100, 140, 0, 50);

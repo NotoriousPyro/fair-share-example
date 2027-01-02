@@ -1,14 +1,15 @@
 /* Which engine each vehicle has, and that its dimensions and timing make sense. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 const window = { RC: {} };
 const game = vm.createContext({ window, RC: window.RC });
-const read = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), game);
+const read = file => loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), game);
 read('js/vehicle-handling.js');
 read('js/sounds/engine-geometry.js');
 read('js/sounds/engine-families.js');

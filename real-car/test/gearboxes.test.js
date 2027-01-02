@@ -1,17 +1,18 @@
 /* node --test real-car/test/*.test.js — gearboxes bought for his own cars. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function game() {
   const context = {};
   context.window = context;
   vm.createContext(context);
   ['data/transmissions.js', 'vehicle-handling.js', 'transmission.js', 'tuning-parts.js'].forEach(f =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', f), 'utf8'), context));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js', f), 'utf8'), context));
   const RC = context.RC, data = { carParts: {}, ownedCars: [
     { id: 'v', model: 'vehicles.van' }, { id: 'c', model: 'vehicles.coupe' }, { id: 'c2', model: 'vehicles.coupe' }] };
   let wallet = 1000;

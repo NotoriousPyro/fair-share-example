@@ -1,7 +1,7 @@
 /* node --test real-car/test/ — up the stairs of every business block, into
  * each room up there, and back down to the shop. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const load = require('./helpers/load-shops.js');
 

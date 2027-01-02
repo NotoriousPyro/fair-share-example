@@ -1,6 +1,6 @@
 /* node --test real-car/test/ — turning and pace on foot. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 global.window = global;
 require('../js/locomotion.js');

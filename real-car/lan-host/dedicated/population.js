@@ -89,6 +89,8 @@ function town(fighting) {
   RC.lanPopulation.init();
   RC.lanVehicleCrew.init();
   RC.lanTrafficEntry.init();
+  RC.lanVehicleCondition.init();
+  RC.lanVehicleCondition.netOf = seat => (cars.find(c => c[0] === seat) || [])[8];
   /* nobody here watches them climb out: they are simply gone */
   RC.driverExtraction.watch = mesh => (mesh.crew || []).forEach(RC.models.vehicleCrew.vacate);
   /* the town itself never moves: place it once */
@@ -161,6 +163,7 @@ function town(fighting) {
     RC.emergency.update(dt);
     RC.police.update(dt);
     RC.lanTrafficEntry.update();
+    RC.lanVehicleCondition.update(dt);
     RC.lanPopulation.update(dt);
     fights.update(dt, cars);
     measure();

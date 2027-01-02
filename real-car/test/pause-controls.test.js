@@ -1,9 +1,10 @@
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 /* the real HUD on a page whose elements take anything and do nothing */
 function hud() {
@@ -26,7 +27,7 @@ function hud() {
     data: { police: { maxStars: 5 }, pois: {} },
     save: { load: () => ({ controlsSeen: seen }), markControlsSeen: () => { seen = true; } } };
   ['data/inputMap', 'hud'].forEach(n =>
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', n + '.js'), 'utf8'), game));
+    loadScript.run(fs.readFileSync(path.join(__dirname, '..', 'js', n + '.js'), 'utf8'), game));
   game.RC.hud.init();
   return { game, byId };
 }

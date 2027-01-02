@@ -2,14 +2,16 @@
 /* Fighting in a city the host program runs (lan-host/dedicated/combat.js):
  * the town's thread judges shots, fists and explosions by the game's own
  * rules, and players beyond seat four are told like anybody. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const web = require('../lan-host/server.js');
 const dedicated = require('../lan-host/dedicated/index.js');
+const loadScript = require('./helpers/load-script.js');
 
+const TOWN = 90000;   /* ms: each builds a whole town first */
 const read = web.fromFolder(path.join(__dirname, '..'));
 const pause = ms => new Promise(done => setTimeout(done, ms));
 async function until(check, ms = 60000) {
@@ -67,7 +69,7 @@ function measure() {
   const names = [...html.matchAll(/(?:data-src|src)="([^"]+)"/g)]
     .map(m => m[1]).filter(n => n.startsWith('js/') && !NOT.test(n));
   for (const name of names) {
-    vm.runInContext(fs.readFileSync(path.join(game, name), 'utf8'), context, { filename: name });
+    loadScript.run(fs.readFileSync(path.join(game, name), 'utf8'), context, { filename: name });
     if (name === 'js/textures.js') context.RC.textures = nothing();
   }
   const { RC, THREE } = context;
@@ -79,7 +81,7 @@ function measure() {
   };
 }
 
-test('the city judges shots, fists and blasts, and players above seat four see them', async t => {
+test('the city judges shots, fists and blasts, and players above seat four see them', { timeout: TOWN }, async t => {
   const city = dedicated.create({ read, name: 'Test town', capacity: 8, log: line => t.diagnostic(line) });
   let port;
   const server = web.create({ read, hosts: () => ['127.0.0.1:' + port], city: () => city });
@@ -147,7 +149,7 @@ test('the city judges shots, fists and blasts, and players above seat four see t
 
   /* killed at the wheel, they start again across town, as the watchers see */
   const context = vm.createContext({ window: {} });
-  vm.runInContext('window.RC = {};' + read('js/data/pois.js'), context);
+  loadScript.run('window.RC = {};' + read('js/data/pois.js'), context);
   const spot = context.window.RC.data.pois.respawns
     .find(s => Math.hypot(s.x - x, s.z - z) > 500);
   driver.send('died', 1);
@@ -163,7 +165,7 @@ test('the city judges shots, fists and blasts, and players above seat four see t
   assert.deepStrictEqual(got(watcher, 'died'), ['died', victim.id, 1]);
 });
 
-test('the warhead takes the town\u2019s own people and cars at once', async t => {
+test('the warhead takes the town\u2019s own people and cars at once', { timeout: TOWN }, async t => {
   const real = Date.now;
   let ahead = 0;
   t.mock.method(Date, 'now', () => real() + ahead);
@@ -215,7 +217,7 @@ test('the warhead takes the town\u2019s own people and cars at once', async t =>
   assert.deepStrictEqual([standing.length, whole.length], [0, 0]);
 });
 
-test('the city fells a bunker guard once, and a late arrival sees him lie', async t => {
+test('the city fells a bunker guard once, and a late arrival sees him lie', { timeout: TOWN }, async t => {
   const city = dedicated.create({ read, name: 'Test town', capacity: 4, log: line => t.diagnostic(line) });
   let port;
   const server = web.create({ read, hosts: () => ['127.0.0.1:' + port], city: () => city });
@@ -261,7 +263,7 @@ test('the city fells a bunker guard once, and a late arrival sees him lie', asyn
   await until(() => blows(late).length && posed(late) && late.wounds.length);
 });
 
-test('shots and fists are judged by the cars and figures the browsers draw', async t => {
+test('shots and fists are judged by the cars and figures the browsers draw', { timeout: TOWN }, async t => {
   const { reach, bike, truck } = measure();
   /* The ray offsets straddle each real copy and the one-size fallback the
      town used to judge every car with (a 1.9 x 4.6 m sedan): the side ray

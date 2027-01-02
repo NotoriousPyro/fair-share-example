@@ -1,4 +1,5 @@
 // Fitted parts on a LAN: the numbers a driver sends and what a friend makes of them.
+require('./helpers/script-limit.js');
 const assert = require('assert');
 global.window = global;
 window.RC = {

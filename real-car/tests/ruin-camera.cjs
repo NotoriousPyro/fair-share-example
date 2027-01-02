@@ -1,5 +1,6 @@
 /* A car just past a broken house: the view behind it is still inside, and
    stays under the upper floor. */
+require('../test/helpers/script-limit.js');
 const assert = require('node:assert/strict');
 global.window = global;
 global.innerWidth = 1280;

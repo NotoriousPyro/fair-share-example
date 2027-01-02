@@ -1,11 +1,12 @@
 /* node --test — missions and jobs a dedicated city holds for its players. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const path = require('node:path');
 const web = require('../lan-host/server.js');
 const rules = require('../lan-host/dedicated/rules.js');
 const missions = require('../lan-host/dedicated/missions.js');
+const loadScript = require('./helpers/load-script.js');
 
 const game = rules.load(web.fromFolder(path.join(__dirname, '..')));
 const pois = game.data.pois, R = game.missionRules;
@@ -243,7 +244,7 @@ test('over real sockets the fifth player keeps the job through a reconnect', asy
     const window = { RC: {} };
     vm.createContext(Object.assign(window, { window, performance, crypto, WebSocket: Socket, setTimeout, clearTimeout }));
     for (const file of ['js/lan/motion.js', 'js/lan/session.js', 'js/lan/mission-state.js']) {
-      vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), window);
+      loadScript.run(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), window);
     }
     window.RC.lanMissions.init();
     return window.RC;
@@ -281,7 +282,7 @@ function browser(c, a, errand) {
   } };
   vm.createContext(Object.assign(window, { window, addEventListener() {},
     document: { body: { appendChild() {} }, createElement: () => ({ style: {}, setAttribute() {} }) } }));
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), window);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), window);
   const jobs = window.RC.jobs;
   const kind = { name: 'ambulance', update() {}, prompt: () => null, errand: () => errand,
     end() { jobs.finish(kind); }, paid() {}, restore: () => false };

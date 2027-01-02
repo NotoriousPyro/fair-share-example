@@ -1,6 +1,6 @@
 /* node --test real-car/test/ — a picked spot starts guidance at once, a spot
  * he cannot reach leaves the drive alone, and Remove ends the drive to it. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');

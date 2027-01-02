@@ -1,13 +1,14 @@
 'use strict';
 /* Vehicles of a city the host program runs (lan-host/dedicated/vehicles.js):
  * the browser's own adapter and rules over real sockets, seats above four. */
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const web = require('../lan-host/server.js');
 const dedicated = require('../lan-host/dedicated/index.js');
+const loadScript = require('./helpers/load-script.js');
 
 const root = path.join(__dirname, '..');
 const read = web.fromFolder(root);
@@ -36,7 +37,7 @@ async function join(h) {
   const window = { RC: { flight: { craft: null, crafts: () => [] } }, addEventListener() {} };
   vm.createContext(Object.assign(window, { window, performance, crypto, WebSocket: Socket, setTimeout, clearTimeout }));
   ['motion', 'session', 'tuning', 'vehicles', 'aircraft-state', 'aircraft', 'vehicle-respawn']
-    .forEach(name => vm.runInContext(source('js/lan/' + name + '.js'), window));
+    .forEach(name => loadScript.run(source('js/lan/' + name + '.js'), window));
   const RC = window.RC, lan = RC.lan;
   const define = lan.define, checks = {};
   lan.define = (type, spec) => { checks[type] = spec; define(type, spec); };

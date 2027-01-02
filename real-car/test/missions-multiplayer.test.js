@@ -1,10 +1,11 @@
 /* node --test — solo missions and jobs stay out of a shared game. */
 'use strict';
-const test = require('node:test');
+const test = require('./helpers/test.js');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const loadScript = require('./helpers/load-script.js');
 
 function load(lanRole) {
   const context = {
@@ -31,8 +32,8 @@ function load(lanRole) {
   };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/mission-rules.js'), 'utf8'), context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/missions.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/mission-rules.js'), 'utf8'), context);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/missions.js'), 'utf8'), context);
   return context;
 }
 
@@ -77,7 +78,7 @@ test('joining takes a job line, its button and its marker off the screen', () =>
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), ctx);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), ctx);
   const jobs = ctx.RC.jobs;
   const kind = { update() {}, end() {}, press() {}, prompt: () => ({ text: 'take the fare', button: 'Fare' }) };
   jobs.add(kind);
@@ -119,7 +120,7 @@ test('joining closes an open offer and parks the escort ambulance', () => {
   ctx.window = ctx;
   vm.createContext(ctx);
   for (const f of ['vendor/three.min.js', 'data/pois.js', 'data/missions.js', 'mission-rules.js', 'missions.js']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', f), 'utf8'), ctx);
+    loadScript.run(fs.readFileSync(path.join(__dirname, '../js', f), 'utf8'), ctx);
   }
   const THREE = ctx.THREE;
   ctx.RC.models = { vehicles: { ambulance: () => {
@@ -174,7 +175,7 @@ test('a dedicated city holds the job: the browser says what happens and is paid 
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), ctx);
+  loadScript.run(fs.readFileSync(path.join(__dirname, '../js/jobs.js'), 'utf8'), ctx);
   const jobs = ctx.RC.jobs;
   const errand = { working: false, level: 0, comfort: 1 };
   const kind = { name: 'ambulance', update() {}, prompt: () => null, errand: () => errand,
