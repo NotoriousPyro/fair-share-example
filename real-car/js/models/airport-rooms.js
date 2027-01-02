@@ -279,6 +279,7 @@
         box(leaf, MOUTH, TALL, 0.16, mat('#5a6068'), s * MOUTH / 2, 0, HD + 0.14);
         for (var i = 0; i < 4; i++) box(leaf, 0.2, TALL, 0.08, mat('#3a4048'), s * (0.3 + i * 2.2), 0, HD + 0.25);
         leaf.userData.side = s;
+        leaf.userData.collider = doors[s < 0 ? 0 : 1];   /* the walk's solid for this leaf */
         l.object.add(leaf);
         leaves.push(leaf);
       });
@@ -297,6 +298,7 @@
           leaf.updateMatrixWorld(true);
         });
         doors.forEach(function (c, n) {
+          if (c.gone) return;      /* the leaf it covered has fallen */
           var s = n ? 1 : -1, inner = s * MOUTH * 0.94 * open;
           c.x0 = Math.min(inner, s * MOUTH);
           c.x1 = Math.max(inner, s * MOUTH);
@@ -312,8 +314,9 @@
   function hangarRoom(doors) {
     var g = new THREE.Group(), colliders = [];
     function put(w, h, d, colour, x, y, z, hard) {
-      box(g, w, h, d, mat(colour), x, y, z);
+      var mesh = box(g, w, h, d, mat(colour), x, y, z);
       if (hard) colliders.push(solid(x - w / 2, x + w / 2, z - d / 2, z + d / 2, y + h));
+      return mesh;
     }
     put(HW * 2 - 0.4, 0.03, HD * 2 - 0.3, '#8d8f8c', 0, 0, 0);
     put(HW * 2 - 0.4, HH, 0.08, '#a9adb0', 0, 0, -HD + 0.14, true);
@@ -342,7 +345,9 @@
     [[-10.1, -1.45], [-10.1, -0.55], [-7.9, -1.45], [-7.9, -0.55]].forEach(function (p) { put(0.1, 1.4, 0.1, '#d8b531', p[0], 0, p[1]); });
     [-1, 1].forEach(function (s) {
       /* strip lights on the side walls, between the roof posts */
-      for (var k = 0; k < 2; k++) put(0.1, 0.12, 2.4, '#fff3d6', s * (HW - 0.25), HH - 0.6, -2.25 + k * 4.5);
+      for (var k = 0; k < 2; k++) {
+        put(0.1, 0.12, 2.4, '#fff3d6', s * (HW - 0.25), HH - 0.6, -2.25 + k * 4.5).name = 'strip-light';
+      }
     });
     doors.forEach(function (c) { colliders.push(c); });
     return floorGroup(g, 0.03, HH, colliders);
