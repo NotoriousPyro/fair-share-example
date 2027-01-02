@@ -418,31 +418,19 @@
     return { z: h.point.z, nx: nx / l, nz: nz / l };
   }
 
-  function measureProbe(model, size, lampY) {
+  function measureProbe(model, size, lampY, plateY) {
     model.updateMatrixWorld(true);
     var frontZ = -size.z / 2, rearZ = size.z / 2;
     function lamp(side) {
-      var fractions = [0.32, 0.27, 0.22];
-      for (var i = 0; i < fractions.length; i++) {
-        var x = side * size.x * fractions[i];
-        var hit = surfaceProbe(model, x, lampY, frontZ - 0.6, 1);
-        /* reject hits far behind the nose (ray passed over the fascia) */
-        if (hit && hit.z < frontZ + size.z * 0.25) {
-          return { x: x, y: lampY, z: hit.z, nx: hit.nx, nz: hit.nz };
-        }
-      }
-      return { x: side * size.x * 0.22, y: lampY, z: -size.z * 0.47, nx: 0, nz: -1 };
+      var x = side * RC.models.starterBody.front.lamp.x;
+      var hit = surfaceProbe(model, x, lampY, frontZ - 0.6, 1);
+      if (hit) return { x: x, y: lampY, z: hit.z, nx: hit.nx, nz: hit.nz };
+      return { x: x, y: lampY, z: -size.z * 0.47, nx: 0, nz: -1 };
     }
     function plates() {
-      /* under the grille, on the bumper; step down only when a ray misses */
-      var fractions = [0.28, 0.25, 0.22];
-      for (var i = 0; i < fractions.length; i++) {
-        var y = size.height * fractions[i];
-        var rear = surfaceProbe(model, 0, y, rearZ + 0.6, -1);
-        var front = surfaceProbe(model, 0, y, frontZ - 0.6, 1);
-        if (rear && front) return { y: y, rearZ: rear.z, frontZ: front.z };
-      }
-      return { y: size.height * 0.34, rearZ: rearZ, frontZ: frontZ };
+      var front = surfaceProbe(model, 0, plateY, frontZ - 0.6, 1);
+      var rear = surfaceProbe(model, 0, plateY, rearZ + 0.6, -1);
+      return { y: plateY, rearZ: rear ? rear.z : rearZ, frontZ: front ? front.z : frontZ };
     }
     var pl = plates();
     return {
@@ -1062,7 +1050,7 @@
    * behind the surface, where the body hides it. The shell is identical for
    * every instance, so the projected geometry is cached per size. */
   var decalCache = {};
-  function conformPlane(key, w, h, segW, segH, cx, cy, cz, nx, nz, out, model, sig) {
+  function conformPlane(key, w, h, segW, segH, cx, cy, cz, nx, nz, out, model, sig, sweep) {
     var cacheKey = sig + '|' + key;
     var cached = decalCache[cacheKey];
     if (cached) return cached.clone();
@@ -1080,7 +1068,7 @@
     for (var i = 0; i < pos.count; i++) {
       v.set(cx, cy, cz)
         .addScaledVector(right, pos.getX(i))
-        .addScaledVector(up, pos.getY(i));
+        .addScaledVector(up, pos.getY(i) + (sweep || 0) * pos.getX(i));
       ray.set(v.clone().addScaledVector(n, 0.6), dir);
       ray.far = 1.2;
       var hits = ray.intersectObject(target || model, true);
@@ -1109,11 +1097,11 @@
   function buildNose(group, model, probe, size, hp) {
     hp = hp || {};
     var frontZ = -size.z / 2;
-    var lampY = size.height * 0.42;
+    var lampY = probe.lampL.y;
     var sig = size.x.toFixed(2) + 'x' + size.z.toFixed(2) + 'x' + size.height.toFixed(2);
-    function decal(key, w, h, segW, segH, material, name, p, out) {
+    function decal(key, w, h, segW, segH, material, name, p, out, sweep) {
       var mesh = new THREE.Mesh(
-        conformPlane(key, w, h, segW, segH, p.x, p.y, p.z, p.nx, p.nz, out, model, sig),
+        conformPlane(key, w, h, segW, segH, p.x, p.y, p.z, p.nx, p.nz, out, model, sig, sweep),
         material);
       mesh.name = name;
       mesh.userData.onBody = true;     /* dents with the paint under it */
@@ -1167,33 +1155,36 @@
     var amber = standard({ color: 0xffa030, emissive: 0xff8c1a,
       emissiveIntensity: 0.35, roughness: 0.3 });
 
+    var pockets = RC.models.starterBody.front;
     var lamps = [-1, 1].map(function (side) {
       var p = side < 0 ? probe.lampL : probe.lampR;
       var tag = side < 0 ? 'L' : 'R';
+      /* the plane's own x runs with the car's -x on the nose */
+      var sweep = -side * pockets.lamp.sweep;
       /* dark housing a little larger than the lens reads as the inset bowl */
-      decal('housing' + tag, 0.36, 0.19, 4, 2, dark, 'lamp-housing_' + tag, p, 0.001);
-      decal('reflector' + tag, 0.30, 0.14, 4, 2, silver, 'lamp-reflector_' + tag, p, 0.0015);
-      var lens = decal('lens' + tag, 0.30, 0.13, 4, 2, lensMaterial, 'headlight_' + tag, p, 0.002);
+      decal('housing' + tag, 0.33, 0.124, 8, 3, dark, 'lamp-housing_' + tag, p, 0.002, sweep);
+      decal('reflector' + tag, 0.29, 0.09, 8, 3, silver, 'lamp-reflector_' + tag, p, 0.003, sweep);
+      var lens = decal('lens' + tag, 0.29, 0.085, 8, 3, lensMaterial, 'headlight_' + tag, p, 0.004, sweep);
       /* the amber indicator at the outer edge of the housing */
-      var edge = { x: p.x + side * 0.13, y: p.y, z: p.z, nx: p.nx, nz: p.nz };
-      decal('indicator' + tag, 0.05, 0.10, 1, 2, amber, 'lamp-indicator_' + tag, edge, 0.0015);
+      var ex = p.x + side * 0.138;
+      var edge = { x: ex, y: p.y + pockets.lamp.sweep * 0.138, z: p.z, nx: p.nx, nz: p.nz };
+      decal('indicator' + tag, 0.035, 0.085, 1, 2, amber, 'lamp-indicator_' + tag, edge, 0.005, sweep);
       return lens;
     });
 
     /* grille opening between the lamps, with dark slats */
-    /* clear of the plate's mount, which reaches 0.17 above the plate's middle */
-    var g = at(0, Math.max(lampY * 0.88, probe.plateY + 0.17 + 0.06));
-    decal('grille', 0.56, 0.11, 6, 2, black, 'grille', g, 0.002);
+    var g = at(0, probe.plateY + pockets.grille.y - pockets.plate.y);
+    decal('grille', 0.51, 0.10, 12, 3, black, 'grille', g, 0.002);
     for (var s = -1; s <= 1; s++) {
-      var sp = { x: 0, y: g.y + s * 0.032, z: g.z, nx: g.nx, nz: g.nz };
-      decal('slat' + s, 0.50, 0.013, 4, 1, slat, 'grille-slat', sp, 0.003);
+      var sp = { x: 0, y: g.y + s * 0.03, z: g.z, nx: g.nx, nz: g.nz };
+      decal('slat' + s, 0.47, 0.012, 12, 1, slat, 'grille-slat', sp, 0.004);
     }
     /* lower intake in the bumper */
-    var intake = at(0, size.height * 0.20);
-    decal('intake', 0.92, 0.075, 8, 2, black, 'lower-intake', intake, 0.002);
-    /* the recessed mount the front plate sits flush on */
+    var intake = at(0, probe.plateY + pockets.intake.y - pockets.plate.y);
+    decal('intake', 0.92, 0.072, 16, 2, black, 'lower-intake', intake, 0.002);
+    /* the dark floor of the front plate's recess */
     var mount = { x: 0, y: probe.plateY, z: probe.plateFrontZ, nx: 0, nz: -1 };
-    decal('mount', 0.50, 0.34, 4, 3, dark, 'plate-mount', mount, 0.002);
+    decal('mount', 0.47, 0.15, 6, 2, dark, 'plate-mount', mount, 0.002);
 
     /* anchors and contour for the full body redesign that follows */
     var contour = [];
@@ -1340,7 +1331,9 @@
     packedFinish(group);
     var size = group.userData.size;
     var frontZ = -size.z / 2;
-    var lampY = size.height * 0.42;
+    /* the body's heights, from where packedFinish put it on the road */
+    var body = RC.models.starterBody, lift = model.position.y;
+    var lampY = body.front.lamp.y + lift, plateY = body.front.plate.y + lift;
 
     /* Lamps and plates sit ON the body surface, found by probing the
      * model with rays along Z: the bounding-box extremes float in front
@@ -1351,7 +1344,7 @@
       'x' + size.height.toFixed(2)];
     if (!probe) {
       probe = probeCache[size.x.toFixed(2) + 'x' + size.z.toFixed(2) +
-        'x' + size.height.toFixed(2)] = measureProbe(model, size, lampY);
+        'x' + size.height.toFixed(2)] = measureProbe(model, size, lampY, plateY);
     }
 
     /* Headlights: emissive lamps plus two spotlights, parameters pinned by
@@ -1441,12 +1434,12 @@
 
     var plates = new THREE.Group();
     plates.name = 'license_plates';
-    var plateMaterialForCar = plateMaterial(options.plate || 'RC 01', 0.44 / 0.28);
+    var plateMaterialForCar = plateMaterial(options.plate || 'RC 01', 0.44 / 0.13);
     /* flush on its recessed mount, offset in depth so it never flickers */
     plateMaterialForCar.polygonOffset = true;
     plateMaterialForCar.polygonOffsetFactor = -4;
     plateMaterialForCar.polygonOffsetUnits = -4;
-    var frontPlate = new THREE.Mesh(conformPlane('plate', 0.44, 0.28, 4, 3,
+    var frontPlate = new THREE.Mesh(conformPlane('plate', 0.44, 0.13, 4, 2,
       0, probe.plateY, probe.plateFrontZ, 0, -1, 0.004, model,
       size.x.toFixed(2) + 'x' + size.z.toFixed(2) + 'x' + size.height.toFixed(2)),
       plateMaterialForCar);
@@ -1457,7 +1450,8 @@
     var rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.17),
       plateMaterial(options.plate || 'RC 01', 0.54 / 0.17));
     rearPlate.name = 'license_plate_rear';
-    rearPlate.position.set(0, 0.545, 2.244);
+    rearPlate.position.set(0, body.plates.rear.y + lift,
+      body.plates.rear.z + 0.006 + model.position.z);
     plates.add(rearPlate);
     group.add(plates);
 
