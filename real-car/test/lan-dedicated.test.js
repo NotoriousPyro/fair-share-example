@@ -678,7 +678,16 @@ test('a town vehicle is taken from its driver: one claim at a time, one theft, n
     who.lan.send('at', [row[3] * 10, row[4] * 10]);
     await townHears(h.city.population);
     who.lan.send('hijack', [id, 0]);
-    await long(() => who.got.said.length > before);
+    /* The answer goes to one player as a droppable text, and transport.js
+       drops those while its pings go unanswered, so one press can go
+       unanswered; a player presses again. The walkers the town knows do
+       not move meanwhile, so the bare claim asks the same question. */
+    let asked = 0;
+    await long(() => {
+      if (who.got.said.length > before) return true;
+      if (++asked % 20 === 0) who.lan.send('hijack', [id, 0]);
+      return false;
+    });
     return who.got.said[who.got.said.length - 1][1];
   };
   const id = await claimStanding(a, () => a.got.cars, a.got.said, long, h.city.population);
