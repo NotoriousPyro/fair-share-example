@@ -561,7 +561,7 @@ RC.hud = (function () {
     phoneSection.appendChild(controlRow('Fire', 'Fire button'));
     phoneSection.appendChild(controlRow('Aim', 'Aim button (tap), on foot'));
     phoneSection.appendChild(controlRow('Reload', 'Reload button when armed'));
-    phoneSection.appendChild(controlRow('Buy ammo', 'Buy button in shop range'));
+    phoneSection.appendChild(controlRow('Buy ammo', 'Buy button at the counter in the corner shop'));
     phoneSection.appendChild(controlRow('Steal', 'Take button, inside a house'));
     flyingRows(phoneSection, true);
     scroll.appendChild(phoneSection);
@@ -577,6 +577,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Horn', 'H'));
     computerSection.appendChild(controlRow('Get in / out', 'F. Moving: tap to jump out, hold to stop and step out'));
     computerSection.appendChild(controlRow('Camera', 'Z in a vehicle'));
+    computerSection.appendChild(controlRow('View distance', 'V for near or far, the wheel or a pinch between'));
     computerSection.appendChild(controlRow('Look around', 'Mouse on foot and driving, or drag'));
     computerSection.appendChild(controlRow('Players', 'Hold Tab, in a shared game'));
     computerSection.appendChild(controlRow('Pause', 'Esc'));
@@ -587,7 +588,7 @@ RC.hud = (function () {
     computerSection.appendChild(controlRow('Guard', 'Hold right mouse with fists'));
     computerSection.appendChild(controlRow('Aim', 'Hold right mouse, on foot'));
     computerSection.appendChild(controlRow('Kick / reload', 'R with fists / pistol'));
-    computerSection.appendChild(controlRow('Buy ammo', 'E, in shop range'));
+    computerSection.appendChild(controlRow('Buy ammo', 'E at the counter in the corner shop'));
     computerSection.appendChild(controlRow('Steal', 'E, inside a house'));
     computerSection.appendChild(el('p', 'help', 'On foot you walk the way you press. Click the view to look around with the mouse; ' +
       'Esc gives the mouse back. ' +
@@ -1857,12 +1858,8 @@ RC.hud = (function () {
     var inRange = false;
     var shop = RC.data && RC.data.pois && RC.data.pois.shop;
     var ps = RC.player && RC.player.state;
-    var at = ps && ps.mode === 'foot' && ps.pos ? ps.pos : carState && carState.pos;
-    if (shop && at) {
-      var dx = shop.x - at.x, dz = shop.z - at.z;
-      var r = shop.radius || 10;
-      inRange = dx * dx + dz * dz <= r * r;
-    }
+    /* buying happens at the counter inside the corner shop, not from the street */
+    if (RC.legacyShopRooms) inRange = RC.legacyShopRooms.atCounter('buildings.shop', shop, ps);
     /* the same button also sells a dealership display car: dealership.js
        owns the buy and the hint, the button only drives the interact key,
        labeled with the car's price while one is in reach */

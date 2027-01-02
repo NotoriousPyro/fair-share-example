@@ -14,7 +14,7 @@
  * convention as RC.data.pois start.headingVector { x: 0, z: -1 }.
  * world.startPose() must return headings in this convention.
  *
- * Physics (engine and gearbox defaults mirror js/data/tuning.js):
+ * Physics (engine defaults mirror js/data/tuning.js):
  * - Full throttle follows accelCurve (knots [speedMps, accelMps2],
  *   linear interpolation); speed is capped at maxSpeed. 0-50 km/h in
  *   about 6 s per the curve.
@@ -23,9 +23,8 @@
  *   keeps the brakes on, including after a collision.
  * - The steering rack feeds the two axles in tyre-forces.js. Their
  *   forces integrate forward, lateral and yaw velocity, including drag.
- * - Automatic 5-speed gearbox: upshift at each gear's upAt (m/s),
- *   downshift 2 m/s below the lower gear's upAt (hysteresis).
- *   rpm = 700 + |v| * ratio * 140, clamped to 700..6500 (redline),
+ * - Automatic gearbox, its own for each kind of vehicle: gears, ratios,
+ *   shift points and revs come from js/transmission.js.
  *   exposed in state for the HUD and the engine audio; wheelspin
  *   adds its slip speed so flooring it from rest revs the engine.
  * - Body attitude (js/body-attitude.js): roll up to bodyRoll degrees
@@ -108,13 +107,6 @@ RC.car = (function () {
     brakeDecel: 8.5,
     steerLowSpeed: 1.8,
     steerHighSpeed: 0.55,
-    gears: [
-      { upAt: 5.6, ratio: 3.2 },
-      { upAt: 11.1, ratio: 2.0 },
-      { upAt: 18.1, ratio: 1.4 },
-      { upAt: 26.4, ratio: 1.0 },
-      { upAt: 50, ratio: 0.78 }
-    ],
     bodyRoll: 4
   };
 
@@ -129,7 +121,7 @@ RC.car = (function () {
   ];
   var REVERSE_PAUSE = 0.35;         /* s held at a stop until it selects R */
   var IDLE_RPM = 700;
-  var REDLINE_RPM = 6500;
+  var gearbox, wheelSpeed = 0;      /* the running box; m/s at the tyres */
   var physics = RC.data.physicsTuning;
   var DEG = Math.PI / 180;
   var SLIP_V_FLOOR = 2;             /* m/s denominator floor for the slip ratio */
@@ -2742,6 +2734,7 @@ RC.car = (function () {
   }
 
   function init(scene) {
+    gearbox = RC.transmission.create();
     if (RC.data && RC.data.tuning && RC.data.tuning.car) {
       tuning = RC.data.tuning.car;
       api.maxSpeed = tuning.maxSpeed;
@@ -2963,6 +2956,8 @@ RC.car = (function () {
     state.speed = 0;
     state.rpm = IDLE_RPM;
     state.gear = 1;
+    gearbox = RC.transmission.create();
+    wheelSpeed = 0;
     if (RC.tuningEngine) RC.tuningEngine.reset();
     state.steer = 0;
     state.throttle = 0;
@@ -3521,12 +3516,18 @@ RC.car = (function () {
     var scale = Math.pow(Math.min(1, car.massKg / mass), 0.25);
     /* fitted engine and turbo parts, by the revs (js/tuning-engine.js);
        stepped every frame so boost falls away off the throttle too */
+    /* the gearbox of this vehicle (js/transmission.js) */
+    var shifted = RC.transmission.step(gearbox, RC.transmission.of(mesh === root ? null : mesh), dt,
+      { road: v, wheel: wheelSpeed, radius: tyreRadius, reverse: reversing || v < -0.2,
+        throttle: braking || handbrake ? 0 : pedalIn });
+    state.gear = gearbox.gear;
+    state.rpm = gearbox.rpm;
     var tuned = RC.tuningEngine ? RC.tuningEngine.step(dt, state.rpm,
       braking || handbrake ? 0 : pedalIn, state.gear) : 1;
     var drive = 0;
     if (!braking && !handbrake) {
       if (throttle) {
-        drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale * kind.accel * pedalIn * tuned;
+        drive = interpolate(tuning.accelCurve, Math.max(0, v)) * scale * kind.accel * pedalIn * tuned * shifted;
       }
       else if (reversing) drive = -back[1];
     }
@@ -3687,17 +3688,7 @@ RC.car = (function () {
     state.slip = Math.min(SLIP_MAX, Math.max(lateralSlip, state.wheelSlip, Math.abs(motion.rear.slip)));
     absV = Math.abs(state.speed);
 
-    /* automatic gearbox with hysteresis */
-    var gears = tuning.gears;
-    var gear = state.gear;
-    if (state.speed < -0.2) gear = 1;      /* one reverse gear */
-    else while (gear < gears.length && absV > gears[gear - 1].upAt * kind.gear) gear++;
-    while (gear > 1 && absV < gears[gear - 2].upAt * kind.gear - 2) gear--;
-    state.gear = gear;
-
-    var ratio = gears[gear - 1].ratio;
-    var rpmSpeed = Math.abs(motion.front.omega) * tyreRadius;
-    state.rpm = clamp(IDLE_RPM + rpmSpeed * ratio * 140, IDLE_RPM, REDLINE_RPM);
+    wheelSpeed = Math.abs(motion.front.omega) * tyreRadius;
 
     /* session odometer: distance actually moved this frame (pos delta,
        so impact pushes count); reset re-syncs the reference so
