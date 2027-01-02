@@ -104,7 +104,7 @@ RC.tuningMenu = (function () {
     }
     var top = Math.min(v, cap);
     return {
-      box: box, radius: radius, mass: weight.kg,
+      parts: parts, box: box, radius: radius, mass: weight.kg,
       diff: RC.differential ? RC.differential.of(parts, settings) : null, frontKg: weight.frontKg, rearKg: weight.rearKg,
       curve: curve, torque: torque, power: power, top: top * 3.6, sprint: sprint,
       grip: chassis.grip * (wear ? (wear.muFront + wear.muRear) / 2 : 1),

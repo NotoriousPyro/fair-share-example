@@ -239,7 +239,7 @@ RC.models.workshopEngine = (function () {
     var eng = { ex: ex, ez: ez, eTop: eTop, eW: eW, eD: eD };
     var ky = under(0.76, 0.11), qy = under(0.58, 0.12), hy = under(0.07, 0.085);
 
-    rz = D.radiator(k, { W: W, floor: floor, rTop: rTop, rH: rH, rY: rY, rz: rz,
+    rz = D.radiator(k, { uprated: !!(parts && parts.radiator), W: W, floor: floor, rTop: rTop, rH: rH, rY: rY, rz: rz,
       fanX: x(0.1), fanY: rY, fanZ: z(0.79), fanR: Math.min(0.15, rH * 0.42),
       engine: eng, bay: bay, front: front, x: x, z: z, under: under }) || rz;
     /* the cooler ahead of it fits between this face and the skin */
@@ -277,6 +277,10 @@ RC.models.workshopEngine = (function () {
     group.userData.outline = upgrades.userData.outline;
     group.userData.anchors = anchors;
     group.userData.selection = upgrades.userData.selection;
+    /* the radiator is the bay's own, uprated or not */
+    anchors.radiator = anchors.cooling;
+    group.userData.selection.radiator = { box: k.target('radiator').box,
+      face: new THREE.Vector3(0, 1, 0) };
     return group;
   }
 

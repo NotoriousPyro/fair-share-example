@@ -164,13 +164,16 @@ RC.models.workshopEngineDetail = (function () {
     /* never back into the fan: the shroud's arms need their reach */
     rz += Math.max(0, Math.min(set, r.fanZ - 0.07 - rz));
     /* the front face stays behind where a charge cooler's brackets reach */
+    k.select('radiator');
     k.box('black', coreW, rH, 0.01, 0, rY, rz - 0.005);
-    radiatorCore(k, 0, rY, rz, coreW, rH - 0.04, 0.05);
+    /* a high capacity one: a deeper core between alloy tanks */
+    var tank = r.uprated ? 'alloy' : 'plastic';
+    radiatorCore(k, 0, rY, rz, coreW, rH - 0.04, r.uprated ? 0.065 : 0.05);
     /* top and bottom tanks, rounded at their ends */
     [rTop, floor + 0.0375].forEach(function (ty) {
-      k.box('plastic', tw, 0.045, 0.075, 0, ty, rz);
+      k.box(tank, tw, 0.045, 0.075, 0, ty, rz);
       [-1, 1].forEach(function (s) {
-        k.can('plastic', 0.0375, 0.045, s * tw / 2, ty, rz, 0, 0, 12);
+        k.can(tank, 0.0375, 0.045, s * tw / 2, ty, rz, 0, 0, 12);
       });
     });
     /* filler neck and cap */
@@ -178,15 +181,16 @@ RC.models.workshopEngineDetail = (function () {
     k.can('steel', 0.032, 0.02, x(-0.45), rTop + 0.03, rz, 0, 0, 12);
     /* side tanks with ribs, straps over the top tank, legs to the floor */
     [-1, 1].forEach(function (s) {
-      k.box('plastic', 0.07, rH, 0.075, s * sx, rY, rz);
+      k.box(tank, 0.07, rH, 0.075, s * sx, rY, rz);
       for (var i = -1; i <= 1; i++) {
-        k.box('plastic', 0.07, 0.012, 0.075, s * sx, rY + i * rH * 0.3, rz);
+        k.box(tank, 0.07, 0.012, 0.075, s * sx, rY + i * rH * 0.3, rz);
       }
       k.box('steel', 0.05, 0.04, 0.06, s * sx, floor + 0.02, rz);
       contactPad(k, s * sx, floor + 0.002, rz, 0.05, 0.06);
       k.box('steel', 0.02, 0.05, 0.085, x(s * 0.55), rTop, rz);
       k.bolt(x(s * 0.55), rTop + 0.023, rz);
     });
+    k.select();
     /* hose necks on the tank faces: top hose, bottom hose, steam hose */
     hoseNeck(k, 'plastic', x(0.35), rTop - 0.005, rz + 0.0525, 0.026, 0.03, 'z');
     hoseNeck(k, 'plastic', x(-0.35), floor + 0.0375, rz + 0.0525, 0.024, 0.03, 'z');

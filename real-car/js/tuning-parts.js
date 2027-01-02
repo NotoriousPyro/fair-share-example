@@ -101,6 +101,9 @@ RC.tuningParts = (function () {
        parts     [{ id, level, name, price, effect?, needs? }]
        settings  as in SETTINGS; format(value) is what the set-up shows
      and, as far as it has them:
+       clearance(car, partId, fitted)
+                             why there is no room for that part, or null;
+                             asked of every part, not only the family's
        mass(parts, settings)   weight it adds (js/tuning-mass.js)
        rows(a, b, row)         its comparison (js/workshop-graphs.js)
        art { part, render }    its drawings (js/workshop-art.js)
@@ -305,6 +308,11 @@ RC.tuningParts = (function () {
     if (box && box.kind !== (TAKES[car.model] || 'sedan')) return 'Made for ' + FITS[box.kind];
     var on = fitted(carId);
     if (p.slot === 'clutch' && noClutch(on)) return 'A CVT has no clutch';
+    for (var family in families) {
+      var tight = families[family].clearance;
+      var why = tight && tight(car, partId, on);
+      if (why) return why;
+    }
     for (var slot in p.needs) {
       var have = byId[on[slot]];
       if (have && have.level >= p.needs[slot]) continue;
