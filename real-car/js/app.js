@@ -509,6 +509,7 @@ RC.app = (function () {
       /* police.respawn already moved the car to the nearby spawn. */
       RC.player.init();
       RC.satnavHealth.reset();
+      RC.warheadImpact.respawned();
       if (s === 'play') RC.weapons.restock();
     }
     if (s === 'busted' || s === 'dead' || s === 'menu') RC.gangConflicts.reset();
@@ -873,6 +874,10 @@ RC.app = (function () {
       }
       return !holdScene;       /* false: the loop draws nothing this frame */
     } else if (state === 'dead') {
+      /* the town goes on without him */
+      RC.traffic.update(dt);
+      RC.vehicleRoll.update(dt);
+      if (RC.pedestrians && typeof RC.pedestrians.update === 'function') RC.pedestrians.update(dt);
       RC.carFirefx.update(dt);
       if (RC.blast) RC.blast.update(dt);
       if (RC.impactDebris) RC.impactDebris.update(dt);

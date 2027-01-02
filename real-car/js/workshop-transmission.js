@@ -37,6 +37,10 @@ RC.workshopTransmission = (function () {
   function render(host, car, boxId, applied) {
     add(host, 'b', 'ws-sub', 'Gearing');
     var box = boxId && RC.data.gearboxes[boxId];
+    if (box && box.cvt) {
+      add(host, 'div', 'ws-caption', 'The CVT picks its own ratio: there are no gears to set');
+      return;
+    }
     /* a vehicle may keep its own gearbox whatever is fitted */
     if (!box || !box.race || RC.transmission.of(car.mesh, boxId) !== box) {
       add(host, 'div', 'ws-caption',

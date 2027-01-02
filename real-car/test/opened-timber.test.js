@@ -81,7 +81,7 @@ test('a timber home struck open shows its framing until it is repaired', () => {
   game.window = game.self = game;
   vm.createContext(game);
   ['vendor/three.min', 'data/tuning', 'data/physicsTuning', 'tyre-forces', 'models/buildings',
-    'models/structural-parts', 'models/fractured-wall', 'models/house-structure', 'models/exposed-room',
+    'models/structural-parts', 'models/fractured-wall', 'models/residential-parts', 'models/house-structure', 'models/exposed-room',
     'models/house-stairs', 'models/interiors', 'models/interior-damage', 'models/roof-debris', 'rotor-strike', 'models/support-motion', 'building-damage']
     .forEach(name => vm.runInContext(read(name + '.js'), game));
   const { THREE: T, RC } = game;
@@ -97,8 +97,11 @@ test('a timber home struck open shows its framing until it is repaired', () => {
   RC.buildingDamage.rotor(house, new T.Vector3(1, 4, front), new T.Vector3(0, 0, 1), 200000);
   for (let frame = 0; frame < 240; frame++) RC.buildingDamage.update(1 / 60);
   assert.ok(house.getObjectByName('framing'), 'studs in the hole');
+  const loose = () => scene.children.filter(o => o.name === 'member').length;
+  assert.ok(loose() > 0, 'what was struck out lies loose');
   RC.buildingDamage.restore(house);
   assert.ok(!house.getObjectByName('framing'), 'gone with the repair');
+  assert.strictEqual(loose(), 0, 'and so is what broke off');
 });
 
 test('glass never stretches: a pane whose frame splits falls out as shards', () => {
